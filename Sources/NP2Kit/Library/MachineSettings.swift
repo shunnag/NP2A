@@ -1,0 +1,202 @@
+//
+// MachineSettings.swift: typed view of the core's settings (np2a.ini).
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+/// PC-98 models the core can emulate (pc_model).
+public enum PC98Model: String, CaseIterable, Sendable, Codable {
+    case vx = "VX"
+    case vm = "VM"
+    case epson = "EPSON"
+}
+
+/// Base clocks (clk_base).
+public enum BaseClock: UInt32, CaseIterable, Sendable, Codable {
+    /// 1.9968 MHz family (8, 16 MHz ...).
+    case mhz2_0 = 1_996_800
+    /// 2.4576 MHz family (10, 20 MHz ...).
+    case mhz2_5 = 2_457_600
+}
+
+/// FPU emulation (FPU_TYPE).
+public enum FPUType: UInt8, CaseIterable, Sendable, Codable {
+    case softFloat = 0
+    case dosBox = 1
+    case dosBox2 = 2
+}
+
+/// Sound boards (SNDboard). Names are product names.
+public struct SoundBoard: Sendable, Hashable, Identifiable {
+    public var id: UInt8
+    public var name: String
+
+    public static let none = SoundBoard(id: 0x00, name: "")
+    public static let all: [SoundBoard] = [
+        .none,
+        SoundBoard(id: 0x01, name: "PC-9801-14"),
+        SoundBoard(id: 0x02, name: "PC-9801-26K"),
+        SoundBoard(id: 0x04, name: "PC-9801-86"),
+        SoundBoard(id: 0x06, name: "PC-9801-86 + 26K"),
+        SoundBoard(id: 0x14, name: "PC-9801-86 + Chibi-oto (ADPCM)"),
+        SoundBoard(id: 0x08, name: "PC-9801-118"),
+        SoundBoard(id: 0x68, name: "PC-9801-86 + 118"),
+        SoundBoard(id: 0x20, name: "Speak Board"),
+        SoundBoard(id: 0x24, name: "PC-9801-86 + Speak Board"),
+        SoundBoard(id: 0x40, name: "Spark Board"),
+        SoundBoard(id: 0x22, name: "Little Orchestra L"),
+        SoundBoard(id: 0x32, name: "Sound Orchestra"),
+        SoundBoard(id: 0x82, name: "Sound Orchestra-V"),
+        SoundBoard(id: 0x83, name: "Multimedia Orchestra"),
+        SoundBoard(id: 0x70, name: "WaveStar"),
+        SoundBoard(id: 0x80, name: "AMD-98"),
+        SoundBoard(id: 0x60, name: "Mate-X PCM"),
+        SoundBoard(id: 0x64, name: "PC-9801-86 + Mate-X PCM"),
+        SoundBoard(id: 0x41, name: "Sound Blaster 16"),
+        SoundBoard(id: 0x44, name: "PC-9801-86 + Sound Blaster 16"),
+        SoundBoard(id: 0x45, name: "PC-9801-118 + Sound Blaster 16"),
+        SoundBoard(id: 0x43, name: "Mate-X PCM + Sound Blaster 16"),
+        SoundBoard(id: 0x30, name: "PX1 (Spark Board x2)"),
+        SoundBoard(id: 0x50, name: "PX2 (Spark Board x2 + 86)"),
+    ]
+}
+
+/// Type of an IDE unit (IDEnTYPE).
+public enum IDEDeviceType: UInt8, CaseIterable, Sendable, Codable {
+    case none = 0
+    case hardDisk = 1
+    case cdrom = 2
+}
+
+/// The settings the Settings window edits, read from and written to the
+/// core's key/value settings (np2a.ini). Every change takes effect on the
+/// next reset of the machine.
+public struct MachineSettings: Sendable, Equatable {
+    public var model: PC98Model = .vx
+    public var baseClock: BaseClock = .mhz2_5
+    public var multiplier: UInt32 = 20
+    /// Extended memory in MB (ExMemory).
+    public var memoryMB: Int = 13
+    public var fpu: FPUType = .softFloat
+
+    public var soundBoardID: UInt8 = 0x04
+    /// 0...128 each.
+    public var fmVolume = 64
+    public var ssgVolume = 28
+    public var adpcmVolume = 64
+    public var pcmVolume = 90
+    public var rhythmVolume = 64
+    /// 0...3.
+    public var beepVolume = 2
+    public var sampleRate: UInt32 = 44_100
+    /// Core mixing buffer in ms (Latencys).
+    public var bufferMilliseconds = 100
+    /// Use fmgen for the OPN family (nil: not compiled in).
+    public var useFMGen: Bool?
+
+    /// Skip every other line (classic scanline look).
+    public var skipLine = false
+    /// Brightness of the skipped lines (0...255).
+    public var skipLight = 0
+    /// LCD mode 0...3 (0: off).
+    public var lcdMode = 0
+    public var gamePort = true
+    /// Types of the four IDE units (upstream default: CD-ROM on unit 1).
+    public var ideTypes: [IDEDeviceType] = [.hardDisk, .cdrom, .hardDisk, .hardDisk]
+
+    public init() {}
+
+    /// The np2a.ini keys this type reads and writes.
+    public static let keys: [String] = [
+        "pc_model", "clk_base", "clk_mult", "ExMemory", "FPU_TYPE",
+        "SNDboard", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "BEEP_vol",
+        "SampleHz", "Latencys", "USEFMGEN",
+        "skipline", "skplight", "LCD_MODE", "GAMEPORT",
+        "IDE1TYPE", "IDE2TYPE", "IDE3TYPE", "IDE4TYPE",
+    ]
+
+    /// Choices of extended memory (MB), as in the upstream frontends.
+    public static let memoryChoices = [0, 1, 3, 7, 11, 13, 16, 32, 64, 120, 230]
+    public static let multiplierChoices: [UInt32] = [1, 2, 4, 5, 6, 8, 10, 12, 16, 20, 24, 30, 32, 36, 40, 42, 52, 64]
+    public static let sampleRateChoices: [UInt32] = [22_050, 44_100, 48_000, 88_200, 96_000]
+
+    /// CPU clock in MHz.
+    public var cpuMHz: Double { Double(baseClock.rawValue) * Double(multiplier) / 1_000_000 }
+
+    /// Reads values (missing or malformed ones keep their defaults).
+    public init(values: [String: String]) {
+        func int(_ key: String) -> Int? { values[key].flatMap { Int($0.trimmingCharacters(in: .whitespaces)) } }
+        func hex(_ key: String) -> Int? { values[key].flatMap { Int($0.trimmingCharacters(in: .whitespaces), radix: 16) } }
+        func bool(_ key: String) -> Bool? {
+            switch values[key]?.lowercased() {
+            case "true", "1", "yes", "on": true
+            case "false", "0", "no", "off": false
+            default: nil
+            }
+        }
+        if let v = values["pc_model"], let m = PC98Model(rawValue: v.uppercased()) { model = m }
+        if let v = int("clk_base"), let c = BaseClock(rawValue: UInt32(clamping: v)) { baseClock = c }
+        if let v = int("clk_mult"), v > 0 { multiplier = UInt32(clamping: v) }
+        if let v = int("ExMemory") { memoryMB = v }
+        if let v = int("FPU_TYPE"), let f = FPUType(rawValue: UInt8(clamping: v)) { fpu = f }
+        if let v = hex("SNDboard") { soundBoardID = UInt8(clamping: v) }
+        if let v = int("volume_F") { fmVolume = v }
+        if let v = int("volume_S") { ssgVolume = v }
+        if let v = int("volume_A") { adpcmVolume = v }
+        if let v = int("volume_P") { pcmVolume = v }
+        if let v = int("volume_R") { rhythmVolume = v }
+        if let v = int("BEEP_vol") { beepVolume = v }
+        if let v = int("SampleHz"), v > 0 { sampleRate = UInt32(clamping: v) }
+        if let v = int("Latencys") { bufferMilliseconds = v }
+        useFMGen = bool("USEFMGEN")
+        if let v = bool("skipline") { skipLine = v }
+        if let v = int("skplight") { skipLight = v }
+        if let v = int("LCD_MODE") { lcdMode = v }
+        if let v = bool("GAMEPORT") { gamePort = v }
+        for i in 0..<4 {
+            if let v = int("IDE\(i + 1)TYPE"), let t = IDEDeviceType(rawValue: UInt8(clamping: v)) {
+                ideTypes[i] = t
+            }
+        }
+    }
+
+    /// The values in the core's formats.
+    public var values: [String: String] {
+        var v: [String: String] = [
+            "pc_model": model.rawValue,
+            "clk_base": String(baseClock.rawValue),
+            "clk_mult": String(multiplier),
+            "ExMemory": String(memoryMB),
+            "FPU_TYPE": String(fpu.rawValue),
+            "SNDboard": String(soundBoardID, radix: 16),
+            "volume_F": String(fmVolume),
+            "volume_S": String(ssgVolume),
+            "volume_A": String(adpcmVolume),
+            "volume_P": String(pcmVolume),
+            "volume_R": String(rhythmVolume),
+            "BEEP_vol": String(beepVolume),
+            "SampleHz": String(sampleRate),
+            "Latencys": String(bufferMilliseconds),
+            "skipline": skipLine ? "true" : "false",
+            "skplight": String(skipLight),
+            "LCD_MODE": String(lcdMode),
+            "GAMEPORT": gamePort ? "true" : "false",
+        ]
+        if let useFMGen {
+            v["USEFMGEN"] = useFMGen ? "true" : "false"
+        }
+        for i in 0..<4 {
+            v["IDE\(i + 1)TYPE"] = String(ideTypes[i].rawValue)
+        }
+        return v
+    }
+
+    /// Keys whose values differ from other's, with this value.
+    public func changes(from other: MachineSettings) -> [(key: String, value: String)] {
+        let mine = values
+        let theirs = other.values
+        return mine.keys.sorted().compactMap { key in
+            mine[key] != theirs[key] ? (key, mine[key]!) : nil
+        }
+    }
+}
