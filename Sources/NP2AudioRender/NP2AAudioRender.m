@@ -22,6 +22,45 @@ static _Atomic uint64_t s_rendered;
 static _Atomic uint64_t s_pulled;
 static _Atomic uint64_t s_dropped;
 static _Atomic uint64_t s_underruns;
+static _Atomic uint32_t s_peak;
+static _Atomic uint32_t s_interval_peak;
+static _Atomic uint64_t s_sum_squares;
+static _Atomic uint64_t s_sample_count;
+
+/* Lock-free maximum: a compare-and-swap loop that ends as soon as the stored
+   value is at least value. */
+static void atomic_max_u32(_Atomic uint32_t *target, uint32_t value) NP2A_NONBLOCKING
+{
+	uint32_t current = atomic_load_explicit(target, memory_order_relaxed);
+	while ((value > current) &&
+	       !atomic_compare_exchange_weak_explicit(target, &current, value,
+						      memory_order_relaxed, memory_order_relaxed)) {
+	}
+}
+
+/* Level of the samples a pull returned (frames stereo frames in s_scratch). */
+static void measure(size_t frames) NP2A_NONBLOCKING
+{
+	uint64_t sum = 0;
+	uint32_t peak = 0;
+	size_t i;
+
+	if (frames == 0) {
+		return;
+	}
+	for (i = 0; i < frames * 2; i++) {
+		int32_t v = s_scratch[i];
+		uint32_t magnitude = (uint32_t)((v < 0) ? -v : v);
+		sum += (uint64_t)magnitude * magnitude;
+		if (magnitude > peak) {
+			peak = magnitude;
+		}
+	}
+	atomic_fetch_add_explicit(&s_sum_squares, sum, memory_order_relaxed);
+	atomic_fetch_add_explicit(&s_sample_count, frames * 2, memory_order_relaxed);
+	atomic_max_u32(&s_peak, peak);
+	atomic_max_u32(&s_interval_peak, peak);
+}
 
 static void drop_excess(void) NP2A_NONBLOCKING
 {
@@ -71,6 +110,7 @@ static void render(AudioBufferList *abl, AVAudioFrameCount frames) NP2A_NONBLOCK
 		}
 		got = np2a_audio_pull(s_scratch, n);
 		got_total += got;
+		measure(got);
 		if (right != NULL) {
 			for (i = 0; i < n; i++) {
 				left[done + i] = (float)s_scratch[i * 2 + 0] * scale;
@@ -120,6 +160,9 @@ NP2AAudioRenderStats NP2AAudioRenderGetStats(void)
 	stats.pulledFrames = atomic_load_explicit(&s_pulled, memory_order_relaxed);
 	stats.droppedFrames = atomic_load_explicit(&s_dropped, memory_order_relaxed);
 	stats.underruns = atomic_load_explicit(&s_underruns, memory_order_relaxed);
+	stats.peak = atomic_load_explicit(&s_peak, memory_order_relaxed);
+	stats.sumSquares = atomic_load_explicit(&s_sum_squares, memory_order_relaxed);
+	stats.sampleCount = atomic_load_explicit(&s_sample_count, memory_order_relaxed);
 	return stats;
 }
 
@@ -129,4 +172,13 @@ void NP2AAudioRenderResetStats(void)
 	atomic_store_explicit(&s_pulled, 0, memory_order_relaxed);
 	atomic_store_explicit(&s_dropped, 0, memory_order_relaxed);
 	atomic_store_explicit(&s_underruns, 0, memory_order_relaxed);
+	atomic_store_explicit(&s_peak, 0, memory_order_relaxed);
+	atomic_store_explicit(&s_interval_peak, 0, memory_order_relaxed);
+	atomic_store_explicit(&s_sum_squares, 0, memory_order_relaxed);
+	atomic_store_explicit(&s_sample_count, 0, memory_order_relaxed);
+}
+
+uint32_t NP2AAudioRenderTakeIntervalPeak(void)
+{
+	return atomic_exchange_explicit(&s_interval_peak, 0, memory_order_relaxed);
 }

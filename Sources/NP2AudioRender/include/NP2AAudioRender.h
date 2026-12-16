@@ -29,6 +29,12 @@ typedef struct NP2AAudioRenderStats {
 	/** Render calls that ran out of emulator audio and padded with silence
 	    while frames had been pulled before (counted after the first sample). */
 	uint64_t underruns;
+	/** Level of the emulator audio the callback outputs, measured before the
+	    mixer's volume and mute: the largest absolute sample (0...32768), the
+	    sum of the squared samples and the number of samples (both channels). */
+	uint32_t peak;
+	uint64_t sumSquares;
+	uint64_t sampleCount;
 } NP2AAudioRenderStats;
 
 /**
@@ -51,6 +57,12 @@ NP2AAudioRenderStats NP2AAudioRenderGetStats(void);
 
 /** Clears the counters. Any thread. */
 void NP2AAudioRenderResetStats(void);
+
+/**
+ * Returns the largest absolute sample since the previous call (or the last
+ * reset) and starts a new interval. Any thread; one caller at a time.
+ */
+uint32_t NP2AAudioRenderTakeIntervalPeak(void);
 
 NS_ASSUME_NONNULL_END
 

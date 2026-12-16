@@ -45,6 +45,22 @@ public final class AudioOutput {
         public var pulledFrames: UInt64
         public var droppedFrames: UInt64
         public var underruns: UInt64
+        /// Level of the emulator audio at the callback's output, before the
+        /// volume and mute of the mixer: largest absolute sample (0...32768),
+        /// sum of squared samples and sample count (both channels).
+        public var peak: UInt32 = 0
+        public var sumSquares: UInt64 = 0
+        public var sampleCount: UInt64 = 0
+
+        /// Peak level relative to full scale, 0...1.
+        public var peakLevel: Double { Double(peak) / 32768 }
+        /// RMS level relative to full scale, 0...1.
+        public var rmsLevel: Double { Self.rms(sumSquares: sumSquares, samples: sampleCount) }
+
+        /// RMS level (0...1) of a sum of squared 16-bit samples.
+        public static func rms(sumSquares: UInt64, samples: UInt64) -> Double {
+            samples > 0 ? (Double(sumSquares) / Double(samples)).squareRoot() / 32768 : 0
+        }
     }
 
     public let sampleRate: Int
@@ -91,7 +107,14 @@ public final class AudioOutput {
     public var statistics: Statistics {
         let s = NP2AAudioRenderGetStats()
         return Statistics(renderedFrames: s.renderedFrames, pulledFrames: s.pulledFrames,
-                          droppedFrames: s.droppedFrames, underruns: s.underruns)
+                          droppedFrames: s.droppedFrames, underruns: s.underruns,
+                          peak: s.peak, sumSquares: s.sumSquares, sampleCount: s.sampleCount)
+    }
+
+    /// The largest absolute sample (0...32768) since the previous call:
+    /// for levels per interval.
+    public func takeIntervalPeak() -> UInt32 {
+        NP2AAudioRenderTakeIntervalPeak()
     }
 
     public func start() throws {
