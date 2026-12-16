@@ -241,11 +241,19 @@ struct SoundPane: View {
             }
             Section("Sound board") {
                 Picker("Board", selection: $editor.settings.soundBoardID) {
-                    ForEach(SoundBoard.all) { board in
+                    // Boards this build cannot emulate (the Sound Blaster 16
+                    // ones when built with NP2A_SB16=0) are left out; a
+                    // setting that names one is shown as such.
+                    ForEach(SoundBoard.available) { board in
                         Text(board.name.isEmpty ? String(localized: "None") : board.name).tag(board.id)
                     }
-                    if !SoundBoard.all.contains(where: { $0.id == editor.settings.soundBoardID }) {
-                        Text(String(format: "0x%02X", editor.settings.soundBoardID)).tag(editor.settings.soundBoardID)
+                    let current = editor.settings.soundBoardID
+                    if !SoundBoard.available.contains(where: { $0.id == current }) {
+                        if let board = SoundBoard.all.first(where: { $0.id == current }) {
+                            Text("\(board.name) (not included in this build)").tag(current)
+                        } else {
+                            Text(String(format: "0x%02X", current)).tag(current)
+                        }
                     }
                 }
                 volume("FM", \.fmVolume)
