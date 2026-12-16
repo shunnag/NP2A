@@ -211,6 +211,21 @@ public enum NewFloppyFormat: String, CaseIterable, Sendable, Codable {
 }
 
 /// Blank hard disk image formats.
+/// Optional parts of the core that a build can leave out (np2a_has_feature).
+public enum CoreFeature: CaseIterable, Sendable {
+    /// The fmgen FM sound generator; left out by NP2A_FMGEN=0.
+    case fmgen
+    /// The Sound Blaster 16 emulation; left out by NP2A_SB16=0.
+    case soundBlaster16
+
+    var cValue: np2a_feature {
+        switch self {
+        case .fmgen: NP2A_FEATURE_FMGEN
+        case .soundBlaster16: NP2A_FEATURE_SB16
+        }
+    }
+}
+
 public enum NewHardDiskFormat: String, CaseIterable, Sendable, Codable {
     /// T98-Next NHD (SASI/IDE and SCSI).
     case nhd
@@ -297,6 +312,11 @@ public final class EmulatorCore {
 
     /// Version of the C facade the package was built with.
     public static var apiVersion: Int { Int(NP2A_API_VERSION) }
+
+    /// Whether this build of the core includes an optional feature.
+    public static func hasFeature(_ feature: CoreFeature) -> Bool {
+        np2a_has_feature(feature.cValue)
+    }
 
     deinit {
         np2a_terminate()

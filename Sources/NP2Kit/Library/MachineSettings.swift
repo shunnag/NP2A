@@ -59,6 +59,17 @@ public struct SoundBoard: Sendable, Hashable, Identifiable {
         SoundBoard(id: 0x30, name: "PX1 (Spark Board x2)"),
         SoundBoard(id: 0x50, name: "PX2 (Spark Board x2 + 86)"),
     ]
+
+    /// Whether the board needs the Sound Blaster 16 emulation (IDs 0x41-0x46).
+    public var needsSoundBlaster16: Bool { (0x41...0x46).contains(id) }
+
+    /// Whether this build of the core can emulate the board.
+    public var isAvailable: Bool {
+        !needsSoundBlaster16 || EmulatorCore.hasFeature(.soundBlaster16)
+    }
+
+    /// The boards this build of the core can emulate.
+    public static var available: [SoundBoard] { all.filter(\.isAvailable) }
 }
 
 /// Type of an IDE unit (IDEnTYPE).

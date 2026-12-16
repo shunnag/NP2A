@@ -7,14 +7,16 @@
 # Scripts/upstream-exclusions.txt does not explain:
 #
 #   - every source of NP2kai_common_sources and NP2kai_ia32_sources (globs
-#     expanded against Vendor/NP2kai) is either compiled (NP2A-UPSTREAM-SOURCES
-#     or NP2A-FMGEN-SOURCES in Package.swift) or excluded with a reason;
+#     expanded against Vendor/NP2kai) is either compiled (NP2A-UPSTREAM-SOURCES,
+#     NP2A-FMGEN-SOURCES or NP2A-SB16-SOURCES in Package.swift) or excluded
+#     with a reason;
 #   - every compiled upstream source exists and is part of that CMake list or
 #     of an upstream port's list (the core files that ports such as wx and SDL
 #     add themselves, e.g. sound/opna.c);
 #   - every define of NP2kai_common_definitions, NP2kai_ia32_definitions and
-#     NP2kai_LinkBreak_definitions is in NP2A-DEFINES or dropped with a reason,
-#     and every NP2A define not in them is added with a reason;
+#     NP2kai_LinkBreak_definitions is in NP2A-DEFINES or NP2A-SB16-DEFINES or
+#     dropped with a reason, and every NP2A define not in them is added with
+#     a reason;
 #   - no exclusion entry is stale or contradicts the build;
 #   - NP2KAI_GIT_HASH in port/include/np2a_upstream.h names the submodule HEAD.
 #
@@ -114,8 +116,8 @@ cmake_items NP2kai_SDL_sources NP2kai_WX_sources NP2kai_X_sources NP2kai_libretr
 	| expand | grep -v -E '^(sdl|wx|x|windows)/' | LC_ALL=C sort -u > "$TMP/portlisted.txt"
 cmake_items NP2kai_common_definitions NP2kai_ia32_definitions NP2kai_LinkBreak_definitions \
 	| cut -f2 | LC_ALL=C sort -u > "$TMP/cmake-defines.txt"
-{ np2a_list UPSTREAM-SOURCES; np2a_list FMGEN-SOURCES; } | LC_ALL=C sort > "$TMP/ours.txt"
-np2a_list DEFINES | LC_ALL=C sort -u > "$TMP/our-defines.txt"
+np2a_sources | LC_ALL=C sort > "$TMP/ours.txt"
+np2a_defines | LC_ALL=C sort -u > "$TMP/our-defines.txt"
 
 [ -s "$TMP/cmake.txt" ] || np2a_die "could not read the source lists of $CMAKE"
 [ -s "$TMP/cmake-defines.txt" ] || np2a_die "could not read the definitions of $CMAKE"

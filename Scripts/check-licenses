@@ -12,7 +12,9 @@
 #     what is compiled, or Notices/fmgen differs from upstream's fmgen readmes;
 #   - a built NP2Core object defines a symbol that only a forbidden upstream
 #     file defines (checked for each object given on the command line, or else
-#     for every NP2Core.o under .build);
+#     for every NP2Core.o under .build), or an object of a build without the
+#     Sound Blaster 16 emulation (NP2A_SB16=0, recognised by the port's
+#     np2a_built_without_sb16 marker) defines any of its symbols;
 #   - git tracks ROM, font, sound sample or disk image files.
 #
 # Usage: Scripts/check-licenses [NP2Core.o ...]
@@ -34,8 +36,8 @@ fail() {
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-licenses.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
-{ np2a_list UPSTREAM-SOURCES; np2a_list FMGEN-SOURCES; } > "$TMP/sources"
-{ np2a_list DEFINES; np2a_list NOFMGEN-DEFINES; } | sed 's/=.*//' > "$TMP/defines"
+np2a_sources > "$TMP/sources"
+{ np2a_defines; np2a_list NOFMGEN-DEFINES; } | sed 's/=.*//' > "$TMP/defines"
 
 # ---- 1. forbidden upstream sources (pattern|reason) ------------------------
 cat > "$TMP/forbidden-sources" <<'EOF'
@@ -176,7 +178,20 @@ while IFS= read -r obj; do
 		grep -qxF -- "$sym" "$TMP/defined" && fail "${obj#"$NP2A_ROOT"/} defines $sym (from $where)"
 	done < "$TMP/signatures"
 	if grep -q '^__ZN2FM' "$TMP/defined"; then fm="with fmgen"; else fm="without fmgen"; fi
-	echo "symbols: ${obj#"$NP2A_ROOT"/} ($fm)"
+	# Sound Blaster 16 code: CT1741 DSP, CT1745 mixer, SB16 board.
+	grep -iE '^_(ct174[15]|boardsb16|g_sb16)' "$TMP/defined" > "$TMP/sb16" || true
+	if grep -qxF _np2a_built_without_sb16 "$TMP/defined"; then
+		sb="without SB16"
+		if [ -s "$TMP/sb16" ]; then
+			fail "${obj#"$NP2A_ROOT"/} is built without SB16 but defines $(wc -l < "$TMP/sb16" | tr -d ' ') SB16 symbol(s), e.g. $(head -1 "$TMP/sb16")"
+		fi
+	elif [ -s "$TMP/sb16" ]; then
+		sb="with SB16"
+	else
+		fail "${obj#"$NP2A_ROOT"/} has neither the SB16 code nor the np2a_built_without_sb16 marker"
+		sb="SB16 unknown"
+	fi
+	echo "symbols: ${obj#"$NP2A_ROOT"/} ($fm, $sb)"
 done < "$TMP/objects"
 [ "$nobj" -gt 0 ] || echo "symbols: no NP2Core.o under .build; build first to check symbols"
 

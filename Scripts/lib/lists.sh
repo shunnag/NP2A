@@ -17,6 +17,23 @@ np2a_list() {
 		| tr -d '"'
 }
 
+# np2a_sources
+#   Prints the upstream sources of the default build: NP2A-UPSTREAM-SOURCES,
+#   NP2A-FMGEN-SOURCES and NP2A-SB16-SOURCES.
+np2a_sources() {
+	np2a_list UPSTREAM-SOURCES
+	np2a_list FMGEN-SOURCES
+	np2a_list SB16-SOURCES
+}
+
+# np2a_defines
+#   Prints the core defines of the default build: NP2A-DEFINES and
+#   NP2A-SB16-DEFINES.
+np2a_defines() {
+	np2a_list DEFINES
+	np2a_list SB16-DEFINES
+}
+
 # np2a_die MESSAGE
 np2a_die() {
 	echo "error: $*" >&2
@@ -27,7 +44,7 @@ np2a_check_tree() {
 	[ -f "$NP2A_ROOT/Package.swift" ] || np2a_die "Package.swift not found"
 	[ -f "$NP2A_UPSTREAM/CMakeLists.txt" ] || np2a_die "Vendor/NP2kai is not checked out (git submodule update --init Vendor/NP2kai)"
 	local n
-	for n in UPSTREAM-SOURCES FMGEN-SOURCES DEFINES NOFMGEN-DEFINES HEADER-PATHS NOFMGEN-HEADER-PATHS; do
+	for n in UPSTREAM-SOURCES FMGEN-SOURCES SB16-SOURCES DEFINES SB16-DEFINES NOFMGEN-DEFINES HEADER-PATHS NOFMGEN-HEADER-PATHS; do
 		[ -n "$(np2a_list "$n")" ] || np2a_die "marked array NP2A-$n missing or empty in Package.swift"
 	done
 }

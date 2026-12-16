@@ -141,7 +141,32 @@ which uses NP2's own OPN generator instead. Such builds still define
 SUPPORT_FMGEN, because upstream's `pccore.c` only builds correctly with it,
 but compile none of `sound/fmgen`: `Sources/NP2Core/port/nofmgen` and
 `np2a_nofmgen.c` stand in for the fmgen wrapper API, and the port keeps fmgen
-switched off. The app's Xcode project uses the package as a local package.
+switched off.
+
+The Sound Blaster 16 emulation is compiled by default too. Build without it
+with
+
+    NP2A_SB16=0 swift build
+
+which leaves out SUPPORT_SOUND_SB16 and the SB16 sources
+(`NP2A-SB16-SOURCES` in `Package.swift`: `cbus/boardsb16.c`,
+`cbus/ct1741io.c`, `cbus/ct1745io.c`, `sound/ct1741c.c`,
+`sound/ct1741g.c`). Upstream does not compile without the define as it is,
+so `Sources/NP2Core/port/include/np2a_nosb16.h` declares the SB16 type and
+board IDs that a few unguarded lines name; it contains no SB16 code. In such
+a build `np2a_has_feature(NP2A_FEATURE_SB16)` is false, Settings offers no
+SB16 boards, a machine set to one runs without a sound board, and a state
+saved with an SB16 board does not load (the machine is reset, with an error
+message). Both switches can be combined; give each combination its own
+`--scratch-path` so that the builds do not replace each other's products.
+The `optionalFeaturesMatchTheBuild` test checks a build against its
+switches; to check a state from a build with SB16 in one without it, run
+
+    NP2A_TEST_SB16_STATE=/tmp/sb16.s0 swift test --filter optionalFeaturesMatchTheBuild
+    NP2A_SB16=0 NP2A_TEST_SB16_STATE=/tmp/sb16.s0 swift test --scratch-path /tmp/np2a-nosb16 --filter optionalFeaturesMatchTheBuild
+
+The app's Xcode project uses the package as a local package, with both
+switches at their defaults.
 
 ## Layout
 
@@ -242,3 +267,16 @@ upstream code is under BSD-style and MIT licences, plus cisc's fmgen licence
 when fmgen is enabled; see `THIRD-PARTY-NOTICES.md`, which the app also shows
 in its Acknowledgements window together with `Notices/`. No GPL or LGPL code
 is compiled into NP2A.
+
+Two build switches leave out code whose terms a distributor may want to
+avoid (see "Build and test the package"); `Scripts/check-licenses` checks
+built objects of either kind:
+
+- `NP2A_FMGEN=0` leaves out fmgen, whose licence asks for consent before
+  commercial use.
+- `NP2A_SB16=0` leaves out the Sound Blaster 16 emulation (CT1741 DSP,
+  CT1745 mixer, SB16 board). That code comes from NP21/W, and its licence
+  changed over NP21/W's history (from GPL to BSD terms), so its provenance is
+  less clear-cut than that of the rest of the core; a distributor who wants
+  to be conservative can drop it. `Scripts/check-licenses` fails if an
+  object built this way contains any CT1741, CT1745 or SB16 board symbol.

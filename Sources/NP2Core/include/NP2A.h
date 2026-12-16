@@ -58,7 +58,7 @@
  *
  * Compatible additions to API version 2
  *
- *   np2a_debug_unit_connected.
+ *   np2a_has_feature, np2a_debug_unit_connected.
  * ---------------------------------------------------------------------------
  */
 
@@ -158,6 +158,23 @@ void np2a_terminate(void);
 
 /** True between a successful np2a_initialize() and np2a_terminate(). */
 bool np2a_is_initialized(void);
+
+/** Optional parts of the core that a build can leave out. */
+typedef enum np2a_feature {
+	/** The fmgen FM sound generator. Builds with NP2A_FMGEN=0 leave it out
+	    and use NP2's own OPN generator; the "usefmgen" setting is then
+	    absent. */
+	NP2A_FEATURE_FMGEN = 1,
+	/** The Sound Blaster 16 emulation (CT1741 DSP, CT1745 mixer). Builds
+	    with NP2A_SB16=0 leave it out: the SB16 sound boards (SNDboard
+	    0x41-0x46) and their settings (optsb16*) are then unavailable, a
+	    machine set to such a board has no sound board, and loading a state
+	    saved with one fails (NP2A_ERROR_FAILED) and resets the machine. */
+	NP2A_FEATURE_SB16 = 2
+} np2a_feature;
+
+/** Whether this build includes a feature. Callable at any time. */
+bool np2a_has_feature(np2a_feature feature);
 
 /**
  * Hardware reset. Settings changed through np2a_setting_set() that need a

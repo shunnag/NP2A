@@ -131,7 +131,7 @@ cleanup() {
 trap cleanup EXIT
 
 PORT_PATHS="wx sdl CMakeLists.txt LICENSES"
-{ np2a_list UPSTREAM-SOURCES; np2a_list FMGEN-SOURCES; } | LC_ALL=C sort -u > "$TMP/compiled"
+np2a_sources | LC_ALL=C sort -u > "$TMP/compiled"
 ahead="$(git -C "$SUB" rev-list --count "$PINNED..$TARGET")"
 behind="$(git -C "$SUB" rev-list --count "$TARGET..$PINNED")"
 section "Upstream changes $OLD_SHORT..$SHORT: $ahead new commit(s), $behind dropped"

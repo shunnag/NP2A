@@ -179,6 +179,52 @@ static void keep_fmgen_off(void)
 #endif
 }
 
+/*
+ * Sound board IDs of the Sound Blaster 16 boards: upstream's SOUNDID_SB16
+ * ... SOUNDID_PC_9801_86_118_SB16 (pccore.h), which exist only with
+ * SUPPORT_SOUND_SB16. Builds without it (NP2A_SB16=0) compile none of the
+ * SB16 code; upstream treats these IDs as "no board" there.
+ */
+#define NP2A_SOUNDID_SB16_FIRST	0x41
+#define NP2A_SOUNDID_SB16_LAST	0x46
+#if defined(SUPPORT_SOUND_SB16)
+_Static_assert((SOUNDID_SB16 == NP2A_SOUNDID_SB16_FIRST) &&
+               (SOUNDID_PC_9801_86_WSS_SB16 == 0x42) && (SOUNDID_WSS_SB16 == 0x43) &&
+               (SOUNDID_PC_9801_86_SB16 == 0x44) && (SOUNDID_PC_9801_118_SB16 == 0x45) &&
+               (SOUNDID_PC_9801_86_118_SB16 == NP2A_SOUNDID_SB16_LAST),
+               "upstream's Sound Blaster 16 sound IDs changed");
+#else
+/* Marks objects of builds without the Sound Blaster 16 emulation;
+   Scripts/check-licenses checks that they contain none of its code. */
+extern const char np2a_built_without_sb16;
+const char np2a_built_without_sb16 = 1;
+#endif
+
+static BOOL is_sb16_board(UINT8 sound_id)
+{
+	return ((sound_id >= NP2A_SOUNDID_SB16_FIRST) && (sound_id <= NP2A_SOUNDID_SB16_LAST)) ? TRUE : FALSE;
+}
+
+bool np2a_has_feature(np2a_feature feature)
+{
+	switch (feature) {
+	case NP2A_FEATURE_FMGEN:
+#if defined(NP2A_WITHOUT_FMGEN)
+		return false;
+#else
+		return true;
+#endif
+	case NP2A_FEATURE_SB16:
+#if defined(SUPPORT_SOUND_SB16)
+		return true;
+#else
+		return false;
+#endif
+	default:
+		return false;
+	}
+}
+
 static void apply_config(const np2a_config *config)
 {
 	switch (config->model) {
@@ -813,6 +859,17 @@ np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint
 
 /* ---- state -------------------------------------------------------------- */
 
+/* Resets the machine after a state load that this build cannot run from. */
+static void reset_after_unusable_state(const char *text)
+{
+	keep_fmgen_off();
+	pccore_reset();
+	disconnect_phantom_scsi_units();
+	np2a_sysmng_reset();
+	s_frames_since_reset = 0;
+	np2a_post_message(NP2A_MESSAGE_ERROR, "State load", text);
+}
+
 np2a_result np2a_state_save(const char *path)
 {
 	int ret;
@@ -867,16 +924,22 @@ np2a_result np2a_state_load(const char *path)
 		 * restore the fmgen chip data, and the OPNA records have been
 		 * misread, so restart the machine rather than run from that state.
 		 */
-		keep_fmgen_off();
-		pccore_reset();
-		disconnect_phantom_scsi_units();
-		np2a_sysmng_reset();
-		s_frames_since_reset = 0;
-		np2a_post_message(NP2A_MESSAGE_ERROR, "State load",
-		                  "The state was saved with fmgen, which this build does not include. The machine was reset.");
+		reset_after_unusable_state(
+		    "The state was saved with fmgen, which this build does not include. The machine was reset.");
 		return NP2A_ERROR_FAILED;
 	}
 #endif
+	if (!np2a_has_feature(NP2A_FEATURE_SB16) && is_sb16_board((UINT8)pccore.sound)) {
+		/*
+		 * The machine in the state has a Sound Blaster 16 board, which this
+		 * build cannot emulate: the board's records were skipped and the
+		 * core runs it as "no board". Restart rather than run a machine
+		 * whose sound hardware vanished under the guest.
+		 */
+		reset_after_unusable_state(
+		    "The state was saved with a Sound Blaster 16 board, which this build does not include. The machine was reset.");
+		return NP2A_ERROR_FAILED;
+	}
 	if (ret == STATFLAG_FAILURE) {
 		return NP2A_ERROR_FAILED;
 	}

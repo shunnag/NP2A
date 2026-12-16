@@ -19,6 +19,14 @@ import PackageDescription
 // stand-in for the fmgen wrapper API in front (see port/nofmgen).
 let withFmgen = Context.environment["NP2A_FMGEN"] != "0"
 
+// The Sound Blaster 16 emulation (CT1741 DSP, CT1745 mixer and the SB16
+// board) is compiled unless the package is built with NP2A_SB16=0, which
+// leaves out its sources and SUPPORT_SOUND_SB16. Upstream guards all of its
+// uses with that define, so no stand-ins are needed. NP21/W's history shows
+// a change of licence for this code, so a distributor who wants to be
+// conservative can drop it.
+let withSB16 = Context.environment["NP2A_SB16"] != "0"
+
 // Upstream core sources, relative to Vendor/NP2kai. Intentional omissions and
 // their reasons are listed in Scripts/upstream-exclusions.txt.
 // BEGIN NP2A-UPSTREAM-SOURCES
@@ -50,7 +58,6 @@ let upstreamSources: [String] = [
     "cbus/boardlol.c",
     "cbus/boardmo.c",
     "cbus/boardpx.c",
-    "cbus/boardsb16.c",
     "cbus/boardso.c",
     "cbus/boardspb.c",
     "cbus/boardws.c",
@@ -58,8 +65,6 @@ let upstreamSources: [String] = [
     "cbus/cbuscore.c",
     "cbus/cbuspnp.c",
     "cbus/cs4231io.c",
-    "cbus/ct1741io.c",
-    "cbus/ct1745io.c",
     "cbus/gpibio.c",
     "cbus/ideio.c",
     "cbus/mpu98ii.c",
@@ -192,8 +197,6 @@ let upstreamSources: [String] = [
     "sound/beepg.c",
     "sound/cs4231c.c",
     "sound/cs4231g.c",
-    "sound/ct1741c.c",
-    "sound/ct1741g.c",
     "sound/fmboard.c",
     "sound/oplgenc.c",
     "sound/oplgeng.c",
@@ -620,6 +623,17 @@ let fmgenSources: [String] = [
 ]
 // END NP2A-FMGEN-SOURCES
 
+// Sound Blaster 16 sources, compiled only when withSB16 is true.
+// BEGIN NP2A-SB16-SOURCES
+let sb16Sources: [String] = [
+    "cbus/boardsb16.c",
+    "cbus/ct1741io.c",
+    "cbus/ct1745io.c",
+    "sound/ct1741c.c",
+    "sound/ct1741g.c",
+]
+// END NP2A-SB16-SOURCES
+
 // Preprocessor defines for the core. Upstream's np21kai set (CMakeLists.txt
 // NP2kai_common_definitions + NP2kai_ia32_definitions) without SUPPORT_PNG
 // (needs libpng).
@@ -651,7 +665,6 @@ let coreDefines: [String] = [
     "SUPPORT_FDDSNDDEV",
     "SUPPORT_SMPU98",
     "SUPPORT_SOFTKBD=0",
-    "SUPPORT_SOUND_SB16",
     "SUPPORT_STATSAVE=10",
     "SUPPORT_UTF8",
     "SUPPORT_V30EXT",
@@ -698,6 +711,13 @@ let coreDefines: [String] = [
 ]
 // END NP2A-DEFINES
 
+// Defines of builds with the Sound Blaster 16 emulation (the default).
+// BEGIN NP2A-SB16-DEFINES
+let sb16Defines: [String] = [
+    "SUPPORT_SOUND_SB16",
+]
+// END NP2A-SB16-DEFINES
+
 // Extra defines and header paths of builds without fmgen (NP2A_FMGEN=0).
 // BEGIN NP2A-NOFMGEN-DEFINES
 let noFmgenDefines: [String] = [
@@ -723,7 +743,7 @@ let coreHeaderPaths: [String] = [
 ]
 // END NP2A-HEADER-PATHS
 
-let defines = coreDefines + (withFmgen ? [] : noFmgenDefines)
+let defines = coreDefines + (withSB16 ? sb16Defines : []) + (withFmgen ? [] : noFmgenDefines)
 let headerPaths = (withFmgen ? [] : noFmgenHeaderPaths) + coreHeaderPaths
 
 func splitDefine(_ define: String) -> (name: String, value: String?) {
@@ -765,6 +785,7 @@ let package = Package(
             path: "Sources/NP2Core",
             sources: upstreamSources.map { "upstream/" + $0 }
                 + (withFmgen ? fmgenSources.map { "upstream/" + $0 } : [])
+                + (withSB16 ? sb16Sources.map { "upstream/" + $0 } : [])
                 + ["port"],
             publicHeadersPath: "include",
             cSettings: coreCSettings,

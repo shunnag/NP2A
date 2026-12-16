@@ -28,7 +28,7 @@
 
 #if !defined(SUPPORT_IDEIO) || !defined(SUPPORT_SCSI) || !defined(SUPPORT_LARGE_MEMORY) || \
 	!defined(SUPPORT_WAB) || !defined(SUPPORT_CL_GD5430) || !defined(SUPPORT_PCI) || \
-	!defined(SUPPORT_GPIB) || !defined(SUPPORT_VGA_MODEX) || !defined(SUPPORT_SOUND_SB16) || \
+	!defined(SUPPORT_GPIB) || !defined(SUPPORT_VGA_MODEX) || \
 	!defined(SUPPORT_SMPU98) || !defined(SUPPORT_FAST_MEMORYCHECK) || !defined(SUPPORT_GAMEPORT) || \
 	!defined(SUPPORT_HOSTDRV) || !defined(SUPPORT_STATSAVE)
 #error "np2a_ini.c: the settings table assumes the feature set of Package.swift"
@@ -152,10 +152,13 @@ static const INITBL s_items[] = {
 	U8("optwsirq", INITYPE_UINT8, np2cfg.sndwsirq, 0),
 	U8("optwspnp", INITYPE_BOOL, np2cfg.sndwspnp, 0),
 	U8("optwspcm", INITYPE_BOOL, np2cfg.sndwspcm, 0),
+#if defined(SUPPORT_SOUND_SB16)
+	/* Absent from builds without the Sound Blaster 16 (NP2A_SB16=0). */
 	U8("optsb16p", INITYPE_HEX8, np2cfg.sndsb16io, 0),
 	U8("optsb16d", INITYPE_UINT8, np2cfg.sndsb16dma, 0),
 	U8("optsb16i", INITYPE_UINT8, np2cfg.sndsb16irq, 0),
 	U8("optsb16A", INITYPE_BOOL, np2cfg.sndsb16at, 0),
+#endif
 	U8("volume_F", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.vol_fm, 128),
 	U8("volume_S", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.vol_ssg, 128),
 	U8("volume_A", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.vol_adpcm, 128),
