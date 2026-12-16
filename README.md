@@ -1,587 +1,189 @@
 # NP2A
 
-NP2A is a native Apple-platform port of the NP2kai PC-9801/PC-9821 emulator
-(https://github.com/AZO234/NP2kai). It builds the NP2kai IA-32 core (the
-"np21kai" configuration) as a library with a native port layer written against
-Apple system frameworks only (no SDL, no wxWidgets), and a Mac app on top.
+[English guide](Docs/English.md) · [ライセンス](LICENSE) · [サードパーティのライセンス表記](THIRD-PARTY-NOTICES.md) · [設定の対応表](Docs/settings-map.tsv) · [メニューの対応表](Docs/menu-map.tsv)
 
-**Status:** early and private. The Mac app runs the emulator with Metal video,
-audio, keyboard, mouse and game controller input, floppy, hard disk and CD-ROM
-images, state slots, resume, a shared folder for the guest's Hostdrv driver,
-settings import and export, and a Settings window. The shared runtime
-(`NP2Kit`) also builds for iOS, but there is no iOS app yet.
+NP2Aは、PC-9801/PC-9821エミュレータNP2kai（https://github.com/AZO234/NP2kai）をAppleプラットフォームにネイティブ移植したものです。NP2kaiのIA-32コア（「np21kai」構成）をライブラリとしてビルドし、Appleのシステムフレームワークだけで書いたネイティブの移植レイヤ（SDLやwxWidgetsは使いません）と、その上で動くMacアプリを加えています。
 
-**No ROMs are included.** NP2A does not ship any BIOS, font, sound ROM or disk
-image, never downloads one, and none may be committed to this repository.
-Without ROM files the core runs on its built-in BIOS emulation and synthesises
-its character font from a system font through CoreText.
+**現状**：開発の初期段階にあり、公開していません。Macアプリでは、Metalによる映像、オーディオ、キーボード・マウス・ゲームコントローラの入力、フロッピーディスク・ハードディスク・CD-ROMのイメージ、ステートのスロット、終了時の状態からの再開、ゲストのHostdrvドライバ用の共有フォルダ、設定の読み込みと書き出し、「設定」ウインドウが使えます。共通のランタイム（`NP2Kit`）はiOS向けにもビルドできますが、iOSアプリはまだありません。
 
-## Requirements
+**ROMは含まれていません。** NP2Aは、BIOS、フォント、サウンドROM、ディスクイメージのいずれも同梱せず、ダウンロードすることもありません。また、これらをこのリポジトリにコミットしてはいけません。ROMファイルがない場合、コアは内蔵のBIOSエミュレーションで動作し、文字フォントはCoreTextを使ってシステムフォントから合成します。
 
-- macOS 27.3 or later on Apple silicon (arm64 only). The library targets also
-  build for iOS 27.3 (arm64); nothing runs on iOS yet.
-- Xcode with the macOS/iOS 27.3 SDKs (Swift 6.4; the manifest needs tools
-  version 6.2 or later)
+## 動作環境
 
-## The app
+- Appleシリコン搭載のmacOS 27.3以降（arm64のみ）。ライブラリのターゲットはiOS 27.3（arm64）向けにもビルドできますが、iOSで動くものはまだありません。
+- macOS/iOS 27.3 SDKを含むXcode（Swift 6.4。マニフェストにはツールバージョン6.2以降が必要です）
 
-Open `NP2A.xcodeproj` in Xcode and run the shared `NP2A` scheme. The app is
-sandboxed, uses the hardened runtime and is signed to run locally (no team).
+## アプリ
 
-- **Disks:** File > Open Disk Image… (⌘O) puts floppy images into the first
-  empty drive, attaches a hard disk image as IDE #0 (and offers to reset) and
-  puts a CD image into the CD-ROM drive. Drop images on the window or on a
-  floppy drive in the toolbar, or open them from the Finder. File > New Disk
-  Image… (⌘N) creates blank floppies (2HD or 2DD D88, raw 2HD or raw
-  1.44 MB) and NHD, HDI, THD or VHD hard disks. Mounted images are kept as
-  security-scoped bookmarks and come back at the next launch (floppies only
-  while Settings > Drives > Insert floppy disks again at launch is on, or
-  for a resumed machine).
-- **Drives menu:** it follows NP2kai for Windows: FDD1–FDD4 (Open…, Open
-  Recent, Eject, Write Protect); under Hard Disk one submenu per IDE unit set
-  to hard disk or still holding an image (IDE #0–#3) and SCSI #0–#3 (Open…,
-  Open Recent, Remove); under CD-ROM, on machines that have a CD-ROM drive,
-  the drive named after its IDE unit (Open…, Open Recent, Eject); then New
-  Hard Disk Image… and Drive Settings…, which opens Settings > Drives. Each
-  title shows the image's file name, with a warning sign when NP2A cannot
-  open the image (moved, deleted, or named in imported settings and never
-  chosen in NP2A); its submenu then says why and offers to choose the file.
-  Hard disk changes take effect at the next reset, which NP2A offers; an
-  image the core cannot open at a reset brings an alert that names the slot
-  and the file and offers to choose it or remove it.
-- **Toolbar:** controls only; what the machine is doing is in the status
-  bar. Run/Pause and Reset; the FDD1 and FDD2 menus, which also take dropped
-  images; a Hard Disk menu with the hard disk submenus, New Hard Disk
-  Image… and Drive Settings…; a CD-ROM menu on machines that have a CD-ROM
-  drive (when it is removed with Customize Toolbar, the Hard Disk menu lists
-  the drive in its unit's place); Volume; and Capture Mouse, which Customize
-  Toolbar can add.
-- **Machine menu:** Pause (⌥⌘P), Reset… (⌥⌘R; it asks first unless
-  Settings > General says otherwise), Speed (Normal or No Wait), Save State
-  and Load State (ten slots), Send Key, Kana Lock, Keyboard Mode (keys as
-  joystick 1 or 2; SHIFT, CTRL and GRPH lock when pressed) and Capture
-  Mouse (⇧⌘M).
-- **Keyboard:** keys are mapped by position for JIS, ANSI and ISO keyboards
-  (detected, or chosen in Settings > Input). Option is GRPH, Control is
-  CTRL, F11–F15 are vf1–vf5, 英数/かな are NFER/XFER (on ANSI/ISO keyboards
-  optionally the left and right Command keys), and Page Up and Page Down are
-  ROLL UP and ROLL DOWN (or the other way round). Settings > Input > F12 key
-  makes F12, instead of vf2, COPY, STOP, keypad = or keypad ",", user key 1
-  or 2 (codes 76h and 77h), a key that captures or releases the mouse, or
-  No Wait (while held, or on and off). The right Shift key sends the
-  PC-98's right SHIFT code (7Dh), which the core folds into SHIFT; as on
-  NP2kai for Windows, it is the only Shift key that latches when Settings >
-  Input > SHIFT locks when pressed is on. CTRL and GRPH can latch too, and
-  the status bar shows the latched keys. Caps Lock follows the Mac's Caps
-  Lock; Machine > Kana Lock sets the カナ lock. Machine > Send Key sends
-  STOP, COPY, HELP, “_” (SHIFT and the ろ key), CTRL+GRPH+DEL and other keys
-  a Mac keyboard lacks. CTRL+GRPH+DEL presses the three keys, as the Windows
-  version's Send Ctrl+Alt+Del does; whether the machine restarts is up to the
-  software it runs, and NP2A's built-in BIOS does not. Edit > Paste as
-  Keystrokes (⌥⌘V) types the clipboard's ASCII text.
-- **Mouse:** Machine > Capture Mouse (⇧⌘M) or a click on the screen captures
-  the mouse; ⇧⌘M or switching to another app releases it. The status bar
-  says so while it is captured. Settings > Input sets the speed, whether a
-  click captures, and what the scroll wheel does (nothing, volume, mouse
-  speed, the up and down arrow keys, or ROLL UP and ROLL DOWN), separately
-  with Control or Shift held.
-- **Game controllers** drive the PC-98 joystick port (the default) or
-  keyboard keys (the directions are the arrow keys; A is SPACE, B RETURN, X
-  ESC and Y SHIFT), as Settings > Input chooses. Button Mapping… there sets,
-  for A, B, X and Y, which of the two joystick triggers each presses and
-  whether with rapid fire (by default A and B are triggers 1 and 2, X and Y
-  the same with rapid fire), and whether the D-pad moves the stick too (the
-  left stick always does). The mapping applies to the joystick port.
-- **Shared folder (Hostdrv):** Settings > Devices > Shared folder shares a
-  Mac folder with the PC-98 and sets what the PC-98 may do in it (read,
-  write, delete); changes take effect at the next reset. NP2A keeps the
-  folder as a security-scoped bookmark and opens it read-write only while
-  writing or deleting is allowed. A shared folder that has gone turns
-  sharing off with a notice; one that has moved is followed; one named in
-  `np2a.ini` by hand must be chosen again in Settings. The guest reaches
-  the folder only through the Hostdrv driver (HOSTDRV.COM) running in it.
-  NP2A does not include the driver; upstream NP2kai has it in `np2tool`.
-  The package tests check that the settings round-trip through `np2a.ini`
-  and that the core lists the folder as the driver would see it (8.3 names,
-  nothing outside the folder). Mounting the drive with HOSTDRV.COM in a
-  guest, and the read, write and delete permissions at work, are not covered
-  by the tests.
-- **Resume:** with Settings > General > Resume the machine where it stopped
-  (off by default), NP2A saves the machine's state when it quits and the
-  next launch continues from it; the disk images must still be where they
-  were. The state is removed once it has been loaded, so a later launch
-  never goes back to it; a state that cannot be loaded is dropped and the
-  machine starts afresh, with a notice. Changes that waited for a reset at
-  the quit still wait.
-- **Import and export:** File > Export Settings… writes the machine
-  settings to a file in `np2a.ini`'s form (section `[NP2A]`): every setting
-  `np2a.ini` holds except the hidden ones, paths included (the font file,
-  hard disk images, the shared folder), but none of the app's preferences
-  such as the keyboard layout. File > Import Settings… reads such a file, or
-  an ini file of NP2kai for Windows (its `[NekoProject21]` section, or
-  `[NekoProjectII]` of the PC-9801 build), in UTF-8, UTF-16 with a byte order
-  mark or Shift_JIS; the open panel takes `.ini` and `.npcfg` files. The
-  core checks every value as it does those of the Settings window; values it
-  does not take are listed and left as they were. Paths name files of the
-  computer that wrote the file and are imported only if you agree. The
-  shared folder's settings are never imported. Keys NP2A does not have, and
-  hidden ones, are skipped and counted. The Windows button mapping, D-pad
-  and resume keys (`Joy1_btn`, `Joy1POVC`, `e_resume`) set NP2A's own
-  preferences. Both items need the machine to be running.
-- **Status bar:** the bar at the bottom of the window shows, on the left, a
-  notice for a few seconds (state saved, sound unavailable, information from
-  the core; VoiceOver reads it out; failures in the warning colour and for
-  about ten seconds, the full text in the tooltip), else the mouse capture hint, Paused, No
-  Wait or a pending reset; on the right, floppy drives 1 and 2 (3 and 4
-  while they hold a disk) with their access lamps, the hard disk lamp (all
-  SASI/IDE and SCSI hard disks; the tooltip lists the attached images), the
-  CD-ROM drive and its lamp (on machines that have one), speed and frame
-  rate, sound output (sample rate, muted), the CAPS and カナ locks, SHIFT,
-  CTRL and GRPH while they are latched, and mouse capture. Where the window
-  is narrow, the message shortens first, then the bar drops the frame rate,
-  the sample rate, the lock lamps, and sound and mouse, in that order. The
-  lamps are access lamps: the core lights one when the emulated machine
-  reads or writes that drive and keeps it lit for five frames (about
-  90 ms). Nothing is drawn over the picture. View > Hide Status Bar (⌘/)
-  hides it; full screen shows only the picture. While the bar is hidden,
-  and in full screen, notices and the capture hint go to the window
-  subtitle. Actual Size (⌘1), Double Size (⌘2) and Triple Size (⌘3) make the
-  picture exactly 1x, 2x or 3x with or without the bar, and Fit to Screen
-  (⌘0) as large as the screen allows; showing or hiding the bar resizes the
-  window so that the picture keeps its size, and resizing keeps its aspect
-  ratio.
-- **Settings** (⌘,) has eight panes, which gather NP2kai for Windows'
-  dialogs and the switches of its menus:
-  - General: pausing when the window is minimized or NP2A is in the
-    background, muting in the background, asking before a reset, resume,
-    the ROM folder (with the ROM files found there) and the font file.
-  - Machine: model, CPU type, base clock and multiplier, FPU, memory,
-    start-up (ITF, fast memory check, 16-bit I/O port decoding), the
-    calendar (the Mac's date and time, or one of its own) and PCI.
-  - Display: filter, aspect ratio and whole-number scaling in full screen;
-    scanlines, LCD modes, drawing at vertical sync and raster palettes; the
-    graphics chips, the memory waits and raster palette timing, and the
-    Cirrus Logic window accelerator with its options.
-  - Sound: volume and mute; the sound board, with Board Options… (each
-    board's jumpers and switches, with the value the core actually uses
-    under a choice it overrides) and notes where two boards share an I/O
-    port, interrupt or DMA channel; fmgen (when it is compiled); the mixer;
-    the beep; the sample rate and the core buffer.
-  - Drives: the four IDE units (none, hard disk or CD-ROM) and their
-    images (marked, with a way to choose the file, when NP2A cannot open
-    one), IDE Options…, the SCSI images, the CD-ROM drive, New Disk
-    Image… and inserting floppies again at launch.
-  - Input: keyboard, PC-98 keyboard (the SHIFT, CTRL and GRPH locks, keys
-    as a joystick), mouse and game controller, with Button Mapping….
-  - Devices: the MPU-PC98II and S-MPU MIDI boards, the PC-9861K serial
-    board and its switches, and the shared folder.
-  - Advanced: the settings NP2kai for Windows keeps in its ini file only
-    (the DIP and memory switches, BIOS, CPUID, display, sound, drive, key
-    repeat, GP-IB and font options), and the raw values behind the CPU type,
-    the clock multiplier, the memory size and the I/O port mask. Each row
-    has a description, a help tag with its `np2a.ini` key, its default and
-    when it takes effect, and a button that restores its default when it
-    differs; a search field filters the rows by name, description or key.
-    NP2A's own "Do not save machine settings" (Windows' READONLY) and "Allow
-    large hard disk images" (MAKELHDD: NHD images of up to 130,558 MB) are
-    here too.
+Xcodeで`NP2A.xcodeproj`を開き、共有スキーム`NP2A`を実行します。アプリはサンドボックス内で動作し、Hardened Runtimeを使用し、ローカルで実行するための署名（チームなし）がされています。
 
-  Machine settings are stored in `np2a.ini`; values out of range there are
-  corrected when it is read. Some take effect at once (the volumes, the
-  display presentation, scanlines and LCD mode, the keyboard locks among
-  them), the others at the next reset, which the pane then offers (Reset
-  Now). Restore Defaults at the bottom of each pane returns that pane's
-  settings and preferences to their defaults (the core's, as on a machine
-  without `np2a.ini`); it asks first when one of them takes effect only at
-  a reset (the Advanced pane always asks), and it never removes disk
-  images, recent items or ROM files. A setting the Advanced pane shows but
-  another pane owns is restored by that pane. The option sheets have
-  Restore buttons of their own. `Docs/settings-map.tsv` records where NP2A
-  offers each setting of NP2kai for Windows and of `np2a.ini` (see
-  "Tracking upstream").
-- **Not available yet:** Settings shows, disabled, the controls of features
-  this build lacks: in Display > Window Accelerator Options…, the analog
-  switch IC (relay sound); in Sound, the floppy drive seek sound and its
-  volume, and JastSound; in Input, moving the PC-98 pointer without
-  capturing the mouse; in Devices, the host side of MIDI (output, input,
-  module, volume), of the serial ports COM1–COM3, of the printer and of the
-  network (LGY-98); in Advanced, Paste kanji and listing the floppy images
-  in the inserted disk's folder. The MIDI boards and the PC-9861K can be set
-  up and the guest sees them, but nothing reaches the Mac. The Advanced
-  rows of the graphic charger (`GRCG_EGC`) and the 16-color board
-  (`color16b`) are locked: NP2A's core is a PC-9821 build, which ignores
-  them, and NP2kai for Windows locks them in its PC-9821 builds too.
-  Settings > Machine > FPU lists the DOSBox types as not included in this
-  build (only Berkeley SoftFloat is compiled), and builds with
-  `NP2A_SB16=0` list the Sound Blaster 16 boards as not included.
+- **ディスク**：「ファイル」>「ディスクイメージを開く…」（⌘O）は、フロッピーディスクイメージを最初の空いているドライブに入れ、ハードディスクイメージをIDE #0に接続し（リセットするかを尋ねます）、CDイメージをCD-ROMドライブに入れます。イメージはウインドウやツールバーのフロッピーディスクドライブにドロップしたり、Finderから開いたりすることもできます。「ファイル」>「新規ディスクイメージ…」（⌘N）では、空のフロッピーディスク（2HDまたは2DDのD88、raw 2HD、raw 1.44 MB）と、NHD・HDI・THD・VHDのハードディスクを作成できます。マウントしたイメージはセキュリティスコープ付きブックマークとして保持され、次回の起動時に元に戻ります（フロッピーディスクは、「設定」>「ドライブ」>「起動時にフロッピーディスクを入れ直す」がオンのとき、またはマシンを再開したときだけです）。
+- **「ドライブ」メニュー**：Windows版NP2kaiにならった構成です。FDD1〜FDD4（「開く…」「最近使った項目を開く」「取り出し」「書き込み禁止」）、「ハードディスク」の下に、ハードディスクに設定されているか、まだイメージが入っているIDEユニットごとのサブメニュー（IDE #0〜#3）とSCSI #0〜#3（「開く…」「最近使った項目を開く」「取り外し」）、CD-ROMドライブがあるマシンでは「CD-ROM」の下に、IDEユニットの名前が付いたドライブ（「開く…」「最近使った項目を開く」「取り出し」）が並び、最後に「新規ハードディスクイメージ…」と、「設定」の「ドライブ」を開く「ドライブ設定…」があります。各項目のタイトルにはイメージのファイル名が表示されます。NP2Aがイメージを開けないとき（移動または削除されたとき、または読み込んだ設定に含まれていてNP2Aで一度も選択していないとき）は警告マークが付き、そのサブメニューに理由と、ファイルを選択し直す項目が表示されます。ハードディスクの変更は次のリセットで有効になり、NP2Aがリセットを提案します。リセット時にコアがイメージを開けなかった場合は、スロットとファイルを示すアラートが表示され、ファイルを選択するか取り外すかを選べます。
+- **ツールバー**：操作のためのボタンだけを置いています。マシンの状態はステータスバーに表示されます。「実行」/「一時停止」と「リセット」、イメージのドロップも受け付けるFDD1とFDD2のメニュー、ハードディスクのサブメニューと「新規ハードディスクイメージ…」「ドライブ設定…」を含む「ハードディスク」メニュー、CD-ROMドライブがあるマシンでは「CD-ROM」メニュー（「ツールバーをカスタマイズ」で取り除くと、「ハードディスク」メニューの、そのドライブのIDEユニットの位置に表示されます）、「音量」、そして「ツールバーをカスタマイズ」で追加できる「マウスをキャプチャ」があります。
+- **「マシン」メニュー**：「一時停止」（⌥⌘P）、「リセット…」（⌥⌘R。「設定」>「一般」で変更しない限り、実行前に確認します）、「速度」（「標準」または「ノーウェイト」）、「ステートを保存」と「ステートを読み込む」（10スロット）、「キーを送信」、「カナロック」、「キーボードモード」（キーをジョイスティック1または2として使用、SHIFT・CTRL・GRPHを押すとロック）、「マウスをキャプチャ」（⇧⌘M）があります。
+- **キーボード**：キーは、JIS・ANSI・ISOの各キーボードで位置に基づいて割り当てられます（キーボードは自動で判別するか、「設定」>「入力」で選択します）。optionキーはGRPH、controlキーはCTRL、F11〜F15はvf1〜vf5、英数/かなはNFER/XFER（ANSI/ISOキーボードでは左右のcommandキーにすることもできます）、Page UpとPage DownはROLL UPとROLL DOWN（またはその逆）です。「設定」>「入力」>「F12キー」で、F12をvf2の代わりに、COPY、STOP、テンキーの=、テンキーの,、ユーザキー1または2（コード76hと77h）、マウスをキャプチャ・解放するキー、ノーウェイト（押している間、またはオン/オフの切り替え）にできます。右Shiftキーは、PC-98の右SHIFTのコード（7Dh）を送り、コアはこれをSHIFTとして扱います。Windows版NP2kaiと同じく、「設定」>「入力」>「SHIFTを押すとロック」がオンのとき、ロックされるのは右Shiftキーだけです。CTRLとGRPHもロックでき、ロック中のキーはステータスバーに表示されます。Caps LockはMacのCaps Lockに従い、「マシン」>「カナロック」でカナロックを切り替えます。「マシン」>「キーを送信」では、STOP、COPY、HELP、「_」（SHIFTとろキー）、CTRL+GRPH+DELなど、Macのキーボードにないキーを送れます。CTRL+GRPH+DELは、Windows版のSend Ctrl+Alt+Delと同じく3つのキーを押します。マシンが再起動するかどうかは実行中のソフトウェア次第で、NP2Aの内蔵BIOSは再起動しません。「編集」>「キー入力としてペースト」（⌥⌘V）は、クリップボードのASCIIテキストを入力します。
+- **マウス**：「マシン」>「マウスをキャプチャ」（⇧⌘M）または画面のクリックでマウスをキャプチャし、⇧⌘Mまたはほかのアプリケーションへの切り替えで解放します。キャプチャ中はステータスバーにその旨が表示されます。「設定」>「入力」では、速度、クリックでキャプチャするかどうか、スクロールホイールの動作（なし、音量、マウスの速度、上下の矢印キー、ROLL UPとROLL DOWN）を設定できます。スクロールホイールの動作は、「ControlまたはShiftを押しながらのスクロールホイール」として別に設定できます。
+- **ゲームコントローラ**：「設定」>「入力」での選択に応じて、PC-98のジョイスティックポート（デフォルト）またはキーボードのキー（方向は矢印キー、AはSPACE、BはRETURN、XはESC、YはSHIFT）を操作します。同じ場所の「ボタンの割り当て…」では、A・B・X・Yのそれぞれがジョイスティックの2つのトリガーのどちらを押すか、連射するかどうか（デフォルトではAとBがトリガー1と2、XとYは同じトリガーの連射）と、方向パッドでもスティックを動かすかどうか（左スティックではいつでも動かせます）を設定します。この割り当てはジョイスティックポートに適用されます。
+- **共有フォルダ（Hostdrv）**：「設定」>「デバイス」>「共有フォルダ」で、MacのフォルダをPC-98と共有し、PC-98に許可する操作（読み込み、書き込み、削除）を設定します。変更は次のリセットで有効になります。NP2Aはフォルダをセキュリティスコープ付きブックマークとして保持し、書き込みか削除を許可しているときだけ読み書き可能な状態で開きます。共有フォルダがなくなった場合は、通知とともに共有をオフにします。移動したフォルダは追跡します。`np2a.ini`に手で書き込んだフォルダは、「設定」でもう一度選択する必要があります。ゲストからフォルダを使えるのは、ゲスト上でHostdrvドライバ（HOSTDRV.COM）を動かしているときだけです。NP2Aにはこのドライバは含まれておらず、アップストリームのNP2kaiでは`np2tool`にあります。パッケージのテストでは、設定が`np2a.ini`を通して正しく保存・復元されることと、コアがドライバから見えるとおりにフォルダの内容を一覧できること（8.3形式の名前、フォルダの外は含まない）を確認しています。ゲスト上でHOSTDRV.COMを使ってドライブをマウントすることと、読み込み・書き込み・削除の許可が実際に働くことは、テストでは確認していません。
+- **再開**：「設定」>「一般」>「マシンを終了時の状態から再開」（デフォルトはオフ）をオンにすると、NP2Aは終了時にマシンの状態を保存し、次回の起動時にその状態から続けます。ディスクイメージは元の場所にある必要があります。保存した状態は読み込んだ時点で削除されるため、その後の起動でまた同じ状態に戻ることはありません。読み込めない状態は破棄され、通知とともにマシンを最初から起動します。終了時にリセット待ちだった変更は、引き続きリセット待ちのままです。
+- **設定の読み込みと書き出し**：「ファイル」>「設定を書き出す…」は、マシンの設定を`np2a.ini`と同じ形式（セクション`[NP2A]`）でファイルに書き出します。書き出すのは、`np2a.ini`にある設定のうち非表示のものを除くすべてで、パス（フォントファイル、ハードディスクイメージ、共有フォルダ）も含みますが、キーボード配列などのアプリの設定は含みません。「ファイル」>「設定を読み込む…」は、このファイルか、Windows版NP2kaiのiniファイル（`[NekoProject21]`セクション、またはPC-9801版の`[NekoProjectII]`）を、UTF-8、BOM付きUTF-16、Shift_JISのいずれかで読み込みます。開くダイアログでは、`.ini`と`.npcfg`のファイルを選べます。コアは「設定」ウインドウでの変更と同じように各値を検査し、受け付けなかった値は一覧で示して元のままにします。パスは書き出したコンピュータのファイルを指しているため、同意した場合だけ読み込みます。共有フォルダの設定は読み込みません。NP2Aにないキーと非表示のキーはスキップし、その数を示します。Windows版のボタンの割り当て、方向パッド、再開のキー（`Joy1_btn`、`Joy1POVC`、`e_resume`）は、NP2Aのアプリの設定に反映されます。どちらのメニュー項目も、マシンの実行中にだけ使えます。
+- **ステータスバー**：ウインドウ下部のバーの左側には、数秒間の通知（ステートの保存、サウンドが使えないこと、コアからの情報など。VoiceOverが読み上げます。失敗は警告色で約10秒間表示され、全文はヘルプタグで確認できます）が表示され、通知がないときはマウスキャプチャのヒント、「一時停止中」、「ノーウェイト」、または保留中のリセットが表示されます。右側には、フロッピーディスクドライブ1と2（3と4はディスクが入っているとき）とそのアクセスランプ、ハードディスクのランプ（SASI/IDEとSCSIのすべてのハードディスク。接続中のイメージはヘルプタグに一覧表示されます）、CD-ROMドライブとそのランプ（CD-ROMドライブがあるマシンのみ）、速度とフレームレート、サウンド出力（サンプリングレート、消音）、CAPSとカナのロック、ロック中のSHIFT・CTRL・GRPH、マウスキャプチャが表示されます。ウインドウの幅が狭いときは、まずメッセージが短くなり、続いてフレームレート、サンプリングレート、ロックのランプ、サウンドとマウスの順に表示されなくなります。ランプはアクセスランプで、エミュレートしているマシンがそのドライブを読み書きするとコアが点灯させ、5フレーム（約90 ms）点灯したままにします。PC-98の画面の上には何も重ねて描画しません。「表示」>「ステータスバーを非表示」（⌘/）でバーを隠せます。フルスクリーンではPC-98の画面だけを表示します。バーを隠しているときとフルスクリーンのときは、通知とキャプチャのヒントはウインドウのサブタイトルに表示されます。「実際のサイズ」（⌘1）、「2倍のサイズ」（⌘2）、「3倍のサイズ」（⌘3）は、バーの有無にかかわらずPC-98の画面をちょうど1倍、2倍、3倍の大きさにし、「画面に合わせる」（⌘0）はディスプレイに収まる最大の大きさにします。バーを表示・非表示にしたときはPC-98の画面の大きさが変わらないようにウインドウのサイズが変わり、ウインドウのサイズを変えても縦横比は保たれます。
+- **設定**（⌘,）には8つのパネルがあり、Windows版NP2kaiのダイアログとメニューのスイッチをまとめています。
+  - 一般：ウインドウをDockにしまったときやNP2Aがバックグラウンドのときの一時停止、バックグラウンドでの消音、リセット前の確認、再開、ROMフォルダ（見つかったROMファイルを表示）、フォントファイル。
+  - マシン：機種、CPUの種類、ベースクロックと倍率、FPU、メモリ、起動（ITF、メモリチェックの高速化、16ビットのI/Oポートデコード）、カレンダー（Macの日時、または独自の日時）、PCI。
+  - ディスプレイ：フィルタ、縦横比、フルスクリーンでの整数倍の拡大、走査線、液晶モード、垂直同期に合わせた描画、ラスタパレット、グラフィックチップ、メモリのウェイトとラスタパレットのタイミング、Cirrus Logicのウインドウアクセラレータとそのオプション。
+  - サウンド：音量と消音、サウンドボード（「ボードのオプション…」では各ボードのジャンパとスイッチを設定でき、コアが選択を上書きする場合は、実際に使われる値が選択の下に表示されます）と、2つのボードがI/Oポート、割り込み、DMAチャンネルを共有する場合の注意、fmgen（コンパイルされている場合）、ミキサー、ビープ音、サンプリングレートとコアのバッファ。
+  - ドライブ：4つのIDEユニット（なし、ハードディスク、CD-ROM）とそのイメージ（NP2Aが開けないイメージには印が付き、ファイルを選択し直せます）、「IDEのオプション…」、SCSIのイメージ、CD-ROMドライブ、「新規ディスクイメージ…」、起動時にフロッピーディスクを入れ直す設定。
+  - 入力：キーボード、PC-98のキーボード（SHIFT・CTRL・GRPHのロック、キーをジョイスティックとして使用）、マウス、ゲームコントローラ（「ボタンの割り当て…」）。
+  - デバイス：MIDIボードのMPU-PC98IIとS-MPU、PC-9861Kシリアルボードとそのスイッチ、共有フォルダ。
+  - 詳細：Windows版NP2kaiがiniファイルだけに持っている設定（ディップスイッチとメモリスイッチ、BIOS、CPUID、ディスプレイ、サウンド、ドライブ、キーリピート、GP-IB、フォントの各オプション）と、CPUの種類、クロック倍率、メモリサイズ、I/Oポートマスクの元になる生の値。各行には説明と、`np2a.ini`のキー、デフォルト値、有効になるタイミングを示すヘルプタグがあり、デフォルトと異なる値になっているときは、デフォルトに戻すボタンが表示されます。検索フィールドで、名前、説明、キーから行を絞り込めます。NP2A独自の「マシンの設定を保存しない」（WindowsのREADONLY）と「大容量のハードディスクイメージを許可」（MAKELHDD：最大130,558 MBのNHDイメージ）もここにあります。
 
-### ROM files
+  マシンの設定は`np2a.ini`に保存され、範囲外の値は読み込み時に補正されます。一部の設定（音量、表示方法、走査線と液晶モード、キーボードのロックなど）はすぐに有効になり、それ以外は次のリセットで有効になります。その場合は、パネルに「今すぐリセット」が表示されます。各パネル下部の「デフォルトに戻す」は、そのパネルのマシンの設定とアプリの設定をデフォルト（`np2a.ini`がないマシンと同じく、コアのデフォルト）に戻します。リセット後に有効になる設定が含まれる場合は先に確認し（「詳細」パネルでは常に確認します）、ディスクイメージ、最近使った項目、ROMファイルは削除しません。「詳細」パネルに表示されていても、ほかのパネルが受け持つ設定は、そのパネルで元に戻ります。オプションのシートには、「ボードをデフォルトに戻す」などの専用のボタンがあります。`Docs/settings-map.tsv`には、Windows版NP2kaiと`np2a.ini`の各設定を、NP2Aのどこで設定できるかを記録しています（「アップストリームへの追従」を参照）。
+- **未対応の機能**：このビルドにない機能の項目は、「設定」で淡色表示（使用不可）になっています。「ディスプレイ」>「ウインドウアクセラレータのオプション…」の「アナログスイッチICを使用（リレー音）」、「サウンド」の「フロッピードライブのシーク音」と「シーク音の音量」、JastSound、「入力」の「マウスをキャプチャせずにPC-98のポインタを動かす」、「デバイス」のMIDI（出力、入力、音源、音量）、シリアルポートCOM1〜COM3、プリンタ、ネットワーク（LGY-98）のホスト側、「詳細」の「漢字のペースト」と「ディスクと同じフォルダのフロッピーイメージを一覧表示」です。MIDIボードとPC-9861Kは設定でき、ゲストからも認識されますが、Macには何も届きません。「詳細」のグラフィックチャージャ（`GRCG_EGC`）と16色ボード（`color16b`）の行はロックされています。NP2AのコアはPC-9821用のビルドなのでこれらを無視し、Windows版NP2kaiもPC-9821用のビルドではロックしているためです。「設定」>「マシン」>「FPU」では、DOSBoxの種類はこのビルドに含まれていないものとして表示され（コンパイルしているのはBerkeley SoftFloatだけです）、`NP2A_SB16=0`でビルドした場合は、Sound Blaster 16のボードも含まれていないものとして表示されます。
 
-Put the ROM files of your own PC-98 into the app's ROM folder (Help > Show ROM
-Folder in Finder, or Settings > General). Because the app is sandboxed, it is
-inside its container:
+### ROMファイル
+
+お手持ちのPC-98のROMファイルを、アプリのROMフォルダに入れてください（「ヘルプ」>「ROMフォルダをFinderに表示」、または「設定」>「一般」から開けます）。アプリはサンドボックス内で動作するため、ROMフォルダはアプリのコンテナ内にあります：
 
     ~/Library/Containers/io.github.shunnag.NP2A/Data/Library/Application Support/NP2A/ROMs/
 
-`bios.rom` and `font.rom` are recommended; `sound.rom`, `ide.rom` and the
-`2608_*.wav` rhythm samples are optional. Settings > General
-shows which ones were found. The same base folder holds `np2a.ini` and the
-state slots and the resume state (`States/`).
+`bios.rom`と`font.rom`を推奨します。`sound.rom`、`ide.rom`、リズム音源のサンプル`2608_*.wav`は任意です。どのファイルが見つかったかは、「設定」>「一般」で確認できます。同じベースフォルダには、`np2a.ini`と、ステートのスロットおよび再開用の状態（`States/`）も保存されます。
 
-### Self-test
+### セルフテスト
+
+次のコマンドは、ウインドウを開かずに、実際のセッション、Metalレンダラ、オーディオエンジン（消音）を動かします。
 
     NP2A.app/Contents/MacOS/NP2A --selftest <output-dir> [--frames N] [--floppy <image>]
         [--hdd <image>]... [--blank-hdd] [--base-dir <dir>] [--keys <script>] [--shot-every N]
         [--sample-rate HZ] [--switch-rate HZ@FRAME]
 
-runs the real session, Metal renderer and audio engine (muted) without a
-window. While the machine runs, the renderer presents into a `CAMetalLayer`
-that is in no window, driven by the main screen's display link with one draw
-request per refresh (up to 120 Hz; a 120 Hz timer instead when there is no
-screen or the link sends nothing within half a second), the same per-refresh path as the
-window's view: upload a newer frame, draw when something changed, present.
-At the end it writes `screen.png` (rendered offscreen by the same pipeline
-at the default window resolution) and `report.json`: frame rate overall and
-per second, speed, presentation counts, audio statistics with the peak and
-RMS level measured in the render callback before the mute (overall and per
-second), the text screen, core messages, the keys sent and the screenshots
-written.
+マシンの動作中、レンダラはどのウインドウにも属さない`CAMetalLayer`に表示します。メインスクリーンのディスプレイリンクに合わせて、リフレッシュごとに1回描画を要求します（最大120 Hz。ディスプレイがないとき、またはリンクから0.5秒以内に何も届かないときは、代わりに120 Hzのタイマーを使います）。これはウインドウのビューと同じリフレッシュごとの処理で、新しいフレームがあればアップロードし、変化があれば描画して表示します。終了時には、`screen.png`（同じパイプラインで、デフォルトのウインドウ解像度でオフスクリーン描画したもの）と`report.json`を書き出します。`report.json`には、全体と1秒ごとのフレームレート、速度、表示回数、オーディオの統計（消音の前にレンダリングコールバック内で測ったピークとRMSのレベル。全体と1秒ごと）、テキスト画面、コアのメッセージ、送ったキー、書き出したスクリーンショットが入ります。
 
-`statusBar` in `report.json` covers the window sizing and the status bar.
-After the run, the main window's screen and status bar (the same views and
-sizing code as the window) are laid out in a window with a toolbar that is
-never shown, sized as Actual Size and Double Size size the real window: at
-1x and 2x with the bar, at 1x without it, and at 1x after hiding the bar and
-after showing it again.
-`checks` lists the window content size and the Metal view's size each time,
-and the check fails unless the Metal view is exactly the picture at that
-scale. `barHit` names the view that a click on the bar reaches (it must not
-be the screen view). `sampler` reports what the bar's sampler saw during the
-run (samples, speed, frame rate, the floppy, hard disk and CD-ROM lamps it
-saw lit); in runs of 300 frames or more the check fails when it took no
-sample or saw no speed, or, with `--floppy`, never saw the drive 1 lamp lit
-while the machine booted from it, or, with hard disks and no floppy, never
-saw the hard disk lamp lit. `--blank-hdd` creates a blank 5 MB HDI in the
-output directory and attaches it first; without a floppy the BIOS reads its
-boot sector, which lights the lamp.
+`report.json`の`statusBar`は、ウインドウのサイズ調整とステータスバーを扱います。実行後、メインウインドウの画面とステータスバー（ウインドウと同じビューとサイズ調整のコード）を、表示されることのないツールバー付きのウインドウに配置し、「実際のサイズ」と「2倍のサイズ」が実際のウインドウに設定するのと同じサイズにします。サイズは、バーありの1倍と2倍、バーなしの1倍、バーを隠したあとの1倍と、再び表示したあとの1倍です。`checks`には、そのたびのウインドウのコンテンツサイズとMetalビューのサイズが入り、Metalビューがその倍率のPC-98の画面とちょうど同じ大きさでなければ失敗します。`barHit`は、バーをクリックしたときにクリックが届くビューの名前です（画面のビューであってはいけません）。`sampler`は、実行中にバーのサンプラが取得したもの（サンプル、速度、フレームレート、点灯を確認したフロッピーディスク・ハードディスク・CD-ROMのランプ）を報告します。300フレーム以上の実行では、サンプルを1つも取らなかったとき、速度を一度も得られなかったとき、`--floppy`を指定してそのフロッピーディスクから起動したのにドライブ1のランプの点灯を一度も確認しなかったとき、またはハードディスクを接続してフロッピーディスクを指定しなかったのに、ハードディスクのランプの点灯を一度も確認しなかったときに失敗します。`--blank-hdd`は、空の5 MBのHDIを出力ディレクトリに作成して最初に接続します。フロッピーディスクがなければBIOSがそのブートセクタを読むので、ランプが点灯します。
 
-`settingsDefaults` and `settingsRestore` cover Restore Defaults in the
-Settings window, with the window's own code and preferences kept in memory
-(never the user's). Right after the start, `settingsDefaults` checks that
-every pane is at its defaults and that the default CPUID settings match a
-CPU type preset, the one the core matches (skipped with `--base-dir` or a
-`--sample-rate` other than the default). After the run, `settingsRestore`
-changes, pane by pane, a setting that takes effect at once and one that takes
-effect at a reset (where the pane has them) and the pane's preferences, and
-restores the pane's defaults. The check fails unless only the second made a
-reset pending and made the window ask first, the pane's settings and
-preferences are then the defaults, and the attached hard disk images are the
-same; without `--base-dir` it also reads the `np2a.ini` it saved.
+`settingsDefaults`と`settingsRestore`は、「設定」ウインドウの「デフォルトに戻す」を、ウインドウ自体のコードと、メモリ上だけに置いたアプリの設定で検査します（ユーザの設定は使いません）。`settingsDefaults`は起動直後に、すべてのパネルがデフォルトになっていることと、CPUIDのデフォルト設定が、CPUの種類のプリセットのうちコアが該当すると判定するものと一致することを確認します（`--base-dir`を指定したとき、またはデフォルト以外の`--sample-rate`を指定したときは省略します）。実行後、`settingsRestore`はパネルごとに、すぐに有効になる設定とリセットで有効になる設定（そのパネルにある場合）と、パネルのアプリの設定を変更してから、パネルのデフォルトに戻します。リセットを保留にしてウインドウに確認させたのが2つ目の設定だけであること、戻したあとのパネルのマシンの設定とアプリの設定がデフォルトであること、接続しているハードディスクイメージが変わっていないことを、すべて満たさなければ失敗します。`--base-dir`を指定しない場合は、保存した`np2a.ini`も読み込んで確認します。
 
-After the run the self-test also checks, never with the user's preferences:
+実行後には、ユーザのアプリの設定を使わずに、次の項目も確認します：
 
-- `settingsAdvanced`: the Advanced pane has exactly one row for each setting
-  it owns or shows (as far as this build has it), each with an English title
-  and description and a Japanese translation of both.
-- `settingsPanes`: every pane in a Settings window that is never shown, on
-  simulated screens of three heights (the main screen's visible area, 800
-  and 700 points; Debug builds add one tall enough for whole panes, and the
-  Devices pane with both MIDI boards on), opened 271 points below the top of
-  the visible area. The check fails unless the window lies on the visible
-  area and the pane's footer (Restore Defaults) inside the window, and
-  unless searching the Advanced pane letter by letter leaves the window's
-  height alone; where the accessibility tree is built, each pane must be an
-  element named after it.
-- `boardSheets`: the Board Options sheet of every sound board that has
-  options must be 560 points wide and at most 720 tall, keep its size over
-  several layout passes, and be shorter for the PC-9801-86 than for the
-  86 + 118 (+ Sound Blaster 16) board.
-- `hardDiskMessage` (last, as it resets the machine): IDE #0 set to an
-  image that is then deleted must bring the core's "IDE#0 file open error"
-  at the reset, and NP2A's alert for it must name the file and the slot,
-  say that the file has gone, and offer Choose and Remove.
-- `menus`: View > Hide Status Bar must leave the preference alone in full
-  screen and show or hide the bar in a window, and the main menu must have
-  Drives > Drive Settings…, File > Import Settings… and Export Settings…,
-  and Machine > Kana Lock (enabled states and checkmarks are reported, not
-  checked).
-- `keyMapping`: some Mac key codes on JIS and ANSI keyboards must map to
-  the expected PC-98 keys, and releasing all keys must release them.
+- `settingsAdvanced`：「詳細」パネルに、そのパネルが受け持つ設定と表示する設定（このビルドにあるもの）ごとにちょうど1行あり、各行に英語のタイトルと説明、その両方の日本語訳があること。
+- `settingsPanes`：表示されることのない「設定」ウインドウのすべてのパネルを、3つの高さの仮想的な画面（メインスクリーンの表示可能領域、800ポイント、700ポイント。Debugビルドでは、パネル全体が収まる高さの画面と、MIDIボードを両方オンにした「デバイス」パネルが加わります）で、表示可能領域の上端から271ポイント下の位置に開きます。ウインドウが表示可能領域に収まること、パネルのフッタ（「デフォルトに戻す」）がウインドウ内にあること、「詳細」パネルで1文字ずつ検索してもウインドウの高さが変わらないことを、すべて満たさなければ失敗します。アクセシビリティツリーが構築される環境では、各パネルがそのパネル名の要素になっていなければなりません。
+- `boardSheets`：オプションのあるすべてのサウンドボードの「ボードのオプション…」のシートが、幅560ポイント、高さ720ポイント以下で、何度レイアウトしてもサイズが変わらず、PC-9801-86では86 + 118（+ Sound Blaster 16）のボードより高さが低いこと。
+- `hardDiskMessage`（マシンをリセットするため最後に実行）：IDE #0にイメージを設定してからそのイメージを削除すると、リセット時にコアの「IDE#0 file open error」が出て、NP2Aのアラートがファイルとスロットを示し、ファイルがなくなったことを伝え、ファイルを選択するボタンと取り外すボタンを示すこと。
+- `menus`：「表示」>「ステータスバーを非表示」が、フルスクリーンでは設定を変えず、ウインドウではバーを表示・非表示にすること。また、メインメニューに「ドライブ」>「ドライブ設定…」、「ファイル」>「設定を読み込む…」と「設定を書き出す…」、「マシン」>「カナロック」があること（有効かどうかとチェックマークは報告するだけで、確認はしません）。
+- `keyMapping`：JISとANSIのキーボードのいくつかのMacのキーコードが期待どおりのPC-98のキーに割り当てられ、すべてのキーを離すとそれらのキーも離されること。
 
-`statusBar` also reports `firstLaunchCentred`: the window placement of the
-first launch must be the middle of the screen.
+`statusBar`は`firstLaunchCentred`も報告します。初回起動時のウインドウの位置は、画面の中央でなければなりません。
 
-`intervals` in `report.json` has one entry per second of the run:
+`report.json`の`intervals`には、実行の1秒ごとに1つの項目があります：
 
-- `endFrame`: frames run when the interval ended; `frames`: frames run in
-  it; `seconds`: its real length; `framesPerSecond`: `frames / seconds`
-  (lower when the run stops at a key or screenshot frame inside it).
-- `framesPublished`: frames the session handed to the renderer (it hands
-  over a frame only when the picture changed, so a still screen gives 0).
-- `refreshes`, `uploads`, `draws`, `droppedPresents`: the renderer's
-  counts for the interval, as below (a frame published just before the
-  interval ends is uploaded in the next one).
-- `audioPeak`, `audioRMS`: level of the samples rendered in the interval,
-  linear (1.0 is full scale).
+- `endFrame`：区間の終了時までに実行したフレーム数。`frames`：区間内に実行したフレーム数。`seconds`：区間の実際の長さ。`framesPerSecond`：`frames / seconds`（キーやスクリーンショットのフレームで、区間の途中で実行が止まった場合は低くなります）。
+- `framesPublished`：セッションがレンダラに渡したフレーム数（画像が変わったときだけフレームを渡すので、静止した画面では0になります）。
+- `refreshes`、`uploads`、`draws`、`droppedPresents`：区間内のレンダラの回数（内容は下記のとおり。区間の終了直前に渡されたフレームは、次の区間でアップロードされます）。
+- `audioPeak`、`audioRMS`：区間内にレンダリングしたサンプルのレベル（リニア。1.0がフルスケール）。
 
-`renderer` holds the totals: `refreshes` (display refreshes the renderer
-was asked to draw for), `idleRefreshes` (nothing new to draw),
-`framesPublished`, `uploads` (frames copied into a texture),
-`framesNotShown` (published frames that the next one replaced before a
-refresh uploaded them), `draws` (pictures presented) and `droppedPresents`
-(refreshes with something new that drew nothing: `droppedBusy`, three draws
-still on the GPU, plus `droppedNoDrawable`), with `refreshSource` and
-`drawableSize`. The check fails when frames were published but none was
-uploaded, or nothing was presented. The layer is not on screen, so whether
-the window server would have shown each presented picture is not measured.
+`renderer`には合計が入ります：`refreshes`（レンダラが描画を求められたディスプレイのリフレッシュ回数）、`idleRefreshes`（新しく描画するものがなかった回数）、`framesPublished`、`uploads`（テクスチャにコピーしたフレーム数）、`framesNotShown`（リフレッシュでアップロードされる前に次のフレームに置き換えられた、渡されたフレームの数）、`draws`（表示した画像の数）、`droppedPresents`（新しい内容があったのに何も描画しなかったリフレッシュの回数。GPU上に描画がまだ3つ残っていた`droppedBusy`と、`droppedNoDrawable`の合計）、そして`refreshSource`と`drawableSize`です。フレームが渡されたのに1つもアップロードされなかったとき、または何も表示されなかったときは失敗します。レイヤは画面上にないため、表示した各画像をウインドウサーバが実際に表示したかどうかは測定しません。
 
-Options:
+オプション：
 
-- `--hdd` attaches hard disk images (repeatable: the IDE units set to hard
-  disk from the primary master on, then SCSI IDs 0-3) and resets.
-- `--base-dir` uses an existing base folder (`np2a.ini`, `ROMs/`) instead
-  of a throw-away one; its settings are read but not saved (the folder may
-  still gain `ROMs/README.txt`, `States/` and the generated font cache
-  `ROMs/font.tmp`, as in normal use).
-- `--keys` types a key script (see below) through the app's keyboard
-  controller and host key mapping, stopping the machine at the exact frames.
-- `--shot-every N` writes `frame-NNNNNN.png` (the PC-98 framebuffer) every
-  N frames.
-- `--sample-rate HZ` starts the core at HZ (11025, 22050, 44100, 48000,
-  88200 or 96000 Hz; default 44100, whatever `np2a.ini` holds).
-- `--switch-rate HZ@FRAME` sets the sample rate to HZ at FRAME as the
-  Settings window does (one of the rates it offers, which are those of
-  `--sample-rate`; the change is not saved) and resets the machine, as Reset Now
-  does. `audio.rateSwitch` in `report.json` holds the core's sample rate,
-  the audio output's rate and queue target, and the pacer's target before
-  and after the switch; the check fails when the output's rate differs from
-  the core's, the pacer's target from the output's, or the core's rate after
-  the switch from HZ. The machine reboots there, so leave enough frames after
-  FRAME (the test floppy's tone starts about 250 frames after a reset); the
-  audio statistics then cover the time since the switch. `audio` always has
-  `coreSampleRate` and `pacerTargetFrames` at the end of the run.
+- `--hdd`は、ハードディスクイメージを接続し（複数指定できます。ハードディスクに設定したIDEユニットにプライマリマスターから順に、続いてSCSI ID 0〜3）、リセットします。
+- `--base-dir`は、使い捨てのフォルダの代わりに既存のベースフォルダ（`np2a.ini`、`ROMs/`）を使います。設定は読み込みますが保存しません（通常の使用時と同じく、フォルダに`ROMs/README.txt`、`States/`、生成されたフォントキャッシュ`ROMs/font.tmp`が追加されることはあります）。
+- `--keys`は、アプリのキーボードコントローラとホストのキー割り当てを通してキースクリプト（下記参照）を入力し、正確なフレームでマシンを止めます。
+- `--shot-every N`は、Nフレームごとに`frame-NNNNNN.png`（PC-98のフレームバッファ）を書き出します。
+- `--sample-rate HZ`は、コアをHZ（11025、22050、44100、48000、88200、96000 Hz。デフォルトは、`np2a.ini`の値にかかわらず44100）で起動します。
+- `--switch-rate HZ@FRAME`は、FRAMEの時点で「設定」ウインドウと同じ方法でサンプリングレートをHZにし（ウインドウで選べるレート、つまり`--sample-rate`と同じもののいずれか。変更は保存しません）、「今すぐリセット」と同じようにマシンをリセットします。`report.json`の`audio.rateSwitch`には、切り替えの前後の、コアのサンプリングレート、オーディオ出力のレートとキューの目標、ペーサの目標が入ります。出力のレートがコアのレートと異なるとき、ペーサの目標が出力のものと異なるとき、または切り替え後のコアのレートがHZでないときに失敗します。マシンはそこで再起動するので、FRAMEのあとに十分なフレームを残してください（テスト用フロッピーディスクの音は、リセットの約250フレーム後に鳴り始めます）。この場合、オーディオの統計は切り替え以降の時間を対象にします。`audio`には常に、実行終了時の`coreSampleRate`と`pacerTargetFrames`が入ります。
 
-It exits 0 when every check passes, 1 when a check fails (also when the run
-does not reach its frames within 1.5 times their real time plus 10 seconds),
-2 on a setup error and 3 when it does not finish in time (1.5 times the
-frames' real time plus 50 seconds, which leaves room for the Settings window
-checks). The app is sandboxed, so every path must be inside its
-container (`~/Library/Containers/io.github.shunnag.NP2A/Data/`, for example
-its `tmp/` folder); Debug builds may also use `/private/tmp/`, Release
-builds may not.
+終了コードは、すべてのチェックに合格すると0、チェックに失敗すると1（そのフレーム数の実時間の1.5倍に10秒を加えた時間内に、実行がそのフレーム数に達しないときも1）、準備中のエラーでは2、時間内に終わらないときは3（フレーム数の実時間の1.5倍に50秒を加えた時間で、「設定」ウインドウのチェックのための余裕を含みます）です。アプリはサンドボックス内で動作するため、パスはすべてコンテナ（`~/Library/Containers/io.github.shunnag.NP2A/Data/`。たとえばその中の`tmp/`フォルダ）内でなければなりません。Debugビルドでは`/private/tmp/`も使えますが、Releaseビルドでは使えません。
 
-### Key scripts
+### キースクリプト
 
-`--keys` (self-test and `np2a-headless`) takes a comma-separated list of
-`FRAME:KEY[+HOLD]`, for example `600:RETURN,900:DOWN,905:z+40`: the key goes
-down when FRAME frames have run (about 56.4 per second) and stays down HOLD
-frames (default 6). Keys are PC-98 key names, case-insensitive: letters,
-digits, `ESC`, `RETURN`, `SPACE`, `TAB`, `BS`, `UP`, `DOWN`, `LEFT`,
-`RIGHT`, `SHIFT`, `CTRL`, `GRPH`, `CAPS`, `KANA`, `F1`-`F10`,
-`VF1`-`VF5`, `KP0`-`KP9`, `KPPLUS`, `KPMINUS`, `KPASTERISK`, `KPSLASH`,
-`KPEQUALS`, `KPCOMMA`, `KPPERIOD`, `STOP`, `COPY`, `HELP`, `HOME`,
-`ROLLUP`, `ROLLDOWN`, `INS`, `DEL`, `XFER`, `NFER`, `MINUS`, `CARET`,
-`YEN`, `AT`, `LBRACKET`, `RBRACKET`, `SEMICOLON`, `COLON`, `COMMA`,
-`PERIOD`, `SLASH`, `UNDERSCORE`, or a raw code `0x00`-`0x7f`. Hold SHIFT
-across another key for shifted characters (`100:SHIFT+12,102:1`).
-`np2a-headless --mouse` takes `FRAME:DX/DY` moves and `FRAME:L[+HOLD]` /
-`FRAME:R[+HOLD]` clicks in the same way.
+`--keys`（セルフテストと`np2a-headless`）には、`FRAME:KEY[+HOLD]`をカンマで区切ったリストを指定します。たとえば`600:RETURN,900:DOWN,905:z+40`のように指定すると、FRAMEフレーム（1秒あたり約56.4フレーム）を実行した時点でキーが押され、HOLDフレーム（デフォルトは6）の間押されたままになります。キーはPC-98のキー名で、大文字と小文字を区別しません：英字、数字、`ESC`、`RETURN`、`SPACE`、`TAB`、`BS`、`UP`、`DOWN`、`LEFT`、`RIGHT`、`SHIFT`、`CTRL`、`GRPH`、`CAPS`、`KANA`、`F1`〜`F10`、`VF1`〜`VF5`、`KP0`〜`KP9`、`KPPLUS`、`KPMINUS`、`KPASTERISK`、`KPSLASH`、`KPEQUALS`、`KPCOMMA`、`KPPERIOD`、`STOP`、`COPY`、`HELP`、`HOME`、`ROLLUP`、`ROLLDOWN`、`INS`、`DEL`、`XFER`、`NFER`、`MINUS`、`CARET`、`YEN`、`AT`、`LBRACKET`、`RBRACKET`、`SEMICOLON`、`COLON`、`COMMA`、`PERIOD`、`SLASH`、`UNDERSCORE`、または生のコード`0x00`〜`0x7f`。シフトした文字を入力するには、別のキーを押している間SHIFTを押したままにします（`100:SHIFT+12,102:1`）。`np2a-headless --mouse`は、同じ形式で`FRAME:DX/DY`の移動と、`FRAME:L[+HOLD]`/`FRAME:R[+HOLD]`のクリックを受け付けます。
 
-`swift run np2a-headless --write-test-floppy <path> [--tone HZ]` writes the
-small original boot floppy that the tests use: it shows a message on row 12,
-echoes typed characters on row 14, and with `--tone` starts the beeper.
+`swift run np2a-headless --write-test-floppy <path> [--tone HZ]`は、テストで使う小さな独自のブートフロッピーを書き出します。このフロッピーは12行目にメッセージを表示し、入力された文字を14行目にエコーし、`--tone`を指定するとビープ音を鳴らし始めます。
 
-## Build and test the package
+## パッケージのビルドとテスト
 
-    git submodule update --init Vendor/NP2kai   # its own submodules are not needed
+    git submodule update --init Vendor/NP2kai   # NP2kai自体のサブモジュールは不要
     swift build
     swift test
     swift run np2a-headless --frames 600 --output /tmp/boot.png
     swift build --triple arm64-apple-ios27.3 --sdk "$(xcrun --sdk iphoneos --show-sdk-path)" --target NP2Kit
 
-A clone made with `git clone --recurse-submodules` works too: the package
-excludes NP2kai's own submodules (the VST3 SDK and CMake modules), so none of
-their files is compiled or bundled.
+`git clone --recurse-submodules`で作ったクローンでも動作します。パッケージはNP2kai自体のサブモジュール（VST3 SDKとCMakeモジュール）を除外しているため、それらのファイルがコンパイルされたりバンドルされたりすることはありません。
 
-`np2a-headless --help` lists the options. By default it uses a throw-away base
-directory under the temporary directory, so it never writes into the
-repository, and runs as fast as it can (`--realtime` paces it). Besides
-`--fdd` it takes `--hdd` (repeatable), `--cd`, `--rom-dir`, `--keys`,
-`--mouse`, `--wav` (records all audio), `--shot-every N` with `--shot-dir`,
-and `--print-text`; its summary reports the audio peak and RMS level overall
-and per 1000 frames, so that a run shows whether the machine made a sound. The tests generate their disk images at run time in temporary
-directories, including a floppy-boot regression test with an original boot
-sector.
+`np2a-headless --help`でオプションを一覧表示できます。デフォルトでは一時ディレクトリの下にある使い捨てのベースディレクトリを使うため、リポジトリに書き込むことはありません。また、できるだけ速く実行します（`--realtime`を指定すると実時間に合わせます）。`--fdd`のほか、`--hdd`（複数指定可）、`--cd`、`--rom-dir`、`--keys`、`--mouse`、`--wav`（すべてのオーディオを録音）、`--shot-every N`と`--shot-dir`、`--print-text`を指定できます。終了時の概要には、全体と1000フレームごとのオーディオのピークとRMSのレベルが表示されるので、マシンが音を出したかどうかがわかります。テストはディスクイメージを実行時に一時ディレクトリに生成します。独自のブートセクタを使ったフロッピーディスクからの起動の回帰テストも含まれています。
 
-The fmgen FM sound generator (cisc's licence: free redistribution, consent
-needed for commercial use) is compiled by default. Build without it with
+FM音源ジェネレータのfmgen（ciscのライセンス：再配布は自由、商用利用には同意が必要）は、デフォルトでコンパイルされます。fmgenなしでビルドするには、次のようにします。
 
     NP2A_FMGEN=0 swift build
 
-which uses NP2's own OPN generator instead. Such builds still define
-SUPPORT_FMGEN, because upstream's `pccore.c` only builds correctly with it,
-but compile none of `sound/fmgen`: `Sources/NP2Core/port/nofmgen` and
-`np2a_nofmgen.c` stand in for the fmgen wrapper API, and the port keeps fmgen
-switched off.
+この場合は、代わりにNP2独自のOPNジェネレータを使います。アップストリームの`pccore.c`はSUPPORT_FMGENを定義しないと正しくビルドできないため、このビルドでもSUPPORT_FMGENは定義しますが、`sound/fmgen`のファイルは1つもコンパイルしません。`Sources/NP2Core/port/nofmgen`と`np2a_nofmgen.c`がfmgenのラッパーAPIの代わりになり、移植レイヤはfmgenをオフのままにします。
 
-The Sound Blaster 16 emulation is compiled by default too. Build without it
-with
+Sound Blaster 16のエミュレーションも、デフォルトでコンパイルされます。SB16なしでビルドするには、次のようにします。
 
     NP2A_SB16=0 swift build
 
-which leaves out SUPPORT_SOUND_SB16 and the SB16 sources
-(`NP2A-SB16-SOURCES` in `Package.swift`: `cbus/boardsb16.c`,
-`cbus/ct1741io.c`, `cbus/ct1745io.c`, `sound/ct1741c.c`,
-`sound/ct1741g.c`). Upstream does not compile without the define as it is,
-so `Sources/NP2Core/port/include/np2a_nosb16.h` declares the SB16 type and
-board IDs that a few unguarded lines name; it contains no SB16 code. In such
-a build `np2a_has_feature(NP2A_FEATURE_SB16)` is false, Settings lists the
-SB16 boards as not included and they cannot be chosen, a machine set to one
-runs without a sound board, and a state
-saved with an SB16 board does not load (the machine is reset, with an error
-message). Both switches can be combined; give each combination its own
-`--scratch-path` so that the builds do not replace each other's products.
-The `optionalFeaturesMatchTheBuild` test checks a build against its
-switches; to check a state from a build with SB16 in one without it, run
+この場合は、SUPPORT_SOUND_SB16とSB16のソース（`Package.swift`の`NP2A-SB16-SOURCES`：`cbus/boardsb16.c`、`cbus/ct1741io.c`、`cbus/ct1745io.c`、`sound/ct1741c.c`、`sound/ct1741g.c`）を除外します。アップストリームはそのままではこの定義なしでコンパイルできないため、ガードされていない数行が参照するSB16の型とボードIDを`Sources/NP2Core/port/include/np2a_nosb16.h`で宣言しています。このファイルにSB16のコードは含まれていません。このビルドでは`np2a_has_feature(NP2A_FEATURE_SB16)`がfalseになり、「設定」ではSB16のボードが含まれていないものとして表示されて選択できません。SB16のボードに設定したマシンはサウンドボードなしで動作し、SB16のボードで保存したステートは読み込めません（エラーメッセージとともにマシンがリセットされます）。2つのスイッチは組み合わせることができます。ビルドの成果物が互いに上書きされないように、組み合わせごとに別の`--scratch-path`を指定してください。`optionalFeaturesMatchTheBuild`テストは、ビルドがスイッチのとおりになっているかを確認します。SB16ありのビルドで保存したステートをSB16なしのビルドで確認するには、次のようにします。
 
     NP2A_TEST_SB16_STATE=/tmp/sb16.s0 swift test --filter optionalFeaturesMatchTheBuild
     NP2A_SB16=0 NP2A_TEST_SB16_STATE=/tmp/sb16.s0 swift test --scratch-path /tmp/np2a-nosb16 --filter optionalFeaturesMatchTheBuild
 
-The app's Xcode project uses the package as a local package, with both
-switches at their defaults.
+アプリのXcodeプロジェクトは、このパッケージをローカルパッケージとして使い、両方のスイッチをデフォルトのままにしています。
 
-## Layout
+## 構成
 
-- `Vendor/NP2kai`: upstream NP2kai as a pristine git submodule. Never edit it.
-- `Sources/NP2Core`: the core library target. `upstream` is a symlink to the
-  submodule; `port` holds the NP2A port layer; `include/NP2A.h` is the C
-  facade, the only interface Swift uses.
-- `Sources/NP2AudioRender`: the real-time audio render block (C; Swift cannot
-  run on the real-time audio thread).
-- `Sources/NP2Kit`: the cross-platform runtime: `Core` (facade wrapper),
-  `Session` (emulation thread, pacing, frame store), `Presentation` (Metal
-  renderer and the SwiftUI screen view), `Audio`, `Input` (keyboard, mouse,
-  game controllers) and `Library` (ROM folder, bookmarks, settings).
-- `Sources/np2a-headless`: the headless command-line tool (macOS).
-- `App/macOS`, `NP2A.xcodeproj`: the Mac app.
-- `Tests/NP2KitTests`: the package tests (Swift Testing).
-- `Scripts`: upstream-tracking, licence, settings-map and menu-map checks;
-  `make-app-icon.swift` draws the placeholder app icon.
-- `Notices/fmgen`: fmgen's licence readme and NP2kai's notes, shipped
-  unmodified as fmgen requires.
-- `Docs/port-contract.txt`: generated list of what the port layer must provide.
-- `Docs/settings-map.tsv`: where each Windows and NP2A setting is offered
-  (see `Scripts/check-settings-map`).
-- `Docs/menu-map.tsv`: what NP2A offers for each menu command of the
-  Windows version (see `Scripts/check-menu-map`).
+- `Vendor/NP2kai`：手を加えていないgitサブモジュールとしての、アップストリームのNP2kai。絶対に編集しないでください。
+- `Sources/NP2Core`：コアのライブラリターゲット。`upstream`はサブモジュールへのシンボリックリンク、`port`はNP2Aの移植レイヤ、`include/NP2A.h`はSwiftが使う唯一のインターフェイスであるCのファサードです。
+- `Sources/NP2AudioRender`：リアルタイムのオーディオレンダリングブロック（C。Swiftはリアルタイムのオーディオスレッドでは実行できないため）。
+- `Sources/NP2Kit`：クロスプラットフォームのランタイム。`Core`（ファサードのラッパー）、`Session`（エミュレーションスレッド、ペーシング、フレームストア）、`Presentation`（MetalレンダラとSwiftUIの画面ビュー）、`Audio`、`Input`（キーボード、マウス、ゲームコントローラ）、`Library`（ROMフォルダ、ブックマーク、設定）。
+- `Sources/np2a-headless`：ヘッドレスのコマンドラインツール（macOS）。
+- `App/macOS`、`NP2A.xcodeproj`：Macアプリ。
+- `Tests/NP2KitTests`：パッケージのテスト（Swift Testing）。
+- `Scripts`：アップストリームへの追従、ライセンス、設定の対応表、メニューの対応表のチェック。`make-app-icon.swift`は仮のアプリアイコンを描画します。
+- `Notices/fmgen`：fmgenのライセンスのreadmeとNP2kaiの注記。fmgenの求めに従い、変更せずに同梱しています。
+- `Docs/port-contract.txt`：移植レイヤが提供しなければならないものの一覧（生成されたもの）。
+- `Docs/settings-map.tsv`：Windows版とNP2Aの各設定をどこで設定できるか（`Scripts/check-settings-map`を参照）。
+- `Docs/menu-map.tsv`：Windows版の各メニューコマンドに対してNP2Aが何を提供しているか（`Scripts/check-menu-map`を参照）。
 
-## Tracking upstream
+## アップストリームへの追従
 
-`Scripts/bump-upstream` does the whole round:
+`Scripts/bump-upstream`で、一連の作業をすべて行います：
 
-    Scripts/bump-upstream                     # dry run against the tip of upstream's wx_alpha
-    Scripts/bump-upstream --ref pinned        # the checks against the current pin
-    Scripts/bump-upstream --ref <tag|commit>  # dry run against a given revision
-    Scripts/bump-upstream --apply [--commit]  # move the submodule on a new branch
+    Scripts/bump-upstream                     # アップストリームのwx_alphaの先端に対するドライラン
+    Scripts/bump-upstream --ref pinned        # 現在固定しているリビジョンに対するチェック
+    Scripts/bump-upstream --ref <tag|commit>  # 指定したリビジョンに対するドライラン
+    Scripts/bump-upstream --apply [--commit]  # 新しいブランチでサブモジュールを移動
 
-A dry run fetches upstream (unless `--no-fetch`), checks out the target in a
-temporary worktree of the committed HEAD, updates `np2a_upstream.h` there and
-runs `check-upstream-sources`, `swift build`, `check-licenses`,
-`port-contract` (showing the diff of `Docs/port-contract.txt`),
-`check-settings-map`, `check-menu-map` and `swift test`. It also lists the upstream commits that touch `wx/`, `sdl/`,
-`CMakeLists.txt` or `LICENSES/` and the compiled upstream sources that change.
-`--apply` does the same in this checkout on a new branch (`upstream/<hash>`);
-`--commit` commits the result if every check passes. It never pushes. See
-`Scripts/bump-upstream --help`.
+ドライランでは、アップストリームを取得し（`--no-fetch`を指定しない場合）、コミット済みのHEADから作った一時的なワークツリーで対象をチェックアウトし、そこで`np2a_upstream.h`を更新して、`check-upstream-sources`、`swift build`、`check-licenses`、`port-contract`（`Docs/port-contract.txt`の差分を表示）、`check-settings-map`、`check-menu-map`、`swift test`を実行します。また、`wx/`、`sdl/`、`CMakeLists.txt`、`LICENSES/`に触れるアップストリームのコミットと、変更されるコンパイル対象のアップストリームのソースを一覧表示します。`--apply`は、同じことをこのチェックアウトの新しいブランチ（`upstream/<hash>`）で行い、`--commit`は、すべてのチェックに合格した場合に結果をコミットします。プッシュはしません。詳しくは`Scripts/bump-upstream --help`を参照してください。
 
-What the checks cover:
+チェックの内容：
 
-1. `Scripts/check-upstream-sources` compares the source list and the defines
-   (the marked arrays at the top of `Package.swift`) with upstream's
-   CMakeLists.txt and reports any difference that
-   `Scripts/upstream-exclusions.txt` does not explain with a reason, and checks
-   that `NP2KAI_GIT_HASH` in `Sources/NP2Core/port/include/np2a_upstream.h`
-   names the submodule's revision.
-2. `Scripts/check-licenses` fails if a copyleft file or a forbidden define
-   would be compiled, if a built object contains code from such a file, or if
-   `THIRD-PARTY-NOTICES.md` no longer quotes the licences of what is compiled.
-3. `Scripts/port-contract` regenerates `Docs/port-contract.txt`; `git diff`
-   then shows API drift between the core and the port layer.
-4. `Scripts/check-settings-map` checks `Docs/settings-map.tsv`, which maps
-   every key of the Windows frontend's ini tables (`windows/ini.cpp` and the
-   tables of its other sections, read from the submodule's HEAD) and every
-   key of `np2a.ini` to where NP2A offers it: a Settings pane, the Advanced
-   pane, planned for a pane, gated on a feature NP2A lacks (the panes show
-   the controls they have for such keys disabled), not applicable on the Mac
-   (naming the Mac equivalent), dead or hidden. It fails on an unmapped or
-   stale key, on a read-only (PFRO) key, which is what "hidden" means on
-   Windows, not marked so, and on a dead or hidden status that does not match
-   the HIDDEN flags in `np2a_ini.c`; it prints how many keys have each status
-   and lists the keys still planned (none at present).
-5. `Scripts/check-menu-map` checks `Docs/menu-map.tsv`, which maps every
-   command of the Windows frontend's menus (the MENU blocks of every resource
-   script under `windows/resources`, and the commands `windows/menu.cpp`
-   and `windows/np2.cpp` add at run time) to what NP2A offers for it:
-   present (where), missing, or not applicable (why). It fails on an
-   unmapped or stale command and lists the missing ones.
+1. `Scripts/check-upstream-sources`は、ソースの一覧と定義（`Package.swift`の先頭にある、印の付いた配列）をアップストリームのCMakeLists.txtと比較し、`Scripts/upstream-exclusions.txt`で理由が説明されていない差異を報告します。また、`Sources/NP2Core/port/include/np2a_upstream.h`の`NP2KAI_GIT_HASH`がサブモジュールのリビジョンを指していることを確認します。
+2. `Scripts/check-licenses`は、コピーレフトのファイルや禁止された定義がコンパイルされる場合、ビルドしたオブジェクトにそうしたファイルのコードが含まれている場合、または`THIRD-PARTY-NOTICES.md`がコンパイル対象のライセンスを引用しなくなった場合に失敗します。
+3. `Scripts/port-contract`は`Docs/port-contract.txt`を再生成します。そのあと`git diff`で、コアと移植レイヤの間のAPIのずれがわかります。
+4. `Scripts/check-settings-map`は`Docs/settings-map.tsv`を検査します。この表は、Windows版のフロントエンドのiniテーブル（`windows/ini.cpp`とほかのセクションのテーブル。サブモジュールのHEADから読み込みます）のすべてのキーと、`np2a.ini`のすべてのキーを、NP2Aで設定できる場所に対応付けたものです。場所は、「設定」のパネル、「詳細」パネル、パネルに追加予定、NP2Aにない機能に依存（そのようなキーのコントロールがパネルにある場合は淡色表示）、Macでは該当なし（Macでの代わりを記載）、不使用、非表示のいずれかです。対応付けのないキーや古いキー、Windowsで「非表示」を意味する読み出し専用（PFRO）のキーなのにそう記されていないキー、`np2a_ini.c`のHIDDENフラグと一致しない「不使用」または「非表示」の状態があると失敗します。状態ごとのキーの数を表示し、まだ追加予定のキーを一覧表示します（現在はありません）。
+5. `Scripts/check-menu-map`は`Docs/menu-map.tsv`を検査します。この表は、Windows版のフロントエンドのメニューのすべてのコマンド（`windows/resources`の下にあるすべてのリソーススクリプトのMENUブロックと、`windows/menu.cpp`と`windows/np2.cpp`が実行時に追加するコマンド）を、NP2Aが提供するもの（あり（場所）、なし、該当なし（理由））に対応付けたものです。対応付けのないコマンドや古いコマンドがあると失敗し、ないコマンドを一覧表示します。
 
-## Continuous integration
+## 継続的インテグレーション
 
-CI is defined but **not enabled yet**: it needs self-hosted Apple silicon
-runners with the label `shunnag-arm64`, and none is registered for this
-repository. Until runners are registered, both workflows run only when
-started by hand (Actions > Run workflow), and such a run waits for a runner;
-nothing runs on push, pull request or schedule. Each workflow file keeps its
-intended triggers as a commented block to restore once runners exist.
+CIは定義済みですが、**まだ有効になっていません**。ラベル`shunnag-arm64`の付いたセルフホストのAppleシリコンのランナーが必要ですが、このリポジトリにはまだ1つも登録されていません。ランナーが登録されるまで、どちらのワークフローも手動で開始したとき（Actions > Run workflow）にだけ実行され、その実行はランナーを待ちます。プッシュ、プルリクエスト、スケジュールでは何も実行されません。各ワークフローファイルには、ランナーができたら戻す予定のトリガーを、コメントにしたブロックとして残してあります。
 
-- `.github/workflows/ci.yml`: the five checks, `swift build` and
-  `swift test` (intended: on push to main and on pull requests).
-- `.github/workflows/upstream-watch.yml`: a `bump-upstream` dry run against
-  upstream's tip with a summary on the job page (intended: weekly).
+- `.github/workflows/ci.yml`：5つのチェック、`swift build`、`swift test`（予定：mainへのプッシュとプルリクエストで実行）。
+- `.github/workflows/upstream-watch.yml`：アップストリームの先端に対する`bump-upstream`のドライランと、ジョブページへの概要の表示（予定：毎週）。
 
-The app is not built in CI. Until CI is enabled, run the checks and tests
-locally as described above.
+アプリはCIではビルドしません。CIが有効になるまでは、上記の手順でチェックとテストをローカルで実行してください。
 
-## Known issues
+## 既知の問題
 
-- Upstream's `diskdrv_hddbind()` loops over 8 SCSI units (`SCSIHDD_MAX`)
-  while `np2cfg.scsihdd` holds 4 paths, so at every reset it reads the
-  configuration fields after the array (`fontfile`, `biospath`,
-  `hdrvroot`, ...) as image paths for SCSI IDs 4–7, and opens any that names
-  a disk image. NP2A does not patch upstream: the port drops the resulting
-  "SCSI#4–7 file open error" messages, and the facade disconnects IDs 4–7
-  after every reset, frame and state load, so no image stays attached there
-  (`CoreFacadeTests.scsiUnitsFourToSevenStayDisconnected`). The rest of the
-  reset that opened such an image still saw it: if it was the only SCSI
-  disk, the SCSI interface stays installed, without disks, until the next
-  reset.
-- Linking prints "reducing alignment of section __DATA,__common". The core's
-  large global arrays are common symbols; the warning is harmless.
-- Serial, parallel and MIDI ports have no host side yet: the port's
-  `commng_create` returns a "no device" connection, so the guest can drive
-  the MIDI boards and the PC-9861K, but nothing reaches the Mac. Networking
-  (LGY-98) and host CD drives are not compiled.
-- New THD and VHD hard disk images contain only a header, as upstream's
-  disk creation code writes them; NHD and HDI images are allocated in full.
-  Booting a guest from a new THD or VHD image has not been tried.
+- アップストリームの`diskdrv_hddbind()`は8つのSCSIユニット（`SCSIHDD_MAX`）をループしますが、`np2cfg.scsihdd`が持つパスは4つだけです。そのため、リセットのたびに配列の後ろにある設定のフィールド（`fontfile`、`biospath`、`hdrvroot`など）をSCSI ID 4〜7のイメージのパスとして読み、ディスクイメージを指すものがあれば開きます。NP2Aはアップストリームにパッチを当てません。移植レイヤは、その結果出る「SCSI#4–7 file open error」のメッセージを破棄し、ファサードはリセット、フレーム、ステートの読み込みのたびにID 4〜7を切断するので、そこにイメージが接続されたままになることはありません（`CoreFacadeTests.scsiUnitsFourToSevenStayDisconnected`）。ただし、そのようなイメージを開いたリセットの残りの処理はそのイメージを認識しているため、それが唯一のSCSIディスクだった場合は、次のリセットまでSCSIインターフェイスがディスクなしで組み込まれたままになります。
+- リンク時に「reducing alignment of section __DATA,__common」と表示されます。コアの大きなグローバル配列がコモンシンボルであるためで、この警告は無害です。
+- シリアル、パラレル、MIDIの各ポートには、まだホスト側がありません。移植レイヤの`commng_create`は「デバイスなし」の接続を返すため、ゲストはMIDIボードとPC-9861Kを操作できますが、Macには何も届きません。ネットワーク（LGY-98）とホストのCDドライブはコンパイルしていません。
+- 新しいTHDとVHDのハードディスクイメージは、アップストリームのディスク作成コードが書き出すとおり、ヘッダだけを含みます。NHDとHDIのイメージは全体を確保します。新しいTHDやVHDのイメージからゲストを起動することは、まだ試していません。
 
-## Licence
+## ライセンス
 
-NP2A's own code is under the MIT licence (see `LICENSE`). The compiled
-upstream code is under BSD-style and MIT licences, plus cisc's fmgen licence
-when fmgen is enabled; see `THIRD-PARTY-NOTICES.md`, which the app also shows
-in its Acknowledgements window together with `Notices/`. No GPL or LGPL code
-is compiled into NP2A.
+NP2A自体のコードはMITライセンスです（`LICENSE`を参照）。コンパイルされるアップストリームのコードはBSD系ライセンスとMITライセンスで、fmgenを有効にした場合はこれにciscのfmgenライセンスが加わります。`THIRD-PARTY-NOTICES.md`を参照してください。このファイルは、`Notices/`の内容とともに、アプリの「謝辞」ウインドウにも表示されます。GPLまたはLGPLのコードは、NP2Aにはコンパイルされていません。
 
-Two build switches leave out code whose terms a distributor may want to
-avoid (see "Build and test the package"); `Scripts/check-licenses` checks
-built objects of either kind:
+ビルドスイッチが2つあり、配布者が避けたいと考える可能性のある条件のコードを除外できます（「パッケージのビルドとテスト」を参照）。`Scripts/check-licenses`は、どちらのスイッチでビルドしたオブジェクトも検査します：
 
-- `NP2A_FMGEN=0` leaves out fmgen, whose licence asks for consent before
-  commercial use.
-- `NP2A_SB16=0` leaves out the Sound Blaster 16 emulation (CT1741 DSP,
-  CT1745 mixer, SB16 board). That code comes from NP21/W, and its licence
-  changed over NP21/W's history (from GPL to BSD terms), so its provenance is
-  less clear-cut than that of the rest of the core; a distributor who wants
-  to be conservative can drop it. `Scripts/check-licenses` fails if an
-  object built this way contains any CT1741, CT1745 or SB16 board symbol.
+- `NP2A_FMGEN=0`は、fmgenを除外します。fmgenのライセンスは、商用利用の前に同意を得ることを求めています。
+- `NP2A_SB16=0`は、Sound Blaster 16のエミュレーション（CT1741 DSP、CT1745ミキサー、SB16ボード）を除外します。このコードはNP21/W由来で、そのライセンスはNP21/Wの歴史の中で（GPLからBSDの条件へ）変わってきたため、コアのほかの部分ほど出自がはっきりしていません。慎重を期したい配布者は、このコードを除外できます。このスイッチでビルドしたオブジェクトに、CT1741、CT1745、SB16ボードのシンボルが1つでも含まれていると、`Scripts/check-licenses`は失敗します。

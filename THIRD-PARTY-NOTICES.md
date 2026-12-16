@@ -1,5 +1,11 @@
 # Third-party notices
 
+NP2A自体はMITライセンスです（`LICENSE`を参照）。NP2CoreライブラリはNP2kaiの一部をコンパイルしており、NP2kaiはgitサブモジュール`Vendor/NP2kai`として特定のリビジョンに固定されています。このファイルには、NP2Aのビルドがコンパイルするサードパーティのコードのライセンスを、そのコードに限って記載しています。Package.swiftがコンパイルしないソース（`Scripts/upstream-exclusions.txt`を参照）はここでは扱っておらず、どのNP2Aのバイナリにも含まれていません。
+
+以下の各ライセンスは、NP2kaiのツリー内の、見出しに示したファイルから引用したものです。CP932で保存されていたファイルはUTF-8に変換し、行末の空白を削除しましたが、それ以外は原文のままです。`Scripts/check-licenses`は、引用したすべての行がツリーに残っていて、内容が一致していることを確認します。
+
+NP2Aのバイナリを配布する人は、これらの表記（fmgenをコンパイルしている場合は`Notices/fmgen`内のファイルも）を、そのバイナリとともに配布物に含めなければなりません。
+
 NP2A itself is under the MIT licence (see `LICENSE`). The NP2Core library
 compiles parts of NP2kai, pinned as the git submodule `Vendor/NP2kai`. This
 file lists the licences of the third-party code that the NP2A build compiles,
