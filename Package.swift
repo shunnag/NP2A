@@ -739,7 +739,8 @@ let package = Package(
     name: "NP2A",
     platforms: [.macOS("27.3"), .iOS("27.3")],
     products: [
-        .library(name: "NP2Core", targets: ["NP2Core"]),
+        .library(name: "NP2Kit", targets: ["NP2Kit"]),
+        .executable(name: "np2a-headless", targets: ["np2a-headless"]),
     ],
     targets: [
         // The emulator core: upstream NP2kai sources (through the upstream
@@ -759,6 +760,18 @@ let package = Package(
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("CoreText"),
             ]
+        ),
+        // Cross-platform Swift wrapper over the C facade.
+        .target(
+            name: "NP2Kit",
+            dependencies: ["NP2Core"],
+            path: "Sources/NP2Kit"
+        ),
+        // Headless command-line runner (macOS).
+        .executableTarget(
+            name: "np2a-headless",
+            dependencies: ["NP2Kit"],
+            path: "Sources/np2a-headless"
         ),
     ],
     cLanguageStandard: .gnu11,
