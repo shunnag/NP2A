@@ -49,6 +49,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor let model = AppModel()
     @MainActor private var terminating = false
 
+    /// The process hosts Xcode previews.
+    nonisolated static var isPreviewHost: Bool {
+        ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+    }
+
     @MainActor
     func applicationWillFinishLaunching(_ notification: Notification) {
         if SelfTest.isRequested {
@@ -62,12 +67,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SelfTest.run()
             return
         }
+        // Xcode runs the app to host its previews: the machine must not start
+        // there, as it would open the configured disks and images.
+        guard !Self.isPreviewHost else { return }
         Task { await model.start() }
     }
 
     @MainActor
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard !SelfTest.isRequested else { return }
+        guard !SelfTest.isRequested, !Self.isPreviewHost else { return }
         Task {
             // Files opened at launch wait for the core.
             while !model.session.isRunning && model.startupError == nil {

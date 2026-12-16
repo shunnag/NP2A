@@ -33,6 +33,8 @@ final class AppPreferences {
     var clickToCapture: Bool { didSet { save(clickToCapture, "clickToCapture") } }
     var gamepadMode: GamepadMode { didSet { save(gamepadMode.rawValue, "gamepadMode") } }
     var remountFloppies: Bool { didSet { save(remountFloppies, "remountFloppies") } }
+    /// The main window shows the status bar (not in full screen).
+    var showsStatusBar: Bool { didSet { save(showsStatusBar, "showsStatusBar") } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -56,6 +58,7 @@ final class AppPreferences {
         clickToCapture = bool("clickToCapture", true)
         gamepadMode = string("gamepadMode").flatMap(GamepadMode.init(rawValue:)) ?? .joystick
         remountFloppies = bool("remountFloppies", true)
+        showsStatusBar = bool("showsStatusBar", true)
     }
 
     private func save(_ value: Any, _ key: String) {

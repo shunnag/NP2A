@@ -1,0 +1,106 @@
+//
+// StatusBarSampler.swift: the status bar's sampled readouts.
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+import NP2Kit
+import SwiftUI
+
+/// The status bar's readouts of values that change up to once a frame
+/// (drive lamps, speed) or are not observable (the keyboard locks). While
+/// the bar is on screen, run(session:keyboard:) samples them at a fixed rate
+/// and stores only changes, so that SwiftUI updates just the item whose shown
+/// value changed, and at most at the sampling rate.
+@MainActor
+@Observable
+final class StatusBarSampler {
+    /// Access lamps of the floppy drives, bit n for drive n.
+    private(set) var floppyLamps: UInt8 = 0
+    private(set) var hardDiskLamp = false
+    private(set) var cdLamp = false
+    /// Emulation speed in percent.
+    private(set) var speedPercent = 0
+    /// Emulated frames per host second, to a tenth.
+    private(set) var framesPerSecond = 0.0
+    private(set) var capsLock = false
+    private(set) var kanaLock = false
+    /// Samples taken, and every floppy lamp seen lit (bit n for drive n),
+    /// for the self-test.
+    @ObservationIgnored private(set) var sampleCount = 0
+    @ObservationIgnored private(set) var floppyLampsSeen: UInt8 = 0
+
+    /// Lamps and locks are sampled 15 times a second. The core keeps a lamp
+    /// lit for six frames (about 0.1 s), so at normal speed no access is
+    /// missed.
+    static let interval: Duration = .milliseconds(66)
+    /// Speed and frame rate: every eighth sample, about twice a second.
+    static let numbersEvery = 8
+
+    init(floppyLamps: UInt8 = 0, hardDiskLamp: Bool = false, cdLamp: Bool = false, speedPercent: Int = 0,
+         framesPerSecond: Double = 0, capsLock: Bool = false, kanaLock: Bool = false) {
+        self.floppyLamps = floppyLamps
+        self.hardDiskLamp = hardDiskLamp
+        self.cdLamp = cdLamp
+        self.speedPercent = speedPercent
+        self.framesPerSecond = framesPerSecond
+        self.capsLock = capsLock
+        self.kanaLock = kanaLock
+    }
+
+    /// Samples until the task is cancelled.
+    func run(session: EmulatorSession, keyboard: KeyboardController) async {
+        while !Task.isCancelled {
+            sampleLamps(session.driveStatus)
+            if capsLock != keyboard.capsLock { capsLock = keyboard.capsLock }
+            if kanaLock != keyboard.kanaLock { kanaLock = keyboard.kanaLock }
+            if sampleCount % Self.numbersEvery == 0 {
+                let percent = Int((session.speed * 100).rounded())
+                let fps = (session.framesPerSecond * 10).rounded() / 10
+                if speedPercent != percent { speedPercent = percent }
+                if framesPerSecond != fps { framesPerSecond = fps }
+            }
+            sampleCount += 1
+            do {
+                try await Task.sleep(for: Self.interval, tolerance: .milliseconds(10))
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func sampleLamps(_ status: DriveStatus) {
+        var floppies: UInt8 = 0
+        for drive in 0..<4 where status.floppyAccess(drive) {
+            floppies |= 1 << UInt8(drive)
+        }
+        if floppyLamps != floppies { floppyLamps = floppies }
+        floppyLampsSeen |= floppies
+        // As in the toolbar (the core's hard disk bit lights for CD-ROM
+        // accesses too).
+        if hardDiskLamp != status.hardDiskAccess { hardDiskLamp = status.hardDiskAccess }
+        if cdLamp != status.cdAccess { cdLamp = status.cdAccess }
+    }
+
+    func isOn(_ lamp: StatusLampSource) -> Bool {
+        switch lamp {
+        case .floppy(let drive): floppyLamps & (1 << UInt8(drive)) != 0
+        case .hardDisk: hardDiskLamp
+        case .cd: cdLamp
+        case .capsLock: capsLock
+        case .kanaLock: kanaLock
+        }
+    }
+}
+
+/// What a lamp shows.
+enum StatusLampSource {
+    case floppy(Int), hardDisk, cd, capsLock, kanaLock
+
+    var color: Color {
+        switch self {
+        case .floppy, .capsLock, .kanaLock: .green
+        case .hardDisk, .cd: .orange
+        }
+    }
+}

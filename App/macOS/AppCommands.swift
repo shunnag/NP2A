@@ -70,6 +70,10 @@ struct AppCommands: Commands {
                 Text("4:3 Display").tag(AspectMode.fourByThree)
             }
             Divider()
+            Button(model.preferences.showsStatusBar ? "Hide Status Bar" : "Show Status Bar") {
+                model.preferences.showsStatusBar.toggle()
+            }
+            .keyboardShortcut("/")
         }
         CommandMenu("Machine") {
             Button(model.isPaused ? "Resume" : "Pause") { model.togglePause() }

@@ -1,5 +1,5 @@
 //
-// MainWindowView.swift: the main window: screen, toolbar, alerts.
+// MainWindowView.swift: the main window: screen, status bar, toolbar, alerts.
 //
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 //
@@ -14,12 +14,16 @@ struct MainWindowView: View {
     @State private var isFullScreen = false
     @State private var isDropTargeted = false
 
+    /// Full screen shows the picture only.
+    private var showsStatusBar: Bool { model.preferences.showsStatusBar && !isFullScreen }
+
     var body: some View {
-        screen
+        ScreenWithStatusBar(showsStatusBar: showsStatusBar) {
+            ScreenArea(renderer: model.renderer, input: model.input, startupError: model.startupError)
+        } statusBar: {
+            StatusBarView(model: model)
+        }
             .frame(minWidth: 320, minHeight: 200)
-            .background(.black)
-            .overlay(alignment: .top) { captureHint }
-            .overlay(alignment: .bottom) { bannerView }
             .overlay {
                 if isDropTargeted {
                     RoundedRectangle(cornerRadius: 8)
@@ -33,7 +37,7 @@ struct MainWindowView: View {
                 return !urls.isEmpty
             } isTargeted: { isDropTargeted = $0 }
             .navigationTitle(model.windowTitle)
-            .navigationSubtitle(model.windowSubtitle)
+            .modifier(WindowSubtitle(model: model, statusBarShown: showsStatusBar))
             .toolbar(id: "main") { MainToolbar(model: model) }
             .background(WindowAccessor(window: $window))
             .onChange(of: window) { _, window in configure(window) }
@@ -43,12 +47,24 @@ struct MainWindowView: View {
                 updateAspectRatio()
             }
             .onChange(of: model.preferences.filter) { _, _ in model.applyPreferences() }
+            .onChange(of: model.preferences.showsStatusBar) { _, shown in statusBarToggled(shown) }
             .onChange(of: model.session.runState) { _, _ in model.updateActivity() }
+            // The bar goes before the transition, so that it does not ride
+            // into full screen.
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { note in
+                if note.object as? NSWindow === window { enterFullScreen() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
-                if note.object as? NSWindow === window { setFullScreen(true) }
+                if note.object as? NSWindow === window { enterFullScreen() }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
-                if note.object as? NSWindow === window { setFullScreen(false) }
+                if note.object as? NSWindow === window { exitFullScreen() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { note in
+                if note.object as? NSWindow === window, !WindowSizing.isSettingFrame { updateAspectRatio() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndLiveResizeNotification)) { note in
+                if note.object as? NSWindow === window, !WindowSizing.isSettingFrame { fitToPicture() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .np2aZoom)) { note in
                 if let zoom = note.object as? Double { setZoom(zoom) }
@@ -83,124 +99,240 @@ struct MainWindowView: View {
             }
     }
 
-    @ViewBuilder private var screen: some View {
-        if let renderer = model.renderer {
-            EmulatorScreenView(renderer: renderer, input: model.input)
-                .accessibilityLabel("PC-98 screen")
-        } else {
-            ContentUnavailableView("Metal Unavailable", systemImage: "display.trianglebadge.exclamationmark",
-                                   description: Text("This Mac cannot show the emulated screen."))
-        }
-        if let error = model.startupError {
-            ContentUnavailableView("The Emulator Could Not Start", systemImage: "exclamationmark.triangle",
-                                   description: Text(error))
-                .background(.regularMaterial)
-        }
-    }
-
-    @ViewBuilder private var captureHint: some View {
-        if model.input.isMouseCaptured {
-            Label("Mouse captured. Press ⇧⌘M to release.", systemImage: "cursorarrow.rays")
-                .font(.callout)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.regularMaterial, in: Capsule())
-                .padding(.top, 8)
-                .transition(.opacity)
-                .allowsHitTesting(false)
-        }
-    }
-
-    @ViewBuilder private var bannerView: some View {
-        if let banner = model.banner {
-            HStack(spacing: 8) {
-                Image(systemName: "info.circle")
-                VStack(alignment: .leading) {
-                    Text(banner.title).font(.headline)
-                    Text(banner.message).font(.callout)
-                }
-                Button {
-                    model.banner = nil
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss")
-            }
-            .padding(10)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-            .padding(12)
-            .task(id: banner.id) {
-                try? await Task.sleep(for: .seconds(5))
-                if model.banner?.id == banner.id { model.banner = nil }
-            }
-        }
-    }
-
     private var alertBinding: Binding<Bool> {
         Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })
     }
 
     // MARK: Window
 
+    /// The picture's size at scale 1, in points.
+    private var picture: CGSize {
+        ScreenGeometry.displaySize(model.session.screenSize, aspect: model.preferences.aspect)
+    }
+
+    private func chrome(_ window: NSWindow) -> CGFloat {
+        WindowSizing.chrome(window, statusBar: model.preferences.showsStatusBar)
+    }
+
     private func configure(_ window: NSWindow?) {
         guard let window else { return }
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
         updateAspectRatio()
+        // The default or restored frame may not allow for the status bar:
+        // fit it once the toolbar is in place.
+        Task { fitToPicture() }
     }
 
-    private func setFullScreen(_ on: Bool) {
-        isFullScreen = on
-        model.renderer?.integerScaling = on && model.preferences.integerScalingInFullScreen
-        updateAspectRatio()
+    private func enterFullScreen() {
+        guard !isFullScreen else { return }
+        isFullScreen = true
+        model.renderer?.integerScaling = model.preferences.integerScalingInFullScreen
+    }
+
+    private func exitFullScreen() {
+        isFullScreen = false
+        model.renderer?.integerScaling = false
+        // The status bar may have been shown or hidden in full screen.
+        fitToPicture()
     }
 
     /// Keeps the window's screen area at the picture's aspect ratio while
     /// resizing (not in full screen, where the picture is letterboxed).
     private func updateAspectRatio() {
         guard let window, !isFullScreen else { return }
-        let size = ScreenGeometry.displaySize(model.session.screenSize, aspect: model.preferences.aspect)
-        guard size.width > 0, size.height > 0 else { return }
-        let chrome = toolbarHeight(window)
-        // contentAspectRatio covers the whole content view, which includes
-        // the toolbar area; resize increments keep the ratio of the screen.
-        window.contentAspectRatio = NSSize(width: size.width, height: size.height + chrome * size.width / max(window.frame.width, 1))
-        window.contentMinSize = NSSize(width: size.width / 2, height: size.height / 2 + chrome)
+        WindowSizing.constrain(window, picture: picture, chrome: chrome(window))
     }
 
-    private func toolbarHeight(_ window: NSWindow) -> CGFloat {
-        guard let contentView = window.contentView else { return 0 }
-        return max(0, contentView.frame.height - window.contentLayoutRect.height)
+    /// Gives the screen area the picture's exact aspect ratio.
+    private func fitToPicture() {
+        guard let window, !isFullScreen else { return }
+        WindowSizing.fit(window, picture: picture, chrome: chrome(window))
     }
 
     /// Resizes the window so that the screen shows at zoom x the picture's
     /// display size (0 = fit the screen).
     private func setZoom(_ zoom: Double) {
         guard let window, !isFullScreen else { return }
-        let picture = ScreenGeometry.displaySize(model.session.screenSize, aspect: model.preferences.aspect)
-        let chrome = toolbarHeight(window)
-        var target: NSSize
-        if zoom > 0 {
-            target = NSSize(width: picture.width * zoom, height: picture.height * zoom)
+        WindowSizing.zoom(window, picture: picture, chrome: chrome(window), factor: zoom, animate: true)
+    }
+
+    /// The window grows or shrinks by the bar, so that the picture keeps its
+    /// size. In full screen the bar is not shown; the window is fitted when
+    /// it leaves full screen.
+    private func statusBarToggled(_ shown: Bool) {
+        guard let window, !isFullScreen else { return }
+        WindowSizing.statusBarChanged(window, shown: shown, picture: picture)
+    }
+}
+
+/// The window's content below the toolbar: the screen, and the status bar
+/// under it. WindowSizing counts on this layout: the screen gets the whole
+/// height but StatusBarMetrics.height for the bar.
+struct ScreenWithStatusBar<Screen: View, StatusBar: View>: View {
+    let showsStatusBar: Bool
+    let screen: Screen
+    let statusBar: StatusBar
+
+    init(showsStatusBar: Bool, @ViewBuilder screen: () -> Screen, @ViewBuilder statusBar: () -> StatusBar) {
+        self.showsStatusBar = showsStatusBar
+        self.screen = screen()
+        self.statusBar = statusBar()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            screen
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if showsStatusBar {
+                statusBar
+                    .frame(height: StatusBarMetrics.height)
+            }
+        }
+    }
+}
+
+/// The emulated screen, or what stands in for it.
+struct ScreenArea: View {
+    let renderer: MetalScreenRenderer?
+    let input: InputController
+    let startupError: String?
+
+    var body: some View {
+        ZStack {
+            if let renderer {
+                EmulatorScreenView(renderer: renderer, input: input)
+                    .accessibilityLabel("PC-98 screen")
+            } else {
+                ContentUnavailableView("Metal Unavailable", systemImage: "display.trianglebadge.exclamationmark",
+                                       description: Text("This Mac cannot show the emulated screen."))
+            }
+            if let startupError {
+                ContentUnavailableView("The Emulator Could Not Start", systemImage: "exclamationmark.triangle",
+                                       description: Text(startupError))
+                    .background(.regularMaterial)
+            }
+        }
+        .background(.black)
+    }
+}
+
+/// The window subtitle (AppModel.windowSubtitle(statusBarShown:)), in a
+/// modifier of its own so that a notice updates only the subtitle.
+struct WindowSubtitle: ViewModifier {
+    let model: AppModel
+    let statusBarShown: Bool
+
+    func body(content: Content) -> some View {
+        content.navigationSubtitle(model.windowSubtitle(statusBarShown: statusBarShown))
+    }
+}
+
+/// Sizes the main window around the picture. The content view spans the
+/// whole window, the toolbar drawn over its top (outside
+/// contentLayoutRect); below the toolbar come the screen and, when shown,
+/// the status bar (ScreenWithStatusBar). The screen keeps the picture's
+/// aspect ratio. The self-test runs the same code.
+enum WindowSizing {
+    /// A resize of WindowSizing's own is under way (an animated one sends
+    /// resize notifications before it ends); the window's resize handlers
+    /// leave it alone.
+    private(set) static var isSettingFrame = false
+
+    /// Height of the title bar and toolbar inside the content view.
+    static func toolbarHeight(_ window: NSWindow) -> CGFloat {
+        guard let contentView = window.contentView else { return 0 }
+        return max(0, contentView.frame.height - window.contentLayoutRect.height)
+    }
+
+    /// Content height that is not screen: toolbar and status bar.
+    static func chrome(_ window: NSWindow, statusBar: Bool) -> CGFloat {
+        toolbarHeight(window) + (statusBar ? StatusBarMetrics.height : 0)
+    }
+
+    /// Keeps the screen area at the picture's aspect ratio while the person
+    /// resizes the window. contentAspectRatio covers the whole content view,
+    /// chrome included, so the ratio is exact only at the current width:
+    /// call this after every resize, and fit(_:picture:chrome:) when a
+    /// resize ends.
+    static func constrain(_ window: NSWindow, picture: CGSize, chrome: CGFloat) {
+        guard picture.width > 0, picture.height > 0 else { return }
+        let width = max(contentSize(window).width, 1)
+        window.contentAspectRatio = NSSize(width: picture.width, height: picture.height + chrome * picture.width / width)
+        window.contentMinSize = NSSize(width: picture.width / 2, height: picture.height / 2 + chrome)
+    }
+
+    /// Resizes the window so that the screen shows the picture at factor
+    /// times its size (0: as large as fits the screen).
+    static func zoom(_ window: NSWindow, picture: CGSize, chrome: CGFloat, factor: Double, animate: Bool) {
+        guard picture.width > 0, picture.height > 0 else { return }
+        let screen: CGSize
+        if factor > 0 {
+            screen = CGSize(width: picture.width * factor, height: picture.height * factor)
         } else {
             let visible = window.screen?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
-            let frameChrome = window.frame.height - (window.contentView?.frame.height ?? 0)
-            let available = NSSize(width: visible.width, height: visible.height - chrome - frameChrome)
-            target = ScreenGeometry.fit(picture, in: available).size
+            let available = NSSize(width: visible.width, height: visible.height - chrome - frameChrome(window))
+            screen = ScreenGeometry.fit(picture, in: available).size
         }
-        target.height += chrome
+        setContentSize(window, CGSize(width: screen.width, height: screen.height + chrome), animate: animate)
+        constrain(window, picture: picture, chrome: chrome)
+    }
+
+    /// Gives the screen area exactly the picture's aspect ratio at the
+    /// window's width, or, where that is too tall for the screen, the
+    /// largest picture that fits.
+    static func fit(_ window: NSWindow, picture: CGSize, chrome: CGFloat) {
+        guard picture.width > 0, picture.height > 0 else { return }
+        let content = contentSize(window)
+        var screen = CGSize(width: content.width, height: content.width * picture.height / picture.width)
+        if let visible = window.screen?.visibleFrame.size {
+            let room = visible.height - chrome - frameChrome(window)
+            if screen.height > room {
+                screen = ScreenGeometry.fit(picture, in: CGSize(width: content.width, height: room)).size
+            }
+        }
+        let target = CGSize(width: screen.width, height: screen.height + chrome)
+        if abs(target.width - content.width) > 0.25 || abs(target.height - content.height) > 0.25 {
+            setContentSize(window, target, animate: false)
+        }
+        constrain(window, picture: picture, chrome: chrome)
+    }
+
+    /// The status bar was shown or hidden: the window grows or shrinks by
+    /// the bar's height so that the picture keeps its size (where the
+    /// screen has no room for that, the picture shrinks to fit).
+    static func statusBarChanged(_ window: NSWindow, shown: Bool, picture: CGSize) {
+        let content = contentSize(window)
+        let change = shown ? StatusBarMetrics.height : -StatusBarMetrics.height
+        setContentSize(window, CGSize(width: content.width, height: content.height + change), animate: false)
+        fit(window, picture: picture, chrome: chrome(window, statusBar: shown))
+    }
+
+    private static func contentSize(_ window: NSWindow) -> CGSize {
+        window.contentRect(forFrameRect: window.frame).size
+    }
+
+    /// Window height outside the content view (none with a full-size
+    /// content view).
+    private static func frameChrome(_ window: NSWindow) -> CGFloat {
+        window.frame.height - contentSize(window).height
+    }
+
+    /// Resizes the window's content, keeping the top left corner where it
+    /// is, as far as the screen allows.
+    private static func setContentSize(_ window: NSWindow, _ size: CGSize, animate: Bool) {
         let aspect = window.contentAspectRatio
         window.contentAspectRatio = .zero
-        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: target))
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
         frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
         if let visible = window.screen?.visibleFrame {
             frame.origin.x = min(max(frame.origin.x, visible.minX), max(visible.maxX - frame.width, visible.minX))
             frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
         }
-        window.setFrame(frame, display: true, animate: true)
+        isSettingFrame = true
+        window.setFrame(frame, display: true, animate: animate)
+        isSettingFrame = false
         window.contentAspectRatio = aspect
-        updateAspectRatio()
     }
 }
 

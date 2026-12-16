@@ -7,8 +7,10 @@
 import AppKit
 import Foundation
 import Metal
+import MetalKit
 import NP2Kit
 import QuartzCore
+import SwiftUI
 
 /// Runs the real session, renderer and audio output for a number of frames
 /// without any window or interaction, then writes screen.png (rendered by
@@ -18,7 +20,9 @@ import QuartzCore
 /// the renderer presents every display refresh into a CAMetalLayer that is
 /// in no window, the same per-refresh path as the window's view. Audio runs
 /// muted at the mixer; its level is measured in the render callback before
-/// the mute. Without --base-dir the base directory is a fresh temporary one,
+/// the mute. Afterwards the main window's screen and status bar are laid out
+/// in a window that is never shown, to check the window sizing (the
+/// "statusBar" section). Without --base-dir the base directory is a fresh temporary one,
 /// so user settings are untouched; with it, settings are read but not saved.
 ///
 /// The app is sandboxed: every path must be inside the app's container
@@ -129,6 +133,10 @@ enum SelfTest {
         }
         return options
     }
+
+    /// Runs of at least this many frames (about five seconds) check what the
+    /// status bar's sampler saw.
+    static let samplerCheckFrames = 300
 
     /// Real-time seconds the run may take: the frames at the PC-98's
     /// 56.4 Hz with 50 % slack, plus start-up.
@@ -421,6 +429,11 @@ enum SelfTest {
         let runStart = ContinuousClock.now
         let deadline = runStart + .seconds(timeLimit(frames: options.frames))
         var pausedTime = Duration.zero
+        // The status bar's sampler, as the window runs it.
+        let statusSampler = StatusBarSampler()
+        let statusTask = Task { @MainActor in
+            await statusSampler.run(session: session, keyboard: keyboard)
+        }
         driver?.start()
         session.resume()
         for stop in stops.sorted() {
@@ -472,6 +485,7 @@ enum SelfTest {
             }
         }
         samplerTask.cancel()
+        statusTask.cancel()
         driver?.stop()
         let framesPublished = session.frameStore.sequence &- startSequence
         let presentation = renderer?.statistics
@@ -610,9 +624,156 @@ enum SelfTest {
         report["keyMapping"] = ["checks": keyChecks.count + 1, "failures": keyFailures]
         failures += keyFailures
 
+        // Window sizing with the status bar, after the timed run, and what
+        // the bar's sampler saw during it.
+        var statusBar = await statusBarCheck(session: session, failures: &failures)
+        statusBar["sampler"] = [
+            "samples": statusSampler.sampleCount,
+            "speedPercent": statusSampler.speedPercent,
+            "framesPerSecond": statusSampler.framesPerSecond,
+            "floppyLampsSeen": Int(statusSampler.floppyLampsSeen),
+        ]
+        // A run of a few seconds is long enough for the sampler to see the
+        // speed and, booting from a floppy, the drive 1 lamp; shorter runs
+        // only report what it saw.
+        if options.frames >= samplerCheckFrames {
+            if statusSampler.sampleCount == 0 || statusSampler.speedPercent == 0 {
+                failures.append("status bar sampler: \(statusSampler.sampleCount) samples, speed \(statusSampler.speedPercent) %")
+            }
+            if options.floppy != nil, statusSampler.floppyLampsSeen & 1 == 0 {
+                failures.append("status bar sampler: never saw the drive 1 lamp lit while booting from the floppy")
+            }
+        }
+        report["statusBar"] = statusBar
+
         await session.stop()
         report["totalSeconds"] = seconds(ContinuousClock.now - started)
         return finish(report: report, failures: failures, output: options.output)
+    }
+
+    /// Lays out the main window's content (ScreenWithStatusBar with the
+    /// screen view and a status bar, as in the window) in a window with a
+    /// toolbar that is never shown, sizes it with WindowSizing as View >
+    /// Actual Size and Double Size do, and checks that the Metal view is
+    /// exactly the picture at that scale: at 1x and 2x with the status bar,
+    /// at 1x without it, and after hiding and showing the bar again at 1x
+    /// (the picture keeps its size). Also reports the view that a click on the bar would hit.
+    private static func statusBarCheck(session: EmulatorSession, failures: inout [String]) async -> [String: Any] {
+        let picture = ScreenGeometry.displaySize(session.screenSize, aspect: .squarePixels)
+        var report: [String: Any] = [
+            "height": StatusBarMetrics.height,
+            "pictureSize": [picture.width, picture.height],
+        ]
+        guard let renderer = try? MetalScreenRenderer(frameStore: session.frameStore) else {
+            failures.append("status bar check: no Metal renderer")
+            return report
+        }
+        // What the screen view sends to the keyboard (Caps Lock when it
+        // takes focus) goes nowhere.
+        let input = InputController(keyboard: KeyboardController(mapping: KeyMapping(layout: .jis)) { _, _ in })
+        let sampler = StatusBarSampler()
+        func content(statusBar: Bool) -> ScreenWithStatusBar<ScreenArea, StatusBarContent> {
+            ScreenWithStatusBar(showsStatusBar: statusBar) {
+                ScreenArea(renderer: renderer, input: input, startupError: nil)
+            } statusBar: {
+                StatusBarContent(message: nil,
+                                 floppies: [FloppyStatus(drive: 0, name: nil), FloppyStatus(drive: 1, name: nil)],
+                                 cd: nil, audio: AudioStatus(sampleRate: 44_100, isMuted: true, isUnavailable: false),
+                                 isRunning: false, mouse: MouseStatus(isCaptured: false, clickToCapture: true),
+                                 sampler: sampler)
+            }
+        }
+        let hosting = NSHostingView(rootView: content(statusBar: true))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.toolbar = NSToolbar(identifier: "NP2ASelfTest")
+        window.toolbarStyle = .unified
+        window.contentView = hosting
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        report["toolbarHeight"] = WindowSizing.toolbarHeight(window)
+
+        var checks: [[String: Any]] = []
+        func check(_ name: String, statusBar: Bool, factor: Double, expected: CGSize) async -> CGSize? {
+            let size = await metalViewSize(in: hosting)
+            let content = window.contentRect(forFrameRect: window.frame).size
+            checks.append([
+                "name": name, "statusBar": statusBar, "zoom": factor,
+                "windowContent": [content.width, content.height],
+                "metalView": size.map { [$0.width, $0.height] } ?? [],
+                "expected": [expected.width, expected.height],
+            ])
+            if size != expected {
+                failures.append("status bar check \(name): Metal view \(size.map { "\($0.width) x \($0.height)" } ?? "missing"), "
+                                + "expected \(expected.width) x \(expected.height)")
+            }
+            return size
+        }
+        for (factor, statusBar) in [(1.0, true), (2.0, true), (1.0, false)] {
+            hosting.rootView = content(statusBar: statusBar)
+            WindowSizing.zoom(window, picture: picture, chrome: WindowSizing.chrome(window, statusBar: statusBar),
+                              factor: factor, animate: false)
+            let expected = CGSize(width: picture.width * factor, height: picture.height * factor)
+            _ = await check("\(Int(factor))x \(statusBar ? "with" : "without") the bar", statusBar: statusBar,
+                            factor: factor, expected: expected)
+        }
+        // View > Hide Status Bar at 1x: the window shrinks by the bar.
+        hosting.rootView = content(statusBar: true)
+        WindowSizing.zoom(window, picture: picture, chrome: WindowSizing.chrome(window, statusBar: true),
+                          factor: 1, animate: false)
+        _ = await metalViewSize(in: hosting)
+        hosting.rootView = content(statusBar: false)
+        WindowSizing.statusBarChanged(window, shown: false, picture: picture)
+        _ = await check("1x after hiding the bar", statusBar: false, factor: 1, expected: picture)
+        // View > Show Status Bar: the window grows by the bar.
+        hosting.rootView = content(statusBar: true)
+        WindowSizing.statusBarChanged(window, shown: true, picture: picture)
+        _ = await check("1x after showing the bar", statusBar: true, factor: 1, expected: picture)
+        report["checks"] = checks
+
+        // A click on the middle of the bar: the view it hits must not take
+        // keyboard focus from the screen.
+        let barPoint = NSPoint(x: window.contentRect(forFrameRect: window.frame).width / 2, y: StatusBarMetrics.height / 2)
+        let hit = hosting.hitTest(hosting.superview?.convert(barPoint, from: nil) ?? barPoint)
+        report["barHit"] = [
+            "view": hit.map { String(describing: type(of: $0)) } ?? "none",
+            "isMetalView": hit is MTKView,
+            "acceptsFirstResponder": hit?.acceptsFirstResponder ?? false,
+        ]
+        if hit is MTKView {
+            failures.append("status bar check: a click on the bar reaches the screen view")
+        }
+        report["shown"] = true
+        return report
+    }
+
+    /// Size of the Metal view in points, once the layout has settled (nil if
+    /// there is none). Stops the view's own drawing.
+    private static func metalViewSize(in root: NSView) async -> CGSize? {
+        var last: CGSize?
+        for _ in 0..<50 {
+            root.layoutSubtreeIfNeeded()
+            if let view = metalView(in: root) {
+                view.isPaused = true
+                let size = view.convert(view.bounds, to: nil).size
+                if size == last, size.width > 0 { return size }
+                last = size
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return last
+    }
+
+    private static func metalView(in view: NSView) -> MTKView? {
+        if let metal = view as? MTKView { return metal }
+        for subview in view.subviews {
+            if let metal = metalView(in: subview) { return metal }
+        }
+        return nil
     }
 
     /// The sample rates the audio path runs at: the core's, the audio

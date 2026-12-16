@@ -4,6 +4,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 //
 
+import Accessibility
 import AppKit
 import NP2Kit
 import Observation
@@ -15,6 +16,17 @@ struct Notice: Identifiable, Equatable {
     var title: String
     var message: String
     var isError: Bool
+    /// SF Symbol shown with it in the status bar.
+    var symbol = "info.circle"
+
+    /// Title and message on one line (window subtitle, VoiceOver).
+    var summary: String {
+        message.isEmpty ? title : "\(title) — \(Self.singleLine(message))"
+    }
+
+    static func singleLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline).joined(separator: " ")
+    }
 }
 
 /// Owns the session and everything around it: presentation, input, files,
@@ -32,8 +44,9 @@ final class AppModel {
 
     /// Modal alert (errors).
     var alert: Notice?
-    /// Non-modal banner (information).
-    var banner: Notice?
+    /// Information shown for a few seconds (post(_:)): in the status bar,
+    /// or in the window subtitle while the bar is hidden.
+    private(set) var notice: Notice?
     /// Reset confirmation pending.
     var confirmReset = false
     /// Offer to reset after attaching a hard disk.
@@ -49,6 +62,10 @@ final class AppModel {
     @ObservationIgnored private var pasteTask: Task<Void, Never>?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var messageTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+
+    /// How long a notice stays.
+    static let noticeDuration: Duration = .seconds(5)
 
     init() {
         input = InputController(mapping: KeyMapping(layout: .ansi))
@@ -80,8 +97,9 @@ final class AppModel {
         }
         await moveToOfferedSampleRate()
         if session.audioError != nil {
-            banner = Notice(title: String(localized: "Audio Unavailable"),
-                            message: String(localized: "The emulator runs without sound."), isError: false)
+            post(Notice(title: String(localized: "Audio Unavailable"),
+                        message: String(localized: "The emulator runs without sound."), isError: false,
+                        symbol: "speaker.slash"))
         }
         for (slot, url) in restored {
             switch slot {
@@ -123,6 +141,7 @@ final class AppModel {
     func shutdown() async {
         pasteTask?.cancel()
         messageTask?.cancel()
+        noticeTask?.cancel()
         gamepad.stop()
         input.focusLost()
         await session.stop()
@@ -356,8 +375,9 @@ final class AppModel {
         Task {
             do {
                 try await session.saveState(to: url)
-                banner = Notice(title: String(localized: "State Saved"),
-                                message: String(localized: "Saved to slot \(slot)."), isError: false)
+                post(Notice(title: String(localized: "State Saved"),
+                            message: String(localized: "Saved to slot \(slot)."), isError: false,
+                            symbol: "checkmark.circle"))
             } catch {
                 show(error)
             }
@@ -429,10 +449,22 @@ final class AppModel {
                 if alert == nil, let message = session.takePendingMessage() {
                     let notice = Notice(title: message.title.isEmpty ? String(localized: "NP2A") : message.title,
                                         message: message.text, isError: message.level == .error)
-                    if message.level == .info { banner = notice } else { alert = notice }
+                    if message.level == .info { post(notice) } else { alert = notice }
                 }
                 try? await Task.sleep(for: .milliseconds(200))
             }
+        }
+    }
+
+    /// Shows a notice for noticeDuration and has VoiceOver read it.
+    func post(_ notice: Notice) {
+        self.notice = notice
+        AccessibilityNotification.Announcement(notice.summary).post()
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.noticeDuration)
+            guard !Task.isCancelled, let self, self.notice?.id == notice.id else { return }
+            self.notice = nil
         }
     }
 
@@ -473,10 +505,41 @@ final class AppModel {
         return "NP2A"
     }
 
-    var windowSubtitle: String {
+    /// Paused or No Wait. While the status bar is hidden (or in full
+    /// screen), first the notice and the mouse capture hint, which the bar
+    /// shows otherwise.
+    func windowSubtitle(statusBarShown: Bool) -> String {
+        if !statusBarShown {
+            if let notice { return notice.summary }
+            if input.isMouseCaptured { return String(localized: "Mouse captured. Press ⇧⌘M to release.") }
+        }
         if session.runState == .paused { return String(localized: "Paused") }
         if session.speedMode == .noWait { return String(localized: "No Wait") }
         return ""
+    }
+
+    // MARK: Status bar
+
+    /// The status bar's message: the notice; else the mouse capture hint,
+    /// Paused or a pending reset; else none.
+    var statusMessage: StatusMessage? {
+        if let notice {
+            return StatusMessage(id: notice.id.uuidString, symbol: notice.symbol, title: notice.title,
+                                 detail: notice.message.isEmpty ? nil : Notice.singleLine(notice.message),
+                                 isProminent: true)
+        }
+        if input.isMouseCaptured {
+            return StatusMessage(id: "mouseCaptured", symbol: "cursorarrow.rays",
+                                 title: String(localized: "Mouse captured. Press ⇧⌘M to release."), isProminent: true)
+        }
+        if isPaused {
+            return StatusMessage(id: "paused", symbol: "pause.circle", title: String(localized: "Paused"))
+        }
+        if resetPending {
+            return StatusMessage(id: "resetPending", symbol: "arrow.counterclockwise.circle",
+                                 title: String(localized: "Changes take effect when the machine is reset."))
+        }
+        return nil
     }
 
     // MARK: System events

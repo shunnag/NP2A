@@ -41,10 +41,25 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   other keys a Mac keyboard lacks. Edit > Paste as Keystrokes types the
   clipboard's ASCII text.
 - **Mouse:** Machine > Capture Mouse (⇧⌘M) or a click on the screen captures
-  the mouse; ⇧⌘M or switching to another app releases it.
+  the mouse; ⇧⌘M or switching to another app releases it. The status bar says
+  so while it is captured.
 - **Game controllers** drive the PC-98 joystick port or keyboard keys
   (Settings > Input).
 - **State slots:** Machine > Save State / Load State, ten slots.
+- **Status bar:** the bar at the bottom of the window shows, on the left, a
+  notice for a few seconds (state saved, sound unavailable, information from
+  the core; VoiceOver reads it out), else the mouse capture hint, Paused or a
+  pending reset; on the right, floppy drives 1 and 2 (3 and 4 while they hold
+  a disk) with their access lamps, the hard disk lamp, the CD-ROM drive and
+  its lamp (on machines that have one), speed and frame rate, sound output
+  (sample rate, muted), the CAPS and カナ locks and mouse capture; where the
+  window is narrow it drops the less important items. Nothing is drawn over
+  the picture. View > Hide Status Bar (⌘/) hides it; full screen shows only
+  the picture. While the bar is hidden, and in full screen, notices and the
+  capture hint go to the window subtitle. Actual Size (⌘1), Double Size (⌘2)
+  and Triple Size (⌘3) make the picture exactly 1x, 2x or 3x with or without
+  the bar; showing or hiding the bar resizes the window so that the picture
+  keeps its size, and resizing keeps its aspect ratio.
 - **Settings** (⌘,): machine (model, CPU clock, memory, FPU), display (filter,
   aspect ratio, scanlines, LCD), sound (board, volumes, sample rate, buffer,
   fmgen), drives, input and files. Machine settings are stored in `np2a.ini`;
@@ -81,6 +96,21 @@ per second, speed, presentation counts, audio statistics with the peak and
 RMS level measured in the render callback before the mute (overall and per
 second), the text screen, core messages, the keys sent and the screenshots
 written.
+
+`statusBar` in `report.json` covers the window sizing and the status bar.
+After the run, the main window's screen and status bar (the same views and
+sizing code as the window) are laid out in a window with a toolbar that is
+never shown, sized as Actual Size and Double Size size the real window: at
+1x and 2x with the bar, at 1x without it, and at 1x after hiding the bar and
+after showing it again.
+`checks` lists the window content size and the Metal view's size each time,
+and the check fails unless the Metal view is exactly the picture at that
+scale. `barHit` names the view that a click on the bar reaches (it must not
+be the screen view). `sampler` reports what the bar's sampler saw during the
+run (samples, speed, frame rate, the floppy lamps it saw lit); in runs of
+300 frames or more the check fails when it took no sample or saw no speed,
+or, with `--floppy`, never saw the drive 1 lamp lit while the machine booted
+from it.
 
 `intervals` in `report.json` has one entry per second of the run:
 
