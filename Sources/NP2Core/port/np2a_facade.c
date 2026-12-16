@@ -32,6 +32,11 @@
 #include <cpucore.h>
 #include <sound/s98.h>
 #include <sound/sound.h>
+#include <sound/fmboard.h>
+#include <sound/beep.h>
+#include <io/iocore.h>
+#include <font/font.h>
+#include <vram/palettes.h>
 #include <vram/scrndraw.h>
 #if defined(SUPPORT_WAB)
 #include <wab/wab.h>
@@ -166,6 +171,28 @@ static BOOL valid_rate(uint32_t rate)
 }
 
 /*
+ * The core reads np2cfg.samplingrate not only in sound_init(), which creates
+ * the sound stream at that rate (at launch, and at a reset only when
+ * soundrenewal is set), but also whenever it creates a sound chip: fmgen's
+ * opna_reset() at every reset and the OPL3 boards at every reset and state
+ * load. A chip created at another rate than the stream's plays off pitch by
+ * the ratio of the two. So SampleHz edits np2a_sample_rate_setting, and only
+ * np2a_reset() copies it to np2cfg.samplingrate, together with restarting the
+ * stream: np2cfg.samplingrate equals the stream's rate at all other times,
+ * guest-initiated resets and state loads included.
+ */
+UINT32 np2a_sample_rate_setting;
+
+/* Applies the SampleHz setting; an unusable value becomes fallback. */
+static void apply_sample_rate_setting(UINT32 fallback)
+{
+	if (!valid_rate(np2a_sample_rate_setting)) {
+		np2a_sample_rate_setting = fallback;
+	}
+	np2cfg.samplingrate = np2a_sample_rate_setting;
+}
+
+/*
  * Builds without fmgen (NP2A_FMGEN=0) still compile the core with
  * SUPPORT_FMGEN (see Package.swift) but contain no fmgen code, only the
  * no-ops in np2a_nofmgen.c, so the core must never switch fmgen on. The core
@@ -247,7 +274,7 @@ static void apply_config(const np2a_config *config)
 		np2cfg.EXTMEM = (UINT16)MIN(config->memory_mb, 0xffffu);
 	}
 	if (config->sample_rate != 0) {
-		np2cfg.samplingrate = config->sample_rate;
+		np2a_sample_rate_setting = config->sample_rate;
 	}
 }
 
@@ -336,11 +363,15 @@ np2a_result np2a_initialize(const np2a_config *config)
 	initgetfile(modulefile, sizeof(modulefile));
 
 	pccore_setdefault();
+	np2a_sample_rate_setting = np2cfg.samplingrate;
 	memset(&np2oscfg, 0, sizeof(np2oscfg));
 	if (config->load_settings) {
 		initload();
 	}
 	apply_config(config);
+	/* An np2a.ini edited by hand can hold any SampleHz; the core would run
+	   without sound at a rate sound_create() rejects. */
+	apply_sample_rate_setting(44100);
 	keep_fmgen_off();
 	s_save_settings = config->save_settings ? TRUE : FALSE;
 
@@ -423,9 +454,31 @@ void np2a_reset(void)
 	}
 	pccore_cfgupdate();
 	keep_fmgen_off();
+	/*
+	 * Redo what upstream does only in pccore_init(), so that a reset applies
+	 * the settings and ROM-folder files as a relaunch does:
+	 * - the sound stream and generators: soundrenewal makes pccore_reset()
+	 *   run sound_term() and sound_init(), at the SampleHz setting, with the
+	 *   volumes and seek sound settings, and reloading the rhythm samples
+	 *   (2608_*.wav);
+	 * - the font: the ROM folder's font.rom or other font files (gaiji
+	 *   included, as at a launch);
+	 * - the LCD palette (LCD_MODE, BG_COLOR, FG_COLOR) and the skip-line
+	 *   brightness table (skplight).
+	 * bios.rom, sound.rom, ide.rom and key.txt are read by pccore_reset()
+	 * itself.
+	 */
+	apply_sample_rate_setting(np2cfg.samplingrate);
+	soundrenewal = 1;
+	font_initialize();
+	font_load(np2cfg.fontfile, TRUE, np2cfg.fontface);
+	pal_makelcdpal();
+	pal_makeskiptable();
 	pccore_reset();
 	disconnect_phantom_scsi_units();
 	np2a_sysmng_reset();
+	/* Frames queued before the reset may be at the old rate. */
+	np2a_sound_discard();
 	s_frames_since_reset = 0;
 }
 
@@ -892,6 +945,60 @@ np2a_result np2a_state_save(const char *path)
 	return (ret == STATFLAG_SUCCESS) ? NP2A_OK : NP2A_ERROR_IO;
 }
 
+/*
+ * The CS4231's playback rates as cs4231c.c derives them for step12 (its
+ * tables are static there): crystal / 64 (24.576 MHz, 16.9344 MHz) over
+ * divider / 64, selected by the play format register (I8) bits 0 and 1-3.
+ */
+extern CS4231CFG cs4231cfg;
+static const UINT32 s_cs4231_xtal64[2] = {24576000 / 64, 16934400 / 64};
+static const UINT8 s_cs4231_div64[8] = {
+	3072 / 64, 1536 / 64, 896 / 64, 768 / 64, 448 / 64, 384 / 64, 512 / 64, 2560 / 64
+};
+
+/*
+ * A state file holds a few values that upstream derived from the sample rate
+ * of the core that saved it and does not derive again when it loads the
+ * state, so a state saved at another rate plays them off pitch by the ratio
+ * of the two rates. This derives them again for the stream's rate, as the
+ * register writes that set them would have:
+ * - fmgen's OPNA chips (their state records hold the rate; np2a_fmgen.cpp);
+ * - the CS4231's resampling step (cs4231.step12; its play format register
+ *   write sets it, cs4231c.c), when the guest had set a format;
+ * - the beeper's tone step (g_beep.hz, beep_hzset()), from PIT counter 1.
+ * Upstream derives the rest again itself: the 86 PCM's steps
+ * (pcm86gen_update() in flagload_fm()), the OPNA ADPCM's (adpcm_update() in
+ * opna_sfload()), the ymfm OPL3's output rate (YMF262FlagLoad()), the
+ * TMS3631's tones (board14_allkeymake()), and the generators the state holds
+ * only the registers of (opngen, psggen, rhythm, oplgen), which
+ * fmboard_bind() rebuilds at the current rate. Pending sound events (the
+ * beeper's and the CS4231 DMA's) keep the timing they were scheduled with
+ * until they next run.
+ */
+static void follow_rate_after_state_load(void)
+{
+#if !defined(NP2A_WITHOUT_FMGEN)
+	if (enable_fmgen) {
+		UINT i;
+		/* The clock is the one opna_reset() gives OPNA_Init(). */
+		for (i = 0; i < OPNA_MAX; i++) {
+			if (g_opna[i].fmgen != NULL) {
+				np2a_fmgen_follow_rate(g_opna[i].fmgen, OPNA_CLOCK * 2, soundcfg.rate);
+			}
+		}
+	}
+#endif
+	/* step12 is 0 after a reset until the guest sets a play format. */
+	if ((cs4231.step12 != 0) && (cs4231cfg.rate != 0)) {
+		UINT8 format = cs4231.reg.datafmt;
+		UINT32 r = s_cs4231_xtal64[format & 1] / s_cs4231_div64[(format >> 1) & 7];
+		cs4231.step12 = (r << 12) / cs4231cfg.rate;
+	}
+	/* Last: beep_hzset() runs sound_sync(), which mixes the audio due so
+	   far with every generator. */
+	beep_hzset(pit.ch[1].value);
+}
+
 np2a_result np2a_state_load(const char *path)
 {
 	char info[1024];
@@ -943,6 +1050,7 @@ np2a_result np2a_state_load(const char *path)
 	if (ret == STATFLAG_FAILURE) {
 		return NP2A_ERROR_FAILED;
 	}
+	follow_rate_after_state_load();
 	scrndraw_redraw();
 	np2a_scrn_init();
 	return NP2A_OK;
@@ -1003,10 +1111,21 @@ np2a_result np2a_setting_get(const char *key, char *buf, size_t buf_size)
 
 np2a_result np2a_setting_set(const char *key, const char *value)
 {
+	UINT32 rate;
+
 	if ((key == NULL) || (value == NULL)) {
 		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
-	return (np2a_ini_set(key, value) == SUCCESS) ? NP2A_OK : NP2A_ERROR_INVALID_ARGUMENT;
+	rate = np2a_sample_rate_setting;
+	if (np2a_ini_set(key, value) != SUCCESS) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if ((np2a_sample_rate_setting != rate) && !valid_rate(np2a_sample_rate_setting)) {
+		/* SampleHz takes only the rates np2a_config.sample_rate takes. */
+		np2a_sample_rate_setting = rate;
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	return NP2A_OK;
 }
 
 np2a_result np2a_settings_save(void)

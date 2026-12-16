@@ -123,7 +123,8 @@ typedef struct np2a_config {
 	    with SUPPORT_LARGE_MEMORY). UINT32_MAX = keep. */
 	uint32_t memory_mb;
 	/** Audio sample rate: 11025, 22050, 44100, 48000, 88200 or 96000;
-	    0 = keep (default 44100). */
+	    0 = keep (np2a.ini's SampleHz; 44100 if missing or not one of
+	    these). Sets the SampleHz setting too. */
 	uint32_t sample_rate;
 	/** Read settings from np2a.ini in base_dir (default true). */
 	bool load_settings;
@@ -178,7 +179,12 @@ bool np2a_has_feature(np2a_feature feature);
 
 /**
  * Hardware reset. Settings changed through np2a_setting_set() that need a
- * reset (most machine settings) take effect here.
+ * reset (most machine settings) take effect here, as they would at a new
+ * np2a_initialize(): the sample rate (SampleHz) with the whole sound stream
+ * and the volumes, and the files of the ROM directory (bios.rom, the font
+ * ROM, sound.rom, ide.rom, the rhythm samples, key.txt). The audio sample
+ * rate can change here; audio queued before the reset is dropped (the next
+ * np2a_audio_pull() skips it).
  *
  * Upstream binds SCSI IDs 4-7 at a reset from the settings stored after the
  * four SCSI paths (fontfile, biospath, hdrvroot, ...); the facade
@@ -241,7 +247,15 @@ np2a_result np2a_get_framebuffer(np2a_framebuffer *fb);
 
 /* ---- audio -------------------------------------------------------------- */
 
-/** Sample rate of the audio produced by the core (0 if not initialised). */
+/** Sample rate of the audio produced by the core (0 if not initialised).
+    Changes only at np2a_initialize() and np2a_reset(). A state load keeps
+    it: what the state holds that was derived from the rate it was saved at
+    is derived again for this rate (fmgen's OPNA chips, the CS4231's
+    resampling step and the beeper's tone by the facade; the 86 PCM, the
+    OPNA ADPCM, the ymfm OPL3, the TMS3631 and the register-rebuilt
+    generators by the core itself), so a state saved at another rate plays
+    at its pitch. Sound events pending in the state keep the timing they were
+    scheduled with until they next run. */
 uint32_t np2a_audio_sample_rate(void);
 
 /**
@@ -514,7 +528,9 @@ size_t np2a_setting_count(void);
 const char *np2a_setting_key(size_t index);
 /** Writes the value of key into buf as text (truncated to buf_size). */
 np2a_result np2a_setting_get(const char *key, char *buf, size_t buf_size);
-/** Parses value and stores it. */
+/** Parses value and stores it. SampleHz takes only the rates
+    np2a_config.sample_rate takes (NP2A_ERROR_INVALID_ARGUMENT otherwise,
+    keeping the old value) and is applied at the next np2a_reset(). */
 np2a_result np2a_setting_set(const char *key, const char *value);
 /** Writes all settings to np2a.ini in the base directory now. */
 np2a_result np2a_settings_save(void);

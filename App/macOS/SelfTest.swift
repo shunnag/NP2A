@@ -44,6 +44,12 @@ enum SelfTest {
           --keys SCRIPT     scripted keys, FRAME:KEY[+HOLD],... (as np2a-headless),
                             typed through the app's keyboard controller
           --shot-every N    write frame-NNNNNN.png every N frames
+          --sample-rate HZ  start the core at HZ (11025, 22050, 44100, 48000, 88200
+                            or 96000; default 44100)
+          --switch-rate HZ@FRAME
+                            at FRAME, set the sample rate to HZ (\(rateChoices)) as the
+                            Settings window does and reset the machine, then check
+                            that the audio output, the core and the pacer agree
         Paths must be in the app container, or (Debug builds) under /private/tmp.
         """
 
@@ -55,6 +61,15 @@ enum SelfTest {
         var baseDirectory: URL?
         var keys = KeyScript(events: [])
         var shotEvery = 0
+        var sampleRate: UInt32 = 44100
+        var rateSwitch: (rate: UInt32, frame: UInt64)?
+    }
+
+    /// The rates the core starts at (np2a_config.sample_rate).
+    nonisolated static let coreRates: [UInt32] = [11025, 22050, 44100, 48000, 88200, 96000]
+    /// The rates --switch-rate takes: those the Settings window offers.
+    nonisolated static var rateChoices: String {
+        MachineSettings.sampleRateChoices.map(String.init).joined(separator: ", ")
     }
 
     enum ParseError: Error {
@@ -92,10 +107,25 @@ enum SelfTest {
             case "--shot-every":
                 guard let n = Int(try value(arg)), n > 0 else { throw ParseError.message("--shot-every needs a positive number") }
                 options.shotEvery = n
+            case "--sample-rate":
+                guard let hz = UInt32(try value(arg)), coreRates.contains(hz) else {
+                    throw ParseError.message("--sample-rate needs one of \(coreRates.map(String.init).joined(separator: ", "))")
+                }
+                options.sampleRate = hz
+            case "--switch-rate":
+                let parts = try value(arg).split(separator: "@", maxSplits: 1).map(String.init)
+                guard parts.count == 2, let hz = UInt32(parts[0]), MachineSettings.sampleRateChoices.contains(hz),
+                      let frame = UInt64(parts[1]), frame > 0 else {
+                    throw ParseError.message("--switch-rate needs HZ@FRAME, HZ one of \(rateChoices), FRAME > 0")
+                }
+                options.rateSwitch = (hz, frame)
             default:
                 // Ignore what the system adds (for example -NSDocumentRevisionsDebugMode).
                 if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
             }
+        }
+        if let change = options.rateSwitch, change.frame >= UInt64(options.frames) {
+            throw ParseError.message("--switch-rate: FRAME must be below --frames (\(options.frames))")
         }
         return options
     }
@@ -246,7 +276,7 @@ enum SelfTest {
         var configuration = library.configuration()
         configuration.loadSettings = options.baseDirectory != nil
         configuration.saveSettings = false
-        configuration.sampleRate = 44100
+        configuration.sampleRate = options.sampleRate
 
         let session = EmulatorSession()
         let renderer: MetalScreenRenderer?
@@ -320,10 +350,14 @@ enum SelfTest {
         if options.shotEvery > 0 {
             stops.formUnion(stride(from: UInt64(options.shotEvery), to: frames, by: options.shotEvery))
         }
+        if let change = options.rateSwitch {
+            stops.insert(change.frame)
+        }
         stops.insert(frames)
         var keyLog: [[String: Any]] = []
         var shots: [String] = []
         var stepIndex = 0
+        var rateSwitch: [String: Any]?
 
         // Once a second: frames per second, presentation and the audio level.
         let sampler = Sampler()
@@ -333,6 +367,7 @@ enum SelfTest {
             var lastFrames = startFrames
             var lastTime = ContinuousClock.now
             var lastStats = session.audio?.statistics
+            var lastOutput = session.audio.map(ObjectIdentifier.init)
             var lastPresentation = renderer?.statistics
             var lastSequence = startSequence
             _ = session.audio?.takeIntervalPeak()
@@ -360,6 +395,12 @@ enum SelfTest {
                     lastPresentation = now
                 }
                 if let output = session.audio {
+                    if ObjectIdentifier(output) != lastOutput {
+                        // A reset started a new output; its statistics start
+                        // at zero.
+                        lastOutput = ObjectIdentifier(output)
+                        lastStats = nil
+                    }
                     let stats = output.statistics
                     let peak = Double(output.takeIntervalPeak()) / 32768
                     let rms = AudioOutput.Statistics.rms(
@@ -411,6 +452,9 @@ enum SelfTest {
                                "down": step.isDown, "path": path])
                 stepIndex += 1
             }
+            if let change = options.rateSwitch, stop == change.frame {
+                rateSwitch = await switchSampleRate(session, to: change.rate, atFrame: stop, failures: &failures)
+            }
             if options.shotEvery > 0, stop % UInt64(options.shotEvery) == 0 {
                 let url = options.output.appending(path: String(format: "frame-%06llu.png", stop))
                 do {
@@ -455,11 +499,20 @@ enum SelfTest {
 
         // Audio, measured in the render callback before the mute.
         var audio: [String: Any] = ["requested": true, "muted": true]
+        let finalRates = await audioRates(session)
+        audio["coreSampleRate"] = finalRates["coreSampleRate"]
+        audio["pacerTargetFrames"] = finalRates["pacerTargetFrames"]
+        if let rateSwitch {
+            audio["rateSwitch"] = rateSwitch
+        }
         if let output = session.audio {
             let stats = output.statistics
             audio["started"] = true
             audio["sampleRate"] = output.sampleRate
             audio["targetQueuedFrames"] = output.targetQueuedFrames
+            if rateSwitch != nil {
+                audio["statisticsSince"] = "the rate switch (the reset started a new output)"
+            }
             audio["deviceLatencySeconds"] = output.deviceLatency
             audio["renderedFrames"] = stats.renderedFrames
             audio["pulledFrames"] = stats.pulledFrames
@@ -560,6 +613,77 @@ enum SelfTest {
         await session.stop()
         report["totalSeconds"] = seconds(ContinuousClock.now - started)
         return finish(report: report, failures: failures, output: options.output)
+    }
+
+    /// The sample rates the audio path runs at: the core's, the audio
+    /// output's and the queue level the pacer aims for.
+    private static func audioRates(_ session: EmulatorSession) async -> [String: Any] {
+        var rates: [String: Any] = [
+            "coreSampleRate": (try? await session.perform { $0.audioSampleRate }) ?? 0,
+            "pacerTargetFrames": session.audioTargetFrames,
+        ]
+        if let output = session.audio {
+            rates["outputSampleRate"] = output.sampleRate
+            rates["outputTargetFrames"] = output.targetQueuedFrames
+        }
+        return rates
+    }
+
+    /// Checks that the audio output runs at the core's rate and the pacer
+    /// aims for its queue level; adds a failure (named after when) if not.
+    private static func checkRates(_ rates: [String: Any], when: String, failures: inout [String]) {
+        let core = rates["coreSampleRate"] as? Int ?? 0
+        let pacer = rates["pacerTargetFrames"] as? Int ?? 0
+        if let output = rates["outputSampleRate"] as? Int {
+            if output != core {
+                failures.append("\(when): audio output at \(output) Hz, core at \(core) Hz")
+            }
+            if let target = rates["outputTargetFrames"] as? Int, pacer != target {
+                failures.append("\(when): pacer aims for \(pacer) frames, the audio output for \(target)")
+            }
+        } else if pacer != 0 {
+            failures.append("\(when): pacer aims for \(pacer) frames without an audio output")
+        }
+    }
+
+    /// Changes the sample rate as the Settings window does (the changed
+    /// machine settings written to the core, not saved), then resets as its
+    /// Reset Now button does, and reports the rates before and after.
+    private static func switchSampleRate(_ session: EmulatorSession, to rate: UInt32, atFrame frame: UInt64,
+                                         failures: inout [String]) async -> [String: Any] {
+        var report: [String: Any] = ["requestedSampleRate": rate, "frame": frame]
+        let output = session.audio
+        let before = await audioRates(session)
+        report["before"] = before
+        checkRates(before, when: "before the rate switch", failures: &failures)
+        if let output {
+            let stats = output.statistics
+            report["statisticsBefore"] = ["renderedFrames": stats.renderedFrames, "pulledFrames": stats.pulledFrames,
+                                          "droppedFrames": stats.droppedFrames, "underruns": stats.underruns]
+        }
+        do {
+            let values = try await session.settings(MachineSettings.keys)
+            let applied = MachineSettings(values: values)
+            var edited = applied
+            edited.sampleRate = rate
+            let changes = edited.changes(from: applied)
+            report["settingChanges"] = changes.map { "\($0.key)=\($0.value)" }
+            for change in changes {
+                try await session.setSetting(change.key, to: change.value)
+            }
+            try await session.reset()
+        } catch {
+            failures.append("rate switch: \(error)")
+            return report
+        }
+        let after = await audioRates(session)
+        report["after"] = after
+        report["outputReplaced"] = output != nil && session.audio !== output
+        checkRates(after, when: "after the rate switch", failures: &failures)
+        if after["coreSampleRate"] as? Int != Int(rate) {
+            failures.append("after the rate switch: core at \(after["coreSampleRate"] ?? 0) Hz, not \(rate) Hz")
+        }
+        return report
     }
 
     private static func finish(report: [String: Any], failures: [String], output: URL) -> Int32 {

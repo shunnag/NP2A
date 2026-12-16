@@ -129,7 +129,20 @@ public struct MachineSettings: Sendable, Equatable {
     /// Choices of extended memory (MB), as in the upstream frontends.
     public static let memoryChoices = [0, 1, 3, 7, 11, 13, 16, 32, 64, 120, 230]
     public static let multiplierChoices: [UInt32] = [1, 2, 4, 5, 6, 8, 10, 12, 16, 20, 24, 30, 32, 36, 40, 42, 52, 64]
-    public static let sampleRateChoices: [UInt32] = [22_050, 44_100, 48_000, 88_200, 96_000]
+    /// The sample rates the Settings window offers. Not 88200 Hz, which the
+    /// core accepts: there fmgen's clock ratio rounds down to 80 instead of
+    /// 80.49 and FM plays about 0.6 % (10 cents) flat; nor 11025 Hz.
+    public static let sampleRateChoices: [UInt32] = [22_050, 44_100, 48_000, 96_000]
+
+    /// The offered sample rate nearest to rate (the higher one of two as
+    /// near), for SampleHz values the Settings window does not offer.
+    public static func nearestSampleRateChoice(to rate: UInt32) -> UInt32 {
+        sampleRateChoices.min { a, b in
+            let da = a > rate ? a - rate : rate - a
+            let db = b > rate ? b - rate : rate - b
+            return da != db ? da < db : a > b
+        } ?? 44_100
+    }
 
     /// CPU clock in MHz.
     public var cpuMHz: Double { Double(baseClock.rawValue) * Double(multiplier) / 1_000_000 }

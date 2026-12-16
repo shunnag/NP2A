@@ -116,7 +116,8 @@ static const INITBL s_items[] = {
 	STR("hdrvroot", np2cfg.hdrvroot),
 	U8("hdrv_acc", INITYPE_UINT8, np2cfg.hdrvacc, 0),
 
-	U32("SampleHz", INITYPE_UINT32, np2cfg.samplingrate, 0),
+	/* Applied to np2cfg.samplingrate at np2a_reset() (np2a_facade.c). */
+	U32("SampleHz", INITYPE_UINT32, np2a_sample_rate_setting, 0),
 	U16("Latencys", INITYPE_UINT16, np2cfg.delayms, 0),
 	U8("SNDboard", INITYPE_HEX8, np2cfg.SOUND_SW, 0),
 	U8("BEEP_vol", INITYPE_UINT8 | INIFLAG_AND, np2cfg.BEEP_VOL, 3),

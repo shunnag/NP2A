@@ -66,6 +66,8 @@ public final class AudioOutput {
     public let sampleRate: Int
     public private(set) var options: Options
     public private(set) var isRunning = false
+    /// Outputs started and not stopped yet, in the process (for tests).
+    static private(set) var runningCount = 0
     /// Number of restarts after device or configuration changes.
     public private(set) var restartCount = 0
 
@@ -141,6 +143,7 @@ public final class AudioOutput {
             throw error
         }
         isRunning = true
+        Self.runningCount += 1
         configurationObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
@@ -163,6 +166,7 @@ public final class AudioOutput {
         }
         sourceNode = nil
         isRunning = false
+        Self.runningCount -= 1
     }
 
     private func applyVolume() {

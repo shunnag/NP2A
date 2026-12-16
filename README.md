@@ -58,8 +58,8 @@ inside its container:
 
     ~/Library/Containers/io.github.shunnag.NP2A/Data/Library/Application Support/NP2A/ROMs/
 
-`bios.rom` and `font.rom` are recommended; `sound.rom`, `itf.rom`,
-`ide.rom` and the `2608_*.wav` rhythm samples are optional. Settings > Files
+`bios.rom` and `font.rom` are recommended; `sound.rom`, `ide.rom` and the
+`2608_*.wav` rhythm samples are optional. Settings > Files
 shows which ones were found. The same base folder holds `np2a.ini` and the
 state slots (`States/`).
 
@@ -67,6 +67,7 @@ state slots (`States/`).
 
     NP2A.app/Contents/MacOS/NP2A --selftest <output-dir> [--frames N] [--floppy <image>]
         [--hdd <image>]... [--base-dir <dir>] [--keys <script>] [--shot-every N]
+        [--sample-rate HZ] [--switch-rate HZ@FRAME]
 
 runs the real session, Metal renderer and audio engine (muted) without a
 window. While the machine runs, the renderer presents into a `CAMetalLayer`
@@ -117,6 +118,19 @@ Options:
   controller and host key mapping, stopping the machine at the exact frames.
 - `--shot-every N` writes `frame-NNNNNN.png` (the PC-98 framebuffer) every
   N frames.
+- `--sample-rate HZ` starts the core at HZ (11025, 22050, 44100, 48000,
+  88200 or 96000 Hz; default 44100, whatever `np2a.ini` holds).
+- `--switch-rate HZ@FRAME` sets the sample rate to HZ at FRAME as the
+  Settings window does (one of the rates it offers: 22050, 44100, 48000 or
+  96000; the change is not saved) and resets the machine, as Reset Now
+  does. `audio.rateSwitch` in `report.json` holds the core's sample rate,
+  the audio output's rate and queue target, and the pacer's target before
+  and after the switch; the check fails when the output's rate differs from
+  the core's, the pacer's target from the output's, or the core's rate after
+  the switch from HZ. The machine reboots there, so leave enough frames after
+  FRAME (the test floppy's tone starts about 250 frames after a reset); the
+  audio statistics then cover the time since the switch. `audio` always has
+  `coreSampleRate` and `pacerTargetFrames` at the end of the run.
 
 It exits 0 when every check passes, 1 when a check fails, 2 on a setup error
 and 3 when it does not finish in time (about 1.5 times the frames' real time

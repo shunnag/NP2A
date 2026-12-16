@@ -30,6 +30,9 @@ struct Options {
     var printText = false
     var testFloppy: String?
     var toneHz: Int?
+    var ssgToneHz: Int?
+    var fmToneHz: Int?
+    var sampleRate: UInt32?
 }
 
 let usage = """
@@ -60,6 +63,8 @@ let usage = """
       --model vx|vm|epson machine model
       --multiplier N      CPU clock multiplier
       --deterministic     derive host time inputs from emulated time
+      --sample-rate HZ    audio sample rate (22050, 44100, 48000, 88200 or 96000;
+                          also 11025); default: np2a.ini's SampleHz, else 44100
       --hash              print hashes of the last frame and of the audio
       --print-text        print the text screen's non-empty rows (ASCII)
       --write-test-floppy PATH
@@ -68,6 +73,10 @@ let usage = """
                           echoes typed characters on row 14
       --tone HZ           with --write-test-floppy: the floppy also starts the
                           beeper at about HZ Hz (at the default 2.4576 MHz clock)
+      --ssg-tone HZ       with --write-test-floppy: the floppy also plays SSG
+                          channel A at about HZ Hz (PC-9801-86 board)
+      --fm-tone HZ        with --write-test-floppy: the floppy also plays a sine
+                          on FM channel 1 at about HZ Hz (PC-9801-86 board)
       -h, --help          show this help
 
     The summary reports the audio peak and RMS level, overall and per 1000
@@ -149,6 +158,17 @@ func parseOptions() -> Options {
         case "--tone":
             guard let hz = Int(value(arg)), (20...20000).contains(hz) else { fail("--tone needs 20...20000 Hz") }
             options.toneHz = hz
+        case "--ssg-tone":
+            guard let hz = Int(value(arg)), (20...20000).contains(hz) else { fail("--ssg-tone needs 20...20000 Hz") }
+            options.ssgToneHz = hz
+        case "--fm-tone":
+            guard let hz = Int(value(arg)), (20...8000).contains(hz) else { fail("--fm-tone needs 20...8000 Hz") }
+            options.fmToneHz = hz
+        case "--sample-rate":
+            guard let hz = UInt32(value(arg)), [11025, 22050, 44100, 48000, 88200, 96000].contains(hz) else {
+                fail("--sample-rate needs 11025, 22050, 44100, 48000, 88200 or 96000")
+            }
+            options.sampleRate = hz
         case "-h", "--help":
             print(usage)
             exit(0)
@@ -236,6 +256,7 @@ func run(options: Options, baseURL: URL) -> Int32 {
     configuration.deterministic = options.deterministic
     configuration.model = options.model
     configuration.cpuMultiplier = options.multiplier
+    configuration.sampleRate = options.sampleRate
     configuration.romDirectory = options.romDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
 
     let core: EmulatorCore
@@ -445,8 +466,17 @@ let fileManager = FileManager.default
 
 if let path = options.testFloppy {
     do {
+        var writes: [TestDisks.OPNAWrite] = []
+        if let hz = options.ssgToneHz {
+            writes += TestDisks.ssgTone(period: TestDisks.ssgPeriod(hz: Double(hz)))
+        }
+        if let hz = options.fmToneHz {
+            let setting = TestDisks.fmSetting(hz: Double(hz))
+            writes += TestDisks.fmTone(fnum: setting.fnum, block: setting.block)
+        }
         try TestDisks.writeBootFloppy(to: URL(fileURLWithPath: path),
-                                      toneDivisor: options.toneHz.map { TestDisks.toneDivisor(hz: $0) })
+                                      toneDivisor: options.toneHz.map { TestDisks.toneDivisor(hz: $0) },
+                                      opnaWrites: writes)
     } catch {
         fail("cannot write \(path): \(error.localizedDescription)")
     }

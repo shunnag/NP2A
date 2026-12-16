@@ -79,7 +79,6 @@ public struct EmulatorLibrary: Sendable, Equatable {
         ("bios.rom", .recommended),
         ("font.rom", .recommended),
         ("sound.rom", .optional),
-        ("itf.rom", .optional),
         ("ide.rom", .optional),
         ("2608_bd.wav", .optional),
         ("2608_sd.wav", .optional),
@@ -95,7 +94,6 @@ public struct EmulatorLibrary: Sendable, Equatable {
       bios.rom      BIOS (without it, NP2A uses its built-in BIOS emulation)
       font.rom      character font (without it, fonts are built from macOS fonts)
       sound.rom     sound board BIOS (optional)
-      itf.rom       ITF ROM (optional)
       2608_*.wav    YM2608 rhythm samples (optional)
 
     NP2A does not include or download any of these files.

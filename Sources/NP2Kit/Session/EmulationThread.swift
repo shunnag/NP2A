@@ -160,6 +160,11 @@ final class EmulationThread: Sendable {
         mailbox.withLock { $0.audioTarget = max(frames, 0) }
     }
 
+    /// The audio queue level the pacer aims for, in frames (0: no audio).
+    var audioTarget: Int {
+        mailbox.withLock { $0.audioTarget }
+    }
+
     /// Runs (if not paused) until the core has run frame frames, pauses, and
     /// returns true; false when the thread stops first. A newer call replaces
     /// an older one, which returns false.

@@ -78,6 +78,7 @@ final class AppModel {
             startupError = Self.describe(error)
             return
         }
+        await moveToOfferedSampleRate()
         if session.audioError != nil {
             banner = Notice(title: String(localized: "Audio Unavailable"),
                             message: String(localized: "The emulator runs without sound."), isError: false)
@@ -101,6 +102,23 @@ final class AppModel {
         updateActivity()
     }
 
+    /// np2a.ini can hold a sample rate the Settings window does not offer
+    /// (88200 Hz, which earlier versions offered, or a value edited by hand):
+    /// switches to the nearest offered one. That takes a reset, so it is done
+    /// right after the start, before the drives are filled.
+    private func moveToOfferedSampleRate() async {
+        guard let value = try? await session.setting("SampleHz"), let rate = UInt32(value) else { return }
+        let offered = MachineSettings.nearestSampleRateChoice(to: rate)
+        guard offered != rate else { return }
+        do {
+            try await session.setSetting("SampleHz", to: String(offered))
+            try? await session.saveSettings()
+            try await session.reset()
+        } catch {
+            // The machine runs on at the stored rate.
+        }
+    }
+
     /// Saves settings and stops the core (np2a.ini is written on stop).
     func shutdown() async {
         pasteTask?.cancel()
@@ -119,8 +137,8 @@ final class AppModel {
         input.mouseSpeed = preferences.mouseSpeed
         input.clickToCapture = preferences.clickToCapture
         gamepad.mode = preferences.gamepadMode
-        session.audio?.volume = Float(preferences.volume)
-        session.audio?.isMuted = preferences.isMuted
+        session.setAudioVolume(Float(preferences.volume))
+        session.setAudioMuted(preferences.isMuted)
     }
 
     // MARK: Run state

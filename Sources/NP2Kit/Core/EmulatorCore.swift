@@ -327,7 +327,9 @@ public final class EmulatorCore {
 
     // MARK: Running
 
-    /// Hardware reset.
+    /// Hardware reset. Applies the settings and the ROM-folder files as a
+    /// relaunch does, the sample rate (SampleHz) included: audioSampleRate
+    /// can change here, and audio queued before the reset is dropped.
     public func reset() {
         np2a_reset()
     }

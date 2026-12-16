@@ -26,6 +26,13 @@ void np2a_post_message(np2a_message_level level, const char *title, const char *
 /** Writes base directory + name into path (the ROM directory is file_getcd). */
 void np2a_base_path(const char *name, char *path, size_t size);
 
+/**
+ * The SampleHz setting (np2a.ini and np2a_setting_set), which np2a_reset()
+ * applies to np2cfg.samplingrate. Always one of the rates sound_create()
+ * accepts once the core is initialised.
+ */
+extern UINT32 np2a_sample_rate_setting;
+
 /* ---- np2a_clock.c: host time inputs (tick, calendar) ---- */
 
 /** Configures the clock source. deterministic: derive from emulated time. */
@@ -56,6 +63,11 @@ UINT np2a_sound_rate(void);
 size_t np2a_sound_pull(int16_t *dst, size_t frames) NP2A_NONBLOCKING;
 size_t np2a_sound_available(void) NP2A_NONBLOCKING;
 size_t np2a_sound_capacity(void);
+/**
+ * Drops every frame queued so far (emulation thread). The consumer skips
+ * them at its next pull, so the audio thread never sees a partial flush.
+ */
+void np2a_sound_discard(void);
 
 /* ---- np2a_sysmng.c ---- */
 
@@ -82,6 +94,17 @@ BRESULT np2a_ini_set(const char *key, const char *value);
 /* ---- np2a_fontmng.c ---- */
 
 /* (fontmng_* from fontmng.h) */
+
+/* ---- np2a_fmgen.cpp ---- */
+
+#if !defined(NP2A_WITHOUT_FMGEN)
+/**
+ * Moves an fmgen OPNA chip that synthesises at another output rate (one
+ * just restored from a state file, before any frame runs) to rate; clock is
+ * its clock as OPNA_Init() was given it. Returns TRUE if the rate changed.
+ */
+BOOL np2a_fmgen_follow_rate(void *chip, UINT clock, UINT rate);
+#endif
 
 /* ---- np2a_nofmgen.c ---- */
 

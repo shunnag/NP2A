@@ -93,6 +93,18 @@ public final class EmulatorSession {
     public private(set) var configuration: EmulatorConfiguration?
 
     @ObservationIgnored private var thread: EmulationThread?
+    /// The options of the audio output (nil: no audio output): those start()
+    /// was given, then the live ones of the output (volume, mute) whenever
+    /// a reset replaces it. An output that failed to start is retried at the
+    /// next reset.
+    @ObservationIgnored private var audioOptions: AudioOutput.Options?
+
+    /// The audio queue level the emulation thread paces for, in frames
+    /// (0: no audio output); for tests and self-tests.
+    public var audioTargetFrames: Int { thread?.audioTarget ?? 0 }
+    /// The options the next audio output starts with (nil: no audio
+    /// output); for tests.
+    var pendingAudioOptions: AudioOutput.Options? { audioOptions }
 
     public init() {}
 
@@ -118,35 +130,77 @@ public final class EmulatorSession {
             }
         }
         self.thread = thread
+        // Set before the core starts, so that a volume or mute set while it
+        // starts reaches the output.
+        audioOptions = audio
         do {
             try await thread.start(configuration: configuration)
         } catch {
             self.thread = nil
+            audioOptions = nil
             throw error
         }
         self.configuration = configuration
         runState = paused ? .paused : .running
-        if let options = audio {
+        if audioOptions != nil {
             let rate = try await perform { $0.audioSampleRate }
-            let output = AudioOutput(sampleRate: rate, options: options)
-            do {
-                try output.start()
-                self.audio = output
-                audioError = nil
-                thread.setAudioTarget(output.targetQueuedFrames)
-            } catch {
-                audioError = error
-            }
+            startAudio(sampleRate: rate, thread: thread)
         }
+    }
+
+    /// Starts an audio output at the core's sample rate with audioOptions,
+    /// replacing any output there is, and points the pacer at its queue
+    /// level; on failure the session runs silently and reports the error in
+    /// audioError.
+    private func startAudio(sampleRate: Int, thread: EmulationThread) {
+        if let audio {
+            audioOptions = audio.options
+        }
+        stopAudio(thread: thread)
+        guard let options = audioOptions else { return }
+        let output = AudioOutput(sampleRate: sampleRate, options: options)
+        do {
+            try output.start()
+            audio = output
+            audioError = nil
+            thread.setAudioTarget(output.targetQueuedFrames)
+        } catch {
+            audio = nil
+            audioError = error
+            thread.setAudioTarget(0)
+        }
+    }
+
+    /// Sets the volume of the audio output (0...1), now and for the outputs
+    /// that later resets start: a reset stops the output while it waits for
+    /// the core and starts a new one afterwards, and a volume set meanwhile
+    /// goes to the new one. Does nothing when the session has no audio.
+    public func setAudioVolume(_ volume: Float) {
+        let volume = min(max(volume, 0), 1)
+        audioOptions?.volume = volume
+        audio?.volume = volume
+    }
+
+    /// Mutes or unmutes the audio output, now and for the outputs that
+    /// later resets start (see setAudioVolume(_:)).
+    public func setAudioMuted(_ muted: Bool) {
+        audioOptions?.isMuted = muted
+        audio?.isMuted = muted
+    }
+
+    /// Stops the audio output and the pacer's audio target.
+    private func stopAudio(thread: EmulationThread?) {
+        audio?.stop()
+        audio = nil
+        thread?.setAudioTarget(0)
     }
 
     /// Stops audio, then the core (which saves its settings if the
     /// configuration says so). Returns when the core is gone.
     public func stop() async {
-        audio?.stop()
-        audio = nil
+        stopAudio(thread: thread)
+        audioOptions = nil
         guard let thread else { return }
-        thread.setAudioTarget(0)
         await thread.stop()
         self.thread = nil
         runState = .stopped
@@ -207,11 +261,26 @@ public final class EmulatorSession {
     }
 
     /// Resets the machine (applies reset-requiring settings).
+    ///
+    /// The reset can change the core's sample rate (the SampleHz setting),
+    /// so the audio output stops for it and starts again at the core's rate
+    /// afterwards, with the same volume and mute; the pacer's target follows.
     public func reset() async throws {
-        try await performInContext { context in
+        guard let thread else { throw EmulatorSessionError.notRunning }
+        if let audio {
+            audioOptions = audio.options
+        }
+        stopAudio(thread: thread)
+        let rate = try await performInContext { context in
             context.core.reset()
             context.scheduleInvalid = true
+            return context.core.audioSampleRate
         }
+        // The session may have stopped or started again meanwhile. Another
+        // reset may have overlapped this one (Reset clicked twice): then the
+        // later one to get here replaces the output the earlier one started.
+        guard self.thread === thread else { return }
+        startAudio(sampleRate: rate, thread: thread)
     }
 
     public func insertFloppy(drive: Int, url: URL, readOnly: Bool = false) async throws {

@@ -36,6 +36,11 @@
 static int16_t s_ring[NP2A_RING_FRAMES * 2];
 static _Atomic size_t s_write;	/* frames written since init (producer) */
 static _Atomic size_t s_read;	/* frames read since init (consumer) */
+/* Frames before this one were discarded (producer, np2a_sound_discard). The
+   consumer skips to it when it is ahead of s_read, by at most the ring's
+   capacity; the producer only ever moves it to its own s_write, so it stays
+   within reach of s_read until the consumer passes it. */
+static _Atomic size_t s_discard;
 static _Atomic UINT32 s_rate;
 
 static UINT s_chunk;
@@ -133,6 +138,7 @@ void np2a_sound_init(void)
 	/* np2a_initialize() must not run concurrently with np2a_audio_pull(). */
 	atomic_store_explicit(&s_write, 0, memory_order_relaxed);
 	atomic_store_explicit(&s_read, 0, memory_order_relaxed);
+	atomic_store_explicit(&s_discard, 0, memory_order_relaxed);
 	s_owed = 0;
 	s_owed_rem = 0;
 	s_reverse = FALSE;
@@ -173,9 +179,27 @@ UINT np2a_sound_rate(void)
 	return atomic_load_explicit(&s_rate, memory_order_relaxed);
 }
 
+void np2a_sound_discard(void)
+{
+	size_t w = atomic_load_explicit(&s_write, memory_order_relaxed);
+	atomic_store_explicit(&s_discard, w, memory_order_release);
+}
+
+/*
+ * The consumer's read position r, moved past discarded frames. Loads
+ * s_discard before s_write: the producer stores s_discard after the s_write
+ * value it copies, so a later load of s_write cannot return less than the
+ * discard position.
+ */
+static size_t skip_discarded(size_t r) NP2A_NONBLOCKING
+{
+	size_t d = atomic_load_explicit(&s_discard, memory_order_acquire);
+	return ((size_t)(d - r - 1) < NP2A_RING_FRAMES) ? d : r;
+}
+
 size_t np2a_sound_pull(int16_t *dst, size_t frames)
 {
-	size_t r = atomic_load_explicit(&s_read, memory_order_relaxed);
+	size_t r = skip_discarded(atomic_load_explicit(&s_read, memory_order_relaxed));
 	size_t w = atomic_load_explicit(&s_write, memory_order_acquire);
 	size_t avail = w - r;
 	size_t n = (frames < avail) ? frames : avail;
@@ -195,8 +219,9 @@ size_t np2a_sound_pull(int16_t *dst, size_t frames)
 
 size_t np2a_sound_available(void)
 {
+	/* s_read first: s_write only grows, so w - r cannot underflow. */
+	size_t r = skip_discarded(atomic_load_explicit(&s_read, memory_order_acquire));
 	size_t w = atomic_load_explicit(&s_write, memory_order_acquire);
-	size_t r = atomic_load_explicit(&s_read, memory_order_acquire);
 	return w - r;
 }
 
