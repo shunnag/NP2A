@@ -33,6 +33,9 @@ let usage = """
       --multiplier N      CPU clock multiplier
       --deterministic     derive host time inputs from emulated time
       --hash              print hashes of the last frame and of the audio
+      --write-test-floppy PATH
+                          write NP2A's generated boot test floppy (raw 2HD;
+                          use the .hdm extension) and exit
       -h, --help          show this help
     """
 
@@ -75,6 +78,14 @@ func parseOptions() -> Options {
             options.deterministic = true
         case "--hash":
             options.printHash = true
+        case "--write-test-floppy":
+            let path = value(arg)
+            do {
+                try TestDisks.writeBootFloppy(to: URL(fileURLWithPath: path))
+            } catch {
+                fail("cannot write \(path): \(error.localizedDescription)")
+            }
+            exit(0)
         case "-h", "--help":
             print(usage)
             exit(0)
