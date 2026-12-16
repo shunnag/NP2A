@@ -58,17 +58,25 @@ struct MainWindowView: View {
             } message: { notice in
                 Text(notice.message)
             }
+            // The person chose Machine > Reset…, so, as for Empty Trash in the
+            // HIG (Alerts > Buttons), Reset is the default button (Return)
+            // without the destructive style; Esc and Command-period cancel.
             .confirmationDialog("Reset the machine?", isPresented: $model.confirmReset) {
-                Button("Reset", role: .destructive) { model.reset() }
+                Button("Reset") { model.reset() }
+                    .keyboardShortcut(.defaultAction)
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Unsaved work in the emulated machine will be lost.")
             }
+            // Here the reset is NP2A's suggestion, not what the person chose
+            // (attaching a disk), so Reset Now keeps the destructive style and
+            // is not the default; no button is, so that Return cannot reset
+            // by accident. Esc chooses Later.
             .confirmationDialog("Reset to use the new hard disk?", isPresented: $model.confirmResetAfterAttach) {
                 Button("Reset Now", role: .destructive) { model.reset() }
                 Button("Later", role: .cancel) {}
             } message: {
-                Text("Hard disk changes take effect when the machine is reset.")
+                Text("Hard disk changes take effect when the machine is reset. Unsaved work in the emulated machine will be lost if you reset now.")
             }
             .sheet(isPresented: $model.showNewDisk) {
                 NewDiskSheet(model: model)

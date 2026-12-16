@@ -95,7 +95,6 @@ struct SettingsView: View {
         }
         .scenePadding()
         .frame(width: 560)
-        .frame(minHeight: 420)
         .task { await editor.load(model.session) }
         .onChange(of: editor.settings) { _, _ in
             Task { await editor.commit(model) }
@@ -162,6 +161,7 @@ struct MachinePane: View {
             }
         }
         .formStyle(.grouped)
+        .modifier(SettingsPaneHeight())
         .disabled(!editor.isLoaded)
     }
 
@@ -220,6 +220,7 @@ struct DisplayPane: View {
             .disabled(!editor.isLoaded)
         }
         .formStyle(.grouped)
+        .modifier(SettingsPaneHeight())
         .onChange(of: preferences.filter) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.aspect) { _, _ in model.applyPreferences() }
     }
@@ -279,6 +280,7 @@ struct SoundPane: View {
             }
         }
         .formStyle(.grouped)
+        .modifier(SettingsPaneHeight())
         .disabled(!editor.isLoaded)
         .onChange(of: preferences.volume) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.isMuted) { _, _ in model.applyPreferences() }
@@ -299,31 +301,40 @@ struct DrivesPane: View {
     var body: some View {
         @Bindable var preferences = model.preferences
         Form {
-            Section("IDE") {
+            Section {
                 ForEach(0..<4, id: \.self) { unit in
-                    HStack {
-                        Picker("IDE \(unit)", selection: $editor.settings.ideTypes[unit]) {
-                            Text("None").tag(IDEDeviceType.none)
-                            Text("Hard Disk").tag(IDEDeviceType.hardDisk)
-                            Text("CD-ROM").tag(IDEDeviceType.cdrom)
-                        }
-                        .frame(maxWidth: 220)
-                        if editor.settings.ideTypes[unit] == .hardDisk {
+                    Picker(DiskSlotName.name(.ide(unit)), selection: $editor.settings.ideTypes[unit]) {
+                        Text("None").tag(IDEDeviceType.none)
+                        Text("Hard Disk").tag(IDEDeviceType.hardDisk)
+                        Text("CD-ROM").tag(IDEDeviceType.cdrom)
+                    }
+                    if editor.settings.ideTypes[unit] == .hardDisk {
+                        HStack {
                             imageControls(.ide(unit))
                         }
+                        .padding(.leading, 16)
                     }
                 }
+            } header: {
+                Text("IDE")
+            } footer: {
+                Text("By default IDE 2 is the CD-ROM drive, as in NP2kai.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
             Section("SCSI") {
                 ForEach(0..<4, id: \.self) { unit in
                     HStack {
-                        Text("SCSI \(unit)")
-                            .frame(width: 70, alignment: .leading)
+                        Text(DiskSlotName.name(.scsi(unit)))
+                            .frame(width: 80, alignment: .leading)
                         imageControls(.scsi(unit))
                     }
                 }
             }
             Section("CD-ROM") {
+                LabeledContent("Drive") {
+                    Text(model.session.cdDrive.map { DiskSlotName.name(.ide($0)) } ?? String(localized: "None"))
+                }
                 LabeledContent("Disc") {
                     Text(model.session.cdPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(localized: "None"))
                         .lineLimit(1)
@@ -343,6 +354,7 @@ struct DrivesPane: View {
             }
         }
         .formStyle(.grouped)
+        .modifier(SettingsPaneHeight())
         .disabled(!editor.isLoaded)
         .onChange(of: model.resetPending) { _, _ in
             Task { await editor.loadHardDisks(model.session) }
@@ -419,6 +431,7 @@ struct InputPane: View {
             }
         }
         .formStyle(.grouped)
+        .modifier(SettingsPaneHeight())
         .onChange(of: preferences.keyboardLayout) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.conversionKeys) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.mouseSpeed) { _, _ in model.applyPreferences() }
@@ -480,10 +493,51 @@ struct FilesPane: View {
             }
         }
         .formStyle(.grouped)
+        .modifier(SettingsPaneHeight())
         .onAppear(perform: refresh)
     }
 
     private func refresh() {
         status = model.library.romStatus()
+    }
+}
+
+/// Names of hard disk slots for people. IDE units are numbered from 1, like
+/// the drives FDD1...FDD4 and the np2a.ini keys IDE1TYPE...IDE4TYPE and
+/// HDD1FILE...HDD4FILE, with their place on the two IDE channels; SCSI IDs
+/// are numbered from 0, like SCSIHDD0...SCSIHDD3 and SCSI itself.
+enum DiskSlotName {
+    static func name(_ slot: DiskSlot) -> String {
+        switch slot {
+        case .ide(0): String(localized: "IDE 1 (Primary Master)")
+        case .ide(1): String(localized: "IDE 2 (Primary Slave)")
+        case .ide(2): String(localized: "IDE 3 (Secondary Master)")
+        case .ide(let unit): String(localized: "IDE \(unit + 1) (Secondary Slave)")
+        case .scsi(let id): String(localized: "SCSI ID \(id)")
+        }
+    }
+}
+
+/// Sizes a settings pane (a grouped Form, which scrolls) to the height of
+/// its content, so that the Settings window fits each pane as it switches
+/// panes; only a pane taller than maxHeight scrolls.
+struct SettingsPaneHeight: ViewModifier {
+    @State private var contentHeight: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
+            } action: { _, height in
+                contentHeight = height
+            }
+            .frame(height: min(contentHeight ?? 360, Self.maxHeight))
+    }
+
+    /// The visible height of the screen less room for the title bar, the
+    /// tab bar and the window margins, at most 720 points.
+    @MainActor static var maxHeight: CGFloat {
+        let screen = NSScreen.main?.visibleFrame.height ?? 800
+        return max(320, min(720, screen - 160))
     }
 }
