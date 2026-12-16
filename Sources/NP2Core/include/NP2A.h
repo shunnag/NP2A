@@ -34,7 +34,9 @@
  *     of the next np2a_run_frame().
  *   - [audio thread]: np2a_audio_pull() may be called from one real-time audio
  *     thread concurrently with the emulation thread. It does not lock, block
- *     or allocate. Only one thread may pull at a time.
+ *     or allocate. Only one thread may pull at a time, and never while
+ *     np2a_initialize() or np2a_terminate() runs (they reset the queue): start
+ *     the audio output after initialising and stop it before terminating.
  *   - The message callback is invoked synchronously on the emulation thread,
  *     from inside the facade call that produced the message.
  *
@@ -92,7 +94,8 @@ typedef struct np2a_config {
 	np2a_model model;
 	/** CPU clock multiplier (base clock 2.4576 MHz x multiplier); 0 = keep. */
 	uint32_t cpu_multiplier;
-	/** Extended memory size in MB (0..230); UINT32_MAX = keep. */
+	/** Extended memory size in MB; the core caps it at 4000 (MEMORY_MAXSIZE
+	    with SUPPORT_LARGE_MEMORY). UINT32_MAX = keep. */
 	uint32_t memory_mb;
 	/** Audio sample rate: 11025, 22050, 44100, 48000, 88200 or 96000;
 	    0 = keep (default 44100). */
@@ -269,12 +272,18 @@ uint32_t np2a_drive_status(void);
 
 /* ---- state -------------------------------------------------------------- */
 
-/** Saves the machine state (NP2kai statsave format) to path. */
+/**
+ * Saves the machine state (NP2kai statsave format) to path. Audio the core
+ * has produced but not yet queued (less than 256 frames) is discarded, so
+ * that loading the state later replays exactly the same audio.
+ */
 np2a_result np2a_state_save(const char *path);
 
 /**
  * Loads a machine state saved by np2a_state_save(). Disk images referenced
- * by the state must still exist at their paths.
+ * by the state must still exist at their paths. A build without fmgen
+ * (NP2A_FMGEN=0) cannot restore a state saved while fmgen was in use: it
+ * resets the machine and returns NP2A_ERROR_FAILED.
  */
 np2a_result np2a_state_load(const char *path);
 

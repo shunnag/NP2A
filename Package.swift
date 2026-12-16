@@ -12,6 +12,11 @@ import PackageDescription
 // fmgen (cisc's licence: free redistribution, consent needed for commercial
 // use) is compiled unless the package is built with NP2A_FMGEN=0, in which
 // case NP2's own OPN generator (opngen) is used.
+//
+// SUPPORT_FMGEN stays defined in both cases: upstream pccore.c only has
+// correct NP2CFG initialisers with it (its #else branches miss the vol_midi
+// value), so the switch removes the fmgen sources instead and puts the port's
+// stand-in for the fmgen wrapper API in front (see port/nofmgen).
 let withFmgen = Context.environment["NP2A_FMGEN"] != "0"
 
 // Upstream core sources, relative to Vendor/NP2kai. Intentional omissions and
@@ -617,7 +622,7 @@ let fmgenSources: [String] = [
 
 // Preprocessor defines for the core. Upstream's np21kai set (CMakeLists.txt
 // NP2kai_common_definitions + NP2kai_ia32_definitions) without SUPPORT_PNG
-// (needs libpng) and without SUPPORT_FMGEN (see fmgenDefines).
+// (needs libpng).
 // BEGIN NP2A-DEFINES
 let coreDefines: [String] = [
     "BIOS_IO_EMULATION",
@@ -640,6 +645,7 @@ let coreDefines: [String] = [
     "SUPPORT_RS232C_FIFO",
     "SUPPORT_S98",
     "SUPPORT_EMU_SOUNDBIOS",
+    "SUPPORT_FMGEN",
     "SUPPORT_SCSI",
     "SUPPORT_HOSTDRV",
     "SUPPORT_FDDSNDDEV",
@@ -692,11 +698,18 @@ let coreDefines: [String] = [
 ]
 // END NP2A-DEFINES
 
-// BEGIN NP2A-FMGEN-DEFINES
-let fmgenDefines: [String] = [
-    "SUPPORT_FMGEN",
+// Extra defines and header paths of builds without fmgen (NP2A_FMGEN=0).
+// BEGIN NP2A-NOFMGEN-DEFINES
+let noFmgenDefines: [String] = [
+    "NP2A_WITHOUT_FMGEN",
 ]
-// END NP2A-FMGEN-DEFINES
+// END NP2A-NOFMGEN-DEFINES
+
+// BEGIN NP2A-NOFMGEN-HEADER-PATHS
+let noFmgenHeaderPaths: [String] = [
+    "port/nofmgen",
+]
+// END NP2A-NOFMGEN-HEADER-PATHS
 
 // Header search paths of the core target, relative to Sources/NP2Core. The
 // port's include directory comes first so that its compiler.h and port
@@ -710,7 +723,8 @@ let coreHeaderPaths: [String] = [
 ]
 // END NP2A-HEADER-PATHS
 
-let defines = coreDefines + (withFmgen ? fmgenDefines : [])
+let defines = coreDefines + (withFmgen ? [] : noFmgenDefines)
+let headerPaths = (withFmgen ? [] : noFmgenHeaderPaths) + coreHeaderPaths
 
 func splitDefine(_ define: String) -> (name: String, value: String?) {
     let parts = define.split(separator: "=", maxSplits: 1).map(String.init)
@@ -726,12 +740,12 @@ let silencedWarnings = [
 ]
 
 let coreCSettings: [CSetting] =
-    coreHeaderPaths.map { .headerSearchPath($0) } +
+    headerPaths.map { .headerSearchPath($0) } +
     defines.map { let d = splitDefine($0); return .define(d.name, to: d.value) } +
     silencedWarnings.map { .disableWarning($0) }
 
 let coreCXXSettings: [CXXSetting] =
-    coreHeaderPaths.map { .headerSearchPath($0) } +
+    headerPaths.map { .headerSearchPath($0) } +
     defines.map { let d = splitDefine($0); return .define(d.name, to: d.value) } +
     silencedWarnings.map { .disableWarning($0) }
 

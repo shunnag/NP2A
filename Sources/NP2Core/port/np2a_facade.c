@@ -162,6 +162,20 @@ static BOOL valid_rate(uint32_t rate)
 	}
 }
 
+/*
+ * Builds without fmgen (NP2A_FMGEN=0) still compile the core with
+ * SUPPORT_FMGEN (see Package.swift) but contain no fmgen code, only the
+ * no-ops in np2a_nofmgen.c, so the core must never switch fmgen on. The core
+ * reads np2cfg.usefmgen in pccore_init() and pccore_reset(); state files do
+ * not restore np2cfg.
+ */
+static void keep_fmgen_off(void)
+{
+#if defined(NP2A_WITHOUT_FMGEN)
+	np2cfg.usefmgen = 0;
+#endif
+}
+
 static void apply_config(const np2a_config *config)
 {
 	switch (config->model) {
@@ -228,6 +242,7 @@ np2a_result np2a_initialize(const np2a_config *config)
 		initload();
 	}
 	apply_config(config);
+	keep_fmgen_off();
 	s_save_settings = config->save_settings ? TRUE : FALSE;
 
 	clear_messages();
@@ -306,6 +321,7 @@ void np2a_reset(void)
 		return;
 	}
 	pccore_cfgupdate();
+	keep_fmgen_off();
 	pccore_reset();
 	np2a_sysmng_reset();
 	s_frames_since_reset = 0;
@@ -494,6 +510,22 @@ np2a_result np2a_state_load(const char *path)
 	if (ret == STATFLAG_FAILURE) {
 		return NP2A_ERROR_FAILED;
 	}
+#if defined(NP2A_WITHOUT_FMGEN)
+	if (enable_fmgen) {
+		/*
+		 * The state comes from a build that used fmgen. This build cannot
+		 * restore the fmgen chip data, and the OPNA record after it has been
+		 * misread, so restart the machine rather than run from that state.
+		 */
+		keep_fmgen_off();
+		pccore_reset();
+		np2a_sysmng_reset();
+		s_frames_since_reset = 0;
+		np2a_post_message(NP2A_MESSAGE_ERROR, "State load",
+		                  "The state was saved with fmgen, which this build does not include. The machine was reset.");
+		return NP2A_ERROR_FAILED;
+	}
+#endif
 	scrndraw_redraw();
 	np2a_scrn_init();
 	return NP2A_OK;

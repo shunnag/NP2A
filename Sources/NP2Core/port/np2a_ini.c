@@ -162,7 +162,7 @@ static const INITBL s_items[] = {
 	U8("volume_P", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.vol_pcm, 128),
 	U8("volume_R", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.vol_rhythm, 128),
 	U8("DAVOLUME", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.davolume, 128),
-#if defined(SUPPORT_FMGEN)
+#if defined(SUPPORT_FMGEN) && !defined(NP2A_WITHOUT_FMGEN)
 	U8("USEFMGEN", INITYPE_BOOL, np2cfg.usefmgen, 0),
 #endif
 	U8("GAMEPORT", INITYPE_BOOL, np2cfg.gameport, 0),
