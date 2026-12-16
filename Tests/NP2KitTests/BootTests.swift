@@ -9,10 +9,12 @@ import Testing
 @testable import NP2Kit
 
 /// The core is a process-wide singleton, so every test that starts it lives
-/// in this serialized suite or in a suite nested in it (the serialization
-/// applies to nested suites too): see CoreFacadeTests, SessionTests and
-/// FloppyBootTests.
-@Suite(.serialized)
+/// in this suite or in a suite nested in it (CoreFacadeTests, SessionTests,
+/// FloppyBootTests, ScriptedBootTests). .usesCore (CoreTestLock.swift) gives
+/// each of these tests exclusive use of the core across the whole test
+/// process; .serialized also keeps their order deterministic. A core test
+/// outside this suite must carry .usesCore itself.
+@Suite(.serialized, .usesCore)
 struct BootTests {
     /// Output frames per emulated video frame at 44.1 kHz and the default
     /// 24.8 kHz display (56.42 Hz vertical sync).
