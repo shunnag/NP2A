@@ -87,6 +87,16 @@ import Testing
         #expect(wrong.isEmpty, "half-width parentheses in Japanese text: \(wrong)")
     }
 
+    /// Menu paths in Japanese are 「設定」>「デバイス」, with word joiners
+    /// (U+2060) around the > so that a line never breaks inside the path
+    /// (it broke before the >, which then started a line).
+    @Test func japaneseMenuPaths() throws {
+        let wrong = try Self.catalogue().compactMap(\.japanese).filter { text in
+            text.contains(">") && text.replacingOccurrences(of: "」\u{2060}>\u{2060}「", with: "").contains(">")
+        }.sorted()
+        #expect(wrong.isEmpty, "menu paths that can break: \(wrong)")
+    }
+
     /// Quoted names and terms are in 「」 in Japanese, not in quotation marks.
     @Test func japaneseQuotes() throws {
         let marks: Set<Character> = ["“", "”", "‘", "’", "\""]

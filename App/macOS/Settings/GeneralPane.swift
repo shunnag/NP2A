@@ -34,10 +34,15 @@ struct GeneralPane: View {
             }
             Section {
                 LabeledContent("ROM folder") {
-                    Text(model.library.romsDirectory.path(percentEncoded: false))
-                        .lineLimit(2)
+                    let path = model.library.romsDirectory.path(percentEncoded: false)
+                    // One line, shortened in the middle, beside the label
+                    // (a small ideal width keeps the row from stacking).
+                    Text(path)
+                        .lineLimit(1)
                         .truncationMode(.middle)
+                        .frame(minWidth: 120, idealWidth: 120, maxWidth: .infinity, alignment: .trailing)
                         .textSelection(.enabled)
+                        .help(path)
                 }
                 HStack {
                     Button("Show in Finder") {

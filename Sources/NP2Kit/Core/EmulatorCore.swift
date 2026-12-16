@@ -658,6 +658,29 @@ public final class EmulatorCore {
         return np2a_debug_unit_connected(unit)
     }
 
+    /// The ports, interrupts and DMA channel the sound boards took at the
+    /// last reset, from the core's own state (for tests: BoardResources
+    /// must agree with it).
+    public struct DebugSoundResources: Equatable, Sendable {
+        /// The OPNAs' base offsets: the PC-9801-86's FM port is 0188h + base.
+        public var opnaBase: [Int]
+        /// The OPNAs' timer IRQs (meaningful while the timer interrupt is on).
+        public var opnaIRQ: [Int]
+        /// The PC-9801-118's FM port, PCM IRQ and DMA channel (0xff: none).
+        public var fmPort118: Int
+        public var irq118: Int
+        public var dma118: Int
+    }
+
+    public func debugSoundResources() throws -> DebugSoundResources {
+        var raw = np2a_debug_sound_resources()
+        try EmulatorError.check(np2a_debug_sound_resources_get(&raw))
+        return DebugSoundResources(opnaBase: [Int(raw.opna_base.0), Int(raw.opna_base.1)],
+                                   opnaIRQ: [Int(raw.opna_irq.0), Int(raw.opna_irq.1)],
+                                   fmPort118: Int(raw.cs4231_fm_port), irq118: Int(raw.cs4231_irq),
+                                   dma118: Int(raw.cs4231_dma))
+    }
+
     /// The entries of a directory of the shared folder (hdrvroot) as the
     /// guest's Hostdrv driver sees them, 8.3 names with "\\" after a
     /// directory; dosPath is "" for the folder's root or a DOS path such as

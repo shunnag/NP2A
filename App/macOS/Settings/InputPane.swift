@@ -77,7 +77,7 @@ struct InputPane: View {
             }
             Section {
                 Toggle("Move the PC-98 pointer without capturing the mouse", isOn: .constant(false))
-                    .disabled(true)
+                    .unsupportedRow()
                 UnsupportedNote()
             }
             Section("Game controller") {
@@ -94,14 +94,15 @@ struct InputPane: View {
                     Toggle("Rapid fire for the joystick buttons", isOn: editor.bool("btnRAPID"))
                     Toggle("Game port of the sound board (Sound Blaster 16, PC-9801-118)", isOn: $editor.settings.gamePort)
                     Toggle("Analog stick", isOn: editor.bool("ANLG_JOY"))
-                        .disabled(!editor.settings.gamePort)
-                        .dependentRow()
+                        .dependentRow(on: "Game port of the sound board (Sound Blaster 16, PC-9801-118)",
+                                      isOn: editor.settings.gamePort)
                 }
                 .disabled(!editor.isLoaded)
             }
             Section {
                 Button("Button Mapping…") { showButtonMapping = true }
-                    .disabled(preferences.gamepadMode == .off)
+                    .unavailableRow(preferences.gamepadMode == .off,
+                                    help: Text("Set “\(String(localized: "Controller"))” to something other than “\(String(localized: "Off"))” to change this."))
             }
         }
         .formStyle(.grouped)
@@ -183,7 +184,11 @@ struct GamepadMappingSheet: View {
                     .foregroundStyle(.secondary)
                     ForEach(GamepadButtonMapping.Button.allCases, id: \.self) { button in
                         GridRow {
+                            // VoiceOver: the button, then what it does; each
+                            // checkbox after it is named by its column alone.
                             Text(verbatim: Self.name(button))
+                                .accessibilityLabel(Text(verbatim: Self.name(button)))
+                                .accessibilityValue(Text(assigned(button)))
                             box(button, .trigger1, "Trigger 1")
                             box(button, .trigger2, "Trigger 2")
                             box(button, .rapidFire, "Rapid fire")
@@ -226,6 +231,16 @@ struct GamepadMappingSheet: View {
             }))
             .toggleStyle(.checkbox)
             .labelsHidden()
-            .accessibilityLabel(Text("\(Self.name(button)): \(Text(title))"))
+    }
+
+    /// What a button does, for VoiceOver ("Trigger 1, Rapid fire", or
+    /// "None").
+    private func assigned(_ button: GamepadButtonMapping.Button) -> String {
+        let actions = preferences.gamepadButtons[button]
+        let names = [(GamepadButtonMapping.Action.trigger1, String(localized: "Trigger 1")),
+                     (.trigger2, String(localized: "Trigger 2")),
+                     (.rapidFire, String(localized: "Rapid fire"))]
+            .filter { actions.contains($0.0) }.map(\.1)
+        return names.isEmpty ? String(localized: "None") : names.formatted(.list(type: .and, width: .narrow))
     }
 }

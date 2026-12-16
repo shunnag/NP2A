@@ -22,47 +22,51 @@ struct DevicesPane: View {
             Section("MIDI boards") {
                 Toggle("MPU-PC98II", isOn: editor.bool("USEMPU98"))
                 mpuSwitches("optMPU98")
-                    .disabled(!editor.settings[bool: "USEMPU98"])
+                    .dependentRow(on: "MPU-PC98II", isOn: editor.settings[bool: "USEMPU98"])
                 Toggle("S-MPU (Roland MPU-401 compatible)", isOn: editor.bool("USE_SMPU"))
                 mpuSwitches("opt_SMPU")
-                    .disabled(!editor.settings[bool: "USE_SMPU"])
+                    .dependentRow(on: "S-MPU (Roland MPU-401 compatible)", isOn: editor.settings[bool: "USE_SMPU"])
                 Toggle("Mute port B in MPU-401 mode", isOn: editor.bool("SMPUMUTB"))
-                    .disabled(!editor.settings[bool: "USE_SMPU"])
-                    .dependentRow()
+                    .dependentRow(on: "S-MPU (Roland MPU-401 compatible)", isOn: editor.settings[bool: "USE_SMPU"])
                 BoardResourceNotesView(notes: BoardResources.notes(editor.settings.values),
                                        boards: [.mpuPC98II, .sMPU])
             }
             .disabled(!editor.isLoaded)
             Section {
-                hostPicker("MIDI output")
-                hostPicker("MIDI input")
-                hostPicker("MIDI module")
-                LabeledContent("MIDI volume") {
-                    Slider(value: .constant(128), in: 0...128)
+                Group {
+                    hostPicker("MIDI output")
+                    hostPicker("MIDI input")
+                    hostPicker("MIDI module")
+                    LabeledContent("MIDI volume") {
+                        Slider(value: .constant(128), in: 0...128)
+                    }
                 }
+                .unsupportedRow()
                 UnsupportedNote(text: "MIDI output and input are not supported in this build.")
             }
-            .disabled(true)
             Section("Serial ports") {
                 Toggle("PC-9861K serial board", isOn: editor.bool("pc9861_e"))
                 Button("PC-9861K Switches…") { showPC9861K = true }
-                    .disabled(!editor.settings[bool: "pc9861_e"])
-                    .dependentRow()
+                    .dependentRow(on: "PC-9861K serial board", isOn: editor.settings[bool: "pc9861_e"])
             }
             .disabled(!editor.isLoaded)
             Section {
-                hostPicker("COM1 (built-in)")
-                hostPicker("COM2 (PC-9861K channel 1)")
-                hostPicker("COM3 (PC-9861K channel 2)")
+                Group {
+                    hostPicker("COM1 (built-in)")
+                    hostPicker("COM2 (PC-9861K channel 1)")
+                    hostPicker("COM3 (PC-9861K channel 2)")
+                }
+                .unsupportedRow()
                 UnsupportedNote(text: "Connecting serial ports to the Mac is not supported in this build.")
             }
-            .disabled(true)
             Section {
-                hostPicker("Printer")
-                hostPicker("Network (LGY-98)")
+                Group {
+                    hostPicker("Printer")
+                    hostPicker("Network (LGY-98)")
+                }
+                .unsupportedRow()
                 UnsupportedNote()
             }
-            .disabled(true)
             sharedFolder
                 .disabled(!editor.isLoaded)
         }
@@ -99,10 +103,11 @@ struct DevicesPane: View {
                 Toggle("The PC-98 can write", isOn: editor.bit("hdrv_acc", 2))
                 Toggle("The PC-98 can delete", isOn: editor.bit("hdrv_acc", 4))
             }
-            .disabled(!sharing)
-            .dependentRow()
+            .dependentRow(on: "Share a Mac folder with the PC-98 (Hostdrv)", isOn: sharing)
             if sharing && root.isEmpty {
-                Label("Choose the folder to share.", systemImage: "exclamationmark.triangle")
+                // On by default (as in NP2kai), with no folder: nothing is
+                // shared (hostdrv_mount() needs a folder), so no warning.
+                Label("Nothing is shared until you choose a folder.", systemImage: "info.circle")
                     .foregroundStyle(.secondary)
             } else if sharing && model.sharedFolderAccess == nil {
                 Label("NP2A cannot open this folder. Choose it again.", systemImage: "exclamationmark.triangle")
@@ -111,7 +116,7 @@ struct DevicesPane: View {
         } header: {
             Text("Shared folder")
         } footer: {
-            Text("The PC-98 reaches the folder as a drive through the Hostdrv driver (HOSTDRV.COM), which runs in it.")
+            Text("With the Hostdrv driver (HOSTDRV.COM) running on the PC-98, the folder is a drive there.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -140,7 +145,6 @@ struct DevicesPane: View {
                 Text("INT5").tag(MPUSwitches.Interrupt.int5)
             }
         }
-        .dependentRow()
     }
 }
 

@@ -85,6 +85,46 @@ extension BootTests {
             #expect(plan.unchanged == ["ExMemory", "pc_model"])
         }
 
+        /// The import result mentions the shared folder only when the file
+        /// names one that would change the sharing; an export from a machine
+        /// that shared no folder (hdrvroot= empty) carries nothing to share.
+        @Test func sharedFolderOnlyWhenTheFileNamesOne() {
+            let sharing = ["use_hdrv": "true", "hdrvroot": "/Users/me/PC98", "hdrv_acc": "3"]
+            let none = [SettingsFile.Entry("use_hdrv", "true"), SettingsFile.Entry("hdrvroot", ""),
+                        SettingsFile.Entry("hdrv_acc", "0")]
+            for current in [sharing, ["use_hdrv": "true", "hdrvroot": "", "hdrv_acc": "0"]] {
+                let plan = SettingsFile.plan(none, current: current)
+                #expect(plan.sharedFolder.isEmpty)
+                #expect(plan.unchanged == ["use_hdrv", "hdrvroot", "hdrv_acc"])
+            }
+            // The same folder and permissions (true and 1 alike): nothing to say.
+            let same = [SettingsFile.Entry("use_hdrv", "1"), SettingsFile.Entry("hdrvroot", "/Users/me/PC98"),
+                        SettingsFile.Entry("hdrv_acc", "3")]
+            #expect(SettingsFile.plan(same, current: sharing).sharedFolder.isEmpty)
+            // Another folder, or the same one with more access: mentioned, not set.
+            let other = [SettingsFile.Entry("hdrvroot", "/Users/me/Other"), SettingsFile.Entry("hdrv_acc", "7")]
+            #expect(SettingsFile.plan(other, current: sharing).sharedFolder == ["hdrvroot", "hdrv_acc"])
+            let more = [SettingsFile.Entry("hdrvroot", "/Users/me/PC98"), SettingsFile.Entry("hdrv_acc", "7")]
+            #expect(SettingsFile.plan(more, current: sharing).sharedFolder == ["hdrv_acc"])
+        }
+
+        /// Export writes every setting np2a.ini holds except the hidden ones,
+        /// which are exactly biospath (the ROM folder replaces it) and the
+        /// keys nothing in the core reads; pc9861_j among them: only NP2kai
+        /// for Windows' jumper picture (d_serial.cpp) edits pc9861jmp, no
+        /// emulation code reads it.
+        @Test func exportsEveryKeyButTheHidden() {
+            let keys = EmulatorCore.settingKeys
+            let hidden = keys.filter { EmulatorCore.settingInfo($0)?.hidden ?? true }
+            #expect(Set(hidden) == ["biospath", "CPUSPEED", "IDEMWAIT", "MEMCHKMX", "pc9861_j", "STATSAVE",
+                                    "TIMERFIX", "USE_GPIB", "USE144FD", "USETHOOK"])
+            #expect(SettingsFile.exportedKeys == keys.filter { !hidden.contains($0) })
+            let text = SettingsFile.export(SettingsFile.exportedKeys.map { SettingsFile.Entry($0, "v") })
+            for key in keys {
+                #expect(text.contains("\n\(key)=v\n") == !hidden.contains(key), "\(key)")
+            }
+        }
+
         /// The Windows keys NP2A keeps as preferences, as Windows writes them.
         @Test func importedPreferences() throws {
             let entries = try #require(SettingsFile.entries(in: "[NekoProject21]\njoy1_btn=01 02 06 05\nJoy1POVC=false\ne_resume=true\n"))

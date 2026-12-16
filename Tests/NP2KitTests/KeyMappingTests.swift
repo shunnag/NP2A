@@ -218,7 +218,8 @@ struct KeyMappingTests {
         #expect(standard.rawValue == "01 02 05 06")
         #expect(GamepadButtonMapping(rawValue: "01 02 05 06") == standard)
         // Windows' own default, 1 2 2 1, without rapid fire.
-        let windows = try? #require(GamepadButtonMapping(rawValue: "01 02 02 01"))
+        let windows = GamepadButtonMapping(rawValue: "01 02 02 01")
+        #expect(windows != nil)
         #expect(windows?[.x] == [.trigger2] && windows?[.y] == [.trigger1])
         #expect(windows?.joystickButtons(pressed: [.x, .y]) == [.button1, .button2])
         // Malformed: not four bytes, or a byte with bits beyond rapid fire.

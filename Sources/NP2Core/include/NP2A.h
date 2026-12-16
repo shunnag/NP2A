@@ -79,7 +79,7 @@
  *
  *   np2a_set_save_on_terminate. pc9861_j is flagged hidden (no reader).
  *   np2a_cpu_preset_cpuid, np2a_cpu_preset_match, np2a_keyboard_locks,
- *   np2a_debug_hostdrv_list.
+ *   np2a_debug_hostdrv_list, np2a_debug_sound_resources_get.
  * ---------------------------------------------------------------------------
  */
 
@@ -567,6 +567,26 @@ bool np2a_debug_unit_connected(unsigned unit);
  * thread. For tests.
  */
 np2a_result np2a_debug_hostdrv_list(const char *dos_dir, char *buf, size_t buf_size);
+
+/**
+ * The I/O ports, interrupts and DMA channel the sound boards took at the last
+ * reset, as the core's own state holds them (for tests of what the app says
+ * about them). OPNA 0 is the PC-9801-86's FM sound chip (its port is 0188h +
+ * base) or a 118's without the 86; OPNA 1 is the 118's next to an 86 (sound
+ * IDs 68h and 46h). An OPNA's irq is meaningful only while its timer
+ * interrupt is on. The CS4231 fields are the PC-9801-118's (and Mate-X
+ * PCM's): the FM port, the PCM interrupt and the DMA channel, 0xff for none.
+ */
+typedef struct np2a_debug_sound_resources {
+	uint16_t opna_base[2];
+	uint8_t opna_irq[2];
+	uint16_t cs4231_fm_port;
+	uint8_t cs4231_irq;
+	uint8_t cs4231_dma;
+} np2a_debug_sound_resources;
+
+/** Fills out; NP2A_ERROR_STATE before initialisation. */
+np2a_result np2a_debug_sound_resources_get(np2a_debug_sound_resources *out);
 
 /* ---- settings ----------------------------------------------------------- */
 

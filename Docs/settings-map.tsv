@@ -12,14 +12,14 @@ NekoProject21	CDfolder	state	-	not-applicable:open and save panels remember thei
 NekoProject21	bmap_Dir	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog
 NekoProject21	npcfgDir	state	-	not-applicable:File > Import Settings… and Export Settings…	the folder of the VM configuration dialogs; the open and save panels remember their folder
 NekoProject21	fontfile	menu	fontfile	pane:General	font file with Choose… and Use ROM Folder; applied at reset (the facade reloads the font)
-NekoProject21	biospath	hidden(PFRO)	biospath	hidden	the ROM folder (Files) replaces it; a path outside the sandbox would need a bookmark
+NekoProject21	biospath	hidden(PFRO)	biospath	hidden	the ROM folder (Settings > General) replaces it; a path outside the sandbox would need a bookmark
 NekoProject21	use_hdrv	dialog	use_hdrv	pane:Devices	Shared folder (Hostdrv): Share a Mac folder with the PC-98; security-scoped bookmark of the folder, access started before the guest reaches it
 NekoProject21	hdrvroot	dialog	hdrvroot	pane:Devices	Shared folder: Folder with Choose… (read-only and read-write bookmarks; HOSTDRV0-9 history is N/A)
 NekoProject21	hdrv_acc	dialog	hdrv_acc	pane:Devices	Shared folder: The PC-98 can read, write, delete (access is read-write only while write or delete is allowed)
 NekoProject21	usehdrvn	dialog	-	gated:hostdrvnt	SUPPORT_HOSTDRVNT is not compiled
 NekoProject21	pc_model	dialog	pc_model	pane:Machine	Machine > Model
 NekoProject21	clk_base	dialog	clk_base	pane:Machine	Machine > Base clock
-NekoProject21	clk_mult	dialog	clk_mult	pane:Machine	Machine > Multiplier (any value 1-2048 planned for Advanced)
+NekoProject21	clk_mult	dialog	clk_mult	pane:Machine	Machine > Multiplier; any value 1-2048 in Advanced > Machine (CPU clock multiplier)
 NekoProject21	DIPswtch	ini	DIPswtch	advanced	bit grid; guest-owned (SWITCH.COM), edits stay pending until reset
 NekoProject21	MEMswtch	ini	MEMswtch	advanced	byte editor; guest-owned, edits stay pending until reset
 NekoProject21	ExMemory	menu	ExMemory	pane:Machine	Machine > Memory

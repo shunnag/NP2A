@@ -90,8 +90,17 @@ struct HardDiskMenuContent: View {
         ForEach(model.hardDiskMenuEntries) { entry in
             switch entry {
             case .hardDisk(let slot):
-                Menu(DriveNames.slot(slot, path: model.hardDisks[slot])) {
-                    HardDiskSlotMenuContent(model: model, slot: slot)
+                let title = DriveNames.slot(slot, path: model.hardDisks[slot])
+                if model.hardDiskProblems[slot] != nil {
+                    Menu {
+                        HardDiskSlotMenuContent(model: model, slot: slot)
+                    } label: {
+                        Label(title, systemImage: "exclamationmark.triangle")
+                    }
+                } else {
+                    Menu(title) {
+                        HardDiskSlotMenuContent(model: model, slot: slot)
+                    }
                 }
             case .cd(let unit):
                 if includesCD {
@@ -144,6 +153,13 @@ struct HardDiskSlotMenuContent: View {
     let slot: DiskSlot
 
     var body: some View {
+        if let problem = model.hardDiskProblems[slot], let path = model.hardDisks[slot] {
+            // Why the image does not open, and the way to choose it again
+            // (which also gives NP2A access to it).
+            Text(problem.title)
+            Button("Choose “\(DriveNames.fileName(path))”…") { model.chooseHardDisk(slot: slot, near: path) }
+            Divider()
+        }
         Button("Open…") { model.chooseHardDisk(slot: slot) }
         RecentImagesMenu(model: model, kind: .hardDisk) { bookmark in
             model.attachRecentHardDisk(bookmark, slot: slot)

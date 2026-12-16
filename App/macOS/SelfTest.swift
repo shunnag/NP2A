@@ -678,10 +678,72 @@ enum SelfTest {
         report["settingsPanes"] = await settingsPanesCheck(session, failures: &failures)
         report["boardSheets"] = await boardSheetsCheck(session, failures: &failures)
         report["menus"] = await menuCheck(failures: &failures)
+        // Last: it resets the machine.
+        report["hardDiskMessage"] = await hardDiskMessageCheck(session, base: base, failures: &failures)
 
         await session.stop()
         report["totalSeconds"] = seconds(ContinuousClock.now - started)
         return finish(report: report, failures: failures, output: options.output)
+    }
+
+    /// A configured hard disk image that has gone since it was chosen: the
+    /// reset's core message ("IDE#0 file open error") becomes NP2A's alert,
+    /// which names the slot and the file, says what happened and offers to
+    /// choose the file again or to remove it (AppModel.notice(for:)).
+    private static func hardDiskMessageCheck(_ session: EmulatorSession, base: URL,
+                                             failures: inout [String]) async -> [String: Any] {
+        var report: [String: Any] = [:]
+        let slot = DiskSlot.ide(0)
+        let image = base.appending(path: "selftest-gone.hdi")
+        do {
+            let previous = try await session.hardDiskPath(slot)
+            try EmulatorCore.createHardDisk(at: image, format: .hdi, sizeMB: 5)
+            try await session.setHardDisk(slot, url: image)
+            try FileManager.default.removeItem(at: image)
+            while session.takePendingMessage() != nil {}
+            try await session.reset()
+            // The core's messages: polled here while the machine is paused,
+            // by the emulation thread after a frame otherwise.
+            var messages = try await session.perform { core -> [EmulatorMessage] in
+                var messages: [EmulatorMessage] = []
+                while let message = core.pollMessage() { messages.append(message) }
+                return messages
+            }
+            for _ in 0..<10 where messages.isEmpty {
+                try? await Task.sleep(for: .milliseconds(100))
+                while let message = session.takePendingMessage() { messages.append(message) }
+            }
+            try await session.setHardDisk(slot, url: previous.map { URL(fileURLWithPath: $0) })
+            report["core"] = messages.map { ["title": $0.title, "text": $0.text] }
+            guard let message = messages.first(where: { CoreMessage($0) == .hardDiskNotOpened(slot, inUse: false) }) else {
+                failures.append("hardDiskMessage: no \"IDE#0 file open error\" after a reset with a missing image: \(messages)")
+                return report
+            }
+            let model = AppModel(preview: true)
+            let problem = model.hardDiskProblem(slot, path: image.path)
+            let notice = model.notice(for: message, hardDiskPath: image.path)
+            report["problem"] = problem.map { "\($0)" } ?? "none"
+            report["notice"] = ["title": notice.title, "message": notice.message, "isWarning": notice.isWarning,
+                                "actions": notice.actions.map(\.title)]
+            if problem != .notFound {
+                failures.append("hardDiskMessage: the missing image's problem is \(String(describing: problem)), not notFound")
+            }
+            if notice.title == message.title || notice.title.isEmpty || !notice.isWarning {
+                failures.append("hardDiskMessage: the alert keeps the core's title or is not a warning: \(notice.title)")
+            }
+            let slotName = DriveNames.slot(slot)
+            if !notice.message.contains(image.lastPathComponent) || !notice.message.contains(slotName)
+                || !notice.message.contains(HardDiskProblem.notFound.help) {
+                failures.append("hardDiskMessage: the alert does not name the file and the slot or say why: \(notice.message)")
+            }
+            if notice.actions.count != 2 || !notice.actions[0].title.contains(image.lastPathComponent)
+                || !notice.actions[1].title.contains(slotName) {
+                failures.append("hardDiskMessage: the alert offers \(notice.actions.map(\.title)), not Choose and Remove")
+            }
+        } catch {
+            failures.append("hardDiskMessage: \(error)")
+        }
+        return report
     }
 
     /// The Board Options sheet of every sound board that has options, hosted

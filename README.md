@@ -43,8 +43,12 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   Open Recent, Remove); under CD-ROM, on machines that have a CD-ROM drive,
   the drive named after its IDE unit (Open…, Open Recent, Eject); then New
   Hard Disk Image… and Drive Settings…, which opens Settings > Drives. Each
-  title shows the image's file name. Hard disk changes take effect at the
-  next reset, which NP2A offers.
+  title shows the image's file name, with a warning sign when NP2A cannot
+  open the image (moved, deleted, or named in imported settings and never
+  chosen in NP2A); its submenu then says why and offers to choose the file.
+  Hard disk changes take effect at the next reset, which NP2A offers; an
+  image the core cannot open at a reset brings an alert that names the slot
+  and the file and offers to choose it or remove it.
 - **Toolbar:** controls only; what the machine is doing is in the status
   bar. Run/Pause and Reset; the FDD1 and FDD2 menus, which also take dropped
   images; a Hard Disk menu with the hard disk submenus, New Hard Disk
@@ -123,7 +127,8 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   preferences. Both items need the machine to be running.
 - **Status bar:** the bar at the bottom of the window shows, on the left, a
   notice for a few seconds (state saved, sound unavailable, information from
-  the core; VoiceOver reads it out), else the mouse capture hint, Paused, No
+  the core; VoiceOver reads it out; failures in the warning colour and for
+  about ten seconds, the full text in the tooltip), else the mouse capture hint, Paused, No
   Wait or a pending reset; on the right, floppy drives 1 and 2 (3 and 4
   while they hold a disk) with their access lamps, the hard disk lamp (all
   SASI/IDE and SCSI hard disks; the tooltip lists the attached images), the
@@ -155,11 +160,13 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
     graphics chips, the memory waits and raster palette timing, and the
     Cirrus Logic window accelerator with its options.
   - Sound: volume and mute; the sound board, with Board Options… (each
-    board's jumpers and switches) and notes where two boards share an I/O
+    board's jumpers and switches, with the value the core actually uses
+    under a choice it overrides) and notes where two boards share an I/O
     port, interrupt or DMA channel; fmgen (when it is compiled); the mixer;
     the beep; the sample rate and the core buffer.
   - Drives: the four IDE units (none, hard disk or CD-ROM) and their
-    images, IDE Options…, the SCSI images, the CD-ROM drive, New Disk
+    images (marked, with a way to choose the file, when NP2A cannot open
+    one), IDE Options…, the SCSI images, the CD-ROM drive, New Disk
     Image… and inserting floppies again at launch.
   - Input: keyboard, PC-98 keyboard (the SHIFT, CTRL and GRPH locks, keys
     as a joystick), mouse and game controller, with Button Mapping….
@@ -286,6 +293,10 @@ After the run the self-test also checks, never with the user's preferences:
   options must be 560 points wide and at most 720 tall, keep its size over
   several layout passes, and be shorter for the PC-9801-86 than for the
   86 + 118 (+ Sound Blaster 16) board.
+- `hardDiskMessage` (last, as it resets the machine): IDE #0 set to an
+  image that is then deleted must bring the core's "IDE#0 file open error"
+  at the reset, and NP2A's alert for it must name the file and the slot,
+  say that the file has gone, and offer Choose and Remove.
 - `menus`: View > Hide Status Bar must leave the preference alone in full
   screen and show or hide the bar in a window, and the main menu must have
   Drives > Drive Settings…, File > Import Settings… and Export Settings…,

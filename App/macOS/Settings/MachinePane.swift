@@ -62,8 +62,7 @@ struct MachinePane: View {
             Section("Start-up") {
                 Toggle("Run the BIOS start-up test (ITF)", isOn: editor.bool("ITF_WORK"))
                 Toggle("Fast memory check", isOn: fastMemoryCheck)
-                    .disabled(!editor.settings[bool: "ITF_WORK"])
-                    .dependentRow()
+                    .dependentRow(on: "Run the BIOS start-up test (ITF)", isOn: editor.settings[bool: "ITF_WORK"])
                 Toggle("Always use 16-bit I/O port addressing (PC-9821)", isOn: ioDecoding)
                 if !ioDecodingIsClear {
                     Text("I/O port mask \(hexLabel(editor.settings[number: "SYSIOMSK"])) (Advanced)")
@@ -83,7 +82,8 @@ struct MachinePane: View {
                     Button("Set") { Task { await setCalendar(calendarDate) } }
                     Button("Now") { Task { await setCalendar(Date()) } }
                 }
-                .disabled(editor.settings[bool: "calendar"])
+                .unavailableRow(editor.settings[bool: "calendar"],
+                                help: Text("Choose “\(String(localized: "A date and time of its own"))” to change this."))
             } header: {
                 Text("Calendar")
             } footer: {
@@ -98,11 +98,9 @@ struct MachinePane: View {
                     Text("Intel 82441FX").tag(1)
                     Text("VLSI Wildcat").tag(2)
                 }
-                .disabled(!editor.settings[bool: "USE98PCI"])
-                .dependentRow()
+                .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
                 Toggle("Use BIOS32 (not recommended)", isOn: editor.bool("P_BIOS32"))
-                    .disabled(!editor.settings[bool: "USE98PCI"])
-                    .dependentRow()
+                    .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
             }
         }
         .formStyle(.grouped)

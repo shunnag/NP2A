@@ -69,8 +69,16 @@ struct MainWindowView: View {
             .onReceive(NotificationCenter.default.publisher(for: .np2aZoom)) { note in
                 if let zoom = note.object as? Double { setZoom(zoom) }
             }
-            .alert(model.alert?.title ?? "", isPresented: alertBinding, presenting: model.alert) { _ in
+            .alert(model.alert?.title ?? "", isPresented: alertBinding, presenting: model.alert) { notice in
+                // OK first: it is the default button, so Return only
+                // dismisses the alert.
                 Button("OK") { model.alert = nil }
+                ForEach(notice.actions) { action in
+                    Button(action.title) {
+                        model.alert = nil
+                        action.perform()
+                    }
+                }
             } message: { notice in
                 Text(notice.message)
             }

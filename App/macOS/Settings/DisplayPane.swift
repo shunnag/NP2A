@@ -36,8 +36,7 @@ struct DisplayPane: View {
                     Slider(value: Binding(get: { Double(editor.settings.skipLight) },
                                           set: { editor.settings.skipLight = Int($0) }), in: 0...255)
                 }
-                .disabled(!editor.settings.skipLine)
-                .dependentRow()
+                .dependentRow(on: "Skip every other line (scanlines)", isOn: editor.settings.skipLine)
                 Picker("LCD mode", selection: $editor.settings.lcdMode) {
                     Text("Off").tag(0)
                     Text("LCD").tag(1)
@@ -68,9 +67,13 @@ struct DisplayPane: View {
                 wait("GRCG wait", index: 4)
                 LabeledContent("Raster palette timing") {
                     HStack {
+                        // Bipolar: the fill starts at 0 (the core's 32).
                         Slider(value: Binding(get: { Double(editor.settings[number: "RPal_tim"] - 32) },
                                               set: { editor.settings[number: "RPal_tim"] = Int($0.rounded()) + 32 }),
-                               in: -32...32, step: 1)
+                               in: -32...32, step: 1, neutralValue: 0) {
+                            Text("Raster palette timing")
+                        }
+                        .labelsHidden()
                         Text("\(editor.settings[number: "RPal_tim"] - 32)")
                             .monospacedDigit()
                             .frame(width: 32, alignment: .trailing)
@@ -180,7 +183,7 @@ struct WindowAcceleratorSheet: View {
             }
             Section {
                 Toggle("Use the analog switch IC (relay sound)", isOn: editor.bool("WAB_ANSW"))
-                    .disabled(true)
+                    .unsupportedRow()
                 UnsupportedNote()
             }
         }

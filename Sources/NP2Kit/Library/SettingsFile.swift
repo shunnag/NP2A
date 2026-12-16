@@ -175,7 +175,10 @@ public enum SettingsFile {
         /// Paths that differ from the current ones: set only when the
         /// person agrees.
         public var paths: [Entry] = []
-        /// Shared folder settings in the file: never set.
+        /// Shared folder settings of a file that names a folder, where they
+        /// differ from the current ones: never set. (A file without a folder,
+        /// such as an export from a machine that shared none, has nothing
+        /// to share: its use_hdrv and hdrv_acc are left out, as unchanged.)
         public var sharedFolder: [String] = []
         /// Windows keys NP2A keeps as preferences (preferenceKeys).
         public var preferences: [Entry] = []
@@ -188,6 +191,7 @@ public enum SettingsFile {
     /// Sorts entries against the current settings.
     public static func plan(_ entries: [Entry], current: [String: String]) -> Plan {
         var plan = Plan()
+        var shared: [Entry] = []
         for entry in entries {
             if preferenceKeys.contains(entry.key) {
                 plan.preferences.append(entry)
@@ -198,7 +202,7 @@ public enum SettingsFile {
                 continue
             }
             if sharedFolderKeys.contains(entry.key) {
-                plan.sharedFolder.append(entry.key)
+                shared.append(entry)
             } else if current[entry.key] == entry.value {
                 plan.unchanged.append(entry.key)
             } else if info.isPath {
@@ -207,7 +211,25 @@ public enum SettingsFile {
                 plan.settings.append(entry)
             }
         }
+        let namesFolder = shared.contains { $0.key == "hdrvroot" && !$0.value.isEmpty }
+        for entry in shared {
+            if namesFolder && normalized(entry.value) != normalized(current[entry.key]) {
+                plan.sharedFolder.append(entry.key)
+            } else {
+                plan.unchanged.append(entry.key)
+            }
+        }
         return plan
+    }
+
+    /// A value as the core compares it: true and 1, false and 0 the same.
+    private static func normalized(_ value: String?) -> String? {
+        guard let value = value?.trimmingCharacters(in: .whitespaces) else { return nil }
+        switch value.lowercased() {
+        case "true": return "1"
+        case "false": return "0"
+        default: return Int(value).map(String.init) ?? value
+        }
     }
 
     /// What setting entries did.

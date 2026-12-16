@@ -82,16 +82,18 @@ struct SoundPane: View {
             }
             .disabled(!editor.isLoaded)
             Section {
-                Toggle("Floppy drive seek sound", isOn: editor.bool("Seek_Snd"))
-                LabeledContent("Seek sound volume") {
-                    Slider(value: editor.double("Seek_Vol"), in: 0...100)
+                Group {
+                    Toggle("Floppy drive seek sound", isOn: editor.bool("Seek_Snd"))
+                    LabeledContent("Seek sound volume") {
+                        Slider(value: editor.double("Seek_Vol"), in: 0...100)
+                    }
+                    Toggle("JastSound (PCM through the printer port)", isOn: .constant(false))
                 }
-                Toggle("JastSound (PCM through the printer port)", isOn: .constant(false))
+                .unsupportedRow()
                 UnsupportedNote()
             } header: {
                 Text("Other sounds")
             }
-            .disabled(true)
             Section("Mixing") {
                 Picker("Sample rate", selection: $editor.settings.sampleRate) {
                     ForEach(MachineSettings.sampleRateChoices, id: \.self) { rate in
@@ -214,20 +216,32 @@ struct BoardOptionsSheet: View {
         case .pc9801_86:
             switches86
         case .pc9801_118:
-            picker("I/O port", "opt118io", BoardChoices.ioPorts118) { hexLabel($0) }
+            // What the core makes of the settings (BoardResources.board118):
+            // next to a PC-9801-86 it moves the port and the PCM interrupt
+            // off the 86's, and the FM timer follows the PCM interrupt.
+            let board = BoardResources.board118(editor.settings.values)
+            let with86 = board?.withPC9801_86 ?? false
+            picker("I/O port", "opt118io", BoardChoices.ioPorts118,
+                   effective: board.map { .value(hexLabel($0.ioPort)) }) { hexLabel($0) }
             picker("Sound ID", "opt118id", BoardChoices.soundIDs118) { "\($0 >> 4)x" }
             picker("DMA channel", "opt118dm", BoardChoices.dma118) { "\($0)" }
-            picker("FM interrupt", "opt118if", BoardChoices.fmInterrupts118, label: interrupt)
-            picker("PCM interrupt", "opt118ip", BoardChoices.pcmInterrupts118, label: interrupt)
+            picker("FM interrupt", "opt118if", BoardChoices.fmInterrupts118,
+                   effective: board.map { effective(irq: $0.fmInterrupt) }, label: interrupt)
+                .unavailableRow(with86, help: Text("With the PC-9801-86, the FM sound uses the PCM interrupt."))
+            picker("PCM interrupt", "opt118ip", BoardChoices.pcmInterrupts118,
+                   effective: board.map { effective(irq: $0.pcmInterrupt) }, label: interrupt)
             picker("MIDI interrupt", "opt118im", BoardChoices.midiInterrupts118) {
                 $0 == 255 ? String(localized: "None") : interrupt($0)
             }
             Toggle("ROM", isOn: Binding(get: { editor.settings[number: "opt118ro"] != 0 },
                                         set: { editor.settings[number: "opt118ro"] = $0 ? 1 : 0 }))
+                .unavailableRow(with86, help: Text("With the PC-9801-86, the core loads only the PC-9801-86's ROM."))
         case .mateXPCM:
             picker("Sound ID", "optwssid", BoardChoices.soundIDs118) { "\($0 >> 4)x" }
             picker("DMA channel", "optwssdm", BoardChoices.dma118) { "\($0)" }
-            picker("Interrupt", "optwssip", BoardChoices.pcmInterrupts118, label: interrupt)
+            picker("Interrupt", "optwssip", BoardChoices.pcmInterrupts118,
+                   effective: effective(irq: BoardResources.cs4231IRQ(editor.settings[number: "optwssip"])),
+                   label: interrupt)
         case .soundBlaster16:
             picker("I/O port", "optsb16p", BoardChoices.ioPortsSB16) { hexLabel(0x2000 + $0) }
             picker("DMA channel", "optsb16d", BoardChoices.dma03) { "\($0)" }
@@ -253,15 +267,39 @@ struct BoardOptionsSheet: View {
         BoardChoices.interruptName(irq: irq)
     }
 
+    /// What the core uses instead of a picker's choice.
+    private enum Effective {
+        /// A value, as the picker names it.
+        case value(String)
+        /// No interrupt at all.
+        case noInterrupt
+    }
+
+    /// The interrupt the core raises, or none.
+    private func effective(irq: Int?) -> Effective {
+        irq.map { .value(interrupt($0)) } ?? .noInterrupt
+    }
+
     /// A list of values of a number setting; a value not in the list is
-    /// shown too.
-    private func picker(_ title: LocalizedStringKey, _ key: String, _ values: [Int],
+    /// shown too. effective: what the core uses instead, shown under the
+    /// title when it differs from the choice.
+    private func picker(_ title: LocalizedStringKey, _ key: String, _ values: [Int], effective: Effective? = nil,
                         label: @escaping (Int) -> String) -> some View {
         let current = editor.settings[number: key]
         let shown = values.contains(current) ? values : values + [current]
-        return Picker(title, selection: editor.number(key)) {
+        let note: Text? = switch effective {
+        case .value(let name) where name != label(current): Text("Uses \(name) instead.")
+        case .noInterrupt: Text("Raises no interrupt.")
+        default: nil
+        }
+        return Picker(selection: editor.number(key)) {
             ForEach(shown, id: \.self) { value in
                 Text(label(value)).tag(value)
+            }
+        } label: {
+            Text(title)
+            if let note {
+                note
             }
         }
     }
@@ -304,7 +342,7 @@ struct BoardOptionsSheet: View {
             Text("INT5").tag(Switches86.Interrupt.int5)
             Text("INT6").tag(Switches86.Interrupt.int6)
         }
-        .disabled(!switches.wrappedValue.interruptEnabled)
+        .dependentRow(on: "Use an interrupt", isOn: switches.wrappedValue.interruptEnabled)
         Picker("Sound ID", selection: switches.soundID) {
             // "4x": IDs 40h to 4Fh, as on the board's switch.
             ForEach(0..<8, id: \.self) { Text(verbatim: "\($0)x").tag($0) }
@@ -371,11 +409,23 @@ struct BoardResourceNotesView: View {
         let names = note.boards.map(\.name)
         switch note.kind {
         case .shared:
-            return String(localized: "\(names.formatted(.list(type: .and))) use \(name(note.resource)) together. Software may not find or drive one of them.")
+            return String(localized: "\(joined(names)) use \(name(note.resource)) together. Software may not find or drive one of them.")
         case .moved(let resource):
-            let other = names.dropFirst().formatted(.list(type: .and))
+            let other = joined(Array(names.dropFirst()))
             return String(localized: "The \(names.first ?? "") uses \(name(resource)) instead of \(name(note.resource)), which the \(other) has.")
         }
+    }
+
+    /// Board names in a sentence: "A and B", "A, B and C" (Japanese
+    /// 「AとB」「A、BとC」; the list format would give 「A、B」).
+    static func joined(_ names: [String]) -> String {
+        guard let last = names.last else { return "" }
+        guard names.count > 1 else { return last }
+        if names.count == 2 {
+            return String(localized: "\(names[0]) and \(last)", comment: "Two board names")
+        }
+        let head = names.dropLast().joined(separator: String(localized: ", ", comment: "Between board names in a list"))
+        return String(localized: "\(head), and \(last)", comment: "Three or more board names: the others, then the last")
     }
 
     static func name(_ resource: BoardResource) -> String {

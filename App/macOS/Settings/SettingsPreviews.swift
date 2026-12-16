@@ -81,6 +81,27 @@ private struct PanePage: View {
     SettingsPreview(.sound, model: previewModel { $0[number: "SNDboard"] = 0x46 })
 }
 #Preview("Drives") { SettingsPreview(.drives) }
+#Preview("Drives, Images Not Opened") {
+    let model = previewModel()
+    model.setHardDiskForPreview("/Users/Shared/PC-98/Imported.hdi", slot: .ide(0), problem: .noAccess)
+    model.setHardDiskForPreview("/Users/Shared/PC-98/Moved.nhd", slot: .scsi(0), problem: .notFound)
+    return PanePage(.drives, page: 0, model: model)
+}
+#Preview("Hard Disk Menu, Image Not Opened") {
+    let model = previewModel()
+    model.setHardDiskForPreview("/Users/Shared/PC-98/Imported.hdi", slot: .ide(0), problem: .noAccess)
+    return VStack(alignment: .leading) {
+        Menu {
+            HardDiskSlotMenuContent(model: model, slot: .ide(0))
+        } label: {
+            Label(DriveNames.slot(.ide(0), path: "/Users/Shared/PC-98/Imported.hdi"), systemImage: "exclamationmark.triangle")
+        }
+        .fixedSize()
+        HardDiskSlotMenuContent(model: model, slot: .ide(0))
+    }
+    .padding()
+    .frame(width: 360, alignment: .leading)
+}
 #Preview("Input") { SettingsPreview(.input) }
 #Preview("Devices") { SettingsPreview(.devices) }
 #Preview("Devices, Both MPUs") {
@@ -105,6 +126,41 @@ private struct PanePage: View {
 
 #Preview("Board Options: 86, 118 and Sound Blaster 16") {
     BoardOptionsSheet(editor: previewModel { $0[number: "SNDboard"] = 0x46 }.settingsEditor, boardID: 0x46)
+}
+
+#Preview("Board Options: 86 and 118") {
+    BoardOptionsSheet(editor: previewModel { $0[number: "SNDboard"] = 0x68 }.settingsEditor, boardID: 0x68)
+        .environment(\.settingsSheetPreviewHeight, 1100)
+}
+
+#Preview("Board Options: Mate-X PCM, INT1") {
+    BoardOptionsSheet(editor: previewModel {
+        $0[number: "SNDboard"] = 0x60
+        $0[number: "optwssip"] = 5
+    }.settingsEditor, boardID: 0x60)
+}
+
+#Preview("Board Options: 86, Interrupt Off") {
+    BoardOptionsSheet(editor: previewModel {
+        $0[number: "SNDboard"] = 0x04
+        var switches = Switches86(UInt8(clamping: $0[number: "opt86BRD"]))
+        switches.interruptEnabled = false
+        $0[number: "opt86BRD"] = Int(switches.byte)
+    }.settingsEditor, boardID: 0x04)
+}
+
+#Preview("Board Options: 86 and 118, PCM INT1") {
+    BoardOptionsSheet(editor: previewModel {
+        $0[number: "SNDboard"] = 0x68
+        $0[number: "opt118ip"] = 5
+    }.settingsEditor, boardID: 0x68)
+        .environment(\.settingsSheetPreviewHeight, 1100)
+}
+
+#Preview("Advanced, Locked Rows") { SettingsPreview(.advanced, search: "PC-9821") }
+
+#Preview("Machine, Start-up Test Off") {
+    PanePage(.machine, page: 0, model: previewModel { $0[bool: "ITF_WORK"] = false })
 }
 
 #Preview("Board Options: 86 and Speak Board") {
@@ -183,4 +239,5 @@ private struct PanePage: View {
 #Preview("Page: Advanced 5") { PanePage(.advanced, page: 4) }
 #Preview("Page: Advanced 6") { PanePage(.advanced, page: 5) }
 #Preview("Page: Advanced 7") { PanePage(.advanced, page: 6) }
+
 #endif

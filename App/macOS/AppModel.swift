@@ -18,6 +18,17 @@ struct Notice: Identifiable, Equatable {
     var isError: Bool
     /// SF Symbol shown with it in the status bar.
     var symbol = "info.circle"
+    /// Something went wrong, though NP2A carries on (a state it could not
+    /// resume from, no sound): the status bar shows it in the warning
+    /// colour and for longer.
+    var isWarning = false
+    /// Buttons an alert offers besides OK.
+    var actions: [NoticeAction] = []
+
+    /// Shown in the warning colour and for warningDuration.
+    var isFailure: Bool { isError || isWarning }
+
+    static func == (a: Notice, b: Notice) -> Bool { a.id == b.id }
 
     /// Title and message on one line (window subtitle, VoiceOver).
     var summary: String {
@@ -27,6 +38,43 @@ struct Notice: Identifiable, Equatable {
     static func singleLine(_ text: String) -> String {
         text.split(whereSeparator: \.isNewline).joined(separator: " ")
     }
+}
+
+/// Why NP2A cannot open a configured hard disk image
+/// (AppModel.hardDiskProblem).
+enum HardDiskProblem: Equatable {
+    /// The file is gone from where NP2A could open it before, or from a
+    /// folder NP2A can read.
+    case notFound
+    /// NP2A has no access to the file (a path from imported settings comes
+    /// without the access that choosing the file gives), or the file is not
+    /// there: the sandbox does not tell which.
+    case noAccess
+
+    /// Short, for menus.
+    var title: String {
+        switch self {
+        case .notFound: String(localized: "File not found")
+        case .noAccess: String(localized: "No access to the file")
+        }
+    }
+
+    /// What happened and what to do (help tags, the Drives pane, alerts).
+    var help: String {
+        switch self {
+        case .notFound:
+            String(localized: "The file was moved or deleted. Choose it again where it is now.")
+        case .noAccess:
+            String(localized: "NP2A has no access to the file, or it is no longer there. A file named in imported settings must be chosen once in NP2A before NP2A can open it.")
+        }
+    }
+}
+
+/// A button of an alert (Notice.actions).
+struct NoticeAction: Identifiable {
+    let id = UUID()
+    var title: String
+    var perform: @MainActor () -> Void
 }
 
 /// Owns the session and everything around it: presentation, input, files,
@@ -90,6 +138,8 @@ final class AppModel {
     /// Configured IDE unit types (IDE1TYPE...IDE4TYPE, also applied at a
     /// reset). Read by refreshDrives().
     private(set) var ideTypes = MachineSettings().ideTypes
+    /// Configured hard disk images NP2A cannot open (refreshDrives()).
+    private(set) var hardDiskProblems: [DiskSlot: HardDiskProblem] = [:]
     /// Hard disk slots changed since the last reset.
     private(set) var changedHardDiskSlots: Set<DiskSlot> = []
     /// The last hard disk change removed an image (for the reset offer).
@@ -109,6 +159,8 @@ final class AppModel {
 
     /// How long a notice stays.
     static let noticeDuration: Duration = .seconds(5)
+    /// How long a notice of a failure stays (Notice.isFailure).
+    static let warningDuration: Duration = .seconds(10)
 
     /// preview: for Xcode previews, with preferences in memory and a
     /// library in a temporary folder, so that previews never read or write
@@ -180,7 +232,7 @@ final class AppModel {
         if session.audioError != nil {
             post(Notice(title: String(localized: "Audio Unavailable"),
                         message: String(localized: "The emulator runs without sound."), isError: false,
-                        symbol: "speaker.slash"))
+                        symbol: "speaker.slash", isWarning: true))
         }
         var resumeOnlyFloppies: [Int] = []
         for (slot, url) in restored {
@@ -249,7 +301,7 @@ final class AppModel {
             recordReset()
             post(Notice(title: String(localized: "Could Not Resume"),
                         message: String(localized: "The saved state could not be used. The machine started afresh."),
-                        isError: false, symbol: "exclamationmark.triangle"))
+                        isError: false, symbol: "exclamationmark.triangle", isWarning: true))
         case .none:
             recordReset()
         }
@@ -761,7 +813,9 @@ final class AppModel {
         }
     }
 
-    func attachHardDisk(_ url: URL?, slot: DiskSlot) {
+    /// offerReset: false when the machine does not have the image (it
+    /// could not open it), so that a reset changes nothing.
+    func attachHardDisk(_ url: URL?, slot: DiskSlot, offerReset: Bool = true) {
         if let url {
             bookmarks.beginAccess(url, for: .hardDisk(slot))
         } else {
@@ -778,7 +832,7 @@ final class AppModel {
                 changedHardDiskSlots.insert(slot)
                 hardDiskRemoved = url == nil
                 await refreshDrives()
-                confirmResetAfterAttach = true
+                confirmResetAfterAttach = offerReset
             } catch {
                 show(error)
             }
@@ -807,6 +861,11 @@ final class AppModel {
             }
         }
         if hardDisks != disks { hardDisks = disks }
+        var problems: [DiskSlot: HardDiskProblem] = [:]
+        for (slot, path) in disks {
+            problems[slot] = hardDiskProblem(slot, path: path)
+        }
+        if hardDiskProblems != problems { hardDiskProblems = problems }
         if let values = try? await session.settings(DiskSlot.ideTypeKeys) {
             let types = MachineSettings(values: values).ideTypes
             if ideTypes != types { ideTypes = types }
@@ -814,6 +873,21 @@ final class AppModel {
     }
 
     static let hardDiskSlots: [DiskSlot] = [.ide(0), .ide(1), .ide(2), .ide(3), .scsi(0), .scsi(1), .scsi(2), .scsi(3)]
+
+    /// Why NP2A cannot open the image at path in slot; nil when it can.
+    /// The sandbox hides a file NP2A has no access to, so a file that is
+    /// not there and one NP2A may not open look alike unless NP2A could
+    /// open it before (a bookmark from choosing it) or can read its folder.
+    func hardDiskProblem(_ slot: DiskSlot, path: String) -> HardDiskProblem? {
+        let fileManager = FileManager.default
+        guard !fileManager.isReadableFile(atPath: path) else { return nil }
+        let folder = URL(fileURLWithPath: path).deletingLastPathComponent().path
+        if bookmarks.mountedBookmark(.hardDisk(slot))?.path == path
+            || (!fileManager.fileExists(atPath: path) && fileManager.isReadableFile(atPath: folder)) {
+            return .notFound
+        }
+        return .noAccess
+    }
 
     /// An entry of the Hard Disk menu.
     enum HardDiskMenuEntry: Hashable, Identifiable {
@@ -839,11 +913,13 @@ final class AppModel {
         return entries + (0..<4).map { .hardDisk(.scsi($0)) }
     }
 
-    /// The attached hard disk images, one line per slot ("IDE #0: name").
+    /// The attached hard disk images, one line per slot ("IDE #0: name"),
+    /// with a note on those NP2A cannot open.
     var hardDiskSummary: [String] {
         hardDiskMenuEntries.compactMap { entry in
             guard case .hardDisk(let slot) = entry, let path = hardDisks[slot] else { return nil }
-            return DriveNames.slot(slot, path: path)
+            let line = DriveNames.slot(slot, path: path)
+            return hardDiskProblems[slot] == nil ? line : String(localized: "\(line) (cannot be opened)")
         }
     }
 
@@ -946,11 +1022,18 @@ final class AppModel {
         }
     }
 
-    /// window: the Settings window, when its Drives pane asks.
-    func chooseHardDisk(slot: DiskSlot, from window: NSWindow? = nil) {
+    /// window: the Settings window, when its Drives pane asks. path: the
+    /// image NP2A could not open, which the panel shows to be chosen (which
+    /// also gives NP2A access to it).
+    func chooseHardDisk(slot: DiskSlot, from window: NSWindow? = nil, near path: String? = nil) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.hardDiskTypes
-        panel.message = String(localized: "Choose a hard disk image for \(DriveNames.slot(slot)).")
+        if let path {
+            panel.directoryURL = URL(fileURLWithPath: path)
+            panel.message = String(localized: "Choose “\(DriveNames.fileName(path))” so that NP2A can open it for \(DriveNames.slot(slot)).")
+        } else {
+            panel.message = String(localized: "Choose a hard disk image for \(DriveNames.slot(slot)).")
+        }
         present(panel, on: window) { [weak self] urls in
             if let url = urls.first { self?.attachHardDisk(url, slot: slot) }
         }
@@ -1038,8 +1121,12 @@ final class AppModel {
             while !Task.isCancelled {
                 guard let self else { return }
                 if alert == nil, let message = session.takePendingMessage() {
-                    let notice = Notice(title: message.title.isEmpty ? String(localized: "NP2A") : message.title,
-                                        message: message.text, isError: message.level == .error)
+                    var path: String?
+                    if case .hardDiskNotOpened(let slot, _) = CoreMessage(message) {
+                        await refreshDrives()
+                        path = hardDisks[slot]
+                    }
+                    let notice = notice(for: message, hardDiskPath: path)
                     if message.level == .info { post(notice) } else { alert = notice }
                 }
                 try? await Task.sleep(for: .milliseconds(200))
@@ -1047,13 +1134,81 @@ final class AppModel {
         }
     }
 
-    /// Shows a notice for noticeDuration and has VoiceOver read it.
+    /// The notice for a message of the core, in NP2A's words (CoreMessage).
+    /// hardDiskPath: the image of the slot a hard disk message is about; the
+    /// notice names it and offers to choose it again or to remove it.
+    func notice(for message: EmulatorMessage, hardDiskPath path: String? = nil) -> Notice {
+        func notice(_ title: String, _ text: String, error: Bool = true) -> Notice {
+            Notice(title: title, message: text, isError: error && message.level == .error,
+                   symbol: "exclamationmark.triangle", isWarning: error)
+        }
+        switch CoreMessage(message) {
+        case .hardDiskNotOpened(let slot, let inUse):
+            let slotName = DriveNames.slot(slot)
+            var lines: [String]
+            if let path {
+                let name = DriveNames.fileName(path)
+                lines = [String(localized: "NP2A could not open “\(name)” in \(slotName). The machine started without it.")]
+                if inUse {
+                    lines.append(String(localized: "Another app has the file open. Quit that app, then reset the machine."))
+                } else {
+                    lines.append(hardDiskProblem(slot, path: path)?.help
+                                 ?? String(localized: "The file may be damaged or not a hard disk image."))
+                }
+            } else {
+                lines = [String(localized: "NP2A could not open the hard disk image in \(slotName). The machine started without it.")]
+            }
+            var result = Notice(title: String(localized: "Could Not Open the Hard Disk Image"),
+                                message: lines.joined(separator: "\n\n"), isError: false,
+                                symbol: "exclamationmark.triangle", isWarning: true)
+            if let path, !inUse {
+                result.actions.append(NoticeAction(title: String(localized: "Choose “\(DriveNames.fileName(path))”…")) {
+                    [weak self] in self?.chooseHardDisk(slot: slot, near: path)
+                })
+            }
+            if path != nil {
+                result.actions.append(NoticeAction(title: String(localized: "Remove from \(slotName)")) {
+                    [weak self] in self?.attachHardDisk(nil, slot: slot, offerReset: false)
+                })
+            }
+            return result
+        case .ideControllerFailed(let detail):
+            return notice(String(localized: "IDE Controller Error"),
+                          String(localized: "The emulated IDE controller received a command it does not know (\(detail))."))
+        case .extendedMemoryUnavailable:
+            return notice(String(localized: "Not Enough Memory"),
+                          String(localized: "NP2A could not reserve the extended memory, and the machine runs without it. Choose a smaller memory size in Settings > Machine."))
+        case .cpuFailed(let detail):
+            return notice(String(localized: "CPU Error"),
+                          String(localized: "The emulated CPU stopped on an error, and the machine was reset.") + "\n\n" + detail)
+        case .cpuWarning(let detail):
+            return notice(String(localized: "CPU Warning"), detail)
+        case .cpuOutput(let detail):
+            return notice(String(localized: "CPU Message"), detail, error: false)
+        case .guestQuit:
+            return Notice(title: String(localized: "Quit Requested"),
+                          message: String(localized: "The PC-98 asked the emulator to quit. Quit NP2A when you are done."),
+                          isError: false, symbol: "power")
+        case .stateNeedsFMGen:
+            return notice(String(localized: "Could Not Load the State"),
+                          String(localized: "The state was saved by a build with fmgen, which this build does not include. The machine was reset."))
+        case .stateNeedsSoundBlaster16:
+            return notice(String(localized: "Could Not Load the State"),
+                          String(localized: "The state was saved with a Sound Blaster 16 board, which this build does not include. The machine was reset."))
+        case .other(let title, let text):
+            return Notice(title: title.isEmpty ? String(localized: "NP2A") : title, message: text,
+                          isError: message.level == .error)
+        }
+    }
+
+    /// Shows a notice for noticeDuration (warningDuration for a failure)
+    /// and has VoiceOver read it.
     func post(_ notice: Notice) {
         self.notice = notice
         AccessibilityNotification.Announcement(notice.summary).post()
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.noticeDuration)
+            try? await Task.sleep(for: notice.isFailure ? Self.warningDuration : Self.noticeDuration)
             guard !Task.isCancelled, let self, self.notice?.id == notice.id else { return }
             self.notice = nil
         }
@@ -1119,7 +1274,7 @@ final class AppModel {
         if let notice {
             return StatusMessage(id: notice.id.uuidString, symbol: notice.symbol, title: notice.title,
                                  detail: notice.message.isEmpty ? nil : Notice.singleLine(notice.message),
-                                 isProminent: true)
+                                 isProminent: true, isWarning: notice.isFailure)
         }
         if input.isMouseCaptured {
             return StatusMessage(id: "mouseCaptured", symbol: "cursorarrow.rays",
@@ -1213,3 +1368,14 @@ final class AppModel {
         activity = nil
     }
 }
+
+#if DEBUG
+extension AppModel {
+    /// For previews, which start no machine: a configured hard disk image
+    /// and what NP2A makes of it.
+    func setHardDiskForPreview(_ path: String, slot: DiskSlot, problem: HardDiskProblem?) {
+        hardDisks[slot] = path
+        hardDiskProblems[slot] = problem
+    }
+}
+#endif

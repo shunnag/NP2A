@@ -57,7 +57,8 @@ struct NewDiskSheet: View {
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 200)
                     }
-                    .disabled(floppyFormat == .raw2HD || floppyFormat == .raw144)
+                    .unavailableRow(floppyFormat == .raw2HD || floppyFormat == .raw144,
+                                    help: Text("Raw images have no disk label."))
                     Toggle("Insert into the first empty drive", isOn: $insertAfterCreating)
                 } else {
                     Picker("Format", selection: $hardDiskFormat) {

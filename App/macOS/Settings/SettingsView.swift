@@ -520,10 +520,28 @@ extension View {
             }
     }
 
-    /// Indents a row under the switch it depends on (and that disables
-    /// it), as the MIDI boards' switches are.
-    func dependentRow() -> some View {
-        padding(.leading, 16)
+    /// Indents a row under the switch it depends on, as the MIDI boards'
+    /// switches are, and disables it while that switch is off (see
+    /// unavailableRow), with a tooltip that names the switch.
+    func dependentRow(on parent: LocalizedStringResource, isOn: Bool) -> some View {
+        unavailableRow(!isOn, help: Text("Turn on “\(String(localized: parent))” to change this."))
+            .padding(.leading, 16)
+    }
+
+    /// Disables a row and dims its label with the control: a Form leaves
+    /// the label of a disabled switch as it is, so a switch that is off
+    /// looks no different from an enabled one. While disabled, the tooltip
+    /// says why.
+    func unavailableRow(_ isUnavailable: Bool, help: Text) -> some View {
+        disabled(isUnavailable)
+            .foregroundStyle(isUnavailable ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+            .help(isUnavailable ? help : Text(verbatim: ""))
+    }
+
+    /// A row of a setting this build does not support (unavailableRow);
+    /// the section's UnsupportedNote says more.
+    func unsupportedRow() -> some View {
+        unavailableRow(true, help: Text("Not supported in this build."))
     }
 }
 

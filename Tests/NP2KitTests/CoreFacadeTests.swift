@@ -8,6 +8,13 @@ import Foundation
 import Testing
 @testable import NP2Kit
 
+private extension BoardResource {
+    var isPort: Bool {
+        if case .ioPort = self { return true }
+        return false
+    }
+}
+
 extension BootTests {
     @Suite struct CoreFacadeTests {
         @Test func apiVersion() {
@@ -176,6 +183,96 @@ extension BootTests {
                 if index > 0, litFrames[index - 1] == frame - 1 { runs[runs.count - 1] += 1 } else { runs.append(1) }
             }
             #expect(runs.allSatisfy { $0 >= 5 }, "lit runs: \(runs)")
+        }
+
+        /// BoardResources (what the Sound pane's board options and cautions
+        /// say) agrees with what the core sets up at reset, above all for the
+        /// PC-9801-86 + 118 pairs, where board118_reset and cs4231io_reset
+        /// move the 118's FM port and interrupts away from the 86's.
+        @Test func boardResourcesMatchTheCore() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+            var checked = 0
+            // 45h and 46h have a Sound Blaster 16, which NP2A_SB16=0 builds lack.
+            let sounds = EmulatorCore.hasFeature(.soundBlaster16) ? ["08", "68", "45", "46"] : ["08", "68"]
+            for sound in sounds {
+                for opt86 in ["7f", "7e", "73", "6f", "77", "7b"] {
+                    for io118 in ["0188", "0288"] {
+                        for (pcm, fm) in [(12, 12), (3, 10), (10, 13), (5, 3)] {
+                            let values = ["SNDboard": sound, "opt86BRD": opt86, "opt118io": io118,
+                                          "opt118ip": "\(pcm)", "opt118if": "\(fm)", "opt118dm": "1"]
+                            for (key, value) in values { try core.setSetting(key, to: value) }
+                            core.reset()
+                            let actual = try core.debugSoundResources()
+                            let board = try #require(BoardResources.board118(values))
+                            let label = values.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+                                .joined(separator: " ")
+                            #expect(actual.fmPort118 == board.ioPort, "\(label)")
+                            #expect(actual.irq118 == board.pcmInterrupt ?? 0xff, "\(label)")
+                            #expect(actual.dma118 == 1, "\(label)")
+                            // The FM timer: on OPNA 1 next to an 86, else OPNA 0;
+                            // without an interrupt its irq stays as opna_reset
+                            // left it (0xff: none).
+                            #expect(actual.opnaIRQ[board.withPC9801_86 ? 1 : 0] == board.fmInterrupt ?? 0xff, "\(label)")
+                            let uses = BoardResources.uses(values).uses
+                            #expect(uses.contains(.init(board: .pc9801_118, resource: .ioPort(board.ioPort))))
+                            if let pcm = board.pcmInterrupt {
+                                #expect(uses.contains(.init(board: .pc9801_118, resource: .interrupt(pcm))))
+                            }
+                            if board.withPC9801_86 {
+                                // The 86: 0188h + base, and its interrupt when on.
+                                let port86 = uses.first { $0.board == .pc9801_86 && $0.resource.isPort }
+                                #expect(port86?.resource == .ioPort(0x188 + actual.opnaBase[0]), "\(label)")
+                                let irq86 = uses.first { $0.board == .pc9801_86 && !$0.resource.isPort }
+                                if let irq86 {
+                                    #expect(irq86.resource == .interrupt(actual.opnaIRQ[0]), "\(label)")
+                                }
+                                #expect((irq86 != nil) == (Int(opt86, radix: 16)! & 0x10 != 0))
+                                // Never both on one port or interrupt.
+                                #expect(port86?.resource != .ioPort(board.ioPort), "\(label)")
+                            }
+                            checked += 1
+                        }
+                    }
+                }
+            }
+            #expect(checked == sounds.count * 6 * 2 * 4)
+            // Mate-X PCM: the same CS4231 interrupt table.
+            for irq in [3, 5, 10, 12] {
+                let values = ["SNDboard": "60", "optwssip": "\(irq)", "optwssdm": "3"]
+                for (key, value) in values { try core.setSetting(key, to: value) }
+                core.reset()
+                let actual = try core.debugSoundResources()
+                let uses = BoardResources.uses(values).uses
+                #expect(uses.contains(.init(board: .mateXPCM, resource: .interrupt(actual.irq118))), "optwssip=\(irq)")
+                #expect(actual.dma118 == 3)
+            }
+        }
+
+        /// A configured image that has gone (moved, deleted) since it was
+        /// set: the reset reports it as the core's "IDE#n file open error",
+        /// which CoreMessage turns into the slot, and the slot keeps its
+        /// path (the app names the file).
+        @Test func missingHardDiskImageMessage() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+            while core.pollMessage() != nil {}
+            for slot in [DiskSlot.ide(0), .scsi(1)] {
+                let image = base.appending(path: "gone.hdi")
+                try EmulatorCore.createHardDisk(at: image, format: .hdi, sizeMB: 5)
+                try core.setHardDisk(slot, url: image)
+                try FileManager.default.removeItem(at: image)
+                core.reset()
+                var messages: [EmulatorMessage] = []
+                while let message = core.pollMessage() { messages.append(message) }
+                #expect(messages.map(CoreMessage.init) == [.hardDiskNotOpened(slot, inUse: false)], "\(messages)")
+                #expect(core.hardDiskPath(slot).map { URL(fileURLWithPath: $0).lastPathComponent } == "gone.hdi")
+                try core.setHardDisk(slot, url: nil)
+                core.reset()
+                #expect(core.pollMessage() == nil)
+            }
         }
 
         @Test func scsiUnitsFourToSevenStayDisconnected() throws {

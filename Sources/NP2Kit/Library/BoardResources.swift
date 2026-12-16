@@ -101,16 +101,13 @@ public enum BoardResources {
         }
         let sound = number("SNDboard") ?? 0
         let has86 = [0x04, 0x14, 0x06, 0x68, 0x24, 0x64, 0x44, 0x46, 0x42].contains(sound)
-        let has118 = [0x08, 0x68, 0x45, 0x46].contains(sound)
         let hasWSS = [0x60, 0x64, 0x43, 0x42].contains(sound)
         let hasSB16 = [0x41, 0x44, 0x45, 0x46, 0x43, 0x42].contains(sound)
 
         // PC-9801-86: bit 0 the port, bit 4 the interrupt on, bits 2-3 which
         // (board86_reset).
         let opt86 = number("opt86BRD") ?? 0
-        let port86 = opt86 & 0x01 != 0 ? 0x188 : 0x288
-        let irqBits86 = ((opt86 & 0x04) << 5) | ((opt86 & 0x08) << 3)
-        let irq86 = opnaIRQ[irqBits86 >> 6]
+        let (port86, irq86) = pc9801_86(opt86)
         let irq86On = opt86 & 0x10 != 0
         if has86 {
             // With the 26K the pair sits at 0188h and 0088h whatever the
@@ -136,35 +133,27 @@ public enum BoardResources {
             use(.speakBoard, .ioPort(spb & 0x10 != 0 ? 0x188 : 0x088))
             use(.speakBoard, .interrupt(opnaIRQ[(spb & 0xc0) >> 6]))
         }
-        if has118 {
-            var port = number("opt118io") ?? 0x188
-            var pcm = number("opt118ip") ?? 12
-            var fm = number("opt118if") ?? 12
-            if has86 {
-                // board118_reset and cs4231io_reset: the 118's FM sound
-                // moves up 100h from the 86's port, its interrupt to INT0
-                // (INT5 if the 86 has INT0), whether or not the 86 raises
-                // its interrupt; the FM timer then uses the PCM interrupt.
-                if port == port86 {
-                    moved.append(BoardResourceNote(kind: .moved(to: .ioPort(port + 0x100)), resource: .ioPort(port),
+        if let board = board118(values) {
+            // The moves away from the 86 (board118): its port, and its PCM
+            // interrupt when it is the 86's.
+            if board.withPC9801_86 {
+                let set = (port: number("opt118io") ?? 0x188, pcm: number("opt118ip") ?? 12)
+                if board.ioPort != set.port {
+                    moved.append(BoardResourceNote(kind: .moved(to: .ioPort(board.ioPort)), resource: .ioPort(set.port),
                                                    boards: [.pc9801_118, .pc9801_86]))
-                    port += 0x100
                 }
-                if pcm == irq86 {
-                    let other = irq86 != 3 ? 3 : 12
-                    moved.append(BoardResourceNote(kind: .moved(to: .interrupt(other)), resource: .interrupt(pcm),
+                if set.pcm == irq86, let pcm = board.pcmInterrupt {
+                    moved.append(BoardResourceNote(kind: .moved(to: .interrupt(pcm)), resource: .interrupt(set.pcm),
                                                    boards: [.pc9801_118, .pc9801_86]))
-                    pcm = other
                 }
-                fm = pcm
             }
-            use(.pc9801_118, .ioPort(port))
-            use(.pc9801_118, .interrupt(pcm))
-            if fm != pcm { use(.pc9801_118, .interrupt(fm)) }
+            use(.pc9801_118, .ioPort(board.ioPort))
+            use(.pc9801_118, board.pcmInterrupt.map { .interrupt($0) })
+            if board.fmInterrupt != board.pcmInterrupt { use(.pc9801_118, board.fmInterrupt.map { .interrupt($0) }) }
             use(.pc9801_118, number("opt118dm").map { .dma($0) })
         }
         if hasWSS {
-            use(.mateXPCM, number("optwssip").map { .interrupt($0) })
+            use(.mateXPCM, number("optwssip").flatMap(cs4231IRQ).map { .interrupt($0) })
             use(.mateXPCM, number("optwssdm").map { .dma($0) })
         }
         if hasSB16 {
@@ -180,6 +169,69 @@ public enum BoardResources {
             use(board, .interrupt(mpuIRQ[opt & 3]))
         }
         return (uses, moved)
+    }
+
+    /// The PC-9801-118 as the core sets it up at reset.
+    public struct Board118: Equatable, Sendable {
+        /// The FM sound's base port (cs4231.port[4]).
+        public var ioPort: Int
+        /// The IRQ the PCM sound raises (cs4231.dmairq), nil for none.
+        public var pcmInterrupt: Int?
+        /// The IRQ the FM timer raises, nil for none.
+        public var fmInterrupt: Int?
+        /// Next to a PC-9801-86 (sound IDs 68h and 46h): the FM timer
+        /// takes the PCM interrupt (opt118if is not read) and the board's
+        /// ROM is not loaded (opt118ro is not read).
+        public var withPC9801_86: Bool
+    }
+
+    /// The PC-9801-118's port and interrupts with the core's moves applied,
+    /// nil when the configuration has no 118 (board118_reset and
+    /// cs4231io_reset: next to an 86, the 118's FM sound moves up 100h from
+    /// the 86's port, and its PCM interrupt to INT0, or INT5 if the 86 has
+    /// INT0, whether or not the 86 raises its interrupt; the FM timer then
+    /// uses the PCM interrupt).
+    public static func board118(_ values: [String: String]) -> Board118? {
+        func number(_ key: String) -> Int? {
+            values[key].flatMap { SettingValue.number($0, for: key) }
+        }
+        let sound = number("SNDboard") ?? 0
+        guard [0x08, 0x68, 0x45, 0x46].contains(sound) else { return nil }
+        let with86 = sound == 0x68 || sound == 0x46
+        var port = number("opt118io") ?? 0x188
+        var pcm = number("opt118ip") ?? 12
+        var fm = number("opt118if") ?? 12
+        if with86 {
+            let (port86, irq86) = pc9801_86(number("opt86BRD") ?? 0)
+            if port == port86 { port += 0x100 }
+            if pcm == irq86 { pcm = irq86 != 3 ? 3 : 12 }
+            fm = pcm
+        }
+        return Board118(ioPort: port, pcmInterrupt: cs4231IRQ(pcm), fmInterrupt: timerIRQ(fm),
+                        withPC9801_86: with86)
+    }
+
+    /// The PC-9801-86's FM port and interrupt from its switches (bit 0 the
+    /// port, bits 2-3 the interrupt; board86_reset), whether or not the
+    /// interrupt is on.
+    static func pc9801_86(_ opt86: Int) -> (port: Int, irq: Int) {
+        (opt86 & 0x01 != 0 ? 0x188 : 0x288, opnaIRQ[((opt86 & 0x04) >> 1) | ((opt86 & 0x08) >> 3)])
+    }
+
+    /// The IRQ a CS4231 board (118, Mate-X PCM) raises for a PCM interrupt
+    /// setting: cs4231io_reset_ex encodes 3, 5, 10 and 12 as 1-4, and its
+    /// table (cs4231irq) turns them into IRQ 3, 6, 10 and 12. So the INT1
+    /// (IRQ 5) choice raises INT2 (IRQ 6), upstream's mapping; anything
+    /// else is no interrupt.
+    public static func cs4231IRQ(_ setting: Int) -> Int? {
+        [3: 3, 5: 6, 10: 10, 12: 12][setting]
+    }
+
+    /// The IRQ the 118's FM timer raises for an interrupt setting
+    /// (board118_reset passes 3, 10, 12 and 13 to opna_timer; anything else
+    /// leaves the timer without an interrupt).
+    static func timerIRQ(_ setting: Int) -> Int? {
+        [3, 10, 12, 13].contains(setting) ? setting : nil
     }
 
     /// What the enabled boards share (in the order of the resources'

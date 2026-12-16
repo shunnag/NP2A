@@ -80,7 +80,8 @@ struct AdvancedPane: View {
                     if pasteKanji {
                         AdvancedRowLayout(title: String(localized: "Paste kanji"),
                                           description: String(localized: "How Paste as Keystrokes types kanji: left out, for BASIC, or for MS-DOS with an input method (NP2kai for Windows' knjpaste)."),
-                                          help: String(localized: "np2kai.ini: knjpaste"), isChanged: false, revert: {}) {
+                                          help: String(localized: "np2kai.ini: knjpaste"), isChanged: false, revert: {},
+                                          isUnavailable: true) {
                             Picker("Paste kanji", selection: .constant(0)) {
                                 Text("Leave out").tag(0)
                                 Text("For BASIC").tag(1)
@@ -93,7 +94,8 @@ struct AdvancedPane: View {
                     if floppyList {
                         AdvancedRowLayout(title: String(localized: "List the floppy images in the disk's folder"),
                                           description: String(localized: "Lists the other floppy disk images in the folder of the inserted one, to switch to them (NP2kai for Windows' dirfdlst)."),
-                                          help: String(localized: "np2kai.ini: dirfdlst"), isChanged: false, revert: {}) {
+                                          help: String(localized: "np2kai.ini: dirfdlst"), isChanged: false, revert: {},
+                                          isUnavailable: true) {
                             Toggle("List the floppy images in the disk's folder", isOn: .constant(false))
                                 .labelsHidden()
                         }
@@ -156,13 +158,14 @@ struct AdvancedSettingRow: View {
     var body: some View {
         let defaultValue = MachineSettings.defaults[value: entry.key] ?? ""
         let isChanged = (editor.settings[value: entry.key] ?? "") != defaultValue
+        // NP2kai for Windows locks these in its PC-9821 builds, and the
+        // core of one (this) does not read them. Restore stays available.
+        let isLocked = entry.key == "GRCG_EGC" || entry.key == "color16b"
         AdvancedRowLayout(title: entry.title, description: entry.description + ownerNote,
                           help: help(defaultValue), isChanged: isChanged,
-                          revert: { editor.restoreDefaults(of: [entry.key]) }) {
+                          revert: { editor.restoreDefaults(of: [entry.key]) }, isUnavailable: isLocked) {
             AdvancedValueControl(key: entry.key, info: info, editor: editor, title: entry.title)
-                // NP2kai for Windows locks these in its PC-9821 builds, and
-                // the core of one (this) does not read them.
-                .disabled(entry.key == "GRCG_EGC" || entry.key == "color16b")
+                .disabled(isLocked)
         }
     }
 
@@ -187,6 +190,8 @@ struct AdvancedRowLayout<Control: View>: View {
     let help: String
     let isChanged: Bool
     let revert: () -> Void
+    /// Dims the title, for a row whose control is disabled.
+    var isUnavailable = false
     @ViewBuilder let control: Control
 
     var body: some View {
@@ -210,6 +215,7 @@ struct AdvancedRowLayout<Control: View>: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
+                    .foregroundStyle(isUnavailable ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
                 Text(description)
                     .font(.caption)
                     .foregroundStyle(.secondary)

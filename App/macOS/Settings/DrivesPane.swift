@@ -30,6 +30,8 @@ struct DrivesPane: View {
                             imageControls(.ide(unit))
                         }
                         .padding(.leading, 16)
+                        problemRow(.ide(unit))
+                            .padding(.leading, 16)
                     }
                 }
                 Button("IDE Options…") { showIDEOptions = true }
@@ -49,6 +51,8 @@ struct DrivesPane: View {
                             .frame(width: 80, alignment: .leading)
                         imageControls(.scsi(unit))
                     }
+                    problemRow(.scsi(unit))
+                        .padding(.leading, 88)
                 }
             }
             Section("CD-ROM") {
@@ -87,14 +91,23 @@ struct DrivesPane: View {
     @ViewBuilder
     private func imageControls(_ slot: DiskSlot) -> some View {
         let path = model.hardDisks[slot] ?? ""
-        Text(path.isEmpty ? String(localized: "No image") : URL(fileURLWithPath: path).lastPathComponent)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .foregroundStyle(path.isEmpty ? .secondary : .primary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .help(path)
+        let problem = model.hardDiskProblems[slot]
+        HStack(spacing: 4) {
+            if let problem {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.yellow)
+                    .accessibilityLabel(Text(problem.title))
+            }
+            Text(path.isEmpty ? String(localized: "No image") : URL(fileURLWithPath: path).lastPathComponent)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .foregroundStyle(path.isEmpty ? .secondary : .primary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(problem.map { "\($0.title): \(path)\n\($0.help)" } ?? path)
         Button("Choose…") {
-            model.chooseHardDisk(slot: slot, from: SettingsWindowLayout.shared.window)
+            model.chooseHardDisk(slot: slot, from: SettingsWindowLayout.shared.window,
+                                 near: problem == nil ? nil : path)
         }
         Button {
             model.attachHardDisk(nil, slot: slot)
@@ -104,6 +117,28 @@ struct DrivesPane: View {
         .buttonStyle(.borderless)
         .disabled(path.isEmpty)
         .accessibilityLabel("Remove image")
+    }
+
+    /// Under a slot whose image NP2A cannot open: why, and the way to
+    /// choose the file (which also gives NP2A access to it).
+    @ViewBuilder
+    private func problemRow(_ slot: DiskSlot) -> some View {
+        if let problem = model.hardDiskProblems[slot], let path = model.hardDisks[slot] {
+            VStack(alignment: .leading, spacing: 6) {
+                Label {
+                    Text(problem.help)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.yellow)
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                Button("Choose “\(DriveNames.fileName(path))”…") {
+                    model.chooseHardDisk(slot: slot, from: SettingsWindowLayout.shared.window, near: path)
+                }
+            }
+        }
     }
 }
 

@@ -28,9 +28,17 @@ struct StatusMessage: Equatable {
     var shortTitle: String? = nil
     /// A notice or the mouse capture: the symbol takes the accent colour.
     var isProminent = false
+    /// A failure: the symbol takes the warning colour instead.
+    var isWarning = false
 
     /// Title and detail, for the tooltip.
     var fullText: String { detail.map { "\(title)\n\($0)" } ?? title }
+
+    /// The symbol's colour.
+    var symbolStyle: AnyShapeStyle {
+        if isWarning { return AnyShapeStyle(Color.yellow) }
+        return isProminent ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)
+    }
 }
 
 /// A floppy drive as the status bar shows it.
@@ -287,7 +295,7 @@ struct StatusMessageLabel: View {
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: message.symbol)
-                .foregroundStyle(message.isProminent ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .foregroundStyle(message.symbolStyle)
             Text(form == .short ? message.shortTitle ?? message.title : message.title)
                 .foregroundStyle(message.isProminent ? HierarchicalShapeStyle.primary : .secondary)
                 .layoutPriority(1)
@@ -569,7 +577,7 @@ struct MouseItem: View {
 /// The sample texts are plain strings, not localized keys.
 private struct StatusBarPreview: View {
     enum Scenario {
-        case idle, mouseCaptured, notice, allLamps, resetPending
+        case idle, mouseCaptured, notice, warning, allLamps, resetPending
     }
 
     let scenario: Scenario
@@ -608,6 +616,14 @@ private struct StatusBarPreview: View {
             return StatusBarContent(message: saved, floppies: twoDrives, cd: CDStatus(name: nil), audio: audio,
                                     isRunning: true, mouse: MouseStatus(isCaptured: false, clickToCapture: true),
                                     sampler: StatusBarSampler(speedPercent: 99, framesPerSecond: 56.3))
+        case .warning:
+            let failed = StatusMessage(id: "warning", symbol: "exclamationmark.triangle",
+                                       title: String(localized: "Could Not Resume"),
+                                       detail: String(localized: "The saved state could not be used. The machine started afresh."),
+                                       isProminent: true, isWarning: true)
+            return StatusBarContent(message: failed, floppies: twoDrives, cd: nil, audio: audio, isRunning: true,
+                                    mouse: MouseStatus(isCaptured: false, clickToCapture: true),
+                                    sampler: StatusBarSampler(speedPercent: 100, framesPerSecond: 56.4))
         case .resetPending:
             let pending = StatusMessage(id: "resetPending", symbol: "arrow.counterclockwise.circle",
                                         title: String(localized: "Changes take effect when the machine is reset."),
@@ -637,6 +653,10 @@ private struct StatusBarPreview: View {
 
 #Preview("Notice") {
     StatusBarPreview(scenario: .notice)
+}
+
+#Preview("Warning") {
+    StatusBarPreview(scenario: .warning)
 }
 
 #Preview("All Lamps") {

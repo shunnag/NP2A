@@ -1207,6 +1207,26 @@ np2a_result np2a_debug_hostdrv_list(const char *dos_dir, char *buf, size_t buf_s
 	return NP2A_OK;
 }
 
+np2a_result np2a_debug_sound_resources_get(np2a_debug_sound_resources *out)
+{
+	int i;
+
+	if (out == NULL) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	for (i = 0; i < 2; i++) {
+		out->opna_base[i] = g_opna[i].s.base;
+		out->opna_irq[i] = g_opna[i].s.irq;
+	}
+	out->cs4231_fm_port = cs4231.port[4];
+	out->cs4231_irq = cs4231.dmairq;
+	out->cs4231_dma = cs4231.dmach;
+	return NP2A_OK;
+}
+
 bool np2a_debug_unit_connected(unsigned unit)
 {
 	SXSIDEV sxsi;
