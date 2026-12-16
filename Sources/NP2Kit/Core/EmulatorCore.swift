@@ -90,9 +90,11 @@ public struct EmulatorMessage: Sendable, Equatable {
 
 /// Hard disk and CD slots.
 public enum DiskSlot: Sendable, Hashable {
-    /// IDE (or SASI) unit 0...3. Unit 3 is a CD-ROM drive by default.
+    /// IDE (or SASI) unit 0...3: primary master, primary slave, secondary
+    /// master, secondary slave (np2a.ini HDD1FILE/IDE1TYPE...HDD4FILE/
+    /// IDE4TYPE). Unit 1, the primary slave, is a CD-ROM drive by default.
     case ide(Int)
-    /// SCSI unit 0...3.
+    /// SCSI ID 0...3 (np2a.ini SCSIHDD0...SCSIHDD3).
     case scsi(Int)
 
     var cValue: np2a_hdd_slot? {

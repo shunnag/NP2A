@@ -309,10 +309,13 @@ typedef struct np2a_fdd_state {
  */
 np2a_result np2a_fdd_get(int drive, char *path, size_t path_size, np2a_fdd_state *state);
 
-/** Hard disk / CD slots. */
+/**
+ * Hard disk / CD slots. IDE unit n is np2a.ini's HDD(n+1)FILE and
+ * IDE(n+1)TYPE (the NP2A app shows it as "IDE n+1"); SCSI ID n is SCSIHDDn.
+ */
 typedef enum np2a_hdd_slot {
 	NP2A_HDD_IDE0 = 0x00,	/**< IDE primary master (SASI #0 on non-IDE machines) */
-	NP2A_HDD_IDE1 = 0x01,	/**< IDE primary slave (CD-ROM by default; SASI #1) */
+	NP2A_HDD_IDE1 = 0x01,	/**< IDE primary slave (the CD-ROM drive by default; SASI #1) */
 	NP2A_HDD_IDE2 = 0x02,	/**< IDE secondary master */
 	NP2A_HDD_IDE3 = 0x03,	/**< IDE secondary slave */
 	NP2A_HDD_SCSI0 = 0x20,
@@ -335,9 +338,11 @@ np2a_result np2a_hdd_get(np2a_hdd_slot slot, char *path, size_t path_size);
 /**
  * The IDE unit (0..3) that is a CD-ROM drive, or -1 if none. Which units are
  * CD-ROM drives is decided by the settings IDE1TYPE..IDE4TYPE (0 none,
- * 1 hard disk, 2 CD-ROM) at the last reset; the default is unit 3. CD-ROM
- * drives exist only on IDE machines (PC-9821 class, setting pc_model "VX"
- * with IDE enabled).
+ * 1 hard disk, 2 CD-ROM; IDEnTYPE is unit n-1) at the last reset. The
+ * default is unit 1, the primary slave (IDE2TYPE=2), as set by upstream
+ * pccore_setdefault(), which np2a_initialize() applies before reading
+ * np2a.ini. CD-ROM drives exist only on IDE machines (PC-9821 class,
+ * setting pc_model "VX" with IDE enabled).
  */
 int np2a_cd_drive(void);
 

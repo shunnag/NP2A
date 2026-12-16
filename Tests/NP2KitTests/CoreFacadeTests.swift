@@ -91,8 +91,11 @@ extension BootTests {
                 try core.setHardDisk(slot, url: nil)
                 #expect(core.hardDiskPath(slot) == nil)
             }
-            // IDE unit 1 is the CD-ROM drive in the default configuration.
+            // IDE unit 1 (primary slave, IDE2TYPE) is the CD-ROM drive in the
+            // default configuration, and MachineSettings agrees.
             #expect(core.cdDrive == 1)
+            #expect((1...4).map { core.setting("IDE\($0)TYPE") } == ["1", "2", "1", "1"])
+            #expect(MachineSettings().ideTypes == [.hardDisk, .cdrom, .hardDisk, .hardDisk])
             #expect(throws: EmulatorError.invalidArgument) {
                 try core.setHardDisk(.ide(1), url: url)
             }
