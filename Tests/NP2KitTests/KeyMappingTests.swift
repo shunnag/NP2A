@@ -136,6 +136,19 @@ struct KeyMappingTests {
         #expect(events.count == 1 && events[0] == (PC98Key.capsLock, false))
     }
 
+    @Test func pastedTextBecomesStrokes() {
+        let strokes = TextKeystrokes.strokes(for: "Ab1!\r\n\"*é")
+        #expect(strokes == [
+            .init(code: 0x1d, shift: true),
+            .init(code: 0x2d, shift: false),
+            .init(code: 0x01, shift: false),
+            .init(code: 0x01, shift: true),
+            .init(code: PC98Key.enter, shift: false),
+            .init(code: 0x02, shift: true),
+            .init(code: PC98Key.colon, shift: true),
+        ])
+    }
+
     @Test func gamepadMapping() {
         let buttons = GamepadInput.buttons(up: true, down: true, left: true, right: false,
                                            a: true, b: false, x: false, y: true)
