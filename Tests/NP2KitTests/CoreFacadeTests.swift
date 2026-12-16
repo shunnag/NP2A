@@ -108,6 +108,36 @@ extension BootTests {
             }
         }
 
+        /// The hard disk lamp lights when the BIOS reads the boot sector of a
+        /// blank hard disk (no floppy in the drives) and stays lit for the
+        /// frame of the access and the four after it; the CD-ROM lamp stays
+        /// dark.
+        @Test func hardDiskLampFollowsAccesses() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+            let image = base.appending(path: "blank.hdi")
+            try EmulatorCore.createHardDisk(at: image, format: .hdi, sizeMB: 5)
+            try core.setHardDisk(.ide(0), url: image)
+            core.reset()
+            var litFrames: [Int] = []
+            var cdLit = false
+            for frame in 0..<600 {
+                core.run(frames: 1)
+                let status = core.driveStatus
+                if status.hardDiskAccess { litFrames.append(frame) }
+                if status.cdAccess { cdLit = true }
+            }
+            #expect(!litFrames.isEmpty)
+            #expect(!cdLit)
+            // Each run of lit frames lasts at least the five-frame hold.
+            var runs: [Int] = []
+            for (index, frame) in litFrames.enumerated() {
+                if index > 0, litFrames[index - 1] == frame - 1 { runs[runs.count - 1] += 1 } else { runs.append(1) }
+            }
+            #expect(runs.allSatisfy { $0 >= 5 }, "lit runs: \(runs)")
+        }
+
         @Test func scsiUnitsFourToSevenStayDisconnected() throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }

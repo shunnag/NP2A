@@ -1,0 +1,152 @@
+//
+// DriveMenus.swift: the drive menus, shared by the menu bar and the toolbar.
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+import NP2Kit
+import SwiftUI
+
+/// Names of drives and hard disk slots in the drive menus, the toolbar and
+/// the status bar, as NP2kai's Windows version names them: FDD1...FDD4,
+/// IDE #0...#3 and SCSI #0...#3.
+enum DriveNames {
+    static func floppy(_ drive: Int, url: URL?) -> String {
+        if let name = url?.lastPathComponent {
+            return String(localized: "FDD\(drive + 1): \(name)")
+        }
+        return String(localized: "FDD\(drive + 1)")
+    }
+
+    static func slot(_ slot: DiskSlot) -> String {
+        switch slot {
+        case .ide(let unit): String(localized: "IDE #\(unit)")
+        case .scsi(let id): String(localized: "SCSI #\(id)")
+        }
+    }
+
+    /// The slot and the file name of its image.
+    static func slot(_ slot: DiskSlot, path: String?) -> String {
+        guard let path else { return Self.slot(slot) }
+        let name = fileName(path)
+        return switch slot {
+        case .ide(let unit): String(localized: "IDE #\(unit): \(name)")
+        case .scsi(let id): String(localized: "SCSI #\(id): \(name)")
+        }
+    }
+
+    /// The CD-ROM drive and the file name of its disc.
+    static func cd(path: String?) -> String {
+        guard let path else { return String(localized: "CD-ROM") }
+        return String(localized: "CD-ROM: \(fileName(path))")
+    }
+
+    static func fileName(_ path: String) -> String {
+        URL(fileURLWithPath: path).lastPathComponent
+    }
+}
+
+/// A floppy drive: open, recent images, eject, write protection (Windows:
+/// FDD1 > Open..., Eject).
+struct DriveMenuContent: View {
+    let model: AppModel
+    let drive: Int
+
+    var body: some View {
+        let state = model.session.floppies[drive]
+        Button("Open…") { model.chooseFloppy(drive: drive) }
+        RecentImagesMenu(model: model, kind: .floppy) { bookmark in
+            model.insertRecent(bookmark, drive: drive)
+        }
+        Divider()
+        Button("Eject") { model.ejectFloppy(drive) }
+            .disabled(state.isEmpty)
+        Toggle("Write Protect", isOn: Binding(get: { state.isReadOnly },
+                                              set: { _ in model.toggleWriteProtect(drive) }))
+            .disabled(state.isEmpty || !state.isReady)
+    }
+}
+
+/// The hard disk slots and the CD-ROM drive, one submenu each, then new
+/// images and the drive settings (Windows: Harddisk > IDE #0...#3,
+/// SCSI #0...#3; Emulate > New disk).
+struct HardDiskMenuContent: View {
+    let model: AppModel
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        ForEach(model.hardDiskMenuEntries) { entry in
+            switch entry {
+            case .hardDisk(let slot):
+                Menu(DriveNames.slot(slot, path: model.hardDisks[slot])) {
+                    HardDiskSlotMenuContent(model: model, slot: slot)
+                }
+            case .cd:
+                Menu(DriveNames.cd(path: model.session.cdPath)) {
+                    CDMenuContent(model: model)
+                }
+            }
+        }
+        Divider()
+        Button("New Hard Disk Image…") { model.showNewDisk(.hardDisk) }
+        Button("Hard Disks…") {
+            SettingsRouter.shared.selection = .drives
+            openSettings()
+        }
+    }
+}
+
+/// One hard disk slot: open, recent images, remove. Changes take effect at
+/// the next reset.
+struct HardDiskSlotMenuContent: View {
+    let model: AppModel
+    let slot: DiskSlot
+
+    var body: some View {
+        Button("Open…") { model.chooseHardDisk(slot: slot) }
+        RecentImagesMenu(model: model, kind: .hardDisk) { bookmark in
+            model.attachRecentHardDisk(bookmark, slot: slot)
+        }
+        Divider()
+        Button("Remove") { model.attachHardDisk(nil, slot: slot) }
+            .disabled(model.hardDisks[slot] == nil)
+        if model.changedHardDiskSlots.contains(slot) {
+            Divider()
+            Text("Changes take effect when the machine is reset.")
+        }
+    }
+}
+
+/// The CD-ROM drive: open, recent images, eject.
+struct CDMenuContent: View {
+    let model: AppModel
+
+    var body: some View {
+        Button("Open…") { model.chooseCD() }
+        RecentImagesMenu(model: model, kind: .cdrom) { bookmark in
+            model.insertRecentCD(bookmark)
+        }
+        Divider()
+        Button("Eject") { model.insertCD(nil) }
+            .disabled(model.session.cdPath == nil)
+    }
+}
+
+/// Open Recent with the recent images of one kind.
+struct RecentImagesMenu: View {
+    let model: AppModel
+    let kind: DiskImageKind
+    let open: (DiskBookmark) -> Void
+
+    var body: some View {
+        Menu("Open Recent") {
+            let recents = model.bookmarks.recents(of: kind)
+            ForEach(recents) { bookmark in
+                Button(bookmark.name) { open(bookmark) }
+            }
+            if recents.isEmpty {
+                Text("No Recent Disks")
+            }
+        }
+    }
+}

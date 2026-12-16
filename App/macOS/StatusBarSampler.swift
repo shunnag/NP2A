@@ -25,14 +25,16 @@ final class StatusBarSampler {
     private(set) var framesPerSecond = 0.0
     private(set) var capsLock = false
     private(set) var kanaLock = false
-    /// Samples taken, and every floppy lamp seen lit (bit n for drive n),
+    /// Samples taken, and the lamps seen lit (floppies: bit n for drive n),
     /// for the self-test.
     @ObservationIgnored private(set) var sampleCount = 0
     @ObservationIgnored private(set) var floppyLampsSeen: UInt8 = 0
+    @ObservationIgnored private(set) var hardDiskLampSeen = false
+    @ObservationIgnored private(set) var cdLampSeen = false
 
     /// Lamps and locks are sampled 15 times a second. The core keeps a lamp
-    /// lit for six frames (about 0.1 s), so at normal speed no access is
-    /// missed.
+    /// lit for the frame of an access and the four after it (about 90 ms),
+    /// so at normal speed no access is missed.
     static let interval: Duration = .milliseconds(66)
     /// Speed and frame rate: every eighth sample, about twice a second.
     static let numbersEvery = 8
@@ -76,10 +78,11 @@ final class StatusBarSampler {
         }
         if floppyLamps != floppies { floppyLamps = floppies }
         floppyLampsSeen |= floppies
-        // As in the toolbar (the core's hard disk bit lights for CD-ROM
-        // accesses too).
+        // The core keeps hard disk and CD-ROM accesses apart.
         if hardDiskLamp != status.hardDiskAccess { hardDiskLamp = status.hardDiskAccess }
         if cdLamp != status.cdAccess { cdLamp = status.cdAccess }
+        if status.hardDiskAccess { hardDiskLampSeen = true }
+        if status.cdAccess { cdLampSeen = true }
     }
 
     func isOn(_ lamp: StatusLampSource) -> Bool {

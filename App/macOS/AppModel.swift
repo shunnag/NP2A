@@ -55,6 +55,18 @@ final class AppModel {
     var showNewDisk = false
     /// Machine settings changed since the last reset.
     var resetPending = false
+    /// Hard disk images by slot, as configured (np2a.ini): they are opened at
+    /// the next reset. Read by refreshDrives().
+    private(set) var hardDisks: [DiskSlot: String] = [:]
+    /// Configured IDE unit types (IDE1TYPE...IDE4TYPE, also applied at a
+    /// reset). Read by refreshDrives().
+    private(set) var ideTypes = MachineSettings().ideTypes
+    /// Hard disk slots changed since the last reset.
+    private(set) var changedHardDiskSlots: Set<DiskSlot> = []
+    /// The last hard disk change removed an image (for the reset offer).
+    private(set) var hardDiskRemoved = false
+    /// What the New Disk sheet creates when it opens.
+    var newDiskKind = NewDiskSheet.Kind.floppy
     var startupError: String?
     /// Paused by the app (minimised, inactive, sleep), not by the user.
     @ObservationIgnored private var autoPaused = false
@@ -114,6 +126,7 @@ final class AppModel {
                 break
             }
         }
+        await refreshDrives()
         gamepad.start()
         observeSystem()
         watchMessages()
@@ -180,6 +193,8 @@ final class AppModel {
             do {
                 try await session.reset()
                 resetPending = false
+                changedHardDiskSlots = []
+                await refreshDrives()
             } catch {
                 show(error)
             }
@@ -288,12 +303,82 @@ final class AppModel {
                 try await session.saveSettings()
                 bookmarks.setMounted(url, slot: .hardDisk(slot), kind: .hardDisk)
                 if let url { bookmarks.addRecent(url, kind: .hardDisk) }
+                changedHardDiskSlots.insert(slot)
+                hardDiskRemoved = url == nil
+                await refreshDrives()
                 resetPending = true
                 confirmResetAfterAttach = true
             } catch {
                 show(error)
             }
         }
+    }
+
+    /// Attaches a recent hard disk image to a slot.
+    func attachRecentHardDisk(_ bookmark: DiskBookmark, slot: DiskSlot) {
+        guard let url = bookmarks.open(bookmark, for: .hardDisk(slot)) else {
+            show(String(localized: "Image Not Found"),
+                 String(localized: "“\(bookmark.name)” could not be found."))
+            return
+        }
+        attachHardDisk(url, slot: slot)
+    }
+
+    /// Reads the configured hard disk images and IDE unit types from the
+    /// core (after the start, a hard disk change, a reset and a settings
+    /// change).
+    func refreshDrives() async {
+        guard session.isRunning else { return }
+        var disks: [DiskSlot: String] = [:]
+        for slot in Self.hardDiskSlots {
+            if let path = try? await session.hardDiskPath(slot) {
+                disks[slot] = path
+            }
+        }
+        if hardDisks != disks { hardDisks = disks }
+        if let values = try? await session.settings(DiskSlot.ideTypeKeys) {
+            let types = MachineSettings(values: values).ideTypes
+            if ideTypes != types { ideTypes = types }
+        }
+    }
+
+    static let hardDiskSlots: [DiskSlot] = [.ide(0), .ide(1), .ide(2), .ide(3), .scsi(0), .scsi(1), .scsi(2), .scsi(3)]
+
+    /// An entry of the Hard Disk menu.
+    enum HardDiskMenuEntry: Hashable, Identifiable {
+        case hardDisk(DiskSlot)
+        case cd
+
+        var id: Self { self }
+    }
+
+    /// The Hard Disk menu, ordered as in NP2kai's Windows version: the IDE
+    /// units (the CD-ROM drive in its unit's place; units set to none are
+    /// left out unless they still have an image), then SCSI IDs 0-3.
+    var hardDiskMenuEntries: [HardDiskMenuEntry] {
+        var entries: [HardDiskMenuEntry] = []
+        for unit in 0..<4 {
+            if unit == session.cdDrive {
+                entries.append(.cd)
+            } else if ideTypes[unit] == .hardDisk || hardDisks[.ide(unit)] != nil {
+                entries.append(.hardDisk(.ide(unit)))
+            }
+        }
+        return entries + (0..<4).map { .hardDisk(.scsi($0)) }
+    }
+
+    /// The attached hard disk images, one line per slot ("IDE #0: name").
+    var hardDiskSummary: [String] {
+        hardDiskMenuEntries.compactMap { entry in
+            guard case .hardDisk(let slot) = entry, let path = hardDisks[slot] else { return nil }
+            return DriveNames.slot(slot, path: path)
+        }
+    }
+
+    /// Title of the offer to reset after a hard disk change.
+    var hardDiskResetTitle: String {
+        hardDiskRemoved ? String(localized: "Reset to remove the hard disk?")
+                        : String(localized: "Reset to use the new hard disk?")
     }
 
     func insertCD(_ url: URL?) {
@@ -350,6 +435,22 @@ final class AppModel {
         }
     }
 
+    /// Inserts a recent CD-ROM image.
+    func insertRecentCD(_ bookmark: DiskBookmark) {
+        guard let url = bookmarks.open(bookmark, for: .cdrom) else {
+            show(String(localized: "Image Not Found"),
+                 String(localized: "“\(bookmark.name)” could not be found."))
+            return
+        }
+        insertCD(url)
+    }
+
+    /// Opens the New Disk sheet for a floppy or a hard disk.
+    func showNewDisk(_ kind: NewDiskSheet.Kind) {
+        newDiskKind = kind
+        showNewDisk = true
+    }
+
     func chooseCD() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.cdTypes
@@ -362,7 +463,7 @@ final class AppModel {
     func chooseHardDisk(slot: DiskSlot) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.hardDiskTypes
-        panel.message = String(localized: "Choose a hard disk image.")
+        panel.message = String(localized: "Choose a hard disk image for \(DriveNames.slot(slot)).")
         if panel.runModal() == .OK, let url = panel.url {
             attachHardDisk(url, slot: slot)
         }
@@ -389,6 +490,7 @@ final class AppModel {
         Task {
             do {
                 try await session.loadState(from: url)
+                await refreshDrives()
             } catch {
                 show(error)
             }

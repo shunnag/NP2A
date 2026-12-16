@@ -73,6 +73,7 @@ struct StatusBarView: View {
             message: model.statusMessage,
             floppies: Self.floppies(session.floppies),
             cd: session.cdDrive == nil ? nil : CDStatus(name: session.cdPath.map { URL(fileURLWithPath: $0).lastPathComponent }),
+            hardDisks: model.hardDiskSummary,
             audio: AudioStatus(sampleRate: session.audio?.sampleRate, isMuted: model.preferences.isMuted,
                                isUnavailable: session.audio == nil && session.audioError != nil),
             isRunning: model.isRunning,
@@ -104,6 +105,8 @@ struct StatusBarContent: View {
     let message: StatusMessage?
     let floppies: [FloppyStatus]
     let cd: CDStatus?
+    /// Attached hard disk images, one line per slot.
+    var hardDisks: [String] = []
     let audio: AudioStatus
     let isRunning: Bool
     let mouse: MouseStatus
@@ -129,8 +132,8 @@ struct StatusBarContent: View {
     }
 
     private func row(_ detail: StatusBarDetail) -> StatusBarRow {
-        StatusBarRow(detail: detail, message: message, floppies: floppies, cd: cd, audio: audio,
-                     isRunning: isRunning, mouse: mouse, sampler: sampler)
+        StatusBarRow(detail: detail, message: message, floppies: floppies, cd: cd, hardDisks: hardDisks,
+                     audio: audio, isRunning: isRunning, mouse: mouse, sampler: sampler)
     }
 }
 
@@ -140,6 +143,7 @@ struct StatusBarRow: View {
     let message: StatusMessage?
     let floppies: [FloppyStatus]
     let cd: CDStatus?
+    let hardDisks: [String]
     let audio: AudioStatus
     let isRunning: Bool
     let mouse: MouseStatus
@@ -154,7 +158,7 @@ struct StatusBarRow: View {
                     ForEach(floppies) { floppy in
                         FloppyItem(status: floppy, sampler: sampler)
                     }
-                    HardDiskItem(sampler: sampler)
+                    HardDiskItem(images: hardDisks, sampler: sampler)
                     if let cd {
                         CDItem(status: cd, sampler: sampler)
                     }
@@ -276,18 +280,25 @@ struct FloppyItem: View {
     }
 }
 
+/// One lamp for all hard disks (SASI/IDE and SCSI; not the CD-ROM drive);
+/// the tooltip lists the attached images.
 struct HardDiskItem: View {
+    let images: [String]
     let sampler: StatusBarSampler
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: "internaldrive")
+            Image(systemName: images.isEmpty ? "internaldrive" : "internaldrive.fill")
             SampledLamp(lamp: .hardDisk, sampler: sampler)
         }
         .foregroundStyle(.secondary)
-        .help("Hard disk activity")
+        .help([String(localized: "Hard disk activity"),
+               images.isEmpty ? String(localized: "No hard disk images") : images.joined(separator: "\n")]
+            .joined(separator: "\n"))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Hard disk activity")
+        .accessibilityValue(Text(images.isEmpty ? String(localized: "No hard disk images")
+                                                : images.joined(separator: ", ")))
     }
 }
 

@@ -28,12 +28,19 @@ Open `NP2A.xcodeproj` in Xcode and run the shared `NP2A` scheme. The app is
 sandboxed, uses the hardened runtime and is signed to run locally (no team).
 
 - **Disks:** File > Open Disk Image… (⌘O) puts floppy images into the first
-  empty drive and offers to attach a hard disk image as IDE 0 and reset. Drop
-  images on the window or on a drive in the toolbar, or open them from the
-  Finder. The Drives menu has every floppy drive, the CD-ROM drive and
-  Hard Disks… (Settings > Drives). File > New Disk Image… (⌘N) creates blank
-  D88 or raw floppies and NHD, HDI, THD or VHD hard disks. Mounted images are
-  kept as security-scoped bookmarks and come back at the next launch.
+  empty drive and offers to attach a hard disk image as IDE #0 and reset. Drop
+  images on the window or on a floppy drive in the toolbar, or open them from
+  the Finder. The Drives menu follows NP2kai for Windows: FDD1–FDD4 (Open…,
+  Open Recent, Eject, Write Protect), then under Hard Disk one submenu per
+  IDE unit set to hard disk (IDE #0–#3), the CD-ROM drive in its unit's place
+  (Open…, Open Recent, Eject) and SCSI #0–#3 (Open…, Open Recent, Remove;
+  hard disk changes take effect at the next reset, which NP2A offers), then
+  New Hard Disk Image… and Hard Disks… (Settings > Drives). Each title shows
+  the image's file name. The toolbar's FDD1 and FDD2, Hard Disk and CD-ROM
+  (on machines that have one) buttons open the same menus. File > New Disk
+  Image… (⌘N) creates blank D88 or raw floppies and NHD, HDI, THD or VHD hard
+  disks. Mounted images are kept as security-scoped bookmarks and come back at
+  the next launch.
 - **Keyboard:** keys are mapped by position for JIS, ANSI and ISO keyboards
   (detected, or chosen in Settings > Input). Option is GRPH, F11–F15 are
   vf1–vf5, 英数/かな are NFER/XFER (on ANSI/ISO keyboards optionally the
@@ -50,10 +57,13 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   notice for a few seconds (state saved, sound unavailable, information from
   the core; VoiceOver reads it out), else the mouse capture hint, Paused or a
   pending reset; on the right, floppy drives 1 and 2 (3 and 4 while they hold
-  a disk) with their access lamps, the hard disk lamp, the CD-ROM drive and
+  a disk) with their access lamps, the hard disk lamp (all SASI/IDE and SCSI
+  hard disks; the tooltip lists the attached images), the CD-ROM drive and
   its lamp (on machines that have one), speed and frame rate, sound output
   (sample rate, muted), the CAPS and カナ locks and mouse capture; where the
-  window is narrow it drops the less important items. Nothing is drawn over
+  window is narrow it drops the less important items. The lamps are access
+  lamps: the core lights one when the emulated machine reads or writes that
+  drive and keeps it lit for five frames (about 90 ms). Nothing is drawn over
   the picture. View > Hide Status Bar (⌘/) hides it; full screen shows only
   the picture. While the bar is hidden, and in full screen, notices and the
   capture hint go to the window subtitle. Actual Size (⌘1), Double Size (⌘2)
@@ -81,7 +91,7 @@ state slots (`States/`).
 ### Self-test
 
     NP2A.app/Contents/MacOS/NP2A --selftest <output-dir> [--frames N] [--floppy <image>]
-        [--hdd <image>]... [--base-dir <dir>] [--keys <script>] [--shot-every N]
+        [--hdd <image>]... [--blank-hdd] [--base-dir <dir>] [--keys <script>] [--shot-every N]
         [--sample-rate HZ] [--switch-rate HZ@FRAME]
 
 runs the real session, Metal renderer and audio engine (muted) without a
@@ -107,10 +117,13 @@ after showing it again.
 and the check fails unless the Metal view is exactly the picture at that
 scale. `barHit` names the view that a click on the bar reaches (it must not
 be the screen view). `sampler` reports what the bar's sampler saw during the
-run (samples, speed, frame rate, the floppy lamps it saw lit); in runs of
-300 frames or more the check fails when it took no sample or saw no speed,
-or, with `--floppy`, never saw the drive 1 lamp lit while the machine booted
-from it.
+run (samples, speed, frame rate, the floppy, hard disk and CD-ROM lamps it
+saw lit); in runs of 300 frames or more the check fails when it took no
+sample or saw no speed, or, with `--floppy`, never saw the drive 1 lamp lit
+while the machine booted from it, or, with hard disks and no floppy, never
+saw the hard disk lamp lit. `--blank-hdd` creates a blank 5 MB HDI in the
+output directory and attaches it first; without a floppy the BIOS reads its
+boot sector, which lights the lamp.
 
 `intervals` in `report.json` has one entry per second of the run:
 

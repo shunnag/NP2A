@@ -41,6 +41,10 @@ enum SelfTest {
           --hdd PATH        attach a hard disk image (repeat: the IDE units set to
                             hard disk from the primary master on, then SCSI 0-3);
                             the machine is reset before it runs
+          --blank-hdd       create a blank 5 MB HDI (blank.hdi) in the output
+                            directory and attach it before the --hdd images;
+                            without --floppy the BIOS reads its boot sector,
+                            which the status bar's hard disk lamp must show
           --base-dir DIR    use this existing base directory (np2a.ini, ROMs/)
                             instead of a temporary one; its settings are read,
                             not saved (NP2A may still add ROMs/README.txt,
@@ -62,6 +66,7 @@ enum SelfTest {
         var frames = 400
         var floppy: URL?
         var hardDisks: [URL] = []
+        var blankHardDisk = false
         var baseDirectory: URL?
         var keys = KeyScript(events: [])
         var shotEvery = 0
@@ -100,6 +105,8 @@ enum SelfTest {
                 options.floppy = URL(fileURLWithPath: try value(arg))
             case "--hdd":
                 options.hardDisks.append(URL(fileURLWithPath: try value(arg)))
+            case "--blank-hdd":
+                options.blankHardDisk = true
             case "--base-dir":
                 options.baseDirectory = URL(fileURLWithPath: try value(arg), isDirectory: true)
             case "--keys":
@@ -319,11 +326,22 @@ enum SelfTest {
         report["baseDirectoryKind"] = options.baseDirectory == nil ? "temporary" : "given"
 
         // Disks: hard disks need a reset, so attach them first.
-        if !options.hardDisks.isEmpty {
+        var hardDisks = options.hardDisks
+        if options.blankHardDisk {
+            let url = options.output.appending(path: "blank.hdi")
+            do {
+                try? FileManager.default.removeItem(at: url)
+                try EmulatorCore.createHardDisk(at: url, format: .hdi, sizeMB: 5)
+                hardDisks.insert(url, at: 0)
+            } catch {
+                failures.append("create blank.hdi: \(error)")
+            }
+        }
+        if !hardDisks.isEmpty {
             let types = (try? await session.settings(DiskSlot.ideTypeKeys)) ?? [:]
             let slots = DiskSlot.attachOrder(ideTypes: DiskSlot.ideTypeKeys.map { types[$0] })
             var attached: [[String: Any]] = []
-            for (url, slot) in zip(options.hardDisks, slots) {
+            for (url, slot) in zip(hardDisks, slots) {
                 do {
                     try await session.setHardDisk(slot, url: url)
                     attached.append(["path": url.path, "slot": "\(slot)"])
@@ -331,7 +349,7 @@ enum SelfTest {
                     failures.append("attach \(url.lastPathComponent) as \(slot): \(error)")
                 }
             }
-            if options.hardDisks.count > slots.count {
+            if hardDisks.count > slots.count {
                 failures.append("more hard disk images than hard disk slots")
             }
             report["hardDisks"] = attached
@@ -632,16 +650,22 @@ enum SelfTest {
             "speedPercent": statusSampler.speedPercent,
             "framesPerSecond": statusSampler.framesPerSecond,
             "floppyLampsSeen": Int(statusSampler.floppyLampsSeen),
+            "hardDiskLampSeen": statusSampler.hardDiskLampSeen,
+            "cdLampSeen": statusSampler.cdLampSeen,
         ]
         // A run of a few seconds is long enough for the sampler to see the
-        // speed and, booting from a floppy, the drive 1 lamp; shorter runs
-        // only report what it saw.
+        // speed and, booting from a floppy, the drive 1 lamp, or, with only
+        // a hard disk, the hard disk lamp as the BIOS reads its boot sector;
+        // shorter runs only report what it saw.
         if options.frames >= samplerCheckFrames {
             if statusSampler.sampleCount == 0 || statusSampler.speedPercent == 0 {
                 failures.append("status bar sampler: \(statusSampler.sampleCount) samples, speed \(statusSampler.speedPercent) %")
             }
             if options.floppy != nil, statusSampler.floppyLampsSeen & 1 == 0 {
                 failures.append("status bar sampler: never saw the drive 1 lamp lit while booting from the floppy")
+            }
+            if options.floppy == nil, !hardDisks.isEmpty, !statusSampler.hardDiskLampSeen {
+                failures.append("status bar sampler: never saw the hard disk lamp lit while booting from the hard disk")
             }
         }
         report["statusBar"] = statusBar

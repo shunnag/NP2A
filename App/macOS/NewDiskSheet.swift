@@ -15,13 +15,18 @@ struct NewDiskSheet: View {
 
     nonisolated enum Kind: Hashable, Sendable { case floppy, hardDisk }
 
-    @State private var kind = Kind.floppy
+    @State private var kind: Kind
     @State private var floppyFormat = NewFloppyFormat.d88_2HD
     @State private var hardDiskFormat = NewHardDiskFormat.nhd
     @State private var sizeMB = 40
     @State private var label = ""
     @State private var insertAfterCreating = true
     @State private var isCreating = false
+
+    init(model: AppModel) {
+        self.model = model
+        _kind = State(initialValue: model.newDiskKind)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {

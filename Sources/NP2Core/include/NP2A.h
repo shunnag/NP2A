@@ -401,13 +401,14 @@ np2a_result np2a_cd_get(char *path, size_t path_size);
 enum {
 	NP2A_DRIVE_FDD0_INSERTED = 1u << 0,	/**< FDD n inserted: bit n (0..3) */
 	NP2A_DRIVE_FDD0_ACCESS = 1u << 4,	/**< FDD n accessed recently: bit 4+n */
-	NP2A_DRIVE_HDD_ACCESS = 1u << 8,	/**< any hard disk / CD accessed recently */
-	NP2A_DRIVE_CD_ACCESS = 1u << 9		/**< a CD drive accessed recently */
+	NP2A_DRIVE_HDD_ACCESS = 1u << 8,	/**< a hard disk (SASI/IDE or SCSI, not a CD-ROM drive) accessed recently */
+	NP2A_DRIVE_CD_ACCESS = 1u << 9		/**< a CD-ROM drive accessed recently */
 };
 
 /**
- * Drive LED state. "Recently" means during one of the last few frames, so
- * that a frontend polling once per frame sees a visible blink.
+ * Drive LED state. "Recently" means during the frame just run or one of the
+ * four before it (about 90 ms at normal speed), so that a frontend polling
+ * once per frame sees a visible blink.
  */
 uint32_t np2a_drive_status(void);
 

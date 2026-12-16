@@ -135,7 +135,10 @@ public struct DriveStatus: Sendable, Equatable {
         (0..<4).contains(drive) && rawValue & (UInt32(NP2A_DRIVE_FDD0_ACCESS) << UInt32(drive)) != 0
     }
 
+    /// A hard disk (SASI/IDE or SCSI, not a CD-ROM drive) was read or
+    /// written during the last five frames.
     public var hardDiskAccess: Bool { rawValue & UInt32(NP2A_DRIVE_HDD_ACCESS) != 0 }
+    /// The CD-ROM drive was read during the last five frames.
     public var cdAccess: Bool { rawValue & UInt32(NP2A_DRIVE_CD_ACCESS) != 0 }
 }
 

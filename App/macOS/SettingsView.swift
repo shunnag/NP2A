@@ -27,7 +27,6 @@ final class MachineSettingsEditor {
     var settings = MachineSettings()
     private(set) var applied = MachineSettings()
     private(set) var isLoaded = false
-    var hardDisks: [DiskSlot: String] = [:]
 
     func load(_ session: EmulatorSession) async {
         guard session.isRunning,
@@ -35,20 +34,7 @@ final class MachineSettingsEditor {
         applied = MachineSettings(values: values)
         settings = applied
         isLoaded = true
-        await loadHardDisks(session)
     }
-
-    func loadHardDisks(_ session: EmulatorSession) async {
-        var disks: [DiskSlot: String] = [:]
-        for slot in Self.slots {
-            if let path = try? await session.hardDiskPath(slot) {
-                disks[slot] = path
-            }
-        }
-        hardDisks = disks
-    }
-
-    static let slots: [DiskSlot] = [.ide(0), .ide(1), .ide(2), .ide(3), .scsi(0), .scsi(1), .scsi(2), .scsi(3)]
 
     /// Writes changed values to the core and np2a.ini.
     func commit(_ model: AppModel) async {
@@ -61,6 +47,7 @@ final class MachineSettingsEditor {
             try await model.session.saveSettings()
             applied = settings
             model.resetPending = true
+            await model.refreshDrives()
         } catch {
             model.show(error)
         }
@@ -356,7 +343,7 @@ struct DrivesPane: View {
                 .disabled(model.session.cdDrive == nil)
             }
             Section {
-                Button("Create New Disk Image…") { model.showNewDisk = true }
+                Button("Create New Disk Image…") { model.showNewDisk(.floppy) }
                 Toggle("Insert floppy disks again at launch", isOn: $preferences.remountFloppies)
                 ResetNotice(model: model)
             }
@@ -364,14 +351,11 @@ struct DrivesPane: View {
         .formStyle(.grouped)
         .modifier(SettingsPaneHeight())
         .disabled(!editor.isLoaded)
-        .onChange(of: model.resetPending) { _, _ in
-            Task { await editor.loadHardDisks(model.session) }
-        }
     }
 
     @ViewBuilder
     private func imageControls(_ slot: DiskSlot) -> some View {
-        let path = editor.hardDisks[slot] ?? ""
+        let path = model.hardDisks[slot] ?? ""
         Text(path.isEmpty ? String(localized: "No image") : URL(fileURLWithPath: path).lastPathComponent)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -380,17 +364,9 @@ struct DrivesPane: View {
             .help(path)
         Button("Choose…") {
             model.chooseHardDisk(slot: slot)
-            Task {
-                try? await Task.sleep(for: .milliseconds(300))
-                await editor.loadHardDisks(model.session)
-            }
         }
         Button {
             model.attachHardDisk(nil, slot: slot)
-            Task {
-                try? await Task.sleep(for: .milliseconds(300))
-                await editor.loadHardDisks(model.session)
-            }
         } label: {
             Image(systemName: "minus.circle")
         }

@@ -14,7 +14,9 @@
 #include <diskimage/fddfile.h>
 #include <fdd/sxsi.h>
 
-/* An access lights its LED for this many frames (about 0.1 s). */
+/* An access lights its LED until this many frame ends have passed, counting
+   the frame of the access: np2a_drive_status() reports it after that frame
+   and the four after it (about 90 ms at normal speed). */
 #define NP2A_LED_FRAMES	6
 
 UINT sys_updates;
@@ -69,11 +71,14 @@ void sysmng_fddaccess(UINT8 drv)
 	}
 }
 
+/* sxsi_prepare() reports every read, write and format of a SASI/IDE or SCSI
+   unit here; CD-ROM drives have a lamp of their own. */
 void sysmng_hddaccess(UINT8 drv)
 {
-	s_hdd_led = NP2A_LED_FRAMES;
 	if (sxsi_getdevtype(drv) == SXSIDEV_CDROM) {
 		s_cd_led = NP2A_LED_FRAMES;
+	} else {
+		s_hdd_led = NP2A_LED_FRAMES;
 	}
 }
 

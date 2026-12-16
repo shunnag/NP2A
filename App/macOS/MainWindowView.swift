@@ -88,7 +88,7 @@ struct MainWindowView: View {
             // (attaching a disk), so Reset Now keeps the destructive style and
             // is not the default; no button is, so that Return cannot reset
             // by accident. Esc chooses Later.
-            .confirmationDialog("Reset to use the new hard disk?", isPresented: $model.confirmResetAfterAttach) {
+            .confirmationDialog(model.hardDiskResetTitle, isPresented: $model.confirmResetAfterAttach) {
                 Button("Reset Now", role: .destructive) { model.reset() }
                 Button("Later", role: .cancel) {}
             } message: {

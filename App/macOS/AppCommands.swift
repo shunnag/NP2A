@@ -11,7 +11,6 @@ import SwiftUI
 struct AppCommands: Commands {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
@@ -31,7 +30,7 @@ struct AppCommands: Commands {
                     .disabled(model.bookmarks.recents.isEmpty)
             }
             Divider()
-            Button("New Disk Image…") { model.showNewDisk = true }
+            Button("New Disk Image…") { model.showNewDisk(.floppy) }
                 .keyboardShortcut("n")
         }
         CommandGroup(after: .saveItem) {
@@ -116,22 +115,16 @@ struct AppCommands: Commands {
             .keyboardShortcut("m", modifiers: [.command, .shift])
             .disabled(!model.isRunning)
         }
+        // As NP2kai's Windows version: FDD1...FDD4, then the hard disks.
         CommandMenu("Drives") {
             ForEach(0..<4, id: \.self) { drive in
-                Menu(driveTitle(drive)) {
+                Menu(DriveNames.floppy(drive, url: model.session.floppies[drive].url)) {
                     DriveMenuContent(model: model, drive: drive)
                 }
             }
-            Divider()
-            Button("Hard Disks…") {
-                SettingsRouter.shared.selection = .drives
-                openSettings()
+            Section("Hard Disk") {
+                HardDiskMenuContent(model: model)
             }
-            Divider()
-            Button("Insert CD-ROM…") { model.chooseCD() }
-                .disabled(model.session.cdDrive == nil)
-            Button("Eject CD-ROM") { model.insertCD(nil) }
-                .disabled(model.session.cdPath == nil)
         }
         CommandGroup(replacing: .help) {
             Button("Acknowledgements") { openWindow(id: SceneID.acknowledgements) }
@@ -157,13 +150,6 @@ struct AppCommands: Commands {
             return String(localized: "Slot \(slot) – \(date.formatted(date: .abbreviated, time: .shortened))")
         }
         return String(localized: "Slot \(slot) – Empty")
-    }
-
-    private func driveTitle(_ drive: Int) -> String {
-        if let name = model.session.floppies[drive].url?.lastPathComponent {
-            return String(localized: "FDD\(drive + 1): \(name)")
-        }
-        return String(localized: "FDD\(drive + 1)")
     }
 
     private func openRecent(_ bookmark: DiskBookmark) {

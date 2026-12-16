@@ -4,9 +4,12 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 //
 
+import AppKit
 import NP2Kit
 import SwiftUI
 
+/// Controls only: what the machine is doing (drive lamps, speed) is in the
+/// status bar.
 struct MainToolbar: CustomizableToolbarContent {
     let model: AppModel
 
@@ -34,18 +37,18 @@ struct MainToolbar: CustomizableToolbarContent {
             .disabled(!model.session.isRunning)
         }
         ToolbarItem(id: "fdd1") {
-            DriveToolbarItem(model: model, drive: 0)
+            FloppyToolbarItem(model: model, drive: 0)
         }
         ToolbarItem(id: "fdd2") {
-            DriveToolbarItem(model: model, drive: 1)
+            FloppyToolbarItem(model: model, drive: 1)
         }
-        ToolbarItem(id: "disks") {
-            DiskActivityView(model: model)
+        ToolbarItem(id: "hdd") {
+            HardDiskToolbarItem(model: model)
         }
-        .defaultCustomization(.visible)
-        ToolbarItem(id: "speed") {
-            SpeedView(model: model)
+        ToolbarItem(id: "cd") {
+            CDToolbarItem(model: model)
         }
+        .hidden(model.session.cdDrive == nil)
         ToolbarItem(id: "volume") {
             VolumeControl(preferences: model.preferences, model: model)
         }
@@ -61,35 +64,43 @@ struct MainToolbar: CustomizableToolbarContent {
     }
 }
 
-/// A floppy drive: name, access lamp and a menu.
-struct DriveToolbarItem: View {
+/// A drive's toolbar control: a pull-down menu labelled with the drive's
+/// symbol and title, from plain values.
+struct DriveToolbarMenu<Content: View>: View {
+    let title: String
+    let systemImage: String
+    let help: String
+    let accessibilityLabel: Text
+    let accessibilityValue: Text
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Menu(content: content) {
+            Label(title, systemImage: systemImage)
+        }
+        .menuIndicator(.visible)
+        .help(help)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(accessibilityValue)
+    }
+}
+
+/// A floppy drive: the disk's name (or the drive's) and the drive's menu;
+/// takes disk images dropped on it.
+struct FloppyToolbarItem: View {
     let model: AppModel
     let drive: Int
     @State private var isTargeted = false
 
     var body: some View {
-        let state = model.session.floppies[drive]
-        let busy = model.session.driveStatus.floppyAccess(drive)
-        Menu {
+        let url = model.session.floppies[drive].url
+        DriveToolbarMenu(title: url?.lastPathComponent ?? String(localized: "FDD\(drive + 1)"),
+                         systemImage: url == nil ? "opticaldiscdrive" : "opticaldiscdrive.fill",
+                         help: DriveNames.floppy(drive, url: url),
+                         accessibilityLabel: Text("Floppy drive \(drive + 1)"),
+                         accessibilityValue: Text(url?.lastPathComponent ?? String(localized: "Empty"))) {
             DriveMenuContent(model: model, drive: drive)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: state.isEmpty ? "opticaldiscdrive" : "opticaldiscdrive.fill")
-                    .symbolRenderingMode(.hierarchical)
-                Circle()
-                    .fill(busy ? Color.green : Color.secondary.opacity(0.3))
-                    .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
-                Text(state.url?.lastPathComponent ?? String(localized: "FDD\(drive + 1)"))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 140, alignment: .leading)
-            }
         }
-        .menuIndicator(.visible)
-        .help(state.url?.lastPathComponent ?? String(localized: "Drive \(drive + 1) is empty"))
-        .accessibilityLabel(Text("Floppy drive \(drive + 1)"))
-        .accessibilityValue(Text(state.url?.lastPathComponent ?? String(localized: "Empty")))
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first else { return false }
             model.insertFloppy(url, drive: drive)
@@ -99,83 +110,37 @@ struct DriveToolbarItem: View {
     }
 }
 
-/// Insert, recent images, eject and write protection of one drive.
-struct DriveMenuContent: View {
+/// The hard disk slots and the CD-ROM drive, as in the Drives menu.
+struct HardDiskToolbarItem: View {
     let model: AppModel
-    let drive: Int
 
     var body: some View {
-        let state = model.session.floppies[drive]
-        Button("Insert Disk…") { model.chooseFloppy(drive: drive) }
-        Menu("Insert Recent") {
-            let recents = model.bookmarks.recents(of: .floppy)
-            ForEach(recents) { bookmark in
-                Button(bookmark.name) { model.insertRecent(bookmark, drive: drive) }
-            }
-            if recents.isEmpty {
-                Text("No Recent Disks")
-            }
+        let summary = model.hardDiskSummary
+        DriveToolbarMenu(title: String(localized: "Hard Disk"),
+                         systemImage: summary.isEmpty ? "internaldrive" : "internaldrive.fill",
+                         help: summary.isEmpty ? String(localized: "No hard disk images")
+                                               : summary.joined(separator: "\n"),
+                         accessibilityLabel: Text("Hard Disk"),
+                         accessibilityValue: Text(summary.isEmpty ? String(localized: "No hard disk images")
+                                                                  : summary.joined(separator: ", "))) {
+            HardDiskMenuContent(model: model)
         }
-        Divider()
-        Button("Eject") { model.ejectFloppy(drive) }
-            .disabled(state.isEmpty)
-        Toggle("Write Protect", isOn: Binding(get: { state.isReadOnly },
-                                              set: { _ in model.toggleWriteProtect(drive) }))
-            .disabled(state.isEmpty || !state.isReady)
     }
 }
 
-/// Hard disk and CD-ROM access lamps.
-struct DiskActivityView: View {
+/// The CD-ROM drive: the disc's name (or the drive's) and the drive's menu.
+struct CDToolbarItem: View {
     let model: AppModel
 
     var body: some View {
-        let status = model.session.driveStatus
-        HStack(spacing: 8) {
-            Label {
-                Text("HDD")
-            } icon: {
-                Image(systemName: "internaldrive")
-                    .foregroundStyle(status.hardDiskAccess ? Color.orange : Color.secondary)
-            }
-            .help("Hard disk activity")
-            if model.session.cdDrive != nil {
-                Menu {
-                    Button("Insert CD-ROM…") { model.chooseCD() }
-                    Button("Eject CD-ROM") { model.insertCD(nil) }
-                        .disabled(model.session.cdPath == nil)
-                } label: {
-                    Image(systemName: model.session.cdPath == nil ? "opticaldisc" : "opticaldisc.fill")
-                        .foregroundStyle(status.cdAccess ? Color.orange : Color.secondary)
-                }
-                .help(model.session.cdPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(localized: "CD-ROM drive"))
-                .accessibilityLabel("CD-ROM drive")
-            }
+        let name = model.session.cdPath.map(DriveNames.fileName)
+        DriveToolbarMenu(title: name ?? String(localized: "CD-ROM"),
+                         systemImage: name == nil ? "opticaldisc" : "opticaldisc.fill",
+                         help: DriveNames.cd(path: model.session.cdPath),
+                         accessibilityLabel: Text("CD-ROM drive"),
+                         accessibilityValue: Text(name ?? String(localized: "Empty"))) {
+            CDMenuContent(model: model)
         }
-        .labelStyle(.iconOnly)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Disk activity")
-    }
-}
-
-struct SpeedView: View {
-    let model: AppModel
-
-    var body: some View {
-        let percent = Int((model.session.speed * 100).rounded())
-        let fps = model.session.framesPerSecond
-        VStack(alignment: .trailing, spacing: 0) {
-            Text("\(percent)%")
-                .font(.callout.monospacedDigit())
-            Text(fps.formatted(.number.precision(.fractionLength(1))) + " fps")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-        }
-        .frame(minWidth: 56, alignment: .trailing)
-        .help("Emulation speed and frame rate")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Speed")
-        .accessibilityValue(Text("\(percent) percent"))
     }
 }
 
@@ -205,4 +170,97 @@ struct VolumeControl: View {
             .onChange(of: preferences.isMuted) { _, _ in model.applyPreferences() }
         }
     }
+}
+
+
+// MARK: - Previews
+
+/// The drive items in a window toolbar, with sample values, in one display
+/// mode (and, deprecated but still honoured here, size mode).
+private struct ToolbarPreview: View {
+    var displayMode: NSToolbar.DisplayMode = .iconOnly
+    var smallSize = false
+
+    private func floppy(_ title: String, _ symbol: String) -> some View {
+        DriveToolbarMenu(title: title, systemImage: symbol, help: title,
+                         accessibilityLabel: Text(verbatim: title), accessibilityValue: Text(verbatim: "")) {
+            Button("Open…") {}
+        }
+    }
+
+    var body: some View {
+        Color.black
+            .frame(width: 760, height: 40)
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    Button {} label: { Label("Pause", systemImage: "pause.fill") }
+                }
+                ToolbarItem(placement: .navigation) {
+                    Button {} label: { Label("Reset", systemImage: "arrow.counterclockwise") }
+                }
+                ToolbarItem {
+                    floppy("SYSTEM.D88", "opticaldiscdrive.fill")
+                }
+                ToolbarItem {
+                    floppy(String(localized: "FDD\(2)"), "opticaldiscdrive")
+                }
+                ToolbarItem {
+                    DriveToolbarMenu(title: String(localized: "Hard Disk"), systemImage: "internaldrive.fill", help: "IDE #0: GAME.HDI",
+                                     accessibilityLabel: Text(verbatim: "Hard Disk"), accessibilityValue: Text(verbatim: "")) {
+                        Button("Open…") {}
+                    }
+                }
+                ToolbarItem {
+                    DriveToolbarMenu(title: "GAME.ISO", systemImage: "opticaldisc.fill", help: "CD-ROM: GAME.ISO",
+                                     accessibilityLabel: Text(verbatim: "CD-ROM"), accessibilityValue: Text(verbatim: "")) {
+                        Button("Open…") {}
+                    }
+                }
+                ToolbarItem {
+                    Button {} label: { Label("Volume", systemImage: "speaker.wave.2.fill") }
+                }
+            }
+            .background(ToolbarModeSetter(displayMode: displayMode, smallSize: smallSize))
+    }
+}
+
+/// Sets the preview window's toolbar display mode, without saving it.
+private struct ToolbarModeSetter: NSViewRepresentable {
+    let displayMode: NSToolbar.DisplayMode
+    let smallSize: Bool
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        apply(view, attempts: 40)
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        apply(view, attempts: 40)
+    }
+
+    /// The toolbar appears after the view: tries again until it is there.
+    private func apply(_ view: NSView, attempts: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            guard let toolbar = view.window?.toolbar else {
+                if attempts > 0 { apply(view, attempts: attempts - 1) }
+                return
+            }
+            toolbar.autosavesConfiguration = false
+            toolbar.displayMode = displayMode
+            toolbar.sizeMode = smallSize ? .small : .regular
+        }
+    }
+}
+
+#Preview("Toolbar, Icon Only") {
+    ToolbarPreview(displayMode: .iconOnly)
+}
+
+#Preview("Toolbar, Icon and Text") {
+    ToolbarPreview(displayMode: .iconAndLabel)
+}
+
+#Preview("Toolbar, Small") {
+    ToolbarPreview(displayMode: .iconOnly, smallSize: true)
 }
