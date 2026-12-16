@@ -133,10 +133,12 @@ REV="$(git -C "$NP2A_UPSTREAM" rev-parse --short HEAD 2>/dev/null || echo unknow
 	cat "$WORK"/obj/*.d | tr ' \\' '\n\n' | grep "/port/include/" | sed 's|.*/port/include/||' | LC_ALL=C sort -u
 	echo
 	echo "# [compiler_base.h] Lines of upstream compiler_base.h that mention"
-	echo "# __LIBRETRO__. NP2A's compiler.h defines __LIBRETRO__ only around its"
-	echo "# include of compiler_base.h; review any change here."
+	echo "# __LIBRETRO__ or CopyMemory. NP2A's compiler.h defines __LIBRETRO__"
+	echo "# only around its include of compiler_base.h, and defines CopyMemory as"
+	echo "# memmove before it, relying on the #ifndef guard there; review any"
+	echo "# change here."
 	echo "[compiler_base.h]"
-	grep -n "__LIBRETRO__" "$NP2A_UPSTREAM/compiler_base.h" || true
+	grep -n -e "__LIBRETRO__" -e "CopyMemory" "$NP2A_UPSTREAM/compiler_base.h" || true
 } > "$WORK/port-contract.txt"
 
 if [ "$CHECK" = 1 ]; then

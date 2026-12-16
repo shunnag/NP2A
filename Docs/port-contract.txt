@@ -105,7 +105,11 @@ timemng.h
 trace.h
 
 # [compiler_base.h] Lines of upstream compiler_base.h that mention
-# __LIBRETRO__. NP2A's compiler.h defines __LIBRETRO__ only around its
-# include of compiler_base.h; review any change here.
+# __LIBRETRO__ or CopyMemory. NP2A's compiler.h defines __LIBRETRO__
+# only around its include of compiler_base.h, and defines CopyMemory as
+# memmove before it, relying on the #ifndef guard there; review any
+# change here.
 [compiler_base.h]
 40:#elif defined(__LIBRETRO__)
+353:#ifndef CopyMemory
+354:#define CopyMemory(d, s, z) memcpy((d), (s), (z))

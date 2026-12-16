@@ -40,6 +40,17 @@
  * Scripts/port-contract records every use of __LIBRETRO__ in compiler_base.h
  * so that a change upstream shows up in review.
  */
+/*
+ * compiler_base.h defines CopyMemory as memcpy unless it is already defined.
+ * Upstream calls it with overlapping ranges too (sound_pcmunlock() in
+ * sound/sound.c moves the unplayed tail of the stream buffer to its start),
+ * which is undefined behaviour for memcpy. memmove gives every caller the
+ * intended result, overlapping or not. Scripts/port-contract records the
+ * compiler_base.h lines that mention CopyMemory, so a change to that guard
+ * upstream shows up in review.
+ */
+#define CopyMemory(d, s, z)	memmove((d), (s), (z))
+
 #define __LIBRETRO__ 1
 #include "compiler_base.h"
 #undef __LIBRETRO__
