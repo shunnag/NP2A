@@ -1,0 +1,213 @@
+//
+// ScreenView+AppKit.swift: the macOS screen view (key and mouse events).
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+#if os(macOS)
+import AppKit
+import Carbon.HIToolbox
+import MetalKit
+import SwiftUI
+
+struct PlatformScreenView: NSViewRepresentable {
+    let renderer: MetalScreenRenderer
+    let input: InputController
+
+    func makeNSView(context: Context) -> EmulatorMTKView {
+        let view = EmulatorMTKView(frame: .zero, device: renderer.device)
+        renderer.configure(view)
+        view.input = input
+        return view
+    }
+
+    func updateNSView(_ view: EmulatorMTKView, context: Context) {
+        view.input = input
+        if view.delegate !== renderer {
+            renderer.configure(view)
+        }
+    }
+
+    static func dismantleNSView(_ view: EmulatorMTKView, coordinator: ()) {
+        view.input?.focusLost()
+        view.input = nil
+    }
+}
+
+/// Detects the physical layout of the keyboard last used.
+public enum MacKeyboardLayout {
+    public static func current() -> KeyboardLayoutType {
+        switch Int(KBGetLayoutType(Int16(LMGetKbdType()))) {
+        case kKeyboardJIS: .jis
+        case kKeyboardISO: .iso
+        default: .ansi
+        }
+    }
+}
+
+/// MTKView that takes keyboard focus and turns NSEvents into PC-98 input.
+final class EmulatorMTKView: MTKView {
+    weak var input: InputController? {
+        didSet {
+            oldValue?.captureHandler = nil
+            input?.captureHandler = { [weak self] captured in
+                self?.applyCapture(captured) ?? false
+            }
+        }
+    }
+
+    private var captured = false
+    private var observers: [any NSObjectProtocol] = []
+
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            input?.keyboard.setCapsLock(NSEvent.modifierFlags.contains(.capsLock))
+        }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        input?.focusLost()
+        return super.resignFirstResponder()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        observers.removeAll()
+        guard let window else {
+            input?.focusLost()
+            return
+        }
+        window.makeFirstResponder(self)
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.input?.focusLost() }
+        })
+        observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.input?.focusLost() }
+        })
+    }
+
+    // MARK: Keyboard
+
+    private var layout: KeyboardLayoutType { input?.keyboard.mapping.layout ?? .ansi }
+
+    override func keyDown(with event: NSEvent) {
+        guard let input else { return }
+        if event.modifierFlags.contains(.command), input.keyboard.mapping.conversionKeys != .commandKeys {
+            // Unhandled Command shortcuts are not PC-98 input.
+            return
+        }
+        guard let usage = MacVirtualKeyCodes.hidUsage(forKeyCode: event.keyCode, layout: layout) else { return }
+        input.keyboard.keyDown(hidUsage: usage)
+    }
+
+    override func keyUp(with event: NSEvent) {
+        guard let input,
+              let usage = MacVirtualKeyCodes.hidUsage(forKeyCode: event.keyCode, layout: layout) else { return }
+        input.keyboard.keyUp(hidUsage: usage)
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        guard let input else { return }
+        let keyCode = event.keyCode
+        if keyCode == MacVirtualKeyCodes.capsLockKeyCode {
+            input.keyboard.setCapsLock(event.modifierFlags.contains(.capsLock))
+            return
+        }
+        guard let usage = MacVirtualKeyCodes.hidUsage(forKeyCode: keyCode, layout: layout),
+              let mask = Self.deviceMask[keyCode] else { return }
+        let down = event.modifierFlags.rawValue & mask != 0
+        if down {
+            input.keyboard.keyDown(hidUsage: usage)
+        } else {
+            input.keyboard.keyUp(hidUsage: usage)
+        }
+    }
+
+    /// Device-dependent modifier bits (IOLLEvent.h NX_DEVICE*KEYMASK), which
+    /// tell the left and right keys apart.
+    private static let deviceMask: [UInt16: UInt] = [
+        0x3b: 0x0000_0001, // left Control
+        0x38: 0x0000_0002, // left Shift
+        0x3c: 0x0000_0004, // right Shift
+        0x37: 0x0000_0008, // left Command
+        0x36: 0x0000_0010, // right Command
+        0x3a: 0x0000_0020, // left Option
+        0x3d: 0x0000_0040, // right Option
+        0x3e: 0x0000_2000, // right Control
+    ]
+
+    // MARK: Mouse
+
+    override func mouseDown(with event: NSEvent) {
+        guard let input else { return }
+        window?.makeFirstResponder(self)
+        if !captured {
+            if input.clickToCapture {
+                input.setMouseCaptured(true)
+            }
+            return
+        }
+        input.setMouseButtons(left: true, right: input.rightButton)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let input, captured else { return }
+        input.setMouseButtons(left: false, right: input.rightButton)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let input, captured else {
+            super.rightMouseDown(with: event)
+            return
+        }
+        input.setMouseButtons(left: input.leftButton, right: true)
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        guard let input, captured else { return }
+        input.setMouseButtons(left: input.leftButton, right: false)
+    }
+
+    override func mouseMoved(with event: NSEvent) { relativeMove(event) }
+    override func mouseDragged(with event: NSEvent) { relativeMove(event) }
+    override func rightMouseDragged(with event: NSEvent) { relativeMove(event) }
+
+    private func relativeMove(_ event: NSEvent) {
+        guard captured else { return }
+        input?.mouseMoved(dx: event.deltaX, dy: event.deltaY)
+    }
+
+    private func applyCapture(_ capture: Bool) -> Bool {
+        guard capture != captured else { return true }
+        if capture {
+            guard let window, window.isKeyWindow else { return false }
+            window.acceptsMouseMovedEvents = true
+            // Park the cursor in the middle of the screen view, then detach
+            // it from the mouse so that it stays there while hidden.
+            let centre = convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil)
+            let screenPoint = window.convertPoint(toScreen: centre)
+            if let screen = window.screen ?? NSScreen.main {
+                let flipped = CGPoint(x: screenPoint.x, y: screen.frame.maxY - screenPoint.y)
+                CGWarpMouseCursorPosition(flipped)
+            }
+            CGAssociateMouseAndMouseCursorPosition(0)
+            NSCursor.hide()
+            captured = true
+        } else {
+            CGAssociateMouseAndMouseCursorPosition(1)
+            NSCursor.unhide()
+            captured = false
+        }
+        return true
+    }
+}
+#endif
