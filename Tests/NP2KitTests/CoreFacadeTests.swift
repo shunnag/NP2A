@@ -1,0 +1,133 @@
+//
+// CoreFacadeTests.swift: facade additions of API version 2.
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+import Foundation
+import Testing
+@testable import NP2Kit
+
+extension BootTests {
+    @Suite struct CoreFacadeTests {
+        @Test func apiVersion() {
+            #expect(EmulatorCore.apiVersion == 2)
+        }
+
+        @Test func createsBlankFloppiesAndInsertsThem() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+
+            for format in NewFloppyFormat.allCases {
+                let url = base.appending(path: "blank-\(format.rawValue).\(format.fileExtension)")
+                try EmulatorCore.createFloppy(at: url, format: format, label: "TEST")
+                let size = try #require(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+                switch format {
+                case .raw2HD: #expect(size == TestDisks.raw2HDSize)
+                case .raw144: #expect(size == 80 * 2 * 18 * 512)
+                case .d88_2HD, .d88_2DD: #expect(size >= 0x2b0)
+                }
+                try core.insertFloppy(drive: 1, url: url)
+                core.run(frames: 2)
+                let state = core.floppyState(drive: 1)
+                #expect(state.path.map { URL(fileURLWithPath: $0).lastPathComponent } == url.lastPathComponent)
+                #expect(state.isReady || state.isPending)
+                try core.ejectFloppy(drive: 1)
+                #expect(core.floppyState(drive: 1).isEmpty)
+            }
+        }
+
+        @Test func readOnlyInsertIsReported() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+            let url = base.appending(path: "ro.d88")
+            try EmulatorCore.createFloppy(at: url, format: .d88_2HD)
+            try core.insertFloppy(drive: 0, url: url, readOnly: true)
+            core.run(frames: 120)
+            let state = core.floppyState(drive: 0)
+            #expect(state.isReady)
+            #expect(state.isReadOnly)
+        }
+
+        @Test func createsHardDisks() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            for format in NewHardDiskFormat.allCases {
+                let url = base.appending(path: "disk.\(format.fileExtension)")
+                let mb = max(format.sizeRange.lowerBound, 5)
+                try EmulatorCore.createHardDisk(at: url, format: format, sizeMB: mb)
+                let size = try #require(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+                switch format {
+                case .nhd, .hdi:
+                    // Header plus every sector.
+                    #expect(size >= mb * 1000 * 1000, "\(format): \(size) bytes")
+                case .thd, .vhd:
+                    // Upstream writes only the header; the image grows on use.
+                    #expect(size > 0, "\(format): \(size) bytes")
+                }
+            }
+            #expect(throws: EmulatorError.invalidArgument) {
+                try EmulatorCore.createHardDisk(at: base.appending(path: "big.thd"), format: .thd, sizeMB: 1000)
+            }
+        }
+
+        @Test func hardDiskSlotsRoundTrip() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+            let url = base.appending(path: "slot.nhd")
+            try EmulatorCore.createHardDisk(at: url, format: .nhd, sizeMB: 5)
+            for slot in [DiskSlot.ide(0), .ide(2), .scsi(1)] {
+                try core.setHardDisk(slot, url: url)
+                #expect(core.hardDiskPath(slot).map { URL(fileURLWithPath: $0).lastPathComponent } == "slot.nhd")
+                try core.setHardDisk(slot, url: nil)
+                #expect(core.hardDiskPath(slot) == nil)
+            }
+            // IDE unit 1 is the CD-ROM drive in the default configuration.
+            #expect(core.cdDrive == 1)
+            #expect(throws: EmulatorError.invalidArgument) {
+                try core.setHardDisk(.ide(1), url: url)
+            }
+        }
+
+        @Test func emulatedTimeFollowsFrames() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+            core.run(frames: 100)
+            let seconds = Double(core.emulatedTimeNanoseconds) / 1e9
+            // 100 frames at 56.42 Hz.
+            #expect(abs(seconds - 100 / 56.42) < 0.02, "\(seconds) s")
+        }
+
+        @Test func joystickAndMemoryAccess() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+            EmulatorCore.setJoystick(connected: true, buttons: [.up, .button1])
+            core.run(frames: 5)
+            EmulatorCore.setJoystick(connected: false, buttons: [])
+            let bios = try core.readMemory(address: 0xffff0, count: 16)
+            #expect(bios.count == 16)
+            #expect(throws: EmulatorError.self) {
+                _ = try core.readMemory(address: 0xffff_fff0, count: 64)
+            }
+        }
+
+        @Test func cdDriveQueries() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+            core.run(frames: 2)
+            if let drive = core.cdDrive {
+                #expect((0...3).contains(drive))
+                #expect(core.cdPath == nil)
+                #expect(throws: EmulatorError.self) {
+                    try core.setCD(url: base.appending(path: "missing.iso"))
+                }
+            }
+        }
+    }
+}

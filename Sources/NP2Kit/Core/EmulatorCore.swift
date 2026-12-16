@@ -68,6 +68,9 @@ public struct EmulatorConfiguration: Sendable {
     /// Derive the core's clocks from emulated time so that runs repeat
     /// exactly (for tests).
     public var deterministic: Bool = false
+    /// Directory searched for ROM and font files (bios.rom, font.rom, ...).
+    /// nil: the base directory. Must exist.
+    public var romDirectory: URL?
 
     public init(baseDirectory: URL) {
         self.baseDirectory = baseDirectory
@@ -86,7 +89,7 @@ public struct EmulatorMessage: Sendable, Equatable {
 }
 
 /// Hard disk and CD slots.
-public enum DiskSlot: Sendable {
+public enum DiskSlot: Sendable, Hashable {
     /// IDE (or SASI) unit 0...3. Unit 3 is a CD-ROM drive by default.
     case ide(Int)
     /// SCSI unit 0...3.
@@ -120,21 +123,107 @@ public struct DriveStatus: Sendable, Equatable {
     public var cdAccess: Bool { rawValue & UInt32(NP2A_DRIVE_CD_ACCESS) != 0 }
 }
 
-/// A few PC-98 key codes. Any code 0x00...0x7f can be sent.
-public enum PC98Key {
-    public static let escape: UInt8 = 0x00
-    public static let backspace: UInt8 = 0x0e
-    public static let tab: UInt8 = 0x0f
-    public static let enter: UInt8 = 0x1c
-    public static let space: UInt8 = 0x34
-    public static let stop: UInt8 = 0x60
-    public static let copy: UInt8 = 0x61
-    public static let f1: UInt8 = 0x62
-    public static let shift: UInt8 = 0x70
-    public static let capsLock: UInt8 = 0x71
-    public static let kana: UInt8 = 0x72
-    public static let graph: UInt8 = 0x73
-    public static let control: UInt8 = 0x74
+/// State of a floppy drive.
+public struct FloppyDriveState: Sendable, Equatable {
+    /// Path of the disk in the drive (also while an insertion is pending).
+    public var path: String?
+    /// A disk is in the drive and readable.
+    public var isReady: Bool
+    /// A disk was inserted and becomes ready after the disk-change delay.
+    public var isPending: Bool
+    /// The disk is write-protected.
+    public var isReadOnly: Bool
+
+    public init(path: String? = nil, isReady: Bool = false, isPending: Bool = false, isReadOnly: Bool = false) {
+        self.path = path
+        self.isReady = isReady
+        self.isPending = isPending
+        self.isReadOnly = isReadOnly
+    }
+
+    public var url: URL? { path.map { URL(fileURLWithPath: $0) } }
+    public var isEmpty: Bool { path == nil }
+}
+
+/// Pad state for the PC-98 joystick port.
+public struct JoystickButtons: OptionSet, Sendable, Hashable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+
+    public static let up = JoystickButtons(rawValue: UInt32(NP2A_JOY_UP))
+    public static let down = JoystickButtons(rawValue: UInt32(NP2A_JOY_DOWN))
+    public static let left = JoystickButtons(rawValue: UInt32(NP2A_JOY_LEFT))
+    public static let right = JoystickButtons(rawValue: UInt32(NP2A_JOY_RIGHT))
+    /// Trigger A.
+    public static let button1 = JoystickButtons(rawValue: UInt32(NP2A_JOY_BUTTON1))
+    /// Trigger B.
+    public static let button2 = JoystickButtons(rawValue: UInt32(NP2A_JOY_BUTTON2))
+    /// Trigger A with the core's rapid fire.
+    public static let rapid1 = JoystickButtons(rawValue: UInt32(NP2A_JOY_RAPID1))
+    /// Trigger B with the core's rapid fire.
+    public static let rapid2 = JoystickButtons(rawValue: UInt32(NP2A_JOY_RAPID2))
+}
+
+/// Blank floppy image formats.
+public enum NewFloppyFormat: String, CaseIterable, Sendable, Codable {
+    /// D88, 2HD (1.25 MB class), unformatted.
+    case d88_2HD
+    /// D88, 2DD (640 KB class), unformatted.
+    case d88_2DD
+    /// Raw 1.25 MB image (77 x 2 x 8 x 1024 bytes), zero-filled.
+    case raw2HD
+    /// Raw 1.44 MB image, zero-filled.
+    case raw144
+
+    var cValue: np2a_floppy_format {
+        switch self {
+        case .d88_2HD: NP2A_FLOPPY_D88_2HD
+        case .d88_2DD: NP2A_FLOPPY_D88_2DD
+        case .raw2HD: NP2A_FLOPPY_RAW_2HD_125
+        case .raw144: NP2A_FLOPPY_RAW_2HD_144
+        }
+    }
+
+    /// File name extension of the format.
+    public var fileExtension: String {
+        switch self {
+        case .d88_2HD, .d88_2DD: "d88"
+        case .raw2HD: "hdm"
+        case .raw144: "img"
+        }
+    }
+}
+
+/// Blank hard disk image formats.
+public enum NewHardDiskFormat: String, CaseIterable, Sendable, Codable {
+    /// T98-Next NHD (SASI/IDE and SCSI).
+    case nhd
+    /// Anex86 HDI (SASI/IDE and SCSI).
+    case hdi
+    /// T98 THD (SASI/IDE only), 5...256 MB.
+    case thd
+    /// T98-Next VHD (not Virtual PC), 2...512 MB.
+    case vhd
+
+    var cValue: np2a_hdd_format {
+        switch self {
+        case .nhd: NP2A_HDD_NHD
+        case .hdi: NP2A_HDD_HDI
+        case .thd: NP2A_HDD_THD
+        case .vhd: NP2A_HDD_VHD
+        }
+    }
+
+    public var fileExtension: String { rawValue }
+
+    /// Sizes in megabytes the core accepts for the format.
+    public var sizeRange: ClosedRange<Int> {
+        switch self {
+        case .nhd, .hdi: 1...32_767
+        case .thd: 5...256
+        case .vhd: 2...512
+        }
+    }
 }
 
 /// The emulated PC-98.
@@ -177,13 +266,21 @@ public final class EmulatorCore {
         cfg.load_settings = configuration.loadSettings
         cfg.save_settings = configuration.saveSettings
         cfg.deterministic = configuration.deterministic
+        let romDirectory = configuration.romDirectory ?? configuration.baseDirectory
         let result = configuration.baseDirectory.withUnsafeFileSystemRepresentation { path -> np2a_result in
             guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-            cfg.base_dir = path
-            return np2a_initialize(&cfg)
+            return romDirectory.withUnsafeFileSystemRepresentation { romPath -> np2a_result in
+                guard let romPath else { return NP2A_ERROR_INVALID_ARGUMENT }
+                cfg.base_dir = path
+                cfg.rom_dir = romPath
+                return np2a_initialize(&cfg)
+            }
         }
         try EmulatorError.check(result)
     }
+
+    /// Version of the C facade the package was built with.
+    public static var apiVersion: Int { Int(NP2A_API_VERSION) }
 
     deinit {
         np2a_terminate()
@@ -213,6 +310,9 @@ public final class EmulatorCore {
 
     /// Frames run since start.
     public var frameCount: UInt64 { np2a_frame_count() }
+
+    /// Emulated time since start in nanoseconds (sum of the frame periods).
+    public var emulatedTimeNanoseconds: UInt64 { np2a_emulated_time_ns() }
 
     // MARK: Video
 
@@ -259,6 +359,10 @@ public final class EmulatorCore {
     public static func releaseAllKeys() { np2a_key_release_all() }
     public static func mouseMove(dx: Int32, dy: Int32) { np2a_mouse_move(dx, dy) }
     public static func mouseButtons(left: Bool, right: Bool) { np2a_mouse_buttons(left, right) }
+    /// State of the pad on the joystick port. Any thread.
+    public static func setJoystick(connected: Bool, buttons: JoystickButtons) {
+        np2a_joystick_set(connected, buttons.rawValue)
+    }
 
     public func keyDown(_ code: UInt8) { Self.keyDown(code) }
     public func keyUp(_ code: UInt8) { Self.keyUp(code) }
@@ -295,6 +399,87 @@ public final class EmulatorCore {
     }
 
     public var driveStatus: DriveStatus { DriveStatus(rawValue: np2a_drive_status()) }
+
+    /// The disk in floppy drive 0...3.
+    public func floppyState(drive: Int) -> FloppyDriveState {
+        var state = np2a_fdd_state()
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let result = buffer.withUnsafeMutableBufferPointer {
+            np2a_fdd_get(Int32(drive), $0.baseAddress, $0.count, &state)
+        }
+        guard result == NP2A_OK else { return FloppyDriveState() }
+        let path = Self.string(buffer)
+        return FloppyDriveState(
+            path: path.isEmpty ? nil : path,
+            isReady: state.ready, isPending: state.pending, isReadOnly: state.read_only)
+    }
+
+    /// Configured image of a hard disk slot, or nil.
+    public func hardDiskPath(_ slot: DiskSlot) -> String? {
+        guard let cslot = slot.cValue else { return nil }
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let result = buffer.withUnsafeMutableBufferPointer { np2a_hdd_get(cslot, $0.baseAddress, $0.count) }
+        let path = Self.string(buffer)
+        return (result == NP2A_OK && !path.isEmpty) ? path : nil
+    }
+
+    /// IDE unit of the CD-ROM drive, or nil when the machine has none.
+    public var cdDrive: Int? {
+        let drive = np2a_cd_drive()
+        return drive >= 0 ? Int(drive) : nil
+    }
+
+    /// Path of the disc in the CD-ROM drive, or nil.
+    public var cdPath: String? {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let result = buffer.withUnsafeMutableBufferPointer { np2a_cd_get($0.baseAddress, $0.count) }
+        let path = Self.string(buffer)
+        return (result == NP2A_OK && !path.isEmpty) ? path : nil
+    }
+
+    /// Inserts a CD-ROM image (or ejects the disc with nil).
+    public func setCD(url: URL?) throws {
+        guard let url else {
+            try EmulatorError.check(np2a_cd_insert(nil))
+            return
+        }
+        let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
+            guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
+            return np2a_cd_insert(path)
+        }
+        try EmulatorError.check(result)
+    }
+
+    // MARK: New disk images (any thread)
+
+    /// Creates a blank floppy image.
+    public static func createFloppy(at url: URL, format: NewFloppyFormat, label: String = "") throws {
+        let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
+            guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
+            return np2a_create_floppy(path, format.cValue, label)
+        }
+        try EmulatorError.check(result)
+    }
+
+    /// Creates a blank hard disk image of sizeMB megabytes.
+    public static func createHardDisk(at url: URL, format: NewHardDiskFormat, sizeMB: Int) throws {
+        guard sizeMB > 0, sizeMB <= Int(UInt32.max) else { throw EmulatorError.invalidArgument }
+        let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
+            guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
+            return np2a_create_hard_disk(path, format.cValue, UInt32(sizeMB))
+        }
+        try EmulatorError.check(result)
+    }
+
+    // MARK: Debugging
+
+    /// Reads guest physical memory as the CPU would (for tests).
+    public func readMemory(address: UInt32, count: Int) throws -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: max(count, 0))
+        let result = bytes.withUnsafeMutableBytes { np2a_debug_read_memory(address, $0.baseAddress, $0.count) }
+        try EmulatorError.check(result)
+        return bytes
+    }
 
     // MARK: State
 
@@ -362,7 +547,7 @@ public final class EmulatorCore {
         try EmulatorError.check(np2a_settings_save())
     }
 
-    private static func string(_ chars: [CChar]) -> String {
+    static func string(_ chars: [CChar]) -> String {
         let bytes = chars.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
         return String(decoding: bytes, as: UTF8.self)
     }

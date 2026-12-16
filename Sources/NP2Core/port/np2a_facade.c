@@ -28,6 +28,8 @@
 #include <fdd/diskdrv.h>
 #include <fdd/sxsi.h>
 #include <diskimage/fddfile.h>
+#include <fdd/newdisk.h>
+#include <cpucore.h>
 #include <sound/s98.h>
 #include <sound/sound.h>
 #include <vram/scrndraw.h>
@@ -44,6 +46,7 @@ static BOOL s_save_settings;
 static UINT64 s_frames;
 static UINT64 s_frames_since_reset;
 static char s_base_dir[MAX_PATH];
+static char s_rom_dir[MAX_PATH];
 
 /* ---- messages ----------------------------------------------------------- */
 
@@ -228,12 +231,27 @@ np2a_result np2a_initialize(const np2a_config *config)
 	if ((stat(config->base_dir, &sb) != 0) || !S_ISDIR(sb.st_mode)) {
 		return NP2A_ERROR_IO;
 	}
+	if ((config->rom_dir != NULL) && (config->rom_dir[0] != '\0')) {
+		if (strlen(config->rom_dir) + 32 >= sizeof(s_rom_dir)) {
+			return NP2A_ERROR_INVALID_ARGUMENT;
+		}
+		if ((stat(config->rom_dir, &sb) != 0) || !S_ISDIR(sb.st_mode)) {
+			return NP2A_ERROR_IO;
+		}
+		milstr_ncpy(s_rom_dir, config->rom_dir, sizeof(s_rom_dir));
+	} else {
+		milstr_ncpy(s_rom_dir, config->base_dir, sizeof(s_rom_dir));
+	}
 	milstr_ncpy(s_base_dir, config->base_dir, sizeof(s_base_dir));
 	file_setseparator(s_base_dir, sizeof(s_base_dir));
+	file_setseparator(s_rom_dir, sizeof(s_rom_dir));
 
 	np2a_clock_init(config->deterministic ? TRUE : FALSE);
 	dosio_init();
-	file_setcd(s_base_dir);
+	/* The core looks files up by name relative to the "current directory"
+	   (file_getcd): that is the ROM directory. np2a.ini is in the base
+	   directory (np2a_base_path). */
+	file_setcd(s_rom_dir);
 	initgetfile(modulefile, sizeof(modulefile));
 
 	pccore_setdefault();
@@ -247,6 +265,7 @@ np2a_result np2a_initialize(const np2a_config *config)
 
 	clear_messages();
 	np2a_input_init();
+	np2a_joystick_set(false, 0);
 	np2a_sound_init();
 	np2a_scrn_init();
 
@@ -349,6 +368,17 @@ uint64_t np2a_frame_count(void)
 	return s_frames;
 }
 
+uint64_t np2a_emulated_time_ns(void)
+{
+	return np2a_clock_emulated_ns();
+}
+
+void np2a_base_path(const char *name, char *path, size_t size)
+{
+	milstr_ncpy(path, s_base_dir, (int)size);
+	file_catname(path, name, (int)size);
+}
+
 const char *np2a_core_version(void)
 {
 	return NP2KAI_GIT_TAG " " NP2KAI_GIT_HASH;
@@ -430,15 +460,22 @@ np2a_result np2a_fdd_eject(int drive)
 	return NP2A_OK;
 }
 
+static BOOL valid_hdd_slot(np2a_hdd_slot slot)
+{
+	return (((UINT)slot <= 0x03) || (((UINT)slot >= 0x20) && ((UINT)slot <= 0x23))) ? TRUE : FALSE;
+}
+
 np2a_result np2a_hdd_set(np2a_hdd_slot slot, const char *path)
 {
-	BOOL valid = (((UINT)slot <= 0x03) || (((UINT)slot >= 0x20) && ((UINT)slot <= 0x23))) ? TRUE : FALSE;
-
-	if (!valid) {
+	if (!valid_hdd_slot(slot)) {
 		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
 	if (!np2a_initialized) {
 		return NP2A_ERROR_STATE;
+	}
+	if (!(slot & 0x20) && (sxsi_getdevtype((REG8)slot) == SXSIDEV_CDROM)) {
+		/* diskdrv_setsxsi() ignores CD-ROM units. */
+		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
 	if ((path != NULL) && (path[0] != '\0')) {
 		if (strlen(path) >= MAX_PATH) {
@@ -454,12 +491,203 @@ np2a_result np2a_hdd_set(np2a_hdd_slot slot, const char *path)
 	return NP2A_OK;
 }
 
+np2a_result np2a_fdd_get(int drive, char *path, size_t path_size, np2a_fdd_state *state)
+{
+	const char *name = "";
+	np2a_fdd_state st;
+
+	if ((drive < 0) || (drive >= NP2A_FDD_COUNT)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	memset(&st, 0, sizeof(st));
+	if (fdd_diskready((REG8)drive)) {
+		st.ready = true;
+		st.read_only = fdd_diskprotect((REG8)drive) ? true : false;
+		name = fdd_diskname((REG8)drive);
+	} else if (np2cfg.fddfile[drive][0] != '\0') {
+		/* diskdrv_setfdd() records the path here and opens the image when
+		   its disk-change delay has run out. */
+		st.pending = true;
+		name = np2cfg.fddfile[drive];
+	}
+	if ((path != NULL) && (path_size > 0)) {
+		milstr_ncpy(path, name ? name : "", (int)path_size);
+	}
+	if (state != NULL) {
+		*state = st;
+	}
+	return NP2A_OK;
+}
+
+np2a_result np2a_hdd_get(np2a_hdd_slot slot, char *path, size_t path_size)
+{
+	const OEMCHAR *name;
+
+	if (!valid_hdd_slot(slot) || (path == NULL) || (path_size == 0)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	name = diskdrv_getsxsi((REG8)slot);
+	milstr_ncpy(path, name ? name : "", (int)path_size);
+	return NP2A_OK;
+}
+
+int np2a_cd_drive(void)
+{
+	int i;
+
+	if (!np2a_initialized) {
+		return -1;
+	}
+	for (i = 0; i < 4; i++) {
+		if (sxsi_getdevtype((REG8)i) == SXSIDEV_CDROM) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+np2a_result np2a_cd_insert(const char *path)
+{
+	int drive;
+
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	drive = np2a_cd_drive();
+	if (drive < 0) {
+		return NP2A_ERROR_STATE;
+	}
+	if ((path == NULL) || (path[0] == '\0')) {
+		sxsi_devopen((REG8)drive, NULL);
+		return NP2A_OK;
+	}
+	if (strlen(path) >= MAX_PATH) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if (file_attr(path) == -1) {
+		return NP2A_ERROR_IO;
+	}
+	/* Fails while a disc change is in progress or when the image cannot be
+	   opened; when a disc is in the drive it ejects it and schedules the
+	   insertion, which upstream also reports as a failure. */
+	sxsi_devopen((REG8)drive, path);
+	return NP2A_OK;
+}
+
+np2a_result np2a_cd_get(char *path, size_t path_size)
+{
+	int drive;
+
+	if ((path == NULL) || (path_size == 0)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	path[0] = '\0';
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	drive = np2a_cd_drive();
+	if (drive < 0) {
+		return NP2A_ERROR_STATE;
+	}
+	milstr_ncpy(path, np2cfg.idecd[drive], (int)path_size);
+	return NP2A_OK;
+}
+
 uint32_t np2a_drive_status(void)
 {
 	if (!np2a_initialized) {
 		return 0;
 	}
 	return np2a_sysmng_drive_status();
+}
+
+/* ---- new disk images ---------------------------------------------------- */
+
+static off_t file_size_of(const char *path)
+{
+	struct stat sb;
+	if (stat(path, &sb) != 0) {
+		return -1;
+	}
+	return sb.st_size;
+}
+
+np2a_result np2a_create_floppy(const char *path, np2a_floppy_format format, const char *label)
+{
+	off_t size;
+
+	if ((path == NULL) || (path[0] == '\0') || (strlen(path) >= MAX_PATH)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	switch (format) {
+	case NP2A_FLOPPY_D88_2HD:
+		newdisk_fdd(path, 0x20, label ? label : "");
+		break;
+	case NP2A_FLOPPY_D88_2DD:
+		newdisk_fdd(path, 0x10, label ? label : "");
+		break;
+	case NP2A_FLOPPY_D88_2D:
+		newdisk_fdd(path, 0x00, label ? label : "");
+		break;
+	case NP2A_FLOPPY_RAW_2HD_125:
+		newdisk_123mb_fdd(path);
+		break;
+	case NP2A_FLOPPY_RAW_2HD_144:
+		newdisk_144mb_fdd(path);
+		break;
+	default:
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	/* upstream's functions do not report errors: check the result */
+	size = file_size_of(path);
+	return (size > 0) ? NP2A_OK : NP2A_ERROR_IO;
+}
+
+np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint32_t size_mb)
+{
+	int progress = 0;
+	int cancel = 0;
+	off_t size;
+
+	if ((path == NULL) || (path[0] == '\0') || (strlen(path) >= MAX_PATH)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	switch (format) {
+	case NP2A_HDD_NHD:
+		if ((size_mb < 1) || (size_mb > NHD_MAXSIZE2)) {
+			return NP2A_ERROR_INVALID_ARGUMENT;
+		}
+		newdisk_nhd_ex(path, size_mb, 0, &progress, &cancel);
+		break;
+	case NP2A_HDD_HDI:
+		if ((size_mb < 1) || (size_mb > NHD_MAXSIZE2)) {
+			return NP2A_ERROR_INVALID_ARGUMENT;
+		}
+		newdisk_hdi_ex(path, size_mb, 0, &progress, &cancel);
+		break;
+	case NP2A_HDD_THD:
+		if ((size_mb < 5) || (size_mb > 256)) {
+			return NP2A_ERROR_INVALID_ARGUMENT;
+		}
+		newdisk_thd(path, size_mb);
+		break;
+	case NP2A_HDD_VHD:
+		if ((size_mb < 2) || (size_mb > 512)) {
+			return NP2A_ERROR_INVALID_ARGUMENT;
+		}
+		newdisk_vhd(path, size_mb);
+		break;
+	default:
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	size = file_size_of(path);
+	return (size > 0) ? NP2A_OK : NP2A_ERROR_IO;
 }
 
 /* ---- state -------------------------------------------------------------- */
@@ -531,6 +759,25 @@ np2a_result np2a_state_load(const char *path)
 	}
 	scrndraw_redraw();
 	np2a_scrn_init();
+	return NP2A_OK;
+}
+
+/* ---- debugging ---------------------------------------------------------- */
+
+np2a_result np2a_debug_read_memory(uint32_t address, void *dst, size_t size)
+{
+	if ((dst == NULL) && (size != 0)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if ((size > 0x10000000u) || ((uint64_t)address + size > 0x100000000ull)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	if (size > 0) {
+		memp_reads(address, dst, (UINT)size);
+	}
 	return NP2A_OK;
 }
 

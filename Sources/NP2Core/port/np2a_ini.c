@@ -809,7 +809,7 @@ void ini_write(const OEMCHAR *path, const OEMCHAR *title, const INITBL *tbl, UIN
 
 void initgetfile(OEMCHAR *lpPath, unsigned int cchPath)
 {
-	milstr_ncpy(lpPath, file_getcd(NP2A_INI_FILE), (int)cchPath);
+	np2a_base_path(NP2A_INI_FILE, lpPath, cchPath);
 }
 
 void initload(void)

@@ -8,11 +8,11 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-extension EmulatorCore.Framebuffer {
-    /// A copy of the frame as an opaque 32-bit image.
-    public func makeCGImage() -> CGImage? {
-        guard width > 0, height > 0 else { return nil }
-        let data = Data(pixels.prefix(bytesPerRow * height))
+/// Helpers for 32-bit B, G, R, X frames.
+public enum FrameImage {
+    /// An opaque sRGB image of the given pixels (copied).
+    public static func makeImage(width: Int, height: Int, bytesPerRow: Int, data: Data) -> CGImage? {
+        guard width > 0, height > 0, data.count >= bytesPerRow * height else { return nil }
         guard let provider = CGDataProvider(data: data as CFData) else { return nil }
         // B, G, R, X in memory: 32-bit little-endian with the unused byte first.
         let info = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue
@@ -25,9 +25,8 @@ extension EmulatorCore.Framebuffer {
             shouldInterpolate: false, intent: .defaultIntent)
     }
 
-    /// The frame encoded as PNG.
-    public func pngData() -> Data? {
-        guard let image = makeCGImage() else { return nil }
+    /// PNG encoding of an image.
+    public static func pngData(_ image: CGImage) -> Data? {
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output as CFMutableData, "public.png" as CFString, 1, nil) else {
             return nil
@@ -39,7 +38,7 @@ extension EmulatorCore.Framebuffer {
 
     /// A 64-bit FNV-1a style hash of the visible pixels (the unused byte of
     /// each pixel is ignored), for comparing frames.
-    public func contentHash() -> UInt64 {
+    public static func contentHash(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer) -> UInt64 {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         let mask: UInt64 = 0x00ff_ffff_00ff_ffff
         let wordsPerRow = width / 2
@@ -55,5 +54,23 @@ extension EmulatorCore.Framebuffer {
             }
         }
         return hash
+    }
+}
+
+extension EmulatorCore.Framebuffer {
+    /// A copy of the frame as an opaque 32-bit image.
+    public func makeCGImage() -> CGImage? {
+        FrameImage.makeImage(width: width, height: height, bytesPerRow: bytesPerRow,
+                             data: Data(pixels.prefix(bytesPerRow * height)))
+    }
+
+    /// The frame encoded as PNG.
+    public func pngData() -> Data? {
+        makeCGImage().flatMap(FrameImage.pngData)
+    }
+
+    /// A 64-bit hash of the visible pixels, for comparing frames.
+    public func contentHash() -> UInt64 {
+        FrameImage.contentHash(width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels)
     }
 }

@@ -9,7 +9,9 @@ import Testing
 @testable import NP2Kit
 
 /// The core is a process-wide singleton, so every test that starts it lives
-/// in this serialized suite.
+/// in this serialized suite or in a suite nested in it (the serialization
+/// applies to nested suites too): see CoreFacadeTests, SessionTests and
+/// FloppyBootTests.
 @Suite(.serialized)
 struct BootTests {
     /// Output frames per emulated video frame at 44.1 kHz and the default

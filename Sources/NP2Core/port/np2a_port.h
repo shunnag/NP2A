@@ -23,6 +23,9 @@ extern BOOL np2a_initialized;
 /** Delivers a message to the callback or the message queue. */
 void np2a_post_message(np2a_message_level level, const char *title, const char *text);
 
+/** Writes base directory + name into path (the ROM directory is file_getcd). */
+void np2a_base_path(const char *name, char *path, size_t size);
+
 /* ---- np2a_clock.c: host time inputs (tick, calendar) ---- */
 
 /** Configures the clock source. deterministic: derive from emulated time. */
@@ -33,6 +36,8 @@ void np2a_clock_frame_begin(void);
 UINT32 np2a_clock_frame_end(void);
 /** Emulated time in milliseconds since initialisation. */
 UINT64 np2a_clock_emulated_ms(void);
+/** Emulated time in nanoseconds since initialisation, at a frame boundary. */
+UINT64 np2a_clock_emulated_ns(void);
 
 /* ---- np2a_scrnmng.c ---- */
 
@@ -48,8 +53,8 @@ void np2a_sound_term(void);
 /** Moves the audio of 'clocks' emulated CPU clocks from the core to the queue. */
 void np2a_sound_drain(UINT32 clocks);
 UINT np2a_sound_rate(void);
-size_t np2a_sound_pull(int16_t *dst, size_t frames);
-size_t np2a_sound_available(void);
+size_t np2a_sound_pull(int16_t *dst, size_t frames) NP2A_NONBLOCKING;
+size_t np2a_sound_available(void) NP2A_NONBLOCKING;
 size_t np2a_sound_capacity(void);
 
 /* ---- np2a_sysmng.c ---- */

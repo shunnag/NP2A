@@ -42,10 +42,19 @@
  *
  * Files
  *
- *   Everything the core reads or writes by name lives in the base directory:
- *   the settings file (np2a.ini), BIOS/font/sound ROM files (bios.rom,
- *   font.rom, sound.rom, ...; all optional), and the font cache font.tmp
- *   that the core generates from a system font when no font ROM is present.
+ *   The settings file (np2a.ini) lives in the base directory. The files the
+ *   core looks up by name (BIOS/font/sound ROM files: bios.rom, font.rom,
+ *   sound.rom, 2608_*.wav, ...; all optional) and the font cache font.tmp,
+ *   which the core generates from a system font when no font ROM is present,
+ *   live in the ROM directory, which is the base directory unless
+ *   np2a_config.rom_dir names another one. Disk images and state files are
+ *   opened by the paths the caller passes.
+ *
+ * Changes in API version 2
+ *
+ *   np2a_config gained rom_dir (appended). New: np2a_emulated_time_ns,
+ *   np2a_joystick_set, np2a_fdd_get, np2a_hdd_get, the CD-ROM functions,
+ *   np2a_create_floppy, np2a_create_hard_disk, np2a_debug_read_memory.
  * ---------------------------------------------------------------------------
  */
 
@@ -60,8 +69,20 @@
 extern "C" {
 #endif
 
+/* Marks functions that never block, lock or allocate, so that clang's
+   function effect analysis can check real-time callers (audio render
+   callbacks declared with CA_REALTIME_API). */
+#if defined(__has_attribute)
+#if __has_attribute(nonblocking)
+#define NP2A_NONBLOCKING __attribute__((nonblocking))
+#endif
+#endif
+#ifndef NP2A_NONBLOCKING
+#define NP2A_NONBLOCKING
+#endif
+
 /** Version of this interface. Bumped on incompatible changes. */
-#define NP2A_API_VERSION 1
+#define NP2A_API_VERSION 2
 
 /** Result codes. Zero is success; all errors are negative. */
 typedef enum np2a_result {
@@ -112,6 +133,9 @@ typedef struct np2a_config {
 	 * same frames and audio.
 	 */
 	bool deterministic;
+	/** Directory searched for ROM and font files (and where font.tmp is
+	    written); NULL or "" = base_dir. Must exist if given. UTF-8. */
+	const char *rom_dir;
 } np2a_config;
 
 /** Fills *config with defaults (all "keep", load_settings = true). */
@@ -148,6 +172,15 @@ void np2a_run_frame(void);
 
 /** Number of frames run since np2a_initialize(). */
 uint64_t np2a_frame_count(void);
+
+/**
+ * Emulated time in nanoseconds since np2a_initialize(): the sum of the
+ * durations of the frames run so far. One frame lasts one vertical sync
+ * period of the current guest video mode (about 17.7 ms at 24.8 kHz, about
+ * 16.1 ms at 31.5 kHz), so a frontend paces np2a_run_frame() by comparing
+ * this clock with a host clock. Not reset by np2a_reset().
+ */
+uint64_t np2a_emulated_time_ns(void);
 
 /** Upstream NP2kai version string (e.g. "0.86.0.22 5939e0c"). Any thread. */
 const char *np2a_core_version(void);
@@ -193,10 +226,10 @@ uint32_t np2a_audio_sample_rate(void);
  * filled with silence. Returns the number of frames that came from the
  * emulator (the rest is padding).
  */
-size_t np2a_audio_pull(int16_t *dst, size_t frames);
+size_t np2a_audio_pull(int16_t *dst, size_t frames) NP2A_NONBLOCKING;
 
 /** [any thread] Stereo frames currently waiting in the audio queue. */
-size_t np2a_audio_available(void);
+size_t np2a_audio_available(void) NP2A_NONBLOCKING;
 
 /** [any thread] Capacity of the audio queue in stereo frames. When the queue
     is full, newly produced audio is dropped. */
@@ -221,6 +254,27 @@ void np2a_mouse_move(int32_t dx, int32_t dy);
 /** [any thread] Current state of the mouse buttons. */
 void np2a_mouse_buttons(bool left, bool right);
 
+/** Joystick state bits (np2a_joystick_set). A set bit means "pressed". */
+enum {
+	NP2A_JOY_UP = 1u << 0,
+	NP2A_JOY_DOWN = 1u << 1,
+	NP2A_JOY_LEFT = 1u << 2,
+	NP2A_JOY_RIGHT = 1u << 3,
+	NP2A_JOY_BUTTON1 = 1u << 4,	/**< trigger A */
+	NP2A_JOY_BUTTON2 = 1u << 5,	/**< trigger B */
+	NP2A_JOY_RAPID1 = 1u << 6,	/**< trigger A with the core's rapid fire */
+	NP2A_JOY_RAPID2 = 1u << 7	/**< trigger B with the core's rapid fire */
+};
+
+/**
+ * [any thread] State of the pad on the PC-98 joystick port (the sound
+ * board's OPN/OPNA port A, also the PC-9801-118 game port). connected =
+ * false makes the port read as "no joystick"; buttons is a mask of
+ * NP2A_JOY_* bits. The core samples the state whenever the guest reads the
+ * port. Reset to "not connected" by np2a_initialize().
+ */
+void np2a_joystick_set(bool connected, uint32_t buttons);
+
 /* ---- drives ------------------------------------------------------------- */
 
 /** Number of floppy drives addressed by the facade (0..3). */
@@ -238,12 +292,29 @@ np2a_result np2a_fdd_insert(int drive, const char *path, bool read_only);
 /** Ejects the floppy in the drive (no-op if empty). */
 np2a_result np2a_fdd_eject(int drive);
 
+/** State of a floppy drive (np2a_fdd_get). */
+typedef struct np2a_fdd_state {
+	/** A disk is in the drive and readable. */
+	bool ready;
+	/** A disk was inserted and becomes ready after the disk-change delay
+	    (about 0.4 s of emulated time). */
+	bool pending;
+	/** The inserted disk is write-protected (read-only file or requested). */
+	bool read_only;
+} np2a_fdd_state;
+
+/**
+ * Describes the disk in a floppy drive: its path (UTF-8, truncated to
+ * path_size, "" if the drive is empty; path may be NULL) and its state.
+ */
+np2a_result np2a_fdd_get(int drive, char *path, size_t path_size, np2a_fdd_state *state);
+
 /** Hard disk / CD slots. */
 typedef enum np2a_hdd_slot {
 	NP2A_HDD_IDE0 = 0x00,	/**< IDE primary master (SASI #0 on non-IDE machines) */
-	NP2A_HDD_IDE1 = 0x01,	/**< IDE primary slave (SASI #1) */
+	NP2A_HDD_IDE1 = 0x01,	/**< IDE primary slave (CD-ROM by default; SASI #1) */
 	NP2A_HDD_IDE2 = 0x02,	/**< IDE secondary master */
-	NP2A_HDD_IDE3 = 0x03,	/**< IDE secondary slave (CD-ROM by default) */
+	NP2A_HDD_IDE3 = 0x03,	/**< IDE secondary slave */
 	NP2A_HDD_SCSI0 = 0x20,
 	NP2A_HDD_SCSI1 = 0x21,
 	NP2A_HDD_SCSI2 = 0x22,
@@ -253,8 +324,34 @@ typedef enum np2a_hdd_slot {
 /**
  * Sets (or clears, with path NULL or "") the hard disk image of a slot
  * (HDI, NHD, THD, VHD, HDD, ...). Takes effect at the next np2a_reset().
+ * NP2A_ERROR_INVALID_ARGUMENT for an IDE unit that is a CD-ROM drive (see
+ * the IDEnTYPE settings; the type changes at a reset).
  */
 np2a_result np2a_hdd_set(np2a_hdd_slot slot, const char *path);
+
+/** Writes the configured image path of a slot ("" if none) into path. */
+np2a_result np2a_hdd_get(np2a_hdd_slot slot, char *path, size_t path_size);
+
+/**
+ * The IDE unit (0..3) that is a CD-ROM drive, or -1 if none. Which units are
+ * CD-ROM drives is decided by the settings IDE1TYPE..IDE4TYPE (0 none,
+ * 1 hard disk, 2 CD-ROM) at the last reset; the default is unit 3. CD-ROM
+ * drives exist only on IDE machines (PC-9821 class, setting pc_model "VX"
+ * with IDE enabled).
+ */
+int np2a_cd_drive(void);
+
+/**
+ * Inserts a CD-ROM image (ISO, CUE, CCD, CDM, MDS, NRG) into the CD-ROM drive,
+ * or ejects the disc with path NULL or "". Takes effect while the machine
+ * runs: if a disc is already in the drive, the guest first sees it ejected
+ * and the new one after a short delay. Fails with NP2A_ERROR_STATE if there
+ * is no CD-ROM drive.
+ */
+np2a_result np2a_cd_insert(const char *path);
+
+/** Writes the path of the disc in the CD-ROM drive ("" if none) into path. */
+np2a_result np2a_cd_get(char *path, size_t path_size);
 
 /** Drive status bits (np2a_drive_status). */
 enum {
@@ -269,6 +366,41 @@ enum {
  * that a frontend polling once per frame sees a visible blink.
  */
 uint32_t np2a_drive_status(void);
+
+/* ---- new disk images ------------------------------------------------------ */
+
+/** Blank floppy image formats (np2a_create_floppy). */
+typedef enum np2a_floppy_format {
+	NP2A_FLOPPY_D88_2HD = 0,	/**< D88, 2HD (1.25 MB class), unformatted */
+	NP2A_FLOPPY_D88_2DD = 1,	/**< D88, 2DD (640 KB class), unformatted */
+	NP2A_FLOPPY_D88_2D = 2,		/**< D88, 2D, unformatted */
+	NP2A_FLOPPY_RAW_2HD_125 = 3,	/**< raw 1.25 MB (77 x 2 x 8 x 1024), zero-filled */
+	NP2A_FLOPPY_RAW_2HD_144 = 4	/**< raw 1.44 MB (80 x 2 x 18 x 512), zero-filled */
+} np2a_floppy_format;
+
+/** Blank hard disk image formats (np2a_create_hard_disk). */
+typedef enum np2a_hdd_format {
+	NP2A_HDD_NHD = 0,	/**< T98-Next NHD; 1..2097151 MB; SASI/IDE and SCSI */
+	NP2A_HDD_HDI = 1,	/**< Anex86 HDI; 1..2097151 MB; SASI/IDE and SCSI */
+	NP2A_HDD_THD = 2,	/**< T98 THD; 5..256 MB; SASI/IDE only */
+	NP2A_HDD_VHD = 3	/**< T98-Next VHD (not Virtual PC); 2..512 MB */
+} np2a_hdd_format;
+
+/**
+ * [any thread] Creates a blank floppy image at path (overwriting a file
+ * there). label (UTF-8, may be NULL) names D88 images. Does not touch the
+ * emulated machine, so it may run on any thread, also when the core is not
+ * initialised.
+ */
+np2a_result np2a_create_floppy(const char *path, np2a_floppy_format format, const char *label);
+
+/**
+ * [any thread] Creates a blank hard disk image of size_mb megabytes at path
+ * (overwriting a file there), with upstream's boot loader stub in the first
+ * sector. Writes the whole image, so large sizes take a while. Fails with
+ * NP2A_ERROR_INVALID_ARGUMENT for sizes outside the format's range.
+ */
+np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint32_t size_mb);
 
 /* ---- state -------------------------------------------------------------- */
 
@@ -315,6 +447,15 @@ void np2a_set_message_callback(np2a_message_callback callback, void *context);
  */
 bool np2a_poll_message(np2a_message_level *level, char *title, size_t title_size,
 		       char *text, size_t text_size);
+
+/* ---- debugging ---------------------------------------------------------- */
+
+/**
+ * Copies size bytes of guest physical memory starting at address into dst,
+ * as the CPU would read them (main memory, text VRAM at 0xA0000, BIOS ROM,
+ * ...), without side effects on the machine. For tests and debugging tools.
+ */
+np2a_result np2a_debug_read_memory(uint32_t address, void *dst, size_t size);
 
 /* ---- settings ----------------------------------------------------------- */
 

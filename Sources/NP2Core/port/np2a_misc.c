@@ -1,6 +1,6 @@
 /*
  * NP2A port layer: small host services the core expects from every port:
- * port settings, task state, joystick (none), mouse, serial/parallel/MIDI
+ * port settings, task state, joystick, mouse, serial/parallel/MIDI
  * (no device), message boxes.
  *
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -15,6 +15,8 @@
 #include <joymng.h>
 #include <mousemng.h>
 #include <commng.h>
+
+#include <stdatomic.h>
 
 /* ---- port settings ------------------------------------------------------ */
 
@@ -50,17 +52,64 @@ BOOL taskmng_sleep(UINT32 tick)
 	return task_avail;
 }
 
-/* ---- joystick: none ----------------------------------------------------- */
+/* ---- joystick ----------------------------------------------------------- */
 
-/* All bits set: no direction, no button (the PC-98 pad is active low). */
+/* NP2A_JOY_* bits of the pad, plus this bit while a pad is connected. The
+   frontend sets it from any thread; the core reads it on the emulation
+   thread whenever the guest reads the joystick port. */
+#define NP2A_JOY_CONNECTED	0x80000000u
+
+static _Atomic uint32_t s_joystick;
+
+void np2a_joystick_set(bool connected, uint32_t buttons)
+{
+	uint32_t v = buttons & 0xffu;
+	if (connected) {
+		v |= NP2A_JOY_CONNECTED;
+	}
+	atomic_store_explicit(&s_joystick, v, memory_order_relaxed);
+}
+
+/* The PC-98 pad is active low: a pressed direction or button clears its bit.
+   All bits set means no direction and no button. */
 REG8 joymng_getstat(void)
 {
-	return 0xff;
+	uint32_t v = atomic_load_explicit(&s_joystick, memory_order_relaxed);
+	REG8 ret = 0xff;
+
+	if (!(v & NP2A_JOY_CONNECTED)) {
+		return ret;
+	}
+	if (v & NP2A_JOY_UP) {
+		ret &= (REG8)~JOY_UP_BIT;
+	}
+	if (v & NP2A_JOY_DOWN) {
+		ret &= (REG8)~JOY_DOWN_BIT;
+	}
+	if (v & NP2A_JOY_LEFT) {
+		ret &= (REG8)~JOY_LEFT_BIT;
+	}
+	if (v & NP2A_JOY_RIGHT) {
+		ret &= (REG8)~JOY_RIGHT_BIT;
+	}
+	if (v & NP2A_JOY_BUTTON1) {
+		ret &= (REG8)~JOY_BTN1_BIT;
+	}
+	if (v & NP2A_JOY_BUTTON2) {
+		ret &= (REG8)~JOY_BTN2_BIT;
+	}
+	if (v & NP2A_JOY_RAPID1) {
+		ret &= (REG8)~JOY_RAPIDBTN1_BIT;
+	}
+	if (v & NP2A_JOY_RAPID2) {
+		ret &= (REG8)~JOY_RAPIDBTN2_BIT;
+	}
+	return ret;
 }
 
 REG8 joymng_available(void)
 {
-	return 0;
+	return (atomic_load_explicit(&s_joystick, memory_order_relaxed) & NP2A_JOY_CONNECTED) ? 1 : 0;
 }
 
 void joymng_initialize(void)

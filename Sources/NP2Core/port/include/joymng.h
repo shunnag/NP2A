@@ -1,6 +1,6 @@
 /*
- * NP2A port layer: joystick (stub). No host joystick support yet; the core
- * sees a disconnected pad.
+ * NP2A port layer: joystick. The frontend reports the pad state through
+ * np2a_joystick_set() (np2a_misc.c).
  */
 
 #ifndef NP2A_JOYMNG_H

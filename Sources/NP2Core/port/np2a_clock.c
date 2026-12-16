@@ -24,6 +24,8 @@ static BOOL s_deterministic;
 static UINT64 s_host_base_ns;
 static UINT64 s_emu_ms;		/* emulated ms at the start of the frame */
 static UINT64 s_emu_rem;	/* remainder of (clocks * 1000) / realclock */
+static UINT64 s_emu_ns;		/* emulated ns at the end of the last frame */
+static UINT64 s_emu_ns_rem;	/* remainder of (clocks * 1e9) / realclock */
 static UINT32 s_frame_clock;	/* CPU clock at the start of the frame */
 static BOOL s_in_frame;
 
@@ -38,6 +40,8 @@ void np2a_clock_init(BOOL deterministic)
 	s_host_base_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 	s_emu_ms = 0;
 	s_emu_rem = 0;
+	s_emu_ns = 0;
+	s_emu_ns_rem = 0;
 	s_frame_clock = 0;
 	s_in_frame = FALSE;
 }
@@ -56,6 +60,9 @@ UINT32 np2a_clock_frame_end(void)
 		s_emu_rem += (UINT64)clocks * 1000;
 		s_emu_ms += s_emu_rem / pccore.realclock;
 		s_emu_rem %= pccore.realclock;
+		s_emu_ns_rem += (UINT64)clocks * 1000000000ull;
+		s_emu_ns += s_emu_ns_rem / pccore.realclock;
+		s_emu_ns_rem %= pccore.realclock;
 	}
 	return clocks;
 }
@@ -67,6 +74,11 @@ UINT64 np2a_clock_emulated_ms(void)
 		ms += ((UINT64)(now_clock() - s_frame_clock) * 1000 + s_emu_rem) / pccore.realclock;
 	}
 	return ms;
+}
+
+UINT64 np2a_clock_emulated_ns(void)
+{
+	return s_emu_ns;
 }
 
 UINT32 np2a_port_gettick(void)
