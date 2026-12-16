@@ -15,9 +15,12 @@
 #if defined(NP2A_WITHOUT_FMGEN)
 
 #include <sound/fmgen/fmgen_fmgwrap.h>
+#include "np2a_port.h"
 
 /* No fmgen chip state is ever written to or read from state files. */
 int fmgen_opnadata_size = 0;
+
+int np2a_nofmgen_state_seen;
 
 void *OPNA_Construct(void)
 {
@@ -98,8 +101,14 @@ void OPNA_DataSave(void *opna, void *data)
 
 void OPNA_DataLoad(void *opna, void *data)
 {
+	/*
+	 * Upstream opna_sfload() only calls this when the state's OPNA record
+	 * says that fmgen was in use. The record's fmgen data cannot be restored
+	 * (and the rest of the record is then misread), so tell the facade.
+	 */
 	(void)opna;
 	(void)data;
+	np2a_nofmgen_state_seen = 1;
 }
 
 #else

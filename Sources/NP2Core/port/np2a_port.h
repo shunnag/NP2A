@@ -78,6 +78,17 @@ BRESULT np2a_ini_set(const char *key, const char *value);
 
 /* (fontmng_* from fontmng.h) */
 
+/* ---- np2a_nofmgen.c ---- */
+
+#if defined(NP2A_WITHOUT_FMGEN)
+/**
+ * Set by the fmgen stand-in when a state file being loaded holds fmgen chip
+ * data, that is, when it was saved by a build that used fmgen. The facade
+ * clears it before a load.
+ */
+extern int np2a_nofmgen_state_seen;
+#endif
+
 #ifdef __cplusplus
 }
 #endif

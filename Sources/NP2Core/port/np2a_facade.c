@@ -503,18 +503,18 @@ np2a_result np2a_state_load(const char *path)
 	if (ret & ~(STATFLAG_DISKCHG | STATFLAG_VERCHG | STATFLAG_WARNING)) {
 		return NP2A_ERROR_FAILED;
 	}
+#if defined(NP2A_WITHOUT_FMGEN)
+	np2a_nofmgen_state_seen = 0;
+#endif
 	/* statsave_load() only records the request; see np2a_state_save(). */
 	statsave_load(path);
 	ret = statsave_load_d();
 	g_u8ControlState = 0;
-	if (ret == STATFLAG_FAILURE) {
-		return NP2A_ERROR_FAILED;
-	}
 #if defined(NP2A_WITHOUT_FMGEN)
-	if (enable_fmgen) {
+	if (np2a_nofmgen_state_seen || enable_fmgen) {
 		/*
 		 * The state comes from a build that used fmgen. This build cannot
-		 * restore the fmgen chip data, and the OPNA record after it has been
+		 * restore the fmgen chip data, and the OPNA records have been
 		 * misread, so restart the machine rather than run from that state.
 		 */
 		keep_fmgen_off();
@@ -526,6 +526,9 @@ np2a_result np2a_state_load(const char *path)
 		return NP2A_ERROR_FAILED;
 	}
 #endif
+	if (ret == STATFLAG_FAILURE) {
+		return NP2A_ERROR_FAILED;
+	}
 	scrndraw_redraw();
 	np2a_scrn_init();
 	return NP2A_OK;
