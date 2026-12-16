@@ -92,6 +92,9 @@ final class EmulationThread: Sendable {
         var audioTarget = 0
         var finished = false
         var finishWaiters: [CheckedContinuation<Void, Never>] = []
+        /// Pause once the core has run this many frames, then resume the
+        /// waiter with true (false when the thread stops first).
+        var breakpoint: (frame: UInt64, waiter: CheckedContinuation<Bool, Never>)?
     }
 
     private let mailbox = Mutex(Mailbox())
@@ -155,6 +158,26 @@ final class EmulationThread: Sendable {
 
     func setAudioTarget(_ frames: Int) {
         mailbox.withLock { $0.audioTarget = max(frames, 0) }
+    }
+
+    /// Runs (if not paused) until the core has run frame frames, pauses, and
+    /// returns true; false when the thread stops first. A newer call replaces
+    /// an older one, which returns false.
+    func pause(atFrame frame: UInt64) async -> Bool {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Bool, Never>) in
+            let (previous, rejected) = mailbox.withLock { m -> (CheckedContinuation<Bool, Never>?, Bool) in
+                if m.finished || m.stopRequested { return (nil, true) }
+                let previous = m.breakpoint?.waiter
+                m.breakpoint = (frame, waiter)
+                return (previous, false)
+            }
+            previous?.resume(returning: false)
+            if rejected {
+                waiter.resume(returning: false)
+            } else {
+                wakeup.signal()
+            }
+        }
     }
 
     /// Asks the thread to finish and waits until the core is gone.
@@ -222,6 +245,12 @@ final class EmulationThread: Sendable {
                 context.scheduleInvalid = false
             }
             if stopping { break }
+
+            if !paused, let reached = takeBreakpoint(reachedAt: core.frameCount) {
+                // Paused exactly at the requested frame count.
+                reached.resume(returning: true)
+                continue
+            }
 
             if paused {
                 if !wasPaused || context.statusDirty {
@@ -291,6 +320,17 @@ final class EmulationThread: Sendable {
         }
     }
 
+    /// Pauses and hands out the breakpoint waiter when frameCount has reached
+    /// the breakpoint.
+    private func takeBreakpoint(reachedAt frameCount: UInt64) -> CheckedContinuation<Bool, Never>? {
+        mailbox.withLock { m -> CheckedContinuation<Bool, Never>? in
+            guard let breakpoint = m.breakpoint, frameCount >= breakpoint.frame else { return nil }
+            m.breakpoint = nil
+            m.paused = true
+            return breakpoint.waiter
+        }
+    }
+
     private func makeStatus(_ context: EmulationContext, previous: EmulationStatus,
                             meter: SpeedMeter, pacer: FramePacer) -> EmulationStatus {
         let core = context.core
@@ -312,17 +352,20 @@ final class EmulationThread: Sendable {
     }
 
     private func finish() {
-        let (waiters, pending) = mailbox.withLock { m in
+        let (waiters, pending, breakpoint) = mailbox.withLock { m in
             m.finished = true
             let w = m.finishWaiters
             let p = m.commands
+            let b = m.breakpoint?.waiter
             m.finishWaiters.removeAll()
             m.commands.removeAll()
-            return (w, p)
+            m.breakpoint = nil
+            return (w, p, b)
         }
         for command in pending {
             command.cancel()
         }
+        breakpoint?.resume(returning: false)
         onEvent(.stopped)
         for waiter in waiters {
             waiter.resume()

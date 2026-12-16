@@ -129,7 +129,15 @@ struct LibraryTests {
         #expect(image.count == 1_261_568)
         #expect(image[0] == 0xfa)
         let message = Array(TestDisks.defaultMessage.utf8)
-        #expect(Array(image[0x40..<(0x40 + message.count)]) == message)
+        #expect(Array(image[0x100..<(0x100 + message.count)]) == message)
+        #expect(image[0x100 + message.count] == 0)
         #expect(TestDisks.messageAddress == 0xa07a8)
+        #expect(TestDisks.echoAddress == 0xa08e8)
+        // The tone variant programs PIT counter 1 and turns the beeper on.
+        let tone = TestDisks.bootFloppy(toneDivisor: 0x0999)
+        let code = Array(tone[0..<0x100])
+        #expect(code.indices.contains { code[$0...].starts(with: [0xb8, 0x99, 0x09, 0xe6, 0x73]) })
+        #expect(code.indices.contains { code[$0...].starts(with: [0xb0, 0x06, 0xe6, 0x37]) })
+        #expect(!Array(image[0..<0x100]).indices.contains { image[$0...].starts(with: [0xe6, 0x37]) })
     }
 }

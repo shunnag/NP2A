@@ -171,6 +171,21 @@ public final class EmulatorSession {
         if runState == .running { pause() } else { resume() }
     }
 
+    /// Lets the machine run until the core has run frame frames in total and
+    /// pauses it exactly there (runState becomes .paused; unlike pause(),
+    /// held keys stay down), for scripted input and screenshots at exact
+    /// frames. Returns at once when that frame has passed; while the session
+    /// is paused it waits for resume(). Returns false when the session
+    /// stops first or a later call replaces this one.
+    public func pause(atFrame frame: UInt64) async -> Bool {
+        guard let thread, runState != .stopped else { return false }
+        let reached = await thread.pause(atFrame: frame)
+        if reached, self.thread === thread {
+            runState = .paused
+        }
+        return reached
+    }
+
     // MARK: Commands
 
     /// Runs body on the emulation thread with the core and returns its

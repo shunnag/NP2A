@@ -1,5 +1,5 @@
 //
-// TestDisks.swift: a tiny original boot floppy for tests and the self-test.
+// TestDisks.swift: tiny original boot floppies for tests and the self-test.
 //
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 //
@@ -16,17 +16,32 @@ public enum TestDisks {
     /// Text VRAM address of the message (row 12, column 20).
     public static let messageAddress: UInt32 = 0xA0000 + UInt32((12 * 80 + 20) * 2)
 
+    /// Text VRAM address where typed characters appear (row 14, column 20).
+    public static let echoAddress: UInt32 = 0xA0000 + UInt32((14 * 80 + 20) * 2)
+
     /// The default message.
     public static let defaultMessage = "NP2A BOOT TEST OK"
 
-    /// A raw 2HD image whose boot sector clears the text screen, writes
-    /// message (ASCII, up to 40 characters) at row 12, column 20 in white,
-    /// and halts in a loop. The PC-98 BIOS loads the first 1024 bytes to
-    /// 1FC0:0000 and jumps there.
-    public static func bootFloppy(message: String = defaultMessage) -> Data {
+    /// Default PIT clock (2.4576 MHz, the clk_base setting's default).
+    public static let defaultPITClock = 2_457_600
+
+    /// The PIT divisor for a beep of hz at the given PIT clock.
+    public static func toneDivisor(hz: Int, pitClock: Int = defaultPITClock) -> UInt16 {
+        UInt16(clamping: max(pitClock / max(hz, 1), 0x80))
+    }
+
+    /// A raw 2HD image whose boot sector clears the text screen and writes
+    /// message (ASCII, up to 40 characters) at row 12, column 20 in white.
+    /// With toneDivisor it then starts the beeper (PIT counter 1, square
+    /// wave, at PIT clock / divisor Hz). Then it enables interrupts and
+    /// loops reading keys through the BIOS (INT 18h, AH=0), writing every
+    /// printable character it gets from row 14, column 20 on. The PC-98 BIOS
+    /// loads the first 1024 bytes to 1FC0:0000 and jumps there.
+    public static func bootFloppy(message: String = defaultMessage, toneDivisor: UInt16? = nil) -> Data {
         let text = Array(message.utf8.prefix(40)).map { $0 < 0x20 || $0 > 0x7e ? UInt8(ascii: "?") : $0 }
-        let messageOffset: UInt16 = 0x40
+        let messageOffset: UInt16 = 0x100
         let di = UInt16((12 * 80 + 20) * 2)
+        let echo = UInt16((14 * 80 + 20) * 2)
         var code: [UInt8] = [
             0xfa,                   // cli
             0xfc,                   // cld
@@ -54,7 +69,31 @@ public enum TestDisks {
             0x74, 0x03,             // jz done
             0xab,                   // stosw
             0xeb, 0xf8,             // jmp next
-            0xeb, 0xfe,             // done: jmp done
+        ]                           // done:
+        if let toneDivisor {
+            code += [
+                0xb0, 0x76,         // mov al, 76h      (counter 1, LSB+MSB, mode 3)
+                0xe6, 0x77,         // out 77h, al      (PIT control)
+                0xb8, UInt8(toneDivisor & 0xff), UInt8(toneDivisor >> 8), // mov ax, divisor
+                0xe6, 0x73,         // out 73h, al      (counter 1)
+                0x88, 0xe0,         // mov al, ah
+                0xe6, 0x73,         // out 73h, al
+                0xb0, 0x06,         // mov al, 06h      (port C bit 3 = 0: beeper on)
+                0xe6, 0x37,         // out 37h, al
+            ]
+        }
+        code += [
+            0xbf, UInt8(echo & 0xff), UInt8(echo >> 8), // mov di, row 14 col 20
+            0xfb,                   // sti
+            0xb4, 0x00,             // key: mov ah, 0
+            0xcd, 0x18,             // int 18h          (wait for a key: AL = character)
+            0x3c, 0x20,             // cmp al, 20h
+            0x72, 0xf8,             // jb key
+            0x3c, 0x7e,             // cmp al, 7Eh
+            0x77, 0xf4,             // ja key
+            0x32, 0xe4,             // xor ah, ah
+            0xab,                   // stosw
+            0xeb, 0xef,             // jmp key
         ]
         precondition(code.count <= Int(messageOffset))
         code += [UInt8](repeating: 0x90, count: Int(messageOffset) - code.count)
@@ -66,7 +105,17 @@ public enum TestDisks {
 
     /// Writes the boot floppy to url (extension .hdm recommended: raw
     /// images are recognised by extension).
-    public static func writeBootFloppy(to url: URL, message: String = defaultMessage) throws {
-        try bootFloppy(message: message).write(to: url)
+    public static func writeBootFloppy(to url: URL, message: String = defaultMessage, toneDivisor: UInt16? = nil) throws {
+        try bootFloppy(message: message, toneDivisor: toneDivisor).write(to: url)
+    }
+
+    /// Reads characters from text VRAM bytes (code, attribute pairs are
+    /// not needed: pass the bytes at a text VRAM address); non-ASCII cells
+    /// become spaces and trailing spaces are removed.
+    public static func text(fromTextVRAM bytes: [UInt8]) -> String {
+        let codes = stride(from: 0, to: bytes.count - 1, by: 2).map { (0x20...0x7e).contains(bytes[$0]) ? bytes[$0] : UInt8(ascii: " ") }
+        var string = String(decoding: codes, as: UTF8.self)
+        while string.last == " " { string.removeLast() }
+        return string
     }
 }

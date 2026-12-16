@@ -62,6 +62,17 @@ public final class KeyboardController {
         return true
     }
 
+    /// Presses a PC-98 key that has no host key (scripts, Send Key). Counts
+    /// like a host key, so releaseAll() releases it too.
+    public func pressCode(_ code: UInt8) {
+        press(code)
+    }
+
+    /// Releases a key pressed with pressCode(_:).
+    public func releaseCode(_ code: UInt8) {
+        release(code)
+    }
+
     /// Mirrors the host's Caps Lock state.
     public func setCapsLock(_ on: Bool) {
         guard on != capsLock else { return }

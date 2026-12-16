@@ -1,0 +1,133 @@
+//
+// ScriptTests.swift: key and mouse scripts, the audio level meter.
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+import Foundation
+import Testing
+@testable import NP2Kit
+
+struct ScriptTests {
+    @Test func parsesKeyScripts() throws {
+        let script = try KeyScript("600:RETURN, 900:down,905:z+40,1000:0x3e,1001:kp5,1002:F10,1003:vf1,1004:GRPH+2")
+        #expect(script.events == [
+            .init(frame: 600, code: PC98Key.enter, hold: 6, name: "RETURN"),
+            .init(frame: 900, code: PC98Key.down, hold: 6, name: "DOWN"),
+            .init(frame: 905, code: 0x29, hold: 40, name: "Z"),
+            .init(frame: 1000, code: PC98Key.homeClear, hold: 6, name: "0X3E"),
+            .init(frame: 1001, code: PC98Key.keypad5, hold: 6, name: "KP5"),
+            .init(frame: 1002, code: PC98Key.function(10), hold: 6, name: "F10"),
+            .init(frame: 1003, code: PC98Key.vf1, hold: 6, name: "VF1"),
+            .init(frame: 1004, code: PC98Key.graph, hold: 2, name: "GRPH"),
+        ])
+        #expect(script.lastFrame == 1009)
+        #expect(try KeyScript("").isEmpty)
+        #expect(try KeyScript("5:A,").events.count == 1)
+    }
+
+    @Test func namesCoverTheKeyboard() {
+        let names = PC98KeyNames.table
+        // Letters and digits as on the PC-98 keyboard.
+        #expect(names["Q"] == 0x10 && names["P"] == 0x19)
+        #expect(names["A"] == 0x1d && names["L"] == 0x25)
+        #expect(names["Z"] == 0x29 && names["M"] == 0x2f)
+        #expect(names["1"] == 0x01 && names["0"] == 0x0a)
+        #expect(names["SPACE"] == PC98Key.space && names["ESC"] == PC98Key.escape)
+        #expect(names["SHIFT"] == PC98Key.shift && names["CTRL"] == PC98Key.control)
+        #expect(names["STOP"] == PC98Key.stop && names["COPY"] == PC98Key.copy)
+        #expect(names["KP0"] == PC98Key.keypad0 && names["KPPLUS"] == PC98Key.keypadPlus)
+        #expect(PC98KeyNames.code(for: "esc") == 0x00)
+        #expect(PC98KeyNames.code(for: "0x7f") == 0x7f)
+        #expect(PC98KeyNames.code(for: "0x80") == nil)
+        // Every code is below 0x80 and no two keys share a name by accident.
+        #expect(names.values.allSatisfy { $0 < 0x80 })
+    }
+
+    @Test func rejectsBadKeyScripts() {
+        for bad in ["RETURN", "x:A", "600:NOSUCHKEY", "600:A+0", "600:A+x", "1:2:3", "-5:A"] {
+            #expect(throws: ScriptError.self, "\(bad)") { try KeyScript(bad) }
+        }
+    }
+
+    @Test func stepsReleaseBeforePressing() throws {
+        // A key typed twice in a row: release first at the shared frame.
+        let script = try KeyScript("606:A,600:A")
+        #expect(script.steps == [
+            .init(frame: 600, code: 0x1d, isDown: true),
+            .init(frame: 606, code: 0x1d, isDown: false),
+            .init(frame: 606, code: 0x1d, isDown: true),
+            .init(frame: 612, code: 0x1d, isDown: false),
+        ])
+        var cursor = KeyScript.Cursor(script)
+        #expect(cursor.take(through: 599).isEmpty)
+        #expect(cursor.take(through: 606).count == 3)
+        #expect(!cursor.isFinished)
+        #expect(cursor.take(through: 10_000).count == 1)
+        #expect(cursor.isFinished)
+    }
+
+    @Test func parsesMouseScripts() throws {
+        let script = try MouseScript("300:10/-5, 320:L, 340:r+10")
+        #expect(script.steps == [
+            .init(frame: 300, action: .move(dx: 10, dy: -5)),
+            .init(frame: 320, action: .left(true)),
+            .init(frame: 326, action: .left(false)),
+            .init(frame: 340, action: .right(true)),
+            .init(frame: 350, action: .right(false)),
+        ])
+        var position = 0
+        #expect(script.steps(from: &position, through: 326).count == 3)
+        for bad in ["300:10", "300:X", "300:L+0", "a:L"] {
+            #expect(throws: ScriptError.self, "\(bad)") { try MouseScript(bad) }
+        }
+    }
+
+    @MainActor
+    @Test func scriptKeysGoThroughTheHostMapping() {
+        // Every named key that a JIS keyboard has round-trips through a HID usage.
+        let mapping = KeyMapping(layout: .jis)
+        for name in ["A", "Z", "1", "0", "RETURN", "SPACE", "ESC", "SHIFT", "CTRL", "GRPH", "UP", "F1", "VF5", "KP7", "YEN", "NFER", "XFER"] {
+            let code = PC98KeyNames.code(for: name)!
+            let usage = mapping.hidUsage(forPC98Code: code)
+            #expect(usage.flatMap { mapping.pc98Code(forHIDUsage: $0) } == code, "\(name)")
+        }
+        var events: [(UInt8, Bool)] = []
+        let keyboard = KeyboardController(mapping: mapping) { events.append(($0, $1)) }
+        keyboard.pressCode(PC98Key.stop)
+        keyboard.releaseAll()
+        #expect(events.map(\.0) == [PC98Key.stop, PC98Key.stop])
+        #expect(events.map(\.1) == [true, false])
+    }
+
+    @Test func measuresAudioLevels() {
+        var meter = AudioLevelMeter()
+        meter.add([Int16](repeating: 0, count: 100), window: 0)
+        meter.add([16384, -16384, 16384, -16384], window: 1)
+        meter.add([Int16.min], window: 1)
+        let windows = meter.allWindows
+        #expect(windows.count == 2)
+        #expect(windows[0].level == .init(peak: 0, rms: 0, samples: 100))
+        #expect(windows[1].level.peak == 1)
+        #expect(abs(windows[1].level.rms - (4 * 0.25 + 1).squareRoot() / 5.squareRoot()) < 1e-9)
+        #expect(meter.overall.samples == 105)
+        #expect(AudioLevelMeter.Level.decibels(0.5) < -6 && AudioLevelMeter.Level.decibels(0.5) > -6.1)
+        #expect(AudioLevelMeter.Level.decibels(0) == -.infinity)
+        #expect(AudioOutput.Statistics.rms(sumSquares: 4 * 16384 * 16384, samples: 4) == 0.5)
+    }
+
+    @Test func hardDiskAttachOrder() {
+        // Defaults (IDE2TYPE is the CD-ROM drive).
+        #expect(DiskSlot.attachOrder(ideTypes: ["1", "2", "1", "1"]) ==
+                [.ide(0), .ide(2), .ide(3), .scsi(0), .scsi(1), .scsi(2), .scsi(3)])
+        #expect(DiskSlot.attachOrder(ideTypes: ["2", "1", "0", "1"]) ==
+                [.ide(1), .ide(3), .scsi(0), .scsi(1), .scsi(2), .scsi(3)])
+        #expect(DiskSlot.attachOrder(ideTypes: []).prefix(3) == [.ide(0), .ide(2), .ide(3)])
+    }
+
+    @Test func toneDivisors() {
+        #expect(TestDisks.toneDivisor(hz: 1000) == 2457)
+        #expect(TestDisks.toneDivisor(hz: 1_000_000) == 0x80)
+        #expect(TestDisks.text(fromTextVRAM: [0x41, 0xe1, 0x00, 0xe1, 0x42, 0xe1, 0x20, 0xe1]) == "A B")
+    }
+}

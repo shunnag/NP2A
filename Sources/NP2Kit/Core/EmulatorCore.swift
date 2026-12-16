@@ -107,6 +107,20 @@ public enum DiskSlot: Sendable, Hashable {
             return nil
         }
     }
+
+    /// The slots that a list of hard disk images fills, in order: the IDE
+    /// units whose type (np2a.ini IDE1TYPE...IDE4TYPE, "1" = hard disk) is
+    /// hard disk, from the primary master on, then SCSI IDs 0-3. With the
+    /// default settings: IDE 0, 2, 3, then SCSI 0-3.
+    public static func attachOrder(ideTypes: [String?]) -> [DiskSlot] {
+        let ide = (0..<4).filter { unit in
+            unit < ideTypes.count ? (ideTypes[unit] ?? "1") == "1" : unit != 1
+        }
+        return ide.map { DiskSlot.ide($0) } + (0..<4).map { DiskSlot.scsi($0) }
+    }
+
+    /// The np2a.ini keys that attachOrder(ideTypes:) needs.
+    public static let ideTypeKeys = (1...4).map { "IDE\($0)TYPE" }
 }
 
 /// Drive indicator state.
