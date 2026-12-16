@@ -199,11 +199,20 @@ What the checks cover:
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs the three checks, `swift build` and
-`swift test` on the self-hosted Apple silicon runners (label
-`shunnag-arm64`). `.github/workflows/upstream-watch.yml` runs a weekly
-`bump-upstream` dry run against upstream's tip and writes a summary to the job
-page. The app is not built in CI yet.
+CI is defined but **not enabled yet**: it needs self-hosted Apple silicon
+runners with the label `shunnag-arm64`, and none is registered for this
+repository. Until runners are registered, both workflows run only when
+started by hand (Actions > Run workflow), and such a run waits for a runner;
+nothing runs on push, pull request or schedule. Each workflow file keeps its
+intended triggers as a commented block to restore once runners exist.
+
+- `.github/workflows/ci.yml`: the three checks, `swift build` and
+  `swift test` (intended: on push to main and on pull requests).
+- `.github/workflows/upstream-watch.yml`: a `bump-upstream` dry run against
+  upstream's tip with a summary on the job page (intended: weekly).
+
+The app is not built in CI. Until CI is enabled, run the checks and tests
+locally as described above.
 
 ## Known issues
 

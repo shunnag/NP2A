@@ -5,10 +5,18 @@
 # it is built and self-tested locally.
 name: CI
 
+# Not enabled yet: no self-hosted runner with the shunnag-arm64 label is
+# registered for this repository, so a push-triggered job would queue
+# forever. Until runners are registered the workflow runs only when started
+# by hand (and then waits for a runner). To enable CI, replace the "on:"
+# block below with the intended triggers:
+#
+# on:
+#   push:
+#     branches: [main]
+#   pull_request:
+#   workflow_dispatch:
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:

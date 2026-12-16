@@ -5,9 +5,14 @@
 # run means the next upstream bump needs work.
 name: Upstream watch
 
+# Not enabled yet: no self-hosted runner with the shunnag-arm64 label is
+# registered for this repository, so scheduled runs would queue forever.
+# Until runners are registered it runs only when started by hand. To enable
+# the weekly run, add the schedule back under "on:":
+#
+#   schedule:
+#     - cron: "23 3 * * 1"
 on:
-  schedule:
-    - cron: "23 3 * * 1"
   workflow_dispatch:
     inputs:
       ref:
