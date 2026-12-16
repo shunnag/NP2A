@@ -1,0 +1,331 @@
+//
+// EmulationThread.swift: the dedicated thread that owns the emulator core.
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+import Dispatch
+import Foundation
+import Synchronization
+
+/// Speed modes of the emulation loop.
+public enum SpeedMode: String, CaseIterable, Sendable, Codable {
+    /// Real time, paced by the host clock and the audio queue.
+    case normal
+    /// As fast as the host allows ("no wait").
+    case noWait
+}
+
+/// Snapshot of the core's state sent from the emulation thread to the
+/// session.
+struct EmulationStatus: Sendable, Equatable {
+    var frameCount: UInt64 = 0
+    var emulatedNanoseconds: UInt64 = 0
+    var driveStatus = DriveStatus(rawValue: 0)
+    var floppies: [FloppyDriveState] = Array(repeating: FloppyDriveState(), count: 4)
+    var cdDrive: Int?
+    var cdPath: String?
+    var screenWidth = 0
+    var screenHeight = 0
+    var speed: Double = 0
+    var framesPerSecond: Double = 0
+    var resyncCount = 0
+}
+
+enum EmulationEvent: Sendable {
+    case status(EmulationStatus)
+    case message(EmulatorMessage)
+    case stopped
+}
+
+/// Work queued for the emulation thread. Runs with the core; `cancel` runs
+/// instead when the thread stops before the command was taken.
+struct EmulationCommand: Sendable {
+    let run: @Sendable (EmulationContext) -> Void
+    let cancel: @Sendable () -> Void
+}
+
+/// What a command sees on the emulation thread. Not Sendable: it never
+/// leaves the thread.
+final class EmulationContext {
+    let core: EmulatorCore
+    let frameStore: FrameStore
+    /// Set by commands that change what the session shows (drives, screen).
+    var statusDirty = true
+    /// Set by commands that make the pacing schedule meaningless (reset,
+    /// state load).
+    var scheduleInvalid = false
+
+    init(core: EmulatorCore, frameStore: FrameStore) {
+        self.core = core
+        self.frameStore = frameStore
+    }
+
+    /// Copies the current frame into the frame store.
+    func publishFrame() {
+        try? core.withFramebuffer { fb in
+            frameStore.publish(width: fb.width, height: fb.height, bytesPerRow: fb.bytesPerRow, pixels: fb.pixels)
+        }
+    }
+
+    /// Runs frames back to back (no pacing) and publishes the last one.
+    func runFrames(_ count: Int) {
+        guard count > 0 else { return }
+        core.run(frames: count)
+        publishFrame()
+        statusDirty = true
+        scheduleInvalid = true
+    }
+}
+
+/// The emulation thread. Every call into the core that the facade reserves
+/// for the emulation thread happens here: the core is created, run and
+/// released on this thread only. Other threads talk to it through a
+/// mutex-protected mailbox and a semaphore that wakes it up.
+final class EmulationThread: Sendable {
+    private struct Mailbox {
+        var commands: [EmulationCommand] = []
+        var paused = false
+        var stopRequested = false
+        var speedMode: SpeedMode = .normal
+        /// Audio queue level the pacer aims for, in frames (0: no audio).
+        var audioTarget = 0
+        var finished = false
+        var finishWaiters: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let mailbox = Mutex(Mailbox())
+    private let wakeup = DispatchSemaphore(value: 0)
+    let frameStore: FrameStore
+    private let onEvent: @Sendable (EmulationEvent) -> Void
+
+    /// Copy at most this often in no-wait mode (frames still run).
+    private static let noWaitPublishInterval: UInt64 = 8_000_000
+    /// Longest single sleep, so that mode changes are seen promptly.
+    private static let maxSleep: UInt64 = 50_000_000
+
+    init(frameStore: FrameStore, paused: Bool, speedMode: SpeedMode,
+         onEvent: @escaping @Sendable (EmulationEvent) -> Void) {
+        self.frameStore = frameStore
+        self.onEvent = onEvent
+        mailbox.withLock {
+            $0.paused = paused
+            $0.speedMode = speedMode
+        }
+    }
+
+    /// Starts the thread and returns once the core is up (or throws the
+    /// core's initialisation error; the thread has ended then).
+    func start(configuration: EmulatorConfiguration) async throws {
+        try await withCheckedThrowingContinuation { (started: CheckedContinuation<Void, any Error>) in
+            let thread = Thread { [self] in
+                self.main(configuration: configuration, started: started)
+            }
+            thread.name = "NP2A emulation"
+            thread.qualityOfService = .userInteractive
+            thread.stackSize = 16 << 20
+            thread.start()
+        }
+    }
+
+    // MARK: Control (any thread)
+
+    func enqueue(_ command: EmulationCommand) {
+        let accepted = mailbox.withLock { m -> Bool in
+            guard !m.finished, !m.stopRequested else { return false }
+            m.commands.append(command)
+            return true
+        }
+        if accepted {
+            wakeup.signal()
+        } else {
+            command.cancel()
+        }
+    }
+
+    func setPaused(_ paused: Bool) {
+        mailbox.withLock { $0.paused = paused }
+        wakeup.signal()
+    }
+
+    func setSpeedMode(_ mode: SpeedMode) {
+        mailbox.withLock { $0.speedMode = mode }
+        wakeup.signal()
+    }
+
+    func setAudioTarget(_ frames: Int) {
+        mailbox.withLock { $0.audioTarget = max(frames, 0) }
+    }
+
+    /// Asks the thread to finish and waits until the core is gone.
+    func stop() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let alreadyFinished = mailbox.withLock { m -> Bool in
+                if m.finished { return true }
+                m.stopRequested = true
+                m.finishWaiters.append(done)
+                return false
+            }
+            if alreadyFinished {
+                done.resume()
+            } else {
+                wakeup.signal()
+            }
+        }
+    }
+
+    // MARK: Thread body
+
+    private static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+    private func main(configuration: EmulatorConfiguration, started: CheckedContinuation<Void, any Error>) {
+        do {
+            try runCore(configuration: configuration, started: started)
+        } catch {
+            finish()
+            started.resume(throwing: error)
+            return
+        }
+        // runCore has returned, so the core is gone (EmulatorCore.deinit
+        // terminated it on this thread) before anyone hears of the stop.
+        finish()
+    }
+
+    private func runCore(configuration: EmulatorConfiguration, started: CheckedContinuation<Void, any Error>) throws {
+        let context = EmulationContext(core: try EmulatorCore(configuration: configuration), frameStore: frameStore)
+        started.resume()
+        loop(context)
+    }
+
+    private func loop(_ context: EmulationContext) {
+        let core = context.core
+        var pacer = FramePacer()
+        var meter = SpeedMeter()
+        var status = EmulationStatus()
+        var lastDriveBits: UInt32 = .max
+        var lastPublish: UInt64 = 0
+        var wasPaused = false
+
+        context.publishFrame()
+        while true {
+            let (commands, paused, stopping, mode, audioTarget) = mailbox.withLock { m in
+                let taken = m.commands
+                m.commands.removeAll(keepingCapacity: true)
+                return (taken, m.paused, m.stopRequested, m.speedMode, m.audioTarget)
+            }
+            for command in commands {
+                command.run(context)
+            }
+            if context.scheduleInvalid {
+                pacer.invalidate()
+                meter.restartWindow()
+                context.scheduleInvalid = false
+            }
+            if stopping { break }
+
+            if paused {
+                if !wasPaused || context.statusDirty {
+                    wasPaused = true
+                    status = makeStatus(context, previous: status, meter: meter, pacer: pacer)
+                    onEvent(.status(status))
+                }
+                wakeup.wait()
+                continue
+            }
+            if wasPaused {
+                wasPaused = false
+                pacer.invalidate()
+                meter.restartWindow()
+            }
+
+            if mode == .normal {
+                let delay = pacer.delay(now: Self.now())
+                if delay > 0 {
+                    _ = wakeup.wait(timeout: .now() + .nanoseconds(Int(min(delay, Self.maxSleep))))
+                    continue
+                }
+            }
+
+            let frameStart = Self.now()
+            let before = core.emulatedTimeNanoseconds
+            core.runFrame()
+            let duration = core.emulatedTimeNanoseconds &- before
+
+            var sizeChanged = false
+            try? core.withFramebuffer { fb in
+                sizeChanged = fb.sizeChanged || fb.width != status.screenWidth || fb.height != status.screenHeight
+                let due = mode == .normal || sizeChanged || frameStart &- lastPublish >= Self.noWaitPublishInterval
+                if (fb.isDirty || sizeChanged || frameStore.sequence == 0) && due {
+                    frameStore.publish(width: fb.width, height: fb.height, bytesPerRow: fb.bytesPerRow, pixels: fb.pixels)
+                    lastPublish = frameStart
+                }
+            }
+            while let message = core.pollMessage() {
+                onEvent(.message(message))
+            }
+
+            let finished = Self.now()
+            if mode == .normal {
+                pacer.frameCompleted(frameStart: frameStart, now: finished, frameDuration: duration,
+                                     audioFill: audioTarget > 0 ? EmulatorCore.audioAvailable : nil,
+                                     audioTarget: audioTarget)
+            } else {
+                pacer.invalidate()
+            }
+            let measured = meter.record(frameDuration: duration, now: finished)
+            let driveBits = core.driveStatus.rawValue
+            if measured || sizeChanged || context.statusDirty || driveBits != lastDriveBits {
+                lastDriveBits = driveBits
+                status = makeStatus(context, previous: status, meter: meter, pacer: pacer)
+                onEvent(.status(status))
+            }
+        }
+        // Commands that arrived with the stop request never run.
+        let leftovers = mailbox.withLock { m in
+            let taken = m.commands
+            m.commands.removeAll()
+            return taken
+        }
+        for command in leftovers {
+            command.cancel()
+        }
+    }
+
+    private func makeStatus(_ context: EmulationContext, previous: EmulationStatus,
+                            meter: SpeedMeter, pacer: FramePacer) -> EmulationStatus {
+        let core = context.core
+        context.statusDirty = false
+        var status = previous
+        status.frameCount = core.frameCount
+        status.emulatedNanoseconds = core.emulatedTimeNanoseconds
+        status.driveStatus = core.driveStatus
+        status.floppies = (0..<4).map { core.floppyState(drive: $0) }
+        status.cdDrive = core.cdDrive
+        status.cdPath = core.cdPath
+        let size = context.frameStore.size
+        status.screenWidth = size.width
+        status.screenHeight = size.height
+        status.speed = meter.speed
+        status.framesPerSecond = meter.framesPerSecond
+        status.resyncCount = pacer.resyncCount
+        return status
+    }
+
+    private func finish() {
+        let (waiters, pending) = mailbox.withLock { m in
+            m.finished = true
+            let w = m.finishWaiters
+            let p = m.commands
+            m.finishWaiters.removeAll()
+            m.commands.removeAll()
+            return (w, p)
+        }
+        for command in pending {
+            command.cancel()
+        }
+        onEvent(.stopped)
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+}

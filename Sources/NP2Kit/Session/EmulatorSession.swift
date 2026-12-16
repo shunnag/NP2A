@@ -1,0 +1,335 @@
+//
+// EmulatorSession.swift: the emulator as the app sees it.
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+import Foundation
+import Observation
+
+/// Errors of the session itself (the core's own errors are EmulatorError).
+public enum EmulatorSessionError: Error, Equatable, Sendable {
+    /// The emulator is not running (start it first).
+    case notRunning
+    /// The emulator is already running.
+    case alreadyRunning
+    /// The command was dropped because the emulator stopped.
+    case cancelled
+}
+
+/// Run state of the session.
+public enum SessionRunState: String, Sendable {
+    case stopped, running, paused
+}
+
+/// Size of the emulated screen in pixels.
+public struct ScreenSize: Sendable, Hashable {
+    public var width: Int
+    public var height: Int
+    public init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
+    public static let pc98 = ScreenSize(width: 640, height: 400)
+}
+
+/// The single emulator instance of the process.
+///
+/// The core runs on a dedicated emulation thread (EmulationThread) that makes
+/// every emulation-thread call of the facade. This object lives on the main
+/// actor, mirrors the core's state as observable properties and sends
+/// commands (disk changes, resets, states, settings) to the thread; each
+/// command is an async call that returns when the thread has carried it out.
+/// Audio output and presentation are separate objects that read the core's
+/// audio queue and this session's frame store; the session runs without them
+/// (tests, tools).
+@MainActor
+@Observable
+public final class EmulatorSession {
+    // MARK: Observable state
+
+    public private(set) var runState: SessionRunState = .stopped
+    /// The four floppy drives.
+    public private(set) var floppies: [FloppyDriveState] = Array(repeating: FloppyDriveState(), count: 4)
+    /// Access lamps and insertion bits of the drives.
+    public private(set) var driveStatus = DriveStatus(rawValue: 0)
+    /// IDE unit of the CD-ROM drive, nil if the machine has none.
+    public private(set) var cdDrive: Int?
+    /// Image in the CD-ROM drive.
+    public private(set) var cdPath: String?
+    /// Emulated speed relative to real time (1 = 100 %).
+    public private(set) var speed: Double = 0
+    /// Emulated frames per host second.
+    public private(set) var framesPerSecond: Double = 0
+    /// Frames run since the core started.
+    public private(set) var frameCount: UInt64 = 0
+    /// Emulated time since the core started, in nanoseconds.
+    public private(set) var emulatedNanoseconds: UInt64 = 0
+    /// Size of the emulated screen.
+    public private(set) var screenSize = ScreenSize.pc98
+    /// The most recent core messages, oldest first (at most 50).
+    public private(set) var recentMessages: [EmulatorMessage] = []
+    /// Core messages not yet shown to the user, oldest first.
+    public private(set) var pendingMessages: [EmulatorMessage] = []
+    /// Times the pacer gave up on catching up (host too slow).
+    public private(set) var resyncCount = 0
+    /// Why the audio output could not start (the session runs silently).
+    public private(set) var audioError: (any Error)?
+    /// Speed mode of the emulation loop.
+    public var speedMode: SpeedMode = .normal {
+        didSet { thread?.setSpeedMode(speedMode) }
+    }
+
+    /// Version string of the bundled NP2kai core.
+    public nonisolated static var coreVersion: String { EmulatorCore.coreVersion }
+
+    // MARK: Collaborators
+
+    /// The latest frame, for the renderer and screenshots.
+    public nonisolated let frameStore = FrameStore()
+    /// Audio output, when started with audio.
+    public private(set) var audio: AudioOutput?
+    /// The configuration the core was started with.
+    public private(set) var configuration: EmulatorConfiguration?
+
+    @ObservationIgnored private var thread: EmulationThread?
+
+    public init() {}
+
+    // MARK: Lifecycle
+
+    /// Starts the core on the emulation thread.
+    ///
+    /// - Parameters:
+    ///   - configuration: core configuration (base directory, model, ...).
+    ///   - audio: start an audio output after the core is up. When the audio
+    ///     device fails, the session runs on without sound and reports it
+    ///     as a message.
+    ///   - paused: start paused.
+    public func start(configuration: EmulatorConfiguration, audio: AudioOutput.Options? = .init(),
+                      paused: Bool = false) async throws {
+        guard thread == nil else { throw EmulatorSessionError.alreadyRunning }
+        let thread = EmulationThread(frameStore: frameStore, paused: paused, speedMode: speedMode) { [weak self] event in
+            // Main queue: strictly in order, unlike separate Tasks.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.handle(event)
+                }
+            }
+        }
+        self.thread = thread
+        do {
+            try await thread.start(configuration: configuration)
+        } catch {
+            self.thread = nil
+            throw error
+        }
+        self.configuration = configuration
+        runState = paused ? .paused : .running
+        if let options = audio {
+            let rate = try await perform { $0.audioSampleRate }
+            let output = AudioOutput(sampleRate: rate, options: options)
+            do {
+                try output.start()
+                self.audio = output
+                audioError = nil
+                thread.setAudioTarget(output.targetQueuedFrames)
+            } catch {
+                audioError = error
+            }
+        }
+    }
+
+    /// Stops audio, then the core (which saves its settings if the
+    /// configuration says so). Returns when the core is gone.
+    public func stop() async {
+        audio?.stop()
+        audio = nil
+        guard let thread else { return }
+        thread.setAudioTarget(0)
+        await thread.stop()
+        self.thread = nil
+        runState = .stopped
+    }
+
+    public var isRunning: Bool { runState != .stopped }
+
+    public func pause() {
+        guard let thread, runState == .running else { return }
+        thread.setPaused(true)
+        EmulatorCore.releaseAllKeys()
+        runState = .paused
+    }
+
+    public func resume() {
+        guard let thread, runState == .paused else { return }
+        thread.setPaused(false)
+        runState = .running
+    }
+
+    public func togglePause() {
+        if runState == .running { pause() } else { resume() }
+    }
+
+    // MARK: Commands
+
+    /// Runs body on the emulation thread with the core and returns its
+    /// result. Do not let the core escape the closure.
+    public func perform<T: Sendable>(_ body: @escaping @Sendable (EmulatorCore) throws -> T) async throws -> T {
+        try await performInContext { try body($0.core) }
+    }
+
+    func performInContext<T: Sendable>(_ body: @escaping @Sendable (EmulationContext) throws -> T) async throws -> T {
+        guard let thread else { throw EmulatorSessionError.notRunning }
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, any Error>) in
+            thread.enqueue(EmulationCommand(
+                run: { context in
+                    context.statusDirty = true
+                    continuation.resume(with: Result { try body(context) })
+                },
+                cancel: { continuation.resume(throwing: EmulatorSessionError.cancelled) }))
+        }
+    }
+
+    /// Resets the machine (applies reset-requiring settings).
+    public func reset() async throws {
+        try await performInContext { context in
+            context.core.reset()
+            context.scheduleInvalid = true
+        }
+    }
+
+    public func insertFloppy(drive: Int, url: URL, readOnly: Bool = false) async throws {
+        try await perform { try $0.insertFloppy(drive: drive, url: url, readOnly: readOnly) }
+    }
+
+    public func ejectFloppy(drive: Int) async throws {
+        try await perform { try $0.ejectFloppy(drive: drive) }
+    }
+
+    /// Configures a hard disk slot (takes effect on the next reset).
+    public func setHardDisk(_ slot: DiskSlot, url: URL?) async throws {
+        try await perform { try $0.setHardDisk(slot, url: url) }
+    }
+
+    public func hardDiskPath(_ slot: DiskSlot) async throws -> String? {
+        try await perform { $0.hardDiskPath(slot) }
+    }
+
+    /// Inserts a CD-ROM image, or ejects the disc with nil.
+    public func setCD(url: URL?) async throws {
+        try await perform { try $0.setCD(url: url) }
+    }
+
+    public func saveState(to url: URL) async throws {
+        try await perform { try $0.saveState(to: url) }
+    }
+
+    public func loadState(from url: URL) async throws {
+        try await performInContext { context in
+            try context.core.loadState(from: url)
+            context.publishFrame()
+            context.scheduleInvalid = true
+        }
+    }
+
+    public func setting(_ key: String) async throws -> String? {
+        try await perform { $0.setting(key) }
+    }
+
+    /// Reads several settings at once.
+    public func settings(_ keys: [String]) async throws -> [String: String] {
+        try await perform { core in
+            var values: [String: String] = [:]
+            for key in keys {
+                if let value = core.setting(key) { values[key] = value }
+            }
+            return values
+        }
+    }
+
+    public func setSetting(_ key: String, to value: String) async throws {
+        try await perform { try $0.setSetting(key, to: value) }
+    }
+
+    /// Writes np2a.ini now.
+    public func saveSettings() async throws {
+        try await perform { try $0.saveSettings() }
+    }
+
+    /// Runs frames back to back on the emulation thread, without pacing
+    /// (for tests and tools; works while paused).
+    public func runFrames(_ count: Int) async throws {
+        try await performInContext { $0.runFrames(count) }
+    }
+
+    /// Reads guest memory (for tests).
+    public func readMemory(address: UInt32, count: Int) async throws -> [UInt8] {
+        try await perform { try $0.readMemory(address: address, count: count) }
+    }
+
+    /// Waits until at least `frames` frames have run (polling the status).
+    public func waitForFrames(_ frames: UInt64, timeout: Duration = .seconds(30)) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while frameCount < frames {
+            if clock.now >= deadline || runState == .stopped { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return true
+    }
+
+    // MARK: Messages
+
+    /// Removes and returns the oldest message not yet shown.
+    public func takePendingMessage() -> EmulatorMessage? {
+        pendingMessages.isEmpty ? nil : pendingMessages.removeFirst()
+    }
+
+    /// Adds a message from the frontend to the same queue as the core's.
+    public func appendMessage(_ message: EmulatorMessage) {
+        recentMessages.append(message)
+        if recentMessages.count > 50 {
+            recentMessages.removeFirst(recentMessages.count - 50)
+        }
+        pendingMessages.append(message)
+    }
+
+    // MARK: Events from the emulation thread
+
+    private func handle(_ event: EmulationEvent) {
+        switch event {
+        case .status(let status):
+            apply(status)
+        case .message(let message):
+            appendMessage(message)
+        case .stopped:
+            if thread != nil {
+                // The thread ended on its own (it does not today).
+                thread = nil
+            }
+            audio?.stop()
+            audio = nil
+            runState = .stopped
+            speed = 0
+            framesPerSecond = 0
+        }
+    }
+
+    private func apply(_ status: EmulationStatus) {
+        // Assign only changes, so that observers are not woken needlessly.
+        if floppies != status.floppies { floppies = status.floppies }
+        if driveStatus != status.driveStatus { driveStatus = status.driveStatus }
+        if cdDrive != status.cdDrive { cdDrive = status.cdDrive }
+        if cdPath != status.cdPath { cdPath = status.cdPath }
+        if speed != status.speed { speed = status.speed }
+        if framesPerSecond != status.framesPerSecond { framesPerSecond = status.framesPerSecond }
+        frameCount = status.frameCount
+        emulatedNanoseconds = status.emulatedNanoseconds
+        if status.screenWidth > 0, status.screenHeight > 0 {
+            let size = ScreenSize(width: status.screenWidth, height: status.screenHeight)
+            if size != screenSize { screenSize = size }
+        }
+        if resyncCount != status.resyncCount { resyncCount = status.resyncCount }
+    }
+}

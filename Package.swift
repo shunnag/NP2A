@@ -775,11 +775,31 @@ let package = Package(
                 .linkedFramework("CoreText"),
             ]
         ),
-        // Cross-platform Swift wrapper over the C facade.
+        // The audio render callback, in C/Objective-C: it runs on the
+        // real-time audio thread, where Swift is not supported (AVFAudio's
+        // realtime-safe render block is unavailable to Swift).
+        .target(
+            name: "NP2AudioRender",
+            dependencies: ["NP2Core"],
+            path: "Sources/NP2AudioRender",
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedFramework("AVFAudio"),
+            ]
+        ),
+        // Cross-platform runtime: session and emulation thread, Metal
+        // presentation, audio output, input, files.
         .target(
             name: "NP2Kit",
-            dependencies: ["NP2Core"],
-            path: "Sources/NP2Kit"
+            dependencies: ["NP2Core", "NP2AudioRender"],
+            path: "Sources/NP2Kit",
+            linkerSettings: [
+                .linkedFramework("AVFAudio"),
+                .linkedFramework("GameController"),
+                .linkedFramework("Metal"),
+                .linkedFramework("MetalKit"),
+                .linkedFramework("QuartzCore"),
+            ]
         ),
         // Headless command-line runner (macOS).
         .executableTarget(
