@@ -1,0 +1,39 @@
+# Scripts/upstream-exclusions.txt
+#
+# Differences between the NP2A core build (Package.swift) and upstream NP2kai's
+# CMake build of the IA-32 core, each with its reason. Read by
+# Scripts/check-upstream-sources; anything not explained here is drift.
+#
+# Format: <kind> <item> <reason...>
+#   exclude      a source path or shell pattern, relative to Vendor/NP2kai,
+#                from NP2kai_common_sources / NP2kai_ia32_sources that is not
+#                compiled
+#   drop-define  a define from NP2kai_common_definitions /
+#                NP2kai_ia32_definitions / NP2kai_LinkBreak_definitions that
+#                is not set
+#   add-define   a define NP2A sets that those lists do not have
+#
+# Not compared, because the upstream CMake keeps them out of the core lists:
+# i286 (NP2kai_normal_sources), HAXM (i386hax), network (NP2kai_Network_sources,
+# SUPPORT_NET and SUPPORT_LGY98 stay undefined), tick count and thread helpers
+# (np2_tickcount.c, np2_thread.c: the port provides GETTICK and runs no
+# threads), and the per-port sources and defines of sdl, wx, x and windows.
+# Scripts/check-licenses enforces the licence side of these choices.
+
+# ---- sources --------------------------------------------------------------
+exclude debugsnapshot.c Licence: its SHA-1 code is "all rights reserved"; only used with SUPPORT_DEBUGSS, which is not set.
+exclude diskimage/cd/cdd_libcdio.c Licence: GPL-3 (libcdio); NP2A has no host CD drive support and SUPPORT_LIBCDIO is not set.
+exclude i386c/ia32/instructions/fpu/fpemul_dosbox.c Licence: GPL (DOSBox FPU). NP2A uses the SoftFloat 3 FPU (SUPPORT_FPU_SOFTFLOAT3).
+exclude i386c/ia32/instructions/fpu/fpemul_dosbox2.c Licence: GPL (DOSBox FPU). NP2A uses the SoftFloat 3 FPU (SUPPORT_FPU_SOFTFLOAT3).
+exclude i386c/ia32/instructions/fpu/fpemul_softfloat.c Licence: SoftFloat 2c terms are not accepted for NP2A; superseded by fpemul_softfloat3.cpp.
+exclude i386c/ia32/instructions/fpu/softfloat/* Licence: SoftFloat 2c terms are not accepted for NP2A; superseded by softfloat3.
+exclude sound/mame/* Licence: GPL (MAME OPL/OPL3/DELTA-T). NP2A builds USE_MAME_BSD with sound/mamebsd (ymfm, BSD-3).
+exclude wab/tgui9680* Licence: GPL-2 (LICENSES/LICENSE-TGUI9680.TXT); SUPPORT_TRIDENT_TGUI is not set.
+
+# ---- defines --------------------------------------------------------------
+drop-define SUPPORT_PNG Needs libpng, which NP2A does not link; screenshots go through ImageIO in NP2Kit.
+drop-define OSLINEBREAK_CRLF Windows line breaks; NP2A sets OSLINEBREAK_LF like upstream's non-Windows builds.
+drop-define USE_CPU_MODRMPREFETCH Upstream sets it only if(WIN32).
+drop-define USE_CPU_INLINEINST Upstream sets it only if(WIN32).
+drop-define USE_CPU_DIRECTREG Upstream sets it only if(WIN32).
+drop-define USE_CPU_EIPMASK Upstream sets it only if(WIN32).

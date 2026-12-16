@@ -787,6 +787,11 @@ let package = Package(
             dependencies: ["NP2Kit"],
             path: "Sources/np2a-headless"
         ),
+        .testTarget(
+            name: "NP2KitTests",
+            dependencies: ["NP2Kit"],
+            path: "Tests/NP2KitTests"
+        ),
     ],
     cLanguageStandard: .gnu11,
     cxxLanguageStandard: .gnucxx17

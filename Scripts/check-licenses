@@ -1,0 +1,193 @@
+#!/bin/bash
+#
+# Scripts/check-licenses
+#
+# Licence hygiene for the NP2A build. Fails when:
+#
+#   - Package.swift compiles an upstream source on the forbidden list below
+#     (GPL, SoftFloat 2c, "all rights reserved", or code NP2A leaves out);
+#   - a forbidden define is set in Package.swift or in the port sources, or a
+#     define that selects a permissive replacement is missing;
+#   - THIRD-PARTY-NOTICES.md lacks a line of a licence text it must quote for
+#     what is compiled, or Notices/fmgen differs from upstream's fmgen readmes;
+#   - a built NP2Core object defines a symbol that only a forbidden upstream
+#     file defines (checked for each object given on the command line, or else
+#     for every NP2Core.o under .build);
+#   - git tracks ROM, font, sound sample or disk image files.
+#
+# Usage: Scripts/check-licenses [NP2Core.o ...]
+# Exit status: 0 clean, 1 violation, 2 setup error.
+
+set -eo pipefail
+
+. "$(dirname "$0")/lib/lists.sh"
+np2a_check_tree
+
+case "${1:-}" in -h|--help) sed -n '3,21p' "$0"; exit 0 ;; esac
+
+FAIL=0
+fail() {
+	echo "violation: $*"
+	FAIL=1
+}
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-licenses.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+{ np2a_list UPSTREAM-SOURCES; np2a_list FMGEN-SOURCES; } > "$TMP/sources"
+{ np2a_list DEFINES; np2a_list NOFMGEN-DEFINES; } | sed 's/=.*//' > "$TMP/defines"
+
+# ---- 1. forbidden upstream sources (pattern|reason) ------------------------
+cat > "$TMP/forbidden-sources" <<'EOF'
+i386c/ia32/instructions/fpu/fpemul_dosbox.c|GPL (DOSBox FPU)
+i386c/ia32/instructions/fpu/fpemul_dosbox2.c|GPL (DOSBox FPU)
+i386c/ia32/instructions/fpu/fpemul_softfloat.c|SoftFloat 2c terms
+i386c/ia32/instructions/fpu/softfloat/*|SoftFloat 2c terms
+sound/mame/*|GPL (MAME); use sound/mamebsd
+sound/mamebsdsub/*|duplicates sound/mamebsd; compile sound/mamebsd only
+wab/tgui9680*|GPL-2 (Trident TGUI)
+diskimage/cd/cdd_libcdio.c|GPL-3 (libcdio)
+diskimage/cd/cdd_real.c|Win32 host CD access
+debugsnapshot.c|"All Rights Reserved" SHA-1 code
+sdl/*|SDL and libretro ports (incl. libretro-common)
+wx/*|wx port (incl. toml++)
+x/*|X port
+windows/*|Windows port
+win9x/*|Windows port
+i386hax/*|HAXM
+i286c/*|i286 core
+i286x/*|i286 core
+vst3sdk/*|VST3 SDK
+network/*|network is stubbed (SUPPORT_NET, SUPPORT_LGY98 undefined)
+zlib/*|zlib is not used
+EOF
+while IFS= read -r src; do
+	while IFS='|' read -r pat reason; do
+		# shellcheck disable=SC2254
+		case "$src" in $pat) fail "compiles $src ($reason)" ;; esac
+	done < "$TMP/forbidden-sources"
+done < "$TMP/sources"
+
+# ---- 2. defines -------------------------------------------------------------
+FORBIDDEN_DEFINES="SUPPORT_FPU_DOSBOX SUPPORT_FPU_DOSBOX2 SUPPORT_FPU_SOFTFLOAT
+SUPPORT_TRIDENT_TGUI SUPPORT_LIBCDIO SUPPORT_DEBUGSS SUPPORT_OGG SUPPORT_MP3
+SUPPORT_NVL_IMAGES SUPPORT_NET SUPPORT_LGY98 SUPPORT_PNG"
+REQUIRED_DEFINES="SUPPORT_FPU_SOFTFLOAT3 USE_MAME_BSD"
+for d in $FORBIDDEN_DEFINES; do
+	if grep -qxF "$d" "$TMP/defines" || grep -qE "\"$d(=[^\"]*)?\"" "$NP2A_ROOT/Package.swift"; then
+		fail "forbidden define $d is set in Package.swift"
+	fi
+	hits="$(grep -rlE "^[[:space:]]*#[[:space:]]*define[[:space:]]+$d([[:space:](]|\$)" "$NP2A_CORE/port" "$NP2A_CORE/include" 2>/dev/null || true)"
+	[ -z "$hits" ] || fail "forbidden define $d is set in: $hits"
+done
+for d in $REQUIRED_DEFINES; do
+	grep -qxF "$d" "$TMP/defines" || fail "required define $d is missing from NP2A-DEFINES"
+done
+
+# ---- 3. notices -------------------------------------------------------------
+NOTICES="$NP2A_ROOT/THIRD-PARTY-NOTICES.md"
+compiles() { grep -q "$1" "$TMP/sources"; }
+defined() { grep -qxF "$1" "$TMP/defines"; }
+
+# require_quote FILE [ENCODING]: every non-empty line of the upstream licence
+# FILE (trailing white space removed) must be a line of THIRD-PARTY-NOTICES.md.
+require_quote() {
+	local f="$NP2A_UPSTREAM/$1" missing=0 line
+	[ -f "$f" ] || { fail "licence file $1 not found upstream"; return; }
+	sed 's/[[:space:]]*$//' "$NOTICES" > "$TMP/notices"
+	iconv -f "${2:-CP932}" -t UTF-8 "$f" | sed 's/[[:space:]]*$//' | grep -v '^$' > "$TMP/quote" || true
+	while IFS= read -r line; do
+		grep -qxF -- "$line" "$TMP/notices" || missing=$((missing + 1))
+	done < "$TMP/quote"
+	[ "$missing" = 0 ] || fail "THIRD-PARTY-NOTICES.md misses $missing line(s) of $1"
+}
+
+if [ ! -f "$NOTICES" ]; then
+	fail "THIRD-PARTY-NOTICES.md is missing"
+else
+	require_quote LICENSES/LICENSE.TXT
+	require_quote LICENSE
+	compiles '^i386c/' && require_quote LICENSES/LICENSE-I386C.TXT
+	compiles '^i386c/ia32/instructions/fpu/' && require_quote LICENSES/LICENSE-I386C-FPU.TXT
+	compiles '^i386c/ia32/instructions/\(mmx\|sse\|ssse3\|sse2\|sse3\|sse4\|sse4a\)/' && require_quote LICENSES/LICENSE-I386C-SIMD.TXT
+	compiles '^i386c/ia32/instructions/fpu/softfloat3/' && require_quote LICENSES/softfloat3/COPYING.txt
+	compiles '^sound/mamebsd/' && require_quote LICENSES/mamebsd/LICENSE-MAME-BSD.TXT
+	{ defined SUPPORT_CL_GD5430 || compiles '^wab/cirrus_vga'; } && require_quote LICENSES/LICENSE-GD54XX.TXT
+	compiles '^lio/gcircle.c$' && require_quote LICENSES/LICENSE-LIO.TXT
+	compiles '^network/lgy98' && require_quote LICENSES/LICENSE-LGY98.TXT
+	if defined SUPPORT_VPCVHD; then
+		grep -qF "license: same as xnp2 (under the 2-clause BSD)" "$NOTICES" \
+			|| fail "THIRD-PARTY-NOTICES.md misses the fdd/hdd_vhd.h licence header"
+	fi
+fi
+
+# fmgen (compiled by default; NP2A_FMGEN=0 builds leave it out): its readme
+# must ship unmodified, with NP2kai's notes on its changes.
+if [ -n "$(np2a_list FMGEN-SOURCES)" ]; then
+	for f in fmgen_readme.txt fmgen_readme_kai.txt fmgen_readme_np21w.txt; do
+		if [ ! -f "$NP2A_ROOT/Notices/fmgen/$f" ]; then
+			fail "Notices/fmgen/$f is missing"
+		elif ! cmp -s "$NP2A_UPSTREAM/sound/fmgen/$f" "$NP2A_ROOT/Notices/fmgen/$f"; then
+			fail "Notices/fmgen/$f differs from upstream sound/fmgen/$f"
+		fi
+	done
+	grep -qF "Notices/fmgen" "$NOTICES" 2>/dev/null || fail "THIRD-PARTY-NOTICES.md does not point to Notices/fmgen"
+fi
+
+# ---- 4. symbols of built objects -------------------------------------------
+# symbol|upstream file or directory that defines it (and nothing NP2A compiles)
+cat > "$TMP/signatures" <<'EOF'
+_DB_FPU_FINIT|i386c/ia32/instructions/fpu/fpemul_dosbox.c
+_DB2_FPU_FINIT|i386c/ia32/instructions/fpu/fpemul_dosbox2.c
+_float32_add|i386c/ia32/instructions/fpu/softfloat
+_floatx80_add|i386c/ia32/instructions/fpu/softfloat
+_YM3812Init|sound/mame/fmopl.c
+_Y8950Init|sound/mame/fmopl.c
+_YMF262TimerOver|sound/mame/ymf262.c
+_YM_DELTAT_ADPCM_Write|sound/mame/ymdeltat.c
+_tgui_accel_read|wab/tgui9680.c
+_opencdio|diskimage/cd/cdd_libcdio.c
+_openrealcdd|diskimage/cd/cdd_real.c
+_calc_sha1_begin|debugsnapshot.c
+_debugsnapshot_save|debugsnapshot.c
+_np2net_reset|network/net.c
+_lgy98_reset|network/lgy98.c
+_i386hax_initialize|i386hax/haxcore.c
+_filestream_open|sdl/libretro/libretro-common
+EOF
+# Each signature must still be defined by its upstream file, or it proves nothing.
+while IFS='|' read -r sym where; do
+	grep -rqw -- "${sym#_}" "$NP2A_UPSTREAM/$where" 2>/dev/null \
+		|| fail "signature $sym no longer appears in upstream $where; update Scripts/check-licenses"
+done < "$TMP/signatures"
+
+if [ $# -gt 0 ]; then
+	printf '%s\n' "$@" > "$TMP/objects"
+else
+	find "$NP2A_ROOT/.build" -type f -name NP2Core.o 2>/dev/null > "$TMP/objects" || true
+fi
+nobj=0
+while IFS= read -r obj; do
+	[ -n "$obj" ] || continue
+	[ -f "$obj" ] || { fail "object not found: $obj"; continue; }
+	nobj=$((nobj + 1))
+	nm -U -j "$obj" 2>/dev/null | LC_ALL=C sort -u > "$TMP/defined"
+	while IFS='|' read -r sym where; do
+		grep -qxF -- "$sym" "$TMP/defined" && fail "${obj#"$NP2A_ROOT"/} defines $sym (from $where)"
+	done < "$TMP/signatures"
+	if grep -q '^__ZN2FM' "$TMP/defined"; then fm="with fmgen"; else fm="without fmgen"; fi
+	echo "symbols: ${obj#"$NP2A_ROOT"/} ($fm)"
+done < "$TMP/objects"
+[ "$nobj" -gt 0 ] || echo "symbols: no NP2Core.o under .build; build first to check symbols"
+
+# ---- 5. tracked ROM, font and disk image files -----------------------------
+if git -C "$NP2A_ROOT" rev-parse --git-dir > /dev/null 2>&1; then
+	bad="$(git -C "$NP2A_ROOT" ls-files | grep -iE '\.(rom|bmp|fnt|tmp|wav|sf2|d88|88d|d98|98d|fdi|fdd|hdm|xdf|dup|2hd|tfd|nfd|dcp|dcu|flp|fim|img|ima|hdi|nhd|thd|vhd|hdd|slh|iso|cue|ccd|mds|nrg|s0[0-9]|sav)$' || true)"
+	[ -z "$bad" ] || fail "git tracks ROM, font, sample or image files: $bad"
+fi
+
+if [ "$FAIL" != 0 ]; then
+	echo "check-licenses: FAILED" >&2
+	exit 1
+fi
+echo "check-licenses: OK ($(wc -l < "$TMP/sources" | tr -d ' ') upstream sources, $nobj object(s) checked)"

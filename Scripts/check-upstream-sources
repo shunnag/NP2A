@@ -1,0 +1,227 @@
+#!/bin/bash
+#
+# Scripts/check-upstream-sources
+#
+# Compares the core build in Package.swift with upstream NP2kai's CMake build
+# of the IA-32 core (np21kai) and fails on any difference that
+# Scripts/upstream-exclusions.txt does not explain:
+#
+#   - every source of NP2kai_common_sources and NP2kai_ia32_sources (globs
+#     expanded against Vendor/NP2kai) is either compiled (NP2A-UPSTREAM-SOURCES
+#     or NP2A-FMGEN-SOURCES in Package.swift) or excluded with a reason;
+#   - every compiled upstream source exists and is part of that CMake list or
+#     of an upstream port's list (the core files that ports such as wx and SDL
+#     add themselves, e.g. sound/opna.c);
+#   - every define of NP2kai_common_definitions, NP2kai_ia32_definitions and
+#     NP2kai_LinkBreak_definitions is in NP2A-DEFINES or dropped with a reason,
+#     and every NP2A define not in them is added with a reason;
+#   - no exclusion entry is stale or contradicts the build;
+#   - NP2KAI_GIT_HASH in port/include/np2a_upstream.h names the submodule HEAD.
+#
+# Usage: Scripts/check-upstream-sources [-v]
+#   -v   also list what matched which entry.
+# Exit status: 0 clean, 1 drift, 2 setup error.
+
+set -eo pipefail
+
+. "$(dirname "$0")/lib/lists.sh"
+np2a_check_tree
+
+VERBOSE=0
+case "${1:-}" in
+-v) VERBOSE=1 ;;
+"") ;;
+-h|--help) sed -n '3,24p' "$0"; exit 0 ;;
+*) np2a_die "unknown option: $1" ;;
+esac
+
+ALLOW="$NP2A_ROOT/Scripts/upstream-exclusions.txt"
+CMAKE="$NP2A_UPSTREAM/CMakeLists.txt"
+[ -f "$ALLOW" ] || np2a_die "missing $ALLOW"
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-check.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+FAIL=0
+fail() {
+	echo "drift: $*"
+	FAIL=1
+}
+
+# cmake_items VAR...
+#   Prints "kind<TAB>item" for each list(APPEND VAR ...) of the given variables:
+#   kind "file" for quoted paths and defines, "glob" or "rglob" for the
+#   patterns of the file(GLOB[_RECURSE] NP2kai_temp ...) that the list appends.
+#   Handles arguments spread over several lines.
+cmake_items() {
+	awk -v vars=" $* " '
+	function flush(   n, i, a, isvar) {
+		n = split(stmt, a, /[ \t]+/)
+		if (a[1] ~ /^file\((GLOB|GLOB_RECURSE)$/ && a[2] == "NP2kai_temp") {
+			tempkind = (a[1] ~ /RECURSE/) ? "rglob" : "glob"
+			temp = ""
+			for (i = 3; i <= n; i++) if (a[i] != "") temp = temp " " a[i]
+		} else if (a[1] == "list(APPEND" && index(vars, " " a[2] " ") > 0) {
+			for (i = 3; i <= n; i++) {
+				if (a[i] == "${NP2kai_temp}") {
+					m = split(temp, t, " ")
+					for (j = 1; j <= m; j++) print tempkind "\t" t[j]
+				} else if (a[i] != "") {
+					print "file\t" a[i]
+				}
+			}
+		}
+		stmt = ""
+	}
+	{
+		line = $0
+		sub(/#.*/, "", line)
+		if (stmt == "" && line !~ /^[ \t]*(file|list)\(/) next
+		stmt = stmt " " line
+		if (line ~ /\)[ \t]*$/) {
+			sub(/\)[ \t]*$/, "", stmt)
+			gsub(/"/, "", stmt)
+			gsub(/\$\{CMAKE_CURRENT_SOURCE_DIR\}\//, "", stmt)
+			sub(/^[ \t]+/, "", stmt)
+			flush()
+		}
+	}' "$CMAKE"
+}
+
+# expand: reads cmake_items output, prints upstream-relative source paths.
+expand() {
+	local kind item dir pat
+	while IFS="$(printf '\t')" read -r kind item; do
+		case "$kind" in
+		file) echo "$item" ;;
+		glob|rglob)
+			dir="${item%/*}"
+			pat="${item##*/}"
+			[ -d "$NP2A_UPSTREAM/$dir" ] || continue
+			if [ "$kind" = glob ]; then
+				(cd "$NP2A_UPSTREAM" && find "$dir" -maxdepth 1 -type f -name "$pat")
+			else
+				(cd "$NP2A_UPSTREAM" && find "$dir" -type f -name "$pat")
+			fi
+			;;
+		esac
+	done
+}
+
+cmake_items NP2kai_common_sources NP2kai_ia32_sources | expand | LC_ALL=C sort -u > "$TMP/cmake.txt"
+# Core files (outside the port directories) that upstream ports list themselves.
+cmake_items NP2kai_SDL_sources NP2kai_WX_sources NP2kai_X_sources NP2kai_libretro_sources \
+	| expand | grep -v -E '^(sdl|wx|x|windows)/' | LC_ALL=C sort -u > "$TMP/portlisted.txt"
+cmake_items NP2kai_common_definitions NP2kai_ia32_definitions NP2kai_LinkBreak_definitions \
+	| cut -f2 | LC_ALL=C sort -u > "$TMP/cmake-defines.txt"
+{ np2a_list UPSTREAM-SOURCES; np2a_list FMGEN-SOURCES; } | LC_ALL=C sort > "$TMP/ours.txt"
+np2a_list DEFINES | LC_ALL=C sort -u > "$TMP/our-defines.txt"
+
+[ -s "$TMP/cmake.txt" ] || np2a_die "could not read the source lists of $CMAKE"
+[ -s "$TMP/cmake-defines.txt" ] || np2a_die "could not read the definitions of $CMAKE"
+
+dups="$(uniq -d "$TMP/ours.txt")"
+[ -z "$dups" ] || fail "listed twice in Package.swift: $dups"
+
+# Exclusion entries: "<kind> <item> <reason...>".
+: > "$TMP/excl-src"; : > "$TMP/drop-def"; : > "$TMP/add-def"
+lineno=0
+while IFS= read -r line || [ -n "$line" ]; do
+	lineno=$((lineno + 1))
+	case "$line" in ''|'#'*) continue ;; esac
+	set -f
+	# shellcheck disable=SC2086
+	set -- $line
+	set +f
+	kind="$1"; item="${2:-}"
+	[ $# -ge 3 ] || { fail "upstream-exclusions.txt:$lineno: entry without a reason"; continue; }
+	case "$kind" in
+	exclude) echo "$item" >> "$TMP/excl-src" ;;
+	drop-define) echo "$item" >> "$TMP/drop-def" ;;
+	add-define) echo "$item" >> "$TMP/add-def" ;;
+	*) fail "upstream-exclusions.txt:$lineno: unknown kind '$kind'" ;;
+	esac
+done < "$ALLOW"
+
+# matches_exclusion PATH: prints the first exclusion pattern matching PATH.
+matches_exclusion() {
+	local pat
+	while IFS= read -r pat; do
+		# shellcheck disable=SC2254
+		case "$1" in $pat) echo "$pat"; return 0 ;; esac
+	done < "$TMP/excl-src"
+	return 1
+}
+
+# 1. Upstream sources: compiled or excluded.
+: > "$TMP/used-patterns"
+while IFS= read -r src; do
+	if grep -qxF "$src" "$TMP/ours.txt"; then
+		if pat="$(matches_exclusion "$src")"; then
+			fail "$src is compiled but excluded by '$pat'"
+		fi
+		continue
+	fi
+	if pat="$(matches_exclusion "$src")"; then
+		echo "$pat" >> "$TMP/used-patterns"
+		[ "$VERBOSE" = 0 ] || echo "excluded: $src ($pat)"
+	else
+		fail "upstream source not compiled and not excluded: $src"
+	fi
+done < "$TMP/cmake.txt"
+
+# 2. Compiled sources: present upstream and part of an upstream list.
+while IFS= read -r src; do
+	[ -f "$NP2A_UPSTREAM/$src" ] || { fail "compiled source missing upstream: $src"; continue; }
+	if grep -qxF "$src" "$TMP/cmake.txt"; then
+		continue
+	elif grep -qxF "$src" "$TMP/portlisted.txt"; then
+		[ "$VERBOSE" = 0 ] || echo "port-listed: $src"
+	else
+		fail "compiled source not in any upstream CMake list: $src"
+	fi
+done < "$TMP/ours.txt"
+
+# 3. Stale exclusions.
+while IFS= read -r pat; do
+	grep -qxF "$pat" "$TMP/used-patterns" || fail "stale exclusion (matches no excluded upstream source): $pat"
+done < "$TMP/excl-src"
+
+# 4. Defines.
+while IFS= read -r d; do
+	if grep -qxF "$d" "$TMP/our-defines.txt"; then
+		grep -qxF "$d" "$TMP/drop-def" && fail "define $d is set but listed as dropped"
+	elif ! grep -qxF "$d" "$TMP/drop-def"; then
+		fail "upstream define not set and not dropped: $d"
+	fi
+done < "$TMP/cmake-defines.txt"
+while IFS= read -r d; do
+	grep -qxF "$d" "$TMP/cmake-defines.txt" && continue
+	grep -qxF "$d" "$TMP/add-def" || fail "define not in upstream CMake and not listed as added: $d"
+done < "$TMP/our-defines.txt"
+while IFS= read -r d; do
+	grep -qxF "$d" "$TMP/cmake-defines.txt" || fail "stale drop-define (not an upstream define): $d"
+	grep -qxF "$d" "$TMP/our-defines.txt" && fail "stale drop-define (it is set): $d"
+done < "$TMP/drop-def"
+while IFS= read -r d; do
+	grep -qxF "$d" "$TMP/our-defines.txt" || fail "stale add-define (not set): $d"
+	grep -qxF "$d" "$TMP/cmake-defines.txt" && fail "stale add-define (upstream sets it too): $d"
+done < "$TMP/add-def"
+
+# 5. Upstream revision recorded for the core.
+head="$(git -C "$NP2A_UPSTREAM" rev-parse --short=7 HEAD 2>/dev/null || true)"
+recorded="$(sed -n 's/^#define[[:space:]]*NP2KAI_GIT_HASH[[:space:]]*"\(.*\)"/\1/p' "$NP2A_CORE/port/include/np2a_upstream.h")"
+if [ -z "$head" ]; then
+	np2a_die "cannot read the HEAD of Vendor/NP2kai"
+elif [ "$recorded" != "$head" ]; then
+	fail "np2a_upstream.h records NP2KAI_GIT_HASH \"$recorded\" but Vendor/NP2kai is at $head"
+fi
+
+n_cmake=$(wc -l < "$TMP/cmake.txt" | tr -d ' ')
+n_ours=$(wc -l < "$TMP/ours.txt" | tr -d ' ')
+n_excl=$(LC_ALL=C sort -u "$TMP/used-patterns" | wc -l | tr -d ' ')
+if [ "$FAIL" != 0 ]; then
+	echo "check-upstream-sources: FAILED (see drift lines above)" >&2
+	exit 1
+fi
+echo "check-upstream-sources: OK ($n_ours compiled, $n_cmake in upstream CMake, $n_excl exclusion entries in use, upstream $head)"
