@@ -23,8 +23,6 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
-				"NP2A-Debug.entitlements",
-				NP2A.entitlements,
 			);
 			target = A2A000000000000000000005 /* NP2A */;
 		};
@@ -62,6 +60,14 @@
 			);
 			sourceTree = "<group>";
 		};
+		A2A000000000000000000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A2A000000000000000000004 /* NP2A.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
 		A2A000000000000000000018 /* Notices (bundled) */ = {
 			isa = PBXGroup;
 			children = (
@@ -69,14 +75,6 @@
 				A2A000000000000000000015 /* Notices */,
 			);
 			name = "Notices (bundled)";
-			sourceTree = "<group>";
-		};
-		A2A000000000000000000002 /* Products */ = {
-			isa = PBXGroup;
-			children = (
-				A2A000000000000000000004 /* NP2A.app */,
-			);
-			name = Products;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
