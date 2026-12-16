@@ -391,11 +391,15 @@ echoes typed characters on row 14, and with `--tone` starts the beeper.
 
 ## Build and test the package
 
-    git submodule update --init Vendor/NP2kai   # do not init its nested submodules
+    git submodule update --init Vendor/NP2kai   # its own submodules are not needed
     swift build
     swift test
     swift run np2a-headless --frames 600 --output /tmp/boot.png
     swift build --triple arm64-apple-ios27.3 --sdk "$(xcrun --sdk iphoneos --show-sdk-path)" --target NP2Kit
+
+A clone made with `git clone --recurse-submodules` works too: the package
+excludes NP2kai's own submodules (the VST3 SDK and CMake modules), so none of
+their files is compiled or bundled.
 
 `np2a-headless --help` lists the options. By default it uses a throw-away base
 directory under the temporary directory, so it never writes into the

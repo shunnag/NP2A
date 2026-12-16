@@ -7,6 +7,7 @@
 // Scripts/check-licenses and Scripts/port-contract read the marked arrays, so
 // keep them as plain one-entry-per-line string literals.
 
+import Foundation
 import PackageDescription
 
 // fmgen (cisc's licence: free redistribution, consent needed for commercial
@@ -769,6 +770,28 @@ let coreCXXSettings: [CXXSetting] =
     defines.map { let d = splitDefine($0); return .define(d.name, to: d.value) } +
     silencedWarnings.map { .disableWarning($0) }
 
+// Upstream's own submodules (Vendor/NP2kai/.gitmodules: the VST3 SDK and
+// CMake modules) are not needed: NP2A compiles none of their files. A clone
+// made with "git clone --recurse-submodules" checks them out inside the
+// NP2Core target's directory, where SwiftPM would take the VST3 SDK's
+// storyboards, asset catalogues and .lproj folders for resources of NP2Core
+// (and bundle them), so the target excludes every path that file names.
+// SwiftPM warns about an exclude that does not exist, so only the paths
+// present are listed: an uninitialised submodule is an empty directory, and
+// one without a commit in upstream's tree is absent.
+let upstreamSubmodules: [String] = {
+    let target = Context.packageDirectory + "/Sources/NP2Core/"
+    guard let text = try? String(contentsOfFile: target + "upstream/.gitmodules", encoding: .utf8) else {
+        return []
+    }
+    return text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+        let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count == 2, parts[0] == "path", !parts[1].isEmpty else { return nil }
+        return "upstream/" + parts[1]
+    }
+    .filter { FileManager.default.fileExists(atPath: target + $0) }
+}()
+
 let package = Package(
     name: "NP2A",
     platforms: [.macOS("27.3"), .iOS("27.3")],
@@ -783,6 +806,7 @@ let package = Package(
         .target(
             name: "NP2Core",
             path: "Sources/NP2Core",
+            exclude: upstreamSubmodules,
             sources: upstreamSources.map { "upstream/" + $0 }
                 + (withFmgen ? fmgenSources.map { "upstream/" + $0 } : [])
                 + (withSB16 ? sb16Sources.map { "upstream/" + $0 } : [])

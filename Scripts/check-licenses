@@ -5,7 +5,8 @@
 # Licence hygiene for the NP2A build. Fails when:
 #
 #   - Package.swift compiles an upstream source on the forbidden list below
-#     (GPL, SoftFloat 2c, "all rights reserved", or code NP2A leaves out);
+#     (GPL, SoftFloat 2c, "all rights reserved", or code NP2A leaves out) or
+#     inside one of upstream's own submodules (Vendor/NP2kai/.gitmodules);
 #   - a forbidden define is set in Package.swift or in the port sources, or a
 #     define that selects a permissive replacement is missing;
 #   - THIRD-PARTY-NOTICES.md lacks a line of a licence text it must quote for
@@ -25,7 +26,7 @@ set -eo pipefail
 . "$(dirname "$0")/lib/lists.sh"
 np2a_check_tree
 
-case "${1:-}" in -h|--help) sed -n '3,21p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '3,22p' "$0"; exit 0 ;; esac
 
 FAIL=0
 fail() {
@@ -63,6 +64,14 @@ vst3sdk/*|VST3 SDK
 network/*|network is stubbed (SUPPORT_NET, SUPPORT_LGY98 undefined)
 zlib/*|zlib is not used
 EOF
+# Upstream's own submodules (VST3 SDK, CMake modules): never compiled, and
+# excluded from the NP2Core target in Package.swift.
+if [ -f "$NP2A_UPSTREAM/.gitmodules" ]; then
+	git config -f "$NP2A_UPSTREAM/.gitmodules" --get-regexp '^submodule\..*\.path$' \
+		| while read -r _ path; do echo "$path/*|submodule of upstream ($path)"; done >> "$TMP/forbidden-sources" || true
+	grep -q '|submodule of upstream (' "$TMP/forbidden-sources" \
+		|| fail "cannot read upstream's submodules from Vendor/NP2kai/.gitmodules"
+fi
 while IFS= read -r src; do
 	while IFS='|' read -r pat reason; do
 		# shellcheck disable=SC2254
