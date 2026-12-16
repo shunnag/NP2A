@@ -104,7 +104,9 @@ struct DrivesPane: View {
                 .foregroundStyle(path.isEmpty ? .secondary : .primary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help(problem.map { "\($0.title): \(path)\n\($0.help)" } ?? path)
+        // The whole path (the row shows the file name, and the problem row
+        // under it why NP2A cannot open it).
+        .help(problem.map { "\($0.title)\n\(path)" } ?? path)
         Button("Choose…") {
             model.chooseHardDisk(slot: slot, from: SettingsWindowLayout.shared.window,
                                  near: problem == nil ? nil : path)
@@ -119,25 +121,21 @@ struct DrivesPane: View {
         .accessibilityLabel("Remove image")
     }
 
-    /// Under a slot whose image NP2A cannot open: why, and the way to
-    /// choose the file (which also gives NP2A access to it).
+    /// Under a slot whose image NP2A cannot open: why, and what to do (the
+    /// slot's Choose… button then starts at the file's folder, and choosing
+    /// the file gives NP2A access to it).
     @ViewBuilder
     private func problemRow(_ slot: DiskSlot) -> some View {
-        if let problem = model.hardDiskProblems[slot], let path = model.hardDisks[slot] {
-            VStack(alignment: .leading, spacing: 6) {
-                Label {
-                    Text(problem.help)
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.yellow)
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                Button("Choose “\(DriveNames.fileName(path))”…") {
-                    model.chooseHardDisk(slot: slot, from: SettingsWindowLayout.shared.window, near: path)
-                }
+        if let problem = model.hardDiskProblems[slot], model.hardDisks[slot] != nil {
+            Label {
+                Text(problem.help)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.yellow)
             }
+            .font(.callout)
+            .foregroundStyle(.secondary)
         }
     }
 }

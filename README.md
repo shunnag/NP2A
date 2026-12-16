@@ -74,8 +74,10 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   Input > SHIFT locks when pressed is on. CTRL and GRPH can latch too, and
   the status bar shows the latched keys. Caps Lock follows the Mac's Caps
   Lock; Machine > Kana Lock sets the カナ lock. Machine > Send Key sends
-  STOP, COPY, HELP, CTRL+GRPH+DEL (the Windows version's Send Ctrl+Alt+Del)
-  and other keys a Mac keyboard lacks. Edit > Paste as
+  STOP, COPY, HELP, “_” (SHIFT and the ろ key), CTRL+GRPH+DEL and other keys
+  a Mac keyboard lacks. CTRL+GRPH+DEL presses the three keys, as the Windows
+  version's Send Ctrl+Alt+Del does; whether the machine restarts is up to the
+  software it runs, and NP2A's built-in BIOS does not. Edit > Paste as
   Keystrokes (⌥⌘V) types the clipboard's ASCII text.
 - **Mouse:** Machine > Capture Mouse (⇧⌘M) or a click on the screen captures
   the mouse; ⇧⌘M or switching to another app releases it. The status bar

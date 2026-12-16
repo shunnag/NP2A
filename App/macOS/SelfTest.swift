@@ -661,6 +661,7 @@ enum SelfTest {
         // Window sizing with the status bar, after the timed run, and what
         // the bar's sampler saw during it.
         var statusBar = await statusBarCheck(session: session, failures: &failures)
+        statusBar["message"] = await statusMessageCheck(failures: &failures)
         statusBar["sampler"] = [
             "samples": statusSampler.sampleCount,
             "speedPercent": statusSampler.speedPercent,
@@ -1304,6 +1305,97 @@ enum SelfTest {
             failures.append("status bar check: a click on the bar reaches the screen view")
         }
         report["shown"] = true
+        return report
+    }
+
+    /// The status bar's message in the room the items leave
+    /// (StatusMessageSlot), in bars as wide as the window at several sizes:
+    /// a notice whose detail does not fit whole shows as much of it as fits,
+    /// cut short at the end and filling the room, not the title alone (GUI
+    /// pass 4: a resume notice showed only its title in a bar with room to
+    /// spare); one that fits shows whole. Also the notice's lines joined
+    /// into one (Notice.singleLine: no space after a full-width 。).
+    private static func statusMessageCheck(failures: inout [String]) async -> [String: Any] {
+        var report: [String: Any] = [:]
+        let japanese = Notice.singleLine("「a.hdi」が変わりました。\n\nディスクを守るため。")
+        let english = Notice.singleLine("A changed.\n\nTo protect\nthe disks")
+        report["singleLine"] = [japanese, english]
+        if japanese != "「a.hdi」が変わりました。ディスクを守るため。" || english != "A changed. To protect the disks" {
+            failures.append("status bar message: lines joined as \(japanese) / \(english)")
+        }
+
+        let probe = StatusMessageProbe()
+        let sampler = StatusBarSampler()
+        func bar(_ message: StatusMessage) -> some View {
+            StatusBarContent(message: message,
+                             floppies: [FloppyStatus(drive: 0, name: "Disk.hdm"), FloppyStatus(drive: 1, name: nil)],
+                             cd: CDStatus(name: nil), hardDisks: ["IDE #0: a.hdi"],
+                             audio: AudioStatus(sampleRate: 44_100, isMuted: false, isUnavailable: false),
+                             isRunning: true, mouse: MouseStatus(isCaptured: false, clickToCapture: true),
+                             sampler: sampler)
+                .frame(height: StatusBarMetrics.height)
+                .environment(\.statusMessageProbe, probe)
+        }
+        // A sample longer than any bar (the alert's text), and the line the
+        // bar shows after a resume refused because an image changed.
+        let line = "“hd10-moved.nhd” (IDE #0) changed after NP2A saved the machine’s state."
+        let long = StatusMessage(id: "long", symbol: "exclamationmark.triangle",
+                                 title: String(localized: "Could Not Resume"),
+                                 detail: Notice.singleLine(AppModel.imagesChangedMessage([line])),
+                                 isProminent: true, isWarning: true)
+        let refused = StatusMessage(id: "refused", symbol: "exclamationmark.triangle",
+                                    title: String(localized: "Could Not Resume"),
+                                    detail: AppModel.imagesChangedStatusLine, isProminent: true, isWarning: true)
+        let short = StatusMessage(id: "short", symbol: "checkmark.circle", title: "State Saved",
+                                  detail: "Saved to slot 1.", isProminent: true)
+        var cases: [[String: Any]] = []
+        for (name, message, width) in [("long, 1280 pt", long, 1280.0), ("long, 960 pt", long, 960.0),
+                                       ("long, 640 pt", long, 640.0), ("short, 960 pt", short, 960.0),
+                                       ("resume refused, 960 pt", refused, 960.0)] {
+            probe.clear()
+            let hosting = NSHostingView(rootView: bar(message))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: StatusBarMetrics.height),
+                                  styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = hosting
+            var last: [StatusMessageProbe.Part: CGFloat] = [:]
+            for step in 0..<50 {
+                hosting.layoutSubtreeIfNeeded()
+                window.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(20))
+                if step >= 5, probe.widths == last, probe.widths[.slot] != nil { break }
+                last = probe.widths
+            }
+            window.contentView = nil
+            window.close()
+            let widths = probe.widths
+            let slot = widths[.slot] ?? 0, label = widths[.label] ?? 0
+            let title = widths[.title] ?? 0, detail = widths[.detail]
+            cases.append(["case": name, "form": probe.form?.rawValue ?? "none", "slot": slot, "label": label,
+                          "title": title, "detail": detail ?? 0])
+            guard widths[.slot] != nil, widths[.label] != nil else {
+                failures.append("status bar message \(name): nothing measured (\(widths))")
+                continue
+            }
+            // The title, the symbol and the gaps, then at least the least
+            // of the detail worth showing: the detail must be there.
+            let roomForDetail = slot - title - 30 >= StatusMessageLabel.minimumDetailWidth
+            if roomForDetail, detail == nil {
+                failures.append("status bar message \(name): the detail is left out in a \(Int(slot)) pt room "
+                                + "(title \(Int(title)) pt, form \(probe.form?.rawValue ?? "none"))")
+            }
+            if probe.form == .cutDetail, label < slot - 1 {
+                failures.append("status bar message \(name): the cut detail leaves room unused "
+                                + "(label \(Int(label)) of \(Int(slot)) pt)")
+            }
+            if label > slot + 1 {
+                failures.append("status bar message \(name): the label (\(Int(label)) pt) is wider than its room (\(Int(slot)) pt)")
+            }
+            if message.id == "short", probe.form != .full {
+                failures.append("status bar message \(name): a message that fits shows as \(probe.form?.rawValue ?? "none")")
+            }
+        }
+        report["cases"] = cases
         return report
     }
 

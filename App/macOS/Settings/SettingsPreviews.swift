@@ -91,10 +91,8 @@ private struct PanePage: View {
     let model = previewModel()
     model.setHardDiskForPreview("/Users/Shared/PC-98/Imported.hdi", slot: .ide(0), problem: .noAccess)
     return VStack(alignment: .leading) {
-        Menu {
+        Menu(DriveNames.withWarning(DriveNames.slot(.ide(0), path: "/Users/Shared/PC-98/Imported.hdi"))) {
             HardDiskSlotMenuContent(model: model, slot: .ide(0))
-        } label: {
-            Label(DriveNames.slot(.ide(0), path: "/Users/Shared/PC-98/Imported.hdi"), systemImage: "exclamationmark.triangle")
         }
         .fixedSize()
         HardDiskSlotMenuContent(model: model, slot: .ide(0))
@@ -158,7 +156,6 @@ private struct PanePage: View {
 }
 
 #Preview("Advanced, Locked Rows") { SettingsPreview(.advanced, search: "PC-9821") }
-
 #Preview("Machine, Start-up Test Off") {
     PanePage(.machine, page: 0, model: previewModel { $0[bool: "ITF_WORK"] = false })
 }

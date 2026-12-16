@@ -124,8 +124,12 @@ struct HardDiskToolbarItem: View {
 
     var body: some View {
         let summary = model.hardDiskSummary
+        // A drive with a warning badge while NP2A cannot open an image (the
+        // menu marks which).
+        let icon = !model.hardDiskProblems.isEmpty ? "externaldrive.fill.trianglebadge.exclamationmark"
+            : summary.isEmpty ? "internaldrive" : "internaldrive.fill"
         DriveToolbarMenu(title: String(localized: "Hard Disk"),
-                         icon: .system(summary.isEmpty ? "internaldrive" : "internaldrive.fill"),
+                         icon: .system(icon),
                          help: summary.isEmpty ? String(localized: "No hard disk images")
                                                : summary.joined(separator: "\n"),
                          accessibilityLabel: Text("Hard Disk"),
@@ -188,6 +192,8 @@ struct VolumeControl: View {
 private struct ToolbarPreview: View {
     var displayMode: NSToolbar.DisplayMode = .iconOnly
     var smallSize = false
+    /// The hard disk item as while NP2A cannot open an image.
+    var hardDiskWarning = false
 
     private func floppy(_ title: String, _ icon: DriveIcon) -> some View {
         DriveToolbarMenu(title: title, icon: icon, help: title,
@@ -213,7 +219,9 @@ private struct ToolbarPreview: View {
                     floppy(String(localized: "FDD\(2)"), .floppy(drive: 1, hasDisk: false))
                 }
                 ToolbarItem {
-                    DriveToolbarMenu(title: String(localized: "Hard Disk"), icon: .system("internaldrive.fill"), help: "IDE #0: GAME.HDI",
+                    DriveToolbarMenu(title: String(localized: "Hard Disk"),
+                                     icon: .system(hardDiskWarning ? "externaldrive.fill.trianglebadge.exclamationmark" : "internaldrive.fill"),
+                                     help: "IDE #0: GAME.HDI",
                                      accessibilityLabel: Text(verbatim: "Hard Disk"), accessibilityValue: Text(verbatim: "")) {
                         Button("Open…") {}
                     }
@@ -271,4 +279,8 @@ private struct ToolbarModeSetter: NSViewRepresentable {
 
 #Preview("Toolbar, Small") {
     ToolbarPreview(displayMode: .iconOnly, smallSize: true)
+}
+
+#Preview("Toolbar, Hard Disk Warning") {
+    ToolbarPreview(displayMode: .iconOnly, hardDiskWarning: true)
 }

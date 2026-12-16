@@ -177,6 +177,28 @@ public final class BookmarkStore {
         }
     }
 
+    /// The folder an open panel starts in to choose the file at path again:
+    /// the file's folder, or, where that is gone, the nearest folder above
+    /// it that is there. A folder NP2A may not look into counts as there
+    /// (the sandbox hides it from NP2A, not from the panel). The file's
+    /// folder when no folder above it is found either.
+    public nonisolated static func panelFolder(for path: String) -> URL {
+        let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
+        var candidate = folder
+        while candidate.path != "/" {
+            if mayBeFolder(candidate.path) { return candidate }
+            candidate.deleteLastPathComponent()
+        }
+        return folder
+    }
+
+    /// Whether path names a folder, or something NP2A may not look at.
+    nonisolated static func mayBeFolder(_ path: String) -> Bool {
+        var info = stat()
+        if stat(path, &info) == 0 { return info.st_mode & S_IFMT == S_IFDIR }
+        return errno != ENOENT && errno != ENOTDIR
+    }
+
     /// Whether the image can be opened for writing; inserting falls back to
     /// read-only otherwise.
     public nonisolated static func isWritable(_ url: URL) -> Bool {
@@ -200,17 +222,29 @@ public final class BookmarkStore {
     }
 
     /// Resolves every remembered mount and starts access to it. Returns the
-    /// URLs by slot; slots whose files are gone are forgotten.
+    /// URLs by slot. Floppy and CD-ROM slots whose files are gone are
+    /// forgotten, and their bookmarks follow a moved file. A hard disk slot
+    /// keeps its bookmark until the slot changes (setMounted), and one
+    /// renewed because its file moved keeps the path the image was chosen
+    /// at: np2a.ini names that path, and the bookmark tells that NP2A chose
+    /// the image there (a file not there then was moved or deleted, not
+    /// left without access).
     public func restoreMounted() -> [MountSlot: URL] {
         var result: [MountSlot: URL] = [:]
         for (key, bookmark) in mounted {
             guard let slot = MountSlot(key: key) else { continue }
             guard let (url, stale) = Self.resolve(bookmark) else {
+                if case .hardDisk = slot { continue }
                 mounted.removeValue(forKey: key)
                 continue
             }
             beginAccess(url, for: slot)
-            if stale, let refreshed = try? Self.bookmark(for: url, kind: bookmark.kind) {
+            if stale, case .hardDisk = slot {
+                if let data = try? Self.makeBookmark(for: url) {
+                    mounted[key] = DiskBookmark(id: bookmark.id, name: bookmark.name, path: bookmark.path,
+                                                kind: bookmark.kind, data: data)
+                }
+            } else if stale, let refreshed = try? Self.bookmark(for: url, kind: bookmark.kind) {
                 mounted[key] = refreshed
             }
             result[slot] = url

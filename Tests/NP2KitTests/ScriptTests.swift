@@ -113,6 +113,19 @@ struct ScriptTests {
         #expect(events.map(\.1) == [true, true, true, false, false, false])
     }
 
+    @MainActor
+    @Test func sendsUnderscoreWithShift() async throws {
+        // The ろ key types “_” only with SHIFT (the BIOS's key table), so
+        // Send Key > _ presses SHIFT with it, as paste does.
+        let key = try #require(SendableKey.all.first { $0.name == "_" })
+        var events: [(UInt8, Bool)] = []
+        let keyboard = KeyboardController(mapping: KeyMapping(layout: .jis)) { events.append(($0, $1)) }
+        await keyboard.tap(key.code, modifiers: key.modifiers, holdFor: .zero)
+        #expect(events.map(\.0) == [PC98Key.shift, PC98Key.underscore, PC98Key.underscore, PC98Key.shift])
+        #expect(events.map(\.1) == [true, true, false, false])
+        #expect(TextKeystrokes.strokes(for: "_").map(\.code) == [key.code])
+    }
+
     @Test func measuresAudioLevels() {
         var meter = AudioLevelMeter()
         meter.add([Int16](repeating: 0, count: 100), window: 0)

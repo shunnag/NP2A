@@ -76,7 +76,9 @@ struct MainWindowView: View {
                 ForEach(notice.actions) { action in
                     Button(action.title) {
                         model.alert = nil
-                        action.perform()
+                        // Once the alert has gone (a panel it opens is a
+                        // sheet on this window).
+                        model.perform(action)
                     }
                 }
             } message: { notice in
@@ -84,12 +86,11 @@ struct MainWindowView: View {
             }
             // Machine > Reset… (the Settings window's Reset Now asks the same).
             .modifier(ResetConfirmation(isPresented: $model.confirmReset, model: model))
-            // Here the reset is NP2A's suggestion, not what the person chose
-            // (attaching a disk), so Reset Now keeps the destructive style and
-            // is not the default; no button is, so that Return cannot reset
-            // by accident. Esc chooses Later.
+            // After a hard disk change, as Machine > Reset… asks: Reset Now is
+            // the default button (Return), Later the cancel button (Esc).
             .confirmationDialog(model.hardDiskResetTitle, isPresented: $model.confirmResetAfterAttach) {
-                Button("Reset Now", role: .destructive) { model.reset() }
+                Button("Reset Now") { model.reset() }
+                    .keyboardShortcut(.defaultAction)
                 Button("Later", role: .cancel) {}
             } message: {
                 Text("Hard disk changes take effect when the machine is reset. Unsaved work in the emulated machine will be lost if you reset now.")

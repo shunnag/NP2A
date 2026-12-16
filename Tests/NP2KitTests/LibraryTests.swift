@@ -91,6 +91,69 @@ struct LibraryTests {
         #expect(BookmarkStore.isWritable(images[0]))
     }
 
+    /// A configured hard disk image that moved or was deleted keeps its
+    /// slot's bookmark and the path it was chosen at (np2a.ini's path), so
+    /// that NP2A can tell it from a path it never had access to; a floppy
+    /// that is gone is forgotten.
+    @MainActor
+    @Test func mountedHardDiskKeepsItsPath() throws {
+        let base = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let suite = "np2a-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let moved = base.appending(path: "moved.hdi")
+        let deleted = base.appending(path: "deleted.nhd")
+        let floppy = base.appending(path: "gone.d88")
+        let movedFloppy = base.appending(path: "moved.hdm")
+        for url in [moved, deleted, floppy, movedFloppy] {
+            try Data(count: 16).write(to: url)
+        }
+        let store = BookmarkStore(defaults: defaults)
+        store.setMounted(moved, slot: .hardDisk(.ide(0)), kind: .hardDisk)
+        store.setMounted(deleted, slot: .hardDisk(.scsi(1)), kind: .hardDisk)
+        store.setMounted(floppy, slot: .floppy(0), kind: .floppy)
+        store.setMounted(movedFloppy, slot: .floppy(1), kind: .floppy)
+        let destination = base.appending(path: "elsewhere.hdi")
+        try FileManager.default.moveItem(at: moved, to: destination)
+        try FileManager.default.removeItem(at: deleted)
+        try FileManager.default.removeItem(at: floppy)
+        let floppyDestination = base.appending(path: "elsewhere.hdm")
+        try FileManager.default.moveItem(at: movedFloppy, to: floppyDestination)
+
+        let reloaded = BookmarkStore(defaults: defaults)
+        let restored = reloaded.restoreMounted()
+        defer { reloaded.endAllAccess() }
+        #expect(restored[.hardDisk(.ide(0))]?.lastPathComponent == "elsewhere.hdi", "the bookmark follows the file")
+        #expect(reloaded.mountedBookmark(.hardDisk(.ide(0)))?.path == moved.path)
+        #expect(restored[.hardDisk(.scsi(1))] == nil)
+        #expect(reloaded.mountedBookmark(.hardDisk(.scsi(1)))?.path == deleted.path)
+        #expect(reloaded.mountedBookmark(.floppy(0)) == nil)
+        // A floppy's bookmark follows the file, as before.
+        #expect(restored[.floppy(1)]?.lastPathComponent == "elsewhere.hdm")
+        #expect(reloaded.mountedBookmark(.floppy(1)).map { URL(fileURLWithPath: $0.path).lastPathComponent }
+                == floppyDestination.lastPathComponent)
+        // Kept across another launch too.
+        #expect(BookmarkStore(defaults: defaults).mountedBookmark(.hardDisk(.scsi(1)))?.path == deleted.path)
+        reloaded.setMounted(nil, slot: .hardDisk(.scsi(1)), kind: .hardDisk)
+        #expect(reloaded.mountedBookmark(.hardDisk(.scsi(1))) == nil)
+    }
+
+    /// The folder the open panel starts in to choose an image again: the
+    /// image's, or the nearest one above it that is there.
+    @Test func panelFolder() throws {
+        let base = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let folder = base.appending(path: "disks", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(count: 1).write(to: base.appending(path: "file"))
+        #expect(BookmarkStore.panelFolder(for: folder.appending(path: "gone.hdi").path).path == folder.path)
+        #expect(BookmarkStore.panelFolder(for: folder.appending(path: "a/b/gone.hdi").path).path == folder.path)
+        #expect(BookmarkStore.panelFolder(for: base.appending(path: "file/gone.hdi").path).path == base.path,
+                "a file is no folder")
+        #expect(BookmarkStore.panelFolder(for: "/gone.hdi").path == "/")
+    }
+
     /// The Advanced pane edits some typed settings (the clock multiplier,
     /// the memory size) by key: the generic accessors reach their
     /// properties, and a change shows up as a change of that key.

@@ -166,7 +166,9 @@ public struct SendableKey: Sendable, Hashable, Identifiable {
         SendableKey("vf4", PC98Key.vf4),
         SendableKey("vf5", PC98Key.vf5),
         SendableKey("¥", PC98Key.yen),
-        SendableKey("_", PC98Key.underscore),
+        // The ろ key types “_” only with SHIFT (the BIOS's key table; the
+        // Windows version's paste presses SHIFT for it too).
+        SendableKey("_", PC98Key.underscore, modifiers: [PC98Key.shift]),
         SendableKey("CTRL+XFER", PC98Key.xfer, modifiers: [PC98Key.control]),
         SendableKey("SHIFT+STOP", PC98Key.stop, modifiers: [PC98Key.shift]),
         SendableKey("CTRL+STOP", PC98Key.stop, modifiers: [PC98Key.control]),

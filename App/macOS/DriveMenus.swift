@@ -51,6 +51,12 @@ enum DriveNames {
     static func fileName(_ path: String) -> String {
         URL(fileURLWithPath: path).lastPathComponent
     }
+
+    /// A menu title with a warning sign after it (text presentation, so
+    /// that it takes the menu's colour).
+    static func withWarning(_ title: String) -> String {
+        "\(title) \u{26A0}\u{FE0E}"
+    }
 }
 
 /// A floppy drive: open, recent images, eject, write protection (Windows:
@@ -90,17 +96,11 @@ struct HardDiskMenuContent: View {
         ForEach(model.hardDiskMenuEntries) { entry in
             switch entry {
             case .hardDisk(let slot):
+                // A warning sign in the title where NP2A cannot open the
+                // image: the menu bar drops a submenu's symbol.
                 let title = DriveNames.slot(slot, path: model.hardDisks[slot])
-                if model.hardDiskProblems[slot] != nil {
-                    Menu {
-                        HardDiskSlotMenuContent(model: model, slot: slot)
-                    } label: {
-                        Label(title, systemImage: "exclamationmark.triangle")
-                    }
-                } else {
-                    Menu(title) {
-                        HardDiskSlotMenuContent(model: model, slot: slot)
-                    }
+                Menu(model.hardDiskProblems[slot] == nil ? title : DriveNames.withWarning(title)) {
+                    HardDiskSlotMenuContent(model: model, slot: slot)
                 }
             case .cd(let unit):
                 if includesCD {
@@ -167,7 +167,7 @@ struct HardDiskSlotMenuContent: View {
         Divider()
         Button("Remove") { model.attachHardDisk(nil, slot: slot) }
             .disabled(model.hardDisks[slot] == nil)
-        if model.changedHardDiskSlots.contains(slot) {
+        if model.isHardDiskChangePending(slot) {
             Divider()
             Text("Changes take effect when the machine is reset.")
         }

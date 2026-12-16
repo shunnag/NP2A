@@ -35,8 +35,17 @@ struct Notice: Identifiable, Equatable {
         message.isEmpty ? title : "\(title) — \(Self.singleLine(message))"
     }
 
+    /// The lines joined with a space, but none after a full-width sentence
+    /// end (Japanese 。), which takes none.
     static func singleLine(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        var result = ""
+        for line in text.split(whereSeparator: \.isNewline) {
+            if let last = result.last, !"。！？」』）".contains(last) {
+                result += " "
+            }
+            result += line
+        }
+        return result
     }
 }
 
@@ -71,10 +80,10 @@ enum HardDiskProblem: Equatable {
 }
 
 /// A button of an alert (Notice.actions).
-struct NoticeAction: Identifiable {
+struct NoticeAction: Identifiable, Sendable {
     let id = UUID()
     var title: String
-    var perform: @MainActor () -> Void
+    var perform: @MainActor @Sendable () -> Void
 }
 
 /// Owns the session and everything around it: presentation, input, files,
@@ -93,8 +102,19 @@ final class AppModel {
     let gamepad: GamepadInput
     @ObservationIgnored private(set) var renderer: MetalScreenRenderer?
 
-    /// Modal alert (errors).
-    var alert: Notice?
+    /// Modal alert (errors). One at a time: presentAlert(_:) holds the
+    /// others back until the window is free (isFreeForAlert).
+    var alert: Notice? {
+        didSet {
+            if alert == nil, !queuedAlerts.isEmpty { showQueuedAlerts() }
+        }
+    }
+    @ObservationIgnored private var queuedAlerts: [Notice] = []
+    /// Shows the queued alerts in turn (showQueuedAlerts()).
+    @ObservationIgnored private var alertQueueTask: Task<Void, Never>?
+    /// Alert buttons and hard disk changes still at work (perform(_:),
+    /// attachHardDisk): no alert comes up meanwhile.
+    @ObservationIgnored private var alertBlockers = 0
     /// Information shown for a few seconds (post(_:)): in the status bar,
     /// or in the window subtitle while the bar is hidden.
     private(set) var notice: Notice?
@@ -140,8 +160,9 @@ final class AppModel {
     private(set) var ideTypes = MachineSettings().ideTypes
     /// Configured hard disk images NP2A cannot open (refreshDrives()).
     private(set) var hardDiskProblems: [DiskSlot: HardDiskProblem] = [:]
-    /// Hard disk slots changed since the last reset.
-    private(set) var changedHardDiskSlots: Set<DiskSlot> = []
+    /// Images the core could not open at the last start or reset, by slot
+    /// name (CoreMessage.hardDiskNotOpened; ResetTracker.imageNotOpened).
+    @ObservationIgnored private var unopenedHardDisks: [String: String] = [:]
     /// The last hard disk change removed an image (for the reset offer).
     private(set) var hardDiskRemoved = false
     /// What the New Disk sheet creates when it opens.
@@ -296,23 +317,44 @@ final class AppModel {
                     bookmarks.endAccess(for: .floppy(drive))
                     bookmarks.setMounted(nil, slot: .floppy(drive), kind: .floppy)
                 }
+                unopenedHardDisks = [:]
                 try? await session.reset()
             }
             await refreshDrives()
             await reloadSettings()
             recordReset()
-            var message = String(localized: "The saved state could not be used. The machine started afresh.")
             if case .imagesChanged(let changes) = outcome, !changes.isEmpty {
-                let lines = changes.prefix(4).map(Self.describe) + (changes.count > 4 ? ["…"] : [])
-                message = lines.joined(separator: "\n") + "\n\n"
-                    + String(localized: "To protect the disks, NP2A discarded the saved state and started the machine afresh.",
-                             comment: "After the lines that name the disk images that changed since the quit")
+                // Guarding the disks: an alert names the images, and the
+                // status bar says it in short. (It comes before the alerts
+                // of the core's messages, which wait for it.)
+                let lines = changes.prefix(8).map(Self.describe) + (changes.count > 8 ? ["…"] : [])
+                presentAlert(Notice(title: String(localized: "Could Not Resume"),
+                                    message: Self.imagesChangedMessage(lines),
+                                    isError: false, symbol: "exclamationmark.triangle", isWarning: true))
+                post(Notice(title: String(localized: "Could Not Resume"), message: Self.imagesChangedStatusLine,
+                            isError: false, symbol: "exclamationmark.triangle", isWarning: true))
+            } else {
+                post(Notice(title: String(localized: "Could Not Resume"),
+                            message: String(localized: "The saved state could not be used. The machine started afresh."),
+                            isError: false, symbol: "exclamationmark.triangle", isWarning: true))
             }
-            post(Notice(title: String(localized: "Could Not Resume"), message: message,
-                        isError: false, symbol: "exclamationmark.triangle", isWarning: true))
         case .none:
             recordReset()
         }
+    }
+
+    /// The alert's text when a resume found images changed: a line for each
+    /// (describe(_:)), then what NP2A did about it.
+    static func imagesChangedMessage(_ lines: [String]) -> String {
+        lines.joined(separator: "\n") + "\n\n"
+            + String(localized: "To protect the disks, NP2A discarded the saved state and started the machine afresh.",
+                     comment: "After the lines that name the disk images that changed since the quit")
+    }
+
+    /// The status bar's line then (the alert names the images).
+    static var imagesChangedStatusLine: String {
+        String(localized: "The disk images differ from when NP2A saved the state. The machine started afresh.",
+               comment: "Status bar, after Could Not Resume; an alert names the images")
     }
 
     /// One image a resume found changed, by its drive and file name.
@@ -440,6 +482,28 @@ final class AppModel {
         resetCount += 1
         guard settingsEditor.isLoaded else { return }
         resetTracker.machineWasReset(settings: settingsEditor.applied.values, images: imagesBySlotName)
+        // The machine runs without the images the core could not open (its
+        // message comes before or after this) and those NP2A cannot read.
+        for (slot, path) in unopenedHardDisks {
+            resetTracker.imageNotOpened(slot: slot, path: path)
+        }
+        for slot in hardDiskProblems.keys {
+            if let path = hardDisks[slot] {
+                resetTracker.imageNotOpened(slot: "\(slot)", path: path)
+            }
+        }
+    }
+
+    /// The core could not open the image at path in slot: the machine runs
+    /// without it.
+    private func hardDiskNotOpened(_ slot: DiskSlot, path: String) {
+        unopenedHardDisks["\(slot)"] = path
+        resetTracker.imageNotOpened(slot: "\(slot)", path: path)
+    }
+
+    /// Whether a change of slot's image waits for a reset.
+    func isHardDiskChangePending(_ slot: DiskSlot) -> Bool {
+        pendingResetChanges.contains("\(slot)")
     }
 
     /// Reads the machine settings from the core into the shared editor.
@@ -643,8 +707,8 @@ final class AppModel {
         if resetPending {
             lines.append(String(localized: "Some changes take effect when the machine is reset."))
         }
-        alert = Notice(title: String(localized: "Settings Imported"), message: lines.joined(separator: "\n"),
-                       isError: !rejected.isEmpty)
+        presentAlert(Notice(title: String(localized: "Settings Imported"), message: lines.joined(separator: "\n"),
+                            isError: !rejected.isEmpty))
     }
 
     /// Runs an alert as a sheet on the main window when it can.
@@ -744,8 +808,8 @@ final class AppModel {
     func reset() {
         Task {
             do {
+                unopenedHardDisks = [:]
                 try await session.reset()
-                changedHardDiskSlots = []
                 await refreshDrives()
                 // The BIOS writes the memory switches and the calendar
                 // offset follows the guest's clock.
@@ -855,7 +919,10 @@ final class AppModel {
         } else {
             bookmarks.endAccess(for: .hardDisk(slot))
         }
+        // No alert comes between the change and the question to reset.
+        alertBlockers += 1
         Task {
+            defer { alertBlockers -= 1 }
             do {
                 try await session.setHardDisk(slot, url: url)
                 if !preferences.doNotSaveSettings {
@@ -863,10 +930,14 @@ final class AppModel {
                 }
                 bookmarks.setMounted(url, slot: .hardDisk(slot), kind: .hardDisk)
                 if let url { bookmarks.addRecent(url, kind: .hardDisk) }
-                changedHardDiskSlots.insert(slot)
                 hardDiskRemoved = url == nil
                 await refreshDrives()
-                confirmResetAfterAttach = offerReset
+                // (After the slot's image has been read again, so that the
+                // pending reset does not show for a moment.)
+                resetTracker.imageChanged(slot: "\(slot)")
+                // Only where a reset would change something: removing an
+                // image the machine could not open changes nothing.
+                confirmResetAfterAttach = offerReset && isHardDiskChangePending(slot)
             } catch {
                 show(error)
             }
@@ -910,8 +981,11 @@ final class AppModel {
 
     /// Why NP2A cannot open the image at path in slot; nil when it can.
     /// The sandbox hides a file NP2A has no access to, so a file that is
-    /// not there and one NP2A may not open look alike unless NP2A could
-    /// open it before (a bookmark from choosing it) or can read its folder.
+    /// not there and one NP2A may not open look alike unless NP2A chose it
+    /// there (the slot's bookmark keeps that path, also after the file
+    /// moved or was deleted: BookmarkStore.restoreMounted) or can read its
+    /// folder. Without either, it is a path from imported settings or
+    /// np2a.ini, which NP2A was never given access to.
     func hardDiskProblem(_ slot: DiskSlot, path: String) -> HardDiskProblem? {
         let fileManager = FileManager.default
         guard !fileManager.isReadableFile(atPath: path) else { return nil }
@@ -1063,7 +1137,7 @@ final class AppModel {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.hardDiskTypes
         if let path {
-            panel.directoryURL = URL(fileURLWithPath: path)
+            panel.directoryURL = BookmarkStore.panelFolder(for: path)
             panel.message = String(localized: "Choose “\(DriveNames.fileName(path))” so that NP2A can open it for \(DriveNames.slot(slot)).")
         } else {
             panel.message = String(localized: "Choose a hard disk image for \(DriveNames.slot(slot)).")
@@ -1154,7 +1228,9 @@ final class AppModel {
         messageTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                if alert == nil, let message = session.takePendingMessage() {
+                // One alert at a time: the next message waits until the
+                // window is free and the alerts before it have shown.
+                if queuedAlerts.isEmpty, isFreeForAlert, let message = session.takePendingMessage() {
                     if case .machineReset(_, explained: true) = CoreMessage(message) {
                         // The message before it said so.
                         continue
@@ -1163,9 +1239,10 @@ final class AppModel {
                     if case .hardDiskNotOpened(let slot, _) = CoreMessage(message) {
                         await refreshDrives()
                         path = hardDisks[slot]
+                        if let path { hardDiskNotOpened(slot, path: path) }
                     }
                     let notice = notice(for: message, hardDiskPath: path)
-                    if message.level == .info { post(notice) } else { alert = notice }
+                    if message.level == .info { post(notice) } else { presentAlert(notice) }
                 }
                 try? await Task.sleep(for: .milliseconds(200))
             }
@@ -1258,7 +1335,67 @@ final class AppModel {
     }
 
     func show(_ title: String, _ message: String) {
-        alert = Notice(title: title, message: message, isError: true)
+        presentAlert(Notice(title: title, message: message, isError: true))
+    }
+
+    /// Shows notice as the alert: at once when the window is free, else
+    /// after the alerts before it, each once the window is free, so that
+    /// two never overlap.
+    func presentAlert(_ notice: Notice) {
+        if queuedAlerts.isEmpty, isFreeForAlert {
+            alert = notice
+        } else {
+            queuedAlerts.append(notice)
+            showQueuedAlerts()
+        }
+    }
+
+    /// Whether an alert may come up now: none is up, the main window shows
+    /// no sheet (an alert on its way out, an open panel, a question), no
+    /// question to reset is up and nothing an alert's button started is
+    /// still at work.
+    private var isFreeForAlert: Bool {
+        alert == nil && alertBlockers == 0 && !confirmReset && !confirmResetAfterAttach
+            && mainWindow?.attachedSheet == nil
+    }
+
+    /// Shows the queued alerts in turn, each once the window is free (for
+    /// as long as that takes: an open panel can stay up for minutes).
+    private func showQueuedAlerts() {
+        guard alertQueueTask == nil else { return }
+        alertQueueTask = Task { [weak self] in
+            while let self, !queuedAlerts.isEmpty {
+                if isFreeForAlert {
+                    alert = queuedAlerts.removeFirst()
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            self?.alertQueueTask = nil
+        }
+    }
+
+    /// Runs an alert's button once the alert has gone: a panel it opens is
+    /// then a sheet on the main window, not a window of its own beside the
+    /// alert. Until the button's work is done (a panel run as a window of
+    /// its own included), no other alert comes up.
+    func perform(_ action: NoticeAction) {
+        alertBlockers += 1
+        afterSheet { [weak self] in
+            action.perform()
+            self?.alertBlockers -= 1
+        }
+    }
+
+    /// Runs body once the main window shows no sheet (an alert on its way
+    /// out), or after two seconds at most.
+    private func afterSheet(_ body: @escaping @MainActor @Sendable () -> Void) {
+        Task { [weak self] in
+            for _ in 0..<100 {
+                guard let window = self?.mainWindow, window.attachedSheet != nil else { break }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            body()
+        }
     }
 
     func show(_ error: any Error) {

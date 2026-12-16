@@ -225,17 +225,25 @@ struct BoardOptionsSheet: View {
                    effective: board.map { .value(hexLabel($0.ioPort)) }) { hexLabel($0) }
             picker("Sound ID", "opt118id", BoardChoices.soundIDs118) { "\($0 >> 4)x" }
             picker("DMA channel", "opt118dm", BoardChoices.dma118) { "\($0)" }
+            // Next to the 86 the choice does nothing: the caption says why.
             picker("FM interrupt", "opt118if", BoardChoices.fmInterrupts118,
-                   effective: board.map { effective(irq: $0.fmInterrupt) }, label: interrupt)
-                .unavailableRow(with86, help: Text("With the PC-9801-86, the FM sound uses the PCM interrupt."))
+                   effective: board.map { effective(irq: $0.fmInterrupt) },
+                   reason: with86 ? Text("With the PC-9801-86, the FM sound uses the PCM interrupt.") : nil,
+                   label: interrupt)
+                .unavailableRow(with86)
             picker("PCM interrupt", "opt118ip", BoardChoices.pcmInterrupts118,
                    effective: board.map { effective(irq: $0.pcmInterrupt) }, label: interrupt)
             picker("MIDI interrupt", "opt118im", BoardChoices.midiInterrupts118) {
                 $0 == 255 ? String(localized: "None") : interrupt($0)
             }
-            Toggle("ROM", isOn: Binding(get: { editor.settings[number: "opt118ro"] != 0 },
-                                        set: { editor.settings[number: "opt118ro"] = $0 ? 1 : 0 }))
-                .unavailableRow(with86, help: Text("With the PC-9801-86, the core loads only the PC-9801-86's ROM."))
+            Toggle(isOn: Binding(get: { editor.settings[number: "opt118ro"] != 0 },
+                                 set: { editor.settings[number: "opt118ro"] = $0 ? 1 : 0 })) {
+                Text("ROM")
+                if with86 {
+                    Text("With the PC-9801-86, the core loads only the PC-9801-86's ROM.")
+                }
+            }
+            .unavailableRow(with86)
         case .mateXPCM:
             picker("Sound ID", "optwssid", BoardChoices.soundIDs118) { "\($0 >> 4)x" }
             picker("DMA channel", "optwssdm", BoardChoices.dma118) { "\($0)" }
@@ -282,15 +290,18 @@ struct BoardOptionsSheet: View {
 
     /// A list of values of a number setting; a value not in the list is
     /// shown too. effective: what the core uses instead, shown under the
-    /// title when it differs from the choice.
+    /// title when it differs from the choice. reason: why the choice does
+    /// nothing, shown there instead.
     private func picker(_ title: LocalizedStringKey, _ key: String, _ values: [Int], effective: Effective? = nil,
-                        label: @escaping (Int) -> String) -> some View {
+                        reason: Text? = nil, label: @escaping (Int) -> String) -> some View {
         let current = editor.settings[number: key]
         let shown = values.contains(current) ? values : values + [current]
-        let note: Text? = switch effective {
-        case .value(let name) where name != label(current): Text("Uses \(name) instead.")
-        case .noInterrupt: Text("Raises no interrupt.")
-        default: nil
+        let note: Text? = if let reason { reason } else {
+            switch effective {
+            case .value(let name) where name != label(current): Text("Uses \(name) instead.")
+            case .noInterrupt: Text("Raises no interrupt.")
+            default: nil
+            }
         }
         return Picker(selection: editor.number(key)) {
             ForEach(shown, id: \.self) { value in

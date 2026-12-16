@@ -88,6 +88,7 @@ struct StatusBarView: View {
             floppies: Self.floppies(session.floppies),
             cd: session.cdDrive == nil ? nil : CDStatus(name: session.cdPath.map { URL(fileURLWithPath: $0).lastPathComponent }),
             hardDisks: model.hardDiskSummary,
+            hardDiskWarning: !model.hardDiskProblems.isEmpty,
             audio: AudioStatus(sampleRate: session.audio?.sampleRate ?? lastSampleRate, isMuted: model.preferences.isMuted,
                                isUnavailable: session.audio == nil && session.audioError != nil),
             isRunning: model.isRunning,
@@ -131,6 +132,9 @@ struct StatusBarContent: View {
     let cd: CDStatus?
     /// Attached hard disk images, one line per slot.
     var hardDisks: [String] = []
+    /// NP2A cannot open an attached hard disk image (the hard disk item
+    /// carries a warning badge).
+    var hardDiskWarning = false
     let audio: AudioStatus
     let isRunning: Bool
     let mouse: MouseStatus
@@ -159,7 +163,7 @@ struct StatusBarContent: View {
 
     private func row(_ detail: StatusBarDetail) -> StatusBarRow {
         StatusBarRow(detail: detail, message: message, floppies: floppies, cd: cd, hardDisks: hardDisks,
-                     audio: audio, isRunning: isRunning, mouse: mouse, sampler: sampler)
+                     hardDiskWarning: hardDiskWarning, audio: audio, isRunning: isRunning, mouse: mouse, sampler: sampler)
     }
 }
 
@@ -170,6 +174,7 @@ struct StatusBarRow: View {
     let floppies: [FloppyStatus]
     let cd: CDStatus?
     let hardDisks: [String]
+    let hardDiskWarning: Bool
     let audio: AudioStatus
     let isRunning: Bool
     let mouse: MouseStatus
@@ -185,7 +190,7 @@ struct StatusBarRow: View {
                     ForEach(floppies) { floppy in
                         FloppyItem(status: floppy, sampler: sampler)
                     }
-                    HardDiskItem(images: hardDisks, sampler: sampler)
+                    HardDiskItem(images: hardDisks, hasWarning: hardDiskWarning, sampler: sampler)
                     if let cd {
                         CDItem(status: cd, sampler: sampler)
                     }
@@ -232,10 +237,11 @@ struct StatusMessageView: View {
 }
 
 /// The message in the room the status items leave: the title and detail
-/// where they fit, else the short form, cut short at the end (the tooltip
-/// has the whole text). For StatusBarContent's choice of items it counts
-/// only as wide as its short form (at most minimumWidth), so that items
-/// drop only when not even that fits.
+/// where they fit; else the title and as much of the detail as fits, cut
+/// short at the end; else the title, or the short form (the tooltip has the
+/// whole text). For StatusBarContent's choice of items it counts only as
+/// wide as its short form (at most minimumWidth), so that items drop only
+/// when not even that fits.
 struct StatusMessageSlot: View {
     let message: StatusMessage
     /// The narrowest the message may get before items give way.
@@ -243,15 +249,20 @@ struct StatusMessageSlot: View {
 
     var body: some View {
         StatusMessageSlotLayout(cap: Self.minimumWidth) {
+            // ViewThatFits takes the first form whose ideal width fits; the
+            // cut detail's ideal width is its minimum, so a long detail gets
+            // the room there is instead of dropping out.
             ViewThatFits(in: .horizontal) {
                 StatusMessageLabel(message: message, form: .full)
+                StatusMessageLabel(message: message, form: .cutDetail)
                 StatusMessageLabel(message: message, form: .title)
                 StatusMessageLabel(message: message, form: .short)
             }
             // Measures the short form; never drawn.
-            StatusMessageLabel(message: message, form: .short)
+            StatusMessageLabel(message: message, form: .short, measures: false)
                 .hidden()
         }
+        .modifier(StatusMessageMeasure(part: .slot))
         .help(message.fullText)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isStaticText)
@@ -287,10 +298,27 @@ struct StatusMessageSlotLayout: Layout {
 }
 
 struct StatusMessageLabel: View {
-    enum Form { case full, title, short }
+    enum Form: String {
+        /// Title and detail, whole.
+        case full
+        /// The title whole, then as much of the detail as fits (at least
+        /// minimumDetailWidth), cut short at the end.
+        case cutDetail
+        /// The title alone.
+        case title
+        /// The short title (or the title), cut short at the end.
+        case short
+    }
+
+    /// The least of a cut detail worth showing; with less room, the title
+    /// goes alone.
+    static let minimumDetailWidth: CGFloat = 80
 
     let message: StatusMessage
     let form: Form
+    /// Reports its geometry to a StatusMessageProbe (the self-test); off
+    /// for the hidden copy that only measures.
+    var measures = true
 
     var body: some View {
         HStack(spacing: 5) {
@@ -298,15 +326,73 @@ struct StatusMessageLabel: View {
                 .foregroundStyle(message.symbolStyle)
             Text(form == .short ? message.shortTitle ?? message.title : message.title)
                 .foregroundStyle(message.isProminent ? HierarchicalShapeStyle.primary : .secondary)
+                .fixedSize(horizontal: form == .cutDetail, vertical: false)
                 .layoutPriority(1)
-            if form == .full, let detail = message.detail {
-                Text(detail)
-                    .foregroundStyle(.secondary)
+                .modifier(StatusMessageMeasure(part: .title, isOn: measures))
+            if let detail = message.detail {
+                switch form {
+                case .full:
+                    Text(detail)
+                        .foregroundStyle(.secondary)
+                        .modifier(StatusMessageMeasure(part: .detail, isOn: measures))
+                case .cutDetail:
+                    Text(detail)
+                        .foregroundStyle(.secondary)
+                        .modifier(StatusMessageMeasure(part: .detail, isOn: measures))
+                        .frame(minWidth: 0, idealWidth: Self.minimumDetailWidth, maxWidth: .infinity, alignment: .leading)
+                case .title, .short:
+                    EmptyView()
+                }
             }
         }
         .lineLimit(1)
         .truncationMode(.tail)
-        .fixedSize(horizontal: form != .short, vertical: false)
+        .fixedSize(horizontal: form == .full || form == .title, vertical: false)
+        .modifier(StatusMessageMeasure(part: .label, isOn: measures, form: form))
+    }
+}
+
+/// What the self-test measures of the status bar's message (it sets one in
+/// the environment; the app does not): the room the bar gives the message,
+/// the label drawn in it and its parts, and which form it took.
+@MainActor
+final class StatusMessageProbe {
+    enum Part { case slot, label, title, detail }
+
+    private(set) var widths: [Part: CGFloat] = [:]
+    private(set) var form: StatusMessageLabel.Form?
+
+    func record(_ part: Part, width: CGFloat, form: StatusMessageLabel.Form?) {
+        widths[part] = width
+        if let form { self.form = form }
+    }
+
+    /// Forgets what it measured (a form without a detail draws none).
+    func clear() {
+        widths = [:]
+        form = nil
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var statusMessageProbe: StatusMessageProbe? = nil
+}
+
+/// Reports a part's width to the environment's StatusMessageProbe, if any.
+struct StatusMessageMeasure: ViewModifier {
+    let part: StatusMessageProbe.Part
+    var isOn = true
+    var form: StatusMessageLabel.Form?
+    @Environment(\.statusMessageProbe) private var probe
+
+    func body(content: Content) -> some View {
+        if let probe, isOn {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                probe.record(part, width: width, form: form)
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -372,14 +458,26 @@ struct FloppyItem: View {
 }
 
 /// One lamp for all hard disks (SASI/IDE and SCSI; not the CD-ROM drive);
-/// the tooltip lists the attached images.
+/// the tooltip lists the attached images. A warning badge on the drive
+/// while NP2A cannot open one of them (the list says which).
 struct HardDiskItem: View {
     let images: [String]
+    var hasWarning = false
     let sampler: StatusBarSampler
 
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: images.isEmpty ? "internaldrive" : "internaldrive.fill")
+                // Over the drive's corner, so that the item keeps its width.
+                .overlay(alignment: .bottomTrailing) {
+                    if hasWarning {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.black, .yellow)
+                            .font(.system(size: 8, weight: .bold))
+                            .offset(x: 3, y: 3)
+                    }
+                }
             SampledLamp(lamp: .hardDisk, sampler: sampler)
         }
         .foregroundStyle(.secondary)
@@ -577,7 +675,7 @@ struct MouseItem: View {
 /// The sample texts are plain strings, not localized keys.
 private struct StatusBarPreview: View {
     enum Scenario {
-        case idle, mouseCaptured, notice, warning, allLamps, resetPending
+        case idle, mouseCaptured, notice, warning, longWarning, hardDiskWarning, allLamps, resetPending
     }
 
     let scenario: Scenario
@@ -624,6 +722,23 @@ private struct StatusBarPreview: View {
             return StatusBarContent(message: failed, floppies: twoDrives, cd: nil, audio: audio, isRunning: true,
                                     mouse: MouseStatus(isCaptured: false, clickToCapture: true),
                                     sampler: StatusBarSampler(speedPercent: 100, framesPerSecond: 56.4))
+        case .longWarning:
+            // A resume refused because an image changed (the alert names
+            // it): where the line is longer than the room, it is cut short
+            // at the end.
+            let refused = StatusMessage(id: "longWarning", symbol: "exclamationmark.triangle",
+                                        title: String(localized: "Could Not Resume"),
+                                        detail: AppModel.imagesChangedStatusLine,
+                                        isProminent: true, isWarning: true)
+            return StatusBarContent(message: refused, floppies: twoDrives, cd: nil, audio: audio, isRunning: true,
+                                    mouse: MouseStatus(isCaptured: false, clickToCapture: true),
+                                    sampler: StatusBarSampler(speedPercent: 100, framesPerSecond: 56.4))
+        case .hardDiskWarning:
+            return StatusBarContent(message: nil, floppies: twoDrives, cd: CDStatus(name: nil),
+                                    hardDisks: ["IDE #0: missing.nhd (cannot be opened)"], hardDiskWarning: true,
+                                    audio: audio, isRunning: true,
+                                    mouse: MouseStatus(isCaptured: false, clickToCapture: true),
+                                    sampler: StatusBarSampler(speedPercent: 100, framesPerSecond: 56.4))
         case .resetPending:
             let pending = StatusMessage(id: "resetPending", symbol: "arrow.counterclockwise.circle",
                                         title: String(localized: "Changes take effect when the machine is reset."),
@@ -661,6 +776,18 @@ private struct StatusBarPreview: View {
 
 #Preview("All Lamps") {
     StatusBarPreview(scenario: .allLamps)
+}
+
+#Preview("Long Warning") {
+    StatusBarPreview(scenario: .longWarning)
+}
+
+#Preview("Actual Size, Long Warning") {
+    StatusBarPreview(scenario: .longWarning, width: 640)
+}
+
+#Preview("Hard Disk Warning") {
+    StatusBarPreview(scenario: .hardDiskWarning)
 }
 
 #Preview("Actual Size, Mouse Captured") {

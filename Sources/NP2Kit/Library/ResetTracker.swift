@@ -25,6 +25,12 @@ public struct ResetTracker: Sendable, Equatable, Codable {
     public private(set) var guestEdits: [String: String] = [:]
     /// Whether a reset has been recorded; until then nothing is pending.
     public private(set) var isStarted = false
+    /// Images the machine was reset with but could not open, by slot name,
+    /// while the slot still names them as at the reset: the machine runs
+    /// without them (their baselineImages entry is empty), and a reset
+    /// would not change that either. nil when there are none, and in
+    /// records written before NP2A kept them (the resume file).
+    public private(set) var unopenedImages: [String: String]?
 
     public init() {}
 
@@ -33,7 +39,28 @@ public struct ResetTracker: Sendable, Equatable, Codable {
         baseline = settings.filter { Self.counts($0.key) && !Self.isGuestOwned($0.key) }
         baselineImages = images
         guestEdits = [:]
+        unopenedImages = nil
         isStarted = true
+    }
+
+    /// The machine could not open the image at path in slot at the last
+    /// reset (the core said so, or NP2A cannot read it): it runs with no
+    /// image there. Removing the image then waits for nothing; the same
+    /// path waits for nothing either until NP2A sets the slot again
+    /// (imageChanged).
+    public mutating func imageNotOpened(slot: String, path: String) {
+        guard isStarted, !path.isEmpty, baselineImages[slot] == path else { return }
+        baselineImages[slot] = ""
+        unopenedImages = (unopenedImages ?? [:]).merging([slot: path]) { $1 }
+    }
+
+    /// NP2A set the image of slot (attached, chosen again or removed): an
+    /// image the machine could not open counts like any other from now on,
+    /// so that choosing it again (which gives NP2A access) waits for a
+    /// reset.
+    public mutating func imageChanged(slot: String) {
+        unopenedImages?.removeValue(forKey: slot)
+        if unopenedImages?.isEmpty == true { unopenedImages = nil }
     }
 
     /// NP2A wrote keys (before: their values before the write).
@@ -48,7 +75,9 @@ public struct ResetTracker: Sendable, Equatable, Codable {
         guard isStarted else { return [] }
         var keys = baseline.keys.filter { settings[$0] != nil && settings[$0] != baseline[$0] }
         keys += guestEdits.keys.filter { settings[$0] != nil && settings[$0] != guestEdits[$0] }
-        for slot in Set(images.keys).union(baselineImages.keys) where (images[slot] ?? "") != (baselineImages[slot] ?? "") {
+        for slot in Set(images.keys).union(baselineImages.keys) {
+            let image = images[slot] ?? ""
+            guard image != (baselineImages[slot] ?? ""), image != unopenedImages?[slot] else { continue }
             keys.append(slot)
         }
         return keys.sorted()

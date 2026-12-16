@@ -114,6 +114,7 @@ struct AppCommands: Commands {
             Menu("Send Key") {
                 ForEach(SendableKey.all) { key in
                     Button(key.name) { model.sendKey(key) }
+                        .help(sendKeyHelp(key))
                 }
             }
             .disabled(!model.isRunning)
@@ -190,6 +191,20 @@ struct AppCommands: Commands {
                         settings[number: "XSHIFT"] = on ? value | mask : value & ~mask
                     }
                 })
+    }
+
+    /// What a Send Key item does where its name does not say it all.
+    private func sendKeyHelp(_ key: SendableKey) -> Text {
+        switch key.name {
+        case "CTRL+GRPH+DEL":
+            Text("Presses CTRL, GRPH and DEL together, as the Windows version’s Send Ctrl+Alt+Del does. Whether the machine restarts is up to the software it runs; NP2A’s built-in BIOS does not restart on these keys.",
+                 comment: "Tooltip of Machine > Send Key > CTRL+GRPH+DEL (PC-98 key legends stay untranslated)")
+        case "_":
+            Text("Presses SHIFT and the ろ key, which types “_”.",
+                 comment: "Tooltip of Machine > Send Key > _ (ろ is the PC-98 key's legend)")
+        default:
+            Text(verbatim: "")
+        }
     }
 
     private func zoom(_ factor: Double) {

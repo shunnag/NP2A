@@ -531,11 +531,11 @@ extension View {
     /// Disables a row and dims its label with the control: a Form leaves
     /// the label of a disabled switch as it is, so a switch that is off
     /// looks no different from an enabled one. While disabled, the tooltip
-    /// says why.
-    func unavailableRow(_ isUnavailable: Bool, help: Text) -> some View {
+    /// says why (help; none where the row's caption says it).
+    func unavailableRow(_ isUnavailable: Bool, help: Text? = nil) -> some View {
         disabled(isUnavailable)
             .foregroundStyle(isUnavailable ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-            .help(isUnavailable ? help : Text(verbatim: ""))
+            .help(isUnavailable ? help ?? Text(verbatim: "") : Text(verbatim: ""))
     }
 
     /// A row of a setting this build does not support (unavailableRow);
