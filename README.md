@@ -69,11 +69,41 @@ state slots (`States/`).
         [--hdd <image>]... [--base-dir <dir>] [--keys <script>] [--shot-every N]
 
 runs the real session, Metal renderer and audio engine (muted) without a
-window and writes `screen.png` (rendered offscreen by the Metal renderer at
-window resolution) and `report.json`: frame rate overall and per second,
-speed, audio statistics with the peak and RMS level measured in the render
-callback before the mute (overall and per second), renderer, the text
-screen, core messages, the keys sent and the screenshots written. Options:
+window. While the machine runs, the renderer presents into a `CAMetalLayer`
+that is in no window, driven by the main screen's display link with one draw
+request per refresh (up to 120 Hz), the same per-refresh path as the
+window's view: upload a newer frame, draw when something changed, present.
+At the end it writes `screen.png` (rendered offscreen by the same pipeline
+at the default window resolution) and `report.json`: frame rate overall and
+per second, speed, presentation counts, audio statistics with the peak and
+RMS level measured in the render callback before the mute (overall and per
+second), the text screen, core messages, the keys sent and the screenshots
+written.
+
+`intervals` in `report.json` has one entry per second of the run:
+
+- `endFrame`: frames run when the interval ended; `frames`: frames run in
+  it; `seconds`: its real length; `framesPerSecond`: `frames / seconds`
+  (lower when the run stops at a key or screenshot frame inside it).
+- `framesPublished`: frames the session handed to the renderer (it hands
+  over a frame only when the picture changed, so a still screen gives 0).
+- `refreshes`, `uploads`, `draws`, `droppedPresents`: the renderer's
+  counts for the interval, as below.
+- `audioPeak`, `audioRMS`: level of the samples rendered in the interval,
+  linear (1.0 is full scale).
+
+`renderer` holds the totals: `refreshes` (display refreshes the renderer
+was asked to draw for), `idleRefreshes` (nothing new to draw),
+`framesPublished`, `uploads` (frames copied into a texture),
+`framesNotShown` (published frames that the next one replaced before a
+refresh uploaded them), `draws` (pictures presented) and `droppedPresents`
+(refreshes with something new that drew nothing: `droppedBusy`, three draws
+still on the GPU, plus `droppedNoDrawable`), with `refreshSource` and
+`drawableSize`. The check fails when frames were published but none was
+uploaded, or nothing was presented. The layer is not on screen, so whether
+the window server would have shown each presented picture is not measured.
+
+Options:
 
 - `--hdd` attaches hard disk images (repeatable: the IDE units set to hard
   disk from the primary master on, then SCSI IDs 0-3) and resets.

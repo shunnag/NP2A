@@ -6,16 +6,20 @@
 
 import AppKit
 import Foundation
+import Metal
 import NP2Kit
+import QuartzCore
 
 /// Runs the real session, renderer and audio output for a number of frames
 /// without any window or interaction, then writes screen.png (rendered by
 /// the Metal renderer at the default window size and read back) and
 /// report.json into the output directory, and exits: 0 on success, 1 on a
-/// failed check, 2 on bad arguments, 3 on a timeout. Audio runs muted at
-/// the mixer; its level is measured in the render callback before the
-/// mute. Without --base-dir the base directory is a fresh temporary one, so
-/// user settings are untouched; with it, settings are read but not saved.
+/// failed check, 2 on bad arguments, 3 on a timeout. While the machine runs,
+/// the renderer presents every display refresh into a CAMetalLayer that is
+/// in no window, the same per-refresh path as the window's view. Audio runs
+/// muted at the mixer; its level is measured in the render callback before
+/// the mute. Without --base-dir the base directory is a fresh temporary one,
+/// so user settings are untouched; with it, settings are read but not saved.
 ///
 /// The app is sandboxed: every path must be inside the app's container
 /// (~/Library/Containers/io.github.shunnag.NP2A/Data/...) or, in Debug
@@ -128,6 +132,57 @@ enum SelfTest {
         var intervals: [[String: Any]] = []
     }
 
+    /// Drives the renderer like the main window's MTKView does, with one draw
+    /// request per display refresh (up to the view's preferred rate), but
+    /// into a CAMetalLayer that is in no window, so nothing appears on
+    /// screen. Without a screen a timer at the preferred rate stands in for
+    /// the display link.
+    @MainActor
+    final class PresentationDriver: NSObject {
+        let renderer: MetalScreenRenderer
+        let layer = CAMetalLayer()
+        private(set) var source = ""
+        private var link: CADisplayLink?
+        private var timer: Timer?
+
+        init(renderer: MetalScreenRenderer, drawableSize: CGSize) {
+            self.renderer = renderer
+            super.init()
+            renderer.configure(layer, drawableSize: drawableSize)
+        }
+
+        func start() {
+            let rate = Float(MetalScreenRenderer.preferredFramesPerSecond)
+            if let screen = NSScreen.main {
+                let link = screen.displayLink(target: self, selector: #selector(refresh(_:)))
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: rate, preferred: rate)
+                link.add(to: .main, forMode: .common)
+                self.link = link
+                source = "display link of the main screen (\(screen.maximumFramesPerSecond) Hz display)"
+            } else {
+                timer = Timer.scheduledTimer(withTimeInterval: 1 / Double(rate), repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.draw() }
+                }
+                source = "timer at \(Int(rate)) Hz (no screen)"
+            }
+        }
+
+        func stop() {
+            link?.invalidate()
+            link = nil
+            timer?.invalidate()
+            timer = nil
+        }
+
+        @objc private func refresh(_ link: CADisplayLink) {
+            draw()
+        }
+
+        private func draw() {
+            renderer.draw(to: layer)
+        }
+    }
+
     private static func seconds(_ duration: Duration) -> Double {
         Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
@@ -178,10 +233,20 @@ enum SelfTest {
         let renderer: MetalScreenRenderer?
         do {
             renderer = try MetalScreenRenderer(frameStore: session.frameStore)
+            renderer?.filter = .sharpBilinear
+            renderer?.aspect = .squarePixels
         } catch {
             renderer = nil
             failures.append("renderer: \(error)")
         }
+        // The default window's drawable size in pixels: 1.5 times the screen
+        // at square pixels, at the main screen's backing scale.
+        let backingScale = NSScreen.main?.backingScaleFactor ?? 2
+        func windowPixels(_ size: ScreenSize) -> (points: CGSize, pixels: CGSize) {
+            let points = ScreenGeometry.zoomedSize(size, aspect: .squarePixels, zoom: 1.5)
+            return (points, CGSize(width: points.width * backingScale, height: points.height * backingScale))
+        }
+        let driver = renderer.map { PresentationDriver(renderer: $0, drawableSize: windowPixels(.pc98).pixels) }
 
         do {
             try await session.start(configuration: configuration,
@@ -241,13 +306,16 @@ enum SelfTest {
         var shots: [String] = []
         var stepIndex = 0
 
-        // Once a second: frames per second and the audio level.
+        // Once a second: frames per second, presentation and the audio level.
         let sampler = Sampler()
         let startFrames = (try? await session.perform { $0.frameCount }) ?? 0
+        let startSequence = session.frameStore.sequence
         let samplerTask = Task { @MainActor in
             var lastFrames = startFrames
             var lastTime = ContinuousClock.now
             var lastStats = session.audio?.statistics
+            var lastPresentation = renderer?.statistics
+            var lastSequence = startSequence
             _ = session.audio?.takeIntervalPeak()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -257,9 +325,21 @@ enum SelfTest {
                 let interval = seconds(now - lastTime)
                 var sample: [String: Any] = [
                     "endFrame": count,
+                    "frames": count - lastFrames,
                     "seconds": interval,
                     "framesPerSecond": interval > 0 ? Double(count - lastFrames) / interval : 0,
                 ]
+                let sequence = session.frameStore.sequence
+                sample["framesPublished"] = sequence &- lastSequence
+                lastSequence = sequence
+                if let renderer, let last = lastPresentation {
+                    let now = renderer.statistics
+                    sample["refreshes"] = now.ticks - last.ticks
+                    sample["uploads"] = now.uploads - last.uploads
+                    sample["draws"] = now.draws - last.draws
+                    sample["droppedPresents"] = now.droppedPresents - last.droppedPresents
+                    lastPresentation = now
+                }
                 if let output = session.audio {
                     let stats = output.statistics
                     let peak = Double(output.takeIntervalPeak()) / 32768
@@ -281,6 +361,7 @@ enum SelfTest {
         let runStart = ContinuousClock.now
         let deadline = runStart + .seconds(timeLimit(frames: options.frames))
         var pausedTime = Duration.zero
+        driver?.start()
         session.resume()
         for stop in stops.sorted() {
             let timer = Task { @MainActor in
@@ -328,6 +409,9 @@ enum SelfTest {
             }
         }
         samplerTask.cancel()
+        driver?.stop()
+        let framesPublished = session.frameStore.sequence &- startSequence
+        let presentation = renderer?.statistics
         let runTime = ContinuousClock.now - runStart - pausedTime
         let elapsed = seconds(runTime)
         let framesRun = (try? await session.perform { $0.frameCount }) ?? session.frameCount
@@ -383,11 +467,7 @@ enum SelfTest {
             "frameHash": String(format: "%016llx", session.frameStore.contentHash()),
         ]
         if let renderer {
-            renderer.filter = .sharpBilinear
-            renderer.aspect = .squarePixels
-            let scale = NSScreen.main?.backingScaleFactor ?? 2
-            let points = ScreenGeometry.zoomedSize(session.screenSize, aspect: renderer.aspect, zoom: 1.5)
-            let pixels = CGSize(width: points.width * scale, height: points.height * scale)
+            let (points, pixels) = windowPixels(session.screenSize)
             if let image = renderer.renderImage(pixelSize: pixels), let png = FrameImage.pngData(image) {
                 let url = options.output.appending(path: "screen.png")
                 do {
@@ -396,7 +476,7 @@ enum SelfTest {
                     screen["renderWidth"] = image.width
                     screen["renderHeight"] = image.height
                     screen["renderPoints"] = [points.width, points.height]
-                    screen["backingScale"] = scale
+                    screen["backingScale"] = backingScale
                 } catch {
                     failures.append("write screen.png: \(error.localizedDescription)")
                 }
@@ -404,8 +484,31 @@ enum SelfTest {
                 failures.append("Metal render failed")
             }
             let info = renderer.info
-            report["renderer"] = ["device": info.deviceName, "pixelFormat": info.pixelFormat,
-                                  "filter": info.filter, "aspect": info.aspect, "uploads": renderer.uploadCount]
+            var rendererReport: [String: Any] = [
+                "device": info.deviceName, "pixelFormat": info.pixelFormat,
+                "filter": info.filter, "aspect": info.aspect,
+            ]
+            if let driver, let presentation {
+                rendererReport["presentation"] = "CAMetalLayer in no window, one draw request per display refresh"
+                rendererReport["refreshSource"] = driver.source
+                rendererReport["drawableSize"] = [driver.layer.drawableSize.width, driver.layer.drawableSize.height]
+                rendererReport["refreshes"] = presentation.ticks
+                rendererReport["idleRefreshes"] = presentation.idleTicks
+                rendererReport["framesPublished"] = framesPublished
+                rendererReport["uploads"] = presentation.uploads
+                rendererReport["framesNotShown"] = presentation.framesNotShown
+                rendererReport["draws"] = presentation.draws
+                rendererReport["droppedPresents"] = presentation.droppedPresents
+                rendererReport["droppedBusy"] = presentation.droppedBusy
+                rendererReport["droppedNoDrawable"] = presentation.droppedNoDrawable
+                if framesPublished > 0 && presentation.uploads == 0 {
+                    failures.append("the renderer uploaded none of \(framesPublished) published frames")
+                }
+                if presentation.uploads > 0 && presentation.draws == 0 {
+                    failures.append("the renderer presented nothing")
+                }
+            }
+            report["renderer"] = rendererReport
         }
         // Text VRAM: the test floppy writes its message on row 12 and echoes
         // typed keys on row 14.

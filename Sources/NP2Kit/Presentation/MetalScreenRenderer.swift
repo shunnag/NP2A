@@ -44,10 +44,39 @@ public final class MetalScreenRenderer: NSObject {
     /// Colour of the letterbox bars.
     public var clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1) { didSet { needsRedraw = true } }
 
-    /// Frames drawn into the view.
-    public private(set) var drawCount = 0
-    /// Frame uploads.
-    public private(set) var uploadCount = 0
+    /// What the renderer did on the display refreshes it was driven by, for
+    /// reports. The view (or a self-test's layer) asks for one draw per
+    /// display refresh; a refresh draws only when there is something new.
+    public struct Statistics: Sendable, Codable, Equatable {
+        /// Display refreshes the renderer was asked to draw for.
+        public var ticks = 0
+        /// Refreshes with nothing new: no newer frame and no size, filter or
+        /// aspect change.
+        public var idleTicks = 0
+        /// Frames uploaded from the frame store into a texture. The session
+        /// publishes a frame only when the picture changed.
+        public var uploads = 0
+        /// Published frames that the next one replaced before a refresh
+        /// could upload them (never shown).
+        public var framesNotShown = 0
+        /// Pictures encoded and handed to the drawable for presentation.
+        public var draws = 0
+        /// Refreshes with something new that could not draw because three
+        /// earlier draws were still on the GPU.
+        public var droppedBusy = 0
+        /// Refreshes with something new that could not draw because no
+        /// drawable was available.
+        public var droppedNoDrawable = 0
+
+        /// Refreshes that had something new but drew nothing.
+        public var droppedPresents: Int { droppedBusy + droppedNoDrawable }
+    }
+
+    public private(set) var statistics = Statistics()
+    /// Pictures presented (statistics.draws).
+    public var drawCount: Int { statistics.draws }
+    /// Frame uploads (statistics.uploads).
+    public var uploadCount: Int { statistics.uploads }
 
     static let pixelFormat = MTLPixelFormat.bgra8Unorm
 
@@ -106,22 +135,40 @@ public final class MetalScreenRenderer: NSObject {
              filter: filter.rawValue, aspect: aspect.rawValue)
     }
 
+    /// Display refreshes per second the view is asked to draw at (at most
+    /// the display's rate).
+    public static let preferredFramesPerSecond = 120
+
     /// Prepares a view for this renderer and makes the renderer its delegate.
     public func configure(_ view: MTKView) {
         view.device = device
         view.colorPixelFormat = Self.pixelFormat
         view.framebufferOnly = true
         view.clearColor = clearColor
-        view.preferredFramesPerSecond = 120
+        view.preferredFramesPerSecond = Self.preferredFramesPerSecond
         view.enableSetNeedsDisplay = false
         view.isPaused = false
         view.autoResizeDrawable = true
         if let layer = view.layer as? CAMetalLayer {
-            layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-            layer.wantsExtendedDynamicRangeContent = false
-            layer.maximumDrawableCount = 3
+            Self.configureLayer(layer)
         }
         view.delegate = self
+    }
+
+    /// Prepares a stand-alone layer the way configure(_:) prepares a view's,
+    /// for draw(to:) (self-tests without a window).
+    public func configure(_ layer: CAMetalLayer, drawableSize: CGSize) {
+        layer.device = device
+        layer.pixelFormat = Self.pixelFormat
+        layer.framebufferOnly = true
+        Self.configureLayer(layer)
+        layer.drawableSize = drawableSize
+    }
+
+    private static func configureLayer(_ layer: CAMetalLayer) {
+        layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        layer.wantsExtendedDynamicRangeContent = false
+        layer.maximumDrawableCount = 3
     }
 
     // MARK: Upload
@@ -140,8 +187,11 @@ public final class MetalScreenRenderer: NSObject {
             texture.replace(region: MTLRegionMake2D(0, 0, frame.width, frame.height), mipmapLevel: 0,
                             withBytes: frame.pixels.baseAddress!, bytesPerRow: frame.bytesPerRow)
             currentTexture = texture
+            if lastSequence != 0, frame.sequence > lastSequence + 1 {
+                statistics.framesNotShown += Int(frame.sequence - lastSequence - 1)
+            }
             lastSequence = frame.sequence
-            uploadCount += 1
+            statistics.uploads += 1
             needsRedraw = true
         }
         return currentTexture != nil
@@ -297,25 +347,62 @@ extension MetalScreenRenderer: MTKViewDelegate {
     }
 
     private func drawFrame(in view: MTKView) {
+        drawRefresh(drawableSize: view.drawableSize) {
+            guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable else { return nil }
+            return (pass, drawable)
+        }
+    }
+}
+
+extension MetalScreenRenderer {
+    /// Draws for one display refresh into a stand-alone layer prepared with
+    /// configure(_:drawableSize:): the same steps as for the on-screen view
+    /// (upload a newer frame, draw only when something changed, at most
+    /// three draws on the GPU, present). For self-tests without a window.
+    public func draw(to layer: CAMetalLayer) {
+        drawRefresh(drawableSize: layer.drawableSize) {
+            guard let drawable = layer.nextDrawable() else { return nil }
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = drawable.texture
+            return (pass, drawable)
+        }
+    }
+
+    /// Waits until no draw is on the GPU (for tests).
+    func waitForDraws() {
+        for _ in 0..<3 { inFlight.wait() }
+        for _ in 0..<3 { inFlight.signal() }
+    }
+
+    /// One display refresh. acquire returns the render pass and drawable to
+    /// present, or nil when there is no drawable.
+    private func drawRefresh(drawableSize: CGSize,
+                             acquire: () -> (MTLRenderPassDescriptor, any MTLDrawable)?) {
+        statistics.ticks += 1
         uploadIfNeeded()
-        if view.drawableSize != lastDrawableSize {
-            lastDrawableSize = view.drawableSize
+        if drawableSize != lastDrawableSize {
+            lastDrawableSize = drawableSize
             needsRedraw = true
         }
-        guard needsRedraw else { return }
-        guard inFlight.wait(timeout: .now()) == .success else { return }
-        guard let pass = view.currentRenderPassDescriptor,
-              let drawable = view.currentDrawable,
-              let commandBuffer = queue.makeCommandBuffer() else {
+        guard needsRedraw else {
+            statistics.idleTicks += 1
+            return
+        }
+        guard inFlight.wait(timeout: .now()) == .success else {
+            statistics.droppedBusy += 1
+            return
+        }
+        guard let (pass, drawable) = acquire(), let commandBuffer = queue.makeCommandBuffer() else {
             inFlight.signal()
+            statistics.droppedNoDrawable += 1
             return
         }
         let semaphore = inFlight
         commandBuffer.addCompletedHandler { _ in semaphore.signal() }
-        encode(into: pass, targetSize: view.drawableSize, commandBuffer: commandBuffer)
+        encode(into: pass, targetSize: drawableSize, commandBuffer: commandBuffer)
         commandBuffer.present(drawable)
         commandBuffer.commit()
         needsRedraw = false
-        drawCount += 1
+        statistics.draws += 1
     }
 }
