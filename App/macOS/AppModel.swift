@@ -183,17 +183,16 @@ final class AppModel {
     /// How long a notice of a failure stays (Notice.isFailure).
     static let warningDuration: Duration = .seconds(10)
 
-    /// preview: for Xcode previews, with preferences in memory and a
-    /// library in a temporary folder, so that previews never read or write
-    /// the app's own.
+    /// preview: for Xcode previews and the self-test, with preferences and
+    /// bookmarks in memory and a library in a temporary folder, so that they
+    /// never read or write the app's own.
     init(preview: Bool = false) {
         isPreview = preview
         if preview {
             preferences = AppPreferences(store: MemoryPreferenceStore())
             library = EmulatorLibrary(baseDirectory: FileManager.default.temporaryDirectory
                 .appending(path: "NP2A-preview", directoryHint: .isDirectory))
-            bookmarks = BookmarkStore(defaults: UserDefaults(suiteName: "NP2A-preview") ?? .standard,
-                                      keyPrefix: "NP2A-preview")
+            bookmarks = BookmarkStore(defaults: MemoryPreferenceStore(), keyPrefix: "NP2A-preview")
         } else {
             preferences = AppPreferences()
             library = EmulatorLibrary.standard()
@@ -331,7 +330,7 @@ final class AppModel {
                 presentAlert(Notice(title: String(localized: "Could Not Resume"),
                                     message: Self.imagesChangedMessage(lines),
                                     isError: false, symbol: "exclamationmark.triangle", isWarning: true))
-                post(Notice(title: String(localized: "Could Not Resume"), message: Self.imagesChangedStatusLine,
+                post(Notice(title: String(localized: "Could Not Resume"), message: Self.imagesChangedStatusLine(changes),
                             isError: false, symbol: "exclamationmark.triangle", isWarning: true))
             } else {
                 post(Notice(title: String(localized: "Could Not Resume"),
@@ -355,6 +354,21 @@ final class AppModel {
     static var imagesChangedStatusLine: String {
         String(localized: "The disk images differ from when NP2A saved the state. The machine started afresh.",
                comment: "Status bar, after Could Not Resume; an alert names the images")
+    }
+
+    /// The status bar's line when every image that changed is gone (a file
+    /// deleted or moved away). What it says comes first: a narrow bar cuts
+    /// the line at the end.
+    static var imageMissingStatusLine: String {
+        String(localized: "A disk image was not found, so the machine started afresh.",
+               comment: "Status bar, after Could Not Resume when a disk image file is gone; an alert names it")
+    }
+
+    /// The status bar's line for changes: that an image is gone when every
+    /// change is one, else that the images differ.
+    static func imagesChangedStatusLine(_ changes: [ResumeFile.ImageChange]) -> String {
+        guard !changes.isEmpty, changes.allSatisfy({ $0.kind == .missing }) else { return imagesChangedStatusLine }
+        return imageMissingStatusLine
     }
 
     /// One image a resume found changed, by its drive and file name.

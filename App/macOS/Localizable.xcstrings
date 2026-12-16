@@ -412,6 +412,17 @@
         }
       }
     },
+    "A disk image was not found, so the machine started afresh." : {
+      "comment" : "Status bar, after Could Not Resume when a disk image file is gone; an alert names it",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスクイメージが見つからないため、マシンを最初から起動しました。"
+          }
+        }
+      }
+    },
     "a drive" : {
       "comment" : "Stands for a drive NP2A cannot name, in a resume notice",
       "localizations" : {

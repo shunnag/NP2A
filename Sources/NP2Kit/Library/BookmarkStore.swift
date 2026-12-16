@@ -64,13 +64,15 @@ public final class BookmarkStore {
     public private(set) var recents: [DiskBookmark] = []
     public private(set) var mounted: [String: DiskBookmark] = [:]
 
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let defaults: any PreferenceStore
     @ObservationIgnored private let recentsKey: String
     @ObservationIgnored private let mountedKey: String
     @ObservationIgnored private var accessing: [String: URL] = [:]
     @ObservationIgnored private let fileKeyPrefix: String
 
-    public init(defaults: UserDefaults = .standard, keyPrefix: String = "NP2A") {
+    /// defaults: where the bookmarks are kept (memory only for previews and
+    /// the self-test).
+    public init(defaults: any PreferenceStore = UserDefaults.standard, keyPrefix: String = "NP2A") {
         self.defaults = defaults
         recentsKey = keyPrefix + ".recentImages"
         mountedKey = keyPrefix + ".mountedImages"

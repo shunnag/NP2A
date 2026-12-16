@@ -246,3 +246,36 @@ enum AboutPanel {
         NSApp.activate()
     }
 }
+
+/// Help for VoiceOver in the menus: SwiftUI gives a menu item's help(_:)
+/// text to the item as its tooltip only, so NP2A also makes it the item's
+/// accessibility help: at launch, and whenever menu tracking begins, in case
+/// SwiftUI has made new items since (Machine > Send Key).
+enum MenuAccessibilityHelp {
+    @MainActor private static var observer: (any NSObjectProtocol)?
+
+    @MainActor
+    static func start() {
+        update(NSApp.mainMenu)
+        // Once SwiftUI has built the menus.
+        Task { @MainActor in update(NSApp.mainMenu) }
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil,
+                                                          queue: .main) { _ in
+            MainActor.assumeIsolated { update(NSApp.mainMenu) }
+        }
+    }
+
+    /// Gives every item of menu and its submenus that has a tooltip the same
+    /// text as accessibility help.
+    @MainActor
+    static func update(_ menu: NSMenu?) {
+        guard let menu else { return }
+        for item in menu.items {
+            if let tip = item.toolTip, !tip.isEmpty, item.accessibilityHelp() != tip {
+                item.setAccessibilityHelp(tip)
+            }
+            update(item.submenu)
+        }
+    }
+}

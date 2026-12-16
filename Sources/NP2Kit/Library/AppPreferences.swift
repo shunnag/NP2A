@@ -13,18 +13,21 @@ public enum LayoutPreference: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-/// Where preferences are kept: UserDefaults, or memory only.
+/// Where preferences (and BookmarkStore's bookmarks) are kept: UserDefaults,
+/// or memory only.
 public protocol PreferenceStore: AnyObject {
     func object(forKey defaultName: String) -> Any?
     func string(forKey defaultName: String) -> String?
     func bool(forKey defaultName: String) -> Bool
     func double(forKey defaultName: String) -> Double
+    func data(forKey defaultName: String) -> Data?
     func set(_ value: Any?, forKey defaultName: String)
+    func removeObject(forKey defaultName: String)
 }
 
 extension UserDefaults: PreferenceStore {}
 
-/// Preferences kept in memory only (the self-test, tests).
+/// Preferences kept in memory only (previews, the self-test, tests).
 public final class MemoryPreferenceStore: PreferenceStore {
     public private(set) var values: [String: Any] = [:]
 
@@ -34,7 +37,9 @@ public final class MemoryPreferenceStore: PreferenceStore {
     public func string(forKey defaultName: String) -> String? { values[defaultName] as? String }
     public func bool(forKey defaultName: String) -> Bool { values[defaultName] as? Bool ?? false }
     public func double(forKey defaultName: String) -> Double { values[defaultName] as? Double ?? 0 }
+    public func data(forKey defaultName: String) -> Data? { values[defaultName] as? Data }
     public func set(_ value: Any?, forKey defaultName: String) { values[defaultName] = value }
+    public func removeObject(forKey defaultName: String) { values[defaultName] = nil }
 }
 
 /// Preferences of the app itself. Machine settings live in np2a.ini.

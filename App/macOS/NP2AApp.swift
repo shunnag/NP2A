@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func applicationDidFinishLaunching(_ notification: Notification) {
+        MenuAccessibilityHelp.start()
         if SelfTest.isRequested {
             SelfTest.appModel = model
             SelfTest.run()

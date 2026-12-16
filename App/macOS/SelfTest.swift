@@ -24,6 +24,10 @@ import SwiftUI
 /// in a window that is never shown, to check the window sizing (the
 /// "statusBar" section). Without --base-dir the base directory is a fresh temporary one,
 /// so user settings are untouched; with it, settings are read but not saved.
+/// Preferences and bookmarks stay in memory (AppModel(preview:)), the main
+/// window is not opened, and the windows the checks lay out are not
+/// restorable and have no autosave names, so a run leaves the app's saved
+/// preferences, window frames and saved application state alone.
 ///
 /// The app is sandboxed: every path must be inside the app's container
 /// (~/Library/Containers/io.github.shunnag.NP2A/Data/...) or, in Debug
@@ -779,6 +783,7 @@ enum SelfTest {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 300), styleMask: [.titled],
                                   backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
+            window.isRestorable = false
             window.contentView = hosting
             var measured: [CGSize] = []
             for _ in 0..<3 {
@@ -959,6 +964,7 @@ enum SelfTest {
             let window = NSWindow(contentRect: NSRect(x: visible.minX + 100, y: visible.minY, width: 680, height: 400),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
+            window.isRestorable = false
             let hosting = NSHostingView(rootView: SettingsView(model: model))
             window.contentView = hosting
             for pane in SettingsPane.allCases {
@@ -998,6 +1004,7 @@ enum SelfTest {
             let window = NSWindow(contentRect: NSRect(x: visible.minX + 100, y: visible.minY, width: 680, height: 400),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
+            window.isRestorable = false
             let hosting = NSHostingView(rootView: SettingsView(model: model))
             window.contentView = hosting
             router.advancedSearch = ""
@@ -1042,6 +1049,7 @@ enum SelfTest {
                 let window = NSWindow(contentRect: NSRect(x: visible.minX + 100, y: visible.minY, width: 680, height: 400),
                                       styleMask: [.titled, .closable], backing: .buffered, defer: true)
                 window.isReleasedWhenClosed = false
+                window.isRestorable = false
                 // Shown first, as a window opened on it: its footer registers
                 // when it moves into the window.
                 layout.footerView = nil
@@ -1193,6 +1201,22 @@ enum SelfTest {
         if stateOn == nil {
             failures.append("menus: no \(kanaTitle) item")
         }
+        // Machine > Send Key: the items whose names do not say it all have
+        // their help as a tooltip and as accessibility help (VoiceOver).
+        var sendKeyHelp: [String: Any] = [:]
+        for title in ["CTRL+GRPH+DEL", "_"] {
+            guard let item = items.first(where: { $0.title == title }) else {
+                failures.append("menus: no Send Key > \(title) item")
+                continue
+            }
+            let tip = item.toolTip ?? ""
+            let help = item.accessibilityHelp() ?? ""
+            sendKeyHelp[title] = ["toolTip": tip, "accessibilityHelp": help, "menu": item.menu?.title ?? ""]
+            if tip.isEmpty || help != tip {
+                failures.append("menus: Send Key > \(title): tooltip “\(tip)”, accessibility help “\(help)”")
+            }
+        }
+        report["sendKeyHelp"] = sendKeyHelp
         return report
     }
 
@@ -1236,6 +1260,7 @@ enum SelfTest {
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
+        window.isRestorable = false
         window.toolbar = NSToolbar(identifier: "NP2ASelfTest")
         window.toolbarStyle = .unified
         window.contentView = hosting
@@ -1336,8 +1361,9 @@ enum SelfTest {
                 .frame(height: StatusBarMetrics.height)
                 .environment(\.statusMessageProbe, probe)
         }
-        // A sample longer than any bar (the alert's text), and the line the
-        // bar shows after a resume refused because an image changed.
+        // A sample longer than any bar (the alert's text), and the lines the
+        // bar shows after a resume refused because an image changed or is
+        // gone.
         let line = "“hd10-moved.nhd” (IDE #0) changed after NP2A saved the machine’s state."
         let long = StatusMessage(id: "long", symbol: "exclamationmark.triangle",
                                  title: String(localized: "Could Not Resume"),
@@ -1346,17 +1372,22 @@ enum SelfTest {
         let refused = StatusMessage(id: "refused", symbol: "exclamationmark.triangle",
                                     title: String(localized: "Could Not Resume"),
                                     detail: AppModel.imagesChangedStatusLine, isProminent: true, isWarning: true)
+        let missing = StatusMessage(id: "missing", symbol: "exclamationmark.triangle",
+                                    title: String(localized: "Could Not Resume"),
+                                    detail: AppModel.imageMissingStatusLine, isProminent: true, isWarning: true)
         let short = StatusMessage(id: "short", symbol: "checkmark.circle", title: "State Saved",
                                   detail: "Saved to slot 1.", isProminent: true)
         var cases: [[String: Any]] = []
         for (name, message, width) in [("long, 1280 pt", long, 1280.0), ("long, 960 pt", long, 960.0),
                                        ("long, 640 pt", long, 640.0), ("short, 960 pt", short, 960.0),
-                                       ("resume refused, 960 pt", refused, 960.0)] {
+                                       ("resume refused, 960 pt", refused, 960.0),
+                                       ("resume refused, image missing, 960 pt", missing, 960.0)] {
             probe.clear()
             let hosting = NSHostingView(rootView: bar(message))
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: StatusBarMetrics.height),
                                   styleMask: [.borderless], backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
+            window.isRestorable = false
             window.contentView = hosting
             var last: [StatusMessageProbe.Part: CGFloat] = [:]
             for step in 0..<50 {
