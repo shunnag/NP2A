@@ -11,7 +11,9 @@
 #include "np2a_port.h"
 
 #include <os/lock.h>
+#include <stdatomic.h>
 
+#include <pccore.h>
 #include <keystat.h>
 #include <mousemng.h>
 
@@ -37,6 +39,26 @@ static int s_mouse_dy;
 static BOOL s_mouse_left;
 static BOOL s_mouse_right;
 static BOOL s_mouse_buttons_changed;
+/* NP2A_LOCK_* bits as of the last frame (np2a_keyboard_locks). */
+static _Atomic uint32_t s_locks;
+
+/* The SHIFT, CTRL and GRPH keys that XSHIFT makes latch (keystat.c,
+   keystat_down: a press makes the key, the next press breaks it). */
+static uint32_t latched_keys(void)
+{
+	static const struct { UINT8 bit; UINT8 code; uint32_t lock; } keys[] = {
+		{1, 0x70, NP2A_LOCK_SHIFT}, {2, 0x74, NP2A_LOCK_CTRL}, {4, 0x73, NP2A_LOCK_GRPH}
+	};
+	uint32_t locks = 0;
+	size_t i;
+
+	for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+		if ((np2cfg.XSHIFT & keys[i].bit) && (keystat.ref[keys[i].code] != NKEYREF_NC)) {
+			locks |= keys[i].lock;
+		}
+	}
+	return locks;
+}
 
 static void push_key(UINT8 type, UINT8 code)
 {
@@ -62,6 +84,7 @@ void np2a_input_init(void)
 	s_mouse_right = FALSE;
 	s_mouse_buttons_changed = FALSE;
 	os_unfair_lock_unlock(&s_lock);
+	atomic_store(&s_locks, 0);
 }
 
 void np2a_input_term(void)
@@ -119,6 +142,12 @@ void np2a_input_apply(void)
 	if (buttons) {
 		mousemng_setbuttons(left, right);
 	}
+	atomic_store(&s_locks, latched_keys());
+}
+
+uint32_t np2a_keyboard_locks(void)
+{
+	return atomic_load(&s_locks);
 }
 
 /* ---- facade entry points (any thread) ----------------------------------- */

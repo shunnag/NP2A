@@ -26,9 +26,11 @@ struct GeneralPane: View {
                 Toggle("Ask before resetting the machine", isOn: $preferences.confirmReset)
             }
             Section {
-                Toggle("Resume the machine where it stopped", isOn: .constant(false))
-                    .disabled(true)
-                UnsupportedNote()
+                Toggle("Resume the machine where it stopped", isOn: $preferences.resume)
+            } footer: {
+                Text("When NP2A quits, it saves the machine's state, and the next launch continues from it. The disk images must still be where they were.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
             Section {
                 LabeledContent("ROM folder") {

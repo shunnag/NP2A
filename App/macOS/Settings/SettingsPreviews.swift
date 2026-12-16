@@ -17,9 +17,6 @@ private func previewModel(_ change: (inout MachineSettings) -> Void = { _ in }) 
     var settings = MachineSettings.defaults
     change(&settings)
     model.settingsEditor.loadForPreview(settings)
-    // No machine runs to tell the CPU type: the one the core reports for
-    // its defaults (SettingsTests.cpuPresets).
-    MachinePane.previewCPUPreset = EmulatorCore.cpuPresets.firstIndex(of: "Intel Pentium III")
     return model
 }
 
@@ -27,8 +24,9 @@ private func previewModel(_ change: (inout MachineSettings) -> Void = { _ in }) 
 private struct SettingsPreview: View {
     let model: AppModel
 
-    init(_ pane: SettingsPane, model: AppModel = previewModel()) {
+    init(_ pane: SettingsPane, search: String = "", model: AppModel = previewModel()) {
         SettingsRouter.shared.selection = pane
+        SettingsRouter.shared.advancedSearch = search
         self.model = model
     }
 
@@ -45,11 +43,11 @@ private struct PanePage: View {
     let model: AppModel
     static let pageHeight: CGFloat = 700
 
-    init(_ pane: SettingsPane, page: Int) {
+    init(_ pane: SettingsPane, page: Int, model: AppModel = previewModel()) {
         SettingsWindowLayout.shared.maxPaneHeightOverride = 20_000
         self.pane = pane
         self.page = page
-        model = previewModel()
+        self.model = model
     }
 
     var body: some View {
@@ -79,13 +77,34 @@ private struct PanePage: View {
 #Preview("Machine") { SettingsPreview(.machine) }
 #Preview("Display") { SettingsPreview(.display) }
 #Preview("Sound") { SettingsPreview(.sound) }
+#Preview("Sound, 86 + 118 + Sound Blaster 16") {
+    SettingsPreview(.sound, model: previewModel { $0[number: "SNDboard"] = 0x46 })
+}
 #Preview("Drives") { SettingsPreview(.drives) }
 #Preview("Input") { SettingsPreview(.input) }
 #Preview("Devices") { SettingsPreview(.devices) }
+#Preview("Devices, Both MPUs") {
+    SettingsPreview(.devices, model: previewModel {
+        $0[bool: "USEMPU98"] = true
+        $0[bool: "USE_SMPU"] = true
+    })
+}
+#Preview("Devices, Sharing a Folder 2") {
+    PanePage(.devices, page: 1, model: previewModel {
+        $0[bool: "use_hdrv"] = true
+        $0[text: "hdrvroot"] = "/Users/Shared/PC-98"
+        $0[number: "hdrv_acc"] = 3
+    })
+}
+#Preview("Button Mapping") {
+    let model = previewModel()
+    GamepadMappingSheet(preferences: model.preferences, editor: model.settingsEditor)
+}
 #Preview("Advanced") { SettingsPreview(.advanced) }
+#Preview("Advanced, Searched") { SettingsPreview(.advanced, search: "フロッピー") }
 
 #Preview("Board Options: 86, 118 and Sound Blaster 16") {
-    BoardOptionsSheet(editor: previewModel().settingsEditor, boardID: 0x46)
+    BoardOptionsSheet(editor: previewModel { $0[number: "SNDboard"] = 0x46 }.settingsEditor, boardID: 0x46)
 }
 
 #Preview("Board Options: 86 and Speak Board") {
@@ -93,7 +112,7 @@ private struct PanePage: View {
 }
 
 #Preview("Board Options: 86, 118 and Sound Blaster 16, Whole") {
-    BoardOptionsSheet(editor: previewModel().settingsEditor, boardID: 0x46)
+    BoardOptionsSheet(editor: previewModel { $0[number: "SNDboard"] = 0x46 }.settingsEditor, boardID: 0x46)
         .environment(\.settingsSheetPreviewHeight, 1500)
 }
 
@@ -128,6 +147,12 @@ private struct PanePage: View {
     let model = previewModel()
     let _ = { model.newDiskKind = .hardDisk }()
     NewDiskSheet(model: model)
+}
+
+#Preview("New Disk Image: Size Too Large") {
+    let model = previewModel()
+    let _ = { model.newDiskKind = .hardDisk }()
+    NewDiskSheet(model: model, sizeText: "99999")
 }
 
 // One page each of the whole panes. A pane at its whole height is shown in

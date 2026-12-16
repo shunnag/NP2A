@@ -69,6 +69,11 @@ public enum PC98Key {
     public static let kana: UInt8 = 0x72
     public static let graph: UInt8 = 0x73
     public static let control: UInt8 = 0x74
+    /// The right SHIFT of the PC-9801-119 keyboard. The core takes it as
+    /// SHIFT unless the guest selects that keyboard; it is also the only
+    /// SHIFT that latches with XSHIFT (keystat.c), as NP2kai for Windows
+    /// sends it for the right Shift key.
+    public static let rightShift: UInt8 = 0x7d
 
     /// Function key F1...F10 (n = 1...10).
     public static func function(_ n: Int) -> UInt8 {

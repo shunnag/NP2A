@@ -52,7 +52,6 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .display: ["WAB_ANSW"]
         case .sound: ["Seek_Snd", "Seek_Vol"]
-        case .devices: ["use_hdrv", "hdrvroot", "hdrv_acc"]
         default: []
         }
     }
@@ -91,14 +90,14 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     /// The app preferences the pane has controls for.
     public var preferenceKeys: [AppPreferences.Key] {
         switch self {
-        case .general: [.pauseWhenMinimized, .pauseWhenInactive, .muteWhenInactive, .confirmReset]
+        case .general: [.pauseWhenMinimized, .pauseWhenInactive, .muteWhenInactive, .confirmReset, .resume]
         case .machine: []
         case .display: [.filter, .aspect, .integerScalingInFullScreen]
         case .sound: [.volume, .isMuted]
         case .drives: [.remountFloppies]
         case .input:
             [.keyboardLayout, .conversionKeys, .f12Key, .swapPageKeys, .mouseSpeed, .clickToCapture,
-             .wheelAction, .modifiedWheelAction, .gamepadMode]
+             .wheelAction, .modifiedWheelAction, .gamepadMode, .gamepadButtons, .gamepadDPad]
         case .devices: []
         case .advanced: [.doNotSaveSettings, .largeHardDisks]
         }

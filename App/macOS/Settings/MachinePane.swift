@@ -13,11 +13,6 @@ import SwiftUI
 struct MachinePane: View {
     let model: AppModel
     @Bindable var editor: MachineSettingsEditor
-    @State private var cpuPreset: Int?
-    /// Whether the core told which preset the CPUID settings match (it
-    /// cannot while the machine is not running): until then the picker
-    /// shows no CPU type rather than Custom.
-    @State private var cpuPresetKnown = false
     @State private var calendarDate = Date()
 
     var body: some View {
@@ -33,11 +28,7 @@ struct MachinePane: View {
                         Text(name).tag(Optional(index))
                     }
                     if cpuPreset == nil {
-                        if cpuPresetKnown {
-                            Text("Custom (see Advanced)").tag(Int?.none)
-                        } else {
-                            Text(verbatim: "—").tag(Int?.none)
-                        }
+                        Text("Custom (see Advanced)").tag(Int?.none)
                     }
                 }
                 Picker("Base clock", selection: $editor.settings.baseClock) {
@@ -72,6 +63,7 @@ struct MachinePane: View {
                 Toggle("Run the BIOS start-up test (ITF)", isOn: editor.bool("ITF_WORK"))
                 Toggle("Fast memory check", isOn: fastMemoryCheck)
                     .disabled(!editor.settings[bool: "ITF_WORK"])
+                    .dependentRow()
                 Toggle("Always use 16-bit I/O port addressing (PC-9821)", isOn: ioDecoding)
                 if !ioDecodingIsClear {
                     Text("I/O port mask \(hexLabel(editor.settings[number: "SYSIOMSK"])) (Advanced)")
@@ -107,8 +99,10 @@ struct MachinePane: View {
                     Text("VLSI Wildcat").tag(2)
                 }
                 .disabled(!editor.settings[bool: "USE98PCI"])
+                .dependentRow()
                 Toggle("Use BIOS32 (not recommended)", isOn: editor.bool("P_BIOS32"))
                     .disabled(!editor.settings[bool: "USE98PCI"])
+                    .dependentRow()
             }
         }
         .formStyle(.grouped)
@@ -116,48 +110,34 @@ struct MachinePane: View {
         .safeAreaBar(edge: .bottom) {
             SettingsPaneFooter(pane: .machine, model: model, editor: editor,
                                resetMessage: "Changes take effect when the machine is reset.",
-                               restoreMessage: "The changes take effect when the machine is reset. The calendar follows the Mac's clock again.")
+                               restoreMessage: "The changes take effect when the machine is reset. The machine's clock is then set to the Mac's date and time again.")
         }
         .modifier(SettingsPaneHeight())
-        .task(id: cpuSignature) {
-            do {
-                cpuPreset = try await model.session.currentCPUPreset()
-                cpuPresetKnown = true
-            } catch {
-                cpuPreset = nil
-                cpuPresetKnown = false
-                #if DEBUG
-                // Previews run no machine: they show the type the core
-                // reports for its defaults (SettingsPreviews).
-                if let preview = Self.previewCPUPreset {
-                    cpuPreset = preview
-                    cpuPresetKnown = true
-                }
-                #endif
-            }
-        }
-        .task(id: editor.settings[bool: "calendar"]) {
+        // The running clock, again when the mode or the offset changes
+        // and after a reset (which applies the offset).
+        .task(id: "\(editor.settings[bool: "calendar"]) \(editor.settings[number: "CAL_VOFS"]) \(model.resetCount)") {
             await loadCalendar()
         }
     }
 
     // MARK: CPU type
 
-    #if DEBUG
-    /// The CPU type previews show (they run no machine to ask).
-    static var previewCPUPreset: Int?
-    #endif
 
-    /// The CPUID settings, to look up the CPU type again when they change.
-    private var cpuSignature: String {
-        SettingsPane.cpuPresetKeys.map { editor.settings[value: $0] ?? "" }.joined(separator: ",")
+    /// The preset the edited CPUID settings match: follows every change of
+    /// them (Restore Defaults, the Advanced pane) at once.
+    private var cpuPreset: Int? {
+        EmulatorCore.cpuPreset(matching: editor.settings.values)
     }
 
+    /// Choosing a type writes its CPUID settings to the editor, which
+    /// commits them as any other change.
     private var cpuPresetBinding: Binding<Int?> {
         Binding(get: { cpuPreset }, set: { index in
-            guard let index, index != cpuPreset else { return }
-            cpuPreset = index
-            Task { await model.applyCPUPreset(index) }
+            guard let index, index != cpuPreset,
+                  let values = EmulatorCore.cpuPresetSettings(index) else { return }
+            for (key, value) in values {
+                editor.settings[value: key] = value
+            }
         })
     }
 

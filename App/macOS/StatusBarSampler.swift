@@ -25,6 +25,8 @@ final class StatusBarSampler {
     private(set) var framesPerSecond = 0.0
     private(set) var capsLock = false
     private(set) var kanaLock = false
+    /// SHIFT, CTRL and GRPH latched by XSHIFT.
+    private(set) var keyLocks: KeyboardLocks = []
     /// Samples taken, and the lamps seen lit (floppies: bit n for drive n),
     /// for the self-test.
     @ObservationIgnored private(set) var sampleCount = 0
@@ -40,7 +42,7 @@ final class StatusBarSampler {
     static let numbersEvery = 8
 
     init(floppyLamps: UInt8 = 0, hardDiskLamp: Bool = false, cdLamp: Bool = false, speedPercent: Int = 0,
-         framesPerSecond: Double = 0, capsLock: Bool = false, kanaLock: Bool = false) {
+         framesPerSecond: Double = 0, capsLock: Bool = false, kanaLock: Bool = false, keyLocks: KeyboardLocks = []) {
         self.floppyLamps = floppyLamps
         self.hardDiskLamp = hardDiskLamp
         self.cdLamp = cdLamp
@@ -48,6 +50,7 @@ final class StatusBarSampler {
         self.framesPerSecond = framesPerSecond
         self.capsLock = capsLock
         self.kanaLock = kanaLock
+        self.keyLocks = keyLocks
     }
 
     /// Samples until the task is cancelled.
@@ -56,6 +59,8 @@ final class StatusBarSampler {
             sampleLamps(session.driveStatus)
             if capsLock != keyboard.capsLock { capsLock = keyboard.capsLock }
             if kanaLock != keyboard.kanaLock { kanaLock = keyboard.kanaLock }
+            let locks = session.isRunning ? EmulatorCore.keyboardLocks : []
+            if keyLocks != locks { keyLocks = locks }
             if sampleCount % Self.numbersEvery == 0 {
                 let percent = Int((session.speed * 100).rounded())
                 let fps = (session.framesPerSecond * 10).rounded() / 10

@@ -4,6 +4,8 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 //
 
+import Observation
+
 /// Turns host key events (as HID usages) into PC-98 key presses and keeps
 /// track of what is held, so that everything can be released when the
 /// window loses focus.
@@ -12,17 +14,19 @@
 /// them down while the lock is on. Caps Lock mirrors the host's Caps Lock
 /// state; カナ is a toggle (menu command, or the 英数/かな keys when
 /// `kanaKeysToggleKana` is set). Releasing all keys keeps the locks.
+/// The locks are observable (menus show the カナ lock's state).
 @MainActor
+@Observable
 public final class KeyboardController {
     /// Receives (PC-98 code, pressed).
     public typealias Sink = @MainActor (UInt8, Bool) -> Void
 
-    public var mapping: KeyMapping
+    @ObservationIgnored public var mapping: KeyMapping
     public private(set) var capsLock = false
     public private(set) var kanaLock = false
 
-    private var held: [UInt16: UInt8] = [:]
-    private var pressCount: [UInt8: Int] = [:]
+    @ObservationIgnored private var held: [UInt16: UInt8] = [:]
+    @ObservationIgnored private var pressCount: [UInt8: Int] = [:]
     private let sink: Sink
 
     /// The default sink sends to the core (any thread is fine for input).

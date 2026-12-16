@@ -41,6 +41,10 @@ struct SoundPane: View {
                 }
                 Button("Board Options…") { showBoardOptions = true }
                     .disabled(BoardSection.sections(forBoard: editor.settings.soundBoardID).allSatisfy { $0.keys.isEmpty })
+                // The MIDI boards' notes are in Devices.
+                BoardResourceNotesView(notes: BoardResources.notes(editor.settings.values).filter { note in
+                    note.boards.contains { !$0.isMIDIBoard }
+                })
                 if editor.settings.useFMGen != nil {
                     Toggle("Use fmgen for FM sound", isOn: Binding(get: { editor.settings.useFMGen ?? false },
                                                                    set: { editor.settings.useFMGen = $0 }))
@@ -113,7 +117,7 @@ struct SoundPane: View {
     }
 
     private func boardName(_ board: SoundBoard) -> String {
-        let name = board.name.isEmpty ? String(localized: "None") : board.name
+        let name = board.name.isEmpty ? String(localized: "None") : board.displayName
         return board.isAvailable ? name : String(localized: "\(name) (not included in this build)")
     }
 
@@ -149,9 +153,22 @@ struct BoardOptionsSheet: View {
         BoardSection.sections(forBoard: boardID).filter { !$0.keys.isEmpty }
     }
 
+    /// The board, as the Sound pane's menu names it.
+    private var boardName: String {
+        SoundBoard.all.first { $0.id == boardID }?.displayName ?? String(format: "0x%02X", boardID)
+    }
+
     var body: some View {
-        SettingsSheet(title: "Board Options", restoreTitle: "Restore Board Defaults",
-                      keys: sections.flatMap(\.keys), editor: editor, height: 560) {
+        SettingsSheet(title: "Options for \(boardName)", restoreTitle: "Restore Board Defaults",
+                      keys: sections.flatMap(\.keys), editor: editor) {
+            let notes = BoardResources.notes(editor.settings.values).filter { note in
+                note.boards.contains { !$0.isMIDIBoard }
+            }
+            if !notes.isEmpty {
+                Section {
+                    BoardResourceNotesView(notes: notes)
+                }
+            }
             ForEach(sections) { section in
                 Section(title(section)) {
                     content(section)
@@ -302,5 +319,70 @@ struct BoardOptionsSheet: View {
                     set(&vr, value)
                     editor.settings[number: "optSPBVR"] = Int(vr.byte)
                 })
+    }
+}
+
+/// Cautions about the resources of the enabled boards (BoardResources):
+/// two boards on one I/O port, interrupt or DMA channel, which the guest may
+/// trip over, and what the core moves by itself. They do not stop anything.
+extension SoundBoard {
+    /// The name shown for the board: the hardware's name, in the catalogue
+    /// where it holds parentheses (full-width in Japanese).
+    var displayName: String {
+        switch id {
+        case 0x14: String(localized: "PC-9801-86 + Chibi-oto (ADPCM)")
+        case 0x30: String(localized: "PX1 (Spark Board x2)")
+        case 0x50: String(localized: "PX2 (Spark Board x2 + 86)")
+        default: name
+        }
+    }
+}
+
+struct BoardResourceNotesView: View {
+    let notes: [BoardResourceNote]
+    /// Only the notes about these boards (nil: all).
+    var boards: Set<ExpansionBoard>?
+
+    private var shown: [BoardResourceNote] {
+        guard let boards else { return notes }
+        return notes.filter { !boards.isDisjoint(with: $0.boards) }
+    }
+
+    var body: some View {
+        ForEach(Array(shown.enumerated()), id: \.offset) { _, note in
+            Label {
+                Text(Self.text(note))
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                if note.kind == .shared {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.yellow)
+                } else {
+                    Image(systemName: "info.circle")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    static func text(_ note: BoardResourceNote) -> String {
+        let names = note.boards.map(\.name)
+        switch note.kind {
+        case .shared:
+            return String(localized: "\(names.formatted(.list(type: .and))) use \(name(note.resource)) together. Software may not find or drive one of them.")
+        case .moved(let resource):
+            let other = names.dropFirst().formatted(.list(type: .and))
+            return String(localized: "The \(names.first ?? "") uses \(name(resource)) instead of \(name(note.resource)), which the \(other) has.")
+        }
+    }
+
+    static func name(_ resource: BoardResource) -> String {
+        switch resource {
+        case .ioPort(let port): String(localized: "I/O port \(hexLabel(port))")
+        case .interrupt(let irq): BoardChoices.interruptName(irq: irq)
+        case .dma(let channel): String(localized: "DMA channel \(channel)")
+        }
     }
 }

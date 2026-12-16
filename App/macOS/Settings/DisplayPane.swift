@@ -37,6 +37,7 @@ struct DisplayPane: View {
                                           set: { editor.settings.skipLight = Int($0) }), in: 0...255)
                 }
                 .disabled(!editor.settings.skipLine)
+                .dependentRow()
                 Picker("LCD mode", selection: $editor.settings.lcdMode) {
                     Text("Off").tag(0)
                     Text("LCD").tag(1)
@@ -143,7 +144,7 @@ struct WindowAcceleratorSheet: View {
         (0x200, "I-O DATA GA-98NBI/C"),
         (0x201, "I-O DATA GA-98NBII"),
         (0x202, "I-O DATA GA-98NBIV"),
-        (0x60, "PC-9801-96 (PC-9801B3-E02)"),
+        (0x60, String(localized: "PC-9801-96 (PC-9801B3-E02)")),
         (0xFFF7, String(localized: "Automatic (\("Xe10, GA-98NBI/C, PCI"))")),
         (0xFFF8, String(localized: "Automatic (\("Xe10, GA-98NBII, PCI"))")),
         (0xFFF9, String(localized: "Automatic (\("Xe10, GA-98NBIV, PCI"))")),
@@ -159,7 +160,7 @@ struct WindowAcceleratorSheet: View {
 
     var body: some View {
         SettingsSheet(title: "Window Accelerator", restoreTitle: "Restore Accelerator Defaults",
-                      keys: Self.keys, editor: editor, height: 400) {
+                      keys: Self.keys, editor: editor) {
             Section {
                 Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
                 Picker("Board", selection: editor.number("CLGDTYPE")) {

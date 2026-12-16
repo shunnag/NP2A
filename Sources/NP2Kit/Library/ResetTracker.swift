@@ -14,7 +14,7 @@
 /// calendar offset: SettingInfo.guestOwned); a change of the guest's is not
 /// pending. Such a key counts only after NP2A wrote it, and only while it
 /// differs from the value it had before NP2A's first write since the reset.
-public struct ResetTracker: Sendable, Equatable {
+public struct ResetTracker: Sendable, Equatable, Codable {
     /// Settings that take effect at a reset, as the machine was reset with
     /// them (guest-owned ones left out).
     public private(set) var baseline: [String: String] = [:]

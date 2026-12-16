@@ -38,6 +38,13 @@ struct AppCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .shift])
                 .disabled(model.session.frameStore.sequence == 0 && !model.session.isRunning)
         }
+        // NP2kai for Windows: the VM configuration's Load and Save.
+        CommandGroup(replacing: .importExport) {
+            Button("Import Settings…") { model.importSettings() }
+                .disabled(!model.session.isRunning)
+            Button("Export Settings…") { model.exportSettings() }
+                .disabled(!model.session.isRunning)
+        }
         // After, not replacing, the standard items: text fields (the disk
         // label, Settings) keep Cut, Copy, Paste and Select All.
         CommandGroup(after: .pasteboard) {
@@ -142,7 +149,15 @@ struct AppCommands: Commands {
                 }
             }
             Section("Hard Disk") {
-                HardDiskMenuContent(model: model)
+                HardDiskMenuContent(model: model, includesCD: false, includesActions: false)
+            }
+            if model.hardDiskMenuEntries.contains(where: { if case .cd = $0 { true } else { false } }) {
+                Section("CD-ROM") {
+                    CDUnitMenuContent(model: model)
+                }
+            }
+            Section {
+                HardDiskMenuActions(model: model)
             }
         }
         CommandGroup(replacing: .help) {

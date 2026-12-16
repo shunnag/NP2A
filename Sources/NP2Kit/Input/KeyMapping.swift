@@ -271,7 +271,9 @@ public struct KeyMapping: Sendable, Equatable {
 
         // Modifiers.
         map[HIDUsage.leftShift] = PC98Key.shift
-        map[HIDUsage.rightShift] = PC98Key.shift
+        // As NP2kai for Windows (key106 table): 7Dh, which the core folds
+        // into SHIFT; with XSHIFT, only this SHIFT latches.
+        map[HIDUsage.rightShift] = PC98Key.rightShift
         map[HIDUsage.leftControl] = PC98Key.control
         map[HIDUsage.rightControl] = PC98Key.control
         map[HIDUsage.leftAlt] = PC98Key.graph

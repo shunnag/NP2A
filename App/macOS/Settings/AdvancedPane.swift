@@ -42,10 +42,14 @@ struct AdvancedPane: View {
                 }
                 .disabled(!editor.isLoaded)
             }
-            if matches(String(localized: "Do not save machine settings"), "READONLY")
-                || matches(String(localized: "Allow large hard disk images"), "MAKELHDD") {
+            let doNotSave = matches(String(localized: "Do not save machine settings"), "READONLY")
+                || matches(String(localized: "NP2A does not write np2a.ini: changes made in Settings and the menus last until NP2A quits (NP2kai for Windows' READONLY)."), "READONLY")
+            let largeDisks = matches(String(localized: "Allow large hard disk images"), "MAKELHDD")
+                || matches(String(localized: "New Disk Image offers NHD hard disk images of up to 130,558 MB, the most 28-bit LBA addresses (NP2kai for Windows' MAKELHDD). Older PC-98 software cannot use disks that large."), "MAKELHDD")
+            if doNotSave || largeDisks {
+                // Rows of NP2A's own, filtered one by one as the others.
                 Section("NP2A") {
-                    if matches(String(localized: "Do not save machine settings"), "READONLY") {
+                    if doNotSave {
                         AdvancedRowLayout(title: String(localized: "Do not save machine settings"),
                                           description: String(localized: "NP2A does not write np2a.ini: changes made in Settings and the menus last until NP2A quits (NP2kai for Windows' READONLY)."),
                                           help: String(localized: "np2kai.ini: READONLY"), isChanged: preferences.doNotSaveSettings,
@@ -54,7 +58,7 @@ struct AdvancedPane: View {
                                 .labelsHidden()
                         }
                     }
-                    if matches(String(localized: "Allow large hard disk images"), "MAKELHDD") {
+                    if largeDisks {
                         AdvancedRowLayout(title: String(localized: "Allow large hard disk images"),
                                           description: String(localized: "New Disk Image offers NHD hard disk images of up to 130,558 MB, the most 28-bit LBA addresses (NP2kai for Windows' MAKELHDD). Older PC-98 software cannot use disks that large."),
                                           help: String(localized: "np2kai.ini: MAKELHDD"), isChanged: preferences.largeHardDisks,
@@ -65,31 +69,40 @@ struct AdvancedPane: View {
                     }
                 }
             }
-            if matches(String(localized: "Paste kanji"), "knjpaste")
-                || matches(String(localized: "List the floppy images in the disk's folder"), "dirfdlst") {
-                Section {
-                    AdvancedRowLayout(title: String(localized: "Paste kanji"),
-                                      description: String(localized: "How Paste as Keystrokes types kanji: left out, for BASIC, or for MS-DOS with an input method (NP2kai for Windows' knjpaste)."),
-                                      help: String(localized: "np2kai.ini: knjpaste"), isChanged: false, revert: {}) {
-                        Picker("Paste kanji", selection: .constant(0)) {
-                            Text("Leave out").tag(0)
-                            Text("For BASIC").tag(1)
-                            Text("For MS-DOS with an input method").tag(2)
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
-                    AdvancedRowLayout(title: String(localized: "List the floppy images in the disk's folder"),
-                                      description: String(localized: "Lists the other floppy disk images in the folder of the inserted one, to switch to them (NP2kai for Windows' dirfdlst)."),
-                                      help: String(localized: "np2kai.ini: dirfdlst"), isChanged: false, revert: {}) {
-                        Toggle("List the floppy images in the disk's folder", isOn: .constant(false))
+            let pasteKanji = matches(String(localized: "Paste kanji"), "knjpaste")
+                || matches(String(localized: "How Paste as Keystrokes types kanji: left out, for BASIC, or for MS-DOS with an input method (NP2kai for Windows' knjpaste)."), "knjpaste")
+            let floppyList = matches(String(localized: "List the floppy images in the disk's folder"), "dirfdlst")
+                || matches(String(localized: "Lists the other floppy disk images in the folder of the inserted one, to switch to them (NP2kai for Windows' dirfdlst)."), "dirfdlst")
+            if pasteKanji || floppyList {
+                // Each row only where the search matches it, under a heading
+                // of its own (not the section before it).
+                Section("NP2kai for Windows only") {
+                    if pasteKanji {
+                        AdvancedRowLayout(title: String(localized: "Paste kanji"),
+                                          description: String(localized: "How Paste as Keystrokes types kanji: left out, for BASIC, or for MS-DOS with an input method (NP2kai for Windows' knjpaste)."),
+                                          help: String(localized: "np2kai.ini: knjpaste"), isChanged: false, revert: {}) {
+                            Picker("Paste kanji", selection: .constant(0)) {
+                                Text("Leave out").tag(0)
+                                Text("For BASIC").tag(1)
+                                Text("For MS-DOS with an input method").tag(2)
+                            }
                             .labelsHidden()
+                            .fixedSize()
+                        }
+                    }
+                    if floppyList {
+                        AdvancedRowLayout(title: String(localized: "List the floppy images in the disk's folder"),
+                                          description: String(localized: "Lists the other floppy disk images in the folder of the inserted one, to switch to them (NP2kai for Windows' dirfdlst)."),
+                                          help: String(localized: "np2kai.ini: dirfdlst"), isChanged: false, revert: {}) {
+                            Toggle("List the floppy images in the disk's folder", isOn: .constant(false))
+                                .labelsHidden()
+                        }
                     }
                     UnsupportedNote()
                 }
                 .disabled(true)
             }
-            if sections.isEmpty && !search.isEmpty {
+            if sections.isEmpty && !search.isEmpty && !pasteKanji && !floppyList && !doNotSave && !largeDisks {
                 Text("No settings match “\(search)”.")
                     .foregroundStyle(.secondary)
             }
@@ -98,15 +111,19 @@ struct AdvancedPane: View {
         .safeAreaBar(edge: .top) {
             TextField("Search", text: $router.advancedSearch, prompt: Text("Search by name, description or np2a.ini key"))
                 .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Search the Advanced settings")
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
+                .settingsBarBackground(edge: .top)
         }
         .safeAreaBar(edge: .bottom) {
             SettingsPaneFooter(pane: .advanced, model: model, editor: editor,
                                restoreMessage: "Settings shown here that other panes own (the CPU type, the clock multiplier, the memory size, the I/O port mask) keep their values. Some changes take effect when the machine is reset.",
                                alwaysConfirm: true)
         }
-        .modifier(SettingsPaneHeight())
+        // Filtering keeps the height the whole pane had, so that the window
+        // does not change size with every letter typed.
+        .modifier(SettingsPaneHeight(holdsHeight: !search.trimmingCharacters(in: .whitespaces).isEmpty))
         .onChange(of: preferences.doNotSaveSettings) { _, _ in model.applySaveSettings() }
     }
 
@@ -142,7 +159,7 @@ struct AdvancedSettingRow: View {
         AdvancedRowLayout(title: entry.title, description: entry.description + ownerNote,
                           help: help(defaultValue), isChanged: isChanged,
                           revert: { editor.restoreDefaults(of: [entry.key]) }) {
-            AdvancedValueControl(key: entry.key, info: info, editor: editor)
+            AdvancedValueControl(key: entry.key, info: info, editor: editor, title: entry.title)
                 // NP2kai for Windows locks these in its PC-9821 builds, and
                 // the core of one (this) does not read them.
                 .disabled(entry.key == "GRCG_EGC" || entry.key == "color16b")

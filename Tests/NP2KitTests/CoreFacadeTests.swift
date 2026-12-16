@@ -77,6 +77,46 @@ extension BootTests {
             #expect(throws: EmulatorError.invalidArgument) {
                 try EmulatorCore.createHardDisk(at: base.appending(path: "big.thd"), format: .thd, sizeMB: 1000)
             }
+            // One past the end of each range the core checks, and 0: refused,
+            // and no file left behind. (NHD and HDI go up to NHD_MAXSIZE2 in
+            // the core; New Disk Image's own limit is checked below, without
+            // creating an image that large.)
+            for (format, size) in [(NewHardDiskFormat.thd, 257), (.vhd, 513), (.nhd, 0), (.hdi, 0), (.thd, 4), (.vhd, 1)] {
+                let url = base.appending(path: "refused-\(size).\(format.fileExtension)")
+                #expect(throws: EmulatorError.invalidArgument, "\(format) \(size) MB") {
+                    try EmulatorCore.createHardDisk(at: url, format: format, sizeMB: size)
+                }
+                #expect(!FileManager.default.fileExists(atPath: url.path), "\(format) \(size) MB")
+            }
+        }
+
+        /// New Disk Image's size field: whole numbers in the format's range;
+        /// the core's ranges hold every size it offers.
+        @Test func newDiskSizeField() {
+            for format in NewHardDiskFormat.allCases {
+                for large in [false, true] {
+                    let range = format.sizeRange(allowingLargeImages: large)
+                    #expect(format.size(from: "\(range.lowerBound)", allowingLargeImages: large) == range.lowerBound)
+                    #expect(format.size(from: "\(range.upperBound)", allowingLargeImages: large) == range.upperBound)
+                    #expect(format.size(from: "\(range.upperBound + 1)", allowingLargeImages: large) == nil)
+                    #expect(format.size(from: "0", allowingLargeImages: large) == nil)
+                    #expect(format.size(from: "99999999", allowingLargeImages: large) == nil)
+                    #expect(format.size(from: "", allowingLargeImages: large) == nil)
+                    #expect(format.size(from: "40 MB", allowingLargeImages: large) == nil)
+                    #expect(format.size(from: "-5", allowingLargeImages: large) == nil)
+                }
+            }
+            // The GUI pass typed 99999 for an NHD image.
+            #expect(NewHardDiskFormat.nhd.size(from: "99999", allowingLargeImages: false) == nil)
+            #expect(NewHardDiskFormat.nhd.size(from: "99999", allowingLargeImages: true) == 99999)
+            #expect(NewHardDiskFormat.nhd.size(from: "32,767", allowingLargeImages: false) == 32767)
+            #expect(NewHardDiskFormat.nhd.size(from: "３２７６７", allowingLargeImages: false) == 32767)
+            #expect(NewHardDiskFormat.nhd.size(from: "３２７６８", allowingLargeImages: false) == nil)
+            // The core takes every size offered (NHD_MAXSIZE2 for NHD and
+            // HDI, 5-256 for THD, 2-512 for VHD).
+            #expect(NewHardDiskFormat.thd.sizeRange == 5...256)
+            #expect(NewHardDiskFormat.vhd.sizeRange == 2...512)
+            #expect(NewHardDiskFormat.nhd.sizeRange(allowingLargeImages: true).upperBound <= Int(UInt32.max / 1024 / 2))
         }
 
         @Test func hardDiskSlotsRoundTrip() throws {
@@ -270,6 +310,98 @@ extension BootTests {
             let seconds = Double(core.emulatedTimeNanoseconds) / 1e9
             // 100 frames at 56.42 Hz.
             #expect(abs(seconds - 100 / 56.42) < 0.02, "\(seconds) s")
+        }
+
+        /// XSHIFT: SHIFT latches on one press and lets go on the next; the
+        /// status bar reads the state (np2a_keyboard_locks).
+        /// The shared folder (Hostdrv): the three settings round-trip through
+        /// np2a.ini, and the core lists the folder as the guest's driver
+        /// would, with long names shortened to 8.3 and subdirectories marked,
+        /// staying inside the folder. (What needs HOSTDRV.COM in the guest,
+        /// mounting the drive and the access bits at work, is not covered.)
+        @Test func sharedFolder() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let folder = base.appending(path: "Shared", directoryHint: .isDirectory)
+            let fm = FileManager.default
+            try fm.createDirectory(at: folder.appending(path: "SUBDIR"), withIntermediateDirectories: true)
+            try Data("hello".utf8).write(to: folder.appending(path: "README.TXT"))
+            try Data().write(to: folder.appending(path: "a long file name.text"))
+            try Data().write(to: folder.appending(path: "SUBDIR/INNER.DAT"))
+            do {
+                let core = try BootTests.makeCore(base: base)
+                #expect(throws: EmulatorError.io) { try core.sharedFolderListing() }
+                try core.setSetting("use_hdrv", to: "true")
+                try core.setSetting("hdrvroot", to: folder.path(percentEncoded: false))
+                try core.setSetting("hdrv_acc", to: "3")
+                #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("hdrv_acc", to: "8") }
+                let root = try core.sharedFolderListing()
+                #expect(root.contains("README.TXT"))
+                #expect(root.contains("SUBDIR\\"))
+                // The long name gets a short one (ALONGF~1.TEX or the like).
+                let short = root.filter { !["README.TXT", "SUBDIR\\"].contains($0) }
+                #expect(short.count == 1)
+                #expect(short.first.map { $0.contains("~") && $0.count <= 12 } == true, "\(root)")
+                let sub = try core.sharedFolderListing("\\SUBDIR")
+                #expect(sub.contains("INNER.DAT"))
+                #expect(sub.contains(".\\") && sub.contains("..\\"))
+                // A path that is not in the folder, or a file, is no directory.
+                #expect(throws: EmulatorError.io) { try core.sharedFolderListing("\\NOSUCH") }
+                #expect(throws: EmulatorError.io) { try core.sharedFolderListing("\\README.TXT") }
+                #expect(throws: EmulatorError.io) { try core.sharedFolderListing("..\\") }
+                try core.saveSettings()
+            }
+            // np2a.ini keeps them.
+            let ini = try String(contentsOf: base.appending(path: "np2a.ini"), encoding: .utf8)
+            #expect(ini.contains("use_hdrv=true"))
+            #expect(ini.contains("hdrvroot=" + folder.path(percentEncoded: false)))
+            #expect(ini.contains("hdrv_acc=3"))
+            let core = try BootTests.makeCore(base: base)
+            #expect(core.setting("hdrvroot") == folder.path(percentEncoded: false))
+            #expect(core.setting("hdrv_acc") == "3")
+            #expect(try core.sharedFolderListing().contains("README.TXT"))
+        }
+
+        @Test func latchedKeysAreReported() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+            core.run(frames: 2)
+            #expect(EmulatorCore.keyboardLocks.isEmpty)
+            // Without XSHIFT a held SHIFT is no lock.
+            EmulatorCore.keyDown(PC98Key.shift)
+            core.run(frames: 1)
+            #expect(EmulatorCore.keyboardLocks.isEmpty)
+            EmulatorCore.keyUp(PC98Key.shift)
+            core.run(frames: 1)
+            try core.setSetting("XSHIFT", to: "5")
+            // As on NP2kai for Windows, the left SHIFT (70h) does not latch,
+            // the right one (7Dh) does.
+            EmulatorCore.keyDown(PC98Key.shift)
+            EmulatorCore.keyUp(PC98Key.shift)
+            core.run(frames: 1)
+            #expect(EmulatorCore.keyboardLocks.isEmpty)
+            EmulatorCore.keyDown(PC98Key.rightShift)
+            EmulatorCore.keyUp(PC98Key.rightShift)
+            core.run(frames: 1)
+            #expect(EmulatorCore.keyboardLocks == [.shift])
+            EmulatorCore.keyDown(PC98Key.graph)
+            EmulatorCore.keyUp(PC98Key.graph)
+            core.run(frames: 1)
+            #expect(EmulatorCore.keyboardLocks == [.shift, .grph])
+            EmulatorCore.keyDown(PC98Key.rightShift)
+            EmulatorCore.keyUp(PC98Key.rightShift)
+            core.run(frames: 1)
+            #expect(EmulatorCore.keyboardLocks == [.grph])
+            // CTRL does not latch with XSHIFT 5.
+            EmulatorCore.keyDown(PC98Key.control)
+            core.run(frames: 1)
+            #expect(EmulatorCore.keyboardLocks == [.grph])
+            EmulatorCore.keyUp(PC98Key.control)
+            EmulatorCore.keyDown(PC98Key.graph)
+            EmulatorCore.keyUp(PC98Key.graph)
+            core.run(frames: 1)
+            #expect(EmulatorCore.keyboardLocks.isEmpty)
         }
 
         @Test func joystickAndMemoryAccess() throws {

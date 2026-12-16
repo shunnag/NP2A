@@ -109,6 +109,9 @@ struct MainWindowView: View {
     private func configure(_ window: NSWindow?) {
         guard let window else { return }
         model.mainWindow = window
+        // Listed in the Window menu under its title (SwiftUI leaves a
+        // Window scene's window out of the list).
+        window.isExcludedFromWindowsMenu = false
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
         if window.styleMask.contains(.fullScreen) {
@@ -136,6 +139,9 @@ struct MainWindowView: View {
                 ?? CGSize(width: 1280, height: 800)
             let factor = WindowSizing.initialZoom(picture: picture, chrome: chrome, frameChrome: 0, visible: visible)
             WindowSizing.zoom(window, picture: picture, chrome: chrome, factor: factor, animate: false)
+            // The first launch: in the middle of the screen (later
+            // launches restore the window where it was).
+            WindowSizing.centre(window)
         }
         rememberSize()
     }
@@ -295,6 +301,15 @@ enum WindowSizing {
     static func initialZoom(picture: CGSize, chrome: CGFloat, frameChrome: CGFloat, visible: CGSize) -> Double {
         WindowPlacement.largestFactor([1, 2], content: picture,
                                       chrome: CGSize(width: 0, height: chrome + frameChrome), fitting: visible)
+    }
+
+    /// Moves the window to the middle of its screen's visible area.
+    static func centre(_ window: NSWindow) {
+        guard let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
+        let placed = WindowPlacement.centred(window.frame, visible: visible)
+        if placed.origin != window.frame.origin {
+            window.setFrameOrigin(placed.origin)
+        }
     }
 
     /// Height of the title bar and toolbar inside the content view.

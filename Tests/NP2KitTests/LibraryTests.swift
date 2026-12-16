@@ -143,6 +143,61 @@ struct LibraryTests {
         afterDeletion.endAllAccess()
     }
 
+    /// A folder the core opens by path (the shared folder) is remembered
+    /// with read-only and read-write bookmarks: access follows the mode asked
+    /// for, a moved folder is found at its new path, and a deleted one is
+    /// forgotten.
+    @MainActor
+    @Test func folderBookmarks() throws {
+        let base = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let suite = "np2a-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fm = FileManager.default
+        let folder = base.appending(path: "Shared", directoryHint: .isDirectory)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let store = BookmarkStore(defaults: defaults)
+        #expect(store.folderPath(name: "shared") == nil)
+        #expect(store.accessFolder(name: "shared", mode: .readOnly) == nil)
+        store.setFolder(folder, name: "shared")
+        #expect(store.folderPath(name: "shared") == folder.path(percentEncoded: false))
+
+        let reloaded = BookmarkStore(defaults: defaults)
+        let readOnly = reloaded.accessFolder(name: "shared", mode: .readOnly)
+        #expect(readOnly?.standardizedFileURL.path(percentEncoded: false) == folder.standardizedFileURL.path(percentEncoded: false))
+        #expect(reloaded.folderAccessMode(name: "shared") == .readOnly)
+        let readWrite = reloaded.accessFolder(name: "shared", mode: .readWrite)
+        #expect(readWrite?.lastPathComponent == "Shared")
+        #expect(reloaded.folderAccessMode(name: "shared") == .readWrite)
+        reloaded.endFolderAccess(name: "shared")
+        #expect(reloaded.folderAccessMode(name: "shared") == nil)
+
+        // Moved: found at the new path, which is remembered.
+        let moved = base.appending(path: "Moved", directoryHint: .isDirectory)
+        try fm.moveItem(at: folder, to: moved)
+        let afterMove = BookmarkStore(defaults: defaults)
+        #expect(afterMove.accessFolder(name: "shared", mode: .readWrite)?.lastPathComponent == "Moved")
+        #expect(afterMove.folderPath(name: "shared").map { $0.hasSuffix("/Moved") || $0.hasSuffix("/Moved/") } == true)
+        afterMove.endAllAccess()
+        #expect(afterMove.folderAccessMode(name: "shared") == nil)
+
+        // Deleted: forgotten.
+        try fm.removeItem(at: moved)
+        let afterDeletion = BookmarkStore(defaults: defaults)
+        #expect(afterDeletion.accessFolder(name: "shared", mode: .readOnly) == nil)
+        #expect(afterDeletion.folderPath(name: "shared") == nil)
+
+        // Forgetting on request.
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        store.setFolder(folder, name: "shared")
+        store.setFolder(nil, name: "shared")
+        #expect(BookmarkStore(defaults: defaults).accessFolder(name: "shared", mode: .readOnly) == nil)
+        store.endAllAccess()
+        reloaded.endAllAccess()
+    }
+
     @Test func machineSettingsParseAndFormat() {
         let values = [
             "pc_model": "VM", "clk_base": "1996800", "clk_mult": "8", "ExMemory": "3", "FPU_TYPE": "1",
@@ -241,6 +296,9 @@ struct LibraryTests {
             p.modifiedWheelAction = .rollKeys
             p.doNotSaveSettings = true
             p.largeHardDisks = true
+            p.resume = true
+            p.gamepadButtons = GamepadButtonMapping(rawValue: "01 02 02 01")!
+            p.gamepadDPad = false
         }
 
         let store = MemoryPreferenceStore()

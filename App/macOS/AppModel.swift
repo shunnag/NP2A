@@ -58,6 +58,12 @@ final class AppModel {
     var showNewDisk = false
     /// What the machine was last reset with (ResetTracker).
     private(set) var resetTracker = ResetTracker()
+    /// Counts the starts and resets of the machine, for views that show
+    /// what the core derives at a reset (the calendar).
+    private(set) var resetCount = 0
+    /// Access to the shared folder (Hostdrv) in effect: nil while it is not
+    /// shared, or NP2A has no bookmark of the folder hdrvroot names.
+    private(set) var sharedFolderAccess: BookmarkStore.FolderAccess?
     /// Whether the full-screen main window is shown (the View menu's status
     /// bar item does nothing there).
     var isFullScreen = false
@@ -148,10 +154,20 @@ final class AppModel {
             startupError = error.localizedDescription
             return
         }
+        // Resume: a state kept at the last quit is loaded once the machine
+        // has started (not in previews or the self-test).
+        let resumeFile = library.resumeFile
+        let resuming = !isPreview && preferences.resume && resumeFile.exists
+        if !isPreview && !preferences.resume {
+            resumeFile.remove()
+        }
         // Access to configured hard disks and mounted images must be in
         // place before the core opens them.
         let restored = bookmarks.restoreMounted()
         _ = bookmarks.restoreFile(name: Self.fontFileBookmark)
+        // The shared folder, read-only until the settings are read (the
+        // guest reaches it only once its driver has loaded, long after).
+        _ = bookmarks.accessFolder(name: Self.sharedFolderBookmark, mode: .readOnly)
         do {
             try await session.start(configuration: library.configuration(),
                                     audio: AudioOutput.Options(volume: Float(preferences.volume),
@@ -166,10 +182,16 @@ final class AppModel {
                         message: String(localized: "The emulator runs without sound."), isError: false,
                         symbol: "speaker.slash"))
         }
+        var resumeOnlyFloppies: [Int] = []
         for (slot, url) in restored {
             switch slot {
-            case .floppy(let drive) where preferences.remountFloppies:
+            case .floppy(let drive) where preferences.remountFloppies || resuming:
+                // (The state to resume has its floppies in; they need the
+                // access the bookmarks give.)
                 try? await session.insertFloppy(drive: drive, url: url, readOnly: !BookmarkStore.isWritable(url))
+                if !preferences.remountFloppies {
+                    resumeOnlyFloppies.append(drive)
+                }
             case .floppy(let drive):
                 bookmarks.endAccess(for: .floppy(drive))
                 bookmarks.setMounted(nil, slot: slot, kind: .floppy)
@@ -181,12 +203,56 @@ final class AppModel {
         }
         await refreshDrives()
         await reloadSettings()
-        recordReset()
+        updateSharedFolderAccess()
+        if resuming {
+            await resume(from: resumeFile, resumeOnlyFloppies: resumeOnlyFloppies)
+        } else {
+            recordReset()
+        }
         try? await session.setSavesSettingsOnStop(!preferences.doNotSaveSettings)
         gamepad.start()
         observeSystem()
         watchMessages()
         updateActivity()
+    }
+
+    /// Loads the state kept at the last quit. The changes that waited for a
+    /// reset then still wait; a state that cannot be used is dropped with a
+    /// notice, and the machine starts afresh: without the floppies inserted
+    /// only for the state (resumeOnlyFloppies) when they are not to be
+    /// inserted again at launch.
+    private func resume(from file: ResumeFile, resumeOnlyFloppies: [Int]) async {
+        switch await file.load(into: session) {
+        case .resumed(let tracker):
+            await refreshDrives()
+            await reloadSettings()
+            if let tracker {
+                resetCount += 1
+                resetTracker = tracker
+            } else {
+                recordReset()
+            }
+            post(Notice(title: String(localized: "Resumed"),
+                        message: String(localized: "The machine continues where it stopped."), isError: false,
+                        symbol: "play.circle"))
+        case .discarded:
+            if !resumeOnlyFloppies.isEmpty {
+                for drive in resumeOnlyFloppies {
+                    try? await session.ejectFloppy(drive: drive)
+                    bookmarks.endAccess(for: .floppy(drive))
+                    bookmarks.setMounted(nil, slot: .floppy(drive), kind: .floppy)
+                }
+                try? await session.reset()
+            }
+            await refreshDrives()
+            await reloadSettings()
+            recordReset()
+            post(Notice(title: String(localized: "Could Not Resume"),
+                        message: String(localized: "The saved state could not be used. The machine started afresh."),
+                        isError: false, symbol: "exclamationmark.triangle"))
+        case .none:
+            recordReset()
+        }
     }
 
     /// If the core runs at a sample rate the Settings window does not offer,
@@ -217,6 +283,17 @@ final class AppModel {
         noticeTask?.cancel()
         gamepad.stop()
         input.focusLost()
+        // Resume: the machine's state for the next launch, saved after any
+        // reset under way. Previews and the self-test keep none.
+        // (A machine that never started keeps the state it did not load.)
+        if !isPreview {
+            if !preferences.resume {
+                library.resumeFile.remove()
+            } else if session.isRunning {
+                // On failure nothing is kept: the next launch starts afresh.
+                try? await library.resumeFile.save(session, tracker: resetTracker)
+            }
+        }
         await session.stop()
         bookmarks.endAllAccess()
         endActivity()
@@ -231,6 +308,8 @@ final class AppModel {
         input.wheelAction = preferences.wheelAction
         input.modifiedWheelAction = preferences.modifiedWheelAction
         gamepad.mode = preferences.gamepadMode
+        gamepad.mapping = preferences.gamepadButtons
+        gamepad.usesDPad = preferences.gamepadDPad
         session.setAudioVolume(Float(preferences.volume))
         session.setAudioMuted(preferences.isMuted || (mutedInBackground && preferences.muteWhenInactive))
     }
@@ -272,6 +351,7 @@ final class AppModel {
     /// The machine started or was reset with the settings and images it
     /// has now.
     private func recordReset() {
+        resetCount += 1
         guard settingsEditor.isLoaded else { return }
         resetTracker.machineWasReset(settings: settingsEditor.applied.values, images: imagesBySlotName)
     }
@@ -290,10 +370,14 @@ final class AppModel {
             let keys = try await settingsEditor.commit(to: session, save: !preferences.doNotSaveSettings)
             guard !keys.isEmpty else { return }
             resetTracker.wrote(keys, before: before)
+            if keys.contains(where: Self.sharedFolderKeys.contains) {
+                updateSharedFolderAccess()
+            }
             await refreshDrives()
         } catch {
             show(error)
             await reloadSettings()
+            updateSharedFolderAccess()
         }
     }
 
@@ -301,19 +385,6 @@ final class AppModel {
     func setMachineSetting(_ change: (inout MachineSettings) -> Void) {
         change(&settingsEditor.settings)
         Task { await commitSettings() }
-    }
-
-    /// Sets the CPUID settings of a CPU type (Machine pane).
-    func applyCPUPreset(_ index: Int) async {
-        do {
-            try await session.applyCPUPreset(index)
-            if !preferences.doNotSaveSettings {
-                try await session.saveSettings()
-            }
-        } catch {
-            show(error)
-        }
-        await reloadSettings()
     }
 
     /// Sets the date and time of the calendar (Machine pane).
@@ -359,6 +430,210 @@ final class AppModel {
         if !settingsEditor.settings[text: "fontfile"].isEmpty {
             settingsEditor.settings[text: "fontfile"] = ""
         }
+    }
+
+    // MARK: Settings files
+
+    /// File > Export Settings…: the machine settings as np2a.ini holds them.
+    func exportSettings() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = String(localized: "NP2A Settings.ini")
+        panel.allowedContentTypes = [Self.iniType]
+        panel.message = String(localized: "Export the machine settings as an np2a.ini file.")
+        present(panel) { [weak self] urls in
+            guard let self, let url = urls.first else { return }
+            Task {
+                do {
+                    let keys = SettingsFile.exportedKeys
+                    let values = try await self.session.settings(keys)
+                    let entries = keys.compactMap { key in values[key].map { SettingsFile.Entry(key, $0) } }
+                    try Data(SettingsFile.export(entries).utf8).write(to: url)
+                    self.post(Notice(title: String(localized: "Settings Exported"), message: url.lastPathComponent,
+                                     isError: false, symbol: "square.and.arrow.up"))
+                } catch {
+                    self.show(error)
+                }
+            }
+        }
+    }
+
+    /// File > Import Settings…: an np2a.ini file, or an ini file of NP2kai
+    /// for Windows.
+    func importSettings() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [Self.iniType] + (UTType(filenameExtension: "npcfg").map { [$0] } ?? [])
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.message = String(localized: "Choose an np2a.ini file, or an ini file of NP2kai for Windows.")
+        present(panel) { [weak self] urls in
+            guard let self, let url = urls.first else { return }
+            Task { await self.importSettings(from: url) }
+        }
+    }
+
+    private static let iniType = UTType(filenameExtension: "ini") ?? .plainText
+
+    /// Sets the settings a file holds, each checked by the core, and says
+    /// what it did. Paths are set only when the person agrees; the shared
+    /// folder's settings never (SettingsFile).
+    func importSettings(from url: URL) async {
+        guard session.isRunning else { return }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            show(error)
+            return
+        }
+        guard let text = SettingsFile.decode(data), let entries = SettingsFile.entries(in: text) else {
+            show(String(localized: "Not a Settings File"),
+                 String(localized: "“\(url.lastPathComponent)” holds no settings of NP2A or NP2kai."))
+            return
+        }
+        let current: [String: String]
+        do {
+            current = try await session.settings(EmulatorCore.settingKeys)
+        } catch {
+            show(error)
+            return
+        }
+        let plan = SettingsFile.plan(entries, current: current)
+        var toSet = plan.settings
+        var skippedPaths: [String] = []
+        if !plan.paths.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Import the paths in this file too?")
+            let list = plan.paths.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
+            alert.informativeText = String(localized: "The file names files and folders of the computer it was written on:\n\n\(list)\n\nNP2A can open a file only after you choose it in NP2A.")
+            alert.addButton(withTitle: String(localized: "Skip Paths"))
+            alert.addButton(withTitle: String(localized: "Import Paths"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            switch await runAlert(alert) {
+            case .alertFirstButtonReturn: skippedPaths = plan.paths.map(\.key)
+            case .alertSecondButtonReturn: toSet += plan.paths
+            default: return
+            }
+        }
+        let before = settingsEditor.applied.values
+        let outcome = await SettingsFile.apply(toSet, to: session)
+        if !outcome.applied.isEmpty && !preferences.doNotSaveSettings {
+            try? await session.saveSettings()
+        }
+        await reloadSettings()
+        resetTracker.wrote(outcome.applied, before: before)
+        await refreshDrives()
+        // The Windows keys NP2A keeps as preferences.
+        var rejected = outcome.rejected
+        var changed = outcome.applied.count
+        for entry in plan.preferences {
+            switch SettingsFile.preference(entry) {
+            case .gamepadButtons(let mapping): preferences.gamepadButtons = mapping
+            case .gamepadDPad(let on): preferences.gamepadDPad = on
+            case .resume(let on): preferences.resume = on
+            case nil:
+                rejected.append(entry)
+                continue
+            }
+            changed += 1
+        }
+        if !plan.preferences.isEmpty {
+            applyPreferences()
+        }
+
+        var lines = [String(localized: "Settings changed: \(changed)")]
+        if !rejected.isEmpty {
+            let list = rejected.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
+            lines.append(String(localized: "Values NP2A does not take, left as they were: \(list)"))
+        }
+        if !skippedPaths.isEmpty {
+            lines.append(String(localized: "Paths not imported: \(skippedPaths.joined(separator: ", "))"))
+        }
+        if !plan.sharedFolder.isEmpty {
+            lines.append(String(localized: "The shared folder is never imported; choose it in Settings > Devices."))
+        }
+        if !plan.unknown.isEmpty {
+            lines.append(String(localized: "Keys skipped (NP2A does not have or does not import them): \(plan.unknown.count)"))
+        }
+        if resetPending {
+            lines.append(String(localized: "Some changes take effect when the machine is reset."))
+        }
+        alert = Notice(title: String(localized: "Settings Imported"), message: lines.joined(separator: "\n"),
+                       isError: !rejected.isEmpty)
+    }
+
+    /// Runs an alert as a sheet on the main window when it can.
+    private func runAlert(_ alert: NSAlert) async -> NSApplication.ModalResponse {
+        if let window = mainWindow, window.isVisible, !window.isMiniaturized, window.attachedSheet == nil {
+            return await alert.beginSheetModal(for: window)
+        }
+        return alert.runModal()
+    }
+
+    // MARK: Shared folder
+
+    static let sharedFolderBookmark = "sharedFolder"
+    static let sharedFolderKeys: Set<String> = ["use_hdrv", "hdrvroot", "hdrv_acc"]
+
+    /// Chooses the folder the guest's Hostdrv driver shares (hdrvroot) and
+    /// keeps access to it across launches. From the Settings window: the
+    /// panel is a sheet on it (window).
+    func chooseSharedFolder(from window: NSWindow?) {
+        let panel = NSOpenPanel()
+        panel.message = String(localized: "Choose a folder to share with the PC-98.")
+        panel.prompt = String(localized: "Share")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        present(panel, on: window) { [weak self] urls in
+            guard let self, let url = urls.first else { return }
+            bookmarks.setFolder(url, name: Self.sharedFolderBookmark)
+            sharedFolderAccess = nil
+            settingsEditor.settings[text: "hdrvroot"] = url.path(percentEncoded: false)
+            // Also when hdrvroot names the folder already (chosen again).
+            updateSharedFolderAccess()
+        }
+    }
+
+    /// Starts, changes or ends access to the shared folder to match the
+    /// settings: read-write while the guest may write or delete in it
+    /// (hdrv_acc), read-only while it may only read, none while sharing is
+    /// off (use_hdrv) or hdrvroot names a folder NP2A has no bookmark of
+    /// (one set in np2a.ini by hand). A bookmarked folder that is gone turns
+    /// sharing off with a notice; one that moved is shared at its new path.
+    func updateSharedFolderAccess() {
+        let name = Self.sharedFolderBookmark
+        let settings = settingsEditor.settings
+        let root = settings[text: "hdrvroot"]
+        guard settingsEditor.isLoaded, settings[bool: "use_hdrv"], !root.isEmpty,
+              let path = bookmarks.folderPath(name: name), Self.samePath(path, root) else {
+            bookmarks.endFolderAccess(name: name)
+            sharedFolderAccess = nil
+            return
+        }
+        let mode: BookmarkStore.FolderAccess = settings[number: "hdrv_acc"] & 0x6 != 0 ? .readWrite : .readOnly
+        guard let url = bookmarks.accessFolder(name: name, mode: mode) else {
+            sharedFolderAccess = nil
+            post(Notice(title: String(localized: "Shared Folder Not Found"),
+                        message: String(localized: "Sharing is off. Choose the folder again in Settings > Devices."),
+                        isError: true, symbol: "folder.badge.questionmark"))
+            setMachineSetting { $0[bool: "use_hdrv"] = false }
+            return
+        }
+        sharedFolderAccess = mode
+        let found = url.path(percentEncoded: false)
+        if !Self.samePath(found, root) {
+            setMachineSetting { $0[text: "hdrvroot"] = found }
+        }
+    }
+
+    /// Whether two folder paths name the same folder (a trailing slash
+    /// aside).
+    private static func samePath(_ a: String, _ b: String) -> Bool {
+        func trimmed(_ path: String) -> String {
+            path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+        }
+        return trimmed(a) == trimmed(b)
     }
 
     // MARK: Run state

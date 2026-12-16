@@ -124,6 +124,61 @@ extension BootTests {
             await session.stop()
         }
 
+        /// Resume: the state saved at a quit brings the next launch's machine
+        /// back to where it was, with what waited for a reset; it is used once.
+        /// A damaged state is dropped and the machine starts afresh, never a
+        /// failed launch.
+        @Test func resumeAcrossLaunches() async throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let library = EmulatorLibrary(baseDirectory: base)
+            try library.prepare()
+            let file = library.resumeFile
+            #expect(!file.exists)
+            // Text VRAM and the BIOS work area, which the boot fills in.
+            @Sendable func snapshot(_ core: EmulatorCore) throws -> [UInt8] {
+                try core.readMemory(address: 0xA0000, count: 0x2000) + core.readMemory(address: 0x400, count: 0x200)
+            }
+
+            let first = EmulatorSession()
+            try await first.start(configuration: Self.configuration(base: base), audio: nil, paused: true)
+            try await first.runFrames(90)
+            let saved = try await first.perform(snapshot)
+            var tracker = ResetTracker()
+            tracker.machineWasReset(settings: ["ExMemory": "3"], images: ["ide0": "/a.hdi"])
+            try await file.save(first, tracker: tracker)
+            await first.stop()
+            #expect(file.exists && FileManager.default.fileExists(atPath: file.trackerURL.path(percentEncoded: false)))
+
+            let second = EmulatorSession()
+            try await second.start(configuration: Self.configuration(base: base), audio: nil, paused: true)
+            let fresh = try await second.perform(snapshot)
+            #expect(fresh != saved, "a fresh machine already looks like the saved one")
+            #expect(await file.load(into: second) == .resumed(tracker))
+            #expect(try await second.perform(snapshot) == saved)
+            #expect(!file.exists, "a state is used once")
+            #expect(await file.load(into: second) == .none)
+            try await second.runFrames(10)
+
+            // A damaged state: dropped, the machine reset and running.
+            try await file.save(second, tracker: tracker)
+            let data = try Data(contentsOf: file.url)
+            try data.prefix(data.count / 3).write(to: file.url)
+            #expect(await file.load(into: second) == .discarded)
+            #expect(!file.exists)
+            try await second.runFrames(10)
+            #expect(second.runState != .stopped)
+            // Not a state at all.
+            try Data("not a state".utf8).write(to: file.url)
+            #expect(await file.load(into: second) == .discarded)
+            #expect(!file.exists)
+            // A state without its tracker resumes without one.
+            try await file.save(second, tracker: tracker)
+            try FileManager.default.removeItem(at: file.trackerURL)
+            #expect(await file.load(into: second) == .resumed(nil))
+            await second.stop()
+        }
+
         @Test func settingsRoundTripThroughIni() async throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }

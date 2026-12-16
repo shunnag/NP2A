@@ -18,14 +18,17 @@ struct NewDiskSheet: View {
     @State private var kind: Kind
     @State private var floppyFormat = NewFloppyFormat.d88_2HD
     @State private var hardDiskFormat = NewHardDiskFormat.nhd
-    @State private var sizeMB = 40
+    /// The size field's text; New Disk Image takes it only when it is a
+    /// size the format allows (NewHardDiskFormat.size(from:)).
+    @State private var sizeText = "40"
     @State private var label = ""
     @State private var insertAfterCreating = true
     @State private var isCreating = false
     /// The sheet's window: the save panel is a sheet on it.
     @State private var window: NSWindow?
 
-    init(model: AppModel) {
+    init(model: AppModel, sizeText: String = "40") {
+        _sizeText = State(initialValue: sizeText)
         self.model = model
         _kind = State(initialValue: model.newDiskKind)
     }
@@ -63,12 +66,31 @@ struct NewDiskSheet: View {
                         Text("THD (T98)").tag(NewHardDiskFormat.thd)
                         Text("VHD (T98-Next)").tag(NewHardDiskFormat.vhd)
                     }
-                    let range = hardDiskFormat.sizeRange(allowingLargeImages: model.preferences.largeHardDisks)
-                    NumberFieldRow(title: "Size", value: $sizeMB, range: range, step: sizeMB >= 100 ? 10 : 1,
-                                   unit: "MB")
-                    Text("Sizes from \(range.lowerBound) to \(range.upperBound) MB.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    let range = sizeRange
+                    LabeledContent("Size") {
+                        HStack(spacing: 6) {
+                            TextField("Size", text: $sizeText)
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 90)
+                            Text(verbatim: "MB")
+                                .foregroundStyle(.secondary)
+                            Stepper("Size", value: stepperValue, in: range,
+                                    step: stepperValue.wrappedValue >= 100 ? 10 : 1)
+                                .labelsHidden()
+                        }
+                    }
+                    if size == nil {
+                        Label("Enter a size from \(range.lowerBound) to \(range.upperBound) MB.",
+                              systemImage: "exclamationmark.circle")
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                    } else {
+                        Text("Sizes from \(range.lowerBound) to \(range.upperBound) MB.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                     Toggle(isOn: $insertAfterCreating) {
                         Text("Attach as IDE #0")
                         Text("Takes effect when the machine is reset.")
@@ -82,15 +104,38 @@ struct NewDiskSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Create…") { create() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(isCreating)
+                    .disabled(isCreating || (kind == .hardDisk && size == nil))
             }
         }
         .padding()
         .frame(width: 440)
-        .onChange(of: hardDiskFormat) { _, format in
-            let range = format.sizeRange(allowingLargeImages: model.preferences.largeHardDisks)
-            sizeMB = min(max(sizeMB, range.lowerBound), range.upperBound)
+        .onChange(of: hardDiskFormat) { _, _ in
+            // A size the new format does not allow moves into its range.
+            if size == nil {
+                sizeText = String(stepperValue.wrappedValue)
+            }
         }
+    }
+
+    private var sizeRange: ClosedRange<Int> {
+        hardDiskFormat.sizeRange(allowingLargeImages: model.preferences.largeHardDisks)
+    }
+
+    /// The typed size, if the format allows it.
+    private var size: Int? {
+        hardDiskFormat.size(from: sizeText, allowingLargeImages: model.preferences.largeHardDisks)
+    }
+
+    /// The stepper steps from the typed size, or from the nearest size
+    /// allowed when the text is not one.
+    private var stepperValue: Binding<Int> {
+        Binding(get: {
+            let range = sizeRange
+            if let size { return size }
+            let typed = Int((sizeText.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? sizeText)
+                .filter { $0.isASCII && $0.isNumber }) ?? range.lowerBound
+            return min(max(typed, range.lowerBound), range.upperBound)
+        }, set: { sizeText = String($0) })
     }
 
     private func create() {
@@ -110,7 +155,11 @@ struct NewDiskSheet: View {
         let isFloppy = kind == .floppy
         let floppyFormat = floppyFormat
         let hardDiskFormat = hardDiskFormat
-        let sizeMB = sizeMB
+        guard isFloppy || size != nil else {
+            isCreating = false
+            return
+        }
+        let sizeMB = size ?? 0
         let label = label
         let insert = insertAfterCreating
         Task {

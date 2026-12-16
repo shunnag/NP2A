@@ -25,6 +25,21 @@ struct WindowPlacementTests {
         #expect(visible.contains(placed))
     }
 
+    /// The first launch: the main window (Double Size with its bars) in
+    /// the middle of the visible area, and one too tall kept on it.
+    @Test func centresTheFirstWindow() {
+        let frame = CGRect(x: 0, y: 500, width: 1280, height: 892)
+        let placed = WindowPlacement.centred(frame, visible: visible)
+        #expect(placed.size == frame.size)
+        #expect(placed.midX == visible.midX)
+        #expect(abs(placed.midY - visible.midY) <= 0.5)
+        #expect(visible.contains(placed))
+        let tall = CGRect(x: 10, y: 0, width: 800, height: 1200)
+        let kept = WindowPlacement.centred(tall, visible: visible)
+        #expect(kept.maxY == visible.maxY)
+        #expect(kept.midX == visible.midX)
+    }
+
     @Test func leavesAWindowOnTheScreenAlone() {
         let frame = CGRect(x: 0, y: 83, width: 680, height: 972)
         #expect(WindowPlacement.keepInside(frame, visible: visible, margin: 20) == frame)

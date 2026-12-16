@@ -18,10 +18,71 @@ public enum GamepadMode: String, CaseIterable, Sendable, Codable {
     case keys
 }
 
+/// What the face buttons of a game controller press on the PC-98 joystick,
+/// one byte a button as NP2kai for Windows keeps it (Joy1_btn, read by
+/// joymng.cpp): bit 0 is trigger 1, bit 1 trigger 2, and bit 2 makes them
+/// the core's rapid-fire triggers. Stored as Windows writes it, "01 02 05 06".
+public struct GamepadButtonMapping: Sendable, Hashable, RawRepresentable {
+    /// The face buttons (Windows: buttons 1 to 4).
+    public enum Button: Int, CaseIterable, Sendable {
+        case a, b, x, y
+    }
+
+    /// What a button presses.
+    public struct Action: OptionSet, Sendable, Hashable {
+        public let rawValue: UInt8
+        public init(rawValue: UInt8) { self.rawValue = rawValue }
+
+        public static let trigger1 = Action(rawValue: 1)
+        public static let trigger2 = Action(rawValue: 2)
+        public static let rapidFire = Action(rawValue: 4)
+    }
+
+    private var actions: [Action]
+
+    /// NP2A's mapping before it could be changed: A and B are triggers 1
+    /// and 2, X and Y the same with rapid fire. (NP2kai for Windows starts
+    /// with 1, 2, 2, 1: no rapid fire.)
+    public static let standard = GamepadButtonMapping(a: [.trigger1], b: [.trigger2],
+                                                      x: [.trigger1, .rapidFire], y: [.trigger2, .rapidFire])
+
+    public init(a: Action, b: Action, x: Action, y: Action) {
+        actions = [a, b, x, y]
+    }
+
+    public subscript(button: Button) -> Action {
+        get { actions[button.rawValue] }
+        set { actions[button.rawValue] = Action(rawValue: newValue.rawValue & 7) }
+    }
+
+    public var rawValue: String {
+        actions.map { String(format: "%02x", $0.rawValue) }.joined(separator: " ")
+    }
+
+    /// Four hexadecimal bytes of 0 to 7, as Windows writes Joy1_btn.
+    public init?(rawValue: String) {
+        let bytes = rawValue.split(separator: " ").map { UInt8($0, radix: 16) }
+        guard bytes.count == 4, bytes.allSatisfy({ ($0 ?? 8) <= 7 }) else { return nil }
+        actions = bytes.map { Action(rawValue: $0!) }
+    }
+
+    /// The joystick buttons the pressed face buttons make.
+    public func joystickButtons(pressed: Set<Button>) -> JoystickButtons {
+        var buttons = JoystickButtons()
+        for button in pressed {
+            let action = self[button]
+            let rapid = action.contains(.rapidFire)
+            if action.contains(.trigger1) { buttons.insert(rapid ? .rapid1 : .button1) }
+            if action.contains(.trigger2) { buttons.insert(rapid ? .rapid2 : .button2) }
+        }
+        return buttons
+    }
+}
+
 /// Reads the current game controller and drives the PC-98 joystick port
-/// (default) or keys. Default mapping: D-pad and left stick are the
-/// directions, A is trigger 1, B is trigger 2, X and Y are triggers 1 and 2
-/// with the core's rapid fire.
+/// (default) or keys. The left stick, and the D-pad unless usesDPad is off,
+/// are the directions; the face buttons press what mapping says (in keys
+/// mode they keep the standard mapping, whose triggers are keys).
 @MainActor
 public final class GamepadInput {
     public var mode: GamepadMode {
@@ -29,6 +90,10 @@ public final class GamepadInput {
     }
     /// Stick dead zone (0...1).
     public var deadZone: Float = 0.4
+    /// What the face buttons press on the joystick port.
+    public var mapping = GamepadButtonMapping.standard
+    /// The D-pad moves the joystick too (NP2kai for Windows: Joy1POVC).
+    public var usesDPad = true
 
     public private(set) var controllerName: String?
     private var observers: [any NSObjectProtocol] = []
@@ -60,16 +125,19 @@ public final class GamepadInput {
 
     /// The buttons for a gamepad state (pure, for tests).
     public nonisolated static func buttons(up: Bool, down: Bool, left: Bool, right: Bool,
-                               a: Bool, b: Bool, x: Bool, y: Bool) -> JoystickButtons {
+                                           a: Bool, b: Bool, x: Bool, y: Bool,
+                                           mapping: GamepadButtonMapping = .standard) -> JoystickButtons {
         var buttons = JoystickButtons()
         if up && !down { buttons.insert(.up) }
         if down && !up { buttons.insert(.down) }
         if left && !right { buttons.insert(.left) }
         if right && !left { buttons.insert(.right) }
-        if a { buttons.insert(.button1) }
-        if b { buttons.insert(.button2) }
-        if x { buttons.insert(.rapid1) }
-        if y { buttons.insert(.rapid2) }
+        var pressed = Set<GamepadButtonMapping.Button>()
+        if a { pressed.insert(.a) }
+        if b { pressed.insert(.b) }
+        if x { pressed.insert(.x) }
+        if y { pressed.insert(.y) }
+        buttons.formUnion(mapping.joystickButtons(pressed: pressed))
         return buttons
     }
 
@@ -104,13 +172,15 @@ public final class GamepadInput {
 
     private func update(_ pad: GCExtendedGamepad) {
         let stick = pad.leftThumbstick
+        let dpad = usesDPad
         let buttons = Self.buttons(
-            up: pad.dpad.up.isPressed || stick.yAxis.value > deadZone,
-            down: pad.dpad.down.isPressed || stick.yAxis.value < -deadZone,
-            left: pad.dpad.left.isPressed || stick.xAxis.value < -deadZone,
-            right: pad.dpad.right.isPressed || stick.xAxis.value > deadZone,
+            up: (dpad && pad.dpad.up.isPressed) || stick.yAxis.value > deadZone,
+            down: (dpad && pad.dpad.down.isPressed) || stick.yAxis.value < -deadZone,
+            left: (dpad && pad.dpad.left.isPressed) || stick.xAxis.value < -deadZone,
+            right: (dpad && pad.dpad.right.isPressed) || stick.xAxis.value > deadZone,
             a: pad.buttonA.isPressed, b: pad.buttonB.isPressed,
-            x: pad.buttonX.isPressed, y: pad.buttonY.isPressed)
+            x: pad.buttonX.isPressed, y: pad.buttonY.isPressed,
+            mapping: mode == .keys ? .standard : mapping)
         apply(buttons)
     }
 

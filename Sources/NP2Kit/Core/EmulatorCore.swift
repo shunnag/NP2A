@@ -276,6 +276,16 @@ public struct JoystickButtons: OptionSet, Sendable, Hashable {
     public static let rapid2 = JoystickButtons(rawValue: UInt32(NP2A_JOY_RAPID2))
 }
 
+/// Keys the XSHIFT setting makes latch (np2a_keyboard_locks).
+public struct KeyboardLocks: OptionSet, Sendable, Hashable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+
+    public static let shift = KeyboardLocks(rawValue: UInt32(NP2A_LOCK_SHIFT))
+    public static let ctrl = KeyboardLocks(rawValue: UInt32(NP2A_LOCK_CTRL))
+    public static let grph = KeyboardLocks(rawValue: UInt32(NP2A_LOCK_GRPH))
+}
+
 /// Blank floppy image formats.
 public enum NewFloppyFormat: String, CaseIterable, Sendable, Codable {
     /// D88, 2HD (1.25 MB class), unformatted.
@@ -359,6 +369,17 @@ public enum NewHardDiskFormat: String, CaseIterable, Sendable, Codable {
     /// bits.
     public func sizeRange(allowingLargeImages large: Bool) -> ClosedRange<Int> {
         large && self == .nhd ? 1...130_558 : sizeRange
+    }
+
+    /// The size typed into New Disk Image's field, in megabytes, or nil if
+    /// it is no whole number in sizeRange(allowingLargeImages:) (the field,
+    /// its stepper and Create go by this).
+    public func size(from text: String, allowingLargeImages large: Bool) -> Int? {
+        // Full-width digits typed with a Japanese input method count too.
+        let halfWidth = text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text
+        let digits = halfWidth.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "")
+        guard let value = Int(digits), sizeRange(allowingLargeImages: large).contains(value) else { return nil }
+        return value
     }
 }
 
@@ -500,6 +521,12 @@ public final class EmulatorCore {
     public static func keyDown(_ code: UInt8) { np2a_key_down(code) }
     public static func keyUp(_ code: UInt8) { np2a_key_up(code) }
     public static func releaseAllKeys() { np2a_key_release_all() }
+
+    /// The SHIFT, CTRL and GRPH keys that XSHIFT makes latch and that are
+    /// locked now (as of the last frame).
+    public static var keyboardLocks: KeyboardLocks {
+        KeyboardLocks(rawValue: np2a_keyboard_locks())
+    }
     public static func mouseMove(dx: Int32, dy: Int32) { np2a_mouse_move(dx, dy) }
     public static func mouseButtons(left: Bool, right: Bool) { np2a_mouse_buttons(left, right) }
     /// State of the pad on the joystick port. Any thread.
@@ -631,6 +658,21 @@ public final class EmulatorCore {
         return np2a_debug_unit_connected(unit)
     }
 
+    /// The entries of a directory of the shared folder (hdrvroot) as the
+    /// guest's Hostdrv driver sees them, 8.3 names with "\\" after a
+    /// directory; dosPath is "" for the folder's root or a DOS path such as
+    /// "\\SUB" (for tests: it needs no driver in the guest).
+    public func sharedFolderListing(_ dosPath: String = "") throws -> [String] {
+        var buffer = [CChar](repeating: 0, count: 64 * 1024)
+        let path = Array(dosPath.utf8CString)
+        let result = buffer.withUnsafeMutableBufferPointer { out in
+            path.withUnsafeBufferPointer { np2a_debug_hostdrv_list($0.baseAddress, out.baseAddress, out.count) }
+        }
+        try EmulatorError.check(result)
+        let text = buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        return text.split(separator: "\n").map(String.init)
+    }
+
     // MARK: State
 
     public func saveState(to url: URL) throws {
@@ -744,6 +786,50 @@ public final class EmulatorCore {
     /// nil (custom).
     public var currentCPUPreset: Int? {
         let index = np2a_cpu_preset_current()
+        return index >= 0 ? Int(index) : nil
+    }
+
+    /// The CPUID settings a preset sets, in the core's formats (keys of
+    /// SettingsPane.cpuPresetKeys; Neko Processor II leaves cpu_fxcx out,
+    /// as applying it leaves that value alone), or nil for no preset.
+    /// Works before a core exists.
+    public static func cpuPresetSettings(_ index: Int) -> [String: String]? {
+        guard index >= 0 else { return nil }
+        var cpuid = np2a_cpuid()
+        guard np2a_cpu_preset_cpuid(index, &cpuid) == NP2A_OK else { return nil }
+        let numbers: [String: UInt32] = [
+            "cpu_fami": cpuid.family, "cpu_mode": cpuid.model, "cpu_step": cpuid.stepping,
+            "cpu_feat": cpuid.feature, "cpu_fecx": cpuid.feature_ecx, "cpu_f_ex": cpuid.feature_ex,
+            "cpu_fxcx": cpuid.feature_ex_ecx, "cpu_eflg": cpuid.eflags_mask, "cpu_brid": cpuid.brandid,
+        ]
+        var values: [String: String] = [:]
+        for (key, number) in numbers {
+            values[key] = SettingValue.format(number: Int(number), for: key)
+        }
+        if cpuid.keeps_feature_ex_ecx {
+            values["cpu_fxcx"] = nil
+        }
+        return values
+    }
+
+    /// Index into `cpuPresets` of the preset that the CPUID settings in
+    /// values match (the rules of currentCPUPreset), or nil (custom).
+    /// Missing or malformed values count as 0. Works before a core exists.
+    public static func cpuPreset(matching values: [String: String]) -> Int? {
+        func number(_ key: String) -> UInt32 {
+            values[key].flatMap { SettingValue.number($0, for: key) }.map { UInt32(truncatingIfNeeded: $0) } ?? 0
+        }
+        var cpuid = np2a_cpuid()
+        cpuid.family = number("cpu_fami")
+        cpuid.model = number("cpu_mode")
+        cpuid.stepping = number("cpu_step")
+        cpuid.feature = number("cpu_feat")
+        cpuid.feature_ecx = number("cpu_fecx")
+        cpuid.feature_ex = number("cpu_f_ex")
+        cpuid.feature_ex_ecx = number("cpu_fxcx")
+        cpuid.eflags_mask = number("cpu_eflg")
+        cpuid.brandid = number("cpu_brid")
+        let index = np2a_cpu_preset_match(&cpuid)
         return index >= 0 ? Int(index) : nil
     }
 

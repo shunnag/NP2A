@@ -78,6 +78,8 @@
  * Compatible additions to API version 3
  *
  *   np2a_set_save_on_terminate. pc9861_j is flagged hidden (no reader).
+ *   np2a_cpu_preset_cpuid, np2a_cpu_preset_match, np2a_keyboard_locks,
+ *   np2a_debug_hostdrv_list.
  * ---------------------------------------------------------------------------
  */
 
@@ -314,6 +316,20 @@ void np2a_key_up(uint8_t pc98_code);
 /** [any thread] Releases every key (use when the host window loses focus). */
 void np2a_key_release_all(void);
 
+/** Keys latched down (np2a_keyboard_locks). */
+enum {
+	NP2A_LOCK_SHIFT = 1u << 0,
+	NP2A_LOCK_CTRL = 1u << 1,
+	NP2A_LOCK_GRPH = 1u << 2
+};
+
+/**
+ * [any thread] The SHIFT, CTRL and GRPH keys that the XSHIFT setting makes
+ * latch (one press locks, the next unlocks) and that are locked now, as of
+ * the last frame.
+ */
+uint32_t np2a_keyboard_locks(void);
+
 /** [any thread] Relative mouse motion in host pixels (accumulated). */
 void np2a_mouse_move(int32_t dx, int32_t dy);
 /** [any thread] Current state of the mouse buttons. */
@@ -538,6 +554,20 @@ np2a_result np2a_debug_read_memory(uint32_t address, void *dst, size_t size);
  */
 bool np2a_debug_unit_connected(unsigned unit);
 
+/**
+ * Lists a directory of the shared folder (hdrvroot) as the guest's Hostdrv
+ * driver would see it: dos_dir is a DOS path from the folder's root ("" or
+ * "\\" for the root, "\\SUB" for a subdirectory, in Shift_JIS), and buf
+ * receives one entry per line, "NAME.EXT" in 8.3 form ("." and ".." for a
+ * subdirectory), with a trailing "\\" for directories, in the order Hostdrv
+ * returns them. Needs no guest driver and ignores use_hdrv and hdrv_acc. Fails
+ * with NP2A_ERROR_IO when the path is not a directory of the folder or the
+ * folder cannot be read (an empty directory lists nothing), and with
+ * NP2A_ERROR_INVALID_ARGUMENT when buf is too small. Call on the core's
+ * thread. For tests.
+ */
+np2a_result np2a_debug_hostdrv_list(const char *dos_dir, char *buf, size_t buf_size);
+
 /* ---- settings ----------------------------------------------------------- */
 
 /*
@@ -647,6 +677,30 @@ const char *np2a_cpu_preset_name(size_t index);
 int np2a_cpu_preset_current(void);
 /** Sets the CPUID settings to a preset. */
 np2a_result np2a_cpu_preset_apply(size_t index);
+
+/** CPUID setting values: cpu_fami, cpu_mode, cpu_step, cpu_feat, cpu_fecx,
+    cpu_f_ex, cpu_fxcx, cpu_eflg and cpu_brid. */
+typedef struct np2a_cpuid {
+	uint32_t family;
+	uint32_t model;
+	uint32_t stepping;
+	uint32_t feature;
+	uint32_t feature_ecx;
+	uint32_t feature_ex;
+	uint32_t feature_ex_ecx;
+	uint32_t eflags_mask;
+	uint32_t brandid;
+	/** The preset leaves cpu_fxcx as it is (Neko Processor II). */
+	bool keeps_feature_ex_ecx;
+} np2a_cpuid;
+
+/** The values np2a_cpu_preset_apply() would set for a preset. Any thread,
+    also before np2a_initialize(). */
+np2a_result np2a_cpu_preset_cpuid(size_t index, np2a_cpuid *cpuid);
+/** Index of the preset that values match, by the rules of
+    np2a_cpu_preset_current(), or -1 (custom). Reads only its argument: any
+    thread, also before np2a_initialize(). */
+int np2a_cpu_preset_match(const np2a_cpuid *cpuid);
 
 /* ---- calendar ----------------------------------------------------------- */
 

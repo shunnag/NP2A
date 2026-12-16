@@ -10,12 +10,12 @@ NekoProject21	FDfolder	state	-	not-applicable:open and save panels remember thei
 NekoProject21	HDfolder	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog
 NekoProject21	CDfolder	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog
 NekoProject21	bmap_Dir	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog
-NekoProject21	npcfgDir	state	-	planned:slice5	Export Settings… and Import Settings… in the File menu (Windows: VM config load and save); slice 5
+NekoProject21	npcfgDir	state	-	not-applicable:File > Import Settings… and Export Settings…	the folder of the VM configuration dialogs; the open and save panels remember their folder
 NekoProject21	fontfile	menu	fontfile	pane:General	font file with Choose… and Use ROM Folder; applied at reset (the facade reloads the font)
 NekoProject21	biospath	hidden(PFRO)	biospath	hidden	the ROM folder (Files) replaces it; a path outside the sandbox would need a bookmark
-NekoProject21	use_hdrv	dialog	use_hdrv	planned:slice5	Shared folder (Hostdrv), shown disabled in Devices until slice 5: needs a security-scoped bookmark before the core opens the folder
-NekoProject21	hdrvroot	dialog	hdrvroot	planned:slice5	Shared folder (Hostdrv), shown disabled in Devices until slice 5: needs a security-scoped bookmark before the core opens the folder
-NekoProject21	hdrv_acc	dialog	hdrv_acc	planned:slice5	Shared folder (Hostdrv), shown disabled in Devices until slice 5: needs a security-scoped bookmark before the core opens the folder
+NekoProject21	use_hdrv	dialog	use_hdrv	pane:Devices	Shared folder (Hostdrv): Share a Mac folder with the PC-98; security-scoped bookmark of the folder, access started before the guest reaches it
+NekoProject21	hdrvroot	dialog	hdrvroot	pane:Devices	Shared folder: Folder with Choose… (read-only and read-write bookmarks; HOSTDRV0-9 history is N/A)
+NekoProject21	hdrv_acc	dialog	hdrv_acc	pane:Devices	Shared folder: The PC-98 can read, write, delete (access is read-write only while write or delete is allowed)
 NekoProject21	usehdrvn	dialog	-	gated:hostdrvnt	SUPPORT_HOSTDRVNT is not compiled
 NekoProject21	pc_model	dialog	pc_model	pane:Machine	Machine > Model
 NekoProject21	clk_base	dialog	clk_base	pane:Machine	Machine > Base clock
@@ -204,9 +204,9 @@ NekoProject21	keyboard	hidden(PFRO)	-	pane:Input	Input > Keyboard layout (app se
 NekoProject21	usenlock	menu	-	not-applicable:none	Mac keyboards have no NumLock state
 NekoProject21	F12_COPY	menu	-	pane:Input	Input > F12 key (AppPreferences.f12Key); No Wait choices shown disabled (gated: no-wait mode)
 NekoProject21	Joystick	dialog	-	pane:Input	Input > Game controller > Controller (app setting)
-NekoProject21	Joy1_btn	dialog	-	planned:slice5	Button Mapping sheet (app setting), shown disabled in Input until slice 5
+NekoProject21	Joy1_btn	dialog	-	pane:Input	Button Mapping… sheet (app setting, same byte format): Trigger 1, Trigger 2, Rapid fire for A, B, X, Y; default 01 02 05 06 (NP2A's mapping before; Windows 01 02 02 01)
 NekoProject21	Joy1_PID	dialog	-	pane:Input	Input > Game controller > Connected (the first controller)
-NekoProject21	Joy1POVC	dialog	-	planned:slice5	Button Mapping sheet (app setting), shown disabled in Input until slice 5
+NekoProject21	Joy1POVC	dialog	-	pane:Input	Button Mapping… sheet: Move with the D-pad too (app setting; on by default, as NP2A always read the D-pad)
 NekoProject21	clocknow	state	-	not-applicable:none	clock drawn in the Windows full-screen border
 NekoProject21	clockfnt	state	-	not-applicable:none	clock drawn in the Windows full-screen border
 NekoProject21	clock_up	hidden(PFRO)	-	not-applicable:none	clock drawn in the Windows full-screen border
@@ -310,7 +310,7 @@ NekoProject21	lpt1spox	dialog	-	gated:printer	printer settings of a port
 NekoProject21	lpt1spoy	dialog	-	gated:printer	printer settings of a port
 NekoProject21	lpt1spsc	dialog	-	gated:printer	printer settings of a port
 NekoProject21	force400	hidden(PFRO)	-	not-applicable:macOS full screen	full-screen height
-NekoProject21	e_resume	dialog	-	planned:slice5	Resume the machine where it stopped (state saved at quit, loaded at launch), shown disabled in General until slice 5
+NekoProject21	e_resume	dialog	-	pane:General	Resume the machine where it stopped (app setting): state saved at quit, loaded once at the next launch; an unusable state is dropped with a notice
 NekoProject21	STATSAVE	hidden(PFRO)	STATSAVE	dead	no reader in the core; Machine > Save State does not depend on it
 NekoProject21	nousemmx	dialog	-	not-applicable:none	MMX use of the 32-bit Windows renderer
 NekoProject21	windtype	state	-	not-applicable:none	Windows window style

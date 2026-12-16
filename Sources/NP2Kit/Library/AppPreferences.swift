@@ -48,7 +48,7 @@ public final class AppPreferences {
         case pauseWhenInactive, pauseWhenMinimized, keyboardLayout, conversionKeys
         case mouseSpeed, clickToCapture, gamepadMode, remountFloppies, showsStatusBar
         case muteWhenInactive, confirmReset, f12Key, swapPageKeys, wheelAction, modifiedWheelAction
-        case doNotSaveSettings, largeHardDisks
+        case doNotSaveSettings, largeHardDisks, resume, gamepadButtons, gamepadDPad
 
         var storeKey: String { "NP2A." + rawValue }
     }
@@ -90,6 +90,14 @@ public final class AppPreferences {
         /// Offer hard disk images larger than 32767 MB in the New Disk
         /// sheet (MAKELHDD).
         public var largeHardDisks = false
+        /// Save the machine's state at quit and continue from it at the next
+        /// launch (e_resume).
+        public var resume = false
+        /// What the game controller's face buttons press (Joy1_btn).
+        public var gamepadButtons = GamepadButtonMapping.standard
+        /// The D-pad moves the joystick as the stick does (Joy1POVC; NP2A
+        /// has always read the D-pad, so it is on by default).
+        public var gamepadDPad = true
 
         public init() {}
 
@@ -119,6 +127,9 @@ public final class AppPreferences {
             case .modifiedWheelAction: modifiedWheelAction.rawValue
             case .doNotSaveSettings: doNotSaveSettings
             case .largeHardDisks: largeHardDisks
+            case .resume: resume
+            case .gamepadButtons: gamepadButtons.rawValue
+            case .gamepadDPad: gamepadDPad
             }
         }
     }
@@ -152,6 +163,9 @@ public final class AppPreferences {
     public var modifiedWheelAction: WheelAction { didSet { save(.modifiedWheelAction) } }
     public var doNotSaveSettings: Bool { didSet { save(.doNotSaveSettings) } }
     public var largeHardDisks: Bool { didSet { save(.largeHardDisks) } }
+    public var resume: Bool { didSet { save(.resume) } }
+    public var gamepadButtons: GamepadButtonMapping { didSet { save(.gamepadButtons) } }
+    public var gamepadDPad: Bool { didSet { save(.gamepadDPad) } }
 
     /// Reads the preferences from UserDefaults.standard.
     public convenience init() {
@@ -194,6 +208,9 @@ public final class AppPreferences {
         modifiedWheelAction = string(.modifiedWheelAction, d.modifiedWheelAction)
         doNotSaveSettings = bool(.doNotSaveSettings, d.doNotSaveSettings)
         largeHardDisks = bool(.largeHardDisks, d.largeHardDisks)
+        resume = bool(.resume, d.resume)
+        gamepadButtons = string(.gamepadButtons, d.gamepadButtons)
+        gamepadDPad = bool(.gamepadDPad, d.gamepadDPad)
     }
 
     /// The current preferences.
@@ -221,6 +238,9 @@ public final class AppPreferences {
         v.modifiedWheelAction = modifiedWheelAction
         v.doNotSaveSettings = doNotSaveSettings
         v.largeHardDisks = largeHardDisks
+        v.resume = resume
+        v.gamepadButtons = gamepadButtons
+        v.gamepadDPad = gamepadDPad
         return v
     }
 
@@ -251,6 +271,9 @@ public final class AppPreferences {
             case .modifiedWheelAction: modifiedWheelAction = d.modifiedWheelAction
             case .doNotSaveSettings: doNotSaveSettings = d.doNotSaveSettings
             case .largeHardDisks: largeHardDisks = d.largeHardDisks
+            case .resume: resume = d.resume
+            case .gamepadButtons: gamepadButtons = d.gamepadButtons
+            case .gamepadDPad: gamepadDPad = d.gamepadDPad
             }
         }
     }

@@ -116,7 +116,7 @@ struct IDEOptionsSheet: View {
 
     var body: some View {
         SettingsSheet(title: "IDE Options", restoreTitle: "Restore IDE Defaults",
-                      keys: Self.keys, editor: editor, height: 380) {
+                      keys: Self.keys, editor: editor) {
             Section {
                 Toggle("Use the IDE BIOS", isOn: editor.bool("IDE_BIOS"))
                 Toggle("Choose the IDE BIOS automatically", isOn: editor.bool("AIDEBIOS"))
@@ -133,12 +133,23 @@ struct IDEOptionsSheet: View {
         }
     }
 
+    /// A delay in CPU clocks, in a bordered field with its unit.
     private func delay(_ title: LocalizedStringKey, _ key: String) -> some View {
-        LabeledContent(title) {
-            TextField(title, value: editor.number(key), format: .number.grouping(.never))
-                .labelsHidden()
-                .multilineTextAlignment(.trailing)
-                .frame(width: 120)
+        let info = EmulatorCore.settingInfo(key)
+        let low = Int(clamping: info?.minimum ?? 0)
+        let high = Int(clamping: info?.maximum ?? UInt64(Int32.max))
+        let value = editor.number(key)
+        let clamped = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(max($0, low), high) })
+        return LabeledContent(title) {
+            HStack(spacing: 6) {
+                TextField(title, value: clamped, format: .number.grouping(.never))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 100)
+                Text("clocks")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }

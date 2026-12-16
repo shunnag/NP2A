@@ -80,9 +80,11 @@ struct DriveMenuContent: View {
 struct HardDiskMenuContent: View {
     let model: AppModel
     /// The toolbar's Hard Disk button leaves the CD-ROM drive out while the
-    /// CD-ROM button is in the toolbar; the menu bar always lists it.
+    /// CD-ROM button is in the toolbar; the menu bar lists it in a section
+    /// of its own (CDUnitMenuContent).
     var includesCD = true
-    @Environment(\.openSettings) private var openSettings
+    /// New Hard Disk Image and Drive Settings after the slots.
+    var includesActions = true
 
     var body: some View {
         ForEach(model.hardDiskMenuEntries) { entry in
@@ -99,9 +101,36 @@ struct HardDiskMenuContent: View {
                 }
             }
         }
-        Divider()
+        if includesActions {
+            Divider()
+            HardDiskMenuActions(model: model)
+        }
+    }
+}
+
+/// The CD-ROM units among the IDE slots (the menu bar's CD-ROM section).
+struct CDUnitMenuContent: View {
+    let model: AppModel
+
+    var body: some View {
+        ForEach(model.hardDiskMenuEntries) { entry in
+            if case .cd(let unit) = entry {
+                Menu(DriveNames.cd(unit: unit, path: model.session.cdPath)) {
+                    CDMenuContent(model: model)
+                }
+            }
+        }
+    }
+}
+
+/// New Hard Disk Image, and Drive Settings, which opens Settings > Drives.
+struct HardDiskMenuActions: View {
+    let model: AppModel
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
         Button("New Hard Disk Image…") { model.showNewDisk(.hardDisk) }
-        Button("Hard Disks…") {
+        Button("Drive Settings…") {
             SettingsRouter.shared.selection = .drives
             openSettings()
         }

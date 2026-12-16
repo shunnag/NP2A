@@ -80,9 +80,13 @@ public final class BookmarkStore {
 
     // MARK: Bookmarks
 
-    public nonisolated static func makeBookmark(for url: URL) throws -> Data {
+    /// A bookmark of url; readOnly makes one whose access allows no writing
+    /// (macOS).
+    public nonisolated static func makeBookmark(for url: URL, readOnly: Bool = false) throws -> Data {
         #if os(macOS)
-        return try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+        let options: URL.BookmarkCreationOptions = readOnly
+            ? [.withSecurityScope, .securityScopeAllowOnlyReadAccess] : [.withSecurityScope]
+        return try url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
         #else
         return try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
         #endif
@@ -168,6 +172,9 @@ public final class BookmarkStore {
             url.stopAccessingSecurityScopedResource()
         }
         accessing.removeAll()
+        for name in Array(folderAccess.keys) {
+            endFolderAccess(name: name)
+        }
     }
 
     /// Whether the image can be opened for writing; inserting falls back to
@@ -242,6 +249,83 @@ public final class BookmarkStore {
             defaults.set(refreshed, forKey: key)
         }
         return url
+    }
+
+    // MARK: Folders
+
+    /// Access to a remembered folder.
+    public enum FolderAccess: Sendable, Equatable {
+        case readOnly, readWrite
+    }
+
+    @ObservationIgnored private var folderAccess: [String: (mode: FolderAccess, url: URL)] = [:]
+
+    private func folderKey(_ name: String) -> String { fileKeyPrefix + "folder." + name }
+
+    /// Remembers a folder the core opens by path (the shared folder) under
+    /// name, as two bookmarks: one whose access allows writing and one whose
+    /// access does not, so that access can follow what the guest may do
+    /// without asking for the folder again. nil forgets the folder. Either
+    /// way, access to the folder remembered before ends.
+    public func setFolder(_ url: URL?, name: String) {
+        endFolderAccess(name: name)
+        let key = folderKey(name)
+        if let url, let readWrite = try? Self.makeBookmark(for: url),
+           let readOnly = try? Self.makeBookmark(for: url, readOnly: true) {
+            defaults.set(readWrite, forKey: key + ".readWrite")
+            defaults.set(readOnly, forKey: key + ".readOnly")
+            defaults.set(url.path(percentEncoded: false), forKey: key + ".path")
+        } else {
+            for suffix in [".readWrite", ".readOnly", ".path"] {
+                defaults.removeObject(forKey: key + suffix)
+            }
+        }
+    }
+
+    /// The path of the folder remembered under name when it was chosen (or
+    /// last found moved), nil when there is none.
+    public func folderPath(name: String) -> String? {
+        defaults.string(forKey: folderKey(name) + ".path")
+    }
+
+    /// The access to the folder remembered under name that is in effect.
+    public func folderAccessMode(name: String) -> FolderAccess? {
+        folderAccess[name]?.mode
+    }
+
+    /// Resolves the folder remembered under name and starts access to it
+    /// with mode, ending other access to it. Returns the folder; nil when
+    /// none is remembered or it is gone (then it is forgotten). A folder
+    /// that moved is remembered at its new path (folderPath).
+    public func accessFolder(name: String, mode: FolderAccess) -> URL? {
+        if let current = folderAccess[name], current.mode == mode {
+            return current.url
+        }
+        endFolderAccess(name: name)
+        let key = folderKey(name) + (mode == .readWrite ? ".readWrite" : ".readOnly")
+        guard let data = defaults.data(forKey: key) else { return nil }
+        let bookmark = DiskBookmark(name: name, path: "", kind: .floppy, data: data)
+        guard let (url, stale) = Self.resolve(bookmark) else {
+            setFolder(nil, name: name)
+            return nil
+        }
+        if url.startAccessingSecurityScopedResource() {
+            folderAccess[name] = (mode, url)
+        }
+        if stale, let refreshed = try? Self.makeBookmark(for: url, readOnly: mode == .readOnly) {
+            defaults.set(refreshed, forKey: key)
+        }
+        if url.path(percentEncoded: false) != folderPath(name: name) {
+            defaults.set(url.path(percentEncoded: false), forKey: folderKey(name) + ".path")
+        }
+        return url
+    }
+
+    /// Ends access to the folder remembered under name.
+    public func endFolderAccess(name: String) {
+        if let current = folderAccess.removeValue(forKey: name) {
+            current.url.stopAccessingSecurityScopedResource()
+        }
     }
 
     private func beginAccess(_ url: URL, forKey key: String) {

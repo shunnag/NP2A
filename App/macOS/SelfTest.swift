@@ -676,11 +676,71 @@ enum SelfTest {
                                                                failures: &failures)
         report["settingsAdvanced"] = settingsAdvancedCheck(failures: &failures)
         report["settingsPanes"] = await settingsPanesCheck(session, failures: &failures)
+        report["boardSheets"] = await boardSheetsCheck(session, failures: &failures)
         report["menus"] = await menuCheck(failures: &failures)
 
         await session.stop()
         report["totalSeconds"] = seconds(ContinuousClock.now - started)
         return finish(report: report, failures: failures, output: options.output)
+    }
+
+    /// The Board Options sheet of every sound board that has options, hosted
+    /// as the sheet would be: 560 pt wide, as tall as its settings up to its
+    /// limit (a board with more settings gets a taller sheet, the tallest
+    /// stays within the limit), and at the same size over several layout
+    /// passes (it measures its settings once and does not keep following
+    /// them).
+    private static func boardSheetsCheck(_ session: EmulatorSession, failures: inout [String]) async -> [String: Any] {
+        let model = AppModel(preview: true)
+        await model.settingsEditor.load(session)
+        var report: [String: Any] = [:]
+        var heights: [UInt8: CGFloat] = [:]
+        for board in SoundBoard.all
+        where !BoardSection.sections(forBoard: board.id).allSatisfy({ $0.keys.isEmpty }) {
+            let hosting = NSHostingView(rootView: BoardOptionsSheet(editor: model.settingsEditor, boardID: board.id))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 300), styleMask: [.titled],
+                                  backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = hosting
+            var measured: [CGSize] = []
+            for _ in 0..<3 {
+                for _ in 0..<8 {
+                    hosting.layoutSubtreeIfNeeded()
+                    window.layoutIfNeeded()
+                    try? await Task.sleep(for: .milliseconds(25))
+                }
+                measured.append(hosting.fittingSize)
+            }
+            window.contentView = nil
+            window.close()
+            let name = String(format: "%02X ", board.id) + board.name
+            report[name] = measured.map { [$0.width, $0.height] }
+            guard let size = measured.last else { continue }
+            heights[board.id] = size.height
+            if measured.contains(where: { abs($0.height - size.height) > 0.5 || abs($0.width - size.width) > 0.5 }) {
+                failures.append("boardSheets \(name): the size changes between layouts \(measured)")
+            }
+            if abs(size.width - 560) > 0.5 {
+                failures.append("boardSheets \(name): \(size.width) pt wide, not 560")
+            }
+            // The settings at most 560 pt, the title and the buttons less
+            // than 160 pt.
+            if size.height > 720 {
+                failures.append("boardSheets \(name): \(size.height) pt tall")
+            }
+        }
+        // More settings, a taller sheet: the 86 alone (one section) against
+        // the 86 + 118 + Sound Blaster 16 (or the 86 + 118 where this build
+        // has no Sound Blaster 16).
+        let single = heights[0x04]
+        let triple = heights[0x46] ?? heights[0x68]
+        if let single, let triple, single >= triple {
+            failures.append("boardSheets: the PC-9801-86 sheet (\(single) pt) is not shorter than the combined board's (\(triple) pt)")
+        }
+        if let single, single >= 560 {
+            failures.append("boardSheets: the PC-9801-86 sheet is \(single) pt tall, not sized to its settings")
+        }
+        return report
     }
 
     /// The Advanced pane: one row for every setting it owns or shows (the
@@ -754,6 +814,8 @@ enum SelfTest {
         #endif
         var results: [[String: Any]] = []
         var maxPaneHeights: [String: Double] = [:]
+        var devicesWholeHeight: CGFloat?
+        var accessibility: [String: Any] = [:]
         // Shows the pane in the window, then checks the window against the
         // visible area and the footer against both.
         func check(_ pane: SettingsPane, in window: NSWindow, hosting: NSView, screen name: String,
@@ -820,14 +882,30 @@ enum SelfTest {
                 let (entry, problems) = await check(pane, in: window, hosting: hosting, screen: name, visible: visible)
                 failures += problems.map { "settingsPanes \(name) \(pane.rawValue): \($0)" }
                 results.append(entry)
+                if name == "whole panes" && pane == .devices { devicesWholeHeight = layout.paneHeight }
+                // The pane is an element named after it, and the Advanced
+                // search field has a label (when the accessibility tree of a
+                // window that is not on screen is built at all).
+                if name == "main" {
+                    let labels = Self.accessibilityLabels(of: hosting)
+                    var found: [String: Bool] = ["pane": labels.contains(pane.title)]
+                    if pane == .advanced {
+                        found["search"] = labels.contains(String(localized: "Search the Advanced settings"))
+                    }
+                    accessibility[pane.rawValue] = labels.isEmpty ? "no accessibility tree" as Any : found as Any
+                    if !labels.isEmpty, found.values.contains(false) {
+                        failures.append("settingsPanes accessibility \(pane.rawValue): \(found)")
+                    }
+                }
             }
             maxPaneHeights[name] = layout.maxPaneHeight
             window.contentView = nil
             window.close()
         }
-        // The Advanced pane searched down to one row: shorter than the
-        // screen allows, so the window follows the pane exactly, with the
-        // search field's bar above the rows.
+        // The Advanced pane searched down to one row, letter by letter: the
+        // pane keeps the height it had before the search, so that the window
+        // does not change size while typing; the search field's bar stays
+        // above the rows.
         do {
             let visible = main
             layout.visibleFrameOverride = visible
@@ -839,12 +917,23 @@ enum SelfTest {
             window.isReleasedWhenClosed = false
             let hosting = NSHostingView(rootView: SettingsView(model: model))
             window.contentView = hosting
-            router.advancedSearch = "MODELNUM"
-            var (entry, problems) = await check(.advanced, in: window, hosting: hosting, screen: "main, searched",
+            router.advancedSearch = ""
+            _ = await check(.advanced, in: window, hosting: hosting, screen: "main, before the search", visible: visible)
+            let before = (pane: layout.paneHeight, window: window.frame.height)
+            var heights: [Double] = []
+            var (entry, problems): ([String: Any], [String]) = ([:], [])
+            for prefix in ["M", "MO", "MOD", "MODELNUM", "zzzz"] {
+                router.advancedSearch = prefix
+                (entry, problems) = await check(.advanced, in: window, hosting: hosting, screen: "main, searched",
                                                 visible: visible)
-            if layout.paneHeight >= layout.maxPaneHeight {
-                problems.append("pane height \(layout.paneHeight) not below the cap \(layout.maxPaneHeight)")
+                heights.append(window.frame.height)
+                if abs(layout.paneHeight - before.pane) > 0.5 || abs(window.frame.height - before.window) > 0.5 {
+                    problems.append("searching \(prefix) changed the pane from \(before.pane) to \(layout.paneHeight) pt, "
+                                    + "the window from \(before.window) to \(window.frame.height) pt")
+                    break
+                }
             }
+            entry["windowHeights"] = heights
             entry["search"] = router.advancedSearch
             entry["problems"] = problems
             failures += problems.map { "settingsPanes main, searched advanced: \($0)" }
@@ -853,8 +942,70 @@ enum SelfTest {
             window.contentView = nil
             window.close()
         }
+        #if DEBUG
+        // Devices with both MIDI boards on: the rows that come with them (the
+        // S-MPU's, the shared port and interrupt notes) count in the pane's
+        // height, at its whole height and on the main screen.
+        do {
+            var settings = model.settingsEditor.settings
+            settings[bool: "USEMPU98"] = true
+            settings[bool: "USE_SMPU"] = true
+            model.settingsEditor.loadForPreview(settings)
+            var wholeHeight: CGFloat?
+            for (name, visible) in [("whole panes, both MPUs", CGRect(x: 0, y: 0, width: 1920, height: 6000)),
+                                    ("main, both MPUs", main)] {
+                layout.visibleFrameOverride = visible
+                layout.maxPaneHeightOverride = wholeHeight == nil ? 5000 : nil
+                let window = NSWindow(contentRect: NSRect(x: visible.minX + 100, y: visible.minY, width: 680, height: 400),
+                                      styleMask: [.titled, .closable], backing: .buffered, defer: true)
+                window.isReleasedWhenClosed = false
+                // Shown first, as a window opened on it: its footer registers
+                // when it moves into the window.
+                layout.footerView = nil
+                router.selection = .devices
+                let hosting = NSHostingView(rootView: SettingsView(model: model))
+                window.contentView = hosting
+                var (entry, problems) = await check(.devices, in: window, hosting: hosting, screen: name, visible: visible)
+                if let whole = wholeHeight {
+                    let expected = min(whole, layout.maxPaneHeight)
+                    if abs(layout.paneHeight - expected) > 0.5 {
+                        problems.append("pane \(layout.paneHeight) pt, not \(expected) (its whole height \(whole) "
+                                        + "or the most the screen allows)")
+                    }
+                } else {
+                    wholeHeight = layout.paneHeight
+                    if let plain = devicesWholeHeight, layout.paneHeight <= plain + 44 {
+                        problems.append("pane \(layout.paneHeight) pt with both MPUs, \(plain) pt without: "
+                                        + "it does not grow with their rows")
+                    }
+                }
+                entry["problems"] = problems
+                failures += problems.map { "settingsPanes \(name) devices: \($0)" }
+                results.append(entry)
+                window.contentView = nil
+                window.close()
+            }
+            layout.maxPaneHeightOverride = nil
+        }
+        #endif
         return ["checks": results.count, "maxPaneHeights": maxPaneHeights, "chrome": layout.chrome,
-                "results": results]
+                "accessibility": accessibility, "results": results]
+    }
+
+    /// The accessibility labels in view's accessibility tree.
+    private static func accessibilityLabels(of view: NSView) -> Set<String> {
+        var labels = Set<String>()
+        func walk(_ element: AnyObject, depth: Int) {
+            guard depth < 40 else { return }
+            if let label = element.accessibilityLabel?(), !label.isEmpty {
+                labels.insert(label)
+            }
+            for child in element.accessibilityChildren?() ?? [] {
+                walk(child as AnyObject, depth: depth + 1)
+            }
+        }
+        walk(view, depth: 0)
+        return labels
     }
 
     /// View > Hide Status Bar (⌘/) does nothing in full screen, where the
@@ -906,9 +1057,60 @@ enum SelfTest {
         model.isFullScreen = wasFullScreen
         if changedInFullScreen { failures.append("menus: Hide Status Bar changed the preference in full screen") }
         if !changedInWindow { failures.append("menus: Hide Status Bar did nothing in a window") }
-        return ["statusBarItemChangesPreferenceInFullScreen": changedInFullScreen,
-                "statusBarItemChangesPreferenceInWindow": changedInWindow,
-                "statusBarItemEnabledInFullScreen (not checked)": enabledInFullScreen, "item": diagnostics]
+        var report: [String: Any] = [
+            "statusBarItemChangesPreferenceInFullScreen": changedInFullScreen,
+            "statusBarItemChangesPreferenceInWindow": changedInWindow,
+            "statusBarItemEnabledInFullScreen (not checked)": enabledInFullScreen, "item": diagnostics,
+        ]
+
+        // Every item of the main menu, its submenus included.
+        func allItems() -> [NSMenuItem] {
+            NSApp.mainMenu?.update()
+            var items: [NSMenuItem] = []
+            func walk(_ menu: NSMenu) {
+                menu.update()
+                for item in menu.items {
+                    items.append(item)
+                    if let submenu = item.submenu { walk(submenu) }
+                }
+            }
+            if let main = NSApp.mainMenu { walk(main) }
+            return items
+        }
+        // Drives: the Settings item is named for what it opens, and the CD
+        // unit has its own section (when the machine has one).
+        let driveSettings = String(localized: "Drive Settings…")
+        let items = allItems()
+        report["driveSettingsItem"] = items.contains { $0.title == driveSettings }
+        report["cdROMSectionHeader"] = items.contains { $0.isSectionHeader && $0.title == "CD-ROM" }
+        if !items.contains(where: { $0.title == driveSettings }) {
+            failures.append("menus: no \(driveSettings) item")
+        }
+        // File > Import Settings… and Export Settings….
+        let settingsFileTitles = [String(localized: "Import Settings…"), String(localized: "Export Settings…")]
+        report["settingsFileItems"] = settingsFileTitles.filter { title in items.contains { $0.title == title } }
+        for title in settingsFileTitles where !items.contains(where: { $0.title == title }) {
+            failures.append("menus: no \(title) item")
+        }
+        // Machine > Kana Lock carries a checkmark while the lock is on. As
+        // with the enabled state above, SwiftUI updates the item only for
+        // an open scene: its state is reported, not checked.
+        let kanaTitle = String(localized: "Kana Lock")
+        let keyboard = model.input.keyboard
+        let wasOn = keyboard.kanaLock
+        keyboard.setKanaLock(true)
+        try? await Task.sleep(for: .milliseconds(200))
+        let stateOn = allItems().first { $0.title == kanaTitle }?.state
+        keyboard.setKanaLock(false)
+        try? await Task.sleep(for: .milliseconds(200))
+        let stateOff = allItems().first { $0.title == kanaTitle }?.state
+        keyboard.setKanaLock(wasOn)
+        report["kanaLockItem (not checked)"] = ["on": stateOn.map { $0 == .on } as Any,
+                                                "off": stateOff.map { $0 == .on } as Any]
+        if stateOn == nil {
+            failures.append("menus: no \(kanaTitle) item")
+        }
+        return report
     }
 
     /// The app's model, for the menu check (the menus are built from it).
@@ -983,6 +1185,15 @@ enum SelfTest {
             let expected = CGSize(width: picture.width * factor, height: picture.height * factor)
             _ = await check("\(Int(factor))x \(statusBar ? "with" : "without") the bar", statusBar: statusBar,
                             factor: factor, expected: expected)
+        }
+        // The first launch's place: the middle of the screen.
+        WindowSizing.centre(window)
+        if let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame {
+            let frame = window.frame
+            report["firstLaunchCentred"] = abs(frame.midX - visible.midX) <= 1 && abs(frame.midY - visible.midY) <= 1
+            if abs(frame.midX - visible.midX) > 1 || (frame.height <= visible.height && abs(frame.midY - visible.midY) > 1) {
+                failures.append("status bar check: the first window is not centred (\(frame) in \(visible))")
+            }
         }
         // View > Hide Status Bar at 1x: the window shrinks by the bar.
         hosting.rootView = content(statusBar: true)
@@ -1138,14 +1349,18 @@ enum SelfTest {
                 failures.append("settingsDefaults: \(pane.rawValue) is not at its defaults (\(differing.joined(separator: ", ")))")
             }
         }
-        // The CPU type the Machine pane shows: a preset, not Custom.
-        var cpuType = "unknown"
+        // The CPU type the Machine pane shows (matched from the editor's
+        // values): a preset, not Custom, and the one the core matches.
+        var cpuType = "custom"
+        if let index = EmulatorCore.cpuPreset(matching: editor.settings.values) {
+            cpuType = EmulatorCore.cpuPresets[index]
+        } else {
+            failures.append("settingsDefaults: the default CPUID settings match no CPU type preset")
+        }
         do {
-            if let index = try await session.currentCPUPreset() {
-                cpuType = EmulatorCore.cpuPresets[index]
-            } else {
-                cpuType = "custom"
-                failures.append("settingsDefaults: the default CPUID settings match no CPU type preset")
+            let core = try await session.currentCPUPreset()
+            if core != EmulatorCore.cpuPreset(matching: editor.settings.values) {
+                failures.append("settingsDefaults: the core matches CPU type \(String(describing: core)), the pane another")
             }
         } catch {
             failures.append("settingsDefaults: the CPU type could not be read (\(error))")
@@ -1299,6 +1514,12 @@ enum SelfTest {
         case .modifiedWheelAction: p.modifiedWheelAction = d.modifiedWheelAction == .volume ? .rollKeys : .volume
         case .doNotSaveSettings: p.doNotSaveSettings = !d.doNotSaveSettings
         case .largeHardDisks: p.largeHardDisks = !d.largeHardDisks
+        case .resume: p.resume = !d.resume
+        case .gamepadButtons:
+            var mapping = d.gamepadButtons
+            mapping[.a] = mapping[.a].symmetricDifference(.rapidFire)
+            p.gamepadButtons = mapping
+        case .gamepadDPad: p.gamepadDPad = !d.gamepadDPad
         }
     }
 

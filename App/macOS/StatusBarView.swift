@@ -193,6 +193,11 @@ struct StatusBarRow: View {
                                  onHelp: "Caps Lock is on", offHelp: "Caps Lock is off", sampler: sampler)
                         LockItem(legend: "カナ", lamp: .kanaLock, name: "Kana Lock",
                                  onHelp: "Kana Lock is on", offHelp: "Kana Lock is off", sampler: sampler)
+                        // Only while a key is latched, so that the bar
+                        // keeps its width otherwise.
+                        if !sampler.keyLocks.isEmpty {
+                            KeyLocksItem(locks: sampler.keyLocks)
+                        }
                     }
                     MouseItem(status: mouse)
                 }
@@ -512,6 +517,31 @@ struct LockItem: View {
     }
 }
 
+/// SHIFT, CTRL and GRPH latched down (Machine > Keyboard Mode > … Locks
+/// When Pressed): the legends of the locked keys.
+struct KeyLocksItem: View {
+    let locks: KeyboardLocks
+
+    private var legends: [String] {
+        [(KeyboardLocks.shift, "SHIFT"), (.ctrl, "CTRL"), (.grph, "GRPH")]
+            .filter { locks.contains($0.0) }
+            .map(\.1)
+    }
+
+    var body: some View {
+        let shown = legends.joined(separator: " ")
+        HStack(spacing: 3) {
+            StatusLamp(isOn: true, color: .green)
+            Text(verbatim: shown)
+        }
+        .help(Text("Locked: \(shown). Press the key again to release it."))
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(Text("Locked keys"))
+        .accessibilityValue(Text(verbatim: shown))
+    }
+}
+
 struct MouseItem: View {
     let status: MouseStatus
 
@@ -592,7 +622,7 @@ private struct StatusBarPreview: View {
                                     isRunning: true, mouse: MouseStatus(isCaptured: true, clickToCapture: true),
                                     sampler: StatusBarSampler(floppyLamps: 0b1111, hardDiskLamp: true, cdLamp: true,
                                                               speedPercent: 100, framesPerSecond: 56.4,
-                                                              capsLock: true, kanaLock: true))
+                                                              capsLock: true, kanaLock: true, keyLocks: [.shift, .grph]))
         }
     }
 }

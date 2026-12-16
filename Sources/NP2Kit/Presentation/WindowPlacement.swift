@@ -9,6 +9,17 @@ import CoreGraphics
 /// Geometry for windows on a screen, in macOS screen coordinates (y up),
 /// as plain values so that it can be tested.
 public enum WindowPlacement {
+    /// frame moved to the middle of the visible area (a window's first
+    /// place, before the person has moved it); one larger than the area
+    /// is placed as keepInside places it.
+    public static func centred(_ frame: CGRect, visible: CGRect) -> CGRect {
+        guard !visible.isEmpty, !frame.isEmpty else { return frame }
+        var result = frame
+        result.origin.x = (visible.midX - frame.width / 2).rounded()
+        result.origin.y = (visible.midY - frame.height / 2).rounded()
+        return keepInside(result, visible: visible)
+    }
+
     /// frame, moved (never resized) so that it lies on the screen's visible
     /// area. A frame that already does stays where it is; one that does not
     /// keeps margin from the edges it is moved to. A frame taller than the

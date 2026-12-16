@@ -209,4 +209,85 @@ struct BoardOptionsTests {
         #expect(InputController.wheelKeys(.volume, steps: 1).isEmpty)
         #expect(InputController.wheelKeys(.none, steps: 1).isEmpty)
     }
+
+    // MARK: Resources
+
+    @Test func boardResourceNotes() {
+        let shared = { (resource: BoardResource, boards: [ExpansionBoard]) in
+            BoardResourceNote(kind: .shared, resource: resource, boards: boards)
+        }
+        let moved = { (resource: BoardResource, to: BoardResource, boards: [ExpansionBoard]) in
+            BoardResourceNote(kind: .moved(to: to), resource: resource, boards: boards)
+        }
+        // NP2kai for Windows' Defaults of the 86, 118 and SB16 pages.
+        var values = ["opt86BRD": "7f", "opt118io": "0188", "opt118dm": "3", "opt118if": "12", "opt118ip": "12",
+                      "optsb16d": "3", "optsb16i": "5", "optSPBRD": "d1", "opt26BRD": "d1",
+                      "optwssdm": "1", "optwssip": "3"]
+        // One board: nothing to say.
+        values["SNDboard"] = "04"
+        #expect(BoardResources.notes(values).isEmpty)
+        // 118 + SB16: both DMA 3; upstream does not move either.
+        values["SNDboard"] = "45"
+        #expect(BoardResources.notes(values) == [shared(.dma(3), [.pc9801_118, .soundBlaster16])])
+        values["optsb16d"] = "0"
+        #expect(BoardResources.notes(values).isEmpty)
+        values["optsb16d"] = "3"
+        // 86 + 118: the core moves the 118's FM sound to 0288h and its
+        // interrupt to INT0 (board118_reset, cs4231io_reset).
+        values["SNDboard"] = "68"
+        #expect(BoardResources.notes(values) == [moved(.ioPort(0x188), .ioPort(0x288), [.pc9801_118, .pc9801_86]),
+                                                 moved(.interrupt(12), .interrupt(3), [.pc9801_118, .pc9801_86])])
+        // ... and with the SB16 also the DMA channel, which nobody moves.
+        values["SNDboard"] = "46"
+        #expect(BoardResources.notes(values).contains(shared(.dma(3), [.pc9801_118, .soundBlaster16])))
+        // The 86 at INT0: the 118 gets INT5.
+        values["SNDboard"] = "68"
+        values["opt86BRD"] = "73"
+        #expect(BoardResources.notes(values).contains(moved(.interrupt(12), .interrupt(12), [.pc9801_118, .pc9801_86])) == false)
+        values["opt118ip"] = "3"
+        #expect(BoardResources.notes(values).contains(moved(.interrupt(3), .interrupt(12), [.pc9801_118, .pc9801_86])))
+        values["opt86BRD"] = "7f"
+        values["opt118ip"] = "12"
+        // 86 + Speak Board: both 0188h and INT5 by default, unresolved.
+        values["SNDboard"] = "24"
+        #expect(BoardResources.notes(values) == [shared(.ioPort(0x188), [.pc9801_86, .speakBoard]),
+                                                 shared(.interrupt(12), [.pc9801_86, .speakBoard])])
+        // 86 + 26K: fixed ports; the 26K's INT5 moves to INT41.
+        values["SNDboard"] = "06"
+        #expect(BoardResources.notes(values) == [moved(.interrupt(12), .interrupt(10), [.pc9801_26K, .pc9801_86])])
+        // ... unless the 86 raises no interrupt.
+        values["opt86BRD"] = "6f"
+        #expect(BoardResources.notes(values).isEmpty)
+        values["opt86BRD"] = "7f"
+        // MIDI boards: both at E0D0h and INT2 when both are on.
+        values["SNDboard"] = "04"
+        values["optMPU98"] = "82"
+        values["opt_SMPU"] = "82"
+        values["USEMPU98"] = "true"
+        values["USE_SMPU"] = "false"
+        #expect(BoardResources.notes(values).isEmpty)
+        values["USE_SMPU"] = "true"
+        #expect(BoardResources.notes(values) == [shared(.ioPort(0xe0d0), [.mpuPC98II, .sMPU]),
+                                                 shared(.interrupt(6), [.mpuPC98II, .sMPU])])
+        // An MPU at INT5 meets the 86's INT5.
+        values["USE_SMPU"] = "false"
+        values["optMPU98"] = "83"
+        #expect(BoardResources.notes(values) == [shared(.interrupt(12), [.pc9801_86, .mpuPC98II])])
+    }
+
+    /// The core's own defaults: 118 + SB16 share DMA 3 (when this build has
+    /// the SB16).
+    @Test func defaultBoardResources() {
+        var values = MachineSettings.defaults.values
+        values["SNDboard"] = "45"
+        let notes = BoardResources.notes(values)
+        if values["optsb16d"] != nil {
+            #expect(notes.contains(BoardResourceNote(kind: .shared, resource: .dma(3),
+                                                     boards: [.pc9801_118, .soundBlaster16])))
+        }
+        values["SNDboard"] = "68"
+        #expect(BoardResources.notes(values).allSatisfy {
+            if case .moved = $0.kind { true } else { false }
+        })
+    }
 }

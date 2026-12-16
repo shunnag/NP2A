@@ -4,6 +4,9 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 //
 
+#if os(macOS)
+import AppKit
+#endif
 import Testing
 @testable import NP2Kit
 
@@ -60,7 +63,7 @@ struct KeyMappingTests {
     @Test func modifiersAndSpecialKeys() {
         for mapping in [jis, ansi] {
             #expect(mapping.pc98Code(forHIDUsage: HIDUsage.leftShift) == PC98Key.shift)
-            #expect(mapping.pc98Code(forHIDUsage: HIDUsage.rightShift) == PC98Key.shift)
+            #expect(mapping.pc98Code(forHIDUsage: HIDUsage.rightShift) == PC98Key.rightShift)
             #expect(mapping.pc98Code(forHIDUsage: HIDUsage.leftControl) == PC98Key.control)
             #expect(mapping.pc98Code(forHIDUsage: HIDUsage.leftAlt) == PC98Key.graph)
             #expect(mapping.pc98Code(forHIDUsage: HIDUsage.rightAlt) == PC98Key.graph)
@@ -117,8 +120,7 @@ struct KeyMappingTests {
         controller.keyDown(hidUsage: 0x04) // A
         controller.keyDown(hidUsage: 0x04) // auto-repeat: ignored
         controller.keyDown(hidUsage: HIDUsage.leftShift)
-        controller.keyDown(hidUsage: HIDUsage.rightShift) // same PC-98 key
-        controller.keyUp(hidUsage: HIDUsage.leftShift)    // still held by the right one
+        controller.keyDown(hidUsage: HIDUsage.leftShift)  // auto-repeat: ignored
         #expect(events.map(\.0) == [0x1d, PC98Key.shift])
         #expect(controller.heldCodes == [0x1d, PC98Key.shift])
         #expect(controller.keyDown(hidUsage: 0xff) == false)
@@ -135,6 +137,57 @@ struct KeyMappingTests {
         controller.setCapsLock(false)
         #expect(events.count == 1 && events[0] == (PC98Key.capsLock, false))
     }
+
+    #if os(macOS)
+    /// A Command shortcut never reaches the guest: SHIFT, then ⇧⌘M (Capture
+    /// Mouse), sends SHIFT's press and release only. The GUI pass's single
+    /// "a" came from its input driver, which posts virtual key 0 (A) for a
+    /// key name it does not know, such as "shift".
+    @MainActor
+    @Test func commandShortcutsDoNotReachTheGuest() throws {
+        var events: [(UInt8, Bool)] = []
+        let keyboard = KeyboardController(mapping: KeyMapping(layout: .ansi)) { events.append(($0, $1)) }
+        let input = InputController(keyboard: keyboard)
+        let view = EmulatorMTKView(frame: .zero, device: nil)
+        view.input = input
+        // Through CGEvent, which keeps the device-dependent bits that tell
+        // the left and right keys apart.
+        func flags(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags, device: UInt64) throws -> NSEvent {
+            let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true))
+            event.type = .flagsChanged
+            event.flags = CGEventFlags(rawValue: UInt64(flags.rawValue) | device)
+            return try #require(NSEvent(cgEvent: event))
+        }
+        func key(_ type: NSEvent.EventType, _ keyCode: UInt16, _ characters: String,
+                 _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+                                          windowNumber: 0, context: nil, characters: characters,
+                                          charactersIgnoringModifiers: characters.lowercased(), isARepeat: false,
+                                          keyCode: keyCode))
+        }
+        // Left Shift (device bit 0x2) alone: the guest's SHIFT.
+        view.flagsChanged(with: try flags(0x38, .shift, device: 0x2))
+        view.flagsChanged(with: try flags(0x38, [], device: 0))
+        // ⇧⌘M. The menu takes the key down; were it to come here, it is
+        // still no PC-98 input, and neither is its key up.
+        view.flagsChanged(with: try flags(0x38, .shift, device: 0x2))
+        view.flagsChanged(with: try flags(0x37, [.shift, .command], device: 0x2 | 0x8))
+        view.keyDown(with: try key(.keyDown, 46, "M", [.shift, .command]))
+        view.keyUp(with: try key(.keyUp, 46, "M", [.shift, .command]))
+        view.flagsChanged(with: try flags(0x37, .shift, device: 0x2))
+        view.flagsChanged(with: try flags(0x38, [], device: 0))
+        #expect(events.map(\.0) == [PC98Key.shift, PC98Key.shift, PC98Key.shift, PC98Key.shift])
+        #expect(events.map(\.1) == [true, false, true, false])
+        #expect(keyboard.heldCodes.isEmpty)
+        // A modifier event with a key code that is no modifier's (0 is A)
+        // is ignored, as is a key up whose key down never came.
+        events.removeAll()
+        view.flagsChanged(with: try flags(0x00, .shift, device: 0x2))
+        view.keyUp(with: try key(.keyUp, 0, "a", []))
+        #expect(events.isEmpty)
+        withExtendedLifetime(input) {}
+    }
+    #endif
 
     @Test func pastedTextBecomesStrokes() {
         let strokes = TextKeystrokes.strokes(for: "Ab1!\r\n\"*é")
@@ -154,5 +207,52 @@ struct KeyMappingTests {
                                            a: true, b: false, x: false, y: true)
         #expect(buttons == [.left, .button1, .rapid2])
         #expect(GamepadInput.keys(for: [.up, .button2]) == [PC98Key.up, PC98Key.enter])
+    }
+
+    /// The button mapping sheet's model: Windows' Joy1_btn bytes (bit 0
+    /// trigger 1, bit 1 trigger 2, bit 2 rapid fire, as joymng.cpp reads
+    /// them) in their stored form, and the joystick buttons they make.
+    @MainActor
+    @Test func gamepadButtonMapping() {
+        let standard = GamepadButtonMapping.standard
+        #expect(standard.rawValue == "01 02 05 06")
+        #expect(GamepadButtonMapping(rawValue: "01 02 05 06") == standard)
+        // Windows' own default, 1 2 2 1, without rapid fire.
+        let windows = try? #require(GamepadButtonMapping(rawValue: "01 02 02 01"))
+        #expect(windows?[.x] == [.trigger2] && windows?[.y] == [.trigger1])
+        #expect(windows?.joystickButtons(pressed: [.x, .y]) == [.button1, .button2])
+        // Malformed: not four bytes, or a byte with bits beyond rapid fire.
+        for bad in ["", "01 02 05", "01 02 05 06 07", "01 02 05 08", "zz 02 05 06", "01,02,05,06"] {
+            #expect(GamepadButtonMapping(rawValue: bad) == nil, "\(bad)")
+        }
+        // Both triggers on one button; rapid fire turns both into rapid ones.
+        var mapping = standard
+        mapping[.a] = [.trigger1, .trigger2]
+        mapping[.b] = [.trigger1, .trigger2, .rapidFire]
+        mapping[.x] = []
+        mapping[.y] = [.rapidFire]
+        #expect(mapping.rawValue == "03 07 00 04")
+        #expect(mapping.joystickButtons(pressed: [.a]) == [.button1, .button2])
+        #expect(mapping.joystickButtons(pressed: [.b]) == [.rapid1, .rapid2])
+        #expect(mapping.joystickButtons(pressed: [.x, .y]).isEmpty)
+        #expect(GamepadInput.buttons(up: false, down: true, left: false, right: false,
+                                     a: true, b: false, x: true, y: false, mapping: mapping) == [.down, .button1, .button2])
+        // Only the three bits are kept.
+        mapping[.x] = GamepadButtonMapping.Action(rawValue: 0xff)
+        #expect(mapping[.x] == [.trigger1, .trigger2, .rapidFire])
+        // Stored and read back through the preferences, and restored.
+        let store = MemoryPreferenceStore()
+        let preferences = AppPreferences(store: store)
+        #expect(preferences.gamepadButtons == standard && preferences.gamepadDPad)
+        preferences.gamepadButtons = mapping
+        preferences.gamepadDPad = false
+        #expect(store.values["NP2A.gamepadButtons"] as? String == "03 07 07 04")
+        let reread = AppPreferences(store: store)
+        #expect(reread.gamepadButtons == mapping && !reread.gamepadDPad)
+        store.set("garbage", forKey: "NP2A.gamepadButtons")
+        #expect(AppPreferences(store: store).gamepadButtons == standard)
+        reread.restoreDefaults([.gamepadButtons, .gamepadDPad])
+        #expect(reread.gamepadButtons == standard && reread.gamepadDPad)
+        #expect(reread.isAtDefaults([.gamepadButtons, .gamepadDPad]))
     }
 }

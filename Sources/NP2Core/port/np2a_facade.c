@@ -44,6 +44,7 @@
 #include <math.h>
 #include <timemng.h>
 #include <calendar.h>
+#include <generic/hostdrvs.h>
 #if defined(SUPPORT_WAB)
 #include <wab/wab.h>
 #endif
@@ -1127,6 +1128,81 @@ np2a_result np2a_debug_read_memory(uint32_t address, void *dst, size_t size)
 	}
 	if (size > 0) {
 		memp_reads(address, dst, (UINT)size);
+	}
+	return NP2A_OK;
+}
+
+typedef struct {
+	char *buf;
+	size_t size;
+	size_t len;
+	BOOL overflow;
+} HOSTDRV_LISTING;
+
+/* Appends one entry of a Hostdrv listing as "NAME.EXT" (8.3, blanks dropped),
+   "\\" after a directory. */
+static BOOL hostdrv_list_entry(void *item, void *arg)
+{
+	const _HDRVLST *entry = (const _HDRVLST *)item;
+	HOSTDRV_LISTING *out = (HOSTDRV_LISTING *)arg;
+	char name[16];
+	size_t n = 0;
+	int i;
+
+	for (i = 0; i < 8 && entry->file.fcbname[i] != ' '; i++) {
+		name[n++] = entry->file.fcbname[i];
+	}
+	if (entry->file.fcbname[8] != ' ') {
+		name[n++] = '.';
+		for (i = 8; i < 11 && entry->file.fcbname[i] != ' '; i++) {
+			name[n++] = entry->file.fcbname[i];
+		}
+	}
+	if (entry->file.attr & 0x10) {
+		name[n++] = '\\';
+	}
+	name[n++] = '\n';
+	if (out->len + n + 1 > out->size) {
+		out->overflow = TRUE;
+		return TRUE;
+	}
+	memcpy(out->buf + out->len, name, n);
+	out->len += n;
+	out->buf[out->len] = '\0';
+	return FALSE;
+}
+
+np2a_result np2a_debug_hostdrv_list(const char *dos_dir, char *buf, size_t buf_size)
+{
+	HDRVPATH hdp;
+	LISTARRAY list;
+	HOSTDRV_LISTING out;
+
+	if ((dos_dir == NULL) || (buf == NULL) || (buf_size == 0)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	buf[0] = '\0';
+	if ((np2cfg.hdrvroot[0] == '\0') || (hostdrvs_getrealpath(&hdp, dos_dir) != ERR_NOERROR)
+	    || !(hdp.file.attr & 0x10) || (file_attr(hdp.szPath) == -1)) {
+		return NP2A_ERROR_IO;
+	}
+	/* Every name, with hidden, system and directory entries. */
+	list = hostdrvs_getpathlist(&hdp, "???????????", 0x16);
+	if (list == NULL) {
+		return NP2A_OK;
+	}
+	out.buf = buf;
+	out.size = buf_size;
+	out.len = 0;
+	out.overflow = FALSE;
+	listarray_enum(list, hostdrv_list_entry, &out);
+	listarray_destroy(list);
+	if (out.overflow) {
+		buf[0] = '\0';
+		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
 	return NP2A_OK;
 }

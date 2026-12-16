@@ -539,7 +539,39 @@ extension BootTests {
             for index in names.indices {
                 try core.applyCPUPreset(index)
                 #expect(core.currentCPUPreset == index, "\(names[index])")
+                // The values the app writes for the preset are the ones the
+                // core sets, and match it without asking the core.
+                let preset = try #require(EmulatorCore.cpuPresetSettings(index))
+                for key in SettingsPane.cpuPresetKeys {
+                    if let value = preset[key] {
+                        #expect(value == core.setting(key), "\(names[index]) \(key)")
+                    } else {
+                        #expect(key == "cpu_fxcx" && index == names.count - 1, "\(names[index]) \(key)")
+                    }
+                }
+                let read = Dictionary(uniqueKeysWithValues: SettingsPane.cpuPresetKeys.compactMap { key in
+                    core.setting(key).map { (key, $0) }
+                })
+                #expect(EmulatorCore.cpuPreset(matching: read) == index, "\(names[index])")
             }
+            #expect(EmulatorCore.cpuPresetSettings(names.count) == nil)
+            #expect(EmulatorCore.cpuPresetSettings(-1) == nil)
+            // The defaults match Pentium III without a core.
+            #expect(EmulatorCore.cpuPreset(matching: MachineSettings.defaults.values).map { names[$0] }
+                    == "Intel Pentium III")
+            var custom = MachineSettings.defaults.values
+            custom["cpu_step"] = "77"
+            #expect(EmulatorCore.cpuPreset(matching: custom) == nil)
+            // Restore Defaults of the Machine pane brings the type back with
+            // the values, with no core involved (the picker follows at once).
+            var edited = MachineSettings.defaults
+            let i486 = try #require(names.firstIndex(of: "Intel i486DX"))
+            for (key, value) in try #require(EmulatorCore.cpuPresetSettings(i486)) {
+                edited[value: key] = value
+            }
+            #expect(EmulatorCore.cpuPreset(matching: edited.values) == i486)
+            let restored = edited.restoringDefaults(of: SettingsPane.machine.coreKeys)
+            #expect(EmulatorCore.cpuPreset(matching: restored.values).map { names[$0] } == "Intel Pentium III")
             // Neko Processor II after a preset with SSE4A (cpu_fxcx nonzero).
             let phenom = try #require(names.firstIndex(of: "AMD K10 Phenom"))
             try core.applyCPUPreset(phenom)

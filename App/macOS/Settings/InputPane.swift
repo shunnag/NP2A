@@ -13,6 +13,7 @@ import SwiftUI
 struct InputPane: View {
     let model: AppModel
     @Bindable var editor: MachineSettingsEditor
+    @State private var showButtonMapping = false
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -39,7 +40,10 @@ struct InputPane: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                Toggle("SHIFT locks when pressed", isOn: editor.bit("XSHIFT", 1))
+                Toggle(isOn: editor.bit("XSHIFT", 1)) {
+                    Text("SHIFT locks when pressed")
+                    Text("The right Shift key only, as on NP2kai for Windows.")
+                }
                 Toggle("CTRL locks when pressed", isOn: editor.bit("XSHIFT", 2))
                 Toggle("GRPH locks when pressed", isOn: editor.bit("XSHIFT", 4))
                 Picker("Keys as a joystick", selection: editor.number("KEY_MODE")) {
@@ -91,13 +95,13 @@ struct InputPane: View {
                     Toggle("Game port of the sound board (Sound Blaster 16, PC-9801-118)", isOn: $editor.settings.gamePort)
                     Toggle("Analog stick", isOn: editor.bool("ANLG_JOY"))
                         .disabled(!editor.settings.gamePort)
+                        .dependentRow()
                 }
                 .disabled(!editor.isLoaded)
             }
             Section {
-                Button("Button Mapping…") {}
-                    .disabled(true)
-                UnsupportedNote()
+                Button("Button Mapping…") { showButtonMapping = true }
+                    .disabled(preferences.gamepadMode == .off)
             }
         }
         .formStyle(.grouped)
@@ -114,6 +118,11 @@ struct InputPane: View {
         .onChange(of: preferences.wheelAction) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.modifiedWheelAction) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.gamepadMode) { _, _ in model.applyPreferences() }
+        .onChange(of: preferences.gamepadButtons) { _, _ in model.applyPreferences() }
+        .onChange(of: preferences.gamepadDPad) { _, _ in model.applyPreferences() }
+        .sheet(isPresented: $showButtonMapping) {
+            GamepadMappingSheet(preferences: model.preferences, editor: editor)
+        }
     }
 
     @ViewBuilder
@@ -146,5 +155,77 @@ struct InputPane: View {
         case .ansi: String(localized: "ANSI")
         case .iso: String(localized: "ISO")
         }
+    }
+}
+
+/// What the game controller's buttons press on the PC-98 joystick (NP2kai
+/// for Windows: the Joypad page's Trigger 1, Trigger 2 and Rapid fire boxes
+/// for buttons A to D, and POV -> X-Y axes).
+struct GamepadMappingSheet: View {
+    @Bindable var preferences: AppPreferences
+    let editor: MachineSettingsEditor
+
+    private static let keys: [AppPreferences.Key] = [.gamepadButtons, .gamepadDPad]
+
+    var body: some View {
+        SettingsSheet(title: "Button Mapping", restoreTitle: "Restore Mapping Defaults", keys: [], editor: editor,
+                      preferences: (restore: { preferences.restoreDefaults(Self.keys) },
+                                    isAtDefaults: preferences.isAtDefaults(Self.keys))) {
+            Section {
+                Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 10) {
+                    GridRow {
+                        Text("Button")
+                        Text("Trigger 1")
+                        Text("Trigger 2")
+                        Text("Rapid fire")
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    ForEach(GamepadButtonMapping.Button.allCases, id: \.self) { button in
+                        GridRow {
+                            Text(verbatim: Self.name(button))
+                            box(button, .trigger1, "Trigger 1")
+                            box(button, .trigger2, "Trigger 2")
+                            box(button, .rapidFire, "Rapid fire")
+                        }
+                    }
+                }
+            } footer: {
+                Text("Rapid fire makes the button's triggers fire repeatedly while it is held. The mapping applies when the controller drives the joystick port.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Move with the D-pad too", isOn: $preferences.gamepadDPad)
+            } footer: {
+                Text("The left stick always moves the joystick.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// The face button's name as on the controller.
+    private static func name(_ button: GamepadButtonMapping.Button) -> String {
+        switch button {
+        case .a: "A"
+        case .b: "B"
+        case .x: "X"
+        case .y: "Y"
+        }
+    }
+
+    private func box(_ button: GamepadButtonMapping.Button, _ action: GamepadButtonMapping.Action,
+                     _ title: LocalizedStringKey) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { preferences.gamepadButtons[button].contains(action) },
+            set: { on in
+                var mapping = preferences.gamepadButtons
+                if on { mapping[button].insert(action) } else { mapping[button].remove(action) }
+                preferences.gamepadButtons = mapping
+            }))
+            .toggleStyle(.checkbox)
+            .labelsHidden()
+            .accessibilityLabel(Text("\(Self.name(button)): \(Text(title))"))
     }
 }

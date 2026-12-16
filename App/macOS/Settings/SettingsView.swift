@@ -32,27 +32,35 @@ struct SettingsView: View {
         TabView(selection: $router.selection) {
             Tab("General", systemImage: "gearshape", value: SettingsPane.general) {
                 GeneralPane(model: model, editor: editor)
+                    .settingsPane(.general)
             }
             Tab("Machine", systemImage: "cpu", value: SettingsPane.machine) {
                 MachinePane(model: model, editor: editor)
+                    .settingsPane(.machine)
             }
             Tab("Display", systemImage: "display", value: SettingsPane.display) {
                 DisplayPane(model: model, editor: editor)
+                    .settingsPane(.display)
             }
             Tab("Sound", systemImage: "speaker.wave.2", value: SettingsPane.sound) {
                 SoundPane(model: model, editor: editor)
+                    .settingsPane(.sound)
             }
             Tab("Drives", systemImage: "internaldrive", value: SettingsPane.drives) {
                 DrivesPane(model: model, editor: editor)
+                    .settingsPane(.drives)
             }
             Tab("Input", systemImage: "keyboard", value: SettingsPane.input) {
                 InputPane(model: model, editor: editor)
+                    .settingsPane(.input)
             }
             Tab("Devices", systemImage: "cable.connector", value: SettingsPane.devices) {
                 DevicesPane(model: model, editor: editor)
+                    .settingsPane(.devices)
             }
             Tab("Advanced", systemImage: "gearshape.2", value: SettingsPane.advanced) {
                 AdvancedPane(model: model, editor: editor)
+                    .settingsPane(.advanced)
             }
         }
         .scenePadding()
@@ -145,7 +153,7 @@ struct SettingsPaneFooter: View {
     let editor: MachineSettingsEditor
     var resetMessage: LocalizedStringKey = "Some changes take effect when the machine is reset."
     /// More about what Restore Defaults does, for the confirmation.
-    var restoreMessage: LocalizedStringKey?
+    var restoreMessage: LocalizedStringResource?
     /// Ask before restoring even if nothing that waits for a reset changes.
     var alwaysConfirm = false
     @State private var confirmRestore = false
@@ -169,20 +177,21 @@ struct SettingsPaneFooter: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
+        .settingsBarBackground(edge: .bottom)
         // For the self-test: the footer must lie inside the window.
         .background(FooterAnchor())
         // The alert does not reset the machine; Reset Now does. Cancel is the
         // default button, so that Return keeps the settings.
-        .confirmationDialog("Restore the default \(pane.title) settings?", isPresented: $confirmRestore) {
+        // A short title, so that it does not wrap in the alert's narrow
+        // width; the message names the pane.
+        .confirmationDialog("Restore Defaults?", isPresented: $confirmRestore) {
             Button("Restore Defaults", role: .destructive) { restore() }
             Button("Cancel", role: .cancel) {}
                 .keyboardShortcut(.defaultAction)
         } message: {
-            if let restoreMessage {
-                Text(restoreMessage)
-            } else {
-                Text("Some changes take effect when the machine is reset.")
-            }
+            let more = String(localized: restoreMessage ?? "Some changes take effect when the machine is reset.")
+            Text(String(localized: "The \(pane.title) settings return to their defaults. \(more)",
+                        comment: "Restore Defaults confirmation: the pane's name, then what else happens"))
         }
     }
 
@@ -218,18 +227,24 @@ struct SettingsSheet<Content: View>: View {
     let restoreTitle: LocalizedStringKey
     let keys: [String]
     let editor: MachineSettingsEditor
-    var height: CGFloat = 480
+    /// The tallest the settings get before they scroll.
+    var maxFormHeight: CGFloat = 560
+    /// A sheet of preferences instead of machine settings: what its
+    /// restore button does, and whether they are at their defaults.
+    var preferences: (restore: () -> Void, isAtDefaults: Bool)?
     @ViewBuilder let content: Content
     @Environment(\.dismiss) private var dismiss
+    /// The settings' height, measured once when the sheet opens.
+    @State private var formHeight: CGFloat?
     #if DEBUG
     @Environment(\.settingsSheetPreviewHeight) private var previewHeight
     #endif
 
-    private var fixedHeight: CGFloat {
+    private var maxHeight: CGFloat {
         #if DEBUG
-        previewHeight ?? height
+        previewHeight ?? maxFormHeight
         #else
-        height
+        maxFormHeight
         #endif
     }
 
@@ -237,15 +252,33 @@ struct SettingsSheet<Content: View>: View {
         VStack(spacing: 0) {
             Text(title)
                 .font(.headline)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 20)
                 .padding(.top, 16)
             Form {
                 content
             }
             .formStyle(.grouped)
-            .disabled(!editor.isLoaded)
+            .disabled(preferences == nil && !editor.isLoaded)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                (geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom).rounded(.up)
+            } action: { _, height in
+                // Measured once: a sheet that keeps following its content's
+                // height can make AppKit lay the window out again and
+                // again. The settings in these sheets do not come and go.
+                if formHeight == nil, height > 0 {
+                    formHeight = height
+                }
+            }
+            .frame(height: min(formHeight ?? 240, maxHeight))
             HStack {
-                Button(restoreTitle) { editor.restoreDefaults(of: keys) }
-                    .disabled(!editor.isLoaded || editor.isAtDefaults(keys))
+                if let preferences {
+                    Button(restoreTitle) { preferences.restore() }
+                        .disabled(preferences.isAtDefaults)
+                } else {
+                    Button(restoreTitle) { editor.restoreDefaults(of: keys) }
+                        .disabled(!editor.isLoaded || editor.isAtDefaults(keys))
+                }
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
@@ -253,9 +286,8 @@ struct SettingsSheet<Content: View>: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
         }
-        // A fixed size: a sheet that follows its content's height can make
-        // AppKit lay the window out again and again.
-        .frame(width: 560, height: fixedHeight)
+        .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -288,14 +320,22 @@ enum DiskSlotName {
 /// (SettingsWindowLayout.maxPaneHeight) scrolls, under its footer, which
 /// stays in place.
 struct SettingsPaneHeight: ViewModifier {
+    /// Keep the height the pane has (the Advanced pane while its search
+    /// filters it), so that the window does not change size as the
+    /// content does; a pane opened that way takes the tallest height.
+    var holdsHeight = false
     @State private var contentHeight: CGFloat?
     private let layout = SettingsWindowLayout.shared
 
     func body(content: Content) -> some View {
         content
+            // The footer and search bars stay opaque over what scrolls
+            // under them.
+            .scrollEdgeEffectStyle(.hard, for: .vertical)
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
             } action: { _, height in
+                guard !holdsHeight else { return }
                 // Whole points: fractions that come and go as the window is
                 // laid out must not resize it again.
                 let rounded = height.rounded(.up)
@@ -303,7 +343,7 @@ struct SettingsPaneHeight: ViewModifier {
                     contentHeight = rounded
                 }
             }
-            .frame(height: min(contentHeight ?? 360, layout.maxPaneHeight))
+            .frame(height: min(holdsHeight ? contentHeight ?? .infinity : contentHeight ?? 360, layout.maxPaneHeight))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 layout.paneHeight = height
             }
@@ -458,6 +498,32 @@ struct NumberFieldRow: View {
     /// Typed values beyond the range snap to its ends.
     private var clamped: Binding<Int> {
         Binding(get: { value }, set: { value = min(max($0, range.lowerBound), range.upperBound) })
+    }
+}
+
+extension View {
+    /// A pane as one element named after it, so that VoiceOver and the
+    /// accessibility tree tell which pane is shown.
+    func settingsPane(_ pane: SettingsPane) -> some View {
+        accessibilityElement(children: .contain)
+            .accessibilityLabel(Text(pane.title))
+    }
+
+    /// The background of a bar pinned over a pane's scrolling settings (the
+    /// footer, the Advanced search field): the window's bar material, which
+    /// nothing under it shows through legibly, and a separator on the side
+    /// the settings are.
+    func settingsBarBackground(edge: VerticalEdge) -> some View {
+        background(.bar)
+            .overlay(alignment: edge == .top ? .bottom : .top) {
+                Divider()
+            }
+    }
+
+    /// Indents a row under the switch it depends on (and that disables
+    /// it), as the MIDI boards' switches are.
+    func dependentRow() -> some View {
+        padding(.leading, 16)
     }
 }
 

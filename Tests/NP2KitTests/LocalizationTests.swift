@@ -6,7 +6,7 @@ import Testing
 /// The app's string catalogue (App/macOS/Localizable.xcstrings) is complete:
 /// every string Xcode extracted has a Japanese translation with the same
 /// format arguments, no entry is left over from removed code, and the
-/// Japanese text follows the style guide's parentheses rule.
+/// Japanese text follows the style guide's rules for parentheses and quotes.
 @Suite struct LocalizationTests {
     struct Entry {
         var key: String
@@ -79,11 +79,18 @@ import Testing
         #expect(Self.arguments("%@ and %lld%%") == ["@", "lld"])
     }
 
-    /// Full-width parentheses around Japanese text; half-width ones only
-    /// around Latin text such as a hardware model name ("ネットワーク(LGY-98)").
+    /// One rule for the whole catalogue: full-width parentheses in Japanese
+    /// text, whatever they hold (also hardware model names:
+    /// "ネットワーク（LGY-98）"), so that one sheet never mixes the two.
     @Test func japaneseParentheses() throws {
-        let japaneseInside = /\([^()]*[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}][^()]*\)/
-        let wrong = try Self.catalogue().compactMap(\.japanese).filter { $0.contains(japaneseInside) }.sorted()
-        #expect(wrong.isEmpty, "half-width parentheses around Japanese text: \(wrong)")
+        let wrong = try Self.catalogue().compactMap(\.japanese).filter { $0.contains("(") || $0.contains(")") }.sorted()
+        #expect(wrong.isEmpty, "half-width parentheses in Japanese text: \(wrong)")
+    }
+
+    /// Quoted names and terms are in 「」 in Japanese, not in quotation marks.
+    @Test func japaneseQuotes() throws {
+        let marks: Set<Character> = ["“", "”", "‘", "’", "\""]
+        let wrong = try Self.catalogue().compactMap(\.japanese).filter { $0.contains(where: marks.contains) }.sorted()
+        #expect(wrong.isEmpty, "quotation marks in Japanese text: \(wrong)")
     }
 }

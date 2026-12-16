@@ -16,21 +16,26 @@ struct AdvancedValueControl: View {
     let key: String
     let info: SettingInfo
     @Bindable var editor: MachineSettingsEditor
+    /// The row's title: the controls' label (VoiceOver), the key is in the
+    /// help.
+    var title: String = ""
+
+    private var label: String { title.isEmpty ? key : title }
 
     var body: some View {
         switch key {
         case "DIPswtch":
             DIPSwitchGrid(bytes: editor.bytes(key))
         case "BG_COLOR", "FG_COLOR":
-            ColorSettingField(value: editor.number(key))
+            ColorSettingField(value: editor.number(key), title: label)
         default:
             switch info.kind {
             case .bool:
-                Toggle(key, isOn: editor.bool(key))
+                Toggle(label, isOn: editor.bool(key))
                     .labelsHidden()
             case .unsigned, .signed, .hex:
                 if !info.choices.isEmpty {
-                    Picker(key, selection: editor.number(key)) {
+                    Picker(label, selection: editor.number(key)) {
                         ForEach(info.choices.map { Int(clamping: $0) }, id: \.self) { value in
                             Text(verbatim: info.kind == .hex ? hexLabel(value, digits: info.size * 2) : "\(value)")
                                 .tag(value)
@@ -40,7 +45,7 @@ struct AdvancedValueControl: View {
                     .fixedSize()
                 } else if info.kind == .hex {
                     HStack(spacing: 4) {
-                        TextField(key, value: clamped(editor.number(key)),
+                        TextField(label, value: clamped(editor.number(key)),
                                   format: HexFormat(digits: info.size * 2))
                             .labelsHidden()
                             .textFieldStyle(.roundedBorder)
@@ -51,20 +56,20 @@ struct AdvancedValueControl: View {
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    TextField(key, value: clamped(editor.number(key)), format: .number.grouping(.never))
+                    TextField(label, value: clamped(editor.number(key)), format: .number.grouping(.never))
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 90)
                 }
             case .bytes:
-                TextField(key, value: editor.bytes(key), format: ByteListFormat(count: info.size))
+                TextField(label, value: editor.bytes(key), format: ByteListFormat(count: info.size))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .monospaced()
                     .frame(width: CGFloat(info.size) * 24 + 16)
             case .string:
-                TextField(key, text: editor.text(key))
+                TextField(label, text: editor.text(key))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 200)
@@ -175,13 +180,14 @@ struct DIPSwitchGrid: View {
 /// An RRGGBB colour setting as a colour well and its hexadecimal value.
 struct ColorSettingField: View {
     @Binding var value: Int
+    var title: String = String(localized: "Color")
 
     var body: some View {
         HStack(spacing: 8) {
             Text(verbatim: String(value, radix: 16, uppercase: true).leftPadded(to: 6))
                 .monospaced()
                 .foregroundStyle(.secondary)
-            ColorPicker("Color", selection: color, supportsOpacity: false)
+            ColorPicker(title, selection: color, supportsOpacity: false)
                 .labelsHidden()
         }
     }

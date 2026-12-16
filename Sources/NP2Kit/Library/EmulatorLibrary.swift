@@ -110,6 +110,11 @@ public struct EmulatorLibrary: Sendable, Equatable {
         statesDirectory.appending(path: "slot\(slot).np2s")
     }
 
+    /// The state kept from one launch to the next (General > Resume).
+    public var resumeFile: ResumeFile {
+        ResumeFile(url: statesDirectory.appending(path: "resume.np2s"))
+    }
+
     /// Modification date of a slot's state, nil when empty.
     public func stateDate(slot: Int) -> Date? {
         let values = try? stateURL(slot: slot).resourceValues(forKeys: [.contentModificationDateKey])

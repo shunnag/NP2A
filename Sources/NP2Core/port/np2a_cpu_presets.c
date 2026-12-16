@@ -15,6 +15,7 @@
 
 #define NP2A_PORT_SOURCE 1
 #include <compiler.h>
+#include <string.h>
 #include "np2a_port.h"
 
 #include <pccore.h>
@@ -99,21 +100,55 @@ static BOOL preset_unsupported(const CPUPRESET *p)
 		(p->amd && ((CPU_FEATURES_EX_ALL & p->feature_ex) != p->feature_ex));
 }
 
-static BOOL preset_matches(const CPUPRESET *p)
+static BOOL preset_matches(const CPUPRESET *p, const np2a_cpuid *v)
 {
-	return (np2cfg.cpu_family == p->family) &&
-		(np2cfg.cpu_model == p->model) &&
-		(np2cfg.cpu_stepping == p->stepping) &&
-		((np2cfg.cpu_feature & CPU_FEATURES_ALL) == p->feature) &&
-		((np2cfg.cpu_feature_ecx & CPU_FEATURES_ECX_ALL) == p->feature_ecx) &&
-		((np2cfg.cpu_feature_ex & CPU_FEATURES_EX_ALL) == p->feature_ex) &&
-		((np2cfg.cpu_feature_ex_ecx & CPU_FEATURES_EX_ECX_ALL) == p->feature_ex_ecx) &&
-		(np2cfg.cpu_eflags_mask == p->eflags_mask);
+	return (v->family == p->family) &&
+		(v->model == p->model) &&
+		(v->stepping == p->stepping) &&
+		((v->feature & CPU_FEATURES_ALL) == p->feature) &&
+		((v->feature_ecx & CPU_FEATURES_ECX_ALL) == p->feature_ecx) &&
+		((v->feature_ex & CPU_FEATURES_EX_ALL) == p->feature_ex) &&
+		((v->feature_ex_ecx & CPU_FEATURES_EX_ECX_ALL) == p->feature_ex_ecx) &&
+		(v->eflags_mask == p->eflags_mask);
 }
 
-int np2a_cpu_preset_current(void)
+np2a_result np2a_cpu_preset_cpuid(size_t index, np2a_cpuid *cpuid)
+{
+	const CPUPRESET *p;
+
+	if (cpuid == NULL) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	memset(cpuid, 0, sizeof(*cpuid));
+	if (index == NEKO_INDEX) {
+		/* As np2a_cpu_preset_apply: everything zero, the ECX extended
+		   features left as they are. */
+		cpuid->keeps_feature_ex_ecx = true;
+		return NP2A_OK;
+	}
+	if (index >= NELEMENTS(s_presets)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	p = &s_presets[index];
+	cpuid->family = p->family;
+	cpuid->model = p->model;
+	cpuid->stepping = p->stepping;
+	cpuid->feature = p->feature;
+	cpuid->feature_ecx = p->feature_ecx;
+	cpuid->feature_ex = p->feature_ex;
+	cpuid->feature_ex_ecx = p->feature_ex_ecx;
+	cpuid->eflags_mask = p->eflags_mask;
+	cpuid->brandid = p->brandid;
+	return NP2A_OK;
+}
+
+int np2a_cpu_preset_match(const np2a_cpuid *v)
 {
 	size_t i = 0;
+
+	if (v == NULL) {
+		return -1;
+	}
 
 	/* GetCpuTypeIndex: Intel presets until one is unsupported, then AMD
 	   presets likewise, then Neko Processor II. */
@@ -121,7 +156,7 @@ int np2a_cpu_preset_current(void)
 		if (preset_unsupported(&s_presets[i])) {
 			break;
 		}
-		if (preset_matches(&s_presets[i])) {
+		if (preset_matches(&s_presets[i], v)) {
 			return (int)i;
 		}
 		i++;
@@ -133,16 +168,33 @@ int np2a_cpu_preset_current(void)
 		if (preset_unsupported(&s_presets[i])) {
 			break;
 		}
-		if (preset_matches(&s_presets[i])) {
+		if (preset_matches(&s_presets[i], v)) {
 			return (int)i;
 		}
 		i++;
 	}
-	if ((np2cfg.cpu_family == 0) && (np2cfg.cpu_model == 0) && (np2cfg.cpu_stepping == 0) &&
-	    (np2cfg.cpu_feature == 0) && (np2cfg.cpu_feature_ecx == 0) && (np2cfg.cpu_feature_ex == 0)) {
+	if ((v->family == 0) && (v->model == 0) && (v->stepping == 0) &&
+	    (v->feature == 0) && (v->feature_ecx == 0) && (v->feature_ex == 0)) {
 		return (int)NEKO_INDEX;
 	}
 	return -1;
+}
+
+int np2a_cpu_preset_current(void)
+{
+	np2a_cpuid v;
+
+	memset(&v, 0, sizeof(v));
+	v.family = np2cfg.cpu_family;
+	v.model = np2cfg.cpu_model;
+	v.stepping = np2cfg.cpu_stepping;
+	v.feature = np2cfg.cpu_feature;
+	v.feature_ecx = np2cfg.cpu_feature_ecx;
+	v.feature_ex = np2cfg.cpu_feature_ex;
+	v.feature_ex_ecx = np2cfg.cpu_feature_ex_ecx;
+	v.eflags_mask = np2cfg.cpu_eflags_mask;
+	v.brandid = np2cfg.cpu_brandid;
+	return np2a_cpu_preset_match(&v);
 }
 
 np2a_result np2a_cpu_preset_apply(size_t index)

@@ -28,6 +28,9 @@ struct DevicesPane: View {
                     .disabled(!editor.settings[bool: "USE_SMPU"])
                 Toggle("Mute port B in MPU-401 mode", isOn: editor.bool("SMPUMUTB"))
                     .disabled(!editor.settings[bool: "USE_SMPU"])
+                    .dependentRow()
+                BoardResourceNotesView(notes: BoardResources.notes(editor.settings.values),
+                                       boards: [.mpuPC98II, .sMPU])
             }
             .disabled(!editor.isLoaded)
             Section {
@@ -44,6 +47,7 @@ struct DevicesPane: View {
                 Toggle("PC-9861K serial board", isOn: editor.bool("pc9861_e"))
                 Button("PC-9861K Switches…") { showPC9861K = true }
                     .disabled(!editor.settings[bool: "pc9861_e"])
+                    .dependentRow()
             }
             .disabled(!editor.isLoaded)
             Section {
@@ -59,23 +63,8 @@ struct DevicesPane: View {
                 UnsupportedNote()
             }
             .disabled(true)
-            Section {
-                // Off: what this build does, whatever np2a.ini holds (as
-                // Resume in General).
-                Toggle("Share a Mac folder with the PC-98 (Hostdrv)", isOn: .constant(false))
-                LabeledContent("Folder") {
-                    Text(editor.settings[text: "hdrvroot"].isEmpty ? String(localized: "None") : editor.settings[text: "hdrvroot"])
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Toggle("The PC-98 can read", isOn: editor.bit("hdrv_acc", 1))
-                Toggle("The PC-98 can write", isOn: editor.bit("hdrv_acc", 2))
-                Toggle("The PC-98 can delete", isOn: editor.bit("hdrv_acc", 4))
-                UnsupportedNote()
-            } header: {
-                Text("Shared folder")
-            }
-            .disabled(true)
+            sharedFolder
+                .disabled(!editor.isLoaded)
         }
         .formStyle(.grouped)
         .safeAreaBar(edge: .bottom) {
@@ -85,6 +74,46 @@ struct DevicesPane: View {
         .modifier(SettingsPaneHeight())
         .sheet(isPresented: $showPC9861K) {
             PC9861KSheet(editor: editor)
+        }
+    }
+
+    /// The folder the guest's Hostdrv driver (HOSTDRV.COM) reaches, and
+    /// what the guest may do in it (NP2kai for Windows: the Host drive
+    /// dialog).
+    private var sharedFolder: some View {
+        let root = editor.settings[text: "hdrvroot"]
+        let sharing = editor.settings[bool: "use_hdrv"]
+        return Section {
+            Toggle("Share a Mac folder with the PC-98 (Hostdrv)", isOn: editor.bool("use_hdrv"))
+            LabeledContent("Folder") {
+                HStack {
+                    Text(root.isEmpty ? String(localized: "None") : root)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(root)
+                    Button("Choose…") { model.chooseSharedFolder(from: SettingsWindowLayout.shared.window) }
+                }
+            }
+            Group {
+                Toggle("The PC-98 can read", isOn: editor.bit("hdrv_acc", 1))
+                Toggle("The PC-98 can write", isOn: editor.bit("hdrv_acc", 2))
+                Toggle("The PC-98 can delete", isOn: editor.bit("hdrv_acc", 4))
+            }
+            .disabled(!sharing)
+            .dependentRow()
+            if sharing && root.isEmpty {
+                Label("Choose the folder to share.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            } else if sharing && model.sharedFolderAccess == nil {
+                Label("NP2A cannot open this folder. Choose it again.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Shared folder")
+        } footer: {
+            Text("The PC-98 reaches the folder as a drive through the Hostdrv driver (HOSTDRV.COM), which runs in it.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -111,7 +140,7 @@ struct DevicesPane: View {
                 Text("INT5").tag(MPUSwitches.Interrupt.int5)
             }
         }
-        .padding(.leading, 16)
+        .dependentRow()
     }
 }
 
@@ -129,7 +158,7 @@ struct PC9861KSheet: View {
 
     var body: some View {
         SettingsSheet(title: "PC-9861K Switches", restoreTitle: "Restore Switch Defaults",
-                      keys: Self.keys, editor: editor, height: 440) {
+                      keys: Self.keys, editor: editor) {
             ForEach([1, 2], id: \.self) { channel in
                 Section(channel == 1 ? "Channel 1 (COM2)" : "Channel 2 (COM3)") {
                     Picker("Mode", selection: mode(channel)) {
