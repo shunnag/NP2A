@@ -281,9 +281,10 @@ void commng_destroy(COMMNG hdl)
  * Upstream diskdrv_hddbind() walks SCSI units 0-7 (SCSIHDD_MAX), but
  * np2cfg.scsihdd has four entries, so for units 4-7 it reads the np2cfg
  * fields after the array (fontfile, biospath, hdrvroot and the bytes after
- * them) as image paths. With the defaults those opens fail, which is
- * harmless, but the error message would be shown at every reset. Units 4-7
- * cannot be configured, so their messages are dropped.
+ * them) as image paths. With the defaults those opens fail, but the error
+ * message would be shown at every reset. Units 4-7 cannot be configured, so
+ * their messages are dropped; units that do open are disconnected again by
+ * the facade (disconnect_phantom_scsi_units() in np2a_facade.c).
  */
 static BOOL is_phantom_scsi_message(const char *msg)
 {

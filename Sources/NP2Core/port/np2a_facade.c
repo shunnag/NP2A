@@ -205,6 +205,41 @@ static void apply_config(const np2a_config *config)
 	}
 }
 
+/*
+ * SCSI IDs 4-7. Upstream's diskdrv_hddbind(), which pccore_reset() calls,
+ * binds SCSI units 0-7 (SCSIHDD_MAX) from np2cfg.scsihdd, which has four
+ * entries, so for units 4-7 it takes the np2cfg fields after the array
+ * (fontfile, biospath, hdrvroot and the bytes after them) as image paths and
+ * opens any of them that names an image. State files record units 4-7 too.
+ * Only IDs 0-3 can be configured, so the facade disconnects 4-7 after
+ * everything that binds units: initialisation, resets (the guest's own
+ * resets and the CPU's reboot on panic happen inside pccore_exec(), so after
+ * every frame) and state loads. np2a_port_msgbox() drops the open-error
+ * messages for these units.
+ *
+ * This runs after pccore_reset() has returned, so the rest of that reset
+ * still saw such a unit: if it was the only SCSI disk, pccore.hddif keeps
+ * PCHDD_SCSI and the SCSI interface stays installed (without disks) until
+ * the next reset. Avoiding the open itself would need a change to upstream's
+ * diskdrv_hddbind().
+ */
+static void disconnect_phantom_scsi_units(void)
+{
+#if defined(SUPPORT_SCSI)
+	UINT i;
+
+	for (i = 4; i < SCSIHDD_MAX; i++) {
+		const REG8 drv = (REG8)(SXSIDRV_SCSI + i);
+		SXSIDEV sxsi = sxsi_getptr(drv);
+
+		if ((sxsi != NULL) && ((sxsi->devtype != SXSIDEV_NC) || (sxsi->flag != 0))) {
+			sxsi_devclose(drv);
+			sxsi_setdevtype(drv, SXSIDEV_NC);
+		}
+	}
+#endif
+}
+
 /* ---- lifecycle ---------------------------------------------------------- */
 
 np2a_result np2a_initialize(const np2a_config *config)
@@ -293,6 +328,7 @@ np2a_result np2a_initialize(const np2a_config *config)
 #endif
 	scrndraw_redraw();
 	pccore_reset();
+	disconnect_phantom_scsi_units();
 
 	s_frames = 0;
 	s_frames_since_reset = 0;
@@ -342,6 +378,7 @@ void np2a_reset(void)
 	pccore_cfgupdate();
 	keep_fmgen_off();
 	pccore_reset();
+	disconnect_phantom_scsi_units();
 	np2a_sysmng_reset();
 	s_frames_since_reset = 0;
 }
@@ -356,6 +393,7 @@ void np2a_run_frame(void)
 	np2a_input_apply();
 	np2a_clock_frame_begin();
 	pccore_exec(TRUE);
+	disconnect_phantom_scsi_units();
 	clocks = np2a_clock_frame_end();
 	np2a_sound_drain(clocks);
 	np2a_sysmng_frame();
@@ -821,6 +859,7 @@ np2a_result np2a_state_load(const char *path)
 	statsave_load(path);
 	ret = statsave_load_d();
 	g_u8ControlState = 0;
+	disconnect_phantom_scsi_units();
 #if defined(NP2A_WITHOUT_FMGEN)
 	if (np2a_nofmgen_state_seen || enable_fmgen) {
 		/*
@@ -830,6 +869,7 @@ np2a_result np2a_state_load(const char *path)
 		 */
 		keep_fmgen_off();
 		pccore_reset();
+		disconnect_phantom_scsi_units();
 		np2a_sysmng_reset();
 		s_frames_since_reset = 0;
 		np2a_post_message(NP2A_MESSAGE_ERROR, "State load",
@@ -862,6 +902,20 @@ np2a_result np2a_debug_read_memory(uint32_t address, void *dst, size_t size)
 		memp_reads(address, dst, (UINT)size);
 	}
 	return NP2A_OK;
+}
+
+bool np2a_debug_unit_connected(unsigned unit)
+{
+	SXSIDEV sxsi;
+
+	if (!np2a_initialized || (unit > 0xff)) {
+		return false;
+	}
+	sxsi = sxsi_getptr((REG8)unit);
+	if ((sxsi == NULL) || ((REG8)unit != sxsi->drv)) {
+		return false;
+	}
+	return ((sxsi->devtype != SXSIDEV_NC) || (sxsi->flag != 0)) ? true : false;
 }
 
 /* ---- settings ----------------------------------------------------------- */

@@ -497,6 +497,13 @@ public final class EmulatorCore {
         return bytes
     }
 
+    /// Whether the core has a device connected at a raw disk unit number
+    /// (0x00-0x03 IDE, 0x20-0x27 SCSI IDs 0-7), for tests.
+    public func debugUnitConnected(_ unit: Int) -> Bool {
+        guard let unit = UInt32(exactly: unit) else { return false }
+        return np2a_debug_unit_connected(unit)
+    }
+
     // MARK: State
 
     public func saveState(to url: URL) throws {

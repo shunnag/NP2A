@@ -55,6 +55,10 @@
  *   np2a_config gained rom_dir (appended). New: np2a_emulated_time_ns,
  *   np2a_joystick_set, np2a_fdd_get, np2a_hdd_get, the CD-ROM functions,
  *   np2a_create_floppy, np2a_create_hard_disk, np2a_debug_read_memory.
+ *
+ * Compatible additions to API version 2
+ *
+ *   np2a_debug_unit_connected.
  * ---------------------------------------------------------------------------
  */
 
@@ -158,6 +162,10 @@ bool np2a_is_initialized(void);
 /**
  * Hardware reset. Settings changed through np2a_setting_set() that need a
  * reset (most machine settings) take effect here.
+ *
+ * Upstream binds SCSI IDs 4-7 at a reset from the settings stored after the
+ * four SCSI paths (fontfile, biospath, hdrvroot, ...); the facade
+ * disconnects these units again after every reset, frame and state load.
  */
 void np2a_reset(void);
 
@@ -461,6 +469,16 @@ bool np2a_poll_message(np2a_message_level *level, char *title, size_t title_size
  * ...), without side effects on the machine. For tests and debugging tools.
  */
 np2a_result np2a_debug_read_memory(uint32_t address, void *dst, size_t size);
+
+/**
+ * Whether a device is connected at a disk unit of the core: unit 0x00-0x03
+ * for IDE (or SASI), 0x20-0x27 for SCSI IDs 0-7. True when the unit has a
+ * device type other than "not connected" or holds an open image; an IDE
+ * CD-ROM drive counts as connected without a disc. Only SCSI IDs 0-3 can be
+ * configured; the facade keeps 0x24-0x27 disconnected (see np2a_reset).
+ * False for other unit numbers or before initialisation. For tests.
+ */
+bool np2a_debug_unit_connected(unsigned unit);
 
 /* ---- settings ----------------------------------------------------------- */
 

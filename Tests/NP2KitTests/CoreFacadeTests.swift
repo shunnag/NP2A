@@ -108,6 +108,38 @@ extension BootTests {
             }
         }
 
+        @Test func scsiUnitsFourToSevenStayDisconnected() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+            // Upstream binds SCSI IDs 4-7 at every reset from the np2cfg
+            // fields after the four SCSI paths (fontfile, biospath,
+            // hdrvroot, ...). Point those settings at a valid SCSI image.
+            let image = base.appending(path: "phantom.hdi")
+            try EmulatorCore.createHardDisk(at: image, format: .hdi, sizeMB: 5)
+            for key in ["fontfile", "biospath", "hdrvroot"] {
+                try core.setSetting(key, to: image.path)
+                #expect(core.setting(key) == image.path)
+            }
+            // Control: the same image on SCSI ID 0 is connected after reset.
+            try core.setHardDisk(.scsi(0), url: image)
+            let phantomUnits = Array(0x24...0x27)
+            core.reset()
+            #expect(core.debugUnitConnected(0x20))
+            #expect(phantomUnits.filter { core.debugUnitConnected($0) } == [])
+            core.run(frames: 10)
+            #expect(phantomUnits.filter { core.debugUnitConnected($0) } == [])
+            let state = base.appending(path: "phantom.s0")
+            try core.saveState(to: state)
+            try core.loadState(from: state)
+            #expect(core.debugUnitConnected(0x20))
+            #expect(phantomUnits.filter { core.debugUnitConnected($0) } == [])
+            // No message about units 4-7 reaches the app.
+            var messages: [String] = []
+            while let message = core.pollMessage() { messages.append(message.text) }
+            #expect(messages.filter { $0.hasPrefix("SCSI#") } == [])
+        }
+
         @Test func emulatedTimeFollowsFrames() throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }

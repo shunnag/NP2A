@@ -217,10 +217,16 @@ locally as described above.
 ## Known issues
 
 - Upstream's `diskdrv_hddbind()` loops over 8 SCSI units (`SCSIHDD_MAX`)
-  while `np2cfg.scsihdd` holds 4 paths, so it reads the configuration fields
-  after the array as image paths for units 4–7. NP2A does not patch upstream;
-  the port drops the resulting "SCSI#4–7 file open error" messages. Apart
-  from them no effect has been observed.
+  while `np2cfg.scsihdd` holds 4 paths, so at every reset it reads the
+  configuration fields after the array (`fontfile`, `biospath`,
+  `hdrvroot`, ...) as image paths for SCSI IDs 4–7, and opens any that names
+  a disk image. NP2A does not patch upstream: the port drops the resulting
+  "SCSI#4–7 file open error" messages, and the facade disconnects IDs 4–7
+  after every reset, frame and state load, so no image stays attached there
+  (`CoreFacadeTests.scsiUnitsFourToSevenStayDisconnected`). The rest of the
+  reset that opened such an image still saw it: if it was the only SCSI
+  disk, the SCSI interface stays installed, without disks, until the next
+  reset.
 - Linking prints "reducing alignment of section __DATA,__common". The core's
   large global arrays are common symbols; the warning is harmless.
 - Serial, parallel, MIDI, network and host CD drives are not supported yet
