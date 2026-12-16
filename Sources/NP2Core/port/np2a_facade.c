@@ -649,6 +649,89 @@ np2a_result np2a_create_floppy(const char *path, np2a_floppy_format format, cons
 	return (size > 0) ? NP2A_OK : NP2A_ERROR_IO;
 }
 
+/*
+ * Upstream newdisk_thd() and newdisk_vhd() end with writehddipl(fh, 256, 0).
+ * With no data to write, writehddiplex2() allocates only sizeof(hdddiskboot)
+ * (166) bytes and then stores the boot signature 0x55 0xAA at offsets 254
+ * and 255: a heap buffer overflow that corrupts whatever follows the
+ * allocation (in the package tests, which create THD and VHD images, it
+ * crashed the test process at random later points, on pointers whose top
+ * bytes had become 0xaa55). NP2A creates these two formats itself, with the
+ * same header as upstream, followed by the first sector that upstream means
+ * to write: the IPL (upstream's hdddiskboot) and the signature.
+ */
+/* VHDHDR and sig_vhd come from fdd/sxsihdd.h (no include guard), which
+   fdd/sxsi.h above already includes. */
+#include <fdd/hddboot.res>
+
+_Static_assert(sizeof(hdddiskboot) <= 254, "the IPL must fit before the boot signature");
+
+static BRESULT write_ipl_sector(FILEH fh)
+{
+	UINT8 sector[256];
+
+	ZeroMemory(sector, sizeof(sector));
+	CopyMemory(sector, hdddiskboot, sizeof(hdddiskboot));
+	sector[254] = 0x55;
+	sector[255] = 0xaa;
+	return (file_write(fh, sector, sizeof(sector)) == sizeof(sector)) ? SUCCESS : FAILURE;
+}
+
+/* T98 image: a 256-byte header holding the cylinder count (8 heads, 33
+   sectors of 256 bytes), as upstream's newdisk_thd(). */
+static void create_thd(const char *path, UINT hddsize)
+{
+	FILEH fh;
+	UINT8 header[256];
+	UINT cylinders;
+	BRESULT r;
+
+	fh = file_create(path);
+	if (fh == FILEH_INVALID) {
+		return;
+	}
+	ZeroMemory(header, sizeof(header));
+	cylinders = hddsize * (1024 * 1024 / 8 / 256) / 33;
+	STOREINTELWORD(header, cylinders);
+	r = (file_write(fh, header, sizeof(header)) == sizeof(header)) ? SUCCESS : FAILURE;
+	r |= write_ipl_sector(fh);
+	file_close(fh);
+	if (r != SUCCESS) {
+		file_delete(path);
+	}
+}
+
+/* T98-Next image: 8 heads, 32 sectors of 256 bytes, as upstream's
+   newdisk_vhd(). */
+static void create_vhd(const char *path, UINT hddsize)
+{
+	FILEH fh;
+	VHDHDR vhd;
+	UINT tmp;
+	BRESULT r;
+
+	fh = file_create(path);
+	if (fh == FILEH_INVALID) {
+		return;
+	}
+	ZeroMemory(&vhd, sizeof(vhd));
+	CopyMemory(&vhd.sig, sig_vhd, 7);
+	STOREINTELWORD(vhd.mbsize, (UINT16)hddsize);
+	STOREINTELWORD(vhd.sectorsize, 256);
+	vhd.sectors = 32;
+	vhd.surfaces = 8;
+	tmp = hddsize * 16;		/* = hddsize * 1024 * 1024 / (8 * 32 * 256) */
+	STOREINTELWORD(vhd.cylinders, (UINT16)tmp);
+	tmp *= 8 * 32;
+	STOREINTELDWORD(vhd.totals, tmp);
+	r = (file_write(fh, &vhd, sizeof(vhd)) == sizeof(vhd)) ? SUCCESS : FAILURE;
+	r |= write_ipl_sector(fh);
+	file_close(fh);
+	if (r != SUCCESS) {
+		file_delete(path);
+	}
+}
+
 np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint32_t size_mb)
 {
 	int progress = 0;
@@ -675,13 +758,13 @@ np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint
 		if ((size_mb < 5) || (size_mb > 256)) {
 			return NP2A_ERROR_INVALID_ARGUMENT;
 		}
-		newdisk_thd(path, size_mb);
+		create_thd(path, size_mb);
 		break;
 	case NP2A_HDD_VHD:
 		if ((size_mb < 2) || (size_mb > 512)) {
 			return NP2A_ERROR_INVALID_ARGUMENT;
 		}
-		newdisk_vhd(path, size_mb);
+		create_vhd(path, size_mb);
 		break;
 	default:
 		return NP2A_ERROR_INVALID_ARGUMENT;

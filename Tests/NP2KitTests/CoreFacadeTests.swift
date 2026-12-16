@@ -64,8 +64,14 @@ extension BootTests {
                     // Header plus every sector.
                     #expect(size >= mb * 1000 * 1000, "\(format): \(size) bytes")
                 case .thd, .vhd:
-                    // Upstream writes only the header; the image grows on use.
-                    #expect(size > 0, "\(format): \(size) bytes")
+                    // The header and the IPL sector; the image grows on use.
+                    // (Upstream's own functions overflow a heap buffer here:
+                    // see create_thd() in np2a_facade.c.)
+                    let header = format == .thd ? 256 : 220
+                    #expect(size == header + 256, "\(format): \(size) bytes")
+                    let data = try Data(contentsOf: url)
+                    #expect(data.count == header + 256 && data[header + 254] == 0x55 && data[header + 255] == 0xaa)
+                    #expect(data.count == header + 256 && data[header] == 0xeb)
                 }
             }
             #expect(throws: EmulatorError.invalidArgument) {
