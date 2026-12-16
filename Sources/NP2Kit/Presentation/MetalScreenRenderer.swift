@@ -39,6 +39,8 @@ public final class MetalScreenRenderer: NSObject {
     public let frameStore: FrameStore
     public var filter: ScreenFilter = .sharpBilinear { didSet { needsRedraw = true } }
     public var aspect: AspectMode = .squarePixels { didSet { needsRedraw = true } }
+    /// Scale by whole numbers only (when the picture fits at least once).
+    public var integerScaling = false { didSet { needsRedraw = true } }
     /// Colour of the letterbox bars.
     public var clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1) { didSet { needsRedraw = true } }
 
@@ -175,7 +177,9 @@ public final class MetalScreenRenderer: NSObject {
         defer { encoder.endEncoding() }
         guard let texture = currentTexture else { return }
         let content = ScreenGeometry.displaySize(width: texture.width, height: texture.height, aspect: aspect)
-        let rect = ScreenGeometry.pixelFit(content, in: targetSize)
+        let rect = integerScaling
+            ? ScreenGeometry.fit(content, in: targetSize, integerScale: true).integral
+            : ScreenGeometry.pixelFit(content, in: targetSize)
         guard rect.width >= 1, rect.height >= 1 else { return }
         encoder.setViewport(MTLViewport(originX: rect.minX, originY: rect.minY,
                                         width: rect.width, height: rect.height, znear: 0, zfar: 1))
