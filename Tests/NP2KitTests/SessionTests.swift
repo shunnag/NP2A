@@ -43,6 +43,11 @@ extension BootTests {
             await #expect(throws: EmulatorSessionError.alreadyRunning) {
                 try await session.start(configuration: Self.configuration(base: base), audio: nil)
             }
+            // A default machine starts without complaints (no phantom SCSI
+            // unit errors, see np2a_port_msgbox).
+            try await session.runFrames(10)
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(session.recentMessages.isEmpty, "\(session.recentMessages)")
             await session.stop()
             #expect(session.runState == .stopped)
             await #expect(throws: EmulatorSessionError.notRunning) {
