@@ -71,7 +71,8 @@ state slots (`States/`).
 runs the real session, Metal renderer and audio engine (muted) without a
 window. While the machine runs, the renderer presents into a `CAMetalLayer`
 that is in no window, driven by the main screen's display link with one draw
-request per refresh (up to 120 Hz), the same per-refresh path as the
+request per refresh (up to 120 Hz; a 120 Hz timer instead when there is no
+screen or the link sends nothing within half a second), the same per-refresh path as the
 window's view: upload a newer frame, draw when something changed, present.
 At the end it writes `screen.png` (rendered offscreen by the same pipeline
 at the default window resolution) and `report.json`: frame rate overall and
@@ -88,7 +89,8 @@ written.
 - `framesPublished`: frames the session handed to the renderer (it hands
   over a frame only when the picture changed, so a still screen gives 0).
 - `refreshes`, `uploads`, `draws`, `droppedPresents`: the renderer's
-  counts for the interval, as below.
+  counts for the interval, as below (a frame published just before the
+  interval ends is uploaded in the next one).
 - `audioPeak`, `audioRMS`: level of the samples rendered in the interval,
   linear (1.0 is full scale).
 

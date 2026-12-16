@@ -135,8 +135,9 @@ enum SelfTest {
     /// Drives the renderer like the main window's MTKView does, with one draw
     /// request per display refresh (up to the view's preferred rate), but
     /// into a CAMetalLayer that is in no window, so nothing appears on
-    /// screen. Without a screen a timer at the preferred rate stands in for
-    /// the display link.
+    /// screen. Without a screen, or when the display link sends no refresh
+    /// within half a second (a sleeping display), a timer at the preferred
+    /// rate stands in for it.
     @MainActor
     final class PresentationDriver: NSObject {
         let renderer: MetalScreenRenderer
@@ -144,6 +145,8 @@ enum SelfTest {
         private(set) var source = ""
         private var link: CADisplayLink?
         private var timer: Timer?
+        private var watchdog: Timer?
+        private var linkRefreshes = 0
 
         init(renderer: MetalScreenRenderer, drawableSize: CGSize) {
             self.renderer = renderer
@@ -153,21 +156,36 @@ enum SelfTest {
 
         func start() {
             let rate = Float(MetalScreenRenderer.preferredFramesPerSecond)
-            if let screen = NSScreen.main {
-                let link = screen.displayLink(target: self, selector: #selector(refresh(_:)))
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: rate, preferred: rate)
-                link.add(to: .main, forMode: .common)
-                self.link = link
-                source = "display link of the main screen (\(screen.maximumFramesPerSecond) Hz display)"
-            } else {
-                timer = Timer.scheduledTimer(withTimeInterval: 1 / Double(rate), repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.draw() }
+            guard let screen = NSScreen.main else {
+                startTimer(reason: "no screen")
+                return
+            }
+            let link = screen.displayLink(target: self, selector: #selector(refresh(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: rate, preferred: rate)
+            link.add(to: .main, forMode: .common)
+            self.link = link
+            source = "display link of the main screen (\(screen.maximumFramesPerSecond) Hz display)"
+            watchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.link != nil, self.linkRefreshes == 0 else { return }
+                    self.link?.invalidate()
+                    self.link = nil
+                    self.startTimer(reason: "the display link sent no refresh within 0.5 s")
                 }
-                source = "timer at \(Int(rate)) Hz (no screen)"
             }
         }
 
+        private func startTimer(reason: String) {
+            let rate = MetalScreenRenderer.preferredFramesPerSecond
+            timer = Timer.scheduledTimer(withTimeInterval: 1 / Double(rate), repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.draw() }
+            }
+            source = "timer at \(rate) Hz (\(reason))"
+        }
+
         func stop() {
+            watchdog?.invalidate()
+            watchdog = nil
             link?.invalidate()
             link = nil
             timer?.invalidate()
@@ -175,6 +193,7 @@ enum SelfTest {
         }
 
         @objc private func refresh(_ link: CADisplayLink) {
+            linkRefreshes += 1
             draw()
         }
 
