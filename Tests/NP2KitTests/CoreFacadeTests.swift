@@ -90,6 +90,13 @@ extension BootTests {
             #expect(throws: EmulatorError.invalidArgument) {
                 try core.setHardDisk(.ide(1), url: url)
             }
+            // np2cfg holds four SCSI paths; units 4-7 are not addressable.
+            for slot in [DiskSlot.ide(4), .scsi(4), .scsi(7)] {
+                #expect(throws: EmulatorError.invalidArgument) {
+                    try core.setHardDisk(slot, url: url)
+                }
+                #expect(core.hardDiskPath(slot) == nil)
+            }
         }
 
         @Test func emulatedTimeFollowsFrames() throws {
