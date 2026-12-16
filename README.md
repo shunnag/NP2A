@@ -66,17 +66,51 @@ state slots (`States/`).
 ### Self-test
 
     NP2A.app/Contents/MacOS/NP2A --selftest <output-dir> [--frames N] [--floppy <image>]
+        [--hdd <image>]... [--base-dir <dir>] [--keys <script>] [--shot-every N]
 
 runs the real session, Metal renderer and audio engine (muted) without a
-window, using a throw-away base folder, and writes `screen.png` (rendered
-offscreen by the Metal renderer at window resolution) and `report.json`
-(frame rate, speed, audio statistics, renderer, core messages, key-mapping
-checks). It exits 0 when every check passes, 1 when a check fails, 2 on a
-setup error and 3 when it does not finish within 25 seconds. The sandbox
-limits where it can write: the Debug build may also write below
-`/private/tmp/`; a Release build only inside its container.
-`swift run np2a-headless --write-test-floppy <path>` writes the small
-original boot floppy that the tests use.
+window and writes `screen.png` (rendered offscreen by the Metal renderer at
+window resolution) and `report.json`: frame rate overall and per second,
+speed, audio statistics with the peak and RMS level measured in the render
+callback before the mute (overall and per second), renderer, the text
+screen, core messages, the keys sent and the screenshots written. Options:
+
+- `--hdd` attaches hard disk images (repeatable: the IDE units set to hard
+  disk from the primary master on, then SCSI IDs 0-3) and resets.
+- `--base-dir` uses an existing base folder (`np2a.ini`, `ROMs/`) instead
+  of a throw-away one; its settings are read but never written.
+- `--keys` types a key script (see below) through the app's keyboard
+  controller and host key mapping, stopping the machine at the exact frames.
+- `--shot-every N` writes `frame-NNNNNN.png` (the PC-98 framebuffer) every
+  N frames.
+
+It exits 0 when every check passes, 1 when a check fails, 2 on a setup error
+and 3 when it does not finish in time (about 1.5 times the frames' real time
+plus 25 seconds). The app is sandboxed, so every path must be inside its
+container (`~/Library/Containers/io.github.shunnag.NP2A/Data/`, for example
+its `tmp/` folder); Debug builds may also use `/private/tmp/`, Release
+builds may not.
+
+### Key scripts
+
+`--keys` (self-test and `np2a-headless`) takes a comma-separated list of
+`FRAME:KEY[+HOLD]`, for example `600:RETURN,900:DOWN,905:z+40`: the key goes
+down when FRAME frames have run (about 56.4 per second) and stays down HOLD
+frames (default 6). Keys are PC-98 key names, case-insensitive: letters,
+digits, `ESC`, `RETURN`, `SPACE`, `TAB`, `BS`, `UP`, `DOWN`, `LEFT`,
+`RIGHT`, `SHIFT`, `CTRL`, `GRPH`, `CAPS`, `KANA`, `F1`-`F10`,
+`VF1`-`VF5`, `KP0`-`KP9`, `KPPLUS`, `KPMINUS`, `KPASTERISK`, `KPSLASH`,
+`KPEQUALS`, `KPCOMMA`, `KPPERIOD`, `STOP`, `COPY`, `HELP`, `HOME`,
+`ROLLUP`, `ROLLDOWN`, `INS`, `DEL`, `XFER`, `NFER`, `MINUS`, `CARET`,
+`YEN`, `AT`, `LBRACKET`, `RBRACKET`, `SEMICOLON`, `COLON`, `COMMA`,
+`PERIOD`, `SLASH`, `UNDERSCORE`, or a raw code `0x00`-`0x7f`. Hold SHIFT
+across another key for shifted characters (`100:SHIFT+12,102:1`).
+`np2a-headless --mouse` takes `FRAME:DX/DY` moves and `FRAME:L[+HOLD]` /
+`FRAME:R[+HOLD]` clicks in the same way.
+
+`swift run np2a-headless --write-test-floppy <path> [--tone HZ]` writes the
+small original boot floppy that the tests use: it shows a message on row 12,
+echoes typed characters on row 14, and with `--tone` starts the beeper.
 
 ## Build and test the package
 
@@ -88,7 +122,11 @@ original boot floppy that the tests use.
 
 `np2a-headless --help` lists the options. By default it uses a throw-away base
 directory under the temporary directory, so it never writes into the
-repository. The tests generate their disk images at run time in temporary
+repository, and runs as fast as it can (`--realtime` paces it). Besides
+`--fdd` it takes `--hdd` (repeatable), `--cd`, `--rom-dir`, `--keys`,
+`--mouse`, `--wav` (records all audio), `--shot-every N` with `--shot-dir`,
+and `--print-text`; its summary reports the audio peak and RMS level overall
+and per 1000 frames, so that a run shows whether the machine made a sound. The tests generate their disk images at run time in temporary
 directories, including a floppy-boot regression test with an original boot
 sector.
 

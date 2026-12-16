@@ -1,5 +1,5 @@
 //
-// SelfTest.swift: NP2A --selftest <output-dir> [--frames N] [--floppy <path>]
+// SelfTest.swift: NP2A --selftest <output-dir> [options]
 //
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 //
@@ -12,39 +12,107 @@ import NP2Kit
 /// without any window or interaction, then writes screen.png (rendered by
 /// the Metal renderer at the default window size and read back) and
 /// report.json into the output directory, and exits: 0 on success, 1 on a
-/// failed check, 2 on bad arguments, 3 on a timeout. Audio runs muted. The
-/// base directory is a fresh temporary one, so user settings are untouched.
+/// failed check, 2 on bad arguments, 3 on a timeout. Audio runs muted at
+/// the mixer; its level is measured in the render callback before the
+/// mute. Without --base-dir the base directory is a fresh temporary one, so
+/// user settings are untouched.
+///
+/// The app is sandboxed: every path must be inside the app's container
+/// (~/Library/Containers/io.github.shunnag.NP2A/Data/...) or, in Debug
+/// builds only, under /private/tmp (a temporary exception entitlement).
 @MainActor
 enum SelfTest {
     nonisolated static var isRequested: Bool {
         CommandLine.arguments.contains("--selftest")
     }
 
+    static let usage = """
+        usage: NP2A --selftest <output-dir> [options]
+          --frames N        frames to run in real time (default 400)
+          --floppy PATH     insert a floppy image (read-only) into drive 1
+          --hdd PATH        attach a hard disk image (repeat: the IDE units set to
+                            hard disk from the primary master on, then SCSI 0-3);
+                            the machine is reset before it runs
+          --base-dir DIR    use this existing base directory (np2a.ini, roms/)
+                            instead of a temporary one; its settings are read,
+                            never written
+          --keys SCRIPT     scripted keys, FRAME:KEY[+HOLD],... (as np2a-headless),
+                            typed through the app's keyboard controller
+          --shot-every N    write frame-NNNNNN.png every N frames
+        Paths must be in the app container, or (Debug builds) under /private/tmp.
+        """
+
     struct Options {
         var output: URL
         var frames = 400
         var floppy: URL?
+        var hardDisks: [URL] = []
+        var baseDirectory: URL?
+        var keys = KeyScript(events: [])
+        var shotEvery = 0
     }
 
-    nonisolated static func parse(_ arguments: [String]) -> Options? {
-        guard let index = arguments.firstIndex(of: "--selftest"), index + 1 < arguments.count else { return nil }
-        var options = Options(output: URL(fileURLWithPath: arguments[index + 1], isDirectory: true))
-        if let i = arguments.firstIndex(of: "--frames"), i + 1 < arguments.count, let n = Int(arguments[i + 1]), n > 0 {
-            options.frames = n
+    enum ParseError: Error {
+        case message(String)
+    }
+
+    nonisolated static func parse(_ arguments: [String]) throws -> Options {
+        guard let index = arguments.firstIndex(of: "--selftest"), index + 1 < arguments.count,
+              !arguments[index + 1].hasPrefix("--") else {
+            throw ParseError.message("missing output directory")
         }
-        if let i = arguments.firstIndex(of: "--floppy"), i + 1 < arguments.count {
-            options.floppy = URL(fileURLWithPath: arguments[i + 1])
+        var options = Options(output: URL(fileURLWithPath: arguments[index + 1], isDirectory: true))
+        var rest = arguments[(index + 2)...]
+        func value(_ name: String) throws -> String {
+            guard let v = rest.popFirst() else { throw ParseError.message("\(name) needs a value") }
+            return v
+        }
+        while let arg = rest.popFirst() {
+            switch arg {
+            case "--frames":
+                guard let n = Int(try value(arg)), n > 0 else { throw ParseError.message("--frames needs a positive number") }
+                options.frames = n
+            case "--floppy":
+                options.floppy = URL(fileURLWithPath: try value(arg))
+            case "--hdd":
+                options.hardDisks.append(URL(fileURLWithPath: try value(arg)))
+            case "--base-dir":
+                options.baseDirectory = URL(fileURLWithPath: try value(arg), isDirectory: true)
+            case "--keys":
+                do {
+                    options.keys = try KeyScript(try value(arg))
+                } catch let error as ScriptError {
+                    throw ParseError.message("--keys: \(error)")
+                }
+            case "--shot-every":
+                guard let n = Int(try value(arg)), n > 0 else { throw ParseError.message("--shot-every needs a positive number") }
+                options.shotEvery = n
+            default:
+                // Ignore what the system adds (for example -NSDocumentRevisionsDebugMode).
+                if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
+            }
         }
         return options
     }
 
+    /// Real-time seconds the run may take: the frames at the PC-98's
+    /// 56.4 Hz with 50 % slack, plus start-up.
+    nonisolated static func timeLimit(frames: Int) -> Double {
+        10 + Double(frames) / 56.4 * 1.5
+    }
+
     static func run() {
-        guard let options = parse(CommandLine.arguments) else {
-            FileHandle.standardError.write(Data("usage: NP2A --selftest <output-dir> [--frames N] [--floppy <path>]\n".utf8))
+        let options: Options
+        do {
+            options = try parse(CommandLine.arguments)
+        } catch ParseError.message(let message) {
+            FileHandle.standardError.write(Data("selftest: \(message)\n\(usage)\n".utf8))
+            exit(2)
+        } catch {
             exit(2)
         }
         // Watchdog: never hang.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 25) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeLimit(frames: options.frames) + 15) {
             FileHandle.standardError.write(Data("selftest: timeout\n".utf8))
             exit(3)
         }
@@ -54,17 +122,46 @@ enum SelfTest {
         }
     }
 
+    /// Samples taken once a second while the machine runs.
+    final class Sampler {
+        var intervals: [[String: Any]] = []
+    }
+
+    private static func seconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
+
+    private static func decibels(_ value: Double) -> Double? {
+        let db = AudioLevelMeter.Level.decibels(value)
+        return db.isFinite ? (db * 10).rounded() / 10 : nil
+    }
+
     private static func perform(_ options: Options) async -> Int32 {
         var report: [String: Any] = [:]
         var failures: [String] = []
         let started = ContinuousClock.now
+        let fileManager = FileManager.default
 
-        let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("NP2A-selftest-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: base) }
+        let base: URL
+        var temporaryBase: URL?
+        if let dir = options.baseDirectory {
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: dir.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                FileHandle.standardError.write(Data("selftest: no such directory \(dir.path)\n".utf8))
+                return 2
+            }
+            base = dir
+        } else {
+            base = fileManager.temporaryDirectory
+                .appendingPathComponent("NP2A-selftest-\(UUID().uuidString)", isDirectory: true)
+            temporaryBase = base
+        }
+        defer {
+            if let temporaryBase { try? fileManager.removeItem(at: temporaryBase) }
+        }
         let library = EmulatorLibrary(baseDirectory: base)
         do {
-            try FileManager.default.createDirectory(at: options.output, withIntermediateDirectories: true)
+            try fileManager.createDirectory(at: options.output, withIntermediateDirectories: true)
             try library.prepare()
         } catch {
             FileHandle.standardError.write(Data("selftest: \(error.localizedDescription)\n".utf8))
@@ -72,7 +169,7 @@ enum SelfTest {
         }
 
         var configuration = library.configuration()
-        configuration.loadSettings = false
+        configuration.loadSettings = options.baseDirectory != nil
         configuration.saveSettings = false
         configuration.sampleRate = 44100
 
@@ -88,7 +185,7 @@ enum SelfTest {
         do {
             try await session.start(configuration: configuration,
                                     audio: AudioOutput.Options(isMuted: true),
-                                    paused: options.floppy != nil)
+                                    paused: true)
         } catch {
             failures.append("start: \(error)")
             return finish(report: report, failures: failures, output: options.output)
@@ -96,33 +193,163 @@ enum SelfTest {
         report["coreVersion"] = EmulatorSession.coreVersion
         report["apiVersion"] = EmulatorCore.apiVersion
         report["baseDirectory"] = base.path
+        report["baseDirectoryKind"] = options.baseDirectory == nil ? "temporary" : "given"
 
+        // Disks: hard disks need a reset, so attach them first.
+        if !options.hardDisks.isEmpty {
+            let types = (try? await session.settings(DiskSlot.ideTypeKeys)) ?? [:]
+            let slots = DiskSlot.attachOrder(ideTypes: DiskSlot.ideTypeKeys.map { types[$0] })
+            var attached: [[String: Any]] = []
+            for (url, slot) in zip(options.hardDisks, slots) {
+                do {
+                    try await session.setHardDisk(slot, url: url)
+                    attached.append(["path": url.path, "slot": "\(slot)"])
+                } catch {
+                    failures.append("attach \(url.lastPathComponent) as \(slot): \(error)")
+                }
+            }
+            if options.hardDisks.count > slots.count {
+                failures.append("more hard disk images than hard disk slots")
+            }
+            report["hardDisks"] = attached
+            do {
+                try await session.reset()
+            } catch {
+                failures.append("reset: \(error)")
+            }
+        }
         if let floppy = options.floppy {
             do {
                 try await session.insertFloppy(drive: 0, url: floppy, readOnly: true)
             } catch {
                 failures.append("insert floppy: \(error)")
             }
-            session.resume()
         }
 
-        // Real-time run through the session's pacing.
+        // The keyboard the app uses, sending to the core. Keys with a host
+        // key go through the host key mapping (HID usage -> PC-98 code).
+        let keyboard = KeyboardController(mapping: KeyMapping(layout: .jis))
+        let frames = UInt64(options.frames)
+        let keySteps = options.keys.steps.filter { $0.frame < frames }
+        var stops = Set(keySteps.map(\.frame))
+        if options.shotEvery > 0 {
+            stops.formUnion(stride(from: UInt64(options.shotEvery), to: frames, by: options.shotEvery))
+        }
+        stops.insert(frames)
+        var keyLog: [[String: Any]] = []
+        var shots: [String] = []
+        var stepIndex = 0
+
+        // Once a second: frames per second and the audio level.
+        let sampler = Sampler()
+        let startFrames = (try? await session.perform { $0.frameCount }) ?? 0
+        let samplerTask = Task { @MainActor in
+            var lastFrames = startFrames
+            var lastTime = ContinuousClock.now
+            var lastStats = session.audio?.statistics
+            _ = session.audio?.takeIntervalPeak()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                if Task.isCancelled { break }
+                guard let count = try? await session.perform({ $0.frameCount }) else { break }
+                let now = ContinuousClock.now
+                let interval = seconds(now - lastTime)
+                var sample: [String: Any] = [
+                    "endFrame": count,
+                    "seconds": interval,
+                    "framesPerSecond": interval > 0 ? Double(count - lastFrames) / interval : 0,
+                ]
+                if let output = session.audio {
+                    let stats = output.statistics
+                    let peak = Double(output.takeIntervalPeak()) / 32768
+                    let rms = AudioOutput.Statistics.rms(
+                        sumSquares: stats.sumSquares &- (lastStats?.sumSquares ?? 0),
+                        samples: stats.sampleCount &- (lastStats?.sampleCount ?? 0))
+                    sample["audioPeak"] = peak
+                    sample["audioRMS"] = rms
+                    lastStats = stats
+                }
+                sampler.intervals.append(sample)
+                lastFrames = count
+                lastTime = now
+            }
+        }
+
+        // Real-time run through the session's pacing, stopping at the frames
+        // where keys change or a screenshot is due.
         let runStart = ContinuousClock.now
-        let reached = await session.waitForFrames(UInt64(options.frames), timeout: .seconds(20))
-        let runTime = ContinuousClock.now - runStart
-        let seconds = Double(runTime.components.seconds) + Double(runTime.components.attoseconds) / 1e18
-        let frames = (try? await session.perform { $0.frameCount }) ?? session.frameCount
-        if !reached { failures.append("only \(frames) of \(options.frames) frames ran") }
+        let deadline = runStart + .seconds(timeLimit(frames: options.frames))
+        var pausedTime = Duration.zero
+        session.resume()
+        for stop in stops.sorted() {
+            let timer = Task { @MainActor in
+                try await Task.sleep(until: deadline)
+                guard !Task.isCancelled else { return }
+                // Replaces the pending stop, whose wait then returns false.
+                _ = await session.pause(atFrame: 0)
+            }
+            let reached = await session.pause(atFrame: stop)
+            timer.cancel()
+            guard reached else {
+                failures.append("timed out before frame \(stop)")
+                break
+            }
+            let pausedAt = ContinuousClock.now
+            while stepIndex < keySteps.count, keySteps[stepIndex].frame == stop {
+                let step = keySteps[stepIndex]
+                var path = "direct"
+                if !PC98Key.lockKeys.contains(step.code), let usage = keyboard.mapping.hidUsage(forPC98Code: step.code) {
+                    path = String(format: "hid 0x%02x", usage)
+                    if step.isDown { keyboard.keyDown(hidUsage: usage) } else { keyboard.keyUp(hidUsage: usage) }
+                } else if step.isDown {
+                    keyboard.pressCode(step.code)
+                } else {
+                    keyboard.releaseCode(step.code)
+                }
+                keyLog.append(["frame": step.frame, "code": String(format: "0x%02x", step.code),
+                               "down": step.isDown, "path": path])
+                stepIndex += 1
+            }
+            if options.shotEvery > 0, stop % UInt64(options.shotEvery) == 0 {
+                let url = options.output.appending(path: String(format: "frame-%06llu.png", stop))
+                do {
+                    let png = try await session.perform { core in try core.withFramebuffer { $0.pngData() } }
+                    guard let png else { throw CocoaError(.fileWriteUnknown) }
+                    try png.write(to: url)
+                    shots.append(url.path)
+                } catch {
+                    failures.append("screenshot at frame \(stop): \(error.localizedDescription)")
+                }
+            }
+            pausedTime += ContinuousClock.now - pausedAt
+            if stop < frames {
+                session.resume()
+            }
+        }
+        samplerTask.cancel()
+        let runTime = ContinuousClock.now - runStart - pausedTime
+        let elapsed = seconds(runTime)
+        let framesRun = (try? await session.perform { $0.frameCount }) ?? session.frameCount
+        keyboard.releaseAll()
         report["framesRequested"] = options.frames
-        report["framesRun"] = frames
-        report["elapsedSeconds"] = seconds
-        report["framesPerSecond"] = seconds > 0 ? Double(frames) / seconds : 0
+        report["framesRun"] = framesRun
+        report["elapsedSeconds"] = elapsed
+        report["pausedSeconds"] = seconds(pausedTime)
+        report["framesPerSecond"] = elapsed > 0 ? Double(framesRun - startFrames) / elapsed : 0
         report["speedPercent"] = session.speed * 100
         report["sessionFramesPerSecond"] = session.framesPerSecond
         report["emulatedSeconds"] = Double(session.emulatedNanoseconds) / 1e9
         report["pacerResyncs"] = session.resyncCount
+        report["intervals"] = sampler.intervals
+        if !options.keys.isEmpty {
+            report["keys"] = ["strokes": options.keys.events.count, "events": keyLog,
+                              "layout": "jis", "skippedAfterLastFrame": options.keys.steps.count - keySteps.count]
+        }
+        if options.shotEvery > 0 {
+            report["screenshots"] = shots
+        }
 
-        // Audio.
+        // Audio, measured in the render callback before the mute.
         var audio: [String: Any] = ["requested": true, "muted": true]
         if let output = session.audio {
             let stats = output.statistics
@@ -134,6 +361,12 @@ enum SelfTest {
             audio["pulledFrames"] = stats.pulledFrames
             audio["droppedFrames"] = stats.droppedFrames
             audio["underruns"] = stats.underruns
+            audio["peak"] = stats.peakLevel
+            audio["rms"] = stats.rmsLevel
+            audio["peakDBFS"] = decibels(stats.peakLevel)
+            audio["rmsDBFS"] = decibels(stats.rmsLevel)
+            audio["measuredSamples"] = stats.sampleCount
+            audio["measuredAt"] = "render callback output, before the mixer volume and mute"
             if stats.pulledFrames == 0 { failures.append("no audio frames were pulled") }
         } else {
             audio["started"] = false
@@ -173,10 +406,19 @@ enum SelfTest {
             report["renderer"] = ["device": info.deviceName, "pixelFormat": info.pixelFormat,
                                   "filter": info.filter, "aspect": info.aspect, "uploads": renderer.uploadCount]
         }
-        // Text VRAM row 12 (where the test floppy writes its message).
-        if let row = try? await session.readMemory(address: 0xa0000 + 12 * 160, count: 160) {
-            let codes = stride(from: 0, to: row.count, by: 2).map { (0x20...0x7e).contains(row[$0]) ? row[$0] : UInt8(ascii: " ") }
-            screen["textRow12"] = String(decoding: codes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+        // Text VRAM: the test floppy writes its message on row 12 and echoes
+        // typed keys on row 14.
+        if let vram = try? await session.readMemory(address: 0xa0000, count: 25 * 160) {
+            var rows: [String: String] = [:]
+            for row in 0..<25 {
+                let text = TestDisks.text(fromTextVRAM: Array(vram[(row * 160)..<(row * 160 + 160)]))
+                if !text.trimmingCharacters(in: .whitespaces).isEmpty {
+                    rows[String(format: "%02d", row)] = text
+                }
+            }
+            screen["textRows"] = rows
+            screen["textRow12"] = (rows["12"] ?? "").trimmingCharacters(in: .whitespaces)
+            screen["textRow14"] = (rows["14"] ?? "").trimmingCharacters(in: .whitespaces)
         }
         report["screen"] = screen
 
@@ -193,8 +435,7 @@ enum SelfTest {
         failures += keyFailures
 
         await session.stop()
-        let total = ContinuousClock.now - started
-        report["totalSeconds"] = Double(total.components.seconds) + Double(total.components.attoseconds) / 1e18
+        report["totalSeconds"] = seconds(ContinuousClock.now - started)
         return finish(report: report, failures: failures, output: options.output)
     }
 
