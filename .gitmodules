@@ -1,0 +1,4 @@
+[submodule "Vendor/NP2kai"]
+	path = Vendor/NP2kai
+	url = https://github.com/AZO234/NP2kai.git
+	branch = wx_alpha
