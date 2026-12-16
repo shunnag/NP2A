@@ -78,7 +78,9 @@ screen, core messages, the keys sent and the screenshots written. Options:
 - `--hdd` attaches hard disk images (repeatable: the IDE units set to hard
   disk from the primary master on, then SCSI IDs 0-3) and resets.
 - `--base-dir` uses an existing base folder (`np2a.ini`, `ROMs/`) instead
-  of a throw-away one; its settings are read but never written.
+  of a throw-away one; its settings are read but not saved (the folder may
+  still gain `ROMs/README.txt`, `States/` and the generated font cache
+  `ROMs/font.tmp`, as in normal use).
 - `--keys` types a key script (see below) through the app's keyboard
   controller and host key mapping, stopping the machine at the exact frames.
 - `--shot-every N` writes `frame-NNNNNN.png` (the PC-98 framebuffer) every

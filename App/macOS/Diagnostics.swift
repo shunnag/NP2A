@@ -83,10 +83,10 @@ enum Diagnostics {
             let state = floppy.path.map { "\(kind($0)), \(floppy.isReady ? "ready" : "not ready")\(floppy.isReadOnly ? ", read-only" : "")" }
             add("FDD\(drive + 1)", state ?? "empty")
         }
-        add("CD-ROM drive", session.cdDrive.map { "IDE unit \($0)" } ?? "none")
+        add("CD-ROM drive", session.cdDrive.map { DiskSlotName.name(.ide($0)) } ?? "none")
         add("CD-ROM", session.cdPath.map(kind) ?? "empty")
         for message in session.recentMessages.suffix(5) {
-            add("Message", "[\(message.level)] \(message.title): \(message.text)")
+            add("Message", "[\(message.level)] \(scrubbed(message.title)): \(scrubbed(message.text))")
         }
 
         section("Machine settings")
@@ -113,6 +113,13 @@ enum Diagnostics {
             add(rom.name, rom.isPresent ? "found" : "missing")
         }
         return sanitized(lines.joined(separator: "\n")) + "\n"
+    }
+
+    /// Core messages can name files: replaces everything from a slash to the
+    /// end of the line (paths can contain spaces) and quoted names.
+    private static func scrubbed(_ text: String) -> String {
+        text.replacing(/\/[^\n"“”'‘’「」]*/, with: "<path>")
+            .replacing(/“[^”]*”|"[^"]*"|「[^」]*」|‘[^’]*’/, with: "<name>")
     }
 
     /// An image by kind only: "image (.d88)".

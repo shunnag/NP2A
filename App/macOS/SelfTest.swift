@@ -15,7 +15,7 @@ import NP2Kit
 /// failed check, 2 on bad arguments, 3 on a timeout. Audio runs muted at
 /// the mixer; its level is measured in the render callback before the
 /// mute. Without --base-dir the base directory is a fresh temporary one, so
-/// user settings are untouched.
+/// user settings are untouched; with it, settings are read but not saved.
 ///
 /// The app is sandboxed: every path must be inside the app's container
 /// (~/Library/Containers/io.github.shunnag.NP2A/Data/...) or, in Debug
@@ -33,9 +33,10 @@ enum SelfTest {
           --hdd PATH        attach a hard disk image (repeat: the IDE units set to
                             hard disk from the primary master on, then SCSI 0-3);
                             the machine is reset before it runs
-          --base-dir DIR    use this existing base directory (np2a.ini, roms/)
+          --base-dir DIR    use this existing base directory (np2a.ini, ROMs/)
                             instead of a temporary one; its settings are read,
-                            never written
+                            not saved (NP2A may still add ROMs/README.txt,
+                            States/ and the generated font cache ROMs/font.tmp)
           --keys SCRIPT     scripted keys, FRAME:KEY[+HOLD],... (as np2a-headless),
                             typed through the app's keyboard controller
           --shot-every N    write frame-NNNNNN.png every N frames
