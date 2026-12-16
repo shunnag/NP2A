@@ -79,7 +79,11 @@
  *
  *   np2a_set_save_on_terminate. pc9861_j is flagged hidden (no reader).
  *   np2a_cpu_preset_cpuid, np2a_cpu_preset_match, np2a_keyboard_locks,
- *   np2a_debug_hostdrv_list, np2a_debug_sound_resources_get.
+ *   np2a_debug_hostdrv_list, np2a_debug_sound_resources_get,
+ *   np2a_images_in_use, np2a_images_flush, np2a_debug_io_out8,
+ *   np2a_debug_exit_get. exit() in
+ *   the core no longer ends the process: the machine is reset and "Machine
+ *   reset" posted (np2a_debug_exit_get).
  * ---------------------------------------------------------------------------
  */
 
@@ -506,6 +510,25 @@ np2a_result np2a_state_save(const char *path);
  */
 np2a_result np2a_state_load(const char *path);
 
+/**
+ * The image files the machine uses, as a state saved now records them (and
+ * as loading that state opens them again): one line per image,
+ * "<unit>\t<kind>\t<path>\n", unit fdd0-fdd3, ide0-ide3 or scsi0-scsi7,
+ * kind fdd, hdd or cd. Empty drives are left out. NP2A_ERROR_INVALID_ARGUMENT
+ * when buf is too small. Call between frames.
+ */
+np2a_result np2a_images_in_use(char *buf, size_t buf_size);
+
+/**
+ * Closes the hard disk and CD-ROM image files the core has open, so that
+ * everything the machine wrote to them is in the files (the core opens them
+ * again when the machine next uses them). Floppy images are written at once,
+ * except a D88 image's current track, which is written when the machine
+ * moves to another track or the disk is ejected (np2a_terminate() ejects
+ * every disk). Call between frames.
+ */
+np2a_result np2a_images_flush(void);
+
 /* ---- messages ----------------------------------------------------------- */
 
 /** Severity of a core message. */
@@ -587,6 +610,31 @@ typedef struct np2a_debug_sound_resources {
 
 /** Fills out; NP2A_ERROR_STATE before initialisation. */
 np2a_result np2a_debug_sound_resources_get(np2a_debug_sound_resources *out);
+
+/**
+ * Writes value to an I/O port as the guest's OUT instruction would, between
+ * frames (for tests of what a guest can do).
+ */
+np2a_result np2a_debug_io_out8(uint16_t port, uint8_t value);
+
+/**
+ * The exit() calls of upstream code since np2a_initialize(). Upstream ends
+ * the process on a few errors it cannot handle (an IDE command the
+ * controller does not know); NP2A records the call instead, resets the
+ * machine at the end of the frame and posts "Machine reset" with "exit(<status>)
+ * at <file>:<line>" (info when the upstream code posted its own message
+ * first, else error). where: the first call since the last such reset.
+ * pending: the reset is still to come (the call came from
+ * np2a_debug_io_out8; the next np2a_run_frame() resets first).
+ */
+typedef struct np2a_debug_exit {
+	uint32_t count;
+	int32_t status;
+	bool pending;
+	char where[128];
+} np2a_debug_exit;
+
+np2a_result np2a_debug_exit_get(np2a_debug_exit *out);
 
 /* ---- settings ----------------------------------------------------------- */
 

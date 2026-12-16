@@ -53,6 +53,7 @@ _joymng_available <- cbus/board118.c cbus/boardsb16.c
 _joymng_getstat <- cbus/amd98.c cbus/board118.c cbus/boardsb16.c sound/fmboard.c
 _modulefile <- wab/wab.c
 _mousemng_getstat <- io/mouseif.c io/np2sysp.c
+_np2a_port_exit <- cbus/ideio.c
 _np2a_port_gettick <- fdd/fdd_mtr.c keystat.c timing.c wab/wab_rly.c
 _np2a_port_msgbox <- cbus/ideio.c fdd/diskdrv.c i386c/ia32/ia32.c i386c/ia32/interface.c
 _scrnmng_blthdc <- wab/wab.c
@@ -113,3 +114,15 @@ trace.h
 40:#elif defined(__LIBRETRO__)
 353:#ifndef CopyMemory
 354:#define CopyMemory(d, s, z) memcpy((d), (s), (z))
+
+# [terminations] Calls that end the process (exit, abort, failed
+# asserts, C++ exceptions and terminate, signals) and the upstream
+# sources whose objects make them, at -O0 without NDEBUG. A guest must
+# reach none of them: compiler.h maps exit() in C sources to
+# np2a_port_exit(), which resets the machine instead, so _exit must not
+# appear. The asserts check the sound chips' internal invariants, the
+# exceptions are allocation failures. Review every new line.
+[terminations]
+__ZSt9terminatev <- sound/fmgen/fmgen_file.cpp sound/mamebsd/np2interop.cpp sound/mamebsd/ymfm_adpcm.cpp sound/mamebsd/ymfm_misc.cpp sound/mamebsd/ymfm_opl.cpp sound/mamebsd/ymfm_opm.cpp sound/mamebsd/ymfm_opn.cpp sound/mamebsd/ymfm_opq.cpp sound/mamebsd/ymfm_opz.cpp sound/mamebsd/ymfm_pcm.cpp sound/mamebsd/ymfm_ssg.cpp
+___assert_rtn <- sound/fmgen/fmgen_fmgen.cpp sound/fmgen/fmgen_opm.cpp sound/fmgen/fmgen_opna.cpp sound/mamebsd/ymfm_opl.cpp sound/mamebsd/ymfm_opm.cpp sound/mamebsd/ymfm_opn.cpp sound/mamebsd/ymfm_opq.cpp sound/mamebsd/ymfm_opz.cpp
+___cxa_throw <- sound/mamebsd/np2interop.cpp sound/mamebsd/ymfm_adpcm.cpp sound/mamebsd/ymfm_misc.cpp sound/mamebsd/ymfm_opl.cpp sound/mamebsd/ymfm_opm.cpp sound/mamebsd/ymfm_opn.cpp sound/mamebsd/ymfm_opq.cpp sound/mamebsd/ymfm_opz.cpp sound/mamebsd/ymfm_pcm.cpp sound/mamebsd/ymfm_ssg.cpp

@@ -139,44 +139,183 @@ extension BootTests {
             @Sendable func snapshot(_ core: EmulatorCore) throws -> [UInt8] {
                 try core.readMemory(address: 0xA0000, count: 0x2000) + core.readMemory(address: 0x400, count: 0x200)
             }
+            func launch() async throws -> EmulatorSession {
+                let session = EmulatorSession()
+                try await session.start(configuration: Self.configuration(base: base), audio: nil, paused: true)
+                return session
+            }
 
-            let first = EmulatorSession()
-            try await first.start(configuration: Self.configuration(base: base), audio: nil, paused: true)
+            let first = try await launch()
             try await first.runFrames(90)
             let saved = try await first.perform(snapshot)
             var tracker = ResetTracker()
             tracker.machineWasReset(settings: ["ExMemory": "3"], images: ["ide0": "/a.hdi"])
-            try await file.save(first, tracker: tracker)
-            await first.stop()
-            #expect(file.exists && FileManager.default.fileExists(atPath: file.trackerURL.path(percentEncoded: false)))
+            try await file.saveAndStop(first, tracker: tracker)
+            #expect(first.runState == .stopped)
+            #expect(file.exists && FileManager.default.fileExists(atPath: file.recordURL.path(percentEncoded: false)))
+            #expect(!FileManager.default.fileExists(atPath: file.partialURL.path(percentEncoded: false)))
 
-            let second = EmulatorSession()
-            try await second.start(configuration: Self.configuration(base: base), audio: nil, paused: true)
+            let second = try await launch()
             let fresh = try await second.perform(snapshot)
             #expect(fresh != saved, "a fresh machine already looks like the saved one")
             #expect(await file.load(into: second) == .resumed(tracker))
+            #expect(second.runState == .paused, "load keeps the session's run state")
             #expect(try await second.perform(snapshot) == saved)
             #expect(!file.exists, "a state is used once")
             #expect(await file.load(into: second) == .none)
             try await second.runFrames(10)
 
             // A damaged state: dropped, the machine reset and running.
-            try await file.save(second, tracker: tracker)
+            try await file.saveAndStop(second, tracker: tracker)
             let data = try Data(contentsOf: file.url)
             try data.prefix(data.count / 3).write(to: file.url)
-            #expect(await file.load(into: second) == .discarded)
+            let third = try await launch()
+            third.resume()
+            #expect(await file.load(into: third) == .discarded)
             #expect(!file.exists)
-            try await second.runFrames(10)
-            #expect(second.runState != .stopped)
+            #expect(third.runState == .running)
+            try await third.runFrames(10)
             // Not a state at all.
+            try await file.saveAndStop(third, tracker: tracker)
             try Data("not a state".utf8).write(to: file.url)
-            #expect(await file.load(into: second) == .discarded)
+            let fourth = try await launch()
+            #expect(await file.load(into: fourth) == .discarded)
             #expect(!file.exists)
-            // A state without its tracker resumes without one.
-            try await file.save(second, tracker: tracker)
-            try FileManager.default.removeItem(at: file.trackerURL)
-            #expect(await file.load(into: second) == .resumed(nil))
-            await second.stop()
+            // Without its record (or with one of an earlier NP2A, the bare
+            // tracker), the images cannot be checked: dropped.
+            try await file.saveAndStop(fourth, tracker: tracker)
+            try JSONEncoder().encode(tracker).write(to: file.recordURL)
+            let fifth = try await launch()
+            #expect(await file.load(into: fifth) == .discarded)
+            try await file.saveAndStop(fifth, tracker: tracker)
+            try FileManager.default.removeItem(at: file.recordURL)
+            let sixth = try await launch()
+            #expect(await file.load(into: sixth) == .discarded)
+            #expect(!file.exists)
+            // A quit that did not finish saving (the state is moved into
+            // place last) leaves nothing to resume.
+            try Data("partial".utf8).write(to: file.partialURL)
+            #expect(!file.exists)
+            #expect(await file.load(into: sixth) == .none)
+            #expect(!FileManager.default.fileExists(atPath: file.partialURL.path(percentEncoded: false)))
+            await sixth.stop()
+        }
+
+        /// A state is loaded only over the very images it was saved with:
+        /// each in the same drive, at the same path, with the size and
+        /// modification time it had when NP2A stopped. An image written,
+        /// replaced (even by a file of the same size, or with the same
+        /// modification time) or gone, or a drive that holds an image it did
+        /// not, drops the state unloaded.
+        @Test func resumeChecksTheDiskImages() async throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let library = EmulatorLibrary(baseDirectory: base)
+            try library.prepare()
+            let file = library.resumeFile
+            let disk = base.appending(path: "disk.hdi")
+            let floppy = base.appending(path: "boot.hdm")
+            try EmulatorCore.createHardDisk(at: disk, format: .hdi, sizeMB: 5)
+            try TestDisks.writeBootFloppy(to: floppy)
+            let ide0 = ResumeFile.ImageSlot.hardDisk(.ide(0))
+            /// A launch with the disk on IDE 0 and, unless left out, the
+            /// floppy in drive 1, paused (as AppModel starts it to resume).
+            func launch(floppy withFloppy: Bool = true) async throws -> EmulatorSession {
+                let session = EmulatorSession()
+                try await session.start(configuration: Self.configuration(base: base), audio: nil, paused: true)
+                if FileManager.default.fileExists(atPath: disk.path(percentEncoded: false)) {
+                    try await session.setHardDisk(.ide(0), url: disk)
+                }
+                try await session.reset()
+                if withFloppy {
+                    try await session.insertFloppy(drive: 0, url: floppy)
+                }
+                return session
+            }
+            func run(_ session: EmulatorSession) async throws {
+                session.resume()
+                try await session.runFrames(60)
+            }
+            func kinds(_ outcome: ResumeFile.Outcome) -> [ResumeFile.ImageChange.Kind] {
+                if case .imagesChanged(let changes) = outcome { return changes.map(\.kind) }
+                return []
+            }
+
+            // The same images: resumed, with them in the drives.
+            let first = try await launch()
+            try await run(first)
+            let images = try await first.perform { try $0.imagesInUse() }
+            #expect(images.map(\.unit).sorted() == ["fdd0", "ide0"], "\(images)")
+            #expect(images.first { $0.unit == "ide0" }?.kind == "hdd")
+            try await file.saveAndStop(first, tracker: ResetTracker())
+            let second = try await launch()
+            #expect(await file.load(into: second) == .resumed(ResetTracker()))
+            #expect(try await second.perform { try $0.imagesInUse() } == images)
+            try await run(second)
+
+            // The disk written after the quit (same size, later time).
+            try await file.saveAndStop(second, tracker: ResetTracker())
+            let handle = try FileHandle(forWritingTo: disk)
+            try handle.seek(toOffset: 4096)
+            try handle.write(contentsOf: Data([0x55, 0xaa]))
+            try handle.close()
+            let third = try await launch()
+            let modified = await file.load(into: third)
+            #expect(kinds(modified) == [.modified], "\(modified)")
+            if case .imagesChanged(let changes) = modified {
+                #expect(changes.first?.slot == ide0)
+                #expect(changes.first.map { URL(fileURLWithPath: $0.path).lastPathComponent } == "disk.hdi")
+            }
+            #expect(!file.exists)
+
+            // Replaced by another file of the same size (a later time).
+            try await run(third)
+            try await file.saveAndStop(third, tracker: ResetTracker())
+            let other = base.appending(path: "other.hdi")
+            try EmulatorCore.createHardDisk(at: other, format: .hdi, sizeMB: 5)
+            #expect(try Data(contentsOf: other).count == Data(contentsOf: disk).count)
+            _ = try FileManager.default.replaceItemAt(disk, withItemAt: other)
+            let fourth = try await launch()
+            #expect(kinds(await file.load(into: fourth)) == [.modified])
+
+            // Replaced by a file of the same size and modification time (a
+            // copy put back, say): another file on the same volume.
+            try await run(fourth)
+            try await file.saveAndStop(fourth, tracker: ResetTracker())
+            var info = stat()
+            #expect(stat(disk.path(percentEncoded: false), &info) == 0)
+            let copy = base.appending(path: "copy.hdi")
+            try FileManager.default.copyItem(at: disk, to: copy)
+            var times = [info.st_atimespec, info.st_mtimespec]
+            #expect(utimensat(AT_FDCWD, copy.path(percentEncoded: false), &times, 0) == 0)
+            try FileManager.default.removeItem(at: disk)
+            try FileManager.default.moveItem(at: copy, to: disk)
+            let fifth = try await launch()
+            #expect(kinds(await file.load(into: fifth)) == [.modified])
+
+            // A drive that holds an image it did not hold.
+            try await run(fifth)
+            try await fifth.ejectFloppy(drive: 0)
+            try await file.saveAndStop(fifth, tracker: ResetTracker())
+            let sixth = try await launch()
+            let added = await file.load(into: sixth)
+            #expect(kinds(added) == [.added])
+            if case .imagesChanged(let changes) = added {
+                #expect(changes.first?.slot == .floppy(0))
+            }
+
+            // An image gone.
+            try await run(sixth)
+            try await file.saveAndStop(sixth, tracker: ResetTracker())
+            try FileManager.default.removeItem(at: disk)
+            let seventh = try await launch()
+            let missing = await file.load(into: seventh)
+            #expect(kinds(missing) == [.missing])
+            if case .imagesChanged(let changes) = missing {
+                #expect(changes.first?.slot == ide0)
+            }
+            #expect(!file.exists)
+            await seventh.stop()
         }
 
         @Test func settingsRoundTripThroughIni() async throws {

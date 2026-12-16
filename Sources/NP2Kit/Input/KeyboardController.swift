@@ -170,6 +170,9 @@ public struct SendableKey: Sendable, Hashable, Identifiable {
         SendableKey("CTRL+XFER", PC98Key.xfer, modifiers: [PC98Key.control]),
         SendableKey("SHIFT+STOP", PC98Key.stop, modifiers: [PC98Key.shift]),
         SendableKey("CTRL+STOP", PC98Key.stop, modifiers: [PC98Key.control]),
+        // NP2kai for Windows: Device > Keyboard > Send Ctrl+Alt+Del, which
+        // presses GRPH, CTRL and DEL (windows/np2.cpp).
+        SendableKey("CTRL+GRPH+DEL", PC98Key.delete, modifiers: [PC98Key.graph, PC98Key.control]),
         SendableKey("GRPH", PC98Key.graph),
     ]
 }

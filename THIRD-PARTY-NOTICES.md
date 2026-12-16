@@ -64,6 +64,29 @@ sizes of the Memory menu (`windows/menu.cpp`) and the clock multipliers
 switch and option encodings of the sound board, MIDI board and serial board
 dialogs (`windows/dialog/d_sound.cpp`, `windows/dialog/d_mpu98.cpp` and
 `windows/dialog/d_serial.cpp`), with their Defaults buttons' values.
+`App/macOS/Settings/DisplayPane.swift` lists the window accelerator boards of
+`s_type` in `windows/dialog/d_wab.cpp`, named as in
+`windows/resources/1252/np2.rc` (the board IDs are those of
+`wab/cirrus_vga_extern.h`, under its own notice below), and follows the
+`VRAMwait` byte layout of `windows/dialog/d_screen.cpp`;
+`App/macOS/Settings/MachinePane.swift` lists the PCI chipsets of `s_type` in
+`windows/dialog/d_pci.cpp`, and `MachineSettings.swift` the IDE unit types of
+`s_type` in `windows/dialog/d_ide.cpp`.
+`App/macOS/Settings/SoundPane.swift` offers the values of the Mixer page's
+Defaults 1 and Defaults 2 buttons (`windows/dialog/d_sound.cpp`),
+`Sources/NP2Kit/Input/KeyMapping.swift` the key codes of `f12keys`
+(`windows/winkbd.cpp`), and `Sources/NP2Kit/Input/KeyboardController.swift`
+the keys of Send Ctrl+Alt+Del (`windows/np2.cpp`). `Docs/settings-map.tsv`
+and `Docs/menu-map.tsv` name the ini keys, menus and menu commands of the
+Windows frontend (`windows/ini.cpp` and the resource scripts in
+`windows/resources/`).
+
+The same licence covers what NP2A transcribes from core sources that have no
+licence header of their own: `Sources/NP2Core/port/np2a_facade.c` holds the
+CS4231 playback-rate tables of `sound/cs4231c.c` (the crystals and the
+dividers), and `Sources/NP2Kit/Library/BoardResources.swift` the I/O ports,
+interrupts and DMA channels that `sound/fmboard.c` and the board sources in
+`cbus/` give each board.
 
 ## AZO (NP2kai)
 

@@ -55,6 +55,9 @@ jobs:
       - name: Scripts/check-settings-map
         run: Scripts/check-settings-map
 
+      - name: Scripts/check-menu-map
+        run: Scripts/check-menu-map
+
       - name: swift build
         run: swift build
 

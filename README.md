@@ -74,7 +74,8 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   Input > SHIFT locks when pressed is on. CTRL and GRPH can latch too, and
   the status bar shows the latched keys. Caps Lock follows the Mac's Caps
   Lock; Machine > Kana Lock sets the カナ lock. Machine > Send Key sends
-  STOP, COPY, HELP and other keys a Mac keyboard lacks. Edit > Paste as
+  STOP, COPY, HELP, CTRL+GRPH+DEL (the Windows version's Send Ctrl+Alt+Del)
+  and other keys a Mac keyboard lacks. Edit > Paste as
   Keystrokes (⌥⌘V) types the clipboard's ASCII text.
 - **Mouse:** Machine > Capture Mouse (⇧⌘M) or a click on the screen captures
   the mouse; ⇧⌘M or switching to another app releases it. The status bar
@@ -458,13 +459,15 @@ switches at their defaults.
 - `Sources/np2a-headless`: the headless command-line tool (macOS).
 - `App/macOS`, `NP2A.xcodeproj`: the Mac app.
 - `Tests/NP2KitTests`: the package tests (Swift Testing).
-- `Scripts`: upstream-tracking, licence and settings-map checks;
+- `Scripts`: upstream-tracking, licence, settings-map and menu-map checks;
   `make-app-icon.swift` draws the placeholder app icon.
 - `Notices/fmgen`: fmgen's licence readme and NP2kai's notes, shipped
   unmodified as fmgen requires.
 - `Docs/port-contract.txt`: generated list of what the port layer must provide.
 - `Docs/settings-map.tsv`: where each Windows and NP2A setting is offered
   (see `Scripts/check-settings-map`).
+- `Docs/menu-map.tsv`: what NP2A offers for each menu command of the
+  Windows version (see `Scripts/check-menu-map`).
 
 ## Tracking upstream
 
@@ -479,7 +482,7 @@ A dry run fetches upstream (unless `--no-fetch`), checks out the target in a
 temporary worktree of the committed HEAD, updates `np2a_upstream.h` there and
 runs `check-upstream-sources`, `swift build`, `check-licenses`,
 `port-contract` (showing the diff of `Docs/port-contract.txt`),
-`check-settings-map` and `swift test`. It also lists the upstream commits that touch `wx/`, `sdl/`,
+`check-settings-map`, `check-menu-map` and `swift test`. It also lists the upstream commits that touch `wx/`, `sdl/`,
 `CMakeLists.txt` or `LICENSES/` and the compiled upstream sources that change.
 `--apply` does the same in this checkout on a new branch (`upstream/<hash>`);
 `--commit` commits the result if every check passes. It never pushes. See
@@ -509,6 +512,12 @@ What the checks cover:
    Windows, not marked so, and on a dead or hidden status that does not match
    the HIDDEN flags in `np2a_ini.c`; it prints how many keys have each status
    and lists the keys still planned (none at present).
+5. `Scripts/check-menu-map` checks `Docs/menu-map.tsv`, which maps every
+   command of the Windows frontend's menus (the MENU blocks of every resource
+   script under `windows/resources`, and the commands `windows/menu.cpp`
+   and `windows/np2.cpp` add at run time) to what NP2A offers for it:
+   present (where), missing, or not applicable (why). It fails on an
+   unmapped or stale command and lists the missing ones.
 
 ## Continuous integration
 
@@ -519,7 +528,7 @@ started by hand (Actions > Run workflow), and such a run waits for a runner;
 nothing runs on push, pull request or schedule. Each workflow file keeps its
 intended triggers as a commented block to restore once runners exist.
 
-- `.github/workflows/ci.yml`: the four checks, `swift build` and
+- `.github/workflows/ci.yml`: the five checks, `swift build` and
   `swift test` (intended: on push to main and on pull requests).
 - `.github/workflows/upstream-watch.yml`: a `bump-upstream` dry run against
   upstream's tip with a summary on the job page (intended: weekly).

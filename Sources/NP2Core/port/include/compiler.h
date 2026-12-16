@@ -71,6 +71,23 @@ UINT32 np2a_port_gettick(void);
 #endif
 #define msgbox(title, msg)	np2a_port_msgbox((title), (msg))
 
+/*
+ * A guest must never end NP2A: np2a.ini, the state kept for resuming and the
+ * hard disk writes still buffered would be lost. Upstream calls exit() on
+ * errors it cannot handle (cbus/ideio.c's panic(), on an IDE command the
+ * controller does not know). In C sources exit() records the reason and
+ * returns instead; the facade resets the machine after the frame
+ * (np2a_port_exit(), np2a_facade.c). No C++ source calls exit(), and the macro
+ * would clash with <cstdlib>, so it is C only. Scripts/port-contract lists
+ * every way out of the process the upstream objects still reference
+ * ([terminations]), so that a new one shows up in review.
+ */
+#if !defined(__cplusplus)
+#include <stdlib.h>
+void np2a_port_exit(int status, const char *file, int line);
+#define exit(status)	np2a_port_exit((status), __FILE_NAME__, __LINE__)
+#endif
+
 #define __ASSERT(s)
 
 #define RESOURCE_US

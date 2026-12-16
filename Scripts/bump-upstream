@@ -10,7 +10,8 @@
 #   3. Scripts/check-licenses           (incl. the symbols of the built core)
 #   4. Scripts/port-contract            (shows the diff of Docs/port-contract.txt)
 #   5. Scripts/check-settings-map       (every Windows and NP2A setting is mapped)
-#   6. swift test
+#   6. Scripts/check-menu-map           (every Windows menu command is mapped)
+#   7. swift test
 #
 # and summarises the upstream commits that touch port-relevant files
 # (wx/, sdl/, CMakeLists.txt, LICENSES/) and the compiled upstream sources.
@@ -229,6 +230,7 @@ else
 	say "Docs/port-contract.txt is unchanged apart from the upstream revision."
 fi
 step "check-settings-map" "$TREE/Scripts/check-settings-map"
+step "check-menu-map" "$TREE/Scripts/check-menu-map"
 if [ "$BUILD" = 1 ]; then
 	step "swift test" swift test --scratch-path "$SCRATCH"
 else

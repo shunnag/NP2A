@@ -53,6 +53,9 @@
 #endif
 
 BOOL np2a_initialized;
+UINT32 np2a_msgbox_count;
+
+static void clear_exit_requests(void);
 
 static BOOL s_save_settings;
 static UINT64 s_frames;
@@ -411,6 +414,7 @@ np2a_result np2a_initialize(const np2a_config *config)
 	np2a_sample_rate_setting = np2cfg.samplingrate;
 	memset(&np2oscfg, 0, sizeof(np2oscfg));
 	clear_pending_switches();
+	clear_exit_requests();
 	if (config->load_settings) {
 		initload();
 		/* A hand-edited np2a.ini may hold values out of range. */
@@ -532,11 +536,74 @@ void np2a_reset(void)
 	pccore_reset();
 	/* The reset applied any pending DIP and memory switch edit. */
 	clear_pending_switches();
+	/* ... and does what a pending exit() waited for. */
+	np2a_exit_pending = FALSE;
 	disconnect_phantom_scsi_units();
 	np2a_sysmng_reset();
 	/* Frames queued before the reset may be at the old rate. */
 	np2a_sound_discard();
 	s_frames_since_reset = 0;
+}
+
+/*
+ * exit() of upstream C code (compiler.h maps it here). Upstream ends the
+ * process on errors it cannot handle; NP2A records the request and returns,
+ * so the code after the call runs on (in cbus/ideio.c's panic(), the command
+ * is dropped), and the machine is reset once the frame is over, as the CPU
+ * core does on a panic (IA32_REBOOT_ON_PANIC). Until then np2a_port_msgbox()
+ * drops messages, so a guest that repeats the command in a loop posts one.
+ * The message the upstream code posted just before (ide_panic) is what the
+ * app shows, and "Machine reset" follows as info; without one, "Machine
+ * reset" is an error.
+ */
+BOOL np2a_exit_pending;
+static BOOL s_exit_after_msgbox;
+static int s_exit_status;
+static char s_exit_where[128];
+static UINT32 s_exit_count;
+static UINT32 s_msgbox_mark;
+
+void np2a_port_exit(int status, const char *file, int line)
+{
+	if (np2a_exit_pending) {
+		/* The guest repeated it before the end of the frame. */
+		s_exit_count++;
+		return;
+	}
+	snprintf(s_exit_where, sizeof(s_exit_where), "%s:%d", (file != NULL) ? file : "?", line);
+	s_exit_status = status;
+	s_exit_after_msgbox = (np2a_msgbox_count != s_msgbox_mark) ? TRUE : FALSE;
+	np2a_exit_pending = TRUE;
+	s_exit_count++;
+}
+
+/* Forgets the exit() calls (a new core: tests start several in a process). */
+static void clear_exit_requests(void)
+{
+	np2a_exit_pending = FALSE;
+	s_exit_after_msgbox = FALSE;
+	s_exit_status = 0;
+	s_exit_where[0] = '\0';
+	s_exit_count = 0;
+	s_msgbox_mark = np2a_msgbox_count;
+}
+
+/* Resets the machine for an exit() of the frame or debug call just run. */
+static void handle_exit_request(void)
+{
+	char text[192];
+
+	if (!np2a_exit_pending) {
+		return;
+	}
+	np2a_exit_pending = FALSE;
+	keep_fmgen_off();
+	pccore_reset();
+	disconnect_phantom_scsi_units();
+	np2a_sysmng_reset();
+	s_frames_since_reset = 0;
+	snprintf(text, sizeof(text), "exit(%d) at %s", s_exit_status, s_exit_where);
+	np2a_post_message(s_exit_after_msgbox ? NP2A_MESSAGE_INFO : NP2A_MESSAGE_ERROR, "Machine reset", text);
 }
 
 void np2a_run_frame(void)
@@ -546,6 +613,9 @@ void np2a_run_frame(void)
 	if (!np2a_initialized) {
 		return;
 	}
+	/* An exit() requested between frames (np2a_debug_io_out8). */
+	handle_exit_request();
+	s_msgbox_mark = np2a_msgbox_count;
 	np2a_input_apply();
 	np2a_clock_frame_begin();
 	pccore_exec(TRUE);
@@ -555,6 +625,7 @@ void np2a_run_frame(void)
 	np2a_sysmng_frame();
 	s_frames++;
 	s_frames_since_reset++;
+	handle_exit_request();
 }
 
 uint64_t np2a_frame_count(void)
@@ -1080,6 +1151,8 @@ np2a_result np2a_state_load(const char *path)
 	statsave_load(path);
 	ret = statsave_load_d();
 	g_u8ControlState = 0;
+	/* The machine is the state's now: a pending exit() is moot. */
+	np2a_exit_pending = FALSE;
 	disconnect_phantom_scsi_units();
 #if defined(NP2A_WITHOUT_FMGEN)
 	if (np2a_nofmgen_state_seen || enable_fmgen) {
@@ -1224,6 +1297,94 @@ np2a_result np2a_debug_sound_resources_get(np2a_debug_sound_resources *out)
 	out->cs4231_fm_port = cs4231.port[4];
 	out->cs4231_irq = cs4231.dmairq;
 	out->cs4231_dma = cs4231.dmach;
+	return NP2A_OK;
+}
+
+np2a_result np2a_debug_io_out8(uint16_t port, uint8_t value)
+{
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	s_msgbox_mark = np2a_msgbox_count;
+	iocore_out8(port, value);
+	return NP2A_OK;
+}
+
+np2a_result np2a_debug_exit_get(np2a_debug_exit *out)
+{
+	if (out == NULL) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	memset(out, 0, sizeof(*out));
+	out->count = s_exit_count;
+	out->status = s_exit_status;
+	out->pending = np2a_exit_pending ? true : false;
+	milstr_ncpy(out->where, s_exit_where, sizeof(out->where));
+	return NP2A_OK;
+}
+
+static BOOL append_image(char *buf, size_t size, size_t *used, const char *unit, UINT number,
+			 const char *kind, const OEMCHAR *path)
+{
+	int n;
+
+	if ((path == NULL) || (path[0] == '\0')) {
+		return TRUE;
+	}
+	n = snprintf(buf + *used, size - *used, "%s%u\t%s\t%s\n", unit, number, kind, path);
+	if ((n < 0) || ((size_t)n >= size - *used)) {
+		buf[*used] = '\0';
+		return FALSE;
+	}
+	*used += (size_t)n;
+	return TRUE;
+}
+
+np2a_result np2a_images_in_use(char *buf, size_t size)
+{
+	size_t used = 0;
+	UINT i;
+	UINT ftype;
+	int ro;
+	REG8 drv;
+	UINT8 type;
+
+	if ((buf == NULL) || (size == 0)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	buf[0] = '\0';
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	/* As statsave.c's flagsave_fdd() and flagsave_sxsi() record them. */
+	for (i = 0; i < 4; i++) {
+		if (!append_image(buf, size, &used, "fdd", i, "fdd", fdd_getfileex((REG8)i, &ftype, &ro))) {
+			return NP2A_ERROR_INVALID_ARGUMENT;
+		}
+	}
+	for (i = 0; i < 4 + 8; i++) {
+		drv = (i < 4) ? (REG8)i : (REG8)(0x20 + i - 4);
+		type = sxsi_getdevtype(drv);
+		if (type == SXSIDEV_NC) {
+			continue;
+		}
+		if (!append_image(buf, size, &used, (i < 4) ? "ide" : "scsi", (i < 4) ? i : i - 4,
+				  (type == SXSIDEV_CDROM) ? "cd" : "hdd", sxsi_getfilename(drv))) {
+			return NP2A_ERROR_INVALID_ARGUMENT;
+		}
+	}
+	return NP2A_OK;
+}
+
+np2a_result np2a_images_flush(void)
+{
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	/* Closes the open hard disk and CD-ROM image files, so that what the
+	   machine wrote is in the files; they are opened again on the next
+	   access (upstream does this before it checks a state's disks). */
+	sxsi_allflash();
 	return NP2A_OK;
 }
 

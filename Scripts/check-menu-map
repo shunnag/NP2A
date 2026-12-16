@@ -1,0 +1,154 @@
+#!/bin/bash
+#
+# Scripts/check-menu-map
+#
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#
+# Checks Docs/menu-map.tsv, which maps every menu command of upstream
+# NP2kai's Windows frontend to what NP2A offers for it, against the sources,
+# and fails on any unmapped or stale command. Docs/settings-map.tsv covers
+# the settings (ini keys); this map covers the commands, which have no key:
+#
+#   - every command id (IDM_...) of a MENUITEM in a MENU block of any
+#     resource script under windows/resources (all code pages: 932 np2.rc and
+#     np2jp.rc, 1252, 936, 950), read from the submodule's HEAD, has exactly
+#     one row. The ids are ASCII, so the scripts are read byte by byte
+#     whatever their code page;
+#   - so do the commands the frontend adds at run time: every id that an
+#     InsertMenu, InsertMenuItem or AppendMenu call under windows/ names (for
+#     a range such as IDM_FDD1_LIST_ID0 + i, the floppy image lists of
+#     windows/sysmng.cpp, its first id), and for each IDM_<X>_BEGIN that
+#     windows/menu.cpp uses (the CPU speed and emulation speed menus it builds
+#     from the cpumullst and cpuspdlst ini lists) every IDM_<X>_... id that
+#     windows/resource.h defines;
+#   - no row names a command the sources do not have.
+#
+# The other IDM_ ids of windows/resource.h name no menu item (range bounds,
+# ids inside a run-time range, ids of commented-out items, unused ids);
+# --defines lists them.
+#
+# Columns (tab-separated, one header line):
+#   command       the command id (IDM_...)
+#   windows_menu  where the Windows frontend shows it (resource name, then the
+#                 menu path in the English resources)
+#   status        present:<where NP2A offers it>
+#                 missing              NP2A has no equivalent (yet)
+#                 not-applicable:<the Mac equivalent, or why not>
+#   note          details, or -
+#
+# Usage: Scripts/check-menu-map [--list | --defines]
+#   --list     print the command ids the sources define, one per line, and exit.
+#   --defines  print the IDM_ ids of windows/resource.h that are not menu
+#              commands, one per line, and exit.
+# Exit status: 0 clean, 1 drift, 2 setup error.
+
+set -eo pipefail
+
+. "$(dirname "$0")/lib/lists.sh"
+np2a_check_tree
+
+LIST=0
+case "${1:-}" in
+--list) LIST=1 ;;
+--defines) LIST=2 ;;
+"") ;;
+-h|--help) sed -n '3,48p' "$0"; exit 0 ;;
+*) np2a_die "unknown option: $1" ;;
+esac
+
+MAP="$NP2A_ROOT/Docs/menu-map.tsv"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-menu.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+# upstream PATH: prints PATH as committed in the submodule's HEAD.
+upstream() {
+	git -C "$NP2A_UPSTREAM" show "HEAD:$1" 2> /dev/null \
+		|| np2a_die "cannot read $1 from the HEAD of Vendor/NP2kai"
+}
+
+# Command ids of the MENU blocks of every resource script.
+git -C "$NP2A_UPSTREAM" ls-tree -r --name-only HEAD windows/resources \
+	| LC_ALL=C grep '\.rc$' > "$TMP/scripts" || true
+[ -s "$TMP/scripts" ] || np2a_die "no resource scripts under windows/resources"
+: > "$TMP/ids"
+while IFS= read -r rc; do
+	upstream "$rc" | LC_ALL=C tr -d '\r' | LC_ALL=C awk -v rc="$rc" '
+	/^[A-Za-z_0-9]+[ \t]+MENU(EX)?([ \t]|$)/ { inmenu = 1; depth = 0; blocks++; next }
+	!inmenu { next }
+	/^[ \t]*(BEGIN|\{)[ \t]*$/ { depth++; next }
+	/^[ \t]*(END|\})[ \t]*$/ { if (--depth == 0) inmenu = 0; next }
+	/^[ \t]*MENUITEM[ \t]/ && match($0, /IDM_[A-Z0-9_]+/) { print substr($0, RSTART, RLENGTH); items++ }
+	END { if (blocks == 0 || items == 0) { print "no menus in " rc > "/dev/stderr"; exit 1 } }
+	' >> "$TMP/ids" || np2a_die "cannot read the menus of $rc"
+done < "$TMP/scripts"
+
+# Commands added at run time.
+git -C "$NP2A_UPSTREAM" grep -h --text -E '(InsertMenu|InsertMenuItem|AppendMenu)[[:space:]]*[(]' HEAD -- \
+	windows ':(exclude)windows/resources' > "$TMP/inserts" 2> /dev/null || true
+LC_ALL=C grep -o 'IDM_[A-Z0-9_]*' "$TMP/inserts" | LC_ALL=C grep -v -e '_BEGIN$' -e '_END$' > "$TMP/inserted" || true
+[ -s "$TMP/inserted" ] || np2a_die "no menu commands added at run time found under windows/"
+cat "$TMP/inserted" >> "$TMP/ids"
+upstream windows/menu.cpp > "$TMP/menu.cpp"
+upstream windows/resource.h | LC_ALL=C tr -d '\r' > "$TMP/resource.h"
+LC_ALL=C grep -o 'IDM_[A-Z0-9_]*_BEGIN' "$TMP/menu.cpp" | LC_ALL=C sort -u > "$TMP/ranges" || true
+[ -s "$TMP/ranges" ] || np2a_die "no generated menus found in windows/menu.cpp"
+while IFS= read -r begin; do
+	prefix="${begin%BEGIN}"
+	LC_ALL=C awk -v p="$prefix" '$1 == "#define" && index($2, p) == 1 && $2 !~ /_(BEGIN|END)$/ { print $2 }' \
+		"$TMP/resource.h" > "$TMP/range"
+	[ -s "$TMP/range" ] || np2a_die "no ids $prefix... in windows/resource.h"
+	cat "$TMP/range" >> "$TMP/ids"
+done < "$TMP/ranges"
+LC_ALL=C sort -u "$TMP/ids" > "$TMP/src"
+LC_ALL=C awk '$1 == "#define" && $2 ~ /^IDM_/ { print $2 }' "$TMP/resource.h" | LC_ALL=C sort -u > "$TMP/defines"
+LC_ALL=C comm -23 "$TMP/defines" "$TMP/src" > "$TMP/others"
+
+if [ "$LIST" = 1 ]; then
+	cat "$TMP/src"
+	exit 0
+fi
+if [ "$LIST" = 2 ]; then
+	cat "$TMP/others"
+	exit 0
+fi
+
+[ -f "$MAP" ] || np2a_die "missing $MAP"
+
+FAIL=0
+fail() {
+	echo "drift: $*"
+	FAIL=1
+}
+
+# The rows, without the header; every row has four non-empty fields.
+LC_ALL=C awk -F '\t' -v file="Docs/menu-map.tsv" -v err="$TMP/fields" '
+NR == 1 { if ($0 != "command\twindows_menu\tstatus\tnote") printf "drift: %s:1: unexpected header\n", file > err; next }
+NF != 4 { printf "drift: %s:%d: %d fields, expected 4\n", file, NR, NF > err; next }
+{
+	for (i = 1; i <= 4; i++) if ($i == "") { printf "drift: %s:%d: field %d is empty\n", file, NR, i > err; next }
+	if ($3 !~ /^(present:.+|missing|not-applicable:.+)$/) printf "drift: %s:%d: unknown status \"%s\"\n", file, NR, $3 > err
+	print
+}' "$MAP" > "$TMP/rows"
+if [ -s "$TMP/fields" ]; then
+	cat "$TMP/fields"
+	FAIL=1
+fi
+
+cut -f1 "$TMP/rows" | LC_ALL=C sort > "$TMP/mapped"
+while IFS= read -r k; do fail "unmapped command $k"; done < <(LC_ALL=C comm -13 <(LC_ALL=C sort -u "$TMP/mapped") "$TMP/src")
+while IFS= read -r k; do fail "stale row: $k is not a menu command of the sources"; done \
+	< <(LC_ALL=C comm -23 <(LC_ALL=C sort -u "$TMP/mapped") "$TMP/src")
+while IFS= read -r k; do fail "two rows for $k"; done < <(LC_ALL=C uniq -d "$TMP/mapped")
+
+rows="$(wc -l < "$TMP/rows" | tr -d ' ')"
+echo "menu-map: $rows rows, $(wc -l < "$TMP/src" | tr -d ' ') commands in $(wc -l < "$TMP/scripts" | tr -d ' ') resource scripts and the run-time menus"
+echo "  ($(wc -l < "$TMP/others" | tr -d ' ') other IDM_ ids of windows/resource.h name no menu item: --defines lists them)"
+LC_ALL=C awk -F '\t' '{ s = $3; sub(/:.*/, "", s); print s }' "$TMP/rows" | LC_ALL=C sort | LC_ALL=C uniq -c \
+	| LC_ALL=C awk '{ printf "  %-15s %4d\n", $2, $1 }'
+echo "missing:"
+LC_ALL=C awk -F '\t' '$3 == "missing" { printf "  %s (%s)\n", $1, $2 }' "$TMP/rows"
+
+if [ "$FAIL" = 0 ]; then
+	echo "menu-map: clean"
+fi
+exit "$FAIL"

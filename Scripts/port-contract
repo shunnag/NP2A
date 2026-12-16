@@ -11,8 +11,10 @@
 #   2. links the objects into a throw-away dylib with undefined symbols left
 #      for dynamic lookup, against the system libraries the core target links;
 #   3. writes the symbols that remain undefined (what the port must provide),
-#      the port headers the core includes, and the compiler_base.h lines that
-#      NP2A's compiler.h depends on, to Docs/port-contract.txt.
+#      the port headers the core includes, the compiler_base.h lines that
+#      NP2A's compiler.h depends on, and the calls that can end the process
+#      (exit, abort, failed asserts, C++ exceptions, signals) with the sources
+#      that make them, to Docs/port-contract.txt.
 #
 # After an upstream bump, re-run it and review "git diff Docs/port-contract.txt"
 # for API drift. Objects are cached in .build/port-contract.
@@ -139,6 +141,24 @@ REV="$(git -C "$NP2A_UPSTREAM" rev-parse --short HEAD 2>/dev/null || echo unknow
 	echo "# change here."
 	echo "[compiler_base.h]"
 	grep -n -e "__LIBRETRO__" -e "CopyMemory" "$NP2A_UPSTREAM/compiler_base.h" || true
+	echo
+	echo "# [terminations] Calls that end the process (exit, abort, failed"
+	echo "# asserts, C++ exceptions and terminate, signals) and the upstream"
+	echo "# sources whose objects make them, at -O0 without NDEBUG. A guest must"
+	echo "# reach none of them: compiler.h maps exit() in C sources to"
+	echo "# np2a_port_exit(), which resets the machine instead, so _exit must not"
+	echo "# appear. The asserts check the sound chips' internal invariants, the"
+	echo "# exceptions are allocation failures. Review every new line."
+	echo "[terminations]"
+	LC_ALL=C sort -u "$WORK/refs.txt" | awk '
+		BEGIN {
+			n = split("_exit __exit __Exit _abort _quick_exit ___assert_rtn _raise _kill " \
+				  "_pthread_exit _pthread_kill _err _errx _verr _verrx ___cxa_throw " \
+				  "___cxa_rethrow __ZSt9terminatev", t, " ")
+			for (i = 1; i <= n; i++) want[t[i]] = 1
+		}
+		($1 in want) { refs[$1] = refs[$1] " " $2 }
+		END { for (s in refs) print s " <-" refs[s] }' | LC_ALL=C sort
 } > "$WORK/port-contract.txt"
 
 if [ "$CHECK" = 1 ]; then
@@ -151,4 +171,4 @@ if [ "$CHECK" = 1 ]; then
 	exit 1
 fi
 cp "$WORK/port-contract.txt" "$OUT"
-echo "port-contract: wrote Docs/port-contract.txt ($(grep -c ' <-' "$OUT") symbols)" >&2
+echo "port-contract: wrote Docs/port-contract.txt ($(sed '/^\[terminations\]/,$d' "$OUT" | grep -c ' <-') symbols)" >&2

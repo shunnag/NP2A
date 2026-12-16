@@ -681,6 +681,32 @@ public final class EmulatorCore {
                                    dma118: Int(raw.cs4231_dma))
     }
 
+    /// Writes value to an I/O port as the guest's OUT instruction would,
+    /// between frames (for tests of what a guest can do).
+    public func debugOut8(port: UInt16, value: UInt8) throws {
+        try EmulatorError.check(np2a_debug_io_out8(port, value))
+    }
+
+    /// The exit() calls of the upstream code since the core started: count,
+    /// the status and place ("ideio.c:390") of the first since the last
+    /// reset they caused, and whether that reset is still to come (for
+    /// tests: the core resets the machine instead of ending the process).
+    public struct DebugExit: Equatable, Sendable {
+        public var count: Int
+        public var status: Int
+        public var place: String
+        public var isPending: Bool
+    }
+
+    public func debugExit() throws -> DebugExit {
+        var raw = np2a_debug_exit()
+        try EmulatorError.check(np2a_debug_exit_get(&raw))
+        let place = withUnsafeBytes(of: raw.where) { bytes in
+            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return DebugExit(count: Int(raw.count), status: Int(raw.status), place: place, isPending: raw.pending)
+    }
+
     /// The entries of a directory of the shared folder (hdrvroot) as the
     /// guest's Hostdrv driver sees them, 8.3 names with "\\" after a
     /// directory; dosPath is "" for the folder's root or a DOS path such as
@@ -697,6 +723,35 @@ public final class EmulatorCore {
     }
 
     // MARK: State
+
+    /// An image file the machine uses, as a state saved now records it.
+    public struct ImageInUse: Equatable, Sendable {
+        /// "fdd0"..."fdd3", "ide0"..."ide3", "scsi0"..."scsi7".
+        public var unit: String
+        /// "fdd", "hdd" or "cd".
+        public var kind: String
+        public var path: String
+    }
+
+    /// The image files the machine uses (np2a_images_in_use): what a state
+    /// saved now refers to, and what loading it opens again.
+    public func imagesInUse() throws -> [ImageInUse] {
+        var buffer = [CChar](repeating: 0, count: 16 * 4096)
+        let result = buffer.withUnsafeMutableBufferPointer { np2a_images_in_use($0.baseAddress, $0.count) }
+        try EmulatorError.check(result)
+        return Self.string(buffer).split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            guard fields.count == 3 else { return nil }
+            return ImageInUse(unit: String(fields[0]), kind: String(fields[1]), path: String(fields[2]))
+        }
+    }
+
+    /// Closes the hard disk and CD-ROM image files the core has open, so
+    /// that what the machine wrote is in the files (they are opened again
+    /// when the machine next uses them).
+    public func flushImages() throws {
+        try EmulatorError.check(np2a_images_flush())
+    }
 
     public func saveState(to url: URL) throws {
         let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in

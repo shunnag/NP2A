@@ -31,6 +31,9 @@ struct CoreMessageTests {
                         .error) == .stateNeedsFMGen)
         #expect(message("State load", "The state was saved with a Sound Blaster 16 board, which this build does not include. The machine was reset.",
                         .error) == .stateNeedsSoundBlaster16)
+        #expect(message("Machine reset", "exit(1) at ideio.c:390", .info)
+                == .machineReset(detail: "exit(1) at ideio.c:390", explained: true))
+        #expect(message("Machine reset", "exit(1) at x.c:1", .error) == .machineReset(detail: "exit(1) at x.c:1", explained: false))
     }
 
     /// Anything else keeps the core's own title and text.

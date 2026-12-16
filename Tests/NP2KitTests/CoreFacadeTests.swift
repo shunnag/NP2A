@@ -275,6 +275,70 @@ extension BootTests {
             }
         }
 
+        /// Upstream ends the process when the emulated IDE controller gets a
+        /// command it does not know (cbus/ideio.c, panic(): exit(1)), which
+        /// any guest can send. In NP2A the core resets the machine instead,
+        /// once the frame is over, and the app is told once, however often
+        /// the guest repeats the command.
+        @Test func unknownIDECommandResetsTheMachine() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base)
+            let disk = base.appending(path: "ide.hdi")
+            try EmulatorCore.createHardDisk(at: disk, format: .hdi, sizeMB: 5)
+            try core.setHardDisk(.ide(0), url: disk)
+            core.reset()
+            core.run(frames: 2)
+            while core.pollMessage() != nil {}
+            #expect(try core.debugExit() == EmulatorCore.DebugExit(count: 0, status: 0, place: "", isPending: false))
+            let panic = CoreMessage.ideControllerFailed(detail: "ideio: unknown command ff")
+            let reset = CoreMessage.machineReset(detail: "exit(1) at ideio.c:390", explained: true)
+
+            // From the host, between frames: the reset comes with the next.
+            try core.debugOut8(port: 0x064e, value: 0xff)
+            #expect(try core.debugExit() == EmulatorCore.DebugExit(count: 1, status: 1, place: "ideio.c:390", isPending: true))
+            core.run(frames: 1)
+            #expect(try core.debugExit().isPending == false)
+            var messages: [CoreMessage] = []
+            while let message = core.pollMessage() { messages.append(CoreMessage(message)) }
+            #expect(messages == [panic, reset])
+
+            // From the guest, in a loop: a boot sector that sends the command
+            // over and over. Each boot ends in one reset and one message.
+            let code: [UInt8] = [
+                0xfa,               // cli
+                0xba, 0x4e, 0x06,   // mov dx, 064Eh    (IDE command)
+                0xb0, 0xff,         // mov al, 0FFh     (no such command)
+                0xee,               // again: out dx, al
+                0xeb, 0xfd,         // jmp again
+            ]
+            var image = Data(count: TestDisks.raw2HDSize)
+            image.replaceSubrange(0..<code.count, with: code)
+            let floppy = base.appending(path: "panic.hdm")
+            try image.write(to: floppy)
+            try core.insertFloppy(drive: 0, url: floppy)
+            core.reset()
+            while core.pollMessage() != nil {}
+            let before = try core.debugExit().count
+            var frames = 0
+            while try core.debugExit().count == before, frames < 600 {
+                core.run(frames: 1)
+                frames += 1
+            }
+            let exit = try core.debugExit()
+            #expect(exit.count > before + 1, "the guest looped: \(exit.count - before) calls")
+            #expect(!exit.isPending && exit.place == "ideio.c:390")
+            messages = []
+            while let message = core.pollMessage() { messages.append(CoreMessage(message)) }
+            #expect(messages == [panic, reset])
+            // The machine was reset and boots the same sector again.
+            core.run(frames: 600)
+            messages = []
+            while let message = core.pollMessage() { messages.append(CoreMessage(message)) }
+            #expect(!messages.isEmpty && messages.count % 2 == 0 && messages.allSatisfy { $0 == panic || $0 == reset },
+                    "\(messages)")
+        }
+
         @Test func scsiUnitsFourToSevenStayDisconnected() throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }

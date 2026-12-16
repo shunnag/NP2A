@@ -282,6 +282,16 @@ enum SelfTest {
         let library = EmulatorLibrary(baseDirectory: base)
         do {
             try fileManager.createDirectory(at: options.output, withIntermediateDirectories: true)
+            // The report must be written (the App Sandbox lets a Release build
+            // write only inside its container and where the user chose).
+            let probe = options.output.appending(path: ".selftest-\(UUID().uuidString)")
+            do {
+                try Data().write(to: probe)
+                try? fileManager.removeItem(at: probe)
+            } catch {
+                FileHandle.standardError.write(Data("selftest: cannot write to \(options.output.path): \(error.localizedDescription)\n".utf8))
+                return 2
+            }
             try library.prepare()
         } catch {
             FileHandle.standardError.write(Data("selftest: \(error.localizedDescription)\n".utf8))
@@ -322,6 +332,11 @@ enum SelfTest {
         }
         report["coreVersion"] = EmulatorSession.coreVersion
         report["apiVersion"] = EmulatorCore.apiVersion
+        #if DEBUG
+        report["configuration"] = "Debug"
+        #else
+        report["configuration"] = "Release"
+        #endif
         report["baseDirectory"] = base.path
         report["baseDirectoryKind"] = options.baseDirectory == nil ? "temporary" : "given"
         report["settingsDefaults"] = await settingsDefaultsCheck(session, options: options, failures: &failures)
@@ -868,11 +883,16 @@ enum SelfTest {
             ("13-inch", CGRect(x: 0, y: 0, width: 1470, height: 800)),
             ("large text", CGRect(x: 0, y: 0, width: 1280, height: 700)),
         ]
+        // Checks that need the Debug build's layout overrides; a Release
+        // build lists them as skipped.
         #if DEBUG
+        let skipped: [String] = []
         // Every pane at its whole height (none scrolls): the window follows
         // the pane exactly, as for a pane shorter than the screen allows.
         screens.append(("whole panes", CGRect(x: 0, y: 0, width: 1920, height: 6000)))
         defer { layout.maxPaneHeightOverride = nil }
+        #else
+        let skipped = ["whole panes", "whole panes, both MPUs", "main, both MPUs"]
         #endif
         var results: [[String: Any]] = []
         var maxPaneHeights: [String: Double] = [:]
@@ -1051,7 +1071,7 @@ enum SelfTest {
         }
         #endif
         return ["checks": results.count, "maxPaneHeights": maxPaneHeights, "chrome": layout.chrome,
-                "accessibility": accessibility, "results": results]
+                "accessibility": accessibility, "results": results, "skippedDebugOnly": skipped]
     }
 
     /// The accessibility labels in view's accessibility tree.
@@ -1589,8 +1609,12 @@ enum SelfTest {
         var report = report
         report["result"] = failures.isEmpty ? "pass" : "fail"
         report["failures"] = failures
-        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: output.appending(path: "report.json"))
+        do {
+            let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: output.appending(path: "report.json"))
+        } catch {
+            FileHandle.standardError.write(Data("selftest: report not written: \(error.localizedDescription)\n".utf8))
+            return 2
         }
         return failures.isEmpty ? 0 : 1
     }

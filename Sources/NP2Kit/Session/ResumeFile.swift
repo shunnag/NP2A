@@ -10,11 +10,23 @@ import Foundation
 /// e_resume, flagsave and flagload in np2.cpp): the machine's state is saved
 /// when NP2A quits and loaded at the next launch.
 ///
-/// Unlike Windows, the file is removed once it has been loaded, so that a
-/// later launch (after a crash, say) never goes back to a state older than
-/// the disks it uses. Next to the state, the ResetTracker is kept: settings
-/// changed before the quit that waited for a reset still wait after the
-/// resume, as the machine runs from the state with the old ones.
+/// A state holds the machine as it was, the disk controllers' view of the
+/// disks included, but not the disks: loading it over a disk image that
+/// changed since (written by another program, restored from a backup,
+/// replaced) would have the guest write to a file system it no longer knows,
+/// and damage it. So the record next to the state names every image the
+/// state uses, with its size and modification time once NP2A had stopped
+/// and closed them, and a state whose images are not exactly those at the
+/// next launch is dropped, never loaded (unlike Windows, which loads it
+/// after a warning).
+///
+/// The state is written last, after the machine has stopped and the record
+/// is in place, so a crash on the way out leaves no state; and the files are
+/// removed once the state has been loaded or dropped, so that a later launch
+/// (after a crash, say) never goes back to a state older than the disks it
+/// uses. The record also keeps the ResetTracker: settings changed before
+/// the quit that waited for a reset still wait after the resume, as the
+/// machine runs from the state with the old ones.
 public struct ResumeFile: Sendable {
     /// The state (NP2kai statsave format).
     public let url: URL
@@ -23,9 +35,15 @@ public struct ResumeFile: Sendable {
         self.url = url
     }
 
-    /// What waited for a reset at the quit (JSON).
-    public var trackerURL: URL {
+    /// The record (JSON): the images the state uses and what waited for a
+    /// reset at the quit.
+    public var recordURL: URL {
         url.deletingPathExtension().appendingPathExtension("json")
+    }
+
+    /// The state while it is written, until the record is in place.
+    var partialURL: URL {
+        url.appendingPathExtension("partial")
     }
 
     /// Whether a state is kept.
@@ -33,18 +51,125 @@ public struct ResumeFile: Sendable {
         FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
     }
 
-    /// Saves the state of session's machine with tracker. The save runs on
-    /// the core's thread after the commands before it, a reset under way
-    /// included, so the state is never one of a machine in the middle of a
-    /// reset. On failure nothing is kept.
-    public func save(_ session: EmulatorSession, tracker: ResetTracker) async throws {
+    /// A drive that holds an image.
+    public enum ImageSlot: Hashable, Sendable {
+        case floppy(Int)
+        case hardDisk(DiskSlot)
+        /// The CD-ROM drive, at an IDE unit.
+        case cdrom(unit: Int)
+
+        /// From the core's unit and kind (EmulatorCore.ImageInUse).
+        init?(unit: String, kind: String) {
+            func number(after prefix: String) -> Int? {
+                unit.hasPrefix(prefix) ? Int(unit.dropFirst(prefix.count)) : nil
+            }
+            if let drive = number(after: "fdd") {
+                self = .floppy(drive)
+            } else if let ide = number(after: "ide") {
+                self = kind == "cd" ? .cdrom(unit: ide) : .hardDisk(.ide(ide))
+            } else if let id = number(after: "scsi") {
+                self = .hardDisk(.scsi(id))
+            } else {
+                return nil
+            }
+        }
+    }
+
+    /// What became of an image the state uses, or of a drive, since the
+    /// state was saved.
+    public struct ImageChange: Equatable, Sendable {
+        public enum Kind: Equatable, Sendable {
+            /// The file is gone.
+            case missing
+            /// The file's size or modification time differs (it was
+            /// written, restored or replaced).
+            case modified
+            /// The drive no longer holds the image (it holds another one,
+            /// or none).
+            case removed
+            /// The drive holds an image it did not hold.
+            case added
+        }
+
+        /// The drive (nil: a unit NP2A does not know).
+        public var slot: ImageSlot?
+        public var path: String
+        public var kind: Kind
+    }
+
+    /// An image as the record keeps it.
+    struct ImageRecord: Codable, Equatable, Sendable {
+        var unit: String
+        var kind: String
+        var path: String
+        var size: Int64
+        var modifiedSeconds: Int64
+        var modifiedNanoseconds: Int64
+        var device: Int64
+        var inode: UInt64
+
+        /// The file as it is now; nil when it cannot be found.
+        init?(_ image: EmulatorCore.ImageInUse) {
+            var info = stat()
+            guard stat(image.path, &info) == 0 else { return nil }
+            unit = image.unit
+            kind = image.kind
+            path = image.path
+            size = Int64(info.st_size)
+            modifiedSeconds = Int64(info.st_mtimespec.tv_sec)
+            modifiedNanoseconds = Int64(info.st_mtimespec.tv_nsec)
+            device = Int64(info.st_dev)
+            inode = UInt64(info.st_ino)
+        }
+
+        /// Whether now is the same file, unchanged. The device number of a
+        /// volume can change when it is mounted again (an external disk),
+        /// so the inode counts only on the same one.
+        func isUnchanged(_ now: ImageRecord) -> Bool {
+            size == now.size && modifiedSeconds == now.modifiedSeconds
+                && modifiedNanoseconds == now.modifiedNanoseconds
+                && (device != now.device || inode == now.inode)
+        }
+    }
+
+    struct Record: Codable, Sendable {
+        static let currentVersion = 2
+        var version: Int
+        var tracker: ResetTracker
+        var images: [ImageRecord]
+    }
+
+    /// Saves the state of session's machine with tracker, and stops the
+    /// session. The machine is paused, and the state saved on the core's
+    /// thread after the commands before it (a reset under way included), with
+    /// the list of the images it uses; the session then stops, which closes
+    /// the images (the core writes what it still holds), and the record gets
+    /// their size and modification time. The state is moved into place last.
+    /// On failure nothing is kept; the session is stopped either way.
+    @MainActor
+    public func saveAndStop(_ session: EmulatorSession, tracker: ResetTracker) async throws {
         remove()
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
-            try await session.saveState(to: url)
-            try JSONEncoder().encode(tracker).write(to: trackerURL, options: .atomic)
+            session.pause()
+            let partial = partialURL
+            let images = try await session.perform { core in
+                let images = try core.imagesInUse()
+                try core.saveState(to: partial)
+                return images
+            }
+            await session.stop()
+            var records: [ImageRecord] = []
+            for image in images {
+                guard let record = ImageRecord(image) else { throw CocoaError(.fileNoSuchFile) }
+                records.append(record)
+            }
+            let record = Record(version: Record.currentVersion, tracker: tracker, images: records)
+            try JSONEncoder().encode(record).write(to: recordURL, options: .atomic)
+            try FileManager.default.moveItem(at: partial, to: url)
         } catch {
+            await session.stop()
             remove()
             throw error
         }
@@ -55,21 +180,55 @@ public struct ResumeFile: Sendable {
         /// No state was kept.
         case none
         /// The machine runs from the state; the tracker says what waited
-        /// for a reset at the quit (nil when that was not kept).
-        case resumed(ResetTracker?)
-        /// The state could not be used (saved by another build, damaged):
-        /// it was removed and the machine reset, so that it starts afresh.
+        /// for a reset at the quit.
+        case resumed(ResetTracker)
+        /// The state could not be used (saved by another build, damaged,
+        /// or without its record): it was removed and the machine starts
+        /// afresh (reset if the core had read part of the state).
         case discarded
+        /// The images the state uses are not the ones at the quit (changed,
+        /// gone, or other images in the drives): the state was removed
+        /// without being loaded.
+        case imagesChanged([ImageChange])
     }
 
-    /// Loads the kept state into session's machine and removes it. Never
-    /// throws: a state that cannot be used is dropped.
+    /// Checks the images, then loads the kept state into session's machine,
+    /// and removes the state. Never throws: a state that cannot be used is
+    /// dropped. The machine must not have run since the session started
+    /// (start it paused): a frame could write to a disk the state uses.
+    @MainActor
     public func load(into session: EmulatorSession) async -> Outcome {
         guard exists else {
             remove()
             return .none
         }
         defer { remove() }
+        guard let data = try? Data(contentsOf: recordURL),
+              let record = try? JSONDecoder().decode(Record.self, from: data),
+              record.version == Record.currentVersion else {
+            // Without its record (a state of an earlier NP2A, a damaged
+            // file) the images cannot be checked.
+            return .discarded
+        }
+        let wasRunning = session.runState == .running
+        session.pause()
+        defer {
+            if wasRunning { session.resume() }
+        }
+        let current: [EmulatorCore.ImageInUse]
+        do {
+            current = try await session.perform { core in
+                // What the machine wrote since the start is in the files.
+                try core.flushImages()
+                return try core.imagesInUse()
+            }
+        } catch {
+            return .discarded
+        }
+        let changes = Self.changes(recorded: record.images, current: current)
+        guard changes.isEmpty else {
+            return .imagesChanged(changes)
+        }
         do {
             try await session.loadState(from: url)
         } catch {
@@ -78,14 +237,38 @@ public struct ResumeFile: Sendable {
             try? await session.reset()
             return .discarded
         }
-        let tracker = (try? Data(contentsOf: trackerURL))
-            .flatMap { try? JSONDecoder().decode(ResetTracker.self, from: $0) }
-        return .resumed(tracker)
+        return .resumed(record.tracker)
     }
 
-    /// Removes the kept state.
+    /// The differences between the images a state uses and the machine's
+    /// now: every image the state uses must be in the same drive, at the
+    /// same path, unchanged, and no drive may hold an image it did not.
+    static func changes(recorded: [ImageRecord], current: [EmulatorCore.ImageInUse]) -> [ImageChange] {
+        var changes: [ImageChange] = []
+        for image in recorded {
+            let slot = ImageSlot(unit: image.unit, kind: image.kind)
+            guard let now = ImageRecord(EmulatorCore.ImageInUse(unit: image.unit, kind: image.kind,
+                                                                path: image.path)) else {
+                changes.append(ImageChange(slot: slot, path: image.path, kind: .missing))
+                continue
+            }
+            if !image.isUnchanged(now) {
+                changes.append(ImageChange(slot: slot, path: image.path, kind: .modified))
+            } else if !current.contains(where: { $0.unit == image.unit && $0.path == image.path }) {
+                changes.append(ImageChange(slot: slot, path: image.path, kind: .removed))
+            }
+        }
+        for image in current where !recorded.contains(where: { $0.unit == image.unit && $0.path == image.path }) {
+            changes.append(ImageChange(slot: ImageSlot(unit: image.unit, kind: image.kind), path: image.path,
+                                       kind: .added))
+        }
+        return changes
+    }
+
+    /// Removes the kept state and its record.
     public func remove() {
         try? FileManager.default.removeItem(at: url)
-        try? FileManager.default.removeItem(at: trackerURL)
+        try? FileManager.default.removeItem(at: recordURL)
+        try? FileManager.default.removeItem(at: partialURL)
     }
 }

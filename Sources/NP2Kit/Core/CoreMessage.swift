@@ -19,7 +19,8 @@ import Foundation
 ///   "SCSI#n file open error" or "SCSI#n file already opened" (SASI#n in
 ///   builds without IDE; SCSI#4-7 never reach the app, np2a_misc.c).
 /// - cbus/ideio.c, an IDE command the controller does not know: "ide_panic"
-///   with "ideio: unknown command xx"; upstream then calls exit().
+///   with "ideio: unknown command xx"; upstream then calls exit(), which in
+///   NP2A resets the machine (see below).
 /// - i386c/ia32/ia32.c, at reset: "Error" with "Cannot allocate extended
 ///   memory." (the machine runs without extended memory).
 /// - i386c/ia32/interface.c: "ia32_panic" (a message and the CPU registers;
@@ -28,6 +29,9 @@ import Foundation
 ///   the emulator." (info).
 /// - np2a_facade.c, np2a_state_load(): "State load" with the fmgen or Sound
 ///   Blaster 16 text (error; the machine was reset).
+/// - np2a_facade.c, after an exit() of upstream code (compiler.h): "Machine
+///   reset" with "exit(1) at ideio.c:390", info after the upstream code's
+///   own message (ide_panic), else error.
 public enum CoreMessage: Equatable, Sendable {
     /// The image configured for a slot could not be opened at a reset; the
     /// machine runs without it. inUse: the file is locked (another program
@@ -49,6 +53,10 @@ public enum CoreMessage: Equatable, Sendable {
     case stateNeedsFMGen
     /// A state with a Sound Blaster 16 board, which this build lacks.
     case stateNeedsSoundBlaster16
+    /// Upstream code gave up (exit()), and the core reset the machine;
+    /// detail: "exit(1) at ideio.c:390". explained: the message before it
+    /// (such as ideControllerFailed) said what happened.
+    case machineReset(detail: String, explained: Bool)
     case other(title: String, text: String)
 
     public init(_ message: EmulatorMessage) {
@@ -72,6 +80,8 @@ public enum CoreMessage: Equatable, Sendable {
             self = .stateNeedsFMGen
         case "State load" where text.hasPrefix("The state was saved with a Sound Blaster 16 board"):
             self = .stateNeedsSoundBlaster16
+        case "Machine reset":
+            self = .machineReset(detail: text, explained: message.level == .info)
         default:
             self = .other(title: message.title, text: message.text)
         }

@@ -210,7 +210,8 @@ final class AppModel {
         // has started (not in previews or the self-test).
         let resumeFile = library.resumeFile
         let resuming = !isPreview && preferences.resume && resumeFile.exists
-        if !isPreview && !preferences.resume {
+        if !isPreview && !resuming {
+            // (What a quit interrupted while saving, or a state not to use.)
             resumeFile.remove()
         }
         // Access to configured hard disks and mounted images must be in
@@ -221,9 +222,12 @@ final class AppModel {
         // guest reaches it only once its driver has loaded, long after).
         _ = bookmarks.accessFolder(name: Self.sharedFolderBookmark, mode: .readOnly)
         do {
+            // To resume, the machine waits for the state: run from a reset, it
+            // could write to the disks the state uses before it is loaded.
             try await session.start(configuration: library.configuration(),
                                     audio: AudioOutput.Options(volume: Float(preferences.volume),
-                                                               isMuted: preferences.isMuted))
+                                                               isMuted: preferences.isMuted),
+                                    paused: resuming)
         } catch {
             startupError = Self.describe(error)
             return
@@ -258,6 +262,7 @@ final class AppModel {
         updateSharedFolderAccess()
         if resuming {
             await resume(from: resumeFile, resumeOnlyFloppies: resumeOnlyFloppies)
+            session.resume()
         } else {
             recordReset()
         }
@@ -274,20 +279,17 @@ final class AppModel {
     /// only for the state (resumeOnlyFloppies) when they are not to be
     /// inserted again at launch.
     private func resume(from file: ResumeFile, resumeOnlyFloppies: [Int]) async {
-        switch await file.load(into: session) {
+        let outcome = await file.load(into: session)
+        switch outcome {
         case .resumed(let tracker):
             await refreshDrives()
             await reloadSettings()
-            if let tracker {
-                resetCount += 1
-                resetTracker = tracker
-            } else {
-                recordReset()
-            }
+            resetCount += 1
+            resetTracker = tracker
             post(Notice(title: String(localized: "Resumed"),
                         message: String(localized: "The machine continues where it stopped."), isError: false,
                         symbol: "play.circle"))
-        case .discarded:
+        case .discarded, .imagesChanged:
             if !resumeOnlyFloppies.isEmpty {
                 for drive in resumeOnlyFloppies {
                     try? await session.ejectFloppy(drive: drive)
@@ -299,11 +301,42 @@ final class AppModel {
             await refreshDrives()
             await reloadSettings()
             recordReset()
-            post(Notice(title: String(localized: "Could Not Resume"),
-                        message: String(localized: "The saved state could not be used. The machine started afresh."),
+            var message = String(localized: "The saved state could not be used. The machine started afresh.")
+            if case .imagesChanged(let changes) = outcome, !changes.isEmpty {
+                let lines = changes.prefix(4).map(Self.describe) + (changes.count > 4 ? ["…"] : [])
+                message = lines.joined(separator: "\n") + "\n\n"
+                    + String(localized: "To protect the disks, NP2A discarded the saved state and started the machine afresh.",
+                             comment: "After the lines that name the disk images that changed since the quit")
+            }
+            post(Notice(title: String(localized: "Could Not Resume"), message: message,
                         isError: false, symbol: "exclamationmark.triangle", isWarning: true))
         case .none:
             recordReset()
+        }
+    }
+
+    /// One image a resume found changed, by its drive and file name.
+    static func describe(_ change: ResumeFile.ImageChange) -> String {
+        let name = DriveNames.fileName(change.path)
+        let drive: String = switch change.slot {
+        case .floppy(let drive): DriveNames.floppy(drive, url: nil)
+        case .hardDisk(let slot): DriveNames.slot(slot)
+        case .cdrom: String(localized: "CD-ROM")
+        case nil: String(localized: "a drive", comment: "Stands for a drive NP2A cannot name, in a resume notice")
+        }
+        return switch change.kind {
+        case .missing:
+            String(localized: "“\(name)” (\(drive)) is missing.",
+                   comment: "Resume notice: a disk image file is gone. Arguments: file name, drive (FDD1, IDE #0, CD-ROM)")
+        case .modified:
+            String(localized: "“\(name)” (\(drive)) changed after NP2A saved the machine’s state.",
+                   comment: "Resume notice: a disk image file was written or replaced since the quit. Arguments: file name, drive")
+        case .removed:
+            String(localized: "\(drive) no longer holds “\(name)”.",
+                   comment: "Resume notice: the drive holds another image or none. Arguments: drive, file name")
+        case .added:
+            String(localized: "\(drive) holds “\(name)”, which it did not hold when NP2A saved the machine’s state.",
+                   comment: "Resume notice: the drive holds an image it did not hold at the quit. Arguments: drive, file name")
         }
     }
 
@@ -342,8 +375,9 @@ final class AppModel {
             if !preferences.resume {
                 library.resumeFile.remove()
             } else if session.isRunning {
-                // On failure nothing is kept: the next launch starts afresh.
-                try? await library.resumeFile.save(session, tracker: resetTracker)
+                // Stops the machine; on failure nothing is kept, and the next
+                // launch starts afresh.
+                try? await library.resumeFile.saveAndStop(session, tracker: resetTracker)
             }
         }
         await session.stop()
@@ -1121,6 +1155,10 @@ final class AppModel {
             while !Task.isCancelled {
                 guard let self else { return }
                 if alert == nil, let message = session.takePendingMessage() {
+                    if case .machineReset(_, explained: true) = CoreMessage(message) {
+                        // The message before it said so.
+                        continue
+                    }
                     var path: String?
                     if case .hardDiskNotOpened(let slot, _) = CoreMessage(message) {
                         await refreshDrives()
@@ -1174,7 +1212,12 @@ final class AppModel {
             return result
         case .ideControllerFailed(let detail):
             return notice(String(localized: "IDE Controller Error"),
-                          String(localized: "The emulated IDE controller received a command it does not know (\(detail))."))
+                          String(localized: "The emulated IDE controller received a command it does not know (\(detail)), and the machine was reset.",
+                                 comment: "The argument is the core's text, such as “ideio: unknown command ff”"))
+        case .machineReset(let detail, _):
+            return notice(String(localized: "Machine Reset", comment: "Title of a notice: the core gave up and reset the machine"),
+                          String(localized: "The emulator core stopped on an error it cannot handle, and the machine was reset (\(detail)).",
+                                 comment: "The argument is where the core stopped, such as “exit(1) at ideio.c:390”"))
         case .extendedMemoryUnavailable:
             return notice(String(localized: "Not Enough Memory"),
                           String(localized: "NP2A could not reserve the extended memory, and the machine runs without it. Choose a smaller memory size in Settings > Machine."))

@@ -100,6 +100,19 @@ struct ScriptTests {
         #expect(events.map(\.1) == [true, false])
     }
 
+    @MainActor
+    @Test func sendsCtrlGrphDel() async throws {
+        // The keys of NP2kai for Windows' Device > Keyboard > Send
+        // Ctrl+Alt+Del: GRPH, CTRL and DEL down, then up (Windows releases
+        // them in the order it pressed them, tap in the reverse order).
+        let key = try #require(SendableKey.all.first { $0.name == "CTRL+GRPH+DEL" })
+        var events: [(UInt8, Bool)] = []
+        let keyboard = KeyboardController(mapping: KeyMapping(layout: .jis)) { events.append(($0, $1)) }
+        await keyboard.tap(key.code, modifiers: key.modifiers, holdFor: .zero)
+        #expect(events.map(\.0) == [0x73, 0x74, 0x39, 0x39, 0x74, 0x73])
+        #expect(events.map(\.1) == [true, true, true, false, false, false])
+    }
+
     @Test func measuresAudioLevels() {
         var meter = AudioLevelMeter()
         meter.add([Int16](repeating: 0, count: 100), window: 0)

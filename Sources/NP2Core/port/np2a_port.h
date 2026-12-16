@@ -23,6 +23,17 @@ extern BOOL np2a_initialized;
 /** Delivers a message to the callback or the message queue. */
 void np2a_post_message(np2a_message_level level, const char *title, const char *text);
 
+/** Messages np2a_port_msgbox() has posted so far (emulation thread). */
+extern UINT32 np2a_msgbox_count;
+
+/**
+ * True from an exit() of upstream code until the machine is reset at the
+ * end of the frame (np2a_port_exit). np2a_port_msgbox() drops messages
+ * meanwhile: the guest runs on to the end of the frame and may repeat what
+ * made the core give up many times.
+ */
+extern BOOL np2a_exit_pending;
+
 /** Writes base directory + name into path (the ROM directory is file_getcd). */
 void np2a_base_path(const char *name, char *path, size_t size);
 

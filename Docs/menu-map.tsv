@@ -1,0 +1,278 @@
+command	windows_menu	status	note
+IDM_15FPS	IDR_MAIN: Screen > 1/4 frame	not-applicable:the renderer presents every display refresh	frame skipping (settings-map: SkpFrame)
+IDM_20FPS	IDR_MAIN: Screen > 1/3 frame	not-applicable:the renderer presents every display refresh	frame skipping (settings-map: SkpFrame)
+IDM_30FPS	IDR_MAIN: Screen > 1/2 frame	not-applicable:the renderer presents every display refresh	frame skipping (settings-map: SkpFrame)
+IDM_60FPS	IDR_MAIN: Screen > Full frame	not-applicable:the renderer presents every display refresh	frame skipping (settings-map: SkpFrame)
+IDM_86SPEAKBOARD	IDR_MAIN: Device > Sound > PC-9801-86 + Speak board	present:Settings > Sound > Board	SNDboard
+IDM_A20LINE	IDR_VIEW: Memory > A20 line	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_ABOUT	IDR_MAIN: Other > About...	present:NP2A > About NP2A	-
+IDM_ALLOWDRAGDROP	IDR_MAIN: Other > Allow drag and drop	not-applicable:NP2A always accepts images dropped on the window and the toolbar	settings-map: DRAGDROP
+IDM_ALLOWRESIZE	IDR_SYS: Allow resize	not-applicable:macOS windows always resize	-
+IDM_ALTENTER	IDR_MAIN: Other > Shortcut key > Alt+Enter	not-applicable:macOS shortcuts (Control-Command-F enters full screen)	settings-map: shortcut
+IDM_ALTF4	IDR_MAIN: Other > Shortcut key > Alt+F4	not-applicable:macOS shortcuts (Command-Q quits)	settings-map: shortcut
+IDM_AMD98	IDR_MAIN: Device > Sound > AMD-98	present:Settings > Sound > Board	SNDboard
+IDM_ASYNCCPU	IDR_MAIN: Screen > Dynamic CPU clock adjustment	missing	SUPPORT_ASYNC_CPU is not compiled (settings-map: gated:async-cpu)
+IDM_ASYNCCPU_LEVEL_MAX	IDR_MAIN: Screen > Dynamic CPU clock priority > Performance	missing	SUPPORT_ASYNC_CPU is not compiled (settings-map: gated:async-cpu)
+IDM_ASYNCCPU_LEVEL_MIN	IDR_MAIN: Screen > Dynamic CPU clock priority > Timing stability	missing	SUPPORT_ASYNC_CPU is not compiled (settings-map: gated:async-cpu)
+IDM_BACKGROUND	IDR_SYS: Background	present:Settings > General > Behavior > Pause when NP2A is in the background	backgrnd bit 0
+IDM_BEEPHIGH	IDR_MAIN: Device > Sound > Beep high	present:Settings > Sound > Beep > Beep volume	BEEP_vol
+IDM_BEEPLOW	IDR_MAIN: Device > Sound > Beep low	present:Settings > Sound > Beep > Beep volume	BEEP_vol
+IDM_BEEPMID	IDR_MAIN: Device > Sound > Beep mid	present:Settings > Sound > Beep > Beep volume	BEEP_vol
+IDM_BEEPOFF	IDR_MAIN: Device > Sound > Beep off	present:Settings > Sound > Beep > Beep volume	BEEP_vol
+IDM_BGSOUND	IDR_SYS: Background sound	present:Settings > General > Behavior > Mute when NP2A is in the background	backgrnd bit 1
+IDM_BMPSAVE	IDR_MAIN: Other > BMP save...	present:File > Save Screenshot…	PNG instead of BMP
+IDM_CALENDAR	IDR_MAIN: Other > Calendar...	present:Settings > Machine > Calendar	calendar, CAL_VOFS
+IDM_CHANGECLK_RESTORE	IDR_MAIN: Emulate > Change CPU Speed > Restore	missing	restores the configured multiplier after a change from this menu (np2_DynamicChangeClockMul); goes with IDM_CHANGECLK_*
+IDM_CHANGECLK_USER1	IDR_MAIN: Emulate > Change CPU Speed > (cpumullst entry 8, added by windows/menu.cpp)	missing	changes the CPU clock multiplier while the machine runs (np2_DynamicChangeClockMul, choices from the cpumullst ini list); NP2A changes it in Settings > Machine > Multiplier, applied at reset
+IDM_CHANGECLK_X16	IDR_MAIN: Emulate > Change CPU Speed > x16	missing	changes the CPU clock multiplier while the machine runs (np2_DynamicChangeClockMul, choices from the cpumullst ini list); NP2A changes it in Settings > Machine > Multiplier, applied at reset
+IDM_CHANGECLK_X2	IDR_MAIN: Emulate > Change CPU Speed > x2	missing	changes the CPU clock multiplier while the machine runs (np2_DynamicChangeClockMul, choices from the cpumullst ini list); NP2A changes it in Settings > Machine > Multiplier, applied at reset
+IDM_CHANGECLK_X30	IDR_MAIN: Emulate > Change CPU Speed > x30	missing	changes the CPU clock multiplier while the machine runs (np2_DynamicChangeClockMul, choices from the cpumullst ini list); NP2A changes it in Settings > Machine > Multiplier, applied at reset
+IDM_CHANGECLK_X42	IDR_MAIN: Emulate > Change CPU Speed > x42	missing	changes the CPU clock multiplier while the machine runs (np2_DynamicChangeClockMul, choices from the cpumullst ini list); NP2A changes it in Settings > Machine > Multiplier, applied at reset
+IDM_CHANGECLK_X52	IDR_MAIN: Emulate > Change CPU Speed > x52	missing	changes the CPU clock multiplier while the machine runs (np2_DynamicChangeClockMul, choices from the cpumullst ini list); NP2A changes it in Settings > Machine > Multiplier, applied at reset
+IDM_CHANGECLK_X62	IDR_MAIN: Emulate > Change CPU Speed > x62	missing	changes the CPU clock multiplier while the machine runs (np2_DynamicChangeClockMul, choices from the cpumullst ini list); NP2A changes it in Settings > Machine > Multiplier, applied at reset
+IDM_CHANGECLK_X8	IDR_MAIN: Emulate > Change CPU Speed > x8	missing	changes the CPU clock multiplier while the machine runs (np2_DynamicChangeClockMul, choices from the cpumullst ini list); NP2A changes it in Settings > Machine > Multiplier, applied at reset
+IDM_CHANGEFONT	IDR_MAIN: Emulate > Font...	present:Settings > General > Font file	fontfile
+IDM_CLOSE	IDR_CLOSE: Close	not-applicable:Close item of the key display and tool window system menus; macOS windows have a close button	-
+IDM_CONFIG	IDR_MAIN: Emulate > Configure...	present:NP2A > Settings…	Settings window panes
+IDM_COPYPASTE_COPYGVRAM	IDR_COPYPASTEPOPUP: Copy 98 Screen	present:Edit > Copy Screen	-
+IDM_COPYPASTE_COPYTVRAM	IDR_COPYPASTEPOPUP: Copy Text V-RAM	missing	copies the text screen (text VRAM) as text; goes with IDM_TXTSAVE
+IDM_COPYPASTE_COPYWABMEM	IDR_COPYPASTEPOPUP: Copy WAB Screen	present:Edit > Copy Screen	copies the picture the window shows, the accelerator output when it is on
+IDM_COPYPASTE_PASTE	IDR_MAIN: Device > Keyboard > Paste Clipboard Text | IDR_COPYPASTEPOPUP: Paste Text	present:Edit > Paste as Keystrokes	-
+IDM_CPUSAVE	IDR_CPUSAVE16: i286 save | IDR_CPUSAVE32: i386 save	missing	debug: writes a CPU status dump (debugsub_status)
+IDM_CPUSTABILIZER	IDR_MAIN: Screen > CPU clock stabilizer	not-applicable:clock stabiliser of the Windows frame loop	settings-map: CPUSTABF
+IDM_DEBUGUTY	IDR_SYSDEBUG: Debug utility	missing	debug utility
+IDM_DISPCLOCK	IDR_MAIN: Other > Clock disp	present:the status bar (View > Show Status Bar)	Windows shows the measured CPU clock in the title bar; NP2A shows the speed in percent
+IDM_DISPFRAME	IDR_MAIN: Other > Frame disp	present:the status bar (View > Show Status Bar)	frame rate
+IDM_DISPSYNC	IDR_MAIN: Screen > Disp vsync	present:Settings > Display > Emulated display > Draw the screen at the PC-98's vertical sync	DispSync
+IDM_EMULSPEED_100	IDR_MAIN: Emulate > Change Emulation Speed > x1 (Normal)	missing	runs the machine at a fixed fraction or multiple of real time (timing_setspeed, choices from the cpuspdlst ini list); NP2A has Machine > Speed > Normal and No Wait
+IDM_EMULSPEED_150	IDR_MAIN: Emulate > Change Emulation Speed > x1.5	missing	runs the machine at a fixed fraction or multiple of real time (timing_setspeed, choices from the cpuspdlst ini list); NP2A has Machine > Speed > Normal and No Wait
+IDM_EMULSPEED_200	IDR_MAIN: Emulate > Change Emulation Speed > x2	missing	runs the machine at a fixed fraction or multiple of real time (timing_setspeed, choices from the cpuspdlst ini list); NP2A has Machine > Speed > Normal and No Wait
+IDM_EMULSPEED_400	IDR_MAIN: Emulate > Change Emulation Speed > x4	missing	runs the machine at a fixed fraction or multiple of real time (timing_setspeed, choices from the cpuspdlst ini list); NP2A has Machine > Speed > Normal and No Wait
+IDM_EMULSPEED_50	IDR_MAIN: Emulate > Change Emulation Speed > x0.5	missing	runs the machine at a fixed fraction or multiple of real time (timing_setspeed, choices from the cpuspdlst ini list); NP2A has Machine > Speed > Normal and No Wait
+IDM_EMULSPEED_75	IDR_MAIN: Emulate > Change Emulation Speed > x0.75	missing	runs the machine at a fixed fraction or multiple of real time (timing_setspeed, choices from the cpuspdlst ini list); NP2A has Machine > Speed > Normal and No Wait
+IDM_EMULSPEED_800	IDR_MAIN: Emulate > Change Emulation Speed > x8	missing	runs the machine at a fixed fraction or multiple of real time (timing_setspeed, choices from the cpuspdlst ini list); NP2A has Machine > Speed > Normal and No Wait
+IDM_EMULSPEED_USER1	IDR_MAIN: Emulate > Change Emulation Speed > (cpuspdlst entry 8, added by windows/menu.cpp)	missing	runs the machine at a fixed fraction or multiple of real time (timing_setspeed, choices from the cpuspdlst ini list); NP2A has Machine > Speed > Normal and No Wait
+IDM_EMULSPEED_USER2	IDR_MAIN: Emulate > Change Emulation Speed > (cpuspdlst entry 9, added by windows/menu.cpp)	missing	runs the machine at a fixed fraction or multiple of real time (timing_setspeed, choices from the cpuspdlst ini list); NP2A has Machine > Speed > Normal and No Wait
+IDM_EXIT	IDR_MAIN: Emulate > Exit	present:NP2A > Quit NP2A	-
+IDM_F12COMMA	IDR_MAIN: Device > Keyboard > F12 = tenkey [ , ]	present:Settings > Input > Keyboard > F12 key	F12_COPY (AppPreferences.f12Key)
+IDM_F12COPY	IDR_MAIN: Device > Keyboard > F12 = Copy	present:Settings > Input > Keyboard > F12 key	F12_COPY (AppPreferences.f12Key)
+IDM_F12EQU	IDR_MAIN: Device > Keyboard > F12 = tenkey [=]	present:Settings > Input > Keyboard > F12 key	F12_COPY (AppPreferences.f12Key)
+IDM_F12MOUSE	IDR_MAIN: Device > Keyboard > F12 = Mouse	present:Settings > Input > Keyboard > F12 key	F12_COPY (AppPreferences.f12Key)
+IDM_F12NOWAIT	IDR_MAIN: Device > Keyboard > F12 = No wait	present:Settings > Input > Keyboard > F12 key	F12_COPY (AppPreferences.f12Key)
+IDM_F12NOWAIT2	IDR_MAIN: Device > Keyboard > F12 = No wait(toggle)	present:Settings > Input > Keyboard > F12 key	F12_COPY (AppPreferences.f12Key)
+IDM_F12STOP	IDR_MAIN: Device > Keyboard > F12 = Stop	present:Settings > Input > Keyboard > F12 key	F12_COPY (AppPreferences.f12Key)
+IDM_F12WABRELAY	IDR_MAIN: Device > Keyboard > F12 = WAB relay SW	missing	F12 switches the display relay between the window accelerator and the PC-98 screen; Settings > Input > Keyboard > F12 key lacks this choice
+IDM_FASTMEMCHK	IDR_MAIN: Other > Fast memcheck	present:Settings > Machine > Start-up > Fast memory check	memckspd
+IDM_FDD1EJECT	IDR_FDD1MENU: FDD1 > Eject	present:Drives > FDD n > Eject (toolbar)	-
+IDM_FDD1OPEN	IDR_FDD1MENU: FDD1 > Open...	present:Drives > FDD n > Open… (toolbar)	-
+IDM_FDD1_LIST_DIRNAME	IDR_FDD1MENU to IDR_FDD4MENU: FDDn > (name of the folder of the current image, disabled; added by windows/sysmng.cpp, one id per drive)	missing	heading of the image list; goes with IDM_FDD1_LIST_ID0
+IDM_FDD1_LIST_ID0	IDR_FDD1MENU to IDR_FDD4MENU: FDDn > (images with the same extension in the folder of the current image; added by windows/sysmng.cpp, FDDMENU_ITEMS_MAX ids per drive)	missing	switches to another image of the same folder; Drives > FDD n > Open Recent lists recently used images, and the App Sandbox gives NP2A access to no other file of the folder unless the user chooses it
+IDM_FDD2EJECT	IDR_FDD2MENU: FDD2 > Eject	present:Drives > FDD n > Eject (toolbar)	-
+IDM_FDD2OPEN	IDR_FDD2MENU: FDD2 > Open...	present:Drives > FDD n > Open… (toolbar)	-
+IDM_FDD3EJECT	IDR_FDD3MENU: FDD3 > Eject	present:Drives > FDD n > Eject (toolbar)	-
+IDM_FDD3OPEN	IDR_FDD3MENU: FDD3 > Open...	present:Drives > FDD n > Open… (toolbar)	-
+IDM_FDD4EJECT	IDR_FDD4MENU: FDD4 > Eject	present:Drives > FDD n > Eject (toolbar)	-
+IDM_FDD4OPEN	IDR_FDD4MENU: FDD4 > Open...	present:Drives > FDD n > Open… (toolbar)	-
+IDM_FIXBEEPOFFSET	IDR_MAIN: Device > Sound > Fix beep PCM offset	present:Settings > Sound > Beep > Correct the offset of the PCM beep	NBEEPOFS
+IDM_FLAGLOAD0	IDR_STAT: Stat > Load 0	present:Machine > Load State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGLOAD1	IDR_STAT: Stat > Load 1	present:Machine > Load State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGLOAD2	IDR_STAT: Stat > Load 2	present:Machine > Load State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGLOAD3	IDR_STAT: Stat > Load 3	present:Machine > Load State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGLOAD4	IDR_STAT: Stat > Load 4	present:Machine > Load State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGLOAD5	IDR_STAT: Stat > Load 5	present:Machine > Load State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGLOAD6	IDR_STAT: Stat > Load 6	present:Machine > Load State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGLOAD7	IDR_STAT: Stat > Load 7	present:Machine > Load State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGLOAD8	IDR_STAT: Stat > Load 8	present:Machine > Load State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGLOAD9	IDR_STAT: Stat > Load 9	present:Machine > Load State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGSAVE0	IDR_STAT: Stat > Save 0	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGSAVE1	IDR_STAT: Stat > Save 1	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGSAVE2	IDR_STAT: Stat > Save 2	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGSAVE3	IDR_STAT: Stat > Save 3	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGSAVE4	IDR_STAT: Stat > Save 4	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGSAVE5	IDR_STAT: Stat > Save 5	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGSAVE6	IDR_STAT: Stat > Save 6	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGSAVE7	IDR_STAT: Stat > Save 7	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGSAVE8	IDR_STAT: Stat > Save 8	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FLAGSAVE9	IDR_STAT: Stat > Save 9	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
+IDM_FPU64	IDR_MAIN: Device > FPU > 64bit Double Precision FPU	present:Settings > Machine > FPU	FPU_TYPE
+IDM_FPU64INT	IDR_MAIN: Device > FPU > 64bit Double Precision FPU + INT64 Load/Store	present:Settings > Machine > FPU	FPU_TYPE
+IDM_FPU80	IDR_MAIN: Device > FPU > 80bit Extended Precision FPU (recommended)	present:Settings > Machine > FPU	FPU_TYPE
+IDM_FULLSCREEN	IDR_MAIN: Screen > Fullscreen	present:View > Enter Full Screen	macOS full screen; Settings > Display > Presentation
+IDM_HELP	IDR_MAIN: Other > Help...	missing	opens the np2.chm help file; NP2A ships no help book (README.md documents it)
+IDM_HOSTDRVOPT	IDR_MAIN: Device > Hostdrv option...	present:Settings > Devices > Shared folder	use_hdrv, hdrvroot
+IDM_IDE0EJECT	IDR_IDEMENU: IDE #0 > Remove | IDR_SASIMENU: SASI #0 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	also SASI #0 and #1 on machines with SASI
+IDM_IDE0OPEN	IDR_IDEMENU: IDE #0 > Open... | IDR_SASIMENU: SASI #0 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	also SASI #0 and #1 on machines with SASI
+IDM_IDE0PHYSICALDRV_ID0	IDR_IDEMENU: IDE #n > Physical Drive A: to Z: (added by windows/np2.cpp for CD-ROM units)	not-applicable:macOS gives applications no access to raw disc devices	windows/np2.cpp lists host optical drives A: to Z: from this id on (26 per IDE unit); use a disc image (Drives > CD-ROM > Open…)
+IDM_IDE0STATE	IDR_IDEMENU: IDE #0 > (image name, set at run time) | IDR_SASIMENU: SASI #0 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	also SASI #0 and #1 on machines with SASI
+IDM_IDE1EJECT	IDR_IDEMENU: IDE #1 > Remove | IDR_SASIMENU: SASI #1 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	also SASI #0 and #1 on machines with SASI
+IDM_IDE1OPEN	IDR_IDEMENU: IDE #1 > Open... | IDR_SASIMENU: SASI #1 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	also SASI #0 and #1 on machines with SASI
+IDM_IDE1STATE	IDR_IDEMENU: IDE #1 > (image name, set at run time) | IDR_SASIMENU: SASI #1 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	also SASI #0 and #1 on machines with SASI
+IDM_IDE2EJECT	IDR_IDEMENU: IDE #2 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	-
+IDM_IDE2OPEN	IDR_IDEMENU: IDE #2 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	-
+IDM_IDE2STATE	IDR_IDEMENU: IDE #2 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	-
+IDM_IDE3EJECT	IDR_IDEMENU: IDE #3 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	-
+IDM_IDE3OPEN	IDR_IDEMENU: IDE #3 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	-
+IDM_IDE3STATE	IDR_IDEMENU: IDE #3 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	-
+IDM_IDEOPT	IDR_IDEMENU: IDE option...	present:Drives > Drive Settings…; Settings > Drives > IDE Options…	-
+IDM_ITFWORK	IDR_MAIN: Other > ITF work	present:Settings > Machine > Start-up > Run the BIOS start-up test (ITF)	ITF_WORK
+IDM_JASTSOUND	IDR_MAIN: Device > Sound > JastSound	missing	the LPT DAC path is Windows frontend code (settings-map: gated:jastsound)
+IDM_JOY1	IDR_MAIN: Device > Keyboard > JoyKey-1	present:Machine > Keyboard Mode; Settings > Input > Keyboard	KEY_MODE
+IDM_JOY2	IDR_MAIN: Device > Keyboard > JoyKey-2	present:Machine > Keyboard Mode; Settings > Input > Keyboard	KEY_MODE
+IDM_JOYX	IDR_MAIN: Other > Joy reverse	present:Settings > Input > Game controller > Swap the joystick buttons	btn_MODE
+IDM_KDISPFM	IDR_KEYDISP: Module > FM	missing	menu of the key display window; goes with IDM_KEYDISP
+IDM_KDISPMIDI	IDR_KEYDISP: Module > MIDI	missing	menu of the key display window; goes with IDM_KEYDISP
+IDM_KEY	IDR_MAIN: Device > Keyboard > Keyboard	present:Machine > Keyboard Mode; Settings > Input > Keyboard	KEY_MODE
+IDM_KEYDISP	IDR_SYSKEYDISP: Key display	missing	key display window (settings-map: gated:keydisp)
+IDM_LOADVMCFG	IDR_MAIN: Emulate > Load VM config...	present:File > Import Settings…	NP2A imports its own settings file, not a Windows .npcfg file
+IDM_MATE_X_PCM	IDR_MAIN: Device > Sound > Mate-X PCM	present:Settings > Sound > Board	SNDboard
+IDM_MEM10246	IDR_MAIN: Device > Memory > 1024.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM116	IDR_MAIN: Device > Memory > 11.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM1206	IDR_MAIN: Device > Memory > 120.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM136	IDR_MAIN: Device > Memory > 13.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM16	IDR_MAIN: Device > Memory > 1.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM166	IDR_MAIN: Device > Memory > 16.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM2306	IDR_MAIN: Device > Memory > 230.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM326	IDR_MAIN: Device > Memory > 32.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM36	IDR_MAIN: Device > Memory > 3.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM5126	IDR_MAIN: Device > Memory > 512.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM640	IDR_MAIN: Device > Memory > 640KB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM646	IDR_MAIN: Device > Memory > 64.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEM76	IDR_MAIN: Device > Memory > 7.6MB	present:Settings > Machine > Memory	ExMemory
+IDM_MEMDBG32	IDR_SYSDEBUG32: Memory debug	missing	debug utility
+IDM_MEMORYDUMP	IDR_SYSDEBUG: Memory dump	missing	debug utility
+IDM_MEMORYDUMPALL	IDR_SYSDEBUG: Full Memory dump	missing	debug utility
+IDM_MIDIPANIC	IDR_MAIN: Device > MIDI panic	missing	silences host MIDI output; NP2A has no host MIDI backend (settings-map: gated:midi-host)
+IDM_MOUSE	IDR_MAIN: Device > Mouse > Mouse Capture	present:Machine > Capture Mouse (toolbar; an F12 key choice)	-
+IDM_MOUSE10X	IDR_MAIN: Device > Mouse > x1.0	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
+IDM_MOUSE15X	IDR_MAIN: Device > Mouse > x1.5	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
+IDM_MOUSE20X	IDR_MAIN: Device > Mouse > x2.0	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
+IDM_MOUSE30X	IDR_MAIN: Device > Mouse > x3.0	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
+IDM_MOUSED2X	IDR_MAIN: Device > Mouse > x1/2	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
+IDM_MOUSED3X	IDR_MAIN: Device > Mouse > x1/3	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
+IDM_MOUSED4X	IDR_MAIN: Device > Mouse > x1/4	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
+IDM_MOUSENC	IDR_MAIN: Device > Mouse > Non-capture Control	missing	needs absolute pointer tracking (settings-map: gated:mouse-without-capture)
+IDM_MOUSERAW	IDR_MAIN: Device > Mouse > Raw Input Mode	not-applicable:macOS delivers raw mouse deltas	settings-map: RAWMOUSE
+IDM_MOUSEWHEEL2MSPDCTL	IDR_MAIN: Device > Mouse > Mouse Wheel Action (+Ctrl or Shift) > Change Mouse Speed	present:Settings > Input > Scroll wheel with Control or Shift	WHEELAC2
+IDM_MOUSEWHEEL2NONE	IDR_MAIN: Device > Mouse > Mouse Wheel Action (+Ctrl or Shift) > None	present:Settings > Input > Scroll wheel with Control or Shift	WHEELAC2
+IDM_MOUSEWHEEL2ROLLUPDOWN	IDR_MAIN: Device > Mouse > Mouse Wheel Action (+Ctrl or Shift) > Roll Up/Down Key	present:Settings > Input > Scroll wheel with Control or Shift	WHEELAC2
+IDM_MOUSEWHEEL2UPDOWN	IDR_MAIN: Device > Mouse > Mouse Wheel Action (+Ctrl or Shift) > Up/Down Arrow Key	present:Settings > Input > Scroll wheel with Control or Shift	WHEELAC2
+IDM_MOUSEWHEEL2VOLCTL	IDR_MAIN: Device > Mouse > Mouse Wheel Action (+Ctrl or Shift) > Change Volume	present:Settings > Input > Scroll wheel with Control or Shift	WHEELAC2
+IDM_MOUSEWHEELMSPDCTL	IDR_MAIN: Device > Mouse > Mouse Wheel Action > Change Mouse Speed	present:Settings > Input > Scroll wheel	WHEELACT
+IDM_MOUSEWHEELNONE	IDR_MAIN: Device > Mouse > Mouse Wheel Action > None	present:Settings > Input > Scroll wheel	WHEELACT
+IDM_MOUSEWHEELROLLUPDOWN	IDR_MAIN: Device > Mouse > Mouse Wheel Action > Roll Up/Down Key	present:Settings > Input > Scroll wheel	WHEELACT
+IDM_MOUSEWHEELUPDOWN	IDR_MAIN: Device > Mouse > Mouse Wheel Action > Up/Down Arrow Key	present:Settings > Input > Scroll wheel	WHEELACT
+IDM_MOUSEWHEELVOLCTL	IDR_MAIN: Device > Mouse > Mouse Wheel Action > Change Volume	present:Settings > Input > Scroll wheel	WHEELACT
+IDM_MPUPC98	IDR_MAIN: Device > MIDI option...	present:Settings > Devices > MIDI boards	no host MIDI devices (settings-map: gated:midi-host)
+IDM_MSRAPID	IDR_MAIN: Other > Mouse rapid	present:Settings > Input > Mouse > Rapid fire for the mouse buttons	MS_RAPID
+IDM_MULTIMEDIAORCHESTRA	IDR_MAIN: Device > Sound > Multimedia Orchestra	present:Settings > Sound > Board	SNDboard
+IDM_NETOPT	IDR_MAIN: Device > Network option...	not-applicable:LGY-98 and TAP networking are not compiled (check-licenses forbids them)	settings-map: gated:network
+IDM_NEWDISKFD	IDR_MAIN: Emulate > New disk > Floppy disk image...	present:File > New Disk Image… (Floppy Disk)	-
+IDM_NEWDISKHD	IDR_MAIN: Emulate > New disk > Hard disk image...	present:File > New Disk Image… (Hard Disk); Drives > New Hard Disk Image…	-
+IDM_NOSOUND	IDR_MAIN: Device > Sound > Disable boards	present:Settings > Sound > Board (None)	SNDboard
+IDM_NOWAIT	IDR_MAIN: Screen > No wait	present:Machine > Speed > No Wait	s_NOWAIT; also an F12 key choice
+IDM_PARALLEL_ENDPRINTJOB	IDR_MAIN: Device > Finish Current Print Job	missing	ends the job of the printer emulation; NP2A has no printer emulation (settings-map: gated:printer)
+IDM_PAUSE	IDR_MAIN: Emulate > Pause	present:Machine > Pause (toolbar Run/Pause)	-
+IDM_PC9801_118	IDR_MAIN: Device > Sound > PC-9801-118	present:Settings > Sound > Board	SNDboard
+IDM_PC9801_118_SB16	IDR_MAIN: Device > Sound > PC-9801-118 + Sound Blaster 16	present:Settings > Sound > Board	SNDboard
+IDM_PC9801_14	IDR_MAIN: Device > Sound > PC-9801-14	present:Settings > Sound > Board	SNDboard
+IDM_PC9801_26K	IDR_MAIN: Device > Sound > PC-9801-26K	present:Settings > Sound > Board	SNDboard
+IDM_PC9801_26_86	IDR_MAIN: Device > Sound > PC-9801-26K + 86	present:Settings > Sound > Board	SNDboard
+IDM_PC9801_86	IDR_MAIN: Device > Sound > PC-9801-86	present:Settings > Sound > Board	SNDboard
+IDM_PC9801_86_118	IDR_MAIN: Device > Sound > PC-9801-86 + 118(B460)	present:Settings > Sound > Board	SNDboard
+IDM_PC9801_86_118_SB16	IDR_MAIN: Device > Sound > PC-9801-86 + 118(B460) + Sound Blaster 16	present:Settings > Sound > Board	SNDboard
+IDM_PC9801_86_CB	IDR_MAIN: Device > Sound > PC-9801-86 + Chibi-oto	present:Settings > Sound > Board	SNDboard
+IDM_PC9801_86_SB16	IDR_MAIN: Device > Sound > PC-9801-86 + Sound Blaster 16	present:Settings > Sound > Board	SNDboard
+IDM_PC9801_86_WSS	IDR_MAIN: Device > Sound > PC-9801-86 + Mate-X PCM(B460)	present:Settings > Sound > Board	SNDboard
+IDM_PC9801_86_WSS_SB16	IDR_MAIN: Device > Sound > PC-9801-86 + Mate-X PCM(B460) + Sound Blaster 16	present:Settings > Sound > Board	SNDboard
+IDM_PCIOPT	IDR_MAIN: Device > PCI option...	present:Settings > Machine > PCI	USE98PCI, PCI_PCMC
+IDM_PX1	IDR_PXMENU: Otomi x2	present:Settings > Sound > Board	SNDboard
+IDM_PX2	IDR_PXMENU: Otomi x2 + 86	present:Settings > Sound > Board	SNDboard
+IDM_RAPID	IDR_MAIN: Other > Joy rapid	present:Settings > Input > Game controller > Rapid fire for the joystick buttons	btnRAPID
+IDM_RASTER	IDR_MAIN: Screen > Real palettes	present:Settings > Display > Emulated display > Palette changes during a frame (raster palettes)	Real_Pal
+IDM_RELOAD	IDR_VIEW: Edit > Reload	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_RESET	IDR_MAIN: Emulate > Reset	present:Machine > Reset… (toolbar Reset)	-
+IDM_RESTOREBORDER	IDR_SYS: Restore window border	not-applicable:borderless window mode of the Windows frontend	-
+IDM_ROLLEFT	IDR_MAIN: Screen > Left rotated	missing	rotates the screen by 90 degrees (vertical games)
+IDM_ROLNORMAL	IDR_MAIN: Screen > Normal	missing	NP2A always shows the screen unrotated; goes with IDM_ROLLEFT and IDM_ROLRIGHT
+IDM_ROLRIGHT	IDR_MAIN: Screen > Right rotated	missing	rotates the screen by 90 degrees (vertical games)
+IDM_S98LOGGING	IDR_MAIN: Other > S98 logging...	missing	records the sound chip register writes to an S98 file (sound/s98.c is compiled: SUPPORT_S98)
+IDM_SAVEVMCFG	IDR_MAIN: Emulate > Save VM config...	present:File > Export Settings…	NP2A exports its own settings file, not a Windows .npcfg file
+IDM_SB16	IDR_MAIN: Device > Sound > Sound Blaster 16	present:Settings > Sound > Board	SNDboard
+IDM_SCREENCENTER	IDR_SYS: Centering	not-applicable:macOS window management	moves the window to the centre of the screen; macOS places and tiles windows itself
+IDM_SCREENOPT	IDR_MAIN: Screen > Screen option...	present:Settings > Display	-
+IDM_SCRNMUL10	IDR_SYS: 800x500(x1.25)	not-applicable:the window resizes freely (View > Fit to Screen fills the screen)	fixed window scale (settings-map: SCRN_MUL)
+IDM_SCRNMUL12	IDR_SYS: 960x600(x1.5)	not-applicable:the window resizes freely (View > Fit to Screen fills the screen)	fixed window scale (settings-map: SCRN_MUL)
+IDM_SCRNMUL16	IDR_SYS: 1280x800(x2)	present:View > Double Size	-
+IDM_SCRNMUL24	IDR_SYS: 1920x1200(x3)	present:View > Triple Size	-
+IDM_SCRNMUL32	IDR_SYS: 2560x1600(x4)	not-applicable:the window resizes freely (View > Fit to Screen fills the screen)	fixed window scale (settings-map: SCRN_MUL)
+IDM_SCRNMUL4	IDR_SYS: 320x200(x0.5)	not-applicable:the window resizes freely (View > Fit to Screen fills the screen)	fixed window scale (settings-map: SCRN_MUL)
+IDM_SCRNMUL6	IDR_SYS: 480x300(x0.75)	not-applicable:the window resizes freely (View > Fit to Screen fills the screen)	fixed window scale (settings-map: SCRN_MUL)
+IDM_SCRNMUL8	IDR_SYS: 640x400(x1)	present:View > Actual Size	-
+IDM_SCSI0EJECT	IDR_SCSIMENU: SCSI #0 > Remove	present:Drives > SCSI #n > Remove; Settings > Drives	-
+IDM_SCSI0OPEN	IDR_SCSIMENU: SCSI #0 > Open...	present:Drives > SCSI #n > Open…; Settings > Drives	-
+IDM_SCSI0STATE	IDR_SCSIMENU: SCSI #0 > (image name, set at run time)	present:Drives > SCSI #n (shows the image name)	-
+IDM_SCSI1EJECT	IDR_SCSIMENU: SCSI #1 > Remove	present:Drives > SCSI #n > Remove; Settings > Drives	-
+IDM_SCSI1OPEN	IDR_SCSIMENU: SCSI #1 > Open...	present:Drives > SCSI #n > Open…; Settings > Drives	-
+IDM_SCSI1STATE	IDR_SCSIMENU: SCSI #1 > (image name, set at run time)	present:Drives > SCSI #n (shows the image name)	-
+IDM_SCSI2EJECT	IDR_SCSIMENU: SCSI #2 > Remove	present:Drives > SCSI #n > Remove; Settings > Drives	-
+IDM_SCSI2OPEN	IDR_SCSIMENU: SCSI #2 > Open...	present:Drives > SCSI #n > Open…; Settings > Drives	-
+IDM_SCSI2STATE	IDR_SCSIMENU: SCSI #2 > (image name, set at run time)	present:Drives > SCSI #n (shows the image name)	-
+IDM_SCSI3EJECT	IDR_SCSIMENU: SCSI #3 > Remove	present:Drives > SCSI #n > Remove; Settings > Drives	-
+IDM_SCSI3OPEN	IDR_SCSIMENU: SCSI #3 > Open...	present:Drives > SCSI #n > Open…; Settings > Drives	-
+IDM_SCSI3STATE	IDR_SCSIMENU: SCSI #3 > (image name, set at run time)	present:Drives > SCSI #n (shows the image name)	-
+IDM_SEEKSND	IDR_MAIN: Device > Sound > Seek sound	missing	drive seek sounds go through soundmng_pcmplay, which the port does not implement (settings-map: gated:pcm-playback)
+IDM_SEGCS	IDR_VIEW: Edit > Seg = CS	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_SEGDS	IDR_VIEW: Edit > Seg = DS	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_SEGES	IDR_VIEW: Edit > Seg = ES	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_SEGSS	IDR_VIEW: Edit > Seg = SS	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_SEGTEXT	IDR_VIEW: Edit > Seg = TEXT	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_SENDCAD	IDR_MAIN: Device > Keyboard > Send Ctrl+Alt+Del	present:Machine > Send Key > CTRL+GRPH+DEL	added in round 5: the keys windows/np2.cpp sends (GRPH, CTRL, DEL)
+IDM_SERIAL1	IDR_MAIN: Device > Serial/Parallel option...	present:Settings > Devices > Serial ports	PC-9861K board; host serial and parallel ports are not implemented (settings-map: gated:serial-host, gated:printer)
+IDM_SETSEG	IDR_VIEW: Edit > Enter address...	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_SLOWMOUSE	IDR_MAIN: Device > Mouse > Limit Max Mouse Speed	present:Settings > Input > Mouse > Limit the mouse's top speed	SLOWMOUS
+IDM_SNAPENABLE	IDR_SYS: Window snap	not-applicable:macOS window management	settings-map: Win_Snap
+IDM_SNDOPT	IDR_MAIN: Device > Sound option...	present:Settings > Sound	-
+IDM_SOFTKBD	IDR_SYSSOFTKBD: Soft keyboard	missing	on-screen PC-98 keyboard; Machine > Send Key sends the keys a Mac keyboard lacks
+IDM_SOFTKBD_X1	IDR_SOFTKBD_SYS: x1 size	missing	size of the soft keyboard window; goes with IDM_SOFTKBD
+IDM_SOFTKBD_X2	IDR_SOFTKBD_SYS: x2 size	missing	size of the soft keyboard window; goes with IDM_SOFTKBD
+IDM_SOFTKBD_X3	IDR_SOFTKBD_SYS: x3 size	missing	size of the soft keyboard window; goes with IDM_SOFTKBD
+IDM_SOUNDORCHESTRA	IDR_MAIN: Device > Sound > Sound Orchestra	present:Settings > Sound > Board	SNDboard
+IDM_SOUNDORCHESTRAV	IDR_MAIN: Device > Sound > Sound Orchestra-V	present:Settings > Sound > Board	SNDboard
+IDM_SPARKBOARD	IDR_MAIN: Device > Sound > Spark board	present:Settings > Sound > Board	SNDboard
+IDM_SPEAKBOARD	IDR_MAIN: Device > Sound > Speak board	present:Settings > Sound > Board	SNDboard
+IDM_SWAPPAGEUPDOWN	IDR_MAIN: Device > Keyboard > Swap PageUp/PageDown	present:Settings > Input > Keyboard > Page Up is ROLL DOWN, Page Down is ROLL UP	xrollkey (AppPreferences.swapPageKeys)
+IDM_SYSKHOOK	IDR_MAIN: Device > Keyboard > System Key Hook	not-applicable:low-level Windows key hook	settings-map: SYSKHOOK
+IDM_TOOLWIN	IDR_SYS: Tool window	not-applicable:the toolbar and the status bar	settings-map: toolwind
+IDM_TOOL_SKINDEF	IDR_TOOLWIN: Skins > <Base Skin>	not-applicable:skins of the tool window	settings-map: SkinFile
+IDM_TOOL_SKINMRU	IDR_TOOLWIN: Skins > (recent skins; added by windows/subwnd/toolwnd.cpp, four ids)	not-applicable:skins of the tool window	settings-map: SkinMRU0-3
+IDM_TOOL_SKINSEL	IDR_TOOLWIN: Skins > Select Skin...	not-applicable:skins of the tool window	settings-map: SkinFile
+IDM_TRACE_CLEAR	IDR_TRACE: Clear	not-applicable:trace window of developer (TRACE) builds only	windows/misc/trace.cpp is inside #ifdef TRACE
+IDM_TRACE_ENABLE	IDR_TRACE: Enable	not-applicable:trace window of developer (TRACE) builds only	windows/misc/trace.cpp is inside #ifdef TRACE
+IDM_TRACE_FILEOUT	IDR_TRACE: File out	not-applicable:trace window of developer (TRACE) builds only	windows/misc/trace.cpp is inside #ifdef TRACE
+IDM_TRACE_TRACE	IDR_TRACE: TRACE	not-applicable:trace window of developer (TRACE) builds only	windows/misc/trace.cpp is inside #ifdef TRACE
+IDM_TRACE_VERBOSE	IDR_TRACE: VERBOSE	not-applicable:trace window of developer (TRACE) builds only	windows/misc/trace.cpp is inside #ifdef TRACE
+IDM_TXTSAVE	IDR_MAIN: Other > TXT save...	missing	saves the text screen (text VRAM) as a text file
+IDM_USENUMLOCK	IDR_MAIN: Device > Keyboard > Use NumLock key	not-applicable:Mac keyboards have no NumLock state	settings-map: usenlock
+IDM_USERKEY1	IDR_MAIN: Device > Keyboard > F12 = User1	present:Settings > Input > Keyboard > F12 key	F12_COPY (AppPreferences.f12Key)
+IDM_USERKEY2	IDR_MAIN: Device > Keyboard > F12 = User2	present:Settings > Input > Keyboard > F12 key	F12_COPY (AppPreferences.f12Key)
+IDM_VIEWMODE1MB	IDR_VIEW: Mode > Main memory dump	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_VIEWMODEASM	IDR_VIEW: Mode > Unassemble	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_VIEWMODELOCK	IDR_VIEW: Mode > Lock	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_VIEWMODEREG	IDR_VIEW: Mode > Register	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_VIEWMODESEG	IDR_VIEW: Mode > Dump segment	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_VIEWMODESND	IDR_VIEW: Mode > Sound register	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_VIEWWINALLCLOSE	IDR_VIEW: System > All close	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_VIEWWINCLOSE	IDR_VIEW: System > Close	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_VIEWWINNEW	IDR_VIEW: System > New window	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_VRAM0	IDR_VIEW: Memory > VRAM page0	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_VRAM1	IDR_VIEW: Memory > VRAM page1	missing	menu of the debug utility viewer window; goes with IDM_DEBUGUTY
+IDM_WABOPT	IDR_MAIN: Device > Window Accelerator option...	present:Settings > Display > Window accelerator > Window Accelerator Options…	-
+IDM_WABSYSMENU_HALFTONE	IDR_WABSYSMENU: Halftone Rendering	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend (View > Filter and View > Actual Size apply to the main window)
+IDM_WABSYSMENU_RESETSIZE	IDR_WABSYSMENU: Reset Window Size	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend (View > Filter and View > Actual Size apply to the main window)
+IDM_WAVEREC	IDR_WAVEREC: Wave record	missing	records the sound output to a WAV file (windows/menu.cpp inserts it when SUPPORT_WAVEREC is defined)
+IDM_WAVESTAR	IDR_MAIN: Device > Sound > WaveStar	present:Settings > Sound > Board	SNDboard
+IDM_WINDOW	IDR_MAIN: Screen > Window	present:View > Exit Full Screen	macOS full screen
+IDM_WSS_SB16	IDR_MAIN: Device > Sound > Mate-X PCM + Sound Blaster 16	present:Settings > Sound > Board	SNDboard
+IDM_XCTRL	IDR_MAIN: Device > Keyboard > mechanical CTRL	present:Machine > Keyboard Mode > SHIFT, CTRL, GRPH Locks When Pressed; Settings > Input > Keyboard	XSHIFT
+IDM_XGRPH	IDR_MAIN: Device > Keyboard > mechanical GRPH	present:Machine > Keyboard Mode > SHIFT, CTRL, GRPH Locks When Pressed; Settings > Input > Keyboard	XSHIFT
+IDM_XSHIFT	IDR_MAIN: Device > Keyboard > mechanical SHIFT	present:Machine > Keyboard Mode > SHIFT, CTRL, GRPH Locks When Pressed; Settings > Input > Keyboard	XSHIFT

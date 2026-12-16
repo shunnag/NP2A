@@ -293,8 +293,9 @@ static BOOL is_phantom_scsi_message(const char *msg)
 
 void np2a_port_msgbox(const char *title, const char *msg)
 {
-	if (is_phantom_scsi_message(msg)) {
+	if (is_phantom_scsi_message(msg) || np2a_exit_pending) {
 		return;
 	}
+	np2a_msgbox_count++;
 	np2a_post_message(NP2A_MESSAGE_WARNING, title ? title : "", msg ? msg : "");
 }
