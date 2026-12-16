@@ -49,6 +49,18 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+This licence also covers what NP2A's own port layer transcribes from NP2kai's
+Windows frontend, which has no licence header of its own:
+`Sources/NP2Core/port/np2a_cpu_presets.c` holds the CPU types of
+`windows/dialog/d_config.cpp` (`s_cputype`, `SetCpuTypeIndex()` and
+`GetCpuTypeIndex()`) with their names from `windows/resources/1252/np2.rc`,
+and the setting table in `Sources/NP2Core/port/np2a_ini.c` takes value ranges
+and choices from `windows/ini.cpp` and the dialogs in `windows/dialog/`.
+`Sources/NP2Kit/Library/MachineSettings.swift` likewise offers the memory
+sizes of the Memory menu (`windows/menu.cpp`) and the clock multipliers
+(`s_mulval`) and sample rates (`s_nSamplingRate`) of
+`windows/dialog/d_config.cpp`.
+
 ## AZO (NP2kai)
 
 From `LICENSE` at the root of the NP2kai tree:

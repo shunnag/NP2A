@@ -1,5 +1,6 @@
-# Package CI: the upstream, licence and port-contract checks, then the Swift
-# package build and tests, on the self-hosted Apple silicon runners.
+# Package CI: the upstream, licence, port-contract and settings-map checks,
+# then the Swift package build and tests, on the self-hosted Apple silicon
+# runners.
 #
 # TODO: build and test the macOS app (NP2A.xcodeproj) in CI as well; for now
 # it is built and self-tested locally.
@@ -50,6 +51,9 @@ jobs:
 
       - name: Scripts/port-contract (must be up to date)
         run: Scripts/port-contract --check
+
+      - name: Scripts/check-settings-map
+        run: Scripts/check-settings-map
 
       - name: swift build
         run: swift build

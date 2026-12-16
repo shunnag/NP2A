@@ -38,6 +38,12 @@
 #include <font/font.h>
 #include <vram/palettes.h>
 #include <vram/scrndraw.h>
+#include <vram/dispsync.h>
+#include <sound/tms3631.h>
+#include <sound/fmgen/fmgen_fmgwrap.h>
+#include <math.h>
+#include <timemng.h>
+#include <calendar.h>
 #if defined(SUPPORT_WAB)
 #include <wab/wab.h>
 #endif
@@ -313,6 +319,44 @@ static void disconnect_phantom_scsi_units(void)
 #endif
 }
 
+/*
+ * DIP and memory switch edits. The guest changes both (the memory switches
+ * live in guest memory, the DIP switches in pccore.dipsw), and
+ * pccore_cfgupdate() copies the guest's values into np2cfg before a save,
+ * a reset and termination, and inside pccore_exec() before a reset the guest
+ * starts. An edit through np2a_setting_set() is kept here until np2a_reset()
+ * applies it, and put back into np2cfg after every pccore_cfgupdate(), so it
+ * is what np2a.ini gets until then. A reset the guest starts runs with the
+ * guest's values; the edit stays pending for the next np2a_reset().
+ */
+static UINT8 s_pending_dipsw[NELEMENTS(np2cfg.dipsw)];
+static UINT8 s_pending_memsw[NELEMENTS(np2cfg.memsw)];
+static BOOL s_dipsw_pending;
+static BOOL s_memsw_pending;
+
+static void clear_pending_switches(void)
+{
+	s_dipsw_pending = FALSE;
+	s_memsw_pending = FALSE;
+}
+
+static void restore_pending_switches(void)
+{
+	if (s_dipsw_pending) {
+		memcpy(np2cfg.dipsw, s_pending_dipsw, sizeof(np2cfg.dipsw));
+	}
+	if (s_memsw_pending) {
+		memcpy(np2cfg.memsw, s_pending_memsw, sizeof(np2cfg.memsw));
+	}
+}
+
+/* pccore_cfgupdate() that keeps pending switch edits. */
+static void update_config(void)
+{
+	pccore_cfgupdate();
+	restore_pending_switches();
+}
+
 /* ---- lifecycle ---------------------------------------------------------- */
 
 np2a_result np2a_initialize(const np2a_config *config)
@@ -362,11 +406,14 @@ np2a_result np2a_initialize(const np2a_config *config)
 	file_setcd(s_rom_dir);
 	initgetfile(modulefile, sizeof(modulefile));
 
-	pccore_setdefault();
+	np2a_ini_setdefault();
 	np2a_sample_rate_setting = np2cfg.samplingrate;
 	memset(&np2oscfg, 0, sizeof(np2oscfg));
+	clear_pending_switches();
 	if (config->load_settings) {
 		initload();
+		/* A hand-edited np2a.ini may hold values out of range. */
+		np2a_ini_sanitize();
 	}
 	apply_config(config);
 	/* An np2a.ini edited by hand can hold any SampleHz; the core would run
@@ -418,7 +465,7 @@ void np2a_terminate(void)
 	if (!np2a_initialized) {
 		return;
 	}
-	pccore_cfgupdate();
+	update_config();
 	if (s_save_settings) {
 		initsave();
 	}
@@ -452,7 +499,7 @@ void np2a_reset(void)
 	if (!np2a_initialized) {
 		return;
 	}
-	pccore_cfgupdate();
+	update_config();
 	keep_fmgen_off();
 	/*
 	 * Redo what upstream does only in pccore_init(), so that a reset applies
@@ -475,6 +522,8 @@ void np2a_reset(void)
 	pal_makelcdpal();
 	pal_makeskiptable();
 	pccore_reset();
+	/* The reset applied any pending DIP and memory switch edit. */
+	clear_pending_switches();
 	disconnect_phantom_scsi_units();
 	np2a_sysmng_reset();
 	/* Frames queued before the reset may be at the old rate. */
@@ -1106,24 +1155,131 @@ np2a_result np2a_setting_get(const char *key, char *buf, size_t buf_size)
 	if ((key == NULL) || (buf == NULL) || (buf_size == 0)) {
 		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
+	restore_pending_switches();
 	return (np2a_ini_get(key, buf, buf_size) == SUCCESS) ? NP2A_OK : NP2A_ERROR_INVALID_ARGUMENT;
+}
+
+/*
+ * fmboard_updatevolume() sets fmgen's volumes only for the chips in
+ * opna.c's opnalist, which nothing fills, so fmgen chips would keep the
+ * volumes opna_reset() gave them until the next reset. Sets them as
+ * opna_reset() does (same formula and fields), so a change sounds at once
+ * and the same as after a reset.
+ */
+static void update_fmgen_volume(void)
+{
+#if defined(SUPPORT_FMGEN)
+	UINT i;
+
+	if (!enable_fmgen) {
+		return;
+	}
+	for (i = 0; i < OPNA_MAX; i++) {
+		void *chip = g_opna[i].fmgen;
+		if (chip == NULL) {
+			continue;
+		}
+		OPNA_SetVolumeFM(chip, (int)(pow((double)np2cfg.vol_fm / 128, 0.12) * (20 + 192) - 192));
+		OPNA_SetVolumePSG(chip, (int)(pow((double)np2cfg.vol_ssg / 128, 0.12) * (20 + 192) - 192));
+		OPNA_SetVolumeADPCM(chip, (int)(pow((double)np2cfg.vol_pcm / 128, 0.12) * (20 + 192) - 192));
+		OPNA_SetVolumeRhythmTotal(chip, (int)(pow((double)np2cfg.vol_rhythm / 128, 0.12) * (20 + 192) - 192));
+	}
+#endif
+}
+
+/*
+ * Makes a changed setting take effect, as NP2kai for Windows does after its
+ * dialogs and menus change it (windows/dialog/d_sound.cpp, d_screen.cpp,
+ * windows/np2.cpp). old_xshift: XSHIFT before the change.
+ */
+static void run_setting_hook(UINT hook, UINT8 old_xshift)
+{
+	switch (hook) {
+	case NP2A_HOOK_DIPSW:
+		memcpy(s_pending_dipsw, np2cfg.dipsw, sizeof(s_pending_dipsw));
+		s_dipsw_pending = TRUE;
+		return;
+	case NP2A_HOOK_MEMSW:
+		memcpy(s_pending_memsw, np2cfg.memsw, sizeof(s_pending_memsw));
+		s_memsw_pending = TRUE;
+		return;
+	default:
+		break;
+	}
+	if (!np2a_initialized) {
+		return;
+	}
+	switch (hook) {
+	case NP2A_HOOK_VOLUME:
+		fmboard_updatevolume();
+		update_fmgen_volume();
+		break;
+	case NP2A_HOOK_BEEP:
+		beep_setvol(np2cfg.BEEP_VOL);
+		break;
+	case NP2A_HOOK_SND14:
+		tms3631_setvol(np2cfg.vol14);
+		break;
+	case NP2A_HOOK_LCD:
+		pal_makelcdpal();
+		scrndraw_redraw();
+		break;
+	case NP2A_HOOK_SKIPLINE:
+		pal_makeskiptable();
+		scrndraw_redraw();
+		break;
+	case NP2A_HOOK_GRAPHICS:
+		gdcs.grphdisp |= GDCSCRN_ALLDRAW2;
+		break;
+	case NP2A_HOOK_OVERRANGE:
+		dispsync_updateoverrange();
+		break;
+	case NP2A_HOOK_JOYKEY:
+		keystat_resetjoykey();
+		break;
+	case NP2A_HOOK_XSHIFT: {
+		const UINT8 changed = (UINT8)(old_xshift ^ np2cfg.XSHIFT);
+		/* release the key whose lock went away or came (np2.cpp IDM_XSHIFT) */
+		if (changed & 1) {
+			keystat_forcerelease(0x70);
+		}
+		if (changed & 2) {
+			keystat_forcerelease(0x74);
+		}
+		if (changed & 4) {
+			keystat_forcerelease(0x73);
+		}
+		break;
+	}
+	default:
+		break;
+	}
 }
 
 np2a_result np2a_setting_set(const char *key, const char *value)
 {
-	UINT32 rate;
+	NP2AINIINFO info;
+	char before[4096];
+	char after[4096];
+	UINT8 old_xshift;
 
 	if ((key == NULL) || (value == NULL)) {
 		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
-	rate = np2a_sample_rate_setting;
+	if (np2a_ini_info(key, &info) != SUCCESS) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	restore_pending_switches();
+	old_xshift = np2cfg.XSHIFT;
+	np2a_ini_get(key, before, sizeof(before));
+	/* SampleHz takes only the rates np2a_config.sample_rate takes (its
+	   choices in np2a_ini.c are valid_rate's). */
 	if (np2a_ini_set(key, value) != SUCCESS) {
 		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
-	if ((np2a_sample_rate_setting != rate) && !valid_rate(np2a_sample_rate_setting)) {
-		/* SampleHz takes only the rates np2a_config.sample_rate takes. */
-		np2a_sample_rate_setting = rate;
-		return NP2A_ERROR_INVALID_ARGUMENT;
+	np2a_ini_get(key, after, sizeof(after));
+	if ((strcmp(before, after) != 0) || (info.hook == NP2A_HOOK_DIPSW) || (info.hook == NP2A_HOOK_MEMSW)) {
+		run_setting_hook(info.hook, old_xshift);
 	}
 	return NP2A_OK;
 }
@@ -1134,8 +1290,115 @@ np2a_result np2a_settings_save(void)
 	if (!np2a_initialized) {
 		return NP2A_ERROR_STATE;
 	}
-	pccore_cfgupdate();
+	update_config();
 	initsave();
 	initgetfile(path, sizeof(path));
 	return (file_attr(path) != -1) ? NP2A_OK : NP2A_ERROR_IO;
+}
+
+np2a_result np2a_setting_info_get(const char *key, np2a_setting_info *info)
+{
+	NP2AINIINFO ini;
+	if ((key == NULL) || (info == NULL)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if (np2a_ini_info(key, &ini) != SUCCESS) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	*info = ini.info;
+	return NP2A_OK;
+}
+
+np2a_result np2a_setting_default(const char *key, char *buf, size_t buf_size)
+{
+	if ((key == NULL) || (buf == NULL) || (buf_size == 0)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	return (np2a_ini_default(key, buf, buf_size) == SUCCESS) ? NP2A_OK : NP2A_ERROR_INVALID_ARGUMENT;
+}
+
+size_t np2a_setting_choices(const char *key, uint64_t *values, size_t capacity)
+{
+	return np2a_ini_choices(key, values, capacity);
+}
+
+/* ---- calendar ----------------------------------------------------------- */
+
+static int days_in_month(int year, int month)
+{
+	static const UINT8 days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+	if ((month == 2) && (((year % 4 == 0) && (year % 100 != 0)) || (year % 400 == 0))) {
+		return 29;
+	}
+	return days[month - 1];
+}
+
+static UINT8 to_bcd(unsigned value)
+{
+	return (UINT8)(((value / 10) << 4) | (value % 10));
+}
+
+static unsigned from_bcd(UINT8 bcd)
+{
+	return ((bcd >> 4) * 10) + (bcd & 0x0f);
+}
+
+np2a_result np2a_calendar_set(const np2a_datetime *datetime)
+{
+	UINT8 bcd[6];
+	int y, m, d, week;
+
+	if (datetime == NULL) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	y = datetime->year;
+	m = datetime->month;
+	d = datetime->day;
+	/* The calendar chip keeps two year digits: 1980-2079 (calendar.c). */
+	if ((y < 1980) || (y > 2079) || (m < 1) || (m > 12) || (d < 1) || (d > days_in_month(y, m)) ||
+	    (datetime->hour > 23) || (datetime->minute > 59) || (datetime->second > 59)) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	/* day of the week, 0 = Sunday (Sakamoto's method) */
+	{
+		static const int t[12] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+		int yy = (m < 3) ? y - 1 : y;
+		week = (yy + yy / 4 - yy / 100 + yy / 400 + t[m - 1] + d) % 7;
+	}
+	bcd[0] = to_bcd((unsigned)(y % 100));
+	bcd[1] = (UINT8)((m << 4) | week);
+	bcd[2] = to_bcd((unsigned)d);
+	bcd[3] = to_bcd(datetime->hour);
+	bcd[4] = to_bcd(datetime->minute);
+	bcd[5] = to_bcd(datetime->second);
+	calendar_set(bcd);
+	return NP2A_OK;
+}
+
+np2a_result np2a_calendar_get(np2a_datetime *datetime)
+{
+	UINT8 bcd[6];
+	unsigned year;
+
+	if (datetime == NULL) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	calendar_getvir(bcd);
+	year = 1900 + from_bcd(bcd[0]);
+	if (year < 1980) {
+		year += 100;
+	}
+	datetime->year = (uint16_t)year;
+	datetime->month = (uint8_t)(bcd[1] >> 4);
+	datetime->day = (uint8_t)from_bcd(bcd[2]);
+	datetime->hour = (uint8_t)from_bcd(bcd[3]);
+	datetime->minute = (uint8_t)from_bcd(bcd[4]);
+	datetime->second = (uint8_t)from_bcd(bcd[5]);
+	return NP2A_OK;
 }

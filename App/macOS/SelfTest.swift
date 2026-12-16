@@ -324,6 +324,7 @@ enum SelfTest {
         report["apiVersion"] = EmulatorCore.apiVersion
         report["baseDirectory"] = base.path
         report["baseDirectoryKind"] = options.baseDirectory == nil ? "temporary" : "given"
+        report["settingsDefaults"] = await settingsDefaultsCheck(session, options: options, failures: &failures)
 
         // Disks: hard disks need a reset, so attach them first.
         var hardDisks = options.hardDisks
@@ -670,6 +671,10 @@ enum SelfTest {
         }
         report["statusBar"] = statusBar
 
+        // Restore Defaults, after the timed run (it changes settings).
+        report["settingsRestore"] = await settingsRestoreCheck(session, base: base, save: options.baseDirectory == nil,
+                                                               failures: &failures)
+
         await session.stop()
         report["totalSeconds"] = seconds(ContinuousClock.now - started)
         return finish(report: report, failures: failures, output: options.output)
@@ -869,6 +874,184 @@ enum SelfTest {
             failures.append("after the rate switch: core at \(after["coreSampleRate"] ?? 0) Hz, not \(rate) Hz")
         }
         return report
+    }
+
+    /// On a fresh base directory (no np2a.ini) and fresh preferences, every
+    /// pane of the Settings window is at its defaults: the core's defaults
+    /// and AppPreferences.defaults agree with what the panes restore.
+    private static func settingsDefaultsCheck(_ session: EmulatorSession, options: Options,
+                                              failures: inout [String]) async -> [String: Any] {
+        if options.baseDirectory != nil {
+            return ["skipped": "--base-dir: the settings are that folder's np2a.ini"]
+        }
+        if options.sampleRate != MachineSettings.defaults.sampleRate {
+            return ["skipped": "--sample-rate \(options.sampleRate) is not the default"]
+        }
+        let editor = MachineSettingsEditor()
+        await editor.load(session)
+        guard editor.isLoaded else {
+            failures.append("settingsDefaults: the settings could not be read")
+            return [:]
+        }
+        let preferences = AppPreferences(store: MemoryPreferenceStore())
+        var panes: [String: Any] = [:]
+        for pane in SettingsPane.allCases {
+            let differing = editor.settings.keysDifferingFromDefaults(pane.coreKeys)
+            if pane.isAtDefaults(editor.settings, preferences) {
+                panes[pane.rawValue] = "at defaults"
+            } else {
+                panes[pane.rawValue] = differing
+                failures.append("settingsDefaults: \(pane.rawValue) is not at its defaults (\(differing.joined(separator: ", ")))")
+            }
+        }
+        return ["panes": panes]
+    }
+
+    /// Restore Defaults of every pane as the Settings window runs it
+    /// (MachineSettingsEditor and SettingsPane, preferences in memory): from
+    /// the defaults, a setting that applies at once and one that applies at
+    /// a reset are changed where the pane has them, and its preferences;
+    /// only the second makes a reset pending, and only it makes the window
+    /// ask before restoring. Then the pane's settings and preferences must
+    /// be the defaults, the hard disk images must stay, and (unless the base
+    /// directory was given, whose np2a.ini is not saved) np2a.ini must hold
+    /// the defaults.
+    private static func settingsRestoreCheck(_ session: EmulatorSession, base: URL, save: Bool,
+                                             failures: inout [String]) async -> [String: Any] {
+        var report: [String: Any] = ["saved": save]
+        let editor = MachineSettingsEditor()
+        await editor.load(session)
+        guard editor.isLoaded else {
+            failures.append("settingsRestore: the settings could not be read")
+            return report
+        }
+        let preferences = AppPreferences(store: MemoryPreferenceStore())
+        var images: [String: String] = [:]
+        for slot in AppModel.hardDiskSlots {
+            images["\(slot)"] = try? await session.hardDiskPath(slot)
+        }
+        var panes: [String: Any] = [:]
+        do {
+            for pane in SettingsPane.allCases {
+                var result: [String: Any] = [:]
+                func fail(_ message: String) {
+                    failures.append("settingsRestore \(pane.rawValue): \(message)")
+                }
+                pane.restoreDefaults(&editor.settings, preferences)
+                _ = try await editor.commit(to: session, save: false)
+
+                var resetPending = false
+                func changeSetting(_ key: String) async throws -> Bool {
+                    var values = editor.settings.values
+                    guard let value = otherValue(key, than: values[key]) else {
+                        fail("no test value for \(key)")
+                        return false
+                    }
+                    values[key] = value
+                    editor.settings = MachineSettings(values: values)
+                    let written = try await editor.commit(to: session, save: false)
+                    if written != [key] { fail("changing \(key) wrote \(written)") }
+                    return written.contains(where: MachineSettings.takesEffectAtReset)
+                }
+                if let key = pane.coreKeys.first(where: { !MachineSettings.takesEffectAtReset($0) }) {
+                    resetPending = try await changeSetting(key)
+                    result["live"] = key
+                    if resetPending { fail("\(key) made a reset pending") }
+                    if pane.restoreTakesEffectAtReset(editor.settings) { fail("restoring \(key) would ask first") }
+                }
+                if let key = pane.resetKeys.first {
+                    resetPending = try await changeSetting(key) || resetPending
+                    result["reset"] = key
+                    if !resetPending { fail("\(key) did not make a reset pending") }
+                    if !pane.restoreTakesEffectAtReset(editor.settings) { fail("restoring \(key) would not ask first") }
+                }
+                for key in pane.preferenceKeys {
+                    Self.change(key, in: preferences)
+                }
+                if pane.isAtDefaults(editor.settings, preferences) { fail("still at defaults after the changes") }
+
+                editor.restoreDefaults(pane, preferences: preferences)
+                let written = try await editor.commit(to: session, save: save)
+                result["restored"] = written
+                result["resetPending"] = resetPending || written.contains(where: MachineSettings.takesEffectAtReset)
+                let core = MachineSettings(values: try await session.settings(MachineSettings.keys))
+                let differing = core.keysDifferingFromDefaults(pane.coreKeys)
+                if !differing.isEmpty { fail("not the defaults in the core: \(differing)") }
+                if !preferences.isAtDefaults(pane.preferenceKeys) { fail("preferences not at their defaults") }
+                if !pane.isAtDefaults(editor.settings, preferences) { fail("the pane is not at its defaults") }
+                panes[pane.rawValue] = result
+            }
+        } catch {
+            failures.append("settingsRestore: \(error)")
+        }
+        report["panes"] = panes
+        for slot in AppModel.hardDiskSlots {
+            let path = try? await session.hardDiskPath(slot)
+            if path != images["\(slot)"] {
+                failures.append("settingsRestore: the image of \(slot) changed")
+            }
+        }
+        report["images"] = images
+
+        // np2a.ini, as saved by the last commit.
+        guard save else { return report }
+        let ini = base.appending(path: "np2a.ini")
+        guard let text = try? String(contentsOf: ini, encoding: .utf8) else {
+            failures.append("settingsRestore: \(ini.path) was not written")
+            return report
+        }
+        var values: [String: String] = [:]
+        var inSection = false
+        for line in text.split(whereSeparator: \.isNewline) {
+            let line = line.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") {
+                inSection = line == "[NP2A]"
+            } else if inSection, let equals = line.firstIndex(of: "=") {
+                values[String(line[..<equals])] = String(line[line.index(after: equals)...])
+            }
+        }
+        let keys = SettingsPane.allCases.flatMap(\.coreKeys)
+        let missing = keys.filter { values[$0] == nil }
+        let differing = MachineSettings(values: values).keysDifferingFromDefaults(keys)
+        if !missing.isEmpty || !differing.isEmpty {
+            failures.append("settingsRestore: np2a.ini lacks \(missing), holds other values for \(differing)")
+        }
+        report["iniChecked"] = keys.count
+        return report
+    }
+
+    /// A value other than value (as MachineSettings formats it) for the keys
+    /// settingsRestoreCheck changes.
+    private static func otherValue(_ key: String, than value: String?) -> String? {
+        switch key {
+        case "pc_model": value == "VM" ? "VX" : "VM"
+        case "skipline": value == "true" ? "false" : "true"
+        case "volume_F": value == "100" ? "50" : "100"
+        case "SNDboard": value == "14" ? "4" : "14"
+        case "IDE1TYPE": value == "0" ? "1" : "0"
+        default: nil
+        }
+    }
+
+    /// Sets a preference to a value other than its default.
+    private static func change(_ key: AppPreferences.Key, in p: AppPreferences) {
+        let d = AppPreferences.defaults
+        switch key {
+        case .filter: p.filter = d.filter == .nearest ? .linear : .nearest
+        case .aspect: p.aspect = d.aspect == .squarePixels ? .fourByThree : .squarePixels
+        case .integerScalingInFullScreen: p.integerScalingInFullScreen = !d.integerScalingInFullScreen
+        case .volume: p.volume = d.volume == 0.5 ? 0.25 : 0.5
+        case .isMuted: p.isMuted = !d.isMuted
+        case .pauseWhenInactive: p.pauseWhenInactive = !d.pauseWhenInactive
+        case .pauseWhenMinimized: p.pauseWhenMinimized = !d.pauseWhenMinimized
+        case .keyboardLayout: p.keyboardLayout = d.keyboardLayout == .iso ? .ansi : .iso
+        case .conversionKeys: p.conversionKeys = d.conversionKeys == .none ? .commandKeys : .none
+        case .mouseSpeed: p.mouseSpeed = d.mouseSpeed == 2 ? 3 : 2
+        case .clickToCapture: p.clickToCapture = !d.clickToCapture
+        case .gamepadMode: p.gamepadMode = d.gamepadMode == .keys ? .off : .keys
+        case .remountFloppies: p.remountFloppies = !d.remountFloppies
+        case .showsStatusBar: p.showsStatusBar = !d.showsStatusBar
+        }
     }
 
     private static func finish(report: [String: Any], failures: [String], output: URL) -> Int32 {

@@ -118,10 +118,108 @@ struct LibraryTests {
         #expect(changes.map(\.key) == ["clk_mult", "skipline"])
         #expect(changes.map(\.value) == ["16", "true"])
 
+        // Every key it edits is a core setting (USEFMGEN only with fmgen).
+        for key in MachineSettings.keys where key != "USEFMGEN" || EmulatorCore.hasFeature(.fmgen) {
+            #expect(EmulatorCore.settingInfo(key) != nil, "\(key)")
+        }
+
         // Malformed values keep the defaults.
         let fallback = MachineSettings(values: ["clk_base": "123", "pc_model": "PC-88"])
         #expect(fallback.baseClock == MachineSettings().baseClock)
         #expect(fallback.model == .vx)
+
+        // The defaults are the core's.
+        #expect(MachineSettings() == MachineSettings.defaults)
+        #expect(MachineSettings(values: [:]) == MachineSettings.defaults)
+        for (key, value) in MachineSettings.defaults.values {
+            let core = EmulatorCore.settingDefault(key)
+            #expect(core != nil, "\(key)")
+            #expect(MachineSettings(values: [key: core ?? ""]).values[key] == value, "\(key)")
+        }
+        #expect(MachineSettings.defaults.values.count == MachineSettings.keys.count
+                - (EmulatorCore.hasFeature(.fmgen) ? 0 : 1))
+
+        // Restoring keys returns them, and only them, to the defaults; values
+        // are compared as this type formats them ("04" is "4").
+        #expect(settings.keysDifferingFromDefaults(["SNDboard", "pc_model"]) == ["SNDboard", "pc_model"])
+        let restored = settings.restoringDefaults(of: ["SNDboard", "pc_model"])
+        #expect(restored.keysDifferingFromDefaults(["SNDboard", "pc_model"]).isEmpty)
+        #expect(restored.changes(from: settings).map(\.key) == ["SNDboard", "pc_model"])
+        #expect(MachineSettings(values: ["SNDboard": "04"]).keysDifferingFromDefaults(["SNDboard"])
+                == MachineSettings(values: ["SNDboard": "4"]).keysDifferingFromDefaults(["SNDboard"]))
+
+        // The lists offered (memory, multiplier: NP2kai for Windows; every
+        // sample rate the core takes) and the FPU types this build includes.
+        #expect(MachineSettings.memoryChoices.suffix(2) == [512, 1024])
+        #expect(MachineSettings.multiplierChoices.count == 47)
+        #expect(MachineSettings.sampleRateChoices == EmulatorCore.settingInfo("SampleHz")?.choices.map(UInt32.init))
+        #expect(FPUType.available == [.softFloat])
+        #expect(MachineSettings.defaults.fpu.isAvailable)
+        #expect(SoundBoard.all.contains { $0.id == 0x42 } && SoundBoard.all.contains { $0.id == 0x46 })
+        #expect(Set(SoundBoard.all.map(\.id)).count == SoundBoard.all.count)
+    }
+
+    /// AppPreferences: one table of defaults, used when nothing is stored and
+    /// by Restore Defaults, which restores the given preferences only. Uses a
+    /// store in memory, never UserDefaults.
+    @MainActor
+    @Test func appPreferencesDefaultsAndRestore() {
+        let defaults = AppPreferences.defaults
+        func changeAll(_ p: AppPreferences) {
+            p.filter = .nearest
+            p.aspect = .fourByThree
+            p.integerScalingInFullScreen = true
+            p.volume = 0.25
+            p.isMuted = true
+            p.pauseWhenInactive = true
+            p.pauseWhenMinimized = false
+            p.keyboardLayout = .iso
+            p.conversionKeys = .commandKeys
+            p.mouseSpeed = 2
+            p.clickToCapture = false
+            p.gamepadMode = .keys
+            p.remountFloppies = false
+            p.showsStatusBar = false
+        }
+
+        let store = MemoryPreferenceStore()
+        let fresh = AppPreferences(store: store)
+        #expect(fresh.values == defaults)
+        #expect(fresh.isAtDefaults(AppPreferences.Key.allCases))
+        #expect(store.values.isEmpty, "reading stores nothing")
+
+        changeAll(fresh)
+        for key in AppPreferences.Key.allCases {
+            #expect(fresh.values.stored(key) != defaults.stored(key), "\(key) not changed")
+        }
+        // Stored under the names earlier versions used.
+        #expect(Set(store.values.keys) == Set(AppPreferences.Key.allCases.map { "NP2A." + $0.rawValue }))
+        #expect(store.values["NP2A.muted"] as? Bool == true)
+        #expect(store.values["NP2A.filter"] as? String == ScreenFilter.nearest.rawValue)
+        #expect(store.values["NP2A.volume"] as? Double == 0.25)
+        #expect(AppPreferences(store: store).values == fresh.values)
+
+        // Each pane restores its preferences and no others, and saves them.
+        for pane in SettingsPane.allCases {
+            let paneStore = MemoryPreferenceStore()
+            let preferences = AppPreferences(store: paneStore)
+            changeAll(preferences)
+            #expect(preferences.isAtDefaults(pane.preferenceKeys) == pane.preferenceKeys.isEmpty)
+            preferences.restoreDefaults(pane.preferenceKeys)
+            #expect(preferences.isAtDefaults(pane.preferenceKeys), "\(pane)")
+            for key in AppPreferences.Key.allCases where !pane.preferenceKeys.contains(key) {
+                #expect(preferences.values.stored(key) != defaults.stored(key), "\(pane) restored \(key)")
+            }
+            #expect(AppPreferences(store: paneStore).values == preferences.values, "\(pane)")
+        }
+
+        fresh.restoreDefaults(AppPreferences.Key.allCases)
+        #expect(fresh.values == defaults)
+        #expect(AppPreferences(store: store).values == defaults)
+
+        // A value it does not know reads as the default.
+        store.set("bogus", forKey: "NP2A.filter")
+        #expect(AppPreferences(store: store).filter == defaults.filter)
     }
 
     @Test func bootFloppyImage() {

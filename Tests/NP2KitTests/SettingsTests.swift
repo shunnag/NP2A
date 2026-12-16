@@ -1,0 +1,553 @@
+//
+// SettingsTests.swift: the core's settings metadata, defaults, validation,
+// apply timing, pending switches, CPU presets and calendar (API version 3).
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+import Foundation
+import Testing
+@testable import NP2Kit
+
+extension BootTests {
+    @Suite struct SettingsTests {
+        static func config(base: URL, load: Bool = false) -> EmulatorConfiguration {
+            var configuration = EmulatorConfiguration(baseDirectory: base)
+            configuration.deterministic = true
+            configuration.loadSettings = load
+            return configuration
+        }
+
+        /// Parses a number setting's INI text.
+        static func number(_ text: String, _ info: SettingInfo) -> UInt64? {
+            info.kind == .hex ? UInt64(text, radix: 16) : UInt64(text)
+        }
+
+        static func format(_ value: UInt64, _ info: SettingInfo) -> String {
+            info.kind == .hex ? String(format: "%0\(info.size * 2)llx", value) : String(value)
+        }
+
+        static func inRange(_ value: UInt64, _ info: SettingInfo) -> Bool {
+            (info.minimum <= 0 || value >= UInt64(info.minimum)) && value <= info.maximum
+                && (info.choices.isEmpty || info.choices.contains(value))
+        }
+
+        /// A valid value other than current, from the metadata.
+        static func otherValue(key: String, current: String, info: SettingInfo, base: URL) -> String {
+            switch info.kind {
+            case .bool:
+                return current == "true" ? "false" : "true"
+            case .string:
+                if key == "pc_model" { return current == "VM" ? "VX" : "VM" }
+                if info.isPath { return base.appending(path: "missing-\(key)").path }
+                return current == "x" ? "y" : "x"
+            case .signed:
+                return current == "0" ? "1" : "0"
+            case .bytes:
+                let lo = UInt64(max(info.minimum, 0))
+                let elements = current.split(separator: " ").map { UInt64($0, radix: 16) ?? 0 }
+                return elements.map { $0 == lo ? lo + 1 : lo }
+                    .map { String(format: "%02x", $0) }.joined(separator: " ")
+            case .unsigned, .hex:
+                let now = number(current, info)
+                let candidates = info.choices.isEmpty
+                    ? [UInt64(max(info.minimum, 0)), UInt64(max(info.minimum, 0)) + 1, info.maximum]
+                    : info.choices
+                let value = candidates.first { $0 != now && inRange($0, info) } ?? 0
+                return format(value, info)
+            }
+        }
+
+        /// The Windows key mapping committed in Docs/settings-map.tsv.
+        static func settingsMap() throws -> [[String]] {
+            let root = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let text = try String(contentsOf: root.appending(path: "Docs/settings-map.tsv"), encoding: .utf8)
+            return text.split(separator: "\n").dropFirst().map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
+        }
+
+        @Test func everyKeyHasMetadata() throws {
+            let keys = EmulatorCore.settingKeys
+            #expect(Set(keys).count == keys.count)
+            let new = ["USE_BIOS", "BIOSIOEM", "MODELNUM", "cpu_fxcx", "USEPEGCP", "USECDECC", "CDDTSKIP",
+                       "GDCWOVRG", "KEY_MODE", "XSHIFT"]
+            #expect(Set(new).isSubset(of: keys))
+            #expect(!keys.contains("CD_ASYNC"))
+            #expect(keys.contains("optsb16p") == EmulatorCore.hasFeature(.soundBlaster16))
+            #expect(keys.contains("USEFMGEN") == EmulatorCore.hasFeature(.fmgen))
+            #expect(keys.count == 159 - (EmulatorCore.hasFeature(.soundBlaster16) ? 0 : 4)
+                    - (EmulatorCore.hasFeature(.fmgen) ? 0 : 1))
+            for key in keys {
+                let info = try #require(EmulatorCore.settingInfo(key), "\(key)")
+                #expect(info.size > 0, "\(key)")
+                if info.kind != .string {
+                    #expect(info.minimum <= 0 || UInt64(info.minimum) <= info.maximum, "\(key)")
+                }
+                if info.kind == .bool { #expect(info.minimum == 0 && info.maximum == 1, "\(key)") }
+                if info.kind == .bytes { #expect(info.maximum <= 255, "\(key)") }
+                #expect(info.choices.allSatisfy { Self.inRange($0, info) }, "\(key)")
+            }
+            #expect(EmulatorCore.settingInfo("NOSUCHKEY") == nil)
+            #expect(EmulatorCore.settingDefault("NOSUCHKEY") == nil)
+
+            // HIDDEN exactly where the settings map says hidden or dead.
+            let map = try Self.settingsMap()
+            var mapped: [String: String] = [:]
+            for row in map where row.count >= 5 && row[3] != "-" {
+                mapped[row[3]] = row[4]
+            }
+            for key in keys {
+                let status = try #require(mapped[key], "\(key) is not in Docs/settings-map.tsv")
+                let hidden = status == "hidden" || status.hasPrefix("dead")
+                #expect(EmulatorCore.settingInfo(key)?.hidden == hidden, "\(key): \(status)")
+            }
+        }
+
+        @Test func defaultsAreTheFreshCoresValues() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let keys = EmulatorCore.settingKeys
+            var defaults: [String: String] = [:]
+            do {
+                let core = try EmulatorCore(configuration: Self.config(base: base))
+                for key in keys {
+                    let value = try #require(core.setting(key))
+                    let defaultValue = try #require(EmulatorCore.settingDefault(key))
+                    #expect(value == defaultValue, "\(key): \(value), default \(defaultValue)")
+                    defaults[key] = defaultValue
+                    // Defaults lie within their own ranges.
+                    let info = try #require(EmulatorCore.settingInfo(key))
+                    switch info.kind {
+                    case .unsigned, .hex:
+                        let n = try #require(Self.number(defaultValue, info), "\(key)")
+                        #expect(Self.inRange(n, info), "\(key): default \(defaultValue)")
+                    case .bytes:
+                        for element in defaultValue.split(separator: " ") {
+                            let n = try #require(UInt64(element, radix: 16))
+                            #expect(Self.inRange(n, info), "\(key): default \(defaultValue)")
+                        }
+                    default:
+                        break
+                    }
+                }
+                #expect(defaults["ExMemory"] == "32")
+                #expect(defaults["Latencys"] == "93")
+                #expect(defaults["BEEP_vol"] == "2")
+                #expect(defaults["IDE2TYPE"] == "2")
+                #expect(defaults["SYSIOMSK"] == "00d1")
+                #expect(defaults["USEPEGCP"] == "true")
+                #expect(defaults["SampleHz"] == "44100")
+                #expect(defaults["pc_model"] == "VX")
+
+                // Sets, a save and a reset do not move the defaults.
+                try core.setSetting("ExMemory", to: "64")
+                try core.setSetting("BEEP_vol", to: "0")
+                try core.setSetting("DIPswtch", to: "3e f3 7b")
+                try core.saveSettings()
+                core.reset()
+                core.run(frames: 10)
+                for key in keys {
+                    #expect(EmulatorCore.settingDefault(key) == defaults[key], "\(key)")
+                }
+            }
+            // And without a core.
+            for key in keys {
+                #expect(EmulatorCore.settingDefault(key) == defaults[key], "\(key)")
+            }
+        }
+
+        @Test func everyVisibleSettingRoundTrips() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            var expected: [String: String] = [:]
+            do {
+                let core = try EmulatorCore(configuration: Self.config(base: base))
+                for key in EmulatorCore.settingKeys {
+                    let info = try #require(EmulatorCore.settingInfo(key))
+                    if info.hidden { continue }
+                    let current = try #require(core.setting(key))
+                    let other = Self.otherValue(key: key, current: current, info: info, base: base)
+                    #expect(other != current, "\(key)")
+                    try core.setSetting(key, to: other)
+                    let stored = try #require(core.setting(key))
+                    #expect(stored == other, "\(key): set \(other), got \(stored)")
+                    expected[key] = stored
+                }
+                try core.saveSettings()
+            }
+            let core = try EmulatorCore(configuration: Self.config(base: base, load: true))
+            for (key, value) in expected {
+                #expect(core.setting(key) == value, "\(key) after a relaunch")
+            }
+        }
+
+        @Test func invalidValuesAreRejected() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try EmulatorCore(configuration: Self.config(base: base))
+            func rejects(_ key: String, _ value: String) {
+                let before = core.setting(key)
+                #expect(throws: EmulatorError.invalidArgument, "\(key) = \"\(value)\"") {
+                    try core.setSetting(key, to: value)
+                }
+                #expect(core.setting(key) == before, "\(key) changed by \"\(value)\"")
+            }
+            for key in EmulatorCore.settingKeys {
+                let info = try #require(EmulatorCore.settingInfo(key))
+                switch info.kind {
+                case .unsigned, .hex:
+                    let fieldMax = info.size >= 8 ? UInt64.max : (UInt64(1) << (8 * UInt64(info.size))) - 1
+                    if info.maximum < fieldMax {
+                        rejects(key, Self.format(info.maximum + 1, info))
+                    }
+                    if info.minimum > 0 {
+                        rejects(key, Self.format(UInt64(info.minimum) - 1, info))
+                    }
+                    if info.size < 8 {
+                        rejects(key, Self.format(fieldMax, info) + "0")
+                    }
+                    if !info.choices.isEmpty, let missing = (0...UInt64(100)).first(where: { !info.choices.contains($0) }) {
+                        rejects(key, Self.format(missing, info))
+                    }
+                    rejects(key, "-1")
+                    rejects(key, "")
+                    rejects(key, "garbage")
+                case .signed:
+                    rejects(key, "")
+                    rejects(key, "1.5")
+                    rejects(key, "99999999999999999999")
+                case .bool:
+                    rejects(key, "")
+                    rejects(key, "maybe")
+                case .bytes:
+                    let ok = Array(repeating: String(format: "%02x", max(info.minimum, 0)), count: info.size)
+                    rejects(key, ok.dropLast().joined(separator: " "))
+                    rejects(key, (ok + ["00"]).joined(separator: " "))
+                    rejects(key, (["100"] + ok.dropFirst()).joined(separator: " "))
+                    if info.maximum < 255 {
+                        rejects(key, ([String(format: "%02x", info.maximum + 1)] + ok.dropFirst()).joined(separator: " "))
+                    }
+                    rejects(key, "")
+                    rejects(key, "zz")
+                case .string:
+                    rejects(key, String(repeating: "a", count: info.size + 1))
+                }
+            }
+            rejects("pc_model", "PC-9821")
+            rejects("SampleHz", "12345")
+            rejects("clk_base", "2000000")
+            rejects("NOSUCHKEY", "1")
+            // Model names are stored in upper case.
+            try core.setSetting("pc_model", to: "epson")
+            #expect(core.setting("pc_model") == "EPSON")
+        }
+
+        @Test func outOfRangeValuesInTheFileAreCorrected() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let ini = """
+                [NP2A]
+                pc_model=PC-9821
+                clk_base=12345
+                clk_mult=0
+                ExMemory=60000
+                FPU_TYPE=9
+                Latencys=5
+                opt118dm=2
+                VRAMwait=40 01 06 01 08 01
+                KEY_MODE=7
+                SampleHz=12345
+                """
+            try ini.write(to: base.appending(path: "np2a.ini"), atomically: true, encoding: .utf8)
+            let core = try EmulatorCore(configuration: Self.config(base: base, load: true))
+            #expect(core.setting("pc_model") == EmulatorCore.settingDefault("pc_model"))
+            #expect(core.setting("clk_base") == EmulatorCore.settingDefault("clk_base"))
+            #expect(core.setting("clk_mult") == "1")
+            #expect(core.setting("ExMemory") == "4000")
+            #expect(core.setting("FPU_TYPE") == "2")
+            #expect(core.setting("Latencys") == "20")
+            #expect(core.setting("opt118dm") == EmulatorCore.settingDefault("opt118dm"))
+            #expect(core.setting("VRAMwait") == "20 01 06 01 08 01")
+            #expect(core.setting("KEY_MODE") == "2")
+            #expect(core.setting("SampleHz") == "44100")
+        }
+
+        @Test func applyTiming() throws {
+            let live = ["volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "BEEP_vol", "SND14vol",
+                        "LCD_MODE", "BG_COLOR", "FG_COLOR", "skipline", "skplight", "uPD72020", "GDCWOVRG",
+                        "KEY_MODE", "XSHIFT", "DispSync", "Real_Pal", "RPal_tim", "btnRAPID", "btn_MODE",
+                        "MS_RAPID", "SLOWMOUS", "calendar", "DAVOLUME", "CONSTTSC", "VRAMwait", "NBEEPOFS",
+                        "keyrepeat_enable", "keyrepeat_delay", "keyrepeat_interval", "ANLG_JOY", "USECDECC",
+                        "CDDTSKIP"]
+            let reset = ["pc_model", "clk_base", "clk_mult", "ExMemory", "FPU_TYPE", "DIPswtch", "MEMswtch",
+                         "SampleHz", "Latencys", "SNDboard", "GRCG_EGC", "color16b", "USEPEGCP", "xspeaker",
+                         "GAMEPORT", "fontfile", "fontface", "Seek_Snd", "Seek_Vol", "WAB_ANSW", "IDE1TYPE",
+                         "HDD1FILE", "SYSIOMSK", "cpu_fami", "CAL_VOFS", "USE_BIOS", "MODELNUM"]
+            for key in live { #expect(EmulatorCore.settingInfo(key)?.apply == .live, "\(key)") }
+            for key in reset { #expect(EmulatorCore.settingInfo(key)?.apply == .reset, "\(key)") }
+            #expect(EmulatorCore.settingInfo("DIPswtch")?.guestOwned == true)
+            #expect(EmulatorCore.settingInfo("HDD1FILE")?.isPath == true)
+        }
+
+        /// Peak level of the left channel over frames.
+        static func peak(_ core: EmulatorCore, frames: Int) -> Int {
+            var buffer = [Int16](repeating: 0, count: 8192 * 2)
+            var peak = 0
+            var samples: [Int] = []
+            for _ in 0..<frames {
+                core.runFrame()
+                while true {
+                    let n = buffer.withUnsafeMutableBufferPointer {
+                        EmulatorCore.pullAudio(into: $0.baseAddress!, frames: 8192)
+                    }
+                    for i in stride(from: 0, to: n * 2, by: 2) { samples.append(Int(buffer[i])) }
+                    if n < 8192 { break }
+                }
+            }
+            guard !samples.isEmpty else { return 0 }
+            let mean = samples.reduce(0, +) / samples.count
+            for s in samples { peak = max(peak, abs(s - mean)) }
+            return peak
+        }
+
+        /// Live volume settings change the sound without a reset.
+        @Test(arguments: ["BEEP_vol", "volume_F"])
+        func liveVolumeTakesEffectAtOnce(key: String) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let floppy = base.appending(path: "tone.hdm")
+            if key == "BEEP_vol" {
+                try TestDisks.writeBootFloppy(to: floppy, toneDivisor: TestDisks.toneDivisor(hz: 1000))
+            } else {
+                try TestDisks.writeBootFloppy(to: floppy, opnaWrites: TestDisks.fmTone(fnum: 0x49d, block: 5))
+            }
+            var configuration = Self.config(base: base)
+            configuration.sampleRate = 44100
+            let core = try EmulatorCore(configuration: configuration)
+            try core.insertFloppy(drive: 0, url: floppy)
+            core.reset()
+            _ = Self.peak(core, frames: 300)
+            let loud = Self.peak(core, frames: 40)
+            #expect(loud > 500, "\(key): tone peak \(loud)")
+            try core.setSetting(key, to: "0")
+            _ = Self.peak(core, frames: 5)
+            let quiet = Self.peak(core, frames: 40)
+            #expect(quiet < loud / 20, "\(key) 0: peak \(quiet), before \(loud)")
+            try core.setSetting(key, to: EmulatorCore.settingDefault(key)!)
+            _ = Self.peak(core, frames: 5)
+            let again = Self.peak(core, frames: 40)
+            #expect(again > loud / 2, "\(key) back to default: peak \(again), before \(loud)")
+        }
+
+        /// DIP and memory switch edits survive saves until a reset applies
+        /// them; after that the guest's own changes are saved again.
+        @Test func switchEditsStayPendingUntilReset() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let ini = base.appending(path: "np2a.ini")
+            func saved(_ key: String) throws -> String? {
+                let text = try String(contentsOf: ini, encoding: .utf8)
+                return text.split(separator: "\n").first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+            }
+            let mswAddress: UInt32 = 0xa3fe2
+            func guestSwitches(_ core: EmulatorCore) throws -> String {
+                let bytes = try core.readMemory(address: mswAddress, count: 8 * 4)
+                return stride(from: 0, to: 32, by: 4).map { String(format: "%02x", bytes[$0]) }.joined(separator: " ")
+            }
+            let core = try EmulatorCore(configuration: Self.config(base: base))
+            let dipEdit = "3e f3 7b"
+            let mswEdit = "48 05 04 00 01 00 00 2e"
+            #expect(core.setting("MEMswtch") != mswEdit)
+
+            // With ITF_WORK off the BIOS writes its own memory switches at
+            // boot: a guest change.
+            try core.setSetting("ITF_WORK", to: "false")
+            try core.setSetting("DIPswtch", to: dipEdit)
+            try core.setSetting("MEMswtch", to: mswEdit)
+            try core.saveSettings()
+            #expect(try saved("DIPswtch") == dipEdit)
+            #expect(try saved("MEMswtch") == mswEdit)
+            core.run(frames: 30)
+            try core.saveSettings()
+            #expect(try saved("MEMswtch") == mswEdit, "an edit pending across frames")
+
+            core.reset()
+            #expect(try guestSwitches(core) == mswEdit)
+            #expect(core.setting("DIPswtch") == dipEdit)
+            #expect(core.setting("MEMswtch") == mswEdit)
+            core.run(frames: 120)
+            let guest = try guestSwitches(core)
+            #expect(guest != mswEdit, "the BIOS did not write its memory switches")
+            try core.saveSettings()
+            #expect(try saved("MEMswtch") == guest, "the guest's change after the reset")
+
+            // A new edit wins over the guest's values again.
+            try core.setSetting("MEMswtch", to: mswEdit)
+            core.run(frames: 5)
+            try core.saveSettings()
+            #expect(try saved("MEMswtch") == mswEdit)
+            #expect(try guestSwitches(core) == guest)
+        }
+
+        /// What the Settings window writes (MachineSettings) passes the
+        /// core's validation, and the core's values parse back unchanged.
+        @Test func machineSettingsMatchTheCore() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try EmulatorCore(configuration: Self.config(base: base))
+            let keys = MachineSettings.keys.filter { EmulatorCore.settingKeys.contains($0) }
+            var values: [String: String] = [:]
+            for key in keys { values[key] = core.setting(key) }
+            let settings = MachineSettings(values: values)
+            for (key, value) in settings.values {
+                #expect(throws: Never.self, "\(key)=\(value)") { try core.setSetting(key, to: value) }
+            }
+            #expect(MachineSettings(values: Dictionary(uniqueKeysWithValues: keys.map { ($0, core.setting($0)!) })) == settings)
+        }
+
+        /// Restore Defaults of each pane (SettingsPane, MachineSettings):
+        /// every setting of the pane, changed, returns to its default; no
+        /// other setting changes, and the attached hard disk image stays.
+        @Test func restoreDefaultsPerPane() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try EmulatorCore(configuration: Self.config(base: base))
+            let image = base.appending(path: "disk.hdi")
+            try EmulatorCore.createHardDisk(at: image, format: .hdi, sizeMB: 5)
+            try core.setHardDisk(.ide(0), url: image)
+            let imagePath = core.hardDiskPath(.ide(0))
+            #expect(imagePath != nil)
+            // An image on IDE #1, which Restore Defaults turns back into the
+            // CD-ROM drive: the image path stays in np2a.ini.
+            let image1 = base.appending(path: "disk1.hdi")
+            try EmulatorCore.createHardDisk(at: image1, format: .hdi, sizeMB: 5)
+            let ide1Default = try #require(EmulatorCore.settingDefault("IDE2TYPE"))
+            try core.setSetting("IDE2TYPE", to: "1")
+            core.reset()
+            try core.setHardDisk(.ide(1), url: image1)
+            try core.setSetting("IDE2TYPE", to: ide1Default)
+            let image1Path = core.setting("HDD2FILE")
+            #expect(image1Path?.isEmpty == false)
+
+            func toggled(_ key: String) -> String {
+                EmulatorCore.settingDefault(key) == "true" ? "false" : "true"
+            }
+            let changed: [String: String] = [
+                "pc_model": "VM", "clk_base": "1996800", "clk_mult": "8", "ExMemory": "3", "FPU_TYPE": "1",
+                "skipline": toggled("skipline"), "skplight": "100", "LCD_MODE": "1",
+                "SNDboard": "14", "volume_F": "100", "volume_S": "50", "volume_A": "50", "volume_P": "50",
+                "volume_R": "50", "BEEP_vol": "1", "SampleHz": "22050", "Latencys": "250",
+                "USEFMGEN": toggled("USEFMGEN"),
+                "IDE1TYPE": "0", "IDE2TYPE": "1", "IDE3TYPE": "2", "IDE4TYPE": "0",
+            ]
+            let allKeys = EmulatorCore.settingKeys
+            func current() -> MachineSettings {
+                MachineSettings(values: Dictionary(uniqueKeysWithValues: MachineSettings.keys.compactMap { key in
+                    core.setting(key).map { (key, $0) }
+                }))
+            }
+            #expect(current() == MachineSettings.defaults)
+            for pane in SettingsPane.allCases {
+                for key in pane.coreKeys {
+                    let value = try #require(changed[key], "\(pane): no test value for \(key)")
+                    try core.setSetting(key, to: value)
+                }
+                let edited = current()
+                #expect(edited.keysDifferingFromDefaults(pane.coreKeys) == pane.coreKeys, "\(pane)")
+                #expect(pane.restoreTakesEffectAtReset(edited) == !pane.resetKeys.isEmpty, "\(pane)")
+                let before = Dictionary(uniqueKeysWithValues: allKeys.map { ($0, core.setting($0)) })
+
+                let restored = edited.restoringDefaults(of: pane.coreKeys)
+                let changes = restored.changes(from: edited)
+                #expect(Set(changes.map(\.key)) == Set(pane.coreKeys), "\(pane)")
+                for change in changes {
+                    try core.setSetting(change.key, to: change.value)
+                }
+                #expect(current().keysDifferingFromDefaults(pane.coreKeys).isEmpty, "\(pane)")
+                for key in allKeys {
+                    if pane.coreKeys.contains(key) {
+                        #expect(core.setting(key) == EmulatorCore.settingDefault(key), "\(pane): \(key)")
+                    } else {
+                        #expect(core.setting(key) == before[key], "\(pane) changed \(key)")
+                    }
+                }
+                #expect(core.hardDiskPath(.ide(0)) == imagePath, "\(pane)")
+                #expect(core.setting("HDD2FILE") == image1Path, "\(pane)")
+            }
+            #expect(current() == MachineSettings.defaults)
+        }
+
+        /// The settings each pane restores are the ones Docs/settings-map.tsv
+        /// lists for it, less the image paths, which no pane restores.
+        @Test func paneScopesMatchTheMap() throws {
+            let rows = try Self.settingsMap()
+            #expect(Set(SettingsPane.allCases.map(\.rawValue.capitalized))
+                    == ["Machine", "Display", "Sound", "Drives", "Input", "Files"])
+            for pane in SettingsPane.allCases {
+                let mapped = rows.filter { $0[4] == "pane:\(pane.rawValue.capitalized)" }.map { $0[3] }
+                    .filter { EmulatorCore.settingInfo($0).map { !$0.isPath } ?? false }
+                #expect(Set(mapped) == Set(pane.coreKeys), "\(pane)")
+                #expect(Set(pane.coreKeys).count == pane.coreKeys.count, "\(pane)")
+            }
+            #expect(SettingsPane.display.resetKeys.isEmpty)
+            #expect(SettingsPane.machine.resetKeys == SettingsPane.machine.coreKeys)
+            #expect(!SettingsPane.sound.resetKeys.contains("volume_F"))
+            #expect(SettingsPane.sound.resetKeys.contains("SNDboard"))
+            let preferenceKeys = SettingsPane.allCases.flatMap(\.preferenceKeys)
+            #expect(Set(preferenceKeys).count == preferenceKeys.count)
+            #expect(Set(preferenceKeys) == Set(AppPreferences.Key.allCases).subtracting([.showsStatusBar]))
+        }
+
+        @Test func cpuPresets() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try EmulatorCore(configuration: Self.config(base: base))
+            let names = EmulatorCore.cpuPresets
+            #expect(names.count == 21)
+            #expect(names.first == "Intel 80386")
+            #expect(names.last == "Neko Processor II")
+            #expect(core.currentCPUPreset.map { names[$0] } == "Intel Pentium III")
+            for index in names.indices {
+                try core.applyCPUPreset(index)
+                #expect(core.currentCPUPreset == index, "\(names[index])")
+            }
+            // Neko Processor II after a preset with SSE4A (cpu_fxcx nonzero).
+            let phenom = try #require(names.firstIndex(of: "AMD K10 Phenom"))
+            try core.applyCPUPreset(phenom)
+            #expect(core.setting("cpu_fxcx") != "00000000")
+            try core.applyCPUPreset(names.count - 1)
+            #expect(core.currentCPUPreset == names.count - 1)
+            try core.setSetting("cpu_step", to: "77")
+            #expect(core.currentCPUPreset == nil)
+            #expect(throws: EmulatorError.invalidArgument) { try core.applyCPUPreset(names.count) }
+            // The preset takes effect at a reset and the machine still runs.
+            try core.applyCPUPreset(0)
+            core.reset()
+            core.run(frames: 30)
+            #expect(core.currentCPUPreset == 0)
+        }
+
+        @Test func virtualCalendar() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try EmulatorCore(configuration: Self.config(base: base))
+            try core.setSetting("calendar", to: "false")
+            #expect(core.setting("CAL_VOFS") == "0")
+            let date = EmulatorDateTime(year: 2001, month: 2, day: 3, hour: 4, minute: 5, second: 6)
+            try core.setCalendar(date)
+            #expect(try core.calendar() == date)
+            let offset = try #require(core.setting("CAL_VOFS"))
+            #expect(offset != "0")
+            // Real time: the guest sees the host's clock, the offset stays.
+            try core.setSetting("calendar", to: "true")
+            try core.setCalendar(EmulatorDateTime(year: 2030, month: 12, day: 31, hour: 23, minute: 59, second: 59))
+            #expect(core.setting("CAL_VOFS") == offset)
+            for bad in [EmulatorDateTime(year: 2001, month: 2, day: 29), EmulatorDateTime(year: 2080, month: 1, day: 1),
+                        EmulatorDateTime(year: 1979, month: 12, day: 31), EmulatorDateTime(year: 2000, month: 13, day: 1),
+                        EmulatorDateTime(year: 2000, month: 1, day: 1, hour: 24)] {
+                #expect(throws: EmulatorError.invalidArgument, "\(bad)") { try core.setCalendar(bad) }
+            }
+            try core.setCalendar(EmulatorDateTime(year: 2000, month: 2, day: 29))
+        }
+    }
+}

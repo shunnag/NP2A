@@ -133,10 +133,12 @@ final class AppModel {
         updateActivity()
     }
 
-    /// np2a.ini can hold a sample rate the Settings window does not offer
-    /// (88200 Hz, which earlier versions offered, or a value edited by hand):
-    /// switches to the nearest offered one. That takes a reset, so it is done
-    /// right after the start, before the drives are filled.
+    /// If the core runs at a sample rate the Settings window does not offer,
+    /// switches to the nearest offered one. The window offers every rate the
+    /// core takes, and np2a.ini values outside them are corrected when it is
+    /// read, so this only guards against the two lists parting. That takes a
+    /// reset, so it is done right after the start, before the drives are
+    /// filled.
     private func moveToOfferedSampleRate() async {
         guard let value = try? await session.setting("SampleHz"), let rate = UInt32(value) else { return }
         let offered = MachineSettings.nearestSampleRateChoice(to: rate)

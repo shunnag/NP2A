@@ -62,7 +62,7 @@ struct NewDiskSheet: View {
                     Text("Sizes from \(range.lowerBound) to \(range.upperBound) MB.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    Toggle("Attach as IDE 1 (primary master; takes effect after a reset)", isOn: $insertAfterCreating)
+                    Toggle("Attach as IDE #0 (primary master; takes effect after a reset)", isOn: $insertAfterCreating)
                 }
             }
             .formStyle(.grouped)

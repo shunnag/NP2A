@@ -85,11 +85,56 @@ void np2a_input_apply(void);
 
 /* ---- np2a_ini.c ---- */
 
+/** What the facade runs after a setting changed (INITBL.hook). */
+enum {
+	NP2A_HOOK_NONE = 0,
+	NP2A_HOOK_VOLUME,		/* FM, SSG, ADPCM, PCM, rhythm volumes */
+	NP2A_HOOK_BEEP,			/* beeper volume */
+	NP2A_HOOK_SND14,		/* PC-9801-14 volumes */
+	NP2A_HOOK_LCD,			/* LCD palette */
+	NP2A_HOOK_SKIPLINE,		/* skip-line palette */
+	NP2A_HOOK_GRAPHICS,		/* redraw the graphics plane */
+	NP2A_HOOK_OVERRANGE,	/* graphics wider than 80 columns */
+	NP2A_HOOK_JOYKEY,		/* keyboard as joystick */
+	NP2A_HOOK_XSHIFT,		/* SHIFT, CTRL, GRPH locks */
+	NP2A_HOOK_DIPSW,		/* pending until reset */
+	NP2A_HOOK_MEMSW			/* pending until reset */
+};
+
+/** A setting as the facade sees it (np2a_setting_info plus the hook). */
+typedef struct {
+	np2a_setting_info info;
+	UINT hook;
+	/** The value lives in np2cfg (not in np2a_sample_rate_setting). */
+	BOOL in_np2cfg;
+} NP2AINIINFO;
+
 /** The settings table of the [NP2A] section of np2a.ini. */
 size_t np2a_ini_count(void);
 const char *np2a_ini_key(size_t index);
 BRESULT np2a_ini_get(const char *key, char *buf, size_t size);
+/** Parses and stores a value; FAILURE (nothing stored) if it is not valid. */
 BRESULT np2a_ini_set(const char *key, const char *value);
+BRESULT np2a_ini_info(const char *key, NP2AINIINFO *info);
+/** Writes the default value as np2a_ini_get() formats it. */
+BRESULT np2a_ini_default(const char *key, char *buf, size_t size);
+size_t np2a_ini_choices(const char *key, uint64_t *values, size_t capacity);
+/**
+ * Takes the defaults from np2cfg; call right after pccore_setdefault().
+ * Without a call the defaults are taken at their first use.
+ */
+/** pccore_setdefault() and a snapshot of its result for np2a_ini_default(). */
+void np2a_ini_setdefault(void);
+/**
+ * Brings values read from np2a.ini into their ranges: numbers are clamped,
+ * a value that is not one of a setting's choices and an unknown pc_model
+ * become the default.
+ */
+void np2a_ini_sanitize(void);
+
+/* ---- np2a_cpu_presets.c ---- */
+
+/* (np2a_cpu_preset_* from NP2A.h) */
 
 /* ---- np2a_fontmng.c ---- */
 

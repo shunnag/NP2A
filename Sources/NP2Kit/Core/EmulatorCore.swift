@@ -88,6 +88,96 @@ public struct EmulatorMessage: Sendable, Equatable {
     public var text: String
 }
 
+/// What a core setting holds and when a change takes effect.
+public struct SettingInfo: Sendable, Equatable {
+    public enum Kind: Sendable, Equatable {
+        case string, bool, unsigned, signed, hex, bytes
+    }
+
+    public enum Apply: Sendable, Equatable {
+        /// Takes effect at once.
+        case live
+        /// Takes effect at the next reset.
+        case reset
+    }
+
+    public var kind: Kind
+    /// Bytes of a number, elements of a byte list, longest string in bytes.
+    public var size: Int
+    /// Range of a number, or of each element of a byte list.
+    public var minimum: Int64
+    public var maximum: UInt64
+    /// The only values a number takes, or empty (any in the range).
+    public var choices: [UInt64]
+    public var apply: Apply
+    /// Dead or without effect in NP2A: kept in np2a.ini, not shown.
+    public var hidden: Bool
+    /// A file or folder path.
+    public var isPath: Bool
+    /// The guest changes it too.
+    public var guestOwned: Bool
+
+    init(_ info: np2a_setting_info, choices: [UInt64]) {
+        switch info.kind {
+        case NP2A_SETTING_BOOL: kind = .bool
+        case NP2A_SETTING_UINT: kind = .unsigned
+        case NP2A_SETTING_SINT: kind = .signed
+        case NP2A_SETTING_HEX: kind = .hex
+        case NP2A_SETTING_BYTES: kind = .bytes
+        default: kind = .string
+        }
+        size = Int(info.size)
+        minimum = info.minimum
+        maximum = info.maximum
+        self.choices = choices
+        apply = info.apply == UInt32(NP2A_APPLY_LIVE.rawValue) ? .live : .reset
+        hidden = info.flags & UInt32(NP2A_SETTING_HIDDEN) != 0
+        isPath = info.flags & UInt32(NP2A_SETTING_PATH) != 0
+        guestOwned = info.flags & UInt32(NP2A_SETTING_GUEST_OWNED) != 0
+    }
+}
+
+/// A core setting with its value and default, as INI text.
+public struct SettingDescriptor: Sendable, Equatable {
+    public var key: String
+    public var value: String
+    public var defaultValue: String
+    public var info: SettingInfo
+
+    public var isDefault: Bool { value == defaultValue }
+}
+
+/// A date and time of the guest's clock.
+public struct EmulatorDateTime: Sendable, Equatable {
+    public var year: Int
+    public var month: Int
+    public var day: Int
+    public var hour: Int
+    public var minute: Int
+    public var second: Int
+
+    public init(year: Int, month: Int, day: Int, hour: Int = 0, minute: Int = 0, second: Int = 0) {
+        self.year = year
+        self.month = month
+        self.day = day
+        self.hour = hour
+        self.minute = minute
+        self.second = second
+    }
+
+    init(_ value: np2a_datetime) {
+        self.init(year: Int(value.year), month: Int(value.month), day: Int(value.day),
+                  hour: Int(value.hour), minute: Int(value.minute), second: Int(value.second))
+    }
+
+    /// Out-of-range fields become values the facade rejects.
+    var cValue: np2a_datetime {
+        func byte(_ value: Int) -> UInt8 { UInt8(clamping: value) }
+        return np2a_datetime(year: UInt16(clamping: year), month: byte(month), day: byte(day),
+                             hour: byte(hour), minute: byte(minute), second: byte(second))
+    }
+}
+
 /// Hard disk and CD slots.
 public enum DiskSlot: Sendable, Hashable {
     /// IDE (or SASI) unit 0...3: primary master, primary slave, secondary
@@ -585,7 +675,9 @@ public final class EmulatorCore {
         return result == NP2A_OK ? Self.string(buffer) : nil
     }
 
-    /// Sets a setting from INI text. Most take effect at the next reset.
+    /// Sets a setting from INI text. Values out of the setting's range or
+    /// choices are rejected (`EmulatorError.invalidArgument`, old value
+    /// kept). `SettingInfo.apply` says when a change takes effect.
     public func setSetting(_ key: String, to value: String) throws {
         try EmulatorError.check(np2a_setting_set(key, value))
     }
@@ -593,6 +685,69 @@ public final class EmulatorCore {
     /// Writes np2a.ini now.
     public func saveSettings() throws {
         try EmulatorError.check(np2a_settings_save())
+    }
+
+    /// What a setting holds and when a change takes effect, or nil for an
+    /// unknown key. Works before a core exists.
+    public static func settingInfo(_ key: String) -> SettingInfo? {
+        var info = np2a_setting_info()
+        guard np2a_setting_info_get(key, &info) == NP2A_OK else { return nil }
+        var choices = [UInt64](repeating: 0, count: 16)
+        let count = choices.withUnsafeMutableBufferPointer {
+            np2a_setting_choices(key, $0.baseAddress, $0.count)
+        }
+        if count > choices.count {
+            choices = [UInt64](repeating: 0, count: count)
+            _ = choices.withUnsafeMutableBufferPointer {
+                np2a_setting_choices(key, $0.baseAddress, $0.count)
+            }
+        }
+        return SettingInfo(info, choices: Array(choices.prefix(count)))
+    }
+
+    /// The default value of a setting as INI text (the value on a core
+    /// started without np2a.ini), or nil for an unknown key. Works before a
+    /// core exists.
+    public static func settingDefault(_ key: String) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let result = buffer.withUnsafeMutableBufferPointer { np2a_setting_default(key, $0.baseAddress, $0.count) }
+        return result == NP2A_OK ? Self.string(buffer) : nil
+    }
+
+    /// Names of the CPU type presets (NP2kai for Windows' Configure dialog),
+    /// in order; not localised.
+    public static var cpuPresets: [String] {
+        (0..<np2a_cpu_preset_count()).compactMap { index in
+            np2a_cpu_preset_name(index).map { String(cString: $0) }
+        }
+    }
+
+    /// Index into `cpuPresets` of the preset the CPUID settings match, or
+    /// nil (custom).
+    public var currentCPUPreset: Int? {
+        let index = np2a_cpu_preset_current()
+        return index >= 0 ? Int(index) : nil
+    }
+
+    /// Sets the CPUID settings to a preset (takes effect at the next reset).
+    public func applyCPUPreset(_ index: Int) throws {
+        guard index >= 0 else { throw EmulatorError.invalidArgument }
+        try EmulatorError.check(np2a_cpu_preset_apply(index))
+    }
+
+    /// The virtual calendar: the guest's clock while the `calendar` setting
+    /// is false.
+    public func calendar() throws -> EmulatorDateTime {
+        var value = np2a_datetime()
+        try EmulatorError.check(np2a_calendar_get(&value))
+        return EmulatorDateTime(value)
+    }
+
+    /// Sets the virtual calendar. While the `calendar` setting is false the
+    /// offset from the host's clock is kept in `CAL_VOFS`.
+    public func setCalendar(_ dateTime: EmulatorDateTime) throws {
+        var value = dateTime.cValue
+        try EmulatorError.check(np2a_calendar_set(&value))
     }
 
     static func string(_ chars: [CChar]) -> String {

@@ -209,13 +209,15 @@ extension BootTests {
             }
         }
 
-        /// 88200 Hz is not offered (fmgen plays FM about 0.6 % flat there);
-        /// stored values that are not offered move to the nearest offered.
+        /// Every rate the core takes is offered, as in NP2kai for Windows
+        /// (the tests above check each); other values move to the nearest.
         @Test func offeredSampleRates() {
-            #expect(!MachineSettings.sampleRateChoices.contains(88_200))
-            #expect(MachineSettings.nearestSampleRateChoice(to: 88_200) == 96_000)
-            #expect(MachineSettings.nearestSampleRateChoice(to: 11_025) == 22_050)
+            #expect(MachineSettings.sampleRateChoices == [11_025, 22_050, 44_100, 48_000, 88_200, 96_000])
+            #expect(MachineSettings.sampleRateChoices == EmulatorCore.settingInfo("SampleHz")?.choices.map(UInt32.init))
+            #expect(MachineSettings.nearestSampleRateChoice(to: 32_000) == 22_050)
             #expect(MachineSettings.nearestSampleRateChoice(to: 46_050) == 48_000)
+            #expect(MachineSettings.nearestSampleRateChoice(to: 192_000) == 96_000)
+            #expect(MachineSettings.nearestSampleRateChoice(to: 8_000) == 11_025)
             for rate in MachineSettings.sampleRateChoices {
                 #expect(MachineSettings.nearestSampleRateChoice(to: rate) == rate)
             }

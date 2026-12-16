@@ -59,6 +59,21 @@
  * Compatible additions to API version 2
  *
  *   np2a_has_feature, np2a_debug_unit_connected.
+ *
+ * Changes in API version 3
+ *
+ *   np2a_setting_set() validates: a value out of the setting's range or
+ *   choices, a list with the wrong number of elements and a string longer
+ *   than the setting holds are rejected (NP2A_ERROR_INVALID_ARGUMENT, old
+ *   value kept) instead of being wrapped or truncated. Values in np2a.ini that
+ *   are out of range are corrected when the file is read. Edits of DIPswtch
+ *   and MEMswtch stay pending until the next np2a_reset(), across
+ *   np2a_settings_save(). Settings that take effect at once run the update
+ *   the core needs (volumes, LCD palette, ...). New keys: USE_BIOS, BIOSIOEM,
+ *   MODELNUM, cpu_fxcx, USEPEGCP, USECDECC, CDDTSKIP, GDCWOVRG, KEY_MODE,
+ *   XSHIFT. New: np2a_setting_info_get, np2a_setting_default,
+ *   np2a_setting_choices, the CPU type presets (np2a_cpu_preset_*) and the
+ *   calendar functions (np2a_calendar_get, np2a_calendar_set).
  * ---------------------------------------------------------------------------
  */
 
@@ -86,7 +101,7 @@ extern "C" {
 #endif
 
 /** Version of this interface. Bumped on incompatible changes. */
-#define NP2A_API_VERSION 2
+#define NP2A_API_VERSION 3
 
 /** Result codes. Zero is success; all errors are negative. */
 typedef enum np2a_result {
@@ -519,8 +534,8 @@ bool np2a_debug_unit_connected(unsigned unit);
  * values as text in the INI syntax: decimal numbers, hex numbers without
  * prefix for HEX types, "true"/"false" for booleans, space-separated lists
  * for arrays, plain text for strings. np2a_setting_count()/np2a_setting_key()
- * enumerate the keys. Most machine settings take effect at the next
- * np2a_reset().
+ * enumerate the keys; np2a_setting_info_get() says what each key holds and
+ * when a change takes effect: at once, or at the next np2a_reset().
  */
 
 /** Number of settings keys. Any thread. */
@@ -529,12 +544,126 @@ size_t np2a_setting_count(void);
 const char *np2a_setting_key(size_t index);
 /** Writes the value of key into buf as text (truncated to buf_size). */
 np2a_result np2a_setting_get(const char *key, char *buf, size_t buf_size);
-/** Parses value and stores it. SampleHz takes only the rates
-    np2a_config.sample_rate takes (NP2A_ERROR_INVALID_ARGUMENT otherwise,
-    keeping the old value) and is applied at the next np2a_reset(). */
+/**
+ * Parses value and stores it. Rejects (NP2A_ERROR_INVALID_ARGUMENT, keeping
+ * the old value) a number that is not within the setting's minimum and
+ * maximum or not one of its choices (np2a_setting_choices), a list without
+ * exactly the setting's element count or with an element out of range, a
+ * string longer than the setting holds, and a pc_model other than VM, VX or
+ * EPSON (any case; stored in upper case). SampleHz takes only the rates
+ * np2a_config.sample_rate takes. A change of an NP2A_APPLY_LIVE setting takes
+ * effect at once (the facade runs the update the core needs, such as the
+ * volume or LCD palette); others take effect at the next np2a_reset().
+ * DIPswtch and MEMswtch, which the guest also changes, keep an edit until the
+ * next np2a_reset() applies it: until then the guest's own changes to them
+ * are not saved.
+ */
 np2a_result np2a_setting_set(const char *key, const char *value);
 /** Writes all settings to np2a.ini in the base directory now. */
 np2a_result np2a_settings_save(void);
+
+/** What a setting holds. */
+typedef enum np2a_setting_kind {
+	NP2A_SETTING_STRING = 0,	/**< text */
+	NP2A_SETTING_BOOL = 1,		/**< "true" / "false" */
+	NP2A_SETTING_UINT = 2,		/**< decimal unsigned number */
+	NP2A_SETTING_SINT = 3,		/**< decimal signed number */
+	NP2A_SETTING_HEX = 4,		/**< hexadecimal number without prefix */
+	NP2A_SETTING_BYTES = 5		/**< space-separated hexadecimal bytes */
+} np2a_setting_kind;
+
+/** When a change of a setting takes effect. */
+typedef enum np2a_setting_apply {
+	NP2A_APPLY_LIVE = 0,		/**< at once */
+	NP2A_APPLY_RESET = 1		/**< at the next np2a_reset() */
+} np2a_setting_apply;
+
+/** Flags of np2a_setting_info.flags. */
+enum {
+	/** Dead or without effect in NP2A: kept in np2a.ini, not to be shown. */
+	NP2A_SETTING_HIDDEN = 1,
+	/** A file or folder path. */
+	NP2A_SETTING_PATH = 2,
+	/** The guest changes it too (DIP and memory switches, calendar offset). */
+	NP2A_SETTING_GUEST_OWNED = 4
+};
+
+typedef struct np2a_setting_info {
+	np2a_setting_kind kind;
+	/** Bytes of a number, elements of a BYTES list, longest STRING in bytes
+	    (UTF-8, without the terminator). */
+	uint32_t size;
+	/** Smallest and largest value of a number or of each BYTES element. */
+	int64_t minimum;
+	uint64_t maximum;
+	/** np2a_setting_apply */
+	uint32_t apply;
+	/** NP2A_SETTING_* flags */
+	uint32_t flags;
+} np2a_setting_info;
+
+/** Describes a setting. Any thread, also before np2a_initialize(). */
+np2a_result np2a_setting_info_get(const char *key, np2a_setting_info *info);
+
+/**
+ * Writes the default value of key into buf, as np2a_setting_get() would
+ * write it on a core started without np2a.ini: the core's defaults
+ * (pccore_setdefault). Any thread, also before np2a_initialize().
+ */
+np2a_result np2a_setting_default(const char *key, char *buf, size_t buf_size);
+
+/**
+ * For a number setting that takes only some values (clk_base, SampleHz, the
+ * DMA channels of sound boards), copies up to capacity of them into values
+ * and returns how many there are; 0 for a setting without choices (any
+ * value from minimum to maximum) or an unknown key. Any thread, also
+ * before np2a_initialize().
+ */
+size_t np2a_setting_choices(const char *key, uint64_t *values, size_t capacity);
+
+/*
+ * CPU type presets: the CPU types of NP2kai for Windows' Configure dialog
+ * (windows/dialog/d_config.cpp), which set the CPUID settings (cpu_fami,
+ * cpu_mode, cpu_step, cpu_feat, cpu_fecx, cpu_f_ex, cpu_fxcx, cpu_eflg,
+ * cpu_brid) together. They take effect at the next np2a_reset().
+ */
+
+/** Number of presets. Any thread. */
+size_t np2a_cpu_preset_count(void);
+/** Product name of a preset (not localised), or NULL. Any thread. */
+const char *np2a_cpu_preset_name(size_t index);
+/** Index of the preset that the CPUID settings match, or -1 (custom). */
+int np2a_cpu_preset_current(void);
+/** Sets the CPUID settings to a preset. */
+np2a_result np2a_cpu_preset_apply(size_t index);
+
+/* ---- calendar ----------------------------------------------------------- */
+
+/** A date and time of the guest's clock. */
+typedef struct np2a_datetime {
+	uint16_t year;		/**< 1980-2079 */
+	uint8_t month;		/**< 1-12 */
+	uint8_t day;		/**< 1-31 */
+	uint8_t hour;		/**< 0-23 */
+	uint8_t minute;		/**< 0-59 */
+	uint8_t second;		/**< 0-59 */
+} np2a_datetime;
+
+/**
+ * Reads the virtual calendar: the clock the guest sees while the calendar
+ * setting is false. NP2A_ERROR_STATE before np2a_initialize().
+ */
+np2a_result np2a_calendar_get(np2a_datetime *datetime);
+
+/**
+ * Sets the virtual calendar, as NP2kai for Windows' Calendar dialog does.
+ * While the calendar setting is false (virtual), the offset from the host's
+ * clock is stored in CAL_VOFS, so the guest's clock keeps it across launches;
+ * while it is true (real time) the guest sees the host's clock and CAL_VOFS
+ * is left alone. NP2A_ERROR_INVALID_ARGUMENT for a date or time out of
+ * range, NP2A_ERROR_STATE before np2a_initialize().
+ */
+np2a_result np2a_calendar_set(const np2a_datetime *datetime);
 
 #ifdef __cplusplus
 }

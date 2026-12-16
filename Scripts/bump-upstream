@@ -9,7 +9,8 @@
 #   2. swift build
 #   3. Scripts/check-licenses           (incl. the symbols of the built core)
 #   4. Scripts/port-contract            (shows the diff of Docs/port-contract.txt)
-#   5. swift test
+#   5. Scripts/check-settings-map       (every Windows and NP2A setting is mapped)
+#   6. swift test
 #
 # and summarises the upstream commits that touch port-relevant files
 # (wx/, sdl/, CMakeLists.txt, LICENSES/) and the compiled upstream sources.
@@ -66,7 +67,7 @@ while [ $# -gt 0 ]; do
 	--scratch-path) [ $# -ge 2 ] || np2a_die "--scratch-path needs a value"; SCRATCH="$2"; shift 2 ;;
 	--summary) [ $# -ge 2 ] || np2a_die "--summary needs a value"; SUMMARY="$2"; shift 2 ;;
 	--keep) KEEP=1; shift ;;
-	-h|--help) sed -n '3,43p' "$0"; exit 0 ;;
+	-h|--help) sed -n '3,44p' "$0"; exit 0 ;;
 	*) np2a_die "unknown option: $1 (see --help)" ;;
 	esac
 done
@@ -227,6 +228,7 @@ if [ -s "$TMP/contract-drift" ]; then
 else
 	say "Docs/port-contract.txt is unchanged apart from the upstream revision."
 fi
+step "check-settings-map" "$TREE/Scripts/check-settings-map"
 if [ "$BUILD" = 1 ]; then
 	step "swift test" swift test --scratch-path "$SCRATCH"
 else

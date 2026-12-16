@@ -1,0 +1,233 @@
+#!/bin/bash
+#
+# Scripts/check-settings-map
+#
+# Checks Docs/settings-map.tsv, which maps every setting of upstream NP2kai's
+# Windows frontend and every key of NP2A's np2a.ini to where NP2A offers it,
+# against the sources, and fails on any unmapped or stale key:
+#
+#   - every key of the Windows frontend's ini tables has exactly one row:
+#     s_IniItems in windows/ini.cpp (section NekoProject21) and the tables of
+#     the other sections: windows/scrnmng.cpp (Resolution%dx%d),
+#     windows/misc/trace.cpp (TRACE), windows/subwnd/kdispwnd.cpp (Key
+#     Display), windows/subwnd/skbdwnd.cpp (Soft Keyboard),
+#     windows/subwnd/mdbgwnd.cpp (Memory Map), windows/subwnd/toolwnd.cpp (NP2
+#     tool, with the FD%dNAME%X keys it generates), windows/dialog/d_hostdrv.cpp
+#     (NP2 hostdrv) and wab/wab.c (NP2 Window Accelerator). They are read from
+#     the submodule's HEAD, so local edits do not count; entries commented out
+#     with // are not keys. The skin files' tables (toolwnd.res) are not ini
+#     settings and are left out;
+#   - every key of NP2A's table (s_items in Sources/NP2Core/port/np2a_ini.c,
+#     the keys of optional features included) is the NP2A key of exactly one
+#     row, and every NP2A key a row names exists;
+#   - rows of section NP2A are the keys Windows does not have;
+#   - the Windows exposure is "hidden(PFRO)" exactly for the read-only (PFRO)
+#     keys of s_IniItems: these are what "hidden" means;
+#   - the status is "dead" or "hidden" exactly for the keys np2a_ini.c flags
+#     HIDDEN.
+#
+# Columns (tab-separated, one header line):
+#   section    the ini section (NP2A for keys only NP2A has)
+#   key        the ini key
+#   windows    how the Windows frontend exposes it: dialog, menu, state (it
+#              saves what the user last did), hidden(PFRO) (read-only, ini
+#              only), ini (writable, but no control), or - (no Windows key)
+#   np2a_key   NP2A's key for the same setting, or -
+#   status     pane:<Pane>       a control in that Settings pane (an np2a.ini
+#                                key, or an app setting when np2a_key is -)
+#              advanced          a row of the Advanced pane
+#              planned:<Pane>    to be offered in that pane (or Advanced)
+#              gated:<feature>   needs a feature or host backend NP2A lacks
+#              not-applicable:<the Mac equivalent, or none>
+#              dead              no effect in NP2A's core (flagged HIDDEN)
+#              hidden            works but is not offered (flagged HIDDEN)
+#   reason     why, with the reader or the Mac equivalent
+#
+# Usage: Scripts/check-settings-map [--list]
+#   --list   print the keys the sources define, "section<TAB>key<TAB>ro" for
+#            the Windows tables (ro 1: PFRO) and "NP2A<TAB>key<TAB>hidden"
+#            for NP2A's table, and exit.
+# Exit status: 0 clean, 1 drift, 2 setup error.
+
+set -eo pipefail
+
+. "$(dirname "$0")/lib/lists.sh"
+np2a_check_tree
+
+LIST=0
+case "${1:-}" in
+--list) LIST=1 ;;
+"") ;;
+-h|--help) sed -n '3,50p' "$0"; exit 0 ;;
+*) np2a_die "unknown option: $1" ;;
+esac
+
+MAP="$NP2A_ROOT/Docs/settings-map.tsv"
+PORT="$NP2A_CORE/port/np2a_ini.c"
+[ -f "$PORT" ] || np2a_die "missing $PORT"
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-map.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+TAB="$(printf '\t')"
+
+# upstream PATH FILE: copies PATH as committed in the submodule's HEAD.
+upstream() {
+	git -C "$NP2A_UPSTREAM" show "HEAD:$1" > "$2" 2> /dev/null \
+		|| np2a_die "cannot read $1 from the HEAD of Vendor/NP2kai"
+}
+
+# pftbl SECTION ARRAY FILE: prints "SECTION<TAB>key<TAB>ro" for each entry
+# (PFVAL, PFSTR, PFEXT, PFMAX, PFAND, PFLST) of "PFTBL ARRAY[] = { ... };"
+# in FILE; ro is 1 when the type is a PFRO_ one.
+pftbl() {
+	LC_ALL=C awk -v sect="$1" -v name="$2" '
+	index($0, "PFTBL " name "[") { p = 1; next }
+	p && /^[ \t]*};/ { exit }
+	p && /^[ \t]*\/\// { next }
+	p && match($0, /PF[A-Z]+\("[^"]*"/) {
+		key = substr($0, RSTART, RLENGTH)
+		sub(/^PF[A-Z]+\("/, "", key)
+		sub(/"$/, "", key)
+		rest = substr($0, RSTART + RLENGTH)
+		print sect "\t" key "\t" ((rest ~ /^[ \t]*,[ \t]*PFRO_/) ? 1 : 0)
+	}' "$3" > "$TMP/table"
+	[ -s "$TMP/table" ] || np2a_die "no entries found in $2 ($1)"
+	cat "$TMP/table" >> "$TMP/windows-all"
+}
+
+: > "$TMP/windows-all"
+upstream windows/ini.cpp "$TMP/f"
+pftbl NekoProject21 s_IniItems "$TMP/f"
+upstream windows/scrnmng.cpp "$TMP/f"
+pftbl 'Resolution%dx%d' s_scrnresini "$TMP/f"
+upstream windows/misc/trace.cpp "$TMP/f"
+pftbl TRACE initbl "$TMP/f"
+upstream windows/subwnd/kdispwnd.cpp "$TMP/f"
+pftbl 'Key Display' s_kdispini "$TMP/f"
+upstream windows/subwnd/skbdwnd.cpp "$TMP/f"
+pftbl 'Soft Keyboard' s_skbdini "$TMP/f"
+upstream windows/subwnd/mdbgwnd.cpp "$TMP/f"
+pftbl 'Memory Map' s_mdbgini "$TMP/f"
+upstream windows/subwnd/toolwnd.cpp "$TMP/f"
+pftbl 'NP2 tool' s_toolwndini "$TMP/f"
+# gettoolwndini() appends the floppy history keys it formats.
+LC_ALL=C grep -o 'OEMSPRINTF(toolwndini[^;]*OEMTEXT("[^"]*")' "$TMP/f" \
+	| LC_ALL=C sed 's/.*OEMTEXT("\([^"]*\)")$/NP2 tool\t\1\t0/' > "$TMP/table" || true
+[ -s "$TMP/table" ] || np2a_die "no generated keys found in windows/subwnd/toolwnd.cpp"
+cat "$TMP/table" >> "$TMP/windows-all"
+upstream windows/dialog/d_hostdrv.cpp "$TMP/f"
+pftbl 'NP2 hostdrv' s_hostdrvini "$TMP/f"
+upstream wab/wab.c "$TMP/f"
+pftbl 'NP2 Window Accelerator' s_wabwndini "$TMP/f"
+LC_ALL=C sort -u "$TMP/windows-all" > "$TMP/windows"
+# A key listed twice (ExMemory, under different #if) must agree on PFRO.
+dup="$(cut -f1,2 "$TMP/windows" | LC_ALL=C uniq -d)"
+[ -z "$dup" ] || np2a_die "keys both read-only and writable: $dup"
+
+# NP2A's table: "NP2A<TAB>key<TAB>hidden".
+LC_ALL=C awk '
+index($0, "INITBL s_items[") { p = 1; next }
+p && /^};/ { exit }
+p && /^[ \t]*\/\// { next }
+p && match($0, /^[ \t]*[A-Z0-9]+\("[^"]*"/) {
+	key = substr($0, RSTART, RLENGTH)
+	sub(/^[ \t]*[A-Z0-9]+\("/, "", key)
+	sub(/"$/, "", key)
+	print "NP2A\t" key "\t" (($0 ~ /FLAGS\([^)]*HIDDEN/) ? 1 : 0)
+}' "$PORT" | LC_ALL=C sort > "$TMP/port"
+[ -s "$TMP/port" ] || np2a_die "no entries found in s_items ($PORT)"
+dup="$(cut -f2 "$TMP/port" | LC_ALL=C uniq -d)"
+[ -z "$dup" ] || np2a_die "keys listed twice in $PORT: $dup"
+
+if [ "$LIST" = 1 ]; then
+	cat "$TMP/windows" "$TMP/port"
+	exit 0
+fi
+
+[ -f "$MAP" ] || np2a_die "missing $MAP"
+
+FAIL=0
+fail() {
+	echo "drift: $*"
+	FAIL=1
+}
+
+# The rows, without the header; every row has six non-empty fields.
+LC_ALL=C awk -F '\t' -v file="Docs/settings-map.tsv" -v err="$TMP/fields" '
+NR == 1 { next }
+NF != 6 { printf "drift: %s:%d: %d fields, expected 6\n", file, NR, NF > err; next }
+{
+	for (i = 1; i <= 6; i++) if ($i == "") { printf "drift: %s:%d: field %d is empty\n", file, NR, i > err; next }
+	print
+}' "$MAP" > "$TMP/rows"
+if [ -s "$TMP/fields" ]; then
+	cat "$TMP/fields"
+	FAIL=1
+fi
+
+# Unmapped and stale keys of the Windows tables.
+LC_ALL=C awk -F '\t' '$1 != "NP2A" { print $1 "\t" $2 }' "$TMP/rows" | LC_ALL=C sort > "$TMP/map-windows"
+cut -f1,2 "$TMP/windows" > "$TMP/src-windows"
+while IFS= read -r k; do fail "unmapped Windows key [${k%%"$TAB"*}] ${k#*"$TAB"}"; done \
+	< <(LC_ALL=C comm -13 "$TMP/map-windows" "$TMP/src-windows")
+while IFS= read -r k; do fail "stale row: [${k%%"$TAB"*}] ${k#*"$TAB"} is not in the Windows tables"; done \
+	< <(LC_ALL=C comm -23 <(LC_ALL=C sort -u "$TMP/map-windows") "$TMP/src-windows")
+while IFS= read -r k; do fail "two rows for [${k%%"$TAB"*}] ${k#*"$TAB"}"; done \
+	< <(LC_ALL=C uniq -d "$TMP/map-windows")
+
+# NP2A keys: each in exactly one row; rows name only existing keys.
+cut -f2 "$TMP/port" > "$TMP/src-port"
+LC_ALL=C awk -F '\t' '$4 != "-" { print $4 }' "$TMP/rows" | LC_ALL=C sort > "$TMP/map-port"
+while IFS= read -r k; do fail "unmapped NP2A key $k"; done < <(LC_ALL=C comm -13 "$TMP/map-port" "$TMP/src-port")
+while IFS= read -r k; do fail "stale NP2A key $k (not in np2a_ini.c)"; done \
+	< <(LC_ALL=C comm -23 <(LC_ALL=C sort -u "$TMP/map-port") "$TMP/src-port")
+while IFS= read -r k; do fail "NP2A key $k is named by two rows"; done < <(LC_ALL=C uniq -d "$TMP/map-port")
+while IFS= read -r k; do fail "row [NP2A] $k: Windows has the key, so use its row"; done \
+	< <(LC_ALL=C awk -F '\t' '$1 == "NP2A" { print $2 }' "$TMP/rows" | LC_ALL=C sort \
+		| LC_ALL=C comm -12 - <(LC_ALL=C awk -F '\t' '$1 == "NekoProject21" { print $2 }' "$TMP/windows" | LC_ALL=C sort -u))
+
+# Exposure and status of each row.
+LC_ALL=C awk -F '\t' '
+FILENAME == ARGV[1] { ro[$1 "\t" $2] = $3; next }
+FILENAME == ARGV[2] { hidden[$2] = $3; next }
+{
+	id = "[" $1 "] " $2
+	if ($1 == "NP2A") {
+		if ($4 != $2) printf "drift: %s: an NP2A row names its own key as np2a_key\n", id
+		if ($3 !~ /^(menu|-)$/) printf "drift: %s: windows is \"%s\", expected menu or -\n", id, $3
+	} else if ($3 !~ /^(dialog|menu|state|ini|hidden\(PFRO\))$/) {
+		printf "drift: %s: unknown windows exposure \"%s\"\n", id, $3
+	} else if ((($1 "\t" $2) in ro) && (($3 == "hidden(PFRO)") != (ro[$1 "\t" $2] == 1))) {
+		printf "drift: %s: windows is \"%s\", but the key is %s\n", id, $3, (ro[$1 "\t" $2] == 1) ? "read-only (PFRO)" : "writable"
+	}
+	if ($5 !~ /^(pane:(General|Files|Machine|Display|Sound|Drives|Input|Devices)|advanced|planned:(General|Machine|Display|Sound|Drives|Input|Devices|Advanced)|gated:[a-z0-9][a-z0-9-]*|not-applicable:.+|dead|hidden)$/)
+		printf "drift: %s: unknown status \"%s\"\n", id, $5
+	h = ($5 == "dead" || $5 == "hidden")
+	if (h && $4 == "-") printf "drift: %s: %s needs an NP2A key\n", id, $5
+	if ($4 != "-" && ($4 in hidden) && (h != (hidden[$4] == 1)))
+		printf "drift: %s: status %s, but np2a_ini.c %s %s HIDDEN\n", id, $5, (hidden[$4] == 1) ? "flags" : "does not flag", $4
+}' "$TMP/windows" "$TMP/port" "$TMP/rows" > "$TMP/bad"
+if [ -s "$TMP/bad" ]; then
+	cat "$TMP/bad"
+	FAIL=1
+fi
+
+# Counts.
+main="$(LC_ALL=C awk -F '\t' '$1 == "NekoProject21"' "$TMP/windows" | wc -l | tr -d ' ')"
+ro="$(LC_ALL=C awk -F '\t' '$1 == "NekoProject21" && $3 == 1' "$TMP/windows" | wc -l | tr -d ' ')"
+side="$(LC_ALL=C awk -F '\t' '$1 != "NekoProject21"' "$TMP/windows" | wc -l | tr -d ' ')"
+port="$(wc -l < "$TMP/port" | tr -d ' ')"
+only="$(LC_ALL=C awk -F '\t' '$1 == "NP2A"' "$TMP/rows" | wc -l | tr -d ' ')"
+rows="$(wc -l < "$TMP/rows" | tr -d ' ')"
+echo "settings-map: $rows rows: $main keys of [NekoProject21] ($ro read-only, PFRO), $side of the other Windows sections, $only NP2A only; $port NP2A keys"
+LC_ALL=C awk -F '\t' '{ s = $5; sub(/:.*/, "", s); print s }' "$TMP/rows" | LC_ALL=C sort | LC_ALL=C uniq -c \
+	| LC_ALL=C awk '{ printf "  %-15s %4d\n", $2, $1 }'
+planned="$(LC_ALL=C awk -F '\t' '$5 ~ /^planned:/' "$TMP/rows" | wc -l | tr -d ' ')"
+echo "$planned keys are still planned:"
+LC_ALL=C awk -F '\t' '$5 ~ /^planned:/ { print substr($5, 9) }' "$TMP/rows" | LC_ALL=C sort | LC_ALL=C uniq -c \
+	| LC_ALL=C awk '{ printf "  %-15s %4d\n", $2, $1 }'
+
+if [ "$FAIL" = 0 ]; then
+	echo "settings-map: clean"
+fi
+exit "$FAIL"

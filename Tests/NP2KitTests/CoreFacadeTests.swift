@@ -11,7 +11,7 @@ import Testing
 extension BootTests {
     @Suite struct CoreFacadeTests {
         @Test func apiVersion() {
-            #expect(EmulatorCore.apiVersion == 2)
+            #expect(EmulatorCore.apiVersion == 3)
         }
 
         @Test func createsBlankFloppiesAndInsertsThem() throws {
@@ -182,8 +182,17 @@ extension BootTests {
             let sb16 = EmulatorCore.hasFeature(.soundBlaster16)
             #expect((core.setting("USEFMGEN") != nil) == EmulatorCore.hasFeature(.fmgen))
             #expect((core.setting("optsb16p") != nil) == sb16)
+            // The optional keys exist, with metadata and defaults, exactly
+            // in builds with their feature.
+            let optional: [(key: String, present: Bool)] =
+                [("USEFMGEN", EmulatorCore.hasFeature(.fmgen))] + ["optsb16p", "optsb16d", "optsb16i", "optsb16A"].map { ($0, sb16) }
+            for (key, present) in optional {
+                #expect(EmulatorCore.settingKeys.contains(key) == present, "\(key)")
+                #expect((EmulatorCore.settingInfo(key) != nil) == present, "\(key)")
+                #expect((EmulatorCore.settingDefault(key) != nil) == present, "\(key)")
+            }
             let sb16Boards = SoundBoard.all.filter(\.needsSoundBlaster16)
-            #expect(sb16Boards.map(\.id) == [0x41, 0x44, 0x45, 0x43])
+            #expect(sb16Boards.map(\.id) == [0x41, 0x44, 0x45, 0x46, 0x43, 0x42])
             #expect(SoundBoard.available.count == SoundBoard.all.count - (sb16 ? 0 : sb16Boards.count))
 
             // A machine set to a Sound Blaster 16 board. A build without

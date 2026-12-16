@@ -73,7 +73,12 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
 - **Settings** (⌘,): machine (model, CPU clock, memory, FPU), display (filter,
   aspect ratio, scanlines, LCD), sound (board, volumes, sample rate, buffer,
   fmgen), drives, input and files. Machine settings are stored in `np2a.ini`;
-  settings that need a reset say so and offer Reset Now.
+  values out of range there are corrected when it is read. Volumes and the
+  display settings take effect at once; the others at the next reset, which
+  the pane offers (Reset Now). Restore Defaults at the bottom of each pane
+  returns that pane's settings to their defaults (the core's, as on a machine
+  without `np2a.ini`); it asks first when one of them takes effect only at a
+  reset, and it never removes disk images, recent items or ROM files.
 
 ### ROM files
 
@@ -125,6 +130,18 @@ saw the hard disk lamp lit. `--blank-hdd` creates a blank 5 MB HDI in the
 output directory and attaches it first; without a floppy the BIOS reads its
 boot sector, which lights the lamp.
 
+`settingsDefaults` and `settingsRestore` cover Restore Defaults in the
+Settings window, with the window's own code and preferences kept in memory
+(never the user's). Right after the start, `settingsDefaults` checks that
+every pane is at its defaults (skipped with `--base-dir` or a
+`--sample-rate` other than the default). After the run, `settingsRestore`
+changes, pane by pane, a setting that takes effect at once and one that takes
+effect at a reset (where the pane has them) and the pane's preferences, and
+restores the pane's defaults. The check fails unless only the second made a
+reset pending and made the window ask first, the pane's settings and
+preferences are then the defaults, and the attached hard disk images are the
+same; without `--base-dir` it also reads the `np2a.ini` it saved.
+
 `intervals` in `report.json` has one entry per second of the run:
 
 - `endFrame`: frames run when the interval ended; `frames`: frames run in
@@ -164,8 +181,8 @@ Options:
 - `--sample-rate HZ` starts the core at HZ (11025, 22050, 44100, 48000,
   88200 or 96000 Hz; default 44100, whatever `np2a.ini` holds).
 - `--switch-rate HZ@FRAME` sets the sample rate to HZ at FRAME as the
-  Settings window does (one of the rates it offers: 22050, 44100, 48000 or
-  96000; the change is not saved) and resets the machine, as Reset Now
+  Settings window does (one of the rates it offers, which are those of
+  `--sample-rate`; the change is not saved) and resets the machine, as Reset Now
   does. `audio.rateSwitch` in `report.json` holds the core's sample rate,
   the audio output's rate and queue target, and the pacer's target before
   and after the switch; the check fails when the output's rate differs from
@@ -272,11 +289,13 @@ switches at their defaults.
 - `Sources/np2a-headless`: the headless command-line tool (macOS).
 - `App/macOS`, `NP2A.xcodeproj`: the Mac app.
 - `Tests/NP2KitTests`: the package tests (Swift Testing).
-- `Scripts`: upstream-tracking and licence checks; `make-app-icon.swift` draws
-  the placeholder app icon.
+- `Scripts`: upstream-tracking, licence and settings-map checks;
+  `make-app-icon.swift` draws the placeholder app icon.
 - `Notices/fmgen`: fmgen's licence readme and NP2kai's notes, shipped
   unmodified as fmgen requires.
 - `Docs/port-contract.txt`: generated list of what the port layer must provide.
+- `Docs/settings-map.tsv`: where each Windows and NP2A setting is offered
+  (see `Scripts/check-settings-map`).
 
 ## Tracking upstream
 
@@ -290,8 +309,8 @@ switches at their defaults.
 A dry run fetches upstream (unless `--no-fetch`), checks out the target in a
 temporary worktree of the committed HEAD, updates `np2a_upstream.h` there and
 runs `check-upstream-sources`, `swift build`, `check-licenses`,
-`port-contract` (showing the diff of `Docs/port-contract.txt`) and
-`swift test`. It also lists the upstream commits that touch `wx/`, `sdl/`,
+`port-contract` (showing the diff of `Docs/port-contract.txt`),
+`check-settings-map` and `swift test`. It also lists the upstream commits that touch `wx/`, `sdl/`,
 `CMakeLists.txt` or `LICENSES/` and the compiled upstream sources that change.
 `--apply` does the same in this checkout on a new branch (`upstream/<hash>`);
 `--commit` commits the result if every check passes. It never pushes. See
@@ -310,6 +329,16 @@ What the checks cover:
    `THIRD-PARTY-NOTICES.md` no longer quotes the licences of what is compiled.
 3. `Scripts/port-contract` regenerates `Docs/port-contract.txt`; `git diff`
    then shows API drift between the core and the port layer.
+4. `Scripts/check-settings-map` checks `Docs/settings-map.tsv`, which maps
+   every key of the Windows frontend's ini tables (`windows/ini.cpp` and the
+   tables of its other sections, read from the submodule's HEAD) and every
+   key of `np2a.ini` to where NP2A offers it: a Settings pane, the Advanced
+   pane, planned for a pane, gated on a feature NP2A lacks, not applicable on
+   the Mac (naming the Mac equivalent), dead or hidden. It fails on an
+   unmapped or stale key, on a read-only (PFRO) key, which is what "hidden"
+   means on Windows, not marked so, and on a dead or hidden status that does
+   not match the HIDDEN flags in `np2a_ini.c`; it prints the keys per status
+   and how many are still planned.
 
 ## Continuous integration
 
@@ -320,7 +349,7 @@ started by hand (Actions > Run workflow), and such a run waits for a runner;
 nothing runs on push, pull request or schedule. Each workflow file keeps its
 intended triggers as a commented block to restore once runners exist.
 
-- `.github/workflows/ci.yml`: the three checks, `swift build` and
+- `.github/workflows/ci.yml`: the four checks, `swift build` and
   `swift test` (intended: on push to main and on pull requests).
 - `.github/workflows/upstream-watch.yml`: a `bump-upstream` dry run against
   upstream's tip with a summary on the job page (intended: weekly).

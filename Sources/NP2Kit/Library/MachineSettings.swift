@@ -24,6 +24,15 @@ public enum FPUType: UInt8, CaseIterable, Sendable, Codable {
     case softFloat = 0
     case dosBox = 1
     case dosBox2 = 2
+
+    /// Whether this build of the core includes the emulation. NP2A compiles
+    /// only Berkeley SoftFloat (SUPPORT_FPU_SOFTFLOAT3 in Package.swift); the
+    /// core runs the DOSBox types with it (fpu_initialize in
+    /// i386c/ia32/instructions/fpu.c).
+    public var isAvailable: Bool { self == .softFloat }
+
+    /// The types this build of the core includes.
+    public static var available: [FPUType] { allCases.filter(\.isAvailable) }
 }
 
 /// Sound boards (SNDboard). Names are product names.
@@ -55,7 +64,9 @@ public struct SoundBoard: Sendable, Hashable, Identifiable {
         SoundBoard(id: 0x41, name: "Sound Blaster 16"),
         SoundBoard(id: 0x44, name: "PC-9801-86 + Sound Blaster 16"),
         SoundBoard(id: 0x45, name: "PC-9801-118 + Sound Blaster 16"),
+        SoundBoard(id: 0x46, name: "PC-9801-86 + 118 + Sound Blaster 16"),
         SoundBoard(id: 0x43, name: "Mate-X PCM + Sound Blaster 16"),
+        SoundBoard(id: 0x42, name: "PC-9801-86 + Mate-X PCM + Sound Blaster 16"),
         SoundBoard(id: 0x30, name: "PX1 (Spark Board x2)"),
         SoundBoard(id: 0x50, name: "PX2 (Spark Board x2 + 86)"),
     ]
@@ -80,28 +91,31 @@ public enum IDEDeviceType: UInt8, CaseIterable, Sendable, Codable {
 }
 
 /// The settings the Settings window edits, read from and written to the
-/// core's key/value settings (np2a.ini). Every change takes effect on the
-/// next reset of the machine.
+/// core's key/value settings (np2a.ini). Some take effect at once, the
+/// others at the next reset of the machine (takesEffectAtReset).
 public struct MachineSettings: Sendable, Equatable {
+    // The values below are placeholders: MachineSettings() is `defaults`,
+    // which the core provides (np2a_setting_default), and init(values:)
+    // starts from it.
     public var model: PC98Model = .vx
     public var baseClock: BaseClock = .mhz2_5
-    public var multiplier: UInt32 = 20
+    public var multiplier: UInt32 = 1
     /// Extended memory in MB (ExMemory).
-    public var memoryMB: Int = 13
+    public var memoryMB = 0
     public var fpu: FPUType = .softFloat
 
-    public var soundBoardID: UInt8 = 0x04
+    public var soundBoardID: UInt8 = 0
     /// 0...128 each.
-    public var fmVolume = 64
-    public var ssgVolume = 28
-    public var adpcmVolume = 64
-    public var pcmVolume = 90
-    public var rhythmVolume = 64
+    public var fmVolume = 0
+    public var ssgVolume = 0
+    public var adpcmVolume = 0
+    public var pcmVolume = 0
+    public var rhythmVolume = 0
     /// 0...3.
-    public var beepVolume = 2
+    public var beepVolume = 0
     public var sampleRate: UInt32 = 44_100
     /// Core mixing buffer in ms (Latencys).
-    public var bufferMilliseconds = 100
+    public var bufferMilliseconds = 0
     /// Use fmgen for the OPN family (nil: not compiled in).
     public var useFMGen: Bool?
 
@@ -111,11 +125,25 @@ public struct MachineSettings: Sendable, Equatable {
     public var skipLight = 0
     /// LCD mode 0...3 (0: off).
     public var lcdMode = 0
-    public var gamePort = true
-    /// Types of the four IDE units (upstream default: CD-ROM on unit 1).
-    public var ideTypes: [IDEDeviceType] = [.hardDisk, .cdrom, .hardDisk, .hardDisk]
+    public var gamePort = false
+    /// Types of the four IDE units.
+    public var ideTypes: [IDEDeviceType] = [.none, .none, .none, .none]
 
-    public init() {}
+    /// The core's defaults, as on a machine started without np2a.ini.
+    public static let defaults: MachineSettings = {
+        var settings = MachineSettings(placeholders: ())
+        settings.read(Dictionary(uniqueKeysWithValues: keys.compactMap { key in
+            EmulatorCore.settingDefault(key).map { (key, $0) }
+        }))
+        return settings
+    }()
+
+    /// The defaults.
+    public init() {
+        self = Self.defaults
+    }
+
+    private init(placeholders: Void) {}
 
     /// The np2a.ini keys this type reads and writes.
     public static let keys: [String] = [
@@ -126,13 +154,21 @@ public struct MachineSettings: Sendable, Equatable {
         "IDE1TYPE", "IDE2TYPE", "IDE3TYPE", "IDE4TYPE",
     ]
 
-    /// Choices of extended memory (MB), as in the upstream frontends.
-    public static let memoryChoices = [0, 1, 3, 7, 11, 13, 16, 32, 64, 120, 230]
-    public static let multiplierChoices: [UInt32] = [1, 2, 4, 5, 6, 8, 10, 12, 16, 20, 24, 30, 32, 36, 40, 42, 52, 64]
-    /// The sample rates the Settings window offers. Not 88200 Hz, which the
-    /// core accepts: there fmgen's clock ratio rounds down to 80 instead of
-    /// 80.49 and FM plays about 0.6 % (10 cents) flat; nor 11025 Hz.
-    public static let sampleRateChoices: [UInt32] = [22_050, 44_100, 48_000, 96_000]
+    /// Choices of extended memory (MB): the Memory menu of NP2kai for
+    /// Windows (windows/menu.cpp, IDM_MEM640...IDM_MEM10246).
+    public static let memoryChoices = [0, 1, 3, 7, 11, 13, 16, 32, 64, 120, 230, 512, 1024]
+    /// Choices of the clock multiplier: the list of NP2kai for Windows's
+    /// Configure dialog (s_mulval in windows/dialog/d_config.cpp).
+    public static let multiplierChoices: [UInt32] = [
+        1, 2, 4, 5, 6, 8, 10, 12, 16, 20, 24, 30, 32, 34, 36, 40, 42, 44, 46, 48, 50, 52, 54, 56,
+        58, 60, 62, 64, 66, 68, 70, 72, 74, 76, 78, 80, 82, 84, 86, 88, 90, 100, 120, 140, 163, 180, 204,
+    ]
+    /// The sample rates the Settings window offers: every rate the core
+    /// takes, as in NP2kai for Windows (s_nSamplingRate in
+    /// windows/dialog/d_config.cpp). At
+    /// 88200 Hz fmgen's clock ratio rounds down to 80 instead of 80.49, and
+    /// its FM plays about 0.6 % (10 cents) flat.
+    public static let sampleRateChoices: [UInt32] = [11_025, 22_050, 44_100, 48_000, 88_200, 96_000]
 
     /// The offered sample rate nearest to rate (the higher one of two as
     /// near), for SampleHz values the Settings window does not offer.
@@ -149,6 +185,13 @@ public struct MachineSettings: Sendable, Equatable {
 
     /// Reads values (missing or malformed ones keep their defaults).
     public init(values: [String: String]) {
+        self = Self.defaults
+        read(values)
+    }
+
+    /// Sets the fields whose keys values holds (malformed values are
+    /// skipped).
+    private mutating func read(_ values: [String: String]) {
         func int(_ key: String) -> Int? { values[key].flatMap { Int($0.trimmingCharacters(in: .whitespaces)) } }
         func hex(_ key: String) -> Int? { values[key].flatMap { Int($0.trimmingCharacters(in: .whitespaces), radix: 16) } }
         func bool(_ key: String) -> Bool? {
@@ -172,7 +215,7 @@ public struct MachineSettings: Sendable, Equatable {
         if let v = int("BEEP_vol") { beepVolume = v }
         if let v = int("SampleHz"), v > 0 { sampleRate = UInt32(clamping: v) }
         if let v = int("Latencys") { bufferMilliseconds = v }
-        useFMGen = bool("USEFMGEN")
+        if let v = bool("USEFMGEN") { useFMGen = v }
         if let v = bool("skipline") { skipLine = v }
         if let v = int("skplight") { skipLight = v }
         if let v = int("LCD_MODE") { lcdMode = v }
@@ -222,5 +265,29 @@ public struct MachineSettings: Sendable, Equatable {
         return mine.keys.sorted().compactMap { key in
             mine[key] != theirs[key] ? (key, mine[key]!) : nil
         }
+    }
+
+    /// The keys of keys whose values differ from the defaults. Compared as
+    /// this type formats them, so "04" and "4" are the same SNDboard.
+    public func keysDifferingFromDefaults(_ keys: [String]) -> [String] {
+        let mine = values
+        let defaults = Self.defaults.values
+        return keys.filter { mine[$0] != defaults[$0] }
+    }
+
+    /// These settings with the values of keys set to the defaults.
+    public func restoringDefaults(of keys: [String]) -> MachineSettings {
+        var mine = values
+        let defaults = Self.defaults.values
+        for key in keys {
+            mine[key] = defaults[key]
+        }
+        return MachineSettings(values: mine)
+    }
+
+    /// Whether a change of key takes effect only at the next reset (an
+    /// unknown key counts as one).
+    public static func takesEffectAtReset(_ key: String) -> Bool {
+        EmulatorCore.settingInfo(key)?.apply != .live
     }
 }

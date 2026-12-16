@@ -341,6 +341,40 @@ public final class EmulatorSession {
         try await perform { try $0.saveSettings() }
     }
 
+    /// Every core setting with its value, default and description, in one
+    /// hop to the emulation thread.
+    public func settingDescriptors() async throws -> [SettingDescriptor] {
+        try await perform { core in
+            EmulatorCore.settingKeys.compactMap { key in
+                guard let info = EmulatorCore.settingInfo(key),
+                      let value = core.setting(key),
+                      let defaultValue = EmulatorCore.settingDefault(key) else { return nil }
+                return SettingDescriptor(key: key, value: value, defaultValue: defaultValue, info: info)
+            }
+        }
+    }
+
+    /// Index into `EmulatorCore.cpuPresets` of the preset the CPUID
+    /// settings match, or nil (custom).
+    public func currentCPUPreset() async throws -> Int? {
+        try await perform { $0.currentCPUPreset }
+    }
+
+    /// Sets the CPUID settings to a preset (takes effect at the next reset).
+    public func applyCPUPreset(_ index: Int) async throws {
+        try await perform { try $0.applyCPUPreset(index) }
+    }
+
+    /// The virtual calendar.
+    public func calendar() async throws -> EmulatorDateTime {
+        try await perform { try $0.calendar() }
+    }
+
+    /// Sets the virtual calendar.
+    public func setCalendar(_ dateTime: EmulatorDateTime) async throws {
+        try await perform { try $0.setCalendar(dateTime) }
+    }
+
     /// Runs frames back to back on the emulation thread, without pacing
     /// (for tests and tools; works while paused).
     public func runFrames(_ count: Int) async throws {

@@ -8,10 +8,6 @@ import AppKit
 import NP2Kit
 import SwiftUI
 
-enum SettingsPane: String, Hashable {
-    case machine, display, sound, drives, input, files
-}
-
 /// Lets menu commands pick the pane the Settings window shows.
 @MainActor
 @Observable
@@ -36,21 +32,26 @@ final class MachineSettingsEditor {
         isLoaded = true
     }
 
-    /// Writes changed values to the core and np2a.ini.
-    func commit(_ model: AppModel) async {
-        let changes = settings.changes(from: applied)
-        guard isLoaded, !changes.isEmpty else { return }
-        do {
-            for change in changes {
-                try await model.session.setSetting(change.key, to: change.value)
-            }
-            try await model.session.saveSettings()
-            applied = settings
-            model.resetPending = true
-            await model.refreshDrives()
-        } catch {
-            model.show(error)
+    /// Writes changed values to the core and, if save is set, to np2a.ini.
+    /// Returns the keys written.
+    func commit(to session: EmulatorSession, save: Bool = true) async throws -> [String] {
+        let target = settings
+        let changes = target.changes(from: applied)
+        guard isLoaded, !changes.isEmpty else { return [] }
+        for change in changes {
+            try await session.setSetting(change.key, to: change.value)
         }
+        if save {
+            try await session.saveSettings()
+        }
+        applied = target
+        return changes.map(\.key)
+    }
+
+    /// Sets the settings and preferences of pane to their defaults. The next
+    /// commit writes the settings.
+    func restoreDefaults(_ pane: SettingsPane, preferences: AppPreferences) {
+        pane.restoreDefaults(&settings, preferences)
     }
 }
 
@@ -74,17 +75,46 @@ struct SettingsView: View {
                 DrivesPane(model: model, editor: editor)
             }
             Tab("Input", systemImage: "keyboard", value: SettingsPane.input) {
-                InputPane(model: model)
+                InputPane(model: model, editor: editor)
             }
             Tab("Files", systemImage: "folder", value: SettingsPane.files) {
-                FilesPane(model: model)
+                FilesPane(model: model, editor: editor)
             }
         }
         .scenePadding()
         .frame(width: 560)
         .task { await editor.load(model.session) }
         .onChange(of: editor.settings) { _, _ in
-            Task { await editor.commit(model) }
+            Task { await commit() }
+        }
+    }
+
+    /// Writes the edited settings; a reset is pending only if one of them
+    /// takes effect at a reset (the others apply at once).
+    private func commit() async {
+        do {
+            let keys = try await editor.commit(to: model.session)
+            guard !keys.isEmpty else { return }
+            if keys.contains(where: MachineSettings.takesEffectAtReset) {
+                model.resetPending = true
+            }
+            await model.refreshDrives()
+        } catch {
+            model.show(error)
+        }
+    }
+}
+
+extension SettingsPane {
+    /// The pane's name, as on its tab.
+    var title: String {
+        switch self {
+        case .machine: String(localized: "Machine")
+        case .display: String(localized: "Display")
+        case .sound: String(localized: "Sound")
+        case .drives: String(localized: "Drives")
+        case .input: String(localized: "Input")
+        case .files: String(localized: "Files")
         }
     }
 }
@@ -92,18 +122,66 @@ struct SettingsView: View {
 /// "Takes effect after a reset" with a Reset Now button.
 struct ResetNotice: View {
     let model: AppModel
+    var message: LocalizedStringKey = "Changes take effect when the machine is reset."
 
     var body: some View {
         HStack {
             Image(systemName: "arrow.counterclockwise.circle")
                 .foregroundStyle(.secondary)
-            Text("Changes take effect when the machine is reset.")
+            Text(message)
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Spacer()
             Button("Reset Now") { model.reset() }
                 .disabled(!model.resetPending || !model.session.isRunning)
         }
+    }
+}
+
+/// The bar under a pane's settings, which stays in place while they scroll:
+/// the reset notice for panes with settings that take effect at a reset, and
+/// Restore Defaults for the settings of the pane (SettingsPane.coreKeys and
+/// preferenceKeys; never disk images, recent items or the ROM folder).
+struct SettingsPaneFooter: View {
+    let pane: SettingsPane
+    let model: AppModel
+    let editor: MachineSettingsEditor
+    var resetMessage: LocalizedStringKey = "Changes take effect when the machine is reset."
+    @State private var confirmRestore = false
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 10) {
+            if !pane.resetKeys.isEmpty {
+                ResetNotice(model: model, message: resetMessage)
+            }
+            Button("Restore Defaults") {
+                // Ask first only if a setting that takes effect at a reset
+                // changes.
+                if pane.restoreTakesEffectAtReset(editor.settings) {
+                    confirmRestore = true
+                } else {
+                    restore()
+                }
+            }
+            .disabled(pane.isAtDefaults(editor.settings, model.preferences))
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        // The alert does not reset the machine; Reset Now does. Cancel is the
+        // default button, so that Return keeps the settings.
+        .confirmationDialog("Restore the default \(pane.title) settings?", isPresented: $confirmRestore) {
+            Button("Restore Defaults", role: .destructive) { restore() }
+            Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text("Some changes take effect when the machine is reset.")
+        }
+    }
+
+    private func restore() {
+        editor.restoreDefaults(pane, preferences: model.preferences)
+        model.applyPreferences()
     }
 }
 
@@ -138,18 +216,32 @@ struct MachinePane: View {
                     }
                 }
                 Picker("FPU", selection: $editor.settings.fpu) {
-                    Text("Berkeley SoftFloat (80-bit)").tag(FPUType.softFloat)
-                    Text("DOSBox (64-bit)").tag(FPUType.dosBox)
-                    Text("DOSBox with 64-bit integers").tag(FPUType.dosBox2)
+                    // Types this build does not include are left out; a
+                    // setting that names one is shown as such.
+                    ForEach(FPUType.available, id: \.self) { fpu in
+                        Text(fpuName(fpu)).tag(fpu)
+                    }
+                    let current = editor.settings.fpu
+                    if !current.isAvailable {
+                        Text("\(fpuName(current)) (not included in this build)").tag(current)
+                    }
                 }
             }
-            Section {
-                ResetNotice(model: model)
-            }
+            .disabled(!editor.isLoaded)
         }
         .formStyle(.grouped)
+        .safeAreaBar(edge: .bottom) {
+            SettingsPaneFooter(pane: .machine, model: model, editor: editor)
+        }
         .modifier(SettingsPaneHeight())
-        .disabled(!editor.isLoaded)
+    }
+
+    private func fpuName(_ fpu: FPUType) -> String {
+        switch fpu {
+        case .softFloat: String(localized: "Berkeley SoftFloat (80-bit)")
+        case .dosBox: String(localized: "DOSBox (64-bit)")
+        case .dosBox2: String(localized: "DOSBox with 64-bit integers")
+        }
     }
 
     private var multipliers: [UInt32] {
@@ -202,11 +294,13 @@ struct DisplayPane: View {
                     Text("LCD").tag(1)
                     Text("LCD, reversed").tag(3)
                 }
-                ResetNotice(model: model)
             }
             .disabled(!editor.isLoaded)
         }
         .formStyle(.grouped)
+        .safeAreaBar(edge: .bottom) {
+            SettingsPaneFooter(pane: .display, model: model, editor: editor)
+        }
         .modifier(SettingsPaneHeight())
         .onChange(of: preferences.filter) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.aspect) { _, _ in model.applyPreferences() }
@@ -259,6 +353,7 @@ struct SoundPane: View {
                                                                    set: { editor.settings.useFMGen = $0 }))
                 }
             }
+            .disabled(!editor.isLoaded)
             Section("Mixing") {
                 Picker("Sample rate", selection: $editor.settings.sampleRate) {
                     ForEach(MachineSettings.sampleRateChoices, id: \.self) { rate in
@@ -271,12 +366,16 @@ struct SoundPane: View {
                 Text("MIDI output is not available yet.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                ResetNotice(model: model)
             }
+            .disabled(!editor.isLoaded)
         }
         .formStyle(.grouped)
+        .safeAreaBar(edge: .bottom) {
+            // The volumes take effect at once.
+            SettingsPaneFooter(pane: .sound, model: model, editor: editor,
+                               resetMessage: "Some changes take effect when the machine is reset.")
+        }
         .modifier(SettingsPaneHeight())
-        .disabled(!editor.isLoaded)
         .onChange(of: preferences.volume) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.isMuted) { _, _ in model.applyPreferences() }
     }
@@ -313,9 +412,11 @@ struct DrivesPane: View {
             } header: {
                 Text("IDE")
             } footer: {
-                Text("By default IDE 2 is the CD-ROM drive, as in NP2kai.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                if let unit = MachineSettings.defaults.ideTypes.firstIndex(of: .cdrom) {
+                    Text("By default \(DriveNames.slot(.ide(unit))) is the CD-ROM drive.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
             Section("SCSI") {
                 ForEach(0..<4, id: \.self) { unit in
@@ -345,12 +446,14 @@ struct DrivesPane: View {
             Section {
                 Button("Create New Disk Image…") { model.showNewDisk(.floppy) }
                 Toggle("Insert floppy disks again at launch", isOn: $preferences.remountFloppies)
-                ResetNotice(model: model)
             }
         }
         .formStyle(.grouped)
-        .modifier(SettingsPaneHeight())
         .disabled(!editor.isLoaded)
+        .safeAreaBar(edge: .bottom) {
+            SettingsPaneFooter(pane: .drives, model: model, editor: editor)
+        }
+        .modifier(SettingsPaneHeight())
     }
 
     @ViewBuilder
@@ -378,6 +481,7 @@ struct DrivesPane: View {
 
 struct InputPane: View {
     let model: AppModel
+    let editor: MachineSettingsEditor
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -415,6 +519,9 @@ struct InputPane: View {
             }
         }
         .formStyle(.grouped)
+        .safeAreaBar(edge: .bottom) {
+            SettingsPaneFooter(pane: .input, model: model, editor: editor)
+        }
         .modifier(SettingsPaneHeight())
         .onChange(of: preferences.keyboardLayout) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.conversionKeys) { _, _ in model.applyPreferences() }
@@ -434,6 +541,7 @@ struct InputPane: View {
 
 struct FilesPane: View {
     let model: AppModel
+    let editor: MachineSettingsEditor
     @State private var status: [EmulatorLibrary.ROMFile] = []
 
     var body: some View {
@@ -471,12 +579,15 @@ struct FilesPane: View {
                     }
                 }
             }
-            Section("Behaviour") {
-                Toggle("Pause when the window is minimised", isOn: $preferences.pauseWhenMinimized)
+            Section("Behavior") {
+                Toggle("Pause when the window is minimized", isOn: $preferences.pauseWhenMinimized)
                 Toggle("Pause when NP2A is in the background", isOn: $preferences.pauseWhenInactive)
             }
         }
         .formStyle(.grouped)
+        .safeAreaBar(edge: .bottom) {
+            SettingsPaneFooter(pane: .files, model: model, editor: editor)
+        }
         .modifier(SettingsPaneHeight())
         .onAppear(perform: refresh)
     }
@@ -486,18 +597,18 @@ struct FilesPane: View {
     }
 }
 
-/// Names of hard disk slots for people. IDE units are numbered from 1, like
-/// the drives FDD1...FDD4 and the np2a.ini keys IDE1TYPE...IDE4TYPE and
-/// HDD1FILE...HDD4FILE, with their place on the two IDE channels; SCSI IDs
-/// are numbered from 0, like SCSIHDD0...SCSIHDD3 and SCSI itself.
+/// Names of hard disk slots for people, numbered from 0 as NP2kai for
+/// Windows and the Hard Disk menu name them (IDE #0...#3, SCSI #0...#3; the
+/// np2a.ini keys IDE1TYPE...IDE4TYPE belong to IDE #0...#3), IDE units with
+/// their place on the two IDE channels.
 enum DiskSlotName {
     static func name(_ slot: DiskSlot) -> String {
         switch slot {
-        case .ide(0): String(localized: "IDE 1 (Primary Master)")
-        case .ide(1): String(localized: "IDE 2 (Primary Slave)")
-        case .ide(2): String(localized: "IDE 3 (Secondary Master)")
-        case .ide(let unit): String(localized: "IDE \(unit + 1) (Secondary Slave)")
-        case .scsi(let id): String(localized: "SCSI ID \(id)")
+        case .ide(0): String(localized: "IDE #0 (Primary Master)")
+        case .ide(1): String(localized: "IDE #1 (Primary Slave)")
+        case .ide(2): String(localized: "IDE #2 (Secondary Master)")
+        case .ide(3): String(localized: "IDE #3 (Secondary Slave)")
+        case .ide, .scsi: DriveNames.slot(slot)
         }
     }
 }
