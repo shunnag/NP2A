@@ -47,6 +47,8 @@ public final class AppPreferences {
         case isMuted = "muted"
         case pauseWhenInactive, pauseWhenMinimized, keyboardLayout, conversionKeys
         case mouseSpeed, clickToCapture, gamepadMode, remountFloppies, showsStatusBar
+        case muteWhenInactive, confirmReset, f12Key, swapPageKeys, wheelAction, modifiedWheelAction
+        case doNotSaveSettings, largeHardDisks
 
         var storeKey: String { "NP2A." + rawValue }
     }
@@ -68,6 +70,26 @@ public final class AppPreferences {
         public var gamepadMode = GamepadMode.joystick
         public var remountFloppies = true
         public var showsStatusBar = true
+        /// Mute the sound while another app is active (NP2kai for Windows:
+        /// backgrnd bit 1, IDM_BGSOUND).
+        public var muteWhenInactive = false
+        /// Ask before resetting the machine (comfirm_; NP2kai for Windows
+        /// also asks before quitting).
+        public var confirmReset = true
+        /// What F12 does (F12_COPY).
+        public var f12Key = F12Key.vf2
+        /// Page Up is ROLL DOWN and Page Down ROLL UP (xrollkey).
+        public var swapPageKeys = false
+        /// What the scroll wheel does (WHEELACT), and with Control or Shift
+        /// held (WHEELAC2).
+        public var wheelAction = WheelAction.none
+        public var modifiedWheelAction = WheelAction.none
+        /// Do not write np2a.ini (READONLY): machine settings changed in the
+        /// Settings window last until NP2A quits.
+        public var doNotSaveSettings = false
+        /// Offer hard disk images larger than 32767 MB in the New Disk
+        /// sheet (MAKELHDD).
+        public var largeHardDisks = false
 
         public init() {}
 
@@ -89,6 +111,14 @@ public final class AppPreferences {
             case .gamepadMode: gamepadMode.rawValue
             case .remountFloppies: remountFloppies
             case .showsStatusBar: showsStatusBar
+            case .muteWhenInactive: muteWhenInactive
+            case .confirmReset: confirmReset
+            case .f12Key: f12Key.rawValue
+            case .swapPageKeys: swapPageKeys
+            case .wheelAction: wheelAction.rawValue
+            case .modifiedWheelAction: modifiedWheelAction.rawValue
+            case .doNotSaveSettings: doNotSaveSettings
+            case .largeHardDisks: largeHardDisks
             }
         }
     }
@@ -114,6 +144,14 @@ public final class AppPreferences {
     public var remountFloppies: Bool { didSet { save(.remountFloppies) } }
     /// The main window shows the status bar (not in full screen).
     public var showsStatusBar: Bool { didSet { save(.showsStatusBar) } }
+    public var muteWhenInactive: Bool { didSet { save(.muteWhenInactive) } }
+    public var confirmReset: Bool { didSet { save(.confirmReset) } }
+    public var f12Key: F12Key { didSet { save(.f12Key) } }
+    public var swapPageKeys: Bool { didSet { save(.swapPageKeys) } }
+    public var wheelAction: WheelAction { didSet { save(.wheelAction) } }
+    public var modifiedWheelAction: WheelAction { didSet { save(.modifiedWheelAction) } }
+    public var doNotSaveSettings: Bool { didSet { save(.doNotSaveSettings) } }
+    public var largeHardDisks: Bool { didSet { save(.largeHardDisks) } }
 
     /// Reads the preferences from UserDefaults.standard.
     public convenience init() {
@@ -148,6 +186,14 @@ public final class AppPreferences {
         gamepadMode = string(.gamepadMode, d.gamepadMode)
         remountFloppies = bool(.remountFloppies, d.remountFloppies)
         showsStatusBar = bool(.showsStatusBar, d.showsStatusBar)
+        muteWhenInactive = bool(.muteWhenInactive, d.muteWhenInactive)
+        confirmReset = bool(.confirmReset, d.confirmReset)
+        f12Key = string(.f12Key, d.f12Key)
+        swapPageKeys = bool(.swapPageKeys, d.swapPageKeys)
+        wheelAction = string(.wheelAction, d.wheelAction)
+        modifiedWheelAction = string(.modifiedWheelAction, d.modifiedWheelAction)
+        doNotSaveSettings = bool(.doNotSaveSettings, d.doNotSaveSettings)
+        largeHardDisks = bool(.largeHardDisks, d.largeHardDisks)
     }
 
     /// The current preferences.
@@ -167,6 +213,14 @@ public final class AppPreferences {
         v.gamepadMode = gamepadMode
         v.remountFloppies = remountFloppies
         v.showsStatusBar = showsStatusBar
+        v.muteWhenInactive = muteWhenInactive
+        v.confirmReset = confirmReset
+        v.f12Key = f12Key
+        v.swapPageKeys = swapPageKeys
+        v.wheelAction = wheelAction
+        v.modifiedWheelAction = modifiedWheelAction
+        v.doNotSaveSettings = doNotSaveSettings
+        v.largeHardDisks = largeHardDisks
         return v
     }
 
@@ -189,6 +243,14 @@ public final class AppPreferences {
             case .gamepadMode: gamepadMode = d.gamepadMode
             case .remountFloppies: remountFloppies = d.remountFloppies
             case .showsStatusBar: showsStatusBar = d.showsStatusBar
+            case .muteWhenInactive: muteWhenInactive = d.muteWhenInactive
+            case .confirmReset: confirmReset = d.confirmReset
+            case .f12Key: f12Key = d.f12Key
+            case .swapPageKeys: swapPageKeys = d.swapPageKeys
+            case .wheelAction: wheelAction = d.wheelAction
+            case .modifiedWheelAction: modifiedWheelAction = d.modifiedWheelAction
+            case .doNotSaveSettings: doNotSaveSettings = d.doNotSaveSettings
+            case .largeHardDisks: largeHardDisks = d.largeHardDisks
             }
         }
     }

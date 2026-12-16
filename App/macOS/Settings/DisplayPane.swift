@@ -1,0 +1,187 @@
+//
+// DisplayPane.swift: the Display pane of the Settings window.
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+import NP2Kit
+import SwiftUI
+
+/// How NP2A shows the screen, and the emulated display hardware (NP2kai for
+/// Windows: the Screen option dialog's Video, Chip and Timing pages, Screen >
+/// Disp vsync and Real palettes, and the Window Accelerator dialog).
+struct DisplayPane: View {
+    let model: AppModel
+    @Bindable var editor: MachineSettingsEditor
+    @State private var showAccelerator = false
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        Form {
+            Section("Presentation") {
+                Picker("Filter", selection: $preferences.filter) {
+                    Text("Sharp Bilinear").tag(ScreenFilter.sharpBilinear)
+                    Text("Nearest Neighbor").tag(ScreenFilter.nearest)
+                    Text("Bilinear").tag(ScreenFilter.linear)
+                }
+                Picker("Aspect ratio", selection: $preferences.aspect) {
+                    Text("Square Pixels (16:10)").tag(AspectMode.squarePixels)
+                    Text("4:3 Display").tag(AspectMode.fourByThree)
+                }
+                Toggle("Use whole-number scaling in full screen", isOn: $preferences.integerScalingInFullScreen)
+            }
+            Section("Emulated display") {
+                Toggle("Skip every other line (scanlines)", isOn: $editor.settings.skipLine)
+                LabeledContent("Scanline brightness") {
+                    Slider(value: Binding(get: { Double(editor.settings.skipLight) },
+                                          set: { editor.settings.skipLight = Int($0) }), in: 0...255)
+                }
+                .disabled(!editor.settings.skipLine)
+                Picker("LCD mode", selection: $editor.settings.lcdMode) {
+                    Text("Off").tag(0)
+                    Text("LCD").tag(1)
+                    Text("LCD, reversed").tag(3)
+                }
+                Toggle("Draw the screen at the PC-98's vertical sync", isOn: editor.bool("DispSync"))
+                Toggle("Palette changes during a frame (raster palettes)", isOn: editor.bool("Real_Pal"))
+            }
+            .disabled(!editor.isLoaded)
+            Section {
+                Picker("Graphic display controller", selection: editor.bool("uPD72020")) {
+                    Text("µPD7220").tag(false)
+                    Text("µPD72020").tag(true)
+                }
+                Toggle("Allow more than 80 columns", isOn: editor.bool("GDCWOVRG"))
+                Toggle("PEGC plane mode", isOn: editor.bool("USEPEGCP"))
+            } header: {
+                Text("Graphics chips")
+            } footer: {
+                Text("The graphic charger (GRCG, EGC) and the 16-color board are in Advanced.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .disabled(!editor.isLoaded)
+            Section("Timing") {
+                wait("T-RAM wait", index: 0)
+                wait("V-RAM wait", index: 2)
+                wait("GRCG wait", index: 4)
+                LabeledContent("Raster palette timing") {
+                    HStack {
+                        Slider(value: Binding(get: { Double(editor.settings[number: "RPal_tim"] - 32) },
+                                              set: { editor.settings[number: "RPal_tim"] = Int($0.rounded()) + 32 }),
+                               in: -32...32, step: 1)
+                        Text("\(editor.settings[number: "RPal_tim"] - 32)")
+                            .monospacedDigit()
+                            .frame(width: 32, alignment: .trailing)
+                    }
+                }
+            }
+            .disabled(!editor.isLoaded)
+            Section("Window accelerator") {
+                Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
+                Button("Window Accelerator Options…") { showAccelerator = true }
+            }
+            .disabled(!editor.isLoaded)
+        }
+        .formStyle(.grouped)
+        .safeAreaBar(edge: .bottom) {
+            SettingsPaneFooter(pane: .display, model: model, editor: editor)
+        }
+        .modifier(SettingsPaneHeight())
+        .onChange(of: preferences.filter) { _, _ in model.applyPreferences() }
+        .onChange(of: preferences.aspect) { _, _ in model.applyPreferences() }
+        .sheet(isPresented: $showAccelerator) {
+            WindowAcceleratorSheet(editor: editor)
+        }
+    }
+
+    /// A wait of VRAMwait: bytes 0, 2 and 4 hold the clocks of T-RAM, V-RAM
+    /// and GRCG accesses, the byte after each 1 when it is not 0
+    /// (ScrOptTimingPage::OnOK in windows/dialog/d_screen.cpp).
+    private func wait(_ title: LocalizedStringKey, index: Int) -> some View {
+        let binding = Binding<Double>(get: {
+            let bytes = editor.settings[bytes: "VRAMwait"]
+            return index < bytes.count ? Double(bytes[index]) : 0
+        }, set: { value in
+            var bytes = editor.settings[bytes: "VRAMwait"]
+            guard index + 1 < bytes.count else { return }
+            let clocks = UInt8(clamping: Int(value.rounded()))
+            bytes[index] = clocks
+            bytes[index + 1] = clocks == 0 ? 0 : 1
+            editor.settings[bytes: "VRAMwait"] = bytes
+        })
+        return LabeledContent(title) {
+            HStack {
+                Slider(value: binding, in: 0...32, step: 1)
+                Text("\(Int(binding.wrappedValue))")
+                    .monospacedDigit()
+                    .frame(width: 32, alignment: .trailing)
+            }
+        }
+    }
+}
+
+/// The Cirrus Logic window accelerator (NP2kai for Windows: the Window
+/// Accelerator dialog, windows/dialog/d_wab.cpp).
+struct WindowAcceleratorSheet: View {
+    @Bindable var editor: MachineSettingsEditor
+
+    /// The boards of s_type in d_wab.cpp (CIRRUS_98ID_* in
+    /// wab/cirrus_vga_extern.h); this build includes PCI.
+    static let boards: [(id: Int, name: String)] = [
+        (0x50, String(localized: "\("PC-9821Bp, Bs, Be, Bf") built-in")),
+        (0x58, String(localized: "\("PC-9821Xe") built-in")),
+        (0x59, String(localized: "\("PC-9821Cb") built-in")),
+        (0x5A, String(localized: "\("PC-9821Cf") built-in")),
+        (0x5B, String(localized: "\("PC-9821Xe10, Xa7e, Xb10") built-in")),
+        (0x5C, String(localized: "\("PC-9821Cb2") built-in")),
+        (0x5D, String(localized: "\("PC-9821Cx2") built-in")),
+        (0xA0, String(localized: "\("PC-9821 PCI CL-GD5446") built-in")),
+        (0x100, "MELCO WAB-S"),
+        (0x101, "MELCO WSN-A2F"),
+        (0x102, "MELCO WSN-A2F, A4F"),
+        (0x200, "I-O DATA GA-98NBI/C"),
+        (0x201, "I-O DATA GA-98NBII"),
+        (0x202, "I-O DATA GA-98NBIV"),
+        (0x60, "PC-9801-96 (PC-9801B3-E02)"),
+        (0xFFF7, String(localized: "Automatic (\("Xe10, GA-98NBI/C, PCI"))")),
+        (0xFFF8, String(localized: "Automatic (\("Xe10, GA-98NBII, PCI"))")),
+        (0xFFF9, String(localized: "Automatic (\("Xe10, GA-98NBIV, PCI"))")),
+        (0xFFFA, String(localized: "Automatic (\("Xe10, WAB-S, PCI"))")),
+        (0xFFFC, String(localized: "Automatic (\("Xe10, WSN-A2F, PCI"))")),
+        (0xFFFB, String(localized: "Automatic (\("Xe10, WSN-A4F, PCI"))")),
+        (0xFFFD, String(localized: "Automatic (\("Xe10, WAB-S"))")),
+        (0xFFFE, String(localized: "Automatic (\("Xe10, WSN-A2F"))")),
+        (0xFFFF, String(localized: "Automatic (\("Xe10, WSN-A4F"))")),
+    ]
+
+    static let keys = ["USE_CLGD", "CLGDTYPE", "CLGDFCUR", "WAB_ANSW"]
+
+    var body: some View {
+        SettingsSheet(title: "Window Accelerator", restoreTitle: "Restore Accelerator Defaults",
+                      keys: Self.keys, editor: editor, height: 400) {
+            Section {
+                Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
+                Picker("Board", selection: editor.number("CLGDTYPE")) {
+                    ForEach(Self.boards, id: \.id) { board in
+                        Text(board.name).tag(board.id)
+                    }
+                    let current = editor.settings[number: "CLGDTYPE"]
+                    if !Self.boards.contains(where: { $0.id == current }) {
+                        Text(hexLabel(current)).tag(current)
+                    }
+                }
+                Toggle("Use a fake hardware cursor", isOn: editor.bool("CLGDFCUR"))
+            } footer: {
+                Text("Changes take effect when the machine is reset.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Use the analog switch IC (relay sound)", isOn: editor.bool("WAB_ANSW"))
+                    .disabled(true)
+                UnsupportedNote()
+            }
+        }
+    }
+}

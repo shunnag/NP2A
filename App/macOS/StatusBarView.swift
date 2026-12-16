@@ -23,6 +23,9 @@ struct StatusMessage: Equatable {
     var title: String
     /// Secondary text after the title, on the same line.
     var detail: String? = nil
+    /// What the bar shows where the title does not fit (it shows the title
+    /// alone, without the detail, where there is no short title).
+    var shortTitle: String? = nil
     /// A notice or the mouse capture: the symbol takes the accent colour.
     var isProminent = false
 
@@ -66,6 +69,9 @@ struct MouseStatus: Equatable {
 struct StatusBarView: View {
     let model: AppModel
     @State private var sampler = StatusBarSampler()
+    /// The output's last rate: a reset restarts the output, and the rate
+    /// stays in the bar meanwhile instead of disappearing for a moment.
+    @State private var lastSampleRate: Int?
 
     var body: some View {
         let session = model.session
@@ -74,13 +80,16 @@ struct StatusBarView: View {
             floppies: Self.floppies(session.floppies),
             cd: session.cdDrive == nil ? nil : CDStatus(name: session.cdPath.map { URL(fileURLWithPath: $0).lastPathComponent }),
             hardDisks: model.hardDiskSummary,
-            audio: AudioStatus(sampleRate: session.audio?.sampleRate, isMuted: model.preferences.isMuted,
+            audio: AudioStatus(sampleRate: session.audio?.sampleRate ?? lastSampleRate, isMuted: model.preferences.isMuted,
                                isUnavailable: session.audio == nil && session.audioError != nil),
             isRunning: model.isRunning,
             mouse: MouseStatus(isCaptured: model.input.isMouseCaptured, clickToCapture: model.preferences.clickToCapture),
             sampler: sampler)
         .task {
             await sampler.run(session: session, keyboard: model.input.keyboard)
+        }
+        .onChange(of: session.audio?.sampleRate, initial: true) { _, rate in
+            if let rate { lastSampleRate = rate }
         }
     }
 
@@ -95,9 +104,16 @@ struct StatusBarView: View {
 }
 
 /// How much the right side shows: everything, or less where the window is
-/// too narrow for it next to the message.
-enum StatusBarDetail {
-    case full, compact, minimal
+/// too narrow for it next to the shortest form of the message. The items
+/// go in this order: the frame rate, the sample rate, the lock lamps, then
+/// sound and mouse; the message gives way first (StatusMessageSlot).
+enum StatusBarDetail: CaseIterable {
+    case full, noFrameRate, noSampleRate, noLocks, minimal
+
+    var showsFrameRate: Bool { self == .full }
+    var showsSampleRate: Bool { self == .full || self == .noFrameRate }
+    var showsLocks: Bool { self != .noLocks && self != .minimal }
+    var showsSoundAndMouse: Bool { self != .minimal }
 }
 
 /// The bar itself, from plain values (and the sampler).
@@ -116,7 +132,9 @@ struct StatusBarContent: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             row(.full)
-            row(.compact)
+            row(.noFrameRate)
+            row(.noSampleRate)
+            row(.noLocks)
             row(.minimal)
         }
         .opacity(appearsActive ? 1 : 0.55)
@@ -153,6 +171,7 @@ struct StatusBarRow: View {
         HStack(spacing: 12) {
             StatusMessageView(message: message)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(-1)
             HStack(spacing: 10) {
                 HStack(spacing: 9) {
                     ForEach(floppies) { floppy in
@@ -164,15 +183,17 @@ struct StatusBarRow: View {
                     }
                 }
                 StatusSeparator()
-                SpeedItem(isRunning: isRunning, showsFrameRate: detail == .full, sampler: sampler)
-                if detail != .minimal {
+                SpeedItem(isRunning: isRunning, showsFrameRate: detail.showsFrameRate, sampler: sampler)
+                if detail.showsSoundAndMouse {
                     StatusSeparator()
-                    AudioItem(status: audio, showsRate: detail == .full)
+                    AudioItem(status: audio, showsRate: detail.showsSampleRate)
                     StatusSeparator()
-                    LockItem(legend: "CAPS", lamp: .capsLock, name: "Caps Lock",
-                             onHelp: "Caps Lock is on", offHelp: "Caps Lock is off", sampler: sampler)
-                    LockItem(legend: "カナ", lamp: .kanaLock, name: "Kana Lock",
-                             onHelp: "Kana Lock is on", offHelp: "Kana Lock is off", sampler: sampler)
+                    if detail.showsLocks {
+                        LockItem(legend: "CAPS", lamp: .capsLock, name: "Caps Lock",
+                                 onHelp: "Caps Lock is on", offHelp: "Caps Lock is off", sampler: sampler)
+                        LockItem(legend: "カナ", lamp: .kanaLock, name: "Kana Lock",
+                                 onHelp: "Kana Lock is on", offHelp: "Kana Lock is off", sampler: sampler)
+                    }
                     MouseItem(status: mouse)
                 }
             }
@@ -188,7 +209,7 @@ struct StatusMessageView: View {
     var body: some View {
         ZStack(alignment: .leading) {
             if let message {
-                StatusMessageLabel(message: message)
+                StatusMessageSlot(message: message)
                     .id(message.id)
                     .transition(.opacity)
             }
@@ -197,26 +218,82 @@ struct StatusMessageView: View {
     }
 }
 
-struct StatusMessageLabel: View {
+/// The message in the room the status items leave: the title and detail
+/// where they fit, else the short form, cut short at the end (the tooltip
+/// has the whole text). For StatusBarContent's choice of items it counts
+/// only as wide as its short form (at most minimumWidth), so that items
+/// drop only when not even that fits.
+struct StatusMessageSlot: View {
     let message: StatusMessage
+    /// The narrowest the message may get before items give way.
+    static let minimumWidth: CGFloat = 170
+
+    var body: some View {
+        StatusMessageSlotLayout(cap: Self.minimumWidth) {
+            ViewThatFits(in: .horizontal) {
+                StatusMessageLabel(message: message, form: .full)
+                StatusMessageLabel(message: message, form: .title)
+                StatusMessageLabel(message: message, form: .short)
+            }
+            // Measures the short form; never drawn.
+            StatusMessageLabel(message: message, form: .short)
+                .hidden()
+        }
+        .help(message.fullText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(Text(message.fullText))
+    }
+}
+
+/// Lays out the message (first subview) in the width it is given; its
+/// ideal width is that of the short form (second subview, hidden), capped.
+struct StatusMessageSlotLayout: Layout {
+    let cap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let short = subviews[1].sizeThatFits(.unspecified)
+        switch proposal.width {
+        case nil:
+            return CGSize(width: min(short.width, cap), height: short.height)
+        case .some(let width) where width == .infinity:
+            return CGSize(width: subviews[0].sizeThatFits(.unspecified).width, height: short.height)
+        case .some(let width):
+            return CGSize(width: max(0, width), height: short.height)
+        }
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let origin = CGPoint(x: bounds.minX, y: bounds.midY)
+        subviews[0].place(at: origin, anchor: .leading,
+                          proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        subviews[1].place(at: origin, anchor: .leading, proposal: .zero)
+    }
+}
+
+struct StatusMessageLabel: View {
+    enum Form { case full, title, short }
+
+    let message: StatusMessage
+    let form: Form
 
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: message.symbol)
                 .foregroundStyle(message.isProminent ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .accessibilityHidden(true)
-            Text(message.title)
+            Text(form == .short ? message.shortTitle ?? message.title : message.title)
                 .foregroundStyle(message.isProminent ? HierarchicalShapeStyle.primary : .secondary)
                 .layoutPriority(1)
-            if let detail = message.detail {
+            if form == .full, let detail = message.detail {
                 Text(detail)
                     .foregroundStyle(.secondary)
             }
         }
         .lineLimit(1)
         .truncationMode(.tail)
-        .help(message.fullText)
-        .accessibilityElement(children: .combine)
+        .fixedSize(horizontal: form != .short, vertical: false)
     }
 }
 
@@ -275,6 +352,7 @@ struct FloppyItem: View {
         .foregroundStyle(.secondary)
         .help(status.name.map { Text($0) } ?? Text("Drive \(status.drive + 1) is empty"))
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel(Text("Floppy drive \(status.drive + 1)"))
         .accessibilityValue(status.name.map { Text($0) } ?? Text("Empty"))
     }
@@ -296,6 +374,7 @@ struct HardDiskItem: View {
                images.isEmpty ? String(localized: "No hard disk images") : images.joined(separator: "\n")]
             .joined(separator: "\n"))
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel("Hard disk activity")
         .accessibilityValue(Text(images.isEmpty ? String(localized: "No hard disk images")
                                                 : images.joined(separator: ", ")))
@@ -314,6 +393,7 @@ struct CDItem: View {
         .foregroundStyle(.secondary)
         .help(status.name.map { Text($0) } ?? Text("CD-ROM drive"))
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel("CD-ROM drive")
         .accessibilityValue(status.name.map { Text($0) } ?? Text("Empty"))
     }
@@ -352,6 +432,7 @@ struct SpeedItem: View {
         .monospacedDigit()
         .help("Emulation speed and frame rate")
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel("Speed")
         .accessibilityValue(isRunning
             ? Text("\(sampler.speedPercent) percent, \(fps, format: .number.precision(.fractionLength(1))) frames per second")
@@ -366,14 +447,22 @@ struct AudioItem: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: symbol)
-            if showsRate, let rate = status.sampleRate {
-                Text(Self.rateText(rate))
-                    .monospacedDigit()
+                // Every state's symbol in the same width.
+                .frame(width: 20, alignment: .leading)
+            if showsRate {
+                // The widest rate reserves the room, so that the items do
+                // not move when the rate changes (44.1 to 48 kHz).
+                ZStack(alignment: .leading) {
+                    Text(Self.rateText(88_200)).hidden()
+                    Text(status.sampleRate.map(Self.rateText) ?? "–")
+                }
+                .monospacedDigit()
             }
         }
         .foregroundStyle(.secondary)
         .help(description)
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel("Sound")
         .accessibilityValue(description)
     }
@@ -417,6 +506,7 @@ struct LockItem: View {
         }
         .help(Text(isOn ? onHelp : offHelp))
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel(Text(name))
         .accessibilityValue(isOn ? Text("On") : Text("Off"))
     }
@@ -429,6 +519,7 @@ struct MouseItem: View {
         Image(systemName: status.isCaptured ? "computermouse.fill" : "computermouse")
             .foregroundStyle(status.isCaptured ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             .help(help)
+            .accessibilityAddTraits(.isImage)
             .accessibilityLabel("Mouse Capture")
             .accessibilityValue(status.isCaptured ? Text("On") : Text("Off"))
     }
@@ -448,7 +539,7 @@ struct MouseItem: View {
 /// The sample texts are plain strings, not localized keys.
 private struct StatusBarPreview: View {
     enum Scenario {
-        case idle, mouseCaptured, notice, allLamps
+        case idle, mouseCaptured, notice, allLamps, resetPending
     }
 
     let scenario: Scenario
@@ -467,7 +558,9 @@ private struct StatusBarPreview: View {
 
     private var content: StatusBarContent {
         let captured: StatusMessage = StatusMessage(id: "captured", symbol: "cursorarrow.rays",
-                                                    title: "Mouse captured. Press ⇧⌘M to release.", isProminent: true)
+                                                    title: String(localized: "Mouse captured. Press ⇧⌘M to release."),
+                                                    shortTitle: String(localized: "⇧⌘M releases the mouse"),
+                                                    isProminent: true)
         let saved: StatusMessage = StatusMessage(id: "saved", symbol: "checkmark.circle", title: "State Saved",
                                                  detail: "Saved to slot 1.", isProminent: true)
         let twoDrives = [FloppyStatus(drive: 0, name: "Game Disk A.hdm"), FloppyStatus(drive: 1, name: nil)]
@@ -485,6 +578,13 @@ private struct StatusBarPreview: View {
             return StatusBarContent(message: saved, floppies: twoDrives, cd: CDStatus(name: nil), audio: audio,
                                     isRunning: true, mouse: MouseStatus(isCaptured: false, clickToCapture: true),
                                     sampler: StatusBarSampler(speedPercent: 99, framesPerSecond: 56.3))
+        case .resetPending:
+            let pending = StatusMessage(id: "resetPending", symbol: "arrow.counterclockwise.circle",
+                                        title: String(localized: "Changes take effect when the machine is reset."),
+                                        shortTitle: String(localized: "Reset to apply changes"))
+            return StatusBarContent(message: pending, floppies: twoDrives, cd: nil, audio: audio, isRunning: true,
+                                    mouse: MouseStatus(isCaptured: false, clickToCapture: true),
+                                    sampler: StatusBarSampler(speedPercent: 100, framesPerSecond: 56.4))
         case .allLamps:
             let four = (0..<4).map { FloppyStatus(drive: $0, name: "Disk \($0 + 1).d88") }
             return StatusBarContent(message: nil, floppies: four, cd: CDStatus(name: "Data.iso"),
@@ -519,4 +619,12 @@ private struct StatusBarPreview: View {
 
 #Preview("Actual Size, All Lamps") {
     StatusBarPreview(scenario: .allLamps, width: 640)
+}
+
+#Preview("Actual Size, Reset Pending") {
+    StatusBarPreview(scenario: .resetPending, width: 640)
+}
+
+#Preview("Actual Size, Notice") {
+    StatusBarPreview(scenario: .notice, width: 640)
 }

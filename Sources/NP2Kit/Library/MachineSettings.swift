@@ -128,6 +128,10 @@ public struct MachineSettings: Sendable, Equatable {
     public var gamePort = false
     /// Types of the four IDE units.
     public var ideTypes: [IDEDeviceType] = [.none, .none, .none, .none]
+    /// The other settings the Settings window edits (otherKeys), by key, as
+    /// SettingValue.normalized formats them. Read and write them through the
+    /// typed subscripts (self[bool: key] ...).
+    public var other: [String: String] = [:]
 
     /// The core's defaults, as on a machine started without np2a.ini.
     public static let defaults: MachineSettings = {
@@ -145,14 +149,28 @@ public struct MachineSettings: Sendable, Equatable {
 
     private init(placeholders: Void) {}
 
-    /// The np2a.ini keys this type reads and writes.
-    public static let keys: [String] = [
+    /// The np2a.ini keys this type reads and writes: the typed ones this
+    /// build's core has (USEFMGEN only with fmgen), then otherKeys.
+    public static let keys: [String] = typedKeys.filter { EmulatorCore.settingInfo($0) != nil } + otherKeys
+
+    /// The keys with properties of their own.
+    public static let typedKeys: [String] = [
         "pc_model", "clk_base", "clk_mult", "ExMemory", "FPU_TYPE",
         "SNDboard", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "BEEP_vol",
         "SampleHz", "Latencys", "USEFMGEN",
         "skipline", "skplight", "LCD_MODE", "GAMEPORT",
         "IDE1TYPE", "IDE2TYPE", "IDE3TYPE", "IDE4TYPE",
     ]
+
+    /// Every other key of this build's core that the Settings window shows:
+    /// all but the hidden ones (dead or without effect) and the paths of disk
+    /// images, which the Drives pane attaches through bookmarks and Restore
+    /// Defaults never touches.
+    public static let otherKeys: [String] = EmulatorCore.settingKeys.filter { key in
+        guard !typedKeys.contains(key), !DiskSlot.imagePathKeys.contains(key),
+              let info = EmulatorCore.settingInfo(key) else { return false }
+        return !info.hidden
+    }
 
     /// Choices of extended memory (MB): the Memory menu of NP2kai for
     /// Windows (windows/menu.cpp, IDM_MEM640...IDM_MEM10246).
@@ -225,6 +243,11 @@ public struct MachineSettings: Sendable, Equatable {
                 ideTypes[i] = t
             }
         }
+        for key in Self.otherKeys {
+            if let v = values[key] {
+                other[key] = SettingValue.normalized(v, for: key)
+            }
+        }
     }
 
     /// The values in the core's formats.
@@ -255,7 +278,61 @@ public struct MachineSettings: Sendable, Equatable {
         for i in 0..<4 {
             v["IDE\(i + 1)TYPE"] = String(ideTypes[i].rawValue)
         }
+        v.merge(other) { typed, _ in typed }
         return v
+    }
+
+    // MARK: Other settings
+
+    /// A boolean setting (of otherKeys, or a typed key through its
+    /// property: the Advanced pane edits some of those by key).
+    public subscript(bool key: String) -> Bool {
+        get { text(of: key) == "true" }
+        set { setText(newValue ? "true" : "false", of: key) }
+    }
+
+    /// A number setting (decimal or hexadecimal in np2a.ini).
+    public subscript(number key: String) -> Int {
+        get { text(of: key).flatMap { SettingValue.number($0, for: key) } ?? 0 }
+        set { setText(SettingValue.format(number: newValue, for: key), of: key) }
+    }
+
+    /// A byte list setting (DIP switches, wait clocks ...).
+    public subscript(bytes key: String) -> [UInt8] {
+        get { text(of: key).map(SettingValue.bytes) ?? [] }
+        set { setText(SettingValue.format(bytes: newValue), of: key) }
+    }
+
+    /// A text setting.
+    public subscript(text key: String) -> String {
+        get { text(of: key) ?? "" }
+        set { setText(newValue, of: key) }
+    }
+
+    private static let typedKeySet = Set(typedKeys)
+
+    private func text(of key: String) -> String? {
+        Self.typedKeySet.contains(key) ? values[key] : other[key]
+    }
+
+    private mutating func setText(_ text: String, of key: String) {
+        if Self.typedKeySet.contains(key) {
+            self[value: key] = text
+        } else {
+            other[key] = text
+        }
+    }
+
+    /// The value of any key as text, typed or not (nil for a key this type
+    /// does not hold).
+    public subscript(value key: String) -> String? {
+        get { values[key] }
+        set {
+            guard let newValue else { return }
+            var v = values
+            v[key] = newValue
+            self = MachineSettings(values: v)
+        }
     }
 
     /// Keys whose values differ from other's, with this value.

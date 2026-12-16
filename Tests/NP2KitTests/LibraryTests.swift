@@ -91,6 +91,58 @@ struct LibraryTests {
         #expect(BookmarkStore.isWritable(images[0]))
     }
 
+    /// The Advanced pane edits some typed settings (the clock multiplier,
+    /// the memory size) by key: the generic accessors reach their
+    /// properties, and a change shows up as a change of that key.
+    @Test func typedKeysByName() {
+        var settings = MachineSettings()
+        settings.multiplier = 20
+        settings.memoryMB = 32
+        #expect(settings[number: "clk_mult"] == 20)
+        #expect(settings[number: "ExMemory"] == 32)
+        let before = settings
+        settings[number: "clk_mult"] = 8
+        settings[number: "ExMemory"] = 64
+        #expect(settings.multiplier == 8)
+        #expect(settings.memoryMB == 64)
+        #expect(settings[value: "clk_mult"] == "8")
+        #expect(settings.changes(from: before).map(\.key) == ["ExMemory", "clk_mult"])
+        settings[bool: "GAMEPORT"] = !settings.gamePort
+        #expect(settings[bool: "GAMEPORT"] == settings.gamePort)
+        #expect(settings.changes(from: before).map(\.key).contains("GAMEPORT"))
+    }
+
+    /// A file the core reads by path (the font file) is remembered across
+    /// launches, forgotten on request, and dropped once it is gone.
+    @MainActor
+    @Test func fileBookmarks() throws {
+        let base = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let suite = "np2a-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let font = base.appending(path: "font.bmp")
+        try Data(count: 16).write(to: font)
+
+        let store = BookmarkStore(defaults: defaults)
+        #expect(store.restoreFile(name: "font") == nil)
+        store.setFile(font, name: "font")
+        let reloaded = BookmarkStore(defaults: defaults)
+        #expect(reloaded.restoreFile(name: "font")?.lastPathComponent == "font.bmp")
+        #expect(reloaded.restoreFile(name: "other") == nil)
+
+        reloaded.setFile(nil, name: "font")
+        #expect(BookmarkStore(defaults: defaults).restoreFile(name: "font") == nil)
+
+        store.setFile(font, name: "font")
+        try FileManager.default.removeItem(at: font)
+        let afterDeletion = BookmarkStore(defaults: defaults)
+        #expect(afterDeletion.restoreFile(name: "font") == nil)
+        store.endAllAccess()
+        reloaded.endAllAccess()
+        afterDeletion.endAllAccess()
+    }
+
     @Test func machineSettingsParseAndFormat() {
         let values = [
             "pc_model": "VM", "clk_base": "1996800", "clk_mult": "8", "ExMemory": "3", "FPU_TYPE": "1",
@@ -118,10 +170,12 @@ struct LibraryTests {
         #expect(changes.map(\.key) == ["clk_mult", "skipline"])
         #expect(changes.map(\.value) == ["16", "true"])
 
-        // Every key it edits is a core setting (USEFMGEN only with fmgen).
-        for key in MachineSettings.keys where key != "USEFMGEN" || EmulatorCore.hasFeature(.fmgen) {
+        // Every key it edits is a core setting of this build (USEFMGEN only
+        // with fmgen).
+        for key in MachineSettings.keys {
             #expect(EmulatorCore.settingInfo(key) != nil, "\(key)")
         }
+        #expect(MachineSettings.keys.contains("USEFMGEN") == EmulatorCore.hasFeature(.fmgen))
 
         // Malformed values keep the defaults.
         let fallback = MachineSettings(values: ["clk_base": "123", "pc_model": "PC-88"])
@@ -136,8 +190,7 @@ struct LibraryTests {
             #expect(core != nil, "\(key)")
             #expect(MachineSettings(values: [key: core ?? ""]).values[key] == value, "\(key)")
         }
-        #expect(MachineSettings.defaults.values.count == MachineSettings.keys.count
-                - (EmulatorCore.hasFeature(.fmgen) ? 0 : 1))
+        #expect(MachineSettings.defaults.values.count == MachineSettings.keys.count)
 
         // Restoring keys returns them, and only them, to the defaults; values
         // are compared as this type formats them ("04" is "4").
@@ -180,6 +233,14 @@ struct LibraryTests {
             p.gamepadMode = .keys
             p.remountFloppies = false
             p.showsStatusBar = false
+            p.muteWhenInactive = true
+            p.confirmReset = false
+            p.f12Key = .mouseCapture
+            p.swapPageKeys = true
+            p.wheelAction = .volume
+            p.modifiedWheelAction = .rollKeys
+            p.doNotSaveSettings = true
+            p.largeHardDisks = true
         }
 
         let store = MemoryPreferenceStore()

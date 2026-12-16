@@ -6,6 +6,23 @@
 
 import Observation
 
+/// What the scroll wheel does over the screen: NP2kai for Windows' Device >
+/// Mouse > Wheel menus (WHEELACT, and WHEELAC2 with Control or Shift held;
+/// WM_MOUSEWHEEL in windows/np2.cpp).
+public enum WheelAction: String, CaseIterable, Sendable, Identifiable {
+    case none
+    /// Turns NP2A's volume up or down.
+    case volume
+    /// Makes the mouse faster or slower.
+    case mouseSpeed
+    /// Types the up and down arrow keys.
+    case cursorKeys
+    /// Types ROLL DOWN (wheel up) and ROLL UP (wheel down).
+    case rollKeys
+
+    public var id: String { rawValue }
+}
+
 /// Input state shared by the screen view (which receives the host events)
 /// and the app (menus, settings, focus changes).
 @MainActor
@@ -20,6 +37,18 @@ public final class InputController {
     /// The mouse is captured: the host cursor is hidden and its movement
     /// goes to the PC-98 bus mouse.
     public private(set) var isMouseCaptured = false
+
+    /// What the scroll wheel does, and with Control or Shift held.
+    public var wheelAction = WheelAction.none
+    public var modifiedWheelAction = WheelAction.none
+    /// Called for the volume and mouse speed wheel actions with the number
+    /// of wheel steps (positive: away from the user).
+    @ObservationIgnored public var wheelAdjustHandler: ((WheelAction, Int) -> Void)?
+    @ObservationIgnored private var wheelResidual = 0.0
+
+    /// Called when F12 is set to a No Wait choice and pressed or released;
+    /// the app sets the speed.
+    @ObservationIgnored public var noWaitHandler: ((NoWaitChange) -> Void)?
 
     /// Applies a capture change on the platform view; returns success.
     @ObservationIgnored var captureHandler: ((Bool) -> Bool)?
@@ -48,6 +77,21 @@ public final class InputController {
         setMouseCaptured(!isMouseCaptured)
     }
 
+    /// F12 went down (not a repeat) or up. Returns whether F12 is an action
+    /// here (mouse capture, No Wait) rather than a PC-98 key.
+    public func f12(pressed: Bool) -> Bool {
+        let f12 = keyboard.mapping.f12
+        if f12 == .mouseCapture {
+            if pressed { toggleMouseCapture() }
+            return true
+        }
+        guard f12 == .noWait || f12 == .noWaitToggle else { return false }
+        if let change = f12.noWaitChange(pressed: pressed) {
+            noWaitHandler?(change)
+        }
+        return true
+    }
+
     /// Call when the screen loses keyboard focus or the app deactivates:
     /// releases keys, buttons and the mouse.
     public func focusLost() {
@@ -68,6 +112,44 @@ public final class InputController {
         if ix != 0 || iy != 0 {
             EmulatorCore.mouseMove(dx: Int32(clamping: Int(ix)), dy: Int32(clamping: Int(iy)))
         }
+    }
+
+    /// Scroll wheel movement over the screen, in lines (positive: away
+    /// from the user); precise deltas (trackpads) count ten points a line.
+    public func scrollWheel(delta: Double, precise: Bool, modified: Bool) {
+        let action = modified ? modifiedWheelAction : wheelAction
+        guard action != .none else {
+            wheelResidual = 0
+            return
+        }
+        wheelResidual += precise ? delta / 10 : delta
+        let steps = Int(wheelResidual.rounded(.towardZero))
+        guard steps != 0 else { return }
+        wheelResidual -= Double(steps)
+        let keys = Self.wheelKeys(action, steps: steps)
+        if keys.isEmpty {
+            wheelAdjustHandler?(action, steps)
+        } else {
+            let keyboard = keyboard
+            Task {
+                for code in keys {
+                    await keyboard.tap(code, holdFor: .milliseconds(30))
+                }
+            }
+        }
+    }
+
+    /// The keys a wheel action types for a number of wheel steps (one key a
+    /// step, as NP2kai for Windows types one a wheel notch; at most eight at
+    /// once).
+    public nonisolated static func wheelKeys(_ action: WheelAction, steps: Int) -> [UInt8] {
+        let code: UInt8? = switch action {
+        case .cursorKeys: steps > 0 ? PC98Key.up : PC98Key.down
+        case .rollKeys: steps > 0 ? PC98Key.rollDown : PC98Key.rollUp
+        case .none, .volume, .mouseSpeed: nil
+        }
+        guard let code, steps != 0 else { return [] }
+        return Array(repeating: code, count: min(abs(steps), 8))
     }
 
     func setMouseButtons(left: Bool, right: Bool) {

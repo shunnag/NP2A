@@ -460,6 +460,13 @@ np2a_result np2a_initialize(const np2a_config *config)
 	return NP2A_OK;
 }
 
+void np2a_set_save_on_terminate(bool save)
+{
+	if (np2a_initialized) {
+		s_save_settings = save ? TRUE : FALSE;
+	}
+}
+
 void np2a_terminate(void)
 {
 	if (!np2a_initialized) {

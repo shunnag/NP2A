@@ -13,13 +13,17 @@ import SwiftUI
 public struct EmulatorScreenView: View {
     let renderer: MetalScreenRenderer
     let input: InputController
+    let accessibilityName: String
 
-    public init(renderer: MetalScreenRenderer, input: InputController) {
+    /// accessibilityName: the picture's name for assistive apps (an image
+    /// element; the app passes it localized).
+    public init(renderer: MetalScreenRenderer, input: InputController, accessibilityName: String = "PC-98 screen") {
         self.renderer = renderer
         self.input = input
+        self.accessibilityName = accessibilityName
     }
 
     public var body: some View {
-        PlatformScreenView(renderer: renderer, input: input)
+        PlatformScreenView(renderer: renderer, input: input, accessibilityName: accessibilityName)
     }
 }

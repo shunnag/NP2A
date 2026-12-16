@@ -1,0 +1,306 @@
+//
+// SoundPane.swift: the Sound pane of the Settings window and its Board
+// Options sheet.
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+import NP2Kit
+import SwiftUI
+
+/// Output, the sound board and its options, the mixer and the beep (NP2kai
+/// for Windows: Emulate > Sound board, Sound option, the Mixer page, Beep and
+/// Fix beep PCM offset, Seek sound, JastSound).
+struct SoundPane: View {
+    let model: AppModel
+    @Bindable var editor: MachineSettingsEditor
+    @State private var showBoardOptions = false
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        Form {
+            Section("Output") {
+                LabeledContent("Volume") {
+                    Slider(value: $preferences.volume, in: 0...1)
+                }
+                Toggle("Mute", isOn: $preferences.isMuted)
+            }
+            Section("Sound board") {
+                Picker("Board", selection: $editor.settings.soundBoardID) {
+                    // Boards this build cannot emulate (the Sound Blaster 16
+                    // ones when built with NP2A_SB16=0) are shown but cannot
+                    // be chosen.
+                    ForEach(SoundBoard.all) { board in
+                        Text(boardName(board)).tag(board.id)
+                            .selectionDisabled(!board.isAvailable)
+                    }
+                    let current = editor.settings.soundBoardID
+                    if !SoundBoard.all.contains(where: { $0.id == current }) {
+                        Text(String(format: "0x%02X", current)).tag(current)
+                    }
+                }
+                Button("Board Options…") { showBoardOptions = true }
+                    .disabled(BoardSection.sections(forBoard: editor.settings.soundBoardID).allSatisfy { $0.keys.isEmpty })
+                if editor.settings.useFMGen != nil {
+                    Toggle("Use fmgen for FM sound", isOn: Binding(get: { editor.settings.useFMGen ?? false },
+                                                                   set: { editor.settings.useFMGen = $0 }))
+                }
+            }
+            .disabled(!editor.isLoaded)
+            Section {
+                volume("FM", \.fmVolume)
+                volume("SSG", \.ssgVolume)
+                volume("ADPCM", \.adpcmVolume)
+                volume("PCM", \.pcmVolume)
+                volume("Rhythm", \.rhythmVolume)
+                LabeledContent("CD-DA") {
+                    Slider(value: editor.double("DAVOLUME"), in: 0...255)
+                }
+                HStack {
+                    Spacer()
+                    Button("Mixer Preset 1") { applyPreset(ssg: 64, pcm: 64) }
+                        .help("FM, SSG, ADPCM, PCM and rhythm at 64, CD-DA at 128")
+                    Button("Mixer Preset 2") { applyPreset(ssg: 25, pcm: 90) }
+                        .help("SSG at 25 and PCM at 90, the others as in preset 1")
+                }
+            } header: {
+                Text("Mixer")
+            }
+            .disabled(!editor.isLoaded)
+            Section("Beep") {
+                Picker("Beep volume", selection: $editor.settings.beepVolume) {
+                    Text("Off").tag(0)
+                    Text("Low").tag(1)
+                    Text("Medium").tag(2)
+                    Text("High").tag(3)
+                }
+                Toggle("Correct the offset of the PCM beep", isOn: editor.bool("NBEEPOFS"))
+            }
+            .disabled(!editor.isLoaded)
+            Section {
+                Toggle("Floppy drive seek sound", isOn: editor.bool("Seek_Snd"))
+                LabeledContent("Seek sound volume") {
+                    Slider(value: editor.double("Seek_Vol"), in: 0...100)
+                }
+                Toggle("JastSound (PCM through the printer port)", isOn: .constant(false))
+                UnsupportedNote()
+            } header: {
+                Text("Other sounds")
+            }
+            .disabled(true)
+            Section("Mixing") {
+                Picker("Sample rate", selection: $editor.settings.sampleRate) {
+                    ForEach(MachineSettings.sampleRateChoices, id: \.self) { rate in
+                        Text("\(rate) Hz").tag(rate)
+                    }
+                }
+                NumberFieldRow(title: "Core buffer", value: $editor.settings.bufferMilliseconds, range: 20...1000,
+                               step: 10, unit: "ms")
+            }
+            .disabled(!editor.isLoaded)
+        }
+        .formStyle(.grouped)
+        .safeAreaBar(edge: .bottom) {
+            // The volumes take effect at once.
+            SettingsPaneFooter(pane: .sound, model: model, editor: editor)
+        }
+        .modifier(SettingsPaneHeight())
+        .onChange(of: preferences.volume) { _, _ in model.applyPreferences() }
+        .onChange(of: preferences.isMuted) { _, _ in model.applyPreferences() }
+        .sheet(isPresented: $showBoardOptions) {
+            BoardOptionsSheet(editor: editor, boardID: editor.settings.soundBoardID)
+        }
+    }
+
+    private func boardName(_ board: SoundBoard) -> String {
+        let name = board.name.isEmpty ? String(localized: "None") : board.name
+        return board.isAvailable ? name : String(localized: "\(name) (not included in this build)")
+    }
+
+    private func volume(_ title: LocalizedStringKey, _ keyPath: WritableKeyPath<MachineSettings, Int>) -> some View {
+        LabeledContent(title) {
+            Slider(value: Binding(get: { Double(editor.settings[keyPath: keyPath]) },
+                                  set: { editor.settings[keyPath: keyPath] = Int($0) }), in: 0...128)
+        }
+    }
+
+    /// NP2kai for Windows' Defaults 1 and Defaults 2 buttons of the Mixer
+    /// page (windows/dialog/d_sound.cpp).
+    private func applyPreset(ssg: Int, pcm: Int) {
+        var settings = editor.settings
+        settings.fmVolume = 64
+        settings.ssgVolume = ssg
+        settings.adpcmVolume = 64
+        settings.pcmVolume = pcm
+        settings.rhythmVolume = 64
+        settings[number: "DAVOLUME"] = 128
+        editor.settings = settings
+    }
+}
+
+/// The jumpers, DIP switches and options of the sound board, one section
+/// for each board it has (NP2kai for Windows: the pages of the Sound option
+/// dialog). The encodings are in NP2Kit's BoardOptions.
+struct BoardOptionsSheet: View {
+    @Bindable var editor: MachineSettingsEditor
+    let boardID: UInt8
+
+    private var sections: [BoardSection] {
+        BoardSection.sections(forBoard: boardID).filter { !$0.keys.isEmpty }
+    }
+
+    var body: some View {
+        SettingsSheet(title: "Board Options", restoreTitle: "Restore Board Defaults",
+                      keys: sections.flatMap(\.keys), editor: editor, height: 560) {
+            ForEach(sections) { section in
+                Section(title(section)) {
+                    content(section)
+                }
+            }
+            Section {
+                EmptyView()
+            } footer: {
+                Text("Changes take effect when the machine is reset.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func title(_ section: BoardSection) -> String {
+        switch section {
+        case .pc9801_14: "PC-9801-14"
+        case .pc9801_26K: "PC-9801-26K"
+        case .pc9801_86: "PC-9801-86"
+        case .pc9801_118: "PC-9801-118"
+        case .mateXPCM: "Mate-X PCM"
+        case .soundBlaster16: "Sound Blaster 16"
+        case .speakBoard: String(localized: "Speak Board, Spark Board")
+        case .waveStar: "WaveStar"
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ section: BoardSection) -> some View {
+        switch section {
+        case .pc9801_14:
+            let names = [String(localized: "Left"), String(localized: "Right"), "f2", "f4", "f8", "f16"]
+            ForEach(names.indices, id: \.self) { index in
+                LabeledContent(names[index]) {
+                    Slider(value: Binding(get: { Double(editor.byte("SND14vol", index).wrappedValue) },
+                                          set: { editor.byte("SND14vol", index).wrappedValue = Int($0.rounded()) }),
+                           in: 0...15, step: 1)
+                }
+            }
+        case .pc9801_26K:
+            jumpers26("opt26BRD")
+        case .pc9801_86:
+            switches86
+        case .pc9801_118:
+            picker("I/O port", "opt118io", BoardChoices.ioPorts118) { hexLabel($0) }
+            picker("Sound ID", "opt118id", BoardChoices.soundIDs118) { "\($0 >> 4)x" }
+            picker("DMA channel", "opt118dm", BoardChoices.dma118) { "\($0)" }
+            picker("FM interrupt", "opt118if", BoardChoices.fmInterrupts118, label: interrupt)
+            picker("PCM interrupt", "opt118ip", BoardChoices.pcmInterrupts118, label: interrupt)
+            picker("MIDI interrupt", "opt118im", BoardChoices.midiInterrupts118) {
+                $0 == 255 ? String(localized: "None") : interrupt($0)
+            }
+            Toggle("ROM", isOn: Binding(get: { editor.settings[number: "opt118ro"] != 0 },
+                                        set: { editor.settings[number: "opt118ro"] = $0 ? 1 : 0 }))
+        case .mateXPCM:
+            picker("Sound ID", "optwssid", BoardChoices.soundIDs118) { "\($0 >> 4)x" }
+            picker("DMA channel", "optwssdm", BoardChoices.dma118) { "\($0)" }
+            picker("Interrupt", "optwssip", BoardChoices.pcmInterrupts118, label: interrupt)
+        case .soundBlaster16:
+            picker("I/O port", "optsb16p", BoardChoices.ioPortsSB16) { hexLabel(0x2000 + $0) }
+            picker("DMA channel", "optsb16d", BoardChoices.dma03) { "\($0)" }
+            picker("Interrupt", "optsb16i", BoardChoices.interruptsSB16, label: interrupt)
+        case .speakBoard:
+            jumpers26("optSPBRD")
+            Toggle("Reverse the channels", isOn: editor.bool("optSPB_X"))
+            Toggle("Left volume control (VR)", isOn: vr { $0.left } set: { $0.left = $1 })
+            Toggle("Right volume control (VR)", isOn: vr { $0.right } set: { $0.right = $1 })
+            LabeledContent("Volume control level") {
+                Slider(value: editor.double("optSPBVL"), in: 0...24, step: 1)
+            }
+        case .waveStar:
+            picker("I/O port", "optwsio", BoardChoices.ioPortsWaveStar) { hexLabel($0) }
+            picker("DMA channel", "optwsdm", BoardChoices.dma03) { "\($0)" }
+            picker("Interrupt", "optwsirq", BoardChoices.interruptsWaveStar, label: interrupt)
+            Toggle("Plug and Play", isOn: editor.bool("optwspnp"))
+            Toggle("PC-9801-86 compatible PCM", isOn: editor.bool("optwspcm"))
+        }
+    }
+
+    private func interrupt(_ irq: Int) -> String {
+        BoardChoices.interruptName(irq: irq)
+    }
+
+    /// A list of values of a number setting; a value not in the list is
+    /// shown too.
+    private func picker(_ title: LocalizedStringKey, _ key: String, _ values: [Int],
+                        label: @escaping (Int) -> String) -> some View {
+        let current = editor.settings[number: key]
+        let shown = values.contains(current) ? values : values + [current]
+        return Picker(title, selection: editor.number(key)) {
+            ForEach(shown, id: \.self) { value in
+                Text(label(value)).tag(value)
+            }
+        }
+    }
+
+    // MARK: Jumpers and switches
+
+    @ViewBuilder
+    private func jumpers26(_ key: String) -> some View {
+        let jumpers = Binding<Jumpers26>(get: { Jumpers26(UInt8(clamping: editor.settings[number: key])) },
+                                         set: { editor.settings[number: key] = Int($0.byte) })
+        Picker("I/O port", selection: jumpers.ioPort) {
+            ForEach(Jumpers26.ioPorts, id: \.self) { Text(hexLabel(Int($0))).tag($0) }
+        }
+        Picker("Interrupt", selection: jumpers.interrupt) {
+            Text("INT0").tag(Jumpers26.Interrupt.int0)
+            Text("INT41").tag(Jumpers26.Interrupt.int41)
+            Text("INT5").tag(Jumpers26.Interrupt.int5)
+            Text("INT6").tag(Jumpers26.Interrupt.int6)
+        }
+        Picker("ROM", selection: jumpers.rom) {
+            Text("C8000h").tag(Jumpers26.ROM.c8000)
+            Text("CC000h").tag(Jumpers26.ROM.cc000)
+            Text("D0000h").tag(Jumpers26.ROM.d0000)
+            Text("D4000h").tag(Jumpers26.ROM.d4000)
+            Text("None").tag(Jumpers26.ROM.notConnected)
+        }
+    }
+
+    @ViewBuilder
+    private var switches86: some View {
+        let switches = Binding<Switches86>(get: { Switches86(UInt8(clamping: editor.settings[number: "opt86BRD"])) },
+                                           set: { editor.settings[number: "opt86BRD"] = Int($0.byte) })
+        Picker("I/O port", selection: switches.ioPort) {
+            ForEach(Switches86.ioPorts, id: \.self) { Text(hexLabel(Int($0))).tag($0) }
+        }
+        Toggle("Use an interrupt", isOn: switches.interruptEnabled)
+        Picker("Interrupt", selection: switches.interrupt) {
+            Text("INT0").tag(Switches86.Interrupt.int0)
+            Text("INT41").tag(Switches86.Interrupt.int41)
+            Text("INT5").tag(Switches86.Interrupt.int5)
+            Text("INT6").tag(Switches86.Interrupt.int6)
+        }
+        .disabled(!switches.wrappedValue.interruptEnabled)
+        Picker("Sound ID", selection: switches.soundID) {
+            // "4x": IDs 40h to 4Fh, as on the board's switch.
+            ForEach(0..<8, id: \.self) { Text(verbatim: "\($0)x").tag($0) }
+        }
+        Toggle("ROM", isOn: switches.hasROM)
+    }
+
+    private func vr(_ get: @escaping (SpeakBoardVR) -> Bool, set: @escaping (inout SpeakBoardVR, Bool) -> Void) -> Binding<Bool> {
+        Binding(get: { get(SpeakBoardVR(UInt8(clamping: editor.settings[number: "optSPBVR"]))) },
+                set: { value in
+                    var vr = SpeakBoardVR(UInt8(clamping: editor.settings[number: "optSPBVR"]))
+                    set(&vr, value)
+                    editor.settings[number: "optSPBVR"] = Int(vr.byte)
+                })
+    }
+}

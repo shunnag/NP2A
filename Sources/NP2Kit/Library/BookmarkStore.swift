@@ -68,11 +68,13 @@ public final class BookmarkStore {
     @ObservationIgnored private let recentsKey: String
     @ObservationIgnored private let mountedKey: String
     @ObservationIgnored private var accessing: [String: URL] = [:]
+    @ObservationIgnored private let fileKeyPrefix: String
 
     public init(defaults: UserDefaults = .standard, keyPrefix: String = "NP2A") {
         self.defaults = defaults
         recentsKey = keyPrefix + ".recentImages"
         mountedKey = keyPrefix + ".mountedImages"
+        fileKeyPrefix = keyPrefix + ".file."
         load()
     }
 
@@ -208,6 +210,51 @@ public final class BookmarkStore {
         }
         save()
         return result
+    }
+
+    // MARK: Other files
+
+    /// Remembers a file the core reads by path (the font file) under name
+    /// and starts access to it; nil forgets it and ends the access.
+    public func setFile(_ url: URL?, name: String) {
+        let key = fileKeyPrefix + name
+        endAccess(forKey: "file:" + name)
+        if let url, let data = try? Self.makeBookmark(for: url) {
+            defaults.set(data, forKey: key)
+            beginAccess(url, forKey: "file:" + name)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    /// Resolves the file remembered under name and starts access to it; nil
+    /// when there is none or it is gone (then it is forgotten).
+    public func restoreFile(name: String) -> URL? {
+        let key = fileKeyPrefix + name
+        guard let data = defaults.data(forKey: key) else { return nil }
+        let bookmark = DiskBookmark(name: name, path: "", kind: .floppy, data: data)
+        guard let (url, stale) = Self.resolve(bookmark) else {
+            defaults.removeObject(forKey: key)
+            return nil
+        }
+        beginAccess(url, forKey: "file:" + name)
+        if stale, let refreshed = try? Self.makeBookmark(for: url) {
+            defaults.set(refreshed, forKey: key)
+        }
+        return url
+    }
+
+    private func beginAccess(_ url: URL, forKey key: String) {
+        endAccess(forKey: key)
+        if url.startAccessingSecurityScopedResource() {
+            accessing[key] = url
+        }
+    }
+
+    private func endAccess(forKey key: String) {
+        if let url = accessing.removeValue(forKey: key) {
+            url.stopAccessingSecurityScopedResource()
+        }
     }
 
     // MARK: Persistence

@@ -161,8 +161,8 @@ enum SelfTest {
         } catch {
             exit(2)
         }
-        // Watchdog: never hang.
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeLimit(frames: options.frames) + 15) {
+        // Watchdog: never hang (the Settings window checks take some 10 s).
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeLimit(frames: options.frames) + 40) {
             FileHandle.standardError.write(Data("selftest: timeout\n".utf8))
             exit(3)
         }
@@ -674,11 +674,245 @@ enum SelfTest {
         // Restore Defaults, after the timed run (it changes settings).
         report["settingsRestore"] = await settingsRestoreCheck(session, base: base, save: options.baseDirectory == nil,
                                                                failures: &failures)
+        report["settingsAdvanced"] = settingsAdvancedCheck(failures: &failures)
+        report["settingsPanes"] = await settingsPanesCheck(session, failures: &failures)
+        report["menus"] = await menuCheck(failures: &failures)
 
         await session.stop()
         report["totalSeconds"] = seconds(ContinuousClock.now - started)
         return finish(report: report, failures: failures, output: options.output)
     }
+
+    /// The Advanced pane: one row for every setting it owns or shows (the
+    /// pane's core keys and SettingsPane.advancedAlsoShows, as far as this
+    /// build has them), each with a title and a description in English and
+    /// Japanese; no row for a setting it does not show.
+    private static func settingsAdvancedCheck(failures: inout [String]) -> [String: Any] {
+        let expected = Set((SettingsPane.advanced.coreKeys + SettingsPane.advancedAlsoShows)
+            .filter { EmulatorCore.settingInfo($0) != nil })
+        let listed = AdvancedCatalog.keys.filter { EmulatorCore.settingInfo($0) != nil }
+        var problems: [String] = []
+        for key in expected.subtracting(listed).sorted() {
+            problems.append("\(key): no row")
+        }
+        for key in Set(listed).subtracting(expected).sorted() {
+            problems.append("\(key): a row for a setting the pane does not own or show")
+        }
+        if listed.count != Set(listed).count {
+            problems.append("a setting has two rows")
+        }
+        var translated = 0
+        for key in listed {
+            guard let entry = AdvancedCatalog.entry(key) else {
+                problems.append("\(key): no title or description")
+                continue
+            }
+            for (what, resource) in [("title", entry.titleResource), ("description", entry.descriptionResource)] {
+                var english = resource
+                english.locale = Locale(identifier: "en")
+                var japanese = resource
+                japanese.locale = Locale(identifier: "ja")
+                let en = String(localized: english)
+                let ja = String(localized: japanese)
+                if en.isEmpty { problems.append("\(key): empty English \(what)") }
+                if ja.isEmpty || ja == en { problems.append("\(key): no Japanese \(what)") } else { translated += 1 }
+            }
+        }
+        failures += problems.map { "settingsAdvanced: \($0)" }
+        return ["rows": listed.count, "expected": expected.count, "translatedTexts": translated, "problems": problems]
+    }
+
+    /// The Settings window on screens of three heights (the main screen's
+    /// visible area, a 13-inch laptop's of about 800 points, and 700 for a
+    /// larger text size): for every pane, opened with its top 271 points
+    /// below the top of the visible area (where the GUI pass found it), the
+    /// window must lie on the visible area and its height within it less the
+    /// margins, and the pane's footer (Restore Defaults) inside the window.
+    private static func settingsPanesCheck(_ session: EmulatorSession, failures: inout [String]) async -> [String: Any] {
+        let model = AppModel(preview: true)
+        await model.settingsEditor.load(session)
+        let layout = SettingsWindowLayout.shared
+        let router = SettingsRouter.shared
+        let savedSelection = router.selection
+        let savedSearch = router.advancedSearch
+        defer {
+            layout.visibleFrameOverride = nil
+            router.selection = savedSelection
+            router.advancedSearch = savedSearch
+        }
+        let main = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1920, height: 1055)
+        var screens: [(String, CGRect)] = [
+            ("main", main),
+            ("13-inch", CGRect(x: 0, y: 0, width: 1470, height: 800)),
+            ("large text", CGRect(x: 0, y: 0, width: 1280, height: 700)),
+        ]
+        #if DEBUG
+        // Every pane at its whole height (none scrolls): the window follows
+        // the pane exactly, as for a pane shorter than the screen allows.
+        screens.append(("whole panes", CGRect(x: 0, y: 0, width: 1920, height: 6000)))
+        defer { layout.maxPaneHeightOverride = nil }
+        #endif
+        var results: [[String: Any]] = []
+        var maxPaneHeights: [String: Double] = [:]
+        // Shows the pane in the window, then checks the window against the
+        // visible area and the footer against both.
+        func check(_ pane: SettingsPane, in window: NSWindow, hosting: NSView, screen name: String,
+                   visible: CGRect) async -> (entry: [String: Any], problems: [String]) {
+            // A new pane's footer registers when it appears; the shown
+            // pane's footer has already.
+            if router.selection != pane { layout.footerView = nil }
+            window.setFrameTopLeftPoint(NSPoint(x: visible.minX + 100, y: visible.maxY - 271))
+            router.selection = pane
+            // Until the pane's footer is in the window, for up to 3 s.
+            for step in 0..<120 {
+                hosting.layoutSubtreeIfNeeded()
+                window.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(25))
+                if step >= 12, layout.footerView?.window === window { break }
+            }
+            // The observer's move happens on resize; make sure of it.
+            layout.keepOnScreen(window)
+            let frame = window.frame
+            var entry: [String: Any] = [
+                "screen": name, "pane": pane.rawValue,
+                "window": [frame.minX, frame.minY, frame.width, frame.height],
+                "paneHeight": layout.paneHeight,
+            ]
+            var problems: [String] = []
+            if !visible.insetBy(dx: -0.5, dy: -0.5).contains(frame) {
+                problems.append("window \(frame) not inside the visible area \(visible)")
+            }
+            if frame.height > visible.height - 2 * SettingsWindowLayout.margin + 0.5 {
+                problems.append("window \(Int(frame.height)) pt tall on a \(Int(visible.height)) pt screen")
+            }
+            if let view = layout.footerView, view.window === window, !view.isHiddenOrHasHiddenAncestor {
+                // In the window's coordinates, against the part of the
+                // window that is not under the title bar or toolbar.
+                let footer = view.convert(view.bounds, to: nil)
+                let content = window.contentLayoutRect
+                entry["footer"] = [footer.minX, footer.minY, footer.width, footer.height]
+                entry["content"] = [content.minX, content.minY, content.width, content.height]
+                if footer.isEmpty || !content.insetBy(dx: -0.5, dy: -0.5).contains(footer) {
+                    problems.append("footer \(footer) outside the window content \(content)")
+                }
+                let onScreen = window.convertToScreen(footer)
+                if !visible.insetBy(dx: -0.5, dy: -0.5).contains(onScreen) {
+                    problems.append("footer \(onScreen) off the visible area \(visible)")
+                }
+            } else {
+                problems.append("no footer laid out")
+            }
+            if layout.paneHeight <= 0 { problems.append("pane height 0") }
+            entry["problems"] = problems
+            return (entry, problems)
+        }
+        for (name, visible) in screens {
+            layout.visibleFrameOverride = visible
+            #if DEBUG
+            layout.maxPaneHeightOverride = name == "whole panes" ? 5000 : nil
+            #endif
+            let window = NSWindow(contentRect: NSRect(x: visible.minX + 100, y: visible.minY, width: 680, height: 400),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            let hosting = NSHostingView(rootView: SettingsView(model: model))
+            window.contentView = hosting
+            for pane in SettingsPane.allCases {
+                let (entry, problems) = await check(pane, in: window, hosting: hosting, screen: name, visible: visible)
+                failures += problems.map { "settingsPanes \(name) \(pane.rawValue): \($0)" }
+                results.append(entry)
+            }
+            maxPaneHeights[name] = layout.maxPaneHeight
+            window.contentView = nil
+            window.close()
+        }
+        // The Advanced pane searched down to one row: shorter than the
+        // screen allows, so the window follows the pane exactly, with the
+        // search field's bar above the rows.
+        do {
+            let visible = main
+            layout.visibleFrameOverride = visible
+            #if DEBUG
+            layout.maxPaneHeightOverride = nil
+            #endif
+            let window = NSWindow(contentRect: NSRect(x: visible.minX + 100, y: visible.minY, width: 680, height: 400),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            let hosting = NSHostingView(rootView: SettingsView(model: model))
+            window.contentView = hosting
+            router.advancedSearch = "MODELNUM"
+            var (entry, problems) = await check(.advanced, in: window, hosting: hosting, screen: "main, searched",
+                                                visible: visible)
+            if layout.paneHeight >= layout.maxPaneHeight {
+                problems.append("pane height \(layout.paneHeight) not below the cap \(layout.maxPaneHeight)")
+            }
+            entry["search"] = router.advancedSearch
+            entry["problems"] = problems
+            failures += problems.map { "settingsPanes main, searched advanced: \($0)" }
+            results.append(entry)
+            router.advancedSearch = ""
+            window.contentView = nil
+            window.close()
+        }
+        return ["checks": results.count, "maxPaneHeights": maxPaneHeights, "chrome": layout.chrome,
+                "results": results]
+    }
+
+    /// View > Hide Status Bar (⌘/) does nothing in full screen, where the
+    /// bar is not shown: choosing it there leaves the windowed preference
+    /// alone, and in a window it shows or hides the bar. (The item is also
+    /// disabled in full screen, but SwiftUI updates menu items only for an
+    /// open scene, and the self-test has none: its enabled state is
+    /// reported, not checked.)
+    private static func menuCheck(failures: inout [String]) async -> [String: Any] {
+        guard let model = appModel else { return ["statusBarItem": "no app model"] }
+        func item() -> NSMenuItem? {
+            NSApp.mainMenu?.update()
+            for top in NSApp.mainMenu?.items ?? [] {
+                top.submenu?.update()
+                if let found = top.submenu?.items.first(where: {
+                    $0.keyEquivalent == "/" && $0.keyEquivalentModifierMask == .command
+                }) {
+                    return found
+                }
+            }
+            return nil
+        }
+        guard let found = item() else {
+            failures.append("menus: no ⌘/ item in the main menu")
+            return ["statusBarItem": "not found"]
+        }
+        let diagnostics: [String: Any] = [
+            "title": found.title, "autoenables": found.menu?.autoenablesItems ?? false,
+            "action": found.action.map(NSStringFromSelector) ?? "none",
+            "target": found.target.map { String(describing: type(of: $0)) } ?? "none",
+        ]
+        func choose() async {
+            guard let item = item(), let menu = item.menu else { return }
+            menu.performActionForItem(at: menu.index(of: item))
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let wasFullScreen = model.isFullScreen
+        let shown = model.preferences.showsStatusBar
+        model.isFullScreen = true
+        try? await Task.sleep(for: .milliseconds(200))
+        let enabledInFullScreen = item()?.isEnabled ?? true
+        await choose()
+        let changedInFullScreen = model.preferences.showsStatusBar != shown
+        model.isFullScreen = false
+        try? await Task.sleep(for: .milliseconds(200))
+        await choose()
+        let changedInWindow = model.preferences.showsStatusBar != shown
+        model.preferences.showsStatusBar = shown
+        model.isFullScreen = wasFullScreen
+        if changedInFullScreen { failures.append("menus: Hide Status Bar changed the preference in full screen") }
+        if !changedInWindow { failures.append("menus: Hide Status Bar did nothing in a window") }
+        return ["statusBarItemChangesPreferenceInFullScreen": changedInFullScreen,
+                "statusBarItemChangesPreferenceInWindow": changedInWindow,
+                "statusBarItemEnabledInFullScreen (not checked)": enabledInFullScreen, "item": diagnostics]
+    }
+
+    /// The app's model, for the menu check (the menus are built from it).
+    static var appModel: AppModel?
 
     /// Lays out the main window's content (ScreenWithStatusBar with the
     /// screen view and a status bar, as in the window) in a window with a
@@ -904,7 +1138,19 @@ enum SelfTest {
                 failures.append("settingsDefaults: \(pane.rawValue) is not at its defaults (\(differing.joined(separator: ", ")))")
             }
         }
-        return ["panes": panes]
+        // The CPU type the Machine pane shows: a preset, not Custom.
+        var cpuType = "unknown"
+        do {
+            if let index = try await session.currentCPUPreset() {
+                cpuType = EmulatorCore.cpuPresets[index]
+            } else {
+                cpuType = "custom"
+                failures.append("settingsDefaults: the default CPUID settings match no CPU type preset")
+            }
+        } catch {
+            failures.append("settingsDefaults: the CPU type could not be read (\(error))")
+        }
+        return ["panes": panes, "cpuType": cpuType]
     }
 
     /// Restore Defaults of every pane as the Settings window runs it
@@ -1023,14 +1269,8 @@ enum SelfTest {
     /// A value other than value (as MachineSettings formats it) for the keys
     /// settingsRestoreCheck changes.
     private static func otherValue(_ key: String, than value: String?) -> String? {
-        switch key {
-        case "pc_model": value == "VM" ? "VX" : "VM"
-        case "skipline": value == "true" ? "false" : "true"
-        case "volume_F": value == "100" ? "50" : "100"
-        case "SNDboard": value == "14" ? "4" : "14"
-        case "IDE1TYPE": value == "0" ? "1" : "0"
-        default: nil
-        }
+        guard let value = value ?? EmulatorCore.settingDefault(key) else { return nil }
+        return SettingValue.alternative(to: value, for: key)
     }
 
     /// Sets a preference to a value other than its default.
@@ -1051,6 +1291,14 @@ enum SelfTest {
         case .gamepadMode: p.gamepadMode = d.gamepadMode == .keys ? .off : .keys
         case .remountFloppies: p.remountFloppies = !d.remountFloppies
         case .showsStatusBar: p.showsStatusBar = !d.showsStatusBar
+        case .muteWhenInactive: p.muteWhenInactive = !d.muteWhenInactive
+        case .confirmReset: p.confirmReset = !d.confirmReset
+        case .f12Key: p.f12Key = d.f12Key == .copy ? .stop : .copy
+        case .swapPageKeys: p.swapPageKeys = !d.swapPageKeys
+        case .wheelAction: p.wheelAction = d.wheelAction == .volume ? .rollKeys : .volume
+        case .modifiedWheelAction: p.modifiedWheelAction = d.modifiedWheelAction == .volume ? .rollKeys : .volume
+        case .doNotSaveSettings: p.doNotSaveSettings = !d.doNotSaveSettings
+        case .largeHardDisks: p.largeHardDisks = !d.largeHardDisks
         }
     }
 

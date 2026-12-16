@@ -36,8 +36,11 @@
 #   status     pane:<Pane>       a control in that Settings pane (an np2a.ini
 #                                key, or an app setting when np2a_key is -)
 #              advanced          a row of the Advanced pane
-#              planned:<Pane>    to be offered in that pane (or Advanced)
-#              gated:<feature>   needs a feature or host backend NP2A lacks
+#              planned:slice5    a feature still to come (shared folder,
+#                                resume, button mapping, settings export and
+#                                import); the reason says where it goes
+#              gated:<feature>   needs a feature or host backend NP2A lacks;
+#                                the panes show such a control disabled
 #              not-applicable:<the Mac equivalent, or none>
 #              dead              no effect in NP2A's core (flagged HIDDEN)
 #              hidden            works but is not offered (flagged HIDDEN)
@@ -200,7 +203,7 @@ FILENAME == ARGV[2] { hidden[$2] = $3; next }
 	} else if ((($1 "\t" $2) in ro) && (($3 == "hidden(PFRO)") != (ro[$1 "\t" $2] == 1))) {
 		printf "drift: %s: windows is \"%s\", but the key is %s\n", id, $3, (ro[$1 "\t" $2] == 1) ? "read-only (PFRO)" : "writable"
 	}
-	if ($5 !~ /^(pane:(General|Files|Machine|Display|Sound|Drives|Input|Devices)|advanced|planned:(General|Machine|Display|Sound|Drives|Input|Devices|Advanced)|gated:[a-z0-9][a-z0-9-]*|not-applicable:.+|dead|hidden)$/)
+	if ($5 !~ /^(pane:(General|Machine|Display|Sound|Drives|Input|Devices)|advanced|planned:slice5|gated:[a-z0-9][a-z0-9-]*|not-applicable:.+|dead|hidden)$/)
 		printf "drift: %s: unknown status \"%s\"\n", id, $5
 	h = ($5 == "dead" || $5 == "hidden")
 	if (h && $4 == "-") printf "drift: %s: %s needs an NP2A key\n", id, $5
@@ -223,9 +226,8 @@ echo "settings-map: $rows rows: $main keys of [NekoProject21] ($ro read-only, PF
 LC_ALL=C awk -F '\t' '{ s = $5; sub(/:.*/, "", s); print s }' "$TMP/rows" | LC_ALL=C sort | LC_ALL=C uniq -c \
 	| LC_ALL=C awk '{ printf "  %-15s %4d\n", $2, $1 }'
 planned="$(LC_ALL=C awk -F '\t' '$5 ~ /^planned:/' "$TMP/rows" | wc -l | tr -d ' ')"
-echo "$planned keys are still planned:"
-LC_ALL=C awk -F '\t' '$5 ~ /^planned:/ { print substr($5, 9) }' "$TMP/rows" | LC_ALL=C sort | LC_ALL=C uniq -c \
-	| LC_ALL=C awk '{ printf "  %-15s %4d\n", $2, $1 }'
+echo "$planned keys are still planned (slice 5):"
+LC_ALL=C awk -F '\t' '$5 ~ /^planned:/ { printf "  %s %s\n", $2, ($4 == "-" ? "(app)" : "") }' "$TMP/rows"
 
 if [ "$FAIL" = 0 ]; then
 	echo "settings-map: clean"

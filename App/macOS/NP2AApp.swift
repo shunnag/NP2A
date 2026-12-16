@@ -16,7 +16,9 @@ struct NP2AApp: App {
         Window("NP2A", id: SceneID.main) {
             MainWindowView(model: delegate.model)
         }
-        .defaultSize(width: 960, height: 640)
+        // Actual Size with the toolbar and the status bar; MainWindowView
+        // sizes the window once it is shown (Double Size where it fits).
+        .defaultSize(width: 640, height: 476)
         .windowToolbarStyle(.unified)
         .defaultLaunchBehavior(SelfTest.isRequested ? .suppressed : .presented)
         .restorationBehavior(SelfTest.isRequested ? .disabled : .automatic)
@@ -31,6 +33,8 @@ struct NP2AApp: App {
         .windowResizability(.contentMinSize)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        // Opened from Help > Acknowledgements only, not the Window menu.
+        .commandsRemoved()
 
         Settings {
             SettingsView(model: delegate.model)
@@ -46,7 +50,9 @@ enum SceneID {
 /// Opens files from Finder, quits with the main window and shuts the core
 /// down cleanly; runs the self-test when asked to.
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    @MainActor let model = AppModel()
+    /// The self-test and the preview host keep the person's preferences and
+    /// library out of it.
+    @MainActor let model = AppModel(preview: AppDelegate.isPreviewHost || SelfTest.isRequested)
     @MainActor private var terminating = false
 
     /// The process hosts Xcode previews.
@@ -64,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func applicationDidFinishLaunching(_ notification: Notification) {
         if SelfTest.isRequested {
+            SelfTest.appModel = model
             SelfTest.run()
             return
         }

@@ -60,6 +60,10 @@ and choices from `windows/ini.cpp` and the dialogs in `windows/dialog/`.
 sizes of the Memory menu (`windows/menu.cpp`) and the clock multipliers
 (`s_mulval`) and sample rates (`s_nSamplingRate`) of
 `windows/dialog/d_config.cpp`.
+`Sources/NP2Kit/Library/BoardOptions.swift` transcribes the jumper, DIP
+switch and option encodings of the sound board, MIDI board and serial board
+dialogs (`windows/dialog/d_sound.cpp`, `windows/dialog/d_mpu98.cpp` and
+`windows/dialog/d_serial.cpp`), with their Defaults buttons' values.
 
 ## AZO (NP2kai)
 

@@ -74,6 +74,10 @@
  *   XSHIFT. New: np2a_setting_info_get, np2a_setting_default,
  *   np2a_setting_choices, the CPU type presets (np2a_cpu_preset_*) and the
  *   calendar functions (np2a_calendar_get, np2a_calendar_set).
+ *
+ * Compatible additions to API version 3
+ *
+ *   np2a_set_save_on_terminate. pc9861_j is flagged hidden (no reader).
  * ---------------------------------------------------------------------------
  */
 
@@ -174,6 +178,13 @@ void np2a_terminate(void);
 
 /** True between a successful np2a_initialize() and np2a_terminate(). */
 bool np2a_is_initialized(void);
+
+/**
+ * Whether np2a_terminate() writes np2a.ini, replacing save_settings of the
+ * configuration np2a_initialize() was given. No effect when
+ * not initialised.
+ */
+void np2a_set_save_on_terminate(bool save);
 
 /** Optional parts of the core that a build can leave out. */
 typedef enum np2a_feature {

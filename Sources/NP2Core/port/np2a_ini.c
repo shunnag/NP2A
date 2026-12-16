@@ -255,7 +255,9 @@ static const INITBL s_items[] = {
 
 	U8("pc9861_e", INITYPE_BOOL, np2cfg.pc9861enable, 0, RESET),
 	ARGH8("pc9861_s", np2cfg.pc9861sw, RESET),
-	ARGH8("pc9861_j", np2cfg.pc9861jmp, RESET),
+	/* No reader in the core: only NP2kai for Windows' jumper picture
+	   (windows/dialog/d_serial.cpp) edits it. */
+	ARGH8("pc9861_j", np2cfg.pc9861jmp, RESET, FLAGS(HIDDEN)),
 	/* No reader in the core: the GPIB board is there unless memory switch
 	   3 bit 5 is set. */
 	U8("USE_GPIB", INITYPE_BOOL, np2cfg.usegpib, 0, RESET, FLAGS(HIDDEN)),

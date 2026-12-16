@@ -211,6 +211,9 @@ public enum DiskSlot: Sendable, Hashable {
 
     /// The np2a.ini keys that attachOrder(ideTypes:) needs.
     public static let ideTypeKeys = (1...4).map { "IDE\($0)TYPE" }
+    /// The np2a.ini keys of the image paths (HDD1FILE...HDD4FILE,
+    /// SCSIHDD0...SCSIHDD3).
+    public static let imagePathKeys = (1...4).map { "HDD\($0)FILE" } + (0...3).map { "SCSIHDD\($0)" }
 }
 
 /// Drive indicator state.
@@ -347,6 +350,15 @@ public enum NewHardDiskFormat: String, CaseIterable, Sendable, Codable {
         case .thd: 5...256
         case .vhd: 2...512
         }
+    }
+
+    /// The sizes offered when large images are allowed (NP2kai for Windows'
+    /// MAKELHDD): NHD images up to 130558 MB, the largest a 28-bit LBA
+    /// addresses (NHD_MAXSIZE28), which NP2kai for Windows shows as the
+    /// limit. HDI keeps its range: its header holds the size in bytes as 32
+    /// bits.
+    public func sizeRange(allowingLargeImages large: Bool) -> ClosedRange<Int> {
+        large && self == .nhd ? 1...130_558 : sizeRange
     }
 }
 
@@ -685,6 +697,12 @@ public final class EmulatorCore {
     /// Writes np2a.ini now.
     public func saveSettings() throws {
         try EmulatorError.check(np2a_settings_save())
+    }
+
+    /// Whether the core writes np2a.ini when it stops (initially
+    /// EmulatorConfiguration.saveSettings).
+    public func setSavesSettingsOnStop(_ save: Bool) {
+        np2a_set_save_on_terminate(save)
     }
 
     /// What a setting holds and when a change takes effect, or nil for an

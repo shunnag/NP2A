@@ -341,6 +341,11 @@ public final class EmulatorSession {
         try await perform { try $0.saveSettings() }
     }
 
+    /// Whether the core writes np2a.ini when it stops.
+    public func setSavesSettingsOnStop(_ save: Bool) async throws {
+        try await perform { $0.setSavesSettingsOnStop(save) }
+    }
+
     /// Every core setting with its value, default and description, in one
     /// hop to the emulation thread.
     public func settingDescriptors() async throws -> [SettingDescriptor] {

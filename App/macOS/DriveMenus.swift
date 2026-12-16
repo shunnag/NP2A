@@ -41,6 +41,13 @@ enum DriveNames {
         return String(localized: "CD-ROM: \(fileName(path))")
     }
 
+    /// The CD-ROM drive in the Hard Disk menus, in its IDE unit's place:
+    /// "IDE #1: CD-ROM", with the disc's file name after a dash.
+    static func cd(unit: Int, path: String?) -> String {
+        guard let path else { return String(localized: "IDE #\(unit): CD-ROM") }
+        return String(localized: "IDE #\(unit): CD-ROM – \(fileName(path))")
+    }
+
     static func fileName(_ path: String) -> String {
         URL(fileURLWithPath: path).lastPathComponent
     }
@@ -72,6 +79,9 @@ struct DriveMenuContent: View {
 /// SCSI #0...#3; Emulate > New disk).
 struct HardDiskMenuContent: View {
     let model: AppModel
+    /// The toolbar's Hard Disk button leaves the CD-ROM drive out while the
+    /// CD-ROM button is in the toolbar; the menu bar always lists it.
+    var includesCD = true
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -81,9 +91,11 @@ struct HardDiskMenuContent: View {
                 Menu(DriveNames.slot(slot, path: model.hardDisks[slot])) {
                     HardDiskSlotMenuContent(model: model, slot: slot)
                 }
-            case .cd:
-                Menu(DriveNames.cd(path: model.session.cdPath)) {
-                    CDMenuContent(model: model)
+            case .cd(let unit):
+                if includesCD {
+                    Menu(DriveNames.cd(unit: unit, path: model.session.cdPath)) {
+                        CDMenuContent(model: model)
+                    }
                 }
             }
         }

@@ -47,6 +47,10 @@ struct MainToolbar: CustomizableToolbarContent {
         }
         ToolbarItem(id: "cd") {
             CDToolbarItem(model: model)
+                // Removed with Customize Toolbar, or hidden: the Hard Disk
+                // button lists the drive again.
+                .onAppear { model.isCDToolbarButtonShown = true }
+                .onDisappear { model.isCDToolbarButtonShown = false }
         }
         .hidden(model.session.cdDrive == nil)
         ToolbarItem(id: "volume") {
@@ -68,7 +72,7 @@ struct MainToolbar: CustomizableToolbarContent {
 /// symbol and title, from plain values.
 struct DriveToolbarMenu<Content: View>: View {
     let title: String
-    let systemImage: String
+    let icon: DriveIcon
     let help: String
     let accessibilityLabel: Text
     let accessibilityValue: Text
@@ -76,7 +80,11 @@ struct DriveToolbarMenu<Content: View>: View {
 
     var body: some View {
         Menu(content: content) {
-            Label(title, systemImage: systemImage)
+            Label {
+                Text(title)
+            } icon: {
+                icon.image
+            }
         }
         .menuIndicator(.visible)
         .help(help)
@@ -95,7 +103,7 @@ struct FloppyToolbarItem: View {
     var body: some View {
         let url = model.session.floppies[drive].url
         DriveToolbarMenu(title: url?.lastPathComponent ?? String(localized: "FDD\(drive + 1)"),
-                         systemImage: url == nil ? "opticaldiscdrive" : "opticaldiscdrive.fill",
+                         icon: .floppy(drive: drive, hasDisk: url != nil),
                          help: DriveNames.floppy(drive, url: url),
                          accessibilityLabel: Text("Floppy drive \(drive + 1)"),
                          accessibilityValue: Text(url?.lastPathComponent ?? String(localized: "Empty"))) {
@@ -117,13 +125,13 @@ struct HardDiskToolbarItem: View {
     var body: some View {
         let summary = model.hardDiskSummary
         DriveToolbarMenu(title: String(localized: "Hard Disk"),
-                         systemImage: summary.isEmpty ? "internaldrive" : "internaldrive.fill",
+                         icon: .system(summary.isEmpty ? "internaldrive" : "internaldrive.fill"),
                          help: summary.isEmpty ? String(localized: "No hard disk images")
                                                : summary.joined(separator: "\n"),
                          accessibilityLabel: Text("Hard Disk"),
                          accessibilityValue: Text(summary.isEmpty ? String(localized: "No hard disk images")
                                                                   : summary.joined(separator: ", "))) {
-            HardDiskMenuContent(model: model)
+            HardDiskMenuContent(model: model, includesCD: !model.isCDToolbarButtonShown)
         }
     }
 }
@@ -135,7 +143,7 @@ struct CDToolbarItem: View {
     var body: some View {
         let name = model.session.cdPath.map(DriveNames.fileName)
         DriveToolbarMenu(title: name ?? String(localized: "CD-ROM"),
-                         systemImage: name == nil ? "opticaldisc" : "opticaldisc.fill",
+                         icon: .system(name == nil ? "opticaldisc" : "opticaldisc.fill"),
                          help: DriveNames.cd(path: model.session.cdPath),
                          accessibilityLabel: Text("CD-ROM drive"),
                          accessibilityValue: Text(name ?? String(localized: "Empty"))) {
@@ -181,8 +189,8 @@ private struct ToolbarPreview: View {
     var displayMode: NSToolbar.DisplayMode = .iconOnly
     var smallSize = false
 
-    private func floppy(_ title: String, _ symbol: String) -> some View {
-        DriveToolbarMenu(title: title, systemImage: symbol, help: title,
+    private func floppy(_ title: String, _ icon: DriveIcon) -> some View {
+        DriveToolbarMenu(title: title, icon: icon, help: title,
                          accessibilityLabel: Text(verbatim: title), accessibilityValue: Text(verbatim: "")) {
             Button("Open…") {}
         }
@@ -199,19 +207,19 @@ private struct ToolbarPreview: View {
                     Button {} label: { Label("Reset", systemImage: "arrow.counterclockwise") }
                 }
                 ToolbarItem {
-                    floppy("SYSTEM.D88", "opticaldiscdrive.fill")
+                    floppy("SYSTEM.D88", .floppy(drive: 0, hasDisk: true))
                 }
                 ToolbarItem {
-                    floppy(String(localized: "FDD\(2)"), "opticaldiscdrive")
+                    floppy(String(localized: "FDD\(2)"), .floppy(drive: 1, hasDisk: false))
                 }
                 ToolbarItem {
-                    DriveToolbarMenu(title: String(localized: "Hard Disk"), systemImage: "internaldrive.fill", help: "IDE #0: GAME.HDI",
+                    DriveToolbarMenu(title: String(localized: "Hard Disk"), icon: .system("internaldrive.fill"), help: "IDE #0: GAME.HDI",
                                      accessibilityLabel: Text(verbatim: "Hard Disk"), accessibilityValue: Text(verbatim: "")) {
                         Button("Open…") {}
                     }
                 }
                 ToolbarItem {
-                    DriveToolbarMenu(title: "GAME.ISO", systemImage: "opticaldisc.fill", help: "CD-ROM: GAME.ISO",
+                    DriveToolbarMenu(title: "GAME.ISO", icon: .system("opticaldisc.fill"), help: "CD-ROM: GAME.ISO",
                                      accessibilityLabel: Text(verbatim: "CD-ROM"), accessibilityValue: Text(verbatim: "")) {
                         Button("Open…") {}
                     }

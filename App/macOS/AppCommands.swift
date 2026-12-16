@@ -70,9 +70,12 @@ struct AppCommands: Commands {
             }
             Divider()
             Button(model.preferences.showsStatusBar ? "Hide Status Bar" : "Show Status Bar") {
-                model.preferences.showsStatusBar.toggle()
+                model.toggleStatusBar()
             }
             .keyboardShortcut("/")
+            // Full screen shows the picture only; the item would change the
+            // window's bar unseen.
+            .disabled(model.isFullScreen)
         }
         CommandMenu("Machine") {
             Button(model.isPaused ? "Resume" : "Pause") { model.togglePause() }
@@ -109,6 +112,22 @@ struct AppCommands: Commands {
             .disabled(!model.isRunning)
             Toggle("Kana Lock", isOn: Binding(get: { model.input.keyboard.kanaLock },
                                              set: { model.input.keyboard.setKanaLock($0) }))
+            // NP2kai for Windows: Device > Keyboard (KEY_MODE and XSHIFT, in
+            // np2a.ini; also in Settings > Input).
+            Menu("Keyboard Mode") {
+                Picker("Keys", selection: machineNumber("KEY_MODE")) {
+                    Text("Keyboard").tag(0)
+                    Text("Keys as Joystick 1").tag(1)
+                    Text("Keys as Joystick 2").tag(2)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                Divider()
+                Toggle("SHIFT Locks When Pressed", isOn: shiftLock(1))
+                Toggle("CTRL Locks When Pressed", isOn: shiftLock(2))
+                Toggle("GRPH Locks When Pressed", isOn: shiftLock(4))
+            }
+            .disabled(!model.settingsEditor.isLoaded)
             Button(model.input.isMouseCaptured ? "Release Mouse" : "Capture Mouse") {
                 model.input.toggleMouseCapture()
             }
@@ -139,6 +158,23 @@ struct AppCommands: Commands {
                 }
             }
         }
+    }
+
+    /// A number setting the menu changes, through the shared editor.
+    private func machineNumber(_ key: String) -> Binding<Int> {
+        Binding(get: { model.settingsEditor.settings[number: key] },
+                set: { value in model.setMachineSetting { $0[number: key] = value } })
+    }
+
+    /// One bit of XSHIFT (1 SHIFT, 2 CTRL, 4 GRPH).
+    private func shiftLock(_ mask: Int) -> Binding<Bool> {
+        Binding(get: { model.settingsEditor.settings[number: "XSHIFT"] & mask != 0 },
+                set: { on in
+                    model.setMachineSetting { settings in
+                        let value = settings[number: "XSHIFT"]
+                        settings[number: "XSHIFT"] = on ? value | mask : value & ~mask
+                    }
+                })
     }
 
     private func zoom(_ factor: Double) {

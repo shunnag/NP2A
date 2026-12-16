@@ -4,6 +4,56 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 //
 
+/// What the F12 key does: NP2kai for Windows' Device > Keyboard > F12 menu
+/// (F12_COPY; the key codes of f12keys in windows/winkbd.cpp), and NP2A's
+/// own vf2.
+public enum F12Key: String, CaseIterable, Sendable, Identifiable {
+    /// vf2, as F11...F15 are vf1...vf5 (NP2A's default).
+    case vf2
+    /// Captures or releases the mouse.
+    case mouseCapture
+    case copy, stop, keypadEquals, keypadComma
+    /// The two keys NP2kai calls user keys (codes 76h and 77h).
+    case userKey1, userKey2
+    /// Runs the machine without waiting (Machine > Speed > No Wait) while F12
+    /// is held, or switches that on and off.
+    case noWait, noWaitToggle
+
+    public var id: String { rawValue }
+
+    /// The PC-98 key F12 presses, or nil for the choices that are actions.
+    public var pc98Code: UInt8? {
+        switch self {
+        case .vf2: PC98Key.vf2
+        case .copy: PC98Key.copy
+        case .stop: PC98Key.stop
+        case .keypadEquals: PC98Key.keypadEquals
+        case .keypadComma: PC98Key.keypadComma
+        case .userKey1: 0x76
+        case .userKey2: 0x77
+        case .mouseCapture, .noWait, .noWaitToggle: nil
+        }
+    }
+
+    /// Whether NP2A does what the choice says (all of them now).
+    public var isAvailable: Bool { true }
+
+    /// What pressing (or releasing) F12 does to No Wait, for the two No
+    /// Wait choices: on while held, or switched at each press.
+    public func noWaitChange(pressed: Bool) -> NoWaitChange? {
+        switch self {
+        case .noWait: pressed ? .on : .off
+        case .noWaitToggle: pressed ? .toggle : nil
+        default: nil
+        }
+    }
+}
+
+/// A change of Machine > Speed that F12 asks for (F12Key.noWait...).
+public enum NoWaitChange: Sendable, Equatable {
+    case on, off, toggle
+}
+
 /// Physical layout of the host keyboard.
 public enum KeyboardLayoutType: String, CaseIterable, Sendable, Codable {
     /// Japanese (JIS): has ¥, _, 英数 and かな keys.
@@ -107,15 +157,29 @@ public enum HIDUsage {
 public struct KeyMapping: Sendable, Equatable {
     public var layout: KeyboardLayoutType
     public var conversionKeys: ConversionKeyMapping
+    /// What F12 does.
+    public var f12: F12Key
+    /// Page Up is ROLL DOWN and Page Down ROLL UP.
+    public var swapsPageKeys: Bool
 
-    public init(layout: KeyboardLayoutType, conversionKeys: ConversionKeyMapping = .none) {
+    public init(layout: KeyboardLayoutType, conversionKeys: ConversionKeyMapping = .none,
+                f12: F12Key = .vf2, swapsPageKeys: Bool = false) {
         self.layout = layout
         self.conversionKeys = conversionKeys
+        self.f12 = f12
+        self.swapsPageKeys = swapsPageKeys
     }
 
     /// PC-98 key code for a HID usage, or nil when the key has no
     /// counterpart.
     public func pc98Code(forHIDUsage usage: UInt16) -> UInt8? {
+        if usage == HIDUsage.f12 {
+            return f12.pc98Code
+        }
+        if swapsPageKeys {
+            if usage == HIDUsage.pageUp { return PC98Key.rollDown }
+            if usage == HIDUsage.pageDown { return PC98Key.rollUp }
+        }
         if let code = Self.common[usage] {
             return code
         }

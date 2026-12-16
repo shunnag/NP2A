@@ -4,28 +4,84 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 //
 
-/// The panes of the Settings window. Each pane's scope is defined here once;
-/// the pane shows these settings, and its Restore Defaults restores them and
+/// The panes of the Settings window. Each core setting belongs to one pane
+/// (coreKeys); the pane shows it, and its Restore Defaults restores it and
 /// nothing else: never disk images, bookmarks, recent items or the ROM
-/// folder.
+/// folder. The Advanced pane also shows a few settings another pane owns
+/// (advancedAlsoShows), as raw values.
 public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
-    case machine, display, sound, drives, input, files
+    case general, machine, display, sound, drives, input, devices, advanced
 
-    /// The core settings (np2a.ini keys) the pane has controls for. Keys this
-    /// build lacks (USEFMGEN without fmgen) are left out. Docs/settings-map.tsv
-    /// lists them as pane:<Pane>, together with the image paths.
+    /// The CPUID settings a CPU type sets (np2a_cpu_preset_apply), which the
+    /// Machine pane's CPU type picker owns.
+    public static let cpuPresetKeys = [
+        "cpu_fami", "cpu_mode", "cpu_step", "cpu_feat", "cpu_f_ex", "cpu_fecx", "cpu_fxcx", "cpu_eflg", "cpu_brid",
+    ]
+
+    /// The core settings the pane owns. Keys this build lacks (USEFMGEN
+    /// without fmgen, the Sound Blaster 16 ones without it) are left out.
+    /// Docs/settings-map.tsv lists them as pane:<Pane> (advanced for the
+    /// Advanced pane), or gated:<feature> for gatedKeys.
     public var coreKeys: [String] {
         let keys: [String] = switch self {
-        case .machine: ["pc_model", "clk_base", "clk_mult", "ExMemory", "FPU_TYPE"]
-        case .display: ["skipline", "skplight", "LCD_MODE"]
+        case .general: ["fontfile"]
+        case .machine:
+            ["pc_model", "clk_base", "clk_mult", "ExMemory", "FPU_TYPE", "SYSIOMSK",
+             "ITF_WORK", "memckspd", "calendar", "CAL_VOFS", "USE98PCI", "PCI_PCMC", "P_BIOS32"]
+                + Self.cpuPresetKeys
+        case .display:
+            ["skipline", "skplight", "LCD_MODE", "DispSync", "Real_Pal", "uPD72020", "USEPEGCP", "GDCWOVRG",
+             "VRAMwait", "RPal_tim", "USE_CLGD", "CLGDTYPE", "CLGDFCUR", "WAB_ANSW"]
         case .sound:
-            ["SNDboard", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "BEEP_vol",
-             "SampleHz", "Latencys", "USEFMGEN"]
-        case .drives: DiskSlot.ideTypeKeys
-        case .input, .files: []
+            ["SNDboard", "USEFMGEN", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "DAVOLUME",
+             "Seek_Snd", "Seek_Vol", "BEEP_vol", "NBEEPOFS", "SampleHz", "Latencys"]
+                + BoardSection.allCases.flatMap(\.keys)
+        case .drives: DiskSlot.ideTypeKeys + ["IDE_BIOS", "AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC"]
+        case .input: ["KEY_MODE", "XSHIFT", "MS_RAPID", "SLOWMOUS", "btn_MODE", "btnRAPID", "GAMEPORT", "ANLG_JOY"]
+        case .devices:
+            ["USEMPU98", "optMPU98", "USE_SMPU", "opt_SMPU", "SMPUMUTB", "pc9861_e", "pc9861_s",
+             "use_hdrv", "hdrvroot", "hdrv_acc"]
+        case .advanced: Self.advancedKeys
         }
         return keys.filter { EmulatorCore.settingInfo($0) != nil }
     }
+
+    /// The settings of the pane shown disabled, because NP2A lacks the
+    /// feature they need (Docs/settings-map.tsv: gated).
+    public var gatedKeys: [String] {
+        switch self {
+        case .display: ["WAB_ANSW"]
+        case .sound: ["Seek_Snd", "Seek_Vol"]
+        case .devices: ["use_hdrv", "hdrvroot", "hdrv_acc"]
+        default: []
+        }
+    }
+
+    /// The settings the Advanced pane owns, in its order.
+    static let advancedKeys = [
+        // Machine
+        "DIPswtch", "MEMswtch", "USE_BIOS", "BIOSIOEM", "USERAM_D", "WINNTFIX", "MODELNUM",
+        "SBEEPLEN", "SBEEPADJ",
+        // CPU
+        "cpu_vend", "cpu_bran", "CONSTTSC", "USEMOVCS",
+        // Display
+        "GRCG_EGC", "color16b", "BG_COLOR", "FG_COLOR", "GDMELOFS", "GANBBSEX", "USEMODEX",
+        // Sound
+        "xspeaker", "optsb16A", "optMPUAT",
+        // Drives
+        "FDDRIVE1", "FDDRIVE2", "FDDRIVE3", "FDDRIVE4", "IDEBADDR", "CDDTSKIP", "RASCSI92",
+        // Input
+        "keyrepeat_enable", "keyrepeat_delay", "keyrepeat_interval",
+        // GPIB
+        "GPIB_IRQ", "GPIBMODE", "GPIBADDR", "GPIBEXIO",
+        // Fonts
+        "fontface",
+    ]
+
+    /// Settings of other panes that the Advanced pane shows as raw values
+    /// too: the exact clock multiplier and memory size, the I/O decoding
+    /// mask, and the CPUID values of the CPU type.
+    public static let advancedAlsoShows = ["clk_mult", "ExMemory", "SYSIOMSK"] + cpuPresetKeys
 
     /// The core settings of the pane that take effect at the next reset.
     public var resetKeys: [String] {
@@ -35,12 +91,16 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     /// The app preferences the pane has controls for.
     public var preferenceKeys: [AppPreferences.Key] {
         switch self {
+        case .general: [.pauseWhenMinimized, .pauseWhenInactive, .muteWhenInactive, .confirmReset]
         case .machine: []
         case .display: [.filter, .aspect, .integerScalingInFullScreen]
         case .sound: [.volume, .isMuted]
         case .drives: [.remountFloppies]
-        case .input: [.keyboardLayout, .conversionKeys, .mouseSpeed, .clickToCapture, .gamepadMode]
-        case .files: [.pauseWhenMinimized, .pauseWhenInactive]
+        case .input:
+            [.keyboardLayout, .conversionKeys, .f12Key, .swapPageKeys, .mouseSpeed, .clickToCapture,
+             .wheelAction, .modifiedWheelAction, .gamepadMode]
+        case .devices: []
+        case .advanced: [.doNotSaveSettings, .largeHardDisks]
         }
     }
 
@@ -62,5 +122,11 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     public func restoreDefaults(_ settings: inout MachineSettings, _ preferences: AppPreferences) {
         settings = settings.restoringDefaults(of: coreKeys)
         preferences.restoreDefaults(preferenceKeys)
+    }
+
+    /// The pane that owns a core setting, or nil for one no pane shows
+    /// (hidden settings and disk image paths).
+    public static func owner(of key: String) -> SettingsPane? {
+        allCases.first { $0.coreKeys.contains(key) }
     }
 }

@@ -22,6 +22,8 @@ struct NewDiskSheet: View {
     @State private var label = ""
     @State private var insertAfterCreating = true
     @State private var isCreating = false
+    /// The sheet's window: the save panel is a sheet on it.
+    @State private var window: NSWindow?
 
     init(model: AppModel) {
         self.model = model
@@ -32,6 +34,7 @@ struct NewDiskSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("New Disk Image")
                 .font(.headline)
+                .background(WindowAccessor(window: $window))
             Form {
                 Picker("Type", selection: $kind) {
                     Text("Floppy Disk").tag(Kind.floppy)
@@ -45,8 +48,13 @@ struct NewDiskSheet: View {
                         Text("2HD (1.25 MB), raw").tag(NewFloppyFormat.raw2HD)
                         Text("1.44 MB, raw").tag(NewFloppyFormat.raw144)
                     }
-                    TextField("Disk label", text: $label)
-                        .disabled(floppyFormat == .raw2HD || floppyFormat == .raw144)
+                    LabeledContent("Disk label") {
+                        TextField("Disk label", text: $label, prompt: Text("Optional"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 200)
+                    }
+                    .disabled(floppyFormat == .raw2HD || floppyFormat == .raw144)
                     Toggle("Insert into the first empty drive", isOn: $insertAfterCreating)
                 } else {
                     Picker("Format", selection: $hardDiskFormat) {
@@ -55,14 +63,16 @@ struct NewDiskSheet: View {
                         Text("THD (T98)").tag(NewHardDiskFormat.thd)
                         Text("VHD (T98-Next)").tag(NewHardDiskFormat.vhd)
                     }
-                    let range = hardDiskFormat.sizeRange
-                    Stepper(value: $sizeMB, in: range, step: sizeMB >= 100 ? 10 : 1) {
-                        LabeledContent("Size", value: "\(sizeMB) MB")
-                    }
+                    let range = hardDiskFormat.sizeRange(allowingLargeImages: model.preferences.largeHardDisks)
+                    NumberFieldRow(title: "Size", value: $sizeMB, range: range, step: sizeMB >= 100 ? 10 : 1,
+                                   unit: "MB")
                     Text("Sizes from \(range.lowerBound) to \(range.upperBound) MB.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    Toggle("Attach as IDE #0 (primary master; takes effect after a reset)", isOn: $insertAfterCreating)
+                    Toggle(isOn: $insertAfterCreating) {
+                        Text("Attach as IDE #0")
+                        Text("Takes effect when the machine is reset.")
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -78,7 +88,8 @@ struct NewDiskSheet: View {
         .padding()
         .frame(width: 440)
         .onChange(of: hardDiskFormat) { _, format in
-            sizeMB = min(max(sizeMB, format.sizeRange.lowerBound), format.sizeRange.upperBound)
+            let range = format.sizeRange(allowingLargeImages: model.preferences.largeHardDisks)
+            sizeMB = min(max(sizeMB, range.lowerBound), range.upperBound)
         }
     }
 
@@ -89,7 +100,12 @@ struct NewDiskSheet: View {
         if let type = UTType(filenameExtension: ext, conformingTo: .data) {
             panel.allowedContentTypes = [type]
         }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        model.present(panel, on: window) { urls in
+            if let url = urls.first { create(at: url) }
+        }
+    }
+
+    private func create(at url: URL) {
         isCreating = true
         let isFloppy = kind == .floppy
         let floppyFormat = floppyFormat

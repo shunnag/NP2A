@@ -13,16 +13,25 @@ import SwiftUI
 struct PlatformScreenView: NSViewRepresentable {
     let renderer: MetalScreenRenderer
     let input: InputController
+    let accessibilityName: String
 
     func makeNSView(context: Context) -> EmulatorMTKView {
         let view = EmulatorMTKView(frame: .zero, device: renderer.device)
         renderer.configure(view)
         view.input = input
+        // An NSView is no accessibility element by itself: the picture is
+        // one image element.
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.image)
+        view.setAccessibilityLabel(accessibilityName)
         return view
     }
 
     func updateNSView(_ view: EmulatorMTKView, context: Context) {
         view.input = input
+        if view.accessibilityLabel() != accessibilityName {
+            view.setAccessibilityLabel(accessibilityName)
+        }
         if view.delegate !== renderer {
             renderer.configure(view)
         }
@@ -106,12 +115,23 @@ final class EmulatorMTKView: MTKView {
             return
         }
         guard let usage = MacVirtualKeyCodes.hidUsage(forKeyCode: event.keyCode, layout: layout) else { return }
+        if usage == HIDUsage.f12, input.keyboard.mapping.f12.pc98Code == nil {
+            // An action (mouse capture, No Wait), not a PC-98 key.
+            if !event.isARepeat {
+                _ = input.f12(pressed: true)
+            }
+            return
+        }
         input.keyboard.keyDown(hidUsage: usage)
     }
 
     override func keyUp(with event: NSEvent) {
         guard let input,
               let usage = MacVirtualKeyCodes.hidUsage(forKeyCode: event.keyCode, layout: layout) else { return }
+        if usage == HIDUsage.f12, input.keyboard.mapping.f12.pc98Code == nil {
+            _ = input.f12(pressed: false)
+            return
+        }
         input.keyboard.keyUp(hidUsage: usage)
     }
 
@@ -180,6 +200,18 @@ final class EmulatorMTKView: MTKView {
     override func mouseMoved(with event: NSEvent) { relativeMove(event) }
     override func mouseDragged(with event: NSEvent) { relativeMove(event) }
     override func rightMouseDragged(with event: NSEvent) { relativeMove(event) }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard let input else {
+            super.scrollWheel(with: event)
+            return
+        }
+        // Positive when the wheel turns away from the user, whatever the
+        // scrolling direction setting.
+        let delta = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
+        let modified = !event.modifierFlags.intersection([.control, .shift]).isEmpty
+        input.scrollWheel(delta: delta, precise: event.hasPreciseScrollingDeltas, modified: modified)
+    }
 
     private func relativeMove(_ event: NSEvent) {
         guard captured else { return }

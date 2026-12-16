@@ -74,16 +74,8 @@ struct MainWindowView: View {
             } message: { notice in
                 Text(notice.message)
             }
-            // The person chose Machine > Reset…, so, as for Empty Trash in the
-            // HIG (Alerts > Buttons), Reset is the default button (Return)
-            // without the destructive style; Esc and Command-period cancel.
-            .confirmationDialog("Reset the machine?", isPresented: $model.confirmReset) {
-                Button("Reset") { model.reset() }
-                    .keyboardShortcut(.defaultAction)
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Unsaved work in the emulated machine will be lost.")
-            }
+            // Machine > Reset… (the Settings window's Reset Now asks the same).
+            .modifier(ResetConfirmation(isPresented: $model.confirmReset, model: model))
             // Here the reset is NP2A's suggestion, not what the person chose
             // (attaching a disk), so Reset Now keeps the destructive style and
             // is not the default; no button is, so that Return cannot reset
@@ -116,22 +108,54 @@ struct MainWindowView: View {
 
     private func configure(_ window: NSWindow?) {
         guard let window else { return }
+        model.mainWindow = window
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
+        if window.styleMask.contains(.fullScreen) {
+            enterFullScreen()
+            return
+        }
         updateAspectRatio()
-        // The default or restored frame may not allow for the status bar:
-        // fit it once the toolbar is in place.
-        Task { fitToPicture() }
+        // Once the toolbar is in place: the size the window had when NP2A
+        // last quit, or, the first time, Actual or Double Size, whichever
+        // fits (not the scene's default size, which is neither).
+        Task { restoreSize() }
+    }
+
+    /// Gives the screen the width it had when the window last changed size
+    /// (WindowSizing.savedScreenWidth), or 2x or 1x the picture the first
+    /// time.
+    private func restoreSize() {
+        guard let window, !isFullScreen else { return }
+        let chrome = chrome(window)
+        // Previews and the self-test leave the person's saved size alone.
+        if !model.isPreview, let width = WindowSizing.savedScreenWidth, picture.width > 0 {
+            WindowSizing.zoom(window, picture: picture, chrome: chrome, factor: width / picture.width, animate: false)
+        } else {
+            let visible = window.screen?.visibleFrame.size ?? NSScreen.main?.visibleFrame.size
+                ?? CGSize(width: 1280, height: 800)
+            let factor = WindowSizing.initialZoom(picture: picture, chrome: chrome, frameChrome: 0, visible: visible)
+            WindowSizing.zoom(window, picture: picture, chrome: chrome, factor: factor, animate: false)
+        }
+        rememberSize()
+    }
+
+    /// Saves the screen's width, for the next launch.
+    private func rememberSize() {
+        guard let window, !isFullScreen, !model.isPreview else { return }
+        WindowSizing.savedScreenWidth = WindowSizing.screenWidth(window)
     }
 
     private func enterFullScreen() {
         guard !isFullScreen else { return }
         isFullScreen = true
+        model.isFullScreen = true
         model.renderer?.integerScaling = model.preferences.integerScalingInFullScreen
     }
 
     private func exitFullScreen() {
         isFullScreen = false
+        model.isFullScreen = false
         model.renderer?.integerScaling = false
         // The status bar may have been shown or hidden in full screen.
         fitToPicture()
@@ -148,6 +172,7 @@ struct MainWindowView: View {
     private func fitToPicture() {
         guard let window, !isFullScreen else { return }
         WindowSizing.fit(window, picture: picture, chrome: chrome(window))
+        rememberSize()
     }
 
     /// Resizes the window so that the screen shows at zoom x the picture's
@@ -155,6 +180,7 @@ struct MainWindowView: View {
     private func setZoom(_ zoom: Double) {
         guard let window, !isFullScreen else { return }
         WindowSizing.zoom(window, picture: picture, chrome: chrome(window), factor: zoom, animate: true)
+        rememberSize()
     }
 
     /// The window grows or shrinks by the bar, so that the picture keeps its
@@ -201,8 +227,8 @@ struct ScreenArea: View {
     var body: some View {
         ZStack {
             if let renderer {
-                EmulatorScreenView(renderer: renderer, input: input)
-                    .accessibilityLabel("PC-98 screen")
+                EmulatorScreenView(renderer: renderer, input: input,
+                                   accessibilityName: String(localized: "PC-98 screen"))
             } else {
                 ContentUnavailableView("Metal Unavailable", systemImage: "display.trianglebadge.exclamationmark",
                                        description: Text("This Mac cannot show the emulated screen."))
@@ -238,6 +264,38 @@ enum WindowSizing {
     /// resize notifications before it ends); the window's resize handlers
     /// leave it alone.
     private(set) static var isSettingFrame = false
+
+    /// The screen's width when the main window last changed size, for the
+    /// next launch (nil: never saved). Kept by NP2A rather than left to
+    /// window restoration, which once brought back the scene's default size
+    /// (1.5x) instead of the size the window was quit at.
+    static var savedScreenWidth: CGFloat? {
+        get {
+            let width = UserDefaults.standard.double(forKey: savedWidthKey)
+            return width > 0 ? width : nil
+        }
+        set {
+            if let newValue, newValue > 0 {
+                UserDefaults.standard.set(Double(newValue), forKey: savedWidthKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: savedWidthKey)
+            }
+        }
+    }
+
+    private static let savedWidthKey = "MainWindowScreenWidth"
+
+    /// The width of the window's screen area (its content's width).
+    static func screenWidth(_ window: NSWindow) -> CGFloat {
+        contentSize(window).width
+    }
+
+    /// The first window's zoom: Double Size where it fits the visible area,
+    /// else Actual Size.
+    static func initialZoom(picture: CGSize, chrome: CGFloat, frameChrome: CGFloat, visible: CGSize) -> Double {
+        WindowPlacement.largestFactor([1, 2], content: picture,
+                                      chrome: CGSize(width: 0, height: chrome + frameChrome), fitting: visible)
+    }
 
     /// Height of the title bar and toolbar inside the content view.
     static func toolbarHeight(_ window: NSWindow) -> CGFloat {

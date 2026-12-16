@@ -429,17 +429,15 @@ extension BootTests {
             let image1Path = core.setting("HDD2FILE")
             #expect(image1Path?.isEmpty == false)
 
-            func toggled(_ key: String) -> String {
-                EmulatorCore.settingDefault(key) == "true" ? "false" : "true"
+            // Another valid value for every setting a pane owns.
+            var changed: [String: String] = [:]
+            for pane in SettingsPane.allCases {
+                for key in pane.coreKeys {
+                    let value = try #require(EmulatorCore.settingDefault(key))
+                    let alternative: String = try #require(SettingValue.alternative(to: value, for: key), "\(pane): \(key)")
+                    changed[key] = alternative
+                }
             }
-            let changed: [String: String] = [
-                "pc_model": "VM", "clk_base": "1996800", "clk_mult": "8", "ExMemory": "3", "FPU_TYPE": "1",
-                "skipline": toggled("skipline"), "skplight": "100", "LCD_MODE": "1",
-                "SNDboard": "14", "volume_F": "100", "volume_S": "50", "volume_A": "50", "volume_P": "50",
-                "volume_R": "50", "BEEP_vol": "1", "SampleHz": "22050", "Latencys": "250",
-                "USEFMGEN": toggled("USEFMGEN"),
-                "IDE1TYPE": "0", "IDE2TYPE": "1", "IDE3TYPE": "2", "IDE4TYPE": "0",
-            ]
             let allKeys = EmulatorCore.settingKeys
             func current() -> MachineSettings {
                 MachineSettings(values: Dictionary(uniqueKeysWithValues: MachineSettings.keys.compactMap { key in
@@ -450,7 +448,7 @@ extension BootTests {
             for pane in SettingsPane.allCases {
                 for key in pane.coreKeys {
                     let value = try #require(changed[key], "\(pane): no test value for \(key)")
-                    try core.setSetting(key, to: value)
+                    #expect(throws: Never.self, "\(key)=\(value)") { try core.setSetting(key, to: value) }
                 }
                 let edited = current()
                 #expect(edited.keysDifferingFromDefaults(pane.coreKeys) == pane.coreKeys, "\(pane)")
@@ -477,25 +475,56 @@ extension BootTests {
             #expect(current() == MachineSettings.defaults)
         }
 
-        /// The settings each pane restores are the ones Docs/settings-map.tsv
-        /// lists for it, less the image paths, which no pane restores.
+        /// The settings each pane owns are the ones Docs/settings-map.tsv
+        /// lists for it (pane:<Pane>, advanced, or gated for the settings a
+        /// pane shows disabled), less the disk image paths, which no pane
+        /// restores.
         @Test func paneScopesMatchTheMap() throws {
             let rows = try Self.settingsMap()
             #expect(Set(SettingsPane.allCases.map(\.rawValue.capitalized))
-                    == ["Machine", "Display", "Sound", "Drives", "Input", "Files"])
+                    == ["General", "Machine", "Display", "Sound", "Drives", "Input", "Devices", "Advanced"])
             for pane in SettingsPane.allCases {
-                let mapped = rows.filter { $0[4] == "pane:\(pane.rawValue.capitalized)" }.map { $0[3] }
-                    .filter { EmulatorCore.settingInfo($0).map { !$0.isPath } ?? false }
-                #expect(Set(mapped) == Set(pane.coreKeys), "\(pane)")
+                let status = pane == .advanced ? "advanced" : "pane:\(pane.rawValue.capitalized)"
+                let mapped = rows.filter { $0[4] == status }.map { $0[3] }
+                    .filter { $0 != "-" && EmulatorCore.settingInfo($0) != nil && !DiskSlot.imagePathKeys.contains($0) }
+                let gated = rows.filter { ($0[4].hasPrefix("gated:") || $0[4] == "planned:slice5") && pane.gatedKeys.contains($0[3]) }
+                    .map { $0[3] }
+                #expect(Set(gated) == Set(pane.gatedKeys.filter { EmulatorCore.settingInfo($0) != nil }), "\(pane)")
+                #expect(Set(mapped + gated) == Set(pane.coreKeys), "\(pane)")
                 #expect(Set(pane.coreKeys).count == pane.coreKeys.count, "\(pane)")
             }
-            #expect(SettingsPane.display.resetKeys.isEmpty)
-            #expect(SettingsPane.machine.resetKeys == SettingsPane.machine.coreKeys)
+            #expect(SettingsPane.display.resetKeys.contains("USEPEGCP"))
+            #expect(!SettingsPane.display.resetKeys.contains("skipline"))
+            #expect(!SettingsPane.machine.resetKeys.contains("calendar"))
+            #expect(SettingsPane.machine.resetKeys.contains("CAL_VOFS"))
             #expect(!SettingsPane.sound.resetKeys.contains("volume_F"))
             #expect(SettingsPane.sound.resetKeys.contains("SNDboard"))
             let preferenceKeys = SettingsPane.allCases.flatMap(\.preferenceKeys)
             #expect(Set(preferenceKeys).count == preferenceKeys.count)
             #expect(Set(preferenceKeys) == Set(AppPreferences.Key.allCases).subtracting([.showsStatusBar]))
+        }
+
+        /// Every core setting NP2A shows belongs to exactly one pane: all but
+        /// the hidden ones and the disk image paths. The Advanced pane also
+        /// shows some settings of other panes, which those panes own.
+        @Test func everySettingHasOnePane() {
+            for key in EmulatorCore.settingKeys {
+                let info = EmulatorCore.settingInfo(key)
+                let owners = SettingsPane.allCases.filter { $0.coreKeys.contains(key) }
+                if info?.hidden == true || DiskSlot.imagePathKeys.contains(key) {
+                    #expect(owners.isEmpty, "\(key) is hidden or an image path but in \(owners)")
+                } else {
+                    #expect(owners.count == 1, "\(key) is in \(owners)")
+                }
+            }
+            #expect(Set(MachineSettings.keys) == Set(SettingsPane.allCases.flatMap(\.coreKeys)))
+            for key in SettingsPane.advancedAlsoShows {
+                let owner = SettingsPane.owner(of: key)
+                #expect(owner != nil && owner != .advanced, "\(key)")
+            }
+            for pane in SettingsPane.allCases {
+                #expect(Set(pane.gatedKeys.filter { EmulatorCore.settingInfo($0) != nil }).isSubset(of: pane.coreKeys), "\(pane)")
+            }
         }
 
         @Test func cpuPresets() throws {

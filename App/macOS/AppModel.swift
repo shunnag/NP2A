@@ -35,9 +35,12 @@ struct Notice: Identifiable, Equatable {
 @Observable
 final class AppModel {
     let session = EmulatorSession()
-    let preferences = AppPreferences()
-    let library = EmulatorLibrary.standard()
-    let bookmarks = BookmarkStore()
+    let preferences: AppPreferences
+    let library: EmulatorLibrary
+    let bookmarks: BookmarkStore
+    /// The machine settings the Settings window and the menus edit: one
+    /// editor, so that the core has one writer.
+    let settingsEditor = MachineSettingsEditor()
     let input: InputController
     let gamepad: GamepadInput
     @ObservationIgnored private(set) var renderer: MetalScreenRenderer?
@@ -53,8 +56,28 @@ final class AppModel {
     var confirmResetAfterAttach = false
     /// New disk sheet.
     var showNewDisk = false
-    /// Machine settings changed since the last reset.
-    var resetPending = false
+    /// What the machine was last reset with (ResetTracker).
+    private(set) var resetTracker = ResetTracker()
+    /// Whether the full-screen main window is shown (the View menu's status
+    /// bar item does nothing there).
+    var isFullScreen = false
+
+    /// View > Hide/Show Status Bar. Full screen shows no status bar, so the
+    /// item is disabled there and changes nothing: the windowed preference
+    /// stays as it is.
+    func toggleStatusBar() {
+        guard !isFullScreen else { return }
+        preferences.showsStatusBar.toggle()
+    }
+    /// The main window, for the open and save panels it asks for (sheets
+    /// on it).
+    @ObservationIgnored weak var mainWindow: NSWindow?
+    /// The CD-ROM toolbar button is in the toolbar: the Hard Disk button's
+    /// menu leaves the CD-ROM drive to it.
+    var isCDToolbarButtonShown = false
+    /// For Xcode previews or the self-test: nothing of the person's is read
+    /// or written (no window size either).
+    let isPreview: Bool
     /// Hard disk images by slot, as configured (np2a.ini): they are opened at
     /// the next reset. Read by refreshDrives().
     private(set) var hardDisks: [DiskSlot: String] = [:]
@@ -70,6 +93,8 @@ final class AppModel {
     var startupError: String?
     /// Paused by the app (minimised, inactive, sleep), not by the user.
     @ObservationIgnored private var autoPaused = false
+    /// NP2A is in the background (Mute When in the Background).
+    @ObservationIgnored private var mutedInBackground = false
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
     @ObservationIgnored private var pasteTask: Task<Void, Never>?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
@@ -79,11 +104,38 @@ final class AppModel {
     /// How long a notice stays.
     static let noticeDuration: Duration = .seconds(5)
 
-    init() {
+    /// preview: for Xcode previews, with preferences in memory and a
+    /// library in a temporary folder, so that previews never read or write
+    /// the app's own.
+    init(preview: Bool = false) {
+        isPreview = preview
+        if preview {
+            preferences = AppPreferences(store: MemoryPreferenceStore())
+            library = EmulatorLibrary(baseDirectory: FileManager.default.temporaryDirectory
+                .appending(path: "NP2A-preview", directoryHint: .isDirectory))
+            bookmarks = BookmarkStore(defaults: UserDefaults(suiteName: "NP2A-preview") ?? .standard,
+                                      keyPrefix: "NP2A-preview")
+        } else {
+            preferences = AppPreferences()
+            library = EmulatorLibrary.standard()
+            bookmarks = BookmarkStore()
+        }
         input = InputController(mapping: KeyMapping(layout: .ansi))
         gamepad = GamepadInput(mode: .joystick)
         renderer = try? MetalScreenRenderer(frameStore: session.frameStore)
         applyPreferences()
+        input.wheelAdjustHandler = { [weak self] action, steps in
+            self?.adjust(action, steps: steps)
+        }
+        // F12 set to No Wait (Settings > Input).
+        input.noWaitHandler = { [weak self] change in
+            guard let self else { return }
+            switch change {
+            case .on: speedMode = .noWait
+            case .off: speedMode = .normal
+            case .toggle: speedMode = speedMode == .noWait ? .normal : .noWait
+            }
+        }
     }
 
     // MARK: Lifecycle
@@ -99,6 +151,7 @@ final class AppModel {
         // Access to configured hard disks and mounted images must be in
         // place before the core opens them.
         let restored = bookmarks.restoreMounted()
+        _ = bookmarks.restoreFile(name: Self.fontFileBookmark)
         do {
             try await session.start(configuration: library.configuration(),
                                     audio: AudioOutput.Options(volume: Float(preferences.volume),
@@ -127,6 +180,9 @@ final class AppModel {
             }
         }
         await refreshDrives()
+        await reloadSettings()
+        recordReset()
+        try? await session.setSavesSettingsOnStop(!preferences.doNotSaveSettings)
         gamepad.start()
         observeSystem()
         watchMessages()
@@ -145,7 +201,9 @@ final class AppModel {
         guard offered != rate else { return }
         do {
             try await session.setSetting("SampleHz", to: String(offered))
-            try? await session.saveSettings()
+            if !preferences.doNotSaveSettings {
+                try? await session.saveSettings()
+            }
             try await session.reset()
         } catch {
             // The machine runs on at the stored rate.
@@ -167,12 +225,140 @@ final class AppModel {
     func applyPreferences() {
         renderer?.filter = preferences.filter
         renderer?.aspect = preferences.aspect
-        input.keyboard.mapping = KeyMapping(layout: preferences.effectiveLayout, conversionKeys: preferences.conversionKeys)
+        input.keyboard.mapping = keyMapping
         input.mouseSpeed = preferences.mouseSpeed
         input.clickToCapture = preferences.clickToCapture
+        input.wheelAction = preferences.wheelAction
+        input.modifiedWheelAction = preferences.modifiedWheelAction
         gamepad.mode = preferences.gamepadMode
         session.setAudioVolume(Float(preferences.volume))
-        session.setAudioMuted(preferences.isMuted)
+        session.setAudioMuted(preferences.isMuted || (mutedInBackground && preferences.muteWhenInactive))
+    }
+
+    private var keyMapping: KeyMapping {
+        KeyMapping(layout: preferences.effectiveLayout, conversionKeys: preferences.conversionKeys,
+                   f12: preferences.f12Key, swapsPageKeys: preferences.swapPageKeys)
+    }
+
+    /// The volume and mouse speed wheel actions (NP2kai for Windows: 2 % of
+    /// the volume a notch; the mouse speed in steps).
+    private func adjust(_ action: WheelAction, steps: Int) {
+        switch action {
+        case .volume:
+            preferences.volume = min(1, max(0, preferences.volume + 0.02 * Double(steps)))
+        case .mouseSpeed:
+            preferences.mouseSpeed = min(4, max(0.25, preferences.mouseSpeed * pow(1.25, Double(steps))))
+        case .none, .cursorKeys, .rollKeys:
+            return
+        }
+        applyPreferences()
+    }
+
+    // MARK: Machine settings
+
+    /// Changes that wait for the next reset: settings that take effect at
+    /// a reset and hard disk images that differ from what the machine was
+    /// reset with (undoing a change clears it).
+    var pendingResetChanges: [String] {
+        resetTracker.pending(settings: settingsEditor.applied.values, images: imagesBySlotName)
+    }
+
+    var resetPending: Bool { !pendingResetChanges.isEmpty }
+
+    private var imagesBySlotName: [String: String] {
+        Dictionary(uniqueKeysWithValues: hardDisks.map { ("\($0.key)", $0.value) })
+    }
+
+    /// The machine started or was reset with the settings and images it
+    /// has now.
+    private func recordReset() {
+        guard settingsEditor.isLoaded else { return }
+        resetTracker.machineWasReset(settings: settingsEditor.applied.values, images: imagesBySlotName)
+    }
+
+    /// Reads the machine settings from the core into the shared editor.
+    func reloadSettings() async {
+        await settingsEditor.load(session)
+    }
+
+    /// Writes the edited machine settings; a reset is pending only if one
+    /// of them takes effect at a reset (the others apply at once). With Do
+    /// Not Save Settings, np2a.ini is not written.
+    func commitSettings() async {
+        do {
+            let before = settingsEditor.applied.values
+            let keys = try await settingsEditor.commit(to: session, save: !preferences.doNotSaveSettings)
+            guard !keys.isEmpty else { return }
+            resetTracker.wrote(keys, before: before)
+            await refreshDrives()
+        } catch {
+            show(error)
+            await reloadSettings()
+        }
+    }
+
+    /// Changes a machine setting from a menu, through the shared editor.
+    func setMachineSetting(_ change: (inout MachineSettings) -> Void) {
+        change(&settingsEditor.settings)
+        Task { await commitSettings() }
+    }
+
+    /// Sets the CPUID settings of a CPU type (Machine pane).
+    func applyCPUPreset(_ index: Int) async {
+        do {
+            try await session.applyCPUPreset(index)
+            if !preferences.doNotSaveSettings {
+                try await session.saveSettings()
+            }
+        } catch {
+            show(error)
+        }
+        await reloadSettings()
+    }
+
+    /// Sets the date and time of the calendar (Machine pane).
+    func setCalendar(_ date: EmulatorDateTime) async {
+        do {
+            try await session.setCalendar(date)
+            if !preferences.doNotSaveSettings {
+                try await session.saveSettings()
+            }
+        } catch {
+            show(error)
+        }
+        await reloadSettings()
+    }
+
+    /// Whether np2a.ini is written when settings change and at quit.
+    func applySaveSettings() {
+        Task { try? await session.setSavesSettingsOnStop(!preferences.doNotSaveSettings) }
+    }
+
+    // MARK: Font file
+
+    static let fontFileBookmark = "fontFile"
+
+    /// Chooses the font file the core reads (fontfile) and keeps access to
+    /// it across launches.
+    /// From the Settings window: the panel is a sheet on it (window).
+    func chooseFontFile(from window: NSWindow?) {
+        let panel = NSOpenPanel()
+        panel.message = String(localized: "Choose a font file.")
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        present(panel, on: window) { [weak self] urls in
+            guard let self, let url = urls.first else { return }
+            bookmarks.setFile(url, name: Self.fontFileBookmark)
+            settingsEditor.settings[text: "fontfile"] = url.path(percentEncoded: false)
+        }
+    }
+
+    /// Reads font.rom from the ROM folder again (fontfile empty).
+    func useROMFolderFont() {
+        bookmarks.setFile(nil, name: Self.fontFileBookmark)
+        if !settingsEditor.settings[text: "fontfile"].isEmpty {
+            settingsEditor.settings[text: "fontfile"] = ""
+        }
     }
 
     // MARK: Run state
@@ -187,16 +373,23 @@ final class AppModel {
     }
 
     func requestReset() {
-        confirmReset = true
+        if preferences.confirmReset {
+            confirmReset = true
+        } else {
+            reset()
+        }
     }
 
     func reset() {
         Task {
             do {
                 try await session.reset()
-                resetPending = false
                 changedHardDiskSlots = []
                 await refreshDrives()
+                // The BIOS writes the memory switches and the calendar
+                // offset follows the guest's clock.
+                await reloadSettings()
+                recordReset()
             } catch {
                 show(error)
             }
@@ -302,13 +495,14 @@ final class AppModel {
         Task {
             do {
                 try await session.setHardDisk(slot, url: url)
-                try await session.saveSettings()
+                if !preferences.doNotSaveSettings {
+                    try await session.saveSettings()
+                }
                 bookmarks.setMounted(url, slot: .hardDisk(slot), kind: .hardDisk)
                 if let url { bookmarks.addRecent(url, kind: .hardDisk) }
                 changedHardDiskSlots.insert(slot)
                 hardDiskRemoved = url == nil
                 await refreshDrives()
-                resetPending = true
                 confirmResetAfterAttach = true
             } catch {
                 show(error)
@@ -349,7 +543,8 @@ final class AppModel {
     /// An entry of the Hard Disk menu.
     enum HardDiskMenuEntry: Hashable, Identifiable {
         case hardDisk(DiskSlot)
-        case cd
+        /// The CD-ROM drive, in IDE unit unit.
+        case cd(unit: Int)
 
         var id: Self { self }
     }
@@ -361,7 +556,7 @@ final class AppModel {
         var entries: [HardDiskMenuEntry] = []
         for unit in 0..<4 {
             if unit == session.cdDrive {
-                entries.append(.cd)
+                entries.append(.cd(unit: unit))
             } else if ideTypes[unit] == .hardDisk || hardDisks[.ide(unit)] != nil {
                 entries.append(.hardDisk(.ide(unit)))
             }
@@ -414,26 +609,40 @@ final class AppModel {
         extensions.compactMap { UTType(filenameExtension: $0, conformingTo: .data) }
     }
 
-    func chooseFiles(types: [UTType], message: String) -> [URL] {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = types
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.message = message
-        return panel.runModal() == .OK ? panel.urls : []
+    /// Runs an open or save panel as a sheet on window (by default the
+    /// main window, where the menus, the toolbar and the drives act), or as
+    /// a window of its own where that window is not on screen or already
+    /// shows a sheet; then calls done with the chosen URLs (none when
+    /// cancelled).
+    func present(_ panel: NSSavePanel, on window: NSWindow? = nil, done: @escaping @MainActor ([URL]) -> Void) {
+        let urls = { (panel: NSSavePanel) -> [URL] in
+            if let open = panel as? NSOpenPanel { return open.urls }
+            return panel.url.map { [$0] } ?? []
+        }
+        if let host = window ?? mainWindow, host.isVisible, !host.isMiniaturized, host.attachedSheet == nil {
+            panel.beginSheetModal(for: host) { response in
+                MainActor.assumeIsolated { done(response == .OK ? urls(panel) : []) }
+            }
+        } else {
+            done(panel.runModal() == .OK ? urls(panel) : [])
+        }
     }
 
     func openDiskImage() {
-        let urls = chooseFiles(types: Self.allImageTypes, message: String(localized: "Choose disk images to open."))
-        open(urls)
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.allImageTypes
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.message = String(localized: "Choose disk images to open.")
+        present(panel) { [weak self] urls in self?.open(urls) }
     }
 
     func chooseFloppy(drive: Int) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.floppyTypes
         panel.message = String(localized: "Choose a floppy disk image for drive \(drive + 1).")
-        if panel.runModal() == .OK, let url = panel.url {
-            insertFloppy(url, drive: drive)
+        present(panel) { [weak self] urls in
+            if let url = urls.first { self?.insertFloppy(url, drive: drive) }
         }
     }
 
@@ -457,17 +666,18 @@ final class AppModel {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.cdTypes
         panel.message = String(localized: "Choose a CD-ROM image.")
-        if panel.runModal() == .OK, let url = panel.url {
-            insertCD(url)
+        present(panel) { [weak self] urls in
+            if let url = urls.first { self?.insertCD(url) }
         }
     }
 
-    func chooseHardDisk(slot: DiskSlot) {
+    /// window: the Settings window, when its Drives pane asks.
+    func chooseHardDisk(slot: DiskSlot, from window: NSWindow? = nil) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.hardDiskTypes
         panel.message = String(localized: "Choose a hard disk image for \(DriveNames.slot(slot)).")
-        if panel.runModal() == .OK, let url = panel.url {
-            attachHardDisk(url, slot: slot)
+        present(panel, on: window) { [weak self] urls in
+            if let url = urls.first { self?.attachHardDisk(url, slot: slot) }
         }
     }
 
@@ -519,11 +729,13 @@ final class AppModel {
         let stamp = Date.now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false))
             .replacingOccurrences(of: ":", with: ".")
         panel.nameFieldStringValue = "NP2A \(stamp).png"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try png.write(to: url)
-        } catch {
-            show(error)
+        present(panel) { [weak self] urls in
+            guard let url = urls.first else { return }
+            do {
+                try png.write(to: url)
+            } catch {
+                self?.show(error)
+            }
         }
     }
 
@@ -609,23 +821,25 @@ final class AppModel {
         return "NP2A"
     }
 
-    /// Paused or No Wait. While the status bar is hidden (or in full
-    /// screen), first the notice and the mouse capture hint, which the bar
-    /// shows otherwise.
+    /// While the status bar is hidden (or in full screen): the notice, the
+    /// mouse capture hint, Paused, No Wait or a pending reset. With the bar
+    /// shown, nothing: the bar shows them.
     func windowSubtitle(statusBarShown: Bool) -> String {
-        if !statusBarShown {
-            if let notice { return notice.summary }
-            if input.isMouseCaptured { return String(localized: "Mouse captured. Press ⇧⌘M to release.") }
-        }
+        // The status bar shows all of these; the subtitle must not repeat
+        // them.
+        guard !statusBarShown else { return "" }
+        if let notice { return notice.summary }
+        if input.isMouseCaptured { return String(localized: "Mouse captured. Press ⇧⌘M to release.") }
         if session.runState == .paused { return String(localized: "Paused") }
         if session.speedMode == .noWait { return String(localized: "No Wait") }
+        if resetPending { return String(localized: "Changes take effect when the machine is reset.") }
         return ""
     }
 
     // MARK: Status bar
 
     /// The status bar's message: the notice; else the mouse capture hint,
-    /// Paused or a pending reset; else none.
+    /// Paused, No Wait or a pending reset; else none.
     var statusMessage: StatusMessage? {
         if let notice {
             return StatusMessage(id: notice.id.uuidString, symbol: notice.symbol, title: notice.title,
@@ -634,14 +848,19 @@ final class AppModel {
         }
         if input.isMouseCaptured {
             return StatusMessage(id: "mouseCaptured", symbol: "cursorarrow.rays",
-                                 title: String(localized: "Mouse captured. Press ⇧⌘M to release."), isProminent: true)
+                                 title: String(localized: "Mouse captured. Press ⇧⌘M to release."),
+                                 shortTitle: String(localized: "⇧⌘M releases the mouse"), isProminent: true)
         }
         if isPaused {
             return StatusMessage(id: "paused", symbol: "pause.circle", title: String(localized: "Paused"))
         }
+        if session.speedMode == .noWait {
+            return StatusMessage(id: "noWait", symbol: "hare", title: String(localized: "No Wait"))
+        }
         if resetPending {
             return StatusMessage(id: "resetPending", symbol: "arrow.counterclockwise.circle",
-                                 title: String(localized: "Changes take effect when the machine is reset."))
+                                 title: String(localized: "Changes take effect when the machine is reset."),
+                                 shortTitle: String(localized: "Reset to apply changes"))
         }
         return nil
     }
@@ -660,12 +879,15 @@ final class AppModel {
         }
         on(center, NSApplication.didResignActiveNotification) { model in
             if model.preferences.pauseWhenInactive { model.autoPause() }
+            model.mutedInBackground = true
+            model.applyPreferences()
             model.updateActivity()
         }
         on(center, NSApplication.didBecomeActiveNotification) { model in
             model.autoResume()
-            model.input.keyboard.mapping = KeyMapping(layout: model.preferences.effectiveLayout,
-                                                      conversionKeys: model.preferences.conversionKeys)
+            model.mutedInBackground = false
+            // applyPreferences reads the keyboard layout again.
+            model.applyPreferences()
             model.updateActivity()
         }
         on(center, NSWindow.didMiniaturizeNotification) { model in
