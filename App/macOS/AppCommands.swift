@@ -135,6 +135,12 @@ struct AppCommands: Commands {
                 try? model.library.prepare()
                 NSWorkspace.shared.activateFileViewerSelecting([model.library.romsDirectory])
             }
+            // For bug reports: shown in place of the item above while Option is held.
+            .modifierKeyAlternate(.option) {
+                Button("Copy Diagnostics") {
+                    Task { await Diagnostics.copy(model: model) }
+                }
+            }
         }
     }
 
