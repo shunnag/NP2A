@@ -39,12 +39,15 @@ struct AppCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .shift])
                 .disabled(model.session.frameStore.sequence == 0 && !model.session.isRunning)
         }
-        CommandGroup(replacing: .pasteboard) {
+        // After, not replacing, the standard items: text fields (the disk
+        // label, Settings) keep Cut, Copy, Paste and Select All.
+        CommandGroup(after: .pasteboard) {
+            Divider()
             Button("Copy Screen") { model.copyScreen() }
-                .keyboardShortcut("c")
+                .keyboardShortcut("c", modifiers: [.command, .option])
                 .disabled(!model.session.isRunning)
             Button("Paste as Keystrokes") { model.pasteText() }
-                .keyboardShortcut("v")
+                .keyboardShortcut("v", modifiers: [.command, .option])
                 .disabled(!model.isRunning)
         }
         CommandGroup(before: .toolbar) {
