@@ -1,0 +1,98 @@
+//
+// NP2AApp.swift: the macOS app.
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+//
+
+import AppKit
+import NP2Kit
+import SwiftUI
+
+@main
+struct NP2AApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        Window("NP2A", id: SceneID.main) {
+            MainWindowView(model: delegate.model)
+        }
+        .defaultSize(width: 960, height: 640)
+        .windowToolbarStyle(.unified)
+        .defaultLaunchBehavior(SelfTest.isRequested ? .suppressed : .presented)
+        .restorationBehavior(SelfTest.isRequested ? .disabled : .automatic)
+        .commands {
+            AppCommands(model: delegate.model)
+        }
+
+        Window("Acknowledgements", id: SceneID.acknowledgements) {
+            AcknowledgementsView()
+        }
+        .defaultSize(width: 720, height: 640)
+        .windowResizability(.contentMinSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+
+        Settings {
+            SettingsView(model: delegate.model)
+        }
+    }
+}
+
+enum SceneID {
+    static let main = "main"
+    static let acknowledgements = "acknowledgements"
+}
+
+/// Opens files from Finder, quits with the main window and shuts the core
+/// down cleanly; runs the self-test when asked to.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor let model = AppModel()
+    @MainActor private var terminating = false
+
+    @MainActor
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        if SelfTest.isRequested {
+            NSApp.setActivationPolicy(.prohibited)
+        }
+    }
+
+    @MainActor
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if SelfTest.isRequested {
+            SelfTest.run()
+            return
+        }
+        Task { await model.start() }
+    }
+
+    @MainActor
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard !SelfTest.isRequested else { return }
+        Task {
+            // Files opened at launch wait for the core.
+            while !model.session.isRunning && model.startupError == nil {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            model.open(urls)
+        }
+    }
+
+    @MainActor
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !SelfTest.isRequested
+    }
+
+    @MainActor
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !SelfTest.isRequested, model.session.isRunning, !terminating else { return .terminateNow }
+        terminating = true
+        Task {
+            await model.shutdown()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    @MainActor
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+}

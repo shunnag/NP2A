@@ -78,6 +78,7 @@ scsi.rom
 *.nrg
 
 # Emulator state, settings and captures
+*.np2s
 *.sav
 *.s0
 *.s[0-9]
