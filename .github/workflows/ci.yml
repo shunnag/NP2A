@@ -1,0 +1,56 @@
+# Package CI: the upstream, licence and port-contract checks, then the Swift
+# package build and tests, on the self-hosted Apple silicon runners.
+#
+# TODO: build and test the macOS app (NP2A.xcodeproj) in CI as well; for now
+# it is built and self-tested locally.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: [self-hosted, shunnag-arm64]
+    timeout-minutes: 45
+    env:
+      # xcode-select may point at the Command Line Tools on the runners.
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+    steps:
+      - name: Check out (with Vendor/NP2kai, not its nested submodules)
+        uses: actions/checkout@v5
+        with:
+          submodules: true
+
+      - name: Tool versions
+        run: |
+          sw_vers
+          swift --version
+          xcrun --sdk macosx --show-sdk-version
+
+      - name: Scripts/check-upstream-sources
+        run: Scripts/check-upstream-sources
+
+      - name: Scripts/port-contract (must be up to date)
+        run: Scripts/port-contract --check
+
+      - name: swift build
+        run: swift build
+
+      - name: Scripts/check-licenses (incl. the built core's symbols)
+        run: Scripts/check-licenses
+
+      - name: swift test
+        run: swift test
+
+      - name: Vendor/NP2kai is pristine
+        run: test -z "$(git -C Vendor/NP2kai status --porcelain)"

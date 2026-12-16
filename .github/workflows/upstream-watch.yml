@@ -1,0 +1,39 @@
+# Weekly dry run of Scripts/bump-upstream against the tip of upstream NP2kai's
+# tracked branch: it fetches upstream, checks a temporary worktree with the
+# submodule moved there (sources, licences, port contract, build, tests) and
+# writes a summary to the job page. It never changes the repository; a failed
+# run means the next upstream bump needs work.
+name: Upstream watch
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Upstream branch, tag or commit; head is the tip of the tracked branch"
+        required: false
+        default: head
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: [self-hosted, shunnag-arm64]
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+    steps:
+      - name: Check out (with Vendor/NP2kai, not its nested submodules)
+        uses: actions/checkout@v5
+        with:
+          submodules: true
+
+      - name: Scripts/bump-upstream dry run
+        env:
+          REF: ${{ inputs.ref || 'head' }}
+        run: |
+          Scripts/bump-upstream --ref "$REF" \
+            --scratch-path "$RUNNER_TEMP/bump-upstream-build" \
+            --summary "$GITHUB_STEP_SUMMARY"

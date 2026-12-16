@@ -1,0 +1,286 @@
+#!/bin/bash
+#
+# Scripts/bump-upstream
+#
+# Moves (or tries out) the Vendor/NP2kai submodule on a newer upstream
+# revision and runs every check NP2A has against it:
+#
+#   1. Scripts/check-upstream-sources   (source list and defines vs CMake)
+#   2. swift build
+#   3. Scripts/check-licenses           (incl. the symbols of the built core)
+#   4. Scripts/port-contract            (shows the diff of Docs/port-contract.txt)
+#   5. swift test
+#
+# and summarises the upstream commits that touch port-relevant files
+# (wx/, sdl/, CMakeLists.txt, LICENSES/) and the compiled upstream sources.
+#
+# By default it is a dry run: the checks run in a temporary git worktree of
+# the committed HEAD (uncommitted changes are not included) with the
+# submodule at the target revision, and the checkout is left untouched apart
+# from fetched upstream refs. With --apply it works in this checkout on a new
+# branch. It never pushes.
+#
+# Usage: Scripts/bump-upstream [options]
+#   --ref REF            target revision: "head" (default; the tip of the
+#                        submodule's tracked branch, see .gitmodules),
+#                        "pinned" (the revision this commit records), or an
+#                        upstream branch, tag or commit.
+#   --no-fetch           do not fetch from upstream first.
+#   --apply              move the submodule in this checkout, on a new branch,
+#                        and update np2a_upstream.h and Docs/port-contract.txt.
+#                        Needs a clean checkout.
+#   --branch NAME        branch for --apply (default: upstream/<short hash>).
+#   --commit             with --apply: commit the result when every check
+#                        passes. Without it the changes stay uncommitted.
+#   --skip-build         skip swift build, the symbol check and swift test.
+#   --scratch-path DIR   SwiftPM scratch directory (default: .build of the
+#                        worktree in use).
+#   --summary FILE       also append a Markdown summary to FILE (for example
+#                        "$GITHUB_STEP_SUMMARY").
+#   --keep               dry run: keep the temporary worktree.
+#   -h, --help           show this help.
+# Exit status: 0 every check passed, 1 a check failed, 2 setup error.
+
+set -eo pipefail
+
+. "$(dirname "$0")/lib/lists.sh"
+np2a_check_tree
+
+REF="head"
+FETCH=1
+APPLY=0
+BRANCH=
+COMMIT=0
+BUILD=1
+SCRATCH=
+SUMMARY=
+KEEP=0
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--ref) [ $# -ge 2 ] || np2a_die "--ref needs a value"; REF="$2"; shift 2 ;;
+	--no-fetch) FETCH=0; shift ;;
+	--apply) APPLY=1; shift ;;
+	--branch) [ $# -ge 2 ] || np2a_die "--branch needs a value"; BRANCH="$2"; shift 2 ;;
+	--commit) COMMIT=1; shift ;;
+	--skip-build) BUILD=0; shift ;;
+	--scratch-path) [ $# -ge 2 ] || np2a_die "--scratch-path needs a value"; SCRATCH="$2"; shift 2 ;;
+	--summary) [ $# -ge 2 ] || np2a_die "--summary needs a value"; SUMMARY="$2"; shift 2 ;;
+	--keep) KEEP=1; shift ;;
+	-h|--help) sed -n '3,43p' "$0"; exit 0 ;;
+	*) np2a_die "unknown option: $1 (see --help)" ;;
+	esac
+done
+[ "$COMMIT" = 0 ] || [ "$APPLY" = 1 ] || np2a_die "--commit needs --apply"
+[ -z "$BRANCH" ] || [ "$APPLY" = 1 ] || np2a_die "--branch needs --apply"
+
+git -C "$NP2A_ROOT" rev-parse --git-dir > /dev/null 2>&1 || np2a_die "not a git checkout"
+SUB="$NP2A_UPSTREAM"
+URL="$(git -C "$NP2A_ROOT" config -f .gitmodules submodule.Vendor/NP2kai.url)"
+TRACKED="$(git -C "$NP2A_ROOT" config -f .gitmodules submodule.Vendor/NP2kai.branch || true)"
+[ -n "$TRACKED" ] || TRACKED=master
+PINNED="$(git -C "$NP2A_ROOT" rev-parse HEAD:Vendor/NP2kai)"
+CURRENT="$(git -C "$SUB" rev-parse HEAD)"
+
+say() { printf '%s\n' "$*"; }
+section() { printf '\n== %s\n' "$*"; }
+
+# ---- fetch and resolve the target -------------------------------------------
+if [ "$REF" = pinned ]; then
+	FETCH=0
+fi
+if [ "$FETCH" = 1 ]; then
+	origin_url="$(git -C "$SUB" remote get-url origin 2>/dev/null || true)"
+	[ "$origin_url" = "$URL" ] || np2a_die "Vendor/NP2kai's origin is \"$origin_url\", expected $URL"
+	section "Fetching $URL"
+	git -C "$SUB" fetch --quiet --tags --prune origin || np2a_die "fetch failed"
+fi
+
+case "$REF" in
+pinned) TARGET="$PINNED" ;;
+head) TARGET="$(git -C "$SUB" rev-parse --verify --quiet "refs/remotes/origin/$TRACKED^{commit}" || true)" ;;
+*)
+	TARGET="$(git -C "$SUB" rev-parse --verify --quiet "refs/remotes/origin/$REF^{commit}" \
+		|| git -C "$SUB" rev-parse --verify --quiet "refs/tags/$REF^{commit}" \
+		|| git -C "$SUB" rev-parse --verify --quiet "$REF^{commit}" || true)"
+	;;
+esac
+[ -n "$TARGET" ] || np2a_die "cannot resolve upstream revision \"$REF\" (fetch first?)"
+SHORT="$(git -C "$SUB" rev-parse --short=7 "$TARGET")"
+OLD_SHORT="$(git -C "$SUB" rev-parse --short=7 "$PINNED")"
+TARGET_VERSION="$(git -C "$SUB" show "$TARGET:CMakeLists.txt" \
+	| awk '/^project\(/ { p = 1 } p && !done && $1 == "VERSION" { print $2; done = 1 }')"
+[ -n "$TARGET_VERSION" ] || TARGET_VERSION="$(git -C "$SUB" describe --tags --abbrev=0 "$TARGET" 2>/dev/null || echo unknown)"
+
+say "pinned: $OLD_SHORT   target: $SHORT ($REF, version $TARGET_VERSION)"
+
+# ---- upstream change summary ------------------------------------------------
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-bump.XXXXXX")"
+WT=
+cleanup() {
+	if [ -n "$WT" ] && [ "$KEEP" = 0 ]; then
+		git -C "$SUB" worktree remove --force "$WT/Vendor/NP2kai" > /dev/null 2>&1 || true
+		git -C "$NP2A_ROOT" worktree remove --force "$WT" > /dev/null 2>&1 || true
+		git -C "$SUB" worktree prune > /dev/null 2>&1 || true
+		git -C "$NP2A_ROOT" worktree prune > /dev/null 2>&1 || true
+	fi
+	if [ -n "$WT" ] && [ "$KEEP" = 1 ]; then
+		return
+	fi
+	rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+PORT_PATHS="wx sdl CMakeLists.txt LICENSES"
+{ np2a_list UPSTREAM-SOURCES; np2a_list FMGEN-SOURCES; } | LC_ALL=C sort -u > "$TMP/compiled"
+ahead="$(git -C "$SUB" rev-list --count "$PINNED..$TARGET")"
+behind="$(git -C "$SUB" rev-list --count "$TARGET..$PINNED")"
+section "Upstream changes $OLD_SHORT..$SHORT: $ahead new commit(s), $behind dropped"
+# shellcheck disable=SC2086
+git -C "$SUB" log --no-merges --format='%h %ad %s' --date=short "$PINNED..$TARGET" -- $PORT_PATHS > "$TMP/port-log"
+# shellcheck disable=SC2086
+git -C "$SUB" diff --stat=100 "$PINNED" "$TARGET" -- $PORT_PATHS > "$TMP/port-stat"
+git -C "$SUB" diff --name-only "$PINNED" "$TARGET" | LC_ALL=C sort > "$TMP/changed"
+LC_ALL=C comm -12 "$TMP/changed" "$TMP/compiled" > "$TMP/changed-compiled"
+git -C "$SUB" diff --name-status "$PINNED" "$TARGET" -- '*.h' \
+	| grep -vE '[[:space:]](wx|sdl|x|windows|win9x)/' > "$TMP/changed-headers" || true
+say "New commits touching wx/, sdl/, CMakeLists.txt or LICENSES/:"
+if [ -s "$TMP/port-log" ]; then sed 's/^/  /' "$TMP/port-log"; else say "  (none)"; fi
+if [ "$behind" -gt 0 ]; then
+	say "The target drops these commits of the pinned revision:"
+	git -C "$SUB" log --no-merges --format='  %h %ad %s' --date=short "$TARGET..$PINNED" | head -50
+fi
+if [ -s "$TMP/port-stat" ]; then say "Diff stat of those paths:"; sed 's/^/  /' "$TMP/port-stat"; fi
+say "Compiled upstream sources that change: $(wc -l < "$TMP/changed-compiled" | tr -d ' ')"
+sed 's/^/  /' "$TMP/changed-compiled"
+say "Core headers that change (outside the ports): $(wc -l < "$TMP/changed-headers" | tr -d ' ')"
+sed 's/^/  /' "$TMP/changed-headers"
+
+# ---- set up the tree to check -----------------------------------------------
+if [ "$APPLY" = 1 ]; then
+	[ -z "$(git -C "$NP2A_ROOT" status --porcelain)" ] || np2a_die "--apply needs a clean checkout (git status)"
+	[ -z "$(git -C "$SUB" status --porcelain)" ] || np2a_die "Vendor/NP2kai has local changes"
+	[ "$CURRENT" = "$PINNED" ] || np2a_die "Vendor/NP2kai is not at the recorded revision (git submodule update Vendor/NP2kai)"
+	[ "$TARGET" != "$PINNED" ] || np2a_die "Vendor/NP2kai is already at $SHORT; nothing to apply"
+	[ -n "$BRANCH" ] || BRANCH="upstream/$SHORT"
+	section "Creating branch $BRANCH and moving Vendor/NP2kai to $SHORT"
+	git -C "$NP2A_ROOT" switch --quiet -c "$BRANCH"
+	git -C "$SUB" checkout --quiet --detach "$TARGET"
+	TREE="$NP2A_ROOT"
+else
+	WT="$TMP/np2a"
+	section "Dry run in a temporary worktree of $(git -C "$NP2A_ROOT" rev-parse --short HEAD)"
+	git -C "$NP2A_ROOT" worktree add --quiet --detach "$WT" HEAD
+	rmdir "$WT/Vendor/NP2kai" 2>/dev/null || true
+	git -C "$SUB" worktree add --quiet --detach "$WT/Vendor/NP2kai" "$TARGET"
+	TREE="$WT"
+	[ "$KEEP" = 0 ] || say "keeping $WT (remove it with git worktree remove --force, submodule first)"
+fi
+[ -n "$SCRATCH" ] || SCRATCH="$TREE/.build"
+
+HEADER="$TREE/Sources/NP2Core/port/include/np2a_upstream.h"
+sed -e "s/^\(#define[[:space:]]*NP2KAI_GIT_TAG[[:space:]]*\)\".*\"/\1\"$TARGET_VERSION\"/" \
+	-e "s/^\(#define[[:space:]]*NP2KAI_GIT_HASH[[:space:]]*\)\".*\"/\1\"$SHORT\"/" "$HEADER" > "$TMP/header"
+cmp -s "$TMP/header" "$HEADER" || cat "$TMP/header" > "$HEADER"
+
+# ---- checks -------------------------------------------------------------------
+RESULTS="$TMP/results"
+: > "$RESULTS"
+FAILED=0
+# step NAME COMMAND...: runs COMMAND in the tree and records PASS or FAIL.
+step() {
+	local name="$1"
+	shift
+	section "$name"
+	if (cd "$TREE" && "$@"); then
+		echo "PASS|$name" >> "$RESULTS"
+	else
+		echo "FAIL|$name" >> "$RESULTS"
+		FAILED=1
+	fi
+}
+skip() {
+	echo "SKIP|$1" >> "$RESULTS"
+}
+
+step "check-upstream-sources" "$TREE/Scripts/check-upstream-sources"
+if [ "$BUILD" = 1 ]; then
+	step "swift build" swift build --scratch-path "$SCRATCH"
+	find "$SCRATCH" -type f -name NP2Core.o > "$TMP/objects" 2>/dev/null || true
+	if [ -s "$TMP/objects" ]; then
+		# shellcheck disable=SC2046
+		step "check-licenses" "$TREE/Scripts/check-licenses" $(cat "$TMP/objects")
+	else
+		step "check-licenses" "$TREE/Scripts/check-licenses"
+	fi
+else
+	skip "swift build"
+	step "check-licenses" "$TREE/Scripts/check-licenses"
+fi
+step "port-contract" "$TREE/Scripts/port-contract"
+CONTRACT=unchanged
+if ! git -C "$TREE" diff --quiet -- Docs/port-contract.txt; then
+	CONTRACT=changed
+	say "Docs/port-contract.txt changes (review them for API drift):"
+	git -C "$TREE" --no-pager diff -- Docs/port-contract.txt
+else
+	say "Docs/port-contract.txt is unchanged."
+fi
+if [ "$BUILD" = 1 ]; then
+	step "swift test" swift test --scratch-path "$SCRATCH"
+else
+	skip "swift test"
+fi
+
+# ---- report -------------------------------------------------------------------
+section "Summary: NP2kai $OLD_SHORT -> $SHORT ($TARGET_VERSION)"
+while IFS='|' read -r result name; do
+	printf '  %-4s %s\n' "$result" "$name"
+done < "$RESULTS"
+say "  port contract: $CONTRACT"
+
+if [ -n "$SUMMARY" ]; then
+	fence='```'
+	{
+		echo "### NP2kai $OLD_SHORT → $SHORT ($TARGET_VERSION)"
+		echo
+		echo "$ahead new upstream commit(s), $behind dropped; port contract $CONTRACT."
+		echo
+		echo "| Check | Result |"
+		echo "|---|---|"
+		while IFS='|' read -r result name; do echo "| $name | $result |"; done < "$RESULTS"
+		echo
+		echo "New commits touching wx/, sdl/, CMakeLists.txt or LICENSES/:"
+		echo
+		echo "$fence"
+		if [ -s "$TMP/port-log" ]; then cat "$TMP/port-log"; else echo "(none)"; fi
+		echo "$fence"
+		echo
+		echo "Compiled upstream sources that change: $(wc -l < "$TMP/changed-compiled" | tr -d ' ')"
+		if [ -s "$TMP/changed-compiled" ]; then
+			echo
+			echo "$fence"
+			cat "$TMP/changed-compiled"
+			echo "$fence"
+		fi
+	} >> "$SUMMARY"
+fi
+
+if [ "$APPLY" = 1 ]; then
+	if [ "$COMMIT" = 1 ] && [ "$FAILED" = 0 ]; then
+		git -C "$NP2A_ROOT" add Vendor/NP2kai Sources/NP2Core/port/include/np2a_upstream.h Docs/port-contract.txt
+		git -C "$NP2A_ROOT" commit --quiet -F - <<EOF
+Move NP2kai to $SHORT ($TARGET_VERSION)
+
+Upstream $OLD_SHORT..$SHORT: $ahead commit(s). Scripts/bump-upstream ran
+check-upstream-sources, swift build, check-licenses, port-contract
+(contract $CONTRACT) and swift test; all passed.
+EOF
+		say "Committed on branch $BRANCH (not pushed)."
+	elif [ "$COMMIT" = 1 ]; then
+		say "Not committed: a check failed. The changes are on branch $BRANCH, uncommitted."
+	else
+		say "The changes are on branch $BRANCH, uncommitted (use --commit to commit)."
+	fi
+fi
+
+exit "$FAILED"
