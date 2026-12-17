@@ -49,6 +49,17 @@ struct Notice: Identifiable, Equatable {
     }
 }
 
+/// Sentences of one paragraph joined as the language joins them: with a
+/// space between them in English, without one in Japanese (the joiner is a
+/// localized string). Empty parts are left out.
+func joinedSentences(_ parts: [String]) -> String {
+    parts.filter { !$0.isEmpty }.reduce("") { text, sentence in
+        text.isEmpty ? sentence
+            : String(localized: "\(text) \(sentence)",
+                     comment: "Joins two sentences of one paragraph: a space between them in English, none in Japanese. Keep both arguments, in order.")
+    }
+}
+
 /// Why NP2A cannot open a configured hard disk image
 /// (AppModel.hardDiskProblem).
 enum HardDiskProblem: Equatable {
@@ -173,6 +184,13 @@ final class AppModel {
     /// The self-test: starting this machine type fails, as when the library
     /// cannot be prepared, to try the way out of a failed start.
     @ObservationIgnored var failsToStart: CoreKind?
+    /// The self-test: answers the questions NP2A asks in alerts (runAlert)
+    /// in place of the person, given each alert and the window it would be
+    /// a sheet on (nil: none, a window of its own).
+    @ObservationIgnored var answerQuestion: ((NSAlert, NSWindow?) -> NSApplication.ModalResponse)?
+    /// The machine type question is up (chooseMachineType): another choice
+    /// waits for it.
+    @ObservationIgnored private var isAskingMachineType = false
     /// Hard disk images by slot, as configured (np2a.ini): they are opened at
     /// the next reset. Read by refreshDrives().
     private(set) var hardDisks: [DiskSlot: String] = [:]
@@ -743,13 +761,16 @@ final class AppModel {
         // switch first, in one question.
         let types = SettingsFile.machineTypes(in: text)
         if !types.contains(machineType), let other = types.first {
+            // What the file is, and in one sentence what switching does.
             let alert = NSAlert()
             alert.messageText = String(localized: "These are settings for \(other.displayName) mode.",
                                        comment: "Import question. Argument: PC-9821 or PC-9801")
-            alert.informativeText = [String(localized: "“\(url.lastPathComponent)” holds no settings for \(machineType.displayName) mode. Switch to \(other.displayName) mode to import them there.",
-                                            comment: "Import question. Arguments: file name, the running machine type, the file's"),
-                                     switchConsequences(to: other)].filter { !$0.isEmpty }.joined(separator: "\n\n")
-            alert.addButton(withTitle: String(localized: "Switch to \(other.displayName) and Import",
+            alert.informativeText = joinedSentences([
+                String(localized: "“\(url.lastPathComponent)” holds no settings for \(machineType.displayName) mode.",
+                       comment: "Import question. Arguments: file name, the running mode (PC-9821 or PC-9801)"),
+                switchStopsSentence,
+            ])
+            alert.addButton(withTitle: String(localized: "Switch to \(other.displayName) Mode and Import",
                                               comment: "Button. Argument: PC-9821 or PC-9801"))
             alert.addButton(withTitle: String(localized: "Cancel"))
             guard await runAlert(alert) == .alertFirstButtonReturn, await switchMachineType(to: other) else { return }
@@ -809,7 +830,8 @@ final class AppModel {
             applyPreferences()
         }
 
-        var lines = [String(localized: "Settings changed: \(changed)")]
+        var lines = [changed == 0 ? String(localized: "No settings were changed.")
+                                  : String(localized: "Settings changed: \(changed)")]
         if !rejected.isEmpty {
             let list = rejected.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
             lines.append(String(localized: "Values NP2A does not take, left as they were: \(list)"))
@@ -830,10 +852,18 @@ final class AppModel {
                             isError: !rejected.isEmpty))
     }
 
-    /// Runs an alert as a sheet on the main window when it can.
-    private func runAlert(_ alert: NSAlert) async -> NSApplication.ModalResponse {
-        if let window = mainWindow, window.isVisible, !window.isMiniaturized, window.attachedSheet == nil {
-            return await alert.beginSheetModal(for: window)
+    /// Asks a question: the alert as a sheet on window, the window the
+    /// person acted in (by default the main window), when it can; else as a
+    /// window of its own. No other alert comes up meanwhile.
+    private func runAlert(_ alert: NSAlert, on window: NSWindow? = nil) async -> NSApplication.ModalResponse {
+        alertBlockers += 1
+        defer { alertBlockers -= 1 }
+        let host = window ?? mainWindow
+        if let answerQuestion {
+            return answerQuestion(alert, host)
+        }
+        if let host, host.isVisible, !host.isMiniaturized, host.attachedSheet == nil {
+            return await alert.beginSheetModal(for: host)
         }
         return alert.runModal()
     }
@@ -907,46 +937,65 @@ final class AppModel {
 
     // MARK: Machine type
 
-    /// Settings > Machine > Machine type and Machine > Machine Type: asks
-    /// first while a machine runs (switchQuestion), then switches. A choice
-    /// of the machine type NP2A has tries to start it again when it is not
-    /// running (a failed start).
-    func chooseMachineType(_ kind: CoreKind) {
-        guard machineTypeControlsEnabled, kind != machineType || !session.isRunning else { return }
-        Task {
-            if session.isRunning {
-                let alert = switchQuestion(to: kind)
-                alert.addButton(withTitle: String(localized: "Switch to \(kind.displayName)",
-                                                  comment: "Button of the machine type switch question. Argument: PC-9821 or PC-9801"))
-                alert.addButton(withTitle: String(localized: "Cancel"))
-                guard await runAlert(alert) == .alertFirstButtonReturn else { return }
-            }
-            await switchMachineType(to: kind)
+    /// Settings > Machine > Machine mode and Machine > Machine Mode: asks first while a
+    /// machine runs (switchQuestion), as a sheet on window, the window the
+    /// person chose in (the Settings window from there; by default the main
+    /// window), then switches. A choice of the machine type NP2A has tries
+    /// to start it again when it is not running (a failed start). Returns
+    /// whether it switched: false when the person cancelled, or nothing was
+    /// to be done (the controls then show machineType again).
+    @discardableResult
+    func chooseMachineType(_ kind: CoreKind, from window: NSWindow? = nil) async -> Bool {
+        guard machineTypeControlsEnabled, !isAskingMachineType, kind != machineType || !session.isRunning else {
+            return false
         }
+        if session.isRunning {
+            isAskingMachineType = true
+            let alert = switchQuestion(to: kind)
+            alert.addButton(withTitle: String(localized: "Switch to \(kind.displayName) Mode",
+                                              comment: "Button of the mode switch question. Argument: PC-9821 or PC-9801"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            let answer = await runAlert(alert, on: window)
+            isAskingMachineType = false
+            guard answer == .alertFirstButtonReturn else { return false }
+        }
+        return await switchMachineType(to: kind)
     }
 
     /// The question before a switch to kind, without its buttons: what the
-    /// switch does to the running machine.
-    private func switchQuestion(to kind: CoreKind) -> NSAlert {
+    /// switch does to the running machine (switchConsequences(to:)).
+    func switchQuestion(to kind: CoreKind) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = String(localized: "Switch to \(kind.displayName) mode?",
-                                   comment: "Title of the machine type switch question. Argument: PC-9821 or PC-9801")
+                                   comment: "Title of the mode switch question. Argument: PC-9821 or PC-9801")
         alert.informativeText = switchConsequences(to: kind)
         return alert
     }
 
-    /// What a switch to kind does to the running machine [D8]: it stops, and
-    /// with Resume on its session is not kept either. Empty while no machine
+    /// What a switch to kind does to the running machine [D8], in
+    /// paragraphs: it stops, losing what it has not written to its disks,
+    /// and kind's machine starts with what is its own; with Resume on, the
+    /// running machine's state is not kept either. Empty while no machine
     /// runs.
     func switchConsequences(to kind: CoreKind) -> String {
         guard session.isRunning else { return "" }
-        var lines = [String(localized: "The \(machineType.displayName) machine stops now, and anything it has not written to its disks is lost. NP2A then starts the \(kind.displayName) machine with its own settings, disks and saved states.",
-                            comment: "Machine type switch question. Arguments: the running machine type, the other one")]
+        let running = machineType.displayName
+        var paragraphs = [String(localized: "The running \(running) stops. Anything not yet written to its disks is lost. \(kind.displayName) mode starts with its own settings, disks and saved states.",
+                                 comment: "Mode switch question. Arguments: the running mode, the other one (PC-9821 or PC-9801)")]
         if preferences.resume {
-            lines.append(String(localized: "The \(machineType.displayName) machine’s session is not kept for Resume: it starts afresh the next time you use it.",
-                                comment: "Machine type switch question, with Resume on. Argument: the running machine type"))
+            paragraphs.append(String(localized: "The current state of the \(running) is not kept. The next time you use \(running) mode, it starts afresh.",
+                                     comment: "Mode switch question, with Resume on. Both arguments: the running mode (PC-9821 or PC-9801)"))
         }
-        return lines.joined(separator: " ")
+        return paragraphs.joined(separator: "\n\n")
+    }
+
+    /// In one short sentence what a switch does (the questions that offer
+    /// one besides something else: Open Recent, Import Settings, Load
+    /// State). Empty while no machine runs.
+    var switchStopsSentence: String {
+        guard session.isRunning else { return "" }
+        return String(localized: "Switching stops the running \(machineType.displayName).",
+                      comment: "In questions that offer a mode switch. Argument: the running mode (PC-9821 or PC-9801)")
     }
 
     /// Switches to the machine type kind without asking: stops the machine
@@ -1002,12 +1051,12 @@ final class AppModel {
     /// The alert when the machine of machineType did not start, with a
     /// button that switches to other (back to it after a switch).
     private func presentStartFailure(offering other: CoreKind, switchingBack: Bool) {
-        var notice = Notice(title: String(localized: "Could Not Start the \(machineType.displayName) Machine",
+        var notice = Notice(title: String(localized: "Could Not Start the \(machineType.displayName)",
                                           comment: "Alert title. Argument: PC-9821 or PC-9801"),
                             message: startupError ?? "", isError: true)
         let title = switchingBack
-            ? String(localized: "Switch Back to \(other.displayName)", comment: "Button. Argument: PC-9821 or PC-9801")
-            : String(localized: "Switch to \(other.displayName)", comment: "Button of the machine type switch question. Argument: PC-9821 or PC-9801")
+            ? String(localized: "Switch Back to \(other.displayName) Mode", comment: "Button. Argument: PC-9821 or PC-9801")
+            : String(localized: "Switch to \(other.displayName) Mode", comment: "Button of the mode switch question. Argument: PC-9821 or PC-9801")
         notice.actions.append(NoticeAction(title: title) { [weak self] in
             Task { await self?.switchMachineType(to: other) }
         })
@@ -1025,31 +1074,36 @@ final class AppModel {
     // MARK: Recent images
 
     /// Opens a recent image (File > Open Recent, the drive menus, the
-    /// toolbar): at once when it was last opened with the machine type NP2A
-    /// runs; else after a question that names its machine type and offers
-    /// to switch to it, to open it here, or to cancel. A switch goes
-    /// through the switch flow with this one question. open inserts the
-    /// image into the machine then running.
+    /// toolbar): at once when it has been opened in the machine type NP2A
+    /// runs (DiskBookmark.opening(in:)); else after a question that says
+    /// which mode it was opened in and offers to switch to that mode and
+    /// open it, to open it here (which records this mode for it too: it
+    /// then opens in either without a question), or to cancel. An image
+    /// this machine type cannot use at all (a CD-ROM image in PC-9801 mode)
+    /// asks whatever it was opened in, and offers only the switch. A switch
+    /// goes through the switch flow with this one question. open inserts
+    /// the image into the machine then running.
     func openRecent(_ bookmark: DiskBookmark, open: @escaping @MainActor () -> Void) {
-        guard !bookmark.opensWithoutAsking(in: machineType) else {
+        guard case .asks(let target, let canOpenHere) = bookmark.opening(in: machineType) else {
             open()
             return
         }
         Task {
-            let other = bookmark.machine
-            let texts = Self.recentQuestion(name: bookmark.name, entry: other, current: machineType)
+            let texts = Self.recentQuestion(name: bookmark.name, target: target, current: machineType,
+                                            canOpenHere: canOpenHere)
             let alert = NSAlert()
             alert.messageText = String(localized: texts.title)
-            alert.informativeText = [String(localized: texts.message), switchConsequences(to: other)]
-                .filter { !$0.isEmpty }.joined(separator: "\n\n")
+            alert.informativeText = joinedSentences([String(localized: texts.message), switchStopsSentence])
             alert.addButton(withTitle: String(localized: texts.switchButton))
-            alert.addButton(withTitle: String(localized: texts.openButton))
+            if let openButton = texts.openButton {
+                alert.addButton(withTitle: String(localized: openButton))
+            }
             alert.addButton(withTitle: String(localized: "Cancel"))
             switch await runAlert(alert) {
             case .alertFirstButtonReturn:
-                guard machineTypeControlsEnabled, await switchMachineType(to: other) else { return }
+                guard machineTypeControlsEnabled, await switchMachineType(to: target) else { return }
                 open()
-            case .alertSecondButtonReturn:
+            case .alertSecondButtonReturn where canOpenHere:
                 open()
             default:
                 return
@@ -1057,26 +1111,49 @@ final class AppModel {
         }
     }
 
-    /// The question before opening a recent image of the other machine
-    /// type, as resources (the self-test shows them in English and
-    /// Japanese).
-    static func recentQuestion(name: String, entry: CoreKind, current: CoreKind)
+    /// The question before opening a recent image that asks first, as
+    /// resources (the self-test shows them in English and Japanese):
+    /// switch to target and open, open here (none when the machine type
+    /// that runs cannot use the image: canOpenHere), or cancel. The message
+    /// is followed by switchStopsSentence.
+    static func recentQuestion(name: String, target: CoreKind, current: CoreKind, canOpenHere: Bool)
         -> (title: LocalizedStringResource, message: LocalizedStringResource,
-            switchButton: LocalizedStringResource, openButton: LocalizedStringResource) {
-        (LocalizedStringResource("“\(name)” was last opened in \(entry.displayName) mode.",
-                                 comment: "Open Recent question. Arguments: file name, PC-9821 or PC-9801"),
-         LocalizedStringResource("Switch to \(entry.displayName) mode to open it there, or open it in \(current.displayName) mode as it runs now.",
-                                 comment: "Open Recent question. Arguments: the image's machine type, the running one"),
-         LocalizedStringResource("Switch to \(entry.displayName) Mode and Open",
-                                 comment: "Open Recent question, button. Argument: PC-9821 or PC-9801"),
-         LocalizedStringResource("Open in \(current.displayName) Mode",
-                                 comment: "Open Recent question, button: open in the running machine type. Argument: PC-9821 or PC-9801"))
+            switchButton: LocalizedStringResource, openButton: LocalizedStringResource?) {
+        let switchButton = LocalizedStringResource("Switch to \(target.displayName) Mode and Open",
+                                                   comment: "Open Recent question, button. Argument: PC-9821 or PC-9801")
+        guard canOpenHere else {
+            // A CD-ROM image in PC-9801 mode.
+            return (LocalizedStringResource("“\(name)” is a CD-ROM image.",
+                                            comment: "Open Recent question, an image the running mode cannot use. Argument: file name"),
+                    LocalizedStringResource("\(current.displayName) mode has no CD-ROM drive.",
+                                            comment: "Argument: the running mode (PC-9801)"),
+                    switchButton, nil)
+        }
+        return (LocalizedStringResource("“\(name)” was opened in \(target.displayName) mode.",
+                                        comment: "Open Recent question. Arguments: file name, the mode the image was opened in (PC-9821 or PC-9801)"),
+                LocalizedStringResource("Switch to \(target.displayName) mode to open it there, or open it in \(current.displayName) mode as it is now.",
+                                        comment: "Open Recent question. Arguments: the mode the image was opened in, the running mode"),
+                switchButton,
+                LocalizedStringResource("Open in \(current.displayName) Mode",
+                                        comment: "Open Recent question, button: open in the running mode. Argument: PC-9821 or PC-9801"))
     }
 
-    /// The secondary text of a recent image of the other machine type in
-    /// the menus: its machine type. nil for the running one.
+    /// The secondary text of a recent image that asks before it opens, in
+    /// the menus: the modes it was opened in (or, for an image the running
+    /// mode cannot use, the mode that can). nil for one that opens at once.
     func recentSubtitle(_ bookmark: DiskBookmark) -> String? {
-        bookmark.machine == machineType ? nil : bookmark.machine.displayName
+        guard case .asks(let target, let canOpenHere) = bookmark.opening(in: machineType) else { return nil }
+        let used = CoreKind.allCases.filter { bookmark.machines.contains($0) && $0 != machineType }
+        return (canOpenHere && !used.isEmpty ? used : [target]).map(\.displayName).formatted(.list(type: .and))
+    }
+
+    /// VoiceOver's name of a recent image in the menus: the file name, and
+    /// for one that asks before it opens, the mode it names
+    /// (recentSubtitle(_:)).
+    func recentAccessibilityLabel(_ bookmark: DiskBookmark) -> String {
+        guard let modes = recentSubtitle(bookmark) else { return bookmark.name }
+        return String(localized: "\(bookmark.name), used in \(modes) mode",
+                      comment: "VoiceOver name of a recent image of the other mode in Open Recent. Arguments: file name, PC-9821 or PC-9801")
     }
 
     // MARK: Run state
@@ -1291,28 +1368,13 @@ final class AppModel {
         return .noAccess
     }
 
-    /// An entry of the Hard Disk menu.
-    enum HardDiskMenuEntry: Hashable, Identifiable {
-        case hardDisk(DiskSlot)
-        /// The CD-ROM drive, in IDE unit unit.
-        case cd(unit: Int)
-
-        var id: Self { self }
-    }
-
-    /// The Hard Disk menu, ordered as in NP2kai's Windows version: the IDE
-    /// units (the CD-ROM drive in its unit's place; units set to none are
-    /// left out unless they still have an image), then SCSI IDs 0-3.
+    /// The Hard Disk menu, ordered as in NP2kai's Windows version
+    /// (CoreCatalog.hardDiskMenuEntries): the IDE units (the CD-ROM drive in
+    /// its unit's place; units set to none are left out unless they still
+    /// have an image), or in PC-9801 mode both SASI units; then SCSI IDs
+    /// 0-3.
     var hardDiskMenuEntries: [HardDiskMenuEntry] {
-        var entries: [HardDiskMenuEntry] = []
-        for unit in 0..<4 {
-            if unit == session.cdDrive {
-                entries.append(.cd(unit: unit))
-            } else if ideTypes[unit] == .hardDisk || hardDisks[.ide(unit)] != nil {
-                entries.append(.hardDisk(.ide(unit)))
-            }
-        }
-        return entries + (0..<4).map { .hardDisk(.scsi($0)) }
+        catalog.hardDiskMenuEntries(ideTypes: ideTypes, cdDrive: session.cdDrive, attached: Set(hardDisks.keys))
     }
 
     /// The attached hard disk images, one line per slot ("IDE #0: name"),
@@ -1336,7 +1398,12 @@ final class AppModel {
             show(String(localized: "No CD-ROM Drive"),
                  catalog.hasCDDrive
                     ? String(localized: "Set an IDE unit to CD-ROM in Settings > Drives, then reset the machine.")
-                    : String(localized: "PC-9801 mode has no CD-ROM drive. Switch to PC-9821 mode to use CD-ROM images."))
+                    : joinedSentences([
+                        String(localized: "\(machineType.displayName) mode has no CD-ROM drive.",
+                               comment: "Argument: the running mode (PC-9801)"),
+                        String(localized: "Switch to \(CoreKind.pc9821.displayName) mode to use CD-ROM images.",
+                               comment: "Argument: PC-9821"),
+                    ]))
             return
         }
         if let url {
@@ -1463,25 +1530,30 @@ final class AppModel {
         loadState(from: library.stateURL(slot: slot, kind: machineType), slot: slot)
     }
 
-    /// Loads the state at url. A state of the other machine type (a file
-    /// put in the slot's place by hand: each machine type has slots of its
-    /// own) is refused in its own words, with an offer to switch to that
-    /// machine type and load this same file there.
+    /// Loads the state at url, and says so in the status bar as a save
+    /// does. A state of the other machine type (a file put in the slot's
+    /// place by hand: each machine type has slots of its own) is refused in
+    /// its own words, with an offer to switch to that machine type and load
+    /// this same file there.
     private func loadState(from url: URL, slot: Int) {
         Task {
             do {
                 try await session.loadState(from: url)
                 await refreshDrives()
+                postStateLoaded(slot: slot)
             } catch let mismatch as MachineTypeMismatch {
-                // One question: the alert says what the switch does too.
+                // One question: what the state is, and in one sentence what
+                // the switch does.
                 let other = mismatch.found
-                let message = [String(localized: "The state in slot \(slot) was saved in \(other.displayName) mode, and the \(mismatch.expected.displayName) machine cannot load it. Nothing was changed.",
-                                      comment: "Alert. Arguments: slot number, the state's machine type, the running one"),
-                               switchConsequences(to: other)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                let message = joinedSentences([
+                    String(localized: "The state in slot \(slot) was saved in \(other.displayName) mode and cannot be loaded in \(mismatch.expected.displayName) mode.",
+                           comment: "Alert. Arguments: slot number, the state's mode, the running mode (PC-9821 or PC-9801)"),
+                    switchStopsSentence,
+                ])
                 var notice = Notice(title: String(localized: "Could Not Load the State"), message: message, isError: true)
-                notice.actions.append(NoticeAction(title: String(localized: "Switch to \(other.displayName) and Load",
+                notice.actions.append(NoticeAction(title: String(localized: "Switch to \(other.displayName) Mode and Load",
                                                                  comment: "Button. Argument: PC-9821 or PC-9801")) { [self] in
-                    switchAndLoadState(from: url, kind: other)
+                    switchAndLoadState(from: url, slot: slot, kind: other)
                 })
                 presentAlert(notice)
             } catch {
@@ -1492,16 +1564,24 @@ final class AppModel {
 
     /// Switches to kind (the alert that offered it said what that does)
     /// and loads the state at url there: the same file, not kind's slot.
-    private func switchAndLoadState(from url: URL, kind: CoreKind) {
+    private func switchAndLoadState(from url: URL, slot: Int, kind: CoreKind) {
         Task {
             guard await switchMachineType(to: kind) else { return }
             do {
                 try await session.loadState(from: url)
                 await refreshDrives()
+                postStateLoaded(slot: slot)
             } catch {
                 show(error)
             }
         }
+    }
+
+    /// The status bar's notice after a state was loaded.
+    private func postStateLoaded(slot: Int) {
+        post(Notice(title: String(localized: "State Loaded"),
+                    message: String(localized: "Loaded from slot \(slot)."), isError: false,
+                    symbol: "checkmark.circle"))
     }
 
     // MARK: Screen

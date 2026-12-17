@@ -220,9 +220,12 @@ struct RecentImagesMenu: View {
     }
 }
 
-/// A recent image in a menu. One last opened in the other machine type
-/// shows that machine type as the item's secondary text, and asks before it
-/// opens (AppModel.openRecent(_:open:)).
+/// A recent image in a menu. One that asks before it opens (one only ever
+/// opened in the other mode: AppModel.openRecent(_:open:)) shows that mode
+/// as the item's secondary text, and its accessibility label names the
+/// mode after the file name (AppModel.recentAccessibilityLabel(_:)).
+/// Whether SwiftUI gives that label to the menu item it builds is checked
+/// with VoiceOver, not by the self-test (which sees no menu items for it).
 struct RecentImageButton: View {
     let model: AppModel
     let bookmark: DiskBookmark
@@ -237,5 +240,6 @@ struct RecentImageButton: View {
                 Text(verbatim: machine)
             }
         }
+        .accessibilityLabel(Text(verbatim: model.recentAccessibilityLabel(bookmark)))
     }
 }

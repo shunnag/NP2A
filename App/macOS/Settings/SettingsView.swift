@@ -156,11 +156,15 @@ struct SettingsPaneFooter: View {
     var restoreMessage: LocalizedStringResource?
     /// Ask before restoring even if nothing that waits for a reset changes.
     var alwaysConfirm = false
+    /// Show the reset notice only while a change of the pane waits for a
+    /// reset (the General pane's font, whose section says that it changes
+    /// at a reset), not as a standing line with a disabled button.
+    var resetNoticeOnlyWhenPending = false
     @State private var confirmRestore = false
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
-            if !pane.resetKeys.isEmpty {
+            if !pane.resetKeys.isEmpty && (!resetNoticeOnlyWhenPending || resetPending) {
                 ResetNotice(model: model, message: resetMessage)
             }
             Button("Restore Defaults") {
@@ -193,6 +197,11 @@ struct SettingsPaneFooter: View {
             Text(String(localized: "The \(pane.title) settings return to their defaults. \(more)",
                         comment: "Restore Defaults confirmation: the pane's name, then what else happens"))
         }
+    }
+
+    /// Whether a change of one of the pane's settings waits for a reset.
+    private var resetPending: Bool {
+        !Set(pane.resetKeys).isDisjoint(with: model.pendingResetChanges)
     }
 
     private func restore() {

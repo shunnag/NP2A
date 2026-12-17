@@ -165,7 +165,7 @@ struct AdvancedSettingRow: View {
         // color16b in PC-9821 mode, which NP2kai for Windows locks in its
         // PC-9821 builds) or does not have. Restore stays available.
         let isLocked = editor.catalog.availability(of: entry.key) != .live
-        AdvancedRowLayout(title: entry.title, description: entry.description + ownerNote + machineTypeNote,
+        AdvancedRowLayout(title: entry.title, description: joinedSentences([entry.description, ownerNote, machineTypeNote]),
                           help: help(defaultValue), isChanged: isChanged,
                           revert: { editor.restoreDefaults(of: [entry.key]) }, isUnavailable: isLocked) {
             AdvancedValueControl(key: entry.key, info: info, editor: editor, title: entry.title)
@@ -173,17 +173,19 @@ struct AdvancedSettingRow: View {
         }
     }
 
-    /// For a setting the machine type lacks: which machine type has it.
+    /// For a setting the machine type lacks: which machine type has it
+    /// (a sentence after the description, joined as the language joins
+    /// sentences: joinedSentences).
     private var machineTypeNote: String {
         guard editor.catalog.availability(of: entry.key) != .live else { return "" }
-        return " " + (editor.kind == .pc9821 ? String(localized: "Only PC-9801 mode uses this setting.")
-                                             : String(localized: "Only PC-9821 mode uses this setting."))
+        return editor.kind == .pc9821 ? String(localized: "Only PC-9801 mode uses this setting.")
+                                      : String(localized: "Only PC-9821 mode uses this setting.")
     }
 
     /// For the settings of other panes.
     private var ownerNote: String {
         guard let owner = SettingsPane.owner(of: entry.key), owner != .advanced else { return "" }
-        return " " + String(localized: "Also set in the \(owner.title) pane; its Restore Defaults restores it.")
+        return String(localized: "Also set in the \(owner.title) pane; its Restore Defaults restores it.")
     }
 
     private func help(_ defaultValue: String) -> String {

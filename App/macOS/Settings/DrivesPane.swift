@@ -93,6 +93,7 @@ struct DrivesPane: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
+                .unavailableRow(!catalog.hasCDDrive)
                 HStack {
                     Button("Insert…") { model.chooseCD() }
                     Button("Eject") { model.insertCD(nil) }

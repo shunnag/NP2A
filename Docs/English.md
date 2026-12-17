@@ -33,31 +33,35 @@ its character font from a system font through CoreText.
 Open `NP2A.xcodeproj` in Xcode and run the shared `NP2A` scheme. The app is
 sandboxed, uses the hardened runtime and is signed to run locally (no team).
 
-- **Machine types:** NP2A runs a PC-9821 or a PC-9801, one at a time.
+- **Machine modes:** NP2A runs a PC-9821 or a PC-9801, one at a time.
   PC-9821 mode, the default and what every earlier version ran, is NP2kai's
   IA-32 core: a 32-bit CPU, IDE hard disks, a CD-ROM drive and a PCI bus.
   PC-9801 mode is NP2kai's i286 core: an Intel 80286 or an NEC V30
-  (Settings > Machine > CPU; NP2A has not been tested with the V30), up to
+  (Settings > Machine > CPU type; NP2A has not been tested with the V30), up to
   13 MB of extended memory, the two SASI hard disks (SASI #0 and #1) and the
   SCSI ones, and 1.44 MB floppy support to choose (Settings > Drives, off by
   default as upstream); it has no FPU, CD-ROM drive, PCI bus or PEGC.
-  Choose the type in Settings > Machine > Machine type or in Machine >
-  Machine Type. While a machine runs, NP2A asks first: switching stops it
+  Choose the mode in Settings > Machine > Machine mode or in Machine >
+  Machine Mode. While a machine runs, NP2A asks first: switching stops it
   (anything it has not written to its disks is lost; with Resume on, its
   session is not kept for the next time) and starts the other one, without
-  relaunching NP2A, which remembers the type for the next launch. Each type
+  relaunching NP2A, which remembers the mode for the next launch. Each mode
   has its own settings, disks, state slots and resume state (see "ROM
   files"). If the other machine cannot start, the alert offers to switch
-  back. A state slot, resume state or settings file of the other type is
-  refused in its own words, naming that type, and where it makes sense the
+  back. A state slot, resume state or settings file of the other mode is
+  refused in its own words, naming that mode, and where it makes sense the
   alert offers to switch to it and load or import the file there. Settings
-  the current type's machine does not have stay in Settings, disabled, with
-  a note that names the type that has them. The status bar ends with the
-  machine type (with the bar hidden, the window subtitle shows it). Open
-  Recent remembers the type each image was last opened in: an image of the
-  current type opens at once, and one of the other type, marked with that
-  type under its name, asks whether to switch to that type and open it there
-  or to open it in the current one; opening an image any other way never
+  the current mode's machine does not have stay in Settings, disabled, with
+  a note that names the mode that has them. The status bar ends with the
+  mode (with the bar hidden, the window subtitle shows it). Open
+  Recent remembers every mode each image has been opened in: an image opened
+  in the current mode before opens at once, and one only ever opened in the
+  other mode, marked with that mode under its name, asks whether to switch
+  to that mode and open it there or to open it in the current one. Opened
+  in the current one, it is recorded for both and then opens in either
+  without asking; switched to and opened, its record stays as it was. A
+  CD-ROM image in PC-9801 mode, which has no CD-ROM drive, asks with only
+  the switch to PC-9821 mode to offer. Opening an image any other way never
   asks.
 - **Disks:** File > Open Disk Image… (⌘O) puts floppy images into the first
   empty drive, attaches a hard disk image as IDE #0 (SASI #0 in PC-9801
@@ -89,9 +93,9 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   drive (when it is removed with Customize Toolbar, the Hard Disk menu lists
   the drive in its unit's place); Volume; and Capture Mouse, which Customize
   Toolbar can add.
-- **Machine menu:** Machine Type (PC-9821 or PC-9801), Pause (⌥⌘P), Reset…
+- **Machine menu:** Machine Mode (PC-9821 or PC-9801), Pause (⌥⌘P), Reset…
   (⌥⌘R; it asks first unless Settings > General says otherwise), Speed
-  (Normal or No Wait), Save State and Load State (the current machine type's
+  (Normal or No Wait), Save State and Load State (the current mode's
   ten slots), Send Key, Kana Lock, Keyboard Mode (keys as
   joystick 1 or 2; SHIFT, CTRL and GRPH lock when pressed) and Capture
   Mouse (⇧⌘M).
@@ -154,12 +158,12 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   such as the keyboard layout. File > Import Settings… reads such a file, or
   an ini file of NP2kai for Windows (its `[NekoProject21]` section), in
   UTF-8, UTF-16 with a byte order mark or Shift_JIS; the open panel takes
-  `.ini` and `.npcfg` files. Both work on the current machine type:
+  `.ini` and `.npcfg` files. Both work on the current mode:
   Export writes `[NP2A]` in PC-9821 mode and `[NP2A.PC9801]` in PC-9801
-  mode, and Import reads only that type's sections (`[NP2A]` and
+  mode, and Import reads only that mode's sections (`[NP2A]` and
   `[NekoProject21]` for the PC-9821; `[NP2A.PC9801]` and `[NekoProjectII]`,
   from np2.exe, the PC-9801 build of NP2kai for Windows, for the PC-9801). A
-  file with settings of the other type only offers to switch to that type
+  file with settings of the other mode only offers to switch to that mode
   and import them there (earlier versions imported `[NekoProjectII]` into
   the PC-9821 machine). The core checks every value as it does those of the
   Settings window; values it
@@ -196,7 +200,7 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   - General: pausing when the window is minimized or NP2A is in the
     background, muting in the background, asking before a reset, resume,
     the ROM folder (with the ROM files found there) and the font file.
-  - Machine: the machine type, model, CPU type (Intel 80286 or NEC V30 in
+  - Machine: the machine mode, model, CPU type (Intel 80286 or NEC V30 in
     PC-9801 mode), base clock and multiplier, FPU, memory,
     start-up (ITF, fast memory check, 16-bit I/O port decoding), the
     calendar (the Mac's date and time, or one of its own) and PCI.
@@ -254,16 +258,16 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   the Advanced rows of the graphic charger (`GRCG_EGC`) and the 16-color
   board (`color16b`) are locked: the PC-9821 core ignores them, and NP2kai
   for Windows locks them in its PC-9821 builds too; PC-9801 mode uses them.
-  Rows of the other machine type are disabled with a note (see "Machine
-  types").
+  Rows of the other mode are disabled with a note (see "Machine
+  modes").
   Settings > Machine > FPU lists the DOSBox types as not included in this
   build (only Berkeley SoftFloat is compiled), and builds with
   `NP2A_SB16=0` list the Sound Blaster 16 boards as not included.
-- **App icon:** the icon follows the machine type. NP2A's own icon is the
+- **App icon:** the icon follows the mode. NP2A's own icon is the
   PC-9821 one, drawn after the PC-9821Ra43 (the Icon Composer file
   `App/macOS/Neko98-Ra43.icon`): Finder, Launchpad and the Dock while NP2A
   is not running always show it, in the icon style chosen in System
-  Settings, whichever type NP2A ran last, and so does the Dock in PC-9821
+  Settings, whichever mode NP2A ran last, and so does the Dock in PC-9821
   mode. In PC-9801 mode the Dock shows the PC-9801RA2 icon
   (`Neko98-RA2.icon`), or the PC-9801DA/U2 one (`Neko98-DAU2.icon`) while
   the machine has 1.44 MB floppy support, a feature of the later 3.5-inch
@@ -293,7 +297,7 @@ inside its container:
 `bios.rom` and `font.rom` are recommended; `sound.rom`, `ide.rom` and the
 `2608_*.wav` rhythm samples are optional. Settings > General
 shows which ones were found. The same base folder holds `np2a.ini` and the
-state slots and the resume state (`States/`). Both machine types use the
+state slots and the resume state (`States/`). Both modes use the
 same ROM folder. The PC-9821 machine keeps the names it always had: section
 `[NP2A]` of `np2a.ini`, `States/slot1.np2s` to `slot10.np2s`, and
 `States/resume.np2s` with its record `resume.json`. The PC-9801 machine
@@ -301,11 +305,11 @@ keeps its own: section `[NP2A.PC9801]` of the same `np2a.ini`, added after
 the PC-9821 machine's bytes, and files with `.pc9801` in their names
 (`slot1.pc9801.np2s` …, `resume.pc9801.np2s` and `resume.pc9801.json`);
 it never writes the PC-9821 machine's. A state or resume state of the other
-machine type is refused before anything is loaded; a resume state of the
-other type is left where it is. The first use of PC-9801 mode copies the
+mode is refused before anything is loaded; a resume state of the
+other mode is left where it is. The first use of PC-9801 mode copies the
 font file (with NP2A's access to it) and the MIDI settings (SoundFont,
 modules, volume, MIDI boards) from `[NP2A]`, never the shared folder. The
-machine type itself is an app preference, not in `np2a.ini`; a missing one
+mode itself is an app preference, not in `np2a.ini`; a missing one
 means PC-9821.
 
 ### Self-test
@@ -399,14 +403,24 @@ After the run the self-test also checks, never with the user's preferences:
   place of the system's (none, Regular, Clear and Tinted in their dark,
   light and automatic forms), and must show the picture the rule calls for;
   its reset must bring back the bundle's icon. `iconStyle` reports the
-  style the system setting holds, only read. The pictures (256 px,
+  style the system setting holds, only read. `bodyFraction` reports how
+  much of the canvas the opaque part takes, in the system's rendering of
+  the app's icon and in each icon's artwork (not checked). The pictures (256 px,
   `icon-<name>-light.png` and `-dark.png`) and the system's rendering of
   the app's icon (`bundle-icon-512.png`, `bundle-icon-32.png`) are
   written to the output directory.
-- `recentImages`: an Open Recent entry of the other machine type must be
-  marked with that type and one of the current type must not; the question
-  NP2A asks for the other type's entry is reported in English and Japanese,
-  for both types, and must be translated.
+- `recentImages`: only an Open Recent entry never opened in the current
+  mode must be marked with the mode it was opened in (in its VoiceOver name
+  too) and ask before it opens; entries opened in both modes and entries
+  from before (PC-9821 mode) must be handled as such, and a CD-ROM image in
+  PC-9801 mode must offer only the switch. The questions are reported in
+  English and Japanese and must be translated.
+- `machineControls`: in PC-9801 mode, the CPU type set to the V30 must
+  leave the Machine pane off its defaults (which enables its Restore
+  Defaults), and Restore Defaults must set the 80286 again. Where the
+  accessibility tree of a window not on screen is built, the button's
+  enabled state and the VoiceOver name of the status bar's mode badge are
+  checked too; elsewhere they are reported as such.
 
 `statusBar` also reports `firstLaunchCentred`: the window placement of the
 first launch must be the middle of the screen.
@@ -473,13 +487,24 @@ Options:
   `report.json` name the core that ran.
 - `--switch` adds `machineTypeSwitch` after the run: a model of the app of
   its own, with a new folder in the base folder and preferences in memory,
-  starts the PC-9821 machine, switches to the PC-9801 machine, turns on
-  1.44 MB floppy support and resets it, switches back, and then switches to
+  starts the PC-9821 machine; the General pane's reset notice must show
+  only while a font change waits for a reset (`generalResetNotice`). It
+  chooses the switch with the segmented control of Settings > Machine >
+  Machine mode (the self-test answers NP2A's questions): Cancel first, where
+  the question must be a sheet on the Settings window and the control must
+  show the running mode again, then the switch to the PC-9801 machine. There it tries Open Recent (an
+  image opened in PC-9821 mode, opened here; a CD-ROM image) and saving and
+  loading a state (the status bar notices), turns on 1.44 MB floppy
+  support and resets it, switches back, switches and opens an image only
+  opened in PC-9801 mode, switches back again, and then switches to
   a PC-9801 machine whose start is made to fail, out of which the alert's
-  Switch Back to PC-9821 button must lead. After each switch the machine must run with
+  Switch Back to PC-9821 button must lead (the segmented control must show
+  the mode NP2A has after the failure and after the switch back). After each switch the machine must run with
   sound through the app's audio output (the active core's render block pulls
-  frames), the settings must be loaded for that type, the hard disk slots
-  must be named for it, PC-9801 mode must have no CD-ROM drive, and the Dock
+  frames), the settings must be loaded for that mode, the hard disk slots
+  must be named for it, the Hard Disk menu must list every slot of the
+  mode, empty ones too (SASI #0 and #1 in PC-9801 mode), PC-9801 mode must
+  have no CD-ROM drive, and the Dock
   icon must follow the rule (RA2, DA/U2 only after the reset). `np2aIni`
   lists the sections the folder's `np2a.ini` holds at the end.
 
@@ -816,7 +841,7 @@ locally as described above.
   disk creation code writes them; NHD and HDI images are allocated in full.
   Booting a guest from a new THD or VHD image has not been tried.
 - PC-9801 mode has not been tested with the NEC V30 CPU (Settings >
-  Machine > CPU says so).
+  Machine > CPU type says so).
 - The OPL (YM3812, Y8950) of the Sound Orchestra and the Sound Orchestra-V
   is silent after a state load until the next key-on: upstream's
   `opl3_bind()` writes the registers back with every key off, and on these

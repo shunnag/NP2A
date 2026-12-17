@@ -96,7 +96,8 @@ struct GeneralPane: View {
         .safeAreaBar(edge: .bottom) {
             SettingsPaneFooter(pane: .general, model: model, editor: editor,
                                resetMessage: "The font changes when the machine is reset.",
-                               restoreMessage: "NP2A reads font.rom from the ROM folder again when the machine is reset.")
+                               restoreMessage: "NP2A reads font.rom from the ROM folder again when the machine is reset.",
+                               resetNoticeOnlyWhenPending: true)
         }
         .modifier(SettingsPaneHeight())
         .onAppear(perform: refresh)

@@ -314,6 +314,19 @@ public struct MachineSettings: Sendable, Equatable {
         set { setText(newValue, of: key) }
     }
 
+    /// DIP switch SW3-8 (DIPswtch byte 2, bit 7), which selects the V30
+    /// (CoreCatalog.selectsV30). Setting it changes that bit alone; DIP
+    /// switches without a third byte stay as they are.
+    public var selectsV30: Bool {
+        get { CoreCatalog.selectsV30(dipSwitches: self[bytes: "DIPswtch"]) }
+        set {
+            var bytes = self[bytes: "DIPswtch"]
+            guard bytes.count > 2 else { return }
+            bytes[2] = newValue ? bytes[2] | 0x80 : bytes[2] & ~0x80
+            self[bytes: "DIPswtch"] = bytes
+        }
+    }
+
     private static let typedKeySet = Set(typedKeys)
 
     private func text(of key: String) -> String? {

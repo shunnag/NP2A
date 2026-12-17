@@ -68,12 +68,17 @@ enum SelfTest {
                             that the sound goes on after it
           --core TYPE       the machine type to run: pc9821 (default) or pc9801
           --switch          after the run, the app's machine type switch: start
-                            the PC-9821 machine, switch to the PC-9801 one, reset
-                            it with 1.44 MB floppy support on, switch back, then
-                            switch out of a start that fails; each machine runs
-                            with sound through the app's audio output, and the
-                            Dock icon follows (in a folder of its own in the
-                            base directory)
+                            the PC-9821 machine, switch to the PC-9801 one through
+                            Settings > Machine > Machine mode (Cancel first: the
+                            control shows the mode that runs again), open recent
+                            images of the other mode (open here, switch and open,
+                            a CD-ROM image), save and load a state, reset it with
+                            1.44 MB floppy support on, switch back, then switch
+                            out of a start that fails; each machine runs with
+                            sound through the app's audio output, the Dock icon
+                            and the Hard Disk menu follow (in a folder of its own
+                            in the base directory; questions answered by the
+                            self-test)
         Paths must be in the app container, or (Debug builds) under /private/tmp.
         """
 
@@ -779,6 +784,7 @@ enum SelfTest {
                                                                        failures: &failures)
         }
         report["recentImages"] = recentImagesCheck(output: options.output, failures: &failures)
+        report["machineControls"] = await machineControlsCheck(failures: &failures)
         report["totalSeconds"] = seconds(ContinuousClock.now - started)
         return finish(report: report, failures: failures, output: options.output)
     }
@@ -853,16 +859,251 @@ enum SelfTest {
             if dock.icon != icon { fail("\(name): the Dock shows \(dock.icon.rawValue), not \(icon.rawValue)") }
             let slotName = DriveNames.slot(.ide(0))
             if (kind == .pc9801) != slotName.hasPrefix("SASI") { fail("\(name): the first hard disk slot is \(slotName)") }
+            // The Hard Disk menu (Drives and the toolbar): every slot the
+            // machine has, empty or not, and the CD-ROM drive in its IDE
+            // unit's place.
+            let menu = model.hardDiskMenuEntries
+            entry["hardDiskMenu"] = menu.map { item -> String in
+                switch item {
+                case .hardDisk(let slot): DriveNames.slot(slot)
+                case .cd(let unit): "CD-ROM (IDE #\(unit))"
+                }
+            }
+            let slots = model.catalog.hardDiskSlots.filter { slot in
+                if case .ide = slot { return kind == .pc9801 } else { return true }
+            }
+            if !slots.allSatisfy({ menu.contains(.hardDisk($0)) }) {
+                fail("\(name): the Hard Disk menu lacks some of \(slots.map(DriveNames.slot)): \(menu)")
+            }
+            if let unit = session.cdDrive, !menu.contains(.cd(unit: unit)) { fail("\(name): the Hard Disk menu has no CD-ROM drive") }
+            if kind == .pc9801, menu.contains(where: { if case .cd = $0 { true } else { false } }) {
+                fail("\(name): the PC-9801 machine's Hard Disk menu has a CD-ROM drive")
+            }
             phases.append(entry)
+        }
+
+        // The questions NP2A asks while a machine runs, answered here: each
+        // one's text and the window it would be a sheet on are kept.
+        let questions = QuestionAnswers()
+        model.answerQuestion = { alert, window in questions.answer(alert, window) }
+        defer { model.answerQuestion = nil }
+        let recentA = folder.appending(path: "Recent A.d88")
+        let recentB = folder.appending(path: "Recent B.d88")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try EmulatorCore.createFloppy(at: recentA, format: .d88_2HD)
+            try EmulatorCore.createFloppy(at: recentB, format: .d88_2HD)
+        } catch {
+            fail("cannot create the floppies for Open Recent: \(error.localizedDescription)")
+        }
+        func recent(_ url: URL) -> DiskBookmark? {
+            model.bookmarks.recents(of: .floppy).first { $0.name == url.lastPathComponent }
+        }
+        func machines(_ bookmark: DiskBookmark?) -> [String] {
+            CoreKind.allCases.filter { bookmark?.machines.contains($0) ?? false }.map(\.rawValue)
+        }
+        func until(_ seconds: Double, _ done: () -> Bool) async {
+            for _ in 0..<Int(seconds * 20) where !done() {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        func inserted(_ url: URL, drive: Int) -> Bool {
+            model.session.floppies[drive].url?.lastPathComponent == url.lastPathComponent
         }
 
         await model.start()
         await phase("start", expect: .pc9821, icon: .ra43)
+        // Settings > General: the reset notice shows only while a font
+        // change waits for a reset (the footer is taller with it).
+        do {
+            let footerWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.titled],
+                                        backing: .buffered, defer: true)
+            footerWindow.isReleasedWhenClosed = false
+            footerWindow.isRestorable = false
+            let footer = NSHostingView(rootView: SettingsPaneFooter(pane: .general, model: model, editor: model.settingsEditor,
+                                                                    resetNoticeOnlyWhenPending: true))
+            footerWindow.contentView = footer
+            func height() async -> Double {
+                footer.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(150))
+                footer.layoutSubtreeIfNeeded()
+                return footer.fittingSize.height
+            }
+            let font = model.settingsEditor.settings[text: "fontfile"]
+            let before = await height()
+            model.settingsEditor.settings[text: "fontfile"] = folder.appending(path: "font.bmp").path(percentEncoded: false)
+            await model.commitSettings()
+            let pending = model.pendingResetChanges.contains("fontfile")
+            let during = await height()
+            model.settingsEditor.settings[text: "fontfile"] = font
+            await model.commitSettings()
+            let after = await height()
+            report["generalResetNotice"] = ["heightBefore": before, "heightWithAFontChange": during, "heightAfterUndoing": after,
+                                            "fontChangeWaitsForAReset": pending]
+            if !pending { fail("a font change does not wait for a reset") }
+            if !(during > before + 10) || abs(after - before) > 0.5 {
+                fail("the General pane's reset notice does not follow the font change (\(before), \(during), \(after) pt)")
+            }
+            footerWindow.contentView = nil
+            footerWindow.close()
+        }
 
-        // The switch to the PC-9801 machine, as the Machine Type menu does
-        // once the question is answered.
-        if !(await model.switchMachineType(to: .pc9801)) { fail("the switch to pc9801 failed: \(model.startupError ?? "")") }
+        // Open Recent: A, opened in PC-9821 mode.
+        model.insertFloppy(recentA, drive: 0)
+        await until(3) { inserted(recentA, drive: 0) && recent(recentA) != nil }
+        var recents: [String: Any] = ["A opened in pc9821": machines(recent(recentA))]
+        if machines(recent(recentA)) != ["pc9821"] { fail("A opened in PC-9821 mode is recorded as \(machines(recent(recentA)))") }
+
+        // The switch question: its paragraphs, with Resume off and on.
+        let resume = model.preferences.resume
+        var switchTexts: [String: Any] = [:]
+        for on in [false, true] {
+            model.preferences.resume = on
+            let alert = model.switchQuestion(to: .pc9801)
+            let paragraphs = alert.informativeText.components(separatedBy: "\n\n")
+            switchTexts[on ? "resume on" : "resume off"] = ["title": alert.messageText, "message": alert.informativeText]
+            if paragraphs.count != (on ? 2 : 1) {
+                fail("the switch question has \(paragraphs.count) paragraphs with Resume \(on ? "on" : "off")")
+            }
+            if alert.informativeText.contains("。 ") || !alert.messageText.contains(CoreKind.pc9801.displayName) {
+                fail("the switch question's text: \(alert.messageText) / \(alert.informativeText)")
+            }
+        }
+        model.preferences.resume = resume
+        report["switchQuestion"] = switchTexts
+
+        // Settings > Machine > Machine mode: the segmented control asks in a
+        // sheet on the Settings window (here a window of the self-test's
+        // own, made SettingsWindowLayout's) and shows the mode that runs
+        // again after Cancel; answered with the switch, it switches.
+        let settingsWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 320), styleMask: [.titled],
+                                      backing: .buffered, defer: true)
+        settingsWindow.isReleasedWhenClosed = false
+        settingsWindow.isRestorable = false
+        let sectionView = NSHostingView(rootView: Form { MachineTypeSection(model: model) }.formStyle(.grouped))
+        settingsWindow.contentView = sectionView
+        let layoutWindow = SettingsWindowLayout.shared.window
+        SettingsWindowLayout.shared.window = settingsWindow
+        defer {
+            SettingsWindowLayout.shared.window = layoutWindow
+            settingsWindow.contentView = nil
+            settingsWindow.close()
+        }
+        func control() async -> NSSegmentedControl? {
+            sectionView.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(100))
+            sectionView.layoutSubtreeIfNeeded()
+            return segmentedControl(in: sectionView)
+        }
+        var section: [String: Any] = [:]
+        if let segments = await control() {
+            section["before"] = segments.selectedSegment
+            // Cancel.
+            questions.answers = [.alertSecondButtonReturn]
+            let asked = questions.asked.count
+            segments.selectedSegment = 1
+            segments.sendAction(segments.action, to: segments.target)
+            await until(3) { questions.asked.count > asked }
+            try? await Task.sleep(for: .milliseconds(300))
+            let afterCancel = await control()?.selectedSegment ?? -1
+            section["afterCancel"] = afterCancel
+            section["question"] = questions.asked.last ?? [:]
+            section["questionWindow"] = questions.windows.last.map { $0 === settingsWindow ? "Settings" : "other" } ?? "none"
+            if questions.asked.count != asked + 1 { fail("the segmented control asked \(questions.asked.count - asked) questions") }
+            if questions.windows.last.map({ $0 !== settingsWindow }) ?? true {
+                fail("the segmented control's question is not on the Settings window")
+            }
+            if afterCancel != 0 || model.machineType != .pc9821 {
+                fail("after Cancel the segmented control shows segment \(afterCancel), the machine is \(model.machineType.rawValue)")
+            }
+            // The switch.
+            questions.answers = [.alertFirstButtonReturn]
+            if let segments = await control() {
+                segments.selectedSegment = 1
+                segments.sendAction(segments.action, to: segments.target)
+            }
+            await until(15) { model.machineType == .pc9801 && model.session.isRunning && !model.isSwitchingMachineType }
+            let afterSwitch = await control()?.selectedSegment ?? -1
+            section["afterSwitch"] = afterSwitch
+            if afterSwitch != 1 { fail("after the switch the segmented control shows segment \(afterSwitch)") }
+        } else {
+            section["control"] = "not found: switched with AppModel.chooseMachineType"
+            fail("no segmented control in Settings > Machine > Machine mode")
+            questions.answers = [.alertFirstButtonReturn]
+            if !(await model.chooseMachineType(.pc9801, from: settingsWindow)) {
+                fail("the switch to pc9801 failed: \(model.startupError ?? "")")
+            }
+        }
+        report["machineModeControl"] = section
         await phase("pc9801", expect: .pc9801, icon: .ra2)
+
+        // Open Recent in PC-9801 mode: A asks (opened in PC-9821 mode
+        // only); opened here, it is recorded for both and then opens
+        // without asking.
+        let opening = recent(recentA)?.opening(in: .pc9801)
+        recents["A in pc9801 before"] = ["opening": "\(opening as Any)",
+                                         "subtitle": recent(recentA).flatMap(model.recentSubtitle) ?? "none"]
+        if opening != .asks(target: .pc9821, canOpenHere: true) { fail("A in PC-9801 mode: \(opening as Any)") }
+        if let bookmark = recent(recentA) {
+            questions.answers = [.alertSecondButtonReturn]
+            let asked = questions.asked.count
+            model.openRecent(bookmark) { model.insertRecent(bookmark, drive: 1) }
+            await until(5) { inserted(recentA, drive: 1) && recent(recentA)?.machines.count == 2 }
+            recents["A opened in pc9801"] = ["question": questions.asked.last ?? [:],
+                                             "questionWindow": (questions.windows.last ?? nil) == nil ? "none (main window: none here)" : "a window",
+                                             "machines": machines(recent(recentA)),
+                                             "subtitle": recent(recentA).flatMap(model.recentSubtitle) ?? "none"]
+            if questions.asked.count != asked + 1 || (questions.asked.last?["buttons"] as? [String])?.count != 3 {
+                fail("A in PC-9801 mode: not one question with three buttons")
+            }
+            if !inserted(recentA, drive: 1) { fail("A was not opened in PC-9801 mode") }
+            if machines(recent(recentA)) != ["pc9821", "pc9801"] { fail("A opened in both is recorded as \(machines(recent(recentA)))") }
+            if let again = recent(recentA) {
+                var opened = 0
+                model.openRecent(again) { opened += 1 }
+                if opened != 1 || questions.asked.count != asked + 1 { fail("A asks again in PC-9801 mode") }
+                if model.recentSubtitle(again) != nil { fail("A still has a secondary text in PC-9801 mode") }
+            }
+        }
+        // A CD-ROM image in PC-9801 mode: the switch only, and why.
+        var disc = DiskBookmark(name: "Disc.iso", path: folder.appending(path: "Disc.iso").path, kind: .cdrom, data: Data())
+        disc.machine = .pc9821
+        do {
+            questions.answers = [.alertSecondButtonReturn]
+            let asked = questions.asked.count
+            var opened = 0
+            model.openRecent(disc) { opened += 1 }
+            await until(3) { questions.asked.count > asked }
+            try? await Task.sleep(for: .milliseconds(100))
+            let question = questions.asked.last ?? [:]
+            recents["CD-ROM image in pc9801"] = question
+            let buttons = question["buttons"] as? [String] ?? []
+            if questions.asked.count != asked + 1 || buttons.count != 2 || opened != 0 {
+                fail("a CD-ROM image in PC-9801 mode: \(questions.asked.count - asked) questions, buttons \(buttons), opened \(opened)")
+            }
+            if !((question["message"] as? String) ?? "").contains("CD-ROM") {
+                fail("a CD-ROM image in PC-9801 mode: the question does not say why")
+            }
+        }
+        // B, opened in PC-9801 mode only.
+        model.insertFloppy(recentB, drive: 0)
+        await until(3) { inserted(recentB, drive: 0) && recent(recentB) != nil }
+        recents["B opened in pc9801"] = machines(recent(recentB))
+        if machines(recent(recentB)) != ["pc9801"] { fail("B opened in PC-9801 mode is recorded as \(machines(recent(recentB)))") }
+
+        // Save State and Load State each say so in the status bar.
+        var states: [String: Any] = [:]
+        model.saveState(slot: 1)
+        await until(5) { model.notice?.title == String(localized: "State Saved") }
+        states["afterSave"] = model.notice.map { [$0.title, $0.message] } ?? []
+        model.loadState(slot: 1)
+        await until(5) { model.notice?.title == String(localized: "State Loaded") }
+        states["afterLoad"] = model.notice.map { [$0.title, $0.message] } ?? []
+        let slot = 1
+        if model.notice?.title != String(localized: "State Loaded") || model.notice?.message != String(localized: "Loaded from slot \(slot).") {
+            fail("Load State posts \(states["afterLoad"] ?? [])")
+        }
+        report["stateNotices"] = states
 
         // 1.44 MB floppy support: the icon changes at the reset, not before.
         if model.session.isRunning {
@@ -885,6 +1126,39 @@ enum SelfTest {
         if !(await model.switchMachineType(to: .pc9821)) { fail("the switch back to pc9821 failed: \(model.startupError ?? "")") }
         await phase("back to pc9821", expect: .pc9821, icon: .ra43)
 
+        // Open Recent in PC-9821 mode: B asks (opened in PC-9801 mode
+        // only); Switch and Open switches and opens it there, and B stays
+        // recorded for PC-9801 mode alone. A opens without asking.
+        if let bookmark = recent(recentA) {
+            var opened = 0
+            let asked = questions.asked.count
+            model.openRecent(bookmark) { opened += 1 }
+            if opened != 1 || questions.asked.count != asked { fail("A, opened in both modes, asks in PC-9821 mode") }
+        }
+        if let bookmark = recent(recentB) {
+            let opening = bookmark.opening(in: .pc9821)
+            if opening != .asks(target: .pc9801, canOpenHere: true) { fail("B in PC-9821 mode: \(opening)") }
+            questions.answers = [.alertFirstButtonReturn]
+            let asked = questions.asked.count
+            model.openRecent(bookmark) { model.insertRecent(bookmark, drive: 1) }
+            await until(15) {
+                model.machineType == .pc9801 && model.session.isRunning && !model.isSwitchingMachineType
+                    && inserted(recentB, drive: 1)
+            }
+            recents["B switched and opened"] = ["question": questions.asked.last ?? [:],
+                                                "machineType": model.machineType.rawValue,
+                                                "inserted": inserted(recentB, drive: 1),
+                                                "machines": machines(recent(recentB))]
+            if questions.asked.count != asked + 1 { fail("B in PC-9821 mode: \(questions.asked.count - asked) questions") }
+            if model.machineType != .pc9801 || !inserted(recentB, drive: 1) {
+                fail("Switch and Open did not open B in PC-9801 mode")
+            }
+            if machines(recent(recentB)) != ["pc9801"] { fail("B after Switch and Open is recorded as \(machines(recent(recentB)))") }
+            if !(await model.switchMachineType(to: .pc9821)) { fail("the switch back to pc9821 failed: \(model.startupError ?? "")") }
+            await phase("back to pc9821 after Open Recent", expect: .pc9821, icon: .ra43)
+        }
+        report["openRecent"] = recents
+
         // A start that fails: no machine runs, the alert says so and offers
         // to switch back, which works.
         model.failsToStart = .pc9801
@@ -901,6 +1175,14 @@ enum SelfTest {
         if model.startupError == nil { fail("no start-up error after the failed start") }
         if !model.machineTypeControlsEnabled { fail("the machine type controls are disabled after the failed start") }
         if dock.icon != .ra2 { fail("the Dock shows \(dock.icon.rawValue) after the failed PC-9801 start") }
+        // Settings > Machine > Machine mode shows the mode NP2A has (the
+        // one whose start failed).
+        let expectedSegment = model.machineType == .pc9821 ? 0 : 1
+        let segmentAfterFailure = await control()?.selectedSegment ?? -1
+        failure["segmentedControl"] = segmentAfterFailure
+        if segmentAfterFailure != expectedSegment {
+            fail("after the failed start the segmented control shows segment \(segmentAfterFailure), not \(expectedSegment)")
+        }
         model.failsToStart = nil
         if let action = alert?.actions.first, action.title.contains("PC-9821") {
             model.alert = nil
@@ -911,6 +1193,9 @@ enum SelfTest {
         } else {
             fail("the start failure alert offers no switch back to PC-9821 (\(alert?.actions.map(\.title) ?? []))")
         }
+        let segmentAfterSwitchBack = await control()?.selectedSegment ?? -1
+        failure["segmentedControlAfterSwitchBack"] = segmentAfterSwitchBack
+        if segmentAfterSwitchBack != 0 { fail("after the switch back the segmented control shows segment \(segmentAfterSwitchBack)") }
         phases.append(["phase": "failed start", "result": failure])
         await phase("switched back after the failure", expect: .pc9821, icon: .ra43)
         model.alert = nil
@@ -922,27 +1207,69 @@ enum SelfTest {
         return report
     }
 
-    /// The recent images of the other machine type: the menus show their
-    /// machine type as the item's secondary text, and opening one asks
-    /// first. Reports the texts in English and Japanese (the question as
-    /// AppModel.openRecent(_:open:) asks it, the menu's secondary text) and
-    /// checks that the Japanese ones are translated.
+    /// The recent images (DiskBookmark.opening(in:)): one opens at once in
+    /// a mode it has been opened in, else the menus show the mode it was
+    /// opened in as the item's secondary text and in its VoiceOver name,
+    /// and opening it asks first (AppModel.openRecent(_:open:)); a CD-ROM
+    /// image in PC-9801 mode, which has no CD-ROM drive, asks whatever it
+    /// was opened in and offers only the switch. Reports the questions in
+    /// English and Japanese and checks that the Japanese ones are
+    /// translated.
     private static func recentImagesCheck(output: URL, failures: inout [String]) -> [String: Any] {
         var report: [String: Any] = [:]
-        let model = AppModel(preview: true, machineType: .pc9821)
-        let entry = DiskBookmark(name: "Game.d88", path: "/Users/Shared/PC-98/Game.d88", kind: .floppy, data: Data(),
-                                 machine: .pc9801)
-        let same = DiskBookmark(name: "Boot.hdm", path: "/Users/Shared/PC-98/Boot.hdm", kind: .floppy, data: Data())
-        report["subtitleOfOtherType"] = model.recentSubtitle(entry) ?? "none"
-        report["subtitleOfSameType"] = model.recentSubtitle(same) ?? "none"
-        if model.recentSubtitle(entry) != "PC-9801" || model.recentSubtitle(same) != nil {
-            failures.append("recentImages: the menu's secondary text is not the other machine type's name alone")
+        func fail(_ message: String) {
+            failures.append("recentImages: \(message)")
         }
-        if !same.opensWithoutAsking(in: .pc9821) || entry.opensWithoutAsking(in: .pc9821) {
-            failures.append("recentImages: which entries ask is wrong")
+        func bookmark(_ name: String, kind: DiskImageKind = .floppy, _ machines: [CoreKind]) -> DiskBookmark {
+            var bookmark = DiskBookmark(name: name, path: "/Users/Shared/PC-98/\(name)", kind: kind, data: Data())
+            if let first = machines.first {
+                bookmark.machine = first
+            }
+            for kind in machines.dropFirst() {
+                bookmark.recordOpened(in: kind)
+            }
+            return bookmark
         }
-        for (current, image) in [(CoreKind.pc9821, entry), (.pc9801, same)] {
-            let texts = AppModel.recentQuestion(name: image.name, entry: image.machine, current: current)
+        let entries: [(String, DiskBookmark)] = [
+            ("pc9801 only", bookmark("Game.d88", [.pc9801])),
+            ("from before (pc9821)", bookmark("Boot.hdm", [])),
+            ("both", bookmark("Both.d88", [.pc9801, .pc9821])),
+            ("CD-ROM, pc9821", bookmark("Disc.iso", kind: .cdrom, [.pc9821])),
+        ]
+        let expected: [CoreKind: [RecentOpening]] = [
+            .pc9821: [.asks(target: .pc9801, canOpenHere: true), .opens, .opens, .opens],
+            .pc9801: [.opens, .asks(target: .pc9821, canOpenHere: true), .opens, .asks(target: .pc9821, canOpenHere: false)],
+        ]
+        let expectedSubtitles: [CoreKind: [String?]] = [
+            .pc9821: ["PC-9801", nil, nil, nil],
+            .pc9801: [nil, "PC-9821", nil, "PC-9821"],
+        ]
+        for current in CoreKind.allCases {
+            let model = AppModel(preview: true, machineType: current)
+            var rows: [String: Any] = [:]
+            for (index, (label, entry)) in entries.enumerated() {
+                let opening = entry.opening(in: current)
+                let subtitle = model.recentSubtitle(entry)
+                let name = model.recentAccessibilityLabel(entry)
+                rows[label] = ["opening": "\(opening)", "subtitle": subtitle ?? "none", "accessibilityLabel": name,
+                               "machines": CoreKind.allCases.filter { entry.machines.contains($0) }.map(\.rawValue)]
+                if opening != expected[current]?[index] {
+                    fail("\(label) in \(current.rawValue) mode: \(opening), not \(expected[current]?[index] as Any)")
+                }
+                if subtitle != expectedSubtitles[current]?[index] {
+                    fail("\(label) in \(current.rawValue) mode: the menu's secondary text is \(subtitle ?? "none")")
+                }
+                // VoiceOver: the file name, and the mode the menu shows.
+                if !name.hasPrefix(entry.name) || (subtitle.map { !name.contains($0) } ?? (name != entry.name)) {
+                    fail("\(label) in \(current.rawValue) mode: the VoiceOver name is “\(name)”")
+                }
+            }
+            report["entries in \(current.rawValue) mode"] = rows
+        }
+
+        for (current, image) in [(CoreKind.pc9821, entries[0].1), (.pc9801, entries[1].1), (.pc9801, entries[3].1)] {
+            guard case .asks(let target, let canOpenHere) = image.opening(in: current) else { continue }
+            let texts = AppModel.recentQuestion(name: image.name, target: target, current: current, canOpenHere: canOpenHere)
             var languages: [String: Any] = [:]
             for language in ["en", "ja"] {
                 func text(_ resource: LocalizedStringResource) -> String {
@@ -950,16 +1277,20 @@ enum SelfTest {
                     resource.locale = Locale(identifier: language)
                     return String(localized: resource)
                 }
-                languages[language] = [
-                    "title": text(texts.title), "message": text(texts.message),
-                    "buttons": [text(texts.switchButton), text(texts.openButton)],
-                ]
+                let buttons = [text(texts.switchButton)] + (texts.openButton.map { [text($0)] } ?? [])
+                languages[language] = ["title": text(texts.title), "message": text(texts.message), "buttons": buttons]
             }
             if let en = languages["en"] as? [String: Any], let ja = languages["ja"] as? [String: Any],
-               (en["title"] as? String) == (ja["title"] as? String) {
-                failures.append("recentImages: the question is not translated into Japanese")
+               (en["title"] as? String) == (ja["title"] as? String) || (en["message"] as? String) == (ja["message"] as? String) {
+                fail("the question about \(image.name) is not translated into Japanese")
             }
-            report["question in \(current.rawValue) mode"] = languages
+            // A CD-ROM image in PC-9801 mode: the switch only, and why.
+            if image.kind == .cdrom {
+                let message = String(localized: texts.message)
+                if texts.openButton != nil { fail("the question about a CD-ROM image in PC-9801 mode offers to open it there") }
+                if !message.contains("CD-ROM") { fail("the question about a CD-ROM image does not say why: \(message)") }
+            }
+            report["question about \(image.name) in \(current.rawValue) mode"] = languages
         }
         return report
     }
@@ -1341,6 +1672,84 @@ enum SelfTest {
                 "accessibility": accessibility, "results": results, "skippedDebugOnly": skipped]
     }
 
+    /// The first element in view's accessibility tree labelled label.
+    private static func accessibilityElement(labelled label: String, in view: NSView) -> AnyObject? {
+        func walk(_ element: AnyObject, depth: Int) -> AnyObject? {
+            guard depth < 40 else { return nil }
+            if element.accessibilityLabel?() == label { return element }
+            for child in element.accessibilityChildren?() ?? [] {
+                if let found = walk(child as AnyObject, depth: depth + 1) { return found }
+            }
+            return nil
+        }
+        return walk(view, depth: 0)
+    }
+
+    /// The first segmented control in view.
+    private static func segmentedControl(in view: NSView) -> NSSegmentedControl? {
+        if let control = view as? NSSegmentedControl { return control }
+        for subview in view.subviews {
+            if let control = segmentedControl(in: subview) { return control }
+        }
+        return nil
+    }
+
+    /// The PC-9801 machine's CPU type set to the V30 (DIP switch SW3-8)
+    /// enables Settings > Machine's Restore Defaults, which sets the 80286
+    /// again (item 13 of the GUI pass), and the status bar's mode badge has
+    /// a VoiceOver name (item 18). Both in views of their own, through the
+    /// accessibility tree when it is built for a window not on screen.
+    private static func machineControlsCheck(failures: inout [String]) async -> [String: Any] {
+        var report: [String: Any] = [:]
+        func fail(_ message: String) {
+            failures.append("machineControls: \(message)")
+        }
+        let model = AppModel(preview: true, machineType: .pc9801)
+        let editor = MachineSettingsEditor(kind: .pc9801)
+        editor.loadForPreview(MachineSettings(kind: .pc9801))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        let hosting = NSHostingView(rootView: VStack {
+            SettingsPaneFooter(pane: .machine, model: model, editor: editor)
+            MachineTypeItem(name: CoreKind.pc9801.displayName)
+        })
+        window.contentView = hosting
+        func restoreEnabled() async -> Bool? {
+            hosting.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(150))
+            hosting.layoutSubtreeIfNeeded()
+            return accessibilityElement(labelled: String(localized: "Restore Defaults"), in: hosting)
+                .flatMap { $0.isAccessibilityEnabled?() }
+        }
+        let atDefaults = await restoreEnabled()
+        editor.settings.selectsV30 = true
+        let withV30 = await restoreEnabled()
+        let logic = SettingsPane.machine.isAtDefaults(editor.settings, model.preferences)
+        editor.restoreDefaults(.machine, preferences: model.preferences)
+        report["restoreDefaults"] = [
+            "enabledAtDefaults": atDefaults.map { $0 as Any } ?? "no accessibility tree",
+            "enabledWithTheV30": withV30.map { $0 as Any } ?? "no accessibility tree",
+            "atDefaultsWithTheV30": logic, "v30AfterRestore": editor.settings.selectsV30,
+        ]
+        if logic || withV30 == false { fail("Restore Defaults is disabled with the V30") }
+        if atDefaults == true { fail("Restore Defaults is enabled at the defaults") }
+        if editor.settings.selectsV30 { fail("Restore Defaults leaves the V30") }
+        let badge = String(localized: "Machine mode: \(CoreKind.pc9801.displayName)",
+                           comment: "VoiceOver label of the status bar's mode badge. Argument: PC-9821 or PC-9801")
+        let labels = accessibilityLabels(of: hosting)
+        report["badgeLabel"] = labels.isEmpty ? "no accessibility tree" : labels.contains(badge) ? badge : "missing"
+        if !labels.isEmpty, !labels.contains(badge) {
+            failures.append("machineControls: the mode badge has no VoiceOver name “\(badge)”")
+        }
+        return report
+    }
+
     /// The accessibility labels in view's accessibility tree.
     private static func accessibilityLabels(of view: NSView) -> Set<String> {
         var labels = Set<String>()
@@ -1557,6 +1966,20 @@ enum SelfTest {
         report["systemIcon"] = [512, 32].compactMap { pixels in
             writePNG(iconBitmap(systemIcon, pixels: pixels), "bundle-icon-\(pixels).png")
         }
+        // How much of the canvas the icon's body takes (the bounding box of
+        // its pixels at least half opaque), the system's rendering of the
+        // bundle's icon and each Dock artwork alike: the GUI pass saw the
+        // RA2 and DA/U2 tiles a little smaller than the bundle's in the
+        // Dock. Reported, not checked: a difference here would be in the
+        // artwork; none means the Dock draws an application icon image a
+        // little smaller than the bundle's icon.
+        var bodies: [String: Double] = ["bundle (system rendering)": iconBodyFraction(iconBitmap(systemIcon, pixels: 256))]
+        for icon in AppIcon.allCases {
+            if let image = icon.image(dark: false) {
+                bodies[icon.rawValue] = iconBodyFraction(iconBitmap(image, pixels: 256))
+            }
+        }
+        report["bodyFraction (not checked)"] = bodies
         if sameBitmaps(iconBitmap(systemIcon, pixels: 64),
                        iconBitmap(NSWorkspace.shared.icon(for: .applicationBundle), pixels: 64)) {
             fail("the system shows the generic application icon for the app")
@@ -1651,6 +2074,25 @@ enum SelfTest {
         image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
         NSGraphicsContext.restoreGraphicsState()
         return bitmap
+    }
+
+    /// The side of the bounding box of the bitmap's pixels that are at least
+    /// half opaque, as a share of the bitmap's side (the larger of width and
+    /// height), to three places.
+    private static func iconBodyFraction(_ bitmap: NSBitmapImageRep) -> Double {
+        guard let data = bitmap.bitmapData else { return 0 }
+        var (minX, minY, maxX, maxY) = (Int.max, Int.max, -1, -1)
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide where data[y * bitmap.bytesPerRow + x * 4 + 3] >= 128 {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        guard maxX >= 0 else { return 0 }
+        let side = Double(max(maxX - minX + 1, maxY - minY + 1)) / Double(bitmap.pixelsWide)
+        return (side * 1000).rounded() / 1000
     }
 
     /// The share of the bitmap's pixels that are not transparent.
@@ -2250,5 +2692,24 @@ enum SelfTest {
             failures.append("release all keys: \(released)")
         }
         return failures
+    }
+}
+
+/// The self-test's answers to the questions NP2A asks in alerts
+/// (AppModel.answerQuestion): the answers queued, else Cancel (the last
+/// button); each question's text and buttons and the window it would be a
+/// sheet on are kept.
+@MainActor
+private final class QuestionAnswers {
+    var answers: [NSApplication.ModalResponse] = []
+    private(set) var asked: [[String: Any]] = []
+    private(set) var windows: [NSWindow?] = []
+
+    func answer(_ alert: NSAlert, _ window: NSWindow?) -> NSApplication.ModalResponse {
+        asked.append(["title": alert.messageText, "message": alert.informativeText, "buttons": alert.buttons.map(\.title)])
+        windows.append(window)
+        guard answers.isEmpty else { return answers.removeFirst() }
+        return NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+                                           + max(alert.buttons.count - 1, 0))
     }
 }

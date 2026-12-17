@@ -237,6 +237,41 @@ public struct CoreCatalog: Sendable, Hashable {
     /// machine has none).
     public var hasCDDrive: Bool { kind == .pc9821 }
 
+    /// Whether the machine can use images of a kind at all: CD-ROM images
+    /// need a CD-ROM drive.
+    public func canUse(_ images: DiskImageKind) -> Bool {
+        images != .cdrom || hasCDDrive
+    }
+
+    /// The entries of the Hard Disk menus (the Drives menu, the toolbar), in
+    /// the order of NP2kai for Windows' menus: the IDE units (the CD-ROM
+    /// drive, cdDrive, in its unit's place; a unit set to none only while
+    /// it still has an image, attached), or the two SASI units of the
+    /// PC-9801 machine, always, as its Windows SASI menu lists them; then
+    /// SCSI IDs 0-3. ideTypes: the IDE unit types (IDE1TYPE...), ignored by
+    /// a machine without IDE units.
+    public func hardDiskMenuEntries(ideTypes: [IDEDeviceType], cdDrive: Int?,
+                                    attached: Set<DiskSlot>) -> [HardDiskMenuEntry] {
+        let hasIDE = !ideTypeKeys.isEmpty
+        var entries: [HardDiskMenuEntry] = []
+        var scsi: [HardDiskMenuEntry] = []
+        for slot in hardDiskSlots {
+            switch slot {
+            case .ide where !hasIDE:
+                entries.append(.hardDisk(slot))
+            case .ide(let unit) where unit == cdDrive:
+                entries.append(.cd(unit: unit))
+            case .ide(let unit):
+                if (ideTypes.indices.contains(unit) && ideTypes[unit] == .hardDisk) || attached.contains(slot) {
+                    entries.append(.hardDisk(slot))
+                }
+            case .scsi:
+                scsi.append(.hardDisk(slot))
+            }
+        }
+        return entries + scsi
+    }
+
     /// The keys of the IDE unit types (none in the PC-9801 machine).
     public var ideTypeKeys: [String] { DiskSlot.ideTypeKeys.filter(has) }
 
@@ -269,4 +304,13 @@ public struct CoreCatalog: Sendable, Hashable {
     public func cpuPreset(matching values: [String: String]) -> Int? {
         EmulatorCore.cpuPreset(matching: values, kind: kind)
     }
+}
+
+/// An entry of the Hard Disk menus (CoreCatalog.hardDiskMenuEntries).
+public enum HardDiskMenuEntry: Hashable, Sendable, Identifiable {
+    case hardDisk(DiskSlot)
+    /// The CD-ROM drive, in IDE unit unit.
+    case cd(unit: Int)
+
+    public var id: Self { self }
 }

@@ -32,13 +32,15 @@ struct MachinePane: View {
                 }
                 if catalog.cpuPresets.isEmpty {
                     // The PC-9801 machine: the 80286, or the V30 that DIP
-                    // switch 3-8 selects (CoreCatalog.selectsV30) [D9].
-                    Picker("CPU", selection: v30Binding) {
+                    // switch SW3-8 selects (MachineSettings.selectsV30) [D9];
+                    // the pane's Restore Defaults restores that switch.
+                    // (The same label as the PC-9821 machine's CPU type.)
+                    Picker("CPU type", selection: $editor.settings.selectsV30) {
                         Text("Intel 80286").tag(false)
                         Text("NEC V30 (untested)").tag(true)
                     }
-                    if CoreCatalog.selectsV30(dipSwitches: editor.settings[bytes: "DIPswtch"]) {
-                        MachineTypeNote("NP2A has not been tested with the V30. With it the machine has no extended memory (DIP switch 3-8).",
+                    if editor.settings.selectsV30 {
+                        MachineTypeNote("NP2A has not been tested with the V30. With the V30 there is no extended memory (DIP switch SW3-8).",
                                         symbol: "exclamationmark.triangle")
                     }
                 } else {
@@ -89,7 +91,7 @@ struct MachinePane: View {
                         }
                     }
                 }
-                .unavailableRow(CoreCatalog.selectsV30(dipSwitches: editor.settings[bytes: "DIPswtch"]),
+                .unavailableRow(editor.settings.selectsV30,
                                 help: Text("With the V30 the machine has no extended memory."))
             }
             Section("Start-up") {
@@ -167,18 +169,6 @@ struct MachinePane: View {
     // MARK: CPU type
 
     private var hasPCI: Bool { catalog.availability(of: "USE98PCI") == .live }
-
-    /// The PC-9801 machine's CPU: DIP switch 3-8 (DIPswtch byte 2, bit 7)
-    /// selects the V30.
-    private var v30Binding: Binding<Bool> {
-        Binding(get: { CoreCatalog.selectsV30(dipSwitches: editor.settings[bytes: "DIPswtch"]) },
-                set: { on in
-                    var bytes = editor.settings[bytes: "DIPswtch"]
-                    guard bytes.count > 2 else { return }
-                    bytes[2] = on ? bytes[2] | 0x80 : bytes[2] & ~0x80
-                    editor.settings[bytes: "DIPswtch"] = bytes
-                })
-    }
 
     /// The preset the edited CPUID settings match: follows every change of
     /// them (Restore Defaults, the Advanced pane) at once.

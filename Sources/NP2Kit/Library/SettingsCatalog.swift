@@ -111,24 +111,51 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
 
     /// Whether every setting of the pane has its default (that of the
     /// settings' machine type; keys its core lacks count as at their
-    /// defaults).
+    /// defaults), the V30 switch included where the pane shows it.
     @MainActor
     public func isAtDefaults(_ settings: MachineSettings, _ preferences: AppPreferences) -> Bool {
-        settings.keysDifferingFromDefaults(coreKeys).isEmpty && preferences.isAtDefaults(preferenceKeys)
+        settings.keysDifferingFromDefaults(coreKeys).isEmpty && !v30SwitchDiffers(settings)
+            && preferences.isAtDefaults(preferenceKeys)
     }
 
     /// Whether restoring the defaults changes a setting that takes effect
     /// only at the next reset; the Settings window asks before it does that.
     public func restoreTakesEffectAtReset(_ settings: MachineSettings) -> Bool {
         !settings.keysDifferingFromDefaults(resetKeys).isEmpty
+            || (v30SwitchDiffers(settings) && MachineSettings.takesEffectAtReset(Self.dipSwitchesKey))
     }
 
     /// Sets the pane's settings and preferences to their defaults. The
     /// caller writes settings to the core (MachineSettings.changes(from:)).
     @MainActor
     public func restoreDefaults(_ settings: inout MachineSettings, _ preferences: AppPreferences) {
+        let v30 = v30SwitchDiffers(settings)
         settings = settings.restoringDefaults(of: coreKeys)
+        if v30 {
+            settings.selectsV30 = MachineSettings.defaults(settings.kind).selectsV30
+        }
         preferences.restoreDefaults(preferenceKeys)
+    }
+
+    // MARK: The V30 switch
+
+    /// The DIP switches, which the Advanced pane owns as a whole.
+    static let dipSwitchesKey = "DIPswtch"
+
+    /// Whether the pane shows DIP switch SW3-8, the V30 switch
+    /// (MachineSettings.selectsV30), as a control of its own: the Machine
+    /// pane's CPU choice in a machine type without CPU type presets (the
+    /// PC-9801 machine: the 80286 or the V30). The switch is one bit of
+    /// DIPswtch, which the Advanced pane owns: the Machine pane's Restore
+    /// Defaults restores that bit, and no other.
+    public func showsV30Switch(in kind: CoreKind) -> Bool {
+        self == .machine && CoreCatalog(kind).cpuPresets.isEmpty && CoreCatalog(kind).has(Self.dipSwitchesKey)
+    }
+
+    /// Whether the pane shows the V30 switch and it differs from the
+    /// default.
+    func v30SwitchDiffers(_ settings: MachineSettings) -> Bool {
+        showsV30Switch(in: settings.kind) && settings.selectsV30 != MachineSettings.defaults(settings.kind).selectsV30
     }
 
     /// The pane that owns a core setting, or nil for one no pane shows

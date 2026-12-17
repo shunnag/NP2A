@@ -230,8 +230,8 @@ struct StatusBarRow: View {
     }
 }
 
-/// The machine type NP2A runs, as a small badge (Settings > Machine and
-/// Machine > Machine Type change it).
+/// The mode NP2A runs, as a small badge (Settings > Machine and Machine >
+/// Machine Mode change it).
 struct MachineTypeItem: View {
     let name: String
 
@@ -243,9 +243,9 @@ struct MachineTypeItem: View {
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
             .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.tertiary, lineWidth: 1))
-            .help(Text("Machine type: \(name). Change it in Settings > Machine or the Machine menu.",
-                       comment: "Tooltip of the status bar's machine type badge. Argument: PC-9821 or PC-9801"))
-            .accessibilityLabel(Text("Machine type: \(name)", comment: "VoiceOver label of the status bar's machine type badge"))
+            .help(Text("Machine mode: \(name). Change it in Settings > Machine or the Machine menu.",
+                       comment: "Tooltip of the status bar's mode badge. Argument: PC-9821 or PC-9801"))
+            .accessibilityLabel(Text("Machine mode: \(name)", comment: "VoiceOver label of the status bar's mode badge. Argument: PC-9821 or PC-9801"))
     }
 }
 

@@ -85,9 +85,11 @@ struct AppCommands: Commands {
             .disabled(model.isFullScreen)
         }
         CommandMenu("Machine") {
-            // Asks first while a machine runs (AppModel.chooseMachineType).
-            Picker("Machine Type", selection: Binding(get: { model.machineType },
-                                                      set: { model.chooseMachineType($0) })) {
+            // Asks first while a machine runs (AppModel.chooseMachineType),
+            // on the main window. (A menu shows the mode that runs each time
+            // it opens, so a question cancelled leaves nothing to put back.)
+            Picker("Machine Mode", selection: Binding(get: { model.machineType },
+                                                      set: { kind in Task { await model.chooseMachineType(kind) } })) {
                 ForEach(CoreKind.allCases, id: \.self) { kind in
                     Text(verbatim: kind.displayName).tag(kind)
                 }
