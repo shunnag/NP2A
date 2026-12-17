@@ -1,0 +1,46 @@
+Subject: sound/sound.c: room for 32 sound streams instead of 16
+Upstream-Status: not reported (draft: Docs/upstream-reports/5-stream-table-full.md)
+Since: NP2kai 1528c896 (2017-06-21, "first commit"; from Neko Project II)
+
+What: STREAM_CBMAX, the number of entries in the mixer's table of stream
+callbacks, goes from 16 to 32. Nothing else depends on it: the table is
+static to this file, no buffer is sized by it, state files do not hold it,
+and the mixing loops walk the registered entries only, so a configuration
+that registered 16 streams or fewer mixes the same streams in the same
+order as before. The table grows by 256 bytes (16 entries of two pointers).
+
+Why: sound_streamregist() silently ignores a stream when the table is full,
+and without fmgen PX2 (SNDboard 50h) nearly fills it by itself: 15 streams,
+for its five OPNAs (PSG, FM, rhythm and ADPCM as each chip has them:
+4 + 4 + 1 + 1 + 4) and the 86's PCM. A PC-9821 core registers the IDE CD-DA
+stream before the board, so the table was full and the beeper, registered
+after the board, was never mixed: no beep on PX2, at any reset or load.
+Streams registered later still were dropped as well: NP2A's MIDI
+synthesizers (MPU-PC98II, S-MPU ports A and B) were silent on PX2 in both
+machine types, and on the 86 + 118 + Sound Blaster 16 (46h, 12 streams of
+its own) the S-MPU's port B was the 17th stream. Seen in NP2A's tests
+(Tests/NP2KitTests: MIDITests.everySoundBoardMixesMIDI and
+StateSaveSoundTests.everyBoardSoundsAfterSavesAndLoad) and in NP2A issue #3.
+
+The most streams NP2A registers, the same at a reset and after a state
+load: PX2 without fmgen, 20 in PC-9821 mode (CD-DA, 15, beeper, three MIDI
+ports) and 19 in PC-9801 mode (no IDE); then 86 + 118 + SB16 without fmgen,
+17 and 16. With fmgen no board takes more than 12. Upstream's SDL and wx
+ports can add the seek and relay sounds (SUPPORT_SWSEEKSND,
+SUPPORT_SWWABRLYSND), a VERMOUTH synthesizer per MIDI port and JAST SOUND,
+up to about 23. 32 leaves room above both.
+
+--- a/sound/sound.c
++++ b/sound/sound.c
+@@ -18,7 +18,10 @@
+ 	SOUNDCFG	soundcfg;
+ 
+ 
+-#define	STREAM_CBMAX	16
++// sound_streamregist() ignores streams beyond this many. Some configurations
++// need more than 16: PX2 without fmgen registers 15 streams of its own, beside
++// the CD-DA, the beep, the seek and relay sounds and the MIDI synthesizers.
++#define	STREAM_CBMAX	32
+ 
+ typedef struct {
+ 	void	*hdl;

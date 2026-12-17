@@ -346,7 +346,11 @@ extension BootTests {
 
         /// Every sound board: the beeper, which is bound after the board's
         /// own sources, sounds as before after saves, and resumes at once
-        /// after a load (which binds every source twice).
+        /// after a load (which binds every source twice). PX2 without fmgen
+        /// included: its five OPNAs and its PCM take 15 streams, with the
+        /// IDE CD-DA stream before them (PC-9821) all 16 of upstream's
+        /// table, which left the beeper out (STREAM_CBMAX in sound/sound.c,
+        /// 32 with Patches/NP2kai/0003).
         @Test(arguments: CoreKind.allCases) func everyBoardSoundsAfterSavesAndLoad(kind: CoreKind) throws {
             for fmgen in Self.fmgenChoices {
                 let base = try BootTests.makeBaseDirectory()
@@ -372,13 +376,6 @@ extension BootTests {
                     try core.loadState(from: state)
                     let afterLoad = Self.measure(core)
                     let context = "board \(String(format: "%02X", board.id)) \(board.name), fmgen \(fmgen ? "on" : "off"), \(kind)"
-                    // Without fmgen, the five OPNAs and the PCM of PX2 (with
-                    // the IDE CD-DA stream) fill the core's table of 16
-                    // streams (STREAM_CBMAX, sound/sound.c), so the beeper,
-                    // registered last, is left out at every reset and load.
-                    if board.id == 0x50 && !fmgen {
-                        continue
-                    }
                     #expect(Self.peak(before) > 0, "\(context): silent before the saves")
                     for (step, capture) in [("the saves", afterSaves), ("the load", afterLoad)] {
                         #expect(Self.same(Self.peak(capture), as: Self.peak(before)),

@@ -198,6 +198,7 @@ MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザ�
 
 1. `0001-opna-reset-fmgen-leak.patch`（`sound/opna.c`）：`opna_reset()`のNULLの判定が逆になっていて、fmgenを有効にしたマシンをリセットするたびに、リセットしたチップごとにfmgenのOPNA（360,448バイト）がリークしていました。
 2. `0002-opl3-bind-one-generator-with-mame.patch`（`sound/opl3.c`）：PC-9801-118、Sound Blaster 16、Multimedia OrchestraのOPL3は、MAMEのYMF262のエミュレーションのほかに、キー表示のために組み込まれるNP2自身のOPLジェネレーターでも同時に鳴っていました。このパッチで鳴るのはYMF262だけになり、ステートを読み込むと持続中の音の音量が変わる問題もなくなります。その代わり、これらのボードのOPL3の音は以前より小さくなります。取り除いたジェネレーターの音量はどのボードでも同じで、YMF262の音量はボードによって違うため、下がり方もボードによって違います（同じテスト音のピークで、PC-9801-118は約2.3 dB、Sound Blaster 16は約3.9 dB、Multimedia Orchestraは約10.4 dB）。アップストリームのWindows版はYMF262だけを鳴らし、SDL版、libretro版、wx版、X版は2つとも鳴らします（固定しているリビジョンで確認）。Sound OrchestraのOPL（YM3812、Y8950）は、NP2のOPLジェネレーターだけで鳴るので変わりません。
+3. `0003-sound-room-for-32-streams.patch`（`sound/sound.c`）：ミキサーに登録できる音声ストリームの数（`STREAM_CBMAX`）を16から32に増やします。上限を超えたストリームは、何も知らせずに無視されます。fmgenを無効にしたPX2はボードだけで15本を登録するため、IDEのCD-DAのストリームが先に登録されるPC-9821モードでは表が埋まり、ビープ音が鳴りませんでした。MIDI（MPU-PC98II、S-MPUのポートAとB）も両方のモードで鳴らず、PC-9801-86 + 118 + Sound Blaster 16（fmgen無効）ではS-MPUのポートBが外れていました。NP2Aが登録するストリームは、最も多いPC-9821モードのPX2（fmgen無効、MIDIポート3つ）でも20本です。登録の順序は変わらないため、16本以下の構成の音は以前と同じです。MIDIは今も最後に登録するので、表がいっぱいになることがあっても外れるのはMIDIだけで、MIDIの状態の`dropped`に表示されます。
 
 アップストリームへの報告の下書き（英語、まだ提出していません）は`Docs/upstream-reports`にあります。
 

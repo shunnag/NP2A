@@ -286,6 +286,7 @@ let upstreamSources: [String] = [
 let patchedSources: Set<String> = [
     "sound/opl3.c",
     "sound/opna.c",
+    "sound/sound.c",
 ]
 // END NP2A-PATCHED-SOURCES
 

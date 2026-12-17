@@ -91,10 +91,13 @@ void soundmng_reset(void)
  * The port's own sound sources: the MIDI ports' synthesizers
  * (np2a_midi_bind_streams). They are registered here and nowhere else, after
  * the core's sources, so MIDI is always last in the core's table. The table
- * holds at most 16 streams and silently drops any beyond that: when a
- * combination of sound boards fills it, the stream that is dropped is MIDI,
- * on every path alike, never a source of the emulated machine (the MIDI
- * status reports it as dropped).
+ * silently drops any stream beyond its size (STREAM_CBMAX in sound/sound.c):
+ * 32 with Patches/NP2kai/0003, which every configuration fits (20 at most:
+ * PX2 without fmgen in PC-9821 mode, with all three MIDI ports); upstream's
+ * 16 left MIDI out on PX2 and on the 86 + 118 + SB16 without fmgen. Should a
+ * combination of sound boards ever fill it, the stream that is dropped is
+ * MIDI, on every path alike, never a source of the emulated machine (the
+ * MIDI status reports it as dropped).
  */
 void np2a_sound_bind_host_streams(void)
 {

@@ -628,34 +628,24 @@ extension BootTests {
         }
 
         /// 20: every sound board leaves room for MIDI in the core's table of
-        /// 16 streams, except the combinations listed: there MIDI, registered
-        /// last, is the stream that is dropped (STREAM_CBMAX, sound/sound.c).
-        @Test func everySoundBoardMixesMIDI() throws {
-            /// The ports dropped on a board: the table is full before MIDI.
-            func expectedDropped(board: UInt8, fmgen: Bool) -> Set<MIDIStatus.Port> {
-                // Without fmgen: PX2's five OPNAs and its PCM, the IDE CD-DA
-                // stream and the beeper already fill the table
-                // (StateSaveSoundTests.everyBoardSoundsAfterSavesAndLoad).
-                if !fmgen && board == 0x50 {
-                    return Set(MIDIStatus.Port.allCases)
-                }
-                // The 86, the 118 and the Sound Blaster 16 together leave room
-                // for two of the three ports: the S-MPU's port B is dropped.
-                // (Before Patches/NP2kai/0002 the core's own OPL generator
-                // took a stream for each of the two OPL3s as well, and all
-                // three were dropped.)
-                if !fmgen && board == 0x46 {
-                    return [.smpuB]
-                }
-                return []
-            }
-            let fmgenChoices = EmulatorCore.hasFeature(.fmgen, kind: .pc9821) ? [false, true] : [false]
-            var positives = 0
+        /// streams, in both machine types and with fmgen on and off: no port
+        /// is dropped, and a note sent to the MPU-PC98II and one sent to the
+        /// S-MPU's port A each sound, at their pitch. Port B is muted while a
+        /// SoundFont is chosen (smpu) and UART mode cannot address it, so for
+        /// B only its stream is checked: registered, mixed and not dropped.
+        /// The table holds 32 streams (STREAM_CBMAX in sound/sound.c,
+        /// Patches/NP2kai/0003); upstream's 16 left MIDI out without fmgen on
+        /// PX2 (every port) and on the 86 + 118 + Sound Blaster 16 (port B).
+        /// MIDI is still registered last: should a configuration ever fill
+        /// the table, MIDI is the stream left out (and reported as dropped),
+        /// never a source of the emulated machine.
+        @Test(arguments: CoreKind.allCases) func everySoundBoardMixesMIDI(kind: CoreKind) throws {
+            let fmgenChoices = EmulatorCore.hasFeature(.fmgen, kind: kind) ? [false, true] : [false]
             for fmgen in fmgenChoices {
                 let base = try BootTests.makeBaseDirectory()
                 defer { try? FileManager.default.removeItem(at: base) }
-                let core = try EmulatorCore(configuration: AudioRateTests.configuration(base: base, rate: 44_100), kind: .pc9821)
-                if EmulatorCore.hasFeature(.fmgen, kind: .pc9821) {
+                let core = try EmulatorCore(configuration: AudioRateTests.configuration(base: base, rate: 44_100), kind: kind)
+                if EmulatorCore.hasFeature(.fmgen, kind: kind) {
                     try core.setSetting("USEFMGEN", to: fmgen ? "true" : "false")
                 }
                 try core.setSetting("USEMPU98", to: "true")
@@ -663,23 +653,30 @@ extension BootTests {
                 // The S-MPU apart from the MPU-PC98II (E0D0h): E4D0h.
                 try core.setSetting("opt_SMPU", to: "92")
                 try core.setSetting("sf2_file", to: Self.soundFont(in: base).path)
-                for board in CoreCatalog(.pc9821).soundBoards {
+                for board in CoreCatalog(kind).soundBoards {
                     try core.setSetting("SNDboard", to: String(board.id, radix: 16))
                     core.reset()
-                    _ = AudioRateTests.capture(core, frames: 30)
-                    let context = "board \(String(format: "%02X", board.id)) \(board.name), fmgen \(fmgen ? "on" : "off")"
+                    _ = AudioRateTests.capture(core, frames: Self.settle)
+                    let context = "board \(String(format: "%02X", board.id)) \(board.name), fmgen \(fmgen ? "on" : "off"), \(kind)"
                     let debug = try core.debugMIDI()
                     #expect(debug.livenessFrames > 0 && debug.streamFrames >= debug.livenessFrames, "\(context)")
+                    #expect(debug.units.allSatisfy { $0.registered && $0.mixed },
+                            "\(context): registered \(debug.units.map(\.registered)), mixed \(debug.units.map(\.mixed))")
                     let status = try core.midiStatus()
                     #expect(status.boards == Set(MIDIStatus.Port.allCases), "\(context)")
-                    let expected = expectedDropped(board: board.id, fmgen: fmgen)
-                    #expect(status.dropped == expected, "\(context): dropped \(status.dropped.map(\.rawValue).sorted())")
-                    if !expected.isEmpty {
-                        positives += 1
+                    #expect(status.dropped.isEmpty, "\(context): dropped \(status.dropped.map(\.rawValue).sorted())")
+                    for (unit, data, command) in [(0, Self.mpuData, Self.mpuCommand), (1, Self.smpuData, Self.smpuCommand)] {
+                        try Self.send(core, Self.noteOn, data: data, command: command)
+                        let capture = AudioRateTests.capture(core, frames: 20)
+                        let voices = try core.debugMIDI().units.map(\.voices)
+                        #expect(voices[unit] == 1 && voices.reduce(0, +) == 1, "\(context): unit \(unit), voices \(voices)")
+                        let hz = capture.frequency(from: 2, to: 19)
+                        #expect(Self.isA4(hz), "\(context): unit \(unit) at \(hz.map { String(format: "%.2f Hz", $0) } ?? "silence")")
+                        try Self.send(core, [0x80, Self.a4Note, 0x00], data: data, command: command)
+                        _ = AudioRateTests.capture(core, frames: 10)
                     }
                 }
             }
-            #expect(positives > 0)
         }
 
         /// 21: real-time bytes between the bytes of a message neither break

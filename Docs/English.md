@@ -796,6 +796,18 @@ The current patches:
    Windows build plays the YMF262 alone; its SDL, libretro, wx and X builds
    play both (as of the pinned revision). The Sound Orchestra's OPL (YM3812,
    Y8950), for which NP2's generator is the only one, is unchanged.
+3. `0003-sound-room-for-32-streams.patch` (`sound/sound.c`): the mixer
+   takes 32 sound streams (`STREAM_CBMAX`) instead of 16; a stream beyond
+   the limit is ignored without notice. Without fmgen, PX2 registers 15
+   streams by itself, so in PC-9821 mode, where the IDE CD-DA stream is
+   registered first, the table was full and the beeper did not sound. MIDI
+   (MPU-PC98II, S-MPU ports A and B) was silent in both modes, and on the
+   PC-9801-86 + 118 + Sound Blaster 16 without fmgen the S-MPU's port B was
+   left out. NP2A registers 20 streams at most (PC-9821 mode, PX2 without
+   fmgen, all three MIDI ports). The order of registration is unchanged, so
+   configurations of 16 streams or fewer sound as before. MIDI is still
+   registered last: should the table ever fill up, MIDI is what is left
+   out, and the MIDI status reports it (`dropped`).
 
 Drafts of the reports for upstream (English, not filed yet) are in
 `Docs/upstream-reports`.
