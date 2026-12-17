@@ -1,0 +1,220 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.01569,0.67059,0.98431,1.00000",
+          "srgb:0.20392,0.19608,0.80784,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.06275,0.10196,0.26275,1.00000",
+          "srgb:0.07059,0.07451,0.20784,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "tinted",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.59216,0.59216,0.59216,1.00000",
+          "srgb:0.20784,0.20784,0.20784,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "04   Paws",
+      "layers": [
+        {
+          "name": "09   Right paw",
+          "image-name-specializations": [
+            {
+              "value": "09-PawRight.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "09-PawRight-Dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "09-PawRight.png"
+            }
+          ],
+          "glass": true
+        },
+        {
+          "name": "08   Left paw",
+          "image-name-specializations": [
+            {
+              "value": "08-PawLeft.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "08-PawLeft-Dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "08-PawLeft.png"
+            }
+          ],
+          "glass": true
+        }
+      ],
+      "lighting": "individual",
+      "blur-material": 0,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.15
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "03   Neko",
+      "layers": [
+        {
+          "name": "07   Neko",
+          "image-name-specializations": [
+            {
+              "value": "07-Neko.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "07-Neko-Dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "07-Neko.png"
+            }
+          ],
+          "glass": true
+        },
+        {
+          "name": "06   Contact",
+          "image-name": "06-Contact.png",
+          "glass": false,
+          "opacity-specializations": [
+            {
+              "value": 0.86
+            },
+            {
+              "appearance": "dark",
+              "value": 0.86
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.75
+            }
+          ]
+        }
+      ],
+      "lighting": "individual",
+      "blur-material": 0,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.2
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "02   PC-9801DA",
+      "layers": [
+        {
+          "name": "05   Wave grille",
+          "image-name": "05-Grille-DA.png",
+          "glass": false
+        },
+        {
+          "name": "04   NP2",
+          "image-name": "04-Plate-DA.png",
+          "glass": false
+        },
+        {
+          "name": "03   3.5 inch drives",
+          "image-name": "03-Drives-DA.png",
+          "glass": false
+        },
+        {
+          "name": "02   Ivory enclosure",
+          "image-name": "02-Enclosure-DA.png",
+          "glass": true
+        }
+      ],
+      "lighting": "combined",
+      "blur-material": 0,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "01   Sky",
+      "layers": [
+        {
+          "name": "01   Skylight",
+          "image-name-specializations": [
+            {
+              "value": "01-Skylight.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "01-Skylight-Dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "01-Skylight.png"
+            }
+          ],
+          "glass": false,
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0.85
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.48
+            }
+          ]
+        }
+      ],
+      "lighting": "combined",
+      "blur-material": 0,
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

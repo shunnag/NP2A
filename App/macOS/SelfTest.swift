@@ -744,6 +744,7 @@ enum SelfTest {
         report["settingsPanes"] = await settingsPanesCheck(session, failures: &failures)
         report["boardSheets"] = await boardSheetsCheck(session, failures: &failures)
         report["menus"] = await menuCheck(failures: &failures)
+        report["appIcon"] = await appIconCheck(output: options.output, failures: &failures)
         // Last: it resets the machine.
         report["hardDiskMessage"] = await hardDiskMessageCheck(session, base: base, failures: &failures)
 
@@ -1268,6 +1269,182 @@ enum SelfTest {
 
     /// The app's model, for the menu check (the menus are built from it).
     static var appModel: AppModel?
+
+    /// The app icons: the bundle declares Neko98-Ra43 as its icon, the asset
+    /// catalog holds the three Icon Composer icons, and each icon's light and
+    /// dark artwork loads, covers the icon's shape and differs from the other.
+    /// Then the Dock tile (DockIcon): each alternate shows the artwork for
+    /// the app's appearance and follows a change of it (NSApp.appearance,
+    /// set here for the app only), and the reset goes back to the bundle's
+    /// icon. The self-test has no Dock tile (its activation policy is
+    /// prohibited), so nothing shows. Writes the artwork (256 px) and the
+    /// system's rendering of the app's icon (512 and 32 px) as PNGs into the
+    /// output directory.
+    private static func appIconCheck(output: URL, failures: inout [String]) async -> [String: Any] {
+        var report: [String: Any] = [:]
+        func fail(_ message: String) {
+            failures.append("appIcon: \(message)")
+        }
+        func writePNG(_ bitmap: NSBitmapImageRep, _ name: String) -> String? {
+            let url = output.appending(path: name)
+            guard let png = bitmap.representation(using: .png, properties: [:]), (try? png.write(to: url)) != nil else {
+                fail("\(name) not written")
+                return nil
+            }
+            return url.path
+        }
+        let info = Bundle.main.infoDictionary ?? [:]
+        let iconName = info["CFBundleIconName"] as? String
+        report["CFBundleIconName"] = iconName ?? "missing"
+        report["CFBundleIconFile"] = info["CFBundleIconFile"] as? String ?? "missing"
+        if iconName != AppIcon.bundleIcon.rawValue {
+            fail("CFBundleIconName is \(iconName ?? "missing"), not \(AppIcon.bundleIcon.rawValue)")
+        }
+
+        var icons: [String: Any] = [:]
+        for icon in AppIcon.allCases {
+            var entry: [String: Any] = [:]
+            if let compiled = icon.compiledImage {
+                entry["compiledSizes"] = compiled.representations.map(\.pixelsWide)
+            } else {
+                fail("\(icon.rawValue) is not in the asset catalog")
+            }
+            var bitmaps: [NSBitmapImageRep] = []
+            for dark in [false, true] {
+                let variant = dark ? "dark" : "light"
+                guard let image = icon.image(dark: dark) else {
+                    fail("\(icon.rawValue) \(variant): no image")
+                    continue
+                }
+                let bitmap = iconBitmap(image, pixels: 256)
+                let coverage = (iconCoverage(bitmap) * 1000).rounded() / 1000
+                var variantReport: [String: Any] = [
+                    "sizes": image.representations.map(\.pixelsWide), "coverage": coverage,
+                ]
+                // The icon's rounded square alone covers some 60 % of the canvas.
+                if coverage < 0.5 {
+                    fail("\(icon.rawValue) \(variant): only \(coverage) of the canvas is drawn")
+                }
+                variantReport["png"] = writePNG(bitmap, "icon-\(icon.rawValue)-\(variant).png")
+                entry[variant] = variantReport
+                bitmaps.append(bitmap)
+            }
+            if bitmaps.count == 2, sameBitmaps(bitmaps[0], bitmaps[1]) {
+                fail("\(icon.rawValue): the light and the dark image are the same")
+            }
+            icons[icon.rawValue] = entry
+        }
+        report["icons"] = icons
+
+        // The system's rendering of the app's icon: not the generic one.
+        let systemIcon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        report["systemIcon"] = [512, 32].compactMap { pixels in
+            writePNG(iconBitmap(systemIcon, pixels: pixels), "bundle-icon-\(pixels).png")
+        }
+        if sameBitmaps(iconBitmap(systemIcon, pixels: 64),
+                       iconBitmap(NSWorkspace.shared.icon(for: .applicationBundle), pixels: 64)) {
+            fail("the system shows the generic application icon for the app")
+        }
+
+        // The Dock tile.
+        let dock = DockIcon.shared
+        func tile() -> NSBitmapImageRep {
+            iconBitmap(NSApp.applicationIconImage, pixels: 256)
+        }
+        let bundleTile = tile()
+        var dockReport: [String: Any] = [:]
+        for icon in AppIcon.allCases where icon != AppIcon.bundleIcon {
+            var seen: [String: Any] = [:]
+            for name in [NSAppearance.Name.aqua, .darkAqua] {
+                NSApp.appearance = NSAppearance(named: name)
+                if name == .aqua {
+                    dock.show(icon)
+                }
+                let dark = name == .darkAqua
+                // AppKit keeps its own 512-point copy of the image, so the
+                // tile need not match the artwork's pixels exactly: it must be
+                // close to the expected artwork and closer to it than to the
+                // other one.
+                let expected = icon.image(dark: dark).map { iconBitmap($0, pixels: 256) }
+                let other = icon.image(dark: !dark).map { iconBitmap($0, pixels: 256) }
+                var shown = false
+                var difference: Double?
+                var otherDifference: Double?
+                for _ in 0..<20 {
+                    if dock.icon == icon, dock.showsDarkArtwork == dark, let expected, let other {
+                        let shownTile = tile()
+                        let near = meanDifference(shownTile, expected)
+                        let far = meanDifference(shownTile, other)
+                        difference = (near * 100).rounded() / 100
+                        otherDifference = (far * 100).rounded() / 100
+                        shown = near < 4 && near < far
+                    }
+                    if shown { break }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                seen[dark ? "dark" : "light"] = [
+                    "shown": shown, "meanDifference": difference ?? -1,
+                    "meanDifferenceFromTheOther": otherDifference ?? -1,
+                ]
+                if !shown {
+                    fail("Dock tile: \(icon.rawValue) in the \(dark ? "dark" : "light") appearance does not show its \(dark ? "dark" : "light") image")
+                }
+            }
+            dockReport[icon.rawValue] = seen
+        }
+        dock.reset()
+        NSApp.appearance = nil
+        let reset = dock.icon == AppIcon.bundleIcon && dock.showsDarkArtwork == nil && sameBitmaps(tile(), bundleTile)
+        dockReport["reset"] = reset
+        if !reset {
+            fail("Dock tile: the reset does not show the bundle's icon")
+        }
+        report["dockTile"] = dockReport
+        return report
+    }
+
+    /// `image` drawn into a square bitmap of `pixels` pixels.
+    private static func iconBitmap(_ image: NSImage, pixels: Int) -> NSBitmapImageRep {
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
+                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                      colorSpaceName: .deviceRGB, bytesPerRow: pixels * 4, bitsPerPixel: 32)!
+        bitmap.size = NSSize(width: pixels, height: pixels)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+        NSGraphicsContext.restoreGraphicsState()
+        return bitmap
+    }
+
+    /// The share of the bitmap's pixels that are not transparent.
+    private static func iconCoverage(_ bitmap: NSBitmapImageRep) -> Double {
+        guard let data = bitmap.bitmapData else { return 0 }
+        let count = bitmap.pixelsWide * bitmap.pixelsHigh
+        var drawn = 0
+        for pixel in 0..<count where data[pixel * 4 + 3] != 0 {
+            drawn += 1
+        }
+        return Double(drawn) / Double(count)
+    }
+
+    /// The mean difference of two bitmaps' channels (0-255); infinity when
+    /// their sizes differ.
+    private static func meanDifference(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Double {
+        guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerRow == b.bytesPerRow,
+              let da = a.bitmapData, let db = b.bitmapData else { return .infinity }
+        let count = a.bytesPerRow * a.pixelsHigh
+        var sum = 0
+        for index in 0..<count {
+            sum += abs(Int(da[index]) - Int(db[index]))
+        }
+        return Double(sum) / Double(count)
+    }
+
+    private static func sameBitmaps(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Bool {
+        guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerRow == b.bytesPerRow,
+              let da = a.bitmapData, let db = b.bitmapData else { return false }
+        return memcmp(da, db, a.bytesPerRow * a.pixelsHigh) == 0
+    }
 
     /// Lays out the main window's content (ScreenWithStatusBar with the
     /// screen view and a status bar, as in the window) in a window with a

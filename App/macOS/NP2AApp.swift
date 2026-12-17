@@ -78,6 +78,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Xcode runs the app to host its previews: the machine must not start
         // there, as it would open the configured disks and images.
         guard !Self.isPreviewHost else { return }
+        #if DEBUG
+        // Debug builds only: -NP2ADockIcon Neko98-RA2 (or Neko98-DAU2) shows
+        // that icon on the Dock tile while the app runs, to try the run-time
+        // icons before the PC-9801 mode exists.
+        if let name = UserDefaults.standard.string(forKey: "NP2ADockIcon"), let icon = AppIcon(rawValue: name) {
+            DockIcon.shared.show(icon)
+        }
+        #endif
         Task { await model.start() }
     }
 

@@ -216,6 +216,19 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   Settings > Machine > FPU lists the DOSBox types as not included in this
   build (only Berkeley SoftFloat is compiled), and builds with
   `NP2A_SB16=0` list the Sound Blaster 16 boards as not included.
+- **App icon:** NP2A's icon is the PC-9821 one, drawn after the
+  PC-9821Ra43 (the Icon Composer file `App/macOS/Neko98-Ra43.icon`).
+  Finder, Launchpad and the Dock while NP2A is not running always show it,
+  in the icon style chosen in System Settings. For the PC-9801 mode, which
+  does not exist yet, the app also carries the PC-9801RA2 icon
+  (`Neko98-RA2.icon`) and, for a newer machine's configuration, the
+  PC-9801DA/U2 icon (`Neko98-DAU2.icon`) as alternate app icons; nothing
+  shows them yet. The Dock tile of a running NP2A shows them as static
+  pictures for the light or dark appearance (white cat or black cat; the
+  icon packages' Legacy `.icns`), because macOS has no public way to draw
+  an alternate icon in the current icon style. Debug builds started with
+  `-NP2ADockIcon Neko98-RA2` (or `Neko98-DAU2`) show that icon on the Dock
+  tile while they run.
 
 ### ROM files
 
@@ -309,6 +322,16 @@ After the run the self-test also checks, never with the user's preferences:
   checked).
 - `keyMapping`: some Mac key codes on JIS and ANSI keyboards must map to
   the expected PC-98 keys, and releasing all keys must release them.
+- `appIcon`: the bundle's icon (`CFBundleIconName`) must be Neko98-Ra43,
+  the asset catalog must hold the three Icon Composer icons, and each
+  icon's light and dark pictures must load, cover the icon's shape and
+  differ. Then the Dock tile code shows each PC-9801 icon with the app's
+  appearance set to light and to dark (for the app only; the self-test has
+  no Dock tile, so nothing appears) and must show the matching picture, and
+  its reset must bring back the bundle's icon. The pictures (256 px,
+  `icon-<name>-light.png` and `-dark.png`) and the system's rendering of
+  the app's icon (`bundle-icon-512.png`, `bundle-icon-32.png`) are
+  written to the output directory.
 
 `statusBar` also reports `firstLaunchCentred`: the window placement of the
 first launch must be the middle of the screen.
@@ -498,10 +521,12 @@ switches at their defaults (the app always has MIDI output).
   renderer and the SwiftUI screen view), `Audio`, `Input` (keyboard, mouse,
   game controllers) and `Library` (ROM folder, bookmarks, settings).
 - `Sources/np2a-headless`: the headless command-line tool (macOS).
-- `App/macOS`, `NP2A.xcodeproj`: the Mac app.
+- `App/macOS`, `NP2A.xcodeproj`: the Mac app. `App/macOS/*.icon` are the
+  app icons (Icon Composer files); `App/macOS/Assets.xcassets/LegacyIcons`
+  holds each icon's static light and dark pictures (`.icns`) for the Dock
+  tile of the running app.
 - `Tests/NP2KitTests`: the package tests (Swift Testing).
-- `Scripts`: upstream-tracking, licence, settings-map and menu-map checks;
-  `make-app-icon.swift` draws the placeholder app icon.
+- `Scripts`: upstream-tracking, licence, settings-map and menu-map checks.
 - `Notices/fmgen`: fmgen's licence readme and NP2kai's notes, shipped
   unmodified as fmgen requires.
 - `Docs/port-contract.txt`: generated list of what the port layer must provide.
