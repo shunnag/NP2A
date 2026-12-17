@@ -1,0 +1,54 @@
+Subject: sound/opl3.c: with USE_MAME, do not mix NP2's OPL generator for YMF262 boards
+Upstream-Status: not reported (draft: Docs/upstream-reports/2-opl3-bind-two-generators.md)
+
+What: opl3_bind() registers NP2's own OPL generator (oplgen) as a sound
+stream for every board. With USE_MAME the YMF262 boards (PC-9801-118, Sound
+Blaster 16, Multimedia Orchestra) register the MAME YMF262 as their stream
+and call opl3_bind() "for the key display" only, so both generators were
+mixed. Now oplgen is a stream only for chips without OPL3 capability: the
+Sound Orchestra's YM3812/Y8950, for which it is the only generator.
+
+Upstream: its Windows build compiles windows/ext/opl3.cpp instead of this
+file. That file registers oplgen only #ifndef USE_MAME, so with USE_MAME the
+YMF262 boards play through the MAME generator alone there, as with this
+patch; it registers oplgen for no board at all, the Sound Orchestra
+included, which this patch keeps. Upstream's SDL, libretro and wx builds
+compile this file and mix both generators; its X build's x/ext/opl3.cpp
+registers oplgen for every board as well.
+
+Why: the two generators play the same notes on top of each other (level and
+timbre are not the YMF262's), and a state load restores the YMF262 but
+restarts oplgen with every key off (restore() in this file), so the level
+of a held note changed across a load (peak 20517 before the save, 15826
+after, in Tests/NP2KitTests/StateSaveSoundTests.swift). It also keeps
+oplgen_getpcm(), which reads past the end of oplcfg on that tone
+(AddressSanitizer), off these boards.
+
+Audible: the OPL3 of these three boards is quieter than before, as one
+generator sounds instead of two. oplgen added the same level on every
+board, while the YMF262's own level depends on the board, so the drop does
+too. Peaks of the same test tone (Tests/NP2KitTests/StateSaveSoundTests.swift,
+44.1 kHz) before -> after:
+  PC-9801-118           20517 -> 15826  (about -2.3 dB)
+  Sound Blaster 16      12860 ->  8168  (about -3.9 dB)
+  Multimedia Orchestra   6734 ->  2042  (about -10.4 dB)
+The Sound Orchestra's OPL (4691) is unchanged.
+
+--- a/sound/opl3.c
++++ b/sound/opl3.c
+@@ -94,7 +94,14 @@
+ 	nBaseClock = (cCaps & OPL3_HAS_OPL3) ? 3579545 : 3993600;
+ 
+ 	oplgen_reset(&opl3->oplgen, nBaseClock);
+-	sound_streamregist(&opl3->oplgen, (SOUNDCB)oplgen_getpcm);
++#if defined(USE_MAME)
++	/* A YMF262 board sounds through the MAME generator that its own bind
++	   registers; this one is then fed for the key display only. */
++	if (!(cCaps & OPL3_HAS_OPL3))
++#endif	/* defined(USE_MAME) */
++	{
++		sound_streamregist(&opl3->oplgen, (SOUNDCB)oplgen_getpcm);
++	}
+ 
+ 	restore(opl3);
+ 

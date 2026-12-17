@@ -1,0 +1,254 @@
+#!/bin/bash
+#
+# Scripts/patch-upstream
+#
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#
+# NP2A's local patches for upstream NP2kai. Vendor/NP2kai stays as upstream
+# has it; the patches are Patches/NP2kai/*.patch (applied in the order of
+# their names, each with a header that says what it changes and why), and
+# the patched files are tracked copies under Sources/NP2Core/patched/<path
+# in upstream>, which the two core targets compile instead of the originals
+# (Package.swift, NP2A-PATCHED-SOURCES). This script keeps the three in step:
+#
+#   Scripts/patch-upstream            regenerate the copies from Vendor/NP2kai
+#                                     and the patches (after editing a patch
+#                                     or moving the submodule)
+#   Scripts/patch-upstream --check    write nothing; fail unless
+#       - every patch has its header fields and applies to Vendor/NP2kai
+#         (git apply: no fuzz; moved hunks are accepted and reported);
+#       - every copy is byte for byte "upstream file + patches" with its
+#         directory-relative includes rewritten (see below), and the patched
+#         directory holds nothing else;
+#       - NP2A-PATCHED-SOURCES in Package.swift lists exactly the patched
+#         files, each of them a source that a core compiles (headers and
+#         other included files cannot be patched: a copy cannot shadow them
+#         for every includer), and none of them fmgen's (its licence has
+#         conditions on changed versions: decide those first);
+#       - each copy, compiled where it is, reads the same files as the
+#         original compiled in upstream's tree.
+#
+# A copy is compiled from another directory than the original, so an include
+# of a neighbour by a quoted name (#include "opna.h" in sound/opna.c) would
+# no longer find it. The copy gets such includes rewritten to the path from
+# upstream's root (#include <sound/opna.h>), mechanically and only where the
+# named file exists beside the original; the patches themselves stay plain
+# diffs of upstream files, fit to send upstream.
+#
+# A patch that no longer applies is reported as "conflict", or as "upstream
+# has it" when the reverse patch applies, which means upstream made the same
+# change: retire the patch then (Patches/NP2kai/README.md).
+#
+# Usage: Scripts/patch-upstream [--check] [-v]
+# Exit status: 0 clean, 1 a patch or copy needs attention, 2 setup error.
+
+set -eo pipefail
+
+. "$(dirname "$0")/lib/lists.sh"
+np2a_check_tree
+
+CHECK=0
+VERBOSE=0
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--check) CHECK=1; shift ;;
+	-v) VERBOSE=1; shift ;;
+	-h|--help) sed -n '3,43p' "$0"; exit 0 ;;
+	*) np2a_die "unknown option: $1" ;;
+	esac
+done
+
+PATCHES="$NP2A_ROOT/Patches/NP2kai"
+OUT="$NP2A_PATCHED"
+REQUIRED_FIELDS="Subject Upstream-Status"
+# Upstream paths no patch may touch, as shell patterns, and why.
+REFUSED='sound/fmgen/*|fmgen (cisc) has licence conditions on changed versions; review them before patching it'
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-patch.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+FAIL=0
+fail() {
+	echo "patch-upstream: $*"
+	FAIL=1
+}
+
+# A repository of its own for git apply: inside another work tree git apply
+# would silently skip paths outside the current directory.
+TREE="$TMP/tree"
+git init -q "$TREE"
+# Whatever the user's git configuration says, no line end is converted here.
+printf '* -text\n' > "$TREE/.git/info/attributes"
+: > "$TMP/touched"
+
+# need FILE: copies the upstream FILE into the tree unless a patch before
+# this one already put it there.
+need() {
+	[ -e "$TREE/$1" ] && return 0
+	[ -f "$NP2A_UPSTREAM/$1" ] || return 1
+	mkdir -p "$TREE/$(dirname "$1")"
+	cp "$NP2A_UPSTREAM/$1" "$TREE/$1"
+}
+
+count=0
+for patch in "$PATCHES"/*.patch; do
+	[ -f "$patch" ] || continue
+	count=$((count + 1))
+	name="${patch##*/}"
+	for field in $REQUIRED_FIELDS; do
+		sed '/^diff --git /,$d; /^--- /,$d' "$patch" | grep -q "^$field: ..*" \
+			|| fail "$name: no \"$field:\" line in the header"
+	done
+	if ! git -C "$TREE" apply --numstat "$patch" > "$TMP/numstat" 2> "$TMP/err"; then
+		fail "$name: not a patch git apply can read: $(head -3 "$TMP/err" | tr '\n' ' ')"
+		continue
+	fi
+	cut -f3 "$TMP/numstat" > "$TMP/files"
+	missing=0
+	while IFS= read -r f; do
+		if need "$f"; then
+			echo "$f" >> "$TMP/touched"
+		else
+			fail "$name: conflict: upstream has no $f any more"
+			missing=1
+		fi
+	done < "$TMP/files"
+	[ "$missing" = 0 ] || continue
+	if git -C "$TREE" apply --verbose --whitespace=nowarn "$patch" > "$TMP/log" 2>&1; then
+		if grep -q "offset" "$TMP/log"; then
+			echo "$name: applies, hunks moved (refresh the patch when convenient):"
+			grep "offset" "$TMP/log" | sed 's/^/    /'
+		else
+			[ "$VERBOSE" = 0 ] || echo "$name: applies"
+		fi
+	elif git -C "$TREE" apply --reverse --check --whitespace=nowarn "$patch" > /dev/null 2>&1; then
+		fail "$name: upstream has it: Vendor/NP2kai already contains this change; retire the patch"
+	else
+		fail "$name: conflict: does not apply to Vendor/NP2kai at $(git -C "$NP2A_UPSTREAM" rev-parse --short=7 HEAD 2>/dev/null || echo '?')"
+		grep -E "^error:" "$TMP/log" | sed 's/^/    /'
+	fi
+done
+LC_ALL=C sort -u -o "$TMP/touched" "$TMP/touched"
+
+# ---- the list in Package.swift ----------------------------------------------
+np2a_patched_sources | LC_ALL=C sort > "$TMP/listed"
+dups="$(uniq -d "$TMP/listed")"
+[ -z "$dups" ] || fail "listed twice in NP2A-PATCHED-SOURCES: $dups"
+for config in $NP2A_CONFIGS; do np2a_sources "$config"; done | LC_ALL=C sort -u > "$TMP/compiled"
+LC_ALL=C comm -23 "$TMP/touched" "$TMP/compiled" > "$TMP/not-compiled"
+while IFS= read -r f; do
+	fail "$f is patched but is not a source either core compiles (headers and included files cannot be patched; patch the sources that use them)"
+done < "$TMP/not-compiled"
+while IFS= read -r f; do
+	echo "$REFUSED" | while IFS='|' read -r pat reason; do
+		# shellcheck disable=SC2254
+		case "$f" in $pat) echo "$f: $reason" ;; esac
+	done
+done < "$TMP/touched" > "$TMP/refused"
+while IFS= read -r line; do
+	fail "$line"
+done < "$TMP/refused"
+LC_ALL=C comm -23 "$TMP/touched" "$TMP/listed" | LC_ALL=C comm -23 - "$TMP/not-compiled" > "$TMP/unlisted"
+while IFS= read -r f; do
+	fail "$f is patched but not listed in NP2A-PATCHED-SOURCES (Package.swift): the build would compile the original"
+done < "$TMP/unlisted"
+LC_ALL=C comm -13 "$TMP/touched" "$TMP/listed" > "$TMP/overlisted"
+while IFS= read -r f; do
+	fail "$f is listed in NP2A-PATCHED-SOURCES (Package.swift) but no patch changes it"
+done < "$TMP/overlisted"
+
+# ---- the copies ---------------------------------------------------------------
+# relocate FILE: rewrites, in the patched FILE of the tree, each quoted include
+# of a file that exists beside upstream's FILE to its path from upstream's
+# root. Only the name between the quotes changes, so line ends stay.
+relocate() {
+	local f="$1" dir inc esc
+	dir="$(dirname "$f")"
+	[ "$dir" != . ] || return 0
+	LC_ALL=C sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' "$TREE/$f" | LC_ALL=C sort -u > "$TMP/includes"
+	while IFS= read -r inc; do
+		[ -f "$NP2A_UPSTREAM/$dir/$inc" ] || continue
+		esc="$(printf '%s' "$inc" | sed 's/[.[\*^$/]/\\&/g')"
+		LC_ALL=C sed "s|^\([[:space:]]*#[[:space:]]*include[[:space:]]*\)\"$esc\"|\1<$dir/$inc>|" "$TREE/$f" > "$TMP/relocated"
+		cat "$TMP/relocated" > "$TREE/$f"
+		[ "$VERBOSE" = 0 ] || echo "$f: #include \"$inc\" becomes <$dir/$inc> in the copy"
+	done < "$TMP/includes"
+}
+APPLIED="$FAIL"
+while IFS= read -r f; do
+	[ -f "$TREE/$f" ] || continue
+	relocate "$f"
+	if [ "$CHECK" = 1 ]; then
+		if [ ! -f "$OUT/$f" ]; then
+			fail "Sources/NP2Core/patched/$f is missing (run Scripts/patch-upstream)"
+		elif [ "$APPLIED" = 0 ] && ! cmp -s "$TREE/$f" "$OUT/$f"; then
+			fail "Sources/NP2Core/patched/$f is not upstream's $f plus the patches (run Scripts/patch-upstream)"
+		fi
+	elif [ "$APPLIED" = 0 ] && { [ ! -f "$OUT/$f" ] || ! cmp -s "$TREE/$f" "$OUT/$f"; }; then
+		mkdir -p "$OUT/$(dirname "$f")"
+		cp "$TREE/$f" "$OUT/$f"
+		echo "wrote Sources/NP2Core/patched/$f"
+	fi
+done < "$TMP/touched"
+if [ -d "$OUT" ]; then
+	(cd "$OUT" && find . -type f ! -name .DS_Store | sed 's|^\./||' | LC_ALL=C sort) > "$TMP/present"
+	LC_ALL=C comm -23 "$TMP/present" "$TMP/touched" > "$TMP/stale"
+	while IFS= read -r f; do
+		if [ "$CHECK" = 1 ]; then
+			fail "Sources/NP2Core/patched/$f is not the product of any patch (run Scripts/patch-upstream)"
+		elif [ "$APPLIED" = 0 ]; then
+			rm -f "$OUT/$f"
+			echo "removed Sources/NP2Core/patched/$f"
+		fi
+	done < "$TMP/stale"
+	[ "$CHECK" = 1 ] || find "$OUT" -mindepth 1 -type d -empty -delete
+fi
+if [ -s "$TMP/touched" ]; then
+	[ "$(readlink "$NP2A_ROOT/Sources/NP2Core98/patched" 2>/dev/null)" = "../NP2Core/patched" ] \
+		|| fail "Sources/NP2Core98/patched is not a symlink to ../NP2Core/patched"
+fi
+
+# ---- each copy reads the headers the original reads ---------------------------
+# The preprocessor's dependency list (-M) of the copy, compiled where it is,
+# against that of the original in upstream's tree, per core that compiles it.
+if [ -s "$TMP/touched" ] && [ "$FAIL" = 0 ]; then
+	SDK="$(xcrun --sdk macosx --show-sdk-path)"
+	CLANG="$(xcrun --find clang)"
+	deps() {	# deps CONFIG FILE: the files FILE includes, one per line, without FILE itself
+		local config="$1" file="$2" lang p d
+		case "$file" in *.cpp) lang="-x c++ -std=gnu++17" ;; *) lang="-x c -std=gnu11" ;; esac
+		{
+			echo "-isysroot $SDK"
+			echo "-w"
+			np2a_header_paths "$config" | while read -r p; do echo "-I$NP2A_CORE/$p"; done
+			np2a_defines "$config" | while read -r d; do echo "-D$d"; done
+		} > "$TMP/flags.rsp"
+		# shellcheck disable=SC2086
+		"$CLANG" $lang @"$TMP/flags.rsp" -M -MT x "$file" 2> "$TMP/deps.err" \
+			| tr ' \\' '\n\n' | grep -v -e '^x:$' -e '^$' | grep -vxF "$file" | LC_ALL=C sort -u
+	}
+	while IFS= read -r f; do
+		for config in $NP2A_CONFIGS; do
+			np2a_sources "$config" > "$TMP/sources.$config"
+			grep -qxF "$f" "$TMP/sources.$config" || continue
+			# Through the target's symlink, as the build names upstream's files.
+			deps "$config" "$NP2A_CORE/upstream/$f" > "$TMP/deps-upstream" || true
+			deps "$config" "$OUT/$f" > "$TMP/deps-patched" || true
+			if [ -s "$TMP/deps.err" ]; then
+				fail "$config: Sources/NP2Core/patched/$f does not preprocess where it is:"
+				head -5 "$TMP/deps.err" | sed "s|$NP2A_ROOT/||; s/^/    /"
+			elif ! cmp -s "$TMP/deps-upstream" "$TMP/deps-patched"; then
+				fail "$config: Sources/NP2Core/patched/$f reads other files than upstream's $f:"
+				diff "$TMP/deps-upstream" "$TMP/deps-patched" | grep '^[<>]' | sed "s|$NP2A_ROOT/||; s/^/    /" | head -10
+			elif [ "$VERBOSE" = 1 ]; then
+				echo "$config: $f: the copy reads the same $(wc -l < "$TMP/deps-patched" | tr -d ' ') files as the original"
+			fi
+		done
+	done < "$TMP/touched"
+fi
+
+if [ "$FAIL" != 0 ]; then
+	echo "patch-upstream: FAILED" >&2
+	exit 1
+fi
+echo "patch-upstream: OK ($count patch(es), $(wc -l < "$TMP/touched" | tr -d ' ') patched file(s)$([ "$CHECK" = 1 ] && echo ', checked'))"

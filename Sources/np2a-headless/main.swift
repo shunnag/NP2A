@@ -587,10 +587,7 @@ func switchStress(options: Options, baseURL: URL, cycles: Int) -> Int32 {
     // With --soundfont, an np2a.ini of the stress's own (in a directory it
     // removes) turns the MPU-PC98II on and names the SoundFont for both
     // machine types, so that each start loads it at the core's own first
-    // reset. A further reset per start would add upstream's fmgen leak to
-    // the footprint: opna_reset() (sound/opna.c) constructs a new fmgen chip
-    // at every reset and destroys the old one only when there is none
-    // (`if(!opna->fmgen) OPNA_Destruct(...)`), 352 KB per chip and reset.
+    // reset.
     var stressBase = baseURL
     if let path = options.soundFont {
         stressBase = baseURL.appending(path: "switch-stress-settings", directoryHint: .isDirectory)

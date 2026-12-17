@@ -1,0 +1,23 @@
+Subject: sound/opna.c: free the old fmgen chip in opna_reset()
+Upstream-Status: not reported (draft: Docs/upstream-reports/1-opna-reset-fmgen-leak.md)
+Since: NP2kai 4c4e061 (2017-08-21, "fix fmgen memory error")
+
+What: opna_reset() tests "if(!opna->fmgen)" before OPNA_Destruct(), so the
+chip of the previous reset is never destroyed; the condition is turned
+round. windows/ext/opna.cpp has the test the right way; x/ext/opna.cpp
+(upstream's X build) has the same inverted test.
+
+Why: every machine reset with fmgen on leaked one FM::OPNA (360,448 bytes:
+the object and its ADPCM buffer) per chip that the sound board resets.
+
+--- a/sound/opna.c
++++ b/sound/opna.c
+@@ -118,7 +118,7 @@
+ 	OEMCHAR	path[MAX_PATH];
+ 
+ 	if(enable_fmgen) {
+-		if(!opna->fmgen) OPNA_Destruct(opna->fmgen);
++		if(opna->fmgen) OPNA_Destruct(opna->fmgen);
+ 		opna->fmgen = OPNA_Construct();
+ 		OPNA_Init(opna->fmgen, OPNA_CLOCK*2, np2cfg.samplingrate, false, "");
+ 		getbiospath(path, "", NELEMENTS(path));

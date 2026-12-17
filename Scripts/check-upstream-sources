@@ -18,7 +18,10 @@
 #   - every source of its CMake lists (globs expanded against Vendor/NP2kai)
 #     is either compiled (NP2A-UPSTREAM-SOURCES, NP2A-IA32-SOURCES or
 #     NP2A-I286-SOURCES, NP2A-FMGEN-SOURCES or NP2A-SB16-SOURCES in
-#     Package.swift) or excluded with a reason;
+#     Package.swift) or excluded with a reason, and so is every core file
+#     that an upstream port lists itself (the SDL, wx, X and libretro lists,
+#     outside sdl/, wx/, x/ and windows/: sound/opna.c, embed/..., ...), so
+#     that dropping one of those from Package.swift is drift too;
 #   - every compiled upstream source exists and is part of those CMake lists
 #     or of an upstream port's list (the core files that ports such as wx and
 #     SDL add themselves, e.g. sound/opna.c);
@@ -48,7 +51,7 @@ VERBOSE=0
 case "${1:-}" in
 -v) VERBOSE=1 ;;
 "") ;;
--h|--help) sed -n '3,40p' "$0"; exit 0 ;;
+-h|--help) sed -n '3,43p' "$0"; exit 0 ;;
 *) np2a_die "unknown option: $1" ;;
 esac
 
@@ -215,6 +218,25 @@ for config in $NP2A_CONFIGS; do
 			fail "$config: upstream source not compiled and not excluded: $src"
 		fi
 	done < "$C/cmake.txt"
+
+	# 1b. Core files of the upstream ports' own lists: compiled or excluded
+	# too (they are in no CMake core list, so step 1 does not see them).
+	while IFS= read -r src; do
+		grep -qxF "$src" "$C/cmake.txt" && continue
+		if grep -qxF "$src" "$C/ours.txt"; then
+			if pat="$(matches_exclusion "$src")"; then
+				fail "$config: $src is compiled but excluded by '$pat'"
+			fi
+			continue
+		fi
+		if pat="$(matches_exclusion "$src")"; then
+			echo "$pat" >> "$TMP/used-patterns"
+			echo "$pat" >> "$C/used"
+			[ "$VERBOSE" = 0 ] || echo "$config: excluded (port-listed): $src ($pat)"
+		else
+			fail "$config: core source of an upstream port's list not compiled and not excluded: $src"
+		fi
+	done < "$TMP/portlisted.txt"
 
 	# 2. Compiled sources: present upstream and part of an upstream list.
 	while IFS= read -r src; do

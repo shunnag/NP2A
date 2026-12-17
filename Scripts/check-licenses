@@ -122,6 +122,16 @@ for d in $FORBIDDEN_DEFINES; do
 		[ "$rc" = 1 ] || fail "cannot scan the port sources for $d (grep exit status $rc)"
 	fi
 done
+# A patch for upstream (Patches/NP2kai, Scripts/patch-upstream) must not add
+# one either; the lines it adds are what differs from upstream's own file.
+for d in $FORBIDDEN_DEFINES; do
+	for patch in "$NP2A_ROOT"/Patches/NP2kai/*.patch; do
+		[ -f "$patch" ] || continue
+		if grep -qE "^\+[[:space:]]*#[[:space:]]*define[[:space:]]+$d([[:space:](]|\$)" "$patch"; then
+			fail "forbidden define $d is added by Patches/NP2kai/${patch##*/}"
+		fi
+	done
+done
 for config in $NP2A_CONFIGS; do
 	required="$REQUIRED_DEFINES"
 	[ "$config" != ia32 ] || required="$required $REQUIRED_IA32_DEFINES"

@@ -147,9 +147,10 @@ MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザ�
 
 - `Vendor/NP2kai`：手を加えていないgitサブモジュールとしての、アップストリームのNP2kai。絶対に編集しないでください。
 - `Vendor/NeiroKit`：手を加えていないgitサブモジュールとしてのNeiroKit（MIDI出力のSoundFontシンセサイザー。NP2CoreはそのNeiroCoreライブラリを使います）。絶対に編集しないでください。
+- `Patches/NP2kai`：NP2Aがアップストリームのファイルに当てるパッチ（「アップストリームへのパッチ」を参照）。
 - `Sources/NP2CoreAPI`：2つのコアのインターフェイス（ヘッダのみ）。`include/NP2A.h`はCのファサード、`include/NP2ACoreAPI.h`は各コアのエントリ関数が返す関数テーブルで、`Scripts/gen-core-api`がNP2A.hから生成します（`--check`で両者が一致しているかを確認します）。Swiftがコアを呼ぶ唯一の経路で、コアの外からファサードの関数を直接呼ぶとコンパイルエラーになります。オブジェクトファイルを作らないように、システムライブラリターゲット（`module.modulemap`）にしています。
-- `Sources/NP2Core`：PC-9821モードのコアのライブラリターゲット。`upstream`はサブモジュールへのシンボリックリンク、`port`はNP2Aの移植レイヤ（MIDIボードの出力先は`port/np2a_midi.c`）です。
-- `Sources/NP2Core98`：PC-9801モード用の2つ目のコアのライブラリターゲット。同じアップストリームのソースと移植レイヤ（`upstream`と`port`はNP2Coreと同じ場所へのシンボリックリンク）を、アップストリームのnp2kai構成（i286 CPU）でコンパイルします。どちらのコアもエントリ関数（`np2a_core_ia32`、`np2a_core_i286`）以外のシンボルを隠しているため、同じバイナリにリンクできます（`Scripts/check-core-isolation`を参照）。アプリはPC-9801モードでこれを使い、テストと`np2a-headless --core pc9801`でも使います。
+- `Sources/NP2Core`：PC-9821モードのコアのライブラリターゲット。`upstream`はサブモジュールへのシンボリックリンク、`port`はNP2Aの移植レイヤ（MIDIボードの出力先は`port/np2a_midi.c`）、`patched`はパッチを当てたアップストリームのファイルのコピーです。
+- `Sources/NP2Core98`：PC-9801モード用の2つ目のコアのライブラリターゲット。同じアップストリームのソースと移植レイヤ（`upstream`、`port`、`patched`はNP2Coreと同じ場所へのシンボリックリンク）を、アップストリームのnp2kai構成（i286 CPU）でコンパイルします。どちらのコアもエントリ関数（`np2a_core_ia32`、`np2a_core_i286`）以外のシンボルを隠しているため、同じバイナリにリンクできます（`Scripts/check-core-isolation`を参照）。アプリはPC-9801モードでこれを使い、テストと`np2a-headless --core pc9801`でも使います。
 - `Sources/NP2AudioRender`：リアルタイムのオーディオレンダリングブロック（C。Swiftはリアルタイムのオーディオスレッドでは実行できないため）。動作中のコアの関数テーブル（アクティブなコア）もここで保持します。
 - `Sources/NP2Kit`：クロスプラットフォームのランタイム。`Core`（ファサードのラッパー）、`Session`（エミュレーションスレッド、ペーシング、フレームストア）、`Presentation`（MetalレンダラとSwiftUIの画面ビュー）、`Audio`、`Input`（キーボード、マウス、ゲームコントローラ）、`Library`（ROMフォルダ、ブックマーク、設定）。
 - `Sources/np2a-headless`：ヘッドレスのコマンドラインツール（macOS）。
@@ -160,6 +161,7 @@ MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザ�
 - `Docs/port-contract.txt`、`Docs/port-contract-i286.txt`：移植レイヤが提供しなければならないものの一覧（生成されたもの）。PC-9821モードのコア（ia32）とPC-9801モードのコア（i286）のそれぞれについて作ります。
 - `Docs/settings-map.tsv`：Windows版とNP2Aの各設定をどこで設定できるか（`Scripts/check-settings-map`を参照）。
 - `Docs/menu-map.tsv`：Windows版の各メニューコマンドに対してNP2Aが何を提供しているか（`Scripts/check-menu-map`を参照）。
+- `Docs/upstream-reports`：アップストリームへの不具合報告の下書き（英語。まだ提出していません）。
 
 ## アップストリームへの追従
 
@@ -170,34 +172,51 @@ MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザ�
     Scripts/bump-upstream --ref <tag|commit>  # 指定したリビジョンに対するドライラン
     Scripts/bump-upstream --apply [--commit]  # 新しいブランチでサブモジュールを移動
 
-ドライランでは、アップストリームを取得し（`--no-fetch`を指定しない場合）、コミット済みのHEADから作った一時的なワークツリーで対象をチェックアウトし、そこで`np2a_upstream.h`を更新して、`check-upstream-sources`、`gen-core-api --check`、`swift build`、`check-licenses`、`check-core-isolation`、`port-contract`（`Docs/port-contract.txt`と`Docs/port-contract-i286.txt`の差分を表示）、`check-settings-map`、`check-menu-map`、`swift test`を実行します。どのチェックも2つのコアの両方を対象にし、`check-licenses`と`check-core-isolation`には、このビルドの2つのコアのオブジェクトを明示的に渡します。また、`wx/`、`sdl/`、`CMakeLists.txt`、`LICENSES/`に触れるアップストリームのコミットと、変更されるコンパイル対象のアップストリームのソース（どちらかのコアがコンパイルするもの）を一覧表示します。`--apply`は、同じことをこのチェックアウトの新しいブランチ（`upstream/<hash>`）で行い、`--commit`は、すべてのチェックに合格した場合に結果をコミットします。プッシュはしません。詳しくは`Scripts/bump-upstream --help`を参照してください。
+ドライランでは、アップストリームを取得し（`--no-fetch`を指定しない場合）、コミット済みのHEADから作った一時的なワークツリーで対象をチェックアウトし、そこで`np2a_upstream.h`を更新して、`patch-upstream`（パッチを当てたコピーを新しいアップストリームのファイルから作り直します）、`check-upstream-sources`、`gen-core-api --check`、`swift build`、`check-licenses`、`check-core-isolation`、`port-contract`（`Docs/port-contract.txt`と`Docs/port-contract-i286.txt`の差分を表示）、`check-settings-map`、`check-menu-map`、`swift test`を実行します。どのチェックも2つのコアの両方を対象にし、`check-licenses`と`check-core-isolation`には、このビルドの2つのコアのオブジェクトを明示的に渡します。また、`wx/`、`sdl/`、`CMakeLists.txt`、`LICENSES/`に触れるアップストリームのコミットと、変更されるコンパイル対象のアップストリームのソース（どちらかのコアがコンパイルするもの）、そのうちパッチを当てているものを一覧表示します。`--apply`は、同じことをこのチェックアウトの新しいブランチ（`upstream/<hash>`）で行い、`--commit`は、すべてのチェックに合格した場合に結果をコミットします。プッシュはしません。詳しくは`Scripts/bump-upstream --help`を参照してください。
 
 チェックの内容：
 
-1. `Scripts/check-upstream-sources`は、ソースの一覧と定義（`Package.swift`の先頭にある、印の付いた配列）をアップストリームのCMakeLists.txtと比較し、`Scripts/upstream-exclusions.txt`で理由が説明されていない差異を報告します。また、`Sources/NP2Core/port/include/np2a_upstream.h`の`NP2KAI_GIT_HASH`がサブモジュールのリビジョンを指していることを確認します。
+1. `Scripts/check-upstream-sources`は、ソースの一覧と定義（`Package.swift`の先頭にある、印の付いた配列）をアップストリームのCMakeLists.txtと比較し、`Scripts/upstream-exclusions.txt`で理由が説明されていない差異を報告します。アップストリームの各ポート（SDL、wx、X、libretro）が自分の一覧に入れているコアのファイル（`sound/opna.c`など）も、コンパイルするか理由を付けて除外するかのどちらかでなければなりません。また、`Sources/NP2Core/port/include/np2a_upstream.h`の`NP2KAI_GIT_HASH`がサブモジュールのリビジョンを指していることを確認します。
 2. `Scripts/check-licenses`は、コピーレフトのファイルや禁止された定義がコンパイルされる場合、ビルドしたオブジェクトにそうしたファイルのコードが含まれている場合、または`THIRD-PARTY-NOTICES.md`がコンパイル対象のライセンスを引用しなくなった場合に失敗します。
 3. `Scripts/port-contract`は、`Docs/port-contract.txt`（ia32のコア）と`Docs/port-contract-i286.txt`（i286のコア）を再生成します（`ia32`か`i286`を指定すると、そのコアだけ）。そのあと`git diff`で、コアと移植レイヤの間のAPIのずれがわかります。オブジェクトなどの中間ファイルは、コアごとに`.build/port-contract/<構成>`に置きます。
 4. `Scripts/check-settings-map`は`Docs/settings-map.tsv`を検査します。この表は、Windows版のフロントエンドのiniテーブル（`windows/ini.cpp`とほかのセクションのテーブル。サブモジュールのHEADから読み込みます）のすべてのキーと、`np2a.ini`のすべてのキーを、NP2Aで設定できる場所に対応付けたものです。場所は、「設定」のパネル、「詳細」パネル、パネルに追加予定、NP2Aにない機能に依存（そのようなキーのコントロールがパネルにある場合は淡色表示）、Macでは該当なし（Macでの代わりを記載）、不使用、非表示のいずれかです。`np2a.ini`の各キーには、PC-9821モードのコア（ia32）とPC-9801モードのコア（i286）それぞれでの扱いも記します：使用、未使用（もう一方のコアだけが読むキー。テーブルにはあり、値は保存されます）、なし（そのコアのテーブルにないキー）。`np2a_ini.c`のテーブルは、その`#if`をそれぞれのコアの定義（`Package.swift`）で評価して、コアごとに読みます。対応付けのないキーや古いキー、Windowsで「非表示」を意味する読み出し専用（PFRO）のキーなのにそう記されていないキー、`np2a_ini.c`のHIDDENフラグと一致しない「不使用」または「非表示」の状態、コアのテーブルと一致しない扱いの印があると失敗します。i286のコアのテーブルにあってia32のコアのテーブルにないキーがある場合も失敗します。状態ごとのキーの数を表示し、まだ追加予定のキーを一覧表示します（現在はありません）。
 5. `Scripts/check-menu-map`は`Docs/menu-map.tsv`を検査します。この表は、Windows版のフロントエンドのメニューのすべてのコマンド（`windows/resources`の下にあるすべてのリソーススクリプトのMENUブロックと、`windows/menu.cpp`と`windows/np2.cpp`が実行時に追加するコマンド）を、NP2Aが提供するもの（あり（場所）、なし、該当なし（理由））に対応付けたものです。対応付けのないコマンドや古いコマンドがあると失敗し、ないコマンドを一覧表示します。
 6. `Scripts/gen-core-api --check`は、`NP2A.h`から生成した関数テーブル（`Sources/NP2CoreAPI/include/NP2ACoreAPI.h`と`Sources/NP2Core/port/np2a_entry.c`）が最新であることを確認します。
 7. `Scripts/check-core-isolation`は、ビルドした2つのコアのオブジェクト（`NP2Core.o`と`NP2Core98.o`。各Productsディレクトリに両方が必要）が、エントリ関数以外のグローバルシンボルも、共通シンボルや弱いシンボルも持たないことを確認します。
+8. `Scripts/patch-upstream --check`は、パッチを当てたコピーが「アップストリームのファイルとパッチ」と一致していることを確認します（次の節を参照）。
+
+## アップストリームへのパッチ
+
+`Vendor/NP2kai`はアップストリームのままにし、編集しません。NP2Aに必要なアップストリームの不具合の修正は、`Patches/NP2kai`にパッチとして置きます。各パッチには、何をなぜ変えるのか、アップストリームでの状況はどうかを書いたヘッダーが付いています。パッチを当てたファイルは`Sources/NP2Core/patched`に追跡済みのコピーとして置き、2つのコアはアップストリームのファイルの代わりにそれをコンパイルします（`Package.swift`の`NP2A-PATCHED-SOURCES`）。コピーは追跡しているので、ビルドに追加の手順は要りません。
+
+- `Scripts/patch-upstream`はパッチからコピーを作り直します。`Scripts/patch-upstream --check`（CIが実行します）は、コピーが「アップストリームのファイルとパッチ」とバイト単位で一致しないとき、パッチが当たらなくなったとき、アップストリームが同じ変更をしたとき、`NP2A-PATCHED-SOURCES`と食い違うときに失敗します。`Scripts/bump-upstream`は最初に`Scripts/patch-upstream`で新しいアップストリームのファイルからコピーを作り直し、同じ場合に失敗します。
+- パッチを追加するには、アップストリームのファイルのコピーを編集してその差分をパッチにし、`NP2A-PATCHED-SOURCES`に加えて`Scripts/patch-upstream`を実行します。廃止するには、パッチを削除し、`NP2A-PATCHED-SOURCES`から外して`Scripts/patch-upstream`を実行します。手順と決まり（パッチを当てられるのはコアがコンパイルするソースだけで、ヘッダーとfmgenには当てられません）は`Patches/NP2kai/README.md`にあります。
+- パッチとコピーには、変更したファイルのアップストリームのライセンスが適用されます（`THIRD-PARTY-NOTICES.md`を参照）。
+
+現在のパッチ：
+
+1. `0001-opna-reset-fmgen-leak.patch`（`sound/opna.c`）：`opna_reset()`のNULLの判定が逆になっていて、fmgenを有効にしたマシンをリセットするたびに、リセットしたチップごとにfmgenのOPNA（360,448バイト）がリークしていました。
+2. `0002-opl3-bind-one-generator-with-mame.patch`（`sound/opl3.c`）：PC-9801-118、Sound Blaster 16、Multimedia OrchestraのOPL3は、MAMEのYMF262のエミュレーションのほかに、キー表示のために組み込まれるNP2自身のOPLジェネレーターでも同時に鳴っていました。このパッチで鳴るのはYMF262だけになり、ステートを読み込むと持続中の音の音量が変わる問題もなくなります。その代わり、これらのボードのOPL3の音は以前より小さくなります。取り除いたジェネレーターの音量はどのボードでも同じで、YMF262の音量はボードによって違うため、下がり方もボードによって違います（同じテスト音のピークで、PC-9801-118は約2.3 dB、Sound Blaster 16は約3.9 dB、Multimedia Orchestraは約10.4 dB）。アップストリームのWindows版はYMF262だけを鳴らし、SDL版、libretro版、wx版、X版は2つとも鳴らします（固定しているリビジョンで確認）。Sound OrchestraのOPL（YM3812、Y8950）は、NP2のOPLジェネレーターだけで鳴るので変わりません。
+
+アップストリームへの報告の下書き（英語、まだ提出していません）は`Docs/upstream-reports`にあります。
 
 ## 継続的インテグレーション
 
 CIは定義済みですが、**まだ有効になっていません**。ラベル`shunnag-arm64`の付いたセルフホストのAppleシリコンのランナーが必要ですが、このリポジトリにはまだ1つも登録されていません。ランナーが登録されるまで、どちらのワークフローも手動で開始したとき（Actions > Run workflow）にだけ実行され、その実行はランナーを待ちます。プッシュ、プルリクエスト、スケジュールでは何も実行されません。各ワークフローファイルには、ランナーができたら戻す予定のトリガーを、コメントにしたブロックとして残してあります。
 
-- `.github/workflows/ci.yml`：7つのチェック、`swift build`、`swift test`と、`Vendor/NeiroKit`なしのチェックアウトでの`NP2A_MIDI=0`のビルドとテスト（予定：mainへのプッシュとプルリクエストで実行）。
+- `.github/workflows/ci.yml`：8つのチェック、`swift build`、`swift test`と、`Vendor/NeiroKit`なしのチェックアウトでの`NP2A_MIDI=0`のビルドとテスト（予定：mainへのプッシュとプルリクエストで実行）。
 - `.github/workflows/upstream-watch.yml`：アップストリームの先端に対する`bump-upstream`のドライランと、ジョブページへの概要の表示（予定：毎週）。
 
 アプリはCIではビルドしません。CIが有効になるまでは、上記の手順でチェックとテストをローカルで実行してください。
 
 ## 既知の問題
 
-- アップストリームの`diskdrv_hddbind()`は8つのSCSIユニット（`SCSIHDD_MAX`）をループしますが、`np2cfg.scsihdd`が持つパスは4つだけです。そのため、リセットのたびに配列の後ろにある設定のフィールド（`fontfile`、`biospath`、`hdrvroot`など）をSCSI ID 4〜7のイメージのパスとして読み、ディスクイメージを指すものがあれば開きます。NP2Aはアップストリームにパッチを当てません。移植レイヤは、その結果出る「SCSI#4–7 file open error」のメッセージを破棄し、ファサードはリセット、フレーム、ステートの読み込みのたびにID 4〜7を切断するので、そこにイメージが接続されたままになることはありません（`CoreFacadeTests.scsiUnitsFourToSevenStayDisconnected`）。ただし、そのようなイメージを開いたリセットの残りの処理はそのイメージを認識しているため、それが唯一のSCSIディスクだった場合は、次のリセットまでSCSIインターフェイスがディスクなしで組み込まれたままになります。
+- アップストリームの`diskdrv_hddbind()`は8つのSCSIユニット（`SCSIHDD_MAX`）をループしますが、`np2cfg.scsihdd`が持つパスは4つだけです。そのため、リセットのたびに配列の後ろにある設定のフィールド（`fontfile`、`biospath`、`hdrvroot`など）をSCSI ID 4〜7のイメージのパスとして読み、ディスクイメージを指すものがあれば開きます。NP2Aはこの不具合にはパッチを当てていません。移植レイヤは、その結果出る「SCSI#4–7 file open error」のメッセージを破棄し、ファサードはリセット、フレーム、ステートの読み込みのたびにID 4〜7を切断するので、そこにイメージが接続されたままになることはありません（`CoreFacadeTests.scsiUnitsFourToSevenStayDisconnected`）。ただし、そのようなイメージを開いたリセットの残りの処理はそのイメージを認識しているため、それが唯一のSCSIディスクだった場合は、次のリセットまでSCSIインターフェイスがディスクなしで組み込まれたままになります。
 - リンク時に「reducing alignment of section __DATA,__common」と表示されます。コアの大きなグローバル配列がコモンシンボルであるためで、この警告は無害です。
 - シリアル、パラレル、MIDIの各ポートには、まだホスト側がありません。移植レイヤの`commng_create`は「デバイスなし」の接続を返すため、ゲストはMIDIボードとPC-9861Kを操作できますが、Macには何も届きません。ネットワーク（LGY-98）とホストのCDドライブはコンパイルしていません。
 - 新しいTHDとVHDのハードディスクイメージは、アップストリームのディスク作成コードが書き出すとおり、ヘッダだけを含みます。NHDとHDIのイメージは全体を確保します。新しいTHDやVHDのイメージからゲストを起動することは、まだ試していません。
 - PC-9801モードのNEC V30 CPUでの動作は検証していません（「設定」>「マシン」>「CPU」にもその旨を表示します）。
+- Sound OrchestraとSound Orchestra-VのOPL（YM3812、Y8950）は、ステートを読み込むと、次にキーオンされるまで鳴りません。アップストリームの`opl3_bind()`がレジスタをすべてキーオフの状態で書き戻すためで、このボードではNP2のOPLジェネレーターが唯一の音源です（`StateSaveSoundTests.soundOrchestraAfterALoad`に既知の問題として記録しています）。
 - PC-9801モードのDockのアイコンは、ライトまたはダークの静止画です。クリアや色合いのアイコンのスタイルには追従できません。また、アイコンのスタイルは公開APIではないシステムの設定から読み取るため、今後のmacOSで変更が必要になる可能性があります。
 
 ## ライセンス

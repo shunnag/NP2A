@@ -1,0 +1,3 @@
+# Upstream files and the patches for them keep upstream's bytes (some are CRLF).
+Patches/NP2kai/*.patch -text
+Sources/NP2Core/patched/** -text

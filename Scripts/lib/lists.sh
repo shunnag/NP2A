@@ -7,6 +7,8 @@ NP2A_UPSTREAM="$NP2A_ROOT/Vendor/NP2kai"
 # NeiroKit (MIDI output); absent in checkouts built with NP2A_MIDI=0.
 NP2A_NEIROKIT="$NP2A_ROOT/Vendor/NeiroKit"
 NP2A_CORE="$NP2A_ROOT/Sources/NP2Core"
+# The patched copies of upstream sources (Scripts/patch-upstream).
+NP2A_PATCHED="$NP2A_CORE/patched"
 # The two builds of the core, by the CPU of upstream's configuration: ia32
 # (NP2Core, PC-9821 mode, upstream's np21kai) and i286 (NP2Core98, PC-9801
 # mode, np2kai). The list functions below take one of them and default to
@@ -46,6 +48,24 @@ np2a_sources() {
 	np2a_config_list "${1:-ia32}" SOURCES || return
 	np2a_list FMGEN-SOURCES
 	np2a_list SB16-SOURCES
+}
+
+# np2a_patched_sources
+#   Prints NP2A-PATCHED-SOURCES, the upstream sources compiled from a patched
+#   copy; nothing when there is none.
+np2a_patched_sources() {
+	np2a_list PATCHED-SOURCES || true
+}
+
+# np2a_source_file SRC
+#   Prints the file a core compiles for the upstream source SRC: the patched
+#   copy when NP2A-PATCHED-SOURCES lists it, upstream's file otherwise.
+np2a_source_file() {
+	if [ -n "$(np2a_patched_sources | grep -xF "$1")" ]; then
+		echo "$NP2A_PATCHED/$1"
+	else
+		echo "$NP2A_UPSTREAM/$1"
+	fi
 }
 
 # np2a_defines [CONFIG]

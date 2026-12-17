@@ -10,7 +10,9 @@
 # Format: <kind> <item> <reason...>
 #   exclude      a source path or shell pattern, relative to Vendor/NP2kai,
 #                from NP2kai_common_sources / NP2kai_ia32_sources /
-#                NP2kai_normal_sources that is not compiled
+#                NP2kai_normal_sources, or a core file (outside sdl/, wx/,
+#                x/ and windows/) of an upstream port's own source list
+#                (SDL, wx, X, libretro), that is not compiled
 #   drop-define  a define from NP2kai_common_definitions /
 #                NP2kai_ia32_definitions / NP2kai_LinkBreak_definitions that
 #                is not set (NP2kai_normal_definitions is empty)
@@ -18,9 +20,10 @@
 #
 # Not compared, because the upstream CMake keeps them out of the core lists:
 # HAXM (i386hax), network (NP2kai_Network_sources,
-# SUPPORT_NET and SUPPORT_LGY98 stay undefined), tick count and thread helpers
-# (np2_tickcount.c, np2_thread.c: the port provides GETTICK and runs no
-# threads), and the per-port sources and defines of sdl, wx, x and windows.
+# SUPPORT_NET and SUPPORT_LGY98 stay undefined), the tick count helper
+# (np2_tickcount.c: the port provides GETTICK), and the per-port sources and
+# defines of sdl, wx, x and windows (apart from the core files those ports
+# list, which are compared: see the "port lists" entries below).
 # Scripts/check-licenses enforces the licence side of these choices.
 
 # ---- sources --------------------------------------------------------------
@@ -32,6 +35,14 @@ exclude i386c/ia32/instructions/fpu/fpemul_softfloat.c Licence: SoftFloat 2c ter
 exclude i386c/ia32/instructions/fpu/softfloat/* Licence: SoftFloat 2c terms are not accepted for NP2A; superseded by softfloat3.
 exclude sound/mame/* Licence: GPL (MAME OPL/OPL3/DELTA-T). NP2A builds USE_MAME_BSD with sound/mamebsd (ymfm, BSD-3).
 exclude wab/tgui9680* Licence: GPL-2 (LICENSES/LICENSE-TGUI9680.TXT); SUPPORT_TRIDENT_TGUI is not set.
+
+# ---- core files of the port lists ---------------------------------------------
+# Upstream's SDL list globs embed/ and wx lists np2_thread.c; NP2A compiles
+# the other core files those lists name (codecnv/textcnv.c, embed/vramhdl.c,
+# embed/vrammix.c, sound/opl3.c, sound/opna.c).
+exclude embed/menu/* Port UI: the menus and dialogs embedded in upstream's SDL port; NP2A has its own UI.
+exclude embed/menubase/* Port UI: the base of the menus embedded in upstream's SDL port; NP2A has its own UI.
+exclude np2_thread.c Thread helpers of upstream's ports (listed by wx); the port runs no threads of upstream's.
 
 # ---- defines --------------------------------------------------------------
 drop-define SUPPORT_PNG Needs libpng, which NP2A does not link; screenshots go through ImageIO in NP2Kit.

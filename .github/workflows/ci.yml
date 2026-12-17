@@ -1,5 +1,6 @@
-# Package CI: the upstream, core API, licence, port-contract and settings-map
-# checks (each for both core builds, ia32 and i286), then the Swift package
+# Package CI: the local upstream patches (Patches/NP2kai), the upstream, core
+# API, licence, port-contract and settings-map checks (each for both core
+# builds, ia32 and i286), then the Swift package
 # build, the core isolation check and the tests, on the self-hosted Apple
 # silicon runners.
 #
@@ -46,6 +47,9 @@ jobs:
           sw_vers
           swift --version
           xcrun --sdk macosx --show-sdk-version
+
+      - name: Scripts/patch-upstream --check (the patched copies are upstream's files plus Patches/NP2kai)
+        run: Scripts/patch-upstream --check
 
       - name: Scripts/check-upstream-sources
         run: Scripts/check-upstream-sources
@@ -94,6 +98,9 @@ jobs:
 
       - name: Vendor/NP2kai (not its nested submodules)
         run: git submodule update --init Vendor/NP2kai
+
+      - name: Scripts/patch-upstream --check (the patched copies are upstream's files plus Patches/NP2kai)
+        run: Scripts/patch-upstream --check
 
       - name: Scripts/check-upstream-sources
         run: Scripts/check-upstream-sources

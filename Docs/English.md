@@ -605,6 +605,8 @@ switches at their defaults (the app always has MIDI output).
 - `Vendor/NeiroKit`: NeiroKit, the SoundFont synthesizer of the MIDI output,
   as a pristine git submodule; NP2Core uses its NeiroCore library. Never edit
   it.
+- `Patches/NP2kai`: the patches NP2A applies to upstream files (see
+  "Patches to upstream").
 - `Sources/NP2CoreAPI`: the interface of the two cores, headers only.
   `include/NP2A.h` is the C facade and `include/NP2ACoreAPI.h` the function
   table that each core's entry function returns, generated from NP2A.h by
@@ -614,10 +616,11 @@ switches at their defaults (the app always has MIDI output).
   (`module.modulemap`) so that no object file is built for it.
 - `Sources/NP2Core`: the core library target for PC-9821 mode. `upstream` is
   a symlink to the submodule; `port` holds the NP2A port layer (the MIDI
-  boards' output is `port/np2a_midi.c`).
+  boards' output is `port/np2a_midi.c`); `patched` holds the patched copies
+  of upstream files.
 - `Sources/NP2Core98`: the second core library target, for PC-9801 mode. It
-  compiles the same upstream sources and port layer (`upstream` and `port`
-  are symlinks to the same places as NP2Core's) in upstream's np2kai
+  compiles the same upstream sources and port layer (`upstream`, `port` and
+  `patched` are symlinks to the same places as NP2Core's) in upstream's np2kai
   configuration (i286 CPU). In both cores all symbols but the entry function
   (`np2a_core_ia32`, `np2a_core_i286`) are hidden, so they link into the
   same binary (see `Scripts/check-core-isolation`). The app runs it in
@@ -646,6 +649,8 @@ switches at their defaults (the app always has MIDI output).
   (see `Scripts/check-settings-map`).
 - `Docs/menu-map.tsv`: what NP2A offers for each menu command of the
   Windows version (see `Scripts/check-menu-map`).
+- `Docs/upstream-reports`: drafts of bug reports for upstream (English; not
+  filed yet).
 
 ## Tracking upstream
 
@@ -658,14 +663,16 @@ switches at their defaults (the app always has MIDI output).
 
 A dry run fetches upstream (unless `--no-fetch`), checks out the target in a
 temporary worktree of the committed HEAD, updates `np2a_upstream.h` there and
-runs `check-upstream-sources`, `gen-core-api --check`, `swift build`,
+runs `patch-upstream` (which rewrites the patched copies from the new upstream
+files), `check-upstream-sources`, `gen-core-api --check`, `swift build`,
 `check-licenses`, `check-core-isolation`, `port-contract` (showing the
 diffs of `Docs/port-contract.txt` and `Docs/port-contract-i286.txt`),
 `check-settings-map`, `check-menu-map` and `swift test`. Every check
 covers both cores; `check-licenses` and `check-core-isolation` are given the
 two core objects of that build explicitly. It also lists the upstream commits
-that touch `wx/`, `sdl/`, `CMakeLists.txt` or `LICENSES/` and the upstream
-sources that change and that either core compiles.
+that touch `wx/`, `sdl/`, `CMakeLists.txt` or `LICENSES/`, the upstream
+sources that change and that either core compiles, and the patched ones among
+them.
 `--apply` does the same in this checkout on a new branch (`upstream/<hash>`);
 `--commit` commits the result if every check passes. It never pushes. See
 `Scripts/bump-upstream --help`.
@@ -677,7 +684,9 @@ What the checks cover:
    CMakeLists.txt and reports any difference that
    `Scripts/upstream-exclusions.txt` does not explain with a reason, and checks
    that `NP2KAI_GIT_HASH` in `Sources/NP2Core/port/include/np2a_upstream.h`
-   names the submodule's revision.
+   names the submodule's revision. The core files that upstream's ports (SDL,
+   wx, X, libretro) list themselves, such as `sound/opna.c`, must also be
+   compiled or excluded with a reason.
 2. `Scripts/check-licenses` fails if a copyleft file or a forbidden define
    would be compiled, if a built object contains code from such a file, or if
    `THIRD-PARTY-NOTICES.md` no longer quotes the licences of what is compiled.
@@ -716,6 +725,55 @@ What the checks cover:
 7. `Scripts/check-core-isolation` checks that the two built core objects
    (`NP2Core.o` and `NP2Core98.o`, both in each Products directory) define
    no global symbol but their entry function, and no common or weak symbol.
+8. `Scripts/patch-upstream --check` checks that the patched copies are
+   upstream's files plus the patches (see the next section).
+
+## Patches to upstream
+
+`Vendor/NP2kai` stays as upstream has it and is never edited. The fixes of
+upstream defects that NP2A needs are kept in `Patches/NP2kai` as patches, each
+with a header that says what it changes, why, and where it stands upstream.
+The patched files are tracked copies in `Sources/NP2Core/patched`, which both
+cores compile instead of upstream's files (`NP2A-PATCHED-SOURCES` in
+`Package.swift`). A build needs no extra step: the copies are tracked.
+
+- `Scripts/patch-upstream` regenerates the copies from the patches.
+  `Scripts/patch-upstream --check` (run by CI) fails when a copy is not byte
+  for byte upstream's file plus the patches, when a patch no longer applies,
+  when upstream has made the same change, or when `NP2A-PATCHED-SOURCES`
+  disagrees. `Scripts/bump-upstream` first runs `Scripts/patch-upstream`,
+  which rewrites the copies from the new upstream files and fails in the
+  same cases.
+- To add a patch, edit a copy of the upstream file, turn the difference into
+  a patch, add the file to `NP2A-PATCHED-SOURCES` and run
+  `Scripts/patch-upstream`. To retire one, delete the patch, remove the file
+  from `NP2A-PATCHED-SOURCES` and run `Scripts/patch-upstream`. The steps
+  and the rules (only sources a core compiles can be patched; not headers,
+  not fmgen) are in `Patches/NP2kai/README.md`.
+- The patches and the copies stay under the upstream licence of the file they
+  change (see `THIRD-PARTY-NOTICES.md`).
+
+The current patches:
+
+1. `0001-opna-reset-fmgen-leak.patch` (`sound/opna.c`): `opna_reset()` had
+   its NULL test the wrong way round, so every reset of a machine with fmgen
+   on leaked one fmgen OPNA (360,448 bytes) per chip it reset.
+2. `0002-opl3-bind-one-generator-with-mame.patch` (`sound/opl3.c`): the OPL3
+   of the PC-9801-118, the Sound Blaster 16 and the Multimedia Orchestra
+   played through the MAME YMF262 emulation and, at the same time, through
+   NP2's own OPL generator, which is bound for the key display. With the
+   patch only the YMF262 sounds, and a state load no longer changes the
+   level of a held note. In exchange the OPL3 of these boards is quieter
+   than before. The generator removed was equally loud on every board and
+   the YMF262's level depends on the board, so the drop does too: about
+   2.3 dB on the PC-9801-118, 3.9 dB on the Sound Blaster 16 and 10.4 dB on
+   the Multimedia Orchestra (peaks of the same test tone). Upstream's
+   Windows build plays the YMF262 alone; its SDL, libretro, wx and X builds
+   play both (as of the pinned revision). The Sound Orchestra's OPL (YM3812,
+   Y8950), for which NP2's generator is the only one, is unchanged.
+
+Drafts of the reports for upstream (English, not filed yet) are in
+`Docs/upstream-reports`.
 
 ## Continuous integration
 
@@ -726,7 +784,7 @@ started by hand (Actions > Run workflow), and such a run waits for a runner;
 nothing runs on push, pull request or schedule. Each workflow file keeps its
 intended triggers as a commented block to restore once runners exist.
 
-- `.github/workflows/ci.yml`: the seven checks, `swift build` and
+- `.github/workflows/ci.yml`: the eight checks, `swift build` and
   `swift test`, and an `NP2A_MIDI=0` build and test in a checkout without
   `Vendor/NeiroKit` (intended: on push to main and on pull requests).
 - `.github/workflows/upstream-watch.yml`: a `bump-upstream` dry run against
@@ -741,7 +799,7 @@ locally as described above.
   while `np2cfg.scsihdd` holds 4 paths, so at every reset it reads the
   configuration fields after the array (`fontfile`, `biospath`,
   `hdrvroot`, ...) as image paths for SCSI IDs 4–7, and opens any that names
-  a disk image. NP2A does not patch upstream: the port drops the resulting
+  a disk image. NP2A does not patch this defect: the port drops the resulting
   "SCSI#4–7 file open error" messages, and the facade disconnects IDs 4–7
   after every reset, frame and state load, so no image stays attached there
   (`CoreFacadeTests.scsiUnitsFourToSevenStayDisconnected`). The rest of the
@@ -759,6 +817,11 @@ locally as described above.
   Booting a guest from a new THD or VHD image has not been tried.
 - PC-9801 mode has not been tested with the NEC V30 CPU (Settings >
   Machine > CPU says so).
+- The OPL (YM3812, Y8950) of the Sound Orchestra and the Sound Orchestra-V
+  is silent after a state load until the next key-on: upstream's
+  `opl3_bind()` writes the registers back with every key off, and on these
+  boards NP2's OPL generator is the only one (recorded as a known issue in
+  `StateSaveSoundTests.soundOrchestraAfterALoad`).
 - In PC-9801 mode the Dock icon is a static light or dark picture: it cannot
   follow the Clear or Tinted icon styles, and NP2A reads the icon style from
   a system setting that is not public API, so a later macOS may need a

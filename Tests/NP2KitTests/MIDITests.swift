@@ -635,10 +635,17 @@ extension BootTests {
             func expectedDropped(board: UInt8, fmgen: Bool) -> Set<MIDIStatus.Port> {
                 // Without fmgen: PX2's five OPNAs and its PCM, the IDE CD-DA
                 // stream and the beeper already fill the table
-                // (StateSaveSoundTests.everyBoardSoundsAfterSavesAndLoad);
-                // so do the 86, the 118 and the Sound Blaster 16 together.
-                if !fmgen && [0x50, 0x46].contains(board) {
+                // (StateSaveSoundTests.everyBoardSoundsAfterSavesAndLoad).
+                if !fmgen && board == 0x50 {
                     return Set(MIDIStatus.Port.allCases)
+                }
+                // The 86, the 118 and the Sound Blaster 16 together leave room
+                // for two of the three ports: the S-MPU's port B is dropped.
+                // (Before Patches/NP2kai/0002 the core's own OPL generator
+                // took a stream for each of the two OPL3s as well, and all
+                // three were dropped.)
+                if !fmgen && board == 0x46 {
+                    return [.smpuB]
                 }
                 return []
             }

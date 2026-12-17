@@ -3,8 +3,10 @@
 // NP2A: native Apple-platform port of the NP2kai PC-98 emulator.
 //
 // The upstream source list and the define set below are the single place that
-// decides what is compiled. Scripts/check-upstream-sources,
-// Scripts/check-licenses and Scripts/port-contract read the marked arrays, so
+// decides what is compiled. Upstream sources are compiled from Vendor/NP2kai
+// as upstream has them, except the few that NP2A-PATCHED-SOURCES names, which
+// are compiled from patched copies (Patches/NP2kai). Scripts/check-upstream-sources,
+// check-licenses, port-contract and patch-upstream read the marked arrays, so
 // keep them as plain one-entry-per-line string literals.
 
 import Foundation
@@ -273,6 +275,24 @@ let upstreamSources: [String] = [
     "sound/opna.c",
 ]
 // END NP2A-UPSTREAM-SOURCES
+
+// Upstream sources of the lists in this file that are compiled from a patched
+// copy, Sources/NP2Core/patched/<path> (NP2Core98 reaches it through a
+// symlink), instead of Vendor/NP2kai/<path>: the product of the patches in
+// Patches/NP2kai, kept in step by Scripts/patch-upstream. They stay in the
+// lists above and below, which say what is compiled; this one says from
+// where.
+// BEGIN NP2A-PATCHED-SOURCES
+let patchedSources: Set<String> = [
+    "sound/opl3.c",
+    "sound/opna.c",
+]
+// END NP2A-PATCHED-SOURCES
+
+/// The path of an upstream source in a core target's directory.
+func corePath(_ source: String) -> String {
+    (patchedSources.contains(source) ? "patched/" : "upstream/") + source
+}
 
 // Sources of the IA-32 core (NP2Core, PC-9821 mode): upstream's np21kai
 // configuration, CMakeLists.txt NP2kai_ia32_sources.
@@ -835,7 +855,8 @@ func splitDefine(_ define: String) -> (name: String, value: String?) {
     return (parts[0], parts.count > 1 ? parts[1] : nil)
 }
 
-// Upstream sources are compiled as they are. Most of them include the port's
+// Upstream sources are not edited to silence warnings (a patched copy differs
+// from upstream's file by its patches only). Most of them include the port's
 // compiler.h, which silences their warnings; these are the warnings of the
 // few that do not (SoftFloat 3 and the head of fmgen_fmgen.cpp).
 let silencedWarnings = [
@@ -938,9 +959,9 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
         dependencies: withMIDI ? [.product(name: "NeiroCore", package: "NeiroKit")] : [],
         path: path,
         exclude: upstreamSubmodules,
-        sources: (upstreamSources + core.sources).map { "upstream/" + $0 }
-            + (withFmgen ? fmgenSources.map { "upstream/" + $0 } : [])
-            + (withSB16 ? sb16Sources.map { "upstream/" + $0 } : [])
+        sources: (upstreamSources + core.sources).map(corePath)
+            + (withFmgen ? fmgenSources.map(corePath) : [])
+            + (withSB16 ? sb16Sources.map(corePath) : [])
             + ["port"],
         publicHeadersPath: "include",
         cSettings: coreCSettings(core) + entry + isolation,
@@ -971,13 +992,15 @@ let package = Package(
         // one has no source.
         .systemLibrary(name: "NP2CoreAPI", path: "Sources/NP2CoreAPI"),
         // The PC-9821 core: upstream NP2kai sources (through the upstream
-        // symlink to Vendor/NP2kai) in the IA-32 configuration, plus the NP2A
+        // symlink to Vendor/NP2kai, and the patched copies in patched/ for
+        // NP2A-PATCHED-SOURCES) in the IA-32 configuration, plus the NP2A
         // port layer. Every symbol but np2a_core_ia32() is hidden; its
         // include directory holds an empty header.
         coreTarget(name: "NP2Core", path: "Sources/NP2Core", core: ia32Core),
         // The PC-9801 core: the same sources in the i286 configuration. The
         // directory holds only symlinks (upstream -> Vendor/NP2kai, port ->
-        // ../NP2Core/port) and an include directory with an empty header.
+        // ../NP2Core/port, patched -> ../NP2Core/patched) and an include
+        // directory with an empty header.
         // Every symbol but np2a_core_i286() is hidden, so it links beside
         // NP2Core.
         coreTarget(name: "NP2Core98", path: "Sources/NP2Core98", core: i286Core),
