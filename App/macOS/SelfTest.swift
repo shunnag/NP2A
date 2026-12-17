@@ -62,6 +62,10 @@ enum SelfTest {
                             at FRAME, set the sample rate to HZ (\(rateChoices)) as the
                             Settings window does and reset the machine, then check
                             that the audio output, the core and the pacer agree
+          --save-state FRAME
+                            at FRAME, save a state (state.np2s in the output
+                            directory) as Machine > Save State does, then check
+                            that the sound goes on after it
         Paths must be in the app container, or (Debug builds) under /private/tmp.
         """
 
@@ -76,6 +80,7 @@ enum SelfTest {
         var shotEvery = 0
         var sampleRate: UInt32 = 44100
         var rateSwitch: (rate: UInt32, frame: UInt64)?
+        var saveStateFrame: UInt64?
     }
 
     /// The rates the core starts at (np2a_config.sample_rate).
@@ -134,6 +139,11 @@ enum SelfTest {
                     throw ParseError.message("--switch-rate needs HZ@FRAME, HZ one of \(rateChoices), FRAME > 0")
                 }
                 options.rateSwitch = (hz, frame)
+            case "--save-state":
+                guard let frame = UInt64(try value(arg)), frame > 0 else {
+                    throw ParseError.message("--save-state needs a frame > 0")
+                }
+                options.saveStateFrame = frame
             default:
                 // Ignore what the system adds (for example -NSDocumentRevisionsDebugMode).
                 if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
@@ -141,6 +151,9 @@ enum SelfTest {
         }
         if let change = options.rateSwitch, change.frame >= UInt64(options.frames) {
             throw ParseError.message("--switch-rate: FRAME must be below --frames (\(options.frames))")
+        }
+        if let frame = options.saveStateFrame, frame >= UInt64(options.frames) {
+            throw ParseError.message("--save-state: FRAME must be below --frames (\(options.frames))")
         }
         return options
     }
@@ -399,11 +412,15 @@ enum SelfTest {
         if let change = options.rateSwitch {
             stops.insert(change.frame)
         }
+        if let frame = options.saveStateFrame {
+            stops.insert(frame)
+        }
         stops.insert(frames)
         var keyLog: [[String: Any]] = []
         var shots: [String] = []
         var stepIndex = 0
         var rateSwitch: [String: Any]?
+        var stateSaved = false
 
         // Once a second: frames per second, presentation and the audio level.
         let sampler = Sampler()
@@ -506,6 +523,14 @@ enum SelfTest {
             if let change = options.rateSwitch, stop == change.frame {
                 rateSwitch = await switchSampleRate(session, to: change.rate, atFrame: stop, failures: &failures)
             }
+            if let frame = options.saveStateFrame, stop == frame {
+                do {
+                    try await session.saveState(to: options.output.appending(path: "state.np2s"))
+                    stateSaved = true
+                } catch {
+                    failures.append("state save at frame \(frame): \(error.localizedDescription)")
+                }
+            }
             if options.shotEvery > 0, stop % UInt64(options.shotEvery) == 0 {
                 let url = options.output.appending(path: String(format: "frame-%06llu.png", stop))
                 do {
@@ -541,6 +566,27 @@ enum SelfTest {
         report["emulatedSeconds"] = Double(session.emulatedNanoseconds) / 1e9
         report["pacerResyncs"] = session.resyncCount
         report["intervals"] = sampler.intervals
+        if let frame = options.saveStateFrame {
+            // The audio level of the sampler's seconds that end before the
+            // save and of those that start after it.
+            let spans = sampler.intervals.compactMap { sample -> (start: UInt64, end: UInt64, peak: Double)? in
+                guard let end = sample["endFrame"] as? UInt64, let frames = sample["frames"] as? UInt64,
+                      let peak = sample["audioPeak"] as? Double else { return nil }
+                return (end - frames, end, peak)
+            }
+            let before = spans.filter { $0.end <= frame }.map(\.peak).max() ?? 0
+            let after = spans.filter { $0.start >= frame }.map(\.peak)
+            let peakAfter = after.max() ?? 0
+            report["stateSave"] = ["frame": frame, "saved": stateSaved, "peakBefore": before,
+                                   "peakAfter": peakAfter, "intervalsAfter": after.count]
+            if stateSaved {
+                if after.isEmpty {
+                    failures.append("no whole second ran after the state save at frame \(frame)")
+                } else if before > 0, peakAfter == 0 {
+                    failures.append("silent after the state save at frame \(frame) (peak \(before) before)")
+                }
+            }
+        }
         if !options.keys.isEmpty {
             report["keys"] = ["strokes": options.keys.events.count, "events": keyLog,
                               "layout": "jis", "skippedAfterLastFrame": options.keys.steps.count - keySteps.count]

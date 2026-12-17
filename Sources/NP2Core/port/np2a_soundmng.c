@@ -47,6 +47,11 @@ static UINT s_chunk;
 static UINT64 s_owed_rem;	/* remainder of (clocks * rate) / realclock */
 static UINT32 s_owed;		/* frames owed to the queue */
 static BOOL s_reverse;
+/* The port's streams are in the core's table: cleared by every restart of
+   the stream (sound_create() and sound_reset() call soundmng_create() and
+   soundmng_reset() before they empty the table; sound_destroy() calls
+   soundmng_destroy()). */
+static BOOL s_host_streams_bound;
 
 UINT soundmng_create(UINT rate, UINT ms)
 {
@@ -54,6 +59,7 @@ UINT soundmng_create(UINT rate, UINT ms)
 	s_chunk = NP2A_SOUND_CHUNK;
 	s_owed = 0;
 	s_owed_rem = 0;
+	s_host_streams_bound = FALSE;
 	atomic_store_explicit(&s_rate, (UINT32)rate, memory_order_release);
 	return s_chunk;
 }
@@ -62,12 +68,28 @@ void soundmng_destroy(void)
 {
 	atomic_store_explicit(&s_rate, 0, memory_order_release);
 	s_chunk = 0;
+	s_host_streams_bound = FALSE;
 }
 
 void soundmng_reset(void)
 {
 	s_owed = 0;
 	s_owed_rem = 0;
+	s_host_streams_bound = FALSE;
+}
+
+/*
+ * The port has no sound source of its own yet. One (a MIDI synthesiser, say)
+ * registers its stream here with sound_streamregist(), after the core's
+ * sources; the core's table holds at most 16 streams and silently drops
+ * any beyond that.
+ */
+void np2a_sound_bind_host_streams(void)
+{
+	if (s_host_streams_bound || (s_chunk == 0)) {
+		return;
+	}
+	s_host_streams_bound = TRUE;
 }
 
 void soundmng_play(void)
@@ -160,6 +182,7 @@ void np2a_sound_drain(UINT32 clocks)
 	s_owed += (UINT32)(s_owed_rem / pccore.realclock);
 	s_owed_rem %= pccore.realclock;
 
+	np2a_sound_bind_host_streams();
 	/* Render what the chips produced up to now at the right positions;
 	   pcmlock then only pads the last chunk. */
 	sound_sync();

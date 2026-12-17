@@ -174,14 +174,20 @@ struct BootTests {
 
         var first: [UInt64] = []
         _ = EmulatorCore.audioAvailable
-        let firstAudio = Self.run(core, frames: 150, frameHashes: &first)
+        _ = Self.run(core, frames: 150, frameHashes: &first)
         #expect(Set(first).count >= 2, "the screen did not change after the save point")
 
         try core.loadState(from: stateURL)
         var second: [UInt64] = []
         let secondAudio = Self.run(core, frames: 150, frameHashes: &second)
         #expect(first == second)
-        #expect(firstAudio.hash == secondAudio.hash)
+        // A save leaves the audio stream alone and a load starts it afresh,
+        // so the audio is compared between loads (StateSaveSoundTests).
+        try core.loadState(from: stateURL)
+        var third: [UInt64] = []
+        let thirdAudio = Self.run(core, frames: 150, frameHashes: &third)
+        #expect(third == first)
+        #expect(thirdAudio.audio == secondAudio.audio && thirdAudio.hash == secondAudio.hash)
         #expect(throws: EmulatorError.io) {
             try core.loadState(from: base.appendingPathComponent("missing.s0"))
         }

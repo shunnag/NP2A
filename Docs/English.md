@@ -234,7 +234,7 @@ state slots and the resume state (`States/`).
 
     NP2A.app/Contents/MacOS/NP2A --selftest <output-dir> [--frames N] [--floppy <image>]
         [--hdd <image>]... [--blank-hdd] [--base-dir <dir>] [--keys <script>] [--shot-every N]
-        [--sample-rate HZ] [--switch-rate HZ@FRAME]
+        [--sample-rate HZ] [--switch-rate HZ@FRAME] [--save-state FRAME]
 
 runs the real session, Metal renderer and audio engine (muted) without a
 window. While the machine runs, the renderer presents into a `CAMetalLayer`
@@ -362,6 +362,14 @@ Options:
   FRAME (the test floppy's tone starts about 250 frames after a reset); the
   audio statistics then cover the time since the switch. `audio` always has
   `coreSampleRate` and `pacerTargetFrames` at the end of the run.
+- `--save-state FRAME` saves a state to `state.np2s` in the output
+  directory at FRAME, as Machine > Save State does, and runs on. `stateSave`
+  in `report.json` holds the highest audio peak of the one-second intervals
+  that end before the save and of those that start after it (`peakBefore`,
+  `peakAfter`), and the number of the latter; the check fails when the save
+  fails, when there was sound before the save and none in any interval after
+  it, or when no whole interval follows the save (the test floppy's tone
+  starts about 250 frames after boot).
 
 It exits 0 when every check passes, 1 when a check fails (also when the run
 does not reach its frames within 1.5 times their real time plus 10 seconds),

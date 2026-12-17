@@ -34,6 +34,11 @@
 #include <sound/sound.h>
 #include <sound/fmboard.h>
 #include <sound/beep.h>
+#include <fdd/fdd_mtr.h>
+#include <wab/wab_rly.h>
+#if defined(SUPPORT_IDEIO)
+#include <cbus/ideio.h>
+#endif
 #include <io/iocore.h>
 #include <font/font.h>
 #include <vram/palettes.h>
@@ -457,6 +462,7 @@ np2a_result np2a_initialize(const np2a_config *config)
 #endif
 	scrndraw_redraw();
 	pccore_reset();
+	np2a_sound_bind_host_streams();
 	disconnect_phantom_scsi_units();
 
 	s_frames = 0;
@@ -534,6 +540,7 @@ void np2a_reset(void)
 	pal_makelcdpal();
 	pal_makeskiptable();
 	pccore_reset();
+	np2a_sound_bind_host_streams();
 	/* The reset applied any pending DIP and memory switch edit. */
 	clear_pending_switches();
 	/* ... and does what a pending exit() waited for. */
@@ -599,6 +606,7 @@ static void handle_exit_request(void)
 	np2a_exit_pending = FALSE;
 	keep_fmgen_off();
 	pccore_reset();
+	np2a_sound_bind_host_streams();
 	disconnect_phantom_scsi_units();
 	np2a_sysmng_reset();
 	s_frames_since_reset = 0;
@@ -1045,10 +1053,36 @@ static void reset_after_unusable_state(const char *text)
 {
 	keep_fmgen_off();
 	pccore_reset();
+	np2a_sound_bind_host_streams();
 	disconnect_phantom_scsi_units();
 	np2a_sysmng_reset();
 	s_frames_since_reset = 0;
 	np2a_post_message(NP2A_MESSAGE_ERROR, "State load", text);
+}
+
+/*
+ * Restarts the sound stream at the machine's current clock after a state
+ * load. statsave_load_d() restarts it before it reads the state, at the clock
+ * of the machine the state replaces, and the chip register writes of its
+ * bind calls then mix samples against that clock: a stretch of silence after
+ * every load. sound_reset() drops those samples and restarts the stream's
+ * clock. It also empties the core's table of stream callbacks, so every
+ * source is then registered again with the calls statsave_load_d() and
+ * pccore_reset() make after their sound_reset(), in their order (the CD-DA
+ * stream is the one cbuscore_bind() registers through ideio_bind()), and the
+ * port's own streams last. The bind calls write the sound chips' registers
+ * to their generators a second time, from the same state at the same clock.
+ */
+static void restart_sound_stream(void)
+{
+	sound_reset();
+	fddmtrsnd_bind();
+	wabrlysnd_bind();
+#if defined(SUPPORT_IDEIO)
+	ideio_bindCDDA();
+#endif
+	fmboard_bind();
+	np2a_sound_bind_host_streams();
 }
 
 np2a_result np2a_state_save(const char *path)
@@ -1065,11 +1099,8 @@ np2a_result np2a_state_save(const char *path)
 	statsave_save(path);
 	ret = statsave_save_d();
 	g_u8ControlState = 0;
-	/* Restart the sound stream as statsave_load_d() does, so that running on
-	   from here and running on after loading this state produce the same
-	   samples. This drops the samples of the current partial chunk (at most
-	   NP2A_SOUND_CHUNK frames). */
-	sound_reset();
+	/* A save leaves the running machine as it is, its sound included (the
+	   stream, its callbacks and the chips), as upstream's frontends do. */
 	return (ret == STATFLAG_SUCCESS) ? NP2A_OK : NP2A_ERROR_IO;
 }
 
@@ -1150,6 +1181,7 @@ np2a_result np2a_state_load(const char *path)
 	/* statsave_load() only records the request; see np2a_state_save(). */
 	statsave_load(path);
 	ret = statsave_load_d();
+	np2a_sound_bind_host_streams();
 	g_u8ControlState = 0;
 	/* The machine is the state's now: a pending exit() is moot. */
 	np2a_exit_pending = FALSE;
@@ -1180,6 +1212,8 @@ np2a_result np2a_state_load(const char *path)
 	if (ret == STATFLAG_FAILURE) {
 		return NP2A_ERROR_FAILED;
 	}
+	/* At the state's clock: see restart_sound_stream(). */
+	restart_sound_stream();
 	follow_rate_after_state_load();
 	scrndraw_redraw();
 	np2a_scrn_init();

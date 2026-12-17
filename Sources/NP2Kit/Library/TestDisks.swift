@@ -114,12 +114,16 @@ public enum TestDisks {
     /// message (ASCII, up to 40 characters) at row 12, column 20 in white.
     /// With toneDivisor it then starts the beeper (PIT counter 1, square
     /// wave, at PIT clock / divisor Hz). Then it writes opnaWrites (at most
-    /// 64) to the sound board's OPNA, in order. Then it enables interrupts and
+    /// 64) in order through the address and data ports registerPorts: by
+    /// default the sound board's OPNA (the PC-9801-86's 188h and 18Ah), or
+    /// another chip with the same register interface, such as the
+    /// PC-9801-118's OPL3 (1488h and 1489h). Then it enables interrupts and
     /// loops reading keys through the BIOS (INT 18h, AH=0), writing every
     /// printable character it gets from row 14, column 20 on. The PC-98 BIOS
     /// loads the first 1024 bytes to 1FC0:0000 and jumps there.
     public static func bootFloppy(message: String = defaultMessage, toneDivisor: UInt16? = nil,
-                                  opnaWrites: [OPNAWrite] = []) -> Data {
+                                  opnaWrites: [OPNAWrite] = [],
+                                  registerPorts: (address: UInt16, data: UInt16) = (0x188, 0x18a)) -> Data {
         precondition(opnaWrites.count <= 64, "at most 64 OPNA writes")
         let text = Array(message.utf8.prefix(40)).map { $0 < 0x20 || $0 > 0x7e ? UInt8(ascii: "?") : $0 }
         let messageOffset: UInt16 = 0x100
@@ -172,10 +176,10 @@ public enum TestDisks {
                 0xbe, UInt8(tableOffset & 0xff), UInt8(tableOffset >> 8),  // mov si, table
                 0xb9, UInt8(opnaWrites.count), 0x00,                     // mov cx, count
                 0xad,               // write: lodsw     (AL = register, AH = value)
-                0xba, 0x88, 0x01,   // mov dx, 0188h    (OPNA address)
+                0xba, UInt8(registerPorts.address & 0xff), UInt8(registerPorts.address >> 8), // mov dx, address port
                 0xee,               // out dx, al
                 0x88, 0xe0,         // mov al, ah
-                0xba, 0x8a, 0x01,   // mov dx, 018Ah    (OPNA data)
+                0xba, UInt8(registerPorts.data & 0xff), UInt8(registerPorts.data >> 8),       // mov dx, data port
                 0xee,               // out dx, al
                 0xe2, 0xf3,         // loop write
             ]
@@ -210,8 +214,10 @@ public enum TestDisks {
     /// Writes the boot floppy to url (extension .hdm recommended: raw
     /// images are recognised by extension).
     public static func writeBootFloppy(to url: URL, message: String = defaultMessage, toneDivisor: UInt16? = nil,
-                                       opnaWrites: [OPNAWrite] = []) throws {
-        try bootFloppy(message: message, toneDivisor: toneDivisor, opnaWrites: opnaWrites).write(to: url)
+                                       opnaWrites: [OPNAWrite] = [],
+                                       registerPorts: (address: UInt16, data: UInt16) = (0x188, 0x18a)) throws {
+        try bootFloppy(message: message, toneDivisor: toneDivisor, opnaWrites: opnaWrites,
+                       registerPorts: registerPorts).write(to: url)
     }
 
     /// Reads characters from text VRAM bytes (code, attribute pairs are

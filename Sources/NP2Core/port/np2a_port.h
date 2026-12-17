@@ -70,6 +70,16 @@ void np2a_sound_init(void);
 void np2a_sound_term(void);
 /** Moves the audio of 'clocks' emulated CPU clocks from the core to the queue. */
 void np2a_sound_drain(UINT32 clocks);
+/**
+ * Registers the port's own sound streams with the core, once after each
+ * restart of the core's stream (which empties its table of stream
+ * callbacks); a no-op until the next restart. Call it after every core call
+ * that restarts the stream and registers the core's sources again
+ * (pccore_reset(), statsave_load_d()); np2a_sound_drain() also calls it, for
+ * restarts the port does not see (a guest switching the sound board through
+ * the NP2 system port).
+ */
+void np2a_sound_bind_host_streams(void);
 UINT np2a_sound_rate(void);
 size_t np2a_sound_pull(int16_t *dst, size_t frames) NP2A_NONBLOCKING;
 size_t np2a_sound_available(void) NP2A_NONBLOCKING;
