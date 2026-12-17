@@ -5,7 +5,9 @@
 //
 
 import Foundation
-import NP2Core
+import NP2AudioRender
+import NP2CoreAPI
+import Synchronization
 
 /// Errors reported by the emulator core.
 public enum EmulatorError: Error, Equatable, Sendable {
@@ -410,6 +412,33 @@ public enum NewFloppyFormat: String, CaseIterable, Sendable, Codable {
     }
 }
 
+/// Which machine an EmulatorCore emulates, and so which of the two builds
+/// of the core it runs. Both are linked into the binary; one is initialised
+/// at a time.
+public enum CoreKind: CaseIterable, Sendable {
+    /// PC-9821 mode: the IA-32 core (NP2Core, upstream's np21kai
+    /// configuration). The default.
+    case pc9821
+    /// PC-9801 mode: the i286 core (NP2Core98, upstream's np2kai
+    /// configuration).
+    case pc9801
+
+    /// The core's function table (NP2ACoreAPI.h): constant data of the core,
+    /// valid for the life of the process.
+    var api: UnsafePointer<np2a_core_api> {
+        switch self {
+        case .pc9821: np2a_core_ia32()
+        case .pc9801: np2a_core_i286()
+        }
+    }
+
+    /// The kind whose function table api is, or nil.
+    init?(api: UnsafePointer<np2a_core_api>) {
+        guard let kind = Self.allCases.first(where: { $0.api == api }) else { return nil }
+        self = kind
+    }
+}
+
 /// Blank hard disk image formats.
 /// Optional parts of the core that a build can leave out (np2a_has_feature).
 public enum CoreFeature: CaseIterable, Sendable {
@@ -484,9 +513,17 @@ public enum NewHardDiskFormat: String, CaseIterable, Sendable, Codable {
 /// The emulated PC-98.
 ///
 /// The upstream core keeps its state in globals, so at most one
-/// EmulatorCore exists at a time. Use it from one thread (the emulation
-/// thread); the static audio and input members may be used from any thread
-/// as documented in NP2A.h.
+/// EmulatorCore exists at a time, of either kind: creating a second one
+/// while one exists throws `EmulatorError.invalidState`. Use it from one
+/// thread (the emulation thread); the static audio and input members may be
+/// used from any thread as documented in NP2A.h.
+///
+/// Which core a call reaches: an instance member, the instance's own core;
+/// the static audio and input members, the active core (the one that
+/// exists, or none: they then do nothing and return 0); disk image
+/// creation, the PC-9821 core (it needs no running core); the metadata
+/// statics, the core of their `kind` argument (the forms without one, the
+/// PC-9821 core).
 public final class EmulatorCore {
     /// Width, height and pixels of the current frame. Pixels are 32-bit,
     /// bytes B, G, R, X in memory.
@@ -500,12 +537,39 @@ public final class EmulatorCore {
     }
 
     public let configuration: EmulatorConfiguration
+    /// The machine this instance emulates.
+    public let kind: CoreKind
+    /// The function table of this instance's core.
+    let api: UnsafePointer<np2a_core_api>
+
+    /// The one-core lock: true while an EmulatorCore holds an initialised
+    /// core. Taken before the core is initialised and released after it is
+    /// terminated, so a second initialisation, of either core, is refused.
+    private static let coreAlive = Mutex(false)
 
     /// Starts the machine and resets it.
-    public init(configuration: EmulatorConfiguration) throws {
+    public init(configuration: EmulatorConfiguration, kind: CoreKind = .pc9821) throws {
+        let api = kind.api
+        // Everything that can fail happens before the stored properties are
+        // set, so a refused or failed start never runs deinit (which would
+        // end the core of the instance that holds the lock).
+        try Self.start(api, configuration: configuration)
         self.configuration = configuration
+        self.kind = kind
+        self.api = api
+    }
+
+    /// Takes the one-core lock and initialises the core; on success makes it
+    /// the active core (NP2AActiveCoreSet), on failure releases the lock.
+    private static func start(_ api: UnsafePointer<np2a_core_api>, configuration: EmulatorConfiguration) throws {
+        let acquired = coreAlive.withLock { alive -> Bool in
+            guard !alive else { return false }
+            alive = true
+            return true
+        }
+        guard acquired else { throw EmulatorError.invalidState }
         var cfg = np2a_config()
-        np2a_config_init(&cfg)
+        api.pointee.config_init(&cfg)
         if let model = configuration.model {
             cfg.model = model.cValue
         }
@@ -528,26 +592,52 @@ public final class EmulatorCore {
                 guard let romPath else { return NP2A_ERROR_INVALID_ARGUMENT }
                 cfg.base_dir = path
                 cfg.rom_dir = romPath
-                return np2a_initialize(&cfg)
+                return api.pointee.initialize(&cfg)
             }
         }
-        try EmulatorError.check(result)
+        guard result == NP2A_OK else {
+            coreAlive.withLock { $0 = false }
+            throw EmulatorError(result) ?? .failed
+        }
+        NP2AActiveCoreSet(api)
     }
 
-    /// Version of the C facade the package was built with.
-    public static var apiVersion: Int { Int(NP2A_API_VERSION) }
+    /// Version of the C facade of a core.
+    public static func apiVersion(kind: CoreKind) -> Int { Int(kind.api.pointee.api_version) }
 
-    /// Whether this build of the core includes an optional feature.
+    /// Version of the C facade of the PC-9821 core.
+    public static var apiVersion: Int { apiVersion(kind: .pc9821) }
+
+    /// Whether a core includes an optional feature.
+    public static func hasFeature(_ feature: CoreFeature, kind: CoreKind) -> Bool {
+        kind.api.pointee.has_feature(feature.cValue)
+    }
+
+    /// Whether the PC-9821 core includes an optional feature.
     public static func hasFeature(_ feature: CoreFeature) -> Bool {
-        np2a_has_feature(feature.cValue)
+        hasFeature(feature, kind: .pc9821)
     }
 
+    /// The audio output stops before the core does (EmulatorSession), and
+    /// the active core is cleared before the core terminates; a render
+    /// callback that read it just before still calls valid code (the tables
+    /// and the audio queue are static data of the core).
     deinit {
-        np2a_terminate()
+        NP2AActiveCoreSet(nil)
+        api.pointee.terminate()
+        Self.coreAlive.withLock { $0 = false }
     }
 
-    /// Upstream NP2kai version.
-    public static var coreVersion: String { String(cString: np2a_core_version()) }
+    /// Upstream NP2kai version of a core.
+    public static func coreVersion(kind: CoreKind) -> String {
+        kind.api.pointee.core_version().map { String(cString: $0) } ?? ""
+    }
+
+    /// Upstream NP2kai version of the PC-9821 core.
+    public static var coreVersion: String { coreVersion(kind: .pc9821) }
+
+    /// The kind of the active core (the one that exists), or nil.
+    static var activeKind: CoreKind? { NP2AActiveCoreGet().flatMap { CoreKind(api: $0) } }
 
     // MARK: Running
 
@@ -555,26 +645,27 @@ public final class EmulatorCore {
     /// relaunch does, the sample rate (SampleHz) included: audioSampleRate
     /// can change here, and audio queued before the reset is dropped.
     public func reset() {
-        np2a_reset()
+        api.pointee.reset()
     }
 
     /// Runs one emulated video frame (about 1/56.4 s).
     public func runFrame() {
-        np2a_run_frame()
+        api.pointee.run_frame()
     }
 
     /// Runs several frames.
     public func run(frames: Int) {
+        let runFrame = api.pointee.run_frame
         for _ in 0..<max(frames, 0) {
-            np2a_run_frame()
+            runFrame()
         }
     }
 
     /// Frames run since start.
-    public var frameCount: UInt64 { np2a_frame_count() }
+    public var frameCount: UInt64 { api.pointee.frame_count() }
 
     /// Emulated time since start in nanoseconds (sum of the frame periods).
-    public var emulatedTimeNanoseconds: UInt64 { np2a_emulated_time_ns() }
+    public var emulatedTimeNanoseconds: UInt64 { api.pointee.emulated_time_ns() }
 
     // MARK: Video
 
@@ -582,7 +673,7 @@ public final class EmulatorCore {
     /// inside body. Reading clears the dirty and size-changed flags.
     public func withFramebuffer<R>(_ body: (Framebuffer) throws -> R) throws -> R {
         var fb = np2a_framebuffer()
-        try EmulatorError.check(np2a_get_framebuffer(&fb))
+        try EmulatorError.check(api.pointee.get_framebuffer(&fb))
         guard let base = fb.pixels else { throw EmulatorError.failed }
         let count = Int(fb.bytes_per_row) * Int(fb.height)
         let frame = Framebuffer(
@@ -598,43 +689,52 @@ public final class EmulatorCore {
     // MARK: Audio
 
     /// Sample rate of the audio produced by the core.
-    public var audioSampleRate: Int { Int(np2a_audio_sample_rate()) }
+    public var audioSampleRate: Int { Int(api.pointee.audio_sample_rate()) }
 
     /// Fills buffer (interleaved signed 16-bit stereo, 2 * frames values)
-    /// from the audio queue, padding with silence. Returns the number of
-    /// frames that came from the emulator. Safe on a real-time audio thread.
+    /// from the active core's audio queue, padding with silence (all of it
+    /// when no core exists). Returns the number of frames that came from the
+    /// emulator. Safe on a real-time audio thread.
     public static func pullAudio(into buffer: UnsafeMutablePointer<Int16>, frames: Int) -> Int {
         guard frames > 0 else { return 0 }
-        return np2a_audio_pull(buffer, frames)
+        guard let api = NP2AActiveCoreGet() else {
+            buffer.update(repeating: 0, count: frames * 2)
+            return 0
+        }
+        return api.pointee.audio_pull(buffer, frames)
     }
 
-    /// Stereo frames waiting in the audio queue. Any thread.
-    public static var audioAvailable: Int { np2a_audio_available() }
+    /// Stereo frames waiting in the active core's audio queue (0 when no
+    /// core exists). Any thread.
+    public static var audioAvailable: Int { NP2AActiveCoreGet()?.pointee.audio_available() ?? 0 }
 
-    /// Capacity of the audio queue in stereo frames.
-    public static var audioCapacity: Int { np2a_audio_capacity() }
+    /// Capacity of the active core's audio queue in stereo frames (0 when
+    /// no core exists).
+    public static var audioCapacity: Int { NP2AActiveCoreGet()?.pointee.audio_capacity() ?? 0 }
 
-    // MARK: Input (any thread)
+    // MARK: Input (any thread; to the active core, nothing when none exists)
 
-    public static func keyDown(_ code: UInt8) { np2a_key_down(code) }
-    public static func keyUp(_ code: UInt8) { np2a_key_up(code) }
-    public static func releaseAllKeys() { np2a_key_release_all() }
+    public static func keyDown(_ code: UInt8) { NP2AActiveCoreGet()?.pointee.key_down(code) }
+    public static func keyUp(_ code: UInt8) { NP2AActiveCoreGet()?.pointee.key_up(code) }
+    public static func releaseAllKeys() { NP2AActiveCoreGet()?.pointee.key_release_all() }
 
     /// The SHIFT, CTRL and GRPH keys that XSHIFT makes latch and that are
-    /// locked now (as of the last frame).
+    /// locked now (as of the last frame); empty when no core exists.
     public static var keyboardLocks: KeyboardLocks {
-        KeyboardLocks(rawValue: np2a_keyboard_locks())
+        KeyboardLocks(rawValue: NP2AActiveCoreGet()?.pointee.keyboard_locks() ?? 0)
     }
-    public static func mouseMove(dx: Int32, dy: Int32) { np2a_mouse_move(dx, dy) }
-    public static func mouseButtons(left: Bool, right: Bool) { np2a_mouse_buttons(left, right) }
+    public static func mouseMove(dx: Int32, dy: Int32) { NP2AActiveCoreGet()?.pointee.mouse_move(dx, dy) }
+    public static func mouseButtons(left: Bool, right: Bool) {
+        NP2AActiveCoreGet()?.pointee.mouse_buttons(left, right)
+    }
     /// State of the pad on the joystick port. Any thread.
     public static func setJoystick(connected: Bool, buttons: JoystickButtons) {
-        np2a_joystick_set(connected, buttons.rawValue)
+        NP2AActiveCoreGet()?.pointee.joystick_set(connected, buttons.rawValue)
     }
 
-    public func keyDown(_ code: UInt8) { Self.keyDown(code) }
-    public func keyUp(_ code: UInt8) { Self.keyUp(code) }
-    public func releaseAllKeys() { Self.releaseAllKeys() }
+    public func keyDown(_ code: UInt8) { api.pointee.key_down(code) }
+    public func keyUp(_ code: UInt8) { api.pointee.key_up(code) }
+    public func releaseAllKeys() { api.pointee.key_release_all() }
 
     // MARK: Drives
 
@@ -642,13 +742,13 @@ public final class EmulatorCore {
     public func insertFloppy(drive: Int, url: URL, readOnly: Bool = false) throws {
         let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
             guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-            return np2a_fdd_insert(Int32(drive), path, readOnly)
+            return api.pointee.fdd_insert(Int32(drive), path, readOnly)
         }
         try EmulatorError.check(result)
     }
 
     public func ejectFloppy(drive: Int) throws {
-        try EmulatorError.check(np2a_fdd_eject(Int32(drive)))
+        try EmulatorError.check(api.pointee.fdd_eject(Int32(drive)))
     }
 
     /// Sets (or clears, with nil) a hard disk image. Takes effect at the next
@@ -656,24 +756,24 @@ public final class EmulatorCore {
     public func setHardDisk(_ slot: DiskSlot, url: URL?) throws {
         guard let cslot = slot.cValue else { throw EmulatorError.invalidArgument }
         guard let url else {
-            try EmulatorError.check(np2a_hdd_set(cslot, nil))
+            try EmulatorError.check(api.pointee.hdd_set(cslot, nil))
             return
         }
         let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
             guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-            return np2a_hdd_set(cslot, path)
+            return api.pointee.hdd_set(cslot, path)
         }
         try EmulatorError.check(result)
     }
 
-    public var driveStatus: DriveStatus { DriveStatus(rawValue: np2a_drive_status()) }
+    public var driveStatus: DriveStatus { DriveStatus(rawValue: api.pointee.drive_status()) }
 
     /// The MIDI output: the SoundFont, the boards' ports and their
     /// synthesizers. Builds without MIDI output report no SoundFont and no
     /// ports.
     public func midiStatus() throws -> MIDIStatus {
         var raw = np2a_midi_status()
-        try EmulatorError.check(np2a_midi_status_get(&raw))
+        try EmulatorError.check(api.pointee.midi_status_get(&raw))
         return MIDIStatus(raw)
     }
 
@@ -683,14 +783,14 @@ public final class EmulatorCore {
     /// set; the descriptor is not closed and may be closed on return. A file
     /// that is no SoundFont is reported by midiStatus(), not thrown.
     public func loadSoundFont(fileDescriptor: Int32) throws {
-        try EmulatorError.check(np2a_midi_load_soundfont_fd(fileDescriptor))
+        try EmulatorError.check(api.pointee.midi_load_soundfont_fd(fileDescriptor))
     }
 
     /// MIDI panic, as NP2kai for Windows' menu: every MIDI port gets a MIDI
     /// reset (a synthesizer at Automatic releases its notes, one with an
     /// explicit module is reset).
     public func midiPanic() throws {
-        try EmulatorError.check(np2a_midi_panic())
+        try EmulatorError.check(api.pointee.midi_panic())
     }
 
     /// The disk in floppy drive 0...3.
@@ -698,7 +798,7 @@ public final class EmulatorCore {
         var state = np2a_fdd_state()
         var buffer = [CChar](repeating: 0, count: 4096)
         let result = buffer.withUnsafeMutableBufferPointer {
-            np2a_fdd_get(Int32(drive), $0.baseAddress, $0.count, &state)
+            api.pointee.fdd_get(Int32(drive), $0.baseAddress, $0.count, &state)
         }
         guard result == NP2A_OK else { return FloppyDriveState() }
         let path = Self.string(buffer)
@@ -711,21 +811,21 @@ public final class EmulatorCore {
     public func hardDiskPath(_ slot: DiskSlot) -> String? {
         guard let cslot = slot.cValue else { return nil }
         var buffer = [CChar](repeating: 0, count: 4096)
-        let result = buffer.withUnsafeMutableBufferPointer { np2a_hdd_get(cslot, $0.baseAddress, $0.count) }
+        let result = buffer.withUnsafeMutableBufferPointer { api.pointee.hdd_get(cslot, $0.baseAddress, $0.count) }
         let path = Self.string(buffer)
         return (result == NP2A_OK && !path.isEmpty) ? path : nil
     }
 
     /// IDE unit of the CD-ROM drive, or nil when the machine has none.
     public var cdDrive: Int? {
-        let drive = np2a_cd_drive()
+        let drive = api.pointee.cd_drive()
         return drive >= 0 ? Int(drive) : nil
     }
 
     /// Path of the disc in the CD-ROM drive, or nil.
     public var cdPath: String? {
         var buffer = [CChar](repeating: 0, count: 4096)
-        let result = buffer.withUnsafeMutableBufferPointer { np2a_cd_get($0.baseAddress, $0.count) }
+        let result = buffer.withUnsafeMutableBufferPointer { api.pointee.cd_get($0.baseAddress, $0.count) }
         let path = Self.string(buffer)
         return (result == NP2A_OK && !path.isEmpty) ? path : nil
     }
@@ -733,23 +833,27 @@ public final class EmulatorCore {
     /// Inserts a CD-ROM image (or ejects the disc with nil).
     public func setCD(url: URL?) throws {
         guard let url else {
-            try EmulatorError.check(np2a_cd_insert(nil))
+            try EmulatorError.check(api.pointee.cd_insert(nil))
             return
         }
         let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
             guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-            return np2a_cd_insert(path)
+            return api.pointee.cd_insert(path)
         }
         try EmulatorError.check(result)
     }
 
     // MARK: New disk images (any thread)
 
+    /// The core that creates disk images: always the PC-9821 core's code,
+    /// which needs no initialised core (the image code is common to both).
+    private static var imageAPI: UnsafePointer<np2a_core_api> { CoreKind.pc9821.api }
+
     /// Creates a blank floppy image.
     public static func createFloppy(at url: URL, format: NewFloppyFormat, label: String = "") throws {
         let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
             guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-            return np2a_create_floppy(path, format.cValue, label)
+            return imageAPI.pointee.create_floppy(path, format.cValue, label)
         }
         try EmulatorError.check(result)
     }
@@ -759,7 +863,7 @@ public final class EmulatorCore {
         guard sizeMB > 0, sizeMB <= Int(UInt32.max) else { throw EmulatorError.invalidArgument }
         let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
             guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-            return np2a_create_hard_disk(path, format.cValue, UInt32(sizeMB))
+            return imageAPI.pointee.create_hard_disk(path, format.cValue, UInt32(sizeMB))
         }
         try EmulatorError.check(result)
     }
@@ -769,7 +873,7 @@ public final class EmulatorCore {
     /// Reads guest physical memory as the CPU would (for tests).
     public func readMemory(address: UInt32, count: Int) throws -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: max(count, 0))
-        let result = bytes.withUnsafeMutableBytes { np2a_debug_read_memory(address, $0.baseAddress, $0.count) }
+        let result = bytes.withUnsafeMutableBytes { api.pointee.debug_read_memory(address, $0.baseAddress, $0.count) }
         try EmulatorError.check(result)
         return bytes
     }
@@ -778,7 +882,7 @@ public final class EmulatorCore {
     /// (0x00-0x03 IDE, 0x20-0x27 SCSI IDs 0-7), for tests.
     public func debugUnitConnected(_ unit: Int) -> Bool {
         guard let unit = UInt32(exactly: unit) else { return false }
-        return np2a_debug_unit_connected(unit)
+        return api.pointee.debug_unit_connected(unit)
     }
 
     /// The ports, interrupts and DMA channel the sound boards took at the
@@ -797,7 +901,7 @@ public final class EmulatorCore {
 
     public func debugSoundResources() throws -> DebugSoundResources {
         var raw = np2a_debug_sound_resources()
-        try EmulatorError.check(np2a_debug_sound_resources_get(&raw))
+        try EmulatorError.check(api.pointee.debug_sound_resources_get(&raw))
         return DebugSoundResources(opnaBase: [Int(raw.opna_base.0), Int(raw.opna_base.1)],
                                    opnaIRQ: [Int(raw.opna_irq.0), Int(raw.opna_irq.1)],
                                    fmPort118: Int(raw.cs4231_fm_port), irq118: Int(raw.cs4231_irq),
@@ -807,7 +911,7 @@ public final class EmulatorCore {
     /// Writes value to an I/O port as the guest's OUT instruction would,
     /// between frames (for tests of what a guest can do).
     public func debugOut8(port: UInt16, value: UInt8) throws {
-        try EmulatorError.check(np2a_debug_io_out8(port, value))
+        try EmulatorError.check(api.pointee.debug_io_out8(port, value))
     }
 
     /// The exit() calls of the upstream code since the core started: count,
@@ -823,7 +927,7 @@ public final class EmulatorCore {
 
     public func debugExit() throws -> DebugExit {
         var raw = np2a_debug_exit()
-        try EmulatorError.check(np2a_debug_exit_get(&raw))
+        try EmulatorError.check(api.pointee.debug_exit_get(&raw))
         let place = withUnsafeBytes(of: raw.where) { bytes in
             String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
         }
@@ -875,7 +979,7 @@ public final class EmulatorCore {
 
     public func debugMIDI() throws -> DebugMIDI {
         var raw = np2a_debug_midi()
-        try EmulatorError.check(np2a_debug_midi_get(&raw))
+        try EmulatorError.check(api.pointee.debug_midi_get(&raw))
         let units: [np2a_debug_midi_unit] = withUnsafeBytes(of: raw.unit) { Array($0.bindMemory(to: np2a_debug_midi_unit.self)) }
         return DebugMIDI(
             units: units.map { unit in
@@ -905,7 +1009,7 @@ public final class EmulatorCore {
         var buffer = [CChar](repeating: 0, count: 64 * 1024)
         let path = Array(dosPath.utf8CString)
         let result = buffer.withUnsafeMutableBufferPointer { out in
-            path.withUnsafeBufferPointer { np2a_debug_hostdrv_list($0.baseAddress, out.baseAddress, out.count) }
+            path.withUnsafeBufferPointer { api.pointee.debug_hostdrv_list($0.baseAddress, out.baseAddress, out.count) }
         }
         try EmulatorError.check(result)
         let text = buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
@@ -927,7 +1031,7 @@ public final class EmulatorCore {
     /// saved now refers to, and what loading it opens again.
     public func imagesInUse() throws -> [ImageInUse] {
         var buffer = [CChar](repeating: 0, count: 16 * 4096)
-        let result = buffer.withUnsafeMutableBufferPointer { np2a_images_in_use($0.baseAddress, $0.count) }
+        let result = buffer.withUnsafeMutableBufferPointer { api.pointee.images_in_use($0.baseAddress, $0.count) }
         try EmulatorError.check(result)
         return Self.string(buffer).split(separator: "\n").compactMap { line in
             let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
@@ -940,13 +1044,13 @@ public final class EmulatorCore {
     /// that what the machine wrote is in the files (they are opened again
     /// when the machine next uses them).
     public func flushImages() throws {
-        try EmulatorError.check(np2a_images_flush())
+        try EmulatorError.check(api.pointee.images_flush())
     }
 
     public func saveState(to url: URL) throws {
         let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
             guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-            return np2a_state_save(path)
+            return api.pointee.state_save(path)
         }
         try EmulatorError.check(result)
     }
@@ -954,7 +1058,7 @@ public final class EmulatorCore {
     public func loadState(from url: URL) throws {
         let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
             guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-            return np2a_state_load(path)
+            return api.pointee.state_load(path)
         }
         try EmulatorError.check(result)
     }
@@ -968,7 +1072,7 @@ public final class EmulatorCore {
         var text = [CChar](repeating: 0, count: 1024)
         let have = title.withUnsafeMutableBufferPointer { t in
             text.withUnsafeMutableBufferPointer { x in
-                np2a_poll_message(&level, t.baseAddress, t.count, x.baseAddress, x.count)
+                api.pointee.poll_message(&level, t.baseAddress, t.count, x.baseAddress, x.count)
             }
         }
         guard have else { return nil }
@@ -983,17 +1087,21 @@ public final class EmulatorCore {
 
     // MARK: Settings
 
-    /// Keys of the settings in np2a.ini section [NP2A].
-    public static var settingKeys: [String] {
-        (0..<np2a_setting_count()).compactMap { index in
-            np2a_setting_key(index).map { String(cString: $0) }
+    /// Keys of a core's settings in np2a.ini section [NP2A].
+    public static func settingKeys(kind: CoreKind) -> [String] {
+        let api = kind.api.pointee
+        return (0..<api.setting_count()).compactMap { index in
+            api.setting_key(index).map { String(cString: $0) }
         }
     }
+
+    /// Keys of the PC-9821 core's settings in np2a.ini section [NP2A].
+    public static var settingKeys: [String] { settingKeys(kind: .pc9821) }
 
     /// Value of a setting as INI text, or nil for an unknown key.
     public func setting(_ key: String) -> String? {
         var buffer = [CChar](repeating: 0, count: 4096)
-        let result = buffer.withUnsafeMutableBufferPointer { np2a_setting_get(key, $0.baseAddress, $0.count) }
+        let result = buffer.withUnsafeMutableBufferPointer { api.pointee.setting_get(key, $0.baseAddress, $0.count) }
         return result == NP2A_OK ? Self.string(buffer) : nil
     }
 
@@ -1001,70 +1109,86 @@ public final class EmulatorCore {
     /// choices are rejected (`EmulatorError.invalidArgument`, old value
     /// kept). `SettingInfo.apply` says when a change takes effect.
     public func setSetting(_ key: String, to value: String) throws {
-        try EmulatorError.check(np2a_setting_set(key, value))
+        try EmulatorError.check(api.pointee.setting_set(key, value))
     }
 
     /// Writes np2a.ini now.
     public func saveSettings() throws {
-        try EmulatorError.check(np2a_settings_save())
+        try EmulatorError.check(api.pointee.settings_save())
     }
 
     /// Whether the core writes np2a.ini when it stops (initially
     /// EmulatorConfiguration.saveSettings).
     public func setSavesSettingsOnStop(_ save: Bool) {
-        np2a_set_save_on_terminate(save)
+        api.pointee.set_save_on_terminate(save)
     }
 
-    /// What a setting holds and when a change takes effect, or nil for an
-    /// unknown key. Works before a core exists.
-    public static func settingInfo(_ key: String) -> SettingInfo? {
+    /// What a setting of a core holds and when a change takes effect, or
+    /// nil for an unknown key. Works before a core exists.
+    public static func settingInfo(_ key: String, kind: CoreKind) -> SettingInfo? {
+        let api = kind.api.pointee
         var info = np2a_setting_info()
-        guard np2a_setting_info_get(key, &info) == NP2A_OK else { return nil }
+        guard api.setting_info_get(key, &info) == NP2A_OK else { return nil }
         var choices = [UInt64](repeating: 0, count: 16)
         let count = choices.withUnsafeMutableBufferPointer {
-            np2a_setting_choices(key, $0.baseAddress, $0.count)
+            api.setting_choices(key, $0.baseAddress, $0.count)
         }
         if count > choices.count {
             choices = [UInt64](repeating: 0, count: count)
             _ = choices.withUnsafeMutableBufferPointer {
-                np2a_setting_choices(key, $0.baseAddress, $0.count)
+                api.setting_choices(key, $0.baseAddress, $0.count)
             }
         }
         return SettingInfo(info, choices: Array(choices.prefix(count)))
     }
 
-    /// The default value of a setting as INI text (the value on a core
-    /// started without np2a.ini), or nil for an unknown key. Works before a
-    /// core exists.
-    public static func settingDefault(_ key: String) -> String? {
+    /// settingInfo(_:kind:) of the PC-9821 core.
+    public static func settingInfo(_ key: String) -> SettingInfo? {
+        settingInfo(key, kind: .pc9821)
+    }
+
+    /// The default value of a setting of a core as INI text (the value on a
+    /// core started without np2a.ini), or nil for an unknown key. Works
+    /// before a core exists.
+    public static func settingDefault(_ key: String, kind: CoreKind) -> String? {
+        let api = kind.api.pointee
         var buffer = [CChar](repeating: 0, count: 4096)
-        let result = buffer.withUnsafeMutableBufferPointer { np2a_setting_default(key, $0.baseAddress, $0.count) }
+        let result = buffer.withUnsafeMutableBufferPointer { api.setting_default(key, $0.baseAddress, $0.count) }
         return result == NP2A_OK ? Self.string(buffer) : nil
     }
 
-    /// Names of the CPU type presets (NP2kai for Windows' Configure dialog),
-    /// in order; not localised.
-    public static var cpuPresets: [String] {
-        (0..<np2a_cpu_preset_count()).compactMap { index in
-            np2a_cpu_preset_name(index).map { String(cString: $0) }
+    /// settingDefault(_:kind:) of the PC-9821 core.
+    public static func settingDefault(_ key: String) -> String? {
+        settingDefault(key, kind: .pc9821)
+    }
+
+    /// Names of a core's CPU type presets (NP2kai for Windows' Configure
+    /// dialog), in order; not localised.
+    public static func cpuPresets(kind: CoreKind) -> [String] {
+        let api = kind.api.pointee
+        return (0..<api.cpu_preset_count()).compactMap { index in
+            api.cpu_preset_name(index).map { String(cString: $0) }
         }
     }
+
+    /// cpuPresets(kind:) of the PC-9821 core.
+    public static var cpuPresets: [String] { cpuPresets(kind: .pc9821) }
 
     /// Index into `cpuPresets` of the preset the CPUID settings match, or
     /// nil (custom).
     public var currentCPUPreset: Int? {
-        let index = np2a_cpu_preset_current()
+        let index = api.pointee.cpu_preset_current()
         return index >= 0 ? Int(index) : nil
     }
 
-    /// The CPUID settings a preset sets, in the core's formats (keys of
-    /// SettingsPane.cpuPresetKeys; Neko Processor II leaves cpu_fxcx out,
-    /// as applying it leaves that value alone), or nil for no preset.
-    /// Works before a core exists.
-    public static func cpuPresetSettings(_ index: Int) -> [String: String]? {
+    /// The CPUID settings a preset of a core sets, in the core's formats
+    /// (keys of SettingsPane.cpuPresetKeys; Neko Processor II leaves
+    /// cpu_fxcx out, as applying it leaves that value alone), or nil for no
+    /// preset. Works before a core exists.
+    public static func cpuPresetSettings(_ index: Int, kind: CoreKind) -> [String: String]? {
         guard index >= 0 else { return nil }
         var cpuid = np2a_cpuid()
-        guard np2a_cpu_preset_cpuid(index, &cpuid) == NP2A_OK else { return nil }
+        guard kind.api.pointee.cpu_preset_cpuid(index, &cpuid) == NP2A_OK else { return nil }
         let numbers: [String: UInt32] = [
             "cpu_fami": cpuid.family, "cpu_mode": cpuid.model, "cpu_step": cpuid.stepping,
             "cpu_feat": cpuid.feature, "cpu_fecx": cpuid.feature_ecx, "cpu_f_ex": cpuid.feature_ex,
@@ -1080,10 +1204,16 @@ public final class EmulatorCore {
         return values
     }
 
-    /// Index into `cpuPresets` of the preset that the CPUID settings in
-    /// values match (the rules of currentCPUPreset), or nil (custom).
-    /// Missing or malformed values count as 0. Works before a core exists.
-    public static func cpuPreset(matching values: [String: String]) -> Int? {
+    /// cpuPresetSettings(_:kind:) of the PC-9821 core.
+    public static func cpuPresetSettings(_ index: Int) -> [String: String]? {
+        cpuPresetSettings(index, kind: .pc9821)
+    }
+
+    /// Index into `cpuPresets(kind:)` of the preset of a core that the
+    /// CPUID settings in values match (the rules of currentCPUPreset), or
+    /// nil (custom). Missing or malformed values count as 0. Works before a
+    /// core exists.
+    public static func cpuPreset(matching values: [String: String], kind: CoreKind) -> Int? {
         func number(_ key: String) -> UInt32 {
             values[key].flatMap { SettingValue.number($0, for: key) }.map { UInt32(truncatingIfNeeded: $0) } ?? 0
         }
@@ -1097,21 +1227,26 @@ public final class EmulatorCore {
         cpuid.feature_ex_ecx = number("cpu_fxcx")
         cpuid.eflags_mask = number("cpu_eflg")
         cpuid.brandid = number("cpu_brid")
-        let index = np2a_cpu_preset_match(&cpuid)
+        let index = kind.api.pointee.cpu_preset_match(&cpuid)
         return index >= 0 ? Int(index) : nil
+    }
+
+    /// cpuPreset(matching:kind:) of the PC-9821 core.
+    public static func cpuPreset(matching values: [String: String]) -> Int? {
+        cpuPreset(matching: values, kind: .pc9821)
     }
 
     /// Sets the CPUID settings to a preset (takes effect at the next reset).
     public func applyCPUPreset(_ index: Int) throws {
         guard index >= 0 else { throw EmulatorError.invalidArgument }
-        try EmulatorError.check(np2a_cpu_preset_apply(index))
+        try EmulatorError.check(api.pointee.cpu_preset_apply(index))
     }
 
     /// The virtual calendar: the guest's clock while the `calendar` setting
     /// is false.
     public func calendar() throws -> EmulatorDateTime {
         var value = np2a_datetime()
-        try EmulatorError.check(np2a_calendar_get(&value))
+        try EmulatorError.check(api.pointee.calendar_get(&value))
         return EmulatorDateTime(value)
     }
 
@@ -1119,21 +1254,11 @@ public final class EmulatorCore {
     /// offset from the host's clock is kept in `CAL_VOFS`.
     public func setCalendar(_ dateTime: EmulatorDateTime) throws {
         var value = dateTime.cValue
-        try EmulatorError.check(np2a_calendar_set(&value))
+        try EmulatorError.check(api.pointee.calendar_set(&value))
     }
 
     static func string(_ chars: [CChar]) -> String {
         let bytes = chars.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
         return String(decoding: bytes, as: UTF8.self)
     }
-}
-
-// MARK: The PC-9801 core (test hook)
-
-extension EmulatorCore {
-    /// The function table of the PC-9801 core (NP2Core98: upstream's np2kai
-    /// configuration, i286 CPU), which the package links beside the PC-9821
-    /// core that EmulatorCore drives. Nothing in NP2Kit uses it yet; the
-    /// tests start it through this table (NP2ACoreEntry.h).
-    static var pc9801CoreTable: np2a_core_api { np2a_core_i286().pointee }
 }

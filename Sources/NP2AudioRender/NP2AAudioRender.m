@@ -8,12 +8,17 @@
 
 #include <stdatomic.h>
 
-#include "NP2A.h"
+#include "NP2ACoreAPI.h"
 
-/* Frames converted per np2a_audio_pull() call. */
+/* Frames converted per audio_pull() call. */
 #define NP2A_SCRATCH_FRAMES	1024u
 
 static int16_t s_scratch[NP2A_SCRATCH_FRAMES * 2];
+
+/* The active core (NP2AActiveCoreSet). The render callback loads it once
+   per call, without a lock. */
+static _Atomic(const np2a_core_api *) s_active_core;
+_Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "the active core must be a lock-free atomic");
 
 static _Atomic uint32_t s_max_queued;
 static _Atomic uint32_t s_target_queued;
@@ -62,7 +67,7 @@ static void measure(size_t frames) NP2A_NONBLOCKING
 	atomic_max_u32(&s_interval_peak, peak);
 }
 
-static void drop_excess(void) NP2A_NONBLOCKING
+static void drop_excess(const np2a_core_api *api) NP2A_NONBLOCKING
 {
 	uint32_t max_queued = atomic_load_explicit(&s_max_queued, memory_order_relaxed);
 	uint32_t target = atomic_load_explicit(&s_target_queued, memory_order_relaxed);
@@ -72,7 +77,7 @@ static void drop_excess(void) NP2A_NONBLOCKING
 	if (max_queued == 0) {
 		return;
 	}
-	available = np2a_audio_available();
+	available = api->audio_available();
 	if (available <= max_queued) {
 		return;
 	}
@@ -80,13 +85,27 @@ static void drop_excess(void) NP2A_NONBLOCKING
 	atomic_fetch_add_explicit(&s_dropped, excess, memory_order_relaxed);
 	while (excess > 0) {
 		size_t n = (excess < NP2A_SCRATCH_FRAMES) ? excess : NP2A_SCRATCH_FRAMES;
-		np2a_audio_pull(s_scratch, n);
+		api->audio_pull(s_scratch, n);
 		excess -= n;
 	}
 }
 
+/* What a pull returns with no core: frames of silence, none from the
+   emulator. */
+static size_t pull_silence(size_t frames) NP2A_NONBLOCKING
+{
+	size_t i;
+
+	for (i = 0; i < frames * 2; i++) {
+		s_scratch[i] = 0;
+	}
+	return 0;
+}
+
 static void render(AudioBufferList *abl, AVAudioFrameCount frames) NP2A_NONBLOCKING
 {
+	/* One load per callback: the whole callback uses one core's table. */
+	const np2a_core_api *api = NP2AActiveCoreGet();
 	float *left;
 	float *right;
 	AVAudioFrameCount done = 0;
@@ -100,7 +119,9 @@ static void render(AudioBufferList *abl, AVAudioFrameCount frames) NP2A_NONBLOCK
 	right = ((abl->mNumberBuffers > 1) && (abl->mBuffers[1].mData != NULL))
 		? (float *)abl->mBuffers[1].mData : NULL;
 
-	drop_excess();
+	if (api != NULL) {
+		drop_excess(api);
+	}
 	while (done < frames) {
 		AVAudioFrameCount n = frames - done;
 		size_t got;
@@ -108,7 +129,7 @@ static void render(AudioBufferList *abl, AVAudioFrameCount frames) NP2A_NONBLOCK
 		if (n > NP2A_SCRATCH_FRAMES) {
 			n = NP2A_SCRATCH_FRAMES;
 		}
-		got = np2a_audio_pull(s_scratch, n);
+		got = (api != NULL) ? api->audio_pull(s_scratch, n) : pull_silence(n);
 		got_total += got;
 		measure(got);
 		if (right != NULL) {
@@ -130,6 +151,18 @@ static void render(AudioBufferList *abl, AVAudioFrameCount frames) NP2A_NONBLOCK
 		}
 	}
 	atomic_fetch_add_explicit(&s_pulled, got_total, memory_order_relaxed);
+}
+
+void NP2AActiveCoreSet(const np2a_core_api *api)
+{
+	/* Release: whatever the core's initialisation wrote is visible to a
+	   thread that sees the table. */
+	atomic_store_explicit(&s_active_core, api, memory_order_release);
+}
+
+const np2a_core_api *NP2AActiveCoreGet(void) NP2A_NONBLOCKING
+{
+	return atomic_load_explicit(&s_active_core, memory_order_acquire);
 }
 
 AVAudioSourceNode *NP2AMakeAudioSourceNode(AVAudioFormat *format)

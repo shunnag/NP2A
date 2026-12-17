@@ -1,0 +1,261 @@
+#!/bin/bash
+#
+# Scripts/gen-core-api
+#
+# Generates the function table of the two builds of the core from the
+# facade, Sources/NP2CoreAPI/include/NP2A.h:
+#
+#   - Sources/NP2CoreAPI/include/NP2ACoreAPI.h: struct np2a_core_api, with
+#     one member per function of NP2A.h (its name without the np2a_ prefix;
+#     a function marked NP2A_NONBLOCKING gives a member of a nonblocking
+#     function type, so clang's function effect analysis follows calls
+#     through the table), and the two entries np2a_core_ia32() and
+#     np2a_core_i286();
+#   - Sources/NP2Core/port/np2a_entry.c: the entry that each core target
+#     defines (NP2A_CORE_ENTRY), returning the table of that core's
+#     functions.
+#
+# Every function prototype of NP2A.h starts with NP2A_API, which makes the
+# function unavailable outside the cores (their functions are hidden and are
+# called through the table). A prototype without it is an error, so a
+# function added to NP2A.h cannot be left out of the table.
+#
+# Usage: Scripts/gen-core-api [--check]
+#   --check  generate into a temporary directory and fail when the files in
+#            the tree differ (prints the difference); writes nothing.
+# Exit status: 0 written or up to date, 1 out of date (--check), 2 setup
+# error (including a prototype the script cannot read).
+
+set -eo pipefail
+
+. "$(dirname "$0")/lib/lists.sh"
+
+CHECK=0
+case "${1:-}" in
+-h|--help) sed -n '3,28p' "$0"; exit 0 ;;
+--check) CHECK=1 ;;
+"") ;;
+*) np2a_die "unknown option: $1" ;;
+esac
+
+FACADE="$NP2A_ROOT/Sources/NP2CoreAPI/include/NP2A.h"
+HEADER="$NP2A_ROOT/Sources/NP2CoreAPI/include/NP2ACoreAPI.h"
+ENTRY="$NP2A_ROOT/Sources/NP2Core/port/np2a_entry.c"
+[ -f "$FACADE" ] || np2a_die "${FACADE#"$NP2A_ROOT"/} not found"
+grep -q '^#define NP2A_API' "$FACADE" || np2a_die "${FACADE#"$NP2A_ROOT"/} does not define NP2A_API"
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-core-api.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+# The functions of NP2A.h, one per line: name, return type, parameters and
+# 1 for NP2A_NONBLOCKING, separated by tabs, in the order of the header.
+# Comments and preprocessor lines are dropped and the rest is split at ";",
+# which leaves each prototype (also one spread over several lines) as one
+# statement.
+awk '
+	{ text = text $0 "\n" }
+	END {
+		out = ""
+		while ((i = index(text, "/*")) > 0) {
+			out = out substr(text, 1, i - 1)
+			text = substr(text, i + 2)
+			j = index(text, "*/")
+			if (j == 0) { print "unterminated comment" > "/dev/stderr"; exit 2 }
+			text = substr(text, j + 2)
+		}
+		out = out text
+		n = split(out, lines, "\n")
+		body = ""
+		for (k = 1; k <= n; k++) {
+			line = lines[k]
+			if (line ~ /^[ \t]*#/) {
+				if (line ~ /\\[ \t]*$/) { print "continued preprocessor line: " line > "/dev/stderr"; exit 2 }
+				continue
+			}
+			if (line ~ /^[ \t]*extern "C"/) continue
+			body = body " " line
+		}
+		m = split(body, stmts, ";")
+		count = 0
+		for (k = 1; k <= m; k++) {
+			s = stmts[k]
+			gsub(/[ \t]+/, " ", s)
+			sub(/^ /, "", s)
+			sub(/ $/, "", s)
+			gsub(/\( /, "(", s)
+			gsub(/ \)/, ")", s)
+			if (s !~ /^NP2A_API /) {
+				if (s !~ /^typedef / && s ~ /np2a_[a-z0-9_]+ ?\(/) {
+					print "a function prototype without NP2A_API: " s > "/dev/stderr"
+					exit 2
+				}
+				continue
+			}
+			s = substr(s, 10)
+			nonblocking = 0
+			if (s ~ / NP2A_NONBLOCKING$/) {
+				nonblocking = 1
+				sub(/ NP2A_NONBLOCKING$/, "", s)
+			}
+			if (!match(s, /np2a_[a-z0-9_]+\(/) || s !~ /\)$/) {
+				print "cannot read the prototype: NP2A_API " s > "/dev/stderr"
+				exit 2
+			}
+			type = substr(s, 1, RSTART - 1)
+			sub(/ $/, "", type)
+			name = substr(s, RSTART, RLENGTH - 1)
+			params = substr(s, RSTART + RLENGTH)
+			params = substr(params, 1, length(params) - 1)
+			if (type == "" || params == "" || index(params, "(") > 0) {
+				print "cannot read the prototype: NP2A_API " s > "/dev/stderr"
+				exit 2
+			}
+			if (seen[name]++) { print "declared twice: " name > "/dev/stderr"; exit 2 }
+			printf "%s\t%s\t%s\t%d\n", name, type, params, nonblocking
+			count++
+		}
+		if (count == 0) { print "no NP2A_API prototype found" > "/dev/stderr"; exit 2 }
+	}
+' "$FACADE" > "$TMP/functions" || np2a_die "cannot read the prototypes of ${FACADE#"$NP2A_ROOT"/} (see above)"
+
+mkdir -p "$TMP/out"
+
+# ---- NP2ACoreAPI.h -----------------------------------------------------------
+{
+	cat <<'EOF'
+/*
+ * NP2ACoreAPI.h: the function table of a build of the core.
+ *
+ * Generated from NP2A.h by Scripts/gen-core-api; do not edit. Run the script
+ * after changing a function of NP2A.h; "Scripts/gen-core-api --check" fails
+ * while this file or port/np2a_entry.c is out of date.
+ *
+ * The package links two builds of the core into one binary: NP2Core, the
+ * PC-9821 core (upstream's np21kai configuration, IA-32 CPU), and NP2Core98,
+ * the PC-9801 core (np2kai, i286 CPU). Both are compiled with hidden
+ * visibility: each exports one symbol, its entry below, and the rest of it
+ * is reached through the table that entry returns. The tables are constant
+ * data of the cores, valid for the life of the process.
+ *
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+ */
+
+#ifndef NP2A_CORE_API_H
+#define NP2A_CORE_API_H
+
+#include "NP2A.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The members are _Nonnull, so Swift imports them as functions rather than
+   optionals; the pointer parameters keep NP2A.h's unspecified nullability. */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnullability-completeness"
+
+/**
+ * The functions of one build of the core. Each member is the NP2A.h function
+ * of the same name with the np2a_ prefix and behaves as documented there,
+ * for that core: the two builds have separate state, so a call through one
+ * core's table never reaches the other.
+ */
+typedef struct np2a_core_api {
+	/** NP2A_API_VERSION of the build. */
+	int api_version;
+	/** NP2A_CORE_VARIANT of the build: "ia32" (PC-9821) or "i286" (PC-9801). */
+	const char *_Nonnull variant;
+EOF
+	while IFS='	' read -r name type params nonblocking; do
+		member="${name#np2a_}"
+		case "$type" in *'*') sep='' ;; *) sep=' ' ;; esac
+		suffix=''
+		[ "$nonblocking" = 1 ] && suffix=' NP2A_NONBLOCKING'
+		printf '\t%s%s(*_Nonnull %s)(%s)%s;\n' "$type" "$sep" "$member" "$params" "$suffix"
+	done < "$TMP/functions"
+	cat <<'EOF'
+} np2a_core_api;
+
+/** The PC-9821 core (NP2Core: IA-32 CPU). */
+__attribute__((visibility("default")))
+const np2a_core_api *_Nonnull np2a_core_ia32(void);
+
+/** The PC-9801 core (NP2Core98: i286 CPU). */
+__attribute__((visibility("default")))
+const np2a_core_api *_Nonnull np2a_core_i286(void);
+
+#pragma clang diagnostic pop
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* NP2A_CORE_API_H */
+EOF
+} > "$TMP/out/NP2ACoreAPI.h"
+
+# ---- np2a_entry.c --------------------------------------------------------------
+{
+	cat <<'EOF'
+/*
+ * NP2A port layer: the entry of a build of the core (NP2ACoreAPI.h).
+ *
+ * Generated from NP2A.h by Scripts/gen-core-api; do not edit.
+ *
+ * Compiled into both core targets. Package.swift names the entry and the
+ * build per target: NP2A_CORE_ENTRY is np2a_core_ia32 in NP2Core and
+ * np2a_core_i286 in NP2Core98, NP2A_CORE_VARIANT "ia32" or "i286". The entry
+ * has default visibility, so it stays global where the rest of the target
+ * is hidden.
+ *
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+ */
+
+#include "NP2ACoreAPI.h"
+
+#if !defined(NP2A_CORE_ENTRY) || !defined(NP2A_CORE_VARIANT) || !defined(NP2A_IN_CORE)
+#error "np2a_entry.c: Package.swift defines NP2A_CORE_ENTRY, NP2A_CORE_VARIANT and NP2A_IN_CORE for each core target"
+#endif
+
+__attribute__((visibility("default")))
+const np2a_core_api *NP2A_CORE_ENTRY(void)
+{
+	static const np2a_core_api api = {
+		.api_version = NP2A_API_VERSION,
+		.variant = NP2A_CORE_VARIANT,
+EOF
+	while IFS='	' read -r name type params nonblocking; do
+		printf '\t\t.%s = %s,\n' "${name#np2a_}" "$name"
+	done < "$TMP/functions"
+	cat <<'EOF'
+	};
+	return &api;
+}
+EOF
+} > "$TMP/out/np2a_entry.c"
+
+count="$(wc -l < "$TMP/functions" | tr -d ' ')"
+if [ "$CHECK" = 1 ]; then
+	stale=0
+	for pair in "$TMP/out/NP2ACoreAPI.h|$HEADER" "$TMP/out/np2a_entry.c|$ENTRY"; do
+		new="${pair%%|*}"
+		old="${pair#*|}"
+		if [ ! -f "$old" ]; then
+			echo "gen-core-api: ${old#"$NP2A_ROOT"/} is missing"
+			stale=1
+		elif ! cmp -s "$new" "$old"; then
+			echo "gen-core-api: ${old#"$NP2A_ROOT"/} is out of date:"
+			diff -u "$old" "$new" | sed 's/^/  /' || true
+			stale=1
+		fi
+	done
+	if [ "$stale" != 0 ]; then
+		echo "gen-core-api: FAILED; run Scripts/gen-core-api and commit the result" >&2
+		exit 1
+	fi
+	echo "gen-core-api: OK ($count functions; NP2ACoreAPI.h and np2a_entry.c match NP2A.h)"
+else
+	cp "$TMP/out/NP2ACoreAPI.h" "$HEADER"
+	cp "$TMP/out/np2a_entry.c" "$ENTRY"
+	echo "gen-core-api: wrote ${HEADER#"$NP2A_ROOT"/} and ${ENTRY#"$NP2A_ROOT"/} ($count functions)"
+fi

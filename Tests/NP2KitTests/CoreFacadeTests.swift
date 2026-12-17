@@ -18,7 +18,7 @@ private extension BoardResource {
 extension BootTests {
     @Suite struct CoreFacadeTests {
         @Test func apiVersion() {
-            #expect(EmulatorCore.apiVersion == 3)
+            #expect(EmulatorCore.apiVersion == 4)
         }
 
         @Test func createsBlankFloppiesAndInsertsThem() throws {

@@ -818,7 +818,7 @@ let headerPaths = (withFmgen ? [] : noFmgenHeaderPaths) + coreHeaderPaths
 struct CoreConfiguration {
     /// Value of NP2A_CORE_VARIANT.
     var variant: String
-    /// The exported entry function (NP2A_CORE_ENTRY, NP2ACoreEntry.h).
+    /// The exported entry function (NP2A_CORE_ENTRY, NP2ACoreAPI.h).
     var entry: String
     var sources: [String]
     var defines: [String]
@@ -893,36 +893,46 @@ if withMIDI && !FileManager.default.fileExists(atPath: Context.packageDirectory 
 let midiTestSupport: [Target.Dependency] = withMIDI ? [.product(name: "NeiroTestSupport", package: "NeiroKit")] : []
 let midiSwiftSettings: [SwiftSetting] = withMIDI ? [.define("NP2A_MIDI")] : []
 
+// The headers of NP2CoreAPI (NP2A.h, NP2ACoreAPI.h), relative to a target's
+// directory under Sources. A system library target gives its importers a
+// module but no header search path, so the C targets that include them name
+// the directory; the cores include them as plain headers, compiled with
+// their own defines (NP2A_IN_CORE).
+let coreAPIHeaderPath = "../NP2CoreAPI/include"
+
 // A core target: the common upstream sources plus those of the core's CPU,
 // the optional fmgen and SB16 sources, and the port layer, with the core's
 // defines and header paths. NP2A_CORE_ENTRY and NP2A_CORE_VARIANT name the
-// entry that port/np2a_entry.c defines.
+// entry that port/np2a_entry.c defines; NP2A_IN_CORE makes the functions of
+// NP2A.h callable, which outside the cores are reached through the entry's
+// function table only (NP2ACoreAPI.h, both in the NP2CoreAPI target).
 //
-// With hidden, every symbol but that entry is hidden
-// (-fvisibility=hidden), and tentative definitions become ordinary ones
-// (-fno-common): the build system links each C target into one relocatable
-// object (clang++ -r), which turns hidden symbols into local ones, so the
-// object exports only the entry and cannot clash with, or silently share
-// state with, the other core (Scripts/check-core-isolation checks it).
-// Without -fno-common, uninitialised globals such as np2cfg would stay
-// common symbols, which the linker merges across objects. unsafeFlags are
-// accepted because the package is used as a root or local package only.
-func coreTarget(name: String, path: String, core: CoreConfiguration, hidden: Bool) -> Target {
+// Every symbol but that entry is hidden (-fvisibility=hidden), and
+// tentative definitions become ordinary ones (-fno-common): the build
+// system links each C target into one relocatable object (clang++ -r),
+// which turns hidden symbols into local ones, so the object exports only
+// the entry and cannot clash with, or silently share state with, the other
+// core (Scripts/check-core-isolation checks it). Without -fno-common,
+// uninitialised globals such as np2cfg would stay common symbols, which the
+// linker merges across objects. unsafeFlags are accepted because the
+// package is used as a root or local package only.
+func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
     let entry: [CSetting] = [
+        .headerSearchPath(coreAPIHeaderPath),
         .define("NP2A_CORE_ENTRY", to: core.entry),
         .define("NP2A_CORE_VARIANT", to: "\"\(core.variant)\""),
+        .define("NP2A_IN_CORE"),
     ]
     let entryCXX: [CXXSetting] = [
+        .headerSearchPath(coreAPIHeaderPath),
         .define("NP2A_CORE_ENTRY", to: core.entry),
         .define("NP2A_CORE_VARIANT", to: "\"\(core.variant)\""),
+        .define("NP2A_IN_CORE"),
     ]
-    // NP2A.h for the port layer of a target other than NP2Core, whose
-    // public include directory it is.
-    let facade: [CSetting] = name == "NP2Core" ? [] : [.headerSearchPath("../NP2Core/include")]
-    let facadeCXX: [CXXSetting] = name == "NP2Core" ? [] : [.headerSearchPath("../NP2Core/include")]
-    let isolation: [CSetting] = hidden ? [.unsafeFlags(["-fvisibility=hidden", "-fno-common"])] : []
-    let isolationCXX: [CXXSetting] = hidden
-        ? [.unsafeFlags(["-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common"])] : []
+    let isolation: [CSetting] = [.unsafeFlags(["-fvisibility=hidden", "-fno-common"])]
+    let isolationCXX: [CXXSetting] = [
+        .unsafeFlags(["-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common"]),
+    ]
     return .target(
         name: name,
         dependencies: withMIDI ? [.product(name: "NeiroCore", package: "NeiroKit")] : [],
@@ -933,8 +943,8 @@ func coreTarget(name: String, path: String, core: CoreConfiguration, hidden: Boo
             + (withSB16 ? sb16Sources.map { "upstream/" + $0 } : [])
             + ["port"],
         publicHeadersPath: "include",
-        cSettings: coreCSettings(core) + facade + entry + isolation,
-        cxxSettings: coreCXXSettings(core) + facadeCXX + entryCXX + isolationCXX,
+        cSettings: coreCSettings(core) + entry + isolation,
+        cxxSettings: coreCXXSettings(core) + entryCXX + isolationCXX,
         linkerSettings: [
             .linkedFramework("CoreFoundation"),
             .linkedFramework("CoreGraphics"),
@@ -952,25 +962,36 @@ let package = Package(
     ],
     dependencies: withMIDI ? [.package(path: "Vendor/NeiroKit")] : [],
     targets: [
+        // The interface of the cores, headers only: include/NP2A.h, the
+        // facade, and include/NP2ACoreAPI.h, the function table each core's
+        // entry returns (generated from NP2A.h by Scripts/gen-core-api). The
+        // only C module NP2Kit calls the cores through. A system library
+        // target (its module.modulemap names the two headers): the build
+        // system wants an object file of every regular C target, and this
+        // one has no source.
+        .systemLibrary(name: "NP2CoreAPI", path: "Sources/NP2CoreAPI"),
         // The PC-9821 core: upstream NP2kai sources (through the upstream
         // symlink to Vendor/NP2kai) in the IA-32 configuration, plus the NP2A
-        // port layer. Its public headers are include/NP2A.h, the facade, and
-        // include/NP2ACoreEntry.h.
-        coreTarget(name: "NP2Core", path: "Sources/NP2Core", core: ia32Core, hidden: false),
+        // port layer. Every symbol but np2a_core_ia32() is hidden; its
+        // include directory holds an empty header.
+        coreTarget(name: "NP2Core", path: "Sources/NP2Core", core: ia32Core),
         // The PC-9801 core: the same sources in the i286 configuration. The
         // directory holds only symlinks (upstream -> Vendor/NP2kai, port ->
-        // ../NP2Core/port) and an include directory with an empty header;
-        // its sources find NP2A.h in Sources/NP2Core/include. Every symbol
-        // but np2a_core_i286() is hidden, so it links beside NP2Core.
-        coreTarget(name: "NP2Core98", path: "Sources/NP2Core98", core: i286Core, hidden: true),
+        // ../NP2Core/port) and an include directory with an empty header.
+        // Every symbol but np2a_core_i286() is hidden, so it links beside
+        // NP2Core.
+        coreTarget(name: "NP2Core98", path: "Sources/NP2Core98", core: i286Core),
         // The audio render callback, in C/Objective-C: it runs on the
         // real-time audio thread, where Swift is not supported (AVFAudio's
-        // realtime-safe render block is unavailable to Swift).
+        // realtime-safe render block is unavailable to Swift). It holds the
+        // active core (NP2AActiveCoreSet), the table the callback and
+        // NP2Kit's instance-less calls use, and links no core itself.
         .target(
             name: "NP2AudioRender",
-            dependencies: ["NP2Core"],
+            dependencies: ["NP2CoreAPI"],
             path: "Sources/NP2AudioRender",
             publicHeadersPath: "include",
+            cSettings: [.headerSearchPath(coreAPIHeaderPath)],
             linkerSettings: [
                 .linkedFramework("AVFAudio"),
             ]
@@ -979,7 +1000,7 @@ let package = Package(
         // presentation, audio output, input, files.
         .target(
             name: "NP2Kit",
-            dependencies: ["NP2Core", "NP2Core98", "NP2AudioRender"],
+            dependencies: ["NP2CoreAPI", "NP2Core", "NP2Core98", "NP2AudioRender"],
             path: "Sources/NP2Kit",
             linkerSettings: [
                 .linkedFramework("AVFAudio"),

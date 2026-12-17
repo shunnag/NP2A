@@ -3,8 +3,8 @@
  * the sources NP2Core compiles in the np21kai configuration (IA-32 CPU).
  *
  * Intentionally empty. The target's one exported symbol, np2a_core_i286(),
- * is declared in NP2Core's NP2ACoreEntry.h, so Swift sees the facade's types
- * in one module only.
+ * and the facade's types are declared in NP2CoreAPI (NP2ACoreAPI.h,
+ * NP2A.h), so Swift sees them in one module only.
  *
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
  */

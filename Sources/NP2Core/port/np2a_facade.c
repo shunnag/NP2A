@@ -277,6 +277,15 @@ bool np2a_has_feature(np2a_feature feature)
 	}
 }
 
+np2a_core_kind np2a_core_kind_get(void)
+{
+#if defined(CPUCORE_IA32)
+	return NP2A_CORE_PC9821;
+#else
+	return NP2A_CORE_PC9801;
+#endif
+}
+
 static void apply_config(const np2a_config *config)
 {
 	switch (config->model) {

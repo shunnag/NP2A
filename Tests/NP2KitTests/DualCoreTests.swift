@@ -1,114 +1,212 @@
 //
-// DualCoreTests.swift: the PC-9801 core beside the PC-9821 core.
+// DualCoreTests.swift: the PC-9821 and PC-9801 cores in one process.
 //
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 //
 
 import Foundation
-import NP2Core
+import NP2CoreAPI
 import Testing
 @testable import NP2Kit
 
 extension BootTests {
     /// The package links two builds of the core into one binary: NP2Core
-    /// (IA-32, PC-9821), which EmulatorCore drives, and NP2Core98 (i286,
-    /// PC-9801), whose symbols are hidden except the entry that returns its
-    /// function table. Both are started at once here: each must keep its own
-    /// state.
+    /// (IA-32, PC-9821) and NP2Core98 (i286, PC-9801). All their symbols but
+    /// the entries that return their function tables are hidden, so each
+    /// keeps its own state. EmulatorCore runs one of them at a time, chosen
+    /// by its CoreKind.
     @Suite struct DualCoreTests {
-        static let ia32Message = "NP2A IA32 CORE OK"
-        static let i286Message = "NP2A I286 CORE OK"
+        static func message(_ kind: CoreKind) -> String {
+            kind == .pc9821 ? "NP2A IA32 CORE OK" : "NP2A I286 CORE OK"
+        }
+
         /// BIOS work area 0401h: extended memory in 128 KB units, at most
         /// 15 MB. The i286 core's default is 13 MB (pccore.c), the IA-32
         /// core's 32 MB.
         static let extendedMemoryAddress: UInt32 = 0x401
 
-        static func read(_ core: np2a_core_api, address: UInt32, count: Int) -> [UInt8]? {
-            var bytes = [UInt8](repeating: 0, count: count)
-            let result = bytes.withUnsafeMutableBytes { core.debug_read_memory(address, $0.baseAddress!, $0.count) }
-            return result == NP2A_OK ? bytes : nil
+        static func makeCore(_ kind: CoreKind, base: URL) throws -> EmulatorCore {
+            var configuration = EmulatorConfiguration(baseDirectory: base)
+            configuration.deterministic = true
+            configuration.sampleRate = 44100
+            return try EmulatorCore(configuration: configuration, kind: kind)
         }
 
-        @Test func i286CoreBootsBesideTheIA32Core() throws {
-            let ia32Base = try BootTests.makeBaseDirectory()
-            defer { try? FileManager.default.removeItem(at: ia32Base) }
-            let i286Base = try BootTests.makeBaseDirectory()
-            defer { try? FileManager.default.removeItem(at: i286Base) }
-            let ia32Image = ia32Base.appending(path: "boot.hdm")
-            let i286Image = i286Base.appending(path: "boot.hdm")
-            try TestDisks.writeBootFloppy(to: ia32Image, message: Self.ia32Message)
-            try TestDisks.writeBootFloppy(to: i286Image, message: Self.i286Message)
-
-            let i286 = EmulatorCore.pc9801CoreTable
-            #expect(String(cString: i286.variant) == "i286")
-            #expect(i286.api_version == NP2A_API_VERSION)
-            #expect(String(cString: np2a_core_ia32().pointee.variant) == "ia32")
-
-            let core = try BootTests.makeCore(base: ia32Base)
-            // The IA-32 core's np2a_initialize() does not reach the i286 core.
-            #expect(np2a_is_initialized())
-            #expect(!i286.is_initialized())
-
-            var configuration = np2a_config()
-            i286.config_init(&configuration)
-            configuration.deterministic = true
-            configuration.sample_rate = 44100
-            let started = i286Base.withUnsafeFileSystemRepresentation { path -> np2a_result in
-                guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-                configuration.base_dir = path
-                configuration.rom_dir = path
-                return i286.initialize(&configuration)
+        @Test func eachTableDescribesItsCore() {
+            #expect(CoreKind.pc9821.api != CoreKind.pc9801.api)
+            for kind in CoreKind.allCases {
+                let api = kind.api.pointee
+                #expect(api.api_version == NP2A_API_VERSION)
+                #expect(EmulatorCore.apiVersion(kind: kind) == EmulatorCore.apiVersion)
+                #expect(String(cString: api.variant) == (kind == .pc9821 ? "ia32" : "i286"))
+                #expect(api.core_kind_get() == (kind == .pc9821 ? NP2A_CORE_PC9821 : NP2A_CORE_PC9801))
+                #expect(CoreKind(api: kind.api) == kind)
+                #expect(!api.is_initialized())
+                for feature in CoreFeature.allCases {
+                    #expect(EmulatorCore.hasFeature(feature, kind: kind) == EmulatorCore.hasFeature(feature))
+                }
+                #expect(EmulatorCore.coreVersion(kind: kind) == EmulatorCore.coreVersion)
             }
-            try #require(started == NP2A_OK)
-            defer { i286.terminate() }
-            #expect(i286.is_initialized())
-            for feature in CoreFeature.allCases {
-                #expect(i286.has_feature(feature.cValue) == EmulatorCore.hasFeature(feature))
+            #expect(EmulatorCore.activeKind == nil)
+            // The metadata statics without a kind are the PC-9821 core's.
+            #expect(EmulatorCore.settingKeys(kind: .pc9821) == EmulatorCore.settingKeys)
+            #expect(EmulatorCore.cpuPresets(kind: .pc9821) == EmulatorCore.cpuPresets)
+            #expect(EmulatorCore.settingDefault("ExMemory", kind: .pc9821) == EmulatorCore.settingDefault("ExMemory"))
+            #expect(EmulatorCore.settingInfo("ExMemory", kind: .pc9821) == EmulatorCore.settingInfo("ExMemory"))
+            // The PC-9801 core's table has its own settings: fewer of them
+            // (no IDE, PCI or large memory), all known to the PC-9821 core.
+            let keys98 = EmulatorCore.settingKeys(kind: .pc9801)
+            #expect(!keys98.isEmpty)
+            #expect(keys98.count < EmulatorCore.settingKeys.count)
+            #expect(Set(keys98).isSubset(of: Set(EmulatorCore.settingKeys)))
+            #expect(EmulatorCore.settingInfo("HDD3FILE", kind: .pc9801) == nil)
+            #expect(EmulatorCore.settingInfo("HDD3FILE", kind: .pc9821) != nil)
+        }
+
+        /// Each core in turn, twice: the one-core lock lets a core start
+        /// once the other has ended, and each boots the generated floppy on
+        /// its own machine.
+        @Test func alternatingBoots() throws {
+            for round in 1...2 {
+                for kind in CoreKind.allCases {
+                    let base = try BootTests.makeBaseDirectory()
+                    defer { try? FileManager.default.removeItem(at: base) }
+                    let image = base.appending(path: "boot.hdm")
+                    let message = Self.message(kind)
+                    try TestDisks.writeBootFloppy(to: image, message: message)
+                    do {
+                        let core = try Self.makeCore(kind, base: base)
+                        #expect(core.kind == kind)
+                        #expect(EmulatorCore.activeKind == kind)
+                        for other in CoreKind.allCases {
+                            #expect(other.api.pointee.is_initialized() == (other == kind))
+                        }
+                        try core.insertFloppy(drive: 0, url: image)
+                        core.run(frames: 300)
+                        #expect(core.frameCount == 300)
+                        let text = try core.readMemory(address: TestDisks.messageAddress, count: message.utf8.count * 2)
+                        #expect(TestDisks.text(fromTextVRAM: text) == message, "round \(round), \(kind)")
+                        let memory = try core.readMemory(address: Self.extendedMemoryAddress, count: 1)
+                        switch kind {
+                        case .pc9821:
+                            #expect(memory != [13 * 8])
+                            #expect(core.cdDrive != nil)
+                        case .pc9801:
+                            #expect(memory == [13 * 8])
+                            // Without the IDE controller: two SASI/IDE units
+                            // and no CD-ROM drive.
+                            #expect(core.cdDrive == nil)
+                            try core.setHardDisk(.ide(0), url: nil)
+                            #expect(throws: EmulatorError.invalidArgument) { try core.setHardDisk(.ide(2), url: nil) }
+                            #expect(throws: EmulatorError.invalidArgument) { try core.setHardDisk(.ide(3), url: nil) }
+                            try core.setHardDisk(.scsi(0), url: nil)
+                        }
+                    }
+                    // Ended: neither core is initialised, none is active.
+                    #expect(EmulatorCore.activeKind == nil)
+                    for other in CoreKind.allCases {
+                        #expect(!other.api.pointee.is_initialized())
+                    }
+                }
             }
+        }
 
-            // Without the IDE controller: two SASI/IDE units and no CD-ROM
-            // drive.
-            #expect(i286.cd_drive() == -1)
-            #expect(core.cdDrive != nil)
-            #expect(i286.hdd_set(NP2A_HDD_IDE0, nil) == NP2A_OK)
-            #expect(i286.hdd_set(NP2A_HDD_IDE2, nil) == NP2A_ERROR_INVALID_ARGUMENT)
-            #expect(i286.hdd_set(NP2A_HDD_IDE3, nil) == NP2A_ERROR_INVALID_ARGUMENT)
-            #expect(i286.hdd_set(NP2A_HDD_SCSI0, nil) == NP2A_OK)
-
-            try core.insertFloppy(drive: 0, url: ia32Image)
-            let inserted = i286Image.withUnsafeFileSystemRepresentation { path -> np2a_result in
-                guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-                return i286.fdd_insert(0, path, true)
+        /// While a core exists, starting another one, of either kind, is
+        /// refused, and the refusal leaves the running core alone. A start
+        /// that fails takes no lock and sets no active core: the same kind
+        /// starts afterwards.
+        @Test func secondCoreIsRefused() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            do {
+                let core = try Self.makeCore(.pc9821, base: base)
+                core.run(frames: 5)
+                for kind in CoreKind.allCases {
+                    #expect(throws: EmulatorError.invalidState) { _ = try Self.makeCore(kind, base: base) }
+                }
+                #expect(EmulatorCore.activeKind == .pc9821)
+                #expect(CoreKind.pc9821.api.pointee.is_initialized())
+                #expect(!CoreKind.pc9801.api.pointee.is_initialized())
+                core.run(frames: 5)
+                #expect(core.frameCount == 10)
             }
-            #expect(inserted == NP2A_OK)
-
-            // Frames of the two machines in turn.
-            for _ in 0..<300 {
-                core.runFrame()
-                i286.run_frame()
+            let missing = base.appending(path: "missing", directoryHint: .isDirectory)
+            for kind in CoreKind.allCases {
+                #expect(throws: EmulatorError.io) { _ = try Self.makeCore(kind, base: missing) }
+                #expect(EmulatorCore.activeKind == nil)
+                #expect(!kind.api.pointee.is_initialized())
+                let core = try Self.makeCore(kind, base: base)
+                #expect(EmulatorCore.activeKind == kind)
+                core.run(frames: 5)
+                #expect(core.frameCount == 5)
             }
-            #expect(core.frameCount == 300)
-            #expect(i286.frame_count() == 300)
+            #expect(EmulatorCore.activeKind == nil)
+        }
 
-            // Each booted its own floppy.
-            let ia32Text = try core.readMemory(address: TestDisks.messageAddress, count: Self.ia32Message.utf8.count * 2)
-            #expect(TestDisks.text(fromTextVRAM: ia32Text) == Self.ia32Message)
-            let i286Text = try #require(Self.read(i286, address: TestDisks.messageAddress, count: Self.i286Message.utf8.count * 2))
-            #expect(TestDisks.text(fromTextVRAM: i286Text) == Self.i286Message)
-            // And each is its own machine.
-            let i286Memory = try #require(Self.read(i286, address: Self.extendedMemoryAddress, count: 1))
-            let ia32Memory = try core.readMemory(address: Self.extendedMemoryAddress, count: 1)
-            #expect(i286Memory == [13 * 8])
-            #expect(ia32Memory != i286Memory)
+        /// The instance-less input and audio calls reach the core that runs,
+        /// here the PC-9801 one.
+        @Test func staticCallsReachThePC9801Core() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try Self.makeCore(.pc9801, base: base)
+            #expect(EmulatorCore.activeKind == .pc9801)
+            core.run(frames: 2)
 
-            // Ending the i286 core leaves the IA-32 core running.
-            i286.terminate()
-            #expect(!i286.is_initialized())
-            #expect(np2a_is_initialized())
-            core.run(frames: 10)
-            #expect(core.frameCount == 310)
-            let after = try core.readMemory(address: TestDisks.messageAddress, count: Self.ia32Message.utf8.count * 2)
-            #expect(TestDisks.text(fromTextVRAM: after) == Self.ia32Message)
+            // A key: with XSHIFT 1 the right SHIFT latches, and the static
+            // keyboardLocks reads the latch back.
+            try core.setSetting("XSHIFT", to: "1")
+            #expect(EmulatorCore.keyboardLocks.isEmpty)
+            EmulatorCore.keyDown(PC98Key.rightShift)
+            EmulatorCore.keyUp(PC98Key.rightShift)
+            core.run(frames: 1)
+            #expect(EmulatorCore.keyboardLocks == [.shift])
+            #expect(core.api.pointee.keyboard_locks() == UInt32(NP2A_LOCK_SHIFT))
+            EmulatorCore.keyDown(PC98Key.rightShift)
+            EmulatorCore.keyUp(PC98Key.rightShift)
+            core.run(frames: 1)
+            #expect(EmulatorCore.keyboardLocks.isEmpty)
+
+            // Audio: the static calls read the PC-9801 core's queue.
+            core.run(frames: 60)
+            let available = EmulatorCore.audioAvailable
+            #expect(available > 0)
+            #expect(available == core.api.pointee.audio_available())
+            #expect(EmulatorCore.audioCapacity == core.api.pointee.audio_capacity())
+            var buffer = [Int16](repeating: 0x7fff, count: 1024 * 2)
+            let got = buffer.withUnsafeMutableBufferPointer {
+                EmulatorCore.pullAudio(into: $0.baseAddress!, frames: 1024)
+            }
+            #expect(got == min(1024, available))
+            #expect(EmulatorCore.audioAvailable == available - got)
+        }
+
+        /// With no core running, the instance-less input and audio calls do
+        /// nothing: no input, no audio, silence in the buffer.
+        @Test func staticCallsWithoutACoreDoNothing() throws {
+            #expect(EmulatorCore.activeKind == nil)
+            EmulatorCore.keyDown(PC98Key.rightShift)
+            EmulatorCore.keyUp(PC98Key.rightShift)
+            EmulatorCore.releaseAllKeys()
+            EmulatorCore.mouseMove(dx: 3, dy: 4)
+            EmulatorCore.mouseButtons(left: true, right: false)
+            EmulatorCore.setJoystick(connected: true, buttons: [.up])
+            #expect(EmulatorCore.keyboardLocks.isEmpty)
+            #expect(EmulatorCore.audioAvailable == 0)
+            #expect(EmulatorCore.audioCapacity == 0)
+            var buffer = [Int16](repeating: 0x7fff, count: 64 * 2)
+            let got = buffer.withUnsafeMutableBufferPointer {
+                EmulatorCore.pullAudio(into: $0.baseAddress!, frames: 64)
+            }
+            #expect(got == 0)
+            #expect(buffer.allSatisfy { $0 == 0 })
+            // Disk images need no running core.
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let url = base.appending(path: "blank.hdm")
+            try EmulatorCore.createFloppy(at: url, format: .raw2HD)
+            let size = try #require(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+            #expect(size == TestDisks.raw2HDSize)
+            #expect(EmulatorCore.activeKind == nil)
         }
     }
 }

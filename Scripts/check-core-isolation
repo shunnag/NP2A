@@ -5,21 +5,20 @@
 # The package links two builds of the core into one binary: NP2Core (the
 # ia32 configuration, PC-9821 mode) and NP2Core98 (i286, PC-9801 mode), the
 # same upstream sources and port layer with different defines, so their
-# symbols have the same names. The build system links each C target into
+# symbols have the same names. Both are compiled with -fvisibility=hidden
+# -fno-common (Package.swift), and the build system links each C target into
 # one relocatable object (clang++ -r), which turns hidden symbols into local
-# ones, and NP2Core98 is compiled with -fvisibility=hidden -fno-common
-# (Package.swift). This checks, for each Products directory, that the two
-# objects cannot clash or share state:
+# ones. This checks, for each Products directory, that the two objects
+# cannot clash or share state:
 #
-#   - NP2Core98.o defines exactly one global symbol, its entry
-#     _np2a_core_i286. Thousands mean a lost -fvisibility=hidden or a build
-#     without the prelink step;
-#   - NP2Core98.o has no common symbol (a lost -fno-common: the linker would
-#     merge tentative definitions such as np2cfg with the other core's) and
-#     no weak definition (the linker would keep one copy for both cores);
-#   - no symbol that NP2Core98.o leaves undefined is a global of NP2Core.o,
-#     which still exports the facade with default visibility: the final
-#     link would bind the PC-9801 core's reference to the PC-9821 core.
+#   - NP2Core.o defines exactly one global symbol, its entry _np2a_core_ia32,
+#     and NP2Core98.o exactly one, _np2a_core_i286 (so no symbol is global in
+#     both). Thousands mean a lost -fvisibility=hidden or a build without the
+#     prelink step;
+#   - neither has a common symbol (a lost -fno-common: the linker would
+#     merge tentative definitions such as np2cfg across the two cores) or a
+#     weak definition (the linker would keep one copy for both cores);
+#   - the directory holds no NP2CoreAPI.o: NP2CoreAPI is headers only.
 #
 # Objects: each Products directory given (each must hold both objects), or
 # else every directory under .build that holds either of them
@@ -32,7 +31,7 @@ set -eo pipefail
 
 . "$(dirname "$0")/lib/lists.sh"
 
-case "${1:-}" in -h|--help) sed -n '3,30p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '3,28p' "$0"; exit 0 ;; esac
 for arg in "$@"; do
 	[ -d "$arg" ] || np2a_die "not a Products directory: $arg"
 done
@@ -53,33 +52,43 @@ if [ ! -s "$TMP/dirs" ]; then
 	exit 0
 fi
 
+# check_object DIR OBJECT ENTRY: OBJECT exports ENTRY only, with no common
+# symbol and no weak definition. Appends a summary to SUMMARY.
+check_object() {
+	local name="${1#"$NP2A_ROOT"/}" obj="$1/$2" entry="$3" globals common weak
+	nm -gU -j "$obj" | LC_ALL=C sort -u > "$TMP/globals"
+	globals="$(wc -l < "$TMP/globals" | tr -d ' ')"
+	if [ "$(cat "$TMP/globals")" != "$entry" ]; then
+		fail "$name/$2 defines $globals global symbol(s), expected only $entry: $(head -5 "$TMP/globals" | tr '\n' ' ')"
+	fi
+	nm "$obj" | LC_ALL=C awk 'NF == 3 && $2 == "C" { print $3 }' > "$TMP/common"
+	common="$(wc -l < "$TMP/common" | tr -d ' ')"
+	if [ "$common" != 0 ]; then
+		fail "$name/$2 has $common common symbol(s) (built without -fno-common?), e.g. $(head -1 "$TMP/common")"
+	fi
+	nm -m "$obj" | LC_ALL=C grep -E '^[0-9a-f]+ \([^)]*\) weak ' > "$TMP/weak" || true
+	weak="$(wc -l < "$TMP/weak" | tr -d ' ')"
+	if [ "$weak" != 0 ]; then
+		fail "$name/$2 has $weak weak definition(s), e.g. $(head -1 "$TMP/weak" | awk '{ print $NF }')"
+	fi
+	if [ "$globals" = 1 ]; then
+		SUMMARY="$SUMMARY $2 exports $(cat "$TMP/globals"), $common common, $weak weak;"
+	else
+		SUMMARY="$SUMMARY $2 exports $globals symbols, $common common, $weak weak;"
+	fi
+}
+
 ndir=0
 while IFS= read -r dir; do
 	ndir=$((ndir + 1))
 	name="${dir#"$NP2A_ROOT"/}"
-	ia32="$dir/NP2Core.o"
-	i286="$dir/NP2Core98.o"
-
-	nm -gU -j "$i286" | LC_ALL=C sort -u > "$TMP/i286-globals"
-	if [ "$(cat "$TMP/i286-globals")" != "_np2a_core_i286" ]; then
-		fail "$name/NP2Core98.o defines $(wc -l < "$TMP/i286-globals" | tr -d ' ') global symbol(s), expected only _np2a_core_i286: $(head -5 "$TMP/i286-globals" | tr '\n' ' ')"
+	SUMMARY=""
+	check_object "$dir" NP2Core.o _np2a_core_ia32
+	check_object "$dir" NP2Core98.o _np2a_core_i286
+	if [ -e "$dir/NP2CoreAPI.o" ]; then
+		fail "$name/NP2CoreAPI.o exists: the headers-only target NP2CoreAPI got a source"
 	fi
-	nm "$i286" | LC_ALL=C awk 'NF == 3 && $2 == "C" { print $3 }' > "$TMP/i286-common"
-	if [ -s "$TMP/i286-common" ]; then
-		fail "$name/NP2Core98.o has $(wc -l < "$TMP/i286-common" | tr -d ' ') common symbol(s) (built without -fno-common?), e.g. $(head -1 "$TMP/i286-common")"
-	fi
-	nm -m "$i286" | LC_ALL=C grep -E '^[0-9a-f]+ \([^)]*\) weak ' > "$TMP/i286-weak" || true
-	if [ -s "$TMP/i286-weak" ]; then
-		fail "$name/NP2Core98.o has $(wc -l < "$TMP/i286-weak" | tr -d ' ') weak definition(s), e.g. $(head -1 "$TMP/i286-weak" | awk '{ print $NF }')"
-	fi
-
-	nm -gU -j "$ia32" | LC_ALL=C sort -u > "$TMP/ia32-globals"
-	nm -u -j "$i286" | LC_ALL=C sort -u > "$TMP/i286-undefined"
-	LC_ALL=C comm -12 "$TMP/i286-undefined" "$TMP/ia32-globals" > "$TMP/shared"
-	if [ -s "$TMP/shared" ]; then
-		fail "$name: $(wc -l < "$TMP/shared" | tr -d ' ') symbol(s) undefined in NP2Core98.o are globals of NP2Core.o, e.g. $(head -5 "$TMP/shared" | tr '\n' ' ')"
-	fi
-	echo "isolation: $name: NP2Core98.o exports $(wc -l < "$TMP/i286-globals" | tr -d ' ') symbol(s), $(wc -l < "$TMP/i286-common" | tr -d ' ') common, $(wc -l < "$TMP/i286-weak" | tr -d ' ') weak; $(wc -l < "$TMP/shared" | tr -d ' ') of its $(wc -l < "$TMP/i286-undefined" | tr -d ' ') undefined symbols are among the $(wc -l < "$TMP/ia32-globals" | tr -d ' ') globals of NP2Core.o"
+	echo "isolation: $name:${SUMMARY%;}"
 done < "$TMP/dirs"
 
 if [ "$FAIL" != 0 ]; then

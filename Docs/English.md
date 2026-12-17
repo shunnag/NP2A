@@ -510,19 +510,26 @@ switches at their defaults (the app always has MIDI output).
 - `Vendor/NeiroKit`: NeiroKit, the SoundFont synthesizer of the MIDI output,
   as a pristine git submodule; NP2Core uses its NeiroCore library. Never edit
   it.
-- `Sources/NP2Core`: the core library target. `upstream` is a symlink to the
-  submodule; `port` holds the NP2A port layer (the MIDI boards' output is
-  `port/np2a_midi.c`); `include/NP2A.h` is the C facade, the only interface
-  Swift uses.
+- `Sources/NP2CoreAPI`: the interface of the two cores, headers only.
+  `include/NP2A.h` is the C facade and `include/NP2ACoreAPI.h` the function
+  table that each core's entry function returns, generated from NP2A.h by
+  `Scripts/gen-core-api` (`--check` verifies that the two match). It is the
+  only way Swift reaches a core: outside the cores, a direct call of a facade
+  function is a compile error. It is a system library target
+  (`module.modulemap`) so that no object file is built for it.
+- `Sources/NP2Core`: the core library target for PC-9821 mode. `upstream` is
+  a symlink to the submodule; `port` holds the NP2A port layer (the MIDI
+  boards' output is `port/np2a_midi.c`).
 - `Sources/NP2Core98`: the second core library target, for PC-9801 mode. It
   compiles the same upstream sources and port layer (`upstream` and `port`
   are symlinks to the same places as NP2Core's) in upstream's np2kai
-  configuration (i286 CPU). All its symbols but the entry function
-  `np2a_core_i286` (`Sources/NP2Core/include/NP2ACoreEntry.h`) are hidden,
-  so it links into the same binary as NP2Core (see
-  `Scripts/check-core-isolation`). The app does not use it yet.
+  configuration (i286 CPU). In both cores all symbols but the entry function
+  (`np2a_core_ia32`, `np2a_core_i286`) are hidden, so they link into the
+  same binary (see `Scripts/check-core-isolation`). The app does not use the
+  PC-9801 core yet.
 - `Sources/NP2AudioRender`: the real-time audio render block (C; Swift cannot
-  run on the real-time audio thread).
+  run on the real-time audio thread). It also holds the active core: the
+  function table of the core that is running.
 - `Sources/NP2Kit`: the cross-platform runtime: `Core` (facade wrapper),
   `Session` (emulation thread, pacing, frame store), `Presentation` (Metal
   renderer and the SwiftUI screen view), `Audio`, `Input` (keyboard, mouse,

@@ -1,9 +1,10 @@
 /*
  * NP2A.h: C facade of the NP2A emulator core.
  *
- * This header is the only interface between the core (upstream NP2kai plus
- * the NP2A port layer) and everything above it (Swift, frontends, tools).
- * It is plain C so that Swift can import it directly.
+ * This header, with the function table generated from it (NP2ACoreAPI.h),
+ * is the only interface between the core (upstream NP2kai plus the NP2A
+ * port layer) and everything above it (Swift, frontends, tools). It is plain
+ * C so that Swift can import it directly.
  *
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
  *
@@ -21,6 +22,17 @@
  *     np2a_terminate();
  *
  *   After np2a_terminate() the core can be initialised again.
+ *
+ * Two builds of the core
+ *
+ *   The package links two builds of the core into one binary, each with its
+ *   own state: the PC-9821 core (NP2Core, IA-32 CPU) and the PC-9801 core
+ *   (NP2Core98, i286 CPU). Their functions are hidden. Outside the cores
+ *   they are called through the build's function table (NP2ACoreAPI.h; for
+ *   example np2a_core_ia32()->run_frame() is np2a_run_frame() of the PC-9821
+ *   core), and the prototypes below are unavailable there (NP2A_API), so a
+ *   direct call is a compile error. Each build is a singleton as described
+ *   above; NP2Kit initialises one of them at a time.
  *
  * Threading contract
  *
@@ -89,6 +101,12 @@
  *   exit() in
  *   the core no longer ends the process: the machine is reset and "Machine
  *   reset" posted (np2a_debug_exit_get).
+ *
+ * Changes in API version 4
+ *
+ *   The functions are reached through the function table of a build of the
+ *   core (NP2ACoreAPI.h: np2a_core_ia32(), np2a_core_i286()); outside the
+ *   cores they cannot be called directly. New: np2a_core_kind_get.
  * ---------------------------------------------------------------------------
  */
 
@@ -115,8 +133,20 @@ extern "C" {
 #define NP2A_NONBLOCKING
 #endif
 
+/* Marks the facade functions. They are compiled into each build of the core
+   with hidden visibility and are called through the build's function table
+   (NP2ACoreAPI.h, generated from the prototypes marked here by
+   Scripts/gen-core-api). Only the cores' own sources, compiled with
+   NP2A_IN_CORE (Package.swift), can call them directly; elsewhere, Swift
+   included, a direct call is a compile error rather than a link error. */
+#ifdef NP2A_IN_CORE
+#define NP2A_API
+#else
+#define NP2A_API __attribute__((unavailable("call it through the function table of a core (NP2ACoreAPI.h)")))
+#endif
+
 /** Version of this interface. Bumped on incompatible changes. */
-#define NP2A_API_VERSION 3
+#define NP2A_API_VERSION 4
 
 /** Result codes. Zero is success; all errors are negative. */
 typedef enum np2a_result {
@@ -174,7 +204,7 @@ typedef struct np2a_config {
 } np2a_config;
 
 /** Fills *config with defaults (all "keep", load_settings = true). */
-void np2a_config_init(np2a_config *config);
+NP2A_API void np2a_config_init(np2a_config *config);
 
 /* ---- lifecycle ---------------------------------------------------------- */
 
@@ -182,20 +212,20 @@ void np2a_config_init(np2a_config *config);
  * Creates the emulated machine and resets it. Fails with NP2A_ERROR_STATE if
  * already initialised. The calling thread becomes the emulation thread.
  */
-np2a_result np2a_initialize(const np2a_config *config);
+NP2A_API np2a_result np2a_initialize(const np2a_config *config);
 
 /** Shuts the machine down. Safe to call when not initialised. */
-void np2a_terminate(void);
+NP2A_API void np2a_terminate(void);
 
 /** True between a successful np2a_initialize() and np2a_terminate(). */
-bool np2a_is_initialized(void);
+NP2A_API bool np2a_is_initialized(void);
 
 /**
  * Whether np2a_terminate() writes np2a.ini, replacing save_settings of the
  * configuration np2a_initialize() was given. No effect when
  * not initialised.
  */
-void np2a_set_save_on_terminate(bool save);
+NP2A_API void np2a_set_save_on_terminate(bool save);
 
 /** Optional parts of the core that a build can leave out. */
 typedef enum np2a_feature {
@@ -216,7 +246,18 @@ typedef enum np2a_feature {
 } np2a_feature;
 
 /** Whether this build includes a feature. Callable at any time. */
-bool np2a_has_feature(np2a_feature feature);
+NP2A_API bool np2a_has_feature(np2a_feature feature);
+
+/** The machine a build of the core emulates. */
+typedef enum np2a_core_kind {
+	/** PC-9821: the IA-32 CPU, upstream's np21kai configuration (NP2Core). */
+	NP2A_CORE_PC9821 = 1,
+	/** PC-9801: the i286 CPU, upstream's np2kai configuration (NP2Core98). */
+	NP2A_CORE_PC9801 = 2
+} np2a_core_kind;
+
+/** Which machine this build of the core emulates. Callable at any time. */
+NP2A_API np2a_core_kind np2a_core_kind_get(void);
 
 /**
  * Hardware reset. Settings changed through np2a_setting_set() that need a
@@ -231,7 +272,7 @@ bool np2a_has_feature(np2a_feature feature);
  * four SCSI paths (fontfile, biospath, hdrvroot, ...); the facade
  * disconnects these units again after every reset, frame and state load.
  */
-void np2a_reset(void);
+NP2A_API void np2a_reset(void);
 
 /**
  * Runs the machine for one emulated video frame (one vertical sync period,
@@ -240,10 +281,10 @@ void np2a_reset(void);
  * queue. Pacing (calling it at the right rate) is the caller's job; the
  * audio queue level (np2a_audio_available) is a good clock.
  */
-void np2a_run_frame(void);
+NP2A_API void np2a_run_frame(void);
 
 /** Number of frames run since np2a_initialize(). */
-uint64_t np2a_frame_count(void);
+NP2A_API uint64_t np2a_frame_count(void);
 
 /**
  * Emulated time in nanoseconds since np2a_initialize(): the sum of the
@@ -252,10 +293,10 @@ uint64_t np2a_frame_count(void);
  * 16.1 ms at 31.5 kHz), so a frontend paces np2a_run_frame() by comparing
  * this clock with a host clock. Not reset by np2a_reset().
  */
-uint64_t np2a_emulated_time_ns(void);
+NP2A_API uint64_t np2a_emulated_time_ns(void);
 
 /** Upstream NP2kai version string (e.g. "0.86.0.22 5939e0c"). Any thread. */
-const char *np2a_core_version(void);
+NP2A_API const char *np2a_core_version(void);
 
 /* ---- video -------------------------------------------------------------- */
 
@@ -284,7 +325,7 @@ typedef struct np2a_framebuffer {
 } np2a_framebuffer;
 
 /** Fills *fb with the current frame and clears the dirty/size flags. */
-np2a_result np2a_get_framebuffer(np2a_framebuffer *fb);
+NP2A_API np2a_result np2a_get_framebuffer(np2a_framebuffer *fb);
 
 /* ---- audio -------------------------------------------------------------- */
 
@@ -297,7 +338,7 @@ np2a_result np2a_get_framebuffer(np2a_framebuffer *fb);
     generators by the core itself), so a state saved at another rate plays
     at its pitch. Sound events pending in the state keep the timing they were
     scheduled with until they next run. */
-uint32_t np2a_audio_sample_rate(void);
+NP2A_API uint32_t np2a_audio_sample_rate(void);
 
 /**
  * [audio thread] Copies up to 'frames' stereo frames of interleaved signed
@@ -306,14 +347,14 @@ uint32_t np2a_audio_sample_rate(void);
  * filled with silence. Returns the number of frames that came from the
  * emulator (the rest is padding).
  */
-size_t np2a_audio_pull(int16_t *dst, size_t frames) NP2A_NONBLOCKING;
+NP2A_API size_t np2a_audio_pull(int16_t *dst, size_t frames) NP2A_NONBLOCKING;
 
 /** [any thread] Stereo frames currently waiting in the audio queue. */
-size_t np2a_audio_available(void) NP2A_NONBLOCKING;
+NP2A_API size_t np2a_audio_available(void) NP2A_NONBLOCKING;
 
 /** [any thread] Capacity of the audio queue in stereo frames. When the queue
     is full, newly produced audio is dropped. */
-size_t np2a_audio_capacity(void);
+NP2A_API size_t np2a_audio_capacity(void);
 
 /* ---- input -------------------------------------------------------------- */
 
@@ -323,11 +364,11 @@ size_t np2a_audio_capacity(void);
  */
 
 /** [any thread] Key pressed. */
-void np2a_key_down(uint8_t pc98_code);
+NP2A_API void np2a_key_down(uint8_t pc98_code);
 /** [any thread] Key released. */
-void np2a_key_up(uint8_t pc98_code);
+NP2A_API void np2a_key_up(uint8_t pc98_code);
 /** [any thread] Releases every key (use when the host window loses focus). */
-void np2a_key_release_all(void);
+NP2A_API void np2a_key_release_all(void);
 
 /** Keys latched down (np2a_keyboard_locks). */
 enum {
@@ -341,12 +382,12 @@ enum {
  * latch (one press locks, the next unlocks) and that are locked now, as of
  * the last frame.
  */
-uint32_t np2a_keyboard_locks(void);
+NP2A_API uint32_t np2a_keyboard_locks(void);
 
 /** [any thread] Relative mouse motion in host pixels (accumulated). */
-void np2a_mouse_move(int32_t dx, int32_t dy);
+NP2A_API void np2a_mouse_move(int32_t dx, int32_t dy);
 /** [any thread] Current state of the mouse buttons. */
-void np2a_mouse_buttons(bool left, bool right);
+NP2A_API void np2a_mouse_buttons(bool left, bool right);
 
 /** Joystick state bits (np2a_joystick_set). A set bit means "pressed". */
 enum {
@@ -367,7 +408,7 @@ enum {
  * NP2A_JOY_* bits. The core samples the state whenever the guest reads the
  * port. Reset to "not connected" by np2a_initialize().
  */
-void np2a_joystick_set(bool connected, uint32_t buttons);
+NP2A_API void np2a_joystick_set(bool connected, uint32_t buttons);
 
 /* ---- drives ------------------------------------------------------------- */
 
@@ -381,10 +422,10 @@ void np2a_joystick_set(bool connected, uint32_t buttons);
  * delay so that the guest sees a disk change. The image is opened read-only
  * if read_only is true or the file is not writable.
  */
-np2a_result np2a_fdd_insert(int drive, const char *path, bool read_only);
+NP2A_API np2a_result np2a_fdd_insert(int drive, const char *path, bool read_only);
 
 /** Ejects the floppy in the drive (no-op if empty). */
-np2a_result np2a_fdd_eject(int drive);
+NP2A_API np2a_result np2a_fdd_eject(int drive);
 
 /** State of a floppy drive (np2a_fdd_get). */
 typedef struct np2a_fdd_state {
@@ -401,7 +442,7 @@ typedef struct np2a_fdd_state {
  * Describes the disk in a floppy drive: its path (UTF-8, truncated to
  * path_size, "" if the drive is empty; path may be NULL) and its state.
  */
-np2a_result np2a_fdd_get(int drive, char *path, size_t path_size, np2a_fdd_state *state);
+NP2A_API np2a_result np2a_fdd_get(int drive, char *path, size_t path_size, np2a_fdd_state *state);
 
 /**
  * Hard disk / CD slots. IDE unit n is np2a.ini's HDD(n+1)FILE and
@@ -424,10 +465,10 @@ typedef enum np2a_hdd_slot {
  * NP2A_ERROR_INVALID_ARGUMENT for an IDE unit that is a CD-ROM drive (see
  * the IDEnTYPE settings; the type changes at a reset).
  */
-np2a_result np2a_hdd_set(np2a_hdd_slot slot, const char *path);
+NP2A_API np2a_result np2a_hdd_set(np2a_hdd_slot slot, const char *path);
 
 /** Writes the configured image path of a slot ("" if none) into path. */
-np2a_result np2a_hdd_get(np2a_hdd_slot slot, char *path, size_t path_size);
+NP2A_API np2a_result np2a_hdd_get(np2a_hdd_slot slot, char *path, size_t path_size);
 
 /**
  * The IDE unit (0..3) that is a CD-ROM drive, or -1 if none. Which units are
@@ -438,7 +479,7 @@ np2a_result np2a_hdd_get(np2a_hdd_slot slot, char *path, size_t path_size);
  * np2a.ini. CD-ROM drives exist only on IDE machines (PC-9821 class,
  * setting pc_model "VX" with IDE enabled).
  */
-int np2a_cd_drive(void);
+NP2A_API int np2a_cd_drive(void);
 
 /**
  * Inserts a CD-ROM image (ISO, CUE, CCD, CDM, MDS, NRG) into the CD-ROM drive,
@@ -447,10 +488,10 @@ int np2a_cd_drive(void);
  * and the new one after a short delay. Fails with NP2A_ERROR_STATE if there
  * is no CD-ROM drive.
  */
-np2a_result np2a_cd_insert(const char *path);
+NP2A_API np2a_result np2a_cd_insert(const char *path);
 
 /** Writes the path of the disc in the CD-ROM drive ("" if none) into path. */
-np2a_result np2a_cd_get(char *path, size_t path_size);
+NP2A_API np2a_result np2a_cd_get(char *path, size_t path_size);
 
 /** Drive status bits (np2a_drive_status). */
 enum {
@@ -466,7 +507,7 @@ enum {
  * four before it (about 90 ms at normal speed), so that a frontend polling
  * once per frame sees a visible blink.
  */
-uint32_t np2a_drive_status(void);
+NP2A_API uint32_t np2a_drive_status(void);
 
 /* ---- MIDI output ---------------------------------------------------------- */
 
@@ -520,7 +561,7 @@ typedef struct np2a_midi_status {
 } np2a_midi_status;
 
 /** Fills out (emulation thread). NP2A_ERROR_STATE before initialisation. */
-np2a_result np2a_midi_status_get(np2a_midi_status *out);
+NP2A_API np2a_result np2a_midi_status_get(np2a_midi_status *out);
 
 /**
  * Loads the SoundFont from an open file descriptor instead of opening the
@@ -534,14 +575,14 @@ np2a_result np2a_midi_status_get(np2a_midi_status *out);
  * output; NP2A_OK otherwise, also when the file is not a usable SoundFont
  * (np2a_midi_status says why).
  */
-np2a_result np2a_midi_load_soundfont_fd(int fd);
+NP2A_API np2a_result np2a_midi_load_soundfont_fd(int fd);
 
 /**
  * MIDI panic, as NP2kai for Windows' menu (emulation thread). With a port's
  * module at Automatic (0) its synthesizer releases every voice and keeps its
  * setup; with an explicit module it is reset.
  */
-np2a_result np2a_midi_panic(void);
+NP2A_API np2a_result np2a_midi_panic(void);
 
 /* ---- new disk images ------------------------------------------------------ */
 
@@ -568,7 +609,7 @@ typedef enum np2a_hdd_format {
  * emulated machine, so it may run on any thread, also when the core is not
  * initialised.
  */
-np2a_result np2a_create_floppy(const char *path, np2a_floppy_format format, const char *label);
+NP2A_API np2a_result np2a_create_floppy(const char *path, np2a_floppy_format format, const char *label);
 
 /**
  * [any thread] Creates a blank hard disk image of size_mb megabytes at path
@@ -576,7 +617,7 @@ np2a_result np2a_create_floppy(const char *path, np2a_floppy_format format, cons
  * sector. Writes the whole image, so large sizes take a while. Fails with
  * NP2A_ERROR_INVALID_ARGUMENT for sizes outside the format's range.
  */
-np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint32_t size_mb);
+NP2A_API np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint32_t size_mb);
 
 /* ---- state -------------------------------------------------------------- */
 
@@ -585,7 +626,7 @@ np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint
  * has produced but not yet queued (less than 256 frames) is discarded, so
  * that loading the state later replays exactly the same audio.
  */
-np2a_result np2a_state_save(const char *path);
+NP2A_API np2a_result np2a_state_save(const char *path);
 
 /**
  * Loads a machine state saved by np2a_state_save(). Disk images referenced
@@ -593,7 +634,7 @@ np2a_result np2a_state_save(const char *path);
  * (NP2A_FMGEN=0) cannot restore a state saved while fmgen was in use: it
  * resets the machine and returns NP2A_ERROR_FAILED.
  */
-np2a_result np2a_state_load(const char *path);
+NP2A_API np2a_result np2a_state_load(const char *path);
 
 /**
  * The image files the machine uses, as a state saved now records them (and
@@ -602,7 +643,7 @@ np2a_result np2a_state_load(const char *path);
  * kind fdd, hdd or cd. Empty drives are left out. NP2A_ERROR_INVALID_ARGUMENT
  * when buf is too small. Call between frames.
  */
-np2a_result np2a_images_in_use(char *buf, size_t buf_size);
+NP2A_API np2a_result np2a_images_in_use(char *buf, size_t buf_size);
 
 /**
  * Closes the hard disk and CD-ROM image files the core has open, so that
@@ -612,7 +653,7 @@ np2a_result np2a_images_in_use(char *buf, size_t buf_size);
  * moves to another track or the disk is ejected (np2a_terminate() ejects
  * every disk). Call between frames.
  */
-np2a_result np2a_images_flush(void);
+NP2A_API np2a_result np2a_images_flush(void);
 
 /* ---- messages ----------------------------------------------------------- */
 
@@ -634,14 +675,14 @@ typedef void (*np2a_message_callback)(void *context, np2a_message_level level,
  * Installs (or removes, with NULL) the message callback. Without a callback,
  * messages are queued (up to 32, oldest dropped) for np2a_poll_message().
  */
-void np2a_set_message_callback(np2a_message_callback callback, void *context);
+NP2A_API void np2a_set_message_callback(np2a_message_callback callback, void *context);
 
 /**
  * Takes the oldest queued message. Returns false if the queue is empty.
  * Strings are truncated to the buffer sizes and always NUL-terminated.
  */
-bool np2a_poll_message(np2a_message_level *level, char *title, size_t title_size,
-		       char *text, size_t text_size);
+NP2A_API bool np2a_poll_message(np2a_message_level *level, char *title, size_t title_size,
+				char *text, size_t text_size);
 
 /* ---- debugging ---------------------------------------------------------- */
 
@@ -650,7 +691,7 @@ bool np2a_poll_message(np2a_message_level *level, char *title, size_t title_size
  * as the CPU would read them (main memory, text VRAM at 0xA0000, BIOS ROM,
  * ...), without side effects on the machine. For tests and debugging tools.
  */
-np2a_result np2a_debug_read_memory(uint32_t address, void *dst, size_t size);
+NP2A_API np2a_result np2a_debug_read_memory(uint32_t address, void *dst, size_t size);
 
 /**
  * Whether a device is connected at a disk unit of the core: unit 0x00-0x03
@@ -660,7 +701,7 @@ np2a_result np2a_debug_read_memory(uint32_t address, void *dst, size_t size);
  * configured; the facade keeps 0x24-0x27 disconnected (see np2a_reset).
  * False for other unit numbers or before initialisation. For tests.
  */
-bool np2a_debug_unit_connected(unsigned unit);
+NP2A_API bool np2a_debug_unit_connected(unsigned unit);
 
 /**
  * Lists a directory of the shared folder (hdrvroot) as the guest's Hostdrv
@@ -674,7 +715,7 @@ bool np2a_debug_unit_connected(unsigned unit);
  * NP2A_ERROR_INVALID_ARGUMENT when buf is too small. Call on the core's
  * thread. For tests.
  */
-np2a_result np2a_debug_hostdrv_list(const char *dos_dir, char *buf, size_t buf_size);
+NP2A_API np2a_result np2a_debug_hostdrv_list(const char *dos_dir, char *buf, size_t buf_size);
 
 /**
  * The I/O ports, interrupts and DMA channel the sound boards took at the last
@@ -694,13 +735,13 @@ typedef struct np2a_debug_sound_resources {
 } np2a_debug_sound_resources;
 
 /** Fills out; NP2A_ERROR_STATE before initialisation. */
-np2a_result np2a_debug_sound_resources_get(np2a_debug_sound_resources *out);
+NP2A_API np2a_result np2a_debug_sound_resources_get(np2a_debug_sound_resources *out);
 
 /**
  * Writes value to an I/O port as the guest's OUT instruction would, between
  * frames (for tests of what a guest can do).
  */
-np2a_result np2a_debug_io_out8(uint16_t port, uint8_t value);
+NP2A_API np2a_result np2a_debug_io_out8(uint16_t port, uint8_t value);
 
 /**
  * The exit() calls of upstream code since np2a_initialize(). Upstream ends
@@ -719,7 +760,7 @@ typedef struct np2a_debug_exit {
 	char where[128];
 } np2a_debug_exit;
 
-np2a_result np2a_debug_exit_get(np2a_debug_exit *out);
+NP2A_API np2a_result np2a_debug_exit_get(np2a_debug_exit *out);
 
 /** A part's selection in a MIDI synthesizer (NeiroKit's NeiroSelection). */
 typedef struct np2a_debug_midi_part {
@@ -750,7 +791,7 @@ typedef struct np2a_debug_midi {
 	float gain;
 } np2a_debug_midi;
 
-np2a_result np2a_debug_midi_get(np2a_debug_midi *out);
+NP2A_API np2a_result np2a_debug_midi_get(np2a_debug_midi *out);
 
 /* ---- settings ----------------------------------------------------------- */
 
@@ -764,11 +805,11 @@ np2a_result np2a_debug_midi_get(np2a_debug_midi *out);
  */
 
 /** Number of settings keys. Any thread. */
-size_t np2a_setting_count(void);
+NP2A_API size_t np2a_setting_count(void);
 /** Key at index (0..count-1), or NULL. Any thread. */
-const char *np2a_setting_key(size_t index);
+NP2A_API const char *np2a_setting_key(size_t index);
 /** Writes the value of key into buf as text (truncated to buf_size). */
-np2a_result np2a_setting_get(const char *key, char *buf, size_t buf_size);
+NP2A_API np2a_result np2a_setting_get(const char *key, char *buf, size_t buf_size);
 /**
  * Parses value and stores it. Rejects (NP2A_ERROR_INVALID_ARGUMENT, keeping
  * the old value) a number that is not within the setting's minimum and
@@ -783,9 +824,9 @@ np2a_result np2a_setting_get(const char *key, char *buf, size_t buf_size);
  * next np2a_reset() applies it: until then the guest's own changes to them
  * are not saved.
  */
-np2a_result np2a_setting_set(const char *key, const char *value);
+NP2A_API np2a_result np2a_setting_set(const char *key, const char *value);
 /** Writes all settings to np2a.ini in the base directory now. */
-np2a_result np2a_settings_save(void);
+NP2A_API np2a_result np2a_settings_save(void);
 
 /** What a setting holds. */
 typedef enum np2a_setting_kind {
@@ -828,14 +869,14 @@ typedef struct np2a_setting_info {
 } np2a_setting_info;
 
 /** Describes a setting. Any thread, also before np2a_initialize(). */
-np2a_result np2a_setting_info_get(const char *key, np2a_setting_info *info);
+NP2A_API np2a_result np2a_setting_info_get(const char *key, np2a_setting_info *info);
 
 /**
  * Writes the default value of key into buf, as np2a_setting_get() would
  * write it on a core started without np2a.ini: the core's defaults
  * (pccore_setdefault). Any thread, also before np2a_initialize().
  */
-np2a_result np2a_setting_default(const char *key, char *buf, size_t buf_size);
+NP2A_API np2a_result np2a_setting_default(const char *key, char *buf, size_t buf_size);
 
 /**
  * For a number setting that takes only some values (clk_base, SampleHz, the
@@ -844,7 +885,7 @@ np2a_result np2a_setting_default(const char *key, char *buf, size_t buf_size);
  * value from minimum to maximum) or an unknown key. Any thread, also
  * before np2a_initialize().
  */
-size_t np2a_setting_choices(const char *key, uint64_t *values, size_t capacity);
+NP2A_API size_t np2a_setting_choices(const char *key, uint64_t *values, size_t capacity);
 
 /*
  * CPU type presets: the CPU types of NP2kai for Windows' Configure dialog
@@ -854,13 +895,13 @@ size_t np2a_setting_choices(const char *key, uint64_t *values, size_t capacity);
  */
 
 /** Number of presets. Any thread. */
-size_t np2a_cpu_preset_count(void);
+NP2A_API size_t np2a_cpu_preset_count(void);
 /** Product name of a preset (not localised), or NULL. Any thread. */
-const char *np2a_cpu_preset_name(size_t index);
+NP2A_API const char *np2a_cpu_preset_name(size_t index);
 /** Index of the preset that the CPUID settings match, or -1 (custom). */
-int np2a_cpu_preset_current(void);
+NP2A_API int np2a_cpu_preset_current(void);
 /** Sets the CPUID settings to a preset. */
-np2a_result np2a_cpu_preset_apply(size_t index);
+NP2A_API np2a_result np2a_cpu_preset_apply(size_t index);
 
 /** CPUID setting values: cpu_fami, cpu_mode, cpu_step, cpu_feat, cpu_fecx,
     cpu_f_ex, cpu_fxcx, cpu_eflg and cpu_brid. */
@@ -880,11 +921,11 @@ typedef struct np2a_cpuid {
 
 /** The values np2a_cpu_preset_apply() would set for a preset. Any thread,
     also before np2a_initialize(). */
-np2a_result np2a_cpu_preset_cpuid(size_t index, np2a_cpuid *cpuid);
+NP2A_API np2a_result np2a_cpu_preset_cpuid(size_t index, np2a_cpuid *cpuid);
 /** Index of the preset that values match, by the rules of
     np2a_cpu_preset_current(), or -1 (custom). Reads only its argument: any
     thread, also before np2a_initialize(). */
-int np2a_cpu_preset_match(const np2a_cpuid *cpuid);
+NP2A_API int np2a_cpu_preset_match(const np2a_cpuid *cpuid);
 
 /* ---- calendar ----------------------------------------------------------- */
 
@@ -902,7 +943,7 @@ typedef struct np2a_datetime {
  * Reads the virtual calendar: the clock the guest sees while the calendar
  * setting is false. NP2A_ERROR_STATE before np2a_initialize().
  */
-np2a_result np2a_calendar_get(np2a_datetime *datetime);
+NP2A_API np2a_result np2a_calendar_get(np2a_datetime *datetime);
 
 /**
  * Sets the virtual calendar, as NP2kai for Windows' Calendar dialog does.
@@ -912,7 +953,7 @@ np2a_result np2a_calendar_get(np2a_datetime *datetime);
  * is left alone. NP2A_ERROR_INVALID_ARGUMENT for a date or time out of
  * range, NP2A_ERROR_STATE before np2a_initialize().
  */
-np2a_result np2a_calendar_set(const np2a_datetime *datetime);
+NP2A_API np2a_result np2a_calendar_set(const np2a_datetime *datetime);
 
 #ifdef __cplusplus
 }

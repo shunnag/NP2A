@@ -1,0 +1,11 @@
+// NP2CoreAPI: the interface of the two builds of the core, headers only
+// (a system library target in Package.swift, so that no object is built
+// for it): the facade NP2A.h and the function table NP2ACoreAPI.h.
+//
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+
+module NP2CoreAPI {
+    header "include/NP2A.h"
+    header "include/NP2ACoreAPI.h"
+    export *
+}

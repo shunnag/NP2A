@@ -142,9 +142,10 @@ MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザ�
 
 - `Vendor/NP2kai`：手を加えていないgitサブモジュールとしての、アップストリームのNP2kai。絶対に編集しないでください。
 - `Vendor/NeiroKit`：手を加えていないgitサブモジュールとしてのNeiroKit（MIDI出力のSoundFontシンセサイザー。NP2CoreはそのNeiroCoreライブラリを使います）。絶対に編集しないでください。
-- `Sources/NP2Core`：コアのライブラリターゲット。`upstream`はサブモジュールへのシンボリックリンク、`port`はNP2Aの移植レイヤ（MIDIボードの出力先は`port/np2a_midi.c`）、`include/NP2A.h`はSwiftが使う唯一のインターフェイスであるCのファサードです。
-- `Sources/NP2Core98`：PC-9801モード用の2つ目のコアのライブラリターゲット。同じアップストリームのソースと移植レイヤ（`upstream`と`port`はNP2Coreと同じ場所へのシンボリックリンク）を、アップストリームのnp2kai構成（i286 CPU）でコンパイルします。エントリ関数`np2a_core_i286`（`Sources/NP2Core/include/NP2ACoreEntry.h`）以外のシンボルを隠しているため、NP2Coreと同じバイナリにリンクできます（`Scripts/check-core-isolation`を参照）。アプリではまだ使っていません。
-- `Sources/NP2AudioRender`：リアルタイムのオーディオレンダリングブロック（C。Swiftはリアルタイムのオーディオスレッドでは実行できないため）。
+- `Sources/NP2CoreAPI`：2つのコアのインターフェイス（ヘッダのみ）。`include/NP2A.h`はCのファサード、`include/NP2ACoreAPI.h`は各コアのエントリ関数が返す関数テーブルで、`Scripts/gen-core-api`がNP2A.hから生成します（`--check`で両者が一致しているかを確認します）。Swiftがコアを呼ぶ唯一の経路で、コアの外からファサードの関数を直接呼ぶとコンパイルエラーになります。オブジェクトファイルを作らないように、システムライブラリターゲット（`module.modulemap`）にしています。
+- `Sources/NP2Core`：PC-9821モードのコアのライブラリターゲット。`upstream`はサブモジュールへのシンボリックリンク、`port`はNP2Aの移植レイヤ（MIDIボードの出力先は`port/np2a_midi.c`）です。
+- `Sources/NP2Core98`：PC-9801モード用の2つ目のコアのライブラリターゲット。同じアップストリームのソースと移植レイヤ（`upstream`と`port`はNP2Coreと同じ場所へのシンボリックリンク）を、アップストリームのnp2kai構成（i286 CPU）でコンパイルします。どちらのコアもエントリ関数（`np2a_core_ia32`、`np2a_core_i286`）以外のシンボルを隠しているため、同じバイナリにリンクできます（`Scripts/check-core-isolation`を参照）。アプリではまだ使っていません。
+- `Sources/NP2AudioRender`：リアルタイムのオーディオレンダリングブロック（C。Swiftはリアルタイムのオーディオスレッドでは実行できないため）。動作中のコアの関数テーブル（アクティブなコア）もここで保持します。
 - `Sources/NP2Kit`：クロスプラットフォームのランタイム。`Core`（ファサードのラッパー）、`Session`（エミュレーションスレッド、ペーシング、フレームストア）、`Presentation`（MetalレンダラとSwiftUIの画面ビュー）、`Audio`、`Input`（キーボード、マウス、ゲームコントローラ）、`Library`（ROMフォルダ、ブックマーク、設定）。
 - `Sources/np2a-headless`：ヘッドレスのコマンドラインツール（macOS）。
 - `App/macOS`、`NP2A.xcodeproj`：Macアプリ。`App/macOS/*.icon`はアプリのアイコン（Icon Composerのファイル）、`App/macOS/Assets.xcassets/LegacyIcons`は実行中のDockで使う、各アイコンのライトとダークの静止画（`.icns`）です。
