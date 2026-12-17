@@ -1,418 +1,418 @@
-section	key	windows	np2a_key	status	reason
-NekoProject21	np2title	hidden(PFRO)	-	not-applicable:the macOS window title	window caption text
-NekoProject21	np2winid	hidden(PFRO)	-	not-applicable:none	window class name that tells Windows instances apart; each NP2A window is its own process
-NekoProject21	WindposX	state	-	not-applicable:macOS window restoration	main window position
-NekoProject21	WindposY	state	-	not-applicable:macOS window restoration	main window position
-NekoProject21	paddingx	hidden(PFRO)	-	not-applicable:Display > Presentation	border around the screen; the renderer fits the screen to the window
-NekoProject21	paddingy	hidden(PFRO)	-	not-applicable:Display > Presentation	border around the screen; the renderer fits the screen to the window
-NekoProject21	Win_Snap	menu	-	not-applicable:macOS window management	snap windows to screen edges
-NekoProject21	FDfolder	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog
-NekoProject21	HDfolder	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog
-NekoProject21	CDfolder	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog
-NekoProject21	bmap_Dir	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog
-NekoProject21	npcfgDir	state	-	not-applicable:File > Import Settings… and Export Settings…	the folder of the VM configuration dialogs; the open and save panels remember their folder
-NekoProject21	fontfile	menu	fontfile	pane:General	font file with Choose… and Use ROM Folder; applied at reset (the facade reloads the font)
-NekoProject21	biospath	hidden(PFRO)	biospath	hidden	the ROM folder (Settings > General) replaces it; a path outside the sandbox would need a bookmark
-NekoProject21	use_hdrv	dialog	use_hdrv	pane:Devices	Shared folder (Hostdrv): Share a Mac folder with the PC-98; security-scoped bookmark of the folder, access started before the guest reaches it
-NekoProject21	hdrvroot	dialog	hdrvroot	pane:Devices	Shared folder: Folder with Choose… (read-only and read-write bookmarks; HOSTDRV0-9 history is N/A)
-NekoProject21	hdrv_acc	dialog	hdrv_acc	pane:Devices	Shared folder: The PC-98 can read, write, delete (access is read-write only while write or delete is allowed)
-NekoProject21	usehdrvn	dialog	-	gated:hostdrvnt	SUPPORT_HOSTDRVNT is not compiled
-NekoProject21	pc_model	dialog	pc_model	pane:Machine	Machine > Model
-NekoProject21	clk_base	dialog	clk_base	pane:Machine	Machine > Base clock
-NekoProject21	clk_mult	dialog	clk_mult	pane:Machine	Machine > Multiplier; any value 1-2048 in Advanced > Machine (CPU clock multiplier)
-NekoProject21	DIPswtch	ini	DIPswtch	advanced	bit grid; guest-owned (SWITCH.COM), edits stay pending until reset
-NekoProject21	MEMswtch	ini	MEMswtch	advanced	byte editor; guest-owned, edits stay pending until reset
-NekoProject21	ExMemory	menu	ExMemory	pane:Machine	Machine > Memory
-NekoProject21	ITF_WORK	menu	ITF_WORK	pane:Machine	Machine > Memory > Emulate ITF
-NekoProject21	USE_BIOS	ini	USE_BIOS	advanced	machine option with no Windows control; read at reset
-NekoProject21	SVFDFILE	ini	-	pane:Drives	Drives > Insert floppy disks again at launch (app setting)
-NekoProject21	FDD1FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images
-NekoProject21	FDD2FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images
-NekoProject21	FDD3FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images
-NekoProject21	FDD4FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images
-NekoProject21	HDD1FILE	menu	HDD1FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)
-NekoProject21	HDD2FILE	menu	HDD2FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)
-NekoProject21	SCSIHDD0	menu	SCSIHDD0	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)
-NekoProject21	SCSIHDD1	menu	SCSIHDD1	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)
-NekoProject21	SCSIHDD2	menu	SCSIHDD2	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)
-NekoProject21	SCSIHDD3	menu	SCSIHDD3	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)
-NekoProject21	HDD3FILE	menu	HDD3FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)
-NekoProject21	HDD4FILE	menu	HDD4FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)
-NekoProject21	IDE1TYPE	dialog	IDE1TYPE	pane:Drives	Drives > IDE type pickers
-NekoProject21	IDE2TYPE	dialog	IDE2TYPE	pane:Drives	Drives > IDE type pickers
-NekoProject21	IDE3TYPE	dialog	IDE3TYPE	pane:Drives	Drives > IDE type pickers
-NekoProject21	IDE4TYPE	dialog	IDE4TYPE	pane:Drives	Drives > IDE type pickers
-NekoProject21	IDE_BIOS	dialog	IDE_BIOS	pane:Drives	IDE Options sheet
-NekoProject21	AIDEBIOS	dialog	AIDEBIOS	pane:Drives	IDE Options sheet
-NekoProject21	IDERWAIT	dialog	IDERWAIT	pane:Drives	IDE Options sheet
-NekoProject21	IDEWWAIT	dialog	IDEWWAIT	pane:Drives	IDE Options sheet
-NekoProject21	IDEMWAIT	ini	IDEMWAIT	dead	no reader in the core
-NekoProject21	CD_ASYNC	dialog	-	gated:np2-win	every use of useasynccd is inside #if defined(NP2_WIN) (Win32 threads); NP2A adds no key
-NekoProject21	CDTRAYOP	dialog	-	gated:host-cd-drive	host CD drive access is not compiled (licence)
-NekoProject21	SVCDFILE	ini	-	not-applicable:none	no effect on Windows either: the consumer is commented out (np2.cpp)
-NekoProject21	HD_ASYNC	hidden(PFRO)	-	not-applicable:none	declared only; no consumer on Windows either
-NekoProject21	CD1_FILE	state	-	not-applicable:Drives > CD-ROM and the drive menus	inserted CD-ROM images
-NekoProject21	CD2_FILE	state	-	not-applicable:Drives > CD-ROM and the drive menus	inserted CD-ROM images
-NekoProject21	CD3_FILE	state	-	not-applicable:Drives > CD-ROM and the drive menus	inserted CD-ROM images
-NekoProject21	CD4_FILE	state	-	not-applicable:Drives > CD-ROM and the drive menus	inserted CD-ROM images
-NekoProject21	SampleHz	dialog	SampleHz	pane:Sound	Sound > Sample rate (NP2A key; Windows keeps it as SampleHz too)
-NekoProject21	Latencys	dialog	Latencys	pane:Sound	Sound > Core buffer
-NekoProject21	SNDboard	menu	SNDboard	pane:Sound	Sound > Board
-NekoProject21	BEEP_vol	menu	BEEP_vol	pane:Sound	Sound > Beep; live: the facade calls beep_setvol
-NekoProject21	xspeaker	hidden(PFRO)	xspeaker	advanced	swaps the output channels; read at reset (fmboard.c)
-NekoProject21	SND14vol	dialog	SND14vol	pane:Sound	Board Options sheet > PC-9801-14; live: the facade calls tms3631_setvol
-NekoProject21	opt26BRD	dialog	opt26BRD	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	opt86BRD	dialog	opt86BRD	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optSPBRD	dialog	optSPBRD	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optSPBVR	dialog	optSPBVR	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optSPBVL	dialog	optSPBVL	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optSPB_X	dialog	optSPB_X	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	USEMPU98	dialog	USEMPU98	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen
-NekoProject21	optMPU98	dialog	optMPU98	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen
-NekoProject21	optMPUAT	ini	optMPUAT	advanced	PC/AT port mapping with no Windows control
-NekoProject21	USE_SMPU	dialog	USE_SMPU	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen
-NekoProject21	opt_SMPU	dialog	opt_SMPU	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen
-NekoProject21	SMPUMUTB	dialog	SMPUMUTB	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen
-NekoProject21	opt118io	dialog	opt118io	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	opt118id	dialog	opt118id	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	opt118dm	dialog	opt118dm	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	opt118if	dialog	opt118if	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	opt118ip	dialog	opt118ip	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	opt118im	dialog	opt118im	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	opt118ro	dialog	opt118ro	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optwssid	dialog	optwssid	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optwssdm	dialog	optwssdm	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optwssip	dialog	optwssip	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optwsio	dialog	optwsio	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optwsdm	dialog	optwsdm	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optwsirq	dialog	optwsirq	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optwspnp	dialog	optwspnp	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optwspcm	dialog	optwspcm	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optsb16p	dialog	optsb16p	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optsb16d	dialog	optsb16d	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optsb16i	dialog	optsb16i	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	optsb16A	ini	optsb16A	advanced	PC/AT port mapping with no Windows control
-NekoProject21	volume_M	dialog	-	pane:Sound	Sound > Output > Volume (host gain, app setting); vol_master stays at its default
-NekoProject21	volume_F	dialog	volume_F	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does
-NekoProject21	volume_S	dialog	volume_S	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does
-NekoProject21	volume_A	dialog	volume_A	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does
-NekoProject21	volume_P	dialog	volume_P	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does
-NekoProject21	volume_R	dialog	volume_R	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does
-NekoProject21	volume_V	dialog	volume_V	pane:Sound	MIDI volume; live: the facade sets the gain of every MIDI synthesizer (np2a_midi.c)
-NekoProject21	Seek_Snd	menu	Seek_Snd	gated:pcm-playback	drive seek sounds go through soundmng_pcmplay, which the port does not implement
-NekoProject21	Seek_Vol	dialog	Seek_Vol	gated:pcm-playback	drive seek sounds go through soundmng_pcmplay, which the port does not implement
-NekoProject21	FDDSndDev	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager
-NekoProject21	FDDSndVol	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager
-NekoProject21	BrdSndDev	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager
-NekoProject21	BrdSndVol	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager
-NekoProject21	btnRAPID	menu	btnRAPID	pane:Input	Input > Game controller > Rapid fire; live: sound/fmboard.c and cbus/amd98.c read it per joystick read
-NekoProject21	btn_MODE	menu	btn_MODE	pane:Input	Input > Game controller > Swap buttons 1 and 2; live: sound/fmboard.c and cbus/amd98.c read it per joystick read
-NekoProject21	Mouse_sw	menu	-	not-applicable:Machine menu > Capture Mouse	mouse capture state
-NekoProject21	MS_RAPID	menu	MS_RAPID	pane:Input	Input > Mouse > Rapid-fire buttons; live: io/mouseif.c reads it per mouse update
-NekoProject21	backgrnd	menu	-	pane:General	General > Pause when NP2A is in the background (bit 0) and Mute when NP2A is in the background (bit 1)
-NekoProject21	VRAMwait	dialog	VRAMwait	pane:Display	Display > Timing; live: pccore.c reads it every frame
-NekoProject21	DspClock	menu	-	not-applicable:the status bar (View > Show Status Bar)	the status bar shows the frame rate; Machine > CPU clock shows the clock
-NekoProject21	DispSync	menu	DispSync	pane:Display	Display > Emulated display; live: pccore.c reads it every frame
-NekoProject21	Real_Pal	menu	Real_Pal	pane:Display	Display > Emulated display; live: vram/palettes.c reads it when it draws
-NekoProject21	RPal_tim	dialog	RPal_tim	pane:Display	Display > Timing; live: vram/scrndraw.c reads it when it draws
-NekoProject21	s_NOWAIT	menu	-	not-applicable:Machine menu > Speed > No Wait	run without waiting
-NekoProject21	SkpFrame	menu	-	not-applicable:none	frame skipping; the renderer presents every display refresh
-NekoProject21	uPD72020	dialog	uPD72020	pane:Display	Display > Graphics chip; live: the facade makes the core redraw the graphics plane (GDCSCRN_ALLDRAW2)
-NekoProject21	GRCG_EGC	dialog	GRCG_EGC	advanced	read at reset; the PC-9821 Windows build disables the control
-NekoProject21	color16b	dialog	color16b	advanced	read at reset; the PC-9821 Windows build disables the control
-NekoProject21	skipline	dialog	skipline	pane:Display	Display > Skip every other line; live: the facade calls pal_makeskiptable and redraws
-NekoProject21	skplight	dialog	skplight	pane:Display	Display > Scanline brightness; live: the facade calls pal_makeskiptable and redraws
-NekoProject21	LCD_MODE	dialog	LCD_MODE	pane:Display	Display > LCD mode; live: the facade calls pal_makelcdpal and redraws
-NekoProject21	BG_COLOR	hidden(PFRO)	BG_COLOR	advanced	LCD background colour; live: the facade calls pal_makelcdpal and redraws
-NekoProject21	FG_COLOR	hidden(PFRO)	FG_COLOR	advanced	LCD foreground colour; live: the facade calls pal_makelcdpal and redraws
-NekoProject21	pc9861_e	dialog	pc9861_e	pane:Devices	PC-9861K board settings; host serial ports are not implemented
-NekoProject21	pc9861_s	dialog	pc9861_s	pane:Devices	PC-9861K board settings; host serial ports are not implemented
-NekoProject21	pc9861_j	dialog	pc9861_j	dead	No reader in the core (only pccore.h and the ini tables); NP2kai for Windows' jumper picture in d_serial.cpp edits it. Flagged HIDDEN
-NekoProject21	USEFMGEN	dialog	USEFMGEN	pane:Sound	Sound > Use fmgen for FM sound (present when fmgen is compiled)
-NekoProject21	calendar	dialog	calendar	pane:Machine	Machine > Clock (np2a_calendar_get and set); live: calendar.c reads it at each clock read
-NekoProject21	USE144FD	ini	USE144FD	dead	fdc.c forces 1.44 MB support on
-NekoProject21	FDDRIVE1	hidden(PFRO)	FDDRIVE1	advanced	installed floppy drives; read at reset
-NekoProject21	FDDRIVE2	hidden(PFRO)	FDDRIVE2	advanced	installed floppy drives; read at reset
-NekoProject21	FDDRIVE3	hidden(PFRO)	FDDRIVE3	advanced	installed floppy drives; read at reset
-NekoProject21	FDDRIVE4	hidden(PFRO)	FDDRIVE4	advanced	installed floppy drives; read at reset
-NekoProject21	NP2NETTAP	dialog	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)
-NekoProject21	NP2NETPMM	dialog	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)
-NekoProject21	USELGY98	dialog	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)
-NekoProject21	LGY98_IO	dialog	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)
-NekoProject21	LGY98IRQ	dialog	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)
-NekoProject21	LGY98MAC	ini	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)
-NekoProject21	WAB_ANSW	dialog	WAB_ANSW	gated:pcm-playback	only gates the relay click, which goes through the unimplemented soundmng_pcmplay
-NekoProject21	USEGD5430	dialog	USE_CLGD	pane:Display	Window Accelerator sheet; NP2A uses the SDL port's key USE_CLGD
-NekoProject21	GD5430TYPE	dialog	CLGDTYPE	pane:Display	Window Accelerator sheet; NP2A uses the SDL port's key CLGDTYPE
-NekoProject21	GD5430FCUR	dialog	CLGDFCUR	pane:Display	Window Accelerator sheet; NP2A uses the SDL port's key CLGDFCUR
-NekoProject21	GDMELOFS	ini	GDMELOFS	advanced	window accelerator detail with no Windows control
-NekoProject21	GANBBSEX	ini	GANBBSEX	advanced	window accelerator detail with no Windows control
-NekoProject21	USENPDSP	dialog	-	gated:wab-npdisp	SUPPORT_WAB_NPDISP is not compiled
-NekoProject21	USEGADSP	dialog	-	gated:wab-ga1280a	SUPPORT_WAB_GA1280A is not compiled
-NekoProject21	USEMODEX	ini	USEMODEX	advanced	window accelerator detail with no Windows control
-NekoProject21	USE_GPIB	ini	USE_GPIB	dead	no reader; the board is present when memory switch 4 bit 5 is clear
-NekoProject21	GPIB_IRQ	ini	GPIB_IRQ	advanced	read at reset (gpibio.c); no GPIB devices are connected
-NekoProject21	GPIBMODE	ini	GPIBMODE	advanced	read at reset (gpibio.c); no GPIB devices are connected
-NekoProject21	GPIBADDR	ini	GPIBADDR	advanced	read at reset (gpibio.c); no GPIB devices are connected
-NekoProject21	GPIBEXIO	ini	GPIBEXIO	advanced	read at reset (gpibio.c); no GPIB devices are connected
-NekoProject21	USE98PCI	dialog	USE98PCI	pane:Machine	Machine > Expansion
-NekoProject21	P_BIOS32	dialog	P_BIOS32	pane:Machine	Machine > Expansion
-NekoProject21	PCI_PCMC	dialog	PCI_PCMC	pane:Machine	Machine > Expansion
-NekoProject21	DAVOLUME	dialog	DAVOLUME	pane:Sound	Sound > Mixer > CD-DA (0-255); live: cbus/ideio.c and cbus/atapicmd.c read it when they mix CD-DA
-NekoProject21	MODELNUM	ini	MODELNUM	advanced	machine option with no Windows control; read at reset
-NekoProject21	TIMERFIX	ini	TIMERFIX	dead	no reader in the core
-NekoProject21	WINNTFIX	ini	WINNTFIX	advanced	machine option with no Windows control; read at reset
-NekoProject21	SYSIOMSK	dialog	SYSIOMSK	pane:Machine	one I/O decoding toggle (ff00 or 0000; the only reader uses sysiomsk >> 8), raw mask in Advanced
-NekoProject21	MEMCHKMX	ini	MEMCHKMX	dead	bios.c forces it to 0
-NekoProject21	SBEEPLEN	ini	SBEEPLEN	advanced	machine option with no Windows control; read at reset
-NekoProject21	SBEEPADJ	ini	SBEEPADJ	advanced	machine option with no Windows control; read at reset
-NekoProject21	BIOSIOEM	ini	BIOSIOEM	advanced	machine option with no Windows control; read at reset
-NekoProject21	cpu_vend	hidden(PFRO)	cpu_vend	advanced	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply
-NekoProject21	cpu_fami	dialog	cpu_fami	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply
-NekoProject21	cpu_mode	dialog	cpu_mode	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply
-NekoProject21	cpu_step	dialog	cpu_step	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply
-NekoProject21	cpu_feat	dialog	cpu_feat	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply
-NekoProject21	cpu_f_ex	dialog	cpu_f_ex	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply
-NekoProject21	cpu_bran	hidden(PFRO)	cpu_bran	advanced	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply
-NekoProject21	cpu_brid	dialog	cpu_brid	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply
-NekoProject21	cpu_fecx	dialog	cpu_fecx	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply
-NekoProject21	cpu_fxcx	dialog	cpu_fxcx	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply
-NekoProject21	cpu_eflg	dialog	cpu_eflg	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply
-NekoProject21	FPU_TYPE	menu	FPU_TYPE	pane:Machine	Machine > FPU; the DOSBox FPUs are not compiled (licence)
-NekoProject21	memckspd	menu	memckspd	pane:Machine	Machine > Memory > Fast memory check
-NekoProject21	USERAM_D	ini	USERAM_D	advanced	machine option with no Windows control; read at reset
-NekoProject21	USEPEGCP	dialog	USEPEGCP	pane:Display	Display > Graphics chip; read at reset (io/pegc.c, bios/bios.c)
-NekoProject21	USECDECC	dialog	USECDECC	pane:Drives	IDE Options sheet; live: cbus/atapicmd.c reads it per command
-NekoProject21	CDDTSKIP	ini	CDDTSKIP	advanced	IDE detail with no Windows control; live: cbus/ideio.c reads it at each CD-DA step
-NekoProject21	ASYNCCPU	menu	-	gated:async-cpu	SUPPORT_ASYNC_CPU is not compiled
-NekoProject21	ASYNCLVL	menu	-	gated:async-cpu	SUPPORT_ASYNC_CPU is not compiled
-NekoProject21	CONSTTSC	ini	CONSTTSC	advanced	CPU option with no Windows control; live: i386c/ia32/instructions/system_inst.c reads it at each RDTSC
-NekoProject21	IDEBADDR	hidden(PFRO)	IDEBADDR	advanced	IDE and SCSI detail with no Windows control
-NekoProject21	GAMEPORT	dialog	GAMEPORT	pane:Input	Input > Game controller > Use the game port; read when the board is set up (reset)
-NekoProject21	ANLG_JOY	dialog	ANLG_JOY	pane:Input	Input > Game controller > Use analog input; live: cbus/board118.c and cbus/boardsb16.c read it per port read
-NekoProject21	USEMOVCS	hidden(PFRO)	USEMOVCS	advanced	read at reset
-NekoProject21	USETHOOK	hidden(PFRO)	USETHOOK	dead	read only under SUPPORT_TEXTHOOK, which NP2A does not define
-NekoProject21	RASCSI92	hidden(PFRO)	RASCSI92	advanced	IDE and SCSI detail with no Windows control
-NekoProject21	NBEEPOFS	menu	NBEEPOFS	pane:Sound	Sound > Beep > Correct the beep PCM offset; live: sound/beepg.c reads it when it mixes
-NekoProject21	CAL_VOFS	state	CAL_VOFS	pane:Machine	Machine > Clock; guest-owned state (calendar_set stores it)
-NekoProject21	USENP2ST	hidden(PFRO)	-	gated:np2scsi	SUPPORT_NP2SCSI is not compiled
-NekoProject21	CPUSPEED	menu	CPUSPEED	dead	no reader; Machine menu > Speed replaces it
-NekoProject21	fontface	hidden(PFRO)	fontface	advanced	substitute font name used when no font ROM is present; applied at reset
-NekoProject21	SLOWMOUS	menu	SLOWMOUS	pane:Input	Input > Mouse > Limit the maximum speed; live: io/mouseif.c reads it per mouse update
-NekoProject21	GDCWOVRG	dialog	GDCWOVRG	pane:Display	Display > Graphics chip; live: the facade calls dispsync_updateoverrange
-NekoProject21	keyboard	hidden(PFRO)	-	pane:Input	Input > Keyboard layout (app setting)
-NekoProject21	usenlock	menu	-	not-applicable:none	Mac keyboards have no NumLock state
-NekoProject21	F12_COPY	menu	-	pane:Input	Input > F12 key (AppPreferences.f12Key); No Wait choices shown disabled (gated: no-wait mode)
-NekoProject21	Joystick	dialog	-	pane:Input	Input > Game controller > Controller (app setting)
-NekoProject21	Joy1_btn	dialog	-	pane:Input	Button Mapping… sheet (app setting, same byte format): Trigger 1, Trigger 2, Rapid fire for A, B, X, Y; default 01 02 05 06 (NP2A's mapping before; Windows 01 02 02 01)
-NekoProject21	Joy1_PID	dialog	-	pane:Input	Input > Game controller > Connected (the first controller)
-NekoProject21	Joy1POVC	dialog	-	pane:Input	Button Mapping… sheet: Move with the D-pad too (app setting; on by default, as NP2A always read the D-pad)
-NekoProject21	clocknow	state	-	not-applicable:none	clock drawn in the Windows full-screen border
-NekoProject21	clockfnt	state	-	not-applicable:none	clock drawn in the Windows full-screen border
-NekoProject21	clock_up	hidden(PFRO)	-	not-applicable:none	clock drawn in the Windows full-screen border
-NekoProject21	clock_dn	hidden(PFRO)	-	not-applicable:none	clock drawn in the Windows full-screen border
-NekoProject21	comfirm_	dialog	-	pane:General	General > Confirm before resetting or quitting (AppPreferences.confirmReset)
-NekoProject21	shortcut	menu	-	not-applicable:macOS keyboard shortcuts	Windows key combinations
-NekoProject21	mpu98map	dialog	-	gated:midi-devices	external MIDI devices; the built-in SoundFont synthesizer plays the board
-NekoProject21	mpu98min	dialog	-	gated:midi-in	MIDI input; no host MIDI input
-NekoProject21	mpu98mdl	dialog	mpu98mod	pane:Devices	MIDI module, as the built-in synthesizer's starting profile (NP2A stores a number, Windows a module name, which import skips); live: the synthesizer is reconfigured
-NekoProject21	mpu98def	dialog	-	gated:mimpi	MIMPI define files; not supported
-NekoProject21	smpuAmap	dialog	-	gated:midi-devices	external MIDI devices; the built-in SoundFont synthesizer plays the board
-NekoProject21	smpuAmin	dialog	-	gated:midi-in	MIDI input; no host MIDI input
-NekoProject21	smpuAmdl	dialog	smpuAmod	pane:Devices	MIDI module, as the built-in synthesizer's starting profile (NP2A stores a number, Windows a module name, which import skips); live: the synthesizer is reconfigured
-NekoProject21	smpuAdef	dialog	-	gated:mimpi	MIMPI define files; not supported
-NekoProject21	smpuBmap	dialog	-	gated:midi-devices	external MIDI devices; the built-in SoundFont synthesizer plays the board
-NekoProject21	smpuBmin	dialog	-	gated:midi-in	MIDI input; no host MIDI input
-NekoProject21	smpuBmdl	dialog	smpuBmod	pane:Devices	MIDI module, as the built-in synthesizer's starting profile (NP2A stores a number, Windows a module name, which import skips); live: the synthesizer is reconfigured
-NekoProject21	smpuBdef	dialog	-	gated:mimpi	MIMPI define files; not supported
-NekoProject21	com1port	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com1para	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com1_bps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com1fbps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com1dsrc	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com1mmap	dialog	-	gated:midi-host	MIDI device on a serial port
-NekoProject21	com1mmdl	dialog	-	gated:midi-host	MIDI device on a serial port
-NekoProject21	com1mdef	dialog	-	gated:midi-host	MIDI device on a serial port
-NekoProject21	com1path	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com1fitm	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com1pnam	dialog	-	not-applicable:none	Windows named pipes
-NekoProject21	com1psrv	dialog	-	not-applicable:none	Windows named pipes
-NekoProject21	com1spnm	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com1sptm	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com1spem	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com1spds	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com1sprd	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com1sppa	ini	-	gated:printer	printer settings of a port
-NekoProject21	com1spox	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com1spoy	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com1spsc	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com2port	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com2para	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com2_bps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com2fbps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com2dsrc	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com2mmap	dialog	-	gated:midi-host	MIDI device on a serial port
-NekoProject21	com2mmdl	dialog	-	gated:midi-host	MIDI device on a serial port
-NekoProject21	com2mdef	dialog	-	gated:midi-host	MIDI device on a serial port
-NekoProject21	com2path	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com2fitm	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com2pnam	dialog	-	not-applicable:none	Windows named pipes
-NekoProject21	com2psrv	dialog	-	not-applicable:none	Windows named pipes
-NekoProject21	com2spnm	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com2sptm	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com2spem	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com2spds	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com2sprd	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com2sppa	ini	-	gated:printer	printer settings of a port
-NekoProject21	com2spox	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com2spoy	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com2spsc	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com3port	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com3para	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com3_bps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com3fbps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com3dsrc	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com3mmap	dialog	-	gated:midi-host	MIDI device on a serial port
-NekoProject21	com3mmdl	dialog	-	gated:midi-host	MIDI device on a serial port
-NekoProject21	com3mdef	dialog	-	gated:midi-host	MIDI device on a serial port
-NekoProject21	com3path	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com3fitm	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
-NekoProject21	com3pnam	dialog	-	not-applicable:none	Windows named pipes
-NekoProject21	com3psrv	dialog	-	not-applicable:none	Windows named pipes
-NekoProject21	com3spnm	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com3sptm	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com3spem	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com3spds	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com3sprd	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com3sppa	ini	-	gated:printer	printer settings of a port
-NekoProject21	com3spox	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com3spoy	dialog	-	gated:printer	printer settings of a port
-NekoProject21	com3spsc	dialog	-	gated:printer	printer settings of a port
-NekoProject21	lpt1port	dialog	-	gated:printer	host side of the parallel port
-NekoProject21	lpt1para	dialog	-	gated:printer	host side of the parallel port
-NekoProject21	lpt1_bps	dialog	-	gated:printer	host side of the parallel port
-NekoProject21	lpt1fbps	dialog	-	gated:printer	host side of the parallel port
-NekoProject21	lpt1dsrc	dialog	-	gated:printer	host side of the parallel port
-NekoProject21	lpt1mmap	dialog	-	gated:printer	host side of the parallel port
-NekoProject21	lpt1mmdl	dialog	-	gated:printer	host side of the parallel port
-NekoProject21	lpt1mdef	dialog	-	gated:printer	host side of the parallel port
-NekoProject21	lpt1path	dialog	-	gated:printer	host side of the parallel port
-NekoProject21	lpt1fitm	dialog	-	gated:printer	host side of the parallel port
-NekoProject21	lpt1pnam	dialog	-	not-applicable:none	Windows named pipes
-NekoProject21	lpt1psrv	dialog	-	not-applicable:none	Windows named pipes
-NekoProject21	lpt1spnm	dialog	-	gated:printer	printer settings of a port
-NekoProject21	lpt1sptm	dialog	-	gated:printer	printer settings of a port
-NekoProject21	lpt1spem	dialog	-	gated:printer	printer settings of a port
-NekoProject21	lpt1spds	dialog	-	gated:printer	printer settings of a port
-NekoProject21	lpt1sprd	dialog	-	gated:printer	printer settings of a port
-NekoProject21	lpt1sppa	ini	-	gated:printer	printer settings of a port
-NekoProject21	lpt1spox	dialog	-	gated:printer	printer settings of a port
-NekoProject21	lpt1spoy	dialog	-	gated:printer	printer settings of a port
-NekoProject21	lpt1spsc	dialog	-	gated:printer	printer settings of a port
-NekoProject21	force400	hidden(PFRO)	-	not-applicable:macOS full screen	full-screen height
-NekoProject21	e_resume	dialog	-	pane:General	Resume the machine where it stopped (app setting): state saved at quit, loaded once at the next launch; an unusable state is dropped with a notice
-NekoProject21	STATSAVE	hidden(PFRO)	STATSAVE	dead	no reader in the core; Machine > Save State does not depend on it
-NekoProject21	nousemmx	dialog	-	not-applicable:none	MMX use of the 32-bit Windows renderer
-NekoProject21	windtype	state	-	not-applicable:none	Windows window style
-NekoProject21	toolwind	menu	-	not-applicable:the toolbar and the status bar	tool window
-NekoProject21	keydispl	menu	-	gated:keydisp	SUPPORT_KEYDISP is not defined
-NekoProject21	skbdwind	menu	-	not-applicable:Machine > Send Key	software keyboard window
-NekoProject21	I286SAVE	hidden(PFRO)	-	not-applicable:none	debug items in the Windows system menu
-NekoProject21	jast_snd	menu	-	gated:jastsound	the LPT DAC path is Windows frontend code
-NekoProject21	useromeo	ini	-	gated:external-fm-chips	ROMEO and other real FM chips are Windows-only
-NekoProject21	thickfrm	dialog	-	not-applicable:Mac windows are always resizable	resizable window frame
-NekoProject21	xrollkey	menu	-	pane:Input	Input > Swap Page Up and Page Down (AppPreferences.swapPageKeys): ROLL UP and ROLL DOWN
-NekoProject21	fscrn_cx	hidden(PFRO)	-	not-applicable:macOS full screen	full-screen display mode
-NekoProject21	fscrn_cy	hidden(PFRO)	-	not-applicable:macOS full screen	full-screen display mode
-NekoProject21	fscrnbpp	hidden(PFRO)	-	not-applicable:macOS full screen	full-screen display mode
-NekoProject21	fscrnmod	dialog	-	not-applicable:Display > Presentation	full-screen scaling and aspect
-NekoProject21	fsrescfg	dialog	-	not-applicable:none	settings per guest resolution; NP2A has one presentation setting
-NekoProject21	D3D_IMODE	dialog	-	pane:Display	Display > Presentation > Filter (app setting)
-NekoProject21	D3D_EXCLU	dialog	-	not-applicable:macOS full screen	Direct3D exclusive mode
-NekoProject21	snddev_t	dialog	-	not-applicable:the system output device	Windows sound API and device
-NekoProject21	snddev_n	dialog	-	not-applicable:the system output device	Windows sound API and device
-NekoProject21	VSTiFile	hidden(PFRO)	-	not-applicable:the built-in synthesizer	VST instrument for MIDI output
-NekoProject21	EMUDDRAW	dialog	-	not-applicable:the Metal renderer	Windows renderer choice and workaround
-NekoProject21	DRAWTYPE	dialog	-	not-applicable:the Metal renderer	Windows renderer choice and workaround
-NekoProject21	DRAGDROP	menu	-	not-applicable:drag and drop onto the window	accept dropped image files
-NekoProject21	MAKELHDD	hidden(PFRO)	-	advanced	Advanced > Allow large hard disk images (AppPreferences.largeHardDisks): the New Disk sheet offers NHD images up to 130558 MB (the 28-bit LBA limit Windows shows)
-NekoProject21	SYSKHOOK	menu	-	not-applicable:none	low-level Windows key hook
-NekoProject21	RAWMOUSE	menu	-	not-applicable:none	macOS delivers raw mouse deltas
-NekoProject21	MOUSEMUL	menu	-	pane:Input	Input > Mouse > Speed (app setting)
-NekoProject21	MOUSEDIV	menu	-	pane:Input	Input > Mouse > Speed (app setting)
-NekoProject21	SCRNMODE	state	-	not-applicable:macOS window restoration and full screen	window and full-screen state
-NekoProject21	SAVESCRN	ini	-	not-applicable:macOS window restoration and full screen	window and full-screen state
-NekoProject21	SVSCRMUL	dialog	-	not-applicable:macOS window restoration and full screen	window and full-screen state
-NekoProject21	SCRN_MUL	state	-	not-applicable:View > Actual Size, Double Size, Fit to Screen	window scale
-NekoProject21	MOUSE_NC	menu	-	gated:mouse-without-capture	Input > Move the pointer without capturing, shown disabled: needs absolute pointer tracking the port does not implement
-NekoProject21	CPUSTABF	menu	-	not-applicable:none	clock stabiliser of the Windows frame loop
-NekoProject21	READONLY	hidden(PFRO)	-	advanced	Advanced > Do not save machine settings (AppPreferences.doNotSaveSettings)
-NekoProject21	TICKMODE	hidden(PFRO)	-	not-applicable:none	Windows tick counter source
-NekoProject21	WHEELACT	menu	-	pane:Input	Input > Scroll wheel (AppPreferences.wheelAction): volume, mouse speed, cursor keys, ROLL keys
-NekoProject21	WHEELAC2	menu	-	pane:Input	Input > Scroll wheel with Control or Shift (AppPreferences.modifiedWheelAction)
-NekoProject21	USEMIDIV	hidden(PFRO)	-	not-applicable:Sound > Output > Volume	host MIDI output volume; the app volume acts after the mix
-NekoProject21	MVOL_MAX	hidden(PFRO)	-	not-applicable:Sound > Output > Volume	upper limit of the master volume
-NekoProject21	TWNDHIST	hidden(PFRO)	-	not-applicable:the drive menus	floppy history length of the tool window
-NekoProject21	PENTABFA	dialog	-	gated:pen-tablet	SUPPORT_WACOM_TABLET is not compiled
-NekoProject21	MTENABLE	dialog	-	not-applicable:none	the session always runs on its own thread
-NekoProject21	midiasns	hidden(PFRO)	-	gated:midi-devices	host MIDI output options; external MIDI devices
-NekoProject21	midiaint	hidden(PFRO)	-	gated:midi-devices	host MIDI output options; external MIDI devices
-NekoProject21	knjpaste	ini	-	gated:kanji-paste	Advanced > Paste kanji, shown disabled: Paste Text types ASCII only; kanji need a JIS code entry path the port does not implement
-NekoProject21	scrscfix	hidden(PFRO)	-	not-applicable:the Metal renderer	Windows renderer choice and workaround
-NekoProject21	dirfdlst	hidden(PFRO)	-	gated:folder-listing	Advanced > List the floppy images next to the inserted one, shown disabled: the sandbox grants access to the chosen file only
-NekoProject21	allports	hidden(PFRO)	-	gated:serial-host	list every host serial port
-NekoProject21	prnfontM	hidden(PFRO)	-	gated:printer	printer emulation is Windows frontend code
-NekoProject21	prnfontG	hidden(PFRO)	-	gated:printer	printer emulation is Windows frontend code
-NekoProject21	prncfgpp	dialog	-	gated:printer	printer emulation is Windows frontend code
-NekoProject21	CPUMMENU	ini	-	not-applicable:Machine > Multiplier	multipliers of the Windows dynamic clock menu
-NekoProject21	CPUSMENU	ini	-	not-applicable:Machine menu > Speed	percentages of the Windows speed menu
-Resolution%dx%d	D3D_IMODE	dialog	-	not-applicable:none	per guest resolution presentation; NP2A has one presentation setting (Display > Presentation)
-Resolution%dx%d	SCRN_MUL	dialog	-	not-applicable:none	per guest resolution presentation; NP2A has one presentation setting (Display > Presentation)
-Resolution%dx%d	fscrnmod	dialog	-	not-applicable:none	per guest resolution presentation; NP2A has one presentation setting (Display > Presentation)
-Resolution%dx%d	hasfscfg	state	-	not-applicable:none	per guest resolution presentation; NP2A has one presentation setting (Display > Presentation)
-TRACE	height	state	-	not-applicable:none	trace console window of Windows debug builds
-TRACE	posx	state	-	not-applicable:none	trace console window of Windows debug builds
-TRACE	posy	state	-	not-applicable:none	trace console window of Windows debug builds
-TRACE	width	state	-	not-applicable:none	trace console window of Windows debug builds
-Key Display	WindposX	state	-	gated:keydisp	key display window; SUPPORT_KEYDISP is not defined
-Key Display	WindposY	state	-	gated:keydisp	key display window; SUPPORT_KEYDISP is not defined
-Key Display	keydmode	menu	-	gated:keydisp	key display window; SUPPORT_KEYDISP is not defined
-Key Display	windtype	state	-	gated:keydisp	key display window; SUPPORT_KEYDISP is not defined
-Soft Keyboard	WindposX	state	-	not-applicable:Machine > Send Key	software keyboard window
-Soft Keyboard	WindposY	state	-	not-applicable:Machine > Send Key	software keyboard window
-Soft Keyboard	WindsizH	state	-	not-applicable:Machine > Send Key	software keyboard window
-Soft Keyboard	WindsizW	state	-	not-applicable:Machine > Send Key	software keyboard window
-Soft Keyboard	windtype	state	-	not-applicable:Machine > Send Key	software keyboard window
-Memory Map	WindposX	state	-	not-applicable:none	memory map debug window
-Memory Map	WindposY	state	-	not-applicable:none	memory map debug window
-Memory Map	windtype	state	-	not-applicable:none	memory map debug window
-NP2 tool	FD%dNAME%X	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history
-NP2 tool	SkinFile	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history
-NP2 tool	SkinMRU0	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history
-NP2 tool	SkinMRU1	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history
-NP2 tool	SkinMRU2	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history
-NP2 tool	SkinMRU3	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history
-NP2 tool	WindType	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history
-NP2 tool	WindposX	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history
-NP2 tool	WindposY	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history
-NP2 hostdrv	HOSTDRV0	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog
-NP2 hostdrv	HOSTDRV1	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog
-NP2 hostdrv	HOSTDRV2	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog
-NP2 hostdrv	HOSTDRV3	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog
-NP2 hostdrv	HOSTDRV4	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog
-NP2 hostdrv	HOSTDRV5	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog
-NP2 hostdrv	HOSTDRV6	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog
-NP2 hostdrv	HOSTDRV7	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog
-NP2 hostdrv	HOSTDRV8	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog
-NP2 hostdrv	HOSTDRV9	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog
-NP2 Window Accelerator	HALFTONE	menu	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section
-NP2 Window Accelerator	MULTHREAD	menu	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section
-NP2 Window Accelerator	MULTIWND	menu	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section
-NP2 Window Accelerator	WindposX	state	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section
-NP2 Window Accelerator	WindposY	state	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section
-NP2A	keyrepeat_enable	-	keyrepeat_enable	advanced	key repeat of the emulated keyboard; live: keystat.c reads it per frame; from the SDL port; Windows has no such key
-NP2A	keyrepeat_delay	-	keyrepeat_delay	advanced	key repeat of the emulated keyboard; live: keystat.c reads it per frame; from the SDL port; Windows has no such key
-NP2A	keyrepeat_interval	-	keyrepeat_interval	advanced	key repeat of the emulated keyboard; live: keystat.c reads it per frame; from the SDL port; Windows has no such key
-NP2A	KEY_MODE	menu	KEY_MODE	pane:Input	Input > Keyboard acts as keyboard, joystick 1 or 2; live: the facade calls keystat_resetjoykey; Windows sets it from Device > Keyboard but does not save it
-NP2A	XSHIFT	menu	XSHIFT	pane:Input	Input > Lock SHIFT, CTRL, GRPH; live: the facade releases the keys whose lock changed (keystat_forcerelease), as windows/np2.cpp does; Windows sets it from Device > Keyboard (SHIFT, CTRL, GRPH lock) but does not save it
-NP2A	sf2_file	-	sf2_file	pane:Devices	SoundFont of the built-in MIDI synthesizer; live: the facade opens it and connects the MIDI boards (np2a_midi.c); Windows has host MIDI devices instead
+section	key	windows	np2a_key	status	reason	pc9821	pc9801
+NekoProject21	np2title	hidden(PFRO)	-	not-applicable:the macOS window title	window caption text	-	-
+NekoProject21	np2winid	hidden(PFRO)	-	not-applicable:none	window class name that tells Windows instances apart; each NP2A window is its own process	-	-
+NekoProject21	WindposX	state	-	not-applicable:macOS window restoration	main window position	-	-
+NekoProject21	WindposY	state	-	not-applicable:macOS window restoration	main window position	-	-
+NekoProject21	paddingx	hidden(PFRO)	-	not-applicable:Display > Presentation	border around the screen; the renderer fits the screen to the window	-	-
+NekoProject21	paddingy	hidden(PFRO)	-	not-applicable:Display > Presentation	border around the screen; the renderer fits the screen to the window	-	-
+NekoProject21	Win_Snap	menu	-	not-applicable:macOS window management	snap windows to screen edges	-	-
+NekoProject21	FDfolder	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog	-	-
+NekoProject21	HDfolder	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog	-	-
+NekoProject21	CDfolder	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog	-	-
+NekoProject21	bmap_Dir	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog	-	-
+NekoProject21	npcfgDir	state	-	not-applicable:File > Import Settings… and Export Settings…	the folder of the VM configuration dialogs; the open and save panels remember their folder	-	-
+NekoProject21	fontfile	menu	fontfile	pane:General	font file with Choose… and Use ROM Folder; applied at reset (the facade reloads the font)	live	live
+NekoProject21	biospath	hidden(PFRO)	biospath	hidden	the ROM folder (Settings > General) replaces it; a path outside the sandbox would need a bookmark	live	live
+NekoProject21	use_hdrv	dialog	use_hdrv	pane:Devices	Shared folder (Hostdrv): Share a Mac folder with the PC-98; security-scoped bookmark of the folder, access started before the guest reaches it	live	live
+NekoProject21	hdrvroot	dialog	hdrvroot	pane:Devices	Shared folder: Folder with Choose… (read-only and read-write bookmarks; HOSTDRV0-9 history is N/A)	live	live
+NekoProject21	hdrv_acc	dialog	hdrv_acc	pane:Devices	Shared folder: The PC-98 can read, write, delete (access is read-write only while write or delete is allowed)	live	live
+NekoProject21	usehdrvn	dialog	-	gated:hostdrvnt	SUPPORT_HOSTDRVNT is not compiled	-	-
+NekoProject21	pc_model	dialog	pc_model	pane:Machine	Machine > Model	live	live
+NekoProject21	clk_base	dialog	clk_base	pane:Machine	Machine > Base clock	live	live
+NekoProject21	clk_mult	dialog	clk_mult	pane:Machine	Machine > Multiplier; any value 1-2048 in Advanced > Machine (CPU clock multiplier)	live	live
+NekoProject21	DIPswtch	ini	DIPswtch	advanced	bit grid; guest-owned (SWITCH.COM), edits stay pending until reset	live	live
+NekoProject21	MEMswtch	ini	MEMswtch	advanced	byte editor; guest-owned, edits stay pending until reset	live	live
+NekoProject21	ExMemory	menu	ExMemory	pane:Machine	Machine > Memory	live	live
+NekoProject21	ITF_WORK	menu	ITF_WORK	pane:Machine	Machine > Memory > Emulate ITF	live	live
+NekoProject21	USE_BIOS	ini	USE_BIOS	advanced	machine option with no Windows control; read at reset	live	live
+NekoProject21	SVFDFILE	ini	-	pane:Drives	Drives > Insert floppy disks again at launch (app setting)	-	-
+NekoProject21	FDD1FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images	-	-
+NekoProject21	FDD2FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images	-	-
+NekoProject21	FDD3FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images	-	-
+NekoProject21	FDD4FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images	-	-
+NekoProject21	HDD1FILE	menu	HDD1FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)	live	live
+NekoProject21	HDD2FILE	menu	HDD2FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)	live	live
+NekoProject21	SCSIHDD0	menu	SCSIHDD0	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)	live	live
+NekoProject21	SCSIHDD1	menu	SCSIHDD1	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)	live	live
+NekoProject21	SCSIHDD2	menu	SCSIHDD2	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)	live	live
+NekoProject21	SCSIHDD3	menu	SCSIHDD3	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)	live	live
+NekoProject21	HDD3FILE	menu	HDD3FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)	live	absent
+NekoProject21	HDD4FILE	menu	HDD4FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)	live	absent
+NekoProject21	IDE1TYPE	dialog	IDE1TYPE	pane:Drives	Drives > IDE type pickers	live	absent
+NekoProject21	IDE2TYPE	dialog	IDE2TYPE	pane:Drives	Drives > IDE type pickers	live	absent
+NekoProject21	IDE3TYPE	dialog	IDE3TYPE	pane:Drives	Drives > IDE type pickers	live	absent
+NekoProject21	IDE4TYPE	dialog	IDE4TYPE	pane:Drives	Drives > IDE type pickers	live	absent
+NekoProject21	IDE_BIOS	dialog	IDE_BIOS	pane:Drives	IDE Options sheet	live	absent
+NekoProject21	AIDEBIOS	dialog	AIDEBIOS	pane:Drives	IDE Options sheet	live	absent
+NekoProject21	IDERWAIT	dialog	IDERWAIT	pane:Drives	IDE Options sheet	live	absent
+NekoProject21	IDEWWAIT	dialog	IDEWWAIT	pane:Drives	IDE Options sheet	live	absent
+NekoProject21	IDEMWAIT	ini	IDEMWAIT	dead	no reader in the core	live	absent
+NekoProject21	CD_ASYNC	dialog	-	gated:np2-win	every use of useasynccd is inside #if defined(NP2_WIN) (Win32 threads); NP2A adds no key	-	-
+NekoProject21	CDTRAYOP	dialog	-	gated:host-cd-drive	host CD drive access is not compiled (licence)	-	-
+NekoProject21	SVCDFILE	ini	-	not-applicable:none	no effect on Windows either: the consumer is commented out (np2.cpp)	-	-
+NekoProject21	HD_ASYNC	hidden(PFRO)	-	not-applicable:none	declared only; no consumer on Windows either	-	-
+NekoProject21	CD1_FILE	state	-	not-applicable:Drives > CD-ROM and the drive menus	inserted CD-ROM images	-	-
+NekoProject21	CD2_FILE	state	-	not-applicable:Drives > CD-ROM and the drive menus	inserted CD-ROM images	-	-
+NekoProject21	CD3_FILE	state	-	not-applicable:Drives > CD-ROM and the drive menus	inserted CD-ROM images	-	-
+NekoProject21	CD4_FILE	state	-	not-applicable:Drives > CD-ROM and the drive menus	inserted CD-ROM images	-	-
+NekoProject21	SampleHz	dialog	SampleHz	pane:Sound	Sound > Sample rate (NP2A key; Windows keeps it as SampleHz too)	live	live
+NekoProject21	Latencys	dialog	Latencys	pane:Sound	Sound > Core buffer	live	live
+NekoProject21	SNDboard	menu	SNDboard	pane:Sound	Sound > Board	live	live
+NekoProject21	BEEP_vol	menu	BEEP_vol	pane:Sound	Sound > Beep; live: the facade calls beep_setvol	live	live
+NekoProject21	xspeaker	hidden(PFRO)	xspeaker	advanced	swaps the output channels; read at reset (fmboard.c)	live	live
+NekoProject21	SND14vol	dialog	SND14vol	pane:Sound	Board Options sheet > PC-9801-14; live: the facade calls tms3631_setvol	live	live
+NekoProject21	opt26BRD	dialog	opt26BRD	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	opt86BRD	dialog	opt86BRD	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optSPBRD	dialog	optSPBRD	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optSPBVR	dialog	optSPBVR	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optSPBVL	dialog	optSPBVL	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optSPB_X	dialog	optSPB_X	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	USEMPU98	dialog	USEMPU98	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen	live	live
+NekoProject21	optMPU98	dialog	optMPU98	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen	live	live
+NekoProject21	optMPUAT	ini	optMPUAT	advanced	PC/AT port mapping with no Windows control	live	live
+NekoProject21	USE_SMPU	dialog	USE_SMPU	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen	live	live
+NekoProject21	opt_SMPU	dialog	opt_SMPU	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen	live	live
+NekoProject21	SMPUMUTB	dialog	SMPUMUTB	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen	live	live
+NekoProject21	opt118io	dialog	opt118io	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	opt118id	dialog	opt118id	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	opt118dm	dialog	opt118dm	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	opt118if	dialog	opt118if	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	opt118ip	dialog	opt118ip	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	opt118im	dialog	opt118im	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	opt118ro	dialog	opt118ro	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optwssid	dialog	optwssid	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optwssdm	dialog	optwssdm	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optwssip	dialog	optwssip	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optwsio	dialog	optwsio	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optwsdm	dialog	optwsdm	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optwsirq	dialog	optwsirq	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optwspnp	dialog	optwspnp	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optwspcm	dialog	optwspcm	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optsb16p	dialog	optsb16p	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optsb16d	dialog	optsb16d	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optsb16i	dialog	optsb16i	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optsb16A	ini	optsb16A	advanced	PC/AT port mapping with no Windows control	live	live
+NekoProject21	volume_M	dialog	-	pane:Sound	Sound > Output > Volume (host gain, app setting); vol_master stays at its default	-	-
+NekoProject21	volume_F	dialog	volume_F	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does	live	live
+NekoProject21	volume_S	dialog	volume_S	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does	live	live
+NekoProject21	volume_A	dialog	volume_A	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does	live	live
+NekoProject21	volume_P	dialog	volume_P	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does	live	live
+NekoProject21	volume_R	dialog	volume_R	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does	live	live
+NekoProject21	volume_V	dialog	volume_V	pane:Sound	MIDI volume; live: the facade sets the gain of every MIDI synthesizer (np2a_midi.c)	live	live
+NekoProject21	Seek_Snd	menu	Seek_Snd	gated:pcm-playback	drive seek sounds go through soundmng_pcmplay, which the port does not implement	live	live
+NekoProject21	Seek_Vol	dialog	Seek_Vol	gated:pcm-playback	drive seek sounds go through soundmng_pcmplay, which the port does not implement	live	live
+NekoProject21	FDDSndDev	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager	-	-
+NekoProject21	FDDSndVol	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager	-	-
+NekoProject21	BrdSndDev	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager	-	-
+NekoProject21	BrdSndVol	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager	-	-
+NekoProject21	btnRAPID	menu	btnRAPID	pane:Input	Input > Game controller > Rapid fire; live: sound/fmboard.c and cbus/amd98.c read it per joystick read	live	live
+NekoProject21	btn_MODE	menu	btn_MODE	pane:Input	Input > Game controller > Swap buttons 1 and 2; live: sound/fmboard.c and cbus/amd98.c read it per joystick read	live	live
+NekoProject21	Mouse_sw	menu	-	not-applicable:Machine menu > Capture Mouse	mouse capture state	-	-
+NekoProject21	MS_RAPID	menu	MS_RAPID	pane:Input	Input > Mouse > Rapid-fire buttons; live: io/mouseif.c reads it per mouse update	live	live
+NekoProject21	backgrnd	menu	-	pane:General	General > Pause when NP2A is in the background (bit 0) and Mute when NP2A is in the background (bit 1)	-	-
+NekoProject21	VRAMwait	dialog	VRAMwait	pane:Display	Display > Timing; live: pccore.c reads it every frame	live	live
+NekoProject21	DspClock	menu	-	not-applicable:the status bar (View > Show Status Bar)	the status bar shows the frame rate; Machine > CPU clock shows the clock	-	-
+NekoProject21	DispSync	menu	DispSync	pane:Display	Display > Emulated display; live: pccore.c reads it every frame	live	live
+NekoProject21	Real_Pal	menu	Real_Pal	pane:Display	Display > Emulated display; live: vram/palettes.c reads it when it draws	live	live
+NekoProject21	RPal_tim	dialog	RPal_tim	pane:Display	Display > Timing; live: vram/scrndraw.c reads it when it draws	live	live
+NekoProject21	s_NOWAIT	menu	-	not-applicable:Machine menu > Speed > No Wait	run without waiting	-	-
+NekoProject21	SkpFrame	menu	-	not-applicable:none	frame skipping; the renderer presents every display refresh	-	-
+NekoProject21	uPD72020	dialog	uPD72020	pane:Display	Display > Graphics chip; live: the facade makes the core redraw the graphics plane (GDCSCRN_ALLDRAW2)	live	live
+NekoProject21	GRCG_EGC	dialog	GRCG_EGC	advanced	PC-9801 core: read at reset (io/crtc.c); the PC-9821 core always has the EGC, and the PC-9821 Windows build disables the control	unused	live
+NekoProject21	color16b	dialog	color16b	advanced	PC-9801 core: read at reset (io/gdc.c); the PC-9821 core always has 16 colours, and the PC-9821 Windows build disables the control	unused	live
+NekoProject21	skipline	dialog	skipline	pane:Display	Display > Skip every other line; live: the facade calls pal_makeskiptable and redraws	live	live
+NekoProject21	skplight	dialog	skplight	pane:Display	Display > Scanline brightness; live: the facade calls pal_makeskiptable and redraws	live	live
+NekoProject21	LCD_MODE	dialog	LCD_MODE	pane:Display	Display > LCD mode; live: the facade calls pal_makelcdpal and redraws	live	live
+NekoProject21	BG_COLOR	hidden(PFRO)	BG_COLOR	advanced	LCD background colour; live: the facade calls pal_makelcdpal and redraws	live	live
+NekoProject21	FG_COLOR	hidden(PFRO)	FG_COLOR	advanced	LCD foreground colour; live: the facade calls pal_makelcdpal and redraws	live	live
+NekoProject21	pc9861_e	dialog	pc9861_e	pane:Devices	PC-9861K board settings; host serial ports are not implemented	live	live
+NekoProject21	pc9861_s	dialog	pc9861_s	pane:Devices	PC-9861K board settings; host serial ports are not implemented	live	live
+NekoProject21	pc9861_j	dialog	pc9861_j	dead	No reader in the core (only pccore.h and the ini tables); NP2kai for Windows' jumper picture in d_serial.cpp edits it. Flagged HIDDEN	live	live
+NekoProject21	USEFMGEN	dialog	USEFMGEN	pane:Sound	Sound > Use fmgen for FM sound (present when fmgen is compiled)	live	live
+NekoProject21	calendar	dialog	calendar	pane:Machine	Machine > Clock (np2a_calendar_get and set); live: calendar.c reads it at each clock read	live	live
+NekoProject21	USE144FD	ini	USE144FD	dead	fdc.c forces 1.44 MB support on	live	live
+NekoProject21	FDDRIVE1	hidden(PFRO)	FDDRIVE1	advanced	installed floppy drives; read at reset	live	live
+NekoProject21	FDDRIVE2	hidden(PFRO)	FDDRIVE2	advanced	installed floppy drives; read at reset	live	live
+NekoProject21	FDDRIVE3	hidden(PFRO)	FDDRIVE3	advanced	installed floppy drives; read at reset	live	live
+NekoProject21	FDDRIVE4	hidden(PFRO)	FDDRIVE4	advanced	installed floppy drives; read at reset	live	live
+NekoProject21	NP2NETTAP	dialog	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)	-	-
+NekoProject21	NP2NETPMM	dialog	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)	-	-
+NekoProject21	USELGY98	dialog	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)	-	-
+NekoProject21	LGY98_IO	dialog	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)	-	-
+NekoProject21	LGY98IRQ	dialog	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)	-	-
+NekoProject21	LGY98MAC	ini	-	gated:network	LGY-98 and TAP networking are not compiled (check-licenses forbids them)	-	-
+NekoProject21	WAB_ANSW	dialog	WAB_ANSW	gated:pcm-playback	only gates the relay click, which goes through the unimplemented soundmng_pcmplay	live	live
+NekoProject21	USEGD5430	dialog	USE_CLGD	pane:Display	Window Accelerator sheet; NP2A uses the SDL port's key USE_CLGD	live	live
+NekoProject21	GD5430TYPE	dialog	CLGDTYPE	pane:Display	Window Accelerator sheet; NP2A uses the SDL port's key CLGDTYPE	live	live
+NekoProject21	GD5430FCUR	dialog	CLGDFCUR	pane:Display	Window Accelerator sheet; NP2A uses the SDL port's key CLGDFCUR	live	live
+NekoProject21	GDMELOFS	ini	GDMELOFS	advanced	window accelerator detail with no Windows control	live	live
+NekoProject21	GANBBSEX	ini	GANBBSEX	advanced	window accelerator detail with no Windows control	live	live
+NekoProject21	USENPDSP	dialog	-	gated:wab-npdisp	SUPPORT_WAB_NPDISP is not compiled	-	-
+NekoProject21	USEGADSP	dialog	-	gated:wab-ga1280a	SUPPORT_WAB_GA1280A is not compiled	-	-
+NekoProject21	USEMODEX	ini	USEMODEX	advanced	window accelerator detail with no Windows control	live	absent
+NekoProject21	USE_GPIB	ini	USE_GPIB	dead	no reader; the board is present when memory switch 4 bit 5 is clear	live	live
+NekoProject21	GPIB_IRQ	ini	GPIB_IRQ	advanced	read at reset (gpibio.c); no GPIB devices are connected	live	live
+NekoProject21	GPIBMODE	ini	GPIBMODE	advanced	read at reset (gpibio.c); no GPIB devices are connected	live	live
+NekoProject21	GPIBADDR	ini	GPIBADDR	advanced	read at reset (gpibio.c); no GPIB devices are connected	live	live
+NekoProject21	GPIBEXIO	ini	GPIBEXIO	advanced	read at reset (gpibio.c); no GPIB devices are connected	live	live
+NekoProject21	USE98PCI	dialog	USE98PCI	pane:Machine	Machine > Expansion	live	absent
+NekoProject21	P_BIOS32	dialog	P_BIOS32	pane:Machine	Machine > Expansion	live	absent
+NekoProject21	PCI_PCMC	dialog	PCI_PCMC	pane:Machine	Machine > Expansion	live	absent
+NekoProject21	DAVOLUME	dialog	DAVOLUME	pane:Sound	Sound > Mixer > CD-DA (0-255); live: cbus/ideio.c and cbus/atapicmd.c read it when they mix CD-DA	live	unused
+NekoProject21	MODELNUM	ini	MODELNUM	advanced	machine option with no Windows control; read at reset	live	unused
+NekoProject21	TIMERFIX	ini	TIMERFIX	dead	no reader in the core	live	live
+NekoProject21	WINNTFIX	ini	WINNTFIX	advanced	machine option with no Windows control; read at reset	live	unused
+NekoProject21	SYSIOMSK	dialog	SYSIOMSK	pane:Machine	one I/O decoding toggle (ff00 or 0000; the only reader uses sysiomsk >> 8), raw mask in Advanced	live	unused
+NekoProject21	MEMCHKMX	ini	MEMCHKMX	dead	bios.c forces it to 0	live	live
+NekoProject21	SBEEPLEN	ini	SBEEPLEN	advanced	machine option with no Windows control; read at reset	live	live
+NekoProject21	SBEEPADJ	ini	SBEEPADJ	advanced	machine option with no Windows control; read at reset	live	live
+NekoProject21	BIOSIOEM	ini	BIOSIOEM	advanced	machine option with no Windows control; read at reset	live	live
+NekoProject21	cpu_vend	hidden(PFRO)	cpu_vend	advanced	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply	live	unused
+NekoProject21	cpu_fami	dialog	cpu_fami	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply	live	unused
+NekoProject21	cpu_mode	dialog	cpu_mode	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply	live	unused
+NekoProject21	cpu_step	dialog	cpu_step	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply	live	unused
+NekoProject21	cpu_feat	dialog	cpu_feat	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply	live	unused
+NekoProject21	cpu_f_ex	dialog	cpu_f_ex	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply	live	unused
+NekoProject21	cpu_bran	hidden(PFRO)	cpu_bran	advanced	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply	live	unused
+NekoProject21	cpu_brid	dialog	cpu_brid	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply	live	unused
+NekoProject21	cpu_fecx	dialog	cpu_fecx	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply	live	unused
+NekoProject21	cpu_fxcx	dialog	cpu_fxcx	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply	live	unused
+NekoProject21	cpu_eflg	dialog	cpu_eflg	pane:Machine	raw CPUID value; Machine > CPU type sets them through np2a_cpu_preset_apply	live	unused
+NekoProject21	FPU_TYPE	menu	FPU_TYPE	pane:Machine	Machine > FPU; the DOSBox FPUs are not compiled (licence)	live	unused
+NekoProject21	memckspd	menu	memckspd	pane:Machine	Machine > Memory > Fast memory check	live	live
+NekoProject21	USERAM_D	ini	USERAM_D	advanced	machine option with no Windows control; read at reset	live	live
+NekoProject21	USEPEGCP	dialog	USEPEGCP	pane:Display	Display > Graphics chip; read at reset (io/pegc.c, bios/bios.c)	live	unused
+NekoProject21	USECDECC	dialog	USECDECC	pane:Drives	IDE Options sheet; live: cbus/atapicmd.c reads it per command	live	unused
+NekoProject21	CDDTSKIP	ini	CDDTSKIP	advanced	IDE detail with no Windows control; live: cbus/ideio.c reads it at each CD-DA step	live	unused
+NekoProject21	ASYNCCPU	menu	-	gated:async-cpu	SUPPORT_ASYNC_CPU is not compiled	-	-
+NekoProject21	ASYNCLVL	menu	-	gated:async-cpu	SUPPORT_ASYNC_CPU is not compiled	-	-
+NekoProject21	CONSTTSC	ini	CONSTTSC	advanced	CPU option with no Windows control; live: i386c/ia32/instructions/system_inst.c reads it at each RDTSC	live	unused
+NekoProject21	IDEBADDR	hidden(PFRO)	IDEBADDR	advanced	IDE and SCSI detail with no Windows control	live	absent
+NekoProject21	GAMEPORT	dialog	GAMEPORT	pane:Input	Input > Game controller > Use the game port; read when the board is set up (reset)	live	absent
+NekoProject21	ANLG_JOY	dialog	ANLG_JOY	pane:Input	Input > Game controller > Use analog input; live: cbus/board118.c and cbus/boardsb16.c read it per port read	live	absent
+NekoProject21	USEMOVCS	hidden(PFRO)	USEMOVCS	advanced	read at reset	live	unused
+NekoProject21	USETHOOK	hidden(PFRO)	USETHOOK	dead	read only under SUPPORT_TEXTHOOK, which NP2A does not define	live	live
+NekoProject21	RASCSI92	hidden(PFRO)	RASCSI92	advanced	IDE and SCSI detail with no Windows control	live	live
+NekoProject21	NBEEPOFS	menu	NBEEPOFS	pane:Sound	Sound > Beep > Correct the beep PCM offset; live: sound/beepg.c reads it when it mixes	live	live
+NekoProject21	CAL_VOFS	state	CAL_VOFS	pane:Machine	Machine > Clock; guest-owned state (calendar_set stores it)	live	live
+NekoProject21	USENP2ST	hidden(PFRO)	-	gated:np2scsi	SUPPORT_NP2SCSI is not compiled	-	-
+NekoProject21	CPUSPEED	menu	CPUSPEED	dead	no reader; Machine menu > Speed replaces it	live	live
+NekoProject21	fontface	hidden(PFRO)	fontface	advanced	substitute font name used when no font ROM is present; applied at reset	live	live
+NekoProject21	SLOWMOUS	menu	SLOWMOUS	pane:Input	Input > Mouse > Limit the maximum speed; live: io/mouseif.c reads it per mouse update	live	live
+NekoProject21	GDCWOVRG	dialog	GDCWOVRG	pane:Display	Display > Graphics chip; live: the facade calls dispsync_updateoverrange	live	live
+NekoProject21	keyboard	hidden(PFRO)	-	pane:Input	Input > Keyboard layout (app setting)	-	-
+NekoProject21	usenlock	menu	-	not-applicable:none	Mac keyboards have no NumLock state	-	-
+NekoProject21	F12_COPY	menu	-	pane:Input	Input > F12 key (AppPreferences.f12Key); No Wait choices shown disabled (gated: no-wait mode)	-	-
+NekoProject21	Joystick	dialog	-	pane:Input	Input > Game controller > Controller (app setting)	-	-
+NekoProject21	Joy1_btn	dialog	-	pane:Input	Button Mapping… sheet (app setting, same byte format): Trigger 1, Trigger 2, Rapid fire for A, B, X, Y; default 01 02 05 06 (NP2A's mapping before; Windows 01 02 02 01)	-	-
+NekoProject21	Joy1_PID	dialog	-	pane:Input	Input > Game controller > Connected (the first controller)	-	-
+NekoProject21	Joy1POVC	dialog	-	pane:Input	Button Mapping… sheet: Move with the D-pad too (app setting; on by default, as NP2A always read the D-pad)	-	-
+NekoProject21	clocknow	state	-	not-applicable:none	clock drawn in the Windows full-screen border	-	-
+NekoProject21	clockfnt	state	-	not-applicable:none	clock drawn in the Windows full-screen border	-	-
+NekoProject21	clock_up	hidden(PFRO)	-	not-applicable:none	clock drawn in the Windows full-screen border	-	-
+NekoProject21	clock_dn	hidden(PFRO)	-	not-applicable:none	clock drawn in the Windows full-screen border	-	-
+NekoProject21	comfirm_	dialog	-	pane:General	General > Confirm before resetting or quitting (AppPreferences.confirmReset)	-	-
+NekoProject21	shortcut	menu	-	not-applicable:macOS keyboard shortcuts	Windows key combinations	-	-
+NekoProject21	mpu98map	dialog	-	gated:midi-devices	external MIDI devices; the built-in SoundFont synthesizer plays the board	-	-
+NekoProject21	mpu98min	dialog	-	gated:midi-in	MIDI input; no host MIDI input	-	-
+NekoProject21	mpu98mdl	dialog	mpu98mod	pane:Devices	MIDI module, as the built-in synthesizer's starting profile (NP2A stores a number, Windows a module name, which import skips); live: the synthesizer is reconfigured	live	live
+NekoProject21	mpu98def	dialog	-	gated:mimpi	MIMPI define files; not supported	-	-
+NekoProject21	smpuAmap	dialog	-	gated:midi-devices	external MIDI devices; the built-in SoundFont synthesizer plays the board	-	-
+NekoProject21	smpuAmin	dialog	-	gated:midi-in	MIDI input; no host MIDI input	-	-
+NekoProject21	smpuAmdl	dialog	smpuAmod	pane:Devices	MIDI module, as the built-in synthesizer's starting profile (NP2A stores a number, Windows a module name, which import skips); live: the synthesizer is reconfigured	live	live
+NekoProject21	smpuAdef	dialog	-	gated:mimpi	MIMPI define files; not supported	-	-
+NekoProject21	smpuBmap	dialog	-	gated:midi-devices	external MIDI devices; the built-in SoundFont synthesizer plays the board	-	-
+NekoProject21	smpuBmin	dialog	-	gated:midi-in	MIDI input; no host MIDI input	-	-
+NekoProject21	smpuBmdl	dialog	smpuBmod	pane:Devices	MIDI module, as the built-in synthesizer's starting profile (NP2A stores a number, Windows a module name, which import skips); live: the synthesizer is reconfigured	live	live
+NekoProject21	smpuBdef	dialog	-	gated:mimpi	MIMPI define files; not supported	-	-
+NekoProject21	com1port	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com1para	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com1_bps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com1fbps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com1dsrc	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com1mmap	dialog	-	gated:midi-host	MIDI device on a serial port	-	-
+NekoProject21	com1mmdl	dialog	-	gated:midi-host	MIDI device on a serial port	-	-
+NekoProject21	com1mdef	dialog	-	gated:midi-host	MIDI device on a serial port	-	-
+NekoProject21	com1path	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com1fitm	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com1pnam	dialog	-	not-applicable:none	Windows named pipes	-	-
+NekoProject21	com1psrv	dialog	-	not-applicable:none	Windows named pipes	-	-
+NekoProject21	com1spnm	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com1sptm	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com1spem	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com1spds	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com1sprd	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com1sppa	ini	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com1spox	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com1spoy	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com1spsc	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com2port	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com2para	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com2_bps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com2fbps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com2dsrc	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com2mmap	dialog	-	gated:midi-host	MIDI device on a serial port	-	-
+NekoProject21	com2mmdl	dialog	-	gated:midi-host	MIDI device on a serial port	-	-
+NekoProject21	com2mdef	dialog	-	gated:midi-host	MIDI device on a serial port	-	-
+NekoProject21	com2path	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com2fitm	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com2pnam	dialog	-	not-applicable:none	Windows named pipes	-	-
+NekoProject21	com2psrv	dialog	-	not-applicable:none	Windows named pipes	-	-
+NekoProject21	com2spnm	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com2sptm	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com2spem	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com2spds	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com2sprd	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com2sppa	ini	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com2spox	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com2spoy	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com2spsc	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com3port	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com3para	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com3_bps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com3fbps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com3dsrc	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com3mmap	dialog	-	gated:midi-host	MIDI device on a serial port	-	-
+NekoProject21	com3mmdl	dialog	-	gated:midi-host	MIDI device on a serial port	-	-
+NekoProject21	com3mdef	dialog	-	gated:midi-host	MIDI device on a serial port	-	-
+NekoProject21	com3path	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com3fitm	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device	-	-
+NekoProject21	com3pnam	dialog	-	not-applicable:none	Windows named pipes	-	-
+NekoProject21	com3psrv	dialog	-	not-applicable:none	Windows named pipes	-	-
+NekoProject21	com3spnm	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com3sptm	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com3spem	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com3spds	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com3sprd	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com3sppa	ini	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com3spox	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com3spoy	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	com3spsc	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	lpt1port	dialog	-	gated:printer	host side of the parallel port	-	-
+NekoProject21	lpt1para	dialog	-	gated:printer	host side of the parallel port	-	-
+NekoProject21	lpt1_bps	dialog	-	gated:printer	host side of the parallel port	-	-
+NekoProject21	lpt1fbps	dialog	-	gated:printer	host side of the parallel port	-	-
+NekoProject21	lpt1dsrc	dialog	-	gated:printer	host side of the parallel port	-	-
+NekoProject21	lpt1mmap	dialog	-	gated:printer	host side of the parallel port	-	-
+NekoProject21	lpt1mmdl	dialog	-	gated:printer	host side of the parallel port	-	-
+NekoProject21	lpt1mdef	dialog	-	gated:printer	host side of the parallel port	-	-
+NekoProject21	lpt1path	dialog	-	gated:printer	host side of the parallel port	-	-
+NekoProject21	lpt1fitm	dialog	-	gated:printer	host side of the parallel port	-	-
+NekoProject21	lpt1pnam	dialog	-	not-applicable:none	Windows named pipes	-	-
+NekoProject21	lpt1psrv	dialog	-	not-applicable:none	Windows named pipes	-	-
+NekoProject21	lpt1spnm	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	lpt1sptm	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	lpt1spem	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	lpt1spds	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	lpt1sprd	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	lpt1sppa	ini	-	gated:printer	printer settings of a port	-	-
+NekoProject21	lpt1spox	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	lpt1spoy	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	lpt1spsc	dialog	-	gated:printer	printer settings of a port	-	-
+NekoProject21	force400	hidden(PFRO)	-	not-applicable:macOS full screen	full-screen height	-	-
+NekoProject21	e_resume	dialog	-	pane:General	Resume the machine where it stopped (app setting): state saved at quit, loaded once at the next launch; an unusable state is dropped with a notice	-	-
+NekoProject21	STATSAVE	hidden(PFRO)	STATSAVE	dead	no reader in the core; Machine > Save State does not depend on it	live	live
+NekoProject21	nousemmx	dialog	-	not-applicable:none	MMX use of the 32-bit Windows renderer	-	-
+NekoProject21	windtype	state	-	not-applicable:none	Windows window style	-	-
+NekoProject21	toolwind	menu	-	not-applicable:the toolbar and the status bar	tool window	-	-
+NekoProject21	keydispl	menu	-	gated:keydisp	SUPPORT_KEYDISP is not defined	-	-
+NekoProject21	skbdwind	menu	-	not-applicable:Machine > Send Key	software keyboard window	-	-
+NekoProject21	I286SAVE	hidden(PFRO)	-	not-applicable:none	debug items in the Windows system menu	-	-
+NekoProject21	jast_snd	menu	-	gated:jastsound	the LPT DAC path is Windows frontend code	-	-
+NekoProject21	useromeo	ini	-	gated:external-fm-chips	ROMEO and other real FM chips are Windows-only	-	-
+NekoProject21	thickfrm	dialog	-	not-applicable:Mac windows are always resizable	resizable window frame	-	-
+NekoProject21	xrollkey	menu	-	pane:Input	Input > Swap Page Up and Page Down (AppPreferences.swapPageKeys): ROLL UP and ROLL DOWN	-	-
+NekoProject21	fscrn_cx	hidden(PFRO)	-	not-applicable:macOS full screen	full-screen display mode	-	-
+NekoProject21	fscrn_cy	hidden(PFRO)	-	not-applicable:macOS full screen	full-screen display mode	-	-
+NekoProject21	fscrnbpp	hidden(PFRO)	-	not-applicable:macOS full screen	full-screen display mode	-	-
+NekoProject21	fscrnmod	dialog	-	not-applicable:Display > Presentation	full-screen scaling and aspect	-	-
+NekoProject21	fsrescfg	dialog	-	not-applicable:none	settings per guest resolution; NP2A has one presentation setting	-	-
+NekoProject21	D3D_IMODE	dialog	-	pane:Display	Display > Presentation > Filter (app setting)	-	-
+NekoProject21	D3D_EXCLU	dialog	-	not-applicable:macOS full screen	Direct3D exclusive mode	-	-
+NekoProject21	snddev_t	dialog	-	not-applicable:the system output device	Windows sound API and device	-	-
+NekoProject21	snddev_n	dialog	-	not-applicable:the system output device	Windows sound API and device	-	-
+NekoProject21	VSTiFile	hidden(PFRO)	-	not-applicable:the built-in synthesizer	VST instrument for MIDI output	-	-
+NekoProject21	EMUDDRAW	dialog	-	not-applicable:the Metal renderer	Windows renderer choice and workaround	-	-
+NekoProject21	DRAWTYPE	dialog	-	not-applicable:the Metal renderer	Windows renderer choice and workaround	-	-
+NekoProject21	DRAGDROP	menu	-	not-applicable:drag and drop onto the window	accept dropped image files	-	-
+NekoProject21	MAKELHDD	hidden(PFRO)	-	advanced	Advanced > Allow large hard disk images (AppPreferences.largeHardDisks): the New Disk sheet offers NHD images up to 130558 MB (the 28-bit LBA limit Windows shows)	-	-
+NekoProject21	SYSKHOOK	menu	-	not-applicable:none	low-level Windows key hook	-	-
+NekoProject21	RAWMOUSE	menu	-	not-applicable:none	macOS delivers raw mouse deltas	-	-
+NekoProject21	MOUSEMUL	menu	-	pane:Input	Input > Mouse > Speed (app setting)	-	-
+NekoProject21	MOUSEDIV	menu	-	pane:Input	Input > Mouse > Speed (app setting)	-	-
+NekoProject21	SCRNMODE	state	-	not-applicable:macOS window restoration and full screen	window and full-screen state	-	-
+NekoProject21	SAVESCRN	ini	-	not-applicable:macOS window restoration and full screen	window and full-screen state	-	-
+NekoProject21	SVSCRMUL	dialog	-	not-applicable:macOS window restoration and full screen	window and full-screen state	-	-
+NekoProject21	SCRN_MUL	state	-	not-applicable:View > Actual Size, Double Size, Fit to Screen	window scale	-	-
+NekoProject21	MOUSE_NC	menu	-	gated:mouse-without-capture	Input > Move the pointer without capturing, shown disabled: needs absolute pointer tracking the port does not implement	-	-
+NekoProject21	CPUSTABF	menu	-	not-applicable:none	clock stabiliser of the Windows frame loop	-	-
+NekoProject21	READONLY	hidden(PFRO)	-	advanced	Advanced > Do not save machine settings (AppPreferences.doNotSaveSettings)	-	-
+NekoProject21	TICKMODE	hidden(PFRO)	-	not-applicable:none	Windows tick counter source	-	-
+NekoProject21	WHEELACT	menu	-	pane:Input	Input > Scroll wheel (AppPreferences.wheelAction): volume, mouse speed, cursor keys, ROLL keys	-	-
+NekoProject21	WHEELAC2	menu	-	pane:Input	Input > Scroll wheel with Control or Shift (AppPreferences.modifiedWheelAction)	-	-
+NekoProject21	USEMIDIV	hidden(PFRO)	-	not-applicable:Sound > Output > Volume	host MIDI output volume; the app volume acts after the mix	-	-
+NekoProject21	MVOL_MAX	hidden(PFRO)	-	not-applicable:Sound > Output > Volume	upper limit of the master volume	-	-
+NekoProject21	TWNDHIST	hidden(PFRO)	-	not-applicable:the drive menus	floppy history length of the tool window	-	-
+NekoProject21	PENTABFA	dialog	-	gated:pen-tablet	SUPPORT_WACOM_TABLET is not compiled	-	-
+NekoProject21	MTENABLE	dialog	-	not-applicable:none	the session always runs on its own thread	-	-
+NekoProject21	midiasns	hidden(PFRO)	-	gated:midi-devices	host MIDI output options; external MIDI devices	-	-
+NekoProject21	midiaint	hidden(PFRO)	-	gated:midi-devices	host MIDI output options; external MIDI devices	-	-
+NekoProject21	knjpaste	ini	-	gated:kanji-paste	Advanced > Paste kanji, shown disabled: Paste Text types ASCII only; kanji need a JIS code entry path the port does not implement	-	-
+NekoProject21	scrscfix	hidden(PFRO)	-	not-applicable:the Metal renderer	Windows renderer choice and workaround	-	-
+NekoProject21	dirfdlst	hidden(PFRO)	-	gated:folder-listing	Advanced > List the floppy images next to the inserted one, shown disabled: the sandbox grants access to the chosen file only	-	-
+NekoProject21	allports	hidden(PFRO)	-	gated:serial-host	list every host serial port	-	-
+NekoProject21	prnfontM	hidden(PFRO)	-	gated:printer	printer emulation is Windows frontend code	-	-
+NekoProject21	prnfontG	hidden(PFRO)	-	gated:printer	printer emulation is Windows frontend code	-	-
+NekoProject21	prncfgpp	dialog	-	gated:printer	printer emulation is Windows frontend code	-	-
+NekoProject21	CPUMMENU	ini	-	not-applicable:Machine > Multiplier	multipliers of the Windows dynamic clock menu	-	-
+NekoProject21	CPUSMENU	ini	-	not-applicable:Machine menu > Speed	percentages of the Windows speed menu	-	-
+Resolution%dx%d	D3D_IMODE	dialog	-	not-applicable:none	per guest resolution presentation; NP2A has one presentation setting (Display > Presentation)	-	-
+Resolution%dx%d	SCRN_MUL	dialog	-	not-applicable:none	per guest resolution presentation; NP2A has one presentation setting (Display > Presentation)	-	-
+Resolution%dx%d	fscrnmod	dialog	-	not-applicable:none	per guest resolution presentation; NP2A has one presentation setting (Display > Presentation)	-	-
+Resolution%dx%d	hasfscfg	state	-	not-applicable:none	per guest resolution presentation; NP2A has one presentation setting (Display > Presentation)	-	-
+TRACE	height	state	-	not-applicable:none	trace console window of Windows debug builds	-	-
+TRACE	posx	state	-	not-applicable:none	trace console window of Windows debug builds	-	-
+TRACE	posy	state	-	not-applicable:none	trace console window of Windows debug builds	-	-
+TRACE	width	state	-	not-applicable:none	trace console window of Windows debug builds	-	-
+Key Display	WindposX	state	-	gated:keydisp	key display window; SUPPORT_KEYDISP is not defined	-	-
+Key Display	WindposY	state	-	gated:keydisp	key display window; SUPPORT_KEYDISP is not defined	-	-
+Key Display	keydmode	menu	-	gated:keydisp	key display window; SUPPORT_KEYDISP is not defined	-	-
+Key Display	windtype	state	-	gated:keydisp	key display window; SUPPORT_KEYDISP is not defined	-	-
+Soft Keyboard	WindposX	state	-	not-applicable:Machine > Send Key	software keyboard window	-	-
+Soft Keyboard	WindposY	state	-	not-applicable:Machine > Send Key	software keyboard window	-	-
+Soft Keyboard	WindsizH	state	-	not-applicable:Machine > Send Key	software keyboard window	-	-
+Soft Keyboard	WindsizW	state	-	not-applicable:Machine > Send Key	software keyboard window	-	-
+Soft Keyboard	windtype	state	-	not-applicable:Machine > Send Key	software keyboard window	-	-
+Memory Map	WindposX	state	-	not-applicable:none	memory map debug window	-	-
+Memory Map	WindposY	state	-	not-applicable:none	memory map debug window	-	-
+Memory Map	windtype	state	-	not-applicable:none	memory map debug window	-	-
+NP2 tool	FD%dNAME%X	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history	-	-
+NP2 tool	SkinFile	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history	-	-
+NP2 tool	SkinMRU0	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history	-	-
+NP2 tool	SkinMRU1	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history	-	-
+NP2 tool	SkinMRU2	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history	-	-
+NP2 tool	SkinMRU3	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history	-	-
+NP2 tool	WindType	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history	-	-
+NP2 tool	WindposX	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history	-	-
+NP2 tool	WindposY	state	-	not-applicable:the toolbar and the drive menus	tool window position, skin and floppy history	-	-
+NP2 hostdrv	HOSTDRV0	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog	-	-
+NP2 hostdrv	HOSTDRV1	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog	-	-
+NP2 hostdrv	HOSTDRV2	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog	-	-
+NP2 hostdrv	HOSTDRV3	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog	-	-
+NP2 hostdrv	HOSTDRV4	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog	-	-
+NP2 hostdrv	HOSTDRV5	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog	-	-
+NP2 hostdrv	HOSTDRV6	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog	-	-
+NP2 hostdrv	HOSTDRV7	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog	-	-
+NP2 hostdrv	HOSTDRV8	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog	-	-
+NP2 hostdrv	HOSTDRV9	state	-	not-applicable:Devices > Shared folder keeps one bookmarked folder	history of shared folders in the Hostdrv dialog	-	-
+NP2 Window Accelerator	HALFTONE	menu	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section	-	-
+NP2 Window Accelerator	MULTHREAD	menu	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section	-	-
+NP2 Window Accelerator	MULTIWND	menu	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section	-	-
+NP2 Window Accelerator	WindposX	state	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section	-	-
+NP2 Window Accelerator	WindposY	state	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section	-	-
+NP2A	keyrepeat_enable	-	keyrepeat_enable	advanced	key repeat of the emulated keyboard; live: keystat.c reads it per frame; from the SDL port; Windows has no such key	live	live
+NP2A	keyrepeat_delay	-	keyrepeat_delay	advanced	key repeat of the emulated keyboard; live: keystat.c reads it per frame; from the SDL port; Windows has no such key	live	live
+NP2A	keyrepeat_interval	-	keyrepeat_interval	advanced	key repeat of the emulated keyboard; live: keystat.c reads it per frame; from the SDL port; Windows has no such key	live	live
+NP2A	KEY_MODE	menu	KEY_MODE	pane:Input	Input > Keyboard acts as keyboard, joystick 1 or 2; live: the facade calls keystat_resetjoykey; Windows sets it from Device > Keyboard but does not save it	live	live
+NP2A	XSHIFT	menu	XSHIFT	pane:Input	Input > Lock SHIFT, CTRL, GRPH; live: the facade releases the keys whose lock changed (keystat_forcerelease), as windows/np2.cpp does; Windows sets it from Device > Keyboard (SHIFT, CTRL, GRPH lock) but does not save it	live	live
+NP2A	sf2_file	-	sf2_file	pane:Devices	SoundFont of the built-in MIDI synthesizer; live: the facade opens it and connects the MIDI boards (np2a_midi.c); Windows has host MIDI devices instead	live	live

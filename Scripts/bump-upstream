@@ -3,18 +3,23 @@
 # Scripts/bump-upstream
 #
 # Moves (or tries out) the Vendor/NP2kai submodule on a newer upstream
-# revision and runs every check NP2A has against it:
+# revision and runs every check NP2A has against it, each for both core
+# builds (ia32: NP2Core, PC-9821 mode; i286: NP2Core98, PC-9801 mode):
 #
-#   1. Scripts/check-upstream-sources   (source list and defines vs CMake)
-#   2. swift build
-#   3. Scripts/check-licenses           (incl. the symbols of the built core)
-#   4. Scripts/port-contract            (shows the diff of Docs/port-contract.txt)
-#   5. Scripts/check-settings-map       (every Windows and NP2A setting is mapped)
-#   6. Scripts/check-menu-map           (every Windows menu command is mapped)
-#   7. swift test
+#   1. Scripts/check-upstream-sources   (source lists and defines vs CMake)
+#   2. Scripts/gen-core-api --check     (the function table matches NP2A.h)
+#   3. swift build
+#   4. Scripts/check-licenses           (incl. the symbols of both built cores)
+#   5. Scripts/check-core-isolation     (the two built cores cannot clash)
+#   6. Scripts/port-contract ia32, i286 (shows the diff of Docs/port-contract.txt
+#                                        and Docs/port-contract-i286.txt)
+#   7. Scripts/check-settings-map       (every Windows and NP2A setting is mapped)
+#   8. Scripts/check-menu-map           (every Windows menu command is mapped)
+#   9. swift test
 #
 # and summarises the upstream commits that touch port-relevant files
-# (wx/, sdl/, CMakeLists.txt, LICENSES/) and the compiled upstream sources.
+# (wx/, sdl/, CMakeLists.txt, LICENSES/) and the upstream sources either core
+# compiles.
 #
 # By default it is a dry run: the checks run in a temporary git worktree of
 # the committed HEAD (uncommitted changes are not included) with the
@@ -29,7 +34,8 @@
 #                        upstream branch, tag or commit.
 #   --no-fetch           do not fetch from upstream first.
 #   --apply              move the submodule in this checkout, on a new branch,
-#                        and update np2a_upstream.h and Docs/port-contract.txt.
+#                        and update np2a_upstream.h and the port contracts
+#                        (Docs/port-contract.txt, Docs/port-contract-i286.txt).
 #                        Needs a clean checkout.
 #   --branch NAME        branch for --apply (default: upstream/<short hash>).
 #   --commit             with --apply: commit the result when every check
@@ -68,7 +74,7 @@ while [ $# -gt 0 ]; do
 	--scratch-path) [ $# -ge 2 ] || np2a_die "--scratch-path needs a value"; SCRATCH="$2"; shift 2 ;;
 	--summary) [ $# -ge 2 ] || np2a_die "--summary needs a value"; SUMMARY="$2"; shift 2 ;;
 	--keep) KEEP=1; shift ;;
-	-h|--help) sed -n '3,44p' "$0"; exit 0 ;;
+	-h|--help) sed -n '3,50p' "$0"; exit 0 ;;
 	*) np2a_die "unknown option: $1 (see --help)" ;;
 	esac
 done
@@ -135,7 +141,10 @@ cleanup() {
 trap cleanup EXIT
 
 PORT_PATHS="wx sdl CMakeLists.txt LICENSES"
-np2a_sources | LC_ALL=C sort -u > "$TMP/compiled"
+# The port contract of each core build (Scripts/port-contract).
+CONTRACT_FILES="Docs/port-contract.txt Docs/port-contract-i286.txt"
+# What either core compiles (i286c/ and debugsub.c only the i286 one).
+for config in $NP2A_CONFIGS; do np2a_sources "$config"; done | LC_ALL=C sort -u > "$TMP/compiled"
 ahead="$(git -C "$SUB" rev-list --count "$PINNED..$TARGET")"
 behind="$(git -C "$SUB" rev-list --count "$TARGET..$PINNED")"
 section "Upstream changes $OLD_SHORT..$SHORT: $ahead new commit(s), $behind dropped"
@@ -217,30 +226,54 @@ skip() {
 }
 
 step "check-upstream-sources" "$TREE/Scripts/check-upstream-sources"
+step "gen-core-api --check" "$TREE/Scripts/gen-core-api" --check
 if [ "$BUILD" = 1 ]; then
 	step "swift build" swift build --scratch-path "$SCRATCH"
-	find "$SCRATCH" -type f -name NP2Core.o > "$TMP/objects" 2>/dev/null || true
-	if [ -s "$TMP/objects" ]; then
-		# shellcheck disable=SC2046
-		step "check-licenses" "$TREE/Scripts/check-licenses" $(cat "$TMP/objects")
+	# The Products directory of this build; both core objects are checked
+	# there, and only there.
+	PRODUCTS="$(cd "$TREE" && swift build --scratch-path "$SCRATCH" --show-bin-path 2>/dev/null || true)"
+	if [ -n "$PRODUCTS" ] && [ -d "$PRODUCTS" ]; then
+		step "check-licenses" "$TREE/Scripts/check-licenses" "$PRODUCTS/NP2Core.o" "$PRODUCTS/NP2Core98.o"
+		step "check-core-isolation" "$TREE/Scripts/check-core-isolation" "$PRODUCTS"
 	else
-		step "check-licenses" "$TREE/Scripts/check-licenses"
+		say "no Products directory for $SCRATCH (swift build --show-bin-path)"
+		echo "FAIL|check-licenses" >> "$RESULTS"
+		echo "FAIL|check-core-isolation" >> "$RESULTS"
+		FAILED=1
 	fi
 else
 	skip "swift build"
 	step "check-licenses" "$TREE/Scripts/check-licenses"
+	skip "check-core-isolation"
 fi
-step "port-contract" "$TREE/Scripts/port-contract"
-# The file names the upstream revision; any other changed line is drift.
-CONTRACT=unchanged
-git -C "$TREE" diff -U0 -- Docs/port-contract.txt | grep -E '^[-+]([^-+]|$)' | grep -vE '^[-+]# Upstream: ' > "$TMP/contract-drift" || true
-if [ -s "$TMP/contract-drift" ]; then
-	CONTRACT=changed
-	say "Docs/port-contract.txt changes (review them for API drift):"
-	git -C "$TREE" --no-pager diff -- Docs/port-contract.txt
-else
-	say "Docs/port-contract.txt is unchanged apart from the upstream revision."
-fi
+# Each contract file names the upstream revision; any other changed line is
+# drift. A file that is not tracked has nothing to compare with: a failure.
+CONTRACT=
+for config in $NP2A_CONFIGS; do
+	step "port-contract $config" "$TREE/Scripts/port-contract" "$config"
+	generated="$(tail -1 "$RESULTS" | cut -d'|' -f1)"
+	f="Docs/port-contract-$config.txt"
+	[ "$config" != ia32 ] || f=Docs/port-contract.txt
+	case " $CONTRACT_FILES " in *" $f "*) ;; *) np2a_die "no port contract file for $config" ;; esac
+	if ! git -C "$TREE" ls-files --error-unmatch -- "$f" > /dev/null 2>&1; then
+		state="not tracked"
+		say "$f is not tracked in the tree checked: no drift can be shown."
+		echo "FAIL|$f is tracked" >> "$RESULTS"
+		FAILED=1
+	else
+		git -C "$TREE" diff -U0 -- "$f" | grep -E '^[-+]([^-+]|$)' | grep -vE '^[-+]# Upstream: ' > "$TMP/contract-drift" || true
+		if [ -s "$TMP/contract-drift" ]; then
+			state=changed
+			say "$f changes (review them for API drift):"
+			git -C "$TREE" --no-pager diff -- "$f"
+		else
+			state=unchanged
+			say "$f is unchanged apart from the upstream revision."
+		fi
+		[ "$generated" = PASS ] || state="$state (not regenerated: port-contract $config failed)"
+	fi
+	CONTRACT="$CONTRACT${CONTRACT:+, }$config $state"
+done
 step "check-settings-map" "$TREE/Scripts/check-settings-map"
 step "check-menu-map" "$TREE/Scripts/check-menu-map"
 if [ "$BUILD" = 1 ]; then
@@ -254,14 +287,14 @@ section "Summary: NP2kai $OLD_SHORT -> $SHORT ($TARGET_VERSION)"
 while IFS='|' read -r result name; do
 	printf '  %-4s %s\n' "$result" "$name"
 done < "$RESULTS"
-say "  port contract: $CONTRACT"
+say "  port contracts: $CONTRACT"
 
 if [ -n "$SUMMARY" ]; then
 	fence='```'
 	{
 		echo "### NP2kai $OLD_SHORT → $SHORT ($TARGET_VERSION)"
 		echo
-		echo "$ahead new upstream commit(s), $behind dropped; port contract $CONTRACT."
+		echo "$ahead new upstream commit(s), $behind dropped; port contracts: $CONTRACT."
 		echo
 		echo "| Check | Result |"
 		echo "|---|---|"
@@ -285,12 +318,13 @@ fi
 
 if [ "$APPLY" = 1 ]; then
 	if [ "$COMMIT" = 1 ] && [ "$FAILED" = 0 ]; then
-		git -C "$NP2A_ROOT" add Vendor/NP2kai Sources/NP2Core/port/include/np2a_upstream.h Docs/port-contract.txt
+		# shellcheck disable=SC2086
+		git -C "$NP2A_ROOT" add Vendor/NP2kai Sources/NP2Core/port/include/np2a_upstream.h $CONTRACT_FILES
 		{
 			echo "Move NP2kai to $SHORT ($TARGET_VERSION)"
 			echo
 			echo "Upstream $OLD_SHORT..$SHORT: $ahead new commit(s), $behind dropped."
-			echo "Port contract: $CONTRACT. Scripts/bump-upstream checks:"
+			echo "Port contracts: $CONTRACT. Scripts/bump-upstream checks:"
 			echo
 			while IFS='|' read -r result name; do echo "- $name: $result"; done < "$RESULTS"
 		} > "$TMP/message"

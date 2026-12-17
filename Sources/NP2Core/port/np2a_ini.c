@@ -1,9 +1,12 @@
 /*
  * NP2A port layer: settings file.
  *
- * np2a.ini in the base directory is a classic INI file. Section [NP2A] holds
- * the core settings (np2cfg) listed in s_items below; other sections (e.g.
- * the window accelerator's) are kept as they are when the file is rewritten.
+ * np2a.ini in the base directory is a classic INI file. The core settings
+ * (np2cfg) listed in s_items below are in section [NP2A] for the PC-9821
+ * core (IA-32) and in [NP2A.PC9801] for the PC-9801 core (i286). A core
+ * reads and rewrites only its own section; the other sections (the other
+ * core's, the window accelerator's) are kept as they are when the file is
+ * rewritten.
  * Values use the conventions of the other NP2kai ports: decimal numbers,
  * hexadecimal without prefix for HEX types, "true"/"false", and
  * space-separated lists.
@@ -41,7 +44,16 @@
 #error "np2a_ini.c: the settings table assumes the feature set of Package.swift"
 #endif
 
+/* One section per machine type, as upstream's ports keep the two
+   configurations apart (windows/ini.cpp: [NekoProject21], [NekoProjectII]):
+   their defaults and ranges differ (ExMemory, SYSIOMSK), and the PC-9801
+   core lacks 18 of the PC-9821 core's keys. [NP2A] keeps the name and
+   format it had before the PC-9801 core existed. */
+#if defined(CPUCORE_IA32)
 #define NP2A_INI_SECTION	"NP2A"
+#else
+#define NP2A_INI_SECTION	"NP2A.PC9801"
+#endif
 #define NP2A_INI_FILE		"np2a.ini"
 
 /*
@@ -77,6 +89,21 @@
 #define HIDDEN			NP2A_SETTING_HIDDEN
 #define PATH			NP2A_SETTING_PATH
 #define GUEST			NP2A_SETTING_GUEST_OWNED
+/* NP2A_SETTING_UNUSED_BY_CORE where only the other machine type's core reads
+   the key: PC9821_ONLY for the CPUID, FPU, IDE, PEGC and PC-9821 BIOS and
+   I/O options, which the i286 build compiles out; PC9801_ONLY for the GRCG
+   type and the 16-colour board, which the PC-9821 always has (io/crtc.c,
+   io/gdc.c). The key stays in the table, so its value is kept and
+   round-trips. Each was checked against the readers in the preprocessed
+   sources of both builds; Docs/settings-map.tsv (columns pc9821 and pc9801)
+   records the result. */
+#if defined(CPUCORE_IA32)
+#define PC9821_ONLY		0
+#define PC9801_ONLY		NP2A_SETTING_UNUSED_BY_CORE
+#else
+#define PC9821_ONLY		NP2A_SETTING_UNUSED_BY_CORE
+#define PC9801_ONLY		0
+#endif
 
 /* PCBASECLOCK20 and PCBASECLOCK25 (pccore.h), as NP2kai for Windows offers. */
 static const UINT32 s_baseclocks[] = {1996800, 2457600};
@@ -100,8 +127,11 @@ static const INITBL s_items[] = {
 	/* The i286 core: an 8-bit field, and the core uses at most 13 MB
 	   (pccore.c). A larger file value is clamped to 13 before it is stored,
 	   not cut to 8 bits; upstream's PFMAX row (windows/ini.cpp) clamps too,
-	   but to MEMORY_MAXSIZE (230). */
-	U8("ExMemory", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.EXTMEM, 13, RESET, RANGE(0, 13)),
+	   but to MEMORY_MAXSIZE (230). Without INIFLAG_MAX the store keeps the
+	   low 8 bits: a row with RANGE(0, MEMORY_MAXSIZE) read 60000 as 96, which
+	   is within 230. */
+	U8("ExMemory", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.EXTMEM, NP2A_I286_EXTMEM_MAX, RESET,
+	   RANGE(0, NP2A_I286_EXTMEM_MAX)),
 #endif
 	U8("ITF_WORK", INITYPE_BOOL, np2cfg.ITF_WORK, 0, RESET),
 	U8("USERAM_D", INITYPE_BOOL, np2cfg.useram_d, 0, RESET),
@@ -109,28 +139,28 @@ static const INITBL s_items[] = {
 	U8("BIOSIOEM", INITYPE_BOOL, np2cfg.biosioemu, 0, RESET),
 	/* Read, but the port never asks the core for its timing (timing.c). */
 	U32("CPUSPEED", INITYPE_UINT32, np2cfg.emuspeed, 0, RESET, FLAGS(HIDDEN)),
-	U8("FPU_TYPE", INITYPE_UINT8, np2cfg.fpu_type, 0, RESET, RANGE(0, 2)),
-	STR("cpu_vend", np2cfg.cpu_vendor_o, RESET),
-	U32("cpu_fami", INITYPE_UINT32, np2cfg.cpu_family, 0, RESET),
-	U32("cpu_mode", INITYPE_UINT32, np2cfg.cpu_model, 0, RESET),
-	U32("cpu_step", INITYPE_UINT32, np2cfg.cpu_stepping, 0, RESET),
-	U32("cpu_feat", INITYPE_HEX32, np2cfg.cpu_feature, 0, RESET),
-	U32("cpu_f_ex", INITYPE_HEX32, np2cfg.cpu_feature_ex, 0, RESET),
-	STR("cpu_bran", np2cfg.cpu_brandstring_o, RESET),
-	U32("cpu_brid", INITYPE_HEX32, np2cfg.cpu_brandid, 0, RESET),
-	U32("cpu_fecx", INITYPE_HEX32, np2cfg.cpu_feature_ecx, 0, RESET),
-	U32("cpu_fxcx", INITYPE_HEX32, np2cfg.cpu_feature_ex_ecx, 0, RESET),
-	U32("cpu_eflg", INITYPE_HEX32, np2cfg.cpu_eflags_mask, 0, RESET),
-	U8("MODELNUM", INITYPE_HEX8, np2cfg.modelnum, 0, RESET),
-	U8("CONSTTSC", INITYPE_BOOL, np2cfg.consttsc, 0, LIVE),
+	U8("FPU_TYPE", INITYPE_UINT8, np2cfg.fpu_type, 0, RESET, RANGE(0, 2), FLAGS(PC9821_ONLY)),
+	STR("cpu_vend", np2cfg.cpu_vendor_o, RESET, FLAGS(PC9821_ONLY)),
+	U32("cpu_fami", INITYPE_UINT32, np2cfg.cpu_family, 0, RESET, FLAGS(PC9821_ONLY)),
+	U32("cpu_mode", INITYPE_UINT32, np2cfg.cpu_model, 0, RESET, FLAGS(PC9821_ONLY)),
+	U32("cpu_step", INITYPE_UINT32, np2cfg.cpu_stepping, 0, RESET, FLAGS(PC9821_ONLY)),
+	U32("cpu_feat", INITYPE_HEX32, np2cfg.cpu_feature, 0, RESET, FLAGS(PC9821_ONLY)),
+	U32("cpu_f_ex", INITYPE_HEX32, np2cfg.cpu_feature_ex, 0, RESET, FLAGS(PC9821_ONLY)),
+	STR("cpu_bran", np2cfg.cpu_brandstring_o, RESET, FLAGS(PC9821_ONLY)),
+	U32("cpu_brid", INITYPE_HEX32, np2cfg.cpu_brandid, 0, RESET, FLAGS(PC9821_ONLY)),
+	U32("cpu_fecx", INITYPE_HEX32, np2cfg.cpu_feature_ecx, 0, RESET, FLAGS(PC9821_ONLY)),
+	U32("cpu_fxcx", INITYPE_HEX32, np2cfg.cpu_feature_ex_ecx, 0, RESET, FLAGS(PC9821_ONLY)),
+	U32("cpu_eflg", INITYPE_HEX32, np2cfg.cpu_eflags_mask, 0, RESET, FLAGS(PC9821_ONLY)),
+	U8("MODELNUM", INITYPE_HEX8, np2cfg.modelnum, 0, RESET, FLAGS(PC9821_ONLY)),
+	U8("CONSTTSC", INITYPE_BOOL, np2cfg.consttsc, 0, LIVE, FLAGS(PC9821_ONLY)),
 	/* No reader in the core. */
 	U8("TIMERFIX", INITYPE_BOOL, np2cfg.timerfix, 0, RESET, FLAGS(HIDDEN)),
-	U8("WINNTFIX", INITYPE_BOOL, np2cfg.winntfix, 0, RESET),
-	U16("SYSIOMSK", INITYPE_HEX16, np2cfg.sysiomsk, 0, RESET),
+	U8("WINNTFIX", INITYPE_BOOL, np2cfg.winntfix, 0, RESET, FLAGS(PC9821_ONLY)),
+	U16("SYSIOMSK", INITYPE_HEX16, np2cfg.sysiomsk, 0, RESET, FLAGS(PC9821_ONLY)),
 	/* bios.c forces it to 0. */
 	U8("MEMCHKMX", INITYPE_UINT8, np2cfg.memchkmx, 0, RESET, FLAGS(HIDDEN)),
 	U8("memckspd", INITYPE_UINT8, np2cfg.memcheckspeed, 0, RESET, RANGE(1, 255)),
-	U8("USEMOVCS", INITYPE_BOOL, np2cfg.allowMOVCS, 0, RESET),
+	U8("USEMOVCS", INITYPE_BOOL, np2cfg.allowMOVCS, 0, RESET, FLAGS(PC9821_ONLY)),
 	/* Read only under SUPPORT_TEXTHOOK, which NP2A does not define. */
 	U8("USETHOOK", INITYPE_BOOL, np2cfg.usetexthook, 0, RESET, FLAGS(HIDDEN)),
 
@@ -158,8 +188,8 @@ static const INITBL s_items[] = {
 	/* No reader in the core. */
 	U32("IDEMWAIT", INITYPE_UINT32, np2cfg.idemwait, 0, RESET, FLAGS(HIDDEN)),
 #endif
-	U8("USECDECC", INITYPE_BOOL, np2cfg.usecdecc, 0, LIVE),
-	U8("CDDTSKIP", INITYPE_BOOL, np2cfg.cddtskip, 0, LIVE),
+	U8("USECDECC", INITYPE_BOOL, np2cfg.usecdecc, 0, LIVE, FLAGS(PC9821_ONLY)),
+	U8("CDDTSKIP", INITYPE_BOOL, np2cfg.cddtskip, 0, LIVE, FLAGS(PC9821_ONLY)),
 	STR("SCSIHDD0", np2cfg.scsihdd[0], RESET, FLAGS(PATH)),
 	STR("SCSIHDD1", np2cfg.scsihdd[1], RESET, FLAGS(PATH)),
 	STR("SCSIHDD2", np2cfg.scsihdd[2], RESET, FLAGS(PATH)),
@@ -249,7 +279,7 @@ static const INITBL s_items[] = {
 #if defined(NP2A_MIDI)
 	U8("volume_V", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.vol_midi, 128, LIVE, RANGE(0, 128), HOOK(MIDIVOL)),
 #endif
-	U8("DAVOLUME", INITYPE_UINT8, np2cfg.davolume, 0, LIVE, RANGE(0, 255)),
+	U8("DAVOLUME", INITYPE_UINT8, np2cfg.davolume, 0, LIVE, RANGE(0, 255), FLAGS(PC9821_ONLY)),
 #if defined(SUPPORT_FMGEN) && !defined(NP2A_WITHOUT_FMGEN)
 	U8("USEFMGEN", INITYPE_BOOL, np2cfg.usefmgen, 0, RESET),
 #endif
@@ -274,9 +304,9 @@ static const INITBL s_items[] = {
 	U8("Real_Pal", INITYPE_BOOL, np2cfg.RASTER, 0, LIVE),
 	U8("RPal_tim", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.realpal, 64, LIVE, RANGE(0, 64)),
 	U8("uPD72020", INITYPE_BOOL, np2cfg.uPD72020, 0, LIVE, HOOK(GRAPHICS)),
-	U8("GRCG_EGC", INITYPE_UINT8 | INIFLAG_AND, np2cfg.grcg, 3, RESET, RANGE(0, 3)),
-	U8("color16b", INITYPE_BOOL, np2cfg.color16, 0, RESET),
-	U8("USEPEGCP", INITYPE_BOOL, np2cfg.usepegcplane, 0, RESET),
+	U8("GRCG_EGC", INITYPE_UINT8 | INIFLAG_AND, np2cfg.grcg, 3, RESET, RANGE(0, 3), FLAGS(PC9801_ONLY)),
+	U8("color16b", INITYPE_BOOL, np2cfg.color16, 0, RESET, FLAGS(PC9801_ONLY)),
+	U8("USEPEGCP", INITYPE_BOOL, np2cfg.usepegcplane, 0, RESET, FLAGS(PC9821_ONLY)),
 	U8("GDCWOVRG", INITYPE_BOOL, np2cfg.gdcwovrg, 0, LIVE, HOOK(OVERRANGE)),
 	U8("skipline", INITYPE_BOOL, np2cfg.skipline, 0, LIVE, HOOK(SKIPLINE)),
 	U16("skplight", INITYPE_UINT16, np2cfg.skiplight, 0, LIVE, RANGE(0, 255), HOOK(SKIPLINE)),
@@ -335,6 +365,8 @@ static const INITBL s_items[] = {
 #undef HIDDEN
 #undef PATH
 #undef GUEST
+#undef PC9821_ONLY
+#undef PC9801_ONLY
 
 /* ---- value conversion --------------------------------------------------- */
 
@@ -1333,7 +1365,8 @@ BRESULT np2a_ini_info(const char *key, NP2AINIINFO *info)
 	info->info.minimum = lo;
 	info->info.maximum = hi;
 	info->info.apply = p->apply;
-	info->info.flags = p->flags & (NP2A_SETTING_HIDDEN | NP2A_SETTING_PATH | NP2A_SETTING_GUEST_OWNED);
+	info->info.flags = p->flags & (NP2A_SETTING_HIDDEN | NP2A_SETTING_PATH | NP2A_SETTING_GUEST_OWNED |
+				       NP2A_SETTING_UNUSED_BY_CORE);
 	info->hook = p->hook;
 	info->in_np2cfg = (((const char *)p->value >= (const char *)&np2cfg) &&
 			   ((const char *)p->value < (const char *)&np2cfg + sizeof(np2cfg))) ? TRUE : FALSE;

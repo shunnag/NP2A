@@ -118,6 +118,9 @@ public struct SettingInfo: Sendable, Equatable {
     public var isPath: Bool
     /// The guest changes it too.
     public var guestOwned: Bool
+    /// Only the other machine type's core reads it: this core keeps the
+    /// value in its section of np2a.ini, but does not use it.
+    public var unusedByCore: Bool
 
     init(_ info: np2a_setting_info, choices: [UInt64]) {
         switch info.kind {
@@ -136,6 +139,7 @@ public struct SettingInfo: Sendable, Equatable {
         hidden = info.flags & UInt32(NP2A_SETTING_HIDDEN) != 0
         isPath = info.flags & UInt32(NP2A_SETTING_PATH) != 0
         guestOwned = info.flags & UInt32(NP2A_SETTING_GUEST_OWNED) != 0
+        unusedByCore = info.flags & UInt32(NP2A_SETTING_UNUSED_BY_CORE) != 0
     }
 }
 
@@ -1087,7 +1091,8 @@ public final class EmulatorCore {
 
     // MARK: Settings
 
-    /// Keys of a core's settings in np2a.ini section [NP2A].
+    /// Keys of a core's settings, in its np2a.ini section: [NP2A] for the
+    /// PC-9821 core, [NP2A.PC9801] for the PC-9801 core.
     public static func settingKeys(kind: CoreKind) -> [String] {
         let api = kind.api.pointee
         return (0..<api.setting_count()).compactMap { index in

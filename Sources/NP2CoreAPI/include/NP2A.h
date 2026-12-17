@@ -106,7 +106,10 @@
  *
  *   The functions are reached through the function table of a build of the
  *   core (NP2ACoreAPI.h: np2a_core_ia32(), np2a_core_i286()); outside the
- *   cores they cannot be called directly. New: np2a_core_kind_get.
+ *   cores they cannot be called directly. New: np2a_core_kind_get and the
+ *   setting flag NP2A_SETTING_UNUSED_BY_CORE. The PC-9801 core keeps its
+ *   settings in section [NP2A.PC9801] of np2a.ini, and has no IDE units 2
+ *   and 3, no CD-ROM drive and no CPU type presets.
  * ---------------------------------------------------------------------------
  */
 
@@ -179,8 +182,9 @@ typedef struct np2a_config {
 	np2a_model model;
 	/** CPU clock multiplier (base clock 2.4576 MHz x multiplier); 0 = keep. */
 	uint32_t cpu_multiplier;
-	/** Extended memory size in MB; the core caps it at 4000 (MEMORY_MAXSIZE
-	    with SUPPORT_LARGE_MEMORY). UINT32_MAX = keep. */
+	/** Extended memory size in MB. The PC-9821 core uses at most 4000
+	    (MEMORY_MAXSIZE with SUPPORT_LARGE_MEMORY); the PC-9801 core at most
+	    13, and stores a larger value as 13. UINT32_MAX = keep. */
 	uint32_t memory_mb;
 	/** Audio sample rate: 11025, 22050, 44100, 48000, 88200 or 96000;
 	    0 = keep (np2a.ini's SampleHz; 44100 if missing or not one of
@@ -447,6 +451,9 @@ NP2A_API np2a_result np2a_fdd_get(int drive, char *path, size_t path_size, np2a_
 /**
  * Hard disk / CD slots. IDE unit n is np2a.ini's HDD(n+1)FILE and
  * IDE(n+1)TYPE (the NP2A app shows it as "IDE n+1"); SCSI ID n is SCSIHDDn.
+ * The PC-9801 core has no IDE controller: its hard disks are units 0 and 1
+ * (HDD1FILE, HDD2FILE), and NP2A_HDD_IDE2 and NP2A_HDD_IDE3 do not exist
+ * there (NP2A_ERROR_INVALID_ARGUMENT).
  */
 typedef enum np2a_hdd_slot {
 	NP2A_HDD_IDE0 = 0x00,	/**< IDE primary master (SASI #0 on non-IDE machines) */
@@ -463,7 +470,8 @@ typedef enum np2a_hdd_slot {
  * Sets (or clears, with path NULL or "") the hard disk image of a slot
  * (HDI, NHD, THD, VHD, HDD, ...). Takes effect at the next np2a_reset().
  * NP2A_ERROR_INVALID_ARGUMENT for an IDE unit that is a CD-ROM drive (see
- * the IDEnTYPE settings; the type changes at a reset).
+ * the IDEnTYPE settings; the type changes at a reset) and for a slot the
+ * core does not have.
  */
 NP2A_API np2a_result np2a_hdd_set(np2a_hdd_slot slot, const char *path);
 
@@ -477,7 +485,7 @@ NP2A_API np2a_result np2a_hdd_get(np2a_hdd_slot slot, char *path, size_t path_si
  * default is unit 1, the primary slave (IDE2TYPE=2), as set by upstream
  * pccore_setdefault(), which np2a_initialize() applies before reading
  * np2a.ini. CD-ROM drives exist only on IDE machines (PC-9821 class,
- * setting pc_model "VX" with IDE enabled).
+ * setting pc_model "VX" with IDE enabled), never in the PC-9801 core.
  */
 NP2A_API int np2a_cd_drive(void);
 
@@ -490,7 +498,8 @@ NP2A_API int np2a_cd_drive(void);
  */
 NP2A_API np2a_result np2a_cd_insert(const char *path);
 
-/** Writes the path of the disc in the CD-ROM drive ("" if none) into path. */
+/** Writes the path of the disc in the CD-ROM drive ("" if none) into path.
+    Fails with NP2A_ERROR_STATE if there is no CD-ROM drive. */
 NP2A_API np2a_result np2a_cd_get(char *path, size_t path_size);
 
 /** Drive status bits (np2a_drive_status). */
@@ -796,8 +805,9 @@ NP2A_API np2a_result np2a_debug_midi_get(np2a_debug_midi *out);
 /* ---- settings ----------------------------------------------------------- */
 
 /*
- * Generic access to the core's settings by np2a.ini key (section [NP2A]),
- * values as text in the INI syntax: decimal numbers, hex numbers without
+ * Generic access to the core's settings by np2a.ini key (section [NP2A] for
+ * the PC-9821 core, [NP2A.PC9801] for the PC-9801 core; a core reads and
+ * writes only its own section), values as text in the INI syntax: decimal numbers, hex numbers without
  * prefix for HEX types, "true"/"false" for booleans, space-separated lists
  * for arrays, plain text for strings. np2a_setting_count()/np2a_setting_key()
  * enumerate the keys; np2a_setting_info_get() says what each key holds and
@@ -851,7 +861,13 @@ enum {
 	/** A file or folder path. */
 	NP2A_SETTING_PATH = 2,
 	/** The guest changes it too (DIP and memory switches, calendar offset). */
-	NP2A_SETTING_GUEST_OWNED = 4
+	NP2A_SETTING_GUEST_OWNED = 4,
+	/** Only the other machine type's core reads it: this one keeps the value
+	    in its section of np2a.ini, where it round-trips, but nothing in this
+	    core uses it (the CPUID, FPU and IDE settings in the PC-9801 core;
+	    GRCG_EGC and color16b in the PC-9821 core, which always has an EGC
+	    and 16 colours). */
+	NP2A_SETTING_UNUSED_BY_CORE = 8
 };
 
 typedef struct np2a_setting_info {
@@ -891,7 +907,9 @@ NP2A_API size_t np2a_setting_choices(const char *key, uint64_t *values, size_t c
  * CPU type presets: the CPU types of NP2kai for Windows' Configure dialog
  * (windows/dialog/d_config.cpp), which set the CPUID settings (cpu_fami,
  * cpu_mode, cpu_step, cpu_feat, cpu_fecx, cpu_f_ex, cpu_fxcx, cpu_eflg,
- * cpu_brid) together. They take effect at the next np2a_reset().
+ * cpu_brid) together. They take effect at the next np2a_reset(). The
+ * PC-9801 core has no CPUID and no presets: the count is 0, current and
+ * match are -1, and apply and cpuid fail with NP2A_ERROR_INVALID_ARGUMENT.
  */
 
 /** Number of presets. Any thread. */

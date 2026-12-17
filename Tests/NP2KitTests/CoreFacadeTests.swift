@@ -5,6 +5,7 @@
 //
 
 import Foundation
+import NP2CoreAPI
 import Testing
 @testable import NP2Kit
 
@@ -597,6 +598,46 @@ extension BootTests {
                     try core.setCD(url: base.appending(path: "missing.iso"))
                 }
             }
+        }
+
+        /// The PC-9801 core's answers where its machine differs: two hard
+        /// disk units (no IDE controller: units 2 and 3 do not exist, unit 1
+        /// is a hard disk, not the CD-ROM drive), no CD-ROM drive, no CPU
+        /// type presets (no CPUID).
+        @Test func pc9801HardwareAnswers() throws {
+            #expect(EmulatorCore.cpuPresets(kind: .pc9801).isEmpty)
+            #expect(EmulatorCore.cpuPresetSettings(0, kind: .pc9801) == nil)
+            let preset = try #require(EmulatorCore.cpuPresetSettings(0))
+            #expect(EmulatorCore.cpuPreset(matching: preset, kind: .pc9801) == nil)
+
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let image = base.appending(path: "disk.nhd")
+            try EmulatorCore.createHardDisk(at: image, format: .nhd, sizeMB: 5)
+            var configuration = EmulatorConfiguration(baseDirectory: base)
+            configuration.deterministic = true
+            let core = try EmulatorCore(configuration: configuration, kind: .pc9801)
+            core.run(frames: 2)
+            #expect(core.currentCPUPreset == nil)
+            #expect(throws: EmulatorError.invalidArgument) { try core.applyCPUPreset(0) }
+
+            try core.setHardDisk(.ide(1), url: image)
+            #expect(core.hardDiskPath(.ide(1)) == image.path)
+            for unit in 2...3 {
+                #expect(throws: EmulatorError.invalidArgument) { try core.setHardDisk(.ide(unit), url: image) }
+                #expect(core.hardDiskPath(.ide(unit)) == nil)
+            }
+            try core.setHardDisk(.scsi(3), url: image)
+            #expect(core.hardDiskPath(.scsi(3)) == image.path)
+
+            #expect(core.cdDrive == nil)
+            #expect(core.cdPath == nil)
+            #expect(core.api.pointee.cd_get(nil, 0) == NP2A_ERROR_INVALID_ARGUMENT)
+            var buffer = [CChar](repeating: 0x41, count: 16)
+            #expect(buffer.withUnsafeMutableBufferPointer { core.api.pointee.cd_get($0.baseAddress, $0.count) }
+                    == NP2A_ERROR_STATE)
+            #expect(buffer[0] == 0)
+            #expect(throws: EmulatorError.invalidState) { try core.setCD(url: image) }
         }
     }
 }

@@ -38,7 +38,8 @@ enum {
 
 /*
  * An INI table entry. The fields after arg are NP2A's metadata of the
- * settings in np2a.ini section [NP2A] (np2a_ini.c). Tables that leave them
+ * settings in np2a.ini section [NP2A], or [NP2A.PC9801] for the PC-9801
+ * core (np2a_ini.c). Tables that leave them
  * zero, such as the one upstream's wab.c builds positionally, have no range
  * of their own, run no hook and carry no flags.
  */

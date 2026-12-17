@@ -305,7 +305,13 @@ static void apply_config(const np2a_config *config)
 		np2cfg.multiple = config->cpu_multiplier;
 	}
 	if (config->memory_mb != UINT32_MAX) {
+#if defined(SUPPORT_LARGE_MEMORY)
 		np2cfg.EXTMEM = (UINT16)MIN(config->memory_mb, 0xffffu);
+#else
+		/* An 8-bit field: store the PC-9801 core's cap rather than let a
+		   larger value wrap (256 would be 0 MB, 4000 would be 160). */
+		np2cfg.EXTMEM = (UINT8)MIN(config->memory_mb, NP2A_I286_EXTMEM_MAX);
+#endif
 	}
 	if (config->sample_rate != 0) {
 		np2a_sample_rate_setting = config->sample_rate;

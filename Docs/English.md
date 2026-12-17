@@ -498,8 +498,9 @@ builds without `Vendor/NeiroKit`: every entry point of the port's
 `np2a_midi.c` is a stub and every MIDI port keeps the "no device" handle. In
 such a build `np2a_has_feature(NP2A_FEATURE_MIDI)` is false. The switch has
 no licence reason; it exists to build without the submodule. `NP2A_MIDI` is
-read only by the port layer, so `Scripts/check-upstream-sources` and
-`Docs/port-contract.txt` do not see it.
+read only by the port layer, so `Scripts/check-upstream-sources` and the
+port contracts (`Docs/port-contract.txt`, `Docs/port-contract-i286.txt`) do
+not see it.
 
 The app's Xcode project uses the package as a local package, with all
 switches at their defaults (the app always has MIDI output).
@@ -544,7 +545,9 @@ switches at their defaults (the app always has MIDI output).
   menu-map checks.
 - `Notices/fmgen`: fmgen's licence readme and NP2kai's notes, shipped
   unmodified as fmgen requires.
-- `Docs/port-contract.txt`: generated list of what the port layer must provide.
+- `Docs/port-contract.txt`, `Docs/port-contract-i286.txt`: generated lists
+  of what the port layer must provide, for the PC-9821 mode core (ia32) and
+  the PC-9801 mode core (i286).
 - `Docs/settings-map.tsv`: where each Windows and NP2A setting is offered
   (see `Scripts/check-settings-map`).
 - `Docs/menu-map.tsv`: what NP2A offers for each menu command of the
@@ -561,10 +564,14 @@ switches at their defaults (the app always has MIDI output).
 
 A dry run fetches upstream (unless `--no-fetch`), checks out the target in a
 temporary worktree of the committed HEAD, updates `np2a_upstream.h` there and
-runs `check-upstream-sources`, `swift build`, `check-licenses`,
-`port-contract` (showing the diff of `Docs/port-contract.txt`),
-`check-settings-map`, `check-menu-map` and `swift test`. It also lists the upstream commits that touch `wx/`, `sdl/`,
-`CMakeLists.txt` or `LICENSES/` and the compiled upstream sources that change.
+runs `check-upstream-sources`, `gen-core-api --check`, `swift build`,
+`check-licenses`, `check-core-isolation`, `port-contract` (showing the
+diffs of `Docs/port-contract.txt` and `Docs/port-contract-i286.txt`),
+`check-settings-map`, `check-menu-map` and `swift test`. Every check
+covers both cores; `check-licenses` and `check-core-isolation` are given the
+two core objects of that build explicitly. It also lists the upstream commits
+that touch `wx/`, `sdl/`, `CMakeLists.txt` or `LICENSES/` and the upstream
+sources that change and that either core compiles.
 `--apply` does the same in this checkout on a new branch (`upstream/<hash>`);
 `--commit` commits the result if every check passes. It never pushes. See
 `Scripts/bump-upstream --help`.
@@ -580,25 +587,41 @@ What the checks cover:
 2. `Scripts/check-licenses` fails if a copyleft file or a forbidden define
    would be compiled, if a built object contains code from such a file, or if
    `THIRD-PARTY-NOTICES.md` no longer quotes the licences of what is compiled.
-3. `Scripts/port-contract` regenerates `Docs/port-contract.txt`; `git diff`
-   then shows API drift between the core and the port layer.
+3. `Scripts/port-contract` regenerates `Docs/port-contract.txt` (the ia32
+   core) and `Docs/port-contract-i286.txt` (the i286 core), or only the one
+   named by `ia32` or `i286`; `git diff` then shows API drift between the
+   cores and the port layer. Its objects and other intermediate files are
+   kept per core, in `.build/port-contract/<configuration>`.
 4. `Scripts/check-settings-map` checks `Docs/settings-map.tsv`, which maps
    every key of the Windows frontend's ini tables (`windows/ini.cpp` and the
    tables of its other sections, read from the submodule's HEAD) and every
    key of `np2a.ini` to where NP2A offers it: a Settings pane, the Advanced
    pane, planned for a pane, gated on a feature NP2A lacks (the panes show
    the controls they have for such keys disabled), not applicable on the Mac
-   (naming the Mac equivalent), dead or hidden. It fails on an unmapped or
-   stale key, on a read-only (PFRO) key, which is what "hidden" means on
-   Windows, not marked so, and on a dead or hidden status that does not match
-   the HIDDEN flags in `np2a_ini.c`; it prints how many keys have each status
-   and lists the keys still planned (none at present).
+   (naming the Mac equivalent), dead or hidden. Each key of `np2a.ini` also
+   has a mark for the PC-9821 mode core (ia32) and the PC-9801 mode core
+   (i286): live, unused (only the other core reads it; the key stays in the
+   table and its value is kept) or absent (not in that core's table). The
+   table in `np2a_ini.c` is read once per core, its `#if` conditions
+   evaluated with that core's defines (`Package.swift`). It fails on an
+   unmapped or stale key, on a read-only (PFRO) key, which is what "hidden"
+   means on Windows, not marked so, on a dead or hidden status that does not
+   match the HIDDEN flags in `np2a_ini.c`, on a mark that does not match a
+   core's table, and on a key the i286 core's table has and the ia32 core's
+   lacks; it prints how many keys have each status and lists the keys still
+   planned (none at present).
 5. `Scripts/check-menu-map` checks `Docs/menu-map.tsv`, which maps every
    command of the Windows frontend's menus (the MENU blocks of every resource
    script under `windows/resources`, and the commands `windows/menu.cpp`
    and `windows/np2.cpp` add at run time) to what NP2A offers for it:
    present (where), missing, or not applicable (why). It fails on an
    unmapped or stale command and lists the missing ones.
+6. `Scripts/gen-core-api --check` checks that the function table generated
+   from `NP2A.h` (`Sources/NP2CoreAPI/include/NP2ACoreAPI.h` and
+   `Sources/NP2Core/port/np2a_entry.c`) is up to date.
+7. `Scripts/check-core-isolation` checks that the two built core objects
+   (`NP2Core.o` and `NP2Core98.o`, both in each Products directory) define
+   no global symbol but their entry function, and no common or weak symbol.
 
 ## Continuous integration
 
@@ -609,7 +632,7 @@ started by hand (Actions > Run workflow), and such a run waits for a runner;
 nothing runs on push, pull request or schedule. Each workflow file keeps its
 intended triggers as a commented block to restore once runners exist.
 
-- `.github/workflows/ci.yml`: the five checks, `swift build` and
+- `.github/workflows/ci.yml`: the seven checks, `swift build` and
   `swift test`, and an `NP2A_MIDI=0` build and test in a checkout without
   `Vendor/NeiroKit` (intended: on push to main and on pull requests).
 - `.github/workflows/upstream-watch.yml`: a `bump-upstream` dry run against

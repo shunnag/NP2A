@@ -1,6 +1,7 @@
-# Package CI: the upstream, licence, port-contract and settings-map checks,
-# then the Swift package build and tests, on the self-hosted Apple silicon
-# runners.
+# Package CI: the upstream, core API, licence, port-contract and settings-map
+# checks (each for both core builds, ia32 and i286), then the Swift package
+# build, the core isolation check and the tests, on the self-hosted Apple
+# silicon runners.
 #
 # TODO: build and test the macOS app (NP2A.xcodeproj) in CI as well; for now
 # it is built and self-tested locally.
@@ -49,7 +50,10 @@ jobs:
       - name: Scripts/check-upstream-sources
         run: Scripts/check-upstream-sources
 
-      - name: Scripts/port-contract (must be up to date)
+      - name: Scripts/gen-core-api --check (the function table matches NP2A.h)
+        run: Scripts/gen-core-api --check
+
+      - name: Scripts/port-contract (both contract files must be up to date)
         run: Scripts/port-contract --check
 
       - name: Scripts/check-settings-map
@@ -61,7 +65,10 @@ jobs:
       - name: swift build
         run: swift build
 
-      - name: Scripts/check-licenses (incl. the built core's symbols)
+      - name: Scripts/check-core-isolation (the two built cores cannot clash)
+        run: Scripts/check-core-isolation
+
+      - name: Scripts/check-licenses (incl. the built cores' symbols)
         run: Scripts/check-licenses
 
       - name: swift test
@@ -91,13 +98,19 @@ jobs:
       - name: Scripts/check-upstream-sources
         run: Scripts/check-upstream-sources
 
+      - name: Scripts/gen-core-api --check (the function table matches NP2A.h)
+        run: Scripts/gen-core-api --check
+
       - name: Scripts/check-settings-map
         run: Scripts/check-settings-map
 
       - name: swift build
         run: swift build
 
-      - name: Scripts/check-licenses (incl. the built core's symbols)
+      - name: Scripts/check-core-isolation (the two built cores cannot clash)
+        run: Scripts/check-core-isolation
+
+      - name: Scripts/check-licenses (incl. the built cores' symbols)
         run: Scripts/check-licenses
 
       - name: swift test

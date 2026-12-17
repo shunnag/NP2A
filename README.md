@@ -134,7 +134,7 @@ MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザ�
 
     NP2A_MIDI=0 swift build --scratch-path /tmp/np2a-nomidi
 
-この場合はNeiroKitへの依存と`NP2A_MIDI`の定義を除外するため、`Vendor/NeiroKit`がなくてもビルドできます。移植レイヤの`np2a_midi.c`はすべての入口がスタブになり、MIDIポートはどれも「デバイスなし」のままです。このビルドでは`np2a_has_feature(NP2A_FEATURE_MIDI)`がfalseになります。このスイッチにライセンス上の理由はなく、サブモジュールなしでビルドするためのものです。`NP2A_MIDI`は移植レイヤだけが読む定義なので、`Scripts/check-upstream-sources`と`Docs/port-contract.txt`には関係しません。
+この場合はNeiroKitへの依存と`NP2A_MIDI`の定義を除外するため、`Vendor/NeiroKit`がなくてもビルドできます。移植レイヤの`np2a_midi.c`はすべての入口がスタブになり、MIDIポートはどれも「デバイスなし」のままです。このビルドでは`np2a_has_feature(NP2A_FEATURE_MIDI)`がfalseになります。このスイッチにライセンス上の理由はなく、サブモジュールなしでビルドするためのものです。`NP2A_MIDI`は移植レイヤだけが読む定義なので、`Scripts/check-upstream-sources`とポートの契約（`Docs/port-contract.txt`、`Docs/port-contract-i286.txt`）には関係しません。
 
 アプリのXcodeプロジェクトは、このパッケージをローカルパッケージとして使い、すべてのスイッチをデフォルトのままにしています（アプリには常にMIDI出力が含まれます）。
 
@@ -152,7 +152,7 @@ MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザ�
 - `Tests/NP2KitTests`：パッケージのテスト（Swift Testing）。
 - `Scripts`：アップストリームへの追従、ライセンス、2つのコアの分離、設定の対応表、メニューの対応表のチェック。
 - `Notices/fmgen`：fmgenのライセンスのreadmeとNP2kaiの注記。fmgenの求めに従い、変更せずに同梱しています。
-- `Docs/port-contract.txt`：移植レイヤが提供しなければならないものの一覧（生成されたもの）。
+- `Docs/port-contract.txt`、`Docs/port-contract-i286.txt`：移植レイヤが提供しなければならないものの一覧（生成されたもの）。PC-9821モードのコア（ia32）とPC-9801モードのコア（i286）のそれぞれについて作ります。
 - `Docs/settings-map.tsv`：Windows版とNP2Aの各設定をどこで設定できるか（`Scripts/check-settings-map`を参照）。
 - `Docs/menu-map.tsv`：Windows版の各メニューコマンドに対してNP2Aが何を提供しているか（`Scripts/check-menu-map`を参照）。
 
@@ -165,21 +165,23 @@ MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザ�
     Scripts/bump-upstream --ref <tag|commit>  # 指定したリビジョンに対するドライラン
     Scripts/bump-upstream --apply [--commit]  # 新しいブランチでサブモジュールを移動
 
-ドライランでは、アップストリームを取得し（`--no-fetch`を指定しない場合）、コミット済みのHEADから作った一時的なワークツリーで対象をチェックアウトし、そこで`np2a_upstream.h`を更新して、`check-upstream-sources`、`swift build`、`check-licenses`、`port-contract`（`Docs/port-contract.txt`の差分を表示）、`check-settings-map`、`check-menu-map`、`swift test`を実行します。また、`wx/`、`sdl/`、`CMakeLists.txt`、`LICENSES/`に触れるアップストリームのコミットと、変更されるコンパイル対象のアップストリームのソースを一覧表示します。`--apply`は、同じことをこのチェックアウトの新しいブランチ（`upstream/<hash>`）で行い、`--commit`は、すべてのチェックに合格した場合に結果をコミットします。プッシュはしません。詳しくは`Scripts/bump-upstream --help`を参照してください。
+ドライランでは、アップストリームを取得し（`--no-fetch`を指定しない場合）、コミット済みのHEADから作った一時的なワークツリーで対象をチェックアウトし、そこで`np2a_upstream.h`を更新して、`check-upstream-sources`、`gen-core-api --check`、`swift build`、`check-licenses`、`check-core-isolation`、`port-contract`（`Docs/port-contract.txt`と`Docs/port-contract-i286.txt`の差分を表示）、`check-settings-map`、`check-menu-map`、`swift test`を実行します。どのチェックも2つのコアの両方を対象にし、`check-licenses`と`check-core-isolation`には、このビルドの2つのコアのオブジェクトを明示的に渡します。また、`wx/`、`sdl/`、`CMakeLists.txt`、`LICENSES/`に触れるアップストリームのコミットと、変更されるコンパイル対象のアップストリームのソース（どちらかのコアがコンパイルするもの）を一覧表示します。`--apply`は、同じことをこのチェックアウトの新しいブランチ（`upstream/<hash>`）で行い、`--commit`は、すべてのチェックに合格した場合に結果をコミットします。プッシュはしません。詳しくは`Scripts/bump-upstream --help`を参照してください。
 
 チェックの内容：
 
 1. `Scripts/check-upstream-sources`は、ソースの一覧と定義（`Package.swift`の先頭にある、印の付いた配列）をアップストリームのCMakeLists.txtと比較し、`Scripts/upstream-exclusions.txt`で理由が説明されていない差異を報告します。また、`Sources/NP2Core/port/include/np2a_upstream.h`の`NP2KAI_GIT_HASH`がサブモジュールのリビジョンを指していることを確認します。
 2. `Scripts/check-licenses`は、コピーレフトのファイルや禁止された定義がコンパイルされる場合、ビルドしたオブジェクトにそうしたファイルのコードが含まれている場合、または`THIRD-PARTY-NOTICES.md`がコンパイル対象のライセンスを引用しなくなった場合に失敗します。
-3. `Scripts/port-contract`は`Docs/port-contract.txt`を再生成します。そのあと`git diff`で、コアと移植レイヤの間のAPIのずれがわかります。
-4. `Scripts/check-settings-map`は`Docs/settings-map.tsv`を検査します。この表は、Windows版のフロントエンドのiniテーブル（`windows/ini.cpp`とほかのセクションのテーブル。サブモジュールのHEADから読み込みます）のすべてのキーと、`np2a.ini`のすべてのキーを、NP2Aで設定できる場所に対応付けたものです。場所は、「設定」のパネル、「詳細」パネル、パネルに追加予定、NP2Aにない機能に依存（そのようなキーのコントロールがパネルにある場合は淡色表示）、Macでは該当なし（Macでの代わりを記載）、不使用、非表示のいずれかです。対応付けのないキーや古いキー、Windowsで「非表示」を意味する読み出し専用（PFRO）のキーなのにそう記されていないキー、`np2a_ini.c`のHIDDENフラグと一致しない「不使用」または「非表示」の状態があると失敗します。状態ごとのキーの数を表示し、まだ追加予定のキーを一覧表示します（現在はありません）。
+3. `Scripts/port-contract`は、`Docs/port-contract.txt`（ia32のコア）と`Docs/port-contract-i286.txt`（i286のコア）を再生成します（`ia32`か`i286`を指定すると、そのコアだけ）。そのあと`git diff`で、コアと移植レイヤの間のAPIのずれがわかります。オブジェクトなどの中間ファイルは、コアごとに`.build/port-contract/<構成>`に置きます。
+4. `Scripts/check-settings-map`は`Docs/settings-map.tsv`を検査します。この表は、Windows版のフロントエンドのiniテーブル（`windows/ini.cpp`とほかのセクションのテーブル。サブモジュールのHEADから読み込みます）のすべてのキーと、`np2a.ini`のすべてのキーを、NP2Aで設定できる場所に対応付けたものです。場所は、「設定」のパネル、「詳細」パネル、パネルに追加予定、NP2Aにない機能に依存（そのようなキーのコントロールがパネルにある場合は淡色表示）、Macでは該当なし（Macでの代わりを記載）、不使用、非表示のいずれかです。`np2a.ini`の各キーには、PC-9821モードのコア（ia32）とPC-9801モードのコア（i286）それぞれでの扱いも記します：使用、未使用（もう一方のコアだけが読むキー。テーブルにはあり、値は保存されます）、なし（そのコアのテーブルにないキー）。`np2a_ini.c`のテーブルは、その`#if`をそれぞれのコアの定義（`Package.swift`）で評価して、コアごとに読みます。対応付けのないキーや古いキー、Windowsで「非表示」を意味する読み出し専用（PFRO）のキーなのにそう記されていないキー、`np2a_ini.c`のHIDDENフラグと一致しない「不使用」または「非表示」の状態、コアのテーブルと一致しない扱いの印があると失敗します。i286のコアのテーブルにあってia32のコアのテーブルにないキーがある場合も失敗します。状態ごとのキーの数を表示し、まだ追加予定のキーを一覧表示します（現在はありません）。
 5. `Scripts/check-menu-map`は`Docs/menu-map.tsv`を検査します。この表は、Windows版のフロントエンドのメニューのすべてのコマンド（`windows/resources`の下にあるすべてのリソーススクリプトのMENUブロックと、`windows/menu.cpp`と`windows/np2.cpp`が実行時に追加するコマンド）を、NP2Aが提供するもの（あり（場所）、なし、該当なし（理由））に対応付けたものです。対応付けのないコマンドや古いコマンドがあると失敗し、ないコマンドを一覧表示します。
+6. `Scripts/gen-core-api --check`は、`NP2A.h`から生成した関数テーブル（`Sources/NP2CoreAPI/include/NP2ACoreAPI.h`と`Sources/NP2Core/port/np2a_entry.c`）が最新であることを確認します。
+7. `Scripts/check-core-isolation`は、ビルドした2つのコアのオブジェクト（`NP2Core.o`と`NP2Core98.o`。各Productsディレクトリに両方が必要）が、エントリ関数以外のグローバルシンボルも、共通シンボルや弱いシンボルも持たないことを確認します。
 
 ## 継続的インテグレーション
 
 CIは定義済みですが、**まだ有効になっていません**。ラベル`shunnag-arm64`の付いたセルフホストのAppleシリコンのランナーが必要ですが、このリポジトリにはまだ1つも登録されていません。ランナーが登録されるまで、どちらのワークフローも手動で開始したとき（Actions > Run workflow）にだけ実行され、その実行はランナーを待ちます。プッシュ、プルリクエスト、スケジュールでは何も実行されません。各ワークフローファイルには、ランナーができたら戻す予定のトリガーを、コメントにしたブロックとして残してあります。
 
-- `.github/workflows/ci.yml`：5つのチェック、`swift build`、`swift test`と、`Vendor/NeiroKit`なしのチェックアウトでの`NP2A_MIDI=0`のビルドとテスト（予定：mainへのプッシュとプルリクエストで実行）。
+- `.github/workflows/ci.yml`：7つのチェック、`swift build`、`swift test`と、`Vendor/NeiroKit`なしのチェックアウトでの`NP2A_MIDI=0`のビルドとテスト（予定：mainへのプッシュとプルリクエストで実行）。
 - `.github/workflows/upstream-watch.yml`：アップストリームの先端に対する`bump-upstream`のドライランと、ジョブページへの概要の表示（予定：毎週）。
 
 アプリはCIではビルドしません。CIが有効になるまでは、上記の手順でチェックとテストをローカルで実行してください。

@@ -17,11 +17,17 @@
 #     the submodule's HEAD, so local edits do not count; entries commented out
 #     with // are not keys. The skin files' tables (toolwnd.res) are not ini
 #     settings and are left out;
-#   - every key of NP2A's table (s_items in Sources/NP2Core/port/np2a_ini.c,
-#     the keys of optional features included) is the NP2A key of exactly one
-#     row, and every NP2A key a row names exists. A key may have one entry
-#     per branch of an #if (ExMemory: a 16-bit field in the ia32 core, an
-#     8-bit one in the i286 core) when the entries agree on HIDDEN;
+#   - every key of NP2A's tables is the NP2A key of exactly one row, and
+#     every NP2A key a row names exists. The table is s_items in
+#     Sources/NP2Core/port/np2a_ini.c, read once per core build (ia32 and
+#     i286, Scripts/lib/lists.sh) with the optional features on (fmgen, SB16,
+#     MIDI): its #if conditions are evaluated against that build's defines in
+#     Package.swift (a condition on any other name is a setup error). The
+#     i286 table's keys must be a subset of the ia32 table's, and a key in
+#     both must agree on HIDDEN;
+#   - the columns pc9821 and pc9801 of each row with an NP2A key match the
+#     ia32 and the i286 table: absent, unused (the entry's flags include
+#     NP2A_SETTING_UNUSED_BY_CORE in that build) or live;
 #   - rows of section NP2A are the keys Windows does not have;
 #   - the Windows exposure is "hidden(PFRO)" exactly for the read-only (PFRO)
 #     keys of s_IniItems: these are what "hidden" means;
@@ -46,11 +52,18 @@
 #              dead              no effect in NP2A's core (flagged HIDDEN)
 #              hidden            works but is not offered (flagged HIDDEN)
 #   reason     why, with the reader or the Mac equivalent
+#   pc9821     the key in the table of the PC-9821 core (ia32) and of the
+#   pc9801     PC-9801 core (i286): live (in the table), unused (in the
+#              table, flagged NP2A_SETTING_UNUSED_BY_CORE: only the other
+#              core reads it) or absent (not in the table; the PC-9821 core
+#              has every key); - for a row without an NP2A key
 #
-# Usage: Scripts/check-settings-map [--list]
+# Usage: Scripts/check-settings-map [--list] [CONFIG...]
+#   CONFIG   ia32 or i286: compare only that build's column with its table
+#            (both tables are still read); default: both.
 #   --list   print the keys the sources define, "section<TAB>key<TAB>ro" for
 #            the Windows tables (ro 1: PFRO) and "NP2A<TAB>key<TAB>hidden"
-#            for NP2A's table, and exit.
+#            for NP2A's tables, and exit.
 # Exit status: 0 clean, 1 drift, 2 setup error.
 
 set -eo pipefail
@@ -59,12 +72,22 @@ set -eo pipefail
 np2a_check_tree
 
 LIST=0
-case "${1:-}" in
---list) LIST=1 ;;
-"") ;;
--h|--help) sed -n '3,50p' "$0"; exit 0 ;;
-*) np2a_die "unknown option: $1" ;;
-esac
+CONFIGS=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--list) LIST=1 ;;
+	-h|--help) sed -n '3,67p' "$0"; exit 0 ;;
+	-*) np2a_die "unknown option: $1" ;;
+	*)
+		case " $NP2A_CONFIGS " in
+		*" $1 "*) CONFIGS="$CONFIGS $1" ;;
+		*) np2a_die "unknown core configuration: $1 (one of: $NP2A_CONFIGS)" ;;
+		esac
+		;;
+	esac
+	shift
+done
+[ -n "$CONFIGS" ] || CONFIGS="$NP2A_CONFIGS"
 
 MAP="$NP2A_ROOT/Docs/settings-map.tsv"
 PORT="$NP2A_CORE/port/np2a_ini.c"
@@ -128,54 +151,142 @@ LC_ALL=C sort -u "$TMP/windows-all" > "$TMP/windows"
 dup="$(cut -f1,2 "$TMP/windows" | LC_ALL=C uniq -d)"
 [ -z "$dup" ] || np2a_die "keys both read-only and writable: $dup"
 
-# NP2A's table: "NP2A<TAB>key<TAB>hidden". Each entry is read with its place
-# in the #if blocks around it ("group.branch/" per level), so that a key
-# listed in two branches of one #if, which no build compiles together,
-# counts once.
-LC_ALL=C awk '
-index($0, "INITBL s_items[") { p = 1; next }
-p && /^};/ { exit }
-p && /^[ \t]*#[ \t]*if/ { depth++; group[depth] = ++groups; branch[depth] = 0; next }
-p && /^[ \t]*#[ \t]*(elif|else)/ { branch[depth]++; next }
-p && /^[ \t]*#[ \t]*endif/ { depth--; next }
-p && /^[ \t]*\/\// { next }
-p && match($0, /^[ \t]*[A-Z0-9]+\("[^"]*"/) {
-	key = substr($0, RSTART, RLENGTH)
-	sub(/^[ \t]*[A-Z0-9]+\("/, "", key)
-	sub(/"$/, "", key)
-	place = ""
-	for (i = 1; i <= depth; i++) place = place group[i] "." branch[i] "/"
-	print "NP2A\t" key "\t" (($0 ~ /FLAGS\([^)]*HIDDEN/) ? 1 : 0) "\t" place
-}' "$PORT" > "$TMP/port-entries"
-[ -s "$TMP/port-entries" ] || np2a_die "no entries found in s_items ($PORT)"
-# Two entries of a key are exclusive when, at the first level where their
-# places differ, they are in different branches of the same #if.
-LC_ALL=C awk -F '\t' -v dupfile="$TMP/port-dup" '
-function exclusive(a, b,   x, y, nx, ny, i, gx, gy) {
-	nx = split(a, x, "/"); ny = split(b, y, "/")
-	for (i = 1; i <= nx && i <= ny; i++) {
-		if (x[i] == y[i]) continue
-		split(x[i], gx, "."); split(y[i], gy, ".")
-		return x[i] != "" && y[i] != "" && gx[1] == gy[1] && gx[2] != gy[2]
-	}
-	return 0
-}
-{
-	n = ++count[$2]
-	hidden[$2, n] = $3; place[$2, n] = $4
-	if (n == 1) order[++keys] = $2
-}
-END {
-	for (k = 1; k <= keys; k++) {
-		key = order[k]
-		for (i = 1; i <= count[key]; i++) for (j = i + 1; j <= count[key]; j++) {
-			if (!exclusive(place[key, i], place[key, j])) print key " (listed twice)" > dupfile
-			else if (hidden[key, i] != hidden[key, j]) print key " (HIDDEN in one #if branch only)" > dupfile
+# NP2A's table per core build: "key<TAB>hidden<TAB>unused" in table order,
+# with fmgen, SB16 and MIDI on. The awk evaluates the file's #if, #ifdef,
+# #ifndef, #elif, #else and #endif with defined(), !, &&, || and parentheses,
+# collects the object-like #defines of the active branches, and reads each
+# active entry of s_items whole (an entry may span lines); a flag macro is
+# expanded through those #defines. It fails (exit 3) on a condition it cannot
+# evaluate: one with a name that is neither a define of Package.swift nor
+# #defined in the file, or with anything but those operators.
+for n in DEFINES IA32-DEFINES SB16-DEFINES MIDI-DEFINES NOFMGEN-DEFINES; do np2a_list "$n"; done \
+	| sed 's/=.*//' | LC_ALL=C sort -u > "$TMP/known-defines"
+for config in $NP2A_CONFIGS; do
+	{ np2a_defines "$config"; np2a_list MIDI-DEFINES; } | sed 's/=.*//' | LC_ALL=C sort -u > "$TMP/defines.$config"
+	set +e
+	LC_ALL=C awk -v known="$TMP/known-defines" -v defs="$TMP/defines.$config" -v config="$config" '
+	function die(msg) { printf "error: np2a_ini.c:%d: %s (%s build)\n", FNR, msg, config > "/dev/stderr"; failed = 1; exit 3 }
+	# Tokens of a condition: names, numbers, and the operators.
+	function lex(s,   n) {
+		ntok = 0; pos = 1
+		while (s != "") {
+			if (match(s, /^[ \t]+/)) { s = substr(s, RLENGTH + 1); continue }
+			if (match(s, /^(&&|\|\||!|\(|\))/) || match(s, /^[A-Za-z_][A-Za-z0-9_]*/) || match(s, /^[0-9]+/)) {
+				tok[++ntok] = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1); continue
+			}
+			die("cannot evaluate the condition \"" cond "\"")
 		}
-		print "NP2A\t" key "\t" hidden[key, 1]
 	}
-}' "$TMP/port-entries" | LC_ALL=C sort > "$TMP/port"
-[ ! -s "$TMP/port-dup" ] || np2a_die "keys listed twice in $PORT: $(LC_ALL=C sort -u "$TMP/port-dup" | tr '\n' ' ')"
+	function peek() { return pos <= ntok ? tok[pos] : "" }
+	function next_tok() { return pos <= ntok ? tok[pos++] : "" }
+	function is_defined(name) {
+		if (name in macro) return 1
+		if (!(name in knownset)) die("cannot tell whether " name " is defined: not a define of Package.swift")
+		return name in defset
+	}
+	function or_expr(   v) { v = and_expr(); while (peek() == "||") { next_tok(); v = and_expr() || v } return v }
+	function and_expr(   v) { v = unary(); while (peek() == "&&") { next_tok(); v = unary() && v } return v }
+	function unary() { if (peek() == "!") { next_tok(); return !unary() } return primary() }
+	function primary(   t, v, name) {
+		t = next_tok()
+		if (t == "(") { v = or_expr(); if (next_tok() != ")") die("unbalanced parentheses in \"" cond "\""); return v }
+		if (t == "defined") {
+			if (peek() == "(") { next_tok(); name = next_tok(); if (next_tok() != ")") die("bad defined() in \"" cond "\"") }
+			else name = next_tok()
+			if (name !~ /^[A-Za-z_][A-Za-z0-9_]*$/) die("bad defined() in \"" cond "\"")
+			return is_defined(name)
+		}
+		if (t ~ /^[0-9]+$/) return t + 0
+		die("cannot evaluate the condition \"" cond "\"")
+	}
+	function evaluate(s,   v) {
+		cond = s; lex(s); v = or_expr()
+		if (pos <= ntok) die("cannot evaluate the condition \"" cond "\"")
+		return v ? 1 : 0
+	}
+	# expand(TEXT): TEXT with every name replaced by its #define, recursively.
+	function expand(s, depth,   out, name, start, len) {
+		if (depth > 20) die("macro expansion too deep: " s)
+		out = ""
+		while (match(s, /[A-Za-z_][A-Za-z0-9_]*/)) {
+			start = RSTART; len = RLENGTH
+			name = substr(s, start, len)
+			out = out substr(s, 1, start - 1) ((name in macro) ? "(" expand(macro[name], depth + 1) ")" : name)
+			s = substr(s, start + len)
+		}
+		return out s
+	}
+	function entry(s,   key, flags) {
+		if (!match(s, /^[ \t]*[A-Z0-9]+\("[^"]*"/)) die("cannot read the entry: " s)
+		key = substr(s, RSTART, RLENGTH); sub(/^[ \t]*[A-Z0-9]+\("/, "", key); sub(/"$/, "", key)
+		flags = ""
+		if (match(s, /FLAGS\([^)]*\)/)) flags = expand(substr(s, RSTART + 6, RLENGTH - 7), 0)
+		print key "\t" (flags ~ /(^|[^A-Za-z0-9_])NP2A_SETTING_HIDDEN([^A-Za-z0-9_]|$)/ ? 1 : 0) \
+			"\t" (flags ~ /(^|[^A-Za-z0-9_])NP2A_SETTING_UNUSED_BY_CORE([^A-Za-z0-9_]|$)/ ? 1 : 0)
+	}
+	# depth(S): parentheses opened and not closed in S, string literals left out.
+	function depth_of(s) { gsub(/"([^"\\]|\\.)*"/, "", s); return gsub(/\(/, "(", s) - gsub(/\)/, ")", s) }
+	BEGIN {
+		while ((getline n < known) > 0) knownset[n] = 1
+		while ((getline n < defs) > 0) defset[n] = 1
+		level = 0; on[0] = 1
+	}
+	# A directive continued on the next line.
+	cont != "" { line = cont " " $0; cont = "" ; $0 = line }
+	/^[ \t]*#/ && /\\$/ { cont = substr($0, 1, length($0) - 1); next }
+	/^[ \t]*#/ {
+		d = $0
+		gsub(/\/\*([^*]|\*+[^*\/])*\*+\//, " ", d); sub(/\/\/.*/, "", d)
+		sub(/^[ \t]*#[ \t]*/, "", d)
+		word = d; sub(/[ \t(].*/, "", word); rest = substr(d, length(word) + 1)
+		if (word == "if" || word == "ifdef" || word == "ifndef") {
+			if (word == "ifdef") rest = "defined(" rest ")"
+			if (word == "ifndef") rest = "!defined(" rest ")"
+			v = on[level] ? evaluate(rest) : 0
+			level++; on[level] = on[level - 1] && v; taken[level] = v
+		} else if (word == "elif") {
+			if (level == 0) die("#elif without #if")
+			if (taken[level] || !on[level - 1]) on[level] = 0
+			else { v = evaluate(rest); on[level] = v; taken[level] = v }
+		} else if (word == "else") {
+			if (level == 0) die("#else without #if")
+			on[level] = on[level - 1] && !taken[level]; taken[level] = 1
+		} else if (word == "endif") {
+			if (level == 0) die("#endif without #if")
+			level--
+		} else if (on[level] && word == "define" && match(rest, /^[ \t]+[A-Za-z_][A-Za-z0-9_]*/)) {
+			name = substr(rest, RSTART, RLENGTH); gsub(/[ \t]/, "", name)
+			value = substr(rest, RSTART + RLENGTH)
+			if (value !~ /^\(/) { sub(/^[ \t]+/, "", value); sub(/[ \t]+$/, "", value); macro[name] = value }
+		} else if (on[level] && word == "undef") {
+			name = rest; gsub(/[ \t]/, "", name); delete macro[name]
+		} else if (on[level] && word == "error") {
+			die("#error is active: " rest)
+		}
+		next
+	}
+	!on[level] { next }
+	index($0, "INITBL s_items[") { table = 1; next }
+	table && /^};/ { table = 0; done = 1; next }
+	table && pending != "" { pending = pending " " $0; if (depth_of(pending) <= 0) { entry(pending); pending = "" } next }
+	table && /^[ \t]*\/\// { next }
+	table && /^[ \t]*[A-Z0-9]+\("/ { if (depth_of($0) > 0) pending = $0; else entry($0); next }
+	END {
+		if (failed) exit 3
+		if (level != 0) { FNR = 0; die("unbalanced #if") }
+		if (!done) { FNR = 0; die("no table s_items") }
+		if (pending != "") { FNR = 0; die("unterminated entry: " pending) }
+	}' "$PORT" > "$TMP/port.$config"
+	rc=$?
+	set -e
+	[ "$rc" = 0 ] || exit 2
+	[ -s "$TMP/port.$config" ] || np2a_die "no entries found in s_items ($PORT, $config build)"
+	dup="$(cut -f1 "$TMP/port.$config" | LC_ALL=C sort | LC_ALL=C uniq -d | tr '\n' ' ')"
+	[ -z "$dup" ] || np2a_die "keys listed twice in $PORT ($config build): $dup"
+done
+# All keys: "NP2A<TAB>key<TAB>hidden" (the ia32 table has them all, checked below).
+for config in $NP2A_CONFIGS; do cat "$TMP/port.$config"; done \
+	| LC_ALL=C awk -F '\t' '!seen[$1]++ { print "NP2A\t" $1 "\t" $2 }' | LC_ALL=C sort > "$TMP/port"
 
 if [ "$LIST" = 1 ]; then
 	cat "$TMP/windows" "$TMP/port"
@@ -190,12 +301,12 @@ fail() {
 	FAIL=1
 }
 
-# The rows, without the header; every row has six non-empty fields.
+# The rows, without the header; every row has eight non-empty fields.
 LC_ALL=C awk -F '\t' -v file="Docs/settings-map.tsv" -v err="$TMP/fields" '
 NR == 1 { next }
-NF != 6 { printf "drift: %s:%d: %d fields, expected 6\n", file, NR, NF > err; next }
+NF != 8 { printf "drift: %s:%d: %d fields, expected 8\n", file, NR, NF > err; next }
 {
-	for (i = 1; i <= 6; i++) if ($i == "") { printf "drift: %s:%d: field %d is empty\n", file, NR, i > err; next }
+	for (i = 1; i <= 8; i++) if ($i == "") { printf "drift: %s:%d: field %d is empty\n", file, NR, i > err; next }
 	print
 }' "$MAP" > "$TMP/rows"
 if [ -s "$TMP/fields" ]; then
@@ -220,6 +331,35 @@ while IFS= read -r k; do fail "unmapped NP2A key $k"; done < <(LC_ALL=C comm -13
 while IFS= read -r k; do fail "stale NP2A key $k (not in np2a_ini.c)"; done \
 	< <(LC_ALL=C comm -23 <(LC_ALL=C sort -u "$TMP/map-port") "$TMP/src-port")
 while IFS= read -r k; do fail "NP2A key $k is named by two rows"; done < <(LC_ALL=C uniq -d "$TMP/map-port")
+
+# The i286 table's keys are a subset of the ia32 table's, with the same HIDDEN.
+LC_ALL=C awk -F '\t' '
+FILENAME == ARGV[1] { hidden[$1] = $2; next }
+!($1 in hidden) { printf "drift: NP2A key %s is in the i286 table but not in the ia32 table\n", $1; next }
+hidden[$1] != $2 { printf "drift: NP2A key %s is HIDDEN in one core build only\n", $1 }
+' "$TMP/port.ia32" "$TMP/port.i286" > "$TMP/subset"
+if [ -s "$TMP/subset" ]; then
+	cat "$TMP/subset"
+	FAIL=1
+fi
+
+# The marks per machine type: pc9821 is the ia32 table, pc9801 the i286 one.
+for config in $CONFIGS; do
+	case "$config" in
+	ia32) column=7; name=pc9821 ;;
+	i286) column=8; name=pc9801 ;;
+	esac
+	LC_ALL=C awk -F '\t' -v column="$column" -v name="$name" -v config="$config" '
+	FILENAME == ARGV[1] { mark[$1] = ($3 == 1) ? "unused" : "live"; next }
+	$4 != "-" {
+		want = ($4 in mark) ? mark[$4] : "absent"
+		if ($column != want) printf "drift: [%s] %s: %s is \"%s\", but the %s table has %s %s\n", $1, $2, name, $column, config, $4, want
+	}' "$TMP/port.$config" "$TMP/rows" > "$TMP/marks"
+	if [ -s "$TMP/marks" ]; then
+		cat "$TMP/marks"
+		FAIL=1
+	fi
+done
 while IFS= read -r k; do fail "row [NP2A] $k: Windows has the key, so use its row"; done \
 	< <(LC_ALL=C awk -F '\t' '$1 == "NP2A" { print $2 }' "$TMP/rows" | LC_ALL=C sort \
 		| LC_ALL=C comm -12 - <(LC_ALL=C awk -F '\t' '$1 == "NekoProject21" { print $2 }' "$TMP/windows" | LC_ALL=C sort -u))
@@ -240,6 +380,13 @@ FILENAME == ARGV[2] { hidden[$2] = $3; next }
 	}
 	if ($5 !~ /^(pane:(General|Machine|Display|Sound|Drives|Input|Devices)|advanced|planned:[a-z0-9][a-z0-9-]*|gated:[a-z0-9][a-z0-9-]*|not-applicable:.+|dead|hidden)$/)
 		printf "drift: %s: unknown status \"%s\"\n", id, $5
+	if ($4 == "-") {
+		if ($7 != "-" || $8 != "-") printf "drift: %s: pc9821 and pc9801 must be - without an NP2A key\n", id
+	} else {
+		if ($7 !~ /^(live|unused)$/) printf "drift: %s: pc9821 is \"%s\", expected live or unused\n", id, $7
+		if ($8 !~ /^(live|unused|absent)$/) printf "drift: %s: pc9801 is \"%s\", expected live, unused or absent\n", id, $8
+		if ($7 == "unused" && $8 != "live") printf "drift: %s: unused in both cores\n", id
+	}
 	h = ($5 == "dead" || $5 == "hidden")
 	if (h && $4 == "-") printf "drift: %s: %s needs an NP2A key\n", id, $5
 	if ($4 != "-" && ($4 in hidden) && (h != (hidden[$4] == 1)))
@@ -258,6 +405,9 @@ port="$(wc -l < "$TMP/port" | tr -d ' ')"
 only="$(LC_ALL=C awk -F '\t' '$1 == "NP2A"' "$TMP/rows" | wc -l | tr -d ' ')"
 rows="$(wc -l < "$TMP/rows" | tr -d ' ')"
 echo "settings-map: $rows rows: $main keys of [NekoProject21] ($ro read-only, PFRO), $side of the other Windows sections, $only NP2A only; $port NP2A keys"
+for config in $NP2A_CONFIGS; do
+	echo "  $config table: $(wc -l < "$TMP/port.$config" | tr -d ' ') keys, $(LC_ALL=C awk -F '\t' '$3 == 1' "$TMP/port.$config" | wc -l | tr -d ' ') unused by the core"
+done
 LC_ALL=C awk -F '\t' '{ s = $5; sub(/:.*/, "", s); print s }' "$TMP/rows" | LC_ALL=C sort | LC_ALL=C uniq -c \
 	| LC_ALL=C awk '{ printf "  %-15s %4d\n", $2, $1 }'
 planned="$(LC_ALL=C awk -F '\t' '$5 ~ /^planned:/' "$TMP/rows" | wc -l | tr -d ' ')"

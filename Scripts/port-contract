@@ -3,24 +3,29 @@
 # Scripts/port-contract
 #
 # Derives the contract between the upstream NP2kai core and the NP2A port
-# layer, empirically:
+# layer, empirically, for each of the two core builds: ia32 (NP2Core,
+# PC-9821 mode) and i286 (NP2Core98, PC-9801 mode). For each it
 #
-#   1. compiles every upstream source listed in Package.swift for the ia32
-#      core (NP2Core; default configuration, fmgen and SB16 on) with its
-#      defines and header paths, but without any port implementation file;
+#   1. compiles every upstream source listed in Package.swift for that core
+#      (fmgen and SB16 on) with its defines and header paths, but without any
+#      port implementation file;
 #   2. links the objects into a throw-away dylib with undefined symbols left
 #      for dynamic lookup, against the system libraries the core target links;
 #   3. writes the symbols that remain undefined (what the port must provide),
 #      the port headers the core includes, the compiler_base.h lines that
 #      NP2A's compiler.h depends on, and the calls that can end the process
 #      (exit, abort, failed asserts, C++ exceptions, signals) with the sources
-#      that make them, to Docs/port-contract.txt.
+#      that make them, to Docs/port-contract.txt (ia32) or
+#      Docs/port-contract-i286.txt (i286).
 #
-# After an upstream bump, re-run it and review "git diff Docs/port-contract.txt"
-# for API drift. Objects are cached in .build/port-contract.
+# After an upstream bump, re-run it and review "git diff Docs/port-contract*"
+# for API drift. Everything a run keeps (objects, dependency files, flags,
+# the dylib) is per configuration, in .build/port-contract/<config>: the two
+# builds compile the same sources with different defines.
 #
-# Usage: Scripts/port-contract [-j JOBS] [--check]
-#   --check   do not write the file; exit 1 if it would change.
+# Usage: Scripts/port-contract [-j JOBS] [--check] [CONFIG...]
+#   CONFIG    ia32 or i286; default: both, ia32 first.
+#   --check   do not write the files; exit 1 if one would change.
 
 set -eo pipefail
 
@@ -29,40 +34,35 @@ np2a_check_tree
 
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 CHECK=0
+CONFIGS=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-j) JOBS="$2"; shift 2 ;;
 	--check) CHECK=1; shift ;;
-	-h|--help) sed -n '3,25p' "$0"; exit 0 ;;
-	*) np2a_die "unknown option: $1" ;;
+	-h|--help) sed -n '3,29p' "$0"; exit 0 ;;
+	-*) np2a_die "unknown option: $1" ;;
+	*)
+		case " $NP2A_CONFIGS " in
+		*" $1 "*) CONFIGS="$CONFIGS $1" ;;
+		*) np2a_die "unknown core configuration: $1 (one of: $NP2A_CONFIGS)" ;;
+		esac
+		shift
+		;;
 	esac
 done
+[ -n "$CONFIGS" ] || CONFIGS="$NP2A_CONFIGS"
 
-WORK="$NP2A_ROOT/.build/port-contract"
-OUT="$NP2A_ROOT/Docs/port-contract.txt"
-mkdir -p "$WORK/obj"
+BASE="$NP2A_ROOT/.build/port-contract"
+# The layout before the per-configuration directories: one object cache for
+# whatever configuration ran last.
+if [ -d "$BASE/obj" ]; then
+	rm -rf "$BASE/obj"
+	(cd "$BASE" && rm -f flags.rsp sources.txt objects.txt core.dylib undefined.txt refs.txt port-contract.txt)
+fi
 
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 CLANG="$(xcrun --find clang)"
 TARGET="arm64-apple-macos27.3"
-
-# Compiler flags shared by every translation unit (response file).
-FLAGS="$WORK/flags.rsp"
-{
-	echo "-target $TARGET"
-	echo "-isysroot $SDK"
-	echo "-O0"
-	echo "-w"
-	echo "-MD"
-	np2a_header_paths ia32 | while read -r p; do echo "-I$NP2A_CORE/$p"; done
-	np2a_defines ia32 | while read -r d; do echo "-D$d"; done
-} > "$FLAGS.new"
-if [ -f "$FLAGS" ] && cmp -s "$FLAGS" "$FLAGS.new"; then
-	rm -f "$FLAGS.new"
-else
-	mv "$FLAGS.new" "$FLAGS"
-	rm -f "$WORK"/obj/*.o
-fi
 
 # Newest port header: a change there invalidates every object.
 NEWEST_HEADER="$(ls -t "$NP2A_CORE"/port/include/*.h | head -1)"
@@ -83,92 +83,147 @@ compile_one() {
 		rm -f "$obj"
 		return 1
 	fi
+	echo "$src" >> "$WORK/compiled.txt"
 }
 export -f compile_one
-export WORK FLAGS CLANG NP2A_UPSTREAM NEWEST_HEADER
+export CLANG NP2A_UPSTREAM NEWEST_HEADER
 
-SOURCES="$WORK/sources.txt"
-np2a_sources ia32 > "$SOURCES"
-echo "port-contract: compiling $(wc -l < "$SOURCES" | tr -d ' ') upstream sources ($JOBS jobs)" >&2
-if ! xargs -P "$JOBS" -n 1 bash -c 'compile_one "$1"' _ < "$SOURCES"; then
-	np2a_die "some upstream sources failed to compile (see above)"
-fi
+# contract CONFIG: derives the contract of one core build and writes it, or
+# with --check compares it with the file (sets STATUS to 1 on a difference).
+contract() {
+	local config="$1" OUT DESCRIPTION FLAGS SOURCES OBJS REV NAME
+	case "$config" in
+	ia32)
+		OUT="$NP2A_ROOT/Docs/port-contract.txt"
+		DESCRIPTION="default configuration (fmgen and SB16 on)"
+		;;
+	i286)
+		OUT="$NP2A_ROOT/Docs/port-contract-i286.txt"
+		DESCRIPTION="i286 configuration (NP2Core98, PC-9801 mode; fmgen and SB16 on)"
+		;;
+	esac
+	WORK="$BASE/$config"
+	mkdir -p "$WORK/obj"
+	export WORK
 
-OBJS="$WORK/objects.txt"
-sed 's|/|__|g; s|\.[a-z]*$|.o|; s|^|'"$WORK"'/obj/|' "$SOURCES" > "$OBJS"
-
-# Link with dynamic lookup: whatever the system libraries cannot provide stays
-# undefined and is marked "dynamically looked up" by nm -m.
-"$CLANG" -target "$TARGET" -isysroot "$SDK" -dynamiclib \
-	-Wl,-undefined,dynamic_lookup -Wl,-w \
-	-filelist "$OBJS" -lc++ \
-	-framework CoreFoundation -framework CoreGraphics -framework CoreText \
-	-o "$WORK/core.dylib"
-
-nm -m "$WORK/core.dylib" | awk '/dynamically looked up/ { print $3 }' | LC_ALL=C sort -u > "$WORK/undefined.txt"
-
-# symbol -> referencing upstream sources
-: > "$WORK/refs.txt"
-while read -r src; do
-	obj="$WORK/obj/$(echo "$src" | sed 's|/|__|g; s|\.[a-z]*$||').o"
-	nm -u -j "$obj" 2>/dev/null | sed "s|\$| $src|"
-done < "$SOURCES" >> "$WORK/refs.txt"
-
-REV="$(git -C "$NP2A_UPSTREAM" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-
-{
-	echo "# NP2A port contract. Generated by Scripts/port-contract; do not edit."
-	echo "# Upstream: Vendor/NP2kai at $REV, default configuration (fmgen and SB16 on)."
-	echo "#"
-	echo "# [symbols] External symbols referenced by the upstream core that no"
-	echo "# upstream source in the build defines and no system library provides."
-	echo "# The port layer (Sources/NP2Core/port) must define each of them."
-	echo "# Format: symbol <- upstream sources that reference it"
-	echo "[symbols]"
-	LC_ALL=C sort -u "$WORK/refs.txt" | awk 'NR == FNR { want[$1] = 1; next }
-		($1 in want) { refs[$1] = refs[$1] " " $2 }
-		END { for (s in refs) print s " <-" refs[s] }' "$WORK/undefined.txt" - | LC_ALL=C sort
-	echo
-	echo "# [headers] Port headers (Sources/NP2Core/port/include) included by the"
-	echo "# upstream core. Their types and macros are part of the contract too."
-	echo "[headers]"
-	cat "$WORK"/obj/*.d | tr ' \\' '\n\n' | grep "/port/include/" | sed 's|.*/port/include/||' | LC_ALL=C sort -u
-	echo
-	echo "# [compiler_base.h] Lines of upstream compiler_base.h that mention"
-	echo "# __LIBRETRO__ or CopyMemory. NP2A's compiler.h defines __LIBRETRO__"
-	echo "# only around its include of compiler_base.h, and defines CopyMemory as"
-	echo "# memmove before it, relying on the #ifndef guard there; review any"
-	echo "# change here."
-	echo "[compiler_base.h]"
-	grep -n -e "__LIBRETRO__" -e "CopyMemory" "$NP2A_UPSTREAM/compiler_base.h" || true
-	echo
-	echo "# [terminations] Calls that end the process (exit, abort, failed"
-	echo "# asserts, C++ exceptions and terminate, signals) and the upstream"
-	echo "# sources whose objects make them, at -O0 without NDEBUG. A guest must"
-	echo "# reach none of them: compiler.h maps exit() in C sources to"
-	echo "# np2a_port_exit(), which resets the machine instead, so _exit must not"
-	echo "# appear. The asserts check the sound chips' internal invariants, the"
-	echo "# exceptions are allocation failures. Review every new line."
-	echo "[terminations]"
-	LC_ALL=C sort -u "$WORK/refs.txt" | awk '
-		BEGIN {
-			n = split("_exit __exit __Exit _abort _quick_exit ___assert_rtn _raise _kill " \
-				  "_pthread_exit _pthread_kill _err _errx _verr _verrx ___cxa_throw " \
-				  "___cxa_rethrow __ZSt9terminatev", t, " ")
-			for (i = 1; i <= n; i++) want[t[i]] = 1
-		}
-		($1 in want) { refs[$1] = refs[$1] " " $2 }
-		END { for (s in refs) print s " <-" refs[s] }' | LC_ALL=C sort
-} > "$WORK/port-contract.txt"
-
-if [ "$CHECK" = 1 ]; then
-	if cmp -s "$WORK/port-contract.txt" "$OUT"; then
-		echo "port-contract: Docs/port-contract.txt is up to date" >&2
-		exit 0
+	# Compiler flags shared by every translation unit (response file).
+	FLAGS="$WORK/flags.rsp"
+	{
+		echo "-target $TARGET"
+		echo "-isysroot $SDK"
+		echo "-O0"
+		echo "-w"
+		echo "-MD"
+		np2a_header_paths "$config" | while read -r p; do echo "-I$NP2A_CORE/$p"; done
+		np2a_defines "$config" | while read -r d; do echo "-D$d"; done
+	} > "$FLAGS.new"
+	if [ -f "$FLAGS" ] && cmp -s "$FLAGS" "$FLAGS.new"; then
+		rm -f "$FLAGS.new"
+	else
+		mv "$FLAGS.new" "$FLAGS"
+		rm -f "$WORK"/obj/*.o "$WORK"/obj/*.d "$WORK"/obj/*.log
 	fi
-	diff -u "$OUT" "$WORK/port-contract.txt" || true
-	echo "port-contract: Docs/port-contract.txt is out of date" >&2
-	exit 1
-fi
-cp "$WORK/port-contract.txt" "$OUT"
-echo "port-contract: wrote Docs/port-contract.txt ($(sed '/^\[terminations\]/,$d' "$OUT" | grep -c ' <-') symbols)" >&2
+	export FLAGS
+
+	SOURCES="$WORK/sources.txt"
+	np2a_sources "$config" > "$SOURCES"
+	: > "$WORK/compiled.txt"
+	if ! xargs -P "$JOBS" -n 1 bash -c 'compile_one "$1"' _ < "$SOURCES"; then
+		np2a_die "$config: some upstream sources failed to compile (see above)"
+	fi
+	echo "port-contract: $config: compiled $(wc -l < "$WORK/compiled.txt" | tr -d ' ') of $(wc -l < "$SOURCES" | tr -d ' ') upstream sources ($JOBS jobs)" >&2
+
+	OBJS="$WORK/objects.txt"
+	sed 's|/|__|g; s|\.[a-z]*$|.o|; s|^|'"$WORK"'/obj/|' "$SOURCES" > "$OBJS"
+
+	# Link with dynamic lookup: whatever the system libraries cannot provide stays
+	# undefined and is marked "dynamically looked up" by nm -m.
+	"$CLANG" -target "$TARGET" -isysroot "$SDK" -dynamiclib \
+		-Wl,-undefined,dynamic_lookup -Wl,-w \
+		-filelist "$OBJS" -lc++ \
+		-framework CoreFoundation -framework CoreGraphics -framework CoreText \
+		-o "$WORK/core.dylib"
+
+	nm -m "$WORK/core.dylib" | awk '/dynamically looked up/ { print $3 }' | LC_ALL=C sort -u > "$WORK/undefined.txt"
+
+	# symbol -> referencing upstream sources
+	: > "$WORK/refs.txt"
+	while read -r src; do
+		obj="$WORK/obj/$(echo "$src" | sed 's|/|__|g; s|\.[a-z]*$||').o"
+		nm -u -j "$obj" 2>/dev/null | sed "s|\$| $src|"
+	done < "$SOURCES" >> "$WORK/refs.txt"
+
+	REV="$(git -C "$NP2A_UPSTREAM" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+
+	{
+		echo "# NP2A port contract. Generated by Scripts/port-contract; do not edit."
+		# Only the file added with the second core carries the notice: the ia32
+		# file keeps the form it had.
+		[ "$config" = ia32 ] || echo "# Copyright (c) 2026 shunnag. MIT licence (see LICENSE)."
+		echo "# Upstream: Vendor/NP2kai at $REV, $DESCRIPTION."
+		echo "#"
+		echo "# [symbols] External symbols referenced by the upstream core that no"
+		echo "# upstream source in the build defines and no system library provides."
+		echo "# The port layer (Sources/NP2Core/port) must define each of them."
+		echo "# Format: symbol <- upstream sources that reference it"
+		echo "[symbols]"
+		LC_ALL=C sort -u "$WORK/refs.txt" | awk 'NR == FNR { want[$1] = 1; next }
+			($1 in want) { refs[$1] = refs[$1] " " $2 }
+			END { for (s in refs) print s " <-" refs[s] }' "$WORK/undefined.txt" - | LC_ALL=C sort
+		echo
+		echo "# [headers] Port headers (Sources/NP2Core/port/include) included by the"
+		echo "# upstream core. Their types and macros are part of the contract too."
+		echo "[headers]"
+		sed 's|/|__|g; s|\.[a-z]*$|.d|; s|^|'"$WORK"'/obj/|' "$SOURCES" | tr '\n' '\0' | xargs -0 cat \
+			| tr ' \\' '\n\n' | grep "/port/include/" | sed 's|.*/port/include/||' | LC_ALL=C sort -u
+		echo
+		echo "# [compiler_base.h] Lines of upstream compiler_base.h that mention"
+		echo "# __LIBRETRO__ or CopyMemory. NP2A's compiler.h defines __LIBRETRO__"
+		echo "# only around its include of compiler_base.h, and defines CopyMemory as"
+		echo "# memmove before it, relying on the #ifndef guard there; review any"
+		echo "# change here."
+		echo "[compiler_base.h]"
+		grep -n -e "__LIBRETRO__" -e "CopyMemory" "$NP2A_UPSTREAM/compiler_base.h" || true
+		echo
+		echo "# [terminations] Calls that end the process (exit, abort, failed"
+		echo "# asserts, C++ exceptions and terminate, signals) and the upstream"
+		echo "# sources whose objects make them, at -O0 without NDEBUG. A guest must"
+		echo "# reach none of them: compiler.h maps exit() in C sources to"
+		echo "# np2a_port_exit(), which resets the machine instead, so _exit must not"
+		echo "# appear. The asserts check the sound chips' internal invariants, the"
+		echo "# exceptions are allocation failures. Review every new line."
+		echo "[terminations]"
+		LC_ALL=C sort -u "$WORK/refs.txt" | awk '
+			BEGIN {
+				n = split("_exit __exit __Exit _abort _quick_exit ___assert_rtn _raise _kill " \
+					  "_pthread_exit _pthread_kill _err _errx _verr _verrx ___cxa_throw " \
+					  "___cxa_rethrow __ZSt9terminatev", t, " ")
+				for (i = 1; i <= n; i++) want[t[i]] = 1
+			}
+			($1 in want) { refs[$1] = refs[$1] " " $2 }
+			END { for (s in refs) print s " <-" refs[s] }' | LC_ALL=C sort
+	} > "$WORK/port-contract.txt"
+
+	NAME="${OUT#"$NP2A_ROOT"/}"
+	if [ "$CHECK" = 1 ]; then
+		if [ -f "$OUT" ] && cmp -s "$WORK/port-contract.txt" "$OUT"; then
+			echo "port-contract: $config: $NAME is up to date" >&2
+		elif [ -f "$OUT" ]; then
+			diff -u "$OUT" "$WORK/port-contract.txt" || true
+			echo "port-contract: $config: $NAME is out of date" >&2
+			STATUS=1
+		else
+			echo "port-contract: $config: $NAME is missing" >&2
+			STATUS=1
+		fi
+		return
+	fi
+	cp "$WORK/port-contract.txt" "$OUT"
+	echo "port-contract: $config: wrote $NAME ($(sed '/^\[terminations\]/,$d' "$OUT" | grep -c ' <-') symbols)" >&2
+}
+
+STATUS=0
+for config in $CONFIGS; do
+	contract "$config"
+done
+exit "$STATUS"

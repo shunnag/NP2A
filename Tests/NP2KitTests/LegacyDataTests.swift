@@ -369,6 +369,81 @@ extension BootTests {
             }
         }
 
+        /// The sections of an ini file in order: each with its text from its
+        /// header line to the next header, line feeds included.
+        static func sections(_ text: String) -> [(name: String, text: String)] {
+            var result: [(name: String, text: String)] = []
+            for line in text.split(separator: "\n", omittingEmptySubsequences: false).dropLast() {
+                if line.hasPrefix("["), let close = line.firstIndex(of: "]") {
+                    result.append((String(line[line.index(after: line.startIndex)..<close]), ""))
+                }
+                guard !result.isEmpty else { continue }
+                result[result.count - 1].text += line + "\n"
+            }
+            return result
+        }
+
+        /// The PC-9801 core keeps its settings in section [NP2A.PC9801] of
+        /// the same np2a.ini: it reads nothing from [NP2A], and its save
+        /// leaves the file 914cd4a wrote byte for byte, with its own section
+        /// added at the end. The PC-9821 core then reads [NP2A] as before,
+        /// and its save leaves [NP2A.PC9801] byte for byte. Keys only the
+        /// other core reads (cpu_fami, FPU_TYPE) round-trip all the same.
+        @Test func machineTypesKeepTheirOwnSections() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let hardDisk = base.appending(path: "legacy.hdi")
+            try EmulatorCore.createHardDisk(at: hardDisk, format: .hdi, sizeMB: 5)
+            let ini = base.appending(path: "np2a.ini")
+            // As 914cd4a wrote it: every line ends with a line feed.
+            let legacy = Data((Self.legacyIni(hardDisk: hardDisk.path) + "\n").utf8)
+            try legacy.write(to: ini)
+            let legacyEntries = Self.entries(Self.legacyIni(hardDisk: hardDisk.path))
+            let own98 = ["ExMemory": "7", "clk_mult": "8", "FPU_TYPE": "1", "cpu_fami": "5", "GRCG_EGC": "1"]
+
+            do {
+                let core = try EmulatorCore(configuration: SettingsTests.config(base: base, load: true), kind: .pc9801)
+                for key in ["ExMemory", "clk_mult", "pc_model", "SampleHz", "DIPswtch", "HDD1FILE", "FPU_TYPE",
+                            "cpu_fami", "GRCG_EGC", "color16b"] {
+                    #expect(core.setting(key) == EmulatorCore.settingDefault(key, kind: .pc9801), "\(key)")
+                }
+                for (key, value) in own98 {
+                    try core.setSetting(key, to: value)
+                }
+                try core.saveSettings()
+            }
+            let after98 = try Data(contentsOf: ini)
+            #expect(after98.starts(with: legacy))
+            let sections98 = Self.sections(String(decoding: after98, as: UTF8.self))
+            #expect(sections98.map(\.name) == ["NP2A", "NP2A.PC9801"])
+            let written98 = Self.entries(try #require(sections98.last).text)
+            #expect(written98.map(\.key) == EmulatorCore.settingKeys(kind: .pc9801))
+            for (key, value) in own98 {
+                #expect(written98.first { $0.key == key }?.value == value, "\(key)")
+            }
+
+            do {
+                let core = try EmulatorCore(configuration: SettingsTests.config(base: base, load: true), kind: .pc9821)
+                for (key, value) in legacyEntries where EmulatorCore.settingInfo(key) != nil {
+                    #expect(core.setting(key) == value, "\(key)")
+                }
+                try core.setSetting("clk_mult", to: "12")
+                try core.saveSettings()
+            }
+            let sections21 = Self.sections(String(decoding: try Data(contentsOf: ini), as: UTF8.self))
+            #expect(sections21.map(\.name) == ["NP2A", "NP2A.PC9801"])
+            #expect(sections21.last?.text == sections98.last?.text)
+            let written21 = Self.entries(try #require(sections21.first).text)
+            for (key, value) in legacyEntries where EmulatorCore.settingInfo(key) != nil {
+                #expect(written21.first { $0.key == key }?.value == (key == "clk_mult" ? "12" : value), "\(key)")
+            }
+
+            let core = try EmulatorCore(configuration: SettingsTests.config(base: base, load: true), kind: .pc9801)
+            for (key, value) in own98 {
+                #expect(core.setting(key) == value, "\(key)")
+            }
+        }
+
         /// A resume record of 6f7c866 (version 2, before the tracker kept
         /// the images it could not open) still reads.
         @Test func resetTrackerOfEarlierRecordsReads() throws {

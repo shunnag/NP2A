@@ -116,6 +116,14 @@ void np2a_input_apply(void);
 
 /* ---- np2a_ini.c ---- */
 
+#if !defined(SUPPORT_LARGE_MEMORY)
+/* Extended memory the PC-9801 core (i286, without SUPPORT_LARGE_MEMORY)
+   uses at most, in MB: pccore.c clamps np2cfg.EXTMEM, an 8-bit field there,
+   to 13 at a reset. The ExMemory setting and np2a_config.memory_mb store at
+   most this. */
+#define NP2A_I286_EXTMEM_MAX	13
+#endif
+
 /** What the facade runs after a setting changed (INITBL.hook). */
 enum {
 	NP2A_HOOK_NONE = 0,

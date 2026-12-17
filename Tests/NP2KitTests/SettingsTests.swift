@@ -623,5 +623,131 @@ extension BootTests {
             }
             try core.setCalendar(EmulatorDateTime(year: 2000, month: 2, day: 29))
         }
+
+        // MARK: The PC-9801 core's table
+
+        /// The PC-9821 core's keys that the PC-9801 core's table leaves out:
+        /// its np2cfg has no field for them (no IDE controller, game port,
+        /// mode X or PCI).
+        static let absentInPC9801: Set<String> = [
+            "HDD3FILE", "HDD4FILE", "IDE1TYPE", "IDE2TYPE", "IDE3TYPE", "IDE4TYPE", "IDE_BIOS", "AIDEBIOS",
+            "IDEBADDR", "IDERWAIT", "IDEWWAIT", "IDEMWAIT", "GAMEPORT", "ANLG_JOY", "USEMODEX", "USE98PCI",
+            "PCI_PCMC", "P_BIOS32",
+        ]
+
+        /// Keys only the PC-9821 core reads: the PC-9801 core flags them
+        /// NP2A_SETTING_UNUSED_BY_CORE (each checked against the readers in
+        /// the preprocessed i286 sources).
+        static let pc9821Only: Set<String> = [
+            "FPU_TYPE", "cpu_vend", "cpu_fami", "cpu_mode", "cpu_step", "cpu_feat", "cpu_f_ex", "cpu_bran",
+            "cpu_brid", "cpu_fecx", "cpu_fxcx", "cpu_eflg", "MODELNUM", "CONSTTSC", "WINNTFIX", "SYSIOMSK",
+            "USEMOVCS", "USECDECC", "CDDTSKIP", "DAVOLUME", "USEPEGCP",
+        ]
+
+        /// Keys only the PC-9801 core reads: the PC-9821 always has the EGC
+        /// and 16 colours (io/crtc.c, io/gdc.c).
+        static let pc9801Only: Set<String> = ["GRCG_EGC", "color16b"]
+
+        /// The PC-9801 core's table is the PC-9821 core's, in the same order,
+        /// without the absent keys; the metadata agrees but for ExMemory's
+        /// range and the flag of the keys only one of the cores reads. Of the
+        /// keys both cores read, only ExMemory has another default (13 MB);
+        /// so do SYSIOMSK and the CPUID keys, which only the PC-9821 core
+        /// reads (pccore.c: CPU_FAMILY and the others, pccore_setdefault).
+        @Test func pc9801TableFollowsThePC9821One() throws {
+            let keys21 = EmulatorCore.settingKeys(kind: .pc9821)
+            let keys98 = EmulatorCore.settingKeys(kind: .pc9801)
+            let optional = (EmulatorCore.hasFeature(.soundBlaster16) ? 0 : 4)
+                + (EmulatorCore.hasFeature(.fmgen) ? 0 : 1) + (EmulatorCore.hasFeature(.midi) ? 0 : 5)
+            #expect(keys21.count == 164 - optional)
+            #expect(keys98.count == 146 - optional)
+            #expect(Self.absentInPC9801.isSubset(of: keys21))
+            #expect(keys98 == keys21.filter { !Self.absentInPC9801.contains($0) })
+            for key in keys21 {
+                let info21 = try #require(EmulatorCore.settingInfo(key, kind: .pc9821), "\(key)")
+                #expect(info21.unusedByCore == Self.pc9801Only.contains(key), "\(key)")
+                guard let info98 = EmulatorCore.settingInfo(key, kind: .pc9801) else {
+                    #expect(Self.absentInPC9801.contains(key), "\(key)")
+                    continue
+                }
+                #expect(info98.unusedByCore == Self.pc9821Only.contains(key), "\(key)")
+                var expected = info21
+                expected.unusedByCore = info98.unusedByCore
+                if key == "ExMemory" {
+                    expected.size = 1
+                    expected.maximum = 13
+                }
+                #expect(info98 == expected, "\(key)")
+            }
+            var differences: [String: [String?]] = [:]
+            for key in keys98 {
+                let default21 = EmulatorCore.settingDefault(key, kind: .pc9821)
+                let default98 = EmulatorCore.settingDefault(key, kind: .pc9801)
+                #expect(default98 != nil, "\(key)")
+                if default21 != default98 {
+                    differences[key] = [default21, default98]
+                }
+            }
+            #expect(differences.keys.filter { !Self.pc9821Only.contains($0) } == ["ExMemory"])
+            #expect(differences["ExMemory"] == ["32", "13"])
+            #expect(differences["SYSIOMSK"] == ["00d1", "ff00"])
+            #expect(Set(differences.keys).subtracting(["ExMemory", "SYSIOMSK"])
+                    == ["cpu_fami", "cpu_mode", "cpu_step", "cpu_feat"])
+        }
+
+        /// ExMemory past a core's limit: the PC-9821 core keeps 4000 at most,
+        /// the PC-9801 core 13. Its field has 8 bits, and a value is capped
+        /// before it is stored, never cut: 4000 and 60000 would be 160 and 96.
+        /// Each core reads only its own section of np2a.ini.
+        @Test func extendedMemoryIsCappedPerCore() throws {
+            for value in ["4000", "60000"] {
+                let base = try BootTests.makeBaseDirectory()
+                defer { try? FileManager.default.removeItem(at: base) }
+                let ini = "[NP2A]\nExMemory=\(value)\n\n[NP2A.PC9801]\nExMemory=\(value)\n"
+                try ini.write(to: base.appending(path: "np2a.ini"), atomically: true, encoding: .utf8)
+                for kind in CoreKind.allCases {
+                    let core = try EmulatorCore(configuration: Self.config(base: base, load: true), kind: kind)
+                    #expect(core.setting("ExMemory") == (kind == .pc9821 ? "4000" : "13"), "\(value), \(kind)")
+                }
+            }
+            // np2a_config.memory_mb, and the size the BIOS reports (work
+            // area 0401h, 128 KB units).
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            for (mb, expected) in [(256, 13), (4000, 13), (7, 7)] as [(UInt32, Int)] {
+                var configuration = Self.config(base: base)
+                configuration.memoryMB = mb
+                let core = try EmulatorCore(configuration: configuration, kind: .pc9801)
+                #expect(core.setting("ExMemory") == String(expected), "\(mb)")
+                core.run(frames: 1)
+                #expect(try core.readMemory(address: 0x401, count: 1) == [UInt8(expected * 8)], "\(mb)")
+                try core.setSetting("ExMemory", to: "13")
+                #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("ExMemory", to: "14") }
+            }
+        }
+
+        /// Docs/settings-map.tsv marks each NP2A key per machine type
+        /// (columns pc9821 and pc9801) as the two cores' tables have it:
+        /// live, unused (NP2A_SETTING_UNUSED_BY_CORE) or absent.
+        @Test func settingsMapMarksEachMachineType() throws {
+            let map = try Self.settingsMap()
+            #expect(map.allSatisfy { $0.count == 8 })
+            var marks: [String: [String]] = [:]
+            for row in map where row.count == 8 {
+                if row[3] == "-" {
+                    #expect(row[6] == "-" && row[7] == "-", "\(row[1])")
+                } else {
+                    marks[row[3]] = [row[6], row[7]]
+                }
+            }
+            for key in EmulatorCore.settingKeys(kind: .pc9821) {
+                let mark = try #require(marks[key], "\(key) is not in Docs/settings-map.tsv")
+                for (column, kind) in [CoreKind.pc9821, .pc9801].enumerated() {
+                    let info = EmulatorCore.settingInfo(key, kind: kind)
+                    let actual = info.map { $0.unusedByCore ? "unused" : "live" } ?? "absent"
+                    #expect(mark[column] == actual, "\(key) in \(kind)")
+                }
+            }
+        }
     }
 }
