@@ -34,7 +34,12 @@ scsi.rom
 *.ROM
 2608_*.wav
 2608_*.WAV
-*.sf2
+
+# Never commit a SoundFont or another instrument bank: NP2A ships none, the
+# user chooses their own (any case of the extension)
+*.[sS][fF][23]
+*.[sS][fF][zZ]
+*.[dD][lL][sS]
 
 # Never commit disk images
 *.d88

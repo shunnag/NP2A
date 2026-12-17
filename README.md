@@ -103,13 +103,13 @@ Xcodeで`NP2A.xcodeproj`を開き、共有スキーム`NP2A`を実行します�
 
 ## パッケージのビルドとテスト
 
-    git submodule update --init Vendor/NP2kai   # NP2kai自体のサブモジュールは不要
+    git submodule update --init Vendor/NP2kai Vendor/NeiroKit   # NP2kai自体のサブモジュールは不要
     swift build
     swift test
     swift run np2a-headless --frames 600 --output /tmp/boot.png
     swift build --triple arm64-apple-ios27.3 --sdk "$(xcrun --sdk iphoneos --show-sdk-path)" --target NP2Kit
 
-`git clone --recurse-submodules`で作ったクローンでも動作します。パッケージはNP2kai自体のサブモジュール（VST3 SDKとCMakeモジュール）を除外しているため、それらのファイルがコンパイルされたりバンドルされたりすることはありません。
+`git clone --recurse-submodules`で作ったクローンでも動作します。パッケージはNP2kai自体のサブモジュール（VST3 SDKとCMakeモジュール）を除外しているため、それらのファイルがコンパイルされたりバンドルされたりすることはありません。`Vendor/NeiroKit`を初期化していないチェックアウトでは、`swift build`は2つの対処法（`git submodule update --init Vendor/NeiroKit`、または`NP2A_MIDI=0`でのビルド）を示して停止します。
 
 `np2a-headless --help`でオプションを一覧表示できます。デフォルトでは一時ディレクトリの下にある使い捨てのベースディレクトリを使うため、リポジトリに書き込むことはありません。また、できるだけ速く実行します（`--realtime`を指定すると実時間に合わせます）。`--fdd`のほか、`--hdd`（複数指定可）、`--cd`、`--rom-dir`、`--keys`、`--mouse`、`--wav`（すべてのオーディオを録音）、`--shot-every N`と`--shot-dir`、`--print-text`を指定できます。終了時の概要には、全体と1000フレームごとのオーディオのピークとRMSのレベルが表示されるので、マシンが音を出したかどうかがわかります。テストはディスクイメージを実行時に一時ディレクトリに生成します。独自のブートセクタを使ったフロッピーディスクからの起動の回帰テストも含まれています。
 
@@ -123,17 +123,24 @@ Sound Blaster 16のエミュレーションも、デフォルトでコンパイ�
 
     NP2A_SB16=0 swift build
 
-この場合は、SUPPORT_SOUND_SB16とSB16のソース（`Package.swift`の`NP2A-SB16-SOURCES`：`cbus/boardsb16.c`、`cbus/ct1741io.c`、`cbus/ct1745io.c`、`sound/ct1741c.c`、`sound/ct1741g.c`）を除外します。アップストリームはそのままではこの定義なしでコンパイルできないため、ガードされていない数行が参照するSB16の型とボードIDを`Sources/NP2Core/port/include/np2a_nosb16.h`で宣言しています。このファイルにSB16のコードは含まれていません。このビルドでは`np2a_has_feature(NP2A_FEATURE_SB16)`がfalseになり、「設定」ではSB16のボードが含まれていないものとして表示されて選択できません。SB16のボードに設定したマシンはサウンドボードなしで動作し、SB16のボードで保存したステートは読み込めません（エラーメッセージとともにマシンがリセットされます）。2つのスイッチは組み合わせることができます。ビルドの成果物が互いに上書きされないように、組み合わせごとに別の`--scratch-path`を指定してください。`optionalFeaturesMatchTheBuild`テストは、ビルドがスイッチのとおりになっているかを確認します。SB16ありのビルドで保存したステートをSB16なしのビルドで確認するには、次のようにします。
+この場合は、SUPPORT_SOUND_SB16とSB16のソース（`Package.swift`の`NP2A-SB16-SOURCES`：`cbus/boardsb16.c`、`cbus/ct1741io.c`、`cbus/ct1745io.c`、`sound/ct1741c.c`、`sound/ct1741g.c`）を除外します。アップストリームはそのままではこの定義なしでコンパイルできないため、ガードされていない数行が参照するSB16の型とボードIDを`Sources/NP2Core/port/include/np2a_nosb16.h`で宣言しています。このファイルにSB16のコードは含まれていません。このビルドでは`np2a_has_feature(NP2A_FEATURE_SB16)`がfalseになり、「設定」ではSB16のボードが含まれていないものとして表示されて選択できません。SB16のボードに設定したマシンはサウンドボードなしで動作し、SB16のボードで保存したステートは読み込めません（エラーメッセージとともにマシンがリセットされます）。スイッチ（下記の`NP2A_MIDI`を含む）は組み合わせることができます。ビルドの成果物が互いに上書きされないように、組み合わせごとに別の`--scratch-path`を指定してください。`optionalFeaturesMatchTheBuild`テストは、ビルドがスイッチのとおりになっているかを確認します（`NP2A_MIDI`は、`swift test`がテストのプロセスに渡す環境変数と比べます）。SB16ありのビルドで保存したステートをSB16なしのビルドで確認するには、次のようにします。
 
     NP2A_TEST_SB16_STATE=/tmp/sb16.s0 swift test --filter optionalFeaturesMatchTheBuild
     NP2A_SB16=0 NP2A_TEST_SB16_STATE=/tmp/sb16.s0 swift test --scratch-path /tmp/np2a-nosb16 --filter optionalFeaturesMatchTheBuild
 
-アプリのXcodeプロジェクトは、このパッケージをローカルパッケージとして使い、両方のスイッチをデフォルトのままにしています。
+MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザーであるNeiroCoreで鳴らします）も、デフォルトでコンパイルされます。NeiroKitはMITライセンスで、gitサブモジュール`Vendor/NeiroKit`にリリース0.5.0を固定しています（`np2a_midi.c`は0.5より古いNeiroKitではコンパイルを止めます）。テストと`np2a-headless`は、NeiroKitのNeiroTestSupport（生成したテスト用SoundFont）もリンクします。アプリはリンクしません。MIDIなしでビルドするには、次のようにします。
+
+    NP2A_MIDI=0 swift build --scratch-path /tmp/np2a-nomidi
+
+この場合はNeiroKitへの依存と`NP2A_MIDI`の定義を除外するため、`Vendor/NeiroKit`がなくてもビルドできます。移植レイヤの`np2a_midi.c`はすべての入口がスタブになり、MIDIポートはどれも「デバイスなし」のままです。このビルドでは`np2a_has_feature(NP2A_FEATURE_MIDI)`がfalseになります。このスイッチにライセンス上の理由はなく、サブモジュールなしでビルドするためのものです。`NP2A_MIDI`は移植レイヤだけが読む定義なので、`Scripts/check-upstream-sources`と`Docs/port-contract.txt`には関係しません。
+
+アプリのXcodeプロジェクトは、このパッケージをローカルパッケージとして使い、すべてのスイッチをデフォルトのままにしています（アプリには常にMIDI出力が含まれます）。
 
 ## 構成
 
 - `Vendor/NP2kai`：手を加えていないgitサブモジュールとしての、アップストリームのNP2kai。絶対に編集しないでください。
-- `Sources/NP2Core`：コアのライブラリターゲット。`upstream`はサブモジュールへのシンボリックリンク、`port`はNP2Aの移植レイヤ、`include/NP2A.h`はSwiftが使う唯一のインターフェイスであるCのファサードです。
+- `Vendor/NeiroKit`：手を加えていないgitサブモジュールとしてのNeiroKit（MIDI出力のSoundFontシンセサイザー。NP2CoreはそのNeiroCoreライブラリを使います）。絶対に編集しないでください。
+- `Sources/NP2Core`：コアのライブラリターゲット。`upstream`はサブモジュールへのシンボリックリンク、`port`はNP2Aの移植レイヤ（MIDIボードの出力先は`port/np2a_midi.c`）、`include/NP2A.h`はSwiftが使う唯一のインターフェイスであるCのファサードです。
 - `Sources/NP2AudioRender`：リアルタイムのオーディオレンダリングブロック（C。Swiftはリアルタイムのオーディオスレッドでは実行できないため）。
 - `Sources/NP2Kit`：クロスプラットフォームのランタイム。`Core`（ファサードのラッパー）、`Session`（エミュレーションスレッド、ペーシング、フレームストア）、`Presentation`（MetalレンダラとSwiftUIの画面ビュー）、`Audio`、`Input`（キーボード、マウス、ゲームコントローラ）、`Library`（ROMフォルダ、ブックマーク、設定）。
 - `Sources/np2a-headless`：ヘッドレスのコマンドラインツール（macOS）。
@@ -168,7 +175,7 @@ Sound Blaster 16のエミュレーションも、デフォルトでコンパイ�
 
 CIは定義済みですが、**まだ有効になっていません**。ラベル`shunnag-arm64`の付いたセルフホストのAppleシリコンのランナーが必要ですが、このリポジトリにはまだ1つも登録されていません。ランナーが登録されるまで、どちらのワークフローも手動で開始したとき（Actions > Run workflow）にだけ実行され、その実行はランナーを待ちます。プッシュ、プルリクエスト、スケジュールでは何も実行されません。各ワークフローファイルには、ランナーができたら戻す予定のトリガーを、コメントにしたブロックとして残してあります。
 
-- `.github/workflows/ci.yml`：5つのチェック、`swift build`、`swift test`（予定：mainへのプッシュとプルリクエストで実行）。
+- `.github/workflows/ci.yml`：5つのチェック、`swift build`、`swift test`と、`Vendor/NeiroKit`なしのチェックアウトでの`NP2A_MIDI=0`のビルドとテスト（予定：mainへのプッシュとプルリクエストで実行）。
 - `.github/workflows/upstream-watch.yml`：アップストリームの先端に対する`bump-upstream`のドライランと、ジョブページへの概要の表示（予定：毎週）。
 
 アプリはCIではビルドしません。CIが有効になるまでは、上記の手順でチェックとテストをローカルで実行してください。
@@ -182,9 +189,11 @@ CIは定義済みですが、**まだ有効になっていません**。ラベ�
 
 ## ライセンス
 
-NP2A自体のコードはMITライセンスです（`LICENSE`を参照）。コンパイルされるアップストリームのコードはBSD系ライセンスとMITライセンスで、fmgenを有効にした場合はこれにciscのfmgenライセンスが加わります。`THIRD-PARTY-NOTICES.md`を参照してください。このファイルは、`Notices/`の内容とともに、アプリの「謝辞」ウインドウにも表示されます。GPLまたはLGPLのコードは、NP2Aにはコンパイルされていません。
+NP2A自体のコードはMITライセンスです（`LICENSE`を参照）。コンパイルされるアップストリームのコードはBSD系ライセンスとMITライセンスで、fmgenを有効にした場合はこれにciscのfmgenライセンスが加わります。MIDI出力のためにコンパイルするNeiroKitのNeiroCoreはMITライセンスです。`THIRD-PARTY-NOTICES.md`を参照してください。このファイルは、`Notices/`の内容とともに、アプリの「謝辞」ウインドウにも表示されます。GPLまたはLGPLのコードは、NP2Aにはコンパイルされていません。
 
 ビルドスイッチが2つあり、配布者が避けたいと考える可能性のある条件のコードを除外できます（「パッケージのビルドとテスト」を参照）。`Scripts/check-licenses`は、どちらのスイッチでビルドしたオブジェクトも検査します：
 
 - `NP2A_FMGEN=0`は、fmgenを除外します。fmgenのライセンスは、商用利用の前に同意を得ることを求めています。
 - `NP2A_SB16=0`は、Sound Blaster 16のエミュレーション（CT1741 DSP、CT1745ミキサー、SB16ボード）を除外します。このコードはNP21/W由来で、そのライセンスはNP21/Wの歴史の中で（GPLからBSDの条件へ）変わってきたため、コアのほかの部分ほど出自がはっきりしていません。慎重を期したい配布者は、このコードを除外できます。このスイッチでビルドしたオブジェクトに、CT1741、CT1745、SB16ボードのシンボルが1つでも含まれていると、`Scripts/check-licenses`は失敗します。
+
+3つ目のスイッチ`NP2A_MIDI=0`はNeiroKitを除外しますが、ライセンス上の理由はありません（「パッケージのビルドとテスト」を参照）。`THIRD-PARTY-NOTICES.md`はNeiroKitのライセンスをどのビルドでも引用しており、`Scripts/check-licenses`は、`Vendor/NeiroKit`がチェックアウトされていればその引用を確認し、なければ確認しなかったことを表示します。

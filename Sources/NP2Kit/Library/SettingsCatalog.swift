@@ -19,7 +19,8 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     ]
 
     /// The core settings the pane owns. Keys this build lacks (USEFMGEN
-    /// without fmgen, the Sound Blaster 16 ones without it) are left out.
+    /// without fmgen, the Sound Blaster 16 ones without it, the MIDI ones
+    /// without MIDI output) are left out.
     /// Docs/settings-map.tsv lists them as pane:<Pane> (advanced for the
     /// Advanced pane), or gated:<feature> for gatedKeys.
     public var coreKeys: [String] {
@@ -33,14 +34,16 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
             ["skipline", "skplight", "LCD_MODE", "DispSync", "Real_Pal", "uPD72020", "USEPEGCP", "GDCWOVRG",
              "VRAMwait", "RPal_tim", "USE_CLGD", "CLGDTYPE", "CLGDFCUR", "WAB_ANSW"]
         case .sound:
-            ["SNDboard", "USEFMGEN", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "DAVOLUME",
-             "Seek_Snd", "Seek_Vol", "BEEP_vol", "NBEEPOFS", "SampleHz", "Latencys"]
+            ["SNDboard", "USEFMGEN", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "volume_V",
+             "DAVOLUME", "Seek_Snd", "Seek_Vol", "BEEP_vol", "NBEEPOFS", "SampleHz", "Latencys"]
                 + BoardSection.allCases.flatMap(\.keys)
         case .drives: DiskSlot.ideTypeKeys + ["IDE_BIOS", "AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC"]
         case .input: ["KEY_MODE", "XSHIFT", "MS_RAPID", "SLOWMOUS", "btn_MODE", "btnRAPID", "GAMEPORT", "ANLG_JOY"]
         case .devices:
-            ["USEMPU98", "optMPU98", "USE_SMPU", "opt_SMPU", "SMPUMUTB", "pc9861_e", "pc9861_s",
-             "use_hdrv", "hdrvroot", "hdrv_acc"]
+            // mpu98mod before sf2_file: the self-test changes the first
+            // setting of a pane that applies at once.
+            ["USEMPU98", "optMPU98", "USE_SMPU", "opt_SMPU", "SMPUMUTB", "mpu98mod", "smpuAmod", "smpuBmod",
+             "sf2_file", "pc9861_e", "pc9861_s", "use_hdrv", "hdrvroot", "hdrv_acc"]
         case .advanced: Self.advancedKeys
         }
         return keys.filter { EmulatorCore.settingInfo($0) != nil }

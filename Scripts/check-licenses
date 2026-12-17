@@ -10,7 +10,9 @@
 #   - a forbidden define is set in Package.swift or in the port sources, or a
 #     define that selects a permissive replacement is missing;
 #   - THIRD-PARTY-NOTICES.md lacks a line of a licence text it must quote for
-#     what is compiled, or Notices/fmgen differs from upstream's fmgen readmes;
+#     what is compiled (NeiroKit's licence is checked when Vendor/NeiroKit is
+#     checked out, and skipped with a note when it is not, as in NP2A_MIDI=0
+#     checkouts), or Notices/fmgen differs from upstream's fmgen readmes;
 #   - a built NP2Core object defines a symbol that only a forbidden upstream
 #     file defines (checked for each object given on the command line, or else
 #     for every NP2Core.o under .build), or an object of a build without the
@@ -26,7 +28,7 @@ set -eo pipefail
 . "$(dirname "$0")/lib/lists.sh"
 np2a_check_tree
 
-case "${1:-}" in -h|--help) sed -n '3,22p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '3,24p' "$0"; exit 0 ;; esac
 
 FAIL=0
 fail() {
@@ -103,14 +105,19 @@ defined() { grep -qxF "$1" "$TMP/defines"; }
 # require_quote FILE [ENCODING]: every non-empty line of the upstream licence
 # FILE (trailing white space removed) must be a line of THIRD-PARTY-NOTICES.md.
 require_quote() {
-	local f="$NP2A_UPSTREAM/$1" missing=0 line
-	[ -f "$f" ] || { fail "licence file $1 not found upstream"; return; }
+	require_quote_in "$NP2A_UPSTREAM" "$1" "${2:-CP932}"
+}
+
+# require_quote_in ROOT FILE ENCODING: the same for ROOT/FILE.
+require_quote_in() {
+	local f="$1/$2" missing=0 line
+	[ -f "$f" ] || { fail "licence file $2 not found in ${1#"$NP2A_ROOT"/}"; return; }
 	sed 's/[[:space:]]*$//' "$NOTICES" > "$TMP/notices"
-	iconv -f "${2:-CP932}" -t UTF-8 "$f" | sed 's/[[:space:]]*$//' | grep -v '^$' > "$TMP/quote" || true
+	iconv -f "$3" -t UTF-8 "$f" | sed 's/[[:space:]]*$//' | grep -v '^$' > "$TMP/quote" || true
 	while IFS= read -r line; do
 		grep -qxF -- "$line" "$TMP/notices" || missing=$((missing + 1))
 	done < "$TMP/quote"
-	[ "$missing" = 0 ] || fail "THIRD-PARTY-NOTICES.md misses $missing line(s) of $1"
+	[ "$missing" = 0 ] || fail "THIRD-PARTY-NOTICES.md misses $missing line(s) of ${1#"$NP2A_ROOT"/}/$2"
 }
 
 if [ ! -f "$NOTICES" ]; then
@@ -126,6 +133,14 @@ else
 	{ defined SUPPORT_CL_GD5430 || compiles '^wab/cirrus_vga'; } && require_quote LICENSES/LICENSE-GD54XX.TXT
 	compiles '^lio/gcircle.c$' && require_quote LICENSES/LICENSE-LIO.TXT
 	compiles '^network/lgy98' && require_quote LICENSES/LICENSE-LGY98.TXT
+	# NeiroKit (MIDI output, compiled unless NP2A_MIDI=0). Its section is in
+	# THIRD-PARTY-NOTICES.md in every build; the quote can only be checked
+	# against a checkout of the submodule.
+	if [ -f "$NP2A_NEIROKIT/Package.swift" ]; then
+		require_quote_in "$NP2A_NEIROKIT" LICENSE UTF-8
+	else
+		echo "note: Vendor/NeiroKit not checked out; NeiroKit licence quote not checked"
+	fi
 	if defined SUPPORT_VPCVHD; then
 		grep -qF "license: same as xnp2 (under the 2-clause BSD)" "$NOTICES" \
 			|| fail "THIRD-PARTY-NOTICES.md misses the fdd/hdd_vhd.h licence header"

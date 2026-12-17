@@ -1,8 +1,10 @@
 /*
  * NP2A port layer: serial/parallel/MIDI communication manager.
  *
- * NP2A has no host serial, parallel or MIDI devices yet: commng_create()
- * returns a "no device" handle for every request.
+ * commng_create() returns the MIDI boards' ports (MPU-PC98II, S-MPU ports A
+ * and B) from np2a_midi.c, which plays them through the built-in SoundFont
+ * synthesizer, and a "no device" handle for every other request: NP2A has no
+ * host serial or parallel devices yet.
  */
 
 #ifndef NP2A_COMMNG_H

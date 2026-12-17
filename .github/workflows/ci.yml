@@ -35,7 +35,7 @@ jobs:
       # xcode-select may point at the Command Line Tools on the runners.
       DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
     steps:
-      - name: Check out (with Vendor/NP2kai, not its nested submodules)
+      - name: Check out (with Vendor/NP2kai and Vendor/NeiroKit, not their nested submodules)
         uses: actions/checkout@v5
         with:
           submodules: true
@@ -57,6 +57,42 @@ jobs:
 
       - name: Scripts/check-menu-map
         run: Scripts/check-menu-map
+
+      - name: swift build
+        run: swift build
+
+      - name: Scripts/check-licenses (incl. the built core's symbols)
+        run: Scripts/check-licenses
+
+      - name: swift test
+        run: swift test
+
+      - name: Vendor/NP2kai is pristine
+        run: test -z "$(git -C Vendor/NP2kai status --porcelain)"
+
+      - name: Vendor/NeiroKit is pristine
+        run: test -z "$(git -C Vendor/NeiroKit status --porcelain)"
+
+  # The package without MIDI output (NP2A_MIDI=0), in a checkout without
+  # Vendor/NeiroKit, as a distributor might build it.
+  package-without-midi:
+    runs-on: [self-hosted, shunnag-arm64]
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      NP2A_MIDI: "0"
+    steps:
+      - name: Check out (with Vendor/NP2kai only)
+        uses: actions/checkout@v5
+
+      - name: Vendor/NP2kai (not its nested submodules)
+        run: git submodule update --init Vendor/NP2kai
+
+      - name: Scripts/check-upstream-sources
+        run: Scripts/check-upstream-sources
+
+      - name: Scripts/check-settings-map
+        run: Scripts/check-settings-map
 
       - name: swift build
         run: swift build

@@ -52,6 +52,9 @@ static BOOL s_reverse;
    soundmng_reset() before they empty the table; sound_destroy() calls
    soundmng_destroy()). */
 static BOOL s_host_streams_bound;
+/* Frames the drain took from the core since the stream last restarted
+   (whether or not push() kept them), for the MIDI liveness check. */
+static UINT32 s_drained;
 
 UINT soundmng_create(UINT rate, UINT ms)
 {
@@ -60,7 +63,9 @@ UINT soundmng_create(UINT rate, UINT ms)
 	s_owed = 0;
 	s_owed_rem = 0;
 	s_host_streams_bound = FALSE;
+	s_drained = 0;
 	atomic_store_explicit(&s_rate, (UINT32)rate, memory_order_release);
+	np2a_midi_stream_created(rate);
 	return s_chunk;
 }
 
@@ -69,6 +74,8 @@ void soundmng_destroy(void)
 	atomic_store_explicit(&s_rate, 0, memory_order_release);
 	s_chunk = 0;
 	s_host_streams_bound = FALSE;
+	s_drained = 0;
+	np2a_midi_stream_destroyed();
 }
 
 void soundmng_reset(void)
@@ -76,13 +83,18 @@ void soundmng_reset(void)
 	s_owed = 0;
 	s_owed_rem = 0;
 	s_host_streams_bound = FALSE;
+	s_drained = 0;
+	np2a_midi_stream_restarted();
 }
 
 /*
- * The port has no sound source of its own yet. One (a MIDI synthesiser, say)
- * registers its stream here with sound_streamregist(), after the core's
- * sources; the core's table holds at most 16 streams and silently drops
- * any beyond that.
+ * The port's own sound sources: the MIDI ports' synthesizers
+ * (np2a_midi_bind_streams). They are registered here and nowhere else, after
+ * the core's sources, so MIDI is always last in the core's table. The table
+ * holds at most 16 streams and silently drops any beyond that: when a
+ * combination of sound boards fills it, the stream that is dropped is MIDI,
+ * on every path alike, never a source of the emulated machine (the MIDI
+ * status reports it as dropped).
  */
 void np2a_sound_bind_host_streams(void)
 {
@@ -90,6 +102,24 @@ void np2a_sound_bind_host_streams(void)
 		return;
 	}
 	s_host_streams_bound = TRUE;
+	np2a_midi_bind_streams();
+}
+
+UINT32 np2a_sound_stream_frames(void)
+{
+	return s_drained;
+}
+
+UINT32 np2a_sound_liveness_frames(void)
+{
+	const UINT32 rate = atomic_load_explicit(&s_rate, memory_order_relaxed);
+	if ((rate == 0) || (s_chunk == 0)) {
+		return 0;
+	}
+	/* The stream buffer holds a chunk and the reserve (sound_create); the
+	   chip writes of a frame can fill all of it before the drain binds, and
+	   sound_pcmlock() renders only once more than the reserve is free. */
+	return 2 * (s_chunk + rate * SOUNDRESERVE / 1000);
 }
 
 void soundmng_play(void)
@@ -194,6 +224,9 @@ void np2a_sound_drain(UINT32 clocks)
 		push(pcm, s_chunk);
 		sound_pcmunlock(pcm);
 		s_owed -= s_chunk;
+		if (s_drained <= UINT32_MAX - s_chunk) {
+			s_drained += s_chunk;
+		}
 	}
 }
 

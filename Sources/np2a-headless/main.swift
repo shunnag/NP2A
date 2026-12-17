@@ -7,6 +7,9 @@
 
 import Foundation
 import NP2Kit
+#if NP2A_MIDI
+import NeiroTestSupport
+#endif
 
 struct Options {
     var frames = 600
@@ -32,7 +35,10 @@ struct Options {
     var toneHz: Int?
     var ssgToneHz: Int?
     var fmToneHz: Int?
+    var midiNote = false
     var sampleRate: UInt32?
+    var soundFont: String?
+    var testSoundFont: String?
 }
 
 let usage = """
@@ -77,6 +83,17 @@ let usage = """
                           channel A at about HZ Hz (PC-9801-86 board)
       --fm-tone HZ        with --write-test-floppy: the floppy also plays a sine
                           on FM channel 1 at about HZ Hz (PC-9801-86 board)
+      --midi-note         with --write-test-floppy: the floppy also puts the
+                          MPU-PC98II at E0D0h into UART mode and sends a note-on
+                          of note 69 (440 Hz with --write-test-soundfont's bank)
+                          on channel 1; not with --ssg-tone or --fm-tone
+      --soundfont PATH    the SoundFont for MIDI output (setting sf2_file); the
+                          MIDI boards play only if enabled in np2a.ini
+                          (USEMPU98, USE_SMPU)
+      --write-test-soundfont PATH
+                          write NeiroKit's generated test SoundFont (a sine; use
+                          the .sf2 extension; not over an existing file) and
+                          exit; builds with MIDI output only
       -h, --help          show this help
 
     The summary reports the audio peak and RMS level, overall and per 1000
@@ -164,6 +181,12 @@ func parseOptions() -> Options {
         case "--fm-tone":
             guard let hz = Int(value(arg)), (20...8000).contains(hz) else { fail("--fm-tone needs 20...8000 Hz") }
             options.fmToneHz = hz
+        case "--midi-note":
+            options.midiNote = true
+        case "--soundfont":
+            options.soundFont = value(arg)
+        case "--write-test-soundfont":
+            options.testSoundFont = value(arg)
         case "--sample-rate":
             guard let hz = UInt32(value(arg)), [11025, 22050, 44100, 48000, 88200, 96000].contains(hz) else {
                 fail("--sample-rate needs 11025, 22050, 44100, 48000, 88200 or 96000")
@@ -181,6 +204,9 @@ func parseOptions() -> Options {
     }
     if options.hardDisks.count > 7 {
         fail("at most 7 hard disk images")
+    }
+    if options.midiNote && (options.ssgToneHz != nil || options.fmToneHz != nil) {
+        fail("--midi-note cannot be combined with --ssg-tone or --fm-tone")
     }
     return options
 }
@@ -297,6 +323,21 @@ func run(options: Options, baseURL: URL) -> Int32 {
         } catch {
             printError("cannot insert \(cd) into the CD-ROM drive: \(error)")
             return 1
+        }
+    }
+    if let path = options.soundFont {
+        guard EmulatorCore.hasFeature(.midi) else {
+            printError("--soundfont: this build has no MIDI output (NP2A_MIDI=0)")
+            return 1
+        }
+        do {
+            try core.setSetting("sf2_file", to: URL(fileURLWithPath: path).path)
+        } catch {
+            printError("cannot set the SoundFont \(path): \(error)")
+            return 1
+        }
+        if let status = try? core.midiStatus(), status.soundFont != .loaded {
+            printError("SoundFont \(path) not usable (\(status.soundFont)): \(status.detail)")
         }
     }
 
@@ -433,6 +474,12 @@ func run(options: Options, baseURL: URL) -> Int32 {
             let last = min(first + 999, options.frames - 1)
             print("audio frames \(first)-\(last): peak \(level(window.level.peak)); RMS \(level(window.level.rms))")
         }
+        if options.soundFont != nil, let midi = try? core.midiStatus() {
+            let ports = MIDIStatus.Port.allCases.filter { midi.ports.contains($0) }.map { "\($0)" }
+            let dropped = MIDIStatus.Port.allCases.filter { midi.dropped.contains($0) }.map { "\($0)" }
+            print("midi: SoundFont \(midi.soundFont) \"\(midi.name)\"; ports [\(ports.joined(separator: ", "))]; "
+                  + "\(midi.bytes) bytes; \(midi.activeVoices) voices; dropped [\(dropped.joined(separator: ", "))]")
+        }
         if !options.keys.isEmpty {
             print("keys: \(options.keys.events.count) strokes, \(keys.position) of \(keys.steps.count) key events sent")
         }
@@ -464,8 +511,34 @@ func run(options: Options, baseURL: URL) -> Int32 {
 let options = parseOptions()
 let fileManager = FileManager.default
 
+if let path = options.testSoundFont {
+    #if NP2A_MIDI
+    do {
+        try TestSoundFont.write(to: URL(fileURLWithPath: path))
+    } catch {
+        fail("cannot write \(path): \(error.localizedDescription)")
+    }
+    if options.testFloppy == nil {
+        exit(0)
+    }
+    #else
+    fail("--write-test-soundfont: this build has no MIDI output (NP2A_MIDI=0)")
+    #endif
+}
+
 if let path = options.testFloppy {
     do {
+        if options.midiNote {
+            // The MPU-PC98II's command port E0D2h takes 3Fh (UART mode; a
+            // repeat in UART mode is ignored), its data port E0D0h the
+            // note-on bytes.
+            let note: [UInt8] = [0x90, 69, 0x64]
+            try TestDisks.writeBootFloppy(to: URL(fileURLWithPath: path),
+                                          toneDivisor: options.toneHz.map { TestDisks.toneDivisor(hz: $0) },
+                                          opnaWrites: note.map { TestDisks.OPNAWrite(0x3f, $0) },
+                                          registerPorts: (0xe0d2, 0xe0d0))
+            exit(0)
+        }
         var writes: [TestDisks.OPNAWrite] = []
         if let hz = options.ssgToneHz {
             writes += TestDisks.ssgTone(period: TestDisks.ssgPeriod(hz: Double(hz)))

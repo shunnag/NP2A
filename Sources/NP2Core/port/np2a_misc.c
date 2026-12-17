@@ -1,7 +1,8 @@
 /*
  * NP2A port layer: small host services the core expects from every port:
  * port settings, task state, joystick, mouse, serial/parallel/MIDI
- * (no device), message boxes.
+ * (the MIDI boards' ports from np2a_midi.c, no device for the rest),
+ * message boxes.
  *
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
  */
@@ -195,7 +196,7 @@ void mousemng_toggle(UINT proc)
 	(void)proc;
 }
 
-/* ---- serial / parallel / MIDI: no device -------------------------------- */
+/* ---- serial / parallel / MIDI ------------------------------------------- */
 
 const UINT32 cmserial_speed[10] = {
 	110, 300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200
@@ -259,13 +260,17 @@ static _COMMNG com_nc = {
 
 void commng_initialize(void)
 {
+	np2a_midi_initialize();
 }
 
+/* The MIDI boards' ports have a device of their own (np2a_midi.c), for
+   both values of onReset; every other port has none. Never NULL: the boards
+   write without checking. */
 COMMNG commng_create(UINT device, BOOL onReset)
 {
-	(void)device;
+	COMMNG midi = np2a_midi_open(device);
 	(void)onReset;
-	return &com_nc;
+	return (midi != NULL) ? midi : &com_nc;
 }
 
 void commng_destroy(COMMNG hdl)

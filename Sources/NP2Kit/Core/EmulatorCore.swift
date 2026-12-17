@@ -233,6 +233,100 @@ public struct DriveStatus: Sendable, Equatable {
     public var hardDiskAccess: Bool { rawValue & UInt32(NP2A_DRIVE_HDD_ACCESS) != 0 }
     /// The CD-ROM drive was read during the last five frames.
     public var cdAccess: Bool { rawValue & UInt32(NP2A_DRIVE_CD_ACCESS) != 0 }
+    /// A MIDI port took a byte during the last five frames, or a MIDI
+    /// synthesizer still sounds.
+    public var midiActivity: Bool { rawValue & UInt32(NP2A_DRIVE_MIDI_ACTIVITY) != 0 }
+}
+
+/// The MIDI output (np2a_midi_status): the boards' ports, their
+/// synthesizers and the SoundFont they play.
+public struct MIDIStatus: Sendable, Equatable {
+    /// What became of the SoundFont setting (sf2_file).
+    public enum SoundFontState: Sendable, Equatable {
+        /// No SoundFont is chosen.
+        case none
+        case loaded
+        /// The file does not exist.
+        case notFound
+        /// The file could not be opened (no permission, ...).
+        case noAccess
+        /// The file is not a SoundFont the synthesizer takes.
+        case unusable
+    }
+
+    /// A MIDI port of the emulated machine.
+    public enum Port: Int, CaseIterable, Sendable {
+        case mpu98II = 0
+        case smpuA = 1
+        case smpuB = 2
+    }
+
+    /// Why the SoundFont is unusable or a synthesizer failed (np2a_midi_problem).
+    public enum Problem: Sendable, Equatable {
+        case none
+        case notSoundFont
+        /// A version or format the synthesizer does not take (SF3, compressed samples).
+        case unsupported
+        /// Truncated, damaged, or nothing playable in it.
+        case damaged
+        /// The file opened but could not be read.
+        case readFailed
+        case outOfMemory
+        /// A synthesizer could not be created or set to its module.
+        case synthesizer
+        case `internal`
+    }
+
+    public var soundFont: SoundFontState
+    public var problem: Problem
+    /// Ports whose board was enabled at the last reset or state load.
+    public var boards: Set<Port>
+    /// Ports that are connected: board enabled and a SoundFont chosen.
+    public var ports: Set<Port>
+    /// Ports with a synthesizer.
+    public var synths: Set<Port>
+    /// Ports whose stream the core does not mix (its stream table was full).
+    public var dropped: Set<Port>
+    public var activeVoices: Int
+    public var presetCount: Int
+    /// MIDI bytes the connected ports took since the core started.
+    public var bytes: UInt64
+    /// The SoundFont's own title.
+    public var name: String
+    /// English reason for a problem, for diagnostics.
+    public var detail: String
+
+    init(_ raw: np2a_midi_status) {
+        switch raw.soundfont {
+        case NP2A_SOUNDFONT_LOADED: soundFont = .loaded
+        case NP2A_SOUNDFONT_NOT_FOUND: soundFont = .notFound
+        case NP2A_SOUNDFONT_NO_ACCESS: soundFont = .noAccess
+        case NP2A_SOUNDFONT_UNUSABLE: soundFont = .unusable
+        default: soundFont = .none
+        }
+        switch raw.problem {
+        case NP2A_MIDI_PROBLEM_NOT_SOUNDFONT: problem = .notSoundFont
+        case NP2A_MIDI_PROBLEM_UNSUPPORTED: problem = .unsupported
+        case NP2A_MIDI_PROBLEM_DAMAGED: problem = .damaged
+        case NP2A_MIDI_PROBLEM_READ_FAILED: problem = .readFailed
+        case NP2A_MIDI_PROBLEM_OUT_OF_MEMORY: problem = .outOfMemory
+        case NP2A_MIDI_PROBLEM_SYNTHESIZER: problem = .synthesizer
+        case NP2A_MIDI_PROBLEM_INTERNAL: problem = .internal
+        default: problem = .none
+        }
+        func ports(_ bits: UInt32) -> Set<Port> {
+            Set(Port.allCases.filter { bits & (1 << UInt32($0.rawValue)) != 0 })
+        }
+        boards = ports(raw.boards)
+        self.ports = ports(raw.ports)
+        synths = ports(raw.synths)
+        dropped = ports(raw.dropped)
+        activeVoices = Int(raw.active_voices)
+        presetCount = Int(raw.preset_count)
+        bytes = raw.bytes
+        name = withUnsafeBytes(of: raw.name) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        detail = withUnsafeBytes(of: raw.detail) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
 }
 
 /// State of a floppy drive.
@@ -323,11 +417,15 @@ public enum CoreFeature: CaseIterable, Sendable {
     case fmgen
     /// The Sound Blaster 16 emulation; left out by NP2A_SB16=0.
     case soundBlaster16
+    /// MIDI output through NeiroKit's SoundFont synthesizer; left out by
+    /// NP2A_MIDI=0.
+    case midi
 
     var cValue: np2a_feature {
         switch self {
         case .fmgen: NP2A_FEATURE_FMGEN
         case .soundBlaster16: NP2A_FEATURE_SB16
+        case .midi: NP2A_FEATURE_MIDI
         }
     }
 }
@@ -570,6 +668,31 @@ public final class EmulatorCore {
 
     public var driveStatus: DriveStatus { DriveStatus(rawValue: np2a_drive_status()) }
 
+    /// The MIDI output: the SoundFont, the boards' ports and their
+    /// synthesizers. Builds without MIDI output report no SoundFont and no
+    /// ports.
+    public func midiStatus() throws -> MIDIStatus {
+        var raw = np2a_midi_status()
+        try EmulatorError.check(np2a_midi_status_get(&raw))
+        return MIDIStatus(raw)
+    }
+
+    /// Loads the SoundFont from an open file (read from its start, mapped,
+    /// never copied) in place of opening the sf2_file path, for a sandboxed
+    /// app that opens the file under its security scope. sf2_file must be
+    /// set; the descriptor is not closed and may be closed on return. A file
+    /// that is no SoundFont is reported by midiStatus(), not thrown.
+    public func loadSoundFont(fileDescriptor: Int32) throws {
+        try EmulatorError.check(np2a_midi_load_soundfont_fd(fileDescriptor))
+    }
+
+    /// MIDI panic, as NP2kai for Windows' menu: every MIDI port gets a MIDI
+    /// reset (a synthesizer at Automatic releases its notes, one with an
+    /// explicit module is reset).
+    public func midiPanic() throws {
+        try EmulatorError.check(np2a_midi_panic())
+    }
+
     /// The disk in floppy drive 0...3.
     public func floppyState(drive: Int) -> FloppyDriveState {
         var state = np2a_fdd_state()
@@ -705,6 +828,73 @@ public final class EmulatorCore {
             String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
         }
         return DebugExit(count: Int(raw.count), status: Int(raw.status), place: place, isPending: raw.pending)
+    }
+
+    /// The MIDI device's state (for tests): per port (MIDIStatus.Port
+    /// order) whether its board is enabled, it is connected, it has a
+    /// synthesizer, its stream was registered and mixed since the stream
+    /// last restarted, and what each of the synthesizer's 16 parts selects.
+    public struct DebugMIDI: Equatable, Sendable {
+        /// A part's selection (NeiroKit's NeiroSelection).
+        public struct Part: Equatable, Sendable {
+            public var map: Int
+            public var kind: Int
+            public var msb: Int
+            public var lsb: Int
+            public var program: Int
+            public var resolution: Int
+            public var hasPreset: Bool
+            public var reason: Int
+            public var bank: Int
+            public var preset: Int
+        }
+
+        public struct Unit: Equatable, Sendable {
+            public var board: Bool
+            public var connected: Bool
+            public var synth: Bool
+            public var registered: Bool
+            public var mixed: Bool
+            /// The NeiroKit profile last configured.
+            public var profile: Int
+            public var voices: Int
+            public var parts: [Part]
+        }
+
+        public var units: [Unit]
+        public var smpuMuteB: Bool
+        public var smpuPortBReady: Bool
+        /// Frames drained since the stream last restarted.
+        public var streamFrames: Int
+        /// After this many frames a registered port that has not mixed
+        /// counts as dropped.
+        public var livenessFrames: Int
+        /// The synthesizers' host gain.
+        public var gain: Float
+    }
+
+    public func debugMIDI() throws -> DebugMIDI {
+        var raw = np2a_debug_midi()
+        try EmulatorError.check(np2a_debug_midi_get(&raw))
+        let units: [np2a_debug_midi_unit] = withUnsafeBytes(of: raw.unit) { Array($0.bindMemory(to: np2a_debug_midi_unit.self)) }
+        return DebugMIDI(
+            units: units.map { unit in
+                let parts: [np2a_debug_midi_part] = withUnsafeBytes(of: unit.part) {
+                    Array($0.bindMemory(to: np2a_debug_midi_part.self))
+                }
+                return DebugMIDI.Unit(
+                    board: unit.board != 0, connected: unit.connected != 0, synth: unit.synth != 0,
+                    registered: unit.registered != 0, mixed: unit.mixed != 0, profile: Int(unit.profile),
+                    voices: Int(unit.voices),
+                    parts: parts.map {
+                        DebugMIDI.Part(map: Int($0.map), kind: Int($0.kind), msb: Int($0.msb), lsb: Int($0.lsb),
+                                       program: Int($0.program), resolution: Int($0.resolution),
+                                       hasPreset: $0.has_preset != 0, reason: Int($0.reason),
+                                       bank: Int($0.bank), preset: Int($0.preset))
+                    })
+            },
+            smpuMuteB: raw.smpu_mute_b != 0, smpuPortBReady: raw.smpu_port_b_ready != 0,
+            streamFrames: Int(raw.stream_frames), livenessFrames: Int(raw.liveness_frames), gain: raw.gain)
     }
 
     /// The entries of a directory of the shared folder (hdrvroot) as the

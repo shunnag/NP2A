@@ -28,6 +28,13 @@ let withFmgen = Context.environment["NP2A_FMGEN"] != "0"
 // conservative can drop it.
 let withSB16 = Context.environment["NP2A_SB16"] != "0"
 
+// MIDI output through NeiroKit's NeiroCore (a SoundFont synthesizer, MIT,
+// the git submodule Vendor/NeiroKit) is compiled unless the package is built
+// with NP2A_MIDI=0, which leaves out the dependency and NP2A_MIDI; the port's
+// MIDI device (port/np2a_midi.c) then keeps the "no device" handle for every
+// port, as before. The switch lets the package build without the submodule.
+let withMIDI = Context.environment["NP2A_MIDI"] != "0"
+
 // Upstream core sources, relative to Vendor/NP2kai. Intentional omissions and
 // their reasons are listed in Scripts/upstream-exclusions.txt.
 // BEGIN NP2A-UPSTREAM-SOURCES
@@ -726,6 +733,14 @@ let noFmgenDefines: [String] = [
 ]
 // END NP2A-NOFMGEN-DEFINES
 
+// Defines of builds with MIDI output (the default). NP2A_MIDI is read only
+// by the port layer, so Scripts/lib/lists.sh keeps it out of np2a_defines.
+// BEGIN NP2A-MIDI-DEFINES
+let midiDefines: [String] = [
+    "NP2A_MIDI",
+]
+// END NP2A-MIDI-DEFINES
+
 // BEGIN NP2A-NOFMGEN-HEADER-PATHS
 let noFmgenHeaderPaths: [String] = [
     "port/nofmgen",
@@ -745,6 +760,7 @@ let coreHeaderPaths: [String] = [
 // END NP2A-HEADER-PATHS
 
 let defines = coreDefines + (withSB16 ? sb16Defines : []) + (withFmgen ? [] : noFmgenDefines)
+    + (withMIDI ? midiDefines : [])
 let headerPaths = (withFmgen ? [] : noFmgenHeaderPaths) + coreHeaderPaths
 
 func splitDefine(_ define: String) -> (name: String, value: String?) {
@@ -792,6 +808,22 @@ let upstreamSubmodules: [String] = {
     .filter { FileManager.default.fileExists(atPath: target + $0) }
 }()
 
+// NeiroKit is a git submodule. An uninitialised submodule is an empty
+// directory, for which SwiftPM only reports that the manifest at
+// Vendor/NeiroKit/Package.swift cannot be accessed; stop here instead with
+// the two ways out.
+if withMIDI && !FileManager.default.fileExists(atPath: Context.packageDirectory + "/Vendor/NeiroKit/Package.swift") {
+    fatalError("""
+        Vendor/NeiroKit is not checked out. Run "git submodule update --init Vendor/NeiroKit", \
+        or build without MIDI output with NP2A_MIDI=0.
+        """)
+}
+
+// NeiroKit's generated test SoundFont for the tests and np2a-headless, and
+// the Swift condition NP2A_MIDI that tells them it is there.
+let midiTestSupport: [Target.Dependency] = withMIDI ? [.product(name: "NeiroTestSupport", package: "NeiroKit")] : []
+let midiSwiftSettings: [SwiftSetting] = withMIDI ? [.define("NP2A_MIDI")] : []
+
 let package = Package(
     name: "NP2A",
     platforms: [.macOS("27.3"), .iOS("27.3")],
@@ -799,12 +831,14 @@ let package = Package(
         .library(name: "NP2Kit", targets: ["NP2Kit"]),
         .executable(name: "np2a-headless", targets: ["np2a-headless"]),
     ],
+    dependencies: withMIDI ? [.package(path: "Vendor/NeiroKit")] : [],
     targets: [
         // The emulator core: upstream NP2kai sources (through the upstream
         // symlink to Vendor/NP2kai) plus the NP2A port layer. Its only public
         // header is include/NP2A.h.
         .target(
             name: "NP2Core",
+            dependencies: withMIDI ? [.product(name: "NeiroCore", package: "NeiroKit")] : [],
             path: "Sources/NP2Core",
             exclude: upstreamSubmodules,
             sources: upstreamSources.map { "upstream/" + $0 }
@@ -846,16 +880,20 @@ let package = Package(
                 .linkedFramework("QuartzCore"),
             ]
         ),
-        // Headless command-line runner (macOS).
+        // Headless command-line runner (macOS). With MIDI output it also
+        // writes NeiroKit's generated test SoundFont (NeiroTestSupport,
+        // which only this runner and the tests link, never the app).
         .executableTarget(
             name: "np2a-headless",
-            dependencies: ["NP2Kit"],
-            path: "Sources/np2a-headless"
+            dependencies: ["NP2Kit"] + midiTestSupport,
+            path: "Sources/np2a-headless",
+            swiftSettings: midiSwiftSettings
         ),
         .testTarget(
             name: "NP2KitTests",
-            dependencies: ["NP2Kit"],
-            path: "Tests/NP2KitTests"
+            dependencies: ["NP2Kit"] + midiTestSupport,
+            path: "Tests/NP2KitTests",
+            swiftSettings: midiSwiftSettings
         ),
     ],
     cLanguageStandard: .gnu11,

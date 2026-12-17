@@ -81,7 +81,12 @@
  *   np2a_cpu_preset_cpuid, np2a_cpu_preset_match, np2a_keyboard_locks,
  *   np2a_debug_hostdrv_list, np2a_debug_sound_resources_get,
  *   np2a_images_in_use, np2a_images_flush, np2a_debug_io_out8,
- *   np2a_debug_exit_get. exit() in
+ *   np2a_debug_exit_get, NP2A_FEATURE_MIDI, NP2A_DRIVE_MIDI_ACTIVITY,
+ *   np2a_soundfont_state, np2a_midi_problem, np2a_midi_status,
+ *   np2a_midi_status_get, np2a_midi_load_soundfont_fd, np2a_midi_panic, np2a_debug_midi (with np2a_debug_midi_unit and
+ *   np2a_debug_midi_part), np2a_debug_midi_get; settings volume_V,
+ *   sf2_file, mpu98mod, smpuAmod, smpuBmod (not in NP2A_MIDI=0 builds).
+ *   exit() in
  *   the core no longer ends the process: the machine is reset and "Machine
  *   reset" posted (np2a_debug_exit_get).
  * ---------------------------------------------------------------------------
@@ -203,7 +208,11 @@ typedef enum np2a_feature {
 	    0x41-0x46) and their settings (optsb16*) are then unavailable, a
 	    machine set to such a board has no sound board, and loading a state
 	    saved with one fails (NP2A_ERROR_FAILED) and resets the machine. */
-	NP2A_FEATURE_SB16 = 2
+	NP2A_FEATURE_SB16 = 2,
+	/** MIDI output through NeiroKit's SoundFont synthesizer. Builds with
+	    NP2A_MIDI=0 leave it out: every MIDI port then has no device, as a
+	    MIDI board with no SoundFont chosen. */
+	NP2A_FEATURE_MIDI = 3
 } np2a_feature;
 
 /** Whether this build includes a feature. Callable at any time. */
@@ -448,7 +457,8 @@ enum {
 	NP2A_DRIVE_FDD0_INSERTED = 1u << 0,	/**< FDD n inserted: bit n (0..3) */
 	NP2A_DRIVE_FDD0_ACCESS = 1u << 4,	/**< FDD n accessed recently: bit 4+n */
 	NP2A_DRIVE_HDD_ACCESS = 1u << 8,	/**< a hard disk (SASI/IDE or SCSI, not a CD-ROM drive) accessed recently */
-	NP2A_DRIVE_CD_ACCESS = 1u << 9		/**< a CD-ROM drive accessed recently */
+	NP2A_DRIVE_CD_ACCESS = 1u << 9,		/**< a CD-ROM drive accessed recently */
+	NP2A_DRIVE_MIDI_ACTIVITY = 1u << 10	/**< a MIDI port took a byte recently, or a synthesizer still sounds */
 };
 
 /**
@@ -457,6 +467,81 @@ enum {
  * once per frame sees a visible blink.
  */
 uint32_t np2a_drive_status(void);
+
+/* ---- MIDI output ---------------------------------------------------------- */
+
+/*
+ * The MIDI boards (MPU-PC98II, S-MPU) play through NeiroKit's SoundFont
+ * synthesizer, one synthesizer per MIDI port. A port is connected when its
+ * board was enabled at the last reset or state load and a SoundFont is
+ * chosen (setting sf2_file), whether or not the file could be opened. In
+ * builds without MIDI output (NP2A_FEATURE_MIDI false) the functions below
+ * exist and report nothing.
+ */
+
+/** What became of the SoundFont of the sf2_file setting. */
+typedef enum np2a_soundfont_state {
+	NP2A_SOUNDFONT_NONE = 0,	/**< sf2_file is empty */
+	NP2A_SOUNDFONT_LOADED = 1,
+	NP2A_SOUNDFONT_NOT_FOUND = 2,	/**< the file does not exist (ENOENT, ENOTDIR) */
+	NP2A_SOUNDFONT_NO_ACCESS = 3,	/**< the file could not be opened for another reason */
+	NP2A_SOUNDFONT_UNUSABLE = 4	/**< the file opened but is not a SoundFont the synthesizer takes */
+} np2a_soundfont_state;
+
+/**
+ * Why the SoundFont is unusable, or why a synthesizer could not be created
+ * or set to its module (from NeiroKit's error codes). Stable numbers, for
+ * the frontend's own text.
+ */
+typedef enum np2a_midi_problem {
+	NP2A_MIDI_PROBLEM_NONE = 0,
+	NP2A_MIDI_PROBLEM_NOT_SOUNDFONT = 1,	/**< not a RIFF SoundFont */
+	NP2A_MIDI_PROBLEM_UNSUPPORTED = 2,	/**< a version or format the synthesizer does not take (SF3, compressed samples) */
+	NP2A_MIDI_PROBLEM_DAMAGED = 3,		/**< truncated or damaged, or nothing playable in it */
+	NP2A_MIDI_PROBLEM_READ_FAILED = 4,	/**< the file opened but could not be read or mapped */
+	NP2A_MIDI_PROBLEM_OUT_OF_MEMORY = 5,
+	NP2A_MIDI_PROBLEM_SYNTHESIZER = 6,	/**< a synthesizer could not be created or set to its module */
+	NP2A_MIDI_PROBLEM_INTERNAL = 7		/**< any other error NeiroKit reported */
+} np2a_midi_problem;
+
+/** Bit 0 MPU-PC98II, bit 1 S-MPU port A, bit 2 S-MPU port B, in every bit set below. */
+typedef struct np2a_midi_status {
+	np2a_soundfont_state soundfont;
+	np2a_midi_problem problem;	/**< for UNUSABLE, or a synthesizer that failed; else NONE */
+	uint32_t boards;	/**< the port's board was enabled at the last reset or state load */
+	uint32_t ports;		/**< the port is connected: its board is enabled and a SoundFont is chosen */
+	uint32_t synths;	/**< a synthesizer exists for the port */
+	uint32_t dropped;	/**< the port's stream is not mixed: the core's table of streams was full */
+	uint32_t active_voices;	/**< sum over the synthesizers */
+	uint32_t preset_count;	/**< presets of the loaded SoundFont */
+	uint64_t bytes;		/**< MIDI bytes connected ports took since np2a_initialize() */
+	char name[64];		/**< the SoundFont's own title */
+	char detail[256];	/**< English reason for a problem; for diagnostics, not for the UI */
+} np2a_midi_status;
+
+/** Fills out (emulation thread). NP2A_ERROR_STATE before initialisation. */
+np2a_result np2a_midi_status_get(np2a_midi_status *out);
+
+/**
+ * Loads the SoundFont from an open file descriptor instead of opening the
+ * sf2_file path (emulation thread): for a sandboxed frontend that opens the
+ * file under its own access rights. The file is read from byte 0 and mapped
+ * read-only, never copied; fd is neither moved nor closed, and the caller
+ * may close it on return. sf2_file must be set: it still names the file in
+ * np2a.ini and decides whether the ports are connected, and setting it again
+ * opens its path. NP2A_ERROR_INVALID_ARGUMENT for fd < 0, NP2A_ERROR_STATE
+ * before initialisation, with sf2_file empty, or in builds without MIDI
+ * output; NP2A_OK otherwise, also when the file is not a usable SoundFont
+ * (np2a_midi_status says why).
+ */
+np2a_result np2a_midi_load_soundfont_fd(int fd);
+
+/**
+ * MIDI panic, as NP2kai for Windows' menu (emulation thread). With a port's
+ * module at Automatic (0) its synthesizer releases every voice and keeps its
+ * setup; with an explicit module it is reset.
+ */
+np2a_result np2a_midi_panic(void);
 
 /* ---- new disk images ------------------------------------------------------ */
 
@@ -635,6 +720,37 @@ typedef struct np2a_debug_exit {
 } np2a_debug_exit;
 
 np2a_result np2a_debug_exit_get(np2a_debug_exit *out);
+
+/** A part's selection in a MIDI synthesizer (NeiroKit's NeiroSelection). */
+typedef struct np2a_debug_midi_part {
+	uint8_t map, kind, msb, lsb, program, resolution, has_preset, reason;
+	uint16_t bank, preset;
+} np2a_debug_midi_part;
+
+/** A MIDI port (0 MPU-PC98II, 1 S-MPU port A, 2 S-MPU port B). */
+typedef struct np2a_debug_midi_unit {
+	uint8_t board, connected, synth, registered, mixed;	/**< 0 or 1 */
+	uint8_t profile;	/**< the NeiroKit profile last configured */
+	uint16_t voices;	/**< voices sounding in the port's synthesizer */
+	np2a_debug_midi_part part[16];
+} np2a_debug_midi_unit;
+
+/**
+ * The MIDI device, for tests (emulation thread). registered: the port's
+ * stream was put into the core's table since the stream last restarted;
+ * mixed: its callback ran since then. stream_frames: frames drained since
+ * that restart; after liveness_frames a registered port that has not mixed
+ * counts as dropped. gain: the synthesizers' host gain last set.
+ */
+typedef struct np2a_debug_midi {
+	np2a_debug_midi_unit unit[3];
+	uint8_t smpu_mute_b, smpu_port_b_ready;	/**< smpu98.muteB, smpu98.portBready */
+	uint32_t stream_frames;
+	uint32_t liveness_frames;
+	float gain;
+} np2a_debug_midi;
+
+np2a_result np2a_debug_midi_get(np2a_debug_midi *out);
 
 /* ---- settings ----------------------------------------------------------- */
 

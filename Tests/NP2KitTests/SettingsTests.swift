@@ -75,8 +75,9 @@ extension BootTests {
             #expect(!keys.contains("CD_ASYNC"))
             #expect(keys.contains("optsb16p") == EmulatorCore.hasFeature(.soundBlaster16))
             #expect(keys.contains("USEFMGEN") == EmulatorCore.hasFeature(.fmgen))
-            #expect(keys.count == 159 - (EmulatorCore.hasFeature(.soundBlaster16) ? 0 : 4)
-                    - (EmulatorCore.hasFeature(.fmgen) ? 0 : 1))
+            #expect(keys.contains("sf2_file") == EmulatorCore.hasFeature(.midi))
+            #expect(keys.count == 164 - (EmulatorCore.hasFeature(.soundBlaster16) ? 0 : 4)
+                    - (EmulatorCore.hasFeature(.fmgen) ? 0 : 1) - (EmulatorCore.hasFeature(.midi) ? 0 : 5))
             for key in keys {
                 let info = try #require(EmulatorCore.settingInfo(key), "\(key)")
                 #expect(info.size > 0, "\(key)")
@@ -287,6 +288,18 @@ extension BootTests {
             for key in reset { #expect(EmulatorCore.settingInfo(key)?.apply == .reset, "\(key)") }
             #expect(EmulatorCore.settingInfo("DIPswtch")?.guestOwned == true)
             #expect(EmulatorCore.settingInfo("HDD1FILE")?.isPath == true)
+            // MIDI: the volume, the SoundFont and the modules apply at once;
+            // the boards' switches stay reset-timed (they are latched at a
+            // reset).
+            for key in ["USEMPU98", "optMPU98", "optMPUAT", "USE_SMPU", "opt_SMPU", "SMPUMUTB"] {
+                #expect(EmulatorCore.settingInfo(key)?.apply == .reset, "\(key)")
+            }
+            if EmulatorCore.hasFeature(.midi) {
+                for key in ["volume_V", "sf2_file", "mpu98mod", "smpuAmod", "smpuBmod"] {
+                    #expect(EmulatorCore.settingInfo(key)?.apply == .live, "\(key)")
+                }
+                #expect(EmulatorCore.settingInfo("sf2_file")?.isPath == true)
+            }
         }
 
         /// Peak level of the left channel over frames.

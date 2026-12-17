@@ -403,7 +403,7 @@ echoes typed characters on row 14, and with `--tone` starts the beeper.
 
 ## Build and test the package
 
-    git submodule update --init Vendor/NP2kai   # its own submodules are not needed
+    git submodule update --init Vendor/NP2kai Vendor/NeiroKit   # NP2kai's own submodules are not needed
     swift build
     swift test
     swift run np2a-headless --frames 600 --output /tmp/boot.png
@@ -411,7 +411,10 @@ echoes typed characters on row 14, and with `--tone` starts the beeper.
 
 A clone made with `git clone --recurse-submodules` works too: the package
 excludes NP2kai's own submodules (the VST3 SDK and CMake modules), so none of
-their files is compiled or bundled.
+their files is compiled or bundled. In a checkout without `Vendor/NeiroKit`
+initialised, `swift build` stops and names the two ways out
+(`git submodule update --init Vendor/NeiroKit`, or building with
+`NP2A_MIDI=0`).
 
 `np2a-headless --help` lists the options. By default it uses a throw-away base
 directory under the temporary directory, so it never writes into the
@@ -449,23 +452,45 @@ a build `np2a_has_feature(NP2A_FEATURE_SB16)` is false, Settings lists the
 SB16 boards as not included and they cannot be chosen, a machine set to one
 runs without a sound board, and a state
 saved with an SB16 board does not load (the machine is reset, with an error
-message). Both switches can be combined; give each combination its own
-`--scratch-path` so that the builds do not replace each other's products.
-The `optionalFeaturesMatchTheBuild` test checks a build against its
-switches; to check a state from a build with SB16 in one without it, run
+message). The switches (`NP2A_MIDI` below included) can be combined; give each
+combination its own `--scratch-path` so that the builds do not replace each
+other's products. The `optionalFeaturesMatchTheBuild` test checks a build
+against its switches (`NP2A_MIDI` against the environment that `swift test`
+passes to the test process); to check a state from a build with SB16 in one without it, run
 
     NP2A_TEST_SB16_STATE=/tmp/sb16.s0 swift test --filter optionalFeaturesMatchTheBuild
     NP2A_SB16=0 NP2A_TEST_SB16_STATE=/tmp/sb16.s0 swift test --scratch-path /tmp/np2a-nosb16 --filter optionalFeaturesMatchTheBuild
 
-The app's Xcode project uses the package as a local package, with both
-switches at their defaults.
+MIDI output (the MIDI boards played through NeiroCore, NeiroKit's SoundFont
+synthesizer) is compiled by default too. NeiroKit is under the MIT licence and
+lives in the git submodule `Vendor/NeiroKit`, pinned at release 0.5.0
+(`np2a_midi.c` stops the build with a NeiroKit older than 0.5). The tests and
+`np2a-headless` also link NeiroKit's NeiroTestSupport (a generated test
+SoundFont); the app does not. Build without MIDI output with
+
+    NP2A_MIDI=0 swift build --scratch-path /tmp/np2a-nomidi
+
+which leaves out the NeiroKit dependency and the `NP2A_MIDI` define, so it
+builds without `Vendor/NeiroKit`: every entry point of the port's
+`np2a_midi.c` is a stub and every MIDI port keeps the "no device" handle. In
+such a build `np2a_has_feature(NP2A_FEATURE_MIDI)` is false. The switch has
+no licence reason; it exists to build without the submodule. `NP2A_MIDI` is
+read only by the port layer, so `Scripts/check-upstream-sources` and
+`Docs/port-contract.txt` do not see it.
+
+The app's Xcode project uses the package as a local package, with all
+switches at their defaults (the app always has MIDI output).
 
 ## Layout
 
 - `Vendor/NP2kai`: upstream NP2kai as a pristine git submodule. Never edit it.
+- `Vendor/NeiroKit`: NeiroKit, the SoundFont synthesizer of the MIDI output,
+  as a pristine git submodule; NP2Core uses its NeiroCore library. Never edit
+  it.
 - `Sources/NP2Core`: the core library target. `upstream` is a symlink to the
-  submodule; `port` holds the NP2A port layer; `include/NP2A.h` is the C
-  facade, the only interface Swift uses.
+  submodule; `port` holds the NP2A port layer (the MIDI boards' output is
+  `port/np2a_midi.c`); `include/NP2A.h` is the C facade, the only interface
+  Swift uses.
 - `Sources/NP2AudioRender`: the real-time audio render block (C; Swift cannot
   run on the real-time audio thread).
 - `Sources/NP2Kit`: the cross-platform runtime: `Core` (facade wrapper),
@@ -545,7 +570,8 @@ nothing runs on push, pull request or schedule. Each workflow file keeps its
 intended triggers as a commented block to restore once runners exist.
 
 - `.github/workflows/ci.yml`: the five checks, `swift build` and
-  `swift test` (intended: on push to main and on pull requests).
+  `swift test`, and an `NP2A_MIDI=0` build and test in a checkout without
+  `Vendor/NeiroKit` (intended: on push to main and on pull requests).
 - `.github/workflows/upstream-watch.yml`: a `bump-upstream` dry run against
   upstream's tip with a summary on the job page (intended: weekly).
 
@@ -579,7 +605,8 @@ locally as described above.
 
 NP2A's own code is under the MIT licence (see `LICENSE`). The compiled
 upstream code is under BSD-style and MIT licences, plus cisc's fmgen licence
-when fmgen is enabled; see `THIRD-PARTY-NOTICES.md`, which the app also shows
+when fmgen is enabled. NeiroKit's NeiroCore, compiled for MIDI output, is
+under the MIT licence; see `THIRD-PARTY-NOTICES.md`, which the app also shows
 in its Acknowledgements window together with `Notices/`. No GPL or LGPL code
 is compiled into NP2A.
 
@@ -595,3 +622,8 @@ built objects of either kind:
   less clear-cut than that of the rest of the core; a distributor who wants
   to be conservative can drop it. `Scripts/check-licenses` fails if an
   object built this way contains any CT1741, CT1745 or SB16 board symbol.
+
+A third switch, `NP2A_MIDI=0`, leaves out NeiroKit, for no licence reason
+(see "Build and test the package"). `THIRD-PARTY-NOTICES.md` quotes
+NeiroKit's licence in every build; `Scripts/check-licenses` checks the quote
+when `Vendor/NeiroKit` is checked out and says that it did not otherwise.

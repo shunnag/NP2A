@@ -83,6 +83,15 @@ extension BootTests {
             #expect(plan.unknown == ["WINSNAP", "biospath"], "hidden keys are not imported")
             #expect(plan.preferences == [SettingsFile.Entry("Joy1_btn", "01 02 02 01"), SettingsFile.Entry("e_resume", "true")])
             #expect(plan.unchanged == ["ExMemory", "pc_model"])
+
+            // The SoundFont is a path like the others: asked about, and set
+            // only if the person agrees. Builds without MIDI output lack it.
+            let soundFont = SettingsFile.plan([SettingsFile.Entry("sf2_file", "/sf/a.sf2")], current: ["sf2_file": ""])
+            if EmulatorCore.hasFeature(.midi) {
+                #expect(soundFont.paths == [SettingsFile.Entry("sf2_file", "/sf/a.sf2")])
+            } else {
+                #expect(soundFont.unknown == ["sf2_file"])
+            }
         }
 
         /// The import result mentions the shared folder only when the file

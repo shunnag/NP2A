@@ -1,20 +1,23 @@
 # Third-party notices
 
-NP2A自体はMITライセンスです（`LICENSE`を参照）。NP2CoreライブラリはNP2kaiの一部をコンパイルしており、NP2kaiはgitサブモジュール`Vendor/NP2kai`として特定のリビジョンに固定されています。このファイルには、NP2Aのビルドがコンパイルするサードパーティのコードのライセンスを、そのコードに限って記載しています。Package.swiftがコンパイルしないソース（`Scripts/upstream-exclusions.txt`を参照）はここでは扱っておらず、どのNP2Aのバイナリにも含まれていません。
+NP2A自体はMITライセンスです（`LICENSE`を参照）。NP2CoreライブラリはNP2kaiの一部をコンパイルしており、NP2kaiはgitサブモジュール`Vendor/NP2kai`として特定のリビジョンに固定されています。また、`NP2A_MIDI=0`でビルドした場合を除き、NeiroKitのNeiroCore（SoundFontシンセサイザー）もコンパイルします。NeiroKitはgitサブモジュール`Vendor/NeiroKit`として、リリース0.5.0に固定されています。このファイルには、NP2Aのビルドがコンパイルするサードパーティのコードのライセンスを、そのコードに限って記載しています。Package.swiftがコンパイルしないソース（`Scripts/upstream-exclusions.txt`を参照）はここでは扱っておらず、どのNP2Aのバイナリにも含まれていません。
 
-以下の各ライセンスは、NP2kaiのツリー内の、見出しに示したファイルから引用したものです。CP932で保存されていたファイルはUTF-8に変換し、行末の空白を削除しましたが、それ以外は原文のままです。`Scripts/check-licenses`は、引用したすべての行がツリーに残っていて、内容が一致していることを確認します。
+以下の各ライセンスは、見出しに示したファイルから引用したものです。そのファイルはNP2kaiのツリー内に、NeiroKitの場合は`Vendor/NeiroKit`内にあります。CP932で保存されていたファイルはUTF-8に変換し、行末の空白を削除しましたが、それ以外は原文のままです。`Scripts/check-licenses`は、引用したすべての行がツリーに残っていて、内容が一致していることを確認します。
 
 NP2Aのバイナリを配布する人は、これらの表記（fmgenをコンパイルしている場合は`Notices/fmgen`内のファイルも）を、そのバイナリとともに配布物に含めなければなりません。
 
 NP2A itself is under the MIT licence (see `LICENSE`). The NP2Core library
-compiles parts of NP2kai, pinned as the git submodule `Vendor/NP2kai`. This
+compiles parts of NP2kai, pinned as the git submodule `Vendor/NP2kai`, and,
+unless built with `NP2A_MIDI=0`, NeiroKit's NeiroCore (a SoundFont
+synthesizer), pinned at its release 0.5.0 as the git submodule
+`Vendor/NeiroKit`. This
 file lists the licences of the third-party code that the NP2A build compiles,
 and only that code: sources that Package.swift does not compile (see
 `Scripts/upstream-exclusions.txt`) are not covered here and are not in any
 NP2A binary.
 
 Each licence below is quoted from the file named in its heading, in the NP2kai
-tree. Files stored in CP932 were converted to UTF-8 and trailing spaces were
+tree or, for NeiroKit, in `Vendor/NeiroKit`. Files stored in CP932 were converted to UTF-8 and trailing spaces were
 removed; the text is otherwise unchanged. `Scripts/check-licenses` checks that
 every quoted line is still present and matches the tree.
 
@@ -473,3 +476,36 @@ software and requires the author's prior consent for use in commercial software.
 
 Builds made with `NP2A_FMGEN=0` compile no fmgen code and use NP2's own OPN
 generator instead; this section and `Notices/fmgen` do not apply to them.
+
+## shunnag (NeiroKit, compiled unless NP2A_MIDI=0)
+
+The default build compiles NeiroKit's NeiroCore library, the SoundFont
+synthesizer that plays the MIDI output of the emulated MIDI boards, from the
+git submodule `Vendor/NeiroKit` (release 0.5.0). np2a-headless and the tests
+also link its NeiroTestSupport library (a generated test SoundFont), under the
+same licence; the app does not. Builds made with `NP2A_MIDI=0` compile none
+of it. From `Vendor/NeiroKit/LICENSE`:
+
+```text
+MIT License
+
+Copyright (c) 2026 shunnag
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

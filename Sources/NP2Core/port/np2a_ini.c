@@ -185,6 +185,22 @@ static const INITBL s_items[] = {
 	U8("USE_SMPU", INITYPE_BOOL, np2cfg.smpuenable, 0, RESET),
 	U8("opt_SMPU", INITYPE_HEX8, np2cfg.smpuopt, 0, RESET),
 	U8("SMPUMUTB", INITYPE_BOOL, np2cfg.smpumuteB, 0, RESET),
+#if defined(NP2A_MIDI)
+	/* MIDI output (absent from builds without it, NP2A_MIDI=0); port-owned
+	   (np2a_midi.c). The modules are NeiroKit's profile numbers, with the
+	   module names of NP2kai for Windows (mpu98mdl, cmmidi.cpp) each stands
+	   for, should an import ever translate them:
+	   0 Automatic (none, or an unknown name), 1 GM (GM),
+	   2 SC-55 (SC-55, CM-300, CM-500(GS)), 3 SC-55 map (GS),
+	   4 SC-88 (SC-88), 5 SC-88Pro (none), 6 XG (XG),
+	   7 MT-32 / CM-32L / CM-64 LA part (MT-32, CM-32L, CM-64, CM-500(LA),
+	   LA): NeiroKit's SoundFont approximation; uploaded timbres are
+	   ignored. */
+	STR("sf2_file", np2a_midicfg.sf2_file, LIVE, HOOK(SOUNDFONT), FLAGS(PATH)),
+	U8("mpu98mod", INITYPE_UINT8, np2a_midicfg.mpu98mod, 0, LIVE, RANGE(0, 7), HOOK(MIDIMOD)),
+	U8("smpuAmod", INITYPE_UINT8, np2a_midicfg.smpuAmod, 0, LIVE, RANGE(0, 7), HOOK(MIDIMOD)),
+	U8("smpuBmod", INITYPE_UINT8, np2a_midicfg.smpuBmod, 0, LIVE, RANGE(0, 7), HOOK(MIDIMOD)),
+#endif
 	U16("opt118io", INITYPE_HEX16, np2cfg.snd118io, 0, RESET),
 	U8("opt118id", INITYPE_HEX8, np2cfg.snd118id, 0, RESET),
 	U8("opt118dm", INITYPE_UINT8, np2cfg.snd118dma, 0, RESET, CHOICES(s_dma013)),
@@ -212,6 +228,9 @@ static const INITBL s_items[] = {
 	U8("volume_A", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.vol_adpcm, 128, LIVE, RANGE(0, 128), HOOK(VOLUME)),
 	U8("volume_P", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.vol_pcm, 128, LIVE, RANGE(0, 128), HOOK(VOLUME)),
 	U8("volume_R", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.vol_rhythm, 128, LIVE, RANGE(0, 128), HOOK(VOLUME)),
+#if defined(NP2A_MIDI)
+	U8("volume_V", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.vol_midi, 128, LIVE, RANGE(0, 128), HOOK(MIDIVOL)),
+#endif
 	U8("DAVOLUME", INITYPE_UINT8, np2cfg.davolume, 0, LIVE, RANGE(0, 255)),
 #if defined(SUPPORT_FMGEN) && !defined(NP2A_WITHOUT_FMGEN)
 	U8("USEFMGEN", INITYPE_BOOL, np2cfg.usefmgen, 0, RESET),
@@ -1161,6 +1180,9 @@ BRESULT np2a_ini_set(const char *key, const char *value)
 static pthread_mutex_t s_defaults_lock = PTHREAD_MUTEX_INITIALIZER;
 static NP2CFG s_default_cfg;
 static UINT32 s_default_rate;
+/* The defaults of the port's own MIDI settings (np2a_midicfg): all zero,
+   the state np2a_initialize() clears the struct to. */
+static NP2AMIDICFG s_default_midicfg;
 static BOOL s_defaults_taken;
 
 static void snapshot_defaults(void)
@@ -1206,6 +1228,10 @@ static BRESULT default_item(const INITBL *p, INITBL *out)
 	}
 	if ((v >= base) && (v < base + sizeof(np2cfg))) {
 		out->value = (char *)&s_default_cfg + (v - base);
+		return SUCCESS;
+	}
+	if ((v >= (const char *)&np2a_midicfg) && (v < (const char *)&np2a_midicfg + sizeof(np2a_midicfg))) {
+		out->value = (char *)&s_default_midicfg + (v - (const char *)&np2a_midicfg);
 		return SUCCESS;
 	}
 	return FAILURE;
@@ -1285,7 +1311,8 @@ BRESULT np2a_ini_info(const char *key, NP2AINIINFO *info)
 	info->info.apply = p->apply;
 	info->info.flags = p->flags & (NP2A_SETTING_HIDDEN | NP2A_SETTING_PATH | NP2A_SETTING_GUEST_OWNED);
 	info->hook = p->hook;
-	info->in_np2cfg = (p->value != (void *)&np2a_sample_rate_setting) ? TRUE : FALSE;
+	info->in_np2cfg = (((const char *)p->value >= (const char *)&np2cfg) &&
+			   ((const char *)p->value < (const char *)&np2cfg + sizeof(np2cfg))) ? TRUE : FALSE;
 	return SUCCESS;
 }
 

@@ -67,12 +67,12 @@ NekoProject21	optSPBRD	dialog	optSPBRD	pane:Sound	Board Options sheet (the SB16 
 NekoProject21	optSPBVR	dialog	optSPBVR	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
 NekoProject21	optSPBVL	dialog	optSPBVL	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
 NekoProject21	optSPB_X	dialog	optSPB_X	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
-NekoProject21	USEMPU98	dialog	USEMPU98	pane:Devices	MIDI board settings; the guest sees the board without a host MIDI backend
-NekoProject21	optMPU98	dialog	optMPU98	pane:Devices	MIDI board settings; the guest sees the board without a host MIDI backend
+NekoProject21	USEMPU98	dialog	USEMPU98	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen
+NekoProject21	optMPU98	dialog	optMPU98	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen
 NekoProject21	optMPUAT	ini	optMPUAT	advanced	PC/AT port mapping with no Windows control
-NekoProject21	USE_SMPU	dialog	USE_SMPU	pane:Devices	MIDI board settings; the guest sees the board without a host MIDI backend
-NekoProject21	opt_SMPU	dialog	opt_SMPU	pane:Devices	MIDI board settings; the guest sees the board without a host MIDI backend
-NekoProject21	SMPUMUTB	dialog	SMPUMUTB	pane:Devices	MIDI board settings; the guest sees the board without a host MIDI backend
+NekoProject21	USE_SMPU	dialog	USE_SMPU	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen
+NekoProject21	opt_SMPU	dialog	opt_SMPU	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen
+NekoProject21	SMPUMUTB	dialog	SMPUMUTB	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen
 NekoProject21	opt118io	dialog	opt118io	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
 NekoProject21	opt118id	dialog	opt118id	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
 NekoProject21	opt118dm	dialog	opt118dm	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)
@@ -98,7 +98,7 @@ NekoProject21	volume_S	dialog	volume_S	pane:Sound	Sound > Mixing sliders; live: 
 NekoProject21	volume_A	dialog	volume_A	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does
 NekoProject21	volume_P	dialog	volume_P	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does
 NekoProject21	volume_R	dialog	volume_R	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does
-NekoProject21	volume_V	dialog	-	gated:midi-host	MIDI volume; no host MIDI backend (commng_create returns no device)
+NekoProject21	volume_V	dialog	volume_V	pane:Sound	MIDI volume; live: the facade sets the gain of every MIDI synthesizer (np2a_midi.c)
 NekoProject21	Seek_Snd	menu	Seek_Snd	gated:pcm-playback	drive seek sounds go through soundmng_pcmplay, which the port does not implement
 NekoProject21	Seek_Vol	dialog	Seek_Vol	gated:pcm-playback	drive seek sounds go through soundmng_pcmplay, which the port does not implement
 NekoProject21	FDDSndDev	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager
@@ -213,18 +213,18 @@ NekoProject21	clock_up	hidden(PFRO)	-	not-applicable:none	clock drawn in the Win
 NekoProject21	clock_dn	hidden(PFRO)	-	not-applicable:none	clock drawn in the Windows full-screen border
 NekoProject21	comfirm_	dialog	-	pane:General	General > Confirm before resetting or quitting (AppPreferences.confirmReset)
 NekoProject21	shortcut	menu	-	not-applicable:macOS keyboard shortcuts	Windows key combinations
-NekoProject21	mpu98map	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
-NekoProject21	mpu98min	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
-NekoProject21	mpu98mdl	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
-NekoProject21	mpu98def	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
-NekoProject21	smpuAmap	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
-NekoProject21	smpuAmin	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
-NekoProject21	smpuAmdl	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
-NekoProject21	smpuAdef	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
-NekoProject21	smpuBmap	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
-NekoProject21	smpuBmin	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
-NekoProject21	smpuBmdl	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
-NekoProject21	smpuBdef	dialog	-	gated:midi-host	host MIDI devices and modules; commng_create returns no device
+NekoProject21	mpu98map	dialog	-	gated:midi-devices	external MIDI devices; the built-in SoundFont synthesizer plays the board
+NekoProject21	mpu98min	dialog	-	gated:midi-in	MIDI input; no host MIDI input
+NekoProject21	mpu98mdl	dialog	mpu98mod	pane:Devices	MIDI module, as the built-in synthesizer's starting profile (NP2A stores a number, Windows a module name, which import skips); live: the synthesizer is reconfigured
+NekoProject21	mpu98def	dialog	-	gated:mimpi	MIMPI define files; not supported
+NekoProject21	smpuAmap	dialog	-	gated:midi-devices	external MIDI devices; the built-in SoundFont synthesizer plays the board
+NekoProject21	smpuAmin	dialog	-	gated:midi-in	MIDI input; no host MIDI input
+NekoProject21	smpuAmdl	dialog	smpuAmod	pane:Devices	MIDI module, as the built-in synthesizer's starting profile (NP2A stores a number, Windows a module name, which import skips); live: the synthesizer is reconfigured
+NekoProject21	smpuAdef	dialog	-	gated:mimpi	MIMPI define files; not supported
+NekoProject21	smpuBmap	dialog	-	gated:midi-devices	external MIDI devices; the built-in SoundFont synthesizer plays the board
+NekoProject21	smpuBmin	dialog	-	gated:midi-in	MIDI input; no host MIDI input
+NekoProject21	smpuBmdl	dialog	smpuBmod	pane:Devices	MIDI module, as the built-in synthesizer's starting profile (NP2A stores a number, Windows a module name, which import skips); live: the synthesizer is reconfigured
+NekoProject21	smpuBdef	dialog	-	gated:mimpi	MIMPI define files; not supported
 NekoProject21	com1port	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
 NekoProject21	com1para	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
 NekoProject21	com1_bps	dialog	-	gated:serial-host	host side of a serial port; commng_create returns no device
@@ -331,7 +331,7 @@ NekoProject21	D3D_IMODE	dialog	-	pane:Display	Display > Presentation > Filter (a
 NekoProject21	D3D_EXCLU	dialog	-	not-applicable:macOS full screen	Direct3D exclusive mode
 NekoProject21	snddev_t	dialog	-	not-applicable:the system output device	Windows sound API and device
 NekoProject21	snddev_n	dialog	-	not-applicable:the system output device	Windows sound API and device
-NekoProject21	VSTiFile	hidden(PFRO)	-	gated:midi-host	VST instrument for MIDI output
+NekoProject21	VSTiFile	hidden(PFRO)	-	not-applicable:the built-in synthesizer	VST instrument for MIDI output
 NekoProject21	EMUDDRAW	dialog	-	not-applicable:the Metal renderer	Windows renderer choice and workaround
 NekoProject21	DRAWTYPE	dialog	-	not-applicable:the Metal renderer	Windows renderer choice and workaround
 NekoProject21	DRAGDROP	menu	-	not-applicable:drag and drop onto the window	accept dropped image files
@@ -350,13 +350,13 @@ NekoProject21	READONLY	hidden(PFRO)	-	advanced	Advanced > Do not save machine se
 NekoProject21	TICKMODE	hidden(PFRO)	-	not-applicable:none	Windows tick counter source
 NekoProject21	WHEELACT	menu	-	pane:Input	Input > Scroll wheel (AppPreferences.wheelAction): volume, mouse speed, cursor keys, ROLL keys
 NekoProject21	WHEELAC2	menu	-	pane:Input	Input > Scroll wheel with Control or Shift (AppPreferences.modifiedWheelAction)
-NekoProject21	USEMIDIV	hidden(PFRO)	-	gated:midi-host	host MIDI output options
+NekoProject21	USEMIDIV	hidden(PFRO)	-	not-applicable:Sound > Output > Volume	host MIDI output volume; the app volume acts after the mix
 NekoProject21	MVOL_MAX	hidden(PFRO)	-	not-applicable:Sound > Output > Volume	upper limit of the master volume
 NekoProject21	TWNDHIST	hidden(PFRO)	-	not-applicable:the drive menus	floppy history length of the tool window
 NekoProject21	PENTABFA	dialog	-	gated:pen-tablet	SUPPORT_WACOM_TABLET is not compiled
 NekoProject21	MTENABLE	dialog	-	not-applicable:none	the session always runs on its own thread
-NekoProject21	midiasns	hidden(PFRO)	-	gated:midi-host	host MIDI output options
-NekoProject21	midiaint	hidden(PFRO)	-	gated:midi-host	host MIDI output options
+NekoProject21	midiasns	hidden(PFRO)	-	gated:midi-devices	host MIDI output options; external MIDI devices
+NekoProject21	midiaint	hidden(PFRO)	-	gated:midi-devices	host MIDI output options; external MIDI devices
 NekoProject21	knjpaste	ini	-	gated:kanji-paste	Advanced > Paste kanji, shown disabled: Paste Text types ASCII only; kanji need a JIS code entry path the port does not implement
 NekoProject21	scrscfix	hidden(PFRO)	-	not-applicable:the Metal renderer	Windows renderer choice and workaround
 NekoProject21	dirfdlst	hidden(PFRO)	-	gated:folder-listing	Advanced > List the floppy images next to the inserted one, shown disabled: the sandbox grants access to the chosen file only
@@ -415,3 +415,4 @@ NP2A	keyrepeat_delay	-	keyrepeat_delay	advanced	key repeat of the emulated keybo
 NP2A	keyrepeat_interval	-	keyrepeat_interval	advanced	key repeat of the emulated keyboard; live: keystat.c reads it per frame; from the SDL port; Windows has no such key
 NP2A	KEY_MODE	menu	KEY_MODE	pane:Input	Input > Keyboard acts as keyboard, joystick 1 or 2; live: the facade calls keystat_resetjoykey; Windows sets it from Device > Keyboard but does not save it
 NP2A	XSHIFT	menu	XSHIFT	pane:Input	Input > Lock SHIFT, CTRL, GRPH; live: the facade releases the keys whose lock changed (keystat_forcerelease), as windows/np2.cpp does; Windows sets it from Device > Keyboard (SHIFT, CTRL, GRPH lock) but does not save it
+NP2A	sf2_file	-	sf2_file	pane:Devices	SoundFont of the built-in MIDI synthesizer; live: the facade opens it and connects the MIDI boards (np2a_midi.c); Windows has host MIDI devices instead

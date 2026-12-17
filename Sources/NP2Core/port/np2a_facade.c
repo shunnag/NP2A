@@ -50,6 +50,10 @@
 #include <timemng.h>
 #include <calendar.h>
 #include <generic/hostdrvs.h>
+#include <io/serial.h>
+#include <cbus/mpu98ii.h>
+#include <cbus/smpu98.h>
+#include <cbus/pc9861k.h>
 #if defined(SUPPORT_WAB)
 #include <wab/wab.h>
 #endif
@@ -262,6 +266,12 @@ bool np2a_has_feature(np2a_feature feature)
 #else
 		return false;
 #endif
+	case NP2A_FEATURE_MIDI:
+#if defined(NP2A_MIDI)
+		return true;
+#else
+		return false;
+#endif
 	default:
 		return false;
 	}
@@ -418,6 +428,7 @@ np2a_result np2a_initialize(const np2a_config *config)
 	np2a_ini_setdefault();
 	np2a_sample_rate_setting = np2cfg.samplingrate;
 	memset(&np2oscfg, 0, sizeof(np2oscfg));
+	memset(&np2a_midicfg, 0, sizeof(np2a_midicfg));
 	clear_pending_switches();
 	clear_exit_requests();
 	if (config->load_settings) {
@@ -494,6 +505,9 @@ void np2a_terminate(void)
 	np2wab_shutdown();
 #endif
 	pccore_term();
+	/* After pccore_term(): its sound_term() freed the synthesizers, and the
+	   boards' destructors have released their MIDI handles. */
+	np2a_midi_terminate();
 	S98_trash();
 	np2a_sound_term();
 	sysmng_deinitialize();
@@ -626,6 +640,9 @@ void np2a_run_frame(void)
 	s_msgbox_mark = np2a_msgbox_count;
 	np2a_input_apply();
 	np2a_clock_frame_begin();
+	/* The MIDI ports follow the SoundFont setting and the boards' state
+	   (a few tests when nothing changed). */
+	np2a_midi_sync();
 	pccore_exec(TRUE);
 	disconnect_phantom_scsi_units();
 	clocks = np2a_clock_frame_end();
@@ -878,6 +895,46 @@ uint32_t np2a_drive_status(void)
 		return 0;
 	}
 	return np2a_sysmng_drive_status();
+}
+
+/* ---- MIDI output ---------------------------------------------------------- */
+
+np2a_result np2a_midi_status_get(np2a_midi_status *out)
+{
+	if (out == NULL) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	memset(out, 0, sizeof(*out));
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	np2a_midi_status_fill(out);
+	return NP2A_OK;
+}
+
+np2a_result np2a_midi_load_soundfont_fd(int fd)
+{
+	if (fd < 0) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	return np2a_midi_soundfont_fd(fd) ? NP2A_OK : NP2A_ERROR_STATE;
+}
+
+/* What NP2kai for Windows' MIDI Panic sends (windows/np2.cpp): every MIDI
+   port gets COMMSG_MIDIRESET. */
+np2a_result np2a_midi_panic(void)
+{
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	rs232c_midipanic();
+	mpu98ii_midipanic();
+	smpu98_midipanic();
+	pc9861k_midipanic();
+	return NP2A_OK;
 }
 
 /* ---- new disk images ---------------------------------------------------- */
@@ -1181,6 +1238,8 @@ np2a_result np2a_state_load(const char *path)
 	/* statsave_load() only records the request; see np2a_state_save(). */
 	statsave_load(path);
 	ret = statsave_load_d();
+	/* The boards' latched switches are the state's now. */
+	np2a_midi_sync();
 	np2a_sound_bind_host_streams();
 	g_u8ControlState = 0;
 	/* The machine is the state's now: a pending exit() is moot. */
@@ -1341,6 +1400,19 @@ np2a_result np2a_debug_io_out8(uint16_t port, uint8_t value)
 	}
 	s_msgbox_mark = np2a_msgbox_count;
 	iocore_out8(port, value);
+	return NP2A_OK;
+}
+
+np2a_result np2a_debug_midi_get(np2a_debug_midi *out)
+{
+	if (out == NULL) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	memset(out, 0, sizeof(*out));
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	np2a_midi_debug_fill(out);
 	return NP2A_OK;
 }
 
@@ -1534,6 +1606,15 @@ static void run_setting_hook(UINT hook, UINT8 old_xshift)
 		break;
 	case NP2A_HOOK_JOYKEY:
 		keystat_resetjoykey();
+		break;
+	case NP2A_HOOK_MIDIVOL:
+		np2a_midi_volume_changed();
+		break;
+	case NP2A_HOOK_MIDIMOD:
+		np2a_midi_module_changed();
+		break;
+	case NP2A_HOOK_SOUNDFONT:
+		np2a_midi_soundfont_changed();
 		break;
 	case NP2A_HOOK_XSHIFT: {
 		const UINT8 changed = (UINT8)(old_xshift ^ np2cfg.XSHIFT);

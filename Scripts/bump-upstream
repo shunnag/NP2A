@@ -120,6 +120,8 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-bump.XXXXXX")"
 WT=
 cleanup() {
 	if [ -n "$WT" ] && [ "$KEEP" = 0 ]; then
+		git -C "$NP2A_NEIROKIT" worktree remove --force "$WT/Vendor/NeiroKit" > /dev/null 2>&1 || true
+		git -C "$NP2A_NEIROKIT" worktree prune > /dev/null 2>&1 || true
 		git -C "$SUB" worktree remove --force "$WT/Vendor/NP2kai" > /dev/null 2>&1 || true
 		git -C "$NP2A_ROOT" worktree remove --force "$WT" > /dev/null 2>&1 || true
 		git -C "$SUB" worktree prune > /dev/null 2>&1 || true
@@ -174,8 +176,18 @@ else
 	git -C "$NP2A_ROOT" worktree add --quiet --detach "$WT" HEAD
 	rmdir "$WT/Vendor/NP2kai" 2>/dev/null || true
 	git -C "$SUB" worktree add --quiet --detach "$WT/Vendor/NP2kai" "$TARGET"
+	# NeiroKit at the revision HEAD records, so that the build compiles the
+	# port's MIDI device against the new upstream. Never build this tree
+	# with NP2A_MIDI=0: that would leave the device out.
+	NEIROKIT_PIN="$(git -C "$NP2A_ROOT" rev-parse --verify --quiet HEAD:Vendor/NeiroKit || true)"
+	if [ -n "$NEIROKIT_PIN" ]; then
+		[ -d "$NP2A_NEIROKIT/.git" ] || [ -f "$NP2A_NEIROKIT/.git" ] \
+			|| np2a_die "Vendor/NeiroKit is not checked out (git submodule update --init Vendor/NeiroKit)"
+		rmdir "$WT/Vendor/NeiroKit" 2>/dev/null || true
+		git -C "$NP2A_NEIROKIT" worktree add --quiet --detach "$WT/Vendor/NeiroKit" "$NEIROKIT_PIN"
+	fi
 	TREE="$WT"
-	[ "$KEEP" = 0 ] || say "keeping $WT (remove it with git worktree remove --force, submodule first)"
+	[ "$KEEP" = 0 ] || say "keeping $WT (remove it with git worktree remove --force, submodules first)"
 fi
 [ -n "$SCRATCH" ] || SCRATCH="$TREE/.build"
 

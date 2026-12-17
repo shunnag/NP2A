@@ -381,12 +381,18 @@ extension BootTests {
             defer { try? FileManager.default.removeItem(at: base) }
             let core = try BootTests.makeCore(base: base)
             let sb16 = EmulatorCore.hasFeature(.soundBlaster16)
+            // The build switches reach the test process too (swift test
+            // passes its environment on), so MIDI can be checked against
+            // NP2A_MIDI itself.
+            #expect(EmulatorCore.hasFeature(.midi) == (ProcessInfo.processInfo.environment["NP2A_MIDI"] != "0"))
             #expect((core.setting("USEFMGEN") != nil) == EmulatorCore.hasFeature(.fmgen))
             #expect((core.setting("optsb16p") != nil) == sb16)
             // The optional keys exist, with metadata and defaults, exactly
             // in builds with their feature.
+            let midi = EmulatorCore.hasFeature(.midi)
             let optional: [(key: String, present: Bool)] =
                 [("USEFMGEN", EmulatorCore.hasFeature(.fmgen))] + ["optsb16p", "optsb16d", "optsb16i", "optsb16A"].map { ($0, sb16) }
+                + ["volume_V", "sf2_file", "mpu98mod", "smpuAmod", "smpuBmod"].map { ($0, midi) }
             for (key, present) in optional {
                 #expect(EmulatorCore.settingKeys.contains(key) == present, "\(key)")
                 #expect((EmulatorCore.settingInfo(key) != nil) == present, "\(key)")
