@@ -130,7 +130,7 @@ Sound Blaster 16のエミュレーションも、デフォルトでコンパイ�
     NP2A_TEST_SB16_STATE=/tmp/sb16.s0 swift test --filter optionalFeaturesMatchTheBuild
     NP2A_SB16=0 NP2A_TEST_SB16_STATE=/tmp/sb16.s0 swift test --scratch-path /tmp/np2a-nosb16 --filter optionalFeaturesMatchTheBuild
 
-MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザーであるNeiroCoreで鳴らします）も、デフォルトでコンパイルされます。NeiroKitはMITライセンスで、gitサブモジュール`Vendor/NeiroKit`にリリース0.5.0を固定しています（`np2a_midi.c`は0.5より古いNeiroKitではコンパイルを止めます）。テストと`np2a-headless`は、NeiroKitのNeiroTestSupport（生成したテスト用SoundFont）もリンクします。アプリはリンクしません。MIDIなしでビルドするには、次のようにします。
+MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザーであるNeiroCoreで鳴らします）も、デフォルトでコンパイルされます。NeiroKitはMITライセンスで、gitサブモジュール`Vendor/NeiroKit`にリリース0.5.2を固定しています（`np2a_midi.c`は0.5.1より古いNeiroKitではコンパイルを止めます）。テストと`np2a-headless`は、NeiroKitのNeiroTestSupport（生成したテスト用SoundFont）もリンクします。アプリはリンクしません。MIDIなしでビルドするには、次のようにします。
 
     NP2A_MIDI=0 swift build --scratch-path /tmp/np2a-nomidi
 

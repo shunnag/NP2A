@@ -486,8 +486,8 @@ passes to the test process); to check a state from a build with SB16 in one with
 
 MIDI output (the MIDI boards played through NeiroCore, NeiroKit's SoundFont
 synthesizer) is compiled by default too. NeiroKit is under the MIT licence and
-lives in the git submodule `Vendor/NeiroKit`, pinned at release 0.5.0
-(`np2a_midi.c` stops the build with a NeiroKit older than 0.5). The tests and
+lives in the git submodule `Vendor/NeiroKit`, pinned at release 0.5.2
+(`np2a_midi.c` stops the build with a NeiroKit older than 0.5.1). The tests and
 `np2a-headless` also link NeiroKit's NeiroTestSupport (a generated test
 SoundFont); the app does not. Build without MIDI output with
 

@@ -44,12 +44,17 @@ extension BootTests {
         /// to 26) is over.
         static let settle = 40
 
-        /// Writes NeiroTestSupport's bank into base (once).
-        static func soundFont(in base: URL) throws -> URL {
+        /// Writes NeiroTestSupport's bank into base (once): test.sf2 with the
+        /// bank's default title, or "<name>.sf2" titled name.
+        static func soundFont(in base: URL, name: String? = nil) throws -> URL {
             #if NP2A_MIDI
-            let url = base.appending(path: "test.sf2")
+            let url = base.appending(path: name.map { "\($0).sf2" } ?? "test.sf2")
             if !FileManager.default.fileExists(atPath: url.path) {
-                try TestSoundFont.write(to: url)
+                if let name {
+                    try TestSoundFont.write(to: url, name: name)
+                } else {
+                    try TestSoundFont.write(to: url)
+                }
             }
             return url
             #else
@@ -240,6 +245,52 @@ extension BootTests {
             #expect(try core.midiStatus().soundFont == .unusable)
         }
 
+        /// 4c: the status names the bank in use. Two test banks that differ
+        /// only in their title (NeiroTestSupport, NeiroKit 0.5.2) replace
+        /// each other by path and by descriptor; a reset keeps the bank read
+        /// from a descriptor while sf2_file names the other file.
+        @Test func soundFontNameFollowsTheReplacement() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            // Titles of the same length: the files differ only in the title.
+            let a = try Self.soundFont(in: base, name: "Bank A")
+            let b = try Self.soundFont(in: base, name: "Bank B")
+            let (bytesA, bytesB) = (try Data(contentsOf: a), try Data(contentsOf: b))
+            #expect(bytesA.count == bytesB.count && bytesA != bytesB)
+            let core = try Self.core(base: base, soundFont: a)
+            func expectBank(_ name: String, _ context: String) throws {
+                let status = try core.midiStatus()
+                #expect(status.soundFont == .loaded && status.problem == .none && status.synths == [.mpu98II],
+                        "\(context)")
+                #expect(status.name == name && status.presetCount == 3, "\(context): \(status.name)")
+            }
+            func load(_ url: URL) throws {
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                try core.loadSoundFont(fileDescriptor: handle.fileDescriptor)
+            }
+            try expectBank("Bank A", "the first path")
+            try core.setSetting("sf2_file", to: b.path)
+            try expectBank("Bank B", "another path")
+
+            try load(a)
+            try expectBank("Bank A", "a descriptor")
+            #expect(core.setting("sf2_file") == b.path)
+            core.reset()
+            _ = AudioRateTests.capture(core, frames: Self.settle)
+            try expectBank("Bank A", "the descriptor's bank after a reset")
+            try load(b)
+            try expectBank("Bank B", "another descriptor")
+            try Self.send(core, Self.noteOn)
+            #expect(Self.peak(AudioRateTests.capture(core, frames: 5)) > 0)
+
+            try core.setSetting("sf2_file", to: a.path)
+            try expectBank("Bank A", "the first path again")
+            core.reset()
+            _ = AudioRateTests.capture(core, frames: Self.settle)
+            try expectBank("Bank A", "the path's bank after a reset")
+        }
+
         /// 5: UART bytes become sound.
         @Test func uartToPCM() throws {
             let base = try BootTests.makeBaseDirectory()
@@ -420,6 +471,35 @@ extension BootTests {
             try Self.send(core, [0x91, Self.a4Note, 0x7f])
             #expect(Self.peak(AudioRateTests.capture(core, frames: 5)) > 0)
             #expect(try core.midiStatus().activeVoices == 1, "channel 2")
+        }
+
+        /// 16c: at Automatic an MT-32 reset starts an MT-32 song after an XG
+        /// one (NeiroKit 0.5.1; 0.5.0 stayed in XG). A MIDI panic at
+        /// Automatic only releases the notes, so XG is still set when the
+        /// reset arrives: channel 1 is then silent and channel 2 has MT-32's
+        /// initial program.
+        @Test func automaticMT32ResetAfterXG() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base))
+            // XG System On; maps are NeiroProfile values (6 XG, 7 MT-32).
+            try Self.send(core, [0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0xf7])
+            #expect(try core.debugMIDI().units[0].parts[0].map == 6)
+            try core.midiPanic()
+            _ = AudioRateTests.capture(core, frames: 3)
+            #expect(try core.debugMIDI().units[0].parts[0].map == 6)
+            // MT-32 reset (model 16h, address 7F 00 00), then a note on channel 1.
+            try Self.send(core, [0xf0, 0x41, 0x10, 0x16, 0x12, 0x7f, 0x00, 0x00, 0x00, 0x01, 0xf7] + Self.noteOn)
+            _ = AudioRateTests.capture(core, frames: 3)
+            let unit = try core.debugMIDI().units[0]
+            let part = unit.parts[1]
+            let context = "profile \(unit.profile), parts[1].map \(part.map), parts[1].program \(part.program), voices \(unit.voices)"
+            #expect(unit.profile == 0, "\(context)")
+            #expect(part.map == 7 && part.program == 68, "\(context)")
+            #expect(unit.voices == 0, "channel 1: \(context)")
+            try Self.send(core, [0x91, Self.a4Note, 0x64])
+            #expect(Self.peak(AudioRateTests.capture(core, frames: 5)) > 0)
+            #expect(try core.debugMIDI().units[0].voices == 1, "channel 2")
         }
 
         /// 17: the board switch is latched at a reset.

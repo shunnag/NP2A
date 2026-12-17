@@ -46,9 +46,13 @@ NP2AMIDICFG np2a_midicfg;
 #include <NeiroCore.h>
 
 /* The _ex calls, borrowed file descriptors, NEIRO_MT32 and a mix that
-   ignores NaN came with NeiroKit 0.4 and 0.5. */
-#if !defined(NEIRO_VERSION_MAJOR) || ((NEIRO_VERSION_MAJOR == 0) && (NEIRO_VERSION_MINOR < 5))
-#error "np2a_midi.c needs NeiroKit 0.5 or later (Vendor/NeiroKit)"
+   ignores NaN came with NeiroKit 0.4 and 0.5. 0.5.1 fixed the module
+   setting Automatic: an MT-32 reset starts an MT-32 song even after a GM,
+   GS or XG one (0.5.0 ignored it once a System On had chosen that mode). */
+#if !defined(NEIRO_VERSION_MAJOR) || !defined(NEIRO_VERSION_PATCH) || \
+    ((NEIRO_VERSION_MAJOR == 0) && \
+     ((NEIRO_VERSION_MINOR < 5) || ((NEIRO_VERSION_MINOR == 5) && (NEIRO_VERSION_PATCH < 1))))
+#error "np2a_midi.c needs NeiroKit 0.5.1 or later (Vendor/NeiroKit)"
 #endif
 
 /* The module settings (mpu98mod, smpuAmod, smpuBmod) are NeiroKit's profile
