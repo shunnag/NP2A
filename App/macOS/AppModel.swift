@@ -97,7 +97,7 @@ final class AppModel {
     let bookmarks: BookmarkStore
     /// The machine settings the Settings window and the menus edit: one
     /// editor, so that the core has one writer.
-    let settingsEditor = MachineSettingsEditor()
+    let settingsEditor: MachineSettingsEditor
     let input: InputController
     let gamepad: GamepadInput
     @ObservationIgnored private(set) var renderer: MetalScreenRenderer?
@@ -152,12 +152,33 @@ final class AppModel {
     /// For Xcode previews or the self-test: nothing of the person's is read
     /// or written (no window size either).
     let isPreview: Bool
+    /// The machine type NP2A runs (AppPreferences.machineMode): the one the
+    /// session, the settings, the drives and the state slots are of. It
+    /// changes only through switchMachineType(to:).
+    private(set) var machineType: CoreKind
+    /// What the machine type has: the panes and menus show the rest
+    /// disabled, with the machine type that has it.
+    var catalog: CoreCatalog { CoreCatalog(machineType) }
+    /// A switch of machine type is under way (MachineTypeSwitch).
+    private(set) var isSwitchingMachineType = false
+    /// The launch's start() is under way (see start()).
+    private(set) var isStartingAtLaunch = false
+    /// Whether the machine-type controls take a choice.
+    var machineTypeControlsEnabled: Bool {
+        MachineTypeSwitch.controlsEnabled(switchInProgress: isSwitchingMachineType || isStartingAtLaunch)
+    }
+    /// The gamepad, the system observers and the watch over the core's
+    /// messages are set up (once, at the first machine that starts).
+    @ObservationIgnored private var servicesStarted = false
+    /// The self-test: starting this machine type fails, as when the library
+    /// cannot be prepared, to try the way out of a failed start.
+    @ObservationIgnored var failsToStart: CoreKind?
     /// Hard disk images by slot, as configured (np2a.ini): they are opened at
     /// the next reset. Read by refreshDrives().
     private(set) var hardDisks: [DiskSlot: String] = [:]
     /// Configured IDE unit types (IDE1TYPE...IDE4TYPE, also applied at a
     /// reset). Read by refreshDrives().
-    private(set) var ideTypes = MachineSettings(kind: .pc9821).ideTypes
+    private(set) var ideTypes: [IDEDeviceType]
     /// Configured hard disk images NP2A cannot open (refreshDrives()).
     private(set) var hardDiskProblems: [DiskSlot: HardDiskProblem] = [:]
     /// Images the core could not open at the last start or reset, by slot
@@ -184,23 +205,36 @@ final class AppModel {
     static let warningDuration: Duration = .seconds(10)
 
     /// preview: for Xcode previews and the self-test, with preferences and
-    /// bookmarks in memory and a library in a temporary folder, so that they
-    /// never read or write the app's own.
-    init(preview: Bool = false) {
+    /// bookmarks in memory and a library in a temporary folder (or the one
+    /// given: the self-test's base directory), so that they never read or
+    /// write the app's own; machineType: the machine type such a model
+    /// starts as (by default the PC-9821 one). The app's own model starts as
+    /// the machine type the preferences name.
+    init(preview: Bool = false, library previewLibrary: EmulatorLibrary? = nil, machineType previewMachine: CoreKind? = nil) {
         isPreview = preview
         if preview {
             preferences = AppPreferences(store: MemoryPreferenceStore())
-            library = EmulatorLibrary(baseDirectory: FileManager.default.temporaryDirectory
+            if let previewMachine {
+                preferences.machineMode = previewMachine
+            }
+            library = previewLibrary ?? EmulatorLibrary(baseDirectory: FileManager.default.temporaryDirectory
                 .appending(path: "NP2A-preview", directoryHint: .isDirectory))
-            bookmarks = BookmarkStore(defaults: MemoryPreferenceStore(), keyPrefix: "NP2A-preview", machine: .pc9821)
+            bookmarks = BookmarkStore(defaults: MemoryPreferenceStore(), keyPrefix: "NP2A-preview",
+                                      machine: preferences.machineMode)
         } else {
             preferences = AppPreferences()
             library = EmulatorLibrary.standard()
-            bookmarks = BookmarkStore(machine: .pc9821)
+            bookmarks = BookmarkStore(machine: preferences.machineMode)
         }
+        machineType = preferences.machineMode
+        settingsEditor = MachineSettingsEditor(kind: preferences.machineMode)
+        ideTypes = MachineSettings(kind: preferences.machineMode).ideTypes
         input = InputController(mapping: KeyMapping(layout: .ansi))
         gamepad = GamepadInput(mode: .joystick)
         renderer = try? MetalScreenRenderer(frameStore: session.frameStore)
+        if !preview {
+            DriveNames.machineType = machineType
+        }
         applyPreferences()
         input.wheelAdjustHandler = { [weak self] action, steps in
             self?.adjust(action, steps: steps)
@@ -218,21 +252,53 @@ final class AppModel {
 
     // MARK: Lifecycle
 
+    /// Starts the machine of the machine type the preferences name, at
+    /// launch. A PC-9801 machine that does not start says so in an alert
+    /// that offers the PC-9821 machine (the PC-9821 machine, as ever, shows
+    /// the error in the window).
     func start() async {
-        guard !session.isRunning else { return }
+        guard !session.isRunning, !isStartingAtLaunch else { return }
+        // A switch must not start the other machine while this one starts
+        // (startMachine is not re-entrant): the controls wait for it.
+        isStartingAtLaunch = true
+        let started = await startMachine(atLaunch: true)
+        isStartingAtLaunch = false
+        if !started && machineType != .pc9821 {
+            presentStartFailure(offering: .pc9821, switchingBack: false)
+        }
+    }
+
+    /// Starts the machine of machineType. atLaunch: a state kept at the last
+    /// quit may be resumed; a switch of machine type never reads or removes
+    /// a resume file. Returns whether the machine runs; when it does not,
+    /// startupError says why.
+    @discardableResult
+    private func startMachine(atLaunch: Bool) async -> Bool {
+        startupError = nil
+        let kind = machineType
         do {
             try library.prepare()
+            if failsToStart == kind {
+                throw CocoaError(.fileNoSuchFile)
+            }
         } catch {
             startupError = error.localizedDescription
-            return
+            updateDockIcon()
+            return false
         }
         // Resume: a state kept at the last quit is loaded once the machine
         // has started (not in previews or the self-test).
-        let resumeFile = library.resumeFile(kind: .pc9821)
-        let resuming = !isPreview && preferences.resume && resumeFile.exists
-        if !isPreview && !resuming {
+        let resumeFile = library.resumeFile(kind: kind)
+        let resuming = atLaunch && !isPreview && preferences.resume && resumeFile.exists
+        if atLaunch && !isPreview && !resuming {
             // (What a quit interrupted while saving, or a state not to use.)
             resumeFile.remove()
+        }
+        // The first use of the PC-9801 machine takes the font file from the
+        // PC-9821 machine (EmulatorLibrary.firstUseKeys), with the bookmark
+        // that lets the sandboxed app open it.
+        if kind == .pc9801 && !library.hasSettingsSection(for: kind) {
+            bookmarks.copyFile(name: Self.fontFileBookmark, from: .pc9821)
         }
         // Access to configured hard disks and mounted images must be in
         // place before the core opens them.
@@ -244,13 +310,14 @@ final class AppModel {
         do {
             // To resume, the machine waits for the state: run from a reset, it
             // could write to the disks the state uses before it is loaded.
-            try await session.start(configuration: library.configuration(for: .pc9821), kind: .pc9821,
+            try await session.start(configuration: library.configuration(for: kind), kind: kind,
                                     audio: AudioOutput.Options(volume: Float(preferences.volume),
                                                                isMuted: preferences.isMuted),
                                     paused: resuming)
         } catch {
             startupError = Self.describe(error)
-            return
+            updateDockIcon()
+            return false
         }
         await moveToOfferedSampleRate()
         if session.audioError != nil {
@@ -287,10 +354,15 @@ final class AppModel {
             recordReset()
         }
         try? await session.setSavesSettingsOnStop(!preferences.doNotSaveSettings)
-        gamepad.start()
-        observeSystem()
-        watchMessages()
+        if !servicesStarted {
+            servicesStarted = true
+            gamepad.start()
+            observeSystem()
+            watchMessages()
+        }
         updateActivity()
+        updateDockIcon()
+        return true
     }
 
     /// Loads the state kept at the last quit. The changes that waited for a
@@ -306,6 +378,7 @@ final class AppModel {
             await reloadSettings()
             resetCount += 1
             resetTracker = tracker
+            updateDockIcon()
             post(Notice(title: String(localized: "Resumed"),
                         message: String(localized: "The machine continues where it stopped."), isError: false,
                         symbol: "play.circle"))
@@ -322,7 +395,14 @@ final class AppModel {
             await refreshDrives()
             await reloadSettings()
             recordReset()
-            if case .imagesChanged(let changes) = outcome, !changes.isEmpty {
+            if outcome == .otherMachineType {
+                // (A file put there by hand: NP2A keeps each machine type's
+                // in a file of its own.)
+                post(Notice(title: String(localized: "Could Not Resume"),
+                            message: String(localized: "The saved state belongs to \(machineType.other.displayName) mode, so the \(machineType.displayName) machine started afresh. The file was left as it is.",
+                                            comment: "Status bar, after Could Not Resume. Arguments: the other machine type, the running one (PC-9821 or PC-9801)"),
+                            isError: false, symbol: "exclamationmark.triangle", isWarning: true))
+            } else if case .imagesChanged(let changes) = outcome, !changes.isEmpty {
                 // Guarding the disks: an alert names the images, and the
                 // status bar says it in short. (It comes before the alerts
                 // of the core's messages, which wait for it.)
@@ -429,11 +509,11 @@ final class AppModel {
         // (A machine that never started keeps the state it did not load.)
         if !isPreview {
             if !preferences.resume {
-                library.resumeFile(kind: .pc9821).remove()
+                library.resumeFile(kind: machineType).remove()
             } else if session.isRunning {
                 // Stops the machine; on failure nothing is kept, and the next
                 // launch starts afresh.
-                try? await library.resumeFile(kind: .pc9821).saveAndStop(session, tracker: resetTracker)
+                try? await library.resumeFile(kind: machineType).saveAndStop(session, tracker: resetTracker)
             }
         }
         await session.stop()
@@ -506,6 +586,9 @@ final class AppModel {
                 resetTracker.imageNotOpened(slot: "\(slot)", path: path)
             }
         }
+        // 1.44 MB floppy support, as the machine was reset with it, picks
+        // the PC-9801 machine's icon.
+        updateDockIcon()
     }
 
     /// The core could not open the image at path in slot: the machine runs
@@ -608,10 +691,11 @@ final class AppModel {
             guard let self, let url = urls.first else { return }
             Task {
                 do {
-                    let keys = SettingsFile.exportedKeys(for: .pc9821)
+                    let kind = self.machineType
+                    let keys = SettingsFile.exportedKeys(for: kind)
                     let values = try await self.session.settings(keys)
                     let entries = keys.compactMap { key in values[key].map { SettingsFile.Entry(key, $0) } }
-                    try Data(SettingsFile.export(entries, for: .pc9821).utf8).write(to: url)
+                    try Data(SettingsFile.export(entries, for: kind).utf8).write(to: url)
                     self.post(Notice(title: String(localized: "Settings Exported"), message: url.lastPathComponent,
                                      isError: false, symbol: "square.and.arrow.up"))
                 } catch {
@@ -649,19 +733,40 @@ final class AppModel {
             show(error)
             return
         }
-        guard let text = SettingsFile.decode(data), let entries = SettingsFile.entries(in: text, for: .pc9821) else {
+        guard let text = SettingsFile.decode(data) else {
+            show(String(localized: "Not a Settings File"),
+                 String(localized: "“\(url.lastPathComponent)” holds no settings of NP2A or NP2kai."))
+            return
+        }
+        // A file of the other machine type only (an export of it, or a
+        // Windows np2.ini of NP2kai's other build): the import offers to
+        // switch first, in one question.
+        let types = SettingsFile.machineTypes(in: text)
+        if !types.contains(machineType), let other = types.first {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "These are settings for \(other.displayName) mode.",
+                                       comment: "Import question. Argument: PC-9821 or PC-9801")
+            alert.informativeText = [String(localized: "“\(url.lastPathComponent)” holds no settings for \(machineType.displayName) mode. Switch to \(other.displayName) mode to import them there.",
+                                            comment: "Import question. Arguments: file name, the running machine type, the file's"),
+                                     switchConsequences(to: other)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            alert.addButton(withTitle: String(localized: "Switch to \(other.displayName) and Import",
+                                              comment: "Button. Argument: PC-9821 or PC-9801"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            guard await runAlert(alert) == .alertFirstButtonReturn, await switchMachineType(to: other) else { return }
+        }
+        guard let entries = SettingsFile.entries(in: text, for: machineType) else {
             show(String(localized: "Not a Settings File"),
                  String(localized: "“\(url.lastPathComponent)” holds no settings of NP2A or NP2kai."))
             return
         }
         let current: [String: String]
         do {
-            current = try await session.settings(EmulatorCore.settingKeys(kind: .pc9821))
+            current = try await session.settings(EmulatorCore.settingKeys(kind: machineType))
         } catch {
             show(error)
             return
         }
-        let plan = SettingsFile.plan(entries, current: current, for: .pc9821)
+        let plan = SettingsFile.plan(entries, current: current, for: machineType)
         var toSet = plan.settings
         var skippedPaths: [String] = []
         if !plan.paths.isEmpty {
@@ -798,6 +903,180 @@ final class AppModel {
             path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
         }
         return trimmed(a) == trimmed(b)
+    }
+
+    // MARK: Machine type
+
+    /// Settings > Machine > Machine type and Machine > Machine Type: asks
+    /// first while a machine runs (switchQuestion), then switches. A choice
+    /// of the machine type NP2A has tries to start it again when it is not
+    /// running (a failed start).
+    func chooseMachineType(_ kind: CoreKind) {
+        guard machineTypeControlsEnabled, kind != machineType || !session.isRunning else { return }
+        Task {
+            if session.isRunning {
+                let alert = switchQuestion(to: kind)
+                alert.addButton(withTitle: String(localized: "Switch to \(kind.displayName)",
+                                                  comment: "Button of the machine type switch question. Argument: PC-9821 or PC-9801"))
+                alert.addButton(withTitle: String(localized: "Cancel"))
+                guard await runAlert(alert) == .alertFirstButtonReturn else { return }
+            }
+            await switchMachineType(to: kind)
+        }
+    }
+
+    /// The question before a switch to kind, without its buttons: what the
+    /// switch does to the running machine.
+    private func switchQuestion(to kind: CoreKind) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Switch to \(kind.displayName) mode?",
+                                   comment: "Title of the machine type switch question. Argument: PC-9821 or PC-9801")
+        alert.informativeText = switchConsequences(to: kind)
+        return alert
+    }
+
+    /// What a switch to kind does to the running machine [D8]: it stops, and
+    /// with Resume on its session is not kept either. Empty while no machine
+    /// runs.
+    func switchConsequences(to kind: CoreKind) -> String {
+        guard session.isRunning else { return "" }
+        var lines = [String(localized: "The \(machineType.displayName) machine stops now, and anything it has not written to its disks is lost. NP2A then starts the \(kind.displayName) machine with its own settings, disks and saved states.",
+                            comment: "Machine type switch question. Arguments: the running machine type, the other one")]
+        if preferences.resume {
+            lines.append(String(localized: "The \(machineType.displayName) machine’s session is not kept for Resume: it starts afresh the next time you use it.",
+                                comment: "Machine type switch question, with Resume on. Argument: the running machine type"))
+        }
+        return lines.joined(separator: " ")
+    }
+
+    /// Switches to the machine type kind without asking: stops the machine
+    /// (np2a.ini is written as at a quit; no state is kept for Resume and no
+    /// resume file is read or removed [D8]), then starts kind's machine with
+    /// its own settings, images and state slots, without a relaunch. Works
+    /// with no machine running too (after a failed start). A start that
+    /// fails says so, with an offer to switch back. Returns whether kind's
+    /// machine runs.
+    @discardableResult
+    func switchMachineType(to kind: CoreKind) async -> Bool {
+        guard !isSwitchingMachineType, !isStartingAtLaunch else { return false }
+        isSwitchingMachineType = true
+        defer { isSwitchingMachineType = false }
+        let previous = machineType
+        pasteTask?.cancel()
+        input.focusLost()
+        // The editor first: no edit of the old machine reaches the new one
+        // (SettingsView commits what differs from what it read).
+        settingsEditor.reset(kind: kind)
+        if session.isRunning {
+            await session.stop()
+        }
+        bookmarks.setMachine(kind)
+        machineType = kind
+        DriveNames.machineType = kind
+        if preferences.machineMode != kind {
+            preferences.machineMode = kind
+        }
+        hardDisks = [:]
+        ideTypes = MachineSettings(kind: kind).ideTypes
+        hardDiskProblems = [:]
+        unopenedHardDisks = [:]
+        hardDiskRemoved = false
+        resetTracker = ResetTracker()
+        sharedFolderAccess = nil
+        autoPaused = false
+        confirmReset = false
+        confirmResetAfterAttach = false
+        guard await startMachine(atLaunch: false) else {
+            if previous != kind {
+                presentStartFailure(offering: previous, switchingBack: true)
+            }
+            return false
+        }
+        post(Notice(title: String(localized: "\(kind.displayName) Mode", comment: "Notice after a switch of machine type. Argument: PC-9821 or PC-9801"),
+                    message: String(localized: "The \(kind.displayName) machine started.",
+                                    comment: "Notice after a switch of machine type. Argument: PC-9821 or PC-9801"),
+                    isError: false, symbol: "arrow.triangle.2.circlepath"))
+        return true
+    }
+
+    /// The alert when the machine of machineType did not start, with a
+    /// button that switches to other (back to it after a switch).
+    private func presentStartFailure(offering other: CoreKind, switchingBack: Bool) {
+        var notice = Notice(title: String(localized: "Could Not Start the \(machineType.displayName) Machine",
+                                          comment: "Alert title. Argument: PC-9821 or PC-9801"),
+                            message: startupError ?? "", isError: true)
+        let title = switchingBack
+            ? String(localized: "Switch Back to \(other.displayName)", comment: "Button. Argument: PC-9821 or PC-9801")
+            : String(localized: "Switch to \(other.displayName)", comment: "Button of the machine type switch question. Argument: PC-9821 or PC-9801")
+        notice.actions.append(NoticeAction(title: title) { [weak self] in
+            Task { await self?.switchMachineType(to: other) }
+        })
+        presentAlert(notice)
+    }
+
+    /// The Dock tile shows the machine type's icon (MachineIcon.icon(for:
+    /// settingsAtReset:)): the bundle's for the PC-9821 machine. Previews
+    /// leave it alone (the self-test checks it).
+    func updateDockIcon() {
+        guard !isPreview || SelfTest.isRequested else { return }
+        DockIcon.shared.show(MachineIcon.icon(for: machineType, settingsAtReset: resetTracker.baseline))
+    }
+
+    // MARK: Recent images
+
+    /// Opens a recent image (File > Open Recent, the drive menus, the
+    /// toolbar): at once when it was last opened with the machine type NP2A
+    /// runs; else after a question that names its machine type and offers
+    /// to switch to it, to open it here, or to cancel. A switch goes
+    /// through the switch flow with this one question. open inserts the
+    /// image into the machine then running.
+    func openRecent(_ bookmark: DiskBookmark, open: @escaping @MainActor () -> Void) {
+        guard !bookmark.opensWithoutAsking(in: machineType) else {
+            open()
+            return
+        }
+        Task {
+            let other = bookmark.machine
+            let texts = Self.recentQuestion(name: bookmark.name, entry: other, current: machineType)
+            let alert = NSAlert()
+            alert.messageText = String(localized: texts.title)
+            alert.informativeText = [String(localized: texts.message), switchConsequences(to: other)]
+                .filter { !$0.isEmpty }.joined(separator: "\n\n")
+            alert.addButton(withTitle: String(localized: texts.switchButton))
+            alert.addButton(withTitle: String(localized: texts.openButton))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            switch await runAlert(alert) {
+            case .alertFirstButtonReturn:
+                guard machineTypeControlsEnabled, await switchMachineType(to: other) else { return }
+                open()
+            case .alertSecondButtonReturn:
+                open()
+            default:
+                return
+            }
+        }
+    }
+
+    /// The question before opening a recent image of the other machine
+    /// type, as resources (the self-test shows them in English and
+    /// Japanese).
+    static func recentQuestion(name: String, entry: CoreKind, current: CoreKind)
+        -> (title: LocalizedStringResource, message: LocalizedStringResource,
+            switchButton: LocalizedStringResource, openButton: LocalizedStringResource) {
+        (LocalizedStringResource("“\(name)” was last opened in \(entry.displayName) mode.",
+                                 comment: "Open Recent question. Arguments: file name, PC-9821 or PC-9801"),
+         LocalizedStringResource("Switch to \(entry.displayName) mode to open it there, or open it in \(current.displayName) mode as it runs now.",
+                                 comment: "Open Recent question. Arguments: the image's machine type, the running one"),
+         LocalizedStringResource("Switch to \(entry.displayName) Mode and Open",
+                                 comment: "Open Recent question, button. Argument: PC-9821 or PC-9801"),
+         LocalizedStringResource("Open in \(current.displayName) Mode",
+                                 comment: "Open Recent question, button: open in the running machine type. Argument: PC-9821 or PC-9801"))
+    }
+
+    /// The secondary text of a recent image of the other machine type in
+    /// the menus: its machine type. nil for the running one.
+    func recentSubtitle(_ bookmark: DiskBookmark) -> String? {
+        bookmark.machine == machineType ? nil : bookmark.machine.displayName
     }
 
     // MARK: Run state
@@ -960,6 +1239,9 @@ final class AppModel {
 
     /// Attaches a recent hard disk image to a slot.
     func attachRecentHardDisk(_ bookmark: DiskBookmark, slot: DiskSlot) {
+        // (A slot of the other machine type, after a switch to open it: the
+        // first slot of this one.)
+        let slot = catalog.hardDiskSlots.contains(slot) ? slot : catalog.hardDiskSlots[0]
         guard let url = bookmarks.open(bookmark, for: .hardDisk(slot)) else {
             show(String(localized: "Image Not Found"),
                  String(localized: "“\(bookmark.name)” could not be found."))
@@ -974,7 +1256,7 @@ final class AppModel {
     func refreshDrives() async {
         guard session.isRunning else { return }
         var disks: [DiskSlot: String] = [:]
-        for slot in Self.hardDiskSlots {
+        for slot in catalog.hardDiskSlots {
             if let path = try? await session.hardDiskPath(slot) {
                 disks[slot] = path
             }
@@ -986,12 +1268,10 @@ final class AppModel {
         }
         if hardDiskProblems != problems { hardDiskProblems = problems }
         if let values = try? await session.settings(DiskSlot.ideTypeKeys) {
-            let types = MachineSettings(values: values, kind: .pc9821).ideTypes
+            let types = MachineSettings(values: values, kind: machineType).ideTypes
             if ideTypes != types { ideTypes = types }
         }
     }
-
-    static let hardDiskSlots: [DiskSlot] = [.ide(0), .ide(1), .ide(2), .ide(3), .scsi(0), .scsi(1), .scsi(2), .scsi(3)]
 
     /// Why NP2A cannot open the image at path in slot; nil when it can.
     /// The sandbox hides a file NP2A has no access to, so a file that is
@@ -1054,7 +1334,9 @@ final class AppModel {
     func insertCD(_ url: URL?) {
         guard session.cdDrive != nil else {
             show(String(localized: "No CD-ROM Drive"),
-                 String(localized: "Set an IDE unit to CD-ROM in Settings > Drives, then reset the machine."))
+                 catalog.hasCDDrive
+                    ? String(localized: "Set an IDE unit to CD-ROM in Settings > Drives, then reset the machine.")
+                    : String(localized: "PC-9801 mode has no CD-ROM drive. Switch to PC-9821 mode to use CD-ROM images."))
             return
         }
         if let url {
@@ -1164,7 +1446,7 @@ final class AppModel {
     // MARK: States
 
     func saveState(slot: Int) {
-        let url = library.stateURL(slot: slot, kind: .pc9821)
+        let url = library.stateURL(slot: slot, kind: machineType)
         Task {
             do {
                 try await session.saveState(to: url)
@@ -1178,8 +1460,41 @@ final class AppModel {
     }
 
     func loadState(slot: Int) {
-        let url = library.stateURL(slot: slot, kind: .pc9821)
+        loadState(from: library.stateURL(slot: slot, kind: machineType), slot: slot)
+    }
+
+    /// Loads the state at url. A state of the other machine type (a file
+    /// put in the slot's place by hand: each machine type has slots of its
+    /// own) is refused in its own words, with an offer to switch to that
+    /// machine type and load this same file there.
+    private func loadState(from url: URL, slot: Int) {
         Task {
+            do {
+                try await session.loadState(from: url)
+                await refreshDrives()
+            } catch let mismatch as MachineTypeMismatch {
+                // One question: the alert says what the switch does too.
+                let other = mismatch.found
+                let message = [String(localized: "The state in slot \(slot) was saved in \(other.displayName) mode, and the \(mismatch.expected.displayName) machine cannot load it. Nothing was changed.",
+                                      comment: "Alert. Arguments: slot number, the state's machine type, the running one"),
+                               switchConsequences(to: other)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                var notice = Notice(title: String(localized: "Could Not Load the State"), message: message, isError: true)
+                notice.actions.append(NoticeAction(title: String(localized: "Switch to \(other.displayName) and Load",
+                                                                 comment: "Button. Argument: PC-9821 or PC-9801")) { [self] in
+                    switchAndLoadState(from: url, kind: other)
+                })
+                presentAlert(notice)
+            } catch {
+                show(error)
+            }
+        }
+    }
+
+    /// Switches to kind (the alert that offered it said what that does)
+    /// and loads the state at url there: the same file, not kind's slot.
+    private func switchAndLoadState(from url: URL, kind: CoreKind) {
+        Task {
+            guard await switchMachineType(to: kind) else { return }
             do {
                 try await session.loadState(from: url)
                 await refreshDrives()
@@ -1431,6 +1746,9 @@ final class AppModel {
             case .alreadyRunning: String(localized: "The emulator is already running.")
             case .cancelled: String(localized: "The emulator stopped before the request ran.")
             }
+        case let error as MachineTypeMismatch:
+            String(localized: "The file belongs to \(error.found.displayName) mode, and the \(error.expected.displayName) machine cannot use it.",
+                   comment: "Error. Arguments: the file's machine type, the running one (PC-9821 or PC-9801)")
         default:
             error.localizedDescription
         }
@@ -1457,7 +1775,8 @@ final class AppModel {
         if session.runState == .paused { return String(localized: "Paused") }
         if session.speedMode == .noWait { return String(localized: "No Wait") }
         if resetPending { return String(localized: "Changes take effect when the machine is reset.") }
-        return ""
+        // Else the machine type, which the status bar shows at its end.
+        return machineType.displayName
     }
 
     // MARK: Status bar

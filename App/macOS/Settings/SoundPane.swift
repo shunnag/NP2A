@@ -32,7 +32,7 @@ struct SoundPane: View {
                     // be chosen.
                     ForEach(SoundBoard.all) { board in
                         Text(boardName(board)).tag(board.id)
-                            .selectionDisabled(!board.isAvailable(in: .pc9821))
+                            .selectionDisabled(!board.isAvailable(in: editor.kind))
                     }
                     let current = editor.settings.soundBoardID
                     if !SoundBoard.all.contains(where: { $0.id == current }) {
@@ -59,6 +59,11 @@ struct SoundPane: View {
                 volume("Rhythm", \.rhythmVolume)
                 LabeledContent("CD-DA") {
                     Slider(value: editor.double("DAVOLUME"), in: 0...255)
+                }
+                .unavailableRow(editor.catalog.availability(of: "DAVOLUME") != .live,
+                                help: Text("Only PC-9821 mode has a CD-ROM drive."))
+                if editor.catalog.availability(of: "DAVOLUME") != .live {
+                    MachineTypeNote("Only PC-9821 mode has a CD-ROM drive.")
                 }
                 HStack {
                     Spacer()
@@ -120,7 +125,7 @@ struct SoundPane: View {
 
     private func boardName(_ board: SoundBoard) -> String {
         let name = board.name.isEmpty ? String(localized: "None") : board.displayName
-        return board.isAvailable(in: .pc9821) ? name : String(localized: "\(name) (not included in this build)")
+        return board.isAvailable(in: editor.kind) ? name : String(localized: "\(name) (not included in this build)")
     }
 
     private func volume(_ title: LocalizedStringKey, _ keyPath: WritableKeyPath<MachineSettings, Int>) -> some View {

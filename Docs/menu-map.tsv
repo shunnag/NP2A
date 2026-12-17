@@ -94,26 +94,26 @@ IDM_FLAGSAVE6	IDR_STAT: Stat > Save 6	present:Machine > Save State	ten slots, nu
 IDM_FLAGSAVE7	IDR_STAT: Stat > Save 7	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
 IDM_FLAGSAVE8	IDR_STAT: Stat > Save 8	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
 IDM_FLAGSAVE9	IDR_STAT: Stat > Save 9	present:Machine > Save State	ten slots, numbered 1-10 (Windows: 0-9)
-IDM_FPU64	IDR_MAIN: Device > FPU > 64bit Double Precision FPU	present:Settings > Machine > FPU	FPU_TYPE
-IDM_FPU64INT	IDR_MAIN: Device > FPU > 64bit Double Precision FPU + INT64 Load/Store	present:Settings > Machine > FPU	FPU_TYPE
-IDM_FPU80	IDR_MAIN: Device > FPU > 80bit Extended Precision FPU (recommended)	present:Settings > Machine > FPU	FPU_TYPE
+IDM_FPU64	IDR_MAIN: Device > FPU > 64bit Double Precision FPU	present:Settings > Machine > FPU	FPU_TYPE; PC-9821 mode only (disabled with the reason in PC-9801 mode)
+IDM_FPU64INT	IDR_MAIN: Device > FPU > 64bit Double Precision FPU + INT64 Load/Store	present:Settings > Machine > FPU	FPU_TYPE; PC-9821 mode only (disabled with the reason in PC-9801 mode)
+IDM_FPU80	IDR_MAIN: Device > FPU > 80bit Extended Precision FPU (recommended)	present:Settings > Machine > FPU	FPU_TYPE; PC-9821 mode only (disabled with the reason in PC-9801 mode)
 IDM_FULLSCREEN	IDR_MAIN: Screen > Fullscreen	present:View > Enter Full Screen	macOS full screen; Settings > Display > Presentation
 IDM_HELP	IDR_MAIN: Other > Help...	missing	opens the np2.chm help file; NP2A ships no help book (README.md documents it)
 IDM_HOSTDRVOPT	IDR_MAIN: Device > Hostdrv option...	present:Settings > Devices > Shared folder	use_hdrv, hdrvroot
-IDM_IDE0EJECT	IDR_IDEMENU: IDE #0 > Remove | IDR_SASIMENU: SASI #0 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	also SASI #0 and #1 on machines with SASI
-IDM_IDE0OPEN	IDR_IDEMENU: IDE #0 > Open... | IDR_SASIMENU: SASI #0 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	also SASI #0 and #1 on machines with SASI
+IDM_IDE0EJECT	IDR_IDEMENU: IDE #0 > Remove | IDR_SASIMENU: SASI #0 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	in PC-9801 mode these units are the SASI hard disks and NP2A names them SASI #0 and #1 (Drives > SASI #n; Settings > Drives > SASI), as the Windows SASI menu does
+IDM_IDE0OPEN	IDR_IDEMENU: IDE #0 > Open... | IDR_SASIMENU: SASI #0 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	in PC-9801 mode these units are the SASI hard disks and NP2A names them SASI #0 and #1 (Drives > SASI #n; Settings > Drives > SASI), as the Windows SASI menu does
 IDM_IDE0PHYSICALDRV_ID0	IDR_IDEMENU: IDE #n > Physical Drive A: to Z: (added by windows/np2.cpp for CD-ROM units)	not-applicable:macOS gives applications no access to raw disc devices	windows/np2.cpp lists host optical drives A: to Z: from this id on (26 per IDE unit); use a disc image (Drives > CD-ROM > Open…)
-IDM_IDE0STATE	IDR_IDEMENU: IDE #0 > (image name, set at run time) | IDR_SASIMENU: SASI #0 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	also SASI #0 and #1 on machines with SASI
-IDM_IDE1EJECT	IDR_IDEMENU: IDE #1 > Remove | IDR_SASIMENU: SASI #1 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	also SASI #0 and #1 on machines with SASI
-IDM_IDE1OPEN	IDR_IDEMENU: IDE #1 > Open... | IDR_SASIMENU: SASI #1 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	also SASI #0 and #1 on machines with SASI
-IDM_IDE1STATE	IDR_IDEMENU: IDE #1 > (image name, set at run time) | IDR_SASIMENU: SASI #1 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	also SASI #0 and #1 on machines with SASI
-IDM_IDE2EJECT	IDR_IDEMENU: IDE #2 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	-
-IDM_IDE2OPEN	IDR_IDEMENU: IDE #2 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	-
-IDM_IDE2STATE	IDR_IDEMENU: IDE #2 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	-
-IDM_IDE3EJECT	IDR_IDEMENU: IDE #3 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	-
-IDM_IDE3OPEN	IDR_IDEMENU: IDE #3 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	-
-IDM_IDE3STATE	IDR_IDEMENU: IDE #3 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	-
-IDM_IDEOPT	IDR_IDEMENU: IDE option...	present:Drives > Drive Settings…; Settings > Drives > IDE Options…	-
+IDM_IDE0STATE	IDR_IDEMENU: IDE #0 > (image name, set at run time) | IDR_SASIMENU: SASI #0 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	in PC-9801 mode these units are the SASI hard disks and NP2A names them SASI #0 and #1 (Drives > SASI #n; Settings > Drives > SASI), as the Windows SASI menu does
+IDM_IDE1EJECT	IDR_IDEMENU: IDE #1 > Remove | IDR_SASIMENU: SASI #1 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	in PC-9801 mode these units are the SASI hard disks and NP2A names them SASI #0 and #1 (Drives > SASI #n; Settings > Drives > SASI), as the Windows SASI menu does
+IDM_IDE1OPEN	IDR_IDEMENU: IDE #1 > Open... | IDR_SASIMENU: SASI #1 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	in PC-9801 mode these units are the SASI hard disks and NP2A names them SASI #0 and #1 (Drives > SASI #n; Settings > Drives > SASI), as the Windows SASI menu does
+IDM_IDE1STATE	IDR_IDEMENU: IDE #1 > (image name, set at run time) | IDR_SASIMENU: SASI #1 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	in PC-9801 mode these units are the SASI hard disks and NP2A names them SASI #0 and #1 (Drives > SASI #n; Settings > Drives > SASI), as the Windows SASI menu does
+IDM_IDE2EJECT	IDR_IDEMENU: IDE #2 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	PC-9821 mode only; in PC-9801 mode Settings > Drives shows the IDE rows disabled with the reason
+IDM_IDE2OPEN	IDR_IDEMENU: IDE #2 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	PC-9821 mode only; in PC-9801 mode Settings > Drives shows the IDE rows disabled with the reason
+IDM_IDE2STATE	IDR_IDEMENU: IDE #2 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	PC-9821 mode only; in PC-9801 mode Settings > Drives shows the IDE rows disabled with the reason
+IDM_IDE3EJECT	IDR_IDEMENU: IDE #3 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	PC-9821 mode only; in PC-9801 mode Settings > Drives shows the IDE rows disabled with the reason
+IDM_IDE3OPEN	IDR_IDEMENU: IDE #3 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	PC-9821 mode only; in PC-9801 mode Settings > Drives shows the IDE rows disabled with the reason
+IDM_IDE3STATE	IDR_IDEMENU: IDE #3 > (image name, set at run time)	present:Drives > IDE #n (shows the image name)	PC-9821 mode only; in PC-9801 mode Settings > Drives shows the IDE rows disabled with the reason
+IDM_IDEOPT	IDR_IDEMENU: IDE option...	present:Drives > Drive Settings…; Settings > Drives > IDE Options…	PC-9821 mode only; in PC-9801 mode Settings > Drives shows the IDE rows disabled with the reason
 IDM_ITFWORK	IDR_MAIN: Other > ITF work	present:Settings > Machine > Start-up > Run the BIOS start-up test (ITF)	ITF_WORK
 IDM_JASTSOUND	IDR_MAIN: Device > Sound > JastSound	missing	the LPT DAC path is Windows frontend code (settings-map: gated:jastsound)
 IDM_JOY1	IDR_MAIN: Device > Keyboard > JoyKey-1	present:Machine > Keyboard Mode; Settings > Input > Keyboard	KEY_MODE
@@ -184,7 +184,7 @@ IDM_PC9801_86_CB	IDR_MAIN: Device > Sound > PC-9801-86 + Chibi-oto	present:Setti
 IDM_PC9801_86_SB16	IDR_MAIN: Device > Sound > PC-9801-86 + Sound Blaster 16	present:Settings > Sound > Board	SNDboard
 IDM_PC9801_86_WSS	IDR_MAIN: Device > Sound > PC-9801-86 + Mate-X PCM(B460)	present:Settings > Sound > Board	SNDboard
 IDM_PC9801_86_WSS_SB16	IDR_MAIN: Device > Sound > PC-9801-86 + Mate-X PCM(B460) + Sound Blaster 16	present:Settings > Sound > Board	SNDboard
-IDM_PCIOPT	IDR_MAIN: Device > PCI option...	present:Settings > Machine > PCI	USE98PCI, PCI_PCMC
+IDM_PCIOPT	IDR_MAIN: Device > PCI option...	present:Settings > Machine > PCI	USE98PCI, PCI_PCMC; PC-9821 mode only (disabled with the reason in PC-9801 mode)
 IDM_PX1	IDR_PXMENU: Otomi x2	present:Settings > Sound > Board	SNDboard
 IDM_PX2	IDR_PXMENU: Otomi x2 + 86	present:Settings > Sound > Board	SNDboard
 IDM_RAPID	IDR_MAIN: Other > Joy rapid	present:Settings > Input > Game controller > Rapid fire for the joystick buttons	btnRAPID

@@ -35,7 +35,10 @@ struct AdvancedPane: View {
             ForEach(sections) { section in
                 Section(section.title) {
                     ForEach(section.keys, id: \.self) { key in
-                        if let entry = AdvancedCatalog.entry(key), let info = EmulatorCore.settingInfo(key, kind: .pc9821) {
+                        // A setting the machine type lacks keeps its row,
+                        // disabled (AdvancedSettingRow).
+                        if let entry = AdvancedCatalog.entry(key),
+                           let info = editor.catalog.info(key) ?? CoreCatalog.sharedInfo(key) {
                             AdvancedSettingRow(entry: entry, info: info, editor: editor)
                         }
                     }
@@ -133,7 +136,7 @@ struct AdvancedPane: View {
     private var visibleSections: [AdvancedCatalog.Section] {
         AdvancedCatalog.sections.compactMap { section in
             let keys = section.keys.filter { key in
-                guard EmulatorCore.settingInfo(key, kind: .pc9821) != nil, let entry = AdvancedCatalog.entry(key) else { return false }
+                guard CoreCatalog.sharedInfo(key) != nil, let entry = AdvancedCatalog.entry(key) else { return false }
                 return matches(entry.title, key) || matches(entry.description, key)
             }
             return keys.isEmpty ? nil : AdvancedCatalog.Section(id: section.id, title: section.title, keys: keys)
@@ -156,17 +159,25 @@ struct AdvancedSettingRow: View {
     @Bindable var editor: MachineSettingsEditor
 
     var body: some View {
-        let defaultValue = MachineSettings(kind: .pc9821)[value: entry.key] ?? ""
+        let defaultValue = MachineSettings(kind: editor.kind)[value: entry.key] ?? ""
         let isChanged = (editor.settings[value: entry.key] ?? "") != defaultValue
-        // NP2kai for Windows locks these in its PC-9821 builds, and the
-        // core of one (this) does not read them. Restore stays available.
-        let isLocked = entry.key == "GRCG_EGC" || entry.key == "color16b"
-        AdvancedRowLayout(title: entry.title, description: entry.description + ownerNote,
+        // A setting the machine type's core does not read (GRCG_EGC and
+        // color16b in PC-9821 mode, which NP2kai for Windows locks in its
+        // PC-9821 builds) or does not have. Restore stays available.
+        let isLocked = editor.catalog.availability(of: entry.key) != .live
+        AdvancedRowLayout(title: entry.title, description: entry.description + ownerNote + machineTypeNote,
                           help: help(defaultValue), isChanged: isChanged,
                           revert: { editor.restoreDefaults(of: [entry.key]) }, isUnavailable: isLocked) {
             AdvancedValueControl(key: entry.key, info: info, editor: editor, title: entry.title)
                 .disabled(isLocked)
         }
+    }
+
+    /// For a setting the machine type lacks: which machine type has it.
+    private var machineTypeNote: String {
+        guard editor.catalog.availability(of: entry.key) != .live else { return "" }
+        return " " + (editor.kind == .pc9821 ? String(localized: "Only PC-9801 mode uses this setting.")
+                                             : String(localized: "Only PC-9821 mode uses this setting."))
     }
 
     /// For the settings of other panes.

@@ -93,7 +93,8 @@ struct StatusBarView: View {
                                isUnavailable: session.audio == nil && session.audioError != nil),
             isRunning: model.isRunning,
             mouse: MouseStatus(isCaptured: model.input.isMouseCaptured, clickToCapture: model.preferences.clickToCapture),
-            sampler: sampler)
+            sampler: sampler,
+            machineType: model.machineType.displayName)
         .task {
             await sampler.run(session: session, keyboard: model.input.keyboard)
         }
@@ -139,6 +140,9 @@ struct StatusBarContent: View {
     let isRunning: Bool
     let mouse: MouseStatus
     let sampler: StatusBarSampler
+    /// The machine type's name, shown as a badge at the bar's end (nil:
+    /// none).
+    var machineType: String? = nil
     @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
@@ -163,7 +167,8 @@ struct StatusBarContent: View {
 
     private func row(_ detail: StatusBarDetail) -> StatusBarRow {
         StatusBarRow(detail: detail, message: message, floppies: floppies, cd: cd, hardDisks: hardDisks,
-                     hardDiskWarning: hardDiskWarning, audio: audio, isRunning: isRunning, mouse: mouse, sampler: sampler)
+                     hardDiskWarning: hardDiskWarning, audio: audio, isRunning: isRunning, mouse: mouse, sampler: sampler,
+                     machineType: machineType)
     }
 }
 
@@ -179,6 +184,7 @@ struct StatusBarRow: View {
     let isRunning: Bool
     let mouse: MouseStatus
     let sampler: StatusBarSampler
+    var machineType: String? = nil
 
     var body: some View {
         HStack(spacing: 12) {
@@ -214,9 +220,32 @@ struct StatusBarRow: View {
                     }
                     MouseItem(status: mouse)
                 }
+                if let machineType {
+                    StatusSeparator()
+                    MachineTypeItem(name: machineType)
+                }
             }
             .fixedSize()
         }
+    }
+}
+
+/// The machine type NP2A runs, as a small badge (Settings > Machine and
+/// Machine > Machine Type change it).
+struct MachineTypeItem: View {
+    let name: String
+
+    var body: some View {
+        Text(verbatim: name)
+            .font(.caption2.weight(.medium))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.tertiary, lineWidth: 1))
+            .help(Text("Machine type: \(name). Change it in Settings > Machine or the Machine menu.",
+                       comment: "Tooltip of the status bar's machine type badge. Argument: PC-9821 or PC-9801"))
+            .accessibilityLabel(Text("Machine type: \(name)", comment: "VoiceOver label of the status bar's machine type badge"))
     }
 }
 

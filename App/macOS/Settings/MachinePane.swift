@@ -15,20 +15,40 @@ struct MachinePane: View {
     @Bindable var editor: MachineSettingsEditor
     @State private var calendarDate = Date()
 
+    /// The machine type whose settings the pane shows.
+    private var catalog: CoreCatalog { editor.catalog }
+
     var body: some View {
         Form {
+            // Outside the settings, which wait for the machine: the machine
+            // type can be changed after a failed start too.
+            MachineTypeSection(model: model)
+            Group {
             Section {
                 Picker("Model", selection: $editor.settings.model) {
                     Text("PC-9801VX").tag(PC98Model.vx)
                     Text("PC-9801VM").tag(PC98Model.vm)
                     Text("EPSON PC-286/386").tag(PC98Model.epson)
                 }
-                Picker("CPU type", selection: cpuPresetBinding) {
-                    ForEach(Array(EmulatorCore.cpuPresets(kind: .pc9821).enumerated()), id: \.offset) { index, name in
-                        Text(name).tag(Optional(index))
+                if catalog.cpuPresets.isEmpty {
+                    // The PC-9801 machine: the 80286, or the V30 that DIP
+                    // switch 3-8 selects (CoreCatalog.selectsV30) [D9].
+                    Picker("CPU", selection: v30Binding) {
+                        Text("Intel 80286").tag(false)
+                        Text("NEC V30 (untested)").tag(true)
                     }
-                    if cpuPreset == nil {
-                        Text("Custom (see Advanced)").tag(Int?.none)
+                    if CoreCatalog.selectsV30(dipSwitches: editor.settings[bytes: "DIPswtch"]) {
+                        MachineTypeNote("NP2A has not been tested with the V30. With it the machine has no extended memory (DIP switch 3-8).",
+                                        symbol: "exclamationmark.triangle")
+                    }
+                } else {
+                    Picker("CPU type", selection: cpuPresetBinding) {
+                        ForEach(Array(catalog.cpuPresets.enumerated()), id: \.offset) { index, name in
+                            Text(name).tag(Optional(index))
+                        }
+                        if cpuPreset == nil {
+                            Text("Custom (see Advanced)").tag(Int?.none)
+                        }
                     }
                 }
                 Picker("Base clock", selection: $editor.settings.baseClock) {
@@ -53,18 +73,37 @@ struct MachinePane: View {
                             .selectionDisabled(!fpu.isAvailable)
                     }
                 }
+                .unavailableRow(catalog.fpuTypes.isEmpty)
+                if catalog.fpuTypes.isEmpty {
+                    MachineTypeNote("Only PC-9821 mode has an FPU.")
+                }
                 Picker("Memory", selection: $editor.settings.memoryMB) {
                     ForEach(memoryChoices, id: \.self) { mb in
-                        Text(memoryLabel(mb)).tag(mb)
+                        // Sizes the machine type's core does not take are
+                        // shown but cannot be chosen.
+                        if catalog.valueAvailability(mb, for: "ExMemory") == .available {
+                            Text(memoryLabel(mb)).tag(mb)
+                        } else {
+                            Text("\(memoryLabel(mb)) (PC-9821 mode only)").tag(mb)
+                                .selectionDisabled(true)
+                        }
                     }
                 }
+                .unavailableRow(CoreCatalog.selectsV30(dipSwitches: editor.settings[bytes: "DIPswtch"]),
+                                help: Text("With the V30 the machine has no extended memory."))
             }
             Section("Start-up") {
                 Toggle("Run the BIOS start-up test (ITF)", isOn: editor.bool("ITF_WORK"))
                 Toggle("Fast memory check", isOn: fastMemoryCheck)
                     .dependentRow(on: "Run the BIOS start-up test (ITF)", isOn: editor.settings[bool: "ITF_WORK"])
-                Toggle("Always use 16-bit I/O port addressing (PC-9821)", isOn: ioDecoding)
-                if !ioDecodingIsClear {
+                // Shown off where the core never reads SYSIOMSK (PC-9801
+                // mode), whatever value is stored.
+                Toggle("Always use 16-bit I/O port addressing (PC-9821)",
+                       isOn: catalog.availability(of: "SYSIOMSK") == .live ? ioDecoding : .constant(false))
+                    .unavailableRow(catalog.availability(of: "SYSIOMSK") != .live)
+                if catalog.availability(of: "SYSIOMSK") != .live {
+                    MachineTypeNote("Only PC-9821 mode uses this.")
+                } else if !ioDecodingIsClear {
                     Text("I/O port mask \(hexLabel(editor.settings[number: "SYSIOMSK"])) (Advanced)")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -92,19 +131,26 @@ struct MachinePane: View {
                     .foregroundStyle(.secondary)
             }
             Section("PCI") {
-                Toggle("PCI bus", isOn: editor.bool("USE98PCI"))
-                Picker("PCI chipset", selection: editor.number("PCI_PCMC")) {
-                    Text("Intel 82434LX").tag(0)
-                    Text("Intel 82441FX").tag(1)
-                    Text("VLSI Wildcat").tag(2)
-                }
-                .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
-                Toggle("Use BIOS32 (not recommended)", isOn: editor.bool("P_BIOS32"))
+                Group {
+                    Toggle("PCI bus", isOn: editor.bool("USE98PCI"))
+                    Picker("PCI chipset", selection: editor.number("PCI_PCMC")) {
+                        Text("Intel 82434LX").tag(0)
+                        Text("Intel 82441FX").tag(1)
+                        Text("VLSI Wildcat").tag(2)
+                    }
                     .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
+                    Toggle("Use BIOS32 (not recommended)", isOn: editor.bool("P_BIOS32"))
+                        .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
+                }
+                .unavailableRow(!hasPCI)
+                if !hasPCI {
+                    MachineTypeNote("Only PC-9821 mode has a PCI bus.")
+                }
             }
+            }
+            .disabled(!editor.isLoaded)
         }
         .formStyle(.grouped)
-        .disabled(!editor.isLoaded)
         .safeAreaBar(edge: .bottom) {
             SettingsPaneFooter(pane: .machine, model: model, editor: editor,
                                resetMessage: "Changes take effect when the machine is reset.",
@@ -120,11 +166,24 @@ struct MachinePane: View {
 
     // MARK: CPU type
 
+    private var hasPCI: Bool { catalog.availability(of: "USE98PCI") == .live }
+
+    /// The PC-9801 machine's CPU: DIP switch 3-8 (DIPswtch byte 2, bit 7)
+    /// selects the V30.
+    private var v30Binding: Binding<Bool> {
+        Binding(get: { CoreCatalog.selectsV30(dipSwitches: editor.settings[bytes: "DIPswtch"]) },
+                set: { on in
+                    var bytes = editor.settings[bytes: "DIPswtch"]
+                    guard bytes.count > 2 else { return }
+                    bytes[2] = on ? bytes[2] | 0x80 : bytes[2] & ~0x80
+                    editor.settings[bytes: "DIPswtch"] = bytes
+                })
+    }
 
     /// The preset the edited CPUID settings match: follows every change of
     /// them (Restore Defaults, the Advanced pane) at once.
     private var cpuPreset: Int? {
-        EmulatorCore.cpuPreset(matching: editor.settings.values, kind: .pc9821)
+        EmulatorCore.cpuPreset(matching: editor.settings.values, kind: editor.kind)
     }
 
     /// Choosing a type writes its CPUID settings to the editor, which
@@ -132,7 +191,7 @@ struct MachinePane: View {
     private var cpuPresetBinding: Binding<Int?> {
         Binding(get: { cpuPreset }, set: { index in
             guard let index, index != cpuPreset,
-                  let values = EmulatorCore.cpuPresetSettings(index, kind: .pc9821) else { return }
+                  let values = EmulatorCore.cpuPresetSettings(index, kind: editor.kind) else { return }
             for (key, value) in values {
                 editor.settings[value: key] = value
             }
@@ -153,7 +212,7 @@ struct MachinePane: View {
     private var ioDecoding: Binding<Bool> {
         Binding(get: { editor.settings[number: "SYSIOMSK"] == 0xff00 },
                 set: { on in
-                    let off = EmulatorCore.settingDefault("SYSIOMSK", kind: .pc9821).flatMap { SettingValue.number($0, for: "SYSIOMSK") } ?? 0
+                    let off = EmulatorCore.settingDefault("SYSIOMSK", kind: editor.kind).flatMap { SettingValue.number($0, for: "SYSIOMSK") } ?? 0
                     editor.settings[number: "SYSIOMSK"] = on ? 0xff00 : off
                 })
     }
@@ -209,7 +268,7 @@ struct MachinePane: View {
     }
 
     private var memoryChoices: [Int] {
-        var values = CoreCatalog(.pc9821).memoryChoices
+        var values = catalog.memoryChoices
         if !values.contains(editor.settings.memoryMB) { values.append(editor.settings.memoryMB) }
         return values.sorted()
     }

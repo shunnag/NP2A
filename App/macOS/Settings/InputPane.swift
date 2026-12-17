@@ -92,10 +92,16 @@ struct InputPane: View {
                 Group {
                     Toggle("Swap the joystick buttons", isOn: editor.bool("btn_MODE"))
                     Toggle("Rapid fire for the joystick buttons", isOn: editor.bool("btnRAPID"))
-                    Toggle("Game port of the sound board (Sound Blaster 16, PC-9801-118)", isOn: $editor.settings.gamePort)
-                    Toggle("Analog stick", isOn: editor.bool("ANLG_JOY"))
-                        .dependentRow(on: "Game port of the sound board (Sound Blaster 16, PC-9801-118)",
-                                      isOn: editor.settings.gamePort)
+                    Group {
+                        Toggle("Game port of the sound board (Sound Blaster 16, PC-9801-118)", isOn: $editor.settings.gamePort)
+                        Toggle("Analog stick", isOn: editor.bool("ANLG_JOY"))
+                            .dependentRow(on: "Game port of the sound board (Sound Blaster 16, PC-9801-118)",
+                                          isOn: editor.settings.gamePort)
+                    }
+                    .unavailableRow(editor.catalog.availability(of: "GAMEPORT") != .live)
+                    if editor.catalog.availability(of: "GAMEPORT") != .live {
+                        MachineTypeNote("Only PC-9821 mode has the sound board's game port.")
+                    }
                 }
                 .disabled(!editor.isLoaded)
             }

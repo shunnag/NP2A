@@ -8,16 +8,39 @@
 import NP2Kit
 import SwiftUI
 
-/// The IDE units, SCSI images and the CD-ROM drive (NP2kai for Windows: the
-/// IDE dialog, the HardDisk menus).
+/// The IDE units (the SASI units in PC-9801 mode), SCSI images, the CD-ROM
+/// drive and 1.44 MB floppy support (NP2kai for Windows: the IDE dialog,
+/// the HardDisk menus; NP2kai's PC-9801 build: the SASI menus and the
+/// Configure dialog's 1.44MB FDD support).
 struct DrivesPane: View {
     let model: AppModel
     @Bindable var editor: MachineSettingsEditor
     @State private var showIDEOptions = false
 
+    /// The machine type whose settings the pane shows.
+    private var catalog: CoreCatalog { editor.catalog }
+    private var hasIDE: Bool { catalog.availability(of: "IDE1TYPE") == .live }
+
     var body: some View {
         @Bindable var preferences = model.preferences
         Form {
+            if catalog.kind == .pc9801 {
+                // The PC-9801 machine's two hard disks (HDD1FILE and
+                // HDD2FILE), on the SASI interface: no IDE controller.
+                Section {
+                    ForEach(0..<2, id: \.self) { unit in
+                        HStack {
+                            Text(DriveNames.slot(.ide(unit), machine: .pc9801))
+                                .frame(width: 80, alignment: .leading)
+                            imageControls(.ide(unit))
+                        }
+                        problemRow(.ide(unit))
+                            .padding(.leading, 88)
+                    }
+                } header: {
+                    Text("SASI")
+                }
+            }
             Section {
                 ForEach(0..<4, id: \.self) { unit in
                     Picker(DiskSlotName.name(.ide(unit)), selection: $editor.settings.ideTypes[unit]) {
@@ -25,7 +48,8 @@ struct DrivesPane: View {
                         Text("Hard Disk").tag(IDEDeviceType.hardDisk)
                         Text("CD-ROM").tag(IDEDeviceType.cdrom)
                     }
-                    if editor.settings.ideTypes[unit] == .hardDisk {
+                    .unavailableRow(!hasIDE)
+                    if hasIDE, editor.settings.ideTypes[unit] == .hardDisk {
                         HStack {
                             imageControls(.ide(unit))
                         }
@@ -35,11 +59,15 @@ struct DrivesPane: View {
                     }
                 }
                 Button("IDE Options…") { showIDEOptions = true }
+                    .unavailableRow(!hasIDE)
+                if !hasIDE {
+                    MachineTypeNote("Only PC-9821 mode has IDE units. PC-9801 mode has the two SASI hard disks above.")
+                }
             } header: {
                 Text("IDE")
             } footer: {
-                if let unit = MachineSettings(kind: .pc9821).ideTypes.firstIndex(of: .cdrom) {
-                    Text("By default \(DriveNames.slot(.ide(unit))) is the CD-ROM drive.")
+                if hasIDE, let unit = MachineSettings(kind: .pc9821).ideTypes.firstIndex(of: .cdrom) {
+                    Text("By default \(DriveNames.slot(.ide(unit), machine: .pc9821)) is the CD-ROM drive.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -59,6 +87,7 @@ struct DrivesPane: View {
                 LabeledContent("Drive") {
                     Text(model.session.cdDrive.map { DiskSlotName.name(.ide($0)) } ?? String(localized: "None"))
                 }
+                .unavailableRow(!catalog.hasCDDrive)
                 LabeledContent("Disc") {
                     Text(model.session.cdPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(localized: "None"))
                         .lineLimit(1)
@@ -70,10 +99,26 @@ struct DrivesPane: View {
                         .disabled(model.session.cdPath == nil)
                 }
                 .disabled(model.session.cdDrive == nil)
+                if !catalog.hasCDDrive {
+                    MachineTypeNote("Only PC-9821 mode has a CD-ROM drive.")
+                }
             }
             Section {
+                // USE144FD: read at reset by the PC-9801 core only; the
+                // PC-9821 always has it (io/fdc.c).
+                if catalog.availability(of: MachineIcon.floppy144Key) == .live {
+                    Toggle("1.44 MB floppy support (3.5-inch drives)", isOn: editor.bool(MachineIcon.floppy144Key))
+                    MachineTypeNote("The drives also read 1.44 MB disks, as the 3.5-inch drives of later PC-9801 models do. Takes effect when the machine is reset.",
+                                    symbol: "info.circle")
+                } else {
+                    Toggle("1.44 MB floppy support (3.5-inch drives)", isOn: .constant(true))
+                        .unavailableRow(true)
+                    MachineTypeNote("PC-9821 mode always has 1.44 MB floppy support.")
+                }
                 Button("New Disk Image…") { model.showNewDisk(.floppy) }
                 Toggle("Insert floppy disks again at launch", isOn: $preferences.remountFloppies)
+            } header: {
+                Text("Floppy Disks")
             }
         }
         .formStyle(.grouped)
@@ -169,6 +214,7 @@ struct IDEOptionsSheet: View {
     /// A delay in CPU clocks, in a bordered field with its unit.
     private func delay(_ title: LocalizedStringKey, _ key: String) -> some View {
         let info = EmulatorCore.settingInfo(key, kind: .pc9821)
+            ?? EmulatorCore.settingInfo(key, kind: editor.kind)
         let low = Int(clamping: info?.minimum ?? 0)
         let high = Int(clamping: info?.maximum ?? UInt64(Int32.max))
         let value = editor.number(key)

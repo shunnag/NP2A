@@ -80,10 +80,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !Self.isPreviewHost else { return }
         #if DEBUG
         // Debug builds only: -NP2ADockIcon Neko98-RA2 (or Neko98-DAU2) shows
-        // that icon on the Dock tile while the app runs, to try the run-time
-        // icons before the PC-9801 mode exists.
+        // that icon on the Dock tile while the app runs, whatever the
+        // machine type, to try the run-time icons.
         if let name = UserDefaults.standard.string(forKey: "NP2ADockIcon"), let icon = AppIcon(rawValue: name) {
             DockIcon.shared.show(icon)
+            DockIcon.shared.isPinned = true
         }
         #endif
         Task { await model.start() }

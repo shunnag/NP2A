@@ -9,8 +9,13 @@ import SwiftUI
 
 /// Names of drives and hard disk slots in the drive menus, the toolbar and
 /// the status bar, as NP2kai's Windows version names them: FDD1...FDD4,
-/// IDE #0...#3 and SCSI #0...#3.
+/// IDE #0...#3 (SASI #0 and #1 in the PC-9801 machine, which has no IDE
+/// controller: Windows' IDR_SASIMENU) and SCSI #0...#3.
+@MainActor
 enum DriveNames {
+    /// The machine type whose slots the names are of (AppModel keeps it).
+    static var machineType = CoreKind.pc9821
+
     static func floppy(_ drive: Int, url: URL?) -> String {
         if let name = url?.lastPathComponent {
             return String(localized: "FDD\(drive + 1): \(name)")
@@ -19,7 +24,13 @@ enum DriveNames {
     }
 
     static func slot(_ slot: DiskSlot) -> String {
+        Self.slot(slot, machine: machineType)
+    }
+
+    /// The slot's name in a machine type.
+    static func slot(_ slot: DiskSlot, machine: CoreKind) -> String {
         switch slot {
+        case .ide(let unit) where machine == .pc9801: String(localized: "SASI #\(unit)")
         case .ide(let unit): String(localized: "IDE #\(unit)")
         case .scsi(let id): String(localized: "SCSI #\(id)")
         }
@@ -30,6 +41,7 @@ enum DriveNames {
         guard let path else { return Self.slot(slot) }
         let name = fileName(path)
         return switch slot {
+        case .ide(let unit) where machineType == .pc9801: String(localized: "SASI #\(unit): \(name)")
         case .ide(let unit): String(localized: "IDE #\(unit): \(name)")
         case .scsi(let id): String(localized: "SCSI #\(id): \(name)")
         }
@@ -193,16 +205,36 @@ struct CDMenuContent: View {
 struct RecentImagesMenu: View {
     let model: AppModel
     let kind: DiskImageKind
-    let open: (DiskBookmark) -> Void
+    let open: @MainActor (DiskBookmark) -> Void
 
     var body: some View {
         Menu("Open Recent") {
             let recents = model.bookmarks.recents(of: kind)
             ForEach(recents) { bookmark in
-                Button(bookmark.name) { open(bookmark) }
+                RecentImageButton(model: model, bookmark: bookmark, open: open)
             }
             if recents.isEmpty {
                 Text("No Recent Disks")
+            }
+        }
+    }
+}
+
+/// A recent image in a menu. One last opened in the other machine type
+/// shows that machine type as the item's secondary text, and asks before it
+/// opens (AppModel.openRecent(_:open:)).
+struct RecentImageButton: View {
+    let model: AppModel
+    let bookmark: DiskBookmark
+    let open: @MainActor (DiskBookmark) -> Void
+
+    var body: some View {
+        Button {
+            model.openRecent(bookmark) { open(bookmark) }
+        } label: {
+            Text(verbatim: bookmark.name)
+            if let machine = model.recentSubtitle(bookmark) {
+                Text(verbatim: machine)
             }
         }
     }

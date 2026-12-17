@@ -66,6 +66,14 @@ enum SelfTest {
                             at FRAME, save a state (state.np2s in the output
                             directory) as Machine > Save State does, then check
                             that the sound goes on after it
+          --core TYPE       the machine type to run: pc9821 (default) or pc9801
+          --switch          after the run, the app's machine type switch: start
+                            the PC-9821 machine, switch to the PC-9801 one, reset
+                            it with 1.44 MB floppy support on, switch back, then
+                            switch out of a start that fails; each machine runs
+                            with sound through the app's audio output, and the
+                            Dock icon follows (in a folder of its own in the
+                            base directory)
         Paths must be in the app container, or (Debug builds) under /private/tmp.
         """
 
@@ -81,6 +89,8 @@ enum SelfTest {
         var sampleRate: UInt32 = 44100
         var rateSwitch: (rate: UInt32, frame: UInt64)?
         var saveStateFrame: UInt64?
+        var core = CoreKind.pc9821
+        var machineTypeSwitch = false
     }
 
     /// The rates the core starts at (np2a_config.sample_rate).
@@ -144,6 +154,13 @@ enum SelfTest {
                     throw ParseError.message("--save-state needs a frame > 0")
                 }
                 options.saveStateFrame = frame
+            case "--core":
+                guard let kind = CoreKind(rawValue: try value(arg)) else {
+                    throw ParseError.message("--core needs pc9821 or pc9801")
+                }
+                options.core = kind
+            case "--switch":
+                options.machineTypeSwitch = true
             default:
                 // Ignore what the system adds (for example -NSDocumentRevisionsDebugMode).
                 if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
@@ -178,8 +195,10 @@ enum SelfTest {
         } catch {
             exit(2)
         }
-        // Watchdog: never hang (the Settings window checks take some 10 s).
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeLimit(frames: options.frames) + 40) {
+        // Watchdog: never hang (the Settings window checks take some 10 s,
+        // the machine type switch some 20 s).
+        let switchTime: Double = options.machineTypeSwitch ? 60 : 0
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeLimit(frames: options.frames) + 40 + switchTime) {
             FileHandle.standardError.write(Data("selftest: timeout\n".utf8))
             exit(3)
         }
@@ -315,7 +334,9 @@ enum SelfTest {
             return 2
         }
 
-        var configuration = library.configuration(for: .pc9821)
+        let kind = options.core
+        DriveNames.machineType = kind
+        var configuration = library.configuration(for: kind)
         configuration.loadSettings = options.baseDirectory != nil
         configuration.saveSettings = false
         configuration.sampleRate = options.sampleRate
@@ -340,15 +361,16 @@ enum SelfTest {
         let driver = renderer.map { PresentationDriver(renderer: $0, drawableSize: windowPixels(.pc98).pixels) }
 
         do {
-            try await session.start(configuration: configuration, kind: .pc9821,
+            try await session.start(configuration: configuration, kind: kind,
                                     audio: AudioOutput.Options(isMuted: true),
                                     paused: true)
         } catch {
             failures.append("start: \(error)")
             return finish(report: report, failures: failures, output: options.output)
         }
-        report["coreVersion"] = EmulatorSession.coreVersion
-        report["apiVersion"] = EmulatorCore.apiVersion(kind: .pc9821)
+        report["machineType"] = kind.rawValue
+        report["coreVersion"] = EmulatorCore.coreVersion(kind: kind)
+        report["apiVersion"] = EmulatorCore.apiVersion(kind: kind)
         #if DEBUG
         report["configuration"] = "Debug"
         #else
@@ -372,7 +394,7 @@ enum SelfTest {
         }
         if !hardDisks.isEmpty {
             let types = (try? await session.settings(DiskSlot.ideTypeKeys)) ?? [:]
-            let slots = DiskSlot.attachOrder(ideTypes: DiskSlot.ideTypeKeys.map { types[$0] }, kind: .pc9821)
+            let slots = DiskSlot.attachOrder(ideTypes: DiskSlot.ideTypeKeys.map { types[$0] }, kind: kind)
             var attached: [[String: Any]] = []
             for (url, slot) in zip(hardDisks, slots) {
                 do {
@@ -749,8 +771,197 @@ enum SelfTest {
         report["hardDiskMessage"] = await hardDiskMessageCheck(session, base: base, failures: &failures)
 
         await session.stop()
+        DriveNames.machineType = .pc9821
+        // The app's switch, once this run's machine has stopped (one core
+        // runs at a time).
+        if options.machineTypeSwitch {
+            report["machineTypeSwitch"] = await machineTypeSwitchCheck(base: base, output: options.output,
+                                                                       failures: &failures)
+        }
+        report["recentImages"] = recentImagesCheck(output: options.output, failures: &failures)
         report["totalSeconds"] = seconds(ContinuousClock.now - started)
         return finish(report: report, failures: failures, output: options.output)
+    }
+
+    /// The app's machine type switch (AppModel.switchMachineType(to:)), on a
+    /// model of its own with a library in a new folder of the base
+    /// directory and preferences in memory: the PC-9821 machine starts as
+    /// at launch, then the switch to the PC-9801 machine, a reset of it with
+    /// 1.44 MB floppy support on (the Dock icon turns from RA2 to DA/U2 only
+    /// then), the switch back, and a switch whose start fails (injected:
+    /// AppModel.failsToStart), out of which the alert's Switch Back button
+    /// leads. Each machine must run with sound through the app's audio
+    /// output: the render block of the core then active pulls frames.
+    private static func machineTypeSwitchCheck(base: URL, output: URL, failures: inout [String]) async -> [String: Any] {
+        var report: [String: Any] = [:]
+        var phases: [[String: Any]] = []
+        func fail(_ message: String) {
+            failures.append("machineTypeSwitch: \(message)")
+        }
+        let folder = base.appending(path: "selftest-switch-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = AppModel(preview: true, library: EmulatorLibrary(baseDirectory: folder), machineType: .pc9821)
+        model.preferences.isMuted = true
+        let dock = DockIcon.shared
+        let readStyle = dock.readIconStyle
+        dock.readIconStyle = { nil }
+        defer {
+            dock.readIconStyle = readStyle
+            dock.reset()
+        }
+
+        /// Runs the machine for about a second and a half and says what it
+        /// did: frames, audio pulled by the render callback, the Dock icon.
+        func phase(_ name: String, expect kind: CoreKind, icon: AppIcon) async {
+            var entry: [String: Any] = ["phase": name]
+            let session = model.session
+            entry["running"] = session.isRunning
+            entry["sessionKind"] = session.kind.rawValue
+            entry["machineType"] = model.machineType.rawValue
+            entry["preference"] = model.preferences.machineMode.rawValue
+            guard session.isRunning, session.kind == kind, model.machineType == kind,
+                  model.preferences.machineMode == kind else {
+                fail("\(name): the \(kind.rawValue) machine does not run")
+                phases.append(entry)
+                return
+            }
+            let startFrames = (try? await session.perform { $0.frameCount }) ?? 0
+            let startPulled = session.audio?.statistics.pulledFrames ?? 0
+            try? await Task.sleep(for: .milliseconds(1500))
+            let frames = ((try? await session.perform { $0.frameCount }) ?? 0) &- startFrames
+            let pulled = (session.audio?.statistics.pulledFrames ?? 0) &- startPulled
+            entry["frames"] = frames
+            entry["audioStarted"] = session.audio != nil
+            entry["pulledFrames"] = pulled
+            entry["peak"] = session.audio?.statistics.peakLevel ?? 0
+            entry["cdDrive"] = session.cdDrive.map { $0 as Any } ?? "none"
+            entry["settingsLoaded"] = model.settingsEditor.isLoaded && model.settingsEditor.kind == kind
+            entry["dockIcon"] = dock.icon.rawValue
+            entry["firstSlot"] = DriveNames.slot(model.catalog.hardDiskSlots[0])
+            if frames < 30 { fail("\(name): \(frames) frames in 1.5 s") }
+            if session.audio == nil {
+                fail("\(name): no audio output (\(session.audioError.map { String(describing: $0) } ?? "unknown"))")
+            } else if pulled == 0 {
+                fail("\(name): the render callback pulled no audio frames")
+            }
+            if !model.settingsEditor.isLoaded || model.settingsEditor.kind != kind {
+                fail("\(name): the settings editor holds no \(kind.rawValue) settings")
+            }
+            if (session.cdDrive != nil) != CoreCatalog(kind).hasCDDrive && kind == .pc9801 {
+                fail("\(name): the PC-9801 machine has a CD-ROM drive")
+            }
+            if dock.icon != icon { fail("\(name): the Dock shows \(dock.icon.rawValue), not \(icon.rawValue)") }
+            let slotName = DriveNames.slot(.ide(0))
+            if (kind == .pc9801) != slotName.hasPrefix("SASI") { fail("\(name): the first hard disk slot is \(slotName)") }
+            phases.append(entry)
+        }
+
+        await model.start()
+        await phase("start", expect: .pc9821, icon: .ra43)
+
+        // The switch to the PC-9801 machine, as the Machine Type menu does
+        // once the question is answered.
+        if !(await model.switchMachineType(to: .pc9801)) { fail("the switch to pc9801 failed: \(model.startupError ?? "")") }
+        await phase("pc9801", expect: .pc9801, icon: .ra2)
+
+        // 1.44 MB floppy support: the icon changes at the reset, not before.
+        if model.session.isRunning {
+            model.settingsEditor.settings[bool: MachineIcon.floppy144Key] = true
+            await model.commitSettings()
+            var entry: [String: Any] = ["phase": "1.44 MB support set", "dockIcon": dock.icon.rawValue,
+                                        "resetPending": model.pendingResetChanges]
+            if dock.icon != .ra2 { fail("the Dock icon changed before the reset") }
+            if !model.pendingResetChanges.contains(MachineIcon.floppy144Key) { fail("USE144FD does not wait for a reset") }
+            model.reset()
+            for _ in 0..<100 where dock.icon != .dau2 {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            entry["dockIconAfterReset"] = dock.icon.rawValue
+            if dock.icon != .dau2 { fail("the Dock does not show DA/U2 after the reset with 1.44 MB support") }
+            phases.append(entry)
+            await phase("pc9801 with 1.44 MB support", expect: .pc9801, icon: .dau2)
+        }
+
+        if !(await model.switchMachineType(to: .pc9821)) { fail("the switch back to pc9821 failed: \(model.startupError ?? "")") }
+        await phase("back to pc9821", expect: .pc9821, icon: .ra43)
+
+        // A start that fails: no machine runs, the alert says so and offers
+        // to switch back, which works.
+        model.failsToStart = .pc9801
+        let failed = await model.switchMachineType(to: .pc9801)
+        var failure: [String: Any] = [
+            "switched": failed, "running": model.session.isRunning, "machineType": model.machineType.rawValue,
+            "startupError": model.startupError ?? "none", "dockIcon": dock.icon.rawValue,
+            "controlsEnabled": model.machineTypeControlsEnabled,
+        ]
+        let alert = model.alert
+        failure["alertTitle"] = alert?.title ?? "none"
+        failure["alertActions"] = alert?.actions.map(\.title) ?? []
+        if failed || model.session.isRunning { fail("the injected start failure started a machine") }
+        if model.startupError == nil { fail("no start-up error after the failed start") }
+        if !model.machineTypeControlsEnabled { fail("the machine type controls are disabled after the failed start") }
+        if dock.icon != .ra2 { fail("the Dock shows \(dock.icon.rawValue) after the failed PC-9801 start") }
+        model.failsToStart = nil
+        if let action = alert?.actions.first, action.title.contains("PC-9821") {
+            model.alert = nil
+            action.perform()
+            for _ in 0..<200 where !(model.session.isRunning && model.machineType == .pc9821 && !model.isSwitchingMachineType) {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        } else {
+            fail("the start failure alert offers no switch back to PC-9821 (\(alert?.actions.map(\.title) ?? []))")
+        }
+        phases.append(["phase": "failed start", "result": failure])
+        await phase("switched back after the failure", expect: .pc9821, icon: .ra43)
+        model.alert = nil
+
+        await model.shutdown()
+        report["phases"] = phases
+        report["np2aIni"] = (try? String(contentsOf: folder.appending(path: "np2a.ini"), encoding: .utf8))
+            .map { text in text.split(separator: "\n").filter { $0.hasPrefix("[") }.map(String.init) } ?? []
+        return report
+    }
+
+    /// The recent images of the other machine type: the menus show their
+    /// machine type as the item's secondary text, and opening one asks
+    /// first. Reports the texts in English and Japanese (the question as
+    /// AppModel.openRecent(_:open:) asks it, the menu's secondary text) and
+    /// checks that the Japanese ones are translated.
+    private static func recentImagesCheck(output: URL, failures: inout [String]) -> [String: Any] {
+        var report: [String: Any] = [:]
+        let model = AppModel(preview: true, machineType: .pc9821)
+        let entry = DiskBookmark(name: "Game.d88", path: "/Users/Shared/PC-98/Game.d88", kind: .floppy, data: Data(),
+                                 machine: .pc9801)
+        let same = DiskBookmark(name: "Boot.hdm", path: "/Users/Shared/PC-98/Boot.hdm", kind: .floppy, data: Data())
+        report["subtitleOfOtherType"] = model.recentSubtitle(entry) ?? "none"
+        report["subtitleOfSameType"] = model.recentSubtitle(same) ?? "none"
+        if model.recentSubtitle(entry) != "PC-9801" || model.recentSubtitle(same) != nil {
+            failures.append("recentImages: the menu's secondary text is not the other machine type's name alone")
+        }
+        if !same.opensWithoutAsking(in: .pc9821) || entry.opensWithoutAsking(in: .pc9821) {
+            failures.append("recentImages: which entries ask is wrong")
+        }
+        for (current, image) in [(CoreKind.pc9821, entry), (.pc9801, same)] {
+            let texts = AppModel.recentQuestion(name: image.name, entry: image.machine, current: current)
+            var languages: [String: Any] = [:]
+            for language in ["en", "ja"] {
+                func text(_ resource: LocalizedStringResource) -> String {
+                    var resource = resource
+                    resource.locale = Locale(identifier: language)
+                    return String(localized: resource)
+                }
+                languages[language] = [
+                    "title": text(texts.title), "message": text(texts.message),
+                    "buttons": [text(texts.switchButton), text(texts.openButton)],
+                ]
+            }
+            if let en = languages["en"] as? [String: Any], let ja = languages["ja"] as? [String: Any],
+               (en["title"] as? String) == (ja["title"] as? String) {
+                failures.append("recentImages: the question is not translated into Japanese")
+            }
+            report["question in \(current.rawValue) mode"] = languages
+        }
+        return report
     }
 
     /// A configured hard disk image that has gone since it was chosen: the
@@ -919,7 +1130,7 @@ enum SelfTest {
     /// window must lie on the visible area and its height within it less the
     /// margins, and the pane's footer (Restore Defaults) inside the window.
     private static func settingsPanesCheck(_ session: EmulatorSession, failures: inout [String]) async -> [String: Any] {
-        let model = AppModel(preview: true)
+        let model = AppModel(preview: true, machineType: session.kind)
         await model.settingsEditor.load(session)
         let layout = SettingsWindowLayout.shared
         let router = SettingsRouter.shared
@@ -1274,10 +1485,15 @@ enum SelfTest {
     /// catalog holds the three Icon Composer icons, and each icon's light and
     /// dark artwork loads, covers the icon's shape and differs from the other.
     /// Then the Dock tile (DockIcon): each alternate shows the artwork for
-    /// the app's appearance and follows a change of it (NSApp.appearance,
-    /// set here for the app only), and the reset goes back to the bundle's
-    /// icon. The self-test has no Dock tile (its activation policy is
-    /// prohibited), so nothing shows. Writes the artwork (256 px) and the
+    /// the icon style and the app's appearance (IconStyle.usesDarkArtwork:
+    /// the default style stays light in the dark interface, a dark style is
+    /// dark, an automatic one follows the interface) and follows a change of
+    /// either (the style given to DockIcon here, NSApp.appearance set for
+    /// the app only), and the reset goes back to the bundle's icon. The
+    /// machine types' icons follow MachineIcon's rule. The report holds the
+    /// icon style as NP2A reads it (the sandboxed app reads the global
+    /// preference). The self-test has no Dock tile (its activation policy
+    /// is prohibited), so nothing shows. Writes the artwork (256 px) and the
     /// system's rendering of the app's icon (512 and 32 px) as PNGs into the
     /// output directory.
     private static func appIconCheck(output: URL, failures: inout [String]) async -> [String: Any] {
@@ -1346,21 +1562,40 @@ enum SelfTest {
             fail("the system shows the generic application icon for the app")
         }
 
+        // The machine types' icons.
+        let rule: [(CoreKind, [String: String], AppIcon)] = [
+            (.pc9821, [:], .ra43), (.pc9821, ["USE144FD": "true"], .ra43),
+            (.pc9801, [:], .ra2), (.pc9801, ["USE144FD": "false"], .ra2), (.pc9801, ["USE144FD": "true"], .dau2),
+        ]
+        for (kind, settings, expected) in rule where MachineIcon.icon(for: kind, settingsAtReset: settings) != expected {
+            fail("\(kind.rawValue) with \(settings) does not show \(expected.rawValue)")
+        }
+
         // The Dock tile.
         let dock = DockIcon.shared
+        let readStyle = dock.readIconStyle
+        report["iconStyle"] = readStyle() ?? "(not set: the default style)"
         func tile() -> NSBitmapImageRep {
             iconBitmap(NSApp.applicationIconImage, pixels: 256)
         }
         let bundleTile = tile()
         var dockReport: [String: Any] = [:]
+        // (icon style, interface, dark artwork expected)
+        let cases: [(String?, NSAppearance.Name, Bool)] = [
+            (nil, .aqua, false), (nil, .darkAqua, false), ("RegularDark", .aqua, true), ("RegularLight", .darkAqua, false),
+            ("RegularAutomatic", .aqua, false), ("RegularAutomatic", .darkAqua, true), ("ClearDark", .aqua, true),
+            ("TintedAutomatic", .darkAqua, true), ("TintedLight", .darkAqua, false),
+        ]
         for icon in AppIcon.allCases where icon != AppIcon.bundleIcon {
             var seen: [String: Any] = [:]
-            for name in [NSAppearance.Name.aqua, .darkAqua] {
+            for (index, (style, name, dark)) in cases.enumerated() {
+                dock.readIconStyle = { style }
                 NSApp.appearance = NSAppearance(named: name)
-                if name == .aqua {
+                if index == 0 {
                     dock.show(icon)
+                } else {
+                    dock.refresh()
                 }
-                let dark = name == .darkAqua
                 // AppKit keeps its own 512-point copy of the image, so the
                 // tile need not match the artwork's pixels exactly: it must be
                 // close to the expected artwork and closer to it than to the
@@ -1382,16 +1617,18 @@ enum SelfTest {
                     if shown { break }
                     try? await Task.sleep(for: .milliseconds(50))
                 }
-                seen[dark ? "dark" : "light"] = [
-                    "shown": shown, "meanDifference": difference ?? -1,
+                let label = "\(style ?? "default") in \(name == .darkAqua ? "dark" : "light")"
+                seen[label] = [
+                    "artwork": dark ? "dark" : "light", "shown": shown, "meanDifference": difference ?? -1,
                     "meanDifferenceFromTheOther": otherDifference ?? -1,
                 ]
                 if !shown {
-                    fail("Dock tile: \(icon.rawValue) in the \(dark ? "dark" : "light") appearance does not show its \(dark ? "dark" : "light") image")
+                    fail("Dock tile: \(icon.rawValue), icon style \(label), does not show its \(dark ? "dark" : "light") image")
                 }
             }
             dockReport[icon.rawValue] = seen
         }
+        dock.readIconStyle = readStyle
         dock.reset()
         NSApp.appearance = nil
         let reset = dock.icon == AppIcon.bundleIcon && dock.showsDarkArtwork == nil && sameBitmaps(tile(), bundleTile)
@@ -1725,8 +1962,8 @@ enum SelfTest {
                                           "droppedFrames": stats.droppedFrames, "underruns": stats.underruns]
         }
         do {
-            let values = try await session.settings(CoreCatalog(.pc9821).machineSettingsKeys)
-            let applied = MachineSettings(values: values, kind: .pc9821)
+            let values = try await session.settings(CoreCatalog(session.kind).machineSettingsKeys)
+            let applied = MachineSettings(values: values, kind: session.kind)
             var edited = applied
             edited.sampleRate = rate
             let changes = edited.changes(from: applied)
@@ -1757,10 +1994,11 @@ enum SelfTest {
         if options.baseDirectory != nil {
             return ["skipped": "--base-dir: the settings are that folder's np2a.ini"]
         }
-        if options.sampleRate != MachineSettings(kind: .pc9821).sampleRate {
+        if options.sampleRate != MachineSettings(kind: session.kind).sampleRate {
             return ["skipped": "--sample-rate \(options.sampleRate) is not the default"]
         }
-        let editor = MachineSettingsEditor()
+        let kind = session.kind
+        let editor = MachineSettingsEditor(kind: kind)
         await editor.load(session)
         guard editor.isLoaded else {
             failures.append("settingsDefaults: the settings could not be read")
@@ -1779,15 +2017,20 @@ enum SelfTest {
         }
         // The CPU type the Machine pane shows (matched from the editor's
         // values): a preset, not Custom, and the one the core matches.
+        // (The PC-9801 machine has no CPU type presets: its CPU is the
+        // 80286 or the V30.)
+        guard !EmulatorCore.cpuPresets(kind: kind).isEmpty else {
+            return ["panes": panes, "cpuType": CoreCatalog.selectsV30(dipSwitches: editor.settings[bytes: "DIPswtch"]) ? "V30" : "80286"]
+        }
         var cpuType = "custom"
-        if let index = EmulatorCore.cpuPreset(matching: editor.settings.values, kind: .pc9821) {
-            cpuType = EmulatorCore.cpuPresets(kind: .pc9821)[index]
+        if let index = EmulatorCore.cpuPreset(matching: editor.settings.values, kind: kind) {
+            cpuType = EmulatorCore.cpuPresets(kind: kind)[index]
         } else {
             failures.append("settingsDefaults: the default CPUID settings match no CPU type preset")
         }
         do {
             let core = try await session.currentCPUPreset()
-            if core != EmulatorCore.cpuPreset(matching: editor.settings.values, kind: .pc9821) {
+            if core != EmulatorCore.cpuPreset(matching: editor.settings.values, kind: kind) {
                 failures.append("settingsDefaults: the core matches CPU type \(String(describing: core)), the pane another")
             }
         } catch {
@@ -1808,7 +2051,9 @@ enum SelfTest {
     private static func settingsRestoreCheck(_ session: EmulatorSession, base: URL, save: Bool,
                                              failures: inout [String]) async -> [String: Any] {
         var report: [String: Any] = ["saved": save]
-        let editor = MachineSettingsEditor()
+        let kind = session.kind
+        let catalog = CoreCatalog(kind)
+        let editor = MachineSettingsEditor(kind: kind)
         await editor.load(session)
         guard editor.isLoaded else {
             failures.append("settingsRestore: the settings could not be read")
@@ -1816,7 +2061,7 @@ enum SelfTest {
         }
         let preferences = AppPreferences(store: MemoryPreferenceStore())
         var images: [String: String] = [:]
-        for slot in AppModel.hardDiskSlots {
+        for slot in catalog.hardDiskSlots {
             images["\(slot)"] = try? await session.hardDiskPath(slot)
         }
         var panes: [String: Any] = [:]
@@ -1832,23 +2077,24 @@ enum SelfTest {
                 var resetPending = false
                 func changeSetting(_ key: String) async throws -> Bool {
                     var values = editor.settings.values
-                    guard let value = otherValue(key, than: values[key]) else {
+                    guard let value = otherValue(key, than: values[key], kind: kind) else {
                         fail("no test value for \(key)")
                         return false
                     }
                     values[key] = value
-                    editor.settings = MachineSettings(values: values, kind: .pc9821)
+                    editor.settings = MachineSettings(values: values, kind: kind)
                     let written = try await editor.commit(to: session, save: false)
                     if written != [key] { fail("changing \(key) wrote \(written)") }
                     return written.contains(where: MachineSettings.takesEffectAtReset)
                 }
-                if let key = pane.coreKeys.first(where: { !MachineSettings.takesEffectAtReset($0) }) {
+                // (The keys this machine type's core has.)
+                if let key = pane.coreKeys.first(where: { catalog.has($0) && !MachineSettings.takesEffectAtReset($0) }) {
                     resetPending = try await changeSetting(key)
                     result["live"] = key
                     if resetPending { fail("\(key) made a reset pending") }
                     if pane.restoreTakesEffectAtReset(editor.settings) { fail("restoring \(key) would ask first") }
                 }
-                if let key = pane.resetKeys.first {
+                if let key = pane.resetKeys.first(where: catalog.has) {
                     resetPending = try await changeSetting(key) || resetPending
                     result["reset"] = key
                     if !resetPending { fail("\(key) did not make a reset pending") }
@@ -1863,8 +2109,7 @@ enum SelfTest {
                 let written = try await editor.commit(to: session, save: save)
                 result["restored"] = written
                 result["resetPending"] = resetPending || written.contains(where: MachineSettings.takesEffectAtReset)
-                let core = MachineSettings(values: try await session.settings(CoreCatalog(.pc9821).machineSettingsKeys),
-                                           kind: .pc9821)
+                let core = MachineSettings(values: try await session.settings(catalog.machineSettingsKeys), kind: kind)
                 let differing = core.keysDifferingFromDefaults(pane.coreKeys)
                 if !differing.isEmpty { fail("not the defaults in the core: \(differing)") }
                 if !preferences.isAtDefaults(pane.preferenceKeys) { fail("preferences not at their defaults") }
@@ -1875,7 +2120,7 @@ enum SelfTest {
             failures.append("settingsRestore: \(error)")
         }
         report["panes"] = panes
-        for slot in AppModel.hardDiskSlots {
+        for slot in catalog.hardDiskSlots {
             let path = try? await session.hardDiskPath(slot)
             if path != images["\(slot)"] {
                 failures.append("settingsRestore: the image of \(slot) changed")
@@ -1895,14 +2140,14 @@ enum SelfTest {
         for line in text.split(whereSeparator: \.isNewline) {
             let line = line.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("[") {
-                inSection = line == "[NP2A]"
+                inSection = line == "[\(kind.settingsSection)]"
             } else if inSection, let equals = line.firstIndex(of: "=") {
                 values[String(line[..<equals])] = String(line[line.index(after: equals)...])
             }
         }
-        let keys = SettingsPane.allCases.flatMap(\.coreKeys)
+        let keys = SettingsPane.allCases.flatMap(\.coreKeys).filter(catalog.has)
         let missing = keys.filter { values[$0] == nil }
-        let differing = MachineSettings(values: values, kind: .pc9821).keysDifferingFromDefaults(keys)
+        let differing = MachineSettings(values: values, kind: kind).keysDifferingFromDefaults(keys)
         if !missing.isEmpty || !differing.isEmpty {
             failures.append("settingsRestore: np2a.ini lacks \(missing), holds other values for \(differing)")
         }
@@ -1912,9 +2157,9 @@ enum SelfTest {
 
     /// A value other than value (as MachineSettings formats it) for the keys
     /// settingsRestoreCheck changes.
-    private static func otherValue(_ key: String, than value: String?) -> String? {
-        guard let value = value ?? EmulatorCore.settingDefault(key, kind: .pc9821) else { return nil }
-        return SettingValue.alternative(to: value, for: key, kind: .pc9821)
+    private static func otherValue(_ key: String, than value: String?, kind: CoreKind) -> String? {
+        guard let value = value ?? EmulatorCore.settingDefault(key, kind: kind) else { return nil }
+        return SettingValue.alternative(to: value, for: key, kind: kind)
     }
 
     /// Sets a preference to a value other than its default.
@@ -1949,6 +2194,7 @@ enum SelfTest {
             mapping[.a] = mapping[.a].symmetricDifference(.rapidFire)
             p.gamepadButtons = mapping
         case .gamepadDPad: p.gamepadDPad = !d.gamepadDPad
+        case .machineMode: p.machineMode = d.machineMode.other
         }
     }
 

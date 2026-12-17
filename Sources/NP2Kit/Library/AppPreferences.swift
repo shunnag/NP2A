@@ -54,6 +54,9 @@ public final class AppPreferences {
         case mouseSpeed, clickToCapture, gamepadMode, remountFloppies, showsStatusBar
         case muteWhenInactive, confirmReset, f12Key, swapPageKeys, wheelAction, modifiedWheelAction
         case doNotSaveSettings, largeHardDisks, resume, gamepadButtons, gamepadDPad
+        /// The machine type (CoreKind's raw value: pc9821 or pc9801). No
+        /// pane's Restore Defaults returns it.
+        case machineMode
 
         var storeKey: String { "NP2A." + rawValue }
     }
@@ -103,6 +106,10 @@ public final class AppPreferences {
         /// The D-pad moves the joystick as the stick does (Joy1POVC; NP2A
         /// has always read the D-pad, so it is on by default).
         public var gamepadDPad = true
+        /// The machine type NP2A runs: the PC-9821 machine unless the person
+        /// chose the PC-9801 one (machineMode; nothing stored, as in every
+        /// install from before there were two, is the PC-9821 machine).
+        public var machineMode = CoreKind.pc9821
 
         public init() {}
 
@@ -135,6 +142,7 @@ public final class AppPreferences {
             case .resume: resume
             case .gamepadButtons: gamepadButtons.rawValue
             case .gamepadDPad: gamepadDPad
+            case .machineMode: machineMode.rawValue
             }
         }
     }
@@ -171,6 +179,9 @@ public final class AppPreferences {
     public var resume: Bool { didSet { save(.resume) } }
     public var gamepadButtons: GamepadButtonMapping { didSet { save(.gamepadButtons) } }
     public var gamepadDPad: Bool { didSet { save(.gamepadDPad) } }
+    /// Written only when the machine type is switched (AppModel); reading it
+    /// writes nothing.
+    public var machineMode: CoreKind { didSet { save(.machineMode) } }
 
     /// Reads the preferences from UserDefaults.standard.
     public convenience init() {
@@ -216,6 +227,7 @@ public final class AppPreferences {
         resume = bool(.resume, d.resume)
         gamepadButtons = string(.gamepadButtons, d.gamepadButtons)
         gamepadDPad = bool(.gamepadDPad, d.gamepadDPad)
+        machineMode = string(.machineMode, d.machineMode)
     }
 
     /// The current preferences.
@@ -246,6 +258,7 @@ public final class AppPreferences {
         v.resume = resume
         v.gamepadButtons = gamepadButtons
         v.gamepadDPad = gamepadDPad
+        v.machineMode = machineMode
         return v
     }
 
@@ -279,6 +292,7 @@ public final class AppPreferences {
             case .resume: resume = d.resume
             case .gamepadButtons: gamepadButtons = d.gamepadButtons
             case .gamepadDPad: gamepadDPad = d.gamepadDPad
+            case .machineMode: machineMode = d.machineMode
             }
         }
     }

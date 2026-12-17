@@ -12,9 +12,10 @@ import SwiftUI
 /// A model whose machine settings are the defaults, as if read from a
 /// running core (previews start no machine).
 @MainActor
-private func previewModel(_ change: (inout MachineSettings) -> Void = { _ in }) -> AppModel {
-    let model = AppModel(preview: true)
-    var settings = MachineSettings(kind: .pc9821)
+private func previewModel(_ kind: CoreKind = .pc9821,
+                          _ change: (inout MachineSettings) -> Void = { _ in }) -> AppModel {
+    let model = AppModel(preview: true, machineType: kind)
+    var settings = MachineSettings(kind: kind)
     change(&settings)
     model.settingsEditor.loadForPreview(settings)
     return model
@@ -81,6 +82,41 @@ private struct PanePage: View {
     SettingsPreview(.sound, model: previewModel { $0[number: "SNDboard"] = 0x46 })
 }
 #Preview("Drives") { SettingsPreview(.drives) }
+#Preview("Machine, PC-9801") { PanePage(.machine, page: 0, model: previewModel(.pc9801)) }
+#Preview("Machine, PC-9801 2") { PanePage(.machine, page: 1, model: previewModel(.pc9801)) }
+#Preview("Machine, PC-9801 V30") {
+    PanePage(.machine, page: 0, model: previewModel(.pc9801) { settings in
+        var switches = settings[bytes: "DIPswtch"]
+        if switches.count > 2 { switches[2] |= 0x80 }
+        settings[bytes: "DIPswtch"] = switches
+    })
+}
+#Preview("Drives, PC-9801") { PanePage(.drives, page: 0, model: previewModel(.pc9801)) }
+#Preview("Drives, PC-9801 2") { PanePage(.drives, page: 1, model: previewModel(.pc9801)) }
+#Preview("Drives, PC-9801 1.44 MB") {
+    PanePage(.drives, page: 1, model: previewModel(.pc9801) { $0[bool: "USE144FD"] = true })
+}
+#Preview("Advanced, PC-9801 Locked Rows") { SettingsPreview(.advanced, search: "PC-9821", model: previewModel(.pc9801)) }
+#Preview("Open Recent, Other Machine Type") {
+    let model = previewModel()
+    let recents = [
+        DiskBookmark(name: "Game.d88", path: "/Users/Shared/PC-98/Game.d88", kind: .floppy, data: Data(), machine: .pc9801),
+        DiskBookmark(name: "Boot.hdm", path: "/Users/Shared/PC-98/Boot.hdm", kind: .floppy, data: Data()),
+    ]
+    VStack(alignment: .leading) {
+        Menu("Open Recent") {
+            ForEach(recents) { bookmark in
+                RecentImageButton(model: model, bookmark: bookmark) { _ in }
+            }
+        }
+        .fixedSize()
+        ForEach(recents) { bookmark in
+            RecentImageButton(model: model, bookmark: bookmark) { _ in }
+        }
+    }
+    .padding()
+    .frame(width: 360, alignment: .leading)
+}
 #Preview("Drives, Images Not Opened") {
     let model = previewModel()
     model.setHardDiskForPreview("/Users/Shared/PC-98/Imported.hdi", slot: .ide(0), problem: .noAccess)

@@ -14,23 +14,47 @@ import SwiftUI
 @MainActor
 @Observable
 final class MachineSettingsEditor {
-    var settings = MachineSettings(kind: .pc9821)
-    private(set) var applied = MachineSettings(kind: .pc9821)
+    /// The machine type whose settings these are (AppModel.machineType).
+    private(set) var kind: CoreKind
+    var settings: MachineSettings
+    private(set) var applied: MachineSettings
     private(set) var isLoaded = false
+
+    init(kind: CoreKind = .pc9821) {
+        self.kind = kind
+        settings = MachineSettings(kind: kind)
+        applied = MachineSettings(kind: kind)
+    }
+
+    /// What the machine type has (the panes show the rest disabled).
+    var catalog: CoreCatalog { CoreCatalog(kind) }
+
+    /// Another machine type's settings, not loaded yet: all at once, so
+    /// that nothing edited for one machine type is written to the other's
+    /// core (a commit writes nothing until load(_:)).
+    func reset(kind: CoreKind) {
+        isLoaded = false
+        self.kind = kind
+        applied = MachineSettings(kind: kind)
+        settings = applied
+    }
 
     /// Reads the settings from the core, dropping edits not yet written.
     func load(_ session: EmulatorSession) async {
-        guard session.isRunning,
-              let values = try? await session.settings(CoreCatalog(.pc9821).machineSettingsKeys) else { return }
-        applied = MachineSettings(values: values, kind: .pc9821)
+        let kind = kind
+        guard session.isRunning, session.kind == kind,
+              let values = try? await session.settings(CoreCatalog(kind).machineSettingsKeys),
+              kind == self.kind else { return }
+        applied = MachineSettings(values: values, kind: kind)
         settings = applied
         isLoaded = true
     }
 
     #if DEBUG
     /// Previews: settings as if read from the core (the defaults unless
-    /// given).
+    /// given), of values' machine type.
     func loadForPreview(_ values: MachineSettings = MachineSettings(kind: .pc9821)) {
+        kind = values.kind
         applied = values
         settings = values
         isLoaded = true
@@ -112,8 +136,8 @@ final class MachineSettingsEditor {
                 set: { self.settings[number: key] = $0 ? self.settings[number: key] | mask : self.settings[number: key] & ~mask })
     }
 
-    /// Whether this build's core has the setting.
-    static func has(_ key: String) -> Bool {
-        EmulatorCore.settingInfo(key, kind: .pc9821) != nil
+    /// Whether the machine type's core has the setting.
+    func has(_ key: String) -> Bool {
+        catalog.has(key)
     }
 }

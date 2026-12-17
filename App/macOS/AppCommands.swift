@@ -21,7 +21,7 @@ struct AppCommands: Commands {
                 .keyboardShortcut("o")
             Menu("Open Recent") {
                 ForEach(model.bookmarks.recents) { bookmark in
-                    Button(bookmark.name) { openRecent(bookmark) }
+                    RecentImageButton(model: model, bookmark: bookmark) { openRecent($0) }
                 }
                 if !model.bookmarks.recents.isEmpty {
                     Divider()
@@ -85,6 +85,15 @@ struct AppCommands: Commands {
             .disabled(model.isFullScreen)
         }
         CommandMenu("Machine") {
+            // Asks first while a machine runs (AppModel.chooseMachineType).
+            Picker("Machine Type", selection: Binding(get: { model.machineType },
+                                                      set: { model.chooseMachineType($0) })) {
+                ForEach(CoreKind.allCases, id: \.self) { kind in
+                    Text(verbatim: kind.displayName).tag(kind)
+                }
+            }
+            .disabled(!model.machineTypeControlsEnabled)
+            Divider()
             Button(model.isPaused ? "Resume" : "Pause") { model.togglePause() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
                 .disabled(!model.session.isRunning)
@@ -106,7 +115,7 @@ struct AppCommands: Commands {
             Menu("Load State") {
                 ForEach(1...EmulatorLibrary.stateSlotCount, id: \.self) { slot in
                     Button(slotTitle(slot)) { model.loadState(slot: slot) }
-                        .disabled(model.library.stateDate(slot: slot, kind: .pc9821) == nil)
+                        .disabled(model.library.stateDate(slot: slot, kind: model.machineType) == nil)
                 }
             }
             .disabled(!model.session.isRunning)
@@ -212,7 +221,7 @@ struct AppCommands: Commands {
     }
 
     private func slotTitle(_ slot: Int) -> String {
-        if let date = model.library.stateDate(slot: slot, kind: .pc9821) {
+        if let date = model.library.stateDate(slot: slot, kind: model.machineType) {
             return String(localized: "Slot \(slot) – \(date.formatted(date: .abbreviated, time: .shortened))")
         }
         return String(localized: "Slot \(slot) – Empty")

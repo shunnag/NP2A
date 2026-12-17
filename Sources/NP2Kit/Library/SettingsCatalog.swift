@@ -40,7 +40,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
             ["SNDboard", "USEFMGEN", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "volume_V",
              "DAVOLUME", "Seek_Snd", "Seek_Vol", "BEEP_vol", "NBEEPOFS", "SampleHz", "Latencys"]
                 + BoardSection.allCases.flatMap(\.keys)
-        case .drives: DiskSlot.ideTypeKeys + ["IDE_BIOS", "AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC"]
+        case .drives: DiskSlot.ideTypeKeys + ["IDE_BIOS", "AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC", "USE144FD"]
         case .input: ["KEY_MODE", "XSHIFT", "MS_RAPID", "SLOWMOUS", "btn_MODE", "btnRAPID", "GAMEPORT", "ANLG_JOY"]
         case .devices:
             // mpu98mod before sf2_file: the self-test changes the first

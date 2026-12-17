@@ -15,13 +15,37 @@ public struct DiskBookmark: Codable, Sendable, Hashable, Identifiable {
     public var path: String
     public var kind: DiskImageKind
     public var data: Data
+    /// The machine type the image was last opened with (machine), as
+    /// CoreKind's raw value, kept for the PC-9801 machine only: an entry
+    /// without it, as every entry from before there were two machine types,
+    /// is the PC-9821 machine's. Builds from before read the entries as they
+    /// always did (JSONDecoder skips the key they do not know) and drop it
+    /// when they write the list again; a value NP2A does not know reads as
+    /// the PC-9821 machine, so no entry is ever lost over it.
+    var mode: String?
 
-    public init(id: UUID = UUID(), name: String, path: String, kind: DiskImageKind, data: Data) {
+    public init(id: UUID = UUID(), name: String, path: String, kind: DiskImageKind, data: Data,
+                machine: CoreKind = .pc9821) {
         self.id = id
         self.name = name
         self.path = path
         self.kind = kind
         self.data = data
+        self.machine = machine
+    }
+
+    /// The machine type the image was last opened with (recent images; in
+    /// the other lists it says nothing).
+    public var machine: CoreKind {
+        get { mode.flatMap(CoreKind.init(rawValue:)) ?? .pc9821 }
+        set { mode = newValue == .pc9821 ? nil : newValue.rawValue }
+    }
+
+    /// Whether a recent image opens in a machine type without a question:
+    /// it was last opened with that machine type. An image of the other one
+    /// asks first whether to switch (the app's Open Recent).
+    public func opensWithoutAsking(in machine: CoreKind) -> Bool {
+        self.machine == machine
     }
 }
 
@@ -57,7 +81,8 @@ public enum MountSlot: Hashable, Sendable, CustomStringConvertible {
 /// that the sandboxed app can open them again after a relaunch. Also holds
 /// the security-scoped access of every image in use.
 ///
-/// The recent images are shared by both machine types. The mounted images
+/// The recent images are shared by both machine types, each with the
+/// machine type it was last opened with (DiskBookmark.machine). The mounted images
 /// and the bookmarks of files and folders named in np2a.ini (the font file,
 /// the shared folder) belong to one machine type, like the section of
 /// np2a.ini that names them: the PC-9821 machine's under the keys NP2A has
@@ -142,15 +167,19 @@ public final class BookmarkStore {
         return (url, stale)
     }
 
-    public static func bookmark(for url: URL, kind: DiskImageKind) throws -> DiskBookmark {
-        DiskBookmark(name: url.lastPathComponent, path: url.path, kind: kind, data: try makeBookmark(for: url))
+    public static func bookmark(for url: URL, kind: DiskImageKind, machine: CoreKind = .pc9821) throws -> DiskBookmark {
+        DiskBookmark(name: url.lastPathComponent, path: url.path, kind: kind, data: try makeBookmark(for: url),
+                     machine: machine)
     }
 
     // MARK: Recents
 
-    /// Puts url at the top of the recent images.
-    public func addRecent(_ url: URL, kind: DiskImageKind) {
-        guard let bookmark = try? Self.bookmark(for: url, kind: kind) else { return }
+    /// Puts url at the top of the recent images, as opened with machine
+    /// (by default the store's machine type: the one running), replacing
+    /// its entry. The other entries stay, whichever machine type they were
+    /// opened with.
+    public func addRecent(_ url: URL, kind: DiskImageKind, machine: CoreKind? = nil) {
+        guard let bookmark = try? Self.bookmark(for: url, kind: kind, machine: machine ?? self.machine) else { return }
         recents.removeAll { $0.path == bookmark.path }
         recents.insert(bookmark, at: 0)
         if recents.count > Self.maxRecents {
@@ -174,7 +203,8 @@ public final class BookmarkStore {
     }
 
     /// Resolves a recent image and starts access to it (for slot). Returns
-    /// nil when the file is gone (the entry is removed then).
+    /// nil when the file is gone (the entry is removed then). A bookmark
+    /// renewed because the file moved keeps the entry's machine type.
     public func open(_ bookmark: DiskBookmark, for slot: MountSlot) -> URL? {
         guard let (url, stale) = Self.resolve(bookmark) else {
             removeRecent(bookmark)
@@ -182,7 +212,7 @@ public final class BookmarkStore {
         }
         beginAccess(url, for: slot)
         if stale {
-            addRecent(url, kind: bookmark.kind)
+            addRecent(url, kind: bookmark.kind, machine: bookmark.machine)
         }
         return url
     }

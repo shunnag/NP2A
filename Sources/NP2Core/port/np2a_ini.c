@@ -197,9 +197,10 @@ static const INITBL s_items[] = {
 	U8("RASCSI92", INITYPE_BOOL, np2cfg.rascsi92, 0, RESET),
 
 	/* Read at reset by the i286 core only: io/fdc.c sets support144 from it
-	   without SUPPORT_PC9821 and to 1 with it, whatever this says. Hidden in
-	   both: NP2A offers no control for it. */
-	U8("USE144FD", INITYPE_BOOL, np2cfg.usefd144, 0, RESET, FLAGS(HIDDEN | PC9801_ONLY)),
+	   without SUPPORT_PC9821 and to 1 with it, whatever this says. Settings >
+	   Drives offers it in PC-9801 mode (1.44 MB floppy support, the
+	   3.5-inch drives of later PC-9801 models). */
+	U8("USE144FD", INITYPE_BOOL, np2cfg.usefd144, 0, RESET, FLAGS(PC9801_ONLY)),
 	U8("FDDRIVE1", INITYPE_BITMAP, np2cfg.fddequip, 0, RESET),
 	U8("FDDRIVE2", INITYPE_BITMAP, np2cfg.fddequip, 1, RESET),
 	U8("FDDRIVE3", INITYPE_BITMAP, np2cfg.fddequip, 2, RESET),

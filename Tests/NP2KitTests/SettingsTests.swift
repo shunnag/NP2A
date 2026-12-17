@@ -537,7 +537,9 @@ extension BootTests {
             #expect(SettingsPane.sound.resetKeys.contains("SNDboard"))
             let preferenceKeys = SettingsPane.allCases.flatMap(\.preferenceKeys)
             #expect(Set(preferenceKeys).count == preferenceKeys.count)
-            #expect(Set(preferenceKeys) == Set(AppPreferences.Key.allCases).subtracting([.showsStatusBar]))
+            // The status bar is shown or hidden from the View menu; the
+            // machine type is no pane's setting to restore.
+            #expect(Set(preferenceKeys) == Set(AppPreferences.Key.allCases).subtracting([.showsStatusBar, .machineMode]))
         }
 
         /// Every core setting NP2A shows belongs to exactly one pane: all but

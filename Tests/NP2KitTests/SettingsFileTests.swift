@@ -196,7 +196,7 @@ extension BootTests {
             // The same keys are hidden in both machine types (those the
             // PC-9801 core has).
             #expect(Set(hidden) == Set(["biospath", "CPUSPEED", "IDEMWAIT", "MEMCHKMX", "pc9861_j", "STATSAVE",
-                                        "TIMERFIX", "USE_GPIB", "USE144FD", "USETHOOK"].filter(catalog.has)))
+                                        "TIMERFIX", "USE_GPIB", "USETHOOK"].filter(catalog.has)))
             #expect(SettingsFile.exportedKeys(for: kind) == keys.filter { !hidden.contains($0) })
             let text = SettingsFile.export(SettingsFile.exportedKeys(for: kind).map { SettingsFile.Entry($0, "v") }, for: kind)
             for key in keys {

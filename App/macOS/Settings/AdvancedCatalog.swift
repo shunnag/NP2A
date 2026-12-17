@@ -92,7 +92,7 @@ enum AdvancedCatalog {
         case "ExMemory":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("Extended memory", comment: "Advanced setting ExMemory (np2a.ini key)"),
-                          descriptionResource: LocalizedStringResource("Extended memory in MB, read at reset and limited to 4000; it is ignored when DIP switch SW3-8 selects V30 mode. At 256 MB or more, the core also patches the built-in ITF memory check so that it counts the whole amount.", comment: "Description of the advanced setting ExMemory"))
+                          descriptionResource: LocalizedStringResource("Extended memory in MB, read at reset and limited to 4000 (13 in PC-9801 mode); it is ignored when DIP switch SW3-8 selects V30 mode. At 256 MB or more, the core also patches the built-in ITF memory check so that it counts the whole amount.", comment: "Description of the advanced setting ExMemory"))
         case "SYSIOMSK":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("System I/O port mask", comment: "Advanced setting SYSIOMSK (np2a.ini key)"),
@@ -152,11 +152,11 @@ enum AdvancedCatalog {
         case "GRCG_EGC":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("Graphic charger (GRCG/EGC)", comment: "Advanced setting GRCG_EGC (np2a.ini key)"),
-                          descriptionResource: LocalizedStringResource("Chooses the graphic charger: 0 none, 1 GRCG, 2 GRCG+, 3 EGC. NP2A is a PC-9821 build, where the core always uses the EGC and ignores this value, and NP2kai for Windows locks the control in its PC-9821 builds.", comment: "Description of the advanced setting GRCG_EGC"))
+                          descriptionResource: LocalizedStringResource("Chooses the graphic charger: 0 none, 1 GRCG, 2 GRCG+, 3 EGC. In PC-9821 mode the core always uses the EGC and ignores this value, and NP2kai for Windows locks the control in its PC-9821 builds.", comment: "Description of the advanced setting GRCG_EGC"))
         case "color16b":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("16-color board (PC-9801-24)", comment: "Advanced setting color16b (np2a.ini key)"),
-                          descriptionResource: LocalizedStringResource("Installs the 16-color (analog) graphics board. NP2A is a PC-9821 build, where the core always enables the 16-color analog display and ignores this value, and NP2kai for Windows locks the control in its PC-9821 builds.", comment: "Description of the advanced setting color16b"))
+                          descriptionResource: LocalizedStringResource("Installs the 16-color (analog) graphics board. In PC-9821 mode the core always enables the 16-color analog display and ignores this value, and NP2kai for Windows locks the control in its PC-9821 builds.", comment: "Description of the advanced setting color16b"))
         case "BG_COLOR":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("LCD background color", comment: "Advanced setting BG_COLOR (np2a.ini key)"),

@@ -474,6 +474,7 @@ struct LibraryTests {
             p.resume = true
             p.gamepadButtons = GamepadButtonMapping(rawValue: "01 02 02 01")!
             p.gamepadDPad = false
+            p.machineMode = .pc9801
         }
 
         let store = MemoryPreferenceStore()

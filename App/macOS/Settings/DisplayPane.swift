@@ -53,6 +53,10 @@ struct DisplayPane: View {
                 }
                 Toggle("Allow more than 80 columns", isOn: editor.bool("GDCWOVRG"))
                 Toggle("PEGC plane mode", isOn: editor.bool("USEPEGCP"))
+                    .unavailableRow(editor.catalog.availability(of: "USEPEGCP") != .live)
+                if editor.catalog.availability(of: "USEPEGCP") != .live {
+                    MachineTypeNote("Only PC-9821 mode has the PEGC.")
+                }
             } header: {
                 Text("Graphics chips")
             } footer: {
@@ -168,7 +172,14 @@ struct WindowAcceleratorSheet: View {
                 Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
                 Picker("Board", selection: editor.number("CLGDTYPE")) {
                     ForEach(Self.boards, id: \.id) { board in
-                        Text(board.name).tag(board.id)
+                        // The PCI CL-GD5446 needs the PCI bus of PC-9821 mode
+                        // (CoreCatalog.valueAvailability).
+                        if editor.catalog.valueAvailability(board.id, for: "CLGDTYPE") == .needsPC9821 {
+                            Text("\(board.name) (PC-9821 mode only)").tag(board.id)
+                                .selectionDisabled(true)
+                        } else {
+                            Text(board.name).tag(board.id)
+                        }
                     }
                     let current = editor.settings[number: "CLGDTYPE"]
                     if !Self.boards.contains(where: { $0.id == current }) {

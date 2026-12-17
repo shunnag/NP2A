@@ -302,6 +302,7 @@ extension EnvironmentValues {
 /// Windows and the Hard Disk menu name them (IDE #0...#3, SCSI #0...#3; the
 /// np2a.ini keys IDE1TYPE...IDE4TYPE belong to IDE #0...#3), IDE units with
 /// their place on the two IDE channels.
+@MainActor
 enum DiskSlotName {
     static func name(_ slot: DiskSlot) -> String {
         switch slot {
