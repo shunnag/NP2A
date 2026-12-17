@@ -2,22 +2,37 @@
 #
 # Scripts/check-upstream-sources
 #
-# Compares the core build in Package.swift with upstream NP2kai's CMake build
-# of the IA-32 core (np21kai) and fails on any difference that
+# Compares the two core builds in Package.swift with upstream NP2kai's CMake
+# builds of the same configurations and fails on any difference that
 # Scripts/upstream-exclusions.txt does not explain:
 #
-#   - every source of NP2kai_common_sources and NP2kai_ia32_sources (globs
-#     expanded against Vendor/NP2kai) is either compiled (NP2A-UPSTREAM-SOURCES,
-#     NP2A-FMGEN-SOURCES or NP2A-SB16-SOURCES in Package.swift) or excluded
-#     with a reason;
-#   - every compiled upstream source exists and is part of that CMake list or
-#     of an upstream port's list (the core files that ports such as wx and SDL
-#     add themselves, e.g. sound/opna.c);
-#   - every define of NP2kai_common_definitions, NP2kai_ia32_definitions and
-#     NP2kai_LinkBreak_definitions is in NP2A-DEFINES or NP2A-SB16-DEFINES or
+#   ia32 (NP2Core, PC-9821 mode) with np21kai: NP2kai_common_sources and
+#        NP2kai_ia32_sources, NP2kai_common_definitions and
+#        NP2kai_ia32_definitions, NP2kai_ia32_include_dirs;
+#   i286 (NP2Core98, PC-9801 mode) with np2kai (CMake option BUILD_I286):
+#        NP2kai_common_sources and NP2kai_normal_sources,
+#        NP2kai_common_definitions and NP2kai_normal_definitions,
+#        NP2kai_normal_include_dirs.
+#
+# For each of the two:
+#   - every source of its CMake lists (globs expanded against Vendor/NP2kai)
+#     is either compiled (NP2A-UPSTREAM-SOURCES, NP2A-IA32-SOURCES or
+#     NP2A-I286-SOURCES, NP2A-FMGEN-SOURCES or NP2A-SB16-SOURCES in
+#     Package.swift) or excluded with a reason;
+#   - every compiled upstream source exists and is part of those CMake lists
+#     or of an upstream port's list (the core files that ports such as wx and
+#     SDL add themselves, e.g. sound/opna.c);
+#   - every define of its CMake definitions and NP2kai_LinkBreak_definitions
+#     is set (NP2A-DEFINES, NP2A-IA32-DEFINES for ia32, NP2A-SB16-DEFINES) or
 #     dropped with a reason, and every NP2A define not in them is added with
 #     a reason;
-#   - no exclusion entry is stale or contradicts the build;
+#   - its CPU header paths (NP2A-IA32-HEADER-PATHS, NP2A-I286-HEADER-PATHS)
+#     are upstream's include directories of the configuration.
+# And:
+#   - upstream's NP2kai_normal_definitions is still empty: NP2A has no list
+#     of defines for the i286 core alone;
+#   - no exclusion entry is stale (used by neither build) or contradicts a
+#     build;
 #   - NP2KAI_GIT_HASH in port/include/np2a_upstream.h names the submodule HEAD.
 #
 # Usage: Scripts/check-upstream-sources [-v]
@@ -33,7 +48,7 @@ VERBOSE=0
 case "${1:-}" in
 -v) VERBOSE=1 ;;
 "") ;;
--h|--help) sed -n '3,24p' "$0"; exit 0 ;;
+-h|--help) sed -n '3,40p' "$0"; exit 0 ;;
 *) np2a_die "unknown option: $1" ;;
 esac
 
@@ -84,6 +99,7 @@ cmake_items() {
 			sub(/\)[ \t]*$/, "", stmt)
 			gsub(/"/, "", stmt)
 			gsub(/\$\{CMAKE_CURRENT_SOURCE_DIR\}\//, "", stmt)
+			gsub(/\$\{NP2kai_SOURCE_DIR\}\//, "", stmt)
 			sub(/^[ \t]+/, "", stmt)
 			flush()
 		}
@@ -110,20 +126,9 @@ expand() {
 	done
 }
 
-cmake_items NP2kai_common_sources NP2kai_ia32_sources | expand | LC_ALL=C sort -u > "$TMP/cmake.txt"
 # Core files (outside the port directories) that upstream ports list themselves.
 cmake_items NP2kai_SDL_sources NP2kai_WX_sources NP2kai_X_sources NP2kai_libretro_sources \
 	| expand | grep -v -E '^(sdl|wx|x|windows)/' | LC_ALL=C sort -u > "$TMP/portlisted.txt"
-cmake_items NP2kai_common_definitions NP2kai_ia32_definitions NP2kai_LinkBreak_definitions \
-	| cut -f2 | LC_ALL=C sort -u > "$TMP/cmake-defines.txt"
-np2a_sources | LC_ALL=C sort > "$TMP/ours.txt"
-np2a_defines | LC_ALL=C sort -u > "$TMP/our-defines.txt"
-
-[ -s "$TMP/cmake.txt" ] || np2a_die "could not read the source lists of $CMAKE"
-[ -s "$TMP/cmake-defines.txt" ] || np2a_die "could not read the definitions of $CMAKE"
-
-dups="$(uniq -d "$TMP/ours.txt")"
-[ -z "$dups" ] || fail "listed twice in Package.swift: $dups"
 
 # Exclusion entries: "<kind> <item> <reason...>".
 : > "$TMP/excl-src"; : > "$TMP/drop-def"; : > "$TMP/add-def"
@@ -155,59 +160,113 @@ matches_exclusion() {
 	return 1
 }
 
-# 1. Upstream sources: compiled or excluded.
-: > "$TMP/used-patterns"
-while IFS= read -r src; do
-	if grep -qxF "$src" "$TMP/ours.txt"; then
-		if pat="$(matches_exclusion "$src")"; then
-			fail "$src is compiled but excluded by '$pat'"
+# The i286 build has no defines of its own because upstream's has none: the
+# list is set empty and nothing appends to it.
+grep -n 'NP2kai_normal_definitions' "$CMAKE" \
+	| grep -v -E '^[0-9]+:set\(NP2kai_normal_definitions ""\)[[:space:]]*$' \
+	| grep -v -E '^[0-9]+:target_compile_definitions\(NP2kai_base INTERFACE \$\{NP2kai_normal_definitions\}\)[[:space:]]*$' \
+	> "$TMP/normal-defines" || true
+grep -q -E '^set\(NP2kai_normal_definitions ""\)[[:space:]]*$' "$CMAKE" \
+	|| echo "(no empty set(NP2kai_normal_definitions \"\") line)" >> "$TMP/normal-defines"
+if [ -s "$TMP/normal-defines" ]; then
+	fail "upstream's NP2kai_normal_definitions is no longer empty; the i286 core needs a define list of its own: $(tr '\n' ' ' < "$TMP/normal-defines")"
+fi
+
+: > "$TMP/used-patterns"; : > "$TMP/all-cmake-defines"; : > "$TMP/all-our-defines"
+summary=""
+for config in $NP2A_CONFIGS; do
+	case "$config" in
+	ia32) cpu_sources=NP2kai_ia32_sources; cpu_defines=NP2kai_ia32_definitions; cpu_includes=NP2kai_ia32_include_dirs ;;
+	i286) cpu_sources=NP2kai_normal_sources; cpu_defines=NP2kai_normal_definitions; cpu_includes=NP2kai_normal_include_dirs ;;
+	esac
+	C="$TMP/$config"
+	mkdir -p "$C"
+	: > "$C/used"
+	cmake_items NP2kai_common_sources "$cpu_sources" | expand | LC_ALL=C sort -u > "$C/cmake.txt"
+	cmake_items NP2kai_common_definitions "$cpu_defines" NP2kai_LinkBreak_definitions \
+		| cut -f2 | LC_ALL=C sort -u > "$C/cmake-defines.txt"
+	cmake_items "$cpu_includes" | cut -f2 | LC_ALL=C sort -u > "$C/cmake-includes.txt"
+	np2a_sources "$config" | LC_ALL=C sort > "$C/ours.txt"
+	np2a_defines "$config" | LC_ALL=C sort -u > "$C/our-defines.txt"
+	np2a_config_list "$config" HEADER-PATHS | sed 's|^upstream/||' | LC_ALL=C sort -u > "$C/our-includes.txt"
+	cat "$C/cmake-defines.txt" >> "$TMP/all-cmake-defines"
+	cat "$C/our-defines.txt" >> "$TMP/all-our-defines"
+
+	[ -s "$C/cmake.txt" ] || np2a_die "could not read the $config source lists of $CMAKE"
+	[ -s "$C/cmake-defines.txt" ] || np2a_die "could not read the $config definitions of $CMAKE"
+	[ -s "$C/cmake-includes.txt" ] || np2a_die "could not read the $config include directories of $CMAKE"
+
+	dups="$(uniq -d "$C/ours.txt")"
+	[ -z "$dups" ] || fail "$config: listed twice in Package.swift: $dups"
+
+	# 1. Upstream sources: compiled or excluded.
+	while IFS= read -r src; do
+		if grep -qxF "$src" "$C/ours.txt"; then
+			if pat="$(matches_exclusion "$src")"; then
+				fail "$config: $src is compiled but excluded by '$pat'"
+			fi
+			continue
 		fi
-		continue
-	fi
-	if pat="$(matches_exclusion "$src")"; then
-		echo "$pat" >> "$TMP/used-patterns"
-		[ "$VERBOSE" = 0 ] || echo "excluded: $src ($pat)"
-	else
-		fail "upstream source not compiled and not excluded: $src"
-	fi
-done < "$TMP/cmake.txt"
+		if pat="$(matches_exclusion "$src")"; then
+			echo "$pat" >> "$TMP/used-patterns"
+			echo "$pat" >> "$C/used"
+			[ "$VERBOSE" = 0 ] || echo "$config: excluded: $src ($pat)"
+		else
+			fail "$config: upstream source not compiled and not excluded: $src"
+		fi
+	done < "$C/cmake.txt"
 
-# 2. Compiled sources: present upstream and part of an upstream list.
-while IFS= read -r src; do
-	[ -f "$NP2A_UPSTREAM/$src" ] || { fail "compiled source missing upstream: $src"; continue; }
-	if grep -qxF "$src" "$TMP/cmake.txt"; then
-		continue
-	elif grep -qxF "$src" "$TMP/portlisted.txt"; then
-		[ "$VERBOSE" = 0 ] || echo "port-listed: $src"
-	else
-		fail "compiled source not in any upstream CMake list: $src"
-	fi
-done < "$TMP/ours.txt"
+	# 2. Compiled sources: present upstream and part of an upstream list.
+	while IFS= read -r src; do
+		[ -f "$NP2A_UPSTREAM/$src" ] || { fail "$config: compiled source missing upstream: $src"; continue; }
+		if grep -qxF "$src" "$C/cmake.txt"; then
+			continue
+		elif grep -qxF "$src" "$TMP/portlisted.txt"; then
+			[ "$VERBOSE" = 0 ] || echo "$config: port-listed: $src"
+		else
+			fail "$config: compiled source not in the upstream CMake lists of the configuration: $src"
+		fi
+	done < "$C/ours.txt"
 
-# 3. Stale exclusions.
+	# 3. Defines of the configuration.
+	while IFS= read -r d; do
+		if grep -qxF "$d" "$C/our-defines.txt"; then
+			grep -qxF "$d" "$TMP/drop-def" && fail "$config: define $d is set but listed as dropped"
+		elif ! grep -qxF "$d" "$TMP/drop-def"; then
+			fail "$config: upstream define not set and not dropped: $d"
+		fi
+	done < "$C/cmake-defines.txt"
+	while IFS= read -r d; do
+		if grep -qxF "$d" "$C/cmake-defines.txt"; then
+			grep -qxF "$d" "$TMP/add-def" && fail "$config: stale add-define (upstream sets it too): $d"
+			continue
+		fi
+		grep -qxF "$d" "$TMP/add-def" || fail "$config: define not in upstream CMake and not listed as added: $d"
+	done < "$C/our-defines.txt"
+
+	# 4. Header paths of the CPU.
+	if ! cmp -s "$C/cmake-includes.txt" "$C/our-includes.txt"; then
+		fail "$config: CPU header paths ($(tr '\n' ' ' < "$C/our-includes.txt")) differ from upstream's $cpu_includes ($(tr '\n' ' ' < "$C/cmake-includes.txt"))"
+	fi
+
+	n_cmake=$(wc -l < "$C/cmake.txt" | tr -d ' ')
+	n_ours=$(wc -l < "$C/ours.txt" | tr -d ' ')
+	n_excl=$(LC_ALL=C sort -u "$C/used" | wc -l | tr -d ' ')
+	summary="$summary${summary:+; }$config: $n_ours compiled, $n_cmake in upstream CMake, $n_excl exclusion entries in use"
+done
+
+# Entries used by neither build.
 while IFS= read -r pat; do
-	grep -qxF "$pat" "$TMP/used-patterns" || fail "stale exclusion (matches no excluded upstream source): $pat"
+	grep -qxF "$pat" "$TMP/used-patterns" || fail "stale exclusion (matches no source either build leaves out): $pat"
 done < "$TMP/excl-src"
-
-# 4. Defines.
+LC_ALL=C sort -u -o "$TMP/all-cmake-defines" "$TMP/all-cmake-defines"
+LC_ALL=C sort -u -o "$TMP/all-our-defines" "$TMP/all-our-defines"
 while IFS= read -r d; do
-	if grep -qxF "$d" "$TMP/our-defines.txt"; then
-		grep -qxF "$d" "$TMP/drop-def" && fail "define $d is set but listed as dropped"
-	elif ! grep -qxF "$d" "$TMP/drop-def"; then
-		fail "upstream define not set and not dropped: $d"
-	fi
-done < "$TMP/cmake-defines.txt"
-while IFS= read -r d; do
-	grep -qxF "$d" "$TMP/cmake-defines.txt" && continue
-	grep -qxF "$d" "$TMP/add-def" || fail "define not in upstream CMake and not listed as added: $d"
-done < "$TMP/our-defines.txt"
-while IFS= read -r d; do
-	grep -qxF "$d" "$TMP/cmake-defines.txt" || fail "stale drop-define (not an upstream define): $d"
-	grep -qxF "$d" "$TMP/our-defines.txt" && fail "stale drop-define (it is set): $d"
+	grep -qxF "$d" "$TMP/all-cmake-defines" || fail "stale drop-define (not an upstream define of either build): $d"
+	grep -qxF "$d" "$TMP/all-our-defines" && fail "stale drop-define (it is set): $d"
 done < "$TMP/drop-def"
 while IFS= read -r d; do
-	grep -qxF "$d" "$TMP/our-defines.txt" || fail "stale add-define (not set): $d"
-	grep -qxF "$d" "$TMP/cmake-defines.txt" && fail "stale add-define (upstream sets it too): $d"
+	grep -qxF "$d" "$TMP/all-our-defines" || fail "stale add-define (set in neither build): $d"
 done < "$TMP/add-def"
 
 # 5. Upstream revision recorded for the core.
@@ -219,11 +278,8 @@ elif [ "$recorded" != "$head" ]; then
 	fail "np2a_upstream.h records NP2KAI_GIT_HASH \"$recorded\" but Vendor/NP2kai is at $head"
 fi
 
-n_cmake=$(wc -l < "$TMP/cmake.txt" | tr -d ' ')
-n_ours=$(wc -l < "$TMP/ours.txt" | tr -d ' ')
-n_excl=$(LC_ALL=C sort -u "$TMP/used-patterns" | wc -l | tr -d ' ')
 if [ "$FAIL" != 0 ]; then
 	echo "check-upstream-sources: FAILED (see drift lines above)" >&2
 	exit 1
 fi
-echo "check-upstream-sources: OK ($n_ours compiled, $n_cmake in upstream CMake, $n_excl exclusion entries in use, upstream $head)"
+echo "check-upstream-sources: OK ($summary; upstream $head)"

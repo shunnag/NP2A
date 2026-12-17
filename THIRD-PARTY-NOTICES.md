@@ -1,6 +1,6 @@
 # Third-party notices
 
-NP2A自体はMITライセンスです（`LICENSE`を参照）。NP2CoreライブラリはNP2kaiの一部をコンパイルしており、NP2kaiはgitサブモジュール`Vendor/NP2kai`として特定のリビジョンに固定されています。また、`NP2A_MIDI=0`でビルドした場合を除き、NeiroKitのNeiroCore（SoundFontシンセサイザー）もコンパイルします。NeiroKitはgitサブモジュール`Vendor/NeiroKit`として、リリース0.5.0に固定されています。このファイルには、NP2Aのビルドがコンパイルするサードパーティのコードのライセンスを、そのコードに限って記載しています。Package.swiftがコンパイルしないソース（`Scripts/upstream-exclusions.txt`を参照）はここでは扱っておらず、どのNP2Aのバイナリにも含まれていません。
+NP2A自体はMITライセンスです（`LICENSE`を参照）。NP2CoreライブラリはNP2kaiの一部をコンパイルしており、NP2kaiはgitサブモジュール`Vendor/NP2kai`として特定のリビジョンに固定されています。また、`NP2A_MIDI=0`でビルドした場合を除き、NeiroKitのNeiroCore（SoundFontシンセサイザー）もコンパイルします。NeiroKitはgitサブモジュール`Vendor/NeiroKit`として、リリース0.5.0に固定されています。PC-9801モード用のNP2Core98ライブラリは同じNP2kaiのソースをi286 CPUの構成でコンパイルしており、そのi286コア（`i286c`）には下記のNP2 developer teamのライセンス（`LICENSES/LICENSE.TXT`）が適用されます。このファイルには、NP2Aのビルドがコンパイルするサードパーティのコードのライセンスを、そのコードに限って記載しています。Package.swiftがコンパイルしないソース（`Scripts/upstream-exclusions.txt`を参照）はここでは扱っておらず、どのNP2Aのバイナリにも含まれていません。
 
 以下の各ライセンスは、見出しに示したファイルから引用したものです。そのファイルはNP2kaiのツリー内に、NeiroKitの場合は`Vendor/NeiroKit`内にあります。CP932で保存されていたファイルはUTF-8に変換し、行末の空白を削除しましたが、それ以外は原文のままです。`Scripts/check-licenses`は、引用したすべての行がツリーに残っていて、内容が一致していることを確認します。
 
@@ -10,7 +10,9 @@ NP2A itself is under the MIT licence (see `LICENSE`). The NP2Core library
 compiles parts of NP2kai, pinned as the git submodule `Vendor/NP2kai`, and,
 unless built with `NP2A_MIDI=0`, NeiroKit's NeiroCore (a SoundFont
 synthesizer), pinned at its release 0.5.0 as the git submodule
-`Vendor/NeiroKit`. This
+`Vendor/NeiroKit`. The NP2Core98 library, for PC-9801 mode, compiles the
+same NP2kai sources in the i286 configuration; its i286 core (`i286c`) is
+covered by the NP2 developer team's licence below (`LICENSES/LICENSE.TXT`). This
 file lists the licences of the third-party code that the NP2A build compiles,
 and only that code: sources that Package.swift does not compile (see
 `Scripts/upstream-exclusions.txt`) are not covered here and are not in any

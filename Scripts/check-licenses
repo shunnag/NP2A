@@ -2,25 +2,29 @@
 #
 # Scripts/check-licenses
 #
-# Licence hygiene for the NP2A build. Fails when:
+# Licence hygiene for the NP2A build, both core builds included (ia32:
+# NP2Core, i286: NP2Core98). Fails when:
 #
 #   - Package.swift compiles an upstream source on the forbidden list below
 #     (GPL, SoftFloat 2c, "all rights reserved", or code NP2A leaves out) or
 #     inside one of upstream's own submodules (Vendor/NP2kai/.gitmodules);
 #   - a forbidden define is set in Package.swift or in the port sources, or a
-#     define that selects a permissive replacement is missing;
+#     define that selects a permissive replacement is missing (the SoftFloat 3
+#     FPU: the ia32 core only, the i286 core has no FPU);
 #   - THIRD-PARTY-NOTICES.md lacks a line of a licence text it must quote for
 #     what is compiled (NeiroKit's licence is checked when Vendor/NeiroKit is
 #     checked out, and skipped with a note when it is not, as in NP2A_MIDI=0
 #     checkouts), or Notices/fmgen differs from upstream's fmgen readmes;
-#   - a built NP2Core object defines a symbol that only a forbidden upstream
-#     file defines (checked for each object given on the command line, or else
-#     for every NP2Core.o under .build), or an object of a build without the
-#     Sound Blaster 16 emulation (NP2A_SB16=0, recognised by the port's
-#     np2a_built_without_sb16 marker) defines any of its symbols;
+#   - a built core object (NP2Core.o, NP2Core98.o) defines a symbol that
+#     only a forbidden upstream file defines, or an object of a build without
+#     the Sound Blaster 16 emulation (NP2A_SB16=0, recognised by the port's
+#     np2a_built_without_sb16 marker) defines any of its symbols. Checked for
+#     each object file or Products directory given on the command line (a
+#     directory must hold both objects), or else for every directory under
+#     .build that holds either (Scripts/lib/lists.sh np2a_core_objects);
 #   - git tracks ROM, font, sound sample or disk image files.
 #
-# Usage: Scripts/check-licenses [NP2Core.o ...]
+# Usage: Scripts/check-licenses [OBJECT | PRODUCTS-DIR ...]
 # Exit status: 0 clean, 1 violation, 2 setup error.
 
 set -eo pipefail
@@ -28,7 +32,7 @@ set -eo pipefail
 . "$(dirname "$0")/lib/lists.sh"
 np2a_check_tree
 
-case "${1:-}" in -h|--help) sed -n '3,24p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '3,29p' "$0"; exit 0 ;; esac
 
 FAIL=0
 fail() {
@@ -39,8 +43,12 @@ fail() {
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-licenses.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
-np2a_sources > "$TMP/sources"
-{ np2a_defines; np2a_list NOFMGEN-DEFINES; } | sed 's/=.*//' > "$TMP/defines"
+# The sources and defines of both core builds.
+for config in $NP2A_CONFIGS; do
+	np2a_sources "$config"
+	{ np2a_defines "$config"; np2a_list NOFMGEN-DEFINES; } | sed 's/=.*//' > "$TMP/defines.$config"
+done | LC_ALL=C sort -u > "$TMP/sources"
+for config in $NP2A_CONFIGS; do cat "$TMP/defines.$config"; done | LC_ALL=C sort -u > "$TMP/defines"
 
 # ---- 1. forbidden upstream sources (pattern|reason) ------------------------
 cat > "$TMP/forbidden-sources" <<'EOF'
@@ -60,8 +68,7 @@ x/*|X port
 windows/*|Windows port
 win9x/*|Windows port
 i386hax/*|HAXM
-i286c/*|i286 core
-i286x/*|i286 core
+i286x/*|i286 core in x86 inline assembler; NP2A compiles the C one, i286c
 vst3sdk/*|VST3 SDK
 network/*|network is stubbed (SUPPORT_NET, SUPPORT_LGY98 undefined)
 zlib/*|zlib is not used
@@ -85,7 +92,8 @@ done < "$TMP/sources"
 FORBIDDEN_DEFINES="SUPPORT_FPU_DOSBOX SUPPORT_FPU_DOSBOX2 SUPPORT_FPU_SOFTFLOAT
 SUPPORT_TRIDENT_TGUI SUPPORT_LIBCDIO SUPPORT_DEBUGSS SUPPORT_OGG SUPPORT_MP3
 SUPPORT_NVL_IMAGES SUPPORT_NET SUPPORT_LGY98 SUPPORT_PNG"
-REQUIRED_DEFINES="SUPPORT_FPU_SOFTFLOAT3 USE_MAME_BSD"
+REQUIRED_DEFINES="USE_MAME_BSD"
+REQUIRED_IA32_DEFINES="SUPPORT_FPU_SOFTFLOAT3"
 for d in $FORBIDDEN_DEFINES; do
 	if grep -qxF "$d" "$TMP/defines" || grep -qE "\"$d(=[^\"]*)?\"" "$NP2A_ROOT/Package.swift"; then
 		fail "forbidden define $d is set in Package.swift"
@@ -93,8 +101,12 @@ for d in $FORBIDDEN_DEFINES; do
 	hits="$(grep -rlE "^[[:space:]]*#[[:space:]]*define[[:space:]]+$d([[:space:](]|\$)" "$NP2A_CORE/port" "$NP2A_CORE/include" 2>/dev/null || true)"
 	[ -z "$hits" ] || fail "forbidden define $d is set in: $hits"
 done
-for d in $REQUIRED_DEFINES; do
-	grep -qxF "$d" "$TMP/defines" || fail "required define $d is missing from NP2A-DEFINES"
+for config in $NP2A_CONFIGS; do
+	required="$REQUIRED_DEFINES"
+	[ "$config" != ia32 ] || required="$required $REQUIRED_IA32_DEFINES"
+	for d in $required; do
+		grep -qxF "$d" "$TMP/defines.$config" || fail "required define $d is missing from the $config core's defines"
+	done
 done
 
 # ---- 3. notices -------------------------------------------------------------
@@ -187,11 +199,7 @@ while IFS='|' read -r sym where; do
 		|| fail "signature $sym no longer appears in upstream $where; update Scripts/check-licenses"
 done < "$TMP/signatures"
 
-if [ $# -gt 0 ]; then
-	printf '%s\n' "$@" > "$TMP/objects"
-else
-	find "$NP2A_ROOT/.build" -type f -name NP2Core.o 2>/dev/null > "$TMP/objects" || true
-fi
+np2a_core_objects "$@" > "$TMP/objects" || exit 2
 nobj=0
 while IFS= read -r obj; do
 	[ -n "$obj" ] || continue
@@ -217,7 +225,7 @@ while IFS= read -r obj; do
 	fi
 	echo "symbols: ${obj#"$NP2A_ROOT"/} ($fm, $sb)"
 done < "$TMP/objects"
-[ "$nobj" -gt 0 ] || echo "symbols: no NP2Core.o under .build; build first to check symbols"
+[ "$nobj" -gt 0 ] || echo "symbols: no NP2Core.o or NP2Core98.o under .build; build first to check symbols"
 
 # ---- 5. tracked ROM, font and disk image files -----------------------------
 if git -C "$NP2A_ROOT" rev-parse --git-dir > /dev/null 2>&1; then

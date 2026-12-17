@@ -750,9 +750,17 @@ np2a_result np2a_fdd_eject(int drive)
 	return NP2A_OK;
 }
 
+/* SASI/IDE units 0-3 and SCSI 0-3. Without the IDE controller (the i286
+   core) only SASI/IDE units 0 and 1 exist: np2cfg.sasihdd has two entries,
+   and diskdrv_setsxsi() would record nothing for units 2 and 3. */
 static BOOL valid_hdd_slot(np2a_hdd_slot slot)
 {
-	return (((UINT)slot <= 0x03) || (((UINT)slot >= 0x20) && ((UINT)slot <= 0x23))) ? TRUE : FALSE;
+#if defined(SUPPORT_IDEIO)
+	const UINT last = 0x03;
+#else
+	const UINT last = 0x01;
+#endif
+	return (((UINT)slot <= last) || (((UINT)slot >= 0x20) && ((UINT)slot <= 0x23))) ? TRUE : FALSE;
 }
 
 np2a_result np2a_hdd_set(np2a_hdd_slot slot, const char *path)
@@ -885,8 +893,14 @@ np2a_result np2a_cd_get(char *path, size_t path_size)
 	if (drive < 0) {
 		return NP2A_ERROR_STATE;
 	}
+#if defined(SUPPORT_IDEIO)
 	milstr_ncpy(path, np2cfg.idecd[drive], (int)path_size);
 	return NP2A_OK;
+#else
+	/* Without the IDE controller (the i286 core) there is no CD-ROM drive,
+	   so np2a_cd_drive() finds none above. */
+	return NP2A_ERROR_INVALID_ARGUMENT;
+#endif
 }
 
 uint32_t np2a_drive_status(void)

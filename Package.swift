@@ -35,8 +35,10 @@ let withSB16 = Context.environment["NP2A_SB16"] != "0"
 // port, as before. The switch lets the package build without the submodule.
 let withMIDI = Context.environment["NP2A_MIDI"] != "0"
 
-// Upstream core sources, relative to Vendor/NP2kai. Intentional omissions and
-// their reasons are listed in Scripts/upstream-exclusions.txt.
+// Upstream core sources common to both core builds, relative to
+// Vendor/NP2kai: CMakeLists.txt NP2kai_common_sources, plus the core files
+// that upstream lists only under its port source lists. Intentional
+// omissions and their reasons are listed in Scripts/upstream-exclusions.txt.
 // BEGIN NP2A-UPSTREAM-SOURCES
 let upstreamSources: [String] = [
     "calendar.c",
@@ -263,6 +265,19 @@ let upstreamSources: [String] = [
     "wab/cirrus_vga.c",
     "wab/wab.c",
     "wab/wab_rly.c",
+    // core files that upstream lists only under its port source lists
+    "codecnv/textcnv.c",
+    "embed/vramhdl.c",
+    "embed/vrammix.c",
+    "sound/opl3.c",
+    "sound/opna.c",
+]
+// END NP2A-UPSTREAM-SOURCES
+
+// Sources of the IA-32 core (NP2Core, PC-9821 mode): upstream's np21kai
+// configuration, CMakeLists.txt NP2kai_ia32_sources.
+// BEGIN NP2A-IA32-SOURCES
+let ia32Sources: [String] = [
     "debugsub386.c",
     "i386c/cpucore.c",
     "i386c/cpumem.c",
@@ -609,14 +624,28 @@ let upstreamSources: [String] = [
     "i386c/ia32/instructions/sse4/sse4_1.c",
     "i386c/ia32/instructions/sse4/sse4_2.c",
     "i386c/ia32/instructions/sse4a/sse4a.c",
-    // core files that upstream lists only under its port source lists
-    "codecnv/textcnv.c",
-    "embed/vramhdl.c",
-    "embed/vrammix.c",
-    "sound/opl3.c",
-    "sound/opna.c",
 ]
-// END NP2A-UPSTREAM-SOURCES
+// END NP2A-IA32-SOURCES
+
+// Sources of the i286 core (NP2Core98, PC-9801 mode): upstream's np2kai
+// configuration (CMake option BUILD_I286), CMakeLists.txt
+// NP2kai_normal_sources.
+// BEGIN NP2A-I286-SOURCES
+let i286Sources: [String] = [
+    "debugsub.c",
+    "i286c/cpumem.c",
+    "i286c/i286c.c",
+    "i286c/i286c_0f.c",
+    "i286c/i286c_8x.c",
+    "i286c/i286c_ea.c",
+    "i286c/i286c_f6.c",
+    "i286c/i286c_fe.c",
+    "i286c/i286c_mn.c",
+    "i286c/i286c_rp.c",
+    "i286c/i286c_sf.c",
+    "i286c/v30patch.c",
+]
+// END NP2A-I286-SOURCES
 
 // fmgen sources, compiled only when withFmgen is true.
 // BEGIN NP2A-FMGEN-SOURCES
@@ -642,9 +671,9 @@ let sb16Sources: [String] = [
 ]
 // END NP2A-SB16-SOURCES
 
-// Preprocessor defines for the core. Upstream's np21kai set (CMakeLists.txt
-// NP2kai_common_definitions + NP2kai_ia32_definitions) without SUPPORT_PNG
-// (needs libpng).
+// Preprocessor defines of both core builds: upstream's
+// NP2kai_common_definitions without SUPPORT_PNG (needs libpng), and the
+// line-break define of its non-Windows builds (NP2kai_LinkBreak_definitions).
 // BEGIN NP2A-DEFINES
 let coreDefines: [String] = [
     "BIOS_IO_EMULATION",
@@ -684,7 +713,16 @@ let coreDefines: [String] = [
     "USE_MAME_BSD",
     "VAEG_FIX",
     "VERMOUTH_LIB",
-    // upstream NP2kai_ia32_definitions
+    // NP2A port
+    "OSLINEBREAK_LF",
+]
+// END NP2A-DEFINES
+
+// Defines of the IA-32 core only: upstream's NP2kai_ia32_definitions. The
+// i286 core adds none: upstream's NP2kai_normal_definitions is empty, which
+// Scripts/check-upstream-sources checks.
+// BEGIN NP2A-IA32-DEFINES
+let ia32Defines: [String] = [
     "CPUCORE_IA32",
     "IA32_PAGING_EACHSIZE",
     "IA32_REBOOT_ON_PANIC",
@@ -714,10 +752,8 @@ let coreDefines: [String] = [
     "USE_FASTPAGING",
     "USE_VME",
     "SUPPORT_MEMDBG32",
-    // NP2A port
-    "OSLINEBREAK_LF",
 ]
-// END NP2A-DEFINES
+// END NP2A-IA32-DEFINES
 
 // Defines of builds with the Sound Blaster 16 emulation (the default).
 // BEGIN NP2A-SB16-DEFINES
@@ -747,21 +783,52 @@ let noFmgenHeaderPaths: [String] = [
 ]
 // END NP2A-NOFMGEN-HEADER-PATHS
 
-// Header search paths of the core target, relative to Sources/NP2Core. The
-// port's include directory comes first so that its compiler.h and port
-// headers win over anything in the upstream tree.
+// Header search paths of both core targets, relative to the target's
+// directory (Sources/NP2Core, Sources/NP2Core98), followed by those of the
+// core's CPU (CMakeLists.txt NP2kai_ia32_include_dirs and
+// NP2kai_normal_include_dirs). The port's include directory comes first so
+// that its compiler.h and port headers win over anything in the upstream
+// tree.
 // BEGIN NP2A-HEADER-PATHS
 let coreHeaderPaths: [String] = [
     "port/include",
     "upstream",
+]
+// END NP2A-HEADER-PATHS
+
+// BEGIN NP2A-IA32-HEADER-PATHS
+let ia32HeaderPaths: [String] = [
     "upstream/i386c",
     "upstream/i386c/ia32",
 ]
-// END NP2A-HEADER-PATHS
+// END NP2A-IA32-HEADER-PATHS
+
+// BEGIN NP2A-I286-HEADER-PATHS
+let i286HeaderPaths: [String] = [
+    "upstream/i286c",
+]
+// END NP2A-I286-HEADER-PATHS
 
 let defines = coreDefines + (withSB16 ? sb16Defines : []) + (withFmgen ? [] : noFmgenDefines)
     + (withMIDI ? midiDefines : [])
 let headerPaths = (withFmgen ? [] : noFmgenHeaderPaths) + coreHeaderPaths
+
+/// One build of the core: upstream's np21kai (IA-32 CPU, PC-9821 mode) or
+/// np2kai (i286 CPU, PC-9801 mode) configuration of the same sources.
+struct CoreConfiguration {
+    /// Value of NP2A_CORE_VARIANT.
+    var variant: String
+    /// The exported entry function (NP2A_CORE_ENTRY, NP2ACoreEntry.h).
+    var entry: String
+    var sources: [String]
+    var defines: [String]
+    var headerPaths: [String]
+}
+
+let ia32Core = CoreConfiguration(variant: "ia32", entry: "np2a_core_ia32",
+                                 sources: ia32Sources, defines: ia32Defines, headerPaths: ia32HeaderPaths)
+let i286Core = CoreConfiguration(variant: "i286", entry: "np2a_core_i286",
+                                 sources: i286Sources, defines: [], headerPaths: i286HeaderPaths)
 
 func splitDefine(_ define: String) -> (name: String, value: String?) {
     let parts = define.split(separator: "=", maxSplits: 1).map(String.init)
@@ -776,15 +843,17 @@ let silencedWarnings = [
     "unknown-warning-option",
 ]
 
-let coreCSettings: [CSetting] =
-    headerPaths.map { .headerSearchPath($0) } +
-    defines.map { let d = splitDefine($0); return .define(d.name, to: d.value) } +
+func coreCSettings(_ core: CoreConfiguration) -> [CSetting] {
+    (headerPaths + core.headerPaths).map { .headerSearchPath($0) } +
+    (defines + core.defines).map { let d = splitDefine($0); return .define(d.name, to: d.value) } +
     silencedWarnings.map { .disableWarning($0) }
+}
 
-let coreCXXSettings: [CXXSetting] =
-    headerPaths.map { .headerSearchPath($0) } +
-    defines.map { let d = splitDefine($0); return .define(d.name, to: d.value) } +
+func coreCXXSettings(_ core: CoreConfiguration) -> [CXXSetting] {
+    (headerPaths + core.headerPaths).map { .headerSearchPath($0) } +
+    (defines + core.defines).map { let d = splitDefine($0); return .define(d.name, to: d.value) } +
     silencedWarnings.map { .disableWarning($0) }
+}
 
 // Upstream's own submodules (Vendor/NP2kai/.gitmodules: the VST3 SDK and
 // CMake modules) are not needed: NP2A compiles none of their files. A clone
@@ -824,6 +893,56 @@ if withMIDI && !FileManager.default.fileExists(atPath: Context.packageDirectory 
 let midiTestSupport: [Target.Dependency] = withMIDI ? [.product(name: "NeiroTestSupport", package: "NeiroKit")] : []
 let midiSwiftSettings: [SwiftSetting] = withMIDI ? [.define("NP2A_MIDI")] : []
 
+// A core target: the common upstream sources plus those of the core's CPU,
+// the optional fmgen and SB16 sources, and the port layer, with the core's
+// defines and header paths. NP2A_CORE_ENTRY and NP2A_CORE_VARIANT name the
+// entry that port/np2a_entry.c defines.
+//
+// With hidden, every symbol but that entry is hidden
+// (-fvisibility=hidden), and tentative definitions become ordinary ones
+// (-fno-common): the build system links each C target into one relocatable
+// object (clang++ -r), which turns hidden symbols into local ones, so the
+// object exports only the entry and cannot clash with, or silently share
+// state with, the other core (Scripts/check-core-isolation checks it).
+// Without -fno-common, uninitialised globals such as np2cfg would stay
+// common symbols, which the linker merges across objects. unsafeFlags are
+// accepted because the package is used as a root or local package only.
+func coreTarget(name: String, path: String, core: CoreConfiguration, hidden: Bool) -> Target {
+    let entry: [CSetting] = [
+        .define("NP2A_CORE_ENTRY", to: core.entry),
+        .define("NP2A_CORE_VARIANT", to: "\"\(core.variant)\""),
+    ]
+    let entryCXX: [CXXSetting] = [
+        .define("NP2A_CORE_ENTRY", to: core.entry),
+        .define("NP2A_CORE_VARIANT", to: "\"\(core.variant)\""),
+    ]
+    // NP2A.h for the port layer of a target other than NP2Core, whose
+    // public include directory it is.
+    let facade: [CSetting] = name == "NP2Core" ? [] : [.headerSearchPath("../NP2Core/include")]
+    let facadeCXX: [CXXSetting] = name == "NP2Core" ? [] : [.headerSearchPath("../NP2Core/include")]
+    let isolation: [CSetting] = hidden ? [.unsafeFlags(["-fvisibility=hidden", "-fno-common"])] : []
+    let isolationCXX: [CXXSetting] = hidden
+        ? [.unsafeFlags(["-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common"])] : []
+    return .target(
+        name: name,
+        dependencies: withMIDI ? [.product(name: "NeiroCore", package: "NeiroKit")] : [],
+        path: path,
+        exclude: upstreamSubmodules,
+        sources: (upstreamSources + core.sources).map { "upstream/" + $0 }
+            + (withFmgen ? fmgenSources.map { "upstream/" + $0 } : [])
+            + (withSB16 ? sb16Sources.map { "upstream/" + $0 } : [])
+            + ["port"],
+        publicHeadersPath: "include",
+        cSettings: coreCSettings(core) + facade + entry + isolation,
+        cxxSettings: coreCXXSettings(core) + facadeCXX + entryCXX + isolationCXX,
+        linkerSettings: [
+            .linkedFramework("CoreFoundation"),
+            .linkedFramework("CoreGraphics"),
+            .linkedFramework("CoreText"),
+        ]
+    )
+}
+
 let package = Package(
     name: "NP2A",
     platforms: [.macOS("27.3"), .iOS("27.3")],
@@ -833,27 +952,17 @@ let package = Package(
     ],
     dependencies: withMIDI ? [.package(path: "Vendor/NeiroKit")] : [],
     targets: [
-        // The emulator core: upstream NP2kai sources (through the upstream
-        // symlink to Vendor/NP2kai) plus the NP2A port layer. Its only public
-        // header is include/NP2A.h.
-        .target(
-            name: "NP2Core",
-            dependencies: withMIDI ? [.product(name: "NeiroCore", package: "NeiroKit")] : [],
-            path: "Sources/NP2Core",
-            exclude: upstreamSubmodules,
-            sources: upstreamSources.map { "upstream/" + $0 }
-                + (withFmgen ? fmgenSources.map { "upstream/" + $0 } : [])
-                + (withSB16 ? sb16Sources.map { "upstream/" + $0 } : [])
-                + ["port"],
-            publicHeadersPath: "include",
-            cSettings: coreCSettings,
-            cxxSettings: coreCXXSettings,
-            linkerSettings: [
-                .linkedFramework("CoreFoundation"),
-                .linkedFramework("CoreGraphics"),
-                .linkedFramework("CoreText"),
-            ]
-        ),
+        // The PC-9821 core: upstream NP2kai sources (through the upstream
+        // symlink to Vendor/NP2kai) in the IA-32 configuration, plus the NP2A
+        // port layer. Its public headers are include/NP2A.h, the facade, and
+        // include/NP2ACoreEntry.h.
+        coreTarget(name: "NP2Core", path: "Sources/NP2Core", core: ia32Core, hidden: false),
+        // The PC-9801 core: the same sources in the i286 configuration. The
+        // directory holds only symlinks (upstream -> Vendor/NP2kai, port ->
+        // ../NP2Core/port) and an include directory with an empty header;
+        // its sources find NP2A.h in Sources/NP2Core/include. Every symbol
+        // but np2a_core_i286() is hidden, so it links beside NP2Core.
+        coreTarget(name: "NP2Core98", path: "Sources/NP2Core98", core: i286Core, hidden: true),
         // The audio render callback, in C/Objective-C: it runs on the
         // real-time audio thread, where Swift is not supported (AVFAudio's
         // realtime-safe render block is unavailable to Swift).
@@ -870,7 +979,7 @@ let package = Package(
         // presentation, audio output, input, files.
         .target(
             name: "NP2Kit",
-            dependencies: ["NP2Core", "NP2AudioRender"],
+            dependencies: ["NP2Core", "NP2Core98", "NP2AudioRender"],
             path: "Sources/NP2Kit",
             linkerSettings: [
                 .linkedFramework("AVFAudio"),

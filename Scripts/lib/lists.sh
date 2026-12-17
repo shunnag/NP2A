@@ -7,6 +7,11 @@ NP2A_UPSTREAM="$NP2A_ROOT/Vendor/NP2kai"
 # NeiroKit (MIDI output); absent in checkouts built with NP2A_MIDI=0.
 NP2A_NEIROKIT="$NP2A_ROOT/Vendor/NeiroKit"
 NP2A_CORE="$NP2A_ROOT/Sources/NP2Core"
+# The two builds of the core, by the CPU of upstream's configuration: ia32
+# (NP2Core, PC-9821 mode, upstream's np21kai) and i286 (NP2Core98, PC-9801
+# mode, np2kai). The list functions below take one of them and default to
+# ia32.
+NP2A_CONFIGS="ia32 i286"
 
 # np2a_list NAME
 #   Prints the string literals of the array marked
@@ -19,22 +24,92 @@ np2a_list() {
 		| tr -d '"'
 }
 
-# np2a_sources
-#   Prints the upstream sources of the default build: NP2A-UPSTREAM-SOURCES,
+# np2a_config_list CONFIG KIND
+#   Prints the marked array NP2A-<CPU>-KIND of CONFIG (IA32 or I286), or
+#   nothing for a combination that has none (the i286 core has no defines of
+#   its own).
+np2a_config_list() {
+	case "$1/$2" in
+	ia32/*) np2a_list "IA32-$2" ;;
+	i286/DEFINES) ;;
+	i286/*) np2a_list "I286-$2" ;;
+	*) echo "error: unknown core configuration: $1 (one of: $NP2A_CONFIGS)" >&2; return 2 ;;
+	esac
+}
+
+# np2a_sources [CONFIG]
+#   Prints the upstream sources of a core build (default ia32) with fmgen and
+#   SB16 on: NP2A-UPSTREAM-SOURCES, NP2A-IA32-SOURCES or NP2A-I286-SOURCES,
 #   NP2A-FMGEN-SOURCES and NP2A-SB16-SOURCES.
 np2a_sources() {
 	np2a_list UPSTREAM-SOURCES
+	np2a_config_list "${1:-ia32}" SOURCES || return
 	np2a_list FMGEN-SOURCES
 	np2a_list SB16-SOURCES
 }
 
-# np2a_defines
-#   Prints the core defines of the default build: NP2A-DEFINES and
-#   NP2A-SB16-DEFINES. NP2A-MIDI-DEFINES is left out: NP2A_MIDI is read only
-#   by the port layer, never by upstream sources.
+# np2a_defines [CONFIG]
+#   Prints the core defines of a core build (default ia32) with SB16 on:
+#   NP2A-DEFINES, NP2A-IA32-DEFINES for ia32, and NP2A-SB16-DEFINES.
+#   NP2A-MIDI-DEFINES is left out: NP2A_MIDI is read only by the port layer,
+#   never by upstream sources.
 np2a_defines() {
 	np2a_list DEFINES
+	np2a_config_list "${1:-ia32}" DEFINES || return
 	np2a_list SB16-DEFINES
+}
+
+# np2a_header_paths [CONFIG]
+#   Prints the header search paths of a core build (default ia32), relative
+#   to its target directory, in Package.swift's order: NP2A-HEADER-PATHS, then
+#   NP2A-IA32-HEADER-PATHS or NP2A-I286-HEADER-PATHS.
+np2a_header_paths() {
+	np2a_list HEADER-PATHS
+	np2a_config_list "${1:-ia32}" HEADER-PATHS
+}
+
+# np2a_core_objects [PATH...]
+#   Prints the built core objects to check, one per line: NP2Core.o (the
+#   ia32 core) and NP2Core98.o (the i286 core). A PATH that is a file is
+#   printed as it is; a directory (a Products directory of SwiftPM's .build
+#   or of Xcode's DerivedData) must hold both objects. Without a PATH, every
+#   directory under .build that holds either of the two names is used, and
+#   each must hold both. Prints nothing when there is none (not built yet).
+#   Returns 2 with a message naming the directory when one holds only one of
+#   the two: a product of a build from before the second core, to rebuild or
+#   delete.
+np2a_core_objects() {
+	local path dirs dir missing=0
+	if [ $# -gt 0 ]; then
+		for path in "$@"; do
+			if [ -d "$path" ]; then
+				dirs="$dirs$(cd "$path" && pwd)
+"
+			elif [ -f "$path" ]; then
+				echo "$path"
+			else
+				echo "error: no such object or directory: $path" >&2
+				return 2
+			fi
+		done
+	else
+		dirs="$(find "$NP2A_ROOT/.build" -type f \( -name NP2Core.o -o -name NP2Core98.o \) 2>/dev/null \
+			| sed 's|/[^/]*$||' | LC_ALL=C sort -u)"
+	fi
+	while IFS= read -r dir; do
+		[ -n "$dir" ] || continue
+		for path in NP2Core.o NP2Core98.o; do
+			if [ -f "$dir/$path" ]; then
+				echo "$dir/$path"
+			else
+				echo "error: $dir has no $path; each Products directory must hold both core objects (NP2Core.o and NP2Core98.o): rebuild it, or delete a stale one" >&2
+				missing=1
+			fi
+		done
+	done <<EOF
+$dirs
+EOF
+	[ "$missing" = 0 ] || return 2
 }
 
 # np2a_die MESSAGE
@@ -49,7 +124,8 @@ np2a_check_tree() {
 	[ -f "$NP2A_NEIROKIT/Package.swift" ] \
 		|| echo "note: Vendor/NeiroKit is not checked out (git submodule update --init Vendor/NeiroKit); only NP2A_MIDI=0 builds work" >&2
 	local n
-	for n in UPSTREAM-SOURCES FMGEN-SOURCES SB16-SOURCES DEFINES SB16-DEFINES MIDI-DEFINES NOFMGEN-DEFINES HEADER-PATHS NOFMGEN-HEADER-PATHS; do
+	for n in UPSTREAM-SOURCES IA32-SOURCES I286-SOURCES FMGEN-SOURCES SB16-SOURCES DEFINES IA32-DEFINES SB16-DEFINES \
+		MIDI-DEFINES NOFMGEN-DEFINES HEADER-PATHS IA32-HEADER-PATHS I286-HEADER-PATHS NOFMGEN-HEADER-PATHS; do
 		[ -n "$(np2a_list "$n")" ] || np2a_die "marked array NP2A-$n missing or empty in Package.swift"
 	done
 }

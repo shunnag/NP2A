@@ -5,9 +5,9 @@
 # Derives the contract between the upstream NP2kai core and the NP2A port
 # layer, empirically:
 #
-#   1. compiles every upstream source listed in Package.swift (default
-#      configuration, fmgen and SB16 on) with the core's defines and header
-#      paths, but without any port implementation file;
+#   1. compiles every upstream source listed in Package.swift for the ia32
+#      core (NP2Core; default configuration, fmgen and SB16 on) with its
+#      defines and header paths, but without any port implementation file;
 #   2. links the objects into a throw-away dylib with undefined symbols left
 #      for dynamic lookup, against the system libraries the core target links;
 #   3. writes the symbols that remain undefined (what the port must provide),
@@ -54,8 +54,8 @@ FLAGS="$WORK/flags.rsp"
 	echo "-O0"
 	echo "-w"
 	echo "-MD"
-	np2a_list HEADER-PATHS | while read -r p; do echo "-I$NP2A_CORE/$p"; done
-	np2a_defines | while read -r d; do echo "-D$d"; done
+	np2a_header_paths ia32 | while read -r p; do echo "-I$NP2A_CORE/$p"; done
+	np2a_defines ia32 | while read -r d; do echo "-D$d"; done
 } > "$FLAGS.new"
 if [ -f "$FLAGS" ] && cmp -s "$FLAGS" "$FLAGS.new"; then
 	rm -f "$FLAGS.new"
@@ -88,7 +88,7 @@ export -f compile_one
 export WORK FLAGS CLANG NP2A_UPSTREAM NEWEST_HEADER
 
 SOURCES="$WORK/sources.txt"
-np2a_sources > "$SOURCES"
+np2a_sources ia32 > "$SOURCES"
 echo "port-contract: compiling $(wc -l < "$SOURCES" | tr -d ' ') upstream sources ($JOBS jobs)" >&2
 if ! xargs -P "$JOBS" -n 1 bash -c 'compile_one "$1"' _ < "$SOURCES"; then
 	np2a_die "some upstream sources failed to compile (see above)"

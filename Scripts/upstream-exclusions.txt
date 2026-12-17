@@ -1,20 +1,23 @@
 # Scripts/upstream-exclusions.txt
 #
-# Differences between the NP2A core build (Package.swift) and upstream NP2kai's
-# CMake build of the IA-32 core, each with its reason. Read by
-# Scripts/check-upstream-sources; anything not explained here is drift.
+# Differences between the two NP2A core builds (Package.swift) and upstream
+# NP2kai's CMake builds of the same configurations, each with its reason: the
+# ia32 core (NP2Core) against np21kai, the i286 core (NP2Core98) against
+# np2kai (CMake option BUILD_I286). Read by Scripts/check-upstream-sources,
+# which applies every entry to both builds; an entry neither build uses is
+# stale, and anything not explained here is drift.
 #
 # Format: <kind> <item> <reason...>
 #   exclude      a source path or shell pattern, relative to Vendor/NP2kai,
-#                from NP2kai_common_sources / NP2kai_ia32_sources that is not
-#                compiled
+#                from NP2kai_common_sources / NP2kai_ia32_sources /
+#                NP2kai_normal_sources that is not compiled
 #   drop-define  a define from NP2kai_common_definitions /
 #                NP2kai_ia32_definitions / NP2kai_LinkBreak_definitions that
-#                is not set
+#                is not set (NP2kai_normal_definitions is empty)
 #   add-define   a define NP2A sets that those lists do not have
 #
 # Not compared, because the upstream CMake keeps them out of the core lists:
-# i286 (NP2kai_normal_sources), HAXM (i386hax), network (NP2kai_Network_sources,
+# HAXM (i386hax), network (NP2kai_Network_sources,
 # SUPPORT_NET and SUPPORT_LGY98 stay undefined), tick count and thread helpers
 # (np2_tickcount.c, np2_thread.c: the port provides GETTICK and runs no
 # threads), and the per-port sources and defines of sdl, wx, x and windows.

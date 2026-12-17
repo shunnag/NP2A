@@ -1127,3 +1127,13 @@ public final class EmulatorCore {
         return String(decoding: bytes, as: UTF8.self)
     }
 }
+
+// MARK: The PC-9801 core (test hook)
+
+extension EmulatorCore {
+    /// The function table of the PC-9801 core (NP2Core98: upstream's np2kai
+    /// configuration, i286 CPU), which the package links beside the PC-9821
+    /// core that EmulatorCore drives. Nothing in NP2Kit uses it yet; the
+    /// tests start it through this table (NP2ACoreEntry.h).
+    static var pc9801CoreTable: np2a_core_api { np2a_core_i286().pointee }
+}

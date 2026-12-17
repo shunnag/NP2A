@@ -143,12 +143,13 @@ MIDI出力（MIDIボードの出力を、NeiroKitのSoundFontシンセサイザ�
 - `Vendor/NP2kai`：手を加えていないgitサブモジュールとしての、アップストリームのNP2kai。絶対に編集しないでください。
 - `Vendor/NeiroKit`：手を加えていないgitサブモジュールとしてのNeiroKit（MIDI出力のSoundFontシンセサイザー。NP2CoreはそのNeiroCoreライブラリを使います）。絶対に編集しないでください。
 - `Sources/NP2Core`：コアのライブラリターゲット。`upstream`はサブモジュールへのシンボリックリンク、`port`はNP2Aの移植レイヤ（MIDIボードの出力先は`port/np2a_midi.c`）、`include/NP2A.h`はSwiftが使う唯一のインターフェイスであるCのファサードです。
+- `Sources/NP2Core98`：PC-9801モード用の2つ目のコアのライブラリターゲット。同じアップストリームのソースと移植レイヤ（`upstream`と`port`はNP2Coreと同じ場所へのシンボリックリンク）を、アップストリームのnp2kai構成（i286 CPU）でコンパイルします。エントリ関数`np2a_core_i286`（`Sources/NP2Core/include/NP2ACoreEntry.h`）以外のシンボルを隠しているため、NP2Coreと同じバイナリにリンクできます（`Scripts/check-core-isolation`を参照）。アプリではまだ使っていません。
 - `Sources/NP2AudioRender`：リアルタイムのオーディオレンダリングブロック（C。Swiftはリアルタイムのオーディオスレッドでは実行できないため）。
 - `Sources/NP2Kit`：クロスプラットフォームのランタイム。`Core`（ファサードのラッパー）、`Session`（エミュレーションスレッド、ペーシング、フレームストア）、`Presentation`（MetalレンダラとSwiftUIの画面ビュー）、`Audio`、`Input`（キーボード、マウス、ゲームコントローラ）、`Library`（ROMフォルダ、ブックマーク、設定）。
 - `Sources/np2a-headless`：ヘッドレスのコマンドラインツール（macOS）。
 - `App/macOS`、`NP2A.xcodeproj`：Macアプリ。`App/macOS/*.icon`はアプリのアイコン（Icon Composerのファイル）、`App/macOS/Assets.xcassets/LegacyIcons`は実行中のDockで使う、各アイコンのライトとダークの静止画（`.icns`）です。
 - `Tests/NP2KitTests`：パッケージのテスト（Swift Testing）。
-- `Scripts`：アップストリームへの追従、ライセンス、設定の対応表、メニューの対応表のチェック。
+- `Scripts`：アップストリームへの追従、ライセンス、2つのコアの分離、設定の対応表、メニューの対応表のチェック。
 - `Notices/fmgen`：fmgenのライセンスのreadmeとNP2kaiの注記。fmgenの求めに従い、変更せずに同梱しています。
 - `Docs/port-contract.txt`：移植レイヤが提供しなければならないものの一覧（生成されたもの）。
 - `Docs/settings-map.tsv`：Windows版とNP2Aの各設定をどこで設定できるか（`Scripts/check-settings-map`を参照）。

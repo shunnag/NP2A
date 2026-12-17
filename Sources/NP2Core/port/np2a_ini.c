@@ -27,11 +27,17 @@
 #include <np2.h>
 #include <ini.h>
 
-#if !defined(SUPPORT_IDEIO) || !defined(SUPPORT_SCSI) || !defined(SUPPORT_LARGE_MEMORY) || \
-	!defined(SUPPORT_WAB) || !defined(SUPPORT_CL_GD5430) || !defined(SUPPORT_PCI) || \
-	!defined(SUPPORT_GPIB) || !defined(SUPPORT_VGA_MODEX) || \
-	!defined(SUPPORT_SMPU98) || !defined(SUPPORT_FAST_MEMORYCHECK) || !defined(SUPPORT_GAMEPORT) || \
+#if !defined(SUPPORT_SCSI) || \
+	!defined(SUPPORT_WAB) || !defined(SUPPORT_CL_GD5430) || \
+	!defined(SUPPORT_GPIB) || \
+	!defined(SUPPORT_SMPU98) || !defined(SUPPORT_FAST_MEMORYCHECK) || \
 	!defined(SUPPORT_HOSTDRV) || !defined(SUPPORT_STATSAVE)
+#error "np2a_ini.c: the settings table assumes the feature set of Package.swift"
+#endif
+/* The IA-32 core's features (upstream's NP2kai_ia32_definitions). The i286
+   core (NP2Core98) has none of them; the table leaves out their rows there. */
+#if defined(CPUCORE_IA32) && (!defined(SUPPORT_IDEIO) || !defined(SUPPORT_LARGE_MEMORY) || \
+	!defined(SUPPORT_PCI) || !defined(SUPPORT_VGA_MODEX) || !defined(SUPPORT_GAMEPORT))
 #error "np2a_ini.c: the settings table assumes the feature set of Package.swift"
 #endif
 
@@ -88,7 +94,15 @@ static const INITBL s_items[] = {
 	U32("clk_mult", INITYPE_UINT32, np2cfg.multiple, 0, RESET, RANGE(1, 2048)),
 	ARGH8("DIPswtch", np2cfg.dipsw, RESET, HOOK(DIPSW), FLAGS(GUEST)),
 	ARGH8("MEMswtch", np2cfg.memsw, RESET, HOOK(MEMSW), FLAGS(GUEST)),
+#if defined(SUPPORT_LARGE_MEMORY)
 	U16("ExMemory", INITYPE_UINT16, np2cfg.EXTMEM, 0, RESET, RANGE(0, MEMORY_MAXSIZE)),
+#else
+	/* The i286 core: an 8-bit field, and the core uses at most 13 MB
+	   (pccore.c). A larger file value is clamped to 13 before it is stored,
+	   not cut to 8 bits; upstream's PFMAX row (windows/ini.cpp) clamps too,
+	   but to MEMORY_MAXSIZE (230). */
+	U8("ExMemory", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.EXTMEM, 13, RESET, RANGE(0, 13)),
+#endif
 	U8("ITF_WORK", INITYPE_BOOL, np2cfg.ITF_WORK, 0, RESET),
 	U8("USERAM_D", INITYPE_BOOL, np2cfg.useram_d, 0, RESET),
 	U8("USE_BIOS", INITYPE_BOOL, np2cfg.usebios, 0, RESET),
@@ -127,6 +141,9 @@ static const INITBL s_items[] = {
 
 	STR("HDD1FILE", np2cfg.sasihdd[0], RESET, FLAGS(PATH)),
 	STR("HDD2FILE", np2cfg.sasihdd[1], RESET, FLAGS(PATH)),
+#if defined(SUPPORT_IDEIO)
+	/* Without the IDE controller (the i286 core) there are two units, and
+	   np2cfg.sasihdd has two entries. */
 	STR("HDD3FILE", np2cfg.sasihdd[2], RESET, FLAGS(PATH)),
 	STR("HDD4FILE", np2cfg.sasihdd[3], RESET, FLAGS(PATH)),
 	U8("IDE1TYPE", INITYPE_UINT8, np2cfg.idetype[0], 0, RESET, RANGE(0, 2)),
@@ -140,6 +157,7 @@ static const INITBL s_items[] = {
 	U32("IDEWWAIT", INITYPE_UINT32, np2cfg.idewwait, 0, RESET, RANGE(0, 100000000)),
 	/* No reader in the core. */
 	U32("IDEMWAIT", INITYPE_UINT32, np2cfg.idemwait, 0, RESET, FLAGS(HIDDEN)),
+#endif
 	U8("USECDECC", INITYPE_BOOL, np2cfg.usecdecc, 0, LIVE),
 	U8("CDDTSKIP", INITYPE_BOOL, np2cfg.cddtskip, 0, LIVE),
 	STR("SCSIHDD0", np2cfg.scsihdd[0], RESET, FLAGS(PATH)),
@@ -235,8 +253,10 @@ static const INITBL s_items[] = {
 #if defined(SUPPORT_FMGEN) && !defined(NP2A_WITHOUT_FMGEN)
 	U8("USEFMGEN", INITYPE_BOOL, np2cfg.usefmgen, 0, RESET),
 #endif
+#if defined(SUPPORT_GAMEPORT)
 	U8("GAMEPORT", INITYPE_BOOL, np2cfg.gameport, 0, RESET),
 	U8("ANLG_JOY", INITYPE_BOOL, np2cfg.analogjoy, 0, LIVE),
+#endif
 
 	U8("btnRAPID", INITYPE_BOOL, np2cfg.BTN_RAPID, 0, LIVE),
 	U8("btn_MODE", INITYPE_BOOL, np2cfg.BTN_MODE, 0, LIVE),
@@ -270,7 +290,9 @@ static const INITBL s_items[] = {
 	U8("CLGDFCUR", INITYPE_BOOL, np2cfg.gd5430fakecur, 0, RESET),
 	U8("GDMELOFS", INITYPE_UINT8, np2cfg.gd5430melofs, 0, RESET),
 	U8("GANBBSEX", INITYPE_BOOL, np2cfg.ga98nb_bigscrn_ex, 0, RESET),
+#if defined(SUPPORT_VGA_MODEX)
 	U8("USEMODEX", INITYPE_BOOL, np2cfg.usemodex, 0, RESET),
+#endif
 
 	U8("pc9861_e", INITYPE_BOOL, np2cfg.pc9861enable, 0, RESET),
 	ARGH8("pc9861_s", np2cfg.pc9861sw, RESET),
@@ -284,9 +306,11 @@ static const INITBL s_items[] = {
 	U8("GPIBMODE", INITYPE_UINT8, np2cfg.gpibmode, 0, RESET),
 	U8("GPIBADDR", INITYPE_UINT8, np2cfg.gpibaddr, 0, RESET, RANGE(0, 30)),
 	U8("GPIBEXIO", INITYPE_UINT8, np2cfg.gpibexio, 0, RESET),
+#if defined(SUPPORT_PCI)
 	U8("USE98PCI", INITYPE_BOOL, np2cfg.usepci, 0, RESET),
 	U8("PCI_PCMC", INITYPE_UINT8, np2cfg.pci_pcmc, 0, RESET, RANGE(0, 2)),
 	U8("P_BIOS32", INITYPE_BOOL, np2cfg.pci_bios32, 0, RESET),
+#endif
 
 	U8("calendar", INITYPE_BOOL, np2cfg.calendar, 0, LIVE),
 	S64("CAL_VOFS", INITYPE_SINT64, np2cfg.cal_vofs, 0, RESET, FLAGS(GUEST)),

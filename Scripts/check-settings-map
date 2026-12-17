@@ -19,7 +19,9 @@
 #     settings and are left out;
 #   - every key of NP2A's table (s_items in Sources/NP2Core/port/np2a_ini.c,
 #     the keys of optional features included) is the NP2A key of exactly one
-#     row, and every NP2A key a row names exists;
+#     row, and every NP2A key a row names exists. A key may have one entry
+#     per branch of an #if (ExMemory: a 16-bit field in the ia32 core, an
+#     8-bit one in the i286 core) when the entries agree on HIDDEN;
 #   - rows of section NP2A are the keys Windows does not have;
 #   - the Windows exposure is "hidden(PFRO)" exactly for the read-only (PFRO)
 #     keys of s_IniItems: these are what "hidden" means;
@@ -126,20 +128,54 @@ LC_ALL=C sort -u "$TMP/windows-all" > "$TMP/windows"
 dup="$(cut -f1,2 "$TMP/windows" | LC_ALL=C uniq -d)"
 [ -z "$dup" ] || np2a_die "keys both read-only and writable: $dup"
 
-# NP2A's table: "NP2A<TAB>key<TAB>hidden".
+# NP2A's table: "NP2A<TAB>key<TAB>hidden". Each entry is read with its place
+# in the #if blocks around it ("group.branch/" per level), so that a key
+# listed in two branches of one #if, which no build compiles together,
+# counts once.
 LC_ALL=C awk '
 index($0, "INITBL s_items[") { p = 1; next }
 p && /^};/ { exit }
+p && /^[ \t]*#[ \t]*if/ { depth++; group[depth] = ++groups; branch[depth] = 0; next }
+p && /^[ \t]*#[ \t]*(elif|else)/ { branch[depth]++; next }
+p && /^[ \t]*#[ \t]*endif/ { depth--; next }
 p && /^[ \t]*\/\// { next }
 p && match($0, /^[ \t]*[A-Z0-9]+\("[^"]*"/) {
 	key = substr($0, RSTART, RLENGTH)
 	sub(/^[ \t]*[A-Z0-9]+\("/, "", key)
 	sub(/"$/, "", key)
-	print "NP2A\t" key "\t" (($0 ~ /FLAGS\([^)]*HIDDEN/) ? 1 : 0)
-}' "$PORT" | LC_ALL=C sort > "$TMP/port"
-[ -s "$TMP/port" ] || np2a_die "no entries found in s_items ($PORT)"
-dup="$(cut -f2 "$TMP/port" | LC_ALL=C uniq -d)"
-[ -z "$dup" ] || np2a_die "keys listed twice in $PORT: $dup"
+	place = ""
+	for (i = 1; i <= depth; i++) place = place group[i] "." branch[i] "/"
+	print "NP2A\t" key "\t" (($0 ~ /FLAGS\([^)]*HIDDEN/) ? 1 : 0) "\t" place
+}' "$PORT" > "$TMP/port-entries"
+[ -s "$TMP/port-entries" ] || np2a_die "no entries found in s_items ($PORT)"
+# Two entries of a key are exclusive when, at the first level where their
+# places differ, they are in different branches of the same #if.
+LC_ALL=C awk -F '\t' -v dupfile="$TMP/port-dup" '
+function exclusive(a, b,   x, y, nx, ny, i, gx, gy) {
+	nx = split(a, x, "/"); ny = split(b, y, "/")
+	for (i = 1; i <= nx && i <= ny; i++) {
+		if (x[i] == y[i]) continue
+		split(x[i], gx, "."); split(y[i], gy, ".")
+		return x[i] != "" && y[i] != "" && gx[1] == gy[1] && gx[2] != gy[2]
+	}
+	return 0
+}
+{
+	n = ++count[$2]
+	hidden[$2, n] = $3; place[$2, n] = $4
+	if (n == 1) order[++keys] = $2
+}
+END {
+	for (k = 1; k <= keys; k++) {
+		key = order[k]
+		for (i = 1; i <= count[key]; i++) for (j = i + 1; j <= count[key]; j++) {
+			if (!exclusive(place[key, i], place[key, j])) print key " (listed twice)" > dupfile
+			else if (hidden[key, i] != hidden[key, j]) print key " (HIDDEN in one #if branch only)" > dupfile
+		}
+		print "NP2A\t" key "\t" hidden[key, 1]
+	}
+}' "$TMP/port-entries" | LC_ALL=C sort > "$TMP/port"
+[ ! -s "$TMP/port-dup" ] || np2a_die "keys listed twice in $PORT: $(LC_ALL=C sort -u "$TMP/port-dup" | tr '\n' ' ')"
 
 if [ "$LIST" = 1 ]; then
 	cat "$TMP/windows" "$TMP/port"

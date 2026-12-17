@@ -8,7 +8,8 @@
  * (IDS_CPU_*). Those files carry no licence header of their own and are
  * covered by upstream's LICENSES/LICENSE.TXT (BSD 3-clause, the Neko Project
  * II developer team), quoted in THIRD-PARTY-NOTICES.md. The values are the
- * CPU_* macros of upstream's i386c/ia32/cpu.h, not copied numbers.
+ * CPU_* macros of upstream's i386c/ia32/cpu.h, not copied numbers. The i286
+ * core (NP2Core98) has no CPUID and therefore no presets.
  *
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
  */
@@ -20,6 +21,8 @@
 
 #include <pccore.h>
 #include <cpucore.h>
+
+#if defined(CPUCORE_IA32)
 
 typedef struct {
 	const char *name;
@@ -233,3 +236,44 @@ np2a_result np2a_cpu_preset_apply(size_t index)
 	np2cfg.cpu_brandid = p->brandid;
 	return NP2A_OK;
 }
+
+#else /* !CPUCORE_IA32 */
+
+size_t np2a_cpu_preset_count(void)
+{
+	return 0;
+}
+
+const char *np2a_cpu_preset_name(size_t index)
+{
+	(void)index;
+	return NULL;
+}
+
+np2a_result np2a_cpu_preset_cpuid(size_t index, np2a_cpuid *cpuid)
+{
+	(void)index;
+	if (cpuid != NULL) {
+		memset(cpuid, 0, sizeof(*cpuid));
+	}
+	return NP2A_ERROR_INVALID_ARGUMENT;
+}
+
+int np2a_cpu_preset_match(const np2a_cpuid *v)
+{
+	(void)v;
+	return -1;
+}
+
+int np2a_cpu_preset_current(void)
+{
+	return -1;
+}
+
+np2a_result np2a_cpu_preset_apply(size_t index)
+{
+	(void)index;
+	return NP2A_ERROR_INVALID_ARGUMENT;
+}
+
+#endif /* CPUCORE_IA32 */

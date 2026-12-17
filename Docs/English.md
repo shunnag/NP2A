@@ -514,6 +514,13 @@ switches at their defaults (the app always has MIDI output).
   submodule; `port` holds the NP2A port layer (the MIDI boards' output is
   `port/np2a_midi.c`); `include/NP2A.h` is the C facade, the only interface
   Swift uses.
+- `Sources/NP2Core98`: the second core library target, for PC-9801 mode. It
+  compiles the same upstream sources and port layer (`upstream` and `port`
+  are symlinks to the same places as NP2Core's) in upstream's np2kai
+  configuration (i286 CPU). All its symbols but the entry function
+  `np2a_core_i286` (`Sources/NP2Core/include/NP2ACoreEntry.h`) are hidden,
+  so it links into the same binary as NP2Core (see
+  `Scripts/check-core-isolation`). The app does not use it yet.
 - `Sources/NP2AudioRender`: the real-time audio render block (C; Swift cannot
   run on the real-time audio thread).
 - `Sources/NP2Kit`: the cross-platform runtime: `Core` (facade wrapper),
@@ -526,7 +533,8 @@ switches at their defaults (the app always has MIDI output).
   holds each icon's static light and dark pictures (`.icns`) for the Dock
   tile of the running app.
 - `Tests/NP2KitTests`: the package tests (Swift Testing).
-- `Scripts`: upstream-tracking, licence, settings-map and menu-map checks.
+- `Scripts`: upstream-tracking, licence, core-isolation, settings-map and
+  menu-map checks.
 - `Notices/fmgen`: fmgen's licence readme and NP2kai's notes, shipped
   unmodified as fmgen requires.
 - `Docs/port-contract.txt`: generated list of what the port layer must provide.
