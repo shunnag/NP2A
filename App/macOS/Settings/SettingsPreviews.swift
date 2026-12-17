@@ -14,7 +14,7 @@ import SwiftUI
 @MainActor
 private func previewModel(_ change: (inout MachineSettings) -> Void = { _ in }) -> AppModel {
     let model = AppModel(preview: true)
-    var settings = MachineSettings.defaults
+    var settings = MachineSettings(kind: .pc9821)
     change(&settings)
     model.settingsEditor.loadForPreview(settings)
     return model

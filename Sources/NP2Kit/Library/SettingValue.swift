@@ -8,12 +8,13 @@
 /// (format_value in Sources/NP2Core/port/np2a_ini.c), so that values the app
 /// writes compare equal to values the core reports: "true" and "false",
 /// decimal numbers, lower-case hexadecimal padded to the setting's width,
-/// and space-separated two-digit hexadecimal bytes.
+/// and space-separated two-digit hexadecimal bytes. The format of a key is
+/// the same in both machine types (CoreCatalog.sharedInfo).
 public enum SettingValue {
     /// value in the core's format for key; a value that does not parse is
     /// returned unchanged (np2a_setting_set rejects it).
     public static func normalized(_ value: String, for key: String) -> String {
-        guard let info = EmulatorCore.settingInfo(key) else { return value }
+        guard let info = CoreCatalog.sharedInfo(key) else { return value }
         let trimmed = value.trimmingCharacters(in: .whitespaces)
         switch info.kind {
         case .bool:
@@ -37,7 +38,7 @@ public enum SettingValue {
     /// The number a value of key holds (hexadecimal for HEX settings).
     public static func number(_ value: String, for key: String) -> Int? {
         let trimmed = value.trimmingCharacters(in: .whitespaces)
-        if EmulatorCore.settingInfo(key)?.kind == .hex {
+        if CoreCatalog.sharedInfo(key)?.kind == .hex {
             return UInt64(trimmed, radix: 16).map { Int(truncatingIfNeeded: $0) }
         }
         return Int(trimmed)
@@ -46,18 +47,18 @@ public enum SettingValue {
     /// A number in the format of key: decimal, or hexadecimal padded to the
     /// setting's width.
     public static func format(number: Int, for key: String) -> String {
-        guard let info = EmulatorCore.settingInfo(key), info.kind == .hex else { return String(number) }
+        guard let info = CoreCatalog.sharedInfo(key), info.kind == .hex else { return String(number) }
         let digits = String(UInt64(truncatingIfNeeded: number), radix: 16)
         let width = max(info.size * 2, 1)
         return digits.count >= width ? digits : String(repeating: "0", count: width - digits.count) + digits
     }
 
-    /// A value of key, other than value, that the core takes: the other
-    /// boolean, another choice, the next number in range, another first
-    /// byte, another text. For tests and the self-test, which change every
-    /// setting of a pane.
-    public static func alternative(to value: String, for key: String) -> String? {
-        guard let info = EmulatorCore.settingInfo(key) else { return nil }
+    /// A value of key, other than value, that a machine type's core takes:
+    /// the other boolean, another choice, the next number in its range,
+    /// another first byte, another text; nil for a key the core lacks. For
+    /// tests and the self-test, which change every setting of a pane.
+    public static func alternative(to value: String, for key: String, kind: CoreKind) -> String? {
+        guard let info = CoreCatalog(kind).info(key) else { return nil }
         if key == "pc_model" {
             return value.uppercased() == "VM" ? "VX" : "VM"
         }

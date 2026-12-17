@@ -7,12 +7,20 @@
 
 import Foundation
 
-/// Settings files in np2a.ini's form. Export writes the machine settings as
-/// np2a.ini holds them, under [NP2A]. Import reads such a file, or an ini file
-/// of NP2kai for Windows (np2kai.ini, a VM configuration: its
-/// [NekoProject21] section), and sets every key NP2A has through the core,
-/// which checks each value (np2a_setting_set): a value it does not take is
-/// reported, not applied.
+/// Settings files in np2a.ini's form. Export writes one machine type's
+/// settings as np2a.ini holds them, under its section ([NP2A] for the
+/// PC-9821 machine, [NP2A.PC9801] for the PC-9801 one). Import reads such a
+/// file, or an ini file of NP2kai for Windows (np2kai.ini, a VM
+/// configuration: its [NekoProject21] section for the PC-9821 build,
+/// [NekoProjectII] for the PC-9801 one), and sets every key the machine
+/// type's core has through the core, which checks each value
+/// (np2a_setting_set): a value it does not take is reported, not applied.
+///
+/// A file never mixes machine types: an import reads only the sections of
+/// the machine type it goes to ([NP2A] and [NekoProject21] for the PC-9821
+/// machine, [NP2A.PC9801] and [NekoProjectII] for the PC-9801 one), as
+/// their defaults and ranges differ (ExMemory, SYSIOMSK) and a backup of
+/// np2a.ini holds both (machineTypes(in:)).
 ///
 /// Not every key is taken as it is. Paths (the font file, hard disk images)
 /// name files on the computer that wrote the file and are imported only when
@@ -24,11 +32,22 @@ import Foundation
 /// Windows keys NP2A keeps as preferences of its own (the joypad buttons, the
 /// D-pad, resume) are imported into them (Plan.preferences).
 public enum SettingsFile {
-    /// The section NP2A writes, and the ones NP2kai for Windows writes
-    /// (np21.exe, the PC-9821 build, and np2.exe, the PC-9801 one: ini.cpp).
+    /// The sections NP2A writes, one per machine type (CoreKind
+    /// .settingsSection), and the ones NP2kai for Windows writes (np21.exe,
+    /// the PC-9821 build, and np2.exe, the PC-9801 one: ini.cpp).
     public static let section = "NP2A"
+    public static let pc9801Section = "NP2A.PC9801"
     public static let windowsSection = "NekoProject21"
     public static let windowsPC9801Section = "NekoProjectII"
+
+    /// The sections of a machine type, NP2A's own first: where several have
+    /// a key, the first wins.
+    public static func sections(for kind: CoreKind) -> [String] {
+        switch kind {
+        case .pc9821: [section, windowsSection]
+        case .pc9801: [pc9801Section, windowsPC9801Section]
+        }
+    }
 
     /// The keys of the shared folder (Hostdrv).
     public static let sharedFolderKeys: Set<String> = ["use_hdrv", "hdrvroot", "hdrv_acc"]
@@ -78,17 +97,17 @@ public enum SettingsFile {
 
     // MARK: Export
 
-    /// The settings an export writes: every one np2a.ini holds but the
-    /// hidden ones (biospath, and keys nothing in the core reads), which an
-    /// import does not take.
-    public static var exportedKeys: [String] {
-        EmulatorCore.settingKeys.filter { !(EmulatorCore.settingInfo($0)?.hidden ?? true) }
+    /// The settings an export of a machine type writes: every one its section
+    /// of np2a.ini holds but the hidden ones (biospath, and keys nothing in
+    /// the core reads), which an import does not take.
+    public static func exportedKeys(for kind: CoreKind) -> [String] {
+        CoreCatalog(kind).exportedKeys
     }
 
     /// The text of an exported file: one key=value line a setting, in the
-    /// order given, under [NP2A], as np2a.ini has them.
-    public static func export(_ entries: [Entry]) -> String {
-        var text = "[\(section)]\n"
+    /// order given, under the machine type's section, as np2a.ini has them.
+    public static func export(_ entries: [Entry], for kind: CoreKind) -> String {
+        var text = "[\(kind.settingsSection)]\n"
         for entry in entries {
             text += "\(entry.key)=\(entry.value)\n"
         }
@@ -118,13 +137,49 @@ public enum SettingsFile {
         return String(data: data, encoding: .shiftJIS)
     }
 
-    /// The entries of the [NP2A], [NekoProject21] and [NekoProjectII]
-    /// sections, in the reverse order, so that [NP2A] wins where several
+    /// The entries of a machine type's sections (sections(for:)): those of
+    /// NP2kai for Windows', then NP2A's own, so that NP2A's wins where both
     /// have a key (and the last line where a section repeats one); nil when
-    /// the text has none of them. Lines are parsed as the core's ini reader
-    /// does: "key=value", spaces around both trimmed, comments (; or #) and
-    /// other sections skipped.
-    public static func entries(in text: String) -> [Entry]? {
+    /// neither holds an entry. The sections of the other machine type are
+    /// never read. Lines are parsed as the core's ini reader does:
+    /// "key=value", spaces around both trimmed, comments (; or #) and other
+    /// sections skipped; keys are spelt as the machine type's core spells
+    /// them, matched in any case.
+    public static func entries(in text: String, for kind: CoreKind) -> [Entry]? {
+        let sections = parse(text)
+        let names = Self.sections(for: kind)
+        guard names.contains(where: { sections[$0] != nil }) else { return nil }
+        let catalog = CoreCatalog(kind)
+        let preferences = Dictionary(preferenceKeys.map { ($0.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
+        var merged: [Entry] = []
+        var index: [String: Int] = [:]
+        for name in names.reversed() {
+            for entry in sections[name] ?? [] {
+                let canonical = catalog.canonicalKey(entry.key) ?? CoreCatalog.universalKey(entry.key)
+                    ?? preferences[entry.key.lowercased()] ?? entry.key
+                let normalized = Entry(canonical, entry.value)
+                if let at = index[canonical] {
+                    merged[at] = normalized
+                } else {
+                    index[canonical] = merged.count
+                    merged.append(normalized)
+                }
+            }
+        }
+        return merged
+    }
+
+    /// The machine types a file holds settings of: those whose sections
+    /// (sections(for:)) hold an entry.
+    public static func machineTypes(in text: String) -> Set<CoreKind> {
+        let sections = parse(text)
+        return Set(CoreKind.allCases.filter { kind in self.sections(for: kind).contains { sections[$0] != nil } })
+    }
+
+    /// The entries of every section NP2A reads, by section name (as
+    /// sections(for:) spells it); sections without an entry are absent.
+    private static func parse(_ text: String) -> [String: [Entry]] {
+        let known = CoreKind.allCases.flatMap { sections(for: $0) }
         var sections: [String: [Entry]] = [:]
         var current: String?
         for rawLine in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
@@ -134,8 +189,7 @@ public enum SettingsFile {
             if line.hasPrefix("[") {
                 if let end = line.firstIndex(of: "]") {
                     let name = line[line.index(after: line.startIndex)..<end].trimmingCharacters(in: .whitespaces)
-                    current = [section, windowsSection, windowsPC9801Section]
-                        .first { $0.caseInsensitiveCompare(name) == .orderedSame }
+                    current = known.first { $0.caseInsensitiveCompare(name) == .orderedSame }
                 } else {
                     current = nil
                 }
@@ -147,25 +201,7 @@ public enum SettingsFile {
             guard !key.isEmpty else { continue }
             sections[current, default: []].append(Entry(key, value))
         }
-        guard !sections.isEmpty else { return nil }
-        // Keys are matched as the core's ini reader matches them, in any case.
-        let known = Dictionary((EmulatorCore.settingKeys + preferenceKeys).map { ($0.lowercased(), $0) },
-                                   uniquingKeysWith: { a, _ in a })
-        var merged: [Entry] = []
-        var index: [String: Int] = [:]
-        for name in [windowsPC9801Section, windowsSection, section] {
-            for entry in sections[name] ?? [] {
-                let canonical = known[entry.key.lowercased()] ?? entry.key
-                let normalized = Entry(canonical, entry.value)
-                if let at = index[canonical] {
-                    merged[at] = normalized
-                } else {
-                    index[canonical] = merged.count
-                    merged.append(normalized)
-                }
-            }
-        }
-        return merged
+        return sections
     }
 
     /// What an import does with a file's entries.
@@ -184,12 +220,16 @@ public enum SettingsFile {
         public var preferences: [Entry] = []
         /// Keys NP2A does not have, and hidden ones: never set.
         public var unknown: [String] = []
+        /// Keys the other machine type has but this one's core lacks (the IDE
+        /// settings in the PC-9801 machine): skipped.
+        public var absent: [String] = []
         /// Keys whose values are the current ones already.
         public var unchanged: [String] = []
     }
 
-    /// Sorts entries against the current settings.
-    public static func plan(_ entries: [Entry], current: [String: String]) -> Plan {
+    /// Sorts entries against the current settings of a machine type.
+    public static func plan(_ entries: [Entry], current: [String: String], for kind: CoreKind) -> Plan {
+        let catalog = CoreCatalog(kind)
         var plan = Plan()
         var shared: [Entry] = []
         for entry in entries {
@@ -197,7 +237,15 @@ public enum SettingsFile {
                 plan.preferences.append(entry)
                 continue
             }
-            guard let info = EmulatorCore.settingInfo(entry.key), !info.hidden else {
+            guard let info = catalog.info(entry.key) else {
+                if let shared = CoreCatalog.sharedInfo(entry.key), !shared.hidden {
+                    plan.absent.append(entry.key)
+                } else {
+                    plan.unknown.append(entry.key)
+                }
+                continue
+            }
+            guard !info.hidden else {
                 plan.unknown.append(entry.key)
                 continue
             }

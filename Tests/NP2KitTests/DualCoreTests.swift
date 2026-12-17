@@ -37,28 +37,34 @@ extension BootTests {
             for kind in CoreKind.allCases {
                 let api = kind.api.pointee
                 #expect(api.api_version == NP2A_API_VERSION)
-                #expect(EmulatorCore.apiVersion(kind: kind) == EmulatorCore.apiVersion)
+                #expect(EmulatorCore.apiVersion(kind: kind) == Int(NP2A_API_VERSION))
                 #expect(String(cString: api.variant) == (kind == .pc9821 ? "ia32" : "i286"))
                 #expect(api.core_kind_get() == (kind == .pc9821 ? NP2A_CORE_PC9821 : NP2A_CORE_PC9801))
                 #expect(CoreKind(api: kind.api) == kind)
                 #expect(!api.is_initialized())
+                // One build: the same optional features and NP2kai version.
                 for feature in CoreFeature.allCases {
-                    #expect(EmulatorCore.hasFeature(feature, kind: kind) == EmulatorCore.hasFeature(feature))
+                    #expect(EmulatorCore.hasFeature(feature, kind: kind) == EmulatorCore.hasFeature(feature, kind: .pc9821))
                 }
-                #expect(EmulatorCore.coreVersion(kind: kind) == EmulatorCore.coreVersion)
+                #expect(EmulatorCore.coreVersion(kind: kind) == EmulatorCore.coreVersion(kind: .pc9821))
+                // CoreCatalog holds what the core's table says.
+                let catalog = CoreCatalog(kind)
+                #expect(catalog.keys == EmulatorCore.settingKeys(kind: kind))
+                #expect(catalog.cpuPresets == EmulatorCore.cpuPresets(kind: kind))
+                for key in catalog.keys {
+                    #expect(catalog.info(key) == EmulatorCore.settingInfo(key, kind: kind), "\(key)")
+                    #expect(catalog.defaultValue(key) == EmulatorCore.settingDefault(key, kind: kind), "\(key)")
+                }
             }
             #expect(EmulatorCore.activeKind == nil)
-            // The metadata statics without a kind are the PC-9821 core's.
-            #expect(EmulatorCore.settingKeys(kind: .pc9821) == EmulatorCore.settingKeys)
-            #expect(EmulatorCore.cpuPresets(kind: .pc9821) == EmulatorCore.cpuPresets)
-            #expect(EmulatorCore.settingDefault("ExMemory", kind: .pc9821) == EmulatorCore.settingDefault("ExMemory"))
-            #expect(EmulatorCore.settingInfo("ExMemory", kind: .pc9821) == EmulatorCore.settingInfo("ExMemory"))
             // The PC-9801 core's table has its own settings: fewer of them
             // (no IDE, PCI or large memory), all known to the PC-9821 core.
             let keys98 = EmulatorCore.settingKeys(kind: .pc9801)
+            let keys21 = EmulatorCore.settingKeys(kind: .pc9821)
             #expect(!keys98.isEmpty)
-            #expect(keys98.count < EmulatorCore.settingKeys.count)
-            #expect(Set(keys98).isSubset(of: Set(EmulatorCore.settingKeys)))
+            #expect(keys98.count < keys21.count)
+            #expect(Set(keys98).isSubset(of: Set(keys21)))
+            #expect(CoreCatalog.allKeys == keys21)
             #expect(EmulatorCore.settingInfo("HDD3FILE", kind: .pc9801) == nil)
             #expect(EmulatorCore.settingInfo("HDD3FILE", kind: .pc9821) != nil)
         }
@@ -178,6 +184,119 @@ extension BootTests {
             }
             #expect(got == min(1024, available))
             #expect(EmulatorCore.audioAvailable == available - got)
+        }
+
+        /// [D6] A saved state of the other machine type is refused, in both
+        /// directions, before anything is read into the machine
+        /// (MachineTypeMismatch); the core's own check (statsave_check)
+        /// refuses it as well when called directly. The machine runs on as it
+        /// was and the file is left as it is.
+        @Test(arguments: [(CoreKind.pc9821, CoreKind.pc9801), (.pc9801, .pc9821)])
+        func stateOfTheOtherMachineTypeIsRefused(saved: CoreKind, loading: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let image = base.appending(path: "boot.hdm")
+            try TestDisks.writeBootFloppy(to: image, message: Self.message(saved))
+            let state = base.appending(path: "other.np2s")
+            do {
+                let core = try Self.makeCore(saved, base: base)
+                try core.insertFloppy(drive: 0, url: image)
+                core.run(frames: 300)
+                try core.saveState(to: state)
+            }
+            #expect(EmulatorCore.machineType(ofStateAt: state) == saved)
+            let kept = try Data(contentsOf: state)
+
+            let core = try Self.makeCore(loading, base: base)
+            core.run(frames: 30)
+            func snapshot() throws -> [UInt8] {
+                try core.readMemory(address: 0xA0000, count: 0x2000) + core.readMemory(address: 0x400, count: 0x200)
+            }
+            let before = try snapshot()
+            #expect(throws: MachineTypeMismatch(expected: loading, found: saved)) { try core.loadState(from: state) }
+            #expect(try snapshot() == before)
+            #expect(core.frameCount == 30)
+            let result = state.withUnsafeFileSystemRepresentation { core.api.pointee.state_load($0!) }
+            #expect(result == NP2A_ERROR_FAILED)
+            #expect(try snapshot() == before)
+            #expect(core.frameCount == 30)
+            #expect(core.pollMessage() == nil)
+            core.run(frames: 5)
+            #expect(core.frameCount == 35)
+            #expect(try Data(contentsOf: state) == kept)
+
+            // Its own machine type takes it.
+            let own = state.deletingLastPathComponent().appending(path: "own.np2s")
+            try core.saveState(to: own)
+            #expect(EmulatorCore.machineType(ofStateAt: own) == loading)
+            try core.loadState(from: own)
+        }
+
+        /// machineType(ofStateAt:) places only complete states: a missing
+        /// file, other data, a bare header or a state cut short is nobody's,
+        /// and goes to the core, which refuses what is not a state without
+        /// touching the machine.
+        @Test(arguments: CoreKind.allCases) func undecidedStateFiles(kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try Self.makeCore(kind, base: base)
+            core.run(frames: 30)
+            let state = base.appending(path: "state.np2s")
+            try core.saveState(to: state)
+            let data = try Data(contentsOf: state)
+            #expect(EmulatorCore.machineType(ofStateAt: state) == kind)
+            #expect(EmulatorCore.machineType(ofStateAt: base.appending(path: "missing.np2s")) == nil)
+            let cases: [(String, Data)] = [
+                ("text", Data("not a state".utf8)),
+                ("header", data.prefix(48)),
+                ("half", data.prefix(data.count / 2)),
+                ("all but the end", data.dropLast(8)),
+            ]
+            for (name, bytes) in cases {
+                let url = base.appending(path: "\(name).np2s")
+                try bytes.write(to: url)
+                #expect(EmulatorCore.machineType(ofStateAt: url) == nil, "\(name)")
+            }
+            let before = try core.readMemory(address: 0xA0000, count: 0x2000)
+            #expect(throws: EmulatorError.failed) { try core.loadState(from: base.appending(path: "text.np2s")) }
+            #expect(try core.readMemory(address: 0xA0000, count: 0x2000) == before)
+            #expect(core.frameCount == 30)
+        }
+
+        /// The PC-9801 machine's hard disk slots (two SASI units and SCSI
+        /// IDs 0-3) take new images of each format NP2A creates as the
+        /// PC-9821 machine's IDE and SCSI slots do: a reset opens an image
+        /// without a message, or does not open it and says so.
+        @Test func hardDisksMountAsInThePC9821Machine() throws {
+            var opened: [CoreKind: [String]] = [:]
+            for kind in CoreKind.allCases {
+                let base = try BootTests.makeBaseDirectory()
+                defer { try? FileManager.default.removeItem(at: base) }
+                let core = try Self.makeCore(kind, base: base)
+                core.run(frames: 2)
+                while core.pollMessage() != nil {}
+                for (name, slot) in [("first", DiskSlot.ide(0)), ("second", .ide(1)), ("scsi0", .scsi(0)), ("scsi3", .scsi(3))] {
+                    if kind == .pc9821 && slot == .ide(1) { continue }    // the CD-ROM drive
+                    #expect(CoreCatalog(kind).hardDiskSlots.contains(slot))
+                    for format in NewHardDiskFormat.allCases {
+                        let url = base.appending(path: "\(name).\(format.fileExtension)")
+                        try EmulatorCore.createHardDisk(at: url, format: format, sizeMB: 5)
+                        try core.setHardDisk(slot, url: url)
+                        core.reset()
+                        core.run(frames: 2)
+                        var messages: [EmulatorMessage] = []
+                        while let message = core.pollMessage() { messages.append(message) }
+                        let inUse = try core.imagesInUse().contains { URL(fileURLWithPath: $0.path).lastPathComponent == url.lastPathComponent }
+                        #expect(messages.isEmpty == inUse, "\(kind) \(name) \(format): \(messages)")
+                        if inUse { opened[kind, default: []].append("\(name == "second" ? "first" : name) \(format)") }
+                        try core.setHardDisk(slot, url: nil)
+                        try FileManager.default.removeItem(at: url)
+                    }
+                }
+            }
+            let pc9801 = Set(opened[.pc9801] ?? [])
+            #expect(pc9801 == Set(opened[.pc9821] ?? []), "PC-9801: \(opened[.pc9801] ?? []), PC-9821: \(opened[.pc9821] ?? [])")
+            #expect(pc9801.contains("first nhd") && pc9801.contains("first hdi") && pc9801.contains("scsi0 nhd") && pc9801.contains("scsi0 hdi"), "\(pc9801)")
         }
 
         /// With no core running, the instance-less input and audio calls do

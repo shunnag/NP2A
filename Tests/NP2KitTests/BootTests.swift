@@ -28,11 +28,11 @@ struct BootTests {
         return url
     }
 
-    static func makeCore(base: URL) throws -> EmulatorCore {
+    static func makeCore(base: URL, kind: CoreKind = .pc9821) throws -> EmulatorCore {
         var configuration = EmulatorConfiguration(baseDirectory: base)
         configuration.deterministic = true
         configuration.sampleRate = 44100
-        return try EmulatorCore(configuration: configuration)
+        return try EmulatorCore(configuration: configuration, kind: kind)
     }
 
     /// Runs frames, draining the audio queue after each one like an audio
@@ -60,10 +60,10 @@ struct BootTests {
         return (total, hash)
     }
 
-    @Test func bootsWithoutROMs() throws {
+    @Test(arguments: CoreKind.allCases) func bootsWithoutROMs(kind: CoreKind) throws {
         let base = try Self.makeBaseDirectory()
         defer { try? FileManager.default.removeItem(at: base) }
-        let core = try Self.makeCore(base: base)
+        let core = try Self.makeCore(base: base, kind: kind)
 
         var hashes: [UInt64] = []
         let frames = 360
@@ -117,10 +117,10 @@ struct BootTests {
         #expect(big[(rest * 2)...].allSatisfy { $0 == 0 })
     }
 
-    @Test func inputAndResetDoNotCrash() throws {
+    @Test(arguments: CoreKind.allCases) func inputAndResetDoNotCrash(kind: CoreKind) throws {
         let base = try Self.makeBaseDirectory()
         defer { try? FileManager.default.removeItem(at: base) }
-        let core = try Self.makeCore(base: base)
+        let core = try Self.makeCore(base: base, kind: kind)
         var hashes: [UInt64] = []
         _ = Self.run(core, frames: 60, frameHashes: &hashes)
 
@@ -146,7 +146,7 @@ struct BootTests {
         }
 
         // Settings access
-        #expect(EmulatorCore.settingKeys.contains("clk_mult"))
+        #expect(EmulatorCore.settingKeys(kind: kind).contains("clk_mult"))
         let multiplier = try #require(core.setting("clk_mult"))
         #expect(UInt32(multiplier) != nil)
         try core.setSetting("BEEP_vol", to: "2")
@@ -155,14 +155,14 @@ struct BootTests {
         #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("no-such-key", to: "1") }
         try core.saveSettings()
         let ini = try String(contentsOf: base.appendingPathComponent("np2a.ini"), encoding: .utf8)
-        #expect(ini.contains("[NP2A]"))
+        #expect(ini.contains("[\(kind.settingsSection)]\n"))
         #expect(ini.contains("BEEP_vol=2"))
     }
 
-    @Test func stateSaveAndLoadRoundTrips() throws {
+    @Test(arguments: CoreKind.allCases) func stateSaveAndLoadRoundTrips(kind: CoreKind) throws {
         let base = try Self.makeBaseDirectory()
         defer { try? FileManager.default.removeItem(at: base) }
-        let core = try Self.makeCore(base: base)
+        let core = try Self.makeCore(base: base, kind: kind)
 
         // Save during the memory check, while the screen still changes.
         var hashes: [UInt64] = []
@@ -171,6 +171,7 @@ struct BootTests {
         try core.saveState(to: stateURL)
         let size = try FileManager.default.attributesOfItem(atPath: stateURL.path)[.size] as? Int ?? 0
         #expect(size > 0)
+        #expect(EmulatorCore.machineType(ofStateAt: stateURL) == kind)
 
         var first: [UInt64] = []
         _ = EmulatorCore.audioAvailable
@@ -193,11 +194,11 @@ struct BootTests {
         }
     }
 
-    @Test func deterministicAcrossRuns() throws {
+    @Test(arguments: CoreKind.allCases) func deterministicAcrossRuns(kind: CoreKind) throws {
         func oneRun() throws -> (frames: [UInt64], audio: UInt64) {
             let base = try Self.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try Self.makeCore(base: base)
+            let core = try Self.makeCore(base: base, kind: kind)
             var hashes: [UInt64] = []
             let audio = Self.run(core, frames: 300, frameHashes: &hashes)
             return (hashes, audio.hash)

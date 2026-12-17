@@ -144,11 +144,17 @@ struct ScriptTests {
 
     @Test func hardDiskAttachOrder() {
         // Defaults (IDE2TYPE is the CD-ROM drive).
-        #expect(DiskSlot.attachOrder(ideTypes: ["1", "2", "1", "1"]) ==
+        #expect(DiskSlot.attachOrder(ideTypes: ["1", "2", "1", "1"], kind: .pc9821) ==
                 [.ide(0), .ide(2), .ide(3), .scsi(0), .scsi(1), .scsi(2), .scsi(3)])
-        #expect(DiskSlot.attachOrder(ideTypes: ["2", "1", "0", "1"]) ==
+        #expect(DiskSlot.attachOrder(ideTypes: ["2", "1", "0", "1"], kind: .pc9821) ==
                 [.ide(1), .ide(3), .scsi(0), .scsi(1), .scsi(2), .scsi(3)])
-        #expect(DiskSlot.attachOrder(ideTypes: []).prefix(3) == [.ide(0), .ide(2), .ide(3)])
+        #expect(DiskSlot.attachOrder(ideTypes: [], kind: .pc9821).prefix(3) == [.ide(0), .ide(2), .ide(3)])
+        // The PC-9801 machine has no IDE types: the two SASI units, then SCSI.
+        let pc9801: [DiskSlot] = [.ide(0), .ide(1), .scsi(0), .scsi(1), .scsi(2), .scsi(3)]
+        #expect(DiskSlot.attachOrder(ideTypes: ["2", "2", "2", "2"], kind: .pc9801) == pc9801)
+        #expect(CoreCatalog(.pc9801).attachOrder(ideTypes: []) == pc9801)
+        #expect(CoreCatalog(.pc9801).hardDiskSlots == pc9801)
+        #expect(CoreCatalog(.pc9821).hardDiskSlots.count == 8)
     }
 
     @Test func toneDivisors() {

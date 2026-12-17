@@ -157,7 +157,7 @@ final class AppModel {
     private(set) var hardDisks: [DiskSlot: String] = [:]
     /// Configured IDE unit types (IDE1TYPE...IDE4TYPE, also applied at a
     /// reset). Read by refreshDrives().
-    private(set) var ideTypes = MachineSettings().ideTypes
+    private(set) var ideTypes = MachineSettings(kind: .pc9821).ideTypes
     /// Configured hard disk images NP2A cannot open (refreshDrives()).
     private(set) var hardDiskProblems: [DiskSlot: HardDiskProblem] = [:]
     /// Images the core could not open at the last start or reset, by slot
@@ -192,11 +192,11 @@ final class AppModel {
             preferences = AppPreferences(store: MemoryPreferenceStore())
             library = EmulatorLibrary(baseDirectory: FileManager.default.temporaryDirectory
                 .appending(path: "NP2A-preview", directoryHint: .isDirectory))
-            bookmarks = BookmarkStore(defaults: MemoryPreferenceStore(), keyPrefix: "NP2A-preview")
+            bookmarks = BookmarkStore(defaults: MemoryPreferenceStore(), keyPrefix: "NP2A-preview", machine: .pc9821)
         } else {
             preferences = AppPreferences()
             library = EmulatorLibrary.standard()
-            bookmarks = BookmarkStore()
+            bookmarks = BookmarkStore(machine: .pc9821)
         }
         input = InputController(mapping: KeyMapping(layout: .ansi))
         gamepad = GamepadInput(mode: .joystick)
@@ -228,7 +228,7 @@ final class AppModel {
         }
         // Resume: a state kept at the last quit is loaded once the machine
         // has started (not in previews or the self-test).
-        let resumeFile = library.resumeFile
+        let resumeFile = library.resumeFile(kind: .pc9821)
         let resuming = !isPreview && preferences.resume && resumeFile.exists
         if !isPreview && !resuming {
             // (What a quit interrupted while saving, or a state not to use.)
@@ -244,7 +244,7 @@ final class AppModel {
         do {
             // To resume, the machine waits for the state: run from a reset, it
             // could write to the disks the state uses before it is loaded.
-            try await session.start(configuration: library.configuration(),
+            try await session.start(configuration: library.configuration(for: .pc9821), kind: .pc9821,
                                     audio: AudioOutput.Options(volume: Float(preferences.volume),
                                                                isMuted: preferences.isMuted),
                                     paused: resuming)
@@ -309,7 +309,7 @@ final class AppModel {
             post(Notice(title: String(localized: "Resumed"),
                         message: String(localized: "The machine continues where it stopped."), isError: false,
                         symbol: "play.circle"))
-        case .discarded, .imagesChanged:
+        case .discarded, .imagesChanged, .otherMachineType:
             if !resumeOnlyFloppies.isEmpty {
                 for drive in resumeOnlyFloppies {
                     try? await session.ejectFloppy(drive: drive)
@@ -429,11 +429,11 @@ final class AppModel {
         // (A machine that never started keeps the state it did not load.)
         if !isPreview {
             if !preferences.resume {
-                library.resumeFile.remove()
+                library.resumeFile(kind: .pc9821).remove()
             } else if session.isRunning {
                 // Stops the machine; on failure nothing is kept, and the next
                 // launch starts afresh.
-                try? await library.resumeFile.saveAndStop(session, tracker: resetTracker)
+                try? await library.resumeFile(kind: .pc9821).saveAndStop(session, tracker: resetTracker)
             }
         }
         await session.stop()
@@ -608,10 +608,10 @@ final class AppModel {
             guard let self, let url = urls.first else { return }
             Task {
                 do {
-                    let keys = SettingsFile.exportedKeys
+                    let keys = SettingsFile.exportedKeys(for: .pc9821)
                     let values = try await self.session.settings(keys)
                     let entries = keys.compactMap { key in values[key].map { SettingsFile.Entry(key, $0) } }
-                    try Data(SettingsFile.export(entries).utf8).write(to: url)
+                    try Data(SettingsFile.export(entries, for: .pc9821).utf8).write(to: url)
                     self.post(Notice(title: String(localized: "Settings Exported"), message: url.lastPathComponent,
                                      isError: false, symbol: "square.and.arrow.up"))
                 } catch {
@@ -649,19 +649,19 @@ final class AppModel {
             show(error)
             return
         }
-        guard let text = SettingsFile.decode(data), let entries = SettingsFile.entries(in: text) else {
+        guard let text = SettingsFile.decode(data), let entries = SettingsFile.entries(in: text, for: .pc9821) else {
             show(String(localized: "Not a Settings File"),
                  String(localized: "“\(url.lastPathComponent)” holds no settings of NP2A or NP2kai."))
             return
         }
         let current: [String: String]
         do {
-            current = try await session.settings(EmulatorCore.settingKeys)
+            current = try await session.settings(EmulatorCore.settingKeys(kind: .pc9821))
         } catch {
             show(error)
             return
         }
-        let plan = SettingsFile.plan(entries, current: current)
+        let plan = SettingsFile.plan(entries, current: current, for: .pc9821)
         var toSet = plan.settings
         var skippedPaths: [String] = []
         if !plan.paths.isEmpty {
@@ -986,7 +986,7 @@ final class AppModel {
         }
         if hardDiskProblems != problems { hardDiskProblems = problems }
         if let values = try? await session.settings(DiskSlot.ideTypeKeys) {
-            let types = MachineSettings(values: values).ideTypes
+            let types = MachineSettings(values: values, kind: .pc9821).ideTypes
             if ideTypes != types { ideTypes = types }
         }
     }
@@ -1164,7 +1164,7 @@ final class AppModel {
     // MARK: States
 
     func saveState(slot: Int) {
-        let url = library.stateURL(slot: slot)
+        let url = library.stateURL(slot: slot, kind: .pc9821)
         Task {
             do {
                 try await session.saveState(to: url)
@@ -1178,7 +1178,7 @@ final class AppModel {
     }
 
     func loadState(slot: Int) {
-        let url = library.stateURL(slot: slot)
+        let url = library.stateURL(slot: slot, kind: .pc9821)
         Task {
             do {
                 try await session.loadState(from: url)

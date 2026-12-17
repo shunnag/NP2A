@@ -9,7 +9,7 @@ import Testing
 @testable import NP2Kit
 
 struct ResetTrackerTests {
-    private let defaults = MachineSettings.defaults.values
+    private let defaults = MachineSettings(kind: .pc9821).values
 
     /// 44.1 -> 48 -> 44.1 kHz: pending, then not.
     @Test func undoingAChangeClearsIt() {
@@ -112,7 +112,7 @@ struct ResetTrackerTests {
     /// The guest's own changes of the memory switches and the calendar
     /// offset are not pending; NP2A's writes are, until undone.
     @Test func guestOwnedKeys() throws {
-        #expect(EmulatorCore.settingInfo("MEMswtch")?.guestOwned == true)
+        #expect(CoreCatalog.sharedInfo("MEMswtch")?.guestOwned == true)
         var tracker = ResetTracker()
         tracker.machineWasReset(settings: defaults, images: [:])
         var settings = defaults

@@ -66,20 +66,25 @@ extension BootTests {
             return text.split(separator: "\n").dropFirst().map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
         }
 
-        @Test func everyKeyHasMetadata() throws {
-            let keys = EmulatorCore.settingKeys
+        /// Each machine type's table (the PC-9801 one's count and its
+        /// differences: pc9801TableFollowsThePC9821One).
+        @Test(arguments: CoreKind.allCases) func everyKeyHasMetadata(kind: CoreKind) throws {
+            let keys = EmulatorCore.settingKeys(kind: kind)
+            let catalog = CoreCatalog(kind)
             #expect(Set(keys).count == keys.count)
-            let new = ["USE_BIOS", "BIOSIOEM", "MODELNUM", "cpu_fxcx", "USEPEGCP", "USECDECC", "CDDTSKIP",
-                       "GDCWOVRG", "KEY_MODE", "XSHIFT"]
-            #expect(Set(new).isSubset(of: keys))
+            if kind == .pc9821 {
+                let new = ["USE_BIOS", "BIOSIOEM", "MODELNUM", "cpu_fxcx", "USEPEGCP", "USECDECC", "CDDTSKIP",
+                           "GDCWOVRG", "KEY_MODE", "XSHIFT"]
+                #expect(Set(new).isSubset(of: keys))
+                #expect(keys.count == 164 - (catalog.hasFeature(.soundBlaster16) ? 0 : 4)
+                        - (catalog.hasFeature(.fmgen) ? 0 : 1) - (catalog.hasFeature(.midi) ? 0 : 5))
+            }
             #expect(!keys.contains("CD_ASYNC"))
-            #expect(keys.contains("optsb16p") == EmulatorCore.hasFeature(.soundBlaster16))
-            #expect(keys.contains("USEFMGEN") == EmulatorCore.hasFeature(.fmgen))
-            #expect(keys.contains("sf2_file") == EmulatorCore.hasFeature(.midi))
-            #expect(keys.count == 164 - (EmulatorCore.hasFeature(.soundBlaster16) ? 0 : 4)
-                    - (EmulatorCore.hasFeature(.fmgen) ? 0 : 1) - (EmulatorCore.hasFeature(.midi) ? 0 : 5))
+            #expect(keys.contains("optsb16p") == catalog.hasFeature(.soundBlaster16))
+            #expect(keys.contains("USEFMGEN") == catalog.hasFeature(.fmgen))
+            #expect(keys.contains("sf2_file") == catalog.hasFeature(.midi))
             for key in keys {
-                let info = try #require(EmulatorCore.settingInfo(key), "\(key)")
+                let info = try #require(EmulatorCore.settingInfo(key, kind: kind), "\(key)")
                 #expect(info.size > 0, "\(key)")
                 if info.kind != .string {
                     #expect(info.minimum <= 0 || UInt64(info.minimum) <= info.maximum, "\(key)")
@@ -88,8 +93,8 @@ extension BootTests {
                 if info.kind == .bytes { #expect(info.maximum <= 255, "\(key)") }
                 #expect(info.choices.allSatisfy { Self.inRange($0, info) }, "\(key)")
             }
-            #expect(EmulatorCore.settingInfo("NOSUCHKEY") == nil)
-            #expect(EmulatorCore.settingDefault("NOSUCHKEY") == nil)
+            #expect(EmulatorCore.settingInfo("NOSUCHKEY", kind: kind) == nil)
+            #expect(EmulatorCore.settingDefault("NOSUCHKEY", kind: kind) == nil)
 
             // HIDDEN exactly where the settings map says hidden or dead.
             let map = try Self.settingsMap()
@@ -100,24 +105,24 @@ extension BootTests {
             for key in keys {
                 let status = try #require(mapped[key], "\(key) is not in Docs/settings-map.tsv")
                 let hidden = status == "hidden" || status.hasPrefix("dead")
-                #expect(EmulatorCore.settingInfo(key)?.hidden == hidden, "\(key): \(status)")
+                #expect(EmulatorCore.settingInfo(key, kind: kind)?.hidden == hidden, "\(key): \(status)")
             }
         }
 
-        @Test func defaultsAreTheFreshCoresValues() throws {
+        @Test(arguments: CoreKind.allCases) func defaultsAreTheFreshCoresValues(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let keys = EmulatorCore.settingKeys
+            let keys = EmulatorCore.settingKeys(kind: kind)
             var defaults: [String: String] = [:]
             do {
-                let core = try EmulatorCore(configuration: Self.config(base: base))
+                let core = try EmulatorCore(configuration: Self.config(base: base), kind: kind)
                 for key in keys {
                     let value = try #require(core.setting(key))
-                    let defaultValue = try #require(EmulatorCore.settingDefault(key))
+                    let defaultValue = try #require(EmulatorCore.settingDefault(key, kind: kind))
                     #expect(value == defaultValue, "\(key): \(value), default \(defaultValue)")
                     defaults[key] = defaultValue
                     // Defaults lie within their own ranges.
-                    let info = try #require(EmulatorCore.settingInfo(key))
+                    let info = try #require(EmulatorCore.settingInfo(key, kind: kind))
                     switch info.kind {
                     case .unsigned, .hex:
                         let n = try #require(Self.number(defaultValue, info), "\(key)")
@@ -131,40 +136,42 @@ extension BootTests {
                         break
                     }
                 }
-                #expect(defaults["ExMemory"] == "32")
+                // The known differences (design §5.3): extended memory, the
+                // system I/O mask, no IDE in the PC-9801 machine.
+                #expect(defaults["ExMemory"] == (kind == .pc9821 ? "32" : "13"))
                 #expect(defaults["Latencys"] == "93")
                 #expect(defaults["BEEP_vol"] == "2")
-                #expect(defaults["IDE2TYPE"] == "2")
-                #expect(defaults["SYSIOMSK"] == "00d1")
+                #expect(defaults["IDE2TYPE"] == (kind == .pc9821 ? "2" : nil))
+                #expect(defaults["SYSIOMSK"] == (kind == .pc9821 ? "00d1" : "ff00"))
                 #expect(defaults["USEPEGCP"] == "true")
                 #expect(defaults["SampleHz"] == "44100")
                 #expect(defaults["pc_model"] == "VX")
 
                 // Sets, a save and a reset do not move the defaults.
-                try core.setSetting("ExMemory", to: "64")
+                try core.setSetting("ExMemory", to: kind == .pc9821 ? "64" : "7")
                 try core.setSetting("BEEP_vol", to: "0")
                 try core.setSetting("DIPswtch", to: "3e f3 7b")
                 try core.saveSettings()
                 core.reset()
                 core.run(frames: 10)
                 for key in keys {
-                    #expect(EmulatorCore.settingDefault(key) == defaults[key], "\(key)")
+                    #expect(EmulatorCore.settingDefault(key, kind: kind) == defaults[key], "\(key)")
                 }
             }
             // And without a core.
             for key in keys {
-                #expect(EmulatorCore.settingDefault(key) == defaults[key], "\(key)")
+                #expect(EmulatorCore.settingDefault(key, kind: kind) == defaults[key], "\(key)")
             }
         }
 
-        @Test func everyVisibleSettingRoundTrips() throws {
+        @Test(arguments: CoreKind.allCases) func everyVisibleSettingRoundTrips(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             var expected: [String: String] = [:]
             do {
-                let core = try EmulatorCore(configuration: Self.config(base: base))
-                for key in EmulatorCore.settingKeys {
-                    let info = try #require(EmulatorCore.settingInfo(key))
+                let core = try EmulatorCore(configuration: Self.config(base: base), kind: kind)
+                for key in EmulatorCore.settingKeys(kind: kind) {
+                    let info = try #require(EmulatorCore.settingInfo(key, kind: kind))
                     if info.hidden { continue }
                     let current = try #require(core.setting(key))
                     let other = Self.otherValue(key: key, current: current, info: info, base: base)
@@ -176,16 +183,16 @@ extension BootTests {
                 }
                 try core.saveSettings()
             }
-            let core = try EmulatorCore(configuration: Self.config(base: base, load: true))
+            let core = try EmulatorCore(configuration: Self.config(base: base, load: true), kind: kind)
             for (key, value) in expected {
                 #expect(core.setting(key) == value, "\(key) after a relaunch")
             }
         }
 
-        @Test func invalidValuesAreRejected() throws {
+        @Test(arguments: CoreKind.allCases) func invalidValuesAreRejected(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try EmulatorCore(configuration: Self.config(base: base))
+            let core = try EmulatorCore(configuration: Self.config(base: base), kind: kind)
             func rejects(_ key: String, _ value: String) {
                 let before = core.setting(key)
                 #expect(throws: EmulatorError.invalidArgument, "\(key) = \"\(value)\"") {
@@ -193,8 +200,8 @@ extension BootTests {
                 }
                 #expect(core.setting(key) == before, "\(key) changed by \"\(value)\"")
             }
-            for key in EmulatorCore.settingKeys {
-                let info = try #require(EmulatorCore.settingInfo(key))
+            for key in EmulatorCore.settingKeys(kind: kind) {
+                let info = try #require(EmulatorCore.settingInfo(key, kind: kind))
                 switch info.kind {
                 case .unsigned, .hex:
                     let fieldMax = info.size >= 8 ? UInt64.max : (UInt64(1) << (8 * UInt64(info.size))) - 1
@@ -243,11 +250,11 @@ extension BootTests {
             #expect(core.setting("pc_model") == "EPSON")
         }
 
-        @Test func outOfRangeValuesInTheFileAreCorrected() throws {
+        @Test(arguments: CoreKind.allCases) func outOfRangeValuesInTheFileAreCorrected(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let ini = """
-                [NP2A]
+                [\(kind.settingsSection)]
                 pc_model=PC-9821
                 clk_base=12345
                 clk_mult=0
@@ -260,20 +267,21 @@ extension BootTests {
                 SampleHz=12345
                 """
             try ini.write(to: base.appending(path: "np2a.ini"), atomically: true, encoding: .utf8)
-            let core = try EmulatorCore(configuration: Self.config(base: base, load: true))
-            #expect(core.setting("pc_model") == EmulatorCore.settingDefault("pc_model"))
-            #expect(core.setting("clk_base") == EmulatorCore.settingDefault("clk_base"))
+            let core = try EmulatorCore(configuration: Self.config(base: base, load: true), kind: kind)
+            #expect(core.setting("pc_model") == EmulatorCore.settingDefault("pc_model", kind: kind))
+            #expect(core.setting("clk_base") == EmulatorCore.settingDefault("clk_base", kind: kind))
             #expect(core.setting("clk_mult") == "1")
-            #expect(core.setting("ExMemory") == "4000")
+            #expect(core.setting("ExMemory") == (kind == .pc9821 ? "4000" : "13"))
             #expect(core.setting("FPU_TYPE") == "2")
             #expect(core.setting("Latencys") == "20")
-            #expect(core.setting("opt118dm") == EmulatorCore.settingDefault("opt118dm"))
+            #expect(core.setting("opt118dm") == EmulatorCore.settingDefault("opt118dm", kind: kind))
             #expect(core.setting("VRAMwait") == "20 01 06 01 08 01")
             #expect(core.setting("KEY_MODE") == "2")
             #expect(core.setting("SampleHz") == "44100")
         }
 
-        @Test func applyTiming() throws {
+        @Test(arguments: CoreKind.allCases) func applyTiming(kind: CoreKind) throws {
+            let catalog = CoreCatalog(kind)
             let live = ["volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "BEEP_vol", "SND14vol",
                         "LCD_MODE", "BG_COLOR", "FG_COLOR", "skipline", "skplight", "uPD72020", "GDCWOVRG",
                         "KEY_MODE", "XSHIFT", "DispSync", "Real_Pal", "RPal_tim", "btnRAPID", "btn_MODE",
@@ -284,21 +292,22 @@ extension BootTests {
                          "SampleHz", "Latencys", "SNDboard", "GRCG_EGC", "color16b", "USEPEGCP", "xspeaker",
                          "GAMEPORT", "fontfile", "fontface", "Seek_Snd", "Seek_Vol", "WAB_ANSW", "IDE1TYPE",
                          "HDD1FILE", "SYSIOMSK", "cpu_fami", "CAL_VOFS", "USE_BIOS", "MODELNUM"]
-            for key in live { #expect(EmulatorCore.settingInfo(key)?.apply == .live, "\(key)") }
-            for key in reset { #expect(EmulatorCore.settingInfo(key)?.apply == .reset, "\(key)") }
-            #expect(EmulatorCore.settingInfo("DIPswtch")?.guestOwned == true)
-            #expect(EmulatorCore.settingInfo("HDD1FILE")?.isPath == true)
+            // (Keys the PC-9801 core lacks: IDE1TYPE, GAMEPORT, ANLG_JOY.)
+            for key in live where catalog.has(key) { #expect(catalog.info(key)?.apply == .live, "\(key)") }
+            for key in reset where catalog.has(key) { #expect(catalog.info(key)?.apply == .reset, "\(key)") }
+            #expect(catalog.info("DIPswtch")?.guestOwned == true)
+            #expect(catalog.info("HDD1FILE")?.isPath == true)
             // MIDI: the volume, the SoundFont and the modules apply at once;
             // the boards' switches stay reset-timed (they are latched at a
             // reset).
             for key in ["USEMPU98", "optMPU98", "optMPUAT", "USE_SMPU", "opt_SMPU", "SMPUMUTB"] {
-                #expect(EmulatorCore.settingInfo(key)?.apply == .reset, "\(key)")
+                #expect(catalog.info(key)?.apply == .reset, "\(key)")
             }
-            if EmulatorCore.hasFeature(.midi) {
+            if catalog.hasFeature(.midi) {
                 for key in ["volume_V", "sf2_file", "mpu98mod", "smpuAmod", "smpuBmod"] {
-                    #expect(EmulatorCore.settingInfo(key)?.apply == .live, "\(key)")
+                    #expect(catalog.info(key)?.apply == .live, "\(key)")
                 }
-                #expect(EmulatorCore.settingInfo("sf2_file")?.isPath == true)
+                #expect(catalog.info("sf2_file")?.isPath == true)
             }
         }
 
@@ -324,8 +333,8 @@ extension BootTests {
         }
 
         /// Live volume settings change the sound without a reset.
-        @Test(arguments: ["BEEP_vol", "volume_F"])
-        func liveVolumeTakesEffectAtOnce(key: String) throws {
+        @Test(arguments: ["BEEP_vol", "volume_F"], CoreKind.allCases)
+        func liveVolumeTakesEffectAtOnce(key: String, kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let floppy = base.appending(path: "tone.hdm")
@@ -336,7 +345,7 @@ extension BootTests {
             }
             var configuration = Self.config(base: base)
             configuration.sampleRate = 44100
-            let core = try EmulatorCore(configuration: configuration)
+            let core = try EmulatorCore(configuration: configuration, kind: kind)
             try core.insertFloppy(drive: 0, url: floppy)
             core.reset()
             _ = Self.peak(core, frames: 300)
@@ -346,7 +355,7 @@ extension BootTests {
             _ = Self.peak(core, frames: 5)
             let quiet = Self.peak(core, frames: 40)
             #expect(quiet < loud / 20, "\(key) 0: peak \(quiet), before \(loud)")
-            try core.setSetting(key, to: EmulatorCore.settingDefault(key)!)
+            try core.setSetting(key, to: EmulatorCore.settingDefault(key, kind: kind)!)
             _ = Self.peak(core, frames: 5)
             let again = Self.peak(core, frames: 40)
             #expect(again > loud / 2, "\(key) back to default: peak \(again), before \(loud)")
@@ -354,7 +363,7 @@ extension BootTests {
 
         /// DIP and memory switch edits survive saves until a reset applies
         /// them; after that the guest's own changes are saved again.
-        @Test func switchEditsStayPendingUntilReset() throws {
+        @Test(arguments: CoreKind.allCases) func switchEditsStayPendingUntilReset(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let ini = base.appending(path: "np2a.ini")
@@ -367,7 +376,7 @@ extension BootTests {
                 let bytes = try core.readMemory(address: mswAddress, count: 8 * 4)
                 return stride(from: 0, to: 32, by: 4).map { String(format: "%02x", bytes[$0]) }.joined(separator: " ")
             }
-            let core = try EmulatorCore(configuration: Self.config(base: base))
+            let core = try EmulatorCore(configuration: Self.config(base: base), kind: kind)
             let dipEdit = "3e f3 7b"
             let mswEdit = "48 05 04 00 01 00 00 2e"
             #expect(core.setting("MEMswtch") != mswEdit)
@@ -404,80 +413,94 @@ extension BootTests {
 
         /// What the Settings window writes (MachineSettings) passes the
         /// core's validation, and the core's values parse back unchanged.
-        @Test func machineSettingsMatchTheCore() throws {
+        @Test(arguments: CoreKind.allCases) func machineSettingsMatchTheCore(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try EmulatorCore(configuration: Self.config(base: base))
-            let keys = MachineSettings.keys.filter { EmulatorCore.settingKeys.contains($0) }
+            let core = try EmulatorCore(configuration: Self.config(base: base), kind: kind)
+            let keys = CoreCatalog(kind).machineSettingsKeys
+            #expect(keys.allSatisfy { core.setting($0) != nil })
             var values: [String: String] = [:]
             for key in keys { values[key] = core.setting(key) }
-            let settings = MachineSettings(values: values)
+            let settings = MachineSettings(values: values, kind: kind)
+            #expect(Set(settings.values.keys) == Set(keys), "only the machine type's keys are written")
             for (key, value) in settings.values {
                 #expect(throws: Never.self, "\(key)=\(value)") { try core.setSetting(key, to: value) }
             }
-            #expect(MachineSettings(values: Dictionary(uniqueKeysWithValues: keys.map { ($0, core.setting($0)!) })) == settings)
+            #expect(MachineSettings(values: Dictionary(uniqueKeysWithValues: keys.map { ($0, core.setting($0)!) }), kind: kind)
+                    == settings)
         }
 
-        /// Restore Defaults of each pane (SettingsPane, MachineSettings):
-        /// every setting of the pane, changed, returns to its default; no
-        /// other setting changes, and the attached hard disk image stays.
-        @Test func restoreDefaultsPerPane() throws {
+        /// Restore Defaults of each pane (SettingsPane, MachineSettings), in
+        /// either machine type: every setting of the pane the machine type
+        /// has, changed, returns to its default (the machine type's); no
+        /// other setting changes, and the attached hard disk images stay.
+        @Test(arguments: CoreKind.allCases) func restoreDefaultsPerPane(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try EmulatorCore(configuration: Self.config(base: base))
+            let catalog = CoreCatalog(kind)
+            let core = try EmulatorCore(configuration: Self.config(base: base), kind: kind)
             let image = base.appending(path: "disk.hdi")
             try EmulatorCore.createHardDisk(at: image, format: .hdi, sizeMB: 5)
             try core.setHardDisk(.ide(0), url: image)
             let imagePath = core.hardDiskPath(.ide(0))
             #expect(imagePath != nil)
             // An image on IDE #1, which Restore Defaults turns back into the
-            // CD-ROM drive: the image path stays in np2a.ini.
+            // CD-ROM drive: the image path stays in np2a.ini. (The PC-9801
+            // machine's second SASI unit is always a hard disk.)
             let image1 = base.appending(path: "disk1.hdi")
             try EmulatorCore.createHardDisk(at: image1, format: .hdi, sizeMB: 5)
-            let ide1Default = try #require(EmulatorCore.settingDefault("IDE2TYPE"))
-            try core.setSetting("IDE2TYPE", to: "1")
-            core.reset()
-            try core.setHardDisk(.ide(1), url: image1)
-            try core.setSetting("IDE2TYPE", to: ide1Default)
+            if kind == .pc9821 {
+                let ide1Default = try #require(catalog.defaultValue("IDE2TYPE"))
+                try core.setSetting("IDE2TYPE", to: "1")
+                core.reset()
+                try core.setHardDisk(.ide(1), url: image1)
+                try core.setSetting("IDE2TYPE", to: ide1Default)
+            } else {
+                try core.setHardDisk(.ide(1), url: image1)
+            }
             let image1Path = core.setting("HDD2FILE")
             #expect(image1Path?.isEmpty == false)
 
-            // Another valid value for every setting a pane owns.
+            // Another valid value for every setting a pane owns that the
+            // machine type has.
+            func keys(_ pane: SettingsPane) -> [String] { pane.coreKeys.filter(catalog.has) }
             var changed: [String: String] = [:]
             for pane in SettingsPane.allCases {
-                for key in pane.coreKeys {
-                    let value = try #require(EmulatorCore.settingDefault(key))
-                    let alternative: String = try #require(SettingValue.alternative(to: value, for: key), "\(pane): \(key)")
+                for key in keys(pane) {
+                    let value = try #require(catalog.defaultValue(key))
+                    let alternative: String = try #require(SettingValue.alternative(to: value, for: key, kind: kind),
+                                                           "\(pane): \(key)")
                     changed[key] = alternative
                 }
             }
-            let allKeys = EmulatorCore.settingKeys
+            let allKeys = catalog.keys
             func current() -> MachineSettings {
-                MachineSettings(values: Dictionary(uniqueKeysWithValues: MachineSettings.keys.compactMap { key in
+                MachineSettings(values: Dictionary(uniqueKeysWithValues: catalog.machineSettingsKeys.compactMap { key in
                     core.setting(key).map { (key, $0) }
-                }))
+                }), kind: kind)
             }
-            #expect(current() == MachineSettings.defaults)
+            #expect(current() == catalog.defaults)
             for pane in SettingsPane.allCases {
-                for key in pane.coreKeys {
+                for key in keys(pane) {
                     let value = try #require(changed[key], "\(pane): no test value for \(key)")
                     #expect(throws: Never.self, "\(key)=\(value)") { try core.setSetting(key, to: value) }
                 }
                 let edited = current()
-                #expect(edited.keysDifferingFromDefaults(pane.coreKeys) == pane.coreKeys, "\(pane)")
-                #expect(pane.restoreTakesEffectAtReset(edited) == !pane.resetKeys.isEmpty, "\(pane)")
+                // Keys the machine type lacks never differ from its defaults.
+                #expect(edited.keysDifferingFromDefaults(pane.coreKeys) == keys(pane), "\(pane)")
+                #expect(pane.restoreTakesEffectAtReset(edited) == !pane.resetKeys.filter(catalog.has).isEmpty, "\(pane)")
                 let before = Dictionary(uniqueKeysWithValues: allKeys.map { ($0, core.setting($0)) })
 
                 let restored = edited.restoringDefaults(of: pane.coreKeys)
                 let changes = restored.changes(from: edited)
-                #expect(Set(changes.map(\.key)) == Set(pane.coreKeys), "\(pane)")
+                #expect(Set(changes.map(\.key)) == Set(keys(pane)), "\(pane)")
                 for change in changes {
                     try core.setSetting(change.key, to: change.value)
                 }
                 #expect(current().keysDifferingFromDefaults(pane.coreKeys).isEmpty, "\(pane)")
                 for key in allKeys {
                     if pane.coreKeys.contains(key) {
-                        #expect(core.setting(key) == EmulatorCore.settingDefault(key), "\(pane): \(key)")
+                        #expect(core.setting(key) == catalog.defaultValue(key), "\(pane): \(key)")
                     } else {
                         #expect(core.setting(key) == before[key], "\(pane) changed \(key)")
                     }
@@ -485,7 +508,7 @@ extension BootTests {
                 #expect(core.hardDiskPath(.ide(0)) == imagePath, "\(pane)")
                 #expect(core.setting("HDD2FILE") == image1Path, "\(pane)")
             }
-            #expect(current() == MachineSettings.defaults)
+            #expect(current() == catalog.defaults)
         }
 
         /// The settings each pane owns are the ones Docs/settings-map.tsv
@@ -499,10 +522,10 @@ extension BootTests {
             for pane in SettingsPane.allCases {
                 let status = pane == .advanced ? "advanced" : "pane:\(pane.rawValue.capitalized)"
                 let mapped = rows.filter { $0[4] == status }.map { $0[3] }
-                    .filter { $0 != "-" && EmulatorCore.settingInfo($0) != nil && !DiskSlot.imagePathKeys.contains($0) }
+                    .filter { $0 != "-" && CoreCatalog.sharedInfo($0) != nil && !DiskSlot.imagePathKeys.contains($0) }
                 let gated = rows.filter { ($0[4].hasPrefix("gated:") || $0[4] == "planned:slice5") && pane.gatedKeys.contains($0[3]) }
                     .map { $0[3] }
-                #expect(Set(gated) == Set(pane.gatedKeys.filter { EmulatorCore.settingInfo($0) != nil }), "\(pane)")
+                #expect(Set(gated) == Set(pane.gatedKeys.filter { CoreCatalog.sharedInfo($0) != nil }), "\(pane)")
                 #expect(Set(mapped + gated) == Set(pane.coreKeys), "\(pane)")
                 #expect(Set(pane.coreKeys).count == pane.coreKeys.count, "\(pane)")
             }
@@ -521,8 +544,11 @@ extension BootTests {
         /// the hidden ones and the disk image paths. The Advanced pane also
         /// shows some settings of other panes, which those panes own.
         @Test func everySettingHasOnePane() {
-            for key in EmulatorCore.settingKeys {
-                let info = EmulatorCore.settingInfo(key)
+            // The panes own keys of either machine type: the universe is the
+            // PC-9821 core's table, which has every key.
+            #expect(CoreCatalog.allKeys == EmulatorCore.settingKeys(kind: .pc9821))
+            for key in CoreCatalog.allKeys {
+                let info = CoreCatalog.sharedInfo(key)
                 let owners = SettingsPane.allCases.filter { $0.coreKeys.contains(key) }
                 if info?.hidden == true || DiskSlot.imagePathKeys.contains(key) {
                     #expect(owners.isEmpty, "\(key) is hidden or an image path but in \(owners)")
@@ -530,21 +556,27 @@ extension BootTests {
                     #expect(owners.count == 1, "\(key) is in \(owners)")
                 }
             }
-            #expect(Set(MachineSettings.keys) == Set(SettingsPane.allCases.flatMap(\.coreKeys)))
+            for kind in CoreKind.allCases {
+                let catalog = CoreCatalog(kind)
+                #expect(Set(catalog.machineSettingsKeys) == Set(SettingsPane.allCases.flatMap(\.coreKeys).filter(catalog.has)),
+                        "\(kind)")
+            }
             for key in SettingsPane.advancedAlsoShows {
                 let owner = SettingsPane.owner(of: key)
                 #expect(owner != nil && owner != .advanced, "\(key)")
             }
             for pane in SettingsPane.allCases {
-                #expect(Set(pane.gatedKeys.filter { EmulatorCore.settingInfo($0) != nil }).isSubset(of: pane.coreKeys), "\(pane)")
+                #expect(Set(pane.gatedKeys.filter { CoreCatalog.sharedInfo($0) != nil }).isSubset(of: pane.coreKeys), "\(pane)")
             }
         }
 
+        /// The CPU type presets set the CPUID settings, which only the
+        /// PC-9821 machine (the IA-32 core) reads: PC-9821 only.
         @Test func cpuPresets() throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try EmulatorCore(configuration: Self.config(base: base))
-            let names = EmulatorCore.cpuPresets
+            let core = try EmulatorCore(configuration: Self.config(base: base), kind: .pc9821)
+            let names = EmulatorCore.cpuPresets(kind: .pc9821)
             #expect(names.count == 21)
             #expect(names.first == "Intel 80386")
             #expect(names.last == "Neko Processor II")
@@ -554,7 +586,7 @@ extension BootTests {
                 #expect(core.currentCPUPreset == index, "\(names[index])")
                 // The values the app writes for the preset are the ones the
                 // core sets, and match it without asking the core.
-                let preset = try #require(EmulatorCore.cpuPresetSettings(index))
+                let preset = try #require(EmulatorCore.cpuPresetSettings(index, kind: .pc9821))
                 for key in SettingsPane.cpuPresetKeys {
                     if let value = preset[key] {
                         #expect(value == core.setting(key), "\(names[index]) \(key)")
@@ -565,26 +597,27 @@ extension BootTests {
                 let read = Dictionary(uniqueKeysWithValues: SettingsPane.cpuPresetKeys.compactMap { key in
                     core.setting(key).map { (key, $0) }
                 })
-                #expect(EmulatorCore.cpuPreset(matching: read) == index, "\(names[index])")
+                #expect(EmulatorCore.cpuPreset(matching: read, kind: .pc9821) == index, "\(names[index])")
             }
-            #expect(EmulatorCore.cpuPresetSettings(names.count) == nil)
-            #expect(EmulatorCore.cpuPresetSettings(-1) == nil)
+            #expect(EmulatorCore.cpuPresetSettings(names.count, kind: .pc9821) == nil)
+            #expect(EmulatorCore.cpuPresetSettings(-1, kind: .pc9821) == nil)
             // The defaults match Pentium III without a core.
-            #expect(EmulatorCore.cpuPreset(matching: MachineSettings.defaults.values).map { names[$0] }
+            let defaults = MachineSettings(kind: .pc9821)
+            #expect(EmulatorCore.cpuPreset(matching: defaults.values, kind: .pc9821).map { names[$0] }
                     == "Intel Pentium III")
-            var custom = MachineSettings.defaults.values
+            var custom = defaults.values
             custom["cpu_step"] = "77"
-            #expect(EmulatorCore.cpuPreset(matching: custom) == nil)
+            #expect(EmulatorCore.cpuPreset(matching: custom, kind: .pc9821) == nil)
             // Restore Defaults of the Machine pane brings the type back with
             // the values, with no core involved (the picker follows at once).
-            var edited = MachineSettings.defaults
+            var edited = defaults
             let i486 = try #require(names.firstIndex(of: "Intel i486DX"))
-            for (key, value) in try #require(EmulatorCore.cpuPresetSettings(i486)) {
+            for (key, value) in try #require(EmulatorCore.cpuPresetSettings(i486, kind: .pc9821)) {
                 edited[value: key] = value
             }
-            #expect(EmulatorCore.cpuPreset(matching: edited.values) == i486)
+            #expect(EmulatorCore.cpuPreset(matching: edited.values, kind: .pc9821) == i486)
             let restored = edited.restoringDefaults(of: SettingsPane.machine.coreKeys)
-            #expect(EmulatorCore.cpuPreset(matching: restored.values).map { names[$0] } == "Intel Pentium III")
+            #expect(EmulatorCore.cpuPreset(matching: restored.values, kind: .pc9821).map { names[$0] } == "Intel Pentium III")
             // Neko Processor II after a preset with SSE4A (cpu_fxcx nonzero).
             let phenom = try #require(names.firstIndex(of: "AMD K10 Phenom"))
             try core.applyCPUPreset(phenom)
@@ -601,10 +634,10 @@ extension BootTests {
             #expect(core.currentCPUPreset == 0)
         }
 
-        @Test func virtualCalendar() throws {
+        @Test(arguments: CoreKind.allCases) func virtualCalendar(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try EmulatorCore(configuration: Self.config(base: base))
+            let core = try EmulatorCore(configuration: Self.config(base: base), kind: kind)
             try core.setSetting("calendar", to: "false")
             #expect(core.setting("CAL_VOFS") == "0")
             let date = EmulatorDateTime(year: 2001, month: 2, day: 3, hour: 4, minute: 5, second: 6)
@@ -644,9 +677,10 @@ extension BootTests {
             "USEMOVCS", "USECDECC", "CDDTSKIP", "DAVOLUME", "USEPEGCP",
         ]
 
-        /// Keys only the PC-9801 core reads: the PC-9821 always has the EGC
-        /// and 16 colours (io/crtc.c, io/gdc.c).
-        static let pc9801Only: Set<String> = ["GRCG_EGC", "color16b"]
+        /// Keys only the PC-9801 core reads: the PC-9821 always has the EGC,
+        /// 16 colours (io/crtc.c, io/gdc.c) and 1.44 MB floppy support
+        /// (io/fdc.c sets support144 without reading USE144FD).
+        static let pc9801Only: Set<String> = ["GRCG_EGC", "color16b", "USE144FD"]
 
         /// The PC-9801 core's table is the PC-9821 core's, in the same order,
         /// without the absent keys; the metadata agrees but for ExMemory's
@@ -657,8 +691,11 @@ extension BootTests {
         @Test func pc9801TableFollowsThePC9821One() throws {
             let keys21 = EmulatorCore.settingKeys(kind: .pc9821)
             let keys98 = EmulatorCore.settingKeys(kind: .pc9801)
-            let optional = (EmulatorCore.hasFeature(.soundBlaster16) ? 0 : 4)
-                + (EmulatorCore.hasFeature(.fmgen) ? 0 : 1) + (EmulatorCore.hasFeature(.midi) ? 0 : 5)
+            let optional = (EmulatorCore.hasFeature(.soundBlaster16, kind: .pc9821) ? 0 : 4)
+                + (EmulatorCore.hasFeature(.fmgen, kind: .pc9821) ? 0 : 1) + (EmulatorCore.hasFeature(.midi, kind: .pc9821) ? 0 : 5)
+            for feature in CoreFeature.allCases {
+                #expect(EmulatorCore.hasFeature(feature, kind: .pc9801) == EmulatorCore.hasFeature(feature, kind: .pc9821))
+            }
             #expect(keys21.count == 164 - optional)
             #expect(keys98.count == 146 - optional)
             #expect(Self.absentInPC9801.isSubset(of: keys21))

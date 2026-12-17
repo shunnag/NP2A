@@ -38,7 +38,7 @@ struct DrivesPane: View {
             } header: {
                 Text("IDE")
             } footer: {
-                if let unit = MachineSettings.defaults.ideTypes.firstIndex(of: .cdrom) {
+                if let unit = MachineSettings(kind: .pc9821).ideTypes.firstIndex(of: .cdrom) {
                     Text("By default \(DriveNames.slot(.ide(unit))) is the CD-ROM drive.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -168,7 +168,7 @@ struct IDEOptionsSheet: View {
 
     /// A delay in CPU clocks, in a bordered field with its unit.
     private func delay(_ title: LocalizedStringKey, _ key: String) -> some View {
-        let info = EmulatorCore.settingInfo(key)
+        let info = EmulatorCore.settingInfo(key, kind: .pc9821)
         let low = Int(clamping: info?.minimum ?? 0)
         let high = Int(clamping: info?.maximum ?? UInt64(Int32.max))
         let value = editor.number(key)

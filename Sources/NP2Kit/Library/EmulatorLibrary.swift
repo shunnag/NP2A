@@ -9,10 +9,18 @@ import Foundation
 /// The files of NP2A under one base directory (Application Support/NP2A,
 /// inside the app's sandbox container):
 ///
-/// - np2a.ini: machine settings, written by the core;
+/// - np2a.ini: machine settings, written by the core: section [NP2A] for
+///   the PC-9821 machine, [NP2A.PC9801] for the PC-9801 one;
 /// - ROMs/: user-supplied ROM and font files (bios.rom, font.rom, ...), never
-///   bundled; the core also writes font.tmp here;
-/// - States/: state-save slots.
+///   bundled, the same for both machine types; the core also writes
+///   font.tmp here;
+/// - States/: state-save slots and the resume state, per machine type.
+///
+/// Everything NP2A kept before it had two machine types is the PC-9821
+/// machine's, under its old name; the PC-9801 machine's own files add
+/// ".pc9801" before the extension (CoreKind.fileSuffix): States/slot0.np2s
+/// and States/slot0.pc9801.np2s, States/resume.np2s and
+/// States/resume.pc9801.np2s.
 public struct EmulatorLibrary: Sendable, Equatable {
     public let baseDirectory: URL
 
@@ -41,13 +49,119 @@ public struct EmulatorLibrary: Sendable, Equatable {
         }
     }
 
-    /// The configuration for starting the core with this library.
-    public func configuration() -> EmulatorConfiguration {
+    /// The configuration for starting a machine type's core with this
+    /// library. On the first use of the PC-9801 machine it carries the
+    /// settings that use copies from the PC-9821 machine
+    /// (firstUseSettings(for:)).
+    public func configuration(for kind: CoreKind) -> EmulatorConfiguration {
         var configuration = EmulatorConfiguration(baseDirectory: baseDirectory)
         configuration.romDirectory = romsDirectory
         configuration.loadSettings = true
         configuration.saveSettings = true
+        configuration.initialSettings = firstUseSettings(for: kind)
         return configuration
+    }
+
+    // MARK: First use of the PC-9801 machine type
+
+    /// [D5] The settings the first use of the PC-9801 machine type copies
+    /// from the PC-9821 machine's section of np2a.ini ([NP2A]), so that the
+    /// font file and MIDI output work at once: the font file, the SoundFont,
+    /// the MIDI modules, the MIDI volume, and the enables of the MIDI boards
+    /// (MPU-PC98II, S-MPU). Everything else starts at the PC-9801 core's
+    /// defaults. Never the shared folder (use_hdrv, hdrvroot, hdrv_acc: a
+    /// new machine must not get access to a host folder the person did not
+    /// choose for it; SettingsFile.sharedFolderKeys) nor its bookmark. This
+    /// is user decision 5 of the design (§15); to seed nothing, make the
+    /// list empty. The app copies the bookmark of the font file with it
+    /// (BookmarkStore.copyFile(name:from:)); the SoundFont has no bookmark
+    /// yet.
+    public static let firstUseKeys = [
+        "fontfile", "sf2_file", "mpu98mod", "smpuAmod", "smpuBmod", "volume_V", "USEMPU98", "USE_SMPU",
+    ]
+
+    /// Whether np2a.ini has a machine type's section, matched as the core's
+    /// ini reader matches section names (np2a_ini.c: the text between the
+    /// brackets, spaces and tabs trimmed, in any case), even with no key in
+    /// it.
+    public func hasSettingsSection(for kind: CoreKind) -> Bool {
+        guard let text = settingsText() else { return false }
+        return Self.iniLines(text).contains { line in
+            if case .section(let name) = line { return Self.sameName(name, kind.settingsSection) }
+            return false
+        }
+    }
+
+    /// The settings the first use of a machine type takes from the PC-9821
+    /// machine (firstUseKeys), as np2a.ini's [NP2A] holds them: for the
+    /// PC-9801 machine while np2a.ini has no [NP2A.PC9801] section; empty
+    /// otherwise, for the PC-9821 machine, and when [NP2A] has none of them.
+    /// Keys the PC-9801 core lacks in this build (the MIDI ones with
+    /// NP2A_MIDI=0) are left out.
+    public func firstUseSettings(for kind: CoreKind) -> [SettingsFile.Entry] {
+        guard kind == .pc9801, !hasSettingsSection(for: kind), let text = settingsText() else { return [] }
+        let target = CoreCatalog(kind)
+        var values: [String: String] = [:]
+        var inSection = false
+        for line in Self.iniLines(text) {
+            switch line {
+            case .section(let name):
+                inSection = Self.sameName(name, CoreKind.pc9821.settingsSection)
+            case .entry(let key, let value) where inSection:
+                // The last line of a key counts, as for the core.
+                if let canonical = target.canonicalKey(key) { values[canonical] = value }
+            default:
+                break
+            }
+        }
+        return Self.firstUseKeys.compactMap { key in
+            guard target.has(key), CoreCatalog(.pc9821).has(key), let value = values[key] else { return nil }
+            return SettingsFile.Entry(key, value)
+        }
+    }
+
+    private func settingsText() -> String? {
+        guard let data = try? Data(contentsOf: settingsFile) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private enum IniLine {
+        case section(String)
+        case entry(String, String)
+        case other
+    }
+
+    /// The lines of np2a.ini as the core's reader classifies them
+    /// (parse_line in np2a_ini.c): trimmed of spaces, tabs and line ends;
+    /// "[name]" a section, "key=value" an entry, comments and anything else
+    /// skipped.
+    private static func iniLines(_ text: String) -> [IniLine] {
+        // ("\r\n" is one Character in Swift.)
+        let blank: Set<Character> = [" ", "\t", "\r", "\n", "\r\n"]
+        func trim(_ s: Substring) -> Substring {
+            var s = s
+            while let first = s.first, blank.contains(first) { s.removeFirst() }
+            while let last = s.last, blank.contains(last) { s.removeLast() }
+            return s
+        }
+        return text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }).map { raw in
+            let line = trim(raw[...])
+            guard let first = line.first, first != ";", first != "#" else { return .other }
+            if first == "[" {
+                guard let close = line.firstIndex(of: "]") else { return .other }
+                return .section(String(trim(line[line.index(after: line.startIndex)..<close])))
+            }
+            guard let equals = line.firstIndex(of: "=") else { return .other }
+            return .entry(String(trim(line[..<equals])), String(trim(line[line.index(after: equals)...])))
+        }
+    }
+
+    /// Names compared as strcasecmp compares them (ASCII letters in any case).
+    private static func sameName(_ a: String, _ b: String) -> Bool {
+        a.utf8.count == b.utf8.count && zip(a.utf8, b.utf8).allSatisfy { x, y in
+            func lower(_ c: UInt8) -> UInt8 { (65...90).contains(c) ? c + 32 : c }
+            return lower(x) == lower(y)
+        }
     }
 
     // MARK: ROMs
@@ -103,21 +217,26 @@ public struct EmulatorLibrary: Sendable, Equatable {
 
     // MARK: States
 
-    /// Number of state slots.
+    /// Number of state slots of each machine type.
     public static let stateSlotCount = 10
 
-    public func stateURL(slot: Int) -> URL {
-        statesDirectory.appending(path: "slot\(slot).np2s")
+    /// A machine type's state slot: States/slotN.np2s for the PC-9821
+    /// machine, States/slotN.pc9801.np2s for the PC-9801 one.
+    public func stateURL(slot: Int, kind: CoreKind) -> URL {
+        statesDirectory.appending(path: "slot\(slot)\(kind.fileSuffix).np2s")
     }
 
-    /// The state kept from one launch to the next (General > Resume).
-    public var resumeFile: ResumeFile {
-        ResumeFile(url: statesDirectory.appending(path: "resume.np2s"))
+    /// The state of a machine type kept from one launch to the next (General
+    /// > Resume): States/resume.np2s with its record resume.json for the
+    /// PC-9821 machine, resume.pc9801.np2s and resume.pc9801.json for the
+    /// PC-9801 one.
+    public func resumeFile(kind: CoreKind) -> ResumeFile {
+        ResumeFile(url: statesDirectory.appending(path: "resume\(kind.fileSuffix).np2s"), kind: kind)
     }
 
-    /// Modification date of a slot's state, nil when empty.
-    public func stateDate(slot: Int) -> Date? {
-        let values = try? stateURL(slot: slot).resourceValues(forKeys: [.contentModificationDateKey])
+    /// Modification date of a machine type's slot, nil when empty.
+    public func stateDate(slot: Int, kind: CoreKind) -> Date? {
+        let values = try? stateURL(slot: slot, kind: kind).resourceValues(forKeys: [.contentModificationDateKey])
         return values?.contentModificationDate
     }
 }

@@ -130,7 +130,7 @@ NekoProject21	pc9861_s	dialog	pc9861_s	pane:Devices	PC-9861K board settings; hos
 NekoProject21	pc9861_j	dialog	pc9861_j	dead	No reader in the core (only pccore.h and the ini tables); NP2kai for Windows' jumper picture in d_serial.cpp edits it. Flagged HIDDEN	live	live
 NekoProject21	USEFMGEN	dialog	USEFMGEN	pane:Sound	Sound > Use fmgen for FM sound (present when fmgen is compiled)	live	live
 NekoProject21	calendar	dialog	calendar	pane:Machine	Machine > Clock (np2a_calendar_get and set); live: calendar.c reads it at each clock read	live	live
-NekoProject21	USE144FD	ini	USE144FD	dead	fdc.c forces 1.44 MB support on	live	live
+NekoProject21	USE144FD	ini	USE144FD	hidden	PC-9801 core: read at reset (io/fdc.c, without SUPPORT_PC9821; default off); the PC-9821 core always has 1.44 MB support	unused	live
 NekoProject21	FDDRIVE1	hidden(PFRO)	FDDRIVE1	advanced	installed floppy drives; read at reset	live	live
 NekoProject21	FDDRIVE2	hidden(PFRO)	FDDRIVE2	advanced	installed floppy drives; read at reset	live	live
 NekoProject21	FDDRIVE3	hidden(PFRO)	FDDRIVE3	advanced	installed floppy drives; read at reset	live	live

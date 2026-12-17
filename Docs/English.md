@@ -120,9 +120,14 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   `np2a.ini` holds except the hidden ones, paths included (the font file,
   hard disk images, the shared folder), but none of the app's preferences
   such as the keyboard layout. File > Import Settings… reads such a file, or
-  an ini file of NP2kai for Windows (its `[NekoProject21]` section, or
-  `[NekoProjectII]` of the PC-9801 build), in UTF-8, UTF-16 with a byte order
-  mark or Shift_JIS; the open panel takes `.ini` and `.npcfg` files. The
+  an ini file of NP2kai for Windows (its `[NekoProject21]` section), in
+  UTF-8, UTF-16 with a byte order mark or Shift_JIS; the open panel takes
+  `.ini` and `.npcfg` files. It reads only the sections of the PC-9821
+  machine (`[NP2A]`, `[NekoProject21]`): `[NekoProjectII]` (np2.exe, the
+  PC-9801 build of NP2kai for Windows) and `[NP2A.PC9801]` hold settings of
+  the PC-9801 machine, so a file with only those is reported as holding no
+  settings (earlier versions imported `[NekoProjectII]` into the PC-9821
+  machine). The
   core checks every value as it does those of the Settings window; values it
   does not take are listed and left as they were. Paths name files of the
   computer that wrote the file and are imported only if you agree. The
@@ -211,8 +216,9 @@ sandboxed, uses the hardened runtime and is signed to run locally (no team).
   in the inserted disk's folder. The MIDI boards and the PC-9861K can be set
   up and the guest sees them, but nothing reaches the Mac. The Advanced
   rows of the graphic charger (`GRCG_EGC`) and the 16-color board
-  (`color16b`) are locked: NP2A's core is a PC-9821 build, which ignores
-  them, and NP2kai for Windows locks them in its PC-9821 builds too.
+  (`color16b`) are locked: the PC-9821 machine's core is a PC-9821 build,
+  which ignores them (only the PC-9801 mode core reads them), and NP2kai for
+  Windows locks them in its PC-9821 builds too.
   Settings > Machine > FPU lists the DOSBox types as not included in this
   build (only Berkeley SoftFloat is compiled), and builds with
   `NP2A_SB16=0` list the Sound Blaster 16 boards as not included.
@@ -241,7 +247,17 @@ inside its container:
 `bios.rom` and `font.rom` are recommended; `sound.rom`, `ide.rom` and the
 `2608_*.wav` rhythm samples are optional. Settings > General
 shows which ones were found. The same base folder holds `np2a.ini` and the
-state slots and the resume state (`States/`).
+state slots and the resume state (`States/`). The PC-9821 machine keeps the
+names it always had: section `[NP2A]` of `np2a.ini`, `States/slot1.np2s` to
+`slot10.np2s`, and `States/resume.np2s` with its record `resume.json`. The
+PC-9801 mode core (not in the app yet) keeps its own: section
+`[NP2A.PC9801]` of the same `np2a.ini`, added after the PC-9821 machine's
+bytes, and files with `.pc9801` in their names (`slot1.pc9801.np2s` …,
+`resume.pc9801.np2s` and `resume.pc9801.json`); it never writes the PC-9821
+machine's. A state or resume state of the other machine type is refused
+before anything is loaded. Its first use copies the font file and the MIDI
+settings (SoundFont, modules, volume, MIDI boards) from `[NP2A]`, never the
+shared folder.
 
 ### Self-test
 
@@ -445,7 +461,12 @@ repository, and runs as fast as it can (`--realtime` paces it). Besides
 `--fdd` it takes `--hdd` (repeatable), `--cd`, `--rom-dir`, `--keys`,
 `--mouse`, `--wav` (records all audio), `--shot-every N` with `--shot-dir`,
 and `--print-text`; its summary reports the audio peak and RMS level overall
-and per 1000 frames, so that a run shows whether the machine made a sound. The tests generate their disk images at run time in temporary
+and per 1000 frames, so that a run shows whether the machine made a sound.
+`--core pc9801` runs the PC-9801 machine (the i286 core) instead of the
+PC-9821 one. `--switch-stress N` starts the PC-9821 core and then the
+PC-9801 core N times, each booting a generated floppy (with `--soundfont`,
+also loading the SoundFont), and reports the process's memory footprint at
+the start, after the first cycle and at the end. The tests generate their disk images at run time in temporary
 directories, including a floppy-boot regression test with an original boot
 sector.
 
@@ -527,7 +548,7 @@ switches at their defaults (the app always has MIDI output).
   configuration (i286 CPU). In both cores all symbols but the entry function
   (`np2a_core_ia32`, `np2a_core_i286`) are hidden, so they link into the
   same binary (see `Scripts/check-core-isolation`). The app does not use the
-  PC-9801 core yet.
+  PC-9801 core yet; the tests and `np2a-headless --core pc9801` do.
 - `Sources/NP2AudioRender`: the real-time audio render block (C; Swift cannot
   run on the real-time audio thread). It also holds the active core: the
   function table of the core that is running.

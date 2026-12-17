@@ -18,9 +18,12 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
         "cpu_fami", "cpu_mode", "cpu_step", "cpu_feat", "cpu_f_ex", "cpu_fecx", "cpu_fxcx", "cpu_eflg", "cpu_brid",
     ]
 
-    /// The core settings the pane owns. Keys this build lacks (USEFMGEN
-    /// without fmgen, the Sound Blaster 16 ones without it, the MIDI ones
-    /// without MIDI output) are left out.
+    /// The core settings the pane owns, of either machine type: keys of the
+    /// universe (CoreCatalog.allKeys), whatever the machine type, so that a
+    /// pane shows a key one machine type lacks or does not read disabled,
+    /// not hidden (CoreCatalog.availability says which). Keys this build
+    /// lacks (USEFMGEN without fmgen, the Sound Blaster 16 ones without it,
+    /// the MIDI ones without MIDI output) are left out.
     /// Docs/settings-map.tsv lists them as pane:<Pane> (advanced for the
     /// Advanced pane), or gated:<feature> for gatedKeys.
     public var coreKeys: [String] {
@@ -46,7 +49,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
              "sf2_file", "pc9861_e", "pc9861_s", "use_hdrv", "hdrvroot", "hdrv_acc"]
         case .advanced: Self.advancedKeys
         }
-        return keys.filter { EmulatorCore.settingInfo($0) != nil }
+        return keys.filter { CoreCatalog.sharedInfo($0) != nil }
     }
 
     /// The settings of the pane shown disabled, because NP2A lacks the
@@ -106,7 +109,9 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Whether every setting of the pane has its default.
+    /// Whether every setting of the pane has its default (that of the
+    /// settings' machine type; keys its core lacks count as at their
+    /// defaults).
     @MainActor
     public func isAtDefaults(_ settings: MachineSettings, _ preferences: AppPreferences) -> Bool {
         settings.keysDifferingFromDefaults(coreKeys).isEmpty && preferences.isAtDefaults(preferenceKeys)

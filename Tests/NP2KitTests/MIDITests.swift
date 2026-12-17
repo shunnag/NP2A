@@ -18,7 +18,7 @@ extension BootTests {
     /// would, between frames: 3Fh to the command port, then MIDI bytes to
     /// the data port. Builds without MIDI output (NP2A_MIDI=0) skip them.
     @MainActor
-    @Suite(.enabled(if: EmulatorCore.hasFeature(.midi), "this build has no MIDI output (NP2A_MIDI=0)"))
+    @Suite(.enabled(if: EmulatorCore.hasFeature(.midi, kind: .pc9821), "this build has no MIDI output (NP2A_MIDI=0)"))
     struct MIDITests {
         typealias Capture = AudioRateTests.Capture
 
@@ -66,8 +66,8 @@ extension BootTests {
         /// a reset), then the SoundFont, if any, chosen live; run past the
         /// reset's beep with its audio drained.
         static func core(base: URL, rate: UInt32 = 44_100, soundFont: URL?,
-                         settings: [(String, String)] = []) throws -> EmulatorCore {
-            let core = try EmulatorCore(configuration: AudioRateTests.configuration(base: base, rate: rate))
+                         settings: [(String, String)] = [], kind: CoreKind = .pc9821) throws -> EmulatorCore {
+            let core = try EmulatorCore(configuration: AudioRateTests.configuration(base: base, rate: rate), kind: kind)
             try core.setSetting("USEMPU98", to: "true")
             for (key, value) in settings {
                 try core.setSetting(key, to: value)
@@ -116,12 +116,13 @@ extension BootTests {
         }
 
         /// 1: the defaults of the MIDI settings.
-        @Test func defaults() {
-            #expect(EmulatorCore.settingDefault("USEMPU98") == "true")
-            #expect(EmulatorCore.settingDefault("volume_V") == "128")
-            #expect(EmulatorCore.settingDefault("sf2_file") == "")
+        @Test(arguments: CoreKind.allCases) func defaults(kind: CoreKind) {
+            #expect(EmulatorCore.hasFeature(.midi, kind: kind))
+            #expect(EmulatorCore.settingDefault("USEMPU98", kind: kind) == "true")
+            #expect(EmulatorCore.settingDefault("volume_V", kind: kind) == "128")
+            #expect(EmulatorCore.settingDefault("sf2_file", kind: kind) == "")
             for key in ["mpu98mod", "smpuAmod", "smpuBmod"] {
-                #expect(EmulatorCore.settingDefault(key) == "0", "\(key)")
+                #expect(EmulatorCore.settingDefault(key, kind: kind) == "0", "\(key)")
             }
         }
 
@@ -200,12 +201,12 @@ extension BootTests {
         /// 4b: a file that is no SoundFont: NeiroKit's error becomes NP2A's
         /// problem code; the port stays connected and silent. A descriptor the
         /// frontend opened (as a sandboxed app would) loads in its place.
-        @Test func unusableFileAndDescriptor() throws {
+        @Test(arguments: CoreKind.allCases) func unusableFileAndDescriptor(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let bad = base.appending(path: "bad.sf2")
             try Data("not a SoundFont".utf8).write(to: bad)
-            let core = try Self.core(base: base, soundFont: nil)
+            let core = try Self.core(base: base, soundFont: nil, kind: kind)
             let font = try Self.soundFont(in: base)
             let handle = try FileHandle(forReadingFrom: font)
             #expect(throws: EmulatorError.invalidState) { try core.loadSoundFont(fileDescriptor: handle.fileDescriptor) }
@@ -292,10 +293,10 @@ extension BootTests {
         }
 
         /// 5: UART bytes become sound.
-        @Test func uartToPCM() throws {
+        @Test(arguments: CoreKind.allCases) func uartToPCM(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base))
+            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base), kind: kind)
             let status = try core.midiStatus()
             #expect(status.soundFont == .loaded && status.problem == .none && !status.name.isEmpty)
             #expect(status.presetCount == 3)
@@ -413,10 +414,10 @@ extension BootTests {
         }
 
         /// 10: a state save leaves a held note sounding at its level.
-        @Test func stateSave() throws {
+        @Test(arguments: CoreKind.allCases) func stateSave(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base))
+            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base), kind: kind)
             try Self.send(core, Self.noteOn)
             _ = AudioRateTests.capture(core, frames: 3)
             let before = Self.rms(AudioRateTests.capture(core, frames: 11))
@@ -539,11 +540,11 @@ extension BootTests {
         /// A), and port B is ready while a SoundFont is chosen: after a live
         /// choice, a reset and a state load. Without one, muteB is the
         /// user's SMPUMUTB. Native mode (16-bit ports) is not tested.
-        @Test func smpu() throws {
+        @Test(arguments: CoreKind.allCases) func smpu(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let core = try Self.core(base: base, soundFont: nil,
-                                     settings: [("USEMPU98", "false"), ("USE_SMPU", "true"), ("SMPUMUTB", "true")])
+                                     settings: [("USEMPU98", "false"), ("USE_SMPU", "true"), ("SMPUMUTB", "true")], kind: kind)
             var debug = try core.debugMIDI()
             #expect(debug.smpuMuteB && !debug.smpuPortBReady)
             try core.setSetting("SMPUMUTB", to: "false")
@@ -641,13 +642,13 @@ extension BootTests {
                 }
                 return []
             }
-            let fmgenChoices = EmulatorCore.hasFeature(.fmgen) ? [false, true] : [false]
+            let fmgenChoices = EmulatorCore.hasFeature(.fmgen, kind: .pc9821) ? [false, true] : [false]
             var positives = 0
             for fmgen in fmgenChoices {
                 let base = try BootTests.makeBaseDirectory()
                 defer { try? FileManager.default.removeItem(at: base) }
-                let core = try EmulatorCore(configuration: AudioRateTests.configuration(base: base, rate: 44_100))
-                if EmulatorCore.hasFeature(.fmgen) {
+                let core = try EmulatorCore(configuration: AudioRateTests.configuration(base: base, rate: 44_100), kind: .pc9821)
+                if EmulatorCore.hasFeature(.fmgen, kind: .pc9821) {
                     try core.setSetting("USEFMGEN", to: fmgen ? "true" : "false")
                 }
                 try core.setSetting("USEMPU98", to: "true")
@@ -655,7 +656,7 @@ extension BootTests {
                 // The S-MPU apart from the MPU-PC98II (E0D0h): E4D0h.
                 try core.setSetting("opt_SMPU", to: "92")
                 try core.setSetting("sf2_file", to: Self.soundFont(in: base).path)
-                for board in SoundBoard.available {
+                for board in CoreCatalog(.pc9821).soundBoards {
                     try core.setSetting("SNDboard", to: String(board.id, radix: 16))
                     core.reset()
                     _ = AudioRateTests.capture(core, frames: 30)
@@ -690,17 +691,20 @@ extension BootTests {
             #expect(hz.map { Self.near($0, 2 * Self.a4Frequency, within: 0.02) } == true, "\(String(describing: hz))")
         }
 
-        /// 22: a second core in the process starts from a clean MIDI state.
-        @Test func severalCores() throws {
+        /// 22: a second core in the process starts from a clean MIDI state,
+        /// of the same machine type or the other (the MIDI port of each core
+        /// has its own state).
+        @Test(arguments: [(CoreKind.pc9821, CoreKind.pc9821), (.pc9821, .pc9801), (.pc9801, .pc9821)])
+        func severalCores(first: CoreKind, second: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             do {
-                let core = try Self.core(base: base, soundFont: Self.soundFont(in: base))
+                let core = try Self.core(base: base, soundFont: Self.soundFont(in: base), kind: first)
                 try Self.send(core, Self.noteOn)
                 _ = AudioRateTests.capture(core, frames: 3)
                 #expect(try core.midiStatus().activeVoices >= 1)
             }
-            let core = try Self.core(base: base, soundFont: nil)
+            let core = try Self.core(base: base, soundFont: nil, kind: second)
             let status = try core.midiStatus()
             #expect(status.soundFont == .none && status.bytes == 0 && status.synths.isEmpty && status.activeVoices == 0)
             #expect(status.name.isEmpty && status.presetCount == 0)
@@ -708,12 +712,12 @@ extension BootTests {
         }
 
         /// 23: the same bytes give the same samples.
-        @Test func determinism() throws {
+        @Test(arguments: CoreKind.allCases) func determinism(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let font = try Self.soundFont(in: base)
             func run() throws -> UInt64 {
-                let core = try Self.core(base: base, soundFont: font)
+                let core = try Self.core(base: base, soundFont: font, kind: kind)
                 var samples: [Int16] = []
                 let script: [[UInt8]] = [[0xc0, 0x00] + Self.noteOn, [0x90, 0x48, 0x50], [0x80, Self.a4Note, 0x00]]
                 for bytes in script {

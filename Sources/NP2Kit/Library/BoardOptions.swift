@@ -236,7 +236,7 @@ public enum BoardSection: String, CaseIterable, Sendable, Identifiable {
     public var id: String { rawValue }
 
     /// The np2a.ini keys of the section (keys this build lacks are left
-    /// out).
+    /// out; both machine types have the same: CoreCatalogTests).
     public var keys: [String] {
         let keys: [String] = switch self {
         case .pc9801_14: ["SND14vol"]
@@ -248,7 +248,7 @@ public enum BoardSection: String, CaseIterable, Sendable, Identifiable {
         case .speakBoard: ["optSPBRD", "optSPBVR", "optSPBVL", "optSPB_X"]
         case .waveStar: ["optwsio", "optwsdm", "optwsirq", "optwspnp", "optwspcm"]
         }
-        return keys.filter { EmulatorCore.settingInfo($0) != nil }
+        return keys.filter { CoreCatalog.sharedInfo($0) != nil }
     }
 
     /// The sections a sound board (SNDboard) reads, as the core resets the

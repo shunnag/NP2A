@@ -315,7 +315,7 @@ enum SelfTest {
             return 2
         }
 
-        var configuration = library.configuration()
+        var configuration = library.configuration(for: .pc9821)
         configuration.loadSettings = options.baseDirectory != nil
         configuration.saveSettings = false
         configuration.sampleRate = options.sampleRate
@@ -340,7 +340,7 @@ enum SelfTest {
         let driver = renderer.map { PresentationDriver(renderer: $0, drawableSize: windowPixels(.pc98).pixels) }
 
         do {
-            try await session.start(configuration: configuration,
+            try await session.start(configuration: configuration, kind: .pc9821,
                                     audio: AudioOutput.Options(isMuted: true),
                                     paused: true)
         } catch {
@@ -348,7 +348,7 @@ enum SelfTest {
             return finish(report: report, failures: failures, output: options.output)
         }
         report["coreVersion"] = EmulatorSession.coreVersion
-        report["apiVersion"] = EmulatorCore.apiVersion
+        report["apiVersion"] = EmulatorCore.apiVersion(kind: .pc9821)
         #if DEBUG
         report["configuration"] = "Debug"
         #else
@@ -372,7 +372,7 @@ enum SelfTest {
         }
         if !hardDisks.isEmpty {
             let types = (try? await session.settings(DiskSlot.ideTypeKeys)) ?? [:]
-            let slots = DiskSlot.attachOrder(ideTypes: DiskSlot.ideTypeKeys.map { types[$0] })
+            let slots = DiskSlot.attachOrder(ideTypes: DiskSlot.ideTypeKeys.map { types[$0] }, kind: .pc9821)
             var attached: [[String: Any]] = []
             for (url, slot) in zip(hardDisks, slots) {
                 do {
@@ -879,8 +879,8 @@ enum SelfTest {
     /// Japanese; no row for a setting it does not show.
     private static func settingsAdvancedCheck(failures: inout [String]) -> [String: Any] {
         let expected = Set((SettingsPane.advanced.coreKeys + SettingsPane.advancedAlsoShows)
-            .filter { EmulatorCore.settingInfo($0) != nil })
-        let listed = AdvancedCatalog.keys.filter { EmulatorCore.settingInfo($0) != nil }
+            .filter { EmulatorCore.settingInfo($0, kind: .pc9821) != nil })
+        let listed = AdvancedCatalog.keys.filter { EmulatorCore.settingInfo($0, kind: .pc9821) != nil }
         var problems: [String] = []
         for key in expected.subtracting(listed).sorted() {
             problems.append("\(key): no row")
@@ -1725,8 +1725,8 @@ enum SelfTest {
                                           "droppedFrames": stats.droppedFrames, "underruns": stats.underruns]
         }
         do {
-            let values = try await session.settings(MachineSettings.keys)
-            let applied = MachineSettings(values: values)
+            let values = try await session.settings(CoreCatalog(.pc9821).machineSettingsKeys)
+            let applied = MachineSettings(values: values, kind: .pc9821)
             var edited = applied
             edited.sampleRate = rate
             let changes = edited.changes(from: applied)
@@ -1757,7 +1757,7 @@ enum SelfTest {
         if options.baseDirectory != nil {
             return ["skipped": "--base-dir: the settings are that folder's np2a.ini"]
         }
-        if options.sampleRate != MachineSettings.defaults.sampleRate {
+        if options.sampleRate != MachineSettings(kind: .pc9821).sampleRate {
             return ["skipped": "--sample-rate \(options.sampleRate) is not the default"]
         }
         let editor = MachineSettingsEditor()
@@ -1780,14 +1780,14 @@ enum SelfTest {
         // The CPU type the Machine pane shows (matched from the editor's
         // values): a preset, not Custom, and the one the core matches.
         var cpuType = "custom"
-        if let index = EmulatorCore.cpuPreset(matching: editor.settings.values) {
-            cpuType = EmulatorCore.cpuPresets[index]
+        if let index = EmulatorCore.cpuPreset(matching: editor.settings.values, kind: .pc9821) {
+            cpuType = EmulatorCore.cpuPresets(kind: .pc9821)[index]
         } else {
             failures.append("settingsDefaults: the default CPUID settings match no CPU type preset")
         }
         do {
             let core = try await session.currentCPUPreset()
-            if core != EmulatorCore.cpuPreset(matching: editor.settings.values) {
+            if core != EmulatorCore.cpuPreset(matching: editor.settings.values, kind: .pc9821) {
                 failures.append("settingsDefaults: the core matches CPU type \(String(describing: core)), the pane another")
             }
         } catch {
@@ -1837,7 +1837,7 @@ enum SelfTest {
                         return false
                     }
                     values[key] = value
-                    editor.settings = MachineSettings(values: values)
+                    editor.settings = MachineSettings(values: values, kind: .pc9821)
                     let written = try await editor.commit(to: session, save: false)
                     if written != [key] { fail("changing \(key) wrote \(written)") }
                     return written.contains(where: MachineSettings.takesEffectAtReset)
@@ -1863,7 +1863,8 @@ enum SelfTest {
                 let written = try await editor.commit(to: session, save: save)
                 result["restored"] = written
                 result["resetPending"] = resetPending || written.contains(where: MachineSettings.takesEffectAtReset)
-                let core = MachineSettings(values: try await session.settings(MachineSettings.keys))
+                let core = MachineSettings(values: try await session.settings(CoreCatalog(.pc9821).machineSettingsKeys),
+                                           kind: .pc9821)
                 let differing = core.keysDifferingFromDefaults(pane.coreKeys)
                 if !differing.isEmpty { fail("not the defaults in the core: \(differing)") }
                 if !preferences.isAtDefaults(pane.preferenceKeys) { fail("preferences not at their defaults") }
@@ -1901,7 +1902,7 @@ enum SelfTest {
         }
         let keys = SettingsPane.allCases.flatMap(\.coreKeys)
         let missing = keys.filter { values[$0] == nil }
-        let differing = MachineSettings(values: values).keysDifferingFromDefaults(keys)
+        let differing = MachineSettings(values: values, kind: .pc9821).keysDifferingFromDefaults(keys)
         if !missing.isEmpty || !differing.isEmpty {
             failures.append("settingsRestore: np2a.ini lacks \(missing), holds other values for \(differing)")
         }
@@ -1912,8 +1913,8 @@ enum SelfTest {
     /// A value other than value (as MachineSettings formats it) for the keys
     /// settingsRestoreCheck changes.
     private static func otherValue(_ key: String, than value: String?) -> String? {
-        guard let value = value ?? EmulatorCore.settingDefault(key) else { return nil }
-        return SettingValue.alternative(to: value, for: key)
+        guard let value = value ?? EmulatorCore.settingDefault(key, kind: .pc9821) else { return nil }
+        return SettingValue.alternative(to: value, for: key, kind: .pc9821)
     }
 
     /// Sets a preference to a value other than its default.

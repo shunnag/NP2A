@@ -106,7 +106,7 @@ struct AppCommands: Commands {
             Menu("Load State") {
                 ForEach(1...EmulatorLibrary.stateSlotCount, id: \.self) { slot in
                     Button(slotTitle(slot)) { model.loadState(slot: slot) }
-                        .disabled(model.library.stateDate(slot: slot) == nil)
+                        .disabled(model.library.stateDate(slot: slot, kind: .pc9821) == nil)
                 }
             }
             .disabled(!model.session.isRunning)
@@ -212,7 +212,7 @@ struct AppCommands: Commands {
     }
 
     private func slotTitle(_ slot: Int) -> String {
-        if let date = model.library.stateDate(slot: slot) {
+        if let date = model.library.stateDate(slot: slot, kind: .pc9821) {
             return String(localized: "Slot \(slot) – \(date.formatted(date: .abbreviated, time: .shortened))")
         }
         return String(localized: "Slot \(slot) – Empty")

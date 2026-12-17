@@ -66,13 +66,16 @@ extension BootTests {
         }
 
         nonisolated static let rates: [UInt32] = [44_100, 48_000]
+        /// Both rates in the PC-9821 machine; the PC-9801 machine (the same
+        /// sound code, built for the i286 core) at one.
+        nonisolated static let cases: [(UInt32, CoreKind)] = rates.map { ($0, CoreKind.pc9821) } + [(44_100, .pc9801)]
         /// Video frames per measurement.
         static let window = 30
 
         /// fmgen off, and on in builds that have it (the FM and SSG tones then
         /// come from fmgen instead of the core's own generators).
         static var fmgenChoices: [Bool] {
-            EmulatorCore.hasFeature(.fmgen) ? [false, true] : [false]
+            EmulatorCore.hasFeature(.fmgen, kind: .pc9821) ? [false, true] : [false]
         }
 
         /// Largest absolute sample of a capture after its first two video
@@ -111,9 +114,9 @@ extension BootTests {
         }
 
         /// A core at rate with fmgen as given and the source's sound board.
-        static func core(for source: Source, base: URL, rate: UInt32, fmgen: Bool) throws -> EmulatorCore {
-            let core = try EmulatorCore(configuration: AudioRateTests.configuration(base: base, rate: rate))
-            if EmulatorCore.hasFeature(.fmgen) {
+        static func core(for source: Source, base: URL, rate: UInt32, fmgen: Bool, kind: CoreKind) throws -> EmulatorCore {
+            let core = try EmulatorCore(configuration: AudioRateTests.configuration(base: base, rate: rate), kind: kind)
+            if EmulatorCore.hasFeature(.fmgen, kind: kind) {
                 try core.setSetting("USEFMGEN", to: fmgen ? "true" : "false")
             }
             if let board = source.board {
@@ -125,9 +128,9 @@ extension BootTests {
 
         /// Such a core with the source's floppy in drive 1, run until the
         /// tone plays.
-        static func toneCore(_ source: Source, base: URL, rate: UInt32, fmgen: Bool) throws -> EmulatorCore {
+        static func toneCore(_ source: Source, base: URL, rate: UInt32, fmgen: Bool, kind: CoreKind) throws -> EmulatorCore {
             let floppy = try source.writeFloppy(in: base)
-            let core = try core(for: source, base: base, rate: rate, fmgen: fmgen)
+            let core = try core(for: source, base: base, rate: rate, fmgen: fmgen, kind: kind)
             try core.insertFloppy(drive: 0, url: floppy)
             AudioRateTests.drain()
             _ = AudioRateTests.capture(core, frames: AudioRateTests.toneFrom)
@@ -139,14 +142,14 @@ extension BootTests {
         /// run without them. Both runs start from one state loaded into the
         /// same core: two new cores in one test process can start fmgen's
         /// SSG in different phases (state that a core leaves behind).
-        @Test(arguments: rates)
-        func savesLeaveTheSoundAsItWas(rate: UInt32) throws {
+        @Test(arguments: cases)
+        func savesLeaveTheSoundAsItWas(rate: UInt32, kind: CoreKind) throws {
             for fmgen in Self.fmgenChoices {
                 for source in Source.all {
                     let base = try BootTests.makeBaseDirectory()
                     defer { try? FileManager.default.removeItem(at: base) }
-                    let context = "\(source) at \(rate) Hz, fmgen \(fmgen ? "on" : "off")"
-                    let core = try Self.toneCore(source, base: base, rate: rate, fmgen: fmgen)
+                    let context = "\(source) at \(rate) Hz, fmgen \(fmgen ? "on" : "off"), \(kind)"
+                    let core = try Self.toneCore(source, base: base, rate: rate, fmgen: fmgen, kind: kind)
                     let start = base.appending(path: "start.np2s")
                     try core.saveState(to: start)
                     func run(saving: Bool) throws -> Capture {
@@ -191,14 +194,14 @@ extension BootTests {
         /// A load resumes the state's sound within a few samples (the stream
         /// starts afresh at the state's clock, with no silent stretch), at
         /// the level and pitch it had.
-        @Test(arguments: rates)
-        func loadResumesTheSound(rate: UInt32) throws {
+        @Test(arguments: cases)
+        func loadResumesTheSound(rate: UInt32, kind: CoreKind) throws {
             for fmgen in Self.fmgenChoices {
                 for source in Source.all {
                     let base = try BootTests.makeBaseDirectory()
                     defer { try? FileManager.default.removeItem(at: base) }
-                    let context = "\(source) at \(rate) Hz, fmgen \(fmgen ? "on" : "off")"
-                    let core = try Self.toneCore(source, base: base, rate: rate, fmgen: fmgen)
+                    let context = "\(source) at \(rate) Hz, fmgen \(fmgen ? "on" : "off"), \(kind)"
+                    let core = try Self.toneCore(source, base: base, rate: rate, fmgen: fmgen, kind: kind)
                     let before = Self.measure(core)
                     let state = base.appending(path: "tone.np2s")
                     try core.saveState(to: state)
@@ -237,23 +240,23 @@ extension BootTests {
         /// A load gives the same samples in the core that saved the state,
         /// after it ran on, as in a new core (as at a launch that resumes
         /// the machine): both start the stream afresh from the state.
-        @Test(arguments: rates)
-        func loadIntoNewCoreMatchesLoadIntoSameCore(rate: UInt32) throws {
+        @Test(arguments: cases)
+        func loadIntoNewCoreMatchesLoadIntoSameCore(rate: UInt32, kind: CoreKind) throws {
             for fmgen in Self.fmgenChoices {
                 for source in Source.all {
                     let base = try BootTests.makeBaseDirectory()
                     defer { try? FileManager.default.removeItem(at: base) }
-                    let context = "\(source) at \(rate) Hz, fmgen \(fmgen ? "on" : "off")"
+                    let context = "\(source) at \(rate) Hz, fmgen \(fmgen ? "on" : "off"), \(kind)"
                     let state = base.appending(path: "tone.np2s")
                     let sameCore: Capture
                     do {
-                        let core = try Self.toneCore(source, base: base, rate: rate, fmgen: fmgen)
+                        let core = try Self.toneCore(source, base: base, rate: rate, fmgen: fmgen, kind: kind)
                         try core.saveState(to: state)
                         _ = AudioRateTests.capture(core, frames: 60)
                         try core.loadState(from: state)
                         sameCore = AudioRateTests.capture(core, frames: 60)
                     }
-                    let core = try Self.core(for: source, base: base, rate: rate, fmgen: fmgen)
+                    let core = try Self.core(for: source, base: base, rate: rate, fmgen: fmgen, kind: kind)
                     AudioRateTests.drain()
                     try core.loadState(from: state)
                     let newCore = AudioRateTests.capture(core, frames: 60)
@@ -269,17 +272,17 @@ extension BootTests {
         /// Every sound board: the beeper, which is bound after the board's
         /// own sources, sounds as before after saves, and resumes at once
         /// after a load (which binds every source twice).
-        @Test func everyBoardSoundsAfterSavesAndLoad() throws {
+        @Test(arguments: CoreKind.allCases) func everyBoardSoundsAfterSavesAndLoad(kind: CoreKind) throws {
             for fmgen in Self.fmgenChoices {
                 let base = try BootTests.makeBaseDirectory()
                 defer { try? FileManager.default.removeItem(at: base) }
                 let floppy = try Source(AudioRateTests.Tone.beeper).writeFloppy(in: base)
-                let core = try EmulatorCore(configuration: AudioRateTests.configuration(base: base, rate: 44_100))
-                if EmulatorCore.hasFeature(.fmgen) {
+                let core = try EmulatorCore(configuration: AudioRateTests.configuration(base: base, rate: 44_100), kind: kind)
+                if EmulatorCore.hasFeature(.fmgen, kind: kind) {
                     try core.setSetting("USEFMGEN", to: fmgen ? "true" : "false")
                 }
                 let hz = AudioRateTests.Tone.beeper.hz
-                for board in SoundBoard.available {
+                for board in CoreCatalog(kind).soundBoards {
                     try core.setSetting("SNDboard", to: String(board.id, radix: 16))
                     core.reset()
                     try core.insertFloppy(drive: 0, url: floppy)
@@ -293,7 +296,7 @@ extension BootTests {
                     let afterSaves = Self.measure(core)
                     try core.loadState(from: state)
                     let afterLoad = Self.measure(core)
-                    let context = "board \(String(format: "%02X", board.id)) \(board.name), fmgen \(fmgen ? "on" : "off")"
+                    let context = "board \(String(format: "%02X", board.id)) \(board.name), fmgen \(fmgen ? "on" : "off"), \(kind)"
                     // Without fmgen, the five OPNAs and the PCM of PX2 (with
                     // the IDE CD-DA stream) fill the core's table of 16
                     // streams (STREAM_CBMAX, sound/sound.c), so the beeper,

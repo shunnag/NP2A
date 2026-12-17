@@ -74,13 +74,10 @@ public struct SoundBoard: Sendable, Hashable, Identifiable {
     /// Whether the board needs the Sound Blaster 16 emulation (IDs 0x41-0x46).
     public var needsSoundBlaster16: Bool { (0x41...0x46).contains(id) }
 
-    /// Whether this build of the core can emulate the board.
-    public var isAvailable: Bool {
-        !needsSoundBlaster16 || EmulatorCore.hasFeature(.soundBlaster16)
+    /// Whether a machine type's core can emulate the board.
+    public func isAvailable(in kind: CoreKind) -> Bool {
+        !needsSoundBlaster16 || EmulatorCore.hasFeature(.soundBlaster16, kind: kind)
     }
-
-    /// The boards this build of the core can emulate.
-    public static var available: [SoundBoard] { all.filter(\.isAvailable) }
 }
 
 /// Type of an IDE unit (IDEnTYPE).
@@ -91,12 +88,17 @@ public enum IDEDeviceType: UInt8, CaseIterable, Sendable, Codable {
 }
 
 /// The settings the Settings window edits, read from and written to the
-/// core's key/value settings (np2a.ini). Some take effect at once, the
-/// others at the next reset of the machine (takesEffectAtReset).
+/// core's key/value settings (np2a.ini) of one machine type (kind). Some
+/// take effect at once, the others at the next reset of the machine
+/// (takesEffectAtReset). Keys the machine type's core lacks
+/// (CoreCatalog.availability) are neither read nor written.
 public struct MachineSettings: Sendable, Equatable {
-    // The values below are placeholders: MachineSettings() is `defaults`,
-    // which the core provides (np2a_setting_default), and init(values:)
-    // starts from it.
+    /// The machine type whose core the settings are for.
+    public let kind: CoreKind
+
+    // The values below are placeholders: MachineSettings(kind:) is the
+    // core's defaults (CoreCatalog.defaults, np2a_setting_default), and
+    // init(values:kind:) starts from them.
     public var model: PC98Model = .vx
     public var baseClock: BaseClock = .mhz2_5
     public var multiplier: UInt32 = 1
@@ -133,27 +135,38 @@ public struct MachineSettings: Sendable, Equatable {
     /// typed subscripts (self[bool: key] ...).
     public var other: [String: String] = [:]
 
-    /// The core's defaults, as on a machine started without np2a.ini.
-    public static let defaults: MachineSettings = {
-        var settings = MachineSettings(placeholders: ())
-        settings.read(Dictionary(uniqueKeysWithValues: keys.compactMap { key in
-            EmulatorCore.settingDefault(key).map { (key, $0) }
+    private static let pc9821Defaults = makeDefaults(.pc9821)
+    private static let pc9801Defaults = makeDefaults(.pc9801)
+
+    private static func makeDefaults(_ kind: CoreKind) -> MachineSettings {
+        let catalog = CoreCatalog(kind)
+        var settings = MachineSettings(placeholdersFor: kind)
+        settings.read(Dictionary(uniqueKeysWithValues: catalog.machineSettingsKeys.compactMap { key in
+            catalog.defaultValue(key).map { (key, $0) }
         }))
         return settings
-    }()
-
-    /// The defaults.
-    public init() {
-        self = Self.defaults
     }
 
-    private init(placeholders: Void) {}
+    /// A machine type's defaults, as on a machine started without np2a.ini
+    /// (CoreCatalog.defaults).
+    static func defaults(_ kind: CoreKind) -> MachineSettings {
+        switch kind {
+        case .pc9821: pc9821Defaults
+        case .pc9801: pc9801Defaults
+        }
+    }
 
-    /// The np2a.ini keys this type reads and writes: the typed ones this
-    /// build's core has (USEFMGEN only with fmgen), then otherKeys.
-    public static let keys: [String] = typedKeys.filter { EmulatorCore.settingInfo($0) != nil } + otherKeys
+    /// The defaults of a machine type.
+    public init(kind: CoreKind) {
+        self = Self.defaults(kind)
+    }
 
-    /// The keys with properties of their own.
+    private init(placeholdersFor kind: CoreKind) {
+        self.kind = kind
+    }
+
+    /// The keys with properties of their own, in either machine type
+    /// (CoreCatalog.machineSettingsKeys has those of one).
     public static let typedKeys: [String] = [
         "pc_model", "clk_base", "clk_mult", "ExMemory", "FPU_TYPE",
         "SNDboard", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "BEEP_vol",
@@ -162,19 +175,6 @@ public struct MachineSettings: Sendable, Equatable {
         "IDE1TYPE", "IDE2TYPE", "IDE3TYPE", "IDE4TYPE",
     ]
 
-    /// Every other key of this build's core that the Settings window shows:
-    /// all but the hidden ones (dead or without effect) and the paths of disk
-    /// images, which the Drives pane attaches through bookmarks and Restore
-    /// Defaults never touches.
-    public static let otherKeys: [String] = EmulatorCore.settingKeys.filter { key in
-        guard !typedKeys.contains(key), !DiskSlot.imagePathKeys.contains(key),
-              let info = EmulatorCore.settingInfo(key) else { return false }
-        return !info.hidden
-    }
-
-    /// Choices of extended memory (MB): the Memory menu of NP2kai for
-    /// Windows (windows/menu.cpp, IDM_MEM640...IDM_MEM10246).
-    public static let memoryChoices = [0, 1, 3, 7, 11, 13, 16, 32, 64, 120, 230, 512, 1024]
     /// Choices of the clock multiplier: the list of NP2kai for Windows's
     /// Configure dialog (s_mulval in windows/dialog/d_config.cpp).
     public static let multiplierChoices: [UInt32] = [
@@ -201,9 +201,10 @@ public struct MachineSettings: Sendable, Equatable {
     /// CPU clock in MHz.
     public var cpuMHz: Double { Double(baseClock.rawValue) * Double(multiplier) / 1_000_000 }
 
-    /// Reads values (missing or malformed ones keep their defaults).
-    public init(values: [String: String]) {
-        self = Self.defaults
+    /// Reads values of a machine type (missing or malformed ones keep their
+    /// defaults; keys its core lacks are ignored).
+    public init(values: [String: String], kind: CoreKind) {
+        self = Self.defaults(kind)
         read(values)
     }
 
@@ -243,14 +244,17 @@ public struct MachineSettings: Sendable, Equatable {
                 ideTypes[i] = t
             }
         }
-        for key in Self.otherKeys {
+        for key in CoreCatalog(kind).otherKeys {
             if let v = values[key] {
                 other[key] = SettingValue.normalized(v, for: key)
             }
         }
     }
 
-    /// The values in the core's formats.
+    /// The values in the core's formats, without the keys the other machine
+    /// type's core has and this one's lacks (the PC-9801 machine's IDE unit
+    /// types and game port). In the PC-9821 machine type, whose core has
+    /// every key either has, nothing is left out, as before there were two.
     public var values: [String: String] {
         var v: [String: String] = [
             "pc_model": model.rawValue,
@@ -279,7 +283,8 @@ public struct MachineSettings: Sendable, Equatable {
             v["IDE\(i + 1)TYPE"] = String(ideTypes[i].rawValue)
         }
         v.merge(other) { typed, _ in typed }
-        return v
+        let catalog = CoreCatalog(kind)
+        return v.filter { catalog.has($0.key) || CoreCatalog.sharedInfo($0.key) == nil }
     }
 
     // MARK: Other settings
@@ -331,7 +336,7 @@ public struct MachineSettings: Sendable, Equatable {
             guard let newValue else { return }
             var v = values
             v[key] = newValue
-            self = MachineSettings(values: v)
+            self = MachineSettings(values: v, kind: kind)
         }
     }
 
@@ -344,27 +349,30 @@ public struct MachineSettings: Sendable, Equatable {
         }
     }
 
-    /// The keys of keys whose values differ from the defaults. Compared as
-    /// this type formats them, so "04" and "4" are the same SNDboard.
+    /// The keys of keys whose values differ from the machine type's
+    /// defaults (keys its core lacks never do). Compared as this type
+    /// formats them, so "04" and "4" are the same SNDboard.
     public func keysDifferingFromDefaults(_ keys: [String]) -> [String] {
         let mine = values
-        let defaults = Self.defaults.values
+        let defaults = Self.defaults(kind).values
         return keys.filter { mine[$0] != defaults[$0] }
     }
 
-    /// These settings with the values of keys set to the defaults.
+    /// These settings with the values of keys set to the machine type's
+    /// defaults.
     public func restoringDefaults(of keys: [String]) -> MachineSettings {
         var mine = values
-        let defaults = Self.defaults.values
+        let defaults = Self.defaults(kind).values
         for key in keys {
             mine[key] = defaults[key]
         }
-        return MachineSettings(values: mine)
+        return MachineSettings(values: mine, kind: kind)
     }
 
     /// Whether a change of key takes effect only at the next reset (an
-    /// unknown key counts as one).
+    /// unknown key counts as one). The same in both machine types
+    /// (CoreCatalog.sharedInfo).
     public static func takesEffectAtReset(_ key: String) -> Bool {
-        EmulatorCore.settingInfo(key)?.apply != .live
+        CoreCatalog.sharedInfo(key)?.apply != .live
     }
 }

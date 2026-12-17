@@ -140,13 +140,13 @@ extension BootTests {
                     "\(context): \(tone) at \(hz.map { String(format: "%.2f", $0) } ?? "silence") Hz, expected \(tone.hz)")
         }
 
-        @Test(arguments: MachineSettings.sampleRateChoices)
-        func soundAtLaunchRate(rate: UInt32) throws {
+        @Test(arguments: MachineSettings.sampleRateChoices, CoreKind.allCases)
+        func soundAtLaunchRate(rate: UInt32, kind: CoreKind) throws {
             for tone in Tone.all {
                 let base = try BootTests.makeBaseDirectory()
                 defer { try? FileManager.default.removeItem(at: base) }
                 let floppy = try tone.writeFloppy(in: base)
-                let core = try EmulatorCore(configuration: Self.configuration(base: base, rate: rate))
+                let core = try EmulatorCore(configuration: Self.configuration(base: base, rate: rate), kind: kind)
                 #expect(core.audioSampleRate == Int(rate))
                 try core.insertFloppy(drive: 0, url: floppy)
                 let capture = Self.capture(core, frames: Self.framesToRun)
@@ -185,20 +185,20 @@ extension BootTests {
         /// A state saved at another sample rate keeps its pitch: fmgen's state
         /// records hold the rate the chip synthesised for, and the beeper's
         /// saved tone step was derived from the rate.
-        @Test func stateFromAnotherRateKeepsPitch() throws {
+        @Test(arguments: CoreKind.allCases) func stateFromAnotherRateKeepsPitch(kind: CoreKind) throws {
             for tone in Tone.all {
                 let base = try BootTests.makeBaseDirectory()
                 defer { try? FileManager.default.removeItem(at: base) }
                 let floppy = try tone.writeFloppy(in: base)
                 let state = base.appending(path: "tone.np2s")
                 do {
-                    let core = try EmulatorCore(configuration: Self.configuration(base: base, rate: 44100))
+                    let core = try EmulatorCore(configuration: Self.configuration(base: base, rate: 44100), kind: kind)
                     try core.insertFloppy(drive: 0, url: floppy)
                     let before = Self.capture(core, frames: Self.toneFrom + 20)
                     #expect(before.frequency(from: Self.toneFrom, to: Self.toneFrom + 19).map { abs($0 / tone.hz - 1) < 0.01 } == true)
                     try core.saveState(to: state)
                 }
-                let core = try EmulatorCore(configuration: Self.configuration(base: base, rate: 48000))
+                let core = try EmulatorCore(configuration: Self.configuration(base: base, rate: 48000), kind: kind)
                 try core.loadState(from: state)
                 Self.drain()
                 let capture = Self.capture(core, frames: 150)
@@ -213,7 +213,9 @@ extension BootTests {
         /// (the tests above check each); other values move to the nearest.
         @Test func offeredSampleRates() {
             #expect(MachineSettings.sampleRateChoices == [11_025, 22_050, 44_100, 48_000, 88_200, 96_000])
-            #expect(MachineSettings.sampleRateChoices == EmulatorCore.settingInfo("SampleHz")?.choices.map(UInt32.init))
+            for kind in CoreKind.allCases {
+                #expect(MachineSettings.sampleRateChoices == EmulatorCore.settingInfo("SampleHz", kind: kind)?.choices.map(UInt32.init))
+            }
             #expect(MachineSettings.nearestSampleRateChoice(to: 32_000) == 22_050)
             #expect(MachineSettings.nearestSampleRateChoice(to: 46_050) == 48_000)
             #expect(MachineSettings.nearestSampleRateChoice(to: 192_000) == 96_000)
@@ -223,11 +225,11 @@ extension BootTests {
             }
         }
 
-        @Test func invalidSampleRateIsRejected() throws {
+        @Test(arguments: CoreKind.allCases) func invalidSampleRateIsRejected(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             do {
-                let core = try EmulatorCore(configuration: Self.configuration(base: base, rate: 44100))
+                let core = try EmulatorCore(configuration: Self.configuration(base: base, rate: 44100), kind: kind)
                 #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("SampleHz", to: "12345") }
                 #expect(core.setting("SampleHz") == "44100")
                 core.reset()
@@ -235,10 +237,10 @@ extension BootTests {
             }
             // A hand-edited np2a.ini: the core starts at 44100 Hz instead of
             // without sound.
-            try "[NP2A]\nSampleHz=12345\n".write(to: base.appending(path: "np2a.ini"), atomically: true, encoding: .utf8)
+            try "[\(kind.settingsSection)]\nSampleHz=12345\n".write(to: base.appending(path: "np2a.ini"), atomically: true, encoding: .utf8)
             var configuration = EmulatorConfiguration(baseDirectory: base)
             configuration.deterministic = true
-            let core = try EmulatorCore(configuration: configuration)
+            let core = try EmulatorCore(configuration: configuration, kind: kind)
             #expect(core.audioSampleRate == 44100)
             #expect(core.setting("SampleHz") == "44100")
         }
@@ -251,7 +253,7 @@ extension BootTests {
             defer { try? FileManager.default.removeItem(at: base) }
             let session = EmulatorSession()
             let runningBefore = AudioOutput.runningCount
-            try await session.start(configuration: Self.configuration(base: base, rate: 44100),
+            try await session.start(configuration: Self.configuration(base: base, rate: 44100), kind: .pc9821,
                                     audio: AudioOutput.Options(isMuted: true))
             let running = AudioOutput.runningCount
             #expect(running == runningBefore + (session.audio == nil ? 0 : 1))
@@ -306,7 +308,7 @@ extension BootTests {
             defer { try? FileManager.default.removeItem(at: base) }
             let session = EmulatorSession()
             // Volume 0 and then muted: silent throughout.
-            try await session.start(configuration: Self.configuration(base: base, rate: 44100),
+            try await session.start(configuration: Self.configuration(base: base, rate: 44100), kind: .pc9821,
                                     audio: AudioOutput.Options(volume: 0, isMuted: false))
             // Hold the emulation thread so that the reset waits for it.
             let held = DispatchSemaphore(value: 0)
@@ -354,7 +356,7 @@ extension BootTests {
         /// font.rom that was added or replaced, and shows the same screen as
         /// a launch with that file. bios.rom and sound.rom are read again at
         /// every reset too.
-        @Test func resetReadsROMFolderFiles() throws {
+        @Test(arguments: CoreKind.allCases) func resetReadsROMFolderFiles(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let floppy = base.appending(path: "boot.hdm")
@@ -379,7 +381,7 @@ extension BootTests {
             var afterReset: UInt64 = 0
             var withoutFont: UInt64 = 0
             do {
-                let core = try BootTests.makeCore(base: base)
+                let core = try BootTests.makeCore(base: base, kind: kind)
                 withoutFont = try boot(core)
 
                 try writeFont(0xff)
@@ -411,7 +413,7 @@ extension BootTests {
             var removed: UInt64 = 0
             do {
                 // A launch with the same files shows the same screen.
-                let core = try BootTests.makeCore(base: base)
+                let core = try BootTests.makeCore(base: base, kind: kind)
                 #expect(try boot(core) == afterReset, "a reset and a launch with the same font.rom differ")
                 // font.rom removed: the reset goes back to the font built
                 // from macOS fonts (cached in font.tmp), as a launch would.
@@ -421,7 +423,7 @@ extension BootTests {
                 #expect(removed != afterReset, "the reset kept the removed font.rom")
                 #expect(removed == withoutFont, "the reset after removing font.rom differs from the first launch without it")
             }
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             #expect(try boot(core) == removed, "a reset and a launch without font.rom differ")
         }
 
@@ -456,7 +458,7 @@ extension BootTests {
         /// NP2's own (USEFMGEN off, and every NP2A_FMGEN=0 build).
         @Test(arguments: [true, false])
         func resetReadsRhythmSamples(fmgen: Bool) throws {
-            guard !fmgen || EmulatorCore.hasFeature(.fmgen) else { return }
+            guard !fmgen || EmulatorCore.hasFeature(.fmgen, kind: .pc9821) else { return }
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             try "[NP2A]\nUSEFMGEN=\(fmgen ? "true" : "false")\n"
@@ -496,7 +498,7 @@ extension BootTests {
             var afterReset: (hz: Double?, rms: Double) = (nil, 0)
             do {
                 let core = try BootTests.makeCore(base: base)
-                if EmulatorCore.hasFeature(.fmgen) {
+                if EmulatorCore.hasFeature(.fmgen, kind: .pc9821) {
                     #expect(core.setting("USEFMGEN") == (fmgen ? "true" : "false"))
                 }
                 let launched = try play(core)

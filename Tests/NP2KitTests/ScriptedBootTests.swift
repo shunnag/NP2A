@@ -52,12 +52,12 @@ extension BootTests {
             return Double(crossings) / 2 / (Double(samples.count) / sampleRate)
         }
 
-        @Test func typedKeysReachTheGuest() throws {
+        @Test(arguments: CoreKind.allCases) func typedKeysReachTheGuest(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let image = base.appending(path: "echo.hdm")
             try TestDisks.writeBootFloppy(to: image)
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             try core.insertFloppy(drive: 0, url: image)
 
             // The boot program echoes characters read through INT 18h.
@@ -67,7 +67,7 @@ extension BootTests {
             #expect(echoed == "np2a !a")
         }
 
-        @Test func beeperToneIsAudible() throws {
+        @Test(arguments: CoreKind.allCases) func beeperToneIsAudible(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let silent = base.appending(path: "silent.hdm")
@@ -77,20 +77,20 @@ extension BootTests {
             try TestDisks.writeBootFloppy(to: tone, toneDivisor: divisor)
 
             // Without a disk: the BIOS start-up beep is in the audio.
-            var core: EmulatorCore? = try BootTests.makeCore(base: base)
+            var core: EmulatorCore? = try BootTests.makeCore(base: base, kind: kind)
             let startup = Self.run(core!, frames: 300)
             #expect(startup.level.peak > 0.01, "no start-up beep: \(startup.level)")
             core = nil
 
             // The silent floppy: nothing after the boot.
-            core = try BootTests.makeCore(base: base)
+            core = try BootTests.makeCore(base: base, kind: kind)
             try core!.insertFloppy(drive: 0, url: silent)
             let quiet = Self.run(core!, frames: 900, measureFrom: 600)
             #expect(quiet.level.rms < 0.001, "\(quiet.level)")
             core = nil
 
             // The tone floppy: a steady beep at PIT clock / divisor.
-            core = try BootTests.makeCore(base: base)
+            core = try BootTests.makeCore(base: base, kind: kind)
             let toneCore = core!
             try toneCore.insertFloppy(drive: 0, url: tone)
             let clock = Double(toneCore.setting("clk_base").flatMap(Int.init) ?? TestDisks.defaultPITClock)

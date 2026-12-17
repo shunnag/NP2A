@@ -17,19 +17,19 @@ extension BootTests {
             try core.withFramebuffer { $0.contentHash() }
         }
 
-        @Test func bootsGeneratedFloppy() throws {
+        @Test(arguments: CoreKind.allCases) func bootsGeneratedFloppy(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
 
             // Reference: the screen without a disk.
-            var core: EmulatorCore? = try BootTests.makeCore(base: base)
+            var core: EmulatorCore? = try BootTests.makeCore(base: base, kind: kind)
             core!.run(frames: 300)
             let noDiskHash = try Self.screenHash(core!)
             core = nil
 
             let image = base.appending(path: "boot.hdm")
             try TestDisks.writeBootFloppy(to: image)
-            core = try BootTests.makeCore(base: base)
+            core = try BootTests.makeCore(base: base, kind: kind)
             let booted = core!
             // Inserted before the first frame: ready at once.
             try booted.insertFloppy(drive: 0, url: image)

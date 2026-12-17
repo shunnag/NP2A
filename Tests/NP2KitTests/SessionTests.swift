@@ -30,19 +30,24 @@ extension BootTests {
             return true
         }
 
-        @Test func startsPausedAndStops() async throws {
+        @Test(arguments: CoreKind.allCases) func startsPausedAndStops(kind: CoreKind) async throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let session = EmulatorSession()
-            try await session.start(configuration: Self.configuration(base: base), audio: nil, paused: true)
+            try await session.start(configuration: Self.configuration(base: base), kind: kind, audio: nil, paused: true)
             #expect(session.runState == .paused)
+            #expect(session.kind == kind)
+            #expect(try await session.perform { $0.kind } == kind)
             try await Task.sleep(for: .milliseconds(100))
             let frames = try await session.perform { $0.frameCount }
             #expect(frames == 0, "a paused session runs no frames")
 
-            await #expect(throws: EmulatorSessionError.alreadyRunning) {
-                try await session.start(configuration: Self.configuration(base: base), audio: nil)
+            for other in CoreKind.allCases {
+                await #expect(throws: EmulatorSessionError.alreadyRunning) {
+                    try await session.start(configuration: Self.configuration(base: base), kind: other, audio: nil)
+                }
             }
+            #expect(session.kind == kind)
             // A default machine starts without complaints (no phantom SCSI
             // unit errors, see np2a_port_msgbox).
             try await session.runFrames(10)
@@ -55,11 +60,11 @@ extension BootTests {
             }
         }
 
-        @Test func commandQueueRoundTrip() async throws {
+        @Test(arguments: CoreKind.allCases) func commandQueueRoundTrip(kind: CoreKind) async throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let session = EmulatorSession()
-            try await session.start(configuration: Self.configuration(base: base), audio: nil, paused: true)
+            try await session.start(configuration: Self.configuration(base: base), kind: kind, audio: nil, paused: true)
 
             // A new disk image, inserted and ejected.
             let floppy = base.appending(path: "new.d88")
@@ -98,7 +103,8 @@ extension BootTests {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let session = EmulatorSession()
-            try await session.start(configuration: Self.configuration(base: base), audio: nil)
+            // The pacer is the same for both machine types (EmulationThread).
+            try await session.start(configuration: Self.configuration(base: base), kind: .pc9821, audio: nil)
             let start = session.frameCount
             try await Task.sleep(for: .seconds(1.5))
             let normalFrames = try await session.perform { $0.frameCount } - start
@@ -128,12 +134,12 @@ extension BootTests {
         /// back to where it was, with what waited for a reset; it is used once.
         /// A damaged state is dropped and the machine starts afresh, never a
         /// failed launch.
-        @Test func resumeAcrossLaunches() async throws {
+        @Test(arguments: CoreKind.allCases) func resumeAcrossLaunches(kind: CoreKind) async throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let library = EmulatorLibrary(baseDirectory: base)
             try library.prepare()
-            let file = library.resumeFile
+            let file = library.resumeFile(kind: kind)
             #expect(!file.exists)
             // Text VRAM and the BIOS work area, which the boot fills in.
             @Sendable func snapshot(_ core: EmulatorCore) throws -> [UInt8] {
@@ -141,7 +147,7 @@ extension BootTests {
             }
             func launch() async throws -> EmulatorSession {
                 let session = EmulatorSession()
-                try await session.start(configuration: Self.configuration(base: base), audio: nil, paused: true)
+                try await session.start(configuration: Self.configuration(base: base), kind: kind, audio: nil, paused: true)
                 return session
             }
 
@@ -154,6 +160,12 @@ extension BootTests {
             #expect(first.runState == .stopped)
             #expect(file.exists && FileManager.default.fileExists(atPath: file.recordURL.path(percentEncoded: false)))
             #expect(!FileManager.default.fileExists(atPath: file.partialURL.path(percentEncoded: false)))
+            // The record names the PC-9801 machine; a PC-9821 record is as
+            // before there were two machine types.
+            let record = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file.recordURL)) as? [String: Any])
+            #expect(record["mode"] as? String == (kind == .pc9821 ? nil : "pc9801"))
+            #expect(Set(record.keys) == Set(["version", "tracker", "images"] + (kind == .pc9821 ? [] : ["mode"])))
+            #expect(EmulatorCore.machineType(ofStateAt: file.url) == kind)
 
             let second = try await launch()
             let fresh = try await second.perform(snapshot)
@@ -201,18 +213,100 @@ extension BootTests {
             await sixth.stop()
         }
 
+        /// A resume file belongs to one machine type ([D8]): a session of the
+        /// other machine type, a record that names the other machine type
+        /// or a state of the other core is refused before anything is
+        /// loaded or checked, the machine runs on as it was, and the file is
+        /// left byte for byte. Saving a session into the other machine
+        /// type's file throws and leaves that file too.
+        @Test func resumeFileOfTheOtherMachineType() async throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let library = EmulatorLibrary(baseDirectory: base)
+            try library.prepare()
+            let file21 = library.resumeFile(kind: .pc9821)
+            let file01 = library.resumeFile(kind: .pc9801)
+            func launch(_ kind: CoreKind) async throws -> EmulatorSession {
+                let session = EmulatorSession()
+                try await session.start(configuration: Self.configuration(base: base), kind: kind, audio: nil, paused: true)
+                return session
+            }
+            @Sendable func snapshot(_ core: EmulatorCore) throws -> [UInt8] {
+                try core.readMemory(address: 0xA0000, count: 0x2000) + core.readMemory(address: 0x400, count: 0x200)
+            }
+            func bytes(_ file: ResumeFile) throws -> [Data] {
+                [try Data(contentsOf: file.url), try Data(contentsOf: file.recordURL)]
+            }
+            var tracker = ResetTracker()
+            tracker.machineWasReset(settings: ["ExMemory": "3"], images: [:])
+
+            // The PC-9821 machine's file, as NP2A has always written it.
+            let first = try await launch(.pc9821)
+            try await first.runFrames(60)
+            try await file21.saveAndStop(first, tracker: tracker)
+            let kept21 = try bytes(file21)
+
+            // A PC-9801 session does not take it, nor save over it.
+            let second = try await launch(.pc9801)
+            try await second.runFrames(30)
+            let before = try await second.perform(snapshot)
+            #expect(await file21.load(into: second) == .otherMachineType)
+            #expect(try await second.perform(snapshot) == before)
+            #expect(try await second.perform { $0.frameCount } == 30)
+            #expect(second.runState == .paused)
+            #expect(try bytes(file21) == kept21)
+            #expect(await file01.load(into: second) == .none)
+            await #expect(throws: MachineTypeMismatch(expected: .pc9821, found: .pc9801)) {
+                try await file21.saveAndStop(second, tracker: tracker)
+            }
+            #expect(second.runState == .stopped)
+            #expect(try bytes(file21) == kept21)
+
+            // The PC-9801 machine's own file, beside it.
+            let third = try await launch(.pc9801)
+            try await third.runFrames(60)
+            try await file01.saveAndStop(third, tracker: tracker)
+            let kept01 = try bytes(file01)
+            #expect(try bytes(file21) == kept21)
+
+            // A record or a state of the other machine type in the PC-9821
+            // machine's file (a copy put there): refused, left as it is.
+            let fourth = try await launch(.pc9821)
+            try await fourth.runFrames(30)
+            let fourthBefore = try await fourth.perform(snapshot)
+            try kept01[1].write(to: file21.recordURL)
+            #expect(await file21.load(into: fourth) == .otherMachineType)
+            #expect(try bytes(file21) == [kept21[0], kept01[1]])
+            try kept21[1].write(to: file21.recordURL)
+            try kept01[0].write(to: file21.url)
+            #expect(await file21.load(into: fourth) == .otherMachineType)
+            #expect(try bytes(file21) == [kept01[0], kept21[1]])
+            #expect(try await fourth.perform(snapshot) == fourthBefore)
+            #expect(try await fourth.perform { $0.frameCount } == 30)
+
+            // Each machine type resumes its own.
+            try kept21[0].write(to: file21.url)
+            #expect(await file21.load(into: fourth) == .resumed(tracker))
+            #expect(!file21.exists)
+            await fourth.stop()
+            let fifth = try await launch(.pc9801)
+            #expect(await file01.load(into: fifth) == .resumed(tracker))
+            #expect(!file01.exists)
+            await fifth.stop()
+        }
+
         /// A state is loaded only over the very images it was saved with:
         /// each in the same drive, at the same path, with the size and
         /// modification time it had when NP2A stopped. An image written,
         /// replaced (even by a file of the same size, or with the same
         /// modification time) or gone, or a drive that holds an image it did
         /// not, drops the state unloaded.
-        @Test func resumeChecksTheDiskImages() async throws {
+        @Test(arguments: CoreKind.allCases) func resumeChecksTheDiskImages(kind: CoreKind) async throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let library = EmulatorLibrary(baseDirectory: base)
             try library.prepare()
-            let file = library.resumeFile
+            let file = library.resumeFile(kind: kind)
             let disk = base.appending(path: "disk.hdi")
             let floppy = base.appending(path: "boot.hdm")
             try EmulatorCore.createHardDisk(at: disk, format: .hdi, sizeMB: 5)
@@ -222,7 +316,7 @@ extension BootTests {
             /// floppy in drive 1, paused (as AppModel starts it to resume).
             func launch(floppy withFloppy: Bool = true) async throws -> EmulatorSession {
                 let session = EmulatorSession()
-                try await session.start(configuration: Self.configuration(base: base), audio: nil, paused: true)
+                try await session.start(configuration: Self.configuration(base: base), kind: kind, audio: nil, paused: true)
                 if FileManager.default.fileExists(atPath: disk.path(percentEncoded: false)) {
                     try await session.setHardDisk(.ide(0), url: disk)
                 }
@@ -318,23 +412,24 @@ extension BootTests {
             await seventh.stop()
         }
 
-        @Test func settingsRoundTripThroughIni() async throws {
+        @Test(arguments: CoreKind.allCases) func settingsRoundTripThroughIni(kind: CoreKind) async throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             var configuration = Self.configuration(base: base)
             configuration.loadSettings = true
             configuration.saveSettings = true
 
+            let keys = CoreCatalog(kind).machineSettingsKeys
             let session = EmulatorSession()
-            try await session.start(configuration: configuration, audio: nil, paused: true)
-            var settings = MachineSettings(values: try await session.settings(MachineSettings.keys))
+            try await session.start(configuration: configuration, kind: kind, audio: nil, paused: true)
+            var settings = MachineSettings(values: try await session.settings(keys), kind: kind)
             settings.multiplier = 16
             settings.memoryMB = 7
             settings.soundBoardID = 0x06
             settings.fmVolume = 77
             settings.skipLine = true
             settings.lcdMode = 1
-            let original = MachineSettings(values: try await session.settings(MachineSettings.keys))
+            let original = MachineSettings(values: try await session.settings(keys), kind: kind)
             for change in settings.changes(from: original) {
                 try await session.setSetting(change.key, to: change.value)
             }
@@ -343,21 +438,23 @@ extension BootTests {
 
             let ini = try String(contentsOf: base.appending(path: "np2a.ini"), encoding: .utf8)
             #expect(ini.contains("clk_mult=16"))
+            #expect(ini.hasPrefix("[\(kind.settingsSection)]\n"))
+            #expect(SettingsFile.machineTypes(in: ini) == [kind])
 
             let second = EmulatorSession()
-            try await second.start(configuration: configuration, audio: nil, paused: true)
-            let reloaded = MachineSettings(values: try await second.settings(MachineSettings.keys))
+            try await second.start(configuration: configuration, kind: kind, audio: nil, paused: true)
+            let reloaded = MachineSettings(values: try await second.settings(keys), kind: kind)
             await second.stop()
             #expect(reloaded == settings)
         }
 
-        @Test func bootsTestFloppyThroughSession() async throws {
+        @Test(arguments: CoreKind.allCases) func bootsTestFloppyThroughSession(kind: CoreKind) async throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let image = base.appending(path: "boot.hdm")
             try TestDisks.writeBootFloppy(to: image)
             let session = EmulatorSession()
-            try await session.start(configuration: Self.configuration(base: base), audio: nil, paused: true)
+            try await session.start(configuration: Self.configuration(base: base), kind: kind, audio: nil, paused: true)
             try await session.insertFloppy(drive: 0, url: image)
             try await session.runFrames(300)
             let message = TestDisks.defaultMessage

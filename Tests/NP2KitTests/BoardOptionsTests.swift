@@ -130,11 +130,13 @@ struct BoardOptionsTests {
         #expect(s.bytes[1] == 0x0e)
     }
 
-    /// The sections each sound board reads, and their keys.
-    @Test func boardSections() {
+    /// The sections each sound board reads, and their keys, in either
+    /// machine type.
+    @Test(arguments: CoreKind.allCases) func boardSections(kind: CoreKind) {
+        let catalog = CoreCatalog(kind)
         for board in SoundBoard.all {
             for section in BoardSection.sections(forBoard: board.id) {
-                #expect(!section.keys.isEmpty || !EmulatorCore.hasFeature(.soundBlaster16), "\(board.name) \(section)")
+                #expect(!section.keys.isEmpty || !catalog.hasFeature(.soundBlaster16), "\(board.name) \(section)")
             }
         }
         #expect(BoardSection.sections(forBoard: 0x46) == [.pc9801_86, .pc9801_118, .soundBlaster16])
@@ -144,32 +146,33 @@ struct BoardOptionsTests {
         // the Sound pane.
         for section in BoardSection.allCases {
             for key in section.keys {
-                #expect(EmulatorCore.settingInfo(key) != nil, "\(key)")
+                #expect(catalog.availability(of: key) == .live, "\(key)")
                 #expect(SettingsPane.owner(of: key) == .sound, "\(key)")
             }
         }
         // The choices are values the core takes.
-        let dma = EmulatorCore.settingInfo("opt118dm")?.choices.map { Int($0) }
+        let dma = catalog.info("opt118dm")?.choices.map { Int($0) }
         #expect(dma == BoardChoices.dma118)
     }
 
     /// The core's defaults against the Defaults buttons of NP2kai for
     /// Windows' option pages. Restore Board Defaults restores the core's.
-    @Test func defaultsMatchWindows() {
+    @Test(arguments: CoreKind.allCases) func defaultsMatchWindows(kind: CoreKind) {
+        let catalog = CoreCatalog(kind)
         var differences: [String] = []
         for section in BoardSection.allCases {
-            for (key, windows) in section.windowsDefaults where EmulatorCore.settingInfo(key) != nil {
-                let core = EmulatorCore.settingDefault(key) ?? "?"
+            for (key, windows) in section.windowsDefaults where catalog.has(key) {
+                let core = catalog.defaultValue(key) ?? "?"
                 if SettingValue.normalized(windows, for: key) != core {
                     differences.append("\(key): core \(core), Windows \(windows)")
                 }
             }
         }
         for key in ["optMPU98", "opt_SMPU"] {
-            let core = EmulatorCore.settingDefault(key) ?? "?"
+            let core = catalog.defaultValue(key) ?? "?"
             if core != "82" { differences.append("\(key): core \(core), Windows 82") }
         }
-        let pc9861 = EmulatorCore.settingDefault("pc9861_s") ?? "?"
+        let pc9861 = catalog.defaultValue("pc9861_s") ?? "?"
         if pc9861 != "17 04 17" { differences.append("pc9861_s: core \(pc9861)") }
         #expect(differences == BoardOptionsTests.knownDifferences, "\(differences)")
     }
@@ -277,8 +280,8 @@ struct BoardOptionsTests {
 
     /// The core's own defaults: 118 + SB16 share DMA 3 (when this build has
     /// the SB16).
-    @Test func defaultBoardResources() {
-        var values = MachineSettings.defaults.values
+    @Test(arguments: CoreKind.allCases) func defaultBoardResources(kind: CoreKind) {
+        var values = MachineSettings(kind: kind).values
         values["SNDboard"] = "45"
         let notes = BoardResources.notes(values)
         if values["optsb16d"] != nil {

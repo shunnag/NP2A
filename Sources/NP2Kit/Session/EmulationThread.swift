@@ -119,10 +119,10 @@ final class EmulationThread: Sendable {
 
     /// Starts the thread and returns once the core is up (or throws the
     /// core's initialisation error; the thread has ended then).
-    func start(configuration: EmulatorConfiguration) async throws {
+    func start(configuration: EmulatorConfiguration, kind: CoreKind) async throws {
         try await withCheckedThrowingContinuation { (started: CheckedContinuation<Void, any Error>) in
             let thread = Thread { [self] in
-                self.main(configuration: configuration, started: started)
+                self.main(configuration: configuration, kind: kind, started: started)
             }
             thread.name = "NP2A emulation"
             thread.qualityOfService = .userInteractive
@@ -206,9 +206,10 @@ final class EmulationThread: Sendable {
 
     private static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
 
-    private func main(configuration: EmulatorConfiguration, started: CheckedContinuation<Void, any Error>) {
+    private func main(configuration: EmulatorConfiguration, kind: CoreKind,
+                      started: CheckedContinuation<Void, any Error>) {
         do {
-            try runCore(configuration: configuration, started: started)
+            try runCore(configuration: configuration, kind: kind, started: started)
         } catch {
             finish()
             started.resume(throwing: error)
@@ -219,8 +220,10 @@ final class EmulationThread: Sendable {
         finish()
     }
 
-    private func runCore(configuration: EmulatorConfiguration, started: CheckedContinuation<Void, any Error>) throws {
-        let context = EmulationContext(core: try EmulatorCore(configuration: configuration), frameStore: frameStore)
+    private func runCore(configuration: EmulatorConfiguration, kind: CoreKind,
+                         started: CheckedContinuation<Void, any Error>) throws {
+        let context = EmulationContext(core: try EmulatorCore(configuration: configuration, kind: kind),
+                                       frameStore: frameStore)
         started.resume()
         loop(context)
     }

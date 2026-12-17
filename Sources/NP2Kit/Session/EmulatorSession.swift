@@ -80,8 +80,9 @@ public final class EmulatorSession {
         didSet { thread?.setSpeedMode(speedMode) }
     }
 
-    /// Version string of the bundled NP2kai core.
-    public nonisolated static var coreVersion: String { EmulatorCore.coreVersion }
+    /// Version string of the bundled NP2kai core (both machine types' cores
+    /// are built from the same upstream source).
+    public nonisolated static var coreVersion: String { EmulatorCore.coreVersion(kind: .pc9821) }
 
     // MARK: Collaborators
 
@@ -91,6 +92,9 @@ public final class EmulatorSession {
     public private(set) var audio: AudioOutput?
     /// The configuration the core was started with.
     public private(set) var configuration: EmulatorConfiguration?
+    /// The machine type of the core the session runs, or ran last (before
+    /// the first start: the PC-9821 machine).
+    public private(set) var kind: CoreKind = .pc9821
 
     @ObservationIgnored private var thread: EmulationThread?
     /// The options of the audio output (nil: no audio output): those start()
@@ -114,11 +118,12 @@ public final class EmulatorSession {
     ///
     /// - Parameters:
     ///   - configuration: core configuration (base directory, model, ...).
+    ///   - kind: the machine type, and so the core, to run.
     ///   - audio: start an audio output after the core is up. When the audio
     ///     device fails, the session runs on without sound and reports it
     ///     as a message.
     ///   - paused: start paused.
-    public func start(configuration: EmulatorConfiguration, audio: AudioOutput.Options? = .init(),
+    public func start(configuration: EmulatorConfiguration, kind: CoreKind, audio: AudioOutput.Options? = .init(),
                       paused: Bool = false) async throws {
         guard thread == nil else { throw EmulatorSessionError.alreadyRunning }
         let thread = EmulationThread(frameStore: frameStore, paused: paused, speedMode: speedMode) { [weak self] event in
@@ -134,13 +139,14 @@ public final class EmulatorSession {
         // starts reaches the output.
         audioOptions = audio
         do {
-            try await thread.start(configuration: configuration)
+            try await thread.start(configuration: configuration, kind: kind)
         } catch {
             self.thread = nil
             audioOptions = nil
             throw error
         }
         self.configuration = configuration
+        self.kind = kind
         runState = paused ? .paused : .running
         if audioOptions != nil {
             let rate = try await perform { $0.audioSampleRate }
@@ -350,16 +356,17 @@ public final class EmulatorSession {
     /// hop to the emulation thread.
     public func settingDescriptors() async throws -> [SettingDescriptor] {
         try await perform { core in
-            EmulatorCore.settingKeys.compactMap { key in
-                guard let info = EmulatorCore.settingInfo(key),
+            let catalog = CoreCatalog(core.kind)
+            return catalog.keys.compactMap { key in
+                guard let info = catalog.info(key),
                       let value = core.setting(key),
-                      let defaultValue = EmulatorCore.settingDefault(key) else { return nil }
+                      let defaultValue = catalog.defaultValue(key) else { return nil }
                 return SettingDescriptor(key: key, value: value, defaultValue: defaultValue, info: info)
             }
         }
     }
 
-    /// Index into `EmulatorCore.cpuPresets` of the preset the CPUID
+    /// Index into the running core's `CoreCatalog.cpuPresets` of the preset the CPUID
     /// settings match, or nil (custom).
     public func currentCPUPreset() async throws -> Int? {
         try await perform { $0.currentCPUPreset }

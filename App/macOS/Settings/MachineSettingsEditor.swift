@@ -14,15 +14,15 @@ import SwiftUI
 @MainActor
 @Observable
 final class MachineSettingsEditor {
-    var settings = MachineSettings()
-    private(set) var applied = MachineSettings()
+    var settings = MachineSettings(kind: .pc9821)
+    private(set) var applied = MachineSettings(kind: .pc9821)
     private(set) var isLoaded = false
 
     /// Reads the settings from the core, dropping edits not yet written.
     func load(_ session: EmulatorSession) async {
         guard session.isRunning,
-              let values = try? await session.settings(MachineSettings.keys) else { return }
-        applied = MachineSettings(values: values)
+              let values = try? await session.settings(CoreCatalog(.pc9821).machineSettingsKeys) else { return }
+        applied = MachineSettings(values: values, kind: .pc9821)
         settings = applied
         isLoaded = true
     }
@@ -30,7 +30,7 @@ final class MachineSettingsEditor {
     #if DEBUG
     /// Previews: settings as if read from the core (the defaults unless
     /// given).
-    func loadForPreview(_ values: MachineSettings = MachineSettings.defaults) {
+    func loadForPreview(_ values: MachineSettings = MachineSettings(kind: .pc9821)) {
         applied = values
         settings = values
         isLoaded = true
@@ -114,6 +114,6 @@ final class MachineSettingsEditor {
 
     /// Whether this build's core has the setting.
     static func has(_ key: String) -> Bool {
-        EmulatorCore.settingInfo(key) != nil
+        EmulatorCore.settingInfo(key, kind: .pc9821) != nil
     }
 }

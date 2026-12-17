@@ -27,12 +27,22 @@ import Foundation
 /// uses. The record also keeps the ResetTracker: settings changed before
 /// the quit that waited for a reset still wait after the resume, as the
 /// machine runs from the state with the old ones.
+///
+/// Each machine type has its own file (EmulatorLibrary.resumeFile(kind:)),
+/// and the record names the machine type (mode: "pc9801"; a record without
+/// it, as every record before the PC-9801 machine type, is the PC-9821
+/// machine's). A file is used only with a session of its machine type, and
+/// a state or record of another machine type is never loaded, written over
+/// or removed by it (Outcome.otherMachineType, MachineTypeMismatch).
 public struct ResumeFile: Sendable {
     /// The state (NP2kai statsave format).
     public let url: URL
+    /// The machine type whose state the file keeps.
+    public let kind: CoreKind
 
-    public init(url: URL) {
+    public init(url: URL, kind: CoreKind) {
         self.url = url
+        self.kind = kind
     }
 
     /// The record (JSON): the images the state uses and what waited for a
@@ -135,8 +145,18 @@ public struct ResumeFile: Sendable {
     struct Record: Codable, Sendable {
         static let currentVersion = 2
         var version: Int
+        /// The machine type (CoreKind's raw value), written for the PC-9801
+        /// machine only: a record without it is the PC-9821 machine's, so a
+        /// PC-9821 record is the same as before there were two, and builds
+        /// from before read it as theirs (JSONDecoder skips the unknown key
+        /// in a PC-9801 record, which they never look for).
+        var mode: String?
         var tracker: ResetTracker
         var images: [ImageRecord]
+
+        /// The machine type the record is of; nil for a name NP2A does not
+        /// know.
+        var machineType: CoreKind? { mode.map { CoreKind(rawValue: $0) } ?? .pc9821 }
     }
 
     /// Saves the state of session's machine with tracker, and stops the
@@ -145,9 +165,15 @@ public struct ResumeFile: Sendable {
     /// the list of the images it uses; the session then stops, which closes
     /// the images (the core writes what it still holds), and the record gets
     /// their size and modification time. The state is moved into place last.
-    /// On failure nothing is kept; the session is stopped either way.
+    /// On failure nothing is kept; the session is stopped either way. A
+    /// session of another machine type than the file's throws
+    /// MachineTypeMismatch, and the file is left as it was.
     @MainActor
     public func saveAndStop(_ session: EmulatorSession, tracker: ResetTracker) async throws {
+        guard session.kind == kind else {
+            await session.stop()
+            throw MachineTypeMismatch(expected: kind, found: session.kind)
+        }
         remove()
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
@@ -165,7 +191,8 @@ public struct ResumeFile: Sendable {
                 guard let record = ImageRecord(image) else { throw CocoaError(.fileNoSuchFile) }
                 records.append(record)
             }
-            let record = Record(version: Record.currentVersion, tracker: tracker, images: records)
+            let record = Record(version: Record.currentVersion, mode: kind == .pc9821 ? nil : kind.rawValue,
+                                tracker: tracker, images: records)
             try JSONEncoder().encode(record).write(to: recordURL, options: .atomic)
             try FileManager.default.moveItem(at: partial, to: url)
         } catch {
@@ -190,22 +217,38 @@ public struct ResumeFile: Sendable {
         /// gone, or other images in the drives): the state was removed
         /// without being loaded.
         case imagesChanged([ImageChange])
+        /// The file is of another machine type than the session (the
+        /// session is not of the file's machine type, or the record or the
+        /// state names another one): nothing was loaded, and the file was
+        /// left as it is. The machine runs as it started.
+        case otherMachineType
     }
 
     /// Checks the images, then loads the kept state into session's machine,
     /// and removes the state. Never throws: a state that cannot be used is
     /// dropped. The machine must not have run since the session started
     /// (start it paused): a frame could write to a disk the state uses.
+    /// A file of another machine type than the session's is refused
+    /// (.otherMachineType) before anything is checked or loaded, and left
+    /// as it is.
     @MainActor
     public func load(into session: EmulatorSession) async -> Outcome {
+        guard session.kind == kind else { return .otherMachineType }
         guard exists else {
             remove()
             return .none
         }
+        let record = (try? Data(contentsOf: recordURL)).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
+        // Only positive evidence of another machine type refuses: a record
+        // that names one, or a state of the other core.
+        if let record, record.version == Record.currentVersion, record.machineType != kind {
+            return .otherMachineType
+        }
+        if let found = EmulatorCore.machineType(ofStateAt: url), found != kind {
+            return .otherMachineType
+        }
         defer { remove() }
-        guard let data = try? Data(contentsOf: recordURL),
-              let record = try? JSONDecoder().decode(Record.self, from: data),
-              record.version == Record.currentVersion else {
+        guard let record, record.version == Record.currentVersion else {
             // Without its record (a state of an earlier NP2A, a damaged
             // file) the images cannot be checked.
             return .discarded

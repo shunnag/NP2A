@@ -83,12 +83,13 @@ public struct ResetTracker: Sendable, Equatable, Codable {
         return keys.sorted()
     }
 
-    /// Settings whose changes take effect at a reset.
+    /// Settings whose changes take effect at a reset (the same in both
+    /// machine types: CoreCatalog.sharedInfo).
     static func counts(_ key: String) -> Bool {
-        MachineSettings.takesEffectAtReset(key) && EmulatorCore.settingInfo(key) != nil
+        MachineSettings.takesEffectAtReset(key) && CoreCatalog.sharedInfo(key) != nil
     }
 
     static func isGuestOwned(_ key: String) -> Bool {
-        EmulatorCore.settingInfo(key)?.guestOwned ?? false
+        CoreCatalog.sharedInfo(key)?.guestOwned ?? false
     }
 }

@@ -196,8 +196,10 @@ static const INITBL s_items[] = {
 	STR("SCSIHDD3", np2cfg.scsihdd[3], RESET, FLAGS(PATH)),
 	U8("RASCSI92", INITYPE_BOOL, np2cfg.rascsi92, 0, RESET),
 
-	/* fdc.c turns 1.44 MB support on whatever this says. */
-	U8("USE144FD", INITYPE_BOOL, np2cfg.usefd144, 0, RESET, FLAGS(HIDDEN)),
+	/* Read at reset by the i286 core only: io/fdc.c sets support144 from it
+	   without SUPPORT_PC9821 and to 1 with it, whatever this says. Hidden in
+	   both: NP2A offers no control for it. */
+	U8("USE144FD", INITYPE_BOOL, np2cfg.usefd144, 0, RESET, FLAGS(HIDDEN | PC9801_ONLY)),
 	U8("FDDRIVE1", INITYPE_BITMAP, np2cfg.fddequip, 0, RESET),
 	U8("FDDRIVE2", INITYPE_BITMAP, np2cfg.fddequip, 1, RESET),
 	U8("FDDRIVE3", INITYPE_BITMAP, np2cfg.fddequip, 2, RESET),

@@ -27,7 +27,7 @@ struct LibraryTests {
         #expect(Set(all).count == all.count, "an extension belongs to one kind")
     }
 
-    @Test func libraryLayoutAndROMStatus() throws {
+    @Test(arguments: CoreKind.allCases) func libraryLayoutAndROMStatus(kind: CoreKind) throws {
         let base = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: base) }
         let library = EmulatorLibrary(baseDirectory: base)
@@ -38,12 +38,113 @@ struct LibraryTests {
         let status = library.romStatus()
         #expect(status.first { $0.name == "font.rom" }?.isPresent == true)
         #expect(status.first { $0.name == "bios.rom" }?.isPresent == false)
-        let configuration = library.configuration()
+        let configuration = library.configuration(for: kind)
         #expect(configuration.romDirectory == library.romsDirectory)
-        #expect(library.stateURL(slot: 3).lastPathComponent == "slot3.np2s")
-        #expect(library.stateDate(slot: 3) == nil)
-        try Data([1]).write(to: library.stateURL(slot: 3))
-        #expect(library.stateDate(slot: 3) != nil)
+        #expect(configuration.initialSettings.isEmpty, "no np2a.ini, nothing to take")
+        // Each machine type has its own slots and resume file; the PC-9821
+        // machine's keep the names NP2A always used.
+        let suffix = kind == .pc9821 ? "" : ".pc9801"
+        #expect(library.stateURL(slot: 3, kind: kind).lastPathComponent == "slot3\(suffix).np2s")
+        #expect(library.stateURL(slot: 3, kind: kind).deletingLastPathComponent() == library.statesDirectory)
+        #expect(library.resumeFile(kind: kind).url.lastPathComponent == "resume\(suffix).np2s")
+        #expect(library.resumeFile(kind: kind).recordURL.lastPathComponent == "resume\(suffix).json")
+        #expect(library.resumeFile(kind: kind).kind == kind)
+        #expect(library.stateDate(slot: 3, kind: kind) == nil)
+        try Data([1]).write(to: library.stateURL(slot: 3, kind: kind))
+        #expect(library.stateDate(slot: 3, kind: kind) != nil)
+        let other: CoreKind = kind == .pc9821 ? .pc9801 : .pc9821
+        #expect(library.stateDate(slot: 3, kind: other) == nil, "the other machine type's slot is its own")
+    }
+
+    /// The mounted images and the file and folder bookmarks are per machine
+    /// type, the recent images shared: the PC-9821 machine keeps the keys
+    /// NP2A always used, the PC-9801 machine's add ".pc9801". Each change
+    /// writes the key it changes, and nothing else.
+    @MainActor
+    @Test func bookmarksPerMachineType() throws {
+        let base = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let images = (0..<3).map { base.appending(path: "disk\($0).hdm") }
+        for url in images {
+            try Data(count: 16).write(to: url)
+        }
+        let font = base.appending(path: "font.bmp")
+        try Data(count: 16).write(to: font)
+        let folder = base.appending(path: "Shared", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let defaults = RecordingPreferenceStore()
+        let pc9821 = BookmarkStore(defaults: defaults, machine: .pc9821)
+        pc9821.setMounted(images[0], slot: .floppy(0), kind: .floppy)
+        pc9821.setFile(font, name: "fontFile")
+        pc9821.setFolder(folder, name: "sharedFolder")
+        pc9821.endAllAccess()
+        #expect(Set(defaults.values.keys) == ["NP2A.mountedImages", "NP2A.file.fontFile",
+                                               "NP2A.file.folder.sharedFolder.readWrite",
+                                               "NP2A.file.folder.sharedFolder.readOnly",
+                                               "NP2A.file.folder.sharedFolder.path"])
+        let before = defaults.values
+
+        defaults.writes.removeAll()
+        let pc9801 = BookmarkStore(defaults: defaults, machine: .pc9801)
+        #expect(pc9801.mounted.isEmpty, "the PC-9801 machine has no floppy of the PC-9821 one")
+        #expect(pc9801.restoreFile(name: "fontFile") == nil)
+        #expect(pc9801.folderPath(name: "sharedFolder") == nil)
+        #expect(pc9801.restoreMounted().isEmpty)
+        pc9801.setMounted(images[1], slot: .floppy(0), kind: .floppy)
+        #expect(Set(defaults.writes) == ["NP2A.mountedImages.pc9801"])
+        // The font file's bookmark is copied once, at the first use; the
+        // shared folder's never (EmulatorLibrary.firstUseKeys).
+        #expect(pc9801.copyFile(name: "fontFile", from: .pc9821))
+        #expect(!pc9801.copyFile(name: "fontFile", from: .pc9821), "only while it has none")
+        #expect(pc9801.restoreFile(name: "fontFile")?.lastPathComponent == "font.bmp")
+        #expect(pc9801.folderPath(name: "sharedFolder") == nil)
+        pc9801.addRecent(images[2], kind: .floppy)
+        pc9801.endAllAccess()
+        #expect(Set(defaults.writes) == ["NP2A.mountedImages.pc9801", "NP2A.file.fontFile.pc9801",
+                                         "NP2A.recentImages"])
+        // The PC-9801 machine's own font file and shared folder: keys of its
+        // own, each the PC-9821 machine's with ".pc9801" at the end.
+        let font98 = base.appending(path: "font98.bmp")
+        try Data(count: 16).write(to: font98)
+        let folder98 = base.appending(path: "Shared98", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder98, withIntermediateDirectories: true)
+        defaults.writes.removeAll()
+        pc9801.setFile(font98, name: "fontFile")
+        pc9801.setFolder(folder98, name: "sharedFolder")
+        #expect(Set(defaults.writes) == ["NP2A.file.fontFile.pc9801",
+                                         "NP2A.file.folder.sharedFolder.readWrite.pc9801",
+                                         "NP2A.file.folder.sharedFolder.readOnly.pc9801",
+                                         "NP2A.file.folder.sharedFolder.path.pc9801"])
+        #expect(pc9801.restoreFile(name: "fontFile")?.lastPathComponent == "font98.bmp")
+        #expect(pc9801.folderPath(name: "sharedFolder").map { $0.hasSuffix("/Shared98") || $0.hasSuffix("/Shared98/") } == true)
+        #expect(pc9801.accessFolder(name: "sharedFolder", mode: .readOnly)?.lastPathComponent == "Shared98")
+        pc9801.endAllAccess()
+        // The PC-9821 machine's keys are as they were, and still its own.
+        for (key, value) in before {
+            if let data = value as? Data {
+                #expect(defaults.values[key] as? Data == data, "\(key)")
+            } else {
+                #expect(defaults.values[key] as? String == value as? String, "\(key)")
+            }
+        }
+        let back = BookmarkStore(defaults: defaults, machine: .pc9821)
+        #expect(back.restoreFile(name: "fontFile")?.lastPathComponent == "font.bmp")
+        #expect(back.folderPath(name: "sharedFolder").map { $0.hasSuffix("/Shared") || $0.hasSuffix("/Shared/") } == true)
+        back.endAllAccess()
+
+        // Switching: the mounted images of the other machine type, the same
+        // recent images.
+        let store = BookmarkStore(defaults: defaults, machine: .pc9821)
+        #expect(store.mountedBookmark(.floppy(0))?.name == "disk0.hdm")
+        store.setMachine(.pc9801)
+        #expect(store.machine == .pc9801)
+        #expect(store.mountedBookmark(.floppy(0))?.name == "disk1.hdm")
+        #expect(store.recents.first?.name == "disk2.hdm")
+        store.setMachine(.pc9821)
+        #expect(store.mountedBookmark(.floppy(0))?.name == "disk0.hdm")
+        #expect(store.recents.first?.name == "disk2.hdm")
+        store.endAllAccess()
     }
 
     @MainActor
@@ -58,7 +159,7 @@ struct LibraryTests {
         for url in images {
             try Data(count: 16).write(to: url)
         }
-        let store = BookmarkStore(defaults: defaults)
+        let store = BookmarkStore(defaults: defaults, machine: .pc9821)
         for url in images {
             store.addRecent(url, kind: .floppy)
         }
@@ -72,7 +173,7 @@ struct LibraryTests {
         store.setMounted(images[1], slot: .hardDisk(.ide(0)), kind: .hardDisk)
         store.setMounted(images[2], slot: .cdrom, kind: .cdrom)
 
-        let reloaded = BookmarkStore(defaults: defaults)
+        let reloaded = BookmarkStore(defaults: defaults, machine: .pc9821)
         #expect(reloaded.recents.map(\.name) == store.recents.map(\.name))
         let restored = reloaded.restoreMounted()
         #expect(restored[.floppy(0)]?.lastPathComponent == "disk0.d88")
@@ -109,7 +210,7 @@ struct LibraryTests {
         for url in [moved, deleted, floppy, movedFloppy] {
             try Data(count: 16).write(to: url)
         }
-        let store = BookmarkStore(defaults: defaults)
+        let store = BookmarkStore(defaults: defaults, machine: .pc9821)
         store.setMounted(moved, slot: .hardDisk(.ide(0)), kind: .hardDisk)
         store.setMounted(deleted, slot: .hardDisk(.scsi(1)), kind: .hardDisk)
         store.setMounted(floppy, slot: .floppy(0), kind: .floppy)
@@ -121,7 +222,7 @@ struct LibraryTests {
         let floppyDestination = base.appending(path: "elsewhere.hdm")
         try FileManager.default.moveItem(at: movedFloppy, to: floppyDestination)
 
-        let reloaded = BookmarkStore(defaults: defaults)
+        let reloaded = BookmarkStore(defaults: defaults, machine: .pc9821)
         let restored = reloaded.restoreMounted()
         defer { reloaded.endAllAccess() }
         #expect(restored[.hardDisk(.ide(0))]?.lastPathComponent == "elsewhere.hdi", "the bookmark follows the file")
@@ -134,7 +235,7 @@ struct LibraryTests {
         #expect(reloaded.mountedBookmark(.floppy(1)).map { URL(fileURLWithPath: $0.path).lastPathComponent }
                 == floppyDestination.lastPathComponent)
         // Kept across another launch too.
-        #expect(BookmarkStore(defaults: defaults).mountedBookmark(.hardDisk(.scsi(1)))?.path == deleted.path)
+        #expect(BookmarkStore(defaults: defaults, machine: .pc9821).mountedBookmark(.hardDisk(.scsi(1)))?.path == deleted.path)
         reloaded.setMounted(nil, slot: .hardDisk(.scsi(1)), kind: .hardDisk)
         #expect(reloaded.mountedBookmark(.hardDisk(.scsi(1))) == nil)
     }
@@ -158,7 +259,7 @@ struct LibraryTests {
     /// the memory size) by key: the generic accessors reach their
     /// properties, and a change shows up as a change of that key.
     @Test func typedKeysByName() {
-        var settings = MachineSettings()
+        var settings = MachineSettings(kind: .pc9821)
         settings.multiplier = 20
         settings.memoryMB = 32
         #expect(settings[number: "clk_mult"] == 20)
@@ -187,19 +288,19 @@ struct LibraryTests {
         let font = base.appending(path: "font.bmp")
         try Data(count: 16).write(to: font)
 
-        let store = BookmarkStore(defaults: defaults)
+        let store = BookmarkStore(defaults: defaults, machine: .pc9821)
         #expect(store.restoreFile(name: "font") == nil)
         store.setFile(font, name: "font")
-        let reloaded = BookmarkStore(defaults: defaults)
+        let reloaded = BookmarkStore(defaults: defaults, machine: .pc9821)
         #expect(reloaded.restoreFile(name: "font")?.lastPathComponent == "font.bmp")
         #expect(reloaded.restoreFile(name: "other") == nil)
 
         reloaded.setFile(nil, name: "font")
-        #expect(BookmarkStore(defaults: defaults).restoreFile(name: "font") == nil)
+        #expect(BookmarkStore(defaults: defaults, machine: .pc9821).restoreFile(name: "font") == nil)
 
         store.setFile(font, name: "font")
         try FileManager.default.removeItem(at: font)
-        let afterDeletion = BookmarkStore(defaults: defaults)
+        let afterDeletion = BookmarkStore(defaults: defaults, machine: .pc9821)
         #expect(afterDeletion.restoreFile(name: "font") == nil)
         store.endAllAccess()
         reloaded.endAllAccess()
@@ -221,13 +322,13 @@ struct LibraryTests {
         let folder = base.appending(path: "Shared", directoryHint: .isDirectory)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
 
-        let store = BookmarkStore(defaults: defaults)
+        let store = BookmarkStore(defaults: defaults, machine: .pc9821)
         #expect(store.folderPath(name: "shared") == nil)
         #expect(store.accessFolder(name: "shared", mode: .readOnly) == nil)
         store.setFolder(folder, name: "shared")
         #expect(store.folderPath(name: "shared") == folder.path(percentEncoded: false))
 
-        let reloaded = BookmarkStore(defaults: defaults)
+        let reloaded = BookmarkStore(defaults: defaults, machine: .pc9821)
         let readOnly = reloaded.accessFolder(name: "shared", mode: .readOnly)
         #expect(readOnly?.standardizedFileURL.path(percentEncoded: false) == folder.standardizedFileURL.path(percentEncoded: false))
         #expect(reloaded.folderAccessMode(name: "shared") == .readOnly)
@@ -240,7 +341,7 @@ struct LibraryTests {
         // Moved: found at the new path, which is remembered.
         let moved = base.appending(path: "Moved", directoryHint: .isDirectory)
         try fm.moveItem(at: folder, to: moved)
-        let afterMove = BookmarkStore(defaults: defaults)
+        let afterMove = BookmarkStore(defaults: defaults, machine: .pc9821)
         #expect(afterMove.accessFolder(name: "shared", mode: .readWrite)?.lastPathComponent == "Moved")
         #expect(afterMove.folderPath(name: "shared").map { $0.hasSuffix("/Moved") || $0.hasSuffix("/Moved/") } == true)
         afterMove.endAllAccess()
@@ -248,7 +349,7 @@ struct LibraryTests {
 
         // Deleted: forgotten.
         try fm.removeItem(at: moved)
-        let afterDeletion = BookmarkStore(defaults: defaults)
+        let afterDeletion = BookmarkStore(defaults: defaults, machine: .pc9821)
         #expect(afterDeletion.accessFolder(name: "shared", mode: .readOnly) == nil)
         #expect(afterDeletion.folderPath(name: "shared") == nil)
 
@@ -256,7 +357,7 @@ struct LibraryTests {
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         store.setFolder(folder, name: "shared")
         store.setFolder(nil, name: "shared")
-        #expect(BookmarkStore(defaults: defaults).accessFolder(name: "shared", mode: .readOnly) == nil)
+        #expect(BookmarkStore(defaults: defaults, machine: .pc9821).accessFolder(name: "shared", mode: .readOnly) == nil)
         store.endAllAccess()
         reloaded.endAllAccess()
     }
@@ -268,7 +369,7 @@ struct LibraryTests {
             "USEFMGEN": "true", "skipline": "false", "skplight": "128", "LCD_MODE": "0", "GAMEPORT": "true",
             "IDE1TYPE": "1", "IDE2TYPE": "0", "IDE3TYPE": "2", "IDE4TYPE": "0",
         ]
-        let settings = MachineSettings(values: values)
+        let settings = MachineSettings(values: values, kind: .pc9821)
         #expect(settings.model == .vm)
         #expect(settings.baseClock == .mhz2_0)
         #expect(settings.multiplier == 8)
@@ -278,7 +379,7 @@ struct LibraryTests {
         #expect(settings.soundBoardID == 0x14)
         #expect(settings.useFMGen == true)
         #expect(settings.ideTypes == [.hardDisk, .none, .cdrom, .none])
-        #expect(MachineSettings(values: settings.values) == settings)
+        #expect(MachineSettings(values: settings.values, kind: .pc9821) == settings)
         #expect(settings.values["SNDboard"] == "14")
 
         var changed = settings
@@ -288,27 +389,36 @@ struct LibraryTests {
         #expect(changes.map(\.key) == ["clk_mult", "skipline"])
         #expect(changes.map(\.value) == ["16", "true"])
 
-        // Every key it edits is a core setting of this build (USEFMGEN only
-        // with fmgen).
-        for key in MachineSettings.keys {
-            #expect(EmulatorCore.settingInfo(key) != nil, "\(key)")
-        }
-        #expect(MachineSettings.keys.contains("USEFMGEN") == EmulatorCore.hasFeature(.fmgen))
+        // Every key it edits in a machine type is a core setting of that
+        // machine type in this build (USEFMGEN only with fmgen; the IDE types
+        // and the game port only in the PC-9821 machine).
+        for kind in CoreKind.allCases {
+            let catalog = CoreCatalog(kind)
+            for key in catalog.machineSettingsKeys {
+                #expect(catalog.has(key), "\(kind) \(key)")
+            }
+            #expect(catalog.machineSettingsKeys.contains("USEFMGEN") == catalog.hasFeature(.fmgen))
+            #expect(catalog.machineSettingsKeys.contains("IDE1TYPE") == (kind == .pc9821))
+            #expect(catalog.machineSettingsKeys.contains("GAMEPORT") == (kind == .pc9821))
 
-        // Malformed values keep the defaults.
-        let fallback = MachineSettings(values: ["clk_base": "123", "pc_model": "PC-88"])
-        #expect(fallback.baseClock == MachineSettings().baseClock)
-        #expect(fallback.model == .vx)
+            // Malformed values keep the defaults.
+            let fallback = MachineSettings(values: ["clk_base": "123", "pc_model": "PC-88"], kind: kind)
+            #expect(fallback.baseClock == MachineSettings(kind: kind).baseClock)
+            #expect(fallback.model == .vx)
 
-        // The defaults are the core's.
-        #expect(MachineSettings() == MachineSettings.defaults)
-        #expect(MachineSettings(values: [:]) == MachineSettings.defaults)
-        for (key, value) in MachineSettings.defaults.values {
-            let core = EmulatorCore.settingDefault(key)
-            #expect(core != nil, "\(key)")
-            #expect(MachineSettings(values: [key: core ?? ""]).values[key] == value, "\(key)")
+            // The defaults are the core's, and only its keys are written.
+            #expect(MachineSettings(kind: kind) == catalog.defaults)
+            #expect(MachineSettings(values: [:], kind: kind) == catalog.defaults)
+            for (key, value) in catalog.defaults.values {
+                let core = catalog.defaultValue(key)
+                #expect(core != nil, "\(kind) \(key)")
+                #expect(MachineSettings(values: [key: core ?? ""], kind: kind).values[key] == value, "\(kind) \(key)")
+            }
+            #expect(catalog.defaults.values.count == catalog.machineSettingsKeys.count)
+            #expect(Set(catalog.defaults.values.keys) == Set(catalog.machineSettingsKeys))
         }
-        #expect(MachineSettings.defaults.values.count == MachineSettings.keys.count)
+        #expect(MachineSettings(kind: .pc9821).memoryMB != MachineSettings(kind: .pc9801).memoryMB)
+        #expect(MachineSettings(kind: .pc9801).memoryMB == 13)
 
         // Restoring keys returns them, and only them, to the defaults; values
         // are compared as this type formats them ("04" is "4").
@@ -316,16 +426,18 @@ struct LibraryTests {
         let restored = settings.restoringDefaults(of: ["SNDboard", "pc_model"])
         #expect(restored.keysDifferingFromDefaults(["SNDboard", "pc_model"]).isEmpty)
         #expect(restored.changes(from: settings).map(\.key) == ["SNDboard", "pc_model"])
-        #expect(MachineSettings(values: ["SNDboard": "04"]).keysDifferingFromDefaults(["SNDboard"])
-                == MachineSettings(values: ["SNDboard": "4"]).keysDifferingFromDefaults(["SNDboard"]))
+        #expect(MachineSettings(values: ["SNDboard": "04"], kind: .pc9821).keysDifferingFromDefaults(["SNDboard"])
+                == MachineSettings(values: ["SNDboard": "4"], kind: .pc9821).keysDifferingFromDefaults(["SNDboard"]))
 
         // The lists offered (memory, multiplier: NP2kai for Windows; every
         // sample rate the core takes) and the FPU types this build includes.
-        #expect(MachineSettings.memoryChoices.suffix(2) == [512, 1024])
+        #expect(CoreCatalog(.pc9821).memoryChoices.suffix(2) == [512, 1024])
         #expect(MachineSettings.multiplierChoices.count == 47)
-        #expect(MachineSettings.sampleRateChoices == EmulatorCore.settingInfo("SampleHz")?.choices.map(UInt32.init))
+        for kind in CoreKind.allCases {
+            #expect(MachineSettings.sampleRateChoices == CoreCatalog(kind).info("SampleHz")?.choices.map(UInt32.init))
+        }
         #expect(FPUType.available == [.softFloat])
-        #expect(MachineSettings.defaults.fpu.isAvailable)
+        #expect(MachineSettings(kind: .pc9821).fpu.isAvailable)
         #expect(SoundBoard.all.contains { $0.id == 0x42 } && SoundBoard.all.contains { $0.id == 0x46 })
         #expect(Set(SoundBoard.all.map(\.id)).count == SoundBoard.all.count)
     }
@@ -419,5 +531,29 @@ struct LibraryTests {
         #expect(code.indices.contains { code[$0...].starts(with: [0xb8, 0x99, 0x09, 0xe6, 0x73]) })
         #expect(code.indices.contains { code[$0...].starts(with: [0xb0, 0x06, 0xe6, 0x37]) })
         #expect(!Array(image[0..<0x100]).indices.contains { image[$0...].starts(with: [0xe6, 0x37]) })
+    }
+}
+
+/// Preferences in memory that record the key of every change (set or
+/// removed), to show which keys a change writes.
+final class RecordingPreferenceStore: PreferenceStore {
+    private(set) var values: [String: Any] = [:]
+    /// The keys set or removed, in order.
+    var writes: [String] = []
+
+    func object(forKey defaultName: String) -> Any? { values[defaultName] }
+    func string(forKey defaultName: String) -> String? { values[defaultName] as? String }
+    func bool(forKey defaultName: String) -> Bool { values[defaultName] as? Bool ?? false }
+    func double(forKey defaultName: String) -> Double { values[defaultName] as? Double ?? 0 }
+    func data(forKey defaultName: String) -> Data? { values[defaultName] as? Data }
+
+    func set(_ value: Any?, forKey defaultName: String) {
+        writes.append(defaultName)
+        values[defaultName] = value
+    }
+
+    func removeObject(forKey defaultName: String) {
+        writes.append(defaultName)
+        values[defaultName] = nil
     }
 }

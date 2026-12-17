@@ -56,6 +56,15 @@ public enum MountSlot: Hashable, Sendable, CustomStringConvertible {
 /// images that are mounted (floppies, CD) or configured (hard disks), so
 /// that the sandboxed app can open them again after a relaunch. Also holds
 /// the security-scoped access of every image in use.
+///
+/// The recent images are shared by both machine types. The mounted images
+/// and the bookmarks of files and folders named in np2a.ini (the font file,
+/// the shared folder) belong to one machine type, like the section of
+/// np2a.ini that names them: the PC-9821 machine's under the keys NP2A has
+/// always used (NP2A.mountedImages, NP2A.file.<name>), the PC-9801
+/// machine's with ".pc9801" added (NP2A.mountedImages.pc9801,
+/// NP2A.file.<name>.pc9801: CoreKind.fileSuffix). Each change writes only
+/// the key it changes.
 @MainActor
 @Observable
 public final class BookmarkStore {
@@ -63,21 +72,47 @@ public final class BookmarkStore {
 
     public private(set) var recents: [DiskBookmark] = []
     public private(set) var mounted: [String: DiskBookmark] = [:]
+    /// The machine type whose mounted images, files and folders the store
+    /// keeps (setMachine(_:)).
+    public private(set) var machine: CoreKind
 
     @ObservationIgnored private let defaults: any PreferenceStore
+    @ObservationIgnored private let keyPrefix: String
     @ObservationIgnored private let recentsKey: String
-    @ObservationIgnored private let mountedKey: String
     @ObservationIgnored private var accessing: [String: URL] = [:]
-    @ObservationIgnored private let fileKeyPrefix: String
 
     /// defaults: where the bookmarks are kept (memory only for previews and
-    /// the self-test).
-    public init(defaults: any PreferenceStore = UserDefaults.standard, keyPrefix: String = "NP2A") {
+    /// the self-test); machine: the machine type whose mounted images, files
+    /// and folders to keep.
+    public init(defaults: any PreferenceStore = UserDefaults.standard, keyPrefix: String = "NP2A",
+                machine: CoreKind) {
         self.defaults = defaults
+        self.keyPrefix = keyPrefix
+        self.machine = machine
         recentsKey = keyPrefix + ".recentImages"
-        mountedKey = keyPrefix + ".mountedImages"
-        fileKeyPrefix = keyPrefix + ".file."
         load()
+    }
+
+    /// The key of the mounted images of a machine type.
+    private func mountedKey(_ machine: CoreKind) -> String {
+        keyPrefix + ".mountedImages" + machine.fileSuffix
+    }
+
+    /// The key of the file remembered under name for a machine type.
+    private func fileKey(_ name: String, _ machine: CoreKind) -> String {
+        keyPrefix + ".file." + name + machine.fileSuffix
+    }
+
+    /// Switches to the mounted images, files and folders of another machine
+    /// type: ends every access the store holds (images, files, folders) and
+    /// reads that machine type's mounted images. The recent images stay.
+    /// Nothing is written.
+    public func setMachine(_ machine: CoreKind) {
+        guard machine != self.machine else { return }
+        endAllAccess()
+        self.machine = machine
+        mounted = [:]
+        loadMounted()
     }
 
     // MARK: Bookmarks
@@ -121,7 +156,7 @@ public final class BookmarkStore {
         if recents.count > Self.maxRecents {
             recents.removeLast(recents.count - Self.maxRecents)
         }
-        save()
+        saveRecents()
     }
 
     public func recents(of kind: DiskImageKind) -> [DiskBookmark] {
@@ -130,12 +165,12 @@ public final class BookmarkStore {
 
     public func removeRecent(_ bookmark: DiskBookmark) {
         recents.removeAll { $0.id == bookmark.id }
-        save()
+        saveRecents()
     }
 
     public func clearRecents() {
         recents.removeAll()
-        save()
+        saveRecents()
     }
 
     /// Resolves a recent image and starts access to it (for slot). Returns
@@ -216,7 +251,7 @@ public final class BookmarkStore {
         } else {
             mounted.removeValue(forKey: slot.description)
         }
-        save()
+        saveMounted()
     }
 
     public func mountedBookmark(_ slot: MountSlot) -> DiskBookmark? {
@@ -251,16 +286,17 @@ public final class BookmarkStore {
             }
             result[slot] = url
         }
-        save()
+        saveMounted()
         return result
     }
 
     // MARK: Other files
 
     /// Remembers a file the core reads by path (the font file) under name
-    /// and starts access to it; nil forgets it and ends the access.
+    /// for the machine type and starts access to it; nil forgets it and ends
+    /// the access.
     public func setFile(_ url: URL?, name: String) {
-        let key = fileKeyPrefix + name
+        let key = fileKey(name, machine)
         endAccess(forKey: "file:" + name)
         if let url, let data = try? Self.makeBookmark(for: url) {
             defaults.set(data, forKey: key)
@@ -273,7 +309,7 @@ public final class BookmarkStore {
     /// Resolves the file remembered under name and starts access to it; nil
     /// when there is none or it is gone (then it is forgotten).
     public func restoreFile(name: String) -> URL? {
-        let key = fileKeyPrefix + name
+        let key = fileKey(name, machine)
         guard let data = defaults.data(forKey: key) else { return nil }
         let bookmark = DiskBookmark(name: name, path: "", kind: .floppy, data: data)
         guard let (url, stale) = Self.resolve(bookmark) else {
@@ -287,6 +323,19 @@ public final class BookmarkStore {
         return url
     }
 
+    /// Copies the file remembered under name for another machine type to
+    /// this one when this one has none (the font file at the first use of
+    /// the PC-9801 machine: EmulatorLibrary.firstUseKeys). Starts no access.
+    /// Returns whether it copied.
+    @discardableResult
+    public func copyFile(name: String, from other: CoreKind) -> Bool {
+        let key = fileKey(name, machine)
+        guard other != machine, defaults.data(forKey: key) == nil,
+              let data = defaults.data(forKey: fileKey(name, other)) else { return false }
+        defaults.set(data, forKey: key)
+        return true
+    }
+
     // MARK: Folders
 
     /// Access to a remembered folder.
@@ -296,24 +345,29 @@ public final class BookmarkStore {
 
     @ObservationIgnored private var folderAccess: [String: (mode: FolderAccess, url: URL)] = [:]
 
-    private func folderKey(_ name: String) -> String { fileKeyPrefix + "folder." + name }
+    /// The key of a part (".readWrite", ".readOnly", ".path") of the folder
+    /// remembered under name for the machine type: the PC-9821 machine's as
+    /// NP2A always wrote it, the PC-9801 machine's with ".pc9801" at the end,
+    /// as every key of its own.
+    private func folderKey(_ name: String, _ part: String) -> String {
+        keyPrefix + ".file.folder." + name + part + machine.fileSuffix
+    }
 
     /// Remembers a folder the core opens by path (the shared folder) under
-    /// name, as two bookmarks: one whose access allows writing and one whose
+    /// name for the machine type, as two bookmarks: one whose access allows writing and one whose
     /// access does not, so that access can follow what the guest may do
     /// without asking for the folder again. nil forgets the folder. Either
     /// way, access to the folder remembered before ends.
     public func setFolder(_ url: URL?, name: String) {
         endFolderAccess(name: name)
-        let key = folderKey(name)
         if let url, let readWrite = try? Self.makeBookmark(for: url),
            let readOnly = try? Self.makeBookmark(for: url, readOnly: true) {
-            defaults.set(readWrite, forKey: key + ".readWrite")
-            defaults.set(readOnly, forKey: key + ".readOnly")
-            defaults.set(url.path(percentEncoded: false), forKey: key + ".path")
+            defaults.set(readWrite, forKey: folderKey(name, ".readWrite"))
+            defaults.set(readOnly, forKey: folderKey(name, ".readOnly"))
+            defaults.set(url.path(percentEncoded: false), forKey: folderKey(name, ".path"))
         } else {
-            for suffix in [".readWrite", ".readOnly", ".path"] {
-                defaults.removeObject(forKey: key + suffix)
+            for part in [".readWrite", ".readOnly", ".path"] {
+                defaults.removeObject(forKey: folderKey(name, part))
             }
         }
     }
@@ -321,7 +375,7 @@ public final class BookmarkStore {
     /// The path of the folder remembered under name when it was chosen (or
     /// last found moved), nil when there is none.
     public func folderPath(name: String) -> String? {
-        defaults.string(forKey: folderKey(name) + ".path")
+        defaults.string(forKey: folderKey(name, ".path"))
     }
 
     /// The access to the folder remembered under name that is in effect.
@@ -338,7 +392,7 @@ public final class BookmarkStore {
             return current.url
         }
         endFolderAccess(name: name)
-        let key = folderKey(name) + (mode == .readWrite ? ".readWrite" : ".readOnly")
+        let key = folderKey(name, mode == .readWrite ? ".readWrite" : ".readOnly")
         guard let data = defaults.data(forKey: key) else { return nil }
         let bookmark = DiskBookmark(name: name, path: "", kind: .floppy, data: data)
         guard let (url, stale) = Self.resolve(bookmark) else {
@@ -352,7 +406,7 @@ public final class BookmarkStore {
             defaults.set(refreshed, forKey: key)
         }
         if url.path(percentEncoded: false) != folderPath(name: name) {
-            defaults.set(url.path(percentEncoded: false), forKey: folderKey(name) + ".path")
+            defaults.set(url.path(percentEncoded: false), forKey: folderKey(name, ".path"))
         }
         return url
     }
@@ -380,24 +434,29 @@ public final class BookmarkStore {
     // MARK: Persistence
 
     private func load() {
-        let decoder = JSONDecoder()
         if let data = defaults.data(forKey: recentsKey),
-           let value = try? decoder.decode([DiskBookmark].self, from: data) {
+           let value = try? JSONDecoder().decode([DiskBookmark].self, from: data) {
             recents = value
         }
-        if let data = defaults.data(forKey: mountedKey),
-           let value = try? decoder.decode([String: DiskBookmark].self, from: data) {
+        loadMounted()
+    }
+
+    private func loadMounted() {
+        if let data = defaults.data(forKey: mountedKey(machine)),
+           let value = try? JSONDecoder().decode([String: DiskBookmark].self, from: data) {
             mounted = value
         }
     }
 
-    private func save() {
-        let encoder = JSONEncoder()
-        if let data = try? encoder.encode(recents) {
+    private func saveRecents() {
+        if let data = try? JSONEncoder().encode(recents) {
             defaults.set(data, forKey: recentsKey)
         }
-        if let data = try? encoder.encode(mounted) {
-            defaults.set(data, forKey: mountedKey)
+    }
+
+    private func saveMounted() {
+        if let data = try? JSONEncoder().encode(mounted) {
+            defaults.set(data, forKey: mountedKey(machine))
         }
     }
 }

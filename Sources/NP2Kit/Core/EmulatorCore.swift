@@ -33,6 +33,23 @@ public enum EmulatorError: Error, Equatable, Sendable {
     }
 }
 
+/// A saved state, or a resume record, of the other machine type than the
+/// one it was to go to: refused before anything is loaded or written. The
+/// two cores' states are not interchangeable (EmulatorCore.machineType(of
+/// StateAt:)).
+public struct MachineTypeMismatch: Error, Equatable, Sendable {
+    /// The machine type that was to take the state (the running core's, or
+    /// the one a resume file belongs to).
+    public var expected: CoreKind
+    /// The machine type the state or record is of.
+    public var found: CoreKind
+
+    public init(expected: CoreKind, found: CoreKind) {
+        self.expected = expected
+        self.found = found
+    }
+}
+
 /// Machine model.
 public enum MachineModel: Sendable {
     /// PC-9801VX class (PC-9821 features enabled).
@@ -73,6 +90,12 @@ public struct EmulatorConfiguration: Sendable {
     /// Directory searched for ROM and font files (bios.rom, font.rom, ...).
     /// nil: the base directory. Must exist.
     public var romDirectory: URL?
+    /// Settings set after the core has read np2a.ini and before the machine
+    /// runs, followed by a reset so that those applied at a reset count too
+    /// (the first use of a machine type: EmulatorLibrary.configuration(for:)).
+    /// A value the core rejects keeps the setting as np2a.ini or the default
+    /// had it. Empty: nothing is set and there is no extra reset.
+    public var initialSettings: [SettingsFile.Entry] = []
 
     public init(baseDirectory: URL) {
         self.baseDirectory = baseDirectory
@@ -204,21 +227,31 @@ public enum DiskSlot: Sendable, Hashable {
         }
     }
 
-    /// The slots that a list of hard disk images fills, in order: the IDE
-    /// units whose type (np2a.ini IDE1TYPE...IDE4TYPE, "1" = hard disk) is
-    /// hard disk, from the primary master on, then SCSI IDs 0-3. With the
-    /// default settings: IDE 0, 2, 3, then SCSI 0-3.
-    public static func attachOrder(ideTypes: [String?]) -> [DiskSlot] {
-        let ide = (0..<4).filter { unit in
-            unit < ideTypes.count ? (ideTypes[unit] ?? "1") == "1" : unit != 1
+    /// The slots that a list of hard disk images fills, in order. PC-9821:
+    /// the IDE units whose type (np2a.ini IDE1TYPE...IDE4TYPE, "1" = hard
+    /// disk) is hard disk, from the primary master on, then SCSI IDs 0-3;
+    /// with the default settings IDE 0, 2, 3, then SCSI 0-3. PC-9801 (no IDE
+    /// controller): the two SASI units, then SCSI IDs 0-3; ideTypes is not
+    /// read.
+    public static func attachOrder(ideTypes: [String?], kind: CoreKind) -> [DiskSlot] {
+        let scsi = (0..<4).map { DiskSlot.scsi($0) }
+        switch kind {
+        case .pc9821:
+            let ide = (0..<4).filter { unit in
+                unit < ideTypes.count ? (ideTypes[unit] ?? "1") == "1" : unit != 1
+            }
+            return ide.map { DiskSlot.ide($0) } + scsi
+        case .pc9801:
+            return [.ide(0), .ide(1)] + scsi
         }
-        return ide.map { DiskSlot.ide($0) } + (0..<4).map { DiskSlot.scsi($0) }
     }
 
-    /// The np2a.ini keys that attachOrder(ideTypes:) needs.
+    /// The np2a.ini keys of the IDE unit types in either machine type (the
+    /// PC-9801 core has none: CoreCatalog.ideTypeKeys).
     public static let ideTypeKeys = (1...4).map { "IDE\($0)TYPE" }
-    /// The np2a.ini keys of the image paths (HDD1FILE...HDD4FILE,
-    /// SCSIHDD0...SCSIHDD3).
+    /// The np2a.ini keys of the image paths in either machine type
+    /// (HDD1FILE...HDD4FILE, SCSIHDD0...SCSIHDD3; the PC-9801 core has no
+    /// HDD3FILE and HDD4FILE: CoreCatalog.imagePathKeys).
     public static let imagePathKeys = (1...4).map { "HDD\($0)FILE" } + (0...3).map { "SCSIHDD\($0)" }
 }
 
@@ -418,14 +451,34 @@ public enum NewFloppyFormat: String, CaseIterable, Sendable, Codable {
 
 /// Which machine an EmulatorCore emulates, and so which of the two builds
 /// of the core it runs. Both are linked into the binary; one is initialised
-/// at a time.
-public enum CoreKind: CaseIterable, Sendable {
+/// at a time. The raw value names the machine type in records and options
+/// ("pc9821", "pc9801").
+public enum CoreKind: String, CaseIterable, Sendable {
     /// PC-9821 mode: the IA-32 core (NP2Core, upstream's np21kai
     /// configuration). The default.
     case pc9821
     /// PC-9801 mode: the i286 core (NP2Core98, upstream's np2kai
     /// configuration).
     case pc9801
+
+    /// The core's section of np2a.ini (NP2A_INI_SECTION in np2a_ini.c).
+    public var settingsSection: String {
+        switch self {
+        case .pc9821: SettingsFile.section
+        case .pc9801: SettingsFile.pc9801Section
+        }
+    }
+
+    /// What the machine type's own files add to a name before its extension:
+    /// nothing for the PC-9821 machine, which keeps the names NP2A has always
+    /// used (States/slot0.np2s, NP2A.mountedImages ...), ".pc9801" for the
+    /// PC-9801 machine (States/slot0.pc9801.np2s, NP2A.mountedImages.pc9801).
+    public var fileSuffix: String {
+        switch self {
+        case .pc9821: ""
+        case .pc9801: ".pc9801"
+        }
+    }
 
     /// The core's function table (NP2ACoreAPI.h): constant data of the core,
     /// valid for the life of the process.
@@ -526,8 +579,8 @@ public enum NewHardDiskFormat: String, CaseIterable, Sendable, Codable {
 /// the static audio and input members, the active core (the one that
 /// exists, or none: they then do nothing and return 0); disk image
 /// creation, the PC-9821 core (it needs no running core); the metadata
-/// statics, the core of their `kind` argument (the forms without one, the
-/// PC-9821 core).
+/// statics, the core of their `kind` argument (CoreCatalog reads them once
+/// per process).
 public final class EmulatorCore {
     /// Width, height and pixels of the current frame. Pixels are 32-bit,
     /// bytes B, G, R, X in memory.
@@ -604,22 +657,21 @@ public final class EmulatorCore {
             throw EmulatorError(result) ?? .failed
         }
         NP2AActiveCoreSet(api)
+        if !configuration.initialSettings.isEmpty {
+            // Rejected values keep what np2a.ini or the default gave.
+            for entry in configuration.initialSettings {
+                _ = api.pointee.setting_set(entry.key, entry.value)
+            }
+            api.pointee.reset()
+        }
     }
 
     /// Version of the C facade of a core.
     public static func apiVersion(kind: CoreKind) -> Int { Int(kind.api.pointee.api_version) }
 
-    /// Version of the C facade of the PC-9821 core.
-    public static var apiVersion: Int { apiVersion(kind: .pc9821) }
-
     /// Whether a core includes an optional feature.
     public static func hasFeature(_ feature: CoreFeature, kind: CoreKind) -> Bool {
         kind.api.pointee.has_feature(feature.cValue)
-    }
-
-    /// Whether the PC-9821 core includes an optional feature.
-    public static func hasFeature(_ feature: CoreFeature) -> Bool {
-        hasFeature(feature, kind: .pc9821)
     }
 
     /// The audio output stops before the core does (EmulatorSession), and
@@ -637,11 +689,8 @@ public final class EmulatorCore {
         kind.api.pointee.core_version().map { String(cString: $0) } ?? ""
     }
 
-    /// Upstream NP2kai version of the PC-9821 core.
-    public static var coreVersion: String { coreVersion(kind: .pc9821) }
-
     /// The kind of the active core (the one that exists), or nil.
-    static var activeKind: CoreKind? { NP2AActiveCoreGet().flatMap { CoreKind(api: $0) } }
+    public static var activeKind: CoreKind? { NP2AActiveCoreGet().flatMap { CoreKind(api: $0) } }
 
     // MARK: Running
 
@@ -1059,12 +1108,54 @@ public final class EmulatorCore {
         try EmulatorError.check(result)
     }
 
+    /// Loads a state saved by saveState(to:). A state of the other machine
+    /// type is refused with MachineTypeMismatch before anything is read into
+    /// the machine (machineType(ofStateAt:)); a file that check cannot place
+    /// goes to the core as it is, which rejects what it cannot load
+    /// (EmulatorError.failed, the machine untouched).
     public func loadState(from url: URL) throws {
+        if let found = Self.machineType(ofStateAt: url), found != kind {
+            throw MachineTypeMismatch(expected: kind, found: found)
+        }
         let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
             guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
             return api.pointee.state_load(path)
         }
         try EmulatorError.check(result)
+    }
+
+    /// The machine type a state file was saved by, from its sections (NP2kai
+    /// statsave format, statsave.c): the PC-9821 core writes CPUID and CPUMSR
+    /// (CPUCORE_IA32 in statsave.tbl), the PC-9801 core neither. nil when the
+    /// file is not a complete state in that format (missing, damaged, cut
+    /// short), so that only positive evidence refuses a state. Reads the
+    /// section headers only; needs no core.
+    public static func machineType(ofStateAt url: URL) -> CoreKind? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        // NP2FHDR: name[16], vername[28], ver (UINT32), as statsave.tbl's
+        // np2flagdef.
+        guard let header = try? handle.read(upToCount: 48), header.count == 48,
+              [UInt8](header.prefix(16)) == Array("Neko Project II".utf8) + [0],
+              let end = try? handle.seekToEnd() else { return nil }
+        var position: UInt64 = 48
+        var names: Set<String> = []
+        // NP2FENT: index[10], ver (UINT16), size (UINT32); the data follows,
+        // padded to 16 bytes.
+        while position + 16 <= end, names.count < 4096 {
+            guard (try? handle.seek(toOffset: position)) != nil,
+                  let data = try? handle.read(upToCount: 16), data.count == 16 else { return nil }
+            let entry = [UInt8](data)
+            let name = String(decoding: entry.prefix(10).prefix { $0 != 0 }, as: UTF8.self)
+            if name == "TERMINATE" {
+                if names.contains("CPUID") { return .pc9821 }
+                return names.contains("CPU286") ? .pc9801 : nil
+            }
+            let size = entry[12..<16].reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+            names.insert(name)
+            position += 16 + ((size + 15) & ~15)
+        }
+        return nil
     }
 
     // MARK: Messages
@@ -1099,9 +1190,6 @@ public final class EmulatorCore {
             api.setting_key(index).map { String(cString: $0) }
         }
     }
-
-    /// Keys of the PC-9821 core's settings in np2a.ini section [NP2A].
-    public static var settingKeys: [String] { settingKeys(kind: .pc9821) }
 
     /// Value of a setting as INI text, or nil for an unknown key.
     public func setting(_ key: String) -> String? {
@@ -1147,11 +1235,6 @@ public final class EmulatorCore {
         return SettingInfo(info, choices: Array(choices.prefix(count)))
     }
 
-    /// settingInfo(_:kind:) of the PC-9821 core.
-    public static func settingInfo(_ key: String) -> SettingInfo? {
-        settingInfo(key, kind: .pc9821)
-    }
-
     /// The default value of a setting of a core as INI text (the value on a
     /// core started without np2a.ini), or nil for an unknown key. Works
     /// before a core exists.
@@ -1160,11 +1243,6 @@ public final class EmulatorCore {
         var buffer = [CChar](repeating: 0, count: 4096)
         let result = buffer.withUnsafeMutableBufferPointer { api.setting_default(key, $0.baseAddress, $0.count) }
         return result == NP2A_OK ? Self.string(buffer) : nil
-    }
-
-    /// settingDefault(_:kind:) of the PC-9821 core.
-    public static func settingDefault(_ key: String) -> String? {
-        settingDefault(key, kind: .pc9821)
     }
 
     /// Names of a core's CPU type presets (NP2kai for Windows' Configure
@@ -1176,11 +1254,8 @@ public final class EmulatorCore {
         }
     }
 
-    /// cpuPresets(kind:) of the PC-9821 core.
-    public static var cpuPresets: [String] { cpuPresets(kind: .pc9821) }
-
-    /// Index into `cpuPresets` of the preset the CPUID settings match, or
-    /// nil (custom).
+    /// Index into `cpuPresets(kind:)` of the preset the CPUID settings
+    /// match, or nil (custom).
     public var currentCPUPreset: Int? {
         let index = api.pointee.cpu_preset_current()
         return index >= 0 ? Int(index) : nil
@@ -1209,11 +1284,6 @@ public final class EmulatorCore {
         return values
     }
 
-    /// cpuPresetSettings(_:kind:) of the PC-9821 core.
-    public static func cpuPresetSettings(_ index: Int) -> [String: String]? {
-        cpuPresetSettings(index, kind: .pc9821)
-    }
-
     /// Index into `cpuPresets(kind:)` of the preset of a core that the
     /// CPUID settings in values match (the rules of currentCPUPreset), or
     /// nil (custom). Missing or malformed values count as 0. Works before a
@@ -1234,11 +1304,6 @@ public final class EmulatorCore {
         cpuid.brandid = number("cpu_brid")
         let index = kind.api.pointee.cpu_preset_match(&cpuid)
         return index >= 0 ? Int(index) : nil
-    }
-
-    /// cpuPreset(matching:kind:) of the PC-9821 core.
-    public static func cpuPreset(matching values: [String: String]) -> Int? {
-        cpuPreset(matching: values, kind: .pc9821)
     }
 
     /// Sets the CPUID settings to a preset (takes effect at the next reset).

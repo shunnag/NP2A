@@ -12,7 +12,10 @@ import NeiroTestSupport
 #endif
 
 struct Options {
-    var frames = 600
+    /// nil: 600, or 300 a core with --switch-stress.
+    var frames: Int?
+    var core: CoreKind = .pc9821
+    var switchStress: Int?
     var output: String?
     var baseDirectory: String?
     var romDirectory: String?
@@ -44,6 +47,10 @@ struct Options {
 let usage = """
     usage: np2a-headless [options]
 
+      --core pc9821|pc9801
+                          the machine type: PC-9821 (IA-32 core, the default) or
+                          PC-9801 (i286 core: no IDE, so --hdd fills the two SASI
+                          units then SCSI IDs 0-3, and no --cd)
       --frames N          frames to run (default 600; one frame is about 1/56.4 s)
       --output PATH       PNG file for the last frame (default: np2a-headless.png)
       --base-dir DIR      directory with np2a.ini and optional ROM files
@@ -94,6 +101,19 @@ let usage = """
                           write NeiroKit's generated test SoundFont (a sine; use
                           the .sf2 extension; not over an existing file) and
                           exit; builds with MIDI output only
+      --switch-stress N   start the PC-9821 core, then the PC-9801 core, N times
+                          in one process, each booting the generated test floppy
+                          for --frames frames (default 300) and checking its
+                          message, and report the process's memory footprint
+                          at the start, after the first cycle and at the end;
+                          with --soundfont, each core starts with the
+                          MPU-PC98II on and the SoundFont chosen (an np2a.ini
+                          of its own, in a directory it removes) and checks
+                          that the SoundFont loaded and the synthesizer
+                          exists. --base-dir is the base directory of every
+                          start (np2a.ini is read, never written; with
+                          --soundfont only its ROM files); other machine
+                          options are ignored
       -h, --help          show this help
 
     The summary reports the audio peak and RMS level, overall and per 1000
@@ -117,6 +137,13 @@ func parseOptions() -> Options {
         case "--frames":
             guard let n = Int(value(arg)), n >= 0 else { fail("--frames needs a number") }
             options.frames = n
+        case "--core":
+            let name = value(arg).lowercased()
+            guard let kind = CoreKind(rawValue: name) else { fail("--core needs pc9821 or pc9801") }
+            options.core = kind
+        case "--switch-stress":
+            guard let n = Int(value(arg)), n > 0 else { fail("--switch-stress needs a positive number") }
+            options.switchStress = n
         case "--output", "-o":
             options.output = value(arg)
         case "--base-dir":
@@ -208,6 +235,9 @@ func parseOptions() -> Options {
     if options.midiNote && (options.ssgToneHz != nil || options.fmToneHz != nil) {
         fail("--midi-note cannot be combined with --ssg-tone or --fm-tone")
     }
+    if options.core == .pc9801, options.cd != nil {
+        fail("--cd: the PC-9801 machine (--core pc9801) has no CD-ROM drive")
+    }
     return options
 }
 
@@ -261,7 +291,7 @@ final class WAVWriter {
 
 /// Hard disk slots for --hdd in order (see DiskSlot.attachOrder).
 func hardDiskSlots(_ core: EmulatorCore) -> [DiskSlot] {
-    DiskSlot.attachOrder(ideTypes: DiskSlot.ideTypeKeys.map { core.setting($0) })
+    DiskSlot.attachOrder(ideTypes: DiskSlot.ideTypeKeys.map { core.setting($0) }, kind: core.kind)
 }
 
 func level(_ value: Double) -> String {
@@ -285,9 +315,10 @@ func run(options: Options, baseURL: URL) -> Int32 {
     configuration.sampleRate = options.sampleRate
     configuration.romDirectory = options.romDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
 
+    let frames = options.frames ?? 600
     let core: EmulatorCore
     do {
-        core = try EmulatorCore(configuration: configuration)
+        core = try EmulatorCore(configuration: configuration, kind: options.core)
     } catch {
         printError("cannot start the emulator: \(error)")
         return 1
@@ -326,7 +357,7 @@ func run(options: Options, baseURL: URL) -> Int32 {
         }
     }
     if let path = options.soundFont {
-        guard EmulatorCore.hasFeature(.midi) else {
+        guard EmulatorCore.hasFeature(.midi, kind: options.core) else {
             printError("--soundfont: this build has no MIDI output (NP2A_MIDI=0)")
             return 1
         }
@@ -370,7 +401,7 @@ func run(options: Options, baseURL: URL) -> Int32 {
     var failed = false
     let start = Date()
     var deadline = DispatchTime.now().uptimeNanoseconds
-    for _ in 0..<options.frames {
+    for _ in 0..<frames {
         let ran = core.frameCount
         for step in keys.take(through: ran) {
             if step.isDown { EmulatorCore.keyDown(step.code) } else { EmulatorCore.keyUp(step.code) }
@@ -463,15 +494,15 @@ func run(options: Options, baseURL: URL) -> Int32 {
         try FileManager.default.createDirectory(
             at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try png.write(to: outputURL)
-        print("NP2kai \(EmulatorCore.coreVersion)")
+        print("NP2kai \(EmulatorCore.coreVersion(kind: core.kind)); machine type \(core.kind.rawValue)")
         print(String(format: "ran %d frames in %.2f s (%@); emulated %.2f s; screen %dx%d",
-                     options.frames, elapsed, options.realtime ? "real time" : "no wait",
+                     frames, elapsed, options.realtime ? "real time" : "no wait",
                      Double(core.emulatedTimeNanoseconds) / 1e9, width, height))
         let overall = meter.overall
         print("audio: \(audioFrames) frames at \(sampleRate) Hz; peak \(level(overall.peak)); RMS \(level(overall.rms))")
         for window in meter.allWindows {
             let first = window.index * 1000
-            let last = min(first + 999, options.frames - 1)
+            let last = min(first + 999, frames - 1)
             print("audio frames \(first)-\(last): peak \(level(window.level.peak)); RMS \(level(window.level.rms))")
         }
         if options.soundFont != nil, let midi = try? core.midiStatus() {
@@ -506,6 +537,151 @@ func run(options: Options, baseURL: URL) -> Int32 {
         return 1
     }
     return failed ? 1 : 0
+}
+
+// MARK: Switch stress
+
+/// The process's physical memory footprint in bytes (what Activity Monitor
+/// shows as Memory), or 0 when it cannot be read.
+func footprint() -> UInt64 {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) { pointer in
+        pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(task_self_trap(), task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+    }
+    return result == KERN_SUCCESS ? info.phys_footprint : 0
+}
+
+func megabytes(_ bytes: UInt64) -> String {
+    String(format: "%.1f MB", Double(bytes) / 1_048_576)
+}
+
+/// --switch-stress: starts each machine type's core in turn, cycles times,
+/// in one process, as switching the machine type does. Each start boots the
+/// generated test floppy with a message of its own and checks it on the
+/// screen; with --soundfont, also that the SoundFont loaded and the
+/// MPU-PC98II has a synthesizer. Returns 1 on the first failure.
+func switchStress(options: Options, baseURL: URL, cycles: Int) -> Int32 {
+    let frames = options.frames ?? 300
+    let floppies = Dictionary(uniqueKeysWithValues: CoreKind.allCases.map { kind in
+        (kind, (url: baseURL.appending(path: "switch-stress-\(kind.rawValue).hdm"),
+                message: "NP2A \(kind.rawValue.uppercased()) OK"))
+    })
+    for (_, floppy) in floppies {
+        do {
+            try TestDisks.writeBootFloppy(to: floppy.url, message: floppy.message)
+        } catch {
+            printError("cannot write \(floppy.url.path): \(error.localizedDescription)")
+            return 1
+        }
+    }
+    defer {
+        for (_, floppy) in floppies { try? FileManager.default.removeItem(at: floppy.url) }
+    }
+    if options.soundFont != nil, !CoreKind.allCases.allSatisfy({ EmulatorCore.hasFeature(.midi, kind: $0) }) {
+        printError("--soundfont: this build has no MIDI output (NP2A_MIDI=0)")
+        return 1
+    }
+    // With --soundfont, an np2a.ini of the stress's own (in a directory it
+    // removes) turns the MPU-PC98II on and names the SoundFont for both
+    // machine types, so that each start loads it at the core's own first
+    // reset. A further reset per start would add upstream's fmgen leak to
+    // the footprint: opna_reset() (sound/opna.c) constructs a new fmgen chip
+    // at every reset and destroys the old one only when there is none
+    // (`if(!opna->fmgen) OPNA_Destruct(...)`), 352 KB per chip and reset.
+    var stressBase = baseURL
+    if let path = options.soundFont {
+        stressBase = baseURL.appending(path: "switch-stress-settings", directoryHint: .isDirectory)
+        let soundFont = URL(fileURLWithPath: path).path
+        let ini = CoreKind.allCases.map { "[\($0.settingsSection)]\nUSEMPU98=true\nsf2_file=\(soundFont)\n" }.joined()
+        do {
+            try FileManager.default.createDirectory(at: stressBase, withIntermediateDirectories: true)
+            try ini.write(to: stressBase.appending(path: "np2a.ini"), atomically: true, encoding: .utf8)
+        } catch {
+            printError("cannot write \(stressBase.path): \(error.localizedDescription)")
+            return 1
+        }
+    }
+    defer {
+        if stressBase != baseURL { try? FileManager.default.removeItem(at: stressBase) }
+    }
+    var configuration = EmulatorConfiguration(baseDirectory: stressBase)
+    configuration.deterministic = true
+    // The ROM files of the base directory (or --rom-dir), as without
+    // --soundfont.
+    configuration.romDirectory = options.romDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? baseURL
+    configuration.loadSettings = true
+    configuration.saveSettings = false
+
+    let initial = footprint()
+    var afterFirst: UInt64 = 0
+    var peak = initial
+    print("NP2kai \(EmulatorCore.coreVersion(kind: .pc9821)); switch stress: \(cycles) cycles of "
+          + "\(CoreKind.allCases.map(\.rawValue).joined(separator: " then ")), \(frames) frames each"
+          + (options.soundFont.map { "; SoundFont \($0)" } ?? ""))
+    print("footprint at start: \(megabytes(initial))")
+    let start = Date()
+    for cycle in 1...cycles {
+        for kind in CoreKind.allCases {
+            let floppy = floppies[kind]!
+            do {
+                let core = try EmulatorCore(configuration: configuration, kind: kind)
+                guard EmulatorCore.activeKind == kind else {
+                    printError("cycle \(cycle), \(kind.rawValue): not the active core")
+                    return 1
+                }
+                if let path = options.soundFont {
+                    guard core.setting("USEMPU98") == "true", core.setting("sf2_file") == URL(fileURLWithPath: path).path else {
+                        printError("cycle \(cycle), \(kind.rawValue): the SoundFont settings did not reach the core")
+                        return 1
+                    }
+                }
+                try core.insertFloppy(drive: 0, url: floppy.url)
+                core.run(frames: frames)
+                var audio = [Int16](repeating: 0, count: 8192 * 2)
+                while EmulatorCore.audioAvailable > 0 {
+                    let n = audio.withUnsafeMutableBufferPointer {
+                        EmulatorCore.pullAudio(into: $0.baseAddress!, frames: 8192)
+                    }
+                    if n == 0 { break }
+                }
+                let text = try core.readMemory(address: TestDisks.messageAddress, count: floppy.message.utf8.count * 2)
+                guard TestDisks.text(fromTextVRAM: text) == floppy.message else {
+                    printError("cycle \(cycle), \(kind.rawValue): the test floppy did not boot")
+                    return 1
+                }
+                if options.soundFont != nil {
+                    let status = try core.midiStatus()
+                    guard status.soundFont == .loaded, status.synths.contains(.mpu98II) else {
+                        printError("cycle \(cycle), \(kind.rawValue): SoundFont \(status.soundFont), "
+                                   + "synthesizers \(status.synths.count): \(status.detail)")
+                        return 1
+                    }
+                }
+            } catch {
+                printError("cycle \(cycle), \(kind.rawValue): \(error)")
+                return 1
+            }
+            guard EmulatorCore.activeKind == nil else {
+                printError("cycle \(cycle), \(kind.rawValue): a core is still active after it ended")
+                return 1
+            }
+        }
+        let now = footprint()
+        peak = max(peak, now)
+        if cycle == 1 {
+            afterFirst = now
+            print("footprint after the first cycle: \(megabytes(now))")
+        }
+    }
+    let end = footprint()
+    print(String(format: "ran %d cycles (%d core starts) in %.1f s", cycles, cycles * 2, Date().timeIntervalSince(start)))
+    print("footprint at the end: \(megabytes(end)); peak \(megabytes(peak)); "
+          + String(format: "end minus after the first cycle: %+.1f MB",
+                   (Double(end) - Double(afterFirst)) / 1_048_576))
+    return 0
 }
 
 let options = parseOptions()
@@ -572,7 +748,8 @@ if let dir = options.baseDirectory {
     temporaryBase = url
 }
 
-let status = run(options: options, baseURL: baseURL)
+let status = options.switchStress.map { switchStress(options: options, baseURL: baseURL, cycles: $0) }
+    ?? run(options: options, baseURL: baseURL)
 if let url = temporaryBase {
     if options.keepBaseDirectory {
         print("base directory kept: \(url.path)")

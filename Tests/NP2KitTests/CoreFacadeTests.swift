@@ -19,13 +19,16 @@ private extension BoardResource {
 extension BootTests {
     @Suite struct CoreFacadeTests {
         @Test func apiVersion() {
-            #expect(EmulatorCore.apiVersion == 4)
+            for kind in CoreKind.allCases {
+                #expect(EmulatorCore.apiVersion(kind: kind) == 4)
+                #expect(CoreCatalog(kind).apiVersion == 4)
+            }
         }
 
-        @Test func createsBlankFloppiesAndInsertsThem() throws {
+        @Test(arguments: CoreKind.allCases) func createsBlankFloppiesAndInsertsThem(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
 
             for format in NewFloppyFormat.allCases {
                 let url = base.appending(path: "blank-\(format.rawValue).\(format.fileExtension)")
@@ -46,10 +49,10 @@ extension BootTests {
             }
         }
 
-        @Test func readOnlyInsertIsReported() throws {
+        @Test(arguments: CoreKind.allCases) func readOnlyInsertIsReported(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             let url = base.appending(path: "ro.d88")
             try EmulatorCore.createFloppy(at: url, format: .d88_2HD)
             try core.insertFloppy(drive: 0, url: url, readOnly: true)
@@ -143,7 +146,7 @@ extension BootTests {
             // default configuration, and MachineSettings agrees.
             #expect(core.cdDrive == 1)
             #expect((1...4).map { core.setting("IDE\($0)TYPE") } == ["1", "2", "1", "1"])
-            #expect(MachineSettings().ideTypes == [.hardDisk, .cdrom, .hardDisk, .hardDisk])
+            #expect(MachineSettings(kind: .pc9821).ideTypes == [.hardDisk, .cdrom, .hardDisk, .hardDisk])
             #expect(throws: EmulatorError.invalidArgument) {
                 try core.setHardDisk(.ide(1), url: url)
             }
@@ -160,10 +163,10 @@ extension BootTests {
         /// blank hard disk (no floppy in the drives) and stays lit for the
         /// frame of the access and the four after it; the CD-ROM lamp stays
         /// dark.
-        @Test func hardDiskLampFollowsAccesses() throws {
+        @Test(arguments: CoreKind.allCases) func hardDiskLampFollowsAccesses(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             let image = base.appending(path: "blank.hdi")
             try EmulatorCore.createHardDisk(at: image, format: .hdi, sizeMB: 5)
             try core.setHardDisk(.ide(0), url: image)
@@ -190,13 +193,13 @@ extension BootTests {
         /// say) agrees with what the core sets up at reset, above all for the
         /// PC-9801-86 + 118 pairs, where board118_reset and cs4231io_reset
         /// move the 118's FM port and interrupts away from the 86's.
-        @Test func boardResourcesMatchTheCore() throws {
+        @Test(arguments: CoreKind.allCases) func boardResourcesMatchTheCore(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             var checked = 0
             // 45h and 46h have a Sound Blaster 16, which NP2A_SB16=0 builds lack.
-            let sounds = EmulatorCore.hasFeature(.soundBlaster16) ? ["08", "68", "45", "46"] : ["08", "68"]
+            let sounds = EmulatorCore.hasFeature(.soundBlaster16, kind: kind) ? ["08", "68", "45", "46"] : ["08", "68"]
             for sound in sounds {
                 for opt86 in ["7f", "7e", "73", "6f", "77", "7b"] {
                     for io118 in ["0188", "0288"] {
@@ -255,10 +258,10 @@ extension BootTests {
         /// set: the reset reports it as the core's "IDE#n file open error",
         /// which CoreMessage turns into the slot, and the slot keeps its
         /// path (the app names the file).
-        @Test func missingHardDiskImageMessage() throws {
+        @Test(arguments: CoreKind.allCases) func missingHardDiskImageMessage(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             while core.pollMessage() != nil {}
             for slot in [DiskSlot.ide(0), .scsi(1)] {
                 let image = base.appending(path: "gone.hdi")
@@ -340,10 +343,10 @@ extension BootTests {
                     "\(messages)")
         }
 
-        @Test func scsiUnitsFourToSevenStayDisconnected() throws {
+        @Test(arguments: CoreKind.allCases) func scsiUnitsFourToSevenStayDisconnected(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             // Upstream binds SCSI IDs 4-7 at every reset from the np2cfg
             // fields after the four SCSI paths (fontfile, biospath,
             // hdrvroot, ...). Point those settings at a valid SCSI image.
@@ -377,31 +380,32 @@ extension BootTests {
         /// NP2A_FMGEN=0 builds. With NP2A_TEST_SB16_STATE set to a file
         /// path, a build with SB16 writes its SB16 state there and a build
         /// without SB16 checks that loading that file fails cleanly.
-        @Test func optionalFeaturesMatchTheBuild() throws {
+        @Test(arguments: CoreKind.allCases) func optionalFeaturesMatchTheBuild(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try BootTests.makeCore(base: base)
-            let sb16 = EmulatorCore.hasFeature(.soundBlaster16)
+            let core = try BootTests.makeCore(base: base, kind: kind)
+            let catalog = CoreCatalog(kind)
+            let sb16 = catalog.hasFeature(.soundBlaster16)
             // The build switches reach the test process too (swift test
             // passes its environment on), so MIDI can be checked against
             // NP2A_MIDI itself.
-            #expect(EmulatorCore.hasFeature(.midi) == (ProcessInfo.processInfo.environment["NP2A_MIDI"] != "0"))
-            #expect((core.setting("USEFMGEN") != nil) == EmulatorCore.hasFeature(.fmgen))
+            #expect(catalog.hasFeature(.midi) == (ProcessInfo.processInfo.environment["NP2A_MIDI"] != "0"))
+            #expect((core.setting("USEFMGEN") != nil) == catalog.hasFeature(.fmgen))
             #expect((core.setting("optsb16p") != nil) == sb16)
             // The optional keys exist, with metadata and defaults, exactly
             // in builds with their feature.
-            let midi = EmulatorCore.hasFeature(.midi)
+            let midi = catalog.hasFeature(.midi)
             let optional: [(key: String, present: Bool)] =
-                [("USEFMGEN", EmulatorCore.hasFeature(.fmgen))] + ["optsb16p", "optsb16d", "optsb16i", "optsb16A"].map { ($0, sb16) }
+                [("USEFMGEN", catalog.hasFeature(.fmgen))] + ["optsb16p", "optsb16d", "optsb16i", "optsb16A"].map { ($0, sb16) }
                 + ["volume_V", "sf2_file", "mpu98mod", "smpuAmod", "smpuBmod"].map { ($0, midi) }
             for (key, present) in optional {
-                #expect(EmulatorCore.settingKeys.contains(key) == present, "\(key)")
-                #expect((EmulatorCore.settingInfo(key) != nil) == present, "\(key)")
-                #expect((EmulatorCore.settingDefault(key) != nil) == present, "\(key)")
+                #expect(catalog.keys.contains(key) == present, "\(key)")
+                #expect((EmulatorCore.settingInfo(key, kind: kind) != nil) == present, "\(key)")
+                #expect((EmulatorCore.settingDefault(key, kind: kind) != nil) == present, "\(key)")
             }
             let sb16Boards = SoundBoard.all.filter(\.needsSoundBlaster16)
             #expect(sb16Boards.map(\.id) == [0x41, 0x44, 0x45, 0x46, 0x43, 0x42])
-            #expect(SoundBoard.available.count == SoundBoard.all.count - (sb16 ? 0 : sb16Boards.count))
+            #expect(catalog.soundBoards.count == SoundBoard.all.count - (sb16 ? 0 : sb16Boards.count))
 
             // A machine set to a Sound Blaster 16 board. A build without
             // SB16 runs it without a sound board, and its states record that,
@@ -418,8 +422,9 @@ extension BootTests {
             let sb16State = base.appending(path: "sb16-board.s0")
             try Self.copyState(state, to: sb16State, soundBoard: 0x41)
             while core.pollMessage() != nil {}
+            // (The state across builds is the PC-9821 machine's.)
             let crossBuildState = ProcessInfo.processInfo.environment["NP2A_TEST_SB16_STATE"]
-                .map { URL(fileURLWithPath: $0) }
+                .map { URL(fileURLWithPath: $0) }.flatMap { kind == .pc9821 ? $0 : nil }
             if sb16 {
                 try core.loadState(from: sb16State)
                 core.run(frames: 5)
@@ -470,10 +475,10 @@ extension BootTests {
             try data.write(to: destination)
         }
 
-        @Test func emulatedTimeFollowsFrames() throws {
+        @Test(arguments: CoreKind.allCases) func emulatedTimeFollowsFrames(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             core.run(frames: 100)
             let seconds = Double(core.emulatedTimeNanoseconds) / 1e9
             // 100 frames at 56.42 Hz.
@@ -487,7 +492,7 @@ extension BootTests {
         /// would, with long names shortened to 8.3 and subdirectories marked,
         /// staying inside the folder. (What needs HOSTDRV.COM in the guest,
         /// mounting the drive and the access bits at work, is not covered.)
-        @Test func sharedFolder() throws {
+        @Test(arguments: CoreKind.allCases) func sharedFolder(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let folder = base.appending(path: "Shared", directoryHint: .isDirectory)
@@ -497,7 +502,7 @@ extension BootTests {
             try Data().write(to: folder.appending(path: "a long file name.text"))
             try Data().write(to: folder.appending(path: "SUBDIR/INNER.DAT"))
             do {
-                let core = try BootTests.makeCore(base: base)
+                let core = try BootTests.makeCore(base: base, kind: kind)
                 #expect(throws: EmulatorError.io) { try core.sharedFolderListing() }
                 try core.setSetting("use_hdrv", to: "true")
                 try core.setSetting("hdrvroot", to: folder.path(percentEncoded: false))
@@ -524,16 +529,16 @@ extension BootTests {
             #expect(ini.contains("use_hdrv=true"))
             #expect(ini.contains("hdrvroot=" + folder.path(percentEncoded: false)))
             #expect(ini.contains("hdrv_acc=3"))
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             #expect(core.setting("hdrvroot") == folder.path(percentEncoded: false))
             #expect(core.setting("hdrv_acc") == "3")
             #expect(try core.sharedFolderListing().contains("README.TXT"))
         }
 
-        @Test func latchedKeysAreReported() throws {
+        @Test(arguments: CoreKind.allCases) func latchedKeysAreReported(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             core.run(frames: 2)
             #expect(EmulatorCore.keyboardLocks.isEmpty)
             // Without XSHIFT a held SHIFT is no lock.
@@ -572,10 +577,10 @@ extension BootTests {
             #expect(EmulatorCore.keyboardLocks.isEmpty)
         }
 
-        @Test func joystickAndMemoryAccess() throws {
+        @Test(arguments: CoreKind.allCases) func joystickAndMemoryAccess(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             EmulatorCore.setJoystick(connected: true, buttons: [.up, .button1])
             core.run(frames: 5)
             EmulatorCore.setJoystick(connected: false, buttons: [])
@@ -586,11 +591,12 @@ extension BootTests {
             }
         }
 
-        @Test func cdDriveQueries() throws {
+        @Test(arguments: CoreKind.allCases) func cdDriveQueries(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try BootTests.makeCore(base: base)
+            let core = try BootTests.makeCore(base: base, kind: kind)
             core.run(frames: 2)
+            #expect((core.cdDrive != nil) == CoreCatalog(kind).hasCDDrive)
             if let drive = core.cdDrive {
                 #expect((0...3).contains(drive))
                 #expect(core.cdPath == nil)
@@ -607,7 +613,7 @@ extension BootTests {
         @Test func pc9801HardwareAnswers() throws {
             #expect(EmulatorCore.cpuPresets(kind: .pc9801).isEmpty)
             #expect(EmulatorCore.cpuPresetSettings(0, kind: .pc9801) == nil)
-            let preset = try #require(EmulatorCore.cpuPresetSettings(0))
+            let preset = try #require(EmulatorCore.cpuPresetSettings(0, kind: .pc9821))
             #expect(EmulatorCore.cpuPreset(matching: preset, kind: .pc9801) == nil)
 
             let base = try BootTests.makeBaseDirectory()

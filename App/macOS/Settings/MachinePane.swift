@@ -24,7 +24,7 @@ struct MachinePane: View {
                     Text("EPSON PC-286/386").tag(PC98Model.epson)
                 }
                 Picker("CPU type", selection: cpuPresetBinding) {
-                    ForEach(Array(EmulatorCore.cpuPresets.enumerated()), id: \.offset) { index, name in
+                    ForEach(Array(EmulatorCore.cpuPresets(kind: .pc9821).enumerated()), id: \.offset) { index, name in
                         Text(name).tag(Optional(index))
                     }
                     if cpuPreset == nil {
@@ -124,7 +124,7 @@ struct MachinePane: View {
     /// The preset the edited CPUID settings match: follows every change of
     /// them (Restore Defaults, the Advanced pane) at once.
     private var cpuPreset: Int? {
-        EmulatorCore.cpuPreset(matching: editor.settings.values)
+        EmulatorCore.cpuPreset(matching: editor.settings.values, kind: .pc9821)
     }
 
     /// Choosing a type writes its CPUID settings to the editor, which
@@ -132,7 +132,7 @@ struct MachinePane: View {
     private var cpuPresetBinding: Binding<Int?> {
         Binding(get: { cpuPreset }, set: { index in
             guard let index, index != cpuPreset,
-                  let values = EmulatorCore.cpuPresetSettings(index) else { return }
+                  let values = EmulatorCore.cpuPresetSettings(index, kind: .pc9821) else { return }
             for (key, value) in values {
                 editor.settings[value: key] = value
             }
@@ -153,7 +153,7 @@ struct MachinePane: View {
     private var ioDecoding: Binding<Bool> {
         Binding(get: { editor.settings[number: "SYSIOMSK"] == 0xff00 },
                 set: { on in
-                    let off = EmulatorCore.settingDefault("SYSIOMSK").flatMap { SettingValue.number($0, for: "SYSIOMSK") } ?? 0
+                    let off = EmulatorCore.settingDefault("SYSIOMSK", kind: .pc9821).flatMap { SettingValue.number($0, for: "SYSIOMSK") } ?? 0
                     editor.settings[number: "SYSIOMSK"] = on ? 0xff00 : off
                 })
     }
@@ -209,7 +209,7 @@ struct MachinePane: View {
     }
 
     private var memoryChoices: [Int] {
-        var values = MachineSettings.memoryChoices
+        var values = CoreCatalog(.pc9821).memoryChoices
         if !values.contains(editor.settings.memoryMB) { values.append(editor.settings.memoryMB) }
         return values.sorted()
     }

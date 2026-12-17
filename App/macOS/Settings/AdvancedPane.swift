@@ -35,7 +35,7 @@ struct AdvancedPane: View {
             ForEach(sections) { section in
                 Section(section.title) {
                     ForEach(section.keys, id: \.self) { key in
-                        if let entry = AdvancedCatalog.entry(key), let info = EmulatorCore.settingInfo(key) {
+                        if let entry = AdvancedCatalog.entry(key), let info = EmulatorCore.settingInfo(key, kind: .pc9821) {
                             AdvancedSettingRow(entry: entry, info: info, editor: editor)
                         }
                     }
@@ -133,7 +133,7 @@ struct AdvancedPane: View {
     private var visibleSections: [AdvancedCatalog.Section] {
         AdvancedCatalog.sections.compactMap { section in
             let keys = section.keys.filter { key in
-                guard EmulatorCore.settingInfo(key) != nil, let entry = AdvancedCatalog.entry(key) else { return false }
+                guard EmulatorCore.settingInfo(key, kind: .pc9821) != nil, let entry = AdvancedCatalog.entry(key) else { return false }
                 return matches(entry.title, key) || matches(entry.description, key)
             }
             return keys.isEmpty ? nil : AdvancedCatalog.Section(id: section.id, title: section.title, keys: keys)
@@ -156,7 +156,7 @@ struct AdvancedSettingRow: View {
     @Bindable var editor: MachineSettingsEditor
 
     var body: some View {
-        let defaultValue = MachineSettings.defaults[value: entry.key] ?? ""
+        let defaultValue = MachineSettings(kind: .pc9821)[value: entry.key] ?? ""
         let isChanged = (editor.settings[value: entry.key] ?? "") != defaultValue
         // NP2kai for Windows locks these in its PC-9821 builds, and the
         // core of one (this) does not read them. Restore stays available.

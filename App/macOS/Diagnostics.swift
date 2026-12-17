@@ -44,8 +44,8 @@ enum Diagnostics {
         #else
         add("Build", "Release")
         #endif
-        add("Core", "NP2kai \(EmulatorSession.coreVersion), facade API \(EmulatorCore.apiVersion)")
-        add("Core features", "fmgen \(EmulatorCore.hasFeature(.fmgen) ? "yes" : "no"), SB16 \(EmulatorCore.hasFeature(.soundBlaster16) ? "yes" : "no")")
+        add("Core", "NP2kai \(EmulatorSession.coreVersion), facade API \(EmulatorCore.apiVersion(kind: .pc9821))")
+        add("Core features", "fmgen \(EmulatorCore.hasFeature(.fmgen, kind: .pc9821) ? "yes" : "no"), SB16 \(EmulatorCore.hasFeature(.soundBlaster16, kind: .pc9821) ? "yes" : "no")")
         add("macOS", ProcessInfo.processInfo.operatingSystemVersionString)
         add("Mac model", sysctlString("hw.model"))
         add("Chip", sysctlString("machdep.cpu.brand_string"))
@@ -91,8 +91,8 @@ enum Diagnostics {
         }
 
         section("Machine settings")
-        if session.isRunning, let values = try? await session.settings(EmulatorCore.settingKeys) {
-            for key in EmulatorCore.settingKeys {
+        if session.isRunning, let values = try? await session.settings(EmulatorCore.settingKeys(kind: .pc9821)) {
+            for key in EmulatorCore.settingKeys(kind: .pc9821) {
                 guard let value = values[key], !value.isEmpty else { continue }
                 add(key, value.contains("/") || value.contains("\\") ? kind(value) : value)
             }

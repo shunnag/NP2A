@@ -32,7 +32,7 @@ struct SoundPane: View {
                     // be chosen.
                     ForEach(SoundBoard.all) { board in
                         Text(boardName(board)).tag(board.id)
-                            .selectionDisabled(!board.isAvailable)
+                            .selectionDisabled(!board.isAvailable(in: .pc9821))
                     }
                     let current = editor.settings.soundBoardID
                     if !SoundBoard.all.contains(where: { $0.id == current }) {
@@ -120,7 +120,7 @@ struct SoundPane: View {
 
     private func boardName(_ board: SoundBoard) -> String {
         let name = board.name.isEmpty ? String(localized: "None") : board.displayName
-        return board.isAvailable ? name : String(localized: "\(name) (not included in this build)")
+        return board.isAvailable(in: .pc9821) ? name : String(localized: "\(name) (not included in this build)")
     }
 
     private func volume(_ title: LocalizedStringKey, _ keyPath: WritableKeyPath<MachineSettings, Int>) -> some View {
