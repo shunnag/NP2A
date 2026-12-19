@@ -284,7 +284,11 @@ let upstreamSources: [String] = [
 // where.
 // BEGIN NP2A-PATCHED-SOURCES
 let patchedSources: Set<String> = [
+    "fdd/diskdrv.c",
+    "fdd/newdisk.c",
+    "sound/mamebsd/ymfm_opl.cpp",
     "sound/opl3.c",
+    "sound/oplgeng.c",
     "sound/opna.c",
     "sound/sound.c",
 ]
@@ -1039,7 +1043,7 @@ let package = Package(
         // which only this runner and the tests link, never the app).
         .executableTarget(
             name: "np2a-headless",
-            dependencies: ["NP2Kit"] + midiTestSupport,
+            dependencies: ["NP2Kit", "NP2AudioRender"] + midiTestSupport,
             path: "Sources/np2a-headless",
             swiftSettings: midiSwiftSettings
         ),

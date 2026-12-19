@@ -1,0 +1,47 @@
+Subject: fdd/diskdrv.c: bind only the SCSI images in the configuration
+Upstream-Status: not reported
+Since: present in 5939e0c
+
+What: Bound all three accesses to the list of configured paths by the
+number of rows of np2cfg.scsihdd. Still close all SCSIHDD_MAX devices
+at reset and mark the ones without a configuration slot as disconnected.
+
+Why: There are eight devices but only four paths. A reset tried to open
+the font file, BIOS path and shared folder as disks. With a valid HDI
+in one of those fields and no SCSI disk configured, the simulated SCSI
+BIOS appeared at D2000h even after the frontend disconnected the extra
+units. Tested on both cores in scsiUnitsFourToSevenStayDisconnected.
+
+--- a/fdd/diskdrv.c
++++ b/fdd/diskdrv.c
+@@ -56,7 +56,7 @@
+ 	else
+ 	{
+ 		/* SCSI */
+-		if (num < SCSIHDD_MAX)
++		if (num < NELEMENTS(np2cfg.scsihdd))
+ 		{
+ 			p = np2cfg.scsihdd[num];
+ 			leng = NELEMENTS(np2cfg.scsihdd[0]);
+@@ -107,7 +107,7 @@
+ 	else
+ 	{
+ 		/* SCSI */
+-		if (num < SCSIHDD_MAX)
++		if (num < NELEMENTS(np2cfg.scsihdd))
+ 		{
+ 			return np2cfg.scsihdd[num];
+ 		}
+@@ -193,6 +193,12 @@
+ #if defined(SUPPORT_SCSI)
+ 	for (drv = 0x20; drv < 0x20 + SCSIHDD_MAX; drv++)
+ 	{
++		/* Only the first SCSI units have paths in the configuration. */
++		if ((drv & 0x0f) >= NELEMENTS(np2cfg.scsihdd))
++		{
++			sxsi_setdevtype(drv, SXSIDEV_NC);
++			continue;
++		}
+ 		sxsi_setdevtype(drv, SXSIDEV_HDD);
+ 		if (sxsi_devopen(drv, np2cfg.scsihdd[drv & 0x0f]) != SUCCESS)
+ 		{

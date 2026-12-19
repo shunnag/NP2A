@@ -1,0 +1,82 @@
+#!/bin/bash
+# Exercise the signed app in its actual sandbox. Generated media only,
+# unless NP2A_TEST_FLUIDR3=1 opts into a live SoundFont download.
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -euo pipefail
+if (( $# > 1 )); then echo "usage: Scripts/test-mac [NP2A.app]" >&2; exit 2; fi
+app="${1:-$(dirname "$0")/../out/NP2A.app}"
+binary="$app/Contents/MacOS/NP2A"
+codesign --verify --strict --deep "$app"
+/usr/bin/python3 - "$app" <<'PY'
+import plistlib
+from pathlib import Path
+import subprocess
+import sys
+
+app = Path(sys.argv[1])
+entitlements = plistlib.loads(subprocess.check_output(
+    ["codesign", "-d", "--entitlements", "-", "--xml", str(app)], stderr=subprocess.DEVNULL))
+if not entitlements.get("com.apple.security.network.client"):
+    sys.exit("Missing network entitlement for the optional SoundFont download")
+if any(p.name.lower().endswith((".sf2", ".sf2.gz", ".sf3")) for p in app.rglob("*")):
+    sys.exit("An instrument bank is bundled with the app")
+notice = app / "Contents/Resources/Notices/FluidR3_GM_GS.txt"
+if not notice.is_file() or b"MIT License" not in notice.read_bytes():
+    sys.exit("Missing FluidR3 notice")
+PY
+
+run_machine() {
+    local kind="$1" log path result=0
+    shift
+    echo "Testing $kind"
+    log=$("$binary" --selftest - --core "$kind" --test-floppy --frames 660 \
+        --keys '300:n,312:p,324:2,336:a,450:o,462:k' --save-state 410 "$@") || result=$?
+    path=$(printf '%s\n' "$log" | sed -n 's/^NP2A_SELFTEST_OUTPUT=//p' | tail -1)
+    if [[ -z "$path" || ! -f "$path/report.json" ]]; then
+        echo "No report from $kind (status $result, output ${path:-unknown})" >&2
+        exit 1
+    fi
+    echo "$path/report.json"
+    /usr/bin/python3 - "$path/report.json" "$kind" "$app/Contents/Resources/THIRD-PARTY-NOTICES.md" <<'PY'
+import json
+import os
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as report:
+    r = json.load(report)
+kind = sys.argv[2]
+errors = list(r["failures"])
+screen, save = r.get("screen", {}), r.get("stateSave", {})
+checks = {
+    "wrong machine": r.get("machineType") == kind,
+    "incomplete run": r.get("framesRun") == 660,
+    "boot message missing": screen.get("textRow12") == "NP2A BOOT TEST OK",
+    "key echo mismatch": screen.get("textRow14") == "np2aok",
+    "missing Metal frame": r.get("renderer", {}).get("uploads", 0) > 0,
+    "floppy not protected": r.get("floppy", {}).get("readOnly"),
+    "state not saved": save.get("saved"),
+    "missing FM tone before save": save.get("peakImmediatelyBefore", 0) > 0.1,
+    "missing FM tone after save": save.get("peakAfter", 0) > 0.1,
+}
+if "skipped" not in r.get("midi", {}):
+    version = r.get("neiroKitVersion")
+    with open(sys.argv[3], encoding="utf-8") as notices:
+        checks["bundled NeiroKit version differs from the core"] = (
+            version and f"`Vendor/NeiroKit` (release {version})" in notices.read()
+        )
+if kind == "pc9821":
+    switch = r.get("machineTypeSwitch", {})
+    if os.getenv("NP2A_TEST_FLUIDR3") == "1":
+        checks["missing FluidR3 download check"] = bool(switch.get("midi", {}).get("fluidR3", {}).get("name"))
+    checks["write protection lost after switch"] = switch.get("writeProtectedAfterSwitch")
+    checks["saved disk not restored"] = switch.get("stateNotices", {}).get("restoredProtectedFloppy")
+errors.extend(name for name, passed in checks.items() if not passed)
+if errors or r.get("result") != "pass":
+    sys.exit("\n".join(errors) or "self-test failed")
+print(f'{kind} OK, {r["speedPercent"]:.1f}%, {r["audio"]["sampleRate"]} Hz, {r["renderer"]["device"]}')
+PY
+    return "$result"
+}
+
+run_machine pc9821 --switch
+run_machine pc9801

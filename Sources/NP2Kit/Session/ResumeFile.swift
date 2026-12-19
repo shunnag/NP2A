@@ -28,12 +28,9 @@ import Foundation
 /// the quit that waited for a reset still wait after the resume, as the
 /// machine runs from the state with the old ones.
 ///
-/// Each machine type has its own file (EmulatorLibrary.resumeFile(kind:)),
-/// and the record names the machine type (mode: "pc9801"; a record without
-/// it, as every record before the PC-9801 machine type, is the PC-9821
-/// machine's). A file is used only with a session of its machine type, and
-/// a state or record of another machine type is never loaded, written over
-/// or removed by it (Outcome.otherMachineType, MachineTypeMismatch).
+/// Each machine has its own file and identifies itself in the record.
+/// A session never loads, overwrites or removes another machine's state
+/// (Outcome.otherMachineType, MachineTypeMismatch).
 public struct ResumeFile: Sendable {
     /// The state (NP2kai statsave format).
     public let url: URL
@@ -143,20 +140,11 @@ public struct ResumeFile: Sendable {
     }
 
     struct Record: Codable, Sendable {
-        static let currentVersion = 2
-        var version: Int
-        /// The machine type (CoreKind's raw value), written for the PC-9801
-        /// machine only: a record without it is the PC-9821 machine's, so a
-        /// PC-9821 record is the same as before there were two, and builds
-        /// from before read it as theirs (JSONDecoder skips the unknown key
-        /// in a PC-9801 record, which they never look for).
-        var mode: String?
-        var tracker: ResetTracker
-        var images: [ImageRecord]
-
-        /// The machine type the record is of; nil for a name NP2A does not
-        /// know.
-        var machineType: CoreKind? { mode.map { CoreKind(rawValue: $0) } ?? .pc9821 }
+        static let currentVersion = 3
+        let version: Int
+        let mode: CoreKind
+        let tracker: ResetTracker
+        let images: [ImageRecord]
     }
 
     /// Saves the state of session's machine with tracker, and stops the
@@ -191,7 +179,7 @@ public struct ResumeFile: Sendable {
                 guard let record = ImageRecord(image) else { throw CocoaError(.fileNoSuchFile) }
                 records.append(record)
             }
-            let record = Record(version: Record.currentVersion, mode: kind == .pc9821 ? nil : kind.rawValue,
+            let record = Record(version: Record.currentVersion, mode: kind,
                                 tracker: tracker, images: records)
             try JSONEncoder().encode(record).write(to: recordURL, options: .atomic)
             try FileManager.default.moveItem(at: partial, to: url)
@@ -241,7 +229,7 @@ public struct ResumeFile: Sendable {
         let record = (try? Data(contentsOf: recordURL)).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
         // Only positive evidence of another machine type refuses: a record
         // that names one, or a state of the other core.
-        if let record, record.version == Record.currentVersion, record.machineType != kind {
+        if let record, record.mode != kind {
             return .otherMachineType
         }
         if let found = EmulatorCore.machineType(ofStateAt: url), found != kind {
@@ -249,8 +237,7 @@ public struct ResumeFile: Sendable {
         }
         defer { remove() }
         guard let record, record.version == Record.currentVersion else {
-            // Without its record (a state of an earlier NP2A, a damaged
-            // file) the images cannot be checked.
+            // Without a valid record the images cannot be checked.
             return .discarded
         }
         let wasRunning = session.runState == .running
@@ -288,6 +275,9 @@ public struct ResumeFile: Sendable {
     /// same path, unchanged, and no drive may hold an image it did not.
     static func changes(recorded: [ImageRecord], current: [EmulatorCore.ImageInUse]) -> [ImageChange] {
         var changes: [ImageChange] = []
+        func matches(_ saved: ImageRecord, _ active: EmulatorCore.ImageInUse) -> Bool {
+            saved.unit == active.unit && saved.kind == active.kind && DiskImageKind.samePath(saved.path, active.path)
+        }
         for image in recorded {
             let slot = ImageSlot(unit: image.unit, kind: image.kind)
             guard let now = ImageRecord(EmulatorCore.ImageInUse(unit: image.unit, kind: image.kind,
@@ -297,11 +287,11 @@ public struct ResumeFile: Sendable {
             }
             if !image.isUnchanged(now) {
                 changes.append(ImageChange(slot: slot, path: image.path, kind: .modified))
-            } else if !current.contains(where: { $0.unit == image.unit && $0.path == image.path }) {
+            } else if !current.contains(where: { matches(image, $0) }) {
                 changes.append(ImageChange(slot: slot, path: image.path, kind: .removed))
             }
         }
-        for image in current where !recorded.contains(where: { $0.unit == image.unit && $0.path == image.path }) {
+        for image in current where !recorded.contains(where: { matches($0, image) }) {
             changes.append(ImageChange(slot: ImageSlot(unit: image.unit, kind: image.kind), path: image.path,
                                        kind: .added))
         }

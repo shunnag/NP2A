@@ -13,6 +13,7 @@
 #include <sysmng.h>
 #include <diskimage/fddfile.h>
 #include <fdd/sxsi.h>
+#include <io/iocore.h>
 
 /* An access lights its LED until this many frame ends have passed, counting
    the frame of the access: np2a_drive_status() reports it after that frame
@@ -119,6 +120,9 @@ UINT32 np2a_sysmng_drive_status(void)
 	int i;
 
 	for (i = 0; i < 4; i++) {
+		if (fdc.equip & (1 << i)) {
+			status |= NP2A_DRIVE_FDD0_INSTALLED << i;
+		}
 		if (fdd_diskready((REG8)i)) {
 			status |= NP2A_DRIVE_FDD0_INSERTED << i;
 		}

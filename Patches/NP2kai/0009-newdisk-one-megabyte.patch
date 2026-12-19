@@ -1,0 +1,31 @@
+Subject: fdd/newdisk.c: accept the 1 MB geometry of NHD and HDI
+Upstream-Status: not reported
+Since: present in 5939e0c
+
+What: Round the byte count up to whole megabytes when checking the
+size limits of the NHD and HDI creators. Keep their geometry intact.
+
+Why: hddsize2CHS(1) gives 15 x 8 x 17 sectors of 512 bytes, just
+4096 bytes short of a MiB. Rounding down gave zero, silently skipping
+creation at the minimum size. See CoreFacadeTests.minimumHardDisk.
+
+--- a/fdd/newdisk.c
++++ b/fdd/newdisk.c
+@@ -227,7 +227,7 @@
+ 	FILELEN	hddsize;
+ 	BRESULT	r;
+ 
+-	hddsize = (FILELEN)C * H * S * SS / 1024 / 1024;
++	hddsize = ((FILELEN)C * H * S * SS + 1024 * 1024 - 1) / (1024 * 1024);
+ 	
+ 	if ((fname == NULL) || (hddsize < 1) || (hddsize > NHD_MAXSIZE2)) {
+ 		goto ndnhd_err;
+@@ -317,7 +317,7 @@
+ 	FILELEN	hddsize;
+ 	BRESULT	r;
+ 
+-	hddsize = (FILELEN)C * H * S * SS / 1024 / 1024;
++	hddsize = ((FILELEN)C * H * S * SS + 1024 * 1024 - 1) / (1024 * 1024);
+ 	
+ 	if ((fname == NULL) || (hddsize < 1) || (hddsize > NHD_MAXSIZE2)) {
+ 		goto ndhdi_err;

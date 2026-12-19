@@ -106,9 +106,7 @@ public final class AppPreferences {
         /// The D-pad moves the joystick as the stick does (Joy1POVC; NP2A
         /// has always read the D-pad, so it is on by default).
         public var gamepadDPad = true
-        /// The machine type NP2A runs: the PC-9821 machine unless the person
-        /// chose the PC-9801 one (machineMode; nothing stored, as in every
-        /// install from before there were two, is the PC-9821 machine).
+        /// The machine type NP2A starts on launch.
         public var machineMode = CoreKind.pc9821
 
         public init() {}

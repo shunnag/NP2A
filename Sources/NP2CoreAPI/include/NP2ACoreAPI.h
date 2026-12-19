@@ -76,6 +76,9 @@ typedef struct np2a_core_api {
 	np2a_result (*_Nonnull midi_status_get)(np2a_midi_status *out);
 	np2a_result (*_Nonnull midi_load_soundfont_fd)(int fd);
 	np2a_result (*_Nonnull midi_panic)(void);
+	np2a_soundfont *(*_Nonnull soundfont_open)(const char *path, np2a_soundfont_info *info);
+	void (*_Nonnull soundfont_close)(np2a_soundfont *soundfont);
+	np2a_result (*_Nonnull midi_install_soundfont)(np2a_soundfont *soundfont, np2a_soundfont_info *info);
 	np2a_result (*_Nonnull create_floppy)(const char *path, np2a_floppy_format format, const char *label);
 	np2a_result (*_Nonnull create_hard_disk)(const char *path, np2a_hdd_format format, uint32_t size_mb);
 	np2a_result (*_Nonnull state_save)(const char *path);
@@ -91,6 +94,7 @@ typedef struct np2a_core_api {
 	np2a_result (*_Nonnull debug_io_out8)(uint16_t port, uint8_t value);
 	np2a_result (*_Nonnull debug_exit_get)(np2a_debug_exit *out);
 	np2a_result (*_Nonnull debug_midi_get)(np2a_debug_midi *out);
+	np2a_result (*_Nonnull debug_midi_state_get)(np2a_debug_midi_state *out);
 	size_t (*_Nonnull setting_count)(void);
 	const char *(*_Nonnull setting_key)(size_t index);
 	np2a_result (*_Nonnull setting_get)(const char *key, char *buf, size_t buf_size);
@@ -107,6 +111,8 @@ typedef struct np2a_core_api {
 	int (*_Nonnull cpu_preset_match)(const np2a_cpuid *cpuid);
 	np2a_result (*_Nonnull calendar_get)(np2a_datetime *datetime);
 	np2a_result (*_Nonnull calendar_set)(const np2a_datetime *datetime);
+	np2a_result (*_Nonnull initialize_with_soundfont)(const np2a_config *config, const char *soundfont);
+	const char *(*_Nonnull neirokit_version)(void);
 } np2a_core_api;
 
 /** The PC-9821 core (NP2Core: IA-32 CPU). */

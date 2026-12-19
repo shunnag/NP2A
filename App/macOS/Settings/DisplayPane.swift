@@ -18,7 +18,7 @@ struct DisplayPane: View {
     var body: some View {
         @Bindable var preferences = model.preferences
         Form {
-            Section("Presentation") {
+            Section("Presentation", scope: .shared) {
                 Picker("Filter", selection: $preferences.filter) {
                     Text("Sharp Bilinear").tag(ScreenFilter.sharpBilinear)
                     Text("Nearest Neighbor").tag(ScreenFilter.nearest)
@@ -30,7 +30,7 @@ struct DisplayPane: View {
                 }
                 Toggle("Use whole-number scaling in full screen", isOn: $preferences.integerScalingInFullScreen)
             }
-            Section("Emulated display") {
+            Section("Emulated display", scope: .machine(editor.kind)) {
                 Toggle("Skip every other line (scanlines)", isOn: $editor.settings.skipLine)
                 LabeledContent("Scanline brightness") {
                     Slider(value: Binding(get: { Double(editor.settings.skipLight) },
@@ -46,26 +46,20 @@ struct DisplayPane: View {
                 Toggle("Palette changes during a frame (raster palettes)", isOn: editor.bool("Real_Pal"))
             }
             .disabled(!editor.isLoaded)
-            Section {
+            Section("Graphics chips", scope: .machine(editor.kind)) {
                 Picker("Graphic display controller", selection: editor.bool("uPD72020")) {
                     Text("µPD7220").tag(false)
                     Text("µPD72020").tag(true)
                 }
                 Toggle("Allow more than 80 columns", isOn: editor.bool("GDCWOVRG"))
-                Toggle("PEGC plane mode", isOn: editor.bool("USEPEGCP"))
-                    .unavailableRow(editor.catalog.availability(of: "USEPEGCP") != .live)
-                if editor.catalog.availability(of: "USEPEGCP") != .live {
-                    MachineTypeNote("Only PC-9821 mode has the PEGC.")
+                if editor.catalog.availability(of: "USEPEGCP") == .live {
+                    Toggle("PEGC plane mode", isOn: editor.bool("USEPEGCP"))
+                } else {
+                    LockedSetting("PEGC plane mode", mode: .pc9821)
                 }
-            } header: {
-                Text("Graphics chips")
-            } footer: {
-                Text("The graphic charger (GRCG, EGC) and the 16-color board are in Advanced.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
             .disabled(!editor.isLoaded)
-            Section("Timing") {
+            Section("Timing", scope: .machine(editor.kind)) {
                 wait("T-RAM wait", index: 0)
                 wait("V-RAM wait", index: 2)
                 wait("GRCG wait", index: 4)
@@ -85,7 +79,7 @@ struct DisplayPane: View {
                 }
             }
             .disabled(!editor.isLoaded)
-            Section("Window accelerator") {
+            Section("Window accelerator", scope: .machine(editor.kind)) {
                 Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
                 Button("Window Accelerator Options…") { showAccelerator = true }
             }
@@ -135,7 +129,8 @@ struct WindowAcceleratorSheet: View {
     @Bindable var editor: MachineSettingsEditor
 
     /// The boards of s_type in d_wab.cpp (CIRRUS_98ID_* in
-    /// wab/cirrus_vga_extern.h); this build includes PCI.
+    /// wab/cirrus_vga_extern.h). Keep the distinct auto-selection IDs
+    /// identifiable even where their PCI candidate is unavailable.
     static let boards: [(id: Int, name: String)] = [
         (0x50, String(localized: "\("PC-9821Bp, Bs, Be, Bf") built-in")),
         (0x58, String(localized: "\("PC-9821Xe") built-in")),
@@ -152,16 +147,24 @@ struct WindowAcceleratorSheet: View {
         (0x201, "I-O DATA GA-98NBII"),
         (0x202, "I-O DATA GA-98NBIV"),
         (0x60, String(localized: "PC-9801-96 (PC-9801B3-E02)")),
-        (0xFFF7, String(localized: "Automatic (\("Xe10, GA-98NBI/C, PCI"))")),
-        (0xFFF8, String(localized: "Automatic (\("Xe10, GA-98NBII, PCI"))")),
-        (0xFFF9, String(localized: "Automatic (\("Xe10, GA-98NBIV, PCI"))")),
-        (0xFFFA, String(localized: "Automatic (\("Xe10, WAB-S, PCI"))")),
-        (0xFFFC, String(localized: "Automatic (\("Xe10, WSN-A2F, PCI"))")),
-        (0xFFFB, String(localized: "Automatic (\("Xe10, WSN-A4F, PCI"))")),
-        (0xFFFD, String(localized: "Automatic (\("Xe10, WAB-S"))")),
-        (0xFFFE, String(localized: "Automatic (\("Xe10, WSN-A2F"))")),
-        (0xFFFF, String(localized: "Automatic (\("Xe10, WSN-A4F"))")),
+        (0xFFF7, "Xe10, GA-98NBI/C"),
+        (0xFFF8, "Xe10, GA-98NBII"),
+        (0xFFF9, "Xe10, GA-98NBIV"),
+        (0xFFFA, "Xe10, WAB-S"),
+        (0xFFFC, "Xe10, WSN-A2F"),
+        (0xFFFB, "Xe10, WSN-A4F"),
+        (0xFFFD, "Xe10, WAB-S"),
+        (0xFFFE, "Xe10, WSN-A2F"),
+        (0xFFFF, "Xe10, WSN-A4F"),
     ]
+
+    private func boardName(_ board: (id: Int, name: String)) -> String {
+        guard board.id >= 0xFFF7 else { return board.name }
+        let pci = editor.kind == .pc9821 && board.id <= 0xFFFC
+        let candidates = pci ? board.name + ", PCI" : board.name
+        let name = String(localized: "Automatic (\(candidates))")
+        return editor.kind == .pc9801 && board.id >= 0xFFFA ? "\(name) · \(hexLabel(board.id))" : name
+    }
 
     static let keys = ["USE_CLGD", "CLGDTYPE", "CLGDFCUR", "WAB_ANSW"]
 
@@ -178,7 +181,7 @@ struct WindowAcceleratorSheet: View {
                             Text("\(board.name) (PC-9821 mode only)").tag(board.id)
                                 .selectionDisabled(true)
                         } else {
-                            Text(board.name).tag(board.id)
+                            Text(boardName(board)).tag(board.id)
                         }
                     }
                     let current = editor.settings[number: "CLGDTYPE"]
@@ -186,6 +189,7 @@ struct WindowAcceleratorSheet: View {
                         Text(hexLabel(current)).tag(current)
                     }
                 }
+                .settingsHelp(Text("Model names identify the graphics hardware. Choosing a board does not change machine mode."))
                 Toggle("Use a fake hardware cursor", isOn: editor.bool("CLGDFCUR"))
             } footer: {
                 Text("Changes take effect when the machine is reset.")

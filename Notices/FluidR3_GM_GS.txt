@@ -1,0 +1,51 @@
+FluidR3 GM+GS merged soundfont - FluidR3_GM_GS.sf2
+===================================================
+
+Author: Frank Wen
+Source: https://musical-artifacts.com/artifacts/1229
+Mirror: https://archive.org/details/fluidr3-gm-gs
+SHA-256: 545b2833936f15f04df5f0c5c4096b3ba6ced46ec7031f61991cae46f8681986
+Size: 151001312 bytes
+
+This is the existing merger of FluidR3_GM and FluidR3_GS from Musical
+Artifacts, item 1229. The SF2 file is redistributed byte for byte.
+Lossless compression is used only for transport.
+
+The SF2 credits Frank Wen and Toby Smithe and states the MIT License.
+The mirror description also identifies MIT. Musical Artifacts labels
+the license "various". The mirror's separate license field links to
+Creative Commons Attribution-NoDerivatives 4.0 International:
+https://creativecommons.org/licenses/by-nd/4.0/
+https://creativecommons.org/licenses/by-nd/4.0/legalcode.en
+This distribution preserves the existing merger without modifications,
+includes the credits and MIT notice, and retains the mirror's attribution
+and license link. No endorsement by the authors is implied.
+
+Original Fluid (R3) contributors acknowledged by Frank Wen:
+Suren M. Seron, Scott Hanan, Steve Aupperle, Chris Gillman, Alex Taubr,
+Chris Prola, Andrew Klenk, Winfried Hubbe, Dylan, Tim, Gort, Uros Katic,
+Ethan Winer.
+Reference: https://metadata.ftp-master.debian.org/changelogs/main/f/fluid-soundfont/fluid-soundfont_3.1-5.3_copyright
+
+MIT License
+
+Copyright (c) 2000-2002, 2008 Frank Wen
+Copyright (c) 2008 Toby Smithe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -48,8 +48,8 @@ extension BootTests {
                 }
             }
             #expect(session.kind == kind)
-            // A default machine starts without complaints (no phantom SCSI
-            // unit errors, see np2a_port_msgbox).
+            // A default machine starts without complaints (including from
+            // nonexistent SCSI units).
             try await session.runFrames(10)
             try await Task.sleep(for: .milliseconds(100))
             #expect(session.recentMessages.isEmpty, "\(session.recentMessages)")
@@ -58,6 +58,116 @@ extension BootTests {
             await #expect(throws: EmulatorSessionError.notRunning) {
                 try await session.reset()
             }
+        }
+
+        @Test(arguments: CoreKind.allCases) func slotRestoresDiskAndWriteProtection(kind: CoreKind) async throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let session = EmulatorSession()
+            let preferences = MemoryPreferenceStore()
+            let store = BookmarkStore(defaults: preferences, machine: kind)
+            let saved = base.appending(path: "slot1.np2s")
+            let empty = base.appending(path: "slot2.np2s")
+            let first = base.appending(path: "起動用 1.hdm")
+            let second = base.appending(path: "交換用 2.hdm")
+            try TestDisks.writeBootFloppy(to: first)
+            try TestDisks.writeBootFloppy(to: second)
+            try await session.start(configuration: Self.configuration(base: base), kind: kind, audio: nil, paused: true)
+            do {
+                try await store.saveSlot(from: session, to: empty)
+                try await store.replaceMount(first, slot: .floppy(0), kind: .floppy, readOnly: true) {
+                    try await session.insertFloppy(drive: 0, url: first, readOnly: true)
+                }
+                try await store.saveSlot(from: session, to: saved)
+                try await store.replaceMount(second, slot: .floppy(0), kind: .floppy) {
+                    try await session.insertFloppy(drive: 0, url: second)
+                }
+                store.clearRecents()
+                store.endAllAccess()
+                let reloaded = BookmarkStore(defaults: preferences, machine: kind)
+                defer { reloaded.endAllAccess() }
+                _ = reloaded.restoreMounted()
+                try await reloaded.loadSlot(into: session, from: saved)
+                let disk = try await session.perform { $0.floppyState(drive: 0) }
+                #expect(disk.isReady && disk.isReadOnly)
+                #expect(disk.url?.lastPathComponent == first.lastPathComponent)
+                #expect(reloaded.mountedBookmark(.floppy(0))?.name == first.lastPathComponent)
+                #expect(reloaded.mountedBookmark(.floppy(0))?.isWriteProtected == true)
+                #expect(reloaded.recents.isEmpty)
+                try await reloaded.loadSlot(into: session, from: empty)
+                #expect(reloaded.mountedBookmark(.floppy(0)) == nil)
+                #expect(try await session.perform { $0.floppyState(drive: 0).isEmpty })
+                try await reloaded.replaceMount(second, slot: .floppy(0), kind: .floppy) {
+                    try await session.insertFloppy(drive: 0, url: second)
+                }
+                try FileManager.default.moveItem(at: first, to: base.appending(path: "moved.hdm"))
+                await #expect(throws: StateImageUnavailable.self) {
+                    try await reloaded.loadSlot(into: session, from: saved)
+                }
+                #expect(reloaded.mountedBookmark(.floppy(0))?.name == second.lastPathComponent)
+                #expect(try await session.perform { $0.floppyState(drive: 0).url?.lastPathComponent } == second.lastPathComponent)
+                // A manually replaced state cannot inherit a prior slot's bookmarks.
+                try await session.saveState(to: saved)
+                try await reloaded.loadSlot(into: session, from: saved)
+                #expect(reloaded.mountedBookmark(.floppy(0))?.name == second.lastPathComponent)
+                #expect(reloaded.mountedBookmark(.floppy(0))?.isWriteProtected == false)
+            } catch {
+                store.endAllAccess()
+                await session.stop()
+                throw error
+            }
+            await session.stop()
+        }
+
+        @Test func cueAndTrackFollowTheDisc() async throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let session = EmulatorSession()
+            let preferences = MemoryPreferenceStore()
+            let store = BookmarkStore(defaults: preferences, machine: .pc9821)
+            defer { store.endAllAccess() }
+            let cue = base.appending(path: "Disc 1.cue")
+            let track = base.appending(path: "Disc 1.bin")
+            let state = base.appending(path: "slot1.np2s")
+            let sheet = "FILE \"Disc 1.bin\" BINARY\r\n  TRACK 01 MODE1/2048\r\n    INDEX 01 00:00:00\r\n"
+            try Data(sheet.utf8).write(to: cue)
+            try await session.start(configuration: Self.configuration(base: base), kind: .pc9821, audio: nil, paused: true)
+            do {
+                await #expect(throws: EmulatorError.io) {
+                    try await store.replaceMount(cue, slot: .cdrom, kind: .cdrom) { try await session.setCD(url: cue) }
+                }
+                #expect(store.recents.isEmpty)
+                try Data(count: 128 * 2048).write(to: track)
+                try await store.replaceMount(cue, slot: .cdrom, kind: .cdrom, cdTrack: track) {
+                    try await session.setCD(url: cue)
+                }
+                #expect(try await session.perform { $0.cdPath } == cue.path)
+                #expect(store.mountedBookmark(.cdrom)?.cdTrack != nil)
+                #expect(try await store.wouldReplaceMountedImage(track, in: session))
+                try await store.saveSlot(from: session, to: state)
+                store.endAllAccess()
+                let fresh = BookmarkStore(defaults: preferences, machine: .pc9821)
+                defer { fresh.endAllAccess() }
+                #expect(fresh.restoreMounted()[.cdrom]?.lastPathComponent == cue.lastPathComponent)
+                #expect(fresh.rememberedTrack(for: cue)?.lastPathComponent == track.lastPathComponent)
+                try await fresh.replaceMount(nil, slot: .cdrom, kind: .cdrom) { try await session.setCD(url: nil) }
+                #expect(fresh.mountedBookmark(.cdrom) == nil)
+                #expect(try await !fresh.wouldReplaceMountedImage(track, in: session))
+                #expect(fresh.rememberedTrack(for: cue)?.lastPathComponent == track.lastPathComponent)
+                fresh.clearRecents()
+                #expect(fresh.rememberedTrack(for: cue) == nil)
+                try await fresh.loadSlot(into: session, from: state)
+                #expect(try await session.perform { $0.cdPath } == cue.path)
+                #expect(fresh.rememberedTrack(for: cue)?.lastPathComponent == track.lastPathComponent)
+                try await fresh.saveSlot(from: session, to: state)
+                try await fresh.replaceMount(nil, slot: .cdrom, kind: .cdrom) { try await session.setCD(url: nil) }
+                try await fresh.loadSlot(into: session, from: state)
+                #expect(fresh.rememberedTrack(for: cue)?.lastPathComponent == track.lastPathComponent)
+            } catch {
+                await session.stop()
+                throw error
+            }
+            await session.stop()
         }
 
         @Test(arguments: CoreKind.allCases) func commandQueueRoundTrip(kind: CoreKind) async throws {
@@ -160,11 +270,9 @@ extension BootTests {
             #expect(first.runState == .stopped)
             #expect(file.exists && FileManager.default.fileExists(atPath: file.recordURL.path(percentEncoded: false)))
             #expect(!FileManager.default.fileExists(atPath: file.partialURL.path(percentEncoded: false)))
-            // The record names the PC-9801 machine; a PC-9821 record is as
-            // before there were two machine types.
-            let record = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file.recordURL)) as? [String: Any])
-            #expect(record["mode"] as? String == (kind == .pc9821 ? nil : "pc9801"))
-            #expect(Set(record.keys) == Set(["version", "tracker", "images"] + (kind == .pc9821 ? [] : ["mode"])))
+            var record = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file.recordURL)) as? [String: Any])
+            #expect(record["mode"] as? String == kind.rawValue)
+            #expect(Set(record.keys) == ["version", "tracker", "images", "mode"])
             #expect(EmulatorCore.machineType(ofStateAt: file.url) == kind)
 
             let second = try await launch()
@@ -193,10 +301,10 @@ extension BootTests {
             let fourth = try await launch()
             #expect(await file.load(into: fourth) == .discarded)
             #expect(!file.exists)
-            // Without its record (or with one of an earlier NP2A, the bare
-            // tracker), the images cannot be checked: dropped.
+            // An incomplete or missing record cannot establish the machine and disks.
             try await file.saveAndStop(fourth, tracker: tracker)
-            try JSONEncoder().encode(tracker).write(to: file.recordURL)
+            record.removeValue(forKey: "mode")
+            try JSONSerialization.data(withJSONObject: record).write(to: file.recordURL)
             let fifth = try await launch()
             #expect(await file.load(into: fifth) == .discarded)
             try await file.saveAndStop(fifth, tracker: tracker)
@@ -240,7 +348,7 @@ extension BootTests {
             var tracker = ResetTracker()
             tracker.machineWasReset(settings: ["ExMemory": "3"], images: [:])
 
-            // The PC-9821 machine's file, as NP2A has always written it.
+            // The PC-9821 machine's file.
             let first = try await launch(.pc9821)
             try await first.runFrames(60)
             try await file21.saveAndStop(first, tracker: tracker)
@@ -342,6 +450,12 @@ extension BootTests {
             #expect(images.map(\.unit).sorted() == ["fdd0", "ide0"], "\(images)")
             #expect(images.first { $0.unit == "ide0" }?.kind == "hdd")
             try await file.saveAndStop(first, tracker: ResetTracker())
+            let records = images.compactMap(ResumeFile.ImageRecord.init)
+            let resolved = images.map {
+                EmulatorCore.ImageInUse(unit: $0.unit, kind: $0.kind,
+                                        path: URL(fileURLWithPath: $0.path).standardizedFileURL.path)
+            }
+            #expect(ResumeFile.changes(recorded: records, current: resolved).isEmpty)
             let second = try await launch()
             #expect(await file.load(into: second) == .resumed(ResetTracker()))
             #expect(try await second.perform { try $0.imagesInUse() } == images)

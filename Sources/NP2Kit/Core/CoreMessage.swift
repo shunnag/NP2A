@@ -17,7 +17,9 @@ import Foundation
 /// - fdd/diskdrv.c, diskdrv_hddbind(), at every reset: "HD image file open
 ///   error" with "IDE#n file open error", "IDE#n file already opened",
 ///   "SCSI#n file open error" or "SCSI#n file already opened" (SASI#n in
-///   builds without IDE; SCSI#4-7 never reach the app, np2a_misc.c).
+///   builds without IDE, SCSI#0-3 after patch 0004).
+/// - fdd/diskdrv.c, a failed floppy insertion: "FD image file open error"
+///   and the drive name (FDD1 through FDD4).
 /// - cbus/ideio.c, an IDE command the controller does not know: "ide_panic"
 ///   with "ideio: unknown command xx"; upstream then calls exit(), which in
 ///   NP2A resets the machine (see below).
@@ -37,6 +39,10 @@ public enum CoreMessage: Equatable, Sendable {
     /// machine runs without it. inUse: the file is locked (another program
     /// has it open).
     case hardDiskNotOpened(DiskSlot, inUse: Bool)
+    /// A delayed insertion ended without a readable disk (drive 0...3).
+    case floppyNotOpened(Int)
+    /// A CD-ROM image disappeared during the disc-change delay.
+    case cdNotOpened
     /// The emulated IDE controller got a command it does not know.
     case ideControllerFailed(detail: String)
     /// No memory for the configured extended memory.
@@ -62,6 +68,14 @@ public enum CoreMessage: Equatable, Sendable {
     public init(_ message: EmulatorMessage) {
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         switch message.title {
+        case "FD image file open error":
+            if let drive = ["FDD1", "FDD2", "FDD3", "FDD4"].firstIndex(of: text) {
+                self = .floppyNotOpened(drive)
+            } else {
+                self = .other(title: message.title, text: message.text)
+            }
+        case "CD image file open error":
+            self = .cdNotOpened
         case "HD image file open error":
             self = Self.hardDisk(text) ?? .other(title: message.title, text: message.text)
         case "ide_panic":

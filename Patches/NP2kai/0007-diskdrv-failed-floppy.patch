@@ -1,0 +1,36 @@
+Subject: fdd/diskdrv.c: clear a failed floppy insertion
+Upstream-Status: not reported
+Since: present in 5939e0c
+
+What: If fdd_set fails, clear the pending path and leave the drive
+empty. Report failures of a delayed insertion to the frontend.
+
+Why: After the disk change delay a damaged or unreadable file left its
+path in np2cfg.fddfile forever. The drive could not read anything, yet
+the UI showed a disk being inserted and kept trying it at launch.
+Tested in CoreFacadeTests.floppyDriveAvailability on both cores.
+
+--- a/fdd/diskdrv.c
++++ b/fdd/diskdrv.c
+@@ -241,7 +241,20 @@
+ 				readonly = 1;
+ 			}
+ 
+-			fdd_set(drv, fname, ftype, readonly);
++			if (fdd_set(drv, fname, ftype, readonly) != SUCCESS)
++			{
++				/* The change has ended, but there is no disk. */
++				fdd_eject(drv);
++				np2cfg.fddfile[drv][0] = '\0';
++				if (diskdrv_fname[drv][0])
++				{
++					char strbuf[] = "FDD1";
++					strbuf[3] = '1' + drv;
++					msgbox("FD image file open error", strbuf);
++				}
++				sysmng_update(SYS_UPDATEFDD);
++				return;
++			}
+ 			if ((!(fdc.chgreg & 4)) || (fdc.ctrlreg & 0x08)){
+ 				fdc.stat[drv] = FDCRLT_AI | drv;
+ 				fdc.us = drv;

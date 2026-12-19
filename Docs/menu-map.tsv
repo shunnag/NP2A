@@ -98,7 +98,7 @@ IDM_FPU64	IDR_MAIN: Device > FPU > 64bit Double Precision FPU	present:Settings >
 IDM_FPU64INT	IDR_MAIN: Device > FPU > 64bit Double Precision FPU + INT64 Load/Store	present:Settings > Machine > FPU	FPU_TYPE; PC-9821 mode only (disabled with the reason in PC-9801 mode)
 IDM_FPU80	IDR_MAIN: Device > FPU > 80bit Extended Precision FPU (recommended)	present:Settings > Machine > FPU	FPU_TYPE; PC-9821 mode only (disabled with the reason in PC-9801 mode)
 IDM_FULLSCREEN	IDR_MAIN: Screen > Fullscreen	present:View > Enter Full Screen	macOS full screen; Settings > Display > Presentation
-IDM_HELP	IDR_MAIN: Other > Help...	missing	opens the np2.chm help file; NP2A ships no help book (README.md documents it)
+IDM_HELP	IDR_MAIN: Other > Help...	present:Help > NP2A Help	offline guide to booting a disk, ROMs, input, save states and MIDI (Shift-Command-/)
 IDM_HOSTDRVOPT	IDR_MAIN: Device > Hostdrv option...	present:Settings > Devices > Shared folder	use_hdrv, hdrvroot
 IDM_IDE0EJECT	IDR_IDEMENU: IDE #0 > Remove | IDR_SASIMENU: SASI #0 > Remove	present:Drives > IDE #n > Remove; Settings > Drives	in PC-9801 mode these units are the SASI hard disks and NP2A names them SASI #0 and #1 (Drives > SASI #n; Settings > Drives > SASI), as the Windows SASI menu does
 IDM_IDE0OPEN	IDR_IDEMENU: IDE #0 > Open... | IDR_SASIMENU: SASI #0 > Open...	present:Drives > IDE #n > Open…; Settings > Drives	in PC-9801 mode these units are the SASI hard disks and NP2A names them SASI #0 and #1 (Drives > SASI #n; Settings > Drives > SASI), as the Windows SASI menu does
@@ -141,8 +141,8 @@ IDM_MEM76	IDR_MAIN: Device > Memory > 7.6MB	present:Settings > Machine > Memory	
 IDM_MEMDBG32	IDR_SYSDEBUG32: Memory debug	missing	debug utility
 IDM_MEMORYDUMP	IDR_SYSDEBUG: Memory dump	missing	debug utility
 IDM_MEMORYDUMPALL	IDR_SYSDEBUG: Full Memory dump	missing	debug utility
-IDM_MIDIPANIC	IDR_MAIN: Device > MIDI panic	missing	silences host MIDI output; NP2A has no host MIDI backend (settings-map: gated:midi-host)
-IDM_MOUSE	IDR_MAIN: Device > Mouse > Mouse Capture	present:Machine > Capture Mouse (toolbar; an F12 key choice)	-
+IDM_MIDIPANIC	IDR_MAIN: Device > MIDI panic	present:Machine > MIDI Panic	every MIDI port lets go of its notes; a port set to a module is reset
+IDM_MOUSE	IDR_MAIN: Device > Mouse > Mouse Capture	present:Machine > Capture Mouse (Shift-Command-M, optional toolbar button or F12 assignment)	Capture on Click in the toolbar and Settings > Input controls automatic capture in both modes
 IDM_MOUSE10X	IDR_MAIN: Device > Mouse > x1.0	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
 IDM_MOUSE15X	IDR_MAIN: Device > Mouse > x1.5	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
 IDM_MOUSE20X	IDR_MAIN: Device > Mouse > x2.0	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
@@ -162,7 +162,7 @@ IDM_MOUSEWHEELNONE	IDR_MAIN: Device > Mouse > Mouse Wheel Action > None	present:
 IDM_MOUSEWHEELROLLUPDOWN	IDR_MAIN: Device > Mouse > Mouse Wheel Action > Roll Up/Down Key	present:Settings > Input > Scroll wheel	WHEELACT
 IDM_MOUSEWHEELUPDOWN	IDR_MAIN: Device > Mouse > Mouse Wheel Action > Up/Down Arrow Key	present:Settings > Input > Scroll wheel	WHEELACT
 IDM_MOUSEWHEELVOLCTL	IDR_MAIN: Device > Mouse > Mouse Wheel Action > Change Volume	present:Settings > Input > Scroll wheel	WHEELACT
-IDM_MPUPC98	IDR_MAIN: Device > MIDI option...	present:Settings > Devices > MIDI boards	no host MIDI devices (settings-map: gated:midi-host)
+IDM_MPUPC98	IDR_MAIN: Device > MIDI option...	present:Settings > Devices > MIDI boards	the boards play through the built-in synthesizer (Settings > Devices > MIDI synthesizer); no host MIDI devices or input (settings-map: gated:midi-devices, gated:midi-in)
 IDM_MSRAPID	IDR_MAIN: Other > Mouse rapid	present:Settings > Input > Mouse > Rapid fire for the mouse buttons	MS_RAPID
 IDM_MULTIMEDIAORCHESTRA	IDR_MAIN: Device > Sound > Multimedia Orchestra	present:Settings > Sound > Board	SNDboard
 IDM_NETOPT	IDR_MAIN: Device > Network option...	not-applicable:LGY-98 and TAP networking are not compiled (check-licenses forbids them)	settings-map: gated:network

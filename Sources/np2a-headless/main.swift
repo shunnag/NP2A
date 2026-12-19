@@ -332,8 +332,12 @@ func run(options: Options, baseURL: URL) -> Int32 {
         }
     }
     if !options.hardDisks.isEmpty {
-        let slots = hardDiskSlots(core)
+        let slots = DiskSlot.assign(options.hardDisks.map { URL(fileURLWithPath: $0) }, to: hardDiskSlots(core))
         for (path, slot) in zip(options.hardDisks, slots) {
+            guard let slot else {
+                printError("no compatible hard disk slot for \(path)")
+                return 1
+            }
             do {
                 try core.setHardDisk(slot, url: URL(fileURLWithPath: path))
                 print("hard disk \(slot): \(path)")
@@ -341,10 +345,6 @@ func run(options: Options, baseURL: URL) -> Int32 {
                 printError("cannot attach \(path) as \(slot): \(error)")
                 return 1
             }
-        }
-        if options.hardDisks.count > slots.count {
-            printError("more hard disk images than hard disk slots")
-            return 1
         }
         core.reset()
     }

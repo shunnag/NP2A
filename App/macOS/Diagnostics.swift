@@ -47,6 +47,7 @@ enum Diagnostics {
         let machine = model.machineType
         add("Machine type", machine.rawValue)
         add("Core", "NP2kai \(EmulatorCore.coreVersion(kind: machine)), facade API \(EmulatorCore.apiVersion(kind: machine))")
+        add("NeiroKit", EmulatorCore.neiroKitVersion(kind: machine) ?? "not included")
         add("Core features", "fmgen \(EmulatorCore.hasFeature(.fmgen, kind: machine) ? "yes" : "no"), SB16 \(EmulatorCore.hasFeature(.soundBlaster16, kind: machine) ? "yes" : "no")")
         add("macOS", ProcessInfo.processInfo.operatingSystemVersionString)
         add("Mac model", sysctlString("hw.model"))
@@ -86,8 +87,14 @@ enum Diagnostics {
             let state = floppy.path.map { "\(kind($0)), \(floppy.isReady ? "ready" : "not ready")\(floppy.isReadOnly ? ", read-only" : "")" }
             add("FDD\(drive + 1)", state ?? "empty")
         }
-        add("CD-ROM drive", session.cdDrive.map { DiskSlotName.name(.ide($0)) } ?? "none")
+        add("CD-ROM drive", session.cdDrive.map { DiskSlotName.name(.ide($0), machine: session.kind) } ?? "none")
         add("CD-ROM", session.cdPath.map(kind) ?? "empty")
+        // The SoundFont by its state only: its file name and title can name
+        // a person.
+        let midi = session.midi
+        let ports = midi.ports.map { "\($0)" }.sorted().joined(separator: ", ")
+        add("MIDI", "SoundFont \(midi.soundFont), problem \(midi.problem), ports \(ports.isEmpty ? "none" : ports)"
+            + (midi.dropped.isEmpty ? "" : ", not mixed \(midi.dropped.map { "\($0)" }.sorted().joined(separator: ", "))"))
         for message in session.recentMessages.suffix(5) {
             add("Message", "[\(message.level)] \(scrubbed(message.title)): \(scrubbed(message.text))")
         }

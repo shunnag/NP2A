@@ -16,11 +16,7 @@ import Foundation
 ///   font.tmp here;
 /// - States/: state-save slots and the resume state, per machine type.
 ///
-/// Everything NP2A kept before it had two machine types is the PC-9821
-/// machine's, under its old name; the PC-9801 machine's own files add
-/// ".pc9801" before the extension (CoreKind.fileSuffix): States/slot0.np2s
-/// and States/slot0.pc9801.np2s, States/resume.np2s and
-/// States/resume.pc9801.np2s.
+/// PC-9801 states add ".pc9801" before the extension (CoreKind.fileSuffix).
 public struct EmulatorLibrary: Sendable, Equatable {
     public let baseDirectory: URL
 
@@ -66,31 +62,20 @@ public struct EmulatorLibrary: Sendable, Equatable {
 
     /// [D5] The settings the first use of the PC-9801 machine type copies
     /// from the PC-9821 machine's section of np2a.ini ([NP2A]), so that the
-    /// font file and MIDI output work at once: the font file, the SoundFont,
-    /// the MIDI modules, the MIDI volume, and the enables of the MIDI boards
+    /// font file and MIDI output work at once: the font file, the MIDI
+    /// modules, the MIDI volume, and the enables of the MIDI boards
     /// (MPU-PC98II, S-MPU). Everything else starts at the PC-9801 core's
     /// defaults. Never the shared folder (use_hdrv, hdrvroot, hdrv_acc: a
     /// new machine must not get access to a host folder the person did not
     /// choose for it; SettingsFile.sharedFolderKeys) nor its bookmark. This
     /// is user decision 5 of the design (§15); to seed nothing, make the
     /// list empty. The app copies the bookmark of the font file with it
-    /// (BookmarkStore.copyFile(name:from:)); the SoundFont has no bookmark
-    /// yet.
+    /// (BookmarkStore.copyFile(name:from:)). Not the SoundFont (sf2_file):
+    /// the app keeps one for both machine types (SoundFontStore) and hands
+    /// it to whichever core starts (EmulatorConfiguration.soundFont).
     public static let firstUseKeys = [
-        "fontfile", "sf2_file", "mpu98mod", "smpuAmod", "smpuBmod", "volume_V", "USEMPU98", "USE_SMPU",
+        "fontfile", "mpu98mod", "smpuAmod", "smpuBmod", "volume_V", "USEMPU98", "USE_SMPU",
     ]
-
-    /// Whether np2a.ini has a machine type's section, matched as the core's
-    /// ini reader matches section names (np2a_ini.c: the text between the
-    /// brackets, spaces and tabs trimmed, in any case), even with no key in
-    /// it.
-    public func hasSettingsSection(for kind: CoreKind) -> Bool {
-        guard let text = settingsText() else { return false }
-        return Self.iniLines(text).contains { line in
-            if case .section(let name) = line { return Self.sameName(name, kind.settingsSection) }
-            return false
-        }
-    }
 
     /// The settings the first use of a machine type takes from the PC-9821
     /// machine (firstUseKeys), as np2a.ini's [NP2A] holds them: for the
@@ -99,13 +84,15 @@ public struct EmulatorLibrary: Sendable, Equatable {
     /// Keys the PC-9801 core lacks in this build (the MIDI ones with
     /// NP2A_MIDI=0) are left out.
     public func firstUseSettings(for kind: CoreKind) -> [SettingsFile.Entry] {
-        guard kind == .pc9801, !hasSettingsSection(for: kind), let text = settingsText() else { return [] }
+        guard kind == .pc9801, let data = try? Data(contentsOf: settingsFile) else { return [] }
         let target = CoreCatalog(kind)
         var values: [String: String] = [:]
         var inSection = false
-        for line in Self.iniLines(text) {
+        for line in Self.iniLines(String(decoding: data, as: UTF8.self)) {
             switch line {
             case .section(let name):
+                // Even an empty section means this machine has its own settings.
+                if Self.sameName(name, kind.settingsSection) { return [] }
                 inSection = Self.sameName(name, CoreKind.pc9821.settingsSection)
             case .entry(let key, let value) where inSection:
                 // The last line of a key counts, as for the core.
@@ -118,11 +105,6 @@ public struct EmulatorLibrary: Sendable, Equatable {
             guard target.has(key), CoreCatalog(.pc9821).has(key), let value = values[key] else { return nil }
             return SettingsFile.Entry(key, value)
         }
-    }
-
-    private func settingsText() -> String? {
-        guard let data = try? Data(contentsOf: settingsFile) else { return nil }
-        return String(decoding: data, as: UTF8.self)
     }
 
     private enum IniLine {

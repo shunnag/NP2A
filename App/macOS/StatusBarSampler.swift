@@ -19,6 +19,8 @@ final class StatusBarSampler {
     private(set) var floppyLamps: UInt8 = 0
     private(set) var hardDiskLamp = false
     private(set) var cdLamp = false
+    /// A MIDI port took a byte recently, or a synthesizer still sounds.
+    private(set) var midiLamp = false
     /// Emulation speed in percent.
     private(set) var speedPercent = 0
     /// Emulated frames per host second, to a tenth.
@@ -33,6 +35,7 @@ final class StatusBarSampler {
     @ObservationIgnored private(set) var floppyLampsSeen: UInt8 = 0
     @ObservationIgnored private(set) var hardDiskLampSeen = false
     @ObservationIgnored private(set) var cdLampSeen = false
+    @ObservationIgnored private(set) var midiLampSeen = false
 
     /// Lamps and locks are sampled 15 times a second. The core keeps a lamp
     /// lit for the frame of an access and the four after it (about 90 ms),
@@ -41,11 +44,13 @@ final class StatusBarSampler {
     /// Speed and frame rate: every eighth sample, about twice a second.
     static let numbersEvery = 8
 
-    init(floppyLamps: UInt8 = 0, hardDiskLamp: Bool = false, cdLamp: Bool = false, speedPercent: Int = 0,
-         framesPerSecond: Double = 0, capsLock: Bool = false, kanaLock: Bool = false, keyLocks: KeyboardLocks = []) {
+    init(floppyLamps: UInt8 = 0, hardDiskLamp: Bool = false, cdLamp: Bool = false, midiLamp: Bool = false,
+         speedPercent: Int = 0, framesPerSecond: Double = 0, capsLock: Bool = false, kanaLock: Bool = false,
+         keyLocks: KeyboardLocks = []) {
         self.floppyLamps = floppyLamps
         self.hardDiskLamp = hardDiskLamp
         self.cdLamp = cdLamp
+        self.midiLamp = midiLamp
         self.speedPercent = speedPercent
         self.framesPerSecond = framesPerSecond
         self.capsLock = capsLock
@@ -88,6 +93,8 @@ final class StatusBarSampler {
         if cdLamp != status.cdAccess { cdLamp = status.cdAccess }
         if status.hardDiskAccess { hardDiskLampSeen = true }
         if status.cdAccess { cdLampSeen = true }
+        if midiLamp != status.midiActivity { midiLamp = status.midiActivity }
+        if status.midiActivity { midiLampSeen = true }
     }
 
     func isOn(_ lamp: StatusLampSource) -> Bool {
@@ -95,6 +102,7 @@ final class StatusBarSampler {
         case .floppy(let drive): floppyLamps & (1 << UInt8(drive)) != 0
         case .hardDisk: hardDiskLamp
         case .cd: cdLamp
+        case .midi: midiLamp
         case .capsLock: capsLock
         case .kanaLock: kanaLock
         }
@@ -103,11 +111,11 @@ final class StatusBarSampler {
 
 /// What a lamp shows.
 enum StatusLampSource {
-    case floppy(Int), hardDisk, cd, capsLock, kanaLock
+    case floppy(Int), hardDisk, cd, midi, capsLock, kanaLock
 
     var color: Color {
         switch self {
-        case .floppy, .capsLock, .kanaLock: .green
+        case .floppy, .midi, .capsLock, .kanaLock: .green
         case .hardDisk, .cd: .orange
         }
     }

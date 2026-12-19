@@ -82,20 +82,18 @@ extension BootTests {
             /// The same tone on the Multimedia Orchestra's OPL3 (288h/28Ah).
             static let orchestraOPL3 = Source(name: "Multimedia Orchestra OPL3", board: 0x83, writes: opl3.writes,
                                               ports: (0x288, 0x28a), hz: opl3.hz)
-            /// The same tone on the Sound Orchestra's YM3812 (18Ch/18Eh),
-            /// which only the core's OPL generator plays, at its 3.9936 MHz
-            /// clock (1108.7 Hz). Not in `all`: upstream leaves this board's
-            /// OPL silent after a load until the next key-on (opl3_bind()
-            /// restores the registers with every key off, and on this board
-            /// that generator is the only one), so only
-            /// soundOrchestraAfterALoad plays it, recording that as a known
-            /// issue.
+            /// The Sound Orchestra's YM3812 and the Orchestra-V's Y8950
+            /// rely on the core's own generator alone (patches 0005/0006).
             static let soundOrchestraOPL2 = Source(name: "Sound Orchestra OPL2", board: 0x32, writes: opl3.writes,
                                                    ports: (0x18c, 0x18e), settings: [("opt26BRD", "d1")],
                                                    hz: 655 * 3_993_600 / 72 / 32_768)
+            static let soundOrchestraV = Source(name: "Sound Orchestra-V", board: 0x82, writes: opl3.writes,
+                                                ports: (0x18c, 0x18e), settings: [("opt26BRD", "d1")],
+                                                hz: soundOrchestraOPL2.hz)
 
             static let all = AudioRateTests.Tone.all.map(Source.init) + [opl3]
-                + (EmulatorCore.hasFeature(.soundBlaster16, kind: .pc9821) ? [sb16OPL3] : []) + [orchestraOPL3]
+                + (EmulatorCore.hasFeature(.soundBlaster16, kind: .pc9821) ? [sb16OPL3] : [])
+                + [orchestraOPL3, soundOrchestraOPL2, soundOrchestraV]
         }
 
         nonisolated static let rates: [UInt32] = [44_100, 48_000]
@@ -275,10 +273,6 @@ extension BootTests {
                     "\(run.context): \(hz(frequency(run.after))) after the load, expected \(hz(source.hz))")
         }
 
-        /// Whether the process runs with AddressSanitizer, which ends it at
-        /// the first report (Swift has no compile-time condition for it).
-        nonisolated static let addressSanitizer = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "__asan_init") != nil
-
         /// A load resumes the state's sound within a few samples (the stream
         /// starts afresh at the state's clock, with no silent stretch), at
         /// the level and pitch it had.
@@ -293,21 +287,44 @@ extension BootTests {
             }
         }
 
-        /// The same for the Sound Orchestra's OPL (Source.soundOrchestraOPL2),
-        /// which upstream leaves silent after a load until the next key-on:
-        /// a known issue. Not run under AddressSanitizer: the core's OPL
-        /// generator, this board's only one, reads past the end of oplcfg
-        /// on this tone (upstream; Docs/upstream-reports), and the report
-        /// would end the whole test run.
-        @Test(.disabled(if: addressSanitizer, "upstream's OPL generator reads past oplcfg on this tone (Docs/upstream-reports/4-oplgen-read-past-oplcfg.md)"),
-              arguments: cases)
-        func soundOrchestraAfterALoad(rate: UInt32, kind: CoreKind) throws {
-            let source = Source.soundOrchestraOPL2
-            for fmgen in Self.fmgenChoices {
-                let run = try Self.saveRunOnAndLoad(source, rate: rate, fmgen: fmgen, kind: kind)
-                Self.expectPlayed(run, source)
-                withKnownIssue("upstream: the Sound Orchestra's OPL is silent after a load until the next key-on") {
+        /// A held melodic key, a released key and the bass drum each
+        /// use different bits of the saved OPL register file. Channel 7
+        /// shares its operators with the drum, so restoring BDh unconditionally
+        /// would also cut off the melodic note when rhythm mode is off.
+        @Test(arguments: CoreKind.allCases)
+        func soundOrchestraAfterALoad(kind: CoreKind) throws {
+            for source in [Source.soundOrchestraOPL2, Source.soundOrchestraV] {
+                for rhythm in [false, true] {
+                    let base = try BootTests.makeBaseDirectory()
+                    defer { try? FileManager.default.removeItem(at: base) }
+                    let core = try Self.core(for: source, base: base, rate: 44_100, fmgen: false, kind: kind)
+                    _ = AudioRateTests.capture(core, frames: AudioRateTests.toneFrom)
+                    func write(_ register: UInt8, _ value: UInt8) throws {
+                        try core.debugOut8(port: source.ports.address, value: register)
+                        try core.debugOut8(port: source.ports.data, value: value)
+                    }
+                    for w in source.writes {
+                        let channelRegister = (0xa0...0xc0).contains(w.register)
+                        try write(w.register + (channelRegister ? 6 : 0x10), w.register == 0xb0 ? 0x16 : w.value)
+                    }
+                    try write(rhythm ? 0xbd : 0xb6, rhythm ? 0x30 : 0x36)
+                    let context = "\(kind) \(source), rhythm \(rhythm)"
+                    let before = Self.measure(core)
+                    let held = base.appending(path: "held.np2s")
+                    let released = base.appending(path: "released.np2s")
+                    try core.saveState(to: held)
+                    try write(rhythm ? 0xbd : 0xb6, rhythm ? 0x20 : 0x16)
+                    _ = Self.measure(core)
+                    #expect(Self.peak(Self.measure(core)) == 0, "\(context) after key off")
+                    try core.saveState(to: released)
+
+                    try core.loadState(from: held)
+                    let run = LoadRun(context: context, before: before, after: Self.measure(core))
+                    Self.expectPlayed(run, source)
                     Self.expectResumed(run, source)
+
+                    try core.loadState(from: released)
+                    #expect(Self.peak(Self.measure(core)) == 0, "\(context) restored a released key")
                 }
             }
         }

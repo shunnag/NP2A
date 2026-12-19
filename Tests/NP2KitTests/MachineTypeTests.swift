@@ -11,10 +11,7 @@ import Testing
 @testable import NP2Kit
 
 struct MachineTypeTests {
-    /// The machine type is the PC-9821 one with nothing stored, as in every
-    /// install from before there were two; reading it stores nothing, a
-    /// value NP2A does not know reads as the PC-9821 machine, and a switch
-    /// stores the raw value under NP2A.machineMode.
+    /// A missing or invalid preference defaults to PC-9821 without a write.
     @MainActor
     @Test func machineModePreference() {
         let store = MemoryPreferenceStore()
@@ -98,56 +95,10 @@ struct MachineTypeTests {
         return (base, urls)
     }
 
-    /// Recent images as builds from before the machine types wrote them
-    /// (no machine type) are the PC-9821 machine's, and none is lost.
-    @MainActor
-    @Test func legacyRecentsArePC9821() throws {
-        let (base, urls) = try Self.images(2)
-        defer { try? FileManager.default.removeItem(at: base) }
-        // The JSON an older build wrote: DiskBookmark without the new keys.
-        let legacy = try urls.map { url -> [String: Any] in
-            ["id": UUID().uuidString, "name": url.lastPathComponent, "path": url.path,
-             "kind": "floppy", "data": try BookmarkStore.makeBookmark(for: url).base64EncodedString()]
-        }
-        let defaults = MemoryPreferenceStore()
-        defaults.set(try JSONSerialization.data(withJSONObject: legacy), forKey: "NP2A.recentImages")
-        let store = BookmarkStore(defaults: defaults, machine: .pc9801)
-        #expect(store.recents.map(\.name) == ["disk0.hdm", "disk1.hdm"])
-        #expect(store.recents.allSatisfy { $0.machine == .pc9821 && $0.machines == [.pc9821] })
-        #expect(store.recents.allSatisfy { $0.opensWithoutAsking(in: .pc9821) && !$0.opensWithoutAsking(in: .pc9801) })
-    }
-
-    /// The list as the first build with two machine types (0732629) wrote
-    /// it, with "mode" on PC-9801 entries only: each entry has that one
-    /// machine type.
-    @MainActor
-    @Test func recentsOfTheFirstTwoTypeBuild() throws {
-        let (base, urls) = try Self.images(2)
-        defer { try? FileManager.default.removeItem(at: base) }
-        var objects = try urls.map { url -> [String: Any] in
-            ["id": UUID().uuidString, "name": url.lastPathComponent, "path": url.path,
-             "kind": "floppy", "data": try BookmarkStore.makeBookmark(for: url).base64EncodedString()]
-        }
-        objects[1]["mode"] = "pc9801"
-        let defaults = MemoryPreferenceStore()
-        defaults.set(try JSONSerialization.data(withJSONObject: objects), forKey: "NP2A.recentImages")
-        let store = BookmarkStore(defaults: defaults, machine: .pc9821)
-        #expect(store.recents.map(\.machines) == [[.pc9821], [.pc9801]])
-        #expect(store.recents.map { $0.opening(in: .pc9821) } == [.opens, .asks(target: .pc9801, canOpenHere: true)])
-        #expect(store.recents.map { $0.opening(in: .pc9801) } == [.asks(target: .pc9821, canOpenHere: true), .opens])
-    }
-
-    /// An entry records every machine type it has been opened in: opening
-    /// it in another one adds that one (it then opens without a question in
-    /// either), opening it again in one it has changes nothing but the
-    /// last; a PC-9801 session adding an image keeps the other entries,
-    /// whatever their machine types; the list round-trips through the
-    /// store; the stored form stays what earlier builds wrote for entries
-    /// of one machine type; and older builds still read every entry of the
-    /// new list.
+    /// Each image remembers every machine type it has been opened in.
     @MainActor
     @Test func recentsRecordTheirMachineTypes() throws {
-        let (base, urls) = try Self.images(4)
+        let (base, urls) = try Self.images(3)
         defer { try? FileManager.default.removeItem(at: base) }
         let defaults = RecordingPreferenceStore()
         let store = BookmarkStore(defaults: defaults, machine: .pc9821)
@@ -159,16 +110,14 @@ struct MachineTypeTests {
         store.addRecent(urls[2], kind: .floppy)
         #expect(store.recents.map(\.name) == ["disk2.hdm", "disk1.hdm", "disk0.hdm"], "the entries stay")
         #expect(store.recents.map(\.machines) == [[.pc9801], [.pc9821], [.pc9821]])
-        // Opened in the PC-9801 machine too: its entry moves up and has both
-        // machine types, the PC-9801 one last.
+        // Opening in the other mode adds it and promotes the entry.
         store.addRecent(urls[0], kind: .floppy)
         #expect(store.recents.map(\.name) == ["disk0.hdm", "disk2.hdm", "disk1.hdm"])
         #expect(store.recents.map(\.machines) == [[.pc9821, .pc9801], [.pc9801], [.pc9821]])
-        #expect(store.recents[0].machine == .pc9801)
         #expect(store.recents[0].opening(in: .pc9821) == .opens && store.recents[0].opening(in: .pc9801) == .opens)
-        // And again in the PC-9821 machine: still both, that one last.
+        // Reopening in either mode keeps both.
         store.addRecent(urls[0], kind: .floppy, machine: .pc9821)
-        #expect(store.recents[0].machines == [.pc9821, .pc9801] && store.recents[0].machine == .pc9821)
+        #expect(store.recents[0].machines == [.pc9821, .pc9801])
         // The same machine type again changes nothing.
         store.addRecent(urls[2], kind: .floppy)
         #expect(store.recents[0].name == "disk2.hdm" && store.recents[0].machines == [.pc9801])
@@ -177,52 +126,6 @@ struct MachineTypeTests {
         // Round trip: a new store reads the same list, machine types included.
         let reread = BookmarkStore(defaults: defaults, machine: .pc9821)
         #expect(reread.recents == store.recents)
-        // The stored form: "mode" (the last machine type) only on entries
-        // last opened in the PC-9801 machine, "modes" only on entries of
-        // both machine types.
-        let data = try #require(defaults.data(forKey: "NP2A.recentImages"))
-        let objects = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
-        #expect(objects.map { $0["mode"] as? String } == ["pc9801", nil, nil])
-        #expect(objects.map { $0["modes"] as? [String] } == [nil, ["pc9821", "pc9801"], nil])
-
-        // An older build's DiskBookmark: every entry decodes. 0732629 knew
-        // "mode" alone, and takes it as the entry's one machine type: the
-        // last one.
-        struct OldDiskBookmark: Codable {
-            var id: UUID
-            var name: String
-            var path: String
-            var kind: DiskImageKind
-            var data: Data
-            var mode: String?
-        }
-        let old = try JSONDecoder().decode([OldDiskBookmark].self, from: data)
-        #expect(old.map(\.name) == store.recents.map(\.name))
-        #expect(old.map(\.mode) == ["pc9801", nil, nil])
-        // What that build writes back: "modes" gone, each entry has its last
-        // machine type only, and nothing is lost.
-        let rewritten = try JSONEncoder().encode(old)
-        defaults.set(rewritten, forKey: "NP2A.recentImages")
-        let afterOldBuild = BookmarkStore(defaults: defaults, machine: .pc9821)
-        #expect(afterOldBuild.recents.map(\.machines) == [[.pc9801], [.pc9821], [.pc9821]])
-
-        // Machine types NP2A does not know: "mode" reads as the PC-9821
-        // machine, "modes" keeps them (written back as they were) and
-        // otherwise ignores them; the entries are kept.
-        var objectsWithUnknown = objects
-        objectsWithUnknown[0]["mode"] = "pc9800"
-        objectsWithUnknown[1]["modes"] = ["pc9801", "pc9800"]
-        defaults.set(try JSONSerialization.data(withJSONObject: objectsWithUnknown), forKey: "NP2A.recentImages")
-        let tolerant = BookmarkStore(defaults: defaults, machine: .pc9801)
-        #expect(tolerant.recents.count == 3)
-        #expect(tolerant.recents[0].machines == [.pc9821])
-        #expect(tolerant.recents[1].machines == [.pc9821, .pc9801])
-        tolerant.addRecent(urls[0], kind: .floppy, machine: .pc9821)
-        let keptData = try #require(defaults.data(forKey: "NP2A.recentImages"))
-        let kept = try #require(try JSONSerialization.jsonObject(with: keptData) as? [[String: Any]])
-        #expect(kept.first { $0["name"] as? String == "disk0.hdm" }?["modes"] as? [String] == ["pc9821", "pc9801", "pc9800"])
-        store.endAllAccess()
-        reread.endAllAccess()
     }
 
     /// Opening a recent image whose file moved renews its bookmark and keeps
@@ -239,13 +142,12 @@ struct MachineTypeTests {
         let moved = base.appending(path: "moved.hdm")
         try FileManager.default.moveItem(at: urls[0], to: moved)
         let entry = try #require(store.recents.first)
-        #expect(entry.machines == [.pc9821, .pc9801] && entry.machine == .pc9821)
+        #expect(entry.machines == [.pc9821, .pc9801])
         let url = try #require(store.open(entry, for: .floppy(0)))
         #expect(url.lastPathComponent == "moved.hdm")
         // A renewed bookmark is added for the new path (the entry of the old
         // one stays, as before); every entry keeps the machine types.
         #expect(!store.recents.isEmpty && store.recents.allSatisfy { $0.machines == [.pc9821, .pc9801] })
-        #expect(store.recents.first?.machine == .pc9821)
         store.endAllAccess()
     }
 
@@ -256,12 +158,8 @@ struct MachineTypeTests {
     /// drive, offers only the switch to the PC-9821 machine, whatever it
     /// was opened in.
     @Test func recentOpening() {
-        func entry(_ kind: DiskImageKind, _ machines: [CoreKind]) -> DiskBookmark {
-            var bookmark = DiskBookmark(name: "x", path: "/x", kind: kind, data: Data(), machine: machines[0])
-            for machine in machines.dropFirst() {
-                bookmark.recordOpened(in: machine)
-            }
-            return bookmark
+        func entry(_ kind: DiskImageKind, _ machines: Set<CoreKind>) -> DiskBookmark {
+            DiskBookmark(name: "x", path: "/x", kind: kind, data: Data(), machines: machines)
         }
         for kind in [DiskImageKind.floppy, .hardDisk] {
             #expect(entry(kind, [.pc9821]).opening(in: .pc9821) == .opens)
@@ -302,6 +200,27 @@ struct MachineTypeTests {
         let withImage = CoreCatalog(.pc9821).hardDiskMenuEntries(ideTypes: [.hardDisk, .none, .cdrom, .none], cdDrive: 2,
                                                                    attached: [.ide(3)])
         #expect(withImage == [.hardDisk(.ide(0)), .cd(unit: 2), .hardDisk(.ide(3))] + scsi)
+    }
+
+    /// A CD-ROM assignment continues to occupy its unit until reset.
+    /// Only the first can accept a disc, but neither can accept an HDD.
+    @Test func pendingCDReassignment() {
+        let catalog = CoreCatalog(.pc9821)
+        let running = ["IDE2TYPE": "2", "IDE4TYPE": "2"]
+        let next: [IDEDeviceType] = [.hardDisk, .hardDisk, .cdrom, .hardDisk]
+        #expect(catalog.isCDUnit(1, cdDrive: 1, settingsAtReset: [:]))
+        #expect(catalog.isCDUnit(3, cdDrive: 1, settingsAtReset: running))
+        #expect(!catalog.isCDUnit(2, cdDrive: 1, settingsAtReset: running))
+        #expect(!CoreCatalog(.pc9801).isCDUnit(1, cdDrive: 1, settingsAtReset: running))
+        let before = catalog.hardDiskMenuEntries(ideTypes: next, cdDrive: 1, attached: [.ide(3)], settingsAtReset: running)
+        #expect(before.contains(.cd(unit: 1)))
+        #expect(!before.contains(.hardDisk(.ide(1))))
+        #expect(!before.contains(.hardDisk(.ide(3))))
+        let after = catalog.hardDiskMenuEntries(ideTypes: next, cdDrive: 2, attached: [.ide(3)],
+                                                settingsAtReset: ["IDE3TYPE": "2"])
+        #expect(after.contains(.cd(unit: 2)))
+        #expect(after.contains(.hardDisk(.ide(1))))
+        #expect(after.contains(.hardDisk(.ide(3))))
     }
 
     /// The PC-9801 machine's CPU choice, DIP switch SW3-8, belongs to the

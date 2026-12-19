@@ -30,6 +30,8 @@ struct EmulationStatus: Sendable, Equatable {
     var speed: Double = 0
     var framesPerSecond: Double = 0
     var resyncCount = 0
+    var midi = MIDISummary()
+    var midiBytes: UInt64 = 0
 }
 
 enum EmulationEvent: Sendable {
@@ -100,7 +102,7 @@ final class EmulationThread: Sendable {
     private let mailbox = Mutex(Mailbox())
     private let wakeup = DispatchSemaphore(value: 0)
     let frameStore: FrameStore
-    private let onEvent: @Sendable (EmulationEvent) -> Void
+    private let onEvent: @Sendable (EmulationThread, EmulationEvent) -> Void
 
     /// Copy at most this often in no-wait mode (frames still run).
     private static let noWaitPublishInterval: UInt64 = 8_000_000
@@ -108,7 +110,7 @@ final class EmulationThread: Sendable {
     private static let maxSleep: UInt64 = 50_000_000
 
     init(frameStore: FrameStore, paused: Bool, speedMode: SpeedMode,
-         onEvent: @escaping @Sendable (EmulationEvent) -> Void) {
+         onEvent: @escaping @Sendable (EmulationThread, EmulationEvent) -> Void) {
         self.frameStore = frameStore
         self.onEvent = onEvent
         mailbox.withLock {
@@ -264,14 +266,14 @@ final class EmulationThread: Sendable {
                 if !wasPaused || context.statusDirty {
                     wasPaused = true
                     status = makeStatus(context, previous: status, meter: meter, pacer: pacer)
-                    onEvent(.status(status))
+                    onEvent(self, .status(status))
                 }
                 wakeup.wait()
                 continue
             }
             if wasPaused {
                 wasPaused = false
-                pacer.invalidate()
+                pacer.resume(now: Self.now())
                 meter.restartWindow()
             }
 
@@ -298,7 +300,7 @@ final class EmulationThread: Sendable {
                 }
             }
             while let message = core.pollMessage() {
-                onEvent(.message(message))
+                onEvent(self, .message(message))
             }
 
             let finished = Self.now()
@@ -314,7 +316,7 @@ final class EmulationThread: Sendable {
             if measured || sizeChanged || context.statusDirty || driveBits != lastDriveBits {
                 lastDriveBits = driveBits
                 status = makeStatus(context, previous: status, meter: meter, pacer: pacer)
-                onEvent(.status(status))
+                onEvent(self, .status(status))
             }
         }
         // Commands that arrived with the stop request never run.
@@ -356,6 +358,9 @@ final class EmulationThread: Sendable {
         status.speed = meter.speed
         status.framesPerSecond = meter.framesPerSecond
         status.resyncCount = pacer.resyncCount
+        let midi = try? core.midiStatus()
+        status.midi = midi.map(MIDISummary.init) ?? MIDISummary()
+        status.midiBytes = midi?.bytes ?? 0
         return status
     }
 
@@ -374,7 +379,7 @@ final class EmulationThread: Sendable {
             command.cancel()
         }
         breakpoint?.resume(returning: false)
-        onEvent(.stopped)
+        onEvent(self, .stopped)
         for waiter in waiters {
             waiter.resume()
         }

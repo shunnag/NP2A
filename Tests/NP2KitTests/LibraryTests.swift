@@ -25,6 +25,38 @@ struct LibraryTests {
         #expect(DiskImageKind.detect(URL(fileURLWithPath: "/x/readme.txt")) == nil)
         let all = DiskImageKind.allCases.flatMap(\.fileExtensions)
         #expect(Set(all).count == all.count, "an extension belongs to one kind")
+        let formats = DiskImageKind.hardDiskExtensions
+        #expect(formats.filter { DiskSlot.ide(0).acceptsHardDisk(fileExtension: $0) } == ["thd", "nhd", "hdi", "slh", "vhd"])
+        #expect(formats.filter { DiskSlot.scsi(0).acceptsHardDisk(fileExtension: $0) } == ["nhd", "hdi", "hdd", "hdn", "hds", "vhd"])
+        #expect(DiskSlot.scsi(0).acceptsHardDisk(fileExtension: "HDD"))
+        let images = ["virtual98.HDD", "system.thd", "extra.thd", "data.nhd"].map { URL(fileURLWithPath: $0) }
+        #expect(DiskSlot.assign(images, to: [.ide(0), .scsi(0), .scsi(1)]) == [.scsi(0), .ide(0), nil, .scsi(1)])
+        let mixed = ["data.nhd", "system.thd", "extra.hdd"].map { URL(fileURLWithPath: $0) }
+        #expect(DiskSlot.assign(mixed, to: [.ide(0), .scsi(0)]) == [.scsi(0), .ide(0), nil])
+        #expect(DiskSlot.assign(mixed, to: [.ide(0), .ide(2), .scsi(0)]) == [.ide(0), .ide(2), .scsi(0)])
+        #expect(DiskSlot.assign(mixed, to: [.ide(0)]) == [.ide(0), nil, nil])
+    }
+
+    @Test func interruptedWritePreservesPreviousFile() throws {
+        let base = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let url = base.appending(path: "前回の状態.np2s")
+        let original = Data("previous".utf8)
+        try original.write(to: url)
+        var partial: URL?
+        #expect(throws: EmulatorError.io) {
+            try EmulatorCore.writeAtomically(to: url) { target in
+                partial = target
+                try Data("partial".utf8).write(to: target)
+                throw EmulatorError.io
+            }
+        }
+        let discarded = try #require(partial)
+        #expect(!FileManager.default.fileExists(atPath: discarded.path))
+        #expect(try Data(contentsOf: url) == original)
+        let replacement = Data("complete".utf8)
+        try EmulatorCore.writeAtomically(to: url) { try replacement.write(to: $0) }
+        #expect(try Data(contentsOf: url) == replacement)
     }
 
     @Test(arguments: CoreKind.allCases) func libraryLayoutAndROMStatus(kind: CoreKind) throws {
@@ -148,6 +180,89 @@ struct LibraryTests {
     }
 
     @MainActor
+    @Test func writeProtectionFollowsTheMount() async throws {
+        let base = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let first = base.appending(path: "first.hdm")
+        let second = base.appending(path: "second.hdm")
+        try TestDisks.writeBootFloppy(to: first)
+        try TestDisks.writeBootFloppy(to: second)
+        let defaults = MemoryPreferenceStore()
+        let store = BookmarkStore(defaults: defaults, machine: .pc9821)
+        defer { store.endAllAccess() }
+        try await store.replaceMount(first, slot: .floppy(0), kind: .floppy, readOnly: true) {}
+        #expect(store.mountedBookmark(.floppy(0))?.isWriteProtected == true)
+        #expect(store.recents.first?.isWriteProtected == false)
+        await #expect(throws: EmulatorError.io) {
+            try await store.replaceMount(second, slot: .floppy(0), kind: .floppy) { throw EmulatorError.io }
+        }
+        #expect(store.recents.map(\.name) == ["first.hdm"])
+        store.setMachine(.pc9801)
+        store.setMounted(first, slot: .floppy(0), kind: .floppy)
+        #expect(store.mountedBookmark(.floppy(0))?.isWriteProtected == false)
+        let fresh = BookmarkStore(defaults: defaults, machine: .pc9821)
+        defer { fresh.endAllAccess() }
+        #expect(fresh.restoreMounted()[.floppy(0)]?.lastPathComponent == "first.hdm")
+        #expect(fresh.mountedBookmark(.floppy(0))?.isWriteProtected == true)
+        fresh.setWriteProtection(false, drive: 0)
+        store.setMachine(.pc9821)
+        #expect(store.mountedBookmark(.floppy(0))?.isWriteProtected == false)
+    }
+
+    @MainActor
+    @Test func diskCreationProtectsMountedImages() async throws {
+        let base = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let disk = base.appending(path: "データ.hdm")
+        let alias = base.appending(path: "Link.hdm")
+        let other = base.appending(path: "other.hdm")
+        try TestDisks.writeBootFloppy(to: disk)
+        try FileManager.default.linkItem(at: disk, to: alias)
+        try TestDisks.writeBootFloppy(to: other)
+        let store = BookmarkStore(defaults: MemoryPreferenceStore(), machine: .pc9821)
+        let session = EmulatorSession()
+        store.setMounted(disk, slot: .floppy(0), kind: .floppy)
+        #expect(try await store.wouldReplaceMountedImage(disk, in: session))
+        #expect(try await store.wouldReplaceMountedImage(alias, in: session))
+        #expect(try await !store.wouldReplaceMountedImage(other, in: session))
+        store.setMounted(nil, slot: .floppy(0), kind: .floppy)
+        #expect(try await !store.wouldReplaceMountedImage(disk, in: session))
+    }
+
+    @MainActor
+    @Test func sharedSoundFontChoice() throws {
+        let base = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let font = base.appending(path: "音源.sf2")
+        let data = GeneratedSoundFont.data(name: "Shared")
+        try data.write(to: font)
+        let defaults = MemoryPreferenceStore()
+        let store = SoundFontStore(defaults: defaults)
+        #expect(store.source == .standard && store.path.isEmpty && !store.isChosen)
+        store.adopt(font, accessStarted: false)
+        store.adopt(font, accessStarted: false)
+        #expect(store.fileName == font.lastPathComponent && store.fileSize == UInt64(data.count))
+        store.endAccess()
+        let fresh = SoundFontStore(defaults: defaults)
+        #expect(fresh.path == font.path(percentEncoded: false) && fresh.isChosen)
+        _ = fresh.restoreAccess()
+        fresh.remember(path: fresh.path)
+        #expect(defaults.data(forKey: "NP2A.soundFont.bookmark") != nil)
+        let imported = base.appending(path: "other.sf2").path
+        fresh.remember(path: imported)
+        #expect(fresh.path == imported && !fresh.hasAccess && fresh.fileSize == nil)
+        #expect(defaults.data(forKey: "NP2A.soundFont.bookmark") == nil)
+        #expect(SoundFontStore(defaults: defaults).path == imported)
+        fresh.adopt(font, accessStarted: false)
+        fresh.remove()
+        #expect(!fresh.isChosen && !fresh.hasAccess && fresh.fileSize == nil)
+        #expect(defaults.data(forKey: "NP2A.soundFont.bookmark") == nil)
+        #expect(Set(defaults.values.keys) == ["NP2A.soundFont.source"])
+        let cleared = SoundFontStore(defaults: defaults)
+        #expect(cleared.source == .custom && cleared.path.isEmpty)
+    }
+
+    @MainActor
     @Test func bookmarksSurviveReload() throws {
         let base = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: base) }
@@ -214,7 +329,7 @@ struct LibraryTests {
         store.setMounted(moved, slot: .hardDisk(.ide(0)), kind: .hardDisk)
         store.setMounted(deleted, slot: .hardDisk(.scsi(1)), kind: .hardDisk)
         store.setMounted(floppy, slot: .floppy(0), kind: .floppy)
-        store.setMounted(movedFloppy, slot: .floppy(1), kind: .floppy)
+        store.setMounted(movedFloppy, slot: .floppy(1), kind: .floppy, readOnly: true)
         let destination = base.appending(path: "elsewhere.hdi")
         try FileManager.default.moveItem(at: moved, to: destination)
         try FileManager.default.removeItem(at: deleted)
@@ -232,6 +347,7 @@ struct LibraryTests {
         #expect(reloaded.mountedBookmark(.floppy(0)) == nil)
         // A floppy's bookmark follows the file, as before.
         #expect(restored[.floppy(1)]?.lastPathComponent == "elsewhere.hdm")
+        #expect(reloaded.mountedBookmark(.floppy(1))?.isWriteProtected == true)
         #expect(reloaded.mountedBookmark(.floppy(1)).map { URL(fileURLWithPath: $0.path).lastPathComponent }
                 == floppyDestination.lastPathComponent)
         // Kept across another launch too.
@@ -487,7 +603,7 @@ struct LibraryTests {
         for key in AppPreferences.Key.allCases {
             #expect(fresh.values.stored(key) != defaults.stored(key), "\(key) not changed")
         }
-        // Stored under the names earlier versions used.
+        // Check the stored keys and raw values.
         #expect(Set(store.values.keys) == Set(AppPreferences.Key.allCases.map { "NP2A." + $0.rawValue }))
         #expect(store.values["NP2A.muted"] as? Bool == true)
         #expect(store.values["NP2A.filter"] as? String == ScreenFilter.nearest.rawValue)

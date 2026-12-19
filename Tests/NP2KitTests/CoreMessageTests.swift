@@ -15,6 +15,9 @@ struct CoreMessageTests {
     /// The texts as upstream writes them (fdd/diskdrv.c and the others
     /// CoreMessage lists).
     @Test func knownMessages() {
+        #expect(message("FD image file open error", "FDD1") == .floppyNotOpened(0))
+        #expect(message("FD image file open error", "FDD4") == .floppyNotOpened(3))
+        #expect(message("CD image file open error", "CD-ROM") == .cdNotOpened)
         let hd = "HD image file open error"
         #expect(message(hd, "IDE#0 file open error") == .hardDiskNotOpened(.ide(0), inUse: false))
         #expect(message(hd, "IDE#3 file already opened") == .hardDiskNotOpened(.ide(3), inUse: true))
@@ -38,6 +41,7 @@ struct CoreMessageTests {
 
     /// Anything else keeps the core's own title and text.
     @Test func unknownMessages() {
+        #expect(message("FD image file open error", "FDD5") == .other(title: "FD image file open error", text: "FDD5"))
         let hd = "HD image file open error"
         for text in ["IDE#5 file open error", "IDE# file open error", "CD#0 file open error", "IDE#0 is broken"] {
             #expect(message(hd, text) == .other(title: hd, text: text))

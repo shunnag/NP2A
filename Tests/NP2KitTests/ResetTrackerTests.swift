@@ -71,10 +71,12 @@ struct ResetTrackerTests {
         var tracker = ResetTracker()
         tracker.machineWasReset(settings: defaults, images: ["ide0": "/gone.hdi", "scsi0": "/b.nhd"])
         tracker.imageNotOpened(slot: "scsi0", path: "/other.nhd")
-        #expect(tracker.unopenedImages == nil, "not the image of the reset")
+        #expect(tracker.unopenedImages.isEmpty, "not the image of the reset")
         tracker.imageNotOpened(slot: "ide0", path: "/gone.hdi")
         tracker.imageNotOpened(slot: "ide0", path: "/gone.hdi")
         #expect(tracker.unopenedImages == ["ide0": "/gone.hdi"])
+        let restored = try JSONDecoder().decode(ResetTracker.self, from: JSONEncoder().encode(tracker))
+        #expect(restored == tracker)
         #expect(tracker.pending(settings: defaults, images: ["ide0": "/gone.hdi", "scsi0": "/b.nhd"]).isEmpty)
         #expect(tracker.pending(settings: defaults, images: ["scsi0": "/b.nhd"]).isEmpty, "removed")
         #expect(tracker.pending(settings: defaults, images: ["ide0": "", "scsi0": "/b.nhd"]).isEmpty)
@@ -83,30 +85,16 @@ struct ResetTrackerTests {
         // Removed by NP2A: still nothing pending.
         var removed = tracker
         removed.imageChanged(slot: "ide0")
-        #expect(removed.unopenedImages == nil)
+        #expect(removed.unopenedImages.isEmpty)
         #expect(removed.pending(settings: defaults, images: ["scsi0": "/b.nhd"]).isEmpty)
         // Chosen again: the machine would open it at a reset.
         #expect(removed.pending(settings: defaults, images: ["ide0": "/gone.hdi", "scsi0": "/b.nhd"]) == ["ide0"])
         tracker.machineWasReset(settings: defaults, images: [:])
-        #expect(tracker.unopenedImages == nil)
+        #expect(tracker.unopenedImages.isEmpty)
         // Before the first reset there is nothing to mark.
         var fresh = ResetTracker()
         fresh.imageNotOpened(slot: "ide0", path: "/gone.hdi")
-        #expect(fresh.unopenedImages == nil)
-    }
-
-    /// A tracker from a resume file written before NP2A kept the images it
-    /// could not open still loads.
-    @Test func decodesEarlierRecords() throws {
-        let earlier = #"{"baseline":{"SampleHz":"44100"},"baselineImages":{"ide0":"/a.hdi"},"guestEdits":{},"isStarted":true}"#
-        let tracker = try JSONDecoder().decode(ResetTracker.self, from: Data(earlier.utf8))
-        #expect(tracker.isStarted)
-        #expect(tracker.baselineImages == ["ide0": "/a.hdi"])
-        #expect(tracker.unopenedImages == nil)
-        var marked = tracker
-        marked.imageNotOpened(slot: "ide0", path: "/a.hdi")
-        let again = try JSONDecoder().decode(ResetTracker.self, from: JSONEncoder().encode(marked))
-        #expect(again == marked)
+        #expect(fresh.unopenedImages.isEmpty)
     }
 
     /// The guest's own changes of the memory switches and the calendar

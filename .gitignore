@@ -35,9 +35,9 @@ scsi.rom
 2608_*.wav
 2608_*.WAV
 
-# Never commit a SoundFont or another instrument bank: NP2A ships none, the
-# user chooses their own (any case of the extension)
+# Instrument banks, including the separately hosted FluidR3 download
 *.[sS][fF][23]
+*.[sS][fF]2.[gG][zZ]
 *.[sS][fF][zZ]
 *.[dD][lL][sS]
 

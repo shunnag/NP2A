@@ -25,7 +25,7 @@ struct AdvancedValueControl: View {
     var body: some View {
         switch key {
         case "DIPswtch":
-            DIPSwitchGrid(bytes: editor.bytes(key))
+            DIPSwitchGrid(bytes: editor.bytes(key), kind: editor.kind)
         case "BG_COLOR", "FG_COLOR":
             ColorSettingField(value: editor.number(key), title: label)
         default:
@@ -137,6 +137,7 @@ struct ByteListFormat: ParseableFormatStyle {
 /// when its bit is 0 (bit 0 is switch 1), as the core reads them.
 struct DIPSwitchGrid: View {
     @Binding var bytes: [UInt8]
+    let kind: CoreKind
 
     var body: some View {
         Grid(alignment: .center, horizontalSpacing: 6, verticalSpacing: 4) {
@@ -159,10 +160,23 @@ struct DIPSwitchGrid: View {
                         }
                         .toggleStyle(.checkbox)
                         .labelsHidden()
-                        .help(Text("SW\(bank + 1)-\(bit + 1): checked is on"))
+                        .settingsHelp(switchHelp(bank, bit))
                     }
                 }
             }
+        }
+    }
+
+    private func switchHelp(_ bank: Int, _ bit: Int) -> Text {
+        switch (bank, bit) {
+        case (2, 7) where kind == .pc9801:
+            Text("SW3-8: checked for 80286, unchecked for V30 (640 KB).")
+        case (2, 7):
+            Text("SW3-8: leave checked to use extended memory. Unchecking it limits memory to 640 KB.")
+        case (1, 5) where kind == .pc9821:
+            Text("SW2-6: leave unchecked to use IDE.")
+        default:
+            Text("SW\(bank + 1)-\(bit + 1): checked is on")
         }
     }
 

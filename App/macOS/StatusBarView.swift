@@ -64,6 +64,42 @@ struct AudioStatus: Equatable {
     var isUnavailable: Bool
 }
 
+/// The MIDI output (shown while a MIDI board is on).
+struct MIDIBarStatus: Equatable {
+    enum State: Equatable {
+        /// No SoundFont is chosen: MIDI is silent.
+        case none
+        case loaded
+        /// The SoundFont cannot be used, or a port is not mixed.
+        case problem
+    }
+
+    var state: State
+    /// The SoundFont's title (or its file name).
+    var name: String?
+    /// Why MIDI is silent (problem).
+    var problem: String?
+
+    init(state: State, name: String? = nil, problem: String? = nil) {
+        self.state = state
+        self.name = name
+        self.problem = problem
+    }
+
+    /// The item, or nil while no MIDI board is on (or the build has no
+    /// MIDI synthesizer).
+    init?(_ display: MIDIDisplay, hasMIDI: Bool) {
+        guard hasMIDI, display.hasBoard else { return nil }
+        switch display.state {
+        case .none: state = .none
+        case .loaded: state = .loaded
+        case .problem: state = .problem
+        }
+        name = display.title.isEmpty ? display.fileName : display.title
+        problem = display.problem
+    }
+}
+
 /// Mouse capture.
 struct MouseStatus: Equatable {
     var isCaptured: Bool
@@ -91,6 +127,7 @@ struct StatusBarView: View {
             hardDiskWarning: !model.hardDiskProblems.isEmpty,
             audio: AudioStatus(sampleRate: session.audio?.sampleRate ?? lastSampleRate, isMuted: model.preferences.isMuted,
                                isUnavailable: session.audio == nil && session.audioError != nil),
+            midi: MIDIBarStatus(model.midiDisplay, hasMIDI: model.hasMIDI),
             isRunning: model.isRunning,
             mouse: MouseStatus(isCaptured: model.input.isMouseCaptured, clickToCapture: model.preferences.clickToCapture),
             sampler: sampler,
@@ -137,6 +174,8 @@ struct StatusBarContent: View {
     /// carries a warning badge).
     var hardDiskWarning = false
     let audio: AudioStatus
+    /// The MIDI output, while a MIDI board is on.
+    var midi: MIDIBarStatus? = nil
     let isRunning: Bool
     let mouse: MouseStatus
     let sampler: StatusBarSampler
@@ -167,8 +206,8 @@ struct StatusBarContent: View {
 
     private func row(_ detail: StatusBarDetail) -> StatusBarRow {
         StatusBarRow(detail: detail, message: message, floppies: floppies, cd: cd, hardDisks: hardDisks,
-                     hardDiskWarning: hardDiskWarning, audio: audio, isRunning: isRunning, mouse: mouse, sampler: sampler,
-                     machineType: machineType)
+                     hardDiskWarning: hardDiskWarning, audio: audio, midi: midi, isRunning: isRunning, mouse: mouse,
+                     sampler: sampler, machineType: machineType)
     }
 }
 
@@ -181,6 +220,7 @@ struct StatusBarRow: View {
     let hardDisks: [String]
     let hardDiskWarning: Bool
     let audio: AudioStatus
+    var midi: MIDIBarStatus? = nil
     let isRunning: Bool
     let mouse: MouseStatus
     let sampler: StatusBarSampler
@@ -206,6 +246,9 @@ struct StatusBarRow: View {
                 if detail.showsSoundAndMouse {
                     StatusSeparator()
                     AudioItem(status: audio, showsRate: detail.showsSampleRate)
+                    if let midi {
+                        MIDIItem(status: midi, sampler: sampler)
+                    }
                     StatusSeparator()
                     if detail.showsLocks {
                         LockItem(legend: "CAPS", lamp: .capsLock, name: "Caps Lock",
@@ -627,6 +670,59 @@ struct AudioItem: View {
     }
 }
 
+/// The MIDI boards' synthesizer: its lamp lights while MIDI plays; dimmed
+/// while no SoundFont is chosen, with a warning badge while the SoundFont
+/// cannot be used. A click opens Settings > Devices, where the SoundFont is
+/// chosen.
+struct MIDIItem: View {
+    let status: MIDIBarStatus
+    let sampler: StatusBarSampler
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button {
+            SettingsRouter.shared.selection = .devices
+            openSettings()
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "pianokeys")
+                    .opacity(status.state == .none ? 0.45 : 1)
+                    // Over the keys' corner, so that the item keeps its width.
+                    .overlay(alignment: .bottomTrailing) {
+                        if status.state == .problem {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.black, .yellow)
+                                .font(.system(size: 8, weight: .bold))
+                                .offset(x: 3, y: 3)
+                        }
+                    }
+                SampledLamp(lamp: .midi, sampler: sampler)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(description.joined(separator: "\n"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("MIDI")
+        .accessibilityValue(Text(description.joined(separator: ", ")))
+    }
+
+    /// The state, the SoundFont's title and the problem.
+    private var description: [String] {
+        switch status.state {
+        case .none:
+            [String(localized: "No SoundFont chosen: MIDI is silent")]
+        case .loaded:
+            [String(localized: "MIDI activity"), status.name].compactMap { $0 }
+        case .problem:
+            [String(localized: "MIDI is silent"), status.problem, status.name].compactMap { $0 }
+        }
+    }
+}
+
 /// A keyboard lock lamp with the key's legend (PC-98 key legends stay
 /// untranslated).
 struct LockItem: View {
@@ -705,6 +801,7 @@ struct MouseItem: View {
 private struct StatusBarPreview: View {
     enum Scenario {
         case idle, mouseCaptured, notice, warning, longWarning, hardDiskWarning, allLamps, resetPending
+        case midiNone, midiPlaying, midiProblem
     }
 
     let scenario: Scenario
@@ -775,13 +872,25 @@ private struct StatusBarPreview: View {
             return StatusBarContent(message: pending, floppies: twoDrives, cd: nil, audio: audio, isRunning: true,
                                     mouse: MouseStatus(isCaptured: false, clickToCapture: true),
                                     sampler: StatusBarSampler(speedPercent: 100, framesPerSecond: 56.4))
+        case .midiNone, .midiPlaying, .midiProblem:
+            let midi = switch scenario {
+            case .midiNone: MIDIBarStatus(state: .none)
+            case .midiPlaying: MIDIBarStatus(state: .loaded, name: "Neiro Sine")
+            default: MIDIBarStatus(state: .problem, name: "Instruments.sf2",
+                                   problem: String(localized: "The SoundFont file was moved or deleted. Choose it again where it is now."))
+            }
+            return StatusBarContent(message: nil, floppies: twoDrives, cd: CDStatus(name: nil), audio: audio, midi: midi,
+                                    isRunning: true, mouse: MouseStatus(isCaptured: false, clickToCapture: true),
+                                    sampler: StatusBarSampler(midiLamp: scenario == .midiPlaying, speedPercent: 100,
+                                                              framesPerSecond: 56.4))
         case .allLamps:
             let four = (0..<4).map { FloppyStatus(drive: $0, name: "Disk \($0 + 1).d88") }
             return StatusBarContent(message: nil, floppies: four, cd: CDStatus(name: "Data.iso"),
                                     audio: AudioStatus(sampleRate: 48_000, isMuted: true, isUnavailable: false),
+                                    midi: MIDIBarStatus(state: .loaded, name: "Neiro Sine"),
                                     isRunning: true, mouse: MouseStatus(isCaptured: true, clickToCapture: true),
                                     sampler: StatusBarSampler(floppyLamps: 0b1111, hardDiskLamp: true, cdLamp: true,
-                                                              speedPercent: 100, framesPerSecond: 56.4,
+                                                              midiLamp: true, speedPercent: 100, framesPerSecond: 56.4,
                                                               capsLock: true, kanaLock: true, keyLocks: [.shift, .grph]))
         }
     }
@@ -833,4 +942,16 @@ private struct StatusBarPreview: View {
 
 #Preview("Actual Size, Notice") {
     StatusBarPreview(scenario: .notice, width: 640)
+}
+
+#Preview("Actual Size, MIDI Without SoundFont") {
+    StatusBarPreview(scenario: .midiNone, width: 640)
+}
+
+#Preview("MIDI Playing") {
+    StatusBarPreview(scenario: .midiPlaying)
+}
+
+#Preview("Actual Size, MIDI SoundFont Problem") {
+    StatusBarPreview(scenario: .midiProblem, width: 640)
 }

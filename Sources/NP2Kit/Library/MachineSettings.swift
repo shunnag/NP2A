@@ -188,16 +188,6 @@ public struct MachineSettings: Sendable, Equatable {
     /// its FM plays about 0.6 % (10 cents) flat.
     public static let sampleRateChoices: [UInt32] = [11_025, 22_050, 44_100, 48_000, 88_200, 96_000]
 
-    /// The offered sample rate nearest to rate (the higher one of two as
-    /// near), for SampleHz values the Settings window does not offer.
-    public static func nearestSampleRateChoice(to rate: UInt32) -> UInt32 {
-        sampleRateChoices.min { a, b in
-            let da = a > rate ? a - rate : rate - a
-            let db = b > rate ? b - rate : rate - b
-            return da != db ? da < db : a > b
-        } ?? 44_100
-    }
-
     /// CPU clock in MHz.
     public var cpuMHz: Double { Double(baseClock.rawValue) * Double(multiplier) / 1_000_000 }
 
@@ -251,10 +241,7 @@ public struct MachineSettings: Sendable, Equatable {
         }
     }
 
-    /// The values in the core's formats, without the keys the other machine
-    /// type's core has and this one's lacks (the PC-9801 machine's IDE unit
-    /// types and game port). In the PC-9821 machine type, whose core has
-    /// every key either has, nothing is left out, as before there were two.
+    /// The values supported by this core, in its formats.
     public var values: [String: String] {
         var v: [String: String] = [
             "pc_model": model.rawValue,
@@ -312,6 +299,14 @@ public struct MachineSettings: Sendable, Equatable {
     public subscript(text key: String) -> String {
         get { text(of: key) ?? "" }
         set { setText(newValue, of: key) }
+    }
+
+    /// The PC-9821 IDE controller needs DIP switch SW2-6 to be off
+    /// (a set bit in the saved switch bank, pccore_set).
+    public var ideEnabled: Bool {
+        guard kind == .pc9821 else { return false }
+        let bytes = self[bytes: "DIPswtch"]
+        return bytes.count > 1 && bytes[1] & 0x20 != 0
     }
 
     /// DIP switch SW3-8 (DIPswtch byte 2, bit 7), which selects the V30

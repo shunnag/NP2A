@@ -23,13 +23,26 @@ struct MachinePane: View {
             // Outside the settings, which wait for the machine: the machine
             // type can be changed after a failed start too.
             MachineTypeSection(model: model)
-            Group {
-            Section {
-                Picker("Model", selection: $editor.settings.model) {
-                    Text("PC-9801VX").tag(PC98Model.vx)
-                    Text("PC-9801VM").tag(PC98Model.vm)
-                    Text("EPSON PC-286/386").tag(PC98Model.epson)
-                }
+            machineSettings
+                .disabled(!editor.isLoaded)
+        }
+        .formStyle(.grouped)
+        .safeAreaBar(edge: .bottom) {
+            SettingsPaneFooter(pane: .machine, model: model, editor: editor,
+                               resetMessage: "Changes take effect when the machine is reset.",
+                               restoreMessage: "The changes take effect when the machine is reset. The machine's clock is then set to the Mac's date and time again.")
+        }
+        .modifier(SettingsPaneHeight())
+        // The running clock, again when the mode or the offset changes
+        // and after a reset (which applies the offset).
+        .task(id: "\(editor.isLoaded) \(editor.settings[bool: "calendar"]) \(editor.settings[number: "CAL_VOFS"]) \(model.resetCount)") {
+            await loadCalendar()
+        }
+    }
+
+    private var machineSettings: some View {
+        Group {
+            Section("CPU and memory", scope: .machine(editor.kind)) {
                 if catalog.cpuPresets.isEmpty {
                     // The PC-9801 machine: the 80286, or the V30 that DIP
                     // switch SW3-8 selects (MachineSettings.selectsV30) [D9];
@@ -37,12 +50,9 @@ struct MachinePane: View {
                     // (The same label as the PC-9821 machine's CPU type.)
                     Picker("CPU type", selection: $editor.settings.selectsV30) {
                         Text("Intel 80286").tag(false)
-                        Text("NEC V30 (untested)").tag(true)
+                        Text("NEC V30").tag(true)
                     }
-                    if editor.settings.selectsV30 {
-                        MachineTypeNote("NP2A has not been tested with the V30. With the V30 there is no extended memory (DIP switch SW3-8).",
-                                        symbol: "exclamationmark.triangle")
-                    }
+                    .settingsHelp(Text("With the V30 there is no extended memory (DIP switch SW3-8)."))
                 } else {
                     Picker("CPU type", selection: cpuPresetBinding) {
                         ForEach(Array(catalog.cpuPresets.enumerated()), id: \.offset) { index, name in
@@ -66,52 +76,55 @@ struct MachinePane: View {
                     Text(editor.settings.cpuMHz.formatted(.number.precision(.fractionLength(2))) + " MHz")
                         .monospacedDigit()
                 }
-                Picker("FPU", selection: $editor.settings.fpu) {
-                    // Types this build does not include are shown but cannot
-                    // be chosen.
-                    ForEach(FPUType.allCases, id: \.self) { fpu in
-                        Text(fpu.isAvailable ? fpuName(fpu) : String(localized: "\(fpuName(fpu)) (not included in this build)"))
-                            .tag(fpu)
-                            .selectionDisabled(!fpu.isAvailable)
-                    }
-                }
-                .unavailableRow(catalog.fpuTypes.isEmpty)
                 if catalog.fpuTypes.isEmpty {
-                    MachineTypeNote("Only PC-9821 mode has an FPU.")
-                }
-                Picker("Memory", selection: $editor.settings.memoryMB) {
-                    ForEach(memoryChoices, id: \.self) { mb in
-                        // Sizes the machine type's core does not take are
-                        // shown but cannot be chosen.
-                        if catalog.valueAvailability(mb, for: "ExMemory") == .available {
-                            Text(memoryLabel(mb)).tag(mb)
-                        } else {
-                            Text("\(memoryLabel(mb)) (PC-9821 mode only)").tag(mb)
-                                .selectionDisabled(true)
+                    LockedSetting("FPU", mode: .pc9821)
+                } else {
+                    Picker("FPU", selection: $editor.settings.fpu) {
+                        ForEach(FPUType.allCases, id: \.self) { fpu in
+                            Text(fpu.isAvailable ? fpuName(fpu) : String(localized: "\(fpuName(fpu)) (not included in this build)"))
+                                .tag(fpu)
+                                .selectionDisabled(!fpu.isAvailable)
                         }
                     }
                 }
-                .unavailableRow(editor.settings.selectsV30,
-                                help: Text("With the V30 the machine has no extended memory."))
+                if editor.settings.selectsV30 {
+                    LabeledContent("Memory") { Text("640 KB").foregroundStyle(.secondary) }
+                        .settingsHelp(Text("The V30 uses only 640 KB. Your extended memory setting is kept for the other CPU."))
+                } else {
+                    Picker("Memory", selection: $editor.settings.memoryMB) {
+                        ForEach(memoryChoices, id: \.self) { mb in
+                            if catalog.valueAvailability(mb, for: "ExMemory") == .available {
+                                Text(memoryLabel(mb)).tag(mb)
+                            } else {
+                                Text("\(memoryLabel(mb)) (PC-9821 mode only)").tag(mb)
+                                    .selectionDisabled(true)
+                            }
+                        }
+                    }
+                }
             }
-            Section("Start-up") {
+            Section("Start-up", scope: .machine(editor.kind)) {
+                Picker("Compatibility model", selection: $editor.settings.model) {
+                    Text("PC-9801VX").tag(PC98Model.vx)
+                    Text("PC-9801VM").tag(PC98Model.vm)
+                    Text("EPSON PC-286/386").tag(PC98Model.epson)
+                }
+                .settingsHelp(Text("The model sets compatibility within the current mode. Choosing PC-9801VX or PC-9801VM here does not change machine mode."))
                 Toggle("Run the BIOS start-up test (ITF)", isOn: editor.bool("ITF_WORK"))
                 Toggle("Fast memory check", isOn: fastMemoryCheck)
                     .dependentRow(on: "Run the BIOS start-up test (ITF)", isOn: editor.settings[bool: "ITF_WORK"])
-                // Shown off where the core never reads SYSIOMSK (PC-9801
-                // mode), whatever value is stored.
-                Toggle("Always use 16-bit I/O port addressing (PC-9821)",
-                       isOn: catalog.availability(of: "SYSIOMSK") == .live ? ioDecoding : .constant(false))
-                    .unavailableRow(catalog.availability(of: "SYSIOMSK") != .live)
-                if catalog.availability(of: "SYSIOMSK") != .live {
-                    MachineTypeNote("Only PC-9821 mode uses this.")
-                } else if !ioDecodingIsClear {
-                    Text("I/O port mask \(hexLabel(editor.settings[number: "SYSIOMSK"])) (Advanced)")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                if catalog.availability(of: "SYSIOMSK") == .live {
+                    Toggle("Always use 16-bit I/O port addressing", isOn: ioDecoding)
+                    if !ioDecodingIsClear {
+                        Text("I/O port mask \(hexLabel(editor.settings[number: "SYSIOMSK"])) (Advanced)")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    LockedSetting("Always use 16-bit I/O port addressing", mode: .pc9821)
                 }
             }
-            Section {
+            Section("Calendar", scope: .machine(editor.kind)) {
                 Picker("Calendar", selection: editor.bool("calendar")) {
                     Text("The Mac's date and time").tag(true)
                     Text("A date and time of its own").tag(false)
@@ -125,15 +138,10 @@ struct MachinePane: View {
                 }
                 .unavailableRow(editor.settings[bool: "calendar"],
                                 help: Text("Choose “\(String(localized: "A date and time of its own"))” to change this."))
-            } header: {
-                Text("Calendar")
-            } footer: {
-                Text("The machine's clock runs on from the date and time you set.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
-            Section("PCI") {
-                Group {
+            .settingsHelp(Text("The machine's clock runs on from the date and time you set."))
+            if hasPCI {
+                Section("PCI", scope: .machine(editor.kind)) {
                     Toggle("PCI bus", isOn: editor.bool("USE98PCI"))
                     Picker("PCI chipset", selection: editor.number("PCI_PCMC")) {
                         Text("Intel 82434LX").tag(0)
@@ -144,25 +152,9 @@ struct MachinePane: View {
                     Toggle("Use BIOS32 (not recommended)", isOn: editor.bool("P_BIOS32"))
                         .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
                 }
-                .unavailableRow(!hasPCI)
-                if !hasPCI {
-                    MachineTypeNote("Only PC-9821 mode has a PCI bus.")
-                }
+            } else {
+                Section { LockedSetting("PCI bus", mode: .pc9821) }
             }
-            }
-            .disabled(!editor.isLoaded)
-        }
-        .formStyle(.grouped)
-        .safeAreaBar(edge: .bottom) {
-            SettingsPaneFooter(pane: .machine, model: model, editor: editor,
-                               resetMessage: "Changes take effect when the machine is reset.",
-                               restoreMessage: "The changes take effect when the machine is reset. The machine's clock is then set to the Mac's date and time again.")
-        }
-        .modifier(SettingsPaneHeight())
-        // The running clock, again when the mode or the offset changes
-        // and after a reset (which applies the offset).
-        .task(id: "\(editor.settings[bool: "calendar"]) \(editor.settings[number: "CAL_VOFS"]) \(model.resetCount)") {
-            await loadCalendar()
         }
     }
 
@@ -226,7 +218,8 @@ struct MachinePane: View {
     }()
 
     private func loadCalendar() async {
-        guard let value = try? await model.session.calendar() else { return }
+        guard editor.isLoaded, model.session.kind == editor.kind,
+              let value = try? await model.session.calendar(), !Task.isCancelled else { return }
         let components = DateComponents(year: value.year, month: value.month, day: value.day,
                                         hour: value.hour, minute: value.minute, second: value.second)
         if let date = Calendar(identifier: .gregorian).date(from: components) {
@@ -265,6 +258,7 @@ struct MachinePane: View {
 
     private func memoryLabel(_ mb: Int) -> String {
         // 640 KB of main memory plus the extended memory.
+        if mb == 0 { return String(localized: "640 KB") }
         let total = Double(mb) + 0.6
         return total.formatted(.number.precision(.fractionLength(1))) + " MB"
     }

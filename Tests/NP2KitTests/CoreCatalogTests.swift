@@ -102,6 +102,120 @@ import Testing
         }
     }
 
+    /// SW2-6 is inverted on screen. It never turns SASI into IDE.
+    @Test(arguments: CoreKind.allCases) func ideControllerSwitch(kind: CoreKind) throws {
+        var settings = CoreCatalog(kind).defaults
+        #expect(settings.ideEnabled == (kind == .pc9821))
+        var switches = settings[bytes: "DIPswtch"]
+        try #require(switches.count == 3)
+        switches[1] &= ~0x20
+        settings[bytes: "DIPswtch"] = switches
+        #expect(!settings.ideEnabled)
+        switches[1] |= 0x20
+        settings[bytes: "DIPswtch"] = switches
+        #expect(settings.ideEnabled == (kind == .pc9821))
+    }
+
+    /// A mixed pane can restore one side without writing the other. The
+    /// output volume is shared, the audio buffer belongs to the machine.
+    @MainActor
+    @Test(arguments: CoreKind.allCases) func restoreByScope(kind: CoreKind) {
+        let store = MemoryPreferenceStore()
+        let preferences = AppPreferences(store: store)
+        preferences.machineMode = kind
+        preferences.volume = 0.25
+        preferences.resume = true
+        var settings = MachineSettings(kind: kind)
+        settings.bufferMilliseconds = settings.bufferMilliseconds == 80 ? 100 : 80
+        settings[text: "fontfile"] = "/font.bmp"
+        let edited = settings
+        let pane = SettingsPane.sound
+        #expect(!pane.isAtDefaults(settings, preferences, scope: .shared))
+        #expect(!pane.isAtDefaults(settings, preferences, scope: .machine))
+        #expect(!pane.restoreTakesEffectAtReset(settings, scope: .shared))
+        #expect(pane.restoreTakesEffectAtReset(settings, scope: .machine))
+
+        pane.restoreDefaults(&settings, preferences, scope: .shared)
+        #expect(settings == edited)
+        #expect(pane.isAtDefaults(settings, preferences, scope: .shared))
+        #expect(!pane.isAtDefaults(settings, preferences))
+        #expect(AppPreferences(store: store).volume == AppPreferences.defaults.volume)
+
+        preferences.volume = 0.25
+        pane.restoreDefaults(&settings, preferences, scope: .machine)
+        #expect(pane.isAtDefaults(settings, preferences, scope: .machine))
+        #expect(!pane.isAtDefaults(settings, preferences))
+        #expect(settings.bufferMilliseconds == CoreCatalog(kind).defaults.bufferMilliseconds)
+        #expect(settings[text: "fontfile"] == "/font.bmp")
+        #expect(AppPreferences(store: store).volume == 0.25)
+
+        pane.restoreDefaults(&settings, preferences)
+        #expect(pane.isAtDefaults(settings, preferences))
+        #expect(preferences.machineMode == kind)
+        #expect(preferences.resume)
+    }
+
+    /// On Drives the only shared option is remounting floppies. The
+    /// PC-9801 edits its floppy hardware, the PC-9821 its IDE units.
+    @MainActor
+    @Test(arguments: CoreKind.allCases) func restoreDriveSettings(kind: CoreKind) {
+        let pane = SettingsPane.drives
+        let preferences = AppPreferences(store: MemoryPreferenceStore())
+        preferences.machineMode = kind
+        preferences.remountFloppies.toggle()
+        let defaults = CoreCatalog(kind).defaults
+        var settings = defaults
+        switch kind {
+        case .pc9801: settings[bool: "USE144FD"].toggle()
+        case .pc9821: settings.ideTypes[0] = .cdrom
+        }
+        let edited = settings
+        pane.restoreDefaults(&settings, preferences, scope: .shared)
+        #expect(settings == edited)
+        #expect(preferences.remountFloppies == AppPreferences.defaults.remountFloppies)
+        #expect(pane.restoreTakesEffectAtReset(settings, scope: .machine))
+        preferences.remountFloppies.toggle()
+        pane.restoreDefaults(&settings, preferences, scope: .machine)
+        #expect(settings == defaults)
+        #expect(preferences.remountFloppies != AppPreferences.defaults.remountFloppies)
+        #expect(preferences.machineMode == kind)
+    }
+
+    /// An imported ini can contain non-default values behind locks. No
+    /// restore action should touch them or offer to reset the machine for
+    /// them, even if the same pane has other, editable values to restore.
+    @MainActor
+    @Test(arguments: CoreKind.allCases) func restorePreservesLockedSettings(kind: CoreKind) throws {
+        let catalog = CoreCatalog(kind)
+        let preferences = AppPreferences(store: MemoryPreferenceStore())
+        preferences.machineMode = kind
+        let unused = catalog.keys.filter { catalog.availability(of: $0) == .unused }
+        var saved = catalog.defaults
+        for key in unused {
+            let original = try #require(saved[value: key], "\(key)")
+            let replacement: String = try #require(SettingValue.alternative(to: original, for: key, kind: kind), "\(key)")
+            saved[value: key] = replacement
+        }
+        #expect(saved.keysDifferingFromDefaults(unused) == unused)
+        for pane in SettingsPane.allCases {
+            let live = pane.coreKeys.filter { catalog.availability(of: $0) == .live && !SettingsPane.keptKeys.contains($0) }
+            var edited = saved
+            for key in live {
+                let original = try #require(edited[value: key], "\(key)")
+                let replacement: String = try #require(SettingValue.alternative(to: original, for: key, kind: kind), "\(key)")
+                edited[value: key] = replacement
+            }
+            for scope in [SettingsPane.RestoreScope.shared, .machine, .all] {
+                #expect(pane.isAtDefaults(saved, preferences, scope: scope), "\(pane) \(scope)")
+                #expect(!pane.restoreTakesEffectAtReset(saved, scope: scope), "\(pane) \(scope)")
+                var result = edited
+                pane.restoreDefaults(&result, preferences, scope: scope)
+                #expect(result.changes(from: scope == .shared ? edited : saved).map(\.key).isEmpty, "\(pane) \(scope)")
+                #expect(preferences.machineMode == kind)
+            }
+        }
+    }
+
     /// Keys in any case, as the core's ini reader matches them.
     @Test func keySpellings() {
         let pc9801 = CoreCatalog(.pc9801)

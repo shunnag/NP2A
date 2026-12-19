@@ -18,7 +18,7 @@ struct InputPane: View {
     var body: some View {
         @Bindable var preferences = model.preferences
         Form {
-            Section("Keyboard") {
+            Section("Keyboard", scope: .shared) {
                 Picker("Keyboard layout", selection: $preferences.keyboardLayout) {
                     Text("Automatic (\(layoutName(MacKeyboardLayout.current())))").tag(LayoutPreference.automatic)
                     Text("Japanese (JIS)").tag(LayoutPreference.jis)
@@ -35,52 +35,24 @@ struct InputPane: View {
                     }
                 }
                 Toggle("Page Up is ROLL DOWN, Page Down is ROLL UP", isOn: $preferences.swapPageKeys)
-                Text("Option is GRPH. F11–F15 are vf1–vf5. Use Machine > Send Key for keys your keyboard lacks.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
-            Section {
-                Toggle(isOn: editor.bit("XSHIFT", 1)) {
-                    Text("SHIFT locks when pressed")
-                    Text("The right Shift key only, as on NP2kai for Windows.")
-                }
-                Toggle("CTRL locks when pressed", isOn: editor.bit("XSHIFT", 2))
-                Toggle("GRPH locks when pressed", isOn: editor.bit("XSHIFT", 4))
-                Picker("Keys as a joystick", selection: editor.number("KEY_MODE")) {
-                    Text("Off").tag(0)
-                    Text("Joystick 1").tag(1)
-                    Text("Joystick 2").tag(2)
-                }
-            } header: {
-                Text("PC-98 keyboard")
-            } footer: {
-                Text("As a joystick, the arrow keys and keypad 8, 4, 6 and 2 move the stick; Z and Return are button 1, X and Space button 2. Also in the Machine menu.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            .disabled(!editor.isLoaded)
-            Section("Mouse") {
+            .settingsHelp(Text("Option is GRPH. F11–F15 are vf1–vf5. Use Machine > Send Key for keys your keyboard lacks."))
+            Section("Mouse", scope: .shared) {
                 LabeledContent("Speed") {
                     Slider(value: $preferences.mouseSpeed, in: 0.25...4)
                 }
-                Toggle("Click the screen to capture the mouse", isOn: $preferences.clickToCapture)
-                Toggle("Limit the mouse's top speed", isOn: editor.bool("SLOWMOUS"))
-                    .disabled(!editor.isLoaded)
-                Toggle("Rapid fire for the mouse buttons", isOn: editor.bool("MS_RAPID"))
-                    .disabled(!editor.isLoaded)
+                Toggle("Click the screen to capture the mouse", isOn: Bindable(model).clickToCapture)
+                    .settingsHelp(Text("The pointer button in the toolbar changes this setting. Press ⇧⌘M to capture or release the mouse at any time."))
                 Picker("Scroll wheel", selection: $preferences.wheelAction) {
                     wheelChoices
                 }
                 Picker("Scroll wheel with Control or Shift", selection: $preferences.modifiedWheelAction) {
                     wheelChoices
                 }
-            }
-            Section {
                 Toggle("Move the PC-98 pointer without capturing the mouse", isOn: .constant(false))
                     .unsupportedRow()
-                UnsupportedNote()
             }
-            Section("Game controller") {
+            Section("Game controller", scope: .shared) {
                 Picker("Controller", selection: $preferences.gamepadMode) {
                     Text("Off").tag(GamepadMode.off)
                     Text("Joystick port").tag(GamepadMode.joystick)
@@ -89,27 +61,42 @@ struct InputPane: View {
                 LabeledContent("Connected") {
                     Text(model.gamepad.controllerName ?? String(localized: "None"))
                 }
-                Group {
-                    Toggle("Swap the joystick buttons", isOn: editor.bool("btn_MODE"))
-                    Toggle("Rapid fire for the joystick buttons", isOn: editor.bool("btnRAPID"))
-                    Group {
-                        Toggle("Game port of the sound board (Sound Blaster 16, PC-9801-118)", isOn: $editor.settings.gamePort)
-                        Toggle("Analog stick", isOn: editor.bool("ANLG_JOY"))
-                            .dependentRow(on: "Game port of the sound board (Sound Blaster 16, PC-9801-118)",
-                                          isOn: editor.settings.gamePort)
-                    }
-                    .unavailableRow(editor.catalog.availability(of: "GAMEPORT") != .live)
-                    if editor.catalog.availability(of: "GAMEPORT") != .live {
-                        MachineTypeNote("Only PC-9821 mode has the sound board's game port.")
-                    }
-                }
-                .disabled(!editor.isLoaded)
-            }
-            Section {
                 Button("Button Mapping…") { showButtonMapping = true }
                     .unavailableRow(preferences.gamepadMode == .off,
                                     help: Text("Set “\(String(localized: "Controller"))” to something other than “\(String(localized: "Off"))” to change this."))
             }
+            Section("PC-98 keyboard", scope: .machine(editor.kind)) {
+                Toggle("SHIFT locks when pressed", isOn: editor.bit("XSHIFT", 1))
+                    .settingsHelp(Text("The right Shift key only, as on NP2kai for Windows."))
+                Toggle("CTRL locks when pressed", isOn: editor.bit("XSHIFT", 2))
+                Toggle("GRPH locks when pressed", isOn: editor.bit("XSHIFT", 4))
+                Picker("Keys as a joystick", selection: editor.number("KEY_MODE")) {
+                    Text("Off").tag(0)
+                    Text("Joystick 1").tag(1)
+                    Text("Joystick 2").tag(2)
+                }
+                .settingsHelp(Text("As a joystick, the arrow keys and keypad 8, 4, 6 and 2 move the stick; Z and Return are button 1, X and Space button 2. Also in the Machine menu."))
+            }
+            .disabled(!editor.isLoaded)
+            Section("PC-98 mouse", scope: .machine(editor.kind)) {
+                Toggle("Limit the mouse's top speed", isOn: editor.bool("SLOWMOUS"))
+                Toggle("Rapid fire for the mouse buttons", isOn: editor.bool("MS_RAPID"))
+            }
+            .disabled(!editor.isLoaded)
+            Section("Joystick", scope: .machine(editor.kind)) {
+                Toggle("Swap the joystick buttons", isOn: editor.bool("btn_MODE"))
+                Toggle("Rapid fire for the joystick buttons", isOn: editor.bool("btnRAPID"))
+                if editor.catalog.availability(of: "GAMEPORT") == .live {
+                    Toggle("Sound board game port", isOn: $editor.settings.gamePort)
+                        .settingsHelp(Text("Game port of the sound board (Sound Blaster 16, PC-9801-118)"))
+                    Toggle("Analog stick", isOn: editor.bool("ANLG_JOY"))
+                        .dependentRow(on: "Sound board game port", isOn: editor.settings.gamePort)
+                } else {
+                    LockedSetting("Sound board game port", mode: .pc9821)
+                    LockedSetting("Analog stick", mode: .pc9821)
+                }
+            }
+            .disabled(!editor.isLoaded)
         }
         .formStyle(.grouped)
         .safeAreaBar(edge: .bottom) {
@@ -121,7 +108,6 @@ struct InputPane: View {
         .onChange(of: preferences.f12Key) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.swapPageKeys) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.mouseSpeed) { _, _ in model.applyPreferences() }
-        .onChange(of: preferences.clickToCapture) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.wheelAction) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.modifiedWheelAction) { _, _ in model.applyPreferences() }
         .onChange(of: preferences.gamepadMode) { _, _ in model.applyPreferences() }

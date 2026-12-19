@@ -63,13 +63,19 @@ struct SettingsView: View {
                     .settingsPane(.advanced)
             }
         }
+        // Discard a previous machine's open sheets, confirmations and
+        // partially typed values. Keep the selected tab and search text.
+        .id(editor.kind)
+        .disabled(model.isSwitchingMachineType)
         .scenePadding()
         .frame(width: 680)
         .background(SettingsWindowObserver())
         // The guest changes some settings (the DIP and memory switches, the
         // calendar offset), and the menus others: read them again whenever
         // the window opens.
-        .task { await model.reloadSettings() }
+        .task {
+            if await model.commitSettings() { await model.reloadSettings() }
+        }
         .onChange(of: editor.settings) { _, _ in
             Task { await model.commitSettings() }
         }
@@ -156,27 +162,34 @@ struct SettingsPaneFooter: View {
     var restoreMessage: LocalizedStringResource?
     /// Ask before restoring even if nothing that waits for a reset changes.
     var alwaysConfirm = false
-    /// Show the reset notice only while a change of the pane waits for a
-    /// reset (the General pane's font, whose section says that it changes
-    /// at a reset), not as a standing line with a disabled button.
-    var resetNoticeOnlyWhenPending = false
     @State private var confirmRestore = false
+    @State private var restoreScope = SettingsPane.RestoreScope.machine
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
-            if !pane.resetKeys.isEmpty && (!resetNoticeOnlyWhenPending || resetPending) {
+            if resetPending {
                 ResetNotice(model: model, message: resetMessage)
             }
-            Button("Restore Defaults") {
-                // Ask first only if a setting that takes effect at a reset
-                // changes.
-                if alwaysConfirm || pane.restoreTakesEffectAtReset(editor.settings) {
-                    confirmRestore = true
+            HStack {
+                MachineTypeItem(name: editor.kind.displayName)
+                Spacer()
+                if pane.preferenceKeys.isEmpty {
+                    Button("Restore Defaults") { requestRestore(.machine) }
+                        .disabled(!canRestore(.machine))
+                        .help(SettingsScope.machine(editor.kind).help)
                 } else {
-                    restore()
+                    Menu("Restore Defaults") {
+                        restoreItem(.shared, label: .shared)
+                        restoreItem(.machine, label: .machine(editor.kind))
+                        Divider()
+                        Button("Entire Pane") { requestRestore(.all) }
+                            .disabled(!canRestore(.all))
+                    }
+                    .fixedSize()
+                    .disabled(!canRestore(.machine) && !canRestore(.shared))
+                    .help("Choose which settings to restore in this pane.")
                 }
             }
-            .disabled(!editor.isLoaded && !pane.coreKeys.isEmpty || pane.isAtDefaults(editor.settings, model.preferences))
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.horizontal, 20)
@@ -189,27 +202,82 @@ struct SettingsPaneFooter: View {
         // A short title, so that it does not wrap in the alert's narrow
         // width; the message names the pane.
         .confirmationDialog("Restore Defaults?", isPresented: $confirmRestore) {
-            Button("Restore Defaults", role: .destructive) { restore() }
+            Button("Restore Defaults", role: .destructive) { restore(restoreScope) }
             Button("Cancel", role: .cancel) {}
                 .keyboardShortcut(.defaultAction)
         } message: {
-            let more = String(localized: restoreMessage ?? "Some changes take effect when the machine is reset.")
-            Text(String(localized: "The \(pane.title) settings return to their defaults. \(more)",
-                        comment: "Restore Defaults confirmation: the pane's name, then what else happens"))
+            Text(confirmationMessage)
         }
     }
 
-    /// Whether a change of one of the pane's settings waits for a reset.
-    private var resetPending: Bool {
-        !Set(pane.resetKeys).isDisjoint(with: model.pendingResetChanges)
+    private func restoreItem(_ scope: SettingsPane.RestoreScope, label: SettingsScope) -> some View {
+        Button {
+            requestRestore(scope)
+        } label: {
+            Label(label.title, systemImage: label.symbol)
+        }
+        .disabled(!canRestore(scope))
     }
 
-    private func restore() {
-        editor.restoreDefaults(pane, preferences: model.preferences)
-        model.applyPreferences()
-        if pane == .general {
-            model.useROMFolderFont()
+    private func canRestore(_ scope: SettingsPane.RestoreScope) -> Bool {
+        (scope == .shared || editor.isLoaded) && !pane.isAtDefaults(editor.settings, model.preferences, scope: scope)
+    }
+
+    private func requestRestore(_ scope: SettingsPane.RestoreScope) {
+        if alwaysConfirm || scope == .all || pane.restoreTakesEffectAtReset(editor.settings, scope: scope) {
+            restoreScope = scope
+            confirmRestore = true
+        } else {
+            restore(scope)
         }
+    }
+
+    private var confirmationMessage: String {
+        let target: String
+        switch restoreScope {
+        case .shared:
+            return String(localized: "Restore the shared settings in \(pane.title) for both modes?")
+        case .machine:
+            target = String(localized: "Only the \(editor.kind.displayName) settings in \(pane.title) will be restored.")
+        case .all:
+            target = String(localized: "Both the shared and \(editor.kind.displayName) settings in \(pane.title) will be restored.")
+        }
+        guard pane.restoreTakesEffectAtReset(editor.settings, scope: restoreScope) else { return target }
+        let more = String(localized: restoreMessage ?? "Some changes take effect when the machine is reset.")
+        return joinedSentences([target, more])
+    }
+
+    /// Show the reset offer on the panes affected by a change. An edit to
+    /// a different pane must not make a shared preference look pending.
+    var resetPending: Bool {
+        let pending = Set(model.pendingResetChanges)
+        guard !pending.isEmpty else { return false }
+        if !pending.isDisjoint(with: pane.resetKeys) { return true }
+        if pane == .advanced {
+            return !pending.isDisjoint(with: SettingsPane.advancedAlsoShows)
+        }
+        if pane == .drives, editor.catalog.hardDiskSlots.contains(where: { pending.contains("\($0)") }) {
+            return true
+        }
+        // The DIP switches live in Advanced. Only two bits also affect
+        // controls elsewhere, for the CPU/memory and IDE respectively.
+        let tracker = model.resetTracker
+        guard pending.contains("DIPswtch"),
+              let value = tracker.guestEdits["DIPswtch"] ?? tracker.baseline["DIPswtch"] else { return false }
+        let before = MachineSettings(values: ["DIPswtch": value], kind: editor.kind)
+        switch pane {
+        case .machine: return before.selectsV30 != editor.applied.selectsV30
+        case .drives: return before.ideEnabled != editor.applied.ideEnabled
+        default: return false
+        }
+    }
+
+    private func restore(_ scope: SettingsPane.RestoreScope) {
+        guard canRestore(scope) else { return }
+        let resetFont = pane == .general && scope != .shared && !editor.settings[text: "fontfile"].isEmpty
+        editor.restoreDefaults(pane, preferences: model.preferences, scope: scope)
+        if scope != .machine { model.applyPreferences() }
+        if resetFont { model.useROMFolderFont() }
     }
 }
 
@@ -259,9 +327,8 @@ struct SettingsSheet<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(title)
+            SettingsHeader(title: Text(title), scope: preferences == nil ? .machine(editor.kind) : .shared)
                 .font(.headline)
-                .multilineTextAlignment(.center)
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
             Form {
@@ -308,18 +375,19 @@ extension EnvironmentValues {
 #endif
 
 /// Names of hard disk slots for people, numbered from 0 as NP2kai for
-/// Windows and the Hard Disk menu name them (IDE #0...#3, SCSI #0...#3; the
+/// Windows and the Hard Disk menu name them (SASI #0...#1 or IDE #0...#3, SCSI #0...#3; the
 /// np2a.ini keys IDE1TYPE...IDE4TYPE belong to IDE #0...#3), IDE units with
 /// their place on the two IDE channels.
 @MainActor
 enum DiskSlotName {
-    static func name(_ slot: DiskSlot) -> String {
-        switch slot {
+    static func name(_ slot: DiskSlot, machine: CoreKind) -> String {
+        guard machine == .pc9821 else { return DriveNames.slot(slot, machine: machine) }
+        return switch slot {
         case .ide(0): String(localized: "IDE #0 (Primary Master)")
         case .ide(1): String(localized: "IDE #1 (Primary Slave)")
         case .ide(2): String(localized: "IDE #2 (Secondary Master)")
         case .ide(3): String(localized: "IDE #3 (Secondary Slave)")
-        case .ide, .scsi: DriveNames.slot(slot)
+        case .ide, .scsi: DriveNames.slot(slot, machine: machine)
         }
     }
 }

@@ -237,6 +237,15 @@ public struct CoreCatalog: Sendable, Hashable {
     /// machine has none).
     public var hasCDDrive: Bool { kind == .pc9821 }
 
+    /// np2a_cd_drive reports the first connected CD unit. np2a_hdd_set
+    /// rejects *all* such units until reset, even when the next assignment
+    /// in the editor is already Hard Disk.
+    public func isCDUnit(_ unit: Int, cdDrive: Int?, settingsAtReset: [String: String]) -> Bool {
+        guard hasCDDrive, let first = cdDrive, DiskSlot.ideTypeKeys.indices.contains(unit) else { return false }
+        return unit == first || (unit > first &&
+            settingsAtReset[DiskSlot.ideTypeKeys[unit]] == String(IDEDeviceType.cdrom.rawValue))
+    }
+
     /// Whether the machine can use images of a kind at all: CD-ROM images
     /// need a CD-ROM drive.
     public func canUse(_ images: DiskImageKind) -> Bool {
@@ -251,7 +260,7 @@ public struct CoreCatalog: Sendable, Hashable {
     /// SCSI IDs 0-3. ideTypes: the IDE unit types (IDE1TYPE...), ignored by
     /// a machine without IDE units.
     public func hardDiskMenuEntries(ideTypes: [IDEDeviceType], cdDrive: Int?,
-                                    attached: Set<DiskSlot>) -> [HardDiskMenuEntry] {
+                                    attached: Set<DiskSlot>, settingsAtReset: [String: String] = [:]) -> [HardDiskMenuEntry] {
         let hasIDE = !ideTypeKeys.isEmpty
         var entries: [HardDiskMenuEntry] = []
         var scsi: [HardDiskMenuEntry] = []
@@ -262,6 +271,7 @@ public struct CoreCatalog: Sendable, Hashable {
             case .ide(let unit) where unit == cdDrive:
                 entries.append(.cd(unit: unit))
             case .ide(let unit):
+                guard !isCDUnit(unit, cdDrive: cdDrive, settingsAtReset: settingsAtReset) else { continue }
                 if (ideTypes.indices.contains(unit) && ideTypes[unit] == .hardDisk) || attached.contains(slot) {
                     entries.append(.hardDisk(slot))
                 }

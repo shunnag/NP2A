@@ -77,7 +77,8 @@ typedef struct NP2AAudioRenderStats {
 
 /**
  * Creates the source node that plays the active core's audio queue (silence
- * while there is none). format must be deinterleaved 32-bit float, two
+ * until the target queue level or 50 ms has accumulated, whichever comes
+ * first). format must be deinterleaved 32-bit float, two
  * channels, at the core's audio_sample_rate(). Only one node may be
  * rendering at a time (the callback uses a static scratch buffer and the
  * facade allows one consumer).

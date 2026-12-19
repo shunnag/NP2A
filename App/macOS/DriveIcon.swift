@@ -59,14 +59,15 @@ enum DriveIcon: Equatable {
         body.close()
         body.lineWidth = 1.3
         body.lineJoinStyle = .round
-        let shutter = NSRect(x: 5.5, y: top, width: 6.5, height: 5)
-        let slot = NSRect(x: 9.2, y: top + 1, width: 1.6, height: 3)
-        let label = NSRect(x: 4.5, y: 8.5, width: 9, height: bottom - 8.5)
+        let shutter = NSRect(x: 5.5, y: top, width: 7, height: 4.5)
+        let slot = NSRect(x: 9, y: top + 1, width: 1.5, height: 2.5)
+        // Leave a point above and below the digit inside the label's border.
+        let label = NSRect(x: 4.5, y: 7, width: 9, height: 9)
         let context = NSGraphicsContext.current
         if filled {
             body.fill()
             context?.compositingOperation = .destinationOut
-            NSBezierPath(rect: label.insetBy(dx: 0.9, dy: 0.9)).fill()
+            NSBezierPath(rect: label.insetBy(dx: 1, dy: 1)).fill()
             NSBezierPath(rect: slot).fill()
             context?.compositingOperation = .sourceOver
         } else {
@@ -80,10 +81,10 @@ enum DriveIcon: Equatable {
             labelOutline.stroke()
         }
         let text = NSAttributedString(string: "\(number)", attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .bold),
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 7, weight: .bold),
             .foregroundColor: NSColor.black,
         ])
         let size = text.size()
-        text.draw(at: NSPoint(x: label.midX - size.width / 2, y: label.midY - size.height / 2 + 0.3))
+        text.draw(at: NSPoint(x: label.midX - size.width / 2, y: label.midY - size.height / 2))
     }
 }

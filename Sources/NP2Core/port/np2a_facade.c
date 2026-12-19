@@ -38,6 +38,11 @@
 #include <wab/wab_rly.h>
 #if defined(SUPPORT_IDEIO)
 #include <cbus/ideio.h>
+#include <nevent.h>
+/* The pending CD is kept outside the saved machine, in fdd/sxsi.c. */
+extern char cdchange_flag;
+extern REG8 cdchange_drv;
+extern OEMCHAR cdchange_fname[MAX_PATH];
 #endif
 #include <io/iocore.h>
 #include <font/font.h>
@@ -65,10 +70,15 @@ BOOL np2a_initialized;
 UINT32 np2a_msgbox_count;
 
 static void clear_exit_requests(void);
+static void eject_all_floppies(void);
+static BOOL finish_floppy_changes(void);
+static void cancel_cd_change(void);
+static BOOL finish_cd_change(void);
 
 static BOOL s_save_settings;
 static UINT64 s_frames;
 static UINT64 s_frames_since_reset;
+static BOOL s_pending_read_only[NP2A_FDD_COUNT];
 static char s_base_dir[MAX_PATH];
 static char s_rom_dir[MAX_PATH];
 
@@ -318,30 +328,15 @@ static void apply_config(const np2a_config *config)
 	}
 }
 
-/*
- * SCSI IDs 4-7. Upstream's diskdrv_hddbind(), which pccore_reset() calls,
- * binds SCSI units 0-7 (SCSIHDD_MAX) from np2cfg.scsihdd, which has four
- * entries, so for units 4-7 it takes the np2cfg fields after the array
- * (fontfile, biospath, hdrvroot and the bytes after them) as image paths and
- * opens any of them that names an image. State files record units 4-7 too.
- * Only IDs 0-3 can be configured, so the facade disconnects 4-7 after
- * everything that binds units: initialisation, resets (the guest's own
- * resets and the CPU's reboot on panic happen inside pccore_exec(), so after
- * every frame) and state loads. np2a_port_msgbox() drops the open-error
- * messages for these units.
- *
- * This runs after pccore_reset() has returned, so the rest of that reset
- * still saw such a unit: if it was the only SCSI disk, pccore.hddif keeps
- * PCHDD_SCSI and the SCSI interface stays installed (without disks) until
- * the next reset. Avoiding the open itself would need a change to upstream's
- * diskdrv_hddbind().
- */
+/* diskdrv_hddbind() only binds the configured units (patch 0004). State
+   files can still contain all eight units, so disconnect any extras after
+   statsave_load_d(), which opens images independently of the configuration. */
 static void disconnect_phantom_scsi_units(void)
 {
 #if defined(SUPPORT_SCSI)
 	UINT i;
 
-	for (i = 4; i < SCSIHDD_MAX; i++) {
+	for (i = NELEMENTS(np2cfg.scsihdd); i < SCSIHDD_MAX; i++) {
 		const REG8 drv = (REG8)(SXSIDRV_SCSI + i);
 		SXSIDEV sxsi = sxsi_getptr(drv);
 
@@ -395,6 +390,11 @@ static void update_config(void)
 
 np2a_result np2a_initialize(const np2a_config *config)
 {
+	return np2a_initialize_with_soundfont(config, NULL);
+}
+
+np2a_result np2a_initialize_with_soundfont(const np2a_config *config, const char *soundfont)
+{
 	struct stat sb;
 	size_t len;
 
@@ -410,6 +410,13 @@ np2a_result np2a_initialize(const np2a_config *config)
 	if (np2a_initialized) {
 		return NP2A_ERROR_STATE;
 	}
+#if defined(NP2A_MIDI)
+	if ((soundfont != NULL) && (strlen(soundfont) >= sizeof(np2a_midicfg.sf2_file))) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+#else
+	(void)soundfont;
+#endif
 	len = strlen(config->base_dir);
 	if (len + 32 >= sizeof(s_base_dir)) {
 		return NP2A_ERROR_INVALID_ARGUMENT;
@@ -452,6 +459,13 @@ np2a_result np2a_initialize(const np2a_config *config)
 		np2a_ini_sanitize();
 	}
 	apply_config(config);
+#if defined(NP2A_MIDI)
+	/* commng_initialize opens this bank. Do not first load the other
+	   machine's stale path or allocate two copies of the same bank. */
+	if (soundfont != NULL) {
+		milstr_ncpy(np2a_midicfg.sf2_file, soundfont, sizeof(np2a_midicfg.sf2_file));
+	}
+#endif
 	/* An np2a.ini edited by hand can hold any SampleHz; the core would run
 	   without sound at a rate sound_create() rejects. */
 	apply_sample_rate_setting(44100);
@@ -489,7 +503,6 @@ np2a_result np2a_initialize(const np2a_config *config)
 	scrndraw_redraw();
 	pccore_reset();
 	np2a_sound_bind_host_streams();
-	disconnect_phantom_scsi_units();
 
 	s_frames = 0;
 	s_frames_since_reset = 0;
@@ -519,6 +532,10 @@ void np2a_terminate(void)
 #if defined(SUPPORT_WAB)
 	np2wab_shutdown();
 #endif
+	/* pccore_term ejects the media but not diskdrv's delayed insertions.
+	   Those static timers would run again in the next machine. */
+	eject_all_floppies();
+	cancel_cd_change();
 	pccore_term();
 	/* After pccore_term(): its sound_term() freed the synthesizers, and the
 	   boards' destructors have released their MIDI handles. */
@@ -568,13 +585,14 @@ void np2a_reset(void)
 	font_load(np2cfg.fontfile, TRUE, np2cfg.fontface);
 	pal_makelcdpal();
 	pal_makeskiptable();
+	finish_floppy_changes();
+	finish_cd_change();
 	pccore_reset();
 	np2a_sound_bind_host_streams();
 	/* The reset applied any pending DIP and memory switch edit. */
 	clear_pending_switches();
 	/* ... and does what a pending exit() waited for. */
 	np2a_exit_pending = FALSE;
-	disconnect_phantom_scsi_units();
 	np2a_sysmng_reset();
 	/* Frames queued before the reset may be at the old rate. */
 	np2a_sound_discard();
@@ -634,9 +652,9 @@ static void handle_exit_request(void)
 	}
 	np2a_exit_pending = FALSE;
 	keep_fmgen_off();
+	finish_cd_change();
 	pccore_reset();
 	np2a_sound_bind_host_streams();
-	disconnect_phantom_scsi_units();
 	np2a_sysmng_reset();
 	s_frames_since_reset = 0;
 	snprintf(text, sizeof(text), "exit(%d) at %s", s_exit_status, s_exit_where);
@@ -657,9 +675,16 @@ void np2a_run_frame(void)
 	np2a_clock_frame_begin();
 	/* The MIDI ports follow the SoundFont setting and the boards' state
 	   (a few tests when nothing changed). */
-	np2a_midi_sync();
+	np2a_midi_frame();
+#if defined(SUPPORT_IDEIO)
+	BOOL changing_disc = cdchange_flag;
+#endif
 	pccore_exec(TRUE);
-	disconnect_phantom_scsi_units();
+#if defined(SUPPORT_IDEIO)
+	if (changing_disc && !cdchange_flag && !sxsi_getfilename(cdchange_drv)) {
+		np2a_post_message(NP2A_MESSAGE_ERROR, "CD image file open error", "CD-ROM");
+	}
+#endif
 	clocks = np2a_clock_frame_end();
 	np2a_sound_drain(clocks);
 	np2a_sysmng_frame();
@@ -713,9 +738,11 @@ uint32_t np2a_audio_sample_rate(void)
 
 size_t np2a_audio_pull(int16_t *dst, size_t frames)
 {
-	if ((dst == NULL) || (frames == 0)) {
+	if (dst == NULL) {
 		return 0;
 	}
+	/* A zero-frame pull publishes the read position past discarded data
+	   while an output is accumulating its initial buffer. */
 	return np2a_sound_pull(dst, frames);
 }
 
@@ -731,23 +758,84 @@ size_t np2a_audio_capacity(void)
 
 /* ---- drives ------------------------------------------------------------- */
 
+static BOOL floppy_pending(REG8 drive)
+{
+	return !fdd_diskready(drive) && np2cfg.fddfile[drive][0] != '\0';
+}
+
+static void eject_floppy(REG8 drive)
+{
+	if (fdc.equip & (1 << drive)) {
+		diskdrv_setfdd(drive, NULL, 0);
+	} else {
+		fdd_eject(drive);
+		np2cfg.fddfile[drive][0] = '\0';
+	}
+	s_pending_read_only[drive] = FALSE;
+}
+
+static void eject_all_floppies(void)
+{
+	REG8 drive;
+	for (drive = 0; drive < NP2A_FDD_COUNT; drive++) {
+		if (fdd_diskready(drive) || floppy_pending(drive)) {
+			eject_floppy(drive);
+		}
+	}
+}
+
+/* diskdrv's disk-change timer is not part of a state file. Complete a
+   pending change before saving or rebooting, retaining write protection. */
+static BOOL finish_floppy_changes(void)
+{
+	REG8 drive;
+	BOOL ok = TRUE;
+	for (drive = 0; drive < NP2A_FDD_COUNT; drive++) {
+		if (floppy_pending(drive)) {
+			OEMCHAR path[MAX_PATH];
+			BOOL ro = s_pending_read_only[drive];
+			file_cpyname(path, np2cfg.fddfile[drive], NELEMENTS(path));
+			eject_floppy(drive);
+			diskdrv_readyfdd(drive, path, ro);
+			if (!fdd_diskready(drive)) {
+				/* Eject cancelled the timer, so diskdrv's delayed error
+				   callback will no longer report this failed change. */
+				char name[] = "FDD1";
+				name[3] += drive;
+				np2a_post_message(NP2A_MESSAGE_ERROR, "FD image file open error", name);
+				ok = FALSE;
+			}
+		}
+	}
+	return ok;
+}
+
 np2a_result np2a_fdd_insert(int drive, const char *path, bool read_only)
 {
+	short attr;
 	if ((drive < 0) || (drive >= NP2A_FDD_COUNT) || (path == NULL) || (path[0] == '\0')) {
 		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
 	if (!np2a_initialized) {
 		return NP2A_ERROR_STATE;
 	}
-	if (strlen(path) >= MAX_PATH) {
+	if (!(fdc.equip & (1 << drive)) || (strlen(path) >= MAX_PATH)) {
 		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
-	if (file_attr(path) == -1) {
+	attr = file_attr(path);
+	if ((attr == -1) || (attr & FILEATTR_DIRECTORY)) {
 		return NP2A_ERROR_IO;
 	}
 	if (s_frames_since_reset == 0) {
+		if (fdd_diskready((REG8)drive) || floppy_pending((REG8)drive)) {
+			eject_floppy((REG8)drive);
+		}
 		diskdrv_readyfdd((REG8)drive, path, read_only ? 1 : 0);
+		if (!fdd_diskready((REG8)drive)) {
+			return NP2A_ERROR_IO;
+		}
 	} else {
+		s_pending_read_only[drive] = read_only || (attr & FILEATTR_READONLY);
 		diskdrv_setfdd((REG8)drive, path, read_only ? 1 : 0);
 	}
 	return NP2A_OK;
@@ -761,7 +849,7 @@ np2a_result np2a_fdd_eject(int drive)
 	if (!np2a_initialized) {
 		return NP2A_ERROR_STATE;
 	}
-	diskdrv_setfdd((REG8)drive, NULL, 0);
+	eject_floppy((REG8)drive);
 	return NP2A_OK;
 }
 
@@ -824,6 +912,7 @@ np2a_result np2a_fdd_get(int drive, char *path, size_t path_size, np2a_fdd_state
 		/* diskdrv_setfdd() records the path here and opens the image when
 		   its disk-change delay has run out. */
 		st.pending = true;
+		st.read_only = s_pending_read_only[drive] ? true : false;
 		name = np2cfg.fddfile[drive];
 	}
 	if ((path != NULL) && (path_size > 0)) {
@@ -848,6 +937,46 @@ np2a_result np2a_hdd_get(np2a_hdd_slot slot, char *path, size_t path_size)
 	name = diskdrv_getsxsi((REG8)slot);
 	milstr_ncpy(path, name ? name : "", (int)path_size);
 	return NP2A_OK;
+}
+
+static void cancel_cd_change(void)
+{
+#if defined(SUPPORT_IDEIO)
+	if (cdchange_flag) {
+		nevent_reset(NEVENT_CDWAIT);
+		nevent_waitreset(NEVENT_CDWAIT);
+		cdchange_flag = 0;
+		cdchange_fname[0] = '\0';
+	}
+#endif
+}
+
+static BOOL finish_cd_change(void)
+{
+#if defined(SUPPORT_IDEIO)
+	if (cdchange_flag) {
+		/* Match pccore_exec's guest reset, then retire the timer so a
+		   save cannot include the old CDWAIT event. */
+		nevent_forceexecute(NEVENT_CDWAIT);
+		nevent_reset(NEVENT_CDWAIT);
+		nevent_waitreset(NEVENT_CDWAIT);
+		if (!sxsi_getfilename(cdchange_drv)) {
+			np2a_post_message(NP2A_MESSAGE_ERROR, "CD image file open error", "CD-ROM");
+			return FALSE;
+		}
+	}
+#endif
+	return TRUE;
+}
+
+static const OEMCHAR *disc_path(REG8 drive)
+{
+#if defined(SUPPORT_IDEIO)
+	if (cdchange_flag && drive == cdchange_drv) {
+		return cdchange_fname;
+	}
+#endif
+	return sxsi_getfilename(drive);
 }
 
 int np2a_cd_drive(void)
@@ -877,20 +1006,34 @@ np2a_result np2a_cd_insert(const char *path)
 		return NP2A_ERROR_STATE;
 	}
 	if ((path == NULL) || (path[0] == '\0')) {
-		sxsi_devopen((REG8)drive, NULL);
-		return NP2A_OK;
+		cancel_cd_change();
+		return sxsi_devopen((REG8)drive, NULL) == SUCCESS ? NP2A_OK : NP2A_ERROR_IO;
 	}
 	if (strlen(path) >= MAX_PATH) {
 		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
-	if (file_attr(path) == -1) {
+	short attr = file_attr(path);
+	if ((attr == -1) || (attr & FILEATTR_DIRECTORY)) {
 		return NP2A_ERROR_IO;
 	}
-	/* Fails while a disc change is in progress or when the image cannot be
-	   opened; when a disc is in the drive it ejects it and schedules the
-	   insertion, which upstream also reports as a failure. */
-	sxsi_devopen((REG8)drive, path);
-	return NP2A_OK;
+#if defined(SUPPORT_IDEIO)
+	if (disc_path((REG8)drive)) {
+		/* sxsi_devopen ejects the current image before trying the new
+		   one. Check the new image first, including any companion files. */
+		_SXSIDEV probe = {0};
+		if (sxsicd_open(&probe, path) != SUCCESS) {
+			return NP2A_ERROR_IO;
+		}
+		probe.close(&probe);
+		probe.destroy(&probe);
+	}
+	cancel_cd_change();
+	/* NP2kai reports FAILURE even for a successfully queued change. */
+	if ((sxsi_devopen((REG8)drive, path) == SUCCESS) || (cdchange_flag && cdchange_drv == drive)) {
+		return NP2A_OK;
+	}
+#endif
+	return NP2A_ERROR_IO;
 }
 
 np2a_result np2a_cd_get(char *path, size_t path_size)
@@ -908,14 +1051,9 @@ np2a_result np2a_cd_get(char *path, size_t path_size)
 	if (drive < 0) {
 		return NP2A_ERROR_STATE;
 	}
-#if defined(SUPPORT_IDEIO)
-	milstr_ncpy(path, np2cfg.idecd[drive], (int)path_size);
+	const OEMCHAR *name = disc_path((REG8)drive);
+	milstr_ncpy(path, name ? name : "", (int)path_size);
 	return NP2A_OK;
-#else
-	/* Without the IDE controller (the i286 core) there is no CD-ROM drive,
-	   so np2a_cd_drive() finds none above. */
-	return NP2A_ERROR_INVALID_ARGUMENT;
-#endif
 }
 
 uint32_t np2a_drive_status(void)
@@ -950,6 +1088,29 @@ np2a_result np2a_midi_load_soundfont_fd(int fd)
 		return NP2A_ERROR_STATE;
 	}
 	return np2a_midi_soundfont_fd(fd) ? NP2A_OK : NP2A_ERROR_STATE;
+}
+
+np2a_soundfont *np2a_soundfont_open(const char *path, np2a_soundfont_info *info)
+{
+	return np2a_midi_soundfont_open(path, info);
+}
+
+void np2a_soundfont_close(np2a_soundfont *soundfont)
+{
+	np2a_midi_soundfont_close(soundfont);
+}
+
+np2a_result np2a_midi_install_soundfont(np2a_soundfont *soundfont, np2a_soundfont_info *info)
+{
+	if (!np2a_initialized) {
+		/* The handle is ours in every case. */
+		if (info != NULL) {
+			memset(info, 0, sizeof(*info));
+		}
+		np2a_midi_soundfont_close(soundfont);
+		return NP2A_ERROR_STATE;
+	}
+	return np2a_midi_install(soundfont, info);
 }
 
 /* What NP2kai for Windows' MIDI Panic sends (windows/np2.cpp): every MIDI
@@ -1005,90 +1166,13 @@ np2a_result np2a_create_floppy(const char *path, np2a_floppy_format format, cons
 	}
 	/* upstream's functions do not report errors: check the result */
 	size = file_size_of(path);
-	return (size > 0) ? NP2A_OK : NP2A_ERROR_IO;
-}
-
-/*
- * Upstream newdisk_thd() and newdisk_vhd() end with writehddipl(fh, 256, 0).
- * With no data to write, writehddiplex2() allocates only sizeof(hdddiskboot)
- * (166) bytes and then stores the boot signature 0x55 0xAA at offsets 254
- * and 255: a heap buffer overflow that corrupts whatever follows the
- * allocation (in the package tests, which create THD and VHD images, it
- * crashed the test process at random later points, on pointers whose top
- * bytes had become 0xaa55). NP2A creates these two formats itself, with the
- * same header as upstream, followed by the first sector that upstream means
- * to write: the IPL (upstream's hdddiskboot) and the signature.
- */
-/* VHDHDR and sig_vhd come from fdd/sxsihdd.h (no include guard), which
-   fdd/sxsi.h above already includes. */
-#include <fdd/hddboot.res>
-
-_Static_assert(sizeof(hdddiskboot) <= 254, "the IPL must fit before the boot signature");
-
-static BRESULT write_ipl_sector(FILEH fh)
-{
-	UINT8 sector[256];
-
-	ZeroMemory(sector, sizeof(sector));
-	CopyMemory(sector, hdddiskboot, sizeof(hdddiskboot));
-	sector[254] = 0x55;
-	sector[255] = 0xaa;
-	return (file_write(fh, sector, sizeof(sector)) == sizeof(sector)) ? SUCCESS : FAILURE;
-}
-
-/* T98 image: a 256-byte header holding the cylinder count (8 heads, 33
-   sectors of 256 bytes), as upstream's newdisk_thd(). */
-static void create_thd(const char *path, UINT hddsize)
-{
-	FILEH fh;
-	UINT8 header[256];
-	UINT cylinders;
-	BRESULT r;
-
-	fh = file_create(path);
-	if (fh == FILEH_INVALID) {
-		return;
+	if (format == NP2A_FLOPPY_RAW_2HD_125) {
+		return (size == 77 * 2 * 8 * 1024) ? NP2A_OK : NP2A_ERROR_IO;
 	}
-	ZeroMemory(header, sizeof(header));
-	cylinders = hddsize * (1024 * 1024 / 8 / 256) / 33;
-	STOREINTELWORD(header, cylinders);
-	r = (file_write(fh, header, sizeof(header)) == sizeof(header)) ? SUCCESS : FAILURE;
-	r |= write_ipl_sector(fh);
-	file_close(fh);
-	if (r != SUCCESS) {
-		file_delete(path);
+	if (format == NP2A_FLOPPY_RAW_2HD_144) {
+		return (size == 80 * 2 * 18 * 512) ? NP2A_OK : NP2A_ERROR_IO;
 	}
-}
-
-/* T98-Next image: 8 heads, 32 sectors of 256 bytes, as upstream's
-   newdisk_vhd(). */
-static void create_vhd(const char *path, UINT hddsize)
-{
-	FILEH fh;
-	VHDHDR vhd;
-	UINT tmp;
-	BRESULT r;
-
-	fh = file_create(path);
-	if (fh == FILEH_INVALID) {
-		return;
-	}
-	ZeroMemory(&vhd, sizeof(vhd));
-	CopyMemory(&vhd.sig, sig_vhd, 7);
-	STOREINTELWORD(vhd.mbsize, (UINT16)hddsize);
-	STOREINTELWORD(vhd.sectorsize, 256);
-	vhd.sectors = 32;
-	vhd.surfaces = 8;
-	tmp = hddsize * 16;		/* = hddsize * 1024 * 1024 / (8 * 32 * 256) */
-	STOREINTELWORD(vhd.cylinders, (UINT16)tmp);
-	tmp *= 8 * 32;
-	STOREINTELDWORD(vhd.totals, tmp);
-	r = (file_write(fh, &vhd, sizeof(vhd)) == sizeof(vhd)) ? SUCCESS : FAILURE;
-	r |= write_ipl_sector(fh);
-	file_close(fh);
-	if (r != SUCCESS) {
-		file_delete(path);
-	}
+	return (size == sizeof(_D88HEAD)) ? NP2A_OK : NP2A_ERROR_IO;
 }
 
 np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint32_t size_mb)
@@ -1108,7 +1192,9 @@ np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint
 		newdisk_nhd_ex(path, size_mb, 0, &progress, &cancel);
 		break;
 	case NP2A_HDD_HDI:
-		if ((size_mb < 1) || (size_mb > NHD_MAXSIZE2)) {
+		/* The header holds the size in bytes as a 32-bit integer.
+		   hddsize2CHS uses 15 cylinders of 8 x 17 sectors per MB here. */
+		if ((size_mb < 1) || (size_mb > UINT32_MAX / (15 * 8 * 17 * 512))) {
 			return NP2A_ERROR_INVALID_ARGUMENT;
 		}
 		newdisk_hdi_ex(path, size_mb, 0, &progress, &cancel);
@@ -1117,19 +1203,19 @@ np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint
 		if ((size_mb < 5) || (size_mb > 256)) {
 			return NP2A_ERROR_INVALID_ARGUMENT;
 		}
-		create_thd(path, size_mb);
+		newdisk_thd(path, size_mb);
 		break;
 	case NP2A_HDD_VHD:
 		if ((size_mb < 2) || (size_mb > 512)) {
 			return NP2A_ERROR_INVALID_ARGUMENT;
 		}
-		create_vhd(path, size_mb);
+		newdisk_vhd(path, size_mb);
 		break;
 	default:
 		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
 	size = file_size_of(path);
-	return (size > 0) ? NP2A_OK : NP2A_ERROR_IO;
+	return (size >= (off_t)size_mb * 1000000) ? NP2A_OK : NP2A_ERROR_IO;
 }
 
 /* ---- state -------------------------------------------------------------- */
@@ -1140,7 +1226,6 @@ static void reset_after_unusable_state(const char *text)
 	keep_fmgen_off();
 	pccore_reset();
 	np2a_sound_bind_host_streams();
-	disconnect_phantom_scsi_units();
 	np2a_sysmng_reset();
 	s_frames_since_reset = 0;
 	np2a_post_message(NP2A_MESSAGE_ERROR, "State load", text);
@@ -1179,6 +1264,9 @@ np2a_result np2a_state_save(const char *path)
 	}
 	if (!np2a_initialized) {
 		return NP2A_ERROR_STATE;
+	}
+	if (!finish_floppy_changes() || !finish_cd_change()) {
+		return NP2A_ERROR_IO;
 	}
 	/* statsave_save() only records the request (other ports carry it out
 	   between frames); this is between frames, so carry it out now. */
@@ -1264,6 +1352,10 @@ np2a_result np2a_state_load(const char *path)
 #if defined(NP2A_WITHOUT_FMGEN)
 	np2a_nofmgen_state_seen = 0;
 #endif
+	/* flagload_fdd only opens non-empty slots. Cancel disk changes and
+	   remove media absent from the state after checking the file. */
+	eject_all_floppies();
+	cancel_cd_change();
 	/* statsave_load() only records the request; see np2a_state_save(). */
 	statsave_load(path);
 	ret = statsave_load_d();
@@ -1445,6 +1537,19 @@ np2a_result np2a_debug_midi_get(np2a_debug_midi *out)
 	return NP2A_OK;
 }
 
+np2a_result np2a_debug_midi_state_get(np2a_debug_midi_state *out)
+{
+	if (out == NULL) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	memset(out, 0, sizeof(*out));
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	np2a_midi_debug_state_fill(out);
+	return NP2A_OK;
+}
+
 np2a_result np2a_debug_exit_get(np2a_debug_exit *out)
 {
 	if (out == NULL) {
@@ -1493,7 +1598,8 @@ np2a_result np2a_images_in_use(char *buf, size_t size)
 	}
 	/* As statsave.c's flagsave_fdd() and flagsave_sxsi() record them. */
 	for (i = 0; i < 4; i++) {
-		if (!append_image(buf, size, &used, "fdd", i, "fdd", fdd_getfileex((REG8)i, &ftype, &ro))) {
+		const OEMCHAR *path = floppy_pending((REG8)i) ? np2cfg.fddfile[i] : fdd_getfileex((REG8)i, &ftype, &ro);
+		if (!append_image(buf, size, &used, "fdd", i, "fdd", path)) {
 			return NP2A_ERROR_INVALID_ARGUMENT;
 		}
 	}
@@ -1504,7 +1610,8 @@ np2a_result np2a_images_in_use(char *buf, size_t size)
 			continue;
 		}
 		if (!append_image(buf, size, &used, (i < 4) ? "ide" : "scsi", (i < 4) ? i : i - 4,
-				  (type == SXSIDEV_CDROM) ? "cd" : "hdd", sxsi_getfilename(drv))) {
+				  (type == SXSIDEV_CDROM) ? "cd" : "hdd",
+				  (type == SXSIDEV_CDROM) ? disc_path(drv) : sxsi_getfilename(drv))) {
 			return NP2A_ERROR_INVALID_ARGUMENT;
 		}
 	}

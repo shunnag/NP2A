@@ -1,0 +1,48 @@
+Subject: sound/opl3.c: replay held YM3812 and Y8950 notes when binding
+Upstream-Status: not reported
+Since: present in 5939e0c
+
+What: Restore the saved key bits of the nine melodic channels on chips
+without OPL3. In rhythm mode only the first six are melodic. Restore
+the other three from the primary bank's BDh register in that case.
+Leave OPL3 handling and the state file format unchanged.
+
+Why: The Sound Orchestra and Sound Orchestra-V have no second generator
+to continue a held note after a load. restore() masked all key bits and
+sent BDh to an extended bank these chips lack. A sustained test tone went
+silent until the next key-on, both when loading a slot and when resuming.
+
+--- a/sound/opl3.c
++++ b/sound/opl3.c
+@@ -73,13 +73,29 @@
+ 	for (i = 0xa0; i < 0xa9; i++)
+ 	{
+ 		writeRegister(opl3, i, opl3->s.reg[i]);
+-		writeRegister(opl3, i + 0x10, (REG8)(opl3->s.reg[i + 0x10] & 0xdf));
++		/* On YM3812/Y8950 this generator alone must resume held notes.
++		   In rhythm mode the percussion keys come from BDh instead. */
++		if ((opl3->s.cCaps & OPL3_HAS_OPL3) || ((i >= 0xa6) && (opl3->s.reg[0xbd] & 0x20)))
++		{
++			writeRegister(opl3, i + 0x10, (REG8)(opl3->s.reg[i + 0x10] & 0xdf));
++		}
++		else
++		{
++			writeRegister(opl3, i + 0x10, opl3->s.reg[i + 0x10]);
++		}
+ 		writeRegister(opl3, i + 0x20, opl3->s.reg[i + 0x20]);
+ 		writeExtendedRegister(opl3, i, opl3->s.reg[i + 0x100]);
+ 		writeExtendedRegister(opl3, i + 0x10, (REG8)(opl3->s.reg[i + 0x110] & 0xdf));
+ 		writeExtendedRegister(opl3, i + 0x20, opl3->s.reg[i + 0x120]);
+ 	}
+-	writeExtendedRegister(opl3, 0xbd, opl3->s.reg[0xbd]);
++	if (!(opl3->s.cCaps & OPL3_HAS_OPL3) && (opl3->s.reg[0xbd] & 0x20))
++	{
++		writeRegister(opl3, 0xbd, opl3->s.reg[0xbd]);
++	}
++	else
++	{
++		writeExtendedRegister(opl3, 0xbd, opl3->s.reg[0xbd]);
++	}
+ }
+ 
+ /**

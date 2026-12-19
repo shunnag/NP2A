@@ -23,4 +23,12 @@ PC-9801-118 (sound ID 0x08), OPL3 port 1488h/1489h, channel 1 as a sustained sin
 
 then let the sound run for about a second. (With USE_MAME this board should not be running oplgen at all, see the report on opl3_bind(); the Sound Orchestra boards use the same generator on purpose.)
 
-Not analysed further: which table index goes out of range was not determined.
+## Cause and local fix
+
+In `EM_DECAY2` the last increment can push `env_cnt` past `EC_OFF`.
+The hold branch froze that count. Every subsequent sample continued
+to use the overshoot as an index into `envcurve`. NP2A patch 0005 keeps
+the sustain hold in `EM_DECAY1` and lets the normal end-of-envelope
+branch cap the count and clear the playing bit in `EM_DECAY2`.
+The Sound Orchestra regression tests cover this generator with a
+decaying modulator and a held carrier under AddressSanitizer.

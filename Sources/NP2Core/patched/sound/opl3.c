@@ -73,13 +73,29 @@ static void restore(POPL3 opl3)
 	for (i = 0xa0; i < 0xa9; i++)
 	{
 		writeRegister(opl3, i, opl3->s.reg[i]);
-		writeRegister(opl3, i + 0x10, (REG8)(opl3->s.reg[i + 0x10] & 0xdf));
+		/* On YM3812/Y8950 this generator alone must resume held notes.
+		   In rhythm mode the percussion keys come from BDh instead. */
+		if ((opl3->s.cCaps & OPL3_HAS_OPL3) || ((i >= 0xa6) && (opl3->s.reg[0xbd] & 0x20)))
+		{
+			writeRegister(opl3, i + 0x10, (REG8)(opl3->s.reg[i + 0x10] & 0xdf));
+		}
+		else
+		{
+			writeRegister(opl3, i + 0x10, opl3->s.reg[i + 0x10]);
+		}
 		writeRegister(opl3, i + 0x20, opl3->s.reg[i + 0x20]);
 		writeExtendedRegister(opl3, i, opl3->s.reg[i + 0x100]);
 		writeExtendedRegister(opl3, i + 0x10, (REG8)(opl3->s.reg[i + 0x110] & 0xdf));
 		writeExtendedRegister(opl3, i + 0x20, opl3->s.reg[i + 0x120]);
 	}
-	writeExtendedRegister(opl3, 0xbd, opl3->s.reg[0xbd]);
+	if (!(opl3->s.cCaps & OPL3_HAS_OPL3) && (opl3->s.reg[0xbd] & 0x20))
+	{
+		writeRegister(opl3, 0xbd, opl3->s.reg[0xbd]);
+	}
+	else
+	{
+		writeExtendedRegister(opl3, 0xbd, opl3->s.reg[0xbd]);
+	}
 }
 
 /**

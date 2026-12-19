@@ -17,7 +17,7 @@ private func previewModel(_ kind: CoreKind = .pc9821,
     let model = AppModel(preview: true, machineType: kind)
     var settings = MachineSettings(kind: kind)
     change(&settings)
-    model.settingsEditor.loadForPreview(settings)
+    model.settingsEditor.load(settings)
     return model
 }
 
@@ -100,8 +100,8 @@ private struct PanePage: View {
 #Preview("Open Recent, Other Machine Type") {
     let model = previewModel()
     let recents = [
-        DiskBookmark(name: "Game.d88", path: "/Users/Shared/PC-98/Game.d88", kind: .floppy, data: Data(), machine: .pc9801),
-        DiskBookmark(name: "Boot.hdm", path: "/Users/Shared/PC-98/Boot.hdm", kind: .floppy, data: Data()),
+        DiskBookmark(name: "Game.d88", path: "/Users/Shared/PC-98/Game.d88", kind: .floppy, data: Data(), machines: [.pc9801]),
+        DiskBookmark(name: "Boot.hdm", path: "/Users/Shared/PC-98/Boot.hdm", kind: .floppy, data: Data(), machines: [.pc9821]),
     ]
     VStack(alignment: .leading) {
         Menu("Open Recent") {

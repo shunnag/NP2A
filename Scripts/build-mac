@@ -1,0 +1,56 @@
+#!/bin/bash
+# Build a locally signed NP2A.app from this checkout.
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+refresh=0
+test_app=0
+for argument in "$@"; do
+    case "$argument" in
+        --refresh-patches) refresh=1 ;;
+        --test) test_app=1 ;;
+        *) echo "usage: Scripts/build-mac [--refresh-patches] [--test]" >&2; exit 2 ;;
+    esac
+done
+
+# A normal build verifies the checked-in copies. Only regenerate them at
+# the developer's request, since this can overwrite work on a new patch.
+if (( refresh )); then Scripts/patch-upstream; fi
+Scripts/patch-upstream --check
+Scripts/gen-core-api --check
+
+derived="$PWD/.build/NP2A-mac"
+xcodebuild -project NP2A.xcodeproj -scheme NP2A -configuration Release \
+    -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" -quiet build
+product="$derived/Build/Products/Release/NP2A.app"
+codesign --verify --strict --deep "$product"
+
+# Do not merge two bundles with ditto. Copy to a new directory and keep
+# the previous local build, if any, outside the new bundle.
+destination="$PWD/out/NP2A.app"
+mkdir -p "$PWD/out"
+if [[ -e "$destination" || -L "$destination" ]]; then
+    if [[ -L "$destination" ]] || [[ "$(plutil -extract CFBundleIdentifier raw "$destination/Contents/Info.plist" 2>/dev/null || true)" != io.github.shunnag.NP2A ]]; then
+        echo "Cannot replace $destination. It is not a local NP2A bundle." >&2
+        exit 1
+    fi
+fi
+# Keep staging and any failed test build under DerivedData. Finder may
+# create a .DS_Store in directories under out/ while the tests are running.
+stage=$(mktemp -d "$derived/Staging-XXXXXXXX")
+previous=
+ditto "$product" "$stage/NP2A.app"
+codesign --verify --strict --deep "$stage/NP2A.app"
+if (( test_app )); then Scripts/test-mac "$stage/NP2A.app"; fi
+if [[ -e "$destination" ]]; then
+    previous=$(mktemp -d "$derived/Previous-XXXXXXXX")
+    mv "$destination" "$previous/NP2A.app"
+    echo "Previous build: $previous/NP2A.app"
+fi
+if ! mv "$stage/NP2A.app" "$destination"; then
+    if [[ -n "$previous" ]]; then mv "$previous/NP2A.app" "$destination"; fi
+    exit 1
+fi
+rmdir "$stage" 2>/dev/null || true
+echo "$destination"

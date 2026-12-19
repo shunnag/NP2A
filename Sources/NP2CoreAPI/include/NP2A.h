@@ -43,7 +43,9 @@
  *     functions.
  *   - [any thread]: input functions (np2a_key_*, np2a_mouse_*) and
  *     np2a_audio_available(). Input events are queued and applied at the start
- *     of the next np2a_run_frame().
+ *     of the next np2a_run_frame(). Also np2a_soundfont_open() and
+ *     np2a_soundfont_close(), which touch no machine state (any thread, also
+ *     before np2a_initialize()).
  *   - [audio thread]: np2a_audio_pull() may be called from one real-time audio
  *     thread concurrently with the emulation thread. It does not lock, block
  *     or allocate. Only one thread may pull at a time, and never while
@@ -110,6 +112,18 @@
  *   setting flag NP2A_SETTING_UNUSED_BY_CORE. The PC-9801 core keeps its
  *   settings in section [NP2A.PC9801] of np2a.ini, and has no IDE units 2
  *   and 3, no CD-ROM drive and no CPU type presets.
+ *
+ * Compatible additions to API version 4
+ *
+ *   np2a_soundfont_info, np2a_soundfont, np2a_soundfont_open,
+ *   np2a_soundfont_close, np2a_midi_install_soundfont,
+ *   np2a_debug_midi_state (with np2a_debug_midi_state_unit),
+ *   np2a_debug_midi_state_get, np2a_initialize_with_soundfont,
+ *   np2a_neirokit_version.
+ *   State files hold a section per MIDI port
+ *   with a SoundFont (CMMPU98, CMSMPUA, CMSMPUB): programs, controllers
+ *   and the keys sounding. Builds without it load such files and ignore the
+ *   sections; files without them load as before.
  * ---------------------------------------------------------------------------
  */
 
@@ -272,9 +286,8 @@ NP2A_API np2a_core_kind np2a_core_kind_get(void);
  * rate can change here; audio queued before the reset is dropped (the next
  * np2a_audio_pull() skips it).
  *
- * Upstream binds SCSI IDs 4-7 at a reset from the settings stored after the
- * four SCSI paths (fontfile, biospath, hdrvroot, ...); the facade
- * disconnects these units again after every reset, frame and state load.
+ * Reset binds only the four configured SCSI paths (IDs 0-3). A state
+ * load also disconnects any extra units in an older state file.
  */
 NP2A_API void np2a_reset(void);
 
@@ -349,7 +362,8 @@ NP2A_API uint32_t np2a_audio_sample_rate(void);
  * 16-bit samples (L, R, L, R, ...) from the audio queue into dst
  * (2 * frames int16_t). If the queue holds fewer frames, the rest of dst is
  * filled with silence. Returns the number of frames that came from the
- * emulator (the rest is padding).
+ * emulator (the rest is padding). A zero-frame pull with a non-NULL dst
+ * frees queue space discarded by a reset without consuming new audio.
  */
 NP2A_API size_t np2a_audio_pull(int16_t *dst, size_t frames) NP2A_NONBLOCKING;
 
@@ -424,7 +438,9 @@ NP2A_API void np2a_joystick_set(bool connected, uint32_t buttons);
  * first frame after initialise/reset the disk is ready at once (so the
  * machine can boot from it); later it goes through the usual eject/insert
  * delay so that the guest sees a disk change. The image is opened read-only
- * if read_only is true or the file is not writable.
+ * if read_only is true or the file is not writable. An uninstalled drive
+ * returns NP2A_ERROR_INVALID_ARGUMENT. Saving or resetting completes any
+ * pending insertions before recording or booting the machine.
  */
 NP2A_API np2a_result np2a_fdd_insert(int drive, const char *path, bool read_only);
 
@@ -494,11 +510,12 @@ NP2A_API int np2a_cd_drive(void);
  * or ejects the disc with path NULL or "". Takes effect while the machine
  * runs: if a disc is already in the drive, the guest first sees it ejected
  * and the new one after a short delay. Fails with NP2A_ERROR_STATE if there
- * is no CD-ROM drive.
+ * is no CD-ROM drive. An unreadable replacement fails with NP2A_ERROR_IO
+ * before ejecting the current disc. Eject cancels a pending insertion.
  */
 NP2A_API np2a_result np2a_cd_insert(const char *path);
 
-/** Writes the path of the disc in the CD-ROM drive ("" if none) into path.
+/** Writes the chosen disc's path (including a pending change, "" if none).
     Fails with NP2A_ERROR_STATE if there is no CD-ROM drive. */
 NP2A_API np2a_result np2a_cd_get(char *path, size_t path_size);
 
@@ -508,7 +525,8 @@ enum {
 	NP2A_DRIVE_FDD0_ACCESS = 1u << 4,	/**< FDD n accessed recently: bit 4+n */
 	NP2A_DRIVE_HDD_ACCESS = 1u << 8,	/**< a hard disk (SASI/IDE or SCSI, not a CD-ROM drive) accessed recently */
 	NP2A_DRIVE_CD_ACCESS = 1u << 9,		/**< a CD-ROM drive accessed recently */
-	NP2A_DRIVE_MIDI_ACTIVITY = 1u << 10	/**< a MIDI port took a byte recently, or a synthesizer still sounds */
+	NP2A_DRIVE_MIDI_ACTIVITY = 1u << 10,	/**< a MIDI port took a byte recently, or a synthesizer still sounds */
+	NP2A_DRIVE_FDD0_INSTALLED = 1u << 12	/**< FDD n installed in the running machine: bit 12+n */
 };
 
 /**
@@ -548,7 +566,7 @@ typedef enum np2a_midi_problem {
 	NP2A_MIDI_PROBLEM_NOT_SOUNDFONT = 1,	/**< not a RIFF SoundFont */
 	NP2A_MIDI_PROBLEM_UNSUPPORTED = 2,	/**< a version or format the synthesizer does not take (SF3, compressed samples) */
 	NP2A_MIDI_PROBLEM_DAMAGED = 3,		/**< truncated or damaged, or nothing playable in it */
-	NP2A_MIDI_PROBLEM_READ_FAILED = 4,	/**< the file opened but could not be read or mapped */
+	NP2A_MIDI_PROBLEM_READ_FAILED = 4,	/**< the file opened but could not be read */
 	NP2A_MIDI_PROBLEM_OUT_OF_MEMORY = 5,
 	NP2A_MIDI_PROBLEM_SYNTHESIZER = 6,	/**< a synthesizer could not be created or set to its module */
 	NP2A_MIDI_PROBLEM_INTERNAL = 7		/**< any other error NeiroKit reported */
@@ -575,8 +593,8 @@ NP2A_API np2a_result np2a_midi_status_get(np2a_midi_status *out);
 /**
  * Loads the SoundFont from an open file descriptor instead of opening the
  * sf2_file path (emulation thread): for a sandboxed frontend that opens the
- * file under its own access rights. The file is read from byte 0 and mapped
- * read-only, never copied; fd is neither moved nor closed, and the caller
+ * file under its own access rights. The file is copied into memory from
+ * byte 0. fd is neither moved nor closed, and the caller
  * may close it on return. sf2_file must be set: it still names the file in
  * np2a.ini and decides whether the ports are connected, and setting it again
  * opens its path. NP2A_ERROR_INVALID_ARGUMENT for fd < 0, NP2A_ERROR_STATE
@@ -593,6 +611,56 @@ NP2A_API np2a_result np2a_midi_load_soundfont_fd(int fd);
  */
 NP2A_API np2a_result np2a_midi_panic(void);
 
+/*
+ * Changing the SoundFont of a running machine in two steps, so that the
+ * expensive part, opening and checking the file, runs off the emulation
+ * thread and no frame waits for it: np2a_soundfont_open() on any thread,
+ * then np2a_midi_install_soundfont() on the emulation thread.
+ */
+
+/** What np2a_soundfont_open() found. */
+typedef struct np2a_soundfont_info {
+	np2a_soundfont_state state;	/**< LOADED, NOT_FOUND, NO_ACCESS or UNUSABLE */
+	np2a_midi_problem problem;	/**< why UNUSABLE, or why np2a_midi_install_soundfont() failed */
+	uint32_t preset_count;
+	uint64_t file_size;	/**< bytes */
+	char name[64];		/**< the SoundFont's own title */
+	char detail[256];	/**< English reason for a problem; for diagnostics, not for the UI */
+} np2a_soundfont_info;
+
+/** An opened SoundFont that is not installed yet. */
+typedef struct np2a_soundfont np2a_soundfont;
+
+/**
+ * Opens and checks a SoundFont without touching the machine [any thread;
+ * also before np2a_initialize()]. path is absolute. The file is copied
+ * into memory and can be changed or removed after this returns. Returns a
+ * handle also when the file cannot be used, and info (may be NULL) says
+ * what the file is; NULL only for a NULL path, when memory runs out, and in
+ * builds without MIDI output (info->state NONE). The caller owns the handle
+ * until it gives it to np2a_midi_install_soundfont(), or frees it with
+ * np2a_soundfont_close().
+ */
+NP2A_API np2a_soundfont *np2a_soundfont_open(const char *path, np2a_soundfont_info *info);
+
+/** Frees a handle that was not installed [any thread]. NULL is ignored. */
+NP2A_API void np2a_soundfont_close(np2a_soundfont *soundfont);
+
+/**
+ * Makes soundfont the machine's SoundFont, and its path the value of
+ * sf2_file, without opening the file again (emulation thread); NULL removes
+ * the SoundFont (sf2_file empty: the ports disconnect). Takes ownership of
+ * the handle in every case, also on failure. What the ports play goes on
+ * with the new SoundFont: programs, controllers and sounding keys carry
+ * over. On return the core holds nothing of the previous SoundFont: its
+ * synthesizers and its bank are freed. NP2A_ERROR_FAILED, with the previous
+ * SoundFont playing on unchanged, for a handle whose file cannot be used or
+ * when a synthesizer cannot be created; NP2A_ERROR_STATE before
+ * initialisation. info (may be NULL) receives the handle's info, with the
+ * problem that made the install fail.
+ */
+NP2A_API np2a_result np2a_midi_install_soundfont(np2a_soundfont *soundfont, np2a_soundfont_info *info);
+
 /* ---- new disk images ------------------------------------------------------ */
 
 /** Blank floppy image formats (np2a_create_floppy). */
@@ -607,9 +675,9 @@ typedef enum np2a_floppy_format {
 /** Blank hard disk image formats (np2a_create_hard_disk). */
 typedef enum np2a_hdd_format {
 	NP2A_HDD_NHD = 0,	/**< T98-Next NHD; 1..2097151 MB; SASI/IDE and SCSI */
-	NP2A_HDD_HDI = 1,	/**< Anex86 HDI; 1..2097151 MB; SASI/IDE and SCSI */
+	NP2A_HDD_HDI = 1,	/**< Anex86 HDI; 1..4112 MB; SASI/IDE and SCSI */
 	NP2A_HDD_THD = 2,	/**< T98 THD; 5..256 MB; SASI/IDE only */
-	NP2A_HDD_VHD = 3	/**< T98-Next VHD (not Virtual PC); 2..512 MB */
+	NP2A_HDD_VHD = 3	/**< Virtual98 HDD (.hdd); 2..512 MB; SCSI only */
 } np2a_hdd_format;
 
 /**
@@ -623,7 +691,7 @@ NP2A_API np2a_result np2a_create_floppy(const char *path, np2a_floppy_format for
 /**
  * [any thread] Creates a blank hard disk image of size_mb megabytes at path
  * (overwriting a file there), with upstream's boot loader stub in the first
- * sector. Writes the whole image, so large sizes take a while. Fails with
+ * sector. NHD and HDI are written in full. THD and HDD use sparse files. Fails with
  * NP2A_ERROR_INVALID_ARGUMENT for sizes outside the format's range.
  */
 NP2A_API np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint32_t size_mb);
@@ -802,6 +870,30 @@ typedef struct np2a_debug_midi {
 
 NP2A_API np2a_result np2a_debug_midi_get(np2a_debug_midi *out);
 
+/** What a MIDI port keeps for state files (np2a_debug_midi_state). */
+typedef struct np2a_debug_midi_state_unit {
+	/** The section of the last state loaded: 0 none (or a reset since), 1
+	    restored with the SoundFont it was saved with, 2 restored with
+	    another SoundFont, 3 waiting for a synthesizer, 4 not taken. */
+	uint8_t restore;
+	uint8_t pending;	/**< a loaded section waits for a synthesizer */
+	uint8_t running;	/**< the running status the port follows (0 none) */
+	uint8_t in_sysex;	/**< the port is inside a SysEx message */
+	uint16_t held;		/**< keys sounding, as the port counts them */
+	uint16_t sustain;	/**< bit n: the hold pedal of channel n is down */
+	uint16_t restruck;	/**< notes the last restore struck again */
+	uint32_t section_bytes;	/**< the size of the port's section in a state saved now; 0 none */
+} np2a_debug_midi_state_unit;
+
+/** The MIDI ports' state-file records, for tests (emulation thread).
+    file_size: bytes of the loaded SoundFont. */
+typedef struct np2a_debug_midi_state {
+	np2a_debug_midi_state_unit unit[3];
+	uint64_t file_size;
+} np2a_debug_midi_state;
+
+NP2A_API np2a_result np2a_debug_midi_state_get(np2a_debug_midi_state *out);
+
 /* ---- settings ----------------------------------------------------------- */
 
 /*
@@ -972,6 +1064,17 @@ NP2A_API np2a_result np2a_calendar_get(np2a_datetime *datetime);
  * range, NP2A_ERROR_STATE before np2a_initialize().
  */
 NP2A_API np2a_result np2a_calendar_set(const np2a_datetime *datetime);
+
+/**
+ * As np2a_initialize(), overriding sf2_file before opening the first bank.
+ * NULL keeps np2a.ini's value, "" clears it. A path must fit sf2_file.
+ * Builds without MIDI output ignore the override.
+ */
+NP2A_API np2a_result np2a_initialize_with_soundfont(const np2a_config *config, const char *soundfont);
+
+/** NeiroKit header version compiled into this core, or NULL in a build
+    without MIDI output. Static storage, any thread. */
+NP2A_API const char *np2a_neirokit_version(void);
 
 #ifdef __cplusplus
 }

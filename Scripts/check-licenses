@@ -142,6 +142,12 @@ done
 
 # ---- 3. notices -------------------------------------------------------------
 NOTICES="$NP2A_ROOT/THIRD-PARTY-NOTICES.md"
+fluid="$NP2A_ROOT/Notices/FluidR3_GM_GS.txt"
+for credit in 'Frank Wen' 'Toby Smithe' 'MIT License' 'Permission is hereby granted' \
+    'https://musical-artifacts.com/artifacts/1229' 'https://creativecommons.org/licenses/by-nd/4.0/'; do
+	grep -qF "$credit" "$fluid" || fail "missing FluidR3 credit: $credit"
+done
+grep -qF 'Notices/FluidR3_GM_GS.txt' "$NOTICES" || fail "missing link to the FluidR3 notice"
 compiles() { grep -q "$1" "$TMP/sources"; }
 defined() { grep -qxF "$1" "$TMP/defines"; }
 

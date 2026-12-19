@@ -19,111 +19,58 @@ struct DrivesPane: View {
 
     /// The machine type whose settings the pane shows.
     private var catalog: CoreCatalog { editor.catalog }
-    private var hasIDE: Bool { catalog.availability(of: "IDE1TYPE") == .live }
+    private var hasIDE: Bool { !catalog.ideTypeKeys.isEmpty }
 
     var body: some View {
         @Bindable var preferences = model.preferences
         Form {
-            if catalog.kind == .pc9801 {
-                // The PC-9801 machine's two hard disks (HDD1FILE and
-                // HDD2FILE), on the SASI interface: no IDE controller.
-                Section {
-                    ForEach(0..<2, id: \.self) { unit in
-                        HStack {
-                            Text(DriveNames.slot(.ide(unit), machine: .pc9801))
-                                .frame(width: 80, alignment: .leading)
-                            imageControls(.ide(unit))
-                        }
-                        problemRow(.ide(unit))
-                            .padding(.leading, 88)
-                    }
-                } header: {
-                    Text("SASI")
-                }
-            }
-            Section {
-                ForEach(0..<4, id: \.self) { unit in
-                    Picker(DiskSlotName.name(.ide(unit)), selection: $editor.settings.ideTypes[unit]) {
-                        Text("None").tag(IDEDeviceType.none)
-                        Text("Hard Disk").tag(IDEDeviceType.hardDisk)
-                        Text("CD-ROM").tag(IDEDeviceType.cdrom)
-                    }
-                    .unavailableRow(!hasIDE)
-                    if hasIDE, editor.settings.ideTypes[unit] == .hardDisk {
-                        HStack {
-                            imageControls(.ide(unit))
-                        }
-                        .padding(.leading, 16)
-                        problemRow(.ide(unit))
-                            .padding(.leading, 16)
-                    }
-                }
-                Button("IDE Options…") { showIDEOptions = true }
-                    .unavailableRow(!hasIDE)
-                if !hasIDE {
-                    MachineTypeNote("Only PC-9821 mode has IDE units. PC-9801 mode has the two SASI hard disks above.")
-                }
-            } header: {
-                Text("IDE")
-            } footer: {
-                if hasIDE, let unit = MachineSettings(kind: .pc9821).ideTypes.firstIndex(of: .cdrom) {
-                    Text("By default \(DriveNames.slot(.ide(unit), machine: .pc9821)) is the CD-ROM drive.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Section("SCSI") {
-                ForEach(0..<4, id: \.self) { unit in
-                    HStack {
-                        Text(DiskSlotName.name(.scsi(unit)))
-                            .frame(width: 80, alignment: .leading)
-                        imageControls(.scsi(unit))
-                    }
-                    problemRow(.scsi(unit))
-                        .padding(.leading, 88)
-                }
-            }
-            Section("CD-ROM") {
-                LabeledContent("Drive") {
-                    Text(model.session.cdDrive.map { DiskSlotName.name(.ide($0)) } ?? String(localized: "None"))
-                }
-                .unavailableRow(!catalog.hasCDDrive)
-                LabeledContent("Disc") {
-                    Text(model.session.cdPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(localized: "None"))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .unavailableRow(!catalog.hasCDDrive)
-                HStack {
-                    Button("Insert…") { model.chooseCD() }
-                    Button("Eject") { model.insertCD(nil) }
-                        .disabled(model.session.cdPath == nil)
-                }
-                .disabled(model.session.cdDrive == nil)
-                if !catalog.hasCDDrive {
-                    MachineTypeNote("Only PC-9821 mode has a CD-ROM drive.")
-                }
-            }
-            Section {
-                // USE144FD: read at reset by the PC-9801 core only; the
-                // PC-9821 always has it (io/fdc.c).
-                if catalog.availability(of: MachineIcon.floppy144Key) == .live {
-                    Toggle("1.44 MB floppy support (3.5-inch drives)", isOn: editor.bool(MachineIcon.floppy144Key))
-                    MachineTypeNote("The drives also read 1.44 MB disks, as the 3.5-inch drives of later PC-9801 models do. Takes effect when the machine is reset.",
-                                    symbol: "info.circle")
-                } else {
-                    Toggle("1.44 MB floppy support (3.5-inch drives)", isOn: .constant(true))
-                        .unavailableRow(true)
-                    MachineTypeNote("PC-9821 mode always has 1.44 MB floppy support.")
-                }
-                Button("New Disk Image…") { model.showNewDisk(.floppy) }
+            Section("At launch", scope: .shared) {
                 Toggle("Insert floppy disks again at launch", isOn: $preferences.remountFloppies)
-            } header: {
-                Text("Floppy Disks")
+                    .settingsHelp(Text("Each mode remembers its own floppy disks."))
             }
+            Group {
+                Section("Internal drives", scope: .machine(editor.kind)) {
+                    ForEach(catalog.hardDiskSlots, id: \.self) { slot in
+                        if case .ide(let unit) = slot {
+                            diskRow(slot, ideUnit: hasIDE ? unit : nil)
+                        }
+                    }
+                    if hasIDE {
+                        HStack {
+                            Button("IDE Options…") { showIDEOptions = true }
+                            if !editor.settings.ideEnabled {
+                                Label("SW2-6", systemImage: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.secondary)
+                                    .settingsHelp(Text("To enable IDE, uncheck SW2-6 under Advanced > DIP switches, then reset the machine."))
+                            }
+                        }
+                    } else {
+                        LockedSetting("IDE / CD-ROM", mode: .pc9821,
+                                      help: Text("Only PC-9821 mode has IDE units. PC-9801 mode has the two SASI hard disks above."))
+                    }
+                }
+                Section("SCSI", scope: .machine(editor.kind)) {
+                    ForEach(catalog.hardDiskSlots, id: \.self) { slot in
+                        if case .scsi = slot { diskRow(slot) }
+                    }
+                }
+                Section("Floppy Disks", scope: .machine(editor.kind)) {
+                    if catalog.availability(of: MachineIcon.floppy144Key) == .live {
+                        Toggle("1.44 MB floppy support (3.5-inch drives)", isOn: editor.bool(MachineIcon.floppy144Key))
+                            .settingsHelp(Text("The drives also read 1.44 MB disks, as the 3.5-inch drives of later PC-9801 models do. Takes effect when the machine is reset."))
+                    } else {
+                        LabeledContent("1.44 MB floppy support (3.5-inch drives)") {
+                            Image(systemName: "checkmark")
+                                .accessibilityLabel("Always on")
+                        }
+                        .settingsHelp(Text("PC-9821 mode always has 1.44 MB floppy support."))
+                    }
+                    Button("New Disk Image…") { model.showNewDisk(.floppy) }
+                }
+            }
+            .disabled(!editor.isLoaded)
         }
         .formStyle(.grouped)
-        .disabled(!editor.isLoaded)
         .safeAreaBar(edge: .bottom) {
             SettingsPaneFooter(pane: .drives, model: model, editor: editor,
                                resetMessage: "Changes take effect when the machine is reset.")
@@ -134,10 +81,145 @@ struct DrivesPane: View {
         }
     }
 
+    /// Both cores call their internal slots .ide. Only the PC-9821 has
+    /// a device picker. The slot and its image stay on the same line.
+    @ViewBuilder
+    private func diskRow(_ slot: DiskSlot, ideUnit: Int? = nil) -> some View {
+        let type = ideUnit.map { editor.settings.ideTypes[$0] } ?? IDEDeviceType.hardDisk
+        let name = DriveNames.slot(slot, machine: editor.kind)
+        let waitingForCD = type == .hardDisk && ideUnit.map {
+            catalog.isCDUnit($0, cdDrive: model.session.cdDrive, settingsAtReset: model.resetTracker.baseline)
+        } == true
+        let savedImage = model.machineType == editor.kind ? model.hardDisks[slot] : nil
+        HStack(spacing: 8) {
+            Label {
+                Text(name).monospacedDigit()
+            } icon: {
+                Image(systemName: type == .cdrom ? "opticaldisc" : "internaldrive")
+                    .foregroundStyle(type == .none ? .tertiary : .secondary)
+            }
+            .frame(width: 96, alignment: .leading)
+            .settingsHelp(slotHelp(slot))
+            if let ideUnit {
+                Picker(name, selection: $editor.settings.ideTypes[ideUnit]) {
+                    Text("None").tag(IDEDeviceType.none)
+                    Text("Hard Disk").tag(IDEDeviceType.hardDisk)
+                    Text("CD-ROM").tag(IDEDeviceType.cdrom)
+                }
+                .labelsHidden()
+                .frame(width: 132, alignment: .trailing)
+                .settingsHelp(slotHelp(slot))
+            }
+            if waitingForCD {
+                afterReset(Text("This unit is still a CD-ROM drive. Reset before choosing or removing a hard disk image."))
+            } else if type == .hardDisk {
+                imageControls(slot)
+            } else if type == .cdrom, let ideUnit {
+                cdRow(ideUnit)
+            } else if let savedImage {
+                retainedImage(savedImage)
+            } else {
+                Spacer()
+            }
+        }
+        if type == .hardDisk && !waitingForCD {
+            problemRow(slot).padding(.leading, 104)
+        } else if type != .none, let savedImage {
+            retainedImage(savedImage).padding(.leading, 104)
+        }
+        // Keep access to the running drive directly under its pending
+        // assignment, without listing the same unit a second time.
+        if let ideUnit, type != .cdrom, model.session.cdDrive == ideUnit {
+            HStack(spacing: 8) {
+                Label("CD-ROM", systemImage: "opticaldisc")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 132, alignment: .leading)
+                discControls
+            }
+            .padding(.leading, 104)
+            .settingsHelp(Text("This drive remains connected until the machine is reset."))
+        }
+    }
+
+    /// Changing the unit type leaves HDDnFILE intact. Keep the image
+    /// visible without suggesting that it is a disc or can be edited now.
+    private func retainedImage(_ path: String) -> some View {
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        return Label(name, systemImage: "pause.circle")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Saved hard disk image: \(name)")
+            .settingsHelp(Text("The hard disk image is kept. You can change or remove it when the unit is a hard disk.\n\(path)"))
+    }
+
+    private func afterReset(_ help: Text) -> some View {
+        Label("After reset", systemImage: "arrow.counterclockwise")
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .settingsHelp(help)
+    }
+
+    private func slotHelp(_ slot: DiskSlot) -> Text {
+        switch slot {
+        case .ide where !hasIDE:
+            Text("PC-9801 uses two SASI hard disks. Its disk images are separate from the PC-9821 IDE images.")
+        case .ide:
+            Text(DiskSlotName.name(slot, machine: editor.kind))
+        case .scsi:
+            Text("Both modes have SCSI drives. Each mode remembers its own disk images.")
+        }
+    }
+
+    /// Only the first CD-ROM unit can take a disc (np2a_cd_drive).
+    /// A pending change must never operate on a different unit.
+    @ViewBuilder
+    private func cdRow(_ unit: Int) -> some View {
+        let configured = editor.settings.ideTypes.firstIndex(of: .cdrom)
+        let active = model.session.isRunning ? model.session.cdDrive : configured
+        if unit == active {
+            discControls
+        } else if unit == configured {
+            afterReset(Text("Reset to use the new drive assignment. IDE also requires SW2-6 to be unchecked."))
+        } else {
+            Image(systemName: "lock.fill")
+                .foregroundStyle(.secondary)
+                .help("Only the first IDE unit set to CD-ROM can take a disc.")
+                .accessibilityLabel("Only the first IDE unit set to CD-ROM can take a disc.")
+            Spacer()
+        }
+    }
+
+    @ViewBuilder
+    private var discControls: some View {
+        let path = model.session.cdPath
+        Text(path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(localized: "No disc"))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .foregroundStyle(path == nil ? .secondary : .primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(path ?? "")
+        Button("Insert…") { model.chooseCD(from: SettingsWindowLayout.shared.window) }
+            .disabled(model.session.cdDrive == nil)
+        Button {
+            model.insertCD(nil)
+        } label: {
+            Image(systemName: "eject")
+        }
+        .buttonStyle(.borderless)
+        .disabled(path == nil)
+        .help("Eject")
+        .accessibilityLabel("Eject")
+    }
+
     @ViewBuilder
     private func imageControls(_ slot: DiskSlot) -> some View {
-        let path = model.hardDisks[slot] ?? ""
-        let problem = model.hardDiskProblems[slot]
+        // The editor moves to the next mode before the old machine stops.
+        // A slot number may still refer to the previous machine's image.
+        let path = model.machineType == editor.kind ? model.hardDisks[slot] ?? "" : ""
+        let problem = model.machineType == editor.kind ? model.hardDiskProblems[slot] : nil
         HStack(spacing: 4) {
             if let problem {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -164,6 +246,7 @@ struct DrivesPane: View {
         }
         .buttonStyle(.borderless)
         .disabled(path.isEmpty)
+        .help("Remove image")
         .accessibilityLabel("Remove image")
     }
 
@@ -172,7 +255,7 @@ struct DrivesPane: View {
     /// the file gives NP2A access to it).
     @ViewBuilder
     private func problemRow(_ slot: DiskSlot) -> some View {
-        if let problem = model.hardDiskProblems[slot], model.hardDisks[slot] != nil {
+        if model.machineType == editor.kind, let problem = model.hardDiskProblems[slot], model.hardDisks[slot] != nil {
             Label {
                 Text(problem.help)
                     .fixedSize(horizontal: false, vertical: true)

@@ -73,6 +73,12 @@ public final class EmulatorSession {
     public private(set) var pendingMessages: [EmulatorMessage] = []
     /// Times the pacer gave up on catching up (host too slow).
     public private(set) var resyncCount = 0
+    /// The MIDI output: the SoundFont's state and title, and the boards and
+    /// ports (MIDIStatus without the values that change with every note).
+    public private(set) var midi = MIDISummary()
+    /// Bytes accepted from the guest since startup. Keep this separate
+    /// so ordinary observers of the bank and ports don't see every note.
+    public private(set) var midiBytes: UInt64 = 0
     /// Why the audio output could not start (the session runs silently).
     public private(set) var audioError: (any Error)?
     /// Speed mode of the emulation loop.
@@ -102,6 +108,8 @@ public final class EmulatorSession {
     /// a reset replaces it. An output that failed to start is retried at the
     /// next reset.
     @ObservationIgnored private var audioOptions: AudioOutput.Options?
+    /// The last setSoundFont call; the next one waits for it.
+    @ObservationIgnored private var soundFontCall: Task<Void, Never>?
 
     /// The audio queue level the emulation thread paces for, in frames
     /// (0: no audio output); for tests and self-tests.
@@ -126,11 +134,14 @@ public final class EmulatorSession {
     public func start(configuration: EmulatorConfiguration, kind: CoreKind, audio: AudioOutput.Options? = .init(),
                       paused: Bool = false) async throws {
         guard thread == nil else { throw EmulatorSessionError.alreadyRunning }
-        let thread = EmulationThread(frameStore: frameStore, paused: paused, speedMode: speedMode) { [weak self] event in
+        let thread = EmulationThread(frameStore: frameStore, paused: paused, speedMode: speedMode) { [weak self] sender, event in
             // Main queue: strictly in order, unlike separate Tasks.
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.handle(event)
+                    // A new machine may already be running by the time
+                    // the previous one's final status or stop arrives.
+                    guard let self, self.thread === sender else { return }
+                    self.handle(event)
                 }
             }
         }
@@ -141,15 +152,16 @@ public final class EmulatorSession {
         do {
             try await thread.start(configuration: configuration, kind: kind)
         } catch {
-            self.thread = nil
-            audioOptions = nil
+            if self.thread === thread { didStop() }
             throw error
         }
+        guard self.thread === thread else { throw EmulatorSessionError.cancelled }
         self.configuration = configuration
         self.kind = kind
         runState = paused ? .paused : .running
         if audioOptions != nil {
             let rate = try await perform { $0.audioSampleRate }
+            guard self.thread === thread else { throw EmulatorSessionError.cancelled }
             startAudio(sampleRate: rate, thread: thread)
         }
     }
@@ -208,8 +220,19 @@ public final class EmulatorSession {
         audioOptions = nil
         guard let thread else { return }
         await thread.stop()
-        self.thread = nil
+        if self.thread === thread { didStop() }
+    }
+
+    private func didStop() {
+        thread = nil
+        soundFontCall = nil
+        stopAudio(thread: nil)
+        audioOptions = nil
         runState = .stopped
+        speed = 0
+        framesPerSecond = 0
+        midi = MIDISummary()
+        midiBytes = 0
     }
 
     public var isRunning: Bool { runState != .stopped }
@@ -311,15 +334,85 @@ public final class EmulatorSession {
         try await perform { try $0.setCD(url: url) }
     }
 
+    // MARK: MIDI
+
+    /// The MIDI output: SoundFont, boards, ports and synthesizers.
+    public func midiStatus() async throws -> MIDIStatus {
+        try await perform { try $0.midiStatus() }
+    }
+
+    /// MIDI panic: every MIDI port gets a MIDI reset (np2a_midi_panic).
+    public func midiPanic() async throws {
+        try await perform { try $0.midiPanic() }
+    }
+
+    /// Changes the SoundFont of the running machine (sf2_file); nil removes
+    /// it. The file is opened and checked off the emulation thread, then
+    /// installed between two frames, so no frame waits for the file; what
+    /// the MIDI ports play goes on with the new SoundFont.
+    ///
+    /// Calls are serialized for each machine. A machine switch cancels
+    /// the old machine's outstanding requests. A failed open or install
+    /// leaves the current bank playing.
+    @discardableResult
+    public func setSoundFont(_ url: URL?) async throws -> MIDIStatus {
+        guard let thread, isRunning else { throw EmulatorSessionError.notRunning }
+        let previous = soundFontCall
+        let call = Task { [kind] () async throws -> MIDIStatus in
+            await previous?.value
+            guard self.thread === thread else { throw EmulatorSessionError.cancelled }
+            let handle: SoundFontHandle?
+            if let url {
+                handle = try await Task.detached(priority: .userInitiated) {
+                    try EmulatorCore.openSoundFont(at: url, kind: kind)
+                }.value
+            } else {
+                handle = nil
+            }
+            // An install consumes the handle. A failed open, a switch or
+            // a cancelled command can leave it for us to close.
+            defer { handle?.close() }
+            guard self.thread === thread else { throw EmulatorSessionError.cancelled }
+            if let handle, handle.info.state != .loaded {
+                throw SoundFontError(info: handle.info)
+            }
+            let status = try await self.perform { try $0.installSoundFont(handle) }
+            guard self.thread === thread else { throw EmulatorSessionError.cancelled }
+            // The file selection changes as soon as this call completes.
+            // Publish its title at the same time, before the next status tick.
+            self.midi = MIDISummary(status)
+            self.midiBytes = status.bytes
+            return status
+        }
+        soundFontCall = Task { _ = try? await call.value }
+        let status = try await call.value
+        guard self.thread === thread else { throw EmulatorSessionError.cancelled }
+        return status
+    }
+
     public func saveState(to url: URL) async throws {
-        try await perform { try $0.saveState(to: url) }
+        _ = try await saveStateAndReadImages(to: url)
     }
 
     public func loadState(from url: URL) async throws {
+        _ = try await loadStateAndReadDrives(from: url)
+    }
+
+    // Capture the media as part of the same command. The UI status may
+    // still describe the previous disk, especially when the core is paused.
+    func saveStateAndReadImages(to url: URL) async throws -> [EmulatorCore.ImageInUse] {
+        try await perform { core in
+            try core.saveState(to: url)
+            return (try? core.imagesInUse()) ?? []
+        }
+    }
+
+    func loadStateAndReadDrives(from url: URL) async throws -> (floppies: [FloppyDriveState], cd: String?) {
         try await performInContext { context in
             try context.core.loadState(from: url)
             context.publishFrame()
             context.scheduleInvalid = true
+            return ((0..<4).map { context.core.floppyState(drive: $0) }, context.core.cdPath)
         }
     }
 
@@ -434,15 +527,7 @@ public final class EmulatorSession {
         case .message(let message):
             appendMessage(message)
         case .stopped:
-            if thread != nil {
-                // The thread ended on its own (it does not today).
-                thread = nil
-            }
-            audio?.stop()
-            audio = nil
-            runState = .stopped
-            speed = 0
-            framesPerSecond = 0
+            didStop()
         }
     }
 
@@ -461,5 +546,7 @@ public final class EmulatorSession {
             if size != screenSize { screenSize = size }
         }
         if resyncCount != status.resyncCount { resyncCount = status.resyncCount }
+        if midi != status.midi { midi = status.midi }
+        if midiBytes != status.midiBytes { midiBytes = status.midiBytes }
     }
 }

@@ -106,9 +106,19 @@ final class AppModel {
     let preferences: AppPreferences
     let library: EmulatorLibrary
     let bookmarks: BookmarkStore
+    /// The SoundFont, one for both machine types.
+    let soundFonts: SoundFontStore
+    var soundFontProgress: StandardSoundFont.Progress?
+    var soundFontProblem: String?
+    var isChangingSoundFont = false
+    @ObservationIgnored var soundFontDownload: Task<Void, Never>?
+    /// Byte count when a running machine first acquired a MIDI port.
+    /// The guest can start using it immediately, even with Settings closed.
+    var midiConnectionStart: UInt64?
     /// The machine settings the Settings window and the menus edit: one
     /// editor, so that the core has one writer.
     let settingsEditor: MachineSettingsEditor
+    @ObservationIgnored private var settingsWriter: Task<Bool, Never>?
     let input: InputController
     let gamepad: GamepadInput
     @ObservationIgnored private(set) var renderer: MetalScreenRenderer?
@@ -176,7 +186,7 @@ final class AppModel {
     private(set) var isStartingAtLaunch = false
     /// Whether the machine-type controls take a choice.
     var machineTypeControlsEnabled: Bool {
-        MachineTypeSwitch.controlsEnabled(switchInProgress: isSwitchingMachineType || isStartingAtLaunch)
+        MachineTypeSwitch.controlsEnabled(switchInProgress: isSwitchingMachineType || isStartingAtLaunch || isChangingSoundFont)
     }
     /// The gamepad, the system observers and the watch over the core's
     /// messages are set up (once, at the first machine that starts).
@@ -191,6 +201,9 @@ final class AppModel {
     /// The machine type question is up (chooseMachineType): another choice
     /// waits for it.
     @ObservationIgnored private var isAskingMachineType = false
+    /// AppKit file panels outlive SwiftUI's settings tabs. A folder or
+    /// image chosen for one machine must never be given to its successor.
+    @ObservationIgnored private var machinePanels: Set<NSSavePanel> = []
     /// Hard disk images by slot, as configured (np2a.ini): they are opened at
     /// the next reset. Read by refreshDrives().
     private(set) var hardDisks: [DiskSlot: String] = [:]
@@ -199,6 +212,10 @@ final class AppModel {
     private(set) var ideTypes: [IDEDeviceType]
     /// Configured hard disk images NP2A cannot open (refreshDrives()).
     private(set) var hardDiskProblems: [DiskSlot: HardDiskProblem] = [:]
+    #if DEBUG
+    /// For previews, which start no machine: the MIDI output to show.
+    var midiDisplayForPreview: MIDIDisplay?
+    #endif
     /// Images the core could not open at the last start or reset, by slot
     /// name (CoreMessage.hardDiskNotOpened; ResetTracker.imageNotOpened).
     @ObservationIgnored private var unopenedHardDisks: [String: String] = [:]
@@ -216,6 +233,9 @@ final class AppModel {
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var messageTask: Task<Void, Never>?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
+    /// Reserve slots across separate Finder requests while the core is
+    /// still applying the previous batch of images.
+    @ObservationIgnored private var openingImages: Set<MountSlot> = []
 
     /// How long a notice stays.
     static let noticeDuration: Duration = .seconds(5)
@@ -239,10 +259,13 @@ final class AppModel {
                 .appending(path: "NP2A-preview", directoryHint: .isDirectory))
             bookmarks = BookmarkStore(defaults: MemoryPreferenceStore(), keyPrefix: "NP2A-preview",
                                       machine: preferences.machineMode)
+            soundFonts = SoundFontStore(defaults: MemoryPreferenceStore(), keyPrefix: "NP2A-preview",
+                                         standard: StandardSoundFont(baseDirectory: library.baseDirectory))
         } else {
             preferences = AppPreferences()
             library = EmulatorLibrary.standard()
             bookmarks = BookmarkStore(machine: preferences.machineMode)
+            soundFonts = SoundFontStore(standard: StandardSoundFont(baseDirectory: library.baseDirectory))
         }
         machineType = preferences.machineMode
         settingsEditor = MachineSettingsEditor(kind: preferences.machineMode)
@@ -292,6 +315,7 @@ final class AppModel {
     /// startupError says why.
     @discardableResult
     private func startMachine(atLaunch: Bool) async -> Bool {
+        midiConnectionStart = nil
         startupError = nil
         let kind = machineType
         do {
@@ -312,10 +336,9 @@ final class AppModel {
             // (What a quit interrupted while saving, or a state not to use.)
             resumeFile.remove()
         }
-        // The first use of the PC-9801 machine takes the font file from the
-        // PC-9821 machine (EmulatorLibrary.firstUseKeys), with the bookmark
-        // that lets the sandboxed app open it.
-        if kind == .pc9801 && !library.hasSettingsSection(for: kind) {
+        var configuration = library.configuration(for: kind)
+        // Copy the font grant only when first use actually copies a font path.
+        if configuration.initialSettings.contains(where: { $0.key == "fontfile" && !$0.value.isEmpty }) {
             bookmarks.copyFile(name: Self.fontFileBookmark, from: .pc9821)
         }
         // Access to configured hard disks and mounted images must be in
@@ -325,19 +348,25 @@ final class AppModel {
         // The shared folder, read-only until the settings are read (the
         // guest reaches it only once its driver has loaded, long after).
         _ = bookmarks.accessFolder(name: Self.sharedFolderBookmark, mode: .readOnly)
+        // The SoundFont, one for both machine types: the core opens it as it
+        // starts, before a state to resume is loaded (its access outlives a
+        // switch of the machine type).
+        if hasMIDI {
+            await soundFonts.prepareForLaunch()
+            configuration.soundFont = soundFonts.path
+        }
         do {
-            // To resume, the machine waits for the state: run from a reset, it
-            // could write to the disks the state uses before it is loaded.
-            try await session.start(configuration: library.configuration(for: kind), kind: kind,
+            // Mount the boot floppy before the first frame. A resume must
+            // also wait for the state before the BIOS can write to a disk.
+            try await session.start(configuration: configuration, kind: kind,
                                     audio: AudioOutput.Options(volume: Float(preferences.volume),
                                                                isMuted: preferences.isMuted),
-                                    paused: resuming)
+                                    paused: true)
         } catch {
             startupError = Self.describe(error)
             updateDockIcon()
             return false
         }
-        await moveToOfferedSampleRate()
         if session.audioError != nil {
             post(Notice(title: String(localized: "Audio Unavailable"),
                         message: String(localized: "The emulator runs without sound."), isError: false,
@@ -349,7 +378,12 @@ final class AppModel {
             case .floppy(let drive) where preferences.remountFloppies || resuming:
                 // (The state to resume has its floppies in; they need the
                 // access the bookmarks give.)
-                try? await session.insertFloppy(drive: drive, url: url, readOnly: !BookmarkStore.isWritable(url))
+                let protect = bookmarks.mountedBookmark(slot)?.isWriteProtected == true
+                do {
+                    try await session.insertFloppy(drive: drive, url: url, readOnly: protect || !BookmarkStore.isWritable(url))
+                } catch {
+                    if !resuming { post(floppyFailure(drive)) }
+                }
                 if !preferences.remountFloppies {
                     resumeOnlyFloppies.append(drive)
                 }
@@ -357,7 +391,11 @@ final class AppModel {
                 bookmarks.endAccess(for: .floppy(drive))
                 bookmarks.setMounted(nil, slot: slot, kind: .floppy)
             case .cdrom:
-                try? await session.setCD(url: url)
+                do {
+                    try await session.setCD(url: url)
+                } catch {
+                    if !resuming { post(cdFailure) }
+                }
             case .hardDisk:
                 break
             }
@@ -365,13 +403,14 @@ final class AppModel {
         await refreshDrives()
         await reloadSettings()
         updateSharedFolderAccess()
+        await reportSoundFontProblem()
         if resuming {
             await resume(from: resumeFile, resumeOnlyFloppies: resumeOnlyFloppies)
-            session.resume()
         } else {
             recordReset()
         }
         try? await session.setSavesSettingsOnStop(!preferences.doNotSaveSettings)
+        session.resume()
         if !servicesStarted {
             servicesStarted = true
             gamepad.start()
@@ -494,34 +533,18 @@ final class AppModel {
         }
     }
 
-    /// If the core runs at a sample rate the Settings window does not offer,
-    /// switches to the nearest offered one. The window offers every rate the
-    /// core takes, and np2a.ini values outside them are corrected when it is
-    /// read, so this only guards against the two lists parting. That takes a
-    /// reset, so it is done right after the start, before the drives are
-    /// filled.
-    private func moveToOfferedSampleRate() async {
-        guard let value = try? await session.setting("SampleHz"), let rate = UInt32(value) else { return }
-        let offered = MachineSettings.nearestSampleRateChoice(to: rate)
-        guard offered != rate else { return }
-        do {
-            try await session.setSetting("SampleHz", to: String(offered))
-            if !preferences.doNotSaveSettings {
-                try? await session.saveSettings()
-            }
-            try await session.reset()
-        } catch {
-            // The machine runs on at the stored rate.
-        }
-    }
-
     /// Saves settings and stops the core (np2a.ini is written on stop).
     func shutdown() async {
+        soundFontDownload?.cancel()
         pasteTask?.cancel()
         messageTask?.cancel()
         noticeTask?.cancel()
         gamepad.stop()
         input.focusLost()
+        if session.isRunning {
+            await commitSettings()
+            try? await session.setSavesSettingsOnStop(!preferences.doNotSaveSettings)
+        }
         // Resume: the machine's state for the next launch, saved after any
         // reset under way. Previews and the self-test keep none.
         // (A machine that never started keeps the state it did not load.)
@@ -536,6 +559,8 @@ final class AppModel {
         }
         await session.stop()
         bookmarks.endAllAccess()
+        // The core freed the SoundFont as it stopped.
+        soundFonts.endAccess()
         endActivity()
     }
 
@@ -552,6 +577,16 @@ final class AppModel {
         gamepad.usesDPad = preferences.gamepadDPad
         session.setAudioVolume(Float(preferences.volume))
         session.setAudioMuted(preferences.isMuted || (mutedInBackground && preferences.muteWhenInactive))
+    }
+
+    /// The toolbar and Settings edit the same preference. Apply it before
+    /// the next mouse event, even when the Input pane is closed.
+    var clickToCapture: Bool {
+        get { preferences.clickToCapture }
+        set {
+            preferences.clickToCapture = newValue
+            input.clickToCapture = newValue
+        }
     }
 
     private var keyMapping: KeyMapping {
@@ -579,7 +614,11 @@ final class AppModel {
     /// a reset and hard disk images that differ from what the machine was
     /// reset with (undoing a change clears it).
     var pendingResetChanges: [String] {
-        resetTracker.pending(settings: settingsEditor.applied.values, images: imagesBySlotName)
+        guard settingsEditor.isLoaded, settingsEditor.kind == machineType else { return [] }
+        // Imports may update a stored but unused key. A reset cannot
+        // apply it. Disk slot names are not setting keys and still count.
+        return resetTracker.pending(settings: settingsEditor.applied.values, images: imagesBySlotName)
+            .filter { catalog.availability(of: $0) != .unused }
     }
 
     var resetPending: Bool { !pendingResetChanges.isEmpty }
@@ -591,6 +630,8 @@ final class AppModel {
     /// The machine started or was reset with the settings and images it
     /// has now.
     private func recordReset() {
+        midiConnectionStart = nil
+        bookmarks.endStateDiskAccess()
         resetCount += 1
         guard settingsEditor.isLoaded else { return }
         resetTracker.machineWasReset(settings: settingsEditor.applied.values, images: imagesBySlotName)
@@ -626,23 +667,53 @@ final class AppModel {
         await settingsEditor.load(session)
     }
 
+    /// A download may finish while a different control has a pending edit.
+    /// Reflect only the value the synth changed, after any in-flight commit.
+    func updateSoundFontSetting() async {
+        while let writer = settingsWriter { _ = await writer.value }
+        settingsEditor.didSetSoundFont(soundFonts.path)
+    }
+
     /// Writes the edited machine settings; a reset is pending only if one
     /// of them takes effect at a reset (the others apply at once). With Do
     /// Not Save Settings, np2a.ini is not written.
-    func commitSettings() async {
+    @discardableResult
+    func commitSettings() async -> Bool {
+        // Several changes can arrive while the core is writing the first
+        // one. Compare each subsequent edit with what was actually written,
+        // even when the user immediately returns to the old value.
+        if let settingsWriter { return await settingsWriter.value }
+        guard settingsEditor.isLoaded, session.isRunning, settingsEditor.settings != settingsEditor.applied else {
+            return true
+        }
+        let writer = Task {
+            defer { settingsWriter = nil }
+            return await writeSettings()
+        }
+        settingsWriter = writer
+        return await writer.value
+    }
+
+    private func writeSettings() async -> Bool {
         do {
-            let before = settingsEditor.applied.values
-            let keys = try await settingsEditor.commit(to: session, save: !preferences.doNotSaveSettings)
-            guard !keys.isEmpty else { return }
-            resetTracker.wrote(keys, before: before)
-            if keys.contains(where: Self.sharedFolderKeys.contains) {
-                updateSharedFolderAccess()
-            }
-            await refreshDrives()
+            repeat {
+                let before = settingsEditor.applied.values
+                let keys = try await settingsEditor.commit(to: session, save: !preferences.doNotSaveSettings)
+                guard !keys.isEmpty else { break }
+                resetTracker.wrote(keys, before: before)
+                if keys.contains(where: Self.sharedFolderKeys.contains) {
+                    updateSharedFolderAccess()
+                }
+                if keys.contains(where: DiskSlot.ideTypeKeys.contains) {
+                    await refreshDrives()
+                }
+            } while settingsEditor.settings != settingsEditor.applied
+            return true
         } catch {
             show(error)
             await reloadSettings()
             updateSharedFolderAccess()
+            return false
         }
     }
 
@@ -673,6 +744,15 @@ final class AppModel {
     // MARK: Font file
 
     static let fontFileBookmark = "fontFile"
+
+    func showROMFolder() {
+        do {
+            try library.prepare()
+            NSWorkspace.shared.activateFileViewerSelecting([library.romsDirectory])
+        } catch {
+            show(error)
+        }
+    }
 
     /// Chooses the font file the core reads (fontfile) and keeps access to
     /// it across launches.
@@ -805,6 +885,7 @@ final class AppModel {
             }
         }
         let before = settingsEditor.applied.values
+        let hadSoundFont = soundFonts.isChosen
         let outcome = await SettingsFile.apply(toSet, to: session)
         if !outcome.applied.isEmpty && !preferences.doNotSaveSettings {
             try? await session.saveSettings()
@@ -812,6 +893,14 @@ final class AppModel {
         await reloadSettings()
         resetTracker.wrote(outcome.applied, before: before)
         await refreshDrives()
+        if outcome.applied.contains("sf2_file"), let path = try? await session.setting("sf2_file") {
+            // An imported SoundFont path is the SoundFont of both machine
+            // types, without access until the user chooses the file.
+            soundFontDownload?.cancel()
+            soundFonts.remember(path: path)
+            let status = await reportSoundFontProblem()
+            trackMIDIConnection(wasChosen: hadSoundFont, status: status)
+        }
         // The Windows keys NP2A keeps as preferences.
         var rejected = outcome.rejected
         var changed = outcome.applied.count
@@ -848,6 +937,7 @@ final class AppModel {
         if resetPending {
             lines.append(String(localized: "Some changes take effect when the machine is reset."))
         }
+        if outcome.applied.contains("sf2_file"), let hint = midiRecognitionHint { lines.append(hint) }
         presentAlert(Notice(title: String(localized: "Settings Imported"), message: lines.joined(separator: "\n"),
                             isError: !rejected.isEmpty))
     }
@@ -982,6 +1072,9 @@ final class AppModel {
         let running = machineType.displayName
         var paragraphs = [String(localized: "The running \(running) stops. Anything not yet written to its disks is lost. \(kind.displayName) mode starts with its own settings, disks and saved states.",
                                  comment: "Mode switch question. Arguments: the running mode, the other one (PC-9821 or PC-9801)")]
+        if preferences.doNotSaveSettings {
+            paragraphs.append(String(localized: "Saving machine settings is off. Switching discards changes to this machine’s settings. Shared preferences are kept."))
+        }
         if preferences.resume {
             paragraphs.append(String(localized: "The current state of the \(running) is not kept. The next time you use \(running) mode, it starts afresh.",
                                      comment: "Mode switch question, with Resume on. Both arguments: the running mode (PC-9821 or PC-9801)"))
@@ -1007,14 +1100,22 @@ final class AppModel {
     /// machine runs.
     @discardableResult
     func switchMachineType(to kind: CoreKind) async -> Bool {
-        guard !isSwitchingMachineType, !isStartingAtLaunch else { return false }
+        guard machineTypeControlsEnabled else { return false }
         isSwitchingMachineType = true
         defer { isSwitchingMachineType = false }
         let previous = machineType
         pasteTask?.cancel()
         input.focusLost()
-        // The editor first: no edit of the old machine reaches the new one
-        // (SettingsView commits what differs from what it read).
+        let panels = machinePanels
+        machinePanels.removeAll()
+        for panel in panels { panel.cancel(nil) }
+        showNewDisk = false
+        // SwiftUI may not have delivered its last onChange yet. Finish
+        // that edit in the outgoing machine before replacing the editor.
+        if session.isRunning {
+            guard await commitSettings() else { return false }
+            try? await session.setSavesSettingsOnStop(!preferences.doNotSaveSettings)
+        }
         settingsEditor.reset(kind: kind)
         if session.isRunning {
             await session.stop()
@@ -1138,13 +1239,10 @@ final class AppModel {
                                         comment: "Open Recent question, button: open in the running mode. Argument: PC-9821 or PC-9801"))
     }
 
-    /// The secondary text of a recent image that asks before it opens, in
-    /// the menus: the modes it was opened in (or, for an image the running
-    /// mode cannot use, the mode that can). nil for one that opens at once.
+    /// The mode offered by Open Recent, if opening requires a choice.
     func recentSubtitle(_ bookmark: DiskBookmark) -> String? {
-        guard case .asks(let target, let canOpenHere) = bookmark.opening(in: machineType) else { return nil }
-        let used = CoreKind.allCases.filter { bookmark.machines.contains($0) && $0 != machineType }
-        return (canOpenHere && !used.isEmpty ? used : [target]).map(\.displayName).formatted(.list(type: .and))
+        guard case .asks(let target, _) = bookmark.opening(in: machineType) else { return nil }
+        return target.displayName
     }
 
     /// VoiceOver's name of a recent image in the menus: the file name, and
@@ -1177,6 +1275,7 @@ final class AppModel {
 
     func reset() {
         Task {
+            guard await commitSettings() else { return }
             do {
                 unopenedHardDisks = [:]
                 try await session.reset()
@@ -1198,48 +1297,71 @@ final class AppModel {
 
     // MARK: Disks
 
-    /// Opens images from Open, drag and drop or Finder: floppies go to the
-    /// first empty drive, hard disks are attached to the first IDE slot
-    /// (with an offer to reset), CD images go to the CD-ROM drive.
-    func open(_ urls: [URL]) {
-        var nextDrive = firstEmptyDrive()
+    /// Installed slots in menu order, excluding images already opening.
+    var availableDiskSlots: [DiskSlot] {
+        hardDiskMenuEntries.compactMap { entry in
+            guard case .hardDisk(let slot) = entry, !openingImages.contains(.hardDisk(slot)) else { return nil }
+            if case .ide(let i) = slot, machineType == .pc9821,
+               !ideTypes.indices.contains(i) || ideTypes[i] != .hardDisk { return nil }
+            return slot
+        }
+    }
+
+    /// Reserve a different, installed drive for each image in a batch.
+    /// A drop on a particular floppy drive may replace the disk there.
+    func open(_ urls: [URL], firstDrive: Int? = nil) {
+        var floppies = session.floppies.indices.filter {
+            session.driveStatus.floppyInstalled($0) && session.floppies[$0].isEmpty
+                && !openingImages.contains(.floppy($0)) && $0 != firstDrive
+        }
+        if let firstDrive, session.driveStatus.floppyInstalled(firstDrive),
+           !openingImages.contains(.floppy(firstDrive)) {
+            floppies.insert(firstDrive, at: 0)
+        }
+        let disks = urls.filter { DiskImageKind.detect($0) == .hardDisk }
+        let slots = availableDiskSlots.filter { disks.count == 1 || hardDisks[$0] == nil }
+        var assignments = DiskSlot.assign(disks, to: slots).makeIterator()
+        var extra: [String] = []
         for url in urls {
             switch DiskImageKind.detect(url) {
             case .floppy:
-                insertFloppy(url, drive: nextDrive)
-                nextDrive = min(nextDrive + 1, 3)
+                guard !floppies.isEmpty else { extra.append(url.lastPathComponent); continue }
+                insertFloppy(url, drive: floppies.removeFirst())
             case .hardDisk:
-                attachHardDisk(url, slot: .ide(0))
+                guard let slot = assignments.next() ?? nil else { extra.append(url.lastPathComponent); continue }
+                attachHardDisk(url, slot: slot)
             case .cdrom:
+                guard !openingImages.contains(.cdrom) else { extra.append(url.lastPathComponent); continue }
                 insertCD(url)
             case nil:
                 show(String(localized: "Unsupported File"),
                      String(localized: "“\(url.lastPathComponent)” is not a disk image NP2A can use."))
             }
         }
-    }
-
-    func firstEmptyDrive() -> Int {
-        session.floppies.firstIndex { $0.isEmpty } ?? 0
+        if !extra.isEmpty {
+            show(String(localized: "No Available Drive"),
+                 String(localized: "These images were not opened. Choose a drive in the Drives menu to replace a disk.")
+                    + "\n\n" + extra.joined(separator: "\n"))
+        }
     }
 
     func insertFloppy(_ url: URL, drive: Int, readOnly: Bool = false) {
-        bookmarks.beginAccess(url, for: .floppy(drive))
-        let writable = BookmarkStore.isWritable(url)
+        let slot = MountSlot.floppy(drive)
+        guard openingImages.insert(slot).inserted else { return }
         Task {
+            defer { openingImages.remove(slot) }
             do {
-                try await session.insertFloppy(drive: drive, url: url, readOnly: readOnly || !writable)
-                bookmarks.addRecent(url, kind: .floppy)
-                bookmarks.setMounted(url, slot: .floppy(drive), kind: .floppy)
+                try await bookmarks.replaceMount(url, slot: slot, kind: .floppy, readOnly: readOnly) {
+                    try await session.insertFloppy(drive: drive, url: url, readOnly: readOnly || !BookmarkStore.isWritable(url))
+                }
             } catch {
-                bookmarks.endAccess(for: .floppy(drive))
-                show(error)
+                presentAlert(floppyFailure(drive))
             }
         }
     }
 
     func insertRecent(_ bookmark: DiskBookmark, drive: Int) {
-        guard let url = bookmarks.open(bookmark, for: .floppy(drive)) else {
+        guard let url = bookmarks.open(bookmark) else {
             show(String(localized: "Image Not Found"),
                  String(localized: "“\(bookmark.name)” could not be found."))
             return
@@ -1251,11 +1373,11 @@ final class AppModel {
         Task {
             do {
                 try await session.ejectFloppy(drive: drive)
+                bookmarks.endAccess(for: .floppy(drive))
+                bookmarks.setMounted(nil, slot: .floppy(drive), kind: .floppy)
             } catch {
                 show(error)
             }
-            bookmarks.endAccess(for: .floppy(drive))
-            bookmarks.setMounted(nil, slot: .floppy(drive), kind: .floppy)
         }
     }
 
@@ -1271,10 +1393,8 @@ final class AppModel {
         }
         Task {
             do {
-                try await session.perform { core in
-                    try core.ejectFloppy(drive: drive)
-                    try core.insertFloppy(drive: drive, url: url, readOnly: protect)
-                }
+                try await session.insertFloppy(drive: drive, url: url, readOnly: protect)
+                bookmarks.setWriteProtection(protect, drive: drive)
             } catch {
                 show(error)
             }
@@ -1284,22 +1404,26 @@ final class AppModel {
     /// offerReset: false when the machine does not have the image (it
     /// could not open it), so that a reset changes nothing.
     func attachHardDisk(_ url: URL?, slot: DiskSlot, offerReset: Bool = true) {
-        if let url {
-            bookmarks.beginAccess(url, for: .hardDisk(slot))
-        } else {
-            bookmarks.endAccess(for: .hardDisk(slot))
+        if let url, !slot.acceptsHardDisk(fileExtension: url.pathExtension) {
+            show(String(localized: "Unsupported File"),
+                 String(localized: "“\(url.lastPathComponent)” cannot be connected to \(DriveNames.slot(slot)). Open it with File > Open Disk Image to select a compatible drive."))
+            return
         }
+        guard openingImages.insert(.hardDisk(slot)).inserted else { return }
         // No alert comes between the change and the question to reset.
         alertBlockers += 1
         Task {
-            defer { alertBlockers -= 1 }
+            defer {
+                alertBlockers -= 1
+                openingImages.remove(.hardDisk(slot))
+            }
             do {
-                try await session.setHardDisk(slot, url: url)
+                try await bookmarks.replaceMount(url, slot: .hardDisk(slot), kind: .hardDisk) {
+                    try await session.setHardDisk(slot, url: url)
+                }
                 if !preferences.doNotSaveSettings {
                     try await session.saveSettings()
                 }
-                bookmarks.setMounted(url, slot: .hardDisk(slot), kind: .hardDisk)
-                if let url { bookmarks.addRecent(url, kind: .hardDisk) }
                 hardDiskRemoved = url == nil
                 await refreshDrives()
                 // (After the slot's image has been read again, so that the
@@ -1319,7 +1443,7 @@ final class AppModel {
         // (A slot of the other machine type, after a switch to open it: the
         // first slot of this one.)
         let slot = catalog.hardDiskSlots.contains(slot) ? slot : catalog.hardDiskSlots[0]
-        guard let url = bookmarks.open(bookmark, for: .hardDisk(slot)) else {
+        guard let url = bookmarks.open(bookmark) else {
             show(String(localized: "Image Not Found"),
                  String(localized: "“\(bookmark.name)” could not be found."))
             return
@@ -1331,23 +1455,26 @@ final class AppModel {
     /// core (after the start, a hard disk change, a reset and a settings
     /// change).
     func refreshDrives() async {
-        guard session.isRunning else { return }
-        var disks: [DiskSlot: String] = [:]
-        for slot in catalog.hardDiskSlots {
-            if let path = try? await session.hardDiskPath(slot) {
-                disks[slot] = path
+        // Read one snapshot from a single core. In particular, .ide(0)
+        // in one machine must never be published as SASI #0 in the other.
+        let catalog = catalog
+        guard session.isRunning, session.kind == catalog.kind,
+              let (disks, types) = try? await session.perform({ core in
+            var disks: [DiskSlot: String] = [:]
+            for slot in catalog.hardDiskSlots {
+                disks[slot] = core.hardDiskPath(slot)
             }
-        }
+            var settings: [String: String] = [:]
+            for key in catalog.ideTypeKeys { settings[key] = core.setting(key) }
+            return (disks, MachineSettings(values: settings, kind: core.kind).ideTypes)
+        }), machineType == catalog.kind, settingsEditor.kind == catalog.kind else { return }
         if hardDisks != disks { hardDisks = disks }
+        if ideTypes != types { ideTypes = types }
         var problems: [DiskSlot: HardDiskProblem] = [:]
         for (slot, path) in disks {
             problems[slot] = hardDiskProblem(slot, path: path)
         }
         if hardDiskProblems != problems { hardDiskProblems = problems }
-        if let values = try? await session.settings(DiskSlot.ideTypeKeys) {
-            let types = MachineSettings(values: values, kind: machineType).ideTypes
-            if ideTypes != types { ideTypes = types }
-        }
     }
 
     /// Why NP2A cannot open the image at path in slot; nil when it can.
@@ -1374,7 +1501,8 @@ final class AppModel {
     /// have an image), or in PC-9801 mode both SASI units; then SCSI IDs
     /// 0-3.
     var hardDiskMenuEntries: [HardDiskMenuEntry] {
-        catalog.hardDiskMenuEntries(ideTypes: ideTypes, cdDrive: session.cdDrive, attached: Set(hardDisks.keys))
+        catalog.hardDiskMenuEntries(ideTypes: ideTypes, cdDrive: session.cdDrive, attached: Set(hardDisks.keys),
+                                    settingsAtReset: resetTracker.baseline)
     }
 
     /// The attached hard disk images, one line per slot ("IDE #0: name"),
@@ -1393,7 +1521,7 @@ final class AppModel {
                         : String(localized: "Reset to use the new hard disk?")
     }
 
-    func insertCD(_ url: URL?) {
+    func insertCD(_ url: URL?, track: URL? = nil) {
         guard session.cdDrive != nil else {
             show(String(localized: "No CD-ROM Drive"),
                  catalog.hasCDDrive
@@ -1406,17 +1534,34 @@ final class AppModel {
                     ]))
             return
         }
-        if let url {
-            bookmarks.beginAccess(url, for: .cdrom)
-        }
+        guard openingImages.insert(.cdrom).inserted else { return }
         Task {
+            defer { openingImages.remove(.cdrom) }
             do {
-                try await session.setCD(url: url)
-                bookmarks.setMounted(url, slot: .cdrom, kind: .cdrom)
-                if let url { bookmarks.addRecent(url, kind: .cdrom) } else { bookmarks.endAccess(for: .cdrom) }
+                try await bookmarks.replaceMount(url, slot: .cdrom, kind: .cdrom, cdTrack: track) {
+                    try await session.setCD(url: url)
+                }
             } catch {
-                show(error)
+                var notice = cdFailure
+                if let url, ["cue", "ccd", "cdm", "mds"].contains(url.pathExtension.lowercased()) {
+                    notice.actions.append(NoticeAction(title: String(localized: "Choose Track File…")) { [weak model = self] in
+                        model?.chooseCDTrack(for: url)
+                    })
+                }
+                presentAlert(notice)
             }
+        }
+    }
+
+    /// Opening a CUE or other descriptor through Finder does not by
+    /// itself grant the sandbox access to the file it references.
+    private func chooseCDTrack(for image: URL) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.directoryURL = image.deletingLastPathComponent()
+        panel.message = String(localized: "Select the track file for “\(image.lastPathComponent)” (for example, the matching BIN, IMG or MDF). NP2A remembers read access to this file with the disc.")
+        present(panel) { [weak self] urls in
+            if let track = urls.first { self?.insertCD(image, track: track) }
         }
     }
 
@@ -1436,14 +1581,19 @@ final class AppModel {
     /// a window of its own where that window is not on screen or already
     /// shows a sheet; then calls done with the chosen URLs (none when
     /// cancelled).
-    func present(_ panel: NSSavePanel, on window: NSWindow? = nil, done: @escaping @MainActor ([URL]) -> Void) {
+    func present(_ panel: NSSavePanel, on window: NSWindow? = nil, shared: Bool = false,
+                 done: @escaping @MainActor ([URL]) -> Void) {
         let urls = { (panel: NSSavePanel) -> [URL] in
             if let open = panel as? NSOpenPanel { return open.urls }
             return panel.url.map { [$0] } ?? []
         }
         if let host = window ?? mainWindow, host.isVisible, !host.isMiniaturized, host.attachedSheet == nil {
-            panel.beginSheetModal(for: host) { response in
-                MainActor.assumeIsolated { done(response == .OK ? urls(panel) : []) }
+            if !shared { machinePanels.insert(panel) }
+            panel.beginSheetModal(for: host) { [weak self] response in
+                MainActor.assumeIsolated {
+                    let current = shared || self?.machinePanels.remove(panel) != nil
+                    done(current && response == .OK ? urls(panel) : [])
+                }
             }
         } else {
             done(panel.runModal() == .OK ? urls(panel) : [])
@@ -1470,7 +1620,7 @@ final class AppModel {
 
     /// Inserts a recent CD-ROM image.
     func insertRecentCD(_ bookmark: DiskBookmark) {
-        guard let url = bookmarks.open(bookmark, for: .cdrom) else {
+        guard let url = bookmarks.open(bookmark) else {
             show(String(localized: "Image Not Found"),
                  String(localized: "“\(bookmark.name)” could not be found."))
             return
@@ -1484,11 +1634,11 @@ final class AppModel {
         showNewDisk = true
     }
 
-    func chooseCD() {
+    func chooseCD(from window: NSWindow? = nil) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.cdTypes
         panel.message = String(localized: "Choose a CD-ROM image.")
-        present(panel) { [weak self] urls in
+        present(panel, on: window) { [weak self] urls in
             if let url = urls.first { self?.insertCD(url) }
         }
     }
@@ -1498,7 +1648,7 @@ final class AppModel {
     /// also gives NP2A access to it).
     func chooseHardDisk(slot: DiskSlot, from window: NSWindow? = nil, near path: String? = nil) {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = Self.hardDiskTypes
+        panel.allowedContentTypes = Self.types(DiskImageKind.hardDiskExtensions.filter { slot.acceptsHardDisk(fileExtension: $0) })
         if let path {
             panel.directoryURL = BookmarkStore.panelFolder(for: path)
             panel.message = String(localized: "Choose “\(DriveNames.fileName(path))” so that NP2A can open it for \(DriveNames.slot(slot)).")
@@ -1516,7 +1666,7 @@ final class AppModel {
         let url = library.stateURL(slot: slot, kind: machineType)
         Task {
             do {
-                try await session.saveState(to: url)
+                try await bookmarks.saveSlot(from: session, to: url)
                 post(Notice(title: String(localized: "State Saved"),
                             message: String(localized: "Saved to slot \(slot)."), isError: false,
                             symbol: "checkmark.circle"))
@@ -1538,7 +1688,7 @@ final class AppModel {
     private func loadState(from url: URL, slot: Int) {
         Task {
             do {
-                try await session.loadState(from: url)
+                try await bookmarks.loadSlot(into: session, from: url)
                 await refreshDrives()
                 postStateLoaded(slot: slot)
             } catch let mismatch as MachineTypeMismatch {
@@ -1568,7 +1718,7 @@ final class AppModel {
         Task {
             guard await switchMachineType(to: kind) else { return }
             do {
-                try await session.loadState(from: url)
+                try await bookmarks.loadSlot(into: session, from: url)
                 await refreshDrives()
                 postStateLoaded(slot: slot)
             } catch {
@@ -1579,6 +1729,7 @@ final class AppModel {
 
     /// The status bar's notice after a state was loaded.
     private func postStateLoaded(slot: Int) {
+        midiConnectionStart = nil
         post(Notice(title: String(localized: "State Loaded"),
                     message: String(localized: "Loaded from slot \(slot)."), isError: false,
                     symbol: "checkmark.circle"))
@@ -1632,11 +1783,28 @@ final class AppModel {
 
     // MARK: Messages and errors
 
+    private func floppyFailure(_ drive: Int) -> Notice {
+        Notice(title: String(localized: "Could Not Open the Floppy Disk Image"),
+               message: String(localized: "Check that the image for drive \(drive + 1) is readable and in a supported format."),
+               isError: false, symbol: "exclamationmark.triangle", isWarning: true)
+    }
+
+    private var cdFailure: Notice {
+        Notice(title: String(localized: "Could Not Open the CD-ROM Image"),
+               message: String(localized: "Check that the image is readable and in a supported format. A disc with multiple files needs its track files too."),
+               isError: false, symbol: "exclamationmark.triangle", isWarning: true)
+    }
+
     private func watchMessages() {
         messageTask?.cancel()
         messageTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                // Stop observing the changing byte count after the first
+                // MIDI message, including when Settings is closed.
+                if let start = midiConnectionStart, session.midiBytes != start {
+                    midiConnectionStart = nil
+                }
                 // One alert at a time: the next message waits until the
                 // window is free and the alerts before it have shown.
                 if queuedAlerts.isEmpty, isFreeForAlert, let message = session.takePendingMessage() {
@@ -1645,6 +1813,16 @@ final class AppModel {
                         continue
                     }
                     var path: String?
+                    if case .floppyNotOpened(let drive) = CoreMessage(message),
+                       (try? await session.perform({ $0.floppyState(drive: drive).isEmpty })) == true {
+                        bookmarks.endAccess(for: .floppy(drive))
+                        bookmarks.setMounted(nil, slot: .floppy(drive), kind: .floppy)
+                    }
+                    if case .cdNotOpened = CoreMessage(message),
+                       (try? await session.perform({ $0.cdPath == nil })) == true {
+                        bookmarks.endAccess(for: .cdrom)
+                        bookmarks.setMounted(nil, slot: .cdrom, kind: .cdrom)
+                    }
                     if case .hardDiskNotOpened(let slot, _) = CoreMessage(message) {
                         await refreshDrives()
                         path = hardDisks[slot]
@@ -1667,6 +1845,10 @@ final class AppModel {
                    symbol: "exclamationmark.triangle", isWarning: error)
         }
         switch CoreMessage(message) {
+        case .floppyNotOpened(let drive):
+            return floppyFailure(drive)
+        case .cdNotOpened:
+            return cdFailure
         case .hardDiskNotOpened(let slot, let inUse):
             let slotName = DriveNames.slot(slot)
             var lines: [String]
@@ -1829,6 +2011,8 @@ final class AppModel {
         case let error as MachineTypeMismatch:
             String(localized: "The file belongs to \(error.found.displayName) mode, and the \(error.expected.displayName) machine cannot use it.",
                    comment: "Error. Arguments: the file's machine type, the running one (PC-9821 or PC-9801)")
+        case let error as StateImageUnavailable:
+            String(localized: "The state needs a disk image at “\(error.path)”. Restore the image at its original location and try again.")
         default:
             error.localizedDescription
         }

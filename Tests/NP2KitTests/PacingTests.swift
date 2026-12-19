@@ -36,6 +36,23 @@ struct PacingTests {
         #expect(stretched > Self.frame && stretched <= UInt64(Double(Self.frame) * 1.05) + 1)
     }
 
+    @Test func shortPausesKeepTheRemainingFrameDelay() {
+        var pacer = FramePacer()
+        for n: UInt64 in 0..<48 {
+            let start = n * Self.frame
+            pacer.frameCompleted(frameStart: start, now: start + 100_000, frameDuration: Self.frame,
+                                 audioFill: 2205, audioTarget: 2205)
+            let resumed = start + 200_000
+            pacer.resume(now: resumed)
+            #expect(pacer.delay(now: resumed) == Self.frame - 200_000)
+            #expect(pacer.smoothedFill == 2205)
+        }
+        #expect(pacer.deadline == 48 * Self.frame)
+        pacer.resume(now: 100 * Self.frame)
+        #expect(pacer.deadline == nil)
+        #expect(pacer.smoothedFill == nil)
+    }
+
     @Test func fallingFarBehindResetsTheSchedule() {
         var pacer = FramePacer()
         pacer.frameCompleted(frameStart: 0, now: 1_000_000, frameDuration: Self.frame, audioFill: nil, audioTarget: 0)

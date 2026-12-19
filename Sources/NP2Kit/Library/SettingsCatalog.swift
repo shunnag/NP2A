@@ -5,9 +5,9 @@
 //
 
 /// The panes of the Settings window. Each core setting belongs to one pane
-/// (coreKeys); the pane shows it, and its Restore Defaults restores it and
-/// nothing else: never disk images, bookmarks, recent items or the ROM
-/// folder. The Advanced pane also shows a few settings another pane owns
+/// (coreKeys); Restore Defaults restores the live keys of that pane (except
+/// keptKeys) and nothing else: never disk images, bookmarks, recent
+/// items, the ROM folder or the SoundFont. The Advanced pane also shows a few settings another pane owns
 /// (advancedAlsoShows), as raw values.
 public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     case general, machine, display, sound, drives, input, devices, advanced
@@ -17,6 +17,10 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     public static let cpuPresetKeys = [
         "cpu_fami", "cpu_mode", "cpu_step", "cpu_feat", "cpu_f_ex", "cpu_fecx", "cpu_fxcx", "cpu_eflg", "cpu_brid",
     ]
+
+    /// The MIDI boards and their switches. The host synthesizer and
+    /// per-port module choices can change independently of the boards.
+    public static let midiBoardKeys = ["USEMPU98", "optMPU98", "USE_SMPU", "opt_SMPU", "SMPUMUTB"]
 
     /// The core settings the pane owns, of either machine type: keys of the
     /// universe (CoreCatalog.allKeys), whatever the machine type, so that a
@@ -45,11 +49,28 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
         case .devices:
             // mpu98mod before sf2_file: the self-test changes the first
             // setting of a pane that applies at once.
-            ["USEMPU98", "optMPU98", "USE_SMPU", "opt_SMPU", "SMPUMUTB", "mpu98mod", "smpuAmod", "smpuBmod",
-             "sf2_file", "pc9861_e", "pc9861_s", "use_hdrv", "hdrvroot", "hdrv_acc"]
+            Self.midiBoardKeys + ["mpu98mod", "smpuAmod", "smpuBmod", "sf2_file",
+                                  "pc9861_e", "pc9861_s", "use_hdrv", "hdrvroot", "hdrv_acc"]
         case .advanced: Self.advancedKeys
         }
         return keys.filter { CoreCatalog.sharedInfo($0) != nil }
+    }
+
+    /// Settings the pane shows that its Restore Defaults keeps: the
+    /// active SoundFont (sf2_file) comes from the shared SoundFontStore.
+    /// The bank and the custom bookmark survive Restore Defaults.
+    public static let keptKeys: Set<String> = ["sf2_file"]
+
+    /// The pane's restorable settings across both machine types.
+    public var restoredKeys: [String] {
+        coreKeys.filter { !Self.keptKeys.contains($0) }
+    }
+
+    /// A core can store a value it does not use. Keep such values behind
+    /// their locks, including non-default ones from imported settings.
+    public func restoredKeys(in kind: CoreKind) -> [String] {
+        let catalog = CoreCatalog(kind)
+        return restoredKeys.filter { catalog.availability(of: $0) == .live }
     }
 
     /// The settings of the pane shown disabled, because NP2A lacks the
@@ -88,9 +109,10 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     /// mask, and the CPUID values of the CPU type.
     public static let advancedAlsoShows = ["clk_mult", "ExMemory", "SYSIOMSK"] + cpuPresetKeys
 
-    /// The core settings of the pane that take effect at the next reset.
+    /// The core settings of the pane that take effect at the next reset
+    /// (and that Restore Defaults restores).
     public var resetKeys: [String] {
-        coreKeys.filter(MachineSettings.takesEffectAtReset)
+        restoredKeys.filter(MachineSettings.takesEffectAtReset)
     }
 
     /// The app preferences the pane has controls for.
@@ -109,32 +131,46 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Whether every setting of the pane has its default (that of the
-    /// settings' machine type; keys its core lacks count as at their
-    /// defaults), the V30 switch included where the pane shows it.
+    /// Restore Defaults can target just one part of a mixed pane. The
+    /// machine is always the editor's current machine, never the other one.
+    public enum RestoreScope: Sendable {
+        case shared, machine, all
+    }
+
+    /// Whether every setting of the pane that Restore Defaults restores has
+    /// its default for this machine, including the V30 switch where the
+    /// pane shows it.
     @MainActor
-    public func isAtDefaults(_ settings: MachineSettings, _ preferences: AppPreferences) -> Bool {
-        settings.keysDifferingFromDefaults(coreKeys).isEmpty && !v30SwitchDiffers(settings)
-            && preferences.isAtDefaults(preferenceKeys)
+    public func isAtDefaults(_ settings: MachineSettings, _ preferences: AppPreferences,
+                             scope: RestoreScope = .all) -> Bool {
+        (scope == .shared || (settings.keysDifferingFromDefaults(restoredKeys(in: settings.kind)).isEmpty
+                              && !v30SwitchDiffers(settings)))
+            && (scope == .machine || preferences.isAtDefaults(preferenceKeys))
     }
 
     /// Whether restoring the defaults changes a setting that takes effect
     /// only at the next reset; the Settings window asks before it does that.
-    public func restoreTakesEffectAtReset(_ settings: MachineSettings) -> Bool {
-        !settings.keysDifferingFromDefaults(resetKeys).isEmpty
+    public func restoreTakesEffectAtReset(_ settings: MachineSettings, scope: RestoreScope = .all) -> Bool {
+        guard scope != .shared else { return false }
+        return settings.keysDifferingFromDefaults(restoredKeys(in: settings.kind)).contains(where: MachineSettings.takesEffectAtReset)
             || (v30SwitchDiffers(settings) && MachineSettings.takesEffectAtReset(Self.dipSwitchesKey))
     }
 
     /// Sets the pane's settings and preferences to their defaults. The
     /// caller writes settings to the core (MachineSettings.changes(from:)).
     @MainActor
-    public func restoreDefaults(_ settings: inout MachineSettings, _ preferences: AppPreferences) {
-        let v30 = v30SwitchDiffers(settings)
-        settings = settings.restoringDefaults(of: coreKeys)
-        if v30 {
-            settings.selectsV30 = MachineSettings.defaults(settings.kind).selectsV30
+    public func restoreDefaults(_ settings: inout MachineSettings, _ preferences: AppPreferences,
+                                scope: RestoreScope = .all) {
+        if scope != .shared {
+            let v30 = v30SwitchDiffers(settings)
+            settings = settings.restoringDefaults(of: restoredKeys(in: settings.kind))
+            if v30 {
+                settings.selectsV30 = MachineSettings.defaults(settings.kind).selectsV30
+            }
         }
-        preferences.restoreDefaults(preferenceKeys)
+        if scope != .machine {
+            preferences.restoreDefaults(preferenceKeys)
+        }
     }
 
     // MARK: The V30 switch

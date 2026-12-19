@@ -246,11 +246,11 @@ static const INITBL s_items[] = {
 	   4 SC-88 (SC-88), 5 SC-88Pro (none), 6 XG (XG),
 	   7 MT-32 / CM-32L / CM-64 LA part (MT-32, CM-32L, CM-64, CM-500(LA),
 	   LA): NeiroKit's SoundFont approximation; uploaded timbres are
-	   ignored. */
+	   ignored. 8 XGlite, 9 XGlite Extended. */
 	STR("sf2_file", np2a_midicfg.sf2_file, LIVE, HOOK(SOUNDFONT), FLAGS(PATH)),
-	U8("mpu98mod", INITYPE_UINT8, np2a_midicfg.mpu98mod, 0, LIVE, RANGE(0, 7), HOOK(MIDIMOD)),
-	U8("smpuAmod", INITYPE_UINT8, np2a_midicfg.smpuAmod, 0, LIVE, RANGE(0, 7), HOOK(MIDIMOD)),
-	U8("smpuBmod", INITYPE_UINT8, np2a_midicfg.smpuBmod, 0, LIVE, RANGE(0, 7), HOOK(MIDIMOD)),
+	U8("mpu98mod", INITYPE_UINT8, np2a_midicfg.mpu98mod, 0, LIVE, RANGE(0, 9), HOOK(MIDIMOD)),
+	U8("smpuAmod", INITYPE_UINT8, np2a_midicfg.smpuAmod, 0, LIVE, RANGE(0, 9), HOOK(MIDIMOD)),
+	U8("smpuBmod", INITYPE_UINT8, np2a_midicfg.smpuBmod, 0, LIVE, RANGE(0, 9), HOOK(MIDIMOD)),
 #endif
 	U16("opt118io", INITYPE_HEX16, np2cfg.snd118io, 0, RESET),
 	U8("opt118id", INITYPE_HEX8, np2cfg.snd118id, 0, RESET),
@@ -1229,8 +1229,8 @@ BRESULT np2a_ini_set(const char *key, const char *value)
 /* ---- defaults ----------------------------------------------------------- */
 
 /*
- * The defaults are np2cfg as pccore_setdefault() leaves it. Before the first
- * core exists, take_defaults() lends np2cfg to pccore_setdefault() and puts
+ * The defaults are np2cfg after pccore_setdefault() and the host overrides.
+ * Before the first core exists, take_defaults() borrows np2cfg and puts
  * it back; s_defaults_lock keeps that apart from np2a_initialize(), which
  * runs pccore_setdefault() through np2a_ini_setdefault(), and from readers
  * of the snapshot on other threads (the app asks for defaults on its main
@@ -1244,8 +1244,12 @@ static UINT32 s_default_rate;
 static NP2AMIDICFG s_default_midicfg;
 static BOOL s_defaults_taken;
 
-static void snapshot_defaults(void)
+static void apply_and_snapshot_defaults(void)
 {
+	pccore_setdefault();
+#if defined(NP2A_MIDI)
+	np2cfg.vol_midi = NP2A_MIDI_VOLUME_DEFAULT;
+#endif
 	s_default_cfg = np2cfg;
 	s_default_rate = np2cfg.samplingrate;
 	s_defaults_taken = TRUE;
@@ -1254,8 +1258,7 @@ static void snapshot_defaults(void)
 void np2a_ini_setdefault(void)
 {
 	pthread_mutex_lock(&s_defaults_lock);
-	pccore_setdefault();
-	snapshot_defaults();
+	apply_and_snapshot_defaults();
 	pthread_mutex_unlock(&s_defaults_lock);
 }
 
@@ -1267,8 +1270,7 @@ static void take_defaults(void)
 		return;
 	}
 	saved = np2cfg;
-	pccore_setdefault();
-	snapshot_defaults();
+	apply_and_snapshot_defaults();
 	np2cfg = saved;
 }
 

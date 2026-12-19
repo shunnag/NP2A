@@ -47,12 +47,14 @@ enum AdvancedCatalog {
     /// Every key the sections list.
     static var keys: [String] { sections.flatMap(\.keys) }
 
-    static func entry(_ key: String) -> AdvancedEntry? {
+    static func entry(_ key: String, in kind: CoreKind) -> AdvancedEntry? {
         switch key {
         case "DIPswtch":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("DIP switches", comment: "Advanced setting DIPswtch (np2a.ini key)"),
-                          descriptionResource: LocalizedStringResource("The three DIP switch banks SW1–SW3, one byte each with bit 0 for switch 1, which the core reads at reset: for example, bit 5 of the second byte (SW2-6) connects IDE instead of SASI, and bit 7 of the third byte (SW3-8) selects V30 mode without extended memory. The guest can also change them through the software DIP switch ports, and an edit made here waits for the next reset.", comment: "Description of the advanced setting DIPswtch"))
+                          descriptionResource: kind == .pc9801
+                            ? LocalizedStringResource("The three DIP switch banks, SW1–SW3. Clearing SW3-8 selects the V30 and disables extended memory. The internal disks use SASI. Changes take effect at reset.", comment: "PC-9801, DIPswtch")
+                            : LocalizedStringResource("The three DIP switch banks, SW1–SW3. Clear SW2-6 to use the IDE controller. Clearing SW3-8 selects V30 mode without extended memory. Changes take effect at reset.", comment: "PC-9821, DIPswtch"))
         case "MEMswtch":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("Memory switches", comment: "Advanced setting MEMswtch (np2a.ini key)"),
@@ -60,7 +62,9 @@ enum AdvancedCatalog {
         case "USE_BIOS":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("Use a BIOS ROM image", comment: "Advanced setting USE_BIOS (np2a.ini key)"),
-                          descriptionResource: LocalizedStringResource("Loads bios.rom (96 KB, E8000h–FFFFFh) from the ROM folder at reset; when this is off or the file is missing, the built-in compatible BIOS is used. A real IDE BIOS ROM is also loaded only when this is on.", comment: "Description of the advanced setting USE_BIOS"))
+                          descriptionResource: kind == .pc9801
+                            ? LocalizedStringResource("Loads bios.rom from the ROM folder at reset. If this is off or the file is missing, the built-in BIOS is used.", comment: "PC-9801, USE_BIOS")
+                            : LocalizedStringResource("Loads bios.rom from the ROM folder at reset. If this is off or the file is missing, the built-in BIOS is used. Loading an external IDE BIOS also requires this setting.", comment: "PC-9821, USE_BIOS"))
         case "BIOSIOEM":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("BIOS I/O emulation", comment: "Advanced setting BIOSIOEM (np2a.ini key)"),
@@ -68,7 +72,9 @@ enum AdvancedCatalog {
         case "USERAM_D":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("Use D0000h–DFFFFh as RAM", comment: "Advanced setting USERAM_D (np2a.ini key)"),
-                          descriptionResource: LocalizedStringResource("Makes the D0000h–DFFFFh area RAM at reset, as it always is on EPSON machines. When the core then loads a real IDE BIOS or GP-IB BIOS ROM, D8000h–D9FFFh or D4000h–D5FFFh return to ROM.", comment: "Description of the advanced setting USERAM_D"))
+                          descriptionResource: kind == .pc9801
+                            ? LocalizedStringResource("Uses D0000h–DFFFFh as RAM at reset. Loading the GP-IB BIOS reserves D4000h–D5FFFh for ROM.", comment: "PC-9801, USERAM_D")
+                            : LocalizedStringResource("Uses D0000h–DFFFFh as RAM at reset. Loading the IDE or GP-IB BIOS reserves D8000h–D9FFFh or D4000h–D5FFFh respectively for ROM.", comment: "PC-9821, USERAM_D"))
         case "WINNTFIX":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("Windows NT 3.50 IDE workaround", comment: "Advanced setting WINNTFIX (np2a.ini key)"),
@@ -92,7 +98,9 @@ enum AdvancedCatalog {
         case "ExMemory":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("Extended memory", comment: "Advanced setting ExMemory (np2a.ini key)"),
-                          descriptionResource: LocalizedStringResource("Extended memory in MB, read at reset and limited to 4000 (13 in PC-9801 mode); it is ignored when DIP switch SW3-8 selects V30 mode. At 256 MB or more, the core also patches the built-in ITF memory check so that it counts the whole amount.", comment: "Description of the advanced setting ExMemory"))
+                          descriptionResource: kind == .pc9801
+                            ? LocalizedStringResource("Up to 13 MB of extended memory for the 80286. The V30 ignores this value but keeps it for the 80286.", comment: "PC-9801, ExMemory")
+                            : LocalizedStringResource("Up to 4000 MB of extended memory. The built-in memory check is adjusted at 256 MB and above. The setting is ignored in V30 mode.", comment: "PC-9821, ExMemory"))
         case "SYSIOMSK":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("System I/O port mask", comment: "Advanced setting SYSIOMSK (np2a.ini key)"),
@@ -152,11 +160,15 @@ enum AdvancedCatalog {
         case "GRCG_EGC":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("Graphic charger (GRCG/EGC)", comment: "Advanced setting GRCG_EGC (np2a.ini key)"),
-                          descriptionResource: LocalizedStringResource("Chooses the graphic charger: 0 none, 1 GRCG, 2 GRCG+, 3 EGC. In PC-9821 mode the core always uses the EGC and ignores this value, and NP2kai for Windows locks the control in its PC-9821 builds.", comment: "Description of the advanced setting GRCG_EGC"))
+                          descriptionResource: kind == .pc9801
+                            ? LocalizedStringResource("Selects the graphic charger (0 for none, 1 for GRCG, 2 for GRCG+, 3 for EGC).", comment: "PC-9801, GRCG_EGC")
+                            : LocalizedStringResource("PC-9821 always uses the EGC. The graphic charger can be selected in PC-9801 mode.", comment: "PC-9821, GRCG_EGC"))
         case "color16b":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("16-color board (PC-9801-24)", comment: "Advanced setting color16b (np2a.ini key)"),
-                          descriptionResource: LocalizedStringResource("Installs the 16-color (analog) graphics board. In PC-9821 mode the core always enables the 16-color analog display and ignores this value, and NP2kai for Windows locks the control in its PC-9821 builds.", comment: "Description of the advanced setting color16b"))
+                          descriptionResource: kind == .pc9801
+                            ? LocalizedStringResource("Enables the PC-9801-24 analog 16-color graphics board.", comment: "PC-9801, color16b")
+                            : LocalizedStringResource("PC-9821 always supports 16 analog colors. This option can be changed in PC-9801 mode.", comment: "PC-9821, color16b"))
         case "BG_COLOR":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("LCD background color", comment: "Advanced setting BG_COLOR (np2a.ini key)"),

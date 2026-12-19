@@ -1,0 +1,34 @@
+Subject: fdd/newdisk.c: initialise the whole THD and Virtual98 disk
+Upstream-Status: not reported
+Since: present in 5939e0c
+
+What: Write one complete IPL sector and extend the image to the size
+given by its header. Use the actual cylinder count for THD.
+
+Why: Passing a length of zero gave writehddiplex2 a buffer only as
+long as hdddiskboot (166 bytes), too short for the signature at 254.
+Even with one sector written the BIOS's first 1024-byte read fails.
+Tested against boot_hd with generated boot code on both cores.
+
+--- a/fdd/newdisk.c
++++ b/fdd/newdisk.c
+@@ -209,7 +209,8 @@
+ 	size = hddsize * (1024 * 1024 / 8 / 256) / 33;
+ 	STOREINTELWORD(work, size);
+ 	r = (file_write(fh, work, 256) == 256) ? SUCCESS : FAILURE;
+-	r |= writehddipl(fh, 256, 0);
++	r |= writehddipl(fh, 256, 256);
++	r |= (file_setsize(fh, 256 + (FILELEN)size * 8 * 33 * 256) == 0) ? SUCCESS : FAILURE;
+ 	file_close(fh);
+ 	if (r != SUCCESS) {
+ 		file_delete(fname);
+@@ -381,7 +382,8 @@
+ 	tmp *= 8 * 32;
+ 	STOREINTELDWORD(vhd.totals, tmp);
+ 	r = (file_write(fh, &vhd, sizeof(vhd)) == sizeof(vhd)) ? SUCCESS : FAILURE;
+-	r |= writehddipl(fh, 256, 0);
++	r |= writehddipl(fh, 256, 256);
++	r |= (file_setsize(fh, sizeof(vhd) + (FILELEN)tmp * 256) == 0) ? SUCCESS : FAILURE;
+ 	file_close(fh);
+ 	if (r != SUCCESS) {
+ 		file_delete(fname);

@@ -282,23 +282,9 @@ void commng_destroy(COMMNG hdl)
 
 /* ---- message boxes ------------------------------------------------------ */
 
-/*
- * Upstream diskdrv_hddbind() walks SCSI units 0-7 (SCSIHDD_MAX), but
- * np2cfg.scsihdd has four entries, so for units 4-7 it reads the np2cfg
- * fields after the array (fontfile, biospath, hdrvroot and the bytes after
- * them) as image paths. With the defaults those opens fail, but the error
- * message would be shown at every reset. Units 4-7 cannot be configured, so
- * their messages are dropped; units that do open are disconnected again by
- * the facade (disconnect_phantom_scsi_units() in np2a_facade.c).
- */
-static BOOL is_phantom_scsi_message(const char *msg)
-{
-	return (msg != NULL) && (strncmp(msg, "SCSI#", 5) == 0) && (msg[5] >= '4') && (msg[5] <= '7');
-}
-
 void np2a_port_msgbox(const char *title, const char *msg)
 {
-	if (is_phantom_scsi_message(msg) || np2a_exit_pending) {
+	if (np2a_exit_pending) {
 		return;
 	}
 	np2a_msgbox_count++;

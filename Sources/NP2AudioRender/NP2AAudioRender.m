@@ -102,7 +102,7 @@ static size_t pull_silence(size_t frames) NP2A_NONBLOCKING
 	return 0;
 }
 
-static void render(AudioBufferList *abl, AVAudioFrameCount frames) NP2A_NONBLOCKING
+static void render(AudioBufferList *abl, AVAudioFrameCount frames, uint32_t *preroll) NP2A_NONBLOCKING
 {
 	/* One load per callback: the whole callback uses one core's table. */
 	const np2a_core_api *api = NP2AActiveCoreGet();
@@ -119,6 +119,21 @@ static void render(AudioBufferList *abl, AVAudioFrameCount frames) NP2A_NONBLOCK
 	right = ((abl->mNumberBuffers > 1) && (abl->mBuffers[1].mData != NULL))
 		? (float *)abl->mBuffers[1].mData : NULL;
 
+	/* The first video frame supplies only about 17 ms of audio. Allow
+	   the requested queue to build before playing any of it, so that the
+	   first burst of device callbacks cannot split the startup sound.
+	   Never wait on the producer or delay the tail once playback starts. */
+	if (api != NULL && *preroll != 0) {
+		uint32_t target = atomic_load_explicit(&s_target_queued, memory_order_relaxed);
+		size_t available = api->audio_available();
+		if (available >= target || available >= *preroll) {
+			*preroll = 0;
+		} else {
+			/* Retire any pre-reset frames, even in a full queue. */
+			api->audio_pull(s_scratch, 0);
+			api = NULL;
+		}
+	}
 	if (api != NULL) {
 		drop_excess(api);
 	}
@@ -167,12 +182,15 @@ const np2a_core_api *NP2AActiveCoreGet(void) NP2A_NONBLOCKING
 
 AVAudioSourceNode *NP2AMakeAudioSourceNode(AVAudioFormat *format)
 {
+	/* Per source, touched only by its render thread. Cap startup buffering
+	   at 50 ms even for a custom latency longer than the ring can hold. */
+	__block uint32_t preroll = (uint32_t)(format.sampleRate * 0.05);
 	return [[AVAudioSourceNode alloc] initWithFormat:format
 		realtimeSafeRenderBlock:^OSStatus(BOOL *isSilence, const AudioTimeStamp *timestamp,
 						  AVAudioFrameCount frameCount, AudioBufferList *outputData) {
 			(void)isSilence;
 			(void)timestamp;
-			render(outputData, frameCount);
+			render(outputData, frameCount, &preroll);
 			return noErr;
 		}];
 }

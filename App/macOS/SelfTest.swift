@@ -40,8 +40,12 @@ enum SelfTest {
 
     static let usage = """
         usage: NP2A --selftest <output-dir> [options]
+          Use - as output-dir to create a fresh directory inside the sandbox
+          and print its path.
           --frames N        frames to run in real time (default 400)
           --floppy PATH     insert a floppy image (read-only) into drive 1
+          --test-floppy     generate and boot a floppy with keyboard echo and
+                            a sustained 440 Hz FM tone, without external files
           --hdd PATH        attach a hard disk image (repeat: the IDE units set to
                             hard disk from the primary master on, then SCSI 0-3);
                             the machine is reset before it runs
@@ -86,6 +90,7 @@ enum SelfTest {
         var output: URL
         var frames = 400
         var floppy: URL?
+        var testFloppy = false
         var hardDisks: [URL] = []
         var blankHardDisk = false
         var baseDirectory: URL?
@@ -114,7 +119,10 @@ enum SelfTest {
               !arguments[index + 1].hasPrefix("--") else {
             throw ParseError.message("missing output directory")
         }
-        var options = Options(output: URL(fileURLWithPath: arguments[index + 1], isDirectory: true))
+        let output = arguments[index + 1]
+        var options = Options(output: output == "-"
+            ? FileManager.default.temporaryDirectory.appendingPathComponent("NP2A-report-\(UUID().uuidString)", isDirectory: true)
+            : URL(fileURLWithPath: output, isDirectory: true))
         var rest = arguments[(index + 2)...]
         func value(_ name: String) throws -> String {
             guard let v = rest.popFirst() else { throw ParseError.message("\(name) needs a value") }
@@ -127,6 +135,8 @@ enum SelfTest {
                 options.frames = n
             case "--floppy":
                 options.floppy = URL(fileURLWithPath: try value(arg))
+            case "--test-floppy":
+                options.testFloppy = true
             case "--hdd":
                 options.hardDisks.append(URL(fileURLWithPath: try value(arg)))
             case "--blank-hdd":
@@ -170,6 +180,10 @@ enum SelfTest {
                 // Ignore what the system adds (for example -NSDocumentRevisionsDebugMode).
                 if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
             }
+        }
+        if options.testFloppy {
+            guard options.floppy == nil else { throw ParseError.message("choose --test-floppy or --floppy") }
+            options.floppy = options.output.appending(path: "test-\(UUID().uuidString).hdm")
         }
         if let change = options.rateSwitch, change.frame >= UInt64(options.frames) {
             throw ParseError.message("--switch-rate: FRAME must be below --frames (\(options.frames))")
@@ -333,6 +347,12 @@ enum SelfTest {
                 FileHandle.standardError.write(Data("selftest: cannot write to \(options.output.path): \(error.localizedDescription)\n".utf8))
                 return 2
             }
+            FileHandle.standardOutput.write(Data("NP2A_SELFTEST_OUTPUT=\(options.output.path)\n".utf8))
+            if options.testFloppy, let image = options.floppy {
+                let tone = TestDisks.fmSetting(hz: 440)
+                try TestDisks.bootFloppy(opnaWrites: TestDisks.fmTone(fnum: tone.fnum, block: tone.block))
+                    .write(to: image, options: .withoutOverwriting)
+            }
             try library.prepare()
         } catch {
             FileHandle.standardError.write(Data("selftest: \(error.localizedDescription)\n".utf8))
@@ -375,6 +395,7 @@ enum SelfTest {
         }
         report["machineType"] = kind.rawValue
         report["coreVersion"] = EmulatorCore.coreVersion(kind: kind)
+        report["neiroKitVersion"] = EmulatorCore.neiroKitVersion(kind: kind)
         report["apiVersion"] = EmulatorCore.apiVersion(kind: kind)
         #if DEBUG
         report["configuration"] = "Debug"
@@ -401,16 +422,17 @@ enum SelfTest {
             let types = (try? await session.settings(DiskSlot.ideTypeKeys)) ?? [:]
             let slots = DiskSlot.attachOrder(ideTypes: DiskSlot.ideTypeKeys.map { types[$0] }, kind: kind)
             var attached: [[String: Any]] = []
-            for (url, slot) in zip(hardDisks, slots) {
+            for (url, slot) in zip(hardDisks, DiskSlot.assign(hardDisks, to: slots)) {
+                guard let slot else {
+                    failures.append("no compatible hard disk slot for \(url.lastPathComponent)")
+                    continue
+                }
                 do {
                     try await session.setHardDisk(slot, url: url)
                     attached.append(["path": url.path, "slot": "\(slot)"])
                 } catch {
                     failures.append("attach \(url.lastPathComponent) as \(slot): \(error)")
                 }
-            }
-            if hardDisks.count > slots.count {
-                failures.append("more hard disk images than hard disk slots")
             }
             report["hardDisks"] = attached
             do {
@@ -498,6 +520,8 @@ enum SelfTest {
                         samples: stats.sampleCount &- (lastStats?.sampleCount ?? 0))
                     sample["audioPeak"] = peak
                     sample["audioRMS"] = rms
+                    sample["audioDroppedFrames"] = stats.droppedFrames &- (lastStats?.droppedFrames ?? 0)
+                    sample["audioUnderruns"] = stats.underruns &- (lastStats?.underruns ?? 0)
                     lastStats = stats
                 }
                 sampler.intervals.append(sample)
@@ -601,16 +625,19 @@ enum SelfTest {
                       let peak = sample["audioPeak"] as? Double else { return nil }
                 return (end - frames, end, peak)
             }
-            let before = spans.filter { $0.end <= frame }.map(\.peak).max() ?? 0
+            // The boot beep can be the only sound of an entire run. Only
+            // demand continuity for sound still playing just before saving.
+            let before = spans.filter { $0.end <= frame }.map(\.peak)
+            let recent = before.last ?? 0
             let after = spans.filter { $0.start >= frame }.map(\.peak)
             let peakAfter = after.max() ?? 0
-            report["stateSave"] = ["frame": frame, "saved": stateSaved, "peakBefore": before,
-                                   "peakAfter": peakAfter, "intervalsAfter": after.count]
+            report["stateSave"] = ["frame": frame, "saved": stateSaved, "peakBefore": before.max() ?? 0,
+                                   "peakImmediatelyBefore": recent, "peakAfter": peakAfter, "intervalsAfter": after.count]
             if stateSaved {
                 if after.isEmpty {
                     failures.append("no whole second ran after the state save at frame \(frame)")
-                } else if before > 0, peakAfter == 0 {
-                    failures.append("silent after the state save at frame \(frame) (peak \(before) before)")
+                } else if recent > 0, peakAfter == 0 {
+                    failures.append("silent after the state save at frame \(frame) (peak \(recent) just before)")
                 }
             }
         }
@@ -721,6 +748,10 @@ enum SelfTest {
             screen["textRow12"] = (rows["12"] ?? "").trimmingCharacters(in: .whitespaces)
             screen["textRow14"] = (rows["14"] ?? "").trimmingCharacters(in: .whitespaces)
         }
+        if options.testFloppy, frames - (options.rateSwitch?.frame ?? 0) >= UInt64(samplerCheckFrames),
+           screen["textRow12"] as? String != TestDisks.defaultMessage {
+            failures.append("the generated test floppy did not print its boot message")
+        }
         report["screen"] = screen
 
         if let floppy = options.floppy {
@@ -763,14 +794,17 @@ enum SelfTest {
             }
         }
         report["statusBar"] = statusBar
+        // MIDI with a generated SoundFont (before Restore Defaults, which
+        // also checks that sf2_file is empty again).
+        report["midi"] = await midiCheck(session, output: options.output, failures: &failures)
 
         // Restore Defaults, after the timed run (it changes settings).
         report["settingsRestore"] = await settingsRestoreCheck(session, base: base, save: options.baseDirectory == nil,
                                                                failures: &failures)
-        report["settingsAdvanced"] = settingsAdvancedCheck(failures: &failures)
-        report["settingsPanes"] = await settingsPanesCheck(session, failures: &failures)
+        report["settingsAdvanced"] = settingsAdvancedCheck(kind: session.kind, failures: &failures)
+        report["settingsPanes"] = await settingsPanesCheck(session, output: options.output, failures: &failures)
         report["boardSheets"] = await boardSheetsCheck(session, failures: &failures)
-        report["menus"] = await menuCheck(failures: &failures)
+        report["menus"] = await menuCheck(output: options.output, failures: &failures)
         report["appIcon"] = await appIconCheck(output: options.output, failures: &failures)
         // Last: it resets the machine.
         report["hardDiskMessage"] = await hardDiskMessageCheck(session, base: base, failures: &failures)
@@ -859,6 +893,12 @@ enum SelfTest {
             if dock.icon != icon { fail("\(name): the Dock shows \(dock.icon.rawValue), not \(icon.rawValue)") }
             let slotName = DriveNames.slot(.ide(0))
             if (kind == .pc9801) != slotName.hasPrefix("SASI") { fail("\(name): the first hard disk slot is \(slotName)") }
+            for slot in model.catalog.hardDiskSlots {
+                let detail = DiskSlotName.name(slot, machine: kind)
+                if !detail.hasPrefix(DriveNames.slot(slot, machine: kind)) || (kind == .pc9801 && detail.contains("IDE")) {
+                    fail("\(name): the settings and menu disagree on \(slot) (\(detail))")
+                }
+            }
             // The Hard Disk menu (Drives and the toolbar): every slot the
             // machine has, empty or not, and the CD-ROM drive in its IDE
             // unit's place.
@@ -887,14 +927,22 @@ enum SelfTest {
         let questions = QuestionAnswers()
         model.answerQuestion = { alert, window in questions.answer(alert, window) }
         defer { model.answerQuestion = nil }
+        let midi = EmulatorCore.hasFeature(.midi, kind: .pc9821) && EmulatorCore.hasFeature(.midi, kind: .pc9801)
+        let soundFont = folder.appending(path: "Generated.sf2")
         let recentA = folder.appending(path: "Recent A.d88")
         let recentB = folder.appending(path: "Recent B.d88")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try EmulatorCore.createFloppy(at: recentA, format: .d88_2HD)
             try EmulatorCore.createFloppy(at: recentB, format: .d88_2HD)
+            if midi {
+                // A stale per-mode mirror must never choose a SoundFont for the app.
+                try GeneratedSoundFont.data(name: "Switch Test").write(to: soundFont)
+                try "[NP2A]\nsf2_file=\(soundFont.path(percentEncoded: false))\n"
+                    .write(to: folder.appending(path: "np2a.ini"), atomically: true, encoding: .utf8)
+            }
         } catch {
-            fail("cannot create the floppies for Open Recent: \(error.localizedDescription)")
+            fail("cannot prepare the switch test files: \(error.localizedDescription)")
         }
         func recent(_ url: URL) -> DiskBookmark? {
             model.bookmarks.recents(of: .floppy).first { $0.name == url.lastPathComponent }
@@ -913,6 +961,128 @@ enum SelfTest {
 
         await model.start()
         await phase("start", expect: .pc9821, icon: .ra43)
+        // The SoundFont, one for both machine types: chosen in PC-9821
+        // mode through the model (as the open panel's choice is), a file
+        // that is no SoundFont refused with the first one playing on; each
+        // switch hands it to the core that starts.
+        var midiReport: [String: Any] = [:]
+        func midiPhase(_ name: String) async {
+            guard midi else { return }
+            let status = try? await model.session.midiStatus()
+            let file = try? await model.session.setting("sf2_file")
+            midiReport[name] = ["state": status.map { "\($0.soundFont)" } ?? "none", "name": status?.name ?? "",
+                                "sf2_file": file ?? "nil", "store": model.soundFonts.path]
+            if status?.soundFont != .loaded || status?.name != "Switch Test" || file != soundFont.path(percentEncoded: false) {
+                fail("\(name): the \(model.machineType.rawValue) machine does not play the SoundFont (\(midiReport[name] ?? ""))")
+            }
+        }
+        if midi {
+            do {
+                let initial = try await model.session.setting("sf2_file")
+                if initial != "" || model.soundFonts.isChosen {
+                    fail("startup used the per-mode SoundFont without a shared selection")
+                }
+                let bad = folder.appending(path: "Not a SoundFont.sf2")
+                try Data("not a SoundFont".utf8).write(to: bad)
+                let editor = model.settingsEditor
+                let devices = DevicesPane(model: model, editor: editor)
+                func captureBank(_ name: String) {
+                    let view = NSHostingView(rootView: VStack(spacing: 0) {
+                        Form { devices.synthesizer }.formStyle(.grouped).frame(height: 290)
+                        devices.footer
+                    }.frame(width: 680))
+                    view.setFrameSize(view.fittingSize)
+                    view.layoutSubtreeIfNeeded()
+                    if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                        view.cacheDisplay(in: view.bounds, to: bitmap)
+                        try? bitmap.representation(using: .png, properties: [:])?.write(to: output.appending(path: name))
+                    }
+                }
+                let resets = model.resetCount
+                await model.setSoundFont(bad)
+                if model.midiRecognitionHint != nil || model.resetPending { fail("a refused bank suggested a reset") }
+                await model.setSoundFont(soundFont)
+                midiReport["chosenNotice"] = model.notice.map { [$0.title, $0.message] } ?? []
+                if model.notice?.title != String(localized: "SoundFont Loaded") { fail("choosing the SoundFont posts \(midiReport["chosenNotice"] ?? "")") }
+                await midiPhase("pc9821 chosen")
+                let hint = model.midiRecognitionHint
+                if hint == nil || model.notice?.message.contains(hint ?? "") != true || model.resetPending {
+                    fail("first connection should only give recovery advice")
+                }
+                captureBank("devices-midi-hint.png")
+
+                // A board change takes precedence. Undoing it brings back
+                // the tip until the first MIDI data reaches the board.
+                let smpu = editor.settings[bool: "USE_SMPU"]
+                editor.settings[bool: "USE_SMPU"] = !smpu
+                await model.commitSettings()
+                if !devices.footer.resetPending || !model.midiBoardResetPending || model.midiRecognitionHint != nil {
+                    fail("a MIDI board change did not replace the tip with Reset Now")
+                }
+                captureBank("devices-midi-reset.png")
+                editor.settings[bool: "USE_SMPU"] = smpu
+                await model.commitSettings()
+                if devices.footer.resetPending || model.midiRecognitionHint != hint {
+                    fail("undoing a MIDI board change left the reset notice")
+                }
+                let bytes = model.session.midiBytes
+                try await model.session.perform { core in
+                    try core.debugOut8(port: 0xe0d2, value: 0x3f)
+                    try core.debugOut8(port: 0xe0d0, value: 0xc0)
+                    try core.debugOut8(port: 0xe0d0, value: 0)
+                }
+                await until(2) { model.midiConnectionStart == nil }
+                if model.session.midiBytes <= bytes || model.midiConnectionStart != nil || model.midiRecognitionHint != nil {
+                    fail("MIDI activity did not clear the tip")
+                }
+                let other = folder.appending(path: "Replacement.sf2")
+                try GeneratedSoundFont.data(name: "Replacement").write(to: other)
+                await model.setSoundFont(other)
+                if model.midiDisplay.title != "Replacement" || model.midiRecognitionHint != nil || model.resetPending {
+                    fail("a live SoundFont change did not switch cleanly")
+                }
+                await model.setSoundFont(soundFont)
+                if model.resetCount != resets || model.midiRecognitionHint != nil { fail("switching banks suggested or performed a reset") }
+                midiReport["recognition"] = ["firstConnection": hint ?? "", "bytesReceived": model.session.midiBytes,
+                                             "resets": model.resetCount - resets]
+                // The normal self-test stays offline. Opt in to exercise the
+                // signed app's network entitlement, notice and live switch.
+                if ProcessInfo.processInfo.environment["NP2A_TEST_FLUIDR3"] == "1" {
+                    model.downloadStandardSoundFont()
+                    editor.settings[bool: "USE_SMPU"] = !smpu
+                    await model.soundFontDownload?.value
+                    if editor.settings[bool: "USE_SMPU"] == smpu { fail("download overwrote a pending edit") }
+                    editor.settings[bool: "USE_SMPU"] = smpu
+                    let status = try await model.session.midiStatus()
+                    let file = try await model.session.setting("sf2_file")
+                    let store = model.soundFonts
+                    midiReport["fluidR3"] = ["name": status.name, "file": file, "error": model.soundFontProblem ?? ""]
+                    if !store.hasStandard || store.source != .standard || status.soundFont != .loaded || model.midiRecognitionHint != nil
+                        || model.midiDisplay.title != status.name
+                        || file != store.standard.url.path(percentEncoded: false)
+                        || editor.applied[text: "sf2_file"] != file || editor.settings[text: "sf2_file"] != file
+                        || store.customPath != soundFont.path(percentEncoded: false) {
+                        fail("standard SoundFont: \(midiReport["fluidR3"] ?? "")")
+                    }
+                    captureBank("devices-standard.png")
+                    await model.selectSoundFont(.custom)
+                    if model.midiDisplay.title != "Switch Test" { fail("stale SoundFont title after switching back") }
+                    await midiPhase("pc9821 restored custom")
+                    captureBank("devices-custom.png")
+                    await model.deleteStandardSoundFont()
+                    if store.hasStandard || FileManager.default.fileExists(atPath: store.standard.url.path) {
+                        fail("downloaded SoundFont was not removed")
+                    }
+                    await midiPhase("pc9821 after deleting the download")
+                }
+                await model.setSoundFont(bad)
+                midiReport["refusedNotice"] = model.notice.map { [$0.title, $0.message] } ?? []
+                if model.notice?.title != String(localized: "SoundFont Not Loaded") { fail("a file that is no SoundFont posts \(midiReport["refusedNotice"] ?? "")") }
+                await midiPhase("pc9821 after a refused file")
+            } catch {
+                fail("cannot write the SoundFonts: \(error.localizedDescription)")
+            }
+        }
         // Settings > General: the reset notice shows only while a font
         // change waits for a reset (the footer is taller with it).
         do {
@@ -920,8 +1090,7 @@ enum SelfTest {
                                         backing: .buffered, defer: true)
             footerWindow.isReleasedWhenClosed = false
             footerWindow.isRestorable = false
-            let footer = NSHostingView(rootView: SettingsPaneFooter(pane: .general, model: model, editor: model.settingsEditor,
-                                                                    resetNoticeOnlyWhenPending: true))
+            let footer = NSHostingView(rootView: SettingsPaneFooter(pane: .general, model: model, editor: model.settingsEditor))
             footerWindow.contentView = footer
             func height() async -> Double {
                 footer.layoutSubtreeIfNeeded()
@@ -934,6 +1103,9 @@ enum SelfTest {
             model.settingsEditor.settings[text: "fontfile"] = folder.appending(path: "font.bmp").path(percentEncoded: false)
             await model.commitSettings()
             let pending = model.pendingResetChanges.contains("fontfile")
+            if SettingsPaneFooter(pane: .input, model: model, editor: model.settingsEditor).resetPending {
+                fail("a font change made Input offer a reset")
+            }
             let during = await height()
             model.settingsEditor.settings[text: "fontfile"] = font
             await model.commitSettings()
@@ -949,8 +1121,14 @@ enum SelfTest {
         }
 
         // Open Recent: A, opened in PC-9821 mode.
-        model.insertFloppy(recentA, drive: 0)
-        await until(3) { inserted(recentA, drive: 0) && recent(recentA) != nil }
+        model.open([recentA])
+        await until(3) { inserted(recentA, drive: 0) && model.session.floppies[0].isReady && recent(recentA) != nil }
+        model.toggleWriteProtect(0)
+        await until(3) {
+            model.session.floppies[0].isReady && model.session.floppies[0].isReadOnly
+                && model.bookmarks.mountedBookmark(.floppy(0))?.isWriteProtected == true
+        }
+        if !model.session.floppies[0].isReadOnly { fail("FDD1 did not become write protected") }
         var recents: [String: Any] = ["A opened in pc9821": machines(recent(recentA))]
         if machines(recent(recentA)) != ["pc9821"] { fail("A opened in PC-9821 mode is recorded as \(machines(recent(recentA)))") }
 
@@ -971,6 +1149,19 @@ enum SelfTest {
         }
         model.preferences.resume = resume
         report["switchQuestion"] = switchTexts
+
+        // The two sections of Sound: shared output, machine-specific mixer.
+        model.preferences.volume = 0.375
+        model.settingsEditor.settings.fmVolume = 37
+        await model.commitSettings()
+
+        // The toolbar also works when Settings > Input was never opened.
+        let captureOnClick = Bindable(model).clickToCapture
+        if !captureOnClick.wrappedValue || !model.input.clickToCapture { fail("click to capture is not on by default") }
+        captureOnClick.wrappedValue = false
+        if model.preferences.clickToCapture || model.input.clickToCapture {
+            fail("turning off click to capture did not reach both the preference and the screen")
+        }
 
         // Settings > Machine > Machine mode: the segmented control asks in a
         // sheet on the Settings window (here a window of the self-test's
@@ -1036,6 +1227,43 @@ enum SelfTest {
         }
         report["machineModeControl"] = section
         await phase("pc9801", expect: .pc9801, icon: .ra2)
+        if model.preferences.volume != 0.375 || model.settingsEditor.settings.fmVolume != CoreCatalog(.pc9801).defaults.fmVolume {
+            fail("PC-9801 did not keep shared output and load its own mixer")
+        }
+        if captureOnClick.wrappedValue || model.input.clickToCapture { fail("the mode switch lost the click preference") }
+        captureOnClick.wrappedValue = true
+        if !model.preferences.clickToCapture || !model.input.clickToCapture || model.input.isMouseCaptured {
+            fail("turning on click to capture should wait for the next click")
+        }
+        model.settingsEditor.settings.fmVolume = 48
+        await model.commitSettings()
+        await midiPhase("pc9801 after the switch")
+        if midi {
+            if model.midiRecognitionHint != nil { fail("a new machine inherited the connection tip") }
+            await model.setSoundFont(soundFont)
+            if model.midiRecognitionHint != nil || model.midiBoardResetPending { fail("reloading the active bank suggested a reset") }
+            // A note through the PC-9801 machine's MPU-PC98II (on by
+            // default), then Machine > MIDI Panic.
+            do {
+                try await model.session.perform { core in
+                    for (port, value) in [(UInt16(0xe0d2), UInt8(0x3f)), (0xe0d0, 0x90), (0xe0d0, 69), (0xe0d0, 0x64)] {
+                        try core.debugOut8(port: port, value: value)
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+                let voices = try await model.session.midiStatus().activeVoices
+                midiReport["pc9801 note"] = ["activeVoices": voices, "canPanic": model.canPanicMIDI]
+                if voices < 1 { fail("a note in PC-9801 mode does not sound") }
+                if !model.canPanicMIDI { fail("MIDI Panic is not available while the MPU-PC98II plays") }
+                model.midiPanic()
+                try? await Task.sleep(for: .milliseconds(300))
+                let after = try await model.session.midiStatus().activeVoices
+                midiReport["pc9801 after panic"] = after
+                if after != 0 { fail("MIDI Panic left \(after) voices sounding") }
+            } catch {
+                fail("MIDI in PC-9801 mode: \(error)")
+            }
+        }
 
         // Open Recent in PC-9801 mode: A asks (opened in PC-9821 mode
         // only); opened here, it is recorded for both and then opens
@@ -1066,8 +1294,8 @@ enum SelfTest {
             }
         }
         // A CD-ROM image in PC-9801 mode: the switch only, and why.
-        var disc = DiskBookmark(name: "Disc.iso", path: folder.appending(path: "Disc.iso").path, kind: .cdrom, data: Data())
-        disc.machine = .pc9821
+        let disc = DiskBookmark(name: "Disc.iso", path: folder.appending(path: "Disc.iso").path,
+                                kind: .cdrom, data: Data(), machines: [.pc9821])
         do {
             questions.answers = [.alertSecondButtonReturn]
             let asked = questions.asked.count
@@ -1093,11 +1321,22 @@ enum SelfTest {
 
         // Save State and Load State each say so in the status bar.
         var states: [String: Any] = [:]
+        model.toggleWriteProtect(0)
+        await until(3) { model.bookmarks.mountedBookmark(.floppy(0))?.isWriteProtected == true }
         model.saveState(slot: 1)
         await until(5) { model.notice?.title == String(localized: "State Saved") }
         states["afterSave"] = model.notice.map { [$0.title, $0.message] } ?? []
+        model.ejectFloppy(0)
+        await until(3) { model.session.floppies[0].isEmpty && model.bookmarks.mountedBookmark(.floppy(0)) == nil }
+        if !model.session.floppies[0].isEmpty { fail("FDD1 was not ejected before loading the state") }
         model.loadState(slot: 1)
         await until(5) { model.notice?.title == String(localized: "State Loaded") }
+        await until(2) { inserted(recentB, drive: 0) && model.session.floppies[0].isReadOnly }
+        let restored = model.bookmarks.mountedBookmark(.floppy(0))
+        let protectedSlot = restored?.name == recentB.lastPathComponent && restored?.isWriteProtected == true
+            && inserted(recentB, drive: 0) && model.session.floppies[0].isReadOnly
+        states["restoredProtectedFloppy"] = protectedSlot
+        if !protectedSlot { fail("Load State lost the protected floppy or its bookmark") }
         states["afterLoad"] = model.notice.map { [$0.title, $0.message] } ?? []
         let slot = 1
         if model.notice?.title != String(localized: "State Loaded") || model.notice?.message != String(localized: "Loaded from slot \(slot).") {
@@ -1107,24 +1346,39 @@ enum SelfTest {
 
         // 1.44 MB floppy support: the icon changes at the reset, not before.
         if model.session.isRunning {
+            if midi {
+                await model.removeSoundFont()
+                await model.setSoundFont(soundFont)
+                if model.midiRecognitionHint == nil { fail("reconnecting the PC-9801 MIDI board did not show the tip") }
+            }
             model.settingsEditor.settings[bool: MachineIcon.floppy144Key] = true
             await model.commitSettings()
             var entry: [String: Any] = ["phase": "1.44 MB support set", "dockIcon": dock.icon.rawValue,
                                         "resetPending": model.pendingResetChanges]
             if dock.icon != .ra2 { fail("the Dock icon changed before the reset") }
             if !model.pendingResetChanges.contains(MachineIcon.floppy144Key) { fail("USE144FD does not wait for a reset") }
+            if model.midiBoardResetPending { fail("a floppy change was attributed to the MIDI board") }
             model.reset()
             for _ in 0..<100 where dock.icon != .dau2 {
                 try? await Task.sleep(for: .milliseconds(50))
             }
             entry["dockIconAfterReset"] = dock.icon.rawValue
             if dock.icon != .dau2 { fail("the Dock does not show DA/U2 after the reset with 1.44 MB support") }
+            if model.midiRecognitionHint != nil { fail("the MIDI connection tip survived a machine reset") }
             phases.append(entry)
             await phase("pc9801 with 1.44 MB support", expect: .pc9801, icon: .dau2)
         }
 
+        // Switch before SwiftUI delivers the last edit's onChange.
+        model.settingsEditor.settings.fmVolume = 49
         if !(await model.switchMachineType(to: .pc9821)) { fail("the switch back to pc9821 failed: \(model.startupError ?? "")") }
         await phase("back to pc9821", expect: .pc9821, icon: .ra43)
+        if model.preferences.volume != 0.375 || model.settingsEditor.settings.fmVolume != 37 {
+            fail("PC-9821 did not keep shared output and recover its own mixer")
+        }
+        let protected = inserted(recentA, drive: 0) && model.session.floppies[0].isReady && model.session.floppies[0].isReadOnly
+        report["writeProtectedAfterSwitch"] = protected
+        if !protected { fail("FDD1 lost its disk or write protection after switching back") }
 
         // Open Recent in PC-9821 mode: B asks (opened in PC-9801 mode
         // only); Switch and Open switches and opens it there, and B stays
@@ -1152,6 +1406,9 @@ enum SelfTest {
             if questions.asked.count != asked + 1 { fail("B in PC-9821 mode: \(questions.asked.count - asked) questions") }
             if model.machineType != .pc9801 || !inserted(recentB, drive: 1) {
                 fail("Switch and Open did not open B in PC-9801 mode")
+            }
+            if model.preferences.volume != 0.375 || model.settingsEditor.settings.fmVolume != 49 {
+                fail("Switch and Open did not return to the PC-9801 mixer and shared output")
             }
             if machines(recent(recentB)) != ["pc9801"] { fail("B after Switch and Open is recorded as \(machines(recent(recentB)))") }
             if !(await model.switchMachineType(to: .pc9821)) { fail("the switch back to pc9821 failed: \(model.startupError ?? "")") }
@@ -1199,6 +1456,16 @@ enum SelfTest {
         phases.append(["phase": "failed start", "result": failure])
         await phase("switched back after the failure", expect: .pc9821, icon: .ra43)
         model.alert = nil
+        if midi {
+            await midiPhase("pc9821 at the end")
+            await model.removeSoundFont()
+            let status = try? await model.session.midiStatus()
+            midiReport["removed"] = ["state": status.map { "\($0.soundFont)" } ?? "none", "store": model.soundFonts.path]
+            if status?.soundFont != MIDIStatus.SoundFontState.none || model.soundFonts.path != "" {
+                fail("Remove left \(midiReport["removed"] ?? "")")
+            }
+        }
+        report["midi"] = midi ? midiReport : ["skipped": "this build has no MIDI synthesizer"]
 
         await model.shutdown()
         report["phases"] = phases
@@ -1220,19 +1487,12 @@ enum SelfTest {
         func fail(_ message: String) {
             failures.append("recentImages: \(message)")
         }
-        func bookmark(_ name: String, kind: DiskImageKind = .floppy, _ machines: [CoreKind]) -> DiskBookmark {
-            var bookmark = DiskBookmark(name: name, path: "/Users/Shared/PC-98/\(name)", kind: kind, data: Data())
-            if let first = machines.first {
-                bookmark.machine = first
-            }
-            for kind in machines.dropFirst() {
-                bookmark.recordOpened(in: kind)
-            }
-            return bookmark
+        func bookmark(_ name: String, kind: DiskImageKind = .floppy, _ machines: Set<CoreKind>) -> DiskBookmark {
+            DiskBookmark(name: name, path: "/Users/Shared/PC-98/\(name)", kind: kind, data: Data(), machines: machines)
         }
         let entries: [(String, DiskBookmark)] = [
             ("pc9801 only", bookmark("Game.d88", [.pc9801])),
-            ("from before (pc9821)", bookmark("Boot.hdm", [])),
+            ("pc9821 only", bookmark("Boot.hdm", [.pc9821])),
             ("both", bookmark("Both.d88", [.pc9801, .pc9821])),
             ("CD-ROM, pc9821", bookmark("Disc.iso", kind: .cdrom, [.pc9821])),
         ]
@@ -1419,7 +1679,7 @@ enum SelfTest {
     /// pane's core keys and SettingsPane.advancedAlsoShows, as far as this
     /// build has them), each with a title and a description in English and
     /// Japanese; no row for a setting it does not show.
-    private static func settingsAdvancedCheck(failures: inout [String]) -> [String: Any] {
+    private static func settingsAdvancedCheck(kind: CoreKind, failures: inout [String]) -> [String: Any] {
         let expected = Set((SettingsPane.advanced.coreKeys + SettingsPane.advancedAlsoShows)
             .filter { EmulatorCore.settingInfo($0, kind: .pc9821) != nil })
         let listed = AdvancedCatalog.keys.filter { EmulatorCore.settingInfo($0, kind: .pc9821) != nil }
@@ -1433,11 +1693,23 @@ enum SelfTest {
         if listed.count != Set(listed).count {
             problems.append("a setting has two rows")
         }
+        let catalog = CoreCatalog(kind)
+        let shared = AdvancedSearch(SettingsScope.shared.title)
+        let current = AdvancedSearch(kind.displayName)
+        let other = AdvancedSearch(kind.other.displayName)
+        if !shared.matches("READONLY", "READONLY", scope: .shared) {
+            problems.append("the shared filter does not find app preferences")
+        }
         var translated = 0
         for key in listed {
-            guard let entry = AdvancedCatalog.entry(key) else {
+            guard let entry = AdvancedCatalog.entry(key, in: kind) else {
                 problems.append("\(key): no title or description")
                 continue
+            }
+            let live = catalog.availability(of: key) == .live
+            if shared.matches(entry, in: catalog) || current.matches(entry, in: catalog) != live
+                || other.matches(entry, in: catalog) == live {
+                problems.append("\(key): filtering on a scope does not match its label")
             }
             for (what, resource) in [("title", entry.titleResource), ("description", entry.descriptionResource)] {
                 var english = resource
@@ -1448,6 +1720,10 @@ enum SelfTest {
                 let ja = String(localized: japanese)
                 if en.isEmpty { problems.append("\(key): empty English \(what)") }
                 if ja.isEmpty || ja == en { problems.append("\(key): no Japanese \(what)") } else { translated += 1 }
+                if kind == .pc9801 && live &&
+                   (en.contains("IDE") || ja.contains("IDE")) {
+                    problems.append("\(key): a PC-9801 control refers to IDE")
+                }
             }
         }
         failures += problems.map { "settingsAdvanced: \($0)" }
@@ -1460,7 +1736,7 @@ enum SelfTest {
     /// below the top of the visible area (where the GUI pass found it), the
     /// window must lie on the visible area and its height within it less the
     /// margins, and the pane's footer (Restore Defaults) inside the window.
-    private static func settingsPanesCheck(_ session: EmulatorSession, failures: inout [String]) async -> [String: Any] {
+    private static func settingsPanesCheck(_ session: EmulatorSession, output: URL, failures: inout [String]) async -> [String: Any] {
         let model = AppModel(preview: true, machineType: session.kind)
         await model.settingsEditor.load(session)
         let layout = SettingsWindowLayout.shared
@@ -1565,6 +1841,10 @@ enum SelfTest {
                 // search field has a label (when the accessibility tree of a
                 // window that is not on screen is built at all).
                 if name == "main" {
+                    if pane == .devices, let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+                        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+                        try? bitmap.representation(using: .png, properties: [:])?.write(to: output.appending(path: "devices.png"))
+                    }
                     let labels = Self.accessibilityLabels(of: hosting)
                     var found: [String: Bool] = ["pane": labels.contains(pane.title)]
                     if pane == .advanced {
@@ -1629,7 +1909,7 @@ enum SelfTest {
             var settings = model.settingsEditor.settings
             settings[bool: "USEMPU98"] = true
             settings[bool: "USE_SMPU"] = true
-            model.settingsEditor.loadForPreview(settings)
+            model.settingsEditor.load(settings)
             var wholeHeight: CGFloat?
             for (name, visible) in [("whole panes, both MPUs", CGRect(x: 0, y: 0, width: 1920, height: 6000)),
                                     ("main, both MPUs", main)] {
@@ -1706,7 +1986,7 @@ enum SelfTest {
         }
         let model = AppModel(preview: true, machineType: .pc9801)
         let editor = MachineSettingsEditor(kind: .pc9801)
-        editor.loadForPreview(MachineSettings(kind: .pc9801))
+        editor.load(MachineSettings(kind: .pc9801))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.titled],
                               backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -1772,7 +2052,7 @@ enum SelfTest {
     /// disabled in full screen, but SwiftUI updates menu items only for an
     /// open scene, and the self-test has none: its enabled state is
     /// reported, not checked.)
-    private static func menuCheck(failures: inout [String]) async -> [String: Any] {
+    private static func menuCheck(output: URL, failures: inout [String]) async -> [String: Any] {
         guard let model = appModel else { return ["statusBarItem": "no app model"] }
         func item() -> NSMenuItem? {
             NSApp.mainMenu?.update()
@@ -1839,6 +2119,29 @@ enum SelfTest {
         // unit has its own section (when the machine has one).
         let driveSettings = String(localized: "Drive Settings…")
         let items = allItems()
+        let helpTitle = String(localized: "NP2A Help")
+        let help = items.first { $0.title == helpTitle }
+        report["helpItem"] = help != nil
+        if help == nil { failures.append("menus: no \(helpTitle) item") }
+        // Render the whole guide without opening the help window. This also
+        // exercises the translated strings and text wrapping in the app.
+        let guide = NSHostingView(rootView: QuickStartView(model: model).content
+            .frame(width: 560).background(Color(nsColor: .windowBackgroundColor)))
+        let size = guide.fittingSize
+        guide.setFrameSize(size)
+        guide.layoutSubtreeIfNeeded()
+        report["helpHeight"] = size.height
+        if size.height < 200 || size.width != 560 { failures.append("help: unexpected size \(size)") }
+        if let bitmap = guide.bitmapImageRepForCachingDisplay(in: guide.bounds) {
+            guide.cacheDisplay(in: guide.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: output.appending(path: "help.png"))
+        }
+        // Machine > MIDI Panic (NP2kai's Device > MIDI panic).
+        let midiPanic = String(localized: "MIDI Panic")
+        report["midiPanicItem"] = items.contains { $0.title == midiPanic }
+        if !items.contains(where: { $0.title == midiPanic }) {
+            failures.append("menus: no \(midiPanic) item")
+        }
         report["driveSettingsItem"] = items.contains { $0.title == driveSettings }
         report["cdROMSectionHeader"] = items.contains { $0.isSectionHeader && $0.title == "CD-ROM" }
         if !items.contains(where: { $0.title == driveSettings }) {
@@ -1884,6 +2187,189 @@ enum SelfTest {
             }
         }
         report["sendKeyHelp"] = sendKeyHelp
+        return report
+    }
+
+    /// MIDI through the built-in synthesizer, on the session's machine, with
+    /// a SoundFont made by GeneratedSoundFont (the app ships none and the
+    /// self-test reads none of the Mac's): the SoundFont loads through the
+    /// two-phase path the app uses (EmulatorSession.setSoundFont, remembered
+    /// by a SoundFontStore of its own), notes sent through the MPU-PC98II's
+    /// ports (np2a_debug_io_out8) sound and light the MIDI lamp, a held note
+    /// sounds again after a state load (the note was released after the
+    /// save), Settings > Devices' Restore Defaults keeps the SoundFont, MIDI
+    /// Panic silences the ports, and removing the SoundFont leaves MIDI
+    /// silent. Turns the MPU-PC98II on (with a reset) if it is off, and off
+    /// again afterwards.
+    private static func midiCheck(_ session: EmulatorSession, output: URL, failures: inout [String]) async -> [String: Any] {
+        var report: [String: Any] = [:]
+        func fail(_ message: String) {
+            failures.append("midi: \(message)")
+        }
+        guard EmulatorCore.hasFeature(.midi, kind: session.kind) else {
+            report["skipped"] = "this build has no MIDI synthesizer (NP2A_MIDI=0)"
+            return report
+        }
+        let font = output.appending(path: "selftest-generated.sf2")
+        let state = output.appending(path: "selftest-midi.np2s")
+        do {
+            try GeneratedSoundFont.data(name: "NP2A Self-Test").write(to: font)
+        } catch {
+            fail("cannot write the generated SoundFont: \(error.localizedDescription)")
+            return report
+        }
+        defer {
+            try? FileManager.default.removeItem(at: font)
+            try? FileManager.default.removeItem(at: state)
+        }
+        let store = SoundFontStore(defaults: MemoryPreferenceStore(), keyPrefix: "NP2A-selftest")
+        let sampler = StatusBarSampler()
+        let samplerTask = Task { @MainActor in
+            await sampler.run(session: session, keyboard: KeyboardController(mapping: KeyMapping(layout: .jis)))
+        }
+        defer { samplerTask.cancel() }
+
+        func send(_ bytes: [UInt8]) async throws {
+            try await session.perform { core in
+                try core.debugOut8(port: 0xe0d2, value: 0x3f)  // UART mode
+                for byte in bytes {
+                    try core.debugOut8(port: 0xe0d0, value: byte)
+                }
+            }
+        }
+        /// Runs the machine for a moment: the output's peak (before the
+        /// mute) and the voices sounding at the end.
+        func listen(_ name: String) async -> [String: Any] {
+            _ = session.audio?.takeIntervalPeak()
+            session.resume()
+            try? await Task.sleep(for: .milliseconds(400))
+            let peak = Double(session.audio?.takeIntervalPeak() ?? 0) / 32768
+            session.pause()
+            let voices = (try? await session.midiStatus().activeVoices) ?? -1
+            return ["peak": peak, "activeVoices": voices]
+        }
+
+        do {
+            var turnedOn = false
+            if !(try await session.midiStatus().boards.contains(.mpu98II)) {
+                try await session.setSetting("USEMPU98", to: "true")
+                try await session.reset()
+                turnedOn = true
+            }
+            report["boardTurnedOn"] = turnedOn
+            let quiet = await listen("before")
+            report["beforeSoundFont"] = quiet
+
+            // Choose: opened off the emulation thread, installed between two
+            // frames.
+            let started = ContinuousClock.now
+            let status = try await session.setSoundFont(font)
+            store.adopt(font, accessStarted: false)
+            report["loadSeconds"] = seconds(ContinuousClock.now - started)
+            report["loaded"] = ["state": "\(status.soundFont)", "name": status.name, "presets": status.presetCount,
+                                "ports": status.ports.map { "\($0)" }.sorted(), "storePath": store.path]
+            if status.soundFont != .loaded || status.name != "NP2A Self-Test" || !status.ports.contains(.mpu98II) {
+                fail("the generated SoundFont did not load: \(status.soundFont), “\(status.name)”, ports \(status.ports)")
+            }
+            if store.path != font.path(percentEncoded: false) { fail("the store remembers \(store.path)") }
+            let display = MIDIDisplay(summary: MIDISummary(status), fileName: store.fileName, fileSize: store.fileSize)
+            if display.state != .loaded || display.fileName != font.lastPathComponent || display.fileSize == nil {
+                fail("Settings would show \(display)")
+            }
+
+            // Notes: A4 held, on channel 1 (program 0) of the MPU-PC98II.
+            try await send([0xc0, 0x00, 0x90, 69, 0x64])
+            let sounding = await listen("note")
+            report["note"] = sounding
+            if (sounding["activeVoices"] as? Int ?? 0) < 1 || (sounding["peak"] as? Double ?? 0) <= 0 {
+                fail("MIDI is silent after a note-on: \(sounding)")
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+            report["lampSeen"] = sampler.midiLampSeen
+            if !sampler.midiLampSeen { fail("the status bar's MIDI lamp never lit") }
+
+            // Exercise the mixer's binding and both presets with a held note.
+            // A guest can also be playing FM, so check the MIDI gain directly.
+            let editor = MachineSettingsEditor(kind: session.kind)
+            await editor.load(session)
+            let original = editor.settings
+            let slider = editor.double("volume_V")
+            var gains: [String: Float] = [:]
+            for level in [0, 128, 64] {
+                slider.wrappedValue = Double(level)
+                let written = try await editor.commit(to: session, save: false)
+                let gain = try await session.perform { try $0.debugMIDI().gain }
+                gains[String(level)] = gain
+                if gain != Float(level) / 128 || written.contains(where: { $0 != "volume_V" }) {
+                    fail("MIDI level \(level) gave gain \(gain) and changed \(written)")
+                }
+            }
+            report["mixerGains"] = gains
+            for (ssg, pcm) in [(64, 64), (25, 90)] {
+                slider.wrappedValue = 128
+                editor.applyMixerPreset(ssg: ssg, pcm: pcm)
+                if slider.wrappedValue != 64 || editor.settings.fmVolume != 64 {
+                    fail("the mixer preset did not centre MIDI and FM")
+                }
+            }
+            editor.settings = original
+            _ = try await editor.commit(to: session, save: false)
+
+            // A state with the note held; the note released; the state
+            // loaded: the note sounds again.
+            try await session.saveState(to: state)
+            try await send([0x80, 69, 0x00])
+            let released = await listen("released")
+            report["released"] = released
+            if (released["activeVoices"] as? Int ?? 1) != 0 { fail("the note still sounds after its note-off: \(released)") }
+            try await session.loadState(from: state)
+            let restored = try await session.perform { try $0.debugMIDIState() }
+            let loaded = await listen("after load")
+            report["afterStateLoad"] = loaded.merging(["restore": "\(restored.units[0].restore)",
+                                                       "heldKeys": restored.units[0].heldKeys,
+                                                       "restruck": restored.units[0].restruck]) { a, _ in a }
+            if restored.units[0].restore != .sameSoundFont || restored.units[0].heldKeys != 1 {
+                fail("the state load restored \(restored.units[0].restore) with \(restored.units[0].heldKeys) held keys")
+            }
+            if (loaded["activeVoices"] as? Int ?? 0) < 1 || (loaded["peak"] as? Double ?? 0) <= 0 {
+                fail("MIDI is silent after the state load: \(loaded)")
+            }
+
+            // Settings > Devices' Restore Defaults keeps the SoundFont (one
+            // for both machine types, not machine configuration).
+            await editor.load(session)
+            let preferences = AppPreferences(store: MemoryPreferenceStore())
+            editor.restoreDefaults(.devices, preferences: preferences)
+            _ = try await editor.commit(to: session, save: false)
+            let kept = try await session.setting("sf2_file")
+            report["restoreDefaultsKeeps"] = kept == font.path(percentEncoded: false)
+            if kept != font.path(percentEncoded: false) { fail("Restore Defaults in Devices changed sf2_file to \(kept ?? "nil")") }
+
+            // MIDI Panic.
+            try await send([0x90, 69, 0x64])
+            _ = await listen("before panic")
+            try await session.midiPanic()
+            let panicked = await listen("after panic")
+            report["afterPanic"] = panicked
+            if (panicked["activeVoices"] as? Int ?? 1) != 0 { fail("MIDI Panic left \(panicked) sounding") }
+
+            // Remove: no SoundFont, MIDI silent.
+            try await send([0x90, 69, 0x64])
+            let removedStatus = try await session.setSoundFont(nil)
+            store.remove()
+            let removed = await listen("removed")
+            report["removed"] = removed.merging(["state": "\(removedStatus.soundFont)", "storePath": store.path,
+                                                 "sf2_file": (try? await session.setting("sf2_file")) ?? "nil"]) { a, _ in a }
+            if removedStatus.soundFont != .none || (removed["activeVoices"] as? Int ?? 1) != 0 || store.path != "" {
+                fail("after Remove: \(removedStatus.soundFont), \(removed), store \(store.path)")
+            }
+            if turnedOn {
+                try await session.setSetting("USEMPU98", to: "false")
+                try await session.reset()
+            }
+        } catch {
+            fail("\(error)")
+        }
         return report
     }
 
@@ -2529,14 +3015,14 @@ enum SelfTest {
                     if written != [key] { fail("changing \(key) wrote \(written)") }
                     return written.contains(where: MachineSettings.takesEffectAtReset)
                 }
-                // (The keys this machine type's core has.)
-                if let key = pane.coreKeys.first(where: { catalog.has($0) && !MachineSettings.takesEffectAtReset($0) }) {
+                let restorable = pane.restoredKeys(in: kind)
+                if let key = restorable.first(where: { !MachineSettings.takesEffectAtReset($0) }) {
                     resetPending = try await changeSetting(key)
                     result["live"] = key
                     if resetPending { fail("\(key) made a reset pending") }
                     if pane.restoreTakesEffectAtReset(editor.settings) { fail("restoring \(key) would ask first") }
                 }
-                if let key = pane.resetKeys.first(where: catalog.has) {
+                if let key = restorable.first(where: MachineSettings.takesEffectAtReset) {
                     resetPending = try await changeSetting(key) || resetPending
                     result["reset"] = key
                     if !resetPending { fail("\(key) did not make a reset pending") }
@@ -2547,12 +3033,29 @@ enum SelfTest {
                 }
                 if pane.isAtDefaults(editor.settings, preferences) { fail("still at defaults after the changes") }
 
+                // Exercise each of the two targets of the footer menu
+                // before testing the entire pane against the running core.
+                if !pane.preferenceKeys.isEmpty {
+                    var copy = editor.settings
+                    let shared = preferences.values
+                    pane.restoreDefaults(&copy, preferences, scope: .machine)
+                    if preferences.values != shared || !pane.isAtDefaults(copy, preferences, scope: .machine) {
+                        fail("restoring the machine did not isolate its settings")
+                    }
+                    copy = editor.settings
+                    pane.restoreDefaults(&copy, preferences, scope: .shared)
+                    if copy != editor.settings || !pane.isAtDefaults(copy, preferences, scope: .shared)
+                        || pane.restoreTakesEffectAtReset(copy, scope: .shared) {
+                        fail("restoring shared preferences affected the machine")
+                    }
+                    for key in pane.preferenceKeys { Self.change(key, in: preferences) }
+                }
                 editor.restoreDefaults(pane, preferences: preferences)
                 let written = try await editor.commit(to: session, save: save)
                 result["restored"] = written
                 result["resetPending"] = resetPending || written.contains(where: MachineSettings.takesEffectAtReset)
                 let core = MachineSettings(values: try await session.settings(catalog.machineSettingsKeys), kind: kind)
-                let differing = core.keysDifferingFromDefaults(pane.coreKeys)
+                let differing = core.keysDifferingFromDefaults(restorable)
                 if !differing.isEmpty { fail("not the defaults in the core: \(differing)") }
                 if !preferences.isAtDefaults(pane.preferenceKeys) { fail("preferences not at their defaults") }
                 if !pane.isAtDefaults(editor.settings, preferences) { fail("the pane is not at its defaults") }

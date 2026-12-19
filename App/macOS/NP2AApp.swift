@@ -26,6 +26,15 @@ struct NP2AApp: App {
             AppCommands(model: delegate.model)
         }
 
+        Window("NP2A Help", id: SceneID.help) {
+            QuickStartView(model: delegate.model)
+        }
+        .defaultSize(width: 560, height: 580)
+        .windowResizability(.contentMinSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+
         Window("Acknowledgements", id: SceneID.acknowledgements) {
             AcknowledgementsView()
         }
@@ -44,6 +53,7 @@ struct NP2AApp: App {
 
 enum SceneID {
     static let main = "main"
+    static let help = "help"
     static let acknowledgements = "acknowledgements"
 }
 
@@ -95,9 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !SelfTest.isRequested, !Self.isPreviewHost else { return }
         Task {
             // Files opened at launch wait for the core.
-            while !model.session.isRunning && model.startupError == nil {
+            while (!model.session.isRunning || !model.machineTypeControlsEnabled) && model.startupError == nil {
                 try? await Task.sleep(for: .milliseconds(50))
             }
+            guard model.session.isRunning else { return }
             model.open(urls)
         }
     }

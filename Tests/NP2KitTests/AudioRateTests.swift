@@ -4,7 +4,9 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 //
 
+import AVFAudio
 import Foundation
+import NP2AudioRender
 import Testing
 @testable import NP2Kit
 
@@ -14,6 +16,53 @@ extension BootTests {
     /// ROM-folder files that a reset must apply as a relaunch would.
     @MainActor
     @Suite struct AudioRateTests {
+        /// Run the app's actual source node without a device. At launch one
+        /// video frame's audio cannot feed several closely spaced callbacks.
+        /// Once playback begins, consume even the tail below the threshold.
+        @Test(arguments: CoreKind.allCases)
+        func outputPrimesOnce(kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try EmulatorCore(configuration: Self.configuration(base: base, rate: 44_100), kind: kind)
+            let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
+            let engine = AVAudioEngine()
+            NP2AAudioRenderResetStats()
+            NP2AAudioRenderSetLatencyLimit(6615, 2205)
+            let source = NP2AMakeAudioSourceNode(format)
+            engine.attach(source)
+            try engine.connectNode(source, to: engine.mainMixerNode, format: format)
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 256)
+            let output = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256))
+            try engine.start()
+            defer { engine.stop() }
+            func render() throws {
+                let status = try engine.renderOffline(256, to: output)
+                #expect(status == .success)
+            }
+            Self.drain()
+            // A reset discards queued audio. A silent callback during
+            // priming must still free the ring for the new producer.
+            core.run(frames: 60)
+            #expect(EmulatorCore.audioAvailable == EmulatorCore.audioCapacity)
+            core.reset()
+            try render()
+            #expect(NP2AAudioRenderGetStats().pulledFrames == 0)
+            core.run(frames: 1)
+            let first = EmulatorCore.audioAvailable
+            try #require(first > 0 && first < 2205)
+            try render()
+            #expect(EmulatorCore.audioAvailable == first)
+            #expect(NP2AAudioRenderGetStats().pulledFrames == 0)
+            core.run(frames: 3)
+            let ready = EmulatorCore.audioAvailable
+            try #require(ready >= 2205)
+            for _ in 0..<(ready / 256) { try render() }
+            let stats = NP2AAudioRenderGetStats()
+            #expect(EmulatorCore.audioAvailable == ready % 256)
+            #expect(stats.pulledFrames == UInt64(ready / 256 * 256))
+            #expect(stats.underruns == 0 && stats.droppedFrames == 0)
+        }
+
         /// A test tone and the frequency it should have.
         struct Tone: Sendable, CustomStringConvertible {
             var name: String
@@ -209,19 +258,11 @@ extension BootTests {
             }
         }
 
-        /// Every rate the core takes is offered, as in NP2kai for Windows
-        /// (the tests above check each); other values move to the nearest.
+        /// Both cores and the Settings window offer exactly the same rates.
         @Test func offeredSampleRates() {
             #expect(MachineSettings.sampleRateChoices == [11_025, 22_050, 44_100, 48_000, 88_200, 96_000])
             for kind in CoreKind.allCases {
                 #expect(MachineSettings.sampleRateChoices == EmulatorCore.settingInfo("SampleHz", kind: kind)?.choices.map(UInt32.init))
-            }
-            #expect(MachineSettings.nearestSampleRateChoice(to: 32_000) == 22_050)
-            #expect(MachineSettings.nearestSampleRateChoice(to: 46_050) == 48_000)
-            #expect(MachineSettings.nearestSampleRateChoice(to: 192_000) == 96_000)
-            #expect(MachineSettings.nearestSampleRateChoice(to: 8_000) == 11_025)
-            for rate in MachineSettings.sampleRateChoices {
-                #expect(MachineSettings.nearestSampleRateChoice(to: rate) == rate)
             }
         }
 

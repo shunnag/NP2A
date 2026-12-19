@@ -1,0 +1,58 @@
+Subject: sound/mamebsd/ymfm_opl.cpp: clear the OPL3 key-on request on reset and load
+Upstream-Status: not reported
+Since: 455e254 (merge NP21/W rev.98)
+
+What: Initialise the transient key-on request for the YMF262 operators on
+reset and discard the old machine's requests on state restore. Keep the
+existing saved operator fields and leave a running chip alone on save.
+
+Why: The extra retrigger logic in ymfm_fm.ipp reads m_keyon_request in
+clock_keystate without initialising it on reset or restoring it on load.
+A held note can restart its attack on the first sample of a new machine.
+An unclocked key press in the old machine can have the same effect.
+StateSaveSoundTests.loadIntoNewCoreMatchesLoadIntoSameCore exposed this on
+the PC-9801-118 and SB16 with the Address Sanitizer allocator.
+
+The local patch specialises the operator methods for opl3_registers in the
+compiled translation unit. All the other FM families still use the original
+template. Upstream can reset the latch in the generic constructor, reset
+and restore paths in ymfm_fm.ipp instead. Check those methods on updates.
+
+--- a/sound/mamebsd/ymfm_opl.cpp
++++ b/sound/mamebsd/ymfm_opl.cpp
+@@ -34,6 +34,35 @@
+ namespace ymfm
+ {
+ 
++// NP2's OPL3 retrigger latch belongs to the interval between a register
++// write and the next operator clock. It is not in the saved state. Mirror
++// the generic operator fields here so reset and load always start with
++// a clean latch, without changing the YMF262 save format.
++template<>
++void fm_operator<opl3_registers>::reset()
++{
++	m_phase = 0;
++	m_env_attenuation = 0x3ff;
++	m_env_state = EG_RELEASE;
++	m_ssg_inverted = 0;
++	m_key_state = 0;
++	m_keyon_live = 0;
++	m_keyon_request = 0;
++}
++
++template<>
++void fm_operator<opl3_registers>::save_restore(ymfm_saved_state &state)
++{
++	state.save_restore(m_phase);
++	state.save_restore(m_env_attenuation);
++	state.save_restore(m_env_state);
++	state.save_restore(m_ssg_inverted);
++	state.save_restore(m_key_state);
++	state.save_restore(m_keyon_live);
++	if (!state.saving())
++		m_keyon_request = 0;
++}
++
+ //-------------------------------------------------
+ //  opl_key_scale_atten - converts an
+ //  OPL concatenated block (3 bits) and fnum

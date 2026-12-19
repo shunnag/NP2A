@@ -19,13 +19,13 @@ struct SoundPane: View {
     var body: some View {
         @Bindable var preferences = model.preferences
         Form {
-            Section("Output") {
+            Section("Output", scope: .shared) {
                 LabeledContent("Volume") {
                     Slider(value: $preferences.volume, in: 0...1)
                 }
                 Toggle("Mute", isOn: $preferences.isMuted)
             }
-            Section("Sound board") {
+            Section("Sound board", scope: .machine(editor.kind)) {
                 Picker("Board", selection: $editor.settings.soundBoardID) {
                     // Boards this build cannot emulate (the Sound Blaster 16
                     // ones when built with NP2A_SB16=0) are shown but cannot
@@ -39,6 +39,7 @@ struct SoundPane: View {
                         Text(String(format: "0x%02X", current)).tag(current)
                     }
                 }
+                .settingsHelp(Text("PC-9801 in a board name identifies the hardware. Choosing a board does not change machine mode."))
                 Button("Board Options…") { showBoardOptions = true }
                     .disabled(BoardSection.sections(forBoard: editor.settings.soundBoardID).allSatisfy { $0.keys.isEmpty })
                 // The MIDI boards' notes are in Devices.
@@ -51,32 +52,44 @@ struct SoundPane: View {
                 }
             }
             .disabled(!editor.isLoaded)
-            Section {
+            Section("Mixer", scope: .machine(editor.kind)) {
                 volume("FM", \.fmVolume)
                 volume("SSG", \.ssgVolume)
                 volume("ADPCM", \.adpcmVolume)
                 volume("PCM", \.pcmVolume)
                 volume("Rhythm", \.rhythmVolume)
-                LabeledContent("CD-DA") {
-                    Slider(value: editor.double("DAVOLUME"), in: 0...255)
+                if editor.hasCDAudio {
+                    LabeledContent("CD-DA") {
+                        Slider(value: editor.double("DAVOLUME"), in: 0...255)
+                    }
+                } else {
+                    LockedSetting("CD-DA", mode: .pc9821)
                 }
-                .unavailableRow(editor.catalog.availability(of: "DAVOLUME") != .live,
-                                help: Text("Only PC-9821 mode has a CD-ROM drive."))
-                if editor.catalog.availability(of: "DAVOLUME") != .live {
-                    MachineTypeNote("Only PC-9821 mode has a CD-ROM drive.")
+                // The built-in synthesizer of the MIDI boards (Devices).
+                if editor.has("volume_V") {
+                    let level = editor.settings[number: "volume_V"]
+                    LabeledContent("MIDI") {
+                        Slider(value: editor.double("volume_V"), in: 0...128)
+                            .accessibilityValue(Text(verbatim: "\(level) / 128"))
+                    }
+                    .settingsHelp(Text("MIDI volume \(level) of 128. 64 is the standard level. 128 doubles the gain."))
+                } else {
+                    LabeledContent("MIDI") {
+                        Slider(value: .constant(64), in: 0...128)
+                    }
+                    .unavailableRow(true, help: Text("This build has no MIDI synthesizer."))
                 }
                 HStack {
                     Spacer()
-                    Button("Mixer Preset 1") { applyPreset(ssg: 64, pcm: 64) }
-                        .help("FM, SSG, ADPCM, PCM and rhythm at 64, CD-DA at 128")
-                    Button("Mixer Preset 2") { applyPreset(ssg: 25, pcm: 90) }
+                    Button("Mixer Preset 1") { editor.applyMixerPreset(ssg: 64, pcm: 64) }
+                        .settingsHelp(editor.hasCDAudio ? Text("Set CD-DA to 128 and all other mixer channels to 64.")
+                                                       : Text("Set all mixer channels to 64."))
+                    Button("Mixer Preset 2") { editor.applyMixerPreset(ssg: 25, pcm: 90) }
                         .help("SSG at 25 and PCM at 90, the others as in preset 1")
                 }
-            } header: {
-                Text("Mixer")
             }
             .disabled(!editor.isLoaded)
-            Section("Beep") {
+            Section("Beep", scope: .machine(editor.kind)) {
                 Picker("Beep volume", selection: $editor.settings.beepVolume) {
                     Text("Off").tag(0)
                     Text("Low").tag(1)
@@ -86,7 +99,7 @@ struct SoundPane: View {
                 Toggle("Correct the offset of the PCM beep", isOn: editor.bool("NBEEPOFS"))
             }
             .disabled(!editor.isLoaded)
-            Section {
+            Section("Other sounds", scope: .machine(editor.kind)) {
                 Group {
                     Toggle("Floppy drive seek sound", isOn: editor.bool("Seek_Snd"))
                     LabeledContent("Seek sound volume") {
@@ -96,10 +109,8 @@ struct SoundPane: View {
                 }
                 .unsupportedRow()
                 UnsupportedNote()
-            } header: {
-                Text("Other sounds")
             }
-            Section("Mixing") {
+            Section("Mixing", scope: .machine(editor.kind)) {
                 Picker("Sample rate", selection: $editor.settings.sampleRate) {
                     ForEach(MachineSettings.sampleRateChoices, id: \.self) { rate in
                         Text("\(rate) Hz").tag(rate)
@@ -134,18 +145,24 @@ struct SoundPane: View {
                                   set: { editor.settings[keyPath: keyPath] = Int($0) }), in: 0...128)
         }
     }
+}
 
-    /// NP2kai for Windows' Defaults 1 and Defaults 2 buttons of the Mixer
-    /// page (windows/dialog/d_sound.cpp).
-    private func applyPreset(ssg: Int, pcm: Int) {
-        var settings = editor.settings
+extension MachineSettingsEditor {
+    fileprivate var hasCDAudio: Bool { catalog.availability(of: "DAVOLUME") == .live }
+
+    /// The two Windows mixer presets, with MIDI at NP2A's reference level.
+    func applyMixerPreset(ssg: Int, pcm: Int) {
+        var settings = self.settings
         settings.fmVolume = 64
         settings.ssgVolume = ssg
         settings.adpcmVolume = 64
         settings.pcmVolume = pcm
         settings.rhythmVolume = 64
-        settings[number: "DAVOLUME"] = 128
-        editor.settings = settings
+        if hasCDAudio { settings[number: "DAVOLUME"] = 128 }
+        if let level = catalog.defaultValue("volume_V") {
+            settings[text: "volume_V"] = level
+        }
+        self.settings = settings
     }
 }
 

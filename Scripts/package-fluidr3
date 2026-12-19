@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Prepare the optional, separately hosted FluidR3 download, never the app bundle."""
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+
+import gzip
+import hashlib
+from pathlib import Path
+import sys
+
+NAME = "FluidR3_GM_GS.sf2"
+SHA256 = "545b2833936f15f04df5f0c5c4096b3ba6ced46ec7031f61991cae46f8681986"
+if len(sys.argv) != 3:
+    sys.exit(f"usage: {sys.argv[0]} INPUT.sf2 NEW-OUTPUT-DIRECTORY")
+source, destination = map(Path, sys.argv[1:])
+bank = source.read_bytes() if source.stat().st_size == 151001312 else b""
+if hashlib.sha256(bank).hexdigest() != SHA256:
+    sys.exit("Expected the unmodified SoundFont from Musical Artifacts 1229.")
+notice = Path(__file__).resolve().parents[1] / "Notices" / "FluidR3_GM_GS.txt"
+credit = notice.read_bytes()
+if not credit.isascii() or b"\0" in credit or SHA256.encode() not in credit:
+    sys.exit("Invalid FluidR3 notice.")
+
+# Include the complete notice both as plain text and in the gzip header
+# (RFC 1952, FNAME and FCOMMENT) so even a standalone copy carries it.
+compressed = gzip.compress(bank, compresslevel=6, mtime=0)
+del bank
+if compressed[:4] != b"\x1f\x8b\x08\x00":
+    sys.exit("Unexpected gzip header.")
+destination.mkdir(parents=True)
+(destination / notice.name).write_bytes(credit)
+archive = destination / (NAME + ".gz")
+with archive.open("xb") as out:
+    out.write(compressed[:3] + b"\x18" + compressed[4:10])
+    out.write(NAME.encode() + b"\0" + credit + b"\0")
+    out.write(memoryview(compressed)[10:])
+with gzip.open(archive) as src:
+    if hashlib.sha256(src.read()).hexdigest() != SHA256:
+        sys.exit("Packaged SoundFont did not match the original.")
+print(f"{archive}: {archive.stat().st_size} bytes, verified SF2 SHA-256 {SHA256}")

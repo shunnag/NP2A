@@ -38,10 +38,7 @@ struct MainWindowView: View {
             } isTargeted: { isDropTargeted = $0 }
             .navigationTitle(model.windowTitle)
             .modifier(WindowSubtitle(model: model, statusBarShown: showsStatusBar))
-            // The id names the toolbar's saved layout. Builds before the hard
-            // disk and CD-ROM toolbar menus kept theirs under "main", with
-            // items that no longer exist (disks, speed) and without hdd and
-            // cd: under the old id such a layout would leave those out.
+            // AppKit saves the customized toolbar under this identifier.
             .toolbar(id: "main.2") { MainToolbar(model: model) }
             .background(WindowAccessor(window: $window))
             .onChange(of: window) { _, window in configure(window) }

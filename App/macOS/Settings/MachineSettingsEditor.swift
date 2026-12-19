@@ -39,48 +39,54 @@ final class MachineSettingsEditor {
         settings = applied
     }
 
-    /// Reads the settings from the core, dropping edits not yet written.
+    /// Do not let a read that started before an edit replace that edit.
     func load(_ session: EmulatorSession) async {
         let kind = kind
+        let before = settings
         guard session.isRunning, session.kind == kind,
               let values = try? await session.settings(CoreCatalog(kind).machineSettingsKeys),
-              kind == self.kind else { return }
-        applied = MachineSettings(values: values, kind: kind)
-        settings = applied
-        isLoaded = true
+              kind == self.kind, settings == before else { return }
+        load(MachineSettings(values: values, kind: kind))
     }
 
-    #if DEBUG
-    /// Previews: settings as if read from the core (the defaults unless
-    /// given), of values' machine type.
-    func loadForPreview(_ values: MachineSettings = MachineSettings(kind: .pc9821)) {
+    /// Use an existing snapshot, also used by previews and the app's
+    /// self-test when there is no live machine.
+    func load(_ values: MachineSettings) {
         kind = values.kind
         applied = values
         settings = values
         isLoaded = true
     }
-    #endif
+
+    func didSetSoundFont(_ path: String) {
+        guard isLoaded else { return }
+        applied[text: "sf2_file"] = path
+        settings[text: "sf2_file"] = path
+    }
 
     /// Writes changed values to the core and, if save is set, to np2a.ini.
     /// Returns the keys written.
     func commit(to session: EmulatorSession, save: Bool = true) async throws -> [String] {
         let target = settings
         let changes = target.changes(from: applied)
-        guard isLoaded, !changes.isEmpty else { return [] }
-        for change in changes {
-            try await session.setSetting(change.key, to: change.value)
+        guard isLoaded, session.kind == target.kind, !changes.isEmpty else { return [] }
+        // Enqueue the whole edit on this machine. A switch while the
+        // command runs must not send the remaining keys to its successor.
+        try await session.perform { core in
+            for change in changes {
+                try core.setSetting(change.key, to: change.value)
+            }
+            if save { try core.saveSettings() }
         }
-        if save {
-            try await session.saveSettings()
-        }
+        guard isLoaded, kind == target.kind else { return [] }
         applied = target
         return changes.map(\.key)
     }
 
     /// Sets the settings and preferences of pane to their defaults. The next
     /// commit writes the settings.
-    func restoreDefaults(_ pane: SettingsPane, preferences: AppPreferences) {
-        pane.restoreDefaults(&settings, preferences)
+    func restoreDefaults(_ pane: SettingsPane, preferences: AppPreferences, scope: SettingsPane.RestoreScope = .all) {
+        pane.restoreDefaults(&settings, preferences, scope: scope)
     }
 
     /// Sets keys to their defaults (the Restore buttons of the sheets).

@@ -60,6 +60,9 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.midi_status_get = np2a_midi_status_get,
 		.midi_load_soundfont_fd = np2a_midi_load_soundfont_fd,
 		.midi_panic = np2a_midi_panic,
+		.soundfont_open = np2a_soundfont_open,
+		.soundfont_close = np2a_soundfont_close,
+		.midi_install_soundfont = np2a_midi_install_soundfont,
 		.create_floppy = np2a_create_floppy,
 		.create_hard_disk = np2a_create_hard_disk,
 		.state_save = np2a_state_save,
@@ -75,6 +78,7 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.debug_io_out8 = np2a_debug_io_out8,
 		.debug_exit_get = np2a_debug_exit_get,
 		.debug_midi_get = np2a_debug_midi_get,
+		.debug_midi_state_get = np2a_debug_midi_state_get,
 		.setting_count = np2a_setting_count,
 		.setting_key = np2a_setting_key,
 		.setting_get = np2a_setting_get,
@@ -91,6 +95,8 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.cpu_preset_match = np2a_cpu_preset_match,
 		.calendar_get = np2a_calendar_get,
 		.calendar_set = np2a_calendar_set,
+		.initialize_with_soundfont = np2a_initialize_with_soundfont,
+		.neirokit_version = np2a_neirokit_version,
 	};
 	return &api;
 }

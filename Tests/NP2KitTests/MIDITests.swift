@@ -33,7 +33,7 @@ extension BootTests {
         /// Its documented level: one voice at velocity 127, CC7 and CC11 127,
         /// centre pan and gain g peaks at g / sqrt(2) of full scale per
         /// channel, half that for this half-scale sine: about 5,793 at
-        /// NeiroKit's default gain 0.5, NP2A's at volume_V 128.
+        /// NeiroKit's default gain 0.5, NP2A's at volume_V 64.
         static func referencePeak(gain: Double) -> Double {
             gain / 2.0.squareRoot() * 0.5 * 32768
         }
@@ -119,10 +119,13 @@ extension BootTests {
         @Test(arguments: CoreKind.allCases) func defaults(kind: CoreKind) {
             #expect(EmulatorCore.hasFeature(.midi, kind: kind))
             #expect(EmulatorCore.settingDefault("USEMPU98", kind: kind) == "true")
-            #expect(EmulatorCore.settingDefault("volume_V", kind: kind) == "128")
+            #expect(EmulatorCore.settingDefault("volume_V", kind: kind) == "64")
+            #expect(EmulatorCore.settingInfo("volume_V", kind: kind)?.minimum == 0)
+            #expect(EmulatorCore.settingInfo("volume_V", kind: kind)?.maximum == 128)
             #expect(EmulatorCore.settingDefault("sf2_file", kind: kind) == "")
             for key in ["mpu98mod", "smpuAmod", "smpuBmod"] {
                 #expect(EmulatorCore.settingDefault(key, kind: kind) == "0", "\(key)")
+                #expect(EmulatorCore.settingInfo(key, kind: kind)?.maximum == 9, "\(key)")
             }
         }
 
@@ -392,26 +395,70 @@ extension BootTests {
             #expect(try core.debugMIDI().units[0].parts[0].program == 0)
         }
 
-        /// 9: volume_V scales the MIDI output, live, from NeiroKit's
-        /// documented reference level at volume_V 128 (gain 0.5).
-        @Test func volume() throws {
+        /// 9: a held note plays at the reference level at the midpoint
+        /// and reaches twice its amplitude at the top of the slider.
+        @Test(arguments: CoreKind.allCases) func volume(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base))
+            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base), kind: kind)
+            #expect(core.setting("volume_V") == "64")
             try Self.send(core, Self.unityNote)
-            let full = Self.peak(AudioRateTests.capture(core, frames: 10), fromFrame: 2)
-            try core.setSetting("volume_V", to: "64")
-            let half = Self.peak(AudioRateTests.capture(core, frames: 10), fromFrame: 2)
-            try core.setSetting("volume_V", to: "0")
-            let none = Self.peak(AudioRateTests.capture(core, frames: 10), fromFrame: 2)
-            #expect(Self.near(Double(full), Self.referencePeak(gain: 0.5), within: 0.02),
-                    "\(full) at 128, reference \(Self.referencePeak(gain: 0.5))")
-            #expect(Self.near(Double(half), Self.referencePeak(gain: 0.25), within: 0.02),
-                    "\(half) at 64, reference \(Self.referencePeak(gain: 0.25))")
-            #expect(none == 0)
-            #expect(try core.debugMIDI().gain == 0)
-            #expect(try core.midiStatus().activeVoices >= 1)
+            for level in [64, 32, 96, 128, 0, 64] {
+                try core.setSetting("volume_V", to: String(level))
+                let peak = Self.peak(AudioRateTests.capture(core, frames: 10), fromFrame: 2)
+                let gain = Double(level) / 128
+                #expect(try core.debugMIDI().gain == Float(gain))
+                #expect(Self.near(Double(peak), Self.referencePeak(gain: gain), within: 0.02),
+                        "\(peak) at \(level), reference \(Self.referencePeak(gain: gain))")
+                #expect(try core.midiStatus().activeVoices >= 1)
+            }
+            #expect(throws: EmulatorError.self) { try core.setSetting("volume_V", to: "129") }
+            #expect(core.setting("volume_V") == "64")
+            #expect(core.setting("volume_F") == "64")
         }
+
+        /// The saved maximum must also reach a newly created synthesizer.
+        @Test(arguments: CoreKind.allCases) func savedVolume(kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            do {
+                let core = try Self.core(base: base, soundFont: Self.soundFont(in: base), kind: kind)
+                try core.setSetting("volume_V", to: "128")
+                try core.saveSettings()
+            }
+            let core = try EmulatorCore(configuration: SettingsTests.config(base: base, load: true), kind: kind)
+            #expect(core.setting("volume_V") == "128")
+            _ = AudioRateTests.capture(core, frames: Self.settle)
+            try Self.send(core, Self.unityNote)
+            let peak = Self.peak(AudioRateTests.capture(core, frames: 10), fromFrame: 2)
+            #expect(Self.near(Double(peak), Self.referencePeak(gain: 1), within: 0.02))
+        }
+
+        #if NP2A_MIDI
+        /// NeiroKit 0.7 and later interpret 50 stored SF2 attenuation units
+        /// as 2 dB. Check the PCM after mixing through each machine's MPU.
+        @Test(arguments: CoreKind.allCases) func soundFontAttenuation(kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            var bank = TestSoundFont.data()
+            // In the test bank's preset generators, replace program 1's
+            // octave shift with initialAttenuation, keeping the sample at A4.
+            let pgen = try #require(bank.range(of: Data("pgen".utf8)))
+            let start = pgen.upperBound + 4 + 4 // chunk size, program 0's instrument
+            let generator = start..<(start + 4)
+            try #require(generator.upperBound <= bank.endIndex)
+            try #require(bank[generator] == Data([51, 0, 12, 0]))
+            bank.replaceSubrange(generator, with: [48, 0, 50, 0])
+            let font = base.appending(path: "attenuated.sf2")
+            try bank.write(to: font)
+            let core = try Self.core(base: base, soundFont: font, kind: kind)
+            try Self.send(core, [0xc0, 1] + Self.unityNote)
+            let peak = Self.peak(AudioRateTests.capture(core, frames: 10), fromFrame: 2)
+            try #require(peak > 0)
+            let drop = 20 * log10(Self.referencePeak(gain: 0.5) / Double(peak))
+            #expect(abs(drop - 2) < 0.1, "attenuation \(drop) dB at peak \(peak)")
+        }
+        #endif
 
         /// 10: a state save leaves a held note sounding at its level.
         @Test(arguments: CoreKind.allCases) func stateSave(kind: CoreKind) throws {
@@ -441,13 +488,12 @@ extension BootTests {
             let gm = try selection(module: 1)
             let xg = try selection(module: 6)
             #expect(gm.map != xg.map, "GM \(gm), XG \(xg)")
-            // 0...7: Automatic, GM, SC-55, SC-55 map, SC-88, SC-88Pro, XG,
-            // MT-32; 8 is out of range.
-            for module in 0...7 {
+            // XGlite and XGlite Extended follow MT-32, preserving the original numbers.
+            for module in 0...9 {
                 try core.setSetting("mpu98mod", to: String(module))
                 #expect(try core.debugMIDI().units[0].profile == module, "\(module)")
             }
-            #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("mpu98mod", to: "8") }
+            #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("mpu98mod", to: "10") }
         }
 
         /// 16b: the test bank's kit (bank 128, program 0) on channel 10; and

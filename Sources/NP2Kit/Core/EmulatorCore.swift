@@ -96,6 +96,13 @@ public struct EmulatorConfiguration: Sendable {
     /// A value the core rejects keeps the setting as np2a.ini or the default
     /// had it. Empty: nothing is set and there is no extra reset.
     public var initialSettings: [SettingsFile.Entry] = []
+    /// The SoundFont the machine starts with (sf2_file): a path, or "" for
+    /// none, set right after the core has read np2a.ini and before the
+    /// machine runs (and before a state is loaded into it), with no reset:
+    /// the file is opened then. nil: np2a.ini's value. Ignored by builds
+    /// without MIDI output. The app keeps one SoundFont for both machine
+    /// types and hands it to whichever core starts.
+    public var soundFont: String?
 
     public init(baseDirectory: URL) {
         self.baseDirectory = baseDirectory
@@ -259,6 +266,11 @@ public enum DiskSlot: Sendable, Hashable {
 public struct DriveStatus: Sendable, Equatable {
     public var rawValue: UInt32
 
+    /// The floppy drive mask latched at the last reset or state load.
+    public func floppyInstalled(_ drive: Int) -> Bool {
+        (0..<4).contains(drive) && rawValue & (UInt32(NP2A_DRIVE_FDD0_INSTALLED) << UInt32(drive)) != 0
+    }
+
     public func floppyInserted(_ drive: Int) -> Bool {
         (0..<4).contains(drive) && rawValue & (UInt32(NP2A_DRIVE_FDD0_INSERTED) << UInt32(drive)) != 0
     }
@@ -335,24 +347,36 @@ public struct MIDIStatus: Sendable, Equatable {
     /// English reason for a problem, for diagnostics.
     public var detail: String
 
+    static func soundFontState(_ raw: np2a_soundfont_state) -> SoundFontState {
+        switch raw {
+        case NP2A_SOUNDFONT_LOADED: .loaded
+        case NP2A_SOUNDFONT_NOT_FOUND: .notFound
+        case NP2A_SOUNDFONT_NO_ACCESS: .noAccess
+        case NP2A_SOUNDFONT_UNUSABLE: .unusable
+        default: .none
+        }
+    }
+
+    static func problem(_ raw: np2a_midi_problem) -> Problem {
+        switch raw {
+        case NP2A_MIDI_PROBLEM_NOT_SOUNDFONT: .notSoundFont
+        case NP2A_MIDI_PROBLEM_UNSUPPORTED: .unsupported
+        case NP2A_MIDI_PROBLEM_DAMAGED: .damaged
+        case NP2A_MIDI_PROBLEM_READ_FAILED: .readFailed
+        case NP2A_MIDI_PROBLEM_OUT_OF_MEMORY: .outOfMemory
+        case NP2A_MIDI_PROBLEM_SYNTHESIZER: .synthesizer
+        case NP2A_MIDI_PROBLEM_INTERNAL: .internal
+        default: .none
+        }
+    }
+
+    static func text<T>(_ tuple: T) -> String {
+        withUnsafeBytes(of: tuple) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+
     init(_ raw: np2a_midi_status) {
-        switch raw.soundfont {
-        case NP2A_SOUNDFONT_LOADED: soundFont = .loaded
-        case NP2A_SOUNDFONT_NOT_FOUND: soundFont = .notFound
-        case NP2A_SOUNDFONT_NO_ACCESS: soundFont = .noAccess
-        case NP2A_SOUNDFONT_UNUSABLE: soundFont = .unusable
-        default: soundFont = .none
-        }
-        switch raw.problem {
-        case NP2A_MIDI_PROBLEM_NOT_SOUNDFONT: problem = .notSoundFont
-        case NP2A_MIDI_PROBLEM_UNSUPPORTED: problem = .unsupported
-        case NP2A_MIDI_PROBLEM_DAMAGED: problem = .damaged
-        case NP2A_MIDI_PROBLEM_READ_FAILED: problem = .readFailed
-        case NP2A_MIDI_PROBLEM_OUT_OF_MEMORY: problem = .outOfMemory
-        case NP2A_MIDI_PROBLEM_SYNTHESIZER: problem = .synthesizer
-        case NP2A_MIDI_PROBLEM_INTERNAL: problem = .internal
-        default: problem = .none
-        }
+        soundFont = Self.soundFontState(raw.soundfont)
+        problem = Self.problem(raw.problem)
         func ports(_ bits: UInt32) -> Set<Port> {
             Set(Port.allCases.filter { bits & (1 << UInt32($0.rawValue)) != 0 })
         }
@@ -363,8 +387,110 @@ public struct MIDIStatus: Sendable, Equatable {
         activeVoices = Int(raw.active_voices)
         presetCount = Int(raw.preset_count)
         bytes = raw.bytes
-        name = withUnsafeBytes(of: raw.name) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-        detail = withUnsafeBytes(of: raw.detail) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        name = Self.text(raw.name)
+        detail = Self.text(raw.detail)
+    }
+}
+
+/// What the app shows of the MIDI output, published by EmulatorSession
+/// whenever it changes: MIDIStatus without the values that change with
+/// every note.
+public struct MIDISummary: Sendable, Equatable {
+    public var soundFont: MIDIStatus.SoundFontState = .none
+    public var problem: MIDIStatus.Problem = .none
+    public var boards: Set<MIDIStatus.Port> = []
+    public var ports: Set<MIDIStatus.Port> = []
+    public var dropped: Set<MIDIStatus.Port> = []
+    /// The SoundFont's own title.
+    public var name = ""
+
+    public init() {}
+
+    public init(_ status: MIDIStatus) {
+        soundFont = status.soundFont
+        problem = status.problem
+        boards = status.boards
+        ports = status.ports
+        dropped = status.dropped
+        name = status.name
+    }
+}
+
+/// What a SoundFont file is (np2a_soundfont_info).
+public struct SoundFontInfo: Sendable, Equatable {
+    /// .loaded: the file is a SoundFont the synthesizer takes.
+    public var state: MIDIStatus.SoundFontState
+    /// Why the file is unusable, or why it could not be installed.
+    public var problem: MIDIStatus.Problem
+    public var presetCount: Int
+    /// Bytes.
+    public var fileSize: UInt64
+    /// The SoundFont's own title.
+    public var name: String
+    /// English reason for a problem, for diagnostics.
+    public var detail: String
+
+    init(_ raw: np2a_soundfont_info) {
+        state = MIDIStatus.soundFontState(raw.state)
+        problem = MIDIStatus.problem(raw.problem)
+        presetCount = Int(raw.preset_count)
+        fileSize = raw.file_size
+        name = MIDIStatus.text(raw.name)
+        detail = MIDIStatus.text(raw.detail)
+    }
+}
+
+/// A SoundFont that could not be installed: the file is not usable, or a
+/// synthesizer could not be created. The machine's SoundFont is unchanged.
+public struct SoundFontError: Error, Sendable, Equatable {
+    public var info: SoundFontInfo
+}
+
+/// A SoundFont opened and checked off the emulation thread
+/// (EmulatorCore.openSoundFont(at:kind:)), for installSoundFont(_:). Closed
+/// when released, unless it was installed: then the core owns it.
+public final class SoundFontHandle: Sendable {
+    /// The core whose functions opened it, and the only one it installs in.
+    public let kind: CoreKind
+    /// What the file is.
+    public let info: SoundFontInfo
+    /// The C handle: an np2a_soundfont touches no core state, and only the
+    /// thread that takes it out of the lock uses it.
+    private struct Raw: @unchecked Sendable {
+        let pointer: OpaquePointer
+    }
+
+    private let raw: Mutex<Raw?>
+
+    init(kind: CoreKind, pointer: OpaquePointer, info: SoundFontInfo) {
+        self.kind = kind
+        self.info = info
+        self.raw = Mutex(Raw(pointer: pointer))
+    }
+
+    /// Hands the C handle over (to the core, or to close()); nil once it
+    /// was handed over.
+    func take() -> OpaquePointer? {
+        raw.withLock { r in
+            let taken = r?.pointer
+            r = nil
+            return taken
+        }
+    }
+
+    /// Whether the handle still holds its SoundFont (not installed, not
+    /// closed).
+    public var isOpen: Bool { raw.withLock { $0 != nil } }
+
+    /// Frees the SoundFont now unless it was installed (any thread).
+    public func close() {
+        if let p = take() {
+            kind.api.pointee.soundfont_close(p)
+        }
+    }
+
+    deinit {
+        close()
     }
 }
 
@@ -453,7 +579,7 @@ public enum NewFloppyFormat: String, CaseIterable, Sendable, Codable {
 /// of the core it runs. Both are linked into the binary; one is initialised
 /// at a time. The raw value names the machine type in records and options
 /// ("pc9821", "pc9801").
-public enum CoreKind: String, CaseIterable, Sendable {
+public enum CoreKind: String, CaseIterable, Codable, Sendable {
     /// PC-9821 mode: the IA-32 core (NP2Core, upstream's np21kai
     /// configuration). The default.
     case pc9821
@@ -469,10 +595,7 @@ public enum CoreKind: String, CaseIterable, Sendable {
         }
     }
 
-    /// What the machine type's own files add to a name before its extension:
-    /// nothing for the PC-9821 machine, which keeps the names NP2A has always
-    /// used (States/slot0.np2s, NP2A.mountedImages ...), ".pc9801" for the
-    /// PC-9801 machine (States/slot0.pc9801.np2s, NP2A.mountedImages.pc9801).
+    /// Suffix used by per-machine files and preference keys.
     public var fileSuffix: String {
         switch self {
         case .pc9821: ""
@@ -496,7 +619,6 @@ public enum CoreKind: String, CaseIterable, Sendable {
     }
 }
 
-/// Blank hard disk image formats.
 /// Optional parts of the core that a build can leave out (np2a_has_feature).
 public enum CoreFeature: CaseIterable, Sendable {
     /// The fmgen FM sound generator; left out by NP2A_FMGEN=0.
@@ -516,6 +638,7 @@ public enum CoreFeature: CaseIterable, Sendable {
     }
 }
 
+/// Blank hard disk image formats.
 public enum NewHardDiskFormat: String, CaseIterable, Sendable, Codable {
     /// T98-Next NHD (SASI/IDE and SCSI).
     case nhd
@@ -523,7 +646,7 @@ public enum NewHardDiskFormat: String, CaseIterable, Sendable, Codable {
     case hdi
     /// T98 THD (SASI/IDE only), 5...256 MB.
     case thd
-    /// T98-Next VHD (not Virtual PC), 2...512 MB.
+    /// Virtual98 HDD (.hdd, SCSI only), 2...512 MB.
     case vhd
 
     var cValue: np2a_hdd_format {
@@ -535,12 +658,13 @@ public enum NewHardDiskFormat: String, CaseIterable, Sendable, Codable {
         }
     }
 
-    public var fileExtension: String { rawValue }
+    public var fileExtension: String { self == .vhd ? "hdd" : rawValue }
 
     /// Sizes in megabytes the core accepts for the format.
     public var sizeRange: ClosedRange<Int> {
         switch self {
-        case .nhd, .hdi: 1...32_767
+        case .nhd: 1...32_767
+        case .hdi: 1...Int(UInt32.max) / (15 * 8 * 17 * 512)
         case .thd: 5...256
         case .vhd: 2...512
         }
@@ -649,7 +773,7 @@ public final class EmulatorCore {
                 guard let romPath else { return NP2A_ERROR_INVALID_ARGUMENT }
                 cfg.base_dir = path
                 cfg.rom_dir = romPath
-                return api.pointee.initialize(&cfg)
+                return api.pointee.initialize_with_soundfont(&cfg, configuration.soundFont)
             }
         }
         guard result == NP2A_OK else {
@@ -687,6 +811,11 @@ public final class EmulatorCore {
     /// Upstream NP2kai version of a core.
     public static func coreVersion(kind: CoreKind) -> String {
         kind.api.pointee.core_version().map { String(cString: $0) } ?? ""
+    }
+
+    /// NeiroKit version compiled into the core, or nil without MIDI output.
+    public static func neiroKitVersion(kind: CoreKind) -> String? {
+        kind.api.pointee.neirokit_version().map { String(cString: $0) }
     }
 
     /// The kind of the active core (the one that exists), or nil.
@@ -830,8 +959,8 @@ public final class EmulatorCore {
         return MIDIStatus(raw)
     }
 
-    /// Loads the SoundFont from an open file (read from its start, mapped,
-    /// never copied) in place of opening the sf2_file path, for a sandboxed
+    /// Loads the SoundFont from an open file (copied from its start)
+    /// in place of opening the sf2_file path, for a sandboxed
     /// app that opens the file under its security scope. sf2_file must be
     /// set; the descriptor is not closed and may be closed on return. A file
     /// that is no SoundFont is reported by midiStatus(), not thrown.
@@ -844,6 +973,52 @@ public final class EmulatorCore {
     /// explicit module is reset).
     public func midiPanic() throws {
         try EmulatorError.check(api.pointee.midi_panic())
+    }
+
+    /// Opens and checks a SoundFont without touching any machine
+    /// (np2a_soundfont_open): on any thread, also while no core runs. The
+    /// file is copied into memory. Returns a handle also for a
+    /// file that cannot be used; its info says what the file is. Throws
+    /// EmulatorError.failed in builds without MIDI output and when memory
+    /// runs out.
+    public static func openSoundFont(at url: URL, kind: CoreKind) throws -> SoundFontHandle {
+        let api = kind.api
+        var raw = np2a_soundfont_info()
+        let pointer = url.withUnsafeFileSystemRepresentation { path -> OpaquePointer? in
+            guard let path else { return nil }
+            return api.pointee.soundfont_open(path, &raw)
+        }
+        guard let pointer else { throw EmulatorError.failed }
+        return SoundFontHandle(kind: kind, pointer: pointer, info: SoundFontInfo(raw))
+    }
+
+    /// Makes the handle's SoundFont the machine's (sf2_file its path) without
+    /// opening the file again; nil removes the SoundFont (sf2_file empty).
+    /// What the MIDI ports play goes on with the new SoundFont. On return
+    /// the core holds nothing of the previous SoundFont. The handle is
+    /// spent whatever happens (it is closed when the install fails). Throws
+    /// SoundFontError, with the previous SoundFont playing on, for a file
+    /// that cannot be used or a synthesizer that cannot be created; and
+    /// EmulatorError.invalidArgument for a handle of another core or one
+    /// already spent.
+    @discardableResult
+    public func installSoundFont(_ handle: SoundFontHandle?) throws -> MIDIStatus {
+        var raw = np2a_soundfont_info()
+        let result: np2a_result
+        if let handle {
+            guard handle.kind == kind, let pointer = handle.take() else {
+                handle.close()
+                throw EmulatorError.invalidArgument
+            }
+            result = api.pointee.midi_install_soundfont(pointer, &raw)
+        } else {
+            result = api.pointee.midi_install_soundfont(nil, &raw)
+        }
+        if result == NP2A_ERROR_FAILED, handle != nil {
+            throw SoundFontError(info: SoundFontInfo(raw))
+        }
+        try EmulatorError.check(result)
+        return try midiStatus()
     }
 
     /// The disk in floppy drive 0...3.
@@ -875,7 +1050,7 @@ public final class EmulatorCore {
         return drive >= 0 ? Int(drive) : nil
     }
 
-    /// Path of the disc in the CD-ROM drive, or nil.
+    /// Path of the disc in the CD-ROM drive (including a pending change), or nil.
     public var cdPath: String? {
         var buffer = [CChar](repeating: 0, count: 4096)
         let result = buffer.withUnsafeMutableBufferPointer { api.pointee.cd_get($0.baseAddress, $0.count) }
@@ -902,23 +1077,49 @@ public final class EmulatorCore {
     /// which needs no initialised core (the image code is common to both).
     private static var imageAPI: UnsafePointer<np2a_core_api> { CoreKind.pc9821.api }
 
+    /// The upstream writers open their target with truncation and can
+    /// delete it on failure. Give them a fresh file on the same volume.
+    /// Only replace a previous save or disk after a successful write.
+    static func writeAtomically(to destination: URL, write: (URL) throws -> Void) throws {
+        let files = FileManager.default
+        guard destination.isFileURL else { throw EmulatorError.invalidArgument }
+        let path = destination.path(percentEncoded: false)
+        if files.fileExists(atPath: path), !files.isWritableFile(atPath: path) { throw EmulatorError.io }
+        guard let directory = try? files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                             appropriateFor: destination, create: true) else { throw EmulatorError.io }
+        defer { try? files.removeItem(at: directory) }
+        let temporary = directory.appending(path: "NP2A").appendingPathExtension(destination.pathExtension)
+        try write(temporary)
+        let status = temporary.withUnsafeFileSystemRepresentation { source in
+            destination.withUnsafeFileSystemRepresentation { target -> Int32 in
+                guard let source, let target else { return -1 }
+                return rename(source, target)
+            }
+        }
+        guard status == 0 else { throw EmulatorError.io }
+    }
+
     /// Creates a blank floppy image.
     public static func createFloppy(at url: URL, format: NewFloppyFormat, label: String = "") throws {
-        let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
-            guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-            return imageAPI.pointee.create_floppy(path, format.cValue, label)
+        try writeAtomically(to: url) { temporary in
+            let result = temporary.withUnsafeFileSystemRepresentation { path -> np2a_result in
+                guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
+                return imageAPI.pointee.create_floppy(path, format.cValue, label)
+            }
+            try EmulatorError.check(result)
         }
-        try EmulatorError.check(result)
     }
 
     /// Creates a blank hard disk image of sizeMB megabytes.
     public static func createHardDisk(at url: URL, format: NewHardDiskFormat, sizeMB: Int) throws {
         guard sizeMB > 0, sizeMB <= Int(UInt32.max) else { throw EmulatorError.invalidArgument }
-        let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
-            guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-            return imageAPI.pointee.create_hard_disk(path, format.cValue, UInt32(sizeMB))
+        try writeAtomically(to: url) { temporary in
+            let result = temporary.withUnsafeFileSystemRepresentation { path -> np2a_result in
+                guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
+                return imageAPI.pointee.create_hard_disk(path, format.cValue, UInt32(sizeMB))
+            }
+            try EmulatorError.check(result)
         }
-        try EmulatorError.check(result)
     }
 
     // MARK: Debugging
@@ -1030,6 +1231,59 @@ public final class EmulatorCore {
         public var gain: Float
     }
 
+    /// What the MIDI ports keep for state files (for tests), per port
+    /// (MIDIStatus.Port order).
+    public struct DebugMIDIState: Equatable, Sendable {
+        public enum Restore: Int, Sendable {
+            /// No state section was loaded since the last reset.
+            case none = 0
+            /// Restored, with the SoundFont the state was saved with.
+            case sameSoundFont = 1
+            /// Restored, with another SoundFont.
+            case otherSoundFont = 2
+            /// Waiting for the port to get a synthesizer.
+            case pending = 3
+            /// A section the port does not take.
+            case rejected = 4
+        }
+
+        public struct Unit: Equatable, Sendable {
+            public var restore: Restore
+            public var pending: Bool
+            /// Running status the port follows (0: none).
+            public var runningStatus: Int
+            public var inSysEx: Bool
+            /// Keys the port counts as sounding.
+            public var heldKeys: Int
+            /// Bit n: the hold pedal of channel n is down.
+            public var sustain: Int
+            /// Notes struck again by the last restore.
+            public var restruck: Int
+            /// Bytes of the port's section in a state saved now (0: none).
+            public var sectionBytes: Int
+        }
+
+        public var units: [Unit]
+        /// Bytes of the loaded SoundFont.
+        public var fileSize: UInt64
+    }
+
+    public func debugMIDIState() throws -> DebugMIDIState {
+        var raw = np2a_debug_midi_state()
+        try EmulatorError.check(api.pointee.debug_midi_state_get(&raw))
+        let units: [np2a_debug_midi_state_unit] = withUnsafeBytes(of: raw.unit) {
+            Array($0.bindMemory(to: np2a_debug_midi_state_unit.self))
+        }
+        return DebugMIDIState(
+            units: units.map {
+                DebugMIDIState.Unit(
+                    restore: DebugMIDIState.Restore(rawValue: Int($0.restore)) ?? .none, pending: $0.pending != 0,
+                    runningStatus: Int($0.running), inSysEx: $0.in_sysex != 0, heldKeys: Int($0.held),
+                    sustain: Int($0.sustain), restruck: Int($0.restruck), sectionBytes: Int($0.section_bytes))
+            },
+            fileSize: raw.file_size)
+    }
+
     public func debugMIDI() throws -> DebugMIDI {
         var raw = np2a_debug_midi()
         try EmulatorError.check(api.pointee.debug_midi_get(&raw))
@@ -1101,11 +1355,16 @@ public final class EmulatorCore {
     }
 
     public func saveState(to url: URL) throws {
-        let result = url.withUnsafeFileSystemRepresentation { path -> np2a_result in
-            guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-            return api.pointee.state_save(path)
+        try Self.writeAtomically(to: url) { temporary in
+            let result = temporary.withUnsafeFileSystemRepresentation { path -> np2a_result in
+                guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
+                return api.pointee.state_save(path)
+            }
+            try EmulatorError.check(result)
+            // Check the final record before committing the slot. In
+            // particular a short final write must leave the old slot intact.
+            guard Self.machineType(ofStateAt: temporary) == kind else { throw EmulatorError.io }
         }
-        try EmulatorError.check(result)
     }
 
     /// Loads a state saved by saveState(to:). A state of the other machine

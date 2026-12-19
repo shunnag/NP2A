@@ -24,6 +24,7 @@ struct NewDiskSheet: View {
     @State private var label = ""
     @State private var insertAfterCreating = true
     @State private var isCreating = false
+    @State private var creationError: String?
     /// The sheet's window: the save panel is a sheet on it.
     @State private var window: NSWindow?
 
@@ -65,7 +66,7 @@ struct NewDiskSheet: View {
                         Text("NHD (T98-Next)").tag(NewHardDiskFormat.nhd)
                         Text("HDI (Anex86)").tag(NewHardDiskFormat.hdi)
                         Text("THD (T98)").tag(NewHardDiskFormat.thd)
-                        Text("VHD (T98-Next)").tag(NewHardDiskFormat.vhd)
+                        Text("HDD (Virtual98, SCSI)").tag(NewHardDiskFormat.vhd)
                     }
                     let range = sizeRange
                     LabeledContent("Size") {
@@ -92,17 +93,27 @@ struct NewDiskSheet: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
-                    Toggle(isOn: $insertAfterCreating) {
-                        Text("Attach as IDE #0")
-                        Text("Takes effect when the machine is reset.")
+                    if let slot = model.availableDiskSlots.first(where: { $0.acceptsHardDisk(fileExtension: hardDiskFormat.fileExtension) }) {
+                        Toggle(isOn: $insertAfterCreating) {
+                            Text("Attach as \(DriveNames.slot(slot, machine: model.machineType))")
+                            Text("Takes effect when the machine is reset.")
+                        }
+                    } else {
+                        Text("No Available Drive").foregroundStyle(.secondary)
                     }
                 }
             }
             .formStyle(.grouped)
+            .disabled(isCreating)
             HStack {
+                if isCreating {
+                    ProgressView().controlSize(.small)
+                    Text("Creating Disk Image…").foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(isCreating)
                 Button("Create…") { create() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(isCreating || (kind == .hardDisk && size == nil))
@@ -110,6 +121,13 @@ struct NewDiskSheet: View {
         }
         .padding()
         .frame(width: 440)
+        .interactiveDismissDisabled(isCreating)
+        .alert("Could Not Create the Disk Image",
+               isPresented: Binding(get: { creationError != nil }, set: { if !$0 { creationError = nil } })) {
+            Button("OK") { creationError = nil }
+        } message: {
+            Text(creationError ?? "")
+        }
         .onChange(of: hardDiskFormat) { _, _ in
             // A size the new format does not allow moves into its range.
             if size == nil {
@@ -153,6 +171,7 @@ struct NewDiskSheet: View {
 
     private func create(at url: URL) {
         isCreating = true
+        let machine = model.machineType
         let isFloppy = kind == .floppy
         let floppyFormat = floppyFormat
         let hardDiskFormat = hardDiskFormat
@@ -162,9 +181,16 @@ struct NewDiskSheet: View {
         }
         let sizeMB = size ?? 0
         let label = label
-        let insert = insertAfterCreating
+        let insert = insertAfterCreating && (isFloppy || model.availableDiskSlots.contains {
+            $0.acceptsHardDisk(fileExtension: hardDiskFormat.fileExtension)
+        })
         Task {
+            defer { isCreating = false }
             do {
+                if try await model.bookmarks.wouldReplaceMountedImage(url, in: model.session) {
+                    creationError = String(localized: "“\(url.lastPathComponent)” is in use. Choose a different name, or eject the image before replacing it.")
+                    return
+                }
                 try await Task.detached {
                     if isFloppy {
                         try EmulatorCore.createFloppy(at: url, format: floppyFormat, label: label)
@@ -172,18 +198,12 @@ struct NewDiskSheet: View {
                         try EmulatorCore.createHardDisk(at: url, format: hardDiskFormat, sizeMB: sizeMB)
                     }
                 }.value
-                if insert {
-                    if isFloppy {
-                        model.insertFloppy(url, drive: model.firstEmptyDrive())
-                    } else {
-                        model.attachHardDisk(url, slot: .ide(0))
-                    }
+                if insert && model.machineType == machine && !model.isSwitchingMachineType {
+                    model.open([url])
                 }
-                isCreating = false
                 dismiss()
             } catch {
-                isCreating = false
-                model.show(error)
+                creationError = AppModel.describe(error)
             }
         }
     }

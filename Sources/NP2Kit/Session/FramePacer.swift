@@ -42,6 +42,14 @@ public struct FramePacer: Sendable {
         smoothedFill = nil
     }
 
+    /// A brief pause for a key event or a screenshot can fit entirely in the
+    /// wait before the next frame. Discarding that wait on every key-down
+    /// and key-up would accelerate the guest and overfill the audio queue.
+    /// After a longer pause start afresh, with no backlog to catch up on.
+    mutating func resume(now: UInt64) {
+        if delay(now: now) == 0 { invalidate() }
+    }
+
     /// Nanoseconds to wait before the next frame; 0 means "run it now".
     public func delay(now: UInt64) -> UInt64 {
         guard let deadline, deadline > now else { return 0 }

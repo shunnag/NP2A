@@ -162,11 +162,7 @@ BRESULT np2a_ini_info(const char *key, NP2AINIINFO *info);
 /** Writes the default value as np2a_ini_get() formats it. */
 BRESULT np2a_ini_default(const char *key, char *buf, size_t size);
 size_t np2a_ini_choices(const char *key, uint64_t *values, size_t capacity);
-/**
- * Takes the defaults from np2cfg; call right after pccore_setdefault().
- * Without a call the defaults are taken at their first use.
- */
-/** pccore_setdefault() and a snapshot of its result for np2a_ini_default(). */
+/** Apply the core and host defaults and snapshot them for np2a_ini_default(). */
 void np2a_ini_setdefault(void);
 /**
  * Brings values read from np2a.ini into their ranges: numbers are clamped,
@@ -177,6 +173,9 @@ void np2a_ini_sanitize(void);
 
 /* ---- np2a_midi.c ---- */
 
+/* volume_V at NeiroKit's reference gain, midway along the mixer slider. */
+#define NP2A_MIDI_VOLUME_DEFAULT 64
+
 /**
  * The port's own MIDI settings (np2a.ini keys sf2_file, mpu98mod, smpuAmod,
  * smpuBmod; absent from NP2A_MIDI=0 builds). All zero is the default; the
@@ -184,7 +183,7 @@ void np2a_ini_sanitize(void);
  */
 typedef struct {
 	char sf2_file[MAX_PATH];	/* SoundFont: absolute, or relative to the base directory */
-	UINT8 mpu98mod;			/* module (NeiroProfile 0..7) of the MPU-PC98II */
+	UINT8 mpu98mod;			/* module (NeiroProfile 0..9) of the MPU-PC98II */
 	UINT8 smpuAmod;			/* ... of S-MPU port A */
 	UINT8 smpuBmod;			/* ... of S-MPU port B */
 } NP2AMIDICFG;
@@ -206,6 +205,9 @@ struct _commng *np2a_midi_open(UINT device);
  * MIDI settings change.
  */
 void np2a_midi_sync(void);
+/** At the start of every frame: np2a_midi_sync(), and a state section that
+    waits for a synthesizer gets out of date. */
+void np2a_midi_frame(void);
 /** The sound stream was created at rate, destroyed, or restarted (its table
     of stream callbacks emptied): soundmng_create, _destroy, _reset. */
 void np2a_midi_stream_created(UINT rate);
@@ -225,9 +227,16 @@ void np2a_midi_soundfont_changed(void);
  * sf2_file path. FALSE, changing nothing, when fd < 0 or sf2_file is empty.
  */
 BOOL np2a_midi_soundfont_fd(int fd);
-/** Fill the zeroed structs of np2a_midi_status_get, np2a_debug_midi_get. */
+/** np2a_soundfont_open, np2a_soundfont_close (any thread; no static data). */
+np2a_soundfont *np2a_midi_soundfont_open(const char *path, np2a_soundfont_info *info);
+void np2a_midi_soundfont_close(np2a_soundfont *soundfont);
+/** np2a_midi_install_soundfont once the core is initialised. */
+np2a_result np2a_midi_install(np2a_soundfont *soundfont, np2a_soundfont_info *info);
+/** Fill the zeroed structs of np2a_midi_status_get, np2a_debug_midi_get,
+    np2a_debug_midi_state_get. */
 void np2a_midi_status_fill(np2a_midi_status *out);
 void np2a_midi_debug_fill(np2a_debug_midi *out);
+void np2a_midi_debug_state_fill(np2a_debug_midi_state *out);
 
 /* ---- np2a_cpu_presets.c ---- */
 

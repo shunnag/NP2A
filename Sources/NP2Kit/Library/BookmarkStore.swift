@@ -15,67 +15,26 @@ public struct DiskBookmark: Codable, Sendable, Hashable, Identifiable {
     public var path: String
     public var kind: DiskImageKind
     public var data: Data
-    /// The machine type the image was last opened in (machine), as
-    /// CoreKind's raw value, kept for the PC-9801 machine only: an entry
-    /// without it, as every entry from before there were two machine types,
-    /// is the PC-9821 machine's. The first build with two machine types
-    /// (0732629) knows only this key, as the one machine type of the entry.
-    var mode: String?
-    /// Every machine type the image has been opened in (machines), as raw
-    /// values in CoreKind's order, kept only when that is more than mode
-    /// says: without it the entry was opened in mode's machine type alone,
-    /// as every entry from before. Builds from before read the entries as
-    /// they always did (JSONDecoder skips the keys they do not know: 0732629
-    /// takes mode, the last machine type, as the entry's one machine type,
-    /// older builds take every entry as the PC-9821 machine's) and drop the
-    /// keys they do not know when they write the list again. Values NP2A
-    /// does not know are kept and otherwise ignored; mode's reads as the
-    /// PC-9821 machine. So no entry is ever lost over them.
-    var modes: [String]?
+    /// A sheet or descriptor may reference a second file outside the
+    /// sandbox. Only the track the user chose gets a read-only bookmark.
+    var cdTrack: Data?
+
+    fileprivate func matches(_ other: String) -> Bool {
+        DiskImageKind.samePath(path, other)
+    }
+    /// Only a mounted floppy carries the user's Write Protect switch.
+    public fileprivate(set) var isWriteProtected = false
+    /// Open Recent asks before opening an image in a new machine mode.
+    public fileprivate(set) var machines: Set<CoreKind>
 
     public init(id: UUID = UUID(), name: String, path: String, kind: DiskImageKind, data: Data,
-                machine: CoreKind = .pc9821) {
+                machines: Set<CoreKind>) {
         self.id = id
         self.name = name
         self.path = path
         self.kind = kind
         self.data = data
-        self.machine = machine
-    }
-
-    /// The machine type the image was last opened in (recent images; in
-    /// the other lists it says nothing).
-    public var machine: CoreKind {
-        get { mode.flatMap(CoreKind.init(rawValue:)) ?? .pc9821 }
-        set { mode = newValue == .pc9821 ? nil : newValue.rawValue }
-    }
-
-    /// The machine types the image has been opened in (recent images): the
-    /// last one (machine) and every other one recorded; never empty.
-    public var machines: Set<CoreKind> {
-        var result = Set((modes ?? []).compactMap(CoreKind.init(rawValue:)))
-        result.insert(machine)
-        return result
-    }
-
-    /// Records that the image was opened in kind as well: kind joins the
-    /// machine types it has been opened in and becomes the last one.
-    public mutating func recordOpened(in kind: CoreKind) {
-        setMachines(machines.union([kind]), last: kind)
-    }
-
-    /// Records the machine types of other too (the same image's entry
-    /// before), keeping the last one.
-    mutating func addMachines(of other: DiskBookmark) {
-        let unknown = (other.modes ?? []).filter { CoreKind(rawValue: $0) == nil }
-        setMachines(machines.union(other.machines), last: machine, unknown: unknown)
-    }
-
-    private mutating func setMachines(_ all: Set<CoreKind>, last: CoreKind, unknown extra: [String] = []) {
-        let unknown = ((modes ?? []) + extra).filter { CoreKind(rawValue: $0) == nil }.uniqued()
-        machine = last
-        let known = CoreKind.allCases.filter { all.contains($0) || $0 == last }
-        modes = known.count > 1 || !unknown.isEmpty ? known.map(\.rawValue) + unknown : nil
+        self.machines = machines
     }
 
     /// What opening the recent image in the machine type current takes
@@ -85,15 +44,7 @@ public struct DiskBookmark: Codable, Sendable, Hashable, Identifiable {
         if usable && machines.contains(current) {
             return .opens
         }
-        // The machine type to offer: one the image was opened in, or for an
-        // image current cannot use at all, one that can.
-        let target = CoreKind.allCases.first { $0 != current && (usable ? machines.contains($0) : CoreCatalog($0).canUse(kind)) }
-        return .asks(target: target ?? current.other, canOpenHere: usable)
-    }
-
-    /// Whether a recent image opens in a machine type without a question.
-    public func opensWithoutAsking(in machine: CoreKind) -> Bool {
-        opening(in: machine) == .opens
+        return .asks(target: current.other, canOpenHere: usable)
     }
 }
 
@@ -109,14 +60,6 @@ public enum RecentOpening: Sendable, Equatable {
     /// (a CD-ROM image in the PC-9801 machine, which has no CD-ROM drive),
     /// whatever it was opened in.
     case asks(target: CoreKind, canOpenHere: Bool)
-}
-
-private extension Array where Element: Hashable {
-    /// The elements in order, each once.
-    func uniqued() -> [Element] {
-        var seen = Set<Element>()
-        return filter { seen.insert($0).inserted }
-    }
 }
 
 /// Where a mounted image is.
@@ -146,20 +89,19 @@ public enum MountSlot: Hashable, Sendable, CustomStringConvertible {
     }
 }
 
+/// A state refers to the image by its original path. Do not resume into a
+/// different disk just because its bookmark followed the file to a new name.
+public struct StateImageUnavailable: Error, Equatable, Sendable {
+    public let path: String
+}
+
 /// Keeps security-scoped bookmarks of recently used images and of the
 /// images that are mounted (floppies, CD) or configured (hard disks), so
 /// that the sandboxed app can open them again after a relaunch. Also holds
 /// the security-scoped access of every image in use.
 ///
-/// The recent images are shared by both machine types, each with the
-/// machine types it has been opened in (DiskBookmark.machines). The mounted images
-/// and the bookmarks of files and folders named in np2a.ini (the font file,
-/// the shared folder) belong to one machine type, like the section of
-/// np2a.ini that names them: the PC-9821 machine's under the keys NP2A has
-/// always used (NP2A.mountedImages, NP2A.file.<name>), the PC-9801
-/// machine's with ".pc9801" added (NP2A.mountedImages.pc9801,
-/// NP2A.file.<name>.pc9801: CoreKind.fileSuffix). Each change writes only
-/// the key it changes.
+/// Both modes share recent images. Each mode has its own mounted disks,
+/// font file and shared folder, keyed using CoreKind.fileSuffix.
 @MainActor
 @Observable
 public final class BookmarkStore {
@@ -225,21 +167,21 @@ public final class BookmarkStore {
     }
 
     /// Resolves a bookmark. The URL still needs startAccessing... before use.
-    public nonisolated static func resolve(_ bookmark: DiskBookmark) -> (url: URL, isStale: Bool)? {
+    nonisolated static func resolveData(_ data: Data) -> (url: URL, isStale: Bool)? {
         var stale = false
         #if os(macOS)
         let options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]
         #else
         let options: URL.BookmarkResolutionOptions = [.withoutUI]
         #endif
-        guard let url = try? URL(resolvingBookmarkData: bookmark.data, options: options,
+        guard let url = try? URL(resolvingBookmarkData: data, options: options,
                                  relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
         return (url, stale)
     }
 
-    public static func bookmark(for url: URL, kind: DiskImageKind, machine: CoreKind = .pc9821) throws -> DiskBookmark {
+    private static func bookmark(for url: URL, kind: DiskImageKind, machines: Set<CoreKind>) throws -> DiskBookmark {
         DiskBookmark(name: url.lastPathComponent, path: url.path, kind: kind, data: try makeBookmark(for: url),
-                     machine: machine)
+                     machines: machines)
     }
 
     // MARK: Recents
@@ -247,11 +189,9 @@ public final class BookmarkStore {
     /// Puts url at the top of the recent images, as opened in machine (by
     /// default the store's machine type: the one running), replacing its
     /// entry: the machine types the entry was opened in before stay
-    /// recorded (DiskBookmark.machines), and machine joins them as the last
-    /// one. The other entries stay, whichever machine types they were
-    /// opened in.
+    /// recorded (DiskBookmark.machines).
     public func addRecent(_ url: URL, kind: DiskImageKind, machine: CoreKind? = nil) {
-        guard let bookmark = try? Self.bookmark(for: url, kind: kind, machine: machine ?? self.machine) else { return }
+        guard let bookmark = try? Self.bookmark(for: url, kind: kind, machines: [machine ?? self.machine]) else { return }
         insertRecent(bookmark)
     }
 
@@ -259,10 +199,10 @@ public final class BookmarkStore {
     /// of its path, with that entry's machine types too.
     private func insertRecent(_ bookmark: DiskBookmark) {
         var bookmark = bookmark
-        if let previous = recents.first(where: { $0.path == bookmark.path }) {
-            bookmark.addMachines(of: previous)
+        for previous in recents where previous.matches(bookmark.path) {
+            bookmark.machines.formUnion(previous.machines)
         }
-        recents.removeAll { $0.path == bookmark.path }
+        recents.removeAll { $0.matches(bookmark.path) }
         recents.insert(bookmark, at: 0)
         if recents.count > Self.maxRecents {
             recents.removeLast(recents.count - Self.maxRecents)
@@ -284,19 +224,23 @@ public final class BookmarkStore {
         saveRecents()
     }
 
-    /// Resolves a recent image and starts access to it (for slot). Returns
+    /// Resolves a recent image. A slot starts access immediately. Omit
+    /// the slot to keep the current mount until replaceMount succeeds. Returns
     /// nil when the file is gone (the entry is removed then). A bookmark
     /// renewed because the file moved keeps the machine types of the entry
     /// (the app records the machine type it opens the image in only once
     /// the image is in).
-    public func open(_ bookmark: DiskBookmark, for slot: MountSlot) -> URL? {
-        guard let (url, stale) = Self.resolve(bookmark) else {
+    public func open(_ bookmark: DiskBookmark, for slot: MountSlot? = nil) -> URL? {
+        guard let (url, stale) = Self.resolveData(bookmark.data) else {
             removeRecent(bookmark)
             return nil
         }
-        beginAccess(url, for: slot)
-        if stale, var renewed = try? Self.bookmark(for: url, kind: bookmark.kind, machine: bookmark.machine) {
-            renewed.addMachines(of: bookmark)
+        if let slot { beginAccess(url, for: slot) }
+        let temporary = stale && slot == nil && url.startAccessingSecurityScopedResource()
+        defer { if temporary { url.stopAccessingSecurityScopedResource() } }
+        if stale, var renewed = try? Self.bookmark(for: url, kind: bookmark.kind, machines: bookmark.machines) {
+            renewed.cdTrack = bookmark.cdTrack
+            recents.removeAll { $0.id == bookmark.id }
             insertRecent(renewed)
         }
         return url
@@ -314,6 +258,7 @@ public final class BookmarkStore {
     }
 
     public func endAccess(for slot: MountSlot) {
+        if slot == .cdrom { endAccess(forKey: "cd.track") }
         if let url = accessing.removeValue(forKey: slot.description) {
             url.stopAccessingSecurityScopedResource()
         }
@@ -359,9 +304,66 @@ public final class BookmarkStore {
 
     // MARK: Mounted images
 
+    /// Replacing an active image would leave the guest writing to the old
+    /// file while the next launch opens the new, blank one. Include both
+    /// the configured images and the ones in use before a pending reset.
+    public func wouldReplaceMountedImage(_ url: URL, in session: EmulatorSession) async throws -> Bool {
+        var target = stat()
+        guard stat(url.path, &target) == 0 else { return false }
+        func matches(_ path: String) -> Bool {
+            var original = stat()
+            return DiskImageKind.samePath(url.path, path)
+                || (stat(path, &original) == 0 && original.st_ino == target.st_ino && original.st_dev == target.st_dev)
+        }
+        for bookmark in mounted.values {
+            if matches(bookmark.path) { return true }
+            if let data = bookmark.cdTrack, let (track, _) = Self.resolveData(data), matches(track.path) { return true }
+        }
+        guard session.isRunning else { return false }
+        let active = try await session.perform { try $0.imagesInUse() }
+        return active.contains { matches($0.path) }
+    }
+
+    func rememberedTrack(for disc: URL) -> URL? {
+        let entry = mountedBookmark(.cdrom)
+        let previous = entry?.matches(disc.path) == true ? entry : recents.first { $0.kind == .cdrom && $0.matches(disc.path) }
+        guard let data = previous?.cdTrack else { return nil }
+        return Self.resolveData(data)?.url
+    }
+
+    /// Keep the previous image accessible until the core accepts the new
+    /// one. Balance every access, including a second open of the same URL.
+    public func replaceMount(_ url: URL?, slot: MountSlot, kind: DiskImageKind, readOnly: Bool = false,
+                             cdTrack: URL? = nil,
+                             change: @MainActor () async throws -> Void) async throws {
+        let owner = machine
+        let track = slot == .cdrom ? url.flatMap { cdTrack ?? rememberedTrack(for: $0) } : nil
+        let trackStarted = track?.startAccessingSecurityScopedResource() == true
+        let started = url?.startAccessingSecurityScopedResource() == true
+        do {
+            try await change()
+            guard machine == owner else { throw CancellationError() }
+        } catch {
+            if started { url?.stopAccessingSecurityScopedResource() }
+            if trackStarted { track?.stopAccessingSecurityScopedResource() }
+            throw error
+        }
+        endAccess(for: slot)
+        if started { accessing[slot.description] = url }
+        if trackStarted { accessing["cd.track"] = track }
+        setMounted(url, slot: slot, kind: kind, readOnly: readOnly, cdTrack: track)
+        if var recent = mountedBookmark(slot) {
+            recent.isWriteProtected = false
+            insertRecent(recent)
+        }
+    }
+
     /// Remembers that url is mounted in slot (or forgets the slot with nil).
-    public func setMounted(_ url: URL?, slot: MountSlot, kind: DiskImageKind) {
-        if let url, let bookmark = try? Self.bookmark(for: url, kind: kind) {
+    public func setMounted(_ url: URL?, slot: MountSlot, kind: DiskImageKind, readOnly: Bool = false,
+                           cdTrack: URL? = nil) {
+        if let url, var bookmark = try? Self.bookmark(for: url, kind: kind, machines: [machine]) {
+            bookmark.isWriteProtected = kind == .floppy && readOnly
+            if slot == .cdrom, let cdTrack { bookmark.cdTrack = try? Self.makeBookmark(for: cdTrack, readOnly: true) }
             mounted[slot.description] = bookmark
         } else {
             mounted.removeValue(forKey: slot.description)
@@ -371,6 +373,13 @@ public final class BookmarkStore {
 
     public func mountedBookmark(_ slot: MountSlot) -> DiskBookmark? {
         mounted[slot.description]
+    }
+
+    public func setWriteProtection(_ protect: Bool, drive: Int) {
+        let key = MountSlot.floppy(drive).description
+        guard let existing = mounted[key], existing.isWriteProtected != protect else { return }
+        mounted[key]?.isWriteProtected = protect
+        saveMounted()
     }
 
     /// Resolves every remembered mount and starts access to it. Returns the
@@ -385,7 +394,7 @@ public final class BookmarkStore {
         var result: [MountSlot: URL] = [:]
         for (key, bookmark) in mounted {
             guard let slot = MountSlot(key: key) else { continue }
-            guard let (url, stale) = Self.resolve(bookmark) else {
+            guard let (url, stale) = Self.resolveData(bookmark.data) else {
                 if case .hardDisk = slot { continue }
                 mounted.removeValue(forKey: key)
                 continue
@@ -393,16 +402,130 @@ public final class BookmarkStore {
             beginAccess(url, for: slot)
             if stale, case .hardDisk = slot {
                 if let data = try? Self.makeBookmark(for: url) {
-                    mounted[key] = DiskBookmark(id: bookmark.id, name: bookmark.name, path: bookmark.path,
-                                                kind: bookmark.kind, data: data)
+                    mounted[key]?.data = data
                 }
-            } else if stale, let refreshed = try? Self.bookmark(for: url, kind: bookmark.kind) {
+            } else if stale, var refreshed = try? Self.bookmark(for: url, kind: bookmark.kind, machines: [machine]) {
+                refreshed.isWriteProtected = bookmark.isWriteProtected
+                refreshed.cdTrack = bookmark.cdTrack
                 mounted[key] = refreshed
+            }
+            if slot == .cdrom, let data = bookmark.cdTrack, let (track, moved) = Self.resolveData(data) {
+                beginAccess(track, forKey: "cd.track")
+                if moved, let renewed = try? Self.makeBookmark(for: track, readOnly: true) {
+                    mounted[key]?.cdTrack = renewed
+                }
             }
             result[slot] = url
         }
         saveMounted()
         return result
+    }
+
+    // MARK: Manual state slots
+
+    /// A slot can outlive both a disk change and the recent-items list.
+    /// Keep its grants outside the portable NP2kai file. A file replaced by
+    /// hand must not inherit these grants.
+    private struct SlotMedia: Codable {
+        struct Identity: Codable, Equatable {
+            let inode: UInt64
+            let seconds: Int
+            let nanoseconds: Int
+            let size: Int64
+
+            init?(_ url: URL) {
+                var info = stat()
+                guard stat(url.path, &info) == 0 else { return nil }
+                inode = info.st_ino
+                seconds = info.st_mtimespec.tv_sec
+                nanoseconds = info.st_mtimespec.tv_nsec
+                size = info.st_size
+            }
+        }
+        let file: Identity
+        let images: [DiskBookmark]
+    }
+
+    private func stateKey(_ url: URL) -> String {
+        keyPrefix + ".stateImages." + url.lastPathComponent
+    }
+
+    public func saveSlot(from session: EmulatorSession, to url: URL) async throws {
+        let owner = machine
+        guard session.kind == owner else { throw EmulatorSessionError.cancelled }
+        let images = try await session.saveStateAndReadImages(to: url)
+        guard machine == owner, let file = SlotMedia.Identity(url) else { return }
+        let bookmarks = images.compactMap { image -> DiskBookmark? in
+            let kind: DiskImageKind = image.kind == "hdd" ? .hardDisk : image.kind == "cd" ? .cdrom : .floppy
+            if var known = mounted.values.first(where: { $0.kind == kind && $0.matches(image.path) }) {
+                known.path = image.path
+                return known
+            }
+            return try? Self.bookmark(for: URL(fileURLWithPath: image.path), kind: kind, machines: [owner])
+        }
+        let data = try? JSONEncoder().encode(SlotMedia(file: file, images: bookmarks))
+        defaults.set(data, forKey: stateKey(url))
+    }
+
+    public func loadSlot(into session: EmulatorSession, from url: URL) async throws {
+        let owner = machine
+        guard session.kind == owner else { throw EmulatorSessionError.cancelled }
+        var temporary: [URL] = []
+        defer { for image in temporary { image.stopAccessingSecurityScopedResource() } }
+        var resolved: [String: URL] = [:]
+        var hardDisks: [URL] = []
+        var cdTrack: URL?
+        if let data = defaults.data(forKey: stateKey(url)),
+           let media = try? JSONDecoder().decode(SlotMedia.self, from: data),
+           media.file == SlotMedia.Identity(url) {
+            for bookmark in media.images {
+                guard let (image, _) = Self.resolveData(bookmark.data), bookmark.matches(image.path) else {
+                    throw StateImageUnavailable(path: bookmark.path)
+                }
+                if image.startAccessingSecurityScopedResource() { temporary.append(image) }
+                if bookmark.kind == .cdrom, let trackData = bookmark.cdTrack {
+                    guard let track = Self.resolveData(trackData)?.url else {
+                        throw StateImageUnavailable(path: bookmark.path)
+                    }
+                    if track.startAccessingSecurityScopedResource() { temporary.append(track) }
+                    guard FileManager.default.isReadableFile(atPath: track.path) else {
+                        throw StateImageUnavailable(path: track.path)
+                    }
+                    cdTrack = track
+                }
+                guard FileManager.default.isReadableFile(atPath: bookmark.path) else {
+                    throw StateImageUnavailable(path: bookmark.path)
+                }
+                resolved[bookmark.path] = image
+                if bookmark.kind == .hardDisk { hardDisks.append(image) }
+            }
+        }
+        let drives = try await session.loadStateAndReadDrives(from: url)
+        guard machine == owner else { throw EmulatorSessionError.cancelled }
+        // The configured HDD paths still apply on reset. Active disks can
+        // differ, so keep their access separately until that reset.
+        endStateDiskAccess()
+        for (index, image) in hardDisks.enumerated() {
+            beginAccess(image, forKey: "state.hdd\(index)")
+        }
+        func reconcile(_ slot: MountSlot, kind: DiskImageKind, path: String?, protect: Bool = false) {
+            if mountedBookmark(slot)?.path == path, slot != .cdrom || cdTrack == nil {
+                if case .floppy(let drive) = slot { setWriteProtection(protect, drive: drive) }
+                return
+            }
+            let image = path.map { resolved[$0] ?? URL(fileURLWithPath: $0) }
+            if let image { beginAccess(image, for: slot) } else { endAccess(for: slot) }
+            if slot == .cdrom, image != nil, let cdTrack { beginAccess(cdTrack, forKey: "cd.track") }
+            setMounted(image, slot: slot, kind: kind, readOnly: protect, cdTrack: cdTrack)
+        }
+        for (drive, disk) in drives.floppies.enumerated() {
+            reconcile(.floppy(drive), kind: .floppy, path: disk.path, protect: disk.isReadOnly)
+        }
+        if owner == .pc9821 { reconcile(.cdrom, kind: .cdrom, path: drives.cd) }
+    }
+
+    public func endStateDiskAccess() {
+        for key in Array(accessing.keys) where key.hasPrefix("state.hdd") { endAccess(forKey: key) }
     }
 
     // MARK: Other files
@@ -426,8 +549,7 @@ public final class BookmarkStore {
     public func restoreFile(name: String) -> URL? {
         let key = fileKey(name, machine)
         guard let data = defaults.data(forKey: key) else { return nil }
-        let bookmark = DiskBookmark(name: name, path: "", kind: .floppy, data: data)
-        guard let (url, stale) = Self.resolve(bookmark) else {
+        guard let (url, stale) = Self.resolveData(data) else {
             defaults.removeObject(forKey: key)
             return nil
         }
@@ -509,8 +631,7 @@ public final class BookmarkStore {
         endFolderAccess(name: name)
         let key = folderKey(name, mode == .readWrite ? ".readWrite" : ".readOnly")
         guard let data = defaults.data(forKey: key) else { return nil }
-        let bookmark = DiskBookmark(name: name, path: "", kind: .floppy, data: data)
-        guard let (url, stale) = Self.resolve(bookmark) else {
+        guard let (url, stale) = Self.resolveData(data) else {
             setFolder(nil, name: name)
             return nil
         }

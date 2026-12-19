@@ -152,6 +152,10 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut("m", modifiers: [.command, .shift])
             .disabled(!model.isRunning)
+            // NP2kai's Emulate > MIDI Panic: every MIDI port lets go of its
+            // notes.
+            Button("MIDI Panic") { model.midiPanic() }
+                .disabled(!model.canPanicMIDI)
         }
         // As NP2kai's Windows version: FDD1...FDD4, then the hard disks.
         CommandMenu("Drives") {
@@ -159,6 +163,7 @@ struct AppCommands: Commands {
                 Menu(DriveNames.floppy(drive, url: model.session.floppies[drive].url)) {
                     DriveMenuContent(model: model, drive: drive)
                 }
+                .disabled(!model.session.driveStatus.floppyInstalled(drive))
             }
             Section("Hard Disk") {
                 HardDiskMenuContent(model: model, includesCD: false, includesActions: false)
@@ -173,11 +178,11 @@ struct AppCommands: Commands {
             }
         }
         CommandGroup(replacing: .help) {
+            Button("NP2A Help") { openWindow(id: SceneID.help) }
+                .keyboardShortcut("/", modifiers: [.command, .shift])
+            Divider()
             Button("Acknowledgements") { openWindow(id: SceneID.acknowledgements) }
-            Button("Show ROM Folder in Finder") {
-                try? model.library.prepare()
-                NSWorkspace.shared.activateFileViewerSelecting([model.library.romsDirectory])
-            }
+            Button("Show ROM Folder in Finder") { model.showROMFolder() }
             // For bug reports: shown in place of the item above while Option is held.
             .modifierKeyAlternate(.option) {
                 Button("Copy Diagnostics") {
@@ -230,18 +235,12 @@ struct AppCommands: Commands {
     }
 
     private func openRecent(_ bookmark: DiskBookmark) {
-        switch bookmark.kind {
-        case .floppy:
-            model.insertRecent(bookmark, drive: model.firstEmptyDrive())
-        case .hardDisk:
-            if let url = model.bookmarks.open(bookmark, for: .hardDisk(.ide(0))) {
-                model.attachHardDisk(url, slot: .ide(0))
-            }
-        case .cdrom:
-            if let url = model.bookmarks.open(bookmark, for: .cdrom) {
-                model.insertCD(url)
-            }
+        guard let url = model.bookmarks.open(bookmark) else {
+            model.show(String(localized: "Image Not Found"),
+                       String(localized: "“\(bookmark.name)” could not be found."))
+            return
         }
+        model.open([url])
     }
 }
 

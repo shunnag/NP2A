@@ -11,37 +11,37 @@ NekoProject21	HDfolder	state	-	not-applicable:open and save panels remember thei
 NekoProject21	CDfolder	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog	-	-
 NekoProject21	bmap_Dir	state	-	not-applicable:open and save panels remember their folder	last folder of a file dialog	-	-
 NekoProject21	npcfgDir	state	-	not-applicable:File > Import Settings… and Export Settings…	the folder of the VM configuration dialogs; the open and save panels remember their folder	-	-
-NekoProject21	fontfile	menu	fontfile	pane:General	font file with Choose… and Use ROM Folder; applied at reset (the facade reloads the font)	live	live
+NekoProject21	fontfile	menu	fontfile	pane:General	General > Font > Font file. Each mode selects its own file. The change takes effect at reset.	live	live
 NekoProject21	biospath	hidden(PFRO)	biospath	hidden	the ROM folder (Settings > General) replaces it; a path outside the sandbox would need a bookmark	live	live
-NekoProject21	use_hdrv	dialog	use_hdrv	pane:Devices	Shared folder (Hostdrv): Share a Mac folder with the PC-98; security-scoped bookmark of the folder, access started before the guest reaches it	live	live
-NekoProject21	hdrvroot	dialog	hdrvroot	pane:Devices	Shared folder: Folder with Choose… (read-only and read-write bookmarks; HOSTDRV0-9 history is N/A)	live	live
-NekoProject21	hdrv_acc	dialog	hdrv_acc	pane:Devices	Shared folder: The PC-98 can read, write, delete (access is read-write only while write or delete is allowed)	live	live
+NekoProject21	use_hdrv	dialog	use_hdrv	pane:Devices	Devices > Mac folder sharing > Share a Mac folder with the PC-98 (Hostdrv). Access starts before the guest reaches the folder.	live	live
+NekoProject21	hdrvroot	dialog	hdrvroot	pane:Devices	Devices > Mac folder sharing > Folder. Each machine keeps its own folder bookmarks. HOSTDRV0-9 history is N/A.	live	live
+NekoProject21	hdrv_acc	dialog	hdrv_acc	pane:Devices	Devices > Mac folder sharing > The PC-98 can read, write, delete. Permissions are per mode. Write or delete requires read-write access.	live	live
 NekoProject21	usehdrvn	dialog	-	gated:hostdrvnt	SUPPORT_HOSTDRVNT is not compiled	-	-
-NekoProject21	pc_model	dialog	pc_model	pane:Machine	Machine > Model	live	live
+NekoProject21	pc_model	dialog	pc_model	pane:Machine	Machine > Start-up > Compatibility model. This setting is independent of Machine mode.	live	live
 NekoProject21	clk_base	dialog	clk_base	pane:Machine	Machine > Base clock	live	live
 NekoProject21	clk_mult	dialog	clk_mult	pane:Machine	Machine > Multiplier; any value 1-2048 in Advanced > Machine (CPU clock multiplier)	live	live
-NekoProject21	DIPswtch	ini	DIPswtch	advanced	bit grid; guest-owned (SWITCH.COM), edits stay pending until reset; in PC-9801 mode Settings > Machine > CPU also sets SW3-8 (Intel 80286 or NEC V30)	live	live
+NekoProject21	DIPswtch	ini	DIPswtch	advanced	Advanced > Machine > DIP switches. Guest-owned (SWITCH.COM), applied at reset. SW3-8 also sets CPU type in PC-9801 mode. IDE in PC-9821 mode requires SW2-6 to be unchecked.	live	live
 NekoProject21	MEMswtch	ini	MEMswtch	advanced	byte editor; guest-owned, edits stay pending until reset	live	live
-NekoProject21	ExMemory	menu	ExMemory	pane:Machine	Machine > Memory	live	live
+NekoProject21	ExMemory	menu	ExMemory	pane:Machine	Machine > CPU and memory > Memory. Advanced displays the stored value while the V30 limits usable memory to 640 KB.	live	live
 NekoProject21	ITF_WORK	menu	ITF_WORK	pane:Machine	Machine > Memory > Emulate ITF	live	live
 NekoProject21	USE_BIOS	ini	USE_BIOS	advanced	machine option with no Windows control; read at reset	live	live
-NekoProject21	SVFDFILE	ini	-	pane:Drives	Drives > Insert floppy disks again at launch (app setting)	-	-
+NekoProject21	SVFDFILE	ini	-	pane:Drives	Drives > At launch > Insert floppy disks again at launch. The option is shared. Each mode remembers its own floppy disks.	-	-
 NekoProject21	FDD1FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images	-	-
 NekoProject21	FDD2FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images	-	-
 NekoProject21	FDD3FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images	-	-
 NekoProject21	FDD4FILE	state	-	not-applicable:drive menus and security-scoped bookmarks	inserted floppy images	-	-
-NekoProject21	HDD1FILE	menu	HDD1FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)	live	live
-NekoProject21	HDD2FILE	menu	HDD2FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)	live	live
+NekoProject21	HDD1FILE	menu	HDD1FILE	pane:Drives	Drives > Internal drives > SASI #0 in PC-9801 mode or IDE #0 in PC-9821 mode. Each mode keeps its own images and bookmarks.	live	live
+NekoProject21	HDD2FILE	menu	HDD2FILE	pane:Drives	Drives > Internal drives > SASI #1 in PC-9801 mode or IDE #1 in PC-9821 mode. Each mode keeps its own images and bookmarks.	live	live
 NekoProject21	SCSIHDD0	menu	SCSIHDD0	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)	live	live
 NekoProject21	SCSIHDD1	menu	SCSIHDD1	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)	live	live
 NekoProject21	SCSIHDD2	menu	SCSIHDD2	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)	live	live
 NekoProject21	SCSIHDD3	menu	SCSIHDD3	pane:Drives	Drives > SCSI image rows and the drive menus (security-scoped bookmarks)	live	live
-NekoProject21	HDD3FILE	menu	HDD3FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)	live	absent
-NekoProject21	HDD4FILE	menu	HDD4FILE	pane:Drives	Drives > IDE image rows and the drive menus (security-scoped bookmarks)	live	absent
-NekoProject21	IDE1TYPE	dialog	IDE1TYPE	pane:Drives	Drives > IDE type pickers	live	absent
-NekoProject21	IDE2TYPE	dialog	IDE2TYPE	pane:Drives	Drives > IDE type pickers	live	absent
-NekoProject21	IDE3TYPE	dialog	IDE3TYPE	pane:Drives	Drives > IDE type pickers	live	absent
-NekoProject21	IDE4TYPE	dialog	IDE4TYPE	pane:Drives	Drives > IDE type pickers	live	absent
+NekoProject21	HDD3FILE	menu	HDD3FILE	pane:Drives	Drives > Internal drives > IDE #2 in PC-9821 mode. Each mode keeps its own images and bookmarks.	live	absent
+NekoProject21	HDD4FILE	menu	HDD4FILE	pane:Drives	Drives > Internal drives > IDE #3 in PC-9821 mode. Each mode keeps its own images and bookmarks.	live	absent
+NekoProject21	IDE1TYPE	dialog	IDE1TYPE	pane:Drives	Drives > Internal drives > IDE #0. PC-9821 applies the unit type at reset and keeps the hard disk image.	live	absent
+NekoProject21	IDE2TYPE	dialog	IDE2TYPE	pane:Drives	Drives > Internal drives > IDE #1. PC-9821 applies the unit type at reset and keeps the hard disk image.	live	absent
+NekoProject21	IDE3TYPE	dialog	IDE3TYPE	pane:Drives	Drives > Internal drives > IDE #2. PC-9821 applies the unit type at reset and keeps the hard disk image.	live	absent
+NekoProject21	IDE4TYPE	dialog	IDE4TYPE	pane:Drives	Drives > Internal drives > IDE #3. PC-9821 applies the unit type at reset and keeps the hard disk image.	live	absent
 NekoProject21	IDE_BIOS	dialog	IDE_BIOS	pane:Drives	IDE Options sheet	live	absent
 NekoProject21	AIDEBIOS	dialog	AIDEBIOS	pane:Drives	IDE Options sheet	live	absent
 NekoProject21	IDERWAIT	dialog	IDERWAIT	pane:Drives	IDE Options sheet	live	absent
@@ -98,17 +98,17 @@ NekoProject21	volume_S	dialog	volume_S	pane:Sound	Sound > Mixing sliders; live: 
 NekoProject21	volume_A	dialog	volume_A	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does	live	live
 NekoProject21	volume_P	dialog	volume_P	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does	live	live
 NekoProject21	volume_R	dialog	volume_R	pane:Sound	Sound > Mixing sliders; live: the facade calls fmboard_updatevolume and sets the fmgen chips as opna_reset does	live	live
-NekoProject21	volume_V	dialog	volume_V	pane:Sound	MIDI volume; live: the facade sets the gain of every MIDI synthesizer (np2a_midi.c)	live	live
+NekoProject21	volume_V	dialog	volume_V	pane:Sound	Sound > Mixer > MIDI (per mode). Linear gain from 0 to 1 with 64 at NeiroKit's default 0.5 (np2a_midi.c).	live	live
 NekoProject21	Seek_Snd	menu	Seek_Snd	gated:pcm-playback	drive seek sounds go through soundmng_pcmplay, which the port does not implement	live	live
 NekoProject21	Seek_Vol	dialog	Seek_Vol	gated:pcm-playback	drive seek sounds go through soundmng_pcmplay, which the port does not implement	live	live
 NekoProject21	FDDSndDev	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager	-	-
 NekoProject21	FDDSndVol	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager	-	-
 NekoProject21	BrdSndDev	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager	-	-
 NekoProject21	BrdSndVol	dialog	-	gated:sound-device-mapper	compiled fields with no reader outside the Windows sound manager	-	-
-NekoProject21	btnRAPID	menu	btnRAPID	pane:Input	Input > Game controller > Rapid fire; live: sound/fmboard.c and cbus/amd98.c read it per joystick read	live	live
-NekoProject21	btn_MODE	menu	btn_MODE	pane:Input	Input > Game controller > Swap buttons 1 and 2; live: sound/fmboard.c and cbus/amd98.c read it per joystick read	live	live
+NekoProject21	btnRAPID	menu	btnRAPID	pane:Input	Input > Joystick > Rapid fire for the joystick buttons; live: sound/fmboard.c and cbus/amd98.c read it per joystick read	live	live
+NekoProject21	btn_MODE	menu	btn_MODE	pane:Input	Input > Joystick > Swap the joystick buttons; live: sound/fmboard.c and cbus/amd98.c read it per joystick read	live	live
 NekoProject21	Mouse_sw	menu	-	not-applicable:Machine menu > Capture Mouse	mouse capture state	-	-
-NekoProject21	MS_RAPID	menu	MS_RAPID	pane:Input	Input > Mouse > Rapid-fire buttons; live: io/mouseif.c reads it per mouse update	live	live
+NekoProject21	MS_RAPID	menu	MS_RAPID	pane:Input	Input > PC-98 mouse > Rapid fire for the mouse buttons; live: io/mouseif.c reads it per mouse update	live	live
 NekoProject21	backgrnd	menu	-	pane:General	General > Pause when NP2A is in the background (bit 0) and Mute when NP2A is in the background (bit 1)	-	-
 NekoProject21	VRAMwait	dialog	VRAMwait	pane:Display	Display > Timing; live: pccore.c reads it every frame	live	live
 NekoProject21	DspClock	menu	-	not-applicable:the status bar (View > Show Status Bar)	the status bar shows the frame rate; Machine > CPU clock shows the clock	-	-
@@ -130,7 +130,7 @@ NekoProject21	pc9861_s	dialog	pc9861_s	pane:Devices	PC-9861K board settings; hos
 NekoProject21	pc9861_j	dialog	pc9861_j	dead	No reader in the core (only pccore.h and the ini tables); NP2kai for Windows' jumper picture in d_serial.cpp edits it. Flagged HIDDEN	live	live
 NekoProject21	USEFMGEN	dialog	USEFMGEN	pane:Sound	Sound > Use fmgen for FM sound (present when fmgen is compiled)	live	live
 NekoProject21	calendar	dialog	calendar	pane:Machine	Machine > Clock (np2a_calendar_get and set); live: calendar.c reads it at each clock read	live	live
-NekoProject21	USE144FD	ini	USE144FD	pane:Drives	Drives > 1.44 MB floppy support (3.5-inch drives), offered in PC-9801 mode; read at reset by the PC-9801 core (io/fdc.c support144, default off as upstream); the PC-9821 core always has 1.44 MB support, so in PC-9821 mode the row is shown on and disabled; the PC-9801 Dock icon follows it (DA/U2 when on)	unused	live
+NekoProject21	USE144FD	ini	USE144FD	pane:Drives	Drives > Floppy Disks > 1.44 MB floppy support (3.5-inch drives). PC-9801 reads it at reset (io/fdc.c support144, default off). The Dock icon follows it (DA/U2 when on). PC-9821 always supports 1.44 MB and shows a checkmark.	unused	live
 NekoProject21	FDDRIVE1	hidden(PFRO)	FDDRIVE1	advanced	installed floppy drives; read at reset	live	live
 NekoProject21	FDDRIVE2	hidden(PFRO)	FDDRIVE2	advanced	installed floppy drives; read at reset	live	live
 NekoProject21	FDDRIVE3	hidden(PFRO)	FDDRIVE3	advanced	installed floppy drives; read at reset	live	live
@@ -188,8 +188,8 @@ NekoProject21	ASYNCCPU	menu	-	gated:async-cpu	SUPPORT_ASYNC_CPU is not compiled	
 NekoProject21	ASYNCLVL	menu	-	gated:async-cpu	SUPPORT_ASYNC_CPU is not compiled	-	-
 NekoProject21	CONSTTSC	ini	CONSTTSC	advanced	CPU option with no Windows control; live: i386c/ia32/instructions/system_inst.c reads it at each RDTSC	live	unused
 NekoProject21	IDEBADDR	hidden(PFRO)	IDEBADDR	advanced	IDE and SCSI detail with no Windows control	live	absent
-NekoProject21	GAMEPORT	dialog	GAMEPORT	pane:Input	Input > Game controller > Use the game port; read when the board is set up (reset)	live	absent
-NekoProject21	ANLG_JOY	dialog	ANLG_JOY	pane:Input	Input > Game controller > Use analog input; live: cbus/board118.c and cbus/boardsb16.c read it per port read	live	absent
+NekoProject21	GAMEPORT	dialog	GAMEPORT	pane:Input	Input > Joystick > Sound board game port; read when the board is set up (reset)	live	absent
+NekoProject21	ANLG_JOY	dialog	ANLG_JOY	pane:Input	Input > Joystick > Analog stick; live: cbus/board118.c and cbus/boardsb16.c read it per port read	live	absent
 NekoProject21	USEMOVCS	hidden(PFRO)	USEMOVCS	advanced	read at reset	live	unused
 NekoProject21	USETHOOK	hidden(PFRO)	USETHOOK	dead	read only under SUPPORT_TEXTHOOK, which NP2A does not define	live	live
 NekoProject21	RASCSI92	hidden(PFRO)	RASCSI92	advanced	IDE and SCSI detail with no Windows control	live	live
@@ -198,7 +198,7 @@ NekoProject21	CAL_VOFS	state	CAL_VOFS	pane:Machine	Machine > Clock; guest-owned 
 NekoProject21	USENP2ST	hidden(PFRO)	-	gated:np2scsi	SUPPORT_NP2SCSI is not compiled	-	-
 NekoProject21	CPUSPEED	menu	CPUSPEED	dead	no reader; Machine menu > Speed replaces it	live	live
 NekoProject21	fontface	hidden(PFRO)	fontface	advanced	substitute font name used when no font ROM is present; applied at reset	live	live
-NekoProject21	SLOWMOUS	menu	SLOWMOUS	pane:Input	Input > Mouse > Limit the maximum speed; live: io/mouseif.c reads it per mouse update	live	live
+NekoProject21	SLOWMOUS	menu	SLOWMOUS	pane:Input	Input > PC-98 mouse > Limit the mouse's top speed; live: io/mouseif.c reads it per mouse update	live	live
 NekoProject21	GDCWOVRG	dialog	GDCWOVRG	pane:Display	Display > Graphics chip; live: the facade calls dispsync_updateoverrange	live	live
 NekoProject21	keyboard	hidden(PFRO)	-	pane:Input	Input > Keyboard layout (app setting)	-	-
 NekoProject21	usenlock	menu	-	not-applicable:none	Mac keyboards have no NumLock state	-	-
@@ -211,7 +211,7 @@ NekoProject21	clocknow	state	-	not-applicable:none	clock drawn in the Windows fu
 NekoProject21	clockfnt	state	-	not-applicable:none	clock drawn in the Windows full-screen border	-	-
 NekoProject21	clock_up	hidden(PFRO)	-	not-applicable:none	clock drawn in the Windows full-screen border	-	-
 NekoProject21	clock_dn	hidden(PFRO)	-	not-applicable:none	clock drawn in the Windows full-screen border	-	-
-NekoProject21	comfirm_	dialog	-	pane:General	General > Confirm before resetting or quitting (AppPreferences.confirmReset)	-	-
+NekoProject21	comfirm_	dialog	-	pane:General	General > Ask before resetting the machine (shared, AppPreferences.confirmReset)	-	-
 NekoProject21	shortcut	menu	-	not-applicable:macOS keyboard shortcuts	Windows key combinations	-	-
 NekoProject21	mpu98map	dialog	-	gated:midi-devices	external MIDI devices; the built-in SoundFont synthesizer plays the board	-	-
 NekoProject21	mpu98min	dialog	-	gated:midi-in	MIDI input; no host MIDI input	-	-
@@ -310,7 +310,7 @@ NekoProject21	lpt1spox	dialog	-	gated:printer	printer settings of a port	-	-
 NekoProject21	lpt1spoy	dialog	-	gated:printer	printer settings of a port	-	-
 NekoProject21	lpt1spsc	dialog	-	gated:printer	printer settings of a port	-	-
 NekoProject21	force400	hidden(PFRO)	-	not-applicable:macOS full screen	full-screen height	-	-
-NekoProject21	e_resume	dialog	-	pane:General	Resume the machine where it stopped (app setting): state saved at quit, loaded once at the next launch; an unusable state is dropped with a notice	-	-
+NekoProject21	e_resume	dialog	-	pane:General	General > Resume the machine where it stopped (shared option, separate states): state saved at quit, loaded once at the next launch; an unusable state is dropped with a notice	-	-
 NekoProject21	STATSAVE	hidden(PFRO)	STATSAVE	dead	no reader in the core; Machine > Save State does not depend on it	live	live
 NekoProject21	nousemmx	dialog	-	not-applicable:none	MMX use of the 32-bit Windows renderer	-	-
 NekoProject21	windtype	state	-	not-applicable:none	Windows window style	-	-
@@ -335,7 +335,7 @@ NekoProject21	VSTiFile	hidden(PFRO)	-	not-applicable:the built-in synthesizer	VS
 NekoProject21	EMUDDRAW	dialog	-	not-applicable:the Metal renderer	Windows renderer choice and workaround	-	-
 NekoProject21	DRAWTYPE	dialog	-	not-applicable:the Metal renderer	Windows renderer choice and workaround	-	-
 NekoProject21	DRAGDROP	menu	-	not-applicable:drag and drop onto the window	accept dropped image files	-	-
-NekoProject21	MAKELHDD	hidden(PFRO)	-	advanced	Advanced > Allow large hard disk images (AppPreferences.largeHardDisks): the New Disk sheet offers NHD images up to 130558 MB (the 28-bit LBA limit Windows shows)	-	-
+NekoProject21	MAKELHDD	hidden(PFRO)	-	advanced	Advanced > NP2A > Allow large hard disk images (shared) (AppPreferences.largeHardDisks): the New Disk sheet offers NHD images up to 130558 MB (the 28-bit LBA limit Windows shows)	-	-
 NekoProject21	SYSKHOOK	menu	-	not-applicable:none	low-level Windows key hook	-	-
 NekoProject21	RAWMOUSE	menu	-	not-applicable:none	macOS delivers raw mouse deltas	-	-
 NekoProject21	MOUSEMUL	menu	-	pane:Input	Input > Mouse > Speed (app setting)	-	-
@@ -346,7 +346,7 @@ NekoProject21	SVSCRMUL	dialog	-	not-applicable:macOS window restoration and full
 NekoProject21	SCRN_MUL	state	-	not-applicable:View > Actual Size, Double Size, Fit to Screen	window scale	-	-
 NekoProject21	MOUSE_NC	menu	-	gated:mouse-without-capture	Input > Move the pointer without capturing, shown disabled: needs absolute pointer tracking the port does not implement	-	-
 NekoProject21	CPUSTABF	menu	-	not-applicable:none	clock stabiliser of the Windows frame loop	-	-
-NekoProject21	READONLY	hidden(PFRO)	-	advanced	Advanced > Do not save machine settings (AppPreferences.doNotSaveSettings)	-	-
+NekoProject21	READONLY	hidden(PFRO)	-	advanced	Advanced > NP2A > Do not save machine settings (AppPreferences.doNotSaveSettings). In both modes unsaved machine settings are lost on switch or quit. Shared preferences are still saved.	-	-
 NekoProject21	TICKMODE	hidden(PFRO)	-	not-applicable:none	Windows tick counter source	-	-
 NekoProject21	WHEELACT	menu	-	pane:Input	Input > Scroll wheel (AppPreferences.wheelAction): volume, mouse speed, cursor keys, ROLL keys	-	-
 NekoProject21	WHEELAC2	menu	-	pane:Input	Input > Scroll wheel with Control or Shift (AppPreferences.modifiedWheelAction)	-	-
@@ -413,6 +413,6 @@ NP2 Window Accelerator	WindposY	state	-	not-applicable:the main window shows the
 NP2A	keyrepeat_enable	-	keyrepeat_enable	advanced	key repeat of the emulated keyboard; live: keystat.c reads it per frame; from the SDL port; Windows has no such key	live	live
 NP2A	keyrepeat_delay	-	keyrepeat_delay	advanced	key repeat of the emulated keyboard; live: keystat.c reads it per frame; from the SDL port; Windows has no such key	live	live
 NP2A	keyrepeat_interval	-	keyrepeat_interval	advanced	key repeat of the emulated keyboard; live: keystat.c reads it per frame; from the SDL port; Windows has no such key	live	live
-NP2A	KEY_MODE	menu	KEY_MODE	pane:Input	Input > Keyboard acts as keyboard, joystick 1 or 2; live: the facade calls keystat_resetjoykey; Windows sets it from Device > Keyboard but does not save it	live	live
-NP2A	XSHIFT	menu	XSHIFT	pane:Input	Input > Lock SHIFT, CTRL, GRPH; live: the facade releases the keys whose lock changed (keystat_forcerelease), as windows/np2.cpp does; Windows sets it from Device > Keyboard (SHIFT, CTRL, GRPH lock) but does not save it	live	live
-NP2A	sf2_file	-	sf2_file	pane:Devices	SoundFont of the built-in MIDI synthesizer; live: the facade opens it and connects the MIDI boards (np2a_midi.c); Windows has host MIDI devices instead	live	live
+NP2A	KEY_MODE	menu	KEY_MODE	pane:Input	Input > PC-98 keyboard > Keys as a joystick; live: the facade calls keystat_resetjoykey; Windows sets it from Device > Keyboard but does not save it	live	live
+NP2A	XSHIFT	menu	XSHIFT	pane:Input	Input > PC-98 keyboard > SHIFT, CTRL, GRPH locks; live: the facade releases the keys whose lock changed (keystat_forcerelease), as windows/np2.cpp does; Windows sets it from Device > Keyboard (SHIFT, CTRL, GRPH lock) but does not save it	live	live
+NP2A	sf2_file	-	sf2_file	pane:Devices	SoundFont of the built-in MIDI synthesizer, one for both machine types: the app keeps the standard or custom source and the custom bookmark (SoundFontStore), and sets the active path in whichever core starts, Restore Defaults keeps it; live: the facade opens it and connects the MIDI boards (np2a_midi.c); Windows has host MIDI devices instead	live	live

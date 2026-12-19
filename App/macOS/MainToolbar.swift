@@ -8,6 +8,18 @@ import AppKit
 import NP2Kit
 import SwiftUI
 
+private extension Image {
+    /// Keep the symbol's native layout size for AppKit's toolbar and menu
+    /// indicator. Draw the artwork a little smaller inside the same button.
+    var insetToolbarIcon: some View {
+        hidden().overlay {
+            self.resizable()
+                .scaledToFit()
+                .frame(width: 16, height: 16)
+        }
+    }
+}
+
 /// Controls only: what the machine is doing (drive lamps, speed) is in the
 /// status bar.
 struct MainToolbar: CustomizableToolbarContent {
@@ -56,15 +68,47 @@ struct MainToolbar: CustomizableToolbarContent {
         ToolbarItem(id: "volume") {
             VolumeControl(preferences: model.preferences, model: model)
         }
+        ToolbarSpacer(.fixed)
+        ToolbarItem(id: "clickToCapture") {
+            ClickToCaptureButton(isOn: Bindable(model).clickToCapture)
+        }
         ToolbarItem(id: "mouse") {
             Toggle(isOn: Binding(get: { model.input.isMouseCaptured },
                                  set: { model.input.setMouseCaptured($0) })) {
-                Label("Capture Mouse", systemImage: "computermouse")
+                Label {
+                    Text("Capture Mouse")
+                } icon: {
+                    Image(systemName: "computermouse").insetToolbarIcon
+                }
             }
             .help("Capture the mouse for the PC-98 (⇧⌘M)")
             .disabled(!model.isRunning)
         }
         .defaultCustomization(.hidden)
+    }
+}
+
+/// Controls what the next screen click does. The optional mouse button
+/// above and ⇧⌘M still capture or release the pointer directly.
+private struct ClickToCaptureButton: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            Label {
+                Text("Capture on Click")
+            } icon: {
+                Image(systemName: isOn ? "cursorarrow.rays" : "cursorarrow")
+                    .insetToolbarIcon
+                    .frame(width: 18)
+            }
+        }
+        .toggleStyle(.button)
+        .help(isOn
+            ? Text("Clicking the screen captures the mouse. Press ⇧⌘M to release it.")
+            : Text("Clicking the screen only gives it focus. Press ⇧⌘M to capture the mouse."))
+        .accessibilityLabel("Click the screen to capture the mouse")
+        .accessibilityValue(isOn ? Text("On") : Text("Off"))
     }
 }
 
@@ -83,7 +127,7 @@ struct DriveToolbarMenu<Content: View>: View {
             Label {
                 Text(title)
             } icon: {
-                icon.image
+                icon.image.insetToolbarIcon
             }
         }
         .menuIndicator(.visible)
@@ -110,10 +154,12 @@ struct FloppyToolbarItem: View {
             DriveMenuContent(model: model, drive: drive)
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first else { return false }
-            model.insertFloppy(url, drive: drive)
+            guard !urls.isEmpty, urls.allSatisfy({ DiskImageKind.detect($0) == .floppy }),
+                  model.session.driveStatus.floppyInstalled(drive) else { return false }
+            model.open(urls, firstDrive: drive)
             return true
         } isTargeted: { isTargeted = $0 }
+        .disabled(!model.session.driveStatus.floppyInstalled(drive))
         .background(isTargeted ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 6))
     }
 }
@@ -156,6 +202,18 @@ struct CDToolbarItem: View {
     }
 }
 
+private struct VolumeLabel: View {
+    let isMuted: Bool
+
+    var body: some View {
+        Label {
+            Text("Volume")
+        } icon: {
+            Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill").insetToolbarIcon
+        }
+    }
+}
+
 struct VolumeControl: View {
     @Bindable var preferences: AppPreferences
     let model: AppModel
@@ -165,7 +223,7 @@ struct VolumeControl: View {
         Button {
             showSlider.toggle()
         } label: {
-            Label("Volume", systemImage: preferences.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            VolumeLabel(isMuted: preferences.isMuted)
         }
         .help("Volume")
         .popover(isPresented: $showSlider, arrowEdge: .bottom) {
@@ -192,6 +250,7 @@ struct VolumeControl: View {
 private struct ToolbarPreview: View {
     var displayMode: NSToolbar.DisplayMode = .iconOnly
     var smallSize = false
+    @State private var clickToCapture = true
     /// The hard disk item as while NP2A cannot open an image.
     var hardDiskWarning = false
 
@@ -233,7 +292,11 @@ private struct ToolbarPreview: View {
                     }
                 }
                 ToolbarItem {
-                    Button {} label: { Label("Volume", systemImage: "speaker.wave.2.fill") }
+                    Button {} label: { VolumeLabel(isMuted: false) }
+                }
+                ToolbarSpacer(.fixed)
+                ToolbarItem {
+                    ClickToCaptureButton(isOn: $clickToCapture)
                 }
             }
             .background(ToolbarModeSetter(displayMode: displayMode, smallSize: smallSize))

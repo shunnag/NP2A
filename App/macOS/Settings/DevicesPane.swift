@@ -8,10 +8,11 @@
 import NP2Kit
 import SwiftUI
 
-/// MIDI boards, serial ports, the printer, the network and the shared
-/// folder (NP2kai for Windows: the MIDI option, Serial option and Host drive
-/// dialogs). The boards the guest sees can be set up; their host side is not
-/// in this build yet and is shown disabled.
+/// MIDI boards and the synthesizer they play through, serial ports, the
+/// printer, the network and the shared folder (NP2kai for Windows: the MIDI
+/// option, Serial option and Host drive dialogs). The boards the guest sees
+/// can be set up; the host side of the serial ports, the printer, the network
+/// and MIDI input is not in this build yet and is shown disabled.
 struct DevicesPane: View {
     let model: AppModel
     @Bindable var editor: MachineSettingsEditor
@@ -19,32 +20,32 @@ struct DevicesPane: View {
 
     var body: some View {
         Form {
-            Section("MIDI boards") {
+            synthesizer
+            Section("MIDI boards", scope: .machine(editor.kind)) {
+                let mpu = editor.settings[bool: "USEMPU98"]
+                let smpu = editor.settings[bool: "USE_SMPU"]
                 Toggle("MPU-PC98II", isOn: editor.bool("USEMPU98"))
-                mpuSwitches("optMPU98")
-                    .dependentRow(on: "MPU-PC98II", isOn: editor.settings[bool: "USEMPU98"])
+                Group {
+                    mpuSwitches("optMPU98")
+                    midiOutputPicker
+                    modulePicker("MIDI module", key: "mpu98mod")
+                }
+                .dependentRow(on: "MPU-PC98II", isOn: mpu)
                 Toggle("S-MPU (Roland MPU-401 compatible)", isOn: editor.bool("USE_SMPU"))
-                mpuSwitches("opt_SMPU")
-                    .dependentRow(on: "S-MPU (Roland MPU-401 compatible)", isOn: editor.settings[bool: "USE_SMPU"])
-                Toggle("Mute port B in MPU-401 mode", isOn: editor.bool("SMPUMUTB"))
-                    .dependentRow(on: "S-MPU (Roland MPU-401 compatible)", isOn: editor.settings[bool: "USE_SMPU"])
+                Group {
+                    mpuSwitches("opt_SMPU")
+                    midiOutputPicker
+                    modulePicker("Port A module", key: "smpuAmod")
+                    modulePicker("Port B module", key: "smpuBmod")
+                }
+                .dependentRow(on: "S-MPU (Roland MPU-401 compatible)", isOn: smpu)
+                muteBToggle
+                    .dependentRow(on: "S-MPU (Roland MPU-401 compatible)", isOn: smpu)
                 BoardResourceNotesView(notes: BoardResources.notes(editor.settings.values),
                                        boards: [.mpuPC98II, .sMPU])
             }
             .disabled(!editor.isLoaded)
-            Section {
-                Group {
-                    hostPicker("MIDI output")
-                    hostPicker("MIDI input")
-                    hostPicker("MIDI module")
-                    LabeledContent("MIDI volume") {
-                        Slider(value: .constant(128), in: 0...128)
-                    }
-                }
-                .unsupportedRow()
-                UnsupportedNote(text: "MIDI output and input are not supported in this build.")
-            }
-            Section("Serial ports") {
+            Section("Serial ports", scope: .machine(editor.kind)) {
                 Toggle("PC-9861K serial board", isOn: editor.bool("pc9861_e"))
                 Button("PC-9861K Switches…") { showPC9861K = true }
                     .dependentRow(on: "PC-9861K serial board", isOn: editor.settings[bool: "pc9861_e"])
@@ -71,13 +72,112 @@ struct DevicesPane: View {
                 .disabled(!editor.isLoaded)
         }
         .formStyle(.grouped)
-        .safeAreaBar(edge: .bottom) {
-            SettingsPaneFooter(pane: .devices, model: model, editor: editor,
-                               resetMessage: "Changes take effect when the machine is reset.")
-        }
+        .safeAreaBar(edge: .bottom) { footer }
         .modifier(SettingsPaneHeight())
         .sheet(isPresented: $showPC9861K) {
             PC9861KSheet(editor: editor)
+        }
+    }
+
+    var footer: SettingsPaneFooter {
+        SettingsPaneFooter(pane: .devices, model: model, editor: editor,
+                           resetMessage: model.midiBoardResetPending
+                            ? "Reset the machine to apply the MIDI board settings."
+                            : "Some changes take effect when the machine is reset.")
+    }
+
+    /// Whether a SoundFont is chosen, as the core sees it (sf2_file).
+    private var hasSoundFont: Bool { !editor.settings[text: "sf2_file"].isEmpty }
+
+    /// S-MPU's "Mute port B": NP2A plays each port through its own
+    /// synthesizer, so while a SoundFont is chosen port B is always muted
+    /// in MPU-401 mode (np2a_midi.c; the setting itself is kept).
+    @ViewBuilder
+    private var muteBToggle: some View {
+        if hasSoundFont {
+            Toggle("Mute port B in MPU-401 mode", isOn: .constant(true))
+                .unavailableRow(true, help: Text("Each S-MPU port has its own synthesizer, so port B never repeats port A."))
+        } else {
+            Toggle("Mute port B in MPU-401 mode", isOn: editor.bool("SMPUMUTB"))
+        }
+    }
+
+    /// Where a MIDI board's port plays: the built-in synthesizer, the only
+    /// output this build has.
+    private var midiOutputPicker: some View {
+        Picker("MIDI output", selection: .constant(0)) {
+            Text("Built-in synthesizer").tag(0)
+            Text("External MIDI device (not included in this build)").tag(1)
+                .selectionDisabled()
+        }
+    }
+
+    /// The MIDI module a port's synthesizer starts as: how it reads program
+    /// and bank numbers until the music chooses a mode itself (NeiroKit's
+    /// profile, np2a.ini 0...9).
+    @ViewBuilder
+    private func modulePicker(_ title: LocalizedStringKey, key: String) -> some View {
+        if editor.catalog.has(key) {
+            Picker(title, selection: editor.number(key)) {
+                ForEach(Self.modules, id: \.value) { module in
+                    Text(module.name).tag(module.value)
+                }
+            }
+            .settingsHelp(editor.settings[number: key] >= 8
+                ? Text("XGlite maps 339 voices. XGlite Extended maps 458. The instruments you hear depend on the SoundFont.")
+                : Text("Music written for the MT-32 or CM-64 needs the module “MT-32 / CM-64”. It plays the SoundFont’s instruments in their place: sounds that a program sends to the module itself are not heard."))
+        } else {
+            Picker(title, selection: .constant(0)) {
+                Text("Automatic").tag(0)
+            }
+            .unavailableRow(true, help: Text("This build has no MIDI synthesizer."))
+        }
+    }
+
+    /// The modules, as np2a.ini numbers them (NeiroKit's profiles).
+    private static let modules: [(value: Int, name: LocalizedStringResource)] = [
+        (0, "Automatic"), (1, "GM"), (2, "SC-55"), (3, "SC-55 map (GS)"), (4, "SC-88"), (5, "SC-88Pro"),
+        (6, "XG"), (7, "MT-32 / CM-64"), (8, "XGlite"), (9, "XGlite Extended"),
+    ]
+
+    /// The SoundFont the MIDI boards play through (one for both machine
+    /// types), what is wrong with it, and what NP2A cannot do yet.
+    var synthesizer: some View {
+        let midi = model.midiDisplay
+        let boardOn = editor.settings[bool: "USEMPU98"] || editor.settings[bool: "USE_SMPU"]
+        return Section("MIDI synthesizer", scope: .shared) {
+            SoundFontRows(model: model, midi: midi)
+                .unavailableRow(!model.hasMIDI || !editor.isLoaded || model.isSwitchingMachineType,
+                                help: Text(model.hasMIDI ? "The machine is not running." : "This build has no MIDI synthesizer."))
+            if !model.hasMIDI {
+                UnsupportedNote(text: "This build has no MIDI synthesizer.")
+            } else {
+                if let problem = model.soundFontProblem ?? midi.problem {
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                } else if let hint = model.midiRecognitionHint {
+                    HStack(alignment: .firstTextBaseline) {
+                        Label(hint, systemImage: "info.circle")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Dismiss tip", systemImage: "xmark.circle") { model.midiConnectionStart = nil }
+                            .buttonStyle(.borderless)
+                            .labelStyle(.iconOnly)
+                            .settingsHelp(Text("Dismiss tip"))
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                } else if midi.state == .none && boardOn && model.soundFontProgress == nil {
+                    Label("Download or choose a SoundFont to hear MIDI.", systemImage: "info.circle")
+                        .settingsHelp(Text("MIDI boards respond to programs only when a SoundFont is selected."))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Picker("MIDI input", selection: .constant(0)) {
+                Text("None").tag(0)
+            }
+            .unsupportedRow()
+            UnsupportedNote(text: "MIDI input and external MIDI devices are not supported in this build.")
         }
     }
 
@@ -87,8 +187,9 @@ struct DevicesPane: View {
     private var sharedFolder: some View {
         let root = editor.settings[text: "hdrvroot"]
         let sharing = editor.settings[bool: "use_hdrv"]
-        return Section {
+        return Section("Mac folder sharing", scope: .machine(editor.kind)) {
             Toggle("Share a Mac folder with the PC-98 (Hostdrv)", isOn: editor.bool("use_hdrv"))
+                .settingsHelp(Text("The folder and access permissions are set separately for each mode."))
             LabeledContent("Folder") {
                 HStack {
                     Text(root.isEmpty ? String(localized: "None") : root)
@@ -113,8 +214,6 @@ struct DevicesPane: View {
                 Label("NP2A cannot open this folder. Choose it again.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary)
             }
-        } header: {
-            Text("Shared folder")
         } footer: {
             Text("With the Hostdrv driver (HOSTDRV.COM) running on the PC-98, the folder is a drive there.")
                 .font(.callout)

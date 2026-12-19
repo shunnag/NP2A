@@ -1,0 +1,29 @@
+Subject: sound/oplgeng.c: stop a decaying operator at the silent envelope endpoint
+Upstream-Status: not reported (draft: Docs/upstream-reports/4-oplgen-read-past-oplcfg.md)
+Since: present in 5939e0c
+
+What: Keep the sustain hold at the end of DECAY1. When a free-running
+DECAY2 reaches EC_OFF, finish it at exactly EC_OFF and clear its playing
+bit, like the OPN generator. Keep the mode until key-off, so a pitch
+update with key-on still set does not restart a finished note.
+
+Why: After a fast decay, the last step can go beyond EC_OFF. Freezing
+that count let CALCENV read beyond the end of envcurve for the rest of
+the note. The Sound Orchestra test exercises this with a fast-decaying
+modulator and a sustained carrier.
+
+--- a/sound/oplgeng.c
++++ b/sound/oplgeng.c
+@@ -28,11 +28,11 @@
+ 					(c)->slot[(s)].env_inc = c->slot[(s)].env_inc_release;	\
+ 					break;													\
+ 				}															\
+-			case EM_DECAY2:													\
+ 				(c)->slot[(s)].env_inc = 0;									\
+ 				break;														\
+ 			case EM_RELEASE:												\
+ 				(c)->slot[(s)].env_mode = EM_OFF;							\
++			case EM_DECAY2:													\
+ 				(c)->slot[(s)].env_cnt = EC_OFF;							\
+ 				(c)->slot[(s)].env_end = EC_OFF + 1;						\
+ 				(c)->slot[(s)].env_inc = 0;									\

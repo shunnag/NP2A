@@ -139,6 +139,36 @@ struct KeyMappingTests {
     }
 
     #if os(macOS)
+    /// Use the real screen event path, replacing only the platform call
+    /// that would hide and lock the Mac's pointer.
+    @MainActor
+    @Test func screenClickRespectsCapturePreference() throws {
+        let input = InputController()
+        let view = EmulatorMTKView(frame: .zero, device: nil)
+        view.input = input
+        var captures: [Bool] = []
+        input.captureHandler = { captures.append($0); return true }
+        let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
+                                                  timestamp: 0, windowNumber: 0, context: nil,
+                                                  eventNumber: 1, clickCount: 1, pressure: 1))
+        input.clickToCapture = false
+        view.mouseDown(with: click)
+        #expect(captures.isEmpty && !input.isMouseCaptured && !input.leftButton)
+        input.toggleMouseCapture()
+        #expect(input.isMouseCaptured)
+        input.toggleMouseCapture()
+        #expect(captures == [true, false])
+
+        input.clickToCapture = true
+        view.mouseDown(with: click)
+        #expect(input.isMouseCaptured && !input.leftButton)
+        input.focusLost()
+        #expect(!input.isMouseCaptured && captures == [true, false, true, false])
+        input.clickToCapture = false
+        view.mouseDown(with: click)
+        #expect(!input.isMouseCaptured && captures.count == 4)
+    }
+
     /// A Command shortcut never reaches the guest: SHIFT, then ⇧⌘M (Capture
     /// Mouse), sends SHIFT's press and release only. The GUI pass's single
     /// "a" came from its input driver, which posts virtual key 0 (A) for a

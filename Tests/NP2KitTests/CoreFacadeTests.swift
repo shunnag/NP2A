@@ -62,6 +62,153 @@ extension BootTests {
             #expect(state.isReadOnly)
         }
 
+        @Test(arguments: CoreKind.allCases) func floppyChangeAtSaveAndLoad(kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try BootTests.makeCore(base: base, kind: kind)
+            let disk = base.appending(path: "protected.hdm")
+            try TestDisks.writeBootFloppy(to: disk)
+            let empty = base.appending(path: "empty.np2s")
+            let full = base.appending(path: "full.np2s")
+            core.run(frames: 4)
+            try core.saveState(to: empty)
+            try core.insertFloppy(drive: 0, url: disk, readOnly: true)
+            let pending = core.floppyState(drive: 0)
+            #expect(pending.isPending && pending.isReadOnly)
+            #expect(try core.imagesInUse().contains { $0.unit == "fdd0" && $0.path == disk.path })
+            try core.saveState(to: full)
+            try core.ejectFloppy(drive: 0)
+            try core.loadState(from: full)
+            core.run(frames: 40)
+            let loaded = core.floppyState(drive: 0)
+            #expect(loaded.isReady && loaded.isReadOnly && loaded.path == disk.path)
+            try core.insertFloppy(drive: 0, url: disk)
+            try core.loadState(from: empty)
+            core.run(frames: 40)
+            #expect(core.floppyState(drive: 0).isEmpty)
+            try core.insertFloppy(drive: 0, url: disk)
+            core.run(frames: 40)
+            #expect(core.floppyState(drive: 0).isReady)
+            try core.loadState(from: empty)
+            #expect(core.floppyState(drive: 0).isEmpty)
+        }
+
+        @Test(arguments: CoreKind.allCases) func floppyChangeDoesNotOutliveTheMachine(kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let disk = base.appending(path: "old.hdm")
+            try TestDisks.writeBootFloppy(to: disk)
+            do {
+                let core = try BootTests.makeCore(base: base, kind: kind)
+                core.run(frames: 2)
+                try core.insertFloppy(drive: 0, url: disk)
+                #expect(core.floppyState(drive: 0).isPending)
+            }
+            let next = try BootTests.makeCore(base: base, kind: kind)
+            next.run(frames: 40)
+            #expect(next.floppyState(drive: 0).isEmpty)
+        }
+
+        @Test(arguments: CoreKind.allCases) func floppyDriveAvailability(kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let disk = base.appending(path: "boot.hdm")
+            let bad = base.appending(path: "bad.hdm")
+            try TestDisks.writeBootFloppy(to: disk)
+            try Data("no image".utf8).write(to: bad)
+            let core = try BootTests.makeCore(base: base, kind: kind)
+            try core.setSetting("FDDRIVE2", to: "false")
+            #expect(core.driveStatus.floppyInstalled(1))
+            core.reset()
+            #expect(!core.driveStatus.floppyInstalled(1))
+            #expect(throws: EmulatorError.invalidArgument) { try core.insertFloppy(drive: 1, url: disk) }
+            #expect(throws: EmulatorError.io) { try core.insertFloppy(drive: 0, url: bad) }
+            core.run(frames: 3)
+            while core.pollMessage() != nil {}
+            try core.insertFloppy(drive: 0, url: bad)
+            core.run(frames: 40)
+            #expect(core.floppyState(drive: 0).isEmpty)
+            #expect(core.pollMessage().map(CoreMessage.init) == .floppyNotOpened(0))
+            // Opening a boot image and immediately choosing Reset must
+            // report the same failure, even before the disk-change delay.
+            try core.insertFloppy(drive: 0, url: bad)
+            core.reset()
+            #expect(core.floppyState(drive: 0).isEmpty)
+            #expect(core.pollMessage().map(CoreMessage.init) == .floppyNotOpened(0))
+            core.run(frames: 40)
+            #expect(core.pollMessage() == nil)
+        }
+
+        /// A CD change takes several seconds of guest time. The user's
+        /// chosen disc must already be visible to the app and to a save.
+        @Test func discChangesAndState() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let a = base.appending(path: "CD 1.iso")
+            let b = base.appending(path: "CD 2.iso")
+            let bad = base.appending(path: "not-a-disc.iso")
+            let state = base.appending(path: "new-disc.np2s")
+            var iso = Data(count: 64 * 2048)
+            iso.replaceSubrange(32768..<32775, with: [1] + Array("CD001".utf8) + [1])
+            iso[32768 + 129] = 8
+            try iso.write(to: a)
+            try iso.write(to: b)
+            try Data("bad".utf8).write(to: bad)
+            do {
+                let core = try BootTests.makeCore(base: base, kind: .pc9821)
+                _ = try #require(core.cdDrive)
+                #expect(throws: EmulatorError.io) { try core.setCD(url: bad) }
+                try core.setCD(url: a)
+                #expect(core.cdPath == a.path)
+                #expect(throws: EmulatorError.io) { try core.setCD(url: bad) }
+                #expect(core.cdPath == a.path)
+                try core.setCD(url: b)
+                #expect(core.cdPath == b.path)
+                #expect(try core.imagesInUse().contains { $0.kind == "cd" && $0.path == b.path })
+                try core.saveState(to: state)
+                try core.setCD(url: nil)
+                #expect(core.cdPath == nil)
+                try core.loadState(from: state)
+                #expect(core.cdPath == b.path)
+                try core.setCD(url: a)
+                try core.loadState(from: state)
+                #expect(core.cdPath == b.path)
+                try core.setCD(url: a)
+                try core.setCD(url: nil)
+                core.run(frames: 400)
+                #expect(core.cdPath == nil)
+                try core.setCD(url: b)
+                try core.setCD(url: a)
+                core.reset()
+                #expect(core.cdPath == a.path)
+                try core.setCD(url: b)
+                core.run(frames: 400)
+                #expect(core.cdPath == b.path)
+                try core.setCD(url: a)
+                try FileManager.default.removeItem(at: a)
+                core.run(frames: 400)
+                #expect(core.cdPath == nil)
+                #expect(core.pollMessage().map(CoreMessage.init) == .cdNotOpened)
+                try iso.write(to: a)
+                try core.setCD(url: b)
+                try core.setCD(url: a)
+            }
+            let fresh = try BootTests.makeCore(base: base, kind: .pc9821)
+            try fresh.setCD(url: b)
+            #expect(fresh.cdPath == b.path)
+            fresh.run(frames: 400)
+            #expect(fresh.cdPath == b.path)
+        }
+
+        @Test(arguments: [NewHardDiskFormat.nhd, .hdi]) func minimumHardDisk(format: NewHardDiskFormat) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let disk = base.appending(path: "small.\(format.fileExtension)")
+            try EmulatorCore.createHardDisk(at: disk, format: format, sizeMB: 1)
+            let size = try disk.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            #expect(size == (format == .nhd ? 512 : 4096) + 15 * 8 * 17 * 512)
+        }
+
         @Test func createsHardDisks() throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
@@ -75,24 +222,30 @@ extension BootTests {
                     // Header plus every sector.
                     #expect(size >= mb * 1000 * 1000, "\(format): \(size) bytes")
                 case .thd, .vhd:
-                    // The header and the IPL sector; the image grows on use.
-                    // (Upstream's own functions overflow a heap buffer here:
-                    // see create_thd() in np2a_facade.c.)
+                    // Header, IPL sector and a zero-filled sparse extent.
                     let header = format == .thd ? 256 : 220
-                    #expect(size == header + 256, "\(format): \(size) bytes")
-                    let data = try Data(contentsOf: url)
-                    #expect(data.count == header + 256 && data[header + 254] == 0x55 && data[header + 255] == 0xaa)
-                    #expect(data.count == header + 256 && data[header] == 0xeb)
+                    let track = 8 * 33 * 256
+                    let capacity = mb * 1024 * 1024
+                    #expect(size == header + (format == .thd ? (capacity / track) * track : capacity))
+                    let file = try FileHandle(forReadingFrom: url)
+                    defer { try? file.close() }
+                    try file.seek(toOffset: UInt64(header))
+                    let data = try #require(try file.read(upToCount: 256))
+                    #expect(data.count == 256 && data[254] == 0x55 && data[255] == 0xaa)
+                    #expect(data.first == 0xeb)
+                    try file.seek(toOffset: UInt64(size - 256))
+                    #expect(try file.read(upToCount: 256) == Data(count: 256))
                 }
             }
             #expect(throws: EmulatorError.invalidArgument) {
                 try EmulatorCore.createHardDisk(at: base.appending(path: "big.thd"), format: .thd, sizeMB: 1000)
             }
             // One past the end of each range the core checks, and 0: refused,
-            // and no file left behind. (NHD and HDI go up to NHD_MAXSIZE2 in
+            // and no file left behind. (NHD goes up to NHD_MAXSIZE2 in
             // the core; New Disk Image's own limit is checked below, without
             // creating an image that large.)
-            for (format, size) in [(NewHardDiskFormat.thd, 257), (.vhd, 513), (.nhd, 0), (.hdi, 0), (.thd, 4), (.vhd, 1)] {
+            for (format, size) in [(NewHardDiskFormat.thd, 257), (.vhd, 513), (.nhd, 0), (.hdi, 0),
+                                   (.hdi, 4113), (.thd, 4), (.vhd, 1)] {
                 let url = base.appending(path: "refused-\(size).\(format.fileExtension)")
                 #expect(throws: EmulatorError.invalidArgument, "\(format) \(size) MB") {
                     try EmulatorCore.createHardDisk(at: url, format: format, sizeMB: size)
@@ -123,8 +276,8 @@ extension BootTests {
             #expect(NewHardDiskFormat.nhd.size(from: "32,767", allowingLargeImages: false) == 32767)
             #expect(NewHardDiskFormat.nhd.size(from: "３２７６７", allowingLargeImages: false) == 32767)
             #expect(NewHardDiskFormat.nhd.size(from: "３２７６８", allowingLargeImages: false) == nil)
-            // The core takes every size offered (NHD_MAXSIZE2 for NHD and
-            // HDI, 5-256 for THD, 2-512 for VHD).
+            #expect(NewHardDiskFormat.hdi.sizeRange == 1...4112)
+            #expect(NewHardDiskFormat.vhd.fileExtension == "hdd")
             #expect(NewHardDiskFormat.thd.sizeRange == 5...256)
             #expect(NewHardDiskFormat.vhd.sizeRange == 2...512)
             #expect(NewHardDiskFormat.nhd.sizeRange(allowingLargeImages: true).upperBound <= Int(UInt32.max / 1024 / 2))
@@ -347,19 +500,29 @@ extension BootTests {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let core = try BootTests.makeCore(base: base, kind: kind)
-            // Upstream binds SCSI IDs 4-7 at every reset from the np2cfg
-            // fields after the four SCSI paths (fontfile, biospath,
-            // hdrvroot, ...). Point those settings at a valid SCSI image.
+            // A spurious disk at reset installs the SCSI BIOS even when
+            // the unit is disconnected immediately afterwards. Check the
+            // guest-visible signature as well as the host's device table.
+            func scsiBIOS() throws -> [UInt8] {
+                try core.readMemory(address: 0xd2009, count: 3)
+            }
+            let signature: [UInt8] = [0x55, 0xaa, 0x02]  // cbus/scsibios.res
+            #expect(try scsiBIOS() != signature)
+            // Point the fields after np2cfg.scsihdd at a valid image.
             let image = base.appending(path: "phantom.hdi")
             try EmulatorCore.createHardDisk(at: image, format: .hdi, sizeMB: 5)
             for key in ["fontfile", "biospath", "hdrvroot"] {
                 try core.setSetting(key, to: image.path)
                 #expect(core.setting(key) == image.path)
             }
-            // Control: the same image on SCSI ID 0 is connected after reset.
-            try core.setHardDisk(.scsi(0), url: image)
             let phantomUnits = Array(0x24...0x27)
             core.reset()
+            #expect(try scsiBIOS() != signature)
+            #expect(phantomUnits.filter { core.debugUnitConnected($0) } == [])
+            // Control: a real disk brings in the BIOS.
+            try core.setHardDisk(.scsi(0), url: image)
+            core.reset()
+            #expect(try scsiBIOS() == signature)
             #expect(core.debugUnitConnected(0x20))
             #expect(phantomUnits.filter { core.debugUnitConnected($0) } == [])
             core.run(frames: 10)
@@ -395,6 +558,11 @@ extension BootTests {
             // The optional keys exist, with metadata and defaults, exactly
             // in builds with their feature.
             let midi = catalog.hasFeature(.midi)
+            let neiroKit = EmulatorCore.neiroKitVersion(kind: kind)
+            #expect((neiroKit != nil) == midi)
+            if let neiroKit {
+                #expect(neiroKit.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/) != nil)
+            }
             let optional: [(key: String, present: Bool)] =
                 [("USEFMGEN", catalog.hasFeature(.fmgen))] + ["optsb16p", "optsb16d", "optsb16i", "optsb16A"].map { ($0, sb16) }
                 + ["volume_V", "sf2_file", "mpu98mod", "smpuAmod", "smpuBmod"].map { ($0, midi) }
