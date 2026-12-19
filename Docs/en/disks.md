@@ -1,0 +1,88 @@
+# Disks and ROMs
+
+[NP2A](../English.md) · [All documentation](../README.md) · [日本語](../ja/disks.md)
+
+## Open an image
+
+For a first boot, see the [user guide](guide.md). Use **Drives** to change disks. Each entry shows the current filename.
+
+| Action | Where |
+| --- | --- |
+| Let NP2A choose a drive | **File → Open Disk Image…** (⌘O), Finder or a drop on the window |
+| Swap or write-protect floppies | **Drives → FDD1** through **FDD4**. You can also drop files on FDD1 and FDD2 in the toolbar. |
+| Attach or remove a hard disk | **Drives → Hard Disk** and the desired unit. Changes take effect at the next reset. |
+| Change a CD-ROM | In PC-9821 mode, **Drives → CD-ROM** and the desired IDE unit |
+| Change the drive configuration | **Drives → Drive Settings…** or **Settings → Drives** |
+
+Automatic selection uses the first empty floppy drive or a compatible hard disk slot. If you open several hard disks together, NP2A lists any files that could not be assigned a slot.
+
+**Open Recent** asks before opening an image used only in the other mode. If you open it in the current mode too, either mode can open it without asking again. Opening a CD-ROM from PC-9801 mode requires switching to PC-9821.
+
+## Formats and connections
+
+| Type | Connection | Formats you can open |
+| --- | --- | --- |
+| Floppy | FDD1–4 in either mode | D88 family, FDI, DCP, DCU, NFD, VFDD and raw formats such as HDM, XDF and IMG |
+| Hard disk | IDE #0–3 on PC-9821, SASI #0–1 on PC-9801 | NHD, HDI, VHD, THD, SLH |
+| Hard disk | SCSI #0–3 in either mode | NHD, HDI, VHD, HDD, HDN, HDS |
+| CD-ROM | An IDE unit on PC-9821 | ISO, CUE, CCD, CDM, MDS, NRG |
+
+See the [full list of file extensions](../../Sources/NP2Kit/Library/DiskImageKind.swift). For 1.44 MB floppies on PC-9801, enable support in **Settings → Drives** and reset.
+
+### Create a blank disk
+
+Press ⌘N for **New Disk Image…**. New images contain no operating system.
+
+- Create D88 (2HD or 2DD) or raw (2HD or 1.44 MB) floppies.
+- Create NHD, HDI, THD or Virtual98 `.hdd` hard disks. You can open existing Virtual PC `.vhd` files, a separate format.
+- HDI supports up to 4,112 MB. Enabling large hard disk images in **Settings → Advanced** allows NHD images up to 130,558 MB.
+
+### Configure CD-ROM and IDE
+
+Under **Settings → Drives → Internal drives**, set each of the four PC-9821 IDE units to None, Hard Disk or CD-ROM. If IDE is disabled, clear SW2-6 under **Advanced → DIP switches** and reset.
+
+- After changing the unit type you can still use the original CD-ROM drive until reset. A pause symbol marks a retained image. Switch back to Hard Disk to use it again.
+- Open ISO directly. If CUE, CCD, CDM or MDS needs another file, click **Choose Track File…** and select the matching BIN, IMG, MDF or other track file. NP2A remembers read access.
+- The guest sees an empty drive briefly during an exchange. A save state records the incoming disc even during that interval. Eject cancels the change.
+- If you remove the CD-ROM toolbar control, the drive appears under its IDE unit in the Hard Disk toolbar menu.
+
+## If a disk is missing
+
+Each mode remembers its disks and floppy write protection. Floppies go back in before execution starts when **Settings → Drives → Insert floppy disks again at launch** is on or you resume a session.
+
+- Open a drive marked with a warning to see why. Select the file again if it moved or came from imported settings and NP2A has no access yet.
+- If a hard disk fails to open at reset, check the slot and filename in the alert. Choose the file again or remove the disk.
+- A save state refers to disk images by path. Put the file back in its original location. Back up disk contents separately.
+
+## ROMs and saved files
+
+NP2A can use its built-in BIOS and synthesise characters from Mac fonts through CoreText. To use your own ROMs, choose **Help → Show ROM Folder in Finder**, add the files and reopen NP2A. **Settings → General** lists the files it found.
+
+| File | Purpose |
+| --- | --- |
+| `bios.rom`, `font.rom` | PC-98 BIOS and character font |
+| `sound.rom`, `ide.rom` | Sound and IDE ROMs |
+| `2608_*.wav` | Rhythm samples |
+
+The base directory is inside the app container.
+
+```text
+~/Library/Containers/io.github.shunnag.NP2A/Data/Library/Application Support/NP2A/
+```
+
+| Data | PC-9821 | PC-9801 |
+| --- | --- | --- |
+| ROMs | `ROMs/` | Same folder |
+| Section in `np2a.ini` | `[NP2A]` | `[NP2A.PC9801]` |
+| Save slots 1–10 | `States/slot1.np2s` and so on | `States/slot1.pc9801.np2s` and so on |
+| Resume state and record | `States/resume.np2s`, `States/resume.json` | `States/resume.pc9801.np2s`, `States/resume.pc9801.json` |
+
+## Share a Mac folder
+
+1. Choose a folder in **Settings → Devices → Mac folder sharing**.
+2. Grant the required read, write and delete permissions, then reset.
+3. Run the Hostdrv driver (`HOSTDRV.COM`) on the PC-98. The driver is in NP2kai’s `np2tool` and is distributed separately from NP2A.
+
+Each mode keeps its own folder and permissions. The guest can change real Mac files, so start with a dedicated read-only folder. NP2A tracks moves. If it loses the folder it displays a notice and disables sharing. A path typed into `np2a.ini` still needs to be selected in Settings.
+
+Automated tests cover saving and restoring settings and listing 8.3 filenames through the core. They do not cover mounting through the guest driver or enforcing each permission.

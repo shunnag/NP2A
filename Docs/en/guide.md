@@ -1,0 +1,85 @@
+# Using NP2A
+
+[NP2A](../English.md) · [All documentation](../README.md) · [日本語](../ja/guide.md)
+
+For the initial build, see [Getting started](../English.md). **Help → NP2A Help** (⇧⌘/) covers the basics offline.
+
+## Boot from a disk
+
+1. Choose **Machine → Machine Mode** to match the software you want to run. The default is PC-9821. See [how switching modes works](settings.md).
+2. Drop a bootable floppy image on FDD1 in the toolbar, or press ⌘O to open a bootable hard disk image.
+3. Choose **Machine → Reset…** (⌥⌘R). If NP2A offers a reset after you attach a hard disk, you can accept it there.
+
+A new blank disk contains no operating system. Some software writes to disk, so work with copies of valuable images.
+
+## Common actions
+
+| Action | Shortcut |
+| --- | --- |
+| Open a disk image / create a blank image | ⌘O / ⌘N |
+| Pause or resume | ⌥⌘P |
+| Reset the machine | ⌥⌘R |
+| Capture or release the mouse | ⇧⌘M |
+| Open Settings | ⌘, |
+| Copy the screen / save a screenshot | ⌥⌘C / ⇧⌘S |
+| Paste ASCII text as keystrokes | ⌥⌘V |
+| Actual, double or triple size | ⌘1, ⌘2, ⌘3 |
+| Fit to screen / toggle the status bar | ⌘0 / ⌘/ |
+
+Choose **Machine → Speed** for Normal or No Wait. **Settings → General** controls whether NP2A asks before resetting.
+
+## Mouse
+
+The pointer button at the top right of the toolbar toggles **Capture on Click**.
+
+- A **pointer with rays** means clicking the display gives control of the mouse to the PC-98. This is the default.
+- A **plain pointer** means clicking only focuses the display. Press ⇧⌘M when you want to capture the mouse.
+
+Use **⇧⌘M** to release the mouse in either case. Switching apps also releases it. Customize Toolbar lets you add a separate Capture Mouse button for manual control.
+
+Both machines share this setting. **Settings → Input** has the same switch, plus pointer speed and scroll wheel actions. Choose between no action, volume, mouse speed, arrow keys and ROLL UP/DOWN. You can set a separate action for scrolling with Control or Shift held.
+
+## Keyboard and controllers
+
+NP2A maps keys by position. It detects JIS, ANSI and ISO layouts automatically, or you can choose one in **Settings → Input**.
+
+| Mac | PC-98 |
+| --- | --- |
+| Option / Control | GRPH / CTRL |
+| F11–F15 | vf1–vf5 |
+| 英数 / かな | NFER / XFER. On ANSI and ISO, you can use left and right Command. |
+| Page Up / Page Down | ROLL UP / ROLL DOWN, optionally reversed |
+| Caps Lock | CAPS. Choose **Machine → Kana Lock** for カナ. |
+
+- **Machine → Send Key** sends STOP, COPY, HELP, `_` (SHIFT and ろ), CTRL+GRPH+DEL and other special keys. Whether CTRL+GRPH+DEL restarts the machine depends on the guest software. Use Reset with the built-in BIOS.
+- **Settings → Input → F12 key** offers vf2, COPY, STOP, keypad `=` or `,`, user keys 1 and 2 (76h and 77h), mouse capture and No Wait (hold or toggle).
+- **Machine → Keyboard Mode** lets keys act as joystick 1 or 2. You can also latch SHIFT, CTRL and GRPH. Only right Shift (7Dh) latches.
+- A game controller drives the joystick port by default. Use **Settings → Input → Button Mapping…** to choose triggers, rapid fire and D-pad support. A and B default to triggers 1 and 2, X and Y to their rapid-fire equivalents. The left stick is always available.
+- In keyboard mode the directions act as arrow keys, and A, B, X and Y send SPACE, RETURN, ESC and SHIFT respectively.
+
+## Save a session
+
+Choose **Machine → Save State** and pick a slot. Restore it with **Machine → Load State**. Each machine has ten slots.
+
+**Save states do not contain disk data.** Keep your [disk images](disks.md) in place and back them up separately. Loading a state cannot undo writes made to a disk after the save.
+
+Enable **Settings → General → Resume the machine where it stopped** to continue from the previous session. This is off by default. NP2A discards the resume record once used. If it cannot restore the record, it displays a notice and starts normally. Settings waiting for a reset remain pending.
+
+## Display and status bar
+
+Use the toolbar to swap disks and adjust the volume. Resizing the window preserves the picture’s aspect ratio.
+
+- The left side of the status bar shows notices, pause, No Wait and pending resets. Warnings stay for about ten seconds. Hover for the full text. VoiceOver reads notices aloud.
+- The right side shows drives, speed, frame rate, audio, [MIDI](midi.md), key locks, mouse capture and the current machine. A drive lamp lights for five frames (about 90 ms) on each access. Hover over the hard disk lamp for the list of images.
+- FDD3 and FDD4 appear when occupied, and CD-ROM appears when configured. Details such as frame rate disappear as the window narrows.
+- Hiding the bar with ⌘/ preserves the picture size. With the bar hidden or in full screen, notices and mouse hints move to the window subtitle.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| The disk will not boot | Check that the image is bootable, verify FDD1 or the [hard disk connection](disks.md#formats-and-connections) and reset. |
+| A setting has a lock | Check the [current machine mode](settings.md) and the name next to the lock. |
+| FM works but MIDI is silent | Check the [SoundFont and MIDI board](midi.md#troubleshoot-playback). |
+
+To report a problem, hold Option and choose **Help → Copy Diagnostics**. Review the text and include it with steps to reproduce the problem. Leave out ROMs and disk images.

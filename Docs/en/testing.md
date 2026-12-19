@@ -1,0 +1,106 @@
+# Testing the Mac app
+
+[NP2A](../English.md) · [All documentation](../README.md) · [日本語](../ja/testing.md)
+
+Use `Scripts/test-mac` for a [built Mac app](build.md) and `swift test` for the package.
+
+## Check both machines
+
+```sh
+Scripts/test-mac
+```
+
+The [script](../../Scripts/test-mac) checks the signature of `out/NP2A.app`, the download entitlement, the standard bank notice and the absence of bundled banks. It boots generated media on PC-9821 and PC-9801 and checks input, video, FM sound, save states and mode switching. Normal tests stay offline.
+
+On success, look for paths to each `report.json` and the lines `pc9821 OK` and `pc9801 OK`. On failure check the exit code and `failures`.
+
+## Run a custom test
+
+The [self-test](../../App/macOS/SelfTest.swift) uses the app’s session, Metal renderer and muted audio output without showing a window. This example boots a generated floppy and saves a state during scripted input.
+
+```sh
+out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --frames 660 \
+  --keys '300:n,312:p,324:2,336:a,450:o,462:k' --save-state 410
+```
+
+`--selftest -` creates a fresh temporary directory in the app container and prints its path after `NP2A_SELFTEST_OUTPUT=`. If you specify paths, use locations inside `~/Library/Containers/io.github.shunnag.NP2A/Data/`. Debug builds also accept `/private/tmp/`.
+
+| Option | Behaviour |
+| --- | --- |
+| `--core pc9821` / `--core pc9801` | Select the core. The default is `pc9821`. |
+| `--frames N` | Run N frames in real time. The default is 400. |
+| `--test-floppy` / `--floppy PATH` | Generate a keyboard echo disk with a 440 Hz FM tone or insert a read-only floppy in FDD1. Choose one. |
+| `--hdd PATH` | Repeat to attach compatible disks to IDE or SASI, then SCSI. The machine resets before execution. |
+| `--blank-hdd` | Create a blank 5 MB `blank.hdi` in the output directory and attach it first. Omit floppies to test the hard disk lamp. |
+| `--base-dir DIR` | Read existing `np2a.ini` and `ROMs/`. Settings are not saved. NP2A may add `ROMs/README.txt`, `States/` and `ROMs/font.tmp`. |
+| `--keys SCRIPT` | Send input at specific frames through the app’s keyboard controller. |
+| `--shot-every N` | Write the PC-98 framebuffer to `frame-NNNNNN.png` every N frames. |
+| `--sample-rate HZ` | Select 11025, 22050, 44100, 48000, 88200 or 96000 Hz. Default 44100. |
+| `--switch-rate HZ@FRAME` | Change the rate and reset at the specified frame without saving the change. |
+| `--save-state FRAME` | Write `state.np2s` and check audio afterwards. |
+| `--switch` | After the run, test mode switches with separate preferences and files. |
+
+The frame for `--switch-rate` and `--save-state` must precede the end of the run. The floppy starts playing about 250 frames after boot or reset. Leave at least one complete sampling interval of one second after a save.
+
+## Replay input
+
+[The headless tool](build.md#run-without-a-window) accepts the same `--keys` script. Separate `FRAME:KEY[+HOLD]` entries with commas. For example, `600:RETURN,900:DOWN,905:z+40` presses Return after 600 frames, Down after 900 and Z after 905. The default hold is six frames. The Z in this example lasts 40. A second is about 56.4 frames.
+
+Overlap holds to make chords, as in `100:SHIFT+12,102:1`. Key names are case-insensitive.
+
+| Group | Names |
+| --- | --- |
+| Characters and codes | Letters, digits and `0x00`–`0x7f` |
+| Navigation and editing | `ESC RETURN SPACE TAB BS UP DOWN LEFT RIGHT HOME ROLLUP ROLLDOWN INS DEL` |
+| Modifiers, conversion and special keys | `SHIFT CTRL GRPH CAPS KANA XFER NFER STOP COPY HELP` |
+| Function keys | `F1`–`F10`, `VF1`–`VF5` |
+| Keypad | `KP0`–`KP9`, `KPPLUS KPMINUS KPASTERISK KPSLASH KPEQUALS KPCOMMA KPPERIOD` |
+| Punctuation | `MINUS CARET YEN AT LBRACKET RBRACKET SEMICOLON COLON COMMA PERIOD SLASH UNDERSCORE` |
+
+`np2a-headless` also accepts `--mouse` with `FRAME:DX/DY` for movement and `FRAME:L[+HOLD]` or `FRAME:R[+HOLD]` for clicks.
+
+## Read the results
+
+`screen.png` is rendered offscreen with Metal. `report.json` records results, the screen, core messages, keys, audio, rendering and settings checks. Some fields depend on the build and options.
+
+| Field | What to look for |
+| --- | --- |
+| `result`, `failures` | Outcome and failure messages |
+| `machineType`, `coreVersion`, `apiVersion`, `neiroKitVersion` | Machine and component versions |
+| `framesRun`, `speedPercent`, `screen`, `keys` | Frames, speed, text screen and input. The example shows `NP2A BOOT TEST OK` on row 12 and `np2aok` on row 14. |
+| `intervals` | Roughly once per second, `endFrame`, `frames`, `seconds`, `framesPerSecond`, display counts and pre-mute `audioPeak` and `audioRMS` (1.0 is full scale) |
+| `renderer` | Refresh, publication, upload, draw and missed presentation counts |
+| `audio.rateSwitch` | Agreement between the core and output rates and between the queue and pacer targets before and after a switch. Audio statistics cover the period after the switch. |
+| `stateSave` | Save result, `peakBefore`, `peakImmediatelyBefore`, `peakAfter` and `intervalsAfter`. Silence after a save fails the check if audio was playing immediately before it. |
+| `machineTypeSwitch` | Cancelling, per-mode settings, drives, icons, recent images, write protection, states, shared SoundFont and recovery from a failed start |
+
+### Rendering and interface checks
+
+An offscreen `CAMetalLayer` follows display refreshes up to 120 Hz. A 120 Hz timer takes over when no display is available or no refresh arrives for half a second. The test cannot count actual presentations by the window server.
+
+- `refreshes` counts update requests. `idleRefreshes` counts requests with nothing new to draw. `framesPublished` counts changed pictures and can be zero on a still screen. `uploads` counts texture uploads, `framesNotShown` frames replaced before upload and `draws` rendered pictures.
+- `droppedPresents` combines `droppedBusy` (GPU busy) and `droppedNoDrawable` (no drawable available). Published frames with no uploads or no draws fail the run.
+- `statusBar` checks first-launch centring, actual and double sizes, visibility, hit testing, notices, speed and access lamps. Runs of 300 frames or more check lamp activity for the boot medium.
+- `settingsDefaults` and `settingsRestore` cover initial values, restoration, pending resets, retained disks and saved settings. The initial defaults check is skipped for an existing base directory or a non-default initial sample rate.
+- `settingsAdvanced`, `settingsPanes` and `boardSheets` cover localisation, pane sizes and board options. `menus`, `keyMapping`, `machineControls`, `recentImages` and `hardDiskMessage` cover help, keyboard input, mode controls, history and disk errors.
+- `appIcon` checks the app and per-mode Dock icons. `midi` uses a generated bank and checks playback, indicators, panic and restoration. The output directory also contains images such as `help.png` and `devices.png`.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Passed |
+| 1 | A check failed or the run exceeded 1.5 times the requested real-time duration plus 10 seconds. |
+| 2 | Argument or setup error |
+| 3 | Overall timeout. Add 40 seconds to the run limit and a further 60 seconds for `--switch`. |
+
+## Optional live downloads
+
+Only these tests contact external servers and download the bank to a temporary directory. You can skip them for routine checks.
+
+```sh
+NP2A_TEST_FLUIDR3=1 Scripts/test-mac
+NP2A_TEST_FLUIDR3_BACKUP=1 swift test --filter liveSoundFontFallback
+```
+
+The first checks download, switching and removal in the signed app. The second simulates a timeout at soba.dev and verifies a download from a [fallback source](midi.md#standard-bank-download).
