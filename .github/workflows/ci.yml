@@ -38,7 +38,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
     steps:
       - name: Check out (with Vendor/NP2kai and Vendor/NeiroKit, not their nested submodules)
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           submodules: true
 
@@ -94,7 +94,7 @@ jobs:
       NP2A_MIDI: "0"
     steps:
       - name: Check out (with Vendor/NP2kai only)
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Vendor/NP2kai (not its nested submodules)
         run: git submodule update --init Vendor/NP2kai
