@@ -74,10 +74,11 @@ static void reference(State *s, unsigned groups, const char *name)
 
 int main(int argc, char **argv)
 {
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 4) return 2;
     unsigned groups = (unsigned)atoi(argv[2]);
     if (groups < 1 || groups > 65534) return 2;
     State s = {{0x139ac574, 0x9bb80395, 0x681dbb27, 0x52685201}};
+    if (argc == 4) s.v[0] += (unsigned)atoi(argv[3]);
     memcpy(&s.v[4], s.v, 16);
     unsigned count = strcmp(argv[1], "pixels") ? 8 : 12;
     uint64_t elapsed = 0;

@@ -97,7 +97,7 @@ static int check_system(const np2a_core_api *api, bool dos, bool hard_disk,
 /* Time equal work between two guest markers. The unit observed by the
  * host is one whole frame. Count it explicitly and keep audio and device
  * updates active, without sleeping, on all paths. */
-static int fixed_work(const np2a_core_api *api, unsigned groups, int pixels)
+static int fixed_work(const np2a_core_api *api, unsigned groups, int pixels, bool package)
 {
 	uint64_t start = 0;
 	unsigned first = 0;
@@ -122,6 +122,20 @@ static int fixed_work(const np2a_core_api *api, unsigned groups, int pixels)
 		if (done != groups + 1 || state[2] != 0x9821) continue;
 		uint64_t end = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
 		if (!start || frame <= first) return 1;
+		if (package) {
+			np2a_rs_status status;
+			CHECK(api->rs_get_status(&status));
+			unsigned n = status.processors;
+			if (n < 1 || n > 8 || state[1] != n || status.online_mask != (1u << n) - 1) return 1;
+			printf("%u %llu", frame - first, (unsigned long long)(end - start));
+			for (unsigned i = 0; i < n; i++) {
+				CHECK(api->debug_read_memory(0x26100 + 64 * i, state, sizeof(state)));
+				for (unsigned j = 0; j < (pixels ? 12 : 8); j++)
+					printf(" %08x", state[j >= 8 ? j : j ^ 4]);
+			}
+			putchar('\n');
+			return 0;
+		}
 		uint8_t label[20];
 		CHECK(api->debug_read_memory(0xa0284, label, sizeof(label)));
 		if (label[0] != 'O' || label[2] != 'K') {
@@ -226,8 +240,9 @@ int main(int argc, char **argv)
 	} else {
 		CHECK(api->fdd_insert(0, argv[3], true));
 	}
-	if (ia32 && !strcmp(mode, "work")) {
-		int result = fixed_work(api, (unsigned)frames, strstr(argv[3], "/pixels.hdm") != NULL);
+	if (ia32 && (!strcmp(mode, "work") || !strcmp(mode, "scale"))) {
+		int result = fixed_work(api, (unsigned)frames, strstr(argv[3], "/pixels.hdm") != NULL,
+		                        !strcmp(mode, "scale"));
 		api->terminate();
 		return result;
 	}

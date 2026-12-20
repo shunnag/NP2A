@@ -34,6 +34,17 @@
     mov eax, 1
     cpuid
     test edx, 0x200
+#if defined(MP_WORK) && CPUS == 1
+    jnz bad
+    mov esp, 0x70000
+    xor esi, esi
+    mov ebp, 1
+    mov edi, 0x26000
+    mov ecx, 7
+    xor eax, eax
+    rep stosd
+    jmp common
+#endif
     jz bad
     shr ebx, 16
     movzx ebp, bl
@@ -126,6 +137,8 @@ found:
 common:
 #if defined(MP_PAGES)
 #include "smp-paging.inc"
+#elif defined(MP_WORK)
+#include "smp-work.inc"
 #elif defined(MP_LIVE)
 #include "smp-live.inc"
 #elif defined(MP_IRQ)

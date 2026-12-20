@@ -45,9 +45,11 @@ def check_mp(ram, n):
 
 
 def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)",
-         action="physical", state=None, restore=None):
+         action="physical", state=None, restore=None, scheduler=None):
     env = dict(os.environ, NP2A_TEST_CPU=preset, NP2A_TEST_CPUS=str(n),
                NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
+    if scheduler is not None:
+        env["NP2A_RS_SMP"] = scheduler
     with tempfile.TemporaryDirectory(dir=temp) as d:
         path = Path(d)
         (path / "np2a.ini").write_text("[NP2A]\n")
@@ -179,12 +181,55 @@ def state_test(exe, temp, modes, n, frames, multiplier):
         print(f"resume   {mode:8} {n} CPUs: {span} frames match continuous CPU/RAM", flush=True)
 
 
+def workers(temp, exe, counts, args):
+    peak = 0
+    for name, flags in (("integer", ["-DINTEGER"]), ("ram", ["-DRAM"]),
+                        ("branch", ["-DBRANCH"]), ("pixels", ["-DPIXELS"]),
+                        ("skew", ["-DINTEGER", "-DMP_SKEW"]), ("overlap", ["-DRAM", "-DMP_OVERLAP"])):
+        for n in counts:
+            disk = temp / (name + ".hdm")
+            groups = 8
+            disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S",
+                                          flags + ["-DMP_WORK", f"-DCPUS={n}", f"-DGROUPS={groups}"]))
+            frames = max(550, 380 + 4608 // args.multiplier)
+            def run(policy):
+                result = boot(exe, temp, "auto", n, disk, frames, args.multiplier, scheduler=policy)
+                marker = struct.unpack_from("<4I", result[1], 0x26000)
+                require(marker == (0x52530001 + groups, n, 0x9821, n), f"{name} {policy}: {marker}")
+                return result
+            ref = run("serial")
+            for scheduler in ("parallel", "auto", "batch"):
+                tr, ram, stats = run(scheduler)
+                if tr != ref[0]:
+                    k = next(i for i, line in enumerate(tr) if line != ref[0][i])
+                    raise SystemExit(f"{name} {scheduler} {n} CPUs: trace differs at {k}: {tr[k]} vs {ref[0][k]}")
+                require(ram == ref[1], f"{name} {scheduler} {n} CPUs: memory differs")
+                tested = stats.get("batches", 0)
+                require((tested > 0) == (name != "overlap"), f"{name} {scheduler}: unexpected batches={tested}")
+                # A discarded trial can span two disjoint barrier words
+                # (2600c vs 26000) after the overlapping kernel has returned.
+                # Check that the actual data conflict was seen and no group committed.
+                if name == "overlap":
+                    require(stats.get("conflicts", 0) > 0, "data conflict was not detected")
+                if scheduler == "parallel":
+                    require(name == "overlap" or stats.get("parallel", 0) > 0, "no parallel trial")
+                    peak = max(peak, stats.get("peak", 0))
+            print(f"{name:8} {n} CPUs: {frames} frames and RAM match all 4 schedulers, {tested} batches", flush=True)
+    print("Maximum overlapping JIT calls:", peak)
+    if args.require_overlap:
+        require(peak > 1, "did not observe overlapping execution on this host")
+
+
 def suite(temp, exe, args):
     modes = args.mode or ["auto", "portable"]
     counts = args.cpus or [2, 4, 8]
     if any(m in ("hvf", "tso") for m in modes):
         exe = W["admit_vm"](temp, exe)
     frames = max(540, 320 + 2304 // args.multiplier)
+    if args.workers or args.require_overlap:
+        require(not args.mode and not args.states, "worker test uses the direct JIT only")
+        workers(temp, exe, counts, args)
+        return
     if args.states:
         for n in counts:
             state_test(exe, temp, modes, n, frames, args.multiplier)
@@ -230,6 +275,8 @@ def main():
     p.add_argument("--cpus", type=int, choices=(2,4,8), action="append")
     p.add_argument("--multiplier", type=int, choices=range(1,97), default=8, metavar="1-96")
     p.add_argument("--states", action="store_true", help="compare resume to uninterrupted execution")
+    p.add_argument("--workers", action="store_true", help="check parallel execution against serial traces")
+    p.add_argument("--require-overlap", action="store_true", help="also require simultaneous native calls")
     p.add_argument("--freedos", type=Path)
     p.add_argument("--elks", type=Path)
     args = p.parse_args()
