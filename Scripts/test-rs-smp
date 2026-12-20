@@ -44,14 +44,17 @@ def check_mp(ram, n):
     require(not any(ram[ROM+16+length:ROM+512]), "unexpected MP tail")
 
 
-def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)"):
+def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)",
+         action="physical", state=None, restore=None):
     env = dict(os.environ, NP2A_TEST_CPU=preset, NP2A_TEST_CPUS=str(n),
                NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
     with tempfile.TemporaryDirectory(dir=temp) as d:
         path = Path(d)
         (path / "np2a.ini").write_text("[NP2A]\n")
-        p = subprocess.run([exe, "pc9821", path, disk, "physical", "0", str(frames),
-                            str(multiplier), "44100"], env=env, cwd=path, capture_output=True, timeout=180)
+        cmd = [exe, "pc9821", path, disk, action, "0", str(frames), str(multiplier), "44100"]
+        if state:
+            cmd.append(state)
+        p = subprocess.run(cmd, env=env, cwd=path, capture_output=True, timeout=180)
     err = p.stderr.decode(errors="replace")
     require(not p.returncode and len(p.stdout) > RAM_SIZE,
             f"{disk.name} {mode} {n} CPUs: failed ({p.returncode})\n{err[-2048:]}")
@@ -60,7 +63,7 @@ def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)"):
     require(len(trace) == frames+1 and trace[-1].split()[:2] ==
             [b"memory", f"{zlib.crc32(ram):08x}".encode()], "truncated trace")
     s = {k: int(v) for k, v in re.findall(r"([a-z_]+)=(\d+)", err)}
-    actual = n if preset == "RS (IA-32)" else 1
+    actual = restore if restore else n if preset == "RS (IA-32)" else 1
     require(s.get("processors") == actual and s.get("jit") == (mode != "portable") and
             s.get("vm") == (mode in ("hvf", "tso")) and s.get("tso") == (mode == "tso") and
             not s["vm_errors"], "wrong backend or CPU count\n" + err)
@@ -113,12 +116,80 @@ def uniprocessor(before, after, label):
           "bytes differ in the MP table", flush=True)
 
 
+def damaged_states(temp, blob):
+    start = blob.index(b"RS-MP" + bytes(5))
+    size, = struct.unpack_from("<I", blob, start + 12)
+    end = start + 16 + size
+    damaged = bytearray(blob)
+    damaged[end - 1] ^= 1
+    duplicate = blob[:start] + blob[start:(end+15) & ~15] + blob[start:]
+    for name, data in (("checksum", damaged), ("duplicate", duplicate), ("truncated", blob[:end-1])):
+        target = temp / f"{name}.np2s"
+        target.write_bytes(data)
+        yield target
+
+
+def single_state(exe, temp, mode, n, frames, multiplier):
+    disk = temp / "alu.hdm"
+    disk.write_bytes(B["boot_image"]("alu"))
+    state = temp / "single.np2s"
+    boot(exe, temp, mode, 1, disk, frames, multiplier, action="save", state=state)
+    require(b"RS-MP" + bytes(5) not in state.read_bytes(), "MP section in single CPU state")
+    before = boot(exe, temp, mode, 1, disk, 84, multiplier, action="resume", state=state)
+    after = boot(exe, temp, mode, n, disk, 84, multiplier, action="resume", state=state, restore=1)
+    require(before[:2] == after[:2] and after[2]["online"] == 1,
+            "unexpected APs or memory after loading a single-CPU state")
+    print(f"resume   {mode:8} {n} → 1 CPU: 84 frames match", flush=True)
+
+
+def state_test(exe, temp, modes, n, frames, multiplier):
+    disk = temp / "live.hdm"
+    disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", ["-DMP_LIVE"]))
+    span = 84
+    full, goal, _ = boot(exe, temp, modes[0], n, disk, frames + span, multiplier)
+    state = temp / "running.np2s"
+    clean = boot(exe, temp, modes[0], n, disk, frames, multiplier, action="save", state=state)
+    initial = clean[1]
+    require(struct.unpack_from("<I", initial, 0x26000)[0] == SUCCESS and
+            initial[0x4f1:0x4f4] != initial[0x26028:0x2602b], "high-resolution timer failed to restart")
+    for damaged in damaged_states(temp, state.read_bytes()):
+        rejected = boot(exe, temp, modes[0], n, disk, frames, multiplier, action="reject", state=damaged)
+        require(rejected[:2] == clean[:2], f"boot changed after {damaged.name}")
+    print(f"reject   {modes[0]:8} {n} CPUs: checksum, duplicate and truncated, boot unchanged", flush=True)
+    reference = None
+    for mode in modes:
+        trace, ram, stats = boot(exe, temp, mode, 1, disk, span, multiplier, action="resume",
+                                 state=state, restore=n)
+        require(stats["online"] == (1 << n)-1 and stats["starts"] == n-1, "AP missing on resume")
+        require(struct.unpack_from("<I", ram, 0x26000)[0] == SUCCESS, "running guest failed")
+        for i in range(n):
+            count = 0x26100 + i*4
+            require(struct.unpack_from("<I", ram, count) > struct.unpack_from("<I", initial, count),
+                    f"CPU {i} did not advance on resume")
+        require(goal[0x26000:0x26500] == ram[0x26000:0x26500],
+                "CPU counters or timestamps differ from uninterrupted execution")
+        # Frame numbers and the framebuffer refresh on load belong to the
+        # host. The CPU and conventional RAM must have no discontinuity.
+        for k in range(span):
+            require(trace[k].split()[8:10] == full[k+frames].split()[8:10],
+                    f"CPU/RAM after restore differs at {k}: {trace[k]} vs {full[k+frames]}")
+        if reference is None:
+            reference = trace
+        require(reference == trace, f"{mode} trace after load differs")
+        print(f"resume   {mode:8} {n} CPUs: {span} frames match continuous CPU/RAM", flush=True)
+
+
 def suite(temp, exe, args):
     modes = args.mode or ["auto", "portable"]
     counts = args.cpus or [2, 4, 8]
     if any(m in ("hvf", "tso") for m in modes):
         exe = W["admit_vm"](temp, exe)
     frames = max(540, 320 + 2304 // args.multiplier)
+    if args.states:
+        for n in counts:
+            state_test(exe, temp, modes, n, frames, args.multiplier)
+            single_state(exe, temp, modes[0], n, frames, args.multiplier)
+        return
     for case, flags, validate in (("smp", [], smp), ("paging", ["-DMP_PAGES"], pages),
                                   ("mp-irq", ["-DMP_IRQ"], irq)):
         disk = temp / (case + ".hdm")
@@ -158,6 +229,7 @@ def main():
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
     p.add_argument("--cpus", type=int, choices=(2,4,8), action="append")
     p.add_argument("--multiplier", type=int, choices=range(1,97), default=8, metavar="1-96")
+    p.add_argument("--states", action="store_true", help="compare resume to uninterrupted execution")
     p.add_argument("--freedos", type=Path)
     p.add_argument("--elks", type=Path)
     args = p.parse_args()

@@ -232,6 +232,7 @@ int main(int argc, char **argv)
 		return result;
 	}
 	if (!strcmp(mode, "resume")) CHECK(api->state_load(argv[9]));
+	if (!strcmp(mode, "reject") && (argc != 10 || api->state_load(argv[9]) != NP2A_ERROR_FAILED)) return 1;
 
 	uint64_t samples = 0, started = 0;
 	for (int i = -warmup; i < frames; i++) {
@@ -373,7 +374,7 @@ int main(int argc, char **argv)
 		       (unsigned long long)api->emulated_time_ns(), progress[0]);
 	} else {
 		probe(-1);
-		if (!strcmp(mode, "physical")) probe(-2);
+		if (!strcmp(mode, "physical") || (cpus && argc == 10)) probe(-2);
 		if (!strcmp(mode, "save")) CHECK(api->state_save(argv[9]));
 	}
 	api->terminate();

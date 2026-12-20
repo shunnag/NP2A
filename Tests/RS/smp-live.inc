@@ -1,0 +1,89 @@
+/* NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+ * Keep a running 32-bit guest with per-CPU timers, stacks, SSE state
+ * and separate MSR banks across save, reset, load and backend changes.
+ */
+    mov ecx, ebp
+    mov ebx, 1
+    shl ebx, cl
+    dec ebx
+    mov edi, 0xbad00008
+    mov eax, cr0
+    and eax, -13
+    mov cr0, eax
+    mov eax, cr4
+    or eax, 0x200
+    mov cr4, eax
+    movd xmm0, esi
+    mov ecx, 0x175
+    mov eax, esi
+    xor edx, edx
+    wrmsr
+    push esi
+    lock bts dword ptr [0x26008], esi
+1:  cmp [0x26008], ebx
+    jne 1b
+    test esi, esi
+    jnz 2f
+    mov dx, 0x128
+    mov al, 2
+    out dx, al
+    in al, dx
+    cmp al, 0x82
+    jne bad
+    mov eax, [0x4f1]
+    mov [0x26028], eax
+2:  mov dword ptr [0xfee003e0], 0xb
+    mov dword ptr [0xfee00320], 0x20082
+    imul eax, esi, 227
+    add eax, 40009
+    mov [0x26200+esi*4], eax
+    mov [0xfee00380], eax
+body:
+    sti
+    hlt
+    cli
+    cmp [esp], esi
+    jne bad
+    movd eax, xmm0
+    cmp eax, esi
+    jne bad
+    rdmsr
+    cmp eax, esi
+    jne bad
+    test esi, esi
+    jnz 1f
+    cmp dword ptr [0x26100], 256
+    jb 1f
+    mov dx, 0x128
+    ja 2f
+    mov eax, [0x4f1]
+    cmp [0x26028], eax
+    jne bad
+    mov al, 3
+    out dx, al
+    mov dword ptr [0x26000], 0x52539821
+2:  in al, dx
+    cmp al, 0x83
+    jne bad
+1:  rdtsc
+    mov ebp, eax
+    push edx
+    sub eax, [0x26300+esi*4]
+    sbb edx, [0x26400+esi*4]
+    jc bad
+    pop edx
+    mov [0x26300+esi*4], ebp
+    mov [0x26400+esi*4], edx
+    inc dword ptr [0x26100+esi*4]
+    jmp body
+bad:
+    mov [0x26000], edi
+    mov [0x26024], esi
+    cli
+    hlt
+    jmp bad
+    .org 0x3d0
+timer:
+    lock inc dword ptr [0x26004]
+    mov dword ptr [0xfee000b0], 0
+    iretd

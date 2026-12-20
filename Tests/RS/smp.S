@@ -126,6 +126,8 @@ found:
 common:
 #if defined(MP_PAGES)
 #include "smp-paging.inc"
+#elif defined(MP_LIVE)
+#include "smp-live.inc"
 #elif defined(MP_IRQ)
 #include "smp-irq.inc"
 #else
