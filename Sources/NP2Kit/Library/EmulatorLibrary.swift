@@ -6,7 +6,7 @@
 
 import Foundation
 
-/// The files of NP2A under one base directory (Application Support/NP2A,
+/// The files of NP2A under one base directory (Application Support/NP2A-RS,
 /// inside the app's sandbox container):
 ///
 /// - np2a.ini: machine settings, written by the core: section [NP2A] for
@@ -26,7 +26,7 @@ public struct EmulatorLibrary: Sendable, Equatable {
 
     /// The default location in Application Support.
     public static func standard() -> EmulatorLibrary {
-        EmulatorLibrary(baseDirectory: URL.applicationSupportDirectory.appending(path: "NP2A", directoryHint: .isDirectory))
+        EmulatorLibrary(baseDirectory: URL.applicationSupportDirectory.appending(path: "NP2A-RS", directoryHint: .isDirectory))
     }
 
     public var romsDirectory: URL { baseDirectory.appending(path: "ROMs", directoryHint: .isDirectory) }

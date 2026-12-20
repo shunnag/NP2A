@@ -2149,7 +2149,7 @@ enum SelfTest {
         // unit has its own section (when the machine has one).
         let driveSettings = String(localized: "Drive Settings…")
         let items = allItems()
-        let helpTitle = String(localized: "NP2A Help")
+        let helpTitle = String(localized: "NP2A-RS Help")
         let help = items.first { $0.title == helpTitle }
         report["helpItem"] = help != nil
         if help == nil { failures.append("menus: no \(helpTitle) item") }

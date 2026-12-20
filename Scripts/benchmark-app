@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare signed NP2A apps in real time. Build out/NP2A.app with Scripts/build-mac --test first.
+"""Compare signed NP2A apps in real time. Build out/NP2A-RS.app with Scripts/build-mac --test first.
 
 Write tab-separated samples to stdout. Use only generated disks in temporary
 directories. Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -19,7 +19,7 @@ import tempfile
 
 BENCH = runpy.run_path(str(Path(__file__).resolve().with_name("benchmark-core")))
 ROOT = BENCH["ROOT"]
-CONTAINER = Path.home() / "Library/Containers/io.github.shunnag.NP2A/Data/tmp"
+CONTAINER = Path.home() / "Library/Containers/io.github.shunnag.NP2A.RS/Data/tmp"
 CASES = (("pc9821", "mixed"), ("pc9801", "mixed"), ("pc9821", "overlay"), ("pc9821", "score"))
 VIDEO = ("framesPublished", "uploads", "sharedFrames", "framesNotShown", "droppedPresents")
 AUDIO = ("underruns", "droppedFrames")
@@ -32,6 +32,10 @@ def reference(project, through):
         shutil.copytree(ROOT / folder, project / folder, ignore=shutil.ignore_patterns("xcuserdata"))
     for file in ("THIRD-PARTY-NOTICES.md", "Scripts/app-version", "Scripts/build-mac", "Scripts/gen-core-api"):
         shutil.copy2(ROOT / file, project / file)
+    # The reference manifest deliberately omits RS. Assert this in the
+    # isolated build too, without allowing a non-RS product in out/.
+    builder = project / "Scripts/build-mac"
+    builder.write_text(builder.read_text().replace("expected_rs=1", "expected_rs=0"))
     renderer = project / "Sources/NP2Kit/Presentation/MetalScreenRenderer.swift"
     source = renderer.read_text()
     switch = "shareFrames: device.hasUnifiedMemory"
@@ -39,7 +43,7 @@ def reference(project, through):
         raise SystemExit("Check the renderer's default upload path")
     renderer.write_text(source.replace(switch, "shareFrames: false"))
     subprocess.run(["Scripts/build-mac"], cwd=project, check=True, stdout=sys.stderr)
-    return project / "out/NP2A.app"
+    return project / "out/NP2A-RS.app"
 
 
 def measure(app, model, name, disk, version):
@@ -48,7 +52,7 @@ def measure(app, model, name, disk, version):
         image = base / (name + ".hdm")
         image.write_bytes(disk)
         output = base / "result"
-        command = [app / "Contents/MacOS/NP2A", "--selftest", output, "--playback-only", "--core", model,
+        command = [app / "Contents/MacOS/NP2A-RS", "--selftest", output, "--playback-only", "--core", model,
                    "--floppy", image, "--sample-rate", "96000", "--frames", "1800"]
         subprocess.run(command, check=True, stdout=sys.stderr, timeout=180)
         report = json.loads((output / "report.json").read_text())
@@ -72,7 +76,7 @@ def main():
                         help="keep performance patches through N in the reference (default none)")
     parser.add_argument("--repeat", type=int, default=3, help="alternating pairs per workload")
     args = parser.parse_args()
-    current = ROOT / "out/NP2A.app"
+    current = ROOT / "out/NP2A-RS.app"
     if args.repeat < 1 or args.baseline_through < 0 or args.baseline_through > max(
             int(p.name[:4]) for p in (ROOT / "Patches/NP2kai").glob("*-perf-*.patch")):
         parser.error("invalid repetition count or patch number")

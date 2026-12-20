@@ -5,11 +5,11 @@
 set -euo pipefail
 bundle_only=0
 if [[ "${1:-}" == --bundle-only ]]; then bundle_only=1; shift; fi
-if (( $# > 1 )); then echo "usage: Scripts/test-mac [--bundle-only] [NP2A.app]" >&2; exit 2; fi
-app="${1:-$(dirname "$0")/../out/NP2A.app}"
-binary="$app/Contents/MacOS/NP2A"
+if (( $# > 1 )); then echo "usage: Scripts/test-mac [--bundle-only] [NP2A-RS.app]" >&2; exit 2; fi
+app="${1:-$(dirname "$0")/../out/NP2A-RS.app}"
+binary="$app/Contents/MacOS/NP2A-RS"
 codesign --verify --strict --deep "$app"
-/usr/bin/python3 - "$app" "$(dirname "$0")/../App/Updates.plist" <<'PY'
+/usr/bin/python3 - "$app" <<'PY'
 import plistlib
 from pathlib import Path
 import subprocess
@@ -24,17 +24,16 @@ info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
 updates = {k: v for k, v in info.items() if k.startswith("SU")}
 framework = app / "Contents/Frameworks/Sparkle.framework"
 linked = "Sparkle.framework/" in subprocess.check_output(
-    ["otool", "-L", app / "Contents/MacOS/NP2A"], text=True)
+    ["otool", "-L", app / "Contents/MacOS/NP2A-RS"], text=True)
 services = entitlements.get("com.apple.security.temporary-exception.mach-lookup.global-name", [])
 if updates or linked or framework.exists() or services:
-    if info["NP2AVersion"].endswith("f"):
-        sys.exit("fmgen builds must not include an updater")
-    if not linked or not framework.is_dir() or updates != plistlib.loads(Path(sys.argv[2]).read_bytes()):
-        sys.exit("Incomplete Sparkle installation or unexpected feed configuration")
-    if sorted(services) != [info["CFBundleIdentifier"] + suffix for suffix in ("-spki", "-spks")]:
-        sys.exit("Incorrect sandbox permissions for the Sparkle installer")
-    if not (app / "Contents/Resources/Notices/Sparkle.txt").is_file():
-        sys.exit("Missing Sparkle notice")
+    sys.exit("The experimental app must not include a release updater")
+for key in ("app-sandbox", "cs.allow-jit", "hypervisor"):
+    if entitlements.get("com.apple.security." + key) is not True:
+        sys.exit("Missing NP2A-RS entitlement: " + key)
+suffix = ".fmgen" if info["NP2AVersion"].endswith("f") else ""
+if info["CFBundleIdentifier"] != "io.github.shunnag.NP2A.RS" + suffix or info["CFBundleExecutable"] != "NP2A-RS":
+    sys.exit("Wrong experimental bundle")
 if any(p.name.lower().endswith((".sf2", ".sf2.gz", ".sf3")) for p in app.rglob("*")):
     sys.exit("An instrument bank is bundled with the app")
 notice = app / "Contents/Resources/Notices/FluidR3_GM_GS.txt"

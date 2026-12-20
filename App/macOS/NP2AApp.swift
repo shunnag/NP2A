@@ -16,7 +16,7 @@ struct NP2AApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("NP2A", id: SceneID.main) {
+        Window("NP2A-RS", id: SceneID.main) {
             MainWindowView(model: delegate.model)
         }
         // Actual Size with the toolbar and the status bar; MainWindowView
@@ -29,7 +29,7 @@ struct NP2AApp: App {
             AppCommands(model: delegate.model)
         }
 
-        Window("NP2A Help", id: SceneID.help) {
+        Window("NP2A-RS Help", id: SceneID.help) {
             QuickStartView(model: delegate.model)
         }
         .defaultSize(width: 560, height: 580)

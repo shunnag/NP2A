@@ -14,7 +14,7 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
-            Button("About NP2A") { AboutPanel.show() }
+            Button("About NP2A-RS") { AboutPanel.show() }
             #if NP2A_SPARKLE
             if let updates = model.updates {
                 CheckForUpdatesButton(updates: updates)
@@ -183,7 +183,7 @@ struct AppCommands: Commands {
             }
         }
         CommandGroup(replacing: .help) {
-            Button("NP2A Help") { openWindow(id: SceneID.help) }
+            Button("NP2A-RS Help") { openWindow(id: SceneID.help) }
                 .keyboardShortcut("/", modifiers: [.command, .shift])
             Divider()
             Button("Acknowledgements") { openWindow(id: SceneID.acknowledgements) }

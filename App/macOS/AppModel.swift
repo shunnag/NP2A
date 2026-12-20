@@ -1935,7 +1935,7 @@ final class AppModel {
             return notice(String(localized: "Could Not Load the State"),
                           String(localized: "The state was saved with a Sound Blaster 16 board, which this build does not include. The machine was reset."))
         case .other(let title, let text):
-            return Notice(title: title.isEmpty ? String(localized: "NP2A") : title, message: text,
+            return Notice(title: title.isEmpty ? String(localized: "NP2A-RS") : title, message: text,
                           isError: message.level == .error)
         }
     }
@@ -2051,9 +2051,9 @@ final class AppModel {
 
     var windowTitle: String {
         if let name = session.floppies.first(where: { !$0.isEmpty })?.url?.deletingPathExtension().lastPathComponent {
-            return name
+            return "NP2A-RS — \(name)"
         }
-        return "NP2A"
+        return "NP2A-RS"
     }
 
     /// While the status bar is hidden (or in full screen): the notice, the
