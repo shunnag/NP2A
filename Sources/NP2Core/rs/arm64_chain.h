@@ -35,6 +35,7 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
                o->src == RS_IMM && (o->imm == 1 || (flat && !prior->writer && o->imm));
     if (k == RS_FLAG) return o->opcode == 0xfa || o->opcode == 0xfc || o->opcode == 0xfd;
+    if (k == RS_INT || k == RS_IRET) return path == RS_REAL && o->width == 2;
     if (rs_far_link(o)) return path == RS_REAL;
     if (rs_register_frame(o) || rs_call_reg(o)) return o->width == (flat ? 4 : 2);
     if (k == RS_LSEG && o->extra == RS_SS) return false;
@@ -87,7 +88,11 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
             if (pos.writer) flow->save[pos.writer - 1] = true;
             continue;
         }
-        bool far = rs_far_link(o);
+        bool far = rs_far_link(o) || k == RS_INT || k == RS_IRET;
+        if (k == RS_INT) {
+            flow->ram |= RS_LOW_IVT | rs_access(RS_SS, true);
+            flow->alias = true;
+        }
         bool call = k == RS_CALL || rs_call_reg(o) || (far && o->opcode == 0x9a);
         if (far && call) flow->ram |= RS_FAR_STACK;
         bool stack = far || call || k == RS_RET || k == RS_PUSH || k == RS_POP || k == RS_POPF;
@@ -349,6 +354,38 @@ static void chain_stack(Emit *e, const RSBlock *block, const RSOp *o,
     write_reg(e, RS_SP, width, r);
 }
 
+// INT and IRET always terminate a fragment. Validate all six bytes
+// before touching SP. Return the live CS:IP in w12. The CPU thread
+// materializes the last ALU writer and completes the INT frame before
+// looking up the first handler instruction. The low-IVT entry guard
+// certifies base zero and limit >= 03ffh for this whole chain.
+static void chain_interrupt(Emit *e, const RSBlock *block, const RSOp *o,
+                            SideExit *side, RSProgress *out)
+{
+    bool save = o->kind == RS_INT;
+    unsigned sp = RS_SP + 1;
+    extract(e, a, sp, 0, 16, false);
+    if (save) add(e, a, a, -6);
+    low_pointer(e, block, side, RS_SS, 6, save, false);
+    if (save) {
+        // Keep alias-dependent IVT latch order on the machine path.
+        unsigned index = o->imm * 4;
+        add(e, b, a, 5 - (int)index);
+        put(e, 0x7100001f | (9 << 10) | (b << 5)); // cmp w13, #9
+        guard_branch(e, side, CC);
+        access_reg(e, true, 4, a, frame, CHAIN_SLOT(interrupt));
+        access_reg(e, false, 4, a, ram, index);
+    } else {
+        access_reg(e, false, 4, a, ptr, 0);
+        access_reg(e, false, 2, b, ptr, 4);
+        access_reg(e, true, 4, b, frame, CHAIN_SLOT(interrupt));
+    }
+    access_reg(e, true, 4, sp, frame, CHAIN_SLOT(prev_sp));
+    out->prev = true;
+    add(e, r, sp, save ? -6 : 6);
+    write_reg(e, RS_SP, 2, r);
+}
+
 // Return the complete destination in w12. The caller commits CS
 // before looking up any linked successor, including ROM and aliases.
 static void chain_far(Emit *e, const RSBlock *block, const RSOp *o,
@@ -415,6 +452,10 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
     unsigned k = o->kind;
     out->size += o->len;
     out->count++;
+    if (k == RS_INT || k == RS_IRET) {
+        chain_interrupt(e, block, o, side, out);
+        return;
+    }
     if (rs_far_link(o)) {
         chain_far(e, block, o, side, out);
         return;

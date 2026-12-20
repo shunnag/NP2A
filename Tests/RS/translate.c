@@ -724,6 +724,73 @@ static void far_links(void)
     printf("CALL FAR and RETF: %u checks of live CS, IP and stack OK\n", cases);
 }
 
+// The emitted INT probe must see a changed IVT entry on every call.
+// It returns a span for the host to fill after computing lazy flags.
+// An overlap anywhere in the six bytes leaves SP untouched. The
+// preceding INC still completes, with its flags and clock charge.
+static void interrupt_frames(void)
+{
+    uint32_t saved_seed = seed;
+    uint8_t *ram = calloc(1, RS_LOW_SIZE);
+    assert(ram);
+    unsigned cases = 0;
+    for (unsigned v = 0; v <= 256; ++v) {
+        bool ret = v == 256;
+        uint8_t bytes[] = {0x40, ret ? 0xcf : 0xcd, (uint8_t)v};
+        unsigned n = ret ? 2 : 3;
+        RSBlock block = {.tag = 0x4321};
+        RSCode out;
+        rs_decode_block(&block, bytes, n, 0);
+        assert(!rs_lower_chain(&block, &out, RS_V86));
+        assert(rs_lower_chain(&block, &out, RS_REAL) && block.plan.count == 2);
+        assert(!!(block.plan.chain_ram & RS_LOW_IVT) != ret);
+        RSNative run = rs_host_publish(out.words, out.bytes);
+        assert(run);
+        for (unsigned i = 0; i < 256; ++i) {
+            unsigned index = (uint8_t)v * 4u;
+            int delta = (int)(i & 15) - 7;
+            unsigned off = (i & 48) == 0 ? index + delta :
+                           (i & 48) == 16 ? block.tag + delta :
+                           (i & 48) == 32 ? 0xfffbu + delta : next();
+            unsigned sp = (uint16_t)(off + (ret ? 0 : 6));
+            unsigned addr = (uint16_t)off;
+            bool overlaps = (addr + 5 >= block.tag && addr < block.tag + n) ||
+                            (addr + 5 >= index && addr < index + 4);
+            bool ok = ret ? sp <= 0xfffa : sp >= 6 && !overlaps;
+            uint32_t target = next();
+            uint16_t restore = (uint16_t)next();
+            memcpy(ram + (ret ? addr : index), &target, 4);
+            if (ret) memcpy(ram + addr + 4, &restore, 2);
+            RSChain x = {0};
+            x.ram = ram;
+            x.pc = block.tag;
+            x.interrupt = UINT32_MAX;
+            RSFrame *f = &x.frame;
+            unsigned carry = (i >> 6) & 1;
+            f->carry = carry;
+            f->r[RS_AX] = 0xfedc7fff;
+            f->r[RS_SP] = 0x88330000u | sp;
+            f->budget = 31;
+            run(&x);
+            RSProgress stop = rs_unpack(f->iterations);
+            assert(stop.count == 1u + ok && stop.prev == ok && stop.size == (ok ? n : 1));
+            assert(f->budget == 31 - block.op[0].cycles - (ok ? ret ? 22 : 57 : 0));
+            assert(f->r[RS_AX] == 0xfedc8000 && stop.writer == 1);
+            RSFlags flags = rs_exit_flags(&block, f, (RSFlags){carry | 2, 0}, stop.writer);
+            assert(flags.ov && (flags.low & 0xd5) == (0x94 | carry));
+            if (ok) {
+                assert(x.prev_sp == (0x88330000u | sp));
+                assert(f->taken == target && x.interrupt == (ret ? restore : addr));
+            } else assert(x.interrupt == UINT32_MAX);
+            assert(f->r[RS_SP] == (0x88330000u | (uint16_t)(sp + (ok ? ret ? 6 : -6 : 0))));
+            cases++;
+        }
+    }
+    free(ram);
+    seed = saved_seed;
+    printf("INT and IRET: %u live vectors, flags, frame and alias checks OK\n", cases);
+}
+
 // A register-indirect near call pushes the return IP while observing
 // the old target (even SP). If the stack is not directly writable, or
 // aliases the call, stop before changing it or charging the instruction.
@@ -1262,6 +1329,7 @@ int main(int argc, char **argv)
     register_calls();
     register_frames();
     far_links();
+    interrupt_frames();
     flat_protected();
     local_id();
     flat_hma();

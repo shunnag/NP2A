@@ -43,7 +43,7 @@ static inline bool rs_far_link(const RSOp *o)
     return o->kind == RS_FRAME && o->width == 2 &&
            (o->opcode == 0x9a || o->opcode == 0xcb || o->opcode == 0xca);
 }
-enum { RS_FAR_STACK = 16 };
+enum { RS_FAR_STACK = 16, RS_LOW_IVT = 32 };
 enum { RS_LOW_SIZE = 0xa0000, RS_DF_KEEP = 0, RS_DF_CLEAR, RS_DF_SET };
 typedef struct {
     RSFrame frame;
@@ -52,6 +52,7 @@ typedef struct {
     uint32_t base[6];
     uint16_t selector[6];
     uint32_t pc, push_flags, prev_sp, recorded;
+    uint32_t interrupt; // validated frame offset (INT) or restored FLAGS (IRET)
     uint32_t hma; // 0x100000 only when both unpaged HMA banks are live RAM
     uint32_t banks; // complete 64 KiB banks between 110000h and F00000h
     const uint32_t *devices;

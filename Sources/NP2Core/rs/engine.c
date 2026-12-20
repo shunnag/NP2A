@@ -99,29 +99,22 @@ static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
 // machine, as well as every gate in protected mode (including V86).
 static inline Result software_interrupt(RSRun *s, const RSOp *o, uint32_t next)
 {
-#if defined(ENABLE_TRAP)
-    return ASSIST;
-#else
-    if (!rs_runtime.jit || CPU_STAT_PM || CPU_STAT_SS32 || CPU_TRAP ||
-        CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_SP < 6) return ASSIST;
+    if (!rs_runtime.jit || CPU_STAT_PM || CPU_STAT_SS32 ||
+        !rs_direct_interrupts() || CPU_SP < 6) return ASSIST;
     uint32_t index = o->imm * 4, address = CPU_IDTR_BASE + index;
     uint32_t sp = CPU_SP - 6, frame = SS_BASE + sp;
     if (index + 3 > CPU_IDTR_LIMIT || address > CPU_MEMWRITEMAX - 4 ||
         frame > CPU_MEMWRITEMAX - 6 || !rs_real_span(RS_SS, sp, 6) ||
         aliases(mem + frame, 6, mem + address, 4)) return ASSIST;
     uint32_t target = rs_read(mem + address, 4);
-    uint16_t flags = (CPU_FLAG & 0xf700u) | (uint8_t)s->f.low | (s->f.ov ? O_FLAG : 0) | 2;
     CPU_SET_PREV_ESP();
-    rs_write(mem + frame + 4, 2, flags);
-    rs_write(mem + frame + 2, 2, CPU_CS);
-    rs_write(mem + frame, 2, next);
+    rs_save_interrupt(frame, (uint16_t)next, CPU_FLAG, s->f);
     CPU_SP = (uint16_t)sp;
     CPU_EFLAG &= ~(T_FLAG | I_FLAG | AC_FLAG | RF_FLAG);
     LOAD_SEGREG(RS_CS, (uint16_t)(target >> 16));
     CPU_CLEAR_PREV_ESP();
     s->pc = (uint16_t)target;
     return END;
-#endif
 }
 
 // IRET in real mode or a normal V86 DOS interrupt handler. Read the

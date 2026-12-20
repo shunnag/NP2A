@@ -196,6 +196,25 @@ static inline bool rs_call_stack(unsigned sw, uint32_t last)
            !!ss->d == (sw == 4) && last <= ss->u.seg.limit;
 }
 
+static inline bool rs_direct_interrupts(void)
+{
+#if defined(ENABLE_TRAP)
+    return false;
+#else
+    return !CPU_TRAP && !CPU_STAT_BP && !CPU_STAT_BP_EVENT;
+#endif
+}
+
+// Real-mode software interrupt frame, on a validated ordinary RAM
+// span disjoint from its IVT entry. Use the flags at the INT itself.
+static inline void rs_save_interrupt(uint32_t frame, uint16_t ip, uint32_t flags, RSFlags f)
+{
+    uint16_t saved = (flags & 0xf700u) | (uint8_t)f.low | (f.ov ? O_FLAG : 0) | 2;
+    rs_write(mem + frame + 4, 2, saved);
+    rs_write(mem + frame + 2, 2, CPU_CS);
+    rs_write(mem + frame, 2, ip);
+}
+
 // V86 with restricted IOPL requires VME or #GP *before* touching SS.
 static inline bool rs_direct_flags(void)
 {

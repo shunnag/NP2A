@@ -73,7 +73,10 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     x.ram = flat ? flat_pages(path) : path == RS_V86 ? v86_pages() : mem;
     if (!flat && !x.ram) return false;
     x.blocked = !x.ram ? RS_ALL_DATA : flat ? rs_flat_blocked(&CPU_STATSAVE.cpu_stat) : 0;
-    if (path == RS_REAL && !rs_call_stack(2, UINT16_MAX)) x.blocked |= RS_FAR_STACK;
+    if (path == RS_REAL) {
+        if (!rs_call_stack(2, UINT16_MAX)) x.blocked |= RS_FAR_STACK;
+        if (!rs_direct_interrupts() || CPU_IDTR_BASE || CPU_IDTR_LIMIT < 1023) x.blocked |= RS_LOW_IVT;
+    }
     if (x.blocked & b->plan.chain_ram) return false;
     if (path == RS_FLAT) {
         // Never retain a mapping across a device instruction or an A20
@@ -157,13 +160,19 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         if (o->kind == RS_RET || o->kind == RS_INDIRECT || rs_call_reg(o)) {
             pc = s->taken;
             if (!flat && o->kind == RS_RET) b->return_hint = CS_BASE + pc;
-        } else if (rs_far_link(o)) {
+        } else if (rs_far_link(o) || o->kind == RS_INT || o->kind == RS_IRET) {
+            if (o->kind == RS_INT) {
+                rs_save_interrupt(x.interrupt, (uint16_t)pc, flags, f);
+                flags &= ~(T_FLAG | I_FLAG | AC_FLAG | RF_FLAG);
+                CPU_EFLAG &= ~(T_FLAG | I_FLAG | AC_FLAG | RF_FLAG);
+            }
             uint16_t cs = (uint16_t)(s->taken >> 16);
             LOAD_SEGREG(RS_CS, cs);
             x.selector[RS_CS] = cs;
             x.base[RS_CS] = CS_BASE;
             pc = (uint16_t)s->taken;
             request = NULL; // any pending region was relative to the old CS
+            if (o->kind == RS_IRET) break; // restore FLAGS and reschedule below
         } else if (o->kind >= RS_JMP && o->kind <= RS_JCXZ) {
             uint32_t cmask = o->mode & RS_AS32 ? UINT32_MAX : UINT16_MAX;
             uint32_t cx = s->r[RS_CX] & cmask;
@@ -211,6 +220,10 @@ follow:
     CPU_EIP = pc;
     rs_set_context(o, true);
     if (o->kind == RS_POPF) rs_finish_popf(o->width, s->taken);
+    if (o->kind == RS_IRET) {
+        set_eflags(x.interrupt, I_FLAG | IOPL_FLAG);
+        IRQCHECKTERM();
+    }
     rs_runtime.runs += runs;
     rs_runtime.iterations += runs;
     rs_runtime.links += runs - 1;
