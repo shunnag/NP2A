@@ -5,6 +5,7 @@
 .intel_syntax noprefix
 .text
 .code16
+start:
     cli
     cld
     xor ax, ax
@@ -154,6 +155,8 @@ found:
 common:
 #if defined(MP_PAGES)
 #include "smp-paging.inc"
+#elif defined(MP_TRACE)
+#include "smp-trace.inc"
 #elif defined(MP_CAS)
 #include "smp-cas.inc"
 #elif defined(MP_WAIT)
