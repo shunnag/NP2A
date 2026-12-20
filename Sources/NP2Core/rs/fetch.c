@@ -1,0 +1,65 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#include "machine.h"
+
+// These are read-only views of the caches invalidated by NP2A's paging
+// and memory bus patches. The RS code cache never holds a host page.
+extern struct codefetch_cache_entry {
+    uint32_t lpage;
+    int ucrw;
+    uint8_t *host_page;
+} codefetch_cache;
+extern const unsigned int *const memp_hma_map;
+
+static inline const uint8_t *window(uint32_t a)
+{
+    if (CPU_STAT_PM && CPU_STAT_PAGING) {
+        if (!codefetch_cache.host_page ||
+            (a & ~CPU_PAGE_MASK) != codefetch_cache.lpage ||
+            codefetch_cache.ucrw != (CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE)) return NULL;
+        return codefetch_cache.host_page + (a & CPU_PAGE_MASK);
+    }
+    if (a < CPU_MEMREADMAX) return mem + a;
+    if (a < 0xf8000 || a >= USE_HIMEM || (a & CPU_ADRSMASK) != a) return NULL;
+    if (a < 0x100000) return mem + a + (CPU_ITFBANK ? VRAM_STEP : 0);
+    return *memp_hma_map ? mem + a : NULL;
+}
+
+const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size)
+{
+    uint32_t a = CS_BASE + pc;
+    unsigned n = CPU_PAGE_SIZE - (a & CPU_PAGE_MASK);
+    uint32_t limit = CPU_STAT_PM ? CPU_STAT_CS_LIMIT : UINT32_MAX;
+    if (!CPU_STATSAVE.cpu_inst_default.op_32 && limit > 0xffff) limit = 0xffff;
+    if (pc > limit) return NULL;
+    if (limit - pc < n - 1) n = limit - pc + 1;
+    *size = n;
+    return window(a);
+}
+
+// Callers on a device, a split fetch or a cold translation must execute
+// one real bus transaction in the precise form requested by the helper.
+// Check the complete width without unsigned underflow on tiny segments.
+static inline uint32_t fetch(uint32_t pc, unsigned w)
+{
+    if (CPU_STAT_PM && (pc > CPU_STAT_CS_LIMIT || CPU_STAT_CS_LIMIT - pc < w - 1)) {
+        EXCEPTION(GP_EXCEPTION, 0);
+        return 0;
+    }
+    uint32_t a = CS_BASE + pc;
+    if ((a & CPU_PAGE_MASK) <= CPU_PAGE_SIZE - w) {
+        const uint8_t *p = window(a);
+        if (p) return rs_read(p, w);
+    }
+    if (CPU_STAT_PM && CPU_STAT_PAGING) {
+        int access = CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE;
+        if (w == 4) return cpu_lmemoryread_d_codefetch(a, access);
+        if (w == 2) return cpu_lmemoryread_w_codefetch(a, access);
+        return cpu_lmemoryread_codefetch(a, access);
+    }
+    if (w == 4) return cpu_memoryread_d_codefetch(a);
+    if (w == 2) return cpu_memoryread_w_codefetch(a);
+    return cpu_memoryread_codefetch(a);
+}
+PF_UINT8 MEMCALL cpu_codefetch(UINT32 offset) { return fetch(offset, 1); }
+PF_UINT16 MEMCALL cpu_codefetch_w(UINT32 offset) { return fetch(offset, 2); }
+PF_UINT32 MEMCALL cpu_codefetch_d(UINT32 offset) { return fetch(offset, 4); }

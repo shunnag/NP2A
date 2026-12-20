@@ -15,6 +15,9 @@ import PackageDescription
 // ymfm-fix is the default for both machines. Opt into cisc's separately
 // licensed fmgen at build time to offer it as a second OPN synthesizer.
 let withFmgen = Context.environment["NP2A_FMGEN"] == "1"
+// The NP2A-RS branch replaces only the PC-9821 dispatcher. Reference
+// builds intentionally omit the new engine, HVF and its compile flag.
+let withRS = Context.environment["NP2A_RS"] != "0"
 
 // The Sound Blaster 16 emulation (CT1741 DSP, CT1745 mixer and the SB16
 // board) is compiled unless the package is built with NP2A_SB16=0, which
@@ -971,6 +974,8 @@ let coreAPIHeaderPath = "../NP2CoreAPI/include"
 // linker merges across objects. unsafeFlags are accepted because the
 // package is used as a root or local package only.
 func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
+    let rs = core.variant == "ia32" && withRS
+    let cpuSources = rs ? core.sources.filter { $0 != "i386c/ia32/cpu.c" } : core.sources
     let entry: [CSetting] = [
         .headerSearchPath(coreAPIHeaderPath),
         .define("NP2A_CORE_ENTRY", to: core.entry),
@@ -995,19 +1000,20 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
         dependencies: withMIDI ? [.product(name: "NeiroCore", package: "NeiroKit")] : [],
         path: path,
         exclude: upstreamSubmodules,
-        sources: (upstreamSources + core.sources).map(corePath)
+        sources: (upstreamSources + cpuSources).map(corePath)
+            + (rs ? ["rs"] : [])
             + ymfmSources
             + (withFmgen ? fmgenSources.map(corePath) : [])
             + (withSB16 ? sb16Sources.map(corePath) : [])
             + ["port"],
         publicHeadersPath: "include",
-        cSettings: coreCSettings(core) + entry + isolation,
+        cSettings: coreCSettings(core) + entry + isolation + (rs ? [.define("NP2A_RS")] : []),
         cxxSettings: coreCXXSettings(core) + entryCXX + isolationCXX,
         linkerSettings: [
             .linkedFramework("CoreFoundation"),
             .linkedFramework("CoreGraphics"),
             .linkedFramework("CoreText"),
-        ]
+        ] + (rs ? [.linkedFramework("Hypervisor", .when(platforms: [.macOS]))] : [])
     )
 }
 
