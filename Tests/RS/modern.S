@@ -81,6 +81,8 @@ start:
 #include "text.inc"
 #elif defined(TEXTFAULT)
 #include "text-fault.inc"
+#elif defined(COLDREGIONS) || defined(NULLREGIONS)
+#include "cold.inc"
 #elif defined(REGIONS) || defined(PGREGIONS)
 #include "region.inc"
 #elif defined(PORTS)
@@ -1146,7 +1148,23 @@ failed:
     mov [0x26000], edi
 1:  hlt
     jmp 1b
-#if defined(CVT)
+#if defined(NULLREGIONS)
+    .org 0x300
+    push eax
+    mov ax, 16
+    mov ds, ax
+    pop eax
+    cmp ecx, 8192
+    jne failed
+    cmp dword ptr [esp], 0
+    jne failed
+    .byte 0x81, 0x7c, 0x24, 4
+    .long 0x1fc00 + (load - start)
+    jne failed
+    inc dword ptr [esi+4]
+    add esp, 4
+    iretd
+#elif defined(CVT)
     .org 0x3b0
     inc esi
     cmp esi, 1

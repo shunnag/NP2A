@@ -43,6 +43,24 @@ static void reference(State *s, unsigned groups, const char *name)
             mem[1] += a;
             mem[3] = d;
         }
+    } else if (!strcmp(name, "graph")) {
+        while (n--) {
+            a = (a + b) ^ d;
+            if (a >> 31) {
+                d += 0x8a3e72d1u;
+                result += a + (d < 0x8a3e72d1u);
+                b ^= d;
+                a += result + (b < 0x32cdd351u);
+                b -= 0x32cdd351u;
+            } else {
+                d ^= a;
+                b += 4*d + 147;
+                result += b;
+                a ^= result;
+            }
+            d += a;
+            b ^= result;
+        }
     } else if (!strcmp(name, "table")) {
         while (n--) {
             a += 0x17860598;

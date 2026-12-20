@@ -157,7 +157,27 @@ enter:
 #endif
     jmp kernel
 kernel:
-#if defined(MP_EDGE)
+#if defined(MP_GRAPH)
+    /* This is a diamond, not a single trace with a short skip.
+       Deadlines may land anywhere, including between carry users. */
+    add eax, ebx
+    xor eax, edx
+    jns 1f
+    add edx, 0x8a3e72d1
+    adc edi, eax
+    xor ebx, edx
+    sub ebx, 0x32cdd351
+    adc eax, edi
+    jmp 2f
+1:  xor edx, eax
+    lea ebx, [ebx+edx*4+147]
+    add edi, ebx
+    xor eax, edi
+2:  add edx, eax
+    xor ebx, edi
+    sub ecx, 1
+    jnz kernel
+#elif defined(MP_EDGE)
     /* The next page just beyond each first page is written by
        the following CPU. The final partial quantum must see the
        same value as the serial scheduler when EDI reaches 1024. */

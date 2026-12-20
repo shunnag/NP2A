@@ -440,7 +440,7 @@ bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
         bind(e, jump, done);
     }
     if (e->failed) return false;
-    block->plan = (RSPlan){.path = path, .count = pos.count, .size = pos.size,
+    block->plan = (RSPlan){.path = path, .chain_ram = flow.ram, .count = pos.count, .size = pos.size,
                            .minimum = clocks + extra - last->cycles + 1, .requires_if = flow.requires_if};
     out->bytes = 4 * e->n;
     return true;

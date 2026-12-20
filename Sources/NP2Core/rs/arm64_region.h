@@ -420,7 +420,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     uint32_t high = 0;
     g->low = UINT32_MAX;
     g->path = blocks[0]->plan.path;
-    g->padding = false;
+    g->padding = g->ram = false;
     bool shadow = false;
     for (unsigned j = 0; j < n; ++j) {
         const RSBlock *block = blocks[j];
@@ -430,6 +430,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         chain_flow(block, &node->flow, g->path);
         if (node->flow.count != block->plan.count) return false;
         writes |= node->flow.writes;
+        g->ram |= node->flow.ram;
         if (block->tag < g->low) g->low = block->tag;
         node->first = ops + 1;
         unsigned size = 0, clocks = 0;
