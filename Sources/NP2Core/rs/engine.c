@@ -14,181 +14,179 @@ static inline bool aliases(const uint8_t *p, unsigned w, const uint8_t *code, un
     return (uintptr_t)p - (uintptr_t)code < n || (uintptr_t)code - (uintptr_t)p < w;
 }
 
-static bool stack(const RSOp *op, uint32_t next, const uint8_t *code, unsigned size, bool step)
+// Keep the instruction pointer, ALU flags and ordinary clock charges
+// local until an instruction can actually leave the block. VRAM wait
+// states still go straight to the bus clock. A rejected access always
+// resumes at the start of the current instruction, with no charge for it.
+typedef struct {
+    uint32_t pc;
+    int cycles;
+    RSFlags f;
+} RSRun;
+
+typedef enum { MORE, END, ASSIST, PROTECTION } Result;
+
+static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
+                           const uint8_t *code, unsigned size)
 {
-    unsigned w = op->width, sw = CPU_STAT_SS32 ? 4 : 2;
-    bool load = op->kind == RS_POP || op->kind == RS_RET;
-    if (op->extra && CPU_STAT_PM) { rs_assist(op, step); return false; }
-    bool call = op->kind == RS_CALL, ret = op->kind == RS_RET;
+    unsigned w = o->width, sw = CPU_STAT_SS32 ? 4 : 2;
+    unsigned k = o->kind;
+    bool load = k == RS_POP || k == RS_RET;
+    if ((o->extra && CPU_STAT_PM) || (k == RS_POP && o->dst == RS_SP)) return ASSIST;
     uint32_t sp = rs_get(RS_SP, sw);
     if (!load) sp = (sp - w) & rs_mask(sw);
+    if (k == RS_CALL && ((next + o->imm) & rs_mask(w)) > CPU_STAT_CS_LIMIT)
+        return ASSIST;
+    if (k == RS_RET && CPU_STAT_CS_LIMIT < rs_mask(w) && !CPU_STAT_PM &&
+        SS_BASE + sp > CPU_MEMWRITEMAX - w) return ASSIST;
     uint8_t *p = rs_operand(RS_SS, sp, w, !load, false);
-    if (!p || (op->kind == RS_POP && op->dst == RS_SP)) {
-        rs_assist(op, step);
-        return false;
-    }
+    if (!p) return ASSIST;
+    Result status = MORE;
     if (load) {
         uint32_t v = rs_read(p, w);
-        if (ret) {
-            if (v > CPU_STAT_CS_LIMIT) { rs_assist(op, step); return false; }
+        if (k == RS_RET) {
+            if (v > CPU_STAT_CS_LIMIT) return ASSIST;
             next = v;
-        } else if (op->extra) {
-            CPU_PREV_ESP = CPU_ESP;
-            CPU_CLEAR_PREV_ESP();
-            LOAD_SEGREG(op->extra - 1, (uint16_t)v);
-        } else rs_put(op->dst, w, v);
-        sp += w + (ret ? op->imm : 0);
+            status = END;
+        } else if (o->extra) {
+            LOAD_SEGREG(o->extra - 1, (uint16_t)v);
+        } else rs_put(o->dst, w, v);
+        sp += w + (k == RS_RET ? o->imm : 0);
     } else {
         uint32_t v;
-        if (call) {
+        if (k == RS_CALL) {
             v = next;
-            next = (v + op->imm) & rs_mask(w);
-            if (next > CPU_STAT_CS_LIMIT) { rs_assist(op, step); return false; }
-        } else if (op->extra == RS_STACK_FLAGS) {
-            v = w == 2 ? ((REAL_FLAGREG & ALL_FLAG) | 2) :
-                         ((REAL_EFLAGREG & ~(RF_FLAG | VM_FLAG) & ALL_EFLAG) | 2);
-        } else if (op->extra) v = CPU_REGS_SREG(op->extra - 1);
-        else v = op->src == RS_IMM ? op->imm : rs_get(op->src, w);
+            next = (next + o->imm) & rs_mask(w);
+            status = END;
+        } else if (o->extra == RS_STACK_FLAGS) {
+            v = (CPU_EFLAG & ~((uint32_t)O_FLAG | 255u)) | s->f.low | (s->f.ov ? O_FLAG : 0);
+            v = (v & (w == 2 ? ALL_FLAG : (ALL_EFLAG & ~(RF_FLAG | VM_FLAG)))) | 2;
+        } else if (o->extra) v = CPU_REGS_SREG(o->extra - 1);
+        else v = o->src == RS_IMM ? o->imm : rs_get(o->src, w);
         rs_write(p, w, v);
+        if (aliases(p, w, code, size)) status = END;
     }
-    if (ret || call) {
+    if (k == RS_RET || k == RS_CALL || (load && o->extra)) {
         CPU_PREV_ESP = CPU_ESP;
         CPU_CLEAR_PREV_ESP();
     }
     rs_put(RS_SP, sw, sp);
-    CPU_WORKCLOCK(op->cycles);
-    CPU_EIP = next;
-    return !(call || ret || (!load && aliases(p, w, code, size)));
+    s->pc = next;
+    return status;
 }
 
-static void branch(const RSOp *op, uint32_t next, RSFlags f)
+static inline Result branch(RSRun *s, const RSOp *o, uint32_t next)
 {
-    unsigned aw = op->mode & RS_AS32 ? 4 : 2;
+    unsigned aw = o->mode & RS_AS32 ? 4 : 2;
     uint32_t cx = rs_get(RS_CX, aw);
     bool taken = true;
-    if (op->kind == RS_JCC) taken = rs_condition(op->cc, f);
-    if (op->kind == RS_JCXZ) taken = cx == 0;
-    if (op->kind == RS_LOOP)
-        taken = cx != 1 && (op->cc == 2 || !!(f.low & RS_ZF) == op->cc);
-    CPU_EIP = next;
-    CPU_WORKCLOCK((int)(taken ? rs_branch_cost(op) : op->cycles));
+    if (o->kind == RS_JCC) taken = rs_condition(o->cc, s->f);
+    if (o->kind == RS_JCXZ) taken = cx == 0;
+    if (o->kind == RS_LOOP)
+        taken = cx != 1 && (o->cc == 2 || !!(s->f.low & RS_ZF) == o->cc);
+    s->pc = next;
     if (taken) {
-        uint32_t target = (next + op->imm) & rs_ip_mask(op->mode);
-        if (target > CPU_STAT_CS_LIMIT) EXCEPTION(GP_EXCEPTION, 0);
-        CPU_EIP = target;
+        s->cycles += (int)rs_branch_cost(o) - o->cycles;
+        uint32_t target = (next + o->imm) & rs_ip_mask(o->mode);
+        if (target > CPU_STAT_CS_LIMIT) return PROTECTION;
+        s->pc = target;
     }
-    if (op->kind == RS_LOOP) rs_put(RS_CX, aw, cx - 1);
+    if (o->kind == RS_LOOP) rs_put(RS_CX, aw, cx - 1);
+    return END;
 }
 
-static bool control(const RSOp *op, uint32_t next, const uint8_t *code, unsigned size, bool step)
+static inline Result control(RSRun *s, const RSOp *o, uint32_t next,
+                             const uint8_t *code, unsigned size)
 {
-    unsigned w = op->width, seg = op->extra;
+    unsigned w = o->width, seg = o->extra;
     bool store = false;
     uint8_t *p = NULL;
-    if (op->kind == RS_FLAG) {
-        switch (op->opcode) {
-        case 0xf5: CPU_FLAGL ^= RS_CF; break;
-        case 0xf8: CPU_FLAGL &= ~RS_CF; break;
-        case 0xf9: CPU_FLAGL |= RS_CF; break;
+    if (o->kind == RS_FLAG) {
+        switch (o->opcode) {
+        case 0xf5: s->f.low ^= RS_CF; break;
+        case 0xf8: s->f.low &= ~RS_CF; break;
+        case 0xf9: s->f.low |= RS_CF; break;
         case 0xfc: CPU_FLAG &= ~D_FLAG; break;
         case 0xfd: CPU_FLAG |= D_FLAG; break;
-        case 0x9e: CPU_FLAGL = (CPU_AH & SZAPC_FLAG) | 2; break;
-        case 0x9f: CPU_AH = (CPU_FLAGL & SZAPC_FLAG) | 2; break;
+        case 0x9e: s->f.low = (CPU_AH & SZAPC_FLAG) | 2; break;
+        case 0x9f: CPU_AH = (s->f.low & SZAPC_FLAG) | 2; break;
         }
-    } else if (op->kind == RS_LFAR) {
-        uint32_t linear = CPU_STAT_SREGBASE(op->seg) + rs_offset(op);
-        if (CPU_STAT_PM || linear > CPU_MEMWRITEMAX - w - 2) goto slow;
+    } else if (o->kind == RS_LFAR) {
+        uint32_t linear = CPU_STAT_SREGBASE(o->seg) + rs_offset(o);
+        if (CPU_STAT_PM || linear > CPU_MEMWRITEMAX - w - 2) return ASSIST;
         uint32_t value = rs_read(mem + linear, w);
         uint16_t selector = rs_read(mem + linear + w, 2);
         LOAD_SEGREG(seg, selector);
-        rs_put(op->dst, w, value);
+        rs_put(o->dst, w, value);
     } else {
-        if (op->kind == RS_LSEG && CPU_STAT_PM) goto slow;
-        store = op->dst == RS_MEM;
-        if (rs_memory(op)) {
-            p = rs_operand(op->seg, rs_offset(op), w, store, false);
-            if (!p) goto slow;
+        if (o->kind == RS_LSEG && CPU_STAT_PM) return ASSIST;
+        store = o->dst == RS_MEM;
+        if (rs_memory(o)) {
+            p = rs_operand(o->seg, rs_offset(o), w, store, false);
+            if (!p) return ASSIST;
         }
-        if (op->kind == RS_SSEG) {
+        if (o->kind == RS_SSEG) {
             uint16_t value = CPU_REGS_SREG(seg);
             if (store) rs_write(p, w, value);
-            else rs_put(op->dst, w, value);
+            else rs_put(o->dst, w, value);
         } else {
-            uint32_t v = p ? rs_read(p, w) : rs_get(op->src, w);
-            if (op->kind == RS_INDIRECT) {
-                CPU_WORKCLOCK(op->cycles);
-                CPU_EIP = next;
-                if (v > CPU_STAT_CS_LIMIT) EXCEPTION(GP_EXCEPTION, 0);
-                CPU_EIP = v;
-                return false;
+            uint32_t v = p ? rs_read(p, w) : rs_get(o->src, w);
+            if (o->kind == RS_INDIRECT) {
+                s->pc = next;
+                if (v > CPU_STAT_CS_LIMIT) return PROTECTION;
+                s->pc = v;
+                return END;
             }
             LOAD_SEGREG(seg, (uint16_t)v);
         }
     }
-    CPU_WORKCLOCK(op->cycles);
-    CPU_EIP = next;
-    return !(store && aliases(p, w, code, size));
-slow:
-    rs_assist(op, step);
-    return false;
+    s->pc = next;
+    return store && aliases(p, w, code, size) ? END : MORE;
 }
 
-// Return true only if it is safe to continue in the same decoded block.
-// A rejected data operand is retried by its original bus operation with
-// no speculative access, no register writes and no double cycle charge.
-static inline bool scalar(const RSOp *op, const uint8_t *code, unsigned size, bool step)
+static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
+                            const uint8_t *code, unsigned size)
 {
-    unsigned k = op->kind, w = op->width;
-    uint32_t next = (CPU_PREV_EIP + op->len) & rs_ip_mask(rs_defaults());
-    rs_set_context(op, true);
-    RSFlags f = { CPU_FLAGL, CPU_OV };
-    if ((k >= RS_LSEG && k <= RS_FLAG) || k == RS_INDIRECT)
-        return control(op, next, code, size, step);
-    if (k >= RS_JMP) {
-        branch(op, next, f);
-        return false;
+    unsigned k = o->kind, w = o->width;
+    if (k >= RS_PUSH) {
+        if ((k >= RS_LSEG && k <= RS_FLAG) || k == RS_INDIRECT)
+            return control(s, o, next, code, size);
+        if (k >= RS_JMP) return branch(s, o, next);
+        return stack(s, o, next, code, size);
     }
-    if (k >= RS_PUSH) return stack(op, next, code, size, step);
-
-    unsigned src_width = rs_src_width(op);
-    bool write = rs_stores(op);
+    unsigned sw = rs_src_width(o);
+    bool write = rs_stores(o);
     uint8_t *p = NULL;
-    if (rs_memory(op)) {
-        unsigned width = op->src == RS_MEM ? src_width : w;
-        p = rs_operand(op->seg, rs_offset(op), width, write, write && k != RS_MOV && k != RS_SET);
-        if (!p) {
-            rs_assist(op, step);
-            return false;
-        }
+    if (rs_memory(o)) {
+        unsigned width = o->src == RS_MEM ? sw : w;
+        p = rs_operand(o->seg, rs_offset(o), width, write, write && k != RS_MOV && k != RS_SET);
+        if (!p) return ASSIST;
     }
-    CPU_WORKCLOCK(op->cycles);
-    CPU_EIP = next;
+    s->pc = next;
     uint32_t a = 0, b = 0, r;
     if (k != RS_MOV && k != RS_SET && k != RS_MOVSX && k != RS_MOVZX && k != RS_LEA)
-        a = op->dst == RS_MEM ? rs_read(p, w) : rs_get(op->dst, w);
-    if (op->src < 8) b = rs_get(op->src, src_width);
-    else if (op->src == RS_MEM) b = rs_read(p, src_width);
-    else if (op->src == RS_IMM) b = op->imm;
+        a = o->dst == RS_MEM ? rs_read(p, w) : rs_get(o->dst, w);
+    if (o->src < 8) b = rs_get(o->src, sw);
+    else if (o->src == RS_MEM) b = rs_read(p, sw);
+    else if (o->src == RS_IMM) b = o->imm;
     if (rs_is_shift(k)) {
-        if (op->src == RS_CX) CPU_WORKCLOCK((int)(b & 31));
-        r = rs_shift(op, a, b, &f);
-    } else if (k == RS_LEA) r = rs_offset(op);
+        if (o->src == RS_CX) s->cycles += b & 31;
+        r = rs_shift(o, a, b, &s->f);
+    } else if (k == RS_LEA) r = rs_offset(o);
     else if (k == RS_XCHG) {
-        rs_put(op->src, w, a);
+        rs_put(o->src, w, a);
         r = b;
-    } else if (k == RS_MOVSX) r = rs_sext(b, src_width);
-    else if (k == RS_CMOV) r = rs_condition(op->cc, f) ? b : a;
-    else if (k == RS_SET) r = rs_condition(op->cc, f);
-    else r = rs_alu(k, w, a, b, &f);
-    CPU_FLAGL = (uint8_t)f.low;
-    CPU_OV = f.ov;
-    if (k == RS_CMP || k == RS_TEST) return true;
+    } else if (k == RS_MOVSX) r = rs_sext(b, sw);
+    else if (k == RS_CMOV) r = rs_condition(o->cc, s->f) ? b : a;
+    else if (k == RS_SET) r = rs_condition(o->cc, s->f);
+    else r = rs_alu(k, w, a, b, &s->f);
+    if (k == RS_CMP || k == RS_TEST) return MORE;
     if (write) {
         rs_write(p, w, r);
-        return !aliases(p, w, code, size);
+        return aliases(p, w, code, size) ? END : MORE;
     }
-    rs_put(op->dst, w, r);
-    return true;
+    rs_put(o->dst, w, r);
+    return MORE;
 }
 
 static RSBlock cache[4096];
@@ -220,21 +218,34 @@ static void execute(bool step)
         else if (rs_native(block, code, pc)) return;
     }
     unsigned n = step ? 1 : block->count;
+    RSRun run = {pc, 0, { CPU_FLAGL, CPU_OV }};
+    unsigned mask = rs_ip_mask(mode);
     for (unsigned i = 0; i < n; ++i) {
-        CPU_PREV_EIP = CPU_EIP;
+        uint32_t prev = run.pc;
         const RSOp *op = &block->op[i];
-        if (op->kind == RS_SERVICE) {
-            unsigned delta = (CPU_EIP - pc) & rs_ip_mask(mode);
-            if (!step && op->head == 1) {
+        Result status = op->kind == RS_SERVICE ? ASSIST :
+                        scalar(&run, op, (prev + op->len) & mask, code, block->size);
+        if (status != ASSIST) run.cycles += op->cycles;
+        if (status == MORE && run.cycles < CPU_REMCLOCK && i + 1 < n) continue;
+        rs_runtime.scalar += i + (status != ASSIST);
+        CPU_PREV_EIP = prev;
+        CPU_EIP = run.pc;
+        CPU_WORKCLOCK(run.cycles);
+        CPU_FLAGL = (uint8_t)run.f.low;
+        CPU_OV = run.f.ov;
+        if (status == ASSIST) {
+            if (!step && op->kind == RS_SERVICE && op->head == 1) {
+                unsigned delta = (prev - pc) & mask;
                 rs_set_context(op, false);
                 rs_poll(code + delta, available - delta, delta);
             }
             rs_runtime.assists++;
             rs_assist(op, step);
-            return;
+        } else {
+            rs_set_context(op, true);
+            if (status == PROTECTION) { EXCEPTION(GP_EXCEPTION, 0); }
         }
-        rs_runtime.scalar++;
-        if (!scalar(op, code, block->size, step) || CPU_REMCLOCK <= 0) return;
+        return;
     }
 }
 
