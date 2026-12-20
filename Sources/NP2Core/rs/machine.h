@@ -109,6 +109,25 @@ static inline bool rs_whole_segment(unsigned seg, bool write)
     return SEG_IS_VALID(&CPU_STAT_SREG(seg)) && (CPU_STAT_SREG(seg).flag & flags) == flags;
 }
 
+// Use the descriptor checks already performed by the ordinary bus.
+// A cold first read or write has observable cache effects. Never
+// infer those bits just because a descriptor would pass the checks.
+static inline unsigned rs_flat_permissions(const CPU_STAT *c, unsigned seg)
+{
+    const descriptor_t *d = &c->sreg[seg];
+    _Static_assert(RS_DATA_R == CPU_DESC_FLAG_READABLE && RS_DATA_W == CPU_DESC_FLAG_WRITABLE,
+                   "check data segment access flags");
+    if (!SEG_IS_VALID(d) || d->u.seg.segbase || !(d->flag & CPU_DESC_FLAG_WHOLEADR)) return 0;
+    return d->flag & (RS_DATA_R | RS_DATA_W);
+}
+
+static inline unsigned rs_flat_blocked(const CPU_STAT *c)
+{
+    unsigned ds = rs_flat_permissions(c, RS_DS);
+    unsigned ss = c->ss_32 ? rs_flat_permissions(c, RS_SS) : 0;
+    return RS_ALL_DATA ^ (ds | (ss << RS_STACK_SHIFT));
+}
+
 // Keep expand-down, invalid or not-yet-checked descriptors on the
 // faulting bus path. A V86 or 16-bit protected segment usually has a
 // 64 KiB limit, even with an address-size prefix.

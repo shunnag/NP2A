@@ -44,9 +44,6 @@ RSPath rs_path(void)
 
 static const void *flat_pages(RSPath path)
 {
-    if (DS_BASE || SS_BASE || !CPU_STAT_SS32 ||
-        !rs_whole_segment(RS_DS, false) || !rs_whole_segment(RS_DS, true) ||
-        !rs_whole_segment(RS_SS, false) || !rs_whole_segment(RS_SS, true)) return NULL;
     if (path == RS_FLAT) return (CPU_ADRSMASK & 0xfffff) == 0xfffff ? mem : NULL;
     return cpu_rs_data_tlb();
 }
@@ -69,13 +66,14 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     int32_t budget = rs_boost.shift ? rs_boost_budget(rs_mp_id, CPU_REMCLOCK) : CPU_REMCLOCK;
     s->budget = budget;
     RSFlags f = {CPU_FLAGL, CPU_OV};
-    // A freshly loaded SS can lack cached access bits until the
-    // first stack operation. Register-only code needs neither data
-    // segment. Recheck the RAM requirement at every link and region.
+    // DS and SS warm independently after interrupt return. Recheck
+    // every link and region against the exact access rights needed.
     if (flat && (CS_BASE || CPU_STAT_CS_LIMIT != UINT32_MAX ||
         CPU_STAT_USER_MODE != (CPU_STAT_CPL == 3 ? CPU_PAGE_USER_MODE : 0))) return false;
     x.ram = flat ? flat_pages(path) : path == RS_V86 ? v86_pages() : mem;
-    if (!x.ram && (!flat || b->plan.chain_ram)) return false;
+    if (!flat && !x.ram) return false;
+    x.blocked = !x.ram ? RS_ALL_DATA : flat ? rs_flat_blocked(&CPU_STATSAVE.cpu_stat) : 0;
+    if (x.blocked & b->plan.chain_ram) return false;
     if (path == RS_FLAT) {
         // Never retain a mapping across a device instruction or an A20
         // change. One live probe per 32 KiB slot covers the whole chain.
@@ -177,7 +175,7 @@ follow:
         uint32_t key = CS_BASE + pc;
         b = rs_slot(key);
         if (b->plan.path != path || b->tag != key || b->plan.generation != generation ||
-            (!x.ram && b->plan.chain_ram) ||
+            (x.blocked & b->plan.chain_ram) ||
             (b->plan.requires_if && !rs_can_set_if()) || !b->plan.native ||
             s->budget < b->plan.minimum || b->size - 1u > mask - pc) break;
         if (path == RS_REAL && key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) code = mem + key;

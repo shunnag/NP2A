@@ -43,6 +43,7 @@ typedef struct {
     const uint8_t *extended;
     uint32_t local_address, local_value; // CPU-local read-only ID, valid for this chain only
     uint32_t last, writer, visits, overflow; // multiple-block outcome (region.h)
+    unsigned blocked; // data accesses forbidden at this chain entry
 } RSChain;
 
 // Constant at each guard. "writer" is a 1-based index. Segments is

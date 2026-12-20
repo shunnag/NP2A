@@ -420,7 +420,8 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     uint32_t high = 0;
     g->low = UINT32_MAX;
     g->path = blocks[0]->plan.path;
-    g->padding = g->ram = false;
+    g->padding = false;
+    g->ram = 0;
     bool shadow = false;
     for (unsigned j = 0; j < n; ++j) {
         const RSBlock *block = blocks[j];

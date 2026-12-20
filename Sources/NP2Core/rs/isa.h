@@ -52,6 +52,14 @@ static inline bool rs_is_string(unsigned b)
 {
     return (b >= 0xa4 && b <= 0xa7) || (b >= 0xaa && b <= 0xaf);
 }
+// Direct chains can only use DS or SS in protected mode. Real and
+// virtual-8086 paths guard all six segments together and use this
+// mask solely to distinguish memory operations from register code.
+enum { RS_DATA_R = 1, RS_DATA_W = 2, RS_STACK_SHIFT = 2, RS_ALL_DATA = 15 };
+static inline unsigned rs_access(unsigned seg, bool store)
+{
+    return (store ? RS_DATA_W : RS_DATA_R) << (seg == RS_SS ? RS_STACK_SHIFT : 0);
+}
 static inline bool rs_memory(const RSOp *op) { return op->src == RS_MEM || op->dst == RS_MEM; }
 // XCHG with a memory operand implicitly locks the bus. A rejected
 // encoding has no decoded operands and still goes through #UD checks.

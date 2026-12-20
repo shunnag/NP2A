@@ -121,7 +121,7 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
         return NULL;
     }
     const RSRegion *g = &e->graph;
-    if (!rs_region_fits(g, CS_BASE) || (!x->ram && g->ram)) return NULL;
+    if (!rs_region_fits(g, CS_BASE) || (x->blocked & g->ram)) return NULL;
     // A region records 16-bit exits only. Use the linked fragment
     // to distinguish a sequential 10000h from a branch to zero.
     if (g->path == RS_REAL && g->low - CS_BASE == 0x10000u - g->span && rs_modern())

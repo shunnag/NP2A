@@ -271,12 +271,7 @@ static const RSRegionCode *candidate(const RSBlock *b, uint32_t pc)
 static bool graph_pages(Job *j, const CPU_STAT *c)
 {
     const RSRegion *g = j->graph;
-    if (g->path < RS_USER || !c->ss_32) return false;
-    unsigned flags = CPU_DESC_FLAG_WHOLEADR | CPU_DESC_FLAG_READABLE | CPU_DESC_FLAG_WRITABLE;
-    for (unsigned seg = RS_SS; seg <= RS_DS; seg++) {
-        const descriptor_t *d = &c->sreg[seg];
-        if (!SEG_IS_VALID(d) || (d->flag & flags) != flags || d->u.seg.segbase) return false;
-    }
+    if (g->path < RS_USER || (rs_flat_blocked(c) & g->ram)) return false;
     RSEdgePage *pages = private_pages[j->cpu];
     memset(pages, 0, sizeof(private_pages[0]));
     unsigned read = 1u << rs_direct_bit(rs_page_key(g->path, false));
