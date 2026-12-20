@@ -101,6 +101,10 @@ def test_build(tree, label):
     if label in X["FIXES"]:
         verify("swift", "test", "-c", "release", NP2A_FMGEN="0")
         return
+    if label in ("core", "settings"):
+        standalone = run(tree, "Scripts/export-core-patch")
+        included = [s for s in standalone.splitlines() if s.startswith(b"Included: ")]
+        require(included and all(b"-rs-" not in s for s in included), "RS hook in upstream export")
     verify("Scripts/gen-core-api", "--check")
     verify("Scripts/check-settings-map")
     for mode in (["0", "1"] if label in ("core", "settings") else ["0"]):

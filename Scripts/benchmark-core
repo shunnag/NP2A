@@ -130,6 +130,10 @@ def make_disk(name, directory):
     (directory / (name + ".hdm")).write_bytes(boot_image(name))
 
 
+def standalone_performance(patch):
+    return "-perf-" in patch.name and "-rs-" not in patch.name
+
+
 def prepare_project(project, reference, *, sound_reference=False, baseline_through=0, rs=False):
     """Recreate the normal target list, including fixes shared by both builds."""
     project.mkdir()
@@ -151,12 +155,15 @@ def prepare_project(project, reference, *, sound_reference=False, baseline_throu
         dest.mkdir(parents=True)
         sources = set()
         patches = list((ROOT / "Patches/NP2kai").glob("*.patch"))
-        if not any("-perf-" in patch.name for patch in patches):
+        if not any(standalone_performance(patch) for patch in patches):
             raise ValueError("no performance patches found")
         if sound_reference and not any(p.name == "0028-fmgen-quiet.patch" for p in patches):
             raise ValueError("missing optional fmgen optimisation")
         for patch in patches:
-            if ((reference and "-perf-" in patch.name and int(patch.name[:4]) > baseline_through) or
+            # The original NP2kai optimisations form an independent
+            # series. RS-only CPU hooks require some of those patches.
+            if ((reference and "-rs-" in patch.name) or
+                    (reference and standalone_performance(patch) and int(patch.name[:4]) > baseline_through) or
                     (sound_reference and patch.name == "0028-fmgen-quiet.patch")):
                 continue
             shutil.copy2(patch, dest)
@@ -398,7 +405,7 @@ def main():
     if options.frames < 1 or options.repeat < 0 or options.stress < 0:
         parser.error("invalid repetition count")
     if options.baseline_through < 0 or not any(
-            int(p.name[:4]) > options.baseline_through
+            standalone_performance(p) and int(p.name[:4]) > options.baseline_through
             for p in (ROOT / "Patches/NP2kai").glob("*-perf-*.patch")):
         parser.error("--baseline-through must leave at least one performance patch to compare")
     options.systems = {}
