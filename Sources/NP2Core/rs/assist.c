@@ -25,13 +25,50 @@ static void repeat_io(void (*one)(void))
     }
 }
 
-static void service(const RSOp *op, bool step)
+// Dispatch faulting segment loads at the architectural boundary. Using
+// the same return value for decoded and split opcodes keeps SS loads
+// out of the recursive single-step path in the instruction library.
+static RSShadow load_segment(unsigned b)
+{
+    if (b == 0x17) {
+        CPU_WORKCLOCK(5);
+        CPU_SET_PREV_ESP();
+        uint32_t value;
+        if (CPU_INST_OP32) POP0_32(value);
+        else POP0_16(value);
+        LOAD_SEGREG(RS_SS, (uint16_t)value);
+        CPU_CLEAR_PREV_ESP();
+        return RS_AFTER_SS;
+    }
+    unsigned m = rs_octet(), seg = (m >> 3) & 7;
+    if (seg >= RS_NO_SEG || (seg == RS_CS && !i386cpuid.allow_movCS)) {
+        EXCEPTION(UD_EXCEPTION, 0);
+    }
+    CPU_WORKCLOCK((m >= 0xc0 ? 2 : 5));
+    uint16_t selector;
+    if (m >= 0xc0) selector = rs_get(m & 7, 2);
+    else {
+        uint32_t ea = rs_ea(m);
+        selector = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, ea);
+    }
+    LOAD_SEGREG(seg, selector);
+    return seg == RS_SS ? RS_AFTER_SS : RS_NO_SHADOW;
+}
+
+static RSShadow service(const RSOp *op, bool step)
 {
     unsigned b = op->opcode;
+    RSShadow after = RS_NO_SHADOW;
     rs_set_context(op, false);
     if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
     if (b != 0x0f && (op->mode & RS_LOCK) && rs_modern()) {
         rs_rmw(op, b);
+    } else if (b == 0x17 || b == 0x8e) {
+        after = load_segment(b);
+    } else if ((b == 0xfa || b == 0xfb) && rs_can_set_if()) {
+        CPU_WORKCLOCK(2);
+        rs_set_if(b == 0xfb);
+        if (b == 0xfb) after = RS_AFTER_STI;
     } else if (rs_is_string(b)) {
         rs_string(b, step);
     } else if ((b == 0x0f || b == 0xc4) && rs_modern()) {
@@ -42,15 +79,16 @@ static void service(const RSOp *op, bool step)
         else action();
     }
     if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
+    return after;
 }
 
-void rs_assist(const RSOp *op, bool step)
+RSShadow rs_assist(const RSOp *op, bool step)
 {
     CPU_EIP = (CPU_PREV_EIP + op->head) & rs_ip_mask(rs_defaults());
-    service(op, step);
+    return service(op, step);
 }
 
-void rs_boundary(bool step)
+RSShadow rs_boundary(bool step)
 {
     unsigned defaults = rs_defaults();
     RSOp op = { .mode = defaults, .seg = RS_NO_SEG };
@@ -64,10 +102,10 @@ void rs_boundary(bool step)
         }
         op.opcode = b;
         op.head = i + 1;
-        service(&op, step);
-        return;
+        return service(&op, step);
     }
     EXCEPTION(UD_EXCEPTION, 0);
+    return RS_NO_SHADOW;
 }
 
 // Reuse the PC-98 device's own bound on a vertical-retrace wait. This is

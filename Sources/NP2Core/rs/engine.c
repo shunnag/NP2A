@@ -29,7 +29,7 @@ typedef struct {
     uint32_t restore;
 } RSRun;
 
-typedef enum { MORE, END, ASSIST, PROTECTION, DIVIDE, RESTORE } Result;
+typedef enum { MORE, END, ASSIST, PROTECTION, DIVIDE, RESTORE, ENABLE, IRETURN } Result;
 
 static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
                            const uint8_t *code, unsigned size)
@@ -37,8 +37,9 @@ static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
     unsigned w = o->width, sw = CPU_STAT_SS32 ? 4 : 2;
     unsigned k = o->kind;
     bool load = k == RS_POP || k == RS_RET || k == RS_POPF;
-    if (o->extra && CPU_STAT_PM && (!CPU_STAT_VM86 || o->extra == RS_STACK_FLAGS))
-        return ASSIST;
+    if (o->extra == RS_STACK_FLAGS) {
+        if (!rs_direct_flags()) return ASSIST;
+    } else if (load && o->extra && CPU_STAT_PM && !CPU_STAT_VM86) return ASSIST;
     uint32_t sp = rs_get(RS_SP, sw);
     if (!load) sp = (sp - w) & rs_mask(sw);
     if (k == RS_CALL && ((next + o->imm) & rs_mask(w)) > CPU_STAT_CS_LIMIT)
@@ -88,6 +89,36 @@ static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
     return status;
 }
 
+// IRET in real mode or a normal V86 DOS interrupt handler. Read the
+// complete frame from ordinary RAM before touching SP, CS or EFLAGS.
+// Privilege transitions, VME, bad offsets, split mappings and 16-bit
+// stack wraps need the full fault/descriptor path.
+static inline Result iret(RSRun *s, unsigned w)
+{
+    bool vm = CPU_STAT_PM;
+    if (vm && (!CPU_STAT_VM86 || CPU_STAT_IOPL != CPU_IOPL3 ||
+               !SEG_IS_PRESENT(&CPU_SS_DESC) || SEG_IS_SYSTEM(&CPU_SS_DESC) ||
+               SEG_IS_CODE(&CPU_SS_DESC) || !SEG_IS_WRITABLE_DATA(&CPU_SS_DESC))) return ASSIST;
+    unsigned sw = CPU_STAT_SS32 ? 4 : 2;
+    uint32_t sp = rs_get(RS_SP, sw);
+    if (sp > rs_mask(sw) - (3 * w - 1) ||
+        (!vm && SS_BASE + sp > CPU_MEMWRITEMAX - 3 * w)) return ASSIST;
+    const uint8_t *p = rs_operand(RS_SS, sp, 3 * w, false, false);
+    if (!p) return ASSIST;
+    uint32_t ip = rs_read(p, w);
+    if (ip > 0xffff) return ASSIST;
+    uint16_t cs = rs_read(p + w, 2);
+    s->restore = rs_read(p + 2 * w, w);
+    s->pc = ip;
+    if (!vm) {
+        CPU_PREV_ESP = CPU_ESP;
+        CPU_CLEAR_PREV_ESP();
+    }
+    rs_put(RS_SP, sw, sp + 3 * w);
+    LOAD_SEGREG(RS_CS, cs);
+    return IRETURN;
+}
+
 static inline Result branch(RSRun *s, const RSOp *o, uint32_t next)
 {
     unsigned aw = o->mode & RS_AS32 ? 4 : 2;
@@ -119,6 +150,14 @@ static inline Result control(RSRun *s, const RSOp *o, uint32_t next,
         case 0xf5: s->f.low ^= RS_CF; break;
         case 0xf8: s->f.low &= ~RS_CF; break;
         case 0xf9: s->f.low |= RS_CF; break;
+        case 0xfa: case 0xfb:
+            if (!rs_can_set_if()) return ASSIST;
+            rs_set_if(o->opcode == 0xfb);
+            if (o->opcode == 0xfb) {
+                s->pc = next;
+                return ENABLE;
+            }
+            break;
         case 0xfc: CPU_FLAG &= ~D_FLAG; break;
         case 0xfd: CPU_FLAG |= D_FLAG; break;
         case 0x9e: s->f.low = (CPU_AH & SZAPC_FLAG) | 2; break;
@@ -220,6 +259,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         s->pc = next;
         return MORE;
     }
+    if (k == RS_IRET) return iret(s, w);
     if (k == RS_FRAME) {
         if (!rs_frame(o, &next)) return ASSIST;
         s->pc = next;
@@ -300,31 +340,31 @@ static void translate(RSBlock *block, const uint8_t *code, unsigned size, uint32
     rs_runtime.decoded++;
 }
 
-static void execute(bool step)
+static RSShadow execute_block(bool step)
 {
     const uint32_t pc = CPU_EIP;
     CPU_PREV_EIP = pc;
     unsigned available = 0;
     const uint8_t *code = rs_fetch_window(pc, &available);
-    if (!code) { rs_runtime.boundary++; rs_boundary(step); return; }
+    if (!code) { rs_runtime.boundary++; return rs_boundary(step); }
     const uint32_t key = CS_BASE + pc;
     unsigned mode = rs_defaults();
     RSBlock *block = rs_slot(key);
     if (!block->count || key != block->tag || mode != block->mode ||
         block->size > available || !rs_same(block, code)) {
         translate(block, code, available, key, mode);
-        if (!block->count) { rs_boundary(step); return; }
+        if (!block->count) { return rs_boundary(step); }
     }
     if (!step && block->count == 4 && rs_runtime.jit) {
-        if (block->op[1].kind == RS_INTERLOCK && rs_spin(block, pc, code)) return;
+        if (block->op[1].kind == RS_INTERLOCK && rs_spin(block, pc, code)) return RS_NO_SHADOW;
         if ((block->op[0].kind == RS_INTERLOCK || block->op[0].kind == RS_COUNTER) &&
-            rs_wait(block, pc, code)) return;
+            rs_wait(block, pc, code)) return RS_NO_SHADOW;
     }
     if (!step && block->op[0].kind == RS_X87 &&
-        rs_x87_loop(block->op, block->count, pc)) return;
+        rs_x87_loop(block->op, block->count, pc)) return RS_NO_SHADOW;
     if (!step && rs_runtime.jit && block->heat != UINT8_MAX) {
         if (block->heat < 8) block->heat++;
-        else if (rs_native(block, code, pc)) return;
+        else if (rs_native(block, code, pc)) return RS_NO_SHADOW;
     }
     unsigned n = step ? 1 : block->count;
     RSRun run = {pc, 0, { CPU_FLAGL, CPU_OV }, 0};
@@ -356,15 +396,46 @@ static void execute(bool step)
                 rs_string(op->opcode, step);
             } else {
                 rs_runtime.assists++;
-                rs_assist(op, step);
+                return rs_assist(op, step);
             }
         } else {
             rs_set_context(op, true);
+            if (status == ENABLE) return RS_AFTER_STI;
+            if (status == IRETURN) {
+                uint32_t bits = CPU_STAT_PM ? RF_FLAG : IOPL_FLAG | (op->width == 4 ? RF_FLAG : 0);
+                set_eflags(run.restore, I_FLAG | bits);
+                IRQCHECKTERM();
+            }
             if (status == RESTORE) rs_finish_popf(op->width, run.restore);
             if (status == DIVIDE) { EXCEPTION(DE_EXCEPTION, 0); }
             if (status == PROTECTION) { EXCEPTION(GP_EXCEPTION, 0); }
         }
-        return;
+        break;
+    }
+    return RS_NO_SHADOW;
+}
+
+static void execute(bool step)
+{
+    RSShadow after = execute_block(step);
+    if (after == RS_NO_SHADOW) return;
+
+    // No recursion, including when SS is loaded on a page boundary.
+    // Intel guarantees only the first delay of a sequence. Keep short
+    // chains compatible with the traditional CPU presets, but always
+    // let the board regain control of an endless stream.
+    unsigned left = rs_modern() ? 1 : 32;
+    bool enabled = false;
+    do {
+        enabled |= after == RS_AFTER_STI;
+        after = execute_block(true);
+    } while (after != RS_NO_SHADOW && --left);
+    if (enabled || after == RS_AFTER_STI) {
+        if (CPU_TRAP) {
+            CPU_DR6 |= CPU_DR6_BS;
+            INTERRUPT(1, INTR_TYPE_EXCEPTION);
+        }
+        IRQCHECKTERM();
     }
 }
 

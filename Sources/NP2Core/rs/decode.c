@@ -223,6 +223,11 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.extra = RS_STACK_FLAGS;
         x.cycles = 3;
         break;
+    case 0xcf:
+        x.kind = RS_IRET;
+        x.cycles = 22;
+        break;
+    case 0xfa: case 0xfb:
     case 0xf5: case 0xf8: case 0xf9: case 0xfc: case 0xfd: case 0x9e: case 0x9f:
         x.kind = RS_FLAG;
         break;

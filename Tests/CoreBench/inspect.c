@@ -1558,6 +1558,125 @@ __attribute__((visibility("default"))) void probe_ia32_exits(int samples)
 	CPU_STATSAVE = saved;
 }
 
+/* Interrupt admission, flag masks and return frames. The stepped
+ * baseline and the two RS modes see the same privilege levels, live
+ * IOPL and instruction starts across the 4 KiB code boundary. */
+__attribute__((visibility("default"))) void probe_ia32_irq(int samples)
+{
+	I386STAT saved = CPU_STATSAVE;
+	UINT8 initial[256];
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected IRQ probe exception at %04x:%08x vector %u\n",
+		        CPU_CS, CPU_EIP, CPU_STAT_PREV_EXCEPTION);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		unsigned scenario = i & 15, mode = (i >> 4) % 6;
+		unsigned pm = mode >= 2, v86 = mode == 1;
+		unsigned cpl = pm ? mode - 2 : v86 ? 3 : 0;
+		unsigned wide = pm && (i & 128) ? 1 : 0, op32 = !!(i & 256);
+		unsigned w = op32 ? 4 : 2;
+		unsigned iopl = v86 ? 3 : random_word() & 3;
+		CPU_STAT_PM = pm || v86;
+		CPU_STAT_VM86 = v86;
+		CPU_STAT_SS32 = !v86 && (i & 512) ? 1 : 0;
+		CPU_STAT_PAGING = CPU_TRAP = 0;
+		CPU_CS = 0x7000;
+		CPU_SS = 0x3000;
+		segdesc_init(CPU_CS_INDEX, CPU_CS, &CPU_CS_DESC);
+		segdesc_init(CPU_SS_INDEX, CPU_SS, &CPU_SS_DESC);
+		set_code_sizes(wide, wide);
+		set_cpl(cpl);
+		CPU_ADRSMASK = 0xffffff;
+		CPU_BASECLOCK = 512;
+		CPU_REMCLOCK = i & 1024 ? 80 : 1 + random_word() % 23;
+		CPU_EIP = 0x1ff8 + random_word() % 10;
+		CPU_EFLAG = (random_word() & 0x003c06d5) | 2 | (iopl << 12) | (v86 ? VM_FLAG : 0);
+		CPU_OV = (i & 32) ? 0x8000 : 0;
+		CPU_ESP = 0x1ff0 + random_word() % 32;
+		CPU_EAX = 0xbabe3000;
+		CPU_EDX = random_word();
+		memset(initial, 0x5a, sizeof(initial));
+		UINT8 *p = mem + CS_BASE + CPU_EIP;
+		UINT8 *q = initial + CPU_ESP - 0x1f80;
+		UINT32 flags = random_word() & ~T_FLAG;
+		memcpy(q, &flags, w);
+		*p++ = 0x42;
+		if (scenario < 4 || (pm && scenario >= 9)) {
+			if (op32 != wide) *p++ = 0x66;
+			*p++ = scenario < 2 ? 0x9c : pm && scenario >= 13 ? 0x1e : 0x9d;
+			if (op32 != wide) *p++ = 0x66;
+			*p++ = 0x9d;
+		} else if (scenario < 9) {
+			if (cpl > iopl) CPU_EFLAG |= IOPL_FLAG;
+			*p++ = 0xfa;
+			*p++ = 0xfb;
+			if (scenario == 4) *p++ = 0xfa;
+			else if (scenario == 5) *p++ = 0xfb;
+			else if (scenario == 6) *p++ = 0x9c;
+			else if (scenario == 7 && !pm) { *p++ = 0x8e; *p++ = 0xd0; }
+			*p++ = 0x42;
+		} else if (scenario < 12) {
+			if (scenario == 9) {
+				memcpy(q, &CPU_EAX, w);
+				if (op32) *p++ = 0x66;
+				*p++ = 0x17;
+			} else {
+				*p++ = 0x8e; *p++ = 0xd0;
+			}
+			*p++ = scenario == 11 ? 0xfb : 0x42;
+		} else {
+			UINT32 ip = random_word() & 65535, cs = random_word();
+			memcpy(q, &ip, w);
+			memcpy(q + w, &cs, w);
+			memcpy(q + 2 * w, &flags, w);
+			if (op32) *p++ = 0x66;
+			*p++ = 0xcf;
+		}
+		*p++ = 0x42;
+		*p++ = 0xeb; *p = 0xfe;
+		I386STAT entry = CPU_STATSAVE;
+		for (int j = 0; j < 10; ++j) {
+			CPU_STATSAVE = entry;
+			CPU_REMCLOCK = 1;
+			exec_allstep();
+		}
+		CPU_STATSAVE = entry;
+		memcpy(mem + 0x31f80, initial, sizeof(initial));
+		do { exec_1step(); } while (CPU_REMCLOCK > 0);
+		I386STAT expected = CPU_STATSAVE;
+		uLong data = digest(mem + 0x31f80, sizeof(initial));
+		CPU_STATSAVE = entry;
+		memcpy(mem + 0x31f80, initial, sizeof(initial));
+		exec_allstep();
+		if (memcmp(&expected, &CPU_STATSAVE, sizeof(expected)) ||
+		    data != digest(mem + 0x31f80, sizeof(initial))) {
+			fprintf(stderr, "IRQ probe %d at %x diverged, IP=%x/%x clocks=%d/%d\n",
+			        i, entry.cpu_regs.eip.d, expected.cpu_regs.eip.d, CPU_EIP,
+			        expected.remainclock, CPU_REMCLOCK);
+			_Exit(1);
+		}
+		printf("irqflags %d %x %d %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK,
+		       data, digest(&expected, sizeof(expected)));
+	}
+#if defined(NP2A_RS)
+	/* A stream of shadow instructions must not consume the host stack. */
+	CPU_STATSAVE = saved;
+	CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_VM86 = CPU_TRAP = 0;
+	set_code_sizes(0, 0);
+	CPU_CS = 0x7000;
+	segdesc_init(CPU_CS_INDEX, CPU_CS, &CPU_CS_DESC);
+	CPU_FLAG = 2;
+	CPU_EIP = 0;
+	CPU_REMCLOCK = 250;
+	memset(mem + CS_BASE, 0xfb, 65536);
+	exec_1step();
+	if (CPU_EIP < 2 || CPU_EIP > 33 || CPU_REMCLOCK > 0 || !(CPU_FLAG & I_FLAG)) _Exit(1);
+#endif
+	CPU_STATSAVE = saved;
+}
+
 /* Unpaged, user, supervisor and CR0.WP flat code. Physical stack
  * operands may straddle a page. An ordinary byte store can also change
  * the next subroutine via a second linear mapping of its code page. */

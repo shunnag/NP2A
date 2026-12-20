@@ -143,19 +143,41 @@ static inline uint8_t *rs_operand(unsigned seg, uint32_t offset, unsigned width,
     return mem + addr;
 }
 
-// Real-mode POPF/POPFD is a scheduling boundary, even when IF did not
-// change. Return all unused clocks to the scheduler after committing the
-// CPU model's flag mask and the new single-step state.
+// V86 with restricted IOPL requires VME or #GP *before* touching SS.
+static inline bool rs_direct_flags(void)
+{
+    return !CPU_STAT_PM || !CPU_STAT_VM86 || CPU_STAT_IOPL == CPU_IOPL3;
+}
+
+// POPF/POPFD ends a slice even when IF was masked. Match the board's
+// CPU profile, including its RF/VIP/VIF policy and writable EFLAGS bits.
 static inline void rs_finish_popf(unsigned w, uint32_t value)
 {
     uint32_t mask = I_FLAG | IOPL_FLAG;
-    if (w == 4) {
-        const uint32_t clear = RF_FLAG | VIF_FLAG | VIP_FLAG;
+    if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0))
+        mask = CPU_STAT_VM86 || CPU_STAT_CPL <= CPU_STAT_IOPL ? I_FLAG : 0;
+    if (w == 4 && !(CPU_STAT_PM && CPU_STAT_VM86)) {
+        uint32_t clear = RF_FLAG | (mask ? VIF_FLAG | VIP_FLAG : 0);
         mask |= clear;
         value &= ~clear;
     }
     set_eflags(value, mask);
     IRQCHECKTERM();
+}
+
+// The operand following STI/MOV SS/POP SS must be fetched with the
+// committed state, even at the end of a page or a scheduling slice.
+typedef enum { RS_NO_SHADOW, RS_AFTER_STI, RS_AFTER_SS } RSShadow;
+
+static inline bool rs_can_set_if(void)
+{
+    return !CPU_STAT_PM || CPU_STAT_IOPL >= (CPU_STAT_VM86 ? 3 : CPU_STAT_CPL);
+}
+
+static inline void rs_set_if(bool on)
+{
+    CPU_FLAG = (CPU_FLAG & ~I_FLAG) | (on ? I_FLAG : 0);
+    CPU_TRAP = on && (CPU_FLAG & T_FLAG);
 }
 
 // Use the live, reset-time identity. A pending change in settings must
@@ -174,8 +196,8 @@ void rs_rmw(const RSOp *, unsigned opcode);
 const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size);
 bool rs_frame(const RSOp *, uint32_t *next);
 void rs_string(unsigned opcode, bool step);
-void rs_assist(const RSOp *op, bool step);
-void rs_boundary(bool step);
+RSShadow rs_assist(const RSOp *op, bool step);
+RSShadow rs_boundary(bool step);
 void rs_poll(const uint8_t *bytes, unsigned available, unsigned previous);
 
 #endif
