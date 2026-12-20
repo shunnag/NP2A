@@ -1,0 +1,98 @@
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Independent C answer generator or an optional x86 host measurement.
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+typedef struct { _Alignas(16) uint32_t v[12]; } State;
+
+static uint32_t rotate(uint32_t v, unsigned n)
+{
+    return (v << n) | (v >> (32 - n));
+}
+
+#if defined(HOST_X86)
+extern void run_x86(State *, uint32_t);
+#else
+static void reference(State *s, unsigned groups, const char *name)
+{
+    unsigned n = groups * 65536u;
+    uint32_t *mem = s->v + 4;
+    uint32_t a = mem[0], b = mem[1], d = mem[2], result = mem[3];
+    if (!strcmp(name, "integer")) {
+        while (n--) {
+            a += b;
+            d = rotate(d ^ a, 5);
+            result += d;
+            b = rotate(b ^ result, 29);
+            a -= result;
+            d ^= b;
+            b += 0x13579bdf;
+            a ^= 0x98210531;
+        }
+    } else if (!strcmp(name, "ram")) {
+        while (n--) {
+            mem[0] += a;
+            d = rotate(d ^ mem[0], 7);
+            b = mem[1] + d;
+            mem[2] = b;
+            a = rotate(a, 21) ^ b;
+            mem[1] += a;
+            mem[3] = d;
+        }
+    } else if (!strcmp(name, "branch")) {
+        while (n--) {
+            a = a * 1664525u + 1013904223u;
+            if ((int32_t)a < 0) {
+                d ^= a;
+                result += d;
+            }
+            if ((int32_t)b < (int32_t)a) b = a;
+            d = rotate(d, 25);
+        }
+    } else if (!strcmp(name, "pixels")) {
+        unsigned char *pixel = (unsigned char *)mem;
+        unsigned char *accum = (unsigned char *)(s->v + 8);
+        unsigned char pattern[16];
+        memcpy(pattern, pixel, sizeof(pattern));
+        while (n--) {
+            for (unsigned i = 0; i < 16; ++i) {
+                unsigned char x = (unsigned char)(pixel[i] + pattern[i]) ^ accum[i];
+                pixel[i] = (unsigned char)((x + pixel[i] + 1) / 2);
+                accum[i] += pixel[i];
+            }
+        }
+    } else abort();
+    s->v[0] = a;
+    s->v[1] = b;
+    s->v[2] = d;
+    s->v[3] = result;
+}
+#endif
+
+int main(int argc, char **argv)
+{
+    if (argc != 3) return 2;
+    unsigned groups = (unsigned)atoi(argv[2]);
+    if (groups < 1 || groups > 65534) return 2;
+    State s = {{0x139ac574, 0x9bb80395, 0x681dbb27, 0x52685201}};
+    memcpy(&s.v[4], s.v, 16);
+    unsigned count = strcmp(argv[1], "pixels") ? 8 : 12;
+    uint64_t elapsed = 0;
+#if defined(HOST_X86)
+    run_x86(&s, 1);
+    uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    run_x86(&s, groups);
+    elapsed = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - start;
+#else
+    reference(&s, groups + 1, argv[1]);
+#endif
+    uint32_t checksum = 0x98210198;
+    for (unsigned i = 0; i < count; ++i) checksum = rotate(checksum, 5) ^ s.v[i];
+    printf("%llu %08x", (unsigned long long)elapsed, checksum);
+    for (unsigned i = 0; i < count; ++i) printf(" %08x", s.v[i]);
+    puts("");
+    return 0;
+}

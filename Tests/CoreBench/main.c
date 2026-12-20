@@ -81,6 +81,49 @@ static int check_system(const np2a_core_api *api, bool dos, bool hard_disk, uint
 	return 0;
 }
 
+/* Time equal work between two guest markers. The unit observed by the
+ * host is one whole frame. Count it explicitly and keep audio and device
+ * updates active, without sleeping, on all paths. */
+static int fixed_work(const np2a_core_api *api, unsigned groups, int pixels)
+{
+	uint64_t start = 0;
+	unsigned first = 0;
+	if (groups < 1 || groups > 65534) return 2;
+	for (unsigned frame = 1; frame <= 4096 + 128 * groups; ++frame) {
+		api->run_frame();
+		np2a_framebuffer fb;
+		CHECK(api->get_framebuffer(&fb));
+		for (size_t n; (n = api->audio_available()) != 0;) {
+			if (n > 8192) n = 8192;
+			if (api->audio_pull(pcm, n) != n) return 1;
+		}
+		uint32_t state[16];
+		CHECK(api->debug_read_memory(0x26000, state, sizeof(state)));
+		if ((state[0] >> 16) != 0x5253) continue;
+		unsigned done = state[0] & 0xffff;
+		if (!start && done) {
+			if (done != 1) return 1;
+			first = frame;
+			start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+		}
+		if (done != groups + 1 || state[2] != 0x9821) continue;
+		uint64_t end = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+		if (!start || frame <= first) return 1;
+		uint8_t label[20];
+		CHECK(api->debug_read_memory(0xa0284, label, sizeof(label)));
+		if (label[0] != 'O' || label[2] != 'K') {
+			fprintf(stderr, "Guest reported failure: %08x\n", state[1]);
+			return 1;
+		}
+		printf("%u %llu %08x", frame - first, (unsigned long long)(end - start), state[1]);
+		for (unsigned j = 4; j < (pixels ? 16 : 12); ++j) printf(" %08x", state[j]);
+		putchar('\n');
+		return 0;
+	}
+	fprintf(stderr, "Guest did not finish the fixed workload\n");
+	return 1;
+}
+
 int main(int argc, char **argv)
 {
 	/* core, directory, disk, mode, warmup, frames, multiplier, rate, [state] */
@@ -158,6 +201,11 @@ int main(int argc, char **argv)
 		api->reset();
 	} else {
 		CHECK(api->fdd_insert(0, argv[3], true));
+	}
+	if (ia32 && !strcmp(mode, "work")) {
+		int result = fixed_work(api, (unsigned)frames, strstr(argv[3], "/pixels.hdm") != NULL);
+		api->terminate();
+		return result;
 	}
 	if (!strcmp(mode, "resume")) CHECK(api->state_load(argv[9]));
 
