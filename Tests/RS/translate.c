@@ -335,6 +335,31 @@ static void strides(RSVirtual *vm)
     }
 }
 
+// Every register ordering, including identical inputs. SETcc observes
+// the flags of the full-width result before overwriting a low or high
+// byte. DEC then preserves CF while replacing the other arithmetic flags.
+static void alu_destinations(void)
+{
+    uint32_t saved_seed = seed;
+    for (unsigned k = 0; k < 8; ++k)
+        for (unsigned src = 0; src < 8; ++src)
+            for (unsigned dst = 0; dst < 8; ++dst)
+                for (unsigned cc = 0; cc < 16; ++cc) {
+                    uint8_t loop[] = {
+                        1 + (k << 3), 0xc0 + (src << 3) + dst,
+                        0x0f, 0x90 + cc, 0xc0 + dst,
+                        0x49, 0x75, 0xf8
+                    };
+                    RSBlock block = {0};
+                    RSCode code;
+                    rs_decode_block(&block, loop, sizeof(loop), RS_OP32 | RS_AS32);
+                    assert(block.count == 4 && rs_lower(&block, &code) && block.plan.loop);
+                    test(&block, &code, NULL);
+                }
+    seed = saved_seed;
+    puts("ALU: 8192 register pairs, operations and SETcc combinations OK");
+}
+
 static void cached_words(RSVirtual *vm, unsigned count)
 {
     for (unsigned t = 0; t < count; ++t) {
@@ -969,6 +994,7 @@ int main(int argc, char **argv)
     }
     assert(rs_host_can_compile());
     count_shifts();
+    alu_destinations();
     bios_hooks();
     permissions();
     virtual_dos();

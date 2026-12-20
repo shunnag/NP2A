@@ -213,7 +213,7 @@ static unsigned conditional(Emit *e, const RSOp *o, bool when)
     return put(e, (nz == when ? 0x35000000 : 0x34000000) | test);
 }
 
-static unsigned shift(Emit *e, const RSOp *o, unsigned x, unsigned need)
+static unsigned shift(Emit *e, const RSOp *o, unsigned x, unsigned need, unsigned result)
 {
     unsigned n = o->imm, bits = o->width * 8;
     if (!n) return x;
@@ -222,21 +222,21 @@ static unsigned shift(Emit *e, const RSOp *o, unsigned x, unsigned need)
         if (bits == 8) insert(e, x, x, 8, 8);
         if (bits <= 16) insert(e, x, x, 16, 16);
         unsigned rotation = o->kind == RS_ROL ? 32 - n : n;
-        op2(e, 0x13800000 | (rotation << 10), r, x, x);
-        if (need & NEED_C) extract(e, carry, r, o->kind == RS_ROL ? 0 : bits - 1, 1, false);
+        op2(e, 0x13800000 | (rotation << 10), result, x, x);
+        if (need & NEED_C) extract(e, carry, result, o->kind == RS_ROL ? 0 : bits - 1, 1, false);
     } else if (o->kind == RS_SHL || o->kind == RS_SAL) {
         if (need & NEED_C) {
             if (n > bits) mov(e, carry, zr);
             else extract(e, carry, x, bits - n, 1, false);
         }
-        put(e, 0x53000000 | ((32 - n) << 16) | ((31 - n) << 10) | (x << 5) | r);
+        put(e, 0x53000000 | ((32 - n) << 16) | ((31 - n) << 10) | (x << 5) | result);
     } else {
         bool sign = o->kind == RS_SAR;
         if (sign && bits < 32) extract(e, x, x, 0, bits, true);
         if (need & NEED_C) extract(e, carry, x, n - 1, 1, false);
-        extract(e, r, x, n, 32 - n, sign);
+        extract(e, result, x, n, 32 - n, sign);
     }
-    return r;
+    return result;
 }
 
 // x86 and Arm both mask the shift to five bits. Charge just that
@@ -266,7 +266,7 @@ static unsigned variable_shift(Emit *e, const RSOp *o, unsigned x, unsigned y, u
     return r;
 }
 
-static unsigned arithmetic(Emit *e, const RSOp *o, unsigned x, unsigned y, unsigned need)
+static unsigned arithmetic(Emit *e, const RSOp *o, unsigned x, unsigned y, unsigned need, unsigned result)
 {
     unsigned k = o->kind;
     bool sub = k == RS_SUB || k == RS_SBB || k == RS_CMP || k == RS_NEG;
@@ -276,28 +276,28 @@ static unsigned arithmetic(Emit *e, const RSOp *o, unsigned x, unsigned y, unsig
     if (with_carry && o->width == 4) {
         if (sub) op2(e, 0x6b000000, zr, zr, carry); // C = !borrow
         else put(e, 0x7100041f | (carry << 5)); // cmp carry, #1
-        op2(e, (sub ? 0x5a000000 : 0x1a000000) | (flags << 29), r, x, y);
+        op2(e, (sub ? 0x5a000000 : 0x1a000000) | (flags << 29), result, x, y);
     } else {
         if (with_carry) {
             op2(e, 0x0b000000, b, y, carry);
             y = b;
         }
-        op2(e, (sub ? 0x4b000000 : 0x0b000000) | (flags << 29), r, x, y);
+        op2(e, (sub ? 0x4b000000 : 0x0b000000) | (flags << 29), result, x, y);
     }
     if (flags && (need & NEED_C)) cset(e, carry, sub ? CC : CS);
-    else if (need & NEED_C) extract(e, carry, r, o->width * 8, 1, false);
-    return r;
+    else if (need & NEED_C) extract(e, carry, result, o->width * 8, 1, false);
+    return result;
 }
 
 // For sub-word arithmetic, align the operands with bit 31 before
 // forming NZCV, so signed overflow and the sign bit refer to the guest
 // width. For logic, adding zero clears V. No host flag survives an edge.
-static void signed_flags(Emit *e, unsigned k, unsigned w, unsigned x, unsigned y)
+static void signed_flags(Emit *e, unsigned k, unsigned w, unsigned x, unsigned y, unsigned value)
 {
     unsigned shift = 32 - w * 8;
     if (k == RS_AND || k == RS_OR || k == RS_XOR || k == RS_TEST) {
-        op2(e, 0x2b000000 | (shift << 10), zr, zr, r);
-    } else if (k == RS_INC || k == RS_DEC) {
+        op2(e, 0x2b000000 | (shift << 10), zr, zr, value);
+    } else if (shift && (k == RS_INC || k == RS_DEC)) {
         imm(e, b, 1u << shift);
         op2(e, 0x0b000000 | (shift << 10), a, zr, x);
         op2(e, k == RS_INC ? 0x2b000000 : 0x6b000000, zr, a, b);
@@ -336,12 +336,22 @@ static void operand(Emit *e, bool store, unsigned w, unsigned reg, unsigned p)
     op2(e, op | (!store << 22), reg, e->data_base, p);
 }
 
-static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
-                     unsigned ptr, const RSOp *skip, int adjustment)
+// Return the register holding the result. Later consumers in a region
+// (parity and the overflow shadow) must use the same register.
+static unsigned lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
+                         unsigned ptr, const RSOp *skip, int adjustment)
 {
     unsigned k = o->kind, w = o->width, sw = rs_src_width(o);
-    if (k == RS_NOP) return;
-    unsigned x = zr, y = zr, value = r;
+    if (k == RS_NOP) return zr;
+    // A full-width result needs no merge with the old destination.
+    // Keep a temporary for conditional writes, read-only comparisons
+    // and exchanges. All operand snapshots precede the destination.
+    unsigned result = r;
+    if (w == 4 && !skip && k != RS_CMP && k != RS_TEST && k != RS_XCHG) {
+        if (o->dst < 8) result = o->dst + 1;
+        else if (o->dst == RS_MEM && e->promoted) result = ptr;
+    }
+    unsigned x = zr, y = zr, value = result;
     if (k == RS_IMUL && o->opcode != 0x0f) {
         imm(e, a, o->imm);
         x = a;
@@ -364,16 +374,21 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
     }
     switch (k) {
     case RS_MOV: case RS_MOVZX: value = y; break;
-    case RS_MOVSX: extract(e, r, y, 0, sw * 8, true); break;
+    case RS_MOVSX: extract(e, result, y, 0, sw * 8, true); break;
     case RS_LEA: address(e, o); value = a; break;
     case RS_XCHG:
-        mov(e, r, y);
+        mov(e, result, y);
         write_reg(e, o->src, w, x);
         break;
-    case RS_IMUL: op2(e, 0x1b007c00, r, x, y); break;
-    case RS_BSWAP: put(e, 0x5ac00800 | (x << 5) | r); break;
-    case RS_NOT: put(e, 0x2a2003e0 | (x << 16) | r); break;
-    case RS_INC: case RS_DEC: add(e, r, x, k == RS_INC ? 1 : -1); break;
+    case RS_IMUL: op2(e, 0x1b007c00, result, x, y); break;
+    case RS_BSWAP: put(e, 0x5ac00800 | (x << 5) | result); break;
+    case RS_NOT: put(e, 0x2a2003e0 | (x << 16) | result); break;
+    case RS_INC: case RS_DEC:
+        if (w == 4 && (need & NEED_NZCV)) {
+            // Host NZCV is local. The guest carry register is preserved.
+            put(e, (k == RS_INC ? 0x31000400 : 0x71000400) | (x << 5) | result);
+        } else add(e, result, x, k == RS_INC ? 1 : -1);
+        break;
     case RS_CMOV: case RS_SET: {
         unsigned cond;
         if (rs_host_condition(o)) cond = host_condition(o->cc);
@@ -383,25 +398,26 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
             put(e, 0x7100001f | (test << 5));
             cond = nz ? NE : EQ;
         }
-        if (k == RS_SET) cset(e, r, cond);
-        else op2(e, 0x1a800000 | (cond << 12), r, y, x);
+        if (k == RS_SET) cset(e, result, cond);
+        else op2(e, 0x1a800000 | (cond << 12), result, y, x);
         break;
     }
     case RS_AND: case RS_OR: case RS_XOR: case RS_TEST:
-        op2(e, k == RS_XOR ? 0x4a000000 : k == RS_OR ? 0x2a000000 : 0x0a000000, r, x, y);
+        op2(e, k == RS_XOR ? 0x4a000000 : k == RS_OR ? 0x2a000000 : 0x0a000000, result, x, y);
         if (need & NEED_C) mov(e, carry, zr);
         break;
     default:
         if (rs_variable_shift(o)) {
             value = variable_shift(e, o, x, y, need);
             need &= ~NEED_Z;
-        } else value = rs_is_shift(k) ? shift(e, o, x, need) : arithmetic(e, o, x, y, need);
+        } else value = rs_is_shift(k) ? shift(e, o, x, need, result) :
+                       arithmetic(e, o, x, y, need, result);
         break;
     }
-    if (need & NEED_NZCV) signed_flags(e, k, w, x, y);
+    if (need & NEED_NZCV) signed_flags(e, k, w, x, y, value);
     if (need & NEED_PARITY) parity_flags(e, value);
     if (need & NEED_Z) extract(e, zero, value, 0, w * 8, false);
-    if (k == RS_TEST || k == RS_CMP) return;
+    if (k == RS_TEST || k == RS_CMP) return value;
     if (skip) {
         // If-conversion for non-trapping register writes whose flags
         // have no users. CSEL must select the cycle cost too.
@@ -424,6 +440,7 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
     if (o->dst == RS_MEM && e->promoted) mov(e, ptr, value);
     else if (o->dst == RS_MEM) operand(e, true, w, value, ptr);
     else write_reg(e, o->dst, w, value);
+    return value;
 }
 
 // Delay all bookkeeping until after every guard. Mark precisely the

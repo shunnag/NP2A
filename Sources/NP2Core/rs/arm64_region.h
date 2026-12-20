@@ -248,11 +248,11 @@ static void graph_stack(Emit *e, const RSRegion *g, unsigned id, SideExit *stop)
 // A later variable shift can leave OF unchanged when its count
 // exceeds one. Preserve the exact ABI value (sign bit of the previous
 // writer's width), including across nodes, only in graphs requiring it.
-static void graph_overflow(Emit *e, const RSOp *o)
+static void graph_overflow(Emit *e, const RSOp *o, unsigned value)
 {
     unsigned k = o->kind, w = o->width;
     if (rs_is_shift(k)) {
-        op2(e, 0x4a000000, a, lhs, r); // old ^ new
+        op2(e, 0x4a000000, a, lhs, value); // old ^ new
         imm(e, b, rs_sign(w));
         op2(e, 0x0a000000, a, a, b);
         if (rs_variable_shift(o)) {
@@ -377,11 +377,11 @@ static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
         put(e, 0x7200101f | ((RS_CX + 1) << 5)); // tst w2, #31
         skip = put(e, 0x54000000 | EQ);
     }
-    lower_op(e, o, need, save, location, NULL, 0);
+    unsigned value = lower_op(e, o, need, save, location, NULL, 0);
     if (save) imm(e, iterations, id);
-    if (keep_of) graph_overflow(e, o);
+    if (keep_of) graph_overflow(e, o, value);
     // The parity calculation replaces NZCV. Capture OF first.
-    if (parity_test) parity_flags(e, r);
+    if (parity_test) parity_flags(e, value);
     if (signed_test && !immediate) cset(e, decision, host_condition(branch->cc));
     if (skip) bind(e, skip, e->n);
 }
