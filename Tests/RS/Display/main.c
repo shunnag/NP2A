@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <zlib.h>
 
 int display_start(int, int, int, int, int);
@@ -20,7 +21,9 @@ int display_finish(void);
 
 int main(int argc, char **argv)
 {
-    if (argc != 11) return 2;
+    if (argc != 11 && argc != 12) return 2;
+    FILE *timing = argc == 12 ? fopen(argv[11], "w") : NULL;
+    REQUIRE(argc != 12 || timing);
     const np2a_core_api *api = np2a_core_ia32();
     int frames = atoi(argv[3]), mult = atoi(argv[4]), wait = atoi(argv[5]);
     int rate = atoi(argv[6]), processors = atoi(argv[7]);
@@ -50,7 +53,12 @@ int main(int argc, char **argv)
     puts("frame,ns,screen,audio,lit,cs,ip,display,access,b0,r0,g0,e0,b1,r1,g1,e1,tram");
     for (int i = 0; i < frames; i++) {
         display_begin(i);
+        uint64_t begin = timing ? clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) : 0;
         api->run_frame();
+        if (timing) {
+            uint64_t ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - begin;
+            REQUIRE(fprintf(timing, "%llu\n", (unsigned long long)ns) > 0);
+        }
         np2a_framebuffer fb;
         REQUIRE(api->get_framebuffer(&fb) == NP2A_OK);
         uLong screen = 0, audio = 0;
@@ -70,6 +78,16 @@ int main(int argc, char **argv)
         printf("%d,%llu,%08lx,%08lx,%u", i, (unsigned long long)api->emulated_time_ns(),
                screen, audio, lit);
         display_sample();
+    }
+    if (timing) REQUIRE(fclose(timing) == 0);
+    if (strstr(argv[2], "/real-int.hdm")) {
+        // Equal checksums during BIOS boot do not exercise the test.
+        uint32_t progress = 0;
+        REQUIRE(api->debug_read_memory(0x26000, &progress, sizeof(progress)) == NP2A_OK);
+        if (!progress) {
+            fprintf(stderr, "No INT loop progress. Allow more boot frames.\n");
+            return 1;
+        }
     }
     REQUIRE(display_finish());
     api->terminate();

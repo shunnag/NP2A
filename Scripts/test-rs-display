@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import statistics
 import subprocess
 import tempfile
 
@@ -17,13 +18,16 @@ B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 SRC = ROOT / "Tests/RS/Display"
 
 
-def build(tmp, legacy):
-    p = tmp / "build"
+def build(tmp, legacy, timed=False):
+    p = tmp / ("legacy" if legacy else "rs")
     manifest = B["prepare_project"](p, False, rs=not legacy)
     core = p / "Sources/NP2Core"
     (p / "Bench").mkdir()
     shutil.copyfile(SRC / "main.c", p / "Bench/main.c")
     shutil.copyfile(SRC / "observer.c", core / "port/observer.c")
+
+    if timed:  # No probes in CPU, bus, or interrupt delivery.
+        return B["compile_bench"](p, manifest)
 
     # Add observers only to the copy, never to the vendor tree or app.
     def after(relative, marker, hook):
@@ -54,7 +58,7 @@ def pair(s):
         raise argparse.ArgumentTypeError("expected two integers separated by ':'") from None
 
 
-def run(binary, tmp, options, mult, wait, self_test=False):
+def run(binary, tmp, options, mult, wait, self_test=False, timed=False):
     tag = f"x{mult}-v{wait}"
     path = tmp / ("self-" + tag if self_test else tag)
     path.mkdir()
@@ -79,6 +83,10 @@ def run(binary, tmp, options, mult, wait, self_test=False):
         disk = path / "sync.hdm"
         disk.write_bytes(B["assemble"](SRC / "sync.S"))
         frames, start, stop, watch = 900, 0, 900, -1 if options.legacy else 0x100
+    elif timed and not options.hdi:
+        disk = path / "real-int.hdm"
+        disk.write_bytes(B["boot_image"]("real-int"))
+        frames, start, stop, watch = options.frames, 0, 0, -1
     else:
         disk = path / "hdd.hdi"
         shutil.copyfile(options.hdi, disk)
@@ -87,6 +95,8 @@ def run(binary, tmp, options, mult, wait, self_test=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
     env["NP2A_RS_ENGINE"] = options.engine
     args = [binary, path, disk, *map(str, (frames, mult, wait, options.rate, cpus, start, stop, watch))]
+    if timed:
+        args.append(path / "time.csv")
     with (path / "frames.csv").open("wb") as out:
         subprocess.run(args, cwd=path, env=env, stdout=out, check=True, timeout=options.timeout)
     unique = set()
@@ -96,6 +106,8 @@ def run(binary, tmp, options, mult, wait, self_test=False):
             unique.add(row["screen"])
     if total != frames:
         raise SystemExit(f"{tag}: incomplete frame log")
+    if timed:
+        return path
     if self_test:
         check_sync(path, row, options.legacy)
         return
@@ -118,6 +130,64 @@ def check_sync(path, row, legacy):
     print("IRQ2: display stayed on page 1, CPU access moved from 1 to 0. PASS", flush=True)
 
 
+def measure(binaries, tmp, options, mult, wait):
+    """Time only run_frame. Require identical output before reporting speed."""
+    tag = f"x{mult}-v{wait}"
+    common = tmp / (tag + "-reference.csv")
+    ranges = windows(options)
+    results = [[], []]
+    for trial in range(options.measure):
+        for index in ((0, 1) if trial % 2 == 0 else (1, 0)):
+            args = argparse.Namespace(**vars(options))
+            args.legacy = index == 0
+            if args.legacy:
+                args.engine = "auto"
+            kind = "legacy" if args.legacy else "rs"
+            label = f"{tag}-{kind}-{trial + 1}"
+            with tempfile.TemporaryDirectory(dir=tmp) as work:
+                path = run(binaries[index], Path(work), args, mult, wait, timed=True)
+                log = path / "frames.csv"
+                if not common.exists():
+                    shutil.copyfile(log, common)
+                    if options.output:
+                        shutil.copyfile(log, options.output / f"{tag}-frames.csv")
+                else:
+                    with common.open("rb") as expected, log.open("rb") as observed:
+                        for i, (a, b) in enumerate(zip(expected, observed, strict=True), 1):
+                            if a != b:
+                                raise SystemExit(f"{label}: record {i} differs, skipping speed comparison\n"
+                                                 f"expected {a.decode().strip()}\nobserved {b.decode().strip()}")
+                timing = path / "time.csv"
+                samples = []
+                count = elapsed = total = 0
+                with timing.open() as f:
+                    for count, line in enumerate(f, 1):
+                        ns = int(line)
+                        total += ns
+                        elapsed += ns
+                        if options.interval and (count % options.interval == 0 or count == options.frames):
+                            samples.append(elapsed)
+                            elapsed = 0
+                samples.append(total)
+                if len(samples) != len(ranges) or min(samples) <= 0 or count != options.frames:
+                    raise SystemExit(f"{label}: incomplete timing log")
+                results[index].append(samples)
+                if options.output:
+                    shutil.copyfile(timing, options.output / f"{label}-ns.csv")
+                print(f"  {label} {total / 1e6:.3f} ms", flush=True)
+    print(f"{tag} | {options.measure} paired trials, frame logs match | median run_frame time")
+    print("frames [begin,end)    legacy_ms       rs_ms     speed")
+    for i, (begin, end) in enumerate(ranges):
+        a, b = (statistics.median(t[i] for t in trials) / 1e6 for trials in results)
+        print(f"{begin:8} {end:8} {a:12.3f} {b:11.3f} {a/b:8.3f}x", flush=True)
+
+
+def windows(options):
+    n, width = options.frames, options.interval
+    intervals = [(i, min(n, i + width)) for i in range(0, n, width)] if width else []
+    return intervals + [(0, n)]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--hdi", type=Path, help="local, auto-booting IDE image to copy for each trial")
@@ -131,8 +201,11 @@ def main():
     p.add_argument("--watch", type=lambda x: int(x, 0), default=-1, help="E-plane byte offset, both pages (RS)")
     p.add_argument("--output", type=Path, help="new directory for per-frame and per-event CSVs")
     p.add_argument("--timeout", type=int, default=300, help="per trial, in seconds")
+    p.add_argument("--measure", type=int, metavar="N",
+                   help="alternate N trials of both cores without tracing, HDI or built-in INT disk")
+    p.add_argument("--interval", type=int, default=0, help="also report timings per N frames")
     o = p.parse_args()
-    cases = o.case or [(16, 6), (80, 6)]
+    cases = o.case or ([(8, 4)] if o.measure and not o.hdi else [(16, 6), (80, 6)])
     if not (1 <= o.frames <= 1000000 and o.timeout > 0 and -1 <= o.watch <= 32767):
         p.error("invalid frame count, timeout or plane offset")
     if o.legacy and (o.cpus != 1 or o.engine != "auto" or o.watch != -1):
@@ -141,14 +214,27 @@ def main():
         p.error("trace must be a nonempty interval within the frame range")
     if len(set(cases)) != len(cases) or any(not 1 <= m <= 2048 or not 0 <= v <= 32 for m, v in cases):
         p.error("use distinct multiplier:wait pairs within 1..2048 and 0..32")
+    if o.measure is not None and (o.measure <= 0 or o.trace or o.watch != -1 or o.legacy):
+        p.error("--measure needs a positive count and excludes --legacy, --trace and --watch")
+    if o.interval and (not o.measure or not 0 < o.interval < o.frames):
+        p.error("--interval requires --measure and a width less than the frame count")
     if o.hdi:
         if not o.hdi.is_file() or o.hdi.suffix.lower() != ".hdi":
             p.error("expected a local .hdi file")
         before = B["disk_hash"](o.hdi)
-    elif o.case or o.output or o.trace or o.watch != -1:
+    elif not o.measure and (o.case or o.output or o.trace or o.watch != -1):
         p.error("give --hdi for custom trials or run without arguments for the IRQ2 self-test")
     with tempfile.TemporaryDirectory(prefix="np2a-display-") as root:
         tmp = Path(root).resolve()
+        if o.measure:
+            binaries = [build(tmp, legacy, True) for legacy in (True, False)]
+            if o.output:
+                o.output.mkdir(mode=0o700)
+            for case in cases:
+                measure(binaries, tmp, o, *case)
+            if o.hdi and before != B["disk_hash"](o.hdi):
+                raise SystemExit("the original image changed during the test")
+            return
         binary = build(tmp, o.legacy)
         run(binary, tmp, o, 40, 6, True)
         if o.hdi:
