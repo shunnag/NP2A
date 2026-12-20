@@ -3,6 +3,7 @@
 // instruction (or one interruptible REP), never on an instruction loop.
 #include "machine.h"
 #include <stdatomic.h>
+#include <i386c/ia32/instructions/data_trans.h>
 
 extern uint32_t MEMCALL mem_string_loop(uint32_t, uint32_t, uint32_t, unsigned, uint32_t, BOOL);
 extern unsigned gdc_vsync_cycles(unsigned, unsigned, unsigned);
@@ -38,6 +39,37 @@ static RSShadow load_segment(unsigned b)
     return seg == RS_SS ? RS_AFTER_SS : RS_NO_SHADOW;
 }
 
+// Group 1A (8F) and groups 11 (C6/C7) only admit /0 here. The RS
+// profile does not advertise RTM or XOP. Check the extension before
+// popping, fetching an immediate or calculating a memory address. A
+// valid /0 also gets here on a split fetch or a non-RAM destination.
+static void pop_or_mov(unsigned b)
+{
+    unsigned m = rs_octet();
+    if (m & 0x38) { EXCEPTION(UD_EXCEPTION, 0); }
+    if (b == 0x8f) {
+        // These forms take the already fetched ModRM. The address of
+        // a memory destination observes the incremented stack pointer.
+        if (CPU_INST_OP32) POP_Ed_G5(m);
+        else POP_Ew_G5(m);
+        return;
+    }
+    unsigned w = b == 0xc6 ? 1 : CPU_INST_OP32 ? 4 : 2;
+    uint32_t ea = m < 0xc0 ? rs_ea(m) : 0;
+    if (((CPU_EIP - CPU_PREV_EIP) & rs_ip_mask(rs_defaults())) > 15 - w) {
+        EXCEPTION(GP_EXCEPTION, 0);
+    }
+    CPU_WORKCLOCK((m >= 0xc0 ? 2 : 7));
+    uint32_t value;
+    if (w == 4) GET_PCDWORD(value);
+    else if (w == 2) GET_PCWORD(value);
+    else GET_PCBYTE(value);
+    if (m >= 0xc0) rs_put(m & 7, w, value);
+    else if (w == 4) cpu_vmemorywrite_d(CPU_INST_SEGREG_INDEX, ea, value);
+    else if (w == 2) cpu_vmemorywrite_w(CPU_INST_SEGREG_INDEX, ea, (uint16_t)value);
+    else cpu_vmemorywrite(CPU_INST_SEGREG_INDEX, ea, (uint8_t)value);
+}
+
 static RSShadow service(const RSOp *op, bool step)
 {
     unsigned b = op->opcode;
@@ -46,6 +78,8 @@ static RSShadow service(const RSOp *op, bool step)
     if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
     if (b != 0x0f && (op->mode & RS_LOCK) && rs_modern()) {
         rs_rmw(op, b);
+    } else if ((b == 0x8f || b == 0xc6 || b == 0xc7) && rs_modern()) {
+        pop_or_mov(b);
     } else if (b == 0x17 || b == 0x8e) {
         after = load_segment(b);
     } else if ((b == 0xfa || b == 0xfb) && rs_can_set_if()) {

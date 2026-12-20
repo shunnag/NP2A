@@ -441,7 +441,16 @@ cross:
     .byte 0xf0, 0x0f, 0xa3, 0x06   /* LOCK BT mem, reg */
     .byte 0xf0, 0x0f, 0xb1, 0xc0   /* LOCK CMPXCHG reg, reg */
     .byte 0x0f, 0xc7, 0xc8         /* CMPXCHG8B reg */
-    cmp dword ptr [0x26004], 6
+    mov ebp, esp
+    mov dword ptr [esi], 0
+    .byte 0x66, 0x8f, 0x0e         /* POP /1 must not touch the stack */
+    .byte 0xc6, 0x3e, 0x42         /* MOV /7 must not write to [esi] */
+    .byte 0x66, 0xc7, 0xf0         /* MOV /6 */
+    cmp ebp, esp
+    jne failed
+    cmp dword ptr [esi], 0
+    jne failed
+    cmp dword ptr [0x26004], 9
     jne failed
     inc edi
     /* Low memory, with one read-only page and one absent page. */
