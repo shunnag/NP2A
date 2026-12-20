@@ -54,6 +54,15 @@ typedef struct {
     RSOp op[RS_REGION_OPS + 1];
 } RSRegion;
 
+// Per-node intervals. A head has a nonzero width. Members use a
+// byte displacement from that head's lowest address. This plan does
+// not outlive compilation and never contains a guest RAM pointer.
+typedef struct {
+    uint32_t members, stores;
+    uint8_t delta[RS_MAX_OPS], width[RS_MAX_OPS];
+} RSLocalSlots;
+void rs_local_slots(RSLocalSlots *, const RSRegion *, const RSOp *, unsigned);
+
 // Owned by the serial compiler. All workers return before the next
 // publication. The live mapping is validated separately for each CPU.
 typedef struct {

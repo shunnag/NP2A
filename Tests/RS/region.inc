@@ -93,4 +93,71 @@ completed:
     invlpg [0x35000]
     cmp dword ptr [0x35000], 0x12345678
     jne failed
+
+    /* Repeated same-base accesses are safe together until their
+       span straddles a revoked page. On the last pass the first
+       ADD must retire exactly once. Its carry survives #PF. */
+    inc edi
+    lidt [0x1fc6e]
+    mov dword ptr [0x28070], 0x0008ff60
+    mov dword ptr [0x28074], 0x00018e00
+    mov dword ptr [0x37040], 0
+    mov dword ptr [0x37044], 2
+    mov dword ptr [0x37048], 0
+    mov dword ptr [ebp+16], 0x37040
+    mov dword ptr [ebp+20], 0
+    mov ecx, 16384
+    xor ebx, ebx
+    jmp local_load
+local_next:
+    mov dword ptr [0x37ffc], -1
+    mov dword ptr [0x39000], 3
+    mov dword ptr [0x39004], 5
+    mov dword ptr [0x42000 + 0x38*4], 0
+    invlpg [0x38000]
+    mov dword ptr [ebp+16], 0x37ffc
+    mov ecx, 1
+    inc ebx
+local_load:
+    mov esi, [ebp+16]
+    add dword ptr [esi], 1
+local_fault:
+    mov eax, [esi+4]
+    adc [esi+8], eax
+    jmp local_tail
+local_tail:
+    dec ecx
+    jnz local_load
+    test ebx, ebx
+    jz local_next
+    cmp dword ptr [0x37040], 16384
+    jne failed
+    cmp dword ptr [0x37048], 32768
+    jne failed
+    cmp dword ptr [0x37ffc], 0
+    jne failed
+    cmp dword ptr [0x39004], 9
+    jne failed
+    cmp dword ptr [ebp+20], 1
+    jne failed
+    jmp local_done
+    .org 0x360
+    cmp dword ptr [esp], 0
+    jne failed
+    .byte 0x81, 0x7c, 0x24, 4
+    .long 0x1fc00 + (local_fault - start)
+    jne failed
+    test byte ptr [esp+12], 1
+    jz failed
+    mov edx, cr2
+    cmp edx, 0x38000
+    jne failed
+    cmp dword ptr [0x37ffc], 0
+    jne failed
+    inc dword ptr [ebp+20]
+    mov dword ptr [0x42000 + 0x38*4], 0x39003
+    invlpg [0x38000]
+    add esp, 4
+    iretd
+local_done:
 #endif

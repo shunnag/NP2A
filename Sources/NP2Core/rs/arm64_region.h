@@ -6,7 +6,7 @@
 #include "region.h"
 #define GRAPH_SLOT(field) ((unsigned)offsetof(RSChain, field))
 
-enum { retired = 23, overflow = 24, visits = 25, decision = 26, slot_base = 27 };
+enum { retired = 23, overflow = 24, visits = 25, decision = 26, slot_base = 27, local_base = 28 };
 
 _Static_assert(RS_REGION_OPS < RS_REGION_TAKEN, "retired instruction ID");
 _Static_assert(RS_REGION_BYTES + 255 + 3 <= 4095, "Arm compare immediate");
@@ -16,6 +16,7 @@ typedef struct {
     unsigned first, writer, start, timeout, taken, next, yes, no, outgoing, condition;
     uint32_t target, fallthrough;
     int reserve;
+    RSLocalSlots local;
     unsigned prefix; // base cycles up to the last op, without variable shift counts
 } Node;
 
@@ -288,6 +289,49 @@ static unsigned graph_condition(const RSOp *o, unsigned writer, unsigned count)
     return MATERIALIZED;
 }
 
+// Within a single node, a base can be stable for only a few
+// instructions. Reuse one page probe until anything can change the
+// base (including a write to AH). DS and SS have already been checked
+// for flat addressing and each required access class at region entry.
+// Keep the original loads and stores in order, even on physical aliases.
+void rs_local_slots(RSLocalSlots *plan, const RSRegion *g, const RSOp *ops, unsigned n)
+{
+    _Static_assert(RS_MAX_OPS <= 32, "local slot mask");
+    *plan = (RSLocalSlots){0};
+    if (g->path < RS_USER) return;
+    for (unsigned i = 0; i < n; ++i) {
+        const RSOp *first = ops + i;
+        if (!fixed_address(first) || first->base == g->base) continue;
+        unsigned input = 1u << first->base, slots = 0, last = i;
+        int lo = (int32_t)first->disp, hi = lo;
+        bool write = false;
+        for (unsigned j = i; j < n; ++j) {
+            const RSOp *o = ops + j;
+            if (fixed_address(o) && o->base == first->base) {
+                // Single-byte writes have their own 0457h hook.
+                if (rs_stores(o) && o->width == 1) break;
+                int d = (int32_t)o->disp, end = d + (int)rs_src_width(o);
+                int low = lo < d ? lo : d, high = hi > end ? hi : end;
+                if (high - low > UINT8_MAX) break;
+                slots |= 1u << j;
+                write |= rs_stores(o);
+                lo = low;
+                hi = high;
+                last = j;
+            }
+            if ((rs_reg_mask(o->dst, o->width) & input) ||
+                (o->kind == RS_XCHG && (rs_reg_mask(o->src, o->width) & input))) break;
+        }
+        if (last == i) continue;
+        plan->members |= slots;
+        if (write) plan->stores |= 1u << i;
+        plan->width[i] = (uint8_t)(hi - lo);
+        for (unsigned j = i; j <= last; ++j)
+            if (slots & (1u << j)) plan->delta[j] = (uint8_t)(ops[j].disp - lo);
+        i = last;
+    }
+}
+
 // No flag packing on direct edges. Solve carry, zero and the overflow
 // shadow across both successors until the live sets stop growing.
 // The operand pair remains live at every deadline or data guard, so
@@ -297,6 +341,7 @@ static void graph_flow(const RSRegion *g, Node nodes[], const RSBlock *const blo
     for (unsigned j = 0; j < n; j++) {
         Node *node = nodes + j;
         ChainFlow *f = &node->flow;
+        rs_local_slots(&node->local, g, g->op + node->first, f->count);
         bool exposed = true;
         for (unsigned t = f->count; t > 0; --t) {
             unsigned i = t - 1;
@@ -305,8 +350,9 @@ static void graph_flow(const RSRegion *g, Node nodes[], const RSBlock *const blo
                 f->save[i] = exposed;
                 exposed = false;
             }
-            if (region_stack(o) || (rs_memory(o) && !(o->base == g->base && fixed_address(o))))
-                exposed = true;
+            bool member = node->local.members & (1u << i);
+            bool covered = member ? node->local.width[i] == 0 : o->base == g->base && fixed_address(o);
+            if (region_stack(o) || (rs_memory(o) && !covered)) exposed = true;
         }
         const RSOp *last = g->op + node->first + f->count - 1;
         node->condition = graph_condition(last, node->writer, f->count);
@@ -402,7 +448,19 @@ static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
         graph_stack(e, g, id, stop);
         return;
     }
-    unsigned location = rs_memory(o) ? graph_memory(e, g, o, stop) : ptr;
+    unsigned location = ptr;
+    if (node->local.members & (1u << i)) {
+        unsigned width = node->local.width[i], delta = node->local.delta[i];
+        if (width) {
+            // A denied or split interval returns to the first access
+            // with the preceding instructions and flags retired.
+            add(e, a, o->base + 1, (int32_t)(o->disp - delta));
+            page_pointer(e, g->span, stop, o->seg, width, node->local.stores & (1u << i), false);
+            put(e, 0xaa0003e0 | (ptr << 16) | local_base);
+        }
+        e->relative = local_base;
+        e->displacement = delta;
+    } else if (rs_memory(o)) location = graph_memory(e, g, o, stop);
     bool save = f->save[i];
     bool outgoing = save && node->writer == i + 1;
     bool signed_test = outgoing && rs_host_condition(branch);

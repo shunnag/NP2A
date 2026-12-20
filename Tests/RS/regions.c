@@ -12,6 +12,8 @@ enum { BASE = 0x18000, NODES = 9, TRIALS = 64 };
 static RSBlock decoded[NODES];
 static const RSBlock *nodes[NODES];
 static RSRegion g;
+static RSLocalSlots local[NODES];
+static unsigned heads, members, rejected, split_pages, before_write;
 static RSCode code;
 static uint8_t reference[RS_LOW_SIZE], actual[RS_LOW_SIZE];
 static uint32_t seed = 0x9821babe;
@@ -296,9 +298,40 @@ static const RSOp *scalar(unsigned n, RSFrame *s, RSFlags *f, uint32_t *pc, uint
         const RSBlock *b = decoded + j;
         if (s->budget < b->plan.minimum) { deadlines++; return last; }
         edges++;
+        uint32_t start = 0;
+        unsigned span = 0;
+        bool writable = false;
         for (unsigned i = 0; i < b->plan.count; ++i) {
             const RSOp *o = b->op + i;
             uint32_t p = *pc;
+            // Apply the planned side exit to the reference, with the
+            // test's own table, bounds and alias checks. Still perform
+            // each ordinary access below, and independently verify each
+            // actual live address and permission against the saved span.
+            const RSLocalSlots *plan = local + j;
+            if (plan->members & (1u << i)) {
+                assert(g.path >= RS_USER && rs_memory(o) && o->base < 8 &&
+                       o->index == RS_NONE && (o->mode & RS_AS32));
+                assert(!rs_stores(o) || o->width > 1);
+                uint32_t address = s->r[o->base] + o->disp;
+                if (plan->width[i]) {
+                    heads++;
+                    start = address - plan->delta[i];
+                    span = plan->width[i];
+                    writable = plan->stores & (1u << i);
+                    uint32_t physical = start;
+                    if (!translate(&physical, span, writable, 0)) {
+                        rejected++;
+                        if ((start & 4095) + span > 4096) split_pages++;
+                        if (writable && !rs_stores(o) && translate(&address, rs_src_width(o), false, 0))
+                            before_write++;
+                        return last;
+                    }
+                } else members++;
+                unsigned size = o->src == RS_MEM ? rs_src_width(o) : o->width;
+                assert(address - start == plan->delta[i] && plan->delta[i] + size <= span);
+                assert(writable || !rs_stores(o));
+            }
             // Timer boundaries are permitted between any two of the
             // decoded instructions. Check private edge repair here,
             // even for instructions in a larger non-worker graph.
@@ -739,11 +772,47 @@ static void full_graph(void)
     assert(!rs_region_node(body)); // wrapped fallthrough
 }
 
+static void slot_boundaries(void)
+{
+    RSRegion temp = {.path = RS_USER, .base = RS_NONE};
+    RSOp r = {.kind = RS_MOV, .mode = RS_AS32, .width = 4, .base = RS_AX,
+              .index = RS_NONE, .seg = RS_DS, .src = RS_MEM, .dst = RS_DX};
+    RSOp stream[] = {r, {.kind = RS_MOV, .width = 1, .dst = 4, .src = RS_IMM}, r};
+    RSLocalSlots plan;
+    rs_local_slots(&plan, &temp, stream, 3);
+    assert(!plan.members); // AH changes EAX
+    stream[1].kind = RS_XCHG;
+    stream[1].dst = RS_BX;
+    stream[1].src = 4;
+    rs_local_slots(&plan, &temp, stream, 3);
+    assert(!plan.members); // XCHG BL, AH
+    stream[1].src = RS_CX;
+    stream[0].disp = 251;
+    rs_local_slots(&plan, &temp, stream, 3);
+    assert(plan.members == 5 && plan.width[0] == 255 && plan.delta[0] == 251 && !plan.delta[2]);
+    stream[0].disp++;
+    rs_local_slots(&plan, &temp, stream, 3);
+    assert(!plan.members); // 256 bytes
+    stream[0].disp = (uint32_t)-2;
+    stream[2].dst = RS_MEM;
+    stream[2].src = RS_DX;
+    stream[2].width = 1;
+    rs_local_slots(&plan, &temp, stream, 3);
+    assert(!plan.members); // byte-store hook at 0457h
+    stream[2].width = 2;
+    rs_local_slots(&plan, &temp, stream, 3);
+    assert(plan.members == 5 && plan.width[0] == 4 && plan.stores == 1 && plan.delta[2] == 2);
+    temp.path = RS_V86;
+    rs_local_slots(&plan, &temp, stream, 3);
+    assert(!plan.members);
+}
+
 int main(int argc, char **argv)
 {
     unsigned requested = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 10) : 200000;
     if (argc > 2) seed = (unsigned)strtoul(argv[2], NULL, 0);
     assert(requested && seed && rs_host_can_compile());
+    slot_boundaries();
     counted_graph();
     full_graph();
     uint8_t bytes[NODES][RS_MAX_BYTES];
@@ -777,6 +846,8 @@ int main(int argc, char **argv)
             if (call && j == 3) b->return_hint = target;
         }
         if (!rs_lower_region(nodes, n, &g, &code)) { ++skipped; continue; }
+        for (unsigned j = 0; j < n; ++j)
+            rs_local_slots(local + j, &g, decoded[j].op, decoded[j].plan.count);
         assert(g.low == base && g.span == pc - base && g.path == path);
         RSNative run = rs_host_publish(code.words, code.bytes);
         assert(run);
@@ -791,8 +862,11 @@ int main(int argc, char **argv)
     if (cases >= 20000) assert(paged[0] && paged[1] && paged[2] && denied && aliases && changed);
     if (cases >= 20000) assert(segmented[0] && segmented[1] && limits && overlaps);
     if (cases >= 20000) assert(pushes && pops && calls && returns && different && predicted && stack_guards);
+    if (cases >= 200000) assert(heads && members && rejected && split_pages && before_write);
     if (cases >= 20000) assert(worker_steps > cases && worker_ram && worker_denied);
     printf("Worker edge steps=%u RAM=%u denied=%u\n", worker_steps, worker_ram, worker_denied);
+    printf("Local page checks=%u reused=%u rejected=%u split=%u before_write=%u\n",
+           heads, members, rejected, split_pages, before_write);
     printf("Stack pushes=%u pops=%u calls=%u returns=%u matched=%u mismatched=%u guards=%u\n",
            pushes, pops, calls, returns, predicted, different, stack_guards);
     printf("Segmented frames real=%u V86=%u, limits=%u code overlaps=%u IP wraps=%u\n",
