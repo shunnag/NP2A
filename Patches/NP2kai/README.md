@@ -117,7 +117,7 @@
 
 NP2Aのルートで[書き出しスクリプト](../../Scripts/export-core-patch)を実行すると、高速化だけをまとめたパッチができます。パッチ先頭の `Base-commit` と同じ版の、変更のない別のNP2kai作業ツリーを指定してください。NP2A内の `Vendor/NP2kai` は変更しません。分割版の高速化パッチとの重複適用はできません。
 
-ファイル名に `-rs-` が入る差分はRS専用のため、この書き出しには入りません。0078のEGC高速化は `-DNP2A_EGC_FILL`、0099の連続ページ転送は `-DNP2A_REP_PAGES` をIA-32側のCコンパイラに指定すると有効になります。Libretroの単体試験では両方を指定します。
+ファイル名に `-rs-` が入る差分はRS専用のため、この書き出しには入りません。0078のEGC高速化は `-DNP2A_EGC_FILL`、0099の連続ページ転送は `-DNP2A_REP_PAGES` をIA-32側のCコンパイラに指定すると有効になります。Libretro・SDL3の単体試験では両方を指定します。
 
 From the NP2A root, [export](../../Scripts/export-core-patch) the optimisations as one patch. Replace the path below with a separate clean NP2kai checkout at the patch's `Base-commit`. Leave NP2A's submodule intact. Apply either the combined patch or the individual performance patches once.
 
