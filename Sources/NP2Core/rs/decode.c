@@ -172,6 +172,19 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.src = RS_AX;
         x.cycles = 3;
     } else switch (b) {
+    case 0x06: case 0x0e: case 0x16: case 0x1e: case 0x07: case 0x1f:
+        x.kind = b & 1 ? RS_POP : RS_PUSH;
+        x.extra = (b >> 3) + 1;
+        x.cycles = b & 1 ? 5 : 3;
+        break;
+    case 0x9c:
+        x.kind = RS_PUSH;
+        x.extra = RS_STACK_FLAGS;
+        x.cycles = 3;
+        break;
+    case 0xf5: case 0xf8: case 0xf9: case 0xfc: case 0xfd: case 0x9e: case 0x9f:
+        x.kind = RS_FLAG;
+        break;
     case 0x68: case 0x6a:
         x.kind = RS_PUSH;
         x.src = RS_IMM;
@@ -199,6 +212,31 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.kind = RS_MOV;
         operands(&s, &x, take(&s, 1), b & 2);
         if (rs_memory(&x)) x.cycles = x.dst == RS_MEM ? 3 : 5;
+        break;
+    case 0x8c: case 0x8e:
+        m = take(&s, 1);
+        x.extra = (m >> 3) & 7;
+        if (x.extra >= RS_NO_SEG) goto assist;
+        if (b == 0x8c) {
+            x.kind = RS_SSEG;
+            x.dst = rm(&s, &x, m);
+            if (x.dst == RS_MEM) { x.width = 2; x.cycles = 3; }
+        } else {
+            // MOV SS has an instruction shadow, MOV CS has a model switch.
+            if (x.extra == RS_SS || x.extra == RS_CS) goto assist;
+            x.kind = RS_LSEG;
+            x.src = rm(&s, &x, m);
+            x.width = 2;
+            if (x.src == RS_MEM) x.cycles = 5;
+        }
+        break;
+    case 0xc4: case 0xc5:
+        m = take(&s, 1);
+        if (m >= 0xc0) goto assist; // VEX, never LES/LDS
+        x.kind = RS_LFAR;
+        x.extra = b == 0xc4 ? RS_ES : RS_DS;
+        operands(&s, &x, m, true);
+        x.cycles = 0;
         break;
     case 0x8d:
         x.kind = RS_LEA;
@@ -274,6 +312,13 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         m = take(&s, 1);
         group = (m >> 3) & 7;
         x.dst = rm(&s, &x, m);
+        if (b == 0xff && group == 4) {
+            x.kind = RS_INDIRECT;
+            x.src = x.dst;
+            x.dst = RS_NONE;
+            x.cycles = x.src == RS_MEM ? 11 : 7;
+            break;
+        }
         if (b & 8) {
             if (group > 1) goto assist;
             x.kind = group ? RS_DEC : RS_INC;

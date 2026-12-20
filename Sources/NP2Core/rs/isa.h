@@ -14,14 +14,16 @@ enum RSKind {
     RS_LEA, RS_XCHG, RS_BSWAP, RS_CMOV, RS_SET, RS_IMUL,
     // Group 2, with /6 treated as SHL.
     RS_ROL, RS_ROR, RS_RCL, RS_RCR, RS_SHL, RS_SHR, RS_SAL, RS_SAR,
-    RS_PUSH, RS_POP, RS_CALL, RS_RET, RS_JMP, RS_JCC, RS_LOOP, RS_JCXZ,
-    RS_SERVICE
+    RS_PUSH, RS_POP, RS_LSEG, RS_SSEG, RS_LFAR, RS_FLAG,
+    RS_CALL, RS_RET, RS_JMP, RS_JCC, RS_LOOP, RS_JCXZ, RS_INDIRECT, RS_SERVICE
 };
 enum {
     RS_AX, RS_CX, RS_DX, RS_BX, RS_SP, RS_BP, RS_SI, RS_DI,
     RS_MEM, RS_IMM, RS_NONE
 };
 enum { RS_ES, RS_CS, RS_SS, RS_DS, RS_FS, RS_GS, RS_NO_SEG };
+// For a stack operand, extra is zero for GPRs, 1..6 for ES..GS or 7 for PUSHF.
+enum { RS_STACK_FLAGS = 7 };
 enum { RS_OP32 = 1, RS_AS32 = 2, RS_OVERRIDE = 4, RS_LOCK = 8 };
 enum { RS_CF = 1, RS_PF = 4, RS_AF = 16, RS_ZF = 64, RS_SF = 128 };
 
