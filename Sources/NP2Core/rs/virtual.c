@@ -7,30 +7,13 @@
 #include <TargetConditionals.h>
 #endif
 #if defined(TARGET_OS_OSX) && TARGET_OS_OSX && !defined(NP2A_RS_NO_HV)
-#include <Hypervisor/Hypervisor.h>
+#include "vm_priv.h"
+#include <Availability.h>
 #include <libkern/OSCacheControl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
-
-// A 16 KiB translation granule, one L2 block for the low 32 MiB of IPA.
-// The second stage actually backs three pages only. Use normal memory,
-// not the device-memory defaults of an Arm guest with its MMU off.
-enum {
-    page = 16384, table = page, code = page * 2, data = page * 3,
-    entry = 4096, return_stub = 2048
-};
-
-_Static_assert(data == RS_VM_FRAME_ADDRESS && RS_HOST_MAX_FRAME <= page, "VM data layout");
-struct RSVirtual {
-    uint8_t *ram;
-    hv_vcpu_t id;
-    hv_vcpu_exit_t *reason;
-    bool attached;
-    bool tso;
-    size_t length;
-};
 
 void rs_vm_detach(RSVirtual *v)
 {
@@ -96,9 +79,27 @@ bool rs_vm_attach(RSVirtual *v, bool prefer_tso)
     }
     // ACTLR_EL1.EnTSO is optional, even on platforms that implement HVF.
     // Never infer availability from a chip name or the presence of Rosetta.
-    uint64_t actlr = 0;
-    v->tso = prefer_tso && !hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ACTLR_EL1, 2u) &&
-             !hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_ACTLR_EL1, &actlr) && (actlr & 2u);
+    v->tso = false;
+#if !defined(NP2A_RS_NO_TSO) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
+    if (__builtin_available(macOS 15.0, *)) {
+        uint64_t value = 0;
+        if (!hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_ACTLR_EL1, &value)) {
+            if (!!(value & 2u) != prefer_tso &&
+                !hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ACTLR_EL1, prefer_tso ? 2u : 0u) &&
+                hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_ACTLR_EL1, &value)) {
+                // The change succeeded but cannot be verified. Recreate
+                // the vCPU with defaults, never report an assumed mode.
+                rs_vm_detach(v);
+                return prefer_tso && rs_vm_attach(v, false);
+            }
+            v->tso = (value & 2u) != 0;
+            if (!prefer_tso && v->tso) {
+                rs_vm_detach(v);
+                return false;
+            }
+        }
+    }
+#endif
     return true;
 }
 
@@ -118,14 +119,7 @@ bool rs_vm_run(RSVirtual *v, const uint32_t *words, size_t length,
     }
     uint8_t *state = v->ram + page * 2;
     memcpy(state, frame, frame_size);
-    hv_vcpu_t cpu = v->id;
-    if (hv_vcpu_set_reg(cpu, HV_REG_PC, code + entry) ||
-        hv_vcpu_set_reg(cpu, HV_REG_CPSR, 0x3c5) || // EL1h, DAIF masked
-        hv_vcpu_set_reg(cpu, HV_REG_LR, code + return_stub) ||
-        hv_vcpu_set_reg(cpu, HV_REG_X0, data) || hv_vcpu_run(cpu) ||
-        v->reason->reason != HV_EXIT_REASON_EXCEPTION ||
-        (v->reason->exception.syndrome >> 26) != 0x16 ||
-        (v->reason->exception.syndrome & 0xffff) != 0) return false;
+    if (!rs_vm_enter(v, 0)) return false;
     memcpy(frame, state, frame_size);
     return true;
 }
