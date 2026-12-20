@@ -29,6 +29,13 @@ static inline bool rs_call_reg(const RSOp *o)
 {
     return o->kind == RS_FRAME && o->opcode == 0xff && o->extra == 2 && o->src < 8;
 }
+// Width-matched PUSHA/POPA and LEAVE use one guarded, contiguous
+// stack window in all six memory regimes. No control transfer here.
+static inline bool rs_register_frame(const RSOp *o)
+{
+    return o->kind == RS_FRAME &&
+           (o->opcode == 0x60 || o->opcode == 0x61 || o->opcode == 0xc9);
+}
 enum { RS_LOW_SIZE = 0xa0000, RS_DF_KEEP = 0, RS_DF_CLEAR, RS_DF_SET };
 typedef struct {
     RSFrame frame;

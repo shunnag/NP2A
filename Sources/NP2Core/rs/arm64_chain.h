@@ -35,7 +35,7 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
                o->src == RS_IMM && (o->imm == 1 || (flat && !prior->writer && o->imm));
     if (k == RS_FLAG) return o->opcode == 0xfa || o->opcode == 0xfc || o->opcode == 0xfd;
-    if (rs_call_reg(o)) return o->width == (flat ? 4 : 2);
+    if (rs_register_frame(o) || rs_call_reg(o)) return o->width == (flat ? 4 : 2);
     if (k == RS_LSEG && o->extra == RS_SS) return false;
     if (k == RS_LSEG || k == RS_SSEG || k == RS_LFAR) return !flat;
     if (flat) {
@@ -76,6 +76,16 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
         if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS)))
             flow->requires_if = true;
         flow->count++;
+        if (rs_register_frame(o)) {
+            bool save = o->opcode == 0x60;
+            flow->ram |= rs_access(RS_SS, save);
+            flow->alias |= save;
+            flow->reads |= o->opcode == 0xc9 ? 1u << RS_BP : 0xff;
+            flow->writes |= 1u << RS_SP;
+            if (!save) flow->writes |= o->opcode == 0xc9 ? 1u << RS_BP : 0xff;
+            if (pos.writer) flow->save[pos.writer - 1] = true;
+            continue;
+        }
         bool call = k == RS_CALL || rs_call_reg(o);
         bool stack = call || k == RS_RET || k == RS_PUSH || k == RS_POP || k == RS_POPF;
         if (stack || rs_memory(o)) {
@@ -336,6 +346,36 @@ static void chain_stack(Emit *e, const RSBlock *block, const RSOp *o,
     write_reg(e, RS_SP, width, r);
 }
 
+// Check the whole guest span before the first store or register
+// change. Preserve the high halves on a 16-bit stack and do not read
+// the unused SP slot of POPA. The saved SP is the pre-instruction one.
+static void chain_registers(Emit *e, const RSBlock *block, const RSOp *o,
+                            SideExit *side, RSProgress *out)
+{
+    bool save = o->opcode == 0x60, leave = o->opcode == 0xc9;
+    unsigned w = o->width, bytes = leave ? w : 8 * w;
+    unsigned sp = RS_SP + 1, base = leave ? RS_BP + 1 : sp;
+    int delta = save ? -(int)bytes : (int)bytes;
+    add(e, a, base, save ? delta : 0);
+    if (w == 2) extract(e, a, a, 0, 16, false);
+    low_pointer(e, block, side, RS_SS, bytes, save, false);
+    access_reg(e, true, 4, sp, frame, CHAIN_SLOT(prev_sp));
+    out->prev = true;
+    add(e, r, base, delta);
+    if (leave) {
+        access_reg(e, false, w, b, ptr, 0);
+        write_reg(e, RS_BP, w, b);
+    } else for (unsigned i = 0; i < 8; ++i) {
+        unsigned off = (7 - i) * w;
+        if (save) access_reg(e, true, w, i + 1, ptr, off);
+        else if (i != RS_SP) {
+            access_reg(e, false, w, b, ptr, off);
+            write_reg(e, i, w, b);
+        }
+    }
+    write_reg(e, RS_SP, w, r);
+}
+
 static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow *flow,
                     SideExit *side, RSProgress *out)
 {
@@ -343,6 +383,10 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
     unsigned k = o->kind;
     out->size += o->len;
     out->count++;
+    if (rs_register_frame(o)) {
+        chain_registers(e, block, o, side, out);
+        return;
+    }
     if (k == RS_INDIRECT) {
         if (o->src == RS_MEM) {
             address(e, o);

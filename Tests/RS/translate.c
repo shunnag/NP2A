@@ -601,6 +601,74 @@ static void permissions(void)
     }
 }
 
+// Run the emitted stack plans directly. The expected frame is computed
+// from the old register values, including the unmodified SP slot. A
+// split page, code alias on the last byte or read-only mapping must not
+// commit any part of a failed instruction, including the clock charge.
+static void register_frames(void)
+{
+    uint32_t saved_seed = seed;
+    uint8_t *ram = calloc(1, RS_LOW_SIZE);
+    assert(ram);
+    TestTLB map[RS_TLB_COUNT] = {0};
+    unsigned cases = 0;
+    const uint8_t ops[] = {0x60, 0x61, 0xc9};
+    for (unsigned path = RS_REAL; path <= RS_SUPER_WP; ++path) {
+        bool flat = path >= RS_FLAT, paged = rs_paged_path(path);
+        unsigned w = flat ? 4 : 2;
+        for (unsigned t = 0; t < sizeof(ops); ++t) {
+            RSBlock block = {.tag = 0x4231};
+            RSCode out;
+            rs_decode_block(&block, &ops[t], 1, flat ? 3 : 0);
+            assert(rs_lower_chain(&block, &out, path) && block.plan.count == 1);
+            RSNative run = rs_host_publish(out.words, out.bytes);
+            assert(run);
+            bool save = t == 0, leave = t == 2;
+            unsigned n = leave ? w : 8 * w;
+            for (unsigned i = 0; i < 1024; ++i) {
+                bool alias = (i & 7) == 0, split = (i & 7) == 1, blocked = (i & 7) == 2;
+                unsigned addr = alias ? block.tag - n + 1 : split ? 0x5001 - n : 0x4400 + next() % 2944;
+                map[4] = (TestTLB){0x4001, 0, ram + 0x4000, blocked ? 0x11f : 0x31f};
+                page_tag(&map[4]);
+                RSChain x = {0};
+                x.ram = paged ? (const void *)map : ram;
+                x.code = ram + block.tag;
+                x.base[RS_SS] = flat ? 0 : 0x4000;
+                RSFrame *f = &x.frame;
+                f->budget = 35;
+                for (unsigned r = 0; r < 8; ++r) f->r[r] = next();
+                f->r[leave ? RS_BP : RS_SP] = addr - x.base[RS_SS] + (save ? n : 0) +
+                                             (flat ? 0 : 0xc1350000u);
+                uint32_t regs[8], sp = f->r[RS_SP], mask = rs_mask(w);
+                memcpy(regs, f->r, sizeof(regs));
+                uint8_t bytes[34];
+                for (unsigned j = 0; j < n + 2; ++j) bytes[j] = next();
+                memcpy(ram + addr - 1, bytes, n + 2);
+                bool ok = !(alias && save) && !(paged && (split || (blocked && save)));
+                if (ok) {
+                    for (unsigned j = 0; j < n; j += w) {
+                        unsigned reg = leave ? RS_BP : 7 - j / w;
+                        if (save) memcpy(bytes + 1 + j, &regs[reg], w);
+                        else if (reg != RS_SP) memcpy(&regs[reg], bytes + 1 + j, w);
+                    }
+                    regs[RS_SP] = (sp & ~mask) | ((addr - x.base[RS_SS] + (save ? 0 : n)) & mask);
+                }
+                run(&x);
+                RSProgress stop = rs_unpack(f->iterations);
+                assert(stop.count == ok && stop.prev == ok && stop.size == ok);
+                assert(f->budget == 35 - (ok ? block.op[0].cycles : 0));
+                assert(!ok || x.prev_sp == sp);
+                assert(!memcmp(f->r, regs, sizeof(regs)));
+                assert(!memcmp(ram + addr - 1, bytes, n + 2));
+                cases++;
+            }
+        }
+    }
+    free(ram);
+    seed = saved_seed;
+    printf("PUSHA, POPA and LEAVE: %u frame and side-exit checks OK\n", cases);
+}
+
 // A register-indirect near call pushes the return IP while observing
 // the old target (even SP). If the stack is not directly writable, or
 // aliases the call, stop before changing it or charging the instruction.
@@ -1137,6 +1205,7 @@ int main(int argc, char **argv)
     permissions();
     virtual_dos();
     register_calls();
+    register_frames();
     flat_protected();
     local_id();
     flat_hma();

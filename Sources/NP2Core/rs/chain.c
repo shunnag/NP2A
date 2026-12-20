@@ -156,7 +156,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         if (o->kind == RS_RET || o->kind == RS_INDIRECT || rs_call_reg(o)) {
             pc = s->taken;
             if (!flat && o->kind == RS_RET) b->return_hint = CS_BASE + pc;
-        } else if (o->kind >= RS_JMP) {
+        } else if (o->kind >= RS_JMP && o->kind <= RS_JCXZ) {
             uint32_t cmask = o->mode & RS_AS32 ? UINT32_MAX : UINT16_MAX;
             uint32_t cx = s->r[RS_CX] & cmask;
             bool take = rs_take(o, f, cx);
