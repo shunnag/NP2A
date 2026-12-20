@@ -89,7 +89,7 @@ def export(parts, work, *, fixes=FIXES):
         paths = {p for p in changed if p.startswith((
             "Sources/", "Tests/", "Patches/NP2kai/", "Scripts/test-rs-", "Scripts/benchmark-rs"
         ))}
-        paths.update(("Scripts/benchmark-core", "Scripts/test-core-vectors",
+        paths.update(("Scripts/benchmark-core", "Scripts/benchmark-sound", "Scripts/test-core-vectors",
                       "Scripts/export-core-patch", "Scripts/test-core-patch",
                       "Scripts/check-settings-map", "Scripts/patch-upstream", "Docs/settings-map.tsv", CONTRACT))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app"))
