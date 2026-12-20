@@ -79,6 +79,7 @@
 | [0070](0070-device-clock-products.patch) | シリアル・MIDI・TSC のクロック換算を64ビット化 | Widen clock products in serial, MIDI and TSC conversion |
 | [0071](0071-audio-clock-precision.patch) | 音声とBEEPのクロック比を丸めずに変換 | Preserve sample ratios and 16.16 speaker intervals |
 | [0072](0072-long-device-waits.patch) | 倍速動作時もディスク交換とFDCの待ち時間を維持 | Carry long device deadlines across board clock wraps |
+| [0073](0073-effective-multiplier.patch) | クロック折り返しを防ぎ、ゲストによる倍率変更を補正 | Bound board Hz and retain the full multiplier across guest switches |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

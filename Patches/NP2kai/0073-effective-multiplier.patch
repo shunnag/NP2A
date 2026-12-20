@@ -1,0 +1,48 @@
+Subject: clock: prevent wrapping on reset and preserve the source rate on guest clock changes
+Upstream-Status: candidate
+
+What: Bound the effective multiplier by the width of PCCORE.realclock.
+Keep the full old multiplier for device rescaling, including when the
+guest requests a lower multiplier over the eight-bit system port.
+
+Why: At 2.4576 MHz times 1748, realclock wrapped to 917504 Hz. Changing
+from times 512 to times 20 lost the old ratio entirely and timers kept
+their old deadlines. Neither the configuration nor the save ABI changes.
+
+--- a/pccore.c
++++ b/pccore.c
+@@ -463,6 +463,9 @@
+     multiple = 1;
+   } else if (multiple > CPU_MULTIPLE_MAX) {
+     multiple = CPU_MULTIPLE_MAX;
++  }
++  if (multiple > 0xffffffffU / pccore.baseclock) {
++    multiple = 0xffffffffU / pccore.baseclock;
+   }
+   pccore.multiple = multiple;
+   pccore.maxmultiple = pccore.multiple;
+--- a/io/np2sysp.c
++++ b/io/np2sysp.c
+@@ -234,11 +234,11 @@
+ 
+   OEMCHAR str[16];
+   UINT8 oldclockmul = pccore.maxmultiple;
+-  UINT8 oldclockmult = pccore.multiple;
++  UINT oldclockmult = pccore.multiple;
+   UINT8 newclockmul = (np2sysp.outval >> 24);
+ 
+   if (newclockmul > 0 && pccore.multiple != newclockmul) {
+-    np2sysp.outval = (oldclockmul << 24) + (np2sysp.outval >> 8);
++    np2sysp.outval = ((UINT32)oldclockmul << 24) + (np2sysp.outval >> 8);
+ 
+     pccore.multiple = newclockmul;
+     pccore.maxmultiple = newclockmul;
+@@ -958,7 +958,7 @@
+ 
+ static void IOOUTCALL np2sysp_o7ed(UINT port, REG8 dat) {
+ 
+-  np2sysp.outval = (dat << 24) | (np2sysp.outval >> 8);
++  np2sysp.outval = ((UINT32)dat << 24) | (np2sysp.outval >> 8);
+   (void)port;
+ }
+ 

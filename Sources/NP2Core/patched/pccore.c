@@ -464,6 +464,9 @@ static void pccore_set(const NP2CFG *pConfig) {
   } else if (multiple > CPU_MULTIPLE_MAX) {
     multiple = CPU_MULTIPLE_MAX;
   }
+  if (multiple > 0xffffffffU / pccore.baseclock) {
+    multiple = 0xffffffffU / pccore.baseclock;
+  }
   pccore.multiple = multiple;
   pccore.maxmultiple = pccore.multiple;
   pccore.realclock = pccore.baseclock * multiple;
