@@ -462,7 +462,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
         if (join && i == join) { bind(e, pending, e->n); join = 0; }
         const RSOp *op = &block->op[i];
         if (i + 1 == p->count && op->kind >= RS_JMP) break;
-        if (p->escape && i == 1) {
+        if (p->escape && i == p->escape) {
             escape = conditional(e, op, true);
             continue;
         }
@@ -512,7 +512,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
             op2(e, 0x0b000000 | (shift << 10), a, op->base + 1, a);
             write_reg(e, op->base, op->mode & RS_AS32 ? 4 : 2, a);
         } else {
-            bool save = p->writer == i + 1 || (p->escape && !i);
+            bool save = p->writer == i + 1 || p->escape == i + 1;
             lower_op(e, op, flow->need[i], save, source, NULL, 0);
         }
         if (p->video && rs_stores(op)) mark_dirty(e, memory, op->width);
@@ -553,7 +553,9 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
         unsigned done = put(e, 0x14000000);
         bind(e, escape, e->n);
         add(e, iterations, iterations, 1);
-        add(e, budget, budget, -(int)(block->op[0].cycles + rs_branch_cost(&block->op[1])));
+        unsigned charged = rs_branch_cost(&block->op[p->escape]);
+        for (unsigned i = 0; i < p->escape; ++i) charged += block->op[i].cycles;
+        add(e, budget, budget, -(int)charged);
         imm(e, a, RS_ESCAPE);
         bind(e, done, e->n);
     }

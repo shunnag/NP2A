@@ -16,7 +16,8 @@ typedef struct {
     bool video, conditional;
     uint8_t path; // RSPath for linked fragments, zero for loop traces
     uint8_t bank, vector_inputs, vector_outputs;
-    bool saturates, promoted, cursor, escape;
+    bool saturates, promoted, cursor;
+    uint8_t escape, escape_pc; // index and byte offset of an early Jcc, zero if absent
 } RSPlan;
 typedef struct {
     uint32_t tag;

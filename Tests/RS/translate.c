@@ -117,7 +117,7 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
                     take = cx != 1 && (o->cc == 2 || !!(f->low & RS_ZF) == o->cc);
                 }
                 s->budget -= take ? rs_branch_cost(o) : o->cycles;
-                if (i == 1 && p->escape && take) {
+                if (p->escape && i == p->escape && take) {
                     s->taken = RS_ESCAPE;
                     return;
                 }
@@ -604,6 +604,18 @@ int main(int argc, char **argv)
         rs_decode_block(&block, early, sizeof(early), m);
         assert(rs_lower(&block, &code) && block.plan.loop && block.plan.escape);
         for (int j = 0; j < 16; ++j) test(&block, &code, vm);
+    }
+    for (unsigned cc = 0; cc < 16; ++cc)
+    for (unsigned m = 0; m < 4; ++m)
+    for (unsigned sign = 0; sign < 2; ++sign) {
+        const uint8_t find[] = {
+            0x0f, sign ? 0xbe : 0xb6, 0x37, 0x39,0xf0, (uint8_t)(0x70+cc),0x24,
+            m & RS_AS32 ? 0x47 : 0x43, 0x4a, 0x75,0xf5
+        };
+        rs_decode_block(&block, find, sizeof(find), m);
+        assert(rs_lower(&block, &code) && block.plan.loop && block.plan.escape == 2);
+        assert(block.plan.escape_pc == 5 && block.plan.writer == 5 && !block.plan.promoted);
+        for (int j = 0; j < 32; ++j) test(&block, &code, vm);
     }
     // Conditional pairs have a real data dependency and must charge
     // the skipped cycles exactly once, including when both writes alias.

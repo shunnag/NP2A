@@ -1443,9 +1443,6 @@ __attribute__((visibility("default"))) void probe_ia32_strings(int samples)
 	CPU_STATSAVE = saved;
 }
 
-/* Heat several consecutive calls and returns. During the measured slice
- * AH may patch the subroutine's first opcode from INC BX to DEC BX just
- * before CALL. The next block must validate its own bytes again. */
 /* A nonlocal early exit, overlapped STOS / LODS and an ordinary
  * backedge. Compare all three possible exits at arbitrary budgets. */
 __attribute__((visibility("default"))) void probe_ia32_exits(int samples)
@@ -1482,6 +1479,16 @@ __attribute__((visibility("default"))) void probe_ia32_exits(int samples)
 			0x43,0xeb,0xfe,
 			[64] = 0x4b,0xeb,0xfe
 		};
+		if (i & 1024) {
+			/* MOVZX/MOVSX EDX, [ESI], compare and exit. Preserve
+			 * EDX even if taken before the first INC or DEC. */
+			UINT8 find[] = {0x0f,(i & 256) ? 0xbe : 0xb6, address32 ? 0x16 : 0x14,
+			                (i & 64) ? 0x85 : 0x39,0xd0,0x70 | (i & 15),57,
+			                0x46,0x49,0x75,0xf5};
+			memcpy(code, find, sizeof(find));
+			if (i & 128) CPU_EAX &= 0x7f;
+			if (i & 512) initial[CPU_ESI + CPU_ECX / 2] = CPU_AL;
+		}
 		memcpy(mem + CS_BASE + CPU_EIP, code, sizeof(code));
 		memcpy(mem + DS_BASE, initial, sizeof(initial));
 		I386STAT entry = CPU_STATSAVE;
@@ -1613,6 +1620,9 @@ __attribute__((visibility("default"))) void probe_ia32_flat(int samples)
 	tlb_flush_all();
 }
 
+/* Heat several consecutive calls and returns. During the measured slice
+ * AH may patch the subroutine's first opcode from INC BX to DEC BX just
+ * before CALL. The next block must validate its own bytes again. */
 __attribute__((visibility("default"))) void probe_ia32_links(int samples)
 {
 	I386STAT saved = CPU_STATSAVE;

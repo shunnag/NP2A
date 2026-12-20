@@ -6,6 +6,20 @@
 #include "lower.h"
 #include <string.h>
 
+// A search may load and extend the next key before comparing it. Only
+// admit a plain GPR assignment followed immediately by CMP/TEST and
+// Jcc, or just CMP/TEST and Jcc. The branch index doubles as the
+// one-based index of the flag producer to restore on an early exit.
+static bool exit_test(const RSOp *ops, unsigned branch)
+{
+    if (branch == 2) {
+        unsigned k = ops[0].kind;
+        if ((k != RS_MOV && k != RS_MOVZX && k != RS_MOVSX) || ops[0].dst >= 8) return false;
+    } else if (branch != 1) return false;
+    unsigned k = ops[branch - 1].kind;
+    return k == RS_CMP || k == RS_TEST;
+}
+
 void rs_decode_block(RSBlock *b, const uint8_t *code, unsigned size, unsigned mode)
 {
     unsigned count = 0, bytes = 0;
@@ -18,8 +32,7 @@ void rs_decode_block(RSBlock *b, const uint8_t *code, unsigned size, unsigned mo
         bytes += n;
         if (op->kind == RS_JCC && op->imm > 0) {
             if (op->imm <= 16 && op->imm < size - bytes) continue;
-            if (count == 2 && op->imm <= INT32_MAX &&
-                (b->op[0].kind == RS_CMP || b->op[0].kind == RS_TEST)) continue;
+            if (op->imm <= INT32_MAX && exit_test(b->op, count - 1)) continue;
         }
         if (op->kind >= RS_CALL) break;
     }
@@ -60,13 +73,10 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
                 (o->cc >> 1) != 5) return false;
         }
         if (i + 1 < n && k >= RS_JMP) {
-            // A comparison followed by an out-of-line exit is common
-            // in searches and guarded loops. The exit owns an exact
-            // flags snapshot of op 0 and charges only these two ops.
-            if (i == 1 && k == RS_JCC && o->imm && o->imm <= INT32_MAX &&
-                offset < b->size && o->imm >= b->size - offset &&
-                (b->op[0].kind == RS_CMP || b->op[0].kind == RS_TEST)) {
-                p.escape = true;
+            if (k == RS_JCC && o->imm && o->imm <= INT32_MAX &&
+                offset < b->size && o->imm >= b->size - offset && exit_test(b->op, i)) {
+                p.escape = i;
+                p.escape_pc = offset - o->len;
                 continue;
             }
             if (k != RS_JCC || i < join || !o->imm || o->imm > 16) return false;

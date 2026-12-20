@@ -73,7 +73,7 @@ static inline RSFlags rs_exit_flags(const RSBlock *b, const RSFrame *s, RSFlags 
 }
 static inline RSFlags rs_trace_flags(const RSBlock *b, const RSFrame *s, RSFlags f)
 {
-    unsigned writer = b->plan.escape && s->taken == RS_ESCAPE ? 1 : b->plan.writer;
+    unsigned writer = b->plan.escape && s->taken == RS_ESCAPE ? b->plan.escape : b->plan.writer;
     return rs_exit_flags(b, s, f, writer);
 }
 #endif
