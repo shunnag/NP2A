@@ -1,0 +1,298 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#include "isa.h"
+#include <string.h>
+
+typedef struct {
+    const uint8_t *p;
+    unsigned pos, end;
+} Stream;
+
+static inline uint32_t take(Stream *s, unsigned n)
+{
+    unsigned start = s->pos;
+    s->pos += n;
+    if (s->pos > s->end) return 0;
+    const uint8_t *p = s->p + start;
+    if (n == 1) return p[0];
+    uint32_t value = p[0] | ((uint32_t)p[1] << 8);
+    if (n == 4) value |= ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    return value;
+}
+
+bool rs_prefix(RSOp *op, uint8_t b, unsigned defaults)
+{
+    switch (b) {
+    case 0x26: case 0x2e: case 0x36: case 0x3e:
+        op->seg = (b >> 3) & 3;
+        op->mode |= RS_OVERRIDE;
+        break;
+    case 0x64: case 0x65:
+        op->seg = b - 0x60;
+        op->mode |= RS_OVERRIDE;
+        break;
+    case 0x66: op->mode = (op->mode & ~RS_OP32) | (~defaults & RS_OP32); break;
+    case 0x67: op->mode = (op->mode & ~RS_AS32) | (~defaults & RS_AS32); break;
+    case 0xf0: op->mode |= RS_LOCK; break;
+    case 0xf2: case 0xf3: op->rep = b; break;
+    default: return false;
+    }
+    return true;
+}
+
+static inline void default_segment(RSOp *op, unsigned seg)
+{
+    if (!(op->mode & RS_OVERRIDE)) op->seg = seg;
+}
+
+// Decode mod:r/m in both address sizes. Only the base selects SS, never
+// the index. SIB with base 5 and mod 0 omits the base, even with an index.
+static inline unsigned rm(Stream *s, RSOp *op, unsigned m)
+{
+    unsigned mod = m >> 6, r = m & 7;
+    if (mod == 3) return r;
+    if (op->mode & RS_AS32) {
+        if (r == 4) {
+            unsigned sib = take(s, 1);
+            unsigned index = (sib >> 3) & 7;
+            if (index != RS_SP) {
+                op->index = index;
+                op->scale = sib >> 6;
+            }
+            r = sib & 7;
+        }
+        if (!mod && r == RS_BP) mod = 2;
+        else op->base = r;
+    } else if (!mod && r == 6) {
+        mod = 2;
+    } else {
+        static const uint8_t base[] = { RS_BX, RS_BX, RS_BP, RS_BP, RS_SI, RS_DI, RS_BP, RS_BX };
+        op->base = base[r];
+        if (r < 4) op->index = RS_SI + (r & 1);
+    }
+    default_segment(op, (op->base == RS_BP || op->base == RS_SP) ? RS_SS : RS_DS);
+    if (mod == 1) op->disp = rs_sext(take(s, 1), 1);
+    if (mod == 2) op->disp = take(s, op->mode & RS_AS32 ? 4 : 2);
+    return RS_MEM;
+}
+
+static inline void operands(Stream *s, RSOp *op, unsigned m, bool reverse)
+{
+    unsigned reg = (m >> 3) & 7, other = rm(s, op, m);
+    op->dst = reverse ? reg : other;
+    op->src = reverse ? other : reg;
+}
+
+static inline void relative(Stream *s, RSOp *op, unsigned bytes)
+{
+    op->imm = rs_sext(take(s, bytes), bytes);
+}
+
+unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defaults)
+{
+    Stream s = {bytes, 0, avail < 15 ? (unsigned)avail : 15};
+    RSOp x = { .kind = RS_SERVICE, .mode = defaults, .seg = RS_NO_SEG,
+               .base = RS_NONE, .index = RS_NONE, .cycles = 2,
+               .dst = RS_NONE, .src = RS_NONE };
+    unsigned b, m, group;
+    do {
+        if (s.pos == s.end) return 0;
+        b = take(&s, 1);
+    } while (rs_prefix(&x, b, defaults));
+    x.opcode = b;
+    x.head = s.pos;
+    unsigned wide = x.mode & RS_OP32 ? 4 : 2;
+    unsigned address = x.mode & RS_AS32 ? 4 : 2;
+    x.width = wide;
+    // Preserve exactly what must be fetched by a machine-specific assist.
+    RSOp service = x;
+    service.len = x.head;
+    if (x.mode & RS_LOCK) goto assist;
+    if (b < 0x40 && (b & 7) <= 5) {
+        x.width = (b & 1) ? wide : 1;
+        x.kind = b >> 3;
+        if (b & 4) {
+            x.dst = RS_AX;
+            x.src = RS_IMM;
+            x.imm = take(&s, x.width);
+            if (x.kind == RS_AND || x.kind == RS_XOR || x.kind == RS_OR) x.cycles = 3;
+        } else {
+            operands(&s, &x, take(&s, 1), b & 2);
+            if (rs_memory(&x)) x.cycles = x.kind == RS_CMP ? 5 : 7;
+        }
+    } else if (b == 0x0f) {
+        unsigned second = take(&s, 1);
+        if (second >= 0x80 && second < 0x90) {
+            x.kind = RS_JCC;
+            x.cc = second & 15;
+            relative(&s, &x, wide);
+        } else if (second >= 0x40 && second < 0x50) {
+            x.kind = RS_CMOV;
+            x.cc = second & 15;
+            operands(&s, &x, take(&s, 1), true);
+            if (rs_memory(&x)) x.cycles = 5;
+        } else if (second >= 0x90 && second < 0xa0) {
+            x.kind = RS_SET;
+            x.width = 1;
+            x.cc = second & 15;
+            x.dst = rm(&s, &x, take(&s, 1));
+            x.cycles = x.dst == RS_MEM ? 3 : 2;
+        } else if (second >= 0xc8 && second <= 0xcf && wide == 4) {
+            x.kind = RS_BSWAP;
+            x.dst = x.src = second & 7;
+        } else if ((second & 0xf6) == 0xb6) {
+            x.kind = second & 8 ? RS_MOVSX : RS_MOVZX;
+            x.extra = (second & 1) + 1;
+            operands(&s, &x, take(&s, 1), true);
+            if (rs_memory(&x)) x.cycles = 5;
+        } else if (second == 0xaf) {
+            x.kind = RS_IMUL;
+            operands(&s, &x, take(&s, 1), true);
+            x.cycles = rs_memory(&x) ? 27 : 21;
+        } else goto assist;
+    } else if (b >= 0x40 && b < 0x50) {
+        x.kind = b & 8 ? RS_DEC : RS_INC;
+        x.dst = b & 7;
+    } else if (b >= 0x50 && b < 0x60) {
+        x.kind = b & 8 ? RS_POP : RS_PUSH;
+        x.dst = x.src = b & 7;
+        x.cycles = b & 8 ? 5 : 3;
+    } else if (b >= 0x70 && b <= 0x7f) {
+        x.kind = RS_JCC;
+        x.cc = b & 15;
+        relative(&s, &x, 1);
+    } else if (b >= 0xb0 && b < 0xc0) {
+        x.kind = RS_MOV;
+        x.dst = b & 7;
+        x.src = RS_IMM;
+        x.width = b & 8 ? wide : 1;
+        x.imm = take(&s, x.width);
+    } else if (b >= 0x91 && b <= 0x97) {
+        x.kind = RS_XCHG;
+        x.dst = b & 7;
+        x.src = RS_AX;
+        x.cycles = 3;
+    } else switch (b) {
+    case 0x68: case 0x6a:
+        x.kind = RS_PUSH;
+        x.src = RS_IMM;
+        x.cycles = 3;
+        x.imm = b & 2 ? rs_sext(take(&s, 1), 1) : take(&s, wide);
+        break;
+    case 0x80: case 0x81: case 0x83:
+        x.width = b & 1 ? wide : 1;
+        m = take(&s, 1);
+        x.kind = (m >> 3) & 7;
+        x.dst = rm(&s, &x, m);
+        x.src = RS_IMM;
+        x.imm = (b == 0x83) ? rs_sext(take(&s, 1), 1) & rs_mask(wide) : take(&s, x.width);
+        if (rs_memory(&x)) x.cycles = 7;
+        break;
+    case 0x84: case 0x85: case 0x86: case 0x87:
+        x.width = b & 1 ? wide : 1;
+        x.kind = b & 2 ? RS_XCHG : RS_TEST;
+        operands(&s, &x, take(&s, 1), false);
+        if (x.kind == RS_XCHG) x.cycles = rs_memory(&x) ? 5 : 3;
+        else if (rs_memory(&x)) x.cycles = 7;
+        break;
+    case 0x88: case 0x89: case 0x8a: case 0x8b:
+        x.width = b & 1 ? wide : 1;
+        x.kind = RS_MOV;
+        operands(&s, &x, take(&s, 1), b & 2);
+        if (rs_memory(&x)) x.cycles = x.dst == RS_MEM ? 3 : 5;
+        break;
+    case 0x8d:
+        x.kind = RS_LEA;
+        operands(&s, &x, take(&s, 1), true);
+        if (x.src != RS_MEM) goto assist;
+        x.src = RS_NONE;
+        break;
+    case 0x98:
+        x.kind = RS_MOVSX;
+        x.extra = wide / 2;
+        x.dst = x.src = RS_AX;
+        break;
+    case 0xa0: case 0xa1: case 0xa2: case 0xa3:
+        x.kind = RS_MOV;
+        x.width = b & 1 ? wide : 1;
+        x.dst = b & 2 ? RS_MEM : RS_AX;
+        x.src = b & 2 ? RS_AX : RS_MEM;
+        x.cycles = b & 2 ? 3 : 5;
+        x.disp = take(&s, address);
+        default_segment(&x, RS_DS);
+        break;
+    case 0xa8: case 0xa9:
+        x.kind = RS_TEST;
+        x.width = b & 1 ? wide : 1;
+        x.dst = RS_AX;
+        x.src = RS_IMM;
+        x.imm = take(&s, x.width);
+        x.cycles = 3;
+        break;
+    case 0xc0: case 0xc1: case 0xd0: case 0xd1: case 0xd2: case 0xd3:
+        x.width = b & 1 ? wide : 1;
+        m = take(&s, 1);
+        x.kind = RS_ROL + ((m >> 3) & 7);
+        x.dst = rm(&s, &x, m);
+        if (b & 2) {
+            x.src = RS_CX;
+            x.cycles = rs_memory(&x) ? 8 : 5;
+        } else {
+            x.src = RS_IMM;
+            x.imm = (b & 16) ? 1 : take(&s, 1) & 31;
+            x.cycles = (b & 16) ? (rs_memory(&x) ? 7 : 2)
+                                 : (rs_memory(&x) ? 8 : 5) + x.imm;
+        }
+        break;
+    case 0xc2: case 0xc3:
+        x.kind = RS_RET;
+        x.cycles = 11;
+        if (b == 0xc2) x.imm = take(&s, 2);
+        break;
+    case 0xc6: case 0xc7:
+        x.width = b & 1 ? wide : 1;
+        m = take(&s, 1);
+        if (m & 0x38) goto assist;
+        x.kind = RS_MOV;
+        x.dst = rm(&s, &x, m);
+        x.src = RS_IMM;
+        x.imm = take(&s, x.width);
+        if (rs_memory(&x)) x.cycles = 7;
+        break;
+    case 0xe0: case 0xe1: case 0xe2: case 0xe3:
+        x.kind = b == 0xe3 ? RS_JCXZ : RS_LOOP;
+        x.cc = b & 3;
+        x.cycles = 4;
+        relative(&s, &x, 1);
+        break;
+    case 0xe8: case 0xe9: case 0xeb:
+        x.kind = b == 0xe8 ? RS_CALL : RS_JMP;
+        x.cycles = 7;
+        relative(&s, &x, b == 0xeb ? 1 : wide);
+        break;
+    case 0xf6: case 0xf7: case 0xfe: case 0xff:
+        x.width = b & 1 ? wide : 1;
+        m = take(&s, 1);
+        group = (m >> 3) & 7;
+        x.dst = rm(&s, &x, m);
+        if (b & 8) {
+            if (group > 1) goto assist;
+            x.kind = group ? RS_DEC : RS_INC;
+        } else if (group <= 1) {
+            x.kind = RS_TEST;
+            x.src = RS_IMM;
+            x.imm = take(&s, x.width);
+        } else if (group < 4) {
+            x.kind = group == 2 ? RS_NOT : RS_NEG;
+        } else goto assist;
+        if (rs_memory(&x)) x.cycles = x.kind == RS_TEST ? 6 : x.kind == RS_NEG ? 7 : 5;
+        break;
+    default: goto assist;
+    }
+    if (s.pos > s.end) goto assist;
+    x.len = s.pos;
+    *out = x;
+    return x.len;
+assist:
+    *out = service;
+    return service.len;
+}

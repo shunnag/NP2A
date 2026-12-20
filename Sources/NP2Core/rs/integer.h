@@ -1,0 +1,116 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#ifndef NP2A_RS_INTEGER_H
+#define NP2A_RS_INTEGER_H
+#include "isa.h"
+
+// Keep overflow separate. The machine's save ABI represents an arithmetic
+// overflow by the sign bit of the active width, not a normalized boolean.
+typedef struct { uint32_t low, ov; } RSFlags;
+
+static inline bool rs_condition(unsigned cc, RSFlags f)
+{
+    bool yes;
+    switch (cc >> 1) {
+    case 0: yes = f.ov != 0; break;
+    case 1: yes = f.low & RS_CF; break;
+    case 2: yes = f.low & RS_ZF; break;
+    case 3: yes = f.low & (RS_CF | RS_ZF); break;
+    case 4: yes = f.low & RS_SF; break;
+    case 5: yes = f.low & RS_PF; break;
+    case 6: yes = !!(f.low & RS_SF) != !!f.ov; break;
+    default: yes = (f.low & RS_ZF) || (!!(f.low & RS_SF) != !!f.ov); break;
+    }
+    return yes != (cc & 1);
+}
+
+static inline unsigned rs_szp(uint32_t r, unsigned width)
+{
+    uint32_t x = (r ^ (r >> 4)) & 15;
+    unsigned parity = (0x9669u >> x) & 1;
+    return (!r ? RS_ZF : 0) | ((r & rs_sign(width)) ? RS_SF : 0) | (parity << 2);
+}
+
+// Operands are already truncated. All wraparound is explicitly unsigned.
+// No other host condition codes or arithmetic modes leak into the guest.
+static inline uint32_t rs_alu(unsigned k, unsigned w, uint32_t a, uint32_t b, RSFlags *f)
+{
+    uint32_t mask = rs_mask(w), r, cf = f->low & RS_CF;
+    switch (k) {
+    case RS_MOV: case RS_MOVZX: return b;
+    case RS_NOT: return a ^ mask;
+    case RS_BSWAP: return __builtin_bswap32(a);
+    case RS_AND: case RS_TEST: r = a & b; break;
+    case RS_OR: r = a | b; break;
+    case RS_XOR: r = a ^ b; break;
+    case RS_IMUL: {
+        int64_t v = (int64_t)(int32_t)rs_sext(a, w) * (int32_t)rs_sext(b, w);
+        uint64_t high = (uint64_t)v + rs_sign(w);
+        f->ov = w == 2 ? (high & 0xffff0000u) : (uint32_t)(high >> 32);
+        f->low = (f->low & (RS_ZF | RS_SF | RS_AF | RS_PF)) | !!f->ov;
+        return (uint32_t)v & mask;
+    }
+    case RS_NEG: b = a; a = 0; // fall through
+    case RS_SUB: case RS_SBB: case RS_CMP: case RS_DEC:
+        if (k == RS_DEC) b = 1;
+        r = (a - b - (k == RS_SBB ? cf : 0)) & mask;
+        if (k != RS_DEC) cf = (a < b) | ((k == RS_SBB) & cf & (a == b));
+        f->ov = (a ^ b) & (a ^ r) & rs_sign(w);
+        f->low = rs_szp(r, w) | ((a ^ b ^ r) & RS_AF) | cf;
+        return r;
+    default: // ADD, ADC, INC
+        if (k == RS_INC) b = 1;
+        r = (a + b + (k == RS_ADC ? cf : 0)) & mask;
+        if (k != RS_INC) cf = (r < a) | ((k == RS_ADC) & cf & (r == a));
+        f->ov = ~(a ^ b) & (a ^ r) & rs_sign(w);
+        f->low = rs_szp(r, w) | ((a ^ b ^ r) & RS_AF) | cf;
+        return r;
+    }
+    f->ov = 0;
+    f->low = rs_szp(r, w);
+    return r;
+}
+
+static inline uint32_t rs_shift(const RSOp *op, uint32_t a, unsigned count, RSFlags *f)
+{
+    count &= 31;
+    if (!count) return a;
+    unsigned w = op->width, bits = w * 8;
+    uint32_t mask = rs_mask(w), sign = rs_sign(w);
+    unsigned k = op->kind;
+    bool single = (op->opcode & 0xfe) == 0xd0;
+    uint32_t r, c;
+    if (k < RS_SHL) {
+        bool left = k == RS_ROL || k == RS_RCL;
+        bool carry = k == RS_RCL || k == RS_RCR;
+        unsigned ring = bits + carry;
+        uint64_t extended = a;
+        if (carry) extended |= (uint64_t)(f->low & RS_CF) << bits;
+        unsigned n = count % ring;
+        unsigned rot = left ? n : ring - n;
+        uint64_t value = (extended << rot) | (extended >> (ring - rot));
+        r = value & mask;
+        c = carry ? (value >> bits) & 1 : left ? (r & 1) : !!(r & sign);
+        // A non-zero count equal to the carry ring length preserves CF
+        // and the value. Keep the reference choice for the undefined OF.
+        uint32_t ov = left ? (!!(r & sign) ^ c) : !!((r ^ (r << 1)) & sign);
+        if (single) f->ov = ov * sign;
+        else if (w == 1) f->ov = ov * (k == RS_RCR ? 0x40u : sign);
+        else f->ov = count == 1 ? ov * (left ? sign : 1u) : 0;
+        f->low = (f->low & ~RS_CF) | c;
+        return r;
+    }
+    if (k == RS_SHL || k == RS_SAL) {
+        r = (a << count) & mask;
+        c = !!((a << (count - 1)) & sign);
+    } else {
+        uint32_t v = k == RS_SAR ? rs_sext(a, w) : a;
+        c = (v >> (count - 1)) & 1;
+        r = k == RS_SAR ? ((int32_t)v >> count) & mask : v >> count;
+    }
+    if (count == 1) f->ov = (a ^ r) & sign;
+    // Preserve the machine ABI's choice for architecturally undefined AF.
+    unsigned aux = ((k == RS_SHR || k == RS_SAR) && !single && w != 1) ? 0 : RS_AF;
+    f->low = rs_szp(r, w) | c | aux;
+    return r;
+}
+#endif

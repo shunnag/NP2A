@@ -1,0 +1,10 @@
+#!/bin/bash
+# NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+target=.build/rs-isa
+mkdir -p "$target"
+src=Sources/NP2Core/rs
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I"$src" Tests/RS/isa.c "$src/decode.c" -o "$target/isa"
+"$target/isa"

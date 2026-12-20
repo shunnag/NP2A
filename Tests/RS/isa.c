@@ -1,0 +1,153 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#include "integer.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static uint32_t seed = 0x9821;
+static uint32_t next(void)
+{
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    return seed ^= seed << 5;
+}
+
+static void arithmetic(unsigned k, unsigned w, uint32_t a, uint32_t b, unsigned carry)
+{
+    int64_t m = INT64_C(1) << (8 * w), sign = m / 2;
+    int64_t lhs = a >= sign ? a - m : a;
+    int64_t rhs = b >= sign ? b - m : b;
+    int64_t c = (k == RS_ADC || k == RS_SBB) ? carry : 0;
+    bool sub = k == RS_SBB || k == RS_SUB;
+    int64_t math = sub ? (lhs - rhs - c) : (lhs + rhs + c);
+    uint32_t value = (uint32_t)((math + 2*m) % m);
+    unsigned ones = 0;
+    for (unsigned bit = 0; bit < 8; bit++) ones += (value >> bit) & 1;
+    unsigned flags = (ones % 2 == 0 ? RS_PF : 0) | (value >= sign ? RS_SF : 0) |
+                     (value == 0 ? RS_ZF : 0);
+    if (sub ? a < b + c : (int64_t)a + b + c >= m) flags |= RS_CF;
+    if (sub ? a % 16 < b % 16 + c : a % 16 + b % 16 + c >= 16) flags |= RS_AF;
+    RSFlags f = {carry | 0xd6, 1};
+    assert(rs_alu(k, w, a, b, &f) == value);
+    assert(f.low == flags);
+    assert(!!f.ov == (math < -sign || math >= sign));
+    if (k == RS_SUB) {
+        assert(rs_condition(2, f) == (a < b));
+        assert(rs_condition(4, f) == (a == b));
+        assert(rs_condition(6, f) == (a <= b));
+        assert(rs_condition(12, f) == (lhs < rhs));
+        assert(rs_condition(14, f) == (lhs <= rhs));
+    }
+}
+
+// Independent bit-at-a-time oracle. Include non-zero multiples of the
+// carry-ring length, where only the machine's choice of OF can change.
+static void rotates(void)
+{
+    for (unsigned w = 1; w <= 4; w *= 2) {
+        for (unsigned k = RS_ROL; k <= RS_RCR; k++) {
+            bool left = k == RS_ROL || k == RS_RCL;
+            bool carry = k == RS_RCL || k == RS_RCR;
+            for (unsigned i = 0; i < 256; ++i) {
+                unsigned a = w == 1 ? i : next() & rs_mask(w);
+                for (unsigned initial = 0; initial <= 1; ++initial) {
+                    unsigned r = a, cf = initial;
+                    for (unsigned n = 1; n <= 31; ++n) {
+                        unsigned out = left ? !!(r & rs_sign(w)) : r & 1;
+                        unsigned in = carry ? cf : out;
+                        unsigned prev = r;
+                        r = left ? ((r << 1) | in) & rs_mask(w) :
+                                   (r >> 1) | (in * rs_sign(w));
+                        cf = out;
+                        RSOp op = { .kind = k, .width = w, .opcode = 0xc0 };
+                        RSFlags f = { 0xd6 | initial, 1 };
+                        assert(rs_shift(&op, a, n, &f) == r);
+                        assert(f.low == (0xd6 | cf));
+                        if (n == 1 || w == 1) assert(!!f.ov == !!((r ^ prev) & rs_sign(w)));
+                        else assert(f.ov == 0);
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void decoder(void)
+{
+    RSOp x;
+    const uint8_t code[] = {0x66,0x66,0x67,0x01,0x44,0x8d,0x80};
+    for (unsigned i = 0; i < 4; ++i) assert(!rs_decode(&x, code, i, 0));
+    for (unsigned i = 4; i < sizeof(code); ++i) {
+        assert(rs_decode(&x, code, i, 0) == 4 && x.kind == RS_SERVICE);
+    }
+    assert(rs_decode(&x, code, sizeof(code), 0) == sizeof(code));
+    assert(x.kind == RS_ADD && x.dst == RS_MEM && x.src == RS_AX && x.width == 4);
+    assert(x.seg == RS_SS && x.base == RS_BP && x.index == RS_CX && x.scale == 2);
+    assert(x.disp == 0xffffff80u);
+    const uint8_t a[] = {0x64,0x8b,0x02};
+    assert(rs_decode(&x, a, sizeof(a), 0) == 3 && x.kind == RS_MOV);
+    assert(x.base == RS_BP && x.index == RS_SI && x.seg == RS_FS && x.width == 2);
+    const uint8_t b[] = {0x8b,0x04,0x2d,1,0,0,0};
+    assert(rs_decode(&x, b, sizeof(b), 3) == 7 && x.kind == RS_MOV);
+    assert(x.seg == RS_DS && x.base == RS_NONE && x.index == RS_BP && x.disp == 1);
+    const uint8_t c[] = {0x66,0x0f,0x8d,0xfe,0xff};
+    assert(rs_decode(&x, c, sizeof(c), 3) == 5 && x.kind == RS_JCC);
+    assert(x.cc == 13 && x.imm == 0xfffffffe && x.mode == RS_AS32);
+    uint8_t stream[16];
+    memset(stream, 0x66, 15);
+    stream[15] = 0x40;
+    assert(!rs_decode(&x, stream, 16, 0));
+    // Vary every primary byte, mode and ModR/M. Place the span at the
+    // allocation's end so ASan catches even a one-byte read beyond it.
+    for (unsigned mode = 0; mode <= 3; mode++) {
+        for (unsigned op = 0; op < 256; op++) {
+            for (unsigned m = 0; m < 256; m++) {
+                for (int i = 0; i < 16; i++) stream[i] = (uint8_t)next();
+                for (unsigned n = 2; n <= 15; n++) {
+                    stream[16-n] = op;
+                    stream[17-n] = m;
+                    unsigned len = rs_decode(&x, stream + 16-n, n, mode);
+                    if (!len) continue;
+                    assert(len == x.len && len <= n && x.head && x.head <= len);
+                    assert(x.kind <= RS_SERVICE && x.dst <= RS_NONE && x.src <= RS_NONE);
+                    assert(x.base <= RS_NONE && x.index <= RS_NONE && x.seg <= RS_NO_SEG);
+                    if (rs_memory(&x)) assert(x.seg < RS_NO_SEG);
+                }
+            }
+        }
+    }
+}
+
+int main(void)
+{
+    decoder();
+    rotates();
+    const unsigned ops[] = {RS_ADD,RS_ADC,RS_SUB,RS_SBB};
+    for (unsigned i = 0; i < 4; i++) {
+        for (unsigned a = 0; a < 256; a++)
+            for (unsigned b = 0; b < 256; b++)
+                for (unsigned carry = 0; carry < 2; carry++)
+                    arithmetic(ops[i], 1, a, b, carry);
+        for (unsigned n = 0; n < 200000; n++) {
+            unsigned w = (n & 1) ? 2 : 4;
+            uint32_t a = next() & rs_mask(w);
+            uint32_t b = next() & rs_mask(w);
+            arithmetic(ops[i], w, a, b, next() & 1);
+        }
+    }
+    for (unsigned w = 1; w <= 4; w *= 2) {
+        for (unsigned k = RS_ROL; k <= RS_SAR; k++) {
+            for (unsigned n = 0; n < 128; n++) {
+                RSOp op = { .kind = k, .width = w };
+                RSFlags f = { 0x55, 1 };
+                uint32_t a = next() & rs_mask(w);
+                uint32_t r = rs_shift(&op, a, n, &f);
+                if (!(n & 31)) assert(a == r && f.low == 0x55 && f.ov == 1);
+                assert((r & rs_mask(w)) == r);
+                if ((n & 31) && (k == RS_SHR || k == RS_SAR))
+                    assert(!!(f.low & RS_AF) == (w == 1));
+            }
+        }
+    }
+    puts("RS decoder (3,670,016 spans) and integer flags (1,324,288 cases) OK");
+}

@@ -1,0 +1,65 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// An instruction has no pointers into guest RAM. Displacements are relative
+// to the instruction end, so a block can run at different CS bases.
+#ifndef NP2A_RS_ISA_H
+#define NP2A_RS_ISA_H
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+enum RSKind {
+    // Group 1 uses the architectural encoding.
+    RS_ADD, RS_OR, RS_ADC, RS_SBB, RS_AND, RS_SUB, RS_XOR, RS_CMP,
+    RS_TEST, RS_INC, RS_DEC, RS_NEG, RS_NOT, RS_MOV, RS_MOVZX, RS_MOVSX,
+    RS_LEA, RS_XCHG, RS_BSWAP, RS_CMOV, RS_SET, RS_IMUL,
+    // Group 2, with /6 treated as SHL.
+    RS_ROL, RS_ROR, RS_RCL, RS_RCR, RS_SHL, RS_SHR, RS_SAL, RS_SAR,
+    RS_PUSH, RS_POP, RS_CALL, RS_RET, RS_JMP, RS_JCC, RS_LOOP, RS_JCXZ,
+    RS_SERVICE
+};
+enum {
+    RS_AX, RS_CX, RS_DX, RS_BX, RS_SP, RS_BP, RS_SI, RS_DI,
+    RS_MEM, RS_IMM, RS_NONE
+};
+enum { RS_ES, RS_CS, RS_SS, RS_DS, RS_FS, RS_GS, RS_NO_SEG };
+enum { RS_OP32 = 1, RS_AS32 = 2, RS_OVERRIDE = 4, RS_LOCK = 8 };
+enum { RS_CF = 1, RS_PF = 4, RS_AF = 16, RS_ZF = 64, RS_SF = 128 };
+
+typedef struct RSOp {
+    uint32_t imm, disp;
+    uint8_t kind, width, dst, src; // AH..BH use registers 4..7 only for width 1
+    uint8_t base, index, scale, seg;
+    uint8_t len, head, opcode, mode;
+    uint8_t cycles, cc, rep, extra;
+} RSOp;
+
+static inline unsigned rs_mask(unsigned w) { return UINT32_MAX >> (32 - 8 * w); }
+static inline unsigned rs_sign(unsigned w) { return 1u << (8 * w - 1); }
+static inline uint32_t rs_sext(uint32_t x, unsigned w)
+{
+    unsigned bit = rs_sign(w);
+    return ((x & rs_mask(w)) ^ bit) - bit;
+}
+static inline bool rs_memory(const RSOp *op) { return op->src == RS_MEM || op->dst == RS_MEM; }
+static inline bool rs_stores(const RSOp *op)
+{
+    return op->dst == RS_MEM && op->kind != RS_CMP && op->kind != RS_TEST;
+}
+static inline bool rs_is_shift(unsigned k) { return k >= RS_ROL && k <= RS_SAR; }
+static inline unsigned rs_src_width(const RSOp *op)
+{
+    return (op->kind == RS_MOVZX || op->kind == RS_MOVSX) ? op->extra : op->width;
+}
+static inline unsigned rs_ip_mask(unsigned mode) { return (mode & RS_OP32) ? UINT32_MAX : UINT16_MAX; }
+static inline unsigned rs_branch_cost(const RSOp *op)
+{
+    return op->kind == RS_JCC ? 7 : op->kind == RS_JMP ? 7 : 8;
+}
+
+// Return 0 if even the first opcode is not available in the validated
+// span. RS_SERVICE means only the prefix and primary opcode were consumed.
+// Neither case allows the decoder to pull in the next page speculatively.
+unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defaults);
+bool rs_prefix(RSOp *op, uint8_t byte, unsigned defaults);
+
+#endif
