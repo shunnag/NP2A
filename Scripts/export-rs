@@ -25,7 +25,7 @@ PARTS = {
     "boost": ("boost.c boost.h", "boost", ""),
     "floating": ("afp.c floating.c", "floating", "floating-x86.inc compare-tcg.S compare-tcg.py tcg.py Work/boot.inc"),
     "host": ("host.c host.h virtual.c vm_priv.h", "host ordering", "host.entitlements ordering.S"),
-    "isa": ("isa.h decode.c integer.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
+    "isa": ("isa.h decode.c integer.h arith386.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
     "apic": ("apic.c apic.h model.h mptable.c workers.c workers.h", "apic workers", ""),
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c rs_page.h", "translate regions simd", "packed.c"),

@@ -221,5 +221,38 @@ after_load:
     cmp edi, 0x75643321
 #endif
     jne failed
+    /* Visible 386 IDIV overflow erratum on opposite signs.
+       Newer generations report #DE. Division by zero always faults. */
+    mov ax, 0x741e
+    mov cl, 0x98
+#ifdef I386
+    idiv cl
+    cmp ax, 0x1e80
+    jne failed
+#else
+    expect 0, idiv_over, overflow
+idiv_over:
+    idiv cl
+    jmp failed
+overflow:
+    cmp ax, 0x741e
+    jne failed
+#endif
+    mov ax, 0xbc2e
+    xor cx, cx
+    expect 0, div_zero, zero
+div_zero:
+    div cl
+    jmp failed
+zero:
+#ifdef I386
+    pushf
+    pop dx
+    and dx, 0x8d5
+    cmp dx, 4
+    jne failed
+#endif
+    cmp ax, 0xbc2e
+    jne failed
     mov dword ptr fs:[0], 0x52539821
     jmp failed

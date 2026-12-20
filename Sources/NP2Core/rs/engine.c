@@ -211,6 +211,10 @@ static inline Result wide_alu(const RSOp *o, uint32_t src, RSFlags *f)
 {
     unsigned w = o->width;
     uint32_t lo = rs_get(RS_AX, w), hi = w == 1 ? CPU_AH : rs_get(RS_DX, w);
+    if (o->mode & RS_386) {
+        if (!rs_386_wide(w, o->extra, src, f)) return DIVIDE;
+        return MORE;
+    }
     if (o->extra < 6) {
         uint64_t product = rs_product(w, o->extra & 1, lo, src, f);
         lo = (uint32_t)product;

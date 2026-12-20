@@ -2,6 +2,7 @@
 // The optional 80386 preset. These observations come from Intel
 // 80386EX real-mode recordings. Do not project them onto the RS CPU.
 #include "machine.h"
+#include "arith386.h"
 
 // A 16-bit stack wraps between slots, not within one word/dword.
 // On the 386, PUSHAD starts with DI at the lowest reserved offset.
@@ -97,4 +98,65 @@ void rs_386_extended(unsigned sub)
         if (!fn) { EXCEPTION(UD_EXCEPTION, 0); return; }
         fn();
     }
+}
+
+bool rs_386_wide(unsigned w, unsigned group, uint32_t src, RSFlags *f)
+{
+    uint32_t lo = rs_get(RS_AX, w);
+    if (group < 6) {
+        uint64_t p = rs_product(w, group & 1, lo, src, f);
+        rs_put(RS_AX, w, (uint32_t)p);
+        if (w == 1) CPU_AH = (uint8_t)(p >> 8);
+        else rs_put(RS_DX, w, (uint32_t)(p >> (8 * w)));
+        return true;
+    }
+    uint32_t hi = w == 1 ? CPU_AH : rs_get(RS_DX, w);
+    uint32_t quotient, remainder;
+    if (!rs_divide_386(w, group & 1, hi, lo, src, &quotient, &remainder, f)) return false;
+    rs_put(RS_AX, w, quotient);
+    if (w == 1) CPU_AH = (uint8_t)remainder;
+    else rs_put(RS_DX, w, remainder);
+    return true;
+}
+
+// Faults, device operands and split instruction fetches must see
+// the same arithmetic as a cached register instruction.
+void rs_386_group3(unsigned opcode)
+{
+    unsigned m = rs_octet(), group = (m >> 3) & 7;
+    unsigned w = opcode == 0xf6 ? 1 : CPU_INST_OP32 ? 4 : 2;
+    if (group < 4) {
+        (w == 1 ? insttable_G3Eb : w == 2 ? insttable_G3Ew : insttable_G3Ed)[group](m);
+        return;
+    }
+    CPU_WORKCLOCK((group >= 6 ? (m < 0xc0 ? 25 : 17) :
+                   (w == 1 ? 13 : 21) + (m < 0xc0 ? 3 : 0)));
+    uint32_t src;
+    if (m >= 0xc0) src = rs_get(m & 7, w);
+    else {
+        uint32_t addr = rs_ea(m);
+        int seg = CPU_INST_SEGREG_INDEX;
+        src = w == 1 ? cpu_vmemoryread(seg, addr) :
+              w == 2 ? cpu_vmemoryread_w(seg, addr) : cpu_vmemoryread_d(seg, addr);
+    }
+    RSFlags flags = {CPU_FLAGL, CPU_OV};
+    bool ok = rs_386_wide(w, group, src, &flags);
+    CPU_FLAGL = (uint8_t)flags.low;
+    CPU_OV = flags.ov;
+    if (!ok) { EXCEPTION(DE_EXCEPTION, 0); }
+}
+
+void rs_386_aam(void)
+{
+    CPU_WORKCLOCK(16);
+    unsigned base = rs_octet(), a = CPU_AL;
+    CPU_OV = 0;
+    if (!base) {
+        CPU_FLAGL = (uint8_t)rs_szp(a >> 1, 1);
+        EXCEPTION(DE_EXCEPTION, 0);
+        return;
+    }
+    CPU_AH = (uint8_t)(a / base);
+    CPU_AL = (uint8_t)(a % base);
+    CPU_FLAGL = (uint8_t)rs_szp(CPU_AL, 1);
 }

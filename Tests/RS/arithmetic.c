@@ -2,7 +2,7 @@
 // A wider-than-guest mathematical oracle. 128 bits are enough even for
 // INT64_MIN / -1 and a full unsigned doubleword by doubleword product.
 #define _DARWIN_C_SOURCE
-#include "integer.h"
+#include "arith386.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -37,6 +37,7 @@ static void product(unsigned w, uint32_t a, uint32_t b, bool sign)
     assert(!!flags.ov == overflow && flags.low == (0xd4 | (unsigned)overflow));
 }
 
+static uint32_t exceptional;
 static void divide(unsigned w, uint32_t h, uint32_t l, uint32_t divisor, bool sign)
 {
     unsigned bits = w * 8;
@@ -48,6 +49,27 @@ static void divide(unsigned w, uint32_t h, uint32_t l, uint32_t divisor, bool si
     if (valid) {
         assert(operand(q, bits, sign) == n / d);
         assert(operand(r, bits, sign) == n - (n / d) * d);
+    } else assert(q == 0x5aa586d0 && r == 0x45fe1093);
+
+    // Compare the 386 recurrence with a whole-number condition.
+    // Truncation after the first signed bit can turn an overflow
+    // into -128. A negative dividend enters the recurrence with
+    // magnitude |n|-1, so delta==0 is excluded for that sign.
+    int delta = 0;
+    if (sign && w == 1)
+        delta = (n < 0 ? -(int)n : (int)n) - 128 * (128 + (d < 0 ? -(int)d : (int)d));
+    bool alias = sign && w == 1 && (n < 0) != (d < 0) &&
+                 delta >= (n < 0) && delta < (d < 0 ? -d : d);
+    q = 0x5aa586d0;
+    r = 0x45fe1093;
+    RSFlags f = {0, 0};
+    assert(rs_divide_386(w, sign, h, l, divisor, &q, &r, &f) == (valid || alias));
+    if (alias) {
+        assert(!valid && q == 128 && operand(r, bits, true) == (n < 0 ? -delta : delta));
+        ++exceptional;
+    } else if (valid) {
+        assert(operand(q, bits, sign) == n / d);
+        assert(operand(r, bits, sign) == n % d);
     } else assert(q == 0x5aa586d0 && r == 0x45fe1093);
 }
 
@@ -114,5 +136,7 @@ int main(void)
             }
         }
     }
+    assert(exceptional == 16129);
+    puts("80386 byte IDIV: 16,777,216 input pairs, 16,129 modelled erratum results OK");
     puts("RS wide arithmetic: 1,179,648 products, 34,603,008 divisions including faults OK");
 }

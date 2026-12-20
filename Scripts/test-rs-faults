@@ -49,7 +49,7 @@ def port_trace(op, code, i, a, b, before, fault):
     return port, (count << 4) | width | (8 if op & 2 else 0), digest
 
 
-def recordings(paths, counts, normal):
+def recordings(paths, counts, normal, *, i386=False):
     for name, path in paths.items():
         op = V["opcode_number"](name)
         rows = Counter()
@@ -82,6 +82,11 @@ def recordings(paths, counts, normal):
             flags = 0xed5
             if vector == NORMAL:
                 flags = V["flag_mask"](op, code, j, a, file_mask, True) | 0x200
+                # Check even the processor-specific flags on 386
+                # division, AAM and double shifts.
+                if i386 and (op in (0xd4, 0xfa4, 0xfa5, 0xfac, 0xfad) or
+                             (op in (0xf6, 0xf7) and code[j+1] & 0x30 == 0x30)):
+                    flags = 0xed5
             elif vector == 0:
                 flags = 0x400
             elif vector == 13 and a["ip"] + len(code) == 0x10000:
@@ -211,7 +216,7 @@ def compare(binary, legacy, paths, report=None, normal=False, *, i386=False):
             check(result, records, counts, report, causes)
 
         records, blob = [], bytearray()
-        for key, data in recordings(paths, total, normal):
+        for key, data in recordings(paths, total, normal, i386=i386):
             records.append(key)
             blob += data
             if len(records) == 2048:
@@ -239,9 +244,9 @@ def compare(binary, legacy, paths, report=None, normal=False, *, i386=False):
         allowed.update({"386-sib": 6508, "wide-shift": 7310, "popad-high": 2205,
                         "idiv8": 9, "pair-wrap": 11, "remapcfg": 6})
     if i386:
-        allowed = {"divide-flags": 977, "end-fetch-flags": 21}
+        allowed = {"end-fetch-flags": 21}
         if normal:
-            allowed.update({"idiv8": 9, "remapcfg": 6})
+            allowed["remapcfg"] = 6
     if not legacy and any(n > allowed.get(k, 0) for k, n in causes.items()):
         raise SystemExit("New or increased differences; see --report")
     return counts
@@ -280,10 +285,9 @@ def main():
         limits[NORMAL] = (1608396, 557, 0, 15238)
     if options.i386:
         limits = {k: (v[0], 0, 0, 0) for k, v in limits.items()}
-        limits[0] = (996, 0, 977, 0)
         limits[13] = (93259, 0, 21, 0)
         if options.all:
-            limits[NORMAL] = (1608396, 9, 0, 6)
+            limits[NORMAL] = (1608396, 0, 0, 6)
     for vector, (total, delivery, flags, state) in limits.items():
         c = counts[vector]
         if sum(c.values()) != total or (not options.legacy and
