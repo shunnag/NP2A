@@ -5733,7 +5733,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "複数CPU対応のOSでは、RS (IA-32)、互換機種のVXまたはVM、内蔵の互換BIOSを選びます。CPU数を2・4・8から選んでリセットすると、「起動済みのCPU」でOSが動かした数を確認できます。"
+            "value" : "複数CPU対応のOSでは、RS（IA-32）、互換機種のVXまたはVM、内蔵の互換BIOSを選びます。CPU数を2・4・8から選んでリセットすると、「起動済みのCPU」でOSが起動した数を確認できます。"
           }
         }
       }
