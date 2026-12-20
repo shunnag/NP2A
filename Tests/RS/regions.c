@@ -272,11 +272,67 @@ static unsigned generate(uint8_t *bytes, unsigned *disp)
     return m;
 }
 
+// Exercise IDs above 127, all graph slots, the last branch and the
+// largest supported byte span. The final branch exits either way.
+static void full_graph(void)
+{
+    RSBlock body[RS_REGION_NODES] = {0};
+    const RSBlock *all[RS_REGION_NODES];
+    unsigned pc = BASE;
+    for (unsigned j = 0; j < RS_REGION_NODES; ++j) {
+        RSBlock *b = body + j;
+        b->tag = pc;
+        all[j] = b;
+        unsigned count = RS_REGION_OPS / RS_REGION_NODES + (j < RS_REGION_OPS % RS_REGION_NODES);
+        uint8_t stream[32];
+        memset(stream, 0x90, sizeof(stream));
+        stream[count-2] = 0x48; // dec eax
+        if (j + 1 == RS_REGION_NODES) {
+            stream[count-1] = 0x75; // jnz +10h
+            stream[count] = 16;
+            rs_decode_block(b, stream, count + 1, 3);
+        } else {
+            unsigned next = j + 2 == RS_REGION_NODES
+                ? BASE + RS_REGION_BYTES - (RS_REGION_OPS / RS_REGION_NODES + 1)
+                : pc + 16;
+            stream[count-1] = 0xe9;
+            uint32_t d = next - (pc + count + 4);
+            memcpy(stream + count, &d, 4);
+            rs_decode_block(b, stream, count + 4, 3);
+            assert(pc + b->size + b->op[count-1].imm == next);
+            pc = next;
+        }
+        assert(b->count == count && rs_lower_chain(b, &code, RS_FLAT));
+    }
+    assert(rs_lower_region(all, RS_REGION_NODES, &g, &code));
+    assert(g.span == RS_REGION_BYTES);
+    RSNative run = rs_host_publish(code.words, code.bytes);
+    assert(run);
+    for (unsigned extra = 0; extra < 2; ++extra) {
+        RSChain x = {0};
+        x.frame.budget = 10000;
+        x.frame.r[0] = RS_REGION_NODES + extra;
+        x.frame.carry = 1;
+        run(&x);
+        assert(x.visits == RS_REGION_NODES && x.writer == RS_REGION_OPS - 1);
+        assert(x.last == RS_REGION_OPS + extra * RS_REGION_TAKEN);
+        RSFlags f = {1,0};
+        uint32_t prev = 0, next = 0;
+        const RSOp *op = rs_region_finish(&g, &x, &next, &prev, &f);
+        assert(op && op->kind == RS_JCC && prev == BASE + RS_REGION_BYTES - 2);
+        assert(next == prev + 2 + extra * 16);
+        assert((f.low & RS_CF) && !!(f.low & RS_ZF) == !extra);
+    }
+    body[RS_REGION_NODES-1].tag++;
+    assert(!rs_lower_region(all, RS_REGION_NODES, &g, &code));
+}
+
 int main(int argc, char **argv)
 {
     unsigned requested = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 10) : 200000;
     if (argc > 2) seed = (unsigned)strtoul(argv[2], NULL, 0);
     assert(requested && seed && rs_host_can_compile());
+    full_graph();
     uint8_t bytes[NODES][RS_MAX_BYTES];
     unsigned size[NODES], disp[NODES], cases = 0, graphs = 0;
     for (unsigned i = 0; i < RS_LOW_SIZE; ++i) reference[i] = actual[i] = (uint8_t)random32();

@@ -8,9 +8,12 @@
 
 enum { retired = 23, overflow = 24, visits = 25, decision = 26, slot_base = 27 };
 
+_Static_assert(RS_REGION_OPS < RS_REGION_TAKEN, "retired instruction ID");
+_Static_assert(RS_REGION_BYTES + 255 + 3 <= 4095, "Arm compare immediate");
+
 typedef struct {
     ChainFlow flow;
-    unsigned first, writer, start, timeout, taken, next;
+    unsigned first, writer, start, timeout, taken, next, yes, no, outgoing, condition;
     uint32_t target, fallthrough;
 } Node;
 
@@ -22,7 +25,7 @@ static bool region_branch(const RSOp *o)
 bool rs_region_node(const RSBlock *b)
 {
     if (b->mode != (RS_OP32 | RS_AS32) || b->plan.path != RS_FLAT ||
-        !b->plan.count || b->plan.count > b->count || !b->plan.size ||
+        !b->plan.count || b->count > RS_MAX_OPS || b->plan.count > b->count || !b->plan.size ||
         b->tag > RS_LOW_SIZE - b->plan.size) return false;
     const RSOp *writer = NULL;
     for (unsigned i = 0; i < b->plan.count; i++) {
@@ -160,6 +163,83 @@ static void graph_overflow(Emit *e, const RSOp *o)
     }
 }
 
+enum { NEED_OVERFLOW = 16 };
+enum { MATERIALIZED = 16 }; // outside the four-bit Arm condition space
+
+// Use a direct B.cond if the final flag producer precedes the Jcc
+// with no intervening instruction. Subtraction inverts Arm carry.
+// Narrow signed and parity tests already have their own normalization.
+static unsigned graph_condition(const RSOp *o, unsigned writer, unsigned count)
+{
+    if (o->kind != RS_JCC || !writer || writer + 1 != count) return MATERIALIZED;
+    if (rs_host_condition(o)) return host_condition(o->cc);
+    unsigned k = o[-1].kind;
+    if (o[-1].width != 4 || k > RS_NEG) return MATERIALIZED;
+    if (o->cc == 4 || o->cc == 5) return o->cc & 1;
+    if (k == RS_SUB || k == RS_CMP || k == RS_SBB || k == RS_NEG)
+        return (o->cc < 4 ? CC : (HI ^ 1)) ^ (o->cc & 1);
+    if (o->cc < 4 && (k == RS_ADD || k == RS_ADC)) return CS ^ (o->cc & 1);
+    return MATERIALIZED;
+}
+
+// No flag packing on direct edges. Solve carry, zero and the overflow
+// shadow across both successors until the live sets stop growing.
+// The operand pair remains live at every deadline or data guard, so
+// even an edge with no in-graph users can return full flags to the CPU.
+static void graph_flow(const RSRegion *g, Node nodes[], const RSBlock *const blocks[], unsigned n)
+{
+    for (unsigned j = 0; j < n; j++) {
+        Node *node = nodes + j;
+        ChainFlow *f = &node->flow;
+        bool exposed = true;
+        for (unsigned t = f->count; t > 0; --t) {
+            unsigned i = t - 1;
+            const RSOp *o = g->op + node->first + i;
+            if (rs_sets(o)) {
+                f->save[i] = exposed;
+                exposed = false;
+            }
+            if (rs_memory(o) && !(o->base == g->base && fixed_address(o))) exposed = true;
+        }
+        const RSOp *last = g->op + node->first + f->count - 1;
+        node->condition = graph_condition(last, node->writer, f->count);
+        f->incoming = 0;
+        node->yes = node->no = n;
+        for (unsigned k = 0; k < n; ++k) {
+            if (region_branch(last) && blocks[k]->tag == node->target) node->yes = k;
+            if (last->kind != RS_JMP && blocks[k]->tag == node->fallthrough) node->no = k;
+        }
+    }
+    bool changed;
+    do {
+        changed = false;
+        for (unsigned j = n; j > 0; --j) {
+            Node *node = nodes + j - 1;
+            ChainFlow *f = &node->flow;
+            unsigned live = 0;
+            if (node->yes < n) live |= nodes[node->yes].flow.incoming;
+            if (node->no < n) live |= nodes[node->no].flow.incoming;
+            node->outgoing = live;
+            for (unsigned t = f->count; t > 0; --t) {
+                unsigned i = t - 1;
+                const RSOp *o = g->op + node->first + i;
+                if (f->save[i] && (o->kind == RS_INC || o->kind == RS_DEC)) live |= NEED_C;
+                unsigned sets = rs_sets(o);
+                f->need[i] = live & sets;
+                if (sets) {
+                    if (rs_is_shift(o->kind) && o->imm != 1) {
+                        if (f->save[i]) live |= NEED_OVERFLOW;
+                    } else live &= ~NEED_OVERFLOW;
+                    if (!rs_variable_shift(o)) live &= ~sets;
+                }
+                if (o->kind != RS_JCC || node->condition == MATERIALIZED) live |= rs_uses(o);
+            }
+            if (live != f->incoming) changed = true;
+            f->incoming = live;
+        }
+    } while (changed);
+}
+
 static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
                      const RSOp *branch, bool shadow, SideExit *stop)
 {
@@ -171,11 +251,11 @@ static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
     bool save = f->save[i];
     bool outgoing = save && node->writer == i + 1;
     bool signed_test = outgoing && rs_host_condition(branch);
+    bool immediate = outgoing && node->condition != MATERIALIZED;
     unsigned need = f->need[i];
-    if (outgoing) need |= rs_sets(o); // C/Z may be consumed across a join
     bool parity_test = signed_test && (branch->cc >> 1) == 5;
-    if (signed_test && !parity_test) need |= NEED_NZCV;
-    bool keep_of = outgoing && shadow;
+    if ((signed_test || immediate) && !parity_test) need |= NEED_NZCV;
+    bool keep_of = outgoing && shadow && (node->outgoing & NEED_OVERFLOW);
     if (keep_of && !rs_is_shift(o->kind)) need |= NEED_NZCV;
 
     // No observable memory transaction is elided: all guards have
@@ -191,16 +271,30 @@ static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
     if (keep_of) graph_overflow(e, o);
     // The parity calculation replaces NZCV. Capture OF first.
     if (parity_test) parity_flags(e, r);
-    if (signed_test) cset(e, decision, host_condition(branch->cc));
+    if (signed_test && !immediate) cset(e, decision, host_condition(branch->cc));
     if (skip) bind(e, skip, e->n);
 }
 
-static void graph_connect(Emit *e, unsigned site, uint32_t address, const Node nodes[],
-                          const RSBlock *const blocks[], unsigned n, unsigned done)
+static unsigned graph_test(Emit *e, const Node *node, const RSOp *o, bool when)
 {
-    for (unsigned j = 0; j < n; ++j)
-        if (blocks[j]->tag == address) { bind(e, site, nodes[j].start); return; }
-    bind(e, site, done);
+    if (node->condition != MATERIALIZED)
+        return put(e, 0x54000000 | (node->condition ^ !when));
+    if (rs_host_condition(o)) return put(e, (when ? 0x35000000 : 0x34000000) | decision);
+    return conditional(e, o, when);
+}
+
+// When a branch successor is physically adjacent, lay out the two
+// exits so that this successor needs no extra unconditional jump.
+static void graph_edge(Emit *e, Node *node, const RSOp *last, unsigned id, bool taken, unsigned next)
+{
+    if (taken) {
+        imm(e, retired, id | RS_REGION_TAKEN);
+        add(e, budget, budget, (int)last->cycles - (int)rs_branch_cost(last));
+        if (node->yes != next) node->taken = put(e, 0x14000000);
+    } else {
+        imm(e, retired, id);
+        if (node->no != next) node->next = put(e, 0x14000000);
+    }
 }
 
 bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSCode *out)
@@ -260,6 +354,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     mov(e, rhs, zr);
     SideExit entry = {0};
     graph_slots(e, g, ops, writes, &entry);
+    graph_flow(g, nodes, blocks, n);
     for (unsigned j = 0; j < n; ++j) {
         const RSBlock *block = blocks[j];
         Node *node = nodes + j;
@@ -281,20 +376,14 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             offset += g->op[id].len;
         }
         add(e, budget, budget, -(int)cycles);
-        if (region_branch(last)) {
-            unsigned fall = 0;
-            if (last->kind != RS_JMP)
-                fall = rs_host_condition(last) ? put(e, 0x34000000 | decision)
-                                               : conditional(e, last, false);
-            imm(e, retired, last_id | RS_REGION_TAKEN);
-            add(e, budget, budget, (int)last->cycles - (int)rs_branch_cost(last));
-            node->taken = put(e, 0x14000000);
-            if (fall) bind(e, fall, e->n);
+        bool taken = last->kind == RS_JMP;
+        if (region_branch(last) && !taken) {
+            taken = node->yes == j + 1;
+            unsigned alternate = graph_test(e, node, last, taken);
+            graph_edge(e, node, last, last_id, !taken, n + 1);
+            bind(e, alternate, e->n);
         }
-        if (last->kind != RS_JMP) {
-            imm(e, retired, last_id);
-            node->next = put(e, 0x14000000);
-        }
+        graph_edge(e, node, last, last_id, taken, j + 1);
     }
     unsigned done = e->n;
     for (unsigned i = 0; i < entry.guards; i++) bind(e, entry.guard[i], done);
@@ -310,8 +399,8 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     for (unsigned j = 0; j < n; ++j) {
         Node *node = nodes + j;
         bind(e, node->timeout, done);
-        if (node->taken) graph_connect(e, node->taken, node->target, nodes, blocks, n, done);
-        if (node->next) graph_connect(e, node->next, node->fallthrough, nodes, blocks, n, done);
+        if (node->taken) bind(e, node->taken, node->yes < n ? nodes[node->yes].start : done);
+        if (node->next) bind(e, node->next, node->no < n ? nodes[node->no].start : done);
     }
     for (unsigned i = 1; i <= ops; ++i) {
         SideExit *side = guards + i;

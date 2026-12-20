@@ -61,7 +61,12 @@ void rs_region_build(RSBlock *head)
     if (g.count < 2) return;
     RSCode code;
     RSRegion region = {0};
-    if (!rs_lower_region(g.node, g.count, &region, &code)) return;
+    // Breadth-first order makes each smaller prefix a valid graph.
+    // Shrink to fit the same 8 KiB code limit as a single trace.
+    while (!rs_lower_region(g.node, g.count, &region, &code)) {
+        g.count = g.count * 4 / 5;
+        if (g.count < 2) return;
+    }
     RSNative run = rs_host_publish(code.words, code.bytes);
     if (!run) return;
     Entry *e = entry(head->tag);
