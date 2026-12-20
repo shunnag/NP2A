@@ -226,6 +226,7 @@ def workers(temp, exe, counts, args):
                         ("sleep", ["-DRAM", "-DMP_PAGED_WORK", "-DMP_SLEEP"]),
                         ("alias", ["-DRAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"]),
                         ("vectors", ["-DPIXELS", "-DMP_PAGED_WORK"]),
+                        ("shuffle", ["-DSHUFFLE", "-DMP_PAGED_WORK"]),
                         ("integer", ["-DINTEGER"]), ("ram", ["-DRAM"]),
                         ("branch", ["-DBRANCH"]), ("pixels", ["-DPIXELS"]),
                         ("skew", ["-DINTEGER", "-DMP_SKEW"]), ("overlap", ["-DRAM", "-DMP_OVERLAP"])):

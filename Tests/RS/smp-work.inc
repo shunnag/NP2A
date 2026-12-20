@@ -59,7 +59,7 @@ init_job:
     mov [esi+8], edx
     mov [esi+12], edi
     mov dword ptr [esi+48], 0
-#if defined(PIXELS)
+#if defined(PIXELS) || defined(SHUFFLE)
     mov ecx, cr0
     and ecx, -13
     mov cr0, ecx
@@ -160,7 +160,7 @@ complete:
     mov [esi+20], ebx
     mov [esi+24], edx
     mov [esi+28], edi
-#if defined(PIXELS)
+#if defined(PIXELS) || defined(SHUFFLE)
     movdqu [esi+32], xmm0
 #endif
 #if defined(MP_FIXED)

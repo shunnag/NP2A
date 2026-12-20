@@ -52,6 +52,20 @@ static void reference(State *s, unsigned groups, const char *name)
             if ((int32_t)b < (int32_t)a) b = a;
             d = rotate(d, 25);
         }
+    } else if (!strcmp(name, "shuffle")) {
+        uint32_t key[4], u[4], v[4];
+        memcpy(key, mem, sizeof(key));
+        const uint8_t *index = (const uint8_t *)key;
+        while (n--) {
+            for (unsigned i = 0; i < 4; i++) u[i] = mem[i] + key[i];
+            for (unsigned i = 0; i < 16; i++)
+                ((uint8_t *)v)[i] = index[i] & 128 ? 0 : ((uint8_t *)u)[index[i] & 15];
+            for (unsigned i = 0; i < 4; i++) {
+                s->v[8+i] += key[i];
+                mem[i] += (v[i] ^ s->v[8+i]) * key[i];
+                s->v[8+i] += mem[i];
+            }
+        }
     } else if (!strcmp(name, "pixels")) {
         unsigned char *pixel = (unsigned char *)mem;
         unsigned char *accum = (unsigned char *)(s->v + 8);
@@ -80,7 +94,7 @@ int main(int argc, char **argv)
     State s = {{0x139ac574, 0x9bb80395, 0x681dbb27, 0x52685201}};
     if (argc == 4) s.v[0] += (unsigned)atoi(argv[3]);
     memcpy(&s.v[4], s.v, 16);
-    unsigned count = strcmp(argv[1], "pixels") ? 8 : 12;
+    unsigned count = strcmp(argv[1], "pixels") && strcmp(argv[1], "shuffle") ? 8 : 12;
     uint64_t elapsed = 0;
 #if defined(HOST_X86)
     run_x86(&s, 1);

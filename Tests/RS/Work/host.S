@@ -12,7 +12,7 @@ _run_x86:
     mov ebx, [r8+4]
     mov edx, [r8+8]
     mov edi, [r8+12]
-#if defined(PIXELS)
+#if defined(PIXELS) || defined(SHUFFLE)
     movdqu xmm0, [r8+32]
     movdqu xmm2, [r8]
 #endif
@@ -27,7 +27,7 @@ kernel:
     mov [r8+4], ebx
     mov [r8+8], edx
     mov [r8+12], edi
-#if defined(PIXELS)
+#if defined(PIXELS) || defined(SHUFFLE)
     movdqu [r8+32], xmm0
 #endif
     pop rbx

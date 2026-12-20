@@ -365,8 +365,8 @@ int main(int argc, char **argv)
 		CHECK(api->fdd_insert(0, argv[3], true));
 	}
 	if (ia32 && (!strcmp(mode, "work") || !strcmp(mode, "scale"))) {
-		int result = fixed_work(api, (unsigned)frames, strstr(argv[3], "/pixels.hdm") != NULL,
-		                        !strcmp(mode, "scale"));
+		bool vectors = strstr(argv[3], "/pixels.hdm") || strstr(argv[3], "/shuffle.hdm");
+		int result = fixed_work(api, (unsigned)frames, vectors, !strcmp(mode, "scale"));
 		api->terminate();
 		return result;
 	}

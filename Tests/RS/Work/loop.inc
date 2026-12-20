@@ -38,6 +38,16 @@
 1:  cmp ebx, eax
     cmovl ebx, eax
     ror edx, 7
+#elif defined(SHUFFLE)
+    movdqu xmm1, [DATA]
+    paddd xmm1, xmm2
+    pshufb xmm1, xmm2
+    paddd xmm0, xmm2
+    pxor xmm1, xmm0
+    pmulld xmm1, xmm2
+    paddd xmm1, [DATA]
+    paddd xmm0, xmm1
+    movdqu [DATA], xmm1
 #elif defined(PIXELS)
     movdqu xmm1, [DATA]
     paddb xmm1, xmm2

@@ -19,7 +19,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "Tests/RS/Work"
 BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
-CASES = ("integer", "ram", "branch", "pixels")
+CASES = ("integer", "ram", "branch", "pixels", "shuffle")
 
 
 def compile_reference(tmp, name=None):
