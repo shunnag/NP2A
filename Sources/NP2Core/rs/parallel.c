@@ -251,14 +251,15 @@ static void commit(const Job *j, I386STAT *s)
     rs_runtime.simd_runs += !!p->bank;
 }
 
-static int32_t attempt(I386STAT *cpu[], int32_t ahead[], unsigned n, int32_t window, bool retry)
+static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool retry)
 {
     if (policy == SCHED_SERIAL || !rs_runtime.jit || rs_runtime.vm ||
         n < 2 || n > RS_CPUS || window < 4 * RS_QUANTUM || (CPU_ADRSMASK & 0xfffff) != 0xfffff) return 0;
     Job jobs[RS_CPUS];
     uint32_t generation = rs_host_generation();
     for (unsigned i = 0; i < n; ++i) {
-        if (ahead[i] < 0 || !prepare(&jobs[i], i, cpu[i], rs_backedge[i], window - ahead[i]) ||
+        const RSParticipant *p = active + i;
+        if (p->ahead < 0 || !prepare(&jobs[i], p->id, p->cpu, rs_backedge[p->id], window - p->ahead) ||
             generation != rs_host_generation()) return 0;
     }
     // Reject even read/read overlaps. A successful transaction is equivalent
@@ -295,14 +296,15 @@ static int32_t attempt(I386STAT *cpu[], int32_t ahead[], unsigned n, int32_t win
         // A job finished before the deadline. Retry once, with a common
         // boundary preceding the exit, to avoid quadratic replay of its tail.
         int32_t shorter = (first_exit - 1) & ~(RS_QUANTUM - 1);
-        return retry ? attempt(cpu, ahead, n, shorter, false) : 0;
+        return retry ? attempt(active, n, shorter, false) : 0;
     }
     // The last fraction of a quantum runs on the original scheduler.
     bool user = true;
     for (unsigned i = 0; i < n; ++i) {
-        if (!cpu[i]->cpu_stat.user_mode || !cpu[i]->cpu_stat.paging) user = false;
-        commit(&jobs[i], cpu[i]);
-        ahead[i] = window - jobs[i].frame.budget;
+        I386STAT *cpu = active[i].cpu;
+        if (!cpu->cpu_stat.user_mode || !cpu->cpu_stat.paging) user = false;
+        commit(&jobs[i], cpu);
+        active[i].ahead = window - jobs[i].frame.budget;
     }
     rs_runtime.user_batches += user;
     rs_runtime.user_parallel += user && parallel;
@@ -311,7 +313,7 @@ static int32_t attempt(I386STAT *cpu[], int32_t ahead[], unsigned n, int32_t win
     return window;
 }
 
-int32_t rs_batch(I386STAT *cpu[], int32_t ahead[], unsigned n, int32_t window)
+int32_t rs_batch(RSParticipant *active, unsigned n, int32_t window)
 {
-    return attempt(cpu, ahead, n, window, true);
+    return attempt(active, n, window, true);
 }

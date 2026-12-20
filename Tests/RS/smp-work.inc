@@ -33,6 +33,18 @@
     add eax, 124987
     mov [0xfee00380], eax
     sti
+#if defined(MP_SLEEP)
+    /* The APs with odd IDs sleep while the even ones execute in
+       distinct address spaces. Wake them only by their own timers.
+       They must all rejoin the same barrier before the second job. */
+    test esi, 1
+    jz 2f
+    mov ecx, 40
+1:  hlt
+    loop 1b
+    lock bts dword ptr [0x26600], esi
+2:
+#endif
 #endif
     mov eax, 0x139ac574
     add eax, esi

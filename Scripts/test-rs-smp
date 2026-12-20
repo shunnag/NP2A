@@ -217,6 +217,7 @@ def state_test(exe, temp, modes, n, frames, multiplier):
 def workers(temp, exe, counts, args):
     peak = 0
     for name, flags in (("paged", ["-DRAM", "-DMP_PAGED_WORK"]),
+                        ("sleep", ["-DRAM", "-DMP_PAGED_WORK", "-DMP_SLEEP"]),
                         ("alias", ["-DRAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"]),
                         ("vectors", ["-DPIXELS", "-DMP_PAGED_WORK"]),
                         ("integer", ["-DINTEGER"]), ("ram", ["-DRAM"]),
@@ -236,6 +237,10 @@ def workers(temp, exe, counts, args):
                 if "-DMP_PAGED_WORK" in flags:
                     timers = struct.unpack_from("<8I", result[1], 0x26400)
                     require(min(timers[:n]) >= 5 and not any(timers[n:]), f"{name} timers: {timers}")
+                if name == "sleep":
+                    mask, = struct.unpack_from("<I", result[1], 0x26600)
+                    require(mask == (0xaa & ((1 << n)-1)) and min(timers[1:n:2]) >= 40,
+                            f"unexpected AP wakeup: {mask:x} timers {timers}")
                 return result
             ref = run("serial")
             for scheduler in ("parallel", "auto", "batch"):
@@ -251,6 +256,8 @@ def workers(temp, exe, counts, args):
                 # Check that the actual data conflict was seen and no group committed.
                 if conflict:
                     require(stats.get("conflicts", 0) > 0, "data conflict was not detected")
+                if name == "sleep" and n >= 4:
+                    require(stats["jobs"] < tested * n, "no work executed with odd CPUs parked")
                 if scheduler == "parallel":
                     require(conflict or stats.get("parallel", 0) > 0, "no parallel trial")
                     peak = max(peak, stats.get("peak", 0))

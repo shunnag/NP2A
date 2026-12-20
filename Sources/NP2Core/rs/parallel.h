@@ -9,6 +9,13 @@
 // running CPU through private work, or leaves all guest state unchanged.
 enum { RS_QUANTUM = 1024 };
 extern const RSBlock *rs_backedge[RS_CPUS];
-int32_t rs_batch(I386STAT *cpu[], int32_t ahead[], unsigned count, int32_t window);
+// Host job indices can differ from the physical APIC IDs when some
+// processors are halted. TLB banks always use the latter.
+typedef struct {
+    I386STAT *cpu;
+    unsigned id;
+    int32_t ahead;
+} RSParticipant;
+int32_t rs_batch(RSParticipant *, unsigned count, int32_t window);
 void rs_batch_start(void);
 #endif

@@ -185,8 +185,8 @@ static bool batch(void)
 {
     if (!rs_backedge[0] || dmac.working || CPU_REMCLOCK <= 0 || CPU_REMCLOCK > CPU_BASECLOCK)
         return false;
-    I386STAT *cpu[RS_CPUS];
-    int32_t ahead[RS_CPUS];
+    RSParticipant active[RS_CPUS];
+    unsigned n = 0;
     // An accepted loop cannot issue an IPI, access a device or change IF.
     // Stop at or before the next timer expiry. Never speculate across an
     // already pending interrupt or the BSP's virtual wire PIC service.
@@ -194,21 +194,27 @@ static bool batch(void)
     if (span > 1024 * QUANTUM) span = 1024 * QUANTUM;
     for (unsigned i = 0; i < rs_mp_count; ++i) {
         const RSLocal *c = &bus.cpu[i];
-        if (!rs_backedge[i] || c->state != RS_ONLINE) return false;
-        cpu[i] = i ? &slot[i].state : &CPU_STATSAVE;
-        bool enabled = (cpu[i]->cpu_regs.eflags.d & I_FLAG) != 0;
+        if (c->state == RS_WAIT_SIPI) continue;
+        if (c->state != RS_ONLINE) return false;
+        I386STAT *cpu = i ? &slot[i].state : &CPU_STATSAVE;
+        bool enabled = (cpu->cpu_regs.eflags.d & I_FLAG) != 0;
         if ((!i && enabled && rs_lapic_pic(&bus)) || rs_lapic_pending(c, enabled)) return false;
         uint64_t next = rs_local_deadline(c);
         if (next < (unsigned)span) span = (int32_t)next;
-        ahead[i] = i ? slot[i].ahead : CPU_BASECLOCK - CPU_REMCLOCK;
+        // A halted AP cannot change memory until it wakes. Its local
+        // timer above still limits the window of all other CPUs.
+        if (i && cpu->cpu_stat.hlt) continue;
+        if (!rs_backedge[i]) return false;
+        int32_t ahead = i ? slot[i].ahead : CPU_BASECLOCK - CPU_REMCLOCK;
+        active[n++] = (RSParticipant){cpu, i, ahead};
     }
     // Preserve the same interleave boundary on both sides of the group.
     span &= ~(QUANTUM - 1);
-    span = rs_batch(cpu, ahead, rs_mp_count, span);
+    span = rs_batch(active, n, span);
     if (!span) return false;
     CPU_BASECLOCK = span;
-    CPU_REMCLOCK = span - ahead[0];
-    for (unsigned i = 1; i < rs_mp_count; ++i) slot[i].ahead = ahead[i];
+    CPU_REMCLOCK = span - active[0].ahead;
+    for (unsigned i = 1; i < n; ++i) slot[active[i].id].ahead = active[i].ahead;
     return true;
 }
 
