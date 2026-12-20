@@ -45,6 +45,36 @@ extension BootTests {
             }
         }
 
+        @Test func firstUseRespectsExistingTypes() throws {
+            guard EmulatorCore.hasFeature(.rs, kind: .pc9821) else { return }
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let library = EmulatorLibrary(baseDirectory: base)
+            try library.prepare()
+            #expect(library.configuration(for: .pc9801, rsBackend: .portable).rsBackend == nil)
+            #expect(library.configuration(for: .pc9821).initialSettings.isEmpty)
+            let fresh = library.configuration(for: .pc9821, rsBackend: .automatic)
+            #expect(Set(fresh.initialSettings.map(\.key)) == Set(SettingsPane.cpuPresetKeys))
+            let names = CoreCatalog(.pc9821).cpuPresets
+            let rs = try #require(names.firstIndex(of: "RS (IA-32)"))
+            let original = try #require(names.firstIndex(of: "Intel Pentium III"))
+            do {
+                let core = try EmulatorCore(configuration: fresh)
+                #expect(core.currentCPUPreset == rs)
+                try core.applyCPUPreset(original)
+                try core.saveSettings()
+            }
+            let existing = library.configuration(for: .pc9821, rsBackend: .portable)
+            #expect(existing.initialSettings.isEmpty)
+            do {
+                let core = try EmulatorCore(configuration: existing)
+                #expect(core.currentCPUPreset == original)
+                #expect(core.rsStatus?.requested == .portable)
+            }
+            try "[NP2A.PC9801]\n".write(to: library.settingsFile, atomically: true, encoding: .utf8)
+            #expect(library.configuration(for: .pc9821, rsBackend: .automatic).initialSettings == fresh.initialSettings)
+        }
+
         @Test func matchingFrameAndAudioHashes() throws {
             guard EmulatorCore.hasFeature(.rs, kind: .pc9821) else { return }
             func run(_ mode: RSBackend) throws -> [UInt64] {

@@ -539,7 +539,7 @@ extension BootTests {
             #expect(Set(preferenceKeys).count == preferenceKeys.count)
             // The status bar is shown or hidden from the View menu; the
             // machine type is no pane's setting to restore.
-            #expect(Set(preferenceKeys) == Set(AppPreferences.Key.allCases).subtracting([.showsStatusBar, .machineMode]))
+            #expect(Set(preferenceKeys) == Set(AppPreferences.Key.allCases).subtracting([.showsStatusBar, .machineMode, .rsBackend]))
         }
 
         /// Every core setting NP2A shows belongs to exactly one pane: all but

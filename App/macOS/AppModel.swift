@@ -347,7 +347,7 @@ final class AppModel {
             // (What a quit interrupted while saving, or a state not to use.)
             resumeFile.remove()
         }
-        var configuration = library.configuration(for: kind)
+        var configuration = library.configuration(for: kind, rsBackend: preferences.rsBackend)
         // Copy the font grant only when first use actually copies a font path.
         if configuration.initialSettings.contains(where: { $0.key == "fontfile" && !$0.value.isEmpty }) {
             bookmarks.copyFile(name: Self.fontFileBookmark, from: .pc9821)

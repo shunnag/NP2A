@@ -101,15 +101,28 @@ if "skipped" not in r.get("midi", {}):
             neiro_version and f"`Vendor/NeiroKit` (release {neiro_version})" in notices.read()
         )
 if kind == "pc9821":
+    rs = r.get("rs", {})
+    request = os.getenv("NP2A_RS_ENGINE", "automatic")
+    checks["wrong RS backend"] = rs.get("requested") == request
+    checks["RS scalar path not exercised"] = rs.get("scalar", 0) > 0
+    if request == "portable":
+        checks["interpreter used compiled code"] = not rs.get("jit") and rs.get("runs") == 0
+    elif rs.get("jit") or os.getenv("NP2A_RS_REQUIRE_JIT") == "1":
+        checks["no native RS execution"] = rs.get("runs", 0) > 0
+    if os.getenv("NP2A_RS_REQUIRE_TSO") == "1":
+        checks["no TSO execution"] = rs.get("tso") and rs.get("virtualRuns", 0) > 0
+    print("RS", rs)
     switch = r.get("machineTypeSwitch", {})
     if os.getenv("NP2A_TEST_FLUIDR3") == "1":
         checks["missing FluidR3 download check"] = bool(switch.get("midi", {}).get("fluidR3", {}).get("name"))
     checks["write protection lost after switch"] = switch.get("writeProtectedAfterSwitch")
     checks["saved disk not restored"] = switch.get("stateNotices", {}).get("restoredProtectedFloppy")
+else:
+    checks["RS enabled on PC-9801"] = "rs" not in r
 errors.extend(name for name, passed in checks.items() if not passed)
 if errors or r.get("result") != "pass":
     sys.exit("\n".join(errors) or "self-test failed")
-print(f'NP2A {app_version} {kind} OK, {r["speedPercent"]:.1f}%, {r["audio"]["sampleRate"]} Hz, {r["renderer"]["device"]}')
+print(f'NP2A-RS {app_version} {kind} OK, {r["speedPercent"]:.1f}%, {r["audio"]["sampleRate"]} Hz, {r["renderer"]["device"]}')
 PY
     return "$result"
 }

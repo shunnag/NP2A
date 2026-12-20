@@ -23,6 +23,10 @@ struct MachinePane: View {
             // Outside the settings, which wait for the machine: the machine
             // type can be changed after a failed start too.
             MachineTypeSection(model: model)
+            if catalog.hasFeature(.rs) {
+                RSExecutionSection(model: model)
+                    .disabled(!editor.isLoaded)
+            }
             machineSettings
                 .disabled(!editor.isLoaded)
         }
@@ -62,6 +66,7 @@ struct MachinePane: View {
                             Text("Custom (see Advanced)").tag(Int?.none)
                         }
                     }
+                    .settingsHelp(Text("The CPU type controls what PC-98 software sees after a reset. Try an older model for software that checks the CPU."))
                 }
                 Picker("Base clock", selection: $editor.settings.baseClock) {
                     Text("2.4576 MHz").tag(BaseClock.mhz2_5)

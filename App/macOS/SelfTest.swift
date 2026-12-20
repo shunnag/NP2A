@@ -628,6 +628,15 @@ enum SelfTest {
         keyboard.releaseAll()
         report["framesRequested"] = options.frames
         report["framesRun"] = framesRun
+        if let rs = try? await session.perform({ $0.rsStatus }) {
+            report["rs"] = [
+                "requested": rs.requested.rawValue, "jit": rs.jit, "vm": rs.vm, "tso": rs.tso,
+                "decoded": rs.decoded, "scalar": rs.scalar, "assists": rs.assists,
+                "boundary": rs.boundary, "compiled": rs.compiled, "runs": rs.runs,
+                "iterations": rs.iterations, "memoryRuns": rs.memoryRuns, "rejected": rs.rejected,
+                "virtualRuns": rs.virtualRuns, "virtualErrors": rs.virtualErrors
+            ] as [String: Any]
+        }
         report["elapsedSeconds"] = elapsed
         report["processCPUSeconds"] = Double(processCPU) / 1e9
         report["pausedSeconds"] = seconds(pausedTime)
@@ -3170,6 +3179,7 @@ enum SelfTest {
             p.gamepadButtons = mapping
         case .gamepadDPad: p.gamepadDPad = !d.gamepadDPad
         case .machineMode: p.machineMode = d.machineMode.other
+        case .rsBackend: p.rsBackend = .portable
         }
     }
 

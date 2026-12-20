@@ -21,7 +21,7 @@ extension BootTests {
         @Test func apiVersion() {
             for kind in CoreKind.allCases {
                 #expect(EmulatorCore.apiVersion(kind: kind) == 5)
-                #expect(CoreCatalog(kind).apiVersion == 4)
+                #expect(CoreCatalog(kind).apiVersion == 5)
             }
         }
 
