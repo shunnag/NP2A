@@ -1,0 +1,44 @@
+Subject: ia32: preserve a cached data limit across a real-mode selector reload on RS
+Upstream-Status: port-specific
+
+What: Retain the last live limit of SS, DS, ES, FS and GS when
+reloading the corresponding real-mode register. Initialisation, CS,
+V86 transitions and speculative output descriptors still use defaults.
+
+Why: HimemX installs 4 GiB DS and ES in protected mode, drops PE and
+reloads zero selectors. Resetting both limits to FFFF would make the
+first extended memory copy fault forever under patch 0081. Scope this
+to the opt-in RS model, including its portable execution path.
+
+--- a/i386c/ia32/segments.c
++++ b/i386c/ia32/segments.c
+@@ -26,8 +26,12 @@
+ #include <compiler.h>
+ #include "cpu.h"
+ #include "ia32.mcr"
+ 
++#if defined(NP2A_RS)
++#include <rs_real.h>
++#endif
++
+ static void CPUCALL segdesc_set_default(int, UINT16, descriptor_t *);
+ 
+ void CPUCALL
+ load_segreg(int idx, UINT16 selector, UINT16 *sregp, descriptor_t *sdp, int exc)
+@@ -42,8 +46,16 @@
+ 	if (!CPU_STAT_PM || CPU_STAT_VM86) {
+ 		/* real-mode or vm86 mode */
+ 		*sregp = selector;
+ 		segdesc_set_default(idx, selector, &sel.desc);
++#if defined(NP2A_RS)
++		/* A real-mode write changes the base, not the effective data
++		 * limit left by the last protected-mode descriptor load. */
++		if (!CPU_STAT_PM && idx != CPU_CS_INDEX && sdp == &CPU_STAT_SREG(idx) &&
++		    SEG_IS_VALID(sdp) && rs_modern()) {
++			sel.desc.u.seg.limit = sdp->u.seg.limit;
++		}
++#endif
+ 		*sdp = sel.desc;
+ 		return;
+ 	}
+ 

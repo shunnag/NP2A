@@ -7,6 +7,7 @@
 static uint8_t *ram(unsigned seg, uint32_t index, unsigned size, bool store)
 {
     if (!CPU_STAT_PM) {
+        if (!rs_real_span(seg, index, size)) return NULL;
         uint32_t linear = CPU_STAT_SREGBASE(seg) + index;
         return linear <= CPU_MEMWRITEMAX - size ? mem + linear : NULL;
     }

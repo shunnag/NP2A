@@ -174,7 +174,7 @@ static bool stack(const RSOp *o, RSFrame *s, uint32_t *next, RSChain *model)
     bool pop = k == RS_POP || k == RS_RET;
     uint32_t sp = get(s, RS_SP, w);
     uint32_t offset = pop ? sp : (sp - w) & rs_mask(w);
-    if (g.path == RS_V86 && offset > 65536 - w) return false;
+    if (g.path < RS_FLAT && offset > 65536 - w) return false;
     uint32_t linear = model->base[RS_SS] + offset;
     if (rs_paged_path(g.path)) {
         if (!translate(&linear, w, !pop, 0)) return false;
@@ -240,7 +240,7 @@ static bool execute(const RSOp *o, RSFrame *s, RSFlags *f, uint32_t *pc, RSChain
         if (rs_memory(o)) {
             bool store = rs_stores(o);
             unsigned width = o->src == RS_MEM ? sw : w;
-            if (g.path == RS_V86 && addr > 65536u - width) {
+            if (g.path < RS_FLAT && addr > 65536u - width) {
                 limits++;
                 return false;
             }

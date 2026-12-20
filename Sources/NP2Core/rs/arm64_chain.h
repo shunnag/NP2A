@@ -203,6 +203,16 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
     }
 }
 
+// Real and V86 segments share the ordinary 64 KiB window. Check the
+// offset before adding the base. Wider hidden limits and the legacy
+// preset's permissive addressing remain available in scalar execution.
+static void guard16(Emit *e, SideExit *side, unsigned offset, unsigned width)
+{
+    imm(e, b, 0x10000 - width);
+    op2(e, 0x6b000000, zr, offset, b);
+    guard_branch(e, side, HI);
+}
+
 // The guest offset is in w12. Conventional RAM, HMA and extended RAM
 // are disjoint. Exclude accesses spanning any window's edge.
 // Writes to the BIOS hook and to any portion of this block side-exit
@@ -215,6 +225,7 @@ static void low_pointer(Emit *e, const RSBlock *block, SideExit *side,
         return;
     }
     if (e->path == RS_REAL) {
+        guard16(e, side, a, width);
         access_reg(e, false, 4, b, frame, CHAIN_SLOT(base) + 4 * seg);
         op2(e, 0x0b000000, a, a, b);
     }

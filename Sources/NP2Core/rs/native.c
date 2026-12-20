@@ -136,7 +136,13 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
     uint8_t *ptr;
     uint32_t before, after;
     uint32_t last = UINT32_MAX;
-    if (CPU_STAT_PM && !rs_segment_span(o->seg, write, offset, w, &last)) return false;
+    if (CPU_STAT_PM) {
+        if (!rs_segment_span(o->seg, write, offset, w, &last)) return false;
+    } else if (rs_modern()) {
+        uint32_t limit = CPU_STAT_SREG(o->seg).u.seg.limit;
+        if (limit < w - 1 || offset > limit - (w - 1)) return false;
+        last = limit - (w - 1);
+    }
     uint32_t first = write ? CPU_PAGE_SIZE : 0;
     uint32_t end = CPU_MEMWRITEMAX - (CPU_STAT_PM ? CPU_PAGE_SIZE : 0);
     if ((!CPU_STAT_PM || (!CPU_STAT_PAGING && (CPU_ADRSMASK & 0xfffff) == 0xfffff)) &&

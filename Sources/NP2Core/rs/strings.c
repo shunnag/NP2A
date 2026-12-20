@@ -8,13 +8,11 @@ extern uint32_t MEMCALL mem_rep_write(uint32_t, uint32_t, uint32_t, unsigned, ui
 
 // Number of complete elements before an index rolls over. Avoid a 4 GiB
 // intermediate even for ECX = -1. A straddling element uses the bus.
-static inline unsigned limit(unsigned n, uint32_t index, unsigned width, unsigned aw, bool reverse)
+static inline unsigned limit(unsigned n, uint32_t index, unsigned width, uint32_t end, bool reverse)
 {
-    uint32_t room = reverse ? index : rs_mask(aw) - index;
-    if (!reverse) {
-        if (room < width - 1) return 0;
-        room -= width - 1;
-    }
+    if (index > end || end - index < width - 1) return 0;
+    uint32_t room = reverse ? index : end - index;
+    if (!reverse) room -= width - 1;
     unsigned extra = room / width;
     return n > extra ? extra + 1 : n;
 }
@@ -102,11 +100,21 @@ void rs_string(unsigned opcode, bool step)
     bool retried = false;
     unsigned seg = DS_FIX;
     if (source) CPU_INST_SEGREG_INDEX = seg;
+    // Both the address-size wrap and the cached descriptor bound the
+    // bulk transfer. The bus handles a single straddling element, so
+    // a fault leaves all prior iterations committed, never the next.
+    uint32_t src_end = rs_mask(aw), dst_end = src_end;
+    if (!CPU_STAT_PM && rs_modern()) {
+        if (source && src_end > CPU_STAT_SREG(seg).u.seg.limit)
+            src_end = CPU_STAT_SREG(seg).u.seg.limit;
+        if (!load && dst_end > CPU_STAT_SREG(RS_ES).u.seg.limit)
+            dst_end = CPU_STAT_SREG(RS_ES).u.seg.limit;
+    }
     for (;;) {
         unsigned si = rs_get(RS_SI, aw), di = rs_get(RS_DI, aw);
         unsigned n = step ? 1 : count;
-        if (source) n = limit(n, si, w, aw, reverse);
-        if (!load) n = limit(n, di, w, aw, reverse);
+        if (source) n = limit(n, si, w, src_end, reverse);
+        if (!load) n = limit(n, di, w, dst_end, reverse);
         unsigned done = 0;
         if (write && n >= 4 && (!CPU_STAT_PM || (rs_whole_segment(RS_ES, true) &&
                                                   (!move || rs_whole_segment(seg, false))))) {

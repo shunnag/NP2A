@@ -185,6 +185,8 @@ static unsigned graph_memory(Emit *e, const RSRegion *g, const RSOp *o, SideExit
     unsigned offset = ptr;
     if (e->path == RS_REAL) {
         address_into(e, o, offset);
+        unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
+        if (w != 1 || (o->mode & RS_AS32)) guard16(e, stop, offset, w);
         access_reg(e, false, 4, b, frame, GRAPH_SLOT(base) + 4 * o->seg);
         op2(e, 0x0b000000, offset, offset, b);
     } else if (o->base < 8 && o->index == RS_NONE && !o->disp && (o->mode & RS_AS32))
@@ -210,6 +212,7 @@ static void graph_stack(Emit *e, const RSRegion *g, unsigned id, SideExit *stop)
         page_pointer(e, g->span, stop, RS_SS, w, !load, false);
         p = ptr;
     } else {
+        guard16(e, stop, a, w);
         access_reg(e, false, 4, b, frame, GRAPH_SLOT(base) + 4 * RS_SS);
         op2(e, 0x0b000000, a, a, b);
         graph_low(e, g, a, w, !load, stop);

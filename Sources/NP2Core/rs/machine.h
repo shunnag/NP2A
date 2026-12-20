@@ -9,7 +9,7 @@
 #include <i386c/ia32/inst_table.h>
 #include <cpumem.h>
 #include "integer.h"
-#include "model.h"
+#include "rs_real.h"
 #include <string.h>
 
 _Static_assert((int)RS_AX == CPU_EAX_INDEX && (int)RS_DI == CPU_EDI_INDEX &&
@@ -134,6 +134,7 @@ static inline uint8_t *rs_operand(unsigned seg, uint32_t offset, unsigned width,
             (write && width == 1 && (addr & CPU_PAGE_MASK) == 0x457)) return NULL;
         return rs_page(addr, write);
     }
+    if (!rs_real_span(seg, offset, width)) return NULL;
     if (addr > CPU_MEMWRITEMAX - width) {
 #if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
         return memp_live_operand(addr, width, write, rmw);
@@ -182,13 +183,6 @@ static inline void rs_set_if(bool on)
     CPU_TRAP = on && (CPU_FLAG & T_FLAG);
 }
 
-// Use the live, reset-time identity. A pending change in settings must
-// not change instruction semantics halfway through an emulated session.
-static inline bool rs_modern(void)
-{
-    return i386cpuid.cpu_family == RS_FAMILY && i386cpuid.cpu_model == RS_MODEL &&
-           i386cpuid.cpu_stepping == RS_STEPPING;
-}
 bool rs_x87(const RSOp *, uint32_t pc);
 bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc);
 void rs_extended(const RSOp *);

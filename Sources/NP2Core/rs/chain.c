@@ -97,7 +97,11 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     }
     if (!flat) {
         memcpy(x.selector, CPU_STATSAVE.cpu_regs.sreg, sizeof(x.selector));
-        for (unsigned i = 0; i < 6; ++i) x.base[i] = CPU_STAT_SREGBASE(i);
+        for (unsigned i = 0; i < 6; ++i) {
+            if (path == RS_REAL && CPU_STAT_SREG(i).u.seg.limit < 0xffff && rs_modern())
+                return false;
+            x.base[i] = CPU_STAT_SREGBASE(i);
+        }
     }
 
     // Keep registers, real-mode segment bases and SP bookkeeping live

@@ -60,7 +60,7 @@ const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size)
         else if (a >= 0x100000 && a < USE_HIMEM &&
                  (CPU_ADRSMASK & 0x1fffff) == 0x1fffff) n = USE_HIMEM - a;
     }
-    uint32_t limit = CPU_STAT_PM ? CPU_STAT_CS_LIMIT : UINT32_MAX;
+    uint32_t limit = CPU_STAT_PM || rs_modern() ? CPU_STAT_CS_LIMIT : UINT32_MAX;
     if (!CPU_STATSAVE.cpu_inst_default.op_32 && limit > 0xffff) limit = 0xffff;
     if (pc > limit) return NULL;
     if (limit - pc < n - 1) n = limit - pc + 1;
@@ -73,7 +73,12 @@ const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size)
 // Check the complete width without unsigned underflow on tiny segments.
 static inline uint32_t fetch(uint32_t pc, unsigned w)
 {
-    if (CPU_STAT_PM && (pc > CPU_STAT_CS_LIMIT || CPU_STAT_CS_LIMIT - pc < w - 1)) {
+    // A prefixed instruction may have wrapped a 16-bit IP between
+    // requests. That is still one fetch, unlike the next instruction
+    // beginning at zero after a previous one ended at FFFF.
+    if (((CPU_STAT_PM || rs_modern()) &&
+         (pc > CPU_STAT_CS_LIMIT || CPU_STAT_CS_LIMIT - pc < w - 1)) ||
+        (pc < CPU_PREV_EIP && CPU_STAT_CS_LIMIT <= 0xffff && rs_modern())) {
         EXCEPTION(GP_EXCEPTION, 0);
         return 0;
     }

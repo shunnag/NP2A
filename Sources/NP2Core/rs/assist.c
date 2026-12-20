@@ -70,6 +70,29 @@ static void pop_or_mov(unsigned b)
     else cpu_vmemorywrite(CPU_INST_SEGREG_INDEX, ea, (uint8_t)value);
 }
 
+// BOUND's pair is one memory operand. A failing low comparison
+// cannot suppress a segment or page fault on the upper bound.
+static void bounds(void)
+{
+    unsigned m = rs_octet();
+    if (m >= 0xc0) { EXCEPTION(UD_EXCEPTION, 0); }
+    unsigned w = CPU_INST_OP32 ? 4 : 2;
+    uint32_t address = rs_ea(m);
+    unsigned seg = CPU_INST_SEGREG_INDEX;
+    CPU_WORKCLOCK(13);
+    rs_check_linear(seg, address, 2 * w, false, false);
+    int32_t value = (int32_t)rs_sext(rs_get((m >> 3) & 7, w), w);
+    int32_t low, high;
+    if (w == 4) {
+        low = (int32_t)cpu_vmemoryread_d(seg, address);
+        high = (int32_t)cpu_vmemoryread_d(seg, address + 4);
+    } else {
+        low = (int16_t)cpu_vmemoryread_w(seg, address);
+        high = (int16_t)cpu_vmemoryread_w(seg, address + 2);
+    }
+    if (value < low || value > high) { EXCEPTION(BR_EXCEPTION, 0); }
+}
+
 static RSShadow service(const RSOp *op, bool step)
 {
     unsigned b = op->opcode;
@@ -80,6 +103,8 @@ static RSShadow service(const RSOp *op, bool step)
         rs_rmw(op, b);
     } else if ((b == 0x8f || b == 0xc6 || b == 0xc7) && rs_modern()) {
         pop_or_mov(b);
+    } else if (b == 0x62 && rs_modern()) {
+        bounds();
     } else if (b == 0x17 || b == 0x8e) {
         after = load_segment(b);
     } else if ((b == 0xfa || b == 0xfb) && rs_can_set_if()) {
@@ -180,7 +205,11 @@ void rs_poll(const uint8_t *p, unsigned available, unsigned previous)
         unsigned count = rs_get(RS_CX, aw);
         if (count < 16) return;
         unsigned di = rs_get(RS_DI, aw);
-        unsigned n = (rs_mask(aw) - di) / width;
+        uint32_t end = rs_mask(aw);
+        if (rs_modern() && end > CPU_STAT_SREG(RS_ES).u.seg.limit)
+            end = CPU_STAT_SREG(RS_ES).u.seg.limit;
+        if (di > end) return;
+        unsigned n = (end - di) / width;
         if (n >= count) n = count - 1;
         n = mem_string_loop(CS_BASE + CPU_EIP, ES_BASE + di, n, width, CPU_EAX, *p & 4);
         rs_put(RS_CX, aw, count - n);
