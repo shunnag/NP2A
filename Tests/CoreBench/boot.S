@@ -766,6 +766,34 @@ failed:
     xor di, di
     rep stosw
 
+#if defined(REAL_INT)
+    /* Point an IVT entry into its own destination frame. The legacy
+       preset reads the entry after writing the return IP and CS. */
+    xor ax, ax
+    mov es, ax
+    mov ss, ax
+    mov esp, 0x246
+    mov word ptr es:[0x240], 0x340
+    mov es:[0x242], cs
+    int 0x90
+    cmp sp, 0x240
+    jne int_failed
+    mov ax, 0x6800
+    mov ss, ax
+    mov esp, 4
+    mov word ptr es:[0x208], 0x320
+    mov es:[0x20a], cs
+    mov word ptr es:[0x20c], 0x320
+    mov es:[0x20e], cs
+    int 0x82                        /* wrap within the frame */
+    cmp sp, 4
+    jne int_failed
+    mov sp, 0x8000
+    mov word ptr es:[0x208], 0x280   /* same vector, new handler */
+    mov al, 0xff
+    out 2, al
+    out 0x0a, al
+#endif
 #if defined(STEP)
     /* INT 1 after one ADD. Mask external interrupts while TF and IF
        are set, including on cores that only trap with both bits set. */
@@ -948,6 +976,23 @@ again:
     sti
     rep stosw
     cli
+#elif defined(REAL_INT)
+    mov cx, 64
+    xor di, di
+    sti
+    std
+1:  .byte 0x9a
+    .short 0x200, 0x1fc0
+    jno int_failed
+    cmp ax, 0x8000
+    jne int_failed
+    cmp sp, 0x8000
+    jne int_failed
+    loop 1b
+    cld
+    cli
+    cmp di, 64
+    jne int_failed
 #elif defined(REAL32)
     /* 32-bit indices and dword elements with 16-bit default operands. */
     push ds
@@ -1530,6 +1575,50 @@ disk_ok:
     jmp again
 #endif
 
+#if defined(REAL_INT)
+    .org 0x200
+    mov ax, 0x7fff
+    stc
+    adc ax, 0
+    int 0x82
+    .byte 0xcb
+    .org 0x280
+    pusha
+    mov bp, sp
+    mov ax, [bp+20]
+    and ax, 0x0fd5
+    cmp ax, 0x0e94                 /* OF DF IF SF AF PF */
+    jne int_failed
+    pushf
+    pop ax
+    and ax, 0x0600
+    cmp ax, 0x0400                 /* DF still set, IF cleared */
+    jne int_failed
+    push ds
+    push es
+    mov ax, cs
+    mov ds, ax
+    mov ax, 0x1234
+    int 0x83
+    cmp ax, 0x1235
+    jne int_failed
+    pop es
+    pop ds
+    inc word ptr [bp]              /* increment the saved DI */
+    popa
+    iret
+    .org 0x320
+    inc ax
+    iret
+    .org 0x340
+int_failed:
+    cli
+    mov ax, 0x2600
+    mov es, ax
+    mov dword ptr es:[0], 0
+    hlt
+    jmp int_failed
+#endif
 #if defined(STEP)
     .org 0x300
     mov bp, sp

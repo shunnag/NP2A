@@ -280,6 +280,11 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.cycles = 15;
         if (b == 0xca) x.imm = take(&s, 2);
         break;
+    case 0xcd:
+        x.kind = RS_INT;
+        x.imm = take(&s, 1);
+        x.cycles = 37 + 20; // INT imm8 and real-mode interrupt delivery
+        break;
     case 0xcf:
         x.kind = RS_IRET;
         x.cycles = 22;
