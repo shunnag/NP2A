@@ -104,6 +104,9 @@ struct NoticeAction: Identifiable, Sendable {
 final class AppModel {
     let session = EmulatorSession()
     let preferences: AppPreferences
+    #if NP2A_SPARKLE
+    let updates: SoftwareUpdates?
+    #endif
     let library: EmulatorLibrary
     let bookmarks: BookmarkStore
     /// The SoundFont, one for both machine types.
@@ -250,6 +253,9 @@ final class AppModel {
     /// the machine type the preferences name.
     init(preview: Bool = false, library previewLibrary: EmulatorLibrary? = nil, machineType previewMachine: CoreKind? = nil) {
         isPreview = preview
+        #if NP2A_SPARKLE
+        updates = preview ? nil : SoftwareUpdates()
+        #endif
         if preview {
             preferences = AppPreferences(store: MemoryPreferenceStore())
             if let previewMachine {
@@ -454,7 +460,7 @@ final class AppModel {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = String(localized: "Could Not Resume")
-            alert.informativeText = String(localized: "This session was saved using fmgen. Quit and reopen NP2A with fmgen to resume it. Starting afresh will discard the saved session.")
+            alert.informativeText = String(localized: "This session needs fmgen. The fmgen edition uses a separate folder. Quit to keep the session files for recovery, or start afresh to discard them.")
             alert.addButton(withTitle: String(localized: "Keep and Quit"))
             alert.addButton(withTitle: String(localized: "Discard and Start Afresh")).hasDestructiveAction = true
             guard await runAlert(alert) == .alertSecondButtonReturn else { return false }

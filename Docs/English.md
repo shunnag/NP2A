@@ -7,17 +7,13 @@
 NP2A is a **PC-9801 and PC-9821 emulator for Mac** based on [NP2kai](https://github.com/AZO234/NP2kai).
 Switch between the two machines in the app. Each remembers its own disks and save states.
 
-## Build and launch
+## Install
 
-You need a Mac with Apple silicon, macOS 27.3 or later, and Xcode with the macOS 27.3 SDK and Swift 6.4. Run these commands in Terminal.
+Use a **Mac with Apple silicon and macOS 27.3 or later**. Download `NP2A-….zip` from the [latest release](https://github.com/shunnag/NP2A/releases/latest), unzip it and move `NP2A.app` to Applications.
 
-```sh
-git clone https://github.com/shunnag/NP2A.git
-cd NP2A
-git submodule update --init
-Scripts/build-mac
-open out/NP2A.app
-```
+The official app uses ymfm-fix and [updates automatically](en/settings.md#software-update). Choose **NP2A → Check for Updates…** to check manually.
+
+To use fmgen, follow the [step-by-step build and setup guide](en/fmgen.md). The fmgen edition is source-only and has no automatic updater.
 
 ## Boot your PC-98
 

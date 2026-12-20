@@ -10,12 +10,16 @@
 - Use Git to obtain the source tree, which includes submodules and symlinks. Run commands from the repository root.
 
 ```sh
+git clone https://github.com/shunnag/NP2A.git
+cd NP2A
 git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit
 ```
 
 The VST3 SDK and CMake modules nested inside NP2kai are unnecessary. They are excluded even when present in a recursive checkout. Normal builds use the checked-out revisions.
 
 ## Mac app
+
+Local builds omit the updater. To add fmgen, follow the [dedicated build and setup guide](fmgen.md).
 
 ```sh
 Scripts/build-mac --test
@@ -38,9 +42,9 @@ In Xcode, run the shared `NP2A` scheme in [NP2A.xcodeproj](../../NP2A.xcodeproj)
 
 ### Reading the version
 
-About NP2A and Copy Diagnostics show the full version. In `0.86.104.260905.11`, `0.86` is the NP2 base, `104` is the [NP21/W revision](https://github.com/SimK98/np21w/blob/main/version.html), `260905` is the date of the [pinned NP2kai commit](https://github.com/AZO234/NP2kai/commit/5939e0c6d5985c4c08fc70f289a83290e5d3e6f7) (5 September 2026), and `11` is the NP2A build number. The edition that includes fmgen displays `0.86.104.260905.11f` regardless of the selected sound engine.
+About NP2A and Copy Diagnostics show the full version. In `0.86.104.260905.12`, `0.86` is the NP2 base, `104` is the [NP21/W revision](https://github.com/SimK98/np21w/blob/main/version.html), `260905` is the date of the [pinned NP2kai commit](https://github.com/AZO234/NP2kai/commit/5939e0c6d5985c4c08fc70f289a83290e5d3e6f7) (5 September 2026), and `12` is the NP2A build number. The edition that includes fmgen displays `0.86.104.260905.12f` regardless of the selected sound engine.
 
-Run `Scripts/app-version` or `Scripts/app-version --fmgen` to check before building. The app stores the full string in `NP2AVersion` in `Info.plist`. The macOS [version](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring) and [build number](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion) are `0.86.104` and `11` respectively.
+Run `Scripts/app-version` or `Scripts/app-version --fmgen` to check before building. The app stores the full string in `NP2AVersion` in `Info.plist`. The macOS [version](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring) and [build number](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion) are `0.86.104` and `12` respectively.
 
 ## Swift package and tests
 

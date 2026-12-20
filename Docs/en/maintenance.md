@@ -28,7 +28,7 @@ NP2A builds two libraries from NP2kai and runs one at a time. The Mac app uses S
 
 ## Update dependencies
 
-Keep the submodules in [.gitmodules](../../.gitmodules) unmodified. Normal builds use verified revisions. When updating, track the tip of NP2kai’s `wx_alpha` branch, the tip of ymfm-fix’s `main` branch, the latest stable NeiroKit release and the latest stable major tag of `actions/checkout`.
+Keep the submodules in [.gitmodules](../../.gitmodules) unmodified. Normal builds use verified revisions. When updating, track the tip of NP2kai’s `wx_alpha` branch, the tip of ymfm-fix’s `main` branch, the latest stable NeiroKit and Sparkle releases and the latest stable major tag of `actions/checkout`.
 
 ```sh
 Scripts/check-dependencies
@@ -72,6 +72,14 @@ Compare playback using the same music, SoundFont and mixer settings. Starting wi
 
 Version [0.19.0](https://github.com/shunnag/NeiroKit/tree/c6a7dc4fa771f841ef0d323190de6fd1a6aded7a) adds XG VL controls, MU settings and per-port Active Sensing. The new option to substitute GM programs for missing VL voices stays off. Like NP2kai, NP2A filters guest MIDI real-time bytes before the synthesizer. On both machines, [`realTimeBytes`](../../Tests/NP2KitTests/MIDITests.swift) checks that a held note survives more than 420 ms without further input after FEh arrives inside Note On.
 
+[0.21.0](https://github.com/shunnag/NeiroKit/releases/tag/0.21.0) changes playback of edited GS tones, SoundFont controller modulation and note releases. Check existing MIDI states and the level of the standard bank when updating.
+
+### Sparkle
+
+Verify the version and SHA-256 of the [stable Sparkle distribution](https://github.com/sparkle-project/Sparkle/releases/latest). Update `SPARKLE` and `SHA256` in [Scripts/release-mac](../../Scripts/release-mac) and the link in the [notices](../../THIRD-PARTY-NOTICES.md). Review changes to [sandbox integration](https://sparkle-project.org/documentation/sandboxing/) and [signed feeds](https://sparkle-project.org/documentation/).
+
+[App/Updates.plist](../../App/Updates.plist) belongs to the distribution build. Only that build enables `NP2A_SPARKLE` and adds the framework, licence, installer entitlements and update settings. The app downloads updates using its own network permission and invokes the Sparkle installer through XPC. Neither [fmgen builds](fmgen.md) nor local standard builds fetch Sparkle.
+
 ## Local checks and CI
 
 Run these in order from the repository root.
@@ -108,6 +116,27 @@ Both GitHub Actions workflows run manually via `workflow_dispatch` and need a ma
 
 - [CI](../../.github/workflows/ci.yml) builds and tests the default package, the optional fmgen build and an `NP2A_MIDI=0` configuration without a NeiroKit checkout. It also checks the exported performance patch against upstream Libretro in two pixel formats across eight workloads, including playback progress and partial screen updates. Test the Mac app separately on a local machine.
 - [Upstream watch](../../.github/workflows/upstream-watch.yml) performs a dry run. For the default `head` target it also reports dependency differences.
+
+## Publish the official app
+
+1. Increase `CURRENT_PROJECT_VERSION` beyond every previous release. Sparkle compares this integer. Keep it increasing even when the upstream version or date changes. Run `Scripts/app-version --check` and the checks above. Commit the release changes.
+2. Use a Developer ID Application certificate, a [notarytool Keychain profile](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and the NP2A Sparkle key in the `io.github.shunnag.NP2A` Keychain account. If multiple Developer ID certificates exist, specify a SHA-1 fingerprint in `NP2A_SIGN_IDENTITY`. Keep a secure backup of the private key outside the repository. If it goes missing, restore the original key.
+3. Substitute your own Keychain profile below. Omit `--notarize` to stop after signing and testing.
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export NP2A_NOTARY_PROFILE="your-notary-profile"
+Scripts/release-mac --notarize
+version=$(Scripts/app-version --check)
+(cd "out/releases/$version" && shasum -a 256 -c SHA256SUMS)
+```
+
+The script checks both cores for the absence of fmgen, inspects the signed release and runs a signed copy in a dedicated test container. After notarization it staples the ticket, packages the ZIP and signs and verifies both ZIP and feed. Files go to `out/releases/<version>/`. The script neither overwrites an existing release nor uploads anything to GitHub.
+
+4. Create an annotated `v<version>` tag on the tested commit and push the branch and tag. Use the tag for a GitHub release. Attach exactly `NP2A-<version>.zip`, `appcast.xml` and `SHA256SUMS` and mark it latest. Keep the signed files byte-for-byte intact.
+5. Download the [latest feed](https://github.com/shunnag/NP2A/releases/latest/download/appcast.xml) and its ZIP without authentication. Compare both with the signed files. Extract the ZIP and run `xcrun stapler validate NP2A.app`, `spctl --assess --type execute -vv NP2A.app` and `Scripts/test-mac --bundle-only /path/to/NP2A.app`.
+
+**Use `--latest=false` for SoundFonts and other non-app releases.** The updater fetches `appcast.xml` from the latest GitHub release.
 
 ## Host the optional SoundFont
 

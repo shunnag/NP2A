@@ -3,11 +3,13 @@
 # unless NP2A_TEST_FLUIDR3=1 opts into a live SoundFont download.
 # Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 set -euo pipefail
-if (( $# > 1 )); then echo "usage: Scripts/test-mac [NP2A.app]" >&2; exit 2; fi
+bundle_only=0
+if [[ "${1:-}" == --bundle-only ]]; then bundle_only=1; shift; fi
+if (( $# > 1 )); then echo "usage: Scripts/test-mac [--bundle-only] [NP2A.app]" >&2; exit 2; fi
 app="${1:-$(dirname "$0")/../out/NP2A.app}"
 binary="$app/Contents/MacOS/NP2A"
 codesign --verify --strict --deep "$app"
-/usr/bin/python3 - "$app" <<'PY'
+/usr/bin/python3 - "$app" "$(dirname "$0")/../App/Updates.plist" <<'PY'
 import plistlib
 from pathlib import Path
 import subprocess
@@ -18,6 +20,21 @@ entitlements = plistlib.loads(subprocess.check_output(
     ["codesign", "-d", "--entitlements", "-", "--xml", str(app)], stderr=subprocess.DEVNULL))
 if not entitlements.get("com.apple.security.network.client"):
     sys.exit("Missing network entitlement for the optional SoundFont download")
+info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+updates = {k: v for k, v in info.items() if k.startswith("SU")}
+framework = app / "Contents/Frameworks/Sparkle.framework"
+linked = "Sparkle.framework/" in subprocess.check_output(
+    ["otool", "-L", app / "Contents/MacOS/NP2A"], text=True)
+services = entitlements.get("com.apple.security.temporary-exception.mach-lookup.global-name", [])
+if updates or linked or framework.exists() or services:
+    if info["NP2AVersion"].endswith("f"):
+        sys.exit("fmgen builds must not include an updater")
+    if not linked or not framework.is_dir() or updates != plistlib.loads(Path(sys.argv[2]).read_bytes()):
+        sys.exit("Incomplete Sparkle installation or unexpected feed configuration")
+    if sorted(services) != [info["CFBundleIdentifier"] + suffix for suffix in ("-spki", "-spks")]:
+        sys.exit("Incorrect sandbox permissions for the Sparkle installer")
+    if not (app / "Contents/Resources/Notices/Sparkle.txt").is_file():
+        sys.exit("Missing Sparkle notice")
 if any(p.name.lower().endswith((".sf2", ".sf2.gz", ".sf3")) for p in app.rglob("*")):
     sys.exit("An instrument bank is bundled with the app")
 notice = app / "Contents/Resources/Notices/FluidR3_GM_GS.txt"
@@ -27,20 +44,21 @@ chip = notice.parent / "ymfm-fix.txt"
 if not chip.is_file() or b"Aaron Giles" not in chip.read_bytes():
     sys.exit("Missing ymfm-fix notice")
 PY
+if (( bundle_only )); then exit 0; fi
 
 run_machine() {
     local kind="$1" log path result=0
     shift
     echo "Testing $kind"
-    log=$("$binary" --selftest - --core "$kind" --test-floppy --frames 660 \
+    log=$(NP2A_SELFTEST_REPORT_STDOUT=1 "$binary" --selftest - --core "$kind" --test-floppy --frames 660 \
         --keys '300:n,312:p,324:2,336:a,450:o,462:k' --save-state 410 "$@") || result=$?
     path=$(printf '%s\n' "$log" | sed -n 's/^NP2A_SELFTEST_OUTPUT=//p' | tail -1)
-    if [[ -z "$path" || ! -f "$path/report.json" ]]; then
+    if [[ -z "$path" || "$log" != *NP2A_SELFTEST_REPORT=* ]]; then
         echo "No report from $kind (status $result, output ${path:-unknown})" >&2
         exit 1
     fi
     echo "$path/report.json"
-    /usr/bin/python3 - "$path/report.json" "$kind" "$app/Contents/Resources/THIRD-PARTY-NOTICES.md" <<'PY'
+    /usr/bin/python3 - "$kind" "$app/Contents/Resources/THIRD-PARTY-NOTICES.md" 3<<<"$log" <<'PY'
 import json
 from pathlib import Path
 import os
@@ -48,11 +66,12 @@ import plistlib
 import re
 import sys
 
-with open(sys.argv[1], encoding="utf-8") as report:
-    r = json.load(report)
-kind = sys.argv[2]
+with os.fdopen(3, encoding="utf-8") as lines:
+    r = json.loads(next(line.split("=", 1)[1] for line in lines if line.startswith("NP2A_SELFTEST_REPORT=")))
+kind = sys.argv[1]
+notices_path = Path(sys.argv[2])
 errors = list(r["failures"])
-info = plistlib.loads((Path(sys.argv[3]).parents[1] / "Info.plist").read_bytes())
+info = plistlib.loads((notices_path.parents[1] / "Info.plist").read_bytes())
 short, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
 suffix = "f" if r["includesFMGen"] else ""
 app_version = r["appVersion"]
@@ -62,6 +81,7 @@ checks = {
     "skipped post-playback tests": r["playbackOnly"] is False,
     "incorrect NP2A version or fmgen suffix": app_version == info["NP2AVersion"] and
         re.fullmatch(rf"{re.escape(short)}\.\d{{6}}\.{re.escape(build)}{suffix}", app_version),
+    "incorrect fmgen container": info["CFBundleIdentifier"].endswith(".fmgen") == r["includesFMGen"],
     "wrong machine": r.get("machineType") == kind,
     "incomplete run": r.get("framesRun") == 660,
     "no process CPU time": r.get("processCPUSeconds", 0) > 0,
@@ -74,10 +94,10 @@ checks = {
     "missing FM tone after save": save.get("peakAfter", 0) > 0.1,
 }
 if "skipped" not in r.get("midi", {}):
-    manifest = Path(sys.argv[3]).parent / "NeiroKit_NeiroEngine.bundle/Contents/Resources/PrivacyInfo.xcprivacy"
+    manifest = notices_path.parent / "NeiroKit_NeiroEngine.bundle/Contents/Resources/PrivacyInfo.xcprivacy"
     checks["missing NeiroKit privacy manifest"] = manifest.is_file()
     neiro_version = r.get("neiroKitVersion")
-    with open(sys.argv[3], encoding="utf-8") as notices:
+    with notices_path.open(encoding="utf-8") as notices:
         checks["bundled NeiroKit version differs from the core"] = (
             neiro_version and f"`Vendor/NeiroKit` (release {neiro_version})" in notices.read()
         )

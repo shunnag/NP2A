@@ -15,6 +15,11 @@ struct AppCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
             Button("About NP2A") { AboutPanel.show() }
+            #if NP2A_SPARKLE
+            if let updates = model.updates {
+                CheckForUpdatesButton(updates: updates)
+            }
+            #endif
         }
         CommandGroup(replacing: .newItem) {
             Button("Open Disk Image…") { model.openDiskImage() }

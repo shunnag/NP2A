@@ -70,6 +70,8 @@ The base directory is inside the app container.
 ~/Library/Containers/io.github.shunnag.NP2A/Data/Library/Application Support/NP2A/
 ```
 
+For the [fmgen edition](fmgen.md), replace `io.github.shunnag.NP2A` with `io.github.shunnag.NP2A.fmgen`. The two editions keep settings, slots and resume data separate.
+
 | Data | PC-9821 | PC-9801 |
 | --- | --- | --- |
 | ROMs | `ROMs/` | Same folder |

@@ -24,11 +24,19 @@ check_pin() {
 	fi
 }
 
-# Git's version sort puts 0.10 after 0.9. Ignore prereleases and use the
-# peeled commit for annotated tags, or the tag itself for lightweight tags.
+# Compare release components numerically. Some projects dropped the v prefix
+# (Sparkle v1.x to 2.x), so sorting the original tag names is insufficient.
 latest_release() {
-	git ls-remote --tags --sort=version:refname "$1" | awk '
-		$2 ~ /^refs\/tags\/v?[0-9]+\.[0-9]+\.[0-9]+$/ { tag = $2; commit = $1 }
+	git ls-remote --tags "$1" | awk '
+		$2 ~ /^refs\/tags\/v?[0-9]+\.[0-9]+\.[0-9]+$/ {
+			version = $2
+			sub(/^refs\/tags\/v?/, "", version)
+			split(version, part, /\./)
+			key = sprintf("%010d%010d%010d", part[1], part[2], part[3])
+			if (!tag || ("v" key) > ("v" newest)) {
+				newest = key; tag = $2; commit = $1
+			}
+		}
 		$2 ~ /\^\{\}$/ { peeled[substr($2, 1, length($2) - 3)] = $1 }
 		END {
 			if (!tag) exit 1
@@ -49,6 +57,14 @@ check_pin Vendor/ymfm-fix "$branch" "${tip%%[[:space:]]*}"
 url=$(git config -f .gitmodules submodule.Vendor/NeiroKit.url)
 release=$(latest_release "$url") || np2a_die "cannot resolve the latest NeiroKit release"
 check_pin Vendor/NeiroKit "${release% *}" "${release#* }"
+
+release=$(latest_release https://github.com/sparkle-project/Sparkle.git) || np2a_die "cannot resolve Sparkle"
+sparkle=$(sed -n 's/^SPARKLE = "\(.*\)"$/\1/p' Scripts/release-mac)
+echo "Sparkle $sparkle (upstream ${release% *})"
+if [ "$sparkle" != "${release% *}" ]; then
+	echo "Review the Sparkle version and archive SHA-256 in Scripts/release-mac"
+	status=1
+fi
 
 release=$(latest_release https://github.com/actions/checkout.git) || np2a_die "cannot resolve actions/checkout"
 major=${release%%.*}

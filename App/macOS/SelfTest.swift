@@ -3180,6 +3180,12 @@ enum SelfTest {
         do {
             let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
             try data.write(to: output.appending(path: "report.json"))
+            // The shell running a Developer ID build may not be allowed to
+            // read its container. Return this run's report to the parent.
+            if ProcessInfo.processInfo.environment["NP2A_SELFTEST_REPORT_STDOUT"] == "1" {
+                let json = try JSONSerialization.data(withJSONObject: report)
+                FileHandle.standardOutput.write(Data("NP2A_SELFTEST_REPORT=".utf8) + json + Data([10]))
+            }
         } catch {
             FileHandle.standardError.write(Data("selftest: report not written: \(error.localizedDescription)\n".utf8))
             return 2

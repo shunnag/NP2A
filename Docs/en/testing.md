@@ -25,7 +25,7 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
   --keys '300:n,312:p,324:2,336:a,450:o,462:k' --save-state 410
 ```
 
-`--selftest -` creates a fresh temporary directory in the app container and prints its path after `NP2A_SELFTEST_OUTPUT=`. If you specify paths, use locations inside `~/Library/Containers/io.github.shunnag.NP2A/Data/`. Debug builds also accept `/private/tmp/`.
+`--selftest -` creates a fresh temporary directory in the app container and prints its path after `NP2A_SELFTEST_OUTPUT=`. If you specify paths, use locations inside `~/Library/Containers/io.github.shunnag.NP2A/Data/` (or `~/Library/Containers/io.github.shunnag.NP2A.fmgen/Data/` for fmgen). Debug builds also accept `/private/tmp/`.
 
 | Option | Behaviour |
 | --- | --- |

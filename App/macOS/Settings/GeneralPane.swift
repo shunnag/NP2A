@@ -27,6 +27,11 @@ struct GeneralPane: View {
                 Toggle("Resume the machine where it stopped", isOn: $preferences.resume)
                     .settingsHelp(Text("On quit, NP2A saves the current machine for the next launch. Each mode has its own state and needs the same disk images. Switching modes does not save the state."))
             }
+            #if NP2A_SPARKLE
+            if let updates = model.updates {
+                UpdateSettings(updates: updates)
+            }
+            #endif
             Section("ROM files", scope: .shared) {
                 LabeledContent("ROM folder") {
                     let path = model.library.romsDirectory.path(percentEncoded: false)

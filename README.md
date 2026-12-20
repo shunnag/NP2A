@@ -6,17 +6,13 @@
 
 NP2Aは、[NP2kai](https://github.com/AZO234/NP2kai)をベースにした **Mac用のPC-9801／PC-9821エミュレータ** です。機種ごとにディスク構成を記憶し、作業中の状態を保存して後から再開できます。
 
-## Macでビルドする
+## インストール
 
-Appleシリコン搭載のMac（macOS 27.3以降）と、macOS 27.3 SDK・Swift 6.4を含むXcodeが必要です。ターミナルで次のコマンドを実行します。
+**Appleシリコン搭載のMac、macOS 27.3以降** に対応しています。[最新版のダウンロード](https://github.com/shunnag/NP2A/releases/latest)で `NP2A-….zip` を開き、`NP2A.app` を「アプリケーション」に移動してください。
 
-```sh
-git clone https://github.com/shunnag/NP2A.git
-cd NP2A
-git submodule update --init
-Scripts/build-mac
-open out/NP2A.app
-```
+配布版はymfm-fixを使用し、[自動更新](Docs/ja/settings.md#ソフトウェアアップデート)に対応しています。「NP2A」→「アップデートを確認…」から手動でも確認できます。
+
+**fmgenを使う方へ**　[fmgen版のビルドと音源の切り替え](Docs/ja/fmgen.md)をご覧ください。fmgen版はソースからビルドして使います。バイナリ配布と自動更新はありません。
 
 ## ディスクから起動する
 

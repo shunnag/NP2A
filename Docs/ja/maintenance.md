@@ -28,7 +28,7 @@ NP2AはNP2kaiを2つのライブラリとしてビルドし、実行時に一方
 
 ## 依存関係を更新する
 
-[.gitmodules](../../.gitmodules)で管理するサブモジュールの内容は直接編集しません。通常は検証済みのリビジョンを使い、更新時にNP2kaiの`wx_alpha`先端、ymfm-fixの`main`先端、NeiroKitの最新安定版、Actionsの`actions/checkout`の最新安定メジャーを確認します。
+[.gitmodules](../../.gitmodules)で管理するサブモジュールの内容は直接編集しません。通常は検証済みのリビジョンを使い、更新時にNP2kaiの`wx_alpha`先端、ymfm-fixの`main`先端、NeiroKitとSparkleの最新安定版、Actionsの`actions/checkout`の最新安定メジャーを確認します。
 
 ```sh
 Scripts/check-dependencies
@@ -72,6 +72,14 @@ Scripts/check-dependencies
 
 [0.19.0](https://github.com/shunnag/NeiroKit/tree/c6a7dc4fa771f841ef0d323190de6fd1a6aded7a)ではXGのVL制御、MUの設定、入力ポートごとのActive Sensingが加わりました。NP2AではVL音色がない場合のGM音色による追加の代用は無効のままです。NP2kaiと同様にゲストからのMIDIリアルタイムメッセージを音源に渡しません。[`realTimeBytes`](../../Tests/NP2KitTests/MIDITests.swift) は両機種でノートオンの途中にFEhが届いても、無通信のまま420 msを過ぎて発音が続くことを確認します。
 
+[0.21.0](https://github.com/shunnag/NeiroKit/releases/tag/0.21.0)ではGSで編集した音色と、SoundFontのコントローラ変調・離鍵後の再生などが変わりました。更新時には既存のMIDIステートと、標準音源での音量も確認します。
+
+### Sparkle
+
+[Sparkleの安定版](https://github.com/sparkle-project/Sparkle/releases/latest)から配布アーカイブのバージョンとSHA-256を確認し、[Scripts/release-mac](../../Scripts/release-mac)の `SPARKLE` と `SHA256`、[同梱表記](../../THIRD-PARTY-NOTICES.md)のリンクを更新します。[App Sandboxの設定](https://sparkle-project.org/documentation/sandboxing/)と[署名付きフィード](https://sparkle-project.org/documentation/)の変更点を確認してください。
+
+[App/Updates.plist](../../App/Updates.plist)は配布用です。配布時だけ `NP2A_SPARKLE` を有効にし、フレームワーク、ライセンス、インストーラ用の権限、更新設定を組み込みます。アプリは自身のネットワーク権限でダウンロードし、SparkleのインストーラをXPCで呼び出します。[fmgen版](fmgen.md)とローカル標準版はSparkleを取得しません。
+
 ## ローカル検査とCI
 
 リポジトリのルートで次の順に実行します。
@@ -108,6 +116,27 @@ GitHub Actionsはどちらも手動実行（`workflow_dispatch`）で、対応�
 
 - [CI](../../.github/workflows/ci.yml)は標準構成、fmgen追加構成、NeiroKitを取得しない`NP2A_MIDI=0`構成でパッケージをビルド・テストします。単体用に書き出した高速化パッチについても、上流のLibretro版で演奏の進行や部分描画など8種類を2つの画素形式で比較します。Macアプリはローカルで別途テストします。
 - [Upstream watch](../../.github/workflows/upstream-watch.yml)は上流更新を試し、既定の`head`では依存関係の比較結果も記録します。
+
+## 公式アプリをリリースする
+
+1. `CURRENT_PROJECT_VERSION` を過去のどの配布版よりも大きくします。Sparkleはこの整数で新旧を比較します。上流の版や日付が変わってもリセットしません。`Scripts/app-version --check` と上記の検査を実行し、リリース対象の変更をコミットします。
+2. Developer ID Application証明書、[notarytoolのキーチェーンプロファイル](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)、NP2A用のSparkle署名鍵（キーチェーンのアカウント `io.github.shunnag.NP2A`）が必要です。証明書が複数ある場合は `NP2A_SIGN_IDENTITY` に対象のSHA-1を指定します。秘密鍵はリポジトリに保存せず、安全な場所にバックアップします。鍵が見つからない場合は元の鍵を復元し、勝手に作り直さないでください。
+3. 下のコマンドを実行します。プロファイル名は手元のものに置き換えてください。`--notarize` を省略すると署名とテストで終了します。
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export NP2A_NOTARY_PROFILE="your-notary-profile"
+Scripts/release-mac --notarize
+version=$(Scripts/app-version --check)
+(cd "out/releases/$version" && shasum -a 256 -c SHA256SUMS)
+```
+
+スクリプトは両コアにfmgenがないことを確認し、署名した配布版の構成を検査します。実行テストには署名したコピーと専用のコンテナを使います。公証後にチケットを添付してZIPを作り、ZIPと更新フィードを署名・検証します。出力先は `out/releases/<version>/` です。既存の出力は上書きせず、GitHubへの送信も行いません。
+
+4. テストしたコミットに `v<version>` の注釈付きタグを付け、ブランチとタグをプッシュします。GitHub Releasesで同じタグを指定し、`NP2A-<version>.zip`、`appcast.xml`、`SHA256SUMS` の3ファイルを添付して最新リリースとして公開します。署名後にファイルを変更すると検証に失敗します。
+5. 公開後に [latestのフィード](https://github.com/shunnag/NP2A/releases/latest/download/appcast.xml) とそこに記載されたZIPを認証なしで取得し、署名したファイルとの一致を確認します。ZIPを展開し、`xcrun stapler validate NP2A.app`、`spctl --assess --type execute -vv NP2A.app`、`Scripts/test-mac --bundle-only /path/to/NP2A.app` で確認します。
+
+**音源などアプリ以外のリリースは `--latest=false` にします。** 自動更新はGitHubの最新リリースにある `appcast.xml` を参照するためです。
 
 ## 標準SoundFontを配布する
 

@@ -10,12 +10,16 @@
 - コマンドはリポジトリのルートで実行します。Gitのサブモジュールとシンボリックリンクを使うため、ソースはGitで取得してください。
 
 ```sh
+git clone https://github.com/shunnag/NP2A.git
+cd NP2A
 git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit
 ```
 
 NP2kaiの中にあるVST3 SDKやCMakeモジュールは不要です。再帰的に取得していてもビルド対象から除外されます。通常のビルドは取得済みのリビジョンを使います。
 
 ## Macアプリ
+
+ローカルビルドにはアップデート機能を組み込みません。fmgenを使う場合は、[fmgen版を作る手順](fmgen.md)に沿って進めてください。
 
 ```sh
 Scripts/build-mac --test
@@ -38,9 +42,9 @@ Xcodeでは[NP2A.xcodeproj](../../NP2A.xcodeproj)の共有スキーム`NP2A`を�
 
 ### バージョンの読み方
 
-「NP2Aについて」と「診断情報をコピー」に表示する `0.86.104.260905.11` は、左から順にNP2のベース版 `0.86`、[NP21/W](https://github.com/SimK98/np21w/blob/main/version.html) のリビジョン `104`、[NP2kaiの固定コミット](https://github.com/AZO234/NP2kai/commit/5939e0c6d5985c4c08fc70f289a83290e5d3e6f7) の日付 `260905`（2026年9月5日）、NP2Aのビルド番号 `11` です。fmgenを組み込んだ版は `0.86.104.260905.11f` です。選択中の音源を変えても末尾は変わりません。
+「NP2Aについて」と「診断情報をコピー」に表示する `0.86.104.260905.12` は、左から順にNP2のベース版 `0.86`、[NP21/W](https://github.com/SimK98/np21w/blob/main/version.html) のリビジョン `104`、[NP2kaiの固定コミット](https://github.com/AZO234/NP2kai/commit/5939e0c6d5985c4c08fc70f289a83290e5d3e6f7) の日付 `260905`（2026年9月5日）、NP2Aのビルド番号 `12` です。fmgenを組み込んだ版は `0.86.104.260905.12f` です。選択中の音源を変えても末尾は変わりません。
 
-`Scripts/app-version` と `Scripts/app-version --fmgen` でビルド前に確認できます。アプリの `Info.plist` では `NP2AVersion` に完全な表記を保存し、macOSの[バージョン](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring)と[ビルド番号](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion)にはそれぞれ `0.86.104` と `11` を使います。
+`Scripts/app-version` と `Scripts/app-version --fmgen` でビルド前に確認できます。アプリの `Info.plist` では `NP2AVersion` に完全な表記を保存し、macOSの[バージョン](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring)と[ビルド番号](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion)にはそれぞれ `0.86.104` と `12` を使います。
 
 ## Swiftパッケージとテスト
 

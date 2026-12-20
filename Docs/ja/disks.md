@@ -70,6 +70,8 @@ NP2Aは接続先とフロッピーの書き込み禁止をモード別に記憶�
 ~/Library/Containers/io.github.shunnag.NP2A/Data/Library/Application Support/NP2A/
 ```
 
+[fmgen版](fmgen.md)は、上記の `io.github.shunnag.NP2A` が `io.github.shunnag.NP2A.fmgen` に変わります。両版の設定、スロット、再開データは独立しています。
+
 | 保存対象 | PC-9821 | PC-9801 |
 | --- | --- | --- |
 | ROM | `ROMs/` | 同じフォルダ |

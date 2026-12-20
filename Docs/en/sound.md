@@ -4,12 +4,14 @@
 
 Both the PC-9801 and PC-9821 use [ymfm-fix](https://github.com/madscient/ymfm-fix/tree/f20308e15af506bfc3f6f30e14484b330acee89b) by default. The standard build needs no engine selection.
 
+See [Build NP2A with fmgen](fmgen.md) for setup and engine selection. The two editions store settings and resume data separately.
+
 ## Mixer and engine choice
 
 - In Settings → Sound, the FM and SSG controls take effect immediately. Each goes from 0 to 128 with a reference setting of 64. SSG provides square waves and noise. Lower the levels if many loud voices together cause clipping.
 - Builds with fmgen add an engine selector for boards with OPN-family chips. Choose the engine separately for each machine and reset to apply. OPL3 always uses ymfm-fix.
 - Loading a state restores the saved engine. Your preference stays in place and takes effect again at the next reset. To load an fmgen state, use a build with fmgen.
-- The standard build [checks for fmgen](../../Patches/NP2kai/0037-fmgen-state-check.patch) before it changes the running machine or ejects disks. If automatic resume needs fmgen, choose **Keep and Quit** to preserve the session for the optional build before the guest can write to its disks.
+- The standard build [checks for fmgen](../../Patches/NP2kai/0037-fmgen-state-check.patch) before it changes the running machine or ejects disks. If automatic resume needs fmgen, choose **Keep and Quit** to preserve the session before the guest can write to its disks.
 
 ## Board levels
 

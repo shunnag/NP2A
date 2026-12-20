@@ -25,7 +25,7 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
   --keys '300:n,312:p,324:2,336:a,450:o,462:k' --save-state 410
 ```
 
-`--selftest -`はアプリのコンテナに実行ごとの一時フォルダを作り、`NP2A_SELFTEST_OUTPUT=`に続けてパスを出力します。手動でパスを渡す場合は`~/Library/Containers/io.github.shunnag.NP2A/Data/`内を使います。Debugビルドでは`/private/tmp/`も使えます。
+`--selftest -`はアプリのコンテナに実行ごとの一時フォルダを作り、`NP2A_SELFTEST_OUTPUT=`に続けてパスを出力します。手動でパスを渡す場合は`~/Library/Containers/io.github.shunnag.NP2A/Data/`（fmgen版は `~/Library/Containers/io.github.shunnag.NP2A.fmgen/Data/`）内を使います。Debugビルドでは`/private/tmp/`も使えます。
 
 | オプション | 動作 |
 | --- | --- |

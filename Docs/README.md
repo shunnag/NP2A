@@ -16,6 +16,7 @@
 
 | 日本語 | English |
 | --- | --- |
+| [fmgen版を作る](ja/fmgen.md) — Xcodeの準備、ビルド、音源の切り替え、手動更新 | [Build with fmgen](en/fmgen.md) — Xcode setup, build, engine selection and manual updates |
 | [ビルド](ja/build.md) — Macアプリ、NP2Kit、コマンドライン、ビルドオプション | [Build guide](en/build.md) — Mac app, NP2Kit, command line and build options |
 | [アプリのテスト](ja/testing.md) — 自動テスト、キー入力の指定、レポート | [App tests](en/testing.md) — Self-test, scripted keys and reports |
 | [コアの性能と互換性](ja/performance.md) — 比較試験、測定条件、結果 | [Core performance and compatibility](en/performance.md) — Differential tests, workload and results |

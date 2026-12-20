@@ -62,6 +62,17 @@ In **Advanced**, search by name, description, INI key, Shared, PC-9801 or PC-982
 
 Both machines default to ymfm-fix. Builds with fmgen show an engine selector in Sound for boards with OPN chips. Choose the engine separately for each machine and reset to apply.
 
+## Software Update
+
+In the [official release](https://github.com/shunnag/NP2A/releases/latest), choose **NP2A → Check for Updates…** for a manual check. Both machines share **Settings → General → Software Update**.
+
+- **Automatically check for updates** lets Sparkle check GitHub Releases periodically. Manual checks still work when this is off.
+- **Download updates and install on quit** normally applies a downloaded update the next time you quit NP2A. Follow any prompts for authorisation. Turn this off to choose when to download.
+
+Both options start enabled. Save your work in the guest before choosing to update immediately. If you have previously used a locally signed copy on the same Mac, [macOS may ask for permission to access the container](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox).
+
+Local builds, including the [fmgen edition](fmgen.md), omit both the update command and the settings. Rebuild from source to update.
+
 ## Apply changes and restore defaults
 
 Volume, display presentation, scanlines, LCD mode and keyboard locks change immediately. When a change needs a reset, the relevant pane offers **Reset Now**. Save your work first.

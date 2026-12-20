@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Build and test the Developer ID edition. --notarize also prepares GitHub assets."""
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from email.utils import formatdate
+from xml.etree import ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+DERIVED = ROOT / ".build/NP2A-distribution"
+BUNDLE = "io.github.shunnag.NP2A"
+RELEASES = "https://github.com/shunnag/NP2A/releases"
+SPARKLE = "2.11.0"
+SHA256 = "34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e"
+NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def read(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def unpack_sdk(stage):
+    name = f"Sparkle-{SPARKLE}.tar.xz"
+    archive = DERIVED / name
+    if not archive.exists():
+        run("curl", "--proto", "=https", "-fLsS", "--retry", "3", "-o", stage / name,
+            f"https://github.com/sparkle-project/Sparkle/releases/download/{SPARKLE}/{name}")
+        if digest(stage / name) != SHA256:
+            sys.exit(f"Unexpected SHA-256 for {name}")
+        (stage / name).rename(archive)
+    if digest(archive) != SHA256:
+        sys.exit(f"Check the cached copy of {archive}")
+    sdk = stage / "SDK"
+    sdk.mkdir()
+    run("tar", "-xf", archive, "-C", sdk)
+    return sdk
+
+
+def identity():
+    ids = read("security", "find-identity", "-v", "-p", "codesigning")
+    found = re.findall(r'([A-F0-9]{40}) "Developer ID Application: ', ids)
+    requested = os.getenv("NP2A_SIGN_IDENTITY")
+    if requested:
+        found = [value for value in found if value == requested.upper()]
+    if len(found) != 1:
+        sys.exit("Select one valid Developer ID Application certificate by SHA-1 in NP2A_SIGN_IDENTITY")
+    return found[0]
+
+
+def build(sdk, app, version, updates):
+    run("Scripts/patch-upstream", "--check")
+    run("Scripts/gen-core-api", "--check")
+    run("xcodebuild", "-project", "NP2A.xcodeproj", "-scheme", "NP2A", "-configuration", "Release",
+        "-destination", "platform=macOS,arch=arm64", "-derivedDataPath", DERIVED, "NP2A_FMGEN=0",
+        f'FRAMEWORK_SEARCH_PATHS=$(inherited) "{sdk}"',
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) NP2A_SPARKLE", "-quiet", "build")
+    products = DERIVED / "Build/Products/Release"
+    run("Scripts/check-core-isolation", products)
+    run("Scripts/check-licenses", products)
+    for core in ("NP2Core", "NP2Core98"):
+        symbols = set(read("nm", "-U", "-j", products / f"{core}.o").splitlines())
+        if "_OPNA_Construct" in symbols or "_np2_ymfm_render" not in symbols:
+            sys.exit(f"{core} must use ymfm-fix alone")
+    run("ditto", products / "NP2A.app", app)
+    contents = app / "Contents"
+    binary = contents / "MacOS/NP2A"
+    if "@rpath/Sparkle.framework/" not in read("otool", "-L", binary):
+        sys.exit("Missing Sparkle link")
+    info_path = contents / "Info.plist"
+    info = plistlib.loads(info_path.read_bytes())
+    if (info["CFBundleIdentifier"] != BUNDLE or info["NP2AVersion"] != version
+            or info["CFBundleVersion"] != version.split(".")[-1] or version.endswith("f")):
+        sys.exit("Unexpected build identity")
+    info.update(updates)
+    info_path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+    notices = contents / "Resources/Notices"
+    shutil.copyfile(sdk / "LICENSE", notices / "Sparkle.txt")
+    shutil.copyfile("LICENSE", notices / "NP2A.txt")
+    framework = contents / "Frameworks/Sparkle.framework"
+    shutil.copytree(sdk / "Sparkle.framework", framework, symlinks=True,
+                    ignore=shutil.ignore_patterns("Headers", "PrivateHeaders", "Modules"))
+    return info
+
+
+def sign_and_test(app, cert, info):
+    # Sign inside out. Only the downloader carries its own sandbox entitlements.
+    command = ["codesign", "--force", "--sign", cert, "--options", "runtime", "--timestamp"]
+    framework = app / "Contents/Frameworks/Sparkle.framework"
+    base = framework / "Versions/B"
+    run(*command, base / "XPCServices/Installer.xpc")
+    run(*command, "--preserve-metadata=entitlements", base / "XPCServices/Downloader.xpc")
+    run(*command, base / "Autoupdate")
+    run(*command, base / "Updater.app")
+    run(*command, framework)
+    sign_app(app, command, BUNDLE)
+    run("Scripts/test-mac", "--bundle-only", app)
+    # A local ad-hoc build may already own the user's NP2A sandbox. Test a
+    # copy under a separate identity without opening that container.
+    test = app.parent / "Test/NP2A.app"
+    run("ditto", app, test)
+    test_id = BUNDLE + ".ReleaseTest"
+    (test / "Contents/Info.plist").write_bytes(plistlib.dumps(
+        dict(info, CFBundleIdentifier=test_id), fmt=plistlib.FMT_BINARY))
+    sign_app(test, command, test_id)
+    run("Scripts/test-mac", test)
+
+
+def sign_app(app, command, identifier):
+    rules = plistlib.loads(Path("App/macOS/NP2A.entitlements").read_bytes())
+    rules["com.apple.security.temporary-exception.mach-lookup.global-name"] = [
+        identifier + "-spks", identifier + "-spki"]
+    path = app.parent / "release.entitlements"
+    path.write_bytes(plistlib.dumps(rules))
+    run(*command, "--entitlements", path, "--generate-entitlement-der", app)
+    run("codesign", "--verify", "--strict", "--deep", app)
+
+
+def archive(app, target):
+    run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, target)
+
+
+def notarize(app, profile):
+    submission = app.parent / "submission.zip"
+    archive(app, submission)
+    print("Waiting for Apple notarization…", flush=True)
+    response = json.loads(read("xcrun", "notarytool", "submit", submission, "--wait",
+                               "--keychain-profile", profile, "--output-format", "json"))
+    print("Notarization:", response["id"], response["status"], flush=True)
+    if response["status"] != "Accepted":
+        sys.exit("Notarization failed. Inspect the submission with xcrun notarytool log")
+    run("xcrun", "stapler", "staple", app)
+    run("xcrun", "stapler", "validate", app)
+    run("spctl", "--assess", "--type", "execute", "-vv", app)
+
+
+def publish_files(sdk, app, info, directory):
+    # Sign the final, stapled ZIP, then the exact bytes of the single-item feed.
+    version = info["NP2AVersion"]
+    update = [sdk / "bin/sign_update", "--account", BUNDLE]
+    package = directory / f"NP2A-{version}.zip"
+    feed = directory / "appcast.xml"
+    archive(app, package)
+    signature = read(*update, "-p", package)
+    run(*update, "--verify", package, signature)
+    ET.register_namespace("sparkle", NS)
+    rss = ET.Element("rss", version="2.0")
+    channel = ET.SubElement(rss, "channel")
+    ET.SubElement(channel, "title").text = "NP2A"
+    ET.SubElement(channel, f"{{{NS}}}bundleIdentifier").text = BUNDLE
+    item = ET.SubElement(channel, "item")
+    ET.SubElement(item, "title").text = f"NP2A {version}"
+    ET.SubElement(item, "link").text = f"{RELEASES}/tag/v{version}"
+    ET.SubElement(item, "pubDate").text = formatdate(usegmt=True)
+    for key, value in [("version", info["CFBundleVersion"]), ("shortVersionString", version),
+                       ("minimumSystemVersion", info["LSMinimumSystemVersion"])]:
+        ET.SubElement(item, f"{{{NS}}}{key}").text = value
+    ET.SubElement(item, "enclosure", {
+        "url": f"{RELEASES}/download/v{version}/{package.name}",
+        "length": str(package.stat().st_size), "type": "application/octet-stream",
+        f"{{{NS}}}edSignature": signature,
+    })
+    ET.indent(rss)
+    ET.ElementTree(rss).write(feed, encoding="utf-8", xml_declaration=True)
+    run(*update, feed)
+    run(*update, "--verify", feed)
+    (directory / "SHA256SUMS").write_text("".join(
+        f"{digest(path)}  {path.name}\n" for path in (package, feed)))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--notarize", action="store_true", help="submit to Apple and write release assets")
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    for key, value in [("NP2A_FMGEN", "0"), ("NP2A_SB16", "1"), ("NP2A_MIDI", "1")]:
+        if os.environ.setdefault(key, value) != value:
+            parser.error(f"The public release requires {key}={value}")
+    profile = os.getenv("NP2A_NOTARY_PROFILE")
+    if args.notarize and not profile:
+        parser.error("Set NP2A_NOTARY_PROFILE to the notarytool Keychain profile")
+    version = read("Scripts/app-version", "--check")
+    destination = ROOT / "out/releases" / version
+    if args.notarize and destination.exists():
+        sys.exit(f"Refusing to overwrite {destination}")
+    updates = plistlib.loads(Path("App/Updates.plist").read_bytes())
+    if updates["SUFeedURL"] != f"{RELEASES}/latest/download/appcast.xml":
+        sys.exit("Unexpected update URL")
+    cert = identity()
+    DERIVED.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DERIVED) as tmp:
+        stage = Path(tmp)
+        sdk = unpack_sdk(stage)
+        if read(sdk / "bin/generate_keys", "--account", BUNDLE, "-p") != updates["SUPublicEDKey"]:
+            sys.exit("The Sparkle Keychain account does not match App/Updates.plist")
+        app = stage / "NP2A.app"
+        print(f"NP2A {version}, Sparkle {SPARKLE}", flush=True)
+        info = build(sdk, app, version, updates)
+        sign_and_test(app, cert, info)
+        if args.notarize:
+            notarize(app, profile)
+            assets = stage / "assets"
+            assets.mkdir()
+            publish_files(sdk, app, info, assets)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            assets.rename(destination)
+            print(f"Ready for GitHub Releases: {destination}")
+        else:
+            print("Checks passed. Run again with --notarize to create the release files.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"{error.cmd[0]} failed (exit {error.returncode})")
