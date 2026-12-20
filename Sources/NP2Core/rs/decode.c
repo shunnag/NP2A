@@ -145,6 +145,17 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             x.extra = (second & 1) + 1;
             operands(&s, &x, take(&s, 1), true);
             if (rs_memory(&x)) x.cycles = 5;
+        } else if ((second & 0xf6) == 0xa0) {
+            x.kind = second & 1 ? RS_POP : RS_PUSH;
+            x.extra = (second & 8 ? RS_GS : RS_FS) + 1;
+            x.cycles = second & 1 ? 5 : 3;
+        } else if (second == 0xb4 || second == 0xb5) {
+            m = take(&s, 1);
+            if (m >= 0xc0) goto assist;
+            x.kind = RS_LFAR;
+            x.extra = second == 0xb4 ? RS_FS : RS_GS;
+            operands(&s, &x, m, true);
+            x.cycles = 0;
         } else if (second == 0xaf) {
             x.kind = RS_IMUL;
             operands(&s, &x, take(&s, 1), true);
@@ -191,6 +202,26 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         break;
     case 0xf5: case 0xf8: case 0xf9: case 0xfc: case 0xfd: case 0x9e: case 0x9f:
         x.kind = RS_FLAG;
+        break;
+    case 0x60: case 0x61:
+        x.kind = RS_FRAME;
+        x.cycles = b & 1 ? 19 : 17;
+        break;
+    case 0x8f:
+        m = take(&s, 1);
+        if (m & 0x38) goto assist;
+        x.kind = RS_FRAME;
+        x.dst = rm(&s, &x, m);
+        x.cycles = 5;
+        break;
+    case 0xc8: case 0xc9:
+        x.kind = RS_FRAME;
+        x.cycles = 4;
+        if (b == 0xc8) {
+            x.imm = take(&s, 2);
+            x.extra = take(&s, 1) & 31;
+            x.cycles = x.extra == 0 ? 11 : x.extra == 1 ? 15 : 12 + (x.extra - 1) * 4;
+        }
         break;
     case 0x68: case 0x6a:
         x.kind = RS_PUSH;
@@ -331,6 +362,14 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         m = take(&s, 1);
         group = (m >> 3) & 7;
         x.dst = rm(&s, &x, m);
+        if (b == 0xff && (group == 2 || group == 6)) {
+            x.kind = RS_FRAME;
+            x.extra = group;
+            x.src = x.dst;
+            x.dst = RS_NONE;
+            x.cycles = group == 2 ? (rs_memory(&x) ? 11 : 7) : (rs_memory(&x) ? 5 : 2);
+            break;
+        }
         if (b == 0xff && group == 4) {
             x.kind = RS_INDIRECT;
             x.src = x.dst;

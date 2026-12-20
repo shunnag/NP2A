@@ -35,7 +35,7 @@ static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
     unsigned w = o->width, sw = CPU_STAT_SS32 ? 4 : 2;
     unsigned k = o->kind;
     bool load = k == RS_POP || k == RS_RET || k == RS_POPF;
-    if ((o->extra && CPU_STAT_PM) || (k == RS_POP && o->dst == RS_SP)) return ASSIST;
+    if (o->extra && CPU_STAT_PM) return ASSIST;
     uint32_t sp = rs_get(RS_SP, sw);
     if (!load) sp = (sp - w) & rs_mask(sw);
     if (k == RS_CALL && ((next + o->imm) & rs_mask(w)) > CPU_STAT_CS_LIMIT)
@@ -56,6 +56,10 @@ static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
             status = RESTORE;
         } else if (o->extra) {
             LOAD_SEGREG(o->extra - 1, (uint16_t)v);
+        } else if (o->dst == RS_SP) {
+            rs_put(RS_SP, w, v);
+            s->pc = next;
+            return MORE;
         } else rs_put(o->dst, w, v);
         sp += w + (k == RS_RET ? o->imm : 0);
     } else {
@@ -154,6 +158,11 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
                             const uint8_t *code, unsigned size)
 {
     unsigned k = o->kind, w = o->width;
+    if (k == RS_FRAME) {
+        if (!rs_frame(o, &next)) return ASSIST;
+        s->pc = next;
+        return END; // The stack or POP destination could contain code.
+    }
     if (k == RS_PACK) {
         if (!rs_simd_ready(w)) return ASSIST;
         uint8_t *addr = NULL;

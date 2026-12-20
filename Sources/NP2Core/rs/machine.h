@@ -131,6 +131,7 @@ bool rs_x87(const RSOp *, uint32_t pc);
 bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc);
 void rs_extended(const RSOp *);
 const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size);
+bool rs_frame(const RSOp *, uint32_t *next);
 void rs_string(unsigned opcode, bool step);
 void rs_assist(const RSOp *op, bool step);
 void rs_boundary(bool step);

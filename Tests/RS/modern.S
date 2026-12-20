@@ -24,7 +24,11 @@ start:
     je 1f
     mov dword ptr es:[0], 0xbad1
     hlt
-1:  out 0xf2, al
+1:
+#if defined(FRAMES)
+    call stack16
+#endif
+    out 0xf2, al
     lgdt [0x68]
     mov eax, cr0
     or eax, 1
@@ -120,6 +124,69 @@ cross:
     cmp ebx, 0xf
     jne failed
     cmp dword ptr [0x26008], 2
+    jne failed
+#elif defined(FRAMES)
+    .byte 0x9b /* WAIT in 32-bit code is a separate instruction */
+    inc edi
+    mov ebp, 0x60f40
+    mov dword ptr [ebp-4], 0x12345678
+    mov dword ptr [ebp-8], 0x3456789a
+    enter 12, 3
+    cmp ebp, 0x6fffc
+    jne failed
+    cmp esp, 0x6ffe4
+    jne failed
+    cmp dword ptr [ebp-4], 0x12345678
+    jne failed
+    cmp dword ptr [ebp-8], 0x3456789a
+    jne failed
+    cmp dword ptr [ebp-12], ebp
+    jne failed
+    leave
+    cmp ebp, 0x60f40
+    jne failed
+    cmp esp, 0x70000
+    jne failed
+
+    inc edi
+    mov eax, 0x12345678
+    mov ebx, 0x8899aabb
+    pushad
+    cmp dword ptr [esp+12], 0x70000
+    jne failed
+    mov dword ptr [esp+12], -1
+    xor eax, eax
+    inc ebx
+    popad
+    cmp esp, 0x70000
+    jne failed
+    cmp eax, 0x12345678
+    jne failed
+    cmp ebx, 0x8899aabb
+    jne failed
+
+    inc edi
+    push eax
+    push dword ptr [esp]
+    pop dword ptr [esp+4]
+    cmp dword ptr [0x70000], eax
+    jne failed
+    pop ebx
+    cmp ebx, eax
+    jne failed
+    push 0x1ff00
+    call dword ptr [esp]
+    pop edx
+    cmp edx, 0x1ff00
+    jne failed
+    cmp eax, 0x12345679
+    jne failed
+    cmp esp, 0x70000
+    jne failed
+    push ds
+    pop fs
+    mov dword ptr fs:[0x30303], edx
+    cmp dword ptr [0x30303], edx
     jne failed
 #elif defined(MODEL)
     inc edi
@@ -495,4 +562,30 @@ failed:
     pop eax
     add esp, 4
     iretd
+#endif
+#if defined(FRAMES)
+    .org 0x300
+    inc eax
+    ret
+.code16
+stack16:
+    mov bx, ss
+    mov edx, esp
+    mov ax, 0x3000
+    mov ss, ax
+    mov esp, 0xfffc
+    mov dword ptr ss:[0xfffc], 0xbad7a113
+    mov dword ptr ss:[0], 0
+    /* POP dword [ESP]. The post-increment ESP is zero here. */
+    .byte 0x67, 0x66, 0x8f, 0x04, 0x24
+    test esp, esp
+    jnz 1f
+    cmp dword ptr ss:[0], 0xbad7a113
+    jne 1f
+    mov ss, bx
+    mov esp, edx
+    ret
+1:  mov dword ptr es:[0], 0xbad00022
+    hlt
+    jmp 1b
 #endif
