@@ -163,7 +163,7 @@ extern "C" {
 #endif
 
 /** Version of this interface. Bumped on incompatible changes. */
-#define NP2A_API_VERSION 5
+#define NP2A_API_VERSION 6
 
 /** Result codes. Zero is success; all errors are negative. */
 typedef enum np2a_result {
@@ -1097,6 +1097,12 @@ typedef struct np2a_rs_status {
 	/** Multiprocessor counters since reset. See rs_processors below. */
 	uint32_t requested_cpus, processors, online_mask;
 	uint64_t starts, slices, ipis;
+	/** Host execution since machine creation. Parallel counts attempts
+	    including retries. Batches and jobs count committed work only.
+	    User counts include only fully paged ring 3 batches. Peak is
+	    sampled overlap of worker intervals with NP2A_RS_STATS set. */
+	uint64_t batches, parallel, jobs, conflicts, user_batches, user_parallel;
+	uint32_t peak;
 } np2a_rs_status;
 
 /** Both return NP2A_ERROR_STATE for an inactive or non-RS core. */

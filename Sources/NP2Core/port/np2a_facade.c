@@ -608,7 +608,10 @@ np2a_result np2a_rs_get_status(np2a_rs_status *out)
 			.memory_runs = s->memory_runs, .rejected = s->rejected, .virtual_runs = s->virtual_runs,
 			.virtual_errors = s->virtual_errors, .virtual_memory_runs = s->virtual_memory_runs,
 			.requested_cpus = rs_mp_requested, .processors = rs_mp_count, .online_mask = rs_mp_online(),
-			.starts = rs_mp_starts, .slices = rs_mp_slices, .ipis = rs_mp_ipis
+			.starts = rs_mp_starts, .slices = rs_mp_slices, .ipis = rs_mp_ipis,
+			.batches = s->batches, .parallel = s->parallel, .jobs = s->jobs,
+			.conflicts = s->conflicts, .user_batches = s->user_batches,
+			.user_parallel = s->user_parallel, .peak = s->peak
 		};
 		return NP2A_OK;
 	}

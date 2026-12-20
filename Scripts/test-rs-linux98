@@ -19,9 +19,14 @@ require = S["require"]
 
 
 def check(ram, stats, n, frames, mode, scheduler):
+    check_plane(ram[0xa0000:0xa2000], stats, n, frames, mode, scheduler)
+
+
+def check_plane(plane, stats, n, frames, mode, scheduler):
     # The PC-98 text plane contains two bytes per cell. The driver can
     # scroll past the first 25 rows.
-    raw = ram[0xa0000:0xa2000:2]
+    require(len(plane) == 0x2000, "Truncated GDC character plane")
+    raw = plane[::2]
     text = "".join(chr(c) if 32 <= c < 127 else " " for c in raw)
     console = "\n".join(text[i:i+80].rstrip() for i in range(0, len(text), 80))
     prefix = f"{mode:9} {scheduler:8} {n} CPUs {frames} frames"
@@ -43,7 +48,7 @@ def check(ram, stats, n, frames, mode, scheduler):
     if scheduler in ("serial", "batch"):
         require(not stats.get("user_parallel", 0), "Unexpected parallel work: " + detail)
     print(f"{prefix}, AP starts={n-1} IPIs={stats['ipis']} CPL3={mask:#04x} LOC={ticks} "
-          f"parallel user batches={stats.get('user_parallel', 0)}", flush=True)
+          f"parallel user batches={stats.get('user_parallel', 'n/a')}", flush=True)
 
 
 def main():

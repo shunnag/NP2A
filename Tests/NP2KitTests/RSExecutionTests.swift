@@ -49,6 +49,9 @@ extension BootTests {
             let old = try #require(core.rsStatus)
             #expect(old.scalar > 0)
             #expect(old.runs == 0)
+            #expect(old.batches == 0 && old.parallel == 0 && old.jobs == 0)
+            #expect(old.userBatches == 0 && old.userParallel == 0)
+            #expect(old.peak == 0 && old.conflicts == 0)
             for mode in [RSBackend.automatic, .hvf, .tso, .portable] {
                 let before = core.frameCount
                 let status = try core.selectRSBackend(mode)

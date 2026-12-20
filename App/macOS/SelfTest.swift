@@ -668,6 +668,8 @@ enum SelfTest {
                 "virtualRuns": rs.virtualRuns, "virtualErrors": rs.virtualErrors,
                 "virtualMemoryRuns": rs.virtualMemoryRuns,
                 "requestedProcessors": rs.requestedProcessors, "processors": rs.processors,
+                "batches": rs.batches, "parallel": rs.parallel, "jobs": rs.jobs, "conflicts": rs.conflicts,
+                "userBatches": rs.userBatches, "userParallel": rs.userParallel, "peak": rs.peak,
                 "onlineMask": rs.onlineMask, "starts": rs.starts, "slices": rs.slices, "ipis": rs.ipis
             ] as [String: Any]
         }
@@ -811,6 +813,12 @@ enum SelfTest {
             screen["textRows"] = rows
             screen["textRow12"] = (rows["12"] ?? "").trimmingCharacters(in: .whitespaces)
             screen["textRow14"] = (rows["14"] ?? "").trimmingCharacters(in: .whitespaces)
+        }
+        // A PC-98 console can scroll the GDC origin beyond row 25.
+        // Capture the character plane for scripted RS boot tests only.
+        if options.rsProcessors != nil, options.playbackOnly,
+           let cells = try? await session.readMemory(address: 0xa0000, count: 0x2000) {
+            screen["rsTextPlane"] = Data(cells).base64EncodedString()
         }
         if options.testFloppy, frames - (options.rateSwitch?.frame ?? 0) >= UInt64(samplerCheckFrames),
            screen["textRow12"] as? String != TestDisks.defaultMessage {

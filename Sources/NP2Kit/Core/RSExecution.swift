@@ -24,6 +24,10 @@ public struct RSStatus: Equatable, Sendable {
     public let requestedProcessors, processors, onlineMask: Int
     public var onlineProcessors: Int { onlineMask.nonzeroBitCount }
     public let starts, slices, ipis: UInt64
+    /// Host dispatch attempts may outnumber committed batches after retries.
+    public let batches, parallel, jobs, conflicts, userBatches, userParallel: UInt64
+    /// Sampled overlap of host jobs with diagnostics enabled, zero if unmeasured.
+    public let peak: Int
     public let decoded, scalar, assists, boundary, compiled: UInt64
     public let runs, iterations, memoryRuns, rejected, virtualRuns, virtualErrors, virtualMemoryRuns: UInt64
 
@@ -34,6 +38,8 @@ public struct RSStatus: Equatable, Sendable {
         processors = Int(s.processors)
         onlineMask = Int(s.online_mask)
         (starts, slices, ipis) = (s.starts, s.slices, s.ipis)
+        (batches, parallel, jobs, conflicts) = (s.batches, s.parallel, s.jobs, s.conflicts)
+        (userBatches, userParallel, peak) = (s.user_batches, s.user_parallel, Int(s.peak))
         (decoded, scalar, assists, boundary, compiled) = (s.decoded, s.scalar, s.assists, s.boundary, s.compiled)
         (runs, iterations, memoryRuns, rejected) = (s.runs, s.iterations, s.memory_runs, s.rejected)
         (virtualRuns, virtualErrors) = (s.virtual_runs, s.virtual_errors)
