@@ -120,6 +120,7 @@ def test_build(tree, label):
             derived = tree / ".build/NP2A-mac"
             products = derived / "Build/Products/Release"
             verify("Scripts/check-core-isolation", str(products))
+            verify("Scripts/check-licenses", str(products), **env)
         else:
             path = run(tree, "swift", "build", *args, "--show-bin-path", **env)
             products = Path(path.decode().strip().splitlines()[-1])
@@ -154,6 +155,10 @@ def main():
             require(imported == expected and (X["CONTRACT"] in paths) == bool(expected),
                     "Unexpected port dependencies: " + label)
             if label in ("core", "settings"):
+                require({"Scripts/report-rs", "Scripts/lib/rs-report.html", "Scripts/check-licenses"} <= paths,
+                        label + " lost the measurement or licence checks")
+                require(("App/macOS/QuickStartView.swift" in paths) == (label == "settings"),
+                        label + " should move the help page together with machine settings")
                 require(b'+let withRS = Context.environment["NP2A_RS"] == "1"' in patch and
                         b'path: "NP2A-RS"' not in patch, label + " changed defaults")
             if label in X["FIXES"] or label == "fixes":

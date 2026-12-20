@@ -5708,6 +5708,46 @@
         }
       }
     },
+    "PC-9821 CPUs and timing" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC-9821のCPUと速度"
+          }
+        }
+      }
+    },
+    "For DOS and games, start with 1 CPU and Automatic. If the picture breaks up at high speed, lower the multiplier and reset. Test with a copy of your disk." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DOSやゲームでは、まず1 CPUと「自動」で試してください。高速時に表示が崩れるときは倍率を下げてリセットします。実験にはディスクのコピーを使ってください。"
+          }
+        }
+      }
+    },
+    "For an SMP guest, select RS (IA-32), the VX or VM model and the built-in BIOS. Choose 2, 4 or 8 CPUs and reset. Started CPUs shows how many the guest has brought online." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数CPU対応のOSでは、RS (IA-32)、互換機種のVXまたはVM、内蔵の互換BIOSを選びます。CPU数を2・4・8から選んでリセットすると、「起動済みのCPU」でOSが動かした数を確認できます。"
+          }
+        }
+      }
+    },
+    "Machine Settings…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシン設定…"
+          }
+        }
+      }
+    },
     "RS execution" : {
       "localizations" : {
         "ja" : {
@@ -5890,12 +5930,12 @@
         }
       }
     },
-    "NP2A can start with its built-in BIOS and Mac fonts. To use your own bios.rom and font.rom, put them in the ROM folder and reopen NP2A." : {
+    "You can start with the built-in BIOS and Mac fonts. To use your own bios.rom and font.rom, put them in the ROM folder and reopen the app." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "内蔵BIOSとMacのフォントで起動できます。お手持ちのbios.romやfont.romを使うときは、ROMフォルダに入れてNP2Aを起動し直します。"
+            "value" : "内蔵BIOSとMacのフォントで起動できます。お手持ちのbios.romやfont.romを使うときは、ROMフォルダに入れてアプリを起動し直します。"
           }
         }
       }
@@ -6020,7 +6060,7 @@
         }
       }
     },
-    "NP2A starts in PC-9821 mode by default. Choose Machine > Machine Mode to switch to PC-9801." : {
+    "PC-9821 is the default mode. Choose Machine > Machine Mode to switch to PC-9801." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
