@@ -222,7 +222,8 @@ static unsigned arithmetic(Emit *e, const RSOp *o, unsigned x, unsigned y, unsig
     return r;
 }
 
-static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot, unsigned ptr)
+static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
+                     unsigned ptr, const RSOp *skip, int adjustment)
 {
     unsigned k = o->kind, w = o->width, sw = rs_src_width(o);
     unsigned x = zr, y = zr, value = r;
@@ -270,6 +271,21 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot, unsig
     }
     if (need & NEED_Z) extract(e, zero, value, 0, w * 8, false);
     if (k == RS_TEST || k == RS_CMP) return;
+    if (skip) {
+        // If-conversion for a single non-trapping register write whose
+        // flags have no users. CSEL must select the cycle cost too.
+        bool nz;
+        unsigned test = predicate(e, skip, &nz);
+        unsigned cond = nz ? NE : EQ;
+        unsigned old = o->dst + 1;
+        put(e, 0x7100001f | (test << 5));
+        op2(e, 0x1a800000 | (cond << 12), r, old, value);
+        value = r;
+        if (adjustment) {
+            add(e, a, budget, -adjustment);
+            op2(e, 0x1a800000 | (cond << 12), budget, a, budget);
+        }
+    }
     if (o->dst == RS_MEM) access_reg(e, true, w, value, ptr, 0);
     else write_reg(e, o->dst, w, value);
 }
@@ -300,6 +316,17 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
         if (i + 1 == p->count && op->kind >= RS_JMP) break;
         if (flow->join[i]) {
             join = flow->join[i];
+            const RSOp *body = op + 1;
+            // Byte operations often alias AH/AL and lost throughput in
+            // the mixed-byte trial. Keep their original control flow.
+            if (join == i + 2 && body->width > 1 && op->cc <= 5 && !flow->need[i+1] &&
+                !rs_memory(body) && body->dst < 8 && body->kind != RS_XCHG &&
+                body->kind != RS_TEST && body->kind != RS_CMP) {
+                lower_op(e, body, 0, false, 0, op, flow->skip[i]);
+                join = 0;
+                ++i;
+                continue;
+            }
             if (flow->skip[i]) {
                 unsigned fall = conditional(e, op, false);
                 add(e, budget, budget, -flow->skip[i]);
@@ -308,7 +335,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
             } else pending = conditional(e, op, true);
             continue;
         }
-        lower_op(e, op, flow->need[i], p->writer == i + 1, first_pointer + memory);
+        lower_op(e, op, flow->need[i], p->writer == i + 1, first_pointer + memory, NULL, 0);
         if (rs_memory(op)) memory++;
     }
     if (join || memory != p->nmem) return false;
