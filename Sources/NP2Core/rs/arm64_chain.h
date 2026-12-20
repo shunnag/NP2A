@@ -115,7 +115,7 @@ static void require_bit(Emit *e, SideExit *side, unsigned reg, unsigned bit)
 // No speculative page walk, A/D update or pointer to a device. A write
 // needs BOTH the dirty, permitted mapping and a direct writable backing.
 static void page_pointer(Emit *e, const RSBlock *block, SideExit *side,
-                         unsigned seg, unsigned width, bool write)
+                         unsigned seg, unsigned width, bool write, bool local)
 {
     if (e->path == RS_V86) {
         unsigned end = bound; // 0x10000 - 2
@@ -139,7 +139,24 @@ static void page_pointer(Emit *e, const RSBlock *block, SideExit *side,
     unsigned permission = super ? (write ? (e->path == RS_SUPER_WP ? 3 : 2) : 0)
                                 : (write ? 4 : 1);
     require_bit(e, side, r, permission);
-    require_bit(e, side, r, write ? 9 : 8);
+    unsigned ready = 0;
+    if (local && super && !write && width == 4) {
+        // Only MOV r32, [base + 20h] and related displacement forms.
+        // A direct hit retains the ordinary boundary checks. On a
+        // non-direct page compare the entire translated address with
+        // the sole side-effect-free register supplied for this CPU.
+        unsigned direct = put(e, 0x37000000 | (8 << 19) | r);
+        access_reg(e, false, 4, b, ptr, 4); // physical page
+        extract(e, a, a, 0, 12, false);
+        op2(e, 0x0b000000, r, b, a);
+        access_reg(e, false, 4, b, frame, CHAIN_SLOT(local_address));
+        require_bit(e, side, b, 31); // zero when unavailable
+        op2(e, 0x6b000000, zr, r, b);
+        guard_branch(e, side, NE);
+        put(e, 0x91000000 | (CHAIN_SLOT(local_value) << 10) | (frame << 5) | ptr);
+        ready = put(e, 0x14000000);
+        bind(e, direct, e->n);
+    } else require_bit(e, side, r, write ? 9 : 8);
     extract(e, a, a, 0, 12, false);
     if (width != 1) {
         put(e, 0x7100001f | ((4096 - width) << 10) | (a << 5));
@@ -150,6 +167,7 @@ static void page_pointer(Emit *e, const RSBlock *block, SideExit *side,
     }
     access_reg(e, false, 8, ptr, ptr, 8);
     op2(e, 0x8b000000, ptr, ptr, a);
+    if (ready) bind(e, ready, e->n);
     if (write) {
         op2(e, 0xcb000000, r, ptr, pc_base);
         if (width > 1) put(e, 0x91000000 | ((width - 1) << 10) | (r << 5) | r);
@@ -163,10 +181,10 @@ static void page_pointer(Emit *e, const RSBlock *block, SideExit *side,
 // Writes to the BIOS hook and to any portion of this block side-exit
 // before any part of the instruction (including SP changes) commits.
 static void low_pointer(Emit *e, const RSBlock *block, SideExit *side,
-                        unsigned seg, unsigned width, bool write)
+                        unsigned seg, unsigned width, bool write, bool local)
 {
     if (rs_paged_path(e->path)) {
-        page_pointer(e, block, side, seg, width, write);
+        page_pointer(e, block, side, seg, width, write, local);
         return;
     }
     if (e->path == RS_REAL) {
@@ -240,7 +258,7 @@ static void chain_stack(Emit *e, const RSBlock *block, const RSOp *o,
     unsigned sp = RS_SP + 1, width = o->width;
     add(e, a, sp, load ? 0 : -(int)width);
     if (width == 2) extract(e, a, a, 0, 16, false);
-    low_pointer(e, block, side, RS_SS, width, !load);
+    low_pointer(e, block, side, RS_SS, width, !load, false);
     if (o->kind == RS_RET || o->kind == RS_CALL || (load && o->extra)) {
         access_reg(e, true, 4, sp, frame, CHAIN_SLOT(prev_sp));
         out->prev = true;
@@ -285,7 +303,7 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
     if (k == RS_INDIRECT) {
         if (o->src == RS_MEM) {
             address(e, o);
-            low_pointer(e, block, side, o->seg, o->width, false);
+            low_pointer(e, block, side, o->seg, o->width, false, false);
             access_reg(e, false, o->width, a, ptr, 0);
         } else extract(e, a, o->src + 1, 0, 8 * o->width, false);
         return;
@@ -303,7 +321,8 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
         unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
         if (k == RS_LFAR) w += 2;
         address(e, o);
-        low_pointer(e, block, side, o->seg, w, rs_stores(o));
+        low_pointer(e, block, side, o->seg, w, rs_stores(o),
+                    k == RS_MOV && (o->disp & 4095) == 0x20);
     }
     if (k == RS_SSEG) {
         access_reg(e, false, 2, b, frame, CHAIN_SLOT(selector) + 2 * o->extra);
@@ -341,8 +360,7 @@ bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
         preserve(e, true);
         access_reg(e, false, 8, ram, frame, CHAIN_SLOT(ram));
         if (path == RS_V86) imm(e, bound, 0x10000 - 2);
-        if (path == RS_REAL) imm(e, bound, RS_LOW_SIZE - 2);
-        if (path == RS_FLAT) imm(e, bound, RS_LOW_SIZE - 4096 - 2);
+        if (path == RS_REAL || path == RS_FLAT) imm(e, bound, RS_LOW_SIZE - 2);
         if (flow.alias && rs_paged_path(path)) access_reg(e, false, 8, pc_base, frame, CHAIN_SLOT(code));
         else if (flow.alias && (path == RS_FLAT || block->tag < RS_LOW_SIZE)) imm(e, pc_base, block->tag);
     }

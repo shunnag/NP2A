@@ -26,6 +26,7 @@ typedef struct {
     uint32_t banks; // complete 64 KiB banks between 110000h and F00000h
     const uint32_t *devices;
     const uint8_t *extended;
+    uint32_t local_address, local_value; // CPU-local read-only ID, valid for this chain only
 } RSChain;
 
 // Constant at each guard. "writer" is a 1-based index. Segments is

@@ -1,0 +1,27 @@
+Subject: ia32: check the physical page offset consumed by the RS translation
+Upstream-Status: port-specific
+
+What: Assert the layout of the physical page field beside the existing
+data TLB assertions. This does not change the TLB, its invalidation
+rules or the devices in the address space.
+
+Why: The read-only xAPIC ID shortcut must validate the full physical
+address after checking the linear tag and permissions. A layout change
+must stop the build.
+
+--- a/i386c/ia32/paging.c
++++ b/i386c/ia32/paging.c
+@@ -507,12 +507,13 @@
+ 	    TLB_ENTRY_MASK == 63 && TLB_TAG_SHIFT == 12 &&
+ 	    TLB_ENTRY_TAG_VALID == 1 && TLBF_USER_READ == 2 && TLBF_USER_WRITE == 16 &&
+ 	    TLBF_SUPER_READ == 1 && TLBF_SUPER_WRITE == 4 && TLBF_SUPER_WRITE_WP == 8 &&
+ 	    TLBF_DIRECT_READ == 256 && TLBF_DIRECT_WRITE == 512, "check RS page masks");
+ 	_Static_assert(sizeof(struct tlb_entry) == 24 &&
+ 	    __builtin_offsetof(struct tlb_entry, tag) == 0 &&
++	    __builtin_offsetof(struct tlb_entry, paddr) == 4 &&
+ 	    __builtin_offsetof(struct tlb_entry, host_page) == 8 &&
+ 	    __builtin_offsetof(struct tlb_entry, fast_flags) == 16, "check RS data TLB layout");
+ 	if (tlb_data_read_fast_flags[0] == TLBF_SUPER_READ &&
+ 	    tlb_data_write_fast_flags[0] == (CPU_STAT_WP ? TLBF_SUPER_WRITE_WP : TLBF_SUPER_WRITE) &&
+ 	    tlb_data_read_fast_flags[1] == TLBF_USER_READ &&
+ 	    tlb_data_write_fast_flags[1] == TLBF_USER_WRITE)

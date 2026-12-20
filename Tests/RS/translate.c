@@ -573,6 +573,67 @@ static void flat_protected(void)
     puts("PM32: 98304 user, supervisor, WP, stack and alias cases OK");
 }
 
+// On a non-direct supervisor mapping only the precise physical ID
+// register can be sampled from the current CPU. Exercise both outcomes
+// of the same native guard, alternating CPU identities and CR0.WP.
+static void local_id(void)
+{
+    const uint8_t program[] = {
+        0x8b,0x47,0x20,       // mov eax,[edi+20h]
+        0xc1,0xe8,0x18,       // shr eax,24
+        0x01,0xc1,            // add ecx,eax
+        0xeb,0x00             // jmp next
+    };
+    RSBlock block = {0};
+    RSCode out;
+    TestTLB map[64] = {0};
+    uint8_t data[4096] = {0};
+    data[0x23] = 0x45;
+    const uint32_t local = 0xfee00000u;
+    for (unsigned path = RS_USER; path <= RS_SUPER_WP; ++path) {
+        rs_decode_block(&block, program, sizeof(program), RS_OP32 | RS_AS32);
+        assert(rs_lower_chain(&block, &out, path) && block.plan.count == 4);
+        RSNative run = rs_host_publish(out.words, out.bytes);
+        assert(run);
+        for (unsigned i = 0; i < 32768; ++i) {
+            uint32_t base = (i * 181u) << 12;
+            TestTLB *d = &map[(base >> 12) & 63];
+            *d = (TestTLB){base | 1, local, NULL, 3};
+            RSChain x = { .ram = map, .local_address = local + 0x20, .local_value = (i >> 4 & 7) << 24 };
+            RSFrame *f = &x.frame;
+            f->r[RS_DI] = base;
+            f->r[RS_AX] = 0x12345678;
+            f->r[RS_CX] = 17;
+            f->budget = 65;
+            bool accept = false;
+            uint32_t value = x.local_value >> 24;
+            switch (i & 15) {
+            case 0: d->tag &= ~1u; break;
+            case 1: d->tag ^= 0x80000000; break;
+            case 2: d->flags = 0; break;
+            case 3: x.local_address = 0; break;
+            case 4: d->physical = 0xfec00000; break;
+            case 5: d->physical += 4096; break;
+            case 6: f->r[RS_DI] += 0x370; break; // timer
+            case 7: f->r[RS_DI] += 1; break;
+            case 8: d->physical = x.local_address = 0; f->r[RS_DI] -= 0x20; break;
+            case 9: d->physical = 0; d->page = data; d->flags |= 256; value = 0x45; accept = true; break;
+            case 10: d->page = data; d->flags |= 256; f->r[RS_DI] += 4093 - 0x20; break;
+            case 11: x.local_value = UINT32_MAX; value = 255; accept = path != RS_USER; break;
+            default: accept = path != RS_USER; break;
+            }
+            unsigned clocks = 0;
+            if (accept) for (unsigned j = 0; j < 4; ++j) clocks += block.op[j].cycles;
+            run(&x);
+            assert(rs_unpack(f->iterations).count == (accept ? 4 : 0));
+            assert(f->budget == 65 - (int)clocks);
+            assert(f->r[RS_AX] == (accept ? value : 0x12345678));
+            assert(f->r[RS_CX] == 17 + (accept ? value : 0));
+        }
+    }
+    puts("xAPIC: 98304 physical ID, read permission, remap and device guards OK");
+}
+
 // A block may be entered with A20 on, off, then on again. Exercise
 // both banks, unaligned accesses, device holes, partial writes to code,
 // and a failed access after an earlier flag writer.
@@ -601,7 +662,7 @@ static void flat_hma(void)
                     RSChain x = { .ram = ram, .pc = block.tag, .hma = (i & 1) ? 0x100000u : 0u,
                                   .banks = (i & 2) ? 5 : 0, .devices = devices, .extended = ext };
                     uint32_t addr = base + d, first = 0x1f32acc1, value = 0x45ab9876;
-                    bool mapped = addr <= 0x9f000-4 ||
+                    bool mapped = addr <= 0xa0000-4 ||
                         ((i & 1) && addr >= 0x100000 && addr <= 0x110000-4) ||
                         ((i & 2) && addr >= 0x110000 && addr <= 0x160000-4 &&
                          !devices[(addr - 0x110000) >> 16] && (addr >> 16) == ((addr+3) >> 16));
@@ -642,6 +703,7 @@ int main(int argc, char **argv)
     assert(rs_host_can_compile());
     virtual_dos();
     flat_protected();
+    local_id();
     flat_hma();
     RSVirtual *vm = hv ? rs_vm_create() : NULL;
     if (hv) {

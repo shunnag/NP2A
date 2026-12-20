@@ -3,6 +3,7 @@
 #include "chain.h"
 #include "runtime.h"
 #include "cache.h"
+#include "rs_mp.h"
 
 _Static_assert(CPU_MEMWRITEMAX == RS_LOW_SIZE, "revisit the direct conventional RAM aperture");
 _Static_assert(CPU_SEGREG_NUM == 6, "check the real-mode frame");
@@ -80,6 +81,16 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
         x.devices = memp_rs_banks(&x.banks);
         x.extended = CPU_EXTMEMBASE;
 #endif
+    }
+    if (path >= RS_SUPER) {
+        // No board event, APIC write or CPU switch can occur during a
+        // linked path. Only sample the side-effect-free ID register.
+        const uint32_t a = RS_LAPIC_BASE + 0x20;
+        x.local_address = 0;
+        if (rs_mp_count > 1 && (a & CPU_ADRSMASK) == a) {
+            x.local_address = a;
+            x.local_value = rs_mp_read(a);
+        }
     }
     if (!flat) {
         memcpy(x.selector, CPU_STATSAVE.cpu_regs.sreg, sizeof(x.selector));

@@ -510,6 +510,7 @@ const void * MEMCALL cpu_rs_data_tlb(void)
 	    TLBF_DIRECT_READ == 256 && TLBF_DIRECT_WRITE == 512, "check RS page masks");
 	_Static_assert(sizeof(struct tlb_entry) == 24 &&
 	    __builtin_offsetof(struct tlb_entry, tag) == 0 &&
+	    __builtin_offsetof(struct tlb_entry, paddr) == 4 &&
 	    __builtin_offsetof(struct tlb_entry, host_page) == 8 &&
 	    __builtin_offsetof(struct tlb_entry, fast_flags) == 16, "check RS data TLB layout");
 	if (tlb_data_read_fast_flags[0] == TLBF_SUPER_READ &&
