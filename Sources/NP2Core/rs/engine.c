@@ -265,6 +265,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         return MORE;
     }
     if (k == RS_NOP) {
+        if (o->opcode == 0x90 && !rs_padding_safe(s->pc, 1)) return ASSIST;
         s->pc = next;
         return MORE;
     }
@@ -376,7 +377,8 @@ static RSShadow execute_block(bool step)
         rs_x87_loop(block->op, block->count, pc)) return RS_NO_SHADOW;
     if (!step && rs_runtime.jit && block->heat != UINT8_MAX) {
         if (block->heat < 8) block->heat++;
-        else if (rs_native(block, code, pc)) return RS_NO_SHADOW;
+        else if ((!block->padding || rs_padding_safe(pc, block->size)) &&
+                 rs_native(block, code, pc)) return RS_NO_SHADOW;
     }
     unsigned n = step ? 1 : block->count;
     RSRun run = {pc, 0, { CPU_FLAGL, CPU_OV }, 0};

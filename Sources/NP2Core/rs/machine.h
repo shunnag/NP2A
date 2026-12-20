@@ -23,6 +23,8 @@ extern uint8_t * MEMCALL cpu_rep_page(uint32_t linear, int write);
 extern uint8_t * MEMCALL cpu_rs_page(uint32_t linear, int access);
 extern uint8_t * MEMCALL memp_live_operand(uint32_t, unsigned, int, int);
 
+bool rs_padding_safe(uint32_t pc, unsigned size);
+
 static inline unsigned rs_defaults(void)
 {
     return (CPU_STATSAVE.cpu_inst_default.op_32 ? RS_OP32 : 0)

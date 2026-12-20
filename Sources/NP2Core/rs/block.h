@@ -25,5 +25,19 @@ typedef struct {
     RSPlan plan;
     uint8_t original[RS_MAX_BYTES];
     RSOp op[RS_MAX_OPS];
+    bool padding; // byte 90h requires a live BIOS hook check at entry
 } RSBlock;
+
+// The hook windows are defined by _NOP and ia32_bioscall. Block size
+// is positive and bounded by RS_MAX_BYTES. Unsigned differences handle
+// address wrap and spans ending on either side of an entry point.
+static inline bool rs_rom_padding(uint32_t linear, unsigned size)
+{
+    return !(linear - 0xc8000u < 0x10000 || 0xc8000u - linear < size ||
+             linear - 0xf8000u < 0x8000  || 0xf8000u - linear < size);
+}
+static inline bool rs_pci_padding(uint32_t pc, unsigned size, uint32_t entry)
+{
+    return !entry || entry - (pc + 1) >= size;
+}
 #endif

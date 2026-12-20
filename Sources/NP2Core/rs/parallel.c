@@ -145,7 +145,7 @@ __attribute__((no_sanitize("function")))
 static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, int32_t budget)
 {
     const CPU_STAT *c = &s->cpu_stat;
-    if (!b || budget < RS_QUANTUM || !c->protected_mode || c->vm86 ||
+    if (!b || b->padding || budget < RS_QUANTUM || !c->protected_mode || c->vm86 ||
         c->resetreq || c->hlt || c->bp || c->bp_ev || c->trap || c->nerror ||
         (s->cpu_regs.eflags.d & T_FLAG) ||
         !s->cpu_inst_default.op_32 || !s->cpu_inst_default.as_32) return false;

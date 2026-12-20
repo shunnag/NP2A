@@ -701,6 +701,36 @@ static void flat_hma(void)
     printf("PM32: %u A20, HMA, XMS, device and code-alias guards OK\n", count);
 }
 
+static void bios_hooks(void)
+{
+    const uint32_t edges[] = {0xc8000, 0xd8000, 0xf8000, 0x100000, 0xfffe0, 0};
+    for (unsigned i = 0; i < sizeof(edges) / sizeof(*edges); i++)
+    for (int d = -RS_MAX_BYTES; d <= RS_MAX_BYTES; ++d) {
+        uint32_t pc = edges[i] + d;
+        bool rom = false, pci = false;
+        for (unsigned n = 1; n <= RS_MAX_BYTES; ++n) {
+            uint32_t p = pc + n - 1;
+            rom |= (p >= 0xc8000 && p < 0xd8000) || (p >= 0xf8000 && p < 0x100000);
+            pci |= p + 1 == 0xfffe0;
+            assert(rs_rom_padding(pc, n) == !rom);
+            assert(rs_pci_padding(pc, n, 0xfffe0) == !pci);
+            assert(rs_pci_padding(pc, n, 0));
+        }
+    }
+    RSBlock block;
+    RSCode code;
+    const uint8_t pad[] = {0x90,0x90,0x90,0x41,0x4a,0x75,0xf9};
+    for (unsigned m = 0; m < 4; m++) {
+        rs_decode_block(&block, pad, sizeof(pad), m);
+        assert(block.padding && block.count == 6 && !block.op[0].cycles);
+        assert(rs_lower(&block, &code) && block.plan.loop);
+        for (int i = 0; i < 64; ++i) test(&block, &code, NULL);
+        const uint8_t pause[] = {0xf3,0x90};
+        rs_decode_block(&block, pause, sizeof(pause), m);
+        assert(!block.padding && block.op[0].kind == RS_SERVICE);
+    }
+}
+
 int main(int argc, char **argv)
 {
     collisions();
@@ -711,6 +741,7 @@ int main(int argc, char **argv)
         else count = (unsigned)strtoul(argv[i], NULL, 10);
     }
     assert(rs_host_can_compile());
+    bios_hooks();
     virtual_dos();
     flat_protected();
     local_id();

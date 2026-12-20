@@ -162,7 +162,7 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
             code = rs_fetch_window(pc, &available);
             if (!code || available < b->size) break;
         }
-        if (!rs_same(b, code)) break;
+        if (!rs_same(b, code) || (b->padding && !rs_padding_safe(pc, b->size))) break;
     }
 
     memcpy(CPU_STATSAVE.cpu_regs.reg, s->r, sizeof(s->r));

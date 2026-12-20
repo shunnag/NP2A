@@ -1,5 +1,24 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include "machine.h"
+#include <io/iocore.h>
+#include "block.h"
+
+// Match _NOP, ia32_bioscall and bios32func at execution time. A cached
+// linear address can be reached through different selectors or after
+// PCI BIOS reconfiguration. Protected mode compares the *next* EIP;
+// sound and main ROM services compare selector:previous IP instead.
+bool rs_padding_safe(uint32_t pc, unsigned size)
+{
+    if (CPU_STAT_PM && !CPU_STAT_VM86) {
+#ifdef SUPPORT_PCI
+        return rs_pci_padding(pc, size, pcidev.bios32entrypoint);
+#else
+        return true;
+#endif
+    }
+    uint32_t linear = pc + ((uint32_t)CPU_CS << 4);
+    return rs_rom_padding(linear, size);
+}
 
 // These are read-only views of the caches invalidated by NP2A's paging
 // and memory bus patches. The RS code cache never holds a host page.

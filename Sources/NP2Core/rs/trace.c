@@ -25,11 +25,20 @@ static bool exit_test(const RSOp *ops, unsigned branch)
 void rs_decode_block(RSBlock *b, const uint8_t *code, unsigned size, unsigned mode)
 {
     unsigned count = 0, bytes = 0;
+    b->padding = false;
     if (size > RS_MAX_BYTES) size = RS_MAX_BYTES;
     while (bytes < size && count < RS_MAX_OPS) {
         RSOp *op = &b->op[count];
         unsigned n = rs_decode(op, code + bytes, size - bytes, mode);
         if (!n) break;
+        // NP2kai uses single-byte 90h as a firmware entry. Let the
+        // machine guard it on each entry. Leave PAUSE, prefixed NOPs
+        // and all cross-boundary fetches on the ordinary service path.
+        if (op->opcode == 0x90 && n == 1) {
+            op->kind = RS_NOP;
+            op->cycles = 0; // _NOP does not charge the PC-98 bus clock
+            b->padding = true;
+        }
         count++;
         bytes += n;
         if (op->kind == RS_JCC && op->imm > 0) {
