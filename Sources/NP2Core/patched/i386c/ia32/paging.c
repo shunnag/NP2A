@@ -515,6 +515,33 @@ const void * MEMCALL cpu_rs_v86_tlb(void)
 	return NULL;
 }
 
+UINT8 * MEMCALL
+cpu_rs_mp_page(unsigned id, UINT32 addr, int access, int wp)
+{
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
+	const int code = (access & CPU_PAGE_CODE) != 0;
+	const int user = (access & CPU_PAGE_USER_MODE) != 0;
+	const int write = (access & CPU_PAGE_WRITE) != 0;
+	const int index = (addr >> TLB_ENTRY_SHIFT) & TLB_ENTRY_MASK;
+	const struct tlb_entry *ep;
+	UINT32 flags;
+	if (id >= rs_mp_count) return NULL;
+	ep = &rs_tlb[id][code].entry[index];
+	if (!TLB_IS_VALID(ep) || TLB_GET_TAG_ADDR(ep) != TLB_PAGE_BASE(addr) ||
+	    !ep->host_page || ep->paddr < CPU_PAGE_SIZE) return NULL;
+	if (code)
+		flags = TLBF_DIRECT_READ | (user ? TLBF_CODE_USER : TLBF_CODE_SUPER);
+	else if (write)
+		flags = TLBF_DIRECT_WRITE | (user ? TLBF_USER_WRITE :
+		    wp ? TLBF_SUPER_WRITE_WP : TLBF_SUPER_WRITE);
+	else
+		flags = TLBF_DIRECT_READ | (user ? TLBF_USER_READ : TLBF_SUPER_READ);
+	if ((ep->fast_flags & flags) == flags)
+		return ep->host_page + TLB_PAGE_OFFSET(addr);
+#endif
+	return NULL;
+}
+
 /* RS may borrow exactly one warm page, with the same access key as
  * the real instruction. Never walk, set accessed/dirty bits, or hold
  * pointers to banked memory in the TLB. */

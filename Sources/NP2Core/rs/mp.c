@@ -182,16 +182,23 @@ static bool batch(void)
         return false;
     I386STAT *cpu[RS_CPUS];
     int32_t ahead[RS_CPUS];
+    // An accepted loop cannot issue an IPI, access a device or change IF.
+    // Stop at or before the next timer expiry. Never speculate across an
+    // already pending interrupt or the BSP's virtual wire PIC service.
+    int32_t span = CPU_BASECLOCK;
+    if (span > 1024 * QUANTUM) span = 1024 * QUANTUM;
     for (unsigned i = 0; i < rs_mp_count; ++i) {
         const RSLocal *c = &bus.cpu[i];
-        if (!rs_backedge[i] || c->state != RS_ONLINE || c->current || c->nmi) return false;
+        if (!rs_backedge[i] || c->state != RS_ONLINE) return false;
         cpu[i] = i ? &slot[i].state : &CPU_STATSAVE;
+        bool enabled = (cpu[i]->cpu_regs.eflags.d & I_FLAG) != 0;
+        if ((!i && enabled && rs_lapic_pic(&bus)) || rs_lapic_pending(c, enabled)) return false;
+        uint64_t next = rs_local_deadline(c);
+        if (next < (unsigned)span) span = (int32_t)next;
         ahead[i] = i ? slot[i].ahead : CPU_BASECLOCK - CPU_REMCLOCK;
     }
-    // Do not cross a device deadline or move the 1024-clock interleave
-    // boundary visible outside a successful group.
-    int32_t span = CPU_BASECLOCK & ~(QUANTUM - 1);
-    if (span > 1024 * QUANTUM) span = 1024 * QUANTUM;
+    // Preserve the same interleave boundary on both sides of the group.
+    span &= ~(QUANTUM - 1);
     span = rs_batch(cpu, ahead, rs_mp_count, span);
     if (!span) return false;
     CPU_BASECLOCK = span;
@@ -202,7 +209,7 @@ static bool batch(void)
 
 void rs_mp_limit(void)
 {
-    // An uniprocessor OS need not pay for empty time slices on parked APs.
+    // A uniprocessor OS need not pay for empty time slices on parked APs.
     if (CPU_BASECLOCK <= QUANTUM) return;
     if (CPU_BASECLOCK >= 4 * QUANTUM && batch()) return;
     for (unsigned i = 0; i < rs_mp_count; ++i) {

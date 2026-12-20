@@ -61,8 +61,9 @@ void rs_stop(void)
             fprintf(stderr, "RS MP count=%u online=%u starts=%llu slices=%llu ipis=%llu\n",
                     rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
         if (s.batches || s.parallel || s.conflicts)
-            fprintf(stderr, "RS batches=%llu parallel=%llu jobs=%llu peak=%u conflicts=%llu\n",
-                    s.batches, s.parallel, s.jobs, s.peak, s.conflicts);
+            fprintf(stderr, "RS batches=%llu parallel=%llu jobs=%llu peak=%u conflicts=%llu "
+                    "user_batches=%llu user_parallel=%llu\n", s.batches, s.parallel, s.jobs, s.peak,
+                    s.conflicts, s.user_batches, s.user_parallel);
         fprintf(stderr, "RS mode=%u jit=%d vm=%d tso=%d decoded=%llu scalar=%llu "
                 "assist=%llu boundary=%llu compiled=%llu runs=%llu iterations=%llu "
                 "memory=%llu rejected=%llu vm_runs=%llu vm_ram=%llu vm_errors=%llu simd=%llu links=%llu\n",

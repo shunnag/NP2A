@@ -161,7 +161,9 @@ static void timers(void)
         write_local(1, 0x3e0, (i < 4 ? i : i + 4));
         write_local(1, 0x320, 0xc2);
         write_local(1, 0x380, 35);
+        assert(rs_local_deadline(&f.cpu[1]) == 35 * d);
         rs_lapic_tick(&f, 35 * d - 1);
+        assert(rs_local_deadline(&f.cpu[1]) == 1);
         assert(read_local(1, 0x390) == 1 && rs_lapic_ack(&f, 1, true) == -1);
         rs_lapic_tick(&f, 1);
         assert(read_local(1, 0x390) == 0 && rs_lapic_ack(&f, 1, true) == 0xc2);
@@ -169,10 +171,14 @@ static void timers(void)
         write_local(1, 0x320, RS_PERIODIC | 0x92);
         write_local(1, 0x380, 11);
         rs_lapic_tick(&f, 40 * d);
+        assert(rs_local_deadline(&f.cpu[1]) == 4 * d);
         assert(read_local(1, 0x390) == 4 && rs_lapic_ack(&f, 1, true) == 0x92);
         write_local(1, 0xb0, 0);
         assert(rs_lapic_ack(&f, 1, true) == -1);
+        write_local(1, 0x380, UINT32_MAX);
+        assert(rs_local_deadline(&f.cpu[1]) == (uint64_t)UINT32_MAX * d);
         write_local(1, 0x380, 0);
+        assert(rs_local_deadline(&f.cpu[1]) == UINT64_MAX);
     }
 }
 

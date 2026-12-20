@@ -5,6 +5,35 @@
     mov edi, 0xbad00010
     cmp ebp, CPUS
     jne bad
+#if defined(MP_PAGED_WORK)
+    /* Same user buffer address, different CR3 and backing RAM per CPU.
+       The negative control maps different addresses onto the SAME RAM. */
+    imul edx, esi, 4096
+    lea eax, [edx+0x40000]
+    mov dword ptr [eax], 0x83
+    mov dword ptr [eax+0xfec], 0xfec00083
+    lea ebx, [edx+0x50003]
+    mov [eax+8], ebx
+#if defined(MP_ALIAS)
+    mov dword ptr [edx+esi*4+0x50000], 0x60003
+#else
+    lea ebx, [edx+0x60003]
+    mov [edx+0x50000], ebx
+#endif
+    mov cr3, eax
+    mov eax, cr4
+    or eax, 16
+    mov cr4, eax
+    mov eax, cr0
+    or eax, 0x80010000
+    mov cr0, eax
+    mov dword ptr [0xfee003e0], 0xb
+    mov dword ptr [0xfee00320], 0x20082
+    imul eax, esi, 317
+    add eax, 124987
+    mov [0xfee00380], eax
+    sti
+#endif
     mov eax, 0x139ac574
     add eax, esi
     mov ebx, 0x9bb80395
@@ -27,9 +56,33 @@
     movdqu xmm2, [esi]
     pxor xmm0, xmm0
 #endif
+#if defined(MP_PAGED_WORK)
+    push esi
+    call user_buffer
+    mov [esi], eax
+    mov [esi+4], ebx
+    mov [esi+8], edx
+    mov [esi+12], edi
+    pop esi
+#endif
     mov ecx, 65536
     jmp enter
+#if defined(MP_PAGED_WORK)
+user_buffer:
+#if defined(MP_ALIAS)
+    mov esi, [0xfee00020]
+    shr esi, 12
+    add esi, 0x800000
+#else
+    mov esi, 0x800000
+#endif
+    ret
+#endif
 enter:
+#if defined(MP_PAGED_WORK)
+    push esi
+    call user_buffer
+#endif
 #if defined(MP_OVERLAP)
     // Jobs differ by four bytes and access sixteen. No two neighbours
     // have equal starting addresses, yet a parallel copy would be wrong.
@@ -46,7 +99,7 @@ enter:
     jmp kernel
 kernel:
 #include "Work/loop.inc"
-#if defined(MP_OVERLAP)
+#if defined(MP_OVERLAP) || defined(MP_PAGED_WORK)
     pop esi
 #endif
     cmp dword ptr [esi+48], 0
@@ -63,6 +116,16 @@ kernel:
     mov ecx, GROUPS * 65536
     jmp enter
 complete:
+#if defined(MP_PAGED_WORK)
+    cli
+    mov dword ptr [0xfee00380], 0
+    pushad
+    mov edi, esi
+    call user_buffer
+    mov ecx, 4
+    rep movsd
+    popad
+#endif
     mov [esi+16], eax
     mov [esi+20], ebx
     mov [esi+24], edx
@@ -84,3 +147,20 @@ park:
 bad:
     mov [0x26000], edi
     jmp park
+#if defined(MP_PAGED_WORK)
+    .org 0x3d0
+timer:
+    /* Include the interrupted PC and loop counter in the frame trace. */
+    push eax
+    push edx
+    mov eax, [0xfee00020]
+    shr eax, 24
+    inc dword ptr [0x26400+eax*4]
+    mov edx, [esp+8]
+    xor edx, ecx
+    add [0x26500+eax*4], edx
+    mov dword ptr [0xfee000b0], 0
+    pop edx
+    pop eax
+    iretd
+#endif

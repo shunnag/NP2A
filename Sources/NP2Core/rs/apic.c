@@ -250,11 +250,23 @@ void rs_lapic_write(RSFabric *f, unsigned id, unsigned offset, uint32_t value)
     }
 }
 
+static unsigned timer_shift(const RSLocal *c)
+{
+    unsigned index = ((c->divider >> 1) & 4) | (c->divider & 3);
+    return (index + 1) & 7;
+}
+
+uint64_t rs_local_deadline(const RSLocal *c)
+{
+    if (!c->current || c->state != RS_ONLINE) return UINT64_MAX;
+    uint64_t period = (uint64_t)c->current << timer_shift(c);
+    return period > c->phase ? period - c->phase : 0;
+}
+
 void rs_local_tick(RSLocal *c, uint32_t clocks)
 {
     if (!c->current || c->state != RS_ONLINE) return;
-    unsigned index = ((c->divider >> 1) & 4) | (c->divider & 3);
-    unsigned shift = (index + 1) & 7;
+    unsigned shift = timer_shift(c);
     uint64_t elapsed = (uint64_t)c->phase + clocks;
     c->phase = (uint32_t)elapsed & ((1u << shift) - 1);
     uint64_t ticks = elapsed >> shift;

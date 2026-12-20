@@ -37,6 +37,7 @@ uint32_t rs_lapic_read(const RSFabric *, unsigned id, unsigned offset);
 void rs_lapic_write(RSFabric *, unsigned id, unsigned offset, uint32_t value);
 void rs_lapic_tick(RSFabric *, uint32_t clocks);
 void rs_local_tick(RSLocal *, uint32_t clocks);
+uint64_t rs_local_deadline(const RSLocal *);
 bool rs_lapic_pending(const RSLocal *, bool interrupts_enabled);
 int rs_lapic_ack(RSFabric *, unsigned id, bool interrupts_enabled);
 bool rs_lapic_pic(const RSFabric *);

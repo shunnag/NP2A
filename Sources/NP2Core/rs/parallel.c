@@ -32,6 +32,9 @@ typedef struct {
     _Alignas(128) RSFrame frame;
     uint8_t data[PRIVATE_BYTES];
     const RSBlock *block;
+    const uint8_t *code;
+    uint8_t *ram;
+    unsigned cpu;
     RSNative run;
     RSFlags flags;
     uint32_t first, end;
@@ -64,6 +67,23 @@ static const RSBlock *suffix(const RSBlock *b, unsigned offset)
     return t;
 }
 
+extern uint8_t * MEMCALL cpu_rs_mp_page(unsigned, uint32_t, int, int);
+
+// All translations are resolved before dispatch. A miss must run in
+// the serial engine to observe page faults, A/D changes and device I/O.
+// The worker's data and instruction spans each fit in one warm page,
+// with no TLB replacement or dependency on another CPU's address space.
+static uint8_t *borrow(const Job *j, const CPU_STAT *c, uint32_t a, unsigned w, int access)
+{
+    if ((a & CPU_PAGE_MASK) > CPU_PAGE_SIZE - w || a > UINT32_MAX - w) return NULL;
+    if (c->paging) {
+        if (CPU_ADRSMASK != UINT32_MAX) return NULL;
+        return cpu_rs_mp_page(j->cpu, a, access | c->user_mode, c->page_wp);
+    }
+    if (a < CPU_PAGE_SIZE || a > CPU_MEMWRITEMAX - CPU_PAGE_SIZE - w) return NULL;
+    return mem + a;
+}
+
 static bool windows(Job *j, const RSBlock *b, const I386STAT *s, bool tail)
 {
     const RSPlan *p = &b->plan;
@@ -73,7 +93,7 @@ static bool windows(Job *j, const RSBlock *b, const I386STAT *s, bool tail)
     RSFrame *f = &j->frame;
     for (unsigned i = 0; i < p->nmem; ++i) {
         const RSOp *o = b->op + p->memory[i];
-        // Restrict the first implementation to a flat, unpaged segment.
+        // EIP and operands use flat, whole-range 32-bit segments.
         if (!(o->mode & RS_AS32) || o->seg >= CPU_SEGREG_NUM) return false;
         const descriptor_t *d = &s->cpu_stat.sreg[o->seg];
         unsigned flags = CPU_DESC_FLAG_WHOLEADR | CPU_DESC_FLAG_READABLE |
@@ -83,9 +103,12 @@ static bool windows(Job *j, const RSBlock *b, const I386STAT *s, bool tail)
         if (o->base < 8) a += f->r[o->base];
         if (o->index < 8) a += f->r[o->index] << o->scale;
         unsigned w = o->width;
-        if (w != rs_src_width(o) || a < CPU_PAGE_SIZE ||
-            a > CPU_MEMWRITEMAX - CPU_PAGE_SIZE - w ||
-            (a & CPU_PAGE_MASK) > CPU_PAGE_SIZE - w) return false;
+        if (w != rs_src_width(o)) return false;
+        uint8_t *ptr = borrow(j, &s->cpu_stat, a, w, rs_stores(o) ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
+        if (!ptr || (i && (a ^ low) >= CPU_PAGE_SIZE)) return false;
+        if (tail) {
+            if (a < j->first || a + w > j->end || ptr != j->ram + (a - j->first)) return false;
+        } else if (a < low) j->ram = ptr;
         if (low > a) low = a;
         if (high < a + w) high = a + w;
         f->window[i].first = a;
@@ -111,12 +134,12 @@ static void inputs(Job *j)
 #if defined(__clang__)
 __attribute__((no_sanitize("function")))
 #endif
-static bool prepare(Job *j, const I386STAT *s, const RSBlock *b, int32_t budget)
+static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, int32_t budget)
 {
     const CPU_STAT *c = &s->cpu_stat;
-    if (!b || budget < RS_QUANTUM || !c->protected_mode || c->paging || c->vm86 ||
+    if (!b || budget < RS_QUANTUM || !c->protected_mode || c->vm86 ||
         c->resetreq || c->hlt || c->bp || c->bp_ev || c->trap || c->nerror ||
-        (s->cpu_regs.eflags.d & (T_FLAG | I_FLAG)) ||
+        (s->cpu_regs.eflags.d & T_FLAG) ||
         !s->cpu_inst_default.op_32 || !s->cpu_inst_default.as_32) return false;
     const RSPlan *p = &b->plan;
     const descriptor_t *cs = &c->sreg[CPU_CS_INDEX];
@@ -124,8 +147,10 @@ static bool prepare(Job *j, const I386STAT *s, const RSBlock *b, int32_t budget)
     if (b->mode != (RS_OP32 | RS_AS32) || !p->native || !p->loop || p->real ||
         p->cursor || p->escape || p->video || p->generation != rs_host_generation() ||
         (p->bank && p->bank != 16) || off >= p->size || !SEG_IS_VALID(cs) || cs->u.seg.segbase ||
-        b->tag > CPU_MEMWRITEMAX - b->size || cs->u.seg.limit < b->tag + b->size - 1 ||
-        (b->tag & CPU_PAGE_MASK) + b->size > CPU_PAGE_SIZE || !rs_same(b, mem + b->tag)) return false;
+        !b->size || cs->u.seg.limit < b->tag + b->size - 1) return false;
+    j->cpu = cpu;
+    j->code = borrow(j, c, b->tag, b->size, CPU_PAGE_READ_CODE);
+    if (!j->code || !rs_same(b, j->code)) return false;
     j->block = b;
     j->run = p->native;
     j->first = j->end = 0;
@@ -140,7 +165,7 @@ static bool prepare(Job *j, const I386STAT *s, const RSBlock *b, int32_t budget)
         memcpy(f->vectors, s->fpu_stat.xmm_reg, sizeof(f->vectors));
     }
     if (!windows(j, b, s, false)) return false;
-    if (p->nmem) memcpy(j->data, mem + j->first, j->end - j->first);
+    if (p->nmem) memcpy(j->data, j->ram, j->end - j->first);
     if (off) {
         const RSBlock *t = suffix(b, off);
         if (!t || !windows(j, t, s, true) || f->budget < t->plan.minimum) return false;
@@ -169,7 +194,7 @@ static void run_job(void *context, size_t i)
 #endif
 }
 
-static void run_jobs(Job *jobs, unsigned n, int32_t window)
+static bool run_jobs(Job *jobs, unsigned n, int32_t window)
 {
 #if defined(__APPLE__) && defined(__aarch64__)
     if (policy == SCHED_PARALLEL || (policy == SCHED_AUTO && window >= 65536)) {
@@ -185,13 +210,14 @@ static void run_jobs(Job *jobs, unsigned n, int32_t window)
                 if (active > rs_runtime.peak) rs_runtime.peak = active;
             }
         }
-        return;
+        return true;
     }
 #endif
     for (unsigned i = 0; i < n; ++i) {
         jobs[i].measure = false;
         run_job(jobs, i);
     }
+    return false;
 }
 
 static void commit(const Job *j, I386STAT *s)
@@ -216,7 +242,7 @@ static void commit(const Job *j, I386STAT *s)
         const RSOp *op = b->op + p->memory[i];
         if (rs_stores(op)) {
             uint32_t a = f->window[i].first;
-            memcpy(mem + a, j->data + (a - j->first), op->width);
+            memcpy(j->ram + (a - j->first), j->data + (a - j->first), op->width);
         }
     }
     rs_runtime.runs++;
@@ -232,7 +258,7 @@ static int32_t attempt(I386STAT *cpu[], int32_t ahead[], unsigned n, int32_t win
     Job jobs[RS_CPUS];
     uint32_t generation = rs_host_generation();
     for (unsigned i = 0; i < n; ++i) {
-        if (ahead[i] < 0 || !prepare(&jobs[i], cpu[i], rs_backedge[i], window - ahead[i]) ||
+        if (ahead[i] < 0 || !prepare(&jobs[i], i, cpu[i], rs_backedge[i], window - ahead[i]) ||
             generation != rs_host_generation()) return 0;
     }
     // Reject even read/read overlaps. A successful transaction is equivalent
@@ -240,16 +266,21 @@ static int32_t attempt(I386STAT *cpu[], int32_t ahead[], unsigned n, int32_t win
     for (unsigned i = 0; i < n; ++i) {
         const Job *j = &jobs[i];
         if (!j->end) continue;
+        uintptr_t a = (uintptr_t)j->ram;
+        uintptr_t end = a + (j->end - j->first);
         for (unsigned k = 0; k < n; ++k) {
-            const RSBlock *b = jobs[k].block;
-            if ((j->first < b->tag + b->size && b->tag < j->end) ||
-                (i != k && j->first < jobs[k].end && jobs[k].first < j->end)) {
+            // Two CR3s can map the same RAM under different linear
+            // addresses, or distinct pages to the same linear address.
+            uintptr_t code = (uintptr_t)jobs[k].code;
+            uintptr_t data = jobs[k].end ? (uintptr_t)jobs[k].ram : 0;
+            if ((a < code + jobs[k].block->size && code < end) ||
+                (i != k && data && a < data + (jobs[k].end - jobs[k].first) && data < end)) {
                 rs_runtime.conflicts++;
                 return 0;
             }
         }
     }
-    run_jobs(jobs, n, window);
+    bool parallel = run_jobs(jobs, n, window);
     int32_t first_exit = window + 1;
     for (unsigned i = 0; i < n; ++i) {
         const RSFrame *f = &jobs[i].frame;
@@ -267,10 +298,14 @@ static int32_t attempt(I386STAT *cpu[], int32_t ahead[], unsigned n, int32_t win
         return retry ? attempt(cpu, ahead, n, shorter, false) : 0;
     }
     // The last fraction of a quantum runs on the original scheduler.
+    bool user = true;
     for (unsigned i = 0; i < n; ++i) {
+        if (!cpu[i]->cpu_stat.user_mode || !cpu[i]->cpu_stat.paging) user = false;
         commit(&jobs[i], cpu[i]);
         ahead[i] = window - jobs[i].frame.budget;
     }
+    rs_runtime.user_batches += user;
+    rs_runtime.user_parallel += user && parallel;
     rs_runtime.batches++;
     rs_runtime.jobs += n;
     return window;
