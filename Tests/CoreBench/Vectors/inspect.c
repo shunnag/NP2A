@@ -67,7 +67,7 @@ static void load_registers(const uint32_t *r)
 }
 
 #if defined(CPUCORE_IA32)
-__attribute__((visibility("default"))) int vectors_ia32(void)
+__attribute__((visibility("default"))) int vectors_ia32(int extended)
 {
 #else
 __attribute__((visibility("default"))) int vectors_i286(int v30)
@@ -127,9 +127,20 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 #endif
 		uint32_t result[] = {
 			CPU_EAX, CPU_EBX, CPU_ECX, CPU_EDX, CPU_ESI, CPU_EDI, CPU_EBP, CPU_ESP,
-			CPU_EIP, (CPU_FLAG & 0x4d5) | (overflow ? 0x800 : 0), clocks
+			CPU_EIP, (CPU_FLAG & 0x4d5) | (overflow ? 0x800 : 0),
+#if defined(CPUCORE_IA32)
+			CPU_CS, CPU_DS, CPU_ES, CPU_SS, CPU_FS, CPU_GS,
+#endif
+			clocks
 		};
-		if (!fwrite(result, sizeof(result), 1, stdout)) return 1;
+		size_t values = sizeof(result);
+#if defined(CPUCORE_IA32)
+		if (!extended) {
+			result[10] = clocks;
+			values = 11 * sizeof(uint32_t);
+		}
+#endif
+		if (!fwrite(result, values, 1, stdout)) return 1;
 		/* Compare the entire conventional RAM window, including addresses
 		 * where the recording did not expect any write. Return every
 		 * discrepancy so a shared mismatch cannot mask a new one. */
