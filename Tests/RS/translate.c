@@ -1,7 +1,7 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Differential test. The oracle walks each IR instruction including
 // internal branches. It does not use the flag liveness or Arm emitter.
-#include "chain.h"
+#include "region_edge.h"
 #include "cache.h"
 #include <assert.h>
 #include <stdio.h>
@@ -197,6 +197,56 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
     }
 }
 
+// Put a scheduling boundary inside one conditional lap. Compare the
+// suffix of this window and the prefix of the next, joined together,
+// against one independent, unsplit walk of all live instructions.
+static unsigned repaired, repaired_memory, repaired_branch;
+static void split_lap(const RSBlock *source, const RSFrame *start, RSFlags f,
+                      const uint8_t *bytes, unsigned trial)
+{
+    const RSPlan *p = &source->plan;
+    if (source->mode != 3 || source->padding || !p->loop || !p->conditional || p->bank ||
+        p->video || p->escape || p->locked || p->cursor) return;
+    RSBlock b = *source;
+    b.tag = 0x12345678;
+    RSFrame ref = *start;
+    ref.budget = p->minimum;
+    RSFlags expected = f;
+    RSChain x = {.frame = ref};
+    uint8_t before[320], after[320];
+    memcpy(before, bytes, sizeof(before));
+    memcpy(after, bytes, sizeof(after));
+    for (unsigned i = 0; i < p->nmem; ++i) {
+        ref.window[i].bias = (uintptr_t)before - ref.window[i].first;
+        x.frame.window[i].bias = (uintptr_t)after - x.frame.window[i].first;
+    }
+    oracle(&b, &ref, &expected);
+    if (!ref.iterations) return;
+    assert(ref.iterations == 1);
+    unsigned cut = trial == 0 ? 1 : trial == 1 ? p->prefix : trial == 2 ? p->minimum - 1u :
+                   1 + seed % p->minimum;
+    x.frame.budget = cut;
+    RSEdge edge = {.pc = b.tag, .flags = f};
+    bool done = rs_trace_edge(&b, &x, &edge, false);
+    assert(done == (x.frame.budget <= 0));
+    const RSOp *last = &b.op[p->count - 1];
+    // A taken branch may overdraw the first cycle it consumes.
+    // Refill beyond that debt so a prefix can actually reach the
+    // next entry with a positive budget, as required by prepare().
+    enum { REFILL = 16 };
+    x.frame.budget += (int32_t)p->minimum + REFILL - (int32_t)cut;
+    if (edge.last != last) {
+        assert(done && rs_trace_edge(&b, &x, &edge, true) == !!ref.taken);
+    } else repaired_branch++;
+    assert(edge.last == last && edge.prev == b.tag + p->size - last->len &&
+           edge.pc == (ref.taken ? b.tag : b.tag + p->size));
+    assert(x.frame.budget == ref.budget + REFILL && !memcmp(x.frame.r, ref.r, sizeof(ref.r)));
+    assert(!memcmp(before, after, sizeof(before)) &&
+           expected.low == edge.flags.low && expected.ov == edge.flags.ov);
+    repaired++;
+    repaired_memory += !!p->nmem;
+}
+
 static unsigned promoted, strided, imul, overflow, sign, parity, signed_compare;
 static unsigned lowered, ram, video, vm_runs, vm_memory, guards, loops, instructions;
 static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
@@ -250,6 +300,7 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
                 if (next() & 1) s.dirty[i] = (uintptr_t)marks - (uintptr_t)actual;
             }
         }
+        split_lap(b, &s, f, actual, n);
         RSFrame t = s;
         for (unsigned i = 0; i < b->plan.nmem; ++i)
             if (s.dirty[i]) t.dirty[i] = (uintptr_t)expected - (uintptr_t)reference;
@@ -318,6 +369,11 @@ static void strides(RSVirtual *vm)
         {true, 16, {0x8b,0x04,0x8e,0x89,0x04,0x8f,0x8b,0x1a,
                     0x83,0xc6,2,0x83,0xc7,8,0xe2,0xf0}}, // -2, +4, invariant
         {true, 10, {0x89,0x1e,0x81,0xc6,0x00,0x08,0,0,0xe2,0xf6}}, // +2048
+        // Only an unconditional INC may advance a pointer. A
+        // conditional increment or swap of the base is not affine.
+        {true, 10, {0x8b,0x06,0x85,0xc0,0x74,1,0x43,0x46,0xe2,0xf6}},
+        {false, 10,{0x8b,0x06,0x85,0xc0,0x74,1,0x46,0x46,0xe2,0xf6}},
+        {false, 11,{0x8b,0x06,0x85,0xc0,0x74,2,0x87,0xf3,0x46,0xe2,0xf5}},
         {false, 6, {0x8b,0x06,0x66,0x46,0xe2,0xfa}}, // INC SI, not ESI
         {false, 6, {0x8b,0x18,0xfe,0xc4,0xe2,0xfa}}, // INC AH, not ESP
         {false, 6, {0x8b,0x18,0x86,0x21,0xe2,0xfa}}, // XCHG [ECX],AH
@@ -1137,6 +1193,8 @@ int main(int argc, char **argv)
     }
     cached_words(vm, count / 32);
     strides(vm);
+    printf("Conditional splits=%u memory=%u last-branch=%u\n", repaired, repaired_memory, repaired_branch);
+    assert(repaired && repaired_memory);
     printf("%u blocks (%u instructions), %u frames, %u loops, %u memory, %u video, "
            "%u rejected entries, HVF %u + %u RAM TSO %u, arena generation %u\n",
            lowered,instructions,lowered*5,loops,ram,video,guards,vm_runs,vm_memory,

@@ -227,13 +227,17 @@ static bool promote(const RSBlock *b, RSFlow *flow)
 static bool progressions(const RSBlock *b, RSFlow *flow)
 {
     const RSPlan *p = &b->plan;
-    if (!p->loop || p->stationary || p->conditional || p->cursor ||
+    if (!p->loop || p->stationary || p->escape || p->cursor ||
         p->nmem == RS_MAX_MEMORY) return false; // one saved register for the limit
     unsigned width[8] = {4,4,4,4,4,4,4,4};
     uint32_t delta[8] = {0};
+    unsigned join = 0;
     for (unsigned i = 0; i < p->count; i++) {
         const RSOp *o = b->op + i;
         unsigned k = o->kind, w = o->width, reg = o->dst;
+        // Forward skips cannot overlap. Address registers must
+        // advance by the same step even when a body is skipped.
+        if (flow->join[i]) join = flow->join[i];
         if (k == RS_PACK || k == RS_CMP || k == RS_TEST) continue;
         if (k == RS_XCHG && o->src < 8) width[w == 1 ? o->src & 3 : o->src] = 0;
         if (k == RS_LOOP) {
@@ -242,6 +246,7 @@ static bool progressions(const RSBlock *b, RSFlow *flow)
             --delta[reg];
         } else if (reg >= 8) continue;
         else if (w == 1) { width[reg & 3] = 0; continue; }
+        else if (i < join) width[reg] = 0;
         else if (k == RS_INC || k == RS_DEC) delta[reg] += k == RS_INC ? 1 : -1;
         else if ((k == RS_ADD || k == RS_SUB) && o->src == RS_IMM)
             delta[reg] += k == RS_ADD ? o->imm : -o->imm;

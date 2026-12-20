@@ -59,7 +59,7 @@ typedef struct {
     unsigned cpu, code_size, nmem;
     RSNative run;
     RSEdge edge;
-    bool measure, stream;
+    bool measure, stream, repair;
     uint64_t begin_time, end_time;
 } Job;
 
@@ -389,7 +389,11 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
         memcpy(f->vectors, s->fpu_stat.xmm_reg, sizeof(f->vectors));
     }
     if (!windows(j, s)) return false;
-    if (off) {
+    j->repair = p->conditional && !p->bank && !rs_boost.shift;
+    if (off && j->repair) {
+        if (!rs_trace_edge(b, &j->chain, &j->edge, true) || f->budget < p->minimum) return false;
+        j->edge.last = NULL;
+    } else if (off) {
         const RSBlock *t = suffix(b, off);
         if (!t || !suffix_windows(j, t) || f->budget < t->plan.minimum) return false;
         inputs(j);
@@ -422,7 +426,16 @@ static void run_job(void *context, size_t i)
             if (e->last && (x->frame.budget >= RS_QUANTUM ||
                 !rs_walk_edge(j->graph, x, e, false))) e->last = NULL;
         } else e->last = NULL;
-    } else j->run(&j->chain.frame);
+    } else {
+        RSFrame *f = &j->chain.frame;
+        j->run(f);
+        const RSBlock *b = j->block;
+        if (j->repair && f->iterations && f->taken == RS_TAKEN &&
+            f->budget > b->plan.prefix && f->budget < b->plan.minimum) {
+            j->edge.flags = rs_trace_flags(b, f, j->edge.flags);
+            if (!rs_trace_edge(b, &j->chain, &j->edge, false)) f->taken = RS_ESCAPE;
+        }
+    }
 #if defined(__APPLE__) && defined(__aarch64__)
     if (j->measure) j->end_time = mach_absolute_time();
 #endif
@@ -463,14 +476,14 @@ static void commit(const Job *j, I386STAT *s, bool parallel)
 {
     const RSBlock *b = j->block;
     const RSPlan *p = &b->plan;
-    const RSOp *last = j->graph ? j->edge.last : &b->op[p->count - 1];
+    const RSOp *last = j->edge.last ? j->edge.last : &b->op[p->count - 1];
     const RSFrame *f = &j->chain.frame;
-    RSFlags flags = j->graph ? j->edge.flags : rs_trace_flags(b, f, j->edge.flags);
+    RSFlags flags = j->edge.last ? j->edge.flags : rs_trace_flags(b, f, j->edge.flags);
     memcpy(s->cpu_regs.reg, f->r, sizeof(f->r));
     s->cpu_regs.eflags.b.l = (uint8_t)flags.low;
     s->cpu_stat.ovflag = flags.ov;
-    s->cpu_regs.eip.d = j->graph ? j->edge.pc : b->tag;
-    s->cpu_regs.prev_eip.d = j->graph ? j->edge.prev : b->tag + p->size - last->len;
+    s->cpu_regs.eip.d = j->edge.last ? j->edge.pc : b->tag;
+    s->cpu_regs.prev_eip.d = j->edge.last ? j->edge.prev : b->tag + p->size - last->len;
     s->cpu_inst.op_32 = !!(last->mode & RS_OP32);
     s->cpu_inst.as_32 = !!(last->mode & RS_AS32);
     s->cpu_inst.rep_used = last->rep;
@@ -524,26 +537,29 @@ static int32_t horizon(const RSParticipant *active, unsigned n, int32_t window)
             continue;
         }
         if (!b || !b->plan.loop || a->cpu->cpu_regs.eip.d - b->tag >= b->plan.size) return 0;
-        if (b->plan.count < 2 || b->plan.conditional) continue;
+        if (b->plan.count < 2) continue;
         const RSOp *end = &b->op[b->plan.count - 1];
         uint32_t steps;
         if (end->kind == RS_LOOP && end->cc == 2 && (end->mode & RS_AS32)) {
             steps = a->cpu->cpu_regs.reg[RS_CX].d;
         } else {
-            if (end->kind != RS_JCC || end->cc != 5) continue; // JNZ
+            if (end->kind != RS_JCC) continue;
             const RSOp *op = end - 1;
             if (op->dst >= 8 || op->width != 4) continue;
             uint32_t value = a->cpu->cpu_regs.reg[op->dst].d;
-            if (op->kind == RS_DEC ||
-                (op->kind == RS_SUB && op->src == RS_IMM && op->imm == 1)) {
+            if (end->cc == 5 && (op->kind == RS_DEC ||
+                (op->kind == RS_SUB && op->src == RS_IMM && op->imm == 1))) {
                 steps = value;
-            } else if (op->kind == RS_CMP && op->src == RS_IMM && b->plan.count >= 3 &&
+            } else if ((end->cc == 2 || end->cc == 5 || end->cc == 6) &&
+                       op->kind == RS_CMP && op->src == RS_IMM && b->plan.count >= 3 &&
                        op[-1].dst == op->dst && op[-1].width == 4 && op[-1].kind == RS_INC) {
-                steps = op->imm - value;
+                // INC, CMP, JB/JNZ or JBE. Include the final equal
+                // iteration only in the unsigned inclusive case.
+                steps = op->imm - value + (end->cc == 6);
             } else continue;
         }
         if (!steps) continue; // wrapped counter or a pending fallthrough
-        unsigned cycles = b->plan.minimum - 1 + rs_branch_cost(end);
+        unsigned cycles = b->plan.prefix + rs_branch_cost(end);
         uint64_t span = (uint64_t)(steps - 1) * cycles;
         if (span < (unsigned)window) window = (int32_t)span & ~(RS_QUANTUM - 1);
         if (window < 4 * RS_QUANTUM) return 0;

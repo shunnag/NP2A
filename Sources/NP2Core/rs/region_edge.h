@@ -52,10 +52,10 @@ static inline void rs_edge_put(RSFrame *s, unsigned reg, unsigned w, uint32_t va
     else s->r[reg] = (s->r[reg] & ~rs_mask(w)) | (value & rs_mask(w));
 }
 
-// Only the non-stack subset admitted by rs_region_node in 32-bit
-// protected mode. All arithmetic and branch conditions use the same
-// functions as the interpreter. A miss discards the private frame.
-static inline bool rs_edge_step(const RSRegion *g, const RSOp *o, RSChain *x, RSEdge *e)
+// No stack, device, SIMD, privilege or control-state operations.
+// The caller supplies an exact-width private operand or NULL.
+// All arithmetic and branch conditions use the interpreter's helpers.
+static inline bool rs_edge_op(const RSOp *o, RSChain *x, RSEdge *e, uint8_t *p)
 {
     RSFrame *s = &x->frame;
     unsigned k = o->kind, w = o->width;
@@ -70,19 +70,17 @@ static inline bool rs_edge_step(const RSRegion *g, const RSOp *o, RSChain *x, RS
         }
         if (k == RS_LOOP) rs_edge_put(s, RS_CX, aw, cx - 1);
     } else if (k != RS_NOP) {
-        if ((k > RS_SET && !(k >= RS_SHL && k <= RS_SAR)) || o->dst > RS_MEM) return false;
+        if (k > RS_SAR || o->dst > RS_MEM) return false;
         unsigned sw = rs_src_width(o);
-        uint8_t *p = NULL;
         uint32_t data = 0;
         if (rs_memory(o)) {
-            unsigned width = o->src == RS_MEM ? sw : w;
-            p = rs_edge_address(g, x, rs_frame_offset(s, o), width, rs_stores(o));
             if (!p) return false;
-            memcpy(&data, p, width);
+            memcpy(&data, p, o->src == RS_MEM ? sw : w);
         }
         uint32_t a = o->dst == RS_MEM ? data : rs_edge_get(s, o->dst, w);
         uint32_t b = o->src == RS_MEM ? data : o->src < 8 ? rs_edge_get(s, o->src, sw) : o->imm;
         uint32_t r;
+        if (k == RS_IMUL && o->opcode != 0x0f) a = o->imm;
         if (rs_is_shift(k)) {
             if (o->src == RS_CX) cost += b & 31;
             r = rs_shift(o, a, b, &e->flags);
@@ -103,6 +101,48 @@ static inline bool rs_edge_step(const RSRegion *g, const RSOp *o, RSChain *x, RS
     e->pc = next;
     e->last = o;
     return true;
+}
+
+static inline bool rs_edge_step(const RSRegion *g, const RSOp *o, RSChain *x, RSEdge *e)
+{
+    uint8_t *p = NULL;
+    if (rs_memory(o)) {
+        unsigned width = o->src == RS_MEM ? rs_src_width(o) : o->width;
+        p = rs_edge_address(g, x, rs_frame_offset(&x->frame, o), width, rs_stores(o));
+    }
+    return rs_edge_op(o, x, e, p);
+}
+
+// A conditional loop may have several different lap times. A small
+// remainder can therefore retire its final branch even when the
+// worst-case straight-line budget is unavailable. Follow at most
+// one lap, including skipped operands, on the same private windows.
+// The prefix must reach the loop entry. The suffix must reach zero.
+static inline bool rs_trace_edge(const RSBlock *b, RSChain *x, RSEdge *e, bool prefix)
+{
+    const RSPlan *p = &b->plan;
+    unsigned id = 0, offset = 0, mi = 0;
+    while (x->frame.budget > 0) {
+        uint32_t pc = e->pc - b->tag;
+        if (!pc && (prefix || id)) return prefix;
+        if (pc >= p->size) return false;
+        while (offset < pc && id < p->count) offset += b->op[id++].len;
+        if (offset != pc || id >= p->count) return false;
+        const RSOp *o = b->op + id;
+        uint8_t *address = NULL;
+        if (rs_memory(o)) {
+            while (mi < p->nmem && p->memory[mi] < id) mi++;
+            if (mi >= p->nmem || p->memory[mi] != id) return false;
+            const RSWindow *w = x->frame.window + mi;
+            uint32_t linear = rs_frame_offset(&x->frame, o);
+            if (linear - w->first > w->span) return false;
+            address = (uint8_t *)(w->bias + linear);
+        }
+        if (!rs_edge_op(o, x, e, address)) return false;
+        offset += o->len;
+        id++;
+    }
+    return !prefix;
 }
 
 static inline bool rs_walk_edge(const RSRegion *g, RSChain *x, RSEdge *e, bool prefix)
