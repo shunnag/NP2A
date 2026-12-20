@@ -54,7 +54,7 @@ def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)",
         env["NP2A_RS_SMP"] = scheduler
     with tempfile.TemporaryDirectory(dir=temp) as d:
         path = Path(d)
-        (path / "np2a.ini").write_text("[NP2A]\n")
+        (path / "np2a.ini").write_text("[NP2A]\n" + ("ExMemory=32\n" if action == "linux98" else ""))
         cmd = [exe, "pc9821", path, disk, action, "0", str(frames), str(multiplier), "44100"]
         if state:
             cmd.append(state)
@@ -64,7 +64,7 @@ def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)",
             f"{disk.name} {mode} {n} CPUs: failed ({p.returncode})\n{err[-2048:]}")
     trace = p.stdout[:-RAM_SIZE].splitlines()
     ram = p.stdout[-RAM_SIZE:]
-    valid_length = 1 < len(trace) <= frames+1 if action == "xv6" else len(trace) == frames+1
+    valid_length = 1 < len(trace) <= frames+1 if action in ("xv6", "linux98") else len(trace) == frames+1
     require(valid_length and trace[-1].split()[:2] ==
             [b"memory", f"{zlib.crc32(ram):08x}".encode()], "truncated trace")
     s = {k: int(v) for k, v in re.findall(r"([a-z_]+)=(\d+)", err)}

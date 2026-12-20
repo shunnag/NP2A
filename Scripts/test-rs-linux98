@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Boot Linux/98 2.4.7 and verify that its processes execute on each RS CPU.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+LINUX = runpy.run_path(str(ROOT / "Tests/RS/Linux98/build.py"))
+S = runpy.run_path(str(ROOT / "Scripts/test-rs-smp"))
+B = S["B"]
+require = S["require"]
+
+
+def check(ram, stats, n, frames, mode, scheduler):
+    # The PC-98 text plane contains two bytes per cell. The driver can
+    # scroll past the first 25 rows. A long LOC line may wrap at column 80.
+    raw = ram[0xa0000:0xa2000:2]
+    text = "".join(chr(c) if 32 <= c < 127 else " " for c in raw)
+    console = "\n".join(text[i:i+80].rstrip() for i in range(0, len(text), 80))
+    prefix = f"{mode:9} {scheduler:8} {n} CPUs {frames} frames"
+    detail = f"{prefix}\n{console}"
+    mask = (1 << n) - 1
+    require(stats["online"] == mask and stats["starts"] == n - 1, "AP startup failure: " + detail)
+    if n > 1:
+        require(stats["ipis"] >= 3*(n-1) and stats["slices"] > n, "No AP activity: " + detail)
+    require("NP2A-RS Linux/98 SMP test" in text and f"Linux processors = {n}, CPUID = {n}" in text
+            and "COW x87 XMM MXCSR OK" in text and "RS FPU state lost" not in text
+            and f"RS LINUX98 PASS CPUs={n}" in text and "RS LINUX98 FAIL" not in text
+            and "Kernel panic" not in text and "Oops:" not in text, "Boot or user test failure: " + detail)
+    timers = n if n > 1 else 0
+    require(f"CPL3 mask = {mask}, timers = {timers}" in text, "Missing user activity: " + detail)
+    line = re.search(r"LOC:\s*([\d ]+?)\s+CPL3 mask", text)
+    ticks = tuple(map(int, line[1].split())) if line else ()
+    require(len(ticks) == n and sum(t > 0 for t in ticks) == timers, "Bad LOC line: " + detail)
+    if scheduler in ("serial", "batch"):
+        require(not stats.get("user_parallel", 0), "Unexpected parallel work: " + detail)
+    print(f"{prefix}, AP starts={n-1} IPIs={stats['ipis']} CPL3={mask:#04x} LOC={ticks} "
+          f"parallel user batches={stats.get('user_parallel', 0)}", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", type=Path, help="directory of inputs listed in Tests/RS/Linux98/inputs.txt")
+    parser.add_argument("--fetch", action="store_true", help="download missing pinned files over HTTPS")
+    parser.add_argument("--disk", type=Path, help="reuse an image made by this test, no QEMU or fetch")
+    parser.add_argument("--write-disk", type=Path, help="save a NEW private test disk for local use")
+    parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
+    parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
+    parser.add_argument("--multiplier", type=int, choices=range(1, 97), default=16, metavar="1..96")
+    parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), action="append")
+    parser.add_argument("--schedulers", action="store_true", help="compare all four direct JIT scheduling modes")
+    args = parser.parse_args()
+    if args.disk and (args.cache or args.fetch or args.write_disk):
+        parser.error("--disk is for reusing a previously built disk only")
+    if not (args.cache or args.fetch or args.disk):
+        parser.error("pass --fetch or --cache to build, or --disk to reuse")
+    if args.schedulers and args.mode:
+        parser.error("--schedulers uses the direct JIT. Omit --mode.")
+    if args.multiplier == 1 and args.cpus != [1]:
+        print("Linux 2.4.7 SMP can divide by zero in synchronize_tsc_bp below 4 MHz. "
+              "Use --multiplier 2 or higher for normal runs.", flush=True)
+    runs = ([("auto", p) for p in ("serial", "batch", "parallel", "auto")] if args.schedulers else
+            [(m, "auto") for m in args.mode or ("auto", "portable")])
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-linux98-") as tmp:
+        t = Path(tmp)
+        disk = t / "linux98.hdm"
+        if args.disk:
+            data = args.disk.read_bytes()
+        else:
+            files = LINUX["inputs"](args.cache or t / "inputs", args.fetch)
+            data = LINUX["disk"](*LINUX["build"](files, t), B["assemble"])
+        require(len(data) == 1232 * 1024 and data[0x202:0x206] == b"HdrS", "Bad PC-98 Linux image")
+        disk.write_bytes(data)
+        print("Linux/98 disk SHA-256 " + hashlib.sha256(data).hexdigest(), flush=True)
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+            exe = B["build"](t / "bench", False, False, rs=True)
+        if any(m in ("hvf", "tso") for m, _ in runs):
+            exe = S["W"]["admit_vm"](t, exe)
+        limit = 2100 + 10000 // args.multiplier
+        for n in args.cpus or (1, 2, 4, 8):
+            previous = None
+            for mode, scheduler in runs:
+                trace, ram, stats = S["boot"](exe, t, mode, n, disk, limit, args.multiplier,
+                                              action="linux98", scheduler=scheduler)
+                check(ram, stats, n, len(trace)-1, mode, scheduler)
+                if scheduler == "parallel" and n > 1 and args.multiplier == 16:
+                    require(stats.get("user_parallel", 0), f"No ring 3 parallel work with {n} CPUs")
+                require(previous is None or previous == trace, f"{mode} {scheduler} vs {runs[0]}: frame mismatch")
+                previous = trace
+        if args.write_disk:
+            with args.write_disk.open("xb") as out:
+                out.write(data)
+            print(f"Wrote {args.write_disk} (contains Linux/98, for local testing)")
+
+
+if __name__ == "__main__":
+    main()
