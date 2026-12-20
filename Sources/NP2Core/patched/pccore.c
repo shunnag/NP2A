@@ -1864,6 +1864,13 @@ static void pccore_asynccpu() {
 }
 #endif
 
+#if defined(USE_TSC)
+static UINT32 pccore_tsc_clocks(UINT32 clocks) {
+  if (pccore.multiple == pccore.maxmultiple) return clocks;
+  return (UINT32)((UINT64)clocks * pccore.maxmultiple / pccore.multiple);
+}
+#endif
+
 void pccore_exec(BOOL draw) {
 
   // ここでローカル変数を使うとsetjmp周りの最適化で破壊される可能性があるので注意
@@ -1906,8 +1913,8 @@ void pccore_exec(BOOL draw) {
     if (rs_mp_count > 1) rs_mp_limit();
 #endif
 #if defined(USE_TSC)
-    CPU_MSR_TSC += CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
-    baseclk = CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
+    baseclk = pccore_tsc_clocks(CPU_BASECLOCK);
+    CPU_MSR_TSC += baseclk;
 #endif
 #if defined(NP2A_RS)
     if (rs_mp_count == 1 || rs_mp_pic())
@@ -1992,8 +1999,7 @@ void pccore_exec(BOOL draw) {
     if (rs_mp_count > 1) rs_mp_advance();
 #endif
 #if defined(USE_TSC)
-    CPU_MSR_TSC = CPU_MSR_TSC - baseclk +
-                  CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
+    CPU_MSR_TSC = CPU_MSR_TSC - baseclk + pccore_tsc_clocks(CPU_BASECLOCK);
 #endif
 #if defined(SUPPORT_HRTIMER)
     upd4990_hrtimer_count();
