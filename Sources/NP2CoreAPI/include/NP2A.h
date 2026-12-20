@@ -1093,7 +1093,7 @@ typedef struct np2a_rs_status {
 	bool jit, vm, tso;
 	/** Cumulative since machine creation, including across switches. */
 	uint64_t decoded, scalar, assists, boundary, compiled;
-	uint64_t runs, iterations, memory_runs, rejected, virtual_runs, virtual_errors;
+	uint64_t runs, iterations, memory_runs, rejected, virtual_runs, virtual_errors, virtual_memory_runs;
 } np2a_rs_status;
 
 /** Both return NP2A_ERROR_STATE for an inactive or non-RS core. */

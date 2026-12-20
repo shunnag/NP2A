@@ -592,7 +592,7 @@ np2a_result np2a_rs_get_status(np2a_rs_status *out)
 			.decoded = s->decoded, .scalar = s->scalar, .assists = s->assists, .boundary = s->boundary,
 			.compiled = s->compiled, .runs = s->runs, .iterations = s->iterations,
 			.memory_runs = s->memory_runs, .rejected = s->rejected, .virtual_runs = s->virtual_runs,
-			.virtual_errors = s->virtual_errors
+			.virtual_errors = s->virtual_errors, .virtual_memory_runs = s->virtual_memory_runs
 		};
 		return NP2A_OK;
 	}

@@ -634,7 +634,8 @@ enum SelfTest {
                 "decoded": rs.decoded, "scalar": rs.scalar, "assists": rs.assists,
                 "boundary": rs.boundary, "compiled": rs.compiled, "runs": rs.runs,
                 "iterations": rs.iterations, "memoryRuns": rs.memoryRuns, "rejected": rs.rejected,
-                "virtualRuns": rs.virtualRuns, "virtualErrors": rs.virtualErrors
+                "virtualRuns": rs.virtualRuns, "virtualErrors": rs.virtualErrors,
+                "virtualMemoryRuns": rs.virtualMemoryRuns
             ] as [String: Any]
         }
         report["elapsedSeconds"] = elapsed
@@ -1880,9 +1881,10 @@ enum SelfTest {
                 // search field has a label (when the accessibility tree of a
                 // window that is not on screen is built at all).
                 if name == "main" {
-                    if pane == .devices, let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+                    if pane == .devices || pane == .machine,
+                       let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
                         hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
-                        try? bitmap.representation(using: .png, properties: [:])?.write(to: output.appending(path: "devices.png"))
+                        try? bitmap.representation(using: .png, properties: [:])?.write(to: output.appending(path: "\(pane.rawValue).png"))
                     }
                     let labels = Self.accessibilityLabels(of: hosting)
                     var found: [String: Bool] = ["pane": labels.contains(pane.title)]

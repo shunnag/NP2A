@@ -21,7 +21,7 @@ public struct RSStatus: Equatable, Sendable {
     public let requested: RSBackend
     public let jit, vm, tso: Bool
     public let decoded, scalar, assists, boundary, compiled: UInt64
-    public let runs, iterations, memoryRuns, rejected, virtualRuns, virtualErrors: UInt64
+    public let runs, iterations, memoryRuns, rejected, virtualRuns, virtualErrors, virtualMemoryRuns: UInt64
 
     init(_ s: np2a_rs_status) {
         requested = RSBackend.allCases.first { $0.cValue == s.requested } ?? .automatic
@@ -29,6 +29,7 @@ public struct RSStatus: Equatable, Sendable {
         (decoded, scalar, assists, boundary, compiled) = (s.decoded, s.scalar, s.assists, s.boundary, s.compiled)
         (runs, iterations, memoryRuns, rejected) = (s.runs, s.iterations, s.memory_runs, s.rejected)
         (virtualRuns, virtualErrors) = (s.virtual_runs, s.virtual_errors)
+        virtualMemoryRuns = s.virtual_memory_runs
     }
 }
 

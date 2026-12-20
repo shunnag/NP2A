@@ -22,6 +22,7 @@ enum {
     entry = 4096, return_stub = 2048
 };
 
+_Static_assert(data == RS_VM_FRAME_ADDRESS && RS_HOST_MAX_FRAME <= page, "VM data layout");
 struct RSVirtual {
     uint8_t *ram;
     hv_vcpu_t id;

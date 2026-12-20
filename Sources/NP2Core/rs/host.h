@@ -10,7 +10,7 @@
 typedef void (*RSNative)(void *frame);
 typedef struct RSVirtual RSVirtual;
 
-enum { RS_HOST_MAX_CODE = 8192, RS_HOST_MAX_FRAME = 4096 };
+enum { RS_HOST_MAX_CODE = 8192, RS_HOST_MAX_FRAME = 16384, RS_VM_FRAME_ADDRESS = 0xc000 };
 
 // A single serialized producer and consumer. Native pointers are valid only
 // in their generation. Reset/recycle is permitted only outside emitted code.

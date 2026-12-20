@@ -55,10 +55,10 @@ void rs_stop(void)
         RSRuntime s = rs_runtime;
         fprintf(stderr, "RS mode=%u jit=%d vm=%d tso=%d decoded=%llu scalar=%llu "
                 "assist=%llu boundary=%llu compiled=%llu runs=%llu iterations=%llu "
-                "memory=%llu rejected=%llu vm_runs=%llu vm_errors=%llu\n",
+                "memory=%llu rejected=%llu vm_runs=%llu vm_ram=%llu vm_errors=%llu\n",
                 s.mode, s.jit, s.vm, s.tso, s.decoded, s.scalar, s.assists, s.boundary,
                 s.compiled, s.runs, s.iterations, s.memory_runs, s.rejected, s.virtual_runs,
-                s.virtual_errors);
+                s.virtual_memory_runs, s.virtual_errors);
     }
     rs_runtime = (RSRuntime){0};
 }
@@ -143,18 +143,21 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
     return true;
 }
 
-static bool run_virtual(const RSPlan *p, RSFrame *s)
+static bool run_virtual(const RSBlock *b, RSFrame *s)
 {
+    const RSPlan *p = &b->plan;
     if (!attached) {
         attached = rs_vm_attach(vm, rs_runtime.mode == RS_VM_TSO);
         rs_runtime.tso = rs_vm_has_tso(vm);
     }
-    // No physical/linear addresses, RAM windows, saved host registers or
-    // uninitialized bytes enter the Arm VM. Failure leaves s untouched.
+    // Pass register values and (if needed) a private copy of ordinary
+    // RAM. No host addresses cross this boundary. Failure commits nothing.
     s->lhs = s->rhs = s->carry_in = s->taken = s->iterations = 0;
-    if (attached && rs_vm_run(vm, (const uint32_t *)(const void *)p->native, p->bytes,
-                              s, offsetof(RSFrame, window))) {
+    const uint32_t *words = (const uint32_t *)(const void *)p->native;
+    if (attached && (p->nmem ? rs_vm_memory(vm, words, p->bytes, b, s) :
+                     rs_vm_run(vm, words, p->bytes, s, offsetof(RSFrame, window)))) {
         rs_runtime.virtual_runs++;
+        rs_runtime.virtual_memory_runs += !!p->nmem;
         return true;
     }
     rs_runtime.virtual_errors++;
@@ -210,8 +213,8 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     state.carry = f.low & RS_CF;
     state.zero_value = !(f.low & RS_ZF);
     // The HV transition is much more expensive than a function call.
-    // Amortize it only on long, register-only backedges.
-    if (!vm || p->nmem || !p->loop || state.budget < 256 || !run_virtual(p, &state))
+    // Amortize it on long backedges. Video always runs on the host.
+    if (!vm || p->video || !p->loop || state.budget < 256 || !run_virtual(b, &state))
         p->native(&state);
     if (!state.iterations) { rs_runtime.rejected++; return false; }
 #if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)

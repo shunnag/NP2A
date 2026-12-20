@@ -9,7 +9,7 @@ typedef struct {
     unsigned mode;
     bool jit, vm, tso, diagnostics;
     uint64_t decoded, scalar, assists, boundary, compiled, runs, iterations;
-    uint64_t memory_runs, rejected, virtual_runs, virtual_errors;
+    uint64_t memory_runs, rejected, virtual_runs, virtual_errors, virtual_memory_runs;
 } RSRuntime;
 
 // Like the CPU itself, this state belongs to the serial emulation queue.

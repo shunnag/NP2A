@@ -103,7 +103,7 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
     }
 }
 
-static unsigned lowered, ram, video, vm_runs, guards, loops, instructions;
+static unsigned lowered, ram, video, vm_runs, vm_memory, guards, loops, instructions;
 static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
 {
     RSNative fn = rs_host_publish(code->words, code->bytes);
@@ -145,7 +145,10 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
         RSFlags want = f;
         oracle(b, &t, &want);
         if (!t.iterations) ++guards;
-        if (vm && !b->plan.nmem && n == 3) {
+        if (vm && b->plan.nmem && !b->plan.video && n == 3) {
+            assert(rs_vm_memory(vm, code->words, code->bytes, b, &s));
+            ++vm_memory;
+        } else if (vm && !b->plan.nmem && n == 3) {
             assert(rs_vm_run(vm, code->words, code->bytes, &s, offsetof(RSFrame, window)));
             ++vm_runs;
         } else fn(&s);
@@ -225,6 +228,32 @@ static void generate(RSBlock *b)
     }
 }
 
+// A store followed by a load of the very same physical word through
+// another window. Induce an unexpected VM exit *after* the stores.
+static void check_rollback(RSVirtual *vm)
+{
+    const uint8_t alias[] = {0x89,0x07, 0x8b,0x17, 0x43,0x49, 0x75,0xf8};
+    RSBlock b = {0};
+    RSCode code;
+    rs_decode_block(&b, alias, sizeof(alias), 0);
+    assert(rs_lower(&b, &code) && b.plan.nmem == 2 && b.plan.loop);
+    uint8_t ram[64] = {0}, expect[64] = {0};
+    RSFrame s = { .r = {0x1234,5,0,16}, .budget = 4000 };
+    s.window[0] = rs_window((uintptr_t)ram, 0, 62);
+    s.window[1] = rs_window((uintptr_t)ram, 8, 48);
+    RSFrame original = s;
+    unsigned ret = code.bytes / 4 - 1;
+    assert(code.words[ret] == 0xd65f03c0);
+    code.words[ret] = 0xd4000022; // HVC #1
+    assert(!rs_vm_memory(vm, code.words, code.bytes, &b, &s));
+    assert(!memcmp(ram, expect, sizeof(ram)) && !memcmp(&s, &original, sizeof(s)));
+    code.words[ret] = 0xd65f03c0;
+    assert(rs_vm_memory(vm, code.words, code.bytes, &b, &s));
+    for (unsigned i = 16; i < 21; ++i) expect[i] = 0x34;
+    expect[21] = 0x12;
+    assert(!memcmp(ram, expect, sizeof(ram)) && s.r[RS_DX] == 0x1234 && s.iterations == 5);
+}
+
 int main(int argc, char **argv)
 {
     unsigned count = 40000;
@@ -235,7 +264,10 @@ int main(int argc, char **argv)
     }
     assert(rs_host_can_compile());
     RSVirtual *vm = hv ? rs_vm_create() : NULL;
-    if (hv) assert(rs_vm_attach(vm, true));
+    if (hv) {
+        assert(rs_vm_attach(vm, true));
+        check_rollback(vm);
+    }
     RSBlock block;
     RSCode code;
     const uint8_t sample[] = { 0x01,0xd0, 0xd1,0xc0, 0x13,0xf0, 0x49, 0x75,0xf7 };
@@ -252,9 +284,10 @@ int main(int argc, char **argv)
         if (rs_lower_mode(&block, &code, next() & 1)) test(&block, &code, vm);
     }
     printf("%u blocks (%u instructions), %u frames, %u loops, %u memory, %u video, "
-           "%u rejected entries, HVF %u TSO %u, arena generation %u\n",
-           lowered,instructions,lowered*5,loops,ram,video,guards,vm_runs,
+           "%u rejected entries, HVF %u + %u RAM TSO %u, arena generation %u\n",
+           lowered,instructions,lowered*5,loops,ram,video,guards,vm_runs,vm_memory,
            rs_vm_has_tso(vm),rs_host_generation());
+    assert(!hv || count < 10000 || vm_memory > count / 100);
     assert(lowered > count / 3);
     assert(count < 10000 || video > count / 100);
     if (count >= 40000) assert(loops && guards && ram && rs_host_generation() > 1);

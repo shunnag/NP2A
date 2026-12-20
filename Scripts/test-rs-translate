@@ -12,6 +12,6 @@ if [[ "${1:-}" == --sanitize ]]; then
     shift
 fi
 xcrun clang "${flags[@]}" -I"$src" Tests/RS/translate.c \
-    "$src"/{decode,trace,arm64,host,virtual}.c -framework Hypervisor -o "$target/test"
+    "$src"/{decode,trace,arm64,host,virtual,shadow}.c -framework Hypervisor -o "$target/test"
 codesign --force --sign - --options runtime --entitlements Tests/RS/host.entitlements "$target/test"
 "$target/test" "$@"
