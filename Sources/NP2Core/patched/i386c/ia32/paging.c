@@ -1785,6 +1785,12 @@ tlb_flush()
 	codefetch_cache_invalidate();
 #endif
 
+#if defined(NP2A_RS)
+	if (!retain) {
+		memset(tlb, 0, sizeof(tlb));
+		return;
+	}
+#endif
 	for (n = 0; n < NTLB; n++) {
 		for (i = 0; i < NENTRY ; i++) {
 			ep = &tlb[n].entry[i];

@@ -103,6 +103,7 @@
 | [0094](0094-ia32-palignr.patch) | PALIGNRでMMX／XMMの元の値を連結し、指定バイト数だけ右シフト | Select a byte window from the original MMX or XMM operands and zero-pad large PALIGNR counts |
 | [0095](0095-ia32-single-step.patch) | 命令開始時のTFでシングルステップを判定し、割り込み許可と繰り返し命令を区別 | Sample TF before dispatch and deliver one step per REP element |
 | [0096](0096-rs-ap-single-step.patch) | 追加CPUでも同じ位置でシングルステップを処理 | Use the same debug step on each RS application processor |
+| [0097](0097-perf-rs-tlb-flush.patch) | グローバルページを保持しないときだけ当該CPUのTLBを一括消去 | Clear just the current RS CPU's TLB in bulk when no global entries survive |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
