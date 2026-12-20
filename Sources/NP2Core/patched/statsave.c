@@ -681,6 +681,13 @@ typedef struct {
   NEVENTCB proc;
 } NEVTITEM;
 
+#if defined(SUPPORT_HRTIMER)
+/* The upstream evtnum and evtproc tables have no high-res timer entry.
+ * Its callback is unique so the event ID suffices to reconstruct it. */
+void upd4990_hrtimer_proc(NEVENTITEM item);
+#define HRT_EVENT_ID PROCID('h','r','t','m')
+#endif
+
 static int nevent_write(STFLAGH sfh, NEVENTID num) {
 
   NEVTITEM nit;
@@ -695,6 +702,12 @@ static int nevent_write(STFLAGH sfh, NEVENTID num) {
   }
   nit.clock = g_nevent.item[num].clock;
   nit.flag = g_nevent.item[num].flag;
+#if defined(SUPPORT_HRTIMER)
+  if (num == NEVENT_HRTIMER) {
+    nit.id = HRT_EVENT_ID;
+    return statflag_write(sfh, &nit, sizeof(nit));
+  }
+#endif
   nit.proc = g_nevent.item[num].proc;
   if (PROC2NUM(nit.proc, evtproc)) {
     nit.proc = NULL;
@@ -730,6 +743,17 @@ static int nevent_read(STFLAGH sfh, NEVENTID *tbl, UINT *pos) {
   NEVENTID num;
 
   ret = statflag_read(sfh, &nit, sizeof(nit));
+  if (ret != STATFLAG_SUCCESS) return ret;
+#if defined(SUPPORT_HRTIMER)
+  if (nit.id == HRT_EVENT_ID) {
+    if (*pos >= NEVENT_MAXEVENTS) return STATFLAG_FAILURE;
+    g_nevent.item[NEVENT_HRTIMER].clock = nit.clock;
+    g_nevent.item[NEVENT_HRTIMER].flag = nit.flag;
+    g_nevent.item[NEVENT_HRTIMER].proc = upd4990_hrtimer_proc;
+    tbl[(*pos)++] = NEVENT_HRTIMER;
+    return ret;
+  }
+#endif
 
   for (i = 0; i < NELEMENTS(evtnum); i++) {
     if (nit.id == evtnum[i].id) {

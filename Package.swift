@@ -311,6 +311,7 @@ let patchedSources: Set<String> = [
     "io/gdc.c",
     "io/iocore.c",
     "io/pic.c",
+    "io/upd4990.c",
     "mem/memvram.c",
     "pccore.c",
     "sound/fmgen/fmgen_fmgen.cpp",
