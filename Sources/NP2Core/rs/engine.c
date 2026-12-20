@@ -41,7 +41,7 @@ static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
         if (!rs_direct_flags()) return ASSIST;
     } else if (o->extra) {
         if (load && CPU_STAT_PM && !CPU_STAT_VM86) return ASSIST;
-        if (w == 4 && rs_modern()) return ASSIST; // rs_selector32
+        if (w == 4 && rs_checked()) return ASSIST; // rs_selector32
     }
     uint32_t sp = rs_get(RS_SP, sw);
     if (!load) sp = (sp - w) & rs_mask(sw);
@@ -168,6 +168,8 @@ static inline Result control(RSRun *s, const RSOp *o, uint32_t next,
         if (CPU_STAT_PM && !CPU_STAT_VM86) return ASSIST;
         uint32_t offset = rs_offset(o);
         if (!CPU_STAT_PM && CPU_STAT_SREGBASE(o->seg) + offset > CPU_MEMWRITEMAX - w - 2)
+            return ASSIST;
+        if ((o->mode & (RS_386 | RS_AS32)) == RS_386 && offset + w > UINT16_MAX)
             return ASSIST;
         p = rs_operand(o->seg, offset, w + 2, false, false);
         if (!p) return ASSIST;
@@ -397,7 +399,7 @@ static RSShadow execute_block(bool step)
         return rs_boundary(step, code ? *code : -1);
     }
     const uint32_t key = CS_BASE + pc;
-    unsigned mode = rs_defaults();
+    unsigned mode = rs_defaults() | (rs_386() ? RS_386 : 0);
     RSBlock *block = rs_slot(key);
     if (!block->count || key != block->tag || mode != block->mode ||
         block->size > available || !rs_same(block, code)) {

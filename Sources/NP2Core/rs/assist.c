@@ -102,15 +102,20 @@ static void bounds(void)
     uint32_t address = rs_ea(m);
     unsigned seg = CPU_INST_SEGREG_INDEX;
     CPU_WORKCLOCK(13);
-    rs_check_linear(seg, address, 2 * w, false, false);
+    uint32_t upper = rs_far_field(address + w);
+    if (upper == address + w) rs_check_linear(seg, address, 2 * w, false, false);
+    else {
+        rs_check_linear(seg, address, w, false, false);
+        rs_check_linear(seg, upper, w, false, false);
+    }
     int32_t value = (int32_t)rs_sext(rs_get((m >> 3) & 7, w), w);
     int32_t low, high;
     if (w == 4) {
         low = (int32_t)cpu_vmemoryread_d(seg, address);
-        high = (int32_t)cpu_vmemoryread_d(seg, address + 4);
+        high = (int32_t)cpu_vmemoryread_d(seg, upper);
     } else {
         low = (int16_t)cpu_vmemoryread_w(seg, address);
-        high = (int16_t)cpu_vmemoryread_w(seg, address + 2);
+        high = (int16_t)cpu_vmemoryread_w(seg, upper);
     }
     if (value < low || value > high) { EXCEPTION(BR_EXCEPTION, 0); }
 }
@@ -121,10 +126,13 @@ static RSShadow service(const RSOp *op, bool step)
     RSShadow after = RS_NO_SHADOW;
     rs_set_context(op, false);
     if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
-    if (b != 0x0f && (op->mode & RS_LOCK) && rs_modern()) {
+    if (b != 0x0f && (op->mode & RS_LOCK) && rs_checked()) {
         rs_rmw(op, b);
-    } else if ((b == 0x8f || b == 0xc6 || b == 0xc7) && rs_modern()) {
+    } else if ((b == 0x8f || b == 0xc6 || b == 0xc7) && rs_checked()) {
         pop_or_mov(b);
+    } else if ((b == 0x60 || b == 0x61) && rs_386() &&
+               (!CPU_STAT_PM || (b == 0x61 && CPU_INST_OP32 && !CPU_STAT_SS32))) {
+        rs_386_registers(b & 1);
     } else if (b == 0x61 && !CPU_STAT_PM && rs_modern()) {
         // The saved SP slot is not read, but it is part of the frame.
         // Even a wrapping 16-bit stack must fit each complete item.
@@ -134,9 +142,9 @@ static RSShadow service(const RSOp *op, bool step)
         uint32_t slot = CPU_STAT_SS32 ? CPU_ESP + 3 * w : (uint16_t)(CPU_SP + 3 * w);
         if (!rs_real_span(RS_SS, slot, w)) { EXCEPTION(SS_EXCEPTION, 0); }
         insttable_1byte[CPU_INST_OP32][b]();
-    } else if (b == 0x62 && rs_modern()) {
+    } else if (b == 0x62 && rs_checked()) {
         bounds();
-    } else if (b < 0x20 && b != 0x0f && (b & 6) == 6 && CPU_INST_OP32 && rs_modern()) {
+    } else if (b < 0x20 && b != 0x0f && (b & 6) == 6 && CPU_INST_OP32 && rs_checked()) {
         rs_selector32(b >> 3, b & 1);
         if (b == 0x17) after = RS_AFTER_SS;
     } else if (b == 0x17 || b == 0x8e) {
@@ -149,7 +157,7 @@ static RSShadow service(const RSOp *op, bool step)
         rs_port(op, NULL, 0);
     } else if (rs_is_string(b)) {
         rs_string(b, step);
-    } else if ((b == 0x0f || b == 0xc4) && rs_modern()) {
+    } else if ((b == 0x0f && rs_checked()) || (b == 0xc4 && rs_modern())) {
         rs_extended(op);
     } else {
         insttable_1byte[CPU_INST_OP32][b]();
@@ -251,7 +259,7 @@ void rs_poll(const uint8_t *p, unsigned available, unsigned previous)
         if (count < 16) return;
         unsigned di = rs_get(RS_DI, aw);
         uint32_t end = rs_mask(aw);
-        if (rs_modern() && end > CPU_STAT_SREG(RS_ES).u.seg.limit)
+        if (rs_checked() && end > CPU_STAT_SREG(RS_ES).u.seg.limit)
             end = CPU_STAT_SREG(RS_ES).u.seg.limit;
         if (di > end) return;
         unsigned n = (end - di) / width;

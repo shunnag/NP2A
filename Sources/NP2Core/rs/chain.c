@@ -53,9 +53,10 @@ __attribute__((no_sanitize("function")))
 bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
 {
     RSPath path = b->plan.path;
+    unsigned mode = b->mode;
     bool flat = path >= RS_FLAT;
     uint32_t mask = flat ? UINT32_MAX : UINT16_MAX;
-    uint32_t advance = path == RS_REAL && rs_modern() ? UINT32_MAX : mask;
+    uint32_t advance = path == RS_REAL && rs_checked() ? UINT32_MAX : mask;
     if (rs_path() != path || (b->plan.requires_if && !rs_can_set_if()) ||
         (!flat && (CPU_STAT_SS32 || CPU_STAT_CS_LIMIT < 0xffff)))
         return false;
@@ -100,7 +101,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     if (!flat) {
         memcpy(x.selector, CPU_STATSAVE.cpu_regs.sreg, sizeof(x.selector));
         for (unsigned i = 0; i < 6; ++i) {
-            if (path == RS_REAL && CPU_STAT_SREG(i).u.seg.limit < 0xffff && rs_modern())
+            if (path == RS_REAL && CPU_STAT_SREG(i).u.seg.limit < 0xffff && rs_checked())
                 return false;
             x.base[i] = CPU_STAT_SREGBASE(i);
         }
@@ -172,7 +173,7 @@ follow:
         if (s->budget <= 0 || o->kind == RS_POPF || pc > mask) break;
         uint32_t key = CS_BASE + pc;
         b = rs_slot(key);
-        if (b->plan.path != path || b->tag != key || b->plan.generation != generation ||
+        if (b->mode != mode || b->plan.path != path || b->tag != key || b->plan.generation != generation ||
             (x.blocked & b->plan.chain_ram) ||
             (b->plan.requires_if && !rs_can_set_if()) || !b->plan.native ||
             s->budget < b->plan.minimum || b->size - 1u > mask - pc) break;

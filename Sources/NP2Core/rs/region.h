@@ -58,7 +58,7 @@ typedef struct {
 // publication. The live mapping is validated separately for each CPU.
 typedef struct {
     RSNative run;
-    uint32_t pc, generation;
+    uint32_t pc, generation, mode;
     RSRegion graph;
     uint8_t bytes[RS_REGION_BYTES];
 } RSRegionCode;

@@ -8,7 +8,7 @@ V86 transitions and speculative output descriptors still use defaults.
 Why: HimemX installs 4 GiB DS and ES in protected mode, drops PE and
 reloads zero selectors. Resetting both limits to FFFF would make the
 first extended memory copy fault forever under patch 0081. Scope this
-to the opt-in RS model, including its portable execution path.
+to RS and the 80386 preset, including portable execution.
 
 --- a/i386c/ia32/segments.c
 +++ b/i386c/ia32/segments.c
@@ -34,7 +34,7 @@ to the opt-in RS model, including its portable execution path.
 +		/* A real-mode write changes the base, not the effective data
 +		 * limit left by the last protected-mode descriptor load. */
 +		if (!CPU_STAT_PM && idx != CPU_CS_INDEX && sdp == &CPU_STAT_SREG(idx) &&
-+		    SEG_IS_VALID(sdp) && rs_modern()) {
++		    SEG_IS_VALID(sdp) && rs_checked()) {
 +			sel.desc.u.seg.limit = sdp->u.seg.limit;
 +		}
 +#endif

@@ -390,7 +390,7 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
 
 bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
 {
-    if (!path || block->mode != (path >= RS_FLAT ? RS_OP32 | RS_AS32 : 0)) return false;
+    if (!path || (block->mode & ~RS_386) != (path >= RS_FLAT ? RS_OP32 | RS_AS32 : 0)) return false;
     Emit storage = { .words = out->words, .path = path };
     Emit *e = &storage;
     SideExit side[RS_MAX_OPS];

@@ -1,0 +1,283 @@
+Subject: ia32: preserve 386 real-mode far operands and vector reads
+Upstream-Status: port-specific
+
+What: On the RS 80386 preset use the original address width to locate
+the selector after a far offset. Fetch a real-mode interrupt vector before
+saving the frame. Use the previous order on every other CPU.
+
+Why: 386EX recordings with offsets ending at FFFFh read the selector
+from 0000h. A fault whose stack overlaps the IVT reaches the original
+handler. Do not infer either behaviour for protected mode.
+
+--- a/i386c/ia32/instructions/ctrl_trans.c
++++ b/i386c/ia32/instructions/ctrl_trans.c
+@@ -24,10 +24,16 @@
+  */
+ 
+ #include <compiler.h>
+ #include <ia32/cpu.h>
+ #include "ia32/ia32.mcr"
++#if defined(NP2A_RS)
++#include <rs_real.h>
++#define FAR_FIELD(addr) rs_far_field(addr)
++#else
++#define FAR_FIELD(addr) (addr)
++#endif
+ #include "ia32/ctrlxfer.h"
+ 
+ #include "ctrl_trans.h"
+ 
+ #if defined(ENABLE_TRAP)
+@@ -276,11 +282,11 @@
+ 
+ 	CPU_WORKCLOCK(11);
+ 	if (op < 0xc0) {
+ 		madr = calc_ea_dst(op);
+ 		new_ip = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
+-		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 2);
++		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 2));
+ 		if (!CPU_STAT_PM || CPU_STAT_VM86) {
+ 			/* Real mode or VM86 mode */
+ 			/* check new instrunction pointer with new code segment */
+ 			load_segreg(CPU_CS_INDEX, new_cs, &sreg, &sd, GP_EXCEPTION);
+ 			if (new_ip > sd.u.seg.limit) {
+@@ -308,11 +314,11 @@
+ 
+ 	CPU_WORKCLOCK(11);
+ 	if (op < 0xc0) {
+ 		madr = calc_ea_dst(op);
+ 		new_ip = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+-		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 4);
++		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 4));
+ 		if (!CPU_STAT_PM || CPU_STAT_VM86) {
+ 			/* Real mode or VM86 mode */
+ 			/* check new instrunction pointer with new code segment */
+ 			load_segreg(CPU_CS_INDEX, new_cs, &sreg, &sd, GP_EXCEPTION);
+ 			if (new_ip > sd.u.seg.limit) {
+@@ -1141,11 +1147,11 @@
+ 
+ 	CPU_WORKCLOCK(16);
+ 	if (op < 0xc0) {
+ 		madr = calc_ea_dst(op);
+ 		new_ip = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
+-		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 2);
++		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 2));
+ 		if (!CPU_STAT_PM || CPU_STAT_VM86) {
+ 			/* Real mode or VM86 mode */
+ 			load_segreg(CPU_CS_INDEX, new_cs, &sreg, &sd, GP_EXCEPTION);
+ 			if (new_ip > sd.u.seg.limit) {
+ 				EXCEPTION(GP_EXCEPTION, 0);
+@@ -1184,11 +1190,11 @@
+ 
+ 	CPU_WORKCLOCK(16);
+ 	if (op < 0xc0) {
+ 		madr = calc_ea_dst(op);
+ 		new_ip = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+-		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 4);
++		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 4));
+ 		if (!CPU_STAT_PM || CPU_STAT_VM86) {
+ 			/* Real mode or VM86 mode */
+ 			load_segreg(CPU_CS_INDEX, new_cs, &sreg, &sd, GP_EXCEPTION);
+ 			if (new_ip > sd.u.seg.limit) {
+ 				EXCEPTION(GP_EXCEPTION, 0);
+--- a/i386c/ia32/instructions/seg_reg.c
++++ b/i386c/ia32/instructions/seg_reg.c
+@@ -24,10 +24,16 @@
+  */
+ 
+ #include <compiler.h>
+ #include <ia32/cpu.h>
+ #include "ia32/ia32.mcr"
++#if defined(NP2A_RS)
++#include <rs_real.h>
++#define FAR_FIELD(addr) rs_far_field(addr)
++#else
++#define FAR_FIELD(addr) (addr)
++#endif
+ 
+ #include "seg_reg.h"
+ 
+ 
+ void
+@@ -40,11 +46,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		out = CPU_REG16_B53(op);
+ 		madr = calc_ea_dst(op);
+ 		dst = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
+-		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 2);
++		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 2));
+ 		LOAD_SEGREG(CPU_ES_INDEX, sreg);
+ 		*out = (UINT16)dst;
+ 		return;
+ 	}
+ 	EXCEPTION(UD_EXCEPTION, 0);
+@@ -60,11 +66,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		out = CPU_REG32_B53(op);
+ 		madr = calc_ea_dst(op);
+ 		dst = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+-		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 4);
++		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 4));
+ 		LOAD_SEGREG(CPU_ES_INDEX, sreg);
+ 		*out = dst;
+ 		return;
+ 	}
+ 	EXCEPTION(UD_EXCEPTION, 0);
+@@ -80,11 +86,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		out = CPU_REG16_B53(op);
+ 		madr = calc_ea_dst(op);
+ 		dst = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
+-		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 2);
++		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 2));
+ 		LOAD_SEGREG(CPU_SS_INDEX, sreg);
+ 		*out = (UINT16)dst;
+ 		return;
+ 	}
+ 	EXCEPTION(UD_EXCEPTION, 0);
+@@ -100,11 +106,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		out = CPU_REG32_B53(op);
+ 		madr = calc_ea_dst(op);
+ 		dst = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+-		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 4);
++		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 4));
+ 		LOAD_SEGREG(CPU_SS_INDEX, sreg);
+ 		*out = dst;
+ 		return;
+ 	}
+ 	EXCEPTION(UD_EXCEPTION, 0);
+@@ -120,11 +126,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		out = CPU_REG16_B53(op);
+ 		madr = calc_ea_dst(op);
+ 		dst = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
+-		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 2);
++		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 2));
+ 		LOAD_SEGREG(CPU_DS_INDEX, sreg);
+ 		*out = (UINT16)dst;
+ 		return;
+ 	}
+ 	EXCEPTION(UD_EXCEPTION, 0);
+@@ -140,11 +146,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		out = CPU_REG32_B53(op);
+ 		madr = calc_ea_dst(op);
+ 		dst = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+-		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 4);
++		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 4));
+ 		LOAD_SEGREG(CPU_DS_INDEX, sreg);
+ 		*out = dst;
+ 		return;
+ 	}
+ 	EXCEPTION(UD_EXCEPTION, 0);
+@@ -160,11 +166,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		out = CPU_REG16_B53(op);
+ 		madr = calc_ea_dst(op);
+ 		dst = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
+-		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 2);
++		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 2));
+ 		LOAD_SEGREG(CPU_FS_INDEX, sreg);
+ 		*out = (UINT16)dst;
+ 		return;
+ 	}
+ 	EXCEPTION(UD_EXCEPTION, 0);
+@@ -180,11 +186,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		out = CPU_REG32_B53(op);
+ 		madr = calc_ea_dst(op);
+ 		dst = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+-		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 4);
++		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 4));
+ 		LOAD_SEGREG(CPU_FS_INDEX, sreg);
+ 		*out = dst;
+ 		return;
+ 	}
+ 	EXCEPTION(UD_EXCEPTION, 0);
+@@ -200,11 +206,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		out = CPU_REG16_B53(op);
+ 		madr = calc_ea_dst(op);
+ 		dst = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
+-		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 2);
++		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 2));
+ 		LOAD_SEGREG(CPU_GS_INDEX, sreg);
+ 		*out = (UINT16)dst;
+ 		return;
+ 	}
+ 	EXCEPTION(UD_EXCEPTION, 0);
+@@ -220,11 +226,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		out = CPU_REG32_B53(op);
+ 		madr = calc_ea_dst(op);
+ 		dst = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+-		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 4);
++		sreg = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 4));
+ 		LOAD_SEGREG(CPU_GS_INDEX, sreg);
+ 		*out = dst;
+ 		return;
+ 	}
+ 	EXCEPTION(UD_EXCEPTION, 0);
+--- a/i386c/ia32/exception.c
++++ b/i386c/ia32/exception.c
+@@ -24,10 +24,14 @@
+  */
+ 
+ #include <compiler.h>
+ #include "cpu.h"
+ #include "ia32.mcr"
++
++#if defined(NP2A_RS)
++#include <rs_real.h>
++#endif
+ 
+ #if defined(__APPLE__) && !defined(SUPPORT_IA32_HAXM) && !defined(SUPPORT_WAB_NPDISP)
+ /* exec_1step_jmpbuf only handles synchronous guest exceptions and
+  * panics on the emulation thread. On Darwin, saving the signal mask
+  * and alternate stack on every CPU time slice takes two system calls. */
+@@ -258,19 +262,32 @@
+ 			VERBOSE(("interrupt: reset HTL in real mode"));
+ 			CPU_EIP++;
+ 			CPU_STAT_HLT = 0;
+ 		}
+ 
++#if defined(NP2A_RS)
++		/* The 386 latches the IVT before a potentially aliasing stack. */
++		const BOOL early_vector = rs_386();
++		if (early_vector) {
++			new_ip = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx);
++			new_cs = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx + 2);
++		}
++#endif
+ 		REGPUSH0(REAL_FLAGREG);
+ 		REGPUSH0(CPU_CS);
+ 		REGPUSH0(CPU_IP);
+ 
+ 		CPU_EFLAG &= ~(T_FLAG | I_FLAG | AC_FLAG | RF_FLAG);
+ 		CPU_TRAP = 0;
+ 
+-		new_ip = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx);
+-		new_cs = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx + 2);
++#if defined(NP2A_RS)
++		if (!early_vector)
++#endif
++		{
++			new_ip = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx);
++			new_cs = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx + 2);
++		}
+ 		LOAD_SEGREG(CPU_CS_INDEX, new_cs);
+ 		CPU_EIP = new_ip;
+ 	} else {
+ 		/* protected mode */
+ 		CPU_WORKCLOCK(200);

@@ -291,6 +291,7 @@ void rs_extended(const RSOp *op)
 {
     if (op->opcode == 0xc4) { vex_or_les(op); return; }
     unsigned sub = rs_octet();
+    if (rs_386() && !rs_386_secondary(sub)) { EXCEPTION(UD_EXCEPTION, 0); }
     if ((op->mode & RS_LOCK) || (sub & 0xfe) == 0xb0 || (sub & 0xfe) == 0xc0 ||
         sub == 0xc7 || sub == 0xa3 || sub == 0xab || sub == 0xb3 || sub == 0xbb || sub == 0xba) {
         rs_rmw(op, sub);
@@ -300,6 +301,7 @@ void rs_extended(const RSOp *op)
         rs_selector32(sub & 8 ? RS_GS : RS_FS, sub & 1);
         return;
     }
+    if (rs_386()) { rs_386_extended(sub); return; }
     if (sub == 0xae) { rs_group15(op, size_override()); return; }
     if (sub == 0x31) { rs_mp_timestamp(false); return; }
     if (sub == 0x01) {

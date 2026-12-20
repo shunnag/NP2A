@@ -128,6 +128,27 @@ static void decoder(void)
     const uint8_t b[] = {0x8b,0x04,0x2d,1,0,0,0};
     assert(rs_decode(&x, b, sizeof(b), 3) == 7 && x.kind == RS_MOV);
     assert(x.seg == RS_DS && x.base == RS_NONE && x.index == RS_BP && x.disp == 1);
+    // Test every SIB encoding for both profiles and all three
+    // displacement forms. A scaled ESP still selects the stack.
+    for (unsigned i = 0; i < 2; ++i)
+        for (unsigned mod = 0; mod < 3; ++mod)
+            for (unsigned sib = 0; sib < 256; ++sib) {
+                uint8_t move[] = {0x8b, (uint8_t)(4 | (mod << 6)), (uint8_t)sib, 1,0,0,0};
+                unsigned mode = 3 | (i ? RS_386 : 0);
+                unsigned base = sib & 7, index = (sib >> 3) & 7, scale = sib >> 6;
+                bool absolute = !mod && base == RS_BP;
+                unsigned bytes = absolute || mod == 2 ? 7 : mod == 1 ? 4 : 3;
+                assert(rs_decode(&x, move, sizeof(move), mode) == bytes);
+                assert(x.kind == RS_MOV && x.disp == (bytes == 3 ? 0 : 1));
+                if (absolute) base = RS_NONE;
+                assert(x.seg == (base == RS_BP || base == RS_SP ? RS_SS : RS_DS));
+                if (index == RS_SP) {
+                    index = i && scale ? base : RS_NONE;
+                    if (index != RS_NONE) base = RS_NONE;
+                }
+                assert(x.base == base && x.index == index);
+                if (index != RS_NONE) assert(x.scale == scale);
+            }
     const uint8_t c[] = {0x66,0x0f,0x8d,0xfe,0xff};
     assert(rs_decode(&x, c, sizeof(c), 3) == 5 && x.kind == RS_JCC);
     assert(x.cc == 13 && x.imm == 0xfffffffe && x.mode == RS_AS32);

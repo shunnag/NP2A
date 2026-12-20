@@ -57,7 +57,7 @@ const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size)
                  (CPU_ADRSMASK & 0x1fffff) == 0x1fffff) n = USE_HIMEM - a;
     }
     uint32_t limit = CPU_STAT_CS_LIMIT;
-    if (limit != UINT16_MAX && !CPU_STAT_PM && !rs_modern()) limit = UINT32_MAX;
+    if (limit != UINT16_MAX && !CPU_STAT_PM && !rs_checked()) limit = UINT32_MAX;
     if (!CPU_STATSAVE.cpu_inst_default.op_32 && limit > 0xffff) limit = 0xffff;
     if (pc > limit) return NULL;
     if (limit - pc < n - 1) n = limit - pc + 1;
@@ -71,7 +71,7 @@ const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size)
 static inline uint32_t fetch(uint32_t pc, unsigned w)
 {
     if ((pc > CPU_STAT_CS_LIMIT || CPU_STAT_CS_LIMIT - pc < w - 1) &&
-        (CPU_STAT_PM || rs_modern())) {
+        (CPU_STAT_PM || rs_checked())) {
         EXCEPTION(GP_EXCEPTION, 0);
         return 0;
     }

@@ -46,10 +46,10 @@ static inline unsigned rs_defaults(void)
 // The default operand size masks a *taken* relative branch, but
 // does not truncate a sequential instruction fetch on a 386+. At
 // FFFF the final byte still retires. The next fetch at 10000 raises
-// #GP with a stacked IP of zero. Keep the older presets unchanged.
+// #GP with a stacked IP of zero. Keep the unchecked presets unchanged.
 static inline uint32_t rs_sequential_mask(unsigned mode)
 {
-    return (mode & RS_OP32) || (!CPU_STAT_PM && rs_modern()) ? UINT32_MAX : UINT16_MAX;
+    return (mode & RS_OP32) || (!CPU_STAT_PM && rs_checked()) ? UINT32_MAX : UINT16_MAX;
 }
 
 static inline void rs_set_context(const RSOp *op, bool resolved)
@@ -226,6 +226,8 @@ static inline void rs_set_if(bool on)
 bool rs_x87(const RSOp *, uint32_t pc);
 bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc);
 void rs_extended(const RSOp *);
+void rs_386_extended(unsigned sub);
+void rs_386_registers(bool pop);
 void rs_selector32(unsigned seg, bool pop);
 bool rs_xmm(const RSOp *, unsigned sub, bool prefix66);
 uint32_t rs_check_linear(unsigned, uint32_t, unsigned, bool write, bool flush);

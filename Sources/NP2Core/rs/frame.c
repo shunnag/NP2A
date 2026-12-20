@@ -38,6 +38,7 @@ static bool registers(unsigned w, unsigned sw, bool pop)
         for (unsigned i = 0; i < 8; ++i) {
             if (7 - i != RS_SP) rs_put(7 - i, w, rs_read(p + i * w, w));
         }
+        if (w > sw && rs_386()) CPU_ESP = rs_read(p + 3 * w, w);
         sp += bytes;
     } else {
         // The saved value is the original SP/ESP, before the first push.
@@ -92,7 +93,9 @@ static bool pop_rm(const RSOp *o, unsigned w, unsigned sw)
         uint32_t offset = rs_offset(o);
         // 8F /0 computes the destination EA *after* incrementing SP.
         // A 16-bit stack may wrap even when the SIB base is ESP.
-        if (o->base == RS_SP) offset += ((sp + w) & rs_mask(sw)) - sp;
+        uint32_t delta = ((sp + w) & rs_mask(sw)) - sp;
+        if (o->base == RS_SP) offset += delta;
+        if (o->index == RS_SP) offset += delta << o->scale; // scaled 386 base
         dst = ram(o->seg, offset, w, true);
         if (!dst) return false;
     }
@@ -143,7 +146,10 @@ static bool far_transfer(const RSOp *o, unsigned w, unsigned sw, uint32_t *next)
         rs_put(RS_SP, sw, sp + 2 * w + o->imm);
     } else {
         if (o->opcode == 0xff) {
-            const uint8_t *p = ram(o->seg, rs_offset(o), w + 2, false);
+            uint32_t offset = rs_offset(o);
+            if ((o->mode & (RS_386 | RS_AS32)) == RS_386 && offset + w > UINT16_MAX)
+                return false;
+            const uint8_t *p = ram(o->seg, offset, w + 2, false);
             if (!p) return false;
             ip = rs_read(p, w);
             cs = rs_read(p + w, 2);

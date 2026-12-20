@@ -32,7 +32,7 @@ static bool region_stack(const RSOp *o)
 bool rs_region_node(const RSBlock *b)
 {
     bool flat = b->plan.path >= RS_FLAT;
-    if (b->mode != (flat ? RS_OP32 | RS_AS32 : 0) ||
+    if ((b->mode & ~RS_386) != (flat ? RS_OP32 | RS_AS32 : 0) ||
         b->plan.path < RS_REAL || b->plan.path > RS_SUPER_WP ||
         !b->plan.count || b->count > RS_MAX_OPS || b->plan.count > b->count || !b->plan.size ||
         b->tag > UINT32_MAX - b->plan.size) return false;

@@ -51,7 +51,7 @@ load_segreg(int idx, UINT16 selector, UINT16 *sregp, descriptor_t *sdp, int exc)
 		/* A real-mode write changes the base, not the effective data
 		 * limit left by the last protected-mode descriptor load. */
 		if (!CPU_STAT_PM && idx != CPU_CS_INDEX && sdp == &CPU_STAT_SREG(idx) &&
-		    SEG_IS_VALID(sdp) && rs_modern()) {
+		    SEG_IS_VALID(sdp) && rs_checked()) {
 			sel.desc.u.seg.limit = sdp->u.seg.limit;
 		}
 #endif

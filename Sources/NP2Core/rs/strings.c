@@ -104,7 +104,7 @@ void rs_string(unsigned opcode, bool step)
     // bulk transfer. The bus handles a single straddling element, so
     // a fault leaves all prior iterations committed, never the next.
     uint32_t src_end = rs_mask(aw), dst_end = src_end;
-    if (!CPU_STAT_PM && rs_modern()) {
+    if (!CPU_STAT_PM && rs_checked()) {
         if (source && src_end > CPU_STAT_SREG(seg).u.seg.limit)
             src_end = CPU_STAT_SREG(seg).u.seg.limit;
         if (!load && dst_end > CPU_STAT_SREG(RS_ES).u.seg.limit)

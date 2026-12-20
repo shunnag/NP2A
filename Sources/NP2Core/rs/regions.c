@@ -18,7 +18,7 @@ static RSRegionCode *entry(uint32_t pc)
 
 typedef struct {
     const RSBlock *node[RS_REGION_NODES];
-    unsigned count, ops;
+    unsigned count, ops, mode;
     uint32_t first, end;
     uint32_t origin, size;
     const uint8_t *bytes;
@@ -30,7 +30,8 @@ static void consider(Graph *g, uint32_t pc)
     uint32_t offset = pc - g->origin;
     if (offset >= g->size || g->count == RS_REGION_NODES) return;
     const RSBlock *b = rs_slot(pc);
-    if (b->tag != pc || b->plan.path != g->path || b->plan.visits < MIN_VISITS || !b->plan.native ||
+    if (b->tag != pc || b->mode != g->mode || b->plan.path != g->path ||
+        b->plan.visits < MIN_VISITS || !b->plan.native ||
         b->plan.generation != rs_host_generation() || !rs_region_node(b) ||
         g->ops + b->plan.count > RS_REGION_OPS) return;
     for (unsigned i = 0; i < g->count; i++) if (g->node[i] == b) return;
@@ -51,7 +52,7 @@ void rs_region_build(RSBlock *head)
     // Graph edges use only the direct slots. A second mapping of
     // the same PC can run its own translation, but cannot be a root.
     if (head != rs_slot(head->tag)) return;
-    Graph g = { .first = head->tag, .path = head->plan.path,
+    Graph g = { .first = head->tag, .path = head->plan.path, .mode = head->mode,
                 .size = RS_LOW_SIZE, .bytes = mem };
     if (rs_paged_path(g.path)) {
         // One live code translation only. No speculative page walk,
@@ -89,6 +90,7 @@ void rs_region_build(RSBlock *head)
     if (!run) return;
     RSRegionCode *e = entry(head->tag);
     e->pc = head->tag;
+    e->mode = head->mode;
     e->generation = rs_host_generation();
     e->graph = region;
     memcpy(e->bytes, g.bytes + (region.low - g.origin), region.span);
@@ -101,7 +103,7 @@ void rs_region_build(RSBlock *head)
 const RSRegionCode *rs_region_cached(const RSBlock *b)
 {
     const RSRegionCode *e = entry(b->tag);
-    if (e->pc != b->tag || e->generation != b->plan.generation ||
+    if (e->pc != b->tag || e->mode != b->mode || e->generation != b->plan.generation ||
         e->graph.path != b->plan.path || !e->run) return NULL;
     return e;
 }
@@ -126,7 +128,7 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
     if (!rs_region_fits(g, CS_BASE) || (x->blocked & g->ram)) return NULL;
     // A region records 16-bit exits only. Use the linked fragment
     // to distinguish a sequential 10000h from a branch to zero.
-    if (g->path == RS_REAL && g->low - CS_BASE == 0x10000u - g->span && rs_modern())
+    if (g->path == RS_REAL && g->low - CS_BASE == 0x10000u - g->span && rs_checked())
         return NULL;
     x->code = code - (b->tag - g->low);
     if (memcmp(x->code, e->bytes, g->span)) {

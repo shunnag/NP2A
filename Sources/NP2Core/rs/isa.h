@@ -26,7 +26,25 @@ enum {
 enum { RS_ES, RS_CS, RS_SS, RS_DS, RS_FS, RS_GS, RS_NO_SEG };
 // For a stack operand, extra is zero for GPRs, 1..6 for ES..GS or 7 for PUSHF.
 enum { RS_STACK_FLAGS = 7 };
-enum { RS_OP32 = 1, RS_AS32 = 2, RS_OVERRIDE = 4, RS_LOCK = 8 };
+enum { RS_OP32 = 1, RS_AS32 = 2, RS_OVERRIDE = 4, RS_LOCK = 8, RS_386 = 16 };
+
+// The same filter runs on a cache miss and on a split bus fetch.
+// Do not accept later extensions (including CPUID, CMOV, RDTSC,
+// BSWAP and multi-byte NOP) just because an interpreter has them.
+static inline bool rs_386_secondary(unsigned b)
+{
+    switch (b) {
+    case 0x00: case 0x01: case 0x02: case 0x03: case 0x06:
+    case 0x20: case 0x21: case 0x22: case 0x23: case 0x24: case 0x26:
+    case 0xa0: case 0xa1: case 0xa3: case 0xa4: case 0xa5:
+    case 0xa8: case 0xa9: case 0xab: case 0xac: case 0xad: case 0xaf:
+    case 0xb2: case 0xb3: case 0xb4: case 0xb5: case 0xb6: case 0xb7:
+    case 0xba: case 0xbb: case 0xbc: case 0xbd: case 0xbe: case 0xbf:
+        return true;
+    default:
+        return b >= 0x80 && b <= 0x9f;
+    }
+}
 enum { RS_CF = 1, RS_PF = 4, RS_AF = 16, RS_ZF = 64, RS_SF = 128 };
 
 typedef struct RSOp {

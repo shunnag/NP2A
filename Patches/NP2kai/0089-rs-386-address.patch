@@ -1,0 +1,80 @@
+Subject: ia32: model no-index SIB scales on the RS 80386 preset
+Upstream-Status: port-specific
+
+What: Scale a present base register, before adding the displacement,
+when the 386 sees index=4 and scale!=0. Keep the base's original segment.
+Do not scale an absolute disp32 or affect the other CPU generations.
+
+Why: Recorded Intel 80386EX instructions depend on this undocumented
+case. The instruction helpers must agree with the RS decoder even on a
+split fetch, a cold mapping or a memory operand outside ordinary RAM.
+
+--- a/i386c/ia32/resolve.c
++++ b/i386c/ia32/resolve.c
+@@ -23,12 +23,15 @@
+  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  */
+ 
+ #include <compiler.h>
+ #include "cpu.h"
+ #include "ia32.mcr"
++#if defined(NP2A_RS)
++#include <rs_real.h>
++#endif
+ 
+ 
+ UINT32 (*calc_ea_dst_tbl[0x100])(void);
+ UINT32 (*calc_ea32_dst_tbl[0x100])(void);
+ 
+ 
+@@ -363,12 +366,16 @@
+ 		dst = 0;	/* compiler happy */
+ 		ia32_panic("ea32_sib: invalid base = %d", base);
+ 		break;
+ 	}
+ 	if (idx != 4)
+ 		dst += CPU_REGS_DWORD(idx) << scale;
++#if defined(NP2A_RS)
++	else if (scale && base != 5 && rs_386())
++		dst <<= scale;
++#endif
+ 	return dst;
+ }
+ 
+ static UINT32
+ ea32_disp32(void)
+ {
+@@ -457,12 +464,16 @@
+ 	case 4: case 5:
+ 		CPU_INST_SEGREG_INDEX = SS_FIX;
+ 		break;
+ 	}
+ 	if (idx != 4)
+ 		adrs += CPU_REGS_DWORD(idx) << scale;
++#if defined(NP2A_RS)
++	else if (scale && rs_386())
++		return (CPU_REGS_DWORD(base) << scale) + adrs;
++#endif
+ 	return CPU_REGS_DWORD(base) + adrs;
+ }
+ 
+ static UINT32
+ ea32_ebp_disp8(void)
+ {
+@@ -555,12 +566,16 @@
+ 	case 4: case 5:
+ 		CPU_INST_SEGREG_INDEX = SS_FIX;
+ 		break;
+ 	}
+ 	if (idx != 4)
+ 		adrs += CPU_REGS_DWORD(idx) << scale;
++#if defined(NP2A_RS)
++	else if (scale && rs_386())
++		return (CPU_REGS_DWORD(base) << scale) + adrs;
++#endif
+ 	return CPU_REGS_DWORD(base) + adrs;
+ }
+ 
+ static UINT32
+ ea32_ebp_disp32(void)
+ {

@@ -58,6 +58,8 @@ static inline unsigned rm(Stream *s, RSOp *op, unsigned m)
             if (index != RS_SP) {
                 op->index = index;
                 op->scale = sib >> 6;
+            } else if (op->mode & RS_386) {
+                op->scale = sib >> 6;
             }
             r = sib & 7;
         }
@@ -71,6 +73,13 @@ static inline unsigned rm(Stream *s, RSOp *op, unsigned m)
         if (r < 4) op->index = RS_SI + (r & 1);
     }
     default_segment(op, (op->base == RS_BP || op->base == RS_SP) ? RS_SS : RS_DS);
+    // On the 386, a non-unit scale with SIB.index=4 scales
+    // a present base. Resolve SS/DS before moving it into the
+    // scaled term, and never multiply a displacement alone.
+    if (op->index == RS_NONE && op->scale) {
+        op->index = op->base;
+        op->base = RS_NONE;
+    }
     if (mod == 1) op->disp = rs_sext(take(s, 1), 1);
     if (mod == 2) op->disp = take(s, op->mode & RS_AS32 ? 4 : 2);
     return RS_MEM;
@@ -126,6 +135,8 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         }
     } else if (b == 0x0f) {
         unsigned second = take(&s, 1);
+        if ((defaults & RS_386) && (!rs_386_secondary(second) || second == 0x01))
+            goto assist;
         if (second == 0x01 && !x.rep) {
             m = take(&s, 1);
             if (m >= 0xc0 || (m & 0x38) != 0x38) goto assist;
