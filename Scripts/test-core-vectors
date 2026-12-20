@@ -456,10 +456,11 @@ def isolate_ports(core):
     path.write_bytes(source)
 
 
-def build(project, options, after):
+def build(project, options, after, *, isolated_driver=None):
     vectors = BENCH["TEST"] / "Vectors"
     if not options.ram_bus:
         return BENCH["build"](project, not after and not options.rs, False, vectors, rs=options.rs and after)
+    driver_dir = isolated_driver or vectors
     manifest = BENCH["prepare_project"](project, False, rs=after)
     core = project / "Sources/NP2Core"
     bus = core / "patched/i386c/cpumem.c"
@@ -469,8 +470,8 @@ def build(project, options, after):
         out.write(b"\n" + (vectors / "ram-bus.inc").read_bytes())
     isolate_ports(core)
     (project / "Bench").mkdir()
-    shutil.copy2(vectors / "main.c", project / "Bench")
-    driver = b"#define NP2A_VECTOR_RAM 1\n" + (vectors / "inspect.c").read_bytes()
+    shutil.copy2(driver_dir / "main.c", project / "Bench")
+    driver = b"#define NP2A_VECTOR_RAM 1\n" + (driver_dir / "inspect.c").read_bytes()
     (core / "port/inspect.c").write_bytes(driver)
     return BENCH["compile_bench"](project, manifest)
 
