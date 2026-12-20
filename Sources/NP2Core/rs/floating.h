@@ -57,6 +57,17 @@ static inline uint32_t rs_fp_prioritize(uint32_t flags, uint32_t csr)
     return (flags & ~(csr >> 7) & 7) ? flags & 7 : flags;
 }
 
+// Predicates 0..7 correspond to the legacy CMP immediate. 8 and 9
+// return the status flags for UCOMI and COMI in the first word.
+enum { RSF_QUIET = 8, RSF_SIGNAL = 9 };
+uint32_t rs_fp_compare(RSFloat *, const RSFloat *, unsigned width,
+                       bool scalar, unsigned predicate, uint32_t csr);
+// A zero format denotes a signed 32-bit integer. Equal floating
+// formats denote ROUND. rc has the low four bits of ROUND's immediate.
+enum { RSF_I32 = 0, RSF_F32 = 4, RSF_F64 = 8, RSF_CURRENT = 4 };
+typedef struct { uint8_t from, to, lanes, rc; } RSConversion;
+uint32_t rs_fp_convert(RSFloat *, const RSFloat *, RSConversion, uint32_t csr);
+
 bool rs_fp_available(void);
 uint32_t rs_fp_soft(RSFloat *dst, const RSFloat *src, unsigned op,
                     unsigned width, bool scalar, uint32_t csr);

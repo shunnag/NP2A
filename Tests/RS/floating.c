@@ -31,6 +31,7 @@ static uint64_t operand(unsigned i, unsigned w)
 }
 
 #if defined(__x86_64__)
+#include "floating-x86.inc"
 static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, bool scalar, uint32_t csr)
 {
     uint32_t saved, out;
@@ -193,6 +194,26 @@ static void known(void)
     assert(rs_fp_soft(&x, &y, RSF_MUL, 4, true, 0x9f80) == 0x30 && !x.d[0]);
 }
 
+static void comparison_status(void)
+{
+    for (unsigned w = 4; w <= 8; w += 4)
+    for (unsigned reverse = 0; reverse < 2; ++reverse)
+    for (unsigned p = 0; p < 10; ++p)
+    for (unsigned i = 0; i < 3; ++i) {
+        RSFloat a = {0}, b = {0};
+        uint64_t x = operand(i == 0 ? 20 : i == 1 ? 18 : 9, w);
+        a.q[0] = reverse ? x : 1;
+        b.q[0] = reverse ? 1 : x;
+        unsigned expected = i == 2 ? RSF_DE :
+            i == 1 || p == 1 || p == 2 || p == 5 || p == 6 || p == 9 ? RSF_IE : 0;
+        assert(rs_fp_compare(&a, &b, w, true, p, RSF_MASKS) == expected);
+        if (i < 2 && p >= 8) assert(a.d[0] == 0x45);
+    }
+    RSFloat a = {.d = {0x7fc00000, 1}}, b = {.d = {1, 0x3f800000}};
+    assert(rs_fp_compare(&a, &b, 4, false, 3, RSF_MASKS) == RSF_DE);
+    assert(a.d[0] == UINT32_MAX && a.d[1] == 0);
+}
+
 int main(int argc, char **argv)
 {
     const unsigned ops[] = {RSF_ADD, RSF_SUB, RSF_MUL, RSF_DIV, RSF_SQRT, RSF_MIN, RSF_MAX};
@@ -202,6 +223,7 @@ int main(int argc, char **argv)
     softfloat_roundingMode = softfloat_round_max;
     known();
     range_faults();
+    comparison_status();
 #if !defined(__x86_64__)
     afp = rs_fp_available();
     if (!afp && getenv("REQUIRE_AFP")) { fputs("FEAT_AFP unavailable\n", stderr); return 1; }
@@ -244,6 +266,8 @@ int main(int argc, char **argv)
 #if !defined(__x86_64__)
     assert(retries && retries < count);
     printf("AFP=%u, base Arm JIT accepted %u, clean retries %u\n", afp, count - retries, retries);
+#else
+    if (more(extra)) return 1;
 #endif
     return errors != 0;
 }

@@ -157,3 +157,87 @@ uint32_t rs_fp_soft(RSFloat *dst, const RSFloat *src, unsigned op,
     softfloat_exceptionFlags = saved_flags;
     return rs_fp_prioritize(flags, csr);
 }
+
+uint32_t rs_fp_compare(RSFloat *dst, const RSFloat *src, unsigned width,
+                       bool scalar, unsigned predicate, uint32_t csr)
+{
+    Format f = width == 4 ? single : dbl;
+    uint32_t flags = 0;
+    bool signalling = predicate < 8 ? ((0x66u >> predicate) & 1) : predicate == RSF_SIGNAL;
+    for (unsigned i = 0; i < (scalar ? 1 : 16 / width); ++i) {
+        uint64_t a = input(width == 4 ? dst->d[i] : dst->q[i], f, csr);
+        uint64_t b = input(width == 4 ? src->d[i] : src->q[i], f, csr);
+        bool unordered = nan_bits(a, f) || nan_bits(b, f);
+        if (unordered) {
+            if (signalling || snan_bits(a, f) || snan_bits(b, f)) flags |= RSF_IE;
+        } else if (subnormal(a, f) || subnormal(b, f)) flags |= RSF_DE;
+        int cmp = compare(a, b, f);
+        if (predicate >= 8) {
+            dst->d[0] = unordered ? 0x45 : cmp < 0 ? 1 : cmp == 0 ? 0x40 : 0;
+            break;
+        }
+        bool result;
+        switch (predicate & 3) {
+        case 0: result = !unordered && cmp == 0; break;
+        case 1: result = !unordered && cmp <  0; break;
+        case 2: result = !unordered && cmp <= 0; break;
+        default: result = unordered; break;
+        }
+        result ^= !!(predicate & 4);
+        if (width == 4) dst->d[i] = result ? UINT32_MAX : 0;
+        else dst->q[i] = result ? UINT64_MAX : 0;
+    }
+    return flags;
+}
+
+uint32_t rs_fp_convert(RSFloat *dst, const RSFloat *src, RSConversion op, uint32_t csr)
+{
+    uint_fast8_t saved_round = softfloat_roundingMode, saved_flags = softfloat_exceptionFlags;
+    unsigned rc = op.rc & RSF_CURRENT ? csr >> 13 : op.rc;
+    softfloat_roundingMode = rounding[rc & 3];
+    uint32_t flags = 0;
+    bool exact = !(op.rc & 8);
+    // Capture sources once. The source and destination may alias and
+    // even use different lane widths.
+    RSFloat in = *src;
+    if (op.lanes == 2 && op.to != RSF_F64) dst->q[1] = 0;
+    for (unsigned i = 0; i < op.lanes; ++i) {
+        Format f = op.from == RSF_F64 ? dbl : single;
+        uint64_t bits = op.from == RSF_F64 ? in.q[i] : in.d[i];
+        if (op.from != RSF_I32) bits = input(bits, f, csr);
+        softfloat_exceptionFlags = 0;
+        sw_float32_t x = {(uint32_t)bits};
+        sw_float64_t y = {bits};
+        uint64_t result;
+        if (op.from == RSF_I32) {
+            int32_t value = (int32_t)(uint32_t)bits;
+            result = op.to == RSF_F32 ? i32_to_f32(value).v : i32_to_f64(value).v;
+        } else if (op.to == RSF_I32) {
+            result = op.from == RSF_F32
+                ? (uint32_t)f32_to_i32(x, softfloat_roundingMode, true)
+                : (uint32_t)f64_to_i32(y, softfloat_roundingMode, true);
+        } else if (op.from == op.to) {
+            result = op.to == RSF_F32
+                ? f32_roundToInt(x, softfloat_roundingMode, exact).v
+                : f64_roundToInt(y, softfloat_roundingMode, exact).v;
+        } else {
+            if (subnormal(bits, f)) flags |= RSF_DE;
+            result = op.to == RSF_F32 ? f64_to_f32(y).v : f32_to_f64(x).v;
+        }
+        if (op.to == RSF_I32) {
+            if (softfloat_exceptionFlags & softfloat_flag_invalid) flags |= RSF_IE;
+            else if (softfloat_exceptionFlags & softfloat_flag_inexact) flags |= RSF_PE;
+        } else {
+            uint32_t lane_flags = finish(&result, op.to == RSF_F32 ? single : dbl, csr);
+            if (op.from == RSF_F64 && op.to == RSF_F32 &&
+                (lane_flags & ~(csr >> 7) & (RSF_OE | RSF_UE)) &&
+                !(significand(bits, dbl) & ((1u << 29) - 1))) lane_flags &= ~RSF_PE;
+            flags |= lane_flags;
+        }
+        if (op.to == RSF_F64) dst->q[i] = result;
+        else dst->d[i] = (uint32_t)result;
+    }
+    softfloat_roundingMode = saved_round;
+    softfloat_exceptionFlags = saved_flags;
+    return rs_fp_prioritize(flags, csr);
+}
