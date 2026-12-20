@@ -51,6 +51,19 @@ static void reference(State *s, unsigned groups, const char *name)
             mem[2] ^= b;
             a = rotate(a, 29);
         }
+    } else if (!strcmp(name, "stream")) {
+        uint32_t page[1024];
+        for (unsigned j = 0; j < 1024; ++j) page[j] = a;
+        result = 0;
+        while (n--) {
+            uint32_t previous = page[result];
+            a = rotate(a + previous, 5);
+            uint32_t tmp = previous ^ b;
+            b ^= a;
+            d = page[result] = tmp + b;
+            result = (result + 37) & 1023;
+        }
+        memcpy(mem, page, 4 * sizeof(*page));
     } else if (!strcmp(name, "sparse")) {
         while (n--) {
             a += mem[0];

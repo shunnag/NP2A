@@ -20,6 +20,9 @@
 #else
     lea ebx, [edx+0x60003]
     mov [edx+0x50000], ebx
+#if defined(MP_MIRROR)
+    mov [edx+0x50004], ebx
+#endif
 #endif
     mov cr3, eax
     mov eax, cr4
@@ -73,7 +76,20 @@ init_job:
 #if defined(FLOATING)
 #include "Work/float.inc"
 #endif
-#if defined(MP_PAGED_WORK)
+#if defined(MP_STREAM)
+    push esi
+    call user_buffer
+    mov edi, esi
+#if defined(MP_CROSS)
+    mov ecx, 2048
+#else
+    mov ecx, 1024
+#endif
+    cld
+    rep stosd
+    xor edi, edi
+    pop esi
+#elif defined(MP_PAGED_WORK)
     push esi
     call user_buffer
     mov [esi], eax
@@ -104,9 +120,15 @@ user_buffer:
     mov esi, 0x800000
 #endif
     ret
+#elif defined(MP_STREAM)
+user_buffer:
+    sub esi, 0x26100
+    shl esi, 7
+    add esi, 0x40000   /* 8 KiB per job */
+    ret
 #endif
 enter:
-#if defined(MP_PAGED_WORK)
+#if defined(MP_PAGED_WORK) || defined(MP_STREAM)
     push esi
     call user_buffer
 #endif
@@ -125,7 +147,31 @@ enter:
 #endif
     jmp kernel
 kernel:
-#if defined(MP_TABLE)
+#if defined(MP_STREAM)
+    /* A changing pointer revisits every word. A second virtual page
+       can map the same physical data. The load must observe the
+       intermediate store before the last write to that word. */
+    add eax, [esi+edi*4]
+    xor [esi+edi*4], ebx
+    rol eax, 5
+#if defined(MP_MIRROR)
+    mov edx, [esi+edi*4+4096]
+#else
+    mov edx, [esi+edi*4]
+#endif
+    xor ebx, eax
+    add edx, ebx
+    mov [esi+edi*4], edx
+#if defined(MP_CROSS)
+    inc edi
+    and edi, 2047
+#else
+    add edi, 37
+    and edi, 1023
+#endif
+    sub ecx, 1
+    jnz kernel
+#elif defined(MP_TABLE)
     /* A common read-only constant in the boot sector, plus a private
        page with two different widths, duplicate addresses and an
        independent register base. All CPUs must see the same table. */
@@ -159,7 +205,7 @@ kernel:
 #else
 #include "Work/loop.inc"
 #endif
-#if defined(MP_OVERLAP) || defined(MP_PAGED_WORK)
+#if defined(MP_OVERLAP) || defined(MP_PAGED_WORK) || defined(MP_STREAM)
     pop esi
 #endif
     cmp dword ptr [esi+48], 0
@@ -186,6 +232,8 @@ complete:
 #if defined(MP_PAGED_WORK)
     cli
     mov dword ptr [0xfee00380], 0
+#endif
+#if defined(MP_PAGED_WORK) || defined(MP_STREAM)
     pushad
     mov edi, esi
     call user_buffer

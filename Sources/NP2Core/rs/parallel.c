@@ -1,7 +1,8 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Coalesce only quanta in which the CPUs cannot observe each other.
-// Workers have a private register file and at most 8 ordinary operands
-// (128 bytes), which may be sparse within their own private page.
+// Workers have a private register file. Invariant accesses need at
+// most eight ordinary operands (128 bytes). A varying address needs
+// a private copy of its entire page and a guard on every iteration.
 // No worker may reenter the emulator, touch the code cache, access
 // the guest bus, take an exception or call into Hypervisor.framework.
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -23,7 +24,9 @@ const RSBlock *rs_backedge[RS_CPUS];
 enum { SCHED_AUTO, SCHED_SERIAL, SCHED_BATCH, SCHED_POOL, SCHED_PARALLEL };
 enum { TAILS = 256 };
 _Static_assert(RS_MAX_MEMORY * 16 <= CPU_PAGE_SIZE, "worker slots must fit");
-static _Alignas(128) uint8_t scratch[RS_CPUS][CPU_PAGE_SIZE];
+enum { PRIVATE_SIZE = RS_MAX_MEMORY * CPU_PAGE_SIZE };
+_Static_assert(PRIVATE_SIZE - 1 <= UINT16_MAX, "worker offsets must fit");
+static _Alignas(128) uint8_t scratch[RS_CPUS][PRIVATE_SIZE];
 static unsigned policy;
 static RSBlock tails[TAILS];
 
@@ -53,7 +56,7 @@ typedef struct {
     unsigned cpu;
     RSNative run;
     RSFlags flags;
-    bool measure;
+    bool measure, stream;
     uint64_t begin_time, end_time;
 } Job;
 
@@ -112,16 +115,45 @@ static void local_windows(Job *j, unsigned first)
     for (unsigned i = first; i < j->block->plan.nmem; ++i) {
         const Access *a = j->data + i;
         uintptr_t ptr = (uintptr_t)(scratch[j->cpu] + a->offset);
-        j->frame.window[i - first] = rs_window(ptr - a->linear, a->linear, 0);
+        unsigned span = j->stream ? CPU_PAGE_SIZE - a->width : 0;
+        j->frame.window[i - first] = rs_window(ptr - a->linear, a->linear, span);
     }
+}
+
+// Multiple linear pages may name the same physical RAM, including
+// read-only and writable views of one page. Borrow each mapping with
+// its own permission first, then share exactly one private image and
+// charge at most one write-back. Never let the JIT see a guest pointer.
+static bool stream_window(Job *j, unsigned i, const CPU_STAT *c,
+                          uint32_t a, unsigned w, bool store)
+{
+    if ((a & CPU_PAGE_MASK) > CPU_PAGE_SIZE - w) return false;
+    uint32_t page = a & ~CPU_PAGE_MASK;
+    uint8_t *host = borrow(j, c, page, CPU_PAGE_SIZE,
+                           store ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
+    if (!host) return false;
+    unsigned offset = i * CPU_PAGE_SIZE;
+    for (unsigned k = 0; k < i; k++) {
+        Access *prior = &j->data[k];
+        if (prior->host == host) {
+            offset = prior->offset;
+            prior->store |= store;
+            store = false;
+            break;
+        }
+        if (overlaps(host, CPU_PAGE_SIZE, prior->host, CPU_PAGE_SIZE)) return false;
+    }
+    if (offset == i * CPU_PAGE_SIZE) memcpy(scratch[j->cpu] + offset, host, CPU_PAGE_SIZE);
+    j->data[i] = (Access){host, page, offset, w, store};
+    return true;
 }
 
 static bool windows(Job *j, const I386STAT *s)
 {
     const RSBlock *b = j->block;
     const RSPlan *p = &b->plan;
+    j->stream = p->nmem && !p->stationary;
     if (!p->nmem) return true;
-    if (!p->stationary) return false;
     RSFrame *f = &j->frame;
     for (unsigned i = 0; i < p->nmem; ++i) {
         const RSOp *o = b->op + p->memory[i];
@@ -136,6 +168,12 @@ static bool windows(Job *j, const I386STAT *s)
         if (o->index < 8) a += f->r[o->index] << o->scale;
         unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
         if (!w || w > 16 || (rs_xmm_aligned(o) && (a & 15))) return false;
+        if (j->stream) {
+            // The general range guard does not imply alignment after
+            // a stride. Keep aligned XMM operations on the serial path.
+            if (rs_xmm_aligned(o) || !stream_window(j, i, &s->cpu_stat, a, w, store)) return false;
+            continue;
+        }
         uint8_t *ptr = borrow(j, &s->cpu_stat, a, w, store ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
         if (!ptr) return false;
 
@@ -186,6 +224,9 @@ static bool suffix_windows(Job *j, const RSBlock *tail)
 // Shared reads cannot observe a partial update. A store must be
 // disjoint from all code (including its own) and every other CPU's
 // actual operands, regardless of linear address and active CR3.
+// A changing address reserves the full physical page even when the
+// loop ultimately touches just one word. An invariant job can still
+// use a disjoint word of an invariant neighbour's page.
 static bool independent(const Job *jobs, unsigned count)
 {
     for (unsigned i = 0; i < count; ++i) {
@@ -193,13 +234,14 @@ static bool independent(const Job *jobs, unsigned count)
         for (unsigned t = 0; t < j->block->plan.nmem; ++t) {
             const Access *a = j->data + t;
             if (!a->store) continue;
+            unsigned width = j->stream ? CPU_PAGE_SIZE : a->width;
             for (unsigned k = 0; k < count; ++k) {
                 const Job *other = jobs + k;
-                if (overlaps(a->host, a->width, other->code, other->block->size)) return false;
+                if (overlaps(a->host, width, other->code, other->block->size)) return false;
                 if (i == k) continue;
                 for (unsigned m = 0; m < other->block->plan.nmem; ++m) {
                     const Access *d = other->data + m;
-                    if (overlaps(a->host, a->width, d->host, d->width)) return false;
+                    if (overlaps(a->host, width, d->host, other->stream ? CPU_PAGE_SIZE : d->width)) return false;
                 }
             }
         }
@@ -339,8 +381,10 @@ static void commit(const Job *j, I386STAT *s)
     }
     for (unsigned i = 0; i < p->nmem; ++i) {
         const Access *a = j->data + i;
-        if (a->store) memcpy(a->host, scratch[j->cpu] + a->offset, a->width);
+        if (a->store) memcpy(a->host, scratch[j->cpu] + a->offset,
+                             j->stream ? CPU_PAGE_SIZE : a->width);
     }
+    rs_runtime.stream_jobs += j->stream;
     rs_runtime.runs++;
     rs_runtime.iterations += f->iterations;
     rs_runtime.memory_runs += !!p->nmem;
@@ -385,10 +429,11 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
         return retry ? attempt(active, n, shorter, false) : 0;
     }
     // The last fraction of a quantum runs on the original scheduler.
-    bool user = true;
+    bool user = true, stream = false;
     for (unsigned i = 0; i < n; ++i) {
         I386STAT *cpu = active[i].cpu;
         if (!cpu->cpu_stat.user_mode || !cpu->cpu_stat.paging) user = false;
+        stream |= jobs[i].stream;
         commit(&jobs[i], cpu);
         int32_t left = jobs[i].frame.budget;
         active[i].ahead = shift ? active[i].ahead + rs_boost_debit(active[i].id, work[i] - left)
@@ -398,6 +443,8 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
     if (shift) rs_boost_check();
     rs_runtime.user_batches += user;
     rs_runtime.user_parallel += user && parallel;
+    rs_runtime.user_stream += user && stream;
+    rs_runtime.user_stream_parallel += user && stream && parallel;
     rs_runtime.batches++;
     rs_runtime.jobs += n;
     return window;

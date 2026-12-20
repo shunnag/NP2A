@@ -53,7 +53,7 @@ def suite(temp, exe, args):
         for n in sorted(set([1] + (args.cpus or [2, 4, 8]))):
             disk = temp / f"{case}.hdm"
             jobs = 8 if args.fixed else n
-            define = ("MP_" if case in ("table", "sparse") else "") + case.upper()
+            define = ("MP_" if case in ("table", "sparse", "stream") else "") + case.upper()
             flags = ["-DMP_WORK", f"-DCPUS={n}", "-D" + define, f"-DGROUPS={args.groups}"]
             if args.fixed:
                 flags.append("-DMP_FIXED")
@@ -87,7 +87,7 @@ def suite(temp, exe, args):
                 if args.show_samples:
                     print("  ms:", " ".join(f"{t:.3f}" for t in samples[key]))
                     print("  RS:", " ".join(k + "=" + str(stats.get(k, 0)) for k in
-                                           ("runs", "iterations", "scalar", "assist", "batches", "parallel", "jobs", "peak")))
+                                           ("runs", "iterations", "scalar", "assist", "batches", "parallel", "jobs", "stream_jobs", "peak")))
 
 
 def main():
@@ -95,8 +95,8 @@ def main():
     p.add_argument("--binary", type=Path)
     p.add_argument("--mode", choices=("auto", "portable", "tso", "hvf"), default="auto")
     p.add_argument("--scheduler", action="append", choices=("serial", "batch", "parallel", "pool", "auto"))
-    p.add_argument("--case", action="append", choices=(*W["CASES"], "table", "sparse"),
-                   help="repeat for multiple kernels. table and sparse are additional SMP memory tests")
+    p.add_argument("--case", action="append", choices=(*W["CASES"], "table", "sparse", "stream"),
+                   help="repeat for multiple kernels. table, sparse and stream are additional SMP memory tests")
     p.add_argument("--cpus", type=int, action="append", choices=(1, 2, 4, 8))
     p.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], metavar="1..1747", default=8)
     p.add_argument("--groups", type=int, default=64)

@@ -101,6 +101,9 @@ void rs_stop(void)
         if (s.polls) fprintf(stderr, "RS polls=%llu\n", s.polls);
         if (s.spins) fprintf(stderr, "RS spins=%llu\n", s.spins);
         if (s.locked) fprintf(stderr, "RS locked=%llu\n", s.locked);
+        if (s.stream_jobs)
+            fprintf(stderr, "RS stream_jobs=%llu user_stream=%llu user_stream_parallel=%llu\n",
+                    s.stream_jobs, s.user_stream, s.user_stream_parallel);
         if (s.batches || s.parallel || s.conflicts)
             fprintf(stderr, "RS batches=%llu parallel=%llu jobs=%llu peak=%u conflicts=%llu "
                     "user_batches=%llu user_parallel=%llu\n", s.batches, s.parallel, s.jobs, s.peak,

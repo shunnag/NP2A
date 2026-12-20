@@ -8,7 +8,8 @@ enum { RS_AUTO, RS_PORTABLE, RS_VM_TSO, RS_VM_ARM, RS_TURBO };
 typedef struct {
     unsigned mode, peak;
     uint64_t spins, barriers, delays, locked, polls;
-    uint64_t batches, parallel, jobs, conflicts, user_batches, user_parallel;
+    uint64_t batches, parallel, jobs, conflicts, user_batches, user_parallel, stream_jobs;
+    uint64_t user_stream, user_stream_parallel;
     bool jit, vm, tso, diagnostics, afp, group;
     uint64_t regions, region_runs, region_blocks, by_path[4];
     uint64_t afp_runs, afp_jit, checked_runs, fp_retries;

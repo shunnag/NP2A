@@ -220,21 +220,36 @@ def state_test(exe, temp, modes, n, frames, multiplier):
         print(f"resume   {mode:8} {n} CPUs: {span} frames match continuous CPU/RAM", flush=True)
 
 
+WORKER_TESTS = {
+    "paged": ["-DRAM", "-DMP_PAGED_WORK"],
+    "sleep": ["-DRAM", "-DMP_PAGED_WORK", "-DMP_SLEEP"],
+    "alias": ["-DRAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"],
+    "table": ["-DMP_TABLE", "-DMP_PAGED_WORK"],
+    "stream": ["-DMP_STREAM", "-DMP_PAGED_WORK"],
+    "mirror": ["-DMP_STREAM", "-DMP_PAGED_WORK", "-DMP_MIRROR"],
+    "cross": ["-DMP_STREAM", "-DMP_CROSS"],
+    "clash": ["-DMP_STREAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"],
+    "sparse": ["-DMP_SPARSE"],
+    "partial": ["-DMP_PARTIAL"],
+    "vectors": ["-DPIXELS", "-DMP_PAGED_WORK"],
+    "floating": ["-DFLOATING", "-DMP_PAGED_WORK"],
+    "shuffle": ["-DSHUFFLE", "-DMP_PAGED_WORK"],
+    "integer": ["-DINTEGER"],
+    "ram": ["-DRAM"],
+    "branch": ["-DBRANCH"],
+    "pixels": ["-DPIXELS"],
+    "skew": ["-DINTEGER", "-DMP_SKEW"],
+    "overlap": ["-DRAM", "-DMP_OVERLAP"],
+}
+
+
 def workers(temp, exe, counts, args):
     peak = 0
-    for name, flags in (("paged", ["-DRAM", "-DMP_PAGED_WORK"]),
-                        ("sleep", ["-DRAM", "-DMP_PAGED_WORK", "-DMP_SLEEP"]),
-                        ("alias", ["-DRAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"]),
-                        ("table", ["-DMP_TABLE", "-DMP_PAGED_WORK"]),
-                        ("sparse", ["-DMP_SPARSE"]), ("partial", ["-DMP_PARTIAL"]),
-                        ("vectors", ["-DPIXELS", "-DMP_PAGED_WORK"]),
-                        ("floating", ["-DFLOATING", "-DMP_PAGED_WORK"]),
-                        ("shuffle", ["-DSHUFFLE", "-DMP_PAGED_WORK"]),
-                        ("integer", ["-DINTEGER"]), ("ram", ["-DRAM"]),
-                        ("branch", ["-DBRANCH"]), ("pixels", ["-DPIXELS"]),
-                        ("skew", ["-DINTEGER", "-DMP_SKEW"]), ("overlap", ["-DRAM", "-DMP_OVERLAP"])):
+    for name, flags in WORKER_TESTS.items():
+        if args.worker_case and name not in args.worker_case:
+            continue
         for n in counts:
-            conflict = name in ("overlap", "alias", "partial")
+            conflict = name in ("overlap", "alias", "partial", "clash")
             disk = temp / (name + ".hdm")
             groups = 8
             disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S",
@@ -269,6 +284,10 @@ def workers(temp, exe, counts, args):
                 # Check that the actual data conflict was seen and no group committed.
                 if conflict:
                     require(stats.get("conflicts", 0) > 0, "data conflict was not detected")
+                if "-DMP_STREAM" in flags:
+                    streamed = stats.get("stream_jobs", 0)
+                    require((streamed > 0) == (not conflict),
+                            f"{name} {scheduler}: unexpected stream_jobs={streamed}")
                 if name == "sleep" and n >= 4:
                     require(stats["jobs"] < tested * n, "no work executed with odd CPUs parked")
                 if scheduler in ("parallel", "pool"):
@@ -286,7 +305,7 @@ def suite(temp, exe, args):
     if any(m in ("hvf", "tso") for m in modes):
         exe = W["admit_vm"](temp, exe)
     frames = max(540, 320 + 2304 // args.multiplier)
-    if args.workers or args.require_overlap or args.require_afp:
+    if args.workers or args.worker_case or args.require_overlap or args.require_afp:
         require(not args.mode and not args.states, "worker test uses the direct JIT only")
         workers(temp, exe, counts, args)
         return
@@ -338,6 +357,8 @@ def main():
     p.add_argument("--states", action="store_true", help="compare resume to uninterrupted execution")
     p.add_argument("--require-afp", action="store_true", help="require Arm FEAT_AFP for the floating-point kernel")
     p.add_argument("--workers", action="store_true", help="check parallel execution against serial traces")
+    p.add_argument("--worker-case", action="append", choices=tuple(WORKER_TESTS),
+                   help="run a specific worker workload (repeatable, implies --workers)")
     p.add_argument("--require-overlap", action="store_true", help="also require simultaneous native calls")
     p.add_argument("--freedos", type=Path)
     p.add_argument("--elks", type=Path)
