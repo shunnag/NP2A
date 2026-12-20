@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Build a PC-98 test disk from a pinned MIT xv6 x86 source zip and boot its SMP kernel.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE). The image includes xv6's LICENSE.
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import struct
+import subprocess
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BOARD = ROOT / "Tests/RS/Xv6"
+REV = "eeb7b415dbcb12cc362d0783e41c3d1f44066b17"
+URL = f"https://codeload.github.com/mit-pdos/xv6-public/zip/{REV}"
+SHA = "ce9191f4c7dea4b011bf6837bf1e93e901c16fe6468c71322d2813ee14de0c3a"
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+S = runpy.run_path(str(ROOT / "Scripts/test-rs-smp"))
+require = S["require"]
+
+
+def unpack(src, dest):
+    if hashlib.sha256(src.read_bytes()).hexdigest() != SHA:
+        raise SystemExit("Expected official xv6 x86 archive " + URL + " (SHA-256 " + SHA + ")")
+    dest.mkdir()
+    with zipfile.ZipFile(src) as z:
+        for f in z.namelist():
+            if Path(f).parent == Path("xv6-public-" + REV):
+                (dest / Path(f).name).write_bytes(z.read(f))
+
+
+def change(path, old, new):
+    raw = path.read_text()
+    if raw.count(old) != 1:
+        raise SystemExit("Unexpected source in " + path.name + ": " + old)
+    path.write_text(raw.replace(old, new))
+
+
+def board(p):
+    # Use the original memide, kernel paging, MP search, AP trampoline,
+    # scheduler, trap return, filesystem, init, shell and user ABI.
+    change(p / "param.h", "FSSIZE       1000", "FSSIZE       384")
+    change(p / "memlayout.h", "0xE000000", "0x400000")
+    # The PC-98 does not populate the AT BIOS Data Area at 0040:0013.
+    # Keep xv6's BIOS ROM scan, MP parsing and CPU discovery intact.
+    mp = p / "mp.c"
+    raw = mp.read_text()
+    change(mp, raw[raw.index("  uchar *bda;"):raw.index("  return mpsearch1(0xF0000,")], "")
+    # PC-98 has no AT CMOS shutdown byte. INIT/SIPI is unchanged.
+    lapic = p / "lapic.c"
+    raw = lapic.read_text()
+    change(lapic, raw[raw.index("  ushort *wrv;"):raw.index('  // "Universal startup algorithm."')], "")
+    change(lapic, "lapicw(TICR, 10000000)", "lapicw(TICR, 250000)")
+    console = p / "console.c"
+    raw = console.read_text()
+    change(console, raw[raw.index("#define CRTPORT"):raw.index("void\nconsputc(int c)")],
+           "extern void pc98putc(int);\n\n")
+    change(console, "cgaputc(c);", "pc98putc(c);")
+    # Count entries only. Leave the OS responsible for scheduling and
+    # starting APs. A syscall can be preempted so pin this short sample.
+    change(p / "trap.c", "  if(tf->trapno == T_SYSCALL){", """
+  if (tf->trapno == T_SYSCALL || tf->trapno == T_IRQ0 + IRQ_TIMER) {
+    pushcli();
+    volatile uint *counts = P2V(0x19100 + 16 * lapicid());
+    if (tf->trapno == T_SYSCALL && (tf->cs & 3) == DPL_USER) counts[0]++;
+    if (tf->trapno == T_IRQ0 + IRQ_TIMER) {
+      counts[1]++;
+      if ((tf->cs & 3) == DPL_USER) counts[2]++;
+    }
+    popcli();
+  }
+  if(tf->trapno == T_SYSCALL){""")
+    for f in ("pc98.c", "smp.c"):
+        shutil.copyfile(BOARD / f, p / f)
+
+
+def lld():
+    if os.getenv("LD_LLD"):
+        return [os.environ["LD_LLD"]]
+    if shutil.which("ld.lld"):
+        return ["ld.lld"]
+    if shutil.which("rustc"):
+        root = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+        for path in root.glob("lib/rustlib/*/bin/rust-lld"):
+            return [str(path), "-flavor", "gnu"]
+    raise SystemExit("xv6 needs an ELF linker. Set LD_LLD to ld.lld or use a toolchain with rust-lld.")
+
+
+def flat_kernel(path):
+    elf = path.read_bytes()
+    require(elf[:6] == b"\x7fELF\x01\x01", "Expected little-endian ELF32")
+    entry, table = struct.unpack_from("<II", elf, 24)
+    size, count = struct.unpack_from("<HH", elf, 42)
+    data = bytearray()
+    for i in range(count):
+        kind, offset, _, physical, filesz, memsz = struct.unpack_from("<6I", elf, table + i * size)
+        if kind != 1 or not memsz:
+            continue
+        start = physical - 0x100000
+        end = start + memsz
+        if start < 0 or filesz > memsz or end > 0x70000 or offset + filesz > len(elf):
+            raise SystemExit(f"Invalid kernel load segment {physical:x}+{memsz:x}")
+        data.extend(bytes(max(0, end-len(data))))
+        data[start:start+filesz] = elf[offset:offset+filesz]
+    if not 0x100000 <= entry < 0x100000 + len(data):
+        raise SystemExit(f"Invalid kernel entry {entry:x}")
+    return entry, data
+
+
+def image(p):
+    cc = ["xcrun", "clang", "-target", "i386-none-elf", "-ffreestanding", "-fno-stack-protector",
+          "-fno-pic", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-fno-omit-frame-pointer",
+          "-fcommon", "-Wno-gnu-designator", "-mstack-alignment=4", "-mno-sse", "-mno-mmx", "-O2", "-nostdinc", "-I.", "-c"]
+    ld = lld() + ["-m", "elf_i386", "--image-base=0"]
+
+    def run(cmd):
+        subprocess.run(cmd, cwd=p, check=True, timeout=90)
+
+    with (p / "vectors.S").open("wb") as f:
+        subprocess.run(["/usr/bin/perl", "vectors.pl"], cwd=p, check=True, stdout=f)
+    run(["xcrun", "clang", "-O2", "-o", "mkfs", "mkfs.c"])
+    kernel = ("entry bio console exec file fs ioapic kalloc lapic log main mp pc98 pipe proc "
+              "sleeplock spinlock string swtch syscall sysfile sysproc trapasm trap vectors vm memide").split()
+    progs = "init sh ls cat echo wc smp".split()
+    lib = "ulib usys printf umalloc".split()
+    names = kernel + progs + lib + ["initcode", "entryother"]
+    run(cc + [n + (".S" if (p/(n+".S")).exists() else ".c") for n in names])
+    for f, address in (("initcode", "0"), ("entryother", "0x7000")):
+        run(ld + ["-Ttext", address, "--oformat=binary", f+".o", "-o", f])
+    # The original user ABI expects one page-aligned image starting at 0.
+    (p / "user.ld").write_text("""ENTRY(main)
+PHDRS { program PT_LOAD FLAGS(7); }
+SECTIONS {
+ . = 0;
+ .text : { *(.text*) } :program
+ .rodata : { *(.rodata*) } :program
+ .data : { *(.data*) } :program
+ .bss : { *(.bss*) *(COMMON) } :program
+ /DISCARD/ : { *(.eh_frame .note* .comment) }
+}
+""")
+    for f in progs:
+        run(ld + ["-T", "user.ld", "-s", "-o", "_"+f, f+".o"] + [n+".o" for n in lib])
+    run(["./mkfs", "fs.img", "LICENSE"] + ["_"+f for f in progs])
+    with (p / "embedded.S").open("w") as f:
+        f.write(".data\n")
+        for name in ("initcode", "entryother", "fs.img"):
+            symbol = "_binary_" + name.replace(".", "_")
+            f.write(f'.globl {symbol}_start,{symbol}_size\n{symbol}_start:\n.incbin "{name}"\n')
+            f.write(f'.set {symbol}_size, . - {symbol}_start\n')
+    run(cc + ["embedded.S"])
+    run(ld + ["-T", "kernel.ld", "-o", "kernel"] + [f+".o" for f in kernel] + ["embedded.o"])
+    entry, data = flat_kernel(p / "kernel")
+    sectors = (len(data)+1023) // 1024
+    code = B["assemble"](BOARD / "boot.S", [f"-DKERNEL_ENTRY=0x{entry:x}", f"-DSECTORS={sectors}"])
+    print(f"xv6 {REV[:10]}: entry 0x{entry:x}, {sectors} sectors incl. BSS", flush=True)
+    return code[:1024] + data + bytes(len(code)-1024-len(data))
+
+
+def check(ram, stats, n, mode, frames):
+    magic, sectors, error, state, length = struct.unpack_from("<IHBBI", ram, 0x19000)
+    text = ram[0x1a000:0x1c000][:length].decode(errors="replace")
+    context = f"{mode} {n} CPU(s), {frames} frames, disk={sectors}/{error}/{state}\n{text}"
+    require(magic == 0x78869821 and state == 2 and error == 0 and 1 < sectors < 449 and
+            0 < length < 8192, "boot failed: " + context)
+    require(stats["online"] == (1 << n) - 1 and stats["starts"] == n-1 and
+            stats["ipis"] == 4*(n-1)+n, "MP startup or IPI count failed: " + context)
+    cpus = [int(x) for x in re.findall(r"^cpu(\d+): starting \1$", text, re.MULTILINE)]
+    require(sorted(cpus) == list(range(n)), "missing or duplicate CPU: " + context)
+    msg = "RS OK 16 children, 16 KiB each, pipe and file OK"
+    require(text.endswith(f"init: starting sh\n$ smp\n{msg}\n$ ") and
+            not any(s in text for s in ("panic:", "RS FAIL", "kill proc", "unexpected")),
+            "shell or user program failed: " + context)
+    # Confirm that the actual PC-98 display also shows the result.
+    require(msg.encode() in ram[0xa0000:0xa0fa0:2], "missing text VRAM: " + context)
+    samples = [struct.unpack_from("<3I", ram, 0x19100+16*i) for i in range(8)]
+    require(not any(any(t) for t in samples[n:]), "a non-existent CPU took a trap")
+    calls, ticks, user = zip(*samples[:n])
+    require(min(calls) and sum(calls) >= 200 and min(ticks) and sum(user) and
+            all(a >= b for a, b in zip(ticks, user)),
+            f"no user activity or timers: {samples}\n{context}")
+    print(f"{mode:9} {n} CPUs: {frames} frames, {stats['starts']} AP starts, "
+          f"syscalls={calls} timers={ticks} user timers={user}, {msg}", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, epilog=f"Source: {URL}  SHA-256: {SHA}")
+    parser.add_argument("--source", required=True, type=Path, help="pinned xv6-public zip from MIT PDOS")
+    parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
+    parser.add_argument("--cpus", type=int, choices=(2, 4, 8), action="append")
+    parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
+    parser.add_argument("--multiplier", type=int, choices=range(1, 97), default=8, metavar="1..96")
+    parser.add_argument("--write-disk", type=Path, help="also write a new read-only guest test image")
+    args = parser.parse_args()
+    modes = args.mode or ["auto", "portable"]
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-xv6-") as tmp:
+        t = Path(tmp)
+        p = t / "src"
+        unpack(args.source, p)
+        board(p)
+        disk = t / "xv6.hdm"
+        disk.write_bytes(image(p))
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+            exe = B["build"](t / "bench", False, False, rs=True)
+        if any(m in ("hvf", "tso") for m in modes):
+            exe = S["W"]["admit_vm"](t, exe)
+        limit = max(900, 360 + 6800 // args.multiplier)
+        for n in args.cpus or (2, 4, 8):
+            previous = None
+            for mode in modes:
+                trace, ram, stats = S["boot"](exe, t, mode, n, disk, limit,
+                                              args.multiplier, action="xv6")
+                check(ram, stats, n, mode, len(trace)-1)
+                require(previous is None or previous == trace, f"{mode} vs {modes[0]}: frame mismatch")
+                previous = trace
+        if args.write_disk:
+            with args.write_disk.open("xb") as out:
+                out.write(disk.read_bytes())
+            print(f"Wrote {args.write_disk} with the original LICENSE in the guest root")
+
+
+if __name__ == "__main__":
+    main()

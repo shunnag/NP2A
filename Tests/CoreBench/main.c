@@ -151,6 +151,32 @@ static int fixed_work(const np2a_core_api *api, unsigned groups, int pixels, boo
 	return 1;
 }
 
+/* Wait for the real shell prompt, then type "smp" via the PC-98
+ * keyboard. All other evidence comes from the read-only transcript
+ * and per-processor trap counters, inspected by test-rs-xv6. */
+static int xv6_input(const np2a_core_api *api, int frame, int *first)
+{
+	uint32_t meta[3];
+	CHECK(api->debug_read_memory(0x19000, meta, sizeof(meta)));
+	if (meta[0] != 0x78869821) return 0;
+	if ((meta[1] >> 24) == 255 || meta[2] >= 8192) return -1;
+	char line[8192];
+	CHECK(api->debug_read_memory(0x1a000, line, meta[2]));
+	line[meta[2]] = 0;
+	if (strstr(line, "panic:") || strstr(line, "RS FAIL") || strstr(line, "kill proc")) return -1;
+	if (meta[2] >= 2 && !strcmp(line + meta[2] - 2, "$ ")) {
+		if (strstr(line, "RS OK 16 children")) return 1;
+		if (*first < 0) *first = frame;
+	}
+	static const uint8_t keys[] = {0x1e, 0x2f, 0x19, 0x1c};
+	int t = frame - *first;
+	if (*first >= 0 && t >= 0 && t / 6 < (int)sizeof(keys)) {
+		if (!(t % 6)) api->key_down(keys[t / 6]);
+		if (t % 6 == 2) api->key_up(keys[t / 6]);
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	/* core, directory, disk, mode, warmup, frames, multiplier, rate, [state] */
@@ -162,6 +188,8 @@ int main(int argc, char **argv)
 	if ((!strcmp(mode, "save") || !strcmp(mode, "resume")) && argc != 10) return 2;
 	int warmup = atoi(argv[5]), frames = atoi(argv[6]);
 	bool timed = !strcmp(mode, "time");
+	bool xv6 = ia32 && !strcmp(mode, "xv6");
+	int shell_frame = -1;
 	bool scsi = strstr(argv[3], "/scsi.hdi") != NULL;
 	bool hard_disk = scsi || strstr(argv[3], "/hdd.hdi");
 	bool dos = hard_disk || strstr(argv[3], "/freedos.hdm");
@@ -264,6 +292,7 @@ int main(int argc, char **argv)
 			started = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
 		}
 		if (dos) dos_input(api, i, hard_disk);
+		if (xv6 && xv6_input(api, i, &shell_frame)) break;
 		if (application) {
 			int cpu_mode = probe_ia32_dos_mode();
 			vm86 += cpu_mode == 1;
@@ -320,7 +349,7 @@ int main(int argc, char **argv)
 		}
 		if (check_system(api, dos, hard_disk, application, progress)) return 1;
 	} else {
-		CHECK(api->debug_read_memory(0x26000, progress, sizeof(progress)));
+		CHECK(api->debug_read_memory(xv6 ? 0x19000 : 0x26000, progress, sizeof(progress)));
 	}
 	if ((!system_disk && !progress[0]) || (!samples && (!timed || frames >= 60))) {
 		fprintf(stderr, "Guest did not make progress or produced no audio frames\n");
@@ -389,7 +418,7 @@ int main(int argc, char **argv)
 		       (unsigned long long)api->emulated_time_ns(), progress[0]);
 	} else {
 		probe(-1);
-		if (!strcmp(mode, "physical") || (cpus && argc == 10)) probe(-2);
+		if (xv6 || !strcmp(mode, "physical") || (cpus && argc == 10)) probe(-2);
 		if (!strcmp(mode, "save")) CHECK(api->state_save(argv[9]));
 	}
 	api->terminate();

@@ -62,7 +62,8 @@ def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)",
             f"{disk.name} {mode} {n} CPUs: failed ({p.returncode})\n{err[-2048:]}")
     trace = p.stdout[:-RAM_SIZE].splitlines()
     ram = p.stdout[-RAM_SIZE:]
-    require(len(trace) == frames+1 and trace[-1].split()[:2] ==
+    valid_length = 1 < len(trace) <= frames+1 if action == "xv6" else len(trace) == frames+1
+    require(valid_length and trace[-1].split()[:2] ==
             [b"memory", f"{zlib.crc32(ram):08x}".encode()], "truncated trace")
     s = {k: int(v) for k, v in re.findall(r"([a-z_]+)=(\d+)", err)}
     actual = restore if restore else n if preset == "RS (IA-32)" else 1
