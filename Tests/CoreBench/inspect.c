@@ -1405,6 +1405,20 @@ __attribute__((visibility("default"))) void probe_ia32_links(int samples)
 		CPU_AH = i & 2 ? 0x4b : 0x43;
 		memcpy(initial + CPU_EIP, bytes, sizeof(bytes));
 		initial[CPU_EIP + 53] = i & 4 ? 0xfd : 0xfc;
+		if (i & 8) {
+			/* Detour via a register or a CS-relative table entry. */
+			CPU_BP = CPU_EIP + 32;
+			initial[CPU_EIP + 5] = 14;
+			if (i & 16) {
+				UINT8 via[] = {0x2e,0xff,0x26,0,0x18};
+				memcpy(initial + CPU_EIP + 21, via, sizeof(via));
+				UINT16 target = CPU_BP;
+				memcpy(initial + 0x1800, &target, 2);
+			} else {
+				initial[CPU_EIP + 21] = 0xff;
+				initial[CPU_EIP + 22] = 0xe5;
+			}
+		}
 		I386STAT entry = CPU_STATSAVE;
 		for (int j = 0; j < 12; ++j) {
 			CPU_STATSAVE = entry;

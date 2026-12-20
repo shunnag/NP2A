@@ -174,6 +174,16 @@ static bool compile(RSBlock *b)
     RSCode code;
     if (!rs_lower_mode(b, &code, b->plan.video) || (b->plan.count < 4 && !b->plan.loop)) {
         if (CPU_STAT_PM || !rs_lower_real(b, &code)) return false;
+    } else if (!CPU_STAT_PM && !b->mode && !b->plan.loop && !b->plan.conditional &&
+               !b->plan.video && !b->plan.bank && b->plan.nmem &&
+               b->op[b->plan.count - 1].kind >= RS_JMP) {
+        // A short fragment leading out of a subroutine is likely to
+        // run between other real-mode fragments. Keep the same ABI.
+        RSCode alternative;
+        if (rs_lower_real(b, &alternative)) {
+            code.bytes = alternative.bytes;
+            memcpy(code.words, alternative.words, code.bytes);
+        }
     }
     RSPlan *p = &b->plan;
     p->native = rs_host_publish(code.words, code.bytes);

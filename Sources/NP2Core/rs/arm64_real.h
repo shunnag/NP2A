@@ -26,7 +26,7 @@ static bool real_supported(const RSOp *o, const RSProgress *prior)
                (!prior->writer && !prior->direction));
     if (k == RS_POP) return o->width == 2 && o->dst != RS_SP;
     if (k == RS_POPF) return o->width == 2;
-    return k >= RS_CALL && k <= RS_JCXZ && !(o->mode & RS_OP32);
+    return k >= RS_CALL && k <= RS_INDIRECT && !(o->mode & RS_OP32);
 }
 
 static void guard_branch(Emit *e, SideExit *side, unsigned cond)
@@ -118,6 +118,14 @@ static void real_op(Emit *e, const RSBlock *block, unsigned i, SideExit *side, R
     unsigned k = o->kind;
     out->size += o->len;
     out->count++;
+    if (k == RS_INDIRECT) {
+        if (o->src == RS_MEM) {
+            address(e, o);
+            low_pointer(e, block, side, o->seg, 2, false);
+            access_reg(e, false, 2, a, ptr, 0);
+        } else extract(e, a, o->src + 1, 0, 16, false);
+        return;
+    }
     if (k >= RS_JMP) return; // branch resolved after flags in the host
     if (k == RS_PUSH || k == RS_POP || k == RS_CALL || k == RS_RET || k == RS_POPF) {
         real_stack(e, block, o, side, out);
@@ -181,10 +189,9 @@ bool rs_lower_real(RSBlock *block, RSCode *out)
         clocks += o->cycles;
         if (o->kind >= RS_CALL) break;
     }
-    if (pos.count < 2) return false;
-    if (pos.count == 2 && block->op[1].kind != RS_RET && block->op[1].kind != RS_POPF)
-        return false;
+    if (!pos.count) return false;
     const RSOp *last = &block->op[pos.count - 1];
+    if (pos.count < 3 && last->kind < RS_CALL) return false;
     add(e, budget, budget, -(int)clocks);
     imm(e, iterations, rs_pack(pos));
     unsigned done = e->n;

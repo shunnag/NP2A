@@ -53,8 +53,8 @@ bool rs_real_execute(const RSBlock *b, uint32_t pc)
         prev = pc + stop.size - o->len;
         pc = (uint16_t)(pc + stop.size);
         if (o->kind == RS_CALL) pc = (uint16_t)(pc + o->imm);
-        if (o->kind == RS_RET) pc = s->taken;
-        if (o->kind >= RS_JMP) {
+        if (o->kind == RS_RET || o->kind == RS_INDIRECT) pc = s->taken;
+        else if (o->kind >= RS_JMP) {
             uint32_t cmask = o->mode & RS_AS32 ? UINT32_MAX : UINT16_MAX;
             uint32_t cx = s->r[RS_CX] & cmask;
             bool take = o->kind == RS_JMP || (o->kind == RS_JCC && rs_condition(o->cc, f))
