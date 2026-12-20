@@ -6,6 +6,32 @@
 #ifndef NP2A_RS_REGION_EDGE_H
 #define NP2A_RS_REGION_EDGE_H
 #include "region.h"
+#include <string.h>
+
+// Same layout as the direct lookup emitted by page_pointer. Only the
+// tag and private host pointer are visible to a region. Never place a
+// borrowed RAM pointer, a device mapping or a page walk in this table.
+typedef struct {
+    uint32_t tag, reserved;
+    uint8_t *host;
+    uint32_t unused[2];
+} RSEdgePage;
+_Static_assert(sizeof(RSEdgePage) == 24 && offsetof(RSEdgePage, host) == 8, "DTLB view");
+
+static inline uint8_t *rs_edge_address(const RSRegion *g, const RSChain *x,
+                                       uint32_t a, unsigned width, bool store)
+{
+    if (!x->ram || g->path < RS_USER) return NULL;
+    const RSEdgePage *pages = x->ram;
+    const RSEdgePage *p = &pages[(a >> 12) & RS_TLB_MASK];
+    unsigned key = rs_page_key(g->path, store), offset = a & 4095;
+    if ((p->tag ^ a) >= 4096 || !(p->tag & (1u << rs_direct_bit(key))) ||
+        offset > 4096 - width || (store && width == 1 && offset == 0x457)) return NULL;
+    // Physical overlap with code was ruled out before dispatch for
+    // every byte of any page that was granted write permission.
+    return p->host + offset;
+}
+
 
 typedef struct {
     uint32_t pc, prev;
@@ -29,7 +55,7 @@ static inline void rs_edge_put(RSFrame *s, unsigned reg, unsigned w, uint32_t va
 // Only the non-stack subset admitted by rs_region_node in 32-bit
 // protected mode. All arithmetic and branch conditions use the same
 // functions as the interpreter. A miss discards the private frame.
-static inline bool rs_edge_step(const RSOp *o, RSChain *x, RSEdge *e)
+static inline bool rs_edge_step(const RSRegion *g, const RSOp *o, RSChain *x, RSEdge *e)
 {
     RSFrame *s = &x->frame;
     unsigned k = o->kind, w = o->width;
@@ -44,11 +70,18 @@ static inline bool rs_edge_step(const RSOp *o, RSChain *x, RSEdge *e)
         }
         if (k == RS_LOOP) rs_edge_put(s, RS_CX, aw, cx - 1);
     } else if (k != RS_NOP) {
-        if ((k > RS_SET && !(k >= RS_SHL && k <= RS_SAR)) || rs_memory(o) || o->dst >= 8)
-            return false;
+        if ((k > RS_SET && !(k >= RS_SHL && k <= RS_SAR)) || o->dst > RS_MEM) return false;
         unsigned sw = rs_src_width(o);
-        uint32_t a = rs_edge_get(s, o->dst, w);
-        uint32_t b = o->src < 8 ? rs_edge_get(s, o->src, sw) : o->imm;
+        uint8_t *p = NULL;
+        uint32_t data = 0;
+        if (rs_memory(o)) {
+            unsigned width = o->src == RS_MEM ? sw : w;
+            p = rs_edge_address(g, x, rs_frame_offset(s, o), width, rs_stores(o));
+            if (!p) return false;
+            memcpy(&data, p, width);
+        }
+        uint32_t a = o->dst == RS_MEM ? data : rs_edge_get(s, o->dst, w);
+        uint32_t b = o->src == RS_MEM ? data : o->src < 8 ? rs_edge_get(s, o->src, sw) : o->imm;
         uint32_t r;
         if (rs_is_shift(k)) {
             if (o->src == RS_CX) cost += b & 31;
@@ -62,7 +95,8 @@ static inline bool rs_edge_step(const RSOp *o, RSChain *x, RSEdge *e)
         else if (k == RS_CMOV) r = rs_condition(o->cc, e->flags) ? b : a;
         else if (k == RS_SET) r = rs_condition(o->cc, e->flags);
         else r = rs_alu(k, w, a, b, &e->flags);
-        if (k != RS_CMP && k != RS_TEST) rs_edge_put(s, o->dst, w, r);
+        if (rs_stores(o)) memcpy(p, &r, w);
+        else if (k != RS_CMP && k != RS_TEST) rs_edge_put(s, o->dst, w, r);
     }
     s->budget -= (int32_t)cost;
     e->prev = e->pc;
@@ -73,7 +107,7 @@ static inline bool rs_edge_step(const RSOp *o, RSChain *x, RSEdge *e)
 
 static inline bool rs_walk_edge(const RSRegion *g, RSChain *x, RSEdge *e, bool prefix)
 {
-    if (g->path < RS_FLAT || g->padding || g->ram) return false;
+    if (g->path < RS_FLAT || g->padding || (g->ram && g->path == RS_FLAT)) return false;
     uint32_t head = g->low + g->offset[1];
     unsigned id = 1, left = 96;
     while (prefix ? e->pc != head : x->frame.budget > 0) {
@@ -84,7 +118,7 @@ static inline bool rs_walk_edge(const RSRegion *g, RSChain *x, RSEdge *e, bool p
             for (id = 1; id <= g->count && g->offset[id] != offset; id++) {}
             if (id > g->count) return false;
         }
-        if (!rs_edge_step(&g->op[id++], x, e)) return false;
+        if (!rs_edge_step(g, &g->op[id++], x, e)) return false;
     }
     return true;
 }

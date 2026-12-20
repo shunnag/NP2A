@@ -223,6 +223,12 @@ def state_test(exe, temp, modes, n, frames, multiplier):
 WORKER_TESTS = {
     "graph": ["-DMP_GRAPH"],
     "pg-graph": ["-DMP_GRAPH", "-DMP_PAGED_WORK"],
+    "tree": ["-DMP_GRAPH", "-DMP_TREE", "-DMP_PAGED_WORK"],
+    "tree-mix": ["-DMP_GRAPH", "-DMP_TREE", "-DMP_PAGED_WORK", "-DMP_MIXED"],
+    "tree-code": ["-DMP_GRAPH", "-DMP_TREE", "-DMP_PAGED_WORK", "-DMP_CODE"],
+    "tree-mirror": ["-DMP_GRAPH", "-DMP_TREE", "-DMP_PAGED_WORK", "-DMP_MIRROR"],
+    "tree-alias": ["-DMP_GRAPH", "-DMP_TREE", "-DMP_PAGED_WORK", "-DMP_ALIAS"],
+    "tree-edge": ["-DMP_GRAPH", "-DMP_PAGED_WORK", "-DMP_EDGE", "-DMP_STREAM", "-DMP_CROSS"],
     "paged": ["-DRAM", "-DMP_PAGED_WORK"],
     "sleep": ["-DRAM", "-DMP_PAGED_WORK", "-DMP_SLEEP"],
     "alias": ["-DRAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"],
@@ -253,7 +259,7 @@ def workers(temp, exe, counts, args):
         if args.worker_case and name not in args.worker_case:
             continue
         for n in counts:
-            conflict = name in ("overlap", "alias", "partial", "clash")
+            conflict = name in ("overlap", "alias", "partial", "clash", "tree-alias", "tree-code")
             disk = temp / (name + ".hdm")
             groups = 8
             disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S",
@@ -288,11 +294,13 @@ def workers(temp, exe, counts, args):
                 # Check that the actual data conflict was seen and no group committed.
                 if conflict:
                     require(stats.get("conflicts", 0) > 0, "data conflict was not detected")
-                if "-DMP_GRAPH" in flags:
+                if "-DMP_GRAPH" in flags and not conflict:
                     require(stats.get("graph_jobs", 0) > 0, f"{name} {scheduler}: no committed graph")
+                    if name == "tree-mix":
+                        require(stats["graph_jobs"] < stats["jobs"], "missing ordinary loop")
                     if scheduler in ("parallel", "pool"):
                         require(stats.get("graph_parallel", 0) > 0, "no concurrent graph")
-                if "-DMP_STREAM" in flags:
+                if "-DMP_STREAM" in flags or "-DMP_TREE" in flags:
                     streamed = stats.get("stream_jobs", 0)
                     require((streamed > 0) == (not conflict),
                             f"{name} {scheduler}: unexpected stream_jobs={streamed}")

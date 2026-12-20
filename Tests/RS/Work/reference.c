@@ -43,7 +43,7 @@ static void reference(State *s, unsigned groups, const char *name)
             mem[1] += a;
             mem[3] = d;
         }
-    } else if (!strcmp(name, "graph")) {
+    } else if (!strcmp(name, "graph") || !strcmp(name, "tree")) {
         while (n--) {
             a = (a + b) ^ d;
             if (a >> 31) {
@@ -60,6 +60,10 @@ static void reference(State *s, unsigned groups, const char *name)
             }
             d += a;
             b ^= result;
+        }
+        if (!strcmp(name, "tree")) {
+            mem[1] = b;
+            mem[2] = d;
         }
     } else if (!strcmp(name, "table")) {
         while (n--) {

@@ -15,7 +15,7 @@ static RSRegion g;
 static RSCode code;
 static uint8_t reference[RS_LOW_SIZE], actual[RS_LOW_SIZE];
 static uint32_t seed = 0x9821babe;
-static unsigned worker_steps;
+static unsigned worker_steps, worker_ram, worker_denied;
 static unsigned edges, reads, writes, guards, split, skipped, loops, deadlines, saved, bypass;
 
 static uint32_t random32(void)
@@ -279,6 +279,12 @@ static bool execute(const RSOp *o, RSFrame *s, RSFlags *f, uint32_t *pc, RSChain
     return true;
 }
 
+// Exercise each paged memory access on a private, single-page
+// image as well. The reference uses the original permission flags.
+// The repair path only sees a direct tag and the private address.
+static RSEdgePage edge_table[RS_TLB_COUNT];
+static uint8_t edge_page[4096];
+
 static const RSOp *scalar(unsigned n, RSFrame *s, RSFlags *f, uint32_t *pc, uint32_t *prev,
                           RSChain *model)
 {
@@ -296,22 +302,47 @@ static const RSOp *scalar(unsigned n, RSFrame *s, RSFlags *f, uint32_t *pc, uint
             // Timer boundaries are permitted between any two of the
             // decoded instructions. Check private edge repair here,
             // even for instructions in a larger non-worker graph.
-            bool step = g.path >= RS_FLAT && !rs_memory(o);
+            bool step = g.path >= RS_FLAT && !rs_memory(o), accepted = false;
             RSEdge e = {.pc = p, .flags = *f};
             RSChain job;
+            unsigned offset = 0, width = 0, physical = 0;
+            if (g.path >= RS_USER && rs_memory(o)) {
+                uint32_t address = rs_frame_offset(s, o);
+                unsigned slot = (address >> 12) & RS_TLB_MASK;
+                const Page *page = &pages[slot];
+                // The scheduler declines writable aliases of the
+                // code page before launching any worker.
+                step = !rs_stores(o) || page->physical != BASE;
+                offset = address & 4095;
+                width = o->src == RS_MEM ? rs_src_width(o) : o->width;
+                physical = page->physical + offset;
+                if (offset + width <= 4096) memcpy(edge_page + offset, reference + physical, width);
+                edge_table[slot] = (RSEdgePage){.tag = page->tag, .host = edge_page};
+            }
             if (step) {
                 memcpy(job.frame.r, s->r, sizeof(s->r));
                 job.frame.budget = s->budget;
-                assert(rs_edge_step(o, &job, &e));
+                job.ram = edge_table;
+                accepted = rs_edge_step(&g, o, &job, &e);
             }
             if (!execute(o, s, f, pc, model)) {
+                if (step) {
+                    assert(!accepted && e.pc == p && !e.last && job.frame.budget == s->budget &&
+                           e.flags.low == f->low && e.flags.ov == f->ov &&
+                           !memcmp(job.frame.r, s->r, sizeof(s->r)));
+                    worker_denied++;
+                }
                 if (last && !i) split++;
                 return last;
             }
             if (step) {
-                assert(e.pc == *pc && e.prev == p && e.last == o &&
+                assert(accepted && e.pc == *pc && e.prev == p && e.last == o &&
                        e.flags.low == f->low && e.flags.ov == f->ov &&
                        job.frame.budget == s->budget && !memcmp(job.frame.r, s->r, sizeof(s->r)));
+                if (width) {
+                    assert(offset + width <= 4096 && !memcmp(edge_page + offset, reference + physical, width));
+                    worker_ram++;
+                }
                 worker_steps++;
             }
             last = o;
@@ -720,8 +751,8 @@ int main(int argc, char **argv)
     if (cases >= 20000) assert(paged[0] && paged[1] && paged[2] && denied && aliases && changed);
     if (cases >= 20000) assert(segmented[0] && segmented[1] && limits && overlaps);
     if (cases >= 20000) assert(pushes && pops && calls && returns && different && predicted && stack_guards);
-    if (cases >= 20000) assert(worker_steps > cases);
-    printf("Worker edge steps=%u\n", worker_steps);
+    if (cases >= 20000) assert(worker_steps > cases && worker_ram && worker_denied);
+    printf("Worker edge steps=%u RAM=%u denied=%u\n", worker_steps, worker_ram, worker_denied);
     printf("Stack pushes=%u pops=%u calls=%u returns=%u matched=%u mismatched=%u guards=%u\n",
            pushes, pops, calls, returns, predicted, different, stack_guards);
     printf("Segmented frames real=%u V86=%u, limits=%u code overlaps=%u IP wraps=%u\n",

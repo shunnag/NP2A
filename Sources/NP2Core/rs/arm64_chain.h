@@ -153,8 +153,7 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
     op2(e, 0x8b000c00, ptr, ram, b); // DTLB + index * 24
     access_reg(e, false, 4, b, ptr, 0);
     bool super = e->path == RS_SUPER || e->path == RS_SUPER_WP;
-    unsigned permission = super ? (write ? (e->path == RS_SUPER_WP ? 3 : 2) : 0)
-                                : (write ? 4 : 1);
+    unsigned permission = rs_page_key(e->path, write);
     bool io = local && super && !write && width == 4;
     if (io) {
         access_reg(e, false, 4, r, ptr, 16);

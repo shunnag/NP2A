@@ -28,6 +28,7 @@ _Static_assert(RS_MAX_MEMORY * 16 <= CPU_PAGE_SIZE, "worker slots must fit");
 enum { PRIVATE_SIZE = RS_MAX_MEMORY * CPU_PAGE_SIZE };
 _Static_assert(PRIVATE_SIZE - 1 <= UINT16_MAX, "worker offsets must fit");
 static _Alignas(128) uint8_t scratch[RS_CPUS][PRIVATE_SIZE];
+static _Alignas(128) RSEdgePage private_pages[RS_CPUS][RS_TLB_COUNT];
 static unsigned policy;
 static RSBlock tails[TAILS];
 
@@ -256,9 +257,60 @@ static const RSRegionCode *candidate(const RSBlock *b, uint32_t pc)
 {
     if (b->plan.path < RS_FLAT || b->plan.visits != RS_LINKED) return NULL;
     const RSRegionCode *e = rs_region_cached(b);
-    if (!e || e->graph.padding || e->graph.ram || pc - e->graph.low >= e->graph.span)
+    if (!e || e->graph.padding || (e->graph.ram && e->graph.path == RS_FLAT) ||
+        pc - e->graph.low >= e->graph.span)
         return NULL;
     return e;
+}
+
+// Predict a bounded set of pages from the initial register file. A
+// bad prediction can only shorten the run. Both generated code and
+// the partial edges check a private tag, permission and width on each
+// access. No tag grants write permission until a complete writable
+// page is reserved, including aliases through a different CR3.
+static bool graph_pages(Job *j, const CPU_STAT *c)
+{
+    const RSRegion *g = j->graph;
+    if (g->path < RS_USER || !c->ss_32) return false;
+    unsigned flags = CPU_DESC_FLAG_WHOLEADR | CPU_DESC_FLAG_READABLE | CPU_DESC_FLAG_WRITABLE;
+    for (unsigned seg = RS_SS; seg <= RS_DS; seg++) {
+        const descriptor_t *d = &c->sreg[seg];
+        if (!SEG_IS_VALID(d) || (d->flag & flags) != flags || d->u.seg.segbase) return false;
+    }
+    RSEdgePage *pages = private_pages[j->cpu];
+    memset(pages, 0, sizeof(private_pages[0]));
+    unsigned read = 1u << rs_direct_bit(rs_page_key(g->path, false));
+    unsigned write = 1u << rs_direct_bit(rs_page_key(g->path, true));
+    uint32_t address[RS_MAX_MEMORY];
+    unsigned count = 0, stores = 0;
+    for (unsigned i = 1; i <= g->count; i++) {
+        const RSOp *o = g->op + i;
+        if (!rs_memory(o)) continue;
+        uint32_t page = rs_frame_offset(&j->chain.frame, o) & ~CPU_PAGE_MASK;
+        unsigned t = 0;
+        while (t < count && address[t] != page) t++;
+        if (t == RS_MAX_MEMORY) continue;
+        if (t == count) address[count++] = page;
+        if (rs_stores(o)) stores |= 1u << t;
+    }
+    for (unsigned i = 0; i < count; i++) {
+        uint32_t page = address[i];
+        // A read-modify-write must be both readable and writable
+        // through the very same direct backing.
+        const uint8_t *host = borrow(j, c, page, CPU_PAGE_SIZE, CPU_PAGE_READ_DATA);
+        if (!host) continue;
+        bool store = (stores & (1u << i)) &&
+                     host == borrow(j, c, page, CPU_PAGE_SIZE, CPU_PAGE_WRITE_DATA);
+        if (!stream_window(j, j->nmem, c, page, 1, store)) return false;
+        Access *a = &j->data[j->nmem++];
+        if (a->host != host) return false;
+        RSEdgePage *p = pages + ((page >> 12) & RS_TLB_MASK);
+        p->tag = page | 1 | read | (store ? write : 0);
+        p->host = scratch[j->cpu] + a->offset;
+    }
+    j->chain.ram = pages;
+    j->stream = true;
+    return j->nmem != 0;
 }
 
 static bool graph_input(Job *j, const CPU_STAT *c)
@@ -279,7 +331,7 @@ static bool graph_input(Job *j, const CPU_STAT *c)
     j->chain.code = NULL;
     j->stream = false;
     j->nmem = 0;
-    return true;
+    return !g->ram || graph_pages(j, c);
 }
 
 static void inputs(Job *j)
@@ -443,6 +495,7 @@ static void commit(const Job *j, I386STAT *s, bool parallel)
         rs_runtime.by_path[j->graph->path >= RS_USER ? 3 : 2] += blocks;
         rs_runtime.graph_jobs++;
         rs_runtime.graph_parallel += parallel;
+        rs_runtime.memory_runs += !!j->nmem;
         rs_runtime.runs += blocks;
         rs_runtime.iterations += blocks;
         rs_runtime.links += blocks - 1;

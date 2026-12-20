@@ -15,6 +15,13 @@ static inline bool rs_paged_path(RSPath path)
 {
     return path == RS_V86 || path >= RS_USER;
 }
+// The JIT and the short SMP edge interpreter must ask for the
+// identical direct permission. Supervisor writes depend on CR0.WP.
+static inline unsigned rs_page_key(RSPath path, bool write)
+{
+    return path >= RS_SUPER ? (write ? (path == RS_SUPER_WP ? 3 : 2) : 0)
+                            : (write ? 4 : 1);
+}
 // CALL r16/r32 reads the unmodified source, including when it is
 // (E)SP. Memory-indirect calls need a second permission guard and
 // use the normal restartable frame handler.

@@ -29,6 +29,14 @@
     mov [edx+0x50008], ebx
 #else
     lea ebx, [edx+0x60003]
+#if defined(MP_CODE)
+    /* The BSP's private word is below, but shares the physical
+       page with, all running code. Reserve no such writable page. */
+    test esi, esi
+    jnz 1f
+    mov ebx, 0x1f003
+1:
+#endif
     mov [edx+0x50000], ebx
 #if defined(MP_MIRROR)
     mov [edx+0x50004], ebx
@@ -41,12 +49,14 @@
     mov eax, cr0
     or eax, 0x80010000
     mov cr0, eax
+#if !defined(MP_NOIRQ)
     mov dword ptr [0xfee003e0], 0xb
     mov dword ptr [0xfee00320], 0x20082
     imul eax, esi, 317
     add eax, 124987
     mov [0xfee00380], eax
     sti
+#endif
 #if defined(MP_SLEEP)
     /* The APs with odd IDs sleep while the even ones execute in
        distinct address spaces. Wake them only by their own timers.
@@ -155,13 +165,52 @@ enter:
     add ecx, esi
     sub ecx, 0x26100
 #endif
+#if defined(MP_MIXED)
+    /* Send odd CPUs through a single trace of comparable length.
+       Do not use elapsed host time to choose a path. */
+    test dword ptr [0xfee00020], 0x1000000
+    jz kernel
+1:  add eax, [esi]
+    xor edx, eax
+    rol eax, 3
+    xor [esi+4], edx
+    add edx, [esi+4]
+    ror edx, 5
+    sub ecx, 1
+    jnz 1b
+    jmp done_job
+#endif
     jmp kernel
 kernel:
-#if defined(MP_GRAPH)
+#if defined(MP_GRAPH) && defined(MP_EDGE)
+    /* The page reached halfway through the kernel is also written
+       by another CPU. Stop before that first non-private word. */
+    add eax, [esi+edi*4]
+    xor eax, ebx
+    jns 1f
+    add edx, 0x8a3e72d1
+    adc ebx, eax
+    xor ebx, edx
+    sub ebx, 0x32cdd351
+    adc eax, ebx
+    jmp 2f
+1:  xor edx, eax
+    sub ebx, edx
+2:  inc dword ptr [esi+8192]
+    inc edi
+    and edi, 2047
+    sub ecx, 1
+    jnz kernel
+#elif defined(MP_GRAPH)
     /* This is a diamond, not a single trace with a short skip.
        Deadlines may land anywhere, including between carry users. */
+#if defined(MP_TREE)
+    add eax, [esi+4]
+    xor eax, [esi+8]
+#else
     add eax, ebx
     xor eax, edx
+#endif
     jns 1f
     add edx, 0x8a3e72d1
     adc edi, eax
@@ -175,6 +224,13 @@ kernel:
     xor eax, edi
 2:  add edx, eax
     xor ebx, edi
+#if defined(MP_MIRROR)
+    mov [esi+4100], ebx
+    mov [esi+4104], edx
+#elif defined(MP_TREE)
+    mov [esi+4], ebx
+    mov [esi+8], edx
+#endif
     sub ecx, 1
     jnz kernel
 #elif defined(MP_EDGE)
@@ -250,6 +306,7 @@ kernel:
 #else
 #include "Work/loop.inc"
 #endif
+done_job:
 #if defined(MP_OVERLAP) || defined(MP_PAGED_WORK) || defined(MP_STREAM)
     pop esi
 #endif
@@ -274,7 +331,7 @@ next_job:
     jmp enter
 #endif
 complete:
-#if defined(MP_PAGED_WORK)
+#if defined(MP_PAGED_WORK) && !defined(MP_NOIRQ)
     cli
     mov dword ptr [0xfee00380], 0
 #endif
