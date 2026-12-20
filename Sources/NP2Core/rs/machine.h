@@ -117,7 +117,8 @@ static inline unsigned rs_flat_permissions(const CPU_STAT *c, unsigned seg)
     const descriptor_t *d = &c->sreg[seg];
     _Static_assert(RS_DATA_R == CPU_DESC_FLAG_READABLE && RS_DATA_W == CPU_DESC_FLAG_WRITABLE,
                    "check data segment access flags");
-    if (!SEG_IS_VALID(d) || d->u.seg.segbase || !(d->flag & CPU_DESC_FLAG_WHOLEADR)) return 0;
+    if (!SEG_IS_VALID(d) || d->u.seg.segbase || !(d->flag & CPU_DESC_FLAG_WHOLEADR) ||
+        SEG_IS_EXPANDDOWN_DATA(d) || d->u.seg.limit != UINT32_MAX) return 0;
     return d->flag & (RS_DATA_R | RS_DATA_W);
 }
 

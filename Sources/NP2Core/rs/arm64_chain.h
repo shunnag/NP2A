@@ -35,6 +35,8 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
                o->src == RS_IMM && (o->imm == 1 || (flat && !prior->writer && o->imm));
     if (k == RS_FLAG) return o->opcode == 0xfa || o->opcode == 0xfc || o->opcode == 0xfd;
+    if (k == RS_INVLPG)
+        return (path == RS_FLAT || path >= RS_SUPER) && (o->seg == RS_DS || o->seg == RS_SS);
     if (k == RS_INT || k == RS_IRET) return path == RS_REAL && o->width == 2;
     if (rs_far_link(o)) return path == RS_REAL;
     if (rs_register_frame(o) || rs_call_reg(o)) return o->width == (flat ? 4 : 2);
@@ -78,6 +80,11 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
         if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS)))
             flow->requires_if = true;
         flow->count++;
+        if (k == RS_INVLPG) {
+            flow->ram |= RS_PRIVILEGED | rs_access(o->seg, false);
+            flow->reads |= rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
+            break;
+        }
         if (rs_register_frame(o)) {
             bool save = o->opcode == 0x60;
             flow->ram |= rs_access(RS_SS, save);
@@ -464,6 +471,9 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
         chain_registers(e, block, o, side, out);
         return;
     }
+    // Produce a linear address only. No memory access, translation or
+    // page-bit update. The host invalidates before looking up a successor.
+    if (k == RS_INVLPG) { address(e, o); return; }
     if (k == RS_INDIRECT) {
         if (o->src == RS_MEM) {
             address(e, o);

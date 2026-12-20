@@ -98,6 +98,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     x.ram = flat ? flat_pages(path) : path == RS_V86 ? v86_pages() : mem;
     if (!flat && !x.ram) return false;
     x.blocked = !x.ram ? RS_ALL_DATA : flat ? rs_flat_blocked(&CPU_STATSAVE.cpu_stat) : 0;
+    if (flat && CPU_STAT_CPL) x.blocked |= RS_PRIVILEGED;
     if (path == RS_REAL) {
         if (!rs_call_stack(2, UINT16_MAX)) x.blocked |= RS_FAR_STACK;
         if (!rs_direct_interrupts() || CPU_IDTR_BASE || CPU_IDTR_LIMIT < 1023) x.blocked |= RS_LOW_IVT;
@@ -198,6 +199,11 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
             pc = (uint16_t)s->taken;
             request = NULL; // any pending region was relative to the old CS
             if (o->kind == RS_IRET) break; // restore FLAGS and reschedule below
+        } else if (o->kind == RS_INVLPG) {
+            // This block has ended. Even the very next byte may have
+            // changed mapping. The link below probes the live ITLB.
+            tlb_flush_page(s->taken);
+            rs_runtime.invalidated++;
         } else if (o->kind >= RS_JMP && o->kind <= RS_JCXZ) {
             uint32_t cmask = o->mode & RS_AS32 ? UINT32_MAX : UINT16_MAX;
             uint32_t cx = s->r[RS_CX] & cmask;

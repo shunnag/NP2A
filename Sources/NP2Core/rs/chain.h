@@ -43,7 +43,7 @@ static inline bool rs_far_link(const RSOp *o)
     return o->kind == RS_FRAME && o->width == 2 &&
            (o->opcode == 0x9a || o->opcode == 0xcb || o->opcode == 0xca);
 }
-enum { RS_FAR_STACK = 16, RS_LOW_IVT = 32 };
+enum { RS_FAR_STACK = 16, RS_LOW_IVT = 32, RS_PRIVILEGED = 64 };
 enum { RS_LOW_SIZE = 0xa0000, RS_DF_KEEP = 0, RS_DF_CLEAR, RS_DF_SET };
 typedef struct {
     RSFrame frame;

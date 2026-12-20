@@ -14,7 +14,7 @@ typedef struct {
     bool jit, vm, tso, diagnostics, afp, group;
     uint64_t regions, region_runs, region_blocks, by_path[4];
     uint64_t afp_runs, afp_jit, checked_runs, fp_retries;
-    uint64_t decoded, scalar, wrapped, assists, boundary, compiled, runs, iterations;
+    uint64_t decoded, scalar, wrapped, invalidated, assists, boundary, compiled, runs, iterations;
     uint64_t links, simd_runs, memory_runs, rejected, virtual_runs, virtual_errors, virtual_memory_runs;
 } RSRuntime;
 

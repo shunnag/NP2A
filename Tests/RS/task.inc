@@ -62,6 +62,15 @@
     cmp edx, eax
     jne failed
     inc edi
+    /* Warm the exact same unpaged basic block at CPL0. Give the
+       user a valid, previously read DS as well. An address or
+       segment guard on its own would no longer suffice. */
+    mov ax, 43
+    mov ds, ax
+    mov edx, [0x60000]
+    mov ecx, 128
+1:  call invalidate_probe
+    loop 1b
 #endif
     mov eax, 0x7820001c
     .byte 0x0f, 0x26, 0xf8      /* TR7 <- EAX */
@@ -80,7 +89,20 @@
     mov cr2, eax
     mov eax, dr0
     mov dr0, eax
+#ifdef PRIV486
+    cmp esi, 0x1fe12
+    jne 1f
+    mov esi, 0x1fe40
+    mov edx, [0x60000]
+    call invalidate_probe
+1:  int 0x43
+    .org 0x240
+invalidate_probe:
+    invlpg [eax]
+    ret
+#else
     int 0x43
+#endif
     .org 0x300
     pop edx
     test edx, edx
@@ -97,7 +119,11 @@
     .org 0x360
     mov ax, 16
     mov ds, ax
+#ifdef PRIV486
+    cmp esi, 0x1fe43
+#else
     cmp esi, 0x1fe12
+#endif
     jne failed
     .byte 0x0f, 0x24, 0xfa
     cmp edx, 0x7820001c

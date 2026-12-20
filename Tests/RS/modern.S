@@ -687,6 +687,74 @@ pair:
     jc failed
     cmp dword ptr [0xe000], 0x88000
     jne failed
+#elif defined(MAPSELF)
+    /* Remap the page containing the INVLPG itself. The very next
+       instruction must be taken from the other physical page. */
+    mov dword ptr [0x28070], 0x0008ff00
+    mov dword ptr [0x28074], 0x00018e00
+    lidt [0x1fc6e]
+    mov dword ptr [0x26004], 0
+    mov dword ptr [0x40000], 0x83
+    mov dword ptr [0x40004], 0x41003
+    mov dword ptr [0x40008], 0
+    mov dword ptr [0x41000], 0x60003
+    .byte 0xbe
+    .long 0x1fc00 + (stub - start)
+    mov edi, 0x60000
+    .byte 0xb9
+    .long stub_end - stub
+    rep movsb
+    mov esi, 0x60000
+    mov edi, 0x61000
+    .byte 0xb9
+    .long stub_end - stub
+    rep movsb
+    .byte 0xc6, 0x05
+    .long 0x61000 + (landing - stub) + 2
+    .byte 0x61
+    mov edi, 0xbad00002
+    mov eax, 0x10
+    mov cr4, eax
+    mov eax, 0x40000
+    mov cr3, eax
+    mov eax, cr0
+    or eax, 0x80010000
+    mov cr0, eax
+    mov esi, 0x400000
+    mov ebp, 0x400ffb
+    mov ecx, 9
+    mov ebx, 2048
+1:  mov edx, 0x61003
+    call esi
+    cmp eax, 0x61
+    jne failed
+    mov edx, 0x60003
+    call esi
+    cmp eax, 0x60
+    jne failed
+    invlpg [0x800123]            /* no mapping, must not touch memory */
+    dec ebx
+    jnz 1b
+    /* Now revoke the executable page. The fetch should fault with
+       flags from the previous block and resume after the INVLPG. */
+    inc edi
+    xor edx, edx
+    call esi
+    cmp eax, 0x61
+    jne failed
+    cmp dword ptr [0x26004], 1
+    jne failed
+    jmp mapped
+stub:
+    xor eax, eax
+    sub eax, 1
+    mov [0x41000], edx
+    invlpg [ebp+ecx*4-32]      /* last byte, SS plus SIB */
+landing:
+    .byte 0x83, 0xd0, 0x60     /* adc eax, 60h or 61h */
+    ret
+stub_end:
+mapped:
 #elif defined(PGE)
     /* Test RS's retention policy, including the global bit of a PSE
        leaf. A real CPU may evict translations at any time. */
@@ -1173,6 +1241,28 @@ failed:
     mov [0x26000], edi
 1:  hlt
     jmp 1b
+#if defined(MAPSELF)
+    .org 0x300
+    cmp dword ptr [esp], 0
+    jne failed
+    .byte 0x81, 0x7c, 0x24, 4
+    .long 0x400000 + (landing - stub)
+    jne failed
+    test dword ptr [esp+12], 1
+    jz failed
+    push eax
+    mov eax, cr2
+    .byte 0x3d
+    .long 0x400000 + (landing - stub)
+    jne failed
+    pop eax
+    cmp dword ptr [0x41000], 0
+    jne failed
+    inc dword ptr [0x26004]
+    mov dword ptr [0x41000], 0x61003
+    add esp, 4
+    iretd
+#endif
 #if defined(READREGIONS)
     .org 0x300
     mov byte ptr es:[0x1fc65], 0x92
