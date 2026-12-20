@@ -46,6 +46,7 @@
 2:
 #endif
 #endif
+init_job:
     mov eax, 0x139ac574
     add eax, esi
     mov ebx, 0x9bb80395
@@ -76,6 +77,16 @@
     mov [esi+8], edx
     mov [esi+12], edi
     pop esi
+#endif
+#if defined(MP_FIXED)
+    /* Warm-up is not part of the result. Reinitialize every job,
+       including the first on each CPU, after the start barrier. */
+    cmp dword ptr [0x26000], 0x52530001
+    jne warm
+    mov dword ptr [esi+48], 1
+    mov ecx, GROUPS * 65536
+    jmp enter
+warm:
 #endif
     mov ecx, 65536
     jmp enter
@@ -125,8 +136,15 @@ kernel:
     mov dword ptr [0x26000], 0x52530001
 2:  cmp dword ptr [0x26000], 0x52530001
     jne 2b
+#if defined(MP_FIXED)
+next_job:
+    sub esi, 0x26100
+    shr esi, 6
+    jmp init_job
+#else
     mov ecx, GROUPS * 65536
     jmp enter
+#endif
 complete:
 #if defined(MP_PAGED_WORK)
     cli
@@ -145,13 +163,26 @@ complete:
 #if defined(PIXELS)
     movdqu [esi+32], xmm0
 #endif
+#if defined(MP_FIXED)
+    /* Cyclic distribution of the same eight seeded jobs on any
+       CPU count. Recover the original CPU ID for the end barrier. */
+    add esi, CPUS * 64
+    cmp esi, 0x26100 + 8 * 64
+    jb next_job
+    sub esi, 8 * 64
+#endif
     lock inc dword ptr [0x26004]
     cmp esi, 0x26100
     jne park
 3:  cmp [0x26004], ebp
     jne 3b
     mov dword ptr [0x26008], 0x9821
+#if defined(MP_FIXED)
+    mov dword ptr [0x26010], 8
+    mov dword ptr [0x26000], 0x52530001 + GROUPS * (8 / CPUS)
+#else
     mov dword ptr [0x26000], 0x52530001 + GROUPS
+#endif
 park:
     cli
     hlt

@@ -128,6 +128,7 @@ static int fixed_work(const np2a_core_api *api, unsigned groups, int pixels, boo
 			CHECK(api->rs_get_status(&status));
 			unsigned n = status.processors;
 			if (n < 1 || n > 8 || state[1] != n || status.online_mask != (1u << n) - 1) return 1;
+			if (state[4] == 8) n = 8;  /* A fixed set of eight results, independent of CPU count. */
 			printf("%u %llu", frame - first, (unsigned long long)(end - start));
 			for (unsigned i = 0; i < n; i++) {
 				CHECK(api->debug_read_memory(0x26100 + 64 * i, state, sizeof(state)));

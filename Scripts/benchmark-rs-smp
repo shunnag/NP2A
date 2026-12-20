@@ -40,25 +40,33 @@ def suite(temp, exe, args):
     ref = W["compile_reference"](temp)
     if args.mode in ("hvf", "tso"):
         exe = W["admit_vm"](temp, exe)
-    print(f"{args.mode}  {args.groups} × 65536 iterations per CPU, multiplier {args.multiplier}")
+    distribution = "8 fixed jobs" if args.fixed else "one job per CPU"
+    print(f"{args.mode}  {distribution}, {args.groups} × 65536 iterations per job, multiplier {args.multiplier}")
     print("case      CPUs scheduler    frames   median_ms   Miter/s  vs_serial   vs_1cpu      slices")
     for case in args.case or W["CASES"]:
-        jobs = args.groups * 65536
+        iterations = args.groups * 65536
         one = None
         for n in sorted(set([1] + (args.cpus or [2, 4, 8]))):
             disk = temp / f"{case}.hdm"
-            disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", ["-DMP_WORK", f"-DCPUS={n}",
-                             "-D" + case.upper(), f"-DGROUPS={args.groups}"]))
+            jobs = 8 if args.fixed else n
+            flags = ["-DMP_WORK", f"-DCPUS={n}", "-D" + case.upper(), f"-DGROUPS={args.groups}"]
+            if args.fixed:
+                flags.append("-DMP_FIXED")
+            disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
             expected = []
-            for cpu in range(n):
-                expected += subprocess.check_output([ref, case, str(args.groups), str(cpu)], text=True).split()[2:]
+            # The C reference computes groups + one warm-up. Fixed jobs
+            # restart from their seeds after timing begins.
+            groups = args.groups - int(args.fixed)
+            for job in range(jobs):
+                expected += subprocess.check_output([ref, case, str(groups), str(job)], text=True).split()[2:]
             schedules = ["serial"] if n == 1 else list(dict.fromkeys(["serial"] + (args.scheduler or ["auto"])))
             samples = {k: [] for k in schedules}
             diagnostics = {}
             frames = None
             for i in range(args.repeat):
                 for key in schedules[::1 if not i % 2 else -1]:
-                    f, ms, stats = run(exe, temp, disk, n, args.groups, args.multiplier, key, expected, args.mode)
+                    f, ms, stats = run(exe, temp, disk, n, args.groups * jobs // n,
+                                       args.multiplier, key, expected, args.mode)
                     if frames is not None and f != frames:
                         raise SystemExit(f"{case} {n} CPUs {key}: frame count differs {frames} vs {f}")
                     frames = f
@@ -69,8 +77,8 @@ def suite(temp, exe, args):
                 stats = diagnostics[key]
                 if n == 1:
                     one = ms
-                print(f"{case:9} {n:4} {key:11} {frames:7} {ms:11.3f} {n*jobs/1000/ms:9.2f} "
-                      f"{median(samples['serial'])/ms:9.3f}x {n*one/ms:8.3f}x {stats.get('slices',0):11}", flush=True)
+                print(f"{case:9} {n:4} {key:11} {frames:7} {ms:11.3f} {jobs*iterations/1000/ms:9.2f} "
+                      f"{median(samples['serial'])/ms:9.3f}x {(1 if args.fixed else n)*one/ms:8.3f}x {stats.get('slices',0):11}", flush=True)
                 if args.show_samples:
                     print("  ms:", " ".join(f"{t:.3f}" for t in samples[key]))
                     print("  RS:", " ".join(k + "=" + str(stats.get(k, 0)) for k in
@@ -88,6 +96,7 @@ def main():
     p.add_argument("--groups", type=int, default=64)
     p.add_argument("--repeat", type=int, default=3)
     p.add_argument("--show-samples", action="store_true")
+    p.add_argument("--fixed", action="store_true", help="divide the same eight seeded jobs between CPUs")
     args = p.parse_args()
     if not 8 <= args.groups <= 4096 or not 1 <= args.repeat <= 100:
         p.error("expected 8..4096 groups and 1..100 repetitions")
