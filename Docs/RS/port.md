@@ -93,9 +93,13 @@ NP2A_RS=1 swift test -c release --scratch-path .build/with-rs
 Scripts/check-settings-map
 Scripts/test-rs-cpu
 Scripts/test-rs-smp --states
+Scripts/test-rs-display --cpus 4
+Scripts/test-rs-helpers --cpus 2 --cpus 8
 ```
 
 `Scripts/test-rs-*` は試験用にRSの有無を明示してビルドします。通常のSwiftPMビルドはオプトインです。実験ブランチ本体のデフォルトとは逆です。RSのC APIを使う呼出し側も同時に更新し、初期化前に機能フラグを確認します。PC-9801にRSのシンボルが混入していないか確認してください。
+
+`core` だけを基点に移した状態でも、[垂直同期の試験](timing.md#自分のディスクで調べる)と[命令表を呼ぶ回数の計測](tests.md#命令表を呼ぶ回数)を実行できます。上記の最後の2行は自作のディスクを生成します。手元では最後の行に `--disk-dir "$DISKS" --guest CPU-Lab --guest Linux98 --guest xv6` を付け、[用意したディスク](smp.md)のフォルダを指定しました。Xcode付属のPython 3.9で2・8 CPUの計24回を実行し、6条件の結果が[RS本体の同じ行](measurements/helpers.tsv)と一致しました。RSのアプリIDを必要とする画面試験は `full` にだけ入ります。
 
 `settings` は本流のアプリ名を使います。`NP2A_RS=1 Scripts/build-mac` でコンパイルだけを試せます。通常の本流版のコンテナを使うため、別の設定で起動したいときは実験ブランチのアプリを使います。Hardened RuntimeでJITや仮想化を許可する場合には、必要に応じて `com.apple.security.cs.allow-jit` と `com.apple.security.hypervisor` を署名対象で検討します。部分移植はこれらの権限を自動追加しません。[権限なしの動作](host.md)も確認してください。
 
@@ -105,10 +109,13 @@ Scripts/test-rs-smp --states
 Scripts/export-rs --bundle out/RS-patches
 (cd out/RS-patches && shasum -a 256 -c SHA256SUMS)
 Scripts/test-rs-export
+Scripts/test-rs-export --combinations
 Scripts/test-rs-export --build task --build ia32-fixes
 Scripts/test-rs-export --build all
 ```
 
 出力先は新しいディレクトリを指定します。各パッチの先頭に基点と取り出し元のコミットIDが入ります。検証には別のGitインデックスとオブジェクト置き場を使い、作った差分を基点に再適用してツリーIDを照合します。`full` ではRS先端のツリーIDとも照合します。Gitの履歴、未コミットのファイル、サブモジュールの中身、検証用ディスク、アプリはパッチに入りません。
 
-[移植試験](../../Scripts/test-rs-export)は、ビルド対象を `--build pcmp` などの修正名、`isolated`（独立した修正を1組ずつ）、`fixes`（修正一式）、`modules`（各モジュールと一式）、`core`、`settings` から選べます。`all` はこの5群をまとめて検証します。任意の組み合わせは、選んだ内容でも確認してください。`full` はツリー一致を確認し、RSブランチで[通常のアプリ検証](tests.md)を行います。
+`--combinations` は19組の修正と6つの研究モジュールについて、2項目を選ぶ全300通り、1項目だけを外す25通り、全部を選ぶ1通りを試します。各組み合わせを基点に適用し、変更ファイルの集合、個別の差分、重複する上流パッチの本数、取り込むヘッダーを検査します。例えば `simd-fixes` と `sse41` を選んでも0050は1本だけです。今回の326通りでは合計9,919件のファイル差分を検査しました。全組み合わせのビルドを行うオプションではありません。
+
+[移植試験](../../Scripts/test-rs-export)は、ビルド対象を `--build pcmp` などの修正名、`isolated`（独立した修正を1組ずつ）、`fixes`（修正一式）、`modules`（各モジュールと一式）、`core`、`settings` から選べます。`all` はこの5群をまとめて検証します。複数の項目を選んで移すときは、実際に使う組み合わせでもビルドしてください。`full` はツリー一致を確認し、RSブランチで[通常のアプリ検証](tests.md)を行います。

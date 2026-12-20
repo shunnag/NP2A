@@ -3,6 +3,7 @@
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
+from itertools import combinations
 import os
 from pathlib import Path
 import runpy
@@ -132,16 +133,66 @@ def test_build(tree, label):
             derived.rename(derived.with_name("stable-build"))
 
 
+def files_in(patch):
+    """Compare complete per-path diffs, including permissions and full object IDs."""
+    changes = {}
+    for chunk in patch.split(b"\ndiff --git ")[1:]:
+        key = chunk.split(b"\n", 1)[0].split(b" b/")[-1].decode()
+        require(key not in changes, "Duplicate file: " + key)
+        changes[key] = chunk.rstrip(b"\n")
+    require(changes, "Empty patch")
+    return changes
+
+
+def check_combinations(units):
+    # The 19 fixes and six modules deliberately share some sources. Testing
+    # the full selection alone can conceal an extra dependency in a pair.
+    keys = tuple(units)
+    groups = [*combinations(keys, 2), *combinations(keys, len(keys) - 1), keys]
+    shared = {X["INDEX"], "Package.swift", "Scripts/patch-upstream", X["CONTRACT"]}
+    checked = 0
+    for i, names in enumerate(groups, 1):
+        with tempfile.TemporaryDirectory(prefix="np2a-rs-mixed-") as tmp:
+            patch = X["export"](set(names), Path(tmp).resolve())
+        files = files_in(patch)
+        expected = set.union(*(set(units[name]) for name in names))
+        label = " ".join(names)
+        require(expected == set(files), f"{label}: wrong paths {expected ^ set(files)}")
+        for path, value in files.items():
+            versions = {units[name][path] for name in names if path in units[name]}
+            if len(versions) == 1:
+                require(value in versions, f"{label}: changed isolated diff for {path}")
+            else:
+                require(path in shared or path.startswith(X["PATCHED"] + "/"),
+                        f"{label}: unexpected overlapping edits in {path}")
+        numbers = [int(Path(p).name[:4]) for p in files if p.startswith("Patches/") and p.endswith(".patch")]
+        wanted = {n for name in names for n in X["FIXES"].get(name, ())}
+        require(sorted(numbers) == sorted(wanted), f"{label}: unexpected patch set")
+        lines = files.get(X["CONTRACT"], b"").splitlines()
+        for name, header in X["HEADERS"].items():
+            require((b"+" + header.encode() in lines) == (name in names),
+                    f"{label}: unexpected port dependency for {header}")
+        checked += len(files)
+        if i % 25 == 0 or i == len(groups):
+            print(f"Replayed {i}/{len(groups)} selections, {checked} file diffs checked", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--combinations", action="store_true",
+                        help="also replay all pairs, omit-one selections and the full set of fixes and modules")
     parser.add_argument("--build", action="append", choices=(*X["FIXES"], "modules", "fixes", "isolated", "core", "settings", "all"),
                         help="also run tests or compile selected exports in fresh archives")
     args = parser.parse_args()
+    units = {}
     for label, parts in X["TARGETS"].items():
         with tempfile.TemporaryDirectory(prefix="np2a-rs-transfer-") as tmp:
             work = Path(tmp).resolve()
             patch = X["export"](parts, work)
-            paths = {s.split(b" b/")[-1].decode() for s in patch.splitlines() if s.startswith(b"diff --git ")}
+            files = files_in(patch)
+            paths = set(files)
+            if args.combinations and (label in X["FIXES"] or label in X["PARTS"]):
+                units[label] = files
             if label != "full":
                 require(not any(p.startswith(("App/Version", "NP2A.xcodeproj/", "Vendor/")) or
                                 p.endswith(("Info.plist", ".entitlements")) and p.startswith("App/")
@@ -157,6 +208,9 @@ def main():
             if label in ("core", "settings"):
                 require({"Scripts/report-rs", "Scripts/lib/rs-report.html", "Scripts/check-licenses"} <= paths,
                         label + " lost the measurement or licence checks")
+                require("Scripts/test-rs-helpers" in paths and
+                        not ({"Scripts/test-rs-app-display", "Tests/RS/Display/pixels.c"} & paths),
+                        label + " must keep helper counts and exclude RS bundle-specific playback")
                 require(("App/macOS/QuickStartView.swift" in paths) == (label == "settings"),
                         label + " should move the help page together with machine settings")
                 require(b'+let withRS = Context.environment["NP2A_RS"] == "1"' in patch and
@@ -169,6 +223,8 @@ def main():
                 continue  # Git tree identity is verified by the exporter.
             if args.build and ("all" in args.build or group in args.build or label in args.build):
                 test_build(unpack(work, patch), label)
+    if args.combinations:
+        check_combinations(units)
 
 
 if __name__ == "__main__":
