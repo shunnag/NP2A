@@ -66,33 +66,39 @@ def test_build(tree, label):
         bench = runpy.run_path(str(tree / "Scripts/benchmark-core"))
         binary = bench["build"](tree.parent / "legacy", False, False)
         verify(str(ROOT / "Scripts/test-rs-cpu"), "--binary", str(binary), "--case", "BIOSBYTE")
+    # A correctly regenerated file alone does not prove that the fix
+    # builds in isolation: a later patch may have provided a dependency.
     if label in X["FIXES"]:
-        return  # Each standalone fix reproduces precisely its own sources.
+        verify("swift", "test", "-c", "release", NP2A_FMGEN="0")
+        return
     verify("Scripts/gen-core-api", "--check")
     verify("Scripts/check-settings-map")
-    if label == "settings":
-        # Build, never launch a local app with the stable bundle ID.
-        verify("Scripts/build-mac", NP2A_RS="1", NP2A_FMGEN="0")
-        products = tree / ".build/NP2A-mac/Build/Products/Release"
+    for mode in (["0", "1"] if label in ("core", "settings") else ["0"]):
+        print(f"  {label} NP2A_RS={mode}", flush=True)
+        env = dict(NP2A_RS=mode, NP2A_FMGEN="0")
+        args = ["--scratch-path", ".build/test" + mode, "-c", "release"]
+        verify("swift", "test", *args, **env)
+        if label == "settings":
+            # Build, never launch an app with the stable bundle ID.
+            # Keep a fresh derived directory for each manifest.
+            verify("Scripts/build-mac", **env)
+            derived = tree / ".build/NP2A-mac"
+            products = derived / "Build/Products/Release"
+            verify("Scripts/check-core-isolation", str(products))
+        else:
+            path = run(tree, "swift", "build", *args, "--show-bin-path", **env)
+            products = Path(path.decode().strip().splitlines()[-1])
         for core in ("NP2Core", "NP2Core98"):
             symbols = run(tree, "nm", "-U", "-j", products / (core + ".o")).splitlines()
-            require((b"_rs_start" in symbols) == (core == "NP2Core"), core)
-        verify("Scripts/check-core-isolation", str(products))
-        return
-    # Different scratch directories avoid cached manifest settings.
-    for mode in (["0", "1"] if label == "core" else ["0"]):
-        args = ["--scratch-path", ".build/test" + mode, "-c", "release"]
-        verify("swift", "test", *args, NP2A_RS=mode)
-        if label == "core":
-            path = run(tree, "swift", "build", *args, "--show-bin-path", NP2A_RS=mode)
-            products = Path(path.decode().strip().splitlines()[-1])
-            symbols = run(tree, "nm", "-U", "-j", products / "NP2Core.o").splitlines()
-            require((b"_rs_start" in symbols) == (mode == "1"), "Wrong CPU in SwiftPM")
+            expected = mode == "1" and core == "NP2Core"
+            require((b"_rs_start" in symbols) == expected, f"{label}/{mode}: wrong CPU in {core}")
+        if label == "settings" and mode == "0":
+            derived.rename(derived.with_name("stable-build"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", action="append", choices=("modules", "fixes", "isolated", "core", "settings", "all"),
+    parser.add_argument("--build", action="append", choices=(*X["FIXES"], "modules", "fixes", "isolated", "core", "settings", "all"),
                         help="also run tests or compile selected exports in fresh archives")
     args = parser.parse_args()
     for label, parts in X["TARGETS"].items():
@@ -115,7 +121,7 @@ def main():
             group = ("isolated" if label in X["FIXES"] else "modules" if label in X["PARTS"] else label)
             if label == "full":
                 continue  # Git tree identity is verified by the exporter.
-            if args.build and ("all" in args.build or group in args.build):
+            if args.build and ("all" in args.build or group in args.build or label in args.build):
                 test_build(unpack(work, patch), label)
 
 
