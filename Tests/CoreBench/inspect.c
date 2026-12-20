@@ -1187,6 +1187,46 @@ static void x87_trap(unsigned fault)
 	CPU_STATSAVE = saved;
 }
 
+/* The guest payload is ten bytes, even when sizeof(REG80) is 12 and
+ * FP_REG is a 16-byte union. Seed all spare bytes, including in the
+ * destination, so this also catches an unintended wider store. */
+static void x87_environment(void)
+{
+	CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
+	set_code_sizes(0, 0);
+	CPU_FLAG = 2;
+	CPU_EIP = 0x1400;
+	CPU_REMCLOCK = 256;
+	CPU_CR0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
+	CPU_CS = 0x7000; CS_BASE = 0x70000;
+	CPU_STAT_CS_LIMIT = 0xffff;
+	memset(&CPU_STAT_SREG(CPU_DS_INDEX), 0xa5, sizeof(descriptor_t));
+	segdesc_init(CPU_DS_INDEX, 0x5000, &CPU_STAT_SREG(CPU_DS_INDEX));
+	if (CPU_STAT_SREG(CPU_DS_INDEX).u.seg.d_pad) abort();
+	/* FXRSTOR [0800], FXSAVE [0a00]. */
+	const UINT8 code[] = {0x0f,0xae,0x0e,0,8,0x0f,0xae,0x06,0,10};
+	memcpy(mem + CS_BASE + CPU_EIP, code, sizeof(code));
+	UINT8 *src = mem + 0x50800, *dest = src + 512;
+	memset(src, 0, 512);
+	memset(dest, 0x5a, 512);
+	src[0] = 0x7f; src[1] = 3; src[4] = 0xff; src[24] = 0x80; src[25] = 0x1f;
+	for (unsigned i = 0; i < 8; i++) {
+		UINT8 *v = src + 32 + i * 16;
+		v[0] = (UINT8)(0xd0 + i); v[7] = 0x80; v[8] = 0xff; v[9] = 0x3f;
+		memset(v + 10, 0xcc, 6);
+		memset(&FPU_STAT.reg[i], 0xa5, sizeof(FP_REG));
+	}
+	exec_1step();
+	exec_1step();
+	for (unsigned i = 0; i < 8; ++i) {
+		unsigned pos = 32 + i * 16;
+		const UINT8 *fp = (const UINT8 *)&FPU_STAT.reg[i];
+		if (memcmp(src + pos, fp, 10) || memcmp(src + pos, dest + pos, 10)) abort();
+		for (unsigned j = 10; j < sizeof(FP_REG); ++j) if (fp[j]) abort();
+		for (unsigned j = 10; j < 16; ++j) if (dest[pos + j] != 0x5a) abort();
+	}
+}
+
 __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 {
 	static const UINT8 math[] = {0xd8,0xdc,0xde};
@@ -1201,6 +1241,7 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 		fprintf(stderr, "Unexpected masked x87 exception\n");
 		_Exit(1);
 	}
+	x87_environment();
 	for (int i = 0; i < samples; ++i) {
 		CPU_STATSAVE = saved;
 		CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;

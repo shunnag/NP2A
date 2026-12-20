@@ -1,0 +1,64 @@
+Subject: ia32: initialize saved x87 and real-mode descriptor padding
+Upstream-Status: candidate
+
+What: Copy the ten bytes of the x87 register after a successful read,
+clearing the rest of FP_REG. Avoid the inverse cross-union cast on writes.
+Initialize the reserved word of real and V86 descriptors as well.
+
+Why: sizeof(REG80) is 12, not 10. Booting FreeBSD/pc98 8.4 left different
+bytes at offsets 10-11 in I386STAT even on identical executions. The
+same routine loads FRSTOR and FXRSTOR. Guest formats, cycle counts, and
+memory access order stay unchanged.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -257,13 +257,15 @@
+ /*
+  * FPU memory access function
+  */
+ 
+ static void FPU_FLD80(UINT32 addr, UINT reg)
+ {
+-	*((REG80*)FPU_STAT.reg[reg].b) = fpu_memoryread_f(addr);
++	const REG80 value = fpu_memoryread_f(addr);
++	memset(&FPU_STAT.reg[reg], 0, sizeof(FPU_STAT.reg[reg]));
++	memcpy(FPU_STAT.reg[reg].b, value.b, sizeof(value.b));
+ }
+ 
+ static void FPU_FLD_F32(UINT32 addr, UINT reg) {
+ 	FPU_STAT.reg[reg].d = c_float_to_floatx80(fpu_memoryread_f32(addr));
+ }
+ 
+@@ -327,13 +329,15 @@
+ 	FPU_FLD_I16(addr, 8);
+ }
+ 
+ 
+ static void FPU_ST80(UINT32 addr, UINT reg)
+ {
+-	fpu_memorywrite_f(addr, (REG80*)FPU_STAT.reg[reg].b);
++	REG80 value = { 0 };
++	memcpy(value.b, FPU_STAT.reg[reg].b, sizeof(value.b));
++	fpu_memorywrite_f(addr, &value);
+ }
+ 
+ static void FPU_FST_F32(UINT32 addr) {
+ 	fpu_memorywrite_f32(addr, floatx80_to_c_float(FPU_STAT.reg[FPU_STAT_TOP].d));
+ }
+ 
+--- a/i386c/ia32/segments.c
++++ b/i386c/ia32/segments.c
+@@ -404,12 +404,13 @@
+ {
+ 
+ 	__ASSERT(((unsigned int)idx < CPU_SEGREG_NUM));
+ 	__ASSERT((sdp != NULL));
+ 
+ 	sdp->u.seg.segbase = (UINT32)selector << 4;
++	sdp->u.seg.d_pad = 0;
+ 	sdp->u.seg.limit = 0xffff;
+ 	sdp->u.seg.c = (idx == CPU_CS_INDEX) ? 1 : 0;	/* code or data */
+ 	sdp->u.seg.g = 0;	/* non 4k factor scale */
+ 	sdp->u.seg.wr = 1;	/* execute/read(CS) or read/write(others) */
+ 	sdp->u.seg.ec = 0;	/* nonconforming(CS) or expand-up(others) */
+ 	sdp->valid = 1;		/* valid */
