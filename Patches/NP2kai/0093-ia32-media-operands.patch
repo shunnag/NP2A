@@ -1,0 +1,742 @@
+Subject: ia32: stage SSE4.1 media operands and use their architectural sizes
+Upstream-Status: local
+
+Why: PTEST sets CF independently of ZF. Several forms require a
+short memory operand or a source lane which aliases the destination.
+MPSADBW reads two separate four-byte windows for each result word.
+
+What: Keep the original opcode table and CPU eligibility checks. Use
+np2a_sse41.h for the register operations and the board's memory bus
+for byte, word, dword, qword and aligned 128-bit memory transfers.
+This patch does not require the RS execution engine.
+
+--- a/i386c/ia32/instructions/sse4/sse4_1.c
++++ b/i386c/ia32/instructions/sse4/sse4_1.c
+@@ -182,32 +182,6 @@
+ 	SSE_PART_GETDATA1DATA2_PD((double**)data1, (double**)data2, (double*)data2buf);
+ }
+ 
+-static INLINE UINT32 SSE_PART_GETDATA1DATA2_PD_MODRM(double **data1, double **data2, double *data2buf){
+-	UINT32 op;
+-	UINT idx, sub;
+-	
+-	SSE4_1_check_NM_EXCEPTION();
+-	SSE4_1_setTag();
+-	CPU_SSSE3WORKCLOCK;
+-	GET_MODRM_PCBYTE((op));
+-	idx = (op >> 3) & 7;
+-	sub = (op & 7);
+-	*data1 = (double*)(&(FPU_STAT.xmm_reg[idx]));
+-	if ((op) >= 0xc0) {
+-		*data2 = (double*)(&(FPU_STAT.xmm_reg[sub]));
+-	} else {
+-		UINT32 maddr;
+-		maddr = calc_ea_dst((op));
+-		{
+-			UINT64 bits[2];
+-			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-			bits[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
+-			memcpy(data2buf, bits, sizeof(bits));
+-		}
+-		*data2 = data2buf;
+-	}
+-	return op;
+-}
+ 
+ static INLINE void MMX_PART_GETDATA1DATA2_PD(float **data1, float **data2, float *data2buf){
+ 	UINT32 op;
+@@ -235,225 +209,152 @@
+ 	}
+ }
+ 
++#include <np2a_sse41.h>
++
++/* Preserve the preset's existing enable checks. Fetch displacement
++ * bytes before imm8. Commit flags or one complete result only after
++ * all source bytes have been fetched, including on register aliases. */
++static void np2a_media_op(unsigned code)
++{
++	UINT32 m, addr = 0, imm = 0;
++	unsigned reg, seg, size = np2a_media_size(code);
++	NP2AMedia x, y = {0}, mask;
++	SSE4_1_check_NM_EXCEPTION();
++	CPU_SSSE3WORKCLOCK;
++	GET_MODRM_PCBYTE(m);
++	reg = (m >> 3) & 7;
++	if (m < 0xc0) addr = calc_ea_dst(m);
++	else if (code == 0x2a) { EXCEPTION(UD_EXCEPTION, 0); }
++	seg = CPU_INST_SEGREG_INDEX;
++	if (code >= 0x100) GET_PCBYTE(imm);
++	memcpy(&x, FPU_STAT.xmm_reg[reg].ul8, 16);
++	if (np2a_media_extract(code)) {
++		UINT32 value = np2a_media_lane(x, code, imm);
++		if (m >= 0xc0) *CPU_REG32_B20(m) = value;
++		else if (size == 1) cpu_vmemorywrite(seg, addr, (UINT8)value);
++		else if (size == 2) cpu_vmemorywrite_w(seg, addr, (UINT16)value);
++		else cpu_vmemorywrite_d(seg, addr, value);
++		return;
++	}
++	if (m >= 0xc0) {
++		if (np2a_media_insert_gpr(code)) y.d[0] = *CPU_REG32_B20(m);
++		else memcpy(&y, FPU_STAT.xmm_reg[m & 7].ul8, 16);
++	} else {
++		if (code == 0x121) imm &= 0x3f;
++		if (size == 16 && ((CPU_STAT_SREGBASE(seg) + addr) & 15)) {
++			EXCEPTION(GP_EXCEPTION, 0);
++		}
++		if (size == 1) y.b[0] = cpu_vmemoryread(seg, addr);
++		else if (size == 2) y.w[0] = cpu_vmemoryread_w(seg, addr);
++		else if (size == 4) y.d[0] = cpu_vmemoryread_d(seg, addr);
++		else {
++			y.q[0] = cpu_vmemoryread_q(seg, addr);
++			if (size == 16) y.q[1] = cpu_vmemoryread_q(seg, addr+8);
++		}
++	}
++	if (code == 0x17) {
++		CPU_FLAG = (CPU_FLAG & ~0x8d5u) | np2a_ptest(x, y);
++		CPU_OV = 0;
++		return;
++	}
++	memcpy(&mask, FPU_STAT.xmm_reg[0].ul8, 16);
++	x = np2a_media_vector(x, y, mask, code, imm);
++	memcpy(FPU_STAT.xmm_reg[reg].ul8, &x, 16);
++}
++
+ void SSE4_1_PBLENDVB(void)
+ {
+-	int i;
+-
+-	UINT8 data2buf[16];
+-	UINT8 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<16;i++){
+-		if (FPU_STAT.xmm_reg[0].ul8[i]&128){
+-			data1[i] = data2[i];
+-		} else {
+-			data1[i] = data1[i];
+-		}
+-	}
++	np2a_media_op(0x10);
+ 	TRACEOUT(("SSE4_1_PBLENDVB"));
+ }
+ 
+ void SSE4_1_BLENDVPS(void)
+ {
+-	int i;
+-
+-	UINT32 data2buf[4];
+-	UINT32 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<4;i++){
+-		if (FPU_STAT.xmm_reg[0].ul32[i]&((UINT32)0x80000000)){
+-			data1[i] = data2[i];
+-		} else {
+-			data1[i] = data1[i];
+-		}
+-	}
++	np2a_media_op(0x14);
+ 	TRACEOUT(("SSE4_1_BLENDVPS"));
+ }
+ 
+ void SSE4_1_BLENDVPD(void)
+ {
+-	int i;
+-
+-	UINT64 data2buf[2];
+-	UINT64 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<2;i++){
+-		if (FPU_STAT.xmm_reg[0].ul32[i]&((UINT64)0x8000000000000000)){
+-			data1[i] = data2[i];
+-		} else {
+-			data1[i] = data1[i];
+-		}
+-	}
++	np2a_media_op(0x15);
+ 	TRACEOUT(("SSE4_1_BLENDVPD"));
+ }
+ 
+ void SSE4_1_VPTEST(void)
+ {
+-	UINT64 data2buf[2];
+-	UINT64 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	if ((data1[0] & data2[0]) == 0 && (data1[1] & data2[1]) == 0){
+-		CPU_FLAG |=  Z_FLAG;
+-		CPU_FLAG &= ~C_FLAG;
+-	} else {
+-		CPU_FLAG &= ~Z_FLAG;
+-		CPU_FLAG |=  C_FLAG;
+-	}
++	np2a_media_op(0x17);
+ 	TRACEOUT(("SSE4_1_VPTEST"));
+ }
+ 
+ void SSE4_1_PMOVSXBW(void)
+ {
+-	int i;
+-
+-	SINT8 data2buf[16];
+-	SINT8 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<8;i++){
+-		*((SINT16*)(data1 + (i * 2))) = (SINT16)data2[i];
+-	}
++	np2a_media_op(0x20);
+ 	TRACEOUT(("SSE4_1_PMOVSXBW"));
+ }
+ 
+ void SSE4_1_PMOVSXBD(void)
+ {
+-	int i;
+-
+-	SINT8 data2buf[16];
+-	SINT8 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<4;i++){
+-		*((SINT32*)(data1 + (i * 4))) = (SINT32)data2[i];
+-	}
++	np2a_media_op(0x21);
+ 	TRACEOUT(("SSE4_1_PMOVSXBD"));
+ }
+ 
+ void SSE4_1_PMOVSXBQ(void)
+ {
+-	int i;
+-
+-	SINT8 data2buf[16];
+-	SINT8 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<2;i++){
+-		*((SINT64*)(data1 + (i * 8))) = (SINT64)data2[i];
+-	}
++	np2a_media_op(0x22);
+ 	TRACEOUT(("SSE4_1_PMOVSXBQ"));
+ }
+ 
+ void SSE4_1_PMOVSXWD(void)
+ {
+-	int i;
+-
+-	SINT16 data2buf[8];
+-	SINT16 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<4;i++){
+-		*((SINT32*)(data1 + (i * 4))) = (SINT32)data2[i];
+-	}
++	np2a_media_op(0x23);
+ 	TRACEOUT(("SSE4_1_PMOVSXWD"));
+ }
+ 
+ void SSE4_1_PMOVSXWQ(void)
+ {
+-	int i;
+-
+-	SINT16 data2buf[8];
+-	SINT16 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<2;i++){
+-		*((SINT64*)(data1 + (i * 8))) = (SINT64)data2[i];
+-	}
++	np2a_media_op(0x24);
+ 	TRACEOUT(("SSE4_1_PMOVSXWQ"));
+ }
+ 
+ void SSE4_1_PMOVSXDQ(void)
+ {
+-	int i;
+-
+-	SINT32 data2buf[4];
+-	SINT32 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<2;i++){
+-		*((SINT64*)(data1 + (i * 8))) = (SINT64)data2[i];
+-	}
++	np2a_media_op(0x25);
+ 	TRACEOUT(("SSE4_1_PMOVSXDQ"));
+ }
+ 
+ void SSE4_1_PMOVZXBW(void)
+ {
+-	int i;
+-
+-	UINT8 data2buf[16];
+-	UINT8 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<8;i++){
+-		*((UINT16*)(data1 + (i * 2))) = (UINT16)data2[i];
+-	}
++	np2a_media_op(0x30);
+ 	TRACEOUT(("SSE4_1_PMOVZXBW"));
+ }
+ 
+ void SSE4_1_PMOVZXBD(void)
+ {
+-	int i;
+-
+-	UINT8 data2buf[16];
+-	UINT8 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<4;i++){
+-		*((UINT32*)(data1 + (i * 4))) = (UINT32)data2[i];
+-	}
++	np2a_media_op(0x31);
+ 	TRACEOUT(("SSE4_1_PMOVZXBD"));
+ }
+ 
+ void SSE4_1_PMOVZXBQ(void)
+ {
+-	int i;
+-
+-	UINT8 data2buf[16];
+-	UINT8 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<2;i++){
+-		*((UINT64*)(data1 + (i * 8))) = (UINT64)data2[i];
+-	}
++	np2a_media_op(0x32);
+ 	TRACEOUT(("SSE4_1_PMOVZXBQ"));
+ }
+ 
+ void SSE4_1_PMOVZXWD(void)
+ {
+-	int i;
+-
+-	UINT16 data2buf[8];
+-	UINT16 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<4;i++){
+-		*((UINT32*)(data1 + (i * 4))) = (UINT32)data2[i];
+-	}
++	np2a_media_op(0x33);
+ 	TRACEOUT(("SSE4_1_PMOVZXWD"));
+ }
+ 
+ void SSE4_1_PMOVZXWQ(void)
+ {
+-	int i;
+-
+-	UINT16 data2buf[8];
+-	UINT16 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<2;i++){
+-		*((UINT64*)(data1 + (i * 8))) = (UINT64)data2[i];
+-	}
++	np2a_media_op(0x34);
+ 	TRACEOUT(("SSE4_1_PMOVZXWQ"));
+ }
+ 
+ void SSE4_1_PMOVZXDQ(void)
+ {
+-	int i;
+-
+-	UINT32 data2buf[4];
+-	UINT32 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<2;i++){
+-		*((UINT64*)(data1 + (i * 8))) = (UINT64)data2[i];
+-	}
++	np2a_media_op(0x35);
+ 	TRACEOUT(("SSE4_1_PMOVZXDQ"));
+ }
+ 
+@@ -526,14 +427,7 @@
+ 
+ void SSE4_1_MOVNTDQA(void)
+ {
+-	int i;
+-
+-	UINT64 data2buf[2];
+-	UINT64 *data1, *data2;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-	for(i=0;i<2;i++){
+-		data1[i] = data2[i];
+-	}
++	np2a_media_op(0x2a);
+ 	TRACEOUT(("SSE4_1_MOVNTDQA"));
+ }
+ 
+@@ -662,133 +556,25 @@
+ 
+ void SSE4_1_PEXTRB(void)
+ {
+-	UINT32 op2;
+-	UINT8 data2buf[16];
+-	UINT8 *data1, *data2;
+-	int i;
+-
+-	UINT32 *out;
+-
+-	UINT32 op;
+-	UINT idx, sub;
+-
+-	UINT32 maddr;
+-
+-	
+-	SSE4_1_check_NM_EXCEPTION();
+-	SSE4_1_setTag();
+-	CPU_SSSE3WORKCLOCK;
+-	GET_MODRM_PCBYTE((op));
+-	idx = (op >> 3) & 7;
+-	sub = (op & 7);
+-	data1 = (UINT8*)(&(FPU_STAT.xmm_reg[idx]));
+-	GET_PCBYTE((op2));
+-	if ((op) >= 0xc0) {
+-		out = CPU_REG32_B20(op);
+-		*out = (UINT32)(data1[op2&0xF]&0xFF);
+-	} else {
+-		maddr = calc_ea_dst((op));
+-		cpu_vmemorywrite_b(CPU_INST_SEGREG_INDEX, maddr+ 0, (UINT8)data1[op2&0xF]);
+-	}
++	np2a_media_op(0x114);
+ 	TRACEOUT(("SSE4_1_PEXTRB"));
+ }
+ 
+ void SSE4_1_PEXTRW(void)
+ {
+-	UINT32 op2;
+-	UINT16 data2buf[8];
+-	UINT16 *data1, *data2;
+-	int i;
+-
+-	UINT32 *out;
+-
+-	UINT32 op;
+-	UINT idx, sub;
+-
+-	UINT32 maddr;
+-
+-	
+-	SSE4_1_check_NM_EXCEPTION();
+-	SSE4_1_setTag();
+-	CPU_SSSE3WORKCLOCK;
+-	GET_MODRM_PCBYTE((op));
+-	idx = (op >> 3) & 7;
+-	sub = (op & 7);
+-	data1 = (UINT16*)(&(FPU_STAT.xmm_reg[idx]));
+-	GET_PCBYTE((op2));
+-	if ((op) >= 0xc0) {
+-		out = CPU_REG32_B20(op);
+-		*out = (UINT32)(data1[op2&0x7]&0xFFFF);
+-	} else {
+-		maddr = calc_ea_dst((op));
+-		cpu_vmemorywrite_w(CPU_INST_SEGREG_INDEX, maddr+ 0, (UINT16)data1[op2&0x7]);
+-	}
++	np2a_media_op(0x115);
+ 	TRACEOUT(("SSE4_1_PEXTRW"));
+ }
+ 
+ void SSE4_1_PEXTRD(void)
+ {
+-	UINT32 op2;
+-	UINT32 data2buf[4];
+-	UINT32 *data1, *data2;
+-	int i;
+-
+-	UINT32 *out;
+-
+-	UINT32 op;
+-	UINT idx, sub;
+-
+-	UINT32 maddr;
+-
+-	
+-	SSE4_1_check_NM_EXCEPTION();
+-	SSE4_1_setTag();
+-	CPU_SSSE3WORKCLOCK;
+-	GET_MODRM_PCBYTE((op));
+-	idx = (op >> 3) & 7;
+-	sub = (op & 7);
+-	data1 = (UINT32*)(&(FPU_STAT.xmm_reg[idx]));
+-	GET_PCBYTE((op2));
+-	if ((op) >= 0xc0) {
+-		out = CPU_REG32_B20(op);
+-		*out = (UINT32)(data1[op2&0x3]&0xFFFFFFFF);
+-	} else {
+-		maddr = calc_ea_dst((op));
+-		cpu_vmemorywrite_d(CPU_INST_SEGREG_INDEX, maddr+ 0, (UINT32)data1[op2&0x3]);
+-	}
++	np2a_media_op(0x116);
+ 	TRACEOUT(("SSE4_1_PEXTRD"));
+ }
+ 
+ void SSE4_1_PINSRB(void)
+ {
+-	UINT32 op2;
+-	UINT8 data2buf[16];
+-	UINT8 *data1, *data2;
+-	int i;
+-
+-	UINT32 *out;
+-
+-	UINT32 op;
+-	UINT idx, sub;
+-
+-	UINT32 maddr;
+-
+-	
+-	SSE4_1_check_NM_EXCEPTION();
+-	SSE4_1_setTag();
+-	CPU_SSSE3WORKCLOCK;
+-	GET_MODRM_PCBYTE((op));
+-	idx = (op >> 3) & 7;
+-	sub = (op & 7);
+-	data1 = (UINT8*)(&(FPU_STAT.xmm_reg[idx]));
+-	GET_PCBYTE((op2));
+-	if ((op) >= 0xc0) {
+-		out = CPU_REG32_B20(op);
+-		data1[op2&0xF] = *out;
+-	} else {
+-		maddr = calc_ea_dst((op));
+-		data1[op2&0xF] = cpu_vmemoryread_b(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-	}
++	np2a_media_op(0x120);
+ 	TRACEOUT(("SSE4_1_PINSRB"));
+ }
+ 
+@@ -827,96 +613,19 @@
+ 
+ void SSE4_1_PINSRD(void)
+ {
+-	UINT32 op2;
+-	UINT32 data2buf[4];
+-	UINT32 *data1, *data2;
+-	int i;
+-
+-	UINT32 *out;
+-
+-	UINT32 op;
+-	UINT idx, sub;
+-
+-	UINT32 maddr;
+-
+-	
+-	SSE4_1_check_NM_EXCEPTION();
+-	SSE4_1_setTag();
+-	CPU_SSSE3WORKCLOCK;
+-	GET_MODRM_PCBYTE((op));
+-	idx = (op >> 3) & 7;
+-	sub = (op & 7);
+-	data1 = (UINT32*)(&(FPU_STAT.xmm_reg[idx]));
+-	GET_PCBYTE((op2));
+-	if ((op) >= 0xc0) {
+-		out = CPU_REG32_B20(op);
+-		data1[op2&0x3] = *out;
+-	} else {
+-		maddr = calc_ea_dst((op));
+-		data1[op2&0x3] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-	}
++	np2a_media_op(0x122);
+ 	TRACEOUT(("SSE4_1_PINSRD"));
+ }
+ 
+ void SSE4_1_PEXTRACTPS(void)
+ {
+-	UINT32 op2;
+-	UINT32 data2buf[4];
+-	UINT32 *data1, *data2;
+-	int i;
+-
+-	UINT32 *out; 
+-	UINT32 maddr; 
+-	
+-	UINT32 op;
+-	UINT idx, sub;
+-	
+-	SSE4_1_check_NM_EXCEPTION();
+-	SSE4_1_setTag();
+-	CPU_SSSE3WORKCLOCK;
+-	GET_MODRM_PCBYTE((op));
+-	idx = (op >> 3) & 7;
+-	sub = (op & 7);
+-	if ((op) >= 0xc0) {
+-		data2 = (UINT32*)(&(FPU_STAT.xmm_reg[sub]));
+-	} else {
+-		maddr = calc_ea_dst((op));
+-		{
+-			UINT64 bits[2];
+-			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-			bits[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
+-			memcpy(data2buf, bits, sizeof(bits));
+-		}
+-		data2 = data2buf;
+-	}
+-	GET_PCBYTE((op2));
+-
+-	if (op >= 0xc0) {
+-		out = CPU_REG32_B20(op);
+-		*out = data2[op2&0x3] & 0xFFFFFFFF;
+-	} else {
+-		maddr = calc_ea_dst((op));
+-		cpu_vmemorywrite_d(CPU_INST_SEGREG_INDEX, maddr+ 0, (UINT32)(data2[op2&0x3] & 0xFFFFFFFF));
+-	}
++	np2a_media_op(0x117);
+ 	TRACEOUT(("SSE4_1_PEXTRACTPS"));
+ }
+ 
+ void SSE4_1_INSERTPS(void)
+ {
+-	int i;
+-
+-	UINT32 data2buf[4];
+-	UINT32 *data1, *data2;
+-	UINT32 op;
+-	UINT32 tmp = SSE_PART_GETDATA1DATA2_PD_MODRM((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-
+-	GET_MODRM_PCBYTE((op));
+-	data1[(op>>4)&3] = data2[(tmp >= 0xc0) ? ((op>>6)&3) : 0];
+-	for(i=0;i<4;i++){
+-		if (op & (1 << i)){
+-			data1[i] = 0;
+-		}
+-	}
++	np2a_media_op(0x121);
+ 	TRACEOUT(("SSE4_1_INSERTPS"));
+ }
+ 
+@@ -966,26 +675,7 @@
+ 
+ void SSE4_1_MPSADBW(void)
+ {
+-	int i;
+-
+-	UINT8 data2buf[8];
+-	UINT8 *data1, *data2;
+-	SINT32 tmpsinedcalcb[11];
+-	SINT32 tmpsinedcalc;
+-	UINT32 op;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-
+-	GET_MODRM_PCBYTE((op));
+-	for(i=0;i<11;i++){
+-		tmpsinedcalcb[i] = data1[((op >> 2) & 1)*4 + i];
+-	}
+-	for(i=0;i<8;i++){
+-		tmpsinedcalc  = abs(tmpsinedcalcb[i+0]-data2[(op & 3) * 4 + 0]);
+-		tmpsinedcalc += abs(tmpsinedcalcb[i+1]-data2[(op & 3) * 4 + 1]);
+-		tmpsinedcalc += abs(tmpsinedcalcb[i+2]-data2[(op & 3) * 4 + 2]);
+-		tmpsinedcalc += abs(tmpsinedcalcb[i+3]-data2[(op & 3) * 4 + 3]);
+-		*((UINT16*)(data1[2 * i])) = tmpsinedcalc;
+-	}
++	np2a_media_op(0x142);
+ 	TRACEOUT(("SSE4_1_MPSADBW"));
+ }
+ 
+@@ -1099,60 +789,77 @@
+ 
+ void SSE4_1_PBLENDPS(void)
+ {
+-	int i;
+-
+-	UINT32 data2buf[4];
+-	UINT32 *data1, *data2;
+-	UINT32 op;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-
+-	GET_MODRM_PCBYTE((op));
+-	for(i=0;i<4;i++){
+-		if (op & (1 << i)){
+-			data1[i] = data2[i];
+-		}
+-	}
++	np2a_media_op(0x10c);
+ 	TRACEOUT(("SSE4_1_PBLENDPS"));
+ }
+ 
+ void SSE4_1_PBLENDPD(void)
+ {
+-	int i;
+-
+-	UINT64 data2buf[2];
+-	UINT64 *data1, *data2;
+-	UINT32 op;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-
+-	GET_MODRM_PCBYTE((op));
+-	for(i=0;i<2;i++){
+-		if (op & (1 << i)){
+-			data1[i] = data2[i];
+-		}
+-	}
++	np2a_media_op(0x10d);
+ 	TRACEOUT(("SSE4_1_PBLENDPD"));
+ }
+ 
+ void SSE4_1_PBLENDW(void)
+ {
+-	int i;
+-
+-	UINT16 data2buf[8];
+-	UINT16 *data1, *data2;
+-	UINT32 op;
+-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+-
+-	GET_MODRM_PCBYTE((op));
+-	for(i=0;i<8;i++){
+-		if (op & (1 << i)){
+-			data1[i] = data2[i];
+-		}
+-	}
+-	TRACEOUT(("SSE4_1_PBLENDPD"));
++	np2a_media_op(0x10e);
++	TRACEOUT(("SSE4_1_PBLENDW"));
+ }
+ 
+ #else
+ 
++#include <np2a_sse41.h>
++
++/* Preserve the preset's existing enable checks. Fetch displacement
++ * bytes before imm8. Commit flags or one complete result only after
++ * all source bytes have been fetched, including on register aliases. */
++static void np2a_media_op(unsigned code)
++{
++	UINT32 m, addr = 0, imm = 0;
++	unsigned reg, seg, size = np2a_media_size(code);
++	NP2AMedia x, y = {0}, mask;
++	SSE4_1_check_NM_EXCEPTION();
++	CPU_SSSE3WORKCLOCK;
++	GET_MODRM_PCBYTE(m);
++	reg = (m >> 3) & 7;
++	if (m < 0xc0) addr = calc_ea_dst(m);
++	else if (code == 0x2a) { EXCEPTION(UD_EXCEPTION, 0); }
++	seg = CPU_INST_SEGREG_INDEX;
++	if (code >= 0x100) GET_PCBYTE(imm);
++	memcpy(&x, FPU_STAT.xmm_reg[reg].ul8, 16);
++	if (np2a_media_extract(code)) {
++		UINT32 value = np2a_media_lane(x, code, imm);
++		if (m >= 0xc0) *CPU_REG32_B20(m) = value;
++		else if (size == 1) cpu_vmemorywrite(seg, addr, (UINT8)value);
++		else if (size == 2) cpu_vmemorywrite_w(seg, addr, (UINT16)value);
++		else cpu_vmemorywrite_d(seg, addr, value);
++		return;
++	}
++	if (m >= 0xc0) {
++		if (np2a_media_insert_gpr(code)) y.d[0] = *CPU_REG32_B20(m);
++		else memcpy(&y, FPU_STAT.xmm_reg[m & 7].ul8, 16);
++	} else {
++		if (code == 0x121) imm &= 0x3f;
++		if (size == 16 && ((CPU_STAT_SREGBASE(seg) + addr) & 15)) {
++			EXCEPTION(GP_EXCEPTION, 0);
++		}
++		if (size == 1) y.b[0] = cpu_vmemoryread(seg, addr);
++		else if (size == 2) y.w[0] = cpu_vmemoryread_w(seg, addr);
++		else if (size == 4) y.d[0] = cpu_vmemoryread_d(seg, addr);
++		else {
++			y.q[0] = cpu_vmemoryread_q(seg, addr);
++			if (size == 16) y.q[1] = cpu_vmemoryread_q(seg, addr+8);
++		}
++	}
++	if (code == 0x17) {
++		CPU_FLAG = (CPU_FLAG & ~0x8d5u) | np2a_ptest(x, y);
++		CPU_OV = 0;
++		return;
++	}
++	memcpy(&mask, FPU_STAT.xmm_reg[0].ul8, 16);
++	x = np2a_media_vector(x, y, mask, code, imm);
++	memcpy(FPU_STAT.xmm_reg[reg].ul8, &x, 16);
++}
++
+ void SSE4_1_PBLENDVB(void)
+ {
+ 	EXCEPTION(UD_EXCEPTION, 0);

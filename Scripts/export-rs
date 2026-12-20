@@ -18,7 +18,7 @@ FIXES = {"simd-fixes": (50, 51, 52), "ia32-fixes": (53, 54, 55, 67, 88), "timer"
          "ram-page": (68,), "clock-products": (70,), "audio-clock": (71,),
          "long-waits": (72,), "clock-range": (73,), "mxcsr": (74,),
          "simd-fault": (77,), "egc-fill": (78,), "ide-byte": (80,), "pcmp": (83,),
-         "task": (84, 85, 86, 87), "system": (91, 92)}
+         "task": (84, 85, 86, 87), "system": (91, 92), "sse41": (50, 93)}
 # Standalone components do not require the SwiftPM build. The floating
 # experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {
@@ -193,7 +193,9 @@ def export(parts, work):
                               "Tests/RS/pcmp.c"))
             if "system" in parts:
                 names.add("Sources/NP2Core/port/include/np2a_test_regs.h")
-            if parts & {"egc-fill", "pcmp", "system"}:
+            if "sse41" in parts:
+                names.add("Sources/NP2Core/port/include/np2a_sse41.h")
+            if parts & {"egc-fill", "pcmp", "system", "sse41"}:
                 # The dependency comparison must know about the exact
                 # headers a selected patch imports, and no others.
                 script = "Scripts/patch-upstream"
@@ -201,6 +203,7 @@ def export(parts, work):
                 marker = b"\t\tvram/makegrph.c|vram/sdraw.c)"
                 clauses = b""
                 for part, name in (("system", "i386c/ia32/instructions/system_inst.c"),
+                                   ("sse41", "i386c/ia32/instructions/sse4/sse4_1.c"),
                                    ("pcmp", "i386c/ia32/instructions/sse4/sse4_2.c"),
                                    ("egc-fill", "mem/memvram.c")):
                     if part in parts:

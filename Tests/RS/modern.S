@@ -62,7 +62,7 @@ start:
 #define TASK_TEST
     cmp eax, 1
     jb failed
-#elif defined(TEXTBASE)
+#elif defined(TEXTBASE) || defined(MEDIA) || defined(MEDIAPAGES)
     mov eax, 1
     cpuid
     test ecx, 0x100000
@@ -110,6 +110,10 @@ start:
 #include "packed-guards.inc"
 #elif defined(SSEFLOAT)
 #include "sse-float.inc"
+#elif defined(MEDIA)
+#include "media.inc"
+#elif defined(MEDIAPAGES)
+#include "media-pages.inc"
 #elif defined(HORIZONTAL)
 #include "horizontal.inc"
 #elif defined(FPLOOP)

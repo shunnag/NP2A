@@ -264,6 +264,10 @@ if [ -s "$TMP/touched" ] && [ "$FAIL" = 0 ]; then
 			if grep -q '^#include <np2a_test_regs.h>' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
 				extra=(-include "$NP2A_CORE/port/include/np2a_test_regs.h")
 			fi ;;
+		i386c/ia32/instructions/sse4/sse4_1.c)
+			if grep -q '^#include <np2a_sse41.h>' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
+				extra=(-include "$NP2A_CORE/port/include/np2a_sse41.h")
+			fi ;;
 		i386c/ia32/instructions/sse4/sse4_2.c)
 			if grep -q '^#include <np2a_pcmp.h>' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
 				extra=(-include "$NP2A_CORE/port/include/np2a_pcmp.h")

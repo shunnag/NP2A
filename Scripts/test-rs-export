@@ -61,7 +61,7 @@ def test_build(tree, label):
         return
     verify("Scripts/patch-upstream", "--check")
     diagnostics = {
-        "ide-byte": ("BIOSBYTE",), "pcmp": ("TEXTBASE",),
+        "ide-byte": ("BIOSBYTE",), "pcmp": ("TEXTBASE",), "sse41": ("MEDIA", "MEDIAPAGES"),
         "ia32-fixes": ("ENTERPAGE", "ENTERWORD"),
         "task": ("TASKMAP", "VMGATE", "TASK16", "VME"),
         "system": ("SYS386", "SYS486", "SYS486SX", "SYSMODERN", "PRIV386", "PRIV486"),
