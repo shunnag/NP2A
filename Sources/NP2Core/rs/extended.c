@@ -183,6 +183,8 @@ invalid:
     EXCEPTION(UD_EXCEPTION, 0);
 }
 
+static bool packed_access(const RSOp *, unsigned sub, bool map38);
+
 static void map38(const RSOp *op)
 {
     unsigned sub = rs_octet(), wide = CPU_INST_OP32 ? 4 : 2;
@@ -218,6 +220,7 @@ static void map38(const RSOp *op)
         }
         return;
     }
+    if (packed_access(op, sub, true)) return;
     if (!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSSE3)) goto invalid;
     void (*fn)(void) = size_override() ? insttable_3byte660F38_32[sub] : NULL;
     if (!fn && op->rep == 0xf2)
@@ -230,10 +233,11 @@ invalid:
 
 // Decoded vectors can reach this point on a cold page, with an
 // invalid control bit, or through a split instruction fetch.
-static bool packed_access(const RSOp *op, unsigned sub)
+static bool packed_access(const RSOp *op, unsigned sub, bool map38)
 {
     RSOp v = *op;
-    if (!rs_packed(&v, sub, rs_defaults())) return false;
+    if (map38 ? !rs_packed38(&v, sub, rs_defaults()) : !rs_packed(&v, sub, rs_defaults())) return false;
+    if (!rs_extensions(rs_vector_extension(v.cc))) { EXCEPTION(UD_EXCEPTION, 0); }
     unsigned m = rs_octet(), reg = (m >> 3) & 7, rm = m < 0xc0 ? RS_MEM : m & 7;
     v.src = sub == 0x7f ? reg : rm;
     v.dst = sub == 0x7f ? rm : reg;
@@ -297,7 +301,7 @@ void rs_extended(const RSOp *op)
         rs_commit_flags(f);
         return;
     }
-    if (packed_access(op, sub)) return;
+    if (packed_access(op, sub, false)) return;
     // Preserve the machine's prefix precedence for shared instruction
     // helpers. We already fetched the secondary byte, so dispatch here.
     void (*fn)(void) = size_override() ? insttable_2byte660F_32[sub] : NULL;

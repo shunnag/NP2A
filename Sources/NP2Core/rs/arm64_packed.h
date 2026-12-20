@@ -28,6 +28,88 @@ static void vector_bank(Emit *e, const RSPlan *p, bool store)
         if (set & (1u << i)) vector_transfer(e, store, p->bank, i, frame, SLOT(vectors) + 16 * i);
 }
 
+// Legacy 0F 38 forms. V17/V18 and V27/V28 are scratch. The two source
+// numbers can be identical and V19..V26 may contain promoted RAM.
+static void vector38(Emit *e, unsigned sub, unsigned d, unsigned s, uint32_t q, uint32_t lane)
+{
+    uint32_t shape = q | lane;
+    switch (sub) {
+    case 0: // PSHUFB. Bit 7 must zero a byte; the middle bits are ignored.
+        put(e, q ? 0x4f04e5f1 : 0x0f04e4f1); // MOVI v17, #0x8f / #0x87
+        op2(e, q | 0x0e201c00, 17, s, 17);
+        op2(e, q | 0x0e000000, d, d, 17);
+        break;
+    case 1: case 2:
+        op2(e, shape | 0x0e20bc00, d, d, s);
+        break;
+    case 3: case 5: case 6: case 7:
+        op2(e, shape | 0x0e001800, 17, d, s); // UZP1/2 before saturating
+        op2(e, shape | 0x0e005800, 18, d, s);
+        op2(e, shape | (sub == 3 ? 0x0e200c00 : sub == 7 ? 0x0e202c00 : 0x2e208400), d, 17, 18);
+        break;
+    case 4: // PMADDUBSW. Widen unsigned and signed halves separately.
+        put(e, 0x2f08a411 | (d << 5)); // UXTL
+        put(e, 0x0f08a412 | (s << 5)); // SXTL
+        op2(e, 0x4e609c00, 17, 17, 18);
+        if (q) {
+            put(e, 0x6f08a41b | (d << 5));
+            put(e, 0x4f08a41c | (s << 5));
+            op2(e, 0x4e609c00, 27, 27, 28);
+        }
+        op2(e, 0x4e401800, 18, 17, q ? 27 : 17);
+        op2(e, 0x4e405800, 17, 17, q ? 27 : 17);
+        op2(e, q | 0x0e600c00, d, 18, 17);
+        break;
+    case 8: case 9: case 10:
+        put(e, shape | 0x0e20a811 | (s << 5)); // CMLT, CMEQ zero
+        put(e, shape | 0x0e209812 | (s << 5));
+        op2(e, q | 0x2e201c00, d, d, 17);
+        op2(e, shape | 0x2e208400, d, d, 17);
+        op2(e, q | 0x0e601c00, d, d, 18);
+        break;
+    case 11: // PMULHRSW wraps (-32768)^2, unlike SQRDMULH.
+        op2(e, 0x0e60c000, 17, d, s);
+        if (q) op2(e, 0x4e60c000, 18, d, s);
+        put(e, 0x0f118c00 | (17 << 5) | d);
+        if (q) put(e, 0x4f118c00 | (18 << 5) | d);
+        break;
+    case 0x1c: case 0x1d: case 0x1e:
+        put(e, shape | 0x0e20b800 | (s << 5) | d);
+        break;
+    case 0x28:
+        op2(e, 0x4e801800, 17, d, d);
+        op2(e, 0x4e801800, 18, s, s);
+        op2(e, 0x0ea0c000, d, 17, 18);
+        break;
+    case 0x29: op2(e, 0x6ee08c00, d, d, s); break;
+    case 0x2b: // Narrow to a scratch first in case d == s.
+        put(e, 0x2e612811 | (d << 5));
+        put(e, 0x6e612811 | (s << 5));
+        op2(e, 0x4ea01c00, d, 17, 17);
+        break;
+    case 0x37: op2(e, 0x4ee03400, d, d, s); break;
+    case 0x38: case 0x39: case 0x3a: case 0x3b:
+    case 0x3c: case 0x3d: case 0x3e: case 0x3f:
+        op2(e, shape | (sub < 0x3c ? 0x0e206c00 : 0x0e206400) |
+               ((sub & 2) ? 0x20000000 : 0), d, d, s);
+        break;
+    case 0x40: op2(e, 0x4ea09c00, d, d, s); break;
+    case 0x41: // PHMINPOSUW. The first matching lane wins ties.
+        put(e, 0x6e71a811 | (s << 5)); // UMINV h17
+        put(e, 0x4e020632);            // DUP v18.8h, v17.h[0]
+        op2(e, 0x6e608c00, 18, s, 18);
+        put(e, 0x0f088652);            // SHRN v18.8b, v18.8h, #8
+        put(e, 0x9e660240 | a);        // FMOV x12, d18
+        put(e, 0xdac0018c);            // RBIT, CLZ, LSR #3
+        put(e, 0xdac0118c);
+        put(e, 0x53037d8c);
+        put(e, 0x4e061d91);            // INS v17.h[1], w12
+        op2(e, 0x4ea01c00, d, 17, 17);
+        break;
+    default: e->failed = true; break;
+    }
+}
+
 static void vector_op(Emit *e, const RSOp *o, unsigned pointer)
 {
     unsigned d = o->dst, s = o->src, width = o->width;
@@ -45,6 +127,10 @@ static void vector_op(Emit *e, const RSOp *o, unsigned pointer)
     }
     uint32_t q = width == 16 ? 0x40000000 : 0;
     uint32_t size = (uint32_t)o->extra << 22;
+    if (o->cc >= RSV_MAP38) {
+        vector38(e, o->cc & 0x7f, d, s, q, size);
+        return;
+    }
     uint32_t word;
     switch (o->cc) {
     case RSV_MOVE: op2(e, q | 0x0ea01c00, d, s, s); return;

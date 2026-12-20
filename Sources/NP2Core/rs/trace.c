@@ -110,7 +110,8 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
                 p.vector_inputs |= 1u << o->dst;
                 p.vector_outputs |= 1u << o->dst;
             }
-            if (o->cc >= RSV_UADD) p.saturates = true;
+            p.extensions |= rs_vector_extension(o->cc);
+            if (rs_saturating(o->cc)) p.saturates = true;
         } else if (k != RS_CMP && k != RS_TEST) changed |= rs_reg_mask(o->dst, o->width);
         if (k == RS_CURSOR) {
             p.cursor = true;

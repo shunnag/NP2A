@@ -9,7 +9,8 @@ enum {
     RSV_UNSUPPORTED, RSV_MOVE, RSV_ADD, RSV_SUB, RSV_AND, RSV_ANDN, RSV_OR, RSV_XOR,
     RSV_EQ, RSV_GT, RSV_AVG, RSV_UMIN, RSV_UMAX, RSV_SMIN, RSV_SMAX,
     RSV_MUL, RSV_MULH, RSV_MULHU, RSV_MADD, RSV_ZIPL, RSV_ZIPH,
-    RSV_UADD, RSV_USUB, RSV_SADD, RSV_SSUB
+    RSV_UADD, RSV_USUB, RSV_SADD, RSV_SSUB,
+    RSV_MAP38 = 0x80
 };
 
 static inline bool rs_packed(RSOp *op, unsigned second, unsigned defaults)
@@ -44,6 +45,41 @@ static inline bool rs_packed(RSOp *op, unsigned second, unsigned defaults)
     op->cc = table[second].code;
     op->extra = table[second].log_lane;
     return true;
+}
+
+// Keep the 0F 38 opcode in the low seven bits. Only include forms with
+// a full-width source, no immediate, no implicit register and no flags.
+static inline bool rs_packed38(RSOp *op, unsigned sub, unsigned defaults)
+{
+    bool xmm = ((op->mode ^ defaults) & RS_OP32) != 0;
+    if (op->rep) return false;
+    if (!(sub <= 0x0b || (sub >= 0x1c && sub <= 0x1e) ||
+          (xmm && (sub == 0x28 || sub == 0x29 || sub == 0x2b ||
+                   (sub >= 0x37 && sub <= 0x41))))) return false;
+    static const uint8_t lanes[0x42] = {
+        [1]=1, [2]=2, [3]=1, [4]=1, [5]=1, [6]=2, [7]=1, [9]=1, [10]=2, [11]=1,
+        [0x1d]=1, [0x1e]=2, [0x28]=3, [0x29]=3, [0x2b]=1, [0x37]=3,
+        [0x39]=2, [0x3a]=1, [0x3b]=2, [0x3d]=2, [0x3e]=1, [0x3f]=2, [0x40]=2, [0x41]=1
+    };
+    op->kind = RS_PACK;
+    op->width = xmm ? 16 : 8;
+    op->cc = RSV_MAP38 | sub;
+    op->extra = lanes[sub];
+    return true;
+}
+
+static inline unsigned rs_vector_extension(unsigned cc)
+{
+    if (cc < RSV_MAP38) return 0;
+    unsigned op = cc & 0x7f;
+    return op <= 0x1e ? 1 : op == 0x37 ? 4 : 2; // SSSE3, SSE4.2, SSE4.1
+}
+
+static inline bool rs_saturating(unsigned cc)
+{
+    if (cc < RSV_MAP38) return cc >= RSV_UADD;
+    unsigned op = cc & 0x7f;
+    return op == 3 || op == 4 || op == 7 || op == 0x2b;
 }
 
 typedef struct { uint8_t lane[16]; } RSVector;

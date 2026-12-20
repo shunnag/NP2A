@@ -172,6 +172,8 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             x.kind = RS_IMUL;
             operands(&s, &x, take(&s, 1), true);
             x.cycles = rs_memory(&x) ? 27 : 21;
+        } else if (second == 0x38 && rs_packed38(&x, take(&s, 1), defaults)) {
+            operands(&s, &x, take(&s, 1), true);
         } else if (rs_packed(&x, second, defaults)) {
             operands(&s, &x, take(&s, 1), second != 0x7f);
         } else goto assist;

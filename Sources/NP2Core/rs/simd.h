@@ -6,6 +6,16 @@
 #include "machine.h"
 #include "packed.h"
 
+static inline bool rs_extensions(unsigned set)
+{
+    uint32_t need = ((set & 1) ? CPU_FEATURE_ECX_SSSE3 : 0) |
+                    ((set & 2) ? CPU_FEATURE_ECX_SSE4_1 : 0) |
+                    ((set & 4) ? CPU_FEATURE_ECX_SSE4_2 : 0);
+    // Existing Core 2 and Core i presets advertise subsets of this
+    // map. Keep their feature gates even when a translation is cached.
+    return (i386cpuid.cpu_feature_ecx & need) == need;
+}
+
 static inline bool rs_simd_ready(unsigned w)
 {
     // The MMX subset also contains the extensions introduced with SSE

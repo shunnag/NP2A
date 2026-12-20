@@ -231,7 +231,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     }
     if (CPU_REMCLOCK < p->minimum) return false;
     if (p->path) return rs_chain_execute(b, pc, code);
-    if (p->bank && !rs_simd_ready(p->bank)) return false;
+    if (p->bank && (!rs_simd_ready(p->bank) || !rs_extensions(p->extensions))) return false;
     const RSOp *last = &b->op[p->count - 1];
     uint32_t next = (pc + p->size) & rs_ip_mask(b->mode);
     uint32_t target = (next + last->imm) & rs_ip_mask(b->mode);
