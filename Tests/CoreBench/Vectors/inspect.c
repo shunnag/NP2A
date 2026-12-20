@@ -78,7 +78,13 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 		if (iocore_attachinp(port, input_byte) != SUCCESS) return 1;
 	/* Sixteen registers followed by the initial cycle budget, repeat
 	 * flag, RAM list sizes and optional input request (1:port:byte). */
+#if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+	extern int vectors_ram_bus(void);
+	if (!extended || vectors_ram_bus()) return 1;
+	static UINT8 expected[0x110000];
+#else
 	static UINT8 expected[0xa0000];
+#endif
 	uint32_t r[21];
 	while (fread(r, sizeof(r), 1, stdin) == 1) {
 		memset(mem, 0, sizeof(expected));
@@ -141,7 +147,7 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 		}
 #endif
 		if (!fwrite(result, values, 1, stdout)) return 1;
-		/* Compare the entire conventional RAM window, including addresses
+		/* Compare the entire selected RAM window, including addresses
 		 * where the recording did not expect any write. Return every
 		 * discrepancy so a shared mismatch cannot mask a new one. */
 		if (memcmp(mem, expected, sizeof(expected))) {

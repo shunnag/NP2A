@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
@@ -225,15 +226,16 @@ def defined_flags(op, code, i, a, mask):
     return mask
 
 
-def encode(path, cpu, op, extended=False):
-    """Keep non-faulting tests in conventional RAM. Preserve original segments and offsets."""
+def encode(path, cpu, op, extended=False, ram_bus=False):
+    """Keep non-faulting tests inside the selected RAM window. Preserve original segments and offsets."""
     wide = cpu == "80386"
     records = v30_records if cpu == "v30" else moo_records
     expected = []
     payload = bytearray()
     counts = Counter()
+    limit = 0x110000 if ram_bus else 0xa0000
     for a, b, before, after, code, file_mask, iord in records(path, cpu, counts):
-        if max(max(before, default=0), max(after, default=0)) >= 0xa0000:
+        if max(max(before, default=0), max(after, default=0)) >= limit:
             counts["mapping"] += 1
             continue
         ip = (a["cs"] & 0xffff) * 16 + a["ip"]
@@ -380,7 +382,7 @@ COLUMNS = ("total", "mapping", "exceptions", "fetch", "prefix_limit", "nec_rep",
            "different_other")
 
 
-def compare(cpu, paths, binaries, base, extended=False):
+def compare(cpu, paths, binaries, base, extended=False, ram_bus=False):
     base.mkdir()
     settings = "[NP2A]" if cpu == "80386" else "[NP2A.PC9801]"
     if cpu in ("v20", "v30"):
@@ -389,7 +391,7 @@ def compare(cpu, paths, binaries, base, extended=False):
     total = Counter()
     report = []
     for name, path in paths.items():
-        blob, expected, counts = encode(path, cpu, opcode_number(name), extended)
+        blob, expected, counts = encode(path, cpu, opcode_number(name), extended, ram_bus)
         model = "80386-full" if extended else cpu
         outputs = [subprocess.check_output([exe, model, base], input=blob, timeout=90)
                    for exe in binaries] if expected else [b"", b""]
@@ -411,6 +413,24 @@ def compare(cpu, paths, binaries, base, extended=False):
     return report, total["different"]
 
 
+def build(project, options, after):
+    vectors = BENCH["TEST"] / "Vectors"
+    if not options.ram_bus:
+        return BENCH["build"](project, not after and not options.rs, False, vectors, rs=options.rs and after)
+    manifest = BENCH["prepare_project"](project, False, rs=after)
+    core = project / "Sources/NP2Core"
+    bus = core / "patched/i386c/cpumem.c"
+    if not bus.is_file() or project.resolve() not in bus.resolve().parents:
+        raise ValueError("Expected a private copy of the IA-32 bus")
+    with bus.open("ab") as out:
+        out.write(b"\n" + (vectors / "ram-bus.inc").read_bytes())
+    (project / "Bench").mkdir()
+    shutil.copy2(vectors / "main.c", project / "Bench")
+    driver = b"#define NP2A_VECTOR_RAM 1\n" + (vectors / "inspect.c").read_bytes()
+    (core / "port/inspect.c").write_bytes(driver)
+    return BENCH["compile_bench"](project, manifest)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True, help="directory containing the pinned CPU datasets")
@@ -420,12 +440,16 @@ def main():
     parser.add_argument("--rs", action="store_true", help="compare fully patched NP2A to RS")
     parser.add_argument("--extended", action="store_true",
                         help="use all 941 pinned 386EX files and check segment registers with --rs")
+    parser.add_argument("--ram-bus", action="store_true",
+                        help="map RAM through 10FFFFh in private 386EX cores (requires --rs --extended)")
     parser.add_argument("--strict", action="store_true", help="also fail on inherited hardware discrepancies")
     options = parser.parse_args()
     if options.rs and not options.cpu:
         options.cpu = ["80386"]
     if options.extended and (not options.rs or options.cpu != ["80386"]):
         parser.error("--extended requires --rs and just the 80386 dataset")
+    if options.ram_bus and not options.extended:
+        parser.error("--ram-bus requires --rs --extended")
     if sys.byteorder != "little":
         parser.error("the vector test harness requires a little-endian Mac")
     if options.report and options.report.exists():
@@ -437,12 +461,9 @@ def main():
     differences = 0
     with tempfile.TemporaryDirectory(prefix="np2a-vectors-") as tmp:
         directory = Path(tmp)
-        sources = BENCH["TEST"] / "Vectors"
-        binaries = [BENCH["build"](directory / name, name == "before" and not options.rs, False,
-                                    sources, rs=options.rs and name == "after")
-                    for name in ("before", "after")]
+        binaries = [build(directory / name, options, name == "after") for name in ("before", "after")]
         for cpu, data in paths.items():
-            result, count = compare(cpu, data, binaries, directory / cpu, options.extended)
+            result, count = compare(cpu, data, binaries, directory / cpu, options.extended, options.ram_bus)
             rows.extend(result)
             differences += count
     if options.report:
