@@ -522,12 +522,84 @@ static void store_words(Emit *e, const RSBlock *block, const RSFlow *flow)
     bind(e, skip, e->n);
 }
 
+// An isolated register delay consumes guest time even when it has no
+// visible body. Solve only whole laps up to the *current* deadline.
+// The scheduler still runs interrupts, DMA and the final partial lap.
+static bool delay_loop(Emit *e, const RSBlock *block, const RSFlow *flow)
+{
+    const RSPlan *p = &block->plan;
+    const RSOp *end = block->op + p->count - 1;
+    if (!p->loop || p->nmem || p->conditional) return false;
+    const RSOp *change = NULL;
+    for (const RSOp *o = block->op; o < end; ++o) {
+        if (o->kind == RS_NOP) continue;
+        if (change || o->dst >= 8 ||
+            (o->kind != RS_DEC && o->kind != RS_INC &&
+             !((o->kind == RS_SUB || o->kind == RS_ADD) && o->src == RS_IMM && o->imm == 1)))
+            return false;
+        change = o;
+    }
+    if (change) {
+        if (end->kind != RS_JCC || end->cc != 5) return false;
+    } else if (end->kind != RS_JMP && !(end->kind == RS_LOOP && end->cc == 2)) return false;
+
+    // Count *additional* taken laps. A zero-valued byte, word or
+    // dword counter wraps, allowing exactly 2^width trips if time permits.
+    access_reg(e, false, 4, budget, frame, SLOT(budget));
+    add(e, b, budget, -(int)p->minimum);
+    imm(e, a, flow->cycles - end->cycles + rs_branch_cost(end));
+    op2(e, 0x1ac00800, iterations, b, a); // udiv
+    unsigned w = change ? change->width : end->mode & RS_AS32 ? 4 : 2;
+    unsigned reg = change ? change->dst : RS_CX;
+    unsigned index = w == 1 ? reg & 3 : reg;
+    bool up = change && (change->kind == RS_INC || change->kind == RS_ADD);
+    unsigned x = index + 1, old = zr;
+    if (end->kind != RS_JMP) {
+        access_reg(e, false, 4, x, frame, 4 * index);
+        old = read_reg(e, r, reg, w);
+        if (up) put(e, 0x2a2003e0 | (old << 16) | b); // ~x = (-x) - 1
+        else add(e, b, old, -1);
+        extract(e, b, b, 0, w * 8, false);
+        op2(e, 0x6b000000, zr, b, iterations);
+        op2(e, 0x1a800000 | (CC << 12), iterations, b, iterations);
+    }
+    add(e, iterations, iterations, 1);
+    put(e, 0x1b008000 | (a << 16) | (budget << 10) | (iterations << 5) | budget); // msub
+    if (end->kind == RS_JMP) imm(e, a, RS_TAKEN);
+    else {
+        op2(e, up ? 0x0b000000 : 0x4b000000, r, old, iterations);
+        extract(e, r, r, 0, w * 8, false);
+        if (change) {
+            // Preserve the operands of the final INC/DEC/ADD/SUB so
+            // the ordinary exit reconstructs every flag, including CF.
+            add(e, lhs, r, up ? -1 : 1);
+            extract(e, lhs, lhs, 0, w * 8, false);
+            imm(e, rhs, 1);
+            pair(e, true, SLOT(lhs), lhs, rhs);
+        }
+        write_reg(e, reg, w, r);
+        access_reg(e, true, 4, x, frame, 4 * index);
+        put(e, 0x7100001f | (r << 5));
+        add(e, a, budget, (int)rs_branch_cost(end) - end->cycles);
+        op2(e, 0x1a800000 | (EQ << 12), budget, a, budget);
+        cset(e, a, NE);
+    }
+    access_reg(e, true, 4, budget, frame, SLOT(budget));
+    pair(e, true, SLOT(taken), a, iterations);
+    put(e, 0xd65f03c0);
+    return true;
+}
+
 bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
 {
     Emit storage = { .words = out->words };
     Emit *e = &storage;
     const RSPlan *p = &block->plan;
     const RSOp *last = &block->op[p->count - 1];
+    if (delay_loop(e, block, flow)) {
+        out->bytes = e->n * 4;
+        return !e->failed;
+    }
     unsigned fail[2 * RS_MAX_MEMORY];
     unsigned guards = p->promoted ? 2 * p->nmem - 1 : p->nmem;
     unsigned saved = p->nmem + p->strided;
@@ -544,6 +616,11 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     if (p->nmem && p->writer) { mov(e, lhs, zr); mov(e, rhs, zr); }
 
     if (p->bank) vector_bank(e, p, false);
+    // Keep the remaining budget relative to the earliest next lap.
+    // SUBS at the backedge supplies the deadline test for free. Video
+    // waits vary between entries and retain their ordinary comparison.
+    unsigned reserve = p->loop && !p->video ? p->minimum : 0;
+    if (reserve) add(e, budget, budget, -(int)reserve);
     // Hoist only proven invariants. Guard failure still exits before
     // the first write, with zero completed iterations. Moving the
     // guard must not move a guest load, store or dirty-bit update.
@@ -636,15 +713,15 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     if (last->kind >= RS_JMP) {
         unsigned fall = 0;
         if (last->kind != RS_JMP) fall = conditional(e, last, false);
-        add(e, budget, budget, -(int)(flow->cycles - last->cycles + rs_branch_cost(last)));
+        unsigned cost = flow->cycles - last->cycles + rs_branch_cost(last);
+        if (cost > 4095) return false;
+        put(e, (reserve ? 0x71000000 : 0x51000000) | (cost << 10) | (budget << 5) | budget);
         if (p->loop) {
-            unsigned left = budget;
             if (p->video) {
                 access_reg(e, false, 4, a, frame, SLOT(waits));
                 op2(e, 0x4b000000, a, budget, a);
-                left = a;
+                put(e, 0x7100001f | (a << 5) | ((unsigned)p->minimum << 10));
             }
-            put(e, 0x7100001f | (left << 5) | ((unsigned)p->minimum << 10));
             if (p->strided) {
                 unsigned stop = put(e, 0x54000000 | (GE ^ 1));
                 put(e, 0x71000400 | (cap << 5) | cap); // subs wCap,wCap,#1
@@ -687,6 +764,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
         bind(e, done, e->n);
     }
     if (finished) bind(e, finished, e->n);
+    if (reserve) add(e, budget, budget, reserve);
     for (unsigned i = 0; i < 8; i += 2) pair(e, true, 4 * i, i + 1, i + 2);
     pair(e, true, SLOT(budget), budget, carry);
     if (p->writer) pair(e, true, SLOT(lhs), lhs, rhs);

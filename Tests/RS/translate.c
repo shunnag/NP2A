@@ -391,6 +391,68 @@ static void strides(RSVirtual *vm)
     }
 }
 
+// A delay can last far longer than a frame. Vary the deadline by
+// individual cycles and compare its registers, flags and fallthrough
+// against actual stepping. Check both halves of every byte register.
+static void delay_loops(void)
+{
+    unsigned tests = 0;
+    for (unsigned row = 0; row < 8 * 3 * 4 + 5; row++) {
+        uint8_t bytes[12];
+        unsigned n = 0, d = row & 7, w = 1u << (row / 8 % 3);
+        unsigned mode = w == 4 ? 3 : 0;
+        if (row < 96) {
+            unsigned form = row / 24;
+            unsigned group = form < 2 ? form : form == 2 ? 0 : 5;
+            bytes[n++] = (form < 2 ? 0xfe : 0x80) + (w != 1);
+            bytes[n++] = 0xc0 + 8 * group + d;
+            if (form >= 2) {
+                bytes[n++] = 1;
+                for (unsigned i = 1; i < w; ++i) bytes[n++] = 0;
+            }
+            bytes[n++] = 0x75;
+        } else {
+            d = RS_CX;
+            mode = row & 2 ? 3 : 0;
+            w = !!(row & 1) != !!(mode & RS_AS32) ? 4 : 2;
+            if (row & 1) bytes[n++] = 0x67;
+            bytes[n++] = row == 100 ? 0xeb : 0xe2;
+        }
+        bytes[n] = (uint8_t)(-1 - n);
+        RSBlock b = {0};
+        RSCode code;
+        rs_decode_block(&b, bytes, n + 1, mode);
+        assert(b.size == n + 1 && rs_lower(&b, &code) && b.plan.loop);
+        // All these bodies must lower without any host backedge.
+        for (unsigned i = 0; i < code.bytes / 4; ++i)
+            assert((code.words[i] & 0xff000000u) != 0x54000000);
+        RSNative run = rs_host_publish(code.words, code.bytes);
+        assert(run);
+        for (unsigned j = 0; j < 256; ++j) {
+            uint32_t limit = rs_mask(w);
+            uint32_t start = (j & 63) + (j < 64 ? 0 : j < 128 ? limit - 63 :
+                             j < 192 ? rs_sign(w) - 32 : 0x55555555u);
+            for (unsigned t = 0; t < 33; ++t) {
+                RSFrame f = {.budget = b.plan.minimum + (t == 32 ? 4096 : t)};
+                for (unsigned k = 0; k < 8; k++) f.r[k] = 0x6aa5cc33u + k;
+                set(&f, d, w, start);
+                RSFlags flags = {j, (j & 4) ? 0x8000u : 0};
+                f.carry = j & 1;
+                RSFrame ref = f;
+                RSFlags expected = flags;
+                oracle(&b, &ref, &expected);
+                run(&f);
+                RSFlags actual = rs_trace_flags(&b, &f, flags);
+                assert(actual.low == expected.low && actual.ov == expected.ov);
+                assert(!memcmp(f.r, ref.r, sizeof(f.r)) && f.budget == ref.budget &&
+                       f.taken == ref.taken && f.iterations == ref.iterations);
+                ++tests;
+            }
+        }
+    }
+    printf("Delays: %u deadlines, exit flags, wrap and high bytes OK\n", tests);
+}
+
 // Every register ordering, including identical inputs. SETcc observes
 // the flags of the full-width result before overwriting a low or high
 // byte. DEC then preserves CF while replacing the other arithmetic flags.
@@ -1050,6 +1112,7 @@ int main(int argc, char **argv)
     }
     assert(rs_host_can_compile());
     count_shifts();
+    delay_loops();
     alu_destinations();
     bios_hooks();
     permissions();

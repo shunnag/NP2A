@@ -1495,6 +1495,20 @@ disk_failed:
     mov es:[2], ax
     jmp disk_failed
 disk_ok:
+#elif defined(RS_DELAY)
+    /* Old DOS software often waits in a register-only loop. Keep
+       interrupts live. Both the pause and the state seen mid-lap
+       must agree, even when the initial count wraps through zero. */
+    sti
+    xor cx, cx
+1:  loop 1b
+    mov bx, 30000
+2:  dec bx
+    jnz 2b
+    mov dx, 0x005a
+3:  inc dh
+    jnz 3b
+    cli
 #elif defined(IDLE)
     sti
     hlt
