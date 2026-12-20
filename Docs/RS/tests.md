@@ -292,6 +292,8 @@ Scripts/test-rs-app --app out/NP2A-RS.app --cpus 8 --mode auto \
 
 `--cpus` に1・2・4・8、`--mode` に `auto`、`portable`、`tso`、`hvf`、`turbo` を指定できます。タイミング目標が変わるブーストは、通常実行と同じフレームでの照合からは外します。
 
+[アプリの画面試験](timing.md#署名済みのmacアプリと照合する)では、一時設定で自作の2HDか手持ちのHDIを起動し、画面をコアの記録と照合します。条件間で最後のMetalの出力も比較できます。
+
 ### 音源と保存状態
 
 `Scripts/benchmark-sound --rs --rate 96000` は同じ音源を組み込んだ一時ビルドで、CPUの違いによる出力の差を検出します。PC-9821・80286・V30それぞれでymfm-fixとfmgenの8場面を再生します。PCMの照合と、片方のビルドで保存した状態からもう片方で続行する試験を含みます。`--rate` には44100と48000も指定できます。引数なしの `Scripts/benchmark-sound` は従来どおり音源の最適化を検証します。

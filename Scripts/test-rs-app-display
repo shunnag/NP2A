@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Compare the signed Mac app with the PC-9821 display probe on fresh disk copies.
+Without arguments, use the synthetic IRQ2 disk. Images never leave temporary storage.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import csv
+import json
+import os
+from pathlib import Path
+import plistlib
+import runpy
+import shutil
+import subprocess
+import tempfile
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+DISPLAY = runpy.run_path(str(ROOT / "Scripts/test-rs-display"))
+B = DISPLAY["B"]
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def trial(s):
+    try:
+        m, w, n = map(int, s.split(":"))
+        if m in B["CLOCK_CHOICES"] and 0 <= w <= 32 and 0 < n <= 1000000:
+            return m, w, n
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("expected multiplier:wait:frames, with a supported multiplier and wait 0..32")
+
+
+def sample(reader, folder, expected, every, frames):
+    """Use the same frame origin, CRC and 4x4 sampling pattern as Display/main.c."""
+    shots = sorted(folder.glob("frame-*.png"), key=lambda p: (len(p.name), p.name))
+    require(len(shots) == frames // every, "missing frame snapshots")
+    with expected.open() as f:
+        rows = csv.DictReader(f)
+        for start in range(0, len(shots), 64):
+            batch = shots[start:start+64]
+            lines = subprocess.check_output([reader, *batch], text=True).splitlines()
+            require(len(lines) == len(batch), "wrong number of decoded snapshots")
+            for i, (path, line) in enumerate(zip(batch, lines), start + 1):
+                for _ in range(every):
+                    row = next(rows)
+                n = i * every
+                require(path.name == f"frame-{n:06}.png" and int(row["frame"]) == n - 1,
+                        f"wrong sample at frame {n}")
+                expected_row = ["640", "400", row["screen"], row["lit"]]
+                require(line.split() == expected_row, f"frame {n}: {line}, expected {' '.join(expected_row)}")
+    # Compare the actual rendered pixels between runs, independent of PNG metadata.
+    data = subprocess.check_output([reader, "--pixels", folder / "screen.png"])
+    description, pixels = data.split(b"\n", 1)
+    w, h, crc, _ = description.decode().split()
+    require(len(pixels) == int(w) * int(h) * 4 > 0, "truncated Metal output")
+    return (w, h, pixels), crc, len(shots)
+
+
+def play(options, binary, sandbox, ref, disk, reader, frames):
+    with tempfile.TemporaryDirectory(prefix="np2a-display-", dir=sandbox) as temp:
+        path = Path(temp)
+        base, result = path / "settings", path / "result"
+        base.mkdir()
+        shutil.copyfile(ref / "np2a.ini", base / "np2a.ini")
+        copy = path / ("image" + disk.suffix.lower())
+        shutil.copyfile(disk, copy)
+        require(B["disk_hash"](copy) == B["disk_hash"](disk), "input copy mismatch")
+        args = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
+                "--rs-cpus", str(options.cpus), "--base-dir", base, "--frames", str(frames),
+                "--shot-every", str(options.every), "--sample-rate", str(options.rate),
+                "--hdd" if options.hdi else "--floppy", copy]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
+        env.update(NP2A_RS_ENGINE=options.engine, NP2A_RS_STATS="1", NP2A_RS_SMP="auto")
+        proc = subprocess.run(args, cwd=path, env=env, capture_output=True, text=True, timeout=options.timeout)
+        report = result / "report.json"
+        require(report.is_file(), "no playback report\n" + proc.stderr[-512:])
+        r = json.loads(report.read_bytes())
+        require(not proc.returncode and r["result"] == "pass" and not r["failures"], str(r["failures"]))
+        require(r["baseDirectoryKind"] == "given" and r["playbackOnly"] and r["framesRun"] == frames and
+                r["machineType"] == "pc9821" and r["configuration"] == "Release", "unexpected session")
+        require(r["audio"]["muted"] and r["audio"]["sampleRate"] == options.rate and r["renderer"]["uploads"],
+                "missing renderer updates or wrong audio setup")
+        if options.hdi:
+            require(Path(r["hardDisks"][0]["path"]).samefile(copy), "wrong HDI")
+        else:
+            require(r["floppy"]["readOnly"] and Path(r["floppy"]["path"]).samefile(copy), "wrong floppy")
+        rs = r["rs"]
+        require(rs["processors"] == options.cpus and rs["requested"] ==
+                ("automatic" if options.engine == "auto" else options.engine), "wrong processor or backend")
+        require(bool(rs["runs"]) == rs["jit"] and (options.engine != "portable" or not rs["jit"]),
+                "inconsistent JIT selection")
+        picture, crc, count = sample(reader, result, ref / "frames.csv", options.every, frames)
+        print(f"  {count} samples match, JIT={int(rs['jit'])} active={rs['onlineMask']:#x}, "
+              f"final {r['screen']['frameHash']}, Metal {picture[0]}x{picture[1]} CRC32 {crc}", flush=True)
+        return picture, r["screen"]["frameHash"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app", type=Path, default=ROOT / "out/NP2A-RS.app")
+    parser.add_argument("--hdi", type=Path, help="local, auto-booting IDE disk, only read for copying")
+    parser.add_argument("--case", type=trial, action="append", help="multiplier:VRAM-wait:frames, repeatable")
+    parser.add_argument("--same", action="store_true", help="require identical final Metal pixels and core hashes")
+    parser.add_argument("--every", type=int, default=45, help="sample the 640x400 framebuffer every N frames")
+    parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), default=1)
+    parser.add_argument("--rate", type=int, choices=(44100, 48000, 96000), default=44100)
+    parser.add_argument("--engine", choices=("auto", "portable"), default="auto")
+    parser.add_argument("--timeout", type=int, default=300, help="per run, in seconds")
+    args = parser.parse_args()
+    if bool(args.hdi) != bool(args.case):
+        parser.error("provide --hdi and --case together or omit both")
+    cases = args.case or [(40, 6, 900)]
+    if args.same and len(cases) < 2:
+        parser.error("--same requires at least two cases")
+    if args.timeout <= 0 or not 1 <= args.every <= min(n for _, _, n in cases):
+        parser.error("use positive timeouts and sample at least once per trial")
+    if args.hdi:
+        if not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi":
+            parser.error("expected a local .hdi file")
+        before = B["disk_hash"](args.hdi)
+    app = args.app.resolve()
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    ident = info["CFBundleIdentifier"]
+    require(ident == "io.github.shunnag.NP2A.RS" and info["CFBundleExecutable"] == "NP2A-RS",
+            "use the standard NP2A-RS app")
+    sandbox = Path.home() / "Library/Containers" / ident / "Data/tmp"
+    require(sandbox.is_dir(), "run Scripts/build-mac --test first")
+    binary = app / "Contents/MacOS/NP2A-RS"
+    print("NP2A-RS", info["NP2AVersion"], args.engine, args.cpus, "CPU(s)", flush=True)
+    try:
+        with tempfile.TemporaryDirectory(prefix="rs-display-app-") as work:
+            root = Path(work).resolve()
+            reader = root / "pixels"
+            subprocess.run(["xcrun", "clang", "-O2", "-Wall", "-Wextra", "-Werror", "-framework",
+                            "CoreGraphics", "-framework", "CoreFoundation", "-framework", "ImageIO",
+                            "-lz", DISPLAY["SRC"] / "pixels.c", "-o", reader], check=True)
+            probe = DISPLAY["build"](root, False)
+            first = None
+            for index, (m, w, frames) in enumerate(cases):
+                print(f"x{m}-v{w} {frames} frames", flush=True)
+                with tempfile.TemporaryDirectory(dir=root) as trial_path:
+                    trial_dir = Path(trial_path)
+                    o = SimpleNamespace(**vars(args), frames=frames, legacy=False, watch=-1, trace=None, output=None)
+                    DISPLAY["run"](probe, trial_dir, o, m, w, self_test=not args.hdi)
+                    ref = trial_dir / (("" if args.hdi else "self-") + f"x{m}-v{w}")
+                    disk = args.hdi or ref / "sync.hdm"
+                    observed = play(args, binary, sandbox, ref, disk, reader, frames)
+                    if first is None:
+                        first = observed
+                    else:
+                        equal = observed == first
+                        print(f"  case {index+1} vs 1: final pixels and frame hash " + ("match" if equal else "differ"))
+                        require(equal or not args.same, "expected matching end frames")
+    finally:
+        if args.hdi:
+            require(B["disk_hash"](args.hdi) == before, "original image changed during testing")
+    print("Signed playback matches the display probe at all sampled frames.")
+
+
+if __name__ == "__main__":
+    main()
