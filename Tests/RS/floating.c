@@ -60,7 +60,9 @@ static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, b
 }
 #else
 #include "trace.h"
-static RSNative compile(unsigned op, unsigned w, bool scalar, bool alias)
+static bool afp;
+static unsigned retries;
+static RSNative compile(unsigned op, unsigned w, bool scalar, bool alias, bool checked)
 {
     unsigned skip = !scalar && w == 4;
     uint8_t code[] = {scalar ? (w == 4 ? 0xf3 : 0xf2) : 0x66,
@@ -68,7 +70,8 @@ static RSNative compile(unsigned op, unsigned w, bool scalar, bool alias)
     RSBlock b = {0};
     RSCode out;
     rs_decode_block(&b, code + skip, 6 - skip, 3);
-    assert(b.count == 2 && rs_lower(&b, &out) && b.plan.xmm && b.plan.floating);
+    assert(b.count == 2 && rs_lower_target(&b, &out, false, !checked, false));
+    assert(b.plan.xmm && b.plan.floating && b.plan.checked == checked);
     assert(b.plan.bank == 16 && b.plan.loop && b.op[0].src == 1u - alias);
     RSNative run = rs_host_publish(out.words, out.bytes);
     assert(run);
@@ -79,21 +82,70 @@ static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, b
 {
     uint64_t a, b, c, d;
     __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(a), "=r"(b) :: "memory");
-    static RSNative forms[16][2][2][2];
+    static RSNative forms[2][16][2][2][2];
     bool alias = !memcmp(dst, src, 16);
-    RSNative *run = &forms[op & 15][w == 8][scalar][alias];
-    if (!*run) *run = compile(op, w, scalar, alias);
-    RSFrame state = { .budget = 9, .guest_fpcr = rs_fp_control(csr), .guest_fpsr = 0 };
-    memcpy(&state.vectors[0], dst, 16);
-    memcpy(&state.vectors[1], src, 16);
-    (*run)(&state);
-    assert(state.taken && state.iterations == 1 && !state.budget);
-    assert(!memcmp(&state.vectors[1], src, 16));
-    unsigned f = rs_fp_arm(dst, src, op, w, scalar, csr);
-    assert(!memcmp(&state.vectors[0], dst, 16) && f == rs_fp_status(state.guest_fpsr));
+    RSFloat x = *dst;
+    unsigned f = afp ? rs_fp_arm(dst, src, op, w, scalar, csr)
+                     : rs_fp_soft(dst, src, op, w, scalar, csr);
+    for (unsigned checked = !afp; checked < 2; ++checked) {
+        RSNative *run = &forms[checked][op & 15][w == 8][scalar][alias];
+        if (!*run) *run = compile(op, w, scalar, alias, checked);
+        RSFrame state = { .budget = 9, .guest_fpcr = rs_fp_jit_control(csr, checked) };
+        memcpy(&state.vectors[0], &x, 16);
+        memcpy(&state.vectors[1], src, 16);
+        (*run)(&state);
+        assert(!memcmp(&state.vectors[1], src, 16));
+        if (checked && (state.guest_fpsr & RSF_RETRY)) {
+            ++retries;
+            assert(!state.iterations);
+            continue;
+        }
+        assert(state.taken && state.iterations == 1 && !state.budget);
+        if (memcmp(&state.vectors[0], dst, 16) || f != rs_fp_status(state.guest_fpsr)) {
+            fprintf(stderr, "JIT mismatch, checked=%u op=%x w=%u scalar=%u csr=%x "
+                    "a=%016llx b=%016llx flags=%x FPSR=%x\n", checked, op, w, scalar, csr,
+                    (unsigned long long)x.q[0], (unsigned long long)src->q[0], f, state.guest_fpsr);
+            abort();
+        }
+    }
     __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(c), "=r"(d) :: "memory");
     assert(a == c && b == d);
     return f;
+}
+
+static void retry_memory(void)
+{
+    // The first four iterations produce normal values. The fifth
+    // underflows exactly. Even the earlier stores must be discarded.
+    uint8_t bytes[] = {0x0f,0x10,0x03, 0x0f,0x59,0xc1, 0x0f,0x11,0x03, 0x49,0x75,0};
+    bytes[sizeof(bytes)-1] = (uint8_t)(0u-sizeof(bytes));
+    RSBlock b = {0};
+    RSCode out;
+    rs_decode_block(&b, bytes, sizeof(bytes), 3);
+    assert(rs_lower(&b, &out) && b.plan.checked && b.plan.promoted && b.plan.nmem == 2);
+    RSNative run = rs_host_publish(out.words, out.bytes);
+    assert(run);
+    for (unsigned i = 1; i <= 9; ++i) {
+        RSFloat mem = {.d={0x02800000}}, mult = {.d={0x3f000000}};
+        RSFrame frame = {.budget = 512, .guest_fpcr = rs_fp_jit_control(0x1f80, true)};
+        frame.r[RS_CX] = i;
+        frame.window[0] = frame.window[1] = rs_window((uintptr_t)&mem, 0, 0);
+        memcpy(&frame.vectors[1], &mult, 16);
+        run(&frame);
+        if (i < 5) {
+            assert(frame.iterations == i && !frame.guest_fpsr);
+            assert(mem.d[0] == 0x02800000u - i*0x800000u);
+        } else {
+            assert(!frame.iterations && (frame.guest_fpsr & RSF_RETRY));
+            assert(mem.d[0] == 0x02800000u);
+        }
+        assert(!(mem.d[1] | mem.d[2] | mem.d[3]));
+    }
+    // A varying cursor would store to RAM before knowing the outcome.
+    // A shorter generated prefix is OK, a direct store is not.
+    uint8_t moving[] = {0x0f,0x59,0xc1,0x0f,0x11,0x03,0x83,0xc3,0x10,0x49,0x75,0xf4};
+    rs_decode_block(&b, moving, sizeof(moving), 3);
+    assert(!rs_lower(&b, &out) || b.plan.count < 2);
 }
 #endif
 
@@ -124,10 +176,9 @@ int main(int argc, char **argv)
     softfloat_roundingMode = softfloat_round_max;
     known();
 #if !defined(__x86_64__)
-    if (!rs_fp_available()) {
-        puts("SoftFloat known results OK. No FEAT_AFP detected.");
-        return getenv("REQUIRE_AFP") ? 1 : 0;
-    }
+    afp = rs_fp_available();
+    if (!afp && getenv("REQUIRE_AFP")) { fputs("FEAT_AFP unavailable\n", stderr); return 1; }
+    retry_memory();
 #endif
     unsigned count = 0, errors = 0;
     for (unsigned i = 0; i < sizeof(ops)/sizeof(ops[0]); ++i)
@@ -163,5 +214,9 @@ int main(int argc, char **argv)
     }
     assert(softfloat_exceptionFlags == 0x11 && softfloat_roundingMode == softfloat_round_max);
     printf("%u SSE numerical and status comparisons, %u differences\n", count, errors);
+#if !defined(__x86_64__)
+    assert(retries && retries < count);
+    printf("AFP=%u, base Arm JIT accepted %u, clean retries %u\n", afp, count - retries, retries);
+#endif
     return errors != 0;
 }

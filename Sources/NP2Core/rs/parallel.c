@@ -58,10 +58,12 @@ static const RSBlock *suffix(const RSBlock *b, unsigned offset)
     RSBlock *t = tails + ((b->tag + offset) & (TAILS - 1));
     RSPlan *p = &t->plan;
     if (p->native && p->generation == rs_host_generation() && p->size == size &&
+        (!p->floating || p->checked == b->plan.checked) &&
         t->size == size && rs_same(t, bytes)) return t;
     rs_decode_block(t, bytes, size, b->mode);
     RSCode code;
-    if (t->size != size || !rs_lower(t, &code) || p->size != size ||
+    if (t->size != size || !rs_lower_target(t, &code, false, !b->plan.checked, true) ||
+        p->size != size ||
         p->loop || p->escape || p->path || p->video || p->cursor) return NULL;
     p->native = rs_host_publish(code.words, code.bytes);
     if (!p->native) return NULL;
@@ -170,10 +172,10 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
         if (p->xmm && !rs_modern()) return false;
         if (p->floating) {
             uint32_t csr = s->cpu_sysregs.mxcsr;
-            if (!rs_runtime.afp || (csr & RSF_MASKS) != RSF_MASKS) return false;
+            if ((!p->checked && !rs_runtime.afp) || (csr & RSF_MASKS) != RSF_MASKS) return false;
             // The suffix and the full loop accumulate into one private
             // FPSR. A rejected attempt has no architectural side effects.
-            f->guest_fpcr = rs_fp_control(csr);
+            f->guest_fpcr = rs_fp_jit_control(csr, p->checked);
             f->guest_fpsr = 0;
         }
         memcpy(f->vectors, s->fpu_stat.xmm_reg, sizeof(f->vectors));
@@ -257,8 +259,8 @@ static void commit(const Job *j, I386STAT *s)
     if (p->bank) memcpy(s->fpu_stat.xmm_reg, f->vectors, sizeof(f->vectors));
     if (p->floating) {
         s->cpu_sysregs.mxcsr |= rs_fp_status(f->guest_fpsr);
-        rs_runtime.afp_runs++;
-        rs_runtime.afp_jit++;
+        if (p->checked) rs_runtime.checked_runs++;
+        else { rs_runtime.afp_runs++; rs_runtime.afp_jit++; }
     }
     for (unsigned i = 0; i < p->nmem; ++i) {
         const RSOp *op = b->op + p->memory[i];

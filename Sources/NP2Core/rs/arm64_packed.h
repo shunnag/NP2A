@@ -136,6 +136,17 @@ static void vector_float(Emit *e, const RSOp *o, unsigned d, unsigned s)
     bool scalar = o->rep != 0;
     unsigned dest = scalar ? 17 : d;
     uint32_t prec = o->extra ? (1u << 22) : 0;
+    if (e->checked && (o->cc == RSF_MIN || o->cc == RSF_MAX)) {
+        // Ordered strict comparison and bit-select choose the right
+        // source on signed-zero ties. FCMGT signals invalid on NaNs.
+        unsigned left = o->cc == RSF_MIN ? s : d;
+        unsigned right = o->cc == RSF_MIN ? d : s;
+        op2(e, (scalar ? 0x7ea0e400 : 0x6ea0e400) | prec, 18, left, right);
+        op2(e, 0x6e601c00, 18, d, s);
+        if (scalar) put(e, (o->extra ? 0x6e080400 : 0x6e040400) | (18 << 5) | d);
+        else op2(e, 0x4ea01c00, d, 18, 18);
+        return;
+    }
     switch (o->cc) {
     case RSV_ANDPS:  op2(e, 0x4e201c00, d, d, s); return;
     case RSV_ANDNPS: op2(e, 0x4e601c00, d, s, d); return;
@@ -163,6 +174,10 @@ static void vector_float(Emit *e, const RSOp *o, unsigned d, unsigned s)
         break;
     }
     }
+    // A signaling comparison makes even quiet NaN propagation
+    // observable via IOC. A scalar form never inspects inactive lanes.
+    if (e->checked && rs_fp_arithmetic(o->cc))
+        put(e, (scalar ? 0x7ea0c800 : 0x6ea0c800) | prec | (dest << 5) | 18);
     // Legacy scalar forms leave the high lanes as they were.
     if (scalar) put(e, (o->extra ? 0x6e080400 : 0x6e040400) | (dest << 5) | d);
 }

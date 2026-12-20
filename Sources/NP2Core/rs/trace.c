@@ -203,7 +203,7 @@ static bool promote(const RSBlock *b, RSFlow *flow)
     return true;
 }
 
-bool rs_lower_mode(RSBlock *b, RSCode *code, bool video)
+bool rs_lower_target(RSBlock *b, RSCode *code, bool video, bool afp, bool scratch)
 {
     code->bytes = 0;
     unsigned n = 0;
@@ -221,6 +221,13 @@ bool rs_lower_mode(RSBlock *b, RSCode *code, bool video)
         if (video && b->plan.bank) continue;
         b->plan.video = video && b->plan.nmem && !b->plan.conditional;
         b->plan.promoted = promote(b, &flow);
+        b->plan.checked = b->plan.floating && !afp;
+        if (b->plan.checked && !b->plan.promoted && !scratch) {
+            bool store = false;
+            for (unsigned i = 0; i < b->plan.nmem; i++)
+                store |= rs_stores(&b->op[b->plan.memory[i]]);
+            if (store) continue;
+        }
         if (rs_arm64(b, &flow, code)) return true;
     }
     b->plan = (RSPlan){0};

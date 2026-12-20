@@ -159,7 +159,7 @@ def compare(tmp, paths, name, groups, multiplier, repeat, samples, host, qemu):
             print("  ms:", " ".join(f"{n:.3f}" for n in values))
             if mode in stats and "runs" in stats[mode]:
                 print("  RS:", " ".join(f"{k}={stats[mode][k]}" for k in
-                                        ("runs", "iterations", "scalar", "assist", "vm_runs", "vm_ram", "afp_jit")
+                                        ("runs", "iterations", "scalar", "assist", "vm_runs", "vm_ram", "afp_jit", "checked_fp", "fp_retries")
                                         if k in stats[mode]))
 
 

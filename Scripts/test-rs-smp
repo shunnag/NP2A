@@ -232,8 +232,6 @@ def workers(temp, exe, counts, args):
                         ("branch", ["-DBRANCH"]), ("pixels", ["-DPIXELS"]),
                         ("skew", ["-DINTEGER", "-DMP_SKEW"]), ("overlap", ["-DRAM", "-DMP_OVERLAP"])):
         for n in counts:
-            if name == "floating" and not args.require_afp:
-                continue
             conflict = name in ("overlap", "alias")
             disk = temp / (name + ".hdm")
             groups = 8
@@ -254,7 +252,8 @@ def workers(temp, exe, counts, args):
                 return result
             ref = run("serial")
             if name == "floating":
-                require(ref[2].get("afp_jit", 0), "no AFP-enabled JIT trace")
+                key = "afp_jit" if args.require_afp or ref[2].get("afp_jit", 0) else "checked_fp"
+                require(ref[2].get(key, 0), f"no {key} floating-point trace")
             for scheduler in ("parallel", "pool", "auto", "batch"):
                 tr, ram, stats = run(scheduler)
                 if tr != ref[0]:
@@ -335,7 +334,7 @@ def main():
     p.add_argument("--cpus", type=int, choices=(2,4,8), action="append")
     p.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], default=8, metavar="1..1747")
     p.add_argument("--states", action="store_true", help="compare resume to uninterrupted execution")
-    p.add_argument("--require-afp", action="store_true", help="include IEEE arithmetic on AFP-capable hosts")
+    p.add_argument("--require-afp", action="store_true", help="require Arm FEAT_AFP for the floating-point kernel")
     p.add_argument("--workers", action="store_true", help="check parallel execution against serial traces")
     p.add_argument("--require-overlap", action="store_true", help="also require simultaneous native calls")
     p.add_argument("--freedos", type=Path)

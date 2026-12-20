@@ -14,7 +14,7 @@ enum { capacity = RS_HOST_MAX_CODE / 4 };
 typedef struct {
     uint32_t *words;
     unsigned n;
-    bool failed, promoted;
+    bool failed, promoted, checked;
     unsigned path;
 } Emit;
 _Static_assert(sizeof(RSFrame) <= RS_HOST_MAX_FRAME, "frame does not fit");
@@ -435,6 +435,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     unsigned fail[2 * RS_MAX_MEMORY];
     unsigned guards = p->promoted ? 2 * p->nmem - 1 : p->nmem;
     e->promoted = p->promoted;
+    e->checked = p->checked;
     for (unsigned i = 0; i < 8; i += 2) pair(e, false, 4 * i, i + 1, i + 2);
     for (unsigned i = 0; i < p->nmem; ++i)
         access_reg(e, true, 8, first_pointer + i, frame, SLOT(saved) + 8 * i);
@@ -565,6 +566,18 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     pair(e, true, SLOT(budget), budget, carry);
     if (p->writer) pair(e, true, SLOT(lhs), lhs, rhs);
     pair(e, true, SLOT(taken), a, iterations);
+    if (p->checked) {
+        // A checked trace can only have modified its disposable frame
+        // or a worker-private copy. Suppress every promoted store and
+        // report zero completed iterations when replay is required.
+        put(e, 0xd53b4420 | r);
+        imm(e, a, RSF_RETRY);
+        op2(e, 0x0a000000, a, r, a);
+        unsigned ok = put(e, 0x34000000 | a);
+        mov(e, iterations, zr);
+        access_reg(e, true, 4, iterations, frame, SLOT(iterations));
+        bind(e, ok, e->n);
+    }
     if (p->promoted) store_words(e, block, flow);
     if (p->bank) vector_bank(e, p, true);
     for (unsigned i = 0; i < p->nmem; ++i)

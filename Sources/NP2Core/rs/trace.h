@@ -48,7 +48,13 @@ typedef struct {
 // successful lowering may be published. The caller checks the code
 // bytes, CS limit and budget again on every entry.
 void rs_decode_block(RSBlock *, const uint8_t *, unsigned size, unsigned mode);
-bool rs_lower_mode(RSBlock *, RSCode *, bool video);
+// Checked FP traces can only write through promoted words or private
+// scratch. Never publish a trace that may need to undo a visible store.
+bool rs_lower_target(RSBlock *, RSCode *, bool video, bool afp, bool scratch);
+static inline bool rs_lower_mode(RSBlock *b, RSCode *code, bool video)
+{
+    return rs_lower_target(b, code, video, false, false);
+}
 static inline bool rs_lower(RSBlock *b, RSCode *code)
 {
     return rs_lower_mode(b, code, false);

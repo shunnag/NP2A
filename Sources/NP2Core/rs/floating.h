@@ -34,6 +34,17 @@ static inline uint32_t rs_fp_control(uint32_t csr)
            ((csr & 0x2000u) << 10) | ((csr & 0x4000u) << 8);
 }
 
+// Baseline AArch64 uses FZ as a detector. Input denormals, tiny
+// results and invalid operations require a clean retry in SoftFloat.
+// The emitter also signals invalid on quiet NaN results. Only the
+// direction of rounding is shared with the AFP control word.
+enum { RSF_RETRY = 0x89 };
+static inline uint32_t rs_fp_jit_control(uint32_t csr, bool checked)
+{
+    uint32_t control = rs_fp_control(csr);
+    return checked ? (1u << 24) | (control & (3u << 22)) : control;
+}
+
 static inline uint32_t rs_fp_status(uint32_t fpsr)
 {
     return (fpsr & 1) | ((fpsr & 0x1e) << 1) | ((fpsr & 0x80) >> 6);

@@ -67,6 +67,8 @@ void rs_stop(void)
                     rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
         if (s.barriers || s.delays)
             fprintf(stderr, "RS barriers=%llu delays=%llu\n", s.barriers, s.delays);
+        if (s.checked_runs || s.fp_retries)
+            fprintf(stderr, "RS checked_fp=%llu fp_retries=%llu\n", s.checked_runs, s.fp_retries);
         if (s.afp_runs) fprintf(stderr, "RS afp_runs=%llu afp_jit=%llu\n", s.afp_runs, s.afp_jit);
         if (s.spins) fprintf(stderr, "RS spins=%llu\n", s.spins);
         if (s.batches || s.parallel || s.conflicts)
@@ -200,7 +202,8 @@ static bool compile(RSBlock *b)
 {
     RSCode code;
     RSPath path = rs_path();
-    if (!rs_lower_mode(b, &code, b->plan.video) || (b->plan.count < 4 && !b->plan.loop)) {
+    if (!rs_lower_target(b, &code, b->plan.video, rs_runtime.afp, false) ||
+        (b->plan.count < 4 && !b->plan.loop)) {
         if (!rs_lower_chain(b, &code, path)) return false;
     } else if (path && !b->plan.loop && !b->plan.conditional && !b->plan.video &&
                !b->plan.bank && (path >= RS_FLAT ||
@@ -235,7 +238,8 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     if (CPU_REMCLOCK < p->minimum) return false;
     if (p->path) return rs_chain_execute(b, pc, code);
     if (p->xmm && !rs_modern()) return false;
-    if (p->floating && (!rs_runtime.afp || (SSE_MXCSR & RSF_MASKS) != RSF_MASKS)) return false;
+    if (p->floating && ((!p->checked && !rs_runtime.afp) ||
+                        (SSE_MXCSR & RSF_MASKS) != RSF_MASKS)) return false;
     if (p->bank && (!rs_simd_ready(p->bank) || !rs_extensions(p->extensions))) return false;
     const RSOp *last = &b->op[p->count - 1];
     uint32_t next = (pc + p->size) & rs_ip_mask(b->mode);
@@ -263,7 +267,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     state.budget = CPU_REMCLOCK;
     if (p->bank) rs_simd_load(state.vectors, p->bank);
     if (p->floating) {
-        state.guest_fpcr = rs_fp_control(SSE_MXCSR);
+        state.guest_fpcr = rs_fp_jit_control(SSE_MXCSR, p->checked);
         state.guest_fpsr = 0;
     }
     RSFlags f = {CPU_FLAGL, CPU_OV};
@@ -273,15 +277,24 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     // Amortize it on long backedges. Video always runs on the host.
     if (!vm || p->video || p->bank || !p->loop || state.budget < 256 || !run_virtual(b, &state))
         p->native(&state);
-    if (!state.iterations) { rs_runtime.rejected++; return false; }
+    if (!state.iterations) {
+        if (p->checked && (state.guest_fpsr & RSF_RETRY)) {
+            // A rare late exceptional value should not cause a replay
+            // of the entire remaining loop for every scalar iteration.
+            b->heat = UINT8_MAX;
+            rs_runtime.fp_retries++;
+        }
+        rs_runtime.rejected++;
+        return false;
+    }
 #if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
     if (p->video && state.plane_mask) memp_rs_display(state.plane_mask & 255);
 #endif
     if (p->bank) rs_simd_save(state.vectors, p->bank);
     if (p->floating) {
         SSE_MXCSR |= rs_fp_status(state.guest_fpsr);
-        rs_runtime.afp_runs++;
-        rs_runtime.afp_jit++;
+        if (p->checked) rs_runtime.checked_runs++;
+        else { rs_runtime.afp_runs++; rs_runtime.afp_jit++; }
     }
     f = rs_trace_flags(b, &state, f);
     memcpy(CPU_STATSAVE.cpu_regs.reg, state.r, sizeof(state.r));
