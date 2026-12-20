@@ -162,6 +162,10 @@ __attribute__((section(".entry"), noreturn, force_align_arg_pointer)) void start
     unsigned n = (unsigned)__end - (unsigned)__zero;
     for (unsigned i = 0; i < n; i++) __zero[i] = 0;
     diagnostic();
+#if USER
+    for (;;) __asm__ volatile("pause");
+#else
     for (;;) __asm__ volatile("hlt");
+#endif
 }
 #endif

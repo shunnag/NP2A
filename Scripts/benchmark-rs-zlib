@@ -49,7 +49,7 @@ def source(path, tmp):
     return dest
 
 
-def prepare(dest, tmp, name, groups):
+def prepare(dest, tmp, name, groups, paging):
     directory = tmp / name
     directory.mkdir()
     flags = ["xcrun", "clang", "-O2", "-std=c11", "-DZ_SOLO", "-DNO_GZIP",
@@ -63,22 +63,30 @@ def prepare(dest, tmp, name, groups):
     check(len(raw) == words[3] and len(compressed) == words[4] and words[2] == groups and
           zlib.decompress(compressed) == raw and zlib.adler32(raw) == words[5] == words[6] and
           zlib.adler32(compressed) == words[7], "Native stream verification failed")
+    high = 0x40000000 if paging == "user" else 0xc0000000
+    entry = high + 0x30200 if paging else 0x30000
+    flags.append(f"-DUSER={int(paging == 'user')}")
     subprocess.run([*flags, "-target", "i386-none-elf", "-march=i486", "-ffreestanding",
                     "-ffunction-sections", "-fdata-sections", "-fno-stack-protector", "-fno-pic",
                     "-c", *files], cwd=directory, check=True)
     image = directory / "program.bin"
     subprocess.run([*LLD(), "-m", "elf_i386", "--gc-sections", "--oformat=binary",
-                    "-T", BOARD / "program.ld", "-o", image, *(p.stem + ".o" for p in files)],
+                    f"--defsym=ENTRY_ADDR={entry}", "-T", BOARD / "program.ld", "-o", image, *(p.stem + ".o" for p in files)],
                    cwd=directory, check=True)
     code = image.read_bytes()
+    if paging:
+        prefix = B["assemble_text"](BOARD / "paging.S", [f"-DHIGH={high}",
+                                    f"-DUSER={int(paging == 'user')}", f"-DWP={int(paging != 'super')}"])
+        check(len(prefix) == 512, "Bad paging stub")
+        code = prefix + code
     check(0 < len(code) <= 0xfff0 - 1024, f"Expected a program that fits in ROM, got {len(code)} bytes")
     print(f"{name} 32 KiB -> {len(compressed)} bytes, signature {words[0]:08x}, "
           f"IA-32 program SHA-256 {hashlib.sha256(code).hexdigest()}", flush=True)
     return code, [f"{x:08x}" for x in words]
 
 
-def images(tmp, dest, name, groups, qemu):
-    code, words = prepare(dest, tmp, name, groups)
+def images(tmp, dest, name, groups, qemu, paging):
+    code, words = prepare(dest, tmp, name, groups, paging)
     notice = (dest / "LICENSE").read_bytes()
     head = struct.pack("<II", 0x98219801, int(words[0], 16)) + b"\n" + notice
     check(len(head) < 65536, "Notice does not fit")
@@ -132,6 +140,8 @@ def main():
     p.add_argument("--multiplier", type=int, choices=(8, 16, 20, 32), default=8)
     p.add_argument("--case", choices=("deflate", "inflate"), action="append")
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
+    p.add_argument("--paging", choices=("user", "kernel", "super"),
+                   help="4 KiB pages at high virtual addresses, CPL3 or CPL0 with WP on/off")
     p.add_argument("--binary", type=Path)
     p.add_argument("--baseline", type=Path)
     p.add_argument("--qemu", action="store_true")
@@ -149,7 +159,9 @@ def main():
         dest = source(args.source, tmp)
         print(subprocess.check_output(["xcrun", "clang", "--version"], text=True).splitlines()[0])
         print(f"zlib 1.4, level 6, {args.groups} streams plus validation, {args.multiplier}x on PC-98")
-        cases = {n: images(tmp, dest, n, args.groups, args.qemu)
+        if args.paging:
+            print("IA-32 paging:", args.paging)
+        cases = {n: images(tmp, dest, n, args.groups, args.qemu, args.paging)
                  for n in dict.fromkeys(args.case or ("deflate", "inflate"))}
         if args.write_disks:
             args.write_disks.mkdir(parents=True)
