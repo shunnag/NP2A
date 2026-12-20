@@ -4,6 +4,7 @@
 #include "runtime.h"
 #include "cache.h"
 #include "rs_mp.h"
+#include "parallel.h"
 #include "boost.h"
 
 _Static_assert(CPU_MEMWRITEMAX == RS_LOW_SIZE, "revisit the direct conventional RAM aperture");
@@ -126,6 +127,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
             if (b->plan.visits == RS_LINKED) {
                 const RSOp *last = rs_region_run(b, &x, code, &pc, &prev, &f);
                 if (last) {
+                    if (flat && rs_mp_count > 1 && x.visits >= 16) rs_backedge[rs_mp_id] = b;
                     o = last;
                     runs += x.visits;
                     goto follow;
@@ -160,10 +162,8 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         } else if (o->kind >= RS_JMP) {
             uint32_t cmask = o->mode & RS_AS32 ? UINT32_MAX : UINT16_MAX;
             uint32_t cx = s->r[RS_CX] & cmask;
-            bool take = o->kind == RS_JMP || (o->kind == RS_JCC && rs_condition(o->cc, f))
-                        || (o->kind == RS_JCXZ && !cx);
+            bool take = rs_take(o, f, cx);
             if (o->kind == RS_LOOP) {
-                take = cx != 1 && (o->cc == 2 || !!(f.low & RS_ZF) == o->cc);
                 s->r[RS_CX] = (s->r[RS_CX] & ~cmask) | ((cx - 1) & cmask);
             }
             if (take) {

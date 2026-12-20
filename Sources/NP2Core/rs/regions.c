@@ -7,16 +7,9 @@
 #include "runtime.h"
 
 enum { SLOTS = 256, MIN_VISITS = 16 };
-typedef struct {
-    RSNative run;
-    uint32_t pc, generation;
-    RSRegion graph;
-    uint8_t bytes[RS_REGION_BYTES];
-} Entry;
+static RSRegionCode entries[SLOTS];
 
-static Entry entries[SLOTS];
-
-static Entry *entry(uint32_t pc)
+static RSRegionCode *entry(uint32_t pc)
 {
     return entries + ((pc * 2654435769u) >> 24);
 }
@@ -92,7 +85,7 @@ void rs_region_build(RSBlock *head)
     }
     RSNative run = rs_host_publish(code.words, code.bytes);
     if (!run) return;
-    Entry *e = entry(head->tag);
+    RSRegionCode *e = entry(head->tag);
     e->pc = head->tag;
     e->generation = rs_host_generation();
     e->graph = region;
@@ -101,6 +94,14 @@ void rs_region_build(RSBlock *head)
     head->plan.visits = RS_LINKED;
     rs_runtime.regions++;
     rs_runtime.compiled++;
+}
+
+const RSRegionCode *rs_region_cached(const RSBlock *b)
+{
+    const RSRegionCode *e = entry(b->tag);
+    if (e->pc != b->tag || e->generation != b->plan.generation ||
+        e->graph.path != b->plan.path || !e->run) return NULL;
+    return e;
 }
 
 // Revalidate the entire span, including every branch destination,
@@ -112,15 +113,14 @@ __attribute__((no_sanitize("function")))
 const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
                           uint32_t *pc, uint32_t *prev, RSFlags *flags)
 {
-    Entry *e = entry(b->tag);
-    const RSRegion *g = &e->graph;
     // Byte identity at the same linear address is insufficient when
     // the permission regime differs. Rebase only after checking both.
-    if (e->pc != b->tag || e->generation != b->plan.generation ||
-        g->path != b->plan.path || !e->run) {
+    const RSRegionCode *e = rs_region_cached(b);
+    if (!e) {
         b->plan.visits = 0;
         return NULL;
     }
+    const RSRegion *g = &e->graph;
     if (!rs_region_fits(g, CS_BASE) || (!x->ram && g->ram)) return NULL;
     // A region records 16-bit exits only. Use the linked fragment
     // to distinguish a sequential 10000h from a branch to zero.

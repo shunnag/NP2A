@@ -88,7 +88,7 @@ def suite(temp, exe, args):
                     print("  ms:", " ".join(f"{t:.3f}" for t in samples[key]))
                     print("  RS:", " ".join(k + "=" + str(stats.get(k, 0)) for k in
                                            ("runs", "iterations", "scalar", "assist", "batches", "parallel", "jobs", "stream_jobs",
-                                            "region_blocks", "peak")))
+                                            "region_blocks", "graph_jobs", "graph_parallel", "peak")))
 
 
 def main():

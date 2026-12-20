@@ -452,6 +452,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         if (high < node->fallthrough) high = node->fallthrough;
     }
     g->span = high - g->low;
+    g->count = ops;
     bool paged = rs_paged_path(g->path);
     if (g->span > RS_REGION_BYTES || (paged && (g->low & 4095u) + g->span > 4096)) return false;
 

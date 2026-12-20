@@ -126,11 +126,7 @@ static inline Result branch(RSRun *s, const RSOp *o, uint32_t next)
 {
     unsigned aw = o->mode & RS_AS32 ? 4 : 2;
     uint32_t cx = rs_get(RS_CX, aw);
-    bool taken = true;
-    if (o->kind == RS_JCC) taken = rs_condition(o->cc, s->f);
-    if (o->kind == RS_JCXZ) taken = cx == 0;
-    if (o->kind == RS_LOOP)
-        taken = cx != 1 && (o->cc == 2 || !!(s->f.low & RS_ZF) == o->cc);
+    bool taken = rs_take(o, s->f, cx);
     s->pc = next;
     if (taken) {
         s->cycles += (int)rs_branch_cost(o) - o->cycles;

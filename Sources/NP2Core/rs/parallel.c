@@ -15,6 +15,7 @@
 #include "cache.h"
 #include "runtime.h"
 #include "trace.h"
+#include "region_edge.h"
 #include "boost.h"
 #include <stdlib.h>
 
@@ -49,13 +50,14 @@ typedef struct {
 } Access;
 
 typedef struct {
-    _Alignas(128) RSFrame frame;
+    _Alignas(128) RSChain chain;
     Access data[RS_MAX_MEMORY];
     const RSBlock *block;
+    const RSRegion *graph;
     const uint8_t *code;
-    unsigned cpu;
+    unsigned cpu, code_size, nmem;
     RSNative run;
-    RSFlags flags;
+    RSEdge edge;
     bool measure, stream;
     uint64_t begin_time, end_time;
 } Job;
@@ -116,7 +118,7 @@ static void local_windows(Job *j, unsigned first)
         const Access *a = j->data + i;
         uintptr_t ptr = (uintptr_t)(scratch[j->cpu] + a->offset);
         unsigned span = j->stream ? CPU_PAGE_SIZE - a->width : 0;
-        j->frame.window[i - first] = rs_window(ptr - a->linear, a->linear, span);
+        j->chain.frame.window[i - first] = rs_window(ptr - a->linear, a->linear, span);
     }
 }
 
@@ -154,7 +156,7 @@ static bool windows(Job *j, const I386STAT *s)
     const RSPlan *p = &b->plan;
     j->stream = p->nmem && !p->stationary;
     if (!p->nmem) return true;
-    RSFrame *f = &j->frame;
+    RSFrame *f = &j->chain.frame;
     for (unsigned i = 0; i < p->nmem; ++i) {
         const RSOp *o = b->op + p->memory[i];
         if (!(o->mode & RS_AS32) || o->seg >= CPU_SEGREG_NUM) return false;
@@ -229,15 +231,15 @@ static bool independent(const Job *jobs, unsigned count)
 {
     for (unsigned i = 0; i < count; ++i) {
         const Job *j = jobs + i;
-        for (unsigned t = 0; t < j->block->plan.nmem; ++t) {
+        for (unsigned t = 0; t < j->nmem; ++t) {
             const Access *a = j->data + t;
             if (!a->store) continue;
             unsigned width = j->stream ? CPU_PAGE_SIZE : a->width;
             for (unsigned k = 0; k < count; ++k) {
                 const Job *other = jobs + k;
-                if (overlaps(a->host, width, other->code, other->block->size)) return false;
+                if (overlaps(a->host, width, other->code, other->code_size)) return false;
                 if (i == k) continue;
-                for (unsigned m = 0; m < other->block->plan.nmem; ++m) {
+                for (unsigned m = 0; m < other->nmem; ++m) {
                     const Access *d = other->data + m;
                     if (overlaps(a->host, width, d->host, other->stream ? CPU_PAGE_SIZE : d->width)) return false;
                 }
@@ -247,10 +249,43 @@ static bool independent(const Job *jobs, unsigned count)
     return true;
 }
 
+// A region entry is a scheduling hint, not a pointer to a live
+// address space. Require its original execution mode and revalidate
+// every reachable instruction, including untaken branches.
+static const RSRegionCode *candidate(const RSBlock *b, uint32_t pc)
+{
+    if (b->plan.path < RS_FLAT || b->plan.visits != RS_LINKED) return NULL;
+    const RSRegionCode *e = rs_region_cached(b);
+    if (!e || e->graph.padding || e->graph.ram || pc - e->graph.low >= e->graph.span)
+        return NULL;
+    return e;
+}
+
+static bool graph_input(Job *j, const CPU_STAT *c)
+{
+    const RSRegionCode *e = candidate(j->block, j->edge.pc);
+    RSPath path = !c->paging ? RS_FLAT : c->user_mode ? RS_USER :
+                  c->page_wp ? RS_SUPER_WP : RS_SUPER;
+    const descriptor_t *cs = &c->sreg[CPU_CS_INDEX];
+    if (!e || rs_boost.shift || e->graph.path != path || cs->u.seg.limit != UINT32_MAX ||
+        c->user_mode != (cs->rpl == 3 ? CPU_PAGE_USER_MODE : 0)) return false;
+    const RSRegion *g = &e->graph;
+    j->code = borrow(j, c, g->low, g->span, CPU_PAGE_READ_CODE);
+    if (!j->code || memcmp(j->code, e->bytes, g->span)) return false;
+    j->code_size = g->span;
+    j->graph = g;
+    j->run = e->run;
+    j->chain.ram = NULL;
+    j->chain.code = NULL;
+    j->stream = false;
+    j->nmem = 0;
+    return true;
+}
+
 static void inputs(Job *j)
 {
-    j->frame.carry = j->flags.low & RS_CF;
-    j->frame.zero_value = !(j->flags.low & RS_ZF);
+    j->chain.frame.carry = j->edge.flags.low & RS_CF;
+    j->chain.frame.zero_value = !(j->edge.flags.low & RS_ZF);
 }
 
 #if defined(__clang__)
@@ -266,20 +301,25 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
     const RSPlan *p = &b->plan;
     const descriptor_t *cs = &c->sreg[CPU_CS_INDEX];
     uint32_t pc = s->cpu_regs.eip.d, off = pc - b->tag;
-    if (b->mode != (RS_OP32 | RS_AS32) || !p->native || !p->loop || p->path ||
-        p->cursor || p->escape || p->video || p->locked || p->generation != rs_host_generation() ||
-        (p->bank && p->bank != 16) || off >= p->size || !SEG_IS_VALID(cs) || cs->u.seg.segbase ||
-        !b->size || cs->u.seg.limit < b->tag + b->size - 1) return false;
+    if (b->mode != (RS_OP32 | RS_AS32) || !p->native || p->generation != rs_host_generation() ||
+        !SEG_IS_VALID(cs) || cs->u.seg.segbase || !b->size) return false;
     j->cpu = cpu;
-    j->code = borrow(j, c, b->tag, b->size, CPU_PAGE_READ_CODE);
-    if (!j->code || !rs_same(b, j->code)) return false;
     j->block = b;
-    j->run = p->native;
-    j->flags = (RSFlags){s->cpu_regs.eflags.b.l, c->ovflag};
-    RSFrame *f = &j->frame;
+    j->edge = (RSEdge){.pc = pc, .flags = {s->cpu_regs.eflags.b.l, c->ovflag}};
+    RSFrame *f = &j->chain.frame;
     f->budget = budget;
     f->waits = 0;
     memcpy(f->r, s->cpu_regs.reg, sizeof(f->r));
+    if (p->path) return graph_input(j, c);
+    if (!p->loop || p->cursor || p->escape || p->video || p->locked ||
+        (p->bank && p->bank != 16) || off >= p->size ||
+        cs->u.seg.limit < b->tag + b->size - 1) return false;
+    j->graph = NULL;
+    j->code = borrow(j, c, b->tag, b->size, CPU_PAGE_READ_CODE);
+    if (!j->code || !rs_same(b, j->code)) return false;
+    j->code_size = b->size;
+    j->nmem = p->nmem;
+    j->run = p->native;
     if (p->bank) {
         uint32_t need = CPU_FEATURE_MMX | CPU_FEATURE_SSE | CPU_FEATURE_SSE2;
         if (!rs_extensions(p->extensions) || (i386cpuid.cpu_feature & need) != need ||
@@ -303,7 +343,7 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
         inputs(j);
         t->plan.native(f);
         if (f->taken != RS_TAKEN || f->iterations != 1 || f->budget < p->minimum) return false;
-        j->flags = rs_trace_flags(t, f, j->flags);
+        j->edge.flags = rs_trace_flags(t, f, j->edge.flags);
         if (t->plan.nmem) local_windows(j, 0);
     }
     inputs(j);
@@ -319,7 +359,18 @@ static void run_job(void *context, size_t i)
 #if defined(__APPLE__) && defined(__aarch64__)
     if (j->measure) j->begin_time = mach_absolute_time();
 #endif
-    j->run(&j->frame);
+    if (j->graph) {
+        RSChain *x = &j->chain;
+        RSEdge *e = &j->edge;
+        if (rs_walk_edge(j->graph, x, e, true)) {
+            inputs(j);
+            x->overflow = e->flags.ov;
+            j->run(x);
+            e->last = rs_region_finish(j->graph, x, &e->pc, &e->prev, &e->flags);
+            if (e->last && (x->frame.budget >= RS_QUANTUM ||
+                !rs_walk_edge(j->graph, x, e, false))) e->last = NULL;
+        } else e->last = NULL;
+    } else j->run(&j->chain.frame);
 #if defined(__APPLE__) && defined(__aarch64__)
     if (j->measure) j->end_time = mach_absolute_time();
 #endif
@@ -356,18 +407,18 @@ static bool run_jobs(Job *jobs, unsigned n, int32_t window)
     return false;
 }
 
-static void commit(const Job *j, I386STAT *s)
+static void commit(const Job *j, I386STAT *s, bool parallel)
 {
     const RSBlock *b = j->block;
     const RSPlan *p = &b->plan;
-    const RSOp *last = &b->op[p->count - 1];
-    const RSFrame *f = &j->frame;
-    RSFlags flags = rs_trace_flags(b, f, j->flags);
+    const RSOp *last = j->graph ? j->edge.last : &b->op[p->count - 1];
+    const RSFrame *f = &j->chain.frame;
+    RSFlags flags = j->graph ? j->edge.flags : rs_trace_flags(b, f, j->edge.flags);
     memcpy(s->cpu_regs.reg, f->r, sizeof(f->r));
     s->cpu_regs.eflags.b.l = (uint8_t)flags.low;
     s->cpu_stat.ovflag = flags.ov;
-    s->cpu_regs.eip.d = b->tag;
-    s->cpu_regs.prev_eip.d = b->tag + p->size - last->len;
+    s->cpu_regs.eip.d = j->graph ? j->edge.pc : b->tag;
+    s->cpu_regs.prev_eip.d = j->graph ? j->edge.prev : b->tag + p->size - last->len;
     s->cpu_inst.op_32 = !!(last->mode & RS_OP32);
     s->cpu_inst.as_32 = !!(last->mode & RS_AS32);
     s->cpu_inst.rep_used = last->rep;
@@ -379,12 +430,24 @@ static void commit(const Job *j, I386STAT *s)
         if (p->checked) rs_runtime.checked_runs++;
         else { rs_runtime.afp_runs++; rs_runtime.afp_jit++; }
     }
-    for (unsigned i = 0; i < p->nmem; ++i) {
+    for (unsigned i = 0; i < j->nmem; ++i) {
         const Access *a = j->data + i;
         if (a->store) memcpy(a->host, scratch[j->cpu] + a->offset,
                              j->stream ? CPU_PAGE_SIZE : a->width);
     }
     rs_runtime.stream_jobs += j->stream;
+    if (j->graph) {
+        unsigned blocks = j->chain.visits;
+        rs_runtime.region_runs++;
+        rs_runtime.region_blocks += blocks;
+        rs_runtime.by_path[j->graph->path >= RS_USER ? 3 : 2] += blocks;
+        rs_runtime.graph_jobs++;
+        rs_runtime.graph_parallel += parallel;
+        rs_runtime.runs += blocks;
+        rs_runtime.iterations += blocks;
+        rs_runtime.links += blocks - 1;
+        return;
+    }
     rs_runtime.runs++;
     rs_runtime.iterations += f->iterations;
     rs_runtime.memory_runs += !!p->nmem;
@@ -403,6 +466,10 @@ static int32_t horizon(const RSParticipant *active, unsigned n, int32_t window)
         const RSBlock *b = rs_backedge[a->id];
         // Avoid copying another CPU's entire working set when this
         // one has already left its loop, e.g. on an interrupt.
+        if (b && b->plan.path) {
+            if (!candidate(b, a->cpu->cpu_regs.eip.d)) return 0;
+            continue;
+        }
         if (!b || !b->plan.loop || a->cpu->cpu_regs.eip.d - b->tag >= b->plan.size) return 0;
         if (b->plan.count < 2 || b->plan.conditional) continue;
         const RSOp *end = &b->op[b->plan.count - 1];
@@ -438,7 +505,7 @@ static int32_t horizon(const RSParticipant *active, unsigned n, int32_t window)
 // data on the next page. Retry before that quantum instead.
 static bool safe_tail(const Job *j)
 {
-    const RSFrame *f = &j->frame;
+    const RSFrame *f = &j->chain.frame;
     if (f->budget <= 0) return true;
     const RSBlock *b = j->block;
     if (f->budget > b->plan.prefix) return false;
@@ -477,9 +544,14 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
     bool parallel = run_jobs(jobs, n, window << shift);
     int32_t first_exit = window + 1;
     for (unsigned i = 0; i < n; ++i) {
-        const RSFrame *f = &jobs[i].frame;
-        if (!f->iterations) return 0;
-        if (f->taken != RS_TAKEN || f->budget >= (RS_QUANTUM << shift) || !safe_tail(&jobs[i])) {
+        const RSFrame *f = &jobs[i].chain.frame;
+        bool complete;
+        if (jobs[i].graph) complete = jobs[i].edge.last != NULL;
+        else {
+            if (!f->iterations) return 0;
+            complete = f->taken == RS_TAKEN && f->budget < (RS_QUANTUM << shift) && safe_tail(&jobs[i]);
+        }
+        if (!complete) {
             int32_t spent = shift ? active[i].ahead +
                 rs_boost_ticks(active[i].id, work[i] - f->budget) : window - f->budget;
             if (spent > window) spent = window;
@@ -498,8 +570,8 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
         I386STAT *cpu = active[i].cpu;
         if (!cpu->cpu_stat.user_mode || !cpu->cpu_stat.paging) user = false;
         stream |= jobs[i].stream;
-        commit(&jobs[i], cpu);
-        int32_t left = jobs[i].frame.budget;
+        commit(&jobs[i], cpu, parallel);
+        int32_t left = jobs[i].chain.frame.budget;
         active[i].ahead = shift ? active[i].ahead + rs_boost_debit(active[i].id, work[i] - left)
                                 : window - left;
     }

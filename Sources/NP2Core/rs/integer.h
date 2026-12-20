@@ -23,6 +23,17 @@ static inline bool rs_condition(unsigned cc, RSFlags f)
     return yes != (cc & 1);
 }
 
+// A LOOP predicate uses the old counter. Its decrement remains a
+// separate commit so a taken branch can fault before modifying it.
+static inline bool rs_take(const RSOp *o, RSFlags flags, uint32_t cx)
+{
+    if (o->kind == RS_JCC) return rs_condition(o->cc, flags);
+    if (o->kind == RS_JCXZ) return !cx;
+    if (o->kind == RS_LOOP)
+        return cx != 1 && (o->cc == 2 || !!(flags.low & RS_ZF) == o->cc);
+    return true;
+}
+
 static inline unsigned rs_szp(uint32_t r, unsigned width)
 {
     uint32_t x = (r ^ (r >> 4)) & 15;

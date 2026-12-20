@@ -101,6 +101,8 @@ void rs_stop(void)
         if (s.polls) fprintf(stderr, "RS polls=%llu\n", s.polls);
         if (s.spins) fprintf(stderr, "RS spins=%llu\n", s.spins);
         if (s.locked) fprintf(stderr, "RS locked=%llu\n", s.locked);
+        if (s.graph_jobs)
+            fprintf(stderr, "RS graph_jobs=%llu graph_parallel=%llu\n", s.graph_jobs, s.graph_parallel);
         if (s.stream_jobs)
             fprintf(stderr, "RS stream_jobs=%llu user_stream=%llu user_stream_parallel=%llu\n",
                     s.stream_jobs, s.user_stream, s.user_stream_parallel);

@@ -221,6 +221,8 @@ def state_test(exe, temp, modes, n, frames, multiplier):
 
 
 WORKER_TESTS = {
+    "graph": ["-DMP_GRAPH"],
+    "pg-graph": ["-DMP_GRAPH", "-DMP_PAGED_WORK"],
     "paged": ["-DRAM", "-DMP_PAGED_WORK"],
     "sleep": ["-DRAM", "-DMP_PAGED_WORK", "-DMP_SLEEP"],
     "alias": ["-DRAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"],
@@ -286,6 +288,10 @@ def workers(temp, exe, counts, args):
                 # Check that the actual data conflict was seen and no group committed.
                 if conflict:
                     require(stats.get("conflicts", 0) > 0, "data conflict was not detected")
+                if "-DMP_GRAPH" in flags:
+                    require(stats.get("graph_jobs", 0) > 0, f"{name} {scheduler}: no committed graph")
+                    if scheduler in ("parallel", "pool"):
+                        require(stats.get("graph_parallel", 0) > 0, "no concurrent graph")
                 if "-DMP_STREAM" in flags:
                     streamed = stats.get("stream_jobs", 0)
                     require((streamed > 0) == (not conflict),

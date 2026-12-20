@@ -16,12 +16,23 @@ typedef struct {
     uint32_t base, disp; // invariant frame register, lowest slot displacement
     RSPath path;
     bool padding, ram;
+    uint8_t count;
     // 1-based IDs. ID zero means no instruction or no flag change.
     uint16_t offset[RS_REGION_OPS + 1];
     RSOp op[RS_REGION_OPS + 1];
 } RSRegion;
 
+// Owned by the serial compiler. All workers return before the next
+// publication. The live mapping is validated separately for each CPU.
+typedef struct {
+    RSNative run;
+    uint32_t pc, generation;
+    RSRegion graph;
+    uint8_t bytes[RS_REGION_BYTES];
+} RSRegionCode;
+
 enum { RS_HOT = 512, RS_LINKED, RS_DECLINED };
+const RSRegionCode *rs_region_cached(const RSBlock *);
 bool rs_region_node(const RSBlock *);
 void rs_region_build(RSBlock *);
 const RSOp *rs_region_run(RSBlock *, RSChain *, const uint8_t *, uint32_t *, uint32_t *, RSFlags *);

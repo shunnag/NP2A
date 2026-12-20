@@ -2,7 +2,7 @@
 // Generate small control-flow graphs from actual x86 bytes. Compare
 // direct Arm branches against one-at-a-time RS semantics, including
 // partial progress, exact cycle debt, high bytes and lazy flag exits.
-#include "region.h"
+#include "region_edge.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +15,7 @@ static RSRegion g;
 static RSCode code;
 static uint8_t reference[RS_LOW_SIZE], actual[RS_LOW_SIZE];
 static uint32_t seed = 0x9821babe;
+static unsigned worker_steps;
 static unsigned edges, reads, writes, guards, split, skipped, loops, deadlines, saved, bypass;
 
 static uint32_t random32(void)
@@ -292,9 +293,26 @@ static const RSOp *scalar(unsigned n, RSFrame *s, RSFlags *f, uint32_t *pc, uint
         for (unsigned i = 0; i < b->plan.count; ++i) {
             const RSOp *o = b->op + i;
             uint32_t p = *pc;
+            // Timer boundaries are permitted between any two of the
+            // decoded instructions. Check private edge repair here,
+            // even for instructions in a larger non-worker graph.
+            bool step = g.path >= RS_FLAT && !rs_memory(o);
+            RSEdge e = {.pc = p, .flags = *f};
+            RSChain job;
+            if (step) {
+                memcpy(job.frame.r, s->r, sizeof(s->r));
+                job.frame.budget = s->budget;
+                assert(rs_edge_step(o, &job, &e));
+            }
             if (!execute(o, s, f, pc, model)) {
                 if (last && !i) split++;
                 return last;
+            }
+            if (step) {
+                assert(e.pc == *pc && e.prev == p && e.last == o &&
+                       e.flags.low == f->low && e.flags.ov == f->ov &&
+                       job.frame.budget == s->budget && !memcmp(job.frame.r, s->r, sizeof(s->r)));
+                worker_steps++;
             }
             last = o;
             *prev = p;
@@ -702,6 +720,8 @@ int main(int argc, char **argv)
     if (cases >= 20000) assert(paged[0] && paged[1] && paged[2] && denied && aliases && changed);
     if (cases >= 20000) assert(segmented[0] && segmented[1] && limits && overlaps);
     if (cases >= 20000) assert(pushes && pops && calls && returns && different && predicted && stack_guards);
+    if (cases >= 20000) assert(worker_steps > cases);
+    printf("Worker edge steps=%u\n", worker_steps);
     printf("Stack pushes=%u pops=%u calls=%u returns=%u matched=%u mismatched=%u guards=%u\n",
            pushes, pops, calls, returns, predicted, different, stack_guards);
     printf("Segmented frames real=%u V86=%u, limits=%u code overlaps=%u IP wraps=%u\n",
