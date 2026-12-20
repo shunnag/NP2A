@@ -2,13 +2,19 @@
 #ifndef NP2A_RS_LOWER_H
 #define NP2A_RS_LOWER_H
 #include "trace.h"
-enum { NEED_C = 1, NEED_Z = 2 };
+enum { NEED_C = 1, NEED_Z = 2, NEED_NZCV = 4, NEED_PARITY = 8 };
+static inline bool rs_host_condition(const RSOp *o)
+{
+    return (o->kind == RS_SET || o->kind == RS_CMOV || o->kind == RS_JCC) &&
+           (o->cc < 2 || o->cc >= 8);
+}
 static inline unsigned rs_uses(const RSOp *o)
 {
     switch (o->kind) {
     case RS_ADC: case RS_SBB: return NEED_C;
     case RS_LOOP: return o->cc == 2 ? 0 : NEED_Z;
     case RS_SET: case RS_CMOV: case RS_JCC:
+        if (rs_host_condition(o)) return 0;
         return o->cc < 4 ? NEED_C : o->cc < 6 ? NEED_Z : NEED_C | NEED_Z;
     default: return 0;
     }
@@ -18,6 +24,7 @@ static inline unsigned rs_sets(const RSOp *o)
 {
     unsigned k = o->kind;
     if (k == RS_INC || k == RS_DEC) return NEED_Z;
+    if (k == RS_IMUL) return NEED_C;
     if (k <= RS_NEG) return NEED_C | NEED_Z;
     if (rs_is_shift(k) && o->imm) return k < RS_SHL ? NEED_C : NEED_C | NEED_Z;
     return 0;

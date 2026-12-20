@@ -166,8 +166,18 @@ static unsigned predicate(Emit *e, const RSOp *o, bool *nz)
     return r;
 }
 
+// x86 O/NO, S/NS, P/NP, L/GE and LE/G. Parity leaves Z set for
+// even popcount. Other conditions still use the live C/Z registers.
+static unsigned host_condition(unsigned cc)
+{
+    static const uint8_t map[] = {6,7,0,0,0,0,0,0,4,5,0,1,11,10,13,12};
+    return map[cc & 15];
+}
+
 static unsigned conditional(Emit *e, const RSOp *o, bool when)
 {
+    if (rs_host_condition(o))
+        return put(e, 0x54000000 | (host_condition(o->cc) ^ !when));
     bool nz;
     unsigned test = predicate(e, o, &nz);
     return put(e, (nz == when ? 0x35000000 : 0x34000000) | test);
@@ -204,7 +214,7 @@ static unsigned arithmetic(Emit *e, const RSOp *o, unsigned x, unsigned y, unsig
     unsigned k = o->kind;
     bool sub = k == RS_SUB || k == RS_SBB || k == RS_CMP || k == RS_NEG;
     bool with_carry = k == RS_ADC || k == RS_SBB;
-    bool flags = (need & NEED_C) && o->width == 4;
+    bool flags = (need & (NEED_C | NEED_NZCV)) && o->width == 4;
     if (k == RS_NEG) { y = x; x = zr; }
     if (with_carry && o->width == 4) {
         if (sub) op2(e, 0x6b000000, zr, zr, carry); // C = !borrow
@@ -217,9 +227,30 @@ static unsigned arithmetic(Emit *e, const RSOp *o, unsigned x, unsigned y, unsig
         }
         op2(e, (sub ? 0x4b000000 : 0x0b000000) | (flags << 29), r, x, y);
     }
-    if (flags) cset(e, carry, sub ? CC : CS);
+    if (flags && (need & NEED_C)) cset(e, carry, sub ? CC : CS);
     else if (need & NEED_C) extract(e, carry, r, o->width * 8, 1, false);
     return r;
+}
+
+// For sub-word arithmetic, align the operands with bit 31 before
+// forming NZCV, so signed overflow and the sign bit refer to the guest
+// width. For logic, adding zero clears V. No host flag survives an edge.
+static void signed_flags(Emit *e, unsigned k, unsigned w, unsigned x, unsigned y)
+{
+    unsigned shift = 32 - w * 8;
+    if (k == RS_AND || k == RS_OR || k == RS_XOR || k == RS_TEST) {
+        op2(e, 0x2b000000 | (shift << 10), zr, zr, r);
+    } else if (k == RS_INC || k == RS_DEC) {
+        imm(e, b, 1u << shift);
+        op2(e, 0x0b000000 | (shift << 10), a, zr, x);
+        op2(e, k == RS_INC ? 0x2b000000 : 0x6b000000, zr, a, b);
+    } else if (shift) {
+        if (k == RS_NEG) op2(e, 0x6b000000 | (shift << 10), zr, zr, x);
+        else {
+            op2(e, 0x0b000000 | (shift << 10), a, zr, x);
+            op2(e, (k == RS_ADD ? 0x2b000000 : 0x6b000000) | (shift << 10), zr, a, y);
+        }
+    }
 }
 
 static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
@@ -227,7 +258,10 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
 {
     unsigned k = o->kind, w = o->width, sw = rs_src_width(o);
     unsigned x = zr, y = zr, value = r;
-    if (k != RS_MOV && k != RS_MOVSX && k != RS_MOVZX && k != RS_LEA && k != RS_SET) {
+    if (k == RS_IMUL && o->opcode != 0x0f) {
+        imm(e, a, o->imm);
+        x = a;
+    } else if (k != RS_MOV && k != RS_MOVSX && k != RS_MOVZX && k != RS_LEA && k != RS_SET) {
         if (o->dst == RS_MEM) { access_reg(e, false, w, a, ptr, 0); x = a; }
         else x = read_reg(e, a, o->dst, w);
     }
@@ -250,15 +284,21 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
         mov(e, r, y);
         write_reg(e, o->src, w, x);
         break;
+    case RS_IMUL: op2(e, 0x1b007c00, r, x, y); break;
     case RS_BSWAP: put(e, 0x5ac00800 | (x << 5) | r); break;
     case RS_NOT: put(e, 0x2a2003e0 | (x << 16) | r); break;
     case RS_INC: case RS_DEC: add(e, r, x, k == RS_INC ? 1 : -1); break;
     case RS_CMOV: case RS_SET: {
-        bool nz;
-        unsigned test = predicate(e, o, &nz);
-        put(e, 0x7100001f | (test << 5));
-        if (k == RS_SET) cset(e, r, nz ? NE : EQ);
-        else op2(e, 0x1a800000 | ((nz ? NE : EQ) << 12), r, y, x);
+        unsigned cond;
+        if (rs_host_condition(o)) cond = host_condition(o->cc);
+        else {
+            bool nz;
+            unsigned test = predicate(e, o, &nz);
+            put(e, 0x7100001f | (test << 5));
+            cond = nz ? NE : EQ;
+        }
+        if (k == RS_SET) cset(e, r, cond);
+        else op2(e, 0x1a800000 | (cond << 12), r, y, x);
         break;
     }
     case RS_AND: case RS_OR: case RS_XOR: case RS_TEST:
@@ -269,16 +309,27 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
         value = rs_is_shift(k) ? shift(e, o, x, need) : arithmetic(e, o, x, y, need);
         break;
     }
+    if (need & NEED_NZCV) signed_flags(e, k, w, x, y);
+    if (need & NEED_PARITY) {
+        op2(e, 0x4a401000, a, value, value); // eor w12, result, result, lsr #4
+        op2(e, 0x4a400800, a, a, a);
+        op2(e, 0x4a400400, a, a, a);
+        put(e, 0x7200001f | (a << 5)); // tst w12, #1
+    }
     if (need & NEED_Z) extract(e, zero, value, 0, w * 8, false);
     if (k == RS_TEST || k == RS_CMP) return;
     if (skip) {
-        // If-conversion for a single non-trapping register write whose
-        // flags have no users. CSEL must select the cycle cost too.
-        bool nz;
-        unsigned test = predicate(e, skip, &nz);
-        unsigned cond = nz ? NE : EQ;
+        // If-conversion for non-trapping register writes whose flags
+        // have no users. CSEL must select the cycle cost too.
+        unsigned cond;
+        if (rs_host_condition(skip)) cond = host_condition(skip->cc);
+        else {
+            bool nz;
+            unsigned test = predicate(e, skip, &nz);
+            put(e, 0x7100001f | (test << 5));
+            cond = nz ? NE : EQ;
+        }
         unsigned old = o->dst + 1;
-        put(e, 0x7100001f | (test << 5));
         op2(e, 0x1a800000 | (cond << 12), r, old, value);
         value = r;
         if (adjustment) {
@@ -302,6 +353,21 @@ static void mark_dirty(Emit *e, unsigned i, unsigned width)
     op2(e, 0x2a000000, r, r, b);
     access_reg(e, true, width, r, a, 0);
     bind(e, skip, e->n);
+}
+
+// Select at each destination so the next instruction sees the correct
+// value even if registers overlap. Keep NZCV live across this short span.
+// No conditional read of memory, flag consumer, or second destination.
+static bool selectable(const RSOp *op, const RSFlow *flow, unsigned i, unsigned end)
+{
+    if (end > i + 3) return false;
+    for (unsigned j = i + 1; j < end; ++j) {
+        const RSOp *body = op + (j - i);
+        if (body->width == 1 || flow->need[j] || rs_memory(body) || body->dst >= 8 ||
+            body->kind == RS_XCHG || body->kind == RS_TEST || body->kind == RS_CMP ||
+            body->kind == RS_CMOV || rs_uses(body)) return false;
+    }
+    return true;
 }
 
 #include "arm64_packed.h"
@@ -337,10 +403,17 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
         if (i + 1 == p->count && op->kind >= RS_JMP) break;
         if (flow->join[i]) {
             join = flow->join[i];
-            const RSOp *body = op + 1;
             // Byte operations often alias AH/AL and lost throughput in
             // the mixed-byte trial. Keep their original control flow.
-            if (join == i + 2 && body->width > 1 && op->cc <= 5 && !flow->need[i+1] &&
+            if (rs_host_condition(op) && selectable(op, flow, i, join)) {
+                for (unsigned j = i + 1; j < join; ++j)
+                    lower_op(e, &block->op[j], 0, false, 0, op, j == i+1 ? flow->skip[i] : 0);
+                i = join - 1;
+                join = 0;
+                continue;
+            }
+            const RSOp *body = op + 1;
+            if (join == i + 2 && body->width > 1 && op->cc >= 2 && op->cc <= 5 && !flow->need[i+1] &&
                 !rs_memory(body) && body->dst < 8 && body->kind != RS_XCHG &&
                 body->kind != RS_TEST && body->kind != RS_CMP) {
                 lower_op(e, body, 0, false, 0, op, flow->skip[i]);

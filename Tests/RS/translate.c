@@ -82,6 +82,7 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
             if (o->src < 8) y = get(s, o->src, sw);
             else if (o->src == RS_MEM) memcpy(&y, m, sw);
             else if (o->src == RS_IMM) y = o->imm;
+            if (k == RS_IMUL && o->opcode != 0x0f) x = o->imm;
             if (k == RS_LEA) v = address(s, o);
             else if (k == RS_MOVSX) v = rs_sext(y, sw);
             else if (k == RS_XCHG) { v = y; set(s, o->src, w, x); }
@@ -103,6 +104,7 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
     }
 }
 
+static unsigned imul, overflow, sign, parity, signed_compare;
 static unsigned lowered, ram, video, vm_runs, vm_memory, guards, loops, instructions;
 static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
 {
@@ -113,6 +115,15 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
     video += b->plan.video;
     loops += b->plan.loop;
     instructions += b->plan.count;
+    for (unsigned i = 0; i < b->plan.count; ++i) {
+        const RSOp *o = &b->op[i];
+        if (o->kind == RS_IMUL) ++imul;
+        if (o->kind != RS_SET && o->kind != RS_CMOV && o->kind != RS_JCC) continue;
+        if (o->cc < 2) ++overflow;
+        else if (o->cc >= 12) ++signed_compare;
+        else if (o->cc >= 10) ++parity;
+        else if (o->cc >= 8) ++sign;
+    }
     for (int n = 0; n < 5; ++n) {
         uint8_t reference[320], actual[320], marks[320] = {0}, expected[320] = {0};
         for (unsigned i = 0; i < sizeof(reference); ++i) actual[i] = reference[i] = next();
@@ -181,12 +192,12 @@ static void generate(RSBlock *b)
     bool memory = next() & 1;
     for (unsigned i = 0; i < b->count; ++i) {
         unsigned w = 1u << (next() % 3);
-        unsigned kind = next() % RS_PUSH;
-        if (kind == RS_IMUL || kind == RS_RCL || kind == RS_RCR) kind = RS_ADD;
+        unsigned kind = next() % RS_WIDE;
+        if (kind == RS_RCL || kind == RS_RCR) kind = RS_ADD;
         if (i + 2 == b->count) kind = next() % (RS_NEG + 1);
         RSOp o = { .kind = kind, .width = w, .src = next() % 8, .dst = next() % 8,
                    .mode = b->mode, .cycles = 2 + next() % 8, .len = 1,
-                   .base = RS_NONE, .index = RS_NONE, .cc = 2 + next() % 6 };
+                   .base = RS_NONE, .index = RS_NONE, .cc = (next() & 1) ? (next() & 15) : 2 + next() % 6 };
         if ((kind <= RS_TEST || kind == RS_MOV) && next() % 3 == 0) {
             o.src = RS_IMM;
             o.imm = next() & rs_mask(w);
@@ -201,6 +212,12 @@ static void generate(RSBlock *b)
             o.base = next() % 4 ? RS_DI : RS_NONE;
             if (next() & 1) { o.index = RS_SI; o.scale = next() % 4; }
             o.disp = (next() & 1) ? next() : next() % 31 - 15;
+        }
+        if (kind == RS_IMUL) {
+            o.width = 2u << (next() & 1);
+            o.opcode = (next() & 1) ? 0x0f : 0x69;
+            o.imm = next() & rs_mask(o.width);
+            if (memory && (next() & 1)) o.src = RS_MEM;
         }
         if (kind == RS_BSWAP) o.width = 4;
         if (kind == RS_CMP || kind == RS_TEST) o.cycles = 2;
@@ -276,6 +293,22 @@ int main(int argc, char **argv)
         assert(rs_lower(&block, &code) && block.plan.loop && block.plan.writer == 4);
         test(&block, &code, vm);
     }
+    // Conditional pairs have a real data dependency and must charge
+    // the skipped cycles exactly once, including when both writes alias.
+    for (unsigned cc = 0; cc < 16; ++cc) {
+        for (unsigned alias = 0; alias < 2; ++alias) {
+            const uint8_t pair[] = {
+                0x39,0xd8, (uint8_t)(0x70+cc),0x04, 0x31,0xc2, 0x01,alias ? 0xc2 : 0xd7,
+                0x39,0xc3, 0x0f,(uint8_t)(0x40+cc),0xd8, 0x49, 0x75,0xf0
+            };
+            rs_decode_block(&block, pair, sizeof(pair), RS_OP32|RS_AS32);
+            assert(rs_lower(&block, &code) && block.plan.loop && block.plan.count == 8);
+            test(&block, &code, vm);
+        }
+    }
+    const uint8_t needs_product_carry[] = {0x6b,0xc0,0x7f, 0x11,0xc2, 0x49, 0x75,0xf8};
+    rs_decode_block(&block, needs_product_carry, sizeof(needs_product_carry), RS_OP32|RS_AS32);
+    assert(!rs_lower(&block, &code));
     const uint8_t crossing[] = {0x89,0xc7, 0x89,0x15, 0x49, 0x75,0xf9};
     rs_decode_block(&block, crossing, sizeof(crossing), 0);
     assert(!rs_lower(&block, &code)); // address depends on a prior write
@@ -287,6 +320,12 @@ int main(int argc, char **argv)
            "%u rejected entries, HVF %u + %u RAM TSO %u, arena generation %u\n",
            lowered,instructions,lowered*5,loops,ram,video,guards,vm_runs,vm_memory,
            rs_vm_has_tso(vm),rs_host_generation());
+    printf("IMUL %u, overflow %u, sign %u, parity %u, signed compare %u\n",
+           imul,overflow,sign,parity,signed_compare);
+    if (count >= 10000) {
+        assert(imul > count / 50 && signed_compare > count / 100);
+        assert(overflow > count / 200 && sign > count / 200 && parity > count / 200);
+    }
     assert(!hv || count < 10000 || vm_memory > count / 100);
     assert(lowered > count / 3);
     assert(count < 10000 || video > count / 100);

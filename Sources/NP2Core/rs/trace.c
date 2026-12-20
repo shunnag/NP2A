@@ -31,12 +31,10 @@ void rs_decode_block(RSBlock *b, const uint8_t *code, unsigned size, unsigned mo
 static bool supported(const RSOp *op, unsigned mode)
 {
     unsigned k = op->kind;
-    if (k == RS_JCC || k == RS_CMOV || k == RS_SET)
-        if (op->cc < 2 || op->cc > 7) return false;
     if (k >= RS_JMP)
         return k <= RS_JCXZ && !((op->mode ^ mode) & RS_OP32);
     if (rs_is_shift(k)) return op->src == RS_IMM && k != RS_RCL && k != RS_RCR;
-    return k < RS_IMUL || k == RS_PACK;
+    return k <= RS_IMUL || k == RS_PACK;
 }
 
 static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
@@ -49,6 +47,15 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
         const unsigned k = o->kind;
         offset += o->len;
         cycles += o->cycles;
+        // A signed, overflow or parity condition consumes Arm NZCV.
+        // Prove that every path passes through the producer immediately
+        // before it. A join here could skip that instruction entirely.
+        if (rs_host_condition(o)) {
+            if (!i || i == join || o[-1].kind > RS_NEG) return false;
+            unsigned prior = o[-1].kind;
+            if (o[-1].width < 4 && (prior == RS_ADC || prior == RS_SBB) &&
+                (o->cc >> 1) != 5) return false;
+        }
         if (i + 1 < n && k >= RS_JMP) {
             if (k != RS_JCC || i < join || !o->imm || o->imm > 16) return false;
             unsigned distance = 0, skipped = 0;
@@ -118,6 +125,14 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
         if (!p.loop || !(live[0] & ~exit)) break;
         exit |= live[0];
     } while (true);
+    for (unsigned i = 0; i < n; ++i) {
+        const RSOp *o = &b->op[i];
+        // The product's low bits are identical for signed and unsigned
+        // multiply. Only emit MUL when its CF and OF are dead.
+        if (o->kind == RS_IMUL && flow->need[i]) return false;
+        if (rs_host_condition(o))
+            flow->need[i - 1] |= (o->cc >> 1) == 5 ? NEED_PARITY : NEED_NZCV;
+    }
     b->plan = p;
     return true;
 }
