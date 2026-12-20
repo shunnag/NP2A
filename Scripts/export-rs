@@ -37,6 +37,8 @@ TARGETS.update(modules={"floating", "apic", "boost"}, fixes=set(FIXES))
 PATCHED = "Sources/NP2Core/patched"
 LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
 INDEX = "Patches/NP2kai/README.md"
+CONTRACT = "Docs/port-contract.txt"
+HEADERS = {"pcmp": "np2a_pcmp.h", "sse41": "np2a_sse41.h", "system": "np2a_test_regs.h"}
 
 
 def require(ok, reason):
@@ -88,7 +90,7 @@ def export(parts, work, *, fixes=FIXES):
             "Sources/", "Tests/", "Patches/NP2kai/", "Scripts/test-rs-", "Scripts/benchmark-rs"
         ))}
         paths.update(("Scripts/benchmark-core", "Scripts/test-core-vectors",
-                      "Scripts/check-settings-map", "Scripts/patch-upstream", "Docs/settings-map.tsv"))
+                      "Scripts/check-settings-map", "Scripts/patch-upstream", "Docs/settings-map.tsv", CONTRACT))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app"))
         if "settings" not in parts:
             # Avoid adding an unused GUI preference to the headless
@@ -191,13 +193,20 @@ def export(parts, work, *, fixes=FIXES):
             entries = b"".join(b'    "' + s + b'",\n' for s in sorted(all_sources))
             manifest = base[:start] + entries + base[end:]
             if "pcmp" in parts:
-                names.update(("Sources/NP2Core/port/include/np2a_pcmp.h", "Scripts/test-rs-pcmp",
-                              "Tests/RS/pcmp.c"))
-            if "system" in parts:
-                names.add("Sources/NP2Core/port/include/np2a_test_regs.h")
-            if "sse41" in parts:
-                names.add("Sources/NP2Core/port/include/np2a_sse41.h")
-            if parts & {"egc-fill", "pcmp", "system", "sse41"}:
+                names.update(("Scripts/test-rs-pcmp", "Tests/RS/pcmp.c"))
+            if parts & HEADERS.keys():
+                # Only headers used by upstream translation units enter
+                # the measured contract. A standalone JIT also ships the
+                # SSE4.1 helper, but does not change the upstream build.
+                selected = {header for part, header in HEADERS.items() if part in parts}
+                names.update("Sources/NP2Core/port/include/" + h for h in selected)
+                def contract(headers):
+                    marker = b"np2a_upstream.h\n"
+                    rows = b"".join(h.encode() + b"\n" for h in sorted(headers))
+                    return replace(read(CONTRACT, BASE), marker, rows + marker)
+                require(contract(HEADERS.values()) == read(CONTRACT), "Review upstream port contract")
+                stage(CONTRACT, contract(selected))
+            if "egc-fill" in parts or parts & HEADERS.keys():
                 # The dependency comparison must know about the exact
                 # headers a selected patch imports, and no others.
                 script = "Scripts/patch-upstream"

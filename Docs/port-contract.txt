@@ -96,6 +96,9 @@ joymng.h
 libretro.h
 mousemng.h
 np2.h
+np2a_pcmp.h
+np2a_sse41.h
+np2a_test_regs.h
 np2a_upstream.h
 oemtext.h
 scrnmng.h
