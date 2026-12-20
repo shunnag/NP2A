@@ -397,8 +397,8 @@ def check(label, outputs, expected, counts):
 
 COLUMNS = ("total", "mapping", "exceptions", "fetch", "prefix_limit", "nec_rep",
            "register", "memory", "stack", "branch", "string", "input", "tested", "different",
-           "undefined_sib", "different_sib", "outside_rig", "overshift", "different_overshift",
-           "different_other")
+           "undefined_sib", "different_sib")
+EXTENDED_COLUMNS = (*COLUMNS, "outside_rig", "overshift", "different_overshift", "different_other")
 
 
 def compare(cpu, paths, binaries, base, extended=False, ram_bus=False):
@@ -409,13 +409,14 @@ def compare(cpu, paths, binaries, base, extended=False, ram_bus=False):
     (base / "np2a.ini").write_text(settings + "\n")
     total = Counter()
     report = []
+    columns = EXTENDED_COLUMNS if extended else COLUMNS
     for name, path in paths.items():
         blob, expected, counts = encode(path, cpu, opcode_number(name), extended, ram_bus)
         model = "80386-full" if extended else cpu
         outputs = [subprocess.check_output([exe, model, base], input=blob, timeout=90)
                    for exe in binaries] if expected else [b"", b""]
         check(f"{cpu}/{name}", outputs, expected, counts)
-        report.append("\t".join([cpu, name] + [str(counts[k]) for k in COLUMNS]))
+        report.append("\t".join([cpu, name] + [str(counts[k]) for k in columns]))
         total.update(counts)
     n = total["tested"]
     if not n or n + total['outside_rig'] + sum(total[k] for k in COLUMNS[1:6]) != total["total"]:
@@ -502,7 +503,9 @@ def main():
     paths = {cpu: corpus(options.data, cpu, options.download, options.extended)
              for cpu in dict.fromkeys(options.cpu or DATA)}
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
-    rows = ["\t".join(("dataset", "opcode", *COLUMNS))]
+    # Keep the existing CI report byte-compatible outside the 941-file test.
+    columns = EXTENDED_COLUMNS if options.extended else COLUMNS
+    rows = ["\t".join(("dataset", "opcode", *columns))]
     differences = 0
     with tempfile.TemporaryDirectory(prefix="np2a-vectors-") as tmp:
         directory = Path(tmp)
