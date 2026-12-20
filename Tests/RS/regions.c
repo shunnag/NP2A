@@ -614,6 +614,32 @@ static void full_graph(void)
         assert(next == prev + 2 + extra * 16);
         assert((f.low & RS_CF) && !!(f.low & RS_ZF) == !extra);
     }
+    // Stop one cycle before, exactly at, and one cycle after
+    // admission at every edge. The last branch may overdraw the
+    // balance. A timeout must refund the entire next node's reserve.
+    int elapsed = 0;
+    unsigned retired = 0;
+    for (unsigned j = 0; j < RS_REGION_NODES; ++j) {
+        const RSBlock *b = all[j];
+        int prefix = 0;
+        for (unsigned i = 0; i + 1 < b->count; ++i) prefix += b->op[i].cycles;
+        int edge = (int)rs_branch_cost(b->op + b->count - 1);
+        assert(edge > 1 && prefix + 1 == b->plan.minimum);
+        for (int t = 0; t <= 2; ++t) {
+            RSChain x = {0};
+            x.frame.budget = elapsed + prefix + t;
+            x.frame.r[0] = RS_REGION_NODES + 1;
+            run(&x);
+            assert(x.visits == j + (t != 0));
+            assert(x.frame.r[0] == RS_REGION_NODES + 1 - x.visits);
+            assert(x.frame.budget == (t ? t - edge : prefix));
+            unsigned id = retired + (t ? b->count : 0);
+            assert(x.last == (id ? id | RS_REGION_TAKEN : 0));
+            assert(x.writer == (id ? id - 1 : 0));
+        }
+        elapsed += prefix + edge;
+        retired += b->count;
+    }
     body[RS_REGION_NODES-1].tag++;
     assert(!rs_lower_region(all, RS_REGION_NODES, &g, &code));
     body[RS_REGION_NODES-1].tag--;

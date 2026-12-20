@@ -15,6 +15,7 @@ typedef struct {
     ChainFlow flow;
     unsigned first, writer, start, timeout, taken, next, yes, no, outgoing, condition;
     uint32_t target, fallthrough;
+    int reserve;
 } Node;
 
 static bool region_branch(const RSOp *o)
@@ -392,15 +393,17 @@ static unsigned graph_test(Emit *e, const Node *node, const RSOp *o, bool when)
 
 // When a branch successor is physically adjacent, lay out the two
 // exits so that this successor needs no extra unconditional jump.
-static void graph_edge(Emit *e, Node *node, const RSOp *last, unsigned id, bool taken, unsigned next)
+static void graph_edge(Emit *e, Node *node, const RSOp *last, unsigned id, bool taken,
+                       unsigned next, int charge)
 {
     if (taken) {
         imm(e, retired, id | RS_REGION_TAKEN);
-        if (last->kind != RS_CALL)
-            add(e, budget, budget, (int)last->cycles - (int)rs_branch_cost(last));
+        if (last->kind != RS_CALL) charge += (int)rs_branch_cost(last) - (int)last->cycles;
+        add(e, budget, budget, -charge);
         if (node->yes != next) node->taken = put(e, 0x14000000);
     } else {
         imm(e, retired, id);
+        add(e, budget, budget, -charge);
         if (node->no != next) node->next = put(e, 0x14000000);
     }
 }
@@ -439,6 +442,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         const RSOp *last = g->op + ops;
         if (size != block->plan.size || !size ||
             block->plan.minimum != clocks - last->cycles + 1) return false;
+        node->reserve = block->plan.minimum;
         node->fallthrough = block->tag + size;
         node->target = last->kind == RS_RET ? block->return_hint : node->fallthrough + last->imm;
         if (high < node->fallthrough) high = node->fallthrough;
@@ -470,6 +474,11 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     SideExit entry = {0};
     graph_slots(e, g, ops, writes, &entry);
     graph_flow(g, nodes, blocks, n);
+    // Keep the budget relative to the first cycle on which this node's
+    // last instruction could issue. Each edge pays its actual cost and
+    // changes that origin in one add. A negative result must exit
+    // before executing any part of the next node.
+    add(e, budget, budget, -nodes[0].reserve);
     for (unsigned j = 0; j < n; ++j) {
         const RSBlock *block = blocks[j];
         Node *node = nodes + j;
@@ -478,19 +487,21 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         // Test the worst remaining prefix before any part of this
         // node. Only its final instruction may hit or pass the event.
         node->start = e->n;
-        put(e, 0x7100001f | (block->plan.minimum << 10) | (budget << 5));
-        node->timeout = put(e, 0x54000000 | (GE ^ 1));
+        node->timeout = put(e, 0x37000000 | (31 << 19) | budget); // tbnz w9,#31,timeout
         add(e, visits, visits, 1);
         unsigned cycles = 0, offset = block->tag - g->low;
         for (unsigned i = 0; i < node->flow.count; i++) {
             unsigned id = node->first + i;
             g->offset[id] = offset;
-            guards[id] = (SideExit){ .cycles = cycles, .progress = i ? id - 1 : 0 };
+            guards[id] = (SideExit){ .cycles = (int)cycles - node->reserve,
+                                     .progress = i ? id - 1 : 0 };
             graph_op(e, g, node, i, last, shadow, guards + id);
             cycles += g->op[id].cycles;
             offset += g->op[id].len;
         }
-        add(e, budget, budget, -(int)cycles);
+        int used = (int)cycles - node->reserve;
+        int yes = used + (node->yes < n ? nodes[node->yes].reserve : 0);
+        int no = used + (node->no < n ? nodes[node->no].reserve : 0);
         if (last->kind == RS_RET) {
             // b holds the actual, zero-extended PC from SS. Never branch
             // to a guest-provided host address. Compare its linear form
@@ -501,8 +512,12 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
                 op2(e, 0x0b000000, b, b, a);
                 imm(e, a, node->target);
                 op2(e, 0x6b000000, zr, b, a);
-                node->taken = put(e, 0x54000000 | EQ);
+                unsigned miss = put(e, 0x54000000 | NE);
+                add(e, budget, budget, -yes);
+                node->taken = put(e, 0x14000000);
+                bind(e, miss, e->n);
             }
+            add(e, budget, budget, -no);
             node->next = put(e, 0x14000000);
             continue;
         }
@@ -510,10 +525,10 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         if (region_branch(last) && !taken) {
             taken = node->yes == j + 1;
             unsigned alternate = graph_test(e, node, last, taken);
-            graph_edge(e, node, last, last_id, !taken, n + 1);
+            graph_edge(e, node, last, last_id, !taken, n + 1, taken ? no : yes);
             bind(e, alternate, e->n);
         }
-        graph_edge(e, node, last, last_id, taken, j + 1);
+        graph_edge(e, node, last, last_id, taken, j + 1, taken ? yes : no);
     }
     unsigned done = e->n;
     for (unsigned i = 0; i < entry.guards; i++) bind(e, entry.guard[i], done);
@@ -528,7 +543,9 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     put(e, 0xd65f03c0);
     for (unsigned j = 0; j < n; ++j) {
         Node *node = nodes + j;
-        bind(e, node->timeout, done);
+        bind(e, node->timeout, e->n);
+        add(e, budget, budget, node->reserve);
+        bind(e, put(e, 0x14000000), done);
         if (node->taken) bind(e, node->taken, node->yes < n ? nodes[node->yes].start : done);
         if (node->next) bind(e, node->next, node->no < n ? nodes[node->no].start : done);
     }

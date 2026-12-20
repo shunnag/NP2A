@@ -5,7 +5,8 @@
 enum { ram = 19, ptr = 20, bound = 21, pc_base = 22, n_saved = 4 };
 
 typedef struct {
-    unsigned guard[8], guards, cycles;
+    unsigned guard[8], guards;
+    int cycles;
     uint32_t progress;
 } SideExit;
 
