@@ -1,0 +1,191 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#include "apic.h"
+#include "model.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static RSFabric f;
+static void write_local(unsigned id, unsigned off, uint32_t v) { rs_lapic_write(&f, id, off, v); }
+static uint32_t read_local(unsigned id, unsigned off) { return rs_lapic_read(&f, id, off); }
+static void io(unsigned reg, uint32_t value)
+{
+    rs_ioapic_write(&f, 0, reg);
+    rs_ioapic_write(&f, 0x10, value);
+}
+
+static unsigned sum(const uint8_t *p, size_t n)
+{
+    unsigned r = 0;
+    while (n--) r += *p++;
+    return r & 255;
+}
+
+static uint32_t read32(const uint8_t *p)
+{
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+static void table(unsigned n)
+{
+    uint8_t blob[RS_MP_BYTES];
+    size_t len = rs_mp_table(blob, 0xfbe00, n, 0x0099d3fa);
+    assert(len > 60 && !memcmp(blob, "_MP_", 4));
+    assert(read32(blob + 4) == 0xfbe10 && blob[8] == 1 && blob[9] == 4);
+    assert(!sum(blob, 16) && !sum(blob + 16, len - 16));
+    const uint8_t *t = blob + 16;
+    assert(!memcmp(t, "PCMP", 4) && (read32(t + 4) & 65535) == len - 16);
+    assert(read32(t + 36) == RS_LAPIC_BASE);
+    const uint8_t *p = t + 44;
+    unsigned cpus = 0, irqs = 0, locals = 0;
+    for (unsigned entry = 0; entry < (read32(t + 34) & 65535); ++entry) {
+        assert(p + 8 <= blob + len);
+        switch (p[0]) {
+        case 0:
+            assert(p + 20 <= blob + len && p[1] == cpus && p[2] == 0x14);
+            assert(p[3] == (cpus ? 1 : 3) && read32(p + 4) == RS_MODEL_SIGNATURE);
+            assert(read32(p + 8) == 0x0099d3fa);
+            ++cpus;
+            p += 12;
+            break;
+        case 1: assert(!p[1] && !memcmp(p + 2, "ISA   ", 6)); break;
+        case 2: assert(p[1] == RS_IO_ID && read32(p + 4) == RS_IOAPIC_BASE); break;
+        case 3:
+            assert(p[5] == p[7] && p[6] == RS_IO_ID && p[7] < 16);
+            irqs |= 1u << p[7];
+            break;
+        case 4:
+            assert(p[7] < 2 && p[1] == (p[7] ? 1 : 3) && p[6] == (p[7] ? 255 : 0));
+            locals |= 1u << p[7];
+            break;
+        default: assert(0);
+        }
+        p += 8;
+    }
+    assert(cpus == n && irqs == 0xff7f && locals == 3 && p == blob + len);
+}
+
+static void exchange(unsigned n)
+{
+    assert(rs_fabric_init(&f, n) && rs_lapic_pic(&f));
+    write_local(0, 0xf0, 0x1ff);
+    assert(rs_lapic_pic(&f));
+    write_local(0, 0x350, RS_MASKED);
+    assert(!rs_lapic_pic(&f));
+    for (unsigned i = 1; i < n; ++i) {
+        assert(f.cpu[i].state == RS_WAIT_SIPI);
+        write_local(0, 0x310, i << 24);
+        write_local(0, 0x300, 0xc500);
+        write_local(0, 0x300, 0x8500);
+        write_local(0, 0x300, 0x4609);
+        write_local(0, 0x300, 0x460a);
+        assert(f.cpu[i].state == RS_STARTING && f.cpu[i].vector == 9);
+        f.cpu[i].state = RS_ONLINE;
+        write_local(i, 0xf0, 0x1ff);
+        write_local(i, 0xd0, 1u << (24 + i));
+        assert(read_local(i, 0x20) == i << 24 && read_local(i, 0x30) == 0x50014);
+    }
+    write_local(0, 0x300, 0xc0051); // all excluding self
+    write_local(0, 0x300, 0xc0088);
+    assert(rs_lapic_ack(&f, 0, true) == -1);
+    for (unsigned i = 1; i < n; ++i) {
+        assert(rs_lapic_ack(&f, i, false) == -1);
+        assert(read_local(i, 0x240) == 0x100);
+        assert(rs_lapic_ack(&f, i, true) == 0x88 && read_local(i, 0xa0) == 0x80);
+        assert(read_local(i, 0x140) == 0x100 && rs_lapic_ack(&f, i, true) == -1);
+        write_local(i, 0x80, 0x5f);
+        write_local(i, 0xb0, 0);
+        assert(rs_lapic_ack(&f, i, true) == -1);
+        write_local(i, 0x80, 0x40);
+        assert(rs_lapic_ack(&f, i, true) == 0x51);
+        write_local(i, 0xb0, 0);
+        write_local(i, 0x80, 0);
+        write_local(i, 0x300, 0x40400); // NMI to self
+        assert(rs_lapic_ack(&f, i, false) == 2 && rs_lapic_ack(&f, i, false) == -1);
+    }
+    write_local(0, 0x310, 0xaa000000);
+    write_local(0, 0x300, 0x859);
+    for (unsigned i = 0; i < n; ++i) {
+        assert(rs_lapic_ack(&f, i, true) == (i & 1 ? 0x59 : -1));
+        write_local(i, 0xb0, 0);
+    }
+    unsigned seen = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        write_local(0, 0x300, 0x80161);
+        for (unsigned j = 0; j < n; ++j)
+            if (rs_lapic_ack(&f, j, true) == 0x61) {
+                seen |= 1u << j;
+                write_local(j, 0xb0, 0);
+            }
+    }
+    assert(seen == (1u << n) - 1);
+    write_local(0, 0x300, 0x4000f);
+    write_local(0, 0x280, 0);
+    assert(read_local(0, 0x280) == 32 && rs_lapic_ack(&f, 0, true) == -1);
+}
+
+static void pins(void)
+{
+    for (unsigned irq = 0; irq < 16; ++irq) {
+        unsigned sel = 16 + 2 * irq;
+        io(sel + 1, 1u << 24);
+        io(sel, 0x71 | RS_LEVEL);
+        rs_ioapic_line(&f, irq, true);
+        assert(rs_ioapic_read(&f, 0x10) == (0x71 | 0xc000));
+        assert(rs_lapic_ack(&f, 1, true) == 0x71);
+        write_local(1, 0xb0, 0);
+        assert(rs_lapic_ack(&f, 1, true) == 0x71);
+        rs_ioapic_line(&f, irq, false);
+        write_local(1, 0xb0, 0);
+        assert(rs_ioapic_read(&f, 0x10) == (0x71 | 0x8000));
+        assert(rs_lapic_ack(&f, 1, true) == -1);
+        io(sel, 0xa3);
+        rs_ioapic_line(&f, irq, true);
+        assert(rs_lapic_ack(&f, 1, true) == 0xa3);
+        write_local(1, 0xb0, 0);
+        assert(rs_lapic_ack(&f, 1, true) == -1);
+        io(sel, RS_MASKED);
+        rs_ioapic_line(&f, irq, true);
+        assert(rs_lapic_ack(&f, 1, true) == -1);
+        rs_ioapic_line(&f, irq, false);
+    }
+}
+
+static void timers(void)
+{
+    const unsigned divide[] = {2,4,8,16,32,64,128,1};
+    for (unsigned i = 0; i < 8; ++i) {
+        unsigned d = divide[i];
+        write_local(1, 0x3e0, (i < 4 ? i : i + 4));
+        write_local(1, 0x320, 0xc2);
+        write_local(1, 0x380, 35);
+        rs_lapic_tick(&f, 35 * d - 1);
+        assert(read_local(1, 0x390) == 1 && rs_lapic_ack(&f, 1, true) == -1);
+        rs_lapic_tick(&f, 1);
+        assert(read_local(1, 0x390) == 0 && rs_lapic_ack(&f, 1, true) == 0xc2);
+        write_local(1, 0xb0, 0);
+        write_local(1, 0x320, RS_PERIODIC | 0x92);
+        write_local(1, 0x380, 11);
+        rs_lapic_tick(&f, 40 * d);
+        assert(read_local(1, 0x390) == 4 && rs_lapic_ack(&f, 1, true) == 0x92);
+        write_local(1, 0xb0, 0);
+        assert(rs_lapic_ack(&f, 1, true) == -1);
+        write_local(1, 0x380, 0);
+    }
+}
+
+int main(void)
+{
+    assert(!rs_fabric_init(&f, 3) && !rs_fabric_init(&f, 0) && !rs_fabric_init(&f, 16));
+    for (unsigned n = 2; n <= RS_CPUS; n *= 2) {
+        table(n);
+        exchange(n);
+        timers();
+        pins();
+        write_local(0, 0x300, 0xcc500);
+        for (unsigned i = 1; i < n; ++i) assert(f.cpu[i].state == RS_WAIT_SIPI);
+        printf("%u CPUs: MP table, INIT/SIPI, priorities, IPI, NMI, I/O APIC and timers OK\n", n);
+    }
+}
