@@ -645,9 +645,23 @@ void SSE_DIVSS(void)
 	SSE_PART_GETDATA1DATA2_S(&data1, &data2, data2buf);
 	data1[0] = data1[0] / data2[0];
 }
+static INLINE void SSE_check_mxcsr(void)
+{
+	if (!(i386cpuid.cpu_feature & CPU_FEATURE_SSE) || !(CPU_CR4 & CPU_CR4_OSFXSR)) {
+		EXCEPTION(UD_EXCEPTION, 0);
+	}
+	SSE_check_NM_EXCEPTION();
+}
+
 void SSE_LDMXCSR(UINT32 maddr)
 {
-	SSE_MXCSR = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
+	UINT32 value;
+	SSE_check_mxcsr();
+	value = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
+	if (value & 0xffff0000U) {
+		EXCEPTION(GP_EXCEPTION, 0);
+	}
+	SSE_MXCSR = value;
 }
 void SSE_MAXPS(void)
 {
@@ -1065,6 +1079,7 @@ void SSE_SQRTSS(void)
 }
 void SSE_STMXCSR(UINT32 maddr)
 {
+	SSE_check_mxcsr();
 	cpu_vmemorywrite_d(CPU_INST_SEGREG_INDEX, maddr, SSE_MXCSR);
 }
 void SSE_SUBPS(void)

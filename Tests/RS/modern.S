@@ -72,7 +72,71 @@ start:
     jne failed
 #endif
 
-#if defined(FAULTS)
+#if defined(LAZY)
+    /* Simulate Linux setting TS between two SSE instructions. The #NM
+       handler installs the owner's state before the original retries. */
+    mov dword ptr [0x28038], 0x0008ff00
+    mov dword ptr [0x2803c], 0x00018e00
+    mov dword ptr [0x28068], 0x0008ff50
+    mov dword ptr [0x2806c], 0x00018e00
+    mov dword ptr [0x28030], 0x0008ff90
+    mov dword ptr [0x28034], 0x00018e00
+    lidt [0x1fc6e]
+    mov eax, cr4
+    or eax, 0x600
+    mov cr4, eax
+    mov dword ptr [0x26004], 0
+    mov dword ptr [0x26008], 0
+    mov dword ptr [0x2600c], 0
+    mov dword ptr [0x40000], 0x1f80
+    mov dword ptr [0x40004], 0x3f80
+    mov dword ptr [0x40008], 0xa55a
+    ldmxcsr [0x40000]
+    mov eax, cr0
+    or eax, 8
+    mov cr0, eax
+mx_store:
+    stmxcsr [0x40008]
+    cmp dword ptr [0x26004], 1
+    jne failed
+    cmp dword ptr [0x40008], 0x3f80
+    jne failed
+    inc edi
+    mov cr0, eax
+mx_load:
+    ldmxcsr [0x40000]
+    cmp dword ptr [0x26004], 2
+    jne failed
+    stmxcsr [0x40008]
+    cmp dword ptr [0x40008], 0x1f80
+    jne failed
+    inc edi
+    mov dword ptr [0x40004], 0x80003f80
+    ldmxcsr [0x40004]
+    cmp dword ptr [0x26008], 1
+    jne failed
+    stmxcsr [0x40008]
+    cmp dword ptr [0x40008], 0x1f80
+    jne failed
+    inc edi
+    mov eax, cr4
+    and eax, ~0x200
+    mov cr4, eax
+    ldmxcsr [0x40000]
+    stmxcsr [0x40000]
+    cmp dword ptr [0x2600c], 2
+    jne failed
+    or eax, 0x200
+    mov cr4, eax
+    inc edi
+    mov eax, cr0
+    or eax, 4
+    mov cr0, eax
+    ldmxcsr [0x40000]
+    stmxcsr [0x40000]
+    cmp dword ptr [0x2600c], 4
+    jne failed
+#elif defined(FAULTS)
     inc edi
     mov dword ptr [0x26004], 0
     mov dword ptr [0x26008], 0
@@ -1042,7 +1106,38 @@ failed:
     mov [0x26000], edi
 1:  hlt
     jmp 1b
-#if defined(FAULTS)
+#if defined(LAZY)
+    .org 0x300
+    clts
+    inc dword ptr [0x26004]
+    cmp dword ptr [0x26004], 1
+    jne 1f
+    cmp dword ptr [0x40008], 0xa55a
+    jne failed
+    mov edx, [esp]
+    cmp edx, [0x1ff48]
+    jne failed
+    ldmxcsr [0x40004]
+    iretd
+1:  mov edx, [esp]
+    cmp edx, [0x1ff4c]
+    jne failed
+    iretd
+    .org 0x348
+    .long 0x1fc00 + (mx_store - start)
+    .long 0x1fc00 + (mx_load - start)
+    .org 0x350
+    pop edx
+    test edx, edx
+    jnz failed
+    inc dword ptr [0x26008]
+    add dword ptr [esp], 7
+    iretd
+    .org 0x390
+    inc dword ptr [0x2600c]
+    add dword ptr [esp], 7
+    iretd
+#elif defined(FAULTS)
     .org 0x300
     inc dword ptr [0x26004]
     add dword ptr [esp], 5

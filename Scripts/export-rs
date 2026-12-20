@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = "5e0a191d63ecf1c2509d573658003520283ba30e"
 FIXES = {"simd-fixes": (50, 51, 52), "ia32-fixes": (53, 54, 55, 67), "timer": (60,),
          "ram-page": (68,), "clock-products": (70,), "audio-clock": (71,),
-         "long-waits": (72,), "clock-range": (73,)}
+         "long-waits": (72,), "clock-range": (73,), "mxcsr": (74,)}
 # Small standalone components have no SwiftPM or NP2kai dependencies.
 PARTS = {
     "host": ("host.c host.h virtual.c vm_priv.h", "host ordering", "host.entitlements ordering.S"),
