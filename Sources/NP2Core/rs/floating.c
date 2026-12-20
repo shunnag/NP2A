@@ -158,6 +158,50 @@ uint32_t rs_fp_soft(RSFloat *dst, const RSFloat *src, unsigned op,
     return rs_fp_prioritize(flags, csr);
 }
 
+// Both sources are read from the pre-instruction state, even for HADD
+// with the same register twice. Keep each intermediate in the requested
+// format. A fused multiply-add or a running sum seeded with +0 changes
+// rounding, signed zero and the exceptions visible in MXCSR.
+uint32_t rs_fp_horizontal(RSFloat *dst, const RSFloat *src, unsigned op,
+                          unsigned width, unsigned mask, uint32_t csr)
+{
+    uint_fast8_t saved_round = softfloat_roundingMode, saved_flags = softfloat_exceptionFlags;
+    softfloat_roundingMode = rounding[(csr >> 13) & 3];
+    uint32_t flags = 0;
+    unsigned n = 16 / width;
+    uint64_t input[8], result[4];
+    for (unsigned i = 0; i < n; i++) {
+        input[i] = width == 4 ? dst->d[i] : dst->q[i];
+        input[i+n] = width == 4 ? src->d[i] : src->q[i];
+    }
+    if (op == RSF_DOT) {
+        // Input mask suppresses even signaling NaNs. Output selection
+        // only happens after the adjacent pairs have been reduced.
+        for (unsigned i = 0; i < n; i++)
+            result[i] = (mask & (16u << i))
+                ? lane(input[i], input[i+n], RSF_MUL, width, csr, &flags) : 0;
+        for (unsigned count = n; count > 1; count /= 2)
+            for (unsigned i = 0; i < count / 2; i++)
+                result[i] = lane(result[2*i], result[2*i+1], RSF_ADD, width, csr, &flags);
+        uint64_t sum = result[0];
+        for (unsigned i = 0; i < n; i++) result[i] = (mask >> i) & 1 ? sum : 0;
+    } else {
+        for (unsigned i = 0; i < n; i++) {
+            bool alt = op == RSF_ADDSUB;
+            unsigned a = alt ? i : 2*i, b = alt ? i+n : a+1;
+            bool subtract = alt ? !(i & 1) : op == RSF_HSUB;
+            result[i] = lane(input[a], input[b], subtract ? RSF_SUB : RSF_ADD, width, csr, &flags);
+        }
+    }
+    for (unsigned i = 0; i < n; i++) {
+        if (width == 4) dst->d[i] = (uint32_t)result[i];
+        else dst->q[i] = result[i];
+    }
+    softfloat_roundingMode = saved_round;
+    softfloat_exceptionFlags = saved_flags;
+    return rs_fp_prioritize(flags, csr);
+}
+
 uint32_t rs_fp_compare(RSFloat *dst, const RSFloat *src, unsigned width,
                        bool scalar, unsigned predicate, uint32_t csr)
 {

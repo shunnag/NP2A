@@ -23,7 +23,28 @@ static inline bool rs_xmm_encoding(unsigned cc)
 
 static inline bool rs_xmm_aligned(const RSOp *op)
 {
-    return op->width == 16 && !op->rep && op->cc != RSV_UNALIGNED;
+    return op->width == 16 && (!op->rep || rs_fp_horizontal_op(op->cc)) &&
+           op->cc != RSV_UNALIGNED;
+}
+
+static inline bool rs_decode_horizontal(RSOp *op, unsigned sub, bool p66)
+{
+    // The F2 prefix here selects packed single precision, not a scalar.
+    if (sub == 0x140 || sub == 0x141) {
+        if (!p66 || op->rep) return false;
+        op->cc = RSF_DOT;
+        op->extra = sub & 1;
+    } else {
+        if (p66 ? op->rep != 0 : op->rep != 0xf2) return false;
+        if (sub == 0x7c) op->cc = RSF_HADD;
+        else if (sub == 0x7d) op->cc = RSF_HSUB;
+        else if (sub == 0xd0) op->cc = RSF_ADDSUB;
+        else return false;
+        op->extra = p66;
+    }
+    op->width = 16;
+    op->kind = RS_PACK;
+    return true;
 }
 
 static inline bool rs_decode_xmm(RSOp *op, unsigned sub, unsigned defaults)
@@ -97,6 +118,7 @@ static inline bool rs_packed38(RSOp *op, unsigned sub, unsigned defaults)
 
 static inline unsigned rs_vector_extension(unsigned cc)
 {
+    if (rs_fp_horizontal_op(cc)) return cc == RSF_DOT ? 2 : 8;
     if (cc < RSV_MAP38) return 0;
     unsigned op = cc & 0x7f;
     return op <= 0x1e ? 1 : op == 0x37 ? 4 : 2; // SSSE3, SSE4.2, SSE4.1

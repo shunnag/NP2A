@@ -110,6 +110,8 @@ start:
 #include "packed-guards.inc"
 #elif defined(SSEFLOAT)
 #include "sse-float.inc"
+#elif defined(HORIZONTAL)
+#include "horizontal.inc"
 #elif defined(FPLOOP)
 #include "fp-loop.inc"
 #elif defined(FPTRAPS)

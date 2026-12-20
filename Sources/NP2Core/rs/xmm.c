@@ -3,7 +3,7 @@
 // and staged writes preserve the old destination on an exception.
 #include "machine.h"
 #include "runtime.h"
-#include "floating.h"
+#include "simd.h"
 
 static void check_xmm(unsigned width)
 {
@@ -88,6 +88,26 @@ static bool numeric(const RSOp *op, unsigned sub, bool p66)
 
 bool rs_xmm(const RSOp *op, unsigned sub, bool prefix66)
 {
+    if (sub == 0x7c || sub == 0x7d || sub == 0xd0 || sub == 0x140 || sub == 0x141) {
+        RSOp v = *op;
+        if (!rs_decode_horizontal(&v, sub, prefix66) || !rs_extensions(rs_vector_extension(v.cc))) {
+            EXCEPTION(UD_EXCEPTION, 0);
+        }
+        unsigned m = rs_octet(), reg = (m >> 3) & 7;
+        uint32_t offset = m < 0xc0 ? rs_ea(m) : 0;
+        unsigned mask = v.cc == RSF_DOT ? rs_octet() : 0;
+        check_xmm(8);
+        CPU_WORKCLOCK(2);
+        RSFloat x, y;
+        memcpy(&x, &SSE_XMMREG(reg), 16);
+        if (m < 0xc0) {
+            RSOperand mem = rs_prepare(offset, 16, 16, false);
+            rs_transfer(mem, y.byte, 0, 16, false);
+        } else memcpy(&y, &SSE_XMMREG(m & 7), 16);
+        status(rs_fp_horizontal(&x, &y, v.cc, v.extra ? 8 : 4, mask, SSE_MXCSR));
+        memcpy(&SSE_XMMREG(reg), &x, 16);
+        return true;
+    }
     bool arithmetic = rs_fp_arithmetic(sub);
     bool move = (sub & ~1u) == 0x10 || (sub & ~1u) == 0x28 || sub == 0x2b;
     bool logic = sub >= 0x54 && sub <= 0x57;

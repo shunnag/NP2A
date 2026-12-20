@@ -16,13 +16,20 @@ enum {
     RSF_IE = 1, RSF_DE = 2, RSF_ZE = 4, RSF_OE = 8, RSF_UE = 16, RSF_PE = 32,
     RSF_DAZ = 64, RSF_MASKS = 0x1f80, RSF_FTZ = 0x8000,
     RSF_SQRT = 0x51, RSF_ADD = 0x58, RSF_MUL = 0x59,
-    RSF_SUB = 0x5c, RSF_MIN = 0x5d, RSF_DIV = 0x5e, RSF_MAX = 0x5f
+    RSF_SUB = 0x5c, RSF_MIN = 0x5d, RSF_DIV = 0x5e, RSF_MAX = 0x5f,
+    // Internal tags. Never classify raw 0F opcodes using these values.
+    RSF_HADD = 0x70, RSF_HSUB, RSF_ADDSUB, RSF_DOT
 };
 
 static inline bool rs_fp_arithmetic(unsigned op)
 {
     return op == RSF_SQRT || op == RSF_ADD || op == RSF_MUL ||
            (op >= RSF_SUB && op <= RSF_MAX);
+}
+
+static inline bool rs_fp_horizontal_op(unsigned cc)
+{
+    return cc >= RSF_HADD && cc <= RSF_DOT;
 }
 
 // Arm RMode encodes up/down in the opposite order from MXCSR.
@@ -71,6 +78,8 @@ uint32_t rs_fp_convert(RSFloat *, const RSFloat *, RSConversion, uint32_t csr);
 bool rs_fp_available(void);
 uint32_t rs_fp_soft(RSFloat *dst, const RSFloat *src, unsigned op,
                     unsigned width, bool scalar, uint32_t csr);
+uint32_t rs_fp_horizontal(RSFloat *dst, const RSFloat *src, unsigned op,
+                          unsigned width, unsigned mask, uint32_t csr);
 uint32_t rs_fp_arm(RSFloat *dst, const RSFloat *src, unsigned op,
                    unsigned width, bool scalar, uint32_t csr);
 #endif

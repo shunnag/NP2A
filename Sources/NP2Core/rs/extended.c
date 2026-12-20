@@ -320,7 +320,7 @@ void rs_extended(const RSOp *op)
         if (!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSSE3)) { EXCEPTION(UD_EXCEPTION, 0); }
         unsigned code = rs_octet();
         if (code >= 0x60 && code <= 0x63) { text_compare(op, code); return; }
-        if (code >= 8 && code <= 11) {
+        if ((code >= 8 && code <= 11) || code == 0x40 || code == 0x41) {
             rs_xmm(op, 0x100 | code, size_override());
             return;
         }
