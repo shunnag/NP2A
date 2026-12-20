@@ -20,12 +20,20 @@ public enum RSBackend: String, CaseIterable, Sendable {
 public struct RSStatus: Equatable, Sendable {
     public let requested: RSBackend
     public let jit, vm, tso: Bool
+    /// The saved configuration, the running hardware and the CPUs started by the guest.
+    public let requestedProcessors, processors, onlineMask: Int
+    public var onlineProcessors: Int { onlineMask.nonzeroBitCount }
+    public let starts, slices, ipis: UInt64
     public let decoded, scalar, assists, boundary, compiled: UInt64
     public let runs, iterations, memoryRuns, rejected, virtualRuns, virtualErrors, virtualMemoryRuns: UInt64
 
     init(_ s: np2a_rs_status) {
         requested = RSBackend.allCases.first { $0.cValue == s.requested } ?? .automatic
         (jit, vm, tso) = (s.jit, s.vm, s.tso)
+        requestedProcessors = Int(s.requested_cpus)
+        processors = Int(s.processors)
+        onlineMask = Int(s.online_mask)
+        (starts, slices, ipis) = (s.starts, s.slices, s.ipis)
         (decoded, scalar, assists, boundary, compiled) = (s.decoded, s.scalar, s.assists, s.boundary, s.compiled)
         (runs, iterations, memoryRuns, rejected) = (s.runs, s.iterations, s.memory_runs, s.rejected)
         (virtualRuns, virtualErrors) = (s.virtual_runs, s.virtual_errors)

@@ -43,7 +43,6 @@ void rs_select(unsigned mode)
 void rs_start(void)
 {
     const char *mode = getenv("NP2A_RS_ENGINE");
-    rs_mp_requested = 1;
     rs_runtime = (RSRuntime){.diagnostics = getenv("NP2A_RS_STATS") != NULL};
     rs_select(mode && !strcmp(mode, "portable") ? RS_PORTABLE :
               mode && !strcmp(mode, "tso") ? RS_VM_TSO :

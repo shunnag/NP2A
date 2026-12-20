@@ -75,6 +75,74 @@ extension BootTests {
             #expect(library.configuration(for: .pc9821, rsBackend: .automatic).initialSettings == fresh.initialSettings)
         }
 
+        @Test func processorCountIsMachineLocalAndColdPlugged() throws {
+            let ia32 = CoreKind.pc9821.api.pointee
+            #expect(ia32.rs_processors(2) == NP2A_ERROR_STATE)
+            #expect(EmulatorCore.settingInfo("rs_cpus", kind: .pc9801) == nil)
+            guard EmulatorCore.hasFeature(.rs, kind: .pc9821) else {
+                #expect(EmulatorCore.settingInfo("rs_cpus", kind: .pc9821) == nil)
+                return
+            }
+            let info = try #require(EmulatorCore.settingInfo("rs_cpus", kind: .pc9821))
+            #expect(info.choices == [1, 2, 4, 8])
+            #expect(MachineSettings.takesEffectAtReset("rs_cpus"))
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let library = EmulatorLibrary(baseDirectory: base)
+            try library.prepare()
+            let state = base.appending(path: "multiprocessor.np2s")
+            do {
+                let core = try EmulatorCore(configuration: library.configuration(for: .pc9821, rsBackend: .automatic))
+                #expect(core.setting("rs_cpus") == "1")
+                #expect(core.rsStatus?.processors == 1)
+                #expect(ia32.rs_processors(5) == NP2A_ERROR_INVALID_ARGUMENT)
+                #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("rs_cpus", to: "3") }
+                var prior = 1
+                for count in [2, 4, 8, 2, 1, 8] {
+                    try core.setSetting("rs_cpus", to: String(count))
+                    #expect(core.rsStatus?.requestedProcessors == count)
+                    #expect(core.rsStatus?.processors == prior)
+                    core.reset()
+                    // Wait for the ITF at F8000h to switch to the BIOS ROM bank.
+                    core.run(frames: 420)
+                    let status = try #require(core.rsStatus)
+                    #expect(status.processors == count)
+                    #expect(status.onlineProcessors == 1)
+                    #expect(status.slices == 0 && status.starts == 0)
+                    let signature = try core.readMemory(address: 0xfbe00, count: 4)
+                    #expect(signature == (count == 1 ? [0, 0, 0, 0] : Array("_MP_".utf8)))
+                    prior = count
+                }
+                try core.saveState(to: state)
+                #expect(ia32.rs_processors(4) == NP2A_OK)
+                #expect(core.setting("rs_cpus") == "4")
+                core.reset()
+                try core.loadState(from: state)
+                #expect(core.rsStatus?.processors == 8)
+                #expect(core.rsStatus?.requestedProcessors == 4)
+                core.reset()
+                #expect(core.rsStatus?.processors == 4)
+                try core.saveSettings()
+            }
+            do {
+                let core = try EmulatorCore(configuration: library.configuration(for: .pc9801), kind: .pc9801)
+                #expect(core.setting("rs_cpus") == nil)
+                try core.saveSettings()
+            }
+            do {
+                let core = try EmulatorCore(configuration: library.configuration(for: .pc9821, rsBackend: .portable))
+                #expect(core.rsStatus?.processors == 4)
+                let old = try #require(CoreCatalog(.pc9821).cpuPresets.firstIndex(of: "Intel Pentium III"))
+                try core.applyCPUPreset(old)
+                core.reset()
+                #expect(core.rsStatus?.processors == 1)
+                #expect(core.setting("rs_cpus") == "4")
+            }
+            try "[NP2A]\nrs_cpus=3\n".write(to: library.settingsFile, atomically: true, encoding: .utf8)
+            let core = try EmulatorCore(configuration: library.configuration(for: .pc9821))
+            #expect(core.rsStatus?.requestedProcessors == 1)
+        }
+
         @Test func matchingFrameAndAudioHashes() throws {
             guard EmulatorCore.hasFeature(.rs, kind: .pc9821) else { return }
             func run(_ mode: RSBackend) throws -> [UInt64] {

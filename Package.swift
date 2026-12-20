@@ -847,6 +847,12 @@ let midiDefines: [String] = [
 ]
 // END NP2A-MIDI-DEFINES
 
+// BEGIN NP2A-RS-DEFINES
+let rsDefines: [String] = [
+    "NP2A_RS",
+]
+// END NP2A-RS-DEFINES
+
 // Header search paths of both core targets, relative to the target's
 // directory (Sources/NP2Core, Sources/NP2Core98), followed by those of the
 // core's CPU (CMakeLists.txt NP2kai_ia32_include_dirs and
@@ -1021,7 +1027,7 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
             + (withSB16 ? sb16Sources.map(corePath) : [])
             + ["port"],
         publicHeadersPath: "include",
-        cSettings: coreCSettings(core) + entry + isolation + (rs ? [.define("NP2A_RS"), .headerSearchPath("rs")] : []),
+        cSettings: coreCSettings(core) + entry + isolation + (rs ? rsDefines.map { CSetting.define($0) } + [.headerSearchPath("rs")] : []),
         cxxSettings: coreCXXSettings(core) + entryCXX + isolationCXX,
         linkerSettings: [
             .linkedFramework("CoreFoundation"),

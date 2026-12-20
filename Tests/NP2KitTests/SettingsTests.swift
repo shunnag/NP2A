@@ -76,9 +76,10 @@ extension BootTests {
                 let new = ["USE_BIOS", "BIOSIOEM", "MODELNUM", "cpu_fxcx", "USEPEGCP", "USECDECC", "CDDTSKIP",
                            "GDCWOVRG", "KEY_MODE", "XSHIFT"]
                 #expect(Set(new).isSubset(of: keys))
-                #expect(keys.count == 164 - (catalog.hasFeature(.soundBlaster16) ? 0 : 4)
+                #expect(keys.count == 164 + (catalog.hasFeature(.rs) ? 1 : 0) - (catalog.hasFeature(.soundBlaster16) ? 0 : 4)
                         - (catalog.hasFeature(.fmgen) ? 0 : 1) - (catalog.hasFeature(.midi) ? 0 : 5))
             }
+            #expect(keys.contains("rs_cpus") == catalog.hasFeature(.rs))
             #expect(!keys.contains("CD_ASYNC"))
             #expect(keys.contains("optsb16p") == catalog.hasFeature(.soundBlaster16))
             #expect(keys.contains("USEFMGEN") == catalog.hasFeature(.fmgen))
@@ -665,11 +666,11 @@ extension BootTests {
         /// The PC-9821 core's keys that the PC-9801 core's table leaves out:
         /// its np2cfg has no field for them (no IDE controller, game port,
         /// mode X or PCI).
-        static let absentInPC9801: Set<String> = [
+        static let absentInPC9801 = Set([
             "HDD3FILE", "HDD4FILE", "IDE1TYPE", "IDE2TYPE", "IDE3TYPE", "IDE4TYPE", "IDE_BIOS", "AIDEBIOS",
             "IDEBADDR", "IDERWAIT", "IDEWWAIT", "IDEMWAIT", "GAMEPORT", "ANLG_JOY", "USEMODEX", "USE98PCI",
             "PCI_PCMC", "P_BIOS32",
-        ]
+        ] + (EmulatorCore.hasFeature(.rs, kind: .pc9821) ? ["rs_cpus"] : []))
 
         /// Keys only the PC-9821 core reads: the PC-9801 core flags them
         /// NP2A_SETTING_UNUSED_BY_CORE (each checked against the readers in
@@ -700,7 +701,7 @@ extension BootTests {
             for feature in CoreFeature.allCases where feature != .rs {
                 #expect(EmulatorCore.hasFeature(feature, kind: .pc9801) == EmulatorCore.hasFeature(feature, kind: .pc9821))
             }
-            #expect(keys21.count == 164 - optional)
+            #expect(keys21.count == keys98.count + Self.absentInPC9801.count)
             #expect(keys98.count == 146 - optional)
             #expect(Self.absentInPC9801.isSubset(of: keys21))
             #expect(keys98 == keys21.filter { !Self.absentInPC9801.contains($0) })
