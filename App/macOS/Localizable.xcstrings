@@ -5683,7 +5683,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RS (IA-32) とJITが必要です"
+            "value" : "RS（IA-32）とJITが必要です"
           }
         }
       }
