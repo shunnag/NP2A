@@ -194,8 +194,24 @@ public struct MachineSettings: Sendable, Equatable {
     /// its FM plays about 0.6 % (10 cents) flat.
     public static let sampleRateChoices: [UInt32] = [11_025, 22_050, 44_100, 48_000, 88_200, 96_000]
 
-    /// CPU clock in MHz.
-    public var cpuMHz: Double { Double(baseClock.rawValue) * Double(multiplier) / 1_000_000 }
+    /// Match PCCORE.realclock (a 32-bit frequency in Hz). Keep the requested
+    /// value so changing back to the slower crystal can use its full range.
+    public var effectiveMultiplier: UInt32 {
+        min(max(multiplier, 1), 2048, UInt32.max / baseClock.rawValue)
+    }
+
+    /// CPU clock in MHz after a reset.
+    public var cpuMHz: Double { Double(baseClock.rawValue) * Double(effectiveMultiplier) / 1_000_000 }
+
+    public func multiplierChoices(rsProfile: Bool) -> [UInt32] {
+        var choices = Self.multiplierChoices
+        if rsProfile && kind == .pc9821 {
+            // Include the multiple nearest 1 GHz for either oscillator.
+            choices += [256, 320, 384, baseClock == .mhz2_5 ? 407 : 501, 512]
+        }
+        if !choices.contains(multiplier) { choices.append(multiplier) }
+        return choices.sorted()
+    }
 
     /// Reads values of a machine type (missing or malformed ones keep their
     /// defaults; keys its core lacks are ignored).

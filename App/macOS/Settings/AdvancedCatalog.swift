@@ -94,7 +94,7 @@ enum AdvancedCatalog {
         case "clk_mult":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("CPU clock multiplier", comment: "Advanced setting clk_mult (np2a.ini key)"),
-                          descriptionResource: LocalizedStringResource("The CPU clock is the base clock (1.9968 or 2.4576 MHz) times this value, read at reset; 0 counts as 1, and values above 2048 count as 2048. The startup beep adjustment (SBEEPADJ) also uses it.", comment: "Description of the advanced setting clk_mult"))
+                          descriptionResource: LocalizedStringResource("The CPU clock is the base clock times this multiplier. At reset, the effective range is 1–1747 for 2.4576 MHz and 1–2048 for 1.9968 MHz. The startup beep adjustment (SBEEPADJ) uses the configured value.", comment: "Description of the advanced setting clk_mult"))
         case "ExMemory":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("Extended memory", comment: "Advanced setting ExMemory (np2a.ini key)"),

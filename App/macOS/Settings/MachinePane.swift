@@ -70,22 +70,26 @@ struct MachinePane: View {
                 }
                 if catalog.has("rs_cpus") {
                     RSProcessorsRow(model: model, editor: editor,
-                                    supportsMP: cpuPreset.map { catalog.cpuPresets[$0] == "RS (IA-32)" } == true
-                                        && editor.settings.model != .epson)
+                                    supportsMP: rsProfile && editor.settings.model != .epson)
                 }
                 Picker("Base clock", selection: $editor.settings.baseClock) {
                     Text("2.4576 MHz").tag(BaseClock.mhz2_5)
                     Text("1.9968 MHz").tag(BaseClock.mhz2_0)
                 }
                 Picker("Multiplier", selection: $editor.settings.multiplier) {
-                    ForEach(multipliers, id: \.self) { value in
+                    ForEach(editor.settings.multiplierChoices(rsProfile: rsProfile), id: \.self) { value in
                         Text("×\(value)").tag(value)
                     }
                 }
                 LabeledContent("CPU clock") {
+                    if editor.settings.effectiveMultiplier != editor.settings.multiplier {
+                        Text("×\(editor.settings.effectiveMultiplier)")
+                            .foregroundStyle(.secondary)
+                    }
                     Text(editor.settings.cpuMHz.formatted(.number.precision(.fractionLength(2))) + " MHz")
                         .monospacedDigit()
                 }
+                .settingsHelp(Text("This is the target clock for the guest. Lower the multiplier if sound breaks up or software runs too fast. Higher values can slow the whole machine when several CPUs are active."))
                 if catalog.fpuTypes.isEmpty {
                     LockedSetting("FPU", mode: .pc9821)
                 } else {
@@ -254,10 +258,8 @@ struct MachinePane: View {
         }
     }
 
-    private var multipliers: [UInt32] {
-        var values = MachineSettings.multiplierChoices
-        if !values.contains(editor.settings.multiplier) { values.append(editor.settings.multiplier) }
-        return values.sorted()
+    private var rsProfile: Bool {
+        catalog.hasFeature(.rs) && cpuPreset.map { catalog.cpuPresets[$0] == "RS (IA-32)" } == true
     }
 
     private var memoryChoices: [Int] {

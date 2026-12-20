@@ -8688,13 +8688,23 @@
         }
       }
     },
-    "The CPU clock is the base clock (1.9968 or 2.4576 MHz) times this value, read at reset; 0 counts as 1, and values above 2048 count as 2048. The startup beep adjustment (SBEEPADJ) also uses it." : {
+    "The CPU clock is the base clock times this multiplier. At reset, the effective range is 1–1747 for 2.4576 MHz and 1–2048 for 1.9968 MHz. The startup beep adjustment (SBEEPADJ) uses the configured value." : {
       "comment" : "Description of the advanced setting clk_mult",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CPUクロックはベースクロック（1.9968MHzまたは2.4576MHz）にこの値を掛けたもので、0は1、2048を超える値は2048としてリセット時に読み込まれます。起動音の長さの調整（SBEEPADJ）にもこの値を使います。"
+            "value" : "ベースクロックに掛ける倍率です。リセット時に2.4576 MHzでは1～1747倍、1.9968 MHzでは1～2048倍の範囲に収めます。起動音の長さの調整（SBEEPADJ）には設定値を使います。"
+          }
+        }
+      }
+    },
+    "This is the target clock for the guest. Lower the multiplier if sound breaks up or software runs too fast. Higher values can slow the whole machine when several CPUs are active." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲスト側の目標クロックです。音が途切れたり、ソフトが速く動きすぎたりする場合は倍率を下げてください。複数のCPUが動作中は、倍率を上げるとかえって全体が遅くなることがあります。"
           }
         }
       }

@@ -19,7 +19,7 @@ NekoProject21	hdrv_acc	dialog	hdrv_acc	pane:Devices	Devices > Mac folder sharing
 NekoProject21	usehdrvn	dialog	-	gated:hostdrvnt	SUPPORT_HOSTDRVNT is not compiled	-	-
 NekoProject21	pc_model	dialog	pc_model	pane:Machine	Machine > Start-up > Compatibility model. This setting is independent of Machine mode.	live	live
 NekoProject21	clk_base	dialog	clk_base	pane:Machine	Machine > Base clock	live	live
-NekoProject21	clk_mult	dialog	clk_mult	pane:Machine	Machine > Multiplier; any value 1-2048 in Advanced > Machine (CPU clock multiplier)	live	live
+NekoProject21	clk_mult	dialog	clk_mult	pane:Machine	Machine > Multiplier, or 1-2048 in Advanced > Machine (effective maximum 1747 at 2.4576 MHz)	live	live
 NekoProject21	DIPswtch	ini	DIPswtch	advanced	Advanced > Machine > DIP switches. Guest-owned (SWITCH.COM), applied at reset. SW3-8 also sets CPU type in PC-9801 mode. IDE in PC-9821 mode requires SW2-6 to be unchecked.	live	live
 NekoProject21	MEMswtch	ini	MEMswtch	advanced	byte editor; guest-owned, edits stay pending until reset	live	live
 NekoProject21	ExMemory	menu	ExMemory	pane:Machine	Machine > CPU and memory > Memory. Advanced displays the stored value while the V30 limits usable memory to 640 KB.	live	live
