@@ -7,6 +7,10 @@
 // Ordinary PC-9821 models never see this board extension.
 extern unsigned rs_mp_count, rs_mp_id, rs_mp_requested;
 extern uint64_t rs_mp_slices, rs_mp_ipis, rs_mp_starts;
+struct TagStatFlagHandle;
+void rs_mp_unplug(void);
+bool rs_mp_save(struct TagStatFlagHandle *);
+bool rs_mp_load(struct TagStatFlagHandle *, unsigned size, bool restore);
 void rs_mp_reset(void);
 void rs_mp_shutdown_reset(void);
 void rs_mp_tlb_select(void);

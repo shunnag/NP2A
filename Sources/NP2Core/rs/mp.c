@@ -6,6 +6,8 @@
 #include "machine.h"
 #include "rs_mp.h"
 #include "runtime.h"
+#include "bits.h"
+#include <statsave.h>
 #include <i386c/ia32/interface.h>
 #include <pccore.h>
 #include <stdio.h>
@@ -287,4 +289,99 @@ void rs_mp_advance(void)
         elapsed += (uint32_t)CPU_BASECLOCK;
         for (unsigned i = 0; i < rs_mp_count; ++i) sync_timer(i, elapsed);
     }
+}
+
+// Only the BSP is represented in the ordinary NP2kai CPU and MSR records.
+// Save its local timer and TSC offset, not a second copy of its registers.
+// Like I386STAT, this record is for the same build ABI. It never contains
+// I386EXT, a TLB entry, host pointer, JIT code or hardware vCPU handle.
+typedef struct {
+    RSFabric fabric;
+    uint64_t ticks, starts, slices, ipis;
+    uint64_t bsp_tick, bsp_bias;
+    Processor ap[RS_CPUS - 1];
+} Package;
+
+static uint32_t checksum(const Package *image)
+{
+    const uint8_t *p = (const uint8_t *)(const void *)image;
+    uint32_t crc = UINT32_MAX;
+    for (size_t i = 0; i < sizeof(*image); ++i) crc = rs_crc32c(crc, p[i], 1);
+    return ~crc;
+}
+
+void rs_mp_unplug(void)
+{
+    // A one-CPU state loaded into a multiple-CPU machine has no MP
+    // section. Do not keep any of the old CPUs or their pending IPIs.
+    rs_mp_count = 1;
+    rs_mp_starts = rs_mp_slices = rs_mp_ipis = 0;
+    rs_mp_shutdown_reset();
+}
+
+bool rs_mp_save(STFLAGH file)
+{
+    if (rs_mp_id || rs_mp_count <= 1 || bus.count != rs_mp_count) return false;
+    Package image;
+    memset(&image, 0, sizeof(image));
+    image.fabric = bus;
+    image.ticks = elapsed;
+    image.starts = rs_mp_starts;
+    image.slices = rs_mp_slices;
+    image.ipis = rs_mp_ipis;
+    image.bsp_tick = slot[0].last_tick;
+    image.bsp_bias = slot[0].tsc_bias;
+    memcpy(image.ap, slot + 1, sizeof(Processor) * (rs_mp_count - 1));
+    uint32_t crc = checksum(&image);
+    return !statflag_write(file, &image, sizeof(image)) &&
+           !statflag_write(file, &crc, sizeof(crc));
+}
+
+static bool valid_package(const Package *image)
+{
+    const RSFabric *f = &image->fabric;
+    if (!rs_valid_count(f->count) || f->count <= 1 || f->last >= f->count ||
+        f->io_id > 15 || f->cpu[0].state != RS_ONLINE) return false;
+    for (unsigned i = 0; i < f->count; ++i) {
+        const RSLocal *c = &f->cpu[i];
+        if (c->state > RS_ONLINE || c->phase > 127 || (c->divider & ~11u) ||
+            (c->base & ~RS_APIC_ENABLE) != (RS_LAPIC_BASE | (i ? 0 : RS_BSP))) return false;
+        if (!i || c->state != RS_ONLINE) continue;
+        const Processor *p = &image->ap[i - 1];
+        const I386STAT *s = &p->state;
+        if (p->ahead < 0 || p->ahead > 0x1000000 ||
+            s->cpu_inst_default.op_32 > 1 || s->cpu_inst_default.as_32 > 1 ||
+            s->cpu_inst.op_32 > 1 || s->cpu_inst.as_32 > 1 ||
+            (s->cpu_inst.seg_used && s->cpu_inst.seg_base >= CPU_SEGREG_NUM) ||
+            s->cpu_stat.ss_32 > 1 || s->cpu_stat.sreg[CPU_CS_INDEX].dpl > 3 ||
+            p->msr.version != I386MSR_VERSION) return false;
+#if defined(USE_FPU)
+        if (s->fpu_stat.top >= 8) return false;
+#endif
+    }
+    return true;
+}
+
+bool rs_mp_load(STFLAGH file, unsigned size, bool restore_state)
+{
+    Package image;
+    uint32_t crc;
+    if (size != sizeof(image) + sizeof(crc) ||
+        statflag_read(file, &image, sizeof(image)) || statflag_read(file, &crc, sizeof(crc)) ||
+        crc != checksum(&image) || !valid_package(&image)) return false;
+    if (restore_state) {
+        if (!rs_modern() || rs_mp_id) return false;
+        bus = image.fabric;
+        rs_mp_count = bus.count;
+        elapsed = image.ticks;
+        rs_mp_starts = image.starts;
+        rs_mp_slices = image.slices;
+        rs_mp_ipis = image.ipis;
+        slot[0].last_tick = image.bsp_tick;
+        slot[0].tsc_bias = image.bsp_bias;
+        memcpy(slot + 1, image.ap, sizeof(image.ap));
+        previous_mask = CPU_ADRSMASK;
+        rs_mp_tlb_clear();
+    }
+    return true;
 }
