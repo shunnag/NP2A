@@ -71,19 +71,20 @@ bool rs_vm_memory(RSVirtual *, const uint32_t *, unsigned, const RSBlock *, RSFr
 bool rs_wait(const RSBlock *, uint32_t, const uint8_t *);
 bool rs_spin(const RSBlock *, uint32_t, const uint8_t *);
 bool rs_native(RSBlock *, const uint8_t *code, uint32_t pc);
+static inline RSFlags rs_writer_flags(const RSOp *op, const RSFrame *s, RSFlags f)
+{
+    if (rs_is_shift(op->kind)) {
+        rs_shift(op, s->lhs, op->src == RS_CX ? s->rhs : op->imm, &f);
+        return f;
+    }
+    if (op->kind == RS_ADC || op->kind == RS_SBB) f.low = s->carry_in;
+    else if (op->kind == RS_INC || op->kind == RS_DEC) f.low = s->carry;
+    rs_alu(op->kind, op->width, s->lhs, s->rhs, &f);
+    return f;
+}
 static inline RSFlags rs_exit_flags(const RSBlock *b, const RSFrame *s, RSFlags f, unsigned writer)
 {
-    if (writer) {
-        const RSOp *op = b->op + writer - 1;
-        if (rs_is_shift(op->kind)) {
-            rs_shift(op, s->lhs, op->src == RS_CX ? s->rhs : op->imm, &f);
-            return f;
-        }
-        if (op->kind == RS_ADC || op->kind == RS_SBB) f.low = s->carry_in;
-        else if (op->kind == RS_INC || op->kind == RS_DEC) f.low = s->carry;
-        rs_alu(op->kind, op->width, s->lhs, s->rhs, &f);
-    }
-    return f;
+    return writer ? rs_writer_flags(b->op + writer - 1, s, f) : f;
 }
 static inline RSFlags rs_trace_flags(const RSBlock *b, const RSFrame *s, RSFlags f)
 {

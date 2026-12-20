@@ -25,6 +25,7 @@ typedef struct {
     RSPlan plan;
     uint8_t original[RS_MAX_BYTES];
     RSOp op[RS_MAX_OPS];
+    uint16_t visits; // linked entries, reset when the decoded bytes change
     bool padding; // byte 90h requires a live BIOS hook check at entry
 } RSBlock;
 

@@ -282,6 +282,14 @@ static void signed_flags(Emit *e, unsigned k, unsigned w, unsigned x, unsigned y
     }
 }
 
+static void parity_flags(Emit *e, unsigned value)
+{
+    op2(e, 0x4a401000, a, value, value); // eor w12, result, result, lsr #4
+    op2(e, 0x4a400800, a, a, a);
+    op2(e, 0x4a400400, a, a, a);
+    put(e, 0x7200001f | (a << 5)); // tst w12, #1
+}
+
 static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
                      unsigned ptr, const RSOp *skip, int adjustment)
 {
@@ -345,12 +353,7 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
         break;
     }
     if (need & NEED_NZCV) signed_flags(e, k, w, x, y);
-    if (need & NEED_PARITY) {
-        op2(e, 0x4a401000, a, value, value); // eor w12, result, result, lsr #4
-        op2(e, 0x4a400800, a, a, a);
-        op2(e, 0x4a400400, a, a, a);
-        put(e, 0x7200001f | (a << 5)); // tst w12, #1
-    }
+    if (need & NEED_PARITY) parity_flags(e, value);
     if (need & NEED_Z) extract(e, zero, value, 0, w * 8, false);
     if (k == RS_TEST || k == RS_CMP) return;
     if (skip) {
@@ -624,3 +627,4 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
 }
 
 #include "arm64_chain.h"
+#include "arm64_region.h"

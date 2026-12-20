@@ -1,6 +1,6 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include "machine.h"
-#include "chain.h"
+#include "region.h"
 #include "runtime.h"
 #include "cache.h"
 #include "rs_mp.h"
@@ -55,7 +55,7 @@ static const void *flat_pages(RSPath path)
 #if defined(__clang__)
 __attribute__((no_sanitize("function")))
 #endif
-bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
+bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
 {
     RSPath path = b->plan.path;
     bool flat = path >= RS_FLAT;
@@ -110,9 +110,22 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
     uint32_t push_mask = flat ? ALL_EFLAG & ~(RF_FLAG | VM_FLAG) : ALL_FLAG;
     unsigned segments = 0, runs = 0;
     bool saved_sp = false;
+    RSBlock *request = NULL;
+    bool group = path == RS_FLAT && rs_runtime.group;
     for (;;) {
         s->carry = f.low & RS_CF;
         s->zero_value = !(f.low & RS_ZF);
+        if (group && pc < RS_LOW_SIZE) {
+            if (b->visits == RS_LINKED) {
+                const RSOp *last = rs_region_run(b, &x, &pc, &prev, &f);
+                if (last) {
+                    o = last;
+                    runs += x.visits;
+                    goto follow;
+                }
+            } else if (b->visits < RS_HOT) b->visits++;
+            else if (b->visits == RS_HOT && !request) request = b;
+        }
         x.pc = pc;
         x.code = code;
         x.push_flags = ((flags | f.low | (f.ov ? O_FLAG : 0)) & push_mask) | 2;
@@ -149,8 +162,9 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
                 pc = (pc + o->imm) & mask;
             }
         }
-        if (s->budget <= 0 || o->kind == RS_POPF || stop.count != b->plan.count)
-            break;
+        if (stop.count != b->plan.count) break;
+follow:
+        if (s->budget <= 0 || o->kind == RS_POPF) break;
         uint32_t key = CS_BASE + pc;
         b = rs_slot(key);
         if (b->plan.path != path || b->tag != key || b->plan.generation != generation ||
@@ -185,5 +199,6 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
     rs_runtime.runs += runs;
     rs_runtime.iterations += runs;
     rs_runtime.links += runs - 1;
+    if (request) rs_region_build(request);
     return true;
 }

@@ -27,6 +27,7 @@ typedef struct {
     const uint32_t *devices;
     const uint8_t *extended;
     uint32_t local_address, local_value; // CPU-local read-only ID, valid for this chain only
+    uint32_t last, writer, visits, overflow; // multiple-block outcome (region.h)
 } RSChain;
 
 // Constant at each guard. "writer" is a 1-based index. Segments is
@@ -47,5 +48,5 @@ static inline RSProgress rs_unpack(uint32_t tag)
 }
 RSPath rs_path(void);
 bool rs_lower_chain(RSBlock *, RSCode *, RSPath);
-bool rs_chain_execute(const RSBlock *, uint32_t pc, const uint8_t *code);
+bool rs_chain_execute(RSBlock *, uint32_t pc, const uint8_t *code);
 #endif

@@ -68,6 +68,8 @@ void rs_start(void)
     const char *mode = getenv("NP2A_RS_ENGINE");
     rs_batch_start();
     rs_runtime = (RSRuntime){.diagnostics = getenv("NP2A_RS_STATS") != NULL};
+    const char *group = getenv("NP2A_RS_REGIONS");
+    rs_runtime.group = !group || strcmp(group, "0");
     rs_select(mode && !strcmp(mode, "portable") ? RS_PORTABLE :
               mode && !strcmp(mode, "tso") ? RS_VM_TSO :
               mode && !strcmp(mode, "turbo") ? RS_TURBO :
@@ -92,6 +94,8 @@ void rs_stop(void)
         if (s.checked_runs || s.fp_retries)
             fprintf(stderr, "RS checked_fp=%llu fp_retries=%llu\n", s.checked_runs, s.fp_retries);
         if (s.afp_runs) fprintf(stderr, "RS afp_runs=%llu afp_jit=%llu\n", s.afp_runs, s.afp_jit);
+        if (s.regions) fprintf(stderr, "RS regions=%llu region_runs=%llu region_blocks=%llu\n",
+                               s.regions, s.region_runs, s.region_blocks);
         if (s.polls) fprintf(stderr, "RS polls=%llu\n", s.polls);
         if (s.spins) fprintf(stderr, "RS spins=%llu\n", s.spins);
         if (s.locked) fprintf(stderr, "RS locked=%llu\n", s.locked);

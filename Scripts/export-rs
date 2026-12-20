@@ -25,8 +25,8 @@ PARTS = {
     "host": ("host.c host.h virtual.c vm_priv.h", "host ordering", "host.entitlements ordering.S"),
     "isa": ("isa.h decode.c integer.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
     "apic": ("apic.c apic.h model.h mptable.c workers.c workers.h", "apic workers", ""),
-    "jit": ("arm64.c arm64_chain.h arm64_packed.h block.h cache.h chain.h lower.h "
-            "trace.c trace.h packed.c shadow.c", "translate simd", "packed.c"),
+    "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h block.h cache.h chain.h lower.h "
+            "trace.c trace.h packed.c shadow.c", "translate regions simd", "packed.c"),
 }
 CHOICES = (*FIXES, *PARTS, "core", "settings", "full")
 PATCHED = "Sources/NP2Core/patched"

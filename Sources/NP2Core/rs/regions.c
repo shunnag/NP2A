@@ -1,0 +1,100 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Only the CPU thread builds regions, after committing an ordinary
+// chain. No change to the decoder or guest-visible memory permissions.
+#include "machine.h"
+#include "cache.h"
+#include "region.h"
+#include "runtime.h"
+
+enum { SLOTS = 256, MIN_VISITS = 16 };
+typedef struct {
+    RSNative run;
+    uint32_t pc, generation;
+    RSRegion graph;
+    uint8_t bytes[RS_REGION_BYTES];
+} Entry;
+
+static Entry entries[SLOTS];
+
+static Entry *entry(uint32_t pc)
+{
+    return entries + ((pc * 2654435769u) >> 24);
+}
+
+typedef struct {
+    const RSBlock *node[RS_REGION_NODES];
+    unsigned count, ops;
+    uint32_t first, end;
+} Graph;
+
+static void consider(Graph *g, uint32_t pc)
+{
+    if (pc >= RS_LOW_SIZE || g->count == RS_REGION_NODES) return;
+    const RSBlock *b = rs_slot(pc);
+    if (b->tag != pc || b->visits < MIN_VISITS || !b->plan.native ||
+        b->plan.generation != rs_host_generation() || !rs_region_node(b) ||
+        g->ops + b->plan.count > RS_REGION_OPS) return;
+    for (unsigned i = 0; i < g->count; i++) if (g->node[i] == b) return;
+    uint32_t first = g->first < pc ? g->first : pc;
+    uint32_t end = pc + b->plan.size;
+    if (end < g->end) end = g->end;
+    if (end - first > RS_REGION_BYTES || b->size > RS_LOW_SIZE - pc ||
+        !rs_same(b, mem + pc)) return;
+    g->first = first;
+    g->end = end;
+    g->ops += b->plan.count;
+    g->node[g->count++] = b;
+}
+
+void rs_region_build(RSBlock *head)
+{
+    head->visits = RS_DECLINED;
+    Graph g = { .first = head->tag };
+    consider(&g, head->tag);
+    for (unsigned i = 0; i < g.count; i++) {
+        const RSBlock *b = g.node[i];
+        const RSOp *last = b->op + b->plan.count - 1;
+        uint32_t pc = b->tag + b->plan.size;
+        if (last->kind >= RS_JMP) consider(&g, pc + last->imm);
+        if (last->kind != RS_JMP) consider(&g, pc);
+    }
+    if (g.count < 2) return;
+    RSCode code;
+    RSRegion region = {0};
+    if (!rs_lower_region(g.node, g.count, &region, &code)) return;
+    RSNative run = rs_host_publish(code.words, code.bytes);
+    if (!run) return;
+    Entry *e = entry(head->tag);
+    e->pc = head->tag;
+    e->generation = rs_host_generation();
+    e->graph = region;
+    memcpy(e->bytes, mem + region.low, region.span);
+    e->run = run;
+    head->visits = RS_LINKED;
+    rs_runtime.regions++;
+    rs_runtime.compiled++;
+}
+
+// Revalidate the entire span, including every branch destination,
+// against live conventional RAM. The JIT guards stores against the
+// same span. Never retain a RAM pointer, even on a cache hit.
+#if defined(__clang__)
+__attribute__((no_sanitize("function")))
+#endif
+const RSOp *rs_region_run(RSBlock *b, RSChain *x, uint32_t *pc, uint32_t *prev, RSFlags *flags)
+{
+    Entry *e = entry(b->tag);
+    const RSRegion *g = &e->graph;
+    if (e->pc != b->tag || e->generation != b->plan.generation ||
+        !e->run || memcmp(mem + g->low, e->bytes, g->span)) {
+        b->visits = 0;
+        return NULL;
+    }
+    if (g->padding && !rs_padding_safe(g->low, g->span)) return NULL;
+    x->overflow = flags->ov;
+    e->run(x);
+    if (!x->last) return NULL;
+    rs_runtime.region_runs++;
+    rs_runtime.region_blocks += x->visits;
+    return rs_region_finish(g, x, pc, prev, flags);
+}

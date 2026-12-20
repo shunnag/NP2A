@@ -4,6 +4,7 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
 import os
+import re
 from pathlib import Path
 import runpy
 import subprocess
@@ -11,7 +12,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
-TESTS = ("LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "ALIGN", "PORTS", "FRAMES", "FAULTS")
+TESTS = ("LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "ALIGN", "PORTS", "REGIONS", "FRAMES", "FAULTS")
 
 
 def run(exe, tmp, name, mode):
@@ -23,9 +24,15 @@ def run(exe, tmp, name, mode):
         disk.write_bytes(B["assemble"](ROOT / "Tests/RS/modern.S", ["-D" + name]))
     env = dict(os.environ, NP2A_RS_ENGINE=mode,
                NP2A_TEST_CPU="Intel Pentium III" if name == "LEGACY" else "RS (IA-32)")
-    out = subprocess.check_output([exe, "pc9821", base, disk, "time", "480", "3",
-                                   "8", "44100"], env=env, cwd=base, timeout=60)
-    progress = int(out.split()[-1])
+    check_graph = name == "REGIONS" and mode == "auto" and env.get("NP2A_RS_REGIONS") != "0"
+    if check_graph:
+        env["NP2A_RS_STATS"] = "1"
+    result = subprocess.run([exe, "pc9821", base, disk, "time", "480", "3", "8", "44100"],
+                            env=env, cwd=base, timeout=60, check=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE if check_graph else None)
+    if check_graph and not re.search(rb"region_runs=[1-9]\d* ", result.stderr):
+        raise SystemExit("Self-modifying test never entered a region: " + result.stderr.decode())
+    progress = int(result.stdout.split()[-1])
     print(f"{mode:9} {name:8} {progress:08x}", flush=True)
     return progress == 0x52539821
 

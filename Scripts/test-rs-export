@@ -53,6 +53,7 @@ def test_build(tree, label):
             verify("Scripts/test-rs-" + script)
         verify("Scripts/test-rs-ordering", "20000")
         verify("Scripts/test-rs-translate", "--sanitize", "25000")
+        verify("Scripts/test-rs-regions", "--sanitize", "32768")
         verify("Scripts/test-rs-simd", "256")
         if shutil.which("qemu-system-i386"):
             verify("Scripts/test-rs-floating", "--qemu", "256")

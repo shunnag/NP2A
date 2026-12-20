@@ -72,7 +72,9 @@ start:
     jne failed
 #endif
 
-#if defined(PORTS)
+#if defined(REGIONS)
+#include "region.inc"
+#elif defined(PORTS)
 #include "ports.inc"
 #elif defined(TIMESTAMPS)
 #include "timestamps.inc"
