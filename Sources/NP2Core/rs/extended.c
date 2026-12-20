@@ -1,0 +1,252 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// The additional instructions are enabled together with the RS model.
+// Secondary opcodes are consumed once. Never guess beyond a cold page or
+// replace a split/device fetch by reading it twice.
+#include "machine.h"
+#include "bits.h"
+#include <i386c/ia32/resolve.h>
+#include <pccore.h>
+
+static void identify(void)
+{
+    uint32_t leaf = CPU_EAX, sub = CPU_ECX;
+    uint32_t a = 0, b = 0, c = 0, d = 0;
+    CPU_WORKCLOCK(12);
+    switch (leaf) {
+    case 0: {
+        const char *vendor = np2cfg.cpu_vendor_o[0] ? i386cpuid.cpu_vendor : CPU_VENDOR_INTEL;
+        a = 7;
+        memcpy(&b, vendor, 4);
+        memcpy(&d, vendor + 4, 4);
+        memcpy(&c, vendor + 8, 4);
+        break;
+    }
+    case 1:
+        a = RS_MODEL_SIGNATURE;
+        d = i386cpuid.cpu_feature & CPU_FEATURES_ALL;
+        b = (1u << 16) | ((d & CPU_FEATURE_CLFSH) ? 8u << 8 : 0);
+        c = (i386cpuid.cpu_feature_ecx & CPU_FEATURES_ECX_ALL) | RS_MOVBE;
+        break;
+    case 2: a = 1; break;
+    case 7:
+        if (!sub) b = RS_BMI1 | RS_BMI2 | RS_ADX;
+        break;
+    case 0x80000000: a = 0x80000004; break;
+    case 0x80000001: c = RS_LZCNT; break;
+    case 0x80000002: case 0x80000003: case 0x80000004: {
+        char name[48] = RS_BRAND;
+        if (np2cfg.cpu_brandstring_o[0]) {
+            memset(name, 0, sizeof(name));
+            memcpy(name, i386cpuid.cpu_brandstring, strnlen(i386cpuid.cpu_brandstring, sizeof(name)));
+        }
+        const char *p = name + (leaf - 0x80000002) * 16;
+        memcpy(&a, p, 4); memcpy(&b, p + 4, 4);
+        memcpy(&c, p + 8, 4); memcpy(&d, p + 12, 4);
+        break;
+    }
+    }
+    CPU_EAX = a; CPU_EBX = b; CPU_ECX = c; CPU_EDX = d;
+}
+
+static inline unsigned byte(void)
+{
+    uint32_t mask = rs_ip_mask(rs_defaults());
+    if (((CPU_EIP - CPU_PREV_EIP) & mask) >= 15) { EXCEPTION(GP_EXCEPTION, 0); }
+    unsigned x;
+    GET_PCBYTE(x);
+    return x;
+}
+
+static inline uint32_t ea(unsigned m)
+{
+    uint32_t addr = calc_ea_dst(m);
+    if (((CPU_EIP - CPU_PREV_EIP) & rs_ip_mask(rs_defaults())) > 15) {
+        EXCEPTION(GP_EXCEPTION, 0);
+    }
+    return addr;
+}
+
+static inline uint32_t source(unsigned m, uint32_t addr, unsigned w)
+{
+    if (m >= 0xc0) return rs_get(m & 7, w);
+    unsigned seg = CPU_INST_SEGREG_INDEX;
+    if (w == 1) return cpu_vmemoryread(seg, addr);
+    if (w == 2) return cpu_vmemoryread_w(seg, addr);
+    return cpu_vmemoryread_d(seg, addr);
+}
+
+static inline void rs_commit_flags(RSFlags f)
+{
+    CPU_FLAGL = f.low;
+    CPU_OV = f.ov;
+}
+
+static inline bool size_override(void)
+{
+    return CPU_INST_OP32 != CPU_STATSAVE.cpu_inst_default.op_32;
+}
+
+static void vex_or_les(const RSOp *op)
+{
+    unsigned map = byte();
+    if (map < 0xc0) {
+        // C4 with a memory ModR/M remains LES, including across pages.
+        unsigned width = CPU_INST_OP32 ? 4 : 2;
+        uint32_t addr = ea(map);
+        uint32_t value = source(map, addr, width);
+        uint16_t selector = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, addr + width);
+        LOAD_SEGREG(RS_ES, selector);
+        rs_put((map >> 3) & 7, width, value);
+        return;
+    }
+    map &= 31;
+    if (!CPU_STAT_PM || CPU_STAT_VM86 || (op->mode & RS_LOCK) ||
+        size_override() || op->rep || (map != 2 && map != 3)) goto invalid;
+    unsigned v = byte(), pp = v & 3, src = (~v >> 3) & 7;
+    if (v & 4) goto invalid; // L must be 0; W is ignored outside long mode
+    unsigned opcode = byte();
+    if (map == 3) {
+        if (opcode != 0xf0 || pp != 3 || (v & 0x78) != 0x78) goto invalid;
+    } else {
+        if (!((opcode == 0xf2 && !pp) || (opcode == 0xf3 && !pp) ||
+              (opcode == 0xf5 && pp != 1) || (opcode == 0xf6 && pp == 3) ||
+              opcode == 0xf7)) goto invalid;
+    }
+    unsigned m = byte(), dst = (m >> 3) & 7;
+    if (opcode == 0xf3 && (dst == 0 || dst > 3)) goto invalid;
+    uint32_t addr = m < 0xc0 ? ea(m) : 0;
+    unsigned rotate = map == 3 ? byte() & 31 : 0;
+    CPU_WORKCLOCK((m < 0xc0 ? 5 : 2));
+    uint32_t x = source(m, addr, 4), y = CPU_REGS_DWORD(src);
+    uint32_t result, cf = 0;
+    bool flags = true;
+    switch (opcode) {
+    case 0xf0: // RORX
+        result = (x >> rotate) | (x << ((0u - rotate) & 31));
+        flags = false;
+        break;
+    case 0xf2: result = ~y & x; break; // ANDN
+    case 0xf3:
+        if (dst == 1) result = x & (x - 1); // BLSR
+        else if (dst == 2) result = x ^ (x - 1); // BLSMSK
+        else result = x & (0u - x); // BLSI
+        cf = dst == 3 ? x != 0 : x == 0;
+        dst = src;
+        break;
+    case 0xf5:
+        if (!pp) {
+            result = rs_bzhi(x, y);
+            cf = (y & 255) >= 32;
+        } else {
+            result = rs_permute(y, x, pp == 3); // PDEP / PEXT
+            flags = false;
+        }
+        break;
+    case 0xf6: { // MULX, high half wins for coinciding destinations
+        uint64_t wide = (uint64_t)CPU_EDX * x;
+        CPU_REGS_DWORD(src) = (uint32_t)wide;
+        result = (uint32_t)(wide >> 32);
+        flags = false;
+        break;
+    }
+    default:
+        if (!pp) result = rs_bextr(x, y);
+        else {
+            unsigned n = y & 31;
+            result = pp == 1 ? x << n : pp == 2 ? (uint32_t)((int32_t)x >> n) : x >> n;
+            flags = false;
+        }
+        break;
+    }
+    CPU_REGS_DWORD(dst) = result;
+    if (flags) {
+        CPU_FLAGL = cf | (!result ? RS_ZF : 0) |
+                    (opcode != 0xf7 && (result >> 31) ? RS_SF : 0);
+        CPU_OV = 0;
+    }
+    return;
+invalid:
+    EXCEPTION(UD_EXCEPTION, 0);
+}
+
+static void map38(const RSOp *op)
+{
+    unsigned sub = byte(), wide = CPU_INST_OP32 ? 4 : 2;
+    if (sub == 0xf6 && (op->rep == 0xf3 || (size_override() && !op->rep))) {
+        if (op->mode & RS_LOCK) goto invalid;
+        unsigned m = byte(), dst = (m >> 3) & 7;
+        uint32_t addr = m < 0xc0 ? ea(m) : 0;
+        CPU_WORKCLOCK((m < 0xc0 ? 5 : 2));
+        uint32_t input = source(m, addr, 4);
+        RSFlags f = {CPU_FLAGL, CPU_OV};
+        CPU_REGS_DWORD(dst) = rs_adx(CPU_REGS_DWORD(dst), input, op->rep == 0xf3, &f);
+        rs_commit_flags(f);
+        return;
+    }
+    if (sub == 0xf0 || sub == 0xf1) {
+        if (op->mode & RS_LOCK || op->rep == 0xf3) goto invalid;
+        if (op->rep && !(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSE4_2)) goto invalid;
+        unsigned m = byte(), dst = (m >> 3) & 7;
+        if (!op->rep && m >= 0xc0) goto invalid;
+        uint32_t addr = m < 0xc0 ? ea(m) : 0;
+        CPU_WORKCLOCK((m < 0xc0 ? 5 : 2));
+        if (op->rep) {
+            unsigned w = sub == 0xf0 ? 1 : wide;
+            uint32_t value = source(m, addr, w);
+            CPU_REGS_DWORD(dst) = rs_crc32c(CPU_REGS_DWORD(dst), value, w);
+        } else if (sub == 0xf0) {
+            uint32_t v = source(m, addr, wide);
+            rs_put(dst, wide, wide == 2 ? __builtin_bswap16(v) : __builtin_bswap32(v));
+        } else {
+            uint32_t value = CPU_REGS_DWORD(dst);
+            if (wide == 2)
+                cpu_vmemorywrite_w(CPU_INST_SEGREG_INDEX, addr, __builtin_bswap16(value));
+            else cpu_vmemorywrite_d(CPU_INST_SEGREG_INDEX, addr, __builtin_bswap32(value));
+        }
+        return;
+    }
+    if (!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSSE3)) goto invalid;
+    void (*fn)(void) = size_override() ? insttable_3byte660F38_32[sub] : NULL;
+    if (!fn && op->rep == 0xf2)
+        fn = CPU_INST_OP32 ? insttable_3byteF20F38_32[sub] : insttable_3byteF20F38_16[sub];
+    if (!fn) fn = insttable_2byte0F38_32[sub];
+    if (fn) { fn(); return; }
+invalid:
+    EXCEPTION(UD_EXCEPTION, 0);
+}
+
+void rs_extended(const RSOp *op)
+{
+    if (op->opcode == 0xc4) { vex_or_les(op); return; }
+    unsigned sub = byte();
+    if (sub == 0x38) { map38(op); return; }
+    if (sub == 0xa2) {
+        if (op->mode & RS_LOCK) { EXCEPTION(UD_EXCEPTION, 0); return; }
+        identify();
+        return;
+    }
+    if (op->rep == 0xf3 && (sub == 0xb8 || sub == 0xbc || sub == 0xbd)) {
+        if ((op->mode & RS_LOCK) ||
+            (sub == 0xb8 && !(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_POPCNT))) {
+            EXCEPTION(UD_EXCEPTION, 0);
+            return;
+        }
+        unsigned m = byte(), wide = CPU_INST_OP32 ? 4 : 2;
+        uint32_t addr = m < 0xc0 ? ea(m) : 0;
+        CPU_WORKCLOCK((m < 0xc0 ? 5 : 2));
+        uint32_t input = source(m, addr, wide);
+        RSFlags f;
+        uint32_t value = rs_count(sub, input, wide, &f);
+        rs_put((m >> 3) & 7, wide, value);
+        rs_commit_flags(f);
+        return;
+    }
+    // Preserve the machine's prefix precedence for shared instruction
+    // helpers. We already fetched the secondary byte, so dispatch here.
+    void (*fn)(void) = size_override() ? insttable_2byte660F_32[sub] : NULL;
+    if (!fn && op->rep == 0xf2) fn = insttable_2byteF20F_32[sub];
+    if (!fn && op->rep == 0xf3) fn = insttable_2byteF30F_32[sub];
+    if (!fn) fn = insttable_2byte[CPU_INST_OP32][sub];
+    if (!fn) { EXCEPTION(UD_EXCEPTION, 0); return; }
+    fn();
+}

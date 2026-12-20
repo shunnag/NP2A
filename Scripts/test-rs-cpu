@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Boot the virtual CPU and a legacy preset from synthetic PC-98 disks.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+TESTS = ("LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "FAULTS")
+
+
+def run(exe, tmp, name, mode):
+    disk = tmp / (name.lower() + ".hdm")
+    base = tmp / (name.lower() + "-" + mode)
+    base.mkdir()
+    (base / "np2a.ini").write_text("[NP2A]\n")
+    if not disk.exists():
+        disk.write_bytes(B["assemble"](ROOT / "Tests/RS/modern.S", ["-D" + name]))
+    env = dict(os.environ, NP2A_RS_ENGINE=mode,
+               NP2A_TEST_CPU="Intel Pentium III" if name == "LEGACY" else "RS (IA-32)")
+    out = subprocess.check_output([exe, "pc9821", base, disk, "time", "480", "3",
+                                   "8", "44100"], env=env, cwd=base, timeout=60)
+    progress = int(out.split()[-1])
+    print(f"{mode:9} {name:8} {progress:08x}", flush=True)
+    return progress == 0x52539821
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-cpu-") as work:
+        tmp = Path(work)
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+            exe = B["build"](tmp / "after", False, False, rs=True)
+        results = [run(exe, tmp, k, m) for m in ("auto", "portable") for k in TESTS]
+        if not all(results):
+            raise SystemExit("CPU instruction test failed, see the checkpoint above")
+
+
+if __name__ == "__main__":
+    main()

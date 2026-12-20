@@ -579,7 +579,8 @@ extension BootTests {
             defer { try? FileManager.default.removeItem(at: base) }
             let core = try EmulatorCore(configuration: Self.config(base: base), kind: .pc9821)
             let names = EmulatorCore.cpuPresets(kind: .pc9821)
-            #expect(names.count == 21)
+            #expect(names.filter { $0 != "RS (IA-32)" }.count == 21)
+            #expect(Set(names).count == names.count)
             #expect(names.first == "Intel 80386")
             #expect(names.last == "Neko Processor II")
             #expect(core.currentCPUPreset.map { names[$0] } == "Intel Pentium III")

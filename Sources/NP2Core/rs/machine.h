@@ -9,6 +9,7 @@
 #include <i386c/ia32/inst_table.h>
 #include <cpumem.h>
 #include "integer.h"
+#include "model.h"
 #include <string.h>
 
 _Static_assert((int)RS_AX == CPU_EAX_INDEX && (int)RS_DI == CPU_EDI_INDEX &&
@@ -104,6 +105,14 @@ static inline uint8_t *rs_operand(unsigned seg, uint32_t offset, unsigned width,
     return mem + addr;
 }
 
+// Use the live, reset-time identity. A pending change in settings must
+// not change instruction semantics halfway through an emulated session.
+static inline bool rs_modern(void)
+{
+    return i386cpuid.cpu_family == RS_FAMILY && i386cpuid.cpu_model == RS_MODEL &&
+           i386cpuid.cpu_stepping == RS_STEPPING;
+}
+void rs_extended(const RSOp *);
 const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size);
 void rs_assist(const RSOp *op, bool step);
 void rs_boundary(bool step);

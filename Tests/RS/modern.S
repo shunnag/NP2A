@@ -1,0 +1,388 @@
+/*
+ * NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+ * Self-checking PC-98 boot sectors. No external BIOS or system image.
+ * EDI is a checkpoint code, returned on failure instead of the success
+ * word. Each user-visible profile is selected via the normal preset API.
+ */
+.intel_syntax noprefix
+.text
+.code16
+start:
+    cli
+    cld
+    push cs
+    pop ds
+    mov ax, 0x2600
+    mov es, ax
+    xor di, di
+    xor eax, eax
+    stosd
+    /* LES must remain LES when C4 is followed by a memory ModR/M. */
+    mov dword ptr [0x500], 0x2600beef
+    les si, [0x500]
+    cmp si, 0xbeef
+    je 1f
+    mov dword ptr es:[0], 0xbad1
+    hlt
+1:  out 0xf2, al
+    lgdt [0x68]
+    mov eax, cr0
+    or eax, 1
+    mov cr0, eax
+    .byte 0x66, 0xea
+    .long 0x1fc80
+    .short 8
+    .org 0x50
+    .quad 0, 0x00cf9a000000ffff, 0x00cf92000000ffff
+    .short 23
+    .long 0x1fc50
+    .short 0x7ff
+    .long 0x28000
+    .org 0x80
+.code32
+    mov ax, 16
+    mov ds, ax
+    mov es, ax
+    mov ss, ax
+    mov esp, 0x70000
+    mov edi, 0xbad00001
+    xor eax, eax
+    cpuid
+#if defined(LEGACY)
+    cmp eax, 1
+    jne failed
+    mov eax, 1
+    cpuid
+    cmp eax, 0x306d4
+    je failed
+    test ecx, 0x400000
+    jnz failed
+#else
+    cmp eax, 7
+    jne failed
+    cmp ebx, 0x756e6547
+    jne failed
+    cmp edx, 0x49656e69
+    jne failed
+    cmp ecx, 0x6c65746e
+    jne failed
+#endif
+
+#if defined(FAULTS)
+    inc edi
+    mov dword ptr [0x26004], 0
+    mov dword ptr [0x26008], 0
+    mov dword ptr [0x28030], 0x0008ff00
+    mov dword ptr [0x28034], 0x00018e00
+    mov dword ptr [0x28070], 0x0008ff40
+    mov dword ptr [0x28074], 0x00018e00
+    lidt [0x1fc6e]
+    .byte 0xc4, 0xe2, 0x74, 0xf2, 0xc0 /* VEX.L=1 */
+    .byte 0xf0, 0x0f, 0x38, 0xf0, 0x06 /* LOCK MOVBE */
+    cmp dword ptr [0x26004], 2
+    jne failed
+    inc edi
+    /* Identity-map memory, except the final bytes of two accesses. */
+    push edi
+    mov edi, 0x40000
+    xor eax, eax
+    mov ecx, 1024
+    rep stosd
+    mov dword ptr [0x40000], 0x41003
+    mov eax, 3
+    mov ecx, 1024
+1:  stosd
+    add eax, 4096
+    loop 1b
+    pop edi
+    mov dword ptr [0x41184], 0x61002
+    mov dword ptr [0x41188], 0x62002
+    mov byte ptr [0x60fff], 0xc4
+    mov dword ptr [0x61000], 0xc2f270e2 /* andn eax, ecx, edx */
+    mov byte ptr [0x61004], 0xc3
+    mov dword ptr [0x61ffe], 0x55555555
+    mov eax, 0x40000
+    mov cr3, eax
+    mov eax, cr0
+    or eax, 0x80000000
+    mov cr0, eax
+    mov eax, 0x60fff
+    mov ecx, 0x12345678
+    mov edx, -1
+    call eax
+    cmp eax, 0xedcba987
+    jne failed
+    inc edi
+    mov ebx, 0x12349876
+    mov eax, 0xff
+cross:
+    pext ebx, eax, dword ptr [0x61ffe]
+    cmp ebx, 0xf
+    jne failed
+    cmp dword ptr [0x26008], 2
+    jne failed
+#elif defined(MODEL)
+    inc edi
+    mov eax, 1
+    cpuid
+    cmp eax, 0x306d4
+    jne failed
+    and ecx, 0x1cc00000
+    cmp ecx, 0xc00000
+    jne failed
+    inc edi
+    mov eax, 7
+    xor ecx, ecx
+    cpuid
+    cmp ebx, 0x80108
+    jne failed
+    or eax, edx
+    or eax, ecx
+    jnz failed
+    mov eax, 7
+    mov ecx, 1
+    cpuid
+    or ebx, ecx
+    or ebx, edx
+    or ebx, eax
+    jnz failed
+    inc edi
+    mov eax, 0x80000001
+    cpuid
+    cmp ecx, 32
+    jne failed
+    test edx, 0x20000000
+    jnz failed
+    mov eax, 0x80000002
+    cpuid
+    cmp eax, 0x4132504e
+    jne failed
+    /* Deliberately reuse C4 for LES in protected mode. */
+    mov dword ptr [0x30000], 0x87654321
+    mov word ptr [0x30004], 16
+    les ebx, [0x30000]
+    cmp ebx, 0x87654321
+    jne failed
+#elif defined(COUNT)
+    inc edi
+    xor eax, eax
+    tzcnt edx, eax
+    jnc failed
+    jz failed
+    cmp edx, 32
+    jne failed
+    mov ebx, 0x81230000
+    lzcnt bx, ax
+    jnc failed
+    cmp ebx, 0x81230010
+    jne failed
+    mov eax, 1
+    tzcnt edx, eax
+    jnz failed
+    jc failed
+    mov eax, 0x80000000
+    lzcnt edx, eax
+    jnz failed
+    jc failed
+    inc edi
+    mov dword ptr [0x30001], 0xf0f00fff
+    popcnt ebx, dword ptr [0x30001]
+    jc failed
+    jo failed
+    cmp ebx, 20
+    jne failed
+    mov ebx, 0x7fffffff
+    inc ebx
+    mov ecx, 0
+    popcnt bx, cx
+    jnz failed
+    jo failed
+    cmp ebx, 0x80000000
+    jne failed
+    inc edi
+    mov eax, 0x12345678
+    movbe [0x30010], eax
+    cmp dword ptr [0x30010], 0x78563412
+    jne failed
+    movbe ebx, [0x30010]
+    cmp ebx, eax
+    jne failed
+    movbe [0x30011], ax
+    movbe cx, [0x30011]
+    cmp cx, ax
+    jne failed
+    inc edi
+    mov edx, 0x9a00
+    crc32 eax, dh
+    cmp eax, 0x0219ecbb
+    jne failed
+    mov dx, 0x1234
+    crc32 eax, dx
+    cmp eax, 0x43ac224f
+    jne failed
+    mov dword ptr [0x30003], 0x11223344
+    crc32 eax, dword ptr [0x30003]
+    cmp eax, 0xfe83c77c
+    jne failed
+#elif defined(BMI1)
+    inc edi
+    mov eax, 0x55aadec0
+    mov edx, 0x8000ffff
+    andn ebx, eax, edx
+    jns failed
+    jc failed
+    cmp ebx, 0x8000213f
+    jne failed
+    inc edi
+    mov ecx, 0x080c
+    bextr ebx, eax, ecx
+    cmp ebx, 0xad
+    jne failed
+    mov ecx, 0xff20
+    bextr ebx, eax, ecx
+    jnz failed
+    jc failed
+    inc edi
+    blsi ebx, eax
+    jnc failed
+    cmp ebx, 0x40
+    jne failed
+    blsmsk esi, eax
+    jc failed
+    cmp esi, 0x7f
+    jne failed
+    blsr ebx, eax
+    jc failed
+    cmp ebx, 0x55aade80
+    jne failed
+    inc edi
+    xor eax, eax
+    blsmsk ebx, eax
+    jnc failed
+    jz failed
+    cmp ebx, -1
+    jne failed
+    blsi ebx, eax
+    jc failed
+    jnz failed
+    blsr ebx, eax
+    jnc failed
+    jnz failed
+#elif defined(BMI2)
+    inc edi
+    mov eax, 0x81234567
+    mov ecx, 32
+    bzhi ebx, eax, ecx
+    jnc failed
+    cmp ebx, eax
+    jne failed
+    mov ecx, 12
+    bzhi ebx, eax, ecx
+    jc failed
+    cmp ebx, 0x567
+    jne failed
+    inc edi
+    mov ecx, 0x55555555
+    mov edx, 0xf0f0
+    stc
+    pdep ebx, edx, ecx
+    jnc failed
+    cmp ebx, 0x55005500
+    jne failed
+    mov [0x30123], ecx
+    pext ebx, ebx, dword ptr [0x30123]
+    cmp ebx, edx
+    jne failed
+    inc edi
+    mov ecx, 36
+    stc
+    sarx ebx, eax, ecx
+    jnc failed
+    cmp ebx, 0xf8123456
+    jne failed
+    shrx ebx, eax, ecx
+    cmp ebx, 0x08123456
+    jne failed
+    shlx ebx, eax, ecx
+    cmp ebx, 0x12345670
+    jne failed
+    rorx ebx, eax, 4
+    cmp ebx, 0x78123456
+    jne failed
+    inc edi
+    mov edx, 0x91234123
+    mov eax, 0xf1234567
+    mulx ebx, ecx, eax
+    cmp ebx, 0x88b62f7c
+    jne failed
+    cmp ecx, 0xc086a415
+    jne failed
+    mulx eax, eax, eax
+    cmp eax, ebx
+    jne failed
+#elif defined(ADX)
+    inc edi
+    mov ebx, -1
+    mov ecx, 0
+    mov edx, 0x7fffffff
+    add edx, 1
+    stc
+    adcx ebx, ecx
+    jnc failed
+    jno failed
+    jns failed
+    jz failed
+    adox ebx, ecx
+    jo failed
+    jnc failed
+    jns failed
+    jz failed
+    cmp ebx, 1
+    jne failed
+    inc edi
+    mov dword ptr [0x30101], -1
+    clc
+    adox ebx, dword ptr [0x30101]
+    jno failed
+    jc failed
+    adcx ebx, dword ptr [0x30101]
+    jno failed
+    jc failed
+    cmp ebx, -1
+    jne failed
+#endif
+    mov edi, 0x52539821
+failed:
+    mov [0x26000], edi
+1:  hlt
+    jmp 1b
+#if defined(FAULTS)
+    .org 0x300
+    inc dword ptr [0x26004]
+    add dword ptr [esp], 5
+    iretd
+    .org 0x340
+    push eax
+    mov eax, cr2
+    cmp eax, 0x61000
+    jne 1f
+    cmp dword ptr [esp + 8], 0x60fff
+    jne failed
+    cmp dword ptr [esp], 0x60fff
+    jne failed
+    or dword ptr [0x41184], 1
+    jmp 2f
+1:  cmp eax, 0x62000
+    jne failed
+    cmp ebx, 0x12349876
+    jne failed
+    .byte 0x81, 0x7c, 0x24, 0x08
+    .long 0x1fc00 + (cross - start)
+    jne failed
+    or dword ptr [0x41188], 1
+2:  invlpg [eax]
+    inc dword ptr [0x26008]
+    pop eax
+    add esp, 4
+    iretd
+#endif

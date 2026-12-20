@@ -96,6 +96,11 @@ static void service(const RSOp *op, bool step)
     unsigned b = op->opcode;
     rs_set_context(op, false);
     if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
+    if ((b == 0x0f || b == 0xc4) && rs_modern()) {
+        rs_extended(op);
+        if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
+        return;
+    }
     void (*action)(void) = insttable_1byte[CPU_INST_OP32][b];
     if (op->rep && (insttable_info[b] & INST_STRING)) repeat(b, step, action);
     else action();

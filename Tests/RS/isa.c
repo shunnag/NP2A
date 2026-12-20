@@ -1,5 +1,6 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include "integer.h"
+#include "bits.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -72,6 +73,43 @@ static void rotates(void)
     }
 }
 
+static void extended(void)
+{
+    for (unsigned i = 0; i < 100000; i++) {
+        uint32_t x = next(), y = next();
+        uint32_t out = 0, in = 0;
+        unsigned n = 0;
+        for (unsigned j = 0; j < 32; j++) {
+            if ((y >> j) & 1) {
+                if ((x >> n) & 1) out |= 1u << j;
+                if ((x >> j) & 1) in |= 1u << n;
+                n++;
+            }
+        }
+        assert(rs_permute(x, y, true) == out);
+        assert(rs_permute(x, y, false) == in);
+        uint64_t drop = (uint64_t)x >> (y % 64);
+        unsigned keep = (y >> 8) % 64;
+        uint32_t mask = (uint32_t)((UINT64_C(1) << keep) - 1);
+        assert(rs_bextr(x, (y % 64) | (keep << 8)) == (drop & mask));
+        assert(rs_bzhi(x, keep) == (x & mask));
+        RSFlags f = { next() & 255, next() & 0x80 }, orig = f;
+        bool of = i & 1;
+        uint64_t sum = (uint64_t)x + y + (of ? !!f.ov : f.low & 1);
+        assert(rs_adx(x, y, of, &f) == (uint32_t)sum);
+        if (of) assert(f.low == orig.low && f.ov == sum >> 32);
+        else assert(f.ov == orig.ov && f.low == ((orig.low & ~1u) | (sum >> 32)));
+        unsigned w = 1u << (i % 3);
+        unsigned crc = x;
+        for (unsigned j = 0; j < w; j++) {
+            crc ^= (y >> (j * 8)) & 255;
+            for (unsigned bit = 0; bit < 8; bit++)
+                crc = (crc & 1) ? (crc >> 1) ^ 0x82f63b78u : crc >> 1;
+        }
+        assert(crc == rs_crc32c(x, y, w));
+    }
+}
+
 static void decoder(void)
 {
     RSOp x;
@@ -122,6 +160,7 @@ int main(void)
 {
     decoder();
     rotates();
+    extended();
     const unsigned ops[] = {RS_ADD,RS_ADC,RS_SUB,RS_SBB};
     for (unsigned i = 0; i < 4; i++) {
         for (unsigned a = 0; a < 256; a++)
@@ -149,5 +188,5 @@ int main(void)
             }
         }
     }
-    puts("RS decoder (3,670,016 spans) and integer flags (1,324,288 cases) OK");
+    puts("RS decoder (3,670,016 spans), integer flags (1,324,288), rotations and extensions (100,000) OK");
 }
