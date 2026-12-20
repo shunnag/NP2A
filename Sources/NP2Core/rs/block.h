@@ -6,10 +6,18 @@
 
 // Decoded blocks contain values, not pointers to guest memory. No block
 // crosses a page or an IP wrap, and no device call can return into one.
-enum { RS_MAX_OPS = 24, RS_MAX_BYTES = 112 };
+enum { RS_MAX_OPS = 24, RS_MAX_BYTES = 112, RS_MAX_MEMORY = 8 };
+typedef struct {
+    RSNative native;
+    uint32_t generation;
+    uint16_t minimum, bytes;
+    uint8_t count, size, writer, loop;
+    uint8_t nmem, memory[RS_MAX_MEMORY];
+} RSPlan;
 typedef struct {
     uint32_t tag;
     uint8_t mode, size, count, heat;
+    RSPlan plan;
     uint8_t original[RS_MAX_BYTES];
     RSOp op[RS_MAX_OPS];
 } RSBlock;

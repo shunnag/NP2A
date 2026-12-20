@@ -1,0 +1,244 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Differential test. The oracle walks each IR instruction including
+// internal branches. It does not use the flag liveness or Arm emitter.
+#include "trace.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static uint32_t seed = 0x21520001;
+static unsigned next(void)
+{
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    return seed ^= seed << 5;
+}
+
+static uint32_t get(RSFrame *s, unsigned reg, unsigned w)
+{
+    if (w == 1 && reg >= 4) return (s->r[reg-4] >> 8) & 255;
+    return s->r[reg] & rs_mask(w);
+}
+
+static void set(RSFrame *s, unsigned reg, unsigned w, uint32_t value)
+{
+    if (w == 1 && reg >= 4) {
+        s->r[reg-4] = (s->r[reg-4] & ~0xff00u) | ((value & 255) << 8);
+    } else s->r[reg] = (s->r[reg] & ~rs_mask(w)) | (value & rs_mask(w));
+}
+
+static uint32_t address(RSFrame *s, const RSOp *op)
+{
+    uint32_t d = op->disp;
+    if (op->base < 8) d += s->r[op->base];
+    if (op->index < 8) d += s->r[op->index] << op->scale;
+    return op->mode & RS_AS32 ? d : d & 65535;
+}
+
+static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
+{
+    const RSPlan *p = &b->plan;
+    for (;;) {
+        unsigned index[RS_MAX_OPS] = {0};
+        for (unsigned i = 0; i < p->nmem; i++) {
+            unsigned j = p->memory[i];
+            uint32_t addr = address(s, &b->op[j]);
+            RSWindow win = s->window[i];
+            if (addr - win.first > win.span) return;
+            index[j] = i;
+        }
+        ++s->iterations;
+        s->taken = 0;
+        for (unsigned i = 0; i < p->count; i++) {
+            const RSOp *o = &b->op[i];
+            unsigned k = o->kind, w = o->width, sw = rs_src_width(o);
+            if (k >= RS_JMP) {
+                bool take = true;
+                unsigned aw = o->mode & RS_AS32 ? 4 : 2;
+                unsigned cx = get(s, RS_CX, aw);
+                if (k == RS_JCC) take = rs_condition(o->cc, *f);
+                if (k == RS_JCXZ) take = !cx;
+                if (k == RS_LOOP) {
+                    set(s, RS_CX, aw, cx - 1);
+                    take = cx != 1 && (o->cc == 2 || !!(f->low & RS_ZF) == o->cc);
+                }
+                s->budget -= take ? rs_branch_cost(o) : o->cycles;
+                if (i == p->count - 1) s->taken = take;
+                else if (take) {
+                    unsigned bytes = o->imm;
+                    while (bytes) { ++i; assert(i < p->count); bytes -= b->op[i].len; }
+                }
+                continue;
+            }
+            assert(s->budget > 0);
+            s->budget -= o->cycles;
+            uint32_t x = 0, y = 0, v;
+            uint8_t *m = NULL;
+            if (rs_memory(o)) m = (uint8_t *)(s->window[index[i]].bias + address(s, o));
+            if (o->dst == RS_MEM) memcpy(&x, m, w);
+            else x = get(s, o->dst, w);
+            if (o->src < 8) y = get(s, o->src, sw);
+            else if (o->src == RS_MEM) memcpy(&y, m, sw);
+            else if (o->src == RS_IMM) y = o->imm;
+            if (k == RS_LEA) v = address(s, o);
+            else if (k == RS_MOVSX) v = rs_sext(y, sw);
+            else if (k == RS_XCHG) { v = y; set(s, o->src, w, x); }
+            else if (k == RS_CMOV) v = rs_condition(o->cc, *f) ? y : x;
+            else if (k == RS_SET) v = rs_condition(o->cc, *f);
+            else if (rs_is_shift(k)) v = rs_shift(o, x, y, f);
+            else v = rs_alu(k, w, x, y, f);
+            if (k == RS_TEST || k == RS_CMP) continue;
+            if (o->dst == RS_MEM) memcpy(m, &v, w);
+            else set(s, o->dst, w, v);
+        }
+        if (!s->taken || !p->loop || s->budget < p->minimum) return;
+    }
+}
+
+static unsigned lowered, ram, vm_runs, guards, loops, instructions;
+static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
+{
+    RSNative fn = rs_host_publish(code->words, code->bytes);
+    assert(fn);
+    lowered++;
+    ram += !!b->plan.nmem;
+    loops += b->plan.loop;
+    instructions += b->plan.count;
+    for (int n = 0; n < 5; ++n) {
+        uint8_t reference[320], actual[320];
+        for (unsigned i = 0; i < sizeof(reference); ++i) actual[i] = reference[i] = next();
+        RSFrame s = { .budget = b->plan.minimum + (n == 0 ? 0 : next() % 2400) };
+        for (unsigned i = 0; i < 8; ++i)
+            s.r[i] = n == 1 ? 0 : n == 2 ? UINT32_MAX : next();
+        RSFlags f = {next() & 255, next() & 0x800};
+        s.carry = f.low & 1;
+        s.zero_value = !(f.low & RS_ZF);
+        for (unsigned i = 0; i < b->plan.nmem; i++) {
+            unsigned addr = address(&s, &b->op[b->plan.memory[i]]);
+            unsigned off = next() % 64;
+            if (addr < off) off = addr;
+            unsigned first = addr - off;
+            s.window[i] = rs_window((uintptr_t)actual - first, first, n == 4 ? 0 : 245);
+        }
+        RSFrame t = s;
+        for (unsigned i = 0; i < b->plan.nmem; i++)
+            t.window[i].bias = (uintptr_t)reference - t.window[i].first;
+        RSFlags want = f;
+        oracle(b, &t, &want);
+        if (!t.iterations) ++guards;
+        if (vm && !b->plan.nmem && n == 3) {
+            assert(rs_vm_run(vm, code->words, code->bytes, &s, offsetof(RSFrame, window)));
+            ++vm_runs;
+        } else fn(&s);
+        RSFlags got = s.iterations ? rs_trace_flags(b, &s, f) : f;
+        if (memcmp(t.r, s.r, sizeof(s.r)) || memcmp(actual, reference, sizeof(actual)) ||
+            s.iterations != t.iterations || (s.iterations && s.taken != t.taken) ||
+            t.budget != s.budget || want.low != got.low || want.ov != got.ov) {
+            fprintf(stderr,"Mismatch on block %u case %d, seed %x, count %d writer %d mode %d\n",
+                    lowered,n,seed,b->plan.count,b->plan.writer,b->mode);
+            for (unsigned i = 0; i < b->plan.count; i++) {
+                const RSOp *o = &b->op[i];
+                fprintf(stderr,"%u kind %u w%u %u,%u imm %x cc%u disp %x\n",
+                        i,o->kind,o->width,o->dst,o->src,o->imm,o->cc,o->disp);
+            }
+            for (unsigned i = 0; i < 8; i++) if (t.r[i] != s.r[i])
+                fprintf(stderr,"r%u expected %x got %x\n",i,t.r[i],s.r[i]);
+            fprintf(stderr,"flags %x/%x ov %x/%x budget %d/%d iter %u/%u taken %u/%u\n",
+                    want.low,got.low,want.ov,got.ov,t.budget,s.budget,t.iterations,s.iterations,t.taken,s.taken);
+            exit(1);
+        }
+    }
+}
+
+static void generate(RSBlock *b)
+{
+    *b = (RSBlock){0};
+    b->mode = next() & 3;
+    b->count = 6 + next() % (RS_MAX_OPS - 5);
+    int skip = next() % (b->count - 4);
+    bool memory = next() & 1;
+    for (unsigned i = 0; i < b->count; ++i) {
+        unsigned w = 1u << (next() % 3);
+        unsigned kind = next() % RS_PUSH;
+        if (kind == RS_IMUL || kind == RS_RCL || kind == RS_RCR) kind = RS_ADD;
+        if (i + 2 == b->count) kind = next() % (RS_NEG + 1);
+        RSOp o = { .kind = kind, .width = w, .src = next() % 8, .dst = next() % 8,
+                   .mode = b->mode, .cycles = 2 + next() % 8, .len = 1,
+                   .base = RS_NONE, .index = RS_NONE, .cc = 2 + next() % 6 };
+        if ((kind <= RS_TEST || kind == RS_MOV) && next() % 3 == 0) {
+            o.src = RS_IMM;
+            o.imm = next() & rs_mask(w);
+        }
+        if (kind == RS_LEA || (memory && next() % 3 == 0)) {
+            if (kind == RS_LEA) o.src = RS_NONE;
+            else if (kind <= RS_TEST || kind == RS_MOV || kind == RS_XCHG ||
+                     kind == RS_INC || kind == RS_DEC || kind == RS_SET) {
+                if (next() % 2 || kind >= RS_INC) o.dst = RS_MEM;
+                else o.src = RS_MEM;
+            }
+            o.base = next() % 4 ? RS_DI : RS_NONE;
+            if (next() & 1) { o.index = RS_SI; o.scale = next() % 4; }
+            o.disp = (next() & 1) ? next() : next() % 31 - 15;
+        }
+        if (kind == RS_BSWAP) o.width = 4;
+        if (kind == RS_CMP || kind == RS_TEST) o.cycles = 2;
+        if (kind == RS_MOVSX || kind == RS_MOVZX) {
+            o.width = 2u << (next() & 1);
+            o.extra = next() & 1 ? 1 : 2;
+            if (memory && next() & 1) o.src = RS_MEM;
+        }
+        if (rs_is_shift(kind)) { o.src = RS_IMM; o.imm = next() & 31; }
+        if (kind == RS_SET) o.width = 1;
+        if ((int)i == skip) {
+            o.kind = RS_JCC;
+            o.imm = 1 + next() % (b->count - i - 3);
+            o.cycles = 2;
+            o.src = o.dst = RS_NONE;
+        }
+        if (i + 1 == b->count) {
+            o.kind = RS_JMP + next() % 4;
+            if (o.kind == RS_LOOP) o.cc = next() % 3;
+            o.imm = next() % 6 ? 0u - b->count : 2;
+            o.src = o.dst = RS_NONE;
+            o.cycles = o.kind == RS_JCC ? 2 : 4;
+        }
+        b->op[i] = o;
+    }
+}
+
+int main(int argc, char **argv)
+{
+    unsigned count = 40000;
+    bool hv = false;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--vm")) hv = true;
+        else count = (unsigned)strtoul(argv[i], NULL, 10);
+    }
+    assert(rs_host_can_compile());
+    RSVirtual *vm = hv ? rs_vm_create() : NULL;
+    if (hv) assert(rs_vm_attach(vm, true));
+    RSBlock block;
+    RSCode code;
+    const uint8_t sample[] = { 0x01,0xd0, 0xd1,0xc0, 0x13,0xf0, 0x49, 0x75,0xf7 };
+    for (int m = 0; m < 4; m++) {
+        rs_decode_block(&block, sample, sizeof(sample), m);
+        assert(rs_lower(&block, &code) && block.plan.loop && block.plan.writer == 4);
+        test(&block, &code, vm);
+    }
+    const uint8_t crossing[] = {0x89,0xc7, 0x89,0x15, 0x49, 0x75,0xf9};
+    rs_decode_block(&block, crossing, sizeof(crossing), 0);
+    assert(!rs_lower(&block, &code)); // address depends on a prior write
+    for (unsigned i = 0; i < count; i++) {
+        generate(&block);
+        if (rs_lower(&block, &code)) test(&block, &code, vm);
+    }
+    printf("%u blocks (%u instructions), %u frames, %u loops, %u memory, "
+           "%u rejected entries, HVF %u TSO %u, arena generation %u\n",
+           lowered,instructions,lowered*5,loops,ram,guards,vm_runs,
+           rs_vm_has_tso(vm),rs_host_generation());
+    assert(lowered > count / 3);
+    if (count >= 40000) assert(loops && guards && ram && rs_host_generation() > 1);
+    if (vm) { assert(vm_runs); rs_vm_destroy(vm); }
+    return 0;
+}

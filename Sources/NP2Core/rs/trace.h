@@ -1,0 +1,52 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#ifndef NP2A_RS_TRACE_H
+#define NP2A_RS_TRACE_H
+#include "block.h"
+#include "integer.h"
+
+// The same frame is passed to all generated code. The prefix ending at
+// window is the complete serialization format for register-only vCPUs.
+// No return PCs, pointers or caller-saved state cross that boundary.
+typedef struct {
+    uintptr_t bias;
+    uint32_t first, span;     // (offset - first) <= span for the full width
+} RSWindow;
+
+// The displacement in Arm address generation is 64-bit. A range
+// straddling the 32-bit wrap must be split at the wrap, even when both
+// pages of guest RAM are accessible.
+static inline RSWindow rs_window(uintptr_t bias, uint32_t first, uint32_t span)
+{
+    if (span > UINT32_MAX - first) span = UINT32_MAX - first;
+    return (RSWindow){bias, first, span};
+}
+
+typedef struct {
+    uint32_t r[8];
+    int32_t budget;
+    uint32_t carry, zero_value, lhs, rhs, carry_in, taken, iterations;
+    RSWindow window[RS_MAX_MEMORY];
+    uint64_t saved[RS_MAX_MEMORY]; // host x19-x26 only in direct RAM traces
+} RSFrame;
+
+typedef struct {
+    uint32_t words[RS_HOST_MAX_CODE / 4];
+    unsigned bytes;
+} RSCode;
+
+// Returns false if any effect cannot be proven restartable. Only a
+// successful lowering may be published. The caller checks the code
+// bytes, CS limit and budget again on every entry.
+void rs_decode_block(RSBlock *, const uint8_t *, unsigned size, unsigned mode);
+bool rs_lower(RSBlock *, RSCode *);
+static inline RSFlags rs_trace_flags(const RSBlock *b, const RSFrame *s, RSFlags f)
+{
+    if (b->plan.writer) {
+        const RSOp *op = b->op + b->plan.writer - 1;
+        if (op->kind == RS_ADC || op->kind == RS_SBB) f.low = s->carry_in;
+        else if (op->kind == RS_INC || op->kind == RS_DEC) f.low = s->carry;
+        rs_alu(op->kind, op->width, s->lhs, s->rhs, &f);
+    }
+    return f;
+}
+#endif

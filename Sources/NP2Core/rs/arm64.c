@@ -1,0 +1,350 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// AArch64 code generator for the bounded RS integer IR. Never accepts
+// machine words or branch displacements from guest code. No calls out,
+// no stack, no embedded RAM pointers, no access to Apple's reserved x18.
+#include "lower.h"
+
+enum {
+    frame = 0,  // x0; w1..w8 always hold full x86 GPRs
+    budget = 9, carry = 10, zero = 11, a = 12, b = 13, r = 14, iterations = 15,
+    lhs = 16, rhs = 17, first_pointer = 19, zr = 31,
+    EQ = 0, NE = 1, CS = 2, CC = 3, HI = 8, GE = 10
+};
+enum { capacity = RS_HOST_MAX_CODE / 4 };
+typedef struct {
+    uint32_t *words;
+    unsigned n;
+    bool failed;
+} Emit;
+_Static_assert(sizeof(RSFrame) <= RS_HOST_MAX_FRAME, "frame does not fit");
+_Static_assert(offsetof(RSFrame, window) == 64, "check frame layout");
+_Static_assert(first_pointer + RS_MAX_MEMORY <= 29, "reserved register");
+#define SLOT(field) ((unsigned)offsetof(RSFrame, field))
+
+static unsigned put(Emit *e, uint32_t word)
+{
+    if (e->n >= capacity) { e->failed = true; return 0; }
+    e->words[e->n] = word;
+    return e->n++;
+}
+
+static void bind(Emit *e, unsigned fixup, unsigned target)
+{
+    if (e->failed || fixup >= e->n || target > e->n) { e->failed = true; return; }
+    // All branch lengths are bounded by the 8 KiB output buffer.
+    uint32_t *p = e->words + fixup;
+    int d = (int)target - (int)fixup;
+    if (*p == 0x14000000) *p |= (unsigned)d & 0x03ffffff;
+    else *p |= ((unsigned)d & 0x7ffff) << 5;
+}
+
+static void pair(Emit *e, bool store, unsigned offset, unsigned t, unsigned t2)
+{
+    put(e, (store ? 0x29000000 : 0x29400000) | (offset / 4 << 15) | (t2 << 10) | t);
+}
+
+static void access_reg(Emit *e, bool store, unsigned w, unsigned reg, unsigned base, unsigned off)
+{
+    uint32_t op = w == 1 ? 0x39000000 : w == 2 ? 0x79000000 :
+                  w == 4 ? 0xb9000000 : 0xf9000000;
+    put(e, op | (!store << 22) | (off / w << 10) | (base << 5) | reg);
+}
+
+static void imm(Emit *e, unsigned d, uint32_t v)
+{
+    if ((v >> 16) == 65535) {
+        put(e, 0x12800000 | ((~v & 65535) << 5) | d); // movn
+    } else {
+        put(e, 0x52800000 | ((v & 65535) << 5) | d);
+        if (v >> 16) put(e, 0x72a00000 | ((v >> 16) << 5) | d);
+    }
+}
+
+static void mov(Emit *e, unsigned d, unsigned source)
+{
+    if (d != source) put(e, 0x2a0003e0 | (source << 16) | d);
+}
+
+static void add(Emit *e, unsigned d, unsigned s, int delta)
+{
+    unsigned v = delta < 0 ? (unsigned)-delta : (unsigned)delta;
+    if (!v) { mov(e, d, s); return; }
+    if (v > 4095) { e->failed = true; return; }
+    put(e, (delta < 0 ? 0x51000000 : 0x11000000) | (v << 10) | (s << 5) | d);
+}
+
+static void extract(Emit *e, unsigned d, unsigned s, unsigned bit, unsigned bits, bool sign)
+{
+    if (bits == 32) { mov(e, d, s); return; }
+    put(e, (sign ? 0x13000000 : 0x53000000) | (bit << 16) |
+           ((bit + bits - 1) << 10) | (s << 5) | d);
+}
+
+static void insert(Emit *e, unsigned d, unsigned s, unsigned bit, unsigned bits)
+{
+    if (bits == 32) { mov(e, d, s); return; }
+    put(e, 0x33000000 | (((32 - bit) & 31) << 16) | ((bits - 1) << 10) | (s << 5) | d);
+}
+
+static unsigned read_reg(Emit *e, unsigned temp, unsigned reg, unsigned w)
+{
+    if (w == 4) return reg + 1;
+    bool high = w == 1 && reg >= 4;
+    extract(e, temp, (high ? reg - 4 : reg) + 1, high ? 8 : 0, w * 8, false);
+    return temp;
+}
+
+static void write_reg(Emit *e, unsigned reg, unsigned w, unsigned src)
+{
+    bool high = w == 1 && reg >= 4;
+    insert(e, (high ? reg - 4 : reg) + 1, src, high ? 8 : 0, w * 8);
+}
+
+static void op2(Emit *e, uint32_t opcode, unsigned dst, unsigned x, unsigned y)
+{
+    put(e, opcode | (y << 16) | (x << 5) | dst);
+}
+
+static void cset(Emit *e, unsigned d, unsigned cond)
+{
+    put(e, 0x1a9f07e0 | ((cond ^ 1) << 12) | d);
+}
+
+static void address(Emit *e, const RSOp *o)
+{
+    if (o->base == RS_NONE) imm(e, a, o->disp);
+    else if (o->disp <= 4095 || o->disp >= 0xfffff001)
+        add(e, a, o->base + 1, (int32_t)o->disp);
+    else {
+        imm(e, a, o->disp);
+        op2(e, 0x0b000000, a, o->base + 1, a);
+    }
+    if (o->index != RS_NONE) op2(e, 0x0b000000 | (o->scale << 10), a, a, o->index + 1);
+    if (!(o->mode & RS_AS32)) extract(e, a, a, 0, 16, false);
+}
+
+static unsigned guard(Emit *e, const RSOp *o, unsigned i)
+{
+    unsigned offset = SLOT(window) + i * sizeof(RSWindow);
+    unsigned p = first_pointer + i;
+    pair(e, false, offset + 8, b, r);
+    address(e, o);
+    op2(e, 0x4b000000, b, a, b); // unsigned delta, wraps below first
+    op2(e, 0x6b000000, zr, b, r);
+    unsigned fail = put(e, 0x54000000 | HI);
+    access_reg(e, false, 8, p, frame, offset);
+    op2(e, 0x8b000000, p, p, a); // x(a) is zero extended
+    return fail;
+}
+
+// Return a register and whether nonzero denotes true. Z is represented
+// by the last truncated result. Branches on Z need no flag packing.
+static unsigned predicate(Emit *e, const RSOp *o, bool *nz)
+{
+    unsigned aw = o->mode & RS_AS32 ? 4 : 2;
+    if (o->kind == RS_JCXZ || o->kind == RS_LOOP) {
+        *nz = o->kind == RS_LOOP;
+        unsigned count = RS_CX + 1;
+        if (*nz) {
+            add(e, a, count, -1);
+            write_reg(e, RS_CX, aw, a);
+        }
+        count = read_reg(e, a, RS_CX, aw);
+        if (o->kind == RS_LOOP && o->cc != 2) {
+            put(e, 0x7100001f | (zero << 5));
+            op2(e, 0x1a800000 | ((o->cc ? EQ : NE) << 12), a, count, zr);
+            return a;
+        }
+        return count;
+    }
+    *nz = (o->cc & 1) != 0;
+    if (o->cc < 4) { *nz = !*nz; return carry; }
+    if (o->cc < 6) return zero;
+    // JA/JBE: !CF && !ZF. Select 0 if C, zero_value otherwise.
+    put(e, 0x7100001f | (carry << 5));
+    op2(e, 0x1a800000 | (EQ << 12), r, zero, zr);
+    return r;
+}
+
+static unsigned conditional(Emit *e, const RSOp *o, bool when)
+{
+    bool nz;
+    unsigned test = predicate(e, o, &nz);
+    return put(e, (nz == when ? 0x35000000 : 0x34000000) | test);
+}
+
+static unsigned shift(Emit *e, const RSOp *o, unsigned x, unsigned need)
+{
+    unsigned n = o->imm, bits = o->width * 8;
+    if (!n) return x;
+    if (o->kind <= RS_ROR) {
+        // Repeat sub-word operands inside a 32-bit word before EXTR.
+        if (bits == 8) insert(e, x, x, 8, 8);
+        if (bits <= 16) insert(e, x, x, 16, 16);
+        unsigned rotation = o->kind == RS_ROL ? 32 - n : n;
+        op2(e, 0x13800000 | (rotation << 10), r, x, x);
+        if (need & NEED_C) extract(e, carry, r, o->kind == RS_ROL ? 0 : bits - 1, 1, false);
+    } else if (o->kind == RS_SHL || o->kind == RS_SAL) {
+        if (need & NEED_C) {
+            if (n > bits) mov(e, carry, zr);
+            else extract(e, carry, x, bits - n, 1, false);
+        }
+        put(e, 0x53000000 | ((32 - n) << 16) | ((31 - n) << 10) | (x << 5) | r);
+    } else {
+        bool sign = o->kind == RS_SAR;
+        if (sign && bits < 32) extract(e, x, x, 0, bits, true);
+        if (need & NEED_C) extract(e, carry, x, n - 1, 1, false);
+        extract(e, r, x, n, 32 - n, sign);
+    }
+    return r;
+}
+
+static unsigned arithmetic(Emit *e, const RSOp *o, unsigned x, unsigned y, unsigned need)
+{
+    unsigned k = o->kind;
+    bool sub = k == RS_SUB || k == RS_SBB || k == RS_CMP || k == RS_NEG;
+    bool with_carry = k == RS_ADC || k == RS_SBB;
+    bool flags = (need & NEED_C) && o->width == 4;
+    if (k == RS_NEG) { y = x; x = zr; }
+    if (with_carry && o->width == 4) {
+        if (sub) op2(e, 0x6b000000, zr, zr, carry); // C = !borrow
+        else put(e, 0x7100041f | (carry << 5)); // cmp carry, #1
+        op2(e, (sub ? 0x5a000000 : 0x1a000000) | (flags << 29), r, x, y);
+    } else {
+        if (with_carry) {
+            op2(e, 0x0b000000, b, y, carry);
+            y = b;
+        }
+        op2(e, (sub ? 0x4b000000 : 0x0b000000) | (flags << 29), r, x, y);
+    }
+    if (flags) cset(e, carry, sub ? CC : CS);
+    else if (need & NEED_C) extract(e, carry, r, o->width * 8, 1, false);
+    return r;
+}
+
+static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot, unsigned ptr)
+{
+    unsigned k = o->kind, w = o->width, sw = rs_src_width(o);
+    unsigned x = zr, y = zr, value = r;
+    if (k != RS_MOV && k != RS_MOVSX && k != RS_MOVZX && k != RS_LEA && k != RS_SET) {
+        if (o->dst == RS_MEM) { access_reg(e, false, w, a, ptr, 0); x = a; }
+        else x = read_reg(e, a, o->dst, w);
+    }
+    if (o->src == RS_MEM) { access_reg(e, false, sw, b, ptr, 0); y = b; }
+    else if (o->src < 8) y = read_reg(e, b, o->src, sw);
+    else if (o->src == RS_IMM && o->imm && !rs_is_shift(k)) {
+        imm(e, b, o->imm);
+        y = b;
+    }
+    if (snapshot) {
+        mov(e, lhs, x);
+        mov(e, rhs, y);
+        if (k == RS_ADC || k == RS_SBB) access_reg(e, true, 4, carry, frame, SLOT(carry_in));
+    }
+    switch (k) {
+    case RS_MOV: case RS_MOVZX: value = y; break;
+    case RS_MOVSX: extract(e, r, y, 0, sw * 8, true); break;
+    case RS_LEA: address(e, o); value = a; break;
+    case RS_XCHG:
+        mov(e, r, y);
+        write_reg(e, o->src, w, x);
+        break;
+    case RS_BSWAP: put(e, 0x5ac00800 | (x << 5) | r); break;
+    case RS_NOT: put(e, 0x2a2003e0 | (x << 16) | r); break;
+    case RS_INC: case RS_DEC: add(e, r, x, k == RS_INC ? 1 : -1); break;
+    case RS_CMOV: case RS_SET: {
+        bool nz;
+        unsigned test = predicate(e, o, &nz);
+        put(e, 0x7100001f | (test << 5));
+        if (k == RS_SET) cset(e, r, nz ? NE : EQ);
+        else op2(e, 0x1a800000 | ((nz ? NE : EQ) << 12), r, y, x);
+        break;
+    }
+    case RS_AND: case RS_OR: case RS_XOR: case RS_TEST:
+        op2(e, k == RS_XOR ? 0x4a000000 : k == RS_OR ? 0x2a000000 : 0x0a000000, r, x, y);
+        if (need & NEED_C) mov(e, carry, zr);
+        break;
+    default:
+        value = rs_is_shift(k) ? shift(e, o, x, need) : arithmetic(e, o, x, y, need);
+        break;
+    }
+    if (need & NEED_Z) extract(e, zero, value, 0, w * 8, false);
+    if (k == RS_TEST || k == RS_CMP) return;
+    if (o->dst == RS_MEM) access_reg(e, true, w, value, ptr, 0);
+    else write_reg(e, o->dst, w, value);
+}
+
+bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
+{
+    Emit storage = { .words = out->words };
+    Emit *e = &storage;
+    const RSPlan *p = &block->plan;
+    const RSOp *last = &block->op[p->count - 1];
+    unsigned fail[RS_MAX_MEMORY];
+    for (unsigned i = 0; i < 8; i += 2) pair(e, false, 4 * i, i + 1, i + 2);
+    for (unsigned i = 0; i < p->nmem; ++i)
+        access_reg(e, true, 8, first_pointer + i, frame, SLOT(saved) + 8 * i);
+    pair(e, false, SLOT(budget), budget, carry);
+    access_reg(e, false, 4, zero, frame, SLOT(zero_value));
+    mov(e, iterations, zr);
+    // A guard may fail before the first arithmetic operation.
+    if (p->nmem && p->writer) { mov(e, lhs, zr); mov(e, rhs, zr); }
+
+    unsigned top = e->n, memory = 0;
+    for (unsigned i = 0; i < p->nmem; ++i)
+        fail[i] = guard(e, &block->op[p->memory[i]], i);
+    unsigned pending = 0, join = 0;
+    for (unsigned i = 0; i < p->count; ++i) {
+        if (join && i == join) { bind(e, pending, e->n); join = 0; }
+        const RSOp *op = &block->op[i];
+        if (i + 1 == p->count && op->kind >= RS_JMP) break;
+        if (flow->join[i]) {
+            join = flow->join[i];
+            if (flow->skip[i]) {
+                unsigned fall = conditional(e, op, false);
+                add(e, budget, budget, -flow->skip[i]);
+                pending = put(e, 0x14000000);
+                bind(e, fall, e->n);
+            } else pending = conditional(e, op, true);
+            continue;
+        }
+        lower_op(e, op, flow->need[i], p->writer == i + 1, first_pointer + memory);
+        if (rs_memory(op)) memory++;
+    }
+    if (join || memory != p->nmem) return false;
+    add(e, iterations, iterations, 1);
+    unsigned finished = 0;
+    if (last->kind >= RS_JMP) {
+        unsigned fall = 0;
+        if (last->kind != RS_JMP) fall = conditional(e, last, false);
+        add(e, budget, budget, -(int)(flow->cycles - last->cycles + rs_branch_cost(last)));
+        if (p->loop) {
+            put(e, 0x7100001f | (budget << 5) | ((unsigned)p->minimum << 10));
+            unsigned loop = put(e, 0x54000000 | GE);
+            bind(e, loop, top);
+        }
+        for (unsigned i = 0; i < p->nmem; ++i) bind(e, fail[i], e->n);
+        imm(e, a, 1);
+        if (fall) {
+            finished = put(e, 0x14000000);
+            bind(e, fall, e->n);
+        }
+    }
+    if (last->kind != RS_JMP) {
+        add(e, budget, budget, -(int)flow->cycles);
+        if (last->kind < RS_JMP)
+            for (unsigned i = 0; i < p->nmem; ++i) bind(e, fail[i], e->n);
+        mov(e, a, zr);
+    }
+    if (finished) bind(e, finished, e->n);
+    for (unsigned i = 0; i < 8; i += 2) pair(e, true, 4 * i, i + 1, i + 2);
+    pair(e, true, SLOT(budget), budget, carry);
+    if (p->writer) pair(e, true, SLOT(lhs), lhs, rhs);
+    pair(e, true, SLOT(taken), a, iterations);
+    for (unsigned i = 0; i < p->nmem; ++i)
+        access_reg(e, false, 8, first_pointer + i, frame, SLOT(saved) + 8 * i);
+    put(e, 0xd65f03c0); // ret, never a guest address
+    if (e->failed) return false;
+    out->bytes = e->n * 4;
+    return true;
+}
