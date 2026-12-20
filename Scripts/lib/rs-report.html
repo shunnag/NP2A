@@ -1,0 +1,206 @@
+<!doctype html>
+<!-- NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE). -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>NP2A-RS　処理時間を比較する</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f6f5;--ink:#152930;--sub:#526570;--paper:#fff;--line:#d9e3e0;--a:#537397;--b:#007568;--warn:#a1451a;--tag:#e3f4ef}
+@media(prefers-color-scheme:dark){:root{--bg:#10191b;--ink:#ecf5f4;--sub:#acbcbf;--paper:#172428;--line:#354548;--a:#90b9e2;--b:#62d9be;--warn:#ffb089;--tag:#13453b}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1060px;padding:40px 26px 60px;background:var(--bg);color:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;font-variant-numeric:tabular-nums}
+header,nav,.tools,.legend,.metric,.samples{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;align-items:flex-start}
+h1,h2,p{margin:0}
+h1{font-size:clamp(25px,5vw,36px);letter-spacing:-.035em;line-height:1.4}
+h2{font-size:21px}
+p,footer,#system,small{color:var(--sub)}
+#system{text-align:right;font-size:13px;white-space:pre-line}
+nav{gap:6px;margin:24px 0}
+button,select{appearance:none;font:inherit;font-size:14px;border-radius:9px;border:1px solid var(--line);background:var(--paper);color:inherit;cursor:pointer;padding:8px 12px}
+select{appearance:auto;width:100%;min-height:40px;padding-right:8px}
+button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+button:hover,select:hover{border-color:var(--b)}
+:focus-visible{outline:3px solid var(--a);outline-offset:3px}
+article{background:var(--paper);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+section,summary,.samples{padding:18px 24px}
+section{padding-top:23px}
+section p{max-width:53em;margin-top:6px;font-size:14px}
+.tools{margin-top:20px;align-items:flex-end;gap:16px}
+label{display:block;font-size:13px;font-weight:500;flex:1 1 190px}
+label select{display:block;margin-top:5px}
+#baseLabel::before,#targetLabel::before{content:"";display:inline-block;width:.66rem;height:.66rem;border-radius:2px;margin-right:6px;background:var(--a)}
+#targetLabel::before{background:var(--b)}
+.legend{justify-content:space-between;border-top:1px solid var(--line);padding:12px 24px;font-size:13px;color:var(--sub);background:var(--bg)}
+#summary{color:var(--ink);font-weight:550}
+details{border-top:1px solid var(--line)}
+summary{display:grid;align-items:center;grid-template-columns:minmax(132px,1fr) minmax(220px,2fr) 108px;gap:20px;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:focus-visible{outline-offset:-4px}
+summary:hover,details[open]{background:var(--bg)}
+.name{font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+.name small{display:block;font-weight:400;font-size:12px;letter-spacing:.02em;margin-top:3px}
+.metric{flex-wrap:nowrap;gap:8px}
+.track{flex:1;background:var(--line);height:9px;border-radius:3px}
+.bar{background:var(--a);display:block;height:100%;min-width:1px;border-radius:inherit}
+.metric+ .metric .bar{background:var(--b)}
+.value{text-align:right;white-space:nowrap;font:13px/1.65 ui-monospace,monospace;min-width:8.5ch}
+.better,.worse{text-align:right;font-size:18px;line-height:1.35;font-weight:650;color:var(--b)}
+.worse{color:var(--warn)}
+.change{display:block;font-size:12px;font-weight:500;margin-top:4px}
+.samples{display:block;padding-top:0;font-size:13px;overflow-wrap:anywhere;line-height:1.85}
+.samples strong{display:inline-block;min-width:9em}
+footer{padding:18px 0;overflow-wrap:anywhere;font-size:13px}
+.badge{font:bold 13px ui-monospace,monospace;letter-spacing:.1em;color:var(--b);display:inline-block;margin-bottom:6px}
+@media(max-width:670px){
+ body{padding:18px 12px}#system{text-align:left}section,summary,.samples,.legend{padding:14px}
+ summary{grid-template-columns:1fr auto;gap:9px}.chart{grid-column:1/-1;grid-row:2}
+ .tools{gap:10px}label{flex-basis:130px}.legend{gap:2px}nav{margin:17px 0}button{padding:6px 9px}
+ .name small{display:inline;margin-left:8px}.samples{padding-top:0}}
+@media print{body{max-width:100%;padding:0;color-scheme:light}nav{display:none}details{break-inside:avoid}summary{padding:8px 15px}.track{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<header>
+<div><span class="badge">NP2A-RS　/　PC-98</span><h1>処理時間を比較する</h1></div>
+<div id="system"></div>
+</header>
+<noscript>比較にはJavaScriptが必要です。数値は計測ディレクトリの各テキストでも確認できます。</noscript>
+<nav id="tabs" aria-label="試験を選択"></nav>
+<article>
+<section>
+<h2 id="title"></h2>
+<p id="about"></p>
+<div class="tools">
+<label><span id="baseLabel">基準</span><select id="base"></select></label>
+<label><span id="targetLabel">比較対象</span><select id="target"></select></label>
+<label>並び順<select id="sort"><option value="original">測定順</option><option value="fast">短縮の大きい順</option><option value="slow">増加の大きい順</option><option value="only">時間が増えた項目だけ</option></select></label>
+</div>
+</section>
+<div class="legend"><span id="summary" aria-live="polite"></span><span id="hint"></span></div>
+<div id="results"></div>
+</article>
+<footer>倍率は基準の中央値を比較対象の中央値で割った値です。各行の長い方の棒を100%として表示します。行を選ぶと個々の測定値を確認できます。共通の試行がない項目は除外します。結果の差が小さいときは測定ごとのばらつきも確認してください。<p id="note"></p></footer>
+<script type="application/json" id="data">REPORT_DATA</script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const report = JSON.parse(el("data").textContent);
+const h = report.host;
+const modes = {np2a:"従来コア",auto:"RS 自動",portable:"RS インタープリタ",tso:"Hypervisor・TSO",hvf:"Hypervisor・通常順序",
+  "dx-normal":"DOSBox-X・normal","dx-dynrec":"DOSBox-X・dynrec","qemu-tcg":"QEMU TCG","x86-loop":"Rosetta・ループのみ",turbo:"CPUブースト"};
+const sched = {serial:"逐次",batch:"一括",pool:"専用スレッド",parallel:"GCD",auto:"自動"};
+const names = {integer:"整数演算",ram:"RAMの読み書き",branch:"条件分岐",pixels:"画素演算",shuffle:"シャッフル",floating:"浮動小数点",
+  dot:"内積",table:"表の参照",sparse:"離れたメモリ",stream:"連続配列",graph:"分岐のあるループ",tree:"分岐の多いループ",fir:"FIRフィルタ",
+  median:"中央値フィルタ",limiter:"リミッター",mixed:"混合処理",overlay:"画面の重ね合わせ",score:"音楽再生",deflate:"圧縮",inflate:"展開",
+  freedos:"FreeDOS(98)・FD",elks:"ELKS",hdd:"FreeDOS(98)・IDE",scsi:"FreeDOS(98)・SCSI",idle:"割り込み待ち",retrace:"垂直同期の待機",
+  alu8:"8ビット演算",data:"データの読み書き",hma:"HMA",scan:"検索",compare:"比較",strings:"文字列操作",reverse:"逆方向転送",
+  overlap:"重なる領域の転送",stack:"スタック",scroll:"スクロール",readback:"画面の読み戻し",planes:"プレーン描画",full:"全面描画",
+  scatter:"分散した画素の更新",stripes:"縞模様",packed:"256色描画",vram32:"32ビットのVRAM転送",fm:"FM再生と割り込み待ち",
+  "pg-retrace":"ページング・垂直同期",x87:"x87", "x87-sum":"x87の級数計算",mmx:"MMX",sse2:"SSE2",
+  "pm-alu":"保護モード・演算","pm-data":"保護モード・読み書き","pm-copy":"保護モード・コピー","pm-high":"保護モード・拡張RAM",
+  "pm-scan":"保護モード・検索","pm-compare":"保護モード・比較","pg-alu":"ページング・演算","pg-data":"ページング・読み書き",
+  "pg-scan":"ページング・検索","pg-compare":"ページング・比較","pm-banks":"保護モード・バンク切替","real-int":"実モードの割り込み",
+  delay:"待ちループ","poll-dx":"ポートのポーリング",
+  "pg-copy":"ページング・コピー","pg-high":"ページング・拡張RAM",copy:"コピー",alu:"整数演算",tiles:"GRCGタイル書き込み",egc:"EGC",text:"文字表示"};
+const sections = {
+ core:["基本","同じフレーム数を進める","画面と音源を含むPC-9821の動作を、一時停止や実時間に合わせる待ちを入れずに測定しました。Fはフレーム数です。"],
+ video:["表示待ち","VRAMのウェイトを有効にする","画面同期、パレット、走査線などを有効にした条件です。基本の試験とは画面描画にかかる時間が変わります。"],
+ systems:["OS起動","ディスクからの起動","フロッピーディスクから起動し、2,200フレームで比較しています。IDEとSCSIは内容の一致だけを検証します。"],
+ loops:["演算","同じ計算を終えるまで","同じループを比較しています。QEMUはPC、DOSBox-XはPC-98です。Rosettaの計測範囲はMac上のループだけです。各環境の周辺機器や計測区間は異なります。"],
+ hvf:["TSO","直接実行とHypervisor","Arm64へ変換した処理を直接実行する場合と仮想CPUの中で実行する場合を比較します。対象外の処理はどちらでも直接実行します。"],
+ zlib:["圧縮と展開","zlib 1.4 の処理時間","32 KiBの合成入力です。flatはページングなし、userはCPL3、kernelとsuperはCPL0で書き込み保護がそれぞれ有効・無効です。検算の時間も含めます。"],
+ smp:["複数CPU","8件の仕事を分担する","仕事の総量は一定です。CPU数の効果は1 CPUを基準にします。Mac側の並列化の効果は同じCPU数の「逐次」と「自動」を比べてください。"],
+ pcm:["Linux/98","16プロセスで音声データを加工する","Linux/98上の処理区間を測定しました。ゲストのスケジューリングを含み、起動時間は除いています。"],
+ boost:["ブースト・ゲスト","ゲスト内の経過フレーム数","計算が完了するまでにPC-9821で進んだフレーム数です。Mac側の処理時間の変化は次の試験で確認できます。"],
+ "boost-host":["ブースト・Mac","Mac側の所要時間","CPUブーストの有無で同じ計算を終えるのにMacが費やした時間です。"],
+ app:["アプリ","再生中のプロセスCPU時間","署名済みアプリで1,800フレームを96 kHzで再生しました。PC-9801は両方とも同じCPUです。1回の再生中にアプリが消費したCPU時間です。"]
+};
+function modeText(name) {
+  if (!name.includes("/")) return modes[name] || name;
+  const [n,key] = name.split("/");
+  return n+" CPU・"+sched[key];
+}
+function node(parent,kind,text,cls) {
+  const e = document.createElement(kind);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  parent.append(e);
+  return e;
+}
+function mid(seq) {
+  const s = [...seq].sort((a,b)=>a-b);
+  return (s[(s.length-1)>>1]+s[s.length>>1])/2;
+}
+let key;
+function draw() {
+  const a=el("base").value, b=el("target").value;
+  const unit=key==="boost" ? "フレーム" : key==="app" ? "秒" : "ms";
+  const f=x=>x.toLocaleString("ja-JP",{maximumFractionDigits:key==="boost"?1:3});
+  const results=el("results");
+  results.replaceChildren();
+  const rows = Object.entries(report.pages[key]).filter(([,v])=>v[a] && v[b]).map(([name,v])=>{
+    const x=mid(v[a]), y=mid(v[b]);
+    return {name,v,x,y,ratio:x/y};
+  });
+  const sort=el("sort").value;
+  if(sort==="fast" || sort==="slow") rows.sort((l,r)=>(l.ratio-r.ratio)*(sort==="fast"?-1:1));
+  const list=sort==="only"?rows.filter(r=>r.ratio<1):rows;
+  el("summary").textContent = list.length+" / "+Object.keys(report.pages[key]).length+" 項目を表示";
+  el("hint").textContent = "中央値（"+unit+"）　短い方が良好";
+  for (const {name,v,x,y,ratio} of list) {
+    const d=node(results,"details"), s=node(d,"summary");
+    const [main,tail]=name.split(" / ");
+    const label=(main==="sparse" && (key==="core" || key==="video") ? "部分描画" : names[main]) || (key==="app"?names[tail]:null) || main;
+    const title=node(s,"div",label,"name");
+    if (label!==name) node(title,"small",name);
+    const chart=node(s,"div",undefined,"chart");
+    for(const [n,c] of [[x,a],[y,b]]) {
+      const metric=node(chart,"div",undefined,"metric");
+      metric.setAttribute("aria-label",modeText(c)+" "+f(n)+" "+unit);
+      const track=node(metric,"div",undefined,"track");
+      node(track,"span",undefined,"bar").style.width=100*n/Math.max(x,y)+"%";
+      node(metric,"span",f(n),"value");
+    }
+    const rate=node(s,"span",ratio.toFixed(ratio<0.1?3:2)+"×",ratio>=1?"better":"worse");
+    const delta=(y/x-1)*100;
+    node(rate,"span",Math.abs(delta)<.05?"同程度":Math.abs(delta).toFixed(1)+"% "+(delta>0?"増":"減"),"change");
+    const samples=node(d,"div",undefined,"samples");
+    for (const m of [a,b]) {
+      const row=node(samples,"div");
+      node(row,"strong",modeText(m)+" ");
+      node(row,"span",v[m].map(n=>n.toLocaleString("ja-JP",{maximumFractionDigits:6})).join(" ／ ")+" "+unit);
+    }
+  }
+  if (!list.length) node(results,"section",rows.length?"この組み合わせで時間が増えた項目はありません。":"共通する試験項目がありません。");
+}
+function choose(id) {
+  key=id;
+  for (const b of el("tabs").children) b.setAttribute("aria-pressed",String(b.dataset.key===id));
+  el("title").textContent=sections[id][1];
+  el("about").textContent=sections[id][2];
+  if(id==="app") el("about").textContent+=" 再生中の音声不足 "+h.audio.underruns+" 件、破棄 "+h.audio.droppedFrames+" フレーム、時刻の再同期 "+h.audio.resyncs+" 件。";
+  const keys=[...new Set(Object.values(report.pages[id]).flatMap(Object.keys))];
+  for(const c of ["base","target"]) {
+    el(c).replaceChildren();
+    for(const name of keys) el(c).add(new Option(modeText(name),name));
+  }
+  el("base").value=id==="hvf"?"auto":id==="pcm"?"1/auto":keys[0];
+  el("target").value=id==="hvf"?"tso":keys.includes("8/auto")?"8/auto":keys[0].includes("/")?keys[keys.length-1]:keys[1];
+  el("sort").selectedIndex=0;
+  draw();
+}
+el("system").textContent=h.host+"　"+h.cores+"コア　macOS "+h.macOS+"\n"+h.revision.slice(0,10)+(h.modified?"　未コミットの変更あり":"")+(h.options.quick?"　短縮試験":"");
+el("note").textContent="入力ログは生成時にSHA-256を照合しました。"+(h.appSHA256?"アプリの別計測ファイルは "+h.appSHA256+" です。":"");
+for(const id of Object.keys(report.pages)){
+  const button=node(el("tabs"),"button",sections[id][0]);
+  button.dataset.key=id;
+  button.onclick=()=>choose(id);
+}
+for(const id of ["base","target","sort"]) el(id).onchange=draw;
+choose(Object.keys(report.pages)[0]);
+</script>
+</body>
+</html>

@@ -91,6 +91,7 @@ def export(parts, work, *, fixes=FIXES):
         ))}
         paths.update(("Scripts/benchmark-core", "Scripts/benchmark-sound", "Scripts/test-core-vectors",
                       "Scripts/export-core-patch", "Scripts/test-core-patch",
+                      "Scripts/report-rs", "Scripts/lib/rs-report.html",
                       "Scripts/check-settings-map", "Scripts/patch-upstream", "Docs/settings-map.tsv", CONTRACT))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app"))
         if "settings" not in parts:
