@@ -1,36 +1,28 @@
-# NP2A
+# NP2A-RS
 
-<img src="images/np2a.png" align="right" width="96" height="96" alt="">
+[日本語](../README.md) · [Common controls](en/guide.md) · [Research notes (Japanese)](RS/README.md)
 
-[日本語](../README.md) · [User guide](en/guide.md) · [Build](en/build.md) · [Docs](README.md)
+**An experimental PC-9821 for Apple silicon, with one, two, four or eight processors.** RS implements an x86 execution engine and an Arm64 JIT. It shares the [NP2kai](https://github.com/AZO234/NP2kai) machine, peripherals, architectural state and selected instruction services. The PC-9801 keeps its V30 and 80286 cores.
 
-NP2A is a **PC-9801 and PC-9821 emulator for Mac** based on [NP2kai](https://github.com/AZO234/NP2kai).
-Switch between the two machines in the app. Each remembers its own disks and save states.
+## Try it on a Mac
 
-## Install
+From a local `NP2A-RS` checkout, use macOS 27.3 or later on Apple silicon, Xcode 27.3 and Python 3.
 
-Use a **Mac with Apple silicon and macOS 27.3 or later**. Download `NP2A-….zip` from the [latest release](https://github.com/shunnag/NP2A/releases/latest), unzip it and move `NP2A.app` to Applications.
+```sh
+git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit
+Scripts/build-mac --test
+Scripts/test-rs-lab --build-only --write-disk out/CPU-Lab.hdm
+open out/NP2A-RS.app
+```
 
-The official app uses ymfm-fix and [updates automatically](en/settings.md#software-update). Choose **NP2A → Check for Updates…** to check manually.
+1. In **Settings → Machine**, choose **PC-9821**, **RS (IA-32)**, **2 CPUs** and **Automatic (Arm64 JIT)**. Use the built-in BIOS with a PC-9801VX or VM compatibility model.
+2. Drop `CPU-Lab.hdm` on FDD1 and reset with **⌥⌘R**. Check the per-CPU results and the shared ticket count. Use a fresh filename to rebuild the disk.
+3. Try four or eight processors. **Started CPUs** counts the CPUs your guest has brought online. A single-threaded DOS guest normally starts just one.
 
-To use fmgen, follow the [step-by-step build and setup guide](en/fmgen.md). The fmgen edition is source-only and has no automatic updater.
+<img src="images/rs-lab.png" width="640" alt="Eight CPUs passing the CPU Lab test">
 
-## Boot your PC-98
+The execution backend can be changed while running. TSO is an optional experiment for translated loops inside an Arm VM. Keep Automatic for everyday use. The clock shown is a guest timing target. Reduce it if audio breaks up.
 
-NP2A can start with its built-in BIOS and Mac fonts. **No ROMs, operating systems or disk images are included.**
-Have a copy of your own bootable disk image ready.
+RS has a separate app ID and library. It does not auto-update. Use copies of your own disks. A saved machine includes its processor configuration. Keep experimental saves separate from your [mainline NP2A](https://github.com/shunnag/NP2A/tree/main) saves.
 
-1. NP2A starts in PC-9821 mode. For a PC-9801, choose **Machine → Machine Mode**.
-2. Drop a bootable floppy image on **FDD1** in the toolbar or open a bootable hard disk image with **⌘O**.
-3. Choose **Machine → Reset…** (**⌥⌘R**) to boot from the disk.
-
-Press **⇧⌘M** to return the mouse to the Mac. **Help → NP2A Help** (⇧⌘/) also covers the basics offline.
-
-[Disks and ROMs](en/disks.md) · [Modes and settings](en/settings.md) · [FM synthesis](en/sound.md) · [MIDI and SoundFonts](en/midi.md)
-
-## Acknowledgements and licence
-
-The [NP2A version](en/build.md#reading-the-version) credits the Neko Project II base, the [NP21/W](https://github.com/SimK98/np21w) revision and the date of the NP2kai snapshot.
-
-Code written for NP2A is covered by the [MIT licence](../LICENSE).
-See the [third-party notices](../THIRD-PARTY-NOTICES.md) for the included components and optional SoundFont.
+[Guest systems](RS/smp.md) · [Measurements](RS/results.md) · [Tests](RS/tests.md) · [Porting](RS/port.md) · [MIT licence](../LICENSE) · [Third-party notices](../THIRD-PARTY-NOTICES.md)

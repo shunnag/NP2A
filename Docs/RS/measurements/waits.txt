@@ -1,0 +1,77 @@
+waitProbe0
+ports portable: 131072 CPU/RAM snapshots match, 0 native runs
+ports auto: 131072 CPU/RAM snapshots match, 92949 native runs
+ports portable: 131072 CPU/RAM snapshots match, 0 native runs
+ports auto: 131072 CPU/RAM snapshots match, 93121 native runs
+pc9821   pg-retrace   OK     66000     113.46     115.84   0.979x
+pc9821   retrace      OK     66000     134.81     137.16   0.983x
+pc9821   idle         OK    360000     580.34     587.76   0.987x
+pc9821   fm           OK     72000     407.07     408.03   0.998x
+pc9821   overlay      OK     19800     466.34     458.53   1.017x
+pc9821   pm-copy      OK     19800     131.58     132.71   0.991x
+pc9821   scan         OK     39600     102.04     103.10   0.990x
+pc9821   pg-retrace   OK     66000      98.37     114.95   0.856x
+pc9821   idle         OK    360000     537.33     587.13   0.915x
+waitProbe1
+ports portable: 131072 CPU/RAM snapshots match, 0 native runs
+ports auto: 131072 CPU/RAM snapshots match, 93013 native runs
+pc9821   pg-retrace   OK     66000     113.29     107.38   1.055x
+pc9821   retrace      OK     66000     134.03     129.94   1.031x
+pc9821   idle         OK    240000     381.73     374.07   1.020x
+pc9821   fm           OK     48000     272.35     270.62   1.006x
+pc9821   overlay      OK     18000     424.00     422.36   1.004x
+pc9821   pg-retrace   OK     66000      98.66     107.44   0.918x
+pc9821   idle         OK    240000     357.44     380.62   0.939x
+waitProbe2
+ports portable: 131072 CPU/RAM snapshots match, 0 native runs
+ports auto: 131072 CPU/RAM snapshots match, 93079 native runs
+pc9821   pg-retrace   OK     66000     112.93     104.63   1.079x
+pc9821   retrace      OK     66000     134.17     129.32   1.038x
+pc9821   idle         OK    240000     381.79     373.30   1.023x
+pc9821   fm           OK     48000     271.90     271.90   1.000x
+pc9821   overlay      OK     18000     420.58     421.13   0.999x
+pc9821   pg-retrace   OK     66000      98.50     105.23   0.936x
+pc9821   idle         OK    240000     358.69     370.58   0.968x
+waitProbe3
+pg-retrace RS page 0 warm 1114112 cold
+pg-copy RS page 0 warm 2752512 cold
+pg-alu RS page 0 warm 65536 cold
+pg-data RS page 0 warm 196608 cold
+pg-high RS page 0 warm 2752512 cold
+ports portable: 131072 CPU/RAM snapshots match, 0 native runs
+ports auto: 131072 CPU/RAM snapshots match, 92961 native runs
+pc9821   pg-retrace   OK     66000     114.45     113.26   1.010x
+pc9821   retrace      OK     66000     133.84     133.17   1.005x
+pc9821   idle         OK    240000     379.75     377.47   1.006x
+pc9821   fm           OK     48000     268.91     269.65   0.997x
+pc9821   pm-copy      OK     15600     102.82     102.52   1.003x
+pc9821   pm-high      OK     15600     111.01     110.11   1.008x
+pc9821   pg-copy      OK     15600     106.89     106.00   1.008x
+pc9821   pg-high      OK     15600     106.69     106.29   1.004x
+pc9821   scan         OK     31200      79.64      78.98   1.008x
+pc9821   strings      OK     15600      58.85      58.59   1.004x
+pc9821   pg-retrace   OK     66000      98.08     112.58   0.871x
+pc9821   idle         OK    240000     356.41     377.83   0.943x
+waitPage1
+pg-retrace RS page 1114111 warm 1 cold
+pg-copy RS page 2752511 warm 1 cold
+pg-alu RS page 65535 warm 1 cold
+pg-data RS page 196607 warm 1 cold
+pg-high RS page 2752511 warm 1 cold
+ports portable: 131072 CPU/RAM snapshots match, 0 native runs
+ports auto: 131072 CPU/RAM snapshots match, 92949 native runs
+pc9821   pg-retrace   OK     95000     162.02     161.84   1.001x
+pc9821   pg-copy      OK     25200     172.13     171.88   1.001x
+pc9821   pg-high      OK     25200     174.91     173.55   1.008x
+pc9821   pg-scan      OK     25200      69.91      69.40   1.007x
+pc9821   pg-compare   OK     25200     152.52     150.57   1.013x
+pc9821   pg-data      OK       680      14.01      13.84   1.012x
+pc9821   pg-alu       OK       680      17.86      17.80   1.003x
+pc9821   mixed        OK       680      43.62      43.49   1.003x
+pc9821   pg-user-w    OK
+pc9821   pg-user-c    OK
+pc9821   pg-alias     OK
+pc9821   pg-remap     OK
+pc9821   pg-code      OK
+pc9821   pg-ram-end   OK
+pc9821   pm-cs        OK

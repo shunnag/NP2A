@@ -1,4 +1,9 @@
-# NP2A ドキュメント · Documentation
+# NP2A-RS ドキュメント · Documentation
+
+**このブランチの入口**　[RSの使い方](RS/README.md) · [コア](RS/core.md) · [複数CPU](RS/smp.md) · [計測結果](RS/results.md) · [再現手順](RS/tests.md) · [本流への移植](RS/port.md)
+
+以下は本流と共通の操作や開発資料です。このブランチのアプリ名、保存先、CPUの設定、ビルドと配布の扱いは [RSの手順](RS/README.md) を参照してください。
+For the experimental app, start with the [RS instructions](English.md). The shared guides below describe mainline app names and releases.
 
 [初めての方へ](../README.md) · [Getting started](English.md)
 

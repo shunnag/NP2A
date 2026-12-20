@@ -1,0 +1,31 @@
+Apple clang version 21.0.0 (clang-2100.5.3.3)
+zlib 1.4, level 6, 32 streams plus validation, 8x on PC-98
+deflate 32 KiB -> 11542 bytes, signature 79f98323, IA-32 program SHA-256 cca4806f4dfb0e8f1aef3468c8908cad00e467e799be98f5e865d3e34ffe3d9d
+inflate 32 KiB -> 11542 bytes, signature 5bbbf79e, IA-32 program SHA-256 27c25c1de2371947aab22a368db387f041ebec2b184a447aad59290d6c47386a
+QEMU emulator version 11.2.0
+DOSBox-X 2026.12.01, PC-98, Pentium 4, fixed 100000 cycles, turbo
+work      backend    frames   median_ms      vs NP2A
+deflate   np2a         1458    846.836 ms    1.000x
+  ms: 845.900 850.438 846.836 847.841 850.097 844.080 842.648
+deflate   auto         1458     50.759 ms   16.684x
+  ms: 49.355 50.759 51.055 51.033 50.291 49.681 50.802
+deflate   portable     1458   1452.318 ms    0.583x
+  ms: 1444.511 1440.138 1453.562 1449.536 1452.318 1452.384 1455.313
+deflate   qemu-tcg        -     63.162 ms       n/a
+  ms: 63.162 63.137 62.170 63.381 63.250 64.214 62.668
+deflate   dx-normal       -    676.189 ms       n/a
+  ms: 675.016 736.312 685.865 676.189 686.546 674.418 676.047
+deflate   dx-dynrec       -    151.344 ms       n/a
+  ms: 152.081 150.331 151.344 152.179 151.721 150.013 150.573
+inflate   np2a          243    142.324 ms    1.000x
+  ms: 142.269 142.324 142.068 143.400 141.436 143.044 144.626
+inflate   auto          243     10.145 ms   14.029x
+  ms: 10.408 10.117 10.061 10.145 10.341 10.290 9.982
+inflate   portable      243    239.011 ms    0.595x
+  ms: 236.497 239.144 243.051 239.478 237.563 239.011 239.000
+inflate   qemu-tcg        -      8.055 ms       n/a
+  ms: 7.980 8.087 8.055 8.017 8.143 8.253 7.958
+inflate   dx-normal       -    113.159 ms       n/a
+  ms: 116.381 112.385 112.528 113.229 109.655 113.159 113.611
+inflate   dx-dynrec       -     18.856 ms       n/a
+  ms: 18.856 18.708 19.358 18.972 19.050 18.827 18.786
