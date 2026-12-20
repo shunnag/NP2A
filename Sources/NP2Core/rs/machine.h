@@ -195,6 +195,7 @@ static inline void rs_set_if(bool on)
 bool rs_x87(const RSOp *, uint32_t pc);
 bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc);
 void rs_extended(const RSOp *);
+void rs_selector32(unsigned seg, bool pop);
 bool rs_xmm(const RSOp *, unsigned sub, bool prefix66);
 uint32_t rs_check_linear(unsigned, uint32_t, unsigned, bool write, bool flush);
 void rs_group15(const RSOp *, bool size_override);

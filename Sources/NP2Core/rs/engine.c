@@ -39,7 +39,10 @@ static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
     bool load = k == RS_POP || k == RS_RET || k == RS_POPF;
     if (o->extra == RS_STACK_FLAGS) {
         if (!rs_direct_flags()) return ASSIST;
-    } else if (load && o->extra && CPU_STAT_PM && !CPU_STAT_VM86) return ASSIST;
+    } else if (o->extra) {
+        if (load && CPU_STAT_PM && !CPU_STAT_VM86) return ASSIST;
+        if (w == 4 && rs_modern()) return ASSIST; // rs_selector32
+    }
     uint32_t sp = rs_get(RS_SP, sw);
     if (!load) sp = (sp - w) & rs_mask(sw);
     if (k == RS_CALL && ((next + o->imm) & rs_mask(w)) > CPU_STAT_CS_LIMIT)

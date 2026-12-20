@@ -223,6 +223,28 @@ restored:
     cmp word ptr fs:[4], 9
     jne failed
 
+    /* 66 POP DS consumes four bytes, but only a selector is read. */
+    inc word ptr fs:[0]
+    mov word ptr fs:[6], 0
+    mov word ptr ss:[0xfffe], 0x3100
+    mov sp, 0xfffe
+    .byte 0x66, 0x1f
+    cmp sp, 2
+    jne failed
+    mov sp, 0xf800
+    mov ax, ds
+    cmp ax, 0x3100
+    jne failed
+
+    /* A selector PUSH leaves the upper half of its slot alone. */
+    mov word ptr ss:[0xf7fe], 0x9f9a
+    .byte 0x66, 0x1e
+    cmp word ptr ss:[0xf7fe], 0x9f9a
+    jne failed
+    .byte 0x66, 0x07
+    cmp sp, 0xf800
+    jne failed
+
     /* The HimemX sequence. Load wide DS and ES, clear CR0.PE and
        reload real selectors. Keep the limit but update the base. */
     inc word ptr fs:[0]

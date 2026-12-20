@@ -21,6 +21,24 @@
     and eax, -13
     or eax, 0x80010000
     mov cr0, eax
+    /* A 32-bit selector PUSH/POP only accesses the first two bytes
+       of each slot. Leave the second page deliberately non-present. */
+    mov dword ptr [0x51190], 0
+    invlpg [0x64000]
+    mov esp, 0x64002
+    mov ebx, 0x404
+    .byte 0x1e  /* push ds */
+    cmp esp, 0x63ffe
+    jne failed
+    .byte 0x0f, 0xa1 /* pop fs */
+    mov ax, fs
+    cmp ax, 16
+    jne failed
+    cmp esp, 0x64002
+    jne failed
+    mov esp, 0x70000
+    mov dword ptr [0x51190], 0x64003
+    invlpg [0x64000]
     fninit
     fld1
     pcmpeqd xmm0, xmm0

@@ -9,6 +9,28 @@ extern uint32_t MEMCALL mem_string_loop(uint32_t, uint32_t, uint32_t, unsigned, 
 extern unsigned gdc_vsync_cycles(unsigned, unsigned, unsigned);
 extern unsigned rs_io_bus_clocks(void);
 
+// P6-style selector saves and restores use a four-byte slot but
+// touch just the low word. The unused half can be on a missing page.
+// Select the SP width using the *old* SS, before a possible POP SS.
+void rs_selector32(unsigned seg, bool pop)
+{
+    unsigned sw = CPU_STAT_SS32 ? 4 : 2;
+    uint32_t sp = rs_get(RS_SP, sw);
+    if (pop) {
+        CPU_WORKCLOCK(5);
+        CPU_SET_PREV_ESP();
+        uint16_t selector = cpu_vmemoryread_w(RS_SS, sp);
+        rs_put(RS_SP, sw, sp + 4);
+        LOAD_SEGREG(seg, selector);
+        CPU_CLEAR_PREV_ESP();
+    } else {
+        CPU_WORKCLOCK(3);
+        sp = (sp - 4) & rs_mask(sw);
+        cpu_vmemorywrite_w(RS_SS, sp, CPU_REGS_SREG(seg));
+        rs_put(RS_SP, sw, sp);
+    }
+}
+
 // Dispatch faulting segment loads at the architectural boundary. Using
 // the same return value for decoded and split opcodes keeps SS loads
 // out of the recursive single-step path in the instruction library.
@@ -114,6 +136,9 @@ static RSShadow service(const RSOp *op, bool step)
         insttable_1byte[CPU_INST_OP32][b]();
     } else if (b == 0x62 && rs_modern()) {
         bounds();
+    } else if (b < 0x20 && b != 0x0f && (b & 6) == 6 && CPU_INST_OP32 && rs_modern()) {
+        rs_selector32(b >> 3, b & 1);
+        if (b == 0x17) after = RS_AFTER_SS;
     } else if (b == 0x17 || b == 0x8e) {
         after = load_segment(b);
     } else if ((b == 0xfa || b == 0xfb) && rs_can_set_if()) {

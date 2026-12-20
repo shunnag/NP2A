@@ -268,6 +268,10 @@ void rs_extended(const RSOp *op)
         rs_rmw(op, sub);
         return;
     }
+    if ((sub & 0xf6) == 0xa0 && CPU_INST_OP32) {
+        rs_selector32(sub & 8 ? RS_GS : RS_FS, sub & 1);
+        return;
+    }
     if (sub == 0xae) { rs_group15(op, size_override()); return; }
     if (sub == 0x31) { rs_mp_timestamp(false); return; }
     if (sub == 0x01) {
