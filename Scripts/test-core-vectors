@@ -331,8 +331,11 @@ def main():
     parser.add_argument("--cpu", choices=DATA, action="append", help="v20 uses the V30 core for common instructions")
     parser.add_argument("--download", action="store_true", help="fetch missing test files from the pinned revisions")
     parser.add_argument("--report", type=Path, help="create a per-opcode TSV")
+    parser.add_argument("--rs", action="store_true", help="compare fully patched NP2A to RS")
     parser.add_argument("--strict", action="store_true", help="also fail on inherited hardware discrepancies")
     options = parser.parse_args()
+    if options.rs and not options.cpu:
+        options.cpu = ["80386"]
     if sys.byteorder != "little":
         parser.error("the vector test harness requires a little-endian Mac")
     if options.report and options.report.exists():
@@ -344,7 +347,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="np2a-vectors-") as tmp:
         directory = Path(tmp)
         sources = BENCH["TEST"] / "Vectors"
-        binaries = [BENCH["build"](directory / name, name == "before", False, sources)
+        binaries = [BENCH["build"](directory / name, name == "before" and not options.rs, False,
+                                    sources, rs=options.rs and name == "after")
                     for name in ("before", "after")]
         for cpu, data in paths.items():
             result, count = compare(cpu, data, binaries, directory / cpu)

@@ -120,13 +120,19 @@ def make_disk(name, directory):
     (directory / (name + ".hdm")).write_bytes(boot_image(name))
 
 
-def prepare_project(project, reference, *, sound_reference=False, baseline_through=0):
+def prepare_project(project, reference, *, sound_reference=False, baseline_through=0, rs=False):
     """Recreate the normal target list, including fixes shared by both builds."""
     project.mkdir()
     (project / "Vendor").symlink_to(ROOT / "Vendor")
     shutil.copytree(ROOT / "Sources", project / "Sources", symlinks=True)
     shutil.copytree(ROOT / "Tests/NP2KitTests", project / "Tests/NP2KitTests")
     manifest = (ROOT / "Package.swift").read_text()
+    # Always choose explicitly. The older perf/sound experiments require
+    # NP2kai's own dispatcher even when the working branch defaults to RS.
+    switch = 'let withRS = Context.environment["NP2A_RS"] != "0"'
+    if manifest.count(switch) != 1:
+        raise ValueError("Expected a single CPU selection in the manifest")
+    manifest = manifest.replace(switch, "let withRS = " + ("true" if rs else "false"))
     if reference or sound_reference:
         # Regenerate even files touched by both a fix and an optimisation.
         dest = project / "Patches/NP2kai"
@@ -164,9 +170,9 @@ def prepare_project(project, reference, *, sound_reference=False, baseline_throu
 
 
 def build(project, reference, address_sanitizer, harness=TEST, *, sound_reference=False,
-          baseline_through=0):
+          baseline_through=0, rs=False):
     manifest = prepare_project(project, reference, sound_reference=sound_reference,
-                               baseline_through=baseline_through)
+                               baseline_through=baseline_through, rs=rs)
     # No changes to the real package manifest or the two exported core tables.
     (project / "Bench").mkdir()
     shutil.copy2(harness / "main.c", project / "Bench")
@@ -326,6 +332,8 @@ def compare_suite(binaries, directory, options):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rs", action="store_true",
+                        help="compare optimised NP2A with RS, retaining the same machine and sound patches")
     parser.add_argument("--core", dest="cores", action="append", choices=CORES)
     parser.add_argument("--case", dest="cases", action="append",
                         choices=sorted(NP2A_CASES.keys() | DIAGNOSTICS.keys() | EXTRA_CASES))
@@ -353,6 +361,11 @@ def main():
     parser.add_argument("--multiplier", type=int, default=8, choices=range(1, 101), metavar="N")
     parser.add_argument("--rate", type=int, default=44100, choices=(11025, 22050, 44100, 48000, 88200, 96000))
     options = parser.parse_args()
+    if options.rs:
+        if options.baseline_through:
+            parser.error("--rs compares against the fully patched baseline")
+        if not options.cores:
+            options.cores = ["pc9821"]
     output = options.write_disk or options.write_cpu_check or options.write_video_check
     if output is not None:
         if options.write_disk:
@@ -394,10 +407,12 @@ def main():
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix="np2a-bench-") as temp:
         directory = Path(temp)
-        print("Building reference and optimised cores in temporary directories", flush=True)
+        print("Building NP2A and NP2A-RS" if options.rs else
+              "Building reference and optimised cores in temporary directories", flush=True)
         if options.baseline_through:
             print(f"Reference includes performance patches through {options.baseline_through:04d}", flush=True)
-        binaries = [build(directory / name, name == "before", options.asan,
+        binaries = [build(directory / name, name == "before" and not options.rs, options.asan,
+                          rs=options.rs and name == "after",
                           baseline_through=options.baseline_through) for name in ("before", "after")]
         compare_suite(binaries, directory, options)
 
