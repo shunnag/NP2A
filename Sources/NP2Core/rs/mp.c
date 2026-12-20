@@ -11,6 +11,7 @@
 #include <io/iocore.h>
 #include "runtime.h"
 #include "bits.h"
+#include "boost.h"
 #include <statsave.h>
 #include <i386c/ia32/interface.h>
 #include <pccore.h>
@@ -85,6 +86,7 @@ uint32_t rs_mp_online(void)
 void rs_mp_shutdown_reset(void)
 {
     rs_workers_stop();
+    rs_boost_reset();
     rs_mp_id = 0;
     rs_fabric_init(&bus, rs_mp_count);
     memset(rs_backedge, 0, sizeof(rs_backedge));

@@ -11,6 +11,7 @@
 #if defined(NP2A_RS)
 #include "../rs/runtime.h"
 #include "../rs/rs_mp.h"
+#include "../rs/boost.h"
 #endif
 
 #include <os/lock.h>
@@ -564,11 +565,12 @@ np2a_result np2a_rs_select(np2a_rs_backend mode)
 {
 #if defined(NP2A_RS)
 	_Static_assert((int)NP2A_RS_AUTOMATIC == RS_AUTO && (int)NP2A_RS_PORTABLE == RS_PORTABLE &&
-	    (int)NP2A_RS_VM_TSO == RS_VM_TSO && (int)NP2A_RS_VM_ARM == RS_VM_ARM, "RS backend ABI");
+	    (int)NP2A_RS_VM_TSO == RS_VM_TSO && (int)NP2A_RS_VM_ARM == RS_VM_ARM &&
+	    (int)NP2A_RS_TURBO == RS_TURBO, "RS backend ABI");
 	if (!np2a_initialized) {
 		return NP2A_ERROR_STATE;
 	}
-	if ((unsigned)mode > RS_VM_ARM) {
+	if ((unsigned)mode > RS_TURBO) {
 		return NP2A_ERROR_INVALID_ARGUMENT;
 	}
 	rs_select((unsigned)mode);
@@ -611,7 +613,9 @@ np2a_result np2a_rs_get_status(np2a_rs_status *out)
 			.starts = rs_mp_starts, .slices = rs_mp_slices, .ipis = rs_mp_ipis,
 			.batches = s->batches, .parallel = s->parallel, .jobs = s->jobs,
 			.conflicts = s->conflicts, .user_batches = s->user_batches,
-			.user_parallel = s->user_parallel, .peak = s->peak
+			.user_parallel = s->user_parallel, .peak = s->peak,
+			.boost = rs_boost.active ? 1u << rs_boost.target : 0,
+			.boost_saved = rs_boost.saved, .boost_limited = rs_boost.limited
 		};
 		return NP2A_OK;
 	}
@@ -735,6 +739,13 @@ void np2a_run_frame(void)
 	/* An exit() requested between frames (np2a_debug_io_out8). */
 	handle_exit_request();
 	s_msgbox_mark = np2a_msgbox_count;
+#if defined(NP2A_RS)
+	uint64_t start = 0;
+	if (rs_runtime.mode == RS_TURBO) {
+		start = np2a_clock_emulated_ns();
+		rs_turbo_begin();
+	}
+#endif
 	np2a_input_apply();
 	np2a_clock_frame_begin();
 	/* The MIDI ports follow the SoundFont setting and the boards' state
@@ -755,6 +766,9 @@ void np2a_run_frame(void)
 	clocks = np2a_clock_frame_end();
 	np2a_sound_drain(clocks);
 	np2a_sysmng_frame();
+#if defined(NP2A_RS)
+	if (rs_runtime.mode == RS_TURBO) rs_turbo_end(np2a_clock_emulated_ns() - start);
+#endif
 	s_frames++;
 	s_frames_since_reset++;
 	handle_exit_request();

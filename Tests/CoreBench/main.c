@@ -103,7 +103,8 @@ static int check_system(const np2a_core_api *api, bool dos, bool hard_disk,
  * updates active, without sleeping, on all paths. */
 static int fixed_work(const np2a_core_api *api, unsigned groups, int pixels, bool package)
 {
-	uint64_t start = 0;
+	uint64_t start = 0, guest_start = 0, samples = 0;
+	bool turbo = package && getenv("NP2A_TEST_BOOST");
 	unsigned first = 0;
 	if (groups < 1 || groups > 65534) return 2;
 	for (unsigned frame = 1; frame <= 4096 + 128 * groups; ++frame) {
@@ -113,6 +114,7 @@ static int fixed_work(const np2a_core_api *api, unsigned groups, int pixels, boo
 		for (size_t n; (n = api->audio_available()) != 0;) {
 			if (n > 8192) n = 8192;
 			if (api->audio_pull(pcm, n) != n) return 1;
+			samples += n;
 		}
 		uint32_t state[16];
 		CHECK(api->debug_read_memory(0x26000, state, sizeof(state)));
@@ -121,6 +123,9 @@ static int fixed_work(const np2a_core_api *api, unsigned groups, int pixels, boo
 		if (!start && done) {
 			if (done != 1) return 1;
 			first = frame;
+			if (turbo) CHECK(api->rs_select(NP2A_RS_TURBO));
+			guest_start = api->emulated_time_ns();
+			samples = 0;
 			start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
 		}
 		if (done != groups + 1 || state[2] != 0x9821) continue;
@@ -130,6 +135,9 @@ static int fixed_work(const np2a_core_api *api, unsigned groups, int pixels, boo
 			np2a_rs_status status;
 			CHECK(api->rs_get_status(&status));
 			unsigned n = status.processors;
+			if (turbo && (status.requested != NP2A_RS_TURBO || !status.boost)) return 1;
+			fprintf(stderr, "RS guest_ns=%llu pcm_frames=%llu\n",
+			        (unsigned long long)(api->emulated_time_ns() - guest_start), (unsigned long long)samples);
 			if (n < 1 || n > 8 || state[1] != n || status.online_mask != (1u << n) - 1) return 1;
 			if (state[4] == 8) n = 8;  /* A fixed set of eight results, independent of CPU count. */
 			printf("%u %llu", frame - first, (unsigned long long)(end - start));

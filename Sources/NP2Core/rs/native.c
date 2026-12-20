@@ -8,6 +8,7 @@
 #include "workers.h"
 #include "simd.h"
 #include "floating.h"
+#include "boost.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -25,7 +26,8 @@ void rs_frame_end(void)
 
 void rs_select(unsigned mode)
 {
-    if (mode != RS_AUTO) rs_workers_stop();
+    if (mode != RS_AUTO && mode != RS_TURBO) rs_workers_stop();
+    rs_boost_reset();
     rs_frame_end();
     if (vm) { rs_vm_destroy(vm); vm = NULL; }
     rs_runtime.mode = mode;
@@ -45,6 +47,22 @@ void rs_select(unsigned mode)
     }
 }
 
+static uint64_t frame_iterations;
+void rs_turbo_begin(void)
+{
+    if (!rs_runtime.jit || !rs_modern()) {
+        rs_boost_reset();
+        return;
+    }
+    frame_iterations = rs_runtime.iterations;
+    rs_boost_begin(rs_boost_time());
+}
+
+void rs_turbo_end(uint64_t duration)
+{
+    rs_boost_finish(rs_boost_time(), duration, rs_runtime.iterations - frame_iterations >= 64);
+}
+
 void rs_start(void)
 {
     const char *mode = getenv("NP2A_RS_ENGINE");
@@ -52,6 +70,7 @@ void rs_start(void)
     rs_runtime = (RSRuntime){.diagnostics = getenv("NP2A_RS_STATS") != NULL};
     rs_select(mode && !strcmp(mode, "portable") ? RS_PORTABLE :
               mode && !strcmp(mode, "tso") ? RS_VM_TSO :
+              mode && !strcmp(mode, "turbo") ? RS_TURBO :
               mode && !strcmp(mode, "hvf") ? RS_VM_ARM : RS_AUTO);
 }
 
@@ -62,6 +81,9 @@ void rs_stop(void)
     if (vm) { rs_vm_destroy(vm); vm = NULL; }
     if (rs_runtime.diagnostics) {
         RSRuntime s = rs_runtime;
+        if (s.mode == RS_TURBO)
+            fprintf(stderr, "RS boost_frames=%llu boost_high=%u boost_saved=%llu boost_limited=%llu\n",
+                    rs_boost.frames, 1u << rs_boost.high, rs_boost.saved, rs_boost.limited);
         if (rs_mp_count > 1)
             fprintf(stderr, "RS MP count=%u online=%u starts=%llu slices=%llu ipis=%llu\n",
                     rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
@@ -264,7 +286,10 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     }
     if ((unsigned)CPU_REMCLOCK < p->minimum + state.waits) return false;
     memcpy(state.r, CPU_STATSAVE.cpu_regs.reg, sizeof(state.r));
-    state.budget = CPU_REMCLOCK;
+    // Keep board waits and display timing in their original units.
+    bool boost = rs_boost.shift && !p->video;
+    int32_t budget = boost ? rs_boost_budget(rs_mp_id, CPU_REMCLOCK) : CPU_REMCLOCK;
+    state.budget = budget;
     if (p->bank) rs_simd_load(state.vectors, p->bank);
     if (p->floating) {
         state.guest_fpcr = rs_fp_jit_control(SSE_MXCSR, p->checked);
@@ -300,7 +325,10 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     memcpy(CPU_STATSAVE.cpu_regs.reg, state.r, sizeof(state.r));
     CPU_FLAGL = (uint8_t)f.low;
     CPU_OV = f.ov;
-    CPU_REMCLOCK = state.budget;
+    if (boost) {
+        CPU_REMCLOCK -= rs_boost_debit(rs_mp_id, budget - state.budget);
+        rs_boost_check();
+    } else CPU_REMCLOCK = state.budget;
     if (p->escape && state.taken == RS_ESCAPE) {
         CPU_PREV_EIP = pc + p->escape_pc;
         CPU_EIP = escape;

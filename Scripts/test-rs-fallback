@@ -43,7 +43,7 @@ def run(exe, disk, backend, jit, vm, tso):
         raise SystemExit(f"{exe.parent.name}/{backend}: unexpected result\n{result.stderr.decode()}")
     print(exe.parent.name, lines[0], flush=True)
     s = {k: int(n) for k, n in (pair.split("=") for pair in lines[0].split()[1:])}
-    expected = dict(mode=("auto", "portable", "tso", "hvf").index(backend), jit=jit, vm=vm, tso=tso)
+    expected = dict(mode=("auto", "portable", "tso", "hvf", "turbo").index(backend), jit=jit, vm=vm, tso=tso)
     if any(value is not None and s[key] != value for key, value in expected.items()):
         raise SystemExit(f"wrong backend, expected {expected}")
     if (not s["scalar"] or bool(s["runs"]) != jit or bool(s["compiled"]) != jit or
@@ -77,11 +77,12 @@ def main():
             (all_caps, "hvf", True, require, False),
             (jit, "tso", True, False, False),
             (none, "tso", False, False, False),
+            (none, "turbo", False, False, False),
             (none, "auto", False, False, False)
         ):
             if run(exe, disk, mode, compiled, vm, tso) != expected:
                 raise SystemExit(f"{exe.parent.name}/{mode}: traces differ")
-        print("All 7 paths match, including denied entitlements.")
+        print("All 8 paths match, including denied entitlements.")
 
 
 if __name__ == "__main__":

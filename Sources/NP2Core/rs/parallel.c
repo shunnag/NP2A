@@ -13,7 +13,10 @@
 #include "cache.h"
 #include "runtime.h"
 #include "trace.h"
+#include "boost.h"
 #include <stdlib.h>
+
+_Static_assert((int)RS_CPUS <= RS_BOOST_CPUS, "increase fractional counter storage");
 
 const RSBlock *rs_backedge[RS_CPUS];
 enum { SCHED_AUTO, SCHED_SERIAL, SCHED_BATCH, SCHED_POOL, SCHED_PARALLEL };
@@ -281,9 +284,13 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
         n < 2 || n > RS_CPUS || window < 4 * RS_QUANTUM || (CPU_ADRSMASK & 0xfffff) != 0xfffff) return 0;
     Job jobs[RS_CPUS];
     uint32_t generation = rs_host_generation();
+    unsigned shift = rs_boost.shift;
+    int32_t work[RS_CPUS];
     for (unsigned i = 0; i < n; ++i) {
         const RSParticipant *p = active + i;
-        if (p->ahead < 0 || !prepare(&jobs[i], p->id, p->cpu, rs_backedge[p->id], window - p->ahead) ||
+        if (p->ahead < 0 || p->ahead >= window) return 0;
+        work[i] = ((window - p->ahead) << shift) - (shift ? rs_boost.fraction[p->id] : 0);
+        if (!prepare(&jobs[i], p->id, p->cpu, rs_backedge[p->id], work[i]) ||
             generation != rs_host_generation()) return 0;
     }
     // Reject even read/read overlaps. A successful transaction is equivalent
@@ -305,13 +312,14 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
             }
         }
     }
-    bool parallel = run_jobs(jobs, n, window);
+    bool parallel = run_jobs(jobs, n, window << shift);
     int32_t first_exit = window + 1;
     for (unsigned i = 0; i < n; ++i) {
         const RSFrame *f = &jobs[i].frame;
         if (!f->iterations) return 0;
-        if (f->taken != RS_TAKEN || f->budget >= RS_QUANTUM) {
-            int32_t spent = window - f->budget;
+        if (f->taken != RS_TAKEN || f->budget >= (RS_QUANTUM << shift)) {
+            int32_t spent = shift ? active[i].ahead +
+                rs_boost_ticks(active[i].id, work[i] - f->budget) : window - f->budget;
             if (spent > window) spent = window;
             if (spent < first_exit) first_exit = spent;
         }
@@ -328,8 +336,12 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
         I386STAT *cpu = active[i].cpu;
         if (!cpu->cpu_stat.user_mode || !cpu->cpu_stat.paging) user = false;
         commit(&jobs[i], cpu);
-        active[i].ahead = window - jobs[i].frame.budget;
+        int32_t left = jobs[i].frame.budget;
+        active[i].ahead = shift ? active[i].ahead + rs_boost_debit(active[i].id, work[i] - left)
+                                : window - left;
     }
+    // Never change the ratio between commits of the same transaction.
+    if (shift) rs_boost_check();
     rs_runtime.user_batches += user;
     rs_runtime.user_parallel += user && parallel;
     rs_runtime.batches++;
@@ -339,5 +351,9 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
 
 int32_t rs_batch(RSParticipant *active, unsigned n, int32_t window)
 {
+    if (rs_boost.shift) {
+        int32_t limit = (4 * RS_QUANTUM << RS_BOOST_SHIFT) >> rs_boost.shift;
+        if (window > limit) window = limit;
+    }
     return attempt(active, n, window, true);
 }

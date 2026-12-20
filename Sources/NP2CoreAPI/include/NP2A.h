@@ -124,6 +124,13 @@
  *   with a SoundFont (CMMPU98, CMSMPUA, CMSMPUB): programs, controllers
  *   and the keys sounding. Builds without it load such files and ignore the
  *   sections; files without them load as before.
+ *
+ * NP2A-RS experimental interfaces
+ *
+ *   Version 5 adds the host backend selector and status. Version 6
+ *   includes SMP execution telemetry. Version 7 adds the optional
+ *   adaptive mode and extends status. Recompile clients together with
+ *   both cores. PC-9801 and non-RS builds expose no NP2A_FEATURE_RS.
  * ---------------------------------------------------------------------------
  */
 
@@ -163,7 +170,7 @@ extern "C" {
 #endif
 
 /** Version of this interface. Bumped on incompatible changes. */
-#define NP2A_API_VERSION 6
+#define NP2A_API_VERSION 7
 
 /** Result codes. Zero is success; all errors are negative. */
 typedef enum np2a_result {
@@ -1085,7 +1092,9 @@ typedef enum np2a_rs_backend {
 	NP2A_RS_AUTOMATIC = 0,
 	NP2A_RS_PORTABLE = 1,
 	NP2A_RS_VM_TSO = 2,
-	NP2A_RS_VM_ARM = 3
+	NP2A_RS_VM_ARM = 3,
+	/** Adaptive CPU boost. Alters guest instruction timing for the RS model. */
+	NP2A_RS_TURBO = 4
 } np2a_rs_backend;
 
 typedef struct np2a_rs_status {
@@ -1103,6 +1112,10 @@ typedef struct np2a_rs_status {
 	    sampled overlap of worker intervals with NP2A_RS_STATS set. */
 	uint64_t batches, parallel, jobs, conflicts, user_batches, user_parallel;
 	uint32_t peak;
+	/** Target ratio on eligible paths at the next frame (zero if inactive).
+	    Cumulative extra work and limited frames since reset or selection. */
+	uint32_t boost;
+	uint64_t boost_saved, boost_limited;
 } np2a_rs_status;
 
 /** Both return NP2A_ERROR_STATE for an inactive or non-RS core. */

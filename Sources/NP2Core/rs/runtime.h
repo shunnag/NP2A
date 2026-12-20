@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { RS_AUTO, RS_PORTABLE, RS_VM_TSO, RS_VM_ARM };
+enum { RS_AUTO, RS_PORTABLE, RS_VM_TSO, RS_VM_ARM, RS_TURBO };
 typedef struct {
     unsigned mode, peak;
     uint64_t spins, barriers, delays;
@@ -21,5 +21,7 @@ extern RSRuntime rs_runtime;
 void rs_start(void);
 void rs_select(unsigned mode);
 void rs_frame_end(void);
+void rs_turbo_begin(void);
+void rs_turbo_end(uint64_t duration);
 void rs_stop(void);
 #endif

@@ -60,7 +60,7 @@ def main():
     parser.add_argument("--keep-idle", action="store_true",
                         help="build a comparison kernel retaining init_idle after free_initmem")
     parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
-    parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
+    parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), action="append")
     parser.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], default=16, metavar="1..1747")
     parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), action="append")
     parser.add_argument("--schedulers", action="store_true", help="compare all five direct JIT scheduling modes")
@@ -103,6 +103,9 @@ def main():
                 check(ram, stats, n, len(trace)-1, mode, scheduler)
                 if scheduler in ("parallel", "pool") and n > 1 and args.multiplier == 16:
                     require(stats.get("user_parallel", 0), f"No ring 3 parallel work with {n} CPUs")
+                if mode == "turbo":
+                    require(stats.get("boost_saved", 0) > 0, "Adaptive boost did not run")
+                    continue  # This timing mode deliberately follows host load.
                 require(previous is None or previous == trace, f"{mode} {scheduler} vs {runs[0]}: frame mismatch")
                 previous = trace
         if args.write_disk:

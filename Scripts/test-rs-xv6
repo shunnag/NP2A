@@ -230,7 +230,7 @@ def main():
     parser.add_argument("--source", required=True, type=Path, help="pinned xv6-public zip from MIT PDOS")
     parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
     parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), action="append")
-    parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
+    parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), action="append")
     parser.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], default=8, metavar="1..1747")
     parser.add_argument("--write-disk", type=Path, help="also write a new read-only guest test image")
     parser.add_argument("--compute", type=int, choices=range(1, 129), metavar="1..128",
@@ -264,6 +264,9 @@ def main():
                 trace, ram, stats = S["boot"](exe, t, mode, n, disk, limit,
                                               args.multiplier, action="xv6", scheduler=policy)
                 check(ram, stats, n, mode, len(trace)-1, args.compute, policy)
+                if mode == "turbo":
+                    require(stats.get("boost_saved", 0) > 0, "Adaptive boost did not run")
+                    continue  # This timing mode deliberately follows host load.
                 require(previous is None or previous == trace, f"{mode} {policy} vs {runs[0]}: frame mismatch")
                 previous = trace
         if args.write_disk:

@@ -4,6 +4,7 @@
 #include "runtime.h"
 #include "cache.h"
 #include "rs_mp.h"
+#include "boost.h"
 
 _Static_assert(CPU_MEMWRITEMAX == RS_LOW_SIZE, "revisit the direct conventional RAM aperture");
 _Static_assert(CPU_SEGREG_NUM == 6, "check the real-mode frame");
@@ -65,7 +66,8 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
     RSChain x;
     RSFrame *s = &x.frame;
     memcpy(s->r, CPU_STATSAVE.cpu_regs.reg, sizeof(s->r));
-    s->budget = CPU_REMCLOCK;
+    int32_t budget = rs_boost.shift ? rs_boost_budget(rs_mp_id, CPU_REMCLOCK) : CPU_REMCLOCK;
+    s->budget = budget;
     RSFlags f = {CPU_FLAGL, CPU_OV};
     x.ram = flat ? flat_pages(path) : path == RS_V86 ? v86_pages() : mem;
     if (!x.ram) return false;
@@ -172,7 +174,10 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
     CPU_FLAG = (CPU_FLAG & ~(I_FLAG | D_FLAG)) | (flags & (I_FLAG | D_FLAG));
     CPU_FLAGL = (uint8_t)f.low;
     CPU_OV = f.ov;
-    CPU_REMCLOCK = s->budget;
+    if (rs_boost.shift) {
+        CPU_REMCLOCK -= rs_boost_debit(rs_mp_id, budget - s->budget);
+        rs_boost_check();
+    } else CPU_REMCLOCK = s->budget;
     CPU_PREV_EIP = prev;
     CPU_EIP = pc;
     rs_set_context(o, true);
