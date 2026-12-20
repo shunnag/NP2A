@@ -49,14 +49,25 @@
     pcmpestrm xmm3, xmm0, 0x70
     jo 1f
     jmp failed
-1:  pmovmskb ebx, xmm0
-    cmp ebx, 0x09
+1:  /* The baseline's PMOVMSKB needs a separate fix. Check every
+     * output byte directly, including the low bits of each lane. */
+    movdqu [ebp+32], xmm0
+    cmp dword ptr [ebp+32], 0xff0000ff
+    jne failed
+    mov ebx, [ebp+36]
+    or ebx, [ebp+40]
+    or ebx, [ebp+44]
     jne failed
     inc edi
     movdqa xmm0, xmm3
     pcmpistrm xmm0, xmm1, 0x4c
-    pmovmskb ebx, xmm0
-    cmp ebx, 0x16
+    movdqu [ebp+32], xmm0
+    cmp dword ptr [ebp+32], 0x00ffff00
+    jne failed
+    cmp dword ptr [ebp+36], 0xff
+    jne failed
+    mov ebx, [ebp+40]
+    or ebx, [ebp+44]
     jne failed
     inc edi
     pcmpistri xmm3, xmm3, 0x18
@@ -72,8 +83,12 @@
     pcmpestrm xmm5, xmm4, 0x47
     jz failed
     jno failed
-    pmovmskb ebx, xmm0
-    cmp ebx, 0xffff
+    movdqu [ebp+32], xmm0
+    mov ebx, [ebp+32]
+    and ebx, [ebp+36]
+    and ebx, [ebp+40]
+    and ebx, [ebp+44]
+    cmp ebx, -1
     jne failed
     inc edi
     pcmpestri xmm5, xmm4, 0x05
