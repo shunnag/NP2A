@@ -156,6 +156,12 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
             if (after > pc - address - w) after = (unsigned)(pc - address - w);
         }
     }
+    // Pin aligned legacy XMM operands to this address. If a later
+    // iteration moves the cursor, revalidate before executing it.
+    if (w == 16 && !o->rep && rs_modern()) {
+        if (linear & 15) return false;
+        before = after = 0;
+    }
     if (before > offset) before = offset;
     if (after > last - offset) after = last - offset;
     *win = rs_window((uintptr_t)ptr - offset, offset - before, before + after);

@@ -76,6 +76,8 @@ start:
 #include "timestamps.inc"
 #elif defined(FXPAGES)
 #include "fxpages.inc"
+#elif defined(GUARDS)
+#include "packed-guards.inc"
 #elif defined(FXSTATE)
 #include "fxstate.inc"
 #elif defined(PRECISION)

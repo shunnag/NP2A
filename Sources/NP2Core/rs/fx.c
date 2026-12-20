@@ -33,22 +33,15 @@ uint32_t rs_check_linear(unsigned seg, uint32_t offset, unsigned size, bool writ
     return d->u.seg.segbase + offset;
 }
 
-// A context fits in at most two pages. Resolve both before the first
-// write, even when the first physical page contains a paging structure.
-// Use the bus for cold, split, device and banked addresses. No transfer
-// reaches the software-owned trailer at offsets 464..511.
-typedef struct {
-    uint8_t *direct;
-    uint32_t first, second;
-    unsigned split;
-} FXMap;
-
-static FXMap prepare(uint32_t offset, bool write, bool simd)
+// A vector operand or FX image covers at most two pages. Resolve both
+// before the first write, even when the first physical page contains a
+// paging structure. Use the bus for split, device and banked addresses.
+RSOperand rs_prepare(uint32_t offset, unsigned n, unsigned alignment, bool write)
 {
-    unsigned seg = CPU_INST_SEGREG_INDEX, n = simd ? FX_BOTH : FX_X87;
+    unsigned seg = CPU_INST_SEGREG_INDEX;
     uint32_t addr = rs_check_linear(seg, offset, n, write, false);
-    if (addr & 15) { EXCEPTION(GP_EXCEPTION, 0); }
-    FXMap m = { .direct = rs_operand(seg, offset, n, write, false), .first = addr, .split = n };
+    if (addr & (alignment - 1)) { EXCEPTION(GP_EXCEPTION, 0); }
+    RSOperand m = { .direct = rs_operand(seg, offset, n, write, false), .first = addr, .split = n };
     if (!m.direct && CPU_STAT_PAGING) {
         int access = CPU_STAT_USER_MODE | (write ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
         m.first = laddr2paddr(addr, access);
@@ -58,21 +51,26 @@ static FXMap prepare(uint32_t offset, bool write, bool simd)
     return m;
 }
 
-static inline void transfer(FXMap m, uint8_t *image, unsigned pos, unsigned n, bool write)
+void rs_transfer(RSOperand m, uint8_t *image, unsigned pos, unsigned n, bool write)
 {
     if (m.direct) {
         if (write) memcpy(m.direct + pos, image + pos, n);
         else memcpy(image + pos, m.direct + pos, n);
         return;
     }
-    for (unsigned i = pos; i < pos + n; i += 4) {
+    for (unsigned i = pos; i < pos + n; ) {
         uint32_t phys = i < m.split ? m.first + i : m.second + (i - m.split);
-        unsigned w = pos + n - i == 2 ? 2 : 4;
+        unsigned left = pos + n - i;
+        if (i < m.split && left > m.split - i) left = m.split - i;
+        unsigned w = left >= 4 ? 4 : left >= 2 ? 2 : 1;
         if (!write) {
-            uint32_t x = w == 2 ? cpu_memoryread_w(phys) : cpu_memoryread_d(phys);
+            uint32_t x = w == 4 ? cpu_memoryread_d(phys)
+                       : w == 2 ? cpu_memoryread_w(phys) : cpu_memoryread(phys);
             rs_write(image + i, w, x);
-        } else if (w == 2) cpu_memorywrite_w(phys, (uint16_t)rs_read(image + i, 2));
-        else cpu_memorywrite_d(phys, rs_read(image + i, 4));
+        } else if (w == 4) cpu_memorywrite_d(phys, rs_read(image + i, 4));
+        else if (w == 2) cpu_memorywrite_w(phys, (uint16_t)rs_read(image + i, 2));
+        else cpu_memorywrite(phys, image[i]);
+        i += w;
     }
 }
 
@@ -87,7 +85,8 @@ static FP_TAG classify(const FP_REG *r)
 static void context(uint32_t offset, bool save)
 {
     bool simd = CPU_CR4 & CPU_CR4_OSFXSR;
-    FXMap m = prepare(offset, save, simd);
+    // No transfer reaches the software-owned trailer at offsets 464..511.
+    RSOperand m = rs_prepare(offset, simd ? FX_BOTH : FX_X87, 16, save);
     _Alignas(16) uint8_t image[FX_BOTH];
     if (save) {
         unsigned top = FPU_STAT_TOP, tag = 0;
@@ -108,9 +107,9 @@ static void context(uint32_t offset, bool save)
         for (unsigned i = 0; i < 8; i++)
             memcpy(image + 32 + 16*i, FPU_STAT.reg[(top + i) & 7].b, 10);
     }
-    transfer(m, image, 0, simd ? 32 : 24, save);
-    for (unsigned i = 0; i < 8; i++) transfer(m, image, 32 + 16*i, 10, save);
-    if (simd) transfer(m, image, FX_X87, 128, save);
+    rs_transfer(m, image, 0, simd ? 32 : 24, save);
+    for (unsigned i = 0; i < 8; i++) rs_transfer(m, image, 32 + 16*i, 10, save);
+    if (simd) rs_transfer(m, image, FX_X87, 128, save);
     if (save) return;
 
     // No architectural register changes until all reads and checks pass.

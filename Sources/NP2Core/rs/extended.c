@@ -5,6 +5,7 @@
 #include "machine.h"
 #include "bits.h"
 #include "rs_mp.h"
+#include "simd.h"
 #include <i386c/ia32/resolve.h>
 #include <pccore.h>
 
@@ -227,6 +228,33 @@ invalid:
     EXCEPTION(UD_EXCEPTION, 0);
 }
 
+// Decoded vectors can reach this point on a cold page, with an
+// invalid control bit, or through a split instruction fetch.
+static bool packed_access(const RSOp *op, unsigned sub)
+{
+    RSOp v = *op;
+    if (!rs_packed(&v, sub, rs_defaults())) return false;
+    unsigned m = rs_octet(), reg = (m >> 3) & 7, rm = m < 0xc0 ? RS_MEM : m & 7;
+    v.src = sub == 0x7f ? reg : rm;
+    v.dst = sub == 0x7f ? rm : reg;
+    uint32_t need = v.width == 16 ? CPU_FEATURE_SSE2 : CPU_FEATURE_MMX;
+    if (!(i386cpuid.cpu_feature & need) || (CPU_CR0 & CPU_CR0_EM) ||
+        (v.width == 16 && !(CPU_CR4 & CPU_CR4_OSFXSR))) { EXCEPTION(UD_EXCEPTION, 0); }
+    if (CPU_CR0 & CPU_CR0_TS) { EXCEPTION(NM_EXCEPTION, 0); }
+    CPU_WORKCLOCK(2);
+    if (m >= 0xc0) rs_simd_step(&v, NULL);
+    else {
+        uint8_t operand[16];
+        bool store = v.dst == RS_MEM;
+        unsigned align = v.width == 16 && !v.rep ? 16 : 1;
+        RSOperand mem = rs_prepare(rs_ea(m), v.width, align, store);
+        if (!store) rs_transfer(mem, operand, 0, v.width, false);
+        rs_simd_step(&v, operand);
+        if (store) rs_transfer(mem, operand, 0, v.width, true);
+    }
+    return true;
+}
+
 void rs_extended(const RSOp *op)
 {
     if (op->opcode == 0xc4) { vex_or_les(op); return; }
@@ -269,6 +297,7 @@ void rs_extended(const RSOp *op)
         rs_commit_flags(f);
         return;
     }
+    if (packed_access(op, sub)) return;
     // Preserve the machine's prefix precedence for shared instruction
     // helpers. We already fetched the secondary byte, so dispatch here.
     void (*fn)(void) = size_override() ? insttable_2byte660F_32[sub] : NULL;

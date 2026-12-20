@@ -278,6 +278,8 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         uint8_t *addr = NULL;
         if (rs_memory(o)) {
             uint32_t offset = rs_offset(o);
+            if (rs_modern() && w == 16 && !o->rep &&
+                ((CPU_STAT_SREGBASE(o->seg) + offset) & 15)) return ASSIST;
             if (!CPU_STAT_PM && CPU_STAT_SREGBASE(o->seg) + offset > CPU_MEMWRITEMAX - w)
                 return ASSIST;
             addr = rs_operand(o->seg, offset, w, rs_stores(o), false);

@@ -12,6 +12,7 @@ static inline bool rs_simd_ready(unsigned w)
     // and SSE2. Older personas use their own feature-gated handlers.
     uint32_t need = CPU_FEATURE_MMX | CPU_FEATURE_SSE | CPU_FEATURE_SSE2;
     return (w == 8 || w == 16) && (i386cpuid.cpu_feature & need) == need &&
+           (w == 8 || !rs_modern() || (CPU_CR4 & CPU_CR4_OSFXSR)) &&
            !(CPU_CR0 & (CPU_CR0_TS | CPU_CR0_EM));
 }
 

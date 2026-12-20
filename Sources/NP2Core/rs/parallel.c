@@ -105,7 +105,7 @@ static bool windows(Job *j, const RSBlock *b, const I386STAT *s, bool tail)
         if (o->base < 8) a += f->r[o->base];
         if (o->index < 8) a += f->r[o->index] << o->scale;
         unsigned w = o->width;
-        if (w != rs_src_width(o)) return false;
+        if (w != rs_src_width(o) || (w == 16 && !o->rep && (a & 15))) return false;
         uint8_t *ptr = borrow(j, &s->cpu_stat, a, w, rs_stores(o) ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
         if (!ptr || (i && (a ^ low) >= CPU_PAGE_SIZE)) return false;
         if (tail) {
@@ -163,7 +163,8 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
     memcpy(f->r, s->cpu_regs.reg, sizeof(f->r));
     if (p->bank) {
         uint32_t need = CPU_FEATURE_MMX | CPU_FEATURE_SSE | CPU_FEATURE_SSE2;
-        if ((i386cpuid.cpu_feature & need) != need || (s->cpu_sysregs.cr0 & (CPU_CR0_TS | CPU_CR0_EM))) return false;
+        if ((i386cpuid.cpu_feature & need) != need || !(s->cpu_sysregs.cr4 & CPU_CR4_OSFXSR) ||
+            (s->cpu_sysregs.cr0 & (CPU_CR0_TS | CPU_CR0_EM))) return false;
         memcpy(f->vectors, s->fpu_stat.xmm_reg, sizeof(f->vectors));
     }
     if (!windows(j, b, s, false)) return false;

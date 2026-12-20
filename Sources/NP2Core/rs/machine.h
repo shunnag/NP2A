@@ -192,6 +192,13 @@ bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc);
 void rs_extended(const RSOp *);
 uint32_t rs_check_linear(unsigned, uint32_t, unsigned, bool write, bool flush);
 void rs_group15(const RSOp *, bool size_override);
+typedef struct {
+    uint8_t *direct;
+    uint32_t first, second;
+    unsigned split;
+} RSOperand;
+RSOperand rs_prepare(uint32_t offset, unsigned size, unsigned alignment, bool write);
+void rs_transfer(RSOperand, uint8_t *image, unsigned pos, unsigned n, bool write);
 unsigned rs_octet(void);
 uint32_t rs_ea(unsigned modrm);
 void rs_rmw(const RSOp *, unsigned opcode);
