@@ -25,12 +25,13 @@ def run(cwd, *args, data=None, **variables):
     return result.stdout
 
 
-def unpack(work, patch):
+def unpack(work, patch, *, revision=BASE):
     tree = work / "source"
     tree.mkdir()
-    run(tree, "/usr/bin/tar", "-xf", "-", data=run(ROOT, "git", "archive", BASE))
+    run(tree, "/usr/bin/tar", "-xf", "-", data=run(ROOT, "git", "archive", revision))
     run(tree, "git", "init", "-q")
-    run(tree, "git", "apply", "--whitespace=nowarn", "-", data=patch)
+    if patch is not None:
+        run(tree, "git", "apply", "--whitespace=nowarn", "-", data=patch)
     vendor = tree / "Vendor"
     vendor.mkdir(exist_ok=True)
     for name in ("NP2kai", "NeiroKit", "ymfm-fix"):

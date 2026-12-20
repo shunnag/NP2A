@@ -48,7 +48,7 @@ def replace(data, old, new, n=1):
     return data.replace(old, new)
 
 
-def export(parts, work):
+def export(parts, work, *, fixes=FIXES):
     environment = {k: v for k, v in os.environ.items()
                    if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES")}
@@ -88,7 +88,7 @@ def export(parts, work):
         ))}
         paths.update(("Scripts/benchmark-core", "Scripts/test-core-vectors",
                       "Scripts/check-settings-map", "Scripts/patch-upstream", "Docs/settings-map.tsv"))
-        paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-app"))
+        paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app"))
         if "settings" not in parts:
             # Avoid adding an unused GUI preference to the headless
             # library. The stable app exhaustively switches on these keys.
@@ -135,8 +135,8 @@ def export(parts, work):
             names.update("Scripts/test-rs-" + t for t in tests.split())
             names.update("Tests/RS/" + t + ".c" for t in tests.split() if t != "simd")
             names.update("Tests/RS/" + s for s in extras.split())
-        for part in parts & FIXES.keys():
-            for number in FIXES[part]:
+        for part in parts & fixes.keys():
+            for number in fixes[part]:
                 prefix = f"Patches/NP2kai/{number:04}-"
                 found = [p for p in changed if p.startswith(prefix) and p.endswith(".patch")]
                 require(len(found) == 1, "Missing or ambiguous: " + prefix)

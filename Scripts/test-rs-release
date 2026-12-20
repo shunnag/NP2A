@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Compare the published PC-9821 with RS using the published test driver.
+Use local git objects and submodules only. No checkout or app data access.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from collections import Counter
+import os
+from pathlib import Path
+import runpy
+import shutil
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+RELEASE = "b2448c3c78c575c575dcab1819a5127b6370c34c"  # v0.86.104.260905.12
+T = runpy.run_path(str(ROOT / "Scripts/test-rs-export"))
+X, run, require = T["X"], T["run"], T["require"]
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+FIELDS = "frame ns size repaint resize samples pcm rgb cpu ram vram vdirty tdirty lines type".split()
+# The fixed profile makes even the raw differences a regression test.
+# Compare all columns again, without exclusions, on the three-fix build.
+DELTAS = {
+    **{"pg-user-" + n: (366, {"cpu": 195}) for n in "wrsc"},
+    "mixed reverse": (1, {"cpu": 41, "ram": 28}),
+    "pg-copy reverse": (1, {"ns": 2, "cpu": 31, "ram": 28}),
+    "hdd": (925, {"ns": 1062, "cpu": 1176, "ram": 1172, "low": 1}),
+    "scsi": (925, {"ns": 1051, "cpu": 1176, "ram": 974, "low": 1}),
+}
+
+
+def compare(name, before, after):
+    if name not in DELTAS:
+        if before != after:
+            for i, (a, b) in enumerate(zip(before, after), 1):
+                require(a == b, f"{name} record {i} differs\n{a!r}\n{b!r}")
+            raise SystemExit(f"{name} length differs")
+        return
+    counts = Counter()
+    start = None
+    require(len(before) == len(after), name + " frame count changed")
+    for i, (raw_a, raw_b) in enumerate(zip(before, after), 1):
+        if raw_a == raw_b:
+            continue
+        if start is None:
+            start = i
+        fields = FIELDS if i < len(before) else ["memory", "low", "ext", "disk", "sha256"]
+        a, b = raw_a.split(), raw_b.split()
+        require(len(a) == len(b) == len(fields), name + " unexpected record")
+        counts.update(k for k, x, y in zip(fields, a, b) if x != y)
+    result = f"{name} first difference {start} counts {dict(counts)}"
+    require((start, dict(counts)) == DELTAS[name], result + f" expected {DELTAS[name]}")
+    print(" ", result, flush=True)
+
+
+def build(tmp):
+    # Both standalone and transfer tests must run against the pinned tree.
+    for module in ("NP2kai", "NeiroKit", "ymfm-fix"):
+        version = run(ROOT, "git", "rev-parse", f"{RELEASE}:Vendor/{module}")
+        require(version == run(ROOT / "Vendor" / module, "git", "rev-parse", "HEAD"),
+                "Different submodule for " + module)
+    tree = T["unpack"](tmp, None, revision=RELEASE)
+    old = runpy.run_path(str(tree / "Scripts/benchmark-core"))
+    print("Building v0.86.104.260905.12", flush=True)
+    release = old["build"](tmp / "release", False, False)
+    print("Building RS with the same test driver", flush=True)
+    rs = B["build"](tmp / "rs", False, False, old["TEST"], rs=True)
+    print("Building v0.86.104.260905.12 plus WAIT, timer and TSS map corrections", flush=True)
+    fixes = {"reference": (53, 60, 84)}
+    patch = X["export"](set(fixes), tmp, fixes=fixes)
+    run(tree, "git", "apply", "--whitespace=nowarn", "-", data=patch)
+    run(tree, "Scripts/patch-upstream", "--check")
+    fixed = old["build"](tmp / "fixed", False, False)
+    return old, release, rs, fixed
+
+
+def check(tmp, options):
+    old, release, rs, fixed = build(tmp)
+    cases = list(old["NP2A_CASES"]) + ["score", "video-check"]
+    options.systems = {}
+    for key, names in [("freedos", ["freedos"]), ("elks", ["elks"]), ("freedos_hdi", ["hdd", "scsi"])]:
+        disk = getattr(options, key)
+        if disk:
+            require(old["disk_hash"](disk) == old["SYSTEMS"][key], f"Wrong {key} image")
+            for name in names:
+                options.systems[name] = disk
+                cases.append(name)
+    core = "pc9821"
+    env = tmp / core
+    env.mkdir()
+    (env / "np2a.ini").write_text("[NP2A]\n")
+    if options.stress:
+        old["verify"]([release, rs], core, tmp, "internal", "stress", options.stress, options)
+        print(f"Stress OK ({old['STRESS_GROUPS'][core]} groups of {options.stress})", flush=True)
+    states = [tmp / f"{i}.np2s" for i in range(2)]
+    if options.repeat:
+        print("case          frames release_ms      RS_ms   speed", flush=True)
+    for name in cases:
+        if name in ("freedos", "elks"):
+            shutil.copyfile(options.systems[name], tmp / (name + ".hdm"))
+        elif name not in options.systems:
+            old["make_disk"](name, tmp)
+        frames = old["SYSTEM_FRAMES"].get(name, 560)
+        restore = name in {"mixed", "pg-copy"}
+        mode = "save" if restore else "check"
+        if name in DELTAS or restore:
+            def both(stage, length, files):
+                return [old["run"](binary, core, tmp, name, stage, length, options, state)
+                        for binary, state in zip((release, rs), files)]
+
+            compare(name, *both(mode, frames, states if restore else (None, None)))
+            if restore:
+                for state, direction in zip(states, (" forward", " reverse")):
+                    compare(name + direction, *both("resume", 48, [state, state]))
+                    state.unlink()
+        else:
+            old["verify"]([release, rs], core, tmp, name, mode, frames, options)
+        # Compare every byte including the status, guest RAM, emulated
+        # time, disk digest and both state directions on a common baseline.
+        old["verify"]([fixed, rs], core, tmp, name, mode, frames, options)
+        if options.repeat and name not in old["CHECK_ONLY"]:
+            result = old["measure"]([release, rs], core, tmp, name, options)
+            print(f"{name:13} {result}", flush=True)
+    print(f"OK {len(cases)} cases with the release driver, including both state directions")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--freedos", type=Path, help="FreeDOS(98) 20220123 2HD")
+    parser.add_argument("--freedos-hdi", type=Path, help="FreeDOS(98) 20220123 250 MB")
+    parser.add_argument("--elks", type=Path, help="ELKS 0.9.2 fd1232-pc98")
+    parser.add_argument("--stress", type=int, default=2000, help="release stress tests per group")
+    parser.add_argument("--repeat", type=int, default=0, help="time the release and RS in alternating pairs")
+    parser.add_argument("--frames", type=int, default=1200, help="base frames for timing only")
+    parser.add_argument("--show-samples", action="store_true")
+    parser.set_defaults(multiplier=8, rate=44100)
+    options = parser.parse_args()
+    if options.stress < 0 or options.repeat < 0 or options.frames < 1:
+        parser.error("invalid count")
+    for name in list(os.environ):
+        if name.startswith(("NP2A_RS_", "NP2A_TEST_")):
+            del os.environ[name]
+    os.environ.update(NP2A_FMGEN="0", NP2A_MIDI="1", NP2A_SB16="1")
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-release-") as tmp:
+        check(Path(tmp).resolve(), options)
+
+
+if __name__ == "__main__":
+    main()
