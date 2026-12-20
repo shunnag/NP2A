@@ -17,13 +17,15 @@ static bool real_supported(const RSOp *o, const RSProgress *prior)
         return true;
     }
     if (rs_is_shift(k))
-        return k >= RS_SHL && o->src == RS_IMM && o->imm == 1;
+        return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
+               o->src == RS_IMM && o->imm == 1;
     if (k == RS_FLAG) return o->opcode == 0xfc || o->opcode == 0xfd;
     if (k == RS_LSEG || k == RS_SSEG || k == RS_LFAR) return true;
     if (k == RS_PUSH)
         return o->width == 2 && (o->extra != RS_STACK_FLAGS ||
                (!prior->writer && !prior->direction));
     if (k == RS_POP) return o->width == 2 && o->dst != RS_SP;
+    if (k == RS_POPF) return o->width == 2;
     return k >= RS_CALL && k <= RS_JCXZ && !(o->mode & RS_OP32);
 }
 
@@ -71,7 +73,7 @@ static void assign_segment(Emit *e, RSProgress *out, unsigned seg, unsigned valu
 static void real_stack(Emit *e, const RSBlock *block, const RSOp *o,
                        SideExit *side, RSProgress *out)
 {
-    bool load = o->kind == RS_POP || o->kind == RS_RET;
+    bool load = o->kind == RS_POP || o->kind == RS_RET || o->kind == RS_POPF;
     unsigned sp = RS_SP + 1;
     add(e, a, sp, load ? 0 : -2);
     extract(e, a, a, 0, 16, false);
@@ -88,7 +90,8 @@ static void real_stack(Emit *e, const RSBlock *block, const RSOp *o,
             imm(e, b, o->imm + 2);
             op2(e, 0x0b000000, r, sp, b);
         } else {
-            if (o->extra) assign_segment(e, out, o->extra - 1, b);
+            if (o->kind == RS_POPF) mov(e, a, b); // restore on the host
+            else if (o->extra) assign_segment(e, out, o->extra - 1, b);
             else write_reg(e, o->dst, 2, b);
             add(e, r, sp, 2);
         }
@@ -116,7 +119,7 @@ static void real_op(Emit *e, const RSBlock *block, unsigned i, SideExit *side, R
     out->size += o->len;
     out->count++;
     if (k >= RS_JMP) return; // branch resolved after flags in the host
-    if (k == RS_PUSH || k == RS_POP || k == RS_CALL || k == RS_RET) {
+    if (k == RS_PUSH || k == RS_POP || k == RS_CALL || k == RS_RET || k == RS_POPF) {
         real_stack(e, block, o, side, out);
         return;
     }
@@ -146,7 +149,8 @@ static void real_op(Emit *e, const RSBlock *block, unsigned i, SideExit *side, R
     } else {
         bool flags = k <= RS_NEG || rs_is_shift(k);
         if (flags) out->writer = i + 1;
-        lower_op(e, o, flags ? NEED_C | NEED_Z : 0, flags, ptr, NULL, 0);
+        unsigned need = k == RS_ROL || k == RS_ROR ? NEED_C : NEED_C | NEED_Z;
+        lower_op(e, o, flags ? need : 0, flags, ptr, NULL, 0);
     }
 }
 
@@ -177,7 +181,9 @@ bool rs_lower_real(RSBlock *block, RSCode *out)
         clocks += o->cycles;
         if (o->kind >= RS_CALL) break;
     }
-    if (pos.count < 3) return false;
+    if (pos.count < 2) return false;
+    if (pos.count == 2 && block->op[1].kind != RS_RET && block->op[1].kind != RS_POPF)
+        return false;
     const RSOp *last = &block->op[pos.count - 1];
     add(e, budget, budget, -(int)clocks);
     imm(e, iterations, rs_pack(pos));

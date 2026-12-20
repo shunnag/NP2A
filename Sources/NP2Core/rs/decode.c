@@ -180,8 +180,8 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.extra = (b >> 3) + 1;
         x.cycles = b & 1 ? 5 : 3;
         break;
-    case 0x9c:
-        x.kind = RS_PUSH;
+    case 0x9c: case 0x9d:
+        x.kind = b == 0x9c ? RS_PUSH : RS_POPF;
         x.extra = RS_STACK_FLAGS;
         x.cycles = 3;
         break;

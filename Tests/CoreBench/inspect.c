@@ -1063,7 +1063,7 @@ __attribute__((visibility("default"))) void probe_ia32_hot(int samples)
 			memcpy(p, c + 1, c[0]);
 			p += c[0];
 		}
-		switch (i % 6) {
+		switch (i % 9) {
 		case 0: *p++ = 0xe8; *p++ = 1; *p++ = 0; *p++ = 0x42; break;
 		case 1: {
 			UINT16 target = (UINT16)(CPU_EIP + (p - start) + 6);
@@ -1083,6 +1083,18 @@ __attribute__((visibility("default"))) void probe_ia32_hot(int samples)
 		case 4: /* read from video memory only after a precise exit */
 			*p++ = 0xba; *p++ = 0x00; *p++ = 0xa8; *p++ = 0x8e; *p++ = 0xc2;
 			*p++ = 0x26; *p++ = 0xa1; *p++ = 0x44; *p++ = 0;
+			break;
+		case 5: /* restore arbitrary flags, including single step and IF */
+			*p++ = 0x68; *p++ = random_word(); *p++ = random_word();
+			*p++ = 0x9d; *p++ = 0x40;
+			break;
+		case 6:
+			*p++ = 0x66; *p++ = 0x9c; *p++ = 0xfc;
+			*p++ = 0x66; *p++ = 0x9d; *p++ = 0x41;
+			break;
+		case 7: /* rotate changes carry and overflow, preserving ZF */
+			*p++ = 0xd1; *p++ = 0xc8;
+			*p++ = 0x0f; *p++ = 0x94; *p++ = 0xc4;
 			break;
 		default:
 			*p++ = i & 8 ? 0x70 + (i & 15) : 0xe0 + ((i >> 1) & 3);

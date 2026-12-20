@@ -61,6 +61,7 @@ bool rs_real_execute(const RSBlock *b, uint32_t pc)
     }
     CPU_EIP = next;
     rs_set_context(o, true);
+    if (o->kind == RS_POPF) rs_finish_popf(o->width, s->taken);
     rs_runtime.runs++;
     rs_runtime.iterations++;
     return true;

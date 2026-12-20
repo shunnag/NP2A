@@ -105,6 +105,21 @@ static inline uint8_t *rs_operand(unsigned seg, uint32_t offset, unsigned width,
     return mem + addr;
 }
 
+// Real-mode POPF/POPFD is a scheduling boundary, even when IF did not
+// change. Return all unused clocks to the scheduler after committing the
+// CPU model's flag mask and the new single-step state.
+static inline void rs_finish_popf(unsigned w, uint32_t value)
+{
+    uint32_t mask = I_FLAG | IOPL_FLAG;
+    if (w == 4) {
+        const uint32_t clear = RF_FLAG | VIF_FLAG | VIP_FLAG;
+        mask |= clear;
+        value &= ~clear;
+    }
+    set_eflags(value, mask);
+    IRQCHECKTERM();
+}
+
 // Use the live, reset-time identity. A pending change in settings must
 // not change instruction semantics halfway through an emulated session.
 static inline bool rs_modern(void)

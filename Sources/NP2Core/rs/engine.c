@@ -23,16 +23,17 @@ typedef struct {
     uint32_t pc;
     int cycles;
     RSFlags f;
+    uint32_t restore;
 } RSRun;
 
-typedef enum { MORE, END, ASSIST, PROTECTION } Result;
+typedef enum { MORE, END, ASSIST, PROTECTION, RESTORE } Result;
 
 static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
                            const uint8_t *code, unsigned size)
 {
     unsigned w = o->width, sw = CPU_STAT_SS32 ? 4 : 2;
     unsigned k = o->kind;
-    bool load = k == RS_POP || k == RS_RET;
+    bool load = k == RS_POP || k == RS_RET || k == RS_POPF;
     if ((o->extra && CPU_STAT_PM) || (k == RS_POP && o->dst == RS_SP)) return ASSIST;
     uint32_t sp = rs_get(RS_SP, sw);
     if (!load) sp = (sp - w) & rs_mask(sw);
@@ -49,6 +50,9 @@ static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
             if (v > CPU_STAT_CS_LIMIT) return ASSIST;
             next = v;
             status = END;
+        } else if (k == RS_POPF) {
+            s->restore = v;
+            status = RESTORE;
         } else if (o->extra) {
             LOAD_SEGREG(o->extra - 1, (uint16_t)v);
         } else rs_put(o->dst, w, v);
@@ -240,7 +244,7 @@ static void execute(bool step)
         else if (rs_native(block, code, pc)) return;
     }
     unsigned n = step ? 1 : block->count;
-    RSRun run = {pc, 0, { CPU_FLAGL, CPU_OV }};
+    RSRun run = {pc, 0, { CPU_FLAGL, CPU_OV }, 0};
     unsigned mask = rs_ip_mask(mode);
     for (unsigned i = 0; i < n; ++i) {
         uint32_t prev = run.pc;
@@ -265,6 +269,7 @@ static void execute(bool step)
             rs_assist(op, step);
         } else {
             rs_set_context(op, true);
+            if (status == RESTORE) rs_finish_popf(op->width, run.restore);
             if (status == PROTECTION) { EXCEPTION(GP_EXCEPTION, 0); }
         }
         return;
