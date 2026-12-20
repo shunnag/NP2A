@@ -7,18 +7,38 @@
 _Static_assert(CPU_MEMWRITEMAX == RS_LOW_SIZE, "revisit the direct conventional RAM aperture");
 _Static_assert(CPU_SEGREG_NUM == 6, "check the real-mode frame");
 
+extern const void * MEMCALL cpu_rs_v86_tlb(void);
+
+static const void *v86_pages(void)
+{
+    if (!CPU_STAT_PM || !CPU_STAT_VM86 || !CPU_STAT_PAGING || CPU_STAT_CPL != 3 ||
+        CPU_STAT_USER_MODE != CPU_PAGE_USER_MODE || CPU_STAT_CS_LIMIT != 0xffff) return NULL;
+    // Reject any nonstandard cached descriptor. All subsequent segment
+    // loads in this backend are the V86 form, selector << 4, limit FFFF.
+    for (unsigned i = 0; i < 6; ++i) {
+        const descriptor_t *d = &CPU_STAT_SREG(i);
+        if (!SEG_IS_VALID(d) || SEG_IS_SYSTEM(d) || SEG_IS_32BIT(d) ||
+            SEG_IS_EXPANDDOWN_DATA(d) || d->u.seg.limit != 0xffff ||
+            !(d->flag & CPU_DESC_FLAG_READABLE) || !(d->flag & CPU_DESC_FLAG_WRITABLE) ||
+            d->u.seg.segbase != ((uint32_t)CPU_REGS_SREG(i) << 4)) return NULL;
+    }
+    return cpu_rs_v86_tlb();
+}
+
 #if defined(__clang__)
 __attribute__((no_sanitize("function")))
 #endif
-bool rs_real_execute(const RSBlock *b, uint32_t pc)
+bool rs_real_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
 {
-    if (CPU_STAT_PM || CPU_STAT_SS32 || CPU_STAT_CS_LIMIT < 0xffff) return false;
+    bool vm86 = b->plan.vm86;
+    if ((CPU_STAT_PM && !vm86) || CPU_STAT_SS32 || CPU_STAT_CS_LIMIT < 0xffff) return false;
     RSReal x;
     RSFrame *s = &x.frame;
     memcpy(s->r, CPU_STATSAVE.cpu_regs.reg, sizeof(s->r));
     s->budget = CPU_REMCLOCK;
     RSFlags f = {CPU_FLAGL, CPU_OV};
-    x.ram = mem;
+    x.ram = vm86 ? v86_pages() : mem;
+    if (!x.ram) return false;
     memcpy(x.selector, CPU_STATSAVE.cpu_regs.sreg, sizeof(x.selector));
     for (unsigned i = 0; i < 6; ++i) x.base[i] = CPU_STAT_SREGBASE(i);
 
@@ -35,6 +55,7 @@ bool rs_real_execute(const RSBlock *b, uint32_t pc)
         s->carry = f.low & RS_CF;
         s->zero_value = !(f.low & RS_ZF);
         x.pc = pc;
+        x.code = code;
         x.push_flags = ((flags | f.low | (f.ov ? O_FLAG : 0)) & ALL_FLAG) | 2;
         b->plan.native(&x);
         RSProgress stop = rs_unpack(s->iterations);
@@ -72,10 +93,9 @@ bool rs_real_execute(const RSBlock *b, uint32_t pc)
             break;
         uint32_t key = CS_BASE + pc;
         b = rs_slot(key);
-        if (!b->plan.real || b->tag != key || b->plan.generation != generation ||
+        if (!b->plan.real || b->plan.vm86 != vm86 || b->tag != key || b->plan.generation != generation ||
             !b->plan.native || s->budget < b->plan.minimum || b->size > 65536 - pc) break;
-        const uint8_t *code;
-        if (key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) code = mem + key;
+        if (!vm86 && key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) code = mem + key;
         else {
             unsigned available = 0;
             code = rs_fetch_window(pc, &available);

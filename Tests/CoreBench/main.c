@@ -285,6 +285,12 @@ int main(int argc, char **argv)
 		fprintf(stderr, "FM output was silent in the last 32 frames\n");
 		return 1;
 	}
+	if (strstr(argv[3], "/v86.hdm") &&
+	    (progress[0] != 0x52539821 || progress[1] != 2 || progress[2] != 1)) {
+		fprintf(stderr, "Expected V86 success with two #GP and one #PF, got %08x %u %u\n",
+		        progress[0], progress[1], progress[2]);
+		return 1;
+	}
 	bool write_protected = strstr(argv[3], "/pg-wp.hdm") != NULL;
 	bool scan = strstr(argv[3], "/pg-user-s.hdm") != NULL;
 	bool compare = strstr(argv[3], "/pg-user-c.hdm") != NULL;

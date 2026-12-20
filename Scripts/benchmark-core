@@ -47,7 +47,7 @@ CASES = {
 # The two additional trap cases require the independent 0025 fix. Both
 # NP2A builds include it. Pristine upstream builds can run CASES alone.
 REARM = {"step-popf": "STEP REARM_TF", "step-iret": "STEP REARM_TF STEP_IRET"}
-NP2A_CASES = {**CASES, **REARM, "poll-dx": "RS_POLL"}
+NP2A_CASES = {**CASES, **REARM, "poll-dx": "RS_POLL", "v86": "PM PAGING USER"}
 # The additional disk requires a GRCG and two 16-colour VRAM pages.
 # It can be requested independently of the standard benchmark workloads.
 DIAGNOSTICS = {"cpu-check": "", "video-check": "VIDEO_CHECK"}
@@ -55,8 +55,8 @@ DIAGNOSTICS = {"cpu-check": "", "video-check": "VIDEO_CHECK"}
 EXTRA_CASES = {"score"}
 CHECK_ONLY = {"floppy", "irq", "real32", "pm-span", "pm-limit", "pm-cs", "pg-fault", "pg-wp",
               "pg-code", "pg-alias", "pg-remap", "pg-user-w", "pg-user-r", "pg-user-s", "pg-user-c",
-              "ip-wrap", "step", "boundary", "rmw", "egc", "palette", "hdd", "scsi", *DIAGNOSTICS, *REARM}
-IA32_ONLY = {name for name in CASES if CASES[name].startswith("PM ")} | {"packed", "real32", "vram32"}
+              "ip-wrap", "v86", "step", "boundary", "rmw", "egc", "palette", "hdd", "scsi", *DIAGNOSTICS, *REARM}
+IA32_ONLY = {name for name in NP2A_CASES if NP2A_CASES[name].startswith("PM ")} | {"packed", "real32", "vram32"}
 CORES = ("pc9821", "pc9801", "v30")
 STRESS_GROUPS = {"pc9821": 17, "pc9801": 11, "v30": 9}
 # Optional, user-supplied PC-98 images. The keyboard script, frame
@@ -80,6 +80,8 @@ def disk_hash(path):
 def boot_image(name, *, opna=None):
     # Use Clang's integrated assembler. Extract .text from ELF32 without
     # depending on GNU binutils, which Xcode does not ship.
+    if name == "v86":
+        return assemble(ROOT / "Tests/RS/v86.S")
     if name == "score":
         return assemble(TEST / "sound-check.S", ["-DREPEAT_SCORE"])
     definitions = DIAGNOSTICS[name] if name in DIAGNOSTICS else NP2A_CASES[name]

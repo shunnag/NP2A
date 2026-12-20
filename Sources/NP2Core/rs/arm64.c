@@ -14,7 +14,7 @@ enum { capacity = RS_HOST_MAX_CODE / 4 };
 typedef struct {
     uint32_t *words;
     unsigned n;
-    bool failed, promoted;
+    bool failed, promoted, vm86;
 } Emit;
 _Static_assert(sizeof(RSFrame) <= RS_HOST_MAX_FRAME, "frame does not fit");
 _Static_assert(offsetof(RSFrame, window) == 64, "check frame layout");
@@ -35,6 +35,7 @@ static void bind(Emit *e, unsigned fixup, unsigned target)
     uint32_t *p = e->words + fixup;
     int d = (int)target - (int)fixup;
     if (*p == 0x14000000) *p |= (unsigned)d & 0x03ffffff;
+    else if ((*p & 0x7e000000) == 0x36000000) *p |= ((unsigned)d & 0x3fff) << 5; // TBZ/TBNZ
     else *p |= ((unsigned)d & 0x7ffff) << 5;
 }
 

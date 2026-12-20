@@ -5,11 +5,13 @@
 
 // Straight-line paths with dependent addresses. Unlike a loop trace,
 // an exit here can be in the middle, just before a guard that failed.
-// No entry to this backend from protected mode, the Arm VM or a step.
+// The separate virtual-8086 form reads the live user DTLB. Neither
+// form is eligible for an Arm VM transition or a single step.
 enum { RS_LOW_SIZE = 0xa0000, RS_DF_KEEP = 0, RS_DF_CLEAR, RS_DF_SET };
 typedef struct {
     RSFrame frame;
-    uint8_t *ram;
+    const void *ram; // conventional RAM, or the active V86 data TLB
+    const uint8_t *code;
     uint32_t base[6];
     uint16_t selector[6];
     uint32_t pc, push_flags, prev_sp;
@@ -31,6 +33,6 @@ static inline RSProgress rs_unpack(uint32_t tag)
     return (RSProgress){tag & 31, tag >> 5 & 127, tag >> 12 & 31,
                         tag >> 17 & 63, tag >> 23 & 3, (tag >> 25 & 1) != 0};
 }
-bool rs_lower_real(RSBlock *, RSCode *);
-bool rs_real_execute(const RSBlock *, uint32_t pc);
+bool rs_lower_real(RSBlock *, RSCode *, bool vm86);
+bool rs_real_execute(const RSBlock *, uint32_t pc, const uint8_t *code);
 #endif

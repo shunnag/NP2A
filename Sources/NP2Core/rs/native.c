@@ -174,15 +174,16 @@ static bool run_virtual(const RSBlock *b, RSFrame *s)
 static bool compile(RSBlock *b)
 {
     RSCode code;
+    bool vm86 = CPU_STAT_PM && CPU_STAT_VM86 && CPU_STAT_PAGING;
     if (!rs_lower_mode(b, &code, b->plan.video) || (b->plan.count < 4 && !b->plan.loop)) {
-        if (CPU_STAT_PM || !rs_lower_real(b, &code)) return false;
-    } else if (!CPU_STAT_PM && !b->mode && !b->plan.loop && !b->plan.conditional &&
+        if ((CPU_STAT_PM && !vm86) || !rs_lower_real(b, &code, vm86)) return false;
+    } else if ((!CPU_STAT_PM || vm86) && !b->mode && !b->plan.loop && !b->plan.conditional &&
                !b->plan.video && !b->plan.bank && b->plan.nmem &&
                b->op[b->plan.count - 1].kind >= RS_JMP) {
         // A short fragment leading out of a subroutine is likely to
         // run between other real-mode fragments. Keep the same ABI.
         RSCode alternative;
-        if (rs_lower_real(b, &alternative)) {
+        if (rs_lower_real(b, &alternative, vm86)) {
             code.bytes = alternative.bytes;
             memcpy(code.words, alternative.words, code.bytes);
         }
@@ -207,7 +208,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
         if (!compile(b)) { b->heat = UINT8_MAX; return false; }
     }
     if (CPU_REMCLOCK < p->minimum) return false;
-    if (p->real) return rs_real_execute(b, pc);
+    if (p->real) return rs_real_execute(b, pc, code);
     if (p->bank && !rs_simd_ready(p->bank)) return false;
     const RSOp *last = &b->op[p->count - 1];
     uint32_t next = (pc + p->size) & rs_ip_mask(b->mode);

@@ -5,7 +5,7 @@
 enum { ram = 19, ptr = 20, bound = 21, pc_base = 22, n_saved = 4 };
 
 typedef struct {
-    unsigned guard[3], guards, cycles;
+    unsigned guard[8], guards, cycles;
     uint32_t progress;
 } SideExit;
 
@@ -39,13 +39,15 @@ typedef struct {
 // A side exit consumes the last flag writer *before* the faulting
 // instruction. Save actual operands only for writers that can reach an
 // exit, and forward carry/zero only if a later instruction needs them.
-static void real_flow(const RSBlock *block, RealFlow *flow)
+static void real_flow(const RSBlock *block, RealFlow *flow, bool vm86)
 {
     RSProgress pos = {0};
     for (unsigned i = 0; i < block->count; ++i) {
         const RSOp *o = block->op + i;
         unsigned k = o->kind;
         if (!real_supported(o, &pos)) break;
+        // IOPL and VME can change the semantics or raise #GP.
+        if (vm86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS))) break;
         flow->count++;
         bool stack = k == RS_CALL || k == RS_RET || k == RS_PUSH || k == RS_POP || k == RS_POPF;
         if (stack || rs_memory(o)) {
@@ -88,8 +90,57 @@ static void preserve(Emit *e, bool save)
 
 static void guard_branch(Emit *e, SideExit *side, unsigned cond)
 {
-    if (side->guards >= 3) { e->failed = true; return; }
+    if (side->guards >= 8) { e->failed = true; return; }
     side->guard[side->guards++] = put(e, 0x54000000 | cond);
+}
+
+static void require_bit(Emit *e, SideExit *side, unsigned reg, unsigned bit)
+{
+    if (side->guards >= 8) { e->failed = true; return; }
+    side->guard[side->guards++] = put(e, 0x36000000 | (bit << 19) | reg);
+}
+
+// Consult the machine's live DTLB. The companion patch checks this
+// layout and the user/direct bits against the pinned upstream sources.
+// No speculative page walk, A/D update or pointer to a device. A write
+// needs BOTH the dirty user mapping and a direct writable backing.
+static void v86_pointer(Emit *e, const RSBlock *block, SideExit *side,
+                        unsigned seg, unsigned width, bool write)
+{
+    unsigned end = bound; // 0x10000 - 2
+    if (width != 2) { add(e, b, bound, 2 - (int)width); end = b; }
+    op2(e, 0x6b000000, zr, a, end);
+    guard_branch(e, side, HI);
+    access_reg(e, false, 4, b, frame, REAL_SLOT(base) + 4 * seg);
+    op2(e, 0x0b000000, a, a, b);
+
+    extract(e, b, a, 12, 6, false);
+    op2(e, 0x0b000400, b, b, b);
+    op2(e, 0x8b000c00, ptr, ram, b); // DTLB + ((linear >> 12) & 63) * 24
+    access_reg(e, false, 4, b, ptr, 0);
+    access_reg(e, false, 4, r, ptr, 16);
+    require_bit(e, side, b, 0);
+    op2(e, 0x4a000000, b, b, a);
+    put(e, 0x7140041f | (b << 5)); // cmp (tag ^ linear), #4096
+    guard_branch(e, side, CS);
+    require_bit(e, side, r, write ? 4 : 1);
+    require_bit(e, side, r, write ? 9 : 8);
+    extract(e, a, a, 0, 12, false);
+    if (width != 1) {
+        put(e, 0x7100001f | ((4096 - width) << 10) | (a << 5));
+        guard_branch(e, side, HI);
+    } else if (write) {
+        put(e, 0x7100001f | (0x457 << 10) | (a << 5));
+        guard_branch(e, side, EQ);
+    }
+    access_reg(e, false, 8, ptr, ptr, 8);
+    op2(e, 0x8b000000, ptr, ptr, a);
+    if (write) {
+        op2(e, 0xcb000000, r, ptr, pc_base);
+        if (width > 1) put(e, 0x91000000 | ((width - 1) << 10) | (r << 5) | r);
+        put(e, 0xf100001f | ((block->size + width - 1) << 10) | (r << 5));
+        guard_branch(e, side, CC);
+    }
 }
 
 // The guest offset is in w12. A single unsigned comparison excludes
@@ -99,6 +150,10 @@ static void guard_branch(Emit *e, SideExit *side, unsigned cond)
 static void low_pointer(Emit *e, const RSBlock *block, SideExit *side,
                         unsigned seg, unsigned width, bool write)
 {
+    if (e->vm86) {
+        v86_pointer(e, block, side, seg, width, write);
+        return;
+    }
     access_reg(e, false, 4, b, frame, REAL_SLOT(base) + 4 * seg);
     op2(e, 0x0b000000, a, a, b);
     unsigned end = bound;
@@ -218,14 +273,14 @@ static void real_op(Emit *e, const RSBlock *block, unsigned i, const RealFlow *f
     }
 }
 
-bool rs_lower_real(RSBlock *block, RSCode *out)
+bool rs_lower_real(RSBlock *block, RSCode *out, bool vm86)
 {
     if (block->mode) return false;
-    Emit storage = { .words = out->words };
+    Emit storage = { .words = out->words, .vm86 = vm86 };
     Emit *e = &storage;
     SideExit side[RS_MAX_OPS];
     RealFlow flow = {0};
-    real_flow(block, &flow);
+    real_flow(block, &flow, vm86);
     if (!flow.count || (flow.count < 3 && block->op[flow.count - 1].kind < RS_CALL)) return false;
     for (unsigned i = 0; i < 8; i += 2)
         if (flow.reads & (3u << i)) pair(e, false, 4*i, i+1, i+2);
@@ -234,8 +289,9 @@ bool rs_lower_real(RSBlock *block, RSCode *out)
     if (flow.ram) {
         preserve(e, true);
         access_reg(e, false, 8, ram, frame, REAL_SLOT(ram));
-        imm(e, bound, RS_LOW_SIZE - 2);
-        if (flow.alias && block->tag < RS_LOW_SIZE) imm(e, pc_base, block->tag);
+        imm(e, bound, (vm86 ? 0x10000 : RS_LOW_SIZE) - 2);
+        if (flow.alias && vm86) access_reg(e, false, 8, pc_base, frame, REAL_SLOT(code));
+        else if (flow.alias && block->tag < RS_LOW_SIZE) imm(e, pc_base, block->tag);
     }
     mov(e, lhs, zr);
     mov(e, rhs, zr);
@@ -268,7 +324,7 @@ bool rs_lower_real(RSBlock *block, RSCode *out)
         bind(e, jump, done);
     }
     if (e->failed) return false;
-    block->plan = (RSPlan){.real = true, .count = pos.count, .size = pos.size,
+    block->plan = (RSPlan){.real = true, .vm86 = vm86, .count = pos.count, .size = pos.size,
                            .minimum = clocks - last->cycles + 1};
     out->bytes = 4 * e->n;
     return true;

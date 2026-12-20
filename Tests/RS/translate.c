@@ -1,7 +1,7 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Differential test. The oracle walks each IR instruction including
 // internal branches. It does not use the flag liveness or Arm emitter.
-#include "trace.h"
+#include "real.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -283,6 +283,103 @@ static void generate(RSBlock *b)
     }
 }
 
+// Models only the layout asserted in patch 0057. Vary both permissions
+// and validity between invocations of exactly the same native block.
+typedef struct {
+    uint32_t tag, physical;
+    uint8_t *page;
+    uint32_t flags;
+} TestTLB;
+_Static_assert(sizeof(TestTLB) == 24, "V86 test requires the Arm64 TLB layout");
+
+static void virtual_dos(void)
+{
+    const uint8_t dos[] = {
+        0x50, 0x5b, 0x46,       // push ax, pop bx, inc si
+        0x67,0x89,0x1f,         // mov [edi],bx
+        0x67,0x8b,0x07,         // mov ax,[edi]
+        0x49, 0x75,0xf4         // dec cx, jnz
+    };
+    RSBlock b = {0};
+    RSCode out;
+    rs_decode_block(&b, dos, sizeof(dos), 0);
+    assert(rs_lower_real(&b, &out, true) && b.plan.vm86 && b.plan.count == 7);
+    RSNative run = rs_host_publish(out.words, out.bytes);
+    assert(run);
+    TestTLB map[64] = {0};
+    uint8_t stack[4096], data[4096], clean[4096];
+    memset(clean, 0xcc, sizeof(clean));
+    for (unsigned t = 0; t < 32768; ++t) {
+        memcpy(stack, clean, 4096);
+        memcpy(data, clean, 4096);
+        unsigned index = next() % 64;
+        unsigned address = 0x80000 + index * 4096;
+        unsigned slot = (index + 3) & 63;
+        unsigned offset = 64 + (next() % 3900);
+        TestTLB *d = &map[index], *s = &map[slot];
+        *d = (TestTLB){address | 1, 0, data, 0x312};
+        *s = (TestTLB){slot*4096u | 1, 0, stack, 0x312};
+        RSReal x = {0};
+        RSFrame *f = &x.frame;
+        x.ram = map;
+        x.base[RS_SS] = slot * 4096;
+        x.base[RS_DS] = address;
+        x.code = clean;
+        f->budget = 200;
+        f->r[RS_AX] = 0x52539821;
+        f->r[RS_BX] = 0x1357abcd;
+        f->r[RS_SI] = 0x7fff;
+        f->r[RS_CX] = 2;
+        f->r[RS_DI] = offset;
+        f->r[RS_SP] = 0xa53c0200;
+        unsigned want = 3;
+        switch (t & 31) {
+        case 0: d->tag &= ~1u; break;
+        case 1: d->tag ^= 0x40000; break;
+        case 2: d->flags &= ~0x200u; break;
+        case 3: d->flags &= ~0x10u; break;
+        case 4: d->flags &= ~2u; want = 4; break;
+        case 5: d->flags &= ~0x100u; want = 4; break;
+        case 6: f->r[RS_DI] = 4095; break;
+        case 7: f->r[RS_DI] = UINT32_MAX; break;
+        case 8: f->r[RS_DI] += 0x40000; d->tag += 0x40000; break;
+        case 9: x.code = data + offset + 1; break;
+        case 10: x.code = data + offset; break;
+        case 11: x.code = data + offset - (sizeof(dos) - 1); break;
+        case 12: x.code = data + offset + 2; want = 7; break;
+        case 13: x.code = data + offset - sizeof(dos); want = 7; break;
+        case 14: s->tag = 0; want = 0; break;
+        case 15: s->flags &= ~0x10u; want = 0; break;
+        case 16: s->flags &= ~2u; want = 1; break;
+        case 17: x.code = stack + 511; want = 0; break;
+        case 18: d->page = NULL; d->flags = 0; break;
+        default: want = 7; break;
+        }
+        run(&x);
+        RSProgress stop = rs_unpack(f->iterations);
+        assert(stop.count == want && stop.writer == (want >= 6 ? 6 : want >= 3 ? 3 : 0));
+        assert(f->r[RS_BX] == (want > 1 ? 0x13579821 : 0x1357abcd));
+        assert(f->r[RS_SP] == (want == 1 ? 0xa53c01fe : 0xa53c0200));
+        assert(f->r[RS_SI] == (want >= 3 ? 0x8000 : 0x7fff));
+        assert(f->r[RS_CX] == (want == 7 ? 1 : 2));
+        unsigned cycles = 0;
+        for (unsigned j = 0; j < want; ++j) cycles += b.op[j].cycles;
+        assert(f->budget == (int)(200 - cycles));
+        if (want) { clean[510] = 0x21; clean[511] = 0x98; }
+        assert(!memcmp(stack, clean, sizeof(clean)));
+        clean[510] = clean[511] = 0xcc;
+        if (want >= 4) { clean[offset] = 0x21; clean[offset+1] = 0x98; }
+        assert(!memcmp(data, clean, sizeof(clean)));
+        clean[offset] = clean[offset+1] = 0xcc;
+    }
+    const uint8_t privileged[] = {0x9c, 0x9d, 0xc3};
+    for (unsigned i = 0; i < 2; ++i) {
+        rs_decode_block(&b, privileged+i, sizeof(privileged)-i, 0);
+        assert(!rs_lower_real(&b, &out, true));
+    }
+    puts("V86: 32768 guarded stack, descriptor, physical alias and page cases OK");
+}
+
 // A store followed by a load of the very same physical word through
 // another window. Induce an unexpected VM exit *after* the stores.
 static void check_rollback(RSVirtual *vm)
@@ -318,6 +415,7 @@ int main(int argc, char **argv)
         else count = (unsigned)strtoul(argv[i], NULL, 10);
     }
     assert(rs_host_can_compile());
+    virtual_dos();
     RSVirtual *vm = hv ? rs_vm_create() : NULL;
     if (hv) {
         assert(rs_vm_attach(vm, true));
