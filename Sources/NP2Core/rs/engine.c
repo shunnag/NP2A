@@ -6,6 +6,8 @@
 #include "cache.h"
 #include "runtime.h"
 #include "simd.h"
+#include "rs_mp.h"
+#include <stdatomic.h>
 
 sigjmp_buf exec_1step_jmpbuf;
 
@@ -177,7 +179,43 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
                             const uint8_t *code, unsigned size)
 {
     unsigned k = o->kind, w = o->width;
-    if (k == RS_INTERLOCK || k == RS_COUNTER) return ASSIST;
+    if (k == RS_INTERLOCK) {
+        // Also execute the successful or partial iteration of a wait.
+        // Only the bus owner reaches this point. The portable engine
+        // keeps the full ModR/M + permission + RMW path as an oracle.
+        if (!rs_runtime.jit || !rs_modern() || !CPU_STAT_PM || CPU_STAT_VM86 ||
+            CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP) return ASSIST;
+        uint32_t offset = rs_offset(o), last;
+        uint32_t addr = CPU_STAT_SREGBASE(o->seg) + offset;
+        if (!rs_segment_span(o->seg, true, offset, w, &last) ||
+            (addr & CPU_PAGE_MASK) > CPU_PAGE_SIZE - w ||
+            (w == 1 && (addr & CPU_PAGE_MASK) == 0x457)) return ASSIST;
+        uint8_t *p = cpu_rep_page(addr, true);
+        if (!p) return ASSIST;
+        atomic_thread_fence(memory_order_seq_cst);
+        uint32_t old = rs_read(p, w);
+        if (o->extra == RS_XCHG) {
+            rs_write(p, w, rs_get(o->src, w));
+            rs_put(o->src, w, old);
+        } else {
+            rs_write(p, w, rs_alu(o->extra, w, old, o->imm, &s->f));
+        }
+        atomic_thread_fence(memory_order_seq_cst);
+        s->pc = next;
+        return aliases(p, w, code, size) ? END : MORE;
+    }
+    if (k == RS_COUNTER) {
+        if (!rs_runtime.jit || rs_mp_count == 1 || CPU_REMCLOCK > CPU_BASECLOCK ||
+            ((CPU_CR4 & CPU_CR4_TSD) && CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL)))
+            return ASSIST;
+        // rs_mp_tsc() includes retired blocks, but not the clocks held
+        // locally by this scalar block. Read before charging RDTSC.
+        uint64_t t = rs_mp_tsc() + s->cycles;
+        CPU_EAX = (uint32_t)t;
+        CPU_EDX = (uint32_t)(t >> 32);
+        s->pc = next;
+        return MORE;
+    }
     if (k == RS_NOP) {
         s->pc = next;
         return MORE;
