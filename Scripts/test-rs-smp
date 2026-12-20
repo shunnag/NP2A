@@ -80,6 +80,26 @@ def smp(ram, stats, n):
             and stats["slices"] >= n-1, "incorrect AP lifecycle")
 
 
+def pages(ram, stats, n):
+    mask = (1 << n) - 1
+    require(struct.unpack_from("<9I", ram, 0x26000) ==
+            (SUCCESS, 0, mask, mask, mask, mask, 0, n, ROM), "paging or #PF restart failed")
+    for i in range(n):
+        for base, value in ((0x50000, 0), (0x58000, 0x12345678)):
+            require(struct.unpack_from("<III", ram, base + i*4096) == (i, 8192, value),
+                    f"CPU {i}: private data at {base:x} changed")
+    require(stats["online"] == mask and stats["starts"] == n-1 and stats["ipis"] == 4,
+            "unexpected startup during paging test")
+
+
+def irq(ram, stats, n):
+    mask = (1 << n) - 1
+    require(struct.unpack_from("<9I", ram, 0x26000) ==
+            (SUCCESS, 1, mask-1, 1, 1, 1, 0, n, ROM), "PIT, I/O APIC, IPI or AP reset failed")
+    require(stats["online"] == mask and stats["starts"] == n and stats["ipis"] == 8,
+            "AP 1 did not restart exactly once")
+
+
 def uniprocessor(before, after, label):
     ta, a, _ = before
     tb, b, s = after
@@ -99,18 +119,20 @@ def suite(temp, exe, args):
     if any(m in ("hvf", "tso") for m in modes):
         exe = W["admit_vm"](temp, exe)
     frames = max(540, 320 + 2304 // args.multiplier)
-    disk = temp / "smp.hdm"
-    disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S"))
-    for n in counts:
-        reference = None
-        for mode in modes:
-            trace, ram, stats = boot(exe, temp, mode, n, disk, frames, args.multiplier)
-            smp(ram, stats, n)
-            if reference is None:
-                reference = trace
-            require(reference == trace, f"{mode} {n} CPUs: trace differs from {modes[0]}")
-            print(f"{mode:8} {n} CPUs: guest detected all CPUs, {n*32768} XADD, "
-                  f"{n-1} APs, IPIs, HLT and timers OK", flush=True)
+    for case, flags, validate in (("smp", [], smp), ("paging", ["-DMP_PAGES"], pages),
+                                  ("mp-irq", ["-DMP_IRQ"], irq)):
+        disk = temp / (case + ".hdm")
+        disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
+        for n in counts:
+            reference = None
+            for mode in modes:
+                trace, ram, stats = boot(exe, temp, mode, n, disk, frames, args.multiplier)
+                validate(ram, stats, n)
+                if reference is None:
+                    reference = trace
+                require(reference == trace, f"{mode} {n} CPUs: trace differs from {modes[0]}")
+                print(f"{case:8} {mode:8} {n} CPUs: {stats['starts']} AP starts, "
+                      f"{stats['ipis']} IPIs, {len(trace)-1} frames OK", flush=True)
     for case in ("alu", "freedos", "elks"):
         disk = temp / (case + ".hdm")
         if case == "alu":

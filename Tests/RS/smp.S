@@ -124,6 +124,11 @@ found:
     mov dword ptr [0xfee00300], 0x000c4630
     mov dword ptr [0xfee00300], 0x000c4630
 common:
+#if defined(MP_PAGES)
+#include "smp-paging.inc"
+#elif defined(MP_IRQ)
+#include "smp-irq.inc"
+#else
     /* All CPUs contend for the same cache line. The first and last
        ticket, counter and per-CPU sums are checked outside as well. */
     mov edi, 0xbad00005
@@ -210,3 +215,4 @@ timer:
     lock bts dword ptr [0x26014], esi
     mov dword ptr [0xfee000b0], 0
     iretd
+#endif
