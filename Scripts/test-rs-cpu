@@ -15,7 +15,7 @@ B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 TASKS = ("TASKMAP", "VMGATE", "TASK16", "VME", "ENTERPAGE", "ENTERWORD")
 SYSTEM = ("SYS386", "SYS486", "SYS486SX", "SYSMODERN")
 PRIVILEGE = ("PRIV386", "PRIV486")
-TESTS = (*SYSTEM, *PRIVILEGE, "LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "MEDIA", "MEDIAPAGES", "HORIZONTAL", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "BIOSBYTE", "I386", "NEW386", "ALIGN", "PORTS", *TASKS, "REALREGIONS", "V86REGIONS", "LIMITS", "COLDREGIONS", "NULLREGIONS", "STACKREGIONS", "READREGIONS", "FETCH", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
+TESTS = (*SYSTEM, *PRIVILEGE, "LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "MEDIA", "MEDIAPAGES", "ALIGNVECTOR", "HORIZONTAL", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "BIOSBYTE", "I386", "NEW386", "ALIGN", "PORTS", *TASKS, "REALREGIONS", "V86REGIONS", "LIMITS", "COLDREGIONS", "NULLREGIONS", "STACKREGIONS", "READREGIONS", "FETCH", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
 
 
 def run(exe, tmp, name, mode, reference=False):
@@ -38,7 +38,7 @@ def run(exe, tmp, name, mode, reference=False):
                NP2A_TEST_CPU="Intel 80386" if name in ("I386", "SYS386", "PRIV386") else
                "Intel i486DX" if name in ("SYS486", "PRIV486") else
                "Intel i486SX" if name == "SYS486SX" else
-               "Intel Core i Gen 1" if name == "TEXTBASE" or (reference and name in (*TASKS, "SYSMODERN", "MEDIA", "MEDIAPAGES")) else
+               "Intel Core i Gen 1" if name == "TEXTBASE" or (reference and name in (*TASKS, "SYSMODERN", "MEDIA", "MEDIAPAGES", "ALIGNVECTOR")) else
                "Intel Pentium III" if name in ("LEGACY", "BIOSBYTE") else "RS (IA-32)")
     path = {"COLDREGIONS": "flat", "NULLREGIONS": "flat", "STACKREGIONS": "flat", "READREGIONS": "flat", "FETCH": "flat", "REGIONS": "flat", "PGREGIONS": "paged", "REALREGIONS": "real", "LIMITS": "real", "V86REGIONS": "v86"}.get(name)
     check_graph = path and mode == "auto" and env.get("NP2A_RS_REGIONS") != "0"

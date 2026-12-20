@@ -61,6 +61,7 @@ def test_build(tree, label):
         return
     verify("Scripts/patch-upstream", "--check")
     diagnostics = {
+        "simd-fixes": ("ALIGNVECTOR",),
         "ide-byte": ("BIOSBYTE",), "pcmp": ("TEXTBASE",), "sse41": ("MEDIA", "MEDIAPAGES"),
         "ia32-fixes": ("ENTERPAGE", "ENTERWORD"),
         "task": ("TASKMAP", "VMGATE", "TASK16", "VME"),

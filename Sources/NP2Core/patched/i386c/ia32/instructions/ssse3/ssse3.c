@@ -578,85 +578,52 @@ void SSSE3_PABSD_MM(void)
 	TRACEOUT(("SSSE3_PABSD"));
 }
 
-void SSSE3_PALIGNR(void)
+/* Concatenation is byte-oriented even at counts past the first
+ * register. Read the entire source before modifying an aliased target. */
+static void np2a_palignr(unsigned width)
 {
-	UINT32 op;
-	UINT64 data2buf[2];
-	UINT64 *data1, *data2;
-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
-	GET_MODRM_PCBYTE((op));
-	if (op > 15) {
-		op -= 16;
-		if (op > 15){
-			data1[0] = 0;
-			data1[1] = 0;
-		} else {
-			if (op > 7){
-				data1[0] = data1[1];
-				op -= 8;
-			}
-			op <<= 3;
-			if (op != 0){
-				data1[1] = (data1[1] << op)|(data1[0] >> (64 - op));
-				data1[0] = (data1[0] << op);
-			}
-		}
+	UINT32 m, address = 0, count;
+	UINT8 *dst, bytes[48] = {0};
+	unsigned reg, rm;
+	SSSE3_check_NM_EXCEPTION();
+	CPU_SSSE3WORKCLOCK;
+	GET_MODRM_PCBYTE(m);
+	reg = (m >> 3) & 7;
+	rm = m & 7;
+	if (m < 0xc0) address = calc_ea_dst(m);
+	GET_PCBYTE(count);
+	dst = width == 16 ? (UINT8 *)&FPU_STAT.xmm_reg[reg] : (UINT8 *)&FPU_STAT.reg[reg];
+	if (m >= 0xc0) {
+		const UINT8 *src = width == 16 ? (UINT8 *)&FPU_STAT.xmm_reg[rm] : (UINT8 *)&FPU_STAT.reg[rm];
+		memcpy(bytes, src, width);
 	} else {
-		op <<= 3;
-		if (op > 64){
-			op -= 64;
-			data1[0] = (data2[1] >> op)|(data1[0] << (64 - op));
-			data1[1] = (data1[0] >> op)|(data1[1] << (64 - op));
-		} else if (op == 64){
-			data1[0] = data1[1];
-			data1[1] = data2[1];
-		} else if (op != 0){
-			op -= 64;
-			data1[0] = (data2[0] >> op)|(data2[1] << (64 - op));
-			data1[1] = (data2[1] >> op)|(data1[0] << (64 - op));
+		UINT64 lo;
+		unsigned seg = CPU_INST_SEGREG_INDEX;
+		if (width == 16 && ((CPU_STAT_SREGBASE(seg) + address) & 15)) {
+			EXCEPTION(GP_EXCEPTION, 0);
+		}
+		lo = cpu_vmemoryread_q(seg, address);
+		memcpy(bytes, &lo, 8);
+		if (width == 16) {
+			UINT64 hi = cpu_vmemoryread_q(seg, address + 8);
+			memcpy(bytes + 8, &hi, 8);
 		}
 	}
+	memcpy(bytes + width, dst, width);
+	if (width == 8) MMX_setTag();
+	if (count >= 2 * width) count = 2 * width;
+	memcpy(dst, bytes + count, width);
+}
+
+void SSSE3_PALIGNR(void)
+{
+	np2a_palignr(16);
 	TRACEOUT(("SSSE3_PALIGNR"));
 }
 
 void SSSE3_PALIGNR_MM(void)
 {
-	UINT32 op;
-	UINT32 data2buf[2];
-	UINT32 *data1, *data2;
-	MMX_PART_GETDATA1DATA2_PD((float**)(&data1), (float**)(&data2), (float*)data2buf);
-	GET_MODRM_PCBYTE((op));
-	if (op > 7) {
-		op -= 8;
-		if (op > 7){
-			data1[0] = 0;
-			data1[1] = 0;
-		} else {
-			if (op > 3){
-				data1[0] = data1[1];
-				op -= 4;
-			}
-			op <<= 3;
-			if (op != 0){
-				data1[1] = (data1[1] << op)|(data1[0] >> (32 - op));
-				data1[0] = (data1[0] << op);
-			}
-		}
-	} else {
-		op <<= 3;
-		if (op > 32){
-			op -= 32;
-			data1[0] = (data2[1] >> op)|(data1[0] << (32 - op));
-			data1[1] = (data1[0] >> op)|(data1[1] << (32 - op));
-		} else if (op == 32){
-			data1[0] = data1[1];
-			data1[1] = data2[1];
-		} else if (op != 0){
-			op -= 32;
-			data1[0] = (data2[0] >> op)|(data2[1] << (32 - op));
-			data1[1] = (data2[1] >> op)|(data1[0] << (32 - op));
-		}
-	}
+	np2a_palignr(8);
 	TRACEOUT(("SSSE3_PALIGNR"));
 }
 
