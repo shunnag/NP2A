@@ -1363,6 +1363,83 @@ __attribute__((visibility("default"))) void probe_ia32_simd(int samples)
 	CPU_STATSAVE = saved;
 }
 
+/* Heat several consecutive calls and returns. During the measured slice
+ * AH may patch the subroutine's first opcode from INC BX to DEC BX just
+ * before CALL. The next block must validate its own bytes again. */
+__attribute__((visibility("default"))) void probe_ia32_links(int samples)
+{
+	I386STAT saved = CPU_STATSAVE;
+	static const UINT8 bytes[59] = {
+		0x52,0x53,0x88,0x24,0xe8,25,0, /* push dx,bx; mov [si],ah; call +25 */
+		0x01,0xda,0x31,0xd3,0x89,0x15,0xe2,0xf1,
+		0x9c,0x9d,0xeb,0xfe,
+		[32] = 0x43,0x55,0x89,0xe5,0x1e,0x06,0x1f,0x33,0x15,
+		0x03,0x56,4,0xf6,0xc2,1,0x74,5,0x11,0xd3,0xd1,0xca,0xfd,
+		0x1f,0x5d,0xc2,4,0
+	};
+	UINT8 initial[8192];
+	for (size_t n = 0; n < sizeof(initial); n++) initial[n] = random_word();
+	memcpy(mem + 0x50000, initial, sizeof(initial));
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected linked exception at %04x:%08x\n", CPU_CS, CPU_EIP);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
+		set_code_sizes(0, 0);
+		CPU_STAT_CS_LIMIT = 0xffff;
+		CPU_CS = CPU_SS = CPU_DS = 0x6000;
+		CS_BASE = SS_BASE = DS_BASE = 0x60000;
+		CPU_ES = i % 7 ? 0x5000 : 0xa800;
+		ES_BASE = (UINT32)CPU_ES << 4;
+		CPU_EIP = 0xfc8 + (i & 31);
+		CPU_FLAG = (random_word() & 0x4d5) | 2;
+		CPU_OV = (i & 1) << 15;
+		CPU_REMCLOCK = 1 + random_word() % 1024;
+		for (unsigned j = 0; j < 8; ++j) CPU_REGS_DWORD(j) = random_word();
+		CPU_SP = 0x800 + random_word() % 64;
+		CPU_CX = 1 + random_word() % 20;
+		CPU_SI = i & 1 ? CPU_EIP + 32 : 0x400;
+		CPU_DI = 0x200 + random_word() % 128;
+		CPU_AH = i & 2 ? 0x4b : 0x43;
+		memcpy(initial + CPU_EIP, bytes, sizeof(bytes));
+		initial[CPU_EIP + 53] = i & 4 ? 0xfd : 0xfc;
+		I386STAT entry = CPU_STATSAVE;
+		for (int j = 0; j < 12; ++j) {
+			CPU_STATSAVE = entry;
+			CPU_AH = 0x43;
+			CPU_CX = 3;
+			CPU_REMCLOCK = 512;
+			memcpy(mem + 0x60000, initial, sizeof(initial));
+			exec_allstep();
+		}
+		CPU_STATSAVE = entry;
+		memcpy(mem + 0x60000, initial, sizeof(initial));
+		do { exec_1step(); } while (CPU_REMCLOCK > 0);
+		I386STAT expected = CPU_STATSAVE;
+		clean_reserved(&expected);
+		uLong data = digest(mem + 0x60000, sizeof(initial));
+		CPU_STATSAVE = entry;
+		memcpy(mem + 0x60000, initial, sizeof(initial));
+		exec_allstep();
+		I386STAT actual = CPU_STATSAVE;
+		clean_reserved(&actual);
+		if (memcmp(&expected, &actual, sizeof(actual)) || data != digest(mem + 0x60000, sizeof(initial))) {
+			fprintf(stderr, "Linked path %d at %x diverged, IP=%x/%x clocks=%d/%d",
+			        i, entry.cpu_regs.eip.d, expected.cpu_regs.eip.d, CPU_EIP,
+			        expected.remainclock, CPU_REMCLOCK);
+			for (size_t j = 0; j < sizeof(actual); ++j)
+				if (((UINT8 *)&actual)[j] != ((UINT8 *)&expected)[j])
+					fprintf(stderr, " [%zu]=%02x/%02x", j, ((UINT8 *)&expected)[j], ((UINT8 *)&actual)[j]);
+			fputc('\n', stderr);
+			_Exit(1);
+		}
+		printf("links %d %x %d %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK, data, digest(&actual, sizeof(actual)));
+	}
+	CPU_STATSAVE = saved;
+}
+
 static void stack_runs(int n)
 {
 	I386STAT saved = CPU_STATSAVE;

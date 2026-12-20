@@ -13,6 +13,7 @@ void probe_ia32(int samples);
 void probe_ia32_hot(int samples);
 void probe_ia32_x87(int samples);
 void probe_ia32_simd(int samples);
+void probe_ia32_links(int samples);
 void probe_i286(int samples);
 
 #define CHECK(call) do { \
@@ -136,10 +137,12 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	if (ia32 && (!strcmp(mode, "hot") || !strcmp(mode, "x87") || !strcmp(mode, "simd"))) {
+	if (ia32 && (!strcmp(mode, "hot") || !strcmp(mode, "x87") ||
+	             !strcmp(mode, "simd") || !strcmp(mode, "links"))) {
 		if (!strcmp(mode, "hot")) probe_ia32_hot(frames);
 		else if (!strcmp(mode, "x87")) probe_ia32_x87(frames);
-		else probe_ia32_simd(frames);
+		else if (!strcmp(mode, "simd")) probe_ia32_simd(frames);
+		else probe_ia32_links(frames);
 		api->terminate();
 		return 0;
 	}

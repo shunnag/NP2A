@@ -3,6 +3,7 @@
 // machine's architectural register file, including at fault boundaries.
 #include "machine.h"
 #include "trace.h"
+#include "cache.h"
 #include "runtime.h"
 #include "simd.h"
 
@@ -213,7 +214,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
     return MORE;
 }
 
-static RSBlock cache[4096];
+RSBlock rs_blocks[RS_ENTRIES];
 
 static void translate(RSBlock *block, const uint8_t *code, unsigned size, uint32_t key, unsigned mode)
 {
@@ -231,9 +232,9 @@ static void execute(bool step)
     if (!code) { rs_runtime.boundary++; rs_boundary(step); return; }
     const uint32_t key = CS_BASE + pc;
     unsigned mode = rs_defaults();
-    RSBlock *block = &cache[(key ^ (key >> 12)) & 4095];
+    RSBlock *block = rs_slot(key);
     if (!block->count || key != block->tag || mode != block->mode ||
-        block->size > available || memcmp(block->original, code, block->size)) {
+        block->size > available || !rs_same(block, code)) {
         translate(block, code, available, key, mode);
         if (!block->count) { rs_boundary(step); return; }
     }

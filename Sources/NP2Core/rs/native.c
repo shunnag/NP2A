@@ -56,10 +56,10 @@ void rs_stop(void)
         RSRuntime s = rs_runtime;
         fprintf(stderr, "RS mode=%u jit=%d vm=%d tso=%d decoded=%llu scalar=%llu "
                 "assist=%llu boundary=%llu compiled=%llu runs=%llu iterations=%llu "
-                "memory=%llu rejected=%llu vm_runs=%llu vm_ram=%llu vm_errors=%llu simd=%llu\n",
+                "memory=%llu rejected=%llu vm_runs=%llu vm_ram=%llu vm_errors=%llu simd=%llu links=%llu\n",
                 s.mode, s.jit, s.vm, s.tso, s.decoded, s.scalar, s.assists, s.boundary,
                 s.compiled, s.runs, s.iterations, s.memory_runs, s.rejected, s.virtual_runs,
-                s.virtual_memory_runs, s.virtual_errors, s.simd_runs);
+                s.virtual_memory_runs, s.virtual_errors, s.simd_runs, s.links);
     }
     rs_runtime = (RSRuntime){0};
 }
