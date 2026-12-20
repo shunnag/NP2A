@@ -103,7 +103,7 @@ if "skipped" not in r.get("midi", {}):
 if kind == "pc9821":
     rs = r.get("rs", {})
     request = os.getenv("NP2A_RS_ENGINE", "automatic")
-    checks["wrong RS backend"] = rs.get("requested") == request
+    checks["wrong RS backend"] = rs.get("requested") == ("automatic" if request == "auto" else request)
     count = int(os.getenv("NP2A_RS_TEST_CPUS", "4"))
     checks["wrong guest processor count"] = rs.get("requestedProcessors") == rs.get("processors") == count
     checks["uniprocessor guest started APs"] = rs.get("onlineMask") == 1 and rs.get("slices") == 0
