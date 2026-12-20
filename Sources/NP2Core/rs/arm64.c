@@ -11,6 +11,7 @@ enum {
     EQ = 0, NE = 1, CS = 2, CC = 3, HI = 8, GE = 10
 };
 enum { capacity = RS_HOST_MAX_CODE / 4 };
+_Static_assert(capacity < 8192, "keep all TBZ and TBNZ targets within signed imm14");
 typedef struct {
     uint32_t *words;
     unsigned n;
@@ -33,7 +34,7 @@ static unsigned put(Emit *e, uint32_t word)
 static void bind(Emit *e, unsigned fixup, unsigned target)
 {
     if (e->failed || fixup >= e->n || target > e->n) { e->failed = true; return; }
-    // All branch lengths are bounded by the 8 KiB output buffer.
+    // The buffer bound guarantees even the shortest branch fits.
     uint32_t *p = e->words + fixup;
     int d = (int)target - (int)fixup;
     if (*p == 0x14000000) *p |= (unsigned)d & 0x03ffffff;

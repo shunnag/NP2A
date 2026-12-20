@@ -10,7 +10,7 @@
 typedef void (*RSNative)(void *frame);
 typedef struct RSVirtual RSVirtual;
 
-enum { RS_HOST_MAX_CODE = 8192, RS_HOST_MAX_FRAME = 16384, RS_VM_FRAME_ADDRESS = 0xc000 };
+enum { RS_HOST_MAX_CODE = 12288, RS_HOST_MAX_FRAME = 16384, RS_VM_FRAME_ADDRESS = 0xc000 };
 
 // A single producer may lend published code to synchronous workers. All
 // calls must return before publishing more or recycling a generation.

@@ -50,8 +50,34 @@ static void test(RSVirtual *v, unsigned n, unsigned kind)
            !v ? "native" : rs_vm_has_tso(v) ? "HVF+TSO" : "HVF+Arm", names[kind], n, ns, ns / n);
 }
 
+// Exercise the final instruction slot and final word of the frame.
+// Use TBZ, the shortest branch displacement used by the JIT. Verify
+// the limit before permitting the host or the VM to copy any bytes.
+static void full_size(RSVirtual *v)
+{
+    enum { count = RS_HOST_MAX_CODE / 4, last = RS_HOST_MAX_FRAME / 4 - 1 };
+    _Static_assert(count <= 8192 && last < 4096, "TBZ and STR immediate ranges");
+    uint32_t text[count + 1] = {0}, state[last + 1] = {0};
+    text[0] = 0x52800541;                       // mov w1,#42
+    text[1] = 0x36000001 | ((count - 3) << 5);  // tbz w1,#0,store
+    text[count - 2] = 0xb9000001 | (last << 10);
+    text[count - 1] = 0xd65f03c0;
+    if (v) {
+        assert(!rs_vm_run(v, text, sizeof(text), state, sizeof(state)));
+        assert(rs_vm_run(v, text, RS_HOST_MAX_CODE, state, sizeof(state)));
+    } else {
+        assert(!rs_host_publish(text, sizeof(text)));
+        RSNative fn = rs_host_publish(text, RS_HOST_MAX_CODE);
+        assert(fn);
+        fn(state);
+    }
+    for (unsigned i = 0; i < last; ++i) assert(!state[i]);
+    assert(state[last] == 42);
+}
+
 static void suite(RSVirtual *v)
 {
+    full_size(v);
     test(v, 1, 0);
     for (unsigned k = 0; k < 3; ++k) test(v, 4096, k);
 }
