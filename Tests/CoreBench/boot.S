@@ -280,6 +280,23 @@ again:
     jne failed
 #elif defined(X87)
     mov ecx, 400
+#if defined(SERIES)
+    /* Add sqrt(1)..sqrt(400). Both accumulator and input change on
+       every iteration, including after many identical clock slices. */
+    fldz
+    fldz
+1:  fld1
+    faddp
+    fld st(0)
+    fsqrt
+    faddp st(2), st(0)
+    dec ecx
+    jnz 1b
+    fstp st(0)
+    fistp dword ptr [0x50100]
+    cmp dword ptr [0x50100], 5343
+    jne failed
+#else
     fld1
 1:  fld1
     faddp
@@ -289,6 +306,7 @@ again:
     fistp dword ptr [0x50100]
     cmp dword ptr [0x50100], 2
     jne failed
+#endif
 #elif defined(ALIAS)
     inc eax
     mov esi, 0x54000

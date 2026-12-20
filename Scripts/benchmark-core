@@ -28,6 +28,7 @@ CASES = {
     "overlay": "GRAPHICS FULL OVERLAY",
     "mixed": "GRAPHICS FM MIX", "retrace": "RETRACE", "pg-retrace": "PM PAGING RETRACE",
     "idle": "IDLE", "fm": "FM IDLE", "floppy": "DISK", "x87": "PM X87",
+    "x87-sum": "PM X87 SERIES",
     "pm-alu": "PM ALU", "pm-data": "PM DATA", "pm-copy": "PM COPY",
     "pm-high": "PM COPY HIGH", "pm-span": "PM SPAN", "pm-cs": "PM CS_LIMIT",
     "pm-scan": "PM SCAN", "pm-compare": "PM COMPARE",

@@ -112,6 +112,8 @@ static inline bool rs_modern(void)
     return i386cpuid.cpu_family == RS_FAMILY && i386cpuid.cpu_model == RS_MODEL &&
            i386cpuid.cpu_stepping == RS_STEPPING;
 }
+bool rs_x87(const RSOp *, uint32_t pc);
+bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc);
 void rs_extended(const RSOp *);
 const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size);
 void rs_assist(const RSOp *op, bool step);

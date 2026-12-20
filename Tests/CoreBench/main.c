@@ -11,6 +11,7 @@
 
 void probe_ia32(int samples);
 void probe_ia32_hot(int samples);
+void probe_ia32_x87(int samples);
 void probe_i286(int samples);
 
 #define CHECK(call) do { \
@@ -130,8 +131,9 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	if (ia32 && !strcmp(mode, "hot")) {
-		probe_ia32_hot(frames);
+	if (ia32 && (!strcmp(mode, "hot") || !strcmp(mode, "x87"))) {
+		if (!strcmp(mode, "hot")) probe_ia32_hot(frames);
+		else probe_ia32_x87(frames);
 		api->terminate();
 		return 0;
 	}

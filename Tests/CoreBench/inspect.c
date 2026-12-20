@@ -1122,6 +1122,140 @@ __attribute__((visibility("default"))) void probe_ia32_hot(int samples)
 	CPU_STATSAVE = saved;
 }
 
+/* Exercise non-canonical x87 inputs as well as ordinary numbers. The
+ * exception path has to leave IP on the faulting instruction even if
+ * earlier operations have been decoded in the same block. */
+static void x87_trap(unsigned fault)
+{
+	I386STAT saved = CPU_STATSAVE;
+	CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
+	set_code_sizes(0, 0);
+	CPU_IDTR_LIMIT = 0x3ff;
+	CPU_IDTR_BASE = 0;
+	CPU_CS = 0x6000; CS_BASE = 0x60000;
+	CPU_SS = 0x3000; SS_BASE = 0x30000;
+	CPU_ESP = 0x4000;
+	CPU_FLAG = 2;
+	CPU_STAT_CS_LIMIT = 0xffff;
+	CPU_EIP = 0x2100;
+	CPU_REMCLOCK = 512;
+	CPU_CR0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
+	if (fault < 2) CPU_CR0 |= fault ? CPU_CR0_TS : CPU_CR0_EM;
+	FPU_STAT_TOP = 1;
+	FPU_STATUSWORD = fault == 2 ? FP_IE_FLAG : 0;
+	FPU_CTRLWORD = fault == 2 ? 0x37e : fault == 3 ? 0x37b : 0x37f;
+	FPU_STAT.reg[1].d.signExp = 0x3fff;
+	FPU_STAT.reg[1].d.signif = UINT64_C(1) << 63;
+	FPU_STAT.reg[2].d.signExp = FPU_STAT.reg[2].d.signif = 0;
+	FPU_STAT.tag[1] = TAG_Valid;
+	FPU_STAT.tag[2] = TAG_Zero;
+	/* INC BX, FDIV ST,ST(1), FLD1, JMP $. A newly raised unmasked
+	   divide-by-zero is delivered on the following waiting operation. */
+	UINT8 code[] = {0x43,0xd8,0xf1,0xd9,0xe8,0xeb,0xfe};
+	memcpy(mem + CS_BASE + CPU_EIP, code, sizeof(code));
+	if (sigsetjmp(exec_1step_jmpbuf, 0) == 0) {
+		exec_allstep();
+		fprintf(stderr, "No x87 exception for case %u\n", fault);
+		_Exit(1);
+	}
+	UINT16 ip;
+	memcpy(&ip, mem + 0x30000 + CPU_SP, 2);
+	if (CPU_STAT_PREV_EXCEPTION != (fault < 2 ? 7 : 16) || ip != (fault == 3 ? 0x2103 : 0x2101)) {
+		fprintf(stderr, "x87 fault %u delivered vector %u at %x\n", fault,
+		        (unsigned)CPU_STAT_PREV_EXCEPTION, ip);
+		_Exit(1);
+	}
+	CPU_STATSAVE = saved;
+}
+
+__attribute__((visibility("default"))) void probe_ia32_x87(int samples)
+{
+	static const UINT8 math[] = {0xd8,0xdc,0xde};
+	static const UINT8 groups[] = {0,1,4,5,6,7};
+	static const UINT8 solo[] = {0xe0,0xe1,0xe8,0xee,0xfa,0xfc};
+	static const UINT8 round[] = {softfloat_round_near_even,softfloat_round_min,
+	                              softfloat_round_max,softfloat_round_minMag};
+	static const UINT16 exps[] = {0,1,0x3fc0,0x3ffe,0x3fff,0x4010,0x7ffe,0x7fff};
+	I386STAT saved = CPU_STATSAVE;
+	for (unsigned j = 0; j < 4; j++) x87_trap(j);
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected masked x87 exception\n");
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
+		set_code_sizes(i & 1, i & 1);
+		CPU_STAT_CS_LIMIT = 0xffff;
+		CPU_CS = 0x7000; CS_BASE = 0x70000;
+		CPU_CR0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
+		CPU_EIP = 0x1ff0 + (i & 15);
+		CPU_FLAG = (random_word() & 0x4d5) | 2;
+		CPU_OV = (i & 1) << 15;
+		CPU_REMCLOCK = 1 + random_word() % 1800;
+		CPU_ECX = (i & 8 ? 0x9f000000 : 0) | (random_word() & 31);
+		FPU_STAT_TOP = random_word() & 7;
+		FPU_STATUSWORD = random_word() & 0x47ff;
+		FPU_CTRLWORD = 0x37f | ((i >> 1) & 3) << 10;
+		FPU_STAT.round = (FP_RND)((i >> 1) & 3);
+		softfloat_roundingMode = round[FPU_STAT.round];
+		FPU_STAT.mmxenable = (i >> 3) & 1;
+		for (unsigned j = 0; j < 8; j++) {
+			UINT16 exponent = PICK(exps);
+			UINT64 bits = ((UINT64)random_word() << 32) | random_word();
+			if (exponent && exponent != 0x7fff) bits |= UINT64_C(1) << 63;
+			if (!exponent && (i & 16)) bits = 0;
+			if (exponent == 0x7fff && (i & 32)) bits = UINT64_C(1) << 63;
+			FPU_STAT.reg[j].d.signif = bits;
+			FPU_STAT.reg[j].d.signExp = exponent | (random_word() & 0x8000);
+			FPU_STAT.tag[j] = (FP_TAG)(random_word() & 3);
+		}
+		UINT8 *start = mem + CS_BASE + CPU_EIP, *p = start;
+		unsigned n = 1 + random_word() % 12;
+		for (unsigned j = 0; j < n; ++j) {
+			if ((random_word() & 3) == 0) {
+				*p++ = 0xd9;
+				*p++ = (random_word() & 1) ? PICK(solo) : 0xc0 | (random_word() & 15);
+			} else {
+				*p++ = PICK(math);
+				unsigned group = PICK(groups);
+				*p++ = 0xc0 | (group << 3) | (random_word() & 7);
+			}
+		}
+		if (i & 16) {
+			if (i & 32) *p++ = 0x66;
+			if (i & 64) { *p++ = 0xfe; *p++ = 0xc9; }
+			else *p++ = 0x49;
+			*p++ = 0x75;
+		} else {
+			if (i & 32) *p++ = 0x67;
+			*p++ = 0xe2;
+		}
+		*p = (UINT8)(start - p - 1); ++p;
+		*p++ = 0xeb; *p++ = 0xfe;
+		I386STAT entry = CPU_STATSAVE;
+		do { exec_1step(); } while (CPU_REMCLOCK > 0);
+		I386STAT expected = CPU_STATSAVE;
+		CPU_STATSAVE = entry;
+		exec_allstep();
+		I386STAT actual = CPU_STATSAVE;
+		if (memcmp(&expected, &actual, sizeof(actual))) {
+			fprintf(stderr, "x87 loop %d at %x diverged, IP=%x/%x clocks=%d/%d bytes=",
+			        i, entry.cpu_regs.eip.d, expected.cpu_regs.eip.d, CPU_EIP,
+			        expected.remainclock, CPU_REMCLOCK);
+			for (UINT8 *q = start; q != p; ++q) fprintf(stderr, "%02x", *q);
+			for (size_t j = 0; j < sizeof(actual); ++j)
+				if (((UINT8 *)&actual)[j] != ((UINT8 *)&expected)[j])
+					fprintf(stderr, " [%zu]=%02x/%02x", j, ((UINT8 *)&expected)[j], ((UINT8 *)&actual)[j]);
+			fputc('\n', stderr);
+			_Exit(1);
+		}
+		printf("x87 %d %x %d %04x %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK, FPU_STATUSWORD,
+		       digest(&FPU_STAT, sizeof(FPU_STAT)), digest(&actual, sizeof(actual)));
+	}
+	CPU_STATSAVE = saved;
+}
+
 static void stack_runs(int n)
 {
 	I386STAT saved = CPU_STATSAVE;

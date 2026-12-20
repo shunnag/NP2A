@@ -148,6 +148,11 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
                             const uint8_t *code, unsigned size)
 {
     unsigned k = o->kind, w = o->width;
+    if (k == RS_X87) {
+        if (!rs_x87(o, s->pc)) return ASSIST;
+        s->pc = next;
+        return MORE;
+    }
     if (k >= RS_PUSH) {
         if ((k >= RS_LSEG && k <= RS_FLAG) || k == RS_INDIRECT)
             return control(s, o, next, code, size);
@@ -213,6 +218,8 @@ static void execute(bool step)
         translate(block, code, available, key, mode);
         if (!block->count) { rs_boundary(step); return; }
     }
+    if (!step && block->op[0].kind == RS_X87 &&
+        rs_x87_loop(block->op, block->count, pc)) return;
     if (!step && rs_runtime.jit && block->heat != UINT8_MAX) {
         if (block->heat < 8) block->heat++;
         else if (rs_native(block, code, pc)) return;

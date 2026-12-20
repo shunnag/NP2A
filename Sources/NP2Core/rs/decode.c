@@ -296,6 +296,18 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.imm = take(&s, x.width);
         if (rs_memory(&x)) x.cycles = 7;
         break;
+    case 0xd8: case 0xd9: case 0xdc: case 0xde:
+        m = take(&s, 1);
+        if (m < 0xc0) goto assist;
+        group = (m >> 3) & 7;
+        if (b == 0xd9) {
+            if (m >= 0xd0 && m != 0xe0 && m != 0xe1 && m != 0xe8 && m != 0xee &&
+                m != 0xfa && m != 0xfc) goto assist;
+        } else if (group == 2 || group == 3) goto assist;
+        x.kind = RS_X87;
+        x.imm = m;
+        x.cycles = b == 0xd9 && group == 7 ? 56 : b == 0xd8 && group >= 6 ? 36 : 6;
+        break;
     case 0xe0: case 0xe1: case 0xe2: case 0xe3:
         x.kind = b == 0xe3 ? RS_JCXZ : RS_LOOP;
         x.cc = b & 3;
