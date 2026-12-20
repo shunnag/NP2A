@@ -36,6 +36,26 @@
 #endif
 
 
+#include <np2a_test_regs.h>
+
+/* Single CPU 386/486 diagnostics. Never expose the emulator's own
+ * translation caches or the addresses they contain. */
+static NP2ATestBanks np2a_test_banks;
+int np2a_test_active;
+
+void
+np2a_test_reset(void)
+{
+	memset(&np2a_test_banks, 0, sizeof(np2a_test_banks));
+	np2a_test_active = 0;
+}
+
+void
+np2a_test_flush(UINT32 linear, int all)
+{
+	np2a_test_invalidate(&np2a_test_banks, linear, all);
+}
+
 void CPUCALL
 LGDT_Ms(UINT32 op)
 {
@@ -977,6 +997,7 @@ INVD(void)
 		VERBOSE(("INVD: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 		EXCEPTION(GP_EXCEPTION, 0);
 	}
+	if (np2a_test_active) np2a_test_flush_cache(&np2a_test_banks);
 }
 
 void
@@ -988,6 +1009,7 @@ WBINVD(void)
 		VERBOSE(("WBINVD: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 		EXCEPTION(GP_EXCEPTION, 0);
 	}
+	if (np2a_test_active) np2a_test_flush_cache(&np2a_test_banks);
 }
 
 void CPUCALL
@@ -1218,18 +1240,46 @@ RDPMC(void)
 	}
 }
 
+static void
+np2a_mov_test(int write)
+{
+	UINT32 op, *gpr;
+	unsigned idx;
+	int i486 = i386cpuid.cpu_family == CPU_I486DX_FAMILY;
+	if (!i486 && i386cpuid.cpu_family != CPU_80386_FAMILY) {
+		EXCEPTION(UD_EXCEPTION, 0);
+		return;
+	}
+	GET_MODRM_PCBYTE(op);
+	idx = (op >> 3) & 7;
+	if (idx < (i486 ? 3u : 6u)) {
+		EXCEPTION(UD_EXCEPTION, 0);
+		return;
+	}
+	CPU_WORKCLOCK((i486 ? (!write && idx == 3 ? 3 : 4) : 12));
+	if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0)) {
+		EXCEPTION(GP_EXCEPTION, 0);
+		return;
+	}
+	np2a_test_active = 1;
+	gpr = CPU_REG32_B20(op);
+	if (write) {
+		np2a_test_write(&np2a_test_banks, CPU_STATSAVE.cpu_regs.tr, idx, *gpr, i486);
+	} else {
+		*gpr = np2a_test_read(&np2a_test_banks, CPU_STATSAVE.cpu_regs.tr, idx);
+	}
+}
+
 void
 MOV_TdRd(void)
 {
-
-	ia32_panic("MOV_TdRd: not implemented yet!");
+	np2a_mov_test(1);
 }
 
 void
 MOV_RdTd(void)
 {
-
-	ia32_panic("MOV_RdTd: not implemented yet!");
+	np2a_mov_test(0);
 }
 
 // 中途半端＆ノーチェック注意

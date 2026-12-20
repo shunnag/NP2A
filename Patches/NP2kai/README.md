@@ -98,6 +98,7 @@
 | [0089](0089-rs-386-address.patch) | Intel 80386のインデックスなしSIBで基底レジスタに倍率を適用 | Apply the base scale on no-index SIB addresses for the RS 80386 preset |
 | [0090](0090-rs-386-far-fields.patch) | 80386の実モードで遠ポインタ後半のアドレス幅と割り込みベクタの参照順を保持 | Match 386 real-mode far-pointer field wrapping and interrupt vector read order |
 | [0091](0091-ia32-system-registers.patch) | CR・DRの世代別判定とDR4/5の別名、予約番号の不正命令例外 | Decode MOV CR and DR, respect CR4.DE and deliver #UD for reserved registers |
+| [0092](0092-ia32-test-registers.patch) | 80386・i486のテストレジスタを独立した診断用メモリに接続 | Isolated diagnostic registers for 386/486, invalid opcode on later models |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

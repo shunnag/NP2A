@@ -109,5 +109,149 @@ run:
     reject 0x20, 0xe0             /* No CR4 on the initial 386 or 486. */
     reject 0x22, 0xe0
 #endif
+    reject 0x24, 0xd0             /* No TR2. */
+    reject 0x26, 0xc0
+#if defined(SYSMODERN)
+    reject 0x24, 0xf8
+    reject 0x26, 0xf0
+#else
+#ifdef SYS386
+    reject 0x24, 0xd8
+    reject 0x26, 0xe8
+#endif
+    inc word ptr es:[0]
+    /* Build a full four-way 32-entry TLB using Intel's prescribed
+       test command sequence. Each set has a different page tag. */
+.macro translation
+    mov ecx, ebx
+    shl ecx, 12
+    lea eax, [ecx+0x24900010]
+#ifndef SYS386
+    or eax, 0xc00
+#endif
+    add ecx, 0x14500aa0         /* V=1, D/U/W=0, complements=1 */
+    mov edx, ebx
+    shr edx, 3
+    shl edx, 2
+    or eax, edx
+.endm
+    xor ebx, ebx
+fill_tlb:
+    translation
+    .byte 0x0f, 0x26, 0xf8       /* TR7 <- EAX */
+    .byte 0x0f, 0x26, 0xf1       /* TR6 <- ECX */
+    inc ebx
+    cmp ebx, 32
+    jb fill_tlb
+    inc word ptr es:[0]
+read_tlb:
+    dec ebx
+    translation
+    inc ecx
+    .byte 0x0f, 0x26, 0xf1
+    .byte 0x0f, 0x24, 0xfa       /* EDX <- TR7 */
+    and edx, -897                /* mask LRU bits 9:7 */
+    cmp edx, eax
+    jne failed
+    xor ecx, 0x60               /* mismatch W */
+    .byte 0x0f, 0x26, 0xf1
+    .byte 0x0f, 0x24, 0xfa
+    test dl, 16
+    jnz failed
+    test ebx, ebx
+    jnz read_tlb
+#ifndef SYS386
+    inc word ptr es:[0]
+    or ecx, 0x7e0               /* any D/U/W */
+    .byte 0x0f, 0x26, 0xf1
+    .byte 0x0f, 0x24, 0xfa
+    and edx, -897
+    cmp edx, eax
+    jne failed
+    and ecx, -97                /* both W bits zero */
+    .byte 0x0f, 0x26, 0xf1
+    .byte 0x0f, 0x24, 0xfa
+    test dl, 16
+    jnz failed
+#endif
+    inc word ptr es:[0]
+    mov edx, cr3
+    mov cr3, edx
+    translation
+    inc ecx
+    .byte 0x0f, 0x26, 0xf1
+    .byte 0x0f, 0x24, 0xfa
+    test dl, 16
+    jnz failed
+    xor ecx, 0x800              /* clearing V must leave the tag intact */
+    .byte 0x0f, 0x26, 0xf1
+    .byte 0x0f, 0x24, 0xfa
+    and edx, -897
+    cmp edx, eax
+    jne failed
+#ifndef SYS386
+    /* 8 KiB i486. Fill every set and way, then read it backwards. */
+    inc word ptr es:[0]
+    mov esi, cr0
+    mov eax, esi
+    or eax, 0x60000000
+    mov cr0, eax
+    xor ebx, ebx
+write_line:
+    xor ecx, ecx
+1:  lea eax, [ecx+ebx*4+0x87650000]
+    .byte 0x0f, 0x26, 0xe9       /* TR5 <- ECX */
+    .byte 0x0f, 0x26, 0xd8       /* TR3 <- EAX */
+    add ecx, 4
+    cmp ecx, 16
+    jb 1b
+    mov eax, ebx
+    shl eax, 9
+    or eax, 0x81980400
+    lea ecx, [ebx+1]
+    .byte 0x0f, 0x26, 0xe0       /* TR4 <- EAX */
+    .byte 0x0f, 0x26, 0xe9
+    add ebx, 4
+    cmp ebx, 2048
+    jb write_line
+    inc word ptr es:[0]
+read_line:
+    sub ebx, 4
+    lea ecx, [ebx+2]
+    .byte 0x0f, 0x26, 0xe9
+    .byte 0x0f, 0x24, 0xe2       /* EDX <- TR4 */
+    and edx, -897
+    mov eax, ebx
+    shl eax, 9
+    or eax, 0x81980478           /* tag, V and all four valid bits */
+    cmp edx, eax
+    jne failed
+    xor ecx, ecx
+1:  lea eax, [ecx+ebx*4+0x87650000]
+    .byte 0x0f, 0x26, 0xe9
+    .byte 0x0f, 0x24, 0xda       /* EDX <- TR3 */
+    cmp edx, eax
+    jne failed
+    add ecx, 4
+    cmp ecx, 16
+    jb 1b
+    test ebx, ebx
+    jnz read_line
+    inc word ptr es:[0]
+    mov ecx, 3                   /* flush */
+    .byte 0x0f, 0x26, 0xe9
+    dec ecx
+    .byte 0x0f, 0x26, 0xe9
+    .byte 0x0f, 0x24, 0xe2
+    cmp edx, 0x81980000          /* preserve tag */
+    jne failed
+    xor ecx, ecx
+    .byte 0x0f, 0x26, 0xe9
+    .byte 0x0f, 0x24, 0xda
+    cmp edx, 0x87650000          /* preserve data */
+    jne failed
+    mov cr0, esi
+#endif
+#endif
     mov dword ptr es:[0], 0x52539821
     jmp failed

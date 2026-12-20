@@ -50,6 +50,9 @@ start:
     mov ss, ax
     mov esp, 0x70000
     mov edi, 0xbad00001
+#if defined(PRIV386) || defined(PRIV486)
+#define TASK_TEST
+#else
     xor eax, eax
     cpuid
 #if defined(ENTERWORD)
@@ -84,6 +87,7 @@ start:
     jne failed
 #endif
 
+#endif
 #if defined(TEXTCMP) || defined(TEXTBASE)
 #include "text.inc"
 #elif defined(TEXTFAULT)

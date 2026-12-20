@@ -64,7 +64,7 @@ def test_build(tree, label):
         "ide-byte": ("BIOSBYTE",), "pcmp": ("TEXTBASE",),
         "ia32-fixes": ("ENTERPAGE", "ENTERWORD"),
         "task": ("TASKMAP", "VMGATE", "TASK16", "VME"),
-        "system": ("SYS386", "SYS486", "SYSMODERN"),
+        "system": ("SYS386", "SYS486", "SYS486SX", "SYSMODERN", "PRIV386", "PRIV486"),
     }
     if label in diagnostics:
         # The stable driver predates NP2A_TEST_CPU. Only the temporary

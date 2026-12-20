@@ -33,7 +33,74 @@
     mov dword ptr [0x28218], 0x0008ff60 /* INT 43h to kernel */
     mov dword ptr [0x2821c], 0x0001ee00
     mov edi, 0xbad00002
-#if defined(TASKMAP)
+#if defined(PRIV386) || defined(PRIV486)
+    mov dword ptr [0x28068], 0x0008ff00
+    mov dword ptr [0x2806c], 0x00018e00
+#ifdef PRIV486
+    /* INVLPG must invalidate one diagnostic tag, leaving another
+       entry at exactly the same set index intact. */
+    mov eax, 0x45600010
+    mov ecx, 0x00002aa0
+    .byte 0x0f, 0x26, 0xf8
+    .byte 0x0f, 0x26, 0xf1
+    mov eax, 0x67800014
+    mov ecx, 0x0000aaa0
+    .byte 0x0f, 0x26, 0xf8
+    .byte 0x0f, 0x26, 0xf1
+    invlpg [0x2123]
+    mov ecx, 0x00002aa1
+    .byte 0x0f, 0x26, 0xf1
+    .byte 0x0f, 0x24, 0xfa
+    test dl, 16
+    jnz failed
+    mov ecx, 0x0000aaa1
+    .byte 0x0f, 0x26, 0xf1
+    .byte 0x0f, 0x24, 0xfa
+    and edx, -897
+    cmp edx, eax
+    jne failed
+    inc edi
+#endif
+    mov eax, 0x7820001c
+    .byte 0x0f, 0x26, 0xf8      /* TR7 <- EAX */
+    mov eax, 0x13579821
+    mov esi, 0x1fe00
+    push 0x2b
+    push 0x68000
+    push 2
+    push 0x23
+    push esi
+    iretd
+    .org 0x200
+    .byte 0x0f, 0x24, 0xf8      /* privileged loads and stores */
+    .byte 0x0f, 0x26, 0xf8
+    mov eax, cr2
+    mov cr2, eax
+    mov eax, dr0
+    mov dr0, eax
+    int 0x43
+    .org 0x300
+    pop edx
+    test edx, edx
+    jne failed
+    cmp [esp], esi
+    jne failed
+    cmp word ptr [esp+4], 0x23
+    jne failed
+    cmp eax, 0x13579821
+    jne failed
+    add esi, 3
+    mov [esp], esi
+    iretd
+    .org 0x360
+    mov ax, 16
+    mov ds, ax
+    cmp esi, 0x1fe12
+    jne failed
+    .byte 0x0f, 0x24, 0xfa
+    cmp edx, 0x7820001c
+    jne failed
+#elif defined(TASKMAP)
     /* No LTR from here on. Hide the map and let the first #GP
        switch to a map whose last usable byte contains port 5Fh. */
     mov dword ptr [0x28068], 0x0008ff00
