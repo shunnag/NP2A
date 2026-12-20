@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+inputs = runpy.run_path(str(ROOT / "Tests/RS/inputs.py"))["inputs"]
 LINUX = runpy.run_path(str(ROOT / "Tests/RS/Linux98/build.py"))
 S = runpy.run_path(str(ROOT / "Scripts/test-rs-smp"))
 B = S["B"]
@@ -74,7 +75,7 @@ def main():
         if args.disk:
             data = args.disk.read_bytes()
         else:
-            files = LINUX["inputs"](args.cache or t / "inputs", args.fetch)
+            files = inputs(ROOT / "Tests/RS/Linux98/inputs.txt", args.cache or t / "inputs", args.fetch)
             data = LINUX["disk"](*LINUX["build"](files, t), B["assemble"])
         require(len(data) == 1232 * 1024 and data[0x202:0x206] == b"HdrS", "Bad PC-98 Linux image")
         disk.write_bytes(data)

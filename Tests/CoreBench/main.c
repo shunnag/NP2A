@@ -181,20 +181,80 @@ static int xv6_input(const np2a_core_api *api, int frame, int *first)
 
 /* The Linux/98 console scrolls in the 4K character ring. Do not
  * rely on arbitrary contents of the synthetic test sector mailbox. */
-static int linux98_done(const np2a_core_api *api)
+static int read_tram(const np2a_core_api *api, char *text)
 {
 	uint8_t cells[8192];
-	char text[4097];
 	CHECK(api->debug_read_memory(0xa0000, cells, sizeof(cells)));
 	for (unsigned i = 0; i < sizeof(cells) / 2; ++i) {
 		unsigned c = cells[2 * i];
 		text[i] = c >= 32 && c <= 126 ? (char)c : ' ';
 	}
 	text[4096] = 0;
+	return 0;
+}
+
+static int linux98_done(const np2a_core_api *api)
+{
+	char text[4097];
+	if (read_tram(api, text)) return 1;
 	const char *msg = "RS LINUX98 PASS CPUs=";
 	const char *pos = strstr(text, msg);
 	return (pos && pos[strlen(msg)] >= '1' && pos[strlen(msg)] <= '8') ||
 	       strstr(text, "Kernel panic:") || strstr(text, "RS LINUX98 FAIL");
+}
+
+/* Standalone PC-98 floppies. Change media only when the real loader asks.
+ * Send Enter after the ejection/reinsertion delay, not on a fixed frame. */
+static int freebsd_input(const np2a_core_api *api, int frame, int *sequence, int *key)
+{
+	static const struct { const char *prompt; int disk; } media[] = {
+		{"Kernel floppy 1", 1}, {"Kernel floppy 2", 2}, {"Kernel floppy 3", 3},
+		{"Insert boot floppy and press Enter", 0},
+		{"Memory Filesystem floppy 1", 4}, {"Memory Filesystem floppy 2", 5},
+		{"Insert boot floppy and press Enter", 0}
+	};
+	enum { SWAPS = sizeof(media) / sizeof(media[0]) };
+	if (*key >= 0) {
+		if (*key == frame) {
+			api->key_up(0x1c);
+			*key = -1;
+		}
+		return 0;
+	}
+	if (*key == -2) {
+		np2a_fdd_state state;
+		CHECK(api->fdd_get(0, NULL, 0, &state));
+		if (state.pending) return 0;
+		if (!state.ready || !state.read_only) return 1;
+		api->key_down(0x1c);
+		*key = frame + 2;
+		return 0;
+	}
+	if (frame & 7) return 0;
+	char text[4097];
+	if (read_tram(api, text)) return 1;
+	text[80 * 25] = 0;
+	const char *prompt = *sequence < SWAPS ? strstr(text, media[*sequence].prompt) : NULL;
+	/* The original request remains on the screen after loading /mfsroot. */
+	if (*sequence == SWAPS - 1 && prompt) prompt = strstr(prompt + 1, media[*sequence].prompt);
+	if (*sequence == SWAPS && strstr(text, "Country Selection") && strstr(text, "Japan") && strstr(text, "Cancel")) {
+		api->key_down(0x1c);
+		*key = frame + 2;
+		++*sequence;
+	}
+	if (prompt) {
+		char path[32];
+		snprintf(path, sizeof(path), "disk%d.hdm", media[(*sequence)++].disk);
+		CHECK(api->fdd_insert(0, path, true));
+		*key = -2;
+		fprintf(stderr, "swap=%d frame=%d\n", *sequence, frame);
+	}
+	if (strstr(text, "panic:") || strstr(text, "BTX halted")) return 1;
+	if (*sequence > SWAPS && strstr(text, "sysinstall Main Menu")) {
+		/* Give the console and framebuffer a full refresh before inspection. */
+		if (++*sequence == SWAPS + 5) return 1;
+	}
+	return 0;
 }
 
 int main(int argc, char **argv)
@@ -210,6 +270,8 @@ int main(int argc, char **argv)
 	bool timed = !strcmp(mode, "time");
 	bool xv6 = ia32 && !strcmp(mode, "xv6");
 	bool linux98 = ia32 && !strcmp(mode, "linux98");
+	bool freebsd = ia32 && !strcmp(mode, "freebsd");
+	int sequence = 0;
 	int shell_frame = -1;
 	bool scsi = strstr(argv[3], "/scsi.hdi") != NULL;
 	bool hard_disk = scsi || strstr(argv[3], "/hdd.hdi");
@@ -315,6 +377,7 @@ int main(int argc, char **argv)
 			started = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
 		}
 		if (dos) dos_input(api, i, hard_disk);
+		if (freebsd && freebsd_input(api, i, &sequence, &shell_frame)) break;
 		if (xv6 && xv6_input(api, i, &shell_frame)) break;
 		if (linux98 && !(i & 7) && linux98_done(api)) break;
 		if (application) {
@@ -372,8 +435,8 @@ int main(int argc, char **argv)
 			return 1;
 		}
 		if (check_system(api, dos, hard_disk, application, progress)) return 1;
-	} else if (linux98) {
-		progress[0] = 1; /* test-rs-linux98 checks the actual text and AP lifecycle */
+	} else if (linux98 || freebsd) {
+		progress[0] = 1; /* the guest tests check text output and the AP lifecycle */
 	} else {
 		CHECK(api->debug_read_memory(xv6 ? 0x19000 : 0x26000, progress, sizeof(progress)));
 	}
@@ -444,7 +507,7 @@ int main(int argc, char **argv)
 		       (unsigned long long)api->emulated_time_ns(), progress[0]);
 	} else {
 		probe(-1);
-		if (xv6 || linux98 || !strcmp(mode, "physical") || (cpus && argc == 10)) probe(-2);
+		if (xv6 || linux98 || freebsd || !strcmp(mode, "physical") || (cpus && argc == 10)) probe(-2);
 		if (!strcmp(mode, "save")) CHECK(api->state_save(argv[9]));
 	}
 	api->terminate();
