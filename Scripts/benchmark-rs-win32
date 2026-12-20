@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Export the three integer PC-9821 kernels as Win32 console tests for an NT guest.
+Use a new directory. Outputs include a non-bootable 1232 KiB PC-98 FAT12 data disk.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import runpy
+import shutil
+import struct
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
+TOOLS = W["WORK"]
+APIS = {"GetStdHandle": 4, "WriteFile": 20, "ExitProcess": 4, "GetTickCount": 0}
+PROGRAMS = {"integer": "RSINT.EXE", "ram": "RSRAM.EXE", "branch": "RSJUMP.EXE"}
+
+
+def linker():
+    if os.getenv("LLD_LINK") or shutil.which("lld-link"):
+        return [os.getenv("LLD_LINK") or "lld-link"]
+    if shutil.which("rustc"):
+        tools = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+        for path in tools.glob("lib/rustlib/*/bin/rust-lld"):
+            return [str(path), "-flavor", "link"]
+    raise SystemExit("Set LLD_LINK to lld-link or install Rust with rust-lld.")
+
+
+def floppy(files):
+    # 77 cylinders, 2 heads, 8 sectors, 192 root entries and two FATs.
+    image = bytearray(1232 * 1024)
+    struct.pack_into("<3s8sHBHBHHBHHHIIBBBI11s8s", image, 0, b"\xeb\x3c\x90", b"NP2A-RS ", 1024, 1, 1,
+                     2, 192, 1232, 0xfe, 2, 8, 2, 0, 0, 0, 0, 0x29, 0x98210001, b"NO NAME    ", b"FAT12   ")
+    image[62:66] = b"\xfa\xf4\xeb\xfd"  # Halt if accidentally selected as the boot disk.
+    image[510:512] = b"\x55\xaa"
+    fat = bytearray(2048)
+    fat[:3] = b"\xfe\xff\xff"
+    cluster = 2
+    for i, (name, contents) in enumerate(files.items()):
+        base, suffix = name.split(".")
+        path = (base.ljust(8) + suffix).encode("ascii")
+        n = (len(contents) + 1023) // 1024
+        if i >= 192 or len(path) != 11 or not n or cluster + n > 1223:
+            raise ValueError("Bad FAT12 entry " + name)
+        struct.pack_into("<11sB12xHHI", image, 5120 + 32*i, path, 0x20, 0x5c21, cluster, len(contents))
+        start = (cluster + 9) * 1024
+        image[start:start+len(contents)] = contents
+        for j in range(n):
+            offset, shift = cluster * 3 // 2, 4 * (cluster % 2)
+            previous, = struct.unpack_from("<H", fat, offset)
+            next_id = 0xfff if j + 1 == n else cluster + 1
+            struct.pack_into("<H", fat, offset, previous | next_id << shift)
+            cluster += 1
+    image[1024:5120] = fat * 2
+    return image
+
+
+def build(tmp, groups, rounds):
+    def run(*args):
+        subprocess.run(args, cwd=tmp, check=True)
+
+    link = linker()
+    # The only Windows dependency is KERNEL32. Use the platform linker
+    # to create an import library for its four undecorated exports.
+    (tmp / "kernel32.def").write_text("LIBRARY KERNEL32.dll\nEXPORTS\n" + "\n".join(APIS) + "\n")
+    run(*link, "/lib", "/machine:x86", "/def:kernel32.def", "/out:kernel32.lib")
+    aliases = [f"/alternatename:__imp__{name}@{size}=__imp__{name}" for name, size in APIS.items()]
+    ref = W["compile_reference"](tmp)
+    data = {}
+    guide = ["NP2A-RS   PC-9821 / Win32 console", "",
+             "Run each EXE at the command prompt. RSJUMP requires CMOV.",
+             f"{groups} x 65536 iterations after warm-up. Repeat {rounds} times.",
+             "Use HOST time from BEGIN to OK. guest_ms is the guest clock.",
+             "Compare only equal counts, matching results and the same OS.", ""]
+    for key, filename in PROGRAMS.items():
+        disk, expected = W["make_case"](ref, tmp, key, groups)
+        target = ["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-D" + key.upper()]
+        run(*target, "-c", TOOLS / "win32.S", "-o", "kernel.obj")
+        run(*target, "-c", TOOLS / "win32.c", "-O2", "-march=i386", "-ffreestanding", "-fno-builtin",
+            "-Wall", "-Wextra", "-Werror", "-DNAME=" + key,
+            f"-DGROUPS={groups}", f"-DROUNDS={rounds}", "-DEXPECTED=" + ",".join("0x" + n for n in expected),
+            "-o", "console.obj")
+        run(*link, "/machine:x86", "/nodefaultlib", "/subsystem:console,4.00", "/osversion:4.00",
+            "/timestamp:0", "/entry:mainCRTStartup", "/out:" + filename,
+            "kernel32.lib", "kernel.obj", "console.obj", *aliases)
+        data[filename] = (tmp / filename).read_bytes()
+        sector = disk.read_bytes()
+        body = sector[512:sector.index(bytes.fromhex("ff0500600200"), 512)]
+        if len(body) < 6 or body[-2:] != bytes([0x75, 256 - len(body)]) or data[filename].count(body) != 1:
+            raise SystemExit("Different IA-32 loop in " + filename)
+        guide.append(f"{filename:12} {key:10} expected OK {expected[0].upper()}")
+    data["README.TXT"] = ("\r\n".join(guide) + "\r\n").encode("ascii")
+    return data
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--groups", type=int, default=512, help="groups per round, as in benchmark-rs")
+    p.add_argument("--rounds", type=int, default=16, help="repeat the same input for a longer host interval")
+    args = p.parse_args()
+    if args.output.exists() or not 1 <= args.groups <= 65534 or not 1 <= args.rounds <= 256:
+        p.error("choose a new directory, 1..65534 groups and 1..256 rounds")
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as d:
+        files = build(Path(d).resolve(), args.groups, args.rounds)
+    files["RSWIN32.HDM"] = floppy(files)
+    args.output.mkdir(parents=True)
+    for name, raw in files.items():
+        with (args.output / name).open("xb") as target:
+            target.write(raw)
+    print("Verified all three loop bodies. Use RSWIN32.HDM as a data disk.", flush=True)
+
+
+if __name__ == "__main__":
+    main()
