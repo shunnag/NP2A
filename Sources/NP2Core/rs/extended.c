@@ -63,6 +63,35 @@ static void identify(void)
     CPU_EAX = a; CPU_EBX = b; CPU_ECX = c; CPU_EDX = d;
 }
 
+// IA-32 SYSENTER/SYSEXIT synthesize flat descriptors. Even a selector
+// beyond the GDT limit is legal here. Reuse the CPU's actual CS/SS loads
+// to switch the fetch mask, stack width and paging access class together.
+static void system_call(bool leave)
+{
+    uint16_t base = i386msr.reg.ia32_sysenter_cs & 0xfffcu;
+    if (!CPU_STAT_PM || !base || (leave && (CPU_STAT_VM86 || CPU_STAT_CPL))) {
+        EXCEPTION(GP_EXCEPTION, 0);
+        return;
+    }
+    unsigned cpl = leave ? 3 : 0;
+    uint16_t cs = base + (leave ? 16 : 0);
+    descriptor_t segment = {
+        .valid = 1, .p = 1, .type = 11, .dpl = cpl, .rpl = cpl, .s = 1, .d = 1,
+        .u.seg = {.limit = UINT32_MAX, .c = 1, .g = 1, .wr = 1}
+    };
+    CPU_WORKCLOCK(12);
+    if (!leave) {
+        if (CPU_STAT_VM86) change_vm(0);
+        CPU_EFLAG &= ~(VM_FLAG | I_FLAG | RF_FLAG);
+    }
+    load_cs(cs, &segment, cpl);
+    segment.u.seg.c = 0;
+    segment.type = 3;
+    load_ss((uint16_t)(cs + 8), &segment, cpl);
+    CPU_ESP = leave ? CPU_ECX : (uint32_t)i386msr.reg.ia32_sysenter_esp;
+    CPU_EIP = leave ? CPU_EDX : (uint32_t)i386msr.reg.ia32_sysenter_eip;
+}
+
 unsigned rs_octet(void)
 {
     uint32_t mask = rs_ip_mask(rs_defaults());
@@ -308,6 +337,7 @@ void rs_extended(const RSOp *op)
     if (rs_386()) { rs_386_extended(sub); return; }
     if (sub == 0xae) { rs_group15(op, size_override()); return; }
     if (sub == 0x31) { rs_mp_timestamp(false); return; }
+    if (sub == 0x34 || sub == 0x35) { system_call(sub == 0x35); return; }
     if (sub == 0x01) {
         // Read the ModR/M byte just once. Other group 7 memory operands
         // retain the board's system-register and page invalidation paths.

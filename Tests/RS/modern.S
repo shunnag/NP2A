@@ -25,7 +25,9 @@ start:
     mov dword ptr es:[0], 0xbad1
     hlt
 1:
-#if defined(FRAMES)
+#if defined(SEP)
+    call sep_real
+#elif defined(FRAMES)
     call stack16
 #endif
     out 0xf2, al
@@ -58,7 +60,7 @@ start:
 #if defined(ENTERWORD)
 #define ENTERPAGE
 #endif
-#if defined(TASKMAP) || defined(VMGATE) || defined(TASK16) || defined(ENTERPAGE) || defined(VME)
+#if defined(SEP) || defined(SEPV86) || defined(TASKMAP) || defined(VMGATE) || defined(TASK16) || defined(ENTERPAGE) || defined(VME)
 #define TASK_TEST
     cmp eax, 1
     jb failed

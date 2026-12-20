@@ -33,7 +33,9 @@
     mov dword ptr [0x28218], 0x0008ff60 /* INT 43h to kernel */
     mov dword ptr [0x2821c], 0x0001ee00
     mov edi, 0xbad00002
-#if defined(PRIV386) || defined(PRIV486)
+#if defined(SEP) || defined(SEPV86)
+#include "sysenter.inc"
+#elif defined(PRIV386) || defined(PRIV486)
     mov dword ptr [0x28068], 0x0008ff00
     mov dword ptr [0x2806c], 0x00018e00
 #ifdef PRIV486

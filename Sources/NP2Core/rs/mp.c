@@ -67,7 +67,7 @@ static bool runnable(unsigned id)
 uint32_t rs_mp_features(void)
 {
     uint32_t features = i386cpuid.cpu_feature & CPU_FEATURES_ALL;
-    if (rs_modern()) features |= CPU_FEATURE_PSE | CPU_FEATURE_PGE | CPU_FEATURE_MSR;
+    if (rs_modern()) features |= CPU_FEATURE_PSE | CPU_FEATURE_PGE | CPU_FEATURE_MSR | CPU_FEATURE_SEP;
     if (rs_mp_count > 1) {
         features |= CPU_FEATURE_APIC | CPU_FEATURE_HTT;
         if (!(bus.cpu[rs_mp_id].base & RS_APIC_ENABLE)) features &= ~CPU_FEATURE_APIC;
@@ -150,9 +150,24 @@ void rs_mp_timestamp(bool with_aux)
 bool rs_mp_msr(bool write)
 {
     RSLocal *c = &bus.cpu[rs_mp_id];
-    if (CPU_ECX != 0xc0000103 && CPU_ECX != 0x10 &&
+    bool sysenter = CPU_ECX >= 0x174 && CPU_ECX <= 0x176;
+    if (!sysenter && CPU_ECX != 0xc0000103 && CPU_ECX != 0x10 &&
         (CPU_ECX != 0x1b || rs_mp_count < 2)) return false;
     if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL)) { EXCEPTION(GP_EXCEPTION, 0); }
+    if (sysenter) {
+        // Keep the same saved register layout as the other CPU presets.
+        // The 32-bit transfer instructions consume only the low bits.
+        uint64_t *reg = CPU_ECX == 0x174 ? &i386msr.reg.ia32_sysenter_cs :
+                        CPU_ECX == 0x175 ? &i386msr.reg.ia32_sysenter_esp :
+                                           &i386msr.reg.ia32_sysenter_eip;
+        if (write) *reg = (uint64_t)CPU_EDX << 32 | CPU_EAX;
+        else {
+            CPU_EAX = (uint32_t)*reg;
+            CPU_EDX = (uint32_t)(*reg >> 32);
+        }
+        CPU_WORKCLOCK(12);
+        return true;
+    }
     if (CPU_ECX == 0xc0000103) {
         if (write) {
             if (CPU_EDX) EXCEPTION(GP_EXCEPTION, 0);
