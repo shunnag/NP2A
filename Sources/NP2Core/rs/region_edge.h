@@ -92,6 +92,7 @@ static inline bool rs_edge_op(const RSOp *o, RSChain *x, RSEdge *e, uint8_t *p)
         } else if (k == RS_MOVSX) r = rs_sext(b, sw);
         else if (k == RS_CMOV) r = rs_condition(o->cc, e->flags) ? b : a;
         else if (k == RS_SET) r = rs_condition(o->cc, e->flags);
+        else if (k == RS_IMUL && (o->mode & RS_386)) r = rs_imul_386(o->opcode, w, a, b, &e->flags);
         else r = rs_alu(k, w, a, b, &e->flags);
         if (rs_stores(o)) memcpy(p, &r, w);
         else if (k != RS_CMP && k != RS_TEST) rs_edge_put(s, o->dst, w, r);

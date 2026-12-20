@@ -80,17 +80,14 @@ def recordings(paths, counts, normal, *, i386=False):
             if int.from_bytes(code[i:j+1], "big") != op:
                 raise ValueError((name, code.hex()))
             flags = 0xed5
-            if vector == NORMAL:
-                flags = V["flag_mask"](op, code, j, a, file_mask, True) | 0x200
-                # Check even the processor-specific flags on 386
-                # division, AAM and double shifts.
-                if i386 and (op in (0xd4, 0xfa4, 0xfa5, 0xfac, 0xfad) or
-                             (op in (0xf6, 0xf7) and code[j+1] & 0x30 == 0x30)):
-                    flags = 0xed5
-            elif vector == 0:
-                flags = 0x400
-            elif vector == 13 and a["ip"] + len(code) == 0x10000:
-                flags = V["flag_mask"](op, code, j, a, file_mask, True) | 0x200
+            # On the Intel 80386 preset compare all six arithmetic
+            # flags, even those marked undefined, as well as DF and IF.
+            # Other presets can legitimately differ by generation.
+            if not i386:
+                if vector == NORMAL or (vector == 13 and a["ip"] + len(code) == 0x10000):
+                    flags = V["flag_mask"](op, code, j, a, file_mask, True) | 0x200
+                elif vector == 0:
+                    flags = 0x400
             stacked = (after.get(saved, before.get(saved, 0)) |
                        after.get(saved + 1, before.get(saved + 1, 0)) << 8)
             b["fl"] &= flags if vector == NORMAL else 0xed5
@@ -244,9 +241,7 @@ def compare(binary, legacy, paths, report=None, normal=False, *, i386=False):
         allowed.update({"386-sib": 6508, "wide-shift": 7310, "popad-high": 2205,
                         "idiv8": 9, "pair-wrap": 11, "remapcfg": 6})
     if i386:
-        allowed = {"end-fetch-flags": 21}
-        if normal:
-            allowed["remapcfg"] = 6
+        allowed = {"remapcfg": 6} if normal else {}
     if not legacy and any(n > allowed.get(k, 0) for k, n in causes.items()):
         raise SystemExit("New or increased differences; see --report")
     return counts
@@ -285,7 +280,6 @@ def main():
         limits[NORMAL] = (1608396, 557, 0, 15238)
     if options.i386:
         limits = {k: (v[0], 0, 0, 0) for k, v in limits.items()}
-        limits[13] = (93259, 0, 21, 0)
         if options.all:
             limits[NORMAL] = (1608396, 0, 0, 6)
     for vector, (total, delivery, flags, state) in limits.items():

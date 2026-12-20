@@ -29,7 +29,9 @@ static inline unsigned rs_sets(const RSOp *o)
 {
     unsigned k = o->kind;
     if (k == RS_INC || k == RS_DEC) return NEED_Z;
-    if (k == RS_IMUL) return NEED_C;
+    // The 386 partial product also changes the undefined ZF. Do not
+    // reuse a stale zero test if it is consumed before the next writer.
+    if (k == RS_IMUL) return (o->mode & RS_386) ? NEED_C | NEED_Z : NEED_C;
     if (k <= RS_NEG) return NEED_C | NEED_Z;
     if (rs_is_shift(k) && (o->imm || rs_variable_shift(o))) return k < RS_SHL ? NEED_C : NEED_C | NEED_Z;
     return 0;

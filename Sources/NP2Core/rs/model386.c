@@ -75,6 +75,33 @@ static uint32_t CPUCALL double_shift(uint32_t dst, void *arg)
     return r;
 }
 
+static uint32_t operand(unsigned modrm, unsigned w)
+{
+    if (modrm >= 0xc0) return rs_get(modrm & 7, w);
+    uint32_t addr = rs_ea(modrm);
+    unsigned seg = CPU_INST_SEGREG_INDEX;
+    return w == 1 ? cpu_vmemoryread(seg, addr) :
+           w == 2 ? cpu_vmemoryread_w(seg, addr) : cpu_vmemoryread_d(seg, addr);
+}
+
+void rs_386_imul(unsigned opcode)
+{
+    unsigned m = rs_octet(), w = CPU_INST_OP32 ? 4 : 2, reg = (m >> 3) & 7;
+    CPU_WORKCLOCK((m >= 0xc0 ? 21 : opcode == 0x0f ? 27 : 24));
+    uint32_t b = operand(m, w);
+    uint32_t a;
+    if (opcode == 0x0f) a = rs_get(reg, w);
+    else if (opcode == 0x6b) a = rs_sext(rs_octet(), 1);
+    else {
+        a = 0;
+        for (unsigned i = 0; i < w; i++) a |= rs_octet() << (8 * i);
+    }
+    RSFlags f = {0};
+    rs_put(reg, w, rs_imul_386(opcode, w, a, b, &f));
+    CPU_FLAGL = (uint8_t)f.low;
+    CPU_OV = f.ov;
+}
+
 void rs_386_extended(unsigned sub)
 {
     if ((sub & 0xf6) == 0xa4) {
@@ -86,16 +113,12 @@ void rs_386_extended(unsigned sub)
         if (m >= 0xc0) rs_put(m & 7, w, double_shift(rs_get(m & 7, w), &shift));
         else if (w == 4) cpu_vmemory_RMW_d(CPU_INST_SEGREG_INDEX, addr, double_shift, &shift);
         else cpu_vmemory_RMW_w(CPU_INST_SEGREG_INDEX, addr, double_shift, &shift);
+    } else if (sub == 0xaf) {
+        rs_386_imul(0x0f);
     } else if (sub == 0xbc || sub == 0xbd) {
         unsigned m = rs_octet(), w = CPU_INST_OP32 ? 4 : 2;
         CPU_WORKCLOCK((m < 0xc0 ? 7 : 2));
-        uint32_t v;
-        if (m >= 0xc0) v = rs_get(m & 7, w);
-        else {
-            uint32_t addr = rs_ea(m);
-            unsigned seg = CPU_INST_SEGREG_INDEX;
-            v = w == 4 ? cpu_vmemoryread_d(seg, addr) : cpu_vmemoryread_w(seg, addr);
-        }
+        uint32_t v = operand(m, w);
         RSFlags f;
         unsigned bit = rs_scan_386(w, sub == 0xbd, v, &f);
         if (v) rs_put((m >> 3) & 7, w, bit);
@@ -119,7 +142,7 @@ bool rs_386_wide(unsigned w, unsigned group, uint32_t src, RSFlags *f)
 {
     uint32_t lo = rs_get(RS_AX, w);
     if (group < 6) {
-        uint64_t p = rs_product(w, group & 1, lo, src, f);
+        uint64_t p = rs_product_386(w, group & 1, src, lo, f);
         rs_put(RS_AX, w, (uint32_t)p);
         if (w == 1) CPU_AH = (uint8_t)(p >> 8);
         else rs_put(RS_DX, w, (uint32_t)(p >> (8 * w)));
@@ -176,14 +199,7 @@ void rs_386_group3(unsigned opcode)
     }
     CPU_WORKCLOCK((group >= 6 ? (m < 0xc0 ? 25 : 17) :
                    (w == 1 ? 13 : 21) + (m < 0xc0 ? 3 : 0)));
-    uint32_t src;
-    if (m >= 0xc0) src = rs_get(m & 7, w);
-    else {
-        uint32_t addr = rs_ea(m);
-        int seg = CPU_INST_SEGREG_INDEX;
-        src = w == 1 ? cpu_vmemoryread(seg, addr) :
-              w == 2 ? cpu_vmemoryread_w(seg, addr) : cpu_vmemoryread_d(seg, addr);
-    }
+    uint32_t src = operand(m, w);
     RSFlags flags = {CPU_FLAGL, CPU_OV};
     bool ok = rs_386_wide(w, group, src, &flags);
     CPU_FLAGL = (uint8_t)flags.low;

@@ -2,7 +2,7 @@
 #ifndef NP2A_RS_TRACE_H
 #define NP2A_RS_TRACE_H
 #include "block.h"
-#include "integer.h"
+#include "arith386.h"
 #include "packed.h"
 
 // The same frame is passed to all generated code. The prefix ending at
@@ -86,6 +86,10 @@ static inline RSFlags rs_writer_flags(const RSOp *op, const RSFrame *s, RSFlags 
 {
     if (rs_is_shift(op->kind)) {
         rs_shift(op, s->lhs, op->src == RS_CX ? s->rhs : op->imm, &f);
+        return f;
+    }
+    if (op->kind == RS_IMUL && (op->mode & RS_386)) {
+        rs_imul_386(op->opcode, op->width, s->lhs, s->rhs, &f);
         return f;
     }
     if (op->kind == RS_ADC || op->kind == RS_SBB) f.low = s->carry_in;

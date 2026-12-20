@@ -352,6 +352,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
     } else if (k == RS_MOVSX) r = rs_sext(b, sw);
     else if (k == RS_CMOV) r = rs_condition(o->cc, s->f) ? b : a;
     else if (k == RS_SET) r = rs_condition(o->cc, s->f);
+    else if (k == RS_IMUL && (o->mode & RS_386)) r = rs_imul_386(o->opcode, w, a, b, &s->f);
     else r = rs_alu(k, w, a, b, &s->f);
     if (k == RS_CMP || k == RS_TEST) return MORE;
     if (write) {

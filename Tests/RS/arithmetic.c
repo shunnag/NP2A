@@ -35,6 +35,34 @@ static void product(unsigned w, uint32_t a, uint32_t b, bool sign)
     assert(got == (uint64_t)expected);
     bool overflow = !fits(expected, bits, sign);
     assert(!!flags.ov == overflow && flags.low == (0xd4 | (unsigned)overflow));
+
+    // Derive the early-out position one bit at a time. Compute a
+    // signed partial product directly, without reusing the high half.
+    __int128 x = operand(a, bits, sign), y = operand(b, bits, sign);
+    __int128 mag = x < 0 ? -x : x;
+    unsigned d = 2;
+    if (x < 0) {
+        d = 3;
+        while (!(mag & 1) && d < bits - 1) { mag /= 2; ++d; }
+        mag = -x;
+    }
+    while (mag >> (d + 1)) ++d;
+    __int128 partial = (x % ((__int128)1 << d)) * y;
+    __int128 before = partial >> d;
+    __int128 result = x < 0 ? before - y : before + y;
+    unsigned low = (uint32_t)result & rs_mask(w);
+    unsigned aux = x < 0 ? (before & 15) < (y & 15) : (before & 15) + (y & 15) > 15;
+    unsigned szap = (low ? 0 : RS_ZF) | ((low >> (bits - 1)) * RS_SF) |
+                    (aux * RS_AF) | (!__builtin_parity(low & 255) * RS_PF);
+    assert(rs_product_386(w, sign, a, b, &flags) == got);
+    assert(!!flags.ov == overflow && flags.low == (szap | (unsigned)overflow));
+    if (sign && w > 1) {
+        RSFlags check = {0};
+        assert(rs_imul_386(0x0f, w, b, a, &check) == (got & rs_mask(w)));
+        assert(flags.ov == check.ov && flags.low == check.low);
+        assert(rs_imul_386(0x69, w, a, b, &check) == (got & rs_mask(w)));
+        assert(flags.ov == check.ov && flags.low == check.low);
+    }
 }
 
 static void decimal_scan(void)

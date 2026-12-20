@@ -1113,6 +1113,24 @@ int main(int argc, char **argv)
     }
     assert(rs_host_can_compile());
     count_shifts();
+    {
+        // IMUL leaves the incoming ZF alone on the baseline path.
+        // An Intel 386 must supply its own ZF or leave the trace.
+        static const uint8_t bytes[] = {
+            0x31,0xc0, 0x6b,0xc3,1, 0x0f,0x94,0xc2, 0x83,0xef,1, 0x75,0xf3
+        };
+        RSBlock b = {0};
+        RSCode out;
+        rs_decode_block(&b, bytes, sizeof(bytes), RS_OP32 | RS_AS32);
+        assert(rs_lower(&b, &out) && b.plan.loop);
+        rs_decode_block(&b, bytes, sizeof(bytes), RS_OP32 | RS_AS32 | RS_386);
+        assert(!rs_lower(&b, &out) || b.plan.count < 3);
+        RSChain x = {0};
+        x.frame.r[RS_BX] = 106;
+        RSEdge edge = {.flags = {RS_ZF, 0}};
+        assert(rs_edge_op(&b.op[1], &x, &edge, NULL));
+        assert(x.frame.r[RS_AX] == 106 && !(edge.flags.low & RS_ZF));
+    }
     delay_loops();
     alu_destinations();
     bios_hooks();

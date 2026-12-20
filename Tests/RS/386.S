@@ -295,6 +295,32 @@ carry_loop:
     jnz failed
     cmp ax, 1
     jne failed
+    /* Same signed product, different final partial flags. */
+    mov bx, 106
+    imul ax, bx, -96
+    pushf
+    pop dx
+    cmp ax, 0xd840
+    jne failed
+    and dx, 0x8d5
+    cmp dx, 0x90
+    jne failed
+    mov ax, -96
+    imul ax, bx
+    pushf
+    pop dx
+    and dx, 0x8d5
+    cmp dx, 0x80
+    jne failed
+    mov di, 0x4000
+mul_loop:
+    xor ax, ax
+    imul ax, bx, 1
+    setz dl
+    sub di, 1
+    jnz mul_loop
+    test dl, dl
+    jnz failed
 #endif
     mov dword ptr fs:[0], 0x52539821
     jmp failed

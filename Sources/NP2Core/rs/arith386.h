@@ -42,6 +42,44 @@ static inline unsigned rs_scan_386(unsigned w, bool reverse, uint32_t v, RSFlags
     return bit;
 }
 
+// In the recordings, SZAP follow the last partial add/subtract,
+// including speculative additions on short multipliers. Only CF/OF
+// describe the full product. Keep operand order: x is the multiplier.
+static inline uint64_t rs_product_386(unsigned w, bool sign, uint32_t x, uint32_t y, RSFlags *f)
+{
+    uint32_t mask = rs_mask(w);
+    x &= mask;
+    y &= mask;
+    uint64_t p = rs_product(w, sign, x, y, f);
+    bool negative = sign && (x & rs_sign(w));
+    uint32_t mag = negative ? (-x & mask) : x;
+    // Model early exit. A negative multiplier needs three positions
+    // after the trailing zeroes. Never look past the sign position.
+    unsigned d = 31 - __builtin_clz(mag | 4u);
+    if (negative) {
+        unsigned limit = 3 + __builtin_ctz(mag);
+        if (d < limit) d = limit;
+        if (d >= w * 8) d = w * 8 - 1;
+    }
+    // Reuse the full product. The partial value before the last
+    // step is ((x rem 2^d) * y) >> d, with remainder towards zero.
+    // Shifting by at most 31 keeps every required narrow bit.
+    uint32_t partial = (uint32_t)(p >> d);
+    if (mag >> d) partial += negative ? y : -y;
+    RSFlags last = {0};
+    rs_alu(negative ? RS_SUB : RS_ADD, w, partial & mask, y, &last);
+    f->low = (last.low & ~RS_CF) | (f->low & RS_CF);
+    return p;
+}
+
+static inline uint32_t rs_imul_386(unsigned opcode, unsigned w, uint32_t a, uint32_t b, RSFlags *f)
+{
+    // The immediate is the multiplier on 69/6B, the r/m on 0F AF.
+    uint64_t p = opcode == 0x0f ? rs_product_386(w, true, b, a, f)
+                                : rs_product_386(w, true, a, b, f);
+    return (uint32_t)p & rs_mask(w);
+}
+
 // The final non-restoring step determines even the flags pushed
 // during #DE. Keep its sign separately from the narrow partial value.
 // This is NOT a two's complement wrap at a width one bit larger.
