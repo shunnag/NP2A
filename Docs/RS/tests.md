@@ -229,6 +229,23 @@ Scripts/benchmark-core --rs --core pc9821 --core pc9801 --asan --stress 16000
 - 独立したスレッド試験はThreadSanitizer付きで100,000回、499,995個の仕事が各1回処理されることを確認しました。SMPの実機能は[30種類の処理](../../Scripts/test-rs-smp)で逐次実行も含めて照合し、Mac側の計算時間の重なりも測ります。実際に並行した回数はMacの負荷で変わります。
 - `test-rs-hot` は14種類それぞれに80,000入力を与え、自動とインタープリタのそれぞれで1,120,000件のCPUとRAMの記録を従来コアと照合しました。`benchmark-core` の負荷試験と異なり、各経路の実行回数も確認します。
 
+### 命令表を呼ぶ回数
+
+[Scripts/test-rs-helpers](../../Scripts/test-rs-helpers) は一時フォルダに通常のRSと計測用のRSを別々に作ります。通常のアプリにはカウンターを入れません。各ディスク・CPU数でインタープリタと自動を両方動かし、計4回のフレームごとの記録を照合します。終了時に[下位2 MiBのメモリ全体と拡張メモリのCRC32](../../Tests/CoreBench/inspect.c)も比べます。ディスクの内容、追加CPUの起動数、ゲスト自身の成功判定も調べます。結果に差が出た場合は集計前に停止します。
+
+```sh
+# CPU Labを自動生成して1・2・4・8 CPUで試す
+Scripts/test-rs-helpers
+
+# 作成済みのディスクを指定して特定の条件を試す
+Scripts/test-rs-helpers --disk-dir out/RS-tests --guest Linux98 --cpus 8
+
+# 6種類 × 4構成。出力先は新しいファイルを指定
+Scripts/test-rs-helpers --disk-dir out/RS-tests --table out/helpers.tsv
+```
+
+CPU Labは毎回組み立てます。全条件の再現には[OSの作成手順](smp.md)に従い、`Linux98.hdm`、`Linux98-PCM.hdm`、`Linux98-Limiter.hdm`、`Linux98-Median.hdm`、`xv6.hdm` を指定フォルダに用意します。xv6は `--compute 8` 付き、SYSENTERへの置き換えなしです。計測開始時に各ディスクのSHA-256を表示します。[結果の読み方](core.md#従来の命令表を呼ぶ頻度)も参照してください。
+
 ## 機種別のOSとディスク
 
 [FreeDOS(98)とELKSの入手元・版](../ja/performance.md#osを起動して比較する)を参照してください。`csdpmi7b.zip` は[FreeDOSアーカイブ](https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/util/system/cwsdpmi/)のものです。`$media` をこれらのファイルを置いたディレクトリに設定します。
