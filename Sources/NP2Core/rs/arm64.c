@@ -389,9 +389,14 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     if (p->nmem && p->writer) { mov(e, lhs, zr); mov(e, rhs, zr); }
 
     if (p->bank) vector_bank(e, p, false);
+    // Hoist only proven invariants. Guard failure still exits before
+    // the first write, with zero completed iterations. Moving the
+    // guard must not move a guest load, store or dirty-bit update.
+    for (unsigned i = 0; i < p->nmem; ++i)
+        if (flow->invariant & (1u << i)) fail[i] = guard(e, &block->op[p->memory[i]], i);
     unsigned top = e->n, memory = 0;
     for (unsigned i = 0; i < p->nmem; ++i)
-        fail[i] = guard(e, &block->op[p->memory[i]], i);
+        if (!(flow->invariant & (1u << i))) fail[i] = guard(e, &block->op[p->memory[i]], i);
     if (p->video) {
         access_reg(e, false, 4, a, frame, SLOT(waits));
         op2(e, 0x4b000000, budget, budget, a);

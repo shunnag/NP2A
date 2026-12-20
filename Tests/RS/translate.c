@@ -209,7 +209,7 @@ static void generate(RSBlock *b)
                 if (next() % 2 || kind >= RS_INC) o.dst = RS_MEM;
                 else o.src = RS_MEM;
             }
-            o.base = next() % 4 ? RS_DI : RS_NONE;
+            o.base = next() % 4 ? RS_DI : ((next() & 1) ? RS_CX : RS_NONE);
             if (next() & 1) { o.index = RS_SI; o.scale = next() % 4; }
             o.disp = (next() & 1) ? next() : next() % 31 - 15;
         }
@@ -309,6 +309,12 @@ int main(int argc, char **argv)
     const uint8_t needs_product_carry[] = {0x6b,0xc0,0x7f, 0x11,0xc2, 0x49, 0x75,0xf8};
     rs_decode_block(&block, needs_product_carry, sizeof(needs_product_carry), RS_OP32|RS_AS32);
     assert(!rs_lower(&block, &code));
+    // LOOP updates ECX implicitly. The first guard can be hoisted,
+    // but [ecx] must be checked before every store, including wrapping.
+    const uint8_t dynamic[] = {0x8b,0x07, 0x89,0x01, 0xe2,0xfa};
+    rs_decode_block(&block, dynamic, sizeof(dynamic), RS_OP32|RS_AS32);
+    assert(rs_lower(&block, &code) && block.plan.nmem == 2 && block.plan.loop);
+    test(&block, &code, vm);
     const uint8_t crossing[] = {0x89,0xc7, 0x89,0x15, 0x49, 0x75,0xf9};
     rs_decode_block(&block, crossing, sizeof(crossing), 0);
     assert(!rs_lower(&block, &code)); // address depends on a prior write

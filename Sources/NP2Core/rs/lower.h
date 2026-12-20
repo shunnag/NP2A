@@ -36,7 +36,7 @@ static inline unsigned rs_reg_mask(unsigned r, unsigned w)
 }
 
 typedef struct {
-    unsigned cycles;
+    unsigned cycles, invariant; // bit per loop-invariant memory operand
     int skip[RS_MAX_OPS];
     unsigned join[RS_MAX_OPS], need[RS_MAX_OPS];
 } RSFlow;

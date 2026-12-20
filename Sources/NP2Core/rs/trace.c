@@ -106,6 +106,16 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
     p.writer = writer;
     p.minimum = cycles + worst - last->cycles + 1;
     p.loop = last->kind >= RS_JMP && last->imm + offset == 0;
+    if (p.loop) {
+        // Only GPRs may vary within a trace. The windows themselves
+        // remain valid until control returns to the PC-9821 scheduler.
+        if (last->kind == RS_LOOP) changed |= 1u << RS_CX;
+        for (unsigned i = 0; i < p.nmem; ++i) {
+            const RSOp *o = &b->op[p.memory[i]];
+            unsigned address = rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
+            if (!(address & changed)) flow->invariant |= 1u << i;
+        }
+    }
     flow->cycles = cycles;
     // Solve the two-bit live set, including the fall-through and the
     // taken edge of every conditional. At most two bits can be added.
