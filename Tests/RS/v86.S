@@ -50,7 +50,7 @@ start:
     lidt [0x1fc96]
     mov dword ptr [0x28068], 0x0008fe00
     mov dword ptr [0x2806c], 0x00018e00
-    mov dword ptr [0x28070], 0x0008fe80
+    mov dword ptr [0x28070], 0x0008fe90
     mov dword ptr [0x28074], 0x00018e00
     mov edi, 0x29000
     xor eax, eax
@@ -79,7 +79,7 @@ start:
     push 0xffff         /* ES */
     push 0x6000         /* SS */
     push 0xf800
-    push 0x20002        /* VM = 1, IF = 0, IOPL = 0 */
+    push 0x23002        /* VM = 1, IF = 0, IOPL = 3 until HLT */
     push 0xffff
     push 0x2010
     iretd
@@ -93,23 +93,40 @@ gp:
     test dword ptr [esp+12], 0x20000
     je bad
     mov eax, [esp+4]
+    cmp ax, 0x20d0
+    jae flag_trap
     cmp ax, 0x2050
     jne 1f
     mov dword ptr [0x41148], 0x52005
     invlpg [0x52000]
+skip:
     inc dword ptr [esp+4]
-    jmp 2f
+    jmp restore
 1:  cmp ax, 0x2070
     jne bad
     add dword ptr [esp+4], 4
-2:  inc dword ptr [0x26004]
+restore:
+    inc dword ptr [0x26004]
     add esp, 4
     iretd
 bad:
     mov dword ptr [0x26000], 0xbad1
 1:  jmp 1b
 
-    .org 0x280
+flag_trap:
+    cmp word ptr [esp+16], 0xf800
+    jne bad
+    cmp ax, 0x20d9
+    jb skip
+    jne bad
+    test word ptr [esp+12], 0x3000
+    jz skip
+    and word ptr [esp+12], 0xcfff
+    mov word ptr [esp+4], 0x20d0
+    mov ecx, 1
+    jmp restore
+
+    .org 0x290
 pf:
     mov ax, 16
     mov ds, ax
@@ -132,6 +149,8 @@ pf:
 
 .code16
     .org 0x300
+    jmp warm
+begin:
     mov cx, 64
     xor di, di
     xor si, si
@@ -165,7 +184,7 @@ verify:
     jne fail
     cmp word ptr es:[0x3010], 0x9821
     jne fail
-    cmp word ptr fs:[4], 2
+    cmp word ptr fs:[4], 9
     jne fail
     cmp word ptr fs:[8], 1
     jne fail
@@ -174,3 +193,26 @@ verify:
 fail:
     mov dword ptr fs:[0], 0xbad2
 1:  jmp 1b
+
+    /* The first HLT enters ring 0, which lowers IOPL and retries the
+       exact compiled blocks with no change to their code or pages.
+       Each of five restricted opcodes must then raise #GP(0). */
+    .org 0x3b0
+warm:
+    xor dx, dx
+    mov cx, 64
+    jmp flag_loop
+    .org 0x3c0
+flag_loop:
+    pushf               /* FFFF:20D0 */
+    popf
+    cli
+    inc dx
+    dec bx
+    sti
+    cli
+    loop flag_loop
+    hlt                 /* FFFF:20D9 */
+    cmp dx, 65
+    jne fail
+    jmp begin

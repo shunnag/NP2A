@@ -451,8 +451,8 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	if (strstr(argv[3], "/v86.hdm") &&
-	    (progress[0] != 0x52539821 || progress[1] != 2 || progress[2] != 1)) {
-		fprintf(stderr, "Expected V86 success with two #GP and one #PF, got %08x %u %u\n",
+	    (progress[0] != 0x52539821 || progress[1] != 9 || progress[2] != 1)) {
+		fprintf(stderr, "Expected V86 success with nine #GP and one #PF, got %08x %u %u\n",
 		        progress[0], progress[1], progress[2]);
 		return 1;
 	}

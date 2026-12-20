@@ -34,7 +34,7 @@ void rs_decode_block(RSBlock *b, const uint8_t *code, unsigned size, unsigned mo
             if (op->imm <= 16 && op->imm < size - bytes) continue;
             if (op->imm <= INT32_MAX && exit_test(b->op, count - 1)) continue;
         }
-        if (op->kind >= RS_CALL || op->opcode == 0xfb) break;
+        if (op->kind >= RS_CALL) break;
     }
     b->mode = mode;
     b->size = bytes;

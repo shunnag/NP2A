@@ -29,7 +29,7 @@ typedef struct {
     uint32_t restore;
 } RSRun;
 
-typedef enum { MORE, END, ASSIST, PROTECTION, DIVIDE, RESTORE, ENABLE, IRETURN } Result;
+typedef enum { MORE, END, ASSIST, PROTECTION, DIVIDE, RESTORE, ENABLE, NEW_SS, IRETURN } Result;
 
 static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
                            const uint8_t *code, unsigned size)
@@ -190,6 +190,10 @@ static inline Result control(RSRun *s, const RSOp *o, uint32_t next,
                 return END;
             }
             LOAD_SEGREG(seg, (uint16_t)v);
+            if (seg == RS_SS) {
+                s->pc = next;
+                return NEW_SS;
+            }
         }
     }
     s->pc = next;
@@ -369,6 +373,7 @@ static RSShadow execute_block(bool step)
     unsigned n = step ? 1 : block->count;
     RSRun run = {pc, 0, { CPU_FLAGL, CPU_OV }, 0};
     unsigned mask = rs_ip_mask(mode);
+    bool enabled = false;
     for (unsigned i = 0; i < n; ++i) {
         uint32_t prev = run.pc;
         const RSOp *op = &block->op[i];
@@ -377,6 +382,19 @@ static RSShadow execute_block(bool step)
                         scalar(&run, op, (prev + op->len) & mask, code, block->size);
         if (status != ASSIST) run.cycles += op->cycles;
         if (status == MORE && run.cycles < CPU_REMCLOCK && i + 1 < n) continue;
+        // Retire a previously decoded register save or MOV SP in the
+        // interrupt shadow. The shortened block can take exactly one
+        // more step. A rejected access restarts at that successor.
+        if ((status == ENABLE || status == NEW_SS) && i + 1 < n && !CPU_TRAP) {
+            const RSOp *tail = op + 1;
+            if (tail->kind == RS_PUSH || (tail->kind == RS_POP && !tail->extra) ||
+                (tail->kind == RS_MOV && !rs_memory(tail)) ||
+                (tail->kind == RS_FLAG && tail->opcode >= 0xfc)) {
+                enabled = status == ENABLE;
+                n = i + 2;
+                continue;
+            }
+        }
         rs_runtime.scalar += i + (status != ASSIST);
         CPU_PREV_EIP = prev;
         CPU_EIP = run.pc;
@@ -396,10 +414,14 @@ static RSShadow execute_block(bool step)
                 rs_string(op->opcode, step);
             } else {
                 rs_runtime.assists++;
-                return rs_assist(op, step);
+                RSShadow after = rs_assist(op, step);
+                if (enabled) IRQCHECKTERM();
+                return after;
             }
         } else {
             rs_set_context(op, true);
+            if (enabled) IRQCHECKTERM();
+            if (status == NEW_SS) return RS_AFTER_SS;
             if (status == ENABLE) return RS_AFTER_STI;
             if (status == IRETURN) {
                 uint32_t bits = CPU_STAT_PM ? RF_FLAG : IOPL_FLAG | (op->width == 4 ? RF_FLAG : 0);
@@ -415,11 +437,8 @@ static RSShadow execute_block(bool step)
     return RS_NO_SHADOW;
 }
 
-static void execute(bool step)
+static void follow_shadow(RSShadow after)
 {
-    RSShadow after = execute_block(step);
-    if (after == RS_NO_SHADOW) return;
-
     // No recursion, including when SS is loaded on a page boundary.
     // Intel guarantees only the first delay of a sequence. Keep short
     // chains compatible with the traditional CPU presets, but always
@@ -441,11 +460,16 @@ static void execute(bool step)
 
 // NP2kai's external interrupt, DMA, single-step and instruction-shadow
 // interfaces use these entry names. No copy of its cpu.c is linked.
-void exec_1step(void) { execute(true); }
+void exec_1step(void)
+{
+    RSShadow after = execute_block(true);
+    if (after != RS_NO_SHADOW) follow_shadow(after);
+}
 
 void exec_allstep(void)
 {
     do {
-        execute(false);
+        RSShadow after = execute_block(false);
+        if (after != RS_NO_SHADOW) follow_shadow(after);
     } while (CPU_REMCLOCK > 0);
 }

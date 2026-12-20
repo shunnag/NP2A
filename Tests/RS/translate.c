@@ -437,8 +437,16 @@ static void virtual_dos(void)
     const uint8_t privileged[] = {0x9c, 0x9d, 0xc3};
     for (unsigned i = 0; i < 2; ++i) {
         rs_decode_block(&b, privileged+i, sizeof(privileged)-i, 0);
-        assert(!rs_lower_chain(&b, &out, RS_V86));
+        assert(rs_lower_chain(&b, &out, RS_V86) && b.plan.requires_if);
     }
+    const uint8_t disable[] = {0x40,0xfa,0xfc,0x9c,0xc3};
+    rs_decode_block(&b, disable, sizeof(disable), 0);
+    assert(rs_lower_chain(&b, &out, RS_V86) && b.plan.requires_if && b.plan.count == 3);
+    assert(rs_lower_chain(&b, &out, RS_REAL) && !b.plan.requires_if && b.plan.count == 3);
+    assert(rs_lower_chain(&b, &out, RS_SUPER) == false);
+    const uint8_t popfd[] = {0x5a,0x9d,0x42};
+    rs_decode_block(&b, popfd, sizeof(popfd), RS_OP32 | RS_AS32);
+    assert(rs_lower_chain(&b, &out, RS_USER) && !b.plan.requires_if && b.plan.count == 2);
     puts("V86: 32768 guarded stack, descriptor, physical alias and page cases OK");
 }
 

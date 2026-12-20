@@ -294,8 +294,8 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             x.dst = rm(&s, &x, m);
             if (x.dst == RS_MEM) { x.width = 2; x.cycles = 3; }
         } else {
-            // MOV SS has an instruction shadow, MOV CS has a model switch.
-            if (x.extra == RS_SS || x.extra == RS_CS) goto assist;
+            // A memory load of SS can call a device before its shadow.
+            if (x.extra == RS_CS || (x.extra == RS_SS && m < 0xc0)) goto assist;
             x.kind = RS_LSEG;
             x.src = rm(&s, &x, m);
             x.width = 2;

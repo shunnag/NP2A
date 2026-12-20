@@ -21,19 +21,20 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path)
     if (rs_is_shift(k))
         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
                o->src == RS_IMM && (o->imm == 1 || (flat && !prior->writer && o->imm));
-    if (k == RS_FLAG) return o->opcode == 0xfc || o->opcode == 0xfd;
+    if (k == RS_FLAG) return o->opcode == 0xfa || o->opcode == 0xfc || o->opcode == 0xfd;
+    if (k == RS_LSEG && o->extra == RS_SS) return false;
     if (k == RS_LSEG || k == RS_SSEG || k == RS_LFAR) return !flat;
     if (flat) {
         if (k == RS_PUSH)
             return o->width == 4 && (!o->extra || (o->extra == RS_STACK_FLAGS &&
-                   !prior->writer && !prior->direction));
+                   !prior->writer && !prior->direction && !prior->cli));
         if (k == RS_POP) return o->width == 4 && !o->extra && o->dst != RS_SP;
-        if (k == RS_POPF) return false;
+        if (k == RS_POPF) return o->width == 4;
         return k >= RS_CALL && k <= RS_INDIRECT && (o->mode & RS_OP32);
     }
     if (k == RS_PUSH)
         return o->width == 2 && (o->extra != RS_STACK_FLAGS ||
-               (!prior->writer && !prior->direction));
+               (!prior->writer && !prior->direction && !prior->cli));
     if (k == RS_POP) return o->width == 2 && o->dst != RS_SP;
     if (k == RS_POPF) return o->width == 2;
     return k >= RS_CALL && k <= RS_INDIRECT && !(o->mode & RS_OP32);
@@ -41,7 +42,7 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path)
 
 typedef struct {
     unsigned count, reads, writes, incoming;
-    bool ram, alias;
+    bool ram, alias, requires_if;
     bool save[RS_MAX_OPS];
     uint8_t need[RS_MAX_OPS];
 } ChainFlow;
@@ -56,8 +57,9 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
         const RSOp *o = block->op + i;
         unsigned k = o->kind;
         if (!chain_supported(o, &pos, path)) break;
-        // IOPL and VME can change the semantics or raise #GP.
-        if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS))) break;
+        // These forms require a live privilege guard before entry.
+        if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS)))
+            flow->requires_if = true;
         flow->count++;
         bool stack = k == RS_CALL || k == RS_RET || k == RS_PUSH || k == RS_POP || k == RS_POPF;
         if (stack || rs_memory(o)) {
@@ -72,7 +74,10 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
         if (k != RS_CMP && k != RS_TEST && k != RS_PUSH) flow->writes |= dst;
         if (k == RS_XCHG) flow->writes |= src;
         if (rs_sets(o)) pos.writer = i + 1;
-        if (k == RS_FLAG) pos.direction = RS_DF_SET; // PUSHF can no longer use the entry value
+        if (k == RS_FLAG && o->opcode == 0xfa) {
+            pos.cli = true;
+            if (path != RS_REAL) flow->requires_if = true;
+        } else if (k == RS_FLAG) pos.direction = RS_DF_SET; // PUSHF can no longer use the entry value
         if (k >= RS_CALL) break;
     }
     flow->reads |= flow->writes;
@@ -314,7 +319,8 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
         return;
     }
     if (k == RS_FLAG) {
-        out->direction = o->opcode == 0xfd ? RS_DF_SET : RS_DF_CLEAR;
+        if (o->opcode == 0xfa) out->cli = true;
+        else out->direction = o->opcode == 0xfd ? RS_DF_SET : RS_DF_CLEAR;
         return;
     }
     if (rs_memory(o)) {
@@ -396,7 +402,7 @@ bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
     }
     if (e->failed) return false;
     block->plan = (RSPlan){.path = path, .count = pos.count, .size = pos.size,
-                           .minimum = clocks - last->cycles + 1};
+                           .minimum = clocks - last->cycles + 1, .requires_if = flow.requires_if};
     out->bytes = 4 * e->n;
     return true;
 }

@@ -59,7 +59,8 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
     RSPath path = b->plan.path;
     bool flat = path >= RS_FLAT;
     uint32_t mask = flat ? UINT32_MAX : UINT16_MAX;
-    if (rs_path() != path || (!flat && (CPU_STAT_SS32 || CPU_STAT_CS_LIMIT < 0xffff)))
+    if (rs_path() != path || (b->plan.requires_if && !rs_can_set_if()) ||
+        (!flat && (CPU_STAT_SS32 || CPU_STAT_CS_LIMIT < 0xffff)))
         return false;
     RSChain x;
     RSFrame *s = &x.frame;
@@ -123,6 +124,7 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
         runs++;
         segments |= stop.segments;
         saved_sp |= stop.prev;
+        if (stop.cli) flags &= ~I_FLAG;
         if (stop.direction == RS_DF_SET) flags |= D_FLAG;
         if (stop.direction == RS_DF_CLEAR) flags &= ~D_FLAG;
         f = rs_exit_flags(b, s, f, stop.writer);
@@ -150,7 +152,8 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
         uint32_t key = CS_BASE + pc;
         b = rs_slot(key);
         if (b->plan.path != path || b->tag != key || b->plan.generation != generation ||
-            !b->plan.native || s->budget < b->plan.minimum || b->size - 1u > mask - pc) break;
+            (b->plan.requires_if && !rs_can_set_if()) || !b->plan.native ||
+            s->budget < b->plan.minimum || b->size - 1u > mask - pc) break;
         if (path == RS_REAL && key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) code = mem + key;
         else {
             unsigned available = 0;
@@ -166,7 +169,7 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
         LOAD_SEGREG(i, x.selector[i]);
     }
     if (saved_sp) { CPU_PREV_ESP = x.prev_sp; CPU_CLEAR_PREV_ESP(); }
-    CPU_FLAG = (CPU_FLAG & ~D_FLAG) | (flags & D_FLAG);
+    CPU_FLAG = (CPU_FLAG & ~(I_FLAG | D_FLAG)) | (flags & (I_FLAG | D_FLAG));
     CPU_FLAGL = (uint8_t)f.low;
     CPU_OV = f.ov;
     CPU_REMCLOCK = s->budget;

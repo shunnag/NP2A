@@ -33,17 +33,17 @@ typedef struct {
 // the set that must be reloaded through the machine's descriptor ABI.
 typedef struct {
     unsigned count, size, writer, segments, direction;
-    bool prev;
+    bool prev, cli;
 } RSProgress;
 static inline uint32_t rs_pack(RSProgress p)
 {
     return p.count | (p.size << 5) | (p.writer << 12) | (p.segments << 17)
-           | (p.direction << 23) | ((unsigned)p.prev << 25);
+           | (p.direction << 23) | ((unsigned)p.prev << 25) | ((unsigned)p.cli << 26);
 }
 static inline RSProgress rs_unpack(uint32_t tag)
 {
     return (RSProgress){tag & 31, tag >> 5 & 127, tag >> 12 & 31,
-                        tag >> 17 & 63, tag >> 23 & 3, (tag >> 25 & 1) != 0};
+                        tag >> 17 & 63, tag >> 23 & 3, (tag >> 25 & 1) != 0, (tag >> 26 & 1) != 0};
 }
 RSPath rs_path(void);
 bool rs_lower_chain(RSBlock *, RSCode *, RSPath);
