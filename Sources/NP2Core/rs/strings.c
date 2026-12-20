@@ -55,6 +55,35 @@ static inline void write_bus(unsigned index, unsigned w, uint32_t v)
     else cpu_vmemorywrite_d(RS_ES, index, v);
 }
 
+// After a bus rejects a span (e.g. EGC), pay for the actual accesses,
+// not another range/alias/page probe per element. Keep the per-element
+// loads and register commits here. Either access can leave via #PF/#GP.
+static inline __attribute__((always_inline))
+void repeat_bus(unsigned seg, unsigned aw, unsigned width, unsigned delta, bool move)
+{
+    do {
+        unsigned di = rs_get(RS_DI, aw), si = rs_get(RS_SI, aw);
+        CPU_WORKCLOCK(move ? 5 : 3);
+        uint32_t value = move ? read_bus(seg, si, width) : CPU_EAX;
+        write_bus(di, width, value);
+        if (move) rs_put(RS_SI, aw, si + delta);
+        rs_put(RS_DI, aw, di + delta);
+        unsigned left = rs_get(RS_CX, aw) - 1;
+        rs_put(RS_CX, aw, left);
+        if (!left) return;
+    } while (CPU_REMCLOCK > 0);
+    CPU_EIP = CPU_PREV_EIP;
+}
+
+static inline __attribute__((always_inline))
+void repeat_width(unsigned seg, unsigned aw, unsigned w, bool reverse, bool move)
+{
+    unsigned delta = reverse ? 0u - w : w;
+    if (w == 1) repeat_bus(seg, aw, 1, delta, move);
+    else if (w == 2) repeat_bus(seg, aw, 2, delta, move);
+    else repeat_bus(seg, aw, 4, delta, move);
+}
+
 void rs_string(unsigned opcode, bool step)
 {
     const unsigned op = opcode & ~1u;
@@ -70,6 +99,7 @@ void rs_string(unsigned opcode, bool step)
         CPU_WORKCLOCK(5);
         if (!count) return;
     }
+    bool retried = false;
     unsigned seg = DS_FIX;
     if (source) CPU_INST_SEGREG_INDEX = seg;
     for (;;) {
@@ -84,6 +114,21 @@ void rs_string(unsigned opcode, bool step)
             // and destination, and all model-specific memory waits.
             done = mem_rep_write(ES_BASE + di, CPU_STAT_SREGBASE(seg) + si,
                                  n, w, CPU_EAX, move);
+        }
+        if (write && repeat) {
+            // One scalar element can prime the protected-mode page cache
+            // or finish a crossing. Retry once before staying on the bus.
+            if (!done && (retried || reverse || !CPU_STAT_PM || step || count < 4)) {
+                if (move) {
+                    if (aw == 2) repeat_width(seg, 2, w, reverse, true);
+                    else repeat_width(seg, 4, w, reverse, true);
+                } else {
+                    if (aw == 2) repeat_width(seg, 2, w, reverse, false);
+                    else repeat_width(seg, 4, w, reverse, false);
+                }
+                return;
+            }
+            retried = !done;
         }
         if (!done) {
             // The first element still executes when REP startup alone
