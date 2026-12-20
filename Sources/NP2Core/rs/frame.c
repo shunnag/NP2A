@@ -3,6 +3,7 @@
 // check before touching memory. A cold or split page, a wrapping frame or
 // any device falls back as one restartable instruction, never a partial one.
 #include "machine.h"
+#include "runtime.h"
 
 static uint8_t *ram(unsigned seg, uint32_t index, unsigned size, bool store)
 {
@@ -135,12 +136,74 @@ static bool push_rm(const RSOp *o, unsigned w, unsigned sw, uint32_t *next, RSFr
     return true;
 }
 
+// A same-ring 32-bit return can share the ordinary far-call path.
+// Always sample the actual GDT, including present, D, type and DPL.
+// Only accept an already accessed, readable, nonconforming code
+// descriptor. Cold translations, missing access bits, gates and any
+// privilege changes require the ordered descriptor and exception path.
+bool rs_kernel_transfer(const RSOp *o, uint32_t *next, uint32_t *flags)
+{
+    if (!rs_runtime.jit || CPU_STAT_CPL || CPU_STAT_USER_MODE || !CPU_STAT_SS32 ||
+        !CPU_STATSAVE.cpu_inst_default.op_32 || o->width != 4 ||
+        !(o->mode & RS_AS32) || (o->mode & RS_OVERRIDE) || o->opcode == 0xff) return false;
+    bool irq = flags != NULL, call = o->opcode == 0x9a;
+    bool pop = irq || o->opcode == 0xca || o->opcode == 0xcb;
+    if (irq && (CPU_EFLAG & NT_FLAG)) return false;
+
+    uint32_t sp = CPU_ESP, ip = o->imm;
+    uint16_t cs = (uint16_t)o->disp;
+    if (pop) {
+        unsigned n = irq ? 12 : 8;
+        if (sp > UINT32_MAX - (n - 1) || !rs_call_stack(4, sp + n - 1)) return false;
+        const uint8_t *src = stack_span(sp, 4, n, false);
+        if (!src) return false;
+        ip = rs_read(src, 4);
+        cs = rs_read(src + 4, 2);
+        if (irq) {
+            *flags = rs_read(src + 8, 4);
+            if (*flags & VM_FLAG) return false;
+        }
+        sp += n + (irq ? 0 : o->imm);
+    }
+    if (!cs || (cs & 7) || (unsigned)cs + 7 > CPU_GDTR_LIMIT) return false;
+    uint32_t addr = CPU_GDTR_BASE + cs;
+    if ((addr & CPU_PAGE_MASK) > CPU_PAGE_SIZE - 8) return false;
+    const uint8_t *p = rs_page(addr, false);
+    if (!p || p[5] != 0x9b || (p[6] & 0x60) != 0x40) return false;
+    uint32_t high = rs_read(p + 4, 4);
+    uint32_t limit = rs_read(p, 2) | (high & 0xf0000);
+    bool pages = (p[6] & 0x80) != 0;
+    if (pages) limit = (limit << 12) | 4095;
+    if (ip > limit) return false;
+    descriptor_t code = {
+        .valid = 1, .p = 1, .type = 11, .s = 1, .d = 1,
+        .u.seg = {.limit = limit, .c = 1, .g = pages, .wr = 1,
+                  .segbase = rs_read(p + 2, 2) | ((high & 255) << 16) | (high & 0xff000000)}
+    };
+    // A stack write may overwrite the descriptor itself. Latch the
+    // whole target first. A faultable push must go through the machine.
+    if (call) {
+        if (sp < 8 || !rs_call_stack(4, sp - 1)) return false;
+        sp -= 8;
+        uint8_t *dst = stack_span(sp, 4, 8, true);
+        if (!dst) return false;
+        rs_write(dst + 4, 4, CPU_CS);
+        rs_write(dst, 4, *next);
+    }
+    if (irq) rs_runtime.kernel_iret++;
+    else rs_runtime.kernel_far++;
+    CPU_ESP = sp;
+    load_cs(cs, &code, 0);
+    *next = ip;
+    return true;
+}
+
 // Real-mode and V86 far transfers use a fresh CS with a 64 KiB limit.
 // Finish all probes first. CALL may overwrite the pointer it just read,
 // while RETF n must pop both fields before discarding the parameters.
 static bool far_transfer(const RSOp *o, unsigned w, unsigned sw, uint32_t *next)
 {
-    if (CPU_STAT_PM && !CPU_STAT_VM86) return false;
+    if (CPU_STAT_PM && !CPU_STAT_VM86) return rs_kernel_transfer(o, next, NULL);
     uint32_t ip = o->imm, cs = o->disp;
     uint32_t sp = rs_get(RS_SP, sw);
     if (o->opcode == 0xca || o->opcode == 0xcb) {

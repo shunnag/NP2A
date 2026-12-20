@@ -302,7 +302,11 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         return MORE;
     }
     if (k == RS_INT) return software_interrupt(s, o, next);
-    if (k == RS_IRET) return iret(s, w);
+    if (k == RS_IRET) {
+        if (CPU_STAT_PM && !CPU_STAT_VM86)
+            return rs_kernel_transfer(o, &s->pc, &s->restore) ? IRETURN : ASSIST;
+        return iret(s, w);
+    }
     if (k == RS_READ_CR || k == RS_WRITE_CR) {
         if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL)) return ASSIST;
         s->pc = next;
@@ -527,6 +531,8 @@ static RSShadow execute_block(bool step)
             const bool restore = step && CPU_TRAP && (status == IRETURN || status == RESTORE);
             if (status == IRETURN) {
                 uint32_t bits = CPU_STAT_PM ? RF_FLAG : IOPL_FLAG | (op->width == 4 ? RF_FLAG : 0);
+                if (CPU_STAT_PM && !CPU_STAT_VM86)
+                    bits |= IOPL_FLAG | VM_FLAG | VIF_FLAG | VIP_FLAG;
                 set_eflags(run.restore, I_FLAG | bits);
                 IRQCHECKTERM();
             }

@@ -282,6 +282,7 @@ typedef struct {
     const uint8_t *address;
     unsigned size;
 } RSFrameStore;
+bool rs_kernel_transfer(const RSOp *, uint32_t *next, uint32_t *flags);
 bool rs_frame(const RSOp *, uint32_t *next, RSFrameStore *);
 void rs_string(unsigned opcode, bool step);
 RSShadow rs_assist(const RSOp *op, bool step);

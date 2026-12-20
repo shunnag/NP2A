@@ -64,6 +64,9 @@ start:
 #define TASK_TEST
     cmp eax, 1
     jb failed
+#elif defined(KERNELCS) || defined(KERNELPG)
+    cmp eax, 1
+    jb failed
 #elif defined(TEXTBASE) || defined(MEDIA) || defined(MEDIAPAGES) || defined(ALIGNVECTOR)
     mov eax, 1
     cpuid
@@ -94,6 +97,8 @@ start:
 #include "text.inc"
 #elif defined(TEXTFAULT)
 #include "text-fault.inc"
+#elif defined(KERNELCS) || defined(KERNELPG)
+#include "kernel.inc"
 #elif defined(COLDREGIONS) || defined(NULLREGIONS) || defined(STACKREGIONS) || defined(READREGIONS)
 #include "cold.inc"
 #elif defined(FETCH)
