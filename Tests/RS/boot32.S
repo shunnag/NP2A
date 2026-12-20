@@ -1,5 +1,5 @@
 /* NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
- * Read a flat, zero-extended kernel from a PC-98 2HD disk. The staging
+ * Read a flat, zero-extended program from a PC-98 2HD disk. The staging
  * buffer (20000h..8ffffh) is below the text and graphics apertures.
  */
 .intel_syntax noprefix
@@ -86,10 +86,12 @@ bad:
     mov eax, 0x00e100e1
     mov ecx, 1000
     rep stosd
+#if KERNEL_ENTRY >= 0x100000
     mov esi, 0x20000
     mov edi, 0x100000
     mov ecx, SECTORS * 256
     rep movsd
+#endif
     mov byte ptr [0x19007], 2
     mov eax, KERNEL_ENTRY
     jmp eax

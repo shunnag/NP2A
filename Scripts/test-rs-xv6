@@ -170,7 +170,7 @@ SECTIONS {
     run(ld + ["-T", "kernel.ld", "-o", "kernel"] + [f+".o" for f in kernel] + ["embedded.o"])
     entry, data = flat_kernel(p / "kernel")
     sectors = (len(data)+1023) // 1024
-    code = B["assemble"](BOARD / "boot.S", [f"-DKERNEL_ENTRY=0x{entry:x}", f"-DSECTORS={sectors}"])
+    code = B["assemble"](BOARD.parent / "boot32.S", [f"-DKERNEL_ENTRY=0x{entry:x}", f"-DSECTORS={sectors}"])
     print(f"xv6 {REV[:10]}: entry 0x{entry:x}, {sectors} sectors incl. BSS", flush=True)
     return code[:1024] + data + bytes(len(code)-1024-len(data))
 
