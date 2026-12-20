@@ -83,6 +83,7 @@ open "$PWD/out/fmgen/NP2A.app"
 | `Vendor` のファイルが足りない、パッチが一致しない | `git submodule status` の先頭に `-` や `+` があれば、ローカルの変更を退避して手順2の `git submodule update` を再実行します。 |
 | 末尾に `f` がない | `--fmgen` を付けてビルドし、`out/fmgen/NP2A.app` を直接開きます。通常のXcodeビルドは標準構成です。 |
 | 音源の切り替えが見えない | 末尾が `f` で、OPN系のボードを選んでいるか確認します。 |
+| `Dock tile: the reset does not show the bundle's icon` だけが出る | 一時フォルダでアイコン復元の検査に失敗することがあります。手順2のようにホームフォルダ配下に新しく取得し、手順3を再実行してください。 |
 | テストで止まる | 出力された `report.json` の `failures` を確認します。[テストの読み方](testing.md)に詳細があります。 |
 
 fmgenのライセンス原文と変更履歴は[Notices/fmgen](../../Notices/fmgen/)、各部の条件は[サードパーティのライセンス表記](../../THIRD-PARTY-NOTICES.md)にあります。

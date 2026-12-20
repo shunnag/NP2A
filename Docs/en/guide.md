@@ -2,7 +2,7 @@
 
 [NP2A](../English.md) · [All documentation](../README.md) · [日本語](../ja/guide.md)
 
-For the initial build, see [Getting started](../English.md). **Help → NP2A Help** (⇧⌘/) covers the basics offline.
+Start by [installing the official app](../English.md#install) or [building with fmgen](fmgen.md). **Help → NP2A Help** (⇧⌘/) covers the basics offline.
 
 ## Boot from a disk
 

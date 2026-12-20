@@ -83,6 +83,7 @@ The engine is set separately for each machine. Repeat the steps in the other mod
 | Missing files under `Vendor` or a patch mismatch | Run `git submodule status`. For lines starting with `-` or `+`, save any local changes and repeat the submodule command in step 2. |
 | No `f` suffix | Build with `--fmgen` and open `out/fmgen/NP2A.app` directly. A normal Xcode build uses the standard configuration. |
 | No engine selector | Check the `f` suffix and select a board with an OPN chip. |
+| Only `Dock tile: the reset does not show the bundle's icon` fails | The icon reset check can fail in a temporary directory. Try a fresh checkout under your home directory as in step 2 and repeat step 3. |
 | A self-test fails | Inspect `failures` in the reported `report.json`. See [app tests](testing.md). |
 
 Read the [original fmgen licence and modification notes](../../Notices/fmgen/) and [third-party notices](../../THIRD-PARTY-NOTICES.md) for licensing details.
