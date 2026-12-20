@@ -16,7 +16,7 @@ BASE = "5e0a191d63ecf1c2509d573658003520283ba30e"
 FIXES = {"simd-fixes": (50, 51, 52), "ia32-fixes": (53, 54, 55, 67), "timer": (60,),
          "ram-page": (68,), "clock-products": (70,), "audio-clock": (71,),
          "long-waits": (72,), "clock-range": (73,), "mxcsr": (74,),
-         "simd-fault": (77,)}
+         "simd-fault": (77,), "egc-fill": (78,)}
 # Standalone components do not require the SwiftPM build. The floating
 # experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {
@@ -183,7 +183,10 @@ def export(parts, work):
                     stage(generated, after, modes[path.encode()])
             all_sources = known | {s.encode() for s in additions}
             entries = b"".join(b'    "' + s + b'",\n' for s in sorted(all_sources))
-            stage("Package.swift", base[:start] + entries + base[end:])
+            manifest = base[:start] + entries + base[end:]
+            if "egc-fill" in parts:
+                manifest = replace(manifest, b'    "CPUCORE_IA32",', b'    "CPUCORE_IA32",\n    "NP2A_EGC_FILL",')
+            stage("Package.swift", manifest)
             names.update(patches)
             rows = [line for line in read(INDEX).splitlines(keepends=True)
                     if any(b"(" + Path(p).name.encode() + b")" in line for p in patches)]

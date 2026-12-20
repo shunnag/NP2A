@@ -26,6 +26,7 @@
 #if defined(CPUCORE_IA32)
 #include <ia32/cpu.h>
 #include <ia32/instructions/string_inst.h>
+#include <mem/memegc.h>
 #include <cbus/mpu98ii.h>
 #include <cbus/smpu98.h>
 #include <cbus/pc9861k.h>
@@ -1487,6 +1488,92 @@ __attribute__((visibility("default"))) void probe_ia32_strings(int samples)
 		}
 		printf("strings %d %x %d %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK, data,
 		       digest(&actual, sizeof(actual)));
+	}
+	CPU_STATSAVE = saved;
+}
+
+/* Compare the CPU, the full planar image, dirty map, EGC shifter and
+ * a subsequent source-only ROP against the ordinary PC-98 bus. Exercise
+ * ambiguous map and shifter states as well as long, eligible fills. */
+__attribute__((visibility("default"))) void probe_ia32_egc(int samples)
+{
+	static const unsigned planes[] = {VRAM_B, VRAM_R, VRAM_G, VRAM_E};
+	I386STAT saved = CPU_STATSAVE;
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected EGC exception at %04x:%08x\n", CPU_CS, CPU_EIP);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
+		set_code_sizes(0, 0);
+		CPU_STAT_CS_LIMIT = 0xffff;
+		CPU_CS = 0x6000;
+		CS_BASE = 0x60000;
+		CPU_EIP = 0x700;
+		unsigned reverse = (i >> 1) & 1, dword = i & 1, wide = (i >> 2) & 1;
+		unsigned variant = (i / 8) % 16;
+		unsigned off = random_word() & 0x7fe;
+		off += reverse ? 0x6000 : 0x800;
+		unsigned target = PICK(planes);
+		if (variant == 8) off |= 1;
+		if (variant == 9) {
+			target = VRAM_R;
+			off = reverse ? 0x8000 + (off & 30) : 0x7fe0 + (off & 30);
+		}
+		CPU_ES = target >> 4;
+		ES_BASE = target;
+		CPU_FLAG = 2 | (reverse ? D_FLAG : 0);
+		CPU_ECX = (wide ? 0 : 0x11110000) | (variant == 10 ? (i / 128) % 7 : 32 + random_word() % 1024);
+		CPU_EDI = (wide ? 0 : 0x49da0000) | off;
+		CPU_EAX = random_word();
+		CPU_REMCLOCK = variant == 11 ? 1 + random_word() % 40 : 100 + random_word() % 24000;
+		UINT8 *code = mem + CS_BASE + CPU_EIP;
+		if (wide) *code++ = 0x67;
+		if (dword) *code++ = 0x66;
+		*code++ = (i & 0x80) ? 0xf2 : 0xf3;
+		*code++ = 0xab;
+		*code++ = 0xeb;
+		*code = 0xfe;
+		egc_reset(NULL);
+		egc.access = random_word() & 15;
+		egc.mask.w = variant < 3 ? 0xffff : variant == 3 ? 0 : random_word();
+		if (variant == 4) egc.ope = 0x200;   /* pattern capture */
+		if (variant == 5) egc.sft = 0x1000;  /* reverse shift */
+		if (variant == 6) egc.leng = 31;
+		if (variant == 7) egc.ope = 0x1000;
+		if (variant == 12) egc.sft = 0x42;
+		egcshift();
+		gdcs.access = (i >> 8) & 1;
+		gdcs.grphdisp = random_word() & 3;
+		vramop.operate = ((i & 0x80) ? 10 : 14) | gdcs.access;
+		memm_vram(variant == 13 ? gdcs.access : vramop.operate);
+		MEMWAIT_VRAM = random_word() % 8;
+		MEMWAIT_GRCG = random_word() % 32;
+		memset(vramupdate, random_word() & 3, sizeof(vramupdate));
+		if (variant == 14) egc_writebyte(VRAM_R, (REG8)random_word());
+		exec_allstep();
+		I386STAT state = CPU_STATSAVE;
+		clean_reserved(&state);
+		_EGC latch = egc;
+		latch.inptr = latch.outptr = NULL;
+		uLong crc = digest(mem + VRAM_B, 3 * 32768);
+		crc = crc32(crc, mem + VRAM_E, 32768);
+		crc = crc32(crc, mem + VRAM1_B, 3 * 32768);
+		crc = crc32(crc, mem + VRAM1_E, 32768);
+		printf("egc-fill %d %x %d %08lx %08lx %08lx %08lx %u %td %td", i, CPU_EIP, CPU_REMCLOCK,
+		       digest(&state, sizeof(state)), crc, digest(vramupdate, sizeof(vramupdate)),
+		       digest(&latch, sizeof(latch)), gdcs.grphdisp, egc.inptr - egc.buf, egc.outptr - egc.buf);
+		egc.ope = 0x08f0; /* copy the hidden source, without shifting in new data */
+		egc.access = 0;
+		egc.mask.w = egc.srcmask.w = 0xffff;
+		egc_writeword(VRAM_B, 0);
+		for (int p = 0; p < 4; ++p) {
+			UINT16 value;
+			memcpy(&value, mem + planes[p] + (gdcs.access ? VRAM_STEP : 0), 2);
+			printf(" %04x", value);
+		}
+		putchar('\n');
 	}
 	CPU_STATSAVE = saved;
 }

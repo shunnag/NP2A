@@ -199,6 +199,68 @@ UINT32 MEMCALL mem_rep_match(const UINT8 *dst, const UINT8 *src,
 	return done;
 }
 
+#if defined(NP2A_EGC_FILL) && defined(CPUCORE_IA32) && !defined(NP2_MEMORY_ASM) && defined(BYTESEX_LITTLE)
+#include <mem/memegc.h>
+BOOL MEMCALL memp_rep_egc(UINT32 addr);
+
+/* For aligned, unshifted CPU data with one complete 16-bit line per
+ * word, egc_writeword returns the shift engine to precisely this state.
+ * The last word of each STOS also leaves the same private egc_src and
+ * egc_data. Perform the first element on the real latches. Only then
+ * repeat the data/dirty effects on distinct words of the same bank. */
+static UINT32 rep_egc(UINT32 dst, UINT32 count, UINT width, UINT32 value, BOOL reverse) {
+	static const UINT32 planes[] = { VRAM_B, VRAM_R, VRAM_G, VRAM_E };
+	UINT32 off = LOW15(dst), room, cycles, budget, bytes, i, plane;
+	UINT wait = MEMWAIT_GRCG;
+	UINT16 mask;
+	UINT8 *base;
+	if ((width != 2 && width != 4) || (dst & 1) || wait > 255 ||
+	    (egc.ope & 0x1800) || (egc.ope & 0x0300) == 0x0200 ||
+	    egc.sft || egc.leng != 15 || egc.remain != 16 || egc.func ||
+	    egc.stack || egc.srcbit || egc.dstbit ||
+	    egc.inptr != egc.buf || egc.outptr != egc.buf || !memp_rep_egc(dst)) return 0;
+	if (off > 0x8000 - width) return 0;
+	room = reverse ? off / width + 1 : (0x8000 - off) / width;
+	cycles = 3 + wait * (width / 2);
+	budget = 1 + ((UINT32)CPU_REMCLOCK - 1) / cycles;
+	if (count > room) count = room;
+	if (count > budget) count = budget;
+	if (count < 4) return 0;
+
+	egc_writeword(dst, (REG16)value);
+	if (width == 4) egc_writeword(dst + 2, (REG16)(value >> 16));
+	mask = egc.mask2.w;
+	bytes = (count - 1) * width;
+	off = reverse ? off - bytes : off + width;
+	base = mem + off + (gdcs.access ? VRAM_STEP : 0);
+	for (i = 0; i < bytes; ++i) vramupdate[off + i] |= gdcs.access ? 2 : 1;
+	for (plane = 0; mask && plane < 4; ++plane) {
+		UINT8 *out = base + planes[plane];
+		if (egc.access & (1 << plane)) continue;
+		if (mask == 0xffff) {
+			rep_fill(out, bytes, width, value);
+		} else {
+			UINT32 pattern = width == 2 ? (UINT16)value * 0x10001u : value;
+			UINT32 bits = mask * 0x10001u;
+			for (i = 0; i + 4 <= bytes; i += 4) {
+				UINT32 old;
+				memcpy(&old, out + i, 4);
+				old = (old & ~bits) | (pattern & bits);
+				memcpy(out + i, &old, 4);
+			}
+			if (i < bytes) {
+				UINT16 old;
+				memcpy(&old, out + i, 2);
+				old = (UINT16)((old & ~mask) | (value & mask));
+				memcpy(out + i, &old, 2);
+			}
+		}
+	}
+	CPU_REMCLOCK -= count * cycles;
+	return count;
+}
+#endif
+
 /* Bound the transfer before doing any work. The scalar loop tests
  * the clock after each element, so its final element may overrun it. */
 UINT32 MEMCALL mem_rep_write(UINT32 dst, UINT32 src, UINT32 count,
@@ -227,7 +289,13 @@ UINT32 MEMCALL mem_rep_write(UINT32 dst, UINT32 src, UINT32 count,
 		cycles += width == 4 ? 2 * wait : wait;
 	}
 	if (!by_page && dst >= I286_MEMWRITEMAX) {
-		if (!memp_rep_window(dst, TRUE)) return 0;
+		if (!memp_rep_window(dst, TRUE)) {
+#if defined(NP2A_EGC_FILL) && defined(CPUCORE_IA32) && !defined(NP2_MEMORY_ASM) && defined(BYTESEX_LITTLE)
+			if (!move && (vramop.operate & (1 << VOPBIT_EGC)))
+				return rep_egc(dst, count, width, value, reverse);
+#endif
+			return 0;
+		}
 		if (dst < 0xa2000) {
 			wait = MEMWAIT_TRAM;
 		} else if (dst < VRAM_B) {
