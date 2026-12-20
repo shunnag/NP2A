@@ -48,14 +48,14 @@ CASES = {
 # NP2A builds include it. Pristine upstream builds can run CASES alone.
 REARM = {"step-popf": "STEP REARM_TF", "step-iret": "STEP REARM_TF STEP_IRET"}
 NP2A_CASES = {**CASES, **REARM, "poll-dx": "RS_POLL", "v86": "PM PAGING USER",
-              "pm-banks": "PM BANKS"}
+              "pm-banks": "PM BANKS", "pg-ram-end": "PM PAGING RAM_END"}
 # The additional disk requires a GRCG and two 16-colour VRAM pages.
 # It can be requested independently of the standard benchmark workloads.
 DIAGNOSTICS = {"cpu-check": "", "video-check": "VIDEO_CHECK"}
 # A complete program with the guest's original GDC polling and key changes.
 EXTRA_CASES = {"score"}
 CHECK_ONLY = {"floppy", "irq", "real32", "pm-span", "pm-limit", "pm-cs", "pg-fault", "pg-wp",
-              "pg-code", "pg-alias", "pg-remap", "pg-user-w", "pg-user-r", "pg-user-s", "pg-user-c",
+              "pg-code", "pg-ram-end", "pg-alias", "pg-remap", "pg-user-w", "pg-user-r", "pg-user-s", "pg-user-c",
               "ip-wrap", "v86", "step", "boundary", "rmw", "egc", "palette", "hdd", "scsi", *DIAGNOSTICS, *REARM}
 IA32_ONLY = {name for name in NP2A_CASES if NP2A_CASES[name].startswith("PM ")} | {"packed", "real32", "vram32"}
 CORES = ("pc9821", "pc9801", "v30")

@@ -183,6 +183,13 @@ user_input:
     lidt [0x1fc96]
     mov dword ptr [0x28068], 0x0008ff00
     mov dword ptr [0x2806c], 0x00018e00
+#elif defined(RAM_END)
+    /* Give the last RAM page two different successors. At one alias
+       the next byte is text VRAM. At the other it is normal RAM. */
+    mov dword ptr [0x411cc], 0x9f003
+    invlpg [0x73000]
+    mov byte ptr [0x74000], 0x23
+    mov byte ptr [0xa0000], 0x41
 #elif defined(ALIAS)
     /* Disjoint linear addresses may overlap in physical memory. */
     mov dword ptr [0x41154], 0x54003
@@ -406,6 +413,33 @@ read_hma:
     cmp dword ptr [0x50100], 2
     jne failed
 #endif
+#elif defined(RAM_END)
+    mov ebx, [0x26000]
+    xor ebx, 0x12981298
+    mov edi, 0x9fffa
+    mov byte ptr [edi], 0xb8
+    mov [0x73ffb], ebx
+    mov byte ptr [edi+5], 0xc3
+    call edi
+    cmp eax, ebx
+    jne failed
+    mov edx, [0x73ffc]
+    mov ecx, 128
+1:  add dword ptr [0x9fffc], 5
+    lock or dword ptr [0x73ffc], 0
+    add edx, 5
+    dec ecx
+    jnz 1b
+    cmp [0x73ffc], edx
+    jne failed
+    /* End a four-byte access exactly on the first character. */
+    mov dword ptr [0x9fffd], 0x42617283
+    cmp dword ptr [0x73ffd], 0x23617283
+    jne failed
+    mov dword ptr [0x73ffd], 0x24354657
+    cmp dword ptr [0x9fffd], 0x42354657
+    jne failed
+    mov byte ptr [0x74000], 0x23
 #elif defined(ALIAS)
     inc eax
     mov esi, 0x54000

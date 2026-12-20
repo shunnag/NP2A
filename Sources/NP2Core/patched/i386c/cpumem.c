@@ -272,7 +272,7 @@ void MEMCALL memp_mmio_map_reset(void)
 // 複雑な判定は止めて少しでも怪しければNULLを返す
 UINT8 * MEMCALL memp_get_direct_host_page(UINT32 address)
 {
-	if (address < I286_MEMWRITEMAX && address + CPU_PAGE_SIZE < I286_MEMWRITEMAX) { 
+	if (address <= I286_MEMWRITEMAX - CPU_PAGE_SIZE) {
 		return mem + address; // I286_MEMWRITEMAX未満は安全。I286_MEMREADMAXよりI286_MEMWRITEMAXの方が小さいので小さい方で判定
 	}
 	address &= CPU_ADRSMASK;
