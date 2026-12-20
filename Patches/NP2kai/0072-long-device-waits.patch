@@ -1,0 +1,167 @@
+Subject: scheduler: preserve multi-second PC-98 disk timeouts at high clock rates
+Upstream-Status: candidate
+
+What: Split long event deadlines into a positive signed countdown plus
+2^30-tick units in the unused upper half of the saved flag word. Compare
+and rescale absolute deadlines, keep the callback and public ABI, and
+widen the separate VM86 floppy timeout. Multiply before dividing by 1000.
+
+Why: At 2.4576 MHz times 512, a one-second and a six-second ATAPI timeout
+both expired after 889192447 clocks (707 ms). At times 872 a 166 ms floppy
+timeout expired after 2 ms. Beyond INT_MAX Hz events could go negative.
+All board waits, even six seconds at 4 GHz, fit this representation.
+
+--- a/nevent.c
++++ b/nevent.c
+@@ -121,6 +121,32 @@
+ 
+ #endif /* SUPPORT_MULTITHREAD */
+ 
++/* The public countdown and saved event structure stay unchanged.
++ * Bits 0..2 are the event flags. Each extra unit in bits 16..31
++ * represents 2^30 ticks, in addition to a visible positive countdown.
++ * Fold a unit back in before the countdown can reach zero. */
++#define NEVENT_UNIT 0x40000000
++#define NEVENT_EXTRA 0x10000U
++
++static SINT64 nevent_ticks(const _NEVENTITEM *item)
++{
++	return item->clock + (SINT64)(item->flag >> 16) * NEVENT_UNIT;
++}
++
++static void nevent_store(NEVENTITEM item, SINT64 ticks)
++{
++	UINT32 extra = 0;
++	if (ticks > INT_MAX)
++	{
++		if (ticks > INT_MAX + (SINT64)65535 * NEVENT_UNIT)
++			ticks = INT_MAX + (SINT64)65535 * NEVENT_UNIT;
++		extra = (UINT32)(ticks / NEVENT_UNIT) - 1;
++		ticks -= (SINT64)extra * NEVENT_UNIT;
++	}
++	item->clock = ticks < INT_MIN ? INT_MIN : (SINT32)ticks;
++	item->flag = (item->flag & 0xffff) | (extra << 16);
++}
++
+ void nevent_allreset(void)
+ {
+ 	/* すべてをリセット */
+@@ -209,6 +235,11 @@
+ 		id = g_nevent.level[i];
+ 		item = &g_nevent.item[id];
+ 		item->clock -= CPU_BASECLOCK;
++		if (item->flag >= NEVENT_EXTRA && item->clock < NEVENT_UNIT)
++		{
++			item->clock += NEVENT_UNIT;
++			item->flag -= NEVENT_EXTRA;
++		}
+ 		if (item->clock > 0)
+ 		{
+ 			/* イベント待ち中 */
+@@ -273,10 +304,8 @@
+ 				item = &g_nevent.item[id];
+ 				if (item->clock > 0)
+ 				{
+-					SINT64 newClock = ((SINT64)item->clock * newclock + oldclock / 2) / oldclock;
+-					if (item->clock > 0 && newClock <= 0) newClock = 1;
+-					if (newClock > INT_MAX) newClock = INT_MAX;
+-					item->clock = (SINT32)newClock;
++					SINT64 newClock = (nevent_ticks(item) * newclock + oldclock / 2) / oldclock;
++					nevent_store(item, newClock > 0 ? newClock : 1);
+ 				}
+ 			}
+ 
+@@ -358,7 +387,7 @@
+ #endif
+ }
+ 
+-void nevent_set(NEVENTID id, SINT32 eventclock, NEVENTCB proc, NEVENTPOSITION absolute)
++static void nevent_schedule(NEVENTID id, SINT64 eventclock, NEVENTCB proc, NEVENTPOSITION absolute)
+ {
+ 	SINT32 clk;
+ 	NEVENTITEM item;
+@@ -373,15 +402,9 @@
+ 	clk = CPU_BASECLOCK - CPU_REMCLOCK;
+ 	item = &g_nevent.item[id];
+ 	item->proc = proc;
++	eventclock += absolute ? clk : nevent_ticks(item);
+ 	item->flag = 0;
+-	if (absolute)
+-	{
+-		item->clock = eventclock + clk;
+-	}
+-	else
+-	{
+-		item->clock += eventclock;
+-	}
++	nevent_store(item, eventclock);
+ #if 0
+ 	if (item->clock < clk)
+ 	{
+@@ -394,7 +417,7 @@
+ 	/* イベントの挿入位置の検索 */
+ 	for (eventId = 0; eventId < g_nevent.readyevents; eventId++)
+ 	{
+-		if (item->clock < g_nevent.item[g_nevent.level[eventId]].clock)
++		if (nevent_ticks(item) < nevent_ticks(&g_nevent.item[g_nevent.level[eventId]]))
+ 		{
+ 			break;
+ 		}
+@@ -421,17 +444,14 @@
+ #endif
+ }
+ 
++void nevent_set(NEVENTID id, SINT32 eventclock, NEVENTCB proc, NEVENTPOSITION absolute)
++{
++	nevent_schedule(id, eventclock, proc, absolute);
++}
++
+ void nevent_setbyms(NEVENTID id, SINT32 ms, NEVENTCB proc, NEVENTPOSITION absolute)
+ {
+-	UINT64 waittime = (UINT64)(pccore.realclock / 1000) * ms;
+-	if (waittime > INT_MAX - pccore.realclock)
+-	{
+-		nevent_set(id, INT_MAX - pccore.realclock, proc, absolute);
+-	}
+-	else
+-	{
+-		nevent_set(id, (SINT32)waittime, proc, absolute);
+-	}
++	nevent_schedule(id, (SINT64)pccore.realclock * ms / 1000, proc, absolute);
+ }
+ 
+ BOOL nevent_iswork(NEVENTID id)
+@@ -489,11 +509,11 @@
+ 	{
+ 		if (g_nevent.level[i] == id)
+ 		{
+-			SINT32 result = (g_nevent.item[id].clock - (CPU_BASECLOCK - CPU_REMCLOCK));
++			SINT64 result = nevent_ticks(&g_nevent.item[id]) - (CPU_BASECLOCK - CPU_REMCLOCK);
+ #if defined(SUPPORT_MULTITHREAD)
+ 			nevent_leave_criticalsection();
+ #endif
+-			return result;
++			return result > INT_MAX ? INT_MAX : result < INT_MIN ? INT_MIN : (SINT32)result;
+ 		}
+ 	}
+ #if defined(SUPPORT_MULTITHREAD)
+--- a/bios/bios1b.c
++++ b/bios/bios1b.c
+@@ -1114,7 +1114,7 @@
+ 
+   UINT addr;
+   REG8 bit;
+-  static UINT32 int_timeout =
++  static UINT64 int_timeout =
+       0; // np21w ver0.86 rev51 Win3.1用 暫定無限ループ回避
+ 
+   if (fddmtr.busy) {
+@@ -1128,7 +1128,7 @@
+       bit = 0x10;
+     }
+     bit <<= fdc.us;
+-    if ((mem[addr] & bit) || int_timeout > pccore.realclock * 3) {
++    if ((mem[addr] & bit) || int_timeout > (UINT64)pccore.realclock * 3) {
+       mem[addr] &= ~bit;
+       int_timeout = 0;
+       return (0);

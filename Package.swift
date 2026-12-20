@@ -272,6 +272,7 @@ let upstreamSources: [String] = [
 // where.
 // BEGIN NP2A-PATCHED-SOURCES
 let patchedSources: Set<String> = [
+    "bios/bios1b.c",
     "cbus/board118.c",
     "cbus/board26k.c",
     "cbus/board86.c",
@@ -321,6 +322,7 @@ let patchedSources: Set<String> = [
     "io/pit.c",
     "io/upd4990.c",
     "mem/memvram.c",
+    "nevent.c",
     "pccore.c",
     "sound/beepc.c",
     "sound/fmgen/fmgen_fmgen.cpp",
