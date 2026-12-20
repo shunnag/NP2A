@@ -82,6 +82,8 @@ start:
 #include "sse-float.inc"
 #elif defined(FPLOOP)
 #include "fp-loop.inc"
+#elif defined(FPTRAPS)
+#include "fp-traps.inc"
 #elif defined(FXSTATE)
 #include "fxstate.inc"
 #elif defined(PRECISION)

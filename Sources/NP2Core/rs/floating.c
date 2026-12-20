@@ -76,6 +76,40 @@ static inline uint32_t finish(uint64_t *result, Format f, uint32_t csr)
     return flags;
 }
 
+// Exponent clamping forces SoftFloat's inexact bit even on an exact
+// multiplication by a power of two. An unmasked x86 range exception
+// needs the rounding bit of the significand before that clamping.
+static uint64_t significand(uint64_t value, Format f)
+{
+    uint64_t bits = value & f.fraction;
+    if (!(value & f.inf)) {
+        // A range exception on MUL/DIV implies both operands are finite
+        // and nonzero. Normalize a subnormal without any host FP work.
+        while (bits && bits <= f.fraction) bits <<= 1;
+    }
+    return (bits & f.fraction) | ((f.inf >> 1) & f.inf);
+}
+
+static bool inexact_significand(uint64_t a, uint64_t b, unsigned op, unsigned w, Format f)
+{
+    if (op == RSF_MUL || op == RSF_DIV) {
+        // Strip powers of two independently. The product or quotient
+        // now lies between 0.5 and 4, with exactly the same precision.
+        a = significand(a, f);
+        b = significand(b, f);
+    } else {
+        // ADD/SUB can overflow, but cancellation can only make exact
+        // subnormals. Scale both inputs down by one exponent step.
+        uint64_t unit = f.fraction + 1;
+        if ((a & f.inf) <= unit || (b & f.inf) <= unit) return true;
+        a -= unit;
+        b -= unit;
+    }
+    softfloat_exceptionFlags = 0;
+    (void)arithmetic(a, b, op, w);
+    return (softfloat_exceptionFlags & softfloat_flag_inexact) != 0;
+}
+
 static uint64_t lane(uint64_t a, uint64_t b, unsigned op, unsigned w, uint32_t csr, uint32_t *all)
 {
     Format f = w == 4 ? single : dbl;
@@ -98,6 +132,8 @@ static uint64_t lane(uint64_t a, uint64_t b, unsigned op, unsigned w, uint32_t c
     softfloat_exceptionFlags = 0;
     uint64_t result = arithmetic(a, b, op, w);
     uint32_t flags = finish(&result, f, csr);
+    if ((flags & RSF_PE) && (flags & ~(csr >> 7) & (RSF_OE | RSF_UE)) &&
+        !inexact_significand(a, b, op, w, f)) flags &= ~RSF_PE;
     if (!(flags & (RSF_IE | RSF_ZE))) flags |= denorm;
     *all |= flags;
     return result;

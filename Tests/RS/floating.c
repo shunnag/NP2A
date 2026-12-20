@@ -149,6 +149,32 @@ static void retry_memory(void)
 }
 #endif
 
+static void range_faults(void)
+{
+    // With the range exception unmasked, PE reflects rounding of the
+    // significand, independent of exponent clamping (Intel SDM 11.5).
+    for (unsigned w = 4; w <= 8; w += 4) {
+        uint64_t one = w == 4 ? 0x3f800000u : UINT64_C(0x3ff0000000000000);
+        uint64_t tiny = w == 4 ? 0x00800000u : UINT64_C(0x0010000000000000);
+        uint64_t high = one * 2, two = one + tiny;
+        RSFloat x = {.q={high}}, y = {.q={two}};
+        assert(rs_fp_soft(&x, &y, RSF_MUL, w, true, 0x1b80) == RSF_OE);
+        x.q[0] = high+1;
+        y.q[0] = two+1;
+        assert(rs_fp_soft(&x, &y, RSF_MUL, w, true, 0x1b80) == (RSF_OE | RSF_PE));
+        x.q[0] = y.q[0] = high;
+        assert(rs_fp_soft(&x, &y, RSF_ADD, w, true, 0x1b80) == RSF_OE);
+        x.q[0] = y.q[0] = tiny;
+        assert(rs_fp_soft(&x, &y, RSF_MUL, w, true, 0x1780) == RSF_UE);
+        x.q[0] = 1;
+        y.q[0] = two;
+        assert(rs_fp_soft(&x, &y, RSF_DIV, w, true, 0x1780) == (RSF_DE | RSF_UE));
+        x.q[0] = 1;
+        y.q[0] = two + tiny/2;
+        assert(rs_fp_soft(&x, &y, RSF_DIV, w, true, 0x1780) == (RSF_DE | RSF_UE | RSF_PE));
+    }
+}
+
 static void known(void)
 {
     RSFloat x = {.d = {0x3f800000,0x3f800000,0x00000001,0x7fc00000}};
@@ -175,6 +201,7 @@ int main(int argc, char **argv)
     softfloat_exceptionFlags = 0x11;
     softfloat_roundingMode = softfloat_round_max;
     known();
+    range_faults();
 #if !defined(__x86_64__)
     afp = rs_fp_available();
     if (!afp && getenv("REQUIRE_AFP")) { fputs("FEAT_AFP unavailable\n", stderr); return 1; }
