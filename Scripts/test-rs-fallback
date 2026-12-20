@@ -31,30 +31,51 @@ def signed_copy(binary, directory, entitlements):
     return exe
 
 
-def run(exe, disk, backend, jit, vm, tso):
-    base = exe.parent / backend
+def build_simulator(project):
+    # Keep the CPU and its public API unchanged. Only the temporary
+    # translation unit gets the simulated Hypervisor responses.
+    manifest = B["prepare_project"](project, False, rs=True)
+    (project / "Bench").mkdir()
+    shutil.copy2(B["TEST"] / "main.c", project / "Bench")
+    shutil.copy2(B["TEST"] / "inspect.c", project / "Sources/NP2Core/port")
+    src = project / "Sources/NP2Core/rs/virtual.c"
+    src.write_bytes((ROOT / "Tests/RS/hvf-replies.h").read_bytes() + src.read_bytes())
+    return B["compile_bench"](project, manifest)
+
+
+def run(exe, disk, backend, jit, vm, tso, *, reply=None):
+    base = exe.parent / (reply or backend)
     base.mkdir()
     (base / "np2a.ini").write_text("[NP2A]\n")
     env = dict(os.environ, NP2A_RS_ENGINE=backend, NP2A_RS_STATS="1", NP2A_TEST_CPU="RS (IA-32)")
+    env.pop("NP2A_TEST_HVF_REPLY", None)
+    if reply:
+        env["NP2A_TEST_HVF_REPLY"] = reply
     result = subprocess.run([exe, "pc9821", base, disk, "verify", "0", "540", "8", "44100"],
                             cwd=base, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
     lines = [line for line in result.stderr.decode().splitlines() if line.startswith("RS mode=")]
     if result.returncode or len(lines) != 1 or len(result.stdout.splitlines()) != 541:
         raise SystemExit(f"{exe.parent.name}/{backend}: unexpected result\n{result.stderr.decode()}")
-    print(exe.parent.name, lines[0], flush=True)
+    if reply and "HVF test: " + reply not in result.stderr.decode().splitlines():
+        raise SystemExit(f"Did not exercise {reply}")
+    print(reply or exe.parent.name, lines[0], flush=True)
     s = {k: int(n) for k, n in (pair.split("=") for pair in lines[0].split()[1:])}
     expected = dict(mode=("auto", "portable", "tso", "hvf", "turbo").index(backend), jit=jit, vm=vm, tso=tso)
     if any(value is not None and s[key] != value for key, value in expected.items()):
         raise SystemExit(f"wrong backend, expected {expected}")
     if (not s["scalar"] or bool(s["runs"]) != jit or bool(s["compiled"]) != jit or
-            bool(s["vm_runs"]) != s["vm"] or s["tso"] > s["vm"] or s["vm_errors"]):
+            bool(s["vm_runs"]) != s["vm"] or s["tso"] > s["vm"] or
+            s["vm_errors"] != int(reply == "lost-cpu")):
         raise SystemExit("unexpected path or execution failure")
     return result.stdout
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench")
+    builds = parser.add_mutually_exclusive_group()
+    builds.add_argument("--binary", type=Path, help="prebuilt RS core-bench")
+    builds.add_argument("--simulate-tso", action="store_true",
+                        help="also simulate seven failures in the test build (requires HVF, TSO optional)")
     parser.add_argument("--require-tso", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="np2a-rs-fallback-") as work:
@@ -63,7 +84,8 @@ def main():
             binary = args.binary.resolve()
         else:
             subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
-            binary = B["build"](tmp / "after", False, False, rs=True)
+            binary = (build_simulator(tmp / "after") if args.simulate_tso else
+                      B["build"](tmp / "after", False, False, rs=True))
         disk = tmp / "pg-data.hdm"
         disk.write_bytes(B["boot_image"]("pg-data"))
         all_caps = signed_copy(binary, tmp / "jit-hvf", [JIT, HVF])
@@ -83,6 +105,13 @@ def main():
             if run(exe, disk, mode, compiled, vm, tso) != expected:
                 raise SystemExit(f"{exe.parent.name}/{mode}: traces differ")
         print("All 8 paths match, including denied entitlements.")
+        if args.simulate_tso:
+            for reply in ("absent", "denied", "ignored", "unreadable", "retry-failed", "stuck-on", "lost-cpu"):
+                backend = "hvf" if reply == "stuck-on" else "tso"
+                vm = reply in ("absent", "denied", "ignored", "unreadable")
+                if run(all_caps, disk, backend, True, vm, False, reply=reply) != expected:
+                    raise SystemExit(f"{reply}: traces differ")
+            print("All 7 simulated failures match the interpreter, including loss of a vCPU after setup.")
 
 
 if __name__ == "__main__":
