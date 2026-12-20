@@ -250,7 +250,7 @@ static void execute(bool step)
     for (unsigned i = 0; i < n; ++i) {
         uint32_t prev = run.pc;
         const RSOp *op = &block->op[i];
-        Result status = op->kind == RS_SERVICE ? ASSIST :
+        Result status = op->kind >= RS_STRING ? ASSIST :
                         scalar(&run, op, (prev + op->len) & mask, code, block->size);
         if (status != ASSIST) run.cycles += op->cycles;
         if (status == MORE && run.cycles < CPU_REMCLOCK && i + 1 < n) continue;
@@ -261,13 +261,20 @@ static void execute(bool step)
         CPU_FLAGL = (uint8_t)run.f.low;
         CPU_OV = run.f.ov;
         if (status == ASSIST) {
-            if (!step && op->kind == RS_SERVICE && op->head == 1) {
+            if (!step && op->kind >= RS_STRING && op->head == 1) {
                 unsigned delta = (prev - pc) & mask;
                 rs_set_context(op, false);
                 rs_poll(code + delta, available - delta, delta);
             }
-            rs_runtime.assists++;
-            rs_assist(op, step);
+            if (op->kind == RS_STRING) {
+                rs_runtime.scalar++;
+                CPU_EIP = (prev + op->len) & mask;
+                rs_set_context(op, false);
+                rs_string(op->opcode, step);
+            } else {
+                rs_runtime.assists++;
+                rs_assist(op, step);
+            }
         } else {
             rs_set_context(op, true);
             if (status == RESTORE) rs_finish_popf(op->width, run.restore);

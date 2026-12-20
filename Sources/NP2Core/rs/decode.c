@@ -163,6 +163,10 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.kind = RS_JCC;
         x.cc = b & 15;
         relative(&s, &x, 1);
+    } else if (rs_is_string(b)) {
+        x.kind = RS_STRING;
+        x.width = b & 1 ? wide : 1;
+        x.cycles = 0; // per element, plus REP startup
     } else if (b >= 0xb0 && b < 0xc0) {
         x.kind = RS_MOV;
         x.dst = b & 7;

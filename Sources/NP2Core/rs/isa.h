@@ -15,7 +15,7 @@ enum RSKind {
     // Group 2, with /6 treated as SHL.
     RS_ROL, RS_ROR, RS_RCL, RS_RCR, RS_SHL, RS_SHR, RS_SAL, RS_SAR,
     RS_PUSH, RS_POP, RS_LSEG, RS_SSEG, RS_LFAR, RS_FLAG, RS_X87, RS_PACK,
-    RS_CALL, RS_RET, RS_POPF, RS_JMP, RS_JCC, RS_LOOP, RS_JCXZ, RS_INDIRECT, RS_SERVICE
+    RS_CALL, RS_RET, RS_POPF, RS_JMP, RS_JCC, RS_LOOP, RS_JCXZ, RS_INDIRECT, RS_STRING, RS_SERVICE
 };
 enum {
     RS_AX, RS_CX, RS_DX, RS_BX, RS_SP, RS_BP, RS_SI, RS_DI,
@@ -41,6 +41,10 @@ static inline uint32_t rs_sext(uint32_t x, unsigned w)
 {
     unsigned bit = rs_sign(w);
     return ((x & rs_mask(w)) ^ bit) - bit;
+}
+static inline bool rs_is_string(unsigned b)
+{
+    return (b >= 0xa4 && b <= 0xa7) || (b >= 0xaa && b <= 0xaf);
 }
 static inline bool rs_memory(const RSOp *op) { return op->src == RS_MEM || op->dst == RS_MEM; }
 static inline bool rs_stores(const RSOp *op)

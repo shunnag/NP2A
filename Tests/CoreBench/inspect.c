@@ -1363,6 +1363,79 @@ __attribute__((visibility("default"))) void probe_ia32_simd(int samples)
 	CPU_STATSAVE = saved;
 }
 
+/* Vary REP startup, alignment, segment overrides, overlap, index wrap,
+ * direction, the position of a deciding element and the clock boundary.
+ * Keep the exact remaining count and compare the restart IP too. */
+__attribute__((visibility("default"))) void probe_ia32_strings(int samples)
+{
+	static const UINT8 op[] = {0xa4,0xa5,0xa6,0xa7,0xaa,0xab,0xac,0xad,0xae,0xaf};
+	static const UINT16 edge[] = {0,1,2,3,0x10,0x100,0xfffe,0xffff,0xfffd,0xfffc};
+	static UINT8 initial[0x12000];
+	I386STAT saved = CPU_STATSAVE;
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected string exception at %04x:%08x\n", CPU_CS, CPU_EIP);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
+		set_code_sizes(0, 0);
+		CPU_STAT_CS_LIMIT = 0xffff;
+		CPU_CS = 0x6000;
+		CS_BASE = 0x60000;
+		CPU_DS = CPU_ES = 0x1000;
+		CPU_FS = 0x1040;
+		DS_BASE = ES_BASE = 0x10000;
+		FS_BASE = 0x10400;
+		CPU_EIP = 0x700;
+		CPU_FLAG = (random_word() & 0x4d5) | 2;
+		CPU_OV = (i & 1) << 15;
+		for (unsigned j = 0; j < 8; ++j) CPU_REGS_DWORD(j) = random_word();
+		unsigned width32 = (i / 10) & 1, addr32 = (i / 20) & 1;
+		unsigned count = i % 13 == 0 ? i % 4 : 1 + random_word() % 256;
+		unsigned variant = i / 40, rep = variant % 5;
+		unsigned start = !addr32 && (variant & 1) ? PICK(edge) : 0x1000 + (random_word() & 0xf);
+		unsigned dst = (variant % 3) ? (UINT16)(start + ((int)(random_word() % 17) - 8)) : 0x2000;
+		if (addr32) { CPU_ECX = count; CPU_ESI = start; CPU_EDI = dst; }
+		else { CPU_CX = count; CPU_SI = start; CPU_DI = dst; }
+		CPU_REMCLOCK = i % 4 ? (1 + random_word() % 2048) : (1 + (i / 4) % 15);
+		UINT8 *code = mem + CS_BASE + CPU_EIP;
+		if (addr32) *code++ = 0x67;
+		if (width32) *code++ = 0x66;
+		if (variant & 2) *code++ = 0x64;
+		if (rep) *code++ = rep & 1 ? 0xf2 : 0xf3;
+		*code++ = op[i % 10];
+		*code++ = 0xeb;
+		*code = 0xfe;
+		unsigned byte = random_word() & 255;
+		if (variant & 4) CPU_EAX = byte * 0x01010101u;
+		memset(initial, byte, sizeof(initial));
+		for (unsigned j = 0; j < 12; ++j) {
+			UINT16 index = (UINT16)((j & 1 ? start : dst) + (int)(random_word() % 512) - 256);
+			initial[index] = random_word();
+		}
+		I386STAT entry = CPU_STATSAVE;
+		memcpy(mem + 0x10000, initial, sizeof(initial));
+		do { exec_1step(); } while (CPU_REMCLOCK > 0);
+		I386STAT expected = CPU_STATSAVE;
+		clean_reserved(&expected);
+		uLong data = digest(mem + 0x10000, sizeof(initial));
+		CPU_STATSAVE = entry;
+		memcpy(mem + 0x10000, initial, sizeof(initial));
+		exec_allstep();
+		I386STAT actual = CPU_STATSAVE;
+		clean_reserved(&actual);
+		if (memcmp(&expected, &actual, sizeof(actual)) || data != digest(mem + 0x10000, sizeof(initial))) {
+			fprintf(stderr, "string %d op=%02x count=%u EIP=%x/%x clocks=%d/%d\n", i,
+			        op[i % 10], count, expected.cpu_regs.eip.d, CPU_EIP, expected.remainclock, CPU_REMCLOCK);
+			_Exit(1);
+		}
+		printf("strings %d %x %d %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK, data,
+		       digest(&actual, sizeof(actual)));
+	}
+	CPU_STATSAVE = saved;
+}
+
 /* Heat several consecutive calls and returns. During the measured slice
  * AH may patch the subroutine's first opcode from INC BX to DEC BX just
  * before CALL. The next block must validate its own bytes again. */

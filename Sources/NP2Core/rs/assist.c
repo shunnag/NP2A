@@ -4,89 +4,23 @@
 #include "machine.h"
 #include <stdatomic.h>
 
-extern uint32_t MEMCALL mem_rep_match(const uint8_t *, const uint8_t *, uint32_t,
-                                      unsigned, uint8_t, BOOL);
 extern uint32_t MEMCALL mem_string_loop(uint32_t, uint32_t, uint32_t, unsigned, uint32_t, BOOL);
 extern unsigned gdc_vsync_cycles(unsigned, unsigned, unsigned);
 extern unsigned rs_io_bus_clocks(void);
 
-// Advance only over comparisons that cannot decide the result, hit an
-// event, change page or wrap an index. Always let one real comparison
-// establish the flags before there is another opportunity for a fault.
-static const uint8_t *compare_data(unsigned seg, uint32_t index, unsigned w,
-                                   bool reverse, unsigned *count)
-{
-    uint32_t linear = CPU_STAT_SREGBASE(seg) + index;
-    uint32_t space = reverse ? index : (CPU_INST_AS32 ? UINT32_MAX : UINT16_MAX) - index;
-    unsigned start = 0, end = CPU_MEMWRITEMAX;
-    const uint8_t *p;
-    if (CPU_STAT_PM) {
-        if (!rs_whole_segment(seg, false)) return NULL;
-        start = linear & ~CPU_PAGE_MASK;
-        end = start + CPU_PAGE_SIZE;
-        p = cpu_rep_page(linear, 0);
-    } else {
-        if (linear >= end) return NULL;
-        p = mem + linear;
-    }
-    if (!p || end - linear < w) return NULL;
-    unsigned bytes = reverse ? linear - start : end - linear - w;
-    if (bytes > space) bytes = space;
-    if (*count > bytes / w) *count = bytes / w;
-    return *count >= 8 ? p : NULL;
-}
-
-static unsigned compare_many(unsigned opcode, unsigned count)
-{
-    bool scan = opcode == 0xae;
-    if (CPU_REMCLOCK <= 0 || (scan ? CPU_INST_REPUSE != 0xf2 :
-        (opcode & 0xfe) != 0xa6 || CPU_INST_REPUSE != 0xf3)) return 0;
-    unsigned cost = scan ? 7 : 8;
-    unsigned n = (CPU_REMCLOCK - 1u) / cost;
-    if (n >= count) n = count - 1;
-    if (n < 8) return 0;
-    unsigned width = opcode == 0xa7 ? (CPU_INST_OP32 ? 4 : 2) : 1;
-    unsigned aw = CPU_INST_AS32 ? 4 : 2;
-    bool reverse = (CPU_FLAG & D_FLAG) != 0;
-    const uint8_t *d = compare_data(RS_ES, rs_get(RS_DI, aw), width, reverse, &n);
-    if (!d) return 0;
-    const uint8_t *s = NULL;
-    if (!scan) {
-        s = compare_data(DS_FIX, rs_get(RS_SI, aw), width, reverse, &n);
-        if (!s) return 0;
-    }
-    n = mem_rep_match(d, s, n, width, CPU_AL, reverse);
-    uint32_t delta = (reverse ? 0u - n : n) * width;
-    rs_put(RS_DI, aw, CPU_EDI + delta);
-    if (!scan) rs_put(RS_SI, aw, CPU_ESI + delta);
-    CPU_WORKCLOCK((int)(cost * n));
-    return n;
-}
-
-static void repeat(unsigned opcode, bool step, void (*one)(void))
+// Only INS and OUTS still use the board's I/O privilege checks and
+// instruction handlers. A device can reschedule us on every element.
+static void repeat_io(void (*one)(void))
 {
     CPU_WORKCLOCK(5);
     unsigned aw = CPU_INST_AS32 ? 4 : 2;
     unsigned n = rs_get(RS_CX, aw);
-    if (!n) return;
-    bool conditional = (insttable_info[opcode] & REP_CHECKZF) != 0;
-    bool equal = CPU_INST_REPUSE == 0xf3;
-    void (*bulk)(int) = insttable_1byte_repfunc[CPU_INST_OP32][opcode];
-    if (!step && bulk && !conditional && n > 1) {
-        bulk(0);
-        return;
-    }
-    for (;;) {
-        if (!step && conditional && n >= 16) {
-            n -= compare_many(opcode, n);
-            rs_put(RS_CX, aw, n);
-        }
+    while (n) {
         one();
         rs_put(RS_CX, aw, --n);
-        if (!n || (conditional && !!(CPU_FLAGL & RS_ZF) != equal)) break;
-        if (CPU_REMCLOCK <= 0) {
+        if (n && CPU_REMCLOCK <= 0) {
             CPU_EIP = CPU_PREV_EIP;
-            break;
+            return;
         }
     }
 }
@@ -96,14 +30,15 @@ static void service(const RSOp *op, bool step)
     unsigned b = op->opcode;
     rs_set_context(op, false);
     if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
-    if ((b == 0x0f || b == 0xc4) && rs_modern()) {
+    if (rs_is_string(b)) {
+        rs_string(b, step);
+    } else if ((b == 0x0f || b == 0xc4) && rs_modern()) {
         rs_extended(op);
-        if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
-        return;
+    } else {
+        void (*action)(void) = insttable_1byte[CPU_INST_OP32][b];
+        if (op->rep && (b & 0xfc) == 0x6c) repeat_io(action);
+        else action();
     }
-    void (*action)(void) = insttable_1byte[CPU_INST_OP32][b];
-    if (op->rep && (insttable_info[b] & INST_STRING)) repeat(b, step, action);
-    else action();
     if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
 }
 

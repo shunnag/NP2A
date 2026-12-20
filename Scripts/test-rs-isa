@@ -8,3 +8,10 @@ src=Sources/NP2Core/rs
 xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I"$src" Tests/RS/isa.c "$src/decode.c" -o "$target/isa"
 "$target/isa"
+for variant in native scalar; do
+    flag=-URS_NO_NEON
+    if [[ $variant == scalar ]]; then flag=-DRS_NO_NEON; fi
+    xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined \
+        -fno-sanitize-recover=all -I"$src" "$flag" Tests/RS/scan.c -o "$target/$variant"
+    "$target/$variant"
+done

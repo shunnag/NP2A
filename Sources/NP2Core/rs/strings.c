@@ -1,0 +1,134 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Restartable string execution, shared by ordinary decode and a fetch
+// crossing a page. The PC-98 bus owns write mapping, waits and dirty bits.
+#include "machine.h"
+#include "scan.h"
+
+extern uint32_t MEMCALL mem_rep_write(uint32_t, uint32_t, uint32_t, unsigned, uint32_t, BOOL);
+
+// Number of complete elements before an index rolls over. Avoid a 4 GiB
+// intermediate even for ECX = -1. A straddling element uses the bus.
+static inline unsigned limit(unsigned n, uint32_t index, unsigned width, unsigned aw, bool reverse)
+{
+    uint32_t room = reverse ? index : rs_mask(aw) - index;
+    if (!reverse) {
+        if (room < width - 1) return 0;
+        room -= width - 1;
+    }
+    unsigned extra = room / width;
+    return n > extra ? extra + 1 : n;
+}
+
+static inline const uint8_t *read_span(unsigned seg, uint32_t index, unsigned w,
+                                        bool reverse, unsigned *count)
+{
+    uint32_t linear = CPU_STAT_SREGBASE(seg) + index;
+    uint32_t left = linear, size = CPU_MEMWRITEMAX;
+    const uint8_t *p;
+    if (CPU_STAT_PM) {
+        if (!rs_whole_segment(seg, false)) return NULL;
+        left &= CPU_PAGE_MASK;
+        size = CPU_PAGE_SIZE;
+        p = cpu_rep_page(linear, false);
+        if (!p) return NULL;
+    } else {
+        if (linear >= size) return NULL;
+        p = mem + linear;
+    }
+    if (size - left < w) return NULL;
+    unsigned n = reverse ? left / w + 1 : (size - left) / w;
+    if (*count > n) *count = n;
+    return p;
+}
+
+static inline uint32_t read_bus(unsigned seg, unsigned index, unsigned w)
+{
+    if (w == 1) return cpu_vmemoryread(seg, index);
+    if (w == 2) return cpu_vmemoryread_w(seg, index);
+    return cpu_vmemoryread_d(seg, index);
+}
+
+static inline void write_bus(unsigned index, unsigned w, uint32_t v)
+{
+    if (w == 1) cpu_vmemorywrite(RS_ES, index, (uint8_t)v);
+    else if (w == 2) cpu_vmemorywrite_w(RS_ES, index, (uint16_t)v);
+    else cpu_vmemorywrite_d(RS_ES, index, v);
+}
+
+void rs_string(unsigned opcode, bool step)
+{
+    const unsigned op = opcode & ~1u;
+    const bool move = op == 0xa4, store = op == 0xaa, load = op == 0xac, scan = op == 0xae;
+    const bool write = move || store, compare = !write && !load, source = !scan && !store;
+    const bool repeat = CPU_INST_REPUSE != 0, equal = CPU_INST_REPUSE == 0xf3;
+    const bool reverse = (CPU_FLAG & D_FLAG) != 0;
+    const unsigned w = !(opcode & 1) ? 1 : CPU_INST_OP32 ? 4 : 2;
+    const unsigned aw = CPU_INST_AS32 ? 4 : 2;
+    const unsigned cost = store ? 3 : scan ? 7 : compare ? 8 : 5;
+    unsigned count = repeat ? rs_get(RS_CX, aw) : 1;
+    if (repeat) {
+        CPU_WORKCLOCK(5);
+        if (!count) return;
+    }
+    unsigned seg = DS_FIX;
+    if (source) CPU_INST_SEGREG_INDEX = seg;
+    for (;;) {
+        unsigned si = rs_get(RS_SI, aw), di = rs_get(RS_DI, aw);
+        unsigned n = step ? 1 : count;
+        if (source) n = limit(n, si, w, aw, reverse);
+        if (!load) n = limit(n, di, w, aw, reverse);
+        unsigned done = 0;
+        if (write && n >= 4 && (!CPU_STAT_PM || (rs_whole_segment(RS_ES, true) &&
+                                                  (!move || rs_whole_segment(seg, false))))) {
+            // Includes PC-98 plane selection, GRCG, overlapping source
+            // and destination, and all model-specific memory waits.
+            done = mem_rep_write(ES_BASE + di, CPU_STAT_SREGBASE(seg) + si,
+                                 n, w, CPU_EAX, move);
+        }
+        if (!done) {
+            // The first element still executes when REP startup alone
+            // spent the slice. Complete this operand before advancing CX,
+            // SI or DI, so an exception can restart at precisely that item.
+            const uint8_t *from = NULL, *to = NULL;
+            if (!write && n > 1 && CPU_REMCLOCK > (int)cost) {
+                unsigned budget = 1 + ((unsigned)CPU_REMCLOCK - 1) / cost;
+                if (n > budget) n = budget;
+                if (source) from = read_span(seg, si, w, reverse, &n);
+                if (!load) to = read_span(RS_ES, di, w, reverse, &n);
+            }
+            uint32_t lhs, rhs = 0;
+            if (!write && (!source || from) && (load || to)) {
+                unsigned skip = load ? n - 1 : rs_skip(to, from, n, w, CPU_EAX, equal, reverse);
+                ptrdiff_t last = reverse ? -(ptrdiff_t)(skip * w) : (ptrdiff_t)(skip * w);
+                done = skip + 1;
+                CPU_WORKCLOCK((int)(cost * done));
+                lhs = source ? rs_read(from + last, w) : rs_get(RS_AX, w);
+                if (compare) rhs = rs_read(to + last, w);
+            } else {
+                done = 1;
+                CPU_WORKCLOCK((int)cost);
+                lhs = source ? read_bus(seg, si, w) : rs_get(RS_AX, w);
+                if (compare) rhs = read_bus(RS_ES, di, w);
+                if (write) write_bus(di, w, lhs);
+            }
+            if (load) rs_put(RS_AX, w, lhs);
+            if (compare) {
+                RSFlags f = {0};
+                rs_alu(RS_CMP, w, lhs, rhs, &f);
+                CPU_FLAGL = (uint8_t)f.low;
+                CPU_OV = f.ov;
+            }
+        }
+        unsigned delta = (reverse ? 0u - done : done) * w;
+        if (source) rs_put(RS_SI, aw, si + delta);
+        if (!load) rs_put(RS_DI, aw, di + delta);
+        if (!repeat) return;
+        count -= done;
+        rs_put(RS_CX, aw, count);
+        if (!count || (compare && !!(CPU_FLAGL & RS_ZF) != equal)) return;
+        if (CPU_REMCLOCK <= 0) {
+            CPU_EIP = CPU_PREV_EIP;
+            return;
+        }
+    }
+}
