@@ -5,6 +5,7 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
 import csv
+from itertools import zip_longest
 import json
 import os
 from pathlib import Path
@@ -182,7 +183,7 @@ def measure(binaries, tmp, options, mult, wait):
                         shutil.copyfile(log, options.output / f"{tag}-frames.csv")
                 else:
                     with common.open("rb") as expected, log.open("rb") as observed:
-                        for i, (a, b) in enumerate(zip(expected, observed, strict=True), 1):
+                        for i, (a, b) in enumerate(zip_longest(expected, observed, fillvalue=b""), 1):
                             if a != b:
                                 raise SystemExit(f"{label}: record {i} differs, skipping speed comparison\n"
                                                  f"expected {a.decode().strip()}\nobserved {b.decode().strip()}")

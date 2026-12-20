@@ -4,7 +4,7 @@
 
 ## 外部ディスクを使わずに確認する
 
-AppleシリコンのMacで、リポジトリのルートから実行します。Xcodeのフルインストール、Python 3、[トップの手順](../../README.md#macで試す)のサブモジュールが必要です。普段のアプリやディスクを開く必要はありません。
+AppleシリコンのMacで、リポジトリのルートから実行します。Xcodeのフルインストール、Python 3.9以降、[トップの手順](../../README.md#macで試す)のサブモジュールが必要です。普段のアプリやディスクを開く必要はありません。
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

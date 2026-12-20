@@ -6,7 +6,7 @@
 
 ## Try it on a Mac
 
-From a local `NP2A-RS` checkout, use macOS 27.3 or later on Apple silicon, Xcode 27.3 and Python 3.
+From a local `NP2A-RS` checkout, use macOS 27.3 or later on Apple silicon, Xcode 27.3 and Python 3.9 or later.
 
 ```sh
 git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit

@@ -8,7 +8,7 @@
 
 ## Macで試す
 
-Appleシリコン、macOS 27.3以降、Xcode 27.3、Python 3が必要です。`NP2A-RS` ブランチのルートで実行します。
+Appleシリコン、macOS 27.3以降、Xcode 27.3、Python 3.9以降が必要です。`NP2A-RS` ブランチのルートで実行します。
 
 ```sh
 git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit
