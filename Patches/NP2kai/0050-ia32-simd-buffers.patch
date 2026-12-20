@@ -1,0 +1,664 @@
+Subject: ia32: copy memory operands into SIMD lane buffers without type punning
+Upstream-Status: candidate
+
+What: Keep operand size, access order and exception behaviour. Read into
+integer temporaries of the original bus width and copy the representation
+to the caller's lane buffer with memcpy.
+
+Why: The same helpers fill arrays of bytes, 16-bit integers, floats and
+doubles. Assigning through unrelated UINT64 or UINT32 pointers violates
+strict aliasing. Apple Clang eliminated both data stores for PSUBSW xmm,
+m128 in a Release build, breaking even repeated runs of the same program.
+
+--- a/i386c/ia32/instructions/sse/sse.c
++++ b/i386c/ia32/instructions/sse/sse.c
+@@ -15,24 +15,25 @@
+  * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+  * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+  * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+  * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+  * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  */
+ 
+ #include <compiler.h>
++#include <string.h>
+ 
+ #include <math.h>
+ #include <float.h>
+ 
+ #if defined(_WIN32) && !defined(__LIBRETRO__)
+ #if defined(_MSC_VER) && _MSC_VER < 1800
+ #define isnan _isnan
+ #endif
+ #endif
+ 
+ #include <ia32/cpu.h>
+ #include "ia32/ia32.mcr"
+@@ -149,51 +150,59 @@
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	*data1 = (float*)(&(FPU_STAT.xmm_reg[idx]));
+ 	if ((op) >= 0xc0) {
+ 		*data2 = (float*)(&(FPU_STAT.xmm_reg[sub]));
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT32*)(data2buf+ 1)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
+-		*((UINT32*)(data2buf+ 2)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 8);
+-		*((UINT32*)(data2buf+ 3)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+12);
++		{
++			UINT32 bits[4];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
++			bits[2] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 8);
++			bits[3] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+12);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+ static INLINE void SSE_PART_GETDATA1DATA2_P_UINT32(UINT32 **data1, UINT32 **data2, UINT32 *data2buf){
+ 	SSE_PART_GETDATA1DATA2_P((float**)data1, (float**)data2, (float*)data2buf);
+ }
+ static INLINE void SSE_PART_GETDATA1DATA2_S(float **data1, float **data2, float *data2buf){
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	*data1 = (float*)(&(FPU_STAT.xmm_reg[idx]));
+ 	if ((op) >= 0xc0) {
+ 		*data2 = (float*)(&(FPU_STAT.xmm_reg[sub]));
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++		{
++			UINT32 bits[1];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+ static INLINE void SSE_PART_GETDATA1DATA2_S_UINT32(UINT32 **data1, UINT32 **data2, UINT32 *data2buf){
+ 	SSE_PART_GETDATA1DATA2_S((float**)data1, (float**)data2, (float*)data2buf);
+ }
+ 
+ // mm/m64 -> xmm
+ static INLINE void SSE_PART_GETDATA1DATA2_P_MMX2XMM(float **data1, SINT32 **data2, SINT32 *data2buf){
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 
+@@ -201,157 +210,185 @@
+ 	SSE_setTag();
+ 	MMX_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	*data1 = (float*)(&(FPU_STAT.xmm_reg[idx]));
+ 	if ((op) >= 0xc0) {
+ 		*data2 = (SINT32*)(&(FPU_STAT.reg[sub]));
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT32*)(data2buf+ 1)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
++		{
++			UINT32 bits[2];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+ static INLINE void SSE_PART_GETDATA1DATA2_S_MMX2XMM(float **data1, SINT32 **data2, SINT32 *data2buf){
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
+ 	MMX_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	*data1 = (float*)(&(FPU_STAT.xmm_reg[idx]));
+ 	if ((op) >= 0xc0) {
+ 		*data2 = (SINT32*)(&(FPU_STAT.reg[sub]));
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++		{
++			UINT32 bits[1];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+ // xmm/m64 -> mm
+ static INLINE void SSE_PART_GETDATA1DATA2_P_XMM2MMX(SINT32 **data1, float **data2, float *data2buf){
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
+ 	MMX_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	*data1 = (SINT32*)(&(FPU_STAT.reg[idx]));
+ 	if ((op) >= 0xc0) {
+ 		*data2 = (float*)(&(FPU_STAT.xmm_reg[sub]));
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT32*)(data2buf+ 1)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
++		{
++			UINT32 bits[2];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+ static INLINE void SSE_PART_GETDATA1DATA2_S_XMM2MMX(SINT32 **data1, float **data2, float *data2buf){
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
+ 	MMX_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	*data1 = (SINT32*)(&(FPU_STAT.reg[idx]));
+ 	if ((op) >= 0xc0) {
+ 		*data2 = (float*)(&(FPU_STAT.xmm_reg[sub]));
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++		{
++			UINT32 bits[1];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+ 
+ // reg/m32 -> xmm
+ static INLINE void SSE_PART_GETDATA1DATA2_S_REG2XMM(float **data1, SINT32 **data2, SINT32 *data2buf){
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	*data1 = (float*)(&(FPU_STAT.xmm_reg[idx]));
+ 	if ((op) >= 0xc0) {
+ 		*data2 = (SINT32*)CPU_REG32_B20(op);
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++		{
++			UINT32 bits[1];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+ static INLINE void SSE_PART_GETDATA1DATA2_S_XMM2REG(SINT32 **data1, float **data2, float *data2buf){
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	*data1 = (SINT32*)CPU_REG32_B53(op);
+ 	if ((op) >= 0xc0) {
+ 		*data2 = (float*)(&(FPU_STAT.xmm_reg[sub]));
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++		{
++			UINT32 bits[1];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+ 
+ // mm/m64 -> mm
+ static INLINE void SSE_PART_GETDATA1DATA2_P_MMX2MMX_SB(SINT8 **data1, SINT8 **data2, SINT8 *data2buf){
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
+ 	MMX_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	*data1 = (SINT8*)(&(FPU_STAT.reg[idx]));
+ 	if ((op) >= 0xc0) {
+ 		*data2 = (SINT8*)(&(FPU_STAT.reg[sub]));
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT32*)(data2buf+ 4)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
++		{
++			UINT32 bits[2];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+ static INLINE void SSE_PART_GETDATA1DATA2_P_MMX2MMX_UB(UINT8 **data1, UINT8 **data2, UINT8 *data2buf){
+ 	SSE_PART_GETDATA1DATA2_P_MMX2MMX_SB((SINT8**)data1, (SINT8**)data2, (SINT8*)data2buf);
+ }
+ static INLINE void SSE_PART_GETDATA1DATA2_P_MMX2MMX_SW(SINT16 **data1, SINT16 **data2, SINT16 *data2buf){
+ 	SSE_PART_GETDATA1DATA2_P_MMX2MMX_SB((SINT8**)data1, (SINT8**)data2, (SINT8*)data2buf);
+ }
+ static INLINE void SSE_PART_GETDATA1DATA2_P_MMX2MMX_UW(UINT16 **data1, UINT16 **data2, UINT16 *data2buf){
+ 	SSE_PART_GETDATA1DATA2_P_MMX2MMX_SB((SINT8**)data1, (SINT8**)data2, (SINT8*)data2buf);
+ }
+--- a/i386c/ia32/instructions/sse2/sse2.c
++++ b/i386c/ia32/instructions/sse2/sse2.c
+@@ -24,6 +24,7 @@
+  */
+ 
+ #include <compiler.h>
++#include <string.h>
+ 
+ #if 0
+ #undef	TRACEOUT
+@@ -168,8 +169,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT64*)(data2buf+ 1)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++		{
++			UINT64 bits[2];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -195,7 +200,11 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++		{
++			UINT64 bits[1];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -222,8 +231,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT32*)(data2buf+ 1)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
++		{
++			UINT32 bits[2];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -243,7 +256,11 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++		{
++			UINT32 bits[1];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -266,8 +283,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT32*)(data2buf+ 1)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
++		{
++			UINT32 bits[2];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 4);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -288,7 +309,11 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++		{
++			UINT32 bits[1];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -310,8 +335,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT64*)(data2buf+ 1)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++		{
++			UINT64 bits[2];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -332,7 +361,11 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++		{
++			UINT64 bits[1];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -354,7 +387,11 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++		{
++			UINT32 bits[1];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -374,7 +411,11 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++		{
++			UINT64 bits[1];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+--- a/i386c/ia32/instructions/sse3/sse3.c
++++ b/i386c/ia32/instructions/sse3/sse3.c
+@@ -24,6 +24,7 @@
+  */
+ 
+ #include <compiler.h>
++#include <string.h>
+ 
+ #include <math.h>
+ #include <float.h>
+@@ -110,8 +111,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT64*)(data2buf+ 1)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++		{
++			UINT64 bits[2];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+--- a/i386c/ia32/instructions/sse4/sse4_1.c
++++ b/i386c/ia32/instructions/sse4/sse4_1.c
+@@ -24,6 +24,7 @@
+  */
+ 
+ #include "compiler.h"
++#include <string.h>
+ #pragma GCC diagnostic ignored "-Wint-to-pointer-cast"
+ #pragma GCC diagnostic ignored "-Wstringop-overflow"
+ 
+@@ -164,8 +165,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT64*)(data2buf+ 1)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++		{
++			UINT64 bits[2];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -193,8 +198,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT64*)(data2buf+ 1)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++		{
++			UINT64 bits[2];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ 	return op;
+@@ -216,8 +225,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
+-		*((UINT32*)(data2buf+ 1)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr + 4);
++		{
++			UINT32 bits[2];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
++			bits[1] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr + 4);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -868,8 +881,12 @@
+ 		data2 = (UINT32*)(&(FPU_STAT.xmm_reg[sub]));
+ 	} else {
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT64*)(data2buf+ 1)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++		{
++			UINT64 bits[2];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		data2 = data2buf;
+ 	}
+ 	GET_PCBYTE((op2));
+--- a/i386c/ia32/instructions/sse4/sse4_2.c
++++ b/i386c/ia32/instructions/sse4/sse4_2.c
+@@ -24,6 +24,7 @@
+  */
+ 
+ #include "compiler.h"
++#include <string.h>
+ 
+ #include <math.h>
+ #include <float.h>
+@@ -113,8 +114,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT64*)(data2buf+ 1)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++		{
++			UINT64 bits[2];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -142,8 +147,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
+-		*((UINT32*)(data2buf+ 1)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr + 4);
++		{
++			UINT32 bits[2];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
++			bits[1] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr + 4);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+--- a/i386c/ia32/instructions/sse4a/sse4a.c
++++ b/i386c/ia32/instructions/sse4a/sse4a.c
+@@ -26,6 +26,7 @@
+ // AMD64 Architecture Programmer’s Manual Volume 4 の説明を見て実装
+ 	
+ #include "compiler.h"
++#include <string.h>
+ 
+ #include <math.h>
+ #include <float.h>
+@@ -108,8 +109,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT64*)(data2buf+ 1)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++		{
++			UINT64 bits[2];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -130,8 +135,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
+-		*((UINT32*)(data2buf+ 1)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr + 4);
++		{
++			UINT32 bits[2];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
++			bits[1] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr + 4);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+--- a/i386c/ia32/instructions/ssse3/ssse3.c
++++ b/i386c/ia32/instructions/ssse3/ssse3.c
+@@ -24,6 +24,7 @@
+  */
+ 
+ #include "compiler.h"
++#include <string.h>
+ 
+ #include <math.h>
+ #include <float.h>
+@@ -111,8 +112,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT64*)(data2buf+ 0)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		*((UINT64*)(data2buf+ 1)) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++		{
++			UINT64 bits[2];
++			bits[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 0);
++			bits[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr+ 8);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
+@@ -133,8 +138,12 @@
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+-		*((UINT32*)(data2buf+ 0)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
+-		*((UINT32*)(data2buf+ 1)) = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr + 4);
++		{
++			UINT32 bits[2];
++			bits[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
++			bits[1] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr + 4);
++			memcpy(data2buf, bits, sizeof(bits));
++		}
+ 		*data2 = data2buf;
+ 	}
+ }
