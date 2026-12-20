@@ -209,5 +209,6 @@ void rs_string(unsigned opcode, bool step);
 RSShadow rs_assist(const RSOp *op, bool step);
 RSShadow rs_boundary(bool step);
 void rs_poll(const uint8_t *bytes, unsigned available, unsigned previous);
+void rs_port(const RSOp *op, const uint8_t *code, unsigned available);
 
 #endif

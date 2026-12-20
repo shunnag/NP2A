@@ -72,7 +72,9 @@ start:
     jne failed
 #endif
 
-#if defined(TIMESTAMPS)
+#if defined(PORTS)
+#include "ports.inc"
+#elif defined(TIMESTAMPS)
 #include "timestamps.inc"
 #elif defined(FXPAGES)
 #include "fxpages.inc"

@@ -198,6 +198,11 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.kind = RS_JCC;
         x.cc = b & 15;
         relative(&s, &x, 1);
+    } else if (rs_is_port(b)) {
+        x.kind = RS_IO;
+        x.width = b & 1 ? wide : 1;
+        if ((b & 0xfc) == 0xe4) x.imm = take(&s, 1);
+        x.cycles = 0; // individual bus transactions debit the active slice
     } else if (rs_is_string(b)) {
         x.kind = RS_STRING;
         x.width = b & 1 ? wide : 1;

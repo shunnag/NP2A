@@ -92,6 +92,7 @@ void rs_stop(void)
         if (s.checked_runs || s.fp_retries)
             fprintf(stderr, "RS checked_fp=%llu fp_retries=%llu\n", s.checked_runs, s.fp_retries);
         if (s.afp_runs) fprintf(stderr, "RS afp_runs=%llu afp_jit=%llu\n", s.afp_runs, s.afp_jit);
+        if (s.polls) fprintf(stderr, "RS polls=%llu\n", s.polls);
         if (s.spins) fprintf(stderr, "RS spins=%llu\n", s.spins);
         if (s.locked) fprintf(stderr, "RS locked=%llu\n", s.locked);
         if (s.batches || s.parallel || s.conflicts)

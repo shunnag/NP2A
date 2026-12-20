@@ -1970,6 +1970,107 @@ __attribute__((visibility("default"))) void probe_ia32_far(int samples)
 	CPU_STATSAVE = saved;
 }
 
+/* A synthetic board changes its status, ends a slice or patches the
+ * mask of a polling loop *during* IN. Include all transaction times and
+ * the CPU's architecturally visible indices in the reference digest. */
+static UINT8 *port_patch;
+static UINT port_events, port_pause, port_toggle;
+static uLong port_crc;
+
+static void IOOUTCALL test_output(UINT port, UINT data)
+{
+	UINT32 event[] = {port, data, CPU_REMCLOCK, CPU_EIP, CPU_PREV_EIP, CPU_EDI,
+	                  CPU_ESI, CPU_ECX, CPU_EAX, CPU_FLAGL, CPU_OV};
+	port_crc = crc32(port_crc, (const UINT8 *)event, sizeof(event));
+	++port_events;
+	if (port_events == port_pause) CPU_REMCLOCK = 0;
+}
+
+static UINT IOINPCALL test_input(UINT port)
+{
+	UINT status = (port_events < port_toggle ? 0x40 : 0xc0) | (port_events & 7);
+	test_output(port, status);
+	if (port_patch && port_events == 2) *port_patch ^= 0x80;
+	return status;
+}
+
+__attribute__((visibility("default"))) void probe_ia32_ports(int samples)
+{
+	I386STAT saved = CPU_STATSAVE;
+	for (unsigned p = 0x58; p <= 0x5b; ++p) {
+		if (iocore_attachinp(p, test_input) != SUCCESS || iocore_attachout(p, test_output) != SUCCESS)
+			_Exit(1);
+	}
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected I/O exception at %04x:%08x\n", CPU_CS, CPU_EIP);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
+		set_code_sizes(0, 0);
+		CPU_STAT_CS_LIMIT = 0xffff;
+		CPU_CS = 0x6000;
+		CS_BASE = 0x60000;
+		CPU_DS = CPU_ES = 0x1000;
+		CPU_FS = 0x1020;
+		DS_BASE = ES_BASE = 0x10000;
+		FS_BASE = 0x10200;
+		CPU_EIP = 0x700;
+		CPU_EDX = 0xfffe0058;
+		CPU_ESI = CPU_EDI = 0x440;
+		CPU_EAX = random_word();
+		CPU_ECX = random_word() % 64;
+		CPU_FLAG = (random_word() & 0x4d5) | 2;
+		CPU_OV = i & 1 ? 0x8000 : 0;
+		CPU_REMCLOCK = 1 + random_word() % 1100;
+		UINT8 *base = mem + CS_BASE + CPU_EIP, *p = base;
+		for (unsigned off = 0; off < 64; ++off) base[off] = 0;
+		for (unsigned off = 0; off < 0x800; off += 4) {
+			UINT32 value = random_word();
+			memcpy(mem + 0x10000 + off, &value, 4);
+		}
+		port_events = port_crc = 0;
+		port_pause = i & 128 ? 1 + random_word() % 8 : 0;
+		port_toggle = 1 + random_word() % 20;
+		port_patch = NULL;
+		if (i & 1) {
+			static const UINT8 operations[] = {0x24,0xa8,0x3c,0x24};
+			static const UINT8 jumps[] = {0x74,0x75,0xe0,0xe1};
+			unsigned operation = operations[(i >> 1) & 3];
+			if (i & 8) *p++ = 0xec;
+			else { *p++ = 0xe4; *p++ = 0x58; }
+			*p++ = operation;
+			if (i & 64) port_patch = p;
+			*p++ = operation == 0x24 ? 0xc0 : 0x80;
+			if ((i & 6) == 6) { *p++ = 0x3c; *p++ = 0xc0; }
+			*p++ = jumps[(i >> 4) & 3];
+			*p = (UINT8)(base - p - 1);
+			p++;
+		} else {
+			unsigned op = (i / 2) % 12;
+			if (i & 32) *p++ = 0x67;
+			if (i & 64) *p++ = 0x66;
+			if (i & 256) *p++ = 0x64;
+			if (op < 4) {
+				if (i & 512) *p++ = (i & 1024) ? 0xf2 : 0xf3;
+				*p++ = 0x6c + op;
+			} else if (op < 8) {
+				*p++ = 0xe0 + op;
+				*p++ = 0x58;
+			} else *p++ = 0xe4 + op;
+		}
+		*p++ = 0xeb;
+		*p = 0xfe;
+		exec_allstep();
+		I386STAT state = CPU_STATSAVE;
+		clean_reserved(&state);
+		printf("ports %d %x %d %u %08lx %08lx %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK,
+		       port_events, port_crc, digest(&state, sizeof(state)), digest(base, 64), digest(mem + 0x10000, 0x800));
+	}
+	CPU_STATSAVE = saved;
+}
+
 /* Flat 32-bit code with a warmed alias of page 60h at page 64h. */
 static void flat_paging(unsigned path)
 {

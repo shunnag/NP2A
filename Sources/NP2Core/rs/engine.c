@@ -415,7 +415,14 @@ static RSShadow execute_block(bool step)
                 rs_set_context(op, false);
                 rs_poll(code + delta, available - delta, delta);
             }
-            if (op->kind == RS_STRING || implicit) {
+            if (op->kind == RS_IO) {
+                unsigned delta = (prev - pc) & mask;
+                rs_runtime.scalar++;
+                CPU_EIP = (prev + op->len) & mask;
+                rs_set_context(op, false);
+                rs_port(op, code + delta, step ? 0 : available - delta);
+                if (enabled) IRQCHECKTERM();
+            } else if (op->kind == RS_STRING || implicit) {
                 rs_runtime.scalar++;
                 CPU_EIP = (prev + op->len) & mask;
                 rs_set_context(op, false);

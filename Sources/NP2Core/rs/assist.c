@@ -8,23 +8,6 @@ extern uint32_t MEMCALL mem_string_loop(uint32_t, uint32_t, uint32_t, unsigned, 
 extern unsigned gdc_vsync_cycles(unsigned, unsigned, unsigned);
 extern unsigned rs_io_bus_clocks(void);
 
-// Only INS and OUTS still use the board's I/O privilege checks and
-// instruction handlers. A device can reschedule us on every element.
-static void repeat_io(void (*one)(void))
-{
-    CPU_WORKCLOCK(5);
-    unsigned aw = CPU_INST_AS32 ? 4 : 2;
-    unsigned n = rs_get(RS_CX, aw);
-    while (n) {
-        one();
-        rs_put(RS_CX, aw, --n);
-        if (n && CPU_REMCLOCK <= 0) {
-            CPU_EIP = CPU_PREV_EIP;
-            return;
-        }
-    }
-}
-
 // Dispatch faulting segment loads at the architectural boundary. Using
 // the same return value for decoded and split opcodes keeps SS loads
 // out of the recursive single-step path in the instruction library.
@@ -69,14 +52,14 @@ static RSShadow service(const RSOp *op, bool step)
         CPU_WORKCLOCK(2);
         rs_set_if(b == 0xfb);
         if (b == 0xfb) after = RS_AFTER_STI;
+    } else if (rs_is_port(b)) {
+        rs_port(op, NULL, 0);
     } else if (rs_is_string(b)) {
         rs_string(b, step);
     } else if ((b == 0x0f || b == 0xc4) && rs_modern()) {
         rs_extended(op);
     } else {
-        void (*action)(void) = insttable_1byte[CPU_INST_OP32][b];
-        if (op->rep && (b & 0xfc) == 0x6c) repeat_io(action);
-        else action();
+        insttable_1byte[CPU_INST_OP32][b]();
     }
     if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
     return after;

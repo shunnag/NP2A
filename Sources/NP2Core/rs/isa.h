@@ -17,7 +17,7 @@ enum RSKind {
     RS_WIDE, RS_SIGN, RS_COUNTER,
     RS_PUSH, RS_POP, RS_LSEG, RS_SSEG, RS_LFAR, RS_FLAG, RS_X87, RS_PACK, RS_CURSOR,
     RS_CALL, RS_RET, RS_POPF, RS_JMP, RS_JCC, RS_LOOP, RS_JCXZ, RS_INDIRECT,
-    RS_FRAME, RS_IRET, RS_STRING, RS_SERVICE
+    RS_FRAME, RS_IRET, RS_STRING, RS_IO, RS_SERVICE
 };
 enum {
     RS_AX, RS_CX, RS_DX, RS_BX, RS_SP, RS_BP, RS_SI, RS_DI,
@@ -43,6 +43,10 @@ static inline uint32_t rs_sext(uint32_t x, unsigned w)
 {
     unsigned bit = rs_sign(w);
     return ((x & rs_mask(w)) ^ bit) - bit;
+}
+static inline bool rs_is_port(unsigned b)
+{
+    return (b & 0xf4) == 0xe4 || (b & 0xfc) == 0x6c;
 }
 static inline bool rs_is_string(unsigned b)
 {
