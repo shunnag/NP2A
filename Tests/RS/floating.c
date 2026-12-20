@@ -1,0 +1,140 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Same inputs, two independent arithmetic implementations. Do not turn
+// NaNs into host C floating-point values, even for comparisons or output.
+#include "floating.h"
+#include <i386c/ia32/instructions/fpu/softfloat3/softfloat.h>
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static uint32_t seed = 0x9801abcd;
+static uint32_t draw(void)
+{
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    return seed;
+}
+
+static uint64_t operand(unsigned i, unsigned w)
+{
+    if (i >= 24) return w == 4 ? draw() : ((uint64_t)draw() << 32) | draw();
+    uint64_t one = w == 4 ? 0x3f800000 : UINT64_C(0x3ff0000000000000);
+    uint64_t tiny = w == 4 ? 0x00800000 : UINT64_C(0x0010000000000000);
+    uint64_t inf = one * 2 + tiny;
+    uint64_t sign = inf + tiny;
+    uint64_t bits[] = {0, sign, 1, sign+1, tiny-1, tiny, tiny+1, tiny+sign, one-1, one, one+1,
+                       one-tiny, one+tiny, one+sign, inf-1, inf+sign-1, inf, inf+sign,
+                       inf+1, inf+sign+2, inf+tiny/2, inf+tiny/2+4, inf+sign+tiny/2+3, sign+one-1};
+    return bits[i];
+}
+
+#if defined(__x86_64__)
+static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, bool scalar, uint32_t csr)
+{
+    uint32_t saved, out;
+#define ARITH(mnemonic) __asm__ volatile("stmxcsr %0\nldmxcsr %3\nmovdqu %2, %%xmm0\n" \
+                         "movdqu %4, %%xmm1\n" mnemonic " %%xmm1, %%xmm0\n" \
+                         "stmxcsr %1\nmovdqu %%xmm0, %2\nldmxcsr %0" \
+                     : "=&m"(saved), "=&m"(out), "+m"(*dst) : "m"(csr), "m"(*src) \
+                     : "xmm0", "xmm1", "memory")
+#define FORM(inst) do { \
+        if (w == 4 && scalar) ARITH(inst "ss"); \
+        else if (w == 4) ARITH(inst "ps"); \
+        else if (scalar) ARITH(inst "sd"); \
+        else ARITH(inst "pd"); \
+    } while (0)
+    switch (op) {
+    case RSF_ADD: FORM("add"); break;
+    case RSF_SUB: FORM("sub"); break;
+    case RSF_MUL: FORM("mul"); break;
+    case RSF_DIV: FORM("div"); break;
+    case RSF_SQRT: FORM("sqrt"); break;
+    case RSF_MIN: FORM("min"); break;
+    default: FORM("max"); break;
+    }
+#undef FORM
+#undef ARITH
+    return out & 63;
+}
+#else
+static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, bool scalar, uint32_t csr)
+{
+    uint64_t a, b, c, d;
+    __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(a), "=r"(b) :: "memory");
+    unsigned f = rs_fp_arm(dst, src, op, w, scalar, csr);
+    __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(c), "=r"(d) :: "memory");
+    assert(a == c && b == d);
+    return f;
+}
+#endif
+
+static void known(void)
+{
+    RSFloat x = {.d = {0x3f800000,0x3f800000,0x00000001,0x7fc00000}};
+    RSFloat y = {.d = {0,0x40400000,0x00800000,0x7f800001}};
+    RSFloat z = x;
+    assert(rs_fp_soft(&z, &y, RSF_DIV, 4, false, 0x1d80) == 7);
+    z = x;
+    assert(rs_fp_soft(&z, &y, RSF_DIV, 4, false, 0x1f80) == 0x27);
+    assert(z.d[0] == 0x7f800000 && z.d[1] == 0x3eaaaaab && z.d[3] == x.d[3]);
+    x.d[0] = 0x00800000;
+    y.d[0] = 0x3f000000;
+    z = x;
+    assert(rs_fp_soft(&z, &y, RSF_MUL, 4, true, 0x1780) == RSF_UE);
+    z = x;
+    assert(rs_fp_soft(&z, &y, RSF_MUL, 4, true, 0x1f80) == 0 && z.d[0] == 0x00400000);
+    assert(rs_fp_soft(&x, &y, RSF_MUL, 4, true, 0x9f80) == 0x30 && !x.d[0]);
+}
+
+int main(int argc, char **argv)
+{
+    const unsigned ops[] = {RSF_ADD, RSF_SUB, RSF_MUL, RSF_DIV, RSF_SQRT, RSF_MIN, RSF_MAX};
+    unsigned extra = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 10) : 4096;
+    assert(extra <= 1000000);
+    softfloat_exceptionFlags = 0x11;
+    softfloat_roundingMode = softfloat_round_max;
+    known();
+#if !defined(__x86_64__)
+    if (!rs_fp_available()) {
+        puts("SoftFloat known results OK. No FEAT_AFP detected.");
+        return getenv("REQUIRE_AFP") ? 1 : 0;
+    }
+#endif
+    unsigned count = 0, errors = 0;
+    for (unsigned i = 0; i < sizeof(ops)/sizeof(ops[0]); ++i)
+    for (unsigned width = 4; width <= 8; width += 4)
+    for (unsigned scalar = 0; scalar < 2; ++scalar)
+    for (unsigned mode = 0; mode < 16; ++mode)
+    for (unsigned k = 0; k < 24*24 + extra; ++k) {
+        RSFloat a, b;
+        for (unsigned j = 0; j < 16/width; j++) {
+            unsigned p = k < 24*24 ? (k/24+j)%24 : 24;
+            unsigned q = k < 24*24 ? (k%24+j)%24 : 24;
+            if (width == 4) {
+                a.d[j] = (uint32_t)operand(p, width);
+                b.d[j] = (uint32_t)operand(q, width);
+            } else {
+                a.q[j] = operand(p, width);
+                b.q[j] = operand(q, width);
+            }
+        }
+        unsigned csr = 0x1f80 | ((mode & 7) << 13) | ((mode & 8) << 3);
+        RSFloat x = a, y = a;
+        unsigned f = rs_fp_soft(&x, &b, ops[i], width, scalar, csr);
+        unsigned g = reference(&y, &b, ops[i], width, scalar, csr);
+        ++count;
+        if (f != g || memcmp(&x, &y, 16)) {
+            if (++errors <= 8)
+                fprintf(stderr, "%02x %u %s csr=%04x test=%u %016llx,%016llx "
+                        "soft=%016llx:%02x reference=%016llx:%02x\n", ops[i], width,
+                        scalar ? "scalar" : "packed", csr, k, (unsigned long long)a.q[0],
+                        (unsigned long long)b.q[0], (unsigned long long)x.q[0], f,
+                        (unsigned long long)y.q[0], g);
+        }
+    }
+    assert(softfloat_exceptionFlags == 0x11 && softfloat_roundingMode == softfloat_round_max);
+    printf("%u SSE numerical and status comparisons, %u differences\n", count, errors);
+    return errors != 0;
+}

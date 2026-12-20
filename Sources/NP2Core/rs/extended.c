@@ -301,6 +301,7 @@ void rs_extended(const RSOp *op)
         rs_commit_flags(f);
         return;
     }
+    if (rs_xmm(op, sub, size_override())) return;
     if (packed_access(op, sub, false)) return;
     // Preserve the machine's prefix precedence for shared instruction
     // helpers. We already fetched the secondary byte, so dispatch here.

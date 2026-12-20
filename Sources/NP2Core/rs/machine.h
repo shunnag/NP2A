@@ -190,6 +190,7 @@ static inline bool rs_modern(void)
 bool rs_x87(const RSOp *, uint32_t pc);
 bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc);
 void rs_extended(const RSOp *);
+bool rs_xmm(const RSOp *, unsigned sub, bool prefix66);
 uint32_t rs_check_linear(unsigned, uint32_t, unsigned, bool write, bool flush);
 void rs_group15(const RSOp *, bool size_override);
 typedef struct {

@@ -7,6 +7,7 @@
 #include "parallel.h"
 #include "workers.h"
 #include "simd.h"
+#include "floating.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -28,6 +29,7 @@ void rs_select(unsigned mode)
     rs_frame_end();
     if (vm) { rs_vm_destroy(vm); vm = NULL; }
     rs_runtime.mode = mode;
+    rs_runtime.afp = mode != RS_PORTABLE && rs_fp_available();
     rs_runtime.jit = mode != RS_PORTABLE && rs_host_can_compile();
     rs_runtime.vm = rs_runtime.tso = false;
     if (rs_runtime.jit && (mode == RS_VM_TSO || mode == RS_VM_ARM)) {
@@ -65,6 +67,7 @@ void rs_stop(void)
                     rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
         if (s.barriers || s.delays)
             fprintf(stderr, "RS barriers=%llu delays=%llu\n", s.barriers, s.delays);
+        if (s.afp_runs) fprintf(stderr, "RS afp_runs=%llu\n", s.afp_runs);
         if (s.spins) fprintf(stderr, "RS spins=%llu\n", s.spins);
         if (s.batches || s.parallel || s.conflicts)
             fprintf(stderr, "RS batches=%llu parallel=%llu jobs=%llu peak=%u conflicts=%llu "

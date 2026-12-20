@@ -78,6 +78,8 @@ start:
 #include "fxpages.inc"
 #elif defined(GUARDS)
 #include "packed-guards.inc"
+#elif defined(SSEFLOAT)
+#include "sse-float.inc"
 #elif defined(FXSTATE)
 #include "fxstate.inc"
 #elif defined(PRECISION)

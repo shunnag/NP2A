@@ -1,0 +1,123 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Portable SSE arithmetic. The x87 and SSE control words are independent,
+// even if both paths use the same SoftFloat library on the machine thread.
+#include "floating.h"
+#include <i386c/ia32/instructions/fpu/softfloat3/softfloat.h>
+
+typedef struct {
+    uint64_t sign, inf, quiet, fraction;
+} Format;
+
+static const Format single = {
+    0x80000000u, 0x7f800000u, 0x00400000u, 0x007fffffu
+};
+static const Format dbl = {
+    UINT64_C(0x8000000000000000), UINT64_C(0x7ff0000000000000),
+    UINT64_C(0x0008000000000000), UINT64_C(0x000fffffffffffff)
+};
+
+static inline bool subnormal(uint64_t x, Format f)
+{
+    return !(x & f.inf) && (x & f.fraction);
+}
+
+static inline uint64_t input(uint64_t x, Format f, uint32_t csr)
+{
+    return (csr & RSF_DAZ) && !(x & f.inf) ? x & f.sign : x;
+}
+
+static inline bool nan_bits(uint64_t x, Format f) { return (x & ~f.sign) > f.inf; }
+static inline bool snan_bits(uint64_t x, Format f) { return nan_bits(x, f) && !(x & f.quiet); }
+
+static inline int compare(uint64_t a, uint64_t b, Format f)
+{
+    if (a == b || !((a | b) & ~f.sign)) return 0;
+    if ((a ^ b) & f.sign) return (a & f.sign) ? -1 : 1;
+    return (a < b) != !!(a & f.sign) ? -1 : 1;
+}
+
+static inline uint64_t arithmetic(uint64_t a, uint64_t b, unsigned op, unsigned w)
+{
+    if (w == 4) {
+        sw_float32_t x = { (uint32_t)a }, y = { (uint32_t)b };
+        switch (op) {
+        case RSF_ADD: return f32_add(x, y).v;
+        case RSF_SUB: return f32_sub(x, y).v;
+        case RSF_MUL: return f32_mul(x, y).v;
+        case RSF_DIV: return f32_div(x, y).v;
+        default:      return f32_sqrt(y).v;
+        }
+    }
+    sw_float64_t x = { a }, y = { b };
+    switch (op) {
+    case RSF_ADD: return f64_add(x, y).v;
+    case RSF_SUB: return f64_sub(x, y).v;
+    case RSF_MUL: return f64_mul(x, y).v;
+    case RSF_DIV: return f64_div(x, y).v;
+    default:      return f64_sqrt(y).v;
+    }
+}
+
+static inline uint32_t finish(uint64_t *result, Format f, uint32_t csr)
+{
+    unsigned raw = softfloat_exceptionFlags;
+    uint32_t flags = (raw & softfloat_flag_invalid) ? RSF_IE : 0;
+    if (raw & softfloat_flag_infinite) flags |= RSF_ZE;
+    if (raw & softfloat_flag_inexact) flags |= RSF_PE;
+    if (raw & softfloat_flag_overflow) flags |= RSF_OE;
+    bool tiny = (raw & softfloat_flag_underflow) || subnormal(*result, f);
+    // With UM clear even an exact tiny result faults. With UM set and
+    // FTZ on, flush exact tiny results too and report loss of precision.
+    if (tiny && !(csr & (RSF_UE << 7))) flags |= RSF_UE;
+    else if (tiny && (csr & RSF_FTZ)) {
+        *result &= f.sign;
+        flags |= RSF_UE | RSF_PE;
+    } else if (raw & softfloat_flag_underflow) flags |= RSF_UE;
+    return flags;
+}
+
+static uint64_t lane(uint64_t a, uint64_t b, unsigned op, unsigned w, uint32_t csr, uint32_t *all)
+{
+    Format f = w == 4 ? single : dbl;
+    a = op == RSF_SQRT ? 0 : input(a, f, csr);
+    b = input(b, f, csr);
+    bool minmax = op == RSF_MIN || op == RSF_MAX;
+    if (nan_bits(a, f) || nan_bits(b, f)) {
+        // The 8086 specialization used for x87 prefers a large payload.
+        // SSE prefers the first NaN. MIN/MAX forward the second operand
+        // unchanged, even if it is signaling or zero with a different sign.
+        if (minmax || snan_bits(a, f) || snan_bits(b, f)) *all |= RSF_IE;
+        return minmax ? b : ((nan_bits(a, f) ? a : b) | f.quiet);
+    }
+    uint32_t denorm = (subnormal(a, f) || subnormal(b, f)) ? RSF_DE : 0;
+    if (minmax) {
+        *all |= denorm;
+        int order = compare(a, b, f);
+        return (op == RSF_MIN ? order < 0 : order > 0) ? a : b;
+    }
+    softfloat_exceptionFlags = 0;
+    uint64_t result = arithmetic(a, b, op, w);
+    uint32_t flags = finish(&result, f, csr);
+    if (!(flags & (RSF_IE | RSF_ZE))) flags |= denorm;
+    *all |= flags;
+    return result;
+}
+
+static const uint8_t rounding[] = {
+    softfloat_round_near_even, softfloat_round_min, softfloat_round_max, softfloat_round_minMag
+};
+
+uint32_t rs_fp_soft(RSFloat *dst, const RSFloat *src, unsigned op,
+                    unsigned width, bool scalar, uint32_t csr)
+{
+    uint_fast8_t saved_round = softfloat_roundingMode, saved_flags = softfloat_exceptionFlags;
+    softfloat_roundingMode = rounding[(csr >> 13) & 3];
+    uint32_t flags = 0;
+    for (unsigned i = 0; i < (scalar ? 1 : 16 / width); ++i) {
+        if (width == 4) dst->d[i] = (uint32_t)lane(dst->d[i], src->d[i], op, 4, csr, &flags);
+        else dst->q[i] = lane(dst->q[i], src->q[i], op, 8, csr, &flags);
+    }
+    softfloat_roundingMode = saved_round;
+    softfloat_exceptionFlags = saved_flags;
+    return rs_fp_prioritize(flags, csr);
+}
