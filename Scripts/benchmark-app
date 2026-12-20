@@ -34,6 +34,17 @@ def reference(project, through, rs=False):
         shutil.copytree(ROOT / "Patches", project / "Patches")
         shutil.copytree(ROOT / "Scripts/lib", project / "Scripts/lib")
         shutil.copy2(ROOT / "Scripts/patch-upstream", project / "Scripts")
+    # Xcode opens the same local package as both a folder and a dependency
+    # when the whole Vendor tree is a link. Give the reference its own copy.
+    vendor = project / "Vendor"
+    if not vendor.is_symlink() or vendor.resolve() != (ROOT / "Vendor").resolve():
+        raise SystemExit("Check the reference project's Vendor directory")
+    vendor.unlink()
+    vendor.mkdir()
+    for name in ("NP2kai", "ymfm-fix"):
+        (vendor / name).symlink_to(ROOT / "Vendor" / name)
+    shutil.copytree(ROOT / "Vendor/NeiroKit", vendor / "NeiroKit",
+                    ignore=shutil.ignore_patterns(".git", ".build", ".swiftpm", "xcuserdata", ".DS_Store"))
     for folder in ("App", "NP2A.xcodeproj", "Notices"):
         shutil.copytree(ROOT / folder, project / folder, ignore=shutil.ignore_patterns("xcuserdata"))
     for file in ("THIRD-PARTY-NOTICES.md", "Scripts/app-version", "Scripts/build-mac", "Scripts/gen-core-api"):
@@ -101,7 +112,9 @@ def main():
         if name.startswith(("NP2A_RS_", "NP2A_TEST_")):
             del os.environ[name]
     os.environ["NP2A_RS_ENGINE"] = "auto"
-    with tempfile.TemporaryDirectory(prefix="NP2A-reference-") as tmp:
+    # Launch both signed apps from the same volume. A reference inside
+    # the per-user temporary directory can trigger App Sandbox warnings.
+    with tempfile.TemporaryDirectory(dir=current.parent, prefix=".NP2A-reference-") as tmp:
         apps = [reference(Path(tmp) / "project", args.baseline_through, args.rs), current]
         writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
         writer.writerow(["version", "baseline_through", "machine", "case", "pair", "build", "frames",
