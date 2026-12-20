@@ -166,7 +166,10 @@ bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc)
     unsigned taken = rs_branch_cost(br);
     uint32_t runs = 1 + ((unsigned)CPU_REMCLOCK - cost - 1) / (cost + taken);
     uint32_t value = rs_get(r, w);
-    if (value && runs > value) runs = value;
+    // Starting at zero takes 2^bits iterations to fall through. Use
+    // the last taken branch count so 2^32 need not be represented.
+    uint32_t last_taken = (value - 1u) & rs_mask(w);
+    if (runs - 1u > last_taken) runs = last_taken + 1u;
     for (uint32_t iter = 0; iter < runs; iter++) {
         for (unsigned j = 0; j < n; j++) compute(ops + j);
     }

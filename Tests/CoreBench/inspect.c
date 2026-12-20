@@ -1311,6 +1311,30 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 			if (i & 32) *p++ = 0x67;
 			*p++ = 0xe2;
 		}
+		/* A zero count runs through a complete wrap before the first
+		 * fall-through. Give DEC/JNZ and LOOP a time slice large enough
+		 * to reach the instruction after it. Include high-byte registers. */
+		if (i < 12) {
+			p = start;
+			*p++ = 0xd9; *p++ = 0xe0; /* FCHS */
+			if (i < 8) {
+				CPU_REGS_DWORD(i & 3) = i >= 4 ? 0x13570057 : 0x13572400;
+				*p++ = 0xfe; *p++ = 0xc8 + i;
+				*p++ = 0x75;
+				CPU_REMCLOCK = 4600 + i;
+			} else {
+				CPU_ECX = 0x38510000;
+				if (i < 10) {
+					if (i & 1) *p++ = 0x66;
+					*p++ = 0x49;
+					*p++ = 0x75;
+				} else {
+					if (i & 1) *p++ = 0x67;
+					*p++ = 0xe2;
+				}
+				CPU_REMCLOCK = 1300000 + i;
+			}
+		}
 		*p = (UINT8)(start - p - 1); ++p;
 		*p++ = 0xeb; *p++ = 0xfe;
 		I386STAT entry = CPU_STATSAVE;
