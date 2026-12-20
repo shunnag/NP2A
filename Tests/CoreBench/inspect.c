@@ -1002,6 +1002,126 @@ static void short_loop_limit(int scan)
 	CPU_STATSAVE = saved;
 }
 
+/* Warm the exact code bytes, then compare a variable cycle slice with
+ * single stepping and report whole state for the other CPU implementation.
+ * This also exercises changes of segment *within* a generated path. */
+static void clean_reserved(I386STAT *s)
+{
+	for (int j = 0; j < CPU_SEGREG_NUM; ++j) s->cpu_stat.sreg[j].u.seg.d_pad = 0;
+}
+
+__attribute__((visibility("default"))) void probe_ia32_hot(int samples)
+{
+	static const UINT8 codelets[][8] = {
+		{1,0x50}, {1,0x5a}, {1,0x54}, {1,0x58}, {1,0x56}, {1,0x5f},
+		{1,0x1e}, {1,0x06}, {2,0x1e,0x07}, {2,0x06,0x1f},
+		{2,0x89,0xe5}, {2,0x89,0xec}, {2,0x8c,0xd8}, {2,0x8c,0xc1},
+		{3,0x8b,0x46,0x06}, {3,0x33,0x46,0xfc}, {3,0x89,0x5e,0xfe},
+		{2,0x89,0x04}, {2,0x87,0x0f}, {2,0x88,0x23}, {2,0x8a,0x37},
+		{3,0x26,0x89,0x05}, {3,0x26,0x13,0x1c}, {3,0x26,0x18,0x15},
+		{2,0x8c,0x1d}, {5,0x2e,0xc5,0x36,0x00,0x80}, {5,0x2e,0xc4,0x3e,0x00,0x80},
+		{2,0x39,0xd9}, {2,0x00,0xfc}, {2,0x11,0xd0}, {2,0x19,0xcb},
+		{2,0xd1,0xe2}, {2,0xd1,0xfb}, {2,0xd0,0xec}, {2,0x91,0x98},
+		{3,0x8d,0x76,0x03}, {3,0x0f,0xb6,0xd4}, {3,0x0f,0xbe,0x25},
+		{4,0x66,0x0f,0xb7,0x05}, {3,0x66,0x8b,0x00}, {3,0x66,0x89,0x08},
+		{1,0x46}, {1,0x4b}, {1,0x4a}, {1,0x98}, {1,0xfd}, {1,0xfc},
+		{3,0x83,0xc4,0x02}, {3,0x0f,0x92,0xc3}, {3,0x0f,0x45,0xc2},
+		{5,0xb8,0x00,0x30,0x8e,0xd8}, {5,0x2e,0x8e,0x06,0x02,0x80}
+	};
+	static UINT8 initial[0xa0000];
+	I386STAT saved = CPU_STATSAVE;
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected exception in hot path at %04x:%08x\n", CPU_CS, CPU_EIP);
+		_Exit(1);
+	}
+	for (unsigned j = 0x10000; j < 0x60010; ++j) mem[j] = (UINT8)random_word();
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_PAGING = CPU_TRAP = CPU_STAT_SS32 = 0;
+		set_code_sizes(0, 0);
+		CPU_STAT_CS_LIMIT = 0xffff;
+		CPU_ADRSMASK = 0xffffff;
+		CPU_CS = 0x7000; CS_BASE = 0x70000;
+		CPU_SS = 0x2000; SS_BASE = 0x20000;
+		CPU_DS = 0x1000; DS_BASE = 0x10000;
+		CPU_ES = 0x4000; ES_BASE = 0x40000;
+		CPU_EIP = i % 3 ? 0x1800 : 0xff0 + (i & 15);
+		CPU_FLAG = (random_word() & 0x4d5) | 2;
+		CPU_OV = (i & 1) << 15;
+		CPU_REMCLOCK = i % 4 ? 128 : 1 + random_word() % 86;
+		for (unsigned j = 0; j < 8; ++j) CPU_REGS_DWORD(j) = random_word();
+		if (i % 5 == 0) CPU_SP = i & 31;
+		UINT32 farptr = 0x30000000 | (random_word() & 0xffff);
+		memcpy(mem + CS_BASE + 0x8000, &farptr, 4);
+		UINT8 *start = mem + CS_BASE + CPU_EIP, *p = start;
+		*p++ = 0x89; *p++ = 0xd8; /* harmless warm-up MOV */
+		*p++ = 0x55;
+		if (i & 1) *p++ = 0x9c;
+		unsigned length = 4 + random_word() % 14;
+		for (unsigned j = 0; j < length; ++j) {
+			const UINT8 *c = PICK(codelets);
+			memcpy(p, c + 1, c[0]);
+			p += c[0];
+		}
+		switch (i % 6) {
+		case 0: *p++ = 0xe8; *p++ = 1; *p++ = 0; *p++ = 0x42; break;
+		case 1: {
+			UINT16 target = (UINT16)(CPU_EIP + (p - start) + 6);
+			*p++ = 0x68; memcpy(p, &target, 2); p += 2;
+			*p++ = 0xc2; *p++ = 6; *p++ = 0;
+			break;
+		}
+		case 2: /* store into the very next instruction */
+			*p++ = 0x2e; *p++ = 0xc6; *p++ = 6;
+			{ UINT16 target = (UINT16)(CPU_EIP + (p - start) + 3); memcpy(p, &target, 2); p += 2; }
+			*p++ = 0x41; *p++ = 0x40;
+			break;
+		case 3: /* store to the BIOS hook after changing ES */
+			*p++ = 0x31; *p++ = 0xd2; *p++ = 0x8e; *p++ = 0xc2;
+			*p++ = 0x26; *p++ = 0xa2; *p++ = 0x57; *p++ = 4;
+			break;
+		case 4: /* read from video memory only after a precise exit */
+			*p++ = 0xba; *p++ = 0x00; *p++ = 0xa8; *p++ = 0x8e; *p++ = 0xc2;
+			*p++ = 0x26; *p++ = 0xa1; *p++ = 0x44; *p++ = 0;
+			break;
+		default:
+			*p++ = i & 8 ? 0x70 + (i & 15) : 0xe0 + ((i >> 1) & 3);
+			*p++ = 1; *p++ = 0x43;
+		}
+		*p++ = 0xeb; *p++ = 0xfe;
+		I386STAT entry = CPU_STATSAVE;
+		for (int j = 0; j < 9; ++j) {
+			CPU_STATSAVE = entry;
+			CPU_REMCLOCK = 1;
+			exec_allstep();
+		}
+		CPU_STATSAVE = entry;
+		memcpy(initial, mem, sizeof(initial));
+		do { exec_1step(); } while (CPU_REMCLOCK > 0);
+		I386STAT expected = CPU_STATSAVE;
+		clean_reserved(&expected);
+		uLong data = digest(mem, sizeof(initial));
+		CPU_STATSAVE = entry;
+		memcpy(mem, initial, sizeof(initial));
+		exec_allstep();
+		I386STAT actual = CPU_STATSAVE;
+		clean_reserved(&actual);
+		if (memcmp(&expected, &actual, sizeof(actual)) || data != digest(mem, sizeof(initial))) {
+			fprintf(stderr, "Hot path %d at %x diverged, IP=%x/%x clocks=%d/%d bytes=",
+			        i, entry.cpu_regs.eip.d, expected.cpu_regs.eip.d, CPU_EIP,
+			        expected.remainclock, CPU_REMCLOCK);
+			for (UINT8 *q = start; q != p; ++q) fprintf(stderr, "%02x", initial[q-mem]);
+			for (size_t j = 0; j < sizeof(actual); ++j)
+				if (((UINT8 *)&actual)[j] != ((UINT8 *)&expected)[j])
+					fprintf(stderr, " [%zu]=%02x/%02x", j, ((UINT8 *)&expected)[j], ((UINT8 *)&actual)[j]);
+			fputc('\n', stderr);
+			_Exit(1);
+		}
+		printf("hot %d %x %d %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK, data, digest(&actual, sizeof(actual)));
+	}
+	CPU_STATSAVE = saved;
+}
+
 static void stack_runs(int n)
 {
 	I386STAT saved = CPU_STATSAVE;

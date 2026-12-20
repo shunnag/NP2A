@@ -10,6 +10,7 @@
 #include <zlib.h>
 
 void probe_ia32(int samples);
+void probe_ia32_hot(int samples);
 void probe_i286(int samples);
 
 #define CHECK(call) do { \
@@ -129,6 +130,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	if (ia32 && !strcmp(mode, "hot")) {
+		probe_ia32_hot(frames);
+		api->terminate();
+		return 0;
+	}
 	if (!strcmp(mode, "stress")) {
 		probe(frames);
 		api->terminate();
