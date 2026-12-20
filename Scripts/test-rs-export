@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Exercise RS transfers on a pristine archive, without checking out main.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+X = runpy.run_path(str(Path(__file__).resolve().with_name("export-rs")))
+ROOT, BASE, require = X["ROOT"], X["BASE"], X["require"]
+
+
+def run(cwd, *args, data=None, **variables):
+    env = dict(os.environ, **variables)
+    result = subprocess.run(args, cwd=cwd, env=env, input=data,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode:
+        output = result.stdout.decode(errors="replace")
+        issues = [line for line in output.splitlines() if "✘" in line or "error:" in line]
+        raise SystemExit(f"{args} exited {result.returncode}\n" + "\n".join(issues[:30]) + "\n" + output[-5000:])
+    return result.stdout
+
+
+def unpack(work, patch):
+    tree = work / "source"
+    tree.mkdir()
+    run(tree, "/usr/bin/tar", "-xf", "-", data=run(ROOT, "git", "archive", BASE))
+    run(tree, "git", "init", "-q")
+    run(tree, "git", "apply", "--whitespace=nowarn", "-", data=patch)
+    vendor = tree / "Vendor"
+    vendor.mkdir(exist_ok=True)
+    for name in ("NP2kai", "NeiroKit", "ymfm-fix"):
+        entry = vendor / name
+        if entry.is_dir():
+            entry.rmdir()  # Empty archive gitlink.
+        entry.symlink_to(ROOT / "Vendor" / name)
+    return tree
+
+
+def test_build(tree, label):
+    def verify(*args, **env):
+        print(f"  {label} {' '.join(args)}", flush=True)
+        out = run(tree, *args, **env).decode(errors="replace").splitlines()
+        if out:
+            print("   ", out[-1][:200], flush=True)
+
+    if label == "modules":
+        for script in ("isa", "apic", "workers", "host"):
+            verify("Scripts/test-rs-" + script)
+        verify("Scripts/test-rs-ordering", "20000")
+        verify("Scripts/test-rs-translate", "--sanitize", "25000")
+        verify("Scripts/test-rs-simd", "256")
+        return
+    verify("Scripts/patch-upstream", "--check")
+    verify("Scripts/gen-core-api", "--check")
+    verify("Scripts/check-settings-map")
+    if label == "settings":
+        # Build, never launch a local app with the stable bundle ID.
+        verify("Scripts/build-mac", NP2A_RS="1", NP2A_FMGEN="0")
+        products = tree / ".build/NP2A-mac/Build/Products/Release"
+        for core in ("NP2Core", "NP2Core98"):
+            symbols = run(tree, "nm", "-U", "-j", products / (core + ".o")).splitlines()
+            require((b"_rs_start" in symbols) == (core == "NP2Core"), core)
+        verify("Scripts/check-core-isolation", str(products))
+        return
+    # Different scratch directories avoid cached manifest settings.
+    for mode in (["0", "1"] if label == "core" else ["0"]):
+        args = ["--scratch-path", ".build/test" + mode, "-c", "release"]
+        verify("swift", "test", *args, NP2A_RS=mode)
+        if label == "core":
+            path = run(tree, "swift", "build", *args, "--show-bin-path", NP2A_RS=mode)
+            products = Path(path.decode().strip().splitlines()[-1])
+            symbols = run(tree, "nm", "-U", "-j", products / "NP2Core.o").splitlines()
+            require((b"_rs_start" in symbols) == (mode == "1"), "Wrong CPU in SwiftPM")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", action="append", choices=("modules", "fixes", "core", "settings", "all"),
+                        help="also run tests or compile selected exports in fresh archives")
+    args = parser.parse_args()
+    targets = {name: {name} for name in X["CHOICES"]}
+    targets.update(modules={"jit", "apic"}, fixes=set(X["FIXES"]))
+    for label, parts in targets.items():
+        with tempfile.TemporaryDirectory(prefix="np2a-rs-transfer-") as tmp:
+            work = Path(tmp).resolve()
+            patch = X["export"](parts, work)
+            paths = {s.split(b" b/")[-1].decode() for s in patch.splitlines() if s.startswith(b"diff --git ")}
+            if label != "full":
+                require(not any(p.startswith(("App/Version", "NP2A.xcodeproj/", "Vendor/")) or
+                                p.endswith(("Info.plist", ".entitlements")) and p.startswith("App/")
+                                for p in paths), label + " changed app identity or signing")
+                if label != "settings":
+                    require(not any(p.startswith("App/") for p in paths), label + " changed UI")
+            if label in ("core", "settings"):
+                require(b'+let withRS = Context.environment["NP2A_RS"] == "1"' in patch and
+                        b'path: "NP2A-RS"' not in patch, label + " changed defaults")
+            if label in X["FIXES"] or label == "fixes":
+                require(b"NP2A_RS" not in patch and b"rs_mp_" not in patch, "Coupled to RS: " + label)
+            print(f"{label:12} {len(paths):3} paths, {len(patch):7} bytes, replay OK", flush=True)
+            if args.build and label in ("modules", "fixes", "core", "settings") and (
+                    "all" in args.build or label in args.build):
+                test_build(unpack(work, patch), label)
+
+
+if __name__ == "__main__":
+    main()

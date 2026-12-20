@@ -98,7 +98,10 @@ def export(parts, work):
             stage(loc, replace(read(loc), b"NP2A-RS", b"NP2A", 6))
         else:
             path = "Docs/settings-map.tsv"
-            stage(path, replace(read(path), b"\trs_cpus\tpane:Machine\t", b"\trs_cpus\tplanned:rs\t"))
+            # Machine owns the key for storage and Reset Defaults even
+            # when the picker itself is omitted from the app export.
+            stage(path, replace(read(path), b"\trs_cpus\tpane:Machine\t",
+                                b"\trs_cpus\tpane:Machine\tOptional settings UI. "))
     else:
         names, additions, patches = set(), set(), set()
         dependencies = parts | ({"host", "isa"} if "jit" in parts else set())
