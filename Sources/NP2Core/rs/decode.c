@@ -1,5 +1,6 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include "isa.h"
+#include "packed.h"
 #include <string.h>
 
 typedef struct {
@@ -148,6 +149,8 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             x.kind = RS_IMUL;
             operands(&s, &x, take(&s, 1), true);
             x.cycles = rs_memory(&x) ? 27 : 21;
+        } else if (rs_packed(&x, second, defaults)) {
+            operands(&s, &x, take(&s, 1), second != 0x7f);
         } else goto assist;
     } else if (b >= 0x40 && b < 0x50) {
         x.kind = b & 8 ? RS_DEC : RS_INC;

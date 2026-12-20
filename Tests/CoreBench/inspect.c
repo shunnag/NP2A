@@ -1256,6 +1256,101 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 	CPU_STATSAVE = saved;
 }
 
+/* Random register aliases, unaligned loads/stores and clock edges.
+ * Check both banks, including MMX's interaction with the x87 tags. */
+__attribute__((visibility("default"))) void probe_ia32_simd(int samples)
+{
+	static const UINT8 operations[] = {
+		0x60,0x61,0x62,0x64,0x65,0x66,0x68,0x69,0x6a,0x6c,0x6d,0x6f,0x74,0x75,
+		0x76,0x7f,0xd4,0xd5,0xd8,0xd9,0xda,0xdb,0xdc,0xdd,0xde,0xdf,0xe0,0xe3,
+		0xe4,0xe5,0xe8,0xe9,0xea,0xeb,0xec,0xed,0xee,0xef,0xf5,0xf8,0xf9,0xfa,
+		0xfb,0xfc,0xfd,0xfe,
+	};
+	UINT8 initial[4096];
+	I386STAT saved = CPU_STATSAVE;
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected SIMD exception at %04x:%08x\n", CPU_CS, CPU_EIP);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
+		set_code_sizes(!!(i & 2), !!(i & 2));
+		CPU_STAT_CS_LIMIT = 0xffff;
+		CPU_CS = 0x7000; CS_BASE = 0x70000;
+		CPU_DS = 0x3000; DS_BASE = 0x30000;
+		CPU_CR0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
+		CPU_CR4 |= 0x200;
+		CPU_EIP = 0x2ff0 + (i & 15);
+		CPU_FLAG = (random_word() & 0x4d5) | 2;
+		CPU_OV = (i & 1) << 15;
+		CPU_REMCLOCK = 1 + random_word() % 800;
+		CPU_ECX = random_word() & 31;
+		CPU_ESI = 0x80 + (random_word() & 31);
+		FPU_STAT_TOP = random_word() & 7;
+		FPU_STATUSWORD = random_word() & 0x7fff;
+		FPU_STAT.mmxenable = (i >> 2) & 1;
+		for (unsigned j = 0; j < 8; j++) {
+			for (unsigned k = 0; k < 16; k++) FPU_STAT.xmm_reg[j].ul8[k] = random_word();
+			for (unsigned k = 0; k < 10; k++) FPU_STAT.reg[j].b[k] = random_word();
+			FPU_STAT.tag[j] = (FP_TAG)(random_word() & 3);
+		}
+		for (unsigned j = 0; j < sizeof(initial); j++) initial[j] = random_word();
+		UINT8 *start = mem + CS_BASE + CPU_EIP, *p = start;
+		unsigned n = 3 + random_word() % 12, xmm = i & 1;
+		for (unsigned j = 0; j < n; ++j) {
+			if ((i & 16) && j == n / 2) xmm ^= 1;
+			UINT8 op = PICK(operations);
+			if (!j) op = 0x6f;
+			if (j + 1 == n) op = 0x7f;
+			if (!xmm && (op == 0x6c || op == 0x6d)) op = 0x61;
+			if (xmm) *p++ = ((op == 0x6f || op == 0x7f) && (i & 8)) ? 0xf3 : 0x66;
+			*p++ = 0x0f;
+			*p++ = op;
+			unsigned reg = random_word() & 0x38;
+			if (!j || j + 1 == n || !(random_word() & 3)) {
+				*p++ = 0x40 | reg | (i & 2 ? 6 : 4); /* [E/SI+disp8] */
+				*p++ = random_word();
+			} else *p++ = 0xc0 | reg | (random_word() & 7);
+		}
+		*p++ = 0x83; *p++ = 0xc6; *p++ = 3;
+		*p++ = 0x49; *p++ = 0x75;
+		*p = (UINT8)(start - p - 1); ++p;
+		*p++ = 0xeb; *p++ = 0xfe;
+		I386STAT entry = CPU_STATSAVE;
+		memcpy(mem + DS_BASE, initial, sizeof(initial));
+		for (int j = 0; j < 9; ++j) {
+			CPU_STATSAVE = entry;
+			CPU_REMCLOCK = 1;
+			exec_allstep();
+		}
+		CPU_STATSAVE = entry;
+		do { exec_1step(); } while (CPU_REMCLOCK > 0);
+		I386STAT expected = CPU_STATSAVE;
+		uLong data = digest(mem + DS_BASE, sizeof(initial));
+		CPU_STATSAVE = entry;
+		memcpy(mem + DS_BASE, initial, sizeof(initial));
+		exec_allstep();
+		I386STAT actual = CPU_STATSAVE;
+		if (memcmp(&expected, &actual, sizeof(actual)) || data != digest(mem + DS_BASE, sizeof(initial))) {
+			fprintf(stderr, "SIMD loop %d at %x diverged, IP=%x/%x clocks=%d/%d bytes=",
+			        i, entry.cpu_regs.eip.d, expected.cpu_regs.eip.d, CPU_EIP,
+			        expected.remainclock, CPU_REMCLOCK);
+			for (UINT8 *q = start; q != p; ++q) fprintf(stderr, "%02x", *q);
+			for (size_t j = 0; j < sizeof(actual); ++j)
+				if (((UINT8 *)&actual)[j] != ((UINT8 *)&expected)[j])
+					fprintf(stderr, " [%zu]=%02x/%02x", j, ((UINT8 *)&expected)[j], ((UINT8 *)&actual)[j]);
+			fputc('\n', stderr);
+			_Exit(1);
+		}
+		printf("simd %d %x %d %04x %08lx %08lx %08lx ", i, CPU_EIP, CPU_REMCLOCK, FPU_STATUSWORD,
+		       data, digest(&FPU_STAT, sizeof(FPU_STAT)), digest(&actual, sizeof(actual)));
+		for (UINT8 *q = start; q != p; ++q) printf("%02x", *q);
+		putchar('\n');
+	}
+	CPU_STATSAVE = saved;
+}
+
 static void stack_runs(int n)
 {
 	I386STAT saved = CPU_STATSAVE;

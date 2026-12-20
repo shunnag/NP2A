@@ -3,6 +3,7 @@
 #include "machine.h"
 #include "real.h"
 #include "runtime.h"
+#include "simd.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -55,10 +56,10 @@ void rs_stop(void)
         RSRuntime s = rs_runtime;
         fprintf(stderr, "RS mode=%u jit=%d vm=%d tso=%d decoded=%llu scalar=%llu "
                 "assist=%llu boundary=%llu compiled=%llu runs=%llu iterations=%llu "
-                "memory=%llu rejected=%llu vm_runs=%llu vm_ram=%llu vm_errors=%llu\n",
+                "memory=%llu rejected=%llu vm_runs=%llu vm_ram=%llu vm_errors=%llu simd=%llu\n",
                 s.mode, s.jit, s.vm, s.tso, s.decoded, s.scalar, s.assists, s.boundary,
                 s.compiled, s.runs, s.iterations, s.memory_runs, s.rejected, s.virtual_runs,
-                s.virtual_memory_runs, s.virtual_errors);
+                s.virtual_memory_runs, s.virtual_errors, s.simd_runs);
     }
     rs_runtime = (RSRuntime){0};
 }
@@ -89,7 +90,7 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
         before = linear - first;
         after = end - w - linear;
 #if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
-    } else if (!CPU_STAT_PM && linear >= 0x100000 && linear <= USE_HIMEM - w &&
+    } else if (!plan->bank && !CPU_STAT_PM && linear >= 0x100000 && linear <= USE_HIMEM - w &&
                (CPU_ADRSMASK & 0x1fffff) == 0x1fffff) {
         // The upper memory helper can touch dirty bits and charge waits
         // for VRAM. In this range it only checks the live HMA mapping.
@@ -97,7 +98,7 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
         if (!ptr) return false;
         before = linear & 0x7fff;
         after = 0x8000 - w - before;
-    } else if (!CPU_STAT_PM && linear < 0x100000 && !plan->conditional) {
+    } else if (!plan->bank && !CPU_STAT_PM && linear < 0x100000 && !plan->conditional) {
         unsigned bit, wait;
         uint8_t *dirty;
         ptr = memp_rs_video(linear, w, &dirty, &bit, &wait);
@@ -195,6 +196,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     }
     if (CPU_REMCLOCK < p->minimum) return false;
     if (p->real) return rs_real_execute(b, pc);
+    if (p->bank && !rs_simd_ready(p->bank)) return false;
     const RSOp *last = &b->op[p->count - 1];
     uint32_t next = (pc + p->size) & rs_ip_mask(b->mode);
     uint32_t target = (next + last->imm) & rs_ip_mask(b->mode);
@@ -212,17 +214,19 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     if ((unsigned)CPU_REMCLOCK < p->minimum + state.waits) return false;
     memcpy(state.r, CPU_STATSAVE.cpu_regs.reg, sizeof(state.r));
     state.budget = CPU_REMCLOCK;
+    if (p->bank) rs_simd_load(state.vectors, p->bank);
     RSFlags f = {CPU_FLAGL, CPU_OV};
     state.carry = f.low & RS_CF;
     state.zero_value = !(f.low & RS_ZF);
     // The HV transition is much more expensive than a function call.
     // Amortize it on long backedges. Video always runs on the host.
-    if (!vm || p->video || !p->loop || state.budget < 256 || !run_virtual(b, &state))
+    if (!vm || p->video || p->bank || !p->loop || state.budget < 256 || !run_virtual(b, &state))
         p->native(&state);
     if (!state.iterations) { rs_runtime.rejected++; return false; }
 #if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
     if (p->video && state.plane_mask) memp_rs_display(state.plane_mask & 255);
 #endif
+    if (p->bank) rs_simd_save(state.vectors, p->bank);
     f = rs_trace_flags(b, &state, f);
     memcpy(CPU_STATSAVE.cpu_regs.reg, state.r, sizeof(state.r));
     CPU_FLAGL = (uint8_t)f.low;
@@ -233,6 +237,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     rs_set_context(last, true);
     rs_runtime.runs++;
     rs_runtime.memory_runs += !!p->nmem;
+    rs_runtime.simd_runs += !!p->bank;
     rs_runtime.iterations += state.iterations;
     return true;
 }

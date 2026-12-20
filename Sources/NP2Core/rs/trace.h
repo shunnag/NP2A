@@ -3,6 +3,7 @@
 #define NP2A_RS_TRACE_H
 #include "block.h"
 #include "integer.h"
+#include "packed.h"
 
 // The same frame is passed to all generated code. The prefix ending at
 // window is the complete serialization format for register-only vCPUs.
@@ -31,6 +32,8 @@ typedef struct {
     // denotes ordinary RAM. All dirty bits share the current display bank.
     uintptr_t dirty[RS_MAX_MEMORY];
     uint32_t plane_mask, waits;
+    uint32_t host_fpsr;
+    _Alignas(16) RSVector vectors[8];
 } RSFrame;
 
 typedef struct {

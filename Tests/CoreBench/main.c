@@ -12,6 +12,7 @@
 void probe_ia32(int samples);
 void probe_ia32_hot(int samples);
 void probe_ia32_x87(int samples);
+void probe_ia32_simd(int samples);
 void probe_i286(int samples);
 
 #define CHECK(call) do { \
@@ -103,6 +104,10 @@ int main(int argc, char **argv)
 	CHECK(api->initialize(&config));
 	api->set_save_on_terminate(false);
 	const char *cpu = getenv("NP2A_TEST_CPU");
+	/* The default PC-9821 persona on the comparison branch predates
+	 * SSE2. Use the same explicit, pre-existing CPUID on both sides. */
+	if (!cpu && (strstr(argv[3], "/mmx.hdm") || strstr(argv[3], "/sse2.hdm") || !strcmp(mode, "simd")))
+		cpu = "Intel Core i Gen 1";
 	if (cpu) {
 		size_t i = 0;
 		while (i < api->cpu_preset_count() && strcmp(cpu, api->cpu_preset_name(i))) i++;
@@ -131,9 +136,10 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	if (ia32 && (!strcmp(mode, "hot") || !strcmp(mode, "x87"))) {
+	if (ia32 && (!strcmp(mode, "hot") || !strcmp(mode, "x87") || !strcmp(mode, "simd"))) {
 		if (!strcmp(mode, "hot")) probe_ia32_hot(frames);
-		else probe_ia32_x87(frames);
+		else if (!strcmp(mode, "x87")) probe_ia32_x87(frames);
+		else probe_ia32_simd(frames);
 		api->terminate();
 		return 0;
 	}

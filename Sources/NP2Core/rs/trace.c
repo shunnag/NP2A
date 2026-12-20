@@ -56,7 +56,7 @@ static bool supported(const RSOp *op, unsigned mode)
     if (k >= RS_JMP)
         return k <= RS_JCXZ && !((op->mode ^ mode) & RS_OP32);
     if (rs_is_shift(k)) return op->src == RS_IMM && k != RS_RCL && k != RS_RCR;
-    return k < RS_IMUL;
+    return k < RS_IMUL || k == RS_PACK;
 }
 
 static unsigned reg_mask(unsigned r, unsigned w)
@@ -96,7 +96,18 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
             if (p.nmem >= RS_MAX_MEMORY || (address & changed)) return false;
             p.memory[p.nmem++] = i;
         }
-        if (k != RS_CMP && k != RS_TEST) changed |= reg_mask(o->dst, o->width);
+        if (k == RS_PACK) {
+            // Only one register bank is live. MMX aliases the x87 stack.
+            if (p.bank && p.bank != o->width) return false;
+            p.bank = o->width;
+            if (o->src < 8) p.vector_inputs |= 1u << o->src;
+            if (o->dst < 8) {
+                // A failed first guard must preserve the destination.
+                p.vector_inputs |= 1u << o->dst;
+                p.vector_outputs |= 1u << o->dst;
+            }
+            if (o->cc >= RSV_UADD) p.saturates = true;
+        } else if (k != RS_CMP && k != RS_TEST) changed |= reg_mask(o->dst, o->width);
         if (k == RS_XCHG) changed |= reg_mask(o->src, o->width);
         if (sets(o)) writer = i + 1;
     }
@@ -106,6 +117,9 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
     const RSOp *last = &b->op[n - 1];
     if (writer && (writer <= join || b->op[writer - 1].kind > RS_NEG)) return false;
     p.conditional = join != 0;
+    // Every MMX operation establishes the x87/MMX tag state. A condition
+    // could skip all of them, so conditional paths remain scalar for now.
+    if (p.bank && p.conditional) return false;
     p.size = offset;
     p.writer = writer;
     p.minimum = cycles + worst - last->cycles + 1;
@@ -148,6 +162,7 @@ bool rs_lower_mode(RSBlock *b, RSCode *code, bool video)
         if (!plan(b, &flow, n)) continue;
         // A conditional access could incur a different number of waits
         // per iteration. Leave those to the scalar PC-98 bus.
+        if (video && b->plan.bank) continue;
         b->plan.video = video && b->plan.nmem && !b->plan.conditional;
         if (rs_arm64(b, &flow, code)) return true;
     }

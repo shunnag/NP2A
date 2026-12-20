@@ -304,6 +304,8 @@ static void mark_dirty(Emit *e, unsigned i, unsigned width)
     bind(e, skip, e->n);
 }
 
+#include "arm64_packed.h"
+
 bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
 {
     Emit storage = { .words = out->words };
@@ -320,6 +322,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     // A guard may fail before the first arithmetic operation.
     if (p->nmem && p->writer) { mov(e, lhs, zr); mov(e, rhs, zr); }
 
+    if (p->bank) vector_bank(e, p, false);
     unsigned top = e->n, memory = 0;
     for (unsigned i = 0; i < p->nmem; ++i)
         fail[i] = guard(e, &block->op[p->memory[i]], i);
@@ -353,7 +356,8 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
             } else pending = conditional(e, op, true);
             continue;
         }
-        lower_op(e, op, flow->need[i], p->writer == i + 1, first_pointer + memory, NULL, 0);
+        if (op->kind == RS_PACK) vector_op(e, op, first_pointer + memory);
+        else lower_op(e, op, flow->need[i], p->writer == i + 1, first_pointer + memory, NULL, 0);
         if (p->video && rs_stores(op)) mark_dirty(e, memory, op->width);
         if (rs_memory(op)) memory++;
     }
@@ -393,6 +397,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     pair(e, true, SLOT(budget), budget, carry);
     if (p->writer) pair(e, true, SLOT(lhs), lhs, rhs);
     pair(e, true, SLOT(taken), a, iterations);
+    if (p->bank) vector_bank(e, p, true);
     for (unsigned i = 0; i < p->nmem; ++i)
         access_reg(e, false, 8, first_pointer + i, frame, SLOT(saved) + 8 * i);
     put(e, 0xd65f03c0); // ret, never a guest address

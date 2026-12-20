@@ -165,11 +165,20 @@ user_input:
     or eax, 0x10000
     mov cr0, eax
 #endif
-#elif defined(X87)
+#elif defined(X87) || defined(MEDIA)
     mov eax, cr0
     and eax, -13
     mov cr0, eax
     fninit
+#if defined(MEDIA)
+    mov eax, cr4
+    or eax, 0x200
+    mov cr4, eax
+    mov edi, 0x52000
+    mov ecx, 2048
+    mov eax, 0x815f2f07
+    rep stosd
+#endif
 #elif defined(LIMIT) || defined(CS_LIMIT)
     lidt [0x1fc96]
     mov dword ptr [0x28068], 0x0008ff00
@@ -277,6 +286,43 @@ again:
     mov ecx, 4101
     rep movsd
     cmp eax, [edi-4]
+    jne failed
+#elif defined(MEDIA)
+    /* Blend two interleaved byte streams in RAM and accumulate sums.
+       The source is overwritten only after it has been consumed. */
+    mov esi, 0x52000
+#if defined(MMX)
+    mov ecx, 1024
+    pxor mm0, mm0
+    pcmpeqb mm3, mm3
+1:  movq mm1, [esi]
+    pxor mm1, mm3
+    pavgb mm1, [esi]
+    paddd mm0, mm1
+    movq [esi], mm1
+    add esi, 8
+    dec ecx
+    jnz 1b
+    movd eax, mm0
+    emms
+    cmp eax, 0x02020000
+#else
+    mov ecx, 512
+    pxor xmm0, xmm0
+    pcmpeqb xmm3, xmm3
+1:  movdqu xmm1, [esi]
+    pxor xmm1, xmm3
+    pavgb xmm1, [esi]
+    paddd xmm0, xmm1
+    movdqu [esi], xmm1
+    add esi, 16
+    dec ecx
+    jnz 1b
+    movd eax, xmm0
+    cmp eax, 0x01010000
+#endif
+    jne failed
+    cmp dword ptr [esi-4], 0x80808080
     jne failed
 #elif defined(X87)
     mov ecx, 400

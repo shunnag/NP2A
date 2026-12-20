@@ -14,6 +14,8 @@ typedef struct {
     uint8_t count, size, writer, loop;
     uint8_t nmem, memory[RS_MAX_MEMORY];
     bool video, conditional, real;
+    uint8_t bank, vector_inputs, vector_outputs;
+    bool saturates;
 } RSPlan;
 typedef struct {
     uint32_t tag;

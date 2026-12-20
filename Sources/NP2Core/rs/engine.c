@@ -4,6 +4,7 @@
 #include "machine.h"
 #include "trace.h"
 #include "runtime.h"
+#include "simd.h"
 
 sigjmp_buf exec_1step_jmpbuf;
 
@@ -148,6 +149,20 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
                             const uint8_t *code, unsigned size)
 {
     unsigned k = o->kind, w = o->width;
+    if (k == RS_PACK) {
+        if (!rs_simd_ready(w)) return ASSIST;
+        uint8_t *addr = NULL;
+        if (rs_memory(o)) {
+            uint32_t offset = rs_offset(o);
+            if (!CPU_STAT_PM && CPU_STAT_SREGBASE(o->seg) + offset > CPU_MEMWRITEMAX - w)
+                return ASSIST;
+            addr = rs_operand(o->seg, offset, w, rs_stores(o), false);
+            if (!addr) return ASSIST;
+        }
+        rs_simd_step(o, addr);
+        s->pc = next;
+        return rs_stores(o) && aliases(addr, w, code, size) ? END : MORE;
+    }
     if (k == RS_X87) {
         if (!rs_x87(o, s->pc)) return ASSIST;
         s->pc = next;
