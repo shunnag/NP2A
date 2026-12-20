@@ -259,6 +259,7 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
                      unsigned ptr, const RSOp *skip, int adjustment)
 {
     unsigned k = o->kind, w = o->width, sw = rs_src_width(o);
+    if (k == RS_NOP) return;
     unsigned x = zr, y = zr, value = r;
     if (k == RS_IMUL && o->opcode != 0x0f) {
         imm(e, a, o->imm);

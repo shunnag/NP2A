@@ -130,6 +130,7 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
             }
             assert(s->budget > 0);
             s->budget -= o->cycles;
+            if (k == RS_NOP) continue;
             uint32_t x = 0, y = 0, v;
             uint8_t *m = NULL;
             if (rs_memory(o)) m = (uint8_t *)(s->window[index[i]].bias + address(s, o));
@@ -321,6 +322,12 @@ static void generate(RSBlock *b)
         }
         if (rs_is_shift(kind)) { o.src = RS_IMM; o.imm = next() & 31; }
         if (kind == RS_SET) o.width = 1;
+        if (kind == RS_NOP) {
+            // Match the decoded form. NOP never has a destination
+            // register, so a conditional skip cannot become CSEL.
+            o.src = o.dst = o.base = o.index = RS_NONE;
+            o.cycles = 2;
+        }
         if ((int)i == skip) {
             o.kind = RS_JCC;
             o.imm = 1 + next() % (b->count - i - 3);
@@ -591,6 +598,14 @@ int main(int argc, char **argv)
         assert(rs_lower(&block, &code) && block.plan.loop && block.plan.writer == 4);
         test(&block, &code, vm);
     }
+    // A common compiler alignment pattern. No data page is mapped at
+    // the encoded operand. The NOP consumes cycles but cannot fault.
+    const uint8_t aligned[] = {0x66,0x66,0x66,0x66,0x66,0x2e,
+                               0x0f,0x1f,0x84,0x00,0x10,0,0xc0,0xfe,
+                               0x01,0xd8,0x49,0x75,0xed};
+    rs_decode_block(&block, aligned, sizeof(aligned), 3);
+    assert(rs_lower(&block, &code) && block.plan.loop && block.plan.count == 4 && !block.plan.nmem);
+    for (int i = 0; i < 128; ++i) test(&block, &code, vm);
     // Every exit must reconstruct the flags of CMP (not the final
     // DEC), preserve completed writes and skip the rest of this lap.
     for (unsigned cc = 0; cc < 16; ++cc)

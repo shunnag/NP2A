@@ -11,7 +11,7 @@ enum RSKind {
     // Group 1 uses the architectural encoding.
     RS_ADD, RS_OR, RS_ADC, RS_SBB, RS_AND, RS_SUB, RS_XOR, RS_CMP,
     RS_TEST, RS_INC, RS_DEC, RS_NEG, RS_NOT, RS_MOV, RS_MOVZX, RS_MOVSX,
-    RS_LEA, RS_XCHG, RS_BSWAP, RS_CMOV, RS_SET, RS_IMUL,
+    RS_LEA, RS_XCHG, RS_BSWAP, RS_CMOV, RS_SET, RS_NOP, RS_IMUL,
     // Group 2, with /6 treated as SHL.
     RS_ROL, RS_ROR, RS_RCL, RS_RCR, RS_SHL, RS_SHR, RS_SAL, RS_SAR,
     RS_WIDE, RS_SIGN, RS_INTERLOCK, RS_COUNTER,

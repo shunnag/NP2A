@@ -653,6 +653,50 @@ pair:
     mov cr3, ecx
     cmp dword ptr [0x00401000], 44
     jne failed
+#elif defined(ALIGN)
+    inc edi
+    xor eax, eax
+    mov fs, ax                 /* null, so an actual load would #GP */
+    mov ecx, 8192
+    stc
+1:  .byte 0x66,0x66,0x66,0x66,0x66,0x66,0x64,0x0f,0x1f,0x84,0x00
+    .long 0xfec00010
+    inc eax
+    dec ecx
+    jnz 1b
+    jnc failed
+    cmp eax, 8192
+    jne failed
+    inc edi
+    push edi
+    mov edi, 0x36000
+    mov ecx, 1024
+    mov eax, 0x21212121
+    rep stosd
+    pop edi
+    mov byte ptr [0x36fed], 0xdf
+    mov ebx, 24
+2:  mov ecx, 0x36000
+    mov edx, 0x1000
+    mov eax, -33
+3:  movsx esi, byte ptr [ecx]
+    cmp esi, eax
+    je 4f
+    inc ecx
+    dec edx
+    jnz 3b
+    jmp failed
+    .space 20
+4:  jne failed
+    jc failed
+    cmp edx, 19
+    jne failed
+    cmp esi, -33
+    jne failed
+    cmp ecx, 0x36fed
+    jne failed
+    dec ebx
+    jnz 2b
 #elif defined(MODEL)
     inc edi
     mov eax, 1

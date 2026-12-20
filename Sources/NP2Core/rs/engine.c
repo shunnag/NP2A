@@ -178,6 +178,10 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
 {
     unsigned k = o->kind, w = o->width;
     if (k == RS_INTERLOCK || k == RS_COUNTER) return ASSIST;
+    if (k == RS_NOP) {
+        s->pc = next;
+        return MORE;
+    }
     if (k == RS_FRAME) {
         if (!rs_frame(o, &next)) return ASSIST;
         s->pc = next;
