@@ -6,16 +6,18 @@
 #include "lower.h"
 #include <string.h>
 
-// A search may load and extend the next key before comparing it. Only
-// admit a plain GPR assignment followed immediately by CMP/TEST and
-// Jcc, or just CMP/TEST and Jcc. The branch index doubles as the
-// one-based index of the flag producer to restore on an early exit.
+// A search or read-back test can transfer several values before a
+// CMP/TEST and Jcc. Moves neither write flags nor skip an access. The
+// branch index doubles as the one-based index of the flag producer to
+// restore on an early exit. All memory guards still run before the
+// first write, including any store followed by a read of the same byte.
 static bool exit_test(const RSOp *ops, unsigned branch)
 {
-    if (branch == 2) {
-        unsigned k = ops[0].kind;
-        if ((k != RS_MOV && k != RS_MOVZX && k != RS_MOVSX) || ops[0].dst >= 8) return false;
-    } else if (branch != 1) return false;
+    if (!branch) return false;
+    for (unsigned i = 0; i + 1 < branch; ++i) {
+        unsigned k = ops[i].kind;
+        if (k != RS_MOV && k != RS_MOVZX && k != RS_MOVSX) return false;
+    }
     unsigned k = ops[branch - 1].kind;
     return k == RS_CMP || k == RS_TEST;
 }
@@ -219,7 +221,7 @@ bool rs_lower_target(RSBlock *b, RSCode *code, bool video, bool afp, bool scratc
         // A conditional access could incur a different number of waits
         // per iteration. Leave those to the scalar PC-98 bus.
         if (video && b->plan.bank) continue;
-        b->plan.video = video && b->plan.nmem && !b->plan.conditional;
+        b->plan.video = video && b->plan.nmem && rs_fixed_accesses(&b->plan);
         b->plan.promoted = promote(b, &flow);
         b->plan.checked = b->plan.floating && !afp;
         if (b->plan.checked && !b->plan.promoted && !scratch) {

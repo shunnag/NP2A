@@ -44,6 +44,14 @@ typedef struct {
     unsigned bytes;
 } RSCode;
 
+// Waits are debited once per iteration. An early exit is safe only
+// when every access precedes the first branch (exit_test proves this
+// prefix is straight-line). Never pre-charge a skipped display access.
+static inline bool rs_fixed_accesses(const RSPlan *p)
+{
+    return !p->conditional || (p->escape && p->nmem && p->memory[p->nmem - 1] < p->escape);
+}
+
 // Returns false if any effect cannot be proven restartable. Only a
 // successful lowering may be published. The caller checks the code
 // bytes, CS limit and budget again on every entry.

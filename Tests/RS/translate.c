@@ -760,6 +760,27 @@ int main(int argc, char **argv)
         assert(block.plan.escape_pc == 5 && block.plan.writer == 5 && !block.plan.promoted);
         for (int j = 0; j < 32; ++j) test(&block, &code, vm);
     }
+    // Store and reload through ES, including aliased planes. Compare
+    // the early exit, dirty map, wait clocks and the first failed guard.
+    for (unsigned cc = 0; cc < 16; ++cc)
+    for (unsigned m = 0; m < 4; ++m) {
+        uint8_t mem = m & RS_AS32 ? 7 : 5;
+        const uint8_t readback[] = {
+            0x26,0x89,mem, 0x26,0x8b,0x18|mem, 0x39,0xc3, (uint8_t)(0x70+cc),0x24,
+            0x40,0x47, 0xe2,0xf2
+        };
+        rs_decode_block(&block, readback, sizeof(readback), m);
+        assert(rs_lower_mode(&block, &code, true) && block.plan.video && block.plan.loop);
+        assert(block.plan.escape == 3 && block.plan.nmem == 2 && !block.plan.promoted);
+        for (int j = 0; j < 16; ++j) test(&block, &code, vm);
+        const uint8_t skipped[] = {
+            0x26,0x89,mem, 0x39,0xc3, (uint8_t)(0x70+cc),0x24,
+            0x26,0x8b,0x18|mem, 0x40,0x47, 0xe2,0xf2
+        };
+        rs_decode_block(&block, skipped, sizeof(skipped), m);
+        assert(rs_lower_mode(&block, &code, true) && block.plan.loop && !block.plan.video);
+        assert(block.plan.escape == 2 && !rs_fixed_accesses(&block.plan));
+    }
     // Conditional pairs have a real data dependency and must charge
     // the skipped cycles exactly once, including when both writes alias.
     for (unsigned cc = 0; cc < 16; ++cc) {

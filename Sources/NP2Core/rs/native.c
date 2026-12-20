@@ -142,7 +142,7 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
         if (!ptr) return false;
         before = linear & 0x7fff;
         after = 0x8000 - w - before;
-    } else if (!plan->bank && !CPU_STAT_PM && linear < 0x100000 && !plan->conditional) {
+    } else if (!plan->bank && !CPU_STAT_PM && linear < 0x100000 && rs_fixed_accesses(plan)) {
         unsigned bit, wait;
         uint8_t *dirty;
         ptr = memp_rs_video(linear, w, &dirty, &bit, &wait);
