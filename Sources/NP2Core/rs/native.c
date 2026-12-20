@@ -5,6 +5,7 @@
 #include "runtime.h"
 #include "rs_mp.h"
 #include "parallel.h"
+#include "workers.h"
 #include "simd.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@ void rs_frame_end(void)
 
 void rs_select(unsigned mode)
 {
+    if (mode != RS_AUTO) rs_workers_stop();
     rs_frame_end();
     if (vm) { rs_vm_destroy(vm); vm = NULL; }
     rs_runtime.mode = mode;
@@ -53,6 +55,7 @@ void rs_start(void)
 
 void rs_stop(void)
 {
+    rs_workers_stop();
     rs_frame_end();
     if (vm) { rs_vm_destroy(vm); vm = NULL; }
     if (rs_runtime.diagnostics) {

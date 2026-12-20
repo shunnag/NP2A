@@ -89,7 +89,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--binary", type=Path)
     p.add_argument("--mode", choices=("auto", "portable", "tso", "hvf"), default="auto")
-    p.add_argument("--scheduler", action="append", choices=("serial", "batch", "parallel", "auto"))
+    p.add_argument("--scheduler", action="append", choices=("serial", "batch", "parallel", "pool", "auto"))
     p.add_argument("--case", action="append", choices=W["CASES"])
     p.add_argument("--cpus", type=int, action="append", choices=(1, 2, 4, 8))
     p.add_argument("--multiplier", type=int, choices=range(1, 97), metavar="1..96", default=8)

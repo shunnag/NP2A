@@ -6,6 +6,7 @@
 #include "machine.h"
 #include "rs_mp.h"
 #include "parallel.h"
+#include "workers.h"
 #include <io/iocore.h>
 #include "runtime.h"
 #include "bits.h"
@@ -71,6 +72,7 @@ uint32_t rs_mp_online(void)
 
 void rs_mp_shutdown_reset(void)
 {
+    rs_workers_stop();
     rs_mp_id = 0;
     rs_fabric_init(&bus, rs_mp_count);
     memset(rs_backedge, 0, sizeof(rs_backedge));

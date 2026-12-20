@@ -8,13 +8,14 @@
 #include <mach/mach_time.h>
 #endif
 #include "parallel.h"
+#include "workers.h"
 #include "cache.h"
 #include "runtime.h"
 #include "trace.h"
 #include <stdlib.h>
 
 const RSBlock *rs_backedge[RS_CPUS];
-enum { SCHED_AUTO, SCHED_SERIAL, SCHED_BATCH, SCHED_PARALLEL };
+enum { SCHED_AUTO, SCHED_SERIAL, SCHED_BATCH, SCHED_POOL, SCHED_PARALLEL };
 enum { PRIVATE_BYTES = 128, TAILS = 256 };
 static unsigned policy;
 static RSBlock tails[TAILS];
@@ -24,6 +25,7 @@ void rs_batch_start(void)
     const char *s = getenv("NP2A_RS_SMP");
     policy = s && !strcmp(s, "serial") ? SCHED_SERIAL :
              s && !strcmp(s, "batch") ? SCHED_BATCH :
+             s && !strcmp(s, "pool") ? SCHED_POOL :
              s && !strcmp(s, "parallel") ? SCHED_PARALLEL : SCHED_AUTO;
     memset(rs_backedge, 0, sizeof(rs_backedge));
 }
@@ -197,10 +199,13 @@ static void run_job(void *context, size_t i)
 static bool run_jobs(Job *jobs, unsigned n, int32_t window)
 {
 #if defined(__APPLE__) && defined(__aarch64__)
-    if (policy == SCHED_PARALLEL || (policy == SCHED_AUTO && window >= 65536)) {
+    // Small windows cost more to hand off than to run locally. For
+    // larger ones, reuse the helpers or fall back to the system queue.
+    if (policy == SCHED_PARALLEL || policy == SCHED_POOL || (policy == SCHED_AUTO && window >= 16384)) {
         bool measure = rs_runtime.diagnostics && rs_runtime.parallel < 64 && rs_runtime.peak < n;
         for (unsigned i = 0; i < n; ++i) jobs[i].measure = measure;
-        dispatch_apply_f(n, DISPATCH_APPLY_AUTO, jobs, run_job);
+        if (policy == SCHED_PARALLEL || !rs_workers(n, jobs, run_job))
+            dispatch_apply_f(n, DISPATCH_APPLY_AUTO, jobs, run_job);
         rs_runtime.parallel++;
         if (measure) {
             for (unsigned i = 0; i < n; ++i) {

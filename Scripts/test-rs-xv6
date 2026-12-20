@@ -201,9 +201,9 @@ def check(ram, stats, n, mode, frames, groups, policy):
     if groups:
         committed, work = stats.get("user_batches", 0), stats.get("user_parallel", 0)
         require(not work or policy not in ("serial", "batch"), "unexpected user dispatch")
-        if policy == "parallel":
+        if policy in ("parallel", "pool"):
             require(work > 0, "no concurrent ring 3 work: " + context)
-        print(f"  {policy}: {work}/{committed} paged user batches dispatched to GCD", flush=True)
+        print(f"  {policy}: {work}/{committed} paged user batches submitted for parallel execution", flush=True)
     print(f"{mode:9} {n} CPUs: {frames} frames, {stats['starts']} AP starts, "
           f"syscalls={calls} timers={ticks} user timers={user}, {msg}", flush=True)
 
@@ -218,11 +218,11 @@ def main():
     parser.add_argument("--write-disk", type=Path, help="also write a new read-only guest test image")
     parser.add_argument("--compute", type=int, choices=range(1, 129), metavar="1..128",
                         help="also run a checked paged RAM job per CPU, in groups of 65536 iterations")
-    parser.add_argument("--schedulers", action="store_true", help="compare all four schedulers on --compute")
+    parser.add_argument("--schedulers", action="store_true", help="compare all five schedulers on --compute")
     args = parser.parse_args()
     if args.schedulers and (not args.compute or args.mode):
         parser.error("--schedulers needs --compute and uses the direct JIT")
-    runs = ([("auto", p) for p in ("serial", "batch", "parallel", "auto")] if args.schedulers else
+    runs = ([("auto", p) for p in ("serial", "batch", "parallel", "pool", "auto")] if args.schedulers else
             [(m, "auto") for m in args.mode or ["auto", "portable"]])
     with tempfile.TemporaryDirectory(prefix="np2a-rs-xv6-") as tmp:
         t = Path(tmp)

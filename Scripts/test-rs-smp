@@ -243,7 +243,7 @@ def workers(temp, exe, counts, args):
                             f"unexpected AP wakeup: {mask:x} timers {timers}")
                 return result
             ref = run("serial")
-            for scheduler in ("parallel", "auto", "batch"):
+            for scheduler in ("parallel", "pool", "auto", "batch"):
                 tr, ram, stats = run(scheduler)
                 if tr != ref[0]:
                     k = next(i for i, line in enumerate(tr) if line != ref[0][i])
@@ -258,10 +258,10 @@ def workers(temp, exe, counts, args):
                     require(stats.get("conflicts", 0) > 0, "data conflict was not detected")
                 if name == "sleep" and n >= 4:
                     require(stats["jobs"] < tested * n, "no work executed with odd CPUs parked")
-                if scheduler == "parallel":
+                if scheduler in ("parallel", "pool"):
                     require(conflict or stats.get("parallel", 0) > 0, "no parallel trial")
                     peak = max(peak, stats.get("peak", 0))
-            print(f"{name:8} {n} CPUs: {frames} frames and RAM match all 4 schedulers, {tested} batches", flush=True)
+            print(f"{name:8} {n} CPUs: {frames} frames and RAM match all 5 schedulers, {tested} batches", flush=True)
     print("Maximum overlapping JIT calls:", peak)
     if args.require_overlap:
         require(peak > 1, "did not observe overlapping execution on this host")

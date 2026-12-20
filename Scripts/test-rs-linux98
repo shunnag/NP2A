@@ -54,7 +54,7 @@ def main():
     parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
     parser.add_argument("--multiplier", type=int, choices=range(1, 97), default=16, metavar="1..96")
     parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), action="append")
-    parser.add_argument("--schedulers", action="store_true", help="compare all four direct JIT scheduling modes")
+    parser.add_argument("--schedulers", action="store_true", help="compare all five direct JIT scheduling modes")
     args = parser.parse_args()
     if args.disk and (args.cache or args.fetch or args.write_disk):
         parser.error("--disk is for reusing a previously built disk only")
@@ -65,7 +65,7 @@ def main():
     if args.multiplier == 1 and args.cpus != [1]:
         print("Linux 2.4.7 SMP can divide by zero in synchronize_tsc_bp below 4 MHz. "
               "Use --multiplier 2 or higher for normal runs.", flush=True)
-    runs = ([("auto", p) for p in ("serial", "batch", "parallel", "auto")] if args.schedulers else
+    runs = ([("auto", p) for p in ("serial", "batch", "parallel", "pool", "auto")] if args.schedulers else
             [(m, "auto") for m in args.mode or ("auto", "portable")])
     with tempfile.TemporaryDirectory(prefix="np2a-rs-linux98-") as tmp:
         t = Path(tmp)
@@ -92,7 +92,7 @@ def main():
                 trace, ram, stats = S["boot"](exe, t, mode, n, disk, limit, args.multiplier,
                                               action="linux98", scheduler=scheduler)
                 check(ram, stats, n, len(trace)-1, mode, scheduler)
-                if scheduler == "parallel" and n > 1 and args.multiplier == 16:
+                if scheduler in ("parallel", "pool") and n > 1 and args.multiplier == 16:
                     require(stats.get("user_parallel", 0), f"No ring 3 parallel work with {n} CPUs")
                 require(previous is None or previous == trace, f"{mode} {scheduler} vs {runs[0]}: frame mismatch")
                 previous = trace
