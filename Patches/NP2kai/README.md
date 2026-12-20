@@ -55,6 +55,23 @@
 | [0046](0046-perf-ia32-dispatch.patch) | IA-32でx87などの命令の呼び出しを短縮し、レジスタと即値のTESTを直接処理 | Dispatch ordinary IA-32 handlers earlier and keep register-immediate TEST in the page loop |
 | [0047](0047-perf-i286-immediate.patch) | 80286・V30で上位メモリの命令取得を短縮し、83hのレジスタ指定と即値をまとめて読む | Shorten 80286 and V30 high-memory fetches and read the two operand bytes of register opcode 83h together |
 | [0048](0048-perf-rs-io-clock.patch) | RSのGDC待ちループに実際のI/Oクロックを渡す | Query the bound bus cost for RS counted GDC polling loops |
+| [0049](0049-perf-rs-video.patch) | RSでVRAMアクセスの可否を副作用なしで調べ、実行時だけウェイトを加算 | Probe VRAM for RS and charge waits only on execution |
+| [0050](0050-ia32-simd-buffers.patch) | SIMDのメモリオペランドを型の異なるポインタで読み書きしないよう修正 | Transfer SIMD operands without pointer aliasing |
+| [0051](0051-ia32-mmx-tags.patch) | SSEのMMX形式でもx87のタグとTOPを更新 | Set x87 tags and TOP for MMX forms of SSE instructions |
+| [0052](0052-ia32-sse2-movemask.patch) | SSE2のPMOVMSKBでXMMレジスタの全16バイトを参照 | Read the full XMM source for PMOVMSKB |
+| [0053](0053-ia32-wait.patch) | WAITを後続命令から独立させ、例外と割り込みの境界を復元 | Retire WAIT independently of the next instruction |
+| [0054](0054-ia32-address-size.patch) | XLATとビット操作の最終アドレスを16ビットで折り返す | Wrap 16-bit addresses for XLAT and register-indexed bit operations |
+| [0055](0055-ia32-bounds-frame.patch) | BOUNDの符号付き比較とENTERの16ビットフレーム参照を修正 | Fix signed bounds and 16-bit stack frame chains |
+| [0056](0056-perf-rs-paged-hma.patch) | RSから取得済みの命令・データページを再利用 | Expose warm code and data mappings to RS |
+| [0057](0057-perf-rs-v86-dtlb.patch) | RSで仮想8086モードのデータページを照合 | Validate cached V86 data mappings for RS |
+| [0058](0058-rs-smp-bus.patch) | RSでローカルAPIC、I/O APIC、CPU切り替えをPC-98に接続 | Connect RS APICs and CPU switches to the PC-98 board |
+| [0059](0059-rs-mp-state.patch) | RSで追加CPUと割り込みの状態を保存・復元 | Save and restore additional processors and interrupts |
+| [0060](0060-hrt-resume.patch) | 高分解能タイマーの次の発火時刻と分周位相を復元 | Preserve the high-resolution timer deadline and divider phases |
+| [0061](0061-rs-pse.patch) | RSで4 MiBページの変換と無効化を実装 | Support 4 MiB pages on RS |
+| [0062](0062-rs-mp-borrow.patch) | RSの並列処理候補を各CPUの変換済みRAMページで事前検査 | Preflight each RS worker’s RAM mappings |
+| [0063](0063-rs-cmpxchg8b.patch) | RSのCMPXCHG8Bで書き込み前に宛先全域を検査 | Check both pages of an RS compare-exchange before writing |
+| [0064](0064-rs-chain-tlb.patch) | RSの連結ブロックで特権、書き込み保護、データページを照合 | Check privilege and page permissions for linked RS code |
+| [0065](0065-rs-global-pages.patch) | RSでCR3変更時にグローバルページを保持 | Retain global pages across CR3 changes on RS |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

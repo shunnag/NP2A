@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Make a verified patch against NP2A 0.86.104.260905.12 from committed RS work.
+No checkout, worktree update, branch change, or write to the repository index.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = "5e0a191d63ecf1c2509d573658003520283ba30e"
+FIXES = {"simd-fixes": (50, 51, 52), "ia32-fixes": (53, 54, 55), "timer": (60,)}
+# Small standalone components have no SwiftPM or NP2kai dependencies.
+PARTS = {
+    "host": ("host.c host.h virtual.c vm_priv.h", "host ordering", "host.entitlements ordering.S"),
+    "isa": ("isa.h decode.c integer.h bits.h packed.h scan.h", "isa", "scan.c arithmetic.c"),
+    "apic": ("apic.c apic.h model.h mptable.c workers.c workers.h", "apic workers", ""),
+    "jit": ("arm64.c arm64_chain.h arm64_packed.h block.h cache.h chain.h lower.h "
+            "trace.c trace.h packed.c shadow.c", "translate simd", "packed.c"),
+}
+CHOICES = (*FIXES, *PARTS, "core", "settings", "full")
+PATCHED = "Sources/NP2Core/patched"
+LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
+INDEX = "Patches/NP2kai/README.md"
+
+
+def require(ok, reason):
+    if not ok:
+        raise SystemExit(reason)
+
+
+def replace(data, old, new, n=1):
+    require(data.count(old) == n, "Review the export rule for " + repr(old))
+    return data.replace(old, new)
+
+
+def export(parts, work):
+    environment = {k: v for k, v in os.environ.items()
+                   if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES")}
+
+    def git(*args, data=None):
+        return subprocess.run(["git", *args], cwd=ROOT, input=data, env=environment,
+                              stdout=subprocess.PIPE, check=True).stdout
+
+    tip = git("rev-parse", "--verify", "HEAD").strip().decode()
+    require(tip != BASE, "Run this on NP2A-RS, not on the upstream base.")
+    git("merge-base", "--is-ancestor", BASE, tip)
+    objects = (ROOT / git("rev-parse", "--git-path", "objects").decode().strip()).resolve()
+    (work / "objects").mkdir()
+    environment.update(GIT_INDEX_FILE=str(work / "index"), GIT_OBJECT_DIRECTORY=str(work / "objects"),
+                       GIT_ALTERNATE_OBJECT_DIRECTORIES=str(objects))
+    git("read-tree", BASE)
+    changed = set(git("diff", "--name-only", "--no-renames", "-z", BASE, tip).decode().split("\0")[:-1])
+
+    def read(path, rev=tip):
+        return git("show", f"{rev}:{path}")
+
+    def stage(path, content):
+        blob = git("hash-object", "-w", "--stdin", data=content).decode().strip()
+        git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+
+    def take(names):
+        require(names <= changed, "Missing RS files: " + str(sorted(names - changed)))
+        if names:
+            git("restore", "--staged", "--source=" + tip, "--", *sorted(names))
+
+    if "full" in parts:
+        git("read-tree", tip)
+    elif parts & {"core", "settings"}:
+        paths = {p for p in changed if p.startswith((
+            "Sources/", "Tests/", "Patches/NP2kai/", "Scripts/test-rs-", "Scripts/benchmark-rs"
+        ))}
+        paths.update(("Scripts/benchmark-core", "Scripts/test-core-vectors",
+                      "Scripts/check-settings-map", "Docs/settings-map.tsv"))
+        paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-app"))
+        take(paths)
+        # An opt-in core must not silently move a user's library, change the
+        # release configuration, grant entitlements, or replace the normal CPU.
+        switch = b'let withRS = Context.environment["NP2A_RS"] != "0"'
+        value = replace(read("Package.swift"), switch, switch.replace(b'!= "0"', b'== "1"'))
+        value = replace(value, b"// The NP2A-RS branch replaces only the PC-9821 dispatcher. Reference\n"
+                               b"// builds intentionally omit the new engine, HVF and its compile flag.",
+                        b"// Set NP2A_RS=1 for the experimental PC-9821 CPU. Disabled by default.")
+        stage("Package.swift", value)
+        stage(LIBRARY, replace(read(LIBRARY), b"NP2A-RS", b"NP2A", 2))
+        if "settings" in parts:
+            take({"App/macOS/Settings/MachinePane.swift", "App/macOS/Settings/RSExecutionSection.swift"})
+            model = "App/macOS/AppModel.swift"
+            value = replace(read(model), b"NP2A-RS", b"NP2A", 3)
+            value = replace(value, 'return "NP2A — \\(name)"'.encode(), b"return name")
+            stage(model, value)
+            loc = "App/macOS/Localizable.xcstrings"
+            stage(loc, replace(read(loc), b"NP2A-RS", b"NP2A", 6))
+        else:
+            path = "Docs/settings-map.tsv"
+            stage(path, replace(read(path), b"\trs_cpus\tpane:Machine\t", b"\trs_cpus\tplanned:rs\t"))
+    else:
+        names, additions, patches = set(), set(), set()
+        dependencies = parts | ({"host", "isa"} if "jit" in parts else set())
+        for part in dependencies & PARTS.keys():
+            sources, tests, extras = PARTS[part]
+            names.update("Sources/NP2Core/rs/" + s for s in sources.split())
+            names.update("Scripts/test-rs-" + t for t in tests.split())
+            names.update("Tests/RS/" + t + ".c" for t in tests.split() if t != "simd")
+            names.update("Tests/RS/" + s for s in extras.split())
+        for part in parts & FIXES.keys():
+            for number in FIXES[part]:
+                prefix = f"Patches/NP2kai/{number:04}-"
+                found = [p for p in changed if p.startswith(prefix) and p.endswith(".patch")]
+                require(len(found) == 1, "Missing or ambiguous: " + prefix)
+                patches.add(found[0])
+                additions.update(s[6:].decode() for s in read(found[0]).splitlines() if s.startswith(b"+++ b/"))
+        if patches:
+            base = read("Package.swift", BASE)
+            start = base.index(b"\n", base.index(b"let patchedSources: Set<String> = [")) + 1
+            end = base.index(b"]", start)
+            known = set(re.findall(rb'"([^"]+)"', base[start:end]))
+            for path in additions:
+                if path.encode() not in known:
+                    names.add(f"{PATCHED}/{path}")
+                else:
+                    # E.g. the timer restoration must not pull in the SMP
+                    # state extension in 0059, which also edits statsave.c.
+                    for patch in sorted(patches):
+                        if f"+++ b/{path}".encode() in read(patch).splitlines():
+                            git("apply", "--cached", "--whitespace=nowarn", "--directory=" + PATCHED,
+                                "--include=" + PATCHED + "/" + path, "-", data=read(patch))
+            all_sources = known | {s.encode() for s in additions}
+            entries = b"".join(b'    "' + s + b'",\n' for s in sorted(all_sources))
+            stage("Package.swift", base[:start] + entries + base[end:])
+            names.update(patches)
+            rows = [line for line in read(INDEX).splitlines(keepends=True)
+                    if any(b"(" + Path(p).name.encode() + b")" in line for p in patches)]
+            require(len(rows) == len(patches), "Missing patch descriptions in " + INDEX)
+            marker = "\n[旧0010]".encode()
+            stage(INDEX, replace(read(INDEX, BASE), marker, b"".join(rows) + marker))
+        take(names)
+
+    target = git("write-tree").strip()
+    diff = git("diff", "--cached", "--binary", "--full-index", "--no-color", "--no-ext-diff",
+               "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", BASE)
+    require(diff, "No changes")
+    header = ("Subject: NP2A-RS " + ", ".join(sorted(parts)) + "\nBase-commit: " + BASE +
+              "\nSource-commit: " + tip + "\n\n").encode()
+    patch = header + diff
+    # Replay the exact artifact on the base, not the user's worktree.
+    git("read-tree", BASE)
+    git("apply", "--cached", "--whitespace=nowarn", "-", data=patch)
+    require(git("write-tree").strip() == target, "Patch replay changed the target tree")
+    if "full" in parts:
+        require(target == git("rev-parse", tip + "^{tree}").strip(), "Incomplete branch export")
+    return patch
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--component", action="append", choices=CHOICES, required=True,
+                        help="repeat to combine. jit includes host and isa, settings includes core")
+    parser.add_argument("--output", type=Path, help="write a NEW patch file (default: stdout)")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-export-") as tmp:
+        data = export(set(args.component), Path(tmp).resolve())
+    if args.output:
+        if args.output.exists():
+            parser.error("output already exists: " + str(args.output))
+        with args.output.open("xb") as output:
+            output.write(data)
+    else:
+        sys.stdout.buffer.write(data)
+
+
+if __name__ == "__main__":
+    main()

@@ -136,9 +136,11 @@ def prepare_project(project, reference, *, sound_reference=False, baseline_throu
     manifest = (ROOT / "Package.swift").read_text()
     # Always choose explicitly. The older perf/sound experiments require
     # NP2kai's own dispatcher even when the working branch defaults to RS.
-    switch = 'let withRS = Context.environment["NP2A_RS"] != "0"'
-    if manifest.count(switch) != 1:
+    switches = ['let withRS = Context.environment["NP2A_RS"] ' + suffix
+                for suffix in ('!= "0"', '== "1"')]
+    if sum(manifest.count(s) for s in switches) != 1:
         raise ValueError("Expected a single CPU selection in the manifest")
+    switch = next(s for s in switches if s in manifest)
     manifest = manifest.replace(switch, "let withRS = " + ("true" if rs else "false"))
     if reference or sound_reference:
         # Regenerate even files touched by both a fix and an optimisation.
