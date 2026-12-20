@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Run unmodified zlib as a freestanding 32-bit PC-98 program, optionally with identical code in QEMU.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import runpy
+import shutil
+from statistics import median
+import struct
+import subprocess
+import tarfile
+import tempfile
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+BOARD = ROOT / "Tests/RS/Zlib"
+WORK = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
+LLD = runpy.run_path(str(ROOT / "Scripts/test-rs-xv6"))["lld"]
+B = WORK["BENCH"]
+SHA = "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
+ARCHIVE = "zlib-1.4.tar.gz"
+FILES = "deflate.c trees.c zutil.c inflate.c inftrees.c inffast.c adler32.c".split()
+
+
+def check(ok, reason):
+    if not ok:
+        raise SystemExit(reason)
+
+
+def source(path, tmp):
+    if not path:
+        path = tmp / ARCHIVE
+        subprocess.run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+                        "--max-time", "180", "https://zlib.net/fossils/" + ARCHIVE,
+                        "-o", path], check=True)
+    check(hashlib.sha256(path.read_bytes()).hexdigest() == SHA,
+          "Expected the official " + ARCHIVE + " with SHA-256 " + SHA)
+    dest = tmp / "zlib"
+    dest.mkdir()
+    with tarfile.open(path, "r:gz") as z:
+        for entry in z:
+            name = Path(entry.name)
+            if (not entry.isfile() or len(name.parts) != 2 or name.parts[0] != "zlib-1.4" or
+                    not (name.name in FILES or name.suffix == ".h" or name.name == "LICENSE")):
+                continue
+            (dest / name.name).write_bytes(z.extractfile(entry).read())
+    return dest
+
+
+def prepare(dest, tmp, name, groups):
+    directory = tmp / name
+    directory.mkdir()
+    flags = ["xcrun", "clang", "-O2", "-std=c11", "-DZ_SOLO", "-DNO_GZIP",
+             f"-DDECODE={int(name == 'inflate')}", f"-DGROUPS={groups}", "-I", str(dest)]
+    files = [BOARD / "driver.c", *(dest / f for f in FILES)]
+    ref = directory / "reference"
+    subprocess.run([*flags, "-DHOST=1", *files, "-o", ref], check=True)
+    data = subprocess.check_output([ref], timeout=120)
+    words = struct.unpack_from("<9I", data)
+    raw, compressed = data[36:36+32768], data[36+32768:]
+    check(len(raw) == words[3] and len(compressed) == words[4] and words[2] == groups and
+          zlib.decompress(compressed) == raw and zlib.adler32(raw) == words[5] == words[6] and
+          zlib.adler32(compressed) == words[7], "Native stream verification failed")
+    subprocess.run([*flags, "-target", "i386-none-elf", "-march=i486", "-ffreestanding",
+                    "-ffunction-sections", "-fdata-sections", "-fno-stack-protector", "-fno-pic",
+                    "-c", *files], cwd=directory, check=True)
+    image = directory / "program.bin"
+    subprocess.run([*LLD(), "-m", "elf_i386", "--gc-sections", "--oformat=binary",
+                    "-T", BOARD / "program.ld", "-o", image, *(p.stem + ".o" for p in files)],
+                   cwd=directory, check=True)
+    code = image.read_bytes()
+    check(0 < len(code) <= 0xfff0 - 1024, f"Expected a program that fits in ROM, got {len(code)} bytes")
+    print(f"{name} 32 KiB -> {len(compressed)} bytes, signature {words[0]:08x}, "
+          f"IA-32 program SHA-256 {hashlib.sha256(code).hexdigest()}", flush=True)
+    return code, [f"{x:08x}" for x in words]
+
+
+def images(tmp, dest, name, groups, qemu):
+    code, words = prepare(dest, tmp, name, groups)
+    notice = (dest / "LICENSE").read_bytes()
+    head = struct.pack("<II", 0x98219801, int(words[0], 16)) + b"\n" + notice
+    check(len(head) < 65536, "Notice does not fit")
+    payload = head.ljust(65536, b"\0") + code
+    boot = B["assemble_text"](BOARD.parent / "boot32.S",
+                              [f"-DSECTORS={(len(payload) + 1023) // 1024}", "-DKERNEL_ENTRY=0x30000"])
+    disk = tmp / (name + ".hdm")
+    disk.write_bytes((boot.ljust(1024, b"\0") + payload).ljust(1232 * 1024, b"\0"))
+    rom = tmp / (name + ".rom")
+    if qemu:
+        data = bytearray(B["assemble_text"](BOARD / "boot.S", [f"-DPROGRAM_BYTES={len(code)}"], limit=65536))
+        check(len(data) == 65536 and not any(data[1024:-16]), "Bad reset ROM")
+        data[1024:1024+len(code)] = code
+        rom.write_bytes(data)
+        check(data[1024:1024+len(code)] == disk.read_bytes()[66560:66560+len(code)], "IA-32 program differs")
+    return disk, rom, words
+
+
+def compare(tmp, args, paths, name, disk, rom, expected):
+    times = {k: [] for k in paths}
+    frames = None
+    for i in range(args.repeat):
+        for mode in list(paths)[::1 if i % 2 == 0 else -1]:
+            if mode == "qemu-tcg":
+                ns, words = WORK["run_tcg"](rom, len(expected))
+            else:
+                base = tmp / f"{name}-{i}-{mode}"
+                base.mkdir()
+                (base / "np2a.ini").write_text("[NP2A]\n")
+                elapsed, ns, words, _ = WORK["run_pc"](paths[mode], mode, base, disk, args.groups, args.multiplier)
+                if frames is None:
+                    frames = elapsed
+                check(frames == elapsed, f"{mode}: expected {frames} frames, got {elapsed}")
+            check(words == expected and ns > 0, f"{mode} {name} differs from the native stream: {words}")
+            times[mode].append(ns / 1e6)
+    for mode, samples in times.items():
+        ms = median(samples)
+        count = "-" if mode == "qemu-tcg" else frames
+        print(f"{name:9} {mode:9} {count:>7} {ms:10.3f} ms {median(times['np2a']) / ms:8.3f}x", flush=True)
+        if args.show_samples:
+            print("  ms:", " ".join(f"{v:.3f}" for v in samples), flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    origin = p.add_mutually_exclusive_group(required=True)
+    origin.add_argument("--source", type=Path, help=ARCHIVE)
+    origin.add_argument("--fetch", action="store_true", help="download and verify " + ARCHIVE)
+    p.add_argument("--groups", type=int, default=16)
+    p.add_argument("--repeat", type=int, default=3)
+    p.add_argument("--multiplier", type=int, choices=(8, 16, 20, 32), default=8)
+    p.add_argument("--case", choices=("deflate", "inflate"), action="append")
+    p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
+    p.add_argument("--binary", type=Path)
+    p.add_argument("--baseline", type=Path)
+    p.add_argument("--qemu", action="store_true")
+    p.add_argument("--write-disks", type=Path, help="export a new folder of boot disks and exit")
+    p.add_argument("--show-samples", action="store_true")
+    args = p.parse_args()
+    if not 1 <= args.groups <= 512 or not 1 <= args.repeat <= 100:
+        p.error("use 1..512 groups and 1..100 repetitions")
+    if args.write_disks and (args.write_disks.exists() or args.qemu):
+        p.error("choose a new output directory and omit --qemu to export PC-98 disks")
+    if args.qemu and not shutil.which("qemu-system-i386"):
+        p.error("--qemu requires qemu-system-i386")
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-zlib-") as work:
+        tmp = Path(work).resolve()
+        dest = source(args.source, tmp)
+        print(subprocess.check_output(["xcrun", "clang", "--version"], text=True).splitlines()[0])
+        print(f"zlib 1.4, level 6, {args.groups} streams plus validation, {args.multiplier}x on PC-98")
+        cases = {n: images(tmp, dest, n, args.groups, args.qemu)
+                 for n in dict.fromkeys(args.case or ("deflate", "inflate"))}
+        if args.write_disks:
+            args.write_disks.mkdir(parents=True)
+            for disk, _, _ in cases.values():
+                shutil.copyfile(disk, args.write_disks / disk.name)
+            shutil.copyfile(dest / "LICENSE", args.write_disks / "zlib-LICENSE.txt")
+            return
+        if not args.binary or not args.baseline:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True)
+        paths = {"np2a": args.baseline.resolve() if args.baseline else B["build"](tmp / "reference", False, False, rs=False)}
+        exe = args.binary.resolve() if args.binary else B["build"](tmp / "rs", False, False, rs=True)
+        vm = None
+        for mode in args.mode or ["auto"]:
+            if mode in ("hvf", "tso"):
+                vm = vm or WORK["admit_vm"](tmp, exe)
+                paths[mode] = vm
+            else:
+                paths[mode] = exe
+        if args.qemu:
+            paths["qemu-tcg"] = None
+            print(subprocess.check_output(["qemu-system-i386", "--version"], text=True).splitlines()[0])
+        print("work      backend    frames   median_ms      vs NP2A")
+        for name, case in cases.items():
+            compare(tmp, args, paths, name, *case)
+
+
+if __name__ == "__main__":
+    main()
