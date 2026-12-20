@@ -5658,6 +5658,56 @@
         }
       }
     },
+    "CPU boost (experimental)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPUブースト（実験）"
+          }
+        }
+      }
+    },
+    "Boost target" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "演算の加速目標"
+          }
+        }
+      }
+    },
+    "Requires RS (IA-32) and JIT" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RS (IA-32) とJITが必要です"
+          }
+        }
+      }
+    },
+    "Runs eligible computations faster when the Mac has time to spare. The display, timers and audio keep their original rates. Use Automatic for timing-sensitive software." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Macに余力があるとき、一部の演算を加速します。画面・タイマー・音源の基準速度は変わりません。タイミングに敏感なソフトには「自動」を選んでください。"
+          }
+        }
+      }
+    },
+    "The target applies to translated computations in registers and RAM. It changes with the load. It is neither a measured speed nor the PC-98 clock." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変換済みのレジスタ・RAM演算に適用する係数です。負荷に合わせて変わります。PC-98のクロックや実測の速度とは異なります。"
+          }
+        }
+      }
+    },
     "RS execution" : {
       "localizations" : {
         "ja" : {

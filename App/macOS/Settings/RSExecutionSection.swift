@@ -12,12 +12,15 @@ struct RSExecutionSection: View {
         Section("RS execution", scope: .machine(.pc9821)) {
             Picker("Run on this Mac", selection: selection) {
                 Text("Automatic (Arm64 JIT)").tag(RSBackend.automatic)
+                Text("CPU boost (experimental)").tag(RSBackend.turbo)
                 Text("Interpreter").tag(RSBackend.portable)
                 Text("Hypervisor with TSO").tag(RSBackend.tso)
                 Text("Hypervisor without TSO").tag(RSBackend.hvf)
             }
             .disabled(switching)
-            .settingsHelp(Text("Switch instantly without resetting. Automatic translates hot code directly. Hypervisor tries eligible loops in an Arm VM. If unavailable, RS falls back to the JIT or interpreter."))
+            .settingsHelp(model.preferences.rsBackend == .turbo
+                ? Text("Runs eligible computations faster when the Mac has time to spare. The display, timers and audio keep their original rates. Use Automatic for timing-sensitive software.")
+                : Text("Switch instantly without resetting. Automatic translates hot code directly. Hypervisor tries eligible loops in an Arm VM. If unavailable, RS falls back to the JIT or interpreter."))
             if let status = model.rsDisplayStatus {
                 LabeledContent("Active execution") {
                     HStack(spacing: 6) {
@@ -31,6 +34,16 @@ struct RSExecutionSection: View {
                     }
                 }
                 .settingsHelp(Text("TSO applies only inside the Arm VM. Device access and timing stay with the PC-98 emulator."))
+                if status.requested == .turbo {
+                    LabeledContent("Boost target") {
+                        if status.boost > 0 {
+                            Text(verbatim: "×\(status.boost)").monospacedDigit()
+                        } else {
+                            Text("Requires RS (IA-32) and JIT").foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsHelp(Text("The target applies to translated computations in registers and RAM. It changes with the load. It is neither a measured speed nor the PC-98 clock."))
+                }
             }
         }
     }
@@ -54,6 +67,7 @@ struct RSExecutionSection: View {
     private func honored(_ s: RSStatus) -> Bool {
         switch s.requested {
         case .automatic, .portable: true
+        case .turbo: s.jit && s.boost > 0
         case .hvf: s.vm
         case .tso: s.tso
         }

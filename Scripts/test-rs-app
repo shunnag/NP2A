@@ -71,7 +71,11 @@ def play(binary, temp, args, name, image, expected):
     require(0 <= rs["userParallel"] <= min(rs["parallel"], rs["userBatches"]) and
             rs["userBatches"] <= rs["batches"] and 2*rs["batches"] <= rs["jobs"] <= n*rs["batches"]
             and 0 <= rs["peak"] <= n, f"Inconsistent parallel work {rs}")
-    if mode != "auto" or n == 1:
+    if mode == "turbo":
+        require(rs["boost"] and rs["boostSaved"] > 0, f"CPU boost did not run {rs}")
+    else:
+        require(not (rs["boost"] or rs["boostSaved"] or rs["boostLimited"]), f"Unexpected boost {rs}")
+    if mode not in ("auto", "turbo") or n == 1:
         require(not (rs["batches"] or rs["parallel"] or rs["peak"]), f"Unexpected host work {rs}")
     screen = r["screen"]
     require(r["renderer"]["uploads"] > 0 and screen["width"] == 640 and screen["height"] == 400,
@@ -93,7 +97,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--app", type=Path, default=ROOT / "out/NP2A-RS.app")
     p.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), default=8)
-    p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), default="auto")
+    p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), default="auto")
     p.add_argument("--linux98", type=Path, help="HDM from test-rs-linux98")
     p.add_argument("--xv6", type=Path, help="HDM from test-rs-xv6, with or without --compute 8")
     p.add_argument("--screens", type=Path, help="write new PNGs to this directory")

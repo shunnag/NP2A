@@ -667,6 +667,7 @@ enum SelfTest {
                 "iterations": rs.iterations, "memoryRuns": rs.memoryRuns, "rejected": rs.rejected,
                 "virtualRuns": rs.virtualRuns, "virtualErrors": rs.virtualErrors,
                 "virtualMemoryRuns": rs.virtualMemoryRuns,
+                "boost": rs.boost, "boostSaved": rs.boostSaved, "boostLimited": rs.boostLimited,
                 "requestedProcessors": rs.requestedProcessors, "processors": rs.processors,
                 "batches": rs.batches, "parallel": rs.parallel, "jobs": rs.jobs, "conflicts": rs.conflicts,
                 "userBatches": rs.userBatches, "userParallel": rs.userParallel, "peak": rs.peak,

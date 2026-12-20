@@ -4,7 +4,7 @@ import NP2CoreAPI
 
 /// Host execution is independent of the guest CPUID and clock.
 public enum RSBackend: String, CaseIterable, Sendable {
-    case automatic, portable, tso, hvf
+    case automatic, portable, tso, hvf, turbo
 
     var cValue: np2a_rs_backend {
         switch self {
@@ -12,6 +12,7 @@ public enum RSBackend: String, CaseIterable, Sendable {
         case .portable: NP2A_RS_PORTABLE
         case .tso: NP2A_RS_VM_TSO
         case .hvf: NP2A_RS_VM_ARM
+        case .turbo: NP2A_RS_TURBO
         }
     }
 }
@@ -28,6 +29,9 @@ public struct RSStatus: Equatable, Sendable {
     public let batches, parallel, jobs, conflicts, userBatches, userParallel: UInt64
     /// Sampled overlap of host jobs with diagnostics enabled, zero if unmeasured.
     public let peak: Int
+    /// Next frame's target on eligible code. Zero means inactive.
+    public let boost: Int
+    public let boostSaved, boostLimited: UInt64
     public let decoded, scalar, assists, boundary, compiled: UInt64
     public let runs, iterations, memoryRuns, rejected, virtualRuns, virtualErrors, virtualMemoryRuns: UInt64
 
@@ -44,6 +48,7 @@ public struct RSStatus: Equatable, Sendable {
         (runs, iterations, memoryRuns, rejected) = (s.runs, s.iterations, s.memory_runs, s.rejected)
         (virtualRuns, virtualErrors) = (s.virtual_runs, s.virtual_errors)
         virtualMemoryRuns = s.virtual_memory_runs
+        (boost, boostSaved, boostLimited) = (Int(s.boost), s.boost_saved, s.boost_limited)
     }
 }
 

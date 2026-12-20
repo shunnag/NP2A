@@ -52,10 +52,11 @@ extension BootTests {
             #expect(old.batches == 0 && old.parallel == 0 && old.jobs == 0)
             #expect(old.userBatches == 0 && old.userParallel == 0)
             #expect(old.peak == 0 && old.conflicts == 0)
-            for mode in [RSBackend.automatic, .hvf, .tso, .portable] {
+            for mode in [RSBackend.automatic, .hvf, .turbo, .tso, .portable] {
                 let before = core.frameCount
                 let status = try core.selectRSBackend(mode)
                 #expect(status.requested == mode)
+                #expect(status.boost == 0 && status.boostSaved == 0 && status.boostLimited == 0)
                 #expect(status.scalar >= old.scalar)
                 #expect(!status.vm || status.jit)
                 #expect(!status.tso || (status.vm && mode == .tso))
@@ -63,6 +64,8 @@ extension BootTests {
                 #expect(core.frameCount == before)
                 core.run(frames: 3)
                 #expect(core.frameCount == before + 3)
+                // This fixture selects a legacy guest profile.
+                #expect(core.rsStatus?.boost == 0)
             }
         }
 
