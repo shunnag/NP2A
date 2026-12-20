@@ -156,9 +156,9 @@ def moo_records(path, cpu, counts, *, exceptions=False):
         row = dict(chunks(test, 4))
         if b"EXCP" in row:
             counts["exceptions"] += 1
-            if not exceptions:
+            if exceptions is False:
                 continue
-        elif exceptions:
+        elif exceptions is True:
             continue
         start = dict(chunks(row[b"INIT"]))
         end = dict(chunks(row[b"FINA"]))
@@ -174,7 +174,7 @@ def moo_records(path, cpu, counts, *, exceptions=False):
             b["ip"] = (b["ip"] - 1) & 0xffff
         if b"RM32" in end or b"RMSK" in end:
             raise ValueError("Unexpected test mask")
-        tail = row[b"EXCP"] if exceptions else 0xffff
+        tail = row.get(b"EXCP") if exceptions is not False else 0xffff
         yield a, b, before, after, code, file_mask, tail
     if counts["total"] != int.from_bytes(header[4:8], "little"):
         raise ValueError(f"Invalid MOO test count in {path}")
@@ -230,6 +230,39 @@ def defined_flags(op, code, i, a, mask):
     return mask
 
 
+def flag_mask(op, code, i, a, file_mask, extended):
+    # CF, PF, AF, ZF, SF, DF and OF, ignoring undefined AF after logic.
+    mask = file_mask
+    logical_group1 = op in (0x80, 0x81, 0x82, 0x83) and (code[i + 1] & 0x38) in (0x08, 0x20, 0x30)
+    group3_test = op in GROUP3_TEST and (code[i + 1] & 0x38) < 0x10
+    if ((op & 0x1fc) in (0x08, 0x20, 0x30) or op in (0x84, 0x85, 0xa8, 0xa9)
+            or group3_test or logical_group1):
+        mask &= ~0x10
+    if extended:
+        mask = defined_flags(op, code, i, a, mask)
+    return mask
+
+
+def has_modrm(op):
+    return (op in ALU or op in GROUPS or op in GROUP3_TEST or op in (
+        0x62, 0x69, 0x6b, 0x82, 0x86, 0x87, 0x8c, 0x8d, 0x8e, 0x8f, 0xc4, 0xc5,
+        0xc6, 0xc7, 0xd2, 0xd3, 0xfe, 0xff) or 0xf90 <= op <= 0xf9f or
+        0xfa3 <= op <= 0xfbf and op not in (0xfa8, 0xfa9))
+
+
+def scaled_no_index(op, code, i):
+    # A nonzero scale without an index scales the base on the 386EX
+    # but has no effect on later CPUs. Keep these in all comparisons.
+    return (has_modrm(op) and 0x67 in code[:i] and i + 2 < len(code)
+            and code[i+1] < 0xc0 and code[i+1] & 7 == 4 and code[i+2] >= 0x40
+            and code[i+2] & 0x38 == 0x20)
+
+
+def double_overshift(op, code, i, cx):
+    return (op in (0xfa4, 0xfa5, 0xfac, 0xfad)
+            and 0x66 not in code[:i] and ((cx if op & 1 else code[-1]) & 31) > 16)
+
+
 def encode(path, cpu, op, extended=False, ram_bus=False):
     """Keep non-faulting tests inside the selected RAM window. Preserve original segments and offsets."""
     wide = cpu == "80386"
@@ -271,15 +304,7 @@ def encode(path, cpu, op, extended=False, ram_bus=False):
                          (op == 0x8e and code[i + 1] & 0x38 == 0x10)):
             counts["outside_rig"] += 1
             continue
-        # CF, PF, AF, ZF, SF, DF and OF, ignoring undefined AF after logic.
-        mask = file_mask
-        logical_group1 = op in (0x80, 0x81, 0x82, 0x83) and (code[i + 1] & 0x38) in (0x08, 0x20, 0x30)
-        group3_test = op in GROUP3_TEST and (code[i + 1] & 0x38) < 0x10
-        if ((op & 0x1fc) in (0x08, 0x20, 0x30) or op in (0x84, 0x85, 0xa8, 0xa9)
-                or group3_test or logical_group1):
-            mask &= ~0x10
-        if extended:
-            mask = defined_flags(op, code, i, a, mask)
+        mask = flag_mask(op, code, i, a, file_mask, extended)
         # The hardware executes the entire transfer before fetching HLT.
         # For IA-32, fund the REP startup and each unconditional iteration
         # at the core's own rate. A shorter slice could incorrectly refetch
@@ -306,18 +331,9 @@ def encode(path, cpu, op, extended=False, ram_bus=False):
         payload += struct.pack(f"<{len(before)}I", *((k << 8) | v for k, v in before.items()))
         payload += struct.pack(f"<{len(after)}I", *((k << 8) | v for k, v in after.items()))
         b["fl"] &= mask
-        undefined_sib = False
-        if (op in (ALU | GROUPS | GROUP3_TEST) or op in (0x62, 0x69, 0x6b, 0x82, 0x86, 0x87, 0x8c,
-                0x8d, 0x8e, 0x8f, 0xc4, 0xc5, 0xc6, 0xc7, 0xd2, 0xd3, 0xfe, 0xff)
-                or 0xf90 <= op <= 0xf9f or 0xfa3 <= op <= 0xfbf and op not in (0xfa8, 0xfa9)):
+        undefined_sib = wide and scaled_no_index(op, code, i)
+        if has_modrm(op):
             kind = "register" if code[i + 1] >= 0xc0 else "memory"
-            # The 386EX suite documents a scaled base for nonzero scale
-            # with no index. Keep these undefined encodings in the parity
-            # test and identify their contribution to hardware differences.
-            if (wide and 0x67 in code[:i] and kind == "memory"
-                    and code[i + 1] & 7 == 4):
-                sib = code[i + 2]
-                undefined_sib = sib >= 0x40 and sib & 0x38 == 0x20
         elif op in ACCUMULATOR or op in (0xa8, 0xa9) or 0x40 <= op < 0x50 or 0xb0 <= op < 0xc0:
             kind = "register"
         elif op == 0xe4:
@@ -337,8 +353,7 @@ def encode(path, cpu, op, extended=False, ram_bus=False):
         # SHLD/SHRD with a count greater than the operand width have
         # undefined results on later IA-32. Still require byte-exact
         # parity. These counts may overlap the old SIB encodings.
-        overshift = (extended and op in (0xfa4, 0xfa5, 0xfac, 0xfad)
-                     and 0x66 not in code[:i] and ((a["cx"] if op & 1 else code[-1]) & 31) > 16)
+        overshift = extended and double_overshift(op, code, i, a["cx"])
         expected.append((counts["total"], kind, [b[k] for k in (ORDER if extended else ORDER[:10])],
                          mask, code.hex(), undefined_sib, overshift))
     counts["tested"] = len(expected)
@@ -432,9 +447,10 @@ def isolate_ports(core):
                 raise ValueError(f"Review the I/O fixture for {signature!r}")
             response = "" if write else f" 0x{(1 << width) - 1:x}u"
             kind = width // 8 | (8 if write else 0)
+            value = "dat" if write else "0"
             hook = ("\n#if defined(CPUCORE_IA32)\n"
-                    "    extern int vectors_io(unsigned, unsigned);\n"
-                    f"    if (vectors_io(port, {kind})) return{response};\n"
+                    "    extern int vectors_io(unsigned, unsigned, unsigned);\n"
+                    f"    if (vectors_io(port, {kind}, {value})) return{response};\n"
                     "#endif\n").encode()
             source = source.replace(signature, signature + hook)
     path.write_bytes(source)

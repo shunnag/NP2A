@@ -67,16 +67,17 @@ static void load_registers(const uint32_t *r)
 }
 
 #if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
-/* While replaying an exception, reads see the rig's open bus and
+/* While replaying an isolated instruction, reads see the open bus and
  * writes are absorbed. Track count, DX, width and direction, including
  * any premature access before the first failing INS or OUTS element. */
-static unsigned fault_active, io_kind, io_port, io_count;
-int vectors_io(unsigned port, unsigned kind)
+static unsigned fault_active, io_kind, io_port, io_count, io_data;
+int vectors_io(unsigned port, unsigned kind, unsigned data)
 {
 	if (!fault_active) return 0;
 	if (port != io_port || (io_kind && kind != io_kind)) io_kind = 15;
 	else io_kind = kind;
 	io_count++;
+	if (kind & 8) io_data = (io_data ^ data) * 16777619u;
 	return 1;
 }
 
@@ -131,8 +132,13 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 #if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
 		fault_active = extended == 2;
 		io_count = io_kind = 0;
-		io_port = CPU_DX;
-		if (fault_active) CPU_STAT_HLT = 0;
+		io_port = r[20] & 65535;
+		io_data = 2166136261u;
+		if (fault_active) {
+			CPU_STAT_HLT = 0;
+			CPU_EFLAG |= r[9] & I_FLAG;
+			CPU_CR0 = (CPU_CR0 & ~CPU_CR0_TS) | ((r[20] & 0x10000) ? CPU_CR0_TS : 0);
+		}
 #endif
 		for (uint32_t i = 0; i < r[18]; i++) {
 			uint32_t data;
@@ -156,6 +162,15 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 #if defined(NP2A_VECTOR_RAM)
 			if (extended == 2) {
 				clocks = fault_step(); /* vector replaces cycle count */
+				/* The injected HLT can follow a second execution of
+				 * a branch into itself. Only allow the two recorded
+				 * instruction forms, and at most one extra step. */
+				if (clocks == 256 && CPU_CS == r[10] &&
+				    (((r[20] & 0x20000) && CPU_EIP == r[8]) ||
+				     ((r[20] & 0x40000) && CPU_EIP == r[8] + 1))) {
+					clocks = fault_step();
+					break;
+				}
 				/* The rig appends a HLT. When the tested instruction
 				 * ends at FFFF, the subsequent fetch itself faults.
 				 * Only perform that fetch with a proven out-of-limit
@@ -183,6 +198,9 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 			if (++restarts > 65537) return 1;
 		} while (r[17] && CPU_EIP == r[8]);
 
+#if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+		if (fault_active) r[20] = 0;
+#endif
 		if (port_reads != (r[20] >> 16) ||
 		    (port_reads && port_number != ((r[20] >> 8) & 255))) {
 			fprintf(stderr, "Unexpected port read at IP %x\n", r[8]);
@@ -209,10 +227,16 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 			values = 11 * sizeof(uint32_t);
 		}
 #endif
+#if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+		if (fault_active) result[9] |= CPU_FLAG & I_FLAG;
+#endif
 		if (!fwrite(result, values, 1, stdout)) return 1;
 #if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
 		if (fault_active) {
-			uint32_t io = (io_count << 4) | io_kind;
+			uint32_t io[] = {
+				(io_count << 4) | io_kind, io_data,
+				!!CPU_STAT_HLT | ((CPU_CR0 & CPU_CR0_TS) ? 2u : 0u)
+			};
 			fault_active = 0;
 			if (!fwrite(&io, sizeof(io), 1, stdout)) return 1;
 		}
