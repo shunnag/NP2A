@@ -60,7 +60,12 @@ def test_build(tree, label):
                 verify("Scripts/test-rs-" + script, *options.get(script, []))
         return
     verify("Scripts/patch-upstream", "--check")
-    if label in ("ide-byte", "pcmp"):
+    diagnostics = {
+        "ide-byte": ("BIOSBYTE",), "pcmp": ("TEXTBASE",),
+        "ia32-fixes": ("ENTERPAGE", "ENTERWORD"),
+        "task": ("TASKMAP", "VMGATE", "TASK16", "VME"),
+    }
+    if label in diagnostics:
         # The stable driver predates NP2A_TEST_CPU. Only the temporary
         # harness selects a preset through the existing public C API.
         bench = runpy.run_path(str(tree / "Scripts/benchmark-core"))
@@ -84,8 +89,8 @@ def test_build(tree, label):
         binary = bench["build"](tree.parent / "legacy", False, False, harness)
         if label == "pcmp":
             verify("Scripts/test-rs-pcmp")
-        verify(str(ROOT / "Scripts/test-rs-cpu"), "--binary", str(binary), "--case",
-               "BIOSBYTE" if label == "ide-byte" else "TEXTBASE")
+        cases = [arg for case in diagnostics[label] for arg in ("--case", case)]
+        verify(str(ROOT / "Scripts/test-rs-cpu"), "--binary", str(binary), "--reference", *cases)
     # A correctly regenerated file alone does not prove that the fix
     # builds in isolation: a later patch may have provided a dependency.
     if label in X["FIXES"]:

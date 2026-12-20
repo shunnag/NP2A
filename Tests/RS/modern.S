@@ -52,7 +52,14 @@ start:
     mov edi, 0xbad00001
     xor eax, eax
     cpuid
-#if defined(TEXTBASE)
+#if defined(ENTERWORD)
+#define ENTERPAGE
+#endif
+#if defined(TASKMAP) || defined(VMGATE) || defined(TASK16) || defined(ENTERPAGE) || defined(VME)
+#define TASK_TEST
+    cmp eax, 1
+    jb failed
+#elif defined(TEXTBASE)
     mov eax, 1
     cpuid
     test ecx, 0x100000
@@ -85,6 +92,8 @@ start:
 #include "cold.inc"
 #elif defined(REGIONS) || defined(PGREGIONS)
 #include "region.inc"
+#elif defined(TASK_TEST)
+#include "task.inc"
 #elif defined(PORTS)
 #include "ports.inc"
 #elif defined(TIMESTAMPS)

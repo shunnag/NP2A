@@ -51,6 +51,11 @@ static bool enter(const RSOp *o, unsigned w, unsigned sw)
 {
     unsigned level = o->extra, count = level + 1;
     uint32_t sp = (rs_get(RS_SP, sw) - count * w) & rs_mask(sw);
+    // ENTER checks the last address for write permission even when
+    // the local area stays untouched. A cold or split translation
+    // must perform the ordered pushes and fault on the slow path.
+    if (CPU_STAT_PAGING && !stack_span((sp - o->imm) & rs_mask(sw), sw, w, true))
+        return false;
     uint8_t *p = stack_span(sp, sw, count * w, true);
     if (!p) return false;
     const uint8_t *chain = NULL;

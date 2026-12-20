@@ -90,6 +90,11 @@
 | [0081](0081-rs-real-operands.patch) | RSで実モードのデータ・スタック用セグメント上限を検査 | Respect cached real-mode operand limits in the RS CPU profile |
 | [0082](0082-rs-unreal-data-limits.patch) | HimemX が設定した実モードの拡張メモリ用セグメント上限を RS で維持 | Preserve the cached real-mode data limit across selector loads for HimemX |
 | [0083](0083-ia32-sse42-text.patch) | SSE4.2の4種類の文字列比較で有効長、最上位の位置、XMM0への出力、フラグを修正 | Compare packed strings with correct lengths, index, mask and flags |
+| [0084](0084-ia32-live-task-maps.patch) | タスクを切り替えずにI/O許可表の位置を変更した場合も、現在のTSSに従ってポートとV86割り込みを処理 | Read the current TSS offsets for port access and V86 interrupts |
+| [0085](0085-ia32-v86-word-gate.patch) | 仮想8086モードから16ビット割り込みゲートを通るときの9ワードを保存 | Save the nine-word frame on virtual-8086 interrupts through a 16-bit gate |
+| [0086](0086-ia32-smsw-register.patch) | 32ビットレジスタへのSMSWはCR0全体を返し、メモリには16ビットだけ書き込む | Return all of CR0 for SMSW r32 and retain word-sized memory writes |
+| [0087](0087-ia32-286-task-registers.patch) | 286形式のタスクを読み込む際の汎用レジスタ上位をFFFFhに統一 | Fill the high halves of the eight general registers on a 286 task load |
+| [0088](0088-ia32-enter-final-stack.patch) | ENTERで確保後のスタック位置への書き込み権限を調べ、例外時にはフレームポインタを維持 | Probe the final stack pointer before committing the ENTER frame pointer |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

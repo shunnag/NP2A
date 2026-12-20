@@ -576,22 +576,30 @@ interrupt_intr_or_trap(const descriptor_t *gsdp, int intrtype, int errorp, int e
 		load_cs(cs_sel.selector, &cs_sel.desc, cs_sel.desc.dpl);
 		CPU_EIP = new_ip;
 
-		if (is32bit) {
-			if (CPU_STAT_VM86) {
+		if (CPU_STAT_VM86) {
+			/* The IDT gate selects the width of all nine saved values. */
+			if (is32bit) {
 				PUSH0_32(CPU_GS);
 				PUSH0_32(CPU_FS);
 				PUSH0_32(CPU_DS);
 				PUSH0_32(CPU_ES);
-
-				LOAD_SEGREG(CPU_GS_INDEX, 0);
-				CPU_STAT_SREG(CPU_GS_INDEX).valid = 0;
-				LOAD_SEGREG(CPU_FS_INDEX, 0);
-				CPU_STAT_SREG(CPU_FS_INDEX).valid = 0;
-				LOAD_SEGREG(CPU_DS_INDEX, 0);
-				CPU_STAT_SREG(CPU_DS_INDEX).valid = 0;
-				LOAD_SEGREG(CPU_ES_INDEX, 0);
-				CPU_STAT_SREG(CPU_ES_INDEX).valid = 0;
+			} else {
+				PUSH0_16(CPU_GS);
+				PUSH0_16(CPU_FS);
+				PUSH0_16(CPU_DS);
+				PUSH0_16(CPU_ES);
 			}
+
+			LOAD_SEGREG(CPU_GS_INDEX, 0);
+			CPU_STAT_SREG(CPU_GS_INDEX).valid = 0;
+			LOAD_SEGREG(CPU_FS_INDEX, 0);
+			CPU_STAT_SREG(CPU_FS_INDEX).valid = 0;
+			LOAD_SEGREG(CPU_DS_INDEX, 0);
+			CPU_STAT_SREG(CPU_DS_INDEX).valid = 0;
+			LOAD_SEGREG(CPU_ES_INDEX, 0);
+			CPU_STAT_SREG(CPU_ES_INDEX).valid = 0;
+		}
+		if (is32bit) {
 			PUSH0_32(old_ss);
 			PUSH0_32(old_sp);
 			PUSH0_32(old_flags);
@@ -601,9 +609,6 @@ interrupt_intr_or_trap(const descriptor_t *gsdp, int intrtype, int errorp, int e
 				PUSH0_32(error_code);
 			}
 		} else {
-			if (CPU_STAT_VM86) {
-				ia32_panic("interrupt: 16bit gate && VM86");
-			}
 			PUSH0_16(old_ss);
 			PUSH0_16(old_sp);
 			PUSH0_16(old_flags);

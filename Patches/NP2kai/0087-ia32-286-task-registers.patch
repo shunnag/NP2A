@@ -1,0 +1,22 @@
+Subject: ia32: model the high halves of registers on a 286 task load
+Upstream-Status: not reported
+
+Why: During the 386 to 286 transition at test386.asm POST 22h, SP is
+1122h. The new task checks for FFFF1122h in ESP and the same upper
+word in the other seven GPRs. Intel specifies that these bits are
+not preserved. This selects the convention also modelled by Bochs.
+
+What: Fill only the unrepresented high halves of 16-bit task GPRs.
+Leave the transferred words, IP, FLAGS, CR3 and 32-bit tasks alone.
+
+--- a/i386c/ia32/task.c
++++ b/i386c/ia32/task.c
+@@ -269,7 +269,7 @@
+ 		eip = cpu_kmemoryread_w(task_base + 14);
+ 		new_flags = cpu_kmemoryread_w(task_base + 16);
+ 		for (i = 0; i < CPU_REG_NUM; i++) {
+-			regs[i] = cpu_kmemoryread_w(task_base + 18 + i * 2);
++			regs[i] = 0xffff0000u | cpu_kmemoryread_w(task_base + 18 + i * 2);
+ 		}
+ 		for (i = 0; i < CPU_SEGREG286_NUM; i++) {
+ 			sreg[i] = cpu_kmemoryread_w(task_base + 34 + i * 2);

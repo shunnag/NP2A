@@ -489,7 +489,7 @@ SMSW_Ew(UINT32 op)
 	if (op >= 0xc0) {
 		CPU_WORKCLOCK(2);
 		if (CPU_INST_OP32) {
-			*(CPU_REG32_B20(op)) = (UINT16)CPU_CR0;
+			*(CPU_REG32_B20(op)) = CPU_CR0;
 		} else {
 			*(CPU_REG16_B20(op)) = (UINT16)CPU_CR0;
 		}

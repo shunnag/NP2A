@@ -89,13 +89,7 @@ vme_int_redirect_allowed(UINT vect)
 	if (!(CPU_CR4 & CPU_CR4_VME)) {
 		return FALSE;
 	}
-	if (CPU_TR_DESC.type != CPU_SYSDESC_TYPE_TSS_BUSY_32) {
-		return FALSE;
-	}
-	if (CPU_STAT_IOLIMIT == 0) {
-		return FALSE;
-	}
-	if (CPU_STAT_IOADDR < CPU_TR_BASE) {
+	if (CPU_TR_DESC.type != CPU_SYSDESC_TYPE_TSS_BUSY_32 || CPU_TR_LIMIT < 103) {
 		return FALSE;
 	}
 
@@ -105,13 +99,16 @@ vme_int_redirect_allowed(UINT vect)
 	 * A clear bit means emulate the software interrupt in VM86; a set bit
 	 * means trap to the VM86 monitor with #GP(0).
 	 */
-	iobase = CPU_STAT_IOADDR - CPU_TR_BASE;
+	iobase = cpu_kmemoryread_w(CPU_TR_BASE + 102);
 	if (iobase < 32) {
 		return FALSE;
 	}
-	redir_base = CPU_STAT_IOADDR - 32;
+	redir_base = iobase - 32;
 	off = vect >> 3;
-	map = cpu_lmemoryread(redir_base + off, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+	if (redir_base + off > CPU_TR_LIMIT) {
+		return FALSE;
+	}
+	map = cpu_kmemoryread(CPU_TR_BASE + redir_base + off);
 
 	return (map & (1 << (vect & 7))) == 0;
 }
@@ -1608,9 +1605,9 @@ ENTER16_IwIb(void)
 
 	CPU_SET_PREV_ESP();
 	PUSH0_16(CPU_BP);
+	new_bp = CPU_SP;
 	if (level == 0) {			/* enter level=0 */
 		CPU_WORKCLOCK(11);
-		CPU_BP = CPU_SP;
 		if (!CPU_STAT_SS32) {
 			CPU_SP -= dimsize;
 		} else {
@@ -1622,7 +1619,6 @@ ENTER16_IwIb(void)
 			CPU_WORKCLOCK(15);
 			sp = CPU_SP;
 			PUSH0_16(sp);
-			CPU_BP = (UINT16)sp;
 			if (!CPU_STAT_SS32) {
 				CPU_SP -= dimsize;
 			} else {
@@ -1632,7 +1628,6 @@ ENTER16_IwIb(void)
 			CPU_WORKCLOCK(12 + level * 4);
 			if (!CPU_STAT_SS32) {
 				bp = CPU_BP;
-				new_bp = CPU_SP;
 				while (level--) {
 					bp = (UINT16)(bp - 2);
 					CPU_SP -= 2;
@@ -1640,11 +1635,9 @@ ENTER16_IwIb(void)
 					cpu_vmemorywrite_w(CPU_SS_INDEX, CPU_SP, (UINT16)val);
 				}
 				REGPUSH0(new_bp);
-				CPU_BP = new_bp;
 				CPU_SP -= dimsize;
 			} else {
 				bp = CPU_EBP;
-				new_bp = CPU_SP;
 				while (level--) {
 					bp -= 2;
 					CPU_ESP -= 2;
@@ -1652,11 +1645,19 @@ ENTER16_IwIb(void)
 					cpu_vmemorywrite_w(CPU_SS_INDEX, CPU_ESP, (UINT16)val);
 				}
 				REGPUSH0_16_32(new_bp);
-				CPU_BP = new_bp;
 				CPU_ESP -= dimsize;
 			}
 		}
 	}
+	/* A fault here restores SP via CPU_PREV_ESP. Keep BP intact until
+	   every stack access succeeds, including the final write probe. */
+	if (CPU_STAT_PAGING) {
+		UINT32 addr[2];
+		UINT remain;
+		cpu_vmemorywrite_prepare_w(CPU_SS_INDEX,
+		    CPU_STAT_SS32 ? CPU_ESP : CPU_SP, addr, &remain);
+	}
+	CPU_BP = new_bp;
 	CPU_CLEAR_PREV_ESP();
 }
 
@@ -1675,9 +1676,9 @@ ENTER32_IwIb(void)
 
 	CPU_SET_PREV_ESP();
 	PUSH0_32(CPU_EBP);
+	new_bp = CPU_ESP;
 	if (level == 0) {			/* enter level=0 */
 		CPU_WORKCLOCK(11);
-		CPU_EBP = CPU_ESP;
 		if (!CPU_STAT_SS32) {
 			CPU_SP -= dimsize;
 		} else {
@@ -1689,7 +1690,6 @@ ENTER32_IwIb(void)
 			CPU_WORKCLOCK(15);
 			sp = CPU_ESP;
 			PUSH0_32(sp);
-			CPU_EBP = sp;
 			if (CPU_STAT_SS32) {
 				CPU_ESP -= dimsize;
 			} else {
@@ -1699,7 +1699,6 @@ ENTER32_IwIb(void)
 			CPU_WORKCLOCK(12 + level * 4);
 			if (CPU_STAT_SS32) {
 				bp = CPU_EBP;
-				new_bp = CPU_ESP;
 				while (level--) {
 					bp -= 4;
 					CPU_ESP -= 4;
@@ -1707,11 +1706,9 @@ ENTER32_IwIb(void)
 					cpu_vmemorywrite_d(CPU_SS_INDEX, CPU_ESP, val);
 				}
 				REGPUSH0_32(new_bp);
-				CPU_EBP = new_bp;
 				CPU_ESP -= dimsize;
 			} else {
 				bp = CPU_BP;
-				new_bp = CPU_ESP;
 				while (level--) {
 					bp = (UINT16)(bp - 4);
 					CPU_SP -= 4;
@@ -1719,11 +1716,19 @@ ENTER32_IwIb(void)
 					cpu_vmemorywrite_d(CPU_SS_INDEX, CPU_SP, val);
 				}
 				REGPUSH0_32_16(new_bp);
-				CPU_EBP = new_bp;
 				CPU_SP -= dimsize;
 			}
 		}
 	}
+	/* A fault here restores SP via CPU_PREV_ESP. Keep BP intact until
+	   every stack access succeeds, including the final write probe. */
+	if (CPU_STAT_PAGING) {
+		UINT32 addr[2];
+		UINT remain;
+		cpu_vmemorywrite_prepare_d(CPU_SS_INDEX,
+		    CPU_STAT_SS32 ? CPU_ESP : CPU_SP, addr, &remain);
+	}
+	CPU_EBP = new_bp;
 	CPU_CLEAR_PREV_ESP();
 }
 

@@ -1,0 +1,114 @@
+Subject: ia32: check the final stack pointer before committing ENTER
+Upstream-Status: not reported
+
+Why: ENTER 1,0 from ESP=1004h can push the old EBP successfully,
+yet put the final ESP on a different page. The 386 paging diagnostic
+test386.asm POST 1Ah expects a write #PF at the new stack location.
+
+What: Use the existing split write preparation without a bus commit.
+Delay updating the frame pointer until the last possible fault. The
+usual stack rollback restores the starting SP on a fault. Leave real
+mode, the order of overlapping pushes, and cycle counts unchanged.
+
+--- a/i386c/ia32/instructions/ctrl_trans.c
++++ b/i386c/ia32/instructions/ctrl_trans.c
+@@ -1606,7 +1606,7 @@
+ 	CPU_SET_PREV_ESP();
+ 	PUSH0_16(CPU_BP);
++	new_bp = CPU_SP;
+ 	if (level == 0) {			/* enter level=0 */
+ 		CPU_WORKCLOCK(11);
+-		CPU_BP = CPU_SP;
+ 		if (!CPU_STAT_SS32) {
+ 			CPU_SP -= dimsize;
+@@ -1620,5 +1620,4 @@
+ 			sp = CPU_SP;
+ 			PUSH0_16(sp);
+-			CPU_BP = (UINT16)sp;
+ 			if (!CPU_STAT_SS32) {
+ 				CPU_SP -= dimsize;
+@@ -1630,5 +1629,4 @@
+ 			if (!CPU_STAT_SS32) {
+ 				bp = CPU_BP;
+-				new_bp = CPU_SP;
+ 				while (level--) {
+ 					bp = (UINT16)(bp - 2);
+@@ -1638,9 +1636,7 @@
+ 				}
+ 				REGPUSH0(new_bp);
+-				CPU_BP = new_bp;
+ 				CPU_SP -= dimsize;
+ 			} else {
+ 				bp = CPU_EBP;
+-				new_bp = CPU_SP;
+ 				while (level--) {
+ 					bp -= 2;
+@@ -1650,9 +1646,17 @@
+ 				}
+ 				REGPUSH0_16_32(new_bp);
+-				CPU_BP = new_bp;
+ 				CPU_ESP -= dimsize;
+ 			}
+ 		}
+ 	}
++	/* A fault here restores SP via CPU_PREV_ESP. Keep BP intact until
++	   every stack access succeeds, including the final write probe. */
++	if (CPU_STAT_PAGING) {
++		UINT32 addr[2];
++		UINT remain;
++		cpu_vmemorywrite_prepare_w(CPU_SS_INDEX,
++		    CPU_STAT_SS32 ? CPU_ESP : CPU_SP, addr, &remain);
++	}
++	CPU_BP = new_bp;
+ 	CPU_CLEAR_PREV_ESP();
+ }
+@@ -1673,7 +1677,7 @@
+ 	CPU_SET_PREV_ESP();
+ 	PUSH0_32(CPU_EBP);
++	new_bp = CPU_ESP;
+ 	if (level == 0) {			/* enter level=0 */
+ 		CPU_WORKCLOCK(11);
+-		CPU_EBP = CPU_ESP;
+ 		if (!CPU_STAT_SS32) {
+ 			CPU_SP -= dimsize;
+@@ -1687,5 +1691,4 @@
+ 			sp = CPU_ESP;
+ 			PUSH0_32(sp);
+-			CPU_EBP = sp;
+ 			if (CPU_STAT_SS32) {
+ 				CPU_ESP -= dimsize;
+@@ -1697,5 +1700,4 @@
+ 			if (CPU_STAT_SS32) {
+ 				bp = CPU_EBP;
+-				new_bp = CPU_ESP;
+ 				while (level--) {
+ 					bp -= 4;
+@@ -1705,9 +1707,7 @@
+ 				}
+ 				REGPUSH0_32(new_bp);
+-				CPU_EBP = new_bp;
+ 				CPU_ESP -= dimsize;
+ 			} else {
+ 				bp = CPU_BP;
+-				new_bp = CPU_ESP;
+ 				while (level--) {
+ 					bp = (UINT16)(bp - 4);
+@@ -1717,9 +1717,17 @@
+ 				}
+ 				REGPUSH0_32_16(new_bp);
+-				CPU_EBP = new_bp;
+ 				CPU_SP -= dimsize;
+ 			}
+ 		}
+ 	}
++	/* A fault here restores SP via CPU_PREV_ESP. Keep BP intact until
++	   every stack access succeeds, including the final write probe. */
++	if (CPU_STAT_PAGING) {
++		UINT32 addr[2];
++		UINT remain;
++		cpu_vmemorywrite_prepare_d(CPU_SS_INDEX,
++		    CPU_STAT_SS32 ? CPU_ESP : CPU_SP, addr, &remain);
++	}
++	CPU_EBP = new_bp;
+ 	CPU_CLEAR_PREV_ESP();
+ }

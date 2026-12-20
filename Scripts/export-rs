@@ -14,10 +14,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "5e0a191d63ecf1c2509d573658003520283ba30e"
-FIXES = {"simd-fixes": (50, 51, 52), "ia32-fixes": (53, 54, 55, 67), "timer": (60,),
+FIXES = {"simd-fixes": (50, 51, 52), "ia32-fixes": (53, 54, 55, 67, 88), "timer": (60,),
          "ram-page": (68,), "clock-products": (70,), "audio-clock": (71,),
          "long-waits": (72,), "clock-range": (73,), "mxcsr": (74,),
-         "simd-fault": (77,), "egc-fill": (78,), "ide-byte": (80,), "pcmp": (83,)}
+         "simd-fault": (77,), "egc-fill": (78,), "ide-byte": (80,), "pcmp": (83,),
+         "task": (84, 85, 86, 87)}
 # Standalone components do not require the SwiftPM build. The floating
 # experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {
