@@ -160,7 +160,10 @@ exec_1step(void)
 #if defined(DEBUG)
 		cpu_debug_rep_cont = 0;
 #endif
+		const int restore = CPU_TRAP && (op == 0x9d || op == 0xcf);
 		(*insttable_1byte[CPU_INST_OP32][op])();
+		if (restore && !CPU_TRAP)
+			CPU_STAT_BP_EVENT |= CPU_STAT_BP_EVENT_STEP;
 		return;
 	}
 
@@ -184,7 +187,7 @@ exec_1step(void)
 #endif
 						break;
 					}
-					if (CPU_REMCLOCK <= 0) {
+					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
 						CPU_EIP = CPU_PREV_EIP;
 						break;
 					}
@@ -199,7 +202,7 @@ exec_1step(void)
 #endif
 						break;
 					}
-					if (CPU_REMCLOCK <= 0) {
+					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
 						CPU_EIP = CPU_PREV_EIP;
 						break;
 					}
@@ -214,7 +217,7 @@ exec_1step(void)
 #endif
 						break;
 					}
-					if (CPU_REMCLOCK <= 0) {
+					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
 						CPU_EIP = CPU_PREV_EIP;
 						break;
 					}
@@ -233,7 +236,7 @@ exec_1step(void)
 #endif
 						break;
 					}
-					if (CPU_REMCLOCK <= 0) {
+					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
 						CPU_EIP = CPU_PREV_EIP;
 						break;
 					}
@@ -248,7 +251,7 @@ exec_1step(void)
 #endif
 						break;
 					}
-					if (CPU_REMCLOCK <= 0) {
+					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
 						CPU_EIP = CPU_PREV_EIP;
 						break;
 					}
@@ -263,7 +266,7 @@ exec_1step(void)
 #endif
 						break;
 					}
-					if (CPU_REMCLOCK <= 0) {
+					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
 						CPU_EIP = CPU_PREV_EIP;
 						break;
 					}

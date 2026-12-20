@@ -162,6 +162,21 @@ ia32a20enable(BOOL enable)
 	}
 }
 
+/* Sample TF before dispatch. A handler may re-arm it with IRET
+ * inside this loop. POPF and IRET that clear TF still retire under
+ * the old value. An INT entering its handler does not. */
+static void
+np2a_debug_step(void)
+{
+	const int armed = CPU_TRAP;
+	exec_1step();
+	if (armed && (CPU_TRAP || (CPU_STAT_BP_EVENT & CPU_STAT_BP_EVENT_STEP))) {
+		CPU_STAT_BP_EVENT &= ~CPU_STAT_BP_EVENT_STEP;
+		CPU_DR6 |= CPU_DR6_BS;
+		INTERRUPT(1, INTR_TYPE_EXCEPTION);
+	}
+}
+
 //#pragma optimize("", off)
 void
 ia32(void)
@@ -191,11 +206,7 @@ ia32(void)
 			exec_allstep();
 		} else {
 			do {
-				exec_1step();
-				if (CPU_TRAP) {
-					CPU_DR6 |= CPU_DR6_BS;
-					INTERRUPT(1, INTR_TYPE_EXCEPTION);
-				}
+				np2a_debug_step();
 			} while (CPU_REMCLOCK > 0);
 		}
 		return;
@@ -210,11 +221,7 @@ ia32(void)
 		} while (CPU_REMCLOCK > 0);
 	}else{
 		do {
-			exec_1step();
-			if (CPU_TRAP) {
-				CPU_DR6 |= CPU_DR6_BS;
-				INTERRUPT(1, INTR_TYPE_EXCEPTION);
-			}
+			np2a_debug_step();
 			dmax86();
 		} while (CPU_REMCLOCK > 0);
 	}
@@ -242,11 +249,7 @@ ia32_step(void)
 	}
 
 	do {
-		exec_1step();
-		if (CPU_TRAP) {
-			CPU_DR6 |= CPU_DR6_BS;
-			INTERRUPT(1, INTR_TYPE_EXCEPTION);
-		}
+		np2a_debug_step();
 		if (dmac.working) {
 			dmax86();
 		}

@@ -220,7 +220,6 @@ static inline bool rs_can_set_if(void)
 static inline void rs_set_if(bool on)
 {
     CPU_FLAG = (CPU_FLAG & ~I_FLAG) | (on ? I_FLAG : 0);
-    CPU_TRAP = on && (CPU_FLAG & T_FLAG);
 }
 
 bool rs_x87(const RSOp *, uint32_t pc);

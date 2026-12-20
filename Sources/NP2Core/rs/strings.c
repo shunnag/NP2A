@@ -97,6 +97,7 @@ void rs_string(unsigned opcode, bool step)
         CPU_WORKCLOCK(5);
         if (!count) return;
     }
+    const bool trace = step && CPU_TRAP;
     bool retried = false;
     unsigned seg = DS_FIX;
     if (source) CPU_INST_SEGREG_INDEX = seg;
@@ -123,7 +124,7 @@ void rs_string(unsigned opcode, bool step)
             done = mem_rep_write(ES_BASE + di, CPU_STAT_SREGBASE(seg) + si,
                                  n, w, CPU_EAX, move);
         }
-        if (write && repeat) {
+        if (write && repeat && !trace) {
             // One scalar element can prime the protected-mode page cache
             // or finish a crossing. Retry once before staying on the bus.
             if (!done && (retried || reverse || !CPU_STAT_PM || step || count < 4)) {
@@ -179,7 +180,7 @@ void rs_string(unsigned opcode, bool step)
         count -= done;
         rs_put(RS_CX, aw, count);
         if (!count || (compare && !!(CPU_FLAGL & RS_ZF) != equal)) return;
-        if (CPU_REMCLOCK <= 0) {
+        if (trace || CPU_REMCLOCK <= 0) {
             CPU_EIP = CPU_PREV_EIP;
             return;
         }

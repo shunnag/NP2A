@@ -123,6 +123,7 @@ static void bounds(void)
 static RSShadow service(const RSOp *op, bool step)
 {
     unsigned b = op->opcode;
+    const bool restore = step && CPU_TRAP && (b == 0x9d || b == 0xcf);
     RSShadow after = RS_NO_SHADOW;
     rs_set_context(op, false);
     if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
@@ -171,6 +172,7 @@ static RSShadow service(const RSOp *op, bool step)
         insttable_1byte[CPU_INST_OP32][b]();
     }
     if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
+    if (restore && !CPU_TRAP) CPU_STAT_BP_EVENT |= CPU_STAT_BP_EVENT_STEP;
     return after;
 }
 

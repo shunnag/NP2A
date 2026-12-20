@@ -18,7 +18,8 @@ FIXES = {"simd-fixes": (50, 51, 52, 94), "ia32-fixes": (53, 54, 55, 67, 88), "ti
          "ram-page": (68,), "clock-products": (70,), "audio-clock": (71,),
          "long-waits": (72,), "clock-range": (73,), "mxcsr": (74,),
          "simd-fault": (77,), "egc-fill": (78,), "ide-byte": (80,), "pcmp": (83,),
-         "task": (84, 85, 86, 87), "system": (91, 92), "sse41": (50, 93)}
+         "task": (84, 85, 86, 87), "system": (91, 92), "sse41": (50, 93),
+         "step": (95,)}
 # Standalone components do not require the SwiftPM build. The floating
 # experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {

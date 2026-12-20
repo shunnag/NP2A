@@ -1,0 +1,131 @@
+Subject: ia32: sample TF before dispatch and trace every repeated element
+Upstream-Status: candidate
+
+What: Keep the TF sample separate from IF. Deliver one trap when POPF
+or IRET clears an armed flag, none for the instruction that first sets
+it. Mark a completed flags restore after all possible faults. Restart
+REP at its prefix only when another element is still required.
+
+Why: Returning from INT 1 with TF still set stopped at the same IP twice.
+CLI could then silence the debugger. See Intel SDM Vol. 3B, single-step
+exception condition. Tests/RS/trace-step.S checks IP and CX through
+MOV/POP SS, STI, CLI, REP MOVS/CMPS/STOS/INS/OUTS and both flag returns.
+
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -161,5 +161,8 @@
+ 		cpu_debug_rep_cont = 0;
+ #endif
++		const int restore = CPU_TRAP && (op == 0x9d || op == 0xcf);
+ 		(*insttable_1byte[CPU_INST_OP32][op])();
++		if (restore && !CPU_TRAP)
++			CPU_STAT_BP_EVENT |= CPU_STAT_BP_EVENT_STEP;
+ 		return;
+ 	}
+@@ -185,5 +188,5 @@
+ 						break;
+ 					}
+-					if (CPU_REMCLOCK <= 0) {
++					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
+ 						CPU_EIP = CPU_PREV_EIP;
+ 						break;
+@@ -200,5 +203,5 @@
+ 						break;
+ 					}
+-					if (CPU_REMCLOCK <= 0) {
++					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
+ 						CPU_EIP = CPU_PREV_EIP;
+ 						break;
+@@ -215,5 +218,5 @@
+ 						break;
+ 					}
+-					if (CPU_REMCLOCK <= 0) {
++					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
+ 						CPU_EIP = CPU_PREV_EIP;
+ 						break;
+@@ -234,5 +237,5 @@
+ 						break;
+ 					}
+-					if (CPU_REMCLOCK <= 0) {
++					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
+ 						CPU_EIP = CPU_PREV_EIP;
+ 						break;
+@@ -249,5 +252,5 @@
+ 						break;
+ 					}
+-					if (CPU_REMCLOCK <= 0) {
++					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
+ 						CPU_EIP = CPU_PREV_EIP;
+ 						break;
+@@ -264,5 +267,5 @@
+ 						break;
+ 					}
+-					if (CPU_REMCLOCK <= 0) {
++					if (CPU_TRAP || CPU_REMCLOCK <= 0) {
+ 						CPU_EIP = CPU_PREV_EIP;
+ 						break;
+--- a/i386c/ia32/instructions/flag_ctrl.c
++++ b/i386c/ia32/instructions/flag_ctrl.c
+@@ -301,10 +301,7 @@
+ 	}
+ 	CPU_FLAG |= I_FLAG;
+-	CPU_TRAP = (CPU_FLAG & (T_FLAG)) == (T_FLAG);
++	/* STI defers maskable interrupts only, not the debug trap. */
++	if (CPU_TRAP) return;
+ 	exec_1step();
+-	if (CPU_TRAP) {
+-		CPU_DR6 |= CPU_DR6_BS;
+-		INTERRUPT(1, INTR_TYPE_EXCEPTION);
+-	}
+ 	IRQCHECKTERM();
+ }
+@@ -345,4 +342,3 @@
+ 	}
+ 	CPU_FLAG &= ~I_FLAG;
+-	CPU_TRAP = 0;
+-}
++}
+--- a/i386c/ia32/interface.c
++++ b/i386c/ia32/interface.c
+@@ -163,4 +163,19 @@
+ }
+ 
++/* Sample TF before dispatch. A handler may re-arm it with IRET
++ * inside this loop. POPF and IRET that clear TF still retire under
++ * the old value. An INT entering its handler does not. */
++static void
++np2a_debug_step(void)
++{
++	const int armed = CPU_TRAP;
++	exec_1step();
++	if (armed && (CPU_TRAP || (CPU_STAT_BP_EVENT & CPU_STAT_BP_EVENT_STEP))) {
++		CPU_STAT_BP_EVENT &= ~CPU_STAT_BP_EVENT_STEP;
++		CPU_DR6 |= CPU_DR6_BS;
++		INTERRUPT(1, INTR_TYPE_EXCEPTION);
++	}
++}
++
+ //#pragma optimize("", off)
+ void
+@@ -211,9 +226,5 @@
+ 	}else{
+ 		do {
+-			exec_1step();
+-			if (CPU_TRAP) {
+-				CPU_DR6 |= CPU_DR6_BS;
+-				INTERRUPT(1, INTR_TYPE_EXCEPTION);
+-			}
++			np2a_debug_step();
+ 			dmax86();
+ 		} while (CPU_REMCLOCK > 0);
+@@ -243,9 +254,5 @@
+ 
+ 	do {
+-		exec_1step();
+-		if (CPU_TRAP) {
+-			CPU_DR6 |= CPU_DR6_BS;
+-			INTERRUPT(1, INTR_TYPE_EXCEPTION);
+-		}
++		np2a_debug_step();
+ 		if (dmac.working) {
+ 			dmax86();

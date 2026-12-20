@@ -101,6 +101,8 @@
 | [0092](0092-ia32-test-registers.patch) | 80386・i486のテストレジスタを独立した診断用メモリに接続 | Isolated diagnostic registers for 386/486, invalid opcode on later models |
 | [0093](0093-ia32-media-operands.patch) | SSE4.1の転送幅・レジスタ重複・PTEST・MPSADBWの演算を修正 | Use sized SSE4.1 operands, read before widening, and compute both PTEST flags and all byte differences |
 | [0094](0094-ia32-palignr.patch) | PALIGNRでMMX／XMMの元の値を連結し、指定バイト数だけ右シフト | Select a byte window from the original MMX or XMM operands and zero-pad large PALIGNR counts |
+| [0095](0095-ia32-single-step.patch) | 命令開始時のTFでシングルステップを判定し、割り込み許可と繰り返し命令を区別 | Sample TF before dispatch and deliver one step per REP element |
+| [0096](0096-rs-ap-single-step.patch) | 追加CPUでも同じ位置でシングルステップを処理 | Use the same debug step on each RS application processor |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

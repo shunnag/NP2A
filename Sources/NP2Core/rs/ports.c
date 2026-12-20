@@ -49,7 +49,7 @@ static void io_string(unsigned b, unsigned w)
         rs_put(cursor, aw, (CPU_FLAG & D_FLAG) ? addr - w : addr + w);
         if (!repeat) return;
         rs_put(RS_CX, aw, --left);
-        if (left && CPU_REMCLOCK <= 0) {
+        if (left && (CPU_TRAP || CPU_REMCLOCK <= 0)) {
             CPU_EIP = CPU_PREV_EIP;
             return;
         }

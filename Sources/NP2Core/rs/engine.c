@@ -483,12 +483,14 @@ static RSShadow execute_block(bool step)
             if (enabled) IRQCHECKTERM();
             if (status == NEW_SS) return RS_AFTER_SS;
             if (status == ENABLE) return RS_AFTER_STI;
+            const bool restore = step && CPU_TRAP && (status == IRETURN || status == RESTORE);
             if (status == IRETURN) {
                 uint32_t bits = CPU_STAT_PM ? RF_FLAG : IOPL_FLAG | (op->width == 4 ? RF_FLAG : 0);
                 set_eflags(run.restore, I_FLAG | bits);
                 IRQCHECKTERM();
             }
             if (status == RESTORE) rs_finish_popf(op->width, run.restore);
+            if (restore && !CPU_TRAP) CPU_STAT_BP_EVENT |= CPU_STAT_BP_EVENT_STEP;
             if (status == DIVIDE) { EXCEPTION(DE_EXCEPTION, 0); }
             if (status == PROTECTION) { EXCEPTION(GP_EXCEPTION, 0); }
         }
@@ -509,21 +511,24 @@ static void follow_shadow(RSShadow after)
         enabled |= after == RS_AFTER_STI;
         after = execute_block(true);
     } while (after != RS_NO_SHADOW && --left);
-    if (enabled || after == RS_AFTER_STI) {
-        if (CPU_TRAP) {
-            CPU_DR6 |= CPU_DR6_BS;
-            INTERRUPT(1, INTR_TYPE_EXCEPTION);
-        }
-        IRQCHECKTERM();
-    }
+    // A successor setting TF does not itself earn a debug trap.
+    if (enabled || after == RS_AFTER_STI) IRQCHECKTERM();
 }
 
 // NP2kai's external interrupt, DMA, single-step and instruction-shadow
 // interfaces use these entry names. No copy of its cpu.c is linked.
 void exec_1step(void)
 {
+    bool armed = CPU_TRAP;
     RSShadow after = execute_block(true);
-    if (after != RS_NO_SHADOW) follow_shadow(after);
+    if (after == RS_NO_SHADOW) return;
+    // STI only blocks external maskable interrupts. Loading SS defers
+    // a debug trap as well. The board reports it after the successor.
+    if (armed) {
+        if (after == RS_AFTER_SS) (void)execute_block(true);
+        return;
+    }
+    follow_shadow(after);
 }
 
 void exec_allstep(void)
