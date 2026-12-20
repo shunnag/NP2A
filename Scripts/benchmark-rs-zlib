@@ -112,6 +112,8 @@ def compare(tmp, args, paths, name, disk, rom, expected):
         for mode in list(paths)[::1 if i % 2 == 0 else -1]:
             if mode == "qemu-tcg":
                 ns, words = WORK["run_tcg"](rom, len(expected))
+            elif mode.startswith("dx-"):
+                ns, words = WORK["run_dosbox"](paths[mode], mode, disk, args.groups, len(expected))
             else:
                 base = tmp / f"{name}-{i}-{mode}"
                 base.mkdir()
@@ -124,8 +126,10 @@ def compare(tmp, args, paths, name, disk, rom, expected):
             times[mode].append(ns / 1e6)
     for mode, samples in times.items():
         ms = median(samples)
-        count = "-" if mode == "qemu-tcg" else frames
-        print(f"{name:9} {mode:9} {count:>7} {ms:10.3f} ms {median(times['np2a']) / ms:8.3f}x", flush=True)
+        same_clock = mode != "qemu-tcg" and not mode.startswith("dx-")
+        count = frames if same_clock else "-"
+        speed = f"{median(times['np2a']) / ms:.3f}x" if same_clock else "n/a"
+        print(f"{name:9} {mode:9} {count:>7} {ms:10.3f} ms {speed:>9}", flush=True)
         if args.show_samples:
             print("  ms:", " ".join(f"{v:.3f}" for v in samples), flush=True)
 
@@ -145,13 +149,14 @@ def main():
     p.add_argument("--binary", type=Path)
     p.add_argument("--baseline", type=Path)
     p.add_argument("--qemu", action="store_true")
+    p.add_argument("--dosbox-x", type=Path, help="local PC-98 binary built with Tests/RS/Work/dosbox.py")
     p.add_argument("--write-disks", type=Path, help="export a new folder of boot disks and exit")
     p.add_argument("--show-samples", action="store_true")
     args = p.parse_args()
     if not 1 <= args.groups <= 512 or not 1 <= args.repeat <= 100:
         p.error("use 1..512 groups and 1..100 repetitions")
-    if args.write_disks and (args.write_disks.exists() or args.qemu):
-        p.error("choose a new output directory and omit --qemu to export PC-98 disks")
+    if args.write_disks and (args.write_disks.exists() or args.qemu or args.dosbox_x):
+        p.error("choose a new directory and omit --qemu and --dosbox-x to export disks")
     if args.qemu and not shutil.which("qemu-system-i386"):
         p.error("--qemu requires qemu-system-i386")
     with tempfile.TemporaryDirectory(prefix="np2a-rs-zlib-") as work:
@@ -183,6 +188,9 @@ def main():
         if args.qemu:
             paths["qemu-tcg"] = None
             print(subprocess.check_output(["qemu-system-i386", "--version"], text=True).splitlines()[0])
+        if args.dosbox_x:
+            paths["dx-normal"] = paths["dx-dynrec"] = args.dosbox_x
+            print("DOSBox-X 2026.12.01, PC-98, Pentium 4, fixed 100000 cycles, turbo")
         print("work      backend    frames   median_ms      vs NP2A")
         for name, case in cases.items():
             compare(tmp, args, paths, name, *case)

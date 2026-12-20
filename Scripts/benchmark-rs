@@ -20,6 +20,10 @@ BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 CASES = ("integer", "ram", "branch", "pixels", "shuffle", "floating")
 
 
+def run_dosbox(binary, mode, disk, groups, count):
+    return runpy.run_path(str(WORK / "dosbox.py"))["run"](binary, mode, disk, groups, count)
+
+
 def compile_reference(tmp, name=None):
     output = tmp / (name or "reference")
     cmd = ["xcrun", "clang", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "reference.c"]
@@ -97,6 +101,9 @@ def compare(tmp, paths, name, groups, multiplier, repeat, samples, host, qemu):
                 or exe.read_bytes().count(body) != 1):
             raise SystemExit(f"Machine code differs between guest and host in {name}")
         paths["x86-loop"] = exe
+    if name == "shuffle" and "dx-normal" in paths:
+        print("  DOSBox-X: shuffle requires SSSE3 + SSE4.1, outside the Pentium 4 profile")
+        del paths["dx-normal"], paths["dx-dynrec"]
     times = {key: [] for key in paths}
     stats = {}
     expected_frames = None
@@ -108,6 +115,8 @@ def compare(tmp, paths, name, groups, multiplier, repeat, samples, host, qemu):
                 ns = int(ns)
             elif mode == "qemu-tcg":
                 ns, words = run_tcg(paths[mode], len(expected))
+            elif mode.startswith("dx-"):
+                ns, words = run_dosbox(paths[mode], mode, expected_disk, groups, len(expected))
             else:
                 base = tmp / f"{name}-{i}-{mode}"
                 base.mkdir()
@@ -121,9 +130,9 @@ def compare(tmp, paths, name, groups, multiplier, repeat, samples, host, qemu):
             times[mode].append(ns / 1e6)
     for mode, values in times.items():
         t = median(values)
-        pc98 = mode not in ("x86-loop", "qemu-tcg")
-        speed = f"{median(times['np2a']) / t:.3f}x" if pc98 else "n/a"
-        frames = expected_frames if pc98 else "-"
+        same_clock = mode not in ("x86-loop", "qemu-tcg") and not mode.startswith("dx-")
+        speed = f"{median(times['np2a']) / t:.3f}x" if same_clock else "n/a"
+        frames = expected_frames if same_clock else "-"
         rate = groups * 65536 / (t * 1000)
         print(f"{name:9} {mode:9} {frames:>7} {t:10.3f} {rate:10.2f} {speed:>10}", flush=True)
         if samples:
@@ -141,6 +150,7 @@ def main():
     p.add_argument("--repeat", type=int, default=5)
     p.add_argument("--multiplier", type=int, choices=BENCH["CLOCK_CHOICES"], metavar="1..1747", default=8)
     p.add_argument("--mode", choices=("auto", "portable", "tso", "hvf"), action="append")
+    p.add_argument("--dosbox-x", type=Path, help="local PC-98 binary built with Tests/RS/Work/dosbox.py")
     p.add_argument("--rosetta", action="store_true", help="also time only the x86 loop, outside the PC-98")
     p.add_argument("--qemu", action="store_true", help="compare the same loop on QEMU TCG (PC, no PC-98 devices)")
     p.add_argument("--show-samples", action="store_true")
@@ -177,6 +187,9 @@ def main():
             if not shutil.which("qemu-system-i386"):
                 p.error("--qemu requires qemu-system-i386 on PATH")
             print(subprocess.check_output(["qemu-system-i386", "--version"], text=True).splitlines()[0])
+        if args.dosbox_x:
+            paths["dx-normal"] = paths["dx-dynrec"] = args.dosbox_x
+            print("DOSBox-X 2026.12.01, PC-98, Pentium 4, fixed 100000 cycles, turbo")
         if "floating" in cases:
             print("FP profile: Intel Core i Gen 1 on NP2A, RS (IA-32) on RS. Other cases: Core i Gen 1.")
         print("work      backend    frames  median_ms  M iter/s   vs NP2A")
