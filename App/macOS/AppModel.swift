@@ -103,6 +103,9 @@ struct NoticeAction: Identifiable, Sendable {
 @Observable
 final class AppModel {
     let session = EmulatorSession()
+    /// The Settings layout test presents a snapshot without starting a second machine.
+    var previewRSStatus: RSStatus?
+    var rsDisplayStatus: RSStatus? { isPreview ? previewRSStatus ?? session.rsStatus : session.rsStatus }
     let preferences: AppPreferences
     #if NP2A_SPARKLE
     let updates: SoftwareUpdates?

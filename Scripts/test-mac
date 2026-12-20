@@ -104,6 +104,9 @@ if kind == "pc9821":
     rs = r.get("rs", {})
     request = os.getenv("NP2A_RS_ENGINE", "automatic")
     checks["wrong RS backend"] = rs.get("requested") == request
+    count = int(os.getenv("NP2A_RS_TEST_CPUS", "4"))
+    checks["wrong guest processor count"] = rs.get("requestedProcessors") == rs.get("processors") == count
+    checks["uniprocessor guest started APs"] = rs.get("onlineMask") == 1 and rs.get("slices") == 0
     checks["RS scalar path not exercised"] = rs.get("scalar", 0) > 0
     if request == "portable":
         checks["interpreter used compiled code"] = not rs.get("jit") and rs.get("runs") == 0
@@ -127,5 +130,5 @@ PY
     return "$result"
 }
 
-run_machine pc9821 --switch
+run_machine pc9821 --rs-cpus "${NP2A_RS_TEST_CPUS:-4}" --switch
 run_machine pc9801

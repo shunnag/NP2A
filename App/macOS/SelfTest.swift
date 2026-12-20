@@ -74,6 +74,7 @@ enum SelfTest {
                             directory) as Machine > Save State does, then check
                             that the sound goes on after it
           --core TYPE       the machine type to run: pc9821 (default) or pc9801
+          --rs-cpus N       start the RS (IA-32) guest profile with 1, 2, 4 or 8 CPUs
           --switch          after the run, the app's machine type switch: start
                             the PC-9821 machine, switch to the PC-9801 one through
                             Settings > Machine > Machine mode (Cancel first: the
@@ -104,6 +105,7 @@ enum SelfTest {
         var rateSwitch: (rate: UInt32, frame: UInt64)?
         var saveStateFrame: UInt64?
         var core = CoreKind.pc9821
+        var rsProcessors: Int?
         var machineTypeSwitch = false
     }
 
@@ -173,6 +175,11 @@ enum SelfTest {
                     throw ParseError.message("--save-state needs a frame > 0")
                 }
                 options.saveStateFrame = frame
+            case "--rs-cpus":
+                guard let n = Int(try value(arg)), [1, 2, 4, 8].contains(n) else {
+                    throw ParseError.message("--rs-cpus needs 1, 2, 4 or 8")
+                }
+                options.rsProcessors = n
             case "--core":
                 guard let kind = CoreKind(rawValue: try value(arg)) else {
                     throw ParseError.message("--core needs pc9821 or pc9801")
@@ -186,6 +193,9 @@ enum SelfTest {
                 // Ignore what the system adds (for example -NSDocumentRevisionsDebugMode).
                 if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
             }
+        }
+        if options.rsProcessors != nil && options.core != .pc9821 {
+            throw ParseError.message("--rs-cpus requires pc9821")
         }
         if options.playbackOnly && options.machineTypeSwitch {
             throw ParseError.message("--playback-only cannot run the --switch checks")
@@ -418,6 +428,27 @@ enum SelfTest {
         report["baseDirectoryKind"] = options.baseDirectory == nil ? "temporary" : "given"
         report["settingsDefaults"] = await settingsDefaultsCheck(session, options: options, failures: &failures)
 
+        // Cold-plug the guest CPUs through the same edit and reset as
+        // Settings, after checking defaults and before the first frame.
+        if let count = options.rsProcessors {
+            do {
+                let editor = MachineSettingsEditor(kind: kind)
+                await editor.load(session)
+                let catalog = editor.catalog
+                guard editor.isLoaded, let index = catalog.cpuPresets.firstIndex(of: "RS (IA-32)"),
+                      let preset = catalog.cpuPresetSettings(index) else { throw EmulatorError.invalidState }
+                for (key, value) in preset { editor.settings[value: key] = value }
+                editor.settings[number: "rs_cpus"] = count
+                _ = try await editor.commit(to: session, save: false)
+                try await session.reset()
+                // The command completes before the new status notification reaches the UI.
+                let actual = try await session.perform { $0.rsStatus?.processors }
+                guard actual == count else { throw EmulatorError.failed }
+            } catch {
+                failures.append("RS CPU selection: \(error)")
+            }
+        }
+
         // Disks: hard disks need a reset, so attach them first.
         var hardDisks = options.hardDisks
         if options.blankHardDisk {
@@ -635,7 +666,9 @@ enum SelfTest {
                 "boundary": rs.boundary, "compiled": rs.compiled, "runs": rs.runs,
                 "iterations": rs.iterations, "memoryRuns": rs.memoryRuns, "rejected": rs.rejected,
                 "virtualRuns": rs.virtualRuns, "virtualErrors": rs.virtualErrors,
-                "virtualMemoryRuns": rs.virtualMemoryRuns
+                "virtualMemoryRuns": rs.virtualMemoryRuns,
+                "requestedProcessors": rs.requestedProcessors, "processors": rs.processors,
+                "onlineMask": rs.onlineMask, "starts": rs.starts, "slices": rs.slices, "ipis": rs.ipis
             ] as [String: Any]
         }
         report["elapsedSeconds"] = elapsed
@@ -838,11 +871,13 @@ enum SelfTest {
         // also checks that sf2_file is empty again).
         report["midi"] = await midiCheck(session, output: options.output, failures: &failures)
 
+        // Photograph the active configuration before Restore Defaults changes it.
+        report["settingsPanes"] = await settingsPanesCheck(session, output: options.output, failures: &failures)
+
         // Restore Defaults, after the timed run (it changes settings).
         report["settingsRestore"] = await settingsRestoreCheck(session, base: base, save: options.baseDirectory == nil,
                                                                failures: &failures)
         report["settingsAdvanced"] = settingsAdvancedCheck(kind: session.kind, failures: &failures)
-        report["settingsPanes"] = await settingsPanesCheck(session, output: options.output, failures: &failures)
         report["boardSheets"] = await boardSheetsCheck(session, failures: &failures)
         report["menus"] = await menuCheck(output: options.output, failures: &failures)
         report["appIcon"] = await appIconCheck(output: options.output, failures: &failures)
@@ -1779,6 +1814,8 @@ enum SelfTest {
     private static func settingsPanesCheck(_ session: EmulatorSession, output: URL, failures: inout [String]) async -> [String: Any] {
         let model = AppModel(preview: true, machineType: session.kind)
         await model.settingsEditor.load(session)
+        model.previewRSStatus = session.rsStatus
+        model.preferences.rsBackend = session.rsStatus?.requested ?? .automatic
         let layout = SettingsWindowLayout.shared
         let router = SettingsRouter.shared
         let savedSelection = router.selection

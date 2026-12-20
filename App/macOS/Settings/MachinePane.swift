@@ -68,6 +68,11 @@ struct MachinePane: View {
                     }
                     .settingsHelp(Text("The CPU type controls what PC-98 software sees after a reset. Try an older model for software that checks the CPU."))
                 }
+                if catalog.has("rs_cpus") {
+                    RSProcessorsRow(model: model, editor: editor,
+                                    supportsMP: cpuPreset.map { catalog.cpuPresets[$0] == "RS (IA-32)" } == true
+                                        && editor.settings.model != .epson)
+                }
                 Picker("Base clock", selection: $editor.settings.baseClock) {
                     Text("2.4576 MHz").tag(BaseClock.mhz2_5)
                     Text("1.9968 MHz").tag(BaseClock.mhz2_0)
