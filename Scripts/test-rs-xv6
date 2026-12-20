@@ -51,11 +51,28 @@ def board(p):
     mp = p / "mp.c"
     raw = mp.read_text()
     change(mp, raw[raw.index("  uchar *bda;"):raw.index("  return mpsearch1(0xF0000,")], "")
+    # The single-CPU board has no MP table or APIC. Retain upstream's
+    # hard failure on missing firmware if CPUID advertises an APIC.
+    change(mp, '    panic("Expect to run on an SMP");', """
+  {
+    uint a, b, c, d;
+    asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1));
+    if (d & (1<<9)) panic("No MP table for APIC");
+    cpus[0].apicid = 0;
+    ncpu = 1;
+    return;
+  }""")
+    change(p / "ioapic.c", "  ioapic = (volatile struct ioapic*)IOAPIC;",
+           "  if (!lapic) return;\n  ioapic = (volatile struct ioapic*)IOAPIC;")
+    change(p / "ioapic.c", "  ioapicwrite(REG_TABLE+2*irq, T_IRQ0 + irq);",
+           "  if (!lapic) return;\n  ioapicwrite(REG_TABLE+2*irq, T_IRQ0 + irq);")
     # PC-98 has no AT CMOS shutdown byte. INIT/SIPI is unchanged.
     lapic = p / "lapic.c"
     raw = lapic.read_text()
     change(lapic, raw[raw.index("  ushort *wrv;"):raw.index('  // "Universal startup algorithm."')], "")
     change(lapic, "lapicw(TICR, 10000000)", "lapicw(TICR, 250000)")
+    change(lapic, "  if(lapic)\n    lapicw(EOI, 0);",
+           "  if(lapic)\n    lapicw(EOI, 0);\n  else\n    outb(0, 0x20);")
     console = p / "console.c"
     raw = console.read_text()
     change(console, raw[raw.index("#define CRTPORT"):raw.index("void\nconsputc(int c)")],
@@ -182,7 +199,7 @@ def check(ram, stats, n, mode, frames, groups, policy):
     require(magic == 0x78869821 and state == 2 and error == 0 and 1 < sectors < 449 and
             0 < length < 8192, "boot failed: " + context)
     require(stats["online"] == (1 << n) - 1 and stats["starts"] == n-1 and
-            stats["ipis"] == 4*(n-1)+n, "MP startup or IPI count failed: " + context)
+            stats["ipis"] == (4*(n-1)+n if n > 1 else 0), "MP startup or IPI count failed: " + context)
     cpus = [int(x) for x in re.findall(r"^cpu(\d+): starting \1$", text, re.MULTILINE)]
     require(sorted(cpus) == list(range(n)), "missing or duplicate CPU: " + context)
     msg = "RS OK 16 children, 16 KiB each, pipe and file OK"
@@ -201,7 +218,7 @@ def check(ram, stats, n, mode, frames, groups, policy):
     if groups:
         committed, work = stats.get("user_batches", 0), stats.get("user_parallel", 0)
         require(not work or policy not in ("serial", "batch"), "unexpected user dispatch")
-        if policy in ("parallel", "pool"):
+        if n > 1 and policy in ("parallel", "pool"):
             require(work > 0, "no concurrent ring 3 work: " + context)
         print(f"  {policy}: {work}/{committed} paged user batches submitted for parallel execution", flush=True)
     print(f"{mode:9} {n} CPUs: {frames} frames, {stats['starts']} AP starts, "
@@ -212,7 +229,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=f"Source: {URL}  SHA-256: {SHA}")
     parser.add_argument("--source", required=True, type=Path, help="pinned xv6-public zip from MIT PDOS")
     parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
-    parser.add_argument("--cpus", type=int, choices=(2, 4, 8), action="append")
+    parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), action="append")
     parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
     parser.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], default=8, metavar="1..1747")
     parser.add_argument("--write-disk", type=Path, help="also write a new read-only guest test image")
@@ -241,7 +258,7 @@ def main():
         limit = max(900, 360 + 6800 // args.multiplier)
         if args.compute:
             limit += 300 + (args.compute + 1) * 160 // args.multiplier
-        for n in args.cpus or (2, 4, 8):
+        for n in args.cpus or (1, 2, 4, 8):
             previous = None
             for mode, policy in runs:
                 trace, ram, stats = S["boot"](exe, t, mode, n, disk, limit,

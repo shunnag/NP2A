@@ -11,6 +11,18 @@ void picinit(void)
 {
   outb(0x02, 0xff);
   outb(0x0a, 0xff);
+  if (lapic)
+    return;
+  // Single-processor board. Route the master PIC to xv6's interrupt
+  // gates. IRQ 7 cascades to the masked slave. Only allow IRQ 0 and 1.
+  outb(0x00, 0x11);
+  outb(0x02, T_IRQ0);
+  outb(0x02, 0x80);
+  outb(0x02, 0x01);
+  outb(0x77, 0x36);
+  outb(0x71, 0);
+  outb(0x71, 0x60);  // 2.4576 MHz / 24576 = 100 Hz
+  outb(0x02, 0xfc);
 }
 
 static int

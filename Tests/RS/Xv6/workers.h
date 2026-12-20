@@ -11,7 +11,7 @@ static void workers(void)
   asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1) : "memory");
   int n = (b >> 16) & 255;
   int gate[2], complete[2];
-  if (n < 2 || n > 8 || pipe(gate) < 0 || pipe(complete) < 0) fail();
+  if (n < 1 || n > 8 || pipe(gate) < 0 || pipe(complete) < 0) fail();
   for (int i = 0; i < n; i++) {
     int pid = fork();
     if (pid < 0) fail();
