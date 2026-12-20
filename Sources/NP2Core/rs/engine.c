@@ -27,7 +27,7 @@ typedef struct {
     uint32_t restore;
 } RSRun;
 
-typedef enum { MORE, END, ASSIST, PROTECTION, RESTORE } Result;
+typedef enum { MORE, END, ASSIST, PROTECTION, DIVIDE, RESTORE } Result;
 
 static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
                            const uint8_t *code, unsigned size)
@@ -154,6 +154,24 @@ static inline Result control(RSRun *s, const RSOp *o, uint32_t next,
     return store && aliases(p, w, code, size) ? END : MORE;
 }
 
+static inline Result wide_alu(const RSOp *o, uint32_t src, RSFlags *f)
+{
+    unsigned w = o->width;
+    uint32_t lo = rs_get(RS_AX, w), hi = w == 1 ? CPU_AH : rs_get(RS_DX, w);
+    if (o->extra < 6) {
+        uint64_t product = rs_product(w, o->extra & 1, lo, src, f);
+        lo = (uint32_t)product;
+        hi = (uint32_t)(product >> (w * 8));
+    } else {
+        if (!rs_divide(w, o->extra & 1, hi, lo, src, &lo, &hi)) return DIVIDE;
+        if (i386cpuid.cpu_family == 4) f->low ^= RS_AF;
+    }
+    rs_put(RS_AX, w, lo);
+    if (w == 1) CPU_AH = (uint8_t)hi;
+    else rs_put(RS_DX, w, hi);
+    return MORE;
+}
+
 static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
                             const uint8_t *code, unsigned size)
 {
@@ -198,12 +216,16 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
     }
     s->pc = next;
     uint32_t a = 0, b = 0, r;
-    if (k != RS_MOV && k != RS_SET && k != RS_MOVSX && k != RS_MOVZX && k != RS_LEA)
+    if (k == RS_IMUL && o->opcode != 0x0f) a = o->imm;
+    else if (k != RS_MOV && k != RS_SET && k != RS_MOVSX && k != RS_MOVZX && k != RS_LEA
+             && k != RS_WIDE && k != RS_SIGN)
         a = o->dst == RS_MEM ? rs_read(p, w) : rs_get(o->dst, w);
     if (o->src < 8) b = rs_get(o->src, sw);
     else if (o->src == RS_MEM) b = rs_read(p, sw);
     else if (o->src == RS_IMM) b = o->imm;
-    if (rs_is_shift(k)) {
+    if (k == RS_WIDE) return wide_alu(o, b, &s->f);
+    if (k == RS_SIGN) r = 0u - !!(b & rs_sign(w));
+    else if (rs_is_shift(k)) {
         if (o->src == RS_CX) s->cycles += b & 31;
         r = rs_shift(o, a, b, &s->f);
     } else if (k == RS_LEA) r = rs_offset(o);
@@ -287,6 +309,7 @@ static void execute(bool step)
         } else {
             rs_set_context(op, true);
             if (status == RESTORE) rs_finish_popf(op->width, run.restore);
+            if (status == DIVIDE) { EXCEPTION(DE_EXCEPTION, 0); }
             if (status == PROTECTION) { EXCEPTION(GP_EXCEPTION, 0); }
         }
         return;

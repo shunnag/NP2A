@@ -30,6 +30,47 @@ static inline unsigned rs_szp(uint32_t r, unsigned width)
     return (!r ? RS_ZF : 0) | ((r & rs_sign(width)) ? RS_SF : 0) | (parity << 2);
 }
 
+// Return the complete product. Overflow is represented as in the
+// machine save file (the extension above the destination, biased for
+// signed results). Keep all shifts in unsigned types.
+static inline uint64_t rs_product(unsigned w, bool sign, uint32_t a, uint32_t b, RSFlags *f)
+{
+    uint64_t product;
+    if (sign) {
+        int64_t v = (int64_t)(int32_t)rs_sext(a, w) * (int32_t)rs_sext(b, w);
+        product = (uint64_t)v;
+        uint64_t biased = product + rs_sign(w);
+        f->ov = w < 4 ? (uint32_t)biased & ~rs_mask(w) : (uint32_t)(biased >> 32);
+    } else {
+        product = (uint64_t)a * b;
+        f->ov = (uint32_t)(product >> (w * 8));
+    }
+    f->low = (f->low & (RS_ZF | RS_SF | RS_AF | RS_PF)) | !!f->ov;
+    return product;
+}
+
+// Test before committing either result. In particular, signed division
+// of INT64_MIN by -1 cannot even be evaluated in C.
+static inline bool rs_divide(unsigned w, bool sign, uint32_t high, uint32_t low,
+                             uint32_t divisor, uint32_t *quotient, uint32_t *remainder)
+{
+    uint64_t value = ((uint64_t)high << (w * 8)) | low;
+    if (!sign) {
+        if (divisor <= high) return false;
+        *quotient = (uint32_t)(value / divisor);
+        *remainder = (uint32_t)(value % divisor);
+    } else {
+        int64_t v = w == 4 ? (int64_t)value : (int32_t)rs_sext((uint32_t)value, 2 * w);
+        int32_t d = (int32_t)rs_sext(divisor, w);
+        if (!d || (v == INT64_MIN && d == -1)) return false;
+        int64_t q = v / d, bound = rs_sign(w);
+        if (q < -bound || q >= bound) return false;
+        *quotient = (uint32_t)q & rs_mask(w);
+        *remainder = (uint32_t)(v % d) & rs_mask(w);
+    }
+    return true;
+}
+
 // Operands are already truncated. All wraparound is explicitly unsigned.
 // No other host condition codes or arithmetic modes leak into the guest.
 static inline uint32_t rs_alu(unsigned k, unsigned w, uint32_t a, uint32_t b, RSFlags *f)
@@ -42,13 +83,7 @@ static inline uint32_t rs_alu(unsigned k, unsigned w, uint32_t a, uint32_t b, RS
     case RS_AND: case RS_TEST: r = a & b; break;
     case RS_OR: r = a | b; break;
     case RS_XOR: r = a ^ b; break;
-    case RS_IMUL: {
-        int64_t v = (int64_t)(int32_t)rs_sext(a, w) * (int32_t)rs_sext(b, w);
-        uint64_t high = (uint64_t)v + rs_sign(w);
-        f->ov = w == 2 ? (high & 0xffff0000u) : (uint32_t)(high >> 32);
-        f->low = (f->low & (RS_ZF | RS_SF | RS_AF | RS_PF)) | !!f->ov;
-        return (uint32_t)v & mask;
-    }
+    case RS_IMUL: return (uint32_t)rs_product(w, true, a, b, f) & mask;
     case RS_NEG: b = a; a = 0; // fall through
     case RS_SUB: case RS_SBB: case RS_CMP: case RS_DEC:
         if (k == RS_DEC) b = 1;

@@ -188,6 +188,85 @@ cross:
     mov dword ptr fs:[0x30303], edx
     cmp dword ptr [0x30303], edx
     jne failed
+#elif defined(MATH)
+    mov dword ptr [0x28000], 0x0008ff00
+    mov dword ptr [0x28004], 0x00018e00
+    mov dword ptr [0x26004], 0
+    lidt [0x1fc6e]
+    inc edi
+    mov eax, 0x1ae78947
+    mov ecx, 0x6d
+    idiv cl
+    cmp eax, 0x1ae78947
+    jne failed
+    mov ax, 0x7dbd
+    mov cl, 0x85
+    idiv cl
+    cmp ax, 0x7dbd
+    jne failed
+    mov ax, 0x741e
+    mov cl, 0x98
+    idiv cl
+    cmp ax, 0x741e
+    jne failed
+    cmp dword ptr [0x26004], 3
+    jne failed
+    inc edi
+    mov ax, -128
+    mov cl, 1
+    idiv cl
+    cmp ax, 0x80
+    jne failed
+    mov eax, 0x80000000
+    cdq
+    mov ecx, -1
+    idiv ecx
+    cmp eax, 0x80000000
+    jne failed
+    cmp edx, -1
+    jne failed
+    mov edx, 0x80000000
+    xor eax, eax
+    idiv ecx
+    cmp edx, 0x80000000
+    jne failed
+    test eax, eax
+    jnz failed
+    xor ecx, ecx
+    div ecx
+    cmp dword ptr [0x26004], 6
+    jne failed
+    inc edi
+    mov eax, -2147483648
+    cdq
+    mov ecx, 1
+    idiv ecx
+    cmp eax, 0x80000000
+    jne failed
+    test edx, edx
+    jnz failed
+    imul ebx, eax, -1
+    jno failed
+    jnc failed
+    cmp ebx, eax
+    jne failed
+    mov ecx, -1
+    mul ecx
+    jno failed
+    cmp edx, 0x7fffffff
+    jne failed
+    cmp eax, 0x80000000
+    jne failed
+    mov ecx, -13
+    imul eax, ecx, -1234567
+    jo failed
+    cmp eax, 16049371
+    jne failed
+    mov ax, 0x8000
+    mov edx, 0x12340000
+    cwd
+    cmp edx, 0x1234ffff
+    jne failed
 #elif defined(MODEL)
     inc edi
     mov eax, 1
@@ -588,4 +667,20 @@ stack16:
 1:  mov dword ptr es:[0], 0xbad00022
     hlt
     jmp 1b
+#endif
+#if defined(MATH)
+    .org 0x300
+    /* Every fault must point back to the two-byte DIV or IDIV itself. */
+    push eax
+    mov eax, [esp+4]
+    cmp word ptr [eax], 0xf9f6
+    je 2f
+    cmp word ptr [eax], 0xf9f7
+    je 2f
+    cmp word ptr [eax], 0xf1f7
+    jne failed
+2:  pop eax
+    inc dword ptr [0x26004]
+    add dword ptr [esp], 2
+    iretd
 #endif

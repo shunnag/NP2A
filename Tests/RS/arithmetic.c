@@ -1,0 +1,118 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// A wider-than-guest mathematical oracle. 128 bits are enough even for
+// INT64_MIN / -1 and a full unsigned doubleword by doubleword product.
+#define _DARWIN_C_SOURCE
+#include "integer.h"
+#include <assert.h>
+#include <stdio.h>
+
+static uint32_t seed = 0x9821fed5;
+static uint32_t random_word(void)
+{
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    return seed ^= seed << 5;
+}
+
+static __int128 operand(uint64_t value, unsigned bits, bool sign)
+{
+    __int128 scale = (__int128)1 << bits;
+    return sign && value >= scale / 2 ? (__int128)value - scale : value;
+}
+
+static bool fits(__int128 v, unsigned bits, bool sign)
+{
+    __int128 limit = (__int128)1 << (bits - sign);
+    return v >= (sign ? -limit : 0) && v < limit;
+}
+
+static void product(unsigned w, uint32_t a, uint32_t b, bool sign)
+{
+    unsigned bits = w * 8;
+    __int128 expected = operand(a, bits, sign) * operand(b, bits, sign);
+    RSFlags flags = {0xff, 983};
+    uint64_t got = rs_product(w, sign, a, b, &flags);
+    assert(got == (uint64_t)expected);
+    bool overflow = !fits(expected, bits, sign);
+    assert(!!flags.ov == overflow && flags.low == (0xd4 | (unsigned)overflow));
+}
+
+static void divide(unsigned w, uint32_t h, uint32_t l, uint32_t divisor, bool sign)
+{
+    unsigned bits = w * 8;
+    __int128 n = operand(((uint64_t)h << bits) | l, bits * 2, sign);
+    __int128 d = operand(divisor, bits, sign);
+    bool valid = d && fits(n / d, bits, sign);
+    uint32_t q = 0x5aa586d0, r = 0x45fe1093;
+    assert(rs_divide(w, sign, h, l, divisor, &q, &r) == valid);
+    if (valid) {
+        assert(operand(q, bits, sign) == n / d);
+        assert(operand(r, bits, sign) == n - (n / d) * d);
+    } else assert(q == 0x5aa586d0 && r == 0x45fe1093);
+}
+
+#if defined(__x86_64__)
+#include <signal.h>
+#include <setjmp.h>
+
+static sigjmp_buf restart;
+static void divide_fault(int sig)
+{
+    siglongjmp(restart, sig);
+}
+
+// These three 386EX recordings return AL=80h for an out-of-range
+// quotient. A later IA-32 CPU should take #DE. Exercise the same bytes
+// on native x86 or (optionally) the Mac's x86 translation layer.
+static void check_host(uint16_t dividend, uint8_t divisor, bool fault, uint16_t answer)
+{
+    int reason = sigsetjmp(restart, 1);
+    if (reason) {
+        assert(fault && reason == SIGFPE);
+        return;
+    }
+    uint16_t ax = dividend;
+    __asm__ volatile("idivb %%cl" : "+a"(ax) : "c"(divisor) : "cc");
+    assert(!fault && ax == answer);
+}
+
+static void host_cases(void)
+{
+    signal(SIGFPE, divide_fault);
+    check_host(0xff80, 1, false, 0x0080);
+    check_host(0x007f, 1, false, 0x007f);
+    check_host(0x007f, 0, true, 0);
+    check_host(0x8947, 0x6d, true, 0);
+    check_host(0x7dbd, 0x85, true, 0);
+    check_host(0x741e, 0x98, true, 0);
+    signal(SIGFPE, SIG_DFL);
+    puts("x86 IDIV byte boundaries, zero and three recorded overflow cases OK");
+}
+#endif
+
+int main(void)
+{
+#if defined(__x86_64__)
+    host_cases();
+#endif
+    for (unsigned sign = 0; sign < 2; ++sign) {
+        for (unsigned b = 0; b < 256; ++b) {
+            for (unsigned a = 0; a < 256; ++a) {
+                product(1, a, b, sign);
+                for (unsigned h = 0; h < 256; ++h) divide(1, h, a, b, sign);
+            }
+        }
+        for (unsigned w = 2; w <= 4; w *= 2) {
+            uint32_t mask = rs_mask(w), top = rs_sign(w);
+            uint32_t edges[] = {0,1,2,top-1,top,top+1,mask-1,mask};
+            for (unsigned i = 0; i < 262144; ++i) {
+                uint32_t a = i < 512 ? edges[i & 7] : random_word() & mask;
+                uint32_t b = i < 512 ? edges[(i >> 3) & 7] : random_word() & mask;
+                uint32_t h = i < 512 ? edges[(i >> 6) & 7] : random_word() & mask;
+                product(w, a, b, sign);
+                divide(w, h, a, b, sign);
+            }
+        }
+    }
+    puts("RS wide arithmetic: 1,179,648 products, 34,603,008 divisions including faults OK");
+}

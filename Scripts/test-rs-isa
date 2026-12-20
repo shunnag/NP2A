@@ -15,3 +15,11 @@ for variant in native scalar; do
         -fno-sanitize-recover=all -I"$src" "$flag" Tests/RS/scan.c -o "$target/$variant"
     "$target/$variant"
 done
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -I"$src" Tests/RS/arithmetic.c -o "$target/math"
+"$target/math"
+if [[ "${1:-}" == --rosetta ]]; then
+    xcrun clang -arch x86_64 -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
+        Tests/RS/arithmetic.c -o "$target/math-x86"
+    /usr/bin/arch -x86_64 "$target/math-x86"
+fi

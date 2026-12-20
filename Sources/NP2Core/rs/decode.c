@@ -223,6 +223,12 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             x.cycles = x.extra == 0 ? 11 : x.extra == 1 ? 15 : 12 + (x.extra - 1) * 4;
         }
         break;
+    case 0x69: case 0x6b:
+        x.kind = RS_IMUL;
+        operands(&s, &x, take(&s, 1), true);
+        x.imm = b == 0x69 ? take(&s, wide) : rs_sext(take(&s, 1), 1);
+        x.cycles = rs_memory(&x) ? 24 : 21;
+        break;
     case 0x68: case 0x6a:
         x.kind = RS_PUSH;
         x.src = RS_IMM;
@@ -281,6 +287,11 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         operands(&s, &x, take(&s, 1), true);
         if (x.src != RS_MEM) goto assist;
         x.src = RS_NONE;
+        break;
+    case 0x99:
+        x.kind = RS_SIGN;
+        x.dst = RS_DX;
+        x.src = RS_AX;
         break;
     case 0x98:
         x.kind = RS_MOVSX;
@@ -386,7 +397,15 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             x.imm = take(&s, x.width);
         } else if (group < 4) {
             x.kind = group == 2 ? RS_NOT : RS_NEG;
-        } else goto assist;
+        } else {
+            x.kind = RS_WIDE;
+            x.extra = group;
+            x.src = x.dst;
+            x.dst = RS_NONE;
+            x.cycles = group >= 6 ? (rs_memory(&x) ? 25 : 17) :
+                       (x.width == 1 ? 13 : 21) + (rs_memory(&x) ? 3 : 0);
+            break;
+        }
         if (rs_memory(&x)) x.cycles = x.kind == RS_TEST ? 6 : x.kind == RS_NEG ? 7 : 5;
         break;
     default: goto assist;
