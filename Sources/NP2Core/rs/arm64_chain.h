@@ -145,21 +145,28 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
         op2(e, 0x0b000000, a, a, b);
     }
 
-    extract(e, b, a, 12, 6, false);
+    extract(e, b, a, 12, RS_TLB_BITS, false);
     op2(e, 0x0b000400, b, b, b);
-    op2(e, 0x8b000c00, ptr, ram, b); // DTLB + ((linear >> 12) & 63) * 24
+    op2(e, 0x8b000c00, ptr, ram, b); // DTLB + index * 24
     access_reg(e, false, 4, b, ptr, 0);
-    access_reg(e, false, 4, r, ptr, 16);
-    require_bit(e, side, b, 0);
-    op2(e, 0x4a000000, b, b, a);
-    put(e, 0x7140041f | (b << 5)); // cmp (tag ^ linear), #4096
-    guard_branch(e, side, CS);
     bool super = e->path == RS_SUPER || e->path == RS_SUPER_WP;
     unsigned permission = super ? (write ? (e->path == RS_SUPER_WP ? 3 : 2) : 0)
                                 : (write ? 4 : 1);
-    require_bit(e, side, r, permission);
+    bool io = local && super && !write && width == 4;
+    if (io) {
+        access_reg(e, false, 4, r, ptr, 16);
+        require_bit(e, side, b, 0);
+        require_bit(e, side, r, permission);
+    } else {
+        // A single tag contains both page identity and the five
+        // direct permissions. An invalidated tag is always zero.
+        require_bit(e, side, b, rs_direct_bit(permission));
+    }
+    op2(e, 0x4a000000, b, b, a);
+    put(e, 0x7140041f | (b << 5)); // cmp (tag ^ linear), #4096
+    guard_branch(e, side, CS);
     unsigned ready = 0;
-    if (local && super && !write && width == 4) {
+    if (io) {
         // Only MOV r32, [base + 20h] and related displacement forms.
         // A direct hit retains the ordinary boundary checks. On a
         // non-direct page compare the entire translated address with
@@ -175,7 +182,7 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
         put(e, 0x91000000 | (CHAIN_SLOT(local_value) << 10) | (frame << 5) | ptr);
         ready = put(e, 0x14000000);
         bind(e, direct, e->n);
-    } else require_bit(e, side, r, write ? 9 : 8);
+    }
     extract(e, a, a, 0, 12, false);
     if (width != 1) {
         put(e, 0x7100001f | ((4096 - width) << 10) | (a << 5));

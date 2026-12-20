@@ -2,6 +2,7 @@
 #ifndef NP2A_RS_CHAIN_H
 #define NP2A_RS_CHAIN_H
 #include "trace.h"
+#include "rs_page.h"
 
 // Straight-line paths with dependent addresses. Unlike a loop trace,
 // an exit here can be in the middle, just before a guard that failed.

@@ -262,7 +262,12 @@ do { \
 #endif
 
 #define	NTLB		2	/* 0: DTLB, 1: ITLB */
+#if defined(NP2A_RS)
+#include <rs_page.h>
+#define NENTRY RS_TLB_COUNT
+#else
 #define	NENTRY		(1 << 6)
+#endif
 #define	TLB_ENTRY_SHIFT	12
 #define	TLB_ENTRY_MASK	(NENTRY - 1)
 
@@ -503,11 +508,14 @@ codefetch_cache_update(UINT32 laddr, int ucrw, struct tlb_entry *ep)
 const void * MEMCALL cpu_rs_data_tlb(void)
 {
 #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
-	_Static_assert(CPU_PAGE_SIZE == 4096 && NENTRY == 64 && TLB_ENTRY_SHIFT == 12 &&
-	    TLB_ENTRY_MASK == 63 && TLB_TAG_SHIFT == 12 &&
+	_Static_assert(CPU_PAGE_SIZE == 4096 && NENTRY == RS_TLB_COUNT && TLB_ENTRY_SHIFT == 12 &&
+	    TLB_ENTRY_MASK == RS_TLB_MASK && TLB_TAG_SHIFT == 12 &&
 	    TLB_ENTRY_TAG_VALID == 1 && TLBF_USER_READ == 2 && TLBF_USER_WRITE == 16 &&
 	    TLBF_SUPER_READ == 1 && TLBF_SUPER_WRITE == 4 && TLBF_SUPER_WRITE_WP == 8 &&
 	    TLBF_DIRECT_READ == 256 && TLBF_DIRECT_WRITE == 512, "check RS page masks");
+	_Static_assert(!(RS_TLB_DIRECT_MASK & (TLB_ENTRY_TAG_VALID | CPU_PTE_WRITABLE |
+	    CPU_PTE_USER_MODE | TLB_ENTRY_TAG_DIRTY | TLB_ENTRY_TAG_GLOBAL |
+	    TLB_RS_LARGE | TLB_TAG_MASK)), "RS direct permission bits overlap TLB state");
 	_Static_assert(sizeof(struct tlb_entry) == 24 &&
 	    __builtin_offsetof(struct tlb_entry, tag) == 0 &&
 	    __builtin_offsetof(struct tlb_entry, paddr) == 4 &&
@@ -1889,6 +1897,9 @@ tlb_update(UINT32 laddr, UINT entry, int bit)
 #if IA32_MEMORY_FAST_PATH
 	ep->host_page = memp_get_direct_host_page(ep->paddr);
 	ep->fast_flags = tlb_make_fast_flags(entry, bit, n, ep->host_page != NULL);
+#if defined(NP2A_RS)
+	ep->tag |= rs_direct_permissions(ep->fast_flags);
+#endif
 #endif
 	return ep;
 }

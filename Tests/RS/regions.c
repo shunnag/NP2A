@@ -24,7 +24,7 @@ static uint32_t random32(void)
     return seed ^= seed << 5;
 }
 
-// The emitter reads a live 64-entry DTLB. Exercise remapping, tag
+// The emitter reads a live DTLB. Exercise remapping, tag
 // collisions, A/D and CPL permissions as well as a writable alias
 // of the code page. Host pointers are local to this oracle invocation.
 typedef struct {
@@ -33,14 +33,14 @@ typedef struct {
     uint32_t flags, pad;
 } Page;
 _Static_assert(sizeof(Page) == 24, "unexpected test layout");
-static Page pages[64];
+static Page pages[RS_TLB_COUNT];
 static unsigned paged[3], denied, aliases, changed;
 enum { CODE = BASE + 0x420 };
 
 static void map(uint32_t linear, uint32_t physical, unsigned flags)
 {
     assert(!(physical & 4095) && physical <= RS_LOW_SIZE - 4096);
-    Page *p = &pages[(linear >> 12) & 63];
+    Page *p = &pages[(linear >> 12) & RS_TLB_MASK];
     *p = (Page){ (linear & ~4095u) | 1, physical, actual + physical, flags, 0 };
 }
 
@@ -83,6 +83,11 @@ static void setup(RSChain *x, unsigned graph, unsigned trial)
     else if (trial == 60) map(0x40109000, page, 0x31f);
     else if (trial == 61) map(0x40108000, BASE, 0x31f);
     else if (trial == 62) { r[RS_SI] = r[RS_BP] = r[RS_DI]; changed++; }
+    for (unsigned i = 0; i < RS_TLB_COUNT; ++i) {
+        Page *p = pages + i;
+        if (p->tag & 1) p->tag |= rs_direct_permissions(p->flags);
+        else p->tag = 0;
+    }
 }
 
 // Decode tag, permission and full physical overlap independently
@@ -90,7 +95,7 @@ static void setup(RSChain *x, unsigned graph, unsigned trial)
 static bool translate(uint32_t *linear, unsigned width, bool write, unsigned hook_span)
 {
     uint32_t a = *linear, offset = a & 4095;
-    const Page *p = pages + ((a >> 12) & 63);
+    const Page *p = pages + ((a >> 12) & RS_TLB_MASK);
     unsigned allowed = g.path == RS_USER ? (write ? 16 : 2) :
                        write ? (g.path == RS_SUPER_WP ? 8 : 4) : 1;
     if (!(p->tag & 1) || p->tag >> 12 != a >> 12 || !(p->flags & allowed) ||
@@ -274,7 +279,7 @@ static void compare(RSNative run, unsigned n, unsigned graph, unsigned trial)
     for (unsigned i = 0; i < 3; ++i) for (int d = -16; d < 32; ++d) {
         uint32_t p = bases[i] + d;
         if (g.path != RS_FLAT)
-            p = pages[(p >> 12) & 63].physical + (p & 4095);
+            p = pages[(p >> 12) & RS_TLB_MASK].physical + (p & 4095);
         if (p < RS_LOW_SIZE) assert(reference[p] == actual[p]);
     }
 }

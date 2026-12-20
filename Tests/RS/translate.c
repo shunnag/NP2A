@@ -356,6 +356,26 @@ typedef struct {
 } TestTLB;
 _Static_assert(sizeof(TestTLB) == 24, "V86 test requires the Arm64 TLB layout");
 
+static void page_tag(TestTLB *p)
+{
+    if (p->tag & 1) p->tag |= rs_direct_permissions(p->flags);
+    else p->tag = 0;
+}
+
+// Compare against independent per-bit decisions, including combinations
+// that the upstream page walker never actually emits.
+static void permissions(void)
+{
+    for (unsigned flags = 0; flags < 1024; ++flags) {
+        unsigned tag = rs_direct_permissions(flags);
+        assert(!(tag & ~RS_TLB_DIRECT_MASK));
+        for (unsigned k = 0; k < 5; ++k) {
+            bool expected = (flags & (1u << k)) && (flags & (k < 2 ? 256 : 512));
+            assert(!!(tag & (1u << rs_direct_bit(k))) == expected);
+        }
+    }
+}
+
 static void virtual_dos(void)
 {
     const uint8_t dos[] = {
@@ -370,15 +390,15 @@ static void virtual_dos(void)
     assert(rs_lower_chain(&b, &out, RS_V86) && b.plan.path == RS_V86 && b.plan.count == 7);
     RSNative run = rs_host_publish(out.words, out.bytes);
     assert(run);
-    TestTLB map[64] = {0};
+    TestTLB map[RS_TLB_COUNT] = {0};
     uint8_t stack[4096], data[4096], clean[4096];
     memset(clean, 0xcc, sizeof(clean));
     for (unsigned t = 0; t < 32768; ++t) {
         memcpy(stack, clean, 4096);
         memcpy(data, clean, 4096);
-        unsigned index = next() % 64;
+        unsigned index = next() % RS_TLB_COUNT;
         unsigned address = 0x80000 + index * 4096;
-        unsigned slot = (index + 3) & 63;
+        unsigned slot = (index + 3) & RS_TLB_MASK;
         unsigned offset = 64 + (next() % 3900);
         TestTLB *d = &map[index], *s = &map[slot];
         *d = (TestTLB){address | 1, 0, data, 0x312};
@@ -419,6 +439,8 @@ static void virtual_dos(void)
         case 18: d->page = NULL; d->flags = 0; break;
         default: want = 7; break;
         }
+        page_tag(d);
+        page_tag(s);
         run(&x);
         RSProgress stop = rs_unpack(f->iterations);
         assert(stop.count == want && stop.writer == (want >= 6 ? 6 : want >= 3 ? 3 : 0));
@@ -499,7 +521,7 @@ static void flat_protected(void)
     RSCode out;
     uint32_t saved_seed = seed;
     uint8_t stack[4096], data[4096], clean[4096];
-    TestTLB map[64] = {0};
+    TestTLB map[RS_TLB_COUNT] = {0};
     for (unsigned path = RS_USER; path <= RS_SUPER_WP; ++path) {
         unsigned write = path == RS_USER ? 16 : path == RS_SUPER ? 4 : 8;
         unsigned read = path == RS_USER ? 2 : 1;
@@ -516,7 +538,7 @@ static void flat_protected(void)
             memcpy(data, clean, sizeof(data));
             unsigned frame = next() & ~4095u, offset = 32 + next() % 4000;
             unsigned top = frame + 3 * 4096;
-            TestTLB *d = &map[frame >> 12 & 63], *s = &map[top >> 12 & 63];
+            TestTLB *d = &map[frame >> 12 & RS_TLB_MASK], *s = &map[top >> 12 & RS_TLB_MASK];
             *d = (TestTLB){frame | 1, 0, data, 0x300 | read | write};
             *s = (TestTLB){top | 1, 0, stack, 0x300 | read | write};
             RSChain x = {0};
@@ -553,6 +575,8 @@ static void flat_protected(void)
             case 16: d->page = NULL; d->flags = 0; break;
             default: want = 7; break;
             }
+            page_tag(d);
+            page_tag(s);
             run(&x);
             RSProgress stop = rs_unpack(f->iterations);
             assert(stop.count == want && stop.writer == (want == 7 ? 6 : want >= 3 ? 3 : 0));
@@ -596,7 +620,7 @@ static void local_id(void)
     };
     RSBlock block = {0};
     RSCode out;
-    TestTLB map[64] = {0};
+    TestTLB map[RS_TLB_COUNT] = {0};
     uint8_t data[4096] = {0};
     data[0x23] = 0x45;
     const uint32_t local = 0xfee00000u;
@@ -607,7 +631,7 @@ static void local_id(void)
         assert(run);
         for (unsigned i = 0; i < 32768; ++i) {
             uint32_t base = (i * 181u) << 12;
-            TestTLB *d = &map[(base >> 12) & 63];
+            TestTLB *d = &map[(base >> 12) & RS_TLB_MASK];
             *d = (TestTLB){base | 1, local, NULL, 3};
             RSChain x = { .ram = map, .local_address = local + 0x20, .local_value = (i >> 4 & 7) << 24 };
             RSFrame *f = &x.frame;
@@ -634,6 +658,7 @@ static void local_id(void)
             }
             unsigned clocks = 0;
             if (accept) for (unsigned j = 0; j < 4; ++j) clocks += block.op[j].cycles;
+            page_tag(d);
             run(&x);
             assert(rs_unpack(f->iterations).count == (accept ? 4 : 0));
             assert(f->budget == 65 - (int)clocks);
@@ -807,6 +832,7 @@ int main(int argc, char **argv)
     assert(rs_host_can_compile());
     count_shifts();
     bios_hooks();
+    permissions();
     virtual_dos();
     flat_protected();
     local_id();
