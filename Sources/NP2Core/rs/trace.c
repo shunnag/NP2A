@@ -28,26 +28,6 @@ void rs_decode_block(RSBlock *b, const uint8_t *code, unsigned size, unsigned mo
     memcpy(b->original, code, bytes);
 }
 
-static unsigned uses(const RSOp *o)
-{
-    switch (o->kind) {
-    case RS_ADC: case RS_SBB: return NEED_C;
-    case RS_LOOP: return o->cc == 2 ? 0 : NEED_Z;
-    case RS_SET: case RS_CMOV: case RS_JCC:
-        return o->cc < 4 ? NEED_C : o->cc < 6 ? NEED_Z : NEED_C | NEED_Z;
-    default: return 0;
-    }
-}
-
-static unsigned sets(const RSOp *o)
-{
-    unsigned k = o->kind;
-    if (k == RS_INC || k == RS_DEC) return NEED_Z;
-    if (k <= RS_NEG) return NEED_C | NEED_Z;
-    if (rs_is_shift(k) && o->imm) return k < RS_SHL ? NEED_C : NEED_C | NEED_Z;
-    return 0;
-}
-
 static bool supported(const RSOp *op, unsigned mode)
 {
     unsigned k = op->kind;
@@ -57,11 +37,6 @@ static bool supported(const RSOp *op, unsigned mode)
         return k <= RS_JCXZ && !((op->mode ^ mode) & RS_OP32);
     if (rs_is_shift(k)) return op->src == RS_IMM && k != RS_RCL && k != RS_RCR;
     return k < RS_IMUL || k == RS_PACK;
-}
-
-static unsigned reg_mask(unsigned r, unsigned w)
-{
-    return r < 8 ? 1u << (w == 1 ? r & 3 : r) : 0;
 }
 
 static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
@@ -92,7 +67,7 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
         if (rs_memory(o)) {
             // Every memory guard runs before the first side effect of an
             // iteration. Prove we can calculate all addresses that early.
-            unsigned address = reg_mask(o->base, 4) | reg_mask(o->index, 4);
+            unsigned address = rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
             if (p.nmem >= RS_MAX_MEMORY || (address & changed)) return false;
             p.memory[p.nmem++] = i;
         }
@@ -107,9 +82,9 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
                 p.vector_outputs |= 1u << o->dst;
             }
             if (o->cc >= RSV_UADD) p.saturates = true;
-        } else if (k != RS_CMP && k != RS_TEST) changed |= reg_mask(o->dst, o->width);
-        if (k == RS_XCHG) changed |= reg_mask(o->src, o->width);
-        if (sets(o)) writer = i + 1;
+        } else if (k != RS_CMP && k != RS_TEST) changed |= rs_reg_mask(o->dst, o->width);
+        if (k == RS_XCHG) changed |= rs_reg_mask(o->src, o->width);
+        if (rs_sets(o)) writer = i + 1;
     }
     // A final arithmetic instruction post-dominating all paths lets us
     // materialize parity, auxiliary carry, sign and overflow only on exit.
@@ -137,8 +112,8 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
             unsigned i = j - 1;
             const RSOp *o = b->op + i;
             unsigned after = live[j] | (flow->join[i] ? live[flow->join[i]] : 0);
-            flow->need[i] = after & sets(o);
-            live[i] = uses(o) | (after & ~sets(o));
+            flow->need[i] = after & rs_sets(o);
+            live[i] = rs_uses(o) | (after & ~rs_sets(o));
         }
         if (!p.loop || !(live[0] & ~exit)) break;
         exit |= live[0];

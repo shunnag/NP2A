@@ -3,6 +3,31 @@
 #define NP2A_RS_LOWER_H
 #include "trace.h"
 enum { NEED_C = 1, NEED_Z = 2 };
+static inline unsigned rs_uses(const RSOp *o)
+{
+    switch (o->kind) {
+    case RS_ADC: case RS_SBB: return NEED_C;
+    case RS_LOOP: return o->cc == 2 ? 0 : NEED_Z;
+    case RS_SET: case RS_CMOV: case RS_JCC:
+        return o->cc < 4 ? NEED_C : o->cc < 6 ? NEED_Z : NEED_C | NEED_Z;
+    default: return 0;
+    }
+}
+
+static inline unsigned rs_sets(const RSOp *o)
+{
+    unsigned k = o->kind;
+    if (k == RS_INC || k == RS_DEC) return NEED_Z;
+    if (k <= RS_NEG) return NEED_C | NEED_Z;
+    if (rs_is_shift(k) && o->imm) return k < RS_SHL ? NEED_C : NEED_C | NEED_Z;
+    return 0;
+}
+
+static inline unsigned rs_reg_mask(unsigned r, unsigned w)
+{
+    return r < 8 ? 1u << (w == 1 ? r & 3 : r) : 0;
+}
+
 typedef struct {
     unsigned cycles;
     int skip[RS_MAX_OPS];

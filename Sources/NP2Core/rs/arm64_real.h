@@ -29,6 +29,63 @@ static bool real_supported(const RSOp *o, const RSProgress *prior)
     return k >= RS_CALL && k <= RS_INDIRECT && !(o->mode & RS_OP32);
 }
 
+typedef struct {
+    unsigned count, reads, writes, incoming;
+    bool ram, alias;
+    bool save[RS_MAX_OPS];
+    uint8_t need[RS_MAX_OPS];
+} RealFlow;
+
+// A side exit consumes the last flag writer *before* the faulting
+// instruction. Save actual operands only for writers that can reach an
+// exit, and forward carry/zero only if a later instruction needs them.
+static void real_flow(const RSBlock *block, RealFlow *flow)
+{
+    RSProgress pos = {0};
+    for (unsigned i = 0; i < block->count; ++i) {
+        const RSOp *o = block->op + i;
+        unsigned k = o->kind;
+        if (!real_supported(o, &pos)) break;
+        flow->count++;
+        bool stack = k == RS_CALL || k == RS_RET || k == RS_PUSH || k == RS_POP || k == RS_POPF;
+        if (stack || rs_memory(o)) {
+            flow->ram = true;
+            if (pos.writer) flow->save[pos.writer - 1] = true;
+            if (rs_stores(o) || k == RS_PUSH || k == RS_CALL) flow->alias = true;
+        }
+        if (stack) flow->writes |= 1u << RS_SP;
+        unsigned src = rs_reg_mask(o->src, rs_src_width(o));
+        unsigned dst = rs_reg_mask(o->dst, o->width);
+        flow->reads |= src | dst | rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
+        if (k != RS_CMP && k != RS_TEST && k != RS_PUSH) flow->writes |= dst;
+        if (k == RS_XCHG) flow->writes |= src;
+        if (rs_sets(o)) pos.writer = i + 1;
+        if (k == RS_FLAG) pos.direction = RS_DF_SET; // PUSHF can no longer use the entry value
+        if (k >= RS_CALL) break;
+    }
+    flow->reads |= flow->writes;
+    if (pos.writer) flow->save[pos.writer - 1] = true;
+    unsigned live = 0;
+    for (unsigned j = flow->count; j > 0; --j) {
+        unsigned i = j - 1;
+        const RSOp *o = block->op + i;
+        if (o->kind >= RS_JMP) continue; // resolved after materializing flags on exit
+        if (flow->save[i] && (o->kind == RS_INC || o->kind == RS_DEC)) live |= NEED_C;
+        flow->need[i] = live & rs_sets(o);
+        live = rs_uses(o) | (live & ~rs_sets(o));
+    }
+    flow->incoming = live;
+}
+
+// The real-mode address guards use x19..x22. Preserve them in pairs
+// only when the block actually uses an address or touches the stack.
+static void preserve(Emit *e, bool save)
+{
+    for (unsigned i = 0; i < n_saved; i += 2)
+        put(e, (save ? 0xa9000000 : 0xa9400000) | ((SLOT(saved) / 8 + i) << 15) |
+               ((ram + i + 1) << 10) | (ram + i));
+}
+
 static void guard_branch(Emit *e, SideExit *side, unsigned cond)
 {
     if (side->guards >= 3) { e->failed = true; return; }
@@ -112,7 +169,8 @@ static void real_stack(Emit *e, const RSBlock *block, const RSOp *o,
     write_reg(e, RS_SP, 2, r);
 }
 
-static void real_op(Emit *e, const RSBlock *block, unsigned i, SideExit *side, RSProgress *out)
+static void real_op(Emit *e, const RSBlock *block, unsigned i, const RealFlow *flow,
+                    SideExit *side, RSProgress *out)
 {
     const RSOp *o = block->op + i;
     unsigned k = o->kind;
@@ -155,10 +213,8 @@ static void real_op(Emit *e, const RSBlock *block, unsigned i, SideExit *side, R
             assign_segment(e, out, o->extra, b);
         } else assign_segment(e, out, o->extra, o->src + 1);
     } else {
-        bool flags = k <= RS_NEG || rs_is_shift(k);
-        if (flags) out->writer = i + 1;
-        unsigned need = k == RS_ROL || k == RS_ROR ? NEED_C : NEED_C | NEED_Z;
-        lower_op(e, o, flags ? need : 0, flags, ptr, NULL, 0);
+        if (flow->save[i]) out->writer = i + 1;
+        lower_op(e, o, flow->need[i], flow->save[i], ptr, NULL, 0);
     }
 }
 
@@ -168,39 +224,40 @@ bool rs_lower_real(RSBlock *block, RSCode *out)
     Emit storage = { .words = out->words };
     Emit *e = &storage;
     SideExit side[RS_MAX_OPS];
-    for (unsigned i = 0; i < 8; i += 2) pair(e, false, 4*i, i+1, i+2);
-    for (unsigned i = 0; i < n_saved; ++i)
-        access_reg(e, true, 8, ram + i, frame, SLOT(saved) + 8*i);
+    RealFlow flow = {0};
+    real_flow(block, &flow);
+    if (!flow.count || (flow.count < 3 && block->op[flow.count - 1].kind < RS_CALL)) return false;
+    for (unsigned i = 0; i < 8; i += 2)
+        if (flow.reads & (3u << i)) pair(e, false, 4*i, i+1, i+2);
     pair(e, false, SLOT(budget), budget, carry);
-    access_reg(e, false, 4, zero, frame, SLOT(zero_value));
-    access_reg(e, false, 8, ram, frame, REAL_SLOT(ram));
-    imm(e, bound, RS_LOW_SIZE - 2);
-    if (block->tag < RS_LOW_SIZE) imm(e, pc_base, block->tag);
+    if (flow.incoming & NEED_Z) access_reg(e, false, 4, zero, frame, SLOT(zero_value));
+    if (flow.ram) {
+        preserve(e, true);
+        access_reg(e, false, 8, ram, frame, REAL_SLOT(ram));
+        imm(e, bound, RS_LOW_SIZE - 2);
+        if (flow.alias && block->tag < RS_LOW_SIZE) imm(e, pc_base, block->tag);
+    }
     mov(e, lhs, zr);
     mov(e, rhs, zr);
     mov(e, a, zr);
     RSProgress pos = {0};
     unsigned clocks = 0;
-    for (unsigned i = 0; i < block->count; ++i) {
+    for (unsigned i = 0; i < flow.count; ++i) {
         const RSOp *o = block->op + i;
-        if (!real_supported(o, &pos)) break;
         side[i] = (SideExit){.cycles = clocks, .progress = rs_pack(pos)};
-        real_op(e, block, i, &side[i], &pos);
+        real_op(e, block, i, &flow, &side[i], &pos);
         clocks += o->cycles;
-        if (o->kind >= RS_CALL) break;
     }
-    if (!pos.count) return false;
     const RSOp *last = &block->op[pos.count - 1];
-    if (pos.count < 3 && last->kind < RS_CALL) return false;
     add(e, budget, budget, -(int)clocks);
     imm(e, iterations, rs_pack(pos));
     unsigned done = e->n;
-    for (unsigned i = 0; i < 8; i += 2) pair(e, true, 4*i, i+1, i+2);
+    for (unsigned i = 0; i < 8; i += 2)
+        if (flow.writes & (3u << i)) pair(e, true, 4*i, i+1, i+2);
     pair(e, true, SLOT(budget), budget, carry);
-    pair(e, true, SLOT(lhs), lhs, rhs);
+    if (pos.writer) pair(e, true, SLOT(lhs), lhs, rhs);
     pair(e, true, SLOT(taken), a, iterations);
-    for (unsigned i = 0; i < n_saved; ++i)
-        access_reg(e, false, 8, ram + i, frame, SLOT(saved) + 8*i);
+    if (flow.ram) preserve(e, false);
     put(e, 0xd65f03c0);
     for (unsigned i = 0; i < pos.count; ++i) {
         if (!side[i].guards) continue;
