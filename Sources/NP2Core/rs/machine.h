@@ -228,6 +228,7 @@ bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc);
 void rs_extended(const RSOp *);
 void rs_386_extended(unsigned sub);
 bool rs_386_wide(unsigned w, unsigned group, uint32_t src, RSFlags *f);
+void rs_386_group2(unsigned opcode);
 void rs_386_group3(unsigned opcode);
 void rs_386_aam(void);
 void rs_386_registers(bool pop);

@@ -66,9 +66,45 @@ static void rotates(void)
                         assert(f.low == (0xd6 | cf));
                         if (n == 1 || w == 1) assert(!!f.ov == !!((r ^ prev) & rs_sign(w)));
                         else assert(f.ov == 0);
+                        op.mode = RS_386;
+                        f = (RSFlags){0xd6 | initial, 1};
+                        assert(rs_shift(&op, a, n, &f) == r);
+                        assert(f.low == (0xd6 | cf));
+                        assert(!!f.ov == !!((r ^ prev) & rs_sign(w)));
                     }
                 }
             }
+        }
+    }
+}
+
+static void shifts_386(void)
+{
+    for (unsigned w = 1; w <= 4; w *= 2)
+    for (unsigned k = RS_SHL; k <= RS_SAR; ++k)
+    for (unsigned i = 0; i < 256; ++i) {
+        unsigned a = w == 1 ? i : next() & rs_mask(w), r = a, carry8 = 0;
+        bool left = k == RS_SHL || k == RS_SAL;
+        RSOp op = {.kind = k, .width = w, .mode = RS_386};
+        for (unsigned count = 1; count <= 32; ++count) {
+            RSFlags f = {RS_CF, 1};
+            if (count == 32) {
+                assert(rs_shift(&op, a, count, &f) == a && f.low == RS_CF && f.ov == 1);
+                continue;
+            }
+            unsigned old = r;
+            unsigned cf = left ? !!(old & rs_sign(w)) : old & 1;
+            if (left) r = (r * 2) & rs_mask(w);
+            else r = old / 2 + (k == RS_SAR ? old & rs_sign(w) : 0);
+            if (count == 8) carry8 = cf;
+            unsigned ov = !!((old ^ r) & rs_sign(w));
+            if (w == 1 && k != RS_SAR && (count == 16 || count == 24)) {
+                cf = carry8;
+                ov = left && carry8;
+            }
+            assert(rs_shift(&op, a, count, &f) == r);
+            assert(f.low == (rs_szp(r, w) | cf | RS_AF));
+            assert(!!f.ov == ov);
         }
     }
 }
@@ -204,6 +240,7 @@ int main(void)
 {
     decoder();
     rotates();
+    shifts_386();
     extended();
     const unsigned ops[] = {RS_ADD,RS_ADC,RS_SUB,RS_SBB};
     for (unsigned i = 0; i < 4; i++) {

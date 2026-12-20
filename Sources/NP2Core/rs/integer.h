@@ -137,9 +137,9 @@ static inline uint32_t rs_shift(const RSOp *op, uint32_t a, unsigned count, RSFl
         r = value & mask;
         c = carry ? (value >> bits) & 1 : left ? (r & 1) : !!(r & sign);
         // A non-zero count equal to the carry ring length preserves CF
-        // and the value. Keep the reference choice for the undefined OF.
+        // and the value. On a 386, OF tracks the final rotation.
         uint32_t ov = left ? (!!(r & sign) ^ c) : !!((r ^ (r << 1)) & sign);
-        if (single) f->ov = ov * sign;
+        if (single || (op->mode & RS_386)) f->ov = ov * sign;
         else if (w == 1) f->ov = ov * (k == RS_RCR ? 0x40u : sign);
         else f->ov = count == 1 ? ov * (left ? sign : 1u) : 0;
         f->low = (f->low & ~RS_CF) | c;
@@ -152,6 +152,15 @@ static inline uint32_t rs_shift(const RSOp *op, uint32_t a, unsigned count, RSFl
         uint32_t v = k == RS_SAR ? rs_sext(a, w) : a;
         c = (v >> (count - 1)) & 1;
         r = k == RS_SAR ? ((int32_t)v >> count) & mask : v >> count;
+    }
+    if (op->mode & RS_386) {
+        bool left = k == RS_SHL || k == RS_SAL;
+        // The 386 reuses the carry from an eight-bit shift at 16
+        // and 24. The data shift and clock charge still use count.
+        if (w == 1 && k != RS_SAR && !(count & 7)) c = (a >> (left ? 0 : 7)) & 1;
+        f->ov = (r ^ (left ? c * sign : r << 1)) & sign;
+        f->low = rs_szp(r, w) | c | RS_AF;
+        return r;
     }
     if (count == 1) f->ov = (a ^ r) & sign;
     // Preserve the machine ABI's choice for architecturally undefined AF.

@@ -1014,6 +1014,7 @@ static void count_shifts(void)
     uint32_t saved_seed = seed;
     unsigned cases = 0;
     for (unsigned w = 1; w <= 4; w *= 2)
+    for (unsigned preset = 0; preset <= RS_386; preset += RS_386)
     for (unsigned group = 4; group < 8; ++group)
     for (unsigned dst = 0; dst < 8; ++dst)
     for (unsigned prior = 0; prior < 2; ++prior) {
@@ -1034,7 +1035,7 @@ static void count_shifts(void)
         }
         RSBlock b = {0};
         RSCode out;
-        rs_decode_block(&b, bytes, n, RS_OP32 | RS_AS32);
+        rs_decode_block(&b, bytes, n, RS_OP32 | RS_AS32 | preset);
         assert(rs_lower_chain(&b, &out, RS_FLAT) && b.plan.count == b.count);
         RSNative run = rs_host_publish(out.words, out.bytes);
         assert(run);

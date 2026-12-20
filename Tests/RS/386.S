@@ -254,5 +254,30 @@ zero:
 #endif
     cmp ax, 0xbc2e
     jne failed
+#ifdef I386
+    inc word ptr fs:[0]
+    mov cl, 16
+    mov di, 0x2000
+carry_loop:
+    mov ah, 1
+    shl ah, cl
+    jnc failed
+    jno failed
+    mov al, 0x80
+    shr al, 24
+    pushf
+    pop dx
+    and dx, 0x8d5
+    cmp dx, 0x55
+    jne failed
+    mov bx, 0x4000
+    bt bx, 0
+    jno failed
+    mov bx, 0x8000
+    rol bx, 2
+    jo failed
+    dec di
+    jnz carry_loop
+#endif
     mov dword ptr fs:[0], 0x52539821
     jmp failed

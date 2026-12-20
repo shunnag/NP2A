@@ -166,6 +166,12 @@ static uint32_t CPUCALL modified(uint32_t old, void *opaque)
         rs_alu(RS_CMP, m->width, m->compare, old, &m->flags);
         return old == m->compare ? v : old;
     case BIT_TEST: case BIT_SET: case BIT_RESET: case BIT_CHANGE:
+        if (rs_386()) {
+            // OF from the last step of a rotate through the selected
+            // bit. Both adjacent bit positions wrap at operand width.
+            unsigned bit = __builtin_ctz(v), mask = m->width * 8 - 1;
+            m->flags.ov = ((old >> ((bit - 1) & mask)) ^ (old >> ((bit - 2) & mask))) & 1;
+        }
         m->flags.low = (m->flags.low & ~RS_CF) | !!(old & v);
         return m->kind == BIT_SET ? old | v : m->kind == BIT_RESET ? old & ~v :
                m->kind == BIT_CHANGE ? old ^ v : old;

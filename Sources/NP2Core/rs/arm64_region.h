@@ -335,7 +335,7 @@ static void graph_flow(const RSRegion *g, Node nodes[], const RSBlock *const blo
                 unsigned sets = rs_sets(o);
                 f->need[i] = live & sets;
                 if (sets) {
-                    if (rs_is_shift(o->kind) && o->imm != 1) {
+                    if (rs_is_shift(o->kind) && o->imm != 1 && !(o->mode & RS_386)) {
                         if (f->save[i]) live |= NEED_OVERFLOW;
                     } else live &= ~NEED_OVERFLOW;
                     if (!rs_variable_shift(o)) live &= ~sets;
@@ -483,7 +483,8 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             const RSOp *o = block->op + i;
             g->op[++ops] = *o;
             if (rs_sets(o)) node->writer = i + 1;
-            if (node->flow.save[i] && rs_is_shift(o->kind) && o->imm != 1) shadow = true;
+            if (node->flow.save[i] && rs_is_shift(o->kind) && o->imm != 1 &&
+                !(o->mode & RS_386)) shadow = true;
             if (o->opcode == 0x90) g->padding = true;
             size += o->len;
             clocks += o->cycles + (rs_variable_shift(o) ? 31 : 0);

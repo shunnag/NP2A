@@ -217,6 +217,10 @@ static unsigned shift(Emit *e, const RSOp *o, unsigned x, unsigned need, unsigne
 {
     unsigned n = o->imm, bits = o->width * 8;
     if (!n) return x;
+    // At the 386 byte carry boundary all three results are zero.
+    // Retain the full count in the IR for accounting and snapshots.
+    if ((o->mode & RS_386) && bits == 8 && o->kind >= RS_SHL &&
+        o->kind != RS_SAR && !(n & 7)) n = 8;
     if (o->kind <= RS_ROR) {
         // Repeat sub-word operands inside a 32-bit word before EXTR.
         if (bits == 8) insert(e, x, x, 8, 8);
@@ -256,6 +260,11 @@ static unsigned variable_shift(Emit *e, const RSOp *o, unsigned x, unsigned y, u
     if (need & (NEED_C | NEED_Z)) {
         unsigned skip = put(e, 0x34000000 | b); // cbz
         if (need & NEED_C) {
+            if ((o->mode & RS_386) && bits == 8 && !sign) {
+                put(e, 0x7200081f | (b << 5)); // tst count, #7
+                imm(e, carry, 8);
+                op2(e, 0x1a800000 | (EQ << 12), b, carry, b);
+            }
             add(e, b, b, -1);
             op2(e, op, b, x, b);
             extract(e, carry, b, left ? bits - 1 : 0, 1, false);

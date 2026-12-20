@@ -506,7 +506,7 @@ static unsigned procedure(uint8_t *bytes, unsigned *disp, unsigned i)
     return m;
 }
 
-static unsigned generate(uint8_t *bytes, unsigned *disp)
+static unsigned generate(uint8_t *bytes, unsigned *disp, bool i386)
 {
     unsigned m = 0;
     unsigned branch = random32() % 22;
@@ -522,6 +522,7 @@ static unsigned generate(uint8_t *bytes, unsigned *disp)
     unsigned count = 1 + random32() % 7;
     for (unsigned i = 0; i < count; ++i) {
         unsigned kind = random32() % 16;
+        if (i386 && (kind == 9 || kind == 11)) kind = 8; // replace CMOV/BSWAP with SETcc
         if (kind < 5) {
             BYTE(alu(true)); BYTE(0x40 | (registers() & 0x38) | (5 + random32() % 3));
             BYTE((random32() & 31) - 16);
@@ -752,10 +753,11 @@ int main(int argc, char **argv)
         RSPath path = (RSPath)(RS_REAL + (graphs + skipped) % 6);
         uint32_t base = !rs_paged_path(path) ? BASE : path == RS_V86 ? 0x80420 : 0xf0000420;
         bool call = path < RS_FLAT && random32() % 3 == 0;
+        bool i386 = ((graphs + skipped) / 6) & 1;
         unsigned n = call ? 4 : 2 + random32() % (NODES - 1), pc = base;
         for (unsigned j = 0; j < n; j++) {
             size[j] = call ? procedure(bytes[j], disp+j, j) :
-                      (path < RS_FLAT ? generate16 : generate)(bytes[j], disp+j);
+                      path < RS_FLAT ? generate16(bytes[j], disp+j) : generate(bytes[j], disp+j, i386);
             nodes[j] = decoded+j;
             decoded[j].tag = pc;
             pc += size[j];
@@ -768,7 +770,8 @@ int main(int argc, char **argv)
             uint32_t delta = target - b->tag - size[j];
             if (disp[j] == 1 && delta + 128 >= 256u) delta = 0u - size[j];
             memcpy(bytes[j] + size[j] - disp[j], &delta, disp[j]);
-            rs_decode_block(b, bytes[j], size[j], path < RS_FLAT ? 0 : RS_OP32 | RS_AS32);
+            unsigned mode = path < RS_FLAT ? 0 : RS_OP32 | RS_AS32;
+            rs_decode_block(b, bytes[j], size[j], mode | (i386 ? RS_386 : 0));
             assert(rs_lower_chain(b, &code, path) && b->plan.count == b->count);
             assert(rs_region_node(b));
             if (call && j == 3) b->return_hint = target;

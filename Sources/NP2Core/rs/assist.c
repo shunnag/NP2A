@@ -130,6 +130,8 @@ static RSShadow service(const RSOp *op, bool step)
         rs_rmw(op, b);
     } else if ((b == 0x8f || b == 0xc6 || b == 0xc7) && rs_checked()) {
         pop_or_mov(b);
+    } else if (((b & 0xfe) == 0xc0 || (b & 0xfc) == 0xd0) && rs_386()) {
+        rs_386_group2(b);
     } else if ((b == 0xf6 || b == 0xf7) && rs_386()) {
         rs_386_group3(b);
     } else if (b == 0xd4 && rs_386()) {

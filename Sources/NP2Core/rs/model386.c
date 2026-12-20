@@ -121,6 +121,36 @@ bool rs_386_wide(unsigned w, unsigned group, uint32_t src, RSFlags *f)
 
 // Faults, device operands and split instruction fetches must see
 // the same arithmetic as a cached register instruction.
+typedef struct {
+    RSOp op;
+    RSFlags flags;
+} Rotation;
+
+static uint32_t CPUCALL rotate(uint32_t dst, void *arg)
+{
+    Rotation *s = arg;
+    return rs_shift(&s->op, dst, s->op.imm, &s->flags);
+}
+
+void rs_386_group2(unsigned opcode)
+{
+    unsigned m = rs_octet(), w = !(opcode & 1) ? 1 : CPU_INST_OP32 ? 4 : 2;
+    uint32_t addr = m < 0xc0 ? rs_ea(m) : 0;
+    bool single = (opcode & 0xfe) == 0xd0;
+    unsigned n = single ? 1 : ((opcode & 2) ? CPU_CL : rs_octet()) & 31;
+    Rotation s = {
+        {.kind = RS_ROL + ((m >> 3) & 7), .opcode = opcode, .mode = RS_386, .width = w, .imm = n},
+        {CPU_FLAGL, CPU_OV}
+    };
+    CPU_WORKCLOCK((single ? (m < 0xc0 ? 7 : 2) : (m < 0xc0 ? 8 : 5) + n));
+    if (m >= 0xc0) rs_put(m & 7, w, rotate(rs_get(m & 7, w), &s));
+    else if (w == 4) cpu_vmemory_RMW_d(CPU_INST_SEGREG_INDEX, addr, rotate, &s);
+    else if (w == 2) cpu_vmemory_RMW_w(CPU_INST_SEGREG_INDEX, addr, rotate, &s);
+    else cpu_vmemory_RMW_b(CPU_INST_SEGREG_INDEX, addr, rotate, &s);
+    CPU_FLAGL = (uint8_t)s.flags.low;
+    CPU_OV = s.flags.ov;
+}
+
 void rs_386_group3(unsigned opcode)
 {
     unsigned m = rs_octet(), group = (m >> 3) & 7;
