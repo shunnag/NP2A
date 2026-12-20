@@ -84,6 +84,8 @@ start:
 #include "fp-loop.inc"
 #elif defined(FPTRAPS)
 #include "fp-traps.inc"
+#elif defined(CVT)
+#include "sse-cvt.inc"
 #elif defined(FXSTATE)
 #include "fxstate.inc"
 #elif defined(PRECISION)
@@ -1122,7 +1124,25 @@ failed:
     mov [0x26000], edi
 1:  hlt
     jmp 1b
-#if defined(LAZY)
+#if defined(CVT)
+    .org 0x3b0
+    inc esi
+    cmp esi, 1
+    jne 1f
+    cmp eax, 0x45556677
+    jne failed
+    jmp 2f
+1:  test dword ptr [esp+8], 0x800
+    jz failed
+    test dword ptr [esp+8], 1
+    jnz failed
+2:  stmxcsr [ebp]
+    cmp dword ptr [ebp], 0x1f01
+    jne failed
+    or byte ptr [ebp], 0x80
+    ldmxcsr [ebp]
+    iretd
+#elif defined(LAZY)
     .org 0x300
     clts
     inc dword ptr [0x26004]

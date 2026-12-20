@@ -282,6 +282,19 @@ void rs_extended(const RSOp *op)
     }
     if ((sub == 0x30 || sub == 0x32) && rs_mp_msr(sub == 0x30)) return;
     if (sub == 0x38) { map38(op); return; }
+    if (sub == 0x3a) {
+        if (!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSSE3)) { EXCEPTION(UD_EXCEPTION, 0); }
+        unsigned code = rs_octet();
+        if (code >= 8 && code <= 11) {
+            rs_xmm(op, 0x100 | code, size_override());
+            return;
+        }
+        void (*fn)(void) = size_override() ? insttable_3byte660F3A_32[code] : NULL;
+        if (!fn) fn = insttable_2byte0F3A_32[code];
+        if (!fn) { EXCEPTION(UD_EXCEPTION, 0); return; }
+        fn();
+        return;
+    }
     if (sub == 0xa2) {
         identify();
         return;
