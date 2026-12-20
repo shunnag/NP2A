@@ -14,13 +14,14 @@ body{margin:0 auto;max-width:1060px;padding:40px 26px 60px;background:var(--bg);
 header,nav,.tools,.legend,.metric,.samples{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 header{justify-content:space-between;align-items:flex-start}
 h1,h2,p{margin:0}
+h1,h2{text-wrap:balance}
 h1{font-size:clamp(25px,5vw,36px);letter-spacing:-.035em;line-height:1.4}
 h2{font-size:21px}
 p,footer,#system,small{color:var(--sub)}
 #system{text-align:right;font-size:13px;white-space:pre-line}
 nav{gap:6px;margin:24px 0}
 button,select{appearance:none;font:inherit;font-size:14px;border-radius:9px;border:1px solid var(--line);background:var(--paper);color:inherit;cursor:pointer;padding:8px 12px}
-select{appearance:auto;width:100%;min-height:40px;padding-right:8px}
+select{width:100%;min-height:40px;padding-right:32px}
 button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 button:hover,select:hover{border-color:var(--b)}
 :focus-visible{outline:3px solid var(--a);outline-offset:3px}
@@ -29,7 +30,8 @@ section,summary,.samples{padding:18px 24px}
 section{padding-top:23px}
 section p{max-width:53em;margin-top:6px;font-size:14px}
 .tools{margin-top:20px;align-items:flex-end;gap:16px}
-label{display:block;font-size:13px;font-weight:500;flex:1 1 190px}
+label{display:block;position:relative;font-size:13px;font-weight:500;flex:1 1 190px;min-width:max-content}
+label::after{content:"";position:absolute;bottom:19px;right:16px;width:6px;height:6px;border:solid var(--sub);border-width:0 2px 2px 0;transform:rotate(45deg);pointer-events:none}
 label select{display:block;margin-top:5px}
 #baseLabel::before,#targetLabel::before{content:"";display:inline-block;width:.66rem;height:.66rem;border-radius:2px;margin-right:6px;background:var(--a)}
 #targetLabel::before{background:var(--b)}
@@ -40,7 +42,9 @@ summary{display:grid;align-items:center;grid-template-columns:minmax(132px,1fr) 
 summary::-webkit-details-marker{display:none}
 summary:focus-visible{outline-offset:-4px}
 summary:hover,details[open]{background:var(--bg)}
-.name{font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+.name{position:relative;padding-left:18px;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+.name::before{content:"";position:absolute;top:.49em;left:0;width:6px;height:6px;border:solid var(--sub);border-width:0 2px 2px 0;transform:rotate(-45deg)}
+details[open] .name::before{transform:rotate(45deg);top:.36em}
 .name small{display:block;font-weight:400;font-size:12px;letter-spacing:.02em;margin-top:3px}
 .metric{flex-wrap:nowrap;gap:8px}
 .track{flex:1;background:var(--line);height:9px;border-radius:3px}
@@ -114,10 +118,10 @@ const sections = {
  hvf:["TSO","直接実行とHypervisor","Arm64へ変換した処理を直接実行する場合と仮想CPUの中で実行する場合を比較します。対象外の処理はどちらでも直接実行します。"],
  zlib:["圧縮と展開","zlib 1.4 の処理時間","32 KiBの合成入力です。flatはページングなし、userはCPL3、kernelとsuperはCPL0で書き込み保護がそれぞれ有効・無効です。検算の時間も含めます。"],
  smp:["複数CPU","8件の仕事を分担する","仕事の総量は一定です。CPU数の効果は1 CPUを基準にします。Mac側の並列化の効果は同じCPU数の「逐次」と「自動」を比べてください。"],
- pcm:["Linux/98","16プロセスで音声データを加工する","Linux/98上の処理区間を測定しました。ゲストのスケジューリングを含み、起動時間は除いています。"],
+ pcm:["Linux/98","16プロセスの音声処理","Linux/98上の処理区間を測定しました。ゲストのスケジューリングを含み、起動時間は除いています。"],
  boost:["ブースト・ゲスト","ゲスト内の経過フレーム数","計算が完了するまでにPC-9821で進んだフレーム数です。Mac側の処理時間の変化は次の試験で確認できます。"],
  "boost-host":["ブースト・Mac","Mac側の所要時間","CPUブーストの有無で同じ計算を終えるのにMacが費やした時間です。"],
- app:["アプリ","再生中のプロセスCPU時間","署名済みアプリで1,800フレームを96 kHzで再生しました。PC-9801は両方とも同じCPUです。1回の再生中にアプリが消費したCPU時間です。"]
+ app:["アプリ","再生中に使ったCPU時間","署名済みアプリで1,800フレームを96 kHzで再生しました。PC-9801は両方とも同じCPUです。1回の再生中にアプリが消費したCPU時間です。"]
 };
 function modeText(name) {
   if (!name.includes("/")) return modes[name] || name;
