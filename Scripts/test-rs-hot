@@ -32,7 +32,7 @@ def run(binary, tmp, count, mode, suite):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--samples", type=int, default=25000)
-    parser.add_argument("--suite", action="append", choices=("hot", "x87", "simd", "strings", "links"))
+    parser.add_argument("--suite", action="append", choices=("hot", "x87", "simd", "strings", "exits", "links"))
     parser.add_argument("--asan", action="store_true")
     parser.add_argument("--baseline", type=Path, help="prebuilt optimized NP2A core-bench")
     parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench")
@@ -47,7 +47,7 @@ def main():
             subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True)
         baseline = args.baseline or BENCH["build"](tmp / "before", False, args.asan, rs=False)
         binary = args.binary or BENCH["build"](tmp / "after", False, args.asan, rs=True)
-        for suite in args.suite or ("hot", "x87", "simd", "strings", "links"):
+        for suite in args.suite or ("hot", "x87", "simd", "strings", "exits", "links"):
             expected, diagnostics = run(baseline.resolve(), tmp, args.samples, "reference", suite)
             if "RS mode=" in diagnostics:
                 raise SystemExit("The reference unexpectedly contains RS")

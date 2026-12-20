@@ -1446,6 +1446,70 @@ __attribute__((visibility("default"))) void probe_ia32_strings(int samples)
 /* Heat several consecutive calls and returns. During the measured slice
  * AH may patch the subroutine's first opcode from INC BX to DEC BX just
  * before CALL. The next block must validate its own bytes again. */
+/* A nonlocal early exit, overlapped STOS / LODS and an ordinary
+ * backedge. Compare all three possible exits at arbitrary budgets. */
+__attribute__((visibility("default"))) void probe_ia32_exits(int samples)
+{
+	I386STAT saved = CPU_STATSAVE;
+	UINT8 initial[512];
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected loop exception at %04x:%08x\n", CPU_CS, CPU_EIP);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
+		UINT wide = (i >> 4) & 1, address32 = (i >> 5) & 1;
+		set_code_sizes(wide, address32);
+		CPU_STAT_CS_LIMIT = wide ? 0xffffffffu : 0xffff;
+		CPU_CS = 0x6000;
+		CS_BASE = 0x60000;
+		CPU_ES = CPU_DS = 0x5000;
+		ES_BASE = DS_BASE = 0x50000;
+		CPU_EIP = 0x100 + (i & 127);
+		CPU_FLAG = (random_word() & 0x4d5) | 2;
+		CPU_OV = (i & 1) << 15;
+		CPU_REMCLOCK = 1 + random_word() % 340;
+		for (unsigned j = 0; j < 8; ++j) CPU_REGS_DWORD(j) = random_word();
+		CPU_ECX = 1 + random_word() % 20;
+		CPU_ESI = 192 + random_word() % 48;
+		CPU_EDI = CPU_ESI + random_word() % 8;
+		for (unsigned j = 0; j < sizeof(initial); ++j) initial[j] = random_word();
+		if (i & 128) memcpy(initial + CPU_ESI, &CPU_EAX, 4);
+		UINT8 code[67] = {
+			(i & 64) ? 0x85 : 0x39, address32 ? 6 : 4, 0x70 | (i & 15),60,
+			(i & 256) ? 0xaa : 0xab, (i & 512) ? 0xac : 0xad, 0xd1,0xc2, 0x49, 0x75,0xf5,
+			0x43,0xeb,0xfe,
+			[64] = 0x4b,0xeb,0xfe
+		};
+		memcpy(mem + CS_BASE + CPU_EIP, code, sizeof(code));
+		memcpy(mem + DS_BASE, initial, sizeof(initial));
+		I386STAT entry = CPU_STATSAVE;
+		for (int j = 0; j < 10; ++j) {
+			CPU_STATSAVE = entry;
+			CPU_REMCLOCK = 1;
+			exec_allstep();
+		}
+		CPU_STATSAVE = entry;
+		do { exec_1step(); } while (CPU_REMCLOCK > 0);
+		I386STAT expected = CPU_STATSAVE;
+		clean_reserved(&expected);
+		uLong data = digest(mem + DS_BASE, sizeof(initial));
+		CPU_STATSAVE = entry;
+		memcpy(mem + DS_BASE, initial, sizeof(initial));
+		exec_allstep();
+		I386STAT actual = CPU_STATSAVE;
+		clean_reserved(&actual);
+		if (memcmp(&expected, &actual, sizeof(actual)) || data != digest(mem + DS_BASE, sizeof(initial))) {
+			fprintf(stderr, "Loop exit %d differs, EIP %x/%x, clocks %d/%d\n",
+			        i, expected.cpu_regs.eip.d, CPU_EIP, expected.remainclock, CPU_REMCLOCK);
+			_Exit(1);
+		}
+		printf("exits %d %x %d %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK, data, digest(&actual, sizeof(actual)));
+	}
+	CPU_STATSAVE = saved;
+}
+
 __attribute__((visibility("default"))) void probe_ia32_links(int samples)
 {
 	I386STAT saved = CPU_STATSAVE;

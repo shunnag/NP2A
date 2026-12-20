@@ -22,6 +22,8 @@ static inline RSWindow rs_window(uintptr_t bias, uint32_t first, uint32_t span)
     return (RSWindow){bias, first, span};
 }
 
+enum { RS_FALLTHROUGH, RS_TAKEN, RS_ESCAPE };
+
 typedef struct {
     uint32_t r[8];
     int32_t budget;
@@ -69,6 +71,7 @@ static inline RSFlags rs_exit_flags(const RSBlock *b, const RSFrame *s, RSFlags 
 }
 static inline RSFlags rs_trace_flags(const RSBlock *b, const RSFrame *s, RSFlags f)
 {
-    return rs_exit_flags(b, s, f, b->plan.writer);
+    unsigned writer = b->plan.escape && s->taken == RS_ESCAPE ? 1 : b->plan.writer;
+    return rs_exit_flags(b, s, f, writer);
 }
 #endif

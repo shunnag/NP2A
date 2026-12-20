@@ -15,6 +15,7 @@ void probe_ia32_hot(int samples);
 void probe_ia32_x87(int samples);
 void probe_ia32_simd(int samples);
 void probe_ia32_strings(int samples);
+void probe_ia32_exits(int samples);
 void probe_ia32_links(int samples);
 void probe_i286(int samples);
 
@@ -199,11 +200,12 @@ int main(int argc, char **argv)
 	}
 
 	if (ia32 && (!strcmp(mode, "hot") || !strcmp(mode, "x87") ||
-	             !strcmp(mode, "simd") || !strcmp(mode, "strings") || !strcmp(mode, "links"))) {
+	             !strcmp(mode, "simd") || !strcmp(mode, "strings") || !strcmp(mode, "exits") || !strcmp(mode, "links"))) {
 		if (!strcmp(mode, "hot")) probe_ia32_hot(frames);
 		else if (!strcmp(mode, "x87")) probe_ia32_x87(frames);
 		else if (!strcmp(mode, "simd")) probe_ia32_simd(frames);
 		else if (!strcmp(mode, "strings")) probe_ia32_strings(frames);
+		else if (!strcmp(mode, "exits")) probe_ia32_exits(frames);
 		else probe_ia32_links(frames);
 		api->terminate();
 		return 0;

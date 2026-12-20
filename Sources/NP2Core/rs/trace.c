@@ -16,8 +16,11 @@ void rs_decode_block(RSBlock *b, const uint8_t *code, unsigned size, unsigned mo
         if (!n) break;
         count++;
         bytes += n;
-        if (op->kind == RS_JCC && op->imm > 0 && op->imm <= 16 && op->imm < size - bytes)
-            continue;
+        if (op->kind == RS_JCC && op->imm > 0) {
+            if (op->imm <= 16 && op->imm < size - bytes) continue;
+            if (count == 2 && op->imm <= INT32_MAX &&
+                (b->op[0].kind == RS_CMP || b->op[0].kind == RS_TEST)) continue;
+        }
         if (op->kind >= RS_CALL) break;
     }
     b->mode = mode;
@@ -57,6 +60,15 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
                 (o->cc >> 1) != 5) return false;
         }
         if (i + 1 < n && k >= RS_JMP) {
+            // A comparison followed by an out-of-line exit is common
+            // in searches and guarded loops. The exit owns an exact
+            // flags snapshot of op 0 and charges only these two ops.
+            if (i == 1 && k == RS_JCC && o->imm && o->imm <= INT32_MAX &&
+                offset < b->size && o->imm >= b->size - offset &&
+                (b->op[0].kind == RS_CMP || b->op[0].kind == RS_TEST)) {
+                p.escape = true;
+                continue;
+            }
             if (k != RS_JCC || i < join || !o->imm || o->imm > 16) return false;
             unsigned distance = 0, skipped = 0;
             join = i + 1;
@@ -102,7 +114,7 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
     // Other final writers remain scalar. Mid-trace rotates are fine.
     const RSOp *last = &b->op[n - 1];
     if (writer && (writer <= join || b->op[writer - 1].kind > RS_NEG)) return false;
-    p.conditional = join != 0;
+    p.conditional = join != 0 || p.escape;
     // Every MMX operation establishes the x87/MMX tag state. A condition
     // could skip all of them, so conditional paths remain scalar for now.
     if (p.bank && p.conditional) return false;
@@ -110,6 +122,7 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
     p.writer = writer;
     p.minimum = cycles + worst - last->cycles + 1;
     p.loop = last->kind >= RS_JMP && last->imm + offset == 0;
+    if (p.escape && !p.loop) return false;
     if (p.loop) {
         // Only GPRs may vary within a trace. The windows themselves
         // remain valid until control returns to the PC-9821 scheduler.

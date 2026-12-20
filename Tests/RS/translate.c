@@ -72,6 +72,10 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
                     take = cx != 1 && (o->cc == 2 || !!(f->low & RS_ZF) == o->cc);
                 }
                 s->budget -= take ? rs_branch_cost(o) : o->cycles;
+                if (i == 1 && p->escape && take) {
+                    s->taken = RS_ESCAPE;
+                    return;
+                }
                 if (i == p->count - 1) s->taken = take;
                 else if (take) {
                     unsigned bytes = o->imm;
@@ -434,6 +438,20 @@ int main(int argc, char **argv)
         rs_decode_block(&block, sample, sizeof(sample), m);
         assert(rs_lower(&block, &code) && block.plan.loop && block.plan.writer == 4);
         test(&block, &code, vm);
+    }
+    // Every exit must reconstruct the flags of CMP (not the final
+    // DEC), preserve completed writes and skip the rest of this lap.
+    for (unsigned cc = 0; cc < 16; ++cc)
+    for (unsigned m = 0; m < 4; ++m)
+    for (unsigned kind = 0; kind < 3; ++kind) {
+        uint8_t mem = m & RS_AS32 ? 7 : 5;
+        const uint8_t early[] = {
+            kind == 1 ? 0x85 : 0x39, kind == 2 ? (0x18 | mem) : 0xd8,
+            (uint8_t)(0x70+cc), 0x40, 0x40, 0x89,mem, 0x47,0x49, 0x75,0xf5
+        };
+        rs_decode_block(&block, early, sizeof(early), m);
+        assert(rs_lower(&block, &code) && block.plan.loop && block.plan.escape);
+        for (int j = 0; j < 16; ++j) test(&block, &code, vm);
     }
     // Conditional pairs have a real data dependency and must charge
     // the skipped cycles exactly once, including when both writes alias.

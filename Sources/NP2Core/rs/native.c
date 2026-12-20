@@ -215,6 +215,11 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     uint32_t target = (next + last->imm) & rs_ip_mask(b->mode);
     if (last->kind >= RS_JMP && (target > CPU_STAT_CS_LIMIT ||
         (p->loop && target != pc))) return false;
+    uint32_t escape = 0;
+    if (p->escape) {
+        escape = (pc + b->op[0].len + b->op[1].len + b->op[1].imm) & rs_ip_mask(b->mode);
+        if (escape > CPU_STAT_CS_LIMIT) return false;
+    }
     if (pc > CPU_STAT_CS_LIMIT || CPU_STAT_CS_LIMIT - pc < p->size - 1u) return false;
     RSFrame state;
     state.waits = state.plane_mask = 0;
@@ -246,8 +251,14 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     CPU_FLAGL = (uint8_t)f.low;
     CPU_OV = f.ov;
     CPU_REMCLOCK = state.budget;
-    CPU_PREV_EIP = pc + (p->size - last->len);
-    CPU_EIP = state.taken ? target : next;
+    if (p->escape && state.taken == RS_ESCAPE) {
+        CPU_PREV_EIP = pc + b->op[0].len;
+        CPU_EIP = escape;
+        last = &b->op[1];
+    } else {
+        CPU_PREV_EIP = pc + (p->size - last->len);
+        CPU_EIP = state.taken ? target : next;
+    }
     rs_set_context(last, last->kind != RS_CURSOR || last->src == RS_MEM);
     rs_runtime.runs++;
     rs_runtime.memory_runs += !!p->nmem;

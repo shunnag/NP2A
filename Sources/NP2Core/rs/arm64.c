@@ -456,11 +456,15 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
         access_reg(e, false, 4, a, frame, SLOT(waits));
         op2(e, 0x4b000000, budget, budget, a);
     }
-    unsigned pending = 0, join = 0;
+    unsigned pending = 0, join = 0, escape = 0;
     for (unsigned i = 0; i < p->count; ++i) {
         if (join && i == join) { bind(e, pending, e->n); join = 0; }
         const RSOp *op = &block->op[i];
         if (i + 1 == p->count && op->kind >= RS_JMP) break;
+        if (p->escape && i == 1) {
+            escape = conditional(e, op, true);
+            continue;
+        }
         if (flow->join[i]) {
             join = flow->join[i];
             // Byte operations often alias AH/AL and lost throughput in
@@ -506,7 +510,10 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
             unsigned shift = op->width == 4 ? 2 : op->width == 2 ? 1 : 0;
             op2(e, 0x0b000000 | (shift << 10), a, op->base + 1, a);
             write_reg(e, op->base, op->mode & RS_AS32 ? 4 : 2, a);
-        } else lower_op(e, op, flow->need[i], p->writer == i + 1, source, NULL, 0);
+        } else {
+            bool save = p->writer == i + 1 || (p->escape && !i);
+            lower_op(e, op, flow->need[i], save, source, NULL, 0);
+        }
         if (p->video && rs_stores(op)) mark_dirty(e, memory, op->width);
         if (rs_memory(op)) memory++;
     }
@@ -540,6 +547,14 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
         if (last->kind < RS_JMP)
             for (unsigned i = 0; i < guards; ++i) bind(e, fail[i], e->n);
         mov(e, a, zr);
+    }
+    if (escape) {
+        unsigned done = put(e, 0x14000000);
+        bind(e, escape, e->n);
+        add(e, iterations, iterations, 1);
+        add(e, budget, budget, -(int)(block->op[0].cycles + rs_branch_cost(&block->op[1])));
+        imm(e, a, RS_ESCAPE);
+        bind(e, done, e->n);
     }
     if (finished) bind(e, finished, e->n);
     for (unsigned i = 0; i < 8; i += 2) pair(e, true, 4 * i, i + 1, i + 2);
