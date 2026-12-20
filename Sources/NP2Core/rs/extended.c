@@ -221,6 +221,7 @@ static void map38(const RSOp *op)
         }
         return;
     }
+    if (rs_media(op, sub, size_override())) return;
     if (packed_access(op, sub, true)) return;
     if (!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSSE3)) goto invalid;
     void (*fn)(void) = size_override() ? insttable_3byte660F38_32[sub] : NULL;
@@ -319,6 +320,7 @@ void rs_extended(const RSOp *op)
     if (sub == 0x3a) {
         if (!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSSE3)) { EXCEPTION(UD_EXCEPTION, 0); }
         unsigned code = rs_octet();
+        if (rs_media(op, 0x100 | code, size_override())) return;
         if (code >= 0x60 && code <= 0x63) { text_compare(op, code); return; }
         if ((code >= 8 && code <= 11) || code == 0x40 || code == 0x41) {
             rs_xmm(op, 0x100 | code, size_override());

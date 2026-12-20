@@ -4,6 +4,7 @@
 #include "machine.h"
 #include "runtime.h"
 #include "simd.h"
+#include <np2a_sse41.h>
 
 static void check_xmm(unsigned width)
 {
@@ -83,6 +84,45 @@ static bool numeric(const RSOp *op, unsigned sub, bool p66)
         CPU_OV = 0;
     } else if (gpr_out) CPU_REGS_DWORD(reg) = x.d[0];
     else memcpy(&SSE_XMMREG(reg), &x, 16);
+    return true;
+}
+
+// Size the operand after decoding the map, and validate both pages
+// before updating guest state. The pure register operations are shared
+// with the independent correction for the Core i preset.
+bool rs_media(const RSOp *op, unsigned code, bool p66)
+{
+    bool extract = np2a_media_extract(code);
+    bool insert = np2a_media_insert_gpr(code);
+    if (!rs_media_vector(code) && !extract && !insert && code != 0x17) return false;
+    if (op->rep || !p66 || !rs_extensions(2)) { EXCEPTION(UD_EXCEPTION, 0); }
+    unsigned m = rs_octet(), reg = (m >> 3) & 7, n = np2a_media_size(code);
+    if (code == 0x2a && m >= 0xc0) { EXCEPTION(UD_EXCEPTION, 0); }
+    uint32_t offset = m < 0xc0 ? rs_ea(m) : 0;
+    unsigned imm = code >= 0x100 ? rs_octet() : 0;
+    check_xmm(8);
+    CPU_WORKCLOCK(2);
+    NP2AMedia x, y = {0}, mask;
+    memcpy(&x, &SSE_XMMREG(reg), 16);
+    if (extract) {
+        y.d[0] = np2a_media_lane(x, code, imm);
+        if (m >= 0xc0) CPU_REGS_DWORD(m & 7) = y.d[0];
+        else rs_transfer(rs_prepare(offset, n, 1, true), y.b, 0, n, true);
+        return true;
+    }
+    if (m < 0xc0) {
+        if (code == 0x121) imm &= 63;
+        rs_transfer(rs_prepare(offset, n, n == 16 ? 16 : 1, false), y.b, 0, n, false);
+    } else if (insert) y.d[0] = CPU_REGS_DWORD(m & 7);
+    else memcpy(&y, &SSE_XMMREG(m & 7), 16);
+    if (code == 0x17) {
+        CPU_FLAG = (CPU_FLAG & ~0x8d5u) | np2a_ptest(x, y);
+        CPU_OV = 0;
+    } else {
+        memcpy(&mask, &SSE_XMMREG(0), 16);
+        x = np2a_media_vector(x, y, mask, code, imm);
+        memcpy(&SSE_XMMREG(reg), &x, 16);
+    }
     return true;
 }
 

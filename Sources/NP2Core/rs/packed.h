@@ -27,6 +27,26 @@ static inline bool rs_xmm_aligned(const RSOp *op)
            op->cc != RSV_UNALIGNED;
 }
 
+// Code is the last byte of 0F 38 or 0x100 plus that of 0F 3A.
+// Memory widening reads only 2, 4 or 8 bytes. Insertion from memory
+// reads just 4 bytes. They stay on the sized bus path.
+static inline bool rs_media_short(unsigned code)
+{
+    unsigned base = code & ~0x10u;
+    return (base >= 0x20 && base <= 0x25) || code == 0x121;
+}
+
+static inline bool rs_media_masked(unsigned code)
+{
+    return code == 0x10 || code == 0x14 || code == 0x15;
+}
+
+static inline bool rs_media_vector(unsigned code)
+{
+    return rs_media_masked(code) || rs_media_short(code) ||
+           (code >= 0x10c && code <= 0x10e) || code == 0x142 || code == 0x2a;
+}
+
 static inline bool rs_decode_horizontal(RSOp *op, unsigned sub, bool p66)
 {
     // The F2 prefix here selects packed single precision, not a scalar.

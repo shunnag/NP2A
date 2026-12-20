@@ -235,6 +235,7 @@ void rs_386_decimal(unsigned opcode);
 void rs_386_registers(bool pop);
 void rs_selector32(unsigned seg, bool pop);
 bool rs_xmm(const RSOp *, unsigned sub, bool prefix66);
+bool rs_media(const RSOp *, unsigned code, bool prefix66);
 uint32_t rs_check_linear(unsigned, uint32_t, unsigned, bool write, bool flush);
 void rs_group15(const RSOp *, bool size_override);
 typedef struct {
