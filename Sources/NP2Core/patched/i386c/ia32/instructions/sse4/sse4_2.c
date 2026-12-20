@@ -44,6 +44,7 @@
 #include <i386c/ia32/instructions/sse4/../ssse3/ssse3.h>
 #include <i386c/ia32/instructions/sse4/sse4_1.h>
 #include <i386c/ia32/instructions/sse4/sse4_2.h>
+#include <np2a_pcmp.h>
 
 #if defined(USE_SSE4_2) && defined(USE_SSE4_1) && defined(USE_SSSE3) && defined(USE_SSE3) && defined(USE_SSE2) && defined(USE_SSE) && defined(USE_FPU)
 
@@ -157,128 +158,6 @@ static INLINE void MMX_PART_GETDATA1DATA2_PD(float **data1, float **data2, float
 	}
 }
 
-// Referenced code at box86/64 for string simd implementation, thanks ptitSeb!
-
-static INLINE int overrideIfDataInvalid(UINT8 **data1, UINT8 **data2, UINT8 *data2buf, int cmpmode, int lmem, int lreg, int iii0, int iii1){
-	int valid1 = (iii1 < lreg);
-	int valid2 = (iii0 < lmem);
-	if(!valid1 && !valid2)
-	{
-		switch((cmpmode>>2)&3) {
-			case 0:
-			case 1:
-			return 0;
-			case 2:
-			case 3:
-			return 1;
-		}
-	}
-	if(!valid1 && valid2)
-	{
-		switch((cmpmode>>2)&3) {
-			case 0:
-			case 1:
-			case 2:
-			return 0;
-			case 3:
-			return 1;
-		}
-	}
-	if(valid1 && !valid2)
-	{
-		if (((cmpmode>>2)&3) == 1){
-			switch((cmpmode>>2)&3) {
-				case 0:
-				return (iii1&1)?(( *((UINT8*)(data2 + (iii1 * 1))) >= *((UINT8*)(data1 + (iii0 * 1))) )):(( *((UINT8*)(data2 + (iii1 * 1))) <= *((UINT8*)(data1 + (iii0 * 1))) ));
-				case 1:
-				return (iii1&1)?(( *((UINT16*)(data2 + (iii1 * 2))) >= *((UINT16*)(data1 + (iii0 * 2))) )):(( *((UINT16*)(data2 + (iii1 * 2))) <= *((UINT16*)(data1 + (iii0 * 2))) ));
-				case 2:
-				return (iii1&1)?(( *((SINT8*)(data2 + (iii1 * 1))) >= *((SINT8*)(data1 + (iii0 * 1))) )):(( *((SINT8*)(data2 + (iii1 * 1))) <= *((SINT8*)(data1 + (iii0 * 1))) ));
-				case 3:
-				return (iii1&1)?(( *((SINT16*)(data2 + (iii1 * 2))) >= *((SINT16*)(data1 + (iii0 * 2))) )):(( *((SINT16*)(data2 + (iii1 * 2))) <= *((SINT16*)(data1 + (iii0 * 2))) ));
-			}
-		} else {
-			switch (cmpmode & 1){
-				case 0:
-				return (( *((UINT8*)(data2 + (iii1 * 1))) == *((UINT8*)(data1 + (iii0 * 1))) ));
-				case 1:
-				return (( *((UINT16*)(data2 + (iii1 * 2))) >= *((UINT16*)(data1 + (iii0 * 2))) ));
-			}
-		}
-	}
-	return 0; // コンパイルエラー回避仮
-}
-
-static INLINE UINT32 sse42_compare_string_explicit_len(UINT8 **data1, UINT8 **data2, UINT8 *data2buf, int cmpmode, int lmem, int lreg){
-	UINT32 IntRes1 = 0;
-	UINT32 IntRes2 = 0;
-	int n_packed = (cmpmode&1)?8:16;
-	int iii0, iii1;
-	if (lreg<0) { lreg = -lreg; }
-	if (lmem<0) { lmem = -lmem; }
-	if (lreg>n_packed) { lreg = n_packed; }
-	if (lmem>n_packed) { lmem = n_packed; }
-	switch((cmpmode >> 2) & 3){
-		case 0:
-		for(iii0=0;iii0<n_packed;iii0++){
-			for(iii1=0;iii1<n_packed;iii1++){
-				IntRes1 |= overrideIfDataInvalid(data1,data2,data2buf,cmpmode,lmem,lreg,iii0,iii1) << iii0;
-			}
-		}
-		break;
-		case 1:
-		for(iii0=0;iii0<n_packed;iii0++){
-			for(iii1=0;iii1<n_packed;iii1++){
-				IntRes1 |= (overrideIfDataInvalid(data1,data2,data2buf,cmpmode,lmem,lreg,iii0,iii1) & overrideIfDataInvalid(data1,data2,data2buf,cmpmode,lmem,lreg,iii0,iii1+1)) << iii0;
-			}
-		}
-		break;
-		case 2:
-		for(iii0=0;iii0<n_packed;iii0++){
-			IntRes1 |= overrideIfDataInvalid(data1,data2,data2buf,cmpmode,lmem,lreg,iii0,iii0) << iii0;
-		}
-		break;
-		case 3:
-		IntRes1 = (1<<n_packed)-1;
-		for(iii0=0;iii0<n_packed;iii0++){
-			for(iii1=0;iii1<n_packed;iii1++){
-				int iii2 = iii0 + iii1;
-				IntRes1 &= (((1 << n_packed)-1) ^ (1 << iii0)) | overrideIfDataInvalid(data1,data2,data2buf,cmpmode,lmem,lreg,iii2,iii1) << iii0;
-			}
-		}
-		break;
-	}
-	IntRes2 = IntRes1;
-	switch((cmpmode>>4)&3){
-		case 1:
-		IntRes2 ^= ((1<<n_packed)-1);
-		break;
-		case 3:
-		IntRes2 ^= ((1<<lmem)-1);
-		break;
-	}
-		if (IntRes2){CPU_FLAG |=  C_FLAG;}else{CPU_FLAG &=  ~C_FLAG;}
-		if (lmem<n_packed){CPU_FLAG |=  Z_FLAG;}else{CPU_FLAG &=  ~Z_FLAG;}
-		if (lreg<n_packed){CPU_FLAG |=  S_FLAG;}else{CPU_FLAG &=  ~S_FLAG;}
-		if (IntRes2&1){CPU_FLAG |=  O_FLAG;}else{CPU_FLAG &=  ~O_FLAG;}
-		CPU_FLAG &=  ~A_FLAG;
-		CPU_FLAG &=  ~P_FLAG;
-		return IntRes2;
-}
-
-static INLINE UINT32 sse42_compare_string_inplicit_len(UINT8 **data1, UINT8 **data2, UINT8 *data2buf, int cmpmode){
-	int lmem = 0;
-	int lreg = 0;
-	if (cmpmode&1){
-		while(lmem<8 && *((UINT16*)(data1+(lmem * 2))) ){ ++lmem; }
-		while(lreg<8 && *((UINT16*)(data2+(lreg * 2))) ){ ++lreg; }
-	}else{
-		while(lmem<16 && *((UINT8*)(data1+(lmem * 1))) ){ ++lmem; }
-		while(lreg<16 && *((UINT8*)(data2+(lreg * 1))) ){ ++lreg; }
-	}
-	return sse42_compare_string_explicit_len(data1, data2, data2buf, cmpmode, lmem, lreg);
-}
-
 void SSE4_2_PCMPGTQ(void)
 {
 	int i;
@@ -296,109 +175,42 @@ void SSE4_2_PCMPGTQ(void)
 	TRACEOUT(("SSE4_2_PCMPGTQ"));
 }
 
-void SSE4_2_PCMPESTRM(void)
+/* SSE4.2 string instructions compare two input vectors. The mask
+ * destination is always XMM0, even for a distinct first register.
+ * Get the immediate after all addressing bytes, before reading data. */
+static INLINE void sse42_string(unsigned implicit, unsigned index)
 {
-	int i;
-	UINT32 tmp;
+	UINT32 op, offset = 0, control;
+	UINT8 bytes[16];
+	const UINT8 *left, *right;
+	NP2APcmp result;
 
-	UINT32 op;
-
-	UINT8 data2buf[16];
-	UINT8 *data1, *data2;
-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+	SSE4_2_check_NM_EXCEPTION();
+	CPU_SSSE3WORKCLOCK;
 	GET_MODRM_PCBYTE((op));
-	tmp = sse42_compare_string_explicit_len((UINT8**)(&data1), (UINT8**)(&data2), (UINT8*)data2buf,op,CPU_EDX,CPU_EAX);
-	if (op & 64){
-		switch (op & 1){
-			case 0:
-			for(i=0;i<16;++i){*((UINT8*)(data1 + (i * 1)))=((tmp>>i)&1)?0xff:0x00;}
-			break;
-			case 1:
-			for(i=0;i<8;++i){*((UINT16*)(data1 + (i * 2)))=((tmp>>i)&1)?0xffff:0x0000;}
-			break;
-		}
+	if (op < 0xc0) offset = calc_ea_dst(op);
+	GET_PCBYTE((control));
+	left = FPU_STAT.xmm_reg[(op >> 3) & 7].ul8;
+	if (op < 0xc0) {
+		UINT64 data[2];
+		data[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, offset);
+		data[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, offset + 8);
+		memcpy(bytes, data, sizeof(bytes));
+		right = bytes;
 	} else {
-		for(i=0;i<16;++i){data1[i] = 0;}
-		*((UINT16*)(data1 + (i * 2))) = tmp;
+		right = FPU_STAT.xmm_reg[op & 7].ul8;
 	}
-	TRACEOUT(("SSE4_2_PCMPESTRM"));
+	result = np2a_pcmp(left, right, control, implicit, CPU_EAX, CPU_EDX);
+	if (index) CPU_ECX = np2a_pcmp_index(result.bits, control);
+	else np2a_pcmp_mask(FPU_STAT.xmm_reg[0].ul8, result.bits, control);
+	CPU_FLAG = (CPU_FLAG & ~0x8d5u) | result.flags;
+	CPU_OV = result.flags & O_FLAG;
 }
 
-void SSE4_2_PCMPESTRI(void)
-{
-	int i;
-	UINT32 tmp;
-
-	UINT32 op;
-
-	UINT8 data2buf[16];
-	UINT8 *data1, *data2;
-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
-	GET_MODRM_PCBYTE((op));
-	tmp = sse42_compare_string_explicit_len((UINT8**)(&data1), (UINT8**)(&data2), (UINT8*)data2buf,op,CPU_EDX,CPU_EAX);
-	if (!tmp){
-		CPU_ECX = (op&1)?8:16;
-	} else if (op & 64) {
-		CPU_ECX = 31;
-		for(i=0;i<32;i++){ CPU_ECX -= ((tmp>>i)&1)?0:1; }
-	}else{
-		CPU_ECX = 0;
-		for(i=0;i<32;i++){ if (((tmp>>i)&1)){ break; } CPU_ECX++; }
-	}
-	TRACEOUT(("SSE4_2_PCMPESTRI"));
-}
-
-void SSE4_2_PCMPISTRM(void)
-{
-	int i;
-	UINT32 tmp;
-
-	UINT32 op;
-
-	UINT8 data2buf[16];
-	UINT8 *data1, *data2;
-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
-	GET_MODRM_PCBYTE((op));
-	tmp = sse42_compare_string_inplicit_len((UINT8**)(&data1), (UINT8**)(&data2), (UINT8*)data2buf,op);
-	if (op & 64){
-		switch (op & 1){
-			case 0:
-			for(i=0;i<16;++i){*((UINT8*)(data1 + (i * 1)))=((tmp>>i)&1)?0xff:0x00;}
-			break;
-			case 1:
-			for(i=0;i<8;++i){*((UINT16*)(data1 + (i * 2)))=((tmp>>i)&1)?0xffff:0x0000;}
-			break;
-		}
-	} else {
-		for(i=0;i<16;++i){data1[i] = 0;}
-		*((UINT16*)(data1 + (i * 2))) = tmp;
-	}
-	TRACEOUT(("SSE4_2_PCMPISTRM"));
-}
-
-void SSE4_2_PCMPISTRI(void)
-{
-	int i;
-	UINT32 tmp;
-
-	UINT32 op;
-
-	UINT8 data2buf[16];
-	UINT8 *data1, *data2;
-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
-	GET_MODRM_PCBYTE((op));
-	tmp = sse42_compare_string_inplicit_len((UINT8**)(&data1), (UINT8**)(&data2), (UINT8*)data2buf,op);
-	if (!tmp){
-		CPU_ECX = (op&1)?8:16;
-	} else if (op & 64) {
-		CPU_ECX = 31;
-		for(i=0;i<32;i++){ CPU_ECX -= ((tmp>>i)&1)?0:1; }
-	}else{
-		CPU_ECX = 0;
-		for(i=0;i<32;i++){ if (((tmp>>i)&1)){ break; } CPU_ECX++; }
-	}
-	TRACEOUT(("SSE4_2_PCMPISTRI"));
-}
+void SSE4_2_PCMPESTRM(void) { sse42_string(0, 0); }
+void SSE4_2_PCMPESTRI(void) { sse42_string(0, 1); }
+void SSE4_2_PCMPISTRM(void) { sse42_string(1, 0); }
+void SSE4_2_PCMPISTRI(void) { sse42_string(1, 1); }
 
 void SSE4_2_CRC32_Gy_Eb(void)
 {

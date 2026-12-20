@@ -6,6 +6,7 @@
 #include "bits.h"
 #include "rs_mp.h"
 #include "simd.h"
+#include <np2a_pcmp.h>
 #include <i386c/ia32/resolve.h>
 #include <pccore.h>
 
@@ -259,6 +260,33 @@ static bool packed_access(const RSOp *op, unsigned sub, bool map38)
     return true;
 }
 
+// The memory form accepts unaligned data. Bounds and permissions
+// still apply to the entire 16-byte operand, even for empty strings.
+static void text_compare(const RSOp *op, unsigned code)
+{
+    if (!size_override() || op->rep || !rs_extensions(4) ||
+        (CPU_CR0 & CPU_CR0_EM) || !(CPU_CR4 & CPU_CR4_OSFXSR)) {
+        EXCEPTION(UD_EXCEPTION, 0);
+    }
+    if (CPU_CR0 & CPU_CR0_TS) { EXCEPTION(NM_EXCEPTION, 0); }
+    unsigned m = rs_octet();
+    uint32_t address = m < 0xc0 ? rs_ea(m) : 0;
+    unsigned control = rs_octet();
+    CPU_WORKCLOCK(2);
+    const uint8_t *left = rs_simd_register((m >> 3) & 7, 16);
+    uint8_t bytes[16];
+    const uint8_t *right;
+    if (m < 0xc0) {
+        rs_transfer(rs_prepare(address, 16, 1, false), bytes, 0, 16, false);
+        right = bytes;
+    } else right = rs_simd_register(m & 7, 16);
+    NP2APcmp result = np2a_pcmp(left, right, control, code & 2, CPU_EAX, CPU_EDX);
+    if (code & 1) CPU_ECX = np2a_pcmp_index(result.bits, control);
+    else np2a_pcmp_mask(rs_simd_register(0, 16), result.bits, control);
+    CPU_FLAGL = (uint8_t)((CPU_FLAGL & ~0xd5u) | result.flags);
+    CPU_OV = result.flags & O_FLAG;
+}
+
 void rs_extended(const RSOp *op)
 {
     if (op->opcode == 0xc4) { vex_or_les(op); return; }
@@ -289,6 +317,7 @@ void rs_extended(const RSOp *op)
     if (sub == 0x3a) {
         if (!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSSE3)) { EXCEPTION(UD_EXCEPTION, 0); }
         unsigned code = rs_octet();
+        if (code >= 0x60 && code <= 0x63) { text_compare(op, code); return; }
         if (code >= 8 && code <= 11) {
             rs_xmm(op, 0x100 | code, size_override());
             return;

@@ -52,7 +52,12 @@ start:
     mov edi, 0xbad00001
     xor eax, eax
     cpuid
-#if defined(LEGACY)
+#if defined(TEXTBASE)
+    mov eax, 1
+    cpuid
+    test ecx, 0x100000
+    jz failed
+#elif defined(LEGACY)
     cmp eax, 1
     jne failed
     mov eax, 1
@@ -72,7 +77,11 @@ start:
     jne failed
 #endif
 
-#if defined(REGIONS) || defined(PGREGIONS)
+#if defined(TEXTCMP) || defined(TEXTBASE)
+#include "text.inc"
+#elif defined(TEXTFAULT)
+#include "text-fault.inc"
+#elif defined(REGIONS) || defined(PGREGIONS)
 #include "region.inc"
 #elif defined(PORTS)
 #include "ports.inc"

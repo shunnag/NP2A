@@ -60,12 +60,32 @@ def test_build(tree, label):
                 verify("Scripts/test-rs-" + script, *options.get(script, []))
         return
     verify("Scripts/patch-upstream", "--check")
-    if label == "ide-byte":
-        # Boot the standalone export on the original PC-9821 CPU and
-        # original benchmark driver. No RS sources in the test tree.
+    if label in ("ide-byte", "pcmp"):
+        # The stable driver predates NP2A_TEST_CPU. Only the temporary
+        # harness selects a preset through the existing public C API.
         bench = runpy.run_path(str(tree / "Scripts/benchmark-core"))
-        binary = bench["build"](tree.parent / "legacy", False, False)
-        verify(str(ROOT / "Scripts/test-rs-cpu"), "--binary", str(binary), "--case", "BIOSBYTE")
+        harness = tree.parent / "harness"
+        harness.mkdir()
+        shutil.copyfile(bench["TEST"] / "inspect.c", harness / "inspect.c")
+        original = (bench["TEST"] / "main.c").read_text()
+        start = "api->set_save_on_terminate(false);"
+        require(original.count(start) == 1, "Review the CPU preset hook")
+        choose = """
+    const char *cpu = getenv("NP2A_TEST_CPU");
+    size_t i = 0;
+    if (!cpu) return 2;
+    while (i < api->cpu_preset_count() && strcmp(cpu, api->cpu_preset_name(i))) ++i;
+    if (i == api->cpu_preset_count()) return 2;
+    CHECK(api->cpu_preset_apply(i));
+    api->reset();
+    if (api->cpu_preset_current() != (int)i) return 2;
+"""
+        (harness / "main.c").write_text(original.replace(start, start + choose))
+        binary = bench["build"](tree.parent / "legacy", False, False, harness)
+        if label == "pcmp":
+            verify("Scripts/test-rs-pcmp")
+        verify(str(ROOT / "Scripts/test-rs-cpu"), "--binary", str(binary), "--case",
+               "BIOSBYTE" if label == "ide-byte" else "TEXTBASE")
     # A correctly regenerated file alone does not prove that the fix
     # builds in isolation: a later patch may have provided a dependency.
     if label in X["FIXES"]:

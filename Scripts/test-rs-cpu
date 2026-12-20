@@ -12,7 +12,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
-TESTS = ("LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "BIOSBYTE", "ALIGN", "PORTS", "REALREGIONS", "V86REGIONS", "LIMITS", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
+TESTS = ("LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "BIOSBYTE", "ALIGN", "PORTS", "REALREGIONS", "V86REGIONS", "LIMITS", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
 
 
 def run(exe, tmp, name, mode):
@@ -28,7 +28,8 @@ def run(exe, tmp, name, mode):
             source = "bda.S"
         disk.write_bytes(B["assemble"](ROOT / "Tests/RS" / source, ["-D" + name]))
     env = dict(os.environ, NP2A_RS_ENGINE=mode,
-               NP2A_TEST_CPU="Intel Pentium III" if name in ("LEGACY", "BIOSBYTE") else "RS (IA-32)")
+               NP2A_TEST_CPU="Intel Core i Gen 1" if name == "TEXTBASE" else
+               "Intel Pentium III" if name in ("LEGACY", "BIOSBYTE") else "RS (IA-32)")
     path = {"REGIONS": "flat", "PGREGIONS": "paged", "REALREGIONS": "real", "LIMITS": "real", "V86REGIONS": "v86"}.get(name)
     check_graph = path and mode == "auto" and env.get("NP2A_RS_REGIONS") != "0"
     if check_graph:

@@ -17,7 +17,7 @@ BASE = "5e0a191d63ecf1c2509d573658003520283ba30e"
 FIXES = {"simd-fixes": (50, 51, 52), "ia32-fixes": (53, 54, 55, 67), "timer": (60,),
          "ram-page": (68,), "clock-products": (70,), "audio-clock": (71,),
          "long-waits": (72,), "clock-range": (73,), "mxcsr": (74,),
-         "simd-fault": (77,), "egc-fill": (78,), "ide-byte": (80,)}
+         "simd-fault": (77,), "egc-fill": (78,), "ide-byte": (80,), "pcmp": (83,)}
 # Standalone components do not require the SwiftPM build. The floating
 # experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {
@@ -187,8 +187,23 @@ def export(parts, work):
             all_sources = known | {s.encode() for s in additions}
             entries = b"".join(b'    "' + s + b'",\n' for s in sorted(all_sources))
             manifest = base[:start] + entries + base[end:]
+            if "pcmp" in parts:
+                names.update(("Sources/NP2Core/port/include/np2a_pcmp.h", "Scripts/test-rs-pcmp",
+                              "Tests/RS/pcmp.c"))
+            if "egc-fill" in parts or "pcmp" in parts:
+                # The dependency comparison must know about the exact
+                # headers a selected patch imports, and no others.
+                script = "Scripts/patch-upstream"
+                source = read(script)
+                marker = b"\t\tvram/makegrph.c|vram/sdraw.c)"
+                clauses = b""
+                for part, name in (("pcmp", "i386c/ia32/instructions/sse4/sse4_2.c"),
+                                   ("egc-fill", "mem/memvram.c")):
+                    if part in parts:
+                        begin = source.index(b"\t\t" + name.encode() + b")\n")
+                        clauses += source[begin:source.index(b" ;;\n", begin) + 4]
+                stage(script, replace(read(script, BASE), marker, clauses + marker), "100755")
             if "egc-fill" in parts:
-                names.add("Scripts/patch-upstream")
                 manifest = replace(manifest, b'    "CPUCORE_IA32",', b'    "CPUCORE_IA32",\n    "NP2A_EGC_FILL",')
             stage("Package.swift", manifest)
             names.update(patches)

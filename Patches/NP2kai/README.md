@@ -89,6 +89,7 @@
 | [0080](0080-ia32-ide-work-byte.patch) | 物理0457hのIDE用バイト書き込み規則をTLBヒット時と別名マッピングでも維持 | Preserve the IDE byte rule on cached writes and aliases of physical page zero |
 | [0081](0081-rs-real-operands.patch) | RSで実モードのデータ・スタック用セグメント上限を検査 | Respect cached real-mode operand limits in the RS CPU profile |
 | [0082](0082-rs-unreal-data-limits.patch) | HimemX が設定した実モードの拡張メモリ用セグメント上限を RS で維持 | Preserve the cached real-mode data limit across selector loads for HimemX |
+| [0083](0083-ia32-sse42-text.patch) | SSE4.2の4種類の文字列比較で有効長、最上位の位置、XMM0への出力、フラグを修正 | Compare packed strings with correct lengths, index, mask and flags |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

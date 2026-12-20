@@ -26,7 +26,7 @@
 #         for every includer). Only 0028/0032 may touch reviewed fmgen files.
 #         Scripts/check-licenses also checks its notices;
 #       - the copy reads the same dependencies as the original, allowing
-#         the display intrinsics and the explicit ymfm-fix includes;
+#         the display intrinsics, EGC, packed text and explicit ymfm-fix includes;
 #       - the SSG and FM headers match their ymfm-fix patches.
 #
 # A copy is compiled from another directory than the original, so an include
@@ -260,6 +260,10 @@ if [ -s "$TMP/touched" ] && [ "$FAIL" = 0 ]; then
 			# compiled against the pinned implementation with the patched one.
 			extra=(-include "$NP2A_CORE/ymfm/np2_opl.h")
 			replaced="$NP2A_CORE/upstream/sound/mamebsd/ymfm_opl.h" ;;
+		i386c/ia32/instructions/sse4/sse4_2.c)
+			if grep -q '^#include <np2a_pcmp.h>' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
+				extra=(-include "$NP2A_CORE/port/include/np2a_pcmp.h")
+			fi ;;
 		mem/memvram.c)
 			# Standalone IA-32 builds can enable the EGC fill path without RS.
 			if grep -qx -- '-DNP2A_EGC_FILL' "$TMP/flags.$config.rsp"; then
