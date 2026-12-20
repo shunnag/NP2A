@@ -25,6 +25,18 @@ extern uint8_t * MEMCALL memp_live_operand(uint32_t, unsigned, int, int);
 
 bool rs_padding_safe(uint32_t pc, unsigned size);
 
+// Direct, unpaged code in conventional RAM, main ROM or the HMA.
+// A device read can switch the ITF bank or disable the HMA. Recheck
+// this view after each IN, including every turn of a status loop.
+extern const unsigned int *const memp_hma_map;
+static inline const uint8_t *rs_low_code(uint32_t a)
+{
+    if (a < CPU_MEMREADMAX) return mem + a;
+    if (a < 0xf8000 || a >= USE_HIMEM || (a & CPU_ADRSMASK) != a) return NULL;
+    if (a < 0x100000) return mem + a + (CPU_ITFBANK ? VRAM_STEP : 0);
+    return *memp_hma_map ? mem + a : NULL;
+}
+
 static inline unsigned rs_defaults(void)
 {
     return (CPU_STATSAVE.cpu_inst_default.op_32 ? RS_OP32 : 0)

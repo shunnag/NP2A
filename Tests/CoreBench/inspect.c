@@ -2045,8 +2045,16 @@ __attribute__((visibility("default"))) void probe_ia32_ports(int samples)
 			*p++ = operation == 0x24 ? 0xc0 : 0x80;
 			if ((i & 6) == 6) { *p++ = 0x3c; *p++ = 0xc0; }
 			*p++ = jumps[(i >> 4) & 3];
-			*p = (UINT8)(base - p - 1);
-			p++;
+			if (i & 256) {
+				/* Conditional device service rather than a backward loop.
+				 * Check clocks, indices and flags in every observable OUT. */
+				*p++ = 2;
+				*p++ = 0xe6; *p++ = 0x58;
+				*p++ = 0xe6; *p++ = 0x59;
+			} else {
+				*p = (UINT8)(base - p - 1);
+				p++;
+			}
 		} else {
 			unsigned op = (i / 2) % 12;
 			if (i & 32) *p++ = 0x67;

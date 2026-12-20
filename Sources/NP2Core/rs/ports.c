@@ -56,6 +56,13 @@ static void io_string(unsigned b, unsigned w)
     }
 }
 
+// The patterns below are five to eight bytes. Two overlapping words
+// cover every byte without fetching outside the instruction window.
+static inline uint64_t status_bytes(const uint8_t *p, unsigned size)
+{
+    return rs_read(p, 4) | (uint64_t)rs_read(p + size - 4, 4) << 32;
+}
+
 // Some drivers spin on a mask, optionally followed by CMP and a count
 // limit. Keep every real IN, including the one that changes the mapping,
 // raises an IRQ, patches code or consumes the slice. Only fold the tail
@@ -69,18 +76,23 @@ static bool status_loop(const RSOp *op, const uint8_t *p, unsigned n)
     if (tail[0] != 0x24 && tail[0] != 0xa8 && tail[0] != 0x3c) return false;
     bool compare = tail[0] == 0x24 && tail[2] == 0x3c;
     unsigned size = head + (compare ? 6 : 4);
-    if (n < size || p[size - 1] != (uint8_t)(0u - size)) return false;
+    if (n < size) return false;
     unsigned jump = p[size - 2];
     bool counted = (jump & 0xfe) == 0xe0;
     if (!counted && (jump & 0xfe) != 0x74) return false;
     unsigned mode = rs_defaults(), aw = mode & RS_AS32 ? 4 : 2;
     uint32_t pc = CPU_PREV_EIP, mask = rs_sequential_mask(mode);
     if (pc > CPU_STAT_CS_LIMIT || CPU_STAT_CS_LIMIT - pc < size - 1) return false;
-    uint8_t original[8];
-    memcpy(original, p, size);
-    unsigned logic = tail[0] == 0x24 ? RS_AND : tail[0] == 0x3c ? RS_CMP : RS_TEST;
-    unsigned cost = logic == RS_CMP ? 2 : 3;
-    if (compare) cost += 2;
+    uint32_t end = pc + size - 1;
+    uint32_t taken_pc = (end + 1 + (int8_t)p[size - 1]) & rs_ip_mask(mode);
+    uint32_t limit = end > taken_pc ? end : taken_pc;
+    if (limit > CPU_STAT_CS_LIMIT) return false;
+    uint64_t original = status_bytes(p, size);
+    bool store = tail[0] == 0x24, subtract = compare || tail[0] == 0x3c;
+    unsigned operand = tail[0] == 0x3c ? 0xff : tail[1];
+    unsigned target = tail[compare ? 3 : 1];
+    unsigned cost = compare ? 5 : subtract ? 2 : 3;
+    bool on_zero = counted ? (jump & 1) : !(jump & 1);
     uint32_t next = CPU_EIP, cs = CS_BASE;
     for (;;) {
         CPU_WORKCLOCK(12);
@@ -88,15 +100,18 @@ static bool status_loop(const RSOp *op, const uint8_t *p, unsigned n)
         if (CPU_REMCLOCK <= (int)cost || CPU_EIP != next || CS_BASE != cs ||
             CPU_STAT_PM || CPU_TRAP || CPU_RESETREQ || dmac.working ||
             CPU_STAT_BP || CPU_STAT_BP_EVENT || rs_defaults() != mode ||
-            CPU_STAT_CS_LIMIT < pc + size - 1 || rs_fetch_window(pc, &n) != p || n < size ||
-            memcmp(original, p, size)) return true;
-        RSFlags f = {CPU_FLAGL, CPU_OV};
-        unsigned value = rs_alu(logic, 1, CPU_AL, tail[1], &f);
-        if (logic == RS_AND) CPU_AL = (uint8_t)value;
-        if (compare) rs_alu(RS_CMP, 1, value, tail[3], &f);
+            CPU_STAT_CS_LIMIT < limit || rs_low_code(cs + pc) != p ||
+            status_bytes(p, size) != original) return true;
+        unsigned value = CPU_AL & operand;
+        if (store) CPU_AL = (uint8_t)value;
+        // Only the final TEST/AND/CMP flags can be observed. The
+        // branch can begin in this slice and its target was checked.
+        RSFlags f = {0};
+        if (subtract) rs_alu(RS_CMP, 1, value, target, &f);
+        else f.low = rs_szp(value, 1);
         CPU_FLAGL = (uint8_t)f.low;
         CPU_OV = f.ov;
-        bool taken = !!(f.low & RS_ZF) == (counted ? (jump & 1) : !(jump & 1));
+        bool taken = !!(f.low & RS_ZF) == on_zero;
         if (counted) {
             uint32_t cx = rs_get(RS_CX, aw);
             rs_put(RS_CX, aw, cx - 1);
@@ -104,9 +119,9 @@ static bool status_loop(const RSOp *op, const uint8_t *p, unsigned n)
         }
         CPU_WORKCLOCK((int)cost + (counted ? (taken ? 8 : 4) : (taken ? 7 : 2)));
         rs_runtime.polls++;
-        if (!taken || CPU_REMCLOCK <= 0) {
-            CPU_PREV_EIP = pc + size - 2;
-            CPU_EIP = taken ? pc : (pc + size) & mask;
+        if (!taken || taken_pc != pc || CPU_REMCLOCK <= 0) {
+            CPU_PREV_EIP = end - 1;
+            CPU_EIP = taken ? taken_pc : (end + 1) & mask;
             return true;
         }
         // CPU_PREV_EIP and CPU_EIP already describe the next IN.
