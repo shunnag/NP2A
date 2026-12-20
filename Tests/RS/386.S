@@ -278,6 +278,23 @@ carry_loop:
     jo failed
     dec di
     jnz carry_loop
+    mov ax, 0x607a
+    aaa
+    jno failed
+    jns failed
+    cmp ax, 0x6100
+    jne failed
+    mov ax, 1
+    bsr dx, ax
+    jno failed
+    jc failed
+    jz failed
+    or dx, dx
+    jnz failed
+    bsf ax, dx
+    jnz failed
+    cmp ax, 1
+    jne failed
 #endif
     mov dword ptr fs:[0], 0x52539821
     jmp failed

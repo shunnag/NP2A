@@ -86,6 +86,21 @@ void rs_386_extended(unsigned sub)
         if (m >= 0xc0) rs_put(m & 7, w, double_shift(rs_get(m & 7, w), &shift));
         else if (w == 4) cpu_vmemory_RMW_d(CPU_INST_SEGREG_INDEX, addr, double_shift, &shift);
         else cpu_vmemory_RMW_w(CPU_INST_SEGREG_INDEX, addr, double_shift, &shift);
+    } else if (sub == 0xbc || sub == 0xbd) {
+        unsigned m = rs_octet(), w = CPU_INST_OP32 ? 4 : 2;
+        CPU_WORKCLOCK((m < 0xc0 ? 7 : 2));
+        uint32_t v;
+        if (m >= 0xc0) v = rs_get(m & 7, w);
+        else {
+            uint32_t addr = rs_ea(m);
+            unsigned seg = CPU_INST_SEGREG_INDEX;
+            v = w == 4 ? cpu_vmemoryread_d(seg, addr) : cpu_vmemoryread_w(seg, addr);
+        }
+        RSFlags f;
+        unsigned bit = rs_scan_386(w, sub == 0xbd, v, &f);
+        if (v) rs_put((m >> 3) & 7, w, bit);
+        CPU_FLAGL = (uint8_t)f.low;
+        CPU_OV = f.ov;
     } else if (sub == 0x01) {
         unsigned m = rs_octet(), group = (m >> 3) & 7;
         // No INVLPG or RDTSCP. Only SMSW and LMSW accept GPRs.
@@ -176,17 +191,30 @@ void rs_386_group3(unsigned opcode)
     if (!ok) { EXCEPTION(DE_EXCEPTION, 0); }
 }
 
-void rs_386_aam(void)
+void rs_386_decimal(unsigned opcode)
 {
-    CPU_WORKCLOCK(16);
-    unsigned base = rs_octet(), a = CPU_AL;
-    CPU_OV = 0;
-    if (!base) {
-        CPU_FLAGL = (uint8_t)rs_szp(a >> 1, 1);
-        EXCEPTION(DE_EXCEPTION, 0);
-        return;
+    RSFlags f = {CPU_FLAGL, CPU_OV};
+    if (opcode == 0xd5) {
+        CPU_WORKCLOCK(14);
+        unsigned base = rs_octet();
+        CPU_AX = (uint16_t)rs_alu(RS_ADD, 1, CPU_AL, (CPU_AH * base) & 255, &f);
+    } else if (opcode != 0xd4) {
+        CPU_WORKCLOCK(3);
+        CPU_AX = rs_adjust_386(opcode, CPU_AX, &f);
+    } else {
+        CPU_WORKCLOCK(16);
+        unsigned base = rs_octet(), a = CPU_AL;
+        if (!base) {
+            CPU_OV = 0;
+            CPU_FLAGL = (uint8_t)rs_szp(a >> 1, 1);
+            EXCEPTION(DE_EXCEPTION, 0);
+            return;
+        }
+        CPU_AH = (uint8_t)(a / base);
+        CPU_AL = (uint8_t)(a % base);
+        f.ov = 0;
+        f.low = rs_szp(CPU_AL, 1);
     }
-    CPU_AH = (uint8_t)(a / base);
-    CPU_AL = (uint8_t)(a % base);
-    CPU_FLAGL = (uint8_t)rs_szp(CPU_AL, 1);
+    CPU_FLAGL = (uint8_t)f.low;
+    CPU_OV = f.ov;
 }

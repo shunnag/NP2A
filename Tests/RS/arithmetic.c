@@ -37,6 +37,46 @@ static void product(unsigned w, uint32_t a, uint32_t b, bool sign)
     assert(!!flags.ov == overflow && flags.low == (0xd4 | (unsigned)overflow));
 }
 
+static void decimal_scan(void)
+{
+    for (unsigned a = 0; a < 65536; ++a) {
+        for (unsigned cf = 0; cf <= 1; ++cf)
+        for (unsigned af = 0; af <= 1; ++af)
+        for (unsigned op = 0x27; op <= 0x3f; op += 8) {
+            RSFlags f = {af * RS_AF + cf, 1};
+            uint16_t result = rs_adjust_386(op, a, &f);
+            int sign = (op & 8) ? -1 : 1;
+            int v = a & 255;
+            bool correct = (a & 15) >= 10 || af;
+            bool upper = cf || v >= 0x9a;
+            int delta = correct ? sign * 6 : 0;
+            if (op < 0x30 && upper) delta += sign * 96;
+            int sum = (int8_t)v + delta;
+            assert(!!f.ov == (sum < -128 || sum > 127));
+            assert((f.low & 0xc4) == rs_szp((uint8_t)(v + delta), 1));
+            assert(!!(f.low & RS_AF) == correct);
+            if (op < 0x30) {
+                assert(result == ((a & 0xff00) | (uint8_t)(v + delta)));
+                assert((f.low & RS_CF) == (upper || v + delta < 0));
+            } else {
+                uint16_t adj = correct ? (uint16_t)(a + sign * 262) : (uint16_t)a;
+                assert(result == (adj & 0xff0f) && (f.low & RS_CF) == correct);
+            }
+        }
+        for (unsigned rev = 0; rev <= 1; ++rev) {
+            RSFlags f;
+            unsigned index = rs_scan_386(2, rev, a, &f);
+            assert(!!(f.low & RS_ZF) == !a);
+            if (a) {
+                unsigned b = rev ? 15 : 0;
+                while (!(a & (1u << b))) b = rev ? b - 1 : b + 1;
+                assert(index == b);
+            }
+        }
+    }
+    puts("80386 decimal adjustments (1,048,576) and word scans (131,072) OK");
+}
+
 static uint32_t exceptional;
 static void divide(unsigned w, uint32_t h, uint32_t l, uint32_t divisor, bool sign)
 {
@@ -117,6 +157,7 @@ int main(void)
 #if defined(__x86_64__)
     host_cases();
 #endif
+    decimal_scan();
     for (unsigned sign = 0; sign < 2; ++sign) {
         for (unsigned b = 0; b < 256; ++b) {
             for (unsigned a = 0; a < 256; ++a) {

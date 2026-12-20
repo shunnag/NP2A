@@ -230,7 +230,7 @@ void rs_386_extended(unsigned sub);
 bool rs_386_wide(unsigned w, unsigned group, uint32_t src, RSFlags *f);
 void rs_386_group2(unsigned opcode);
 void rs_386_group3(unsigned opcode);
-void rs_386_aam(void);
+void rs_386_decimal(unsigned opcode);
 void rs_386_registers(bool pop);
 void rs_selector32(unsigned seg, bool pop);
 bool rs_xmm(const RSOp *, unsigned sub, bool prefix66);

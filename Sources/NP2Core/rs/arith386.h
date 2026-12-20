@@ -5,6 +5,43 @@
 #define NP2A_RS_ARITH386_H
 #include "integer.h"
 
+// A single low-byte arithmetic operation sets OF/SF/ZF/PF. AAA and
+// AAS then mask AL, carrying into AH even if the correction wrapped.
+static inline uint16_t rs_adjust_386(unsigned opcode, uint16_t ax, RSFlags *f)
+{
+    unsigned al = ax & 255;
+    bool sub = opcode & 8, ascii = opcode & 16;
+    bool low = (al & 15) > 9 || (f->low & RS_AF);
+    bool high = ascii ? low : (al > 0x99 || (f->low & RS_CF));
+    unsigned step = (low ? 6 : 0) + (high ? (ascii ? 256 : 96) : 0);
+    unsigned out = rs_alu(sub ? RS_SUB : RS_ADD, 1, al, step & 255, f);
+    bool borrow = sub && low && al < 6;
+    f->low = (f->low & ~(RS_AF | RS_CF)) | (low ? RS_AF : 0) | (high || borrow);
+    if (ascii) return (uint16_t)((sub ? ax - step : ax + step) & 0xff0f);
+    return (uint16_t)((ax & 0xff00) | out);
+}
+
+// Only ZF is defined by the ISA. On the recorded 386 the other
+// flags reflect the last increment, or the initial negation with
+// carry and overflow from the scan. Zero leaves the GPR untouched.
+static inline unsigned rs_scan_386(unsigned w, bool reverse, uint32_t v, RSFlags *f)
+{
+    *f = (RSFlags){RS_ZF | RS_PF, 0};
+    if (!v) return 0;
+    unsigned bit = reverse ? 31 - __builtin_clz(v) : __builtin_ctz(v);
+    if (!reverse && bit) {
+        rs_alu(RS_ADD, w, bit - 1, 1, f);
+    } else {
+        rs_alu(RS_SUB, w, 0, v, f);
+        uint32_t aligned = v << (31 - bit);
+        unsigned cf = reverse ? (aligned >> 30) & 1 : (v >> 1) & 1;
+        f->low = (f->low & ~RS_CF) | cf;
+        // At the bottom of a reverse scan there is no lower bit.
+        f->ov = reverse ? (!bit || ((cf ^ (aligned >> 29)) & 1)) : !!(v & rs_sign(w));
+    }
+    return bit;
+}
+
 // The final non-restoring step determines even the flags pushed
 // during #DE. Keep its sign separately from the narrow partial value.
 // This is NOT a two's complement wrap at a width one bit larger.
