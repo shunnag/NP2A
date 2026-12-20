@@ -406,7 +406,7 @@ int main(int argc, char **argv)
 	}
 	if (ia32 && (!strcmp(mode, "work") || !strcmp(mode, "scale"))) {
 		bool vectors = strstr(argv[3], "/pixels.hdm") || strstr(argv[3], "/shuffle.hdm") ||
-		               strstr(argv[3], "/floating.hdm");
+		               strstr(argv[3], "/floating.hdm") || strstr(argv[3], "/dot.hdm");
 		int result = fixed_work(api, (unsigned)frames, vectors, !strcmp(mode, "scale"));
 		api->terminate();
 		return result;

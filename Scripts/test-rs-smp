@@ -243,6 +243,7 @@ WORKER_TESTS = {
     "partial": ["-DMP_PARTIAL"],
     "vectors": ["-DPIXELS", "-DMP_PAGED_WORK"],
     "floating": ["-DFLOATING", "-DMP_PAGED_WORK"],
+    "dot": ["-DDOT", "-DMP_PAGED_WORK"],
     "shuffle": ["-DSHUFFLE", "-DMP_PAGED_WORK"],
     "integer": ["-DINTEGER"],
     "ram": ["-DRAM"],
@@ -278,7 +279,7 @@ def workers(temp, exe, counts, args):
                             f"unexpected AP wakeup: {mask:x} timers {timers}")
                 return result
             ref = run("serial")
-            if name == "floating":
+            if name in ("floating", "dot"):
                 key = "afp_jit" if args.require_afp or ref[2].get("afp_jit", 0) else "checked_fp"
                 require(ref[2].get(key, 0), f"no {key} floating-point trace")
             for scheduler in ("parallel", "pool", "auto", "batch"):

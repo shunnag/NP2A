@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "Tests/RS/Work"
 run_tcg = runpy.run_path(str(ROOT / "Tests/RS/tcg.py"))["run_tcg"]
 BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
-CASES = ("integer", "ram", "branch", "pixels", "shuffle", "floating")
+CASES = ("integer", "ram", "branch", "pixels", "shuffle", "floating", "dot")
 
 
 def run_dosbox(binary, mode, disk, groups, count):
@@ -55,7 +55,7 @@ def admit_vm(tmp, binary):
 def run_pc(binary, mode, base, disk, groups, multiplier):
     # Legacy presets keep the original FP rules. Use the virtual model
     # for the RS side only when exercising its MXCSR-aware arithmetic.
-    profile = "RS (IA-32)" if disk.stem == "floating" and mode != "np2a" else "Intel Core i Gen 1"
+    profile = "RS (IA-32)" if disk.stem in ("floating", "dot") and mode != "np2a" else "Intel Core i Gen 1"
     env = dict(os.environ, NP2A_TEST_CPU=profile, NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
     result = subprocess.run([binary, "pc9821", base, disk, "work", "0", str(groups), str(multiplier), "44100"],
                             env=env, capture_output=True, text=True, timeout=300)
@@ -101,8 +101,8 @@ def compare(tmp, paths, name, groups, multiplier, repeat, samples, host, qemu):
                 or exe.read_bytes().count(body) != 1):
             raise SystemExit(f"Machine code differs between guest and host in {name}")
         paths["x86-loop"] = exe
-    if name == "shuffle" and "dx-normal" in paths:
-        print("  DOSBox-X: shuffle requires SSSE3 + SSE4.1, outside the Pentium 4 profile")
+    if name in ("shuffle", "dot") and "dx-normal" in paths:
+        print(f"  DOSBox-X: {name} requires SSE4.1, outside the Pentium 4 profile")
         del paths["dx-normal"], paths["dx-dynrec"]
     times = {key: [] for key in paths}
     stats = {}
@@ -190,8 +190,8 @@ def main():
         if args.dosbox_x:
             paths["dx-normal"] = paths["dx-dynrec"] = args.dosbox_x
             print("DOSBox-X 2026.12.01, PC-98, Pentium 4, fixed 100000 cycles, turbo")
-        if "floating" in cases:
-            print("FP profile: Intel Core i Gen 1 on NP2A, RS (IA-32) on RS. Other cases: Core i Gen 1.")
+        if "floating" in cases or "dot" in cases:
+            print("FP profile (floating, dot): Intel Core i Gen 1 on NP2A, RS (IA-32) on RS. Other cases: Core i Gen 1.")
         print("work      backend    frames  median_ms  M iter/s   vs NP2A")
         for name, case in cases.items():
             compare(tmp, dict(paths, case=case), name, args.groups, args.multiplier, args.repeat,

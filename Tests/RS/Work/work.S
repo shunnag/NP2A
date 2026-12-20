@@ -32,7 +32,7 @@
     mov [esi+4], ebx
     mov [esi+8], edx
     mov [esi+12], edi
-#if defined(PIXELS) || defined(SHUFFLE) || defined(FLOATING)
+#if defined(PIXELS) || defined(SHUFFLE) || defined(FLOATING) || defined(DOT)
     mov ecx, cr0
     and ecx, -13
     mov cr0, ecx
@@ -42,7 +42,7 @@
     movdqu xmm2, [esi]
     pxor xmm0, xmm0
 #endif
-#if defined(FLOATING)
+#if defined(FLOATING) || defined(DOT)
 #include "float.inc"
 #endif
     mov ebp, GROUPS + 1
@@ -87,12 +87,12 @@ kernel:
     mov edi, 0x26020
     mov ecx, 4
     rep movsd
-#if defined(PIXELS) || defined(SHUFFLE) || defined(FLOATING)
+#if defined(PIXELS) || defined(SHUFFLE) || defined(FLOATING) || defined(DOT)
     movdqu [0x26030], xmm0
 #endif
     mov esi, 0x26010
     mov ecx, 8
-#if defined(PIXELS) || defined(SHUFFLE) || defined(FLOATING)
+#if defined(PIXELS) || defined(SHUFFLE) || defined(FLOATING) || defined(DOT)
     mov ecx, 12
 #endif
     mov edx, 0x98210198
@@ -103,7 +103,7 @@ kernel:
 #if defined(TCG)
     mov [0x2600c], edx
     mov esi, 0x2600c
-#if defined(PIXELS) || defined(SHUFFLE) || defined(FLOATING)
+#if defined(PIXELS) || defined(SHUFFLE) || defined(FLOATING) || defined(DOT)
     mov ecx, 52
 #else
     mov ecx, 36
@@ -148,6 +148,8 @@ kernel:
     .ascii "RAM"
 #elif defined(BRANCH)
     .ascii "Signed branch"
+#elif defined(DOT)
+    .ascii "Dot product (SSE4.1)"
 #elif defined(FLOATING)
     .ascii "Float + sqrt (SSE)"
 #elif defined(SHUFFLE)

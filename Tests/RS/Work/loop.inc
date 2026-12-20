@@ -38,6 +38,16 @@
 1:  cmp ebx, eax
     cmovl ebx, eax
     ror edx, 7
+#elif defined(DOT)
+    movups xmm1, [DATA]
+    paddd xmm1, xmm2
+    movaps xmm6, xmm1
+    andps xmm1, xmm3
+    orps xmm1, xmm4
+    dpps xmm1, xmm1, 0xff
+    paddd xmm0, xmm1
+    xorps xmm6, xmm1
+    movups [DATA], xmm6
 #elif defined(FLOATING)
     movups xmm1, [DATA]
     paddd xmm1, xmm2

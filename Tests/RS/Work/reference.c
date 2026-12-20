@@ -103,6 +103,23 @@ static void reference(State *s, unsigned groups, const char *name)
             if ((int32_t)b < (int32_t)a) b = a;
             d = rotate(d, 25);
         }
+    } else if (!strcmp(name, "dot")) {
+        uint32_t key[4];
+        memcpy(key, mem, sizeof(key));
+        while (n--) {
+            uint32_t sum = 0, bits;
+            for (unsigned i = 0; i < 4; ++i) {
+                mem[i] += key[i];
+                uint32_t q = 512 + ((mem[i] >> 14) & 511);
+                sum += q * q;
+            }
+            float norm2 = (float)sum * 0x1p-18f;
+            memcpy(&bits, &norm2, sizeof(bits));
+            for (unsigned i = 0; i < 4; ++i) {
+                s->v[i+8] += bits;
+                mem[i] ^= bits;
+            }
+        }
     } else if (!strcmp(name, "floating")) {
         uint32_t key[4];
         float accum[4] = {0};
@@ -162,7 +179,7 @@ int main(int argc, char **argv)
     if (argc == 4) s.v[0] += (unsigned)atoi(argv[3]);
     memcpy(&s.v[4], s.v, 16);
     unsigned count = strcmp(argv[1], "pixels") && strcmp(argv[1], "shuffle") &&
-                     strcmp(argv[1], "floating") ? 8 : 12;
+                     strcmp(argv[1], "floating") && strcmp(argv[1], "dot") ? 8 : 12;
     uint64_t elapsed = 0;
 #if defined(HOST_X86)
     run_x86(&s, 1);
