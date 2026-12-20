@@ -1,0 +1,79 @@
+Subject: ia32: resume after the complete HLT on IRQ and debug traps
+Upstream-Status: local
+
+What: Park on the last opcode byte, wake before interrupt delivery
+and keep a halted CPU asleep until then. DMA still gets its turn.
+No change to the layout of the CPU or its saved state.
+
+Why: With 66 67 F4, the saved IP on IRQ2 was two bytes short. For TF
+the saved IP pointed at the first prefix and the halt latch remained
+set. Fetching the opcode again could also let a store by a second CPU
+wake a sleeping first CPU without an interrupt. See Intel SDM, HLT.
+
+--- a/i386c/ia32/instructions/system_inst.c
++++ b/i386c/ia32/instructions/system_inst.c
+@@ -1093,3 +1093,5 @@
+ 	CPU_HALT();
+-	CPU_EIP = CPU_PREV_EIP;
++	/* Park on F4 itself, including after 66/67 or segment overrides.
++	 * The wake-up path advances by one without refetching this byte. */
++	_ADD_EIP(-1);
+ 	CPU_STAT_HLT = 1;
+--- a/i386c/ia32/exception.c
++++ b/i386c/ia32/exception.c
+@@ -249,3 +249,13 @@
+ 	CPU_SET_PREV_ESP();
+ 
++	/* A single-step trap on HLT also resumes at the following
++	 * instruction. Wake before validating the gate: a fault during
++	 * interrupt delivery must not leave its handler asleep. */
++	if (CPU_STAT_HLT && (intrtype == INTR_TYPE_EXTINTR ||
++	    (intrtype == INTR_TYPE_EXCEPTION && num == DB_EXCEPTION))) {
++		CPU_STAT_HLT = 0;
++		CPU_EIP++;
++		CPU_PREV_EIP = CPU_EIP;
++	}
++
+ 	if (!CPU_STAT_PM) {
+@@ -258,8 +268,2 @@
+ 			EXCEPTION(GP_EXCEPTION, idt_idx + 2);
+-		}
+-
+-		if ((intrtype == INTR_TYPE_EXTINTR) && CPU_STAT_HLT) {
+-			VERBOSE(("interrupt: reset HTL in real mode"));
+-			CPU_EIP++;
+-			CPU_STAT_HLT = 0;
+ 		}
+@@ -349,8 +353,2 @@
+ 			EXCEPTION(NP_EXCEPTION, exc_errcode);
+-		}
+-
+-		if ((intrtype == INTR_TYPE_EXTINTR) && CPU_STAT_HLT) {
+-			VERBOSE(("interrupt: reset HTL in protected mode"));
+-			CPU_EIP++;
+-			CPU_STAT_HLT = 0;
+ 		}
+--- a/i386c/ia32/interface.c
++++ b/i386c/ia32/interface.c
+@@ -215,6 +215,8 @@
+ 	if (!CPU_TRAP && !dmac.working) {
+-		exec_allstep();
++		if (CPU_STAT_HLT) CPU_HALT();
++		else exec_allstep();
+ 	}else if (!CPU_TRAP) {
+ 		do {
+-			exec_1step();
++			if (CPU_STAT_HLT) CPU_HALT();
++			else exec_1step();
+ 			dmax86();
+@@ -232,5 +234,10 @@
+ ia32_step(void)
+ {
+ 	switch (sigsetjmp(exec_1step_jmpbuf, 1)) {
+ 	case 0:
++		if (CPU_STAT_HLT) {
++			CPU_HALT();
++			if (dmac.working) dmax86();
++			return;
++		}
+ 		break;

@@ -116,6 +116,15 @@ def debug_steps(ram, stats, n):
     require(stats["online"] == (1 << n)-1 and stats["starts"] == n-1, "CPU lost while tracing")
 
 
+def halted(ram, stats, n):
+    result = struct.unpack_from("<5I", ram, 0x26000)
+    require(result == (SUCCESS, 1, 1, 0x1ff01, 0x1ff23),
+            "code replacement woke halted CPU or incorrect IPI return: " + " ".join(f"{x:08x}" for x in result))
+    require(ram[0x1ff00] == ram[0x1ff22] == 0x90, "missing writes to both halted instructions")
+    require(stats["online"] == (1 << n)-1 and stats["starts"] == n-1 and stats["ipis"] == 6,
+            "missing wakeup or unexpected AP lifecycle")
+
+
 def irq(ram, stats, n):
     mask = (1 << n) - 1
     require(struct.unpack_from("<9I", ram, 0x26000) ==
@@ -345,7 +354,7 @@ def suite(temp, exe, args):
         return
     for case, flags, validate in (("smp", [], smp), ("paging", ["-DMP_PAGES"], pages),
                                   ("mp-irq", ["-DMP_IRQ"], irq), ("mp-trace", ["-DMP_TRACE"], debug_steps),
-                                  ("spin", ["-DMP_SPIN"], spin),
+                                  ("mp-halt", ["-DMP_HALT"], halted), ("spin", ["-DMP_SPIN"], spin),
                                   ("waits", ["-DMP_WAIT"], waits), ("cas", ["-DMP_CAS"], cas)):
         disk = temp / (case + ".hdm")
         disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))

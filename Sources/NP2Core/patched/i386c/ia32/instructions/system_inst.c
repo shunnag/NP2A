@@ -1091,7 +1091,9 @@ HLT(void)
 
 	VERBOSE(("HLT: do HLT."));
 	CPU_HALT();
-	CPU_EIP = CPU_PREV_EIP;
+	/* Park on F4 itself, including after 66/67 or segment overrides.
+	 * The wake-up path advances by one without refetching this byte. */
+	_ADD_EIP(-1);
 	CPU_STAT_HLT = 1;
 }
 

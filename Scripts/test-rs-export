@@ -64,7 +64,7 @@ def test_build(tree, label):
     if label in X["HEADERS"] or label in ("fixes", "core", "settings"):
         verify("Scripts/port-contract", "--check", "ia32")
     diagnostics = {
-        "simd-fixes": ("ALIGNVECTOR",), "step": ("TRACE", "TRACE386"),
+        "simd-fixes": ("ALIGNVECTOR",), "step": ("TRACE", "TRACE386"), "halt": ("HALT",),
         "ide-byte": ("BIOSBYTE",), "pcmp": ("TEXTBASE",), "sse41": ("MEDIA", "MEDIAPAGES"),
         "ia32-fixes": ("ENTERPAGE", "ENTERWORD"),
         "task": ("TASKMAP", "VMGATE", "TASK16", "VME"),

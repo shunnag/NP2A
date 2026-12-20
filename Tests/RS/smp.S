@@ -157,6 +157,8 @@ common:
 #include "smp-paging.inc"
 #elif defined(MP_TRACE)
 #include "smp-trace.inc"
+#elif defined(MP_HALT)
+#include "smp-halt.inc"
 #elif defined(MP_CAS)
 #include "smp-cas.inc"
 #elif defined(MP_WAIT)

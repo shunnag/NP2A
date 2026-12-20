@@ -248,6 +248,16 @@ interrupt(int num, int intrtype, int errorp, int error_code)
 
 	CPU_SET_PREV_ESP();
 
+	/* A single-step trap on HLT also resumes at the following
+	 * instruction. Wake before validating the gate: a fault during
+	 * interrupt delivery must not leave its handler asleep. */
+	if (CPU_STAT_HLT && (intrtype == INTR_TYPE_EXTINTR ||
+	    (intrtype == INTR_TYPE_EXCEPTION && num == DB_EXCEPTION))) {
+		CPU_STAT_HLT = 0;
+		CPU_EIP++;
+		CPU_PREV_EIP = CPU_EIP;
+	}
+
 	if (!CPU_STAT_PM) {
 		/* real mode */
 		CPU_WORKCLOCK(20);
@@ -256,12 +266,6 @@ interrupt(int num, int intrtype, int errorp, int error_code)
 		if (idt_idx + 3 > CPU_IDTR_LIMIT) {
 			VERBOSE(("interrupt: real-mode IDTR limit check failure (idx = 0x%04x, limit = 0x%08x", idt_idx, CPU_IDTR_LIMIT));
 			EXCEPTION(GP_EXCEPTION, idt_idx + 2);
-		}
-
-		if ((intrtype == INTR_TYPE_EXTINTR) && CPU_STAT_HLT) {
-			VERBOSE(("interrupt: reset HTL in real mode"));
-			CPU_EIP++;
-			CPU_STAT_HLT = 0;
 		}
 
 #if defined(NP2A_RS)
@@ -347,12 +351,6 @@ interrupt(int num, int intrtype, int errorp, int error_code)
 		if (!SEG_IS_PRESENT(&gsd)) {
 			VERBOSE(("interrupt: gate descriptor is not present."));
 			EXCEPTION(NP_EXCEPTION, exc_errcode);
-		}
-
-		if ((intrtype == INTR_TYPE_EXTINTR) && CPU_STAT_HLT) {
-			VERBOSE(("interrupt: reset HTL in protected mode"));
-			CPU_EIP++;
-			CPU_STAT_HLT = 0;
 		}
 
 		switch (gsd.type) {

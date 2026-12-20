@@ -213,10 +213,12 @@ ia32(void)
 	}
 #endif
 	if (!CPU_TRAP && !dmac.working) {
-		exec_allstep();
+		if (CPU_STAT_HLT) CPU_HALT();
+		else exec_allstep();
 	}else if (!CPU_TRAP) {
 		do {
-			exec_1step();
+			if (CPU_STAT_HLT) CPU_HALT();
+			else exec_1step();
 			dmax86();
 		} while (CPU_REMCLOCK > 0);
 	}else{
@@ -233,6 +235,11 @@ ia32_step(void)
 {
 	switch (sigsetjmp(exec_1step_jmpbuf, 1)) {
 	case 0:
+		if (CPU_STAT_HLT) {
+			CPU_HALT();
+			if (dmac.working) dmax86();
+			return;
+		}
 		break;
 
 	case 1:
