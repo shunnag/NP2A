@@ -56,7 +56,3 @@ compare_s:
 compare_d:
     group cmpsd
     .org 1024
-    .org 0xfff0
-    .byte 0xea
-    .word 0, 0xf000
-    .org 0x10000

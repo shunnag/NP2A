@@ -17,8 +17,11 @@ FIXES = {"simd-fixes": (50, 51, 52), "ia32-fixes": (53, 54, 55, 67), "timer": (6
          "ram-page": (68,), "clock-products": (70,), "audio-clock": (71,),
          "long-waits": (72,), "clock-range": (73,), "mxcsr": (74,),
          "simd-fault": (77,)}
-# Small standalone components have no SwiftPM or NP2kai dependencies.
+# Standalone components do not require the SwiftPM build. The floating
+# experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {
+    "boost": ("boost.c boost.h", "boost", ""),
+    "floating": ("afp.c floating.c", "floating", "floating-x86.inc compare-tcg.S compare-tcg.py tcg.py Work/boot.inc"),
     "host": ("host.c host.h virtual.c vm_priv.h", "host ordering", "host.entitlements ordering.S"),
     "isa": ("isa.h decode.c integer.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
     "apic": ("apic.c apic.h model.h mptable.c workers.c workers.h", "apic workers", ""),
@@ -117,7 +120,9 @@ def export(parts, work):
                                 b"\trs_cpus\tpane:Machine\tOptional settings UI. "))
     else:
         names, additions, patches = set(), set(), set()
-        dependencies = parts | ({"host", "isa"} if "jit" in parts else set())
+        dependencies = parts | ({"jit"} if "floating" in parts else set())
+        if "jit" in dependencies:
+            dependencies.update({"host", "isa"})
         for part in dependencies & PARTS.keys():
             sources, tests, extras = PARTS[part]
             names.update("Sources/NP2Core/rs/" + s for s in sources.split())

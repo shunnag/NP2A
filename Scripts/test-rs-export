@@ -48,11 +48,12 @@ def test_build(tree, label):
             print("   ", out[-1][:200], flush=True)
 
     if label == "modules":
-        for script in ("isa", "apic", "workers", "host"):
+        for script in ("isa", "apic", "workers", "host", "boost"):
             verify("Scripts/test-rs-" + script)
         verify("Scripts/test-rs-ordering", "20000")
         verify("Scripts/test-rs-translate", "--sanitize", "25000")
         verify("Scripts/test-rs-simd", "256")
+        verify("Scripts/test-rs-floating", "256")
         return
     verify("Scripts/patch-upstream", "--check")
     verify("Scripts/gen-core-api", "--check")
@@ -83,7 +84,7 @@ def main():
                         help="also run tests or compile selected exports in fresh archives")
     args = parser.parse_args()
     targets = {name: {name} for name in X["CHOICES"]}
-    targets.update(modules={"jit", "apic"}, fixes=set(X["FIXES"]))
+    targets.update(modules={"floating", "apic", "boost"}, fixes=set(X["FIXES"]))
     for label, parts in targets.items():
         with tempfile.TemporaryDirectory(prefix="np2a-rs-transfer-") as tmp:
             work = Path(tmp).resolve()

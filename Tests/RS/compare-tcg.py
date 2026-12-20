@@ -5,11 +5,14 @@ import runpy
 import tempfile
 
 here = Path(__file__).resolve().parent
-bench = runpy.run_path(str(here.parents[1] / "Scripts/benchmark-rs"))
+assemble = runpy.run_path(str(here.parents[1] / "Scripts/benchmark-core"))["assemble"]
+run_tcg = runpy.run_path(str(here / "tcg.py"))["run_tcg"]
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "compare.rom"
-    path.write_bytes(bench["BENCH"]["assemble_text"](here / "compare-tcg.S", [], limit=65536))
-    _, words = bench["run_tcg"](path, 48)
+    rom = bytearray(assemble(here / "compare-tcg.S")[:65536])
+    rom[0xfff0:0xfff5] = bytes.fromhex("ea 00 00 00 f0")  # JMP F000:0000 at reset
+    path.write_bytes(rom)
+    _, words = run_tcg(path, 48)
     actual = b"".join(int(x, 16).to_bytes(4, "little") for x in words)
 
 for i in range(96):
