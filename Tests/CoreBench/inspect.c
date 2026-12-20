@@ -2229,6 +2229,107 @@ static void flat_paging(unsigned path)
 	tlb_flush_all();
 }
 
+/* A reference that reads a complete element before any byte of
+ * its write, even when different linear mappings overlap. Compare
+ * bytes, clock, restart IP and remaining count independently of the
+ * two CPU dispatchers, then compare their CPU and page-table state. */
+__attribute__((visibility("default"))) void probe_ia32_reppages(int samples)
+{
+	I386STAT saved = CPU_STATSAVE;
+	static UINT8 initial[65536], expected[65536];
+	for (unsigned j = 0; j < sizeof(initial); j++) initial[j] = random_word();
+	UINT32 pde = 0x41067;
+	memcpy(mem + 0x40000, &pde, 4);
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected REP fault at %04x:%08x, CR2=%08x\n", CPU_CS, CPU_EIP, CPU_CR2);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		unsigned path = 1 + i % 3, width = 1u << (i / 3 % 3);
+		int move = (i / 9) & 1, short_index = (i / 18) & 1;
+		flat_paging(path);
+		CPU_ES = 24;
+		CPU_ES_DESC = CPU_DS_DESC;
+		DS_BASE = 0x10000;
+		ES_BASE = 0x18000;
+		CPU_EIP = 0x60000;
+		CPU_EFLAG = (random_word() & 0xd5) | 2;
+		CPU_EAX = random_word();
+		unsigned mapping[16];
+		unsigned layout = i / 36 % 6;
+		for (unsigned j = 0; j < 16; ++j) {
+			unsigned slot = j;
+			if (layout == 1 || layout == 3) slot &= 7;
+			if (layout == 2 || layout == 3) slot ^= (j & 4) ? 3 : 0;
+			if (layout == 4 && j >= 8) slot = (j + 1) & 7;
+			if (layout == 5) slot = random_word() & 15;
+			mapping[j] = slot << 12;
+			UINT32 pte = (0x10000 + mapping[j]) | (path == 2 ? 1 : 7);
+			memcpy(mem + 0x41040 + j * 4, &pte, 4);
+		}
+		memcpy(mem + 0x10000, initial, sizeof(initial));
+		memcpy(expected, initial, sizeof(expected));
+		unsigned warm = i % 7 < 4 ? 0xffff : random_word();
+		for (unsigned j = 0; j < 16; ++j) {
+			if (!(warm & (1u << j))) continue;
+			if (j < 8) (void)cpu_vmemoryread(CPU_DS_INDEX, j << 12);
+			else cpu_vmemorywrite(CPU_ES_INDEX, (j - 8) << 12, initial[mapping[j]]);
+		}
+		unsigned si = 0x1ff8 + (random_word() & 15);
+		unsigned di = si + (random_word() & 31) - 15;
+		unsigned count = 1 + random_word() % (0x5f00 / width);
+		unsigned cost = move ? 5 : 3;
+		int clock = 5 + (int)(cost * count);
+		if (i % 5 == 1) clock = 1 + random_word() % clock;
+		/* Never enter an unrelated instruction after the last transfer. */
+		if (i % 5 == 2) clock = 1 + random_word() % (clock < 17 ? clock : 17);
+		if (i % 5 == 3 && !short_index) count = UINT32_MAX;
+		unsigned done = clock <= 5 ? 1 : 1 + (clock - 6) / cost;
+		if (done > count) done = count;
+		for (unsigned k = 0; k < done * width; k += width) {
+			UINT32 v = CPU_EAX;
+			if (move) {
+				for (unsigned b = 0; b < width; ++b) {
+					unsigned off = si + k + b;
+					((UINT8 *)&v)[b] = expected[mapping[off >> 12] + (off & 4095)];
+				}
+			}
+			for (unsigned b = 0; b < width; ++b) {
+				unsigned off = di + k + b;
+				expected[mapping[8 + (off >> 12)] + (off & 4095)] = ((UINT8 *)&v)[b];
+			}
+		}
+		UINT8 *p = mem + 0x60000;
+		if (short_index) *p++ = 0x67;
+		if (width == 2) *p++ = 0x66;
+		*p++ = i & 1 ? 0xf3 : 0xf2;
+		*p++ = (move ? 0xa4 : 0xaa) + (width != 1);
+		UINT32 high = short_index ? 0x91340000 : 0;
+		CPU_ESI = high | si;
+		CPU_EDI = high | di;
+		CPU_ECX = high | count;
+		CPU_REMCLOCK = clock;
+		exec_allstep();
+		if (CPU_EIP != (count == done ? (UINT32)(p - mem) : 0x60000) ||
+		    CPU_REMCLOCK != clock - 5 - (int)(cost * done) ||
+		    CPU_ESI != high + si + (move ? done * width : 0) ||
+		    CPU_EDI != high + di + done * width || CPU_ECX != high + count - done ||
+		    memcmp(expected, mem + 0x10000, sizeof(expected))) {
+			fprintf(stderr, "REP %d width=%u move=%d done=%u/%u EIP=%x CX=%x SI=%x DI=%x clock=%d\n",
+			        i, width, move, done, count, CPU_EIP, CPU_ECX, CPU_ESI, CPU_EDI, CPU_REMCLOCK);
+			_Exit(1);
+		}
+		I386STAT actual = CPU_STATSAVE;
+		clean_reserved(&actual);
+		printf("rep-pages %d %x %d %08lx %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK,
+		       digest(&actual, sizeof(actual)), digest(mem + 0x10000, sizeof(initial)), digest(mem + 0x41040, 64));
+	}
+	CPU_STATSAVE = saved;
+	tlb_update_access_flags();
+	tlb_flush_all();
+}
+
 /* Compare every direct lock encoding and implicit memory XCHG with
  * the original bus. Include split-page unaligned accesses, partial
  * budgets, stale code through a second mapping and high-byte operands. */

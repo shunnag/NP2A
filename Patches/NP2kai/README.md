@@ -105,6 +105,7 @@
 | [0096](0096-rs-ap-single-step.patch) | 追加CPUでも同じ位置でシングルステップを処理 | Use the same debug step on each RS application processor |
 | [0097](0097-perf-rs-tlb-flush.patch) | グローバルページを保持しないときだけ当該CPUのTLBを一括消去 | Clear just the current RS CPU's TLB in bulk when no global entries survive |
 | [0098](0098-ia32-halt.patch) | HLTの前置バイトとデバッグ例外を考慮し、割り込みまで停止状態を維持 | Keep halted CPUs asleep and resume after the complete HLT instruction |
+| [0099](0099-perf-ia32-rep-pages.patch) | 連続している通常RAMに限って、REP転送を4 KiB境界の先までまとめる（NP2A_REP_PAGES） | Join pre-validated RAM pages during forward IA-32 MOVS and STOS |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
@@ -116,7 +117,7 @@
 
 NP2Aのルートで[書き出しスクリプト](../../Scripts/export-core-patch)を実行すると、高速化だけをまとめたパッチができます。パッチ先頭の `Base-commit` と同じ版の、変更のない別のNP2kai作業ツリーを指定してください。NP2A内の `Vendor/NP2kai` は変更しません。分割版の高速化パッチとの重複適用はできません。
 
-ファイル名に `-rs-` が入る差分はRS専用のため、この書き出しには入りません。0078のEGC高速化を上流でも使うには、IA-32側のCコンパイラに `-DNP2A_EGC_FILL` を指定します。Libretroの単体試験ではこの指定を使います。
+ファイル名に `-rs-` が入る差分はRS専用のため、この書き出しには入りません。0078のEGC高速化は `-DNP2A_EGC_FILL`、0099の連続ページ転送は `-DNP2A_REP_PAGES` をIA-32側のCコンパイラに指定すると有効になります。Libretroの単体試験では両方を指定します。
 
 From the NP2A root, [export](../../Scripts/export-core-patch) the optimisations as one patch. Replace the path below with a separate clean NP2kai checkout at the patch's `Base-commit`. Leave NP2A's submodule intact. Apply either the combined patch or the individual performance patches once.
 
@@ -198,7 +199,7 @@ Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root 
 
 The [patch index above](#パッチ一覧) lists local fixes and optimisations for the pinned NP2kai sources. Keep `Vendor/NP2kai` pristine. Both cores compile the [checked-in copies](../../Sources/NP2Core/patched/). Patches and copies retain the [original file licences](../../THIRD-PARTY-NOTICES.md).
 
-Name independent performance patches `NNNN-perf-what.patch`. The upstream export excludes all `-rs-` hooks. Define `NP2A_EGC_FILL` to enable 0078 in an IA-32 port. The [comparison suite](../../Docs/en/performance.md) omits the independent optimisations and all RS-specific code when building its original reference in a temporary directory. Both builds include the V30 reset and repeated single-step fixes.
+Name independent performance patches `NNNN-perf-what.patch`. The upstream export excludes all `-rs-` hooks. In IA-32 ports, define `NP2A_EGC_FILL` to enable 0078 and `NP2A_REP_PAGES` to enable 0099. The [comparison suite](../../Docs/en/performance.md) omits the independent optimisations and all RS-specific code when building its original reference in a temporary directory. Both builds include the V30 reset and repeated single-step fixes.
 
 1. Put port-specific features in the [port layer](../../Sources/NP2Core/port/). Use one patch per fix or optimisation. Only directly compiled sources are eligible. Exclude headers and other included files. The only accepted changes in `sound/fmgen` are 0028 and 0032, accompanied by their [change notice](../../Notices/fmgen/NP2A.txt).
 2. Work on a scratch copy. Apply earlier patches touching the file first. Diff that baseline against your fix, preserving upstream line endings. Choose a `NNNN-what.patch` filename in application order and prepend the English header below.

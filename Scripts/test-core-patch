@@ -178,9 +178,9 @@ def libretro_tests(temp, trees, cases, revision, options):
     # Both builds need C++17 and the two YMZ sources missing from
     # Makefile.libretro at 5939e0c. Leave the upstream files untouched.
     (temp / "extra.mk").write_text(
-        # The upstream-only EGC optimisation is opt-in on non-NP2A ports.
+        # Both EGC and paged REP optimisations are opt-in on other ports.
         # Defining it for both builds also checks the public build flags.
-        "CFLAGS += -DNP2A_EGC_FILL\n"
+        "CFLAGS += -DNP2A_EGC_FILL -DNP2A_REP_PAGES\n"
         "SOURCES_C += ../sound/ymzadpcmc.c ../sound/ymzadpcmg.c\n"
         "$(TARGET): $(OBJECTS)\n")
     cores = [libretro_build(tree, revision, options) for tree in trees]

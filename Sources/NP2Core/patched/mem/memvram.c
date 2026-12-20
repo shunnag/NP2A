@@ -148,6 +148,22 @@ static void rep_grcg(UINT8 *base, const UINT8 *src, UINT32 bytes,
 
 #if defined(CPUCORE_IA32)
 UINT8 * MEMCALL cpu_rep_page(UINT32 addr, int write);
+
+#if defined(NP2A_REP_PAGES)
+/* The first mapping is already warm. Extend it only while each 4 KiB
+ * translation has the same permissions and the backing RAM continues
+ * at exactly the next byte. No page walk or change to A/D bits. */
+static UINT32 rep_span(UINT32 addr, int write, const UINT8 *first, UINT32 bytes) {
+	UINT32 n = CPU_PAGE_SIZE - (addr & CPU_PAGE_MASK);
+	while (n < bytes) {
+		if (addr + n < addr ||
+		    (uintptr_t)cpu_rep_page(addr + n, write) != (uintptr_t)first + n)
+			return n;
+		n += CPU_PAGE_SIZE;
+	}
+	return bytes;
+}
+#endif
 #endif
 
 static inline void rep_mark(UINT8 *flags, UINT32 count, UINT page) {
@@ -273,7 +289,7 @@ UINT32 MEMCALL mem_rep_write(UINT32 dst, UINT32 src, UINT32 count,
 #if defined(CPUCORE_IA32)
 	UINT cycles = move ? 5 : 3;
 	/* Without paging, consult the physical map for extended RAM.
-	 * Both paths must stop at the first page boundary. */
+	 * Every page in a transfer must be checked separately. */
 	BOOL by_page = CPU_STAT_PM && (CPU_STAT_PAGING || dst >= USE_HIMEM ||
 	                                (move && src >= USE_HIMEM));
 #else
@@ -313,10 +329,15 @@ UINT32 MEMCALL mem_rep_write(UINT32 dst, UINT32 src, UINT32 count,
 	if (count > budget) count = budget;
 #if defined(CPUCORE_IA32)
 	if (by_page) {
+#if defined(NP2A_REP_PAGES)
+		/* Bound the probes and byte arithmetic even for ECX = -1. */
+		if (count > 65536 / width) count = 65536 / width;
+#else
 		UINT size = CPU_PAGE_SIZE - (dst & CPU_PAGE_MASK);
 		if (move && size > CPU_PAGE_SIZE - (src & CPU_PAGE_MASK))
 			size = CPU_PAGE_SIZE - (src & CPU_PAGE_MASK);
 		if (count > size / width) count = size / width;
+#endif
 	}
 #endif
 	if (count < 4 || count > I286_MEMWRITEMAX / width) return 0;
@@ -342,6 +363,17 @@ UINT32 MEMCALL mem_rep_write(UINT32 dst, UINT32 src, UINT32 count,
 			 * A forward copy into its source repeats its own data. */
 			source = cpu_rep_page(src, FALSE);
 			if (!source) return 0;
+		}
+#if defined(NP2A_REP_PAGES)
+		bytes = rep_span(dst, TRUE, out, bytes);
+		if (move) bytes = rep_span(src, FALSE, source, bytes);
+		/* Never split a word or DWORD. A crossing not covered by
+		 * both ranges must return to the ordinary instruction. */
+		count = bytes / width;
+		if (count < 4) return 0;
+		bytes = count * width;
+#endif
+		if (move) {
 			if ((uintptr_t)out > (uintptr_t)source &&
 			    (uintptr_t)out - (uintptr_t)source < bytes) {
 				period = (UINT32)((uintptr_t)out - (uintptr_t)source);

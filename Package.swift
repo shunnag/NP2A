@@ -869,6 +869,7 @@ let rsDefines: [String] = [
     "NP2A_RS",
     "USE_CPU_EIPMASK",
     "NP2A_EGC_FILL",
+    "NP2A_REP_PAGES",
 ]
 // END NP2A-RS-DEFINES
 
