@@ -789,6 +789,18 @@ failed:
     cmp sp, 4
     jne int_failed
     mov sp, 0x8000
+    /* The same translated CALL runs at 1fc0:0360 and 1ff0:0060.
+       A cached absolute return address would corrupt the second one. */
+    mov cx, 64
+1:  push cx
+    .byte 0x9a
+    .short 0x360, 0x1fc0
+    push cx
+    .byte 0x9a
+    .short 0x60, 0x1ff0
+    cmp sp, 0x8000
+    jne int_failed
+    loop 1b
     mov word ptr es:[0x208], 0x280   /* same vector, new handler */
     mov al, 0xff
     out 2, al
@@ -1618,6 +1630,21 @@ int_failed:
     mov dword ptr es:[0], 0
     hlt
     jmp int_failed
+    .org 0x360
+    mov dx, cs
+    .byte 0x9a
+    .short 0x180, 0x1fe0
+    mov ax, cs
+    cmp dx, ax
+    jne 1f
+    .byte 0xca, 2, 0
+    .org 0x380
+    mov bp, sp
+    cmp [bp+2], dx
+    jne 1f
+    .byte 0xcb
+1:  .byte 0xea
+    .short 0x340, 0x1fc0
 #endif
 #if defined(STEP)
     .org 0x300

@@ -186,6 +186,16 @@ static inline uint8_t *rs_operand(unsigned seg, uint32_t offset, unsigned width,
     return mem + addr;
 }
 
+// Even in real mode the machine checks a far call against the
+// cached stack descriptor. An unreal-mode SS can fail this check.
+static inline bool rs_call_stack(unsigned sw, uint32_t last)
+{
+    const descriptor_t *ss = &CPU_SS_DESC;
+    return SEG_IS_VALID(ss) && SEG_IS_PRESENT(ss) && !SEG_IS_SYSTEM(ss) &&
+           !SEG_IS_CODE(ss) && SEG_IS_WRITABLE_DATA(ss) && !SEG_IS_EXPANDDOWN_DATA(ss) &&
+           !!ss->d == (sw == 4) && last <= ss->u.seg.limit;
+}
+
 // V86 with restricted IOPL requires VME or #GP *before* touching SS.
 static inline bool rs_direct_flags(void)
 {

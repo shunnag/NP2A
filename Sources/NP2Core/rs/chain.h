@@ -36,6 +36,14 @@ static inline bool rs_register_frame(const RSOp *o)
     return o->kind == RS_FRAME &&
            (o->opcode == 0x60 || o->opcode == 0x61 || o->opcode == 0xc9);
 }
+// A real-mode immediate CALL FAR or a return with a 16-bit IP.
+// No gate, descriptor walk or memory-indirect destination is lowered.
+static inline bool rs_far_link(const RSOp *o)
+{
+    return o->kind == RS_FRAME && o->width == 2 &&
+           (o->opcode == 0x9a || o->opcode == 0xcb || o->opcode == 0xca);
+}
+enum { RS_FAR_STACK = 16 };
 enum { RS_LOW_SIZE = 0xa0000, RS_DF_KEEP = 0, RS_DF_CLEAR, RS_DF_SET };
 typedef struct {
     RSFrame frame;

@@ -35,6 +35,7 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
                o->src == RS_IMM && (o->imm == 1 || (flat && !prior->writer && o->imm));
     if (k == RS_FLAG) return o->opcode == 0xfa || o->opcode == 0xfc || o->opcode == 0xfd;
+    if (rs_far_link(o)) return path == RS_REAL;
     if (rs_register_frame(o) || rs_call_reg(o)) return o->width == (flat ? 4 : 2);
     if (k == RS_LSEG && o->extra == RS_SS) return false;
     if (k == RS_LSEG || k == RS_SSEG || k == RS_LFAR) return !flat;
@@ -86,8 +87,10 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
             if (pos.writer) flow->save[pos.writer - 1] = true;
             continue;
         }
-        bool call = k == RS_CALL || rs_call_reg(o);
-        bool stack = call || k == RS_RET || k == RS_PUSH || k == RS_POP || k == RS_POPF;
+        bool far = rs_far_link(o);
+        bool call = k == RS_CALL || rs_call_reg(o) || (far && o->opcode == 0x9a);
+        if (far && call) flow->ram |= RS_FAR_STACK;
+        bool stack = far || call || k == RS_RET || k == RS_PUSH || k == RS_POP || k == RS_POPF;
         if (stack || rs_memory(o)) {
             if (stack) flow->ram |= rs_access(RS_SS, k == RS_PUSH || call);
             if (rs_memory(o)) flow->ram |= rs_access(o->seg, rs_stores(o));
@@ -346,6 +349,35 @@ static void chain_stack(Emit *e, const RSBlock *block, const RSOp *o,
     write_reg(e, RS_SP, width, r);
 }
 
+// Return the complete destination in w12. The caller commits CS
+// before looking up any linked successor, including ROM and aliases.
+static void chain_far(Emit *e, const RSBlock *block, const RSOp *o,
+                      SideExit *side, RSProgress *out)
+{
+    bool call = o->opcode == 0x9a;
+    unsigned sp = RS_SP + 1;
+    extract(e, a, sp, 0, 16, false);
+    // A wrap while pushing a call must reach the segment checker.
+    if (call) add(e, a, a, -4);
+    low_pointer(e, block, side, RS_SS, 4, call, false);
+    if (call) {
+        access_reg(e, false, 2, b, frame, CHAIN_SLOT(selector) + 2 * RS_CS);
+        access_reg(e, true, 2, b, ptr, 2);
+        access_reg(e, false, 4, b, frame, CHAIN_SLOT(pc));
+        add(e, b, b, out->size);
+        access_reg(e, true, 2, b, ptr, 0);
+        imm(e, a, o->imm | (o->disp << 16));
+        add(e, r, sp, -4);
+    } else {
+        access_reg(e, true, 4, sp, frame, CHAIN_SLOT(prev_sp));
+        out->prev = true;
+        access_reg(e, false, 4, a, ptr, 0);
+        imm(e, b, o->imm + 4);
+        op2(e, 0x0b000000, r, sp, b);
+    }
+    write_reg(e, RS_SP, 2, r);
+}
+
 // Check the whole guest span before the first store or register
 // change. Preserve the high halves on a 16-bit stack and do not read
 // the unused SP slot of POPA. The saved SP is the pre-instruction one.
@@ -383,6 +415,10 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
     unsigned k = o->kind;
     out->size += o->len;
     out->count++;
+    if (rs_far_link(o)) {
+        chain_far(e, block, o, side, out);
+        return;
+    }
     if (rs_register_frame(o)) {
         chain_registers(e, block, o, side, out);
         return;

@@ -28,7 +28,7 @@ static const void *v86_pages(void)
     return cpu_rs_data_tlb();
 }
 
-// No linked fragment changes CPL, CR0, CR3, CS or SS. Choose a single
+// No linked fragment changes CPL, CR0, CR3 or SS. Choose a single
 // permission regime for the entire chain, rechecking on every entry.
 // A different address space, CPU or WP policy can reuse the generated
 // code only if all these preconditions and the live page guards hold.
@@ -73,6 +73,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     x.ram = flat ? flat_pages(path) : path == RS_V86 ? v86_pages() : mem;
     if (!flat && !x.ram) return false;
     x.blocked = !x.ram ? RS_ALL_DATA : flat ? rs_flat_blocked(&CPU_STATSAVE.cpu_stat) : 0;
+    if (path == RS_REAL && !rs_call_stack(2, UINT16_MAX)) x.blocked |= RS_FAR_STACK;
     if (x.blocked & b->plan.chain_ram) return false;
     if (path == RS_FLAT) {
         // Never retain a mapping across a device instruction or an A20
@@ -110,7 +111,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     // Keep registers, real-mode segment bases and SP bookkeeping live
     // across near branches. Only previously compiled, byte-identical
     // entries from this arena generation can follow. Never compile,
-    // invoke a device or change CS while a frame is live.
+    // invoke a device or cross a protected-mode gate while a frame is live.
     const uint32_t generation = b->plan.generation;
     const RSOp *o = NULL;
     uint32_t prev = pc, flags = CPU_EFLAG & ~(O_FLAG | 255u);
@@ -156,6 +157,13 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         if (o->kind == RS_RET || o->kind == RS_INDIRECT || rs_call_reg(o)) {
             pc = s->taken;
             if (!flat && o->kind == RS_RET) b->return_hint = CS_BASE + pc;
+        } else if (rs_far_link(o)) {
+            uint16_t cs = (uint16_t)(s->taken >> 16);
+            LOAD_SEGREG(RS_CS, cs);
+            x.selector[RS_CS] = cs;
+            x.base[RS_CS] = CS_BASE;
+            pc = (uint16_t)s->taken;
+            request = NULL; // any pending region was relative to the old CS
         } else if (o->kind >= RS_JMP && o->kind <= RS_JCXZ) {
             uint32_t cmask = o->mode & RS_AS32 ? UINT32_MAX : UINT16_MAX;
             uint32_t cx = s->r[RS_CX] & cmask;

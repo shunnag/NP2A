@@ -669,6 +669,61 @@ static void register_frames(void)
     printf("PUSHA, POPA and LEAVE: %u frame and side-exit checks OK\n", cases);
 }
 
+// Every frame has a different real-mode caller. Exercise the full
+// return IP wrap and immediate SP cleanup, including stack values
+// which alias the last byte of the cached call instruction.
+static void far_links(void)
+{
+    uint32_t saved_seed = seed;
+    uint8_t *ram = calloc(1, RS_LOW_SIZE);
+    assert(ram);
+    const uint8_t insn[][5] = {{0x9a,0xcd,0xab,0x34,0x12}, {0xcb}, {0xca,0xcd,0xfe}};
+    unsigned cases = 0;
+    for (unsigned t = 0; t < 3; ++t) {
+        unsigned n = t == 0 ? 5 : t == 1 ? 1 : 3;
+        bool call = t == 0;
+        RSBlock block = {.tag = 0x1fffb};
+        RSCode out;
+        rs_decode_block(&block, insn[t], n, 0);
+        assert(!rs_lower_chain(&block, &out, RS_V86));
+        assert(rs_lower_chain(&block, &out, RS_REAL) && block.plan.count == 1);
+        assert(!!(block.plan.chain_ram & RS_FAR_STACK) == call);
+        RSNative run = rs_host_publish(out.words, out.bytes);
+        assert(run);
+        for (unsigned i = 0; i < 4096; ++i) {
+            unsigned sp = !(i & 31) ? 0 : (i & 31) == 1 ? 0xffff :
+                          (i & 31) == 2 ? 0xffff - 3 : next() & 0xffff;
+            RSChain x = {0};
+            x.ram = ram;
+            x.selector[RS_CS] = 0x1000 + i;
+            x.pc = block.tag - 16 * x.selector[RS_CS];
+            x.base[RS_SS] = 0x10000;
+            RSFrame *f = &x.frame;
+            f->r[RS_SP] = 0x71230000u | sp;
+            f->budget = 26;
+            uint32_t addr = x.base[RS_SS] + (uint16_t)(sp - (call ? 4 : 0));
+            uint32_t before = next(), value;
+            memcpy(ram + addr, &before, 4);
+            bool ok = call ? sp >= 4 && addr + 4 <= block.tag : sp <= 0xfffc;
+            run(&x);
+            RSProgress stop = rs_unpack(f->iterations);
+            assert(stop.count == ok && stop.prev == (ok && !call) && stop.size == n * ok);
+            assert(f->budget == 26 - (ok ? call ? 13 : 15 : 0));
+            if (ok && !call) assert(x.prev_sp == (0x71230000u | sp));
+            unsigned delta = call ? -4 : 4 + (t == 2 ? 0xfecd : 0);
+            if (ok) assert(f->taken == (call ? 0x1234abcdu : before));
+            assert(f->r[RS_SP] == (0x71230000u | (uint16_t)(sp + delta * ok)));
+            memcpy(&value, ram + addr, 4);
+            uint32_t ret = (uint32_t)x.selector[RS_CS] << 16 | (uint16_t)(x.pc + 5);
+            assert(value == (call && ok ? ret : before));
+            cases++;
+        }
+    }
+    free(ram);
+    seed = saved_seed;
+    printf("CALL FAR and RETF: %u checks of live CS, IP and stack OK\n", cases);
+}
+
 // A register-indirect near call pushes the return IP while observing
 // the old target (even SP). If the stack is not directly writable, or
 // aliases the call, stop before changing it or charging the instruction.
@@ -1206,6 +1261,7 @@ int main(int argc, char **argv)
     virtual_dos();
     register_calls();
     register_frames();
+    far_links();
     flat_protected();
     local_id();
     flat_hma();

@@ -163,10 +163,7 @@ static bool far_transfer(const RSOp *o, unsigned w, unsigned sw, uint32_t *next)
         }
         if (ip > UINT16_MAX) return false;
         if (o->opcode == 0x9a || o->extra == 3) {
-            const descriptor_t *ss = &CPU_SS_DESC;
-            if (!SEG_IS_VALID(ss) || !SEG_IS_PRESENT(ss) || SEG_IS_SYSTEM(ss) ||
-                SEG_IS_CODE(ss) || !SEG_IS_WRITABLE_DATA(ss) || SEG_IS_EXPANDDOWN_DATA(ss) ||
-                !!ss->d != (sw == 4) || sp < 2 * w || sp - 1 > ss->u.seg.limit) return false;
+            if (sp < 2 * w || !rs_call_stack(sw, sp - 1)) return false;
             sp -= 2 * w;
             uint8_t *p = stack_span(sp, sw, 2 * w, true);
             if (!p) return false;
