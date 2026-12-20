@@ -50,6 +50,31 @@ static void collisions(void)
         assert(rs_recover(hot, code, sizeof(code), c, 3));
         assert(hot->tag == c && hot->heat == 8 && hot->op[0].imm == 42);
     }
+
+    // Two physical pages alternately back the same linear PC. Change
+    // only an immediate, then try a shorter CS, a different default
+    // size and a third byte stream. No stale native entry is eligible.
+    assert(!rs_recover(hot, modified, sizeof(modified), c, 3));
+    rs_decode_block(hot, modified, sizeof(modified), 3);
+    hot->heat = 2;
+    for (int i = 0; i < 64; ++i) {
+        RSBlock *other = rs_recover(hot, code, sizeof(code), c, 3);
+        assert(other == rs_victim(c) && other->heat == 8 && other->op[0].imm == 42);
+        assert(hot->heat == 2 && hot->op[0].imm == 43);
+    }
+    hot->heat = 0; // keep the older page for each rejection
+    assert(!rs_recover(hot, code, sizeof(code) - 1, c, 3));
+    assert(!rs_recover(hot, code, sizeof(code), c, 0));
+    assert(!rs_recover(hot, (uint8_t[]){0xb8,0x2a,0,0,1}, sizeof(code), c, 3));
+    RSOp op;
+    const uint8_t invalidate[] = { 0x0f, 0x01, 0x7c, 0x8d, 0xf8 };
+    assert(rs_decode(&op, invalidate, sizeof(invalidate), 3) == 5);
+    assert(op.kind == RS_INVLPG && op.seg == RS_SS && op.base == RS_BP &&
+           op.index == RS_CX && op.scale == 2 && op.disp == (uint32_t)-8 &&
+           !rs_memory(&op));
+    assert(rs_decode(&op, invalidate, 4, 3) == 1 && op.kind == RS_SERVICE);
+    assert(rs_decode(&op, (uint8_t[]){0x0f, 0x01, 0xf9}, 3, 3) == 1 &&
+           op.kind == RS_SERVICE); // RDTSCP, not INVLPG
 }
 
 static uint32_t seed = 0x21520001;

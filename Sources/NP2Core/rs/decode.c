@@ -126,7 +126,13 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         }
     } else if (b == 0x0f) {
         unsigned second = take(&s, 1);
-        if (second == 0x1f && !x.rep) {
+        if (second == 0x01 && !x.rep) {
+            m = take(&s, 1);
+            if (m >= 0xc0 || (m & 0x38) != 0x38) goto assist;
+            x.kind = RS_INVLPG;
+            x.cycles = 11;
+            (void)rm(&s, &x, m);
+        } else if (second == 0x1f && !x.rep) {
             // Long alignment NOP. Consume the SIB and displacement,
             // but never access the addressed operand. Keep 90h on the
             // machine path: the PC-98 BIOS can use it as a hook.

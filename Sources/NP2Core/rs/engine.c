@@ -139,7 +139,9 @@ static inline Result branch(RSRun *s, const RSOp *o, uint32_t next)
         s->pc = target;
     }
     if (o->kind == RS_LOOP) rs_put(RS_CX, aw, cx - 1);
-    return END;
+    // A short forward Jcc can be followed by a decoded fallthrough.
+    // Its successor has already passed all block and alias guards.
+    return taken ? END : MORE;
 }
 
 static inline Result control(RSRun *s, const RSOp *o, uint32_t next,
@@ -273,6 +275,19 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         return MORE;
     }
     if (k == RS_IRET) return iret(s, w);
+    if (k == RS_INVLPG) {
+        // Only compute a linear address. Do not walk, read the operand
+        // or set accessed/dirty bits. For a fault, let the full handler
+        // apply the original priority and flags at the original EIP.
+        if (!CPU_STAT_PM || CPU_STAT_VM86 || CPU_STAT_CPL) return ASSIST;
+        const descriptor_t *seg = &CPU_STAT_SREG(o->seg);
+        uint32_t offset = rs_offset(o);
+        if (!SEG_IS_VALID(seg) || SEG_IS_EXPANDDOWN_DATA(seg) ||
+            offset > seg->u.seg.limit) return ASSIST;
+        tlb_flush_page(seg->u.seg.segbase + offset);
+        s->pc = next;
+        return END;
+    }
     if (k == RS_FRAME) {
         if (!rs_frame(o, &next)) return ASSIST;
         s->pc = next;
@@ -348,12 +363,14 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
 RSBlock rs_blocks[RS_ENTRIES];
 RSBlock rs_victims[RS_VICTIMS];
 
-static void translate(RSBlock *block, const uint8_t *code, unsigned size, uint32_t key, unsigned mode)
+static RSBlock *translate(RSBlock *block, const uint8_t *code, unsigned size, uint32_t key, unsigned mode)
 {
-    if (rs_recover(block, code, size, key, mode)) return;
+    RSBlock *hit = rs_recover(block, code, size, key, mode);
+    if (hit) return hit;
     block->tag = key;
     rs_decode_block(block, code, size, mode);
     rs_runtime.decoded++;
+    return block;
 }
 
 static RSShadow execute_block(bool step)
@@ -362,14 +379,34 @@ static RSShadow execute_block(bool step)
     CPU_PREV_EIP = pc;
     unsigned available = 0;
     const uint8_t *code = rs_fetch_window(pc, &available);
-    if (!code) { rs_runtime.boundary++; return rs_boundary(step); }
+    if (!code && available > 1 && CPU_STAT_PM && CPU_STAT_PAGING) {
+        // This is the next architectural byte, after the segment check,
+        // never a speculative link. A page walk can deliver a precise
+        // fault or touch the guest page tables. Reuse the translation
+        // only for ordinary memory. Device reads must happen once.
+        CPU_EIPMASK = rs_sequential_mask(rs_defaults());
+        CPU_STATSAVE.cpu_inst = CPU_STATSAVE.cpu_inst_default;
+        uint32_t phys = laddr2paddr(CS_BASE + pc, CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE);
+        code = cpu_rs_page(CS_BASE + pc, CPU_PAGE_READ_CODE);
+        if (!code) {
+            rs_runtime.boundary++;
+            return rs_boundary(step, cpu_memoryread_codefetch(phys));
+        }
+    }
+    // A lone byte cannot share a block with a successor. The exact
+    // reader knows which operand widths cross a page or wrap at the
+    // legacy IP boundary and will not consume any speculative bytes.
+    if (!code || available == 1) {
+        rs_runtime.boundary++;
+        return rs_boundary(step, code ? *code : -1);
+    }
     const uint32_t key = CS_BASE + pc;
     unsigned mode = rs_defaults();
     RSBlock *block = rs_slot(key);
     if (!block->count || key != block->tag || mode != block->mode ||
         block->size > available || !rs_same(block, code)) {
-        translate(block, code, available, key, mode);
-        if (!block->count) { return rs_boundary(step); }
+        block = translate(block, code, available, key, mode);
+        if (!block->count) return rs_boundary(step, *code);
     }
     if (!step && block->count == 4 && rs_runtime.jit) {
         if (rs_locked(&block->op[1]) && rs_spin(block, pc, code)) return RS_NO_SHADOW;

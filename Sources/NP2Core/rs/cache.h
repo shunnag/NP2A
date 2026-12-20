@@ -39,22 +39,25 @@ static inline bool rs_same(const RSBlock *b, const uint8_t *p)
            (n != 3 || p[2] == b->original[2]);
 }
 
-// Leave the hot direct lookup and linked transfers alone. On a tag
-// collision only, give a warm block a second home with an independent
-// hash. A miss on the current tag (modified bytes, short fetch or new
-// mode) always goes through the decoder. Never keep guest pointers.
+// Leave the hot direct lookup and linked transfers alone. A displaced
+// warm block gets a second home with an independent hash. This also
+// handles remapping the same linear address between two programs.
+// Never keep guest pointers or compare past the current mapping.
 static inline RSBlock *rs_victim(uint32_t key)
 {
     return &rs_victims[(key * 2654435769u) >> (32 - RS_VICTIM_BITS)];
 }
 
-static inline bool rs_recover(RSBlock *slot, const uint8_t *code, unsigned size,
-                              uint32_t key, unsigned mode)
+static inline RSBlock *rs_recover(RSBlock *slot, const uint8_t *code, unsigned size,
+                                  uint32_t key, unsigned mode)
 {
-    if (slot->tag == key) return false;
     RSBlock *in = rs_victim(key), *out = rs_victim(slot->tag);
     if (in->tag == key && in->mode == mode && in->count &&
         in->size <= size && rs_same(in, code)) {
+        // A direct call can use either version. Repeatedly swapping the
+        // whole decode and plan on every page switch costs more than a
+        // fresh decode of a short routine. Links only see the first slot.
+        if (slot->tag == key) return in;
         if (in == out) {
             RSBlock tmp = *in;
             *out = *slot;
@@ -64,9 +67,9 @@ static inline bool rs_recover(RSBlock *slot, const uint8_t *code, unsigned size,
             *slot = *in;
         }
         // rs_native still requires a matching code arena generation.
-        return true;
+        return slot;
     }
     if (slot->heat) *out = *slot;
-    return false;
+    return NULL;
 }
 #endif

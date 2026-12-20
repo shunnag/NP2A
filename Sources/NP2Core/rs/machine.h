@@ -213,7 +213,7 @@ const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size);
 bool rs_frame(const RSOp *, uint32_t *next);
 void rs_string(unsigned opcode, bool step);
 RSShadow rs_assist(const RSOp *op, bool step);
-RSShadow rs_boundary(bool step);
+RSShadow rs_boundary(bool step, int first);
 void rs_poll(const uint8_t *bytes, unsigned available, unsigned previous);
 void rs_port(const RSOp *op, const uint8_t *code, unsigned available);
 

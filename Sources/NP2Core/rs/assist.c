@@ -168,7 +168,8 @@ RSShadow rs_assist(const RSOp *op, bool step)
     return service(op, step);
 }
 
-RSShadow rs_boundary(bool step)
+// first is a validated opcode byte or -1 for a pending bus read.
+RSShadow rs_boundary(bool step, int first)
 {
     unsigned defaults = rs_defaults();
     CPU_EIPMASK = rs_sequential_mask(defaults);
@@ -176,7 +177,12 @@ RSShadow rs_boundary(bool step)
     CPU_STATSAVE.cpu_inst = CPU_STATSAVE.cpu_inst_default;
     for (unsigned i = 0; i < 15; ++i) {
         unsigned b;
-        GET_PCBYTE(b);
+        if (!i && first >= 0) {
+            b = (unsigned)first;
+            _ADD_EIP(1);
+        } else {
+            GET_PCBYTE(b);
+        }
         if (rs_prefix(&op, b, defaults)) {
             rs_set_context(&op, false);
             continue;

@@ -53,6 +53,9 @@ static void consider(Graph *g, uint32_t pc)
 void rs_region_build(RSBlock *head)
 {
     head->plan.visits = RS_DECLINED;
+    // Graph edges use only the direct slots. A second mapping of
+    // the same PC can run its own translation, but cannot be a root.
+    if (head != rs_slot(head->tag)) return;
     Graph g = { .first = head->tag, .path = head->plan.path,
                 .size = RS_LOW_SIZE, .bytes = mem };
     if (rs_paged_path(g.path)) {
