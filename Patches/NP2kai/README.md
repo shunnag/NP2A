@@ -77,6 +77,7 @@
 | [0068](0068-perf-ia32-conventional-page.patch) | テキストVRAM直前の通常RAMページを直接アクセスの対象に追加 | Allow the last whole RAM page up to 9FFFFh in the direct mapping |
 | [0069](0069-rs-physical-page-offset.patch) | RSがローカルAPICのIDを読む際に参照する物理ページ番号の配置を検査 | Verify the physical page field used by translated xAPIC ID reads |
 | [0070](0070-device-clock-products.patch) | シリアル・MIDI・TSC のクロック換算を64ビット化 | Widen clock products in serial, MIDI and TSC conversion |
+| [0071](0071-audio-clock-precision.patch) | 音声とBEEPのクロック比を丸めずに変換 | Preserve sample ratios and 16.16 speaker intervals |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
