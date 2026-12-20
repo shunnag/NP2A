@@ -17,7 +17,12 @@ void rs_x87_select(void)
     static const uint8_t rounding[4] = {
         softfloat_round_near_even, softfloat_round_min, softfloat_round_max, softfloat_round_minMag
     };
+    // PC controls the significand of add/sub/mul/div/sqrt, never the
+    // exponent range. SoftFloat calls these sizes 32/64/80. Use full
+    // precision for reserved PC=01 and for the compatibility profiles.
+    static const uint8_t precision[4] = { 32, 80, 64, 80 };
     softfloat_roundingMode = rounding[(FPU_CTRLWORD >> 10) & 3];
+    extF80_roundingPrecision = rs_modern() ? precision[(FPU_CTRLWORD >> 8) & 3] : 80;
 }
 
 static inline bool ready(const RSOp *o)

@@ -1,0 +1,83 @@
+Subject: ia32: bind the arithmetic environment on x87 control word changes
+Upstream-Status: port-specific
+
+What: Select the RS SoftFloat working environment both when the guest
+sets the control word and when the emulator imports the FPU registers.
+
+Why: The x87 precision field affects arithmetic and the rounding
+direction is per processor. A process-wide setting is insufficient for
+a multiprocessor and is not automatically restored by a state load.
+Keep the non-RS implementations unchanged.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -37,8 +37,11 @@
+ #include "ia32/ia32.mcr"
+ 
+ #include "ia32/instructions/fpu/fp.h"
+ #include "ia32/instructions/fpu/fpumem.h"
++#if defined(NP2A_RS)
++#include "rs_fpu.h"
++#endif
+ #ifdef USE_SSE
+ #include "ia32/instructions/sse/sse.h"
+ #endif
+ 
+@@ -98,8 +101,11 @@
+ static INLINE void FPU_SetCW(UINT16 cword)
+ {
+ 	FPU_CTRLWORD = cword & 0x7FFF;
+ 	FPU_STAT.round = (FP_RND)((cword >> 10) & 3);
++#if defined(NP2A_RS)
++	rs_x87_select();
++#else
+ 	switch (FPU_STAT.round) {
+ 	case ROUND_Nearest:
+ 		softfloat_roundingMode = softfloat_round_near_even;
+ 		break;
+@@ -114,8 +120,9 @@
+ 		break;
+ 	default:
+ 		break;
+ 	}
++#endif
+ }
+ 
+ /* SoftFloat reports exceptions raised by the current host-side operation.
+  * x87 exception flags are sticky, so each operation starts with an empty
+--- a/i386c/ia32/instructions/fpu.c
++++ b/i386c/ia32/instructions/fpu.c
+@@ -30,8 +30,11 @@
+ #include "ia32/inst_table.h"
+ 
+ #include <ia32/instructions/fpu/fp.h>
+ #include "ia32/instructions/fpu/fpumem.h"
++#if defined(NP2A_RS)
++#include "rs_fpu.h"
++#endif
+ 
+ #if defined(USE_FPU) && !defined(SUPPORT_FPU_DOSBOX) && !defined(SUPPORT_FPU_DOSBOX2) && !defined(SUPPORT_FPU_SOFTFLOAT) && !defined(SUPPORT_FPU_SOFTFLOAT3)
+ #error No FPU detected. Please define SUPPORT_FPU_DOSBOX, SUPPORT_FPU_DOSBOX2, SUPPORT_FPU_SOFTFLOAT or SUPPORT_FPU_SOFTFLOAT3.
+ #endif
+@@ -218,8 +221,11 @@
+ 		if (statusword & (1 << 3)) result |= softfloat_flag_overflow;
+ 		if (statusword & (1 << 4)) result |= softfloat_flag_underflow;
+ 		if (statusword & (1 << 5)) result |= softfloat_flag_inexact;
+ 		softfloat_exceptionFlags = result;
++#if defined(NP2A_RS)
++		rs_x87_select();
++#else
+ 		switch (FPU_STAT.round) {
+ 		case ROUND_Nearest:
+ 			softfloat_roundingMode = softfloat_round_near_even;
+ 			break;
+@@ -234,8 +240,9 @@
+ 			break;
+ 		default:
+ 			break;
+ 		}
++#endif
+ #endif
+ 	}
+ }
+ 

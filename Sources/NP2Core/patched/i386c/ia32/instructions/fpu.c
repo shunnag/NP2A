@@ -31,6 +31,9 @@
 
 #include <ia32/instructions/fpu/fp.h>
 #include "ia32/instructions/fpu/fpumem.h"
+#if defined(NP2A_RS)
+#include "rs_fpu.h"
+#endif
 
 #if defined(USE_FPU) && !defined(SUPPORT_FPU_DOSBOX) && !defined(SUPPORT_FPU_DOSBOX2) && !defined(SUPPORT_FPU_SOFTFLOAT) && !defined(SUPPORT_FPU_SOFTFLOAT3)
 #error No FPU detected. Please define SUPPORT_FPU_DOSBOX, SUPPORT_FPU_DOSBOX2, SUPPORT_FPU_SOFTFLOAT or SUPPORT_FPU_SOFTFLOAT3.
@@ -219,6 +222,9 @@ fpu_statesave_load(void)
 		if (statusword & (1 << 4)) result |= softfloat_flag_underflow;
 		if (statusword & (1 << 5)) result |= softfloat_flag_inexact;
 		softfloat_exceptionFlags = result;
+#if defined(NP2A_RS)
+		rs_x87_select();
+#else
 		switch (FPU_STAT.round) {
 		case ROUND_Nearest:
 			softfloat_roundingMode = softfloat_round_near_even;
@@ -235,6 +241,7 @@ fpu_statesave_load(void)
 		default:
 			break;
 		}
+#endif
 #endif
 	}
 }

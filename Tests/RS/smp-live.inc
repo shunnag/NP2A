@@ -21,6 +21,10 @@
     and eax, 3
     shl eax, 10
     lea edx, [eax+0x37f]
+    test esi, esi
+    jnz 3f
+    mov edx, 0x007f             /* boot CPU only: 24-bit significand */
+3:
     push edx
     fldcw [esp]
     pop edx
@@ -73,7 +77,7 @@ body:
     and edx, 3
     cmp eax, edx
     jne bad
-    mov edi, 0xbad0000a
+    inc edi
     fld st(0)
     frndint
     sub esp, 4
@@ -83,7 +87,26 @@ body:
     add eax, edx
     cmp eax, 2
     jne bad
-    mov edi, 0xbad00008
+    inc edi
+    push 0x33000000            /* 2^-25 */
+    fld st(0)
+    fadd dword ptr [esp]
+    fsub st(0), st(1)
+    fstp dword ptr [esp]
+    pop eax
+    xor edx, edx
+    test esi, esi
+    setnz dl
+    imul edx, edx, 0x33000000
+    cmp eax, edx
+    je 3f
+bad:
+    mov [0x26000], edi
+    mov [0x26024], esi
+    cli
+    hlt
+    jmp bad
+3:  mov edi, 0xbad00008
     cmp [esp], esi
     jne bad
     movd eax, xmm0
@@ -122,13 +145,7 @@ body:
     mov [0x26400+esi*4], edx
     inc dword ptr [0x26100+esi*4]
     jmp body
-bad:
-    mov [0x26000], edi
-    mov [0x26024], esi
-    cli
-    hlt
-    jmp bad
-    .org 0x3d0
+    .org 0x3e0
 timer:
     lock inc dword ptr [0x26004]
     mov dword ptr [0xfee000b0], 0

@@ -128,7 +128,11 @@ found:
     xor esi, esi
     mov dword ptr [0x28408], 0x0008ffb0
     mov dword ptr [0x2840c], 0x00018e00
+#if defined(MP_LIVE)
+    mov dword ptr [0x28410], 0x0008ffe0
+#else
     mov dword ptr [0x28410], 0x0008ffd0
+#endif
     mov dword ptr [0x28414], 0x00018e00
     mov dword ptr [0xfee00300], 0x000cc500
     mov dword ptr [0xfee00300], 0x000c8500

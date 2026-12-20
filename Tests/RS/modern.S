@@ -74,6 +74,8 @@ start:
 
 #if defined(TIMESTAMPS)
 #include "timestamps.inc"
+#elif defined(PRECISION)
+#include "precision.inc"
 #elif defined(LAZY)
     /* Simulate Linux setting TS between two SSE instructions. The #NM
        handler installs the owner's state before the original retries. */

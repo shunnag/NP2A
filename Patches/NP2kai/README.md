@@ -82,6 +82,7 @@
 | [0073](0073-effective-multiplier.patch) | クロック折り返しを防ぎ、ゲストによる倍率変更を補正 | Bound board Hz and retain the full multiplier across guest switches |
 | [0074](0074-mxcsr-task-switch.patch) | プロセス切り替え時のMXCSRの例外と復元 | Restore lazy SIMD ownership before MXCSR memory access |
 | [0075](0075-rs-tsc-window.patch) | RSの時刻読み出しに処理開始時の仮加算を伝達 | Carry the original event credit into RS timestamp reads |
+| [0076](0076-rs-x87-control.patch) | RSでx87制御語と保存状態の復元を演算環境へ反映 | Bind x87 precision and direction when the RS control word changes or state is restored |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

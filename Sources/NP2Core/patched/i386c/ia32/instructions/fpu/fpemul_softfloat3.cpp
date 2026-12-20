@@ -38,6 +38,9 @@
 
 #include "ia32/instructions/fpu/fp.h"
 #include "ia32/instructions/fpu/fpumem.h"
+#if defined(NP2A_RS)
+#include "rs_fpu.h"
+#endif
 #ifdef USE_SSE
 #include "ia32/instructions/sse/sse.h"
 #endif
@@ -99,6 +102,9 @@ static INLINE void FPU_SetCW(UINT16 cword)
 {
 	FPU_CTRLWORD = cword & 0x7FFF;
 	FPU_STAT.round = (FP_RND)((cword >> 10) & 3);
+#if defined(NP2A_RS)
+	rs_x87_select();
+#else
 	switch (FPU_STAT.round) {
 	case ROUND_Nearest:
 		softfloat_roundingMode = softfloat_round_near_even;
@@ -115,6 +121,7 @@ static INLINE void FPU_SetCW(UINT16 cword)
 	default:
 		break;
 	}
+#endif
 }
 
 /* SoftFloat reports exceptions raised by the current host-side operation.
