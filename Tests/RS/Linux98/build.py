@@ -70,7 +70,7 @@ class Archive:
             out.write(b"\0" * (-out.tell() % 512))
 
 
-def build(files, work):
+def build(files, work, *, keep_idle=False):
     qemu = shutil.which("qemu-system-i386")
     require(qemu, "Install QEMU with qemu-system-i386 or use an already built --disk.")
     archive = Archive()
@@ -99,6 +99,8 @@ echo BUILD-STATUS-$?
 """, 0o100755)
     for name in ("build.sh", "init.c", "base.config"):
         archive.add("work/" + name, (HERE / name).read_bytes())
+    if keep_idle:
+        archive.add("work/keep-idle", b"1\n")
     archive.add("work/linux-2.4.7.tar.bz2", files["linux-2.4.7.tar.bz2"])
     archive.add("work/pc98.diff", gzip.decompress(files["patch-2.4.7.gz"]))
     (work / "vmlinuz").write_bytes(files["vmlinuz"])
@@ -119,6 +121,11 @@ echo BUILD-STATUS-$?
                  "BLK_DEV_INITRD", "ROMFS_FS", "PROC_FS"):
         key = f"CONFIG_{flag}=y"
         require(key in outputs[b"config"].decode().splitlines(), f"Missing {key}")
+    symbols = dict(re.findall(rb"^([a-z_]+) ([a-f0-9]{8})$", log, re.M))
+    start, end, idle = (int(symbols[symbol], 16)
+                        for symbol in (b"__init_begin", b"__init_end", b"init_idle"))
+    require((start <= idle < end) != keep_idle, "Unexpected placement of init_idle")
+    print(f"init_idle={idle:08x}, freed at startup=[{start:08x},{end:08x}), keep_idle={keep_idle}", flush=True)
     return outputs[b"bzImage"], outputs[b"initrd"]
 
 

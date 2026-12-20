@@ -52,14 +52,16 @@ def main():
     parser.add_argument("--fetch", action="store_true", help="download missing pinned files over HTTPS")
     parser.add_argument("--disk", type=Path, help="reuse an image made by this test, no QEMU or fetch")
     parser.add_argument("--write-disk", type=Path, help="save a NEW private test disk for local use")
+    parser.add_argument("--keep-idle", action="store_true",
+                        help="build a comparison kernel retaining init_idle after free_initmem")
     parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
     parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
-    parser.add_argument("--multiplier", type=int, choices=range(1, 97), default=16, metavar="1..96")
+    parser.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], default=16, metavar="1..1747")
     parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), action="append")
     parser.add_argument("--schedulers", action="store_true", help="compare all five direct JIT scheduling modes")
     args = parser.parse_args()
-    if args.disk and (args.cache or args.fetch or args.write_disk):
-        parser.error("--disk is for reusing a previously built disk only")
+    if args.disk and (args.cache or args.fetch or args.write_disk or args.keep_idle):
+        parser.error("--disk reuses a built disk. Omit all kernel build options.")
     if not (args.cache or args.fetch or args.disk):
         parser.error("pass --fetch or --cache to build, or --disk to reuse")
     if args.schedulers and args.mode:
@@ -76,7 +78,7 @@ def main():
             data = args.disk.read_bytes()
         else:
             files = inputs(ROOT / "Tests/RS/Linux98/inputs.txt", args.cache or t / "inputs", args.fetch)
-            data = LINUX["disk"](*LINUX["build"](files, t), B["assemble"])
+            data = LINUX["disk"](*LINUX["build"](files, t, keep_idle=args.keep_idle), B["assemble"])
         require(len(data) == 1232 * 1024 and data[0x202:0x206] == b"HdrS", "Bad PC-98 Linux image")
         disk.write_bytes(data)
         print("Linux/98 disk SHA-256 " + hashlib.sha256(data).hexdigest(), flush=True)

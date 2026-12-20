@@ -214,7 +214,7 @@ def main():
     parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
     parser.add_argument("--cpus", type=int, choices=(2, 4, 8), action="append")
     parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
-    parser.add_argument("--multiplier", type=int, choices=range(1, 97), default=8, metavar="1..96")
+    parser.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], default=8, metavar="1..1747")
     parser.add_argument("--write-disk", type=Path, help="also write a new read-only guest test image")
     parser.add_argument("--compute", type=int, choices=range(1, 129), metavar="1..128",
                         help="also run a checked paged RAM job per CPU, in groups of 65536 iterations")

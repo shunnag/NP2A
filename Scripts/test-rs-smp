@@ -325,7 +325,7 @@ def main():
     p.add_argument("--binary", type=Path)
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
     p.add_argument("--cpus", type=int, choices=(2,4,8), action="append")
-    p.add_argument("--multiplier", type=int, choices=range(1,97), default=8, metavar="1-96")
+    p.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], default=8, metavar="1..1747")
     p.add_argument("--states", action="store_true", help="compare resume to uninterrupted execution")
     p.add_argument("--workers", action="store_true", help="check parallel execution against serial traces")
     p.add_argument("--require-overlap", action="store_true", help="also require simultaneous native calls")

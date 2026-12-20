@@ -124,7 +124,7 @@ def main():
     p.add_argument("--binary", type=Path, help="existing RS core-bench for local iteration")
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
     p.add_argument("--cpus", choices=(1, 2, 4, 8), type=int, action="append")
-    p.add_argument("--multiplier", choices=range(1, 97), type=int, metavar="1..96", default=8)
+    p.add_argument("--multiplier", choices=B["CLOCK_CHOICES"], type=int, metavar="1..1747", default=8)
     args = p.parse_args()
     if args.build_only and not args.write_disk:
         p.error("--build-only requires --write-disk")

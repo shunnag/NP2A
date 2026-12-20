@@ -16,6 +16,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = ROOT / "Tests/CoreBench"
+# The test machine uses the faster crystal and a 32-bit board clock in Hz.
+CLOCK_CHOICES = range(1, 0xffffffff // 2457600 + 1)
 CASES = {
     "alu": "ALU", "alu8": "ALU8", "data": "DATA", "hma": "HMA", "copy": "COPY",
     "text": "TEXT",
@@ -368,7 +370,7 @@ def main():
     parser.add_argument("--asan", action="store_true", help="use AddressSanitizer and skip timing")
     parser.add_argument("--video-waits", action="store_true",
                         help="vary VRAM waits during retrace and enable raster palette, scanlines and LCD")
-    parser.add_argument("--multiplier", type=int, default=8, choices=range(1, 101), metavar="N")
+    parser.add_argument("--multiplier", type=int, default=8, choices=CLOCK_CHOICES, metavar="N")
     parser.add_argument("--rate", type=int, default=44100, choices=(11025, 22050, 44100, 48000, 88200, 96000))
     options = parser.parse_args()
     if options.rs:

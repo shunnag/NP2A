@@ -1,6 +1,6 @@
 # PC-98 版 Linux で複数 CPU の動作を確かめる
 
-[Linux/98 の 2.4.7 用パッチ](https://www.kmc.gr.jp/projects/linux98/v2.4/index.html)を、対応する [Linux 2.4.7](https://cdn.kernel.org/pub/linux/kernel/v2.4/) に適用する。独自のカーネル修正は行わない。PC-98、Pentium Pro、SMP、ローカル APIC、I/O APIC、GDC 端末を有効化している。1 枚のディスクで 1、2、4、8 CPU を順に起動できる。
+[Linux/98 の 2.4.7 用パッチ](https://www.kmc.gr.jp/projects/linux98/v2.4/index.html)を、対応する [Linux 2.4.7](https://cdn.kernel.org/pub/linux/kernel/v2.4/) に適用する。標準の試験では独自のカーネル修正を加えない。比較用の `--keep-idle` は後述する。PC-98、Pentium Pro、SMP、ローカル APIC、I/O APIC、GDC 端末を有効化している。1 枚のディスクで 1、2、4、8 CPU を順に起動できる。
 
 ## 実行
 
@@ -36,3 +36,20 @@ Scripts/test-rs-linux98 --disk out/RS-tests/linux98.hdm --cpus 2 --cpus 8 \
 Linux/98 のブートセクタが BIOS の INT 1Bh と INT 1Fh で読み込む範囲を広げ、起動ヘッダーの `code32_start` で [load.S](load.S) に制御を渡す。この小さなローダーが ROMFS を 6 MiB に移して元の展開ルーチンを呼ぶ。ルートは `/dev/ram0`。フロッピーを直接ルートとして試した際は、この版の `drivers/block/floppy.c` が 0090h からの飛び飛びの I/O ポートを `request_region(..., -5, ...)` で予約し、1 ポートずつ解放して失敗した。`kernel/resource.c` は予約時と同じ範囲・属性を要求する。再オープン時は `Floppy io-port 0x0090 in use` で停止した。このため標準の試験ではカーネル内の FD ドライバーを無効にした。試験範囲には BIOS による FD 起動を含み、Linux の FD ドライバー、HDD インストール、一般的なディストリビューションの稼働は含まない。
 
 倍率 1 の約 2.46 MHz では 2 CPU 起動中に `arch/i386/kernel/smpboot.c` の `synchronize_tsc_bp` から `div64` に入ってゼロ除算を確認した。`one_usec` を 4 クロック単位で切り捨て、4 MHz 未満では 0 になり得る。倍率 2、8、16、96 で動作を確認した。このカーネルで SMP を試す場合は倍率 2 以上を推奨する。
+
+## 高い倍率での再現と切り分け
+
+2.4576 MHz 基準で倍率 407、2 CPU の起動時に `Freeing unused kernel memory` の直後に CPU 0 が `c019edd0` で停止した。自動、インタープリタ、逐次スケジューリングのいずれも 240 フレームだった。`System.map` でこの位置は `init_idle` であり、起動後に解放される `[c0198000, c01a4000)` に含まれていた。診断ビルドで CPU 1 が `free_initmem` に入った後、CPU 0 が `cpu_idle` 経由で `init_idle` を呼んだときには先頭 12 バイトがゼロに変わっていた。
+
+Linux 2.4.7 の `init/main.c` はこの競合を避けるため `rest_init` を通常のテキスト領域に置くが、`arch/i386/kernel/process.c` の `cpu_idle` から呼ぶ `kernel/sched.c` の `init_idle` には `__init` が付いている。[Kip Walker の LKML への報告](https://lkml.iu.edu/0203.0/1036.html) は MIPS の事例で、x86 への影響にも言及している。比較用オプションはこの属性だけをビルド用の一時コピーで外す。`System.map` で関数が解放範囲から外れたことを必ず確認する。RS でゲストの命令やメモリを書き換える処理はない。
+
+```sh
+# どちらも同じ入力、検査プログラム、CPU 数と倍率で試す
+Scripts/test-rs-linux98 --disk out/RS-tests/linux98.hdm --cpus 2 --multiplier 407
+Scripts/test-rs-linux98 --cache out/RS-tests/linux-inputs --keep-idle \
+  --cpus 2 --multiplier 407 --write-disk out/RS-tests/linux98-keep-idle.hdm
+```
+
+7fb7dac の検証では比較用カーネルの `init_idle` は `c01109a8` に移動し、倍率 204、256、320、384、407、501、512 の各 1、2、4、8 CPU が合格した。競合は割り込みと実行順序に依存するため、上記の停止が別の版で同じ倍率に出るとは限らない。通常は標準カーネルの倍率 16 で試す。
+
+同じ倍率 407 の 1 CPU では別の問題が発生した。`MOVD` の直後にタスクが切り替わり、`CR0.TS=1` のまま `STMXCSR` が直前のプロセスの `1f80h` を保存した。`FIST` が起こした `#NM` の後に本来の `3f80h` に戻っていた。`0074` で `STMXCSR` と `LDMXCSR` が正しい時点で例外を出すよう修正した。`Scripts/test-rs-cpu` の `LAZY` では、同じ命令の再試行、保存先が先に変更されないこと、予約ビット、OSFXSR と EM も検査する。
