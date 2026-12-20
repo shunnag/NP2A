@@ -149,10 +149,10 @@ void rs_poll(const uint8_t *p, unsigned available)
             CPU_FLAGL = rs_szp(mask, 1);
         }
     } else if (!CPU_STAT_PM && available >= 3 && CPU_REMCLOCK > 88 &&
-               (*p == 0xaa || *p == 0xab || *p == 0xae) &&
+               ((*p & 0xfa) == 0xaa) &&
                p[1] == ((*p & 4) ? 0xe1 : 0xe2) && p[2] == 0xfd &&
                CPU_STAT_CS_LIMIT - CPU_EIP >= 2) {
-        unsigned width = *p == 0xab ? (CPU_INST_OP32 ? 4 : 2) : 1;
+        unsigned width = (*p & 1) ? (CPU_INST_OP32 ? 4 : 2) : 1;
         unsigned aw = CPU_INST_AS32 ? 4 : 2;
         unsigned count = rs_get(RS_CX, aw);
         if (count < 16) return;
