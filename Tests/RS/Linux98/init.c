@@ -131,6 +131,10 @@ static unsigned local_timers(unsigned cpus)
     return 0;
 }
 
+#ifdef PCM_PASSES
+#include "pcm.inc"
+#endif
+
 static int run(void)
 {
     int status, i, length, count = 0;
@@ -150,6 +154,9 @@ static int run(void)
     out("Linux processors = "); number(count);
     out(", CPUID = "); number(cpus); out("\n");
     if (count != cpus) return 3;
+#ifdef PCM_PASSES
+    if (!filter(cpus)) return 12;
+#endif
     if (!pages(0, 1)) return 8;
     for (i = 0; i < count*2; ++i) {
         int pid = sys(2, 0, 0, 0); /* fork */

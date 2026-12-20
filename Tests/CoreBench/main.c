@@ -207,10 +207,32 @@ static int read_tram(const np2a_core_api *api, char *text)
 	return 0;
 }
 
-static int linux98_done(const np2a_core_api *api)
+/* Time only run_frame(), omitting boot, host CRCs, stdout and the
+ * following COW/FPU test. Include the frames displaying both markers.
+ * Each endpoint can include up to one extra video frame of other work. */
+typedef struct {
+	uint64_t last_ns, sum_ns;
+	unsigned frames;
+	bool active, done;
+} FilterTiming;
+
+static int linux98_done(const np2a_core_api *api, FilterTiming *time, int frame)
 {
 	char text[4097];
 	if (read_tram(api, text)) return 1;
+	if (!time->done) {
+		if (!time->active && strstr(text, "RS PCM BEGIN")) time->active = true;
+		if (time->active) {
+			time->sum_ns += time->last_ns;
+			time->frames++;
+			if (strstr(text, "PCM jobs = 16")) {
+				fprintf(stderr, "RS filter_ns=%llu filter_frames=%u\n",
+				        (unsigned long long)time->sum_ns, time->frames);
+				time->done = true;
+			}
+		}
+	}
+	if (frame & 7) return 0; /* Preserve the original boot-test sampling point. */
 	const char *msg = "RS LINUX98 PASS CPUs=";
 	const char *pos = strstr(text, msg);
 	return (pos && pos[strlen(msg)] >= '1' && pos[strlen(msg)] <= '8') ||
@@ -388,6 +410,7 @@ int main(int argc, char **argv)
 	if (!strcmp(mode, "resume")) CHECK(api->state_load(argv[9]));
 	if (!strcmp(mode, "reject") && (argc != 10 || api->state_load(argv[9]) != NP2A_ERROR_FAILED)) return 1;
 
+	FilterTiming filter = {0};
 	uint64_t samples = 0, started = 0;
 	for (int i = -warmup; i < frames; i++) {
 		if (!i && timed) {
@@ -405,7 +428,7 @@ int main(int argc, char **argv)
 		if (dos) dos_input(api, i, hard_disk);
 		if (freebsd && freebsd_input(api, i, &sequence, &shell_frame)) break;
 		if (xv6 && xv6_input(api, i, &shell_frame)) break;
-		if (linux98 && !(i & 7) && linux98_done(api)) break;
+		if (linux98 && linux98_done(api, &filter, i)) break;
 		if (application) {
 			int cpu_mode = probe_ia32_dos_mode();
 			vm86 += cpu_mode == 1;
@@ -420,7 +443,9 @@ int main(int argc, char **argv)
 				}
 			}
 		}
+		uint64_t before = linux98 ? clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) : 0;
 		api->run_frame();
+		if (linux98) filter.last_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - before;
 		np2a_framebuffer fb;
 		CHECK(api->get_framebuffer(&fb));
 		uLong sound = 0;

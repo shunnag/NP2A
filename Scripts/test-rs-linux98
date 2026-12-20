@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 import re
 import runpy
+from statistics import median
 import subprocess
 import tempfile
 
@@ -18,11 +19,11 @@ B = S["B"]
 require = S["require"]
 
 
-def check(ram, stats, n, frames, mode, scheduler):
-    check_plane(ram[0xa0000:0xa2000], stats, n, frames, mode, scheduler)
+def check(ram, stats, n, frames, mode, scheduler, *, pcm=False):
+    check_plane(ram[0xa0000:0xa2000], stats, n, frames, mode, scheduler, pcm=pcm)
 
 
-def check_plane(plane, stats, n, frames, mode, scheduler):
+def check_plane(plane, stats, n, frames, mode, scheduler, *, pcm=False):
     # The PC-98 text plane contains two bytes per cell. The driver can
     # scroll past the first 25 rows.
     require(len(plane) == 0x2000, "Truncated GDC character plane")
@@ -45,6 +46,12 @@ def check_plane(plane, stats, n, frames, mode, scheduler):
     line = re.search(r"LOC:\s*([\d ]+?)\s+CPL3 mask", text)
     ticks = tuple(map(int, line[1].split())) if line else ()
     require(len(ticks) == n and sum(t > 0 for t in ticks) == timers, "Bad LOC line: " + detail)
+    result = re.search(r"PCM jobs = 16, mask = (\d+), ticks = (\d+)", text)
+    if pcm or result:
+        require(result and int(result[1]) == mask, "Missing process or incorrect PCM result: " + detail)
+        streams = f"{stats.get('user_stream_parallel', 0)}/{stats.get('user_stream', 0)}"
+        print(f"  PCM: {result[2]} guest ticks" +
+              (f", parallel user streams = {streams}" if scheduler != "app" else ""), flush=True)
     if scheduler in ("serial", "batch"):
         require(not stats.get("user_parallel", 0), "Unexpected parallel work: " + detail)
     print(f"{prefix}, AP starts={n-1} IPIs={stats['ipis']} CPL3={mask:#04x} LOC={ticks} "
@@ -57,6 +64,9 @@ def main():
     parser.add_argument("--fetch", action="store_true", help="download missing pinned files over HTTPS")
     parser.add_argument("--disk", type=Path, help="reuse an image made by this test, no QEMU or fetch")
     parser.add_argument("--write-disk", type=Path, help="save a NEW private test disk for local use")
+    parser.add_argument("--pcm", action="store_true",
+                        help="include or require 16 independent PCM filter processes")
+    parser.add_argument("--repeat", type=int, default=1, help="repeat PCM runs in alternating order")
     parser.add_argument("--keep-idle", action="store_true",
                         help="build a comparison kernel retaining init_idle after free_initmem")
     parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
@@ -65,6 +75,8 @@ def main():
     parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), action="append")
     parser.add_argument("--schedulers", action="store_true", help="compare all five direct JIT scheduling modes")
     args = parser.parse_args()
+    if not 1 <= args.repeat <= 100 or (args.repeat > 1 and not args.pcm):
+        parser.error("--repeat requires --pcm and a value in 1..100")
     if args.disk and (args.cache or args.fetch or args.write_disk or args.keep_idle):
         parser.error("--disk reuses a built disk. Omit all kernel build options.")
     if not (args.cache or args.fetch or args.disk):
@@ -83,7 +95,8 @@ def main():
             data = args.disk.read_bytes()
         else:
             files = inputs(ROOT / "Tests/RS/Linux98/inputs.txt", args.cache or t / "inputs", args.fetch)
-            data = LINUX["disk"](*LINUX["build"](files, t, keep_idle=args.keep_idle), B["assemble"])
+            parts = LINUX["build"](files, t, keep_idle=args.keep_idle, pcm=args.pcm)
+            data = LINUX["disk"](*parts, B["assemble"])
         require(len(data) == 1232 * 1024 and data[0x202:0x206] == b"HdrS", "Bad PC-98 Linux image")
         disk.write_bytes(data)
         print("Linux/98 disk SHA-256 " + hashlib.sha256(data).hexdigest(), flush=True)
@@ -97,17 +110,29 @@ def main():
         limit = 2100 + 10000 // args.multiplier
         for n in args.cpus or (1, 2, 4, 8):
             previous = None
-            for mode, scheduler in runs:
+            times = {k: [] for k in runs}
+            sequence = [key for r in range(args.repeat) for key in (runs if r % 2 == 0 else runs[::-1])]
+            for mode, scheduler in sequence:
                 trace, ram, stats = S["boot"](exe, t, mode, n, disk, limit, args.multiplier,
                                               action="linux98", scheduler=scheduler)
-                check(ram, stats, n, len(trace)-1, mode, scheduler)
+                check(ram, stats, n, len(trace)-1, mode, scheduler, pcm=args.pcm)
                 if scheduler in ("parallel", "pool") and n > 1 and args.multiplier == 16:
                     require(stats.get("user_parallel", 0), f"No ring 3 parallel work with {n} CPUs")
+                    if args.pcm:
+                        require(stats.get("user_stream_parallel", 0), f"No ring 3 streams with {n} CPUs")
+                if args.pcm:
+                    require(stats.get("filter_frames", 0) and stats.get("filter_ns", 0),
+                            "No PCM markers in Linux/98 text output")
+                    times[mode, scheduler].append(stats["filter_ns"] / 1e6)
                 if mode == "turbo":
                     require(stats.get("boost_saved", 0) > 0, "Adaptive boost did not run")
                     continue  # This timing mode deliberately follows host load.
                 require(previous is None or previous == trace, f"{mode} {scheduler} vs {runs[0]}: frame mismatch")
                 previous = trace
+            if args.pcm:
+                for (mode, scheduler), values in times.items():
+                    print(f"PCM {n} CPUs {mode} {scheduler}: median {median(values):.3f} ms, samples " +
+                          " ".join(f"{v:.3f}" for v in values), flush=True)
         if args.write_disk:
             with args.write_disk.open("xb") as out:
                 out.write(data)

@@ -70,7 +70,28 @@ class Archive:
             out.write(b"\0" * (-out.tell() % 512))
 
 
-def build(files, work, *, keep_idle=False):
+def pcm_header():
+    """Independent 3-tap FIR. Python // floors signed sums just like SAR."""
+    checks = []
+    passes = 64
+    for job in range(16):
+        x = 0x9821 + job
+        block = []
+        for _ in range(2048):
+            x = (1664525 * x + 1013904223) & 0xffffffff
+            block.append((x >> 16) - 32768)
+        for _ in range(passes):
+            src = [0, 0] + block
+            block = [(a + 2*b + c) // 4 for a, b, c in zip(src, src[1:], src[2:])]
+        checksum = 0x9801
+        for sample in block:
+            checksum = (checksum * 33 + (sample & 65535)) & 0xffffffff
+        checks.append(f"0x{checksum:08x}u")
+    return (f"#define PCM_PASSES {passes}\n"
+            "static const unsigned expected_pcm[16] = {" + ",".join(checks) + "};\n").encode()
+
+
+def build(files, work, *, keep_idle=False, pcm=False):
     qemu = shutil.which("qemu-system-i386")
     require(qemu, "Install QEMU with qemu-system-i386 or use an already built --disk.")
     archive = Archive()
@@ -98,7 +119,11 @@ echo BUILD-STATUS-$?
 /bb/reboot -f
 """, 0o100755)
     for name in ("build.sh", "init.c", "base.config"):
-        archive.add("work/" + name, (HERE / name).read_bytes())
+        payload = (HERE / name).read_bytes()
+        if name == "init.c" and pcm:
+            archive.add("work/pcm.inc", (HERE / "pcm.inc").read_bytes())
+            payload = pcm_header() + payload
+        archive.add("work/" + name, payload)
     if keep_idle:
         archive.add("work/keep-idle", b"1\n")
     archive.add("work/linux-2.4.7.tar.bz2", files["linux-2.4.7.tar.bz2"])
