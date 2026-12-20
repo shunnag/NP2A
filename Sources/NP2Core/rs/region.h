@@ -1,5 +1,5 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-// A bounded graph of previously linked flat 32-bit blocks. A node
+// A bounded graph of previously linked blocks in a single mode. A node
 // accepts one existing entry point. Targets outside the graph exit.
 // The code generator never follows guest pointers or reads guest RAM.
 #ifndef NP2A_RS_REGION_H
@@ -27,6 +27,15 @@ void rs_region_build(RSBlock *);
 const RSOp *rs_region_run(RSBlock *, RSChain *, const uint8_t *, uint32_t *, uint32_t *, RSFlags *);
 bool rs_lower_region(const RSBlock *const nodes[], unsigned count, RSRegion *, RSCode *);
 
+// A linear cache hit can have a different CS:IP. Do not permit
+// fallthrough or a taken edge to enter a block across an IP wrap.
+// Wrapped targets leave the graph, then resume at the masked IP.
+static inline bool rs_region_fits(const RSRegion *g, uint32_t cs)
+{
+    return g->path >= RS_FLAT ||
+           (g->low >= cs && g->low - cs <= 0x10000u - g->span);
+}
+
 // A failed first guard has no effects. Otherwise reconstruct PREV_EIP
 // even if the first access of a *different* block failed. The active
 // writer and the last retired instruction may be in different blocks.
@@ -37,7 +46,9 @@ static inline const RSOp *rs_region_finish(const RSRegion *g, const RSChain *x,
     unsigned id = x->last & 255;
     const RSOp *o = g->op + id;
     *prev = g->low + g->offset[id];
+    if (g->path < RS_FLAT) *prev -= x->base[RS_CS];
     *pc = *prev + o->len + ((x->last & RS_REGION_TAKEN) ? o->imm : 0);
+    if (g->path < RS_FLAT) *pc &= 0xffff;
     if (x->writer) {
         const RSOp *writer = g->op + x->writer;
         if (rs_is_shift(writer->kind)) flags->ov = x->overflow;

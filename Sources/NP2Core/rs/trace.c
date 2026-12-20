@@ -25,7 +25,6 @@ static bool exit_test(const RSOp *ops, unsigned branch)
 void rs_decode_block(RSBlock *b, const uint8_t *code, unsigned size, unsigned mode)
 {
     unsigned count = 0, bytes = 0;
-    b->visits = 0;
     b->padding = false;
     if (size > RS_MAX_BYTES) size = RS_MAX_BYTES;
     while (bytes < size && count < RS_MAX_OPS) {

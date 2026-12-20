@@ -1,7 +1,7 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Bridge from the PC-9821 memory map to a transient, guarded Arm frame.
 #include "machine.h"
-#include "chain.h"
+#include "region.h"
 #include "runtime.h"
 #include "rs_mp.h"
 #include "parallel.h"
@@ -96,6 +96,8 @@ void rs_stop(void)
         if (s.afp_runs) fprintf(stderr, "RS afp_runs=%llu afp_jit=%llu\n", s.afp_runs, s.afp_jit);
         if (s.regions) fprintf(stderr, "RS regions=%llu region_runs=%llu region_blocks=%llu\n",
                                s.regions, s.region_runs, s.region_blocks);
+        if (s.regions) fprintf(stderr, "RS real_nodes=%llu v86_nodes=%llu flat_nodes=%llu paged_nodes=%llu\n",
+                               s.by_path[0], s.by_path[1], s.by_path[2], s.by_path[3]);
         if (s.polls) fprintf(stderr, "RS polls=%llu\n", s.polls);
         if (s.spins) fprintf(stderr, "RS spins=%llu\n", s.spins);
         if (s.locked) fprintf(stderr, "RS locked=%llu\n", s.locked);
@@ -245,6 +247,8 @@ static bool compile(RSBlock *b)
         }
     }
     RSPlan *p = &b->plan;
+    if (p->path && (!rs_runtime.group || !rs_region_node(b)))
+        p->visits = RS_DECLINED;
     p->native = rs_host_publish(code.words, code.bytes);
     if (!p->native) return false;
     p->bytes = code.bytes;

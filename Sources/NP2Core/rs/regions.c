@@ -35,7 +35,7 @@ static void consider(Graph *g, uint32_t pc)
     uint32_t offset = pc - g->origin;
     if (offset >= g->size || g->count == RS_REGION_NODES) return;
     const RSBlock *b = rs_slot(pc);
-    if (b->tag != pc || b->plan.path != g->path || b->visits < MIN_VISITS || !b->plan.native ||
+    if (b->tag != pc || b->plan.path != g->path || b->plan.visits < MIN_VISITS || !b->plan.native ||
         b->plan.generation != rs_host_generation() || !rs_region_node(b) ||
         g->ops + b->plan.count > RS_REGION_OPS) return;
     for (unsigned i = 0; i < g->count; i++) if (g->node[i] == b) return;
@@ -52,14 +52,14 @@ static void consider(Graph *g, uint32_t pc)
 
 void rs_region_build(RSBlock *head)
 {
-    head->visits = RS_DECLINED;
+    head->plan.visits = RS_DECLINED;
     Graph g = { .first = head->tag, .path = head->plan.path,
                 .size = RS_LOW_SIZE, .bytes = mem };
     if (rs_paged_path(g.path)) {
         // One live code translation only. No speculative page walk,
         // access-bit update or dependency on an adjacent mapping.
         unsigned available = 0;
-        const uint8_t *p = rs_fetch_window(head->tag, &available);
+        const uint8_t *p = rs_fetch_window(head->tag - CS_BASE, &available);
         unsigned offset = head->tag & CPU_PAGE_MASK;
         if (!p || available != CPU_PAGE_SIZE - offset) return;
         g.origin = head->tag - offset;
@@ -91,7 +91,7 @@ void rs_region_build(RSBlock *head)
     e->graph = region;
     memcpy(e->bytes, g.bytes + (region.low - g.origin), region.span);
     e->run = run;
-    head->visits = RS_LINKED;
+    head->plan.visits = RS_LINKED;
     rs_runtime.regions++;
     rs_runtime.compiled++;
 }
@@ -111,19 +111,21 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
     // the permission regime differs. Rebase only after checking both.
     if (e->pc != b->tag || e->generation != b->plan.generation ||
         g->path != b->plan.path || !e->run) {
-        b->visits = 0;
+        b->plan.visits = 0;
         return NULL;
     }
+    if (!rs_region_fits(g, CS_BASE)) return NULL;
     x->code = code - (b->tag - g->low);
     if (memcmp(x->code, e->bytes, g->span)) {
-        b->visits = 0;
+        b->plan.visits = 0;
         return NULL;
     }
-    if (g->padding && !rs_padding_safe(g->low, g->span)) return NULL;
+    if (g->padding && !rs_padding_safe(g->low - CS_BASE, g->span)) return NULL;
     x->overflow = flags->ov;
     e->run(x);
     if (!x->last) return NULL;
     rs_runtime.region_runs++;
     rs_runtime.region_blocks += x->visits;
+    rs_runtime.by_path[g->path >= RS_USER ? 3 : g->path - RS_REAL] += x->visits;
     return rs_region_finish(g, x, pc, prev, flags);
 }

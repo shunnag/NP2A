@@ -24,17 +24,19 @@ static bool region_branch(const RSOp *o)
 
 bool rs_region_node(const RSBlock *b)
 {
-    if (b->mode != (RS_OP32 | RS_AS32) || b->plan.path < RS_FLAT || b->plan.path > RS_SUPER_WP ||
+    bool flat = b->plan.path >= RS_FLAT;
+    if (b->mode != (flat ? RS_OP32 | RS_AS32 : 0) ||
+        b->plan.path < RS_REAL || b->plan.path > RS_SUPER_WP ||
         !b->plan.count || b->count > RS_MAX_OPS || b->plan.count > b->count || !b->plan.size ||
         b->tag > UINT32_MAX - b->plan.size) return false;
-    if (b->plan.path == RS_FLAT) {
+    if (!rs_paged_path(b->plan.path)) {
         if (b->tag > RS_LOW_SIZE - b->plan.size) return false;
     } else if ((b->tag & 4095u) + b->plan.size > 4096) return false;
     const RSOp *writer = NULL;
     for (unsigned i = 0; i < b->plan.count; i++) {
         const RSOp *o = b->op + i;
         if (region_branch(o)) {
-            if (i + 1 != b->plan.count || !(o->mode & RS_OP32)) return false;
+            if (i + 1 != b->plan.count || ((o->mode ^ b->mode) & RS_OP32)) return false;
             if (rs_host_condition(o) && (!writer || writer->kind > RS_NEG)) return false;
         } else if (o->kind > RS_NOP && !(o->kind >= RS_SHL && o->kind <= RS_SAR)) {
             return false;
@@ -67,6 +69,9 @@ static bool fixed_address(const RSOp *o)
 
 static void graph_slots(Emit *e, RSRegion *g, unsigned ops, unsigned writes, SideExit *stop)
 {
+    // The same displacement may name different data through a
+    // segment override. Segment bases are taken from the live chain.
+    if (e->path < RS_FLAT) { g->base = RS_NONE; return; }
     unsigned count[8] = {0}, stores = 0, bytes = 0;
     int high[8] = {0}, low[8] = {0};
     for (unsigned i = 1; i <= ops; i++) {
@@ -146,7 +151,11 @@ static unsigned graph_memory(Emit *e, const RSRegion *g, const RSOp *o, SideExit
     // the ordinary, exact-width linked guard. Never enter this path
     // with paging, remapped segments or a masked low address bit.
     unsigned offset = ptr;
-    if (o->base < 8 && o->index == RS_NONE && !o->disp && (o->mode & RS_AS32))
+    if (e->path == RS_REAL) {
+        address_into(e, o, offset);
+        access_reg(e, false, 4, b, frame, GRAPH_SLOT(base) + 4 * o->seg);
+        op2(e, 0x0b000000, offset, offset, b);
+    } else if (o->base < 8 && o->index == RS_NONE && !o->disp && (o->mode & RS_AS32))
         offset = o->base + 1;
     else address_into(e, o, offset);
     op2(e, 0x6b000000, zr, offset, bound);
@@ -370,6 +379,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     pair(e, false, SLOT(budget), budget, carry);
     access_reg(e, false, 4, zero, frame, SLOT(zero_value));
     access_reg(e, false, 8, ram, frame, GRAPH_SLOT(ram));
+    if (g->path == RS_V86) imm(e, bound, 0x10000 - 2);
     if (paged) access_reg(e, false, 8, pc_base, frame, GRAPH_SLOT(code));
     else {
         imm(e, bound, RS_LOW_SIZE - 4);
