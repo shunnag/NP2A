@@ -60,6 +60,7 @@ void rs_stop(void)
         if (rs_mp_count > 1)
             fprintf(stderr, "RS MP count=%u online=%u starts=%llu slices=%llu ipis=%llu\n",
                     rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
+        if (s.spins) fprintf(stderr, "RS spins=%llu\n", s.spins);
         if (s.batches || s.parallel || s.conflicts)
             fprintf(stderr, "RS batches=%llu parallel=%llu jobs=%llu peak=%u conflicts=%llu "
                     "user_batches=%llu user_parallel=%llu\n", s.batches, s.parallel, s.jobs, s.peak,

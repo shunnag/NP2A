@@ -106,6 +106,15 @@ def irq(ram, stats, n):
             "AP 1 did not restart exactly once")
 
 
+def spin(ram, stats, n):
+    require(struct.unpack_from("<4I", ram, 0x26000) == (SUCCESS, 96*n, n, n),
+            "concurrent update in protected section")
+    require(not struct.unpack_from("<I", ram, 0x26024)[0], "lock was not released")
+    ticks = struct.unpack_from("<8I", ram, 0x26100)
+    require(min(ticks[:n]) > 20 and not any(ticks[n:]), "missing local timers in wait loop")
+    require(bool(stats.get("spins", 0)) == bool(stats["jit"]), "unexpected spin dispatch")
+
+
 def uniprocessor(before, after, label):
     ta, a, _ = before
     tb, b, s = after
@@ -244,7 +253,7 @@ def suite(temp, exe, args):
             single_state(exe, temp, modes[0], n, frames, args.multiplier)
         return
     for case, flags, validate in (("smp", [], smp), ("paging", ["-DMP_PAGES"], pages),
-                                  ("mp-irq", ["-DMP_IRQ"], irq)):
+                                  ("mp-irq", ["-DMP_IRQ"], irq), ("spin", ["-DMP_SPIN"], spin)):
         disk = temp / (case + ".hdm")
         disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
         for n in counts:

@@ -107,7 +107,7 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
     // Preserve exactly what must be fetched by a machine-specific assist.
     RSOp service = x;
     service.len = x.head;
-    if (x.mode & RS_LOCK) goto assist;
+    if ((x.mode & RS_LOCK) && ((b & 0xfe) != 0x86 || x.rep)) goto assist;
     if (b < 0x40 && (b & 7) <= 5) {
         x.width = (b & 1) ? wide : 1;
         x.kind = b >> 3;
@@ -422,6 +422,11 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
     default: goto assist;
     }
     if (s.pos > s.end) goto assist;
+    if (x.mode & RS_LOCK) {
+        if (x.kind != RS_XCHG || x.dst != RS_MEM) goto assist;
+        x.kind = RS_INTERLOCK;
+        x.extra = RS_XCHG;
+    }
     x.len = s.pos;
     *out = x;
     return x.len;
