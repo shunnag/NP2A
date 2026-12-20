@@ -68,6 +68,15 @@ static bool enqueue(RSLocal *c, unsigned vector, bool level)
     return true;
 }
 
+bool rs_lapic_pending(const RSLocal *c, bool interrupts_enabled)
+{
+    if (c->state != RS_ONLINE) return false;
+    if (c->nmi) return true;
+    if (!interrupts_enabled || !enabled(c)) return false;
+    int v = top(c->irr);
+    return v >= 16 && (v >> 4) > (int)(priority(c) >> 4);
+}
+
 int rs_lapic_ack(RSFabric *f, unsigned id, bool interrupts_enabled)
 {
     if (id >= f->count) return -1;
@@ -241,24 +250,26 @@ void rs_lapic_write(RSFabric *f, unsigned id, unsigned offset, uint32_t value)
     }
 }
 
+void rs_local_tick(RSLocal *c, uint32_t clocks)
+{
+    if (!c->current || c->state != RS_ONLINE) return;
+    unsigned index = ((c->divider >> 1) & 4) | (c->divider & 3);
+    unsigned shift = (index + 1) & 7;
+    uint64_t elapsed = (uint64_t)c->phase + clocks;
+    c->phase = (uint32_t)elapsed & ((1u << shift) - 1);
+    uint64_t ticks = elapsed >> shift;
+    if (ticks < c->current) { c->current -= (uint32_t)ticks; return; }
+    uint32_t timer = c->lvt[TIMER];
+    if (!(timer & RS_MASKED)) enqueue(c, timer & 255, false);
+    // A pending vector coalesces even when several periods elapsed.
+    uint64_t extra = ticks - c->current;
+    c->current = timer & RS_PERIODIC && c->initial
+               ? c->initial - (uint32_t)(extra % c->initial) : 0;
+}
+
 void rs_lapic_tick(RSFabric *f, uint32_t clocks)
 {
-    for (unsigned id = 0; id < f->count; ++id) {
-        RSLocal *c = &f->cpu[id];
-        if (!c->current || c->state != RS_ONLINE) continue;
-        unsigned index = ((c->divider >> 1) & 4) | (c->divider & 3);
-        unsigned shift = (index + 1) & 7;
-        uint64_t elapsed = (uint64_t)c->phase + clocks;
-        c->phase = (uint32_t)elapsed & ((1u << shift) - 1);
-        uint64_t ticks = elapsed >> shift;
-        if (ticks < c->current) { c->current -= (uint32_t)ticks; continue; }
-        uint32_t timer = c->lvt[TIMER];
-        if (!(timer & RS_MASKED)) enqueue(c, timer & 255, false);
-        // A pending vector coalesces even when several periods elapsed.
-        uint64_t extra = ticks - c->current;
-        c->current = timer & RS_PERIODIC && c->initial
-                   ? c->initial - (uint32_t)(extra % c->initial) : 0;
-    }
+    for (unsigned id = 0; id < f->count; ++id) rs_local_tick(&f->cpu[id], clocks);
 }
 
 uint32_t rs_ioapic_read(const RSFabric *f, unsigned offset)

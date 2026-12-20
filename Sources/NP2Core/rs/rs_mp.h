@@ -21,6 +21,7 @@ void rs_mp_write(uint32_t address, uint32_t value);
 uint32_t rs_mp_features(void);
 uint32_t rs_mp_online(void);
 bool rs_mp_msr(bool write);
+void rs_mp_timestamp(void);
 static inline bool rs_mp_mmio(uint32_t address)
 {
     return (address & 0xfffff000u) == RS_LAPIC_BASE || (address & 0xfffff000u) == RS_IOAPIC_BASE;

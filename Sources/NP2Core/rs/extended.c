@@ -232,7 +232,12 @@ void rs_extended(const RSOp *op)
 {
     if (op->opcode == 0xc4) { vex_or_les(op); return; }
     unsigned sub = byte();
-    if ((sub == 0x30 || sub == 0x32) && rs_mp_count > 1 && CPU_ECX == 0x1b) {
+    if (sub == 0x31 && rs_mp_count > 1) {
+        if (op->mode & RS_LOCK) { EXCEPTION(UD_EXCEPTION, 0); return; }
+        rs_mp_timestamp();
+        return;
+    }
+    if ((sub == 0x30 || sub == 0x32) && rs_mp_count > 1 && (CPU_ECX == 0x1b || CPU_ECX == 0x10)) {
         if (op->mode & RS_LOCK) { EXCEPTION(UD_EXCEPTION, 0); return; }
         if (rs_mp_msr(sub == 0x30)) return;
     }

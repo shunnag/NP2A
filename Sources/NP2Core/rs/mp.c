@@ -17,12 +17,34 @@ enum { QUANTUM = 1024, MP_ROM = 0xfbe00 };
 typedef struct {
     I386STAT state;
     I386MSR msr;
+    uint64_t last_tick, tsc_bias;
     int32_t ahead;
 } Processor;
 
 static RSFabric bus;
 static Processor slot[RS_CPUS];
 static uint32_t previous_mask;
+static uint64_t elapsed;
+
+static uint64_t clock_now(void)
+{
+    int64_t used = (int64_t)CPU_BASECLOCK - CPU_REMCLOCK;
+    return elapsed + (used > 0 ? (uint64_t)used : 0);
+}
+
+static void sync_timer(unsigned id, uint64_t now)
+{
+    Processor *p = &slot[id];
+    if (now <= p->last_tick) return;
+    if (bus.cpu[id].current) rs_local_tick(&bus.cpu[id], (uint32_t)(now - p->last_tick));
+    p->last_tick = now;
+}
+
+static bool runnable(unsigned id)
+{
+    if (!slot[id].state.cpu_stat.hlt) return true;
+    return rs_lapic_pending(&bus.cpu[id], (slot[id].state.cpu_regs.eflags.d & I_FLAG) != 0);
+}
 
 uint32_t rs_mp_features(void)
 {
@@ -48,6 +70,7 @@ void rs_mp_shutdown_reset(void)
     rs_fabric_init(&bus, rs_mp_count);
     memset(slot, 0, sizeof(slot));
     previous_mask = CPU_ADRSMASK;
+    elapsed = 0;
     rs_mp_tlb_clear();
 }
 
@@ -73,11 +96,28 @@ void rs_mp_reset(void)
                 rs_mp_requested, rs_mp_count, rs_modern(), !!(pccore.rom & PCROM_BIOS));
 }
 
+void rs_mp_timestamp(void)
+{
+    if ((CPU_CR4 & CPU_CR4_TSD) && CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL))
+        EXCEPTION(GP_EXCEPTION, 0);
+    uint64_t value = clock_now() + slot[rs_mp_id].tsc_bias;
+    CPU_EAX = (uint32_t)value;
+    CPU_EDX = (uint32_t)(value >> 32);
+    CPU_WORKCLOCK(12);
+}
+
 bool rs_mp_msr(bool write)
 {
     RSLocal *c = &bus.cpu[rs_mp_id];
-    if (CPU_ECX != 0x1b || rs_mp_count < 2) return false;
+    if ((CPU_ECX != 0x1b && CPU_ECX != 0x10) || rs_mp_count < 2) return false;
     if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL)) { EXCEPTION(GP_EXCEPTION, 0); }
+    if (CPU_ECX == 0x10) {
+        if (write) {
+            slot[rs_mp_id].tsc_bias = ((uint64_t)CPU_EDX << 32 | CPU_EAX) - clock_now();
+            CPU_WORKCLOCK(12);
+        } else rs_mp_timestamp();
+        return true;
+    }
     CPU_WORKCLOCK(12);
     if (write) {
         // This board has fixed APIC pages and no x2APIC.
@@ -98,6 +138,7 @@ uint32_t rs_mp_read(uint32_t address)
 {
     if (address < RS_LAPIC_BASE) return rs_ioapic_read(&bus, address & 4095);
     if (!(bus.cpu[rs_mp_id].base & RS_APIC_ENABLE)) return UINT32_MAX;
+    if ((address & 4095) == 0x390) sync_timer(rs_mp_id, clock_now());
     return rs_lapic_read(&bus, rs_mp_id, address & 4095);
 }
 
@@ -107,6 +148,7 @@ void rs_mp_write(uint32_t address, uint32_t value)
     if (address < RS_LAPIC_BASE) {
         rs_ioapic_write(&bus, off, value);
     } else if (bus.cpu[rs_mp_id].base & RS_APIC_ENABLE) {
+        sync_timer(rs_mp_id, clock_now());
         rs_lapic_write(&bus, rs_mp_id, off, value);
         if (off == 0x300) rs_mp_ipis++;
         if (off == 0x300 || off == 0x380 || off == 0x80 || off == 0xb0)
@@ -121,7 +163,7 @@ bool rs_mp_enter(void)
         CPU_INTERRUPT(vector, 0);
         if (CPU_REMCLOCK <= 0) return false;
     }
-    if (CPU_STAT_HLT) {
+    if (rs_mp_id && CPU_STAT_HLT) {
         CPU_HALT();
         return false;
     }
@@ -134,7 +176,8 @@ void rs_mp_limit(void)
     if (CPU_BASECLOCK <= QUANTUM) return;
     for (unsigned i = 0; i < rs_mp_count; ++i) {
         const RSLocal *c = &bus.cpu[i];
-        if (c->current || (i && c->state != RS_WAIT_SIPI)) {
+        if (c->current || (i && (c->state == RS_STARTING ||
+                                (c->state == RS_ONLINE && runnable(i))))) {
             CPU_REMCLOCK -= CPU_BASECLOCK - QUANTUM;
             CPU_BASECLOCK = QUANTUM;
             break;
@@ -202,15 +245,24 @@ void rs_mp_advance(void)
     bool saved = false;
     for (unsigned i = 1; i < rs_mp_count; ++i) {
         RSLocal *c = &bus.cpu[i];
-        // Do not backdate a SIPI to the start of an unbounded BSP slice.
-        if (c->state == RS_WAIT_SIPI || (c->state == RS_STARTING && window > QUANTUM)) continue;
+        if (c->state == RS_WAIT_SIPI) continue;
+        if (c->state == RS_ONLINE && !runnable(i)) {
+            done[i] = slot[i].ahead;
+            continue;
+        }
         if (!saved) {
             done[0] = CPU_BASECLOCK - CPU_REMCLOCK;
             save(0);
             saved = true;
         }
-        if (c->state == RS_STARTING) start(i);
-        else restore(i);
+        // A SIPI is a boundary. Set CS:IP now and issue the first
+        // instruction on the following slice, never before the IPI.
+        if (c->state == RS_STARTING) {
+            start(i);
+            save(i);
+            continue;
+        }
+        restore(i);
         CPU_REMCLOCK = CPU_BASECLOCK - slot[i].ahead;
         if (CPU_REMCLOCK > 0) {
             rs_mp_slices++;
@@ -231,5 +283,8 @@ void rs_mp_advance(void)
         for (unsigned i = 1; i < rs_mp_count; ++i)
             slot[i].ahead = done[i] > CPU_BASECLOCK ? done[i] - CPU_BASECLOCK : 0;
     }
-    if (CPU_BASECLOCK > 0) rs_lapic_tick(&bus, (uint32_t)CPU_BASECLOCK);
+    if (CPU_BASECLOCK > 0) {
+        elapsed += (uint32_t)CPU_BASECLOCK;
+        for (unsigned i = 0; i < rs_mp_count; ++i) sync_timer(i, elapsed);
+    }
 }
