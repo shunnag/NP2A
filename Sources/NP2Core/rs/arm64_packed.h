@@ -143,6 +143,54 @@ static void mask_lanes(Emit *e, unsigned d, bool pd, unsigned keep)
             put(e, 0x4e001fe0 | (((2*i + 1) * size) << 16) | d);
 }
 
+static void vector_media(Emit *e, const RSOp *o, unsigned d, unsigned s)
+{
+    unsigned code = o->extra + (o->cc == RSV_MEDIA3A ? 0x100 : 0), imm = o->imm;
+    if (rs_media_masked(code)) {
+        // Compare the original XMM0 lanes, including when d or s is XMM0.
+        unsigned size = code == 0x10 ? 0 : code == 0x14 ? 2 : 3;
+        put(e, 0x4e20a811 | (size << 22));    // CMLT V17, V0, #0
+        op2(e, 0x6ea01c00, d, s, 17);        // BIT
+    } else if (code == 0x2a) {
+        op2(e, 0x4ea01c00, d, s, s);
+    } else if (code == 0x121) {
+        unsigned to = (imm >> 4) & 3, from = imm >> 6;
+        put(e, 0x6e040400 | (to << 19) | (from << 13) | (s << 5) | d);
+        mask_lanes(e, d, false, ~imm);
+    } else if (rs_media_short(code)) {
+        // Widen only the low half, repeating for byte-to-dword etc.
+        unsigned lane = (code & 7) < 3 ? 1 : (code & 7) < 5 ? 2 : 4;
+        unsigned out = (code & 7) == 0 ? 2 : (code & 7) == 1 || (code & 7) == 3 ? 4 : 8;
+        while (lane < out) {
+            put(e, ((code & 0x10) ? 0x2f00a400 : 0x0f00a400) | (lane << 19) | (s << 5) | d);
+            lane *= 2;
+            s = d;
+        }
+    } else if (code == 0x142) {
+        // Window j of D compared with one broadcast byte from S.
+        // Widen on the first difference, then accumulate three more.
+        // V27 keeps both inputs live until all four windows are read.
+        for (unsigned j = 0; j < 4; j++) {
+            unsigned a = (imm & 4) + j, b = (imm & 3) * 4 + j;
+            if (a) op2(e, 0x6e000000 | (a << 11), 17, d, d);
+            put(e, 0x0e010400 | (b << 17) | (s << 5) | 18);
+            op2(e, j ? 0x2e205000 : 0x2e207000, 27, a ? 17 : d, 18);
+        }
+        op2(e, 0x4ea01c00, d, 27, 27);
+    } else { // BLENDPS, BLENDPD, PBLENDW. No run-time control load.
+        unsigned bytes = code == 0x10e ? 2 : code == 0x10c ? 4 : 8;
+        unsigned lanes = 16 / bytes;
+        if (s == d) return;
+        if ((imm & ((1u << lanes)-1)) == (1u << lanes)-1) {
+            op2(e, 0x4ea01c00, d, s, s);
+            return;
+        }
+        for (unsigned i = 0; i < lanes; i++)
+            if (imm & (1u << i)) put(e, 0x6e000400 | ((2*i+1)*bytes << 16) |
+                                      (i*bytes << 11) | (s << 5) | d);
+    }
+}
+
 static void vector_horizontal(Emit *e, const RSOp *o, unsigned d, unsigned s)
 {
     uint32_t prec = o->extra ? (1u << 22) : 0;
@@ -257,7 +305,8 @@ static void vector_op(Emit *e, const RSOp *o, unsigned pointer)
         vector_transfer(e, false, width, s, pointer, 0);
     }
     if (rs_xmm_encoding(o->cc)) {
-        if (rs_fp_horizontal_op(o->cc)) vector_horizontal(e, o, d, s);
+        if (o->cc == RSV_MEDIA38 || o->cc == RSV_MEDIA3A) vector_media(e, o, d, s);
+        else if (rs_fp_horizontal_op(o->cc)) vector_horizontal(e, o, d, s);
         else vector_float(e, o, d, s);
         return;
     }

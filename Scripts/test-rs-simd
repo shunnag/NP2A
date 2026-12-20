@@ -5,10 +5,10 @@ cd "$(dirname "$0")/.."
 target=.build/rs-simd
 mkdir -p "$target"
 src=Sources/NP2Core/rs
-flags=(-std=c11 -Wall -Wextra -Werror -O2 -g -I"$src")
+flags=(-std=c11 -Wall -Wextra -Werror -O2 -g -I"$src" -ISources/NP2Core/port/include)
 if [[ "${1:-}" == --rosetta ]]; then
     shift
-    xcrun clang -arch x86_64 "${flags[@]}" Tests/RS/packed.c \
+    xcrun clang -arch x86_64 -msse4.1 "${flags[@]}" Tests/RS/packed.c \
         "$src"/{decode,packed}.c -o "$target/reference"
     printf 'x86_64   '
     /usr/bin/arch -x86_64 "$target/reference" "$@"

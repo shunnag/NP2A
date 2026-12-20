@@ -124,6 +124,7 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
                 p.vector_inputs |= 1u << o->dst;
                 p.vector_outputs |= 1u << o->dst;
             }
+            if (o->cc == RSV_MEDIA38 && rs_media_masked(o->extra)) p.vector_inputs |= 1;
             p.xmm |= rs_xmm_encoding(o->cc);
             p.floating |= rs_fp_arithmetic(o->cc) || rs_fp_horizontal_op(o->cc);
             p.extensions |= rs_vector_extension(o->cc);

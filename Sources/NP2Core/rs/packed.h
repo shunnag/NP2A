@@ -12,7 +12,8 @@ enum {
     RSV_MUL, RSV_MULH, RSV_MULHU, RSV_MADD, RSV_ZIPL, RSV_ZIPH,
     RSV_UADD, RSV_USUB, RSV_SADD, RSV_SSUB,
     // 40h..7fh are legacy SSE encodings for the RS floating-point path.
-    RSV_UNALIGNED = 0x40, RSV_ALIGNED, RSV_ANDPS = 0x54, RSV_ANDNPS, RSV_ORPS, RSV_XORPS,
+    RSV_UNALIGNED = 0x40, RSV_ALIGNED, RSV_MEDIA38, RSV_MEDIA3A,
+    RSV_ANDPS = 0x54, RSV_ANDNPS, RSV_ORPS, RSV_XORPS,
     RSV_MAP38 = 0x80
 };
 
@@ -45,6 +46,17 @@ static inline bool rs_media_vector(unsigned code)
 {
     return rs_media_masked(code) || rs_media_short(code) ||
            (code >= 0x10c && code <= 0x10e) || code == 0x142 || code == 0x2a;
+}
+
+static inline bool rs_decode_media(RSOp *op, unsigned code, unsigned defaults, unsigned m)
+{
+    if (!rs_media_vector(code) || op->rep || !((op->mode ^ defaults) & RS_OP32)) return false;
+    if (m < 0xc0 ? rs_media_short(code) : code == 0x2a) return false;
+    op->cc = code < 0x100 ? RSV_MEDIA38 : RSV_MEDIA3A;
+    op->extra = code & 255;
+    op->width = 16;
+    op->kind = RS_PACK;
+    return true;
 }
 
 static inline bool rs_decode_horizontal(RSOp *op, unsigned sub, bool p66)
@@ -138,6 +150,7 @@ static inline bool rs_packed38(RSOp *op, unsigned sub, unsigned defaults)
 
 static inline unsigned rs_vector_extension(unsigned cc)
 {
+    if (cc == RSV_MEDIA38 || cc == RSV_MEDIA3A) return 2;
     if (rs_fp_horizontal_op(cc)) return cc == RSF_DOT ? 2 : 8;
     if (cc < RSV_MAP38) return 0;
     unsigned op = cc & 0x7f;

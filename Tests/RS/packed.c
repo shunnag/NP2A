@@ -144,6 +144,8 @@ static unsigned cached_vectors(unsigned op, unsigned width)
 }
 #endif
 
+#include "media-vectors.inc"
+
 int main(int argc, char **argv)
 {
     unsigned samples = argc == 2 ? (unsigned)strtoul(argv[1], NULL, 10) : 4096;
@@ -219,5 +221,6 @@ int main(int argc, char **argv)
     printf("Promoted vectors: %u cases OK\n", cached);
 #endif
     printf("Packed integer arithmetic: %u cases OK\n", count);
+    printf("SSE4.1 media: %u cases OK\n", media_vectors(samples));
     return 0;
 }

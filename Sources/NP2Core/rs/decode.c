@@ -193,12 +193,17 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             x.kind = RS_IMUL;
             operands(&s, &x, take(&s, 1), true);
             x.cycles = rs_memory(&x) ? 27 : 21;
-        } else if (second == 0x3a || second == 0x7c || second == 0x7d || second == 0xd0) {
-            unsigned sub = second == 0x3a ? 0x100 | take(&s, 1) : second;
-            if (!rs_decode_horizontal(&x, sub, (x.mode ^ defaults) & RS_OP32)) goto assist;
-            operands(&s, &x, take(&s, 1), true);
-            if (x.cc == RSF_DOT) x.imm = take(&s, 1);
-        } else if (second == 0x38 && rs_packed38(&x, take(&s, 1), defaults)) {
+        } else if (second == 0x38 || second == 0x3a) {
+            unsigned sub = (second == 0x3a ? 0x100u : 0) | take(&s, 1);
+            m = take(&s, 1);
+            if (!rs_decode_media(&x, sub, defaults, m) &&
+                !(second == 0x38 ? rs_packed38(&x, sub, defaults)
+                                 : rs_decode_horizontal(&x, sub, (x.mode ^ defaults) & RS_OP32)))
+                goto assist;
+            operands(&s, &x, m, true);
+            if (second == 0x3a) x.imm = take(&s, 1);
+        } else if (second == 0x7c || second == 0x7d || second == 0xd0) {
+            if (!rs_decode_horizontal(&x, second, (x.mode ^ defaults) & RS_OP32)) goto assist;
             operands(&s, &x, take(&s, 1), true);
         } else if (rs_packed(&x, second, defaults)) {
             operands(&s, &x, take(&s, 1), second != 0x7f);
