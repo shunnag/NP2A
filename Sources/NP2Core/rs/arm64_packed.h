@@ -131,6 +131,65 @@ static void vector38(Emit *e, unsigned sub, unsigned d, unsigned s, uint32_t q, 
     }
 }
 
+static void mask_lanes(Emit *e, unsigned d, bool pd, unsigned keep)
+{
+    unsigned size = pd ? 8 : 4;
+    if (!(keep & (pd ? 3 : 15))) {
+        put(e, 0x4f00e400 | d); // MOVI #0
+        return;
+    }
+    for (unsigned i = 0; i < 16 / size; i++)
+        if (!(keep & (1u << i))) // INS vD.{s,d}[i], {w,x}zr
+            put(e, 0x4e001fe0 | (((2*i + 1) * size) << 16) | d);
+}
+
+static void vector_horizontal(Emit *e, const RSOp *o, unsigned d, unsigned s)
+{
+    uint32_t prec = o->extra ? (1u << 22) : 0;
+    uint32_t evens = 0x4e801800 | prec, odds = 0x4e805800 | prec; // UZP1, UZP2
+    switch (o->cc) {
+    case RSF_HADD:
+        op2(e, 0x6e20d400 | prec, d, d, s); // FADDP
+        break;
+    case RSF_HSUB:
+        op2(e, evens, 17, d, s);
+        op2(e, odds, 18, d, s);
+        op2(e, 0x4ea0d400 | prec, d, 17, 18);
+        break;
+    case RSF_ADDSUB:
+        // Only compute the selected operations. Combining full-width
+        // ADD and SUB with a select leaks exceptions from unused lanes.
+        op2(e, evens, 17, d, d);
+        op2(e, evens, 18, s, s);
+        op2(e, 0x4ea0d400 | prec, 17, 17, 18);
+        op2(e, odds, 18, d, d);
+        op2(e, odds, d, s, s);
+        op2(e, 0x4e20d400 | prec, d, 18, d);
+        op2(e, 0x4e803800 | prec, d, 17, d); // ZIP1
+        break;
+    case RSF_DOT: {
+        unsigned all = o->extra ? 3 : 15, inputs = (o->imm >> 4) & all;
+        if (!inputs) { mask_lanes(e, d, o->extra, 0); return; }
+        if (inputs != all) {
+            if (s != d) {
+                op2(e, 0x4ea01c00, 17, s, s);
+                s = 17;
+                mask_lanes(e, s, o->extra, inputs);
+            }
+            mask_lanes(e, d, o->extra, inputs);
+        }
+        op2(e, 0x6e20dc00 | prec, d, d, s); // FMUL, no contraction
+        op2(e, 0x6e20d400 | prec, d, d, d);
+        if (!o->extra) op2(e, 0x6e20d400, d, d, d);
+        break;
+    }
+    default: e->failed = true; return;
+    }
+    // Detect NaNs before the output mask can hide them.
+    if (e->checked) put(e, 0x6ea0c800 | prec | (d << 5) | 18);
+    if (o->cc == RSF_DOT) mask_lanes(e, d, o->extra, o->imm);
+}
+
 static void vector_float(Emit *e, const RSOp *o, unsigned d, unsigned s)
 {
     bool scalar = o->rep != 0;
@@ -198,7 +257,8 @@ static void vector_op(Emit *e, const RSOp *o, unsigned pointer)
         vector_transfer(e, false, width, s, pointer, 0);
     }
     if (rs_xmm_encoding(o->cc)) {
-        vector_float(e, o, d, s);
+        if (rs_fp_horizontal_op(o->cc)) vector_horizontal(e, o, d, s);
+        else vector_float(e, o, d, s);
         return;
     }
     uint32_t q = width == 16 ? 0x40000000 : 0;

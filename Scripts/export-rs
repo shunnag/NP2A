@@ -23,7 +23,7 @@ FIXES = {"simd-fixes": (50, 51, 52), "ia32-fixes": (53, 54, 55, 67, 88), "timer"
 # experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {
     "boost": ("boost.c boost.h", "boost", ""),
-    "floating": ("afp.c floating.c", "floating", "floating-x86.inc compare-tcg.S compare-tcg.py tcg.py Work/boot.inc"),
+    "floating": ("afp.c floating.c", "floating", "floating-x86.inc floating-horizontal.inc compare-tcg.S compare-tcg.py tcg.py Work/boot.inc"),
     "host": ("host.c host.h virtual.c vm_priv.h", "host ordering", "host.entitlements ordering.S"),
     "isa": ("isa.h decode.c integer.h arith386.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
     "apic": ("apic.c apic.h model.h mptable.c workers.c workers.h", "apic workers", ""),

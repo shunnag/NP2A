@@ -125,7 +125,7 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
                 p.vector_outputs |= 1u << o->dst;
             }
             p.xmm |= rs_xmm_encoding(o->cc);
-            p.floating |= rs_fp_arithmetic(o->cc);
+            p.floating |= rs_fp_arithmetic(o->cc) || rs_fp_horizontal_op(o->cc);
             p.extensions |= rs_vector_extension(o->cc);
             if (rs_saturating(o->cc)) p.saturates = true;
         } else if (k != RS_CMP && k != RS_TEST) changed |= rs_reg_mask(o->dst, o->width);

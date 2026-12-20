@@ -150,6 +150,8 @@ static void retry_memory(void)
 }
 #endif
 
+#include "floating-horizontal.inc"
+
 static void range_faults(void)
 {
     // With the range exception unmasked, PE reflects rounding of the
@@ -269,5 +271,7 @@ int main(int argc, char **argv)
 #else
     if (more(extra)) return 1;
 #endif
+    if (horizontal(extra)) return 1;
+    assert(softfloat_exceptionFlags == 0x11 && softfloat_roundingMode == softfloat_round_max);
     return errors != 0;
 }
