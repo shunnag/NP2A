@@ -112,7 +112,7 @@ def flat_kernel(path):
     return entry, data
 
 
-def image(p):
+def image(p, groups=None):
     cc = ["xcrun", "clang", "-target", "i386-none-elf", "-ffreestanding", "-fno-stack-protector",
           "-fno-pic", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-fno-omit-frame-pointer",
           "-fcommon", "-Wno-gnu-designator", "-mstack-alignment=4", "-mno-sse", "-mno-mmx", "-O2", "-nostdinc", "-I.", "-c"]
@@ -129,6 +129,18 @@ def image(p):
     progs = "init sh ls cat echo wc smp".split()
     lib = "ulib usys printf umalloc".split()
     names = kernel + progs + lib + ["initcode", "entryother"]
+    if groups:
+        cc += [f"-DGROUPS={groups}"]
+        names.append("compute")
+        ref = S["W"]["compile_reference"](p)
+        with (p / "answers.h").open("w") as f:
+            f.write("static const uint answers[8][8] = {\n")
+            for i in range(8):
+                words = subprocess.check_output([ref, "ram", str(groups), str(i)], text=True).split()[2:]
+                f.write("  {" + ", ".join("0x" + w for w in words) + "},\n")
+            f.write("};\n")
+        for src in (BOARD / "workers.h", BOARD / "compute.S", BOARD.parent / "Work/loop.inc"):
+            shutil.copy(src, p)
     run(cc + [n + (".S" if (p/(n+".S")).exists() else ".c") for n in names])
     for f, address in (("initcode", "0"), ("entryother", "0x7000")):
         run(ld + ["-Ttext", address, "--oformat=binary", f+".o", "-o", f])
@@ -145,7 +157,8 @@ SECTIONS {
 }
 """)
     for f in progs:
-        run(ld + ["-T", "user.ld", "-s", "-o", "_"+f, f+".o"] + [n+".o" for n in lib])
+        run(ld + ["-T", "user.ld", "-s", "-o", "_"+f, f+".o"] + [n+".o" for n in lib] +
+            (["compute.o"] if groups and f == "smp" else []))
     run(["./mkfs", "fs.img", "LICENSE"] + ["_"+f for f in progs])
     with (p / "embedded.S").open("w") as f:
         f.write(".data\n")
@@ -162,7 +175,7 @@ SECTIONS {
     return code[:1024] + data + bytes(len(code)-1024-len(data))
 
 
-def check(ram, stats, n, mode, frames):
+def check(ram, stats, n, mode, frames, groups, policy):
     magic, sectors, error, state, length = struct.unpack_from("<IHBBI", ram, 0x19000)
     text = ram[0x1a000:0x1c000][:length].decode(errors="replace")
     context = f"{mode} {n} CPU(s), {frames} frames, disk={sectors}/{error}/{state}\n{text}"
@@ -173,7 +186,8 @@ def check(ram, stats, n, mode, frames):
     cpus = [int(x) for x in re.findall(r"^cpu(\d+): starting \1$", text, re.MULTILINE)]
     require(sorted(cpus) == list(range(n)), "missing or duplicate CPU: " + context)
     msg = "RS OK 16 children, 16 KiB each, pipe and file OK"
-    require(text.endswith(f"init: starting sh\n$ smp\n{msg}\n$ ") and
+    prefix = f"RS workers begin\nRS workers OK {n}\n" if groups else ""
+    require(text.endswith(f"init: starting sh\n$ smp\n{prefix}{msg}\n$ ") and
             not any(s in text for s in ("panic:", "RS FAIL", "kill proc", "unexpected")),
             "shell or user program failed: " + context)
     # Confirm that the actual PC-98 display also shows the result.
@@ -184,6 +198,12 @@ def check(ram, stats, n, mode, frames):
     require(min(calls) and sum(calls) >= 200 and min(ticks) and sum(user) and
             all(a >= b for a, b in zip(ticks, user)),
             f"no user activity or timers: {samples}\n{context}")
+    if groups:
+        committed, work = stats.get("user_batches", 0), stats.get("user_parallel", 0)
+        require(not work or policy not in ("serial", "batch"), "unexpected user dispatch")
+        if policy == "parallel":
+            require(work > 0, "no concurrent ring 3 work: " + context)
+        print(f"  {policy}: {work}/{committed} paged user batches dispatched to GCD", flush=True)
     print(f"{mode:9} {n} CPUs: {frames} frames, {stats['starts']} AP starts, "
           f"syscalls={calls} timers={ticks} user timers={user}, {msg}", flush=True)
 
@@ -196,30 +216,38 @@ def main():
     parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
     parser.add_argument("--multiplier", type=int, choices=range(1, 97), default=8, metavar="1..96")
     parser.add_argument("--write-disk", type=Path, help="also write a new read-only guest test image")
+    parser.add_argument("--compute", type=int, choices=range(1, 129), metavar="1..128",
+                        help="also run a checked paged RAM job per CPU, in groups of 65536 iterations")
+    parser.add_argument("--schedulers", action="store_true", help="compare all four schedulers on --compute")
     args = parser.parse_args()
-    modes = args.mode or ["auto", "portable"]
+    if args.schedulers and (not args.compute or args.mode):
+        parser.error("--schedulers needs --compute and uses the direct JIT")
+    runs = ([("auto", p) for p in ("serial", "batch", "parallel", "auto")] if args.schedulers else
+            [(m, "auto") for m in args.mode or ["auto", "portable"]])
     with tempfile.TemporaryDirectory(prefix="np2a-rs-xv6-") as tmp:
         t = Path(tmp)
         p = t / "src"
         unpack(args.source, p)
         board(p)
         disk = t / "xv6.hdm"
-        disk.write_bytes(image(p))
+        disk.write_bytes(image(p, args.compute))
         if args.binary:
             exe = args.binary.resolve()
         else:
             subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
             exe = B["build"](t / "bench", False, False, rs=True)
-        if any(m in ("hvf", "tso") for m in modes):
+        if any(m in ("hvf", "tso") for m, _ in runs):
             exe = S["W"]["admit_vm"](t, exe)
         limit = max(900, 360 + 6800 // args.multiplier)
+        if args.compute:
+            limit += 300 + (args.compute + 1) * 160 // args.multiplier
         for n in args.cpus or (2, 4, 8):
             previous = None
-            for mode in modes:
+            for mode, policy in runs:
                 trace, ram, stats = S["boot"](exe, t, mode, n, disk, limit,
-                                              args.multiplier, action="xv6")
-                check(ram, stats, n, mode, len(trace)-1)
-                require(previous is None or previous == trace, f"{mode} vs {modes[0]}: frame mismatch")
+                                              args.multiplier, action="xv6", scheduler=policy)
+                check(ram, stats, n, mode, len(trace)-1, args.compute, policy)
+                require(previous is None or previous == trace, f"{mode} {policy} vs {runs[0]}: frame mismatch")
                 previous = trace
         if args.write_disk:
             with args.write_disk.open("xb") as out:

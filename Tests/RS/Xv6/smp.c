@@ -14,8 +14,15 @@ static void fail(void)
   exit();
 }
 
+#if defined(GROUPS)
+#include "workers.h"
+#endif
+
 int main(void)
 {
+#if defined(GROUPS)
+  workers();
+#endif
   int pipefd[2];
   uint *p = (uint *)sbrk(WORDS * 4);
   if ((int)p == -1 || pipe(pipefd) < 0) fail();
