@@ -56,6 +56,7 @@ def export(parts, work):
     tip = git("rev-parse", "--verify", "HEAD").strip().decode()
     require(tip != BASE, "Run this on NP2A-RS, not on the upstream base.")
     git("merge-base", "--is-ancestor", BASE, tip)
+    vendor_env = environment.copy()
     objects = (ROOT / git("rev-parse", "--git-path", "objects").decode().strip()).resolve()
     (work / "objects").mkdir()
     environment.update(GIT_INDEX_FILE=str(work / "index"), GIT_OBJECT_DIRECTORY=str(work / "objects"),
@@ -141,16 +142,19 @@ def export(parts, work):
             start = base.index(b"\n", base.index(b"let patchedSources: Set<String> = [")) + 1
             end = base.index(b"]", start)
             known = set(re.findall(rb'"([^"]+)"', base[start:end]))
-            for path in additions:
+            # Always reconstruct from the base. New paths can also be
+            # shared with later RS-only patches (e.g. 0053/0067 and
+            # 0076 touch both x87 files). Never copy the tip's result.
+            vendor = git("rev-parse", f"{BASE}:Vendor/NP2kai").strip().decode()
+            for path in sorted(additions):
                 if path.encode() not in known:
-                    names.add(f"{PATCHED}/{path}")
-                else:
-                    # E.g. the timer restoration must not pull in the SMP
-                    # state extension in 0059, which also edits statsave.c.
-                    for patch in sorted(patches):
-                        if f"+++ b/{path}".encode() in read(patch).splitlines():
-                            git("apply", "--cached", "--whitespace=nowarn", "--directory=" + PATCHED,
-                                "--include=" + PATCHED + "/" + path, "-", data=read(patch))
+                    original = subprocess.run(["git", "show", f"{vendor}:{path}"],
+                                              env=vendor_env, cwd=ROOT / "Vendor/NP2kai",
+                                              stdout=subprocess.PIPE, check=True).stdout
+                    stage(f"{PATCHED}/{path}", original)
+            for patch in sorted(patches):
+                git("apply", "--cached", "--whitespace=nowarn", "--directory=" + PATCHED,
+                    "-", data=read(patch))
             all_sources = known | {s.encode() for s in additions}
             entries = b"".join(b'    "' + s + b'",\n' for s in sorted(all_sources))
             stage("Package.swift", base[:start] + entries + base[end:])
@@ -181,7 +185,7 @@ def export(parts, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--component", action="append", choices=CHOICES, required=True,
-                        help="repeat to combine. jit includes host and isa, settings includes core")
+                        help="repeat to combine. floating includes jit, jit includes host and isa, settings includes core")
     parser.add_argument("--output", type=Path, help="write a NEW patch file (default: stdout)")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="np2a-rs-export-") as tmp:
