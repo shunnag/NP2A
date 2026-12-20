@@ -13,7 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 TASKS = ("TASKMAP", "VMGATE", "TASK16", "VME", "ENTERPAGE", "ENTERWORD")
-TESTS = ("LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "BIOSBYTE", "I386", "NEW386", "ALIGN", "PORTS", *TASKS, "REALREGIONS", "V86REGIONS", "LIMITS", "COLDREGIONS", "NULLREGIONS", "STACKREGIONS", "READREGIONS", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
+TESTS = ("LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "BIOSBYTE", "I386", "NEW386", "ALIGN", "PORTS", *TASKS, "REALREGIONS", "V86REGIONS", "LIMITS", "COLDREGIONS", "NULLREGIONS", "STACKREGIONS", "READREGIONS", "FETCH", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
 
 
 def run(exe, tmp, name, mode, reference=False):
@@ -34,7 +34,7 @@ def run(exe, tmp, name, mode, reference=False):
                NP2A_TEST_CPU="Intel 80386" if name == "I386" else
                "Intel Core i Gen 1" if name == "TEXTBASE" or (reference and name in TASKS) else
                "Intel Pentium III" if name in ("LEGACY", "BIOSBYTE") else "RS (IA-32)")
-    path = {"COLDREGIONS": "flat", "NULLREGIONS": "flat", "STACKREGIONS": "flat", "READREGIONS": "flat", "REGIONS": "flat", "PGREGIONS": "paged", "REALREGIONS": "real", "LIMITS": "real", "V86REGIONS": "v86"}.get(name)
+    path = {"COLDREGIONS": "flat", "NULLREGIONS": "flat", "STACKREGIONS": "flat", "READREGIONS": "flat", "FETCH": "flat", "REGIONS": "flat", "PGREGIONS": "paged", "REALREGIONS": "real", "LIMITS": "real", "V86REGIONS": "v86"}.get(name)
     check_graph = path and mode == "auto" and env.get("NP2A_RS_REGIONS") != "0"
     if check_graph:
         env["NP2A_RS_STATS"] = "1"

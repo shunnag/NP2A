@@ -90,6 +90,8 @@ start:
 #include "text-fault.inc"
 #elif defined(COLDREGIONS) || defined(NULLREGIONS) || defined(STACKREGIONS) || defined(READREGIONS)
 #include "cold.inc"
+#elif defined(FETCH)
+#include "fetch.inc"
 #elif defined(REGIONS) || defined(PGREGIONS)
 #include "region.inc"
 #elif defined(TASK_TEST)
