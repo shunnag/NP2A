@@ -177,7 +177,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
                             const uint8_t *code, unsigned size)
 {
     unsigned k = o->kind, w = o->width;
-    if (k == RS_INTERLOCK) return ASSIST;
+    if (k == RS_INTERLOCK || k == RS_COUNTER) return ASSIST;
     if (k == RS_FRAME) {
         if (!rs_frame(o, &next)) return ASSIST;
         s->pc = next;
@@ -271,8 +271,11 @@ static void execute(bool step)
         translate(block, code, available, key, mode);
         if (!block->count) { rs_boundary(step); return; }
     }
-    if (!step && block->count == 4 && block->op[1].kind == RS_INTERLOCK &&
-        rs_runtime.jit && rs_spin(block, pc, code)) return;
+    if (!step && block->count == 4 && rs_runtime.jit) {
+        if (block->op[1].kind == RS_INTERLOCK && rs_spin(block, pc, code)) return;
+        if ((block->op[0].kind == RS_INTERLOCK || block->op[0].kind == RS_COUNTER) &&
+            rs_wait(block, pc, code)) return;
+    }
     if (!step && block->op[0].kind == RS_X87 &&
         rs_x87_loop(block->op, block->count, pc)) return;
     if (!step && rs_runtime.jit && block->heat != UINT8_MAX) {

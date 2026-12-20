@@ -5,6 +5,7 @@
 #include "machine.h"
 #include "trace.h"
 #include "runtime.h"
+#include "rs_mp.h"
 #include <io/iocore.h>
 #include <stdatomic.h>
 
@@ -49,6 +50,91 @@ bool rs_spin(const RSBlock *b, uint32_t pc, const uint8_t *code)
     rs_set_context(jump, true);
     CPU_WORKCLOCK(count * cost);
     rs_runtime.spins += count;
+    return true;
+}
+
+// LOCK ADD/OR [scratch],0; MOV r,[flag]; TEST r,r; JZ/JNZ back.
+// The owner of the memory bus is the only observer until the current
+// slice ends. No device calls or cold translations are allowed. The
+// barrier is a real write (including the page's dirty check). TEST
+// overwrites all of its condition codes before the next observation.
+static uint8_t *wait_page(const RSOp *o, bool write)
+{
+    uint32_t offset = rs_offset(o), last;
+    uint32_t addr = CPU_STAT_SREGBASE(o->seg) + offset;
+    if ((addr & 3) || !rs_segment_span(o->seg, write, offset, 4, &last)) return NULL;
+    return cpu_rep_page(addr, write);
+}
+
+static unsigned barrier_wait(const RSOp *o, const uint8_t *code, unsigned size, int count, RSFlags *f)
+{
+    const RSOp *load = o + 1, *test = o + 2, *jump = o + 3;
+    unsigned r = load->dst;
+    if ((o->extra != RS_ADD && o->extra != RS_OR) || o->width != 4 ||
+        load->kind != RS_MOV || load->src != RS_MEM || load->width != 4 || r >= 8 ||
+        r == o->base || r == o->index || r == load->base || r == load->index ||
+        test->kind != RS_TEST || test->width != 4 || test->dst != r || test->src != r ||
+        (jump->cc >> 1) != 2) return 0;
+    uint8_t *p = wait_page(o, true), *q = wait_page(load, false);
+    if (!p || !q || p == q || (uintptr_t)p - (uintptr_t)code < size ||
+        (uintptr_t)code - (uintptr_t)p < 4) return 0;
+    atomic_thread_fence(memory_order_seq_cst);
+    uint32_t flag = rs_read(q, 4);
+    rs_alu(RS_TEST, 4, flag, flag, f);
+    if (!rs_condition(jump->cc, *f)) return 0;
+    rs_write(p, 4, rs_read(p, 4));
+    atomic_thread_fence(memory_order_seq_cst);
+    rs_put(r, 4, flag);
+    rs_runtime.barriers += count;
+    return (unsigned)count;
+}
+
+// RDTSC; SUB EAX,start; CMP EAX,duration; JB back. Use the same board
+// clock and per-CPU bias as the instruction path. The subtraction is
+// modulo 2^32. Bound the batch before the first comparison that could
+// terminate the loop or wrap the difference. Reconstruct EDX as well.
+static unsigned timestamp_wait(const RSOp *o, unsigned cost, unsigned count, RSFlags *f)
+{
+    const RSOp *sub = o + 1, *cmp = o + 2, *jump = o + 3;
+    if (rs_mp_count < 2 || CPU_REMCLOCK > CPU_BASECLOCK ||
+        ((CPU_CR4 & CPU_CR4_TSD) && CPU_STAT_CPL) ||
+        sub->kind != RS_SUB || cmp->kind != RS_CMP || jump->cc != 2 ||
+        sub->dst != RS_AX || cmp->dst != RS_AX || sub->width != 4 || cmp->width != 4 ||
+        sub->src >= 8 || sub->src == RS_AX || sub->src == RS_DX ||
+        cmp->src >= 8 || cmp->src == RS_AX || cmp->src == RS_DX) return 0;
+    uint64_t t = rs_mp_tsc();
+    uint32_t delta = (uint32_t)t - rs_get(sub->src, 4), limit = rs_get(cmp->src, 4);
+    if (delta >= limit) return 0;
+    unsigned taken = 1 + (limit - 1 - delta) / cost;
+    if (count > taken) count = taken;
+    unsigned offset = (count - 1) * cost;
+    CPU_EAX = delta + offset;
+    CPU_EDX = (uint32_t)((t + offset) >> 32);
+    rs_alu(RS_CMP, 4, CPU_EAX, limit, f);
+    rs_runtime.delays += count;
+    return count;
+}
+
+bool rs_wait(const RSBlock *b, uint32_t pc, const uint8_t *code)
+{
+    const RSOp *o = b->op, *jump = o + 3;
+    if (jump->kind != RS_JCC || jump->imm + b->size || !(jump->mode & RS_OP32) ||
+        o->rep || o[1].rep || o[2].rep || jump->rep ||
+        !rs_modern() || b->mode != (RS_OP32 | RS_AS32) ||
+        !CPU_STAT_PM || CPU_STAT_VM86 || CPU_TRAP || CPU_STAT_BP || CPU_STAT_BP_EVENT ||
+        dmac.working) return false;
+    int cost = o->cycles + o[1].cycles + o[2].cycles + rs_branch_cost(jump);
+    if (CPU_REMCLOCK < cost * 2) return false;
+    RSFlags flags = {CPU_FLAGL, CPU_OV};
+    unsigned n = CPU_REMCLOCK / cost;
+    n = o->kind == RS_COUNTER ? timestamp_wait(o, cost, n, &flags)
+                             : barrier_wait(o, code, b->size, n, &flags);
+    if (!n) return false;
+    CPU_FLAGL = (uint8_t)flags.low;
+    CPU_OV = flags.ov;
+    CPU_PREV_EIP = pc + b->size - jump->len;
+    rs_set_context(jump, true);
+    CPU_WORKCLOCK((int)n * cost);
     return true;
 }
 

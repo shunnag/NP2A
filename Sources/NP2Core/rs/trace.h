@@ -54,6 +54,7 @@ static inline bool rs_lower(RSBlock *b, RSCode *code)
     return rs_lower_mode(b, code, false);
 }
 bool rs_vm_memory(RSVirtual *, const uint32_t *, unsigned, const RSBlock *, RSFrame *);
+bool rs_wait(const RSBlock *, uint32_t, const uint8_t *);
 bool rs_spin(const RSBlock *, uint32_t, const uint8_t *);
 bool rs_native(RSBlock *, const uint8_t *code, uint32_t pc);
 static inline RSFlags rs_exit_flags(const RSBlock *b, const RSFrame *s, RSFlags f, unsigned writer)

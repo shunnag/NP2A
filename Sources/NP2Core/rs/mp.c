@@ -102,11 +102,16 @@ void rs_mp_reset(void)
                 rs_mp_requested, rs_mp_count, rs_modern(), !!(pccore.rom & PCROM_BIOS));
 }
 
+uint64_t rs_mp_tsc(void)
+{
+    return clock_now() + slot[rs_mp_id].tsc_bias;
+}
+
 void rs_mp_timestamp(void)
 {
     if ((CPU_CR4 & CPU_CR4_TSD) && CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL))
         EXCEPTION(GP_EXCEPTION, 0);
-    uint64_t value = clock_now() + slot[rs_mp_id].tsc_bias;
+    uint64_t value = rs_mp_tsc();
     CPU_EAX = (uint32_t)value;
     CPU_EDX = (uint32_t)(value >> 32);
     CPU_WORKCLOCK(12);
