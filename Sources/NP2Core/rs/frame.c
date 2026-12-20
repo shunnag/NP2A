@@ -26,7 +26,7 @@ static inline void save_sp(uint32_t value)
     CPU_CLEAR_PREV_ESP();
 }
 
-static bool registers(unsigned w, unsigned sw, bool pop)
+static bool registers(unsigned w, unsigned sw, bool pop, RSFrameStore *store)
 {
     uint32_t sp = rs_get(RS_SP, sw);
     unsigned bytes = w * 8;
@@ -41,6 +41,7 @@ static bool registers(unsigned w, unsigned sw, bool pop)
         if (w > sw && rs_386()) CPU_ESP = rs_read(p + 3 * w, w);
         sp += bytes;
     } else {
+        *store = (RSFrameStore){p, bytes};
         // The saved value is the original SP/ESP, before the first push.
         for (unsigned i = 0; i < 8; ++i) rs_write(p + (7 - i) * w, w, rs_get(i, w));
     }
@@ -48,7 +49,7 @@ static bool registers(unsigned w, unsigned sw, bool pop)
     return true;
 }
 
-static bool enter(const RSOp *o, unsigned w, unsigned sw)
+static bool enter(const RSOp *o, unsigned w, unsigned sw, RSFrameStore *store)
 {
     unsigned level = o->extra, count = level + 1;
     uint32_t sp = (rs_get(RS_SP, sw) - count * w) & rs_mask(sw);
@@ -67,6 +68,7 @@ static bool enter(const RSOp *o, unsigned w, unsigned sw)
         if (!chain) return false;
     }
     save_sp(CPU_ESP);
+    *store = (RSFrameStore){p, count * w};
     // The source chain may overlap the stack. Read each entry only after
     // the preceding push, including the first push of the old BP.
     rs_write(p + level * w, w, rs_get(RS_BP, w));
@@ -82,7 +84,7 @@ static bool enter(const RSOp *o, unsigned w, unsigned sw)
     return true;
 }
 
-static bool pop_rm(const RSOp *o, unsigned w, unsigned sw)
+static bool pop_rm(const RSOp *o, unsigned w, unsigned sw, RSFrameStore *store)
 {
     uint32_t sp = rs_get(RS_SP, sw);
     const uint8_t *p = stack_span(sp, sw, w, false);
@@ -101,12 +103,14 @@ static bool pop_rm(const RSOp *o, unsigned w, unsigned sw)
     }
     save_sp(CPU_ESP);
     rs_put(RS_SP, sw, sp + w);
-    if (dst) rs_write(dst, w, value);
-    else rs_put(o->dst, w, value);
+    if (dst) {
+        *store = (RSFrameStore){dst, w};
+        rs_write(dst, w, value);
+    } else rs_put(o->dst, w, value);
     return true;
 }
 
-static bool push_rm(const RSOp *o, unsigned w, unsigned sw, uint32_t *next)
+static bool push_rm(const RSOp *o, unsigned w, unsigned sw, uint32_t *next, RSFrameStore *store)
 {
     // Both CALL r/m and PUSH r/m see the old stack pointer.
     uint32_t value;
@@ -123,7 +127,10 @@ static bool push_rm(const RSOp *o, unsigned w, unsigned sw, uint32_t *next)
         save_sp(CPU_ESP);
         rs_write(p, w, *next);
         *next = value;
-    } else rs_write(p, w, value);
+    } else {
+        *store = (RSFrameStore){p, w};
+        rs_write(p, w, value);
+    }
     rs_put(RS_SP, sw, sp);
     return true;
 }
@@ -173,18 +180,18 @@ static bool far_transfer(const RSOp *o, unsigned w, unsigned sw, uint32_t *next)
     return true;
 }
 
-bool rs_frame(const RSOp *o, uint32_t *next)
+bool rs_frame(const RSOp *o, uint32_t *next, RSFrameStore *store)
 {
     unsigned w = o->width, sw = CPU_STAT_SS32 ? 4 : 2;
     switch (o->opcode) {
-    case 0x60: case 0x61: return registers(w, sw, o->opcode & 1);
-    case 0x8f: return pop_rm(o, w, sw);
+    case 0x60: case 0x61: return registers(w, sw, o->opcode & 1, store);
+    case 0x8f: return pop_rm(o, w, sw, store);
     case 0x9a: case 0xea: case 0xca: case 0xcb:
         return far_transfer(o, w, sw, next);
     case 0xff:
         if (o->extra == 3 || o->extra == 5) return far_transfer(o, w, sw, next);
-        return push_rm(o, w, sw, next);
-    case 0xc8: return enter(o, w, sw);
+        return push_rm(o, w, sw, next, store);
+    case 0xc8: return enter(o, w, sw, store);
     case 0xc9: {
         uint32_t bp = rs_get(RS_BP, sw);
         const uint8_t *p = stack_span(bp, sw, w, false);

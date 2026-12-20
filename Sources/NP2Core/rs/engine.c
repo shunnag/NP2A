@@ -324,9 +324,12 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         return END;
     }
     if (k == RS_FRAME) {
-        if (!rs_frame(o, &next)) return ASSIST;
+        RSFrameStore store = {0};
+        if (!rs_frame(o, &next, &store)) return ASSIST;
         s->pc = next;
-        return END; // The stack or POP destination could contain code.
+        // Calls and far transfers always end the decode. For an ordinary
+        // stack operation, the next instruction can already have changed.
+        return store.size && aliases(store.address, store.size, code, size) ? END : MORE;
     }
     if (k == RS_PACK) {
         if (rs_xmm_encoding(o->cc)) return ASSIST;

@@ -1300,6 +1300,37 @@ stack16:
     jnz 1f
     cmp dword ptr ss:[0], 0xbad7a113
     jne 1f
+    /* Each stack transaction overwrites the HLT bytes following it
+       with EB 00. Invalidate the successor even if only the last
+       word of a large frame overlaps the cached instructions. */
+    mov ax, cs
+    mov ss, ax
+    mov sp, 0x360
+    mov ax, 0x00eb
+    jmp 2f
+    .org 0x35d
+2:  pusha
+    hlt
+    hlt
+    mov sp, 0x380
+    mov bp, ax
+    jmp 2f
+    .org 0x37a
+2:  enter 4, 1
+    hlt
+    hlt
+    mov sp, 0x3a0
+    mov [0x500], ax
+    jmp 2f
+    .org 0x39a
+2:  push word ptr [0x500]
+    hlt
+    hlt
+    jmp 2f
+    .org 0x3ba
+2:  pop word ptr [0x3be]
+    hlt
+    hlt
     mov ss, bx
     mov esp, edx
     ret

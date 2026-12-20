@@ -248,7 +248,11 @@ unsigned rs_octet(void);
 uint32_t rs_ea(unsigned modrm);
 void rs_rmw(const RSOp *, unsigned opcode);
 const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size);
-bool rs_frame(const RSOp *, uint32_t *next);
+typedef struct {
+    const uint8_t *address;
+    unsigned size;
+} RSFrameStore;
+bool rs_frame(const RSOp *, uint32_t *next, RSFrameStore *);
 void rs_string(unsigned opcode, bool step);
 RSShadow rs_assist(const RSOp *op, bool step);
 RSShadow rs_boundary(bool step, int first);
