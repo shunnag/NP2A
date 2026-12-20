@@ -28,6 +28,11 @@
 #include <nevent.h>
 #define probe probe_ia32
 
+__attribute__((visibility("default"))) int probe_ia32_vm86(void)
+{
+	return CPU_STAT_VM86 != 0;
+}
+
 /* These probes construct CS directly, bypassing load_cs(). The optional
  * EIP mask lives outside CPU_STATSAVE and is not restored along with it.
  * A stale 16-bit mask would wrap a 32-bit instruction at FFFFh. */

@@ -10,6 +10,7 @@
 #include <zlib.h>
 
 void probe_ia32(int samples);
+int probe_ia32_vm86(void);
 void probe_ia32_hot(int samples);
 void probe_ia32_x87(int samples);
 void probe_ia32_simd(int samples);
@@ -61,7 +62,8 @@ static void dos_input(const np2a_core_api *api, int frame, bool hard_disk)
 }
 
 /* Equal traces alone would also accept two identical boot failures. */
-static int check_system(const np2a_core_api *api, bool dos, bool hard_disk, uint32_t *progress)
+static int check_system(const np2a_core_api *api, bool dos, bool hard_disk,
+                        bool application, uint32_t *progress)
 {
 	uint8_t cells[80 * 25 * 2];
 	char text[80 * 25 + 1];
@@ -71,6 +73,15 @@ static int check_system(const np2a_core_api *api, bool dos, bool hard_disk, uint
 		text[i] = (!cells[2 * i + 1] && c >= 32 && c <= 126) ? c : ' ';
 	}
 	text[80 * 25] = '\0';
+	if (application) {
+		if (!strstr(text, "RS XMS OK") || !strstr(text, "RS SHELL OK")) {
+			fprintf(stderr, "DOS application failed\n");
+			for (unsigned i = 0; i < 25; ++i) fprintf(stderr, "%.80s\n", text + i * 80);
+			return 1;
+		}
+		*progress = (uint32_t)crc32(0, cells, sizeof(cells));
+		return 0;
+	}
 	const char *result = hard_disk ? "NP2A     TMP        69,638" : "Total memory";
 	if (dos ? (!strstr(text, result) || !strstr(text, "  np2a ready "))
 	        : (!strstr(text, "ELKS 0.9.2") || !strstr(text, "login:"))) {
@@ -138,7 +149,9 @@ int main(int argc, char **argv)
 	bool scsi = strstr(argv[3], "/scsi.hdi") != NULL;
 	bool hard_disk = scsi || strstr(argv[3], "/hdd.hdi");
 	bool dos = hard_disk || strstr(argv[3], "/freedos.hdm");
-	bool system_disk = dos || strstr(argv[3], "/elks.hdm");
+	bool application = ia32 && strstr(argv[3], "/rsdos.hdm");
+	int vm86 = 0;
+	bool system_disk = application || dos || strstr(argv[3], "/elks.hdm");
 	bool audible = false;
 	np2a_config config;
 	api->config_init(&config);
@@ -224,6 +237,7 @@ int main(int argc, char **argv)
 			started = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
 		}
 		if (dos) dos_input(api, i, hard_disk);
+		if (application) vm86 += probe_ia32_vm86();
 		api->run_frame();
 		np2a_framebuffer fb;
 		CHECK(api->get_framebuffer(&fb));
@@ -258,7 +272,8 @@ int main(int argc, char **argv)
 	uint64_t elapsed = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - started;
 	uint32_t progress[6] = {0};
 	if (system_disk) {
-		if (check_system(api, dos, hard_disk, progress)) return 1;
+		if (application) fprintf(stderr, "VM86 frames=%d\n", vm86);
+		if (check_system(api, dos, hard_disk, application, progress)) return 1;
 	} else {
 		CHECK(api->debug_read_memory(0x26000, progress, sizeof(progress)));
 	}
