@@ -228,6 +228,8 @@ WORKER_TESTS = {
     "stream": ["-DMP_STREAM", "-DMP_PAGED_WORK"],
     "mirror": ["-DMP_STREAM", "-DMP_PAGED_WORK", "-DMP_MIRROR"],
     "cross": ["-DMP_STREAM", "-DMP_CROSS"],
+    "edge": ["-DMP_STREAM", "-DMP_CROSS", "-DMP_EDGE"],
+    "pg-edge": ["-DMP_STREAM", "-DMP_CROSS", "-DMP_EDGE", "-DMP_PAGED_WORK"],
     "clash": ["-DMP_STREAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"],
     "sparse": ["-DMP_SPARSE"],
     "partial": ["-DMP_PARTIAL"],

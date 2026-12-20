@@ -2,7 +2,7 @@
 // Coalesce only quanta in which the CPUs cannot observe each other.
 // Workers have a private register file. Invariant accesses need at
 // most eight ordinary operands (128 bytes). A varying address needs
-// a private copy of its entire page and a guard on every iteration.
+// a private copy of its entire page and bounds for every access.
 // No worker may reenter the emulator, touch the code cache, access
 // the guest bus, take an exception or call into Hypervisor.framework.
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -163,9 +163,7 @@ static bool windows(Job *j, const I386STAT *s)
         unsigned flags = CPU_DESC_FLAG_WHOLEADR | CPU_DESC_FLAG_READABLE |
                          (store ? CPU_DESC_FLAG_WRITABLE : 0);
         if (!SEG_IS_VALID(d) || (d->flag & flags) != flags || d->u.seg.segbase) return false;
-        uint32_t a = o->disp;
-        if (o->base < 8) a += f->r[o->base];
-        if (o->index < 8) a += f->r[o->index] << o->scale;
+        uint32_t a = rs_frame_offset(f, o);
         unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
         if (!w || w > 16 || (rs_xmm_aligned(o) && (a & 15))) return false;
         if (j->stream) {
@@ -431,6 +429,26 @@ static int32_t horizon(const RSParticipant *active, unsigned n, int32_t window)
     return window;
 }
 
+// Each CPU finishes its fractional lap on the serial engine, *after*
+// all workers' writes have been published. It must not be able to see
+// an unreserved address or leave the loop in that time. In particular,
+// a guard failure in the last quantum can hide a read of another CPU's
+// data on the next page. Retry before that quantum instead.
+static bool safe_tail(const Job *j)
+{
+    const RSFrame *f = &j->frame;
+    if (f->budget <= 0) return true;
+    const RSBlock *b = j->block;
+    if (f->budget > b->plan.prefix) return false;
+    if (!j->stream) return true;
+    for (unsigned i = 0; i < b->plan.nmem; ++i) {
+        const RSOp *o = b->op + b->plan.memory[i];
+        uint32_t a = rs_frame_offset(f, o);
+        if (a - f->window[i].first > f->window[i].span) return false;
+    }
+    return true;
+}
+
 static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool retry)
 {
     if (policy == SCHED_SERIAL || !rs_runtime.jit || rs_runtime.vm ||
@@ -459,7 +477,7 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
     for (unsigned i = 0; i < n; ++i) {
         const RSFrame *f = &jobs[i].frame;
         if (!f->iterations) return 0;
-        if (f->taken != RS_TAKEN || f->budget >= (RS_QUANTUM << shift)) {
+        if (f->taken != RS_TAKEN || f->budget >= (RS_QUANTUM << shift) || !safe_tail(&jobs[i])) {
             int32_t spent = shift ? active[i].ahead +
                 rs_boost_ticks(active[i].id, work[i] - f->budget) : window - f->budget;
             if (spent > window) spent = window;

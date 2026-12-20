@@ -16,14 +16,6 @@ typedef struct {
     unsigned position;
 } Slice;
 
-static inline uint32_t address(const RSFrame *s, const RSOp *o)
-{
-    uint32_t a = o->disp;
-    if (o->base < 8) a += s->r[o->base];
-    if (o->index < 8) a += s->r[o->index] << o->scale;
-    return (o->mode & RS_AS32) ? a : (uint16_t)a;
-}
-
 // One owner runs the CPU between device events. Start with a subset of
 // each proven window. Merge aliases before copying, even when segment
 // bases, widths or paging translations differ. A guard exit simply returns
@@ -41,7 +33,7 @@ bool rs_vm_memory(RSVirtual *vm, const uint32_t *words, unsigned bytes,
     for (unsigned i = 0; i < p->nmem; ++i) {
         const RSOp *o = &b->op[p->memory[i]];
         unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
-        uint32_t a = address(s, o);
+        uint32_t a = rs_frame_offset(s, o);
         RSWindow win = s->window[i];
         uint32_t left = a - win.first;
         if (left > win.span) return false;

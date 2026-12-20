@@ -67,7 +67,7 @@ static bool supported(const RSOp *op, unsigned mode)
 
 static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
 {
-    unsigned changed = 0, join = 0, offset = 0, cycles = 0, worst = 0;
+    unsigned changed = 0, join = 0, offset = 0, cycles = 0, worst = 0, saved = 0;
     unsigned writer = 0;
     RSPlan p = { .count = n };
     for (unsigned i = 0; i < n; ++i) {
@@ -102,6 +102,7 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
             if (join >= n || distance != o->imm) return false;
             int delta = (int)rs_branch_cost(o) - (int)o->cycles - (int)skipped;
             if (delta > 0) worst += delta;
+            else saved += (unsigned)-delta;
             flow->skip[i] = delta;
             flow->join[i] = join;
         }
@@ -147,6 +148,9 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
     p.size = offset;
     p.writer = writer;
     p.minimum = cycles + worst - last->cycles + 1;
+    // Internal skips do not overlap. The serial tail of an SMP group
+    // must end before even the shortest path can issue its final branch.
+    p.prefix = cycles - saved - last->cycles;
     p.loop = last->kind >= RS_JMP && last->imm + offset == 0;
     if (p.escape && !p.loop) return false;
     if (p.loop) {

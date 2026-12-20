@@ -17,6 +17,16 @@
     mov [eax+8], ebx
 #if defined(MP_ALIAS)
     mov dword ptr [edx+esi*4+0x50000], 0x60003
+#elif defined(MP_EDGE)
+    /* The same three linear addresses on every CPU. Page three
+       aliases page two of the preceding CPU through a different CR3. */
+    /* Keep all sixteen pages above the stacks at 6F000h..76FFFh. */
+    lea ebx, [edx*2+0x80003]
+    mov [edx+0x50000], ebx
+    add ebx, 4096
+    mov [edx+0x50004], ebx
+    sub ebx, 8192
+    mov [edx+0x50008], ebx
 #else
     lea ebx, [edx+0x60003]
     mov [edx+0x50000], ebx
@@ -147,7 +157,22 @@ enter:
 #endif
     jmp kernel
 kernel:
-#if defined(MP_STREAM)
+#if defined(MP_EDGE)
+    /* The next page just beyond each first page is written by
+       the following CPU. The final partial quantum must see the
+       same value as the serial scheduler when EDI reaches 1024. */
+    add eax, [esi+edi*4]
+#if defined(MP_PAGED_WORK)
+    inc dword ptr [esi+8192]
+#else
+    inc dword ptr [esi-4096]
+#endif
+    rol eax, 3
+    inc edi
+    and edi, 2047
+    sub ecx, 1
+    jnz kernel
+#elif defined(MP_STREAM)
     /* A changing pointer revisits every word. A second virtual page
        can map the same physical data. The load must observe the
        intermediate store before the last write to that word. */

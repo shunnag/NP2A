@@ -42,6 +42,14 @@ typedef struct {
     _Alignas(16) RSVector vectors[8];
 } RSFrame;
 
+static inline uint32_t rs_frame_offset(const RSFrame *s, const RSOp *o)
+{
+    uint32_t a = o->disp;
+    if (o->base < 8) a += s->r[o->base];
+    if (o->index < 8) a += s->r[o->index] << o->scale;
+    return (o->mode & RS_AS32) ? a : (uint16_t)a;
+}
+
 typedef struct {
     uint32_t words[RS_HOST_MAX_CODE / 4];
     unsigned bytes;

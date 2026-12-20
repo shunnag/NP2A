@@ -101,12 +101,18 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
             index[j] = i;
         }
         if (p->video) s->budget -= (int32_t)s->waits;
+        int start = s->budget;
         ++s->iterations;
         s->taken = 0;
         for (unsigned i = 0; i < p->count; i++) {
             const RSOp *o = &b->op[i];
             unsigned k = o->kind, w = o->width, sw = rs_src_width(o);
             if (k >= RS_JMP) {
+                if (i + 1 == p->count && !p->escape) {
+                    // The serial SMP tail must fall short of this branch,
+                    // even when internal jumps skipped expensive loads.
+                    assert(start - s->budget >= p->prefix && start - s->budget < p->minimum);
+                }
                 bool take = true;
                 unsigned aw = o->mode & RS_AS32 ? 4 : 2;
                 unsigned cx = get(s, RS_CX, aw);

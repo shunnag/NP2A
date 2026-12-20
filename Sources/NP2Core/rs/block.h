@@ -20,6 +20,7 @@ typedef struct {
     uint8_t escape, escape_pc; // index and byte offset of an early Jcc, zero if absent
     uint16_t visits; // linked entries, reset when code or plan changes
     bool strided; // every varying address advances by a proven constant
+    uint16_t prefix; // least cycles before the final instruction (no escape)
 } RSPlan;
 typedef struct {
     uint32_t tag;
