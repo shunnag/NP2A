@@ -267,6 +267,78 @@ cross:
     cwd
     cmp edx, 0x1234ffff
     jne failed
+#elif defined(PSE)
+    /* Identity + three high aliases. The PC-98 RAM used here lies low. */
+    inc edi
+    mov eax, 1
+    cpuid
+    and edx, 0x30048               /* PSE, PAE, PAT and PSE-36 */
+    cmp edx, 8
+    jne failed
+    mov dword ptr [0x26004], 0
+    mov dword ptr [0x28070], 0x0008ff00
+    mov dword ptr [0x28074], 0x00018e00
+    lidt [0x1fc6e]
+    mov dword ptr [0x40000], 0x83
+    mov dword ptr [0x40004], 0x81  /* supervisor read only */
+    mov dword ptr [0x40008], 0x2083 /* reserved bit */
+    mov dword ptr [0x4000c], 0x83
+    mov eax, cr4
+    or eax, 16
+    mov cr4, eax
+    mov eax, 0x40000
+    mov cr3, eax
+    mov eax, cr0
+    or eax, 0x80010000             /* PSE + WP */
+    mov cr0, eax
+    inc edi
+    mov dword ptr [0x51000], 0x01234567
+    cmp dword ptr [0x00451000], 0x01234567
+    jne failed
+    cmp dword ptr [0x40004], 0xa1
+    jne failed
+    /* Re-enter the leaf after #PF with its permission fixed. */
+    mov dword ptr [0x00451000], 0x89abcdef
+    cmp dword ptr [0x51000], 0x89abcdef
+    jne failed
+    cmp dword ptr [0x40004], 0xe3
+    jne failed
+    inc edi
+    mov eax, [0x00851000]          /* reserved, repair and retry */
+    cmp eax, 0x89abcdef
+    jne failed
+    cmp dword ptr [0x26004], 2
+    jne failed
+    /* Fill two DTLB entries and one ITLB entry from the same PDE. */
+    inc edi
+    mov dword ptr [0x52000], 0x76543210
+    mov word ptr [0x53000], 0xc340 /* inc eax; ret */
+    mov esi, 0x00c53000
+    xor eax, eax
+    call esi
+    cmp eax, 1
+    jne failed
+    cmp dword ptr [0x00c51000], 0x89abcdef
+    jne failed
+    cmp dword ptr [0x00c52000], 0x76543210
+    jne failed
+    cmp dword ptr [0x4000c], 0xa3
+    jne failed
+    /* Replace it with a normal page table. Invalidate using an address
+       that was never cached or touched, in a fourth subpage. */
+    mov word ptr [0x54000], 0xc348 /* dec eax; ret */
+    mov dword ptr [0x41144], 0x52003
+    mov dword ptr [0x41148], 0x51003
+    mov dword ptr [0x4114c], 0x54003
+    mov dword ptr [0x4000c], 0x41003
+    invlpg [0x00c01000]
+    cmp dword ptr [0x00c51000], 0x76543210
+    jne failed
+    cmp dword ptr [0x00c52000], 0x89abcdef
+    jne failed
+    call esi
+    test eax, eax
+    jnz failed
 #elif defined(MODEL)
     inc edi
     mov eax, 1
@@ -682,5 +754,30 @@ stack16:
 2:  pop eax
     inc dword ptr [0x26004]
     add dword ptr [esp], 2
+    iretd
+#endif
+#if defined(PSE)
+    .org 0x300
+    push eax
+    mov eax, cr2
+    cmp eax, 0x00451000
+    jne 1f
+    cmp dword ptr [esp+4], 3   /* present and write */
+    jne failed
+    cmp dword ptr [0x40004], 0xa1
+    jne failed
+    or dword ptr [0x40004], 2
+    jmp 2f
+1:  cmp eax, 0x00851000
+    jne failed
+    cmp dword ptr [esp+4], 9   /* present and reserved bit */
+    jne failed
+    cmp dword ptr [0x40008], 0x2083
+    jne failed
+    mov dword ptr [0x40008], 0x83
+2:  invlpg [eax]
+    inc dword ptr [0x26004]
+    pop eax
+    add esp, 4
     iretd
 #endif

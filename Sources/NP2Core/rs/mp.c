@@ -53,6 +53,7 @@ static bool runnable(unsigned id)
 uint32_t rs_mp_features(void)
 {
     uint32_t features = i386cpuid.cpu_feature & CPU_FEATURES_ALL;
+    if (rs_modern()) features |= CPU_FEATURE_PSE;
     if (rs_mp_count > 1) {
         features |= CPU_FEATURE_APIC | CPU_FEATURE_MSR | CPU_FEATURE_HTT;
         if (!(bus.cpu[rs_mp_id].base & RS_APIC_ENABLE)) features &= ~CPU_FEATURE_APIC;

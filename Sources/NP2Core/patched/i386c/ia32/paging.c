@@ -1583,6 +1583,24 @@ paging_walk(UINT32 laddr, int ucrw, struct tlb_entry **cached_ep)
 		err = 0;
 		goto pf_exception;
 	}
+#if defined(NP2A_RS)
+	/* PSE-36 and PAT are absent. Check reserved bits before A/D. */
+	if ((CPU_CR4 & CPU_CR4_PSE) && (pde & CPU_PDE_PAGE_SIZE) &&
+	    (rs_mp_features() & CPU_FEATURE_PSE)) {
+		if (pde & 0x003ff000u) {
+			err = 9; /* present, reserved bit */
+			goto pf_exception;
+		}
+		if (!(pde & CPU_PDE_ACCESS)) {
+			pde |= CPU_PDE_ACCESS;
+			cpu_memorywrite_d_paging(pde_addr, pde);
+		}
+		pte = pde;
+		pte_addr = pde_addr;
+		paddr = (pde & CPU_PDE_4M_BASEADDR_MASK) | (laddr & 0x003fffffu);
+		goto check_leaf;
+	}
+#endif
 	if (!(pde & CPU_PDE_ACCESS)) {
 		pde |= CPU_PDE_ACCESS;
 		cpu_memorywrite_d_paging(pde_addr, pde);
@@ -1618,6 +1636,9 @@ paging_walk(UINT32 laddr, int ucrw, struct tlb_entry **cached_ep)
 		/* make physical address */
 		paddr = (pte & CPU_PTE_BASEADDR_MASK) + (laddr & CPU_PAGE_MASK);
 
+#if defined(NP2A_RS)
+check_leaf:
+#endif
 		bit = ucrw & (CPU_PAGE_WRITE | CPU_PAGE_USER_MODE);
 		bit |= (pde & pte & (CPU_PTE_WRITABLE | CPU_PTE_USER_MODE));
 		bit |= CPU_STAT_WP;
@@ -1641,6 +1662,10 @@ paging_walk(UINT32 laddr, int ucrw, struct tlb_entry **cached_ep)
 			cpu_memorywrite_d_paging(pte_addr, pte);
 		}
 
+#if defined(NP2A_RS)
+		/* Store a subpage base in the TLB, never in the guest PDE. */
+		pte = (paddr & CPU_PTE_BASEADDR_MASK) | (pte & CPU_PAGE_MASK);
+#endif
 		ep = tlb_update(laddr, pte, (bit & (CPU_PTE_WRITABLE | CPU_PTE_USER_MODE)) + ((ucrw & CPU_PAGE_CODE) ? 1 : 0));
 		if (cached_ep != NULL) {
 			*cached_ep = ep;
@@ -1723,6 +1748,14 @@ tlb_flush_page(UINT32 laddr)
 	int idx;
 	int n;
 
+#if defined(NP2A_RS)
+	/* An INVLPG anywhere in a large page invalidates all its
+	 * translations, even if the OS already replaced the PDE. */
+	if ((CPU_CR4 & CPU_CR4_PSE) && (rs_mp_features() & CPU_FEATURE_PSE)) {
+		tlb_flush_all();
+		return;
+	}
+#endif
 #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
 	codefetch_cache_invalidate_page(laddr);
 #endif
