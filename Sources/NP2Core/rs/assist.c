@@ -8,6 +8,7 @@ extern uint32_t MEMCALL mem_rep_match(const uint8_t *, const uint8_t *, uint32_t
                                       unsigned, uint8_t, BOOL);
 extern uint32_t MEMCALL mem_string_loop(uint32_t, uint32_t, uint32_t, unsigned, uint32_t, BOOL);
 extern unsigned gdc_vsync_cycles(unsigned, unsigned, unsigned);
+extern unsigned rs_io_bus_clocks(void);
 
 // Advance only over comparisons that cannot decide the result, hit an
 // event, change page or wrap an index. Always let one real comparison
@@ -130,7 +131,7 @@ void rs_boundary(bool step)
 // Reuse the PC-98 device's own bound on a vertical-retrace wait. This is
 // legal only for an exact, live IN / mask / Jcc loop with no port trap.
 // The final IN still observes horizontal sync and the real device binding.
-void rs_poll(const uint8_t *p, unsigned available)
+void rs_poll(const uint8_t *p, unsigned available, unsigned previous)
 {
     if (CPU_TRAP || CPU_REMCLOCK <= 22 || CPU_EIP > CPU_STAT_CS_LIMIT) return;
     if (*p == 0xec || *p == 0xe4) {
@@ -140,9 +141,34 @@ void rs_poll(const uint8_t *p, unsigned available)
         unsigned port = n == 1 ? CPU_DX : p[1];
         const uint8_t *q = p + n;
         if ((port != 0x60 && port != 0xa0) || (q[0] != 0x24 && q[0] != 0xa8) ||
-            q[1] != 0x20 || (q[2] & 0xfe) != 0x74 || q[3] != 252 - n) return;
+            q[1] != 0x20 || (q[2] & 0xfe) != 0x74) return;
+        unsigned load = 0;
+        if (q[3] != 252 - n) {
+            // Re-establishing DX is idempotent only if this very MOV
+            // was just run. A resumed IN may have a different DX.
+            if (n != 1 || q[3] != 248 || previous != 3 || CPU_INST_OP32 ||
+                p[-3] != 0xba || rs_read(p - 2, 2) != port) return;
+            load = 2;
+        }
         unsigned mask = (q[2] & 1) * 32;
-        unsigned cycles = gdc_vsync_cycles(port, mask, 22);
+        unsigned cycles = gdc_vsync_cycles(port, mask, 22 + load);
+        if (!cycles && !load && available >= n + 6 &&
+            CPU_STAT_CS_LIMIT - CPU_EIP >= n + 5 && q[4] == 0xe2 && q[5] == 250 - n) {
+            // The opposite level can also be a loop: IN / TEST / Jcc
+            // (not taken) / LOOP. Leave the terminal iteration and all
+            // incomplete iterations to the ordinary interpreter.
+            unsigned aw = CPU_INST_AS32 ? 4 : 2;
+            unsigned count = rs_get(RS_CX, aw);
+            if (count <= 1) return;
+            mask ^= 32;
+            cycles = gdc_vsync_cycles(port, mask, 25);
+            if (!cycles) return;
+            unsigned period = 25 + rs_io_bus_clocks();
+            unsigned complete = cycles / period;
+            if (complete >= count) complete = count - 1;
+            cycles = period * complete;
+            rs_put(RS_CX, aw, count - complete);
+        }
         if (cycles) {
             CPU_WORKCLOCK((int)cycles);
             CPU_OV = 0;

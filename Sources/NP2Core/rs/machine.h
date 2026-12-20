@@ -107,6 +107,6 @@ static inline uint8_t *rs_operand(unsigned seg, uint32_t offset, unsigned width,
 const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size);
 void rs_assist(const RSOp *op, bool step);
 void rs_boundary(bool step);
-void rs_poll(const uint8_t *bytes, unsigned available);
+void rs_poll(const uint8_t *bytes, unsigned available, unsigned previous);
 
 #endif

@@ -1297,6 +1297,24 @@ copy_ok:
     mov di, 0x453
     mov cx, 10
     rep stosb
+#elif defined(RS_POLL)
+    /* Re-establish DX on the backward edge, then check a counted loop
+       on the opposite signal level. Leave flags and indexes observable. */
+1:  mov dx, 0xa0
+    in al, dx
+    test al, 0x20
+    jz 1b
+    mov [0], ax
+    mov cx, 131
+    mov dx, 0x60
+2:  in al, dx
+    and al, 0x20
+    jnz 2b
+    loop 2b
+    pushf
+    pop word ptr [2]
+    mov [4], cx
+    mov [6], ax
 #elif defined(RETRACE)
     mov cx, 256
 1:  in al, 0xa0

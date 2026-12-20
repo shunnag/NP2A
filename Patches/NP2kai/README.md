@@ -54,6 +54,7 @@
 | [0045](0045-perf-i286-address.patch) | 80286・V30のメモリ操作で、24通りの実効アドレスを命令内で計算 | Compute the 24 effective address forms in the 80286 and V30 memory handlers |
 | [0046](0046-perf-ia32-dispatch.patch) | IA-32でx87などの命令の呼び出しを短縮し、レジスタと即値のTESTを直接処理 | Dispatch ordinary IA-32 handlers earlier and keep register-immediate TEST in the page loop |
 | [0047](0047-perf-i286-immediate.patch) | 80286・V30で上位メモリの命令取得を短縮し、83hのレジスタ指定と即値をまとめて読む | Shorten 80286 and V30 high-memory fetches and read the two operand bytes of register opcode 83h together |
+| [0048](0048-perf-rs-io-clock.patch) | RSのGDC待ちループに実際のI/Oクロックを渡す | Query the bound bus cost for RS counted GDC polling loops |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

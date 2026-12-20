@@ -227,7 +227,7 @@ static void execute(bool step)
             unsigned delta = (CPU_EIP - pc) & rs_ip_mask(mode);
             if (!step && op->head == 1) {
                 rs_set_context(op, false);
-                rs_poll(code + delta, available - delta);
+                rs_poll(code + delta, available - delta, delta);
             }
             rs_runtime.assists++;
             rs_assist(op, step);
