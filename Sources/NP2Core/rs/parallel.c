@@ -391,10 +391,54 @@ static void commit(const Job *j, I386STAT *s)
     rs_runtime.simd_runs += !!p->bank;
 }
 
+// Several processes may run the same short loop at different
+// positions. Estimate its last complete iteration before making any
+// copies. This is a scheduling hint only. No count, address, branch,
+// clock or register value is accepted from it. Shortening to any whole
+// quantum is legal and all proofs and the retry path still apply.
+static int32_t horizon(const RSParticipant *active, unsigned n, int32_t window)
+{
+    for (unsigned i = 0; i < n; ++i) {
+        const RSParticipant *a = active + i;
+        const RSBlock *b = rs_backedge[a->id];
+        // Avoid copying another CPU's entire working set when this
+        // one has already left its loop, e.g. on an interrupt.
+        if (!b || !b->plan.loop || a->cpu->cpu_regs.eip.d - b->tag >= b->plan.size) return 0;
+        if (b->plan.count < 2 || b->plan.conditional) continue;
+        const RSOp *end = &b->op[b->plan.count - 1];
+        uint32_t steps;
+        if (end->kind == RS_LOOP && end->cc == 2 && (end->mode & RS_AS32)) {
+            steps = a->cpu->cpu_regs.reg[RS_CX].d;
+        } else {
+            if (end->kind != RS_JCC || end->cc != 5) continue; // JNZ
+            const RSOp *op = end - 1;
+            if (op->dst >= 8 || op->width != 4) continue;
+            uint32_t value = a->cpu->cpu_regs.reg[op->dst].d;
+            if (op->kind == RS_DEC ||
+                (op->kind == RS_SUB && op->src == RS_IMM && op->imm == 1)) {
+                steps = value;
+            } else if (op->kind == RS_CMP && op->src == RS_IMM && b->plan.count >= 3 &&
+                       op[-1].dst == op->dst && op[-1].width == 4 && op[-1].kind == RS_INC) {
+                steps = op->imm - value;
+            } else continue;
+        }
+        if (!steps) continue; // wrapped counter or a pending fallthrough
+        unsigned cycles = b->plan.minimum - 1 + rs_branch_cost(end);
+        uint64_t span = (uint64_t)(steps - 1) * cycles;
+        if (span < (unsigned)window) window = (int32_t)span & ~(RS_QUANTUM - 1);
+        if (window < 4 * RS_QUANTUM) return 0;
+    }
+    return window;
+}
+
 static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool retry)
 {
     if (policy == SCHED_SERIAL || !rs_runtime.jit || rs_runtime.vm ||
         n < 2 || n > RS_CPUS || window < 4 * RS_QUANTUM || (CPU_ADRSMASK & 0xfffff) != 0xfffff) return 0;
+    if (!rs_boost.shift && retry) {
+        window = horizon(active, n, window);
+        if (!window) return 0;
+    }
     Job jobs[RS_CPUS];
     uint32_t generation = rs_host_generation();
     unsigned shift = rs_boost.shift;
