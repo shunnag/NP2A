@@ -12,7 +12,8 @@ int vectors_i286(int v30);
 int main(int argc, char **argv)
 {
 	if (argc != 3) return 2;
-	int extended = !strcmp(argv[1], "80386-full");
+	int faults = !strcmp(argv[1], "80386-faults") || !strcmp(argv[1], "rs-faults");
+	int extended = faults ? 2 : !strcmp(argv[1], "80386-full");
 	int ia32 = extended || !strcmp(argv[1], "80386");
 	int v30 = !strcmp(argv[1], "v20") || !strcmp(argv[1], "v30");
 	if (!ia32 && !v30 && strcmp(argv[1], "80286")) return 2;
@@ -23,6 +24,13 @@ int main(int argc, char **argv)
 	config.deterministic = true;
 	if (api->initialize(&config) != NP2A_OK) return 1;
 	api->set_save_on_terminate(false);
+	if (!strcmp(argv[1], "rs-faults")) {
+		size_t i = 0;
+		while (i < api->cpu_preset_count() && strcmp("RS (IA-32)", api->cpu_preset_name(i))) i++;
+		if (i == api->cpu_preset_count() || api->cpu_preset_apply(i) != NP2A_OK) return 1;
+		api->reset();
+		if (api->cpu_preset_current() != (int)i) return 1;
+	}
 	int error = ia32 ? vectors_ia32(extended) : vectors_i286(v30);
 	api->terminate();
 	return error || fflush(stdout) || ferror(stdout);

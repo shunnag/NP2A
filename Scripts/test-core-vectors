@@ -135,7 +135,7 @@ def ram(state):
     return dict(struct.iter_unpack("<IB", raw[4:]))
 
 
-def moo_records(path, cpu, counts):
+def moo_records(path, cpu, counts, *, exceptions=False):
     """Read V20 and Intel recordings with sparse final registers."""
     it = chunks(gzip.decompress(path.read_bytes()))
     tag, header = next(it)
@@ -156,6 +156,9 @@ def moo_records(path, cpu, counts):
         row = dict(chunks(test, 4))
         if b"EXCP" in row:
             counts["exceptions"] += 1
+            if not exceptions:
+                continue
+        elif exceptions:
             continue
         start = dict(chunks(row[b"INIT"]))
         end = dict(chunks(row[b"FINA"]))
@@ -171,7 +174,8 @@ def moo_records(path, cpu, counts):
             b["ip"] = (b["ip"] - 1) & 0xffff
         if b"RM32" in end or b"RMSK" in end:
             raise ValueError("Unexpected test mask")
-        yield a, b, before, after, code, file_mask, 0xffff
+        tail = row[b"EXCP"] if exceptions else 0xffff
+        yield a, b, before, after, code, file_mask, tail
     if counts["total"] != int.from_bytes(header[4:8], "little"):
         raise ValueError(f"Invalid MOO test count in {path}")
 

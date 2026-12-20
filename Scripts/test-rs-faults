@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Check fault delivery against physical 386EX recordings on a RAM-only test bus.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from collections import Counter, defaultdict
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import tempfile
+
+V = runpy.run_path(str(Path(__file__).resolve().with_name("test-core-vectors")))
+REGS = V["ORDER"]
+INT = 256  # explicit software interrupt, no synchronous exception unwind
+NAMES = {0: "#DE", 5: "#BR", 6: "#UD", 12: "#SS", 13: "#GP", INT: "INT"}
+PREFIX = {0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3}
+
+
+def recordings(paths, counts):
+    for name, path in paths.items():
+        op = V["opcode_number"](name)
+        rows = Counter()
+        for a, b, before, after, code, _, exc in V["moo_records"](path, "80386", rows, exceptions=True):
+            i = 0
+            while i < len(code) and code[i] in PREFIX:
+                i += 1
+            if i >= min(8, len(code)) or len(code) > 15:
+                counts["prefix"] += 1
+                continue
+            pc = 16 * a["cs"] + a["ip"]
+            if any(before.get(pc + n) != value for n, value in enumerate(code)):
+                counts["fetch"] += 1
+                continue
+            # Don't touch the board's I/O ports. HLT, CLTS and interrupt
+            # shadows require observations outside this single instruction.
+            if (0x6c <= op <= 0x6f or 0xe4 <= op <= 0xe7 or 0xec <= op <= 0xef or
+                    op in (0x17, 0xfb, 0xf4, 0xf06) or op == 0x8e and code[i + 1] & 0x38 == 0x10):
+                counts["outside"] += 1
+                continue
+            if max(max(before), max(after, default=0)) >= 0x110000:
+                counts["mapping"] += 1
+                continue
+            vector, saved = struct.unpack("<BI", exc)
+            if op == 0xcc and vector == 3 or op == 0xcd and vector == code[i+1] or op == 0xce and vector == 4:
+                vector = INT
+            if vector not in NAMES:
+                raise ValueError((name, rows["total"], vector))
+            b["fl"] &= 0xcd5
+            repeat = op in (0xa4, 0xa5, 0xa6, 0xa7, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf)
+            data = struct.pack("<21I", *(a[k] for k in REGS), 1, repeat, len(before), len(after), 0)
+            for part in (before, after):
+                data += struct.pack(f"<{len(part)}I", *((k << 8) | v for k, v in part.items()))
+            yield (name, rows["total"], vector, saved, [b[k] for k in REGS]), data
+        counts["exceptions"] += rows["exceptions"]
+
+
+def check(outputs, records, counts, report):
+    offset = 0
+    for name, index, vector, saved, target in records:
+        state = list(struct.unpack_from("<17I", outputs, offset))
+        actual = state.pop()
+        offset += 68
+        ram = []
+        while True:
+            word, = struct.unpack_from("<I", outputs, offset)
+            offset += 4
+            if word == 0xffffffff:
+                break
+            ram.append(word >> 8)
+        if actual == 257:
+            raise SystemExit(f"{name}:{index} CPU panic")
+        changed = [k for k, a, b in zip(REGS, state, target) if a != b]
+        if actual != vector:
+            outcome = "delivery"
+        elif not changed and not ram:
+            outcome = "exact"
+        elif (vector == 0 and changed == ["fl"] and (state[9] ^ target[9]) & 0x400 == 0
+              and set(ram) <= {saved, saved + 1}):
+            # The 386EX may stack intermediate ALU flags on a divide
+            # fault. Retain the discrepancy in both raw and total counts.
+            outcome = "flags"
+        else:
+            outcome = "state"
+        counts[vector][outcome] += 1
+        if outcome != "exact" and report is not None:
+            report.write(f"{name}\t{index}\t{NAMES[vector]}\t{actual}\t{outcome}\t"
+                         f"{','.join(changed)}\t{len(ram)}\n")
+    if offset != len(outputs):
+        raise ValueError("Unexpected output length")
+
+
+def compare(binary, legacy, paths, report=None):
+    counts, total = defaultdict(Counter), Counter()
+    mode = "80386-faults" if legacy else "rs-faults"
+    with tempfile.TemporaryDirectory(prefix="np2a-faults-") as tmp:
+        (Path(tmp) / "np2a.ini").write_text("[NP2A]\n")
+        def submit():
+            result = subprocess.check_output([binary, mode, tmp], input=blob, timeout=90)
+            check(result, records, counts, report)
+
+        records, blob = [], bytearray()
+        for key, data in recordings(paths, total):
+            records.append(key)
+            blob += data
+            if len(records) == 2048:
+                submit()
+                records, blob = [], bytearray()
+        if records:
+            submit()
+    tested = sum(sum(c.values()) for c in counts.values())
+    omitted = {k: total[k] for k in ("prefix", "fetch", "outside", "mapping")}
+    if tested == 0 or tested + sum(omitted.values()) != total["exceptions"]:
+        raise SystemExit("Incomplete exception accounting")
+    print(f"{mode}  {tested} / {total['exceptions']} recorded exceptions, skipped {omitted}")
+    print("type     total     exact  delivery     flags     state")
+    for vector in sorted(counts):
+        row = counts[vector]
+        values = "".join(f"{row[k]:10}" for k in ("exact", "delivery", "flags", "state"))
+        print(f"{NAMES[vector]:5} {sum(row.values()):8}{values}")
+    return counts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, required=True, help="pinned SingleStepTests directory")
+    parser.add_argument("--download", action="store_true", help="fetch missing files from the pinned revision")
+    parser.add_argument("--legacy", action="store_true", help="measure the reference IA-32 dispatcher")
+    parser.add_argument("--report", type=Path, help="write all hardware differences to a new TSV file")
+    parser.add_argument("--strict", action="store_true", help="fail on every hardware difference")
+    options = parser.parse_args()
+    if options.report and options.report.exists():
+        parser.error(f"report already exists: {options.report}")
+    paths = V["corpus"](options.data, "80386", options.download, True)
+    options.ram_bus = True
+    subprocess.run([V["ROOT"] / "Scripts/patch-upstream", "--check"], cwd=V["ROOT"], check=True)
+    with tempfile.TemporaryDirectory(prefix="np2a-faults-build-") as tmp:
+        binary = V["build"](Path(tmp) / "core", options, not options.legacy)
+        if options.report:
+            with options.report.open("x") as output:
+                output.write("opcode\tindex\texpected\tobserved\tcategory\tregisters\tchanged_bytes\n")
+                counts = compare(binary, options.legacy, paths, output)
+        else:
+            counts = compare(binary, options.legacy, paths)
+    if not options.legacy and counts[6] != Counter(exact=34377):
+        raise SystemExit("Reserved/invalid opcode delivery changed")
+    if options.strict and any(sum(c.values()) != c["exact"] for c in counts.values()):
+        raise SystemExit("Hardware differences")
+
+
+if __name__ == "__main__":
+    main()

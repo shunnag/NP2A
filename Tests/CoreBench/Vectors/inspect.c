@@ -66,6 +66,29 @@ static void load_registers(const uint32_t *r)
 #endif
 }
 
+#if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+/* Stop after the first fault has pushed its real-mode frame. The
+ * normal board loop can already be executing the handler on return.
+ * Match the Darwin jump-buffer API of the pinned exception.c. */
+static uint32_t fault_step(void)
+{
+	CPU_IDTR_BASE = 0;
+	CPU_IDTR_LIMIT = 0x3ff;
+	CPU_STAT_EXCEPTION_COUNTER_CLEAR();
+	CPU_STATSAVE.cpu_stat.backout_sp = 0;
+	for (unsigned i = 0; i < 6; i++) CPU_STAT_SREG(i).u.seg.limit = 0xffff;
+	switch (_setjmp(exec_1step_jmpbuf)) {
+	case 0:
+		exec_1step();
+		return 256; /* ordinary return, including an explicit INT */
+	case 1:
+		return CPU_STAT_PREV_EXCEPTION;
+	default:
+		return 257; /* triple fault or CPU panic */
+	}
+}
+#endif
+
 #if defined(CPUCORE_IA32)
 __attribute__((visibility("default"))) int vectors_ia32(int extended)
 {
@@ -111,6 +134,16 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 			int budget = restarts ? 1 : (int)r[16];
 			CPU_REMCLOCK = budget;
 #if defined(CPUCORE_IA32)
+#if defined(NP2A_VECTOR_RAM)
+			if (extended == 2) {
+				clocks = fault_step(); /* vector replaces cycle count */
+				if (clocks != 256 || CPU_CS != r[10]) break;
+				/* A repeated string can make progress before the
+				 * fault. Resume only if still at this instruction. */
+				if (++restarts > 65537) return 1;
+				continue;
+			}
+#endif
 			CPU_EXEC();
 #else
 			if (v30) v30c();
@@ -151,10 +184,15 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 		 * where the recording did not expect any write. Return every
 		 * discrepancy so a shared mismatch cannot mask a new one. */
 		if (memcmp(mem, expected, sizeof(expected))) {
-			for (uint32_t addr = 0; addr < sizeof(expected); addr++) {
-				if (mem[addr] == expected[addr]) continue;
-				uint32_t diff = (addr << 8) | mem[addr];
-				if (!fwrite(&diff, sizeof(diff), 1, stdout)) return 1;
+			enum { page = 4096 };
+			_Static_assert(sizeof(expected) % page == 0, "use whole pages");
+			for (uint32_t pos = 0; pos < sizeof(expected); pos += page) {
+				if (!memcmp(mem + pos, expected + pos, page)) continue;
+				for (uint32_t addr = pos; addr < pos + page; addr++) {
+					if (mem[addr] == expected[addr]) continue;
+					uint32_t diff = (addr << 8) | mem[addr];
+					if (!fwrite(&diff, sizeof(diff), 1, stdout)) return 1;
+				}
 			}
 		}
 		const uint32_t end = UINT32_MAX;
