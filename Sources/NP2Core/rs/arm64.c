@@ -15,7 +15,8 @@ typedef struct {
     uint32_t *words;
     unsigned n;
     bool failed, promoted, checked;
-    unsigned path;
+    unsigned path, data_base, relative, displacement;
+    bool indexed;
 } Emit;
 _Static_assert(sizeof(RSFrame) <= RS_HOST_MAX_FRAME, "frame does not fit");
 _Static_assert(offsetof(RSFrame, window) == 64, "check frame layout");
@@ -112,18 +113,20 @@ static void cset(Emit *e, unsigned d, unsigned cond)
     put(e, 0x1a9f07e0 | ((cond ^ 1) << 12) | d);
 }
 
-static void address(Emit *e, const RSOp *o)
+static void address_into(Emit *e, const RSOp *o, unsigned d)
 {
-    if (o->base == RS_NONE) imm(e, a, o->disp);
+    if (o->base == RS_NONE) imm(e, d, o->disp);
     else if (o->disp <= 4095 || o->disp >= 0xfffff001)
-        add(e, a, o->base + 1, (int32_t)o->disp);
+        add(e, d, o->base + 1, (int32_t)o->disp);
     else {
-        imm(e, a, o->disp);
-        op2(e, 0x0b000000, a, o->base + 1, a);
+        imm(e, d, o->disp);
+        op2(e, 0x0b000000, d, o->base + 1, d);
     }
-    if (o->index != RS_NONE) op2(e, 0x0b000000 | (o->scale << 10), a, a, o->index + 1);
-    if (!(o->mode & RS_AS32)) extract(e, a, a, 0, 16, false);
+    if (o->index != RS_NONE) op2(e, 0x0b000000 | (o->scale << 10), d, d, o->index + 1);
+    if (!(o->mode & RS_AS32)) extract(e, d, d, 0, 16, false);
 }
+
+static void address(Emit *e, const RSOp *o) { address_into(e, o, a); }
 
 static unsigned guard(Emit *e, const RSOp *o, unsigned i)
 {
@@ -290,6 +293,24 @@ static void parity_flags(Emit *e, unsigned value)
     put(e, 0x7200001f | (a << 5)); // tst w12, #1
 }
 
+// A region can retain the validated 32-bit guest offset and its
+// separate RAM base. Fold their sum into the load/store addressing
+// mode. Ordinary chains and promoted words keep their pointer ABI.
+static void operand(Emit *e, bool store, unsigned w, unsigned reg, unsigned p)
+{
+    if (!e->indexed) {
+        access_reg(e, store, w, reg, p, 0);
+        return;
+    }
+    if (e->relative) {
+        uint32_t op = w == 1 ? 0x38000000 : w == 2 ? 0x78000000 : 0xb8000000;
+        put(e, op | (!store << 22) | (e->displacement << 12) | (e->relative << 5) | reg);
+        return;
+    }
+    uint32_t op = w == 1 ? 0x38206800 : w == 2 ? 0x78206800 : 0xb8206800;
+    op2(e, op | (!store << 22), reg, e->data_base, p);
+}
+
 static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
                      unsigned ptr, const RSOp *skip, int adjustment)
 {
@@ -301,11 +322,11 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
         x = a;
     } else if (k != RS_MOV && k != RS_MOVSX && k != RS_MOVZX && k != RS_LEA && k != RS_SET) {
         if (o->dst == RS_MEM && e->promoted) x = ptr;
-        else if (o->dst == RS_MEM) { access_reg(e, false, w, a, ptr, 0); x = a; }
+        else if (o->dst == RS_MEM) { operand(e, false, w, a, ptr); x = a; }
         else x = read_reg(e, a, o->dst, w);
     }
     if (o->src == RS_MEM && e->promoted) y = ptr;
-    else if (o->src == RS_MEM) { access_reg(e, false, sw, b, ptr, 0); y = b; }
+    else if (o->src == RS_MEM) { operand(e, false, sw, b, ptr); y = b; }
     else if (o->src < 8) y = read_reg(e, b, o->src, sw);
     else if (o->src == RS_IMM && o->imm && !rs_is_shift(k)) {
         imm(e, b, o->imm);
@@ -376,7 +397,7 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
         }
     }
     if (o->dst == RS_MEM && e->promoted) mov(e, ptr, value);
-    else if (o->dst == RS_MEM) access_reg(e, true, w, value, ptr, 0);
+    else if (o->dst == RS_MEM) operand(e, true, w, value, ptr);
     else write_reg(e, o->dst, w, value);
 }
 

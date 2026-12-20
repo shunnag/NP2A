@@ -28,7 +28,10 @@ typedef struct {
     uint32_t r[8];
     int32_t budget;
     uint32_t carry, zero_value, lhs, rhs, carry_in, taken, iterations;
-    RSWindow window[RS_MAX_MEMORY];
+    union {
+        RSWindow window[RS_MAX_MEMORY];
+        uint64_t regional[10]; // x19..x28 in a region (no trace windows)
+    };
     uint64_t saved[RS_MAX_MEMORY]; // host x19-x26 only in direct RAM traces
     // Only a specialized display trace reads these fields. A zero delta
     // denotes ordinary RAM. All dirty bits share the current display bank.

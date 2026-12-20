@@ -15,7 +15,7 @@ static RSRegion g;
 static RSCode code;
 static uint8_t reference[RS_LOW_SIZE], actual[RS_LOW_SIZE];
 static uint32_t seed = 0x9821babe;
-static unsigned edges, reads, writes, guards, split, skipped, loops, deadlines;
+static unsigned edges, reads, writes, guards, split, skipped, loops, deadlines, saved, bypass;
 
 static uint32_t random32(void)
 {
@@ -112,6 +112,31 @@ static const RSOp *scalar(unsigned n, RSFrame *s, RSFlags *f, uint32_t *pc, uint
     }
 }
 
+// Independently reconstruct the proposed interval. Rejecting it is
+// legal only before the very first instruction, even for never-taken
+// paths. Slot eligibility is checked against the original decode.
+static bool entry_ok(const RSFrame *s, unsigned n)
+{
+    if (g.base >= 8) return true;
+    saved++;
+    uint32_t first = s->r[g.base] + g.disp;
+    unsigned span = 0;
+    bool write = false, byte = false;
+    for (unsigned j = 0; j < n; ++j)
+    for (unsigned i = 0; i < decoded[j].plan.count; ++i) {
+        const RSOp *o = decoded[j].op + i;
+        if (!rs_memory(o) || o->base != g.base || o->index != RS_NONE) continue;
+        unsigned d = o->disp - g.disp;
+        assert(d <= 255);
+        if (span < d) span = d;
+        write |= rs_stores(o);
+        byte |= rs_stores(o) && o->width == 1;
+    }
+    if (first >= RS_LOW_SIZE || first + span + 4 > RS_LOW_SIZE) return false;
+    if (byte && first <= 0x457 && first + span >= 0x457) return false;
+    return !write || first >= BASE + g.span || first + span + 4 <= BASE;
+}
+
 static void compare(RSNative run, unsigned n, unsigned graph, unsigned trial)
 {
     static const uint32_t addr[] = {
@@ -136,7 +161,9 @@ static void compare(RSNative run, unsigned n, unsigned graph, unsigned trial)
     RSFrame ref = *s;
     RSFlags expected = f;
     uint32_t before = BASE, next = BASE, prev = 0, previous = 0;
-    const RSOp *last = scalar(n, &ref, &expected, &before, &previous);
+    const RSOp *last = NULL;
+    if (entry_ok(s, n)) last = scalar(n, &ref, &expected, &before, &previous);
+    else bypass++;
     run(&x);
     const RSOp *got = rs_region_finish(&g, &x, &next, &prev, &f);
     bool same = next == before && previous == prev && ref.budget == s->budget &&
@@ -285,7 +312,7 @@ int main(int argc, char **argv)
     }
     assert(skipped < graphs);
     printf("PASS %u graphs, %u frames, %u nodes, %u backedges, %u data reads, %u stores, "
-           "%u guards (%u at joins), %u deadlines, %u skipped\n",
-           graphs, cases, edges, loops, reads, writes, guards, split, deadlines, skipped);
+           "%u guards (%u at joins), %u deadlines, %u invariant (%u declined), %u skipped\n",
+           graphs, cases, edges, loops, reads, writes, guards, split, deadlines, saved, bypass, skipped);
     return 0;
 }

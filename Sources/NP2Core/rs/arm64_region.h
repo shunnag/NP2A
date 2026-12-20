@@ -2,11 +2,11 @@
 // Included by arm64.c. Multiple entries in the linked cache become
 // direct Arm branches within a single bounded, byte-validated region.
 // No callbacks, bus transactions or host pointers in the instruction
-// stream. x18 remains reserved. x19..x26 are restored on every return.
+// stream. x18 remains reserved. x19..x28 are restored on every return.
 #include "region.h"
 #define GRAPH_SLOT(field) ((unsigned)offsetof(RSChain, field))
 
-enum { retired = 23, overflow = 24, visits = 25, decision = 26 };
+enum { retired = 23, overflow = 24, visits = 25, decision = 26, slot_base = 27 };
 
 typedef struct {
     ChainFlow flow;
@@ -42,30 +42,99 @@ bool rs_region_node(const RSBlock *b)
 
 static void graph_saved(Emit *e, bool save)
 {
-    for (unsigned i = 0; i < 8; i += 2)
-        put(e, (save ? 0xa9000000 : 0xa9400000) | ((SLOT(saved) / 8 + i) << 15) |
+    for (unsigned i = 0; i < 10; i += 2)
+        put(e, (save ? 0xa9000000 : 0xa9400000) | ((SLOT(regional) / 8 + i) << 15) |
                ((ram + i + 1) << 10) | (ram + i));
 }
 
-static void graph_memory(Emit *e, const RSRegion *g, const RSOp *o, SideExit *stop)
+// A compiler commonly spills many live values relative to the same
+// frame register. Require it to be immutable across *all* paths.
+// Bound the address of every slot, including ones skipped at runtime,
+// by one conventional-RAM check. Keep the data in memory: stores must
+// still be visible immediately to overlapping and computed addresses.
+static bool fixed_address(const RSOp *o)
 {
+    int32_t disp = (int32_t)o->disp;
+    return rs_memory(o) && (o->mode & RS_AS32) && o->index == RS_NONE &&
+           o->base < 8 && disp >= -4095 && disp <= 4095;
+}
+
+static void graph_slots(Emit *e, RSRegion *g, unsigned ops, unsigned writes, SideExit *stop)
+{
+    unsigned count[8] = {0}, stores = 0, bytes = 0;
+    int high[8] = {0}, low[8] = {0};
+    for (unsigned i = 1; i <= ops; i++) {
+        const RSOp *o = g->op + i;
+        if (o->kind == RS_LOOP) writes |= 1u << RS_CX;
+        if (!fixed_address(o)) continue;
+        unsigned base = o->base;
+        int32_t d = (int32_t)o->disp;
+        if (!count[base] || d > high[base]) high[base] = d;
+        if (!count[base] || d < low[base]) low[base] = d;
+        count[base]++;
+        if (rs_stores(o)) {
+            stores |= 1u << base;
+            if (o->width == 1) bytes |= 1u << base;
+        }
+    }
+    unsigned best = 2, base = RS_NONE;
+    for (unsigned i = 0; i < 8; ++i) {
+        if ((writes & (1u << i)) || high[i] - low[i] > 255 || count[i] <= best) continue;
+        best = count[i];
+        base = i;
+    }
+    g->base = base;
+    if (base == RS_NONE) return;
+    g->disp = (uint32_t)low[base];
+    // Compute the lowest address in 32-bit arithmetic. Its displacement
+    // to the highest slot cannot overflow even on a wrapping guest base.
+    unsigned span = high[base] - low[base];
+    add(e, a, base + 1, low[base]);
+    imm(e, b, RS_LOW_SIZE - 4 - span);
+    op2(e, 0x6b000000, zr, a, b);
+    guard_branch(e, stop, HI);
+    if (stores & (1u << base)) {
+        add(e, b, pc_base, -(int)span);
+        op2(e, 0x4b000000, r, a, b);
+        put(e, 0x7100001f | ((g->span + span + 3) << 10) | (r << 5));
+        guard_branch(e, stop, CC);
+    }
+    if (bytes & (1u << base)) {
+        add(e, b, a, (int)span - 0x457);
+        put(e, 0x7100001f | ((span + 1) << 10) | (b << 5));
+        guard_branch(e, stop, CC);
+    }
+    op2(e, 0x8b000000, slot_base, ram, a);
+}
+
+static unsigned graph_memory(Emit *e, const RSRegion *g, const RSOp *o, SideExit *stop)
+{
+    e->relative = 0;
+    if (o->base == g->base && fixed_address(o)) {
+        e->relative = slot_base;
+        e->displacement = o->disp - g->disp;
+        return slot_base;
+    }
     // Conservative dword bounds for every width. The last three RAM
     // bytes and writes up to three bytes before the code go through
     // the ordinary, exact-width linked guard. Never enter this path
     // with paging, remapped segments or a masked low address bit.
-    address(e, o);
-    op2(e, 0x6b000000, zr, a, bound);
+    unsigned offset = ptr;
+    if (o->base < 8 && o->index == RS_NONE && !o->disp && (o->mode & RS_AS32))
+        offset = o->base + 1;
+    else address_into(e, o, offset);
+    op2(e, 0x6b000000, zr, offset, bound);
     guard_branch(e, stop, HI);
     if (rs_stores(o)) {
         if (o->width == 1) {
-            put(e, 0x7100001f | (0x457 << 10) | (a << 5));
+            put(e, 0x7100001f | (0x457 << 10) | (offset << 5));
             guard_branch(e, stop, EQ);
         }
-        op2(e, 0x4b000000, r, a, pc_base);
+        op2(e, 0x4b000000, r, offset, pc_base);
         put(e, 0x7100001f | ((g->span + 3) << 10) | (r << 5));
         guard_branch(e, stop, CC);
     }
-    op2(e, 0x8b000000, ptr, ram, a);
+    return offset;
 }
 
 // A later variable shift can leave OF unchanged when its count
@@ -98,7 +167,7 @@ static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
     unsigned id = node->first + i;
     const RSOp *o = g->op + id;
     if (region_branch(o)) return;
-    if (rs_memory(o)) graph_memory(e, g, o, stop);
+    unsigned location = rs_memory(o) ? graph_memory(e, g, o, stop) : ptr;
     bool save = f->save[i];
     bool outgoing = save && node->writer == i + 1;
     bool signed_test = outgoing && rs_host_condition(branch);
@@ -117,7 +186,7 @@ static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
         put(e, 0x7200101f | ((RS_CX + 1) << 5)); // tst w2, #31
         skip = put(e, 0x54000000 | EQ);
     }
-    lower_op(e, o, need, save, ptr, NULL, 0);
+    lower_op(e, o, need, save, location, NULL, 0);
     if (save) imm(e, iterations, id);
     if (keep_of) graph_overflow(e, o);
     // The parity calculation replaces NZCV. Capture OF first.
@@ -139,7 +208,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     out->bytes = 0;
     if (!n || n > RS_REGION_NODES) return false;
     Node nodes[RS_REGION_NODES] = {0};
-    unsigned ops = 0;
+    unsigned ops = 0, writes = 0;
     uint32_t high = 0;
     g->low = UINT32_MAX;
     g->padding = false;
@@ -150,6 +219,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         if (!rs_region_node(block) || ops + block->plan.count > RS_REGION_OPS) return false;
         chain_flow(block, &node->flow, RS_FLAT);
         if (node->flow.count != block->plan.count) return false;
+        writes |= node->flow.writes;
         if (block->tag < g->low) g->low = block->tag;
         node->first = ops + 1;
         unsigned size = 0, clocks = 0;
@@ -172,7 +242,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     g->span = high - g->low;
     if (g->span > RS_REGION_BYTES) return false;
 
-    Emit storage = { .words = out->words, .path = RS_FLAT };
+    Emit storage = { .words = out->words, .path = RS_FLAT, .indexed = true, .data_base = ram };
     Emit *e = &storage;
     SideExit guards[RS_REGION_OPS + 1];
     graph_saved(e, true);
@@ -188,6 +258,8 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     mov(e, visits, zr);
     mov(e, lhs, zr);
     mov(e, rhs, zr);
+    SideExit entry = {0};
+    graph_slots(e, g, ops, writes, &entry);
     for (unsigned j = 0; j < n; ++j) {
         const RSBlock *block = blocks[j];
         Node *node = nodes + j;
@@ -225,6 +297,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         }
     }
     unsigned done = e->n;
+    for (unsigned i = 0; i < entry.guards; i++) bind(e, entry.guard[i], done);
     for (unsigned i = 0; i < 8; i += 2) pair(e, true, 4*i, i+1, i+2);
     pair(e, true, SLOT(budget), budget, carry);
     pair(e, true, SLOT(lhs), lhs, rhs);
