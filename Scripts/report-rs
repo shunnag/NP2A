@@ -77,23 +77,38 @@ def read_app(data):
     return rows, counts
 
 
-def parse(logs):
-    pages = {}
-    for key in ("core", "video", "systems"):
-        if key not in logs:
+def core_rows(lines, key):
+    rows = {}
+    for line in lines:
+        if "|" not in line:
             continue
-        rows = pages[key] = {}
-        for line in logs[key]:
-            if "|" not in line:
-                continue
-            summary, samples = line.split("|")
+        summary, samples = line.split("|")
+        if key == "release":
+            work, frames, before, after, _ = summary.split()
+        else:
             machine, work, status, frames, before, after, _ = summary.split()
             require(machine == "pc9821" and status == "OK", "Unverified core result")
-            name = work + " / " + frames + " F"
-            for i, mode in enumerate(("np2a", "auto")):
-                values(rows, name, mode, (v.split("/")[i] for v in samples.split()))
-                require(abs(float((before, after)[i]) - median(rows[name][mode])) <= 0.0051,
-                        "Unexpected median in " + key)
+        name = work + " / " + frames + " F"
+        trials = [v.split("/") for v in samples.split()]
+        require(all(len(pair) == 2 for pair in trials), "Unpaired measurements: " + name)
+        for i, mode in enumerate(("release" if key == "release" else "np2a", "auto")):
+            values(rows, name, mode, (v[i] for v in trials))
+            require(abs(float((before, after)[i]) - median(rows[name][mode])) <= 0.0051,
+                    "Unexpected median in " + key)
+    require(rows, "No measurements in " + key)
+    return rows
+
+
+def read_release(data):
+    lines = data.decode().splitlines()
+    require(lines and lines[0] == "Building v0.86.104.260905.12" and
+            re.fullmatch(r"OK \d+ cases with the release driver, including both state directions", lines[-1]),
+            "Expected a successful test-rs-release log")
+    return core_rows(lines, "release")
+
+
+def parse(logs):
+    pages = {k: core_rows(logs[k], k) for k in ("core", "video", "systems") if k in logs}
     for key in ("loops", "hvf", "zlib", "zlib-user", "zlib-kernel", "zlib-super", "smp"):
         if key not in logs:
             continue
@@ -145,10 +160,15 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("directory", type=Path, help="benchmark-rs-suite --output directory")
     p.add_argument("--app", type=Path, help="optional benchmark-app --rs TSV")
+    p.add_argument("--release", type=Path, help="optional test-rs-release --repeat N --show-samples log")
     p.add_argument("--output", type=Path, required=True, help="new HTML file")
     opts = p.parse_args()
     info, logs = read_logs(opts.directory)
     pages = parse(logs)
+    if opts.release:
+        data = opts.release.read_bytes()
+        pages["release"] = read_release(data)
+        info["releaseSHA256"] = hashlib.sha256(data).hexdigest()
     if opts.app:
         data = opts.app.read_bytes()
         pages["app"], info["audio"] = read_app(data)

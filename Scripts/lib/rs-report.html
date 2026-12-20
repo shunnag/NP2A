@@ -89,7 +89,7 @@ footer{padding:18px 0;overflow-wrap:anywhere;font-size:13px}
 const el = id => document.getElementById(id);
 const report = JSON.parse(el("data").textContent);
 const h = report.host;
-const modes = {np2a:"従来コア",auto:"RS 自動",portable:"RS インタープリタ",tso:"Hypervisor・TSO",hvf:"Hypervisor・通常順序",
+const modes = {release:"公開版 .12",np2a:"従来コア",auto:"RS 自動",portable:"RS インタープリタ",tso:"Hypervisor・TSO",hvf:"Hypervisor・通常順序",
   "dx-normal":"DOSBox-X・normal","dx-dynrec":"DOSBox-X・dynrec","qemu-tcg":"QEMU TCG","x86-loop":"Rosetta・ループのみ",turbo:"CPUブースト"};
 const sched = {serial:"逐次",batch:"一括",pool:"専用スレッド",parallel:"GCD",auto:"自動"};
 const names = {integer:"整数演算",ram:"RAMの読み書き",branch:"条件分岐",pixels:"画素演算",shuffle:"シャッフル",floating:"浮動小数点",
@@ -106,7 +106,8 @@ const names = {integer:"整数演算",ram:"RAMの読み書き",branch:"条件分
   delay:"待ちループ","poll-dx":"ポートのポーリング",
   "pg-copy":"ページング・コピー","pg-high":"ページング・拡張RAM",copy:"コピー",alu:"整数演算",tiles:"GRCGタイル書き込み",egc:"EGC",text:"文字表示"};
 const sections = {
- core:["基本","同じフレーム数を進める","画面と音源を含むPC-9821の動作を、一時停止や実時間に合わせる待ちを入れずに測定しました。Fはフレーム数です。"],
+ core:["基本","同じフレーム数を進める","従来コアはRSと共通の修正を適用しています。画面と音源を含め、実時間に合わせる待ちを入れずに測定しました。Fはフレーム数です。"],
+ release:["公開版","公開版のPC-9821と比べる","バージョン0.86.104.260905.12のソースとRSを、公開時の計測プログラムで実行しました。基本の試験とは別に測定しています。Fはフレーム数です。"],
  video:["表示待ち","VRAMのウェイトを有効にする","画面同期、パレット、走査線などを有効にした条件です。基本の試験とは画面描画にかかる時間が変わります。"],
  systems:["OS起動","ディスクからの起動","フロッピーディスクから起動し、2,200フレームで比較しています。IDEとSCSIは内容の一致だけを検証します。"],
  loops:["演算","同じ計算を終えるまで","同じループを比較しています。QEMUはPC、DOSBox-XはPC-98です。Rosettaの計測範囲はMac上のループだけです。各環境の周辺機器や計測区間は異なります。"],
@@ -153,7 +154,7 @@ function draw() {
   for (const {name,v,x,y,ratio} of list) {
     const d=node(results,"details"), s=node(d,"summary");
     const [main,tail]=name.split(" / ");
-    const label=(main==="sparse" && (key==="core" || key==="video") ? "部分描画" : names[main]) || (key==="app"?names[tail]:null) || main;
+    const label=(main==="sparse" && (key==="core" || key==="video" || key==="release") ? "部分描画" : names[main]) || (key==="app"?names[tail]:null) || main;
     const title=node(s,"div",label,"name");
     if (label!==name) node(title,"small",name);
     const chart=node(s,"div",undefined,"chart");
@@ -193,7 +194,10 @@ function choose(id) {
   draw();
 }
 el("system").textContent=h.host+"　"+h.cores+"コア　macOS "+h.macOS+"\n"+h.revision.slice(0,10)+(h.modified?"　未コミットの変更あり":"")+(h.options.quick?"　短縮試験":"");
-el("note").textContent="入力ログは生成時にSHA-256を照合しました。"+(h.appSHA256?"アプリの別計測ファイルは "+h.appSHA256+" です。":"");
+el("note").textContent="一括計測のログは生成時にSHA-256を照合しました。";
+for (const [title,digest] of [["公開版",h.releaseSHA256],["アプリ",h.appSHA256]]) {
+  if(digest) node(el("note"),"span"," "+title+"の別計測ファイルのSHA-256は "+digest+" です。");
+}
 for(const id of Object.keys(report.pages)){
   const button=node(el("tabs"),"button",sections[id][0]);
   button.dataset.key=id;
