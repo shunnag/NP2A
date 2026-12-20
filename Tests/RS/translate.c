@@ -48,6 +48,7 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
             if (addr - win.first > win.span) return;
             index[j] = i;
         }
+        if (p->video) s->budget -= (int32_t)s->waits;
         ++s->iterations;
         s->taken = 0;
         for (unsigned i = 0; i < p->count; i++) {
@@ -89,24 +90,31 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
             else if (rs_is_shift(k)) v = rs_shift(o, x, y, f);
             else v = rs_alu(k, w, x, y, f);
             if (k == RS_TEST || k == RS_CMP) continue;
-            if (o->dst == RS_MEM) memcpy(m, &v, w);
+            if (o->dst == RS_MEM) {
+                memcpy(m, &v, w);
+                if (p->video && s->dirty[index[i]]) {
+                    uint8_t *d = (uint8_t *)((uintptr_t)m + s->dirty[index[i]]);
+                    for (unsigned j = 0; j < w; ++j) d[j] |= (uint8_t)s->plane_mask;
+                }
+            }
             else set(s, o->dst, w, v);
         }
-        if (!s->taken || !p->loop || s->budget < p->minimum) return;
+        if (!s->taken || !p->loop || s->budget < p->minimum + (int)s->waits) return;
     }
 }
 
-static unsigned lowered, ram, vm_runs, guards, loops, instructions;
+static unsigned lowered, ram, video, vm_runs, guards, loops, instructions;
 static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
 {
     RSNative fn = rs_host_publish(code->words, code->bytes);
     assert(fn);
     lowered++;
     ram += !!b->plan.nmem;
+    video += b->plan.video;
     loops += b->plan.loop;
     instructions += b->plan.count;
     for (int n = 0; n < 5; ++n) {
-        uint8_t reference[320], actual[320];
+        uint8_t reference[320], actual[320], marks[320] = {0}, expected[320] = {0};
         for (unsigned i = 0; i < sizeof(reference); ++i) actual[i] = reference[i] = next();
         RSFrame s = { .budget = b->plan.minimum + (n == 0 ? 0 : next() % 2400) };
         for (unsigned i = 0; i < 8; ++i)
@@ -121,7 +129,17 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
             unsigned first = addr - off;
             s.window[i] = rs_window((uintptr_t)actual - first, first, n == 4 ? 0 : 245);
         }
+        if (b->plan.video) {
+            s.waits = next() % 96;
+            s.budget += s.waits;
+            s.plane_mask = (next() & 1) ? 0x01010101 : 0x02020202;
+            for (unsigned i = 0; i < b->plan.nmem; ++i) {
+                if (next() & 1) s.dirty[i] = (uintptr_t)marks - (uintptr_t)actual;
+            }
+        }
         RSFrame t = s;
+        for (unsigned i = 0; i < b->plan.nmem; ++i)
+            if (s.dirty[i]) t.dirty[i] = (uintptr_t)expected - (uintptr_t)reference;
         for (unsigned i = 0; i < b->plan.nmem; i++)
             t.window[i].bias = (uintptr_t)reference - t.window[i].first;
         RSFlags want = f;
@@ -132,7 +150,7 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
             ++vm_runs;
         } else fn(&s);
         RSFlags got = s.iterations ? rs_trace_flags(b, &s, f) : f;
-        if (memcmp(t.r, s.r, sizeof(s.r)) || memcmp(actual, reference, sizeof(actual)) ||
+        if (memcmp(marks, expected, sizeof(marks)) || memcmp(t.r, s.r, sizeof(s.r)) || memcmp(actual, reference, sizeof(actual)) ||
             s.iterations != t.iterations || (s.iterations && s.taken != t.taken) ||
             t.budget != s.budget || want.low != got.low || want.ov != got.ov) {
             fprintf(stderr,"Mismatch on block %u case %d, seed %x, count %d writer %d mode %d\n",
@@ -156,7 +174,7 @@ static void generate(RSBlock *b)
     *b = (RSBlock){0};
     b->mode = next() & 3;
     b->count = 6 + next() % (RS_MAX_OPS - 5);
-    int skip = next() % (b->count - 4);
+    int skip = (next() & 1) ? (int)(next() % (b->count - 4)) : -1;
     bool memory = next() & 1;
     for (unsigned i = 0; i < b->count; ++i) {
         unsigned w = 1u << (next() % 3);
@@ -231,13 +249,14 @@ int main(int argc, char **argv)
     assert(!rs_lower(&block, &code)); // address depends on a prior write
     for (unsigned i = 0; i < count; i++) {
         generate(&block);
-        if (rs_lower(&block, &code)) test(&block, &code, vm);
+        if (rs_lower_mode(&block, &code, next() & 1)) test(&block, &code, vm);
     }
-    printf("%u blocks (%u instructions), %u frames, %u loops, %u memory, "
+    printf("%u blocks (%u instructions), %u frames, %u loops, %u memory, %u video, "
            "%u rejected entries, HVF %u TSO %u, arena generation %u\n",
-           lowered,instructions,lowered*5,loops,ram,guards,vm_runs,
+           lowered,instructions,lowered*5,loops,ram,video,guards,vm_runs,
            rs_vm_has_tso(vm),rs_host_generation());
     assert(lowered > count / 3);
+    assert(count < 10000 || video > count / 100);
     if (count >= 40000) assert(loops && guards && ram && rs_host_generation() > 1);
     if (vm) { assert(vm_runs); rs_vm_destroy(vm); }
     return 0;

@@ -13,6 +13,7 @@ typedef struct {
     uint16_t minimum, bytes;
     uint8_t count, size, writer, loop;
     uint8_t nmem, memory[RS_MAX_MEMORY];
+    bool video, conditional;
 } RSPlan;
 typedef struct {
     uint32_t tag;

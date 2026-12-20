@@ -105,6 +105,7 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
     // Other final writers remain scalar. Mid-trace rotates are fine.
     const RSOp *last = &b->op[n - 1];
     if (writer && (writer <= join || b->op[writer - 1].kind > RS_NEG)) return false;
+    p.conditional = join != 0;
     p.size = offset;
     p.writer = writer;
     p.minimum = cycles + worst - last->cycles + 1;
@@ -132,7 +133,7 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
     return true;
 }
 
-bool rs_lower(RSBlock *b, RSCode *code)
+bool rs_lower_mode(RSBlock *b, RSCode *code, bool video)
 {
     code->bytes = 0;
     unsigned n = 0;
@@ -144,7 +145,11 @@ bool rs_lower(RSBlock *b, RSCode *code)
         if (last->kind < RS_JMP && n < 4) break;
         if (n < b->count && last->kind < RS_JMP && n + 1 < b->count) continue;
         RSFlow flow = {0};
-        if (plan(b, &flow, n) && rs_arm64(b, &flow, code)) return true;
+        if (!plan(b, &flow, n)) continue;
+        // A conditional access could incur a different number of waits
+        // per iteration. Leave those to the scalar PC-98 bus.
+        b->plan.video = video && b->plan.nmem && !b->plan.conditional;
+        if (rs_arm64(b, &flow, code)) return true;
     }
     b->plan = (RSPlan){0};
     return false;

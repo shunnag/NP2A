@@ -821,10 +821,10 @@ static inline BOOL hma_plain(UINT32 address) {
  * dispatch pair. Never bypass device windows, waits or dirty marks.
  * The caller already knows that all instruction bytes are live and
  * no exception or bus access can intervene before this operation. */
-UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw)
+static inline UINT8 *memp_live_region(UINT32 addr, UINT width)
 {
 	const VACCTBL *v;
-	UINT plane, offset, slot, bit;
+	UINT plane, slot;
 	if ((addr & 0x7fff) > 0x8000 - width ||
 	    (addr & CPU_ADRSMASK) != addr || !no_display_overlay()) return NULL;
 	if (addr >= 0x100000)
@@ -841,6 +841,32 @@ UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw)
 	} else {
 		if (memfn0.rd32[slot] != v->rd32 || memfn0.wr32[slot] != v->wr32) return NULL;
 	}
+	return mem + addr + plane * VRAM_STEP;
+}
+
+#if defined(NP2A_RS)
+UINT8 * MEMCALL memp_rs_video(UINT32 addr, UINT width, UINT8 **dirty, UINT *bit, UINT *wait)
+{
+	UINT8 *p;
+	if (addr >= 0x100000 || (p = memp_live_region(addr, width)) == NULL) return NULL;
+	*dirty = vramupdate + (addr & 0x7fff);
+	*bit = 1 << (vramop.operate & 1);
+	*wait = MEMWAIT_VRAM * (width == 4 ? 2 : 1);
+	return p;
+}
+
+void MEMCALL memp_rs_display(UINT bit)
+{
+	gdcs.grphdisp |= bit;
+}
+#endif
+
+UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw)
+{
+	UINT plane, offset, bit;
+	UINT8 *p = memp_live_region(addr, width);
+	if (!p || addr >= 0x100000) return p;
+	plane = vramop.operate & 1;
 	CPU_REMCLOCK -= MEMWAIT_VRAM * (width == 4 ? 2 : 1) * (rmw ? 2 : 1);
 	if (write) {
 		bit = 1 << plane;
@@ -848,7 +874,7 @@ UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw)
 		for (UINT i = 0; i < width; ++i) vramupdate[offset + i] |= bit;
 		gdcs.grphdisp |= bit;
 	}
-	return mem + addr + plane * VRAM_STEP;
+	return p;
 }
 #endif
 

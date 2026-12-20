@@ -66,8 +66,15 @@ void rs_stop(void)
 // Only regular low RAM or one proven direct page. Never probe a device
 // with a read or change the TLB's A/D state. The first page is excluded
 // for writes (BIOS 0457h), even if the width could safely bypass it.
-static bool direct(RSWindow *win, const RSOp *o, const uint8_t *code, unsigned size)
+#if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
+extern uint8_t * MEMCALL memp_rs_video(uint32_t, unsigned, uint8_t **, unsigned *, unsigned *);
+extern void MEMCALL memp_rs_display(unsigned);
+#endif
+static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
+                   const uint8_t *code, unsigned size)
 {
+    RSWindow *win = state->window + i;
+    if (plan->video) state->dirty[i] = 0;
     unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
     bool write = rs_stores(o);
     uint32_t offset = rs_offset(o), linear = CPU_STAT_SREGBASE(o->seg) + offset;
@@ -90,6 +97,25 @@ static bool direct(RSWindow *win, const RSOp *o, const uint8_t *code, unsigned s
         if (!ptr) return false;
         before = linear & 0x7fff;
         after = 0x8000 - w - before;
+    } else if (!CPU_STAT_PM && linear < 0x100000 && !plan->conditional) {
+        unsigned bit, wait;
+        uint8_t *dirty;
+        ptr = memp_rs_video(linear, w, &dirty, &bit, &wait);
+        if (!ptr) return false;
+        if (!plan->video) {
+            // Upgrade once on observation. Keep the ordinary RAM path
+            // entirely free of wait-state and dirty-map instructions.
+            plan->video = true;
+            plan->native = NULL;
+            return false;
+        }
+        before = linear & 0x7fff;
+        after = 0x8000 - w - before;
+        state->waits += wait * (write && o->kind != RS_MOV && o->kind != RS_SET ? 2 : 1);
+        if (write) {
+            state->plane_mask = 0x01010101u * bit;
+            state->dirty[i] = (uintptr_t)dirty - (uintptr_t)ptr;
+        }
 #endif
     } else if (CPU_STAT_PM) {
         unsigned pos = linear & CPU_PAGE_MASK;
@@ -142,7 +168,7 @@ static bool run_virtual(const RSPlan *p, RSFrame *s)
 static bool compile(RSBlock *b)
 {
     RSCode code;
-    if (!rs_lower(b, &code) || (b->plan.count < 4 && !b->plan.loop)) return false;
+    if (!rs_lower_mode(b, &code, b->plan.video) || (b->plan.count < 4 && !b->plan.loop)) return false;
     RSPlan *p = &b->plan;
     p->native = rs_host_publish(code.words, code.bytes);
     if (!p->native) return false;
@@ -170,12 +196,14 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
         (p->loop && target != pc))) return false;
     if (pc > CPU_STAT_CS_LIMIT || CPU_STAT_CS_LIMIT - pc < p->size - 1u) return false;
     RSFrame state;
+    state.waits = state.plane_mask = 0;
     for (unsigned i = 0; i < p->nmem; ++i) {
-        if (!direct(&state.window[i], &b->op[p->memory[i]], code, b->size)) {
+        if (!direct(&state, i, p, &b->op[p->memory[i]], code, b->size)) {
             rs_runtime.rejected++;
             return false;
         }
     }
+    if ((unsigned)CPU_REMCLOCK < p->minimum + state.waits) return false;
     memcpy(state.r, CPU_STATSAVE.cpu_regs.reg, sizeof(state.r));
     state.budget = CPU_REMCLOCK;
     RSFlags f = {CPU_FLAGL, CPU_OV};
@@ -186,6 +214,9 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     if (!vm || p->nmem || !p->loop || state.budget < 256 || !run_virtual(p, &state))
         p->native(&state);
     if (!state.iterations) { rs_runtime.rejected++; return false; }
+#if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
+    if (p->video && state.plane_mask) memp_rs_display(state.plane_mask & 255);
+#endif
     f = rs_trace_flags(b, &state, f);
     memcpy(CPU_STATSAVE.cpu_regs.reg, state.r, sizeof(state.r));
     CPU_FLAGL = (uint8_t)f.low;

@@ -290,6 +290,20 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
     else write_reg(e, o->dst, w, value);
 }
 
+// Delay all bookkeeping until after every guard. Mark precisely the
+// bytes written, including unaligned words and dwords in either bank.
+static void mark_dirty(Emit *e, unsigned i, unsigned width)
+{
+    access_reg(e, false, 8, a, frame, SLOT(dirty) + 8*i);
+    unsigned skip = put(e, 0xb4000000 | a); // CBZ X12 for plain RAM
+    op2(e, 0x8b000000, a, first_pointer + i, a);
+    access_reg(e, false, 4, b, frame, SLOT(plane_mask));
+    access_reg(e, false, width, r, a, 0);
+    op2(e, 0x2a000000, r, r, b);
+    access_reg(e, true, width, r, a, 0);
+    bind(e, skip, e->n);
+}
+
 bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
 {
     Emit storage = { .words = out->words };
@@ -309,6 +323,10 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     unsigned top = e->n, memory = 0;
     for (unsigned i = 0; i < p->nmem; ++i)
         fail[i] = guard(e, &block->op[p->memory[i]], i);
+    if (p->video) {
+        access_reg(e, false, 4, a, frame, SLOT(waits));
+        op2(e, 0x4b000000, budget, budget, a);
+    }
     unsigned pending = 0, join = 0;
     for (unsigned i = 0; i < p->count; ++i) {
         if (join && i == join) { bind(e, pending, e->n); join = 0; }
@@ -336,6 +354,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
             continue;
         }
         lower_op(e, op, flow->need[i], p->writer == i + 1, first_pointer + memory, NULL, 0);
+        if (p->video && rs_stores(op)) mark_dirty(e, memory, op->width);
         if (rs_memory(op)) memory++;
     }
     if (join || memory != p->nmem) return false;
@@ -346,7 +365,13 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
         if (last->kind != RS_JMP) fall = conditional(e, last, false);
         add(e, budget, budget, -(int)(flow->cycles - last->cycles + rs_branch_cost(last)));
         if (p->loop) {
-            put(e, 0x7100001f | (budget << 5) | ((unsigned)p->minimum << 10));
+            unsigned left = budget;
+            if (p->video) {
+                access_reg(e, false, 4, a, frame, SLOT(waits));
+                op2(e, 0x4b000000, a, budget, a);
+                left = a;
+            }
+            put(e, 0x7100001f | (left << 5) | ((unsigned)p->minimum << 10));
             unsigned loop = put(e, 0x54000000 | GE);
             bind(e, loop, top);
         }

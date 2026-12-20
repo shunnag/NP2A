@@ -27,6 +27,10 @@ typedef struct {
     uint32_t carry, zero_value, lhs, rhs, carry_in, taken, iterations;
     RSWindow window[RS_MAX_MEMORY];
     uint64_t saved[RS_MAX_MEMORY]; // host x19-x26 only in direct RAM traces
+    // Only a specialized display trace reads these fields. A zero delta
+    // denotes ordinary RAM. All dirty bits share the current display bank.
+    uintptr_t dirty[RS_MAX_MEMORY];
+    uint32_t plane_mask, waits;
 } RSFrame;
 
 typedef struct {
@@ -38,7 +42,11 @@ typedef struct {
 // successful lowering may be published. The caller checks the code
 // bytes, CS limit and budget again on every entry.
 void rs_decode_block(RSBlock *, const uint8_t *, unsigned size, unsigned mode);
-bool rs_lower(RSBlock *, RSCode *);
+bool rs_lower_mode(RSBlock *, RSCode *, bool video);
+static inline bool rs_lower(RSBlock *b, RSCode *code)
+{
+    return rs_lower_mode(b, code, false);
+}
 bool rs_native(RSBlock *, const uint8_t *code, uint32_t pc);
 static inline RSFlags rs_trace_flags(const RSBlock *b, const RSFrame *s, RSFlags f)
 {
