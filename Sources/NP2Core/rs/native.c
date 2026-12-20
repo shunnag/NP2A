@@ -67,7 +67,7 @@ void rs_stop(void)
                     rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
         if (s.barriers || s.delays)
             fprintf(stderr, "RS barriers=%llu delays=%llu\n", s.barriers, s.delays);
-        if (s.afp_runs) fprintf(stderr, "RS afp_runs=%llu\n", s.afp_runs);
+        if (s.afp_runs) fprintf(stderr, "RS afp_runs=%llu afp_jit=%llu\n", s.afp_runs, s.afp_jit);
         if (s.spins) fprintf(stderr, "RS spins=%llu\n", s.spins);
         if (s.batches || s.parallel || s.conflicts)
             fprintf(stderr, "RS batches=%llu parallel=%llu jobs=%llu peak=%u conflicts=%llu "
@@ -161,7 +161,7 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
     }
     // Pin aligned legacy XMM operands to this address. If a later
     // iteration moves the cursor, revalidate before executing it.
-    if (w == 16 && !o->rep && rs_modern()) {
+    if (rs_xmm_aligned(o) && rs_modern()) {
         if (linear & 15) return false;
         before = after = 0;
     }
@@ -234,6 +234,8 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     }
     if (CPU_REMCLOCK < p->minimum) return false;
     if (p->path) return rs_chain_execute(b, pc, code);
+    if (p->xmm && !rs_modern()) return false;
+    if (p->floating && (!rs_runtime.afp || (SSE_MXCSR & RSF_MASKS) != RSF_MASKS)) return false;
     if (p->bank && (!rs_simd_ready(p->bank) || !rs_extensions(p->extensions))) return false;
     const RSOp *last = &b->op[p->count - 1];
     uint32_t next = (pc + p->size) & rs_ip_mask(b->mode);
@@ -260,6 +262,10 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     memcpy(state.r, CPU_STATSAVE.cpu_regs.reg, sizeof(state.r));
     state.budget = CPU_REMCLOCK;
     if (p->bank) rs_simd_load(state.vectors, p->bank);
+    if (p->floating) {
+        state.guest_fpcr = rs_fp_control(SSE_MXCSR);
+        state.guest_fpsr = 0;
+    }
     RSFlags f = {CPU_FLAGL, CPU_OV};
     state.carry = f.low & RS_CF;
     state.zero_value = !(f.low & RS_ZF);
@@ -272,6 +278,11 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     if (p->video && state.plane_mask) memp_rs_display(state.plane_mask & 255);
 #endif
     if (p->bank) rs_simd_save(state.vectors, p->bank);
+    if (p->floating) {
+        SSE_MXCSR |= rs_fp_status(state.guest_fpsr);
+        rs_runtime.afp_runs++;
+        rs_runtime.afp_jit++;
+    }
     f = rs_trace_flags(b, &state, f);
     memcpy(CPU_STATSAVE.cpu_regs.reg, state.r, sizeof(state.r));
     CPU_FLAGL = (uint8_t)f.low;

@@ -1,17 +1,44 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Shared by the decoder, portable lane arithmetic and Arm64 emitter.
-// Packed operations never consume integer flags or touch MXCSR.
+// Integer and floating vector operations share the XMM register bank.
 #ifndef NP2A_RS_PACKED_H
 #define NP2A_RS_PACKED_H
 #include "isa.h"
+#include "floating.h"
 
 enum {
     RSV_UNSUPPORTED, RSV_MOVE, RSV_ADD, RSV_SUB, RSV_AND, RSV_ANDN, RSV_OR, RSV_XOR,
     RSV_EQ, RSV_GT, RSV_AVG, RSV_UMIN, RSV_UMAX, RSV_SMIN, RSV_SMAX,
     RSV_MUL, RSV_MULH, RSV_MULHU, RSV_MADD, RSV_ZIPL, RSV_ZIPH,
     RSV_UADD, RSV_USUB, RSV_SADD, RSV_SSUB,
+    // 40h..7fh are legacy SSE encodings for the RS floating-point path.
+    RSV_UNALIGNED = 0x40, RSV_ALIGNED, RSV_ANDPS = 0x54, RSV_ANDNPS, RSV_ORPS, RSV_XORPS,
     RSV_MAP38 = 0x80
 };
+
+static inline bool rs_xmm_encoding(unsigned cc)
+{
+    return cc >= RSV_UNALIGNED && cc < RSV_MAP38;
+}
+
+static inline bool rs_xmm_aligned(const RSOp *op)
+{
+    return op->width == 16 && !op->rep && op->cc != RSV_UNALIGNED;
+}
+
+static inline bool rs_decode_xmm(RSOp *op, unsigned sub, unsigned defaults)
+{
+    bool arithmetic = rs_fp_arithmetic(sub);
+    bool prefix66 = (op->mode ^ defaults) & RS_OP32;
+    if (!arithmetic && !(sub >= 0x54 && sub <= 0x57) &&
+        (sub & ~1u) != 0x10 && (sub & ~1u) != 0x28) return false;
+    if (op->rep && (prefix66 || (!arithmetic && (sub & ~1u) != 0x10))) return false;
+    op->cc = sub < 0x20 ? RSV_UNALIGNED : sub < 0x40 ? RSV_ALIGNED : sub;
+    op->extra = prefix66 || op->rep == 0xf2;
+    op->width = 16;
+    op->kind = RS_PACK;
+    return true;
+}
 
 static inline bool rs_packed(RSOp *op, unsigned second, unsigned defaults)
 {
@@ -77,7 +104,7 @@ static inline unsigned rs_vector_extension(unsigned cc)
 
 static inline bool rs_saturating(unsigned cc)
 {
-    if (cc < RSV_MAP38) return cc >= RSV_UADD;
+    if (cc < RSV_MAP38) return cc >= RSV_UADD && cc <= RSV_SSUB;
     unsigned op = cc & 0x7f;
     return op == 3 || op == 4 || op == 7 || op == 0x2b;
 }

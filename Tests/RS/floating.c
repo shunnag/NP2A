@@ -59,11 +59,38 @@ static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, b
     return out & 63;
 }
 #else
+#include "trace.h"
+static RSNative compile(unsigned op, unsigned w, bool scalar, bool alias)
+{
+    unsigned skip = !scalar && w == 4;
+    uint8_t code[] = {scalar ? (w == 4 ? 0xf3 : 0xf2) : 0x66,
+                      0x0f, op, alias ? 0xc0 : 0xc1, 0xeb, (uint8_t)(skip - 6u)};
+    RSBlock b = {0};
+    RSCode out;
+    rs_decode_block(&b, code + skip, 6 - skip, 3);
+    assert(b.count == 2 && rs_lower(&b, &out) && b.plan.xmm && b.plan.floating);
+    assert(b.plan.bank == 16 && b.plan.loop && b.op[0].src == 1u - alias);
+    RSNative run = rs_host_publish(out.words, out.bytes);
+    assert(run);
+    return run;
+}
+
 static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, bool scalar, uint32_t csr)
 {
     uint64_t a, b, c, d;
     __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(a), "=r"(b) :: "memory");
+    static RSNative forms[16][2][2][2];
+    bool alias = !memcmp(dst, src, 16);
+    RSNative *run = &forms[op & 15][w == 8][scalar][alias];
+    if (!*run) *run = compile(op, w, scalar, alias);
+    RSFrame state = { .budget = 9, .guest_fpcr = rs_fp_control(csr), .guest_fpsr = 0 };
+    memcpy(&state.vectors[0], dst, 16);
+    memcpy(&state.vectors[1], src, 16);
+    (*run)(&state);
+    assert(state.taken && state.iterations == 1 && !state.budget);
+    assert(!memcmp(&state.vectors[1], src, 16));
     unsigned f = rs_fp_arm(dst, src, op, w, scalar, csr);
+    assert(!memcmp(&state.vectors[0], dst, 16) && f == rs_fp_status(state.guest_fpsr));
     __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(c), "=r"(d) :: "memory");
     assert(a == c && b == d);
     return f;

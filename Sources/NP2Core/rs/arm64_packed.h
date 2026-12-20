@@ -1,6 +1,6 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Included by arm64.c. D0..D7 or Q0..Q7 are the guest bank. V16..V18
-// are caller-saved scratch. No Arm FP rounding mode is assumed or set.
+// are caller-saved scratch. AFP traces save and restore FPCR and FPSR.
 #ifndef NP2A_RS_ARM64_PACKED_H
 #define NP2A_RS_ARM64_PACKED_H
 
@@ -13,7 +13,28 @@ static inline void vector_transfer(Emit *e, bool store, unsigned width, unsigned
 
 static void vector_bank(Emit *e, const RSPlan *p, bool store)
 {
-    if (p->saturates) {
+    if (p->floating) {
+        // No calls, exceptions or early returns between the two banks.
+        // FPCR is derived from a fully masked MXCSR, never a guest word.
+        // Keep sticky bits from a preceding private suffix if present.
+        if (!store) {
+            put(e, 0xd53b4400 | r); // MRS FPCR
+            access_reg(e, true, 4, r, frame, SLOT(host_fpcr));
+            put(e, 0xd53b4420 | r); // MRS FPSR
+            access_reg(e, true, 4, r, frame, SLOT(host_fpsr));
+            access_reg(e, false, 4, r, frame, SLOT(guest_fpcr));
+            put(e, 0xd51b4400 | r);
+            access_reg(e, false, 4, r, frame, SLOT(guest_fpsr));
+            put(e, 0xd51b4420 | r);
+        } else {
+            put(e, 0xd53b4420 | r);
+            access_reg(e, true, 4, r, frame, SLOT(guest_fpsr));
+            access_reg(e, false, 4, r, frame, SLOT(host_fpcr));
+            put(e, 0xd51b4400 | r);
+            access_reg(e, false, 4, r, frame, SLOT(host_fpsr));
+            put(e, 0xd51b4420 | r);
+        }
+    } else if (p->saturates) {
         // SQADD, UQADD, SQSUB and UQSUB can set the host's sticky QC.
         if (store) {
             access_reg(e, false, 4, r, frame, SLOT(host_fpsr));
@@ -110,6 +131,42 @@ static void vector38(Emit *e, unsigned sub, unsigned d, unsigned s, uint32_t q, 
     }
 }
 
+static void vector_float(Emit *e, const RSOp *o, unsigned d, unsigned s)
+{
+    bool scalar = o->rep != 0;
+    unsigned dest = scalar ? 17 : d;
+    uint32_t prec = o->extra ? (1u << 22) : 0;
+    switch (o->cc) {
+    case RSV_ANDPS:  op2(e, 0x4e201c00, d, d, s); return;
+    case RSV_ANDNPS: op2(e, 0x4e601c00, d, s, d); return;
+    case RSV_ORPS:   op2(e, 0x4ea01c00, d, d, s); return;
+    case RSV_XORPS:  op2(e, 0x6e201c00, d, d, s); return;
+    case RSV_ALIGNED: case RSV_UNALIGNED:
+        if (!scalar) { op2(e, 0x4ea01c00, d, s, s); return; }
+        dest = s;
+        break;
+    case RSF_SQRT:
+        put(e, (scalar ? 0x1e21c000 : 0x6ea1f800) | prec | (s << 5) | dest);
+        break;
+    default: {
+        uint32_t word;
+        switch (o->cc) {
+        case RSF_ADD: word = scalar ? 0x1e202800 : 0x4e20d400; break;
+        case RSF_MUL: word = scalar ? 0x1e200800 : 0x6e20dc00; break;
+        case RSF_SUB: word = scalar ? 0x1e203800 : 0x4ea0d400; break;
+        case RSF_MIN: word = scalar ? 0x1e205800 : 0x4ea0f400; break;
+        case RSF_DIV: word = scalar ? 0x1e201800 : 0x6e20fc00; break;
+        case RSF_MAX: word = scalar ? 0x1e204800 : 0x4e20f400; break;
+        default: e->failed = true; return;
+        }
+        op2(e, word | prec, dest, d, s);
+        break;
+    }
+    }
+    // Legacy scalar forms leave the high lanes as they were.
+    if (scalar) put(e, (o->extra ? 0x6e080400 : 0x6e040400) | (dest << 5) | d);
+}
+
 static void vector_op(Emit *e, const RSOp *o, unsigned pointer)
 {
     unsigned d = o->dst, s = o->src, width = o->width;
@@ -124,6 +181,10 @@ static void vector_op(Emit *e, const RSOp *o, unsigned pointer)
         }
         s = 16;
         vector_transfer(e, false, width, s, pointer, 0);
+    }
+    if (rs_xmm_encoding(o->cc)) {
+        vector_float(e, o, d, s);
+        return;
     }
     uint32_t q = width == 16 ? 0x40000000 : 0;
     uint32_t size = (uint32_t)o->extra << 22;

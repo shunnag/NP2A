@@ -176,6 +176,12 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             operands(&s, &x, take(&s, 1), true);
         } else if (rs_packed(&x, second, defaults)) {
             operands(&s, &x, take(&s, 1), second != 0x7f);
+        } else if (rs_decode_xmm(&x, second, defaults)) {
+            m = take(&s, 1);
+            // Scalar memory operands use shorter loads and stores than
+            // the XMM bank. Never lower these as a 16-byte access.
+            if (x.rep && m < 0xc0) goto assist;
+            operands(&s, &x, m, second != 0x11 && second != 0x29);
         } else goto assist;
     } else if (b >= 0x40 && b < 0x50) {
         x.kind = b & 8 ? RS_DEC : RS_INC;

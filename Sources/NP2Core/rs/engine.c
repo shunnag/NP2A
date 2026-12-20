@@ -274,6 +274,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         return END; // The stack or POP destination could contain code.
     }
     if (k == RS_PACK) {
+        if (rs_xmm_encoding(o->cc)) return ASSIST;
         if (!rs_simd_ready(w) || !rs_extensions(rs_vector_extension(o->cc))) return ASSIST;
         uint8_t *addr = NULL;
         if (rs_memory(o)) {

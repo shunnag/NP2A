@@ -34,7 +34,7 @@ typedef struct {
     // denotes ordinary RAM. All dirty bits share the current display bank.
     uintptr_t dirty[RS_MAX_MEMORY];
     uint32_t plane_mask, waits;
-    uint32_t host_fpsr;
+    uint32_t host_fpsr, host_fpcr, guest_fpsr, guest_fpcr;
     int32_t direction; // +1 or -1 for single string instructions
     _Alignas(16) RSVector vectors[8];
 } RSFrame;

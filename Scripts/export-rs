@@ -20,7 +20,7 @@ FIXES = {"simd-fixes": (50, 51, 52), "ia32-fixes": (53, 54, 55, 67), "timer": (6
 # Small standalone components have no SwiftPM or NP2kai dependencies.
 PARTS = {
     "host": ("host.c host.h virtual.c vm_priv.h", "host ordering", "host.entitlements ordering.S"),
-    "isa": ("isa.h decode.c integer.h bits.h packed.h scan.h", "isa", "scan.c arithmetic.c"),
+    "isa": ("isa.h decode.c integer.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
     "apic": ("apic.c apic.h model.h mptable.c workers.c workers.h", "apic workers", ""),
     "jit": ("arm64.c arm64_chain.h arm64_packed.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c", "translate simd", "packed.c"),

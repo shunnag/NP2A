@@ -106,7 +106,7 @@ static bool windows(Job *j, const RSBlock *b, const I386STAT *s, bool tail)
         if (o->base < 8) a += f->r[o->base];
         if (o->index < 8) a += f->r[o->index] << o->scale;
         unsigned w = o->width;
-        if (w != rs_src_width(o) || (w == 16 && !o->rep && (a & 15))) return false;
+        if (w != rs_src_width(o) || (rs_xmm_aligned(o) && (a & 15))) return false;
         uint8_t *ptr = borrow(j, &s->cpu_stat, a, w, rs_stores(o) ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
         if (!ptr || (i && (a ^ low) >= CPU_PAGE_SIZE)) return false;
         if (tail) {
@@ -167,6 +167,15 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
         if (!rs_extensions(p->extensions) || (i386cpuid.cpu_feature & need) != need ||
             !(s->cpu_sysregs.cr4 & CPU_CR4_OSFXSR) ||
             (s->cpu_sysregs.cr0 & (CPU_CR0_TS | CPU_CR0_EM))) return false;
+        if (p->xmm && !rs_modern()) return false;
+        if (p->floating) {
+            uint32_t csr = s->cpu_sysregs.mxcsr;
+            if (!rs_runtime.afp || (csr & RSF_MASKS) != RSF_MASKS) return false;
+            // The suffix and the full loop accumulate into one private
+            // FPSR. A rejected attempt has no architectural side effects.
+            f->guest_fpcr = rs_fp_control(csr);
+            f->guest_fpsr = 0;
+        }
         memcpy(f->vectors, s->fpu_stat.xmm_reg, sizeof(f->vectors));
     }
     if (!windows(j, b, s, false)) return false;
@@ -246,6 +255,11 @@ static void commit(const Job *j, I386STAT *s)
     s->cpu_inst.seg_used = !!(last->mode & RS_OVERRIDE);
     s->cpu_inst.seg_base = last->seg != RS_NO_SEG ? last->seg : s->cpu_inst_default.seg_base;
     if (p->bank) memcpy(s->fpu_stat.xmm_reg, f->vectors, sizeof(f->vectors));
+    if (p->floating) {
+        s->cpu_sysregs.mxcsr |= rs_fp_status(f->guest_fpsr);
+        rs_runtime.afp_runs++;
+        rs_runtime.afp_jit++;
+    }
     for (unsigned i = 0; i < p->nmem; ++i) {
         const RSOp *op = b->op + p->memory[i];
         if (rs_stores(op)) {

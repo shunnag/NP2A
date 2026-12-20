@@ -24,7 +24,8 @@ if (( rosetta )); then
     printf 'x86_64    '
     /usr/bin/arch -x86_64 "$target/reference" "$@"
 fi
-xcrun clang -arch arm64 "${flags[@]}" -fsanitize=address,undefined -fno-sanitize-recover=all \
-    "${inputs[@]}" -o "$target/test"
-printf 'Arm AFP   '
+xcrun clang -arch arm64 "${flags[@]}" -fsanitize=address,undefined -fno-sanitize=function -fno-sanitize-recover=all \
+    "${inputs[@]}" "$src"/{decode,trace,arm64,host}.c -o "$target/test"
+codesign --force --sign - --options runtime --entitlements Tests/RS/host.entitlements "$target/test"
+printf 'AFP + JIT '
 "$target/test" "$@"

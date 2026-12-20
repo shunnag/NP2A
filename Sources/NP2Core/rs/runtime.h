@@ -10,7 +10,7 @@ typedef struct {
     uint64_t spins, barriers, delays;
     uint64_t batches, parallel, jobs, conflicts, user_batches, user_parallel;
     bool jit, vm, tso, diagnostics, afp;
-    uint64_t afp_runs;
+    uint64_t afp_runs, afp_jit;
     uint64_t decoded, scalar, assists, boundary, compiled, runs, iterations;
     uint64_t links, simd_runs, memory_runs, rejected, virtual_runs, virtual_errors, virtual_memory_runs;
 } RSRuntime;
