@@ -96,7 +96,7 @@ static unsigned barrier_wait(const RSOp *o, const uint8_t *code, unsigned size, 
 static unsigned timestamp_wait(const RSOp *o, unsigned cost, unsigned count, RSFlags *f)
 {
     const RSOp *sub = o + 1, *cmp = o + 2, *jump = o + 3;
-    if (rs_mp_count < 2 || CPU_REMCLOCK > CPU_BASECLOCK ||
+    if (CPU_REMCLOCK > CPU_BASECLOCK ||
         ((CPU_CR4 & CPU_CR4_TSD) && CPU_STAT_CPL) ||
         sub->kind != RS_SUB || cmp->kind != RS_CMP || jump->cc != 2 ||
         sub->dst != RS_AX || cmp->dst != RS_AX || sub->width != 4 || cmp->width != 4 ||

@@ -30,6 +30,9 @@
 #include <cbus/smpu98.h>
 #include <cbus/pc9861k.h>
 #include <nevent.h>
+#if defined(NP2A_RS)
+#include "rs_mp.h"
+#endif
 #define probe probe_ia32
 
 __attribute__((visibility("default"))) int probe_ia32_dos_mode(void)
@@ -1761,6 +1764,20 @@ __attribute__((visibility("default"))) void probe_ia32_rates(void)
 	mem[0x60001] = 0x31;
 	exec_1step();
 	printf(" %llu", (unsigned long long)(CPU_MSR_TSC - (((UINT64)CPU_EDX << 32) | CPU_EAX)));
+#if defined(NP2A_RS)
+	// Start of the same window after an I/O handler shortens the event.
+	// The prepaid TSC still includes the initial end of the slice.
+	CPU_EIP = 0;
+	CPU_BASECLOCK = 2048;
+	CPU_REMCLOCK = 2048 - 37;
+	rs_tsc_credit = NEVENT_MAXCLOCK;
+	exec_1step();
+	rs_tsc_credit = 0;
+	if ((((UINT64)CPU_EDX << 32) | CPU_EAX) != CPU_MSR_TSC - NEVENT_MAXCLOCK + 37) {
+		fprintf(stderr, "RDTSC counted the discarded end of a shortened event\n");
+		_Exit(1);
+	}
+#endif
 	probe_timeouts();
 	// Change the multiplier through the guest port with a long timer live.
 	nevent_setbyms(NEVENT_CDWAIT, 6000, NULL, NEVENT_ABSOLUTE);

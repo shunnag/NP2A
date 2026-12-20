@@ -7,6 +7,7 @@
 // Ordinary PC-9821 models never see this board extension.
 extern unsigned rs_mp_count, rs_mp_id, rs_mp_requested;
 extern uint64_t rs_mp_slices, rs_mp_ipis, rs_mp_starts;
+extern uint32_t rs_tsc_credit;
 struct TagStatFlagHandle;
 void rs_mp_unplug(void);
 bool rs_mp_save(struct TagStatFlagHandle *);
@@ -26,7 +27,7 @@ uint32_t rs_mp_features(void);
 uint32_t rs_mp_online(void);
 bool rs_mp_msr(bool write);
 uint64_t rs_mp_tsc(void);
-void rs_mp_timestamp(void);
+void rs_mp_timestamp(bool with_aux);
 static inline bool rs_mp_mmio(uint32_t address)
 {
     return (address & 0xfffff000u) == RS_LAPIC_BASE || (address & 0xfffff000u) == RS_IOAPIC_BASE;

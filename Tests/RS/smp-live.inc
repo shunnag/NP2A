@@ -18,6 +18,10 @@
     mov eax, esi
     xor edx, edx
     wrmsr
+    mov ecx, 0xc0000103
+    lea eax, [esi+0x5a5a0000]
+    wrmsr
+    mov ecx, 0x175
     push esi
     lock bts dword ptr [0x26008], esi
 1:  cmp [0x26008], ebx
@@ -65,7 +69,11 @@ body:
 2:  in al, dx
     cmp al, 0x83
     jne bad
-1:  rdtsc
+1:  rdtscp
+    sub ecx, 0x5a5a0000
+    cmp ecx, esi
+    jne bad
+    mov ecx, 0x175
     mov ebp, eax
     push edx
     sub eax, [0x26300+esi*4]

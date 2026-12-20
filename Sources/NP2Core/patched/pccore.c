@@ -1918,6 +1918,9 @@ void pccore_exec(BOOL draw) {
 #if defined(USE_TSC)
     baseclk = pccore_tsc_clocks(CPU_BASECLOCK);
     CPU_MSR_TSC += baseclk;
+#if defined(NP2A_RS)
+    rs_tsc_credit = baseclk;
+#endif
 #endif
 #if defined(NP2A_RS)
     if (rs_mp_count == 1 || rs_mp_pic())
@@ -2003,6 +2006,9 @@ void pccore_exec(BOOL draw) {
 #endif
 #if defined(USE_TSC)
     CPU_MSR_TSC = CPU_MSR_TSC - baseclk + pccore_tsc_clocks(CPU_BASECLOCK);
+#if defined(NP2A_RS)
+    rs_tsc_credit = 0;
+#endif
 #endif
 #if defined(SUPPORT_HRTIMER)
     upd4990_hrtimer_count();

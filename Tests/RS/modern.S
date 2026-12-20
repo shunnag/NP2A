@@ -72,7 +72,9 @@ start:
     jne failed
 #endif
 
-#if defined(LAZY)
+#if defined(TIMESTAMPS)
+#include "timestamps.inc"
+#elif defined(LAZY)
     /* Simulate Linux setting TS between two SSE instructions. The #NM
        handler installs the owner's state before the original retries. */
     mov dword ptr [0x28038], 0x0008ff00

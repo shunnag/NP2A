@@ -45,7 +45,7 @@ static void identify(void)
         }
         break;
     case 0x80000000: a = 0x80000004; break;
-    case 0x80000001: c = RS_LZCNT; break;
+    case 0x80000001: c = RS_LZCNT; d = RS_RDTSCP; break;
     case 0x80000002: case 0x80000003: case 0x80000004: {
         char name[48] = RS_BRAND;
         if (np2cfg.cpu_brandstring_o[0]) {
@@ -236,13 +236,18 @@ void rs_extended(const RSOp *op)
         rs_rmw(op, sub);
         return;
     }
-    if (sub == 0x31 && rs_mp_count > 1) {
-        rs_mp_timestamp();
+    if (sub == 0x31) { rs_mp_timestamp(false); return; }
+    if (sub == 0x01) {
+        // Read the ModR/M byte just once. Other group 7 memory operands
+        // retain the board's system-register and page invalidation paths.
+        unsigned m = rs_octet();
+        if (m == 0xf9) { rs_mp_timestamp(true); return; }
+        unsigned group = (m >> 3) & 7;
+        if (m >= 0xc0 && group != 4 && group != 6) { EXCEPTION(UD_EXCEPTION, 0); }
+        insttable_G7[group](m);
         return;
     }
-    if ((sub == 0x30 || sub == 0x32) && rs_mp_count > 1 && (CPU_ECX == 0x1b || CPU_ECX == 0x10)) {
-        if (rs_mp_msr(sub == 0x30)) return;
-    }
+    if ((sub == 0x30 || sub == 0x32) && rs_mp_msr(sub == 0x30)) return;
     if (sub == 0x38) { map38(op); return; }
     if (sub == 0xa2) {
         identify();

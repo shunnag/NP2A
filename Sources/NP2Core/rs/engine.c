@@ -252,7 +252,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         return aliases(p, w, code, size) ? END : MORE;
     }
     if (k == RS_COUNTER) {
-        if (!rs_runtime.jit || rs_mp_count == 1 || CPU_REMCLOCK > CPU_BASECLOCK ||
+        if (!rs_runtime.jit || !rs_modern() || CPU_REMCLOCK > CPU_BASECLOCK ||
             ((CPU_CR4 & CPU_CR4_TSD) && CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL)))
             return ASSIST;
         // rs_mp_tsc() includes retired blocks, but not the clocks held

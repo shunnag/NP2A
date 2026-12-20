@@ -14,9 +14,20 @@
 #include <i386c/ia32/interface.h>
 #include <pccore.h>
 #include <stdio.h>
+#if defined(SUPPORT_GAMEPORT)
+#include <limits.h>
+extern int gameport_tsccounter;
+#endif
 
 unsigned rs_mp_id, rs_mp_count = 1, rs_mp_requested = 1;
 uint64_t rs_mp_slices, rs_mp_ipis, rs_mp_starts;
+uint32_t rs_tsc_credit;
+
+// The upstream save record reserves 32 64-bit slots for per-CPU MSRs.
+// Use the last one for the OS-written AUX value, including on the BSP.
+enum { AUX_SLOT = 31 };
+_Static_assert(sizeof(I386MSR_REG) <= AUX_SLOT * sizeof(uint64_t) &&
+               sizeof(i386msr.regs) >= (AUX_SLOT + 1) * sizeof(uint64_t), "review AUX slot");
 enum { QUANTUM = RS_QUANTUM, MP_ROM = 0xfbe00 };
 
 typedef struct {
@@ -54,9 +65,9 @@ static bool runnable(unsigned id)
 uint32_t rs_mp_features(void)
 {
     uint32_t features = i386cpuid.cpu_feature & CPU_FEATURES_ALL;
-    if (rs_modern()) features |= CPU_FEATURE_PSE | CPU_FEATURE_PGE;
+    if (rs_modern()) features |= CPU_FEATURE_PSE | CPU_FEATURE_PGE | CPU_FEATURE_MSR;
     if (rs_mp_count > 1) {
-        features |= CPU_FEATURE_APIC | CPU_FEATURE_MSR | CPU_FEATURE_HTT;
+        features |= CPU_FEATURE_APIC | CPU_FEATURE_HTT;
         if (!(bus.cpu[rs_mp_id].base & RS_APIC_ENABLE)) features &= ~CPU_FEATURE_APIC;
     }
     return features;
@@ -79,6 +90,7 @@ void rs_mp_shutdown_reset(void)
     memset(slot, 0, sizeof(slot));
     previous_mask = CPU_ADRSMASK;
     elapsed = 0;
+    rs_tsc_credit = 0;
     rs_mp_tlb_clear();
 }
 
@@ -104,31 +116,58 @@ void rs_mp_reset(void)
                 rs_mp_requested, rs_mp_count, rs_modern(), !!(pccore.rom & PCROM_BIOS));
 }
 
-uint64_t rs_mp_tsc(void)
+static uint64_t single_timestamp(void)
 {
-    return clock_now() + slot[rs_mp_id].tsc_bias;
+    // I/O can shorten a slice without immediately reconciling the
+    // provisional credit. Stepping outside pccore uses the ordinary
+    // end-of-slice TSC as its baseline.
+    uint32_t prepaid = rs_tsc_credit ? rs_tsc_credit : (uint32_t)CPU_BASECLOCK;
+    return CPU_MSR_TSC - prepaid + ((int64_t)CPU_BASECLOCK - CPU_REMCLOCK);
 }
 
-void rs_mp_timestamp(void)
+uint64_t rs_mp_tsc(void)
+{
+#if defined(SUPPORT_GAMEPORT)
+    if (gameport_tsccounter < INT_MAX) ++gameport_tsccounter;
+#endif
+    return rs_mp_count == 1 ? single_timestamp() : clock_now() + slot[rs_mp_id].tsc_bias;
+}
+
+void rs_mp_timestamp(bool with_aux)
 {
     if ((CPU_CR4 & CPU_CR4_TSD) && CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL))
         EXCEPTION(GP_EXCEPTION, 0);
     uint64_t value = rs_mp_tsc();
     CPU_EAX = (uint32_t)value;
     CPU_EDX = (uint32_t)(value >> 32);
+    if (with_aux) CPU_ECX = (uint32_t)i386msr.regs[AUX_SLOT];
     CPU_WORKCLOCK(12);
 }
 
 bool rs_mp_msr(bool write)
 {
     RSLocal *c = &bus.cpu[rs_mp_id];
-    if ((CPU_ECX != 0x1b && CPU_ECX != 0x10) || rs_mp_count < 2) return false;
+    if (CPU_ECX != 0xc0000103 && CPU_ECX != 0x10 &&
+        (CPU_ECX != 0x1b || rs_mp_count < 2)) return false;
     if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL)) { EXCEPTION(GP_EXCEPTION, 0); }
+    if (CPU_ECX == 0xc0000103) {
+        if (write) {
+            if (CPU_EDX) EXCEPTION(GP_EXCEPTION, 0);
+            i386msr.regs[AUX_SLOT] = CPU_EAX;
+        } else {
+            CPU_EAX = (uint32_t)i386msr.regs[AUX_SLOT];
+            CPU_EDX = 0;
+        }
+        CPU_WORKCLOCK(12);
+        return true;
+    }
     if (CPU_ECX == 0x10) {
         if (write) {
-            slot[rs_mp_id].tsc_bias = ((uint64_t)CPU_EDX << 32 | CPU_EAX) - clock_now();
+            uint64_t value = (uint64_t)CPU_EDX << 32 | CPU_EAX;
+            if (rs_mp_count == 1) CPU_MSR_TSC += value - single_timestamp();
+            else slot[rs_mp_id].tsc_bias = value - clock_now();
             CPU_WORKCLOCK(12);
-        } else rs_mp_timestamp();
+        } else rs_mp_timestamp(false);
         return true;
     }
     CPU_WORKCLOCK(12);
