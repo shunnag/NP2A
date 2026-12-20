@@ -4,6 +4,7 @@ No checkout, worktree update, branch change, or write to the repository index.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -29,6 +30,8 @@ PARTS = {
             "trace.c trace.h packed.c shadow.c rs_page.h", "translate regions simd", "packed.c"),
 }
 CHOICES = (*FIXES, *PARTS, "core", "settings", "full")
+TARGETS = {name: {name} for name in CHOICES}
+TARGETS.update(modules={"floating", "apic", "boost"}, fixes=set(FIXES))
 PATCHED = "Sources/NP2Core/patched"
 LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
 INDEX = "Patches/NP2kai/README.md"
@@ -211,12 +214,53 @@ def export(parts, work):
     return patch
 
 
+def bundle(folder):
+    # The alternatives overlap. Each diff starts at BASE. Do not
+    # apply the files consecutively as if they were a patch queue.
+    files = {}
+    source = None
+    for label, parts in TARGETS.items():
+        with tempfile.TemporaryDirectory(prefix="np2a-rs-export-") as tmp:
+            patch = export(parts, Path(tmp).resolve())
+        tip = patch.split(b"\n", 3)[2].split()[-1].decode()
+        require(source is None or tip == source, "HEAD changed while preparing exports")
+        source = tip
+        files[label + ".patch"] = patch
+    files["README.txt"] = (
+        f"NP2A-RS\nBase    {BASE}\nSource  {source}\n\n"
+        "各パッチは同じ基点から適用します。連続適用はできません。\n"
+        "すべてを適用する場合は full.patch だけを使用します。\n"
+        "複数の変更を選ぶ場合は Scripts/export-rs の --component を繰り返します。\n\n"
+        "本流向けの独立した修正    fixes.patch\n  " + "  ".join(FIXES) + "\n"
+        "研究モジュールの一式      modules.patch\n  " + "  ".join(PARTS) + "\n"
+        "CPUを選択できるパッケージ  core.patch\n"
+        "CPUとMac版の設定画面      settings.patch\n"
+        "実験版のツリー全体        full.patch\n\n"
+        "確認例\n  shasum -a 256 -c SHA256SUMS\n"
+        "適用手順は上記 Source の Docs/RS/port.md を参照してください。\n"
+    ).encode()
+    files["SHA256SUMS"] = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+                                  for name, data in files.items()).encode()
+    folder.mkdir(parents=True, exist_ok=False)
+    for name, data in files.items():
+        with (folder / name).open("xb") as out:
+            out.write(data)
+    print(f"Exported {len(TARGETS)} alternatives from {source} to {folder}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--component", action="append", choices=CHOICES, required=True,
+    choice = parser.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--bundle", type=Path, help="write all verified alternatives to a NEW directory")
+    choice.add_argument("--component", action="append", choices=CHOICES,
                         help="repeat to combine. floating includes jit, jit includes host and isa, settings includes core")
     parser.add_argument("--output", type=Path, help="write a NEW patch file (default: stdout)")
     args = parser.parse_args()
+    if args.bundle:
+        if args.output or args.bundle.exists():
+            parser.error("--bundle requires a new directory and cannot be combined with --output")
+        bundle(args.bundle)
+        return
     with tempfile.TemporaryDirectory(prefix="np2a-rs-export-") as tmp:
         data = export(set(args.component), Path(tmp).resolve())
     if args.output:

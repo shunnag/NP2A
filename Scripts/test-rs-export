@@ -48,17 +48,16 @@ def test_build(tree, label):
         if out:
             print("   ", out[-1][:200], flush=True)
 
-    if label == "modules":
-        for script in ("isa", "apic", "workers", "host", "boost"):
-            verify("Scripts/test-rs-" + script)
-        verify("Scripts/test-rs-ordering", "20000")
-        verify("Scripts/test-rs-translate", "--sanitize", "25000")
-        verify("Scripts/test-rs-regions", "--sanitize", "32768")
-        verify("Scripts/test-rs-simd", "256")
-        if shutil.which("qemu-system-i386"):
-            verify("Scripts/test-rs-floating", "--qemu", "256")
-        else:
-            verify("Scripts/test-rs-floating", "256")
+    if label == "modules" or label in X["PARTS"]:
+        # Test the minimal archive as well as the combination. Building
+        # everything together can conceal a missing header or fixture.
+        options = {"ordering": ["20000"], "translate": ["--sanitize", "25000"],
+                   "regions": ["--sanitize", "32768"], "simd": ["256"],
+                   "floating": ["--qemu", "256"] if shutil.which("qemu-system-i386") else ["256"]}
+        names = X["PARTS"] if label == "modules" else [label]
+        for name in names:
+            for script in X["PARTS"][name][1].split():
+                verify("Scripts/test-rs-" + script, *options.get(script, []))
         return
     verify("Scripts/patch-upstream", "--check")
     if label == "ide-byte":
@@ -96,9 +95,7 @@ def main():
     parser.add_argument("--build", action="append", choices=("modules", "fixes", "isolated", "core", "settings", "all"),
                         help="also run tests or compile selected exports in fresh archives")
     args = parser.parse_args()
-    targets = {name: {name} for name in X["CHOICES"]}
-    targets.update(modules={"floating", "apic", "boost"}, fixes=set(X["FIXES"]))
-    for label, parts in targets.items():
+    for label, parts in X["TARGETS"].items():
         with tempfile.TemporaryDirectory(prefix="np2a-rs-transfer-") as tmp:
             work = Path(tmp).resolve()
             patch = X["export"](parts, work)
@@ -115,9 +112,10 @@ def main():
             if label in X["FIXES"] or label == "fixes":
                 require(b"NP2A_RS" not in patch and b"rs_mp_" not in patch, "Coupled to RS: " + label)
             print(f"{label:12} {len(paths):3} paths, {len(patch):7} bytes, replay OK", flush=True)
-            group = "isolated" if label in X["FIXES"] else label
-            if args.build and group in ("modules", "isolated", "fixes", "core", "settings") and (
-                    "all" in args.build or group in args.build):
+            group = ("isolated" if label in X["FIXES"] else "modules" if label in X["PARTS"] else label)
+            if label == "full":
+                continue  # Git tree identity is verified by the exporter.
+            if args.build and ("all" in args.build or group in args.build):
                 test_build(unpack(work, patch), label)
 
 
