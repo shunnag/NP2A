@@ -2,10 +2,55 @@
 // Differential test. The oracle walks each IR instruction including
 // internal branches. It does not use the flag liveness or Arm emitter.
 #include "chain.h"
+#include "cache.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+RSBlock rs_blocks[RS_ENTRIES], rs_victims[RS_VICTIMS];
+
+static void collisions(void)
+{
+    const uint8_t code[] = {0xb8,0x2a,0,0,0}, modified[] = {0xb8,0x2b,0,0,0};
+    uint32_t a = 0x1234, b = a ^ 0x1001;
+    RSBlock *hot = rs_slot(a);
+    assert(hot == rs_slot(b) && rs_victim(a) != rs_victim(b));
+    hot->tag = a;
+    rs_decode_block(hot, code, sizeof(code), 3);
+    hot->heat = 7;
+    assert(!rs_recover(hot, code, sizeof(code), b, 3));
+    hot->tag = b;
+    rs_decode_block(hot, modified, sizeof(modified), 3);
+    hot->heat = 6;
+    assert(!rs_recover(hot, modified, sizeof(modified), a, 3));
+    assert(!rs_recover(hot, code, sizeof(code)-1, a, 3));
+    assert(!rs_recover(hot, code, sizeof(code), a, 0));
+    assert(rs_recover(hot, code, sizeof(code), a, 3));
+    assert(hot->tag == a && hot->heat == 7 && hot->op[0].imm == 42);
+    assert(!rs_recover(hot, modified, sizeof(modified), a, 3));
+    assert(rs_recover(hot, modified, sizeof(modified), b, 3));
+    assert(hot->tag == b && hot->heat == 6 && hot->op[0].imm == 43);
+
+    // Both hashes collide. Neither half of a swap can be overwritten
+    // before the other is copied.
+    uint32_t c = 0;
+    for (unsigned i = 1; i < 65536; ++i) {
+        c = b ^ (i << 12) ^ (i & 4095);
+        if (rs_victim(b) == rs_victim(c)) break;
+    }
+    assert(hot == rs_slot(c) && rs_victim(b) == rs_victim(c));
+    assert(!rs_recover(hot, code, sizeof(code), c, 3));
+    hot->tag = c;
+    rs_decode_block(hot, code, sizeof(code), 3);
+    hot->heat = 8;
+    for (int i = 0; i < 64; ++i) {
+        assert(rs_recover(hot, modified, sizeof(modified), b, 3));
+        assert(hot->tag == b && hot->heat == 6 && hot->op[0].imm == 43);
+        assert(rs_recover(hot, code, sizeof(code), c, 3));
+        assert(hot->tag == c && hot->heat == 8 && hot->op[0].imm == 42);
+    }
+}
 
 static uint32_t seed = 0x21520001;
 static unsigned next(void)
@@ -523,6 +568,7 @@ static void flat_protected(void)
 
 int main(int argc, char **argv)
 {
+    collisions();
     unsigned count = 40000;
     bool hv = false;
     for (int i = 1; i < argc; i++) {

@@ -248,9 +248,11 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
 }
 
 RSBlock rs_blocks[RS_ENTRIES];
+RSBlock rs_victims[RS_VICTIMS];
 
 static void translate(RSBlock *block, const uint8_t *code, unsigned size, uint32_t key, unsigned mode)
 {
+    if (rs_recover(block, code, size, key, mode)) return;
     block->tag = key;
     rs_decode_block(block, code, size, mode);
     rs_runtime.decoded++;

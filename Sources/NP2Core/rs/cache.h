@@ -4,7 +4,8 @@
 #include "block.h"
 #include <string.h>
 
-enum { RS_ENTRIES = 4096 };
+enum { RS_ENTRIES = 4096, RS_VICTIM_BITS = 9, RS_VICTIMS = 1 << RS_VICTIM_BITS };
+extern RSBlock rs_victims[RS_VICTIMS];
 extern RSBlock rs_blocks[RS_ENTRIES];
 static inline RSBlock *rs_slot(uint32_t key)
 {
@@ -36,5 +37,36 @@ static inline bool rs_same(const RSBlock *b, const uint8_t *p)
     }
     return n && p[0] == b->original[0] && (n == 1 || p[1] == b->original[1]) &&
            (n != 3 || p[2] == b->original[2]);
+}
+
+// Leave the hot direct lookup and linked transfers alone. On a tag
+// collision only, give a warm block a second home with an independent
+// hash. A miss on the current tag (modified bytes, short fetch or new
+// mode) always goes through the decoder. Never keep guest pointers.
+static inline RSBlock *rs_victim(uint32_t key)
+{
+    return &rs_victims[(key * 2654435769u) >> (32 - RS_VICTIM_BITS)];
+}
+
+static inline bool rs_recover(RSBlock *slot, const uint8_t *code, unsigned size,
+                              uint32_t key, unsigned mode)
+{
+    if (slot->tag == key) return false;
+    RSBlock *in = rs_victim(key), *out = rs_victim(slot->tag);
+    if (in->tag == key && in->mode == mode && in->count &&
+        in->size <= size && rs_same(in, code)) {
+        if (in == out) {
+            RSBlock tmp = *in;
+            *out = *slot;
+            *slot = tmp;
+        } else {
+            if (slot->heat) *out = *slot;
+            *slot = *in;
+        }
+        // rs_native still requires a matching code arena generation.
+        return true;
+    }
+    if (slot->heat) *out = *slot;
+    return false;
 }
 #endif
