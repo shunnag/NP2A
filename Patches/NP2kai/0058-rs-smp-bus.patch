@@ -1,0 +1,279 @@
+Subject: ia32: provide PC-9821 bus and CPU context handoffs for RS SMP
+Upstream-Status: port-specific
+
+What: Let RS see aligned xAPIC MMIO dwords, IRQ lines, reset and the
+current event quantum. Bank both TLBs by CPU and invalidate sequential
+fetch on a switch. Deliver local vectors under the normal fault guard.
+
+Why: Do not duplicate RAM, devices, DMA service or elapsed machine time
+when executing additional guest processors. A single CPU and builds
+without RS retain the original interrupt path. All entries are optional.
+
+--- a/pccore.c
++++ b/pccore.c
+@@ -12,8 +12,11 @@
+ #include <soundmng.h>
+ #include <sysmng.h>
+ #include <timemng.h>
+ #include <cpucore.h>
++#if defined(NP2A_RS)
++#include <rs_mp.h>
++#endif
+ #include <pccore.h>
+ #include <io/iocore.h>
+ #include <io/gdc_sub.h>
+ #include <cbus/cbuscore.h>
+@@ -1384,8 +1387,11 @@
+ 
+   pal_change(1);
+ 
+   bios_initialize();
++#if defined(NP2A_RS)
++  rs_mp_reset();
++#endif
+ 
+   CS_BASE = 0xf0000;
+   CPU_CS = 0xf000;
+   CPU_IP = 0xfff0;
+@@ -1895,11 +1901,17 @@
+   while (pcstat.screendispflag) {
+ #if defined(TRACE)
+     resetcnt++;
+ #endif
++#if defined(NP2A_RS)
++    if (rs_mp_count > 1) rs_mp_limit();
++#endif
+ #if defined(USE_TSC)
+     CPU_MSR_TSC += CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
+     baseclk = CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
++#endif
++#if defined(NP2A_RS)
++    if (rs_mp_count == 1 || rs_mp_pic())
+ #endif
+     pic_irq();
+ #if defined(SUPPORT_IA32_HAXM)
+     if (CPU_RESETREQ &&
+@@ -1951,8 +1963,11 @@
+         np2haxcore.hltflag = 0;
+       }
+ #endif
+       CPU_SHUT();
++#if defined(NP2A_RS)
++      rs_mp_shutdown_reset();
++#endif
+     }
+ #if defined(SUPPORT_IA32_HAXM)
+     if (np2hax.enable) {
+       i386hax_vm_exec();
+@@ -1972,8 +1987,11 @@
+         CPU_STEPEXEC();
+       }
+ #endif
+     }
++#if defined(NP2A_RS)
++    if (rs_mp_count > 1) rs_mp_advance();
++#endif
+ #if defined(USE_TSC)
+     CPU_MSR_TSC = CPU_MSR_TSC - baseclk +
+                   CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
+ #endif
+--- a/i386c/ia32/interface.c
++++ b/i386c/ia32/interface.c
+@@ -38,8 +38,11 @@
+ #endif
+ 
+ 
+ #include <pccore.h>
++#if defined(NP2A_RS)
++#include <rs_mp.h>
++#endif
+ #include <io/iocore.h>
+ #include <mem/dmax86.h>
+ #include <bios/bios.h>
+ #include <sound/soundrom.h>
+@@ -164,8 +167,11 @@
+ ia32(void)
+ {
+ 	switch (sigsetjmp(exec_1step_jmpbuf, 1)) {
+ 	case 0:
++#if defined(NP2A_RS)
++		if (rs_mp_count > 1 && !rs_mp_enter()) return;
++#endif
+ 		break;
+ 
+ 	case 1:
+ 		VERBOSE(("ia32: return from exception"));
+@@ -178,8 +184,24 @@
+ 	default:
+ 		VERBOSE(("ia32: return from unknown cause"));
+ 		break;
+ 	}
++#if defined(NP2A_RS)
++	if (rs_mp_id) {
++		if (!CPU_TRAP) {
++			exec_allstep();
++		} else {
++			do {
++				exec_1step();
++				if (CPU_TRAP) {
++					CPU_DR6 |= CPU_DR6_BS;
++					INTERRUPT(1, INTR_TYPE_EXCEPTION);
++				}
++			} while (CPU_REMCLOCK > 0);
++		}
++		return;
++	}
++#endif
+ 	if (!CPU_TRAP && !dmac.working) {
+ 		exec_allstep();
+ 	}else if (!CPU_TRAP) {
+ 		do {
+--- a/i386c/ia32/paging.c
++++ b/i386c/ia32/paging.c
+@@ -265,9 +265,15 @@
+ 
+ typedef struct {
+ 	struct tlb_entry entry[NENTRY];
+ } tlb_t;
++#if defined(NP2A_RS)
++#include <rs_mp.h>
++static tlb_t rs_tlb[RS_CPUS][NTLB];
++#define tlb rs_tlb[rs_mp_id]
++#else
+ static tlb_t tlb[NTLB];
++#endif
+ 
+ #if IA32_MEMORY_FAST_PATH
+ #if defined(__GNUC__)
+ #define TLB_FAST_INLINE static __inline__ __attribute__((always_inline))
+@@ -1653,8 +1659,24 @@
+ 
+ /* 
+  * TLB
+  */
++#if defined(NP2A_RS)
++void rs_mp_tlb_select(void)
++{
++	tlb_update_access_flags();
++#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
++	codefetch_cache_invalidate();
++#endif
++}
++
++void rs_mp_tlb_clear(void)
++{
++	memset(rs_tlb, 0, sizeof(rs_tlb));
++	rs_mp_tlb_select();
++}
++#endif
++
+ void
+ tlb_init(void)
+ {
+ 	memset(tlb, 0, sizeof(tlb));
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -24,8 +24,11 @@
+ 
+ #ifndef NP2_MEMORY_ASM
+ 
+ #include	<cpucore.h>
++#if defined(NP2A_RS)
++#include <rs_mp.h>
++#endif
+ #include	<pccore.h>
+ #include	<io/iocore.h>
+ #include	<mem/memtram.h>
+ #include	<mem/memvram.h>
+@@ -1083,8 +1086,12 @@
+ 
+ }
+ 
+ static UINT32 MEMCALL memp_read32_slow(UINT32 address) {
++#if defined(NP2A_RS)
++	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK))
++		return rs_mp_read(address);
++#endif
+ 	UINT32 ret;
+ 
+ 	if ((address & 0x7fff) <= 0x8000 - 4) {			// non 32kb boundary
+ 		if (hma_plain(address)) return LOADINTELDWORD(mem + address);
+@@ -1556,8 +1563,14 @@
+ 
+ }
+ 
+ static void MEMCALL memp_write32_slow(UINT32 address, UINT32 value) {
++#if defined(NP2A_RS)
++	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK)) {
++		rs_mp_write(address, value);
++		return;
++	}
++#endif
+ 	if ((address & 0x7fff) <= 0x8000 - 4) {			// non 32kb boundary
+ 		if (hma_plain(address)) {
+ 			STOREINTELDWORD(mem + address, value);
+ 			return;
+@@ -2044,8 +2057,12 @@
+ 	}
+ }
+ 
+ UINT32 MEMCALL memp_read32(UINT32 address) {
++#if defined(NP2A_RS)
++	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK))
++		return rs_mp_read(address);
++#endif
+ 
+ 	//UINT32	pos;
+ 	UINT32	ret;
+ 	
+@@ -2724,8 +2741,14 @@
+ 	}
+ }
+ 
+ void MEMCALL memp_write32(UINT32 address, UINT32 value) {
++#if defined(NP2A_RS)
++	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK)) {
++		rs_mp_write(address, value);
++		return;
++	}
++#endif
+ 
+ 	//UINT32	pos;
+ 	
+ #ifdef MEM_BDA_TRACEOUT
+--- a/io/pic.c
++++ b/io/pic.c
+@@ -1,6 +1,9 @@
+ #include	<compiler.h>
+ #include	<cpucore.h>
++#if defined(NP2A_RS)
++#include <rs_mp.h>
++#endif
+ #include	<pccore.h>
+ #include	<io/iocore.h>
+ 
+ #if defined(SUPPORT_IA32_HAXM)
+@@ -226,8 +229,11 @@
+ 	pic_leave_criticalsection();
+ }
+ 
+ void pic_setirq(REG8 irq) {
++#if defined(NP2A_RS)
++	if (rs_mp_count > 1) rs_mp_line(irq, 1);
++#endif
+ 
+ 	PICITEM	pi;
+ 	REG8	bit;
+ 	
+@@ -264,8 +270,11 @@
+ 	pic_leave_criticalsection();
+ }
+ 
+ void pic_resetirq(REG8 irq) {
++#if defined(NP2A_RS)
++	if (rs_mp_count > 1) rs_mp_line(irq, 0);
++#endif
+ 
+ 	PICITEM		pi;
+ 	
+ 	pic_enter_criticalsection();

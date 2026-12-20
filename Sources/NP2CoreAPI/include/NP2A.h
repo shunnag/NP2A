@@ -1094,11 +1094,20 @@ typedef struct np2a_rs_status {
 	/** Cumulative since machine creation, including across switches. */
 	uint64_t decoded, scalar, assists, boundary, compiled;
 	uint64_t runs, iterations, memory_runs, rejected, virtual_runs, virtual_errors, virtual_memory_runs;
+	/** Multiprocessor counters since reset. See rs_processors below. */
+	uint32_t requested_cpus, processors, online_mask;
+	uint64_t starts, slices, ipis;
 } np2a_rs_status;
 
 /** Both return NP2A_ERROR_STATE for an inactive or non-RS core. */
 NP2A_API np2a_result np2a_rs_select(np2a_rs_backend mode);
 NP2A_API np2a_result np2a_rs_get_status(np2a_rs_status *out);
+
+/** Request 1, 2, 4 or 8 processors at next reset. Multiple processors
+ * require the RS (IA-32) preset and simulated BIOS. Check processors
+ * after reset and online_mask after the guest has started the APs.
+ * Processor zero, the bootstrap processor, is always online. */
+NP2A_API np2a_result np2a_rs_processors(uint32_t count);
 
 #ifdef __cplusplus
 }

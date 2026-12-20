@@ -25,6 +25,9 @@ static void trace_fmt_ex(const char *fmt, ...)
 #ifndef NP2_MEMORY_ASM
 
 #include	<cpucore.h>
+#if defined(NP2A_RS)
+#include <rs_mp.h>
+#endif
 #include	<pccore.h>
 #include	<io/iocore.h>
 #include	<mem/memtram.h>
@@ -1084,6 +1087,10 @@ static REG16 MEMCALL memp_read16_slow(UINT32 address) {
 }
 
 static UINT32 MEMCALL memp_read32_slow(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK))
+		return rs_mp_read(address);
+#endif
 	UINT32 ret;
 
 	if ((address & 0x7fff) <= 0x8000 - 4) {			// non 32kb boundary
@@ -1557,6 +1564,12 @@ static void MEMCALL memp_write16_slow(UINT32 address, REG16 value) {
 }
 
 static void MEMCALL memp_write32_slow(UINT32 address, UINT32 value) {
+#if defined(NP2A_RS)
+	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK)) {
+		rs_mp_write(address, value);
+		return;
+	}
+#endif
 	if ((address & 0x7fff) <= 0x8000 - 4) {			// non 32kb boundary
 		if (hma_plain(address)) {
 			STOREINTELDWORD(mem + address, value);
@@ -2045,6 +2058,10 @@ REG16 MEMCALL memp_read16(UINT32 address) {
 }
 
 UINT32 MEMCALL memp_read32(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK))
+		return rs_mp_read(address);
+#endif
 
 	//UINT32	pos;
 	UINT32	ret;
@@ -2725,6 +2742,12 @@ void MEMCALL memp_write16(UINT32 address, REG16 value) {
 }
 
 void MEMCALL memp_write32(UINT32 address, UINT32 value) {
+#if defined(NP2A_RS)
+	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK)) {
+		rs_mp_write(address, value);
+		return;
+	}
+#endif
 
 	//UINT32	pos;
 	

@@ -99,6 +99,7 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.neirokit_version = np2a_neirokit_version,
 		.rs_select = np2a_rs_select,
 		.rs_get_status = np2a_rs_get_status,
+		.rs_processors = np2a_rs_processors,
 	};
 	return &api;
 }

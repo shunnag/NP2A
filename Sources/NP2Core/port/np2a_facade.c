@@ -10,6 +10,7 @@
 #include "np2a_port.h"
 #if defined(NP2A_RS)
 #include "../rs/runtime.h"
+#include "../rs/rs_mp.h"
 #endif
 
 #include <os/lock.h>
@@ -578,6 +579,19 @@ np2a_result np2a_rs_select(np2a_rs_backend mode)
 #endif
 }
 
+np2a_result np2a_rs_processors(uint32_t count)
+{
+#if defined(NP2A_RS)
+	if (!np2a_initialized) return NP2A_ERROR_STATE;
+	if (!rs_valid_count(count)) return NP2A_ERROR_INVALID_ARGUMENT;
+	rs_mp_requested = count;
+	return NP2A_OK;
+#else
+	(void)count;
+	return NP2A_ERROR_STATE;
+#endif
+}
+
 np2a_result np2a_rs_get_status(np2a_rs_status *out)
 {
 	if (!out) {
@@ -592,7 +606,9 @@ np2a_result np2a_rs_get_status(np2a_rs_status *out)
 			.decoded = s->decoded, .scalar = s->scalar, .assists = s->assists, .boundary = s->boundary,
 			.compiled = s->compiled, .runs = s->runs, .iterations = s->iterations,
 			.memory_runs = s->memory_runs, .rejected = s->rejected, .virtual_runs = s->virtual_runs,
-			.virtual_errors = s->virtual_errors, .virtual_memory_runs = s->virtual_memory_runs
+			.virtual_errors = s->virtual_errors, .virtual_memory_runs = s->virtual_memory_runs,
+			.requested_cpus = rs_mp_requested, .processors = rs_mp_count, .online_mask = rs_mp_online(),
+			.starts = rs_mp_starts, .slices = rs_mp_slices, .ipis = rs_mp_ipis
 		};
 		return NP2A_OK;
 	}

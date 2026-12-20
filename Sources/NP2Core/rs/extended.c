@@ -4,6 +4,7 @@
 // replace a split/device fetch by reading it twice.
 #include "machine.h"
 #include "bits.h"
+#include "rs_mp.h"
 #include <i386c/ia32/resolve.h>
 #include <pccore.h>
 
@@ -15,7 +16,7 @@ static void identify(void)
     switch (leaf) {
     case 0: {
         const char *vendor = np2cfg.cpu_vendor_o[0] ? i386cpuid.cpu_vendor : CPU_VENDOR_INTEL;
-        a = 7;
+        a = rs_mp_count > 1 ? 0x0b : 7;
         memcpy(&b, vendor, 4);
         memcpy(&d, vendor + 4, 4);
         memcpy(&c, vendor + 8, 4);
@@ -23,13 +24,25 @@ static void identify(void)
     }
     case 1:
         a = RS_MODEL_SIGNATURE;
-        d = i386cpuid.cpu_feature & CPU_FEATURES_ALL;
-        b = (1u << 16) | ((d & CPU_FEATURE_CLFSH) ? 8u << 8 : 0);
+        d = rs_mp_features();
+        b = (rs_mp_id << 24) | (rs_mp_count << 16) | ((d & CPU_FEATURE_CLFSH) ? 8u << 8 : 0);
         c = (i386cpuid.cpu_feature_ecx & CPU_FEATURES_ECX_ALL) | RS_MOVBE;
         break;
     case 2: a = 1; break;
     case 7:
         if (!sub) b = RS_BMI1 | RS_BMI2 | RS_ADX;
+        break;
+    case 0x0b: // One thread per core, one package.
+        if (rs_mp_count > 1) {
+            c = sub & 255;
+            d = rs_mp_id;
+            if (!sub) { b = 1; c |= 1u << 8; }
+            else if (sub == 1) {
+                a = __builtin_ctz(rs_mp_count);
+                b = rs_mp_count;
+                c |= 2u << 8;
+            }
+        }
         break;
     case 0x80000000: a = 0x80000004; break;
     case 0x80000001: c = RS_LZCNT; break;
@@ -219,6 +232,10 @@ void rs_extended(const RSOp *op)
 {
     if (op->opcode == 0xc4) { vex_or_les(op); return; }
     unsigned sub = byte();
+    if ((sub == 0x30 || sub == 0x32) && rs_mp_count > 1 && CPU_ECX == 0x1b) {
+        if (op->mode & RS_LOCK) { EXCEPTION(UD_EXCEPTION, 0); return; }
+        if (rs_mp_msr(sub == 0x30)) return;
+    }
     if (sub == 0x38) { map38(op); return; }
     if (sub == 0xa2) {
         if (op->mode & RS_LOCK) { EXCEPTION(UD_EXCEPTION, 0); return; }

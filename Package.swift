@@ -310,6 +310,7 @@ let patchedSources: Set<String> = [
     "i386c/ia32/paging.c",
     "io/gdc.c",
     "io/iocore.c",
+    "io/pic.c",
     "mem/memvram.c",
     "pccore.c",
     "sound/fmgen/fmgen_fmgen.cpp",
@@ -1019,7 +1020,7 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
             + (withSB16 ? sb16Sources.map(corePath) : [])
             + ["port"],
         publicHeadersPath: "include",
-        cSettings: coreCSettings(core) + entry + isolation + (rs ? [.define("NP2A_RS")] : []),
+        cSettings: coreCSettings(core) + entry + isolation + (rs ? [.define("NP2A_RS"), .headerSearchPath("rs")] : []),
         cxxSettings: coreCXXSettings(core) + entryCXX + isolationCXX,
         linkerSettings: [
             .linkedFramework("CoreFoundation"),

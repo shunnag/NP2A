@@ -266,7 +266,13 @@ do { \
 typedef struct {
 	struct tlb_entry entry[NENTRY];
 } tlb_t;
+#if defined(NP2A_RS)
+#include <rs_mp.h>
+static tlb_t rs_tlb[RS_CPUS][NTLB];
+#define tlb rs_tlb[rs_mp_id]
+#else
 static tlb_t tlb[NTLB];
+#endif
 
 #if IA32_MEMORY_FAST_PATH
 #if defined(__GNUC__)
@@ -1654,6 +1660,22 @@ pf_exception:
 /* 
  * TLB
  */
+#if defined(NP2A_RS)
+void rs_mp_tlb_select(void)
+{
+	tlb_update_access_flags();
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
+	codefetch_cache_invalidate();
+#endif
+}
+
+void rs_mp_tlb_clear(void)
+{
+	memset(rs_tlb, 0, sizeof(rs_tlb));
+	rs_mp_tlb_select();
+}
+#endif
+
 void
 tlb_init(void)
 {

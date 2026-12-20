@@ -13,6 +13,9 @@
 #include <sysmng.h>
 #include <timemng.h>
 #include <cpucore.h>
+#if defined(NP2A_RS)
+#include <rs_mp.h>
+#endif
 #include <pccore.h>
 #include <io/iocore.h>
 #include <io/gdc_sub.h>
@@ -1385,6 +1388,9 @@ void pccore_reset(void) {
   pal_change(1);
 
   bios_initialize();
+#if defined(NP2A_RS)
+  rs_mp_reset();
+#endif
 
   CS_BASE = 0xf0000;
   CPU_CS = 0xf000;
@@ -1896,9 +1902,15 @@ void pccore_exec(BOOL draw) {
 #if defined(TRACE)
     resetcnt++;
 #endif
+#if defined(NP2A_RS)
+    if (rs_mp_count > 1) rs_mp_limit();
+#endif
 #if defined(USE_TSC)
     CPU_MSR_TSC += CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
     baseclk = CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
+#endif
+#if defined(NP2A_RS)
+    if (rs_mp_count == 1 || rs_mp_pic())
 #endif
     pic_irq();
 #if defined(SUPPORT_IA32_HAXM)
@@ -1952,6 +1964,9 @@ void pccore_exec(BOOL draw) {
       }
 #endif
       CPU_SHUT();
+#if defined(NP2A_RS)
+      rs_mp_shutdown_reset();
+#endif
     }
 #if defined(SUPPORT_IA32_HAXM)
     if (np2hax.enable) {
@@ -1973,6 +1988,9 @@ void pccore_exec(BOOL draw) {
       }
 #endif
     }
+#if defined(NP2A_RS)
+    if (rs_mp_count > 1) rs_mp_advance();
+#endif
 #if defined(USE_TSC)
     CPU_MSR_TSC = CPU_MSR_TSC - baseclk +
                   CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;

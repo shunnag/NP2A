@@ -3,6 +3,7 @@
 #include "machine.h"
 #include "real.h"
 #include "runtime.h"
+#include "rs_mp.h"
 #include "simd.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +43,7 @@ void rs_select(unsigned mode)
 void rs_start(void)
 {
     const char *mode = getenv("NP2A_RS_ENGINE");
+    rs_mp_requested = 1;
     rs_runtime = (RSRuntime){.diagnostics = getenv("NP2A_RS_STATS") != NULL};
     rs_select(mode && !strcmp(mode, "portable") ? RS_PORTABLE :
               mode && !strcmp(mode, "tso") ? RS_VM_TSO :
@@ -54,6 +56,9 @@ void rs_stop(void)
     if (vm) { rs_vm_destroy(vm); vm = NULL; }
     if (rs_runtime.diagnostics) {
         RSRuntime s = rs_runtime;
+        if (rs_mp_count > 1)
+            fprintf(stderr, "RS MP count=%u online=%u starts=%llu slices=%llu ipis=%llu\n",
+                    rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
         fprintf(stderr, "RS mode=%u jit=%d vm=%d tso=%d decoded=%llu scalar=%llu "
                 "assist=%llu boundary=%llu compiled=%llu runs=%llu iterations=%llu "
                 "memory=%llu rejected=%llu vm_runs=%llu vm_ram=%llu vm_errors=%llu simd=%llu links=%llu\n",
