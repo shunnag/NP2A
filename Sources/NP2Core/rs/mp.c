@@ -5,6 +5,8 @@
 // target, native frame, guest RAM borrow or partially completed LOCK.
 #include "machine.h"
 #include "rs_mp.h"
+#include "parallel.h"
+#include <io/iocore.h>
 #include "runtime.h"
 #include "bits.h"
 #include <statsave.h>
@@ -14,7 +16,7 @@
 
 unsigned rs_mp_id, rs_mp_count = 1, rs_mp_requested = 1;
 uint64_t rs_mp_slices, rs_mp_ipis, rs_mp_starts;
-enum { QUANTUM = 1024, MP_ROM = 0xfbe00 };
+enum { QUANTUM = RS_QUANTUM, MP_ROM = 0xfbe00 };
 
 typedef struct {
     I386STAT state;
@@ -70,6 +72,7 @@ void rs_mp_shutdown_reset(void)
 {
     rs_mp_id = 0;
     rs_fabric_init(&bus, rs_mp_count);
+    memset(rs_backedge, 0, sizeof(rs_backedge));
     memset(slot, 0, sizeof(slot));
     previous_mask = CPU_ADRSMASK;
     elapsed = 0;
@@ -172,10 +175,35 @@ bool rs_mp_enter(void)
     return true;
 }
 
+static bool batch(void)
+{
+    if (!rs_backedge[0] || dmac.working || CPU_REMCLOCK <= 0 || CPU_REMCLOCK > CPU_BASECLOCK)
+        return false;
+    I386STAT *cpu[RS_CPUS];
+    int32_t ahead[RS_CPUS];
+    for (unsigned i = 0; i < rs_mp_count; ++i) {
+        const RSLocal *c = &bus.cpu[i];
+        if (!rs_backedge[i] || c->state != RS_ONLINE || c->current || c->nmi) return false;
+        cpu[i] = i ? &slot[i].state : &CPU_STATSAVE;
+        ahead[i] = i ? slot[i].ahead : CPU_BASECLOCK - CPU_REMCLOCK;
+    }
+    // Do not cross a device deadline or move the 1024-clock interleave
+    // boundary visible outside a successful group.
+    int32_t span = CPU_BASECLOCK & ~(QUANTUM - 1);
+    if (span > 1024 * QUANTUM) span = 1024 * QUANTUM;
+    span = rs_batch(cpu, ahead, rs_mp_count, span);
+    if (!span) return false;
+    CPU_BASECLOCK = span;
+    CPU_REMCLOCK = span - ahead[0];
+    for (unsigned i = 1; i < rs_mp_count; ++i) slot[i].ahead = ahead[i];
+    return true;
+}
+
 void rs_mp_limit(void)
 {
     // An uniprocessor OS need not pay for empty time slices on parked APs.
     if (CPU_BASECLOCK <= QUANTUM) return;
+    if (CPU_BASECLOCK >= 4 * QUANTUM && batch()) return;
     for (unsigned i = 0; i < rs_mp_count; ++i) {
         const RSLocal *c = &bus.cpu[i];
         if (c->current || (i && (c->state == RS_STARTING ||

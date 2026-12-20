@@ -1,0 +1,282 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Coalesce only quanta in which the CPUs cannot observe each other.
+// Workers have a private register file and at most 128 bytes of ordinary
+// data. No worker may reenter the emulator, touch the code cache, access
+// the guest bus, take an exception or call into Hypervisor.framework.
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <dispatch/dispatch.h>
+#include <mach/mach_time.h>
+#endif
+#include "parallel.h"
+#include "cache.h"
+#include "runtime.h"
+#include "trace.h"
+#include <stdlib.h>
+
+const RSBlock *rs_backedge[RS_CPUS];
+enum { SCHED_AUTO, SCHED_SERIAL, SCHED_BATCH, SCHED_PARALLEL };
+enum { PRIVATE_BYTES = 128, TAILS = 256 };
+static unsigned policy;
+static RSBlock tails[TAILS];
+
+void rs_batch_start(void)
+{
+    const char *s = getenv("NP2A_RS_SMP");
+    policy = s && !strcmp(s, "serial") ? SCHED_SERIAL :
+             s && !strcmp(s, "batch") ? SCHED_BATCH :
+             s && !strcmp(s, "parallel") ? SCHED_PARALLEL : SCHED_AUTO;
+    memset(rs_backedge, 0, sizeof(rs_backedge));
+}
+
+typedef struct {
+    _Alignas(128) RSFrame frame;
+    uint8_t data[PRIVATE_BYTES];
+    const RSBlock *block;
+    RSNative run;
+    RSFlags flags;
+    uint32_t first, end;
+    bool measure;
+    uint64_t begin_time, end_time;
+} Job;
+
+// The preceding clock boundary may have split a loop in the middle.
+// Finish exactly that suffix on the same private copy, using our ordinary
+// lowerer. If it cannot lower the suffix or the branch exits, give up.
+static const RSBlock *suffix(const RSBlock *b, unsigned offset)
+{
+    unsigned start = 0;
+    for (unsigned i = 0; start < offset && i < b->plan.count; ++i) start += b->op[i].len;
+    if (start != offset) return NULL;
+    unsigned size = b->plan.size - offset;
+    const uint8_t *bytes = b->original + offset;
+    RSBlock *t = tails + ((b->tag + offset) & (TAILS - 1));
+    RSPlan *p = &t->plan;
+    if (p->native && p->generation == rs_host_generation() && p->size == size &&
+        t->size == size && rs_same(t, bytes)) return t;
+    rs_decode_block(t, bytes, size, b->mode);
+    RSCode code;
+    if (t->size != size || !rs_lower(t, &code) || p->size != size ||
+        p->loop || p->escape || p->real || p->video || p->cursor) return NULL;
+    p->native = rs_host_publish(code.words, code.bytes);
+    if (!p->native) return NULL;
+    p->generation = rs_host_generation();
+    rs_runtime.compiled++;
+    return t;
+}
+
+static bool windows(Job *j, const RSBlock *b, const I386STAT *s, bool tail)
+{
+    const RSPlan *p = &b->plan;
+    if (!p->nmem) return true;
+    if (!tail && !p->promoted) return false;
+    uint32_t low = UINT32_MAX, high = 0;
+    RSFrame *f = &j->frame;
+    for (unsigned i = 0; i < p->nmem; ++i) {
+        const RSOp *o = b->op + p->memory[i];
+        // Restrict the first implementation to a flat, unpaged segment.
+        if (!(o->mode & RS_AS32) || o->seg >= CPU_SEGREG_NUM) return false;
+        const descriptor_t *d = &s->cpu_stat.sreg[o->seg];
+        unsigned flags = CPU_DESC_FLAG_WHOLEADR | CPU_DESC_FLAG_READABLE |
+                         (rs_stores(o) ? CPU_DESC_FLAG_WRITABLE : 0);
+        if (!SEG_IS_VALID(d) || (d->flag & flags) != flags || d->u.seg.segbase) return false;
+        uint32_t a = o->disp;
+        if (o->base < 8) a += f->r[o->base];
+        if (o->index < 8) a += f->r[o->index] << o->scale;
+        unsigned w = o->width;
+        if (w != rs_src_width(o) || a < CPU_PAGE_SIZE ||
+            a > CPU_MEMWRITEMAX - CPU_PAGE_SIZE - w ||
+            (a & CPU_PAGE_MASK) > CPU_PAGE_SIZE - w) return false;
+        if (low > a) low = a;
+        if (high < a + w) high = a + w;
+        f->window[i].first = a;
+    }
+    if (tail) {
+        if (low < j->first || high > j->end) return false;
+    } else {
+        if (high - low > PRIVATE_BYTES) return false;
+        j->first = low;
+        j->end = high;
+    }
+    for (unsigned i = 0; i < p->nmem; ++i)
+        f->window[i] = rs_window((uintptr_t)j->data - j->first, f->window[i].first, 0);
+    return true;
+}
+
+static void inputs(Job *j)
+{
+    j->frame.carry = j->flags.low & RS_CF;
+    j->frame.zero_value = !(j->flags.low & RS_ZF);
+}
+
+#if defined(__clang__)
+__attribute__((no_sanitize("function")))
+#endif
+static bool prepare(Job *j, const I386STAT *s, const RSBlock *b, int32_t budget)
+{
+    const CPU_STAT *c = &s->cpu_stat;
+    if (!b || budget < RS_QUANTUM || !c->protected_mode || c->paging || c->vm86 ||
+        c->resetreq || c->hlt || c->bp || c->bp_ev || c->trap || c->nerror ||
+        (s->cpu_regs.eflags.d & (T_FLAG | I_FLAG)) ||
+        !s->cpu_inst_default.op_32 || !s->cpu_inst_default.as_32) return false;
+    const RSPlan *p = &b->plan;
+    const descriptor_t *cs = &c->sreg[CPU_CS_INDEX];
+    uint32_t pc = s->cpu_regs.eip.d, off = pc - b->tag;
+    if (b->mode != (RS_OP32 | RS_AS32) || !p->native || !p->loop || p->real ||
+        p->cursor || p->escape || p->video || p->generation != rs_host_generation() ||
+        (p->bank && p->bank != 16) || off >= p->size || !SEG_IS_VALID(cs) || cs->u.seg.segbase ||
+        b->tag > CPU_MEMWRITEMAX - b->size || cs->u.seg.limit < b->tag + b->size - 1 ||
+        (b->tag & CPU_PAGE_MASK) + b->size > CPU_PAGE_SIZE || !rs_same(b, mem + b->tag)) return false;
+    j->block = b;
+    j->run = p->native;
+    j->first = j->end = 0;
+    j->flags = (RSFlags){s->cpu_regs.eflags.b.l, c->ovflag};
+    RSFrame *f = &j->frame;
+    f->budget = budget;
+    f->waits = 0;
+    memcpy(f->r, s->cpu_regs.reg, sizeof(f->r));
+    if (p->bank) {
+        uint32_t need = CPU_FEATURE_MMX | CPU_FEATURE_SSE | CPU_FEATURE_SSE2;
+        if ((i386cpuid.cpu_feature & need) != need || (s->cpu_sysregs.cr0 & (CPU_CR0_TS | CPU_CR0_EM))) return false;
+        memcpy(f->vectors, s->fpu_stat.xmm_reg, sizeof(f->vectors));
+    }
+    if (!windows(j, b, s, false)) return false;
+    if (p->nmem) memcpy(j->data, mem + j->first, j->end - j->first);
+    if (off) {
+        const RSBlock *t = suffix(b, off);
+        if (!t || !windows(j, t, s, true) || f->budget < t->plan.minimum) return false;
+        inputs(j);
+        t->plan.native(f);
+        if (f->taken != RS_TAKEN || f->iterations != 1 || f->budget < p->minimum) return false;
+        j->flags = rs_trace_flags(t, f, j->flags);
+        if (t->plan.nmem && !windows(j, b, s, true)) return false;
+    }
+    inputs(j);
+    return true;
+}
+
+#if defined(__clang__)
+__attribute__((no_sanitize("function")))
+#endif
+static void run_job(void *context, size_t i)
+{
+    Job *j = (Job *)context + i;
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (j->measure) j->begin_time = mach_absolute_time();
+#endif
+    j->run(&j->frame);
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (j->measure) j->end_time = mach_absolute_time();
+#endif
+}
+
+static void run_jobs(Job *jobs, unsigned n, int32_t window)
+{
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (policy == SCHED_PARALLEL || (policy == SCHED_AUTO && window >= 65536)) {
+        bool measure = rs_runtime.diagnostics && rs_runtime.parallel < 64 && rs_runtime.peak < n;
+        for (unsigned i = 0; i < n; ++i) jobs[i].measure = measure;
+        dispatch_apply_f(n, DISPATCH_APPLY_AUTO, jobs, run_job);
+        rs_runtime.parallel++;
+        if (measure) {
+            for (unsigned i = 0; i < n; ++i) {
+                unsigned active = 0;
+                for (unsigned k = 0; k < n; ++k)
+                    active += jobs[k].begin_time <= jobs[i].begin_time && jobs[k].end_time > jobs[i].begin_time;
+                if (active > rs_runtime.peak) rs_runtime.peak = active;
+            }
+        }
+        return;
+    }
+#endif
+    for (unsigned i = 0; i < n; ++i) {
+        jobs[i].measure = false;
+        run_job(jobs, i);
+    }
+}
+
+static void commit(const Job *j, I386STAT *s)
+{
+    const RSBlock *b = j->block;
+    const RSPlan *p = &b->plan;
+    const RSOp *last = &b->op[p->count - 1];
+    const RSFrame *f = &j->frame;
+    RSFlags flags = rs_trace_flags(b, f, j->flags);
+    memcpy(s->cpu_regs.reg, f->r, sizeof(f->r));
+    s->cpu_regs.eflags.b.l = (uint8_t)flags.low;
+    s->cpu_stat.ovflag = flags.ov;
+    s->cpu_regs.eip.d = b->tag;
+    s->cpu_regs.prev_eip.d = b->tag + p->size - last->len;
+    s->cpu_inst.op_32 = !!(last->mode & RS_OP32);
+    s->cpu_inst.as_32 = !!(last->mode & RS_AS32);
+    s->cpu_inst.rep_used = last->rep;
+    s->cpu_inst.seg_used = !!(last->mode & RS_OVERRIDE);
+    s->cpu_inst.seg_base = last->seg != RS_NO_SEG ? last->seg : s->cpu_inst_default.seg_base;
+    if (p->bank) memcpy(s->fpu_stat.xmm_reg, f->vectors, sizeof(f->vectors));
+    for (unsigned i = 0; i < p->nmem; ++i) {
+        const RSOp *op = b->op + p->memory[i];
+        if (rs_stores(op)) {
+            uint32_t a = f->window[i].first;
+            memcpy(mem + a, j->data + (a - j->first), op->width);
+        }
+    }
+    rs_runtime.runs++;
+    rs_runtime.iterations += f->iterations;
+    rs_runtime.memory_runs += !!p->nmem;
+    rs_runtime.simd_runs += !!p->bank;
+}
+
+static int32_t attempt(I386STAT *cpu[], int32_t ahead[], unsigned n, int32_t window, bool retry)
+{
+    if (policy == SCHED_SERIAL || !rs_runtime.jit || rs_runtime.vm ||
+        n < 2 || n > RS_CPUS || window < 4 * RS_QUANTUM || (CPU_ADRSMASK & 0xfffff) != 0xfffff) return 0;
+    Job jobs[RS_CPUS];
+    uint32_t generation = rs_host_generation();
+    for (unsigned i = 0; i < n; ++i) {
+        if (ahead[i] < 0 || !prepare(&jobs[i], cpu[i], rs_backedge[i], window - ahead[i]) ||
+            generation != rs_host_generation()) return 0;
+    }
+    // Reject even read/read overlaps. A successful transaction is equivalent
+    // in any CPU order. Every byte of every instruction stays immutable.
+    for (unsigned i = 0; i < n; ++i) {
+        const Job *j = &jobs[i];
+        if (!j->end) continue;
+        for (unsigned k = 0; k < n; ++k) {
+            const RSBlock *b = jobs[k].block;
+            if ((j->first < b->tag + b->size && b->tag < j->end) ||
+                (i != k && j->first < jobs[k].end && jobs[k].first < j->end)) {
+                rs_runtime.conflicts++;
+                return 0;
+            }
+        }
+    }
+    run_jobs(jobs, n, window);
+    int32_t first_exit = window + 1;
+    for (unsigned i = 0; i < n; ++i) {
+        const RSFrame *f = &jobs[i].frame;
+        if (!f->iterations) return 0;
+        if (f->taken != RS_TAKEN || f->budget >= RS_QUANTUM) {
+            int32_t spent = window - f->budget;
+            if (spent > window) spent = window;
+            if (spent < first_exit) first_exit = spent;
+        }
+    }
+    if (first_exit <= window) {
+        // A job finished before the deadline. Retry once, with a common
+        // boundary preceding the exit, to avoid quadratic replay of its tail.
+        int32_t shorter = (first_exit - 1) & ~(RS_QUANTUM - 1);
+        return retry ? attempt(cpu, ahead, n, shorter, false) : 0;
+    }
+    // The last fraction of a quantum runs on the original scheduler.
+    for (unsigned i = 0; i < n; ++i) {
+        commit(&jobs[i], cpu[i]);
+        ahead[i] = window - jobs[i].frame.budget;
+    }
+    rs_runtime.batches++;
+    rs_runtime.jobs += n;
+    return window;
+}
+
+int32_t rs_batch(I386STAT *cpu[], int32_t ahead[], unsigned n, int32_t window)
+{
+    return attempt(cpu, ahead, n, window, true);
+}

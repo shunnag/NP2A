@@ -4,6 +4,7 @@
 #include "real.h"
 #include "runtime.h"
 #include "rs_mp.h"
+#include "parallel.h"
 #include "simd.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +44,7 @@ void rs_select(unsigned mode)
 void rs_start(void)
 {
     const char *mode = getenv("NP2A_RS_ENGINE");
+    rs_batch_start();
     rs_runtime = (RSRuntime){.diagnostics = getenv("NP2A_RS_STATS") != NULL};
     rs_select(mode && !strcmp(mode, "portable") ? RS_PORTABLE :
               mode && !strcmp(mode, "tso") ? RS_VM_TSO :
@@ -58,6 +60,9 @@ void rs_stop(void)
         if (rs_mp_count > 1)
             fprintf(stderr, "RS MP count=%u online=%u starts=%llu slices=%llu ipis=%llu\n",
                     rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
+        if (s.batches || s.parallel || s.conflicts)
+            fprintf(stderr, "RS batches=%llu parallel=%llu jobs=%llu peak=%u conflicts=%llu\n",
+                    s.batches, s.parallel, s.jobs, s.peak, s.conflicts);
         fprintf(stderr, "RS mode=%u jit=%d vm=%d tso=%d decoded=%llu scalar=%llu "
                 "assist=%llu boundary=%llu compiled=%llu runs=%llu iterations=%llu "
                 "memory=%llu rejected=%llu vm_runs=%llu vm_ram=%llu vm_errors=%llu simd=%llu links=%llu\n",
@@ -264,6 +269,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
         CPU_EIP = state.taken ? target : next;
     }
     rs_set_context(last, last->kind != RS_CURSOR || last->src == RS_MEM);
+    if (rs_mp_count > 1 && p->loop && state.taken == RS_TAKEN) rs_backedge[rs_mp_id] = b;
     rs_runtime.runs++;
     rs_runtime.memory_runs += !!p->nmem;
     rs_runtime.simd_runs += !!p->bank;

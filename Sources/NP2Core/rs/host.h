@@ -12,8 +12,8 @@ typedef struct RSVirtual RSVirtual;
 
 enum { RS_HOST_MAX_CODE = 8192, RS_HOST_MAX_FRAME = 16384, RS_VM_FRAME_ADDRESS = 0xc000 };
 
-// A single serialized producer and consumer. Native pointers are valid only
-// in their generation. Reset/recycle is permitted only outside emitted code.
+// A single producer may lend published code to synchronous workers. All
+// calls must return before publishing more or recycling a generation.
 RSNative rs_host_publish(const uint32_t *words, size_t length);
 uint32_t rs_host_generation(void);
 bool rs_host_can_compile(void);
