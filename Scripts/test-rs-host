@@ -10,7 +10,9 @@ if [[ "${1:-}" == --no-tso ]]; then
     flags+=(-DNP2A_RS_NO_TSO)
     shift
 fi
-xcrun clang "${flags[@]}" -O3 -Wall -Wextra -Werror -Wno-unused-parameter \
-    -I"$src" Tests/RS/host.c "$src/host.c" "$src/virtual.c" -framework Hypervisor -o "$target/test"
+flags+=(-O3 -Wall -Wextra -Werror -Wno-unused-parameter -I"$src" -framework Hypervisor)
+xcrun clang "${flags[@]}" Tests/RS/host-options.c -o "$target/options"
+"$target/options"
+xcrun clang "${flags[@]}" Tests/RS/host.c "$src/host.c" "$src/virtual.c" -o "$target/test"
 codesign --force --sign - --options runtime --entitlements Tests/RS/host.entitlements "$target/test"
 "$target/test" "$@"
