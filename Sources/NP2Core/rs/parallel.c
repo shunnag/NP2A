@@ -328,9 +328,11 @@ static void run_job(void *context, size_t i)
 static bool run_jobs(Job *jobs, unsigned n, int32_t window)
 {
 #if defined(__APPLE__) && defined(__aarch64__)
-    // Small windows cost more to hand off than to run locally. For
-    // larger ones, reuse the helpers or fall back to the system queue.
-    if (policy == SCHED_PARALLEL || policy == SCHED_POOL || (policy == SCHED_AUTO && window >= 16384)) {
+    // A short, isolated job is cheaper to run locally. Consecutive
+    // groups can reuse awake helpers without paying that wake-up cost.
+    bool share = policy == SCHED_AUTO && (window >= 32 * RS_QUANTUM ||
+                 (window >= 4 * RS_QUANTUM && rs_workers_ready(n)));
+    if (policy == SCHED_PARALLEL || policy == SCHED_POOL || share) {
         bool measure = rs_runtime.diagnostics && rs_runtime.parallel < 64 && rs_runtime.peak < n;
         for (unsigned i = 0; i < n; ++i) jobs[i].measure = measure;
         if (policy == SCHED_PARALLEL || !rs_workers(n, jobs, run_job))

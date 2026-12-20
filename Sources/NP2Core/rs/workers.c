@@ -73,6 +73,17 @@ static void *helper(void *ptr)
     }
 }
 
+bool rs_workers_ready(unsigned count)
+{
+    if (count < 2 || count > RS_CPUS || created < count - 1) return false;
+    // Only a cost estimate. A helper may already have gone to sleep by
+    // the time we publish. The regular release and wake still apply.
+    unsigned awake = 1; // the submitting CPU
+    for (unsigned i = 0; i < count - 1; ++i)
+        awake += !(atomic_load_explicit(&helpers[i].state, memory_order_relaxed) & ASLEEP);
+    return awake * 2 > count;
+}
+
 static bool ensure(unsigned count)
 {
     if (count <= created) return true;
@@ -124,5 +135,6 @@ bool rs_workers(unsigned count, void *context, void (*run)(void *, size_t))
     (void)count; (void)context; (void)run;
     return false;
 }
+bool rs_workers_ready(unsigned count) { (void)count; return false; }
 void rs_workers_stop(void) {}
 #endif

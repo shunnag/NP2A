@@ -38,8 +38,10 @@ int main(void)
     assert(!rs_workers(0, NULL, run));
     assert(!rs_workers(1, NULL, run));
     assert(!rs_workers(9, NULL, run));
+    assert(!rs_workers_ready(0) && !rs_workers_ready(1) && !rs_workers_ready(9));
     unsigned total = 0;
     rs_workers_stop();
+    assert(!rs_workers_ready(2));
     for (uint32_t b = 0; b < 100000; ++b) {
         unsigned n = 2 + (b * 0x1234567u) % 7;
         Work w = {.start = b, .count = n};
@@ -53,7 +55,11 @@ int main(void)
             assert(w.data[i].value == answer(b ^ i, w.data[i].rounds));
         }
         total += n;
-        if (!(b % 4093)) rs_workers_stop();
+        (void)rs_workers_ready(n);
+        if (!(b % 4093)) {
+            rs_workers_stop();
+            assert(!rs_workers_ready(n));
+        }
         if (!(b % 127)) nanosleep(&(struct timespec){.tv_nsec=50000}, NULL);
     }
     rs_workers_stop();
