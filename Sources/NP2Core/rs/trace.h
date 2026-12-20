@@ -39,6 +39,7 @@ typedef struct {
 // bytes, CS limit and budget again on every entry.
 void rs_decode_block(RSBlock *, const uint8_t *, unsigned size, unsigned mode);
 bool rs_lower(RSBlock *, RSCode *);
+bool rs_native(RSBlock *, const uint8_t *code, uint32_t pc);
 static inline RSFlags rs_trace_flags(const RSBlock *b, const RSFrame *s, RSFlags f)
 {
     if (b->plan.writer) {

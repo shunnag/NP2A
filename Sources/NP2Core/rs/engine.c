@@ -2,7 +2,8 @@
 // PC-9821 execution engine. All external state stays in the existing
 // machine's architectural register file, including at fault boundaries.
 #include "machine.h"
-#include "block.h"
+#include "trace.h"
+#include "runtime.h"
 
 sigjmp_buf exec_1step_jmpbuf;
 
@@ -130,22 +131,9 @@ static RSBlock cache[4096];
 
 static void translate(RSBlock *block, const uint8_t *code, unsigned size, uint32_t key, unsigned mode)
 {
-    unsigned count = 0, bytes = 0;
-    if (size > RS_MAX_BYTES) size = RS_MAX_BYTES;
-    while (bytes < size && count < RS_MAX_OPS) {
-        RSOp *op = &block->op[count];
-        unsigned n = rs_decode(op, code + bytes, size - bytes, mode);
-        if (!n) break;
-        count++;
-        bytes += n;
-        if (op->kind >= RS_CALL) break;
-    }
     block->tag = key;
-    block->mode = mode;
-    block->size = bytes;
-    block->count = count;
-    block->heat = 0;
-    memcpy(block->original, code, bytes);
+    rs_decode_block(block, code, size, mode);
+    rs_runtime.decoded++;
 }
 
 static void execute(bool step)
@@ -154,7 +142,7 @@ static void execute(bool step)
     CPU_PREV_EIP = pc;
     unsigned available = 0;
     const uint8_t *code = rs_fetch_window(pc, &available);
-    if (!code) { rs_boundary(step); return; }
+    if (!code) { rs_runtime.boundary++; rs_boundary(step); return; }
     const uint32_t key = CS_BASE + pc;
     unsigned mode = rs_defaults();
     RSBlock *block = &cache[(key ^ (key >> 12)) & 4095];
@@ -162,6 +150,10 @@ static void execute(bool step)
         block->size > available || memcmp(block->original, code, block->size)) {
         translate(block, code, available, key, mode);
         if (!block->count) { rs_boundary(step); return; }
+    }
+    if (!step && rs_runtime.jit && block->heat != UINT8_MAX) {
+        if (block->heat < 8) block->heat++;
+        else if (rs_native(block, code, pc)) return;
     }
     unsigned n = step ? 1 : block->count;
     for (unsigned i = 0; i < n; ++i) {
@@ -173,9 +165,11 @@ static void execute(bool step)
                 rs_set_context(op, false);
                 rs_poll(code + delta, available - delta);
             }
+            rs_runtime.assists++;
             rs_assist(op, step);
             return;
         }
+        rs_runtime.scalar++;
         if (!scalar(op, code, block->size, step) || CPU_REMCLOCK <= 0) return;
     }
 }

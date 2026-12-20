@@ -8,6 +8,9 @@
 #define NP2A_PORT_SOURCE 1
 #include <compiler.h>
 #include "np2a_port.h"
+#if defined(NP2A_RS)
+#include "../rs/runtime.h"
+#endif
 
 #include <os/lock.h>
 #include <sys/stat.h>
@@ -483,6 +486,9 @@ np2a_result np2a_initialize_with_soundfont(const np2a_config *config, const char
 	commng_initialize();
 	sysmng_initialize();
 	taskmng_initialize();
+#if defined(NP2A_RS)
+	rs_start();
+#endif
 	pccore_init();
 	S98_init();
 #if defined(SUPPORT_WAB)
@@ -528,6 +534,9 @@ void np2a_terminate(void)
 	eject_all_floppies();
 	cancel_cd_change();
 	pccore_term();
+#if defined(NP2A_RS)
+	rs_stop();
+#endif
 	/* After pccore_term(): its sound_term() freed the synthesizers, and the
 	   boards' destructors have released their MIDI handles. */
 	np2a_midi_terminate();
@@ -669,6 +678,9 @@ void np2a_run_frame(void)
 	BOOL changing_disc = cdchange_flag;
 #endif
 	pccore_exec(TRUE);
+#if defined(NP2A_RS)
+	rs_frame_end();
+#endif
 #if defined(SUPPORT_IDEIO)
 	if (changing_disc && !cdchange_flag && !sxsi_getfilename(cdchange_drv)) {
 		np2a_post_message(NP2A_MESSAGE_ERROR, "CD image file open error", "CD-ROM");

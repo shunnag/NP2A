@@ -28,6 +28,15 @@ const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size)
 {
     uint32_t a = CS_BASE + pc;
     unsigned n = CPU_PAGE_SIZE - (a & CPU_PAGE_MASK);
+    // In unpaged low RAM and the HMA both sides of a page boundary
+    // share the same live backing. The last byte of a relative branch
+    // may be the first byte of the next 4 KiB page. Do not extend across
+    // a bank, physical wrap, paging translation or the end of the HMA.
+    if (!CPU_STAT_PM) {
+        if (a < CPU_MEMWRITEMAX) n = CPU_MEMWRITEMAX - a;
+        else if (a >= 0x100000 && a < USE_HIMEM &&
+                 (CPU_ADRSMASK & 0x1fffff) == 0x1fffff) n = USE_HIMEM - a;
+    }
     uint32_t limit = CPU_STAT_PM ? CPU_STAT_CS_LIMIT : UINT32_MAX;
     if (!CPU_STATSAVE.cpu_inst_default.op_32 && limit > 0xffff) limit = 0xffff;
     if (pc > limit) return NULL;

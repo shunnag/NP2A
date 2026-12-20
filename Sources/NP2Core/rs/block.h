@@ -5,7 +5,7 @@
 #include "host.h"
 
 // Decoded blocks contain values, not pointers to guest memory. No block
-// crosses a page or an IP wrap, and no device call can return into one.
+// crosses a mapping or IP wrap, and no device call can return into one.
 enum { RS_MAX_OPS = 24, RS_MAX_BYTES = 112, RS_MAX_MEMORY = 8 };
 typedef struct {
     RSNative native;

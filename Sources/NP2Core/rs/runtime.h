@@ -1,0 +1,22 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#ifndef NP2A_RS_RUNTIME_H
+#define NP2A_RS_RUNTIME_H
+#include <stdbool.h>
+#include <stdint.h>
+
+enum { RS_AUTO, RS_PORTABLE, RS_VM_TSO, RS_VM_ARM };
+typedef struct {
+    unsigned mode;
+    bool jit, vm, tso, diagnostics;
+    uint64_t decoded, scalar, assists, boundary, compiled, runs, iterations;
+    uint64_t memory_runs, rejected, virtual_runs, virtual_errors;
+} RSRuntime;
+
+// Like the CPU itself, this state belongs to the serial emulation queue.
+// A vCPU, unlike its VM, may never outlive the call on its owner thread.
+extern RSRuntime rs_runtime;
+void rs_start(void);
+void rs_select(unsigned mode);
+void rs_frame_end(void);
+void rs_stop(void);
+#endif
