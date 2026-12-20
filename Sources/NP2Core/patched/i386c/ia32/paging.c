@@ -410,7 +410,10 @@ tlb_make_fast_flags(UINT entry, int bit, int n, int direct)
 
 	if (direct) {
 		flags |= TLBF_DIRECT_READ;
-		if (flags & (TLBF_SUPER_WRITE|TLBF_SUPER_WRITE_WP|TLBF_USER_WRITE)) {
+		/* Preserve memp_write8's 0457h rule on hits and aliases.
+		 * Bulk users may borrow a range anywhere within the page. */
+		if ((entry & CPU_PTE_BASEADDR_MASK) &&
+		    (flags & (TLBF_SUPER_WRITE|TLBF_SUPER_WRITE_WP|TLBF_USER_WRITE))) {
 			flags |= TLBF_DIRECT_WRITE;
 		}
 	}

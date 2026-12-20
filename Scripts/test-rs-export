@@ -61,6 +61,12 @@ def test_build(tree, label):
             verify("Scripts/test-rs-floating", "256")
         return
     verify("Scripts/patch-upstream", "--check")
+    if label == "ide-byte":
+        # Boot the standalone export on the original PC-9821 CPU and
+        # original benchmark driver. No RS sources in the test tree.
+        bench = runpy.run_path(str(tree / "Scripts/benchmark-core"))
+        binary = bench["build"](tree.parent / "legacy", False, False)
+        verify(str(ROOT / "Scripts/test-rs-cpu"), "--binary", str(binary), "--case", "BIOSBYTE")
     if label in X["FIXES"]:
         return  # Each standalone fix reproduces precisely its own sources.
     verify("Scripts/gen-core-api", "--check")

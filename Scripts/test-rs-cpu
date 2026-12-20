@@ -12,7 +12,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
-TESTS = ("LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "ALIGN", "PORTS", "REALREGIONS", "V86REGIONS", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
+TESTS = ("LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "BIOSBYTE", "ALIGN", "PORTS", "REALREGIONS", "V86REGIONS", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
 
 
 def run(exe, tmp, name, mode):
@@ -22,9 +22,11 @@ def run(exe, tmp, name, mode):
     (base / "np2a.ini").write_text("[NP2A]\n")
     if not disk.exists():
         source = "segmented.S" if name in ("REALREGIONS", "V86REGIONS") else "modern.S"
+        if name == "BIOSBYTE":
+            source = "bda.S"
         disk.write_bytes(B["assemble"](ROOT / "Tests/RS" / source, ["-D" + name]))
     env = dict(os.environ, NP2A_RS_ENGINE=mode,
-               NP2A_TEST_CPU="Intel Pentium III" if name == "LEGACY" else "RS (IA-32)")
+               NP2A_TEST_CPU="Intel Pentium III" if name in ("LEGACY", "BIOSBYTE") else "RS (IA-32)")
     path = {"REGIONS": "flat", "PGREGIONS": "paged", "REALREGIONS": "real", "V86REGIONS": "v86"}.get(name)
     check_graph = path and mode == "auto" and env.get("NP2A_RS_REGIONS") != "0"
     if check_graph:
@@ -44,6 +46,7 @@ def run(exe, tmp, name, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
+    parser.add_argument("--case", action="append", choices=TESTS, help="run only these boot sectors (repeatable)")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="np2a-rs-cpu-") as work:
         tmp = Path(work)
@@ -52,7 +55,7 @@ def main():
         else:
             subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
             exe = B["build"](tmp / "after", False, False, rs=True)
-        results = [run(exe, tmp, k, m) for m in ("auto", "portable") for k in TESTS]
+        results = [run(exe, tmp, k, m) for m in ("auto", "portable") for k in (args.case or TESTS)]
         if not all(results):
             raise SystemExit("CPU instruction test failed, see the checkpoint above")
 
