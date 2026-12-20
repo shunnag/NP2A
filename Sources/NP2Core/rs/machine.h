@@ -190,6 +190,8 @@ static inline bool rs_modern(void)
 bool rs_x87(const RSOp *, uint32_t pc);
 bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc);
 void rs_extended(const RSOp *);
+uint32_t rs_check_linear(unsigned, uint32_t, unsigned, bool write, bool flush);
+void rs_group15(const RSOp *, bool size_override);
 unsigned rs_octet(void);
 uint32_t rs_ea(unsigned modrm);
 void rs_rmw(const RSOp *, unsigned opcode);

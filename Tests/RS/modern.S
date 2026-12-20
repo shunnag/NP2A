@@ -74,6 +74,10 @@ start:
 
 #if defined(TIMESTAMPS)
 #include "timestamps.inc"
+#elif defined(FXPAGES)
+#include "fxpages.inc"
+#elif defined(FXSTATE)
+#include "fxstate.inc"
 #elif defined(PRECISION)
 #include "precision.inc"
 #elif defined(LAZY)
