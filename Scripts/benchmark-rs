@@ -8,10 +8,13 @@ import os
 from pathlib import Path
 import re
 import runpy
+import select
 import shutil
+import struct
 from statistics import median
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "Tests/RS/Work"
@@ -66,12 +69,54 @@ def run_pc(binary, mode, base, disk, groups, multiplier):
     return int(frames), int(ns), words, stats
 
 
-def compare(tmp, paths, name, groups, multiplier, repeat, samples, host):
+def make_rom(tmp, name, groups, loop):
+    # This PC firmware boots from the reset vector and copies the very
+    # same 32-bit work to the same guest address. No SeaBIOS/OS involved.
+    data = BENCH["assemble_text"](WORK / "work.S",
+                                  ["-DTCG", "-D" + name.upper(), f"-DGROUPS={groups}"], limit=65536)
+    if len(data) != 65536 or data[512:data.index(bytes.fromhex("ff0500600200"), 512)] != loop:
+        raise SystemExit(f"Machine code differs between PC-98 and PC in {name}")
+    path = tmp / (name + ".rom")
+    path.write_bytes(data)
+    return path
+
+
+def run_tcg(rom, nwords):
+    # Keep process startup, board reset and the first (warm-up) group out
+    # of the timing. Host pipe wakeup jitter remains, so use long runs.
+    command = ["qemu-system-i386", "-no-user-config", "-nodefaults", "-machine", "pc",
+               "-m", "32", "-accel", "tcg", "-cpu", "max", "-nic", "none", "-display", "none",
+               "-serial", "none", "-monitor", "none", "-no-reboot", "-bios", rom, "-debugcon", "stdio",
+               "-device", "isa-debug-exit,iobase=0xf4,iosize=4"]
+    with tempfile.TemporaryFile() as error, subprocess.Popen(command, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=error, bufsize=0) as p:
+        try:
+            stamps = []
+            for marker in (b"S", b"E"):
+                if not select.select([p.stdout], [], [], 300)[0] or os.read(p.stdout.fileno(), 1) != marker:
+                    error.seek(0)
+                    raise SystemExit("QEMU missing timing marker " + repr(marker) + "\n" +
+                                     error.read(2048).decode(errors="replace"))
+                stamps.append(time.monotonic_ns())
+            data, _ = p.communicate(timeout=10)
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+    if p.returncode != 85 or len(data) != 4 * nwords:
+        raise SystemExit(f"QEMU check failed (status {p.returncode}, {len(data)} output bytes)")
+    return stamps[1] - stamps[0], [f"{w:08x}" for w in struct.unpack(f"<{nwords}I", data)]
+
+
+def compare(tmp, paths, name, groups, multiplier, repeat, samples, host, qemu):
     expected_disk, expected = paths.pop("case")
-    if host:
-        exe = compile_reference(tmp, name)
+    if host or qemu:
         raw = expected_disk.read_bytes()
         body = raw[512:raw.index(bytes.fromhex("ff0500600200"), 512)]
+    if qemu:
+        paths["qemu-tcg"] = make_rom(tmp, name, groups, body)
+    if host:
+        exe = compile_reference(tmp, name)
         # sub ecx,1 / jnz kernel. Both the taken edge and skipped bytes
         # must match between the .code32 and .code64 assemblers.
         if (len(body) < 6 or body[-2:] != bytes((0x75, 256 - len(body)))
@@ -87,6 +132,8 @@ def compare(tmp, paths, name, groups, multiplier, repeat, samples, host):
                 ns, *words = subprocess.check_output(["/usr/bin/arch", "-x86_64", paths[mode],
                                                       name, str(groups)], text=True, timeout=300).split()
                 ns = int(ns)
+            elif mode == "qemu-tcg":
+                ns, words = run_tcg(paths[mode], len(expected))
             else:
                 base = tmp / f"{name}-{i}-{mode}"
                 base.mkdir()
@@ -100,8 +147,9 @@ def compare(tmp, paths, name, groups, multiplier, repeat, samples, host):
             times[mode].append(ns / 1e6)
     for mode, values in times.items():
         t = median(values)
-        speed = f"{median(times['np2a']) / t:.3f}x" if mode != "x86-loop" else "n/a"
-        frames = expected_frames if mode != "x86-loop" else "-"
+        pc98 = mode not in ("x86-loop", "qemu-tcg")
+        speed = f"{median(times['np2a']) / t:.3f}x" if pc98 else "n/a"
+        frames = expected_frames if pc98 else "-"
         rate = groups * 65536 / (t * 1000)
         print(f"{name:9} {mode:9} {frames:>7} {t:10.3f} {rate:10.2f} {speed:>10}", flush=True)
         if samples:
@@ -119,6 +167,7 @@ def main():
     p.add_argument("--multiplier", type=int, choices=range(1, 97), metavar="1..96", default=8)
     p.add_argument("--mode", choices=("auto", "portable", "tso", "hvf"), action="append")
     p.add_argument("--rosetta", action="store_true", help="also time only the x86 loop, outside the PC-98")
+    p.add_argument("--qemu", action="store_true", help="compare the same loop on QEMU TCG (PC, no PC-98 devices)")
     p.add_argument("--show-samples", action="store_true")
     p.add_argument("--write-disks", type=Path, help="export the self-checking disks to a new folder and exit")
     p.add_argument("--baseline", type=Path, help="prebuilt optimized NP2A core-bench")
@@ -149,10 +198,14 @@ def main():
                 paths[mode] = vm
             else:
                 paths[mode] = binary
+        if args.qemu:
+            if not shutil.which("qemu-system-i386"):
+                p.error("--qemu requires qemu-system-i386 on PATH")
+            print(subprocess.check_output(["qemu-system-i386", "--version"], text=True).splitlines()[0])
         print("work      backend    frames  median_ms  M iter/s   vs NP2A")
         for name, case in cases.items():
             compare(tmp, dict(paths, case=case), name, args.groups, args.multiplier, args.repeat,
-                    args.show_samples, args.rosetta)
+                    args.show_samples, args.rosetta, args.qemu)
 
 
 if __name__ == "__main__":

@@ -25,7 +25,9 @@ start:
     .org 0x40
     push cs
     pop ds
+#if !defined(TCG)
     out 0xf2, al
+#endif
     lgdt [0x78]
     mov eax, cr0
     or eax, 1
@@ -44,6 +46,7 @@ start:
     mov esp, 0x70000
     mov ds, ax
     mov es, ax
+#if !defined(TCG)
     mov edi, 0xa0000
     mov eax, 0x00200020
     mov ecx, 1000
@@ -58,6 +61,7 @@ start:
     mov esi, 0x103a0
     mov edi, 0xa0284
     call text
+#endif
     mov dword ptr [0x26000], 0x52530000
     mov dword ptr [0x26004], 0
     mov esi, 0x28000
@@ -97,7 +101,23 @@ kernel:
 #include "loop.inc"
     inc dword ptr [0x26000]
     sub ebp, 1
+#if defined(TCG)
+    // Timestamp on the host. Port E9 is QEMU's synchronous debug console.
+    jz 1f
+    cmp ebp, GROUPS
+    jne group
+    push eax
+    mov al, 'S'
+    out 0xe9, al
+    pop eax
+    jmp group
+1:  push eax
+    mov al, 'E'
+    out 0xe9, al
+    pop eax
+#else
     jnz group
+#endif
     mov [0x26010], eax
     mov [0x26014], ebx
     mov [0x26018], edx
@@ -118,6 +138,25 @@ kernel:
     rol edx, 5
     xor edx, eax
     loop 1b
+#if defined(TCG)
+    mov [0x2600c], edx
+    mov esi, 0x2600c
+#if defined(PIXELS)
+    mov ecx, 52
+#else
+    mov ecx, 36
+#endif
+2:  lodsb
+    out 0xe9, al
+    loop 2b
+    mov eax, 42
+    out 0xf4, eax
+    hlt
+    .org 0xfff0
+    .byte 0xea
+    .word 0, 0xf000
+    .org 0x10000
+#else
     mov esi, 0x103b0
     cmp edx, EXPECTED
     je 2f
@@ -163,3 +202,4 @@ kernel:
     .asciz "FAIL  "
     .org 0x3fe
     .word 0xaa55
+#endif
