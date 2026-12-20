@@ -20,6 +20,7 @@ _Static_assert(RS_CF == C_FLAG && RS_AF == A_FLAG && RS_SF == S_FLAG &&
                RS_ZF == Z_FLAG && RS_PF == P_FLAG, "unexpected flags ABI");
 
 extern uint8_t * MEMCALL cpu_rep_page(uint32_t linear, int write);
+extern uint8_t * MEMCALL cpu_rs_page(uint32_t linear, int access);
 extern uint8_t * MEMCALL memp_live_operand(uint32_t, unsigned, int, int);
 
 static inline unsigned rs_defaults(void)
@@ -85,14 +86,42 @@ static inline bool rs_whole_segment(unsigned seg, bool write)
     return SEG_IS_VALID(&CPU_STAT_SREG(seg)) && (CPU_STAT_SREG(seg).flag & flags) == flags;
 }
 
+// Keep expand-down, invalid or not-yet-checked descriptors on the
+// faulting bus path. A V86 or 16-bit protected segment usually has a
+// 64 KiB limit, even with an address-size prefix.
+static inline bool rs_segment_span(unsigned seg, bool write, uint32_t offset,
+                                   unsigned width, uint32_t *last)
+{
+    const descriptor_t *d = &CPU_STAT_SREG(seg);
+    if (!SEG_IS_VALID(d) || !(d->flag & (write ? CPU_DESC_FLAG_WRITABLE : CPU_DESC_FLAG_READABLE)))
+        return false;
+    uint32_t limit = UINT32_MAX;
+    if (!(d->flag & CPU_DESC_FLAG_WHOLEADR)) {
+        if (SEG_IS_DATA(d) && SEG_IS_EXPANDDOWN_DATA(d)) return false;
+        limit = d->u.seg.limit;
+    }
+    if (limit < width - 1 || offset > limit - (width - 1)) return false;
+    *last = limit - (width - 1);
+    return true;
+}
+
+static inline uint8_t *rs_page(uint32_t addr, bool write)
+{
+    if (CPU_STAT_PAGING)
+        return cpu_rs_page(addr, write ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
+    return cpu_rep_page(addr, write);
+}
+
 static inline uint8_t *rs_operand(unsigned seg, uint32_t offset, unsigned width,
                                   bool write, bool rmw)
 {
     uint32_t addr = CPU_STAT_SREGBASE(seg) + offset;
     if (CPU_STAT_PM) {
-        if (!rs_whole_segment(seg, write) || (addr & CPU_PAGE_MASK) > CPU_PAGE_SIZE - width ||
+        uint32_t last;
+        if (!rs_segment_span(seg, write, offset, width, &last) ||
+            (addr & CPU_PAGE_MASK) > CPU_PAGE_SIZE - width ||
             (write && width == 1 && (addr & CPU_PAGE_MASK) == 0x457)) return NULL;
-        return cpu_rep_page(addr, write);
+        return rs_page(addr, write);
     }
     if (addr > CPU_MEMWRITEMAX - width) {
 #if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)

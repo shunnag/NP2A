@@ -35,7 +35,8 @@ static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
     unsigned w = o->width, sw = CPU_STAT_SS32 ? 4 : 2;
     unsigned k = o->kind;
     bool load = k == RS_POP || k == RS_RET || k == RS_POPF;
-    if (o->extra && CPU_STAT_PM) return ASSIST;
+    if (o->extra && CPU_STAT_PM && (!CPU_STAT_VM86 || o->extra == RS_STACK_FLAGS))
+        return ASSIST;
     uint32_t sp = rs_get(RS_SP, sw);
     if (!load) sp = (sp - w) & rs_mask(sw);
     if (k == RS_CALL && ((next + o->imm) & rs_mask(w)) > CPU_STAT_CS_LIMIT)
@@ -129,7 +130,7 @@ static inline Result control(RSRun *s, const RSOp *o, uint32_t next,
         LOAD_SEGREG(seg, selector);
         rs_put(o->dst, w, value);
     } else {
-        if (o->kind == RS_LSEG && CPU_STAT_PM) return ASSIST;
+        if (o->kind == RS_LSEG && CPU_STAT_PM && !CPU_STAT_VM86) return ASSIST;
         store = o->dst == RS_MEM;
         if (rs_memory(o)) {
             p = rs_operand(o->seg, rs_offset(o), w, store, false);

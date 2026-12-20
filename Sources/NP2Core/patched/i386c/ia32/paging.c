@@ -487,6 +487,31 @@ codefetch_cache_update(UINT32 laddr, int ucrw, struct tlb_entry *ep)
 #endif
 
 
+#if defined(NP2A_RS)
+/* RS may borrow exactly one warm page, with the same access key as
+ * the real instruction. Never walk, set accessed/dirty bits, or hold
+ * pointers to banked memory in the TLB. */
+UINT8 * MEMCALL
+cpu_rs_page(UINT32 addr, int access)
+{
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
+	struct tlb_entry *ep = tlb_lookup_fast(addr, access | CPU_STAT_USER_MODE);
+	UINT32 off = TLB_PAGE_OFFSET(addr);
+	if (ep == NULL) return NULL;
+	if (ep->fast_flags & ((access & CPU_PAGE_WRITE) ? TLBF_DIRECT_WRITE : TLBF_DIRECT_READ))
+		return ep->host_page + off;
+#if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
+	if (ep->paddr >= 0x100000 && ep->paddr < USE_HIMEM &&
+	    (CPU_ADRSMASK & 0x1fffff) == 0x1fffff) {
+		extern UINT8 * MEMCALL memp_live_operand(UINT32, UINT, int, int);
+		return memp_live_operand(ep->paddr + off, 1, (access & CPU_PAGE_WRITE) != 0, FALSE);
+	}
+#endif
+#endif
+	return NULL;
+}
+#endif
+
 /* Probe without walking: an A/D update, a fault or a page crossing
  * must occur in the scalar loop at the exact element that caused it. */
 UINT8 * MEMCALL

@@ -15,7 +15,8 @@ static inline const uint8_t *window(uint32_t a)
     if (CPU_STAT_PM && CPU_STAT_PAGING) {
         if (!codefetch_cache.host_page ||
             (a & ~CPU_PAGE_MASK) != codefetch_cache.lpage ||
-            codefetch_cache.ucrw != (CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE)) return NULL;
+            codefetch_cache.ucrw != (CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE))
+            return cpu_rs_page(a, CPU_PAGE_READ_CODE);
         return codefetch_cache.host_page + (a & CPU_PAGE_MASK);
     }
     if (a < CPU_MEMREADMAX) return mem + a;

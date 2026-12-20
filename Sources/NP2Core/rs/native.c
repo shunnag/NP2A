@@ -81,7 +81,8 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
     uint32_t offset = rs_offset(o), linear = CPU_STAT_SREGBASE(o->seg) + offset;
     uint8_t *ptr;
     uint32_t before, after;
-    if (CPU_STAT_PM && !rs_whole_segment(o->seg, write)) return false;
+    uint32_t last = UINT32_MAX;
+    if (CPU_STAT_PM && !rs_segment_span(o->seg, write, offset, w, &last)) return false;
     uint32_t first = write ? CPU_PAGE_SIZE : 0;
     uint32_t end = CPU_MEMWRITEMAX - (CPU_STAT_PM ? CPU_PAGE_SIZE : 0);
     if ((!CPU_STAT_PM || (!CPU_STAT_PAGING && (CPU_ADRSMASK & 0xfffff) == 0xfffff)) &&
@@ -121,7 +122,7 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
     } else if (CPU_STAT_PM) {
         unsigned pos = linear & CPU_PAGE_MASK;
         if (pos > CPU_PAGE_SIZE - w) return false;
-        ptr = cpu_rep_page(linear, write);
+        ptr = rs_page(linear, write);
         if (!ptr || (write && pos == 0x457)) return false;
         before = pos;
         after = CPU_PAGE_SIZE - w - pos;
@@ -140,6 +141,7 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
         }
     }
     if (before > offset) before = offset;
+    if (after > last - offset) after = last - offset;
     *win = rs_window((uintptr_t)ptr - offset, offset - before, before + after);
     return true;
 }
