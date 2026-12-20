@@ -1,8 +1,9 @@
-"""Align the checksums from Scripts/test-rs-display. This only reads CSV files.
+"""Align the CSV checksums from Scripts/test-rs-display and optionally draw a timeline.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
 import csv
+import json
 from pathlib import Path
 import re
 
@@ -42,14 +43,15 @@ def samples(base):
     return screens, final, render
 
 
-def matches(ref, candidate, start, stop):
+def matches(ref, candidate, start, stop, status):
     # A fixed delimiter ensures find() cannot match part of a checksum.
     target = ref[0][start:stop]
     key = "|" + "|".join(target) + "|"
     screen = "|" + "|".join(candidate[0]) + "|"
     pos = screen.find(key)
     if pos < 0:
-        return f"no complete match, {len(set(target).intersection(candidate[0]))} distinct screen CRCs in common"
+        status["common"] = len(set(target).intersection(candidate[0]))
+        return f"no complete match, {status['common']} distinct screen CRCs in common"
     if screen.find(key, pos + 1) >= 0:
         return "multiple matching intervals, choose a longer or more varied window"
     shift = pos // 9 - start
@@ -58,10 +60,11 @@ def matches(ref, candidate, start, stop):
     if any(i not in ref[2] or i + shift not in candidate[2] for i in frames):
         raise ValueError("missing render samples in the matching interval")
     draw = sum(ref[2][i] == candidate[2][i + shift] for i in frames)
+    status.update(shift=shift, final=end, draw=draw)
     return f"offset {shift:+d}, screens {len(frames)}, four planes at draw {draw}, at frame end {end}"
 
 
-def report_events(base, args, mult):
+def report_events(base, args, mult, status):
     change = select = irq = preceding = None
     for i, row in enumerate(rows(base, "events")):
         what = row["event"]
@@ -69,7 +72,7 @@ def report_events(base, args, mult):
         if what == "int-0a":
             preceding = i, row
         if not select and what == "out-a6" and pc == args.switch_pc and (int(row["value"]) & 1) == args.page:
-            select, irq = row, preceding
+            select, irq = (i, row), preceding
         if not change and what in ("changed-e0", "changed-e1") and pc == args.write_pc:
             change = i, row
         if select and change:
@@ -78,17 +81,26 @@ def report_events(base, args, mult):
         raise ValueError("missing watched change, page selection or previous IRQ2 in trace window")
     i, marker = change
     j, interrupt = irq
+    k, selected = select
     frame = int(marker["frame"])
     page = marker["event"][-1]
     # The clock wraps at 2^32. Only time nearby, ordered events.
-    gap = "n/a"
-    if abs(frame - int(interrupt["frame"])) <= 8:
-        sign = 1 if i > j else -1
-        cycles = sign * ((sign * (int(marker["clock"]) - int(interrupt["clock"]))) & 0xffffffff)
-        gap = f"{cycles / (2457.6 * mult):+.3f} ms"
+    def point(index, row):
+        f, clock = int(row["frame"]), int(row["clock"])
+        cycles = None
+        if abs(f - int(interrupt["frame"])) <= 8:
+            sign = 1 if index >= j else -1
+            cycles = sign * ((sign * (clock - int(interrupt["clock"]))) & 0xffffffff)
+        return dict(order=index, frame=f, clock=clock, cycles=cycles)
+
+    status.update(irq=point(j, interrupt), switch=point(k, selected), change=point(i, marker),
+                  plane=int(page), access=int(marker["access"]), display=int(marker["display"]),
+                  offset=int(marker["value"]))
+    cycles = status["change"]["cycles"]
+    gap = "n/a" if cycles is None else f"{cycles / (2457.6 * mult):+.3f} ms"
     return (f"frame {frame} E+{int(marker['value']):04x} changed on page {page}, "
             f"display {marker['display']}, access {marker['access']}, "
-            f"A6h={args.page} frame {select['frame']}, IRQ2 frame {interrupt['frame']}, change - IRQ2 {gap}")
+            f"A6h={args.page} frame {selected['frame']}, IRQ2 frame {interrupt['frame']}, change - IRQ2 {gap}")
 
 
 def main():
@@ -99,15 +111,19 @@ def main():
     p.add_argument("--write-pc", type=address, help="first watched change at this CS:IP boundary")
     p.add_argument("--switch-pc", type=address, help="first write to A6h at this CS:IP selecting --page")
     p.add_argument("--page", type=int, choices=(0, 1), default=0)
+    p.add_argument("--html", type=Path, help="create a new offline timeline using the two watched events")
     args = p.parse_args()
     if (args.write_pc is None) != (args.switch_pc is None):
         p.error("pass both addresses or neither")
     if not re.fullmatch("[0-9]+:[0-9]+", args.window):
         p.error("expected begin:end")
+    if args.html and (args.write_pc is None or args.html.exists()):
+        p.error("--html requires --write-pc, --switch-pc and a new file")
     start, stop = map(int, args.window.split(":"))
+    report = dict(start=start, stop=stop, page=args.page, cases=[])
     ref = None
     for case in args.cases:
-        tag = re.fullmatch("x([1-9][0-9]*)-v[0-9]+", case)
+        tag = re.fullmatch("x([1-9][0-9]*)-v([0-9]+)", case)
         if not tag or int(tag[1]) > 0xffffffff // 2457600:
             p.error("expected a case like x40-v6")
         base = args.directory / case
@@ -118,11 +134,21 @@ def main():
                 if not 0 <= start < stop <= len(ref[0]):
                     p.error("choose a nonempty window within the reference")
                 print(f"Reference [{start},{stop}), {len(set(ref[0][start:stop]))} distinct screen CRCs")
-            print(case, matches(ref, data, start, stop))
+            status = dict(mult=int(tag[1]), wait=int(tag[2]))
+            print(case, matches(ref, data, start, stop, status))
             if args.write_pc is not None:
-                print(" ", report_events(base, args, int(tag[1])))
+                print(" ", report_events(base, args, status["mult"], status))
+            report["cases"].append(status)
         except (ValueError, TypeError, OSError, csv.Error, KeyError) as error:
             p.error(f"{case}: {error}")
+    if args.html:
+        # Only numbers and field names. No disk paths, frame data or PC addresses.
+        report["distinct"] = len(set(ref[0][start:stop]))
+        template = Path(__file__).with_name("timing.html").read_text(encoding="utf-8")
+        if template.count("TRACE_DATA") != 1:
+            p.error("expected one trace placeholder")
+        with args.html.open("x", encoding="utf-8") as out:
+            out.write(template.replace("TRACE_DATA", json.dumps(report, allow_nan=False)))
 
 
 if __name__ == "__main__":

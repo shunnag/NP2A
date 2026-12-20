@@ -5,12 +5,14 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
 import csv
+import json
 import os
 from pathlib import Path
 import runpy
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,8 +49,12 @@ def build(tmp, legacy, timed=False):
     after("patched/i386c/ia32/exception.c", "interrupt(int num, int intrtype, int errorp, int error_code)\n{",
           "extern void display_interrupt(int, int); display_interrupt(num, intrtype);")
     if not legacy:
-        after("rs/engine.c", "    const uint32_t pc = CPU_EIP;",
-              "extern void display_boundary(void); display_boundary();")
+        boundary = "extern void display_boundary(void); display_boundary();"
+        after("rs/engine.c", "    const uint32_t pc = CPU_EIP;", boundary)
+        # The final store and HLT can share a block. A halted guest has
+        # no next block until an interrupt. Sample before it relinquishes time.
+        after("patched/i386c/ia32/instructions/system_inst.c",
+              'VERBOSE(("HLT: do HLT."));', boundary)
     return B["compile_bench"](p, manifest)
 
 
@@ -111,7 +117,7 @@ def run(binary, tmp, options, mult, wait, self_test=False, timed=False):
     if timed:
         return path
     if self_test:
-        check_sync(path, row, options.legacy)
+        check_sync(path, row, options.legacy, tag)
         return
     if options.output:
         for name in ("frames", "events", "render"):
@@ -119,7 +125,7 @@ def run(binary, tmp, options, mult, wait, self_test=False, timed=False):
     print(f"{tag}: {frames} frames, {len(unique)} screen CRCs, last {row['screen']}", flush=True)
 
 
-def check_sync(path, row, legacy):
+def check_sync(path, row, legacy, tag):
     with (path / "events.csv").open() as f:
         events = [e for e in csv.DictReader(f) if e["cs"] == "1fc0"]
     pattern = [("out-a4", 1), ("out-a6", 1), ("changed-e1", 0x100),
@@ -134,6 +140,22 @@ def check_sync(path, row, legacy):
     if not draws or draws[-1]["frame"] != row["frame"] or draws[-1]["display"] != "1" or any(
             draws[-1][plane] != row[plane + "1"] for plane in "brge"):
         raise SystemExit("Expected the settled display page at the final draw")
+    if not legacy:
+        # Exercise both time directions on the synthetic disk. Use the
+        # observed instruction boundaries so the test survives relinking.
+        for name in ("frames", "events", "render"):
+            shutil.copyfile(path / (name + ".csv"), path / f"{tag}-{name}.csv")
+        for index, page, direction in ((2, 1, -1), (6, 0, 1)):
+            html = path / f"report-{page}.html"
+            subprocess.run([sys.executable, SRC / "compare.py", path, tag, "--window", "0:900",
+                            "--write-pc", "1fc0:" + events[index]["ip"],
+                            "--switch-pc", "1fc0:" + events[5]["ip"], "--html", html],
+                           stdout=subprocess.PIPE, check=True)
+            data = html.read_text().split('<script type="application/json" id="data">')[1].split("</script>")[0]
+            trial = json.loads(data)["cases"][0]
+            if (trial["shift"] or trial["draw"] != 900 or trial["display"] != 1 or trial["plane"] != page
+                    or trial["access"] != page or trial["change"]["cycles"] * direction <= 0):
+                raise SystemExit(f"Incorrect display timeline: {trial}")
     print("IRQ2: display stayed on page 1, CPU access moved from 1 to 0. PASS", flush=True)
 
 
