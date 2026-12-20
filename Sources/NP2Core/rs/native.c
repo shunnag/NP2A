@@ -98,6 +98,7 @@ void rs_stop(void)
                                s.regions, s.region_runs, s.region_blocks);
         if (s.regions) fprintf(stderr, "RS real_nodes=%llu v86_nodes=%llu flat_nodes=%llu paged_nodes=%llu\n",
                                s.by_path[0], s.by_path[1], s.by_path[2], s.by_path[3]);
+        if (s.control) fprintf(stderr, "RS control=%llu\n", s.control);
         if (s.invalidated) fprintf(stderr, "RS invalidated=%llu\n", s.invalidated);
         if (s.wrapped) fprintf(stderr, "RS wrapped=%llu\n", s.wrapped);
         if (s.polls) fprintf(stderr, "RS polls=%llu\n", s.polls);

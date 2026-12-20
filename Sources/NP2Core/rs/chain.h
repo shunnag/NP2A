@@ -49,7 +49,9 @@ typedef struct {
     RSFrame frame;
     const void *ram; // conventional RAM, or the active data TLB
     const uint8_t *code;
-    uint32_t base[6];
+    // Only segmented paths use segment bases. Flat CPL0 code can
+    // instead read this snapshot until a control write ends the chain.
+    union { uint32_t base[6]; uint32_t control[4]; };
     uint16_t selector[6];
     uint32_t pc, push_flags, prev_sp, recorded;
     uint32_t interrupt; // validated frame offset (INT) or restored FLAGS (IRET)

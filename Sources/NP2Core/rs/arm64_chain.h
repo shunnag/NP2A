@@ -35,6 +35,8 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
                o->src == RS_IMM && (o->imm == 1 || (flat && !prior->writer && o->imm));
     if (k == RS_FLAG) return o->opcode == 0xfa || o->opcode == 0xfc || o->opcode == 0xfd;
+    if (k == RS_READ_CR || k == RS_WRITE_CR)
+        return path == RS_FLAT || path >= RS_SUPER;
     if (k == RS_INVLPG)
         return (path == RS_FLAT || path >= RS_SUPER) && (o->seg == RS_DS || o->seg == RS_SS);
     if (k == RS_INT || k == RS_IRET) return path == RS_REAL && o->width == 2;
@@ -80,6 +82,7 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
         if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS)))
             flow->requires_if = true;
         flow->count++;
+        if (k == RS_READ_CR || k == RS_WRITE_CR) flow->ram |= RS_PRIVILEGED;
         if (k == RS_INVLPG) {
             flow->ram |= RS_PRIVILEGED | rs_access(o->seg, false);
             flow->reads |= rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
@@ -471,6 +474,11 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
         chain_registers(e, block, o, side, out);
         return;
     }
+    if (k == RS_READ_CR) {
+        access_reg(e, false, 4, o->dst + 1, frame, CHAIN_SLOT(control) + o->extra * 4);
+        return;
+    }
+    if (k == RS_WRITE_CR) { mov(e, a, o->src + 1); return; }
     // Produce a linear address only. No memory access, translation or
     // page-bit update. The host invalidates before looking up a successor.
     if (k == RS_INVLPG) { address(e, o); return; }
@@ -532,7 +540,8 @@ bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
         if (flow.reads & (3u << i)) pair(e, false, 4*i, i+1, i+2);
     pair(e, false, SLOT(budget), budget, carry);
     if (flow.incoming & NEED_Z) access_reg(e, false, 4, zero, frame, SLOT(zero_value));
-    if (flow.ram) {
+    bool guard_ram = (flow.ram & ~RS_PRIVILEGED) != 0;
+    if (guard_ram) {
         preserve(e, true);
         access_reg(e, false, 8, ram, frame, CHAIN_SLOT(ram));
         if (path == RS_V86) imm(e, bound, 0x10000 - 2);
@@ -561,7 +570,7 @@ bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
     pair(e, true, SLOT(budget), budget, carry);
     if (pos.writer) pair(e, true, SLOT(lhs), lhs, rhs);
     pair(e, true, SLOT(taken), a, iterations);
-    if (flow.ram) preserve(e, false);
+    if (guard_ram) preserve(e, false);
     put(e, 0xd65f03c0);
     for (unsigned i = 0; i < pos.count; ++i) {
         if (!side[i].guards) continue;

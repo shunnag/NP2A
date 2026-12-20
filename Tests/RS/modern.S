@@ -687,9 +687,9 @@ pair:
     jc failed
     cmp dword ptr [0xe000], 0x88000
     jne failed
-#elif defined(MAPSELF)
-    /* Remap the page containing the INVLPG itself. The very next
-       instruction must be taken from the other physical page. */
+#elif defined(MAPSELF) || defined(CR3SELF)
+    /* Change the mapping containing the instruction itself. The very
+       next instruction must come from the other physical page. */
     mov dword ptr [0x28070], 0x0008ff00
     mov dword ptr [0x28074], 0x00018e00
     lidt [0x1fc6e]
@@ -698,6 +698,13 @@ pair:
     mov dword ptr [0x40004], 0x41003
     mov dword ptr [0x40008], 0
     mov dword ptr [0x41000], 0x60003
+#ifdef CR3SELF
+    mov dword ptr [0x42000], 0x83
+    mov dword ptr [0x42004], 0x43003
+    mov dword ptr [0x43000], 0x61003
+    mov dword ptr [0x44000], 0x83
+    mov dword ptr [0x44004], 0x41003
+#endif
     .byte 0xbe
     .long 0x1fc00 + (stub - start)
     mov edi, 0x60000
@@ -724,11 +731,31 @@ pair:
     mov ebp, 0x400ffb
     mov ecx, 9
     mov ebx, 2048
-1:  mov edx, 0x61003
+1:
+#ifdef CR3SELF
+    mov cr2, ebx
+    mov eax, cr0
+    and eax, 0x80010000
+    cmp eax, 0x80010000
+    jne failed
+    mov edx, 0x42000
+#else
+    mov edx, 0x61003
+#endif
     call esi
     cmp eax, 0x61
     jne failed
+#ifdef CR3SELF
+    mov ecx, cr3
+    cmp ecx, edx
+    jne failed
+    mov eax, cr2
+    cmp eax, ebx
+    jne failed
+    mov edx, 0x40000
+#else
     mov edx, 0x60003
+#endif
     call esi
     cmp eax, 0x60
     jne failed
@@ -736,9 +763,14 @@ pair:
     dec ebx
     jnz 1b
     /* Now revoke the executable page. The fetch should fault with
-       flags from the previous block and resume after the INVLPG. */
+       flags from the previous block and resume on the new mapping. */
     inc edi
+#ifdef CR3SELF
+    mov dword ptr [0x41000], 0
+    mov edx, 0x44000
+#else
     xor edx, edx
+#endif
     call esi
     cmp eax, 0x61
     jne failed
@@ -748,8 +780,12 @@ pair:
 stub:
     xor eax, eax
     sub eax, 1
+#ifdef CR3SELF
+    mov cr3, edx
+#else
     mov [0x41000], edx
     invlpg [ebp+ecx*4-32]      /* last byte, SS plus SIB */
+#endif
 landing:
     .byte 0x83, 0xd0, 0x60     /* adc eax, 60h or 61h */
     ret
@@ -1241,7 +1277,7 @@ failed:
     mov [0x26000], edi
 1:  hlt
     jmp 1b
-#if defined(MAPSELF)
+#if defined(MAPSELF) || defined(CR3SELF)
     .org 0x300
     cmp dword ptr [esp], 0
     jne failed

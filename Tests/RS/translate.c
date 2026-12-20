@@ -847,6 +847,86 @@ static void register_calls(void)
     puts("CALL: 24576 old register, stack permission and code-alias cases OK");
 }
 
+// Decode register transfers with every Mod value (including values
+// that would require a SIB or displacement for normal instructions).
+// CPL guards must survive compilation even when no RAM is needed.
+// INVLPG computes the exact linear address without dereferencing it.
+static void control_transfers(void)
+{
+    uint32_t saved = seed;
+    unsigned writes = 0, pages = 0;
+    for (unsigned path = RS_FLAT; path <= RS_SUPER_WP; ++path) {
+        RSBlock b = {0};
+        RSCode out;
+        for (unsigned cr = 0; cr < 4; ++cr) {
+            if (cr == 1) continue;
+            for (unsigned i = 0; i < 512; ++i) {
+                unsigned dst = i & 7, src = (i >> 3) & 7, write = 2 + (i >> 8);
+                unsigned mod = i & 0xc0;
+                uint8_t code[] = {
+                    0x66, 0x0f, 0x20, mod | cr*8 | dst,
+                    0x0f, 0x22, (mod ^ 0xc0) | write*8 | src,
+                    0x40
+                };
+                rs_decode_block(&b, code, sizeof(code), 3);
+                assert(b.size == 7 && b.count == 2);
+                assert(b.op[0].kind == RS_READ_CR && b.op[0].width == 4);
+                assert(b.op[1].kind == RS_WRITE_CR && b.op[1].extra == write);
+                assert(!rs_lower(&b, &out));
+                bool compiled = rs_lower_chain(&b, &out, path);
+                if (path == RS_USER) { assert(!compiled); continue; }
+                assert(compiled && b.plan.count == 2 && b.plan.chain_ram == RS_PRIVILEGED);
+                RSNative run = rs_host_publish(out.words, out.bytes);
+                assert(run);
+                for (unsigned t = 0; t < 8; ++t) {
+                    RSChain x = {0};
+                    uint32_t expect[8], values[4];
+                    for (unsigned r = 0; r < 8; ++r) expect[r] = x.frame.r[r] = next();
+                    for (unsigned c = 0; c < 4; ++c) values[c] = x.control[c] = next();
+                    x.frame.budget = 12;
+                    expect[dst] = values[cr];
+                    run(&x);
+                    RSProgress stop = rs_unpack(x.frame.iterations);
+                    assert(stop.count == 2 && stop.size == 7 && !stop.writer);
+                    assert(x.frame.budget == -10 && x.frame.taken == expect[src]);
+                    assert(!memcmp(x.frame.r, expect, sizeof(expect)));
+                    assert(!memcmp(x.control, values, sizeof(values)));
+                    writes++;
+                }
+            }
+        }
+        for (unsigned sib = 0; sib < 256; ++sib) {
+            uint8_t code[] = {0x0f, 0x01, 0x7c, sib, 0xe1};
+            rs_decode_block(&b, code, sizeof(code), 3);
+            assert(b.size == sizeof(code) && b.count == 1 && !rs_lower(&b, &out));
+            bool compiled = rs_lower_chain(&b, &out, path);
+            if (path == RS_USER) { assert(!compiled); continue; }
+            unsigned base = sib & 7, index = (sib >> 3) & 7;
+            unsigned seg = base == RS_SP || base == RS_BP ? RS_SS : RS_DS;
+            assert(compiled && b.plan.chain_ram == (RS_PRIVILEGED | rs_access(seg, false)));
+            RSNative run = rs_host_publish(out.words, out.bytes);
+            assert(run);
+            for (unsigned t = 0; t < 16; ++t) {
+                RSChain x = {0}; // no RAM or valid translation
+                uint32_t expect[8];
+                for (unsigned r = 0; r < 8; ++r) expect[r] = x.frame.r[r] = next();
+                x.frame.budget = 1;
+                uint32_t address = expect[base] - 31;
+                if (index != RS_SP) address += expect[index] << (sib >> 6);
+                run(&x);
+                RSProgress stop = rs_unpack(x.frame.iterations);
+                assert(stop.count == 1 && stop.size == 5 && !stop.writer);
+                assert(x.frame.budget == -10 && x.frame.taken == address);
+                assert(!memcmp(x.frame.r, expect, sizeof(expect)));
+                pages++;
+            }
+        }
+    }
+    seed = saved;
+    assert(writes == 36864 && pages == 12288);
+    printf("System: %u CR transfers, %u INVLPG addresses OK\n", writes, pages);
+}
+
 static void virtual_dos(void)
 {
     const uint8_t dos[] = {
@@ -1325,6 +1405,7 @@ int main(int argc, char **argv)
     alu_destinations();
     bios_hooks();
     permissions();
+    control_transfers();
     virtual_dos();
     register_calls();
     register_frames();

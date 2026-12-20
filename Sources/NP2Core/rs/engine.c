@@ -303,6 +303,18 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
     }
     if (k == RS_INT) return software_interrupt(s, o, next);
     if (k == RS_IRET) return iret(s, w);
+    if (k == RS_READ_CR || k == RS_WRITE_CR) {
+        if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL)) return ASSIST;
+        s->pc = next;
+        if (k == RS_READ_CR) {
+            CPU_REGS_DWORD(o->dst) = !o->extra ? CPU_CR0 : o->extra == 2 ? CPU_CR2 : CPU_CR3;
+            return MORE;
+        }
+        // Changing CR3 may change the mapping of the next byte of code.
+        if (o->extra == 3) set_cr3(CPU_REGS_DWORD(o->src));
+        else CPU_CR2 = CPU_REGS_DWORD(o->src);
+        return END;
+    }
     if (k == RS_INVLPG) {
         // Only compute a linear address. Do not walk, read the operand
         // or set accessed/dirty bits. For a fault, let the full handler

@@ -99,6 +99,10 @@
     .org 0x240
 invalidate_probe:
     invlpg [eax]
+    mov cr2, eax
+    mov eax, cr2
+    mov edx, cr3
+    mov edx, cr0
     ret
 #else
     int 0x43
@@ -120,7 +124,7 @@ invalidate_probe:
     mov ax, 16
     mov ds, ax
 #ifdef PRIV486
-    cmp esi, 0x1fe43
+    cmp esi, 0x1fe4f
 #else
     cmp esi, 0x1fe12
 #endif

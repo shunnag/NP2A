@@ -98,7 +98,13 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     x.ram = flat ? flat_pages(path) : path == RS_V86 ? v86_pages() : mem;
     if (!flat && !x.ram) return false;
     x.blocked = !x.ram ? RS_ALL_DATA : flat ? rs_flat_blocked(&CPU_STATSAVE.cpu_stat) : 0;
-    if (flat && CPU_STAT_CPL) x.blocked |= RS_PRIVILEGED;
+    if (flat) {
+        if (CPU_STAT_CPL) x.blocked |= RS_PRIVILEGED;
+        x.control[0] = CPU_CR0;
+        x.control[1] = CPU_CR1;
+        x.control[2] = CPU_CR2;
+        x.control[3] = CPU_CR3;
+    }
     if (path == RS_REAL) {
         if (!rs_call_stack(2, UINT16_MAX)) x.blocked |= RS_FAR_STACK;
         if (!rs_direct_interrupts() || CPU_IDTR_BASE || CPU_IDTR_LIMIT < 1023) x.blocked |= RS_LOW_IVT;
@@ -199,6 +205,11 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
             pc = (uint16_t)s->taken;
             request = NULL; // any pending region was relative to the old CS
             if (o->kind == RS_IRET) break; // restore FLAGS and reschedule below
+        } else if (o->kind == RS_WRITE_CR) {
+            if (o->extra == 3) set_cr3(s->taken);
+            else CPU_CR2 = s->taken;
+            rs_runtime.control++;
+            break; // the snapshot and address space may both be stale
         } else if (o->kind == RS_INVLPG) {
             // This block has ended. Even the very next byte may have
             // changed mapping. The link below probes the live ITLB.
@@ -230,13 +241,21 @@ follow:
             if (s->budget <= 0 || pc == UINT16_MAX) break;
         }
         uint32_t key = CS_BASE + pc;
+        uint32_t prior = b->tag;
         b = rs_slot(key);
         if (b->mode != mode || b->plan.path != path || b->tag != key || b->plan.generation != generation ||
             (x.blocked & b->plan.chain_ram) ||
             (b->plan.requires_if && !rs_can_set_if()) || !b->plan.native ||
             s->budget < b->plan.minimum || b->size - 1u > mask - pc) break;
         if (path == RS_REAL && key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) code = mem + key;
-        else {
+        else if (path >= RS_USER && (key ^ prior) < CPU_PAGE_SIZE && o->kind != RS_INVLPG &&
+                 b->size <= CPU_PAGE_SIZE - (key & CPU_PAGE_MASK)) {
+            // Flat paged code shares the live 4 KiB mapping with the
+            // current block. No table walk, device callback, change of
+            // CPL or CR write is possible between these two probes.
+            // Still compare every byte after stores by the guest.
+            code = code - (prior & CPU_PAGE_MASK) + (key & CPU_PAGE_MASK);
+        } else {
             unsigned available = 0;
             code = rs_fetch_window(pc, &available);
             if (!code || available < b->size) break;

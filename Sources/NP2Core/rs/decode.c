@@ -137,7 +137,17 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         unsigned second = take(&s, 1);
         if ((defaults & RS_386) && (!rs_386_secondary(second) || second == 0x01))
             goto assist;
-        if (second == 0x01 && !x.rep) {
+        if ((second == 0x20 || second == 0x22) && !x.rep) {
+            // MOV CR ignores Mod and the operand size. Keep writes
+            // changing PE/PG, CR4 and invalid indices on the helper.
+            m = take(&s, 1);
+            x.extra = (m >> 3) & 7;
+            if (x.extra != 2 && x.extra != 3 && !(second == 0x20 && x.extra == 0)) goto assist;
+            x.cycles = 11;
+            x.width = 4;
+            if (second == 0x20) { x.kind = RS_READ_CR; x.dst = m & 7; }
+            else { x.kind = RS_WRITE_CR; x.src = m & 7; }
+        } else if (second == 0x01 && !x.rep) {
             m = take(&s, 1);
             if (m >= 0xc0 || (m & 0x38) != 0x38) goto assist;
             x.kind = RS_INVLPG;
