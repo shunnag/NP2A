@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Run one PC-9821 without HVF, without JIT, and with the available services.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import plistlib
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+JIT = "com.apple.security.cs.allow-jit"
+HVF = "com.apple.security.hypervisor"
+
+
+def signed_copy(binary, directory, entitlements):
+    directory.mkdir()
+    exe = directory / "core-bench"
+    shutil.copy2(binary, exe)
+    cmd = ["codesign", "--force", "--sign", "-", "--options", "runtime"]
+    if entitlements:
+        path = directory / "test.entitlements"
+        path.write_bytes(plistlib.dumps(dict.fromkeys(entitlements, True)))
+        cmd += ["--entitlements", path]
+    subprocess.run([*cmd, exe], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", exe], check=True)
+    return exe
+
+
+def run(exe, disk, backend, jit, vm, tso):
+    base = exe.parent / backend
+    base.mkdir()
+    (base / "np2a.ini").write_text("[NP2A]\n")
+    env = dict(os.environ, NP2A_RS_ENGINE=backend, NP2A_RS_STATS="1", NP2A_TEST_CPU="RS (IA-32)")
+    result = subprocess.run([exe, "pc9821", base, disk, "verify", "0", "540", "8", "44100"],
+                            cwd=base, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    lines = [line for line in result.stderr.decode().splitlines() if line.startswith("RS mode=")]
+    if result.returncode or len(lines) != 1 or len(result.stdout.splitlines()) != 541:
+        raise SystemExit(f"{exe.parent.name}/{backend}: unexpected result\n{result.stderr.decode()}")
+    print(exe.parent.name, lines[0], flush=True)
+    s = {k: int(n) for k, n in (pair.split("=") for pair in lines[0].split()[1:])}
+    expected = dict(mode=("auto", "portable", "tso", "hvf").index(backend), jit=jit, vm=vm, tso=tso)
+    if any(value is not None and s[key] != value for key, value in expected.items()):
+        raise SystemExit(f"wrong backend, expected {expected}")
+    if (not s["scalar"] or bool(s["runs"]) != jit or bool(s["compiled"]) != jit or
+            bool(s["vm_runs"]) != s["vm"] or s["tso"] > s["vm"] or s["vm_errors"]):
+        raise SystemExit("unexpected path or execution failure")
+    return result.stdout
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench")
+    parser.add_argument("--require-tso", action="store_true")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-fallback-") as work:
+        tmp = Path(work)
+        if args.binary:
+            binary = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+            binary = B["build"](tmp / "after", False, False, rs=True)
+        disk = tmp / "pg-data.hdm"
+        disk.write_bytes(B["boot_image"]("pg-data"))
+        all_caps = signed_copy(binary, tmp / "jit-hvf", [JIT, HVF])
+        jit = signed_copy(binary, tmp / "jit-only", [JIT])
+        none = signed_copy(binary, tmp / "no-entitlements", [])
+        require = True if args.require_tso else None
+        expected = run(all_caps, disk, "portable", False, False, False)
+        for exe, mode, compiled, vm, tso in (
+            (all_caps, "auto", True, False, False),
+            (all_caps, "tso", True, require, require),
+            (all_caps, "hvf", True, require, False),
+            (jit, "tso", True, False, False),
+            (none, "tso", False, False, False),
+            (none, "auto", False, False, False)
+        ):
+            if run(exe, disk, mode, compiled, vm, tso) != expected:
+                raise SystemExit(f"{exe.parent.name}/{mode}: traces differ")
+        print("All 7 paths match, including denied entitlements.")
+
+
+if __name__ == "__main__":
+    main()
