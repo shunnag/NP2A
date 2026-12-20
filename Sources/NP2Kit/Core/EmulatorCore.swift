@@ -14,6 +14,7 @@ public enum EmulatorError: Error, Equatable, Sendable {
     case invalidArgument
     case invalidState
     case io
+    case fmgenRequired
     case failed
 
     init?(_ result: np2a_result) {
@@ -22,6 +23,7 @@ public enum EmulatorError: Error, Equatable, Sendable {
         case NP2A_ERROR_INVALID_ARGUMENT: self = .invalidArgument
         case NP2A_ERROR_STATE: self = .invalidState
         case NP2A_ERROR_IO: self = .io
+        case NP2A_ERROR_FMGEN_REQUIRED: self = .fmgenRequired
         default: self = .failed
         }
     }
@@ -621,7 +623,7 @@ public enum CoreKind: String, CaseIterable, Codable, Sendable {
 
 /// Optional parts of the core that a build can leave out (np2a_has_feature).
 public enum CoreFeature: CaseIterable, Sendable {
-    /// The fmgen FM sound generator; left out by NP2A_FMGEN=0.
+    /// The optional fmgen engine, available with NP2A_FMGEN=1.
     case fmgen
     /// The Sound Blaster 16 emulation; left out by NP2A_SB16=0.
     case soundBlaster16
@@ -1370,8 +1372,9 @@ public final class EmulatorCore {
     /// Loads a state saved by saveState(to:). A state of the other machine
     /// type is refused with MachineTypeMismatch before anything is read into
     /// the machine (machineType(ofStateAt:)); a file that check cannot place
-    /// goes to the core as it is, which rejects what it cannot load
-    /// (EmulatorError.failed, the machine untouched).
+    /// goes to the core for validation. A state containing fmgen chip data
+    /// needs a build with fmgen. Other builds throw EmulatorError.fmgenRequired
+    /// before changing the machine or ejecting disks.
     public func loadState(from url: URL) throws {
         if let found = Self.machineType(ofStateAt: url), found != kind {
             throw MachineTypeMismatch(expected: kind, found: found)

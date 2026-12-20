@@ -1,0 +1,63 @@
+Subject: fmgen: skip lookup after the attenuation table has reached zero
+Upstream-Status: not reported
+Base-commit: 5939e0c6d5985c4c08fc70f289a83290e5d3e6f7
+
+Original: FM Sound Generator by cisc, Copyright (C) 1998, 2003.
+The original licence and change notices are attached in Notices/fmgen.
+Changes by NP2A: skip the sine, amplitude and linear lookups in Calc,
+CalcL, CalcFB and CalcFBL when the envelope alone guarantees zero output.
+Continue advancing the envelope, phase, feedback and debug state. Keep
+negative SSG envelopes and all other inputs on the original path.
+This optional patch is independent of NP2kai-performance.patch.
+
+--- a/sound/fmgen/fmgen_fmgen.cpp
++++ b/sound/fmgen/fmgen_fmgen.cpp
+@@ -623,6 +623,12 @@
+ #define Sine(s)	sinetable[((s) >> (20+FM_PGBITS-FM_OPSINBITS))&(FM_OPSINENTS-1)]
+ #define SINE(s) sinetable[(s) & (FM_OPSINENTS-1)]
+ 
++// MakeTable starts at +/-8192 and halves each entry with integer
++// division every 512 indices. After 14 halvings all entries are zero.
++// SINE and amplitude modulation only add nonnegative attenuation.
++// A negative SSG envelope must still go through the original lookup.
++static const int fm_zero_attenuation = 14 * 512;
++
+ inline FM::ISample Operator::LogToLin(uint a)
+ {
+ #if 1 // FM_CLENTS < 0xc00		// 400 for TL, 400 for ENV, 400 for LFO.
+@@ -735,7 +741,7 @@
+ 
+ 	int pgin = PGCalc() >> (20+FM_PGBITS-FM_OPSINBITS);
+ 	pgin += in >> (20+FM_PGBITS-FM_OPSINBITS-(2+IS2EC_SHIFT));
+-	out_ = LogToLin(eg_out_ + SINE(pgin));
++	out_ = eg_out_ >= fm_zero_attenuation ? 0 : LogToLin(eg_out_ + SINE(pgin));
+ 
+ 	dbgopout_ = out_;
+ 	return out_;
+@@ -747,7 +753,7 @@
+ 
+ 	int pgin = PGCalcL() >> (20+FM_PGBITS-FM_OPSINBITS);
+ 	pgin += in >> (20+FM_PGBITS-FM_OPSINBITS-(2+IS2EC_SHIFT));
+-	out_ = LogToLin(eg_out_ + SINE(pgin) + ams_[chip_->GetAML()]);
++	out_ = eg_out_ >= fm_zero_attenuation ? 0 : LogToLin(eg_out_ + SINE(pgin) + ams_[chip_->GetAML()]);
+ 
+ 	dbgopout_ = out_;
+ 	return out_;
+@@ -781,7 +787,7 @@
+ 	{
+ 		pgin += ((in << (1 + IS2EC_SHIFT)) >> fb) >> (20+FM_PGBITS-FM_OPSINBITS);
+ 	}
+-	out_ = LogToLin(eg_out_ + SINE(pgin));
++	out_ = eg_out_ >= fm_zero_attenuation ? 0 : LogToLin(eg_out_ + SINE(pgin));
+ 	dbgopout_ = out2_;
+ 
+ 	return out2_;
+@@ -800,7 +806,7 @@
+ 		pgin += ((in << (1 + IS2EC_SHIFT)) >> fb) >> (20+FM_PGBITS-FM_OPSINBITS);
+ 	}
+ 
+-	out_ = LogToLin(eg_out_ + SINE(pgin) + ams_[chip_->GetAML()]);
++	out_ = eg_out_ >= fm_zero_attenuation ? 0 : LogToLin(eg_out_ + SINE(pgin) + ams_[chip_->GetAML()]);
+ 	dbgopout_ = out_;
+ 
+ 	return out_;

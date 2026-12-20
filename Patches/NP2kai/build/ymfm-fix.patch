@@ -1,0 +1,378 @@
+Subject: CMake and Libretro: build the NP2 ymfm-fix adapter
+Upstream-Status: not reported
+
+Use the same sources as NP2A. NP2KAI_FMGEN adds the optional fmgen
+implementation. C++17 is needed by the clock converter. The Libretro
+Makefile also needs the two YMZ sources already present in CMake.
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -729,8 +729,29 @@
+ 
+ endif()
+ 
++# The ymfm-fix checkout stays pristine and may live outside this tree.
++option(NP2KAI_FMGEN "Also compile the optional fmgen OPN generator" OFF)
++set(NP2KAI_YMFM_FIX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../ymfm-fix"
++    CACHE PATH "Path to madscient/ymfm-fix")
++if(NOT EXISTS "${NP2KAI_YMFM_FIX_DIR}/src/ymfm_opn.h")
++    message(FATAL_ERROR "Set NP2KAI_YMFM_FIX_DIR to a checkout of madscient/ymfm-fix")
++endif()
++list(FILTER NP2kai_common_sources EXCLUDE REGEX "/sound/mamebsd/ymfm_[^/]+[.]cpp$")
++if(NOT NP2KAI_FMGEN)
++    list(FILTER NP2kai_common_sources EXCLUDE REGEX "/sound/fmgen/")
++    list(REMOVE_ITEM NP2kai_common_definitions SUPPORT_FMGEN)
++endif()
++list(APPEND NP2kai_common_definitions SUPPORT_YMFM_FIX)
++list(APPEND NP2kai_common_include_dirs
++    "${CMAKE_CURRENT_SOURCE_DIR}/sound/ymfmfix" "${NP2KAI_YMFM_FIX_DIR}/src")
++list(APPEND NP2kai_common_sources
++    "${CMAKE_CURRENT_SOURCE_DIR}/sound/ymfmfix/np2_ymfm.cpp"
++    "${CMAKE_CURRENT_SOURCE_DIR}/sound/ymfmfix/np2_opl.cpp"
++    "${CMAKE_CURRENT_SOURCE_DIR}/sound/ymfmfix/np2_ymfm_aux.cpp")
++
+ # target base
+ add_library(NP2kai_bbase INTERFACE)
++target_compile_features(NP2kai_bbase INTERFACE cxx_std_17)
+ target_compile_definitions(NP2kai_bbase INTERFACE ${NP2kai_common_definitions} "NP2KAI_GIT_TAG=\"${NP2kai_GIT_TAG}\"" "NP2KAI_GIT_HASH=\"${NP2kai_GIT_HASH}\"")
+ target_include_directories(NP2kai_bbase INTERFACE ${NP2kai_common_include_dirs})
+ if(__EMSCRIPTEN__)
+--- a/sdl/Makefile.common
++++ b/sdl/Makefile.common
+@@ -133,13 +133,28 @@
+ 	$(wildcard $(NP2_PATH)/i386c/ia32/instructions/sse4/*.c) \
+ 	$(wildcard $(NP2_PATH)/i386c/ia32/instructions/sse4a/*.c)
+ 
+-SOURCES_CXX := $(wildcard $(NP2_PATH)/sound/fmgen/*.cpp) \
+-	$(wildcard $(NP2_PATH)/sound/mamebsd/*.cpp)
++NP2KAI_YMFM_FIX_DIR ?= $(NP2_PATH)/../ymfm-fix
++NP2KAI_FMGEN ?= 0
++INCFLAGS += -I$(NP2_PATH)/sound/ymfmfix -I$(NP2KAI_YMFM_FIX_DIR)/src
++CXX_VER := -std=gnu++17
++SOURCES_C += $(NP2_PATH)/sound/ymzadpcmc.c $(NP2_PATH)/sound/ymzadpcmg.c
++SOURCES_CXX := $(NP2_PATH)/sound/mamebsd/np2compatible.cpp \
++	$(NP2_PATH)/sound/mamebsd/np2interop.cpp \
++	$(NP2_PATH)/sound/ymfmfix/np2_ymfm.cpp \
++	$(NP2_PATH)/sound/ymfmfix/np2_opl.cpp \
++	$(NP2_PATH)/sound/ymfmfix/np2_ymfm_aux.cpp
++ifeq ($(NP2KAI_FMGEN),1)
++	SOURCES_CXX += $(wildcard $(NP2_PATH)/sound/fmgen/*.cpp)
++endif
+ 
+ NP21_SOURCES_CXX += $(NP2_PATH)/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+ 
+ NP2DEFINE := -DBIOS_IO_EMULATION -DOSLANG_UTF8 -DOSLINEBREAK_CRLF -DSUPPORT_8BPP -DSUPPORT_16BPP -DSUPPORT_24BPP -DSUPPORT_32BPP -DSUPPORT_CL_GD5430 -DSUPPORT_CRT15KHZ -DSUPPORT_FAST_MEMORYCHECK -DSUPPORT_FMGEN -DSUPPORT_GPIB -DSUPPORT_HRTIMER -DSUPPORT_KAI_IMAGES -DSUPPORT_LARGE_HDD -DSUPPORT_NORMALDISP -DSUPPORT_PC9861K -DSUPPORT_PX -DSUPPORT_RESUME -DSUPPORT_RS232C_FIFO -DSUPPORT_S98 -DSUPPORT_SCSI -DSUPPORT_SMPU98 -DSUPPORT_SOFTKBD=0 -DSUPPORT_SOUND_SB16 -DSUPPORT_STATSAVE=10 -DSUPPORT_UTF8 -DSUPPORT_V30EXT -DSUPPORT_V30ORIGINAL -DSUPPORT_VIDEOFILTER -DSUPPORT_VPCVHD -DSUPPORT_WAB -DUSE_MAME -DUSE_MAME_BSD -DVAEG_FIX -DVERMOUTH_LIB -DSUPPORT_DEBUGSS
+ # -DSUPPORT_NVL_IMAGES
++NP2DEFINE += -DSUPPORT_YMFM_FIX
++ifneq ($(NP2KAI_FMGEN),1)
++	NP2DEFINE := $(filter-out -DSUPPORT_FMGEN,$(NP2DEFINE))
++endif
+ 
+ NP21DEFINE := -DCPUCORE_IA32 -DIA32_PAGING_EACHSIZE -DIA32_REBOOT_ON_PANIC -DSUPPORT_CRT31KHZ -DSUPPORT_PC9801_119 -DSUPPORT_PC9821 -DSUPPORT_IDEIO -DSUPPORT_LARGE_MEMORY -DSUPPORT_FPU_DOSBOX2_COMPATIBLE -DSUPPORT_PEGC -DSUPPORT_VGA_MODEX -DSUPPORT_GAMEPORT -DSUPPORT_IDEIO_48BIT -DSUPPORT_FPU_SOFTFLOAT3 -DSUPPORT_PCI -DUSE_FPU -DUSE_MMX -DUSE_3DNOW -DUSE_SSE -DUSE_SSE2 -DUSE_SSE3 -DUSE_SSSE3 -DUSE_SSE4_1 -DUSE_SSE4_2 -DUSE_SSE4A -DUSE_TSC -DUSE_FASTPAGING -DUSE_VME -DIA32_PAGING_EACHSIZE -DSUPPORT_MEMDBG32
+ ifeq ($(_WIN32), 1)
+--- a/sdl/libretro/libretro.c
++++ b/sdl/libretro/libretro.c
+@@ -21,6 +21,7 @@
+ #include <sound/beep.h>
+ #include <cpucore.h>
+ #include <pccore.h>
++#include <statsave.h>
+ #include <io/iocore.h>
+ #include <keystat.h>
+ #include <diskimage/fddfile.h>
+@@ -91,6 +92,7 @@
+ static char slash = '/';
+ #endif
+ 
++static int firstcall = 1;
+ static void update_variables(void);
+ 
+ /* media swap support */
+@@ -1192,6 +1194,7 @@
+          np2oscfg.jastsnd = 1;
+    }
+ 
++#if defined(SUPPORT_FMGEN)
+    var.key = "np2kai_usefmgen";
+    var.value = NULL;
+ 
+@@ -1202,6 +1205,7 @@
+       else if (strcmp(var.value, "fmgen") == 0)
+          np2cfg.usefmgen = 0x01;
+    }
++#endif
+ 
+    var.key = "np2kai_xroll";
+    var.value = NULL;
+@@ -1216,82 +1220,43 @@
+ 
+    var.key = "np2kai_volume_M";
+    var.value = NULL;
+-
+-   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+-   {
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+       np2cfg.vol_master = atoi(var.value);
+-   }
+ 
+    var.key = "np2kai_volume_F";
+    var.value = NULL;
+-
+-   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+-   {
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+       np2cfg.vol_fm = atoi(var.value);
+-      opngen_setvol(np2cfg.vol_fm);
+-      oplgen_setvol(np2cfg.vol_fm);
+-#if defined(SUPPORT_FMGEN)
+-      if(g_opna[0].fmgen)
+-         OPNA_SetVolumeFM(g_opna[0].fmgen, pow((double)np2cfg.vol_fm / 128, 0.12) * (20 + 192) - 192);
+-#endif	/* defined(SUPPORT_FMGEN) */
+-   }
+ 
+    var.key = "np2kai_volume_S";
+    var.value = NULL;
+-
+-   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+-   {
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+       np2cfg.vol_ssg = atoi(var.value);
+-      psggen_setvol(np2cfg.vol_ssg);
+-#if defined(SUPPORT_FMGEN)
+-      if(g_opna[0].fmgen)
+-         OPNA_SetVolumePSG(g_opna[0].fmgen, pow((double)np2cfg.vol_ssg / 128, 0.12) * (20 + 192) - 192);
+-#endif	/* defined(SUPPORT_FMGEN) */
+-   }
+ 
+    var.key = "np2kai_volume_A";
+    var.value = NULL;
+-
+-   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+-   {
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+       np2cfg.vol_adpcm = atoi(var.value);
+-      adpcm_setvol(np2cfg.vol_adpcm);
+-   }
+ 
+    var.key = "np2kai_volume_P";
+    var.value = NULL;
+-
+-   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+-   {
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+       np2cfg.vol_pcm = atoi(var.value);
+-      pcm86gen_setvol(np2cfg.vol_pcm);
+-#if defined(SUPPORT_FMGEN)
+-      if(g_opna[0].fmgen)
+-         OPNA_SetVolumeADPCM(g_opna[0].fmgen, pow((double)np2cfg.vol_pcm / 128, 0.12) * (20 + 192) - 192);
+-#endif	/* defined(SUPPORT_FMGEN) */
+-   }
+ 
+    var.key = "np2kai_volume_R";
+    var.value = NULL;
+-
+-   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+-   {
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+       np2cfg.vol_rhythm = atoi(var.value);
+-      rhythm_setvol(np2cfg.vol_rhythm);
+-#if defined(SUPPORT_FMGEN)
+-      if(g_opna[0].fmgen)
+-         OPNA_SetVolumeRhythmTotal(g_opna[0].fmgen, pow((double)np2cfg.vol_rhythm / 128, 0.12) * (20 + 192) - 192);
+-#endif	/* defined(SUPPORT_FMGEN) */
+-   }
+ 
+    var.key = "np2kai_volume_C";
+    var.value = NULL;
+-
+-   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+-   {
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+       np2cfg.davolume = atoi(var.value);
+-      rhythm_setvol(np2cfg.davolume);
+-   }
++
++   /* Apply master and part gains together, including the second chip.
++    * During initialisation pccore_reset() creates the sound devices. */
++   if (!firstcall)
++      fmboard_updatevolume();
+ 
+    var.key = "np2kai_Seek_Snd";
+    var.value = NULL;
+@@ -1711,8 +1676,6 @@
+ }
+ extern  void playretro();
+ 
+-static int firstcall=1;
+-
+ void retro_run (void)
+ {
+    if(firstcall)
+@@ -1842,61 +1805,63 @@
+ 
+ #define RETRO_NP2_TEMPSTATE "temp_.sxx"
+ 
++/* An fmgen payload can be larger than its ymfm-fix counterpart.
++ * Never report a truncated state as a successful save. */
++static size_t save_state(void *data, size_t capacity)
++{
++   OEMCHAR path[MAX_PATH];
++   FILEH fh;
++   size_t length = 0;
++
++   milstr_ncpy(path, file_getcd(RETRO_NP2_TEMPSTATE), NELEMENTS(path));
++   if (statsave_save_d(path) == STATFLAG_SUCCESS) {
++      fh = file_open_rb(path);
++      if (fh != FILEH_INVALID) {
++         length = file_getsize(fh);
++         if (length != (UINT)length)
++            length = 0;
++         if (data && length) {
++            if (capacity < length || file_read(fh, data, (UINT)length) != length)
++               length = 0;
++            else if (capacity > length)
++               memset((UINT8 *)data + length, 0, capacity - length);
++         }
++         file_close(fh);
++      }
++   }
++   file_delete(path);
++   return length;
++}
++
+ size_t retro_serialize_size(void)
+ {
++   return save_state(NULL, 0);
++}
++
++bool retro_serialize(void *data, size_t size)
++{
++   return data && size && save_state(data, size) != 0;
++}
++
++bool retro_unserialize(const void *data, size_t size)
++{
+    int ret;
+-   char	*path;
+-   size_t size;
++   UINT written;
++   OEMCHAR path[MAX_PATH];
+    FILEH fh;
+ 
+-   path = file_getcd(RETRO_NP2_TEMPSTATE);
+-   ret = statsave_save_d(path);
+-   if(ret) {
+-      size = 0;
+-   } else {
+-      fh = file_open_rb(path);
+-      size = file_getsize(fh);
+-      file_close(fh);
+-   }
++   if (!data || !size || size != (UINT)size)
++      return false;
++   /* file_getcd shares its buffer with the devices the loader restores. */
++   milstr_ncpy(path, file_getcd(RETRO_NP2_TEMPSTATE), NELEMENTS(path));
++   fh = file_create(path);
++   if (fh == FILEH_INVALID)
++      return false;
++   written = file_write(fh, data, (UINT)size);
++   file_close(fh);
++   ret = written == size ? statsave_check(path, NULL, 0) : STATFLAG_FAILURE;
++   if (ret != STATFLAG_FAILURE)
++      ret = statsave_load_d(path);
+    file_delete(path);
+-
+-   return size;
+-}
+-
+-bool retro_serialize(void *data, size_t size)
+-{
+-   int ret;
+-   char	*path;
+-   FILEH fh;
+-
+-   path = file_getcd(RETRO_NP2_TEMPSTATE);
+-   ret = statsave_save_d(path);
+-   if(ret) {
+-      file_delete(path);
+-      return false;
+-   }
+-   fh = file_open_rb(path);
+-   file_read(fh, data, size);
+-   file_close(fh);
+-   file_delete(path);
+-   return true;
+-}
+-
+-bool retro_unserialize(const void *data, size_t size)
+-{
+-   int ret;
+-   char	*path;
+-   FILEH fh;
+-
+-   if(size <= 0) {
+-      return false;
+-   }
+-   path = file_getcd(RETRO_NP2_TEMPSTATE);
+-   fh = file_create(path);
+-   file_write(fh, data, size);
+-   file_close(fh);
+-   statsave_load_d(path);
+-   file_delete(path);
+-   return true;
+-}
+-
++   return ret != STATFLAG_FAILURE;
++}
+--- a/sdl/libretro/libretro_core_options.h
++++ b/sdl/libretro/libretro_core_options.h
+@@ -353,17 +353,19 @@
+       },
+       "ON"
+    },
++#if defined(SUPPORT_FMGEN)
+    {
+       "np2kai_usefmgen",
+       "Sound Generator",
+-      "Use 'fmgen' for enhanced sound rendering.",
+-      {
+-         { "Default", NULL },
++      "Select ymfm-fix or fmgen. Restart to apply.",
++      {
++         { "Default", "ymfm-fix" },
+          { "fmgen", NULL },
+          { NULL, NULL},
+       },
+-      "fmgen"
+-   },
++      "Default"
++   },
++#endif
+    {
+       "np2kai_volume_M",
+       "Volume Master",
+@@ -1238,17 +1240,19 @@
+       },
+       "ON"
+    },
++#if defined(SUPPORT_FMGEN)
+    {
+       "np2kai_usefmgen",
+       "音源ジェネレータ （要リスタート）",
+-      "Defaultは猫OPNA、fmgenはより正確な音質になります。",
+-      {
+-         { "Default", NULL },
++      "ymfm-fix と fmgen を切り替えます。再起動後に反映されます。",
++      {
++         { "Default", "ymfm-fix" },
+          { "fmgen", NULL },
+          { NULL, NULL},
+       },
+-      "fmgen"
+-   },
++      "Default"
++   },
++#endif
+    {
+       "np2kai_volume_M",
+       "ボリューム： マスター",

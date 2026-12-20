@@ -28,8 +28,10 @@ open out/NP2A.app
 
 マウスをMacに戻すには **⇧⌘M** を押します。基本操作は「ヘルプ」→「NP2Aヘルプ」（⇧⌘/）でも確認できます。
 
-[ディスクとROM](Docs/ja/disks.md) · [モードと設定](Docs/ja/settings.md) · [MIDIとSoundFont](Docs/ja/midi.md)
+[ディスクとROM](Docs/ja/disks.md) · [モードと設定](Docs/ja/settings.md) · [FM音源](Docs/ja/sound.md) · [MIDIとSoundFont](Docs/ja/midi.md)
 
-## ライセンス
+## 謝辞とライセンス
+
+NP2Aの[バージョン番号](Docs/ja/build.md#バージョンの読み方)には、Neko Project IIの版、[NP21/W](https://github.com/SimK98/np21w)のリビジョン、取り込んだNP2kaiのコミット日を記しています。
 
 NP2A独自のコードは[MITライセンス](LICENSE)です。組み込んでいるコードや音源については[サードパーティのライセンス表記](THIRD-PARTY-NOTICES.md)をご覧ください。

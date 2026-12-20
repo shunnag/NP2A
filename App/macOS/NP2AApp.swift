@@ -10,6 +10,9 @@ import SwiftUI
 
 @main
 struct NP2AApp: App {
+    /// Includes the NP2kai snapshot, NP2A build and optional fmgen suffix.
+    static let version = Bundle.main.object(forInfoDictionaryKey: "NP2AVersion") as? String ?? "?"
+
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {

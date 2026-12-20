@@ -1,10 +1,10 @@
 # Third-party notices
 
-NP2A自体はMITライセンスです（`LICENSE`を参照）。NP2CoreライブラリはNP2kaiの一部をコンパイルしており、NP2kaiはgitサブモジュール`Vendor/NP2kai`として特定のリビジョンに固定されています。また、`NP2A_MIDI=0`でビルドした場合を除き、NeiroKitのNeiroCore（SoundFontシンセサイザー）もコンパイルします。NeiroKitはgitサブモジュール`Vendor/NeiroKit`として、リリース0.15.0に固定されています。PC-9801モード用のNP2Core98ライブラリは同じNP2kaiのソースをi286 CPUの構成でコンパイルしており、そのi286コア（`i286c`）には下記のNP2 developer teamのライセンス（`LICENSES/LICENSE.TXT`）が適用されます。このファイルには、NP2Aのビルドがコンパイルするサードパーティのコードのライセンスを、そのコードに限って記載しています。Package.swiftがコンパイルしないソース（`Scripts/upstream-exclusions.txt`を参照）はここでは扱っておらず、どのNP2Aのバイナリにも含まれていません。
+NP2A自体はMITライセンスです（`LICENSE`を参照）。NP2CoreライブラリはNP2kaiの一部をコンパイルしており、NP2kaiはgitサブモジュール`Vendor/NP2kai`として特定のリビジョンに固定されています。また、`NP2A_MIDI=0`でビルドした場合を除き、NeiroKitのNeiroCore（SoundFontシンセサイザー）もコンパイルします。NeiroKitはgitサブモジュール`Vendor/NeiroKit`として、リリース0.19.0に固定されています。PC-9801モード用のNP2Core98ライブラリは同じNP2kaiのソースをi286 CPUの構成でコンパイルしており、そのi286コア（`i286c`）には下記のNP2 developer teamのライセンス（`LICENSES/LICENSE.TXT`）が適用されます。このファイルには、NP2Aのビルドがコンパイルするサードパーティのコードのライセンスを、そのコードに限って記載しています。Package.swiftがコンパイルしないソース（`Scripts/upstream-exclusions.txt`を参照）はここでは扱っておらず、どのNP2Aのバイナリにも含まれていません。
 
 NP2kaiのいくつかのファイルは、`Patches/NP2kai`のパッチを当てた形でコンパイルしています（コピーは`Sources/NP2Core/patched`、一覧は`Package.swift`の`NP2A-PATCHED-SOURCES`）。パッチを当てたコピーとパッチには、変更したファイルのアップストリームのライセンス（そのファイルに該当する下記の表記）がそのまま適用されます。NP2AのMITライセンスは適用されません。
 
-以下の各ライセンスは、見出しに示したファイルから引用したものです。そのファイルはNP2kaiのツリー内に、NeiroKitの場合は`Vendor/NeiroKit`内にあります。CP932で保存されていたファイルはUTF-8に変換し、行末の空白を削除しましたが、それ以外は原文のままです。`Scripts/check-licenses`は、引用したすべての行がツリーに残っていて、内容が一致していることを確認します。
+以下の各ライセンスは、見出しに示したファイルから引用したものです。そのファイルはNP2kaiのツリー内に、ymfm-fixの場合は`Vendor/ymfm-fix`内に、NeiroKitの場合は`Vendor/NeiroKit`内にあります。CP932で保存されていたファイルはUTF-8に変換し、行末の空白を削除しましたが、それ以外は原文のままです。`Scripts/check-licenses`は、引用したすべての行がツリーに残っていて、内容が一致していることを確認します。
 
 NP2Aのバイナリを配布する人は、これらの表記（fmgenをコンパイルしている場合は`Notices/fmgen`内のファイルも）を、そのバイナリとともに配布物に含めなければなりません。
 
@@ -13,7 +13,7 @@ NP2Aのバイナリを配布する人は、これらの表記（fmgenをコン�
 NP2A itself is under the MIT licence (see `LICENSE`). The NP2Core library
 compiles parts of NP2kai, pinned as the git submodule `Vendor/NP2kai`, and,
 unless built with `NP2A_MIDI=0`, NeiroKit's NeiroCore (a SoundFont
-synthesizer), pinned at its release 0.15.0 as the git submodule
+synthesizer), pinned at its release 0.19.0 as the git submodule
 `Vendor/NeiroKit`. The NP2Core98 library, for PC-9801 mode, compiles the
 same NP2kai sources in the i286 configuration; its i286 core (`i286c`) is
 covered by the NP2 developer team's licence below (`LICENSES/LICENSE.TXT`). This
@@ -29,7 +29,7 @@ licence of the file they change, the notice below that covers that file;
 NP2A's MIT licence does not apply to them.
 
 Each licence below is quoted from the file named in its heading, in the NP2kai
-tree or, for NeiroKit, in `Vendor/NeiroKit`. Files stored in CP932 were converted to UTF-8 and trailing spaces were
+tree, in `Vendor/ymfm-fix` or, for NeiroKit, in `Vendor/NeiroKit`. Files stored in CP932 were converted to UTF-8 and trailing spaces were
 removed; the text is otherwise unchanged. `Scripts/check-licenses` checks that
 every quoted line is still present and matches the tree.
 
@@ -349,9 +349,46 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## ymfm by Aaron Giles (OPL3 and related sound chips, USE_MAME_BSD)
+## ymfm-fix (OPN family and OPL3, BSD-3-Clause)
 
-NP2A compiles `sound/mamebsd`. From `LICENSES/mamebsd/LICENSE-MAME-BSD.TXT`:
+NP2A uses [madscient/ymfm-fix](https://github.com/madscient/ymfm-fix)
+in `Vendor/ymfm-fix` for FM and SSG synthesis, including the YMF262.
+The original licence is also in `Notices/ymfm-fix.txt`.
+
+```
+BSD 3-Clause License
+
+Copyright (c) 2021, Aaron Giles
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+NP2A also uses the NP2Kai adapters in `sound/mamebsd`. From
+`LICENSES/mamebsd/LICENSE-MAME-BSD.TXT`:
 
 ```text
 --------------------------------------
@@ -480,9 +517,9 @@ The header of `fdd/hdd_vhd.h`, which is compiled through `fdd/sxsihdd.c`:
 
 The NP2kai tree has no separate licence file for this code.
 
-## fmgen by cisc (FM sound generator, compiled unless NP2A_FMGEN=0)
+## fmgen by cisc (FM sound generator, optional, NP2A_FMGEN=1)
 
-The default build compiles `sound/fmgen`. Its licence is the Japanese text in
+Only the optional build compiles `sound/fmgen`. Its licence is the Japanese text in
 `fmgen_readme.txt`, which must be distributed without any modification; NP2A
 ships it byte for byte as `Notices/fmgen/fmgen_readme.txt`, together with
 NP2kai's notes on its changes to fmgen (`Notices/fmgen/fmgen_readme_kai.txt`
@@ -490,13 +527,17 @@ and `Notices/fmgen/fmgen_readme_np21w.txt`). The Japanese text is
 authoritative. Among other conditions, it allows distribution only as free
 software and requires the author's prior consent for use in commercial software.
 
-Builds made with `NP2A_FMGEN=0` compile no fmgen code and use NP2's own OPN
-generator instead; this section and `Notices/fmgen` do not apply to them.
+NP2A changes to FM Sound Generator, Copyright (C) by cisc 1998, 2003,
+are documented in `Notices/fmgen/NP2A.txt`. When the envelope alone
+guarantees silence, four operator functions omit the sample table lookups.
+In PSG Sound Implementation, Copyright (C) cisc 1997, 1999, NP2A
+initialises the counters, restores the saved envelope shape and copies
+only the three levels. The default build contains no fmgen code.
 
 ## shunnag (NeiroKit, compiled unless NP2A_MIDI=0)
 
 The default build compiles the NeiroCore product (the C interface and the
-Swift NeiroEngine) from the git submodule `Vendor/NeiroKit` (release 0.15.0).
+Swift NeiroEngine) from the git submodule `Vendor/NeiroKit` (release 0.19.0).
 It synthesizes the emulated MIDI boards' output. np2a-headless and the tests
 also link its NeiroTestSupport library (a generated test SoundFont), under the
 same licence; the app does not. Builds made with `NP2A_MIDI=0` compile none

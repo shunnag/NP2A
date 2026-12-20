@@ -63,10 +63,10 @@ NekoProject21	xspeaker	hidden(PFRO)	xspeaker	advanced	swaps the output channels;
 NekoProject21	SND14vol	dialog	SND14vol	pane:Sound	Board Options sheet > PC-9801-14; live: the facade calls tms3631_setvol	live	live
 NekoProject21	opt26BRD	dialog	opt26BRD	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
 NekoProject21	opt86BRD	dialog	opt86BRD	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
-NekoProject21	optSPBRD	dialog	optSPBRD	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
-NekoProject21	optSPBVR	dialog	optSPBVR	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
-NekoProject21	optSPBVL	dialog	optSPBVL	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
-NekoProject21	optSPB_X	dialog	optSPB_X	pane:Sound	Board Options sheet (the SB16 keys only when SB16 is compiled)	live	live
+NekoProject21	optSPBRD	dialog	optSPBRD	pane:Sound	Board Options > I/O port, interrupt and ROM. PX1 and PX2 use fixed ports.	live	live
+NekoProject21	optSPBVR	dialog	optSPBVR	pane:Sound	Board Options > Left and right volume controls (VR). Enabled for ymfm-fix.	live	live
+NekoProject21	optSPBVL	dialog	optSPBVL	pane:Sound	Board Options > Volume control level. Enabled with at least one VR control and ymfm-fix.	live	live
+NekoProject21	optSPB_X	dialog	optSPB_X	pane:Sound	Board Options > Reverse the channels (Speak, 86 + Speak and Spark). Combines with xspeaker.	live	live
 NekoProject21	USEMPU98	dialog	USEMPU98	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen	live	live
 NekoProject21	optMPU98	dialog	optMPU98	pane:Devices	MIDI board settings; the board is connected when a SoundFont is chosen	live	live
 NekoProject21	optMPUAT	ini	optMPUAT	advanced	PC/AT port mapping with no Windows control	live	live
@@ -128,7 +128,7 @@ NekoProject21	FG_COLOR	hidden(PFRO)	FG_COLOR	advanced	LCD foreground colour; liv
 NekoProject21	pc9861_e	dialog	pc9861_e	pane:Devices	PC-9861K board settings; host serial ports are not implemented	live	live
 NekoProject21	pc9861_s	dialog	pc9861_s	pane:Devices	PC-9861K board settings; host serial ports are not implemented	live	live
 NekoProject21	pc9861_j	dialog	pc9861_j	dead	No reader in the core (only pccore.h and the ini tables); NP2kai for Windows' jumper picture in d_serial.cpp edits it. Flagged HIDDEN	live	live
-NekoProject21	USEFMGEN	dialog	USEFMGEN	pane:Sound	Sound > Use fmgen for FM sound (present when fmgen is compiled)	live	live
+NekoProject21	USEFMGEN	dialog	USEFMGEN	pane:Sound	Sound > FM and SSG engine (OPN boards in fmgen builds, effective after reset)	live	live
 NekoProject21	calendar	dialog	calendar	pane:Machine	Machine > Clock (np2a_calendar_get and set); live: calendar.c reads it at each clock read	live	live
 NekoProject21	USE144FD	ini	USE144FD	pane:Drives	Drives > Floppy Disks > 1.44 MB floppy support (3.5-inch drives). PC-9801 reads it at reset (io/fdc.c support144, default off). The Dock icon follows it (DA/U2 when on). PC-9821 always supports 1.44 MB and shows a checkmark.	unused	live
 NekoProject21	FDDRIVE1	hidden(PFRO)	FDDRIVE1	advanced	installed floppy drives; read at reset	live	live

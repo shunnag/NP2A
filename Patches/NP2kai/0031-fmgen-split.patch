@@ -1,0 +1,52 @@
+Subject: sound: route optional fmgen to the two fixed YM2203 jacks
+Upstream-Status: not reported
+
+What: Isolate the SSG on Little Orchestra L and Multimedia Orchestra.
+Keep fmgen's levels, timing, state layout and library source unchanged.
+Other boards retain the original OPNA_Mix callback.
+
+Why: fmgen centres its PSG even on these boards where the SSG and FM
+outputs go to opposite jacks. The board drivers already lock FM pan.
+This patch follows 0027 and 0029.
+
+--- a/sound/opna.c
++++ b/sound/opna.c
+@@ -91,4 +91,28 @@
+ 
+ #if defined(SUPPORT_FMGEN)
++/* These two YM2203 boards fix all three FM pans and ignore guest pan
++ * writes. fmgen adds the same SSG to both sides, so the non-FM side
++ * contains the SSG alone. Isolate this chip before subtracting it. */
++static void SOUNDCALL fmgen_split(void *context, SINT32 *pcm, UINT count)
++{
++	const UINT fm = (g_nSoundID == SOUNDID_MULTIMEDIAORCHESTRA) ? 1 : 0;
++	const UINT ssg = 1 - fm;
++	SINT32 stereo[2 * 128];
++	while (count)
++	{
++		UINT i;
++		const UINT frames = (count > 128) ? 128 : count;
++		memset(stereo, 0, 2 * frames * sizeof(*stereo));
++		OPNA_Mix(context, stereo, frames);
++		for (i = 0; i < 2 * frames; i += 2)
++		{
++			pcm[i + fm] += stereo[i + fm] - stereo[i + ssg];
++			pcm[i + ssg] += stereo[i + ssg];
++		}
++		count -= frames;
++		pcm += 2 * frames;
++	}
++}
++
+ // dB = 20 log10( (音量0〜1) * (pow(10, 最大dB値/20) - pow(10, 最小dB値/20)) + pow(10, 最小dB値/20) )
+ //#define LINEAR2DB(a)	(20 * log10((a) * (pow(10.0, 20/20) - pow(10.0, -192/20)) + pow(10.0, -192/20)))
+@@ -421,5 +445,8 @@
+ #if defined(SUPPORT_FMGEN)
+ 	if (opna->fmgen) {
+-		sound_streamregist(opna->fmgen, (SOUNDCB)OPNA_Mix);
++		if (g_nSoundID == SOUNDID_LITTLEORCHESTRAL || g_nSoundID == SOUNDID_MULTIMEDIAORCHESTRA)
++			sound_streamregist(opna->fmgen, fmgen_split);
++		else
++			sound_streamregist(opna->fmgen, (SOUNDCB)OPNA_Mix);
+ 	} else {
+ #endif	/* SUPPORT_FMGEN */

@@ -496,6 +496,33 @@ extension BootTests {
             #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("mpu98mod", to: "10") }
         }
 
+        /// GS and XG use the upper seven bits of MIDI master volume.
+        /// A guest fade must reach silence without moving the host mixer.
+        @Test(arguments: CoreKind.allCases)
+        func guestMasterVolume(kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base), kind: kind)
+            for module in [4, 6] { // SC-88, XG
+                try core.setSetting("mpu98mod", to: String(module))
+                try Self.send(core, [0xb0, 91, 0, 93, 0] + Self.unityNote)
+                func master(_ high: UInt8) throws -> Int {
+                    // Keep the low seven bits set, including at the end of the fade.
+                    try Self.send(core, [0xf0, 0x7f, 0x7f, 4, 1, 127, high, 0xf7])
+                    return Self.peak(AudioRateTests.capture(core, frames: 10), fromFrame: 4)
+                }
+                let before = try master(127)
+                let faded = try master(0)
+                let restored = try master(127)
+                let label = "\(kind), module \(module)"
+                #expect(before > 1000, "\(label)")
+                #expect(faded == 0, "\(label), peak \(faded)")
+                #expect(Self.near(Double(restored), Double(before), within: 0.02), "\(label)")
+                #expect(core.setting("volume_V") == "64")
+                #expect(core.setting("volume_F") == "64")
+            }
+        }
+
         /// 16b: the test bank's kit (bank 128, program 0) on channel 10; and
         /// the MT-32 module (Vendor/NeiroKit/Docs/MIDI.md), on which channels
         /// 2 to 10 play and 1 and 11 to 16 are silent.
@@ -725,15 +752,16 @@ extension BootTests {
             }
         }
 
-        /// 21: real-time bytes between the bytes of a message neither break
-        /// nor reset it.
-        @Test func realTimeBytes() throws {
+        /// 21: real-time bytes must neither break the message nor arm
+        /// Active Sensing. Check the held note past the longest timeout (420 ms).
+        @Test(arguments: CoreKind.allCases) func realTimeBytes(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base))
+            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base), kind: kind)
             try Self.send(core, [0xc0, 0x01, 0x90, 0xf8, Self.a4Note, 0xfe, 0x64, 0xff])
-            let capture = AudioRateTests.capture(core, frames: 20)
-            #expect(Self.peak(capture) > 0)
+            let capture = AudioRateTests.capture(core, frames: 36)
+            #expect(capture.pulled[30] > capture.rate * 420 / 1000)
+            #expect(Self.peak(capture, fromFrame: 31) > 0)
             #expect(try core.midiStatus().activeVoices >= 1)
             #expect(try core.debugMIDI().units[0].parts[0].program == 1)
             // Program 1 of the test bank plays an octave up: 880 Hz.

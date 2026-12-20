@@ -104,7 +104,7 @@ extension BootTests {
         static let window = 30
 
         /// fmgen off, and on in builds that have it (the FM and SSG tones then
-        /// come from fmgen instead of the core's own generators).
+        /// come from fmgen instead of ymfm-fix).
         static var fmgenChoices: [Bool] {
             EmulatorCore.hasFeature(.fmgen, kind: .pc9821) ? [false, true] : [false]
         }
@@ -173,9 +173,8 @@ extension BootTests {
 
         /// The user's case: saves on the running machine (one, three in a
         /// row, and one that fails) leave its sound bit for bit as the same
-        /// run without them. Both runs start from one state loaded into the
-        /// same core: two new cores in one test process can start fmgen's
-        /// SSG in different phases (state that a core leaves behind).
+        /// run without them. Start both runs from the same state on the
+        /// same core to isolate the effect of saving during playback.
         @Test(arguments: cases)
         func savesLeaveTheSoundAsItWas(rate: UInt32, kind: CoreKind) throws {
             for fmgen in Self.fmgenChoices {

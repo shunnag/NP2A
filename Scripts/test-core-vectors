@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Compare NP2kai with hardware-recorded instruction results, using pinned SingleStepTests and nuV30 data.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from collections import Counter
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+DATA = {
+    "80286": ("v1_real_mode", b"C286", "9cfe9fa10a10738dc41c9c3f7c3402ec052d6642"),
+    "80386": ("v1_ex_real_mode", b"386E", "96d4dca7dca4111928391204e0bec7b15ebae757"),
+    "v30": ("tests/v30/v0.1", None, "5375b6a089eadd2562180d7b062d719948d747f2"),
+    "v20": ("v1_native_binary", b"V20 ", "ac81c1125c0450da88b5bb420f015584afee58c9"),
+}
+# Digest of the ordered file names and SHA-256 hashes of their compressed contents.
+DIGESTS = {
+    "80286": "ba12d0750424ae345efaffdc5f78bba95e0d22fe4cdfedb3a29eccb244bd3bb7",
+    "80386": "31ffc6002e5a820f1e39b4bd5ff9289a95d160a6e44199d3702598008ea4b3a0",
+    "v30": "ab8dcf06e1cbd1cfc762014ed7817cd9f41d3fdc7a152c4e52db2aa07f2dfeb9",
+    "v20": "a8d8cf769a3f32d8350967cf85fdc50528f7f4ce9d9d7109f30010b4f01efea9",
+}
+ORDER = "ax bx cx dx si di bp sp ip fl cs ds es ss fs gs".split()
+R16 = "ax bx cx dx cs ss ds es sp bp si di ip fl".split()
+R32 = "cr0 cr3 ax bx cx dx si di bp sp cs ds es fs gs ss ip fl dr6 dr7".split()
+ALU = {x + y for x in range(0, 64, 8) for y in range(4)} | {0x84, 0x85, 0x88, 0x89, 0x8a, 0x8b}
+STRINGS = {0xa4, 0xa5, 0xa6, 0xa7, 0xaa, 0xab, 0xae, 0xaf}
+BASE = ALU | STRINGS | {0x54, 0x74, 0x75, 0xa8, 0xe2, 0xe4}
+ACCUMULATOR = {x + y for x in range(0, 64, 8) for y in (4, 5)}
+STACK = set(range(0x50, 0x60)) | {0x06, 0x0e, 0x16, 0x1e, 0xc2, 0xc3, 0xe8}
+GROUPS = {0x80, 0x81, 0x83, 0xc0, 0xc1, 0xd0, 0xd1}
+GROUP3_TEST = {0xf6, 0xf7}
+
+
+def files(cpu):
+    """Recorded integer, stack, branch, input and string instructions."""
+    names = [f"{op:02X}" for op in sorted(BASE)]
+    if cpu != "80386":
+        names += [f"83.{sub}" for sub in range(8)]
+    if cpu == "v30":
+        # This hardware suite contains PUSH AX but no PUSH SP. Segment
+        # overrides and REP forms have their own files.
+        names.remove("54")
+        names += ["50", "26.8B", "26.A4", "2E.8B", "2E.A5", "36.8B", "36.A6", "3E.8B",
+                  "F2A6", "F2A7", "F2AA", "F2AE", "F2AF", "F3A4", "F3A5", "F3A6", "F3A7",
+                  "F3AA", "F3AB", "F3AE", "F3AF"]
+        return sorted(names)
+    if cpu == "80386":
+        names += [f"66{op:02X}" for op in sorted(ALU | STRINGS) if op & 1]
+        names += [f"67{op:02X}" for op in sorted(ALU)]
+        names += [f"6766{op:02X}" for op in sorted(ALU) if op & 1]
+        names += ["6654", "6674", "6675", "66E2", "6766E2"]
+        names += ["67A4", "6766A5", "67A6", "6766A7", "67AA", "6766AB", "67AE", "6766AF", "67E2"]
+        # The pinned 386EX data has separate files for Group 1 and 2
+        # suboperations. It includes A9 but no 66A9.
+        both = (STACK - {0x54}) | set(range(0x40, 0x50)) | set(range(0xb8, 0xc0)) | {0x72, 0x73, 0xeb}
+        both |= {op for op in ACCUMULATOR if op & 1}
+        names += [f"{op:02X}" for op in sorted(both | ACCUMULATOR | set(range(0xb0, 0xb8)) | {0xa9})]
+        names += [f"66{op:02X}" for op in sorted(both)]
+        for op in sorted(GROUPS):
+            names += [f"{op:02X}.{sub}" for sub in range(8)]
+            if op & 1:
+                names += [f"66{op:02X}.{sub}" for sub in range(8)]
+        # The two TEST suboperations include direct registers, memory
+        # and all operand/address-size combinations in the 386EX suite.
+        names += [f"{op}.{sub}" for op in ("F6", "F7", "66F7", "67F6", "67F7", "6766F7")
+                  for sub in (0, 1)]
+    return names
+
+
+def corpus(directory, cpu, download):
+    folder, _, revision = DATA[cpu]
+    paths = {}
+    digest = hashlib.sha256()
+    repository = "wickerwaka/nuV30" if cpu == "v30" else f"SingleStepTests/{cpu}"
+    suffix = ".json.gz" if cpu == "v30" else ".MOO.gz"
+    for name in files(cpu):
+        path = directory / cpu / folder / (name + suffix)
+        if not path.exists() and download:
+            url = f"https://raw.githubusercontent.com/{repository}/{revision}/{folder}/{path.name}"
+            raw = subprocess.check_output(["curl", "-fsSL", "--retry", "2", "--max-time", "90", url])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                stream.write(raw)
+        if not path.is_file():
+            raise SystemExit(f"Missing {path}. Supply the pinned files or use --download")
+        digest.update(name.encode() + hashlib.sha256(path.read_bytes()).digest())
+        paths[name] = path
+    if digest.hexdigest() != DIGESTS[cpu]:
+        raise SystemExit(f"{cpu}: unexpected data. See the revisions in Docs/en/performance.md")
+    return paths
+
+
+# MOO v1 and v1.1, https://github.com/dbalsom/moo/blob/main/doc/moo_format_v1.md
+def chunks(data, start=0):
+    while start < len(data):
+        tag, size = struct.unpack_from("<4sI", data, start)
+        start += 8
+        if start + size > len(data):
+            raise ValueError("Truncated MOO chunk")
+        yield tag, data[start:start + size]
+        start += size
+
+
+def regs(state, wide):
+    values = iter(struct.iter_unpack("<I" if wide else "<H", state[b"RG32" if wide else b"REGS"]))
+    present = next(values)[0]
+    return {name: next(values)[0] for i, name in enumerate(R32 if wide else R16) if present & (1 << i)}
+
+
+def ram(state):
+    raw = state[b"RAM "]
+    if len(raw) != 4 + 5 * int.from_bytes(raw[:4], "little"):
+        raise ValueError("Bad RAM record")
+    return dict(struct.iter_unpack("<IB", raw[4:]))
+
+
+def moo_records(path, cpu, counts):
+    """Read V20 and Intel recordings with sparse final registers."""
+    it = chunks(gzip.decompress(path.read_bytes()))
+    tag, header = next(it)
+    if tag != b"MOO " or header[0] != 1 or header[8:] != DATA[cpu][1]:
+        raise ValueError(f"Unexpected CPU or MOO version in {path}")
+    wide = cpu == "80386"
+    file_mask = 0xcd5
+    for tag, test in it:
+        if tag != b"TEST":
+            if tag in (b"RM32", b"RMSK"):
+                field = b"RG32" if wide else b"REGS"
+                fields = regs({field: test}, wide)
+                if set(fields) != {"fl"}:
+                    raise ValueError("Unexpected register mask")
+                file_mask &= fields["fl"]
+            continue
+        counts["total"] += 1
+        row = dict(chunks(test, 4))
+        if b"EXCP" in row:
+            counts["exceptions"] += 1
+            continue
+        start = dict(chunks(row[b"INIT"]))
+        end = dict(chunks(row[b"FINA"]))
+        before, after = ram(start), ram(end)
+        a = regs(start, wide)
+        b = {**a, **regs(end, wide)}
+        # The Intel suites append HLT and record IP after that sentinel.
+        code = row[b"BYTS"][4:]
+        if cpu != "v20":
+            if code[-1] != 0xf4:
+                raise ValueError("Missing HLT marker")
+            code = code[:-1]
+            b["ip"] = (b["ip"] - 1) & 0xffff
+        if b"RM32" in end or b"RMSK" in end:
+            raise ValueError("Unexpected test mask")
+        yield a, b, before, after, code, file_mask, 0xffff
+    if counts["total"] != int.from_bytes(header[4:8], "little"):
+        raise ValueError(f"Invalid MOO test count in {path}")
+
+
+def v30_records(path, cpu, counts):
+    """nuV30 v0.1 records architectural IP even with a primed prefetch queue."""
+    rows = json.loads(gzip.decompress(path.read_bytes()))
+    if len(rows) != 500:
+        raise ValueError(f"Invalid V30 test count in {path}")
+    for row in rows:
+        counts["total"] += 1
+        start, end = row["initial"], row["final"]
+        a = dict(start["regs"])
+        b = {**a, **end["regs"]}
+        for regs16 in (a, b):
+            regs16["fl"] = regs16.pop("flags")
+        yield a, b, dict(start["ram"]), dict(end["ram"]), bytes(row["bytes"]), 0xcd5, row.get("iord", 0xffff)
+
+
+def encode(path, cpu, op):
+    """Keep non-faulting tests in conventional RAM. Preserve original segments and offsets."""
+    wide = cpu == "80386"
+    records = v30_records if cpu == "v30" else moo_records
+    expected = []
+    payload = bytearray()
+    counts = Counter()
+    for a, b, before, after, code, file_mask, iord in records(path, cpu, counts):
+        if max(max(before, default=0), max(after, default=0)) >= 0xa0000:
+            counts["mapping"] += 1
+            continue
+        ip = (a["cs"] & 0xffff) * 16 + a["ip"]
+        bus_mask = 0xfffff if cpu in ("v20", "v30") else 0xffffffff
+        if any(before.get((ip + i) & bus_mask) != value for i, value in enumerate(code)):
+            counts["fetch"] += 1
+            continue
+        i = 0
+        while code[i] in (0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3):
+            i += 1
+        # Both upstream decoders bound the prefix loop at MAX_PREFIX.
+        if i >= 8:
+            counts["prefix_limit"] += 1
+            continue
+        # Exclude NEC REPC/REPNC, reserved in the upstream V30 table.
+        if cpu == "v20" and any(x in (0x64, 0x65) for x in code[:i]):
+            counts["nec_rep"] += 1
+            continue
+        if code[i] != op:
+            raise ValueError((path.name, code.hex()))
+        # CF, PF, AF, ZF, SF, DF and OF, ignoring undefined AF after logic.
+        mask = file_mask
+        logical_group1 = op in (0x80, 0x81, 0x83) and (code[i + 1] & 0x38) in (0x08, 0x20, 0x30)
+        if (op & 0xfc) in (0x08, 0x20, 0x30, 0x84) or op == 0xa8 or op in GROUP3_TEST or logical_group1:
+            mask &= ~0x10
+        # The hardware executes the entire transfer before fetching HLT.
+        # For IA-32, fund the REP startup and each unconditional iteration
+        # at the core's own rate. A shorter slice could incorrectly refetch
+        # the instruction in a test that overwrites its own opcode.
+        repeat = op in STRINGS and any(x in (0xf2, 0xf3) for x in code[:i])
+        budget = 1
+        if wide and repeat and (op & 0xfe) in (0xa4, 0xaa):
+            count = a["cx"] if 0x67 in code[:i] else a["cx"] & 0xffff
+            if count > 0xffff:
+                raise ValueError("Unexpected transfer length")
+            budget = 5 + count * (5 if (op & 0xfe) == 0xa4 else 3)
+        if not wide:
+            # The 16-bit core charges LOCK separately before the instruction.
+            budget += 2 * code[:i].count(0xf0)
+        words = [a.get(reg, 0) for reg in ORDER]
+        # IN AL, Ib reads FF on the Intel and V20 rigs. The V30 harness
+        # drives a word on the bus, with the upper byte at odd addresses.
+        port = code[i + 1] if op == 0xe4 else None
+        request = 0
+        if port is not None:
+            value = (iord >> (8 * (port & 1))) & 255
+            request = 0x10000 | (port << 8) | value
+        payload += struct.pack("<21I", *words, budget, repeat, len(before), len(after), request)
+        payload += struct.pack(f"<{len(before)}I", *((k << 8) | v for k, v in before.items()))
+        payload += struct.pack(f"<{len(after)}I", *((k << 8) | v for k, v in after.items()))
+        b["fl"] &= mask
+        undefined_sib = False
+        if op in ALU or op in GROUPS or op in GROUP3_TEST:
+            kind = "register" if code[i + 1] >= 0xc0 else "memory"
+            # The 386EX suite documents a scaled base for nonzero scale
+            # with no index. Keep these undefined encodings in the parity
+            # test and identify their contribution to hardware differences.
+            if (wide and 0x67 in code[:i] and kind == "memory"
+                    and code[i + 1] & 7 == 4):
+                sib = code[i + 2]
+                undefined_sib = sib >= 0x40 and sib & 0x38 == 0x20
+        elif op in ACCUMULATOR or op in (0xa8, 0xa9) or 0x40 <= op < 0x50 or 0xb0 <= op < 0xc0:
+            kind = "register"
+        elif op == 0xe4:
+            kind = "input"
+        elif op in STRINGS:
+            kind = "string"
+        else:
+            kind = "stack" if op in STACK else "branch"
+        expected.append((counts["total"], kind, [b[k] for k in ORDER[:10]], mask,
+                         code.hex(), undefined_sib))
+    counts["tested"] = len(expected)
+    return payload, expected, counts
+
+
+def check(label, outputs, expected, counts):
+    """Require parity including clock charges. Count inherited hardware differences separately."""
+    results, optimised = outputs
+    offset = 0
+    for idx, kind, target, mask, code, undefined_sib in expected:
+        # Ten register/flag values, emulated clocks and all bytes that
+        # differ from the expected RAM image, terminated by UINT32_MAX.
+        stop = offset + 44
+        while struct.unpack_from("<I", results, stop)[0] != 0xffffffff:
+            stop += 4
+        stop += 4
+        if results[offset:stop] != optimised[offset:stop]:
+            raise SystemExit(f"{label} test {idx} ({code}): the performance patch changed execution")
+        got = list(struct.unpack_from("<10I", results, offset))
+        got[9] &= mask
+        ram_diff = results[offset + 44:stop - 4]
+        offset = stop
+        counts[kind] += 1
+        counts["undefined_sib"] += undefined_sib
+        if got != target or ram_diff:
+            fields = [f"{n} {x:x}/{y:x}" for n, x, y in zip(ORDER, target, got) if x != y]
+            if ram_diff:
+                first = struct.unpack_from("<I", ram_diff)[0] >> 8
+                fields.append(f"RAM at {first:05x} ({len(ram_diff) // 4} bytes)")
+            print(f"{label} test {idx} ({code}), hardware/core: {', '.join(fields)}", flush=True)
+            counts["different"] += 1
+            counts["different_sib"] += undefined_sib
+    if offset != len(results) or offset != len(optimised):
+        raise ValueError("Incomplete run")
+
+
+COLUMNS = ("total", "mapping", "exceptions", "fetch", "prefix_limit", "nec_rep",
+           "register", "memory", "stack", "branch", "string", "input", "tested", "different",
+           "undefined_sib", "different_sib")
+
+
+def compare(cpu, paths, binaries, base):
+    base.mkdir()
+    settings = "[NP2A]" if cpu == "80386" else "[NP2A.PC9801]"
+    if cpu in ("v20", "v30"):
+        settings += "\nDIPswtch=3e e3 fb"
+    (base / "np2a.ini").write_text(settings + "\n")
+    total = Counter()
+    report = []
+    for name, path in paths.items():
+        # A single digit after a dot selects a group suboperation
+        # (83.2). A full byte can be the opcode after a prefix (26.8B).
+        opcode = name[:-2] if name[-2] == "." else name
+        blob, expected, counts = encode(path, cpu, int(opcode[-2:], 16))
+        outputs = [subprocess.check_output([exe, cpu, base], input=blob, timeout=90) for exe in binaries]
+        check(f"{cpu}/{name}", outputs, expected, counts)
+        report.append("\t".join([cpu, name] + [str(counts[k]) for k in COLUMNS]))
+        total.update(counts)
+    n = total["tested"]
+    if not n or n + sum(total[k] for k in COLUMNS[1:6]) != total["total"]:
+        raise ValueError("Incomplete test accounting")
+    print(f"{cpu}: {n} identical executions, {n - total['different']} match recorded results, "
+          f"{total['different']} differences shared by both builds", flush=True)
+    return report, total["different"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, required=True, help="directory containing the pinned CPU datasets")
+    parser.add_argument("--cpu", choices=DATA, action="append", help="v20 uses the V30 core for common instructions")
+    parser.add_argument("--download", action="store_true", help="fetch missing test files from the pinned revisions")
+    parser.add_argument("--report", type=Path, help="create a per-opcode TSV")
+    parser.add_argument("--strict", action="store_true", help="also fail on inherited hardware discrepancies")
+    options = parser.parse_args()
+    if sys.byteorder != "little":
+        parser.error("the vector test harness requires a little-endian Mac")
+    if options.report and options.report.exists():
+        parser.error(f"report already exists: {options.report}")
+    paths = {cpu: corpus(options.data, cpu, options.download) for cpu in dict.fromkeys(options.cpu or DATA)}
+    subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+    rows = ["\t".join(("dataset", "opcode", *COLUMNS))]
+    differences = 0
+    with tempfile.TemporaryDirectory(prefix="np2a-vectors-") as tmp:
+        directory = Path(tmp)
+        sources = BENCH["TEST"] / "Vectors"
+        binaries = [BENCH["build"](directory / name, name == "before", False, sources)
+                    for name in ("before", "after")]
+        for cpu, data in paths.items():
+            result, count = compare(cpu, data, binaries, directory / cpu)
+            rows.extend(result)
+            differences += count
+    if options.report:
+        with options.report.open("x") as report:
+            report.write("\n".join(rows) + "\n")
+    if options.strict and differences:
+        raise SystemExit(f"{differences} inherited hardware differences")
+
+
+if __name__ == "__main__":
+    main()

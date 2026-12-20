@@ -210,11 +210,15 @@ public struct ResumeFile: Sendable {
         /// state names another one): nothing was loaded, and the file was
         /// left as it is. The machine runs as it started.
         case otherMachineType
+        /// The state needs fmgen. Keep both files and the paused machine
+        /// intact so the user can reopen them with the optional build.
+        case fmgenRequired
     }
 
     /// Checks the images, then loads the kept state into session's machine,
-    /// and removes the state. Never throws: a state that cannot be used is
-    /// dropped. The machine must not have run since the session started
+    /// and removes the state on success. A state that needs fmgen stays in
+    /// place when this build lacks it. Damaged states are dropped.
+    /// The machine must not have run since the session started
     /// (start it paused): a frame could write to a disk the state uses.
     /// A file of another machine type than the session's is refused
     /// (.otherMachineType) before anything is checked or loaded, and left
@@ -235,7 +239,8 @@ public struct ResumeFile: Sendable {
         if let found = EmulatorCore.machineType(ofStateAt: url), found != kind {
             return .otherMachineType
         }
-        defer { remove() }
+        var keep = false
+        defer { if !keep { remove() } }
         guard let record, record.version == Record.currentVersion else {
             // Without a valid record the images cannot be checked.
             return .discarded
@@ -261,6 +266,9 @@ public struct ResumeFile: Sendable {
         }
         do {
             try await session.loadState(from: url)
+        } catch EmulatorError.fmgenRequired {
+            keep = true
+            return .fmgenRequired
         } catch {
             // The core may have read part of it (statsave_load stops at the
             // first bad record): start the machine afresh.

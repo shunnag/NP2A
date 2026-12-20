@@ -1,0 +1,578 @@
+Subject: ia32: interpret short runs within validated code and data mappings
+Upstream-Status: not reported
+
+What: On Clang arm64 keep the IP and a verified code page through simple
+integer operations. Check all bytes afresh and restore architectural IP
+before any fault, device callback or time slice exit. Use the original
+flag and shift operations. Decode memory forms only for ordinary RAM,
+a whole segment with a validated direct page, HMA or a plain VRAM bank.
+Match both VRAM handlers and account for waits and dirty bytes.
+
+Why: Avoid repeated dispatch, code-page lookups, effective-address
+handlers and callbacks when there are no device side effects. Keep
+only the code mapping for this run. Read opcodes and resolve data
+addresses again on every instruction.
+Keep the original path for missing permissions, partial mappings,
+prefix and address boundaries, device overlays and asynchronous CPUs.
+
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -521,9 +521,9 @@
+     !defined(DEBUG) && !defined(ENABLE_TRAP) && \
+     !defined(IA32_INSTRUCTION_TRACE) && !defined(USE_CPU_MODRMPREFETCH) && \
+     !defined(USE_CPU_INLINEINST) && !defined(USE_CPU_EIPMASK) && \
++    !defined(SUPPORT_MULTITHREAD) && !defined(SUPPORT_ASYNC_CPU) && \
+     !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
+ #define IA32_CODE_PAIR
+-#if !defined(SUPPORT_MULTITHREAD) && !defined(SUPPORT_ASYNC_CPU)
+ extern UINT gdc_vsync_cycles(UINT port, UINT waiting, UINT clocks);
+ 
+ /* IN AL,port (or DX) / TEST or AND AL,20h / JZ or JNZ back to IN.
+@@ -557,38 +557,46 @@
+ 		BYTE_AND(mask, 0x20);
+ 	}
+ }
+-#endif
+-
+-/* Only the register forms of ALU, TEST and MOV are eligible.
+- * A zero entry keeps the original handler for the opcode. */
+-enum { PAIR_OTHER, PAIR_REG, PAIR_IN, PAIR_TEST, PAIR_JUMP };
++
++/* The table selects handlers only. Decode each instruction from
++ * live bytes, even when the previous instruction wrote to code.
++ * A zero entry keeps the original handler. */
++enum { PAIR_OTHER, PAIR_BINARY, PAIR_IN, PAIR_TEST, PAIR_JUMP, PAIR_INCDEC,
++       PAIR_IMM, PAIR_ACC, PAIR_SHIFT, PAIR_PREFIX };
+ static const UINT8 ia32_pairs[256] = {
+ #define PAIR_FOUR(base) \
+-	[base] = PAIR_REG, [base+1] = PAIR_REG, [base+2] = PAIR_REG, [base+3] = PAIR_REG
++	[base] = PAIR_BINARY, [base+1] = PAIR_BINARY, [base+2] = PAIR_BINARY, [base+3] = PAIR_BINARY
+ 	PAIR_FOUR(0x00), PAIR_FOUR(0x08), PAIR_FOUR(0x10), PAIR_FOUR(0x18),
+ 	PAIR_FOUR(0x20), PAIR_FOUR(0x28), PAIR_FOUR(0x30), PAIR_FOUR(0x38),
+-	PAIR_FOUR(0x88), [0x84] = PAIR_REG, [0x85] = PAIR_REG,
++	PAIR_FOUR(0x88), [0x84] = PAIR_BINARY, [0x85] = PAIR_BINARY,
+ 	[0xa8] = PAIR_TEST, [0xe4] = PAIR_IN, [0xec] = PAIR_IN,
+ 	[0x74] = PAIR_JUMP, [0x75] = PAIR_JUMP, [0xe2] = PAIR_JUMP,
++#define STEP_FOUR(base) \
++	[base] = PAIR_INCDEC, [base+1] = PAIR_INCDEC, [base+2] = PAIR_INCDEC, [base+3] = PAIR_INCDEC
++	STEP_FOUR(0x40), STEP_FOUR(0x44), STEP_FOUR(0x48), STEP_FOUR(0x4c),
++#undef STEP_FOUR
++	[0x80] = PAIR_IMM, [0x81] = PAIR_IMM, [0x83] = PAIR_IMM,
++	[0xa9] = PAIR_IMM,
++	[0x26] = PAIR_PREFIX, [0x2e] = PAIR_PREFIX, [0x36] = PAIR_PREFIX, [0x3e] = PAIR_PREFIX,
++	[0x64] = PAIR_PREFIX, [0x65] = PAIR_PREFIX, [0x66] = PAIR_PREFIX, [0x67] = PAIR_PREFIX,
++	[0xc0] = PAIR_SHIFT, [0xc1] = PAIR_SHIFT, [0xd0] = PAIR_SHIFT, [0xd1] = PAIR_SHIFT,
++	[0x04] = PAIR_ACC, [0x05] = PAIR_ACC,
++	[0x0c] = PAIR_ACC, [0x0d] = PAIR_ACC,
++	[0x14] = PAIR_ACC, [0x15] = PAIR_ACC,
++	[0x1c] = PAIR_ACC, [0x1d] = PAIR_ACC,
++	[0x24] = PAIR_ACC, [0x25] = PAIR_ACC,
++	[0x2c] = PAIR_ACC, [0x2d] = PAIR_ACC,
++	[0x34] = PAIR_ACC, [0x35] = PAIR_ACC,
++	[0x3c] = PAIR_ACC, [0x3d] = PAIR_ACC,
+ #undef PAIR_FOUR
+ };
+ 
+-/* The ModR/M register form needs no effective address or data
+- * access. Keep arith.mcr's flags, operand widths and two clocks.
+- * Aliases must see both original inputs before any write back. */
+-static inline void register_binary(UINT op, UINT modrm)
+-{
+-	UINT32 dst, src, res;
+-	UINT di = modrm & 7;
+-	UINT si = (modrm >> 3) & 7;
+-	if (op & 2) {
+-		di = (modrm >> 3) & 7;
+-		si = modrm & 7;
+-	}
+-	CPU_WORKCLOCK(2);
++/* Keep arith.mcr's flag rules. Read both operands before any write
++ * back, including aliases such as AH/AL. */
++static inline __attribute__((always_inline)) void binary_value(UINT op, UINT8 *out, UINT32 src)
++{
++	UINT32 dst, res;
+ 	if (!(op & 1)) {
+-		UINT8 *out = (di & 4) ? &CPU_REGS_BYTEH(di & 3) : &CPU_REGS_BYTEL(di & 3);
+-		src = (si & 4) ? CPU_REGS_BYTEH(si & 3) : CPU_REGS_BYTEL(si & 3);
+ 		dst = *out;
+ 		switch (op & 0xfc) {
+ 		case 0x00: BYTE_ADD(res, dst, src); break;
+@@ -604,8 +612,7 @@
+ 		}
+ 		*out = (UINT8)res;
+ 	} else if (CPU_INST_OP32) {
+-		src = CPU_REGS_DWORD(si);
+-		dst = CPU_REGS_DWORD(di);
++		dst = LOADINTELDWORD(out);
+ 		switch (op & 0xfc) {
+ 		case 0x00: DWORD_ADD(res, dst, src); break;
+ 		case 0x08: DWORD_OR(dst, src); res = dst; break;
+@@ -618,10 +625,9 @@
+ 		case 0x88: res = src; break; /* MOV */
+ 		default:   DWORD_SUB(res, dst, src); return; /* CMP */
+ 		}
+-		CPU_REGS_DWORD(di) = res;
++		STOREINTELDWORD(out, res);
+ 	} else {
+-		src = CPU_REGS_WORD(si);
+-		dst = CPU_REGS_WORD(di);
++		dst = LOADINTELWORD(out);
+ 		switch (op & 0xfc) {
+ 		case 0x00: WORD_ADD(res, dst, src); break;
+ 		case 0x08: WORD_OR(dst, src); res = dst; break;
+@@ -634,9 +640,144 @@
+ 		case 0x88: res = src; break; /* MOV */
+ 		default:   WORD_SUB(res, dst, src); return; /* CMP */
+ 		}
+-		CPU_REGS_WORD(di) = (UINT16)res;
+-	}
+-}
++		STOREINTELWORD(out, (UINT16)res);
++	}
++}
++static inline UINT8 *binary_register(UINT op, UINT i)
++{
++	if (!(op & 1)) return (i & 4) ? &CPU_REGS_BYTEH(i & 3) : &CPU_REGS_BYTEL(i & 3);
++	return (UINT8 *)&CPU_REGS_DWORD(i);
++}
++
++static inline UINT32 binary_source(UINT op, UINT i)
++{
++	if (!(op & 1)) return (i & 4) ? CPU_REGS_BYTEH(i & 3) : CPU_REGS_BYTEL(i & 3);
++	return CPU_INST_OP32 ? CPU_REGS_DWORD(i) : CPU_REGS_WORD(i);
++}
++
++static inline __attribute__((always_inline)) void register_value(UINT op, UINT di, UINT32 src)
++{
++	binary_value(op, binary_register(op, di), src);
++}
++
++static inline void register_binary(UINT op, UINT modrm)
++{
++	UINT di = modrm & 7, si = (modrm >> 3) & 7;
++	UINT32 src;
++	if (op & 2) {
++		di = (modrm >> 3) & 7;
++		si = modrm & 7;
++	}
++	src = binary_source(op, si);
++	CPU_WORKCLOCK(2);
++	register_value(op, di, src);
++}
++
++/* Decode an ordinary memory operand from the same validated code
++ * span. Return without changing guest state on any slow path, so the
++ * normal handler still performs all fetches in order and can fault. */
++static inline __attribute__((always_inline)) int
++memory_binary(UINT op, UINT modrm, const UINT8 *src, UINT *segment)
++{
++	UINT size = 2, base = modrm & 7, mode = modrm >> 6;
++	UINT reg = (modrm >> 3) & 7, seg = DS_FIX;
++	UINT width = !(op & 1) ? 1 : CPU_INST_OP32 ? 4 : 2;
++	UINT mov = (op & 0xfc) == 0x88, cmp = (op & 0xfc) == 0x38;
++	UINT write = !(op & 2) && !cmp && (op & 0xfc) != 0x84;
++	UINT32 offset = 0, linear;
++	UINT8 *p;
++
++	if (__builtin_expect(!CPU_INST_AS32, 1)) {
++		/* BX+SI, BX+DI, BP+SI, BP+DI, SI, DI, BP/disp16, BX. */
++		static const UINT8 bases[] = {3, 3, 5, 5, 6, 7, 5, 3};
++		if (base == 6 && !mode) mode = 2;
++		else {
++			offset = CPU_REGS_WORD(bases[base]);
++			if (bases[base] == 5) seg = SS_FIX;
++			if (base < 4) offset += CPU_REGS_WORD(6 + (base & 1));
++		}
++		if (mode == 1) {
++			offset += __CBW(src[2]);
++			size++;
++		} else if (mode) {
++			offset += LOADINTELWORD(src + 2);
++			size += 2;
++		}
++		offset &= 0xffff;
++	} else {
++		if (base == 4) {
++			UINT sib = src[size++], index = (sib >> 3) & 7;
++			base = sib & 7;
++			if (index != 4) offset = CPU_REGS_DWORD(index) << (sib >> 6);
++		}
++		if (!mode && base == 5) mode = 2; /* disp32, no base */
++		else {
++			offset += CPU_REGS_DWORD(base);
++			if (base == 4 || base == 5) seg = SS_FIX;
++		}
++		if (mode == 1) {
++			offset += __CBD(src[size]);
++			size++;
++		} else if (mode) {
++			offset += LOADINTELDWORD(src + size);
++			size += 4;
++		}
++	}
++
++	linear = CPU_STAT_SREGBASE(seg) + offset;
++	/* Match cpu_mem.mcr's access class, including write permission
++	 * for RMW. Only a valid whole segment and a single ordinary RAM
++	 * page can avoid the slow path. cpu_rep_page never walks a page
++	 * table or sets A/D bits. Keep the 0457h byte guard on aliases. */
++	if (__builtin_expect(CPU_STAT_PM, 0)) {
++		UINT required = CPU_DESC_FLAG_WHOLEADR |
++		    (write ? CPU_DESC_FLAG_WRITABLE : CPU_DESC_FLAG_READABLE);
++		if (!SEG_IS_VALID(&CPU_STAT_SREG(seg)) ||
++		    (CPU_STAT_SREG(seg).flag & required) != required ||
++		    (linear & CPU_PAGE_MASK) > CPU_PAGE_SIZE - width ||
++		    (write && width == 1 && (linear & CPU_PAGE_MASK) == 0x457))
++			return 0;
++		p = cpu_rep_page(linear, write);
++		if (!p) return 0;
++	} else {
++		if (linear > CPU_MEMWRITEMAX - width) {
++#if defined(NP2_MEMORY_ASM)
++			return 0;
++#else
++			extern UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw);
++			p = memp_live_operand(linear, width, write, write && !mov);
++			if (!p) return 0;
++#endif
++		} else {
++			if (write && width == 1 && linear == 0x457) return 0;
++			p = mem + linear;
++		}
++	}
++	*segment = seg;
++	CPU_WORKCLOCK((mov ? (write ? 3 : 5) : cmp ? 5 : 7));
++	if (mov) {
++		UINT8 *r = binary_register(op, reg);
++		UINT8 *out = write ? p : r;
++		UINT8 *in = write ? r : p;
++		if (width == 2) {
++			memcpy(out, in, 2);
++		} else if (width == 4) {
++			memcpy(out, in, 4);
++		} else *out = *in;
++		return size;
++	}
++	UINT8 *out = p;
++	UINT32 value;
++	if (op & 2) {
++		out = binary_register(op, reg);
++		value = width == 1 ? *p : width == 2 ? LOADINTELWORD(p) : LOADINTELDWORD(p);
++	} else {
++		value = binary_source(op, reg);
++	}
++	binary_value(op, out, value);
++	return size;
++}
++
+ #endif
+ 
+ void
+@@ -720,79 +861,201 @@
+ #endif
+ 			{
+ #if defined(IA32_CODE_PAIR)
+-				/* Use two live bytes only if the second fetch is safe.
+-				 * Respect IP wrap, CS limits, page boundaries and devices.
+-				 * Reuse the existing code cache only on a permission hit. */
++				/* Only ordinary RAM, an existing code-TLB hit or a
++				 * verified upper-memory slot. Never retain instruction
++				 * contents. Leave the page on any unhandled operation. */
+ 				UINT32 ip = CPU_EIP, addr = CS_BASE + ip;
++				UINT32 mask = CPU_STATSAVE.cpu_inst_default.op_32 ? 0xffffffffU : 0xffff;
++				UINT32 limit = CPU_STAT_PM && CPU_STAT_CS_LIMIT < mask ?
++				               CPU_STAT_CS_LIMIT : mask;
+ 				const UINT8 *src = NULL;
+-				if (ip < 0xffff || CPU_STATSAVE.cpu_inst_default.op_32) {
+-					if (!CPU_STAT_PM)
++				if (ip < limit) {
++					if (CPU_STAT_PM && CPU_STAT_PAGING)
++						src = fetch_page(addr, 2, CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE);
++					else
+ 						src = addr < CPU_MEMREADMAX - 1 ? mem + addr : upper_code(addr, 2);
+-					else if (ip < CPU_STAT_CS_LIMIT) {
+-						if (CPU_STAT_PAGING)
+-							src = fetch_page(addr, 2, CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE);
+-						else
+-							src = addr < CPU_MEMREADMAX - 1 ? mem + addr : upper_code(addr, 2);
+-					}
+ 				}
+ 				if (src) {
+-					UINT pair = LOADINTELWORD(src);
+-					UINT second = pair >> 8;
++					/* The full data span must fit inside this 4 KiB
++					 * code mapping and CS. page is relative to CS and
++					 * can wrap when its start lies below the segment. */
++					UINT32 page = ip - (addr & CPU_PAGE_MASK);
++					const UINT8 *host = src - (addr & CPU_PAGE_MASK);
++					UINT32 next;
++					UINT pair, second, kind;
++fast_pair:
++					pair = LOADINTELWORD(src);
++					second = pair >> 8;
+ 					op = pair & 0xff;
+-					const unsigned kind = ia32_pairs[op];
+-					if (kind) {
+-						if (kind == PAIR_REG && second >= 0xc0) {
+-							_ADD_EIP(2);
++					kind = ia32_pairs[op];
++					if (__builtin_expect(kind == PAIR_BINARY, 1)) {
++						if (second >= 0xc0) {
+ 							register_binary(op, second);
+-							goto next_instruction;
+-						}
+-						/* Same order as JMPSHORT and LOOP_Jb. Advance by
+-						 * the default IP width, then use the operand width
+-						 * for the target. A fault must leave CX untouched. */
+-						if (kind == PAIR_JUMP) {
+-							int loop = op == 0xe2;
+-							int taken = loop ? (CPU_INST_AS32 ? CPU_ECX : CPU_CX) != 1
+-							                 : !!CC_Z != (op & 1);
+-							_ADD_EIP(2);
+-							if (taken) {
+-								UINT32 dst = CPU_EIP + __CBD(second);
+-								CPU_WORKCLOCK((loop ? 8 : 7));
+-								if (!CPU_INST_OP32) dst &= 0xffff;
+-								if (dst > CPU_STAT_CS_LIMIT) EXCEPTION(GP_EXCEPTION, 0);
+-								CPU_EIP = dst;
++							next = (ip + 2) & mask;
++							goto next_pair;
++						}
++						/* Up to opcode, ModR/M, SIB and disp32. */
++						if (__builtin_expect(limit - ip >= 6 && ip - page <= CPU_PAGE_SIZE - 7, 1)) {
++							UINT seg;
++							UINT len = memory_binary(op, second, src, &seg);
++							if (len) {
++								if (__builtin_expect(CPU_REMCLOCK <= 0, 0)) CPU_INST_SEGREG_INDEX = seg;
++								next = (ip + len) & mask;
++								goto next_pair;
++							}
++						}
++					}
++					if (kind == PAIR_INCDEC) {
++						UINT reg = op & 7;
++						CPU_WORKCLOCK(2);
++						if (CPU_INST_OP32) {
++							if (op & 8) DWORD_DEC(CPU_REGS_DWORD(reg));
++							else DWORD_INC(CPU_REGS_DWORD(reg));
++						} else {
++							if (op & 8) WORD_DEC(CPU_REGS_WORD(reg));
++							else WORD_INC(CPU_REGS_WORD(reg));
++						}
++						next = (ip + 1) & mask;
++						goto next_pair;
++					}
++					if (kind == PAIR_IMM && (op == 0xa9 || second >= 0xc0)) {
++						UINT width = op == 0x80 || op == 0x83 ? 1 : CPU_INST_OP32 ? 4 : 2;
++						UINT size = (op == 0xa9 ? 1 : 2) + width;
++						if (limit - ip >= size - 1 && ip - page <= CPU_PAGE_SIZE - size) {
++							const UINT8 *p = src + size - width;
++							UINT32 value = width == 1 ? *p :
++							               width == 2 ? LOADINTELWORD(p) : LOADINTELDWORD(p);
++							if (op == 0xa9) {
++								CPU_WORKCLOCK(3);
++								register_value(0x85, 0, value);
+ 							} else {
+-								CPU_WORKCLOCK((loop ? 4 : 2));
++								if (op == 0x83)
++									value = CPU_INST_OP32 ? __CBD(value) : __CBW(value);
++								CPU_WORKCLOCK(2);
++								register_value((second & 0x38) | (op & 1), second & 7, value);
+ 							}
+-							if (loop) {
+-								if (CPU_INST_AS32) CPU_ECX--;
+-								else CPU_CX--;
++							next = (ip + size) & mask;
++							goto next_pair;
++						}
++					}
++					if (kind == PAIR_JUMP) {
++						int loop = op == 0xe2;
++						int taken = loop ? (CPU_INST_AS32 ? CPU_ECX : CPU_CX) != 1
++						                 : !!CC_Z != (op & 1);
++						next = (ip + 2) & mask;
++						if (taken) {
++							UINT32 dst = next + __CBD(second);
++							CPU_WORKCLOCK((loop ? 8 : 7));
++							if (!CPU_INST_OP32) dst &= 0xffff;
++							/* Branch faults precede LOOP's decrement. */
++							if (dst > CPU_STAT_CS_LIMIT) {
++								if (!prefix) CPU_PREV_EIP = ip;
++								CPU_EIP = next;
++								EXCEPTION(GP_EXCEPTION, 0);
+ 							}
+-							goto next_instruction;
+-						}
+-						if (kind == PAIR_TEST) { /* TEST AL, Ib */
+-							UINT32 tmp = CPU_AL;
+-							CPU_WORKCLOCK(3);
+-							_ADD_EIP(2);
+-							BYTE_AND(tmp, second);
+-							goto next_instruction;
+-						}
+-						if (kind == PAIR_IN) { /* IN AL, Ib or DX */
+-							UINT size = op == 0xe4 ? 2 : 1;
+-							UINT port = op == 0xe4 ? second : CPU_DX;
+-#if !defined(SUPPORT_MULTITHREAD) && !defined(SUPPORT_ASYNC_CPU)
+-							if (!prefix && CPU_REMCLOCK > 22 && (port == 0xa0 || port == 0x60))
+-								poll_vsync(port, size, ip, addr, src);
+-#endif
+-							CPU_WORKCLOCK(12);
+-							_ADD_EIP(size);
+-							/* The final IN always goes through the normal I/O path. */
+-							CPU_AL = cpu_in(port);
+-							goto next_instruction;
+-						}
++							next = dst;
++						} else {
++							CPU_WORKCLOCK((loop ? 4 : 2));
++						}
++						if (loop) {
++							if (CPU_INST_AS32) CPU_ECX--;
++							else CPU_CX--;
++						}
++						goto next_pair;
++					}
++					if (kind == PAIR_TEST) {
++						UINT32 tmp = CPU_AL;
++						CPU_WORKCLOCK(3);
++						BYTE_AND(tmp, second);
++						next = (ip + 2) & mask;
++						goto next_pair;
++					}
++					if (kind == PAIR_PREFIX && prefix + 1 < MAX_PREFIX &&
++					    ip + 1 < limit && ip - page < CPU_PAGE_SIZE - 2) {
++						if (!prefix) CPU_PREV_EIP = ip;
++						if (op == 0x66) CPU_INST_OP32 = !CPU_STATSAVE.cpu_inst_default.op_32;
++						else if (op == 0x67) CPU_INST_AS32 = !CPU_STATSAVE.cpu_inst_default.as_32;
++						else {
++							CPU_INST_SEGUSE = 1;
++							CPU_INST_SEGREG_INDEX = op < 0x40 ? ((op >> 3) & 3) : op - 0x60;
++						}
++						prefix++;
++						ip++;
++						src++;
++						goto fast_pair;
++					}
++					/* Reuse the register-only Group 2 handlers. */
++					if (kind == PAIR_SHIFT && second >= 0xc0) {
++						UINT i = (second >> 3) & 7;
++						if (op & 0x10) {
++							CPU_WORKCLOCK(2);
++							if (!(op & 1)) insttable_G2Eb[i](reg8_b20[second]);
++							else if (CPU_INST_OP32) insttable_G2Ed[i](CPU_REG32_B20(second));
++							else insttable_G2Ew[i](CPU_REG16_B20(second));
++							next = (ip + 2) & mask;
++							goto next_pair;
++						}
++						if (limit - ip >= 2 && ip - page <= CPU_PAGE_SIZE - 3) {
++							UINT count = src[2];
++							CPU_WORKCLOCK(5 + (count & 31));
++							if (!(op & 1)) insttable_G2EbCL[i](reg8_b20[second], count);
++							else if (CPU_INST_OP32) insttable_G2EdCL[i](CPU_REG32_B20(second), count);
++							else insttable_G2EwCL[i](CPU_REG16_B20(second), count);
++							next = (ip + 3) & mask;
++							goto next_pair;
++						}
++					}
++					/* Immediate accumulator forms take two clocks,
++					 * except for OR, AND and XOR which take three. */
++					if (kind == PAIR_ACC) {
++						UINT width = !(op & 1) ? 1 : CPU_INST_OP32 ? 4 : 2;
++						if (limit - ip >= width && ip - page < CPU_PAGE_SIZE - width) {
++							UINT32 value = width == 1 ? second : width == 2 ?
++							               LOADINTELWORD(src + 1) : LOADINTELDWORD(src + 1);
++							UINT group = op & 0x38;
++							CPU_WORKCLOCK((group == 8 || group == 0x20 || group == 0x30 ? 3 : 2));
++							register_value(op & ~4, 0, value);
++							next = (ip + 1 + width) & mask;
++							goto next_pair;
++						}
++					}
++					goto other_pair;
++
++next_pair:
++					/* The local IP is authoritative until we have to
++					 * publish the exact instruction boundary. A prefix
++					 * already saved the start of its instruction. */
++					if (__builtin_expect(CPU_REMCLOCK <= 0, 0)) {
++						if (!prefix) CPU_PREV_EIP = ip;
++						CPU_EIP = next;
++						return;
++					}
++					if (__builtin_expect(next < limit && next - page < CPU_PAGE_SIZE - 1, 1)) {
++						if (prefix) {
++							prefix = 0;
++							CPU_STATSAVE.cpu_inst = CPU_STATSAVE.cpu_inst_default;
++						}
++						ip = next;
++						src = host + (next - page);
++						goto fast_pair;
++					}
++					CPU_EIP = next;
++					goto next_instruction;
++
++other_pair:
++					if (!prefix) CPU_PREV_EIP = ip;
++					CPU_EIP = ip;
++					if (kind == PAIR_IN) {
++						UINT size = op == 0xe4 ? 2 : 1;
++						UINT port = op == 0xe4 ? second : CPU_DX;
++						if (!prefix && CPU_REMCLOCK > 22 && (port == 0xa0 || port == 0x60))
++							poll_vsync(port, size, ip, CS_BASE + ip, src);
++						CPU_WORKCLOCK(12);
++						_ADD_EIP(size);
++						CPU_AL = cpu_in(port);
++						goto next_instruction;
+ 					}
+ 					_ADD_EIP(1);
+-					/* Prefix and string handlers still need the full decoder.
+-					 * Other opcodes use the original operand-size table once. */
+ 					if (!insttable_info[op]) {
+ 						(*insttable_1byte[CPU_INST_OP32][op])();
+ 						goto next_instruction;
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -816,6 +816,42 @@
+ 	       (address & CPU_ADRSMASK) == address && no_display_overlay();
+ }
+ 
++#if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
++/* Only HMA RAM, or a single VRAM bank with the exact unmodified
++ * dispatch pair. Never bypass device windows, waits or dirty marks.
++ * The caller already knows that all instruction bytes are live and
++ * no exception or bus access can intervene before this operation. */
++UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw)
++{
++	const VACCTBL *v;
++	UINT plane, offset, slot, bit;
++	if ((addr & 0x7fff) > 0x8000 - width ||
++	    (addr & CPU_ADRSMASK) != addr || !no_display_overlay()) return NULL;
++	if (addr >= 0x100000)
++		return addr < USE_HIMEM && memp_fastmmio_addr_is_marked(addr) ? mem + addr : NULL;
++	slot = addr >> 15;
++	if ((slot < (VRAM_B >> 15) || slot > (VRAM_G >> 15)) &&
++	    slot != (VRAM_E >> 15)) return NULL;
++	plane = vramop.operate & 1;
++	v = &vacctbl[plane];
++	if (width == 2) {
++		if (memfn0.rd16[slot] != v->rd16 || memfn0.wr16[slot] != v->wr16) return NULL;
++	} else if (width == 1) {
++		if (memfn0.rd8[slot] != v->rd8 || memfn0.wr8[slot] != v->wr8) return NULL;
++	} else {
++		if (memfn0.rd32[slot] != v->rd32 || memfn0.wr32[slot] != v->wr32) return NULL;
++	}
++	CPU_REMCLOCK -= MEMWAIT_VRAM * (width == 4 ? 2 : 1) * (rmw ? 2 : 1);
++	if (write) {
++		bit = 1 << plane;
++		offset = addr & 0x7fff;
++		for (UINT i = 0; i < width; ++i) vramupdate[offset + i] |= bit;
++		gdcs.grphdisp |= bit;
++	}
++	return mem + addr + plane * VRAM_STEP;
++}
++#endif
++
+ static REG8 MEMCALL memp_read8_slow(UINT32 address) {
+ 	if (hma_plain(address)) return mem[address];
+ #if defined(SUPPORT_WAB_GA1280A)

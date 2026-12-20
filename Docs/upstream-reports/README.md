@@ -13,4 +13,7 @@ These are working notes for upstream. Draft numbers are independent of patch num
 | [3](3-guest-reachable-exit.md) | Core exit handling | Handled in the port |
 | [4](4-oplgen-read-past-oplcfg.md) | OPL envelope decay | [0005](../../Patches/NP2kai/0005-oplgen-decay-end.patch) |
 | [5](5-stream-table-full.md) | Sound stream capacity | [0003](../../Patches/NP2kai/0003-sound-room-for-32-streams.patch) |
-| [6](6-ymfm-opl3-key-request.md) | Held notes when loading into a new machine | [0010](../../Patches/NP2kai/0010-ymfm-opl3-key-request.patch) |
+| [6](6-ymfm-opl3-key-request.md) | Held notes when loading into a new machine | [0010 (retired)](../../Patches/NP2kai/retired/0010-ymfm-opl3-key-request.patch), [current adapter](../../Sources/NP2Core/ymfm/np2_opl.cpp) |
+| [7](7-i286-v30-reset.md) | V30 selection lost during i286 reset | [0011](../../Patches/NP2kai/0011-i286-preserve-v30-on-reset.patch) |
+| [8](8-vram-access.md) | Planar VRAM dword reads and alignment of display buffers | [0016](../../Patches/NP2kai/0016-perf-planar.patch), [0019](../../Patches/NP2kai/0019-perf-extended-video.patch), [0023](../../Patches/NP2kai/0023-perf-vram-dword.patch) |
+| [9](9-i286-single-step.md) | Early INT 1 after rearming single-step mode | [0025](../../Patches/NP2kai/0025-i286-single-step.patch) |

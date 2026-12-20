@@ -1,0 +1,324 @@
+Subject: i386c/ia32: shorten opcode fetch and conventional memory accesses
+Upstream-Status: not reported
+
+What: Co-locate cpu_codefetch and the interpreter. Use the existing live
+code page only for hits with the original access key and a contained
+range. Use the same physical RAM limits as cpumem.c for ordinary
+operands. Read the opcode flags once per byte, including prefixes.
+Dispatch short JZ/JNZ with the original jump macros.
+
+Why: Instruction fetch dominates the CPU profiles. Each small call used
+a second function for a byte of RAM, even on the normal path. Do not
+prefetch, add cache state or change a TLB invalidation, fault or clock.
+
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -273,11 +273,105 @@
+ 	}
+ }
+ 
++#if !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
++/* Read the one existing cache, owned and invalidated by paging.c.
++ * Keep this declaration in sync with codefetch_cache_entry_t there.
++ * Never remember a decoded byte: self-modifying code stays visible. */
++extern struct codefetch_cache_entry {
++	UINT32 lpage;
++	int ucrw;
++	UINT8 *host_page;
++} codefetch_cache;
++#endif
++
++static inline const UINT8 *
++fetch_page(UINT32 addr, UINT width, int access)
++{
++#if !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
++	UINT offset = addr & CPU_PAGE_MASK;
++	if (codefetch_cache.host_page != NULL &&
++	    codefetch_cache.lpage == (addr & ~CPU_PAGE_MASK) &&
++	    codefetch_cache.ucrw == access && offset <= CPU_PAGE_SIZE - width)
++		return codefetch_cache.host_page + offset;
++#endif
++	return NULL;
++}
++
++/* The three code accessors live next to the interpreter so it can
++ * inline opcode fetch. Keep the original limit test before any paging
++ * and let the original accessors handle misses and boundary crossings. */
++#if defined(__GNUC__)
++__attribute__((always_inline))
++#endif
++PF_UINT8 MEMCALL
++cpu_codefetch(UINT32 offset)
++{
++	const int access = CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE;
++	UINT32 addr = CS_BASE + offset;
++
++	if (!CPU_STAT_PM || offset <= CPU_STAT_CS_LIMIT) {
++		if (CPU_STAT_PM && CPU_STAT_PAGING) {
++			const UINT8 *p = fetch_page(addr, 1, access);
++			if (p) return *p;
++			return cpu_lmemoryread_codefetch(addr, access);
++		}
++#if !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
++		if (addr <= CPU_MEMREADMAX - 1) return mem[addr];
++#endif
++		return cpu_memoryread_codefetch(addr);
++	}
++	EXCEPTION(GP_EXCEPTION, 0);
++	return 0;
++}
++
++PF_UINT16 MEMCALL
++cpu_codefetch_w(UINT32 offset)
++{
++	const int access = CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE;
++	UINT32 addr = CS_BASE + offset;
++
++	if (!CPU_STAT_PM || offset <= CPU_STAT_CS_LIMIT - 1) {
++		if (CPU_STAT_PM && CPU_STAT_PAGING) {
++			const UINT8 *p = fetch_page(addr, 2, access);
++			if (p) return LOADINTELWORD(p);
++			return cpu_lmemoryread_w_codefetch(addr, access);
++		}
++#if !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
++		if (addr <= CPU_MEMREADMAX - 2) return LOADINTELWORD(mem + addr);
++#endif
++		return cpu_memoryread_w_codefetch(addr);
++	}
++	EXCEPTION(GP_EXCEPTION, 0);
++	return 0;
++}
++
++PF_UINT32 MEMCALL
++cpu_codefetch_d(UINT32 offset)
++{
++	const int access = CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE;
++	UINT32 addr = CS_BASE + offset;
++
++	if (!CPU_STAT_PM || offset <= CPU_STAT_CS_LIMIT - 3) {
++		if (CPU_STAT_PM && CPU_STAT_PAGING) {
++			const UINT8 *p = fetch_page(addr, 4, access);
++			if (p) return LOADINTELDWORD(p);
++			return cpu_lmemoryread_d_codefetch(addr, access);
++		}
++#if !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
++		if (addr <= CPU_MEMREADMAX - 4) return LOADINTELDWORD(mem + addr);
++#endif
++		return cpu_memoryread_d_codefetch(addr);
++	}
++	EXCEPTION(GP_EXCEPTION, 0);
++	return 0;
++}
++
+ void
+ exec_allstep(void)
+ {
+ 	int prefix;
+ 	UINT32 op;
++	UINT8 info;
+ 	void (*func)(void);
+ 	
+ 	do {
+@@ -360,7 +454,9 @@
+ #endif
+ 
+ 			/* prefix */
+-			if (insttable_info[op] & INST_PREFIX)
++			/* Keep the flags of the final opcode for string dispatch. */
++			info = insttable_info[op];
++			if (info & INST_PREFIX)
+ 			{
+ #if defined(USE_CPU_INLINEINST)
+ 				// インライン命令群　関数テーブルよりも呼び出しが高速だが、多く置きすぎるとifが増えて逆に遅くなる。なので呼び出し頻度が高い物を優先して配置
+@@ -479,10 +575,20 @@
+ 			}
+ 		}
+ #endif
+-		if (!(insttable_info[op] & INST_STRING) || !CPU_INST_REPUSE) {
++		if (!(info & INST_STRING) || !CPU_INST_REPUSE) {
+ #if defined(DEBUG)
+ 			cpu_debug_rep_cont = 0;
+ #endif
++			/* JZ/JNZ use the same condition and clock macros as
++			 * ctrl_trans.c, without an indirect dispatch. */
++			if ((op & 0xfe) == 0x74) {
++				if (!!CC_Z == (op & 1)) {
++					JMPNOP(2, 1);
++				} else {
++					JMPSHORT(7);
++				}
++				continue;
++			}
+ 			(*insttable_1byte[CPU_INST_OP32][op])();
+ 			continue;
+ 		}
+@@ -502,7 +608,7 @@
+ 					(*func)();
+ 					--CPU_CX;
+ 				}else{
+-					if (!(insttable_info[op] & REP_CHECKZF)) {
++					if (!(info & REP_CHECKZF)) {
+ 						if(insttable_1byte_repfunc[CPU_INST_OP32][op]){
+ 							(*insttable_1byte_repfunc[CPU_INST_OP32][op])(0);
+ 						}else{
+@@ -568,7 +674,7 @@
+ 					(*func)();
+ 					--CPU_ECX;
+ 				}else{
+-					if (!(insttable_info[op] & REP_CHECKZF)) {
++					if (!(info & REP_CHECKZF)) {
+ 						if(insttable_1byte_repfunc[CPU_INST_OP32][op]){
+ 							(*insttable_1byte_repfunc[CPU_INST_OP32][op])(0);
+ 						}else{
+--- a/i386c/ia32/cpu_mem.c
++++ b/i386c/ia32/cpu_mem.c
+@@ -380,67 +380,6 @@
+ }
+ 
+ 
+-/*
+- * code fetch
+- */
+-PF_UINT8 MEMCALL
+-cpu_codefetch(UINT32 offset)
+-{
+-	const int ucrw = CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE;
+-	descriptor_t *sdp;
+-	UINT32 addr;
+-
+-	sdp = &CPU_CS_DESC;
+-	addr = sdp->u.seg.segbase + offset;
+-
+-	if (!CPU_STAT_PM)
+-		return cpu_memoryread_codefetch(addr);
+-	if (offset <= sdp->u.seg.limit)
+-		return cpu_lmemoryread_codefetch(addr, ucrw);
+-
+-	EXCEPTION(GP_EXCEPTION, 0);
+-	return 0;	/* compiler happy */
+-}
+-
+-PF_UINT16 MEMCALL
+-cpu_codefetch_w(UINT32 offset)
+-{
+-	const int ucrw = CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE;
+-	descriptor_t *sdp;
+-	UINT32 addr;
+-
+-	sdp = &CPU_CS_DESC;
+-	addr = sdp->u.seg.segbase + offset;
+-
+-	if (!CPU_STAT_PM)
+-		return cpu_memoryread_w_codefetch(addr);
+-	if (offset <= sdp->u.seg.limit - 1)
+-		return cpu_lmemoryread_w_codefetch(addr, ucrw);
+-
+-	EXCEPTION(GP_EXCEPTION, 0);
+-	return 0;	/* compiler happy */
+-}
+-
+-PF_UINT32 MEMCALL
+-cpu_codefetch_d(UINT32 offset)
+-{
+-	const int ucrw = CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE;
+-	descriptor_t *sdp;
+-	UINT32 addr;
+-
+-	sdp = &CPU_CS_DESC;
+-	addr = sdp->u.seg.segbase + offset;
+-
+-	if (!CPU_STAT_PM)
+-		return cpu_memoryread_d_codefetch(addr);
+-
+-	if (offset <= sdp->u.seg.limit - 3)
+-		return cpu_lmemoryread_d_codefetch(addr, ucrw);
+-
+-	EXCEPTION(GP_EXCEPTION, 0);
+-	return 0;	/* compiler happy */
+-}
+-
+ #if defined(USE_CPU_MODRMPREFETCH)
+ PF_UINT8 MEMCALL
+ cpu_opcodefetch(UINT32 offset)
+@@ -701,6 +640,62 @@
+ }
+ #endif
+ 
++
++/* Inline the direct branch of the physical accessors in the
++ * real-mode operand helpers generated by cpu_mem.mcr. */
++#if !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
++#undef cpu_memoryread_b
++static inline UINT8 cpu_memoryread_b(UINT32 addr)
++{
++	if (addr <= CPU_MEMREADMAX - 1) return mem[addr];
++	return memp_read8_fast(addr);
++}
++
++#undef cpu_memorywrite_b
++static inline void cpu_memorywrite_b(UINT32 addr, UINT8 value)
++{
++	/* Keep memp_write8_fast's protected BIOS work byte. */
++	if (addr <= CPU_MEMWRITEMAX - 1 && addr != 0x457) {
++		mem[addr] = value;
++	} else {
++		memp_write8_fast(addr, value);
++	}
++}
++
++#undef cpu_memoryread_w
++static inline UINT16 cpu_memoryread_w(UINT32 addr)
++{
++	if (addr <= CPU_MEMREADMAX - 2) return LOADINTELWORD(mem + addr);
++	return memp_read16_fast(addr);
++}
++
++#undef cpu_memorywrite_w
++static inline void cpu_memorywrite_w(UINT32 addr, UINT16 value)
++{
++	if (addr <= CPU_MEMWRITEMAX - 2) {
++		STOREINTELWORD(mem + addr, value);
++	} else {
++		memp_write16_fast(addr, value);
++	}
++}
++
++#undef cpu_memoryread_d
++static inline UINT32 cpu_memoryread_d(UINT32 addr)
++{
++	if (addr <= CPU_MEMREADMAX - 4) return LOADINTELDWORD(mem + addr);
++	return memp_read32_fast(addr);
++}
++
++#undef cpu_memorywrite_d
++static inline void cpu_memorywrite_d(UINT32 addr, UINT32 value)
++{
++	if (addr <= CPU_MEMWRITEMAX - 4) {
++		STOREINTELDWORD(mem + addr, value);
++	} else {
++		memp_write32_fast(addr, value);
++	}
++}
++#endif
+ 
+ DECLARE_VIRTUAL_ADDRESS_MEMORY_RW_FUNCTIONS(b, UINT8, 1)
+ DECLARE_VIRTUAL_ADDRESS_MEMORY_RMW_FUNCTIONS(b, UINT8, 1)
+--- a/i386c/ia32/paging.c
++++ b/i386c/ia32/paging.c
+@@ -437,13 +437,15 @@
+ #define TLB_PAGE_OFFSET(laddr)	((laddr) & CPU_PAGE_MASK)
+ #define TLB_PAGE_BASE(laddr)	((laddr) & ~CPU_PAGE_MASK)
+ 
++/* The interpreter in cpu.c uses this same entry. Keep both
++ * declarations identical when updating the pinned core. */
+ typedef struct codefetch_cache_entry {
+ 	UINT32	lpage;		/* キャッシュ対象の線形ページ先頭アドレス　linear page base */
+ 	int	ucrw;		/* アクセス種別　permission key used to create this cache */
+ 	UINT8	*host_page;	/* 直接アクセス可能な場合のポインタ　direct host pointer for this linear page */
+ } codefetch_cache_entry_t;
+ 
+-static codefetch_cache_entry_t codefetch_cache;
++codefetch_cache_entry_t codefetch_cache;
+ 
+ static void MEMCALL
+ codefetch_cache_invalidate(void)

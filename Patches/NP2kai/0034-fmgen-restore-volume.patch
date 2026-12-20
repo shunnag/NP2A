@@ -1,0 +1,21 @@
+Subject: statsave: apply the current ADPCM mixer gain to fmgen on restore
+Upstream-Status: not reported
+
+What: Set ADPCM gain along with the FM, PSG and rhythm controls after load.
+Use the same board-independent calculation as fmboard_updatevolume().
+
+Why: A user muting ADPCM after saving a Speak Board performance heard
+the saved audio again after loading, even with the slider still at zero.
+
+--- a/statsave.c
++++ b/statsave.c
+@@ -2092,6 +2092,9 @@
+   for (i = 0; i < OPNA_MAX; i++) {
+     usefmgen |= g_opna[i].usefmgen;
+   }
++  if (usefmgen) {
++    opna_fmgen_setallvolumeADPCM_linear(np2cfg.vol_adpcm * np2cfg.vol_master / 100);
++  }
+ #endif
+   if (g_nSoundID == SOUNDID_WAVESTAR) {
+     opngen_setvol(np2cfg.vol_fm * boardws_getfmvolume() / 15 *

@@ -5,6 +5,7 @@
 //
 
 import AppKit
+import Darwin
 import Foundation
 import Metal
 import MetalKit
@@ -43,6 +44,8 @@ enum SelfTest {
           Use - as output-dir to create a fresh directory inside the sandbox
           and print its path.
           --frames N        frames to run in real time (default 400)
+          --playback-only   finish after the playback report and screenshot,
+                            skipping the subsequent UI and device checks
           --floppy PATH     insert a floppy image (read-only) into drive 1
           --test-floppy     generate and boot a floppy with keyboard echo and
                             a sustained 440 Hz FM tone, without external files
@@ -89,6 +92,7 @@ enum SelfTest {
     struct Options {
         var output: URL
         var frames = 400
+        var playbackOnly = false
         var floppy: URL?
         var testFloppy = false
         var hardDisks: [URL] = []
@@ -174,12 +178,17 @@ enum SelfTest {
                     throw ParseError.message("--core needs pc9821 or pc9801")
                 }
                 options.core = kind
+            case "--playback-only":
+                options.playbackOnly = true
             case "--switch":
                 options.machineTypeSwitch = true
             default:
                 // Ignore what the system adds (for example -NSDocumentRevisionsDebugMode).
                 if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
             }
+        }
+        if options.playbackOnly && options.machineTypeSwitch {
+            throw ParseError.message("--playback-only cannot run the --switch checks")
         }
         if options.testFloppy {
             guard options.floppy == nil else { throw ParseError.message("choose --test-floppy or --floppy") }
@@ -394,6 +403,9 @@ enum SelfTest {
             return finish(report: report, failures: failures, output: options.output)
         }
         report["machineType"] = kind.rawValue
+        report["appVersion"] = NP2AApp.version
+        report["includesFMGen"] = EmulatorCore.hasFeature(.fmgen, kind: kind)
+        report["playbackOnly"] = options.playbackOnly
         report["coreVersion"] = EmulatorCore.coreVersion(kind: kind)
         report["neiroKitVersion"] = EmulatorCore.neiroKitVersion(kind: kind)
         report["apiVersion"] = EmulatorCore.apiVersion(kind: kind)
@@ -502,6 +514,7 @@ enum SelfTest {
                     let now = renderer.statistics
                     sample["refreshes"] = now.ticks - last.ticks
                     sample["uploads"] = now.uploads - last.uploads
+                    sample["sharedFrames"] = now.sharedFrames - last.sharedFrames
                     sample["draws"] = now.draws - last.draws
                     sample["droppedPresents"] = now.droppedPresents - last.droppedPresents
                     lastPresentation = now
@@ -541,6 +554,10 @@ enum SelfTest {
             await statusSampler.run(session: session, keyboard: keyboard)
         }
         driver?.start()
+        // Account for all threads (including audio and presentation) only
+        // during active playback. Sample at existing stops, never per frame.
+        var processCPU: UInt64 = 0
+        var cpuStart = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
         session.resume()
         for stop in stops.sorted() {
             let timer = Task { @MainActor in
@@ -550,6 +567,7 @@ enum SelfTest {
                 _ = await session.pause(atFrame: 0)
             }
             let reached = await session.pause(atFrame: stop)
+            processCPU += clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - cpuStart
             timer.cancel()
             guard reached else {
                 failures.append("timed out before frame \(stop)")
@@ -595,6 +613,7 @@ enum SelfTest {
             }
             pausedTime += ContinuousClock.now - pausedAt
             if stop < frames {
+                cpuStart = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
                 session.resume()
             }
         }
@@ -610,6 +629,7 @@ enum SelfTest {
         report["framesRequested"] = options.frames
         report["framesRun"] = framesRun
         report["elapsedSeconds"] = elapsed
+        report["processCPUSeconds"] = Double(processCPU) / 1e9
         report["pausedSeconds"] = seconds(pausedTime)
         report["framesPerSecond"] = elapsed > 0 ? Double(framesRun - startFrames) / elapsed : 0
         report["speedPercent"] = session.speed * 100
@@ -720,6 +740,7 @@ enum SelfTest {
                 rendererReport["idleRefreshes"] = presentation.idleTicks
                 rendererReport["framesPublished"] = framesPublished
                 rendererReport["uploads"] = presentation.uploads
+                rendererReport["sharedFrames"] = presentation.sharedFrames
                 rendererReport["framesNotShown"] = presentation.framesNotShown
                 rendererReport["draws"] = presentation.draws
                 rendererReport["droppedPresents"] = presentation.droppedPresents
@@ -760,6 +781,15 @@ enum SelfTest {
                                 "inserted": state.path != nil]
         }
         report["messages"] = session.recentMessages.map { ["level": "\($0.level)", "title": $0.title, "text": $0.text] }
+
+        // Repeated measurements need the full playback path but shouldn't
+        // open the settings panes and reset the machine between every pair.
+        if options.playbackOnly {
+            await session.stop()
+            DriveNames.machineType = .pc9821
+            report["totalSeconds"] = seconds(ContinuousClock.now - started)
+            return finish(report: report, failures: failures, output: options.output)
+        }
 
         // Key mapping self-check.
         let keyFailures = await keyMappingCheck()

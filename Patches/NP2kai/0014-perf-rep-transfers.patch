@@ -1,0 +1,658 @@
+Subject: i286c, i386c and mem: batch bounded REP MOVS and STOS spans
+Upstream-Status: not reported
+
+What: Check the emulated clock budget, addressing mode, segment state,
+copy direction, host aliases and memory handlers. Only batch forward
+accesses to extended RAM and paged memory within one direct page.
+Keep the original element access on a miss. Match the BIOS work byte,
+text cells, plane reads, graphics page bits, GRCG masks, packed-pixel
+banks and wait states. Use Darwin pattern fills for words and dwords.
+
+Why: Copies and fills repeatedly dispatch both operands and mark the
+same pixels. A batch can end at a clock boundary but must not retire
+the prefix early or walk a future page. Unsupported mappings, EGC,
+CG ROM and copies that read their own previous output retain the
+scalar path.
+
+--- a/i286c/cpumem.c
++++ b/i286c/cpumem.c
+@@ -295,6 +295,55 @@
+ 		{memegc_rd8,	memegc_wr8,		memegc_rd16,	memegc_wr16}};
+ 
+ 
++/* A REP access must not bypass an auxiliary display, a bank switch
++ * or an unused plane. Confirm the actual dispatch table, not just the
++ * mode bits. The caller never spans a 32 KiB window. */
++BOOL MEMCALL memp_rep_window(UINT32 addr, BOOL write) {
++	UINT bank = addr >> 15;
++	const VACCTBL *v = vacctbl + (vramop.operate & 15);
++
++#if defined(SUPPORT_WAB_GA1280A) || defined(SUPPORT_IA32_HAXM) || defined(SUPPORT_TEXTHOOK)
++	return FALSE;
++#endif
++#if defined(SUPPORT_CL_GD5430)
++	/* Only windows below 1 MiB are eligible. A nonzero aperture
++	 * at or above 1 MiB cannot match even a masked low address. */
++	if (np2clvga.enabled && cirrusvga_opaque && (cirrusvga_wab_46e8 & 8) &&
++	    ((np2clvga.pciLFB_Addr && np2clvga.pciLFB_Addr < 0x100000) ||
++	     (np2clvga.pciMMIO_Addr && np2clvga.pciMMIO_Addr < 0x100000) ||
++	     (np2clvga.VRAMWindowAddr && np2clvga.VRAMWindowAddr < 0x100000) ||
++	     (np2clvga.VRAMWindowAddr2 && np2clvga.VRAMWindowAddr2 < 0x100000) ||
++	     (np2clvga.VRAMWindowAddr3 && np2clvga.VRAMWindowAddr3 < 0x100000))) {
++		return FALSE;
++	}
++#endif
++	if ((CPU_ADRSMASK & 0xfffff) != 0xfffff) {
++		return FALSE;
++	}
++	if (bank == (0xa0000 >> 15)) {
++		return write && memfn0.wr8[bank] == memtram_wr8 &&
++		       memfn0.wr16[bank] == memtram_wr16;
++	}
++	if ((bank < (VRAM_B >> 15) || bank > (VRAM_G >> 15)) &&
++	    bank != (VRAM_E >> 15)) {
++		return FALSE;
++	}
++	if (!write) {
++		/* A normal plane has only a fixed wait on reads. TCR, EGC
++		 * and packed-pixel windows have different semantics. */
++		if (vramop.operate & ((1 << VOPBIT_EGC) | (3 << VOPBIT_GRCG) |
++		                      (1 << VOPBIT_VGA))) return FALSE;
++		return memfn0.rd8[bank] == v->rd8 &&
++		       memfn0.rd16[bank] == v->rd16;
++	}
++	if ((vramop.operate & (1 << VOPBIT_VGA)) ||
++	    (vramop.operate & (1 << VOPBIT_EGC))) {
++		return FALSE;
++	}
++	return memfn0.wr8[bank] == v->wr8 &&
++	       memfn0.wr16[bank] == v->wr16;
++}
++
+ void MEMCALL memm_arch(UINT type) {
+ 
+ const MMAPTBL	*mm;
+--- a/i286c/i286c_rp.c
++++ b/i286c/i286c_rp.c
+@@ -67,6 +67,34 @@
+ }
+ 
+ 
++UINT32 MEMCALL mem_rep_write(UINT32 dst, UINT32 src, UINT32 count,
++                             UINT width, UINT32 value, BOOL move);
++
++static BOOL rep_direct(UINT width, BOOL move) {
++	UINT32 done, delta, length = I286_CX * width;
++	BOOL reverse = (I286_FLAG & D_FLAG) != 0;
++
++	if (I286_CX < 4) return FALSE;
++	if (reverse) {
++		if (length - width > I286_DI || (move && length - width > I286_SI))
++			return FALSE;
++	} else if (length > 0x10000U - I286_DI ||
++	           (move && length > 0x10000U - I286_SI)) {
++		return FALSE;
++	}
++	done = mem_rep_write(ES_BASE + I286_DI, DS_FIX + I286_SI,
++	                     I286_CX, width, I286_AX, move);
++	if (!done) {
++		return FALSE;
++	}
++	delta = reverse ? 0U - done * width : done * width;
++	I286_DI += delta;
++	if (move) I286_SI += delta;
++	I286_CX -= done;
++	if (I286_CX) I286_IP -= I286_PREFIX + 1;
++	return TRUE;
++}
++
+ // ---------------------------------------------------------------------- movs
+ 
+ #if 1
+@@ -78,6 +106,9 @@
+ 	UINT16	r_di;
+ 
+ 	I286_WORKCLOCK(5);
++	if (rep_direct(1, TRUE)) {
++		return;
++	}
+ 	r_cx = I286_CX;
+ 	if (r_cx) {
+ 		stp = STRING_DIR;
+@@ -112,6 +143,9 @@
+ 	UINT16	r_di;
+ 
+ 	I286_WORKCLOCK(5);
++	if (rep_direct(2, TRUE)) {
++		return;
++	}
+ 	r_cx = I286_CX;
+ 	if (r_cx) {
+ 		stp = STRING_DIRx2;
+@@ -236,6 +270,9 @@
+ I286EXT i286c_rep_stosb(void) {
+ 
+ 	I286_WORKCLOCK(4);
++	if (rep_direct(1, FALSE)) {
++		return;
++	}
+ 	if (I286_CX) {
+ 		int stp = STRING_DIR;
+ 		while(1) {
+@@ -257,6 +294,9 @@
+ I286EXT i286c_rep_stosw(void) {
+ 
+ 	I286_WORKCLOCK(4);
++	if (rep_direct(2, FALSE)) {
++		return;
++	}
+ 	if (I286_CX) {
+ 		int stp = STRING_DIRx2;
+ 		while(1) {
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -498,6 +498,73 @@
+ 		{memegc_rd8,	memegc_wr8,		memegc_rd16,	memegc_wr16,	memegc_rd32,	memegc_wr32,	}};
+ 
+ 
++/* A REP access must not bypass an auxiliary display, a bank switch
++ * or an unused plane. Confirm the actual dispatch table, not just the
++ * mode bits. The caller never spans a 32 KiB window. */
++BOOL MEMCALL memp_rep_window(UINT32 addr, BOOL write) {
++	UINT bank = addr >> 15;
++	const VACCTBL *v = vacctbl + (vramop.operate & 15);
++
++#if defined(SUPPORT_WAB_GA1280A) || defined(SUPPORT_IA32_HAXM) || defined(SUPPORT_TEXTHOOK)
++	return FALSE;
++#endif
++#if defined(SUPPORT_CL_GD5430)
++	/* Only windows below 1 MiB are eligible. A nonzero aperture
++	 * at or above 1 MiB cannot match even a masked low address. */
++	if (np2clvga.enabled && cirrusvga_opaque && (cirrusvga_wab_46e8 & 8) &&
++	    ((np2clvga.pciLFB_Addr && np2clvga.pciLFB_Addr < 0x100000) ||
++	     (np2clvga.pciMMIO_Addr && np2clvga.pciMMIO_Addr < 0x100000) ||
++	     (np2clvga.VRAMWindowAddr && np2clvga.VRAMWindowAddr < 0x100000) ||
++	     (np2clvga.VRAMWindowAddr2 && np2clvga.VRAMWindowAddr2 < 0x100000) ||
++	     (np2clvga.VRAMWindowAddr3 && np2clvga.VRAMWindowAddr3 < 0x100000))) {
++		return FALSE;
++	}
++#endif
++	if ((CPU_ADRSMASK & 0xfffff) != 0xfffff) {
++		return FALSE;
++	}
++	if (bank == (0xa0000 >> 15)) {
++		return write && memfn0.wr8[bank] == memtram_wr8 &&
++		       memfn0.wr16[bank] == memtram_wr16 &&
++		       memfn0.wr32[bank] == memtram_wr32;
++	}
++	if ((bank < (VRAM_B >> 15) || bank > (VRAM_G >> 15)) &&
++	    bank != (VRAM_E >> 15)) {
++		return FALSE;
++	}
++	if (!write) {
++		/* A normal plane has only a fixed wait on reads. TCR, EGC
++		 * and packed-pixel windows have different semantics. */
++		if (vramop.operate & ((1 << VOPBIT_EGC) | (3 << VOPBIT_GRCG) |
++		                      (1 << VOPBIT_VGA))) return FALSE;
++		return memfn0.rd8[bank] == v->rd8 &&
++		       memfn0.rd16[bank] == v->rd16 &&
++		       memfn0.rd32[bank] == v->rd32;
++	}
++#if defined(SUPPORT_PC9821)
++	if (vramop.operate & (1 << VOPBIT_VGA)) {
++#if defined(SUPPORT_PEGC)
++		if (pegc.enable && (vramop.mio2[PEGC_REG_MODE] & 1)) return FALSE;
++#endif
++		if (bank == (VRAM_B >> 15))
++			return memfn0.wr8[bank] == memvga0_wr8 &&
++			       memfn0.wr16[bank] == memvga0_wr16 &&
++			       memfn0.wr32[bank] == memvga0_wr32;
++		if (bank == (VRAM_R >> 15))
++			return memfn0.wr8[bank] == memvga1_wr8 &&
++			       memfn0.wr16[bank] == memvga1_wr16 &&
++			       memfn0.wr32[bank] == memvga1_wr32;
++		return FALSE;
++	}
++#endif
++	if (vramop.operate & (1 << VOPBIT_EGC)) {
++		return FALSE;
++	}
++	return memfn0.wr8[bank] == v->wr8 &&
++	       memfn0.wr16[bank] == v->wr16 &&
++	       memfn0.wr32[bank] == v->wr32;
++}
++
+ void MEMCALL memm_arch(UINT type) {
+ 
+ const MMAPTBL	*mm;
+--- a/i386c/ia32/instructions/string_inst.c
++++ b/i386c/ia32/instructions/string_inst.c
+@@ -484,6 +484,77 @@
+ 	CPU_EDI += STRING_DIRx4; \
+   } while (0)
+ 
++UINT32 MEMCALL mem_rep_write(UINT32 dst, UINT32 src, UINT32 count,
++                             UINT width, UINT32 value, BOOL move);
++
++/* No index wrap, only real mode or validated flat segments.
++ * A page probe never walks a page table. On a miss, execute one
++ * original instruction and retry once before using the old loop. */
++static int
++rep_direct(UINT width, BOOL move, void (*single)(void))
++{
++	UINT32 count = CPU_INST_AS32 ? CPU_ECX : CPU_CX;
++	UINT32 limit = CPU_INST_AS32 ? 0xffffffffU : 0xffffU;
++	UINT64 length = (UINT64)count * width;
++	int seg = move ? DS_FIX : CPU_DS_INDEX;
++	int retried = 0;
++	UINT32 di = CPU_INST_AS32 ? CPU_EDI : CPU_DI;
++	UINT32 si = CPU_INST_AS32 ? CPU_ESI : CPU_SI;
++	BOOL reverse = (CPU_FLAG & D_FLAG) != 0;
++
++	if (count < 4) return 0;
++	if (reverse) {
++		if (length - width > di || (move && length - width > si))
++			return 0;
++	} else if (length - 1 > limit - di || (move && length - 1 > limit - si)) {
++		return 0;
++	}
++	if (CPU_STAT_PM) {
++		const UINT wr = CPU_DESC_FLAG_WHOLEADR | CPU_DESC_FLAG_WRITABLE;
++		const UINT rd = CPU_DESC_FLAG_WHOLEADR | CPU_DESC_FLAG_READABLE;
++		if (!SEG_IS_VALID(&CPU_ES_DESC) || (CPU_ES_DESC.flag & wr) != wr ||
++		    (move && (!SEG_IS_VALID(&CPU_STAT_SREG(seg)) ||
++		     (CPU_STAT_SREG(seg).flag & rd) != rd)))
++			return 0;
++	}
++
++	do {
++		UINT32 dst = ES_BASE + (CPU_INST_AS32 ? CPU_EDI : CPU_DI);
++		UINT32 src = CPU_STAT_SREGBASE(seg) + (CPU_INST_AS32 ? CPU_ESI : CPU_SI);
++		UINT32 done = mem_rep_write(dst, src, count, width, CPU_EAX, move);
++		if (!done) {
++			if (reverse || retried || count < 4 || !CPU_STAT_PM)
++				return 0;
++			single();
++			done = 1;
++			retried = 1;
++		} else {
++			UINT32 delta = reverse ? 0U - done * width : done * width;
++			if (move) CPU_INST_SEGREG_INDEX = seg;
++			if (CPU_INST_AS32) {
++				CPU_EDI += delta;
++				if (move) CPU_ESI += delta;
++			} else {
++				CPU_DI += delta;
++				if (move) CPU_SI += delta;
++			}
++			retried = 0;
++		}
++		count -= done;
++		if (CPU_INST_AS32) CPU_ECX = count;
++		else CPU_CX = (UINT16)count;
++	} while (count && CPU_REMCLOCK > 0);
++	if (count) {
++		CPU_EIP = CPU_PREV_EIP;
++	}
++#if defined(DEBUG)
++	else {
++		cpu_debug_rep_cont = 0;
++	}
++#endif
++	return 1;
++}
++
+ void
+ MOVSB_XbYb_rep(int reptype)
+ {
+@@ -492,6 +563,10 @@
+ 	if (reptype == 0 && bulkrep_movs(1)) {
+ 		return;
+ 	}
++#else
++	if (reptype == 0 && rep_direct(1, TRUE, MOVSB_XbYb)) {
++		return;
++	}
+ #endif
+ 	/* rep */
+ 	CPU_INST_SEGREG_INDEX = DS_FIX;
+@@ -602,6 +677,10 @@
+ 	if (reptype == 0 && bulkrep_movs(2)) {
+ 		return;
+ 	}
++#else
++	if (reptype == 0 && rep_direct(2, TRUE, MOVSW_XwYw)) {
++		return;
++	}
+ #endif
+ 	/* rep */
+ 	CPU_INST_SEGREG_INDEX = DS_FIX;
+@@ -710,6 +789,10 @@
+ 	UINT32 tmp;
+ #if defined(USE_CPU_BULKREP)
+ 	if (reptype == 0 && bulkrep_movs(4)) {
++		return;
++	}
++#else
++	if (reptype == 0 && rep_direct(4, TRUE, MOVSD_XdYd)) {
+ 		return;
+ 	}
+ #endif
+@@ -1411,6 +1494,10 @@
+ 	if (bulkrep_stos(1, CPU_AL)) {
+ 		return;
+ 	}
++#else
++	if (reptype == 0 && rep_direct(1, FALSE, STOSB_YbAL)) {
++		return;
++	}
+ #endif
+ 	if (!CPU_INST_AS32) {
+ 		for (;;) {
+@@ -1454,6 +1541,10 @@
+ 	if (bulkrep_stos(2, CPU_AX)) {
+ 		return;
+ 	}
++#else
++	if (reptype == 0 && rep_direct(2, FALSE, STOSW_YwAX)) {
++		return;
++	}
+ #endif
+ 	
+ 	if (!CPU_INST_AS32) {
+@@ -1498,6 +1589,10 @@
+ 	if (bulkrep_stos(4, CPU_EAX)) {
+ 		return;
+ 	}
++#else
++	if (reptype == 0 && rep_direct(4, FALSE, STOSD_YdEAX)) {
++		return;
++	}
+ #endif
+ 	
+ 	if (!CPU_INST_AS32) {
+--- a/i386c/ia32/paging.c
++++ b/i386c/ia32/paging.c
+@@ -487,6 +487,36 @@
+ #endif
+ 
+ 
++/* Probe without walking: an A/D update, a fault or a page crossing
++ * must occur in the scalar loop at the exact element that caused it. */
++UINT8 * MEMCALL
++cpu_rep_page(UINT32 addr, int write)
++{
++#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
++	struct tlb_entry *ep;
++	UINT32 direct = write ? TLBF_DIRECT_WRITE : TLBF_DIRECT_READ;
++	int access = write ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA;
++
++	if (!CPU_STAT_PAGING) {
++		/* This helper also checks the MMIO map and the installed
++		 * memory limit. Decline masked aliases and writes to the
++		 * first page, which contains the special BIOS byte 0457h. */
++		UINT8 *host;
++		if ((addr & CPU_ADRSMASK) != addr ||
++		    (CPU_ADRSMASK & CPU_PAGE_MASK) != CPU_PAGE_MASK ||
++		    (write && addr < CPU_PAGE_SIZE))
++			return NULL;
++		host = memp_get_direct_host_page(TLB_PAGE_BASE(addr));
++		return host ? host + TLB_PAGE_OFFSET(addr) : NULL;
++	}
++	ep = tlb_lookup_fast(addr, access | CPU_STAT_USER_MODE);
++	if (ep != NULL && (ep->fast_flags & direct)) {
++		return ep->host_page + TLB_PAGE_OFFSET(addr);
++	}
++#endif
++	return NULL;
++}
++
+ #if defined(USE_CPU_BULKREP)
+ UINT8 * MEMCALL
+ cpu_lmemory_get_direct_host_ptr(UINT32 laddr, UINT leng, int ucrw)
+--- a/mem/memvram.c
++++ b/mem/memvram.c
+@@ -5,6 +5,243 @@
+ #include	<mem/memvram.h>
+ #include	<vram/vram.h>
+ 
++
++/* MOVS/STOS in the C interpreters. A zero return leaves all state
++ * unchanged. CPU code checks address size, direction and descriptors,
++ * and owns the instruction pointer and the string registers. */
++#if defined(NP2_MEMORY_ASM)
++#define memp_rep_window(addr, write) FALSE
++#else
++BOOL MEMCALL memp_rep_window(UINT32 addr, BOOL write);
++#endif
++
++static void rep_fill(UINT8 *dst, UINT32 bytes, UINT width, UINT32 value) {
++	if (width == 1) {
++		memset(dst, (UINT8)value, bytes);
++		return;
++	}
++#if defined(__APPLE__) && defined(BYTESEX_LITTLE)
++	/* The pattern starts at dst even for an unaligned guest address. */
++	if (width == 2) value = (UINT16)value * 0x10001U;
++	memset_pattern4(dst, &value, bytes);
++#else
++	UINT32 i;
++	for (i = 0; i < bytes; i += width) {
++		if (width == 2) {
++			STOREINTELWORD(dst + i, (UINT16)value);
++		} else {
++			STOREINTELDWORD(dst + i, value);
++		}
++	}
++#endif
++}
++
++/* The scalar GRCG writes apply each tile byte independently to enabled
++ * planes. A TDW ignores the CPU data, RMW uses it as a per-bit mask. */
++static void rep_grcg(UINT8 *base, const UINT8 *src, UINT32 bytes,
++                     UINT width, UINT32 value) {
++	static const UINT32 planes[] = { VRAM_B, VRAM_R, VRAM_G, VRAM_E };
++	UINT8 pattern[8];
++	UINT plane, i;
++
++	if (!src) {
++		for (i = 0; i < 8; i++) {
++			pattern[i] = (UINT8)(value >> (8 * (i % width)));
++		}
++	}
++	for (plane = 0; plane < 4; plane++) {
++		UINT8 *p = base + planes[plane];
++		UINT8 tile = grcg.tile[plane].b[0];
++		if (grcg.modereg & (1 << plane)) {
++			continue;
++		}
++		if (!(vramop.operate & (1 << VOPBIT_GRCG))) {
++			memset(p, tile, bytes);
++			continue;
++		}
++		for (i = 0; i + 8 <= bytes; i += 8) {
++			UINT64 old, mask;
++			memcpy(&old, p + i, 8);
++			memcpy(&mask, src ? src + i : pattern, 8);
++			old = (old & ~mask) | ((tile * 0x0101010101010101ULL) & mask);
++			memcpy(p + i, &old, 8);
++		}
++		for (; i < bytes; i++) {
++			UINT8 mask = src ? src[i] : pattern[i % 8];
++			p[i] = (p[i] & ~mask) | (tile & mask);
++		}
++	}
++}
++
++#if defined(CPUCORE_IA32)
++UINT8 * MEMCALL cpu_rep_page(UINT32 addr, int write);
++#endif
++
++static inline void rep_mark(UINT8 *flags, UINT32 count, UINT page) {
++	UINT64 bits = 0x0101010101010101ULL << page;
++	while (count >= 32) {
++		UINT64 groups[4];
++		memcpy(groups, flags, 32);
++		for (int i = 0; i < 4; i++) groups[i] |= bits;
++		memcpy(flags, groups, 32);
++		count -= 32;
++		flags += 32;
++	}
++	while (count >= 8) {
++		UINT64 group;
++		memcpy(&group, flags, 8);
++		group |= bits;
++		memcpy(flags, &group, 8);
++		count -= 8;
++		flags += 8;
++	}
++	while (count) {
++		*flags++ |= 1 << page;
++		count--;
++	}
++}
++
++/* Bound the transfer before doing any work. The scalar loop tests
++ * the clock after each element, so its final element may overrun it. */
++UINT32 MEMCALL mem_rep_write(UINT32 dst, UINT32 src, UINT32 count,
++                             UINT width, UINT32 value, BOOL move) {
++	const UINT8 *source = NULL;
++	UINT8 *out;
++	UINT32 bytes, budget;
++	UINT page, offset, wait;
++	BOOL reverse = (CPU_FLAG & D_FLAG) != 0;
++#if defined(CPUCORE_IA32)
++	UINT cycles = move ? 5 : 3;
++	/* Without paging, consult the physical map for extended RAM.
++	 * Both paths must stop at the first page boundary. */
++	BOOL by_page = CPU_STAT_PM && (CPU_STAT_PAGING || dst >= USE_HIMEM ||
++	                                (move && src >= USE_HIMEM));
++#else
++	UINT cycles = move ? 4 : 3;
++	const BOOL by_page = FALSE;
++#endif
++	if (count < 4 || CPU_REMCLOCK <= 0 || (by_page && reverse)) return 0;
++
++	if (!by_page && move && src >= I286_MEMWRITEMAX) {
++		if (!memp_rep_window(src, FALSE)) return 0;
++		wait = MEMWAIT_VRAM;
++		if (wait > 255) return 0;
++		cycles += width == 4 ? 2 * wait : wait;
++	}
++	if (!by_page && dst >= I286_MEMWRITEMAX) {
++		if (!memp_rep_window(dst, TRUE)) return 0;
++		if (dst < 0xa2000) {
++			wait = MEMWAIT_TRAM;
++		} else if (dst < VRAM_B) {
++			return 0;
++		} else if (vramop.operate & (1 << VOPBIT_VGA)) {
++			wait = 0;  /* packed pixels in memvga.c */
++		} else {
++			wait = (vramop.operate & (2 << VOPBIT_GRCG)) ? MEMWAIT_GRCG : MEMWAIT_VRAM;
++		}
++		if (wait > 255) return 0;
++		/* The 32-bit VRAM handlers issue two word writes. */
++		cycles += width == 4 ? 2 * wait : wait;
++	}
++	budget = 1 + ((UINT32)CPU_REMCLOCK - 1) / cycles;
++	if (count > budget) count = budget;
++#if defined(CPUCORE_IA32)
++	if (by_page) {
++		UINT size = CPU_PAGE_SIZE - (dst & CPU_PAGE_MASK);
++		if (move && size > CPU_PAGE_SIZE - (src & CPU_PAGE_MASK))
++			size = CPU_PAGE_SIZE - (src & CPU_PAGE_MASK);
++		if (count > size / width) count = size / width;
++	}
++#endif
++	if (count < 4 || count > I286_MEMWRITEMAX / width) return 0;
++	bytes = count * width;
++	if (reverse) {
++		/* Rebase descending spans on their lowest byte, without
++		 * crossing a window whose waits or mapping may differ. */
++		UINT32 back = bytes - width;
++		if (dst < back || (dst >= I286_MEMWRITEMAX && LOW15(dst) < back)) return 0;
++		dst -= back;
++		if (move) {
++			if (src < back || (src >= I286_MEMWRITEMAX && LOW15(src) < back)) return 0;
++			src -= back;
++		}
++	}
++
++#if defined(CPUCORE_IA32)
++	if (by_page) {
++		out = cpu_rep_page(dst, TRUE);
++		if (!out) return 0;
++		if (move) {
++			/* Even disjoint linear pages can alias in host memory.
++			 * A forward copy into its source repeats its own data. */
++			source = cpu_rep_page(src, FALSE);
++			if (!source || ((uintptr_t)out > (uintptr_t)source &&
++			    (uintptr_t)out - (uintptr_t)source < bytes)) return 0;
++		}
++	} else
++#endif
++	{
++		if (move) {
++			if (src < I286_MEMWRITEMAX) {
++				if (src > I286_MEMWRITEMAX - bytes) return 0;
++				source = mem + src;
++			} else {
++				if (bytes > 0x8000 - LOW15(src)) return 0;
++				source = mem + src + (vramop.operate & 1) * VRAM_STEP;
++			}
++			/* Both screen operands, if present, have the same page.
++			 * Check aliases before changing any dirty flags. */
++			if (reverse ? (src > dst && src - dst < bytes)
++			            : (dst > src && dst - src < bytes)) return 0;
++		}
++		if (dst < I286_MEMWRITEMAX) {
++			if (dst > I286_MEMWRITEMAX - bytes) return 0;
++#if defined(CPUCORE_IA32)
++			/* memp_write8_fast discards writes to this BIOS work byte. */
++			if (width == 1 && dst <= 0x457 && dst + bytes > 0x457) return 0;
++#endif
++			out = mem + dst;
++		} else if (dst < VRAM_B) {
++			/* Only character cells. Attribute bytes, switches and font
++			 * windows keep their address-specific scalar side effects. */
++			if (dst < 0xa0000 || bytes > 0xa2000 - dst) return 0;
++			rep_mark(tramupdate + (dst - 0xa0000) / 2, (bytes + (dst & 1) + 1) / 2, 0);
++			gdcs.textdisp |= 1;
++			out = mem + dst;
++		} else {
++			offset = LOW15(dst);
++			if (bytes > 0x8000 - offset) return 0;
++#if defined(CPUCORE_IA32) && defined(SUPPORT_PC9821)
++			if (vramop.operate & (1 << VOPBIT_VGA)) {
++				UINT bank = vramop.mio1[dst < VRAM_R ? 0 : 2] & 15;
++				UINT address = (bank << 15) + offset;
++				page = bank >> 3;
++				rep_mark(vramupdate + LOW15(address >> 3), (bytes + (address & 7) + 7) / 8, page);
++				out = vramex + address;
++			} else
++#endif
++			{
++				page = vramop.operate & 1;
++				rep_mark(vramupdate + offset, bytes, page);
++				if (vramop.operate & (2 << VOPBIT_GRCG)) {
++					rep_grcg(mem + page * VRAM_STEP + offset, source, bytes, width, value);
++					out = NULL;
++				} else {
++					out = mem + dst + page * VRAM_STEP;
++				}
++			}
++			gdcs.grphdisp |= 1 << page;
++		}
++	}
++
++	if (out && source) {
++		memmove(out, source, bytes);
++	} else if (out) {
++		rep_fill(out, bytes, width, value);
++	}
++	CPU_REMCLOCK -= count * cycles;
++	return count;
++}
+ 
+ // ---- macros
+ 

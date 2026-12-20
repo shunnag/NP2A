@@ -1,0 +1,55 @@
+Subject: i286: decode 16-bit memory operands in the instruction handlers
+Upstream-Status: not reported
+
+What: In the regular arm64 Clang build, compute the 24 effective
+address forms where the main opcode handlers use them. Use the existing
+instruction stream reads and segment overrides. Handle direct disp16,
+sign extension, wrapping offsets and BP's stack segment explicitly.
+Keep LEA, far pointers, memory buses and CPU-specific opcodes intact.
+
+Why: The original table calls out to an effective address routine,
+often followed by a second call to fetch the displacement. Inline the
+address calculation at memory operands only. Expanding the top-level
+dispatcher also penalised unrelated register instructions.
+
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -57,6 +57,38 @@
+ }
+ #undef i286_memorywrite_w
+ #define i286_memorywrite_w(a, v) i286_write_word(a, v)
++
++#if defined(__aarch64__) && defined(__clang__) && defined(BYTESEX_LITTLE) && \
++    (!defined(MEMOPTIMIZE) || MEMOPTIMIZE < 2)
++/* Avoid an indirect effective address call in memory operations.
++ * Read the displacement before the address registers, just as the
++ * original 24 handlers do. Segment overrides are already in DS_FIX
++ * and SS_FIX. Keep the 16-bit truncation before adding the base. */
++static inline __attribute__((always_inline)) UINT32 i286_address(UINT modrm) {
++	UINT i = modrm & 7, mode = modrm >> 6;
++	UINT32 disp = 0;
++	/* [SI] and [DI] use DS directly, including segment overrides. */
++	if ((modrm & 0xc6) == 4) return (i & 1 ? I286_DI : I286_SI) + DS_FIX;
++	if (mode == 3) return 0; /* ea_nop */
++	if (mode == 1) {
++		GET_PCBYTESD(disp)
++	} else if (mode || i == 6) {
++		GET_PCWORD(disp)
++		if (!mode) return disp + DS_FIX;
++	}
++	if (i < 4) {
++		disp += i & 1 ? I286_DI : I286_SI;
++		disp += i & 2 ? I286_BP : I286_BX;
++		return (UINT16)disp + (i & 2 ? SS_FIX : DS_FIX);
++	}
++	if (i == 4) return (UINT16)(disp + I286_SI) + DS_FIX;
++	if (i == 5) return (UINT16)(disp + I286_DI) + DS_FIX;
++	if (i == 6) return (UINT16)(disp + I286_BP) + SS_FIX;
++	return (UINT16)(disp + I286_BX) + DS_FIX;
++}
++#undef CALC_EA
++#define CALC_EA(op) i286_address(op)
++#endif
+ 
+ #define	MAX_PREFIX		8
+ 

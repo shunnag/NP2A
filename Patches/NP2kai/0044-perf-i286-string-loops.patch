@@ -1,0 +1,146 @@
+Subject: i286: handle bounded STOS and SCAS loops on 80286 and V30
+Upstream-Status: not reported
+
+What: Reuse the ordinary RAM loop helper when the CPU's normal table
+has the original handlers for both instructions. Check the live bytes
+in RAM or a single upper memory slot. Keep the original tables for
+prefixes, traps, single steps and DMA.
+
+Why: Forward memory tests and clears spend considerable time in this
+pair of instructions. A separate table for normal execution limits the
+extra dispatch cost to the four string opcodes. The last iteration and
+every exceptional or device access still use the original handlers.
+
+--- a/i286c/i286c.c
++++ b/i286c/i286c.c
+@@ -105,11 +105,15 @@
+ 	UINT16	*_reg16_b20[256];
+ #endif
+ 
++const I286OP *i286c_run_table(const I286OP *source);
++static const I286OP *i286_run = i286op;
++
+ void i286c_initialize(void) {
+ 
+ #if !defined(MEMOPTIMIZE) || (MEMOPTIMIZE < 2)
+ 	UINT	i;
+ #endif
++	i286_run = i286c_run_table(i286op);
+ 
+ #if !defined(MEMOPTIMIZE) || (MEMOPTIMIZE < 2)
+ 	for (i=0; i<0x100; i++) {
+@@ -574,8 +578,69 @@
+ //	}
+ //#endif
+ 	else {
+-		i286c_dispatch(i286op);
+-	}
++		i286c_dispatch(i286_run);
++	}
++}
++
++#if defined(I286_REGISTER_PAIR) && !defined(SUPPORT_MULTITHREAD) && !defined(SUPPORT_ASYNC_CPU)
++#define I286_PLAIN_LOOP
++#if !defined(NP2_MEMORY_ASM)
++const UINT8 *i286c_loop_code(UINT32 address);
++#endif
++UINT32 MEMCALL mem_string_loop(UINT32 pc, UINT32 addr, UINT32 n,
++                               UINT width, UINT32 value, BOOL scan);
++
++/* Called only for the first opcode in normal execution. In particular
++ * segment overrides, REP, single stepping and DMA use the original
++ * tables. The opcode fetch has already advanced IP by one. */
++static void i286c_string_loop(UINT op) {
++	UINT16 ip = (UINT16)(I286_IP - 1);
++	UINT32 pc = CS_BASE + ip;
++	UINT width = (op & 1) + 1;
++	const UINT8 *code = NULL;
++
++	if (ip <= 0xfffd && I286_REMCLOCK > 88 && I286_CX >= 16 &&
++	    !(I286_MSW & 1) && !I286_PREFIX && !I286_TRAP && !dmac.working) {
++		if (pc <= I286_MEMREADMAX - 3) code = mem + pc;
++#if !defined(NP2_MEMORY_ASM)
++		else code = i286c_loop_code(pc);
++#endif
++		if (code && code[0] == op && code[1] == (op & 4 ? 0xe1 : 0xe2) && code[2] == 0xfd) {
++			UINT32 n = (0xffffU - I286_DI) / width;
++			if (n >= I286_CX) n = I286_CX - 1;
++			n = mem_string_loop(pc, ES_BASE + I286_DI, n, width, I286_AX, op & 4);
++			I286_DI += n * width;
++			I286_CX -= n;
++		}
++	}
++	i286op[op]();
++}
++
++static void loop_stosb(void) { i286c_string_loop(0xaa); }
++static void loop_stosw(void) { i286c_string_loop(0xab); }
++static void loop_scasb(void) { i286c_string_loop(0xae); }
++static void loop_scasw(void) { i286c_string_loop(0xaf); }
++#endif
++
++/* Only these four normal handlers pay to look for a loop. Rebuild
++ * the V30 copy after patching its table, and keep any CPU-specific
++ * handler for either instruction. */
++const I286OP *i286c_run_table(const I286OP *source) {
++#if defined(I286_PLAIN_LOOP)
++	static I286OP tables[2][256];
++	static const I286OP loops[] = {loop_stosb, loop_stosw, loop_scasb, loop_scasw};
++	static const UINT8 codes[] = {0xaa, 0xab, 0xae, 0xaf};
++	I286OP *dest = tables[source != i286op];
++	memcpy(dest, source, sizeof(tables[0]));
++	for (UINT i = 0; i < 4; ++i) {
++		UINT op = codes[i], branch = op & 4 ? 0xe1 : 0xe2;
++		if (source[op] == i286op[op] && source[branch] == i286op[branch])
++			dest[op] = loops[i];
++	}
++	return dest;
++#else
++	return source;
++#endif
+ }
+ 
+ void i286c_step(void) {
+--- a/i286c/v30patch.c
++++ b/i286c/v30patch.c
+@@ -906,10 +906,14 @@
+ 
+ #define	V30PATCHING(a, b)	v30patching(a, b, sizeof(b)/sizeof(V30PATCH))
+ 
++extern const I286OP *i286c_run_table(const I286OP *source);
++static const I286OP *v30_run = v30op;
++
+ void v30cinit(void) {
+ 
+ 	CopyMemory(v30op, i286op, sizeof(v30op));
+ 	V30PATCHING(v30op, v30patch_op);
++	v30_run = i286c_run_table(v30op);
+ 	CopyMemory(v30op_repne, i286op_repne, sizeof(v30op_repne));
+ 	V30PATCHING(v30op_repne, v30patch_repne);
+ 	CopyMemory(v30op_repe, i286op_repe, sizeof(v30op_repe));
+@@ -977,7 +981,7 @@
+ 		} while(I286_REMCLOCK > 0);
+ 	}
+ 	else {
+-		i286c_dispatch(v30op);
++		i286c_dispatch(v30_run);
+ 	}
+ }
+ 
+--- a/i286c/cpumem.c
++++ b/i286c/cpumem.c
+@@ -544,6 +544,14 @@
+ 	return mem + address;
+ }
+ 
++#if defined(__aarch64__) && defined(__clang__) && defined(BYTESEX_LITTLE)
++/* Same mapping as memp_read8. All three bytes must be in this slot. */
++const UINT8 *i286c_loop_code(UINT32 address) {
++	if ((address & 0x7fff) > 0x8000 - 3) return NULL;
++	return upper_read(address);
++}
++#endif
++
+ REG8 MEMCALL memp_read8(UINT32 address) {
+ 
+ 	if (address < I286_MEMREADMAX) {

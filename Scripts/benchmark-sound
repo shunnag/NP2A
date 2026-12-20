@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Check PCM and time each OPN engine before and after its own optimisations.
+
+Builds both engines in two temporary NP2A projects. Uses a generated 86
+boot disk. The CPU, board and sample rate are identical across all runs.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+BENCH = runpy.run_path(str(Path(__file__).resolve().with_name("benchmark-core")))
+SCENES = ("single", "three", "six", "lfo", "attenuated", "square", "mixed", "score")
+
+
+def registers(name):
+    if name == "single":
+        return None  # TestDisks.fmTone counterpart in boot.S
+    ssg = [(0, 125), (1, 0), (8, 15), (7, 0xbe)]
+    if name == "square":
+        return ssg
+    lfo = name == "lfo"
+    data = [(0x29, 0x83), (0x22, 0x0b if lfo else 0), (0x27, 0)]
+    for i in range(3 if name == "three" else 6):
+        offset = (256 if i >= 3 else 0) + i % 3
+        pan = [0xc0, 0x80, 0x40][i % 3] | (0x37 if lfo else 0)
+        data.extend([(offset + 0xb0, ((i + 1) << 3) | ((i + 2) % 8)), (offset + 0xb4, pan)])
+        for j in range(4):
+            tl = 127 if name == "attenuated" and j in (1, 2) else 20 + j * 2
+            for reg, value in [(0x30, 1 + j), (0x40, tl), (0x50, 31), (0x60, 0x80 if lfo else 0),
+                               (0x70, 0), (0x80, 15), (0x90, 0)]:
+                data.append((offset + 4 * j + reg, value))
+        data.extend([(0xa4 + offset, 0x24), (0xa0 + offset, 0x70 + 20 * i),
+                     (0x28, 0xf0 + i % 3 + 4 * (i // 3))])
+    return data + (ssg if name == "mixed" else [])
+
+
+def scene_disk(name):
+    if name == "score":
+        # Repeat key changes, instrument programming and guest retrace polling.
+        return BENCH["boot_image"]("score")
+    return BENCH["boot_image"]("fm", opna=registers(name))
+
+
+def exercise(binaries, directory, args):
+    print("core     engine   scene        parity  frames  before_ms   after_ms    speed", flush=True)
+    for core in dict.fromkeys(args.cores or BENCH["CORES"]):
+        base = directory / core
+        base.mkdir()
+        ini = "[NP2A]\n" if core == "pc9821" else "[NP2A.PC9801]\n"
+        if core == "v30":
+            ini += "DIPswtch=3e e3 fb\n"
+        for name in dict.fromkeys(args.scenes or SCENES):
+            (directory / "fm.hdm").write_bytes(scene_disk(name))
+            for engine in ("ymfm-fix", "fmgen"):
+                os.environ["NP2A_TEST_SYNTH"] = engine
+                use_fmgen = "true" if engine == "fmgen" else "false"
+                (base / "np2a.ini").write_text(ini + "USEFMGEN=" + use_fmgen + "\n")
+                BENCH["verify"](binaries, core, directory, "fm", "save", 650, args)
+                timing = ""
+                if args.repeat:
+                    timing = BENCH["measure"](binaries, core, directory, "fm", args, frames=args.frames)
+                print(f"{core:8} {engine:8} {name:12} OK {timing}".rstrip(), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core", dest="cores", action="append", choices=BENCH["CORES"])
+    parser.add_argument("--scene", dest="scenes", action="append", choices=SCENES)
+    parser.add_argument("--repeat", type=int, default=0, help="time N alternating pairs after verifying each scene")
+    parser.add_argument("--frames", type=int, default=4800)
+    parser.add_argument("--rate", type=int, choices=(44100, 48000, 96000), default=44100)
+    parser.add_argument("--show-samples", action="store_true")
+    parser.add_argument("--write-demo", type=Path, metavar="FILE.hdm",
+                        help="write the standalone FM/SSG listening test and exit")
+    args = parser.parse_args()
+    if args.write_demo:
+        image = BENCH["assemble"](BENCH["TEST"] / "sound-check.S")
+        with args.write_demo.open("xb") as output:
+            output.write(image)
+        return
+    if args.repeat < 0 or args.frames < 60:
+        parser.error("specify at least 60 frames and a non-negative repeat count")
+    args.multiplier = 8
+    os.environ["NP2A_FMGEN"] = "1"
+    subprocess.run([BENCH["ROOT"] / "Scripts/patch-upstream", "--check"], check=True)
+    with tempfile.TemporaryDirectory(prefix="np2a-sound-") as path:
+        directory = Path(path)
+        binaries = [BENCH["build"](directory / name, False, False, sound_reference=name == "before")
+                    for name in ("before", "after")]
+        exercise(binaries, directory, args)
+
+
+if __name__ == "__main__":
+    main()

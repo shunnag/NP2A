@@ -1,0 +1,31 @@
+Subject: mem/memvram.c: load a planar VRAM dword in one operation
+Upstream-Status: not reported
+
+What: Use the existing little-endian dword accessor for both plain
+VRAM pages. Charge the same two word waits. Leave cross-window
+dispatch, GRCG, EGC and packed pixels to their current handlers.
+
+Why: The two word calls promoted the high half to a signed int before
+shifting. UBSan reported this on values with bit 31 set. LOADINTELDWORD
+combines unsigned bytes and Clang emits one arm64 load.
+
+--- a/mem/memvram.c
++++ b/mem/memvram.c
+@@ -513,11 +513,15 @@
+ REG8 MEMCALL memvram1_rd8(UINT32 address)	VRAMRD8(1, address)
+ REG16 MEMCALL memvram0_rd16(UINT32 address)	VRAMRD16(0, address)
+ REG16 MEMCALL memvram1_rd16(UINT32 address)	VRAMRD16(1, address)
++/* The plain VRAM handlers map consecutive bytes. Keep the two word
++ * waits and assemble a dword without promoting the high half to int. */
+ UINT32 MEMCALL memvram0_rd32(UINT32 address){
+-	return (UINT32)memvram0_rd16(address)|(memvram0_rd16(address+2)<<16);
++	CPU_REMCLOCK -= 2 * MEMWAIT_VRAM;
++	return LOADINTELDWORD(mem + address);
+ }
+ UINT32 MEMCALL memvram1_rd32(UINT32 address){
+-	return (UINT32)memvram1_rd16(address)|(memvram1_rd16(address+2)<<16);
++	CPU_REMCLOCK -= 2 * MEMWAIT_VRAM;
++	return LOADINTELDWORD(mem + address + VRAM_STEP);
+ }
+ void MEMCALL memvram0_wr8(UINT32 address, REG8 value)
+ 											VRAMWR8(0, address, value)

@@ -303,6 +303,11 @@ final class AppModel {
         // (startMachine is not re-entrant): the controls wait for it.
         isStartingAtLaunch = true
         let started = await startMachine(atLaunch: true)
+        if !started && startupError == nil {
+            // The user chose to leave the resume file for the fmgen build.
+            NSApp.terminate(nil)
+            return
+        }
         isStartingAtLaunch = false
         if !started && machineType != .pc9821 {
             presentStartFailure(offering: .pc9821, switchingBack: false)
@@ -311,8 +316,8 @@ final class AppModel {
 
     /// Starts the machine of machineType. atLaunch: a state kept at the last
     /// quit may be resumed; a switch of machine type never reads or removes
-    /// a resume file. Returns whether the machine runs; when it does not,
-    /// startupError says why.
+    /// a resume file. Returns false on a startup error (startupError) or
+    /// when the user quits to resume with the fmgen build.
     @discardableResult
     private func startMachine(atLaunch: Bool) async -> Bool {
         midiConnectionStart = nil
@@ -405,7 +410,10 @@ final class AppModel {
         updateSharedFolderAccess()
         await reportSoundFontProblem()
         if resuming {
-            await resume(from: resumeFile, resumeOnlyFloppies: resumeOnlyFloppies)
+            guard await resume(from: resumeFile, resumeOnlyFloppies: resumeOnlyFloppies) else {
+                await shutdown()
+                return false
+            }
         } else {
             recordReset()
         }
@@ -427,7 +435,8 @@ final class AppModel {
     /// notice, and the machine starts afresh: without the floppies inserted
     /// only for the state (resumeOnlyFloppies) when they are not to be
     /// inserted again at launch.
-    private func resume(from file: ResumeFile, resumeOnlyFloppies: [Int]) async {
+    /// Returns false to quit before the first guest frame.
+    private func resume(from file: ResumeFile, resumeOnlyFloppies: [Int]) async -> Bool {
         let outcome = await file.load(into: session)
         switch outcome {
         case .resumed(let tracker):
@@ -439,6 +448,18 @@ final class AppModel {
             post(Notice(title: String(localized: "Resumed"),
                         message: String(localized: "The machine continues where it stopped."), isError: false,
                         symbol: "play.circle"))
+        case .fmgenRequired:
+            // Running even the first frame could change a disk and make
+            // the kept session impossible to resume with the other build.
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = String(localized: "Could Not Resume")
+            alert.informativeText = String(localized: "This session was saved using fmgen. Quit and reopen NP2A with fmgen to resume it. Starting afresh will discard the saved session.")
+            alert.addButton(withTitle: String(localized: "Keep and Quit"))
+            alert.addButton(withTitle: String(localized: "Discard and Start Afresh")).hasDestructiveAction = true
+            guard await runAlert(alert) == .alertSecondButtonReturn else { return false }
+            file.remove()
+            fallthrough
         case .discarded, .imagesChanged, .otherMachineType:
             if !resumeOnlyFloppies.isEmpty {
                 for drive in resumeOnlyFloppies {
@@ -469,7 +490,7 @@ final class AppModel {
                                     isError: false, symbol: "exclamationmark.triangle", isWarning: true))
                 post(Notice(title: String(localized: "Could Not Resume"), message: Self.imagesChangedStatusLine(changes),
                             isError: false, symbol: "exclamationmark.triangle", isWarning: true))
-            } else {
+            } else if outcome != .fmgenRequired {
                 post(Notice(title: String(localized: "Could Not Resume"),
                             message: String(localized: "The saved state could not be used. The machine started afresh."),
                             isError: false, symbol: "exclamationmark.triangle", isWarning: true))
@@ -477,6 +498,7 @@ final class AppModel {
         case .none:
             recordReset()
         }
+        return true
     }
 
     /// The alert's text when a resume found images changed: a line for each
@@ -542,13 +564,13 @@ final class AppModel {
         gamepad.stop()
         input.focusLost()
         if session.isRunning {
-            await commitSettings()
-            try? await session.setSavesSettingsOnStop(!preferences.doNotSaveSettings)
+            if !isStartingAtLaunch { await commitSettings() }
+            try? await session.setSavesSettingsOnStop(!isStartingAtLaunch && !preferences.doNotSaveSettings)
         }
         // Resume: the machine's state for the next launch, saved after any
         // reset under way. Previews and the self-test keep none.
         // (A machine that never started keeps the state it did not load.)
-        if !isPreview {
+        if !isPreview && !isStartingAtLaunch {
             if !preferences.resume {
                 library.resumeFile(kind: machineType).remove()
             } else if session.isRunning {
@@ -1902,7 +1924,7 @@ final class AppModel {
                           isError: false, symbol: "power")
         case .stateNeedsFMGen:
             return notice(String(localized: "Could Not Load the State"),
-                          String(localized: "The state was saved by a build with fmgen, which this build does not include. The machine was reset."))
+                          String(localized: "The state was saved with fmgen, which this build does not include. The machine was reset."))
         case .stateNeedsSoundBlaster16:
             return notice(String(localized: "Could Not Load the State"),
                           String(localized: "The state was saved with a Sound Blaster 16 board, which this build does not include. The machine was reset."))
@@ -2000,6 +2022,7 @@ final class AppModel {
             case .invalidArgument: String(localized: "The emulator rejected the request (invalid argument).")
             case .invalidState: String(localized: "The emulator is not ready for this request.")
             case .io: String(localized: "The file could not be read or written.")
+            case .fmgenRequired: String(localized: "To load this state, open it with a build of NP2A that includes fmgen.")
             case .failed: String(localized: "The emulator reported an error.")
             }
         case let error as EmulatorSessionError:

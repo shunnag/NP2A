@@ -1,0 +1,60 @@
+Subject: i286c/i286c.c: keep the selected CPU across reset
+Upstream-Status: not reported
+
+What: Preserve the type selected by pccore_set while clearing the CPU
+registers. Build the V30 instruction tables on every initialisation so
+that changing the DIP switch or loading a V30 state never dispatches
+through an uninitialised table. Keep the saved state layout unchanged.
+
+Why: i286c_reset cleared CPU_TYPE before testing it. With SW3-8 set,
+the BIOS reported a V30 but PUSH SP still pushed the original SP.
+FloppyBootTests.v30InstructionDispatchAfterReset boots an instruction
+probe, switches both ways and resumes a state in a new instance.
+
+--- a/i286c/i286c.c
++++ b/i286c/i286c.c
+@@ -157,9 +157,9 @@
+ #if !defined(MEMOPTIMIZE) || (MEMOPTIMIZE < 2)
+ 	i286cea_initialize();
+ #endif
+-	if (CPU_TYPE == CPUTYPE_V30) {
+-		v30cinit();
+-	}
++	/* A later DIP switch reset or state load can select V30 even
++	 * when this instance initially booted as an i286. */
++	v30cinit();
+ 	ZeroMemory(&i286core, sizeof(i286core));
+ }
+ 
+@@ -180,22 +180,19 @@
+ 	I286_ADRSMASK = 0xfffff;
+ }
+ 
++void i286c_reset(void) {
++	/* pccore_set selected the CPU before calling CPU_RESET. */
++	UINT8 type = CPU_TYPE;
++	ZeroMemory(&i286core.s, sizeof(i286core.s));
++	CPU_TYPE = type;
+ #if defined(VAEG_FIX)
+-void i286c_reset(void) {
+-	ZeroMemory(&i286core.s, sizeof(i286core.s));
+-	if (CPU_TYPE == CPUTYPE_V30) {
++	if (type == CPUTYPE_V30) {
+ 		v30c_initreg();
+-	}
+-	else {
+-		i286c_initreg();
+-	}
+-}
+-#else
+-void i286c_reset(void) {
+-	ZeroMemory(&i286core.s, sizeof(i286core.s));
++		return;
++	}
++#endif
+ 	i286c_initreg();
+ }
+-#endif
+ 
+ void i286c_shut(void) {
+ 

@@ -1,0 +1,43 @@
+#!/bin/bash
+# Export the performance series for a clean upstream checkout. The V30
+# selection fix and all other bug fixes stay independent.
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -eo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+. "$(dirname "$0")/lib/lists.sh"
+
+if (( $# )); then
+    echo "usage: Scripts/export-core-patch > NP2kai-performance.patch" >&2
+    if [[ "$1" == --help || "$1" == -h ]]; then exit 0; fi
+    exit 2
+fi
+np2a_check_tree
+revision=$(git -C "$NP2A_UPSTREAM" rev-parse HEAD)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/np2a-export.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+tree="$tmp/tree"
+git init -q "$tree"
+printf '* -text\n' > "$tree/.git/info/attributes"
+
+# Use the original include paths and line endings. The copies for SwiftPM
+# have rewritten includes and may contain unrelated fixes in the same file.
+files=()
+while read -r file; do files+=("$file"); done < <(np2a_patched_sources)
+(( ${#files[@]} )) || np2a_die "empty patched source list"
+git -C "$NP2A_UPSTREAM" archive "$revision" -- "${files[@]}" | tar -xf - -C "$tree"
+git -C "$tree" add -f -- "${files[@]}"
+patches=("$NP2A_ROOT"/Patches/NP2kai/*-perf-*.patch)
+for patch in "${patches[@]}"; do
+    git -C "$tree" -c core.whitespace=cr-at-eol apply --whitespace=error-all "$patch"
+done
+
+# Multiple patches touch the same files. Produce a single diff against
+# upstream and check that reversing it restores every byte of the input.
+git -C "$tree" diff --no-color --no-ext-diff --no-textconv --no-renames \
+    --unified=3 --src-prefix=a/ --dst-prefix=b/ > "$tmp/changes"
+git -C "$tree" apply --whitespace=nowarn --reverse "$tmp/changes"
+git -C "$tree" diff --exit-code --quiet
+printf 'Subject: NP2kai core optimisations from NP2A\nBase-commit: %s\n\n' "$revision"
+printf 'Included: %s\n' "${patches[@]##*/}"
+printf '\n'
+cat "$tmp/changes"

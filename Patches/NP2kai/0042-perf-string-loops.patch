@@ -1,0 +1,143 @@
+Subject: cpu: handle bounded STOS/LOOP and SCAS/LOOPE over ordinary RAM
+Upstream-Status: not reported
+
+What: Group complete taken iterations of unprefixed forward loops,
+initially on IA-32 in real mode. Bound the run by count, time, index,
+mapping and code overlap. Test repeated values in eight-byte chunks.
+Retain the final string operation and loop decision in the interpreter.
+Allow the same verified page check for GDC polling in ITF code.
+
+Why: These short sequences are common during startup and memory tests.
+Execute the guest's writes and comparisons with precise cycle charges.
+Do not assume BIOS contents, bypass the memory test or delay interrupts.
+
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -540,10 +540,9 @@
+ 		return;
+ 	/* src is a live two-byte hit. Require the entire loop in the
+ 	 * same region. The next real IN always sees the current binding. */
+-	if (CPU_STAT_PM && CPU_STAT_PAGING) {
+-		if ((addr & CPU_PAGE_MASK) > CPU_PAGE_SIZE - size - 4) return;
+-	} else if (addr > CPU_MEMREADMAX - size - 4)
+-		return;
++	/* The caller validates the mapping, including ITF ROM. All
++	 * mapping boundaries are at least 4 KiB aligned. */
++	if ((addr & CPU_PAGE_MASK) > CPU_PAGE_SIZE - size - 4) return;
+ 	src += size;
+ 	if ((src[0] != 0xa8 && src[0] != 0x24) || src[1] != 0x20 ||
+ 	    (src[2] & 0xfe) != 0x74 || src[3] != 0x100 - size - 4)
+@@ -562,7 +561,7 @@
+  * live bytes, even when the previous instruction wrote to code.
+  * A zero entry keeps the original handler. */
+ enum { PAIR_OTHER, PAIR_BINARY, PAIR_IN, PAIR_TEST, PAIR_JUMP, PAIR_INCDEC,
+-       PAIR_IMM, PAIR_ACC, PAIR_SHIFT, PAIR_PREFIX };
++       PAIR_IMM, PAIR_ACC, PAIR_SHIFT, PAIR_STRING, PAIR_PREFIX };
+ static const UINT8 ia32_pairs[256] = {
+ #define PAIR_FOUR(base) \
+ 	[base] = PAIR_BINARY, [base+1] = PAIR_BINARY, [base+2] = PAIR_BINARY, [base+3] = PAIR_BINARY
+@@ -588,6 +587,7 @@
+ 	[0x2c] = PAIR_ACC, [0x2d] = PAIR_ACC,
+ 	[0x34] = PAIR_ACC, [0x35] = PAIR_ACC,
+ 	[0x3c] = PAIR_ACC, [0x3d] = PAIR_ACC,
++	[0xaa] = PAIR_STRING, [0xab] = PAIR_STRING, [0xae] = PAIR_STRING, [0xaf] = PAIR_STRING,
+ #undef PAIR_FOUR
+ };
+ 
+@@ -778,6 +778,30 @@
+ 	return size;
+ }
+ 
++UINT32 MEMCALL mem_string_loop(UINT32 pc, UINT32 addr, UINT32 n,
++                               UINT width, UINT32 value, BOOL scan);
++
++static __attribute__((noinline)) void
++string_loop(UINT op, UINT32 pc)
++{
++	UINT width = op & 1 ? (CPU_INST_OP32 ? 4 : 2) : 1;
++	UINT32 di = CPU_INST_AS32 ? CPU_EDI : CPU_DI;
++	UINT32 count = CPU_INST_AS32 ? CPU_ECX : CPU_CX;
++	UINT32 mask = CPU_INST_AS32 ? 0xffffffffU : 0xffff;
++	UINT32 n = (mask - di) / width;
++
++	if (CPU_STAT_PM || CPU_TRAP || count < 16) return;
++	if (n >= count) n = count - 1;
++	n = mem_string_loop(pc, ES_BASE + di, n, width, CPU_EAX, op & 4);
++	if (CPU_INST_AS32) {
++		CPU_EDI += n * width;
++		CPU_ECX -= n;
++	} else {
++		CPU_DI += n * width;
++		CPU_CX -= n;
++	}
++}
++
+ #endif
+ 
+ void
+@@ -1045,6 +1069,12 @@
+ other_pair:
+ 					if (!prefix) CPU_PREV_EIP = ip;
+ 					CPU_EIP = ip;
++					if (kind == PAIR_STRING && !prefix && CPU_REMCLOCK > 88 &&
++					    /* JMPSHORT checks its target even in real mode. */
++					    ip <= CPU_STAT_CS_LIMIT && limit - ip >= 2 &&
++					    second == (op & 4 ? 0xe1 : 0xe2) &&
++					    ip - page <= CPU_PAGE_SIZE - 3 && src[2] == 0xfd)
++						string_loop(op, CS_BASE + ip);
+ 					if (kind == PAIR_IN) {
+ 						UINT size = op == 0xe4 ? 2 : 1;
+ 						UINT port = op == 0xe4 ? second : CPU_DX;
+--- a/mem/memvram.c
++++ b/mem/memvram.c
+@@ -35,6 +35,50 @@
+ 	}
+ #endif
+ }
++
++#if defined(__aarch64__) && defined(__clang__) && defined(BYTESEX_LITTLE)
++/* Unprefixed STOS / LOOP and SCAS / LOOPE. Both interpreters charge
++ * three or seven clocks for the string instruction and eight for the
++ * taken loop. Only complete non-final iterations in forward, ordinary
++ * RAM can be coalesced. The caller bounds n by CX and the index size. */
++UINT32 MEMCALL mem_string_loop(UINT32 pc, UINT32 addr, UINT32 n,
++                               UINT width, UINT32 value, BOOL scan)
++{
++	UINT cycles = (scan ? 7 : 3) + 8;
++	UINT32 budget, bytes, room;
++	if ((CPU_FLAG & D_FLAG) || addr >= I286_MEMWRITEMAX || CPU_REMCLOCK <= 0) return 0;
++	budget = ((UINT32)CPU_REMCLOCK - 1) / cycles;
++	if (n > budget) n = budget;
++	/* Leave a complete element in RAM. Its SCAS will always execute
++	 * before a device callback, exception or time slice boundary. */
++	room = (I286_MEMWRITEMAX - addr) / width;
++	if (n < 8 || room <= 8) return 0;
++	if (n >= room) n = room - 1;
++	bytes = n * width;
++	if (scan) {
++		/* Stop before the first chunk that might contain a mismatch.
++		 * The deciding comparison sets all the flags normally. */
++		UINT32 word = width == 4 ? value : width == 2 ?
++		              (UINT16)value * 0x10001U : (UINT8)value * 0x1010101U;
++		UINT64 pattern = word | ((UINT64)word << 32);
++		UINT32 i = 0;
++		while (i <= bytes - 8) {
++			UINT64 data;
++			memcpy(&data, mem + addr + i, 8);
++			if (data != pattern) break;
++			i += 8;
++		}
++		n = i / width;
++	} else {
++		/* A store may change the next loop or the opcode itself. */
++		if (pc < addr + bytes && (pc >= addr || addr - pc < 3)) return 0;
++		if (width == 1 && addr <= 0x457 && addr + bytes > 0x457) return 0;
++		rep_fill(mem + addr, bytes, width, value);
++	}
++	CPU_REMCLOCK -= n * cycles;
++	return n;
++}
++#endif
+ 
+ /* A MOVS into its own unread source repeats the first distance
+  * bytes in transfer order. Once one whole element fits in that

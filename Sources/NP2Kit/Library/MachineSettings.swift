@@ -74,6 +74,12 @@ public struct SoundBoard: Sendable, Hashable, Identifiable {
     /// Whether the board needs the Sound Blaster 16 emulation (IDs 0x41-0x46).
     public var needsSoundBlaster16: Bool { (0x41...0x46).contains(id) }
 
+    /// OPN-family sockets use the selectable FM and SSG engine. Standalone
+    /// PCM, SB16, TMS3631 and AMD-98 boards have no OPN socket.
+    public var hasOPN: Bool {
+        ![0x00, 0x01, 0x41, 0x43, 0x60, 0x80].contains(id)
+    }
+
     /// Whether a machine type's core can emulate the board.
     public func isAvailable(in kind: CoreKind) -> Bool {
         !needsSoundBlaster16 || EmulatorCore.hasFeature(.soundBlaster16, kind: kind)
@@ -118,7 +124,7 @@ public struct MachineSettings: Sendable, Equatable {
     public var sampleRate: UInt32 = 44_100
     /// Core mixing buffer in ms (Latencys).
     public var bufferMilliseconds = 0
-    /// Use fmgen for the OPN family (nil: not compiled in).
+    /// Choose fmgen for OPN chips. False selects ymfm-fix. Nil means only ymfm-fix is built.
     public var useFMGen: Bool?
 
     /// Skip every other line (classic scanline look).

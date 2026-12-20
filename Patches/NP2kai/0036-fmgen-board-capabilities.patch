@@ -1,0 +1,83 @@
+Subject: fmgen: respect each OPN socket's physical sound sections
+Upstream-Status: not reported
+
+What: Apply the same PSG, rhythm and ADPCM-B capability flags that
+NP2 already checks before sending writes to its internal generators.
+Gate PSG and rhythm replay at bind time and avoid loading unused WAV
+files. Preserve the register shadow, S98 tracing and flag control.
+
+Why: fmgen instantiates a full OPNA for each socket. With fmgen the
+YM3438 port on Spark Board or PX1/PX2 plays a square wave from PSG
+writes, even though it has no PSG. Rhythm writes sound on a 26K when
+WAV samples are installed, and a stock 86 accepts ADPCM playback
+without the optional RAM. These writes should not add voices.
+
+--- a/sound/opna.c
++++ b/sound/opna.c
+@@ -216,8 +216,10 @@
+ 		opna->fmgen = OPNA_Construct();
+ 		opnalist_push(opna);
+ 		OPNA_Init(opna->fmgen, OPNA_CLOCK*2, np2cfg.samplingrate, false, "");
+-		getbiospath(path, "", NELEMENTS(path));
+-		OPNA_LoadRhythmSample(opna->fmgen, path);
++		if (opna->s.cCaps & OPNA_HAS_RHYTHM) {
++			getbiospath(path, "", NELEMENTS(path));
++			OPNA_LoadRhythmSample(opna->fmgen, path);
++		}
+ 	}
+ #endif	/* SUPPORT_FMGEN */
+ 
+@@ -397,7 +399,7 @@
+ 		writeRegister(opna, i, opna->s.reg[i]);
+ 	}
+ #if defined(SUPPORT_FMGEN)
+-	if (opna->fmgen) {
++	if (opna->fmgen && (opna->s.cCaps & OPNA_HAS_PSG)) {
+ 		for (i = 0; i < 0x10; i++)
+ 		{
+ 			OPNA_SetReg(opna->fmgen, i, opna->s.reg[i]);
+@@ -412,7 +414,7 @@
+ 		writeRegister(opna, i, opna->s.reg[i]);
+ 	}
+ #if defined(SUPPORT_FMGEN)
+-	if (opna->fmgen) {
++	if (opna->fmgen && (opna->s.cCaps & OPNA_HAS_RHYTHM)) {
+ 		OPNA_SetReg(opna->fmgen, 0x11, opna->s.reg[0x11]);
+ 		for (i = 0x18; i < 0x1e; i++)
+ 		{
+@@ -543,6 +545,13 @@
+ #endif
+ #if defined(SUPPORT_FMGEN)
+ 	if (opna->fmgen) {
++		/* fmgen uses a full OPNA even for YM2203 and YM3438 sockets.
++		 * The register shadow, trace and NP2 timer have already run. */
++		if (nAddress < 0x10) {
++			if (!(opna->s.cCaps & OPNA_HAS_PSG)) return;
++		} else if (nAddress < 0x20 && !(opna->s.cCaps & OPNA_HAS_RHYTHM)) {
++			return;
++		}
+ 		OPNA_SetReg(opna->fmgen, nAddress, cData);
+ 	}
+ #endif	/* SUPPORT_FMGEN */
+@@ -665,6 +674,8 @@
+ #endif
+ #if defined(SUPPORT_FMGEN)
+ 	if (opna->fmgen) {
++		/* Keep register 110h (flag control) on boards without ADPCM RAM. */
++		if (nAddress < 0x10 && !(opna->s.cCaps & OPNA_HAS_ADPCM)) return;
+ 		OPNA_SetReg(opna->fmgen, nAddress + 0x100, cData);
+ 	}
+ #endif	/* SUPPORT_FMGEN */
+@@ -855,8 +866,10 @@
+ 		if (ret == STATFLAG_SUCCESS) OPNA_DataLoad(opna->fmgen, buf);
+ 		free(buf);
+ 		if (ret != STATFLAG_SUCCESS) return STATFLAG_FAILURE;
+-		getbiospath(path, "", NELEMENTS(path));
+-		OPNA_LoadRhythmSample(opna->fmgen, path);
++		if (opna->s.cCaps & OPNA_HAS_RHYTHM) {
++			getbiospath(path, "", NELEMENTS(path));
++			OPNA_LoadRhythmSample(opna->fmgen, path);
++		}
+ 	}
+ #else
+ 	if (fmgen) {

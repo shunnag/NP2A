@@ -248,7 +248,7 @@ void np2a_midi_debug_state_fill(np2a_debug_midi_state *out);
 
 /* ---- np2a_fmgen.cpp ---- */
 
-#if !defined(NP2A_WITHOUT_FMGEN)
+#if defined(SUPPORT_FMGEN)
 /**
  * Moves an fmgen OPNA chip that synthesises at another output rate (one
  * just restored from a state file, before any frame runs) to rate; clock is
@@ -257,16 +257,6 @@ void np2a_midi_debug_state_fill(np2a_debug_midi_state *out);
 BOOL np2a_fmgen_follow_rate(void *chip, UINT clock, UINT rate);
 #endif
 
-/* ---- np2a_nofmgen.c ---- */
-
-#if defined(NP2A_WITHOUT_FMGEN)
-/**
- * Set by the fmgen stand-in when a state file being loaded holds fmgen chip
- * data, that is, when it was saved by a build that used fmgen. The facade
- * clears it before a load.
- */
-extern int np2a_nofmgen_state_seen;
-#endif
 
 #ifdef __cplusplus
 }

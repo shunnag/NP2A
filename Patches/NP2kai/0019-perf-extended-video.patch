@@ -1,0 +1,450 @@
+Subject: vram: batch dirty cells and palette writes in PC-9821 256-colour mode
+Upstream-Status: not reported
+
+What: Share the single-bank and extended scroll loop. Copy complete
+groups of eight cells at once, retaining the page masks, wrap and dirty
+bits of each mode. On arm64 expand contiguous groups of eight pixels
+without testing an empty text overlay at each individual pixel.
+
+Why: The scalar extended blitter converted all dirty pixels separately
+even where the overlay was empty. Both refresh and colour lookup were
+hot in a bank-switched packed-pixel workload.
+Keep the destination byte-addressed: np2_vram can be unaligned.
+
+--- a/vram/makegrex.c
++++ b/vram/makegrex.c
+@@ -13,276 +13,77 @@
+ 
+ 
+ typedef struct {
+-	UINT32	*vm;
++	UINT8	*vm;
+ 	UINT	liney;
+ 	UINT	pitch;
+ } _MKGREX, *MKGREX;
+ 
+ 
+-static BOOL grphput_indirty0(MKGREX mkgrex, int gpos) {
++/* One byte in vramupdate covers eight pixels in each bank. Copy
++ * complete groups as a span, but leave unmodified cells untouched in
++ * partially dirty groups. Neither source nor flags may cross a bank. */
++static BOOL grex_row(UINT8 *dst, UINT cell, UINT pages, BOOL redraw) {
++	UINT x = 0;
++	UINT mask = (pages == 3) ? 0xffff : 0x7fff;
++	const UINT8 *bank = vramex + ((pages == 2) ? 0x40000 : 0);
++	const UINT64 bits = pages * 0x0101010101010101ULL;
++	BOOL changed = FALSE;
+ 
+-	_MKGREX	mg;
+-	UINT	vad;
+-	UINT	remain;
+-	UINT	vc;
+-	UINT32	*p;
+-	UINT32	*pterm;
+-
+-	mg = *mkgrex;
+-	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+-	vad = LOW15(vad << 1);
+-	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
+-	remain = LOW14(remain) >> 4;
+-	while(1) {
+-		vc = vad;
+-		p = mg.vm;
+-		pterm = p + (TEXTXMAX * 2);
+-		do {
+-			if (vramupdate[vc] & 1) {
+-				renewal_line[mg.liney] |= 1;
+-				p[0] = *(UINT32 *)(vramex + (vc * 8) + 0);
+-				p[1] = *(UINT32 *)(vramex + (vc * 8) + 4);
++	while (x < TEXTXMAX) {
++		UINT index = LOW15(cell);
++		const UINT8 *src = bank + cell * 8;
++		if (TEXTXMAX - x >= 8 && index <= 0x8000 - 8) {
++			UINT64 flags;
++			memcpy(&flags, vramupdate + index, 8);
++			flags &= bits;
++			if (redraw || flags == bits) {
++				memcpy(dst, src, 64);
++				changed = TRUE;
++			} else if (flags) {
++				for (UINT j = 0; j < 8; j++) {
++					if (vramupdate[index + j] & pages)
++						memcpy(dst + j * 8, src + j * 8, 8);
++				}
++				changed = TRUE;
+ 			}
+-			vc = LOW15(vc + 1);
+-			p += 2;
+-		} while(p < pterm);
+-		mg.liney++;
+-		if (mg.liney >= dsync.grphymax) {
+-			return(TRUE);
++			x += 8;
++			dst += 64;
++			cell = (cell + 8) & mask;
++		} else {
++			if (redraw || (vramupdate[index] & pages)) {
++				memcpy(dst, src, 8);
++				changed = TRUE;
++			}
++			x++;
++			dst += 8;
++			cell = (cell + 1) & mask;
+ 		}
+-		mg.vm += TEXTXMAX *2;
+-		remain--;
+-		if (!remain) {
+-			break;
+-		}
+-		vad = LOW15(vad + mg.pitch);
+ 	}
+-	mkgrex->vm = mg.vm;
+-	mkgrex->liney = mg.liney;
+-	return(FALSE);
++	return changed;
+ }
+ 
+-static BOOL grphput_all0(MKGREX mkgrex, int gpos) {
+-
+-	_MKGREX	mg;
+-	UINT	vad;
+-	UINT	remain;
+-	UINT	vc;
+-	UINT32	*p;
+-	UINT32	*pterm;
+-
+-	mg = *mkgrex;
+-	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+-	vad = LOW15(vad << 1);
+-	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
+-	remain = LOW14(remain) >> 4;
+-	while(1) {
+-		vc = vad;
+-		p = mg.vm;
+-		pterm = p + (TEXTXMAX * 2);
+-		do {
+-			p[0] = *(UINT32 *)(vramex + (vc * 8) + 0);
+-			p[1] = *(UINT32 *)(vramex + (vc * 8) + 4);
+-			vc = LOW15(vc + 1);
+-			p += 2;
+-		} while(p < pterm);
+-		renewal_line[mg.liney] |= 1;
+-		mg.liney++;
+-		if (mg.liney >= dsync.grphymax) {
+-			return(TRUE);
+-		}
+-		mg.vm += TEXTXMAX *2;
+-		remain--;
+-		if (!remain) {
+-			break;
+-		}
+-		vad = LOW15(vad + mg.pitch);
+-	}
+-	mkgrex->vm = mg.vm;
+-	mkgrex->liney = mg.liney;
+-	return(FALSE);
++/* Extended (512 KiB) mode wraps after 65536 cells and tests either
++ * dirty bit. Single pages wrap after 32768 and test only their bit. */
++static BOOL grphput(MKGREX mg, int gpos, UINT pages, BOOL redraw) {
++	UINT mask = (pages == 3) ? 0xffff : 0x7fff;
++	UINT vad = (LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos) << 1) & mask;
++	UINT remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
++	remain = (remain & (mask >> 1)) >> 4;
++	do {
++		if (grex_row(mg->vm, vad, pages, redraw))
++			renewal_line[mg->liney] |= pages;
++		if (++mg->liney >= dsync.grphymax) return TRUE;
++		mg->vm += TEXTXMAX * 8;
++		vad = (vad + mg->pitch) & mask;
++	} while (--remain);
++	return FALSE;
+ }
+-
+-static BOOL grphput_indirty1(MKGREX mkgrex, int gpos) {
+-
+-	_MKGREX	mg;
+-	UINT	vad;
+-	UINT	remain;
+-	UINT	vc;
+-	UINT32	*p;
+-	UINT32	*pterm;
+-
+-	mg = *mkgrex;
+-	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+-	vad = LOW15(vad << 1);
+-	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
+-	remain = LOW14(remain) >> 4;
+-	while(1) {
+-		vc = vad;
+-		p = mg.vm;
+-		pterm = p + (TEXTXMAX * 2);
+-		do {
+-			if (vramupdate[vc] & 2) {
+-				renewal_line[mg.liney] |= 2;
+-				p[0] = *(UINT32 *)(vramex + 0x40000 + (vc * 8) + 0);
+-				p[1] = *(UINT32 *)(vramex + 0x40000 + (vc * 8) + 4);
+-			}
+-			vc = LOW15(vc + 1);
+-			p += 2;
+-		} while(p < pterm);
+-		mg.liney++;
+-		if (mg.liney >= dsync.grphymax) {
+-			return(TRUE);
+-		}
+-		mg.vm += TEXTXMAX *2;
+-		remain--;
+-		if (!remain) {
+-			break;
+-		}
+-		vad = LOW15(vad + mg.pitch);
+-	}
+-	mkgrex->vm = mg.vm;
+-	mkgrex->liney = mg.liney;
+-	return(FALSE);
+-}
+-
+-static BOOL grphput_all1(MKGREX mkgrex, int gpos) {
+-
+-	_MKGREX	mg;
+-	UINT	vad;
+-	UINT	remain;
+-	UINT	vc;
+-	UINT32	*p;
+-	UINT32	*pterm;
+-
+-	mg = *mkgrex;
+-	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+-	vad = LOW15(vad << 1);
+-	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
+-	remain = LOW14(remain) >> 4;
+-	while(1) {
+-		vc = vad;
+-		p = mg.vm;
+-		pterm = p + (TEXTXMAX * 2);
+-		do {
+-			p[0] = *(UINT32 *)(vramex + 0x40000 + (vc * 8) + 0);
+-			p[1] = *(UINT32 *)(vramex + 0x40000 + (vc * 8) + 4);
+-			vc = LOW15(vc + 1);
+-			p += 2;
+-		} while(p < pterm);
+-		renewal_line[mg.liney] |= 2;
+-		mg.liney++;
+-		if (mg.liney >= dsync.grphymax) {
+-			return(TRUE);
+-		}
+-		mg.vm += TEXTXMAX *2;
+-		remain--;
+-		if (!remain) {
+-			break;
+-		}
+-		vad = LOW15(vad + mg.pitch);
+-	}
+-	mkgrex->vm = mg.vm;
+-	mkgrex->liney = mg.liney;
+-	return(FALSE);
+-}
+-
+-
+-// ---- all
+-
+-static BOOL grphput_indirty(MKGREX mkgrex, int gpos) {
+-
+-	_MKGREX	mg;
+-	UINT	vad;
+-	UINT	remain;
+-	UINT	vc;
+-	UINT32	*p;
+-	UINT32	*pterm;
+-
+-	mg = *mkgrex;
+-	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+-	vad = LOW16(vad << 1);
+-	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
+-	remain = LOW15(remain) >> 4;
+-	while(1) {
+-		vc = vad;
+-		p = mg.vm;
+-		pterm = p + (TEXTXMAX * 2);
+-		do {
+-			if (vramupdate[LOW15(vc)] & 3) {
+-				renewal_line[mg.liney] |= 3;
+-				p[0] = *(UINT32 *)(vramex + (vc * 8) + 0);
+-				p[1] = *(UINT32 *)(vramex + (vc * 8) + 4);
+-			}
+-			vc = LOW16(vc + 1);
+-			p += 2;
+-		} while(p < pterm);
+-		mg.liney++;
+-		if (mg.liney >= dsync.grphymax) {
+-			return(TRUE);
+-		}
+-		mg.vm += TEXTXMAX *2;
+-		remain--;
+-		if (!remain) {
+-			break;
+-		}
+-		vad = LOW16(vad + mg.pitch);
+-	}
+-	mkgrex->vm = mg.vm;
+-	mkgrex->liney = mg.liney;
+-	return(FALSE);
+-}
+-
+-static BOOL grphput_all(MKGREX mkgrex, int gpos) {
+-
+-	_MKGREX	mg;
+-	UINT	vad;
+-	UINT	remain;
+-	UINT	vc;
+-	UINT32	*p;
+-	UINT32	*pterm;
+-
+-	mg = *mkgrex;
+-	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+-	vad = LOW16(vad << 1);
+-	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
+-	remain = LOW15(remain) >> 4;
+-	while(1) {
+-		vc = vad;
+-		p = mg.vm;
+-		pterm = p + (TEXTXMAX * 2);
+-		do {
+-			p[0] = *(UINT32 *)(vramex + (vc * 8) + 0);
+-			p[1] = *(UINT32 *)(vramex + (vc * 8) + 4);
+-			vc = LOW16(vc + 1);
+-			p += 2;
+-		} while(p < pterm);
+-		renewal_line[mg.liney] |= 3;
+-		mg.liney++;
+-		if (mg.liney >= dsync.grphymax) {
+-			return(TRUE);
+-		}
+-		mg.vm += TEXTXMAX *2;
+-		remain--;
+-		if (!remain) {
+-			break;
+-		}
+-		vad = LOW16(vad + mg.pitch);
+-	}
+-	mkgrex->vm = mg.vm;
+-	mkgrex->liney = mg.liney;
+-	return(FALSE);
+-}
+-
+-
+-// ----
+ 
+ void VRAMCALL makegrphex(int page, int alldraw) {
+ 
+ 	_MKGREX	mg;
+ 	int		i;
+-	BOOL	(*grphput)(MKGREX mkgrex, int gpos);
+-	UINT32	mask;
++	UINT	pages;
+ 
+ 	mg.pitch = gdc.s.para[GDC_PITCH];
+ 	if (!(gdc.clock & 0x80)) {
+@@ -291,31 +92,13 @@
+ 	mg.pitch &= 0xfe;
+ 	mg.liney = dsync.grph_vbp;
+ 
+-	if (gdc.analog & 4) {
+-		mg.vm = (UINT32 *)(np2_vram[0] + dsync.grphvad);
+-		grphput = (alldraw)?grphput_all:grphput_indirty;
+-		mask = ~0x03030303;
++	pages = (gdc.analog & 4) ? 3 : (page ? 2 : 1);
++	mg.vm = np2_vram[pages == 2] + dsync.grphvad;
++	while (!grphput(&mg, 0, pages, alldraw) &&
++	       !grphput(&mg, 4, pages, alldraw)) {
+ 	}
+-	else if (!page) {
+-		mg.vm = (UINT32 *)(np2_vram[0] + dsync.grphvad);
+-		grphput = (alldraw)?grphput_all0:grphput_indirty0;
+-		mask = ~0x01010101;
+-	}
+-	else {
+-		mg.vm = (UINT32 *)(np2_vram[1] + dsync.grphvad);
+-		grphput = (alldraw)?grphput_all1:grphput_indirty1;
+-		mask = ~0x02020202;
+-	}
+-	while(1) {
+-		if ((*grphput)(&mg, 0)) {
+-			break;
+-		}
+-		if ((*grphput)(&mg, 4)) {
+-			break;
+-		}
+-	}
+-	for (i=0; i<0x8000; i+=4) {
+-		*(UINT32 *)(vramupdate + i) &= mask;
++	for (i = 0; i < 0x8000; i++) {
++		vramupdate[i] &= ~pages;
+ 	}
+ }
+ #endif
+--- a/vram/sdraw.c
++++ b/vram/sdraw.c
+@@ -305,6 +305,51 @@
+ 
+ #if defined(SUPPORT_PC9821)
+ 
++#if defined(SUPPORT_32BPP) && defined(__aarch64__) && defined(__clang__)
++/* 256-colour mode has byte-sized indices. Expand contiguous pixels
++ * without a per-pixel stride or a text test on clear overlay spans. */
++static void sd_extended(SDRAW s, int maxy, BOOL both) {
++#if defined(SUPPORT_VIDEOFILTER)
++	if (bVFEnable) {
++		sdraw32pex[both ? 3 : 2](s, maxy);
++		return;
++	}
++#endif
++	do {
++		if (s->dirty[s->y]) {
++			for (int x = 0; x < s->width; x += 8) {
++				UINT64 overlay = 0;
++				if (both) memcpy(&overlay, s->src2 + x, 8);
++				if (!overlay) {
++#pragma clang loop unroll(full)
++					for (int i = 0; i < 8; i++) {
++						int col = s->src[x + i] + NP2PAL_GRPHEX;
++						memcpy(s->dst + (x + i) * 4, &np2_pal32[col], 4);
++					}
++				} else {
++					for (int i = 0; i < 8; i++) {
++						int text = s->src2[x + i];
++						int col = text ? (text >> 4) + NP2PAL_TEXTEX
++						               : s->src[x + i] + NP2PAL_GRPHEX;
++						memcpy(s->dst + (x + i) * 4, &np2_pal32[col], 4);
++					}
++				}
++			}
++		}
++		s->src += SURFACE_WIDTH;
++		if (both) s->src2 += SURFACE_WIDTH;
++		s->dst += s->yalign;
++	} while (++s->y < maxy);
++}
++
++static void SCRNCALL sd_exg(SDRAW s, int y) { sd_extended(s, y, FALSE); }
++static void SCRNCALL sd_ex2(SDRAW s, int y) { sd_extended(s, y, TRUE); }
++
++static const SDRAWFN sd_extended32[] = {
++	sdraw32pex_0, sdraw32pex_t, sd_exg, sd_ex2,
++};
++#endif
++
+ static const SDRAWFN *tblex[] = {
+ 			NULL,
+ #if defined(SUPPORT_16BPP)
+@@ -353,6 +398,11 @@
+ 		proc += 4;
+ 	}
+ #endif
++#if defined(SUPPORT_32BPP) && defined(__aarch64__) && defined(__clang__)
++	if (proc == 3 && surf->bpp == 32 && surf->xalign == 4 && !(surf->width & 7)) {
++		return sd_extended32;
++	}
++#endif
+ 	return(tblex[proc]);
+ }
+ #endif

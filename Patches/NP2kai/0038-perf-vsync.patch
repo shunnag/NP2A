@@ -1,0 +1,145 @@
+Subject: ia32: account for complete GDC vertical sync polling iterations
+Upstream-Status: not reported
+
+What: For a live IN / TEST or AND / JZ or JNZ loop in ordinary RAM
+or an already translated code page, verify the GDC handler, an empty
+command queue, the tested bit and both event deadlines. Charge full taken iterations
+including the I/O bus clock. Run the final IN and the tail normally.
+
+Why: This common idle loop dominates DOS programs waiting for
+vertical retrace. Do not force an early event or assume a fixed AL:
+horizontal sync can change between reads. Preserve flags and the
+exact instruction boundary even if a time slice ends in the loop.
+
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -523,6 +523,42 @@
+     !defined(USE_CPU_INLINEINST) && !defined(USE_CPU_EIPMASK) && \
+     !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
+ #define IA32_CODE_PAIR
++#if !defined(SUPPORT_MULTITHREAD) && !defined(SUPPORT_ASYNC_CPU)
++extern UINT gdc_vsync_cycles(UINT port, UINT waiting, UINT clocks);
++
++/* IN AL,port (or DX) / TEST or AND AL,20h / JZ or JNZ back to IN.
++ * A miss stays with the original handler. In particular, never inspect
++ * a second page, read the I/O bitmap speculatively or prefetch MMIO. */
++static __attribute__((noinline)) void
++poll_vsync(UINT port, UINT size, UINT32 ip, UINT32 addr, const UINT8 *src)
++{
++	UINT mask, elapsed;
++	if (CPU_TRAP || ip > CPU_STAT_CS_LIMIT || CPU_STAT_CS_LIMIT - ip < size + 3 ||
++	    (!CPU_INST_OP32 && ip > 0xffff - size - 3))
++		return;
++	if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL > CPU_STAT_IOPL))
++		return;
++	/* src is a live two-byte hit. Require the entire loop in the
++	 * same region. The next real IN always sees the current binding. */
++	if (CPU_STAT_PM && CPU_STAT_PAGING) {
++		if ((addr & CPU_PAGE_MASK) > CPU_PAGE_SIZE - size - 4) return;
++	} else if (addr > CPU_MEMREADMAX - size - 4)
++		return;
++	src += size;
++	if ((src[0] != 0xa8 && src[0] != 0x24) || src[1] != 0x20 ||
++	    (src[2] & 0xfe) != 0x74 || src[3] != 0x100 - size - 4)
++		return;
++	mask = (src[2] & 1) << 5;
++	elapsed = gdc_vsync_cycles(port, mask, 12 + 3 + 7);
++	if (elapsed) {
++		/* Flags still matter if the next IN runs out of clocks.
++		 * Its read will replace AL, including horizontal sync. */
++		CPU_WORKCLOCK(elapsed);
++		BYTE_AND(mask, 0x20);
++	}
++}
++#endif
++
+ /* Only the register forms of ALU, TEST and MOV are eligible.
+  * A zero entry keeps the original handler for the opcode. */
+ enum { PAIR_OTHER, PAIR_REG, PAIR_IN, PAIR_TEST, PAIR_JUMP };
+@@ -532,7 +568,7 @@
+ 	PAIR_FOUR(0x00), PAIR_FOUR(0x08), PAIR_FOUR(0x10), PAIR_FOUR(0x18),
+ 	PAIR_FOUR(0x20), PAIR_FOUR(0x28), PAIR_FOUR(0x30), PAIR_FOUR(0x38),
+ 	PAIR_FOUR(0x88), [0x84] = PAIR_REG, [0x85] = PAIR_REG,
+-	[0xa8] = PAIR_TEST, [0xe4] = PAIR_IN,
++	[0xa8] = PAIR_TEST, [0xe4] = PAIR_IN, [0xec] = PAIR_IN,
+ 	[0x74] = PAIR_JUMP, [0x75] = PAIR_JUMP, [0xe2] = PAIR_JUMP,
+ #undef PAIR_FOUR
+ };
+@@ -740,11 +776,17 @@
+ 							BYTE_AND(tmp, second);
+ 							goto next_instruction;
+ 						}
+-						if (kind == PAIR_IN) { /* IN AL, Ib */
++						if (kind == PAIR_IN) { /* IN AL, Ib or DX */
++							UINT size = op == 0xe4 ? 2 : 1;
++							UINT port = op == 0xe4 ? second : CPU_DX;
++#if !defined(SUPPORT_MULTITHREAD) && !defined(SUPPORT_ASYNC_CPU)
++							if (!prefix && CPU_REMCLOCK > 22 && (port == 0xa0 || port == 0x60))
++								poll_vsync(port, size, ip, addr, src);
++#endif
+ 							CPU_WORKCLOCK(12);
+-							_ADD_EIP(2);
+-							/* Keep the CPL, VM86 and TSS checks and every port access. */
+-							CPU_AL = cpu_in(second);
++							_ADD_EIP(size);
++							/* The final IN always goes through the normal I/O path. */
++							CPU_AL = cpu_in(port);
+ 							goto next_instruction;
+ 						}
+ 					}
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -810,6 +810,35 @@
+ 	return(ret);
+ }
+ 
++#if defined(CPUCORE_IA32) && defined(__aarch64__) && defined(__clang__)
++extern UINT iocore_poll_clock(UINT port, IOINP handler);
++
++/* A read of an empty command FIFO has no side effects. Bit 5 is stable
++ * only up to the frame event (including the TURE_SYNC correction).
++ * Return whole taken iterations, in clocks. Leave at least one clock
++ * for the next real IN, which must sample all bits at the proper time. */
++UINT gdc_vsync_cycles(UINT port, UINT waiting, UINT clocks)
++{
++	UINT bus;
++	SINT32 window;
++	if ((gdc.vsync & 0x20) != waiting || !gdc.rasterclock)
++		return 0;
++	if (port == 0xa0) {
++		if (gdc.s.cnt || (gdc.s_drawing & 0x20)) return 0;
++		bus = iocore_poll_clock(port, gdc_ia0);
++	} else {
++		if (port != 0x60 || gdc.m.cnt) return 0;
++		bus = iocore_poll_clock(port, gdc_i60);
++	}
++	if (!bus || bus > 0xffff) return 0;
++	window = nevent_getremain(NEVENT_FLAMES);
++	if (window >= CPU_REMCLOCK) window = CPU_REMCLOCK - 1;
++	if (window <= 0) return 0;
++	clocks += bus;
++	return (UINT)window / clocks * clocks;
++}
++#endif
++
+ static REG8 IOINPCALL gdc_ia2(UINT port) {
+ 
+ 	if (gdc.s.snd) {
+--- a/io/iocore.c
++++ b/io/iocore.c
+@@ -647,6 +647,15 @@
+ 	iof->ioout[port & 0xff](port, dat);
+ }
+ 
++#if defined(CPUCORE_IA32) && defined(__aarch64__) && defined(__clang__)
++/* Do not bypass a replacement I/O handler, even on the usual GDC ports. */
++UINT iocore_poll_clock(UINT port, IOINP handler)
++{
++	IOFUNC iof = iocore.base[(port >> 8) & 0xff];
++	return iof && iof->ioinp[port & 0xff] == handler ? iocore.busclock : 0;
++}
++#endif
++
+ REG8 IOINPCALL iocore_inp8(UINT port) {
+ 
+ 	IOFUNC	iof;

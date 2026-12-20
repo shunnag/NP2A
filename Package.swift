@@ -12,15 +12,9 @@
 import Foundation
 import PackageDescription
 
-// fmgen (cisc's licence: free redistribution, consent needed for commercial
-// use) is compiled unless the package is built with NP2A_FMGEN=0, in which
-// case NP2's own OPN generator (opngen) is used.
-//
-// SUPPORT_FMGEN stays defined in both cases: upstream pccore.c only has
-// correct NP2CFG initialisers with it (its #else branches miss the vol_midi
-// value), so the switch removes the fmgen sources instead and puts the port's
-// stand-in for the fmgen wrapper API in front (see port/nofmgen).
-let withFmgen = Context.environment["NP2A_FMGEN"] != "0"
+// ymfm-fix is the default for both machines. Opt into cisc's separately
+// licensed fmgen at build time to offer it as a second OPN synthesizer.
+let withFmgen = Context.environment["NP2A_FMGEN"] == "1"
 
 // The Sound Blaster 16 emulation (CT1741 DSP, CT1745 mixer and the SB16
 // board) is compiled unless the package is built with NP2A_SB16=0, which
@@ -236,15 +230,6 @@ let upstreamSources: [String] = [
     "sound/getsnd/getwave.c",
     "sound/mamebsd/np2compatible.cpp",
     "sound/mamebsd/np2interop.cpp",
-    "sound/mamebsd/ymfm_adpcm.cpp",
-    "sound/mamebsd/ymfm_misc.cpp",
-    "sound/mamebsd/ymfm_opl.cpp",
-    "sound/mamebsd/ymfm_opm.cpp",
-    "sound/mamebsd/ymfm_opn.cpp",
-    "sound/mamebsd/ymfm_opq.cpp",
-    "sound/mamebsd/ymfm_opz.cpp",
-    "sound/mamebsd/ymfm_pcm.cpp",
-    "sound/mamebsd/ymfm_ssg.cpp",
     "sound/vermouth/midimod.c",
     "sound/vermouth/midinst.c",
     "sound/vermouth/midiout.c",
@@ -284,13 +269,47 @@ let upstreamSources: [String] = [
 // where.
 // BEGIN NP2A-PATCHED-SOURCES
 let patchedSources: Set<String> = [
+    "cbus/board118.c",
+    "cbus/board26k.c",
+    "cbus/board86.c",
+    "cbus/boardlol.c",
+    "cbus/boardmo.c",
+    "cbus/boardpx.c",
+    "cbus/boardso.c",
+    "cbus/boardspb.c",
+    "cbus/boardws.c",
+    "cbus/boardx2.c",
     "fdd/diskdrv.c",
     "fdd/newdisk.c",
-    "sound/mamebsd/ymfm_opl.cpp",
+    "i286c/cpumem.c",
+    "i286c/i286c.c",
+    "i286c/i286c_mn.c",
+    "i286c/i286c_rp.c",
+    "i286c/v30patch.c",
+    "i386c/cpumem.c",
+    "i386c/ia32/cpu.c",
+    "i386c/ia32/cpu_mem.c",
+    "i386c/ia32/exception.c",
+    "i386c/ia32/instructions/string_inst.c",
+    "i386c/ia32/interface.c",
+    "i386c/ia32/paging.c",
+    "io/gdc.c",
+    "io/iocore.c",
+    "mem/memvram.c",
+    "pccore.c",
+    "sound/fmgen/fmgen_fmgen.cpp",
+    "sound/fmgen/fmgen_psg.cpp",
+    "sound/mamebsd/np2compatible.cpp",
+    "sound/mamebsd/np2interop.cpp",
     "sound/opl3.c",
     "sound/oplgeng.c",
     "sound/opna.c",
+    "sound/opntimer.c",
     "sound/sound.c",
+    "statsave.c",
+    "vram/makegrex.c",
+    "vram/makegrph.c",
+    "vram/sdraw.c",
 ]
 // END NP2A-PATCHED-SOURCES
 
@@ -672,6 +691,16 @@ let i286Sources: [String] = [
 ]
 // END NP2A-I286-SOURCES
 
+// The two adapters include the pinned OPN and OPL declarations. np2_opl.cpp
+// instantiates ymfm_opl.cpp with the NP2 retrigger behaviour.
+// BEGIN NP2A-YMFM-SOURCES
+let ymfmSources: [String] = [
+    "ymfm/np2_ymfm.cpp",
+    "ymfm/np2_opl.cpp",
+    "ymfm/np2_ymfm_aux.cpp",
+]
+// END NP2A-YMFM-SOURCES
+
 // fmgen sources, compiled only when withFmgen is true.
 // BEGIN NP2A-FMGEN-SOURCES
 let fmgenSources: [String] = [
@@ -721,7 +750,7 @@ let coreDefines: [String] = [
     "SUPPORT_RS232C_FIFO",
     "SUPPORT_S98",
     "SUPPORT_EMU_SOUNDBIOS",
-    "SUPPORT_FMGEN",
+    "SUPPORT_YMFM_FIX",
     "SUPPORT_SCSI",
     "SUPPORT_HOSTDRV",
     "SUPPORT_FDDSNDDEV",
@@ -787,12 +816,11 @@ let sb16Defines: [String] = [
 ]
 // END NP2A-SB16-DEFINES
 
-// Extra defines and header paths of builds without fmgen (NP2A_FMGEN=0).
-// BEGIN NP2A-NOFMGEN-DEFINES
-let noFmgenDefines: [String] = [
-    "NP2A_WITHOUT_FMGEN",
+// BEGIN NP2A-FMGEN-DEFINES
+let fmgenDefines: [String] = [
+    "SUPPORT_FMGEN",
 ]
-// END NP2A-NOFMGEN-DEFINES
+// END NP2A-FMGEN-DEFINES
 
 // Defines of builds with MIDI output (the default). NP2A_MIDI is read only
 // by the port layer, so Scripts/lib/lists.sh keeps it out of np2a_defines.
@@ -801,12 +829,6 @@ let midiDefines: [String] = [
     "NP2A_MIDI",
 ]
 // END NP2A-MIDI-DEFINES
-
-// BEGIN NP2A-NOFMGEN-HEADER-PATHS
-let noFmgenHeaderPaths: [String] = [
-    "port/nofmgen",
-]
-// END NP2A-NOFMGEN-HEADER-PATHS
 
 // Header search paths of both core targets, relative to the target's
 // directory (Sources/NP2Core, Sources/NP2Core98), followed by those of the
@@ -817,6 +839,8 @@ let noFmgenHeaderPaths: [String] = [
 // BEGIN NP2A-HEADER-PATHS
 let coreHeaderPaths: [String] = [
     "port/include",
+    "ymfm",
+    "ymfm-src",
     "upstream",
 ]
 // END NP2A-HEADER-PATHS
@@ -834,9 +858,9 @@ let i286HeaderPaths: [String] = [
 ]
 // END NP2A-I286-HEADER-PATHS
 
-let defines = coreDefines + (withSB16 ? sb16Defines : []) + (withFmgen ? [] : noFmgenDefines)
+let defines = coreDefines + (withSB16 ? sb16Defines : []) + (withFmgen ? fmgenDefines : [])
     + (withMIDI ? midiDefines : [])
-let headerPaths = (withFmgen ? [] : noFmgenHeaderPaths) + coreHeaderPaths
+let headerPaths = coreHeaderPaths
 
 /// One build of the core: upstream's np21kai (IA-32 CPU, PC-9821 mode) or
 /// np2kai (i286 CPU, PC-9801 mode) configuration of the same sources.
@@ -903,6 +927,10 @@ let upstreamSubmodules: [String] = {
     .filter { FileManager.default.fileExists(atPath: target + $0) }
 }()
 
+if !FileManager.default.fileExists(atPath: Context.packageDirectory + "/Vendor/ymfm-fix/src/ymfm_opn.h") {
+    fatalError("Run git submodule update --init Vendor/ymfm-fix before building either core.")
+}
+
 // NeiroKit is a git submodule. An uninitialised submodule is an empty
 // directory, for which SwiftPM only reports that the manifest at
 // Vendor/NeiroKit/Package.swift cannot be accessed; stop here instead with
@@ -958,6 +986,9 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
     let isolation: [CSetting] = [.unsafeFlags(["-fvisibility=hidden", "-fno-common"])]
     let isolationCXX: [CXXSetting] = [
         .unsafeFlags(["-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common"]),
+        // Inline the per-tick FM and SSG loops in Release. Keep the
+        // deployment target's ISA and the normal floating-point rules.
+        .unsafeFlags(["-O3"], .when(configuration: .release)),
     ]
     return .target(
         name: name,
@@ -965,6 +996,7 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
         path: path,
         exclude: upstreamSubmodules,
         sources: (upstreamSources + core.sources).map(corePath)
+            + ymfmSources
             + (withFmgen ? fmgenSources.map(corePath) : [])
             + (withSB16 ? sb16Sources.map(corePath) : [])
             + ["port"],

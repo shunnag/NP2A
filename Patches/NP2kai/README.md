@@ -2,7 +2,7 @@
 
 [English](#english) · [開発と保守](../../Docs/ja/maintenance.md) · [報告の草稿 / Draft reports](../../Docs/upstream-reports/README.md)
 
-`Vendor/NP2kai`は固定した上流のソースのままにします。移植層で対処できない不具合を、ここにあるパッチで修正します。通常のビルドは[パッチ適用済みのコピー](../../Sources/NP2Core/patched/)をそのまま使います。
+`Vendor/NP2kai`は固定した上流のソースのままにします。移植層で対処できない不具合の修正とコアの高速化をパッチに分けて管理します。通常のビルドは[パッチ適用済みのコピー](../../Sources/NP2Core/patched/)をそのまま使います。
 
 ## パッチ一覧
 
@@ -17,13 +17,111 @@
 | [0007](0007-diskdrv-failed-floppy.patch) | フロッピーの交換失敗時に待機を解除して通知 | Clear and report a failed floppy insertion |
 | [0008](0008-newdisk-initial-sectors.patch) | THD・Virtual98 HDDの先頭セクタと容量を初期化 | Initialise THD and Virtual98 HDD images to the declared size |
 | [0009](0009-newdisk-one-megabyte.patch) | 1 MBのNHD・HDIを作成可能にする | Preserve the 1 MB geometry of NHD and HDI images |
-| [0010](0010-ymfm-opl3-key-request.patch) | 新しいマシンへのステート復元時にOPL3の持続音が鳴り直すのを防止 | Clear pending OPL3 key-on requests on reset and restore |
+| [0011](0011-i286-preserve-v30-on-reset.patch) | リセット時に選択したCPUを保持し、起動後のV30への切り替えと復元に対応 | Retain the i286 or V30 selection across reset and initialise both dispatch tables |
+| [0012](0012-perf-i286-ram.patch) | 80286とV30の通常RAMアクセスをインライン化 | Inline conventional RAM access for both 16-bit CPUs |
+| [0013](0013-perf-ia32-fetch.patch) | IA-32の命令取得、条件分岐、通常RAMアクセスを短縮 | Shorten IA-32 instruction fetch, short conditional branches and RAM access |
+| [0014](0014-perf-rep-transfers.patch) | クロック、ページ、転送方向と機器の制約を守り、連続転送をまとめて処理 | Batch eligible REP MOVS and STOS within timing and mapping limits |
+| [0015](0015-perf-rep-compare.patch) | RAM上の文字列検索・比較で結果が確定している区間をまとめて処理 | Skip proven matching spans in REPE CMPS and REPNE SCASB |
+| [0016](0016-perf-planar.patch) | arm64のNEONで4プレーンを画素に展開 | Expand four bitplanes with NEON on arm64 |
+| [0017](0017-perf-palette.patch) | arm64で16色・文字のパレットを16・32ビット画素に一括変換 | Convert groups of palette indices to 16- or 32-bit pixels on arm64 |
+| [0018](0018-perf-darwin-exceptions.patch) | Darwinでゲストの同期例外に備える処理を軽量化 | Reduce the cost of synchronous guest exception recovery on Darwin |
+| [0019](0019-perf-extended-video.patch) | PC-9821の256色表示で更新領域のコピーと色変換をまとめて処理 | Batch dirty cells and colour lookup for PC-9821 packed pixels |
+| [0020](0020-perf-overlapping-movs.patch) | MOVSで直前に書いたデータを読み返す場合に、転送方向に沿って繰り返しを展開 | Expand overlapping MOVS patterns in instruction order |
+| [0021](0021-perf-i286-dispatch.patch) | 80286とV30でLOOP・JZ・JNZを直接実行し、arm64ではHLTとレジスタ間の算術・論理演算・MOV・TESTも直接処理 | Share 16-bit branch dispatch, handle HLT and decode register ALU, MOV and TEST pairs on arm64 |
+| [0022](0022-perf-upper-memory.patch) | A20・ROMバンク・拡張ボードの割り当てを守り、高位メモリとITFのアクセスを短縮 | Shorten HMA accesses and ITF reads while respecting A20, ROM banks and display windows |
+| [0023](0023-perf-vram-dword.patch) | 通常のVRAMの32ビット読み出しを1回にまとめ、2ワード分の待ち時間を維持 | Load a planar VRAM dword in one operation while retaining both word waits |
+| [0024](0024-perf-ia32-registers.patch) | arm64でIA-32のレジスタ演算・MOV・TEST・短いJZ・JNZ・LOOPと即値指定のIN・TESTを直接処理 | Fast paths for IA-32 register ALU, MOV, TEST, short JZ, JNZ, LOOP and immediate IN and TEST on arm64 |
+| [0025](0025-i286-single-step.patch) | 80286とV30でシングルステップの再設定後に1命令実行してから割り込む | Wait for the next instruction when rearming single-step mode on the 80286 and V30 |
+| [0026](0026-perf-pcm-queue.patch) | PCMの未再生分を次の書き込みに必要なときだけ詰め直す | Compact queued PCM only when needed for the next write |
+| [0027](0027-ymfm-fix.patch) | OPN系・OPL3にymfm-fixを接続し、ボードごとのミキサーと保存状態を維持 | Attach ymfm-fix to OPN and OPL3 and preserve mixing and chip state |
+| [0028](0028-fmgen-quiet.patch) | 任意のfmgenで減衰による無音を先に判定 | Detect fully attenuated operators in optional fmgen |
+| [0029](0029-little-orchestra.patch) | Little Orchestra LのYM2203を初期化して左右に振り分け | Initialise and route the Little Orchestra L’s YM2203 |
+| [0030](0030-ymfm-prescaler.patch) | YM2203とYM2608でアドレス書き込み時に分周比を切り替え | Apply YM2203 and YM2608 prescalers on address selection |
+| [0031](0031-fmgen-split.patch) | fmgenでも左右分離型の2枚でSSGとFMを振り分け | Honour both split-output YM2203 boards in fmgen builds |
+| [0032](0032-fmgen-psg-state.patch) | fmgenのSSG初期位相とエンベロープの復元 | Initialise fmgen PSG counters and restore the envelope |
+| [0033](0033-wss-no-opna.patch) | WSSのみのスロットにFMを割り当てない | Leave PCM-only WSS state independent of FM engine |
+| [0034](0034-fmgen-restore-volume.patch) | fmgenで復元時も現在のADPCM音量を使用 | Respect current ADPCM gain on fmgen state load |
+| [0035](0035-opna-mixer.patch) | リセット時のマスター音量と復元後のWaveStarの音量を反映 | Honour master gain at reset and the active engine on WaveStar |
+| [0036](0036-fmgen-board-capabilities.patch) | fmgenで非搭載のSSG・リズム・ADPCMの発音を防止 | Gate fmgen SSG, rhythm and ADPCM writes by socket capabilities |
+| [0037](0037-fmgen-state-check.patch) | fmgenが必要なステートをマシンの更新前に判定 | Check fmgen state requirements before replacing the machine |
+| [0038](0038-perf-vsync.patch) | IA-32の垂直同期待ちで、GDCの状態が変わらない反復のクロックをまとめて計上 | Account for complete IA-32 polling iterations while the GDC vertical sync bit is stable |
+| [0039](0039-perf-ia32-operands.patch) | 同じコードページでIA-32の連続命令を読み直し、検証済みRAM・通常VRAMへのアクセスを短縮 | Decode live IA-32 instructions within one code page and shorten verified RAM and planar VRAM accesses |
+| [0040](0040-perf-dirty-planes.patch) | 変更したセルの数に応じて個別展開とNEON合成を使い分け | Select individual cell updates or a masked NEON tile by the number of dirty cells |
+| [0041](0041-perf-mixed-palette.patch) | 文字色の並びを確認してグラフィックとの重ね合わせをNEONで変換 | Check the current text palette before combining text with graphics using NEON |
+| [0042](0042-perf-string-loops.patch) | IA-32で通常RAMの書き込みと一致比較の反復をまとめ、ITF上の同期待ちにも対応 | Batch eligible STOS/LOOP and SCAS/LOOPE iterations and handle sync polling in ITF code |
+| [0043](0043-perf-ia32-stack.patch) | IA-32の実モードスタック、即値転送、短い分岐を短縮 | Shorten real-mode stack operations, immediate moves and selected short branches on IA-32 |
+| [0044](0044-perf-i286-string-loops.patch) | 80286・V30で通常実行時の4命令だけを対象に、同じ書き込み・一致比較の反復を短縮 | Batch the same loops on 80286 and V30 using four handlers in the normal execution tables |
+| [0045](0045-perf-i286-address.patch) | 80286・V30のメモリ操作で、24通りの実効アドレスを命令内で計算 | Compute the 24 effective address forms in the 80286 and V30 memory handlers |
+| [0046](0046-perf-ia32-dispatch.patch) | IA-32でx87などの命令の呼び出しを短縮し、レジスタと即値のTESTを直接処理 | Dispatch ordinary IA-32 handlers earlier and keep register-immediate TEST in the page loop |
+| [0047](0047-perf-i286-immediate.patch) | 80286・V30で上位メモリの命令取得を短縮し、83hのレジスタ指定と即値をまとめて読む | Shorten 80286 and V30 high-memory fetches and read the two operand bytes of register opcode 83h together |
+
+[旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
 各パッチのヘッダーに対象ファイル、理由、上流への報告状況を記載しています。パッチとコピーには、変更したファイルの[上流のライセンス](../../THIRD-PARTY-NOTICES.md)が適用されます。
 
+高速化だけを行うパッチは `NNNN-perf-what.patch` と命名します。[比較試験](../../Docs/ja/performance.md)ではこの名前のパッチだけを外した基準版を一時ディレクトリに作ります。0011のV30修正と0025のシングルステップ修正は両方の版に入ります。
+
+## 上流に適用する / Standalone patch
+
+NP2Aのルートで[書き出しスクリプト](../../Scripts/export-core-patch)を実行すると、高速化だけをまとめたパッチができます。パッチ先頭の `Base-commit` と同じ版の、変更のない別のNP2kai作業ツリーを指定してください。NP2A内の `Vendor/NP2kai` は変更しません。分割版の高速化パッチとの重複適用はできません。
+
+From the NP2A root, [export](../../Scripts/export-core-patch) the optimisations as one patch. Replace the path below with a separate clean NP2kai checkout at the patch's `Base-commit`. Leave NP2A's submodule intact. Apply either the combined patch or the individual performance patches once.
+
+```sh
+upstream=/path/to/NP2kai
+Scripts/export-core-patch > NP2kai-performance.patch
+git -C "$upstream" apply --check "$PWD/NP2kai-performance.patch"
+git -C "$upstream" apply "$PWD/NP2kai-performance.patch"
+```
+
+V30選択の修正は独立しています。必要な場合のみ次も適用します。各パッチは `git apply -R` で個別に戻せます。
+
+The V30 selection fix is optional and independent. Apply it separately if needed. Use `git apply -R` to undo either patch.
+
+```sh
+git -C "$upstream" apply --check "$PWD/Patches/NP2kai/0011-i286-preserve-v30-on-reset.patch"
+git -C "$upstream" apply "$PWD/Patches/NP2kai/0011-i286-preserve-v30-on-reset.patch"
+```
+
+### 音源パッチ / Sound patch
+
+[ymfm-fixのヘッダー差分と設計資料 / Header patches and design notes](../ymfm-fix/README.md)
+
+`Scripts/export-sound-patch --fmgen-optimisation`で、上流への音源パッチを単独で生成できます。依存先のymfm-fix、ビルド方法、fmgenを選ぶ条件は[FM音源](../../Docs/ja/sound.md)を参照してください。
+
+`Scripts/export-sound-patch --fmgen-optimisation` produces the standalone sound patch. The [sound guide](../../Docs/en/sound.md) covers the ymfm-fix revision, build commands and optional fmgen terms.
+
+### シングルステップの修正 / Single-step fix
+
+NP2Aは[0025](0025-i286-single-step.patch)を標準で適用します。80286とV30でトラップフラグを再設定した際に、次の命令の実行前に割り込みが入る問題を修正します。上流に適用する場合は、高速化パッチ、V30選択の修正とは独立して選べます。[再現手順と検証結果](../../Docs/upstream-reports/9-i286-single-step.md)も参照してください。
+
+NP2A includes [0025](0025-i286-single-step.patch) by default. It corrects early INT 1 delivery when TF is rearmed on the 80286 or V30. For upstream builds, apply it independently of the optimisations and the V30 reset fix. See the [test and rationale](../../Docs/upstream-reports/9-i286-single-step.md).
+
+```sh
+git -C "$upstream" apply --check "$PWD/Patches/NP2kai/0025-i286-single-step.patch"
+git -C "$upstream" apply "$PWD/Patches/NP2kai/0025-i286-single-step.patch"
+```
+
+### SDL3で両コアをビルドする / Build both SDL3 targets
+
+macOS arm64での例です。CMake、Ninja、SDL3、SDL3_ttfを使用します。上の手順でパッチを適用した作業ツリーを指定します。
+
+Example for macOS arm64 with CMake, Ninja, SDL3 and SDL3_ttf. Use the patched checkout from the previous step.
+
+```sh
+cmake -S "$upstream" -B "$upstream/build-sdl3" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_WX=OFF -DBUILD_X=OFF -DBUILD_SDL=ON -DUSE_SDL=3 \
+  -DBUILD_I286=ON -DUSE_NETWORK=OFF
+cmake --build "$upstream/build-sdl3" --target sdlnp2kai sdlnp21kai
+```
+
+NP2Aのルートで [Scripts/test-core-patch](../../Scripts/test-core-patch) を実行すると、上流のLibretro版で高速化パッチの適用前後を[自動比較](../../Docs/ja/performance.md#np2kai単体での検査)できます。`--sdl3` を付けるとSDL3版で3種類のCPUを検査します。
+
+Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root to [compare upstream Libretro builds](../../Docs/en/performance.md#test-the-patch-on-upstream-np2kai) with and without the exported patch. Use `--sdl3` to check all three CPUs with the SDL3 executables.
+
 ## パッチを追加する
 
-1. 移植固有の機能は[移植層](../../Sources/NP2Core/port/)に実装します。パッチは1件の不具合につき1つとし、コアが直接コンパイルするソースだけを対象にします。ヘッダーなどのインクルードファイルと、ライセンス上の変更条件がある`sound/fmgen`は対象外です。
+1. 移植固有の機能は[移植層](../../Sources/NP2Core/port/)に実装します。不具合の修正や高速化は目的ごとに分け、コアが直接コンパイルするソースだけを対象にします。ヘッダーなどのインクルードファイルは対象外です。`sound/fmgen`で許可するパッチは、[変更表記](../../Notices/fmgen/NP2A.txt)のある0028と0032に限定しています。
 2. 元ファイルを作業用にコピーし、既存のパッチが同じファイルを変更している場合は先に適用します。この状態と修正後の差分を上流と同じ改行で作ります。ファイル名順に適用できるよう`NNNN-what.patch`とし、[下記の共通書式](#format)で英語のヘッダーを付けます。
 3. [Package.swift](../../Package.swift)の`NP2A-PATCHED-SOURCES`に上流ルートからの相対パスを1回だけ追加します。
 4. リポジトリのルートで[下記の検査](#checks)を実行します。パッチ、適用済みコピー、ソース一覧と生成ファイルの差分を一緒に確認します。
@@ -45,9 +143,11 @@
 
 ## English
 
-The [patch index above](#パッチ一覧) lists the local fixes applied to the pinned NP2kai sources. Keep `Vendor/NP2kai` pristine. Both cores compile the [checked-in copies](../../Sources/NP2Core/patched/). Patches and copies retain the [original file licences](../../THIRD-PARTY-NOTICES.md).
+The [patch index above](#パッチ一覧) lists local fixes and optimisations for the pinned NP2kai sources. Keep `Vendor/NP2kai` pristine. Both cores compile the [checked-in copies](../../Sources/NP2Core/patched/). Patches and copies retain the [original file licences](../../THIRD-PARTY-NOTICES.md).
 
-1. Put port-specific features in the [port layer](../../Sources/NP2Core/port/). Use one patch per upstream defect that cannot be handled there. Only directly compiled sources are eligible. Included files and `sound/fmgen` are excluded. The fmgen licence has conditions on modified versions.
+Name performance-only patches `NNNN-perf-what.patch`. The [comparison suite](../../Docs/en/performance.md) omits only those patches when building the reference in a temporary directory. Both builds include the V30 reset and repeated single-step fixes.
+
+1. Put port-specific features in the [port layer](../../Sources/NP2Core/port/). Use one patch per fix or optimisation. Only directly compiled sources are eligible. Exclude headers and other included files. The only accepted changes in `sound/fmgen` are 0028 and 0032, accompanied by their [change notice](../../Notices/fmgen/NP2A.txt).
 2. Work on a scratch copy. Apply earlier patches touching the file first. Diff that baseline against your fix, preserving upstream line endings. Choose a `NNNN-what.patch` filename in application order and prepend the English header below.
 3. List each affected path once in `NP2A-PATCHED-SOURCES` in [Package.swift](../../Package.swift), relative to the upstream root.
 4. Run the [checks](#checks) from the repository root. Review the patch, copies, source list and generated files together.
@@ -78,6 +178,7 @@ diff -u -L "a/$path" -L "b/$path" "$before" "$after"
 ```sh
 Scripts/patch-upstream
 Scripts/patch-upstream --check
+Scripts/benchmark-core --repeat 0
 Scripts/port-contract
 swift build
 swift test

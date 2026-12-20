@@ -23,10 +23,11 @@
 #       - NP2A-PATCHED-SOURCES in Package.swift lists exactly the patched
 #         files, each of them a source that a core compiles (headers and
 #         other included files cannot be patched: a copy cannot shadow them
-#         for every includer), and none of them fmgen's (its licence has
-#         conditions on changed versions: decide those first);
-#       - each copy, compiled where it is, reads the same files as the
-#         original compiled in upstream's tree.
+#         for every includer). Only 0028/0032 may touch reviewed fmgen files.
+#         Scripts/check-licenses also checks its notices;
+#       - the copy reads the same dependencies as the original, allowing
+#         the display intrinsics and the explicit ymfm-fix includes;
+#       - the SSG and FM headers match their ymfm-fix patches.
 #
 # A copy is compiled from another directory than the original, so an include
 # of a neighbour by a quoted name (#include "opna.h" in sound/opna.c) would
@@ -45,6 +46,7 @@
 set -eo pipefail
 
 . "$(dirname "$0")/lib/lists.sh"
+. "$(dirname "$0")/lib/ymfm.sh"
 np2a_check_tree
 
 CHECK=0
@@ -61,9 +63,6 @@ done
 PATCHES="$NP2A_ROOT/Patches/NP2kai"
 OUT="$NP2A_PATCHED"
 REQUIRED_FIELDS="Subject Upstream-Status"
-# Upstream paths no patch may touch, as shell patterns, and why.
-REFUSED='sound/fmgen/*|fmgen (cisc) has licence conditions on changed versions; review them before patching it'
-
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-patch.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -95,8 +94,9 @@ for patch in "$PATCHES"/*.patch; do
 	[ -f "$patch" ] || continue
 	count=$((count + 1))
 	name="${patch##*/}"
+	sed '/^diff --git /q; /^--- /q' "$patch" > "$TMP/header"
 	for field in $REQUIRED_FIELDS; do
-		sed '/^diff --git /,$d; /^--- /,$d' "$patch" | grep -q "^$field: ..*" \
+		grep -q "^$field: ..*" "$TMP/header" \
 			|| fail "$name: no \"$field:\" line in the header"
 	done
 	if ! git -C "$TREE" apply --numstat "$patch" > "$TMP/numstat" 2> "$TMP/err"; then
@@ -106,6 +106,12 @@ for patch in "$PATCHES"/*.patch; do
 	cut -f3 "$TMP/numstat" > "$TMP/files"
 	missing=0
 	while IFS= read -r f; do
+		case "$f:$name" in
+		sound/fmgen/fmgen_fmgen.cpp:0028-fmgen-quiet.patch|\
+		sound/fmgen/fmgen_psg.cpp:0032-fmgen-psg-state.patch)
+			grep -q '^Changes by NP2A:' "$TMP/header" || fail "$name: missing fmgen change notice" ;;
+		sound/fmgen/*) fail "$name: $f needs a separate licence and notice review" ;;
+		esac
 		if need "$f"; then
 			echo "$f" >> "$TMP/touched"
 		else
@@ -114,7 +120,7 @@ for patch in "$PATCHES"/*.patch; do
 		fi
 	done < "$TMP/files"
 	[ "$missing" = 0 ] || continue
-	if git -C "$TREE" apply --verbose --whitespace=nowarn "$patch" > "$TMP/log" 2>&1; then
+	if git -C "$TREE" -c core.whitespace=cr-at-eol apply --verbose --whitespace=error-all "$patch" > "$TMP/log" 2>&1; then
 		if grep -q "offset" "$TMP/log"; then
 			echo "$name: applies, hunks moved (refresh the patch when convenient):"
 			grep "offset" "$TMP/log" | sed 's/^/    /'
@@ -125,29 +131,41 @@ for patch in "$PATCHES"/*.patch; do
 		fail "$name: upstream has it: Vendor/NP2kai already contains this change; retire the patch"
 	else
 		fail "$name: conflict: does not apply to Vendor/NP2kai at $(git -C "$NP2A_UPSTREAM" rev-parse --short=7 HEAD 2>/dev/null || echo '?')"
-		grep -E "^error:" "$TMP/log" | sed 's/^/    /'
+		tail -12 "$TMP/log" | sed 's/^/    /'
 	fi
 done
 LC_ALL=C sort -u -o "$TMP/touched" "$TMP/touched"
+
+# The adapter and tests include these generated headers before ymfm-fix.
+# No writes to the vendor checkout, even when exporting a standalone patch.
+if ! np2a_ymfm_headers "$NP2A_YMFM" "$NP2A_ROOT/Patches/ymfm-fix" "$TMP/chip"; then
+	fail "conflict: cannot regenerate the headers from Vendor/ymfm-fix and Patches/ymfm-fix"
+else
+	for header in np2_ssg.h np2_operators.h; do
+		target="$NP2A_CORE/ymfm/$header"
+		if ! cmp -s "$TMP/chip/$header" "$target"; then
+			if [ "$CHECK" = 1 ]; then
+				fail "$header is stale (run Scripts/patch-upstream)"
+			elif [ "$FAIL" = 0 ]; then
+				cp "$TMP/chip/$header" "$target"
+				echo "wrote Sources/NP2Core/ymfm/$header"
+			fi
+		fi
+	done
+fi
 
 # ---- the list in Package.swift ----------------------------------------------
 np2a_patched_sources | LC_ALL=C sort > "$TMP/listed"
 dups="$(uniq -d "$TMP/listed")"
 [ -z "$dups" ] || fail "listed twice in NP2A-PATCHED-SOURCES: $dups"
-for config in $NP2A_CONFIGS; do np2a_sources "$config"; done | LC_ALL=C sort -u > "$TMP/compiled"
+for config in $NP2A_CONFIGS; do
+	np2a_sources "$config" > "$TMP/sources.$config"
+done
+LC_ALL=C sort -u "$TMP"/sources.* > "$TMP/compiled"
 LC_ALL=C comm -23 "$TMP/touched" "$TMP/compiled" > "$TMP/not-compiled"
 while IFS= read -r f; do
 	fail "$f is patched but is not a source either core compiles (headers and included files cannot be patched; patch the sources that use them)"
 done < "$TMP/not-compiled"
-while IFS= read -r f; do
-	echo "$REFUSED" | while IFS='|' read -r pat reason; do
-		# shellcheck disable=SC2254
-		case "$f" in $pat) echo "$f: $reason" ;; esac
-	done
-done < "$TMP/touched" > "$TMP/refused"
-while IFS= read -r line; do
-	fail "$line"
-done < "$TMP/refused"
 LC_ALL=C comm -23 "$TMP/touched" "$TMP/listed" | LC_ALL=C comm -23 - "$TMP/not-compiled" > "$TMP/unlisted"
 while IFS= read -r f; do
 	fail "$f is patched but not listed in NP2A-PATCHED-SOURCES (Package.swift): the build would compile the original"
@@ -214,22 +232,46 @@ fi
 if [ -s "$TMP/touched" ] && [ "$FAIL" = 0 ]; then
 	SDK="$(xcrun --sdk macosx --show-sdk-path)"
 	CLANG="$(xcrun --find clang)"
-	deps() {	# deps CONFIG FILE: the files FILE includes, one per line, without FILE itself
-		local config="$1" file="$2" lang p d
-		case "$file" in *.cpp) lang="-x c++ -std=gnu++17" ;; *) lang="-x c -std=gnu11" ;; esac
+	TRIPLE="$("$CLANG" -print-target-triple)"
+	RESOURCE="$("$CLANG" -print-resource-dir)"
+	# Source lists and Clang flags are invariant across files of a core.
+	for config in $NP2A_CONFIGS; do
 		{
-			echo "-isysroot $SDK"
-			echo "-w"
-			np2a_header_paths "$config" | while read -r p; do echo "-I$NP2A_CORE/$p"; done
+			printf -- '-isysroot "%s"\n-w\n' "$SDK"
+			np2a_header_paths "$config" | while read -r p; do printf -- '-I"%s/%s"\n' "$NP2A_CORE" "$p"; done
 			np2a_defines "$config" | while read -r d; do echo "-D$d"; done
-		} > "$TMP/flags.rsp"
+		} > "$TMP/flags.$config.rsp"
+	done
+	deps() {	# deps CONFIG FILE: the files FILE includes, one per line, without FILE itself
+		local config="$1" file="$2" lang replaced=""
+		local -a extra=()
+		case "$file" in *.cpp) lang="-x c++ -std=gnu++17" ;; *) lang="-x c -std=gnu11" ;; esac
+		# Compare the original plus the extra headers listed here.
+		# A local arm_neon.h must still fail the dependency check.
+		case "${file#"$NP2A_CORE/upstream/"}" in
+		cbus/board26k.c|cbus/board86.c|cbus/boardlol.c|cbus/boardmo.c|cbus/boardpx.c|cbus/boardso.c|cbus/boardspb.c|cbus/boardx2.c)
+			extra=(-include np2_opna_io.h) ;;
+		sound/opna.c)
+			extra=(-include compiler.h -include cbus/boardws.h -include np2_ymfm.h) ;;
+		sound/opntimer.c|statsave.c)
+			extra=(-include np2_ymfm.h) ;;
+		sound/mamebsd/np2compatible.cpp|sound/mamebsd/np2interop.cpp)
+			# Both versions use the same include guard. Compare the original
+			# compiled against the pinned implementation with the patched one.
+			extra=(-include "$NP2A_CORE/ymfm/np2_opl.h")
+			replaced="$NP2A_CORE/upstream/sound/mamebsd/ymfm_opl.h" ;;
+		vram/makegrph.c|vram/sdraw.c)
+			if [[ "$TRIPLE" == arm64-* ]] && grep -q '^#include <arm_neon.h>' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
+				extra=(-include "$RESOURCE/include/arm_neon.h")
+			fi ;;
+		esac
+		# Split Makefile output at spaces and continuation backslashes.
 		# shellcheck disable=SC2086
-		"$CLANG" $lang @"$TMP/flags.rsp" -M -MT x "$file" 2> "$TMP/deps.err" \
-			| tr ' \\' '\n\n' | grep -v -e '^x:$' -e '^$' | grep -vxF "$file" | LC_ALL=C sort -u
+		"$CLANG" $lang @"$TMP/flags.$config.rsp" "${extra[@]}" -M -MT x "$file" 2> "$TMP/deps.err" \
+			| tr ' \134' '\n' | grep -v -e '^x:$' -e '^$' | grep -vxF -e "$file" -e "$replaced" | LC_ALL=C sort -u
 	}
 	while IFS= read -r f; do
 		for config in $NP2A_CONFIGS; do
-			np2a_sources "$config" > "$TMP/sources.$config"
 			grep -qxF "$f" "$TMP/sources.$config" || continue
 			# Through the target's symlink, as the build names upstream's files.
 			deps "$config" "$NP2A_CORE/upstream/$f" > "$TMP/deps-upstream" || true

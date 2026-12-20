@@ -1,0 +1,351 @@
+Subject: i286c and i386c: shorten HMA accesses and banked ITF reads
+Upstream-Status: not reported
+
+What: Use the fixed memmain slots at 100000h-10FFFFh for ordinary
+memory and the current ITF bank for reads from F8000h-FFFFFh. Keep
+the original A20, 32 KiB boundary and display aperture checks. For
+IA-32 instruction fetch use the same live MMIO counter as the bus.
+
+Why: DOS can run much of its kernel above 1 MiB. Boot code repeatedly
+fetches from the ITF bank. These reads dominated the full bus decoder
+on a FreeDOS(98) boot, especially on the 80286. Avoid checking
+the individual Cirrus apertures on that core with the board off.
+On arm64 Clang, keep the short HMA operand reads out of the full
+device decoder. Fetch the opcode and ModR/M together only if both
+bytes are in plain RAM, in one slot and IP does not wrap. Recheck
+the live address mask and display mappings on each access.
+
+--- a/i286c/cpumem.c
++++ b/i286c/cpumem.c
+@@ -488,12 +488,70 @@
+ 
+ // ----
+ 
++/* For a raw address from F8000h through 10FFFFh, rule out
++ * every auxiliary display window before using the fixed map.
++ * A mask can only reduce the address. The window-2 alias remap
++ * begins at F80000h, well above this range. The bus skips all
++ * Cirrus windows when the adapter is disabled. */
++static inline BOOL no_display_overlay(void) {
++#if defined(SUPPORT_WAB_GA1280A) || defined(SUPPORT_WAB_NPDISP) || defined(SUPPORT_IA32_HAXM)
++	return FALSE;
++#elif defined(SUPPORT_CL_GD5430)
++	if (!np2clvga.enabled) return TRUE;
++	return !(np2clvga.pciLFB_Addr | np2clvga.pciMMIO_Addr |
++	         np2clvga.VRAMWindowAddr | np2clvga.VRAMWindowAddr3) &&
++	       (!np2clvga.VRAMWindowAddr2 || np2clvga.VRAMWindowAddr2 >= USE_HIMEM);
++#else
++	return TRUE;
++#endif
++}
++
++#if defined(__aarch64__) && defined(__clang__)
++BOOL i286c_hma_enabled(void);
++REG8 i286c_upper_read8(UINT32 addr);
++REG16 i286c_upper_read16(UINT32 addr);
++
++/* The caller checks the address and the 32 KiB window. Recheck
++ * the live A20 gate and display mappings for each access. */
++BOOL i286c_hma_enabled(void) {
++	return CPU_ADRSMASK == 0x00ffffff && no_display_overlay();
++}
++
++/* Keep common HMA operands out of the full bus decoder. A miss
++ * still uses memp_* for ITF, aliases, devices and split words. */
++static inline BOOL i286c_hma(UINT32 addr) {
++	return addr >= 0x100000 && addr < USE_HIMEM && i286c_hma_enabled();
++}
++
++REG8 i286c_upper_read8(UINT32 addr) {
++	if (i286c_hma(addr)) return mem[addr];
++	return memp_read8(addr);
++}
++
++REG16 i286c_upper_read16(UINT32 addr) {
++	if (i286c_hma(addr) && ((addr + 1) & 0x7fff)) return LOADINTELWORD(mem + addr);
++	return memp_read16(addr);
++}
++#endif
++
++/* memm_arch selects memf800 for either model's ITF and leaves
++ * both HMA slots mapped to memmain. Consult the bank on every read.
++ * Word transfers may not straddle a 32 KiB dispatch window. */
++static inline const UINT8 *upper_read(UINT32 address) {
++	if (address < 0xf8000 || address >= USE_HIMEM ||
++	    (address & CPU_ADRSMASK) != address || !no_display_overlay()) return NULL;
++	if (address < 0x100000 && CPU_ITFBANK) address += VRAM_STEP;
++	return mem + address;
++}
++
+ REG8 MEMCALL memp_read8(UINT32 address) {
+ 
+ 	if (address < I286_MEMREADMAX) {
+ 		return(mem[address]);
+ 	}
+ 	else {
++		const UINT8 *p = upper_read(address);
++		if (p) return *p;
+ #if defined(SUPPORT_CL_GD5430)
+ 		if(np2clvga.enabled && cirrusvga_opaque && (cirrusvga_wab_46e8 & 0x08)){
+ 			UINT32 vramWndAddr = np2clvga.VRAMWindowAddr;
+@@ -583,6 +641,8 @@
+ 		return(LOADINTELWORD(mem + address));
+ 	}
+ 	else if ((address + 1) & 0x7fff) {			// non 32kb boundary
++		const UINT8 *p = upper_read(address);
++		if (p) return LOADINTELWORD(p);
+ #if defined(SUPPORT_CL_GD5430)
+ 		if(np2clvga.enabled && cirrusvga_opaque && (cirrusvga_wab_46e8 & 0x08)){
+ 			UINT32 vramWndAddr = np2clvga.VRAMWindowAddr;
+@@ -754,6 +814,11 @@
+ 		mem[address] = (UINT8)value;
+ 	}
+ 	else {
++		if (address >= 0x100000 && address < USE_HIMEM &&
++		    (address & CPU_ADRSMASK) == address && no_display_overlay()) {
++			mem[address] = (UINT8)value;
++			return;
++		}
+ #if defined(SUPPORT_CL_GD5430)
+ 		if(np2clvga.enabled && cirrusvga_opaque && (cirrusvga_wab_46e8 & 0x08)){
+ 			UINT32 vramWndAddr = np2clvga.VRAMWindowAddr;
+@@ -857,6 +922,11 @@
+ 		STOREINTELWORD(mem + address, value);
+ 	}
+ 	else if ((address + 1) & 0x7fff) {			// non 32kb boundary
++		if (address >= 0x100000 && address < USE_HIMEM &&
++		    (address & CPU_ADRSMASK) == address && no_display_overlay()) {
++			STOREINTELWORD(mem + address, value);
++			return;
++		}
+ #if defined(SUPPORT_CL_GD5430)
+ 		if(np2clvga.enabled && cirrusvga_opaque && (cirrusvga_wab_46e8 & 0x08)){
+ 			UINT32 vramWndAddr = np2clvga.VRAMWindowAddr;
+--- a/i286c/i286c.c
++++ b/i286c/i286c.c
+@@ -311,6 +311,20 @@
+ #if defined(__aarch64__) && defined(__clang__) && defined(BYTESEX_LITTLE) && \
+     !defined(DEBUG) && !defined(ENABLE_TRAP)
+ #define I286_REGISTER_PAIR
++#if !defined(NP2_MEMORY_ASM)
++BOOL i286c_hma_enabled(void);
++#endif
++
++static inline BOOL i286c_ram_pair(UINT32 addr) {
++	if (addr < I286_MEMREADMAX - 1) return TRUE;
++#if !defined(NP2_MEMORY_ASM)
++	return addr >= 0x100000 && addr < USE_HIMEM &&
++	       ((addr + 1) & 0x7fff) && i286c_hma_enabled();
++#else
++	return FALSE;
++#endif
++}
++
+ static inline UINT i286c_byte_index(UINT reg) {
+ 	/* AL/CL/DL/BL are even bytes, AH/CH/DH/BH the neighbouring odd bytes. */
+ 	return ((reg & 3) << 1) + (reg >> 2);
+@@ -386,7 +400,7 @@
+ #if defined(I286_REGISTER_PAIR)
+ 		/* Read both bytes only in ordinary RAM, without wrapping IP. */
+ 		UINT32 addr = base + ip;
+-		if (__builtin_expect(addr < I286_MEMREADMAX - 1 && ip != 0xffff, 1)) {
++		if (__builtin_expect(i286c_ram_pair(addr) && ip != 0xffff, 1)) {
+ 			UINT pair = LOADINTELWORD(mem + addr);
+ 			UINT modrm = pair >> 8;
+ 			opcode = pair & 0xff;
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -10,6 +10,13 @@
+ #include "trap/inttrap.h"
+ #endif
+ 
++#if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
++REG8 i286c_upper_read8(UINT32 addr);
++REG16 i286c_upper_read16(UINT32 addr);
++#else
++#define i286c_upper_read8 memp_read8
++#define i286c_upper_read16 memp_read16
++#endif
+ 
+ /* Inline the direct part of memp_read8 for opcode and operand fetch.
+  * Keep the argument single-evaluation (it can be a decoded address). */
+@@ -17,7 +24,7 @@
+ 	if (addr < I286_MEMREADMAX) {
+ 		return mem[addr];
+ 	}
+-	return memp_read8(addr);
++	return i286c_upper_read8(addr);
+ }
+ #undef i286_memoryread
+ #define i286_memoryread(a) i286_read_byte(a)
+@@ -26,7 +33,7 @@
+ 	if (addr < I286_MEMREADMAX - 1) {
+ 		return LOADINTELWORD(mem + addr);
+ 	}
+-	return memp_read16(addr);
++	return i286c_upper_read16(addr);
+ }
+ #undef i286_memoryread_w
+ #define i286_memoryread_w(a) i286_read_word(a)
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -111,6 +111,10 @@
+ static MEMP_ALIGN_CACHE unsigned int memp_fastmmio_mid[MEMP_FASTMMIO_MID_COUNT];
+ static MEMP_ALIGN_CACHE unsigned int memp_fastmmio_high[MEMP_FASTMMIO_HIGH_COUNT];
+ 
++/* cpu.c reads the live counter for the first 64 KiB above 1 MiB.
++ * Only a marked block goes through the fixed memfn0 code map. */
++const unsigned int *const memp_hma_map = memp_fastmmio_mid;
++
+ MEMP_FASTMMIO_INLINE UINT32 memp_fastmmio_block_end(UINT32 address)
+ {
+ 	if (address < MEMP_FASTMMIO_LOW_LIMIT) {
+@@ -788,7 +792,32 @@
+ 
+ // ----- slow版 fastで処理される部分は省略されているので、fast版からの呼び出しのみ可能
+ 
++/* For a raw address from F8000h through 10FFFFh, rule out
++ * every auxiliary display window before using the fixed map.
++ * A mask can only reduce the address. The window-2 alias remap
++ * begins at F80000h, well above this range. Conservatively decline
++ * nonzero PCI BARs and the other two windows even when inactive. */
++static inline BOOL no_display_overlay(void) {
++#if defined(SUPPORT_WAB_GA1280A) || defined(SUPPORT_WAB_NPDISP) || defined(SUPPORT_IA32_HAXM)
++	return FALSE;
++#elif defined(SUPPORT_CL_GD5430)
++	return !(np2clvga.pciLFB_Addr | np2clvga.pciMMIO_Addr |
++	         np2clvga.VRAMWindowAddr | np2clvga.VRAMWindowAddr3) &&
++	       (!np2clvga.VRAMWindowAddr2 || np2clvga.VRAMWindowAddr2 >= USE_HIMEM);
++#else
++	return TRUE;
++#endif
++}
++
++/* The caller already checked the MMIO table and any 32 KiB
++ * boundary. In memfn0 both HMA slots use memmain for all widths. */
++static inline BOOL hma_plain(UINT32 address) {
++	return address >= 0x100000 && address < USE_HIMEM &&
++	       (address & CPU_ADRSMASK) == address && no_display_overlay();
++}
++
+ static REG8 MEMCALL memp_read8_slow(UINT32 address) {
++	if (hma_plain(address)) return mem[address];
+ #if defined(SUPPORT_WAB_GA1280A)
+ 	{
+ 		REG8 retValue;
+@@ -889,6 +918,7 @@
+ 	REG16 ret;
+ 
+ 	if ((address + 1) & 0x7fff) {			// non 32kb boundary
++		if (hma_plain(address)) return LOADINTELWORD(mem + address);
+ #if defined(SUPPORT_WAB_GA1280A)
+ 		{
+ 			REG16 retValue;
+@@ -995,6 +1025,7 @@
+ 	UINT32 ret;
+ 
+ 	if ((address & 0x7fff) <= 0x8000 - 4) {			// non 32kb boundary
++		if (hma_plain(address)) return LOADINTELDWORD(mem + address);
+ #if defined(SUPPORT_WAB_GA1280A)
+ 		{
+ 			UINT32 retValue;
+@@ -1226,6 +1257,10 @@
+ }
+ 
+ static void MEMCALL memp_write8_slow(UINT32 address, REG8 value) {
++	if (hma_plain(address)) {
++		mem[address] = (UINT8)value;
++		return;
++	}
+ #if defined(SUPPORT_WAB_GA1280A)
+ 	if (ga1280a_memp_try_write8(address, value)) return;
+ #endif
+@@ -1339,6 +1374,10 @@
+ 
+ static void MEMCALL memp_write16_slow(UINT32 address, REG16 value) {
+ 	if ((address + 1) & 0x7fff) {			// non 32kb boundary
++		if (hma_plain(address)) {
++			STOREINTELWORD(mem + address, value);
++			return;
++		}
+ #if defined(SUPPORT_WAB_GA1280A)
+ 		if (ga1280a_memp_try_write16(address, value)) return;
+ #endif
+@@ -1457,6 +1496,10 @@
+ 
+ static void MEMCALL memp_write32_slow(UINT32 address, UINT32 value) {
+ 	if ((address & 0x7fff) <= 0x8000 - 4) {			// non 32kb boundary
++		if (hma_plain(address)) {
++			STOREINTELDWORD(mem + address, value);
++			return;
++		}
+ #if defined(SUPPORT_WAB_GA1280A)
+ 		if (ga1280a_memp_try_write32(address, value)) return;
+ #endif
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -297,6 +297,31 @@
+ 	return NULL;
+ }
+ 
++#if !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
++/* The code-fetch bus uses memf800 for ITF, and memmain for
++ * either HMA slot if the MMIO table selected memfn0. Data accesses
++ * can have additional device handlers. Never use this for data. */
++#if !defined(NP2_MEMORY_ASM)
++extern const unsigned int *const memp_hma_map;
++#endif
++
++static inline const UINT8 *
++upper_code(UINT32 addr, UINT width)
++{
++#if !defined(NP2_MEMORY_ASM)
++	if (addr < 0xf8000 || addr >= USE_HIMEM ||
++	    (addr & CPU_ADRSMASK) != addr ||
++	    (addr & 0x7fff) > 0x8000 - width)
++		return NULL;
++	if (addr < 0x100000)
++		return mem + addr + (CPU_ITFBANK ? VRAM_STEP : 0);
++	if (*memp_hma_map != 0)
++		return mem + addr;
++#endif
++	return NULL;
++}
++#endif
++
+ /* The three code accessors live next to the interpreter so it can
+  * inline opcode fetch. Keep the original limit test before any paging
+  * and let the original accessors handle misses and boundary crossings. */
+@@ -317,6 +342,10 @@
+ 		}
+ #if !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
+ 		if (addr <= CPU_MEMREADMAX - 1) return mem[addr];
++		{
++			const UINT8 *p = upper_code(addr, 1);
++			if (p) return *p;
++		}
+ #endif
+ 		return cpu_memoryread_codefetch(addr);
+ 	}
+@@ -338,6 +367,10 @@
+ 		}
+ #if !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
+ 		if (addr <= CPU_MEMREADMAX - 2) return LOADINTELWORD(mem + addr);
++		{
++			const UINT8 *p = upper_code(addr, 2);
++			if (p) return LOADINTELWORD(p);
++		}
+ #endif
+ 		return cpu_memoryread_w_codefetch(addr);
+ 	}
+@@ -359,6 +392,10 @@
+ 		}
+ #if !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
+ 		if (addr <= CPU_MEMREADMAX - 4) return LOADINTELDWORD(mem + addr);
++		{
++			const UINT8 *p = upper_code(addr, 4);
++			if (p) return LOADINTELDWORD(p);
++		}
+ #endif
+ 		return cpu_memoryread_d_codefetch(addr);
+ 	}

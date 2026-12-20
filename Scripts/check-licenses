@@ -48,7 +48,7 @@ trap 'rm -rf "$TMP"' EXIT
 # The sources and defines of both core builds.
 for config in $NP2A_CONFIGS; do
 	np2a_sources "$config"
-	{ np2a_defines "$config"; np2a_list NOFMGEN-DEFINES; } | sed 's/=.*//' > "$TMP/defines.$config"
+	np2a_defines "$config" | sed 's/=.*//' > "$TMP/defines.$config"
 done | LC_ALL=C sort -u > "$TMP/sources"
 for config in $NP2A_CONFIGS; do cat "$TMP/defines.$config"; done | LC_ALL=C sort -u > "$TMP/defines"
 
@@ -94,12 +94,12 @@ done < "$TMP/sources"
 FORBIDDEN_DEFINES="SUPPORT_FPU_DOSBOX SUPPORT_FPU_DOSBOX2 SUPPORT_FPU_SOFTFLOAT
 SUPPORT_TRIDENT_TGUI SUPPORT_LIBCDIO SUPPORT_DEBUGSS SUPPORT_OGG SUPPORT_MP3
 SUPPORT_NVL_IMAGES SUPPORT_NET SUPPORT_LGY98 SUPPORT_PNG"
-REQUIRED_DEFINES="USE_MAME_BSD"
+REQUIRED_DEFINES="USE_MAME_BSD SUPPORT_YMFM_FIX"
 REQUIRED_IA32_DEFINES="SUPPORT_FPU_SOFTFLOAT3"
 # The port sources and the headers the cores compile: the port layer (both
 # cores compile Sources/NP2Core/port), the facade and function table
 # (NP2CoreAPI) and the cores' own include directories.
-SCAN_DIRS="Sources/NP2Core/port Sources/NP2CoreAPI/include Sources/NP2Core/include Sources/NP2Core98/include"
+SCAN_DIRS="Sources/NP2Core/ymfm Sources/NP2Core/port Sources/NP2CoreAPI/include Sources/NP2Core/include Sources/NP2Core98/include"
 scan=""
 for dir in $SCAN_DIRS; do
 	if [ -d "$NP2A_ROOT/$dir" ]; then
@@ -172,6 +172,7 @@ require_quote_in() {
 if [ ! -f "$NOTICES" ]; then
 	fail "THIRD-PARTY-NOTICES.md is missing"
 else
+	require_quote_in "$NP2A_YMFM" LICENSE UTF-8
 	require_quote LICENSES/LICENSE.TXT
 	require_quote LICENSE
 	compiles '^i386c/' && require_quote LICENSES/LICENSE-I386C.TXT
@@ -196,7 +197,13 @@ else
 	fi
 fi
 
-# fmgen (compiled by default; NP2A_FMGEN=0 builds leave it out): its readme
+cmp -s "$NP2A_YMFM/LICENSE" "$NP2A_ROOT/Notices/ymfm-fix.txt" || fail "Notices/ymfm-fix.txt differs from ymfm-fix LICENSE"
+grep -qF "Vendor/ymfm-fix" "$NOTICES" || fail "missing ymfm-fix attribution"
+for f in fmgen_fmgen.cpp fmgen_psg.cpp; do
+	grep -qF "$f" "$NP2A_ROOT/Notices/fmgen/NP2A.txt" || fail "missing fmgen change notice for $f"
+done
+
+# fmgen (opt in with NP2A_FMGEN=1): its readme
 # must ship unmodified, with NP2kai's notes on its changes.
 if [ -n "$(np2a_list FMGEN-SOURCES)" ]; then
 	for f in fmgen_readme.txt fmgen_readme_kai.txt fmgen_readme_np21w.txt; do
@@ -246,7 +253,20 @@ while IFS= read -r obj; do
 	while IFS='|' read -r sym where; do
 		grep -qxF -- "$sym" "$TMP/defined" && fail "${obj#"$NP2A_ROOT"/} defines $sym (from $where)"
 	done < "$TMP/signatures"
-	if grep -q '^__ZN2FM' "$TMP/defined"; then fm="with fmgen"; else fm="without fmgen"; fi
+	for sym in _np2_ymfm_create _np2_ymfm_render _YMF262Init; do
+		grep -qxF "$sym" "$TMP/defined" || fail "$obj lacks $sym"
+	done
+	if grep -qxF _np2a_built_without_fmgen "$TMP/defined"; then
+		fm="without fmgen"
+		if grep -qE '^(__ZNK?2FM|_OPNA_(Construct|Mix|DataLoad)$)' "$TMP/defined"; then
+			fail "$obj disables fmgen but links its code"
+		fi
+	elif grep -qxF _OPNA_Construct "$TMP/defined" && grep -qxF _OPNA_Mix "$TMP/defined"; then
+		fm="with fmgen"
+	else
+		fail "$obj has neither fmgen nor the np2a_built_without_fmgen marker"
+		fm="fmgen unknown"
+	fi
 	# Sound Blaster 16 code: CT1741 DSP, CT1745 mixer, SB16 board.
 	grep -iE '^_(ct174[15]|boardsb16|g_sb16)' "$TMP/defined" > "$TMP/sb16" || true
 	if grep -qxF _np2a_built_without_sb16 "$TMP/defined"; then
@@ -260,7 +280,7 @@ while IFS= read -r obj; do
 		fail "${obj#"$NP2A_ROOT"/} has neither the SB16 code nor the np2a_built_without_sb16 marker"
 		sb="SB16 unknown"
 	fi
-	echo "symbols: ${obj#"$NP2A_ROOT"/} ($fm, $sb)"
+	echo "symbols: ${obj#"$NP2A_ROOT"/} (ymfm-fix, $fm, $sb)"
 done < "$TMP/objects"
 [ "$nobj" -gt 0 ] || echo "symbols: no NP2Core.o or NP2Core98.o under .build; build first to check symbols"
 

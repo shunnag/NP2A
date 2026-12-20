@@ -5,3 +5,7 @@
 [submodule "Vendor/NeiroKit"]
 	path = Vendor/NeiroKit
 	url = https://github.com/shunnag/NeiroKit.git
+[submodule "Vendor/ymfm-fix"]
+	path = Vendor/ymfm-fix
+	url = https://github.com/madscient/ymfm-fix.git
+	branch = main

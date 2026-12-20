@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Compare NP2A b92eedf and both current Release builds on the PC-9801-86.
+
+Uses the local Git history, including the two old submodule commits.
+Writes tab-separated timings to stdout, diagnostic messages to stderr.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import csv
+import os
+from pathlib import Path
+import random
+import runpy
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+
+SOUND = runpy.run_path(str(Path(__file__).resolve().with_name("benchmark-sound")))
+BENCH = SOUND["BENCH"]
+ROOT = BENCH["ROOT"]
+RATES = (11025, 22050, 44100, 48000, 88200, 96000)
+BASE = "b92eedf5c809474f81948e053d84505b9735e4a4"
+# Build, optional USEFMGEN override, expected USEFMGEN (absent in the standard build).
+CASES = {
+    "old-internal": ("old", "false", False),
+    "old-default-fmgen": ("old", None, True),
+    "ymfm-fix": ("standard", None, None),
+    "optional-ymfm": ("optional", None, False),
+    "optional-fmgen": ("optional", "true", True),
+}
+
+
+def extract(source, revision, destination, *paths):
+    archive = destination.with_suffix(".tar")
+    destination.mkdir(parents=True)
+    try:
+        subprocess.run(["git", "archive", "-o", archive, revision, "--", *paths], cwd=source, check=True)
+    except subprocess.CalledProcessError:
+        sys.exit(f"Need {revision} in the local history of {source}. Check the clone depth.")
+    subprocess.run(["tar", "-xf", archive, "-C", destination], check=True)
+    archive.unlink()
+
+
+def build(project):
+    if project.name == "old":
+        extract(ROOT, BASE, project, "Sources", "Package.swift", "Tests/NP2KitTests")
+        for name in ("Vendor/NP2kai", "Vendor/NeiroKit"):
+            rev = subprocess.check_output(["git", "rev-parse", f"{BASE}:{name}"], cwd=ROOT, text=True)
+            extract(ROOT / name, rev.strip(), project / name)
+    else:
+        for name in ("Sources", "Tests/NP2KitTests"):
+            shutil.copytree(ROOT / name, project / name, symlinks=True)
+        (project / "Vendor").symlink_to(ROOT / "Vendor")
+        shutil.copy2(ROOT / "Package.swift", project)
+    os.environ["NP2A_FMGEN"] = "0" if project.name == "standard" else "1"
+    # The old core's internal state layout differs. Use the same public API
+    # driver in all three builds, with no private state inspection.
+    driver = project / "Bench"
+    driver.mkdir()
+    shutil.copy2(BENCH["TEST"] / "main.c", driver)
+    (driver / "unused.c").write_text("void probe_ia32(int n) {}\nvoid probe_i286(int n) {}\n")
+    return BENCH["compile_bench"](project, (project / "Package.swift").read_text())
+
+
+def measure(directory, binaries, args, output):
+    rng = random.Random(105)
+    order = list(CASES)
+    for core in ("pc9821", "pc9801"):
+        machine = directory / core
+        machine.mkdir()
+        header = "[NP2A]\n" if core == "pc9821" else "[NP2A.PC9801]\n"
+
+        def select(case):
+            build_name, setting, expected = CASES[case]
+            (machine / "np2a.ini").write_text(header if setting is None else header + f"USEFMGEN={setting}\n")
+            if expected is None:
+                os.environ.pop("NP2A_TEST_SYNTH", None)
+            else:
+                os.environ["NP2A_TEST_SYNTH"] = "fmgen" if expected else "ymfm-fix"
+            return binaries[build_name]
+
+        for scene in ("single", "square", "six", "mixed", "score"):
+            disk = directory / "fm.hdm"
+            disk.write_bytes(SOUND["scene_disk"](scene))
+            # Different engines can produce different PCM. Compare frame and
+            # sample counts, emulated time, display flags and video CRC first.
+            reference = None
+            audio = {}
+            for case in CASES:
+                data = subprocess.check_output([select(case), core, machine, disk, "run", "0", "650",
+                                                str(args.multiplier), str(args.rate)], timeout=120).split()
+                audio[case] = data[6::8]
+                guest = [v for i, v in enumerate(data) if i % 8 != 6]
+                if len(data) != 650 * 8 or (reference is not None and guest != reference):
+                    sys.exit(f"{core} {scene}: guest output changed with {case}")
+                reference = guest
+            if audio["ymfm-fix"] != audio["optional-ymfm"]:
+                sys.exit(f"{core} {scene}: ymfm-fix PCM depends on the presence of fmgen")
+            times = {case: [] for case in CASES}
+            counters = None
+            for _ in range(args.repeat):
+                rng.shuffle(order)
+                for case in order:
+                    elapsed, metrics = BENCH["run"](select(case), core, directory, "fm", "time", args.frames, args)
+                    if counters is not None and counters != metrics:
+                        sys.exit(f"{core} {scene}: sample count, time or guest progress changed with {case}")
+                    counters = metrics
+                    times[case].append(elapsed * 1000)
+            for case, samples in times.items():
+                output.writerow([core, args.multiplier, args.rate, scene, case, args.frames, *map(int, counters),
+                                 f"{statistics.median(samples):.6f}", *[f"{v:.6f}" for v in samples]])
+            sys.stdout.flush()
+            print(f"{args.rate} Hz {core} {scene} OK", file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repeat", type=int, default=7)
+    parser.add_argument("--frames", type=int, default=4800)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--rate", type=int, choices=RATES, default=44100,
+                       help="output rate in Hz (default 44100)")
+    group.add_argument("--all-rates", action="store_true",
+                       help="run every rate offered by NP2A with the same builds")
+    args = parser.parse_args()
+    if args.repeat < 1 or args.frames < 60:
+        parser.error("specify at least one repeat and 60 frames")
+    args.multiplier = 8
+    os.environ.update(NP2A_MIDI="1", NP2A_SB16="1")
+    subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True, stdout=sys.stderr)
+    with tempfile.TemporaryDirectory(prefix="np2a-defaults-") as path:
+        directory = Path(path)
+        binaries = {name: build(directory / name) for name in ("old", "standard", "optional")}
+        output = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
+        output.writerow(["core", "CPU_multiplier", "rate_Hz", "scene", "engine_build", "frames",
+                         "samples", "guest_ns", "guest_progress", "median_ms"] +
+                        [f"trial_{i+1}_ms" for i in range(args.repeat)])
+        rates = RATES if args.all_rates else (args.rate,)
+        for rate in rates:
+            # Start each rate with clean machine directories, just as in a single run.
+            work = directory / str(rate)
+            work.mkdir()
+            args.rate = rate
+            measure(work, binaries, args, output)
+
+
+if __name__ == "__main__":
+    main()

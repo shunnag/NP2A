@@ -30,6 +30,7 @@ typedef struct {
 
 typedef struct {
 	SINT32	*buffer;
+	SINT32	*first;		/* oldest queued frame */
 	SINT32	*ptr;
 	UINT	samples;
 	UINT	reserve;
@@ -46,10 +47,24 @@ static	SNDSTREAM	sndstream;
 static void streamreset(void) {
 
 	SNDCSEC_ENTER;
+	sndstream.first = sndstream.buffer;
 	sndstream.ptr = sndstream.buffer;
 	sndstream.remain = sndstream.samples + sndstream.reserve;
 	sndstream.cbreg = sndstream.cb;
 	SNDCSEC_LEAVE;
+}
+
+/* remain counts free frames on both sides of the queue. Compact only
+ * when the next contiguous write would exceed the physical end.
+ * Callers already hold the sound lock and bound count by remain. */
+static void streamspace(UINT count) {
+	size_t skipped = (size_t)(sndstream.first - sndstream.buffer) / 2;
+	if (skipped > sndstream.remain - count) {
+		size_t used = (size_t)(sndstream.ptr - sndstream.first);
+		memmove(sndstream.buffer, sndstream.first, used * sizeof(SINT32));
+		sndstream.first = sndstream.buffer;
+		sndstream.ptr = sndstream.buffer + used;
+	}
 }
 
 static void streamprepare(UINT samples) {
@@ -59,6 +74,7 @@ static void streamprepare(UINT samples) {
 
 	count = MIN(sndstream.remain, samples);
 	if (count) {
+		streamspace(count);
 		ZeroMemory(sndstream.ptr, count * 2 * sizeof(SINT32));
 		cb = sndstream.cb;
 		while(cb < sndstream.cbreg) {
@@ -146,6 +162,7 @@ static void streamfilewrite(UINT nSamples)
 		r = MIN(sndstream.remain, nCount);
 		if (r)
 		{
+			streamspace(r);
 			memcpy(sndstream.ptr, buf32, r * 2 * sizeof(buf32[0]));
 			sndstream.ptr += r * 2;
 			sndstream.remain -= r;
@@ -184,8 +201,9 @@ static void filltailsample(UINT nCount)
 	nCount = MIN(sndstream.remain, nCount);
 	if (nCount)
 	{
+		streamspace(nCount);
 		ptr = sndstream.ptr;
-		nOrgSize = (UINT)((ptr - sndstream.buffer) / 2);
+		nOrgSize = (UINT)((ptr - sndstream.first) / 2);
 		if (nOrgSize == 0)
 		{
 			nSampleL = 0;
@@ -412,6 +430,7 @@ const SINT32 *ret;
 			soundcfg.lastclock = CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK;
 			beep_eventreset();
 		}
+		ret = sndstream.first;
 	}
 	else {
 		locks--;
@@ -421,20 +440,14 @@ const SINT32 *ret;
 
 void sound_pcmunlock(const SINT32 *hdl) {
 
-	int		leng;
-
 	if (hdl) {
-		leng = sndstream.reserve - sndstream.remain;
-		if (leng > 0) {
-			//CopyMemory(sndstream.buffer,
-			//			sndstream.buffer + (sndstream.samples * 2),
-			//									(sndstream.samples * 2));
-			CopyMemory(sndstream.buffer,
-						sndstream.buffer + (sndstream.samples * 2),
-												leng * 2 * sizeof(SINT32));
+		if (sndstream.remain < sndstream.reserve) {
+			/* Keep the surplus in place for the next lock. */
+			sndstream.first += sndstream.samples * 2;
+		} else {
+			sndstream.first = sndstream.buffer;
+			sndstream.ptr = sndstream.buffer;
 		}
-		sndstream.ptr = sndstream.buffer + (leng * 2);
-//		sndstream.remain = sndstream.samples + sndstream.reserve - leng;
 		sndstream.remain += sndstream.samples;
 		SNDCSEC_LEAVE;
 		locks--;

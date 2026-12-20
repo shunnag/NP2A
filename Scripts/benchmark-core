@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+"""Compare two temporary Release builds, with and without the -perf- patches.
+
+Requires Xcode and Python 3.9+. Generates its own boot disks without
+downloads or an installed app. Only temporary builds expose the probe.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import statistics
+import struct
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TEST = ROOT / "Tests/CoreBench"
+CASES = {
+    "alu": "ALU", "alu8": "ALU8", "data": "DATA", "hma": "HMA", "copy": "COPY",
+    "text": "TEXT",
+    "scan": "SCAN", "compare": "COMPARE", "strings": "STRINGS", "reverse": "REVERSE",
+    "overlap": "OVERLAP", "stack": "STACK", "ip-wrap": "IP_WRAP", "step": "STEP",
+    "scroll": "GRAPHICS FULL SCROLL", "readback": "GRAPHICS READBACK", "irq": "TIMER",
+    "planes": "GRAPHICS PLANAR", "full": "GRAPHICS FULL PLANAR",
+    "tiles": "GRAPHICS GRCG", "sparse": "GRAPHICS SPARSE",
+    "scatter": "GRAPHICS FULL SCATTER", "stripes": "GRAPHICS FULL STRIPES",
+    "overlay": "GRAPHICS FULL OVERLAY",
+    "mixed": "GRAPHICS FM MIX", "retrace": "RETRACE", "pg-retrace": "PM PAGING RETRACE",
+    "idle": "IDLE", "fm": "FM IDLE", "floppy": "DISK", "x87": "PM X87",
+    "pm-alu": "PM ALU", "pm-data": "PM DATA", "pm-copy": "PM COPY",
+    "pm-high": "PM COPY HIGH", "pm-span": "PM SPAN", "pm-cs": "PM CS_LIMIT",
+    "pm-scan": "PM SCAN", "pm-compare": "PM COMPARE",
+    "pg-alu": "PM PAGING ALU", "pg-data": "PM PAGING DATA", "pg-copy": "PM PAGING COPY",
+    "pm-limit": "PM LIMIT", "pg-fault": "PM PAGING FAULT", "pg-code": "PM PAGING REWRITE",
+    "pg-alias": "PM PAGING ALIAS", "pg-remap": "PM PAGING REMAP",
+    "pg-high": "PM PAGING COPY HIGH", "pg-wp": "PM PAGING FAULT WP",
+    "pg-user-w": "PM PAGING FAULT USER", "pg-user-r": "PM PAGING FAULT USER READ_FAULT",
+    "pg-scan": "PM PAGING SCAN", "pg-compare": "PM PAGING COMPARE",
+    "pg-user-s": "PM PAGING FAULT USER SCAN", "pg-user-c": "PM PAGING FAULT USER COMPARE",
+    "boundary": "BOUNDARY", "rmw": "GRAPHICS FULL RMW",
+    "egc": "GRAPHICS EGC", "palette": "GRAPHICS FULL PALETTE",
+    "packed": "GRAPHICS FULL PACKED", "vram32": "GRAPHICS FULL VRAM32",
+    "real32": "REAL32", "cpu-check": "",
+}
+# The two additional trap cases require the independent 0025 fix. Both
+# NP2A builds include it. Pristine upstream builds can run CASES alone.
+REARM = {"step-popf": "STEP REARM_TF", "step-iret": "STEP REARM_TF STEP_IRET"}
+NP2A_CASES = {**CASES, **REARM}
+# The additional disk requires a GRCG and two 16-colour VRAM pages.
+# It can be requested independently of the standard benchmark workloads.
+DIAGNOSTICS = {"cpu-check": "", "video-check": "VIDEO_CHECK"}
+# A complete program with the guest's original GDC polling and key changes.
+EXTRA_CASES = {"score"}
+CHECK_ONLY = {"floppy", "irq", "real32", "pm-span", "pm-limit", "pm-cs", "pg-fault", "pg-wp",
+              "pg-code", "pg-alias", "pg-remap", "pg-user-w", "pg-user-r", "pg-user-s", "pg-user-c",
+              "ip-wrap", "step", "boundary", "rmw", "egc", "palette", "hdd", "scsi", *DIAGNOSTICS, *REARM}
+IA32_ONLY = {name for name in CASES if CASES[name].startswith("PM ")} | {"packed", "real32", "vram32"}
+CORES = ("pc9821", "pc9801", "v30")
+STRESS_GROUPS = {"pc9821": 17, "pc9801": 11, "v30": 9}
+# Optional, user-supplied PC-98 images. The keyboard script, frame
+# counts and text RAM checks are specific to these two releases.
+SYSTEMS = {
+    "freedos": "4798d73fc51071e651b853ab30d5b9690db99c7964f546af4907d5f78af3ee38",
+    "elks": "9b4c68e2d6be6596e4f179a33c4932c82b853ee87c9181bf50a4bb697f791ba4",
+    "freedos_hdi": "8d39154cc1db153d2b8e856994da2cec343a8c647dd9364ae0ba8d0fd20511cf",
+}
+SYSTEM_FRAMES = {"freedos": 2200, "elks": 2200, "hdd": 2100, "scsi": 2100}
+
+
+def disk_hash(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for block in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def boot_image(name, *, opna=None):
+    # Use Clang's integrated assembler. Extract .text from ELF32 without
+    # depending on GNU binutils, which Xcode does not ship.
+    if name == "score":
+        return assemble(TEST / "sound-check.S", ["-DREPEAT_SCORE"])
+    definitions = DIAGNOSTICS[name] if name in DIAGNOSTICS else NP2A_CASES[name]
+    flags = ["-D" + option for option in definitions.split()]
+    if opna:
+        if name != "fm":
+            raise ValueError("the extended register table needs the FM boot sector")
+        flags.append(f"-DOPNA_WRITES={len(opna)}")
+    source = TEST / ("cpu-check.S" if name in DIAGNOSTICS else "boot.S")
+    return assemble(source, flags, opna)
+
+
+def assemble(source, flags=(), opna=None):
+    obj = subprocess.check_output(["xcrun", "clang", "-target", "i386-none-elf", *flags,
+                                   "-c", source, "-o", "-"])
+    if obj[:6] != b"\x7fELF\x01\x01":
+        raise ValueError("expected a little-endian ELF32 object")
+    table = struct.unpack_from("<I", obj, 32)[0]
+    size, count, strings = struct.unpack_from("<HHH", obj, 46)
+    headers = [struct.unpack_from("<10I", obj, table + i * size) for i in range(count)]
+
+    def section(header):
+        return obj[header[4]:header[4] + header[5]]
+
+    names = section(headers[strings])
+    sections = {names[h[0]:].split(b"\0", 1)[0]: section(h) for h in headers}
+    code = sections[b".text"]
+    if opna:
+        if len(code) != 0x80:
+            raise ValueError("OPNA register table moved")
+        for reg, data in opna:
+            code += struct.pack("<HBB", 0x18c if reg >= 0x100 else 0x188, reg & 255, data)
+    if any(s.startswith(b".rel") for s in sections) or not 0 < len(code) <= 1024:
+        raise ValueError(f"{source.name}: boot sector has relocations or an invalid size")
+    return code.ljust(77 * 2 * 8 * 1024, b"\0")
+
+
+def make_disk(name, directory):
+    (directory / (name + ".hdm")).write_bytes(boot_image(name))
+
+
+def prepare_project(project, reference, *, sound_reference=False, baseline_through=0):
+    """Recreate the normal target list, including fixes shared by both builds."""
+    project.mkdir()
+    (project / "Vendor").symlink_to(ROOT / "Vendor")
+    shutil.copytree(ROOT / "Sources", project / "Sources", symlinks=True)
+    shutil.copytree(ROOT / "Tests/NP2KitTests", project / "Tests/NP2KitTests")
+    manifest = (ROOT / "Package.swift").read_text()
+    if reference or sound_reference:
+        # Regenerate even files touched by both a fix and an optimisation.
+        dest = project / "Patches/NP2kai"
+        dest.mkdir(parents=True)
+        sources = set()
+        patches = list((ROOT / "Patches/NP2kai").glob("*.patch"))
+        if not any("-perf-" in patch.name for patch in patches):
+            raise ValueError("no performance patches found")
+        if sound_reference and not any(p.name == "0028-fmgen-quiet.patch" for p in patches):
+            raise ValueError("missing optional fmgen optimisation")
+        for patch in patches:
+            if ((reference and "-perf-" in patch.name and int(patch.name[:4]) > baseline_through) or
+                    (sound_reference and patch.name == "0028-fmgen-quiet.patch")):
+                continue
+            shutil.copy2(patch, dest)
+            sources.update(line[6:].decode() for line in patch.read_bytes().splitlines()
+                           if line.startswith(b"+++ b/"))
+        begin = manifest.index("let patchedSources: Set<String> = [")
+        end = manifest.index("]", begin)
+        entries = "".join(f'    "{s}",\n' for s in sorted(sources))
+        manifest = manifest[:manifest.index("\n", begin) + 1] + entries + manifest[end:]
+        if sound_reference:
+            # Same CPU, clocks, resampler, mixer and OPL3 key semantics.
+            # Only bypass level tables, silent clocks and SIMD.
+            needle = "let defines = coreDefines +"
+            if manifest.count(needle) != 1:
+                raise ValueError("cannot select the reference sound path")
+            manifest = manifest.replace(needle, needle + ' ["NP2_YMFM_REFERENCE", "NP2_YMFM_SCALAR"] +')
+        (project / "Package.swift").write_text(manifest)
+        shutil.copytree(ROOT / "Patches/ymfm-fix", project / "Patches/ymfm-fix")
+        shutil.copytree(ROOT / "Scripts/lib", project / "Scripts/lib")
+        shutil.copy2(ROOT / "Scripts/patch-upstream", project / "Scripts")
+        subprocess.run(["Scripts/patch-upstream"], cwd=project, check=True, stdout=subprocess.DEVNULL)
+    return manifest
+
+
+def build(project, reference, address_sanitizer, harness=TEST, *, sound_reference=False,
+          baseline_through=0):
+    manifest = prepare_project(project, reference, sound_reference=sound_reference,
+                               baseline_through=baseline_through)
+    # No changes to the real package manifest or the two exported core tables.
+    (project / "Bench").mkdir()
+    shutil.copy2(harness / "main.c", project / "Bench")
+    shutil.copy2(harness / "inspect.c", project / "Sources/NP2Core/port")
+    return compile_bench(project, manifest, address_sanitizer)
+
+
+def compile_bench(project, manifest, address_sanitizer=False):
+    """Compile a driver in a temporary NP2A package with its own dependencies."""
+    manifest += """
+package.products.append(.executable(name: "core-bench", targets: ["CoreBench"]))
+package.targets.append(.executableTarget(
+    name: "CoreBench", dependencies: ["NP2Core", "NP2Core98"], path: "Bench",
+    cSettings: [.headerSearchPath("../Sources/NP2CoreAPI/include")],
+    linkerSettings: [.linkedLibrary("z")]))
+"""
+    (project / "Package.swift").write_text(manifest)
+    command = ["swift", "build", "-c", "release", "--product", "core-bench"]
+    if address_sanitizer:
+        command += ["--sanitize", "address"]
+    result = subprocess.run(command, cwd=project, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode:
+        raise SystemExit(result.stdout.decode(errors="replace"))
+    location = subprocess.check_output(command + ["--show-bin-path"], cwd=project, text=True)
+    return Path(location.strip()) / "core-bench"
+
+
+def run(binary, core, directory, name, mode, frames, options, state=None):
+    warm = boot_frames(options) if mode == "time" and name not in SYSTEM_FRAMES else 0
+    hard_disk = name in ("hdd", "scsi")
+    disk = directory / (name + (".hdi" if hard_disk else ".hdm"))
+    if hard_disk:
+        # Give each run a fresh writable copy, including the reference.
+        shutil.copyfile(options.systems[name], disk)
+    args = [binary, "pc9801" if core == "v30" else core, directory / core, disk, mode, str(warm), str(frames),
+            str(options.multiplier), str(options.rate)]
+    if state is not None:
+        args.append(state)
+    try:
+        result = subprocess.check_output(args, cwd=directory if mode == "stress" else None, timeout=180)
+    except subprocess.SubprocessError as error:
+        raise SystemExit(f"{core} {name} {mode} ({binary.parent}): {error}") from error
+    if mode == "time":
+        seconds, *counters = result.split()
+        return float(seconds), counters
+    lines = result.splitlines()
+    expected = frames * STRESS_GROUPS[core] if mode == "stress" else frames + 1
+    if len(lines) != expected:
+        raise SystemExit(f"{core} {name}: expected {expected} records, got {len(lines)}")
+    if mode != "stress" and core != "pc9821":
+        if int(lines[-2].split()[-1]) != int(core == "v30"):
+            raise SystemExit(f"{core} {name}: wrong CPU selected after reset")
+    if hard_disk:
+        written = disk_hash(disk)
+        if written == SYSTEMS["freedos_hdi"]:
+            raise SystemExit(f"{core} {name}: guest did not write the disk")
+        lines[-1] += b" disk " + written.encode()
+        disk.unlink()
+    return lines
+
+
+def verify(binaries, core, directory, name, mode, frames, options):
+    def compare(a, b, stage):
+        for index, (before, after) in enumerate(zip(a, b), 1):
+            if before != after:
+                raise SystemExit(f"{core} {name} {stage} record {index} differs\n"
+                                 f"before  {before.decode()}\nafter   {after.decode()}")
+
+    restore = mode == "save"
+    states = [directory / f"{i}.np2s" if restore else None for i in range(2)]
+    results = [run(exe, core, directory, name, mode, frames, options, path)
+               for exe, path in zip(binaries, states)]
+    compare(*results, mode)
+    if name in DIAGNOSTICS:
+        # The timed driver reports the final diagnostic word directly.
+        # Check its value independently of agreement between the cores.
+        for exe in binaries:
+            _, counters = run(exe, core, directory, name, "time", 1, options)
+            if int(counters[-1]) != (0x987a if core == "v30" else 0x9879):
+                raise SystemExit(f"{core} {name}: wrong PUSH SP result or diagnostic failure")
+    if restore:
+        # Load each writer's file in both readers. Save files contain host
+        # pointers and padding. Compare resumed execution, not file bytes.
+        for state in states:
+            resumed = [run(exe, core, directory, name, "resume", 48, options, state) for exe in binaries]
+            compare(*resumed, "resume")
+            state.unlink()
+
+
+def boot_frames(options):
+    # The BIOS tests memory before entering the boot sector. Allow time
+    # for slower virtual CPUs, even with a very short timed interval.
+    return max(480, 240 + 1920 // options.multiplier)
+
+
+def timing_report(frames, milliseconds, show_samples):
+    a, b = (statistics.median(v) for v in milliseconds)
+    result = f"{frames:7} {a:10.2f} {b:10.2f} {a/b:7.3f}x"
+    if show_samples:
+        result += " | " + " ".join(f"{x:.6f}/{y:.6f}" for x, y in zip(*milliseconds))
+    return result
+
+
+def measure(binaries, core, directory, name, options, *, frames=None):
+    values = [[], []]
+    expected = None
+    scale = {"idle": 100, "fm": 20, "scatter": 6, "stripes": 3, "overlay": 3,
+             "scan": 6, "compare": 6,
+             "pg-scan": 3, "pg-compare": 3, "pm-scan": 3, "pm-compare": 3, "strings": 3,
+             "copy": 3, "reverse": 3, "overlap": 3, "pg-copy": 3, "pm-copy": 3,
+             "pg-high": 3, "pm-high": 3}
+    if frames is None:
+        frames = SYSTEM_FRAMES.get(name, options.frames * scale.get(name, 1))
+    for trial in range(options.repeat):
+        for i in ((0, 1) if trial % 2 == 0 else (1, 0)):
+            seconds, counters = run(binaries[i], core, directory, name, "time", frames, options)
+            if expected is not None and counters != expected:
+                raise SystemExit(f"{core} {name}: sample count, emulated time or guest progress changed")
+            expected = counters
+            values[i].append(seconds * 1000)
+    return timing_report(frames, values, options.show_samples)
+
+
+def compare_suite(binaries, directory, options):
+    cases = list(options.systems or dict.fromkeys(options.cases or NP2A_CASES))
+    for name in cases:
+        if name in ("freedos", "elks"):
+            shutil.copyfile(options.systems[name], directory / (name + ".hdm"))
+        elif name in NP2A_CASES or name in DIAGNOSTICS or name in EXTRA_CASES:
+            make_disk(name, directory)
+    print("core     test         parity  frames  before_ms   after_ms    speed", flush=True)
+    for core in dict.fromkeys(options.cores or CORES):
+        base = directory / core
+        base.mkdir()
+        ini = ["[NP2A]" if core == "pc9821" else "[NP2A.PC9801]"]
+        if core == "v30":
+            ini.append("DIPswtch=3e e3 fb")
+        if options.video_waits:
+            ini += ["VRAMwait=04 01 06 01 08 01", "DispSync=true", "Real_Pal=true",
+                    "RPal_tim=40", "skipline=true", "skplight=100", "LCD_MODE=1"]
+        (base / "np2a.ini").write_text("\n".join(ini) + "\n")
+        if not options.systems and options.stress and core in STRESS_GROUPS:
+            verify(binaries, core, directory, "internal", "stress", options.stress, options)
+            groups = STRESS_GROUPS[core]
+            print(f"{core:8} stress       OK ({groups} groups of {options.stress})", flush=True)
+        for name in cases:
+            if name in IA32_ONLY and core != "pc9821":
+                continue
+            mode = "save" if name in {"mixed", "pg-copy"} else "check"
+            frames = SYSTEM_FRAMES.get(name, boot_frames(options) + max(80, 640 // options.multiplier))
+            verify(binaries, core, directory, name, mode, frames, options)
+            timings = ""
+            if options.repeat and name not in CHECK_ONLY:
+                timings = measure(binaries, core, directory, name, options)
+            print(f"{core:8} {name:12} OK   {timings}".rstrip(), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core", dest="cores", action="append", choices=CORES)
+    parser.add_argument("--case", dest="cases", action="append",
+                        choices=sorted(NP2A_CASES.keys() | DIAGNOSTICS.keys() | EXTRA_CASES))
+    parser.add_argument("--baseline-through", type=int, default=0, metavar="N",
+                        help="keep performance patches through N in the reference build (default none)")
+    out = parser.add_mutually_exclusive_group()
+    out.add_argument("--write-disk", type=Path, metavar="HDM",
+                     help="write one synthetic --case as a bootable floppy and exit")
+    out.add_argument("--write-video-check", type=Path, metavar="HDM",
+                     help="write a bootable 16-colour PC-98 GRCG and VRAM diagnostic and exit")
+    out.add_argument("--write-cpu-check", type=Path, metavar="HDM",
+                     help="write a bootable PC-98 CPU and memory diagnostic disk and exit")
+    parser.add_argument("--freedos", type=Path, metavar="IMG", help="run the FreeDOS(98) 20220123 2HD test")
+    parser.add_argument("--elks", type=Path, metavar="IMG", help="run the ELKS 0.9.2 fd1232-pc98 boot test")
+    parser.add_argument("--freedos-hdi", type=Path, metavar="HDI",
+                        help="check IDE, SASI and SCSI writes on copies of FreeDOS(98) 20220123 250 MB")
+    parser.add_argument("--repeat", type=int, default=3, help="alternating timed pairs, 0 checks only")
+    parser.add_argument("--show-samples", action="store_true",
+                        help="append all measured before_ms/after_ms pairs in trial order")
+    parser.add_argument("--frames", type=int, default=1200, help="base frames per timed run")
+    parser.add_argument("--stress", type=int, default=2000, help="randomised cases per group")
+    parser.add_argument("--asan", action="store_true", help="use AddressSanitizer and skip timing")
+    parser.add_argument("--video-waits", action="store_true",
+                        help="vary VRAM waits during retrace and enable raster palette, scanlines and LCD")
+    parser.add_argument("--multiplier", type=int, default=8, choices=range(1, 101), metavar="N")
+    parser.add_argument("--rate", type=int, default=44100, choices=(11025, 22050, 44100, 48000, 88200, 96000))
+    options = parser.parse_args()
+    output = options.write_disk or options.write_cpu_check or options.write_video_check
+    if output is not None:
+        if options.write_disk:
+            if len(options.cases or []) != 1 or options.freedos or options.elks or options.freedos_hdi:
+                parser.error("--write-disk requires one --case and no system disks")
+            name = options.cases[0]
+        else:
+            name = "video-check" if options.write_video_check else "cpu-check"
+        disk = boot_image(name)
+        try:
+            with output.open("xb") as file:
+                file.write(disk)
+        except OSError as error:
+            parser.error(str(error))
+        return
+    if options.asan:
+        options.repeat = 0
+    if options.frames < 1 or options.repeat < 0 or options.stress < 0:
+        parser.error("invalid repetition count")
+    if options.baseline_through < 0 or not any(
+            int(p.name[:4]) > options.baseline_through
+            for p in (ROOT / "Patches/NP2kai").glob("*-perf-*.patch")):
+        parser.error("--baseline-through must leave at least one performance patch to compare")
+    options.systems = {}
+    for name, expected in SYSTEMS.items():
+        path = getattr(options, name)
+        if path is None:
+            continue
+        if options.cases:
+            parser.error("run system disk and --case tests separately")
+        size = 262168576 if name == "freedos_hdi" else 77 * 2 * 8 * 1024
+        if not path.is_file() or path.stat().st_size != size or disk_hash(path) != expected:
+            parser.error(f"--{name.replace('_', '-')} expects the image listed in Docs/en/performance.md")
+        for case in (("hdd", "scsi") if name == "freedos_hdi" else (name,)):
+            options.systems[case] = path
+    if options.cores and all(c != "pc9821" for c in options.cores) and options.cases:
+        if all(name in IA32_ONLY for name in options.cases):
+            parser.error("these workloads require pc9821")
+    subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory(prefix="np2a-bench-") as temp:
+        directory = Path(temp)
+        print("Building reference and optimised cores in temporary directories", flush=True)
+        if options.baseline_through:
+            print(f"Reference includes performance patches through {options.baseline_through:04d}", flush=True)
+        binaries = [build(directory / name, name == "before", options.asan,
+                          baseline_through=options.baseline_through) for name in ("before", "after")]
+        compare_suite(binaries, directory, options)
+
+
+if __name__ == "__main__":
+    main()

@@ -159,7 +159,7 @@ dup="$(cut -f1,2 "$TMP/windows" | LC_ALL=C uniq -d)"
 # expanded through those #defines. It fails (exit 3) on a condition it cannot
 # evaluate: one with a name that is neither a define of Package.swift nor
 # #defined in the file, or with anything but those operators.
-for n in DEFINES IA32-DEFINES SB16-DEFINES MIDI-DEFINES NOFMGEN-DEFINES; do np2a_list "$n"; done \
+for n in DEFINES IA32-DEFINES SB16-DEFINES MIDI-DEFINES FMGEN-DEFINES; do np2a_list "$n"; done \
 	| sed 's/=.*//' | LC_ALL=C sort -u > "$TMP/known-defines"
 for config in $NP2A_CONFIGS; do
 	{ np2a_defines "$config"; np2a_list MIDI-DEFINES; } | sed 's/=.*//' | LC_ALL=C sort -u > "$TMP/defines.$config"

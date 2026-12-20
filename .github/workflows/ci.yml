@@ -21,6 +21,11 @@ name: CI
 #   workflow_dispatch:
 on:
   workflow_dispatch:
+    inputs:
+      hardware_vectors:
+        description: Compare recorded CPU results (downloads about 416 MiB)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,7 +42,7 @@ jobs:
       # xcode-select may point at the Command Line Tools on the runners.
       DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
     steps:
-      - name: Check out (with Vendor/NP2kai and Vendor/NeiroKit, not their nested submodules)
+      - name: Check out the three dependencies without nested submodules
         uses: actions/checkout@v7
         with:
           submodules: true
@@ -50,6 +55,24 @@ jobs:
 
       - name: Scripts/patch-upstream --check (the patched copies are upstream's files plus Patches/NP2kai)
         run: Scripts/patch-upstream --check
+
+      - name: Verify the standalone performance patch applies and reverses
+        run: Scripts/export-core-patch > "$RUNNER_TEMP/NP2kai-performance.patch"
+
+      - name: Exercise the exported patch on upstream Libretro in both pixel formats
+        run: |
+          Scripts/test-core-patch --patch-dir "$RUNNER_TEMP" \
+            --case hma --case stack --case pg-data --case pg-retrace \
+            --case scatter --case stripes --case overlay --case score
+
+      - name: Export both standalone sound patches and compare the synthesizers
+        run: |
+          Scripts/export-sound-patch > "$RUNNER_TEMP/NP2kai-ymfm-fix.patch"
+          Scripts/export-sound-patch --fmgen-optimisation > "$RUNNER_TEMP/NP2kai-ymfm-fix-fmgen.patch"
+          Scripts/test-ymfm
+          Scripts/test-ymfm --candidate HEAD --stress
+          Scripts/test-fmgen
+          Scripts/benchmark-sound --write-demo "$RUNNER_TEMP/PC98-SOUND-CHECK.hdm"
 
       - name: Scripts/check-upstream-sources
         run: Scripts/check-upstream-sources
@@ -75,8 +98,38 @@ jobs:
       - name: Scripts/check-licenses (incl. the built cores' symbols)
         run: Scripts/check-licenses
 
-      - name: swift test
-        run: swift test
+      - name: Check the optional fmgen build and save both engines on both machines
+        env:
+          NP2A_FMGEN: "1"
+        run: |
+          scratch=$(mktemp -d "$RUNNER_TEMP/np2a-fmgen.XXXXXXXX")
+          trap 'rm -rf "$scratch"' EXIT
+          state=$(mktemp -d "$RUNNER_TEMP/np2a-states.XXXXXXXX")
+          echo "NP2A_TEST_FMGEN_STATE=$state" >> "$GITHUB_ENV"
+          NP2A_TEST_FMGEN_STATE="$state" \
+            swift test --scratch-path "$scratch" --filter 'YMFMTests|AudioRateTests|StateSaveSoundTests|BoardOptionsTests'
+
+      - name: Run the default build tests including the fmgen state check
+        run: |
+          trap 'rm -rf "$NP2A_TEST_FMGEN_STATE"' EXIT
+          swift test
+
+      - name: Compare the Release cores with and without optimisations
+        run: Scripts/benchmark-core --repeat 0 --stress 12800
+
+      - name: Compare FM and SSG output before and after each engine’s optimisations
+        run: Scripts/benchmark-sound
+
+      - name: Compare both builds with the pinned CPU recordings
+        if: inputs.hardware_vectors
+        run: |
+          scratch=$(mktemp -d "$RUNNER_TEMP/np2a-vectors.XXXXXXXX")
+          trap 'rm -rf "$scratch"' EXIT
+          Scripts/test-core-vectors --download --data "$scratch/data" --report "$scratch/results.tsv"
+          diff -u Docs/core-vectors.tsv "$scratch/results.tsv"
+
+      - name: Vendor/ymfm-fix is pristine
+        run: test -z "$(git -C Vendor/ymfm-fix status --porcelain)"
 
       - name: Vendor/NP2kai is pristine
         run: test -z "$(git -C Vendor/NP2kai status --porcelain)"
@@ -93,11 +146,11 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
       NP2A_MIDI: "0"
     steps:
-      - name: Check out (with Vendor/NP2kai only)
+      - name: Check out without MIDI dependencies
         uses: actions/checkout@v7
 
-      - name: Vendor/NP2kai (not its nested submodules)
-        run: git submodule update --init Vendor/NP2kai
+      - name: Check out the core and sound chip sources
+        run: git submodule update --init Vendor/NP2kai Vendor/ymfm-fix
 
       - name: Scripts/patch-upstream --check (the patched copies are upstream's files plus Patches/NP2kai)
         run: Scripts/patch-upstream --check
@@ -122,6 +175,9 @@ jobs:
 
       - name: swift test
         run: swift test
+
+      - name: Vendor/ymfm-fix is pristine
+        run: test -z "$(git -C Vendor/ymfm-fix status --porcelain)"
 
       - name: Vendor/NP2kai is pristine
         run: test -z "$(git -C Vendor/NP2kai status --porcelain)"

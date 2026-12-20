@@ -620,7 +620,7 @@ func switchStress(options: Options, baseURL: URL, cycles: Int) -> Int32 {
           + (options.soundFont.map { "; SoundFont \($0)" } ?? ""))
     print("footprint at start: \(megabytes(initial))")
     let start = Date()
-    for cycle in 1...cycles {
+    func runCycle(_ cycle: Int) -> Int32 {
         for kind in CoreKind.allCases {
             let floppy = floppies[kind]!
             do {
@@ -666,6 +666,13 @@ func switchStress(options: Options, baseURL: URL, cycles: Int) -> Int32 {
                 return 1
             }
         }
+        return 0
+    }
+    for cycle in 1...cycles {
+        // This command has no application run loop. Drain temporary
+        // Foundation objects before measuring what the cores retained.
+        let status = autoreleasepool { runCycle(cycle) }
+        if status != 0 { return status }
         let now = footprint()
         peak = max(peak, now)
         if cycle == 1 {

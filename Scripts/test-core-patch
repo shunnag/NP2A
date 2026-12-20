@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Test the exported patch against pristine NP2kai on an Apple silicon Mac.
+
+Compare two upstream Libretro builds in both output formats, or use
+--sdl3 to run both SDL executables. Requires Xcode, make, Git and
+Python 3.9+. SDL builds also need CMake 3.19+, Ninja, SDL3 and SDL3_ttf.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = ROOT / "Vendor/NP2kai"
+BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+
+
+def run(args, cwd, **kwargs):
+    result = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
+    if result.returncode:
+        raise SystemExit(f"{cwd.name}: {args[0]} failed ({result.returncode})\n"
+                         + result.stdout[-4000:].decode(errors="replace"))
+    return result.stdout
+
+
+def extract(temp, name):
+    tree = temp / name
+    tree.mkdir()
+    run(["tar", "-xf", temp / "source.tar"], tree)
+    # Keep git apply local even when TMPDIR is in another checkout.
+    run(["git", "init", "-q"], tree)
+    if name == "after":
+        run(["git", "apply", "--whitespace=nowarn", temp / "performance.patch"], tree)
+    return tree
+
+
+def libretro_build(tree, revision, options):
+    print(f"Building Libretro {tree.name} patch", flush=True)
+    if options.sound_patch:
+        flags = [f"NP2KAI_YMFM_FIX_DIR={options.ymfm_dir.resolve()}", f"NP2KAI_FMGEN={int(options.fmgen)}"]
+    else:
+        flags = ["-f", tree.parent / "extra.mk", "CXX_VER=-std=gnu++17"]
+    run(["make", "-j8", "-f", "Makefile.libretro", *flags,
+         "platform=osx", "arch=arm64", "CC=clang", "CXX=clang++",
+         "NP2KAI_VERSION=standalone-test", "NP2KAI_HASH=" + revision[:7]], tree / "sdl")
+    return tree / "sdl/np2kai_libretro.dylib"
+
+
+def trace(temp, core, disk, setting, options, frames=0):
+    # Both upstream builds can save their own configuration and disk paths.
+    with tempfile.TemporaryDirectory(dir=temp) as path:
+        work = Path(path)
+        image = work / disk.name
+        shutil.copyfile(disk, image)
+        env = dict(os.environ, HOME=path, XDG_CONFIG_HOME=path)
+        engine_ini = ""
+        if options.sound_patch:
+            env["NP2A_TEST_SYNTH"] = "fmgen" if options.fmgen else "ymfm-fix"
+            engine_ini = "SNDboard = 04\nUSEFMGEN = " + ("true" if options.fmgen else "false") + "\n"
+        if disk.stem in {"fm", "mixed"}:
+            env["NP2A_TEST_TONE"] = "1"
+        if setting in BENCH["CORES"]:
+            ia32 = setting == "pc9821"
+            config = work / core.name
+            config.mkdir()
+            machine = "21" if ia32 else "II"
+            dip = "fb" if setting == "v30" else "7b"
+            (config / ("np21kai.cfg" if ia32 else "np2kai.cfg")).write_text(
+                f"[NekoProject{machine}kai]\nclk_mult = 8\nExMemory = 13\n"
+                f"s_NOWAIT = true\nSkpFrame = 1\nDIPswtch = 3e e3 {dip}\n{engine_ini}")
+            env.update(SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy", SDL_RENDER_DRIVER="software",
+                       NP2A_SDL_TRACE=str(work / "trace"), NP2A_SDL_FRAMES=str(frames))
+            command = [core, image]
+        else:
+            (work / "np2kai").mkdir()
+            if disk.stem == "mixer":
+                # Put the second OPNA at 088h, separate from the 86 at 188h.
+                (work / "np2kai/np2kai.cfg").write_text("[NekoProjectIIkai]\noptSPBRD = c1\n")
+                env["NP2A_TEST_MIXER"] = "1"
+            cirrus = "ON" if setting == "XRGB8888" else "OFF"
+            command = [temp / "frontend", core, work, image, cirrus]
+        try:
+            run(command, work, env=env, timeout=120)
+        except SystemExit as error:
+            raise SystemExit(f"{disk.stem} {setting}: {error}") from error
+        return (work / "trace").read_bytes().splitlines()
+
+
+def measure_sdl(temp, cores, name, setting, options):
+    # Only pccore_exec is timed. The final record must still agree,
+    # including guest progress, VRAM, selected CPU and remaining cycles.
+    frames = 1200
+    values = [[], []]
+    expected = None
+    for pair in range(options.repeat):
+        for i in ((0, 1) if pair % 2 == 0 else (1, 0)):
+            records = trace(temp, cores[i], temp / (name + ".hdm"), setting, options, frames)
+            if len(records) != 1:
+                raise SystemExit(f"{name} {setting}: incomplete timing")
+            elapsed, *state = records[0].split()
+            if int(elapsed) <= 0 or (expected is not None and state != expected):
+                raise SystemExit(f"{name} {setting}: timed execution differs")
+            expected = state
+            values[i].append(int(elapsed) / 1e6)
+    return " " + BENCH["timing_report"](frames, values, options.show_samples)
+
+
+def compare(temp, cores, name, setting, options):
+    sdl = setting in BENCH["CORES"]
+    before, after = [trace(temp, core, temp / (name + ".hdm"), setting, options) for core in cores]
+    # Libretro performs a setup call before returning its first frame.
+    if len(before) != (1150 if sdl else 1151) or len(after) != len(before):
+        raise SystemExit(f"{name} {setting}: incomplete trace")
+    for i, (a, b) in enumerate(zip(before, after), start=int(sdl)):
+        if a != b:
+            raise SystemExit(f"{name} {setting} frame {i} differs\n{a.decode()}\n{b.decode()}")
+    last = before[-1].split()
+    if setting in ("pc9801", "v30") and int(last[6]) != int(setting == "v30"):
+        raise SystemExit(f"{name} {setting}: wrong CPU selected")
+    if name in BENCH["DIAGNOSTICS"] and int(last[1 if sdl else 7], 16) != (0x987a if setting == "v30" else 0x9879):
+        raise SystemExit(f"{name} {setting}: wrong PUSH SP result or diagnostic failure")
+    if name == "score":
+        # The changing FM/SSG phrase publishes its note number in the
+        # low word. Its key mask varies, unlike the steady FM test.
+        notes = {int(row.split()[1 if sdl else 7], 16) & 0xffff for row in before[-200:]}
+        if len(notes) < 2 or min(notes) < 1 or max(notes) > 64:
+            raise SystemExit(f"{name} {setting}: playback did not advance normally")
+    timings = ""
+    if sdl and options.repeat and name not in BENCH["CHECK_ONLY"]:
+        timings = measure_sdl(temp, cores, name, setting, options)
+    print(f"{name:12} {setting:8} OK{timings}", flush=True)
+
+
+def sdl_tests(temp, trees, cases, options, fix):
+    for tree in trees:
+        print(f"Building SDL3 {tree.name} patch", flush=True)
+        flags = []
+        if options.sound_patch:
+            flags += [f"-DNP2KAI_YMFM_FIX_DIR={options.ymfm_dir.resolve()}",
+                      f"-DNP2KAI_FMGEN={'ON' if options.fmgen else 'OFF'}"]
+        if options.ubsan and tree.name == "after":
+            # The upstream reference has known alignment and signed shift
+            # diagnostics. Instrument the patched files in the new build.
+            stats = run(["git", "apply", "--numstat", temp / "performance.patch"], tree)
+            sources = [row.split("\t")[-1] for row in stats.decode().splitlines()]
+            flags.append("-DNP2A_UBSAN_SOURCES=" + ";".join(sources))
+        run(["cmake", "-S", ".", "-B", "build", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", *flags,
+             f"-DCMAKE_PROJECT_INCLUDE={ROOT}/Tests/CoreBench/sdl.cmake", "-DBUILD_WX=OFF",
+             "-DBUILD_X=OFF", "-DBUILD_SDL=ON", "-DUSE_SDL=3", "-DBUILD_I286=ON",
+             "-DUSE_NETWORK=OFF"], tree)
+        run(["cmake", "--build", "build", "-j8", "--target", "sdlnp2kai", "sdlnp21kai"], tree)
+    if options.repeat:
+        print("test         core     parity frames  before_ms   after_ms    speed", flush=True)
+    count = 0
+    # Run V30 last so that the other two comparisons use pristine sources.
+    for setting in ("pc9821", "pc9801", "v30"):
+        tests = [name for name in cases if setting == "pc9821" or name not in BENCH["IA32_ONLY"]]
+        if not tests:
+            continue
+        if setting == "v30":
+            # Stock NP2kai loses the V30 on reset. Only these comparisons
+            # need the standalone reset fix on both sides.
+            for tree in trees:
+                run(["git", "apply", "--whitespace=nowarn", fix], tree)
+                run(["cmake", "--build", "build", "-j8", "--target", "sdlnp2kai"], tree)
+        target = "sdlnp21kai" if setting == "pc9821" else "sdlnp2kai"
+        for name in tests:
+            compare(temp, [tree / "build" / target for tree in trees], name, setting, options)
+            count += 1
+    return count
+
+
+def libretro_tests(temp, trees, cases, revision, options):
+    # Both builds need C++17 and the two YMZ sources missing from
+    # Makefile.libretro at 5939e0c. Leave the upstream files untouched.
+    (temp / "extra.mk").write_text(
+        "SOURCES_C += ../sound/ymzadpcmc.c ../sound/ymzadpcmg.c\n"
+        "$(TARGET): $(OBJECTS)\n")
+    cores = [libretro_build(tree, revision, options) for tree in trees]
+    include = temp / "before/sdl/libretro/libretro-common/include"
+    run(["xcrun", "clang", "-O2", "-Wall", "-Wextra", "-I", include,
+         ROOT / "Tests/CoreBench/libretro.c", "-lz", "-o", temp / "frontend"], temp)
+    for name in cases:
+        for fmt in ("RGB565", "XRGB8888"):
+            compare(temp, cores, name, fmt, options)
+    count = 2 * len(cases)
+    if options.sound_patch and "fm" in cases:
+        image = BENCH["assemble"](BENCH["TEST"] / "boot.S", ["-DFM", "-DIDLE", "-DFM_PORT=0x088"])
+        (temp / "mixer.hdm").write_bytes(image)
+        for fmt in ("RGB565", "XRGB8888"):
+            compare(temp, cores, "mixer", fmt, options)
+            count += 1
+    return count
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", action="append",
+                        choices=sorted(BENCH["NP2A_CASES"].keys() | BENCH["DIAGNOSTICS"].keys()
+                                       | BENCH["EXTRA_CASES"]))
+    parser.add_argument("--step-fix", type=Path, help="apply the optional single-step patch to both SDL3 builds")
+    parser.add_argument("--sound-patch", type=Path, help="apply the exported ymfm-fix patch to both builds")
+    parser.add_argument("--ymfm-dir", type=Path, default=ROOT / "Vendor/ymfm-fix",
+                        help="path to the ymfm-fix checkout required by --sound-patch")
+    parser.add_argument("--fmgen", action="store_true", help="compile and select fmgen with --sound-patch")
+    parser.add_argument("--sdl3", action="store_true", help="test the SDL3 builds on all three CPUs")
+    parser.add_argument("--ubsan", action="store_true",
+                        help="run SDL3 tests with UndefinedBehaviorSanitizer on the optimised sources")
+    parser.add_argument("--repeat", type=int, default=0, metavar="N",
+                        help="time N alternating pairs of 1,200 frames in the SDL3 core after checking")
+    parser.add_argument("--show-samples", action="store_true",
+                        help="append all measured before_ms/after_ms pairs in trial order")
+    parser.add_argument("--upstream", type=Path, default=UPSTREAM,
+                        help="read the committed sources of this NP2kai checkout")
+    parser.add_argument("--patch-dir", type=Path,
+                        help="use NP2kai-performance.patch and the 0011 fix from this directory")
+    args = parser.parse_args()
+    if args.fmgen and not args.sound_patch:
+        parser.error("--fmgen requires --sound-patch")
+    if args.repeat < 0 or (args.repeat and (not args.sdl3 or args.ubsan)):
+        parser.error("timing requires --sdl3, a positive count and no --ubsan")
+    # Stock 16-bit cores can stop before the second ADD. Run the two
+    # reproductions by default only when 0025 is applied on both sides.
+    cases = dict.fromkeys(args.case or BENCH["NP2A_CASES" if args.step_fix else "CASES"])
+    if (args.step_fix or cases.keys() & BENCH["REARM"].keys()) and not (args.sdl3 or args.ubsan):
+        parser.error("repeated trap tests require --sdl3 or --ubsan")
+    with tempfile.TemporaryDirectory(prefix="np2a-standalone-") as path:
+        temp = Path(path).resolve()
+        source = args.upstream.resolve()
+        if not source.is_dir():
+            parser.error(f"NP2kai checkout not found at {source}")
+        revision = run(["git", "rev-parse", "HEAD"], source).decode().strip()
+        if args.patch_dir:
+            patches = args.patch_dir.resolve()
+            try:
+                patch = (patches / "NP2kai-performance.patch").read_bytes()
+            except OSError as error:
+                parser.error(str(error))
+        else:
+            patches = ROOT / "Patches/NP2kai"
+            patch = subprocess.check_output([ROOT / "Scripts/export-core-patch"], cwd=ROOT)
+        if f"Base-commit: {revision}".encode() not in patch.splitlines()[:4]:
+            parser.error("checkout HEAD differs from the exported patch's Base-commit")
+        fix = patches / "0011-i286-preserve-v30-on-reset.patch"
+        uses_v30 = (args.sdl3 or args.ubsan) and any(name not in BENCH["IA32_ONLY"] for name in cases)
+        if uses_v30 and not fix.is_file():
+            parser.error(f"missing V30 reset patch at {fix}")
+        run(["git", "archive", "-o", temp / "source.tar", revision], source)
+        (temp / "performance.patch").write_bytes(patch)
+        trees = [extract(temp, name) for name in ("before", "after")]
+        if args.sound_patch:
+            print("Checking synthesis with " + ("fmgen" if args.fmgen else "ymfm-fix"), flush=True)
+            header = args.sound_patch.read_bytes().splitlines()[:4]
+            if f"Base-commit: {revision}".encode() not in header:
+                parser.error("checkout HEAD differs from the sound patch's Base-commit")
+            dep = args.ymfm_dir.resolve()
+            if not (dep / "src/ymfm_opn.h").is_file():
+                parser.error(f"ymfm-fix sources not found at {dep}")
+            commit = run(["git", "rev-parse", "HEAD"], dep).strip()
+            if not any(row.startswith(b"Dependency: ") and row.endswith(b" at " + commit) for row in header):
+                parser.error("ymfm-fix HEAD differs from the sound patch's Dependency")
+            for tree in trees:
+                run(["git", "apply", "--whitespace=nowarn", args.sound_patch.resolve()], tree)
+        if args.step_fix:
+            for tree in trees:
+                run(["git", "apply", "--whitespace=nowarn", args.step_fix.resolve()], tree)
+        for name in cases:
+            BENCH["make_disk"](name, temp)
+        if args.sdl3 or args.ubsan:
+            count = sdl_tests(temp, trees, cases, args, fix)
+        else:
+            count = libretro_tests(temp, trees, cases, revision, args)
+        print(f"{revision[:7]}: all {count} standalone comparisons passed")
+
+
+if __name__ == "__main__":
+    main()

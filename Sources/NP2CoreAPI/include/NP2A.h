@@ -171,7 +171,8 @@ typedef enum np2a_result {
 	NP2A_ERROR_INVALID_ARGUMENT = -1,	/**< bad argument (range, NULL) */
 	NP2A_ERROR_STATE = -2,			/**< not initialised / already initialised */
 	NP2A_ERROR_IO = -3,			/**< a file could not be read or written */
-	NP2A_ERROR_FAILED = -4			/**< the core reported a failure */
+	NP2A_ERROR_FAILED = -4,			/**< the core reported a failure */
+	NP2A_ERROR_FMGEN_REQUIRED = -5		/**< the saved state requires fmgen */
 } np2a_result;
 
 /* ---- configuration ------------------------------------------------------ */
@@ -247,9 +248,8 @@ NP2A_API void np2a_set_save_on_terminate(bool save);
 
 /** Optional parts of the core that a build can leave out. */
 typedef enum np2a_feature {
-	/** The fmgen FM sound generator. Builds with NP2A_FMGEN=0 leave it out
-	    and use NP2's own OPN generator; the "usefmgen" setting is then
-	    absent. */
+	/** The optional fmgen sound generator. NP2A_FMGEN=1 adds the
+	    USEFMGEN setting. Both builds default to ymfm-fix. */
 	NP2A_FEATURE_FMGEN = 1,
 	/** The Sound Blaster 16 emulation (CT1741 DSP, CT1745 mixer). Builds
 	    with NP2A_SB16=0 leave it out: the SB16 sound boards (SNDboard
@@ -351,7 +351,7 @@ NP2A_API np2a_result np2a_get_framebuffer(np2a_framebuffer *fb);
     it: what the state holds that was derived from the rate it was saved at
     is derived again for this rate (fmgen's OPNA chips, the CS4231's
     resampling step and the beeper's tone by the facade; the 86 PCM, the
-    OPNA ADPCM, the ymfm OPL3, the TMS3631 and the register-rebuilt
+    OPNA ADPCM, ymfm-fix OPN and OPL3, the TMS3631 and the register-rebuilt
     generators by the core itself), so a state saved at another rate plays
     at its pitch. Sound events pending in the state keep the timing they were
     scheduled with until they next run. */
@@ -708,8 +708,8 @@ NP2A_API np2a_result np2a_state_save(const char *path);
 /**
  * Loads a machine state saved by np2a_state_save(). Disk images referenced
  * by the state must still exist at their paths. A build without fmgen
- * (NP2A_FMGEN=0) cannot restore a state saved while fmgen was in use: it
- * resets the machine and returns NP2A_ERROR_FAILED.
+ * (the default) returns NP2A_ERROR_FMGEN_REQUIRED before changing the
+ * machine or ejecting disks if the state contains fmgen chip data.
  */
 NP2A_API np2a_result np2a_state_load(const char *path);
 

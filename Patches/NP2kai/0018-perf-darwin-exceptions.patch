@@ -1,0 +1,49 @@
+Subject: i386c/ia32: avoid signal-mask system calls per CPU slice on Darwin
+Upstream-Status: not reported
+
+What: Pair _setjmp and _longjmp for the synchronous guest exception
+and panic returns on Darwin. Keep the original mechanism when other
+execution backends also use the jump buffer.
+
+Why: The CPU loop saves a recovery point every time it runs. In an
+interrupt-driven HLT workload the process spent much of its time in
+sigprocmask and sigaltstack. No guest exception is a host signal.
+
+--- a/i386c/ia32/exception.c
++++ b/i386c/ia32/exception.c
+@@ -26,6 +26,15 @@
+ #include <compiler.h>
+ #include "cpu.h"
+ #include "ia32.mcr"
++
++#if defined(__APPLE__) && !defined(SUPPORT_IA32_HAXM) && !defined(SUPPORT_WAB_NPDISP)
++/* exec_1step_jmpbuf only handles synchronous guest exceptions and
++ * panics on the emulation thread. On Darwin, saving the signal mask
++ * and alternate stack on every CPU time slice takes two system calls. */
++#undef siglongjmp
++#define siglongjmp(buf, value) _longjmp(buf, value)
++#endif
++
+ 
+ const char *exception_str[EXCEPTION_NUM] = {
+ 	"DE_EXCEPTION",
+--- a/i386c/ia32/interface.c
++++ b/i386c/ia32/interface.c
+@@ -27,6 +27,17 @@
+ #include "cpu.h"
+ #include "ia32.mcr"
+ 
++#if defined(__APPLE__) && !defined(SUPPORT_IA32_HAXM) && !defined(SUPPORT_WAB_NPDISP)
++/* exec_1step_jmpbuf only handles synchronous guest exceptions and
++ * panics on the emulation thread. On Darwin, saving the signal mask
++ * and alternate stack on every CPU time slice takes two system calls. */
++#undef siglongjmp
++#define siglongjmp(buf, value) _longjmp(buf, value)
++#undef sigsetjmp
++#define sigsetjmp(buf, mask) _setjmp(buf)
++#endif
++
++
+ #include <pccore.h>
+ #include <io/iocore.h>
+ #include <mem/dmax86.h>

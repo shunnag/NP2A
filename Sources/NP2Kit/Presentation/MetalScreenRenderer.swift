@@ -13,9 +13,8 @@ import QuartzCore
 /// Draws the latest frame of a FrameStore into an MTKView (or an offscreen
 /// texture).
 ///
-/// The frame is uploaded only when the store has a newer one (sequence
-/// numbers), into one of three textures used in rotation, so the GPU never
-/// reads a texture that is being written. The picture is letterboxed with
+/// New frames use a shared texture when possible. Each submitted draw
+/// reserves its pixels until the GPU completes. The picture is letterboxed with
 /// the selected aspect and filtered with nearest, bilinear or
 /// sharp-bilinear sampling in a small runtime-compiled shader. Colours are
 /// passed through unchanged into an 8-bit sRGB-tagged drawable (no EDR).
@@ -53,9 +52,10 @@ public final class MetalScreenRenderer: NSObject {
         /// Refreshes with nothing new: no newer frame and no size, filter or
         /// aspect change.
         public var idleTicks = 0
-        /// Frames uploaded from the frame store into a texture. The session
-        /// publishes a frame only when the picture changed.
+        /// New frames acquired for presentation, including shared frames.
         public var uploads = 0
+        /// Frames acquired from the store's buffer without a texture copy.
+        public var sharedFrames = 0
         /// Published frames that the next one replaced before a refresh
         /// could upload them (never shown).
         public var framesNotShown = 0
@@ -84,21 +84,25 @@ public final class MetalScreenRenderer: NSObject {
     private let pipeline: any MTLRenderPipelineState
     private let nearestSampler: any MTLSamplerState
     private let linearSampler: any MTLSamplerState
-    private var textures: [any MTLTexture] = []
-    private var textureIndex = 0
-    private var currentTexture: (any MTLTexture)?
-    private var frameSize = (width: 0, height: 0)
+    private var copyPool: MetalFramePool
+    private var currentFrame: MetalFrame?
+    private var currentTexture: (any MTLTexture)? { currentFrame?.texture }
     private var lastSequence: UInt64 = 0
     private var needsRedraw = true
     private var lastDrawableSize = CGSize.zero
     private let inFlight = DispatchSemaphore(value: 3)
 
-    public init(frameStore: FrameStore, device: (any MTLDevice)? = nil) throws {
+    public convenience init(frameStore: FrameStore, device: (any MTLDevice)? = nil) throws {
         guard let device = device ?? MTLCreateSystemDefaultDevice() else { throw Failure.noDevice }
+        try self.init(frameStore: frameStore, device: device, shareFrames: device.hasUnifiedMemory)
+    }
+
+    init(frameStore: FrameStore, device: any MTLDevice, shareFrames: Bool) throws {
         guard let queue = device.makeCommandQueue() else { throw Failure.resourceCreation }
         self.device = device
         self.queue = queue
         self.frameStore = frameStore
+        copyPool = MetalFramePool(device: device, linear: false)
 
         let library: any MTLLibrary
         do {
@@ -128,6 +132,9 @@ public final class MetalScreenRenderer: NSObject {
         nearestSampler = nearest
         linearSampler = linear
         super.init()
+        if shareFrames && device.hasUnifiedMemory {
+            frameStore.enableSharing(MetalFramePool(device: device, linear: true))
+        }
     }
 
     public var info: Info {
@@ -173,21 +180,23 @@ public final class MetalScreenRenderer: NSObject {
 
     // MARK: Upload
 
-    /// Uploads the store's frame if it is newer than the last one. Returns
+    /// Acquires the store's frame if it is newer than the last one. Returns
     /// true when there is a texture to draw.
     @discardableResult
     func uploadIfNeeded() -> Bool {
-        frameStore.withFrame(newerThan: lastSequence) { frame in
-            if frameSize.width != frame.width || frameSize.height != frame.height || textures.isEmpty {
-                makeTextures(width: frame.width, height: frame.height)
+        _ = frameStore.withStoredFrame(newerThan: lastSequence) { frame, shared in
+            if let shared, shared.texture.device === device {
+                currentFrame = shared
+                statistics.sharedFrames += 1
+            } else {
+                // Frames published before attachment, incompatible row
+                // strides and other devices use the regular texture path.
+                guard let copy = copyPool.writable(width: frame.width, height: frame.height) else { return }
+                copy.texture.replace(region: MTLRegionMake2D(0, 0, frame.width, frame.height), mipmapLevel: 0,
+                                     withBytes: frame.pixels.baseAddress!, bytesPerRow: frame.bytesPerRow)
+                currentFrame = copy
             }
-            guard !textures.isEmpty else { return }
-            textureIndex = (textureIndex + 1) % textures.count
-            let texture = textures[textureIndex]
-            texture.replace(region: MTLRegionMake2D(0, 0, frame.width, frame.height), mipmapLevel: 0,
-                            withBytes: frame.pixels.baseAddress!, bytesPerRow: frame.bytesPerRow)
-            currentTexture = texture
-            if lastSequence != 0, frame.sequence > lastSequence + 1 {
+            if lastSequence != 0, frame.sequence > lastSequence, frame.sequence - lastSequence > 1 {
                 statistics.framesNotShown += Int(frame.sequence - lastSequence - 1)
             }
             lastSequence = frame.sequence
@@ -195,17 +204,6 @@ public final class MetalScreenRenderer: NSObject {
             needsRedraw = true
         }
         return currentTexture != nil
-    }
-
-    private func makeTextures(width: Int, height: Int) {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        descriptor.usage = .shaderRead
-        descriptor.storageMode = .shared
-        textures = (0..<3).compactMap { _ in device.makeTexture(descriptor: descriptor) }
-        textureIndex = 0
-        frameSize = (width, height)
-        currentTexture = nil
     }
 
     // MARK: Encoding
@@ -247,6 +245,19 @@ public final class MetalScreenRenderer: NSObject {
 
     // MARK: Offscreen rendering
 
+    /// Draw the acquired frame without a drawable or a CPU readback. Keep
+    /// the source on the main actor until the GPU has finished using it.
+    func renderOffscreen(into target: any MTLTexture) -> (any MTLCommandBuffer)? {
+        guard let command = queue.makeCommandBuffer() else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        let size = CGSize(width: target.width, height: target.height)
+        encode(into: pass, targetSize: size, commandBuffer: command)
+        command.commit()
+        command.waitUntilCompleted()
+        return command.status == .completed ? command : nil
+    }
+
     /// Renders the current frame into an image of the given pixel size (the
     /// same pipeline as on screen) and reads it back from the GPU.
     public func renderImage(pixelSize: CGSize) -> CGImage? {
@@ -259,13 +270,7 @@ public final class MetalScreenRenderer: NSObject {
         descriptor.usage = [.renderTarget, .shaderRead]
         descriptor.storageMode = .shared
         guard let target = device.makeTexture(descriptor: descriptor),
-              let commandBuffer = queue.makeCommandBuffer() else { return nil }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        encode(into: pass, targetSize: CGSize(width: width, height: height), commandBuffer: commandBuffer)
-        commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
-        guard commandBuffer.status == .completed else { return nil }
+              renderOffscreen(into: target) != nil else { return nil }
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         bytes.withUnsafeMutableBytes { raw in
             target.getBytes(raw.baseAddress!, bytesPerRow: width * 4,
@@ -398,7 +403,9 @@ extension MetalScreenRenderer {
             return
         }
         let semaphore = inFlight
-        commandBuffer.addCompletedHandler { _ in semaphore.signal() }
+        commandBuffer.addCompletedHandler { [currentFrame] _ in
+            withExtendedLifetime(currentFrame) { _ = semaphore.signal() }
+        }
         encode(into: pass, targetSize: drawableSize, commandBuffer: commandBuffer)
         commandBuffer.present(drawable)
         commandBuffer.commit()

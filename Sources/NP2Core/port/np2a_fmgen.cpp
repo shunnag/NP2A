@@ -7,7 +7,7 @@
 #define NP2A_PORT_SOURCE 1
 #include <compiler.h>
 
-#if !defined(NP2A_WITHOUT_FMGEN)
+#if defined(SUPPORT_FMGEN)
 
 #include <stdlib.h>
 
@@ -55,4 +55,4 @@ BOOL np2a_fmgen_follow_rate(void *chip, UINT clock, UINT rate)
 	return TRUE;
 }
 
-#endif /* !defined(NP2A_WITHOUT_FMGEN) */
+#endif /* defined(SUPPORT_FMGEN) */

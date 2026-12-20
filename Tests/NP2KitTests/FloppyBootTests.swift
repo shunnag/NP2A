@@ -17,6 +17,50 @@ extension BootTests {
             try core.withFramebuffer { $0.contentHash() }
         }
 
+        /// The BIOS sets its machine-type byte from the DIP switches. Check
+        /// the executing CPU independently: PUSH SP pushes the old SP on
+        /// 80286 and the decremented SP on the V30 interpreter.
+        @Test func v30InstructionDispatchAfterReset() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let image = base.appending(path: "push-sp.hdm")
+            let state = base.appending(path: "v30.np2s")
+            var disk = Data(count: TestDisks.raw2HDSize)
+            let code: [UInt8] = [
+                0xfa,                         // cli
+                0xb8, 0x00, 0x26, 0x8e, 0xd8, // mov ax,2600h / mov ds,ax
+                0x89, 0xe0,                   // loop: mov ax,sp
+                0x54, 0x5b,                   // push sp / pop bx
+                0x29, 0xd8,                   // sub ax,bx
+                0xa3, 0x00, 0x00,             // mov [0],ax
+                0xc6, 0x06, 0x02, 0x00, 0x98, // mov byte [2],98h (booted)
+                0xff, 0x06, 0x04, 0x00,       // inc word [4] (loop counter)
+                0xeb, 0xec,                   // jmp loop
+            ]
+            disk.replaceSubrange(0..<code.count, with: code)
+            try disk.write(to: image)
+            do {
+                let core = try BootTests.makeCore(base: base, kind: .pc9801)
+                try core.insertFloppy(drive: 0, url: image, readOnly: true)
+                var settings = MachineSettings(kind: .pc9801)
+                for v30 in [false, true, false] {
+                    settings.selectsV30 = v30
+                    try core.setSetting("DIPswtch", to: #require(settings.values["DIPswtch"]))
+                    core.reset()
+                    core.run(frames: 320)
+                    let bytes = try core.readMemory(address: 0x26000, count: 3)
+                    #expect(bytes == [v30 ? 2 : 0, 0, 0x98])
+                    if v30 { try core.saveState(to: state) }
+                }
+            }
+            let restored = try BootTests.makeCore(base: base, kind: .pc9801)
+            try restored.loadState(from: state)
+            let counter = try restored.readMemory(address: 0x26004, count: 2)
+            restored.run(frames: 4)
+            #expect(try restored.readMemory(address: 0x26004, count: 2) != counter)
+            #expect(try restored.readMemory(address: 0x26000, count: 3) == [2, 0, 0x98])
+        }
+
         @Test func v30BootAndRestore() throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }

@@ -1,0 +1,85 @@
+Subject: Reject incompatible fmgen states before loading the machine
+Upstream-Status: not reported
+
+What: Let statsave_check read the engine marker for each OPN chip
+when built with ymfm-fix alone. Skip ADPCM RAM between sockets.
+Keep the loader's own check in case the file changes underneath it.
+
+Why: A state with an fmgen payload needs an fmgen-capable build.
+Finding this out during opna_sfload is too late to preserve the
+running guest and its mounted disks.
+
+--- a/statsave.c
++++ b/statsave.c
+@@ -953,6 +953,50 @@
+   }
+ }
+ 
++#if defined(SUPPORT_YMFM_FIX) && !defined(SUPPORT_FMGEN)
++/* Read just the OPN headers before the loader changes any devices. As in
++ * flagload_fm, all boards with OPN records put them directly after the ID.
++ * A board can have several chips, each with its own fmgen marker. */
++static int flagcheck_fm(SFFILEH file) {
++  STFLAGH sfh = &file->sfh;
++  SOUNDID id;
++  UINT i, flags;
++
++  if (statflag_read(sfh, &id, sizeof(id)) != STATFLAG_SUCCESS ||
++      (id == SOUNDID_INVALID &&
++       statflag_read(sfh, &id, sizeof(id)) != STATFLAG_SUCCESS))
++    return STATFLAG_FAILURE;
++  if (id == SOUNDID_86_SPEAKBOARD && sfh->pos == sfh->hdr.size)
++    return STATFLAG_SUCCESS; /* older states contain only the ID */
++
++  flags = GetSoundFlags(id);
++  for (i = 0; i < NELEMENTS(g_opna); ++i) {
++    struct tagOpnaState state;
++    UINT8 fmgen;
++    if (!(flags & (FLAG_OPNA1 << i)))
++      continue;
++    if (statflag_read(sfh, &state, sizeof(state)) != STATFLAG_SUCCESS ||
++        statflag_read(sfh, &fmgen, sizeof(fmgen)) != STATFLAG_SUCCESS ||
++        fmgen > 1)
++      return STATFLAG_FAILURE;
++    if (fmgen) {
++      np2_ymfm_needs_fmgen = 1;
++      return STATFLAG_FAILURE;
++    }
++    if (state.cCaps & OPNA_HAS_ADPCM) {
++      long next;
++      if (sizeof(g_opna[i].adpcm) > sfh->hdr.size - sfh->pos)
++        return STATFLAG_FAILURE;
++      sfh->pos += sizeof(g_opna[i].adpcm);
++      next = (long)file->secpos + sizeof(sfh->hdr) + sfh->pos;
++      if (file_seek(file->fh, next, FSEEK_SET) != next)
++        return STATFLAG_FAILURE;
++    }
++  }
++  return STATFLAG_SUCCESS;
++}
++#endif
++
+ static int flagsave_fm(STFLAGH sfh, const SFENTRY *tbl) {
+   int ret;
+   UINT nSaveFlags;
+@@ -1772,11 +1816,18 @@
+       case STATFLAG_EVT:
+       case STATFLAG_EXT:
+       case STATFLAG_GIJ:
++        ret |= flagcheck_veronly(&sffh->sfh, tbl);
++        break;
++
+ #if !defined(DISABLE_SOUND)
+       case STATFLAG_FM:
+-#endif
+         ret |= flagcheck_veronly(&sffh->sfh, tbl);
+-        break;
++#if defined(SUPPORT_YMFM_FIX) && !defined(SUPPORT_FMGEN)
++        if (ret != STATFLAG_FAILURE)
++          ret |= flagcheck_fm(sffh);
++#endif
++        break;
++#endif
+ 
+ #if defined(SUPPORT_HOSTDRV)
+       case STATFLAG_HDRV:

@@ -48,7 +48,7 @@ On first use, PC-9801 inherits the PC-9821 font file and its access permission, 
 | General | Pause or mute in the background, pause when minimised, reset confirmation, resume, detected ROMs and font file |
 | Machine | Mode, compatibility model, CPU, clock and multiplier, FPU, memory, ITF, memory check, I/O ports, calendar and PCI |
 | Display | Filter, aspect ratio, integer scaling in full screen, scanlines, LCD mode, vertical sync, raster palettes, graphics chips, memory waits and window accelerator |
-| Sound | Output, board and jumpers, fmgen, mixer, beep, sample rate and buffer |
+| Sound | Output, board and jumpers, [FM synthesis](sound.md), mixer, beep, sample rate and buffer |
 | Drives | [IDE, SASI, SCSI, CD-ROM, floppies, creating and restoring images](disks.md) |
 | Input | [Keyboard layout, key locks, mouse and game controllers](guide.md#mouse) |
 | Devices | [MIDI boards, modules and SoundFont](midi.md), PC-9861K and [Mac folder sharing](disks.md#share-a-mac-folder) |
@@ -56,7 +56,11 @@ On first use, PC-9801 inherits the PC-9821 font file and its access permission, 
 
 **Sound → Board Options…** shows the effective value when the core overrides a choice. Look for notes about boards sharing an I/O port, interrupt or DMA channel.
 
+PX1 and PX2 use all the displayed sound ports simultaneously. Restoring board defaults keeps the port and channel reversal choices for other boards. Selecting fmgen disables the VR controls and preserves their values.
+
 In **Advanced**, search by name, description, INI key, Shared, PC-9801 or PC-9821. Each row’s tooltip explains the default and when the change takes effect. This pane also includes Do not save machine settings (`READONLY`) and Allow large hard disk images (`MAKELHDD`).
+
+Both machines default to ymfm-fix. Builds with fmgen show an engine selector in Sound for boards with OPN chips. Choose the engine separately for each machine and reset to apply.
 
 ## Apply changes and restore defaults
 
@@ -65,6 +69,8 @@ Volume, display presentation, scanlines, LCD mode and keyboard locks change imme
 - **Restore Defaults** offers Shared, the current machine or Entire Pane where both scopes are present. The other machine’s settings, locked rows, disk images, recent items, ROMs and SoundFont stay intact.
 - NP2A asks before restoring a whole pane or a setting that requires a reset. Advanced always asks. If another pane owns a setting shown in Advanced, restore it there. Option sheets have their own restore buttons.
 - On PC-9801, SW3-8 selects the CPU. Restoring the DIP switches also returns the CPU to 80286.
+
+Earlier builds could run the 80286 after a reset even with V30 selected. With [the fix](../../Patches/NP2kai/0011-i286-preserve-v30-on-reset.patch), the machine boots with the selected CPU. A state resumes with the CPU saved in it. To use V30 after loading an older state, save your work, check the CPU setting and reset.
 
 ## Move settings between machines
 

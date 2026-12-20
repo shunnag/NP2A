@@ -1,0 +1,190 @@
+Subject: i286c: share ordinary branch and register dispatch on 80286 and V30
+Upstream-Status: not reported
+
+What: Share the main loop and keep the CPU-specific opcode table for
+everything except LOOP, JZ, JNZ, HLT and selected register-only operations.
+Use the existing jump macros. On little-endian arm64 Clang, combine the
+opcode and register byte of ALU, MOV and TEST in directly readable RAM.
+Handle unprefixed HLT after the normal fetch. Keep IP on HLT and
+set the remaining clock to -1 as in the original handler.
+Keep the original arithmetic macros and clocks, including IP wrap. Leave
+the trap, DMA, single-step and prefix handlers in place. Carry the
+IP and CS base across register operations. Reload both after any branch
+or handler that could transfer control.
+
+Why: Both CPUs use the same routines for these instructions. Skip repeated
+fetch and dispatch overhead without a second copy of the decoder or any
+change to the V30-only instructions, DIP switches or saved state.
+
+--- a/i286c/i286c.c
++++ b/i286c/i286c.c
+@@ -307,6 +307,127 @@
+ }
+ #undef i286_memoryread
+ #define i286_memoryread(a) i286_read_byte(a)
++
++#if defined(__aarch64__) && defined(__clang__) && defined(BYTESEX_LITTLE) && \
++    !defined(DEBUG) && !defined(ENABLE_TRAP)
++#define I286_REGISTER_PAIR
++static inline UINT i286c_byte_index(UINT reg) {
++	/* AL/CL/DL/BL are even bytes, AH/CH/DH/BH the neighbouring odd bytes. */
++	return ((reg & 3) << 1) + (reg >> 2);
++}
++
++/* These register forms have no data bus cycles. Read both operands
++ * before writing either alias. Use the flags and clocks of i286c_mn.c. */
++static inline void i286c_binary(UINT op, UINT modrm) {
++	UINT8 *regs = (UINT8 *)&I286_REG;
++	UINT di = modrm & 7;
++	UINT si = (modrm >> 3) & 7;
++	if (op & 2) {
++		di = (modrm >> 3) & 7;
++		si = modrm & 7;
++	}
++	UINT dst, src, res;
++	I286_WORKCLOCK(2);
++	if (op & 1) {
++		UINT8 *out = regs + di * 2;
++		UINT8 *in = regs + si * 2;
++		dst = LOADINTELWORD(out);
++		src = LOADINTELWORD(in);
++		switch (op & 0xfc) {
++		case 0x00: ADDWORD(res, dst, src); break;
++		case 0x08: ORWORD(dst, src); res = dst; break;
++		case 0x10: ADCWORD(res, dst, src); break;
++		case 0x18: SBBWORD(res, dst, src); break;
++		case 0x20: ANDWORD(dst, src); res = dst; break;
++		case 0x28: SUBWORD(res, dst, src); break;
++		case 0x30: XORWORD(dst, src); res = dst; break;
++		case 0x84: ANDWORD(dst, src); return; /* TEST */
++		case 0x88: res = src; break; /* MOV */
++		default:   SUBWORD(res, dst, src); return; /* CMP */
++		}
++		STOREINTELWORD(out, res);
++	} else {
++		UINT8 *out = regs + i286c_byte_index(di);
++		UINT8 *in = regs + i286c_byte_index(si);
++		dst = *out;
++		src = *in;
++		switch (op & 0xfc) {
++		case 0x00: ADDBYTE(res, dst, src); break;
++		case 0x08: ORBYTE(dst, src); res = dst; break;
++		case 0x10: ADCBYTE(res, dst, src); break;
++		case 0x18: SBBBYTE(res, dst, src); break;
++		case 0x20: ANDBYTE(dst, src); res = dst; break;
++		case 0x28: SUBBYTE(res, dst, src); break;
++		case 0x30: XORBYTE(dst, src); res = dst; break;
++		case 0x84: ANDBYTE(dst, src); return; /* TEST */
++		case 0x88: res = src; break; /* MOV */
++		default:   SUBBYTE(res, dst, src); return; /* CMP */
++		}
++		*out = (UINT8)res;
++	}
++}
++#endif
++
++/* Enter only with no single-step trap or DMA. Keep the supplied table
++ * for all prefix handlers and CPU-specific operations. */
++void i286c_dispatch(const I286OP *table);
++void i286c_dispatch(const I286OP *table) {
++	UINT opcode;
++#if defined(I286_REGISTER_PAIR)
++	/* Carry IP and CS base across register operations. Reload both after
++	 * every branch or table call, including prefixes and interrupts. */
++	UINT16 ip = I286_IP;
++	UINT32 base = CS_BASE;
++#endif
++	do {
++#if defined(ENABLE_TRAP)
++		steptrap(CPU_CS, CPU_IP);
++#endif
++#if defined(I286_REGISTER_PAIR)
++		/* Read both bytes only in ordinary RAM, without wrapping IP. */
++		UINT32 addr = base + ip;
++		if (__builtin_expect(addr < I286_MEMREADMAX - 1 && ip != 0xffff, 1)) {
++			UINT pair = LOADINTELWORD(mem + addr);
++			UINT modrm = pair >> 8;
++			opcode = pair & 0xff;
++			/* ADD through CMP, then MOV and TEST. Register operands only. */
++			if (modrm >= 0xc0 && ((opcode & 0xc4) == 0 ||
++			    (opcode & 0xfc) == 0x88 || (opcode & 0xfe) == 0x84)) {
++				ip += 2;
++				I286_IP = ip;
++				i286c_binary(opcode, modrm);
++				continue;
++			}
++			I286_IP = ip + 1;
++		} else
++#endif
++		{
++			GET_PCBYTE(opcode);
++		}
++#if defined(I286_REGISTER_PAIR)
++		/* _hlt consumes the time slice and waits at the same IP. */
++		if (opcode == 0xf4) {
++			I286_IP--;
++			I286_REMCLOCK = -1;
++			return;
++		}
++#endif
++		/* Both CPUs use the same i286c_mn.c handlers here. */
++		if (opcode == 0xe2) {
++			I286_CX--;
++			if (!I286_CX) JMPNOP(4) else JMPSHORT(8)
++		} else if ((opcode & 0xfe) == 0x74) {
++			if (!!(I286_FLAGL & Z_FLAG) == (opcode & 1)) JMPNOP(3)
++			else JMPSHORT(7)
++		} else {
++			table[opcode]();
++		}
++#if defined(I286_REGISTER_PAIR)
++		ip = I286_IP;
++		base = CS_BASE;
++#endif
++	} while (I286_REMCLOCK > 0);
++}
+ 
+ void i286c(void) {
+ 
+@@ -436,13 +557,7 @@
+ //	}
+ //#endif
+ 	else {
+-		do {
+-#if defined(ENABLE_TRAP)
+-			steptrap(CPU_CS, CPU_IP);
+-#endif
+-			GET_PCBYTE(opcode);
+-			i286op[opcode]();
+-		} while(I286_REMCLOCK > 0);
++		i286c_dispatch(i286op);
+ 	}
+ }
+ 
+--- a/i286c/v30patch.c
++++ b/i286c/v30patch.c
+@@ -943,6 +943,9 @@
+ #undef i286_memoryread
+ #define i286_memoryread(a) i286_read_byte(a)
+ 
++/* The V30 uses its own opcode table in the common dispatch loop. */
++extern void i286c_dispatch(const I286OP *table);
++
+ void v30c(void) {
+ 
+ 	UINT	opcode;
+@@ -971,13 +974,7 @@
+ 		} while(I286_REMCLOCK > 0);
+ 	}
+ 	else {
+-		do {
+-#if defined(ENABLE_TRAP)
+-			steptrap(CPU_CS, CPU_IP);
+-#endif
+-			GET_PCBYTE(opcode);
+-			v30op[opcode]();
+-		} while(I286_REMCLOCK > 0);
++		i286c_dispatch(v30op);
+ 	}
+ }
+ 

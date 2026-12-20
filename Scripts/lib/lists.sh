@@ -6,6 +6,7 @@ NP2A_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NP2A_UPSTREAM="$NP2A_ROOT/Vendor/NP2kai"
 # NeiroKit (MIDI output); absent in checkouts built with NP2A_MIDI=0.
 NP2A_NEIROKIT="$NP2A_ROOT/Vendor/NeiroKit"
+NP2A_YMFM="$NP2A_ROOT/Vendor/ymfm-fix"
 NP2A_CORE="$NP2A_ROOT/Sources/NP2Core"
 # The patched copies of upstream sources (Scripts/patch-upstream).
 NP2A_PATCHED="$NP2A_CORE/patched"
@@ -77,6 +78,7 @@ np2a_defines() {
 	np2a_list DEFINES
 	np2a_config_list "${1:-ia32}" DEFINES || return
 	np2a_list SB16-DEFINES
+	np2a_list FMGEN-DEFINES
 }
 
 # np2a_header_paths [CONFIG]
@@ -140,12 +142,13 @@ np2a_die() {
 
 np2a_check_tree() {
 	[ -f "$NP2A_ROOT/Package.swift" ] || np2a_die "Package.swift not found"
-	[ -f "$NP2A_UPSTREAM/CMakeLists.txt" ] || np2a_die "Vendor/NP2kai is not checked out (git submodule update --init Vendor/NP2kai Vendor/NeiroKit)"
+	[ -f "$NP2A_UPSTREAM/CMakeLists.txt" ] || np2a_die "Vendor/NP2kai is not checked out (git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit)"
+	[ -f "$NP2A_YMFM/src/ymfm_opn.h" ] || np2a_die "git submodule update --init Vendor/ymfm-fix"
 	[ -f "$NP2A_NEIROKIT/Package.swift" ] \
 		|| echo "note: Vendor/NeiroKit is not checked out (git submodule update --init Vendor/NeiroKit); only NP2A_MIDI=0 builds work" >&2
 	local n
 	for n in UPSTREAM-SOURCES IA32-SOURCES I286-SOURCES FMGEN-SOURCES SB16-SOURCES DEFINES IA32-DEFINES SB16-DEFINES \
-		MIDI-DEFINES NOFMGEN-DEFINES HEADER-PATHS IA32-HEADER-PATHS I286-HEADER-PATHS NOFMGEN-HEADER-PATHS; do
+		MIDI-DEFINES FMGEN-DEFINES YMFM-SOURCES HEADER-PATHS IA32-HEADER-PATHS I286-HEADER-PATHS; do
 		[ -n "$(np2a_list "$n")" ] || np2a_die "marked array NP2A-$n missing or empty in Package.swift"
 	done
 }

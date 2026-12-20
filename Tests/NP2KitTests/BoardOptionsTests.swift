@@ -155,6 +155,33 @@ struct BoardOptionsTests {
         #expect(dma == BoardChoices.dma118)
     }
 
+    @Test(arguments: CoreKind.allCases) func activeSoundBoardDefaults(kind: CoreKind) {
+        let defaults = MachineSettings(kind: kind)
+        var settings = defaults
+        settings[number: "optSPBRD"] = 0x28
+        settings[bool: "optSPB_X"] = !defaults[bool: "optSPB_X"]
+        settings[number: "optSPBVR"] = 3
+        settings[number: "optSPBVL"] = 24
+        let ports = [0x088, 0x188, 0x488, 0x588]
+        #expect(BoardSection.fixedOPNPorts(forBoard: 0x30) == ports)
+        #expect(BoardSection.fixedOPNPorts(forBoard: 0x50) == (ports + [0x288]).sorted())
+        for id: UInt8 in [0x20, 0x24, 0x40, 0x30, 0x50] {
+            let px = id == 0x30 || id == 0x50
+            settings.soundBoardID = id
+            for fmgen in defaults.useFMGen == nil ? [false] : [false, true] {
+                if defaults.useFMGen != nil { settings.useFMGen = fmgen }
+                let result = BoardSection.restoringDefaults(forBoard: id, in: settings)
+                let jumper = defaults[number: "optSPBRD"]
+                #expect(result[number: "optSPBRD"] == (px ? (jumper & 0xc7) | 0x28 : jumper))
+                #expect(result[bool: "optSPB_X"] == (px ? settings : defaults)[bool: "optSPB_X"])
+                for key in ["optSPBVR", "optSPBVL"] {
+                    #expect(result[number: key] == (fmgen ? settings : defaults)[number: key])
+                }
+                #expect(BoardSection.restoringDefaults(forBoard: id, in: result) == result)
+            }
+        }
+    }
+
     /// The core's defaults against the Defaults buttons of NP2kai for
     /// Windows' option pages. Restore Board Defaults restores the core's.
     @Test(arguments: CoreKind.allCases) func defaultsMatchWindows(kind: CoreKind) {

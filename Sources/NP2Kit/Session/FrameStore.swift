@@ -24,24 +24,29 @@ public struct FrameView {
 /// Holds a copy of the most recent completed frame.
 ///
 /// The facade's framebuffer pointer is only valid until the next
-/// np2a_run_frame(), so the emulation thread copies each new frame in here
-/// (about 1 MB, well under a millisecond) and readers (the renderer on the
-/// display link, screenshots) read the copy under the same lock. The lock is
-/// held only for the copy or the texture upload, never across a frame, so
-/// neither side waits for long. The pixel buffer is reused; it is only
-/// reallocated when the screen size grows.
+/// np2a_run_frame(). Copy each changed picture once, directly into memory
+/// shared with the renderer when available. A renderer can retain a shared
+/// frame past the lock. Other readers use the pixels only under the lock.
 public final class FrameStore: Sendable {
-    struct Storage {
+    private struct Storage {
         var width = 0
         var height = 0
         var bytesPerRow = 0
         var sequence: UInt64 = 0
         var pixels: [UInt8] = []
+        var pool: MetalFramePool?
+        var shared: MetalFrame?
     }
 
     private let storage = Mutex(Storage())
 
     public init() {}
+
+    func enableSharing(_ pool: MetalFramePool) {
+        storage.withLock { s in
+            if s.pool == nil { s.pool = pool }
+        }
+    }
 
     /// Sequence number of the latest frame (0: none yet).
     public var sequence: UInt64 { storage.withLock { $0.sequence } }
@@ -53,24 +58,31 @@ public final class FrameStore: Sendable {
 
     /// Stores a copy of a frame. Called on the emulation thread.
     func publish(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer) {
+        guard width > 0, height > 0, width <= Int.max / 4 else { return }
         let rowBytes = width * 4
-        guard width > 0, height > 0, bytesPerRow >= rowBytes, pixels.count >= bytesPerRow * (height - 1) + rowBytes else {
-            return
+        guard bytesPerRow >= rowBytes, pixels.count >= rowBytes,
+              height - 1 <= (pixels.count - rowBytes) / bytesPerRow else { return }
+        let needed = rowBytes * height
+        func copy(to dst: UnsafeMutableRawBufferPointer) {
+            if bytesPerRow == rowBytes {
+                dst.baseAddress!.copyMemory(from: pixels.baseAddress!, byteCount: needed)
+            } else {
+                for y in 0..<height {
+                    (dst.baseAddress! + y * rowBytes).copyMemory(
+                        from: pixels.baseAddress! + y * bytesPerRow, byteCount: rowBytes)
+                }
+            }
         }
         storage.withLock { s in
-            let needed = rowBytes * height
-            if s.pixels.count < needed {
-                s.pixels = [UInt8](repeating: 0, count: needed)
-            }
-            s.pixels.withUnsafeMutableBytes { dst in
-                if bytesPerRow == rowBytes {
-                    dst.baseAddress!.copyMemory(from: pixels.baseAddress!, byteCount: needed)
-                } else {
-                    for y in 0..<height {
-                        (dst.baseAddress! + y * rowBytes).copyMemory(
-                            from: pixels.baseAddress! + y * bytesPerRow, byteCount: rowBytes)
-                    }
+            // Unobserved frames can be reused immediately. A reader or
+            // command buffer still holding the old frame keeps it busy.
+            s.shared = nil
+            s.shared = s.pool?.write(width: width, height: height, copy)
+            if s.shared == nil {
+                if s.pixels.count < needed {
+                    s.pixels = [UInt8](repeating: 0, count: needed)
                 }
+                s.pixels.withUnsafeMutableBytes { copy(to: $0) }
             }
             s.width = width
             s.height = height
@@ -85,21 +97,31 @@ public final class FrameStore: Sendable {
     /// store's lock: keep it short (a texture upload).
     @discardableResult
     public func withFrame(newerThan sequence: UInt64, _ body: (FrameView) -> Void) -> UInt64? {
-        storage.withLock { s -> UInt64? in
+        withStoredFrame(newerThan: sequence) { frame, _ in
+            body(frame)
+            return frame.sequence
+        }
+    }
+
+    func withStoredFrame<Result: Sendable>(newerThan sequence: UInt64,
+                                            _ body: (FrameView, MetalFrame?) -> Result) -> Result? {
+        storage.withLock { s -> Result? in
             guard s.sequence != 0, s.sequence != sequence, s.width > 0 else { return nil }
-            s.pixels.withUnsafeBytes { raw in
-                body(FrameView(width: s.width, height: s.height, bytesPerRow: s.bytesPerRow,
-                               sequence: s.sequence, pixels: raw))
+            func read(_ pixels: UnsafeRawBufferPointer) -> Result {
+                let visible = UnsafeRawBufferPointer(rebasing: pixels.prefix(s.bytesPerRow * s.height))
+                return body(FrameView(width: s.width, height: s.height, bytesPerRow: s.bytesPerRow,
+                                      sequence: s.sequence, pixels: visible), s.shared)
             }
-            return s.sequence
+            if let pixels = s.shared?.pixels { return read(pixels) }
+            return s.pixels.withUnsafeBytes { read($0) }
         }
     }
 
     /// A copy of the latest frame as an opaque sRGB image at its native size.
     public func makeCGImage() -> CGImage? {
-        let copy: (width: Int, height: Int, bytesPerRow: Int, data: Data)? = storage.withLock { s in
-            guard s.sequence != 0, s.width > 0 else { return nil }
-            return (s.width, s.height, s.bytesPerRow, Data(s.pixels.prefix(s.bytesPerRow * s.height)))
+        let copy = withStoredFrame(newerThan: 0) { frame, _ in
+            (width: frame.width, height: frame.height, bytesPerRow: frame.bytesPerRow,
+             data: Data(frame.pixels))
         }
         guard let copy else { return nil }
         return FrameImage.makeImage(width: copy.width, height: copy.height,
@@ -108,11 +130,9 @@ public final class FrameStore: Sendable {
 
     /// A 64-bit hash of the latest frame's visible pixels (0 if none).
     public func contentHash() -> UInt64 {
-        storage.withLock { s in
-            guard s.sequence != 0 else { return 0 }
-            return s.pixels.withUnsafeBytes { raw in
-                FrameImage.contentHash(width: s.width, height: s.height, bytesPerRow: s.bytesPerRow, pixels: raw)
-            }
-        }
+        withStoredFrame(newerThan: 0) { frame, _ in
+            FrameImage.contentHash(width: frame.width, height: frame.height,
+                                   bytesPerRow: frame.bytesPerRow, pixels: frame.pixels)
+        } ?? 0
     }
 }

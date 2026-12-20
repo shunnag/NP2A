@@ -1,0 +1,184 @@
+Subject: vram/sdraw.c: map 16 palette indices to RGB16 or RGB32 on arm64
+Upstream-Status: not reported
+
+What: Deinterleave the current palette per raster interval and use NEON
+table lookups for blocks of pure graphics or text. Preserve exact summed
+indices in mixed blocks. Keep the upstream fallback tables for other
+pixel strides, filters, scanlines and display modes.
+
+Why: The scalar packed-pixel blitter is a major cost of text and
+graphics redraws. Contiguous 16/32-bit rows need neither per-pixel stride
+arithmetic nor repeated extraction of the same colours.
+
+--- a/vram/sdraw.c
++++ b/vram/sdraw.c
+@@ -131,6 +131,152 @@
+ #endif
+ };
+ 
++#if (defined(SUPPORT_32BPP) || defined(SUPPORT_16BPP)) && defined(__aarch64__) && defined(__clang__)
++#define SD_PACKED_NEON
++#include <arm_neon.h>
++
++/* Deinterleave sixteen palette entries. The same table lookups
++ * preserve the packed bytes of RGB16 or RGB32, including padding. */
++static inline uint8x16x4_t sd_colors(const UINT8 *src, int bytes) {
++	if (bytes == 2) {
++		uint8x16x2_t c = vld2q_u8(src);
++		uint8x16x4_t v = {0};
++		v.val[0] = c.val[0];
++		v.val[1] = c.val[1];
++		return v;
++	}
++	return vld4q_u8(src);
++}
++
++static inline void sd_pixels(UINT8 *dst, uint8x16_t indices, const uint8x16x4_t *pal, int bytes) {
++	if (bytes == 2) {
++		uint8x16x2_t out;
++		out.val[0] = vqtbl1q_u8(pal->val[0], indices);
++		out.val[1] = vqtbl1q_u8(pal->val[1], indices);
++		vst2q_u8(dst, out);
++	} else {
++		uint8x16x4_t out;
++#pragma clang loop unroll(full)
++		for (int c = 0; c < 4; c++) {
++			out.val[c] = vqtbl1q_u8(pal->val[c], indices);
++		}
++		vst4q_u8(dst, out);
++	}
++}
++
++enum { SD_TEXT = 1, SD_GRAPHICS = 2, SD_BOTH = 3, SD_INTERLEAVE = 4 };
++
++static inline __attribute__((always_inline)) void sd_draw_span(
++	SDRAW s, int maxy, int mode, const UINT8 *palette, int bytes) {
++	int both = (mode & 3) == SD_BOTH;
++	int interleave = mode & SD_INTERLEAVE;
++	int x;
++	UINT8 text_colors[16 * 4] = {0};
++	const UINT8 *text;
++	uint8x16x4_t graphics, characters, odd;
++
++#if defined(SUPPORT_VIDEOFILTER)
++	if (bVFEnable) {
++		tbl[bytes - 1][mode](s, maxy);
++		return;
++	}
++#endif
++	/* Re-read at every raster boundary. No palette state survives a call. */
++	graphics = sd_colors(palette + bytes * NP2PAL_GRPH, bytes);
++	odd = sd_colors(palette + bytes * NP2PAL_TEXT, bytes);
++	for (int i = 0; i <= 8; i++) {
++		memcpy(text_colors + bytes * i, palette + bytes * (NP2PAL_GRPH + i * 16), bytes);
++	}
++	characters = sd_colors(text_colors, bytes);
++	do {
++		if (s->dirty[s->y]) {
++			for (x = 0; x < s->width; x += 16) {
++				uint8x16_t key, overlay;
++				UINT8 *dst = s->dst + bytes * x;
++				memcpy(&key, s->src + x, 16);
++				if (both) {
++					memcpy(&overlay, s->src2 + x, 16);
++					/* Saturation sends large sums to the exact scalar
++					 * lookup below, instead of wrapping their index. */
++					key = vqaddq_u8(key, overlay);
++				}
++				if (vmaxvq_u8(key) < 16) {
++					sd_pixels(dst, key, &graphics, bytes);
++				} else if (!vmaxvq_u8(key & 15) && vmaxvq_u8(key) <= 128) {
++					sd_pixels(dst, key >> 4, &characters, bytes);
++				} else {
++					/* Mixed blocks retain the original summed indices. */
++					int i;
++					for (i = 0; i < 16; i++) {
++						int index = s->src[x + i] + (both ? s->src2[x + i] : 0);
++						memcpy(dst + bytes * i, palette + bytes * (NP2PAL_GRPH + index), bytes);
++					}
++				}
++			}
++		}
++		s->src += SURFACE_WIDTH;
++		if (both) s->src2 += SURFACE_WIDTH;
++		s->dst += s->yalign;
++		s->y++;
++		if (interleave) {
++			if (s->dirty[s->y]) {
++				text = both ? s->src2 : s->src;
++				for (x = 0; x < s->width; x += 16) {
++					uint8x16_t key = vdupq_n_u8(0);
++					if ((mode & 3) != SD_GRAPHICS) {
++						memcpy(&key, text + x, 16);
++					}
++					sd_pixels(s->dst + bytes * x, key >> 4, &odd, bytes);
++				}
++			}
++			s->src += SURFACE_WIDTH;
++			if (both) s->src2 += SURFACE_WIDTH;
++			s->dst += s->yalign;
++			s->y++;
++		}
++	} while (s->y < maxy);
++}
++
++static void sd_draw(SDRAW s, int y, int mode) {
++#if defined(SUPPORT_16BPP)
++	if (s->xalign == 2) {
++		sd_draw_span(s, y, mode, (const UINT8 *)np2_pal16, 2);
++		return;
++	}
++#endif
++#if defined(SUPPORT_32BPP)
++	sd_draw_span(s, y, mode, (const UINT8 *)np2_pal32, 4);
++#endif
++}
++
++static void SCRNCALL sd_one(SDRAW s, int y)  { sd_draw(s, y, SD_TEXT); }
++static void SCRNCALL sd_both(SDRAW s, int y) { sd_draw(s, y, SD_BOTH); }
++static void SCRNCALL sd_ti(SDRAW s, int y)   { sd_draw(s, y, SD_TEXT | SD_INTERLEAVE); }
++static void SCRNCALL sd_gi(SDRAW s, int y)   { sd_draw(s, y, SD_GRAPHICS | SD_INTERLEAVE); }
++static void SCRNCALL sd_2i(SDRAW s, int y)   { sd_draw(s, y, SD_BOTH | SD_INTERLEAVE); }
++
++#if defined(SUPPORT_16BPP)
++static const SDRAWFN sd_packed16[] = {
++	sdraw16p_0, sd_one, sd_one, sd_both,
++	sdraw16p_0, sd_ti, sd_gi, sd_2i,
++	sdraw16p_0, sd_ti, sdraw16p_gie, sdraw16p_2ie,
++#if defined(SUPPORT_CRT15KHZ)
++	sdraw16p_0, sdraw16p_1d, sdraw16p_1d, sdraw16p_2d,
++#endif
++};
++#endif
++#if defined(SUPPORT_32BPP)
++static const SDRAWFN sd_packed32[] = {
++	sdraw32p_0, sd_one, sd_one, sd_both,
++	sdraw32p_0, sd_ti, sd_gi, sd_2i,
++	sdraw32p_0, sd_ti, sdraw32p_gie, sdraw32p_2ie,
++#if defined(SUPPORT_CRT15KHZ)
++	sdraw32p_0, sdraw32p_1d, sdraw32p_1d, sdraw32p_2d,
++#endif
++};
++#endif
++#endif
++
+ const SDRAWFN *sdraw_getproctbl(const SCRNSURF *surf) {
+ 
+ 	int		proc;
+@@ -141,6 +287,16 @@
+ 		proc += 4;
+ 	}
+ #endif
++#if defined(SD_PACKED_NEON) && defined(SUPPORT_16BPP)
++	if (proc == 1 && surf->bpp == 16 && surf->xalign == 2 && !(surf->width & 15)) {
++		return sd_packed16;
++	}
++#endif
++#if defined(SD_PACKED_NEON) && defined(SUPPORT_32BPP)
++	if (proc == 3 && surf->bpp == 32 && surf->xalign == 4 && !(surf->width & 15)) {
++		return sd_packed32;
++	}
++#endif
+ 	return(tbl[proc]);
+ }
+ 

@@ -936,8 +936,9 @@ static UINT midi_write(COMMNG self, UINT8 data)
 {
 	MIDIUNIT *u = (MIDIUNIT *)self;
 
-	/* Real-time messages: NeiroKit ignores F8-FE and takes FF as a full
-	   reset; NP2kai for Windows drops them before its backend too. */
+	/* Match the NP2kai Windows MIDI output. Keep guest real-time
+	   messages from arming NeiroKit's Active Sensing timeout (FE)
+	   or resetting the synthesizer (FF) inside a channel message. */
 	if (data >= 0xf8) {
 		return (u->com.connect == COMCONNECT_OFF) ? 0 : 1;
 	}

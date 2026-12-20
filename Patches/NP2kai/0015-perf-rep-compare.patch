@@ -1,0 +1,247 @@
+Subject: i286c and i386c: skip known matching prefixes of RAM strings
+Upstream-Status: not reported
+
+What: Use bounded memcmp and memchr probes in either direction for
+REPE CMPS and REPNE SCASB. Leave the last iteration to the original
+instruction for flags and timing. In IA-32 protected mode, accept
+only validated flat segments and direct pages with read permission.
+
+Why: Long comparisons and delimiter searches spend most of their time
+on intermediate flags. Never walk a future page, cross an index wrap
+or touch a device. A fault on the next page must see the flags of
+the last successful comparison.
+
+--- a/i286c/i286c_rp.c
++++ b/i286c/i286c_rp.c
+@@ -318,9 +318,49 @@
+ 
+ // ---------------------------------------------------------------------- cmps
+ 
++UINT32 MEMCALL mem_rep_match(const UINT8 *dst, const UINT8 *src,
++                            UINT32 n, UINT width, UINT8 key, BOOL reverse);
++
++static const UINT8 *compare_span(UINT32 base, UINT index, UINT width,
++                                 UINT bytes, BOOL reverse) {
++	UINT32 addr = base + index;
++	if (addr > I286_MEMWRITEMAX - width) return NULL;
++	if (reverse) {
++		if (index < bytes || addr < bytes) return NULL;
++	} else if (bytes > 0xffff - index || bytes > I286_MEMWRITEMAX - width - addr) {
++		return NULL;
++	}
++	return mem + addr;
++}
++
++/* These i286 loops run to the stop condition even past the event
++ * budget. Preserve the last iteration, which sets all arithmetic flags. */
++static void rep_compare_prefix(UINT width, BOOL scan) {
++	const UINT8 *src = NULL, *dst;
++	UINT32 n, bytes, delta;
++	BOOL reverse = (I286_FLAG & D_FLAG) != 0;
++
++	if (I286_CX < 16) return;
++	n = I286_CX - 1;
++	bytes = n * width;
++	dst = compare_span(ES_BASE, I286_DI, width, bytes, reverse);
++	if (!dst) return;
++	if (!scan) {
++		src = compare_span(DS_FIX, I286_SI, width, bytes, reverse);
++		if (!src) return;
++	}
++	n = mem_rep_match(dst, src, n, width, I286_AL, reverse);
++	delta = reverse ? 0U - n * width : n * width;
++	if (!scan) I286_SI += delta;
++	I286_DI += delta;
++	I286_CX -= n;
++	I286_WORKCLOCK(n * (scan ? 8 : 9));
++}
++
+ I286EXT i286c_repe_cmpsb(void) {
+ 
+ 	I286_WORKCLOCK(5);
++	rep_compare_prefix(1, FALSE);
+ 	if (I286_CX) {
+ 		int stp = STRING_DIR;
+ 		do {
+@@ -357,6 +397,7 @@
+ I286EXT i286c_repe_cmpsw(void) {
+ 
+ 	I286_WORKCLOCK(5);
++	rep_compare_prefix(2, FALSE);
+ 	if (I286_CX) {
+ 		int stp = STRING_DIRx2;
+ 		do {
+@@ -413,6 +454,7 @@
+ I286EXT i286c_repne_scasb(void) {
+ 
+ 	I286_WORKCLOCK(5);
++	rep_compare_prefix(1, TRUE);
+ 	if (I286_CX) {
+ 		int stp = STRING_DIR;
+ 		UINT dst = I286_AL;
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -366,6 +366,120 @@
+ 	return 0;
+ }
+ 
++UINT8 * MEMCALL cpu_rep_page(UINT32 addr, int write);
++
++UINT32 MEMCALL mem_rep_match(const UINT8 *dst, const UINT8 *src,
++                            UINT32 n, UINT width, UINT8 key, BOOL reverse);
++
++/* Preserve one complete element on this same page. Its flags must
++ * be set before any exception raised by the next comparison. */
++static const UINT8 *
++compare_span(int seg, UINT32 index, UINT width, UINT32 *n, BOOL reverse)
++{
++	UINT32 addr = CPU_STAT_SREGBASE(seg) + index;
++	UINT32 left, right, room;
++	UINT32 limit = CPU_INST_AS32 ? 0xffffffffU : 0xffffU;
++	const UINT8 *p;
++
++	if (CPU_STAT_PM) {
++		const UINT rd = CPU_DESC_FLAG_WHOLEADR | CPU_DESC_FLAG_READABLE;
++		if (!SEG_IS_VALID(&CPU_STAT_SREG(seg)) ||
++		    (CPU_STAT_SREG(seg).flag & rd) != rd)
++			return NULL;
++		p = cpu_rep_page(addr, FALSE);
++		if (!p) return NULL;
++		left = addr & CPU_PAGE_MASK;
++		right = CPU_PAGE_SIZE - left;
++	} else {
++		if (addr >= CPU_MEMWRITEMAX) return NULL;
++		p = mem + addr;
++		left = addr;
++		right = CPU_MEMWRITEMAX - addr;
++	}
++	if (right < width) return NULL;
++	room = (reverse ? left : right - width) / width;
++	if (*n > room) *n = room;
++	if (*n < 8 || *n * width > (reverse ? index : limit - index))
++		return NULL;
++	return p;
++}
++
++/* Leave the deciding comparison and the last one before an event
++ * to the original instruction, including all arithmetic flags. */
++static UINT32
++compare_prefix(UINT32 count, BOOL scan, UINT width, UINT cycles, BOOL reverse)
++{
++	UINT32 di = CPU_INST_AS32 ? CPU_EDI : CPU_DI;
++	UINT32 si = CPU_INST_AS32 ? CPU_ESI : CPU_SI;
++	UINT32 n = ((UINT32)CPU_REMCLOCK - 1) / cycles;
++	const UINT8 *dst, *src = NULL;
++
++	if (n >= count) n = count - 1;
++	if (n < 8) return 0;
++	dst = compare_span(CPU_ES_INDEX, di, width, &n, reverse);
++	if (!dst) return 0;
++	if (!scan) {
++		src = compare_span(DS_FIX, si, width, &n, reverse);
++		if (!src) return 0;
++	}
++	return mem_rep_match(dst, src, n, width, CPU_AL, reverse);
++}
++
++#if defined(__GNUC__)
++__attribute__((noinline))
++#endif
++static int
++rep_compare(UINT op, void (*single)(void))
++{
++	UINT32 count = CPU_INST_AS32 ? CPU_ECX : CPU_CX;
++	BOOL scan = op == 0xae;
++	UINT width = op == 0xa7 ? (CPU_INST_OP32 ? 4 : 2) : 1;
++	UINT cycles = scan ? 7 : 8;
++	BOOL retry = FALSE;
++	BOOL reverse = (CPU_FLAG & D_FLAG) != 0;
++
++	if (CPU_INST_REPUSE != (scan ? 0xf2 : 0xf3))
++		return 0;
++	while (count >= 16 && CPU_REMCLOCK > 0) {
++		UINT32 n = compare_prefix(count, scan, width, cycles, reverse);
++		if (n) {
++			UINT32 delta = reverse ? 0U - n * width : n * width;
++			count -= n;
++			if (CPU_INST_AS32) {
++				CPU_EDI += delta;
++				if (!scan) CPU_ESI += delta;
++				CPU_ECX = count;
++			} else {
++				CPU_DI += delta;
++				if (!scan) CPU_SI += delta;
++				CPU_CX = (UINT16)count;
++			}
++			CPU_WORKCLOCK(n * cycles);
++			retry = FALSE;
++		} else {
++			/* A cold page or segment may need one real access. Give
++			 * the interpreter the remainder on a second miss. */
++			if (!CPU_STAT_PM || retry) return 0;
++			retry = TRUE;
++		}
++		single();
++		count--;
++		if (CPU_INST_AS32) CPU_ECX = count;
++		else CPU_CX = (UINT16)count;
++		if (!count || (scan ? CC_Z : CC_NZ)) {
++#if defined(DEBUG)
++			cpu_debug_rep_cont = 0;
++#endif
++			return 1;
++		}
++		if (CPU_REMCLOCK <= 0) {
++			CPU_EIP = CPU_PREV_EIP;
++			return 1;
++		}
++	}
++	return 0;
++}
++
+ void
+ exec_allstep(void)
+ {
+@@ -602,6 +716,8 @@
+ 		}
+ #endif
+ 		func = insttable_1byte[CPU_INST_OP32][op];
++		if ((op == 0xae || (op & 0xfe) == 0xa6) && rep_compare(op, func))
++			continue;
+ 		if (!CPU_INST_AS32) {
+ 			if (CPU_CX != 0) {
+ 				if(CPU_CX==1){
+--- a/mem/memvram.c
++++ b/mem/memvram.c
+@@ -99,6 +99,31 @@
+ 		*flags++ |= 1 << page;
+ 		count--;
+ 	}
++}
++
++/* Skip a proven prefix of ordinary RAM in instruction order. A NULL
++ * source means REPNE SCASB. For CMPS an unequal span gives no mismatch
++ * position. Retry with smaller spans, leaving the tail to the CPU.
++ * After a failed first test, all the remaining halves together
++ * cover fewer than n elements. Backward probes stay inside the span. */
++UINT32 MEMCALL mem_rep_match(const UINT8 *dst, const UINT8 *src,
++                            UINT32 n, UINT width, UINT8 key, BOOL reverse) {
++	UINT32 done = 0, step = n;
++	if (!src && !reverse) {
++		const UINT8 *p = memchr(dst, key, n);
++		return p ? (UINT32)(p - dst) : n;
++	}
++	while (step >= 8) {
++		SINT32 off = reverse ? -(SINT32)((done + step - 1) * width)
++		                     : (SINT32)(done * width);
++		if (src ? !memcmp(dst + off, src + off, step * width)
++		        : !memchr(dst + off, key, step)) {
++			done += step;
++			if (done == n) break;
++		}
++		step /= 2;
++	}
++	return done;
+ }
+ 
+ /* Bound the transfer before doing any work. The scalar loop tests

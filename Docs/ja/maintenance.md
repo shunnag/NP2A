@@ -17,12 +17,18 @@ NP2AはNP2kaiを2つのライブラリとしてビルドし、実行時に一方
 | [Sources/NP2Core98](../../Sources/NP2Core98/) | PC-9801用のi286コア（`np2kai`）。シンボリックリンクで上流ソース、移植層、パッチ適用済みソースを共有 |
 | [Sources/NP2AudioRender](../../Sources/NP2AudioRender/) | Cのリアルタイム音声処理と実行中のコアの関数テーブル |
 | [Sources/np2a-headless](../../Sources/np2a-headless/) · [Tests/NP2KitTests](../../Tests/NP2KitTests/) | macOSコマンドラインツールとSwift Testingのテスト |
+| [Tests/CoreBench](../../Tests/CoreBench/) · [Scripts/benchmark-core](../../Scripts/benchmark-core) | 3種類のCPUで高速化の有無を比較する起動ディスクと検査プログラム |
+| [Scripts/benchmark-app](../../Scripts/benchmark-app) | [等速で動かしたMacアプリのCPU時間](testing.md#アプリ全体のcpu時間を比較する)と描画・音声の統計を比較 |
+| [App/Version.xcconfig](../../App/Version.xcconfig) · [Scripts/app-version](../../Scripts/app-version) | [バージョン番号](build.md#バージョンの読み方)と上流の取り込み履歴を照合 |
+| [Scripts/export-core-patch](../../Scripts/export-core-patch) | 固定版のNP2kaiに直接適用できる[高速化パッチの書き出し](../../Patches/NP2kai/README.md#上流に適用する--standalone-patch) |
+| [Scripts/export-sound-patch](../../Scripts/export-sound-patch) · [Scripts/test-ymfm](../../Scripts/test-ymfm) · [Scripts/test-fmgen](../../Scripts/test-fmgen) | [音源パッチと検証](sound.md)。PCM・音程・音量・保存状態の比較 |
+| [Scripts/test-core-patch](../../Scripts/test-core-patch) | Apple Siliconで上流のLibretro版またはSDL3版を2組ビルドし、高速化パッチ単体の適用前後を比較 |
 
 [NP2A.h](../../Sources/NP2CoreAPI/include/NP2A.h)がC APIの定義元です。変更したら`Scripts/gen-core-api`で`NP2ACoreAPI.h`と`np2a_entry.c`を再生成します。Swiftからは各コアのエントリ関数が返す関数テーブルを使います。一方のコアで他方の状態を変えないよう、外部に公開するシンボルを`np2a_core_ia32`と`np2a_core_i286`に限定しています。
 
 ## 依存関係を更新する
 
-[.gitmodules](../../.gitmodules)で管理するサブモジュールの内容は直接編集しません。通常は検証済みのリビジョンを使い、更新時にNP2kaiの`wx_alpha`先端、NeiroKitの最新安定版、Actionsの`actions/checkout`の最新安定メジャーを確認します。
+[.gitmodules](../../.gitmodules)で管理するサブモジュールの内容は直接編集しません。通常は検証済みのリビジョンを使い、更新時にNP2kaiの`wx_alpha`先端、ymfm-fixの`main`先端、NeiroKitの最新安定版、Actionsの`actions/checkout`の最新安定メジャーを確認します。
 
 ```sh
 Scripts/check-dependencies
@@ -42,7 +48,19 @@ Scripts/check-dependencies
 
 既定ではコミット済みのHEADから一時的な作業ツリーを作ります。未コミットの変更は検査に含まれません。`--no-fetch`または`--ref pinned`を指定した場合を除き、上流の参照を取得します。`np2a_upstream.h`とパッチ適用済みファイルを更新し、両コアで検査・ビルド・テストを行い、影響するソースと移植層の差分を報告します。
 
+このとき `Scripts/app-version --update` が[バージョン設定](../../App/Version.xcconfig)の上流3項目を更新します。NP2の版は `np2ver.h`、NP21/WのリビジョンはNP2kaiが取り込んだ履歴（[rev.103/104の例](https://github.com/AZO234/NP2kai/commit/a14bb65f3f4d8a77850fe50344099811b01f0226)）、日付は固定コミットの現地日付を使います。履歴が不足している場合や表記が変わった場合は更新を止めます。NP2Aの新しいビルドを配布する際は `CURRENT_PROJECT_VERSION` だけを進めます。両版で共通です。
+
 反映する場合は、変更のない作業ツリーで`Scripts/bump-upstream --apply`を実行します。新しいブランチにサブモジュールと生成ファイルの変更が残ります。`--commit`を併用した場合のみ、合格時にコミットします。プッシュは行いません。オプションは`Scripts/bump-upstream --help`で確認できます。
+
+コアの更新後は`Scripts/benchmark-core --repeat 0`で[高速化前後の比較試験](performance.md)を実行できます。`--baseline-through 37`を加えると、0037までの高速化を残して以降の変更を検査できます。特に命令のクロック数、アドレス変換、VRAMのアクセス先、GDCの状態読み取りが上流で変わった場合は、パッチを適用できても両方の実装を照合してください。
+
+実CPU記録との照合には `Scripts/test-core-vectors --data out/cpu-vectors --download` を使います。上流の更新時は[命令別の集計](../core-vectors.tsv)と照らし合わせ、既存の差と新たな差を区別してください。手動CIの `hardware_vectors` も同じ照合を実行し、集計に変化があれば差分を表示して失敗します。
+
+### ymfm-fix
+
+候補のチェックには `git -C Vendor/ymfm-fix fetch origin main` と `Scripts/test-ymfm --candidate FETCH_HEAD` を使えます。[更新手順と高速化の設計](ymfm-fix.md)に、上流の関数ごとの照合先と検査名をまとめました。ブロック長、無音の判定、NEONの条件を変える前に[実験記録と見送った案](ymfm-experiments.md)も確認してください。
+
+`Vendor/ymfm-fix`を更新したら、`0027`の依存リビジョン、[ライセンス](../../Notices/ymfm-fix.txt)、[音源の記録](sound.md)を確認します。`Scripts/patch-upstream`は[SSGとFM用の差分](../../Patches/ymfm-fix/)も適用し、`Sources/NP2Core/ymfm/`の`np2_ssg.h`と`np2_operators.h`を再生成します。音源本体の変更時はクロック・減衰表・チャンネル割り当て・保存形式の前提を確認し、`Scripts/test-ymfm --sanitize`と[外部ビルド](sound.md)を再実行します。
 
 ### NeiroKit
 
@@ -50,7 +68,9 @@ Scripts/check-dependencies
 2. `swift test`と`Scripts/build-mac --test`で、両モードの音量、ステート復元、同梱表記との一致を確認します。
 3. 実行中のバージョンはOptionを押しながら「ヘルプ」→「診断情報をコピー」で確認できます。
 
-音の比較では同じ曲、SoundFont、ミキサー設定を使います。0.7以降はSF2の初期減衰値50あたりの減衰が5 dBから2 dBに変わりました。0.15.0ではSF2 2.01のベロシティと音の明るさ、ステレオ定位、GSリバーブ、XGイコライザーに変更があります。
+音の比較では同じ曲、SoundFont、ミキサー設定を使います。0.7以降はSF2の初期減衰値50あたりの減衰が5 dBから2 dBに変わりました。0.15.0ではSF2 2.01のベロシティと音の明るさ、ステレオ定位、GSリバーブ、XGイコライザーに変更があります。0.17.0ではAppleシリコンで条件の合う2音のフィルターをまとめて処理し、離鍵時に対象の音を探す処理も変わりました。[0.18.0](https://github.com/shunnag/NeiroKit/tree/8138d4bacbc009358296d290e88f81eb4bcc64a2)ではGSとXGのマスター音量と調律、GSの同音連打の扱いが変わりました。和音と連続した離鍵に加えて、曲末のフェードが無音に達するか確認します。
+
+[0.19.0](https://github.com/shunnag/NeiroKit/tree/c6a7dc4fa771f841ef0d323190de6fd1a6aded7a)ではXGのVL制御、MUの設定、入力ポートごとのActive Sensingが加わりました。NP2AではVL音色がない場合のGM音色による追加の代用は無効のままです。NP2kaiと同様にゲストからのMIDIリアルタイムメッセージを音源に渡しません。[`realTimeBytes`](../../Tests/NP2KitTests/MIDITests.swift) は両機種でノートオンの途中にFEhが届いても、無通信のまま420 msを過ぎて発音が続くことを確認します。
 
 ## ローカル検査とCI
 
@@ -58,6 +78,8 @@ Scripts/check-dependencies
 
 ```sh
 Scripts/patch-upstream --check
+Scripts/test-ymfm
+Scripts/test-fmgen
 Scripts/check-upstream-sources
 Scripts/gen-core-api --check
 Scripts/port-contract --check
@@ -72,7 +94,7 @@ swift test
 | 検査 | 差があったら確認する場所 |
 | --- | --- |
 | `patch-upstream` | [パッチ一覧と適用手順](../../Patches/NP2kai/README.md)、`Package.swift`の`NP2A-PATCHED-SOURCES`、パッチ適用済みコピー |
-| `check-upstream-sources` | 上流のCMakeと[Package.swift](../../Package.swift)のソース・定義、[除外理由](../../Scripts/upstream-exclusions.txt)、`NP2KAI_GIT_HASH` |
+| `check-upstream-sources` | 上流のCMakeと[Package.swift](../../Package.swift)のソース・定義、[除外理由](../../Scripts/upstream-exclusions.txt)、`NP2KAI_GIT_HASH`、アプリの上流バージョン |
 | `gen-core-api` | C APIの定義と生成された関数テーブル |
 | `port-contract` | 移植層が提供する機能の一覧。[IA-32](../port-contract.txt)と[i286](../port-contract-i286.txt)を`--check`なしで再生成し、差分を確認 |
 | `check-settings-map` | [設定の対応表](../settings-map.tsv)とWindows版のINIテーブル、各コアの`np2a_ini.c` |
@@ -84,7 +106,7 @@ swift test
 
 GitHub Actionsはどちらも手動実行（`workflow_dispatch`）で、対応するセルフホストのAppleシリコンランナーが必要です。プッシュ、プルリクエスト、定期実行のトリガーはありません。
 
-- [CI](../../.github/workflows/ci.yml)は標準構成に加え、NeiroKitを取得しない`NP2A_MIDI=0`構成でパッケージをビルド・テストします。Macアプリはローカルで別途テストします。
+- [CI](../../.github/workflows/ci.yml)は標準構成、fmgen追加構成、NeiroKitを取得しない`NP2A_MIDI=0`構成でパッケージをビルド・テストします。単体用に書き出した高速化パッチについても、上流のLibretro版で演奏の進行や部分描画など8種類を2つの画素形式で比較します。Macアプリはローカルで別途テストします。
 - [Upstream watch](../../.github/workflows/upstream-watch.yml)は上流更新を試し、既定の`head`では依存関係の比較結果も記録します。
 
 ## 標準SoundFontを配布する

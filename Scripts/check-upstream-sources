@@ -37,6 +37,7 @@
 #   - no exclusion entry is stale (used by neither build) or contradicts a
 #     build;
 #   - NP2KAI_GIT_HASH in port/include/np2a_upstream.h names the submodule HEAD.
+#   - the app records the NP2 base, NP21/W revision and NP2kai date of the pin.
 #
 # Usage: Scripts/check-upstream-sources [-v]
 #   -v   also list what matched which entry.
@@ -51,7 +52,7 @@ VERBOSE=0
 case "${1:-}" in
 -v) VERBOSE=1 ;;
 "") ;;
--h|--help) sed -n '3,43p' "$0"; exit 0 ;;
+-h|--help) sed -n '3,44p' "$0"; exit 0 ;;
 *) np2a_die "unknown option: $1" ;;
 esac
 
@@ -298,6 +299,11 @@ if [ -z "$head" ]; then
 	np2a_die "cannot read the HEAD of Vendor/NP2kai"
 elif [ "$recorded" != "$head" ]; then
 	fail "np2a_upstream.h records NP2KAI_GIT_HASH \"$recorded\" but Vendor/NP2kai is at $head"
+fi
+if version=$("$NP2A_ROOT/Scripts/app-version" --check); then
+	echo "NP2A $version"
+else
+	fail "check the upstream version in App/Version.xcconfig"
 fi
 
 if [ "$FAIL" != 0 ]; then

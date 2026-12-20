@@ -41,6 +41,11 @@ url=$(git config -f .gitmodules submodule.Vendor/NP2kai.url)
 tip=$(git ls-remote --exit-code "$url" "refs/heads/$branch") || np2a_die "cannot resolve NP2kai $branch"
 check_pin Vendor/NP2kai "$branch" "${tip%%[[:space:]]*}"
 
+branch=$(git config -f .gitmodules submodule.Vendor/ymfm-fix.branch)
+url=$(git config -f .gitmodules submodule.Vendor/ymfm-fix.url)
+tip=$(git ls-remote --exit-code "$url" "refs/heads/$branch") || np2a_die "cannot resolve ymfm-fix $branch"
+check_pin Vendor/ymfm-fix "$branch" "${tip%%[[:space:]]*}"
+
 url=$(git config -f .gitmodules submodule.Vendor/NeiroKit.url)
 release=$(latest_release "$url") || np2a_die "cannot resolve the latest NeiroKit release"
 check_pin Vendor/NeiroKit "${release% *}" "${release#* }"

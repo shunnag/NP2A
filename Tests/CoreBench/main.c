@@ -1,0 +1,244 @@
+/*
+ * Release benchmark driver. Used by benchmark-core and benchmark-sound.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+ */
+#include <NP2ACoreAPI.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <zlib.h>
+
+void probe_ia32(int samples);
+void probe_i286(int samples);
+
+#define CHECK(call) do { \
+	np2a_result result = (call); \
+	if (result != NP2A_OK) { \
+		fprintf(stderr, "%s failed (%d)\n", #call, result); \
+		return 1; \
+	} \
+} while (0)
+
+static int16_t pcm[8192 * 2];
+
+/* Commands use the same input queue as the app. Keys are held for
+ * two frames with four frames between keys. Only the temporary hard
+ * disk gets writes. The floppy image is mounted read-only. */
+static void dos_input(const np2a_core_api *api, int frame, bool hard_disk)
+{
+	static const struct {
+		int start;
+		const char *floppy;
+		const char *hard_disk;
+	} commands[] = {
+		{920,  NULL,    "copy command.com np2a.tmp\n"},
+		{960,  "ver\n", NULL},
+		{1140, "dir\n", NULL},
+		{1390, NULL,    "dir np2a.tmp\n"},
+		{1450, "mem\n", NULL},
+		{1640, NULL,    "echo np2a ready\n"},
+		{1890, "echo np2a ready\n", NULL}
+	};
+	/* Unshifted PC-98 codes 10h through 34h, skipping unused keys. */
+	static const char layout[] = "qwertyuiop??\nasdfghjkl???zxcvbnm,./_ ";
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		int t = frame - commands[i].start;
+		const char *text = hard_disk ? commands[i].hard_disk : commands[i].floppy;
+		if (!text || t < 0 || (size_t)(t / 6) >= strlen(text)) continue;
+		char c = text[t / 6];
+		const char *pos = strchr(layout, c);
+		if (!pos && c != '2') abort();
+		uint8_t key = pos ? 0x10 + (uint8_t)(pos - layout) : 0x02;
+		if (t % 6 == 0) api->key_down(key);
+		if (t % 6 == 2) api->key_up(key);
+	}
+}
+
+/* Equal traces alone would also accept two identical boot failures. */
+static int check_system(const np2a_core_api *api, bool dos, bool hard_disk, uint32_t *progress)
+{
+	uint8_t cells[80 * 25 * 2];
+	char text[80 * 25 + 1];
+	CHECK(api->debug_read_memory(0xa0000, cells, sizeof(cells)));
+	for (int i = 0; i < 80 * 25; i++) {
+		uint8_t c = cells[2 * i];
+		text[i] = (!cells[2 * i + 1] && c >= 32 && c <= 126) ? c : ' ';
+	}
+	text[80 * 25] = '\0';
+	const char *result = hard_disk ? "NP2A     TMP        69,638" : "Total memory";
+	if (dos ? (!strstr(text, result) || !strstr(text, "  np2a ready "))
+	        : (!strstr(text, "ELKS 0.9.2") || !strstr(text, "login:"))) {
+		fprintf(stderr, "Expected %s output missing from text RAM\n", dos ? "FreeDOS(98)" : "ELKS");
+		return 1;
+	}
+	*progress = (uint32_t)crc32(0, cells, sizeof(cells));
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	/* core, directory, disk, mode, warmup, frames, multiplier, rate, [state] */
+	if (argc != 9 && argc != 10) return 2;
+	bool ia32 = !strcmp(argv[1], "pc9821");
+	const np2a_core_api *api = ia32 ? np2a_core_ia32() : np2a_core_i286();
+	void (*probe)(int) = ia32 ? probe_ia32 : probe_i286;
+	const char *mode = argv[4];
+	if ((!strcmp(mode, "save") || !strcmp(mode, "resume")) && argc != 10) return 2;
+	int warmup = atoi(argv[5]), frames = atoi(argv[6]);
+	bool timed = !strcmp(mode, "time");
+	bool scsi = strstr(argv[3], "/scsi.hdi") != NULL;
+	bool hard_disk = scsi || strstr(argv[3], "/hdd.hdi");
+	bool dos = hard_disk || strstr(argv[3], "/freedos.hdm");
+	bool system_disk = dos || strstr(argv[3], "/elks.hdm");
+	bool audible = false;
+	np2a_config config;
+	api->config_init(&config);
+	config.base_dir = argv[2];
+	config.cpu_multiplier = atoi(argv[7]);
+	config.sample_rate = atoi(argv[8]);
+	config.deterministic = true;
+	CHECK(api->initialize(&config));
+	api->set_save_on_terminate(false);
+	const char *engine = getenv("NP2A_TEST_SYNTH");
+	if (engine) {
+		char value[16];
+		CHECK(api->setting_get("USEFMGEN", value, sizeof(value)));
+		if (strcmp(value, !strcmp(engine, "fmgen") ? "true" : "false")) {
+			fprintf(stderr, "Expected %s, USEFMGEN is %s\n", engine, value);
+			return 1;
+		}
+	}
+	char multiplier[32];
+	CHECK(api->setting_get("clk_mult", multiplier, sizeof(multiplier)));
+	if (api->audio_sample_rate() != config.sample_rate ||
+	    strtoul(multiplier, NULL, 10) != config.cpu_multiplier) {
+		fprintf(stderr, "Guest settings differ from the requested CPU multiplier or audio rate\n");
+		return 1;
+	}
+
+	if (!strcmp(mode, "stress")) {
+		probe(frames);
+		api->terminate();
+		return 0;
+	}
+	if (hard_disk) {
+		CHECK(api->hdd_set(scsi ? NP2A_HDD_SCSI0 : NP2A_HDD_IDE0, argv[3]));
+		api->reset();
+	} else {
+		CHECK(api->fdd_insert(0, argv[3], true));
+	}
+	if (!strcmp(mode, "resume")) CHECK(api->state_load(argv[9]));
+
+	uint64_t samples = 0, started = 0;
+	for (int i = -warmup; i < frames; i++) {
+		if (!i && timed) {
+			if (!system_disk) {
+				uint32_t ready;
+				CHECK(api->debug_read_memory(0x26000, &ready, sizeof(ready)));
+				if (!ready) {
+					fprintf(stderr, "Guest has not completed a loop before timing\n");
+					return 1;
+				}
+			}
+			samples = 0;
+			started = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+		}
+		if (dos) dos_input(api, i, hard_disk);
+		api->run_frame();
+		np2a_framebuffer fb;
+		CHECK(api->get_framebuffer(&fb));
+		uLong sound = 0;
+		for (size_t n; (n = api->audio_available()) != 0;) {
+			if (n > 8192) n = 8192;
+			if (api->audio_pull(pcm, n) != n) return 1;
+			samples += n;
+			if (!timed) {
+				sound = crc32(sound, (const Bytef *)pcm, (uInt)n * 4);
+				if (!audible && i >= frames - 32) {
+					for (size_t j = 0; j < 2 * n; j++) {
+						if (pcm[j]) {
+							audible = true;
+							break;
+						}
+					}
+				}
+			}
+		}
+		if (!timed) {
+			uLong video = 0;
+			for (int y = 0; y < fb.height; y++) {
+				video = crc32(video, fb.pixels + y * (size_t)fb.bytes_per_row, fb.width * 4);
+			}
+			printf("%llu %llu %dx%d %d %d %llu %08lx %08lx ",
+			       (unsigned long long)api->frame_count(), (unsigned long long)api->emulated_time_ns(),
+			       fb.width, fb.height, fb.dirty, fb.size_changed, (unsigned long long)samples, sound, video);
+			probe(0);
+		}
+	}
+	uint64_t elapsed = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - started;
+	uint32_t progress[6] = {0};
+	if (system_disk) {
+		if (check_system(api, dos, hard_disk, progress)) return 1;
+	} else {
+		CHECK(api->debug_read_memory(0x26000, progress, sizeof(progress)));
+	}
+	if ((!system_disk && !progress[0]) || (!samples && (!timed || frames >= 60))) {
+		fprintf(stderr, "Guest did not make progress or produced no audio frames\n");
+		return 1;
+	}
+	if (!timed && !audible && (strstr(argv[3], "/fm.hdm") || strstr(argv[3], "/mixed.hdm"))) {
+		fprintf(stderr, "FM output was silent in the last 32 frames\n");
+		return 1;
+	}
+	bool write_protected = strstr(argv[3], "/pg-wp.hdm") != NULL;
+	bool scan = strstr(argv[3], "/pg-user-s.hdm") != NULL;
+	bool compare = strstr(argv[3], "/pg-user-c.hdm") != NULL;
+	bool user_read = scan || compare || strstr(argv[3], "/pg-user-r.hdm");
+	bool user_write = strstr(argv[3], "/pg-user-w.hdm") != NULL;
+	/* Error bits P, W/R, U/S. User cases repair a single protection fault. */
+	unsigned error = user_read ? 5 : user_write ? 7 : write_protected ? 3 : 2;
+	unsigned destination = user_read && !scan ? 0x57000 : 0x53000;
+	if ((strstr(argv[3], "/pg-fault.hdm") || write_protected || user_read || user_write) &&
+	    (!progress[1] || ((user_read || user_write) && progress[1] != 1) ||
+	     progress[2] != destination || progress[3] != (scan ? 4096 : 1024) ||
+	     progress[4] != 0x53000 || (progress[5] & 7) != error)) {
+		fprintf(stderr, "Unexpected page fault, EDI=%x ECX=%u CR2=%x error=%x\n",
+		        progress[2], progress[3], progress[4], progress[5]);
+		return 1;
+	}
+	if (strstr(argv[3], "/pg-code.hdm") &&
+	    (!progress[1] || progress[2] != 0x73124567 || progress[3] != 0x60fff ||
+	     progress[4] != 0x61000 || (progress[5] & 7))) {
+		fprintf(stderr, "Unexpected ModR/M fault, EAX=%x EIP=%x CR2=%x error=%x\n",
+		        progress[2], progress[3], progress[4], progress[5]);
+		return 1;
+	}
+	if (strstr(argv[3], "/pm-limit.hdm") &&
+	    (!progress[1] || progress[2] != 0x400 || progress[3] != 256)) {
+		fprintf(stderr, "Segment limit did not stop REP at the first invalid element\n");
+		return 1;
+	}
+	if (strstr(argv[3], "/pm-cs.hdm") &&
+	    (!progress[1] || progress[2] != 0x3fc || progress[3] != 24 ||
+	     progress[4] != 0x3ff || progress[5] != 24)) {
+		fprintf(stderr, "Unexpected code limit faults at %x:%x and %x:%x\n",
+		        progress[3], progress[2], progress[5], progress[4]);
+		return 1;
+	}
+	if (strstr(argv[3], "/irq.hdm") &&
+	    (!(progress[1] >> 16) || (progress[2] >> 16) + 2 * (progress[2] & 0xffff) != 65536)) {
+		fprintf(stderr, "Expected an interrupt inside REP with consistent DI and CX, got %x %x\n",
+		        progress[1], progress[2]);
+		return 1;
+	}
+	if (timed) {
+		printf("%.9f %llu %llu %u\n", elapsed * 1e-9, (unsigned long long)samples,
+		       (unsigned long long)api->emulated_time_ns(), progress[0]);
+	} else {
+		probe(-1);
+		if (!strcmp(mode, "save")) CHECK(api->state_save(argv[9]));
+	}
+	api->terminate();
+	return 0;
+}

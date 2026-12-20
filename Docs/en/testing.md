@@ -3,6 +3,8 @@
 [NP2A](../English.md) · [All documentation](../README.md) · [日本語](../ja/testing.md)
 
 Use `Scripts/test-mac` for a [built Mac app](build.md) and `swift test` for the package.
+See [core performance and compatibility](performance.md) to compare the same inputs with and without the optimisations.
+See [FM synthesis](sound.md) for PCM comparisons and timing against the previous version.
 
 ## Check both machines
 
@@ -29,6 +31,7 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | --- | --- |
 | `--core pc9821` / `--core pc9801` | Select the core. The default is `pc9821`. |
 | `--frames N` | Run N frames in real time. The default is 400. |
+| `--playback-only` | Stop after the screenshot and playback report, skipping subsequent UI and device checks. Incompatible with `--switch`. |
 | `--test-floppy` / `--floppy PATH` | Generate a keyboard echo disk with a 440 Hz FM tone or insert a read-only floppy in FDD1. Choose one. |
 | `--hdd PATH` | Repeat to attach compatible disks to IDE or SASI, then SCSI. The machine resets before execution. |
 | `--blank-hdd` | Create a blank 5 MB `blank.hdi` in the output directory and attach it first. Omit floppies to test the hard disk lamp. |
@@ -41,6 +44,30 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | `--switch` | After the run, test mode switches with separate preferences and files. |
 
 The frame for `--switch-rate` and `--save-state` must precede the end of the run. The floppy starts playing about 250 frames after boot or reset. Leave at least one complete sampling interval of one second after a save.
+
+## Replay a core workload in the Mac app
+
+Use `Scripts/test-mac` first to create the app container. This example runs the same synthetic floppy as the PC-9821 core benchmark, with continuous screen updates and FM.
+
+```sh
+run=$(mktemp -d "$HOME/Library/Containers/io.github.shunnag.NP2A/Data/tmp/NP2A-run.XXXXXXXX")
+Scripts/benchmark-core --case mixed --write-disk "$run/mixed.hdm"
+out/NP2A.app/Contents/MacOS/NP2A --selftest "$run/report" --playback-only --core pc9821 \
+  --floppy "$run/mixed.hdm" --sample-rate 96000 --frames 1800
+```
+
+`--write-disk` accepts one synthetic `--case` and requires a new filename. Use `overlay` for text over graphics or `score` for continuous playback with retrace waits. Both also run on PC-9801. Check `renderer` in `report.json` for screen updates and `audio.underruns` and `audio.droppedFrames` for audio starvation or skipped samples.
+
+### Compare whole-app CPU time
+
+```sh
+Scripts/build-mac --test
+Scripts/benchmark-app --baseline-through 37 --repeat 5 > app-times.tsv
+```
+
+[benchmark-app](../../Scripts/benchmark-app) builds a temporary reference with performance patches through 0037 and ordinary texture uploads. It alternates the reference with the standard app you just built. Set `--baseline-through 47` to compare the two upload paths with patches through 0047 on both sides. Omitting the option excludes all performance patches from the reference.
+
+The script runs `mixed` on PC-9821 and PC-9801, plus `overlay` and `score` on PC-9821, for 1,800 frames at 96 kHz. Five pairs take about 25 minutes across 40 runs. Each row shows CPU seconds in `cpu_s`. Check `elapsed_s`, acquired frames, dropped presents, audio underruns and discarded samples alongside CPU time. These runs are paced in real time.
 
 ## Replay input
 
@@ -66,7 +93,9 @@ Overlap holds to make chords, as in `100:SHIFT+12,102:1`. Key names are case-ins
 | Field | What to look for |
 | --- | --- |
 | `result`, `failures` | Outcome and failure messages |
+| `appVersion`, `includesFMGen` | [Full version](build.md#reading-the-version) and whether the running core includes fmgen |
 | `machineType`, `coreVersion`, `apiVersion`, `neiroKitVersion` | Machine and component versions |
+| `processCPUSeconds`, `elapsedSeconds` | CPU time across all app threads during active playback, including rendering and audio, and elapsed wall time in seconds. CPU time excludes setup, work during pauses and execution on the GPU. |
 | `framesRun`, `speedPercent`, `screen`, `keys` | Frames, speed, text screen and input. The example shows `NP2A BOOT TEST OK` on row 12 and `np2aok` on row 14. |
 | `intervals` | Roughly once per second, `endFrame`, `frames`, `seconds`, `framesPerSecond`, display counts and pre-mute `audioPeak` and `audioRMS` (1.0 is full scale) |
 | `renderer` | Refresh, publication, upload, draw and missed presentation counts |
@@ -78,8 +107,9 @@ Overlap holds to make chords, as in `100:SHIFT+12,102:1`. Key names are case-ins
 
 An offscreen `CAMetalLayer` follows display refreshes up to 120 Hz. A 120 Hz timer takes over when no display is available or no refresh arrives for half a second. The test cannot count actual presentations by the window server.
 
-- `refreshes` counts update requests. `idleRefreshes` counts requests with nothing new to draw. `framesPublished` counts changed pictures and can be zero on a still screen. `uploads` counts texture uploads, `framesNotShown` frames replaced before upload and `draws` rendered pictures.
-- `droppedPresents` combines `droppedBusy` (GPU busy) and `droppedNoDrawable` (no drawable available). Published frames with no uploads or no draws fail the run.
+- `refreshes` counts update requests. `idleRefreshes` counts requests with nothing new to draw. `framesPublished` counts changed pictures and can be zero on a still screen.
+- `uploads` counts pictures acquired by the renderer. Of these, `sharedFrames` used shared memory. Subtract the two to find the number of extra texture copies. `framesNotShown` counts pictures replaced before acquisition and `draws` counts rendered pictures.
+- `droppedPresents` combines `droppedBusy` (GPU busy) and `droppedNoDrawable` (no drawable available). Published frames with no acquisitions or no draws fail the run.
 - `statusBar` checks first-launch centring, actual and double sizes, visibility, hit testing, notices, speed and access lamps. Runs of 300 frames or more check lamp activity for the boot medium.
 - `settingsDefaults` and `settingsRestore` cover initial values, restoration, pending resets, retained disks and saved settings. The initial defaults check is skipped for an existing base directory or a non-default initial sample rate.
 - `settingsAdvanced`, `settingsPanes` and `boardSheets` cover localisation, pane sizes and board options. `menus`, `keyMapping`, `machineControls`, `recentImages` and `hardDiskMessage` cover help, keyboard input, mode controls, history and disk errors.
@@ -93,6 +123,16 @@ An offscreen `CAMetalLayer` follows display refreshes up to 120 Hz. A 120 Hz tim
 | 1 | A check failed or the run exceeded 1.5 times the requested real-time duration plus 10 seconds. |
 | 2 | Argument or setup error |
 | 3 | Overall timeout. Add 40 seconds to the run limit and a further 60 seconds for `--switch`. |
+
+## Check memory after repeated machine changes
+
+The command-line test alternates PC-9821 and PC-9801, checks the boot message and shutdown on each start, and drains temporary objects before sampling the process footprint after each pair.
+
+```sh
+swift run -c release np2a-headless --switch-stress 12000 --frames 420
+```
+
+One M4 Max run completed all 24,000 starts with a footprint increase of about 1.1 MiB between the first pair and the end. The previous command held temporary objects until exit and grew by about 69.7 MiB in the same test. These numbers describe the headless test process and include memory the allocator may reuse.
 
 ## Optional live downloads
 

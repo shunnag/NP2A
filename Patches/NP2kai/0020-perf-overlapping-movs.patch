@@ -1,0 +1,100 @@
+Subject: mem/memvram.c: repeat overlapping MOVS patterns in ordinary RAM
+Upstream-Status: not reported
+
+What: Copy the first period in the CPU's direction, then grow the
+completed span using disjoint copies. Check physical aliases on
+paged transfers. Leave sub-element overlaps and device accesses to
+the original handlers.
+
+Why: When MOVS reads back bytes it just wrote, a snapshot copy would
+produce the wrong data. Repetition is common in packed data and
+fills. Avoid per-element dispatch without looking past an event.
+
+--- a/mem/memvram.c
++++ b/mem/memvram.c
+@@ -36,6 +36,35 @@
+ #endif
+ }
+ 
++/* A MOVS into its own unread source repeats the first distance
++ * bytes in transfer order. Once one whole element fits in that
++ * distance, every subsequent byte was written exactly one period
++ * earlier. Double the completed portion without overlapping memcpy.
++ * The caller has checked that the entire span is ordinary RAM. */
++static void rep_repeat(UINT8 *dst, const UINT8 *src, UINT32 bytes,
++                       UINT32 period, BOOL reverse) {
++	UINT32 n = period;
++
++	if (period == 1) {
++		memset(dst, src[reverse ? bytes - 1 : 0], bytes);
++		return;
++	}
++	if (reverse) {
++		memcpy(dst + bytes - n, src + bytes - n, n);
++	} else {
++		memcpy(dst, src, n);
++	}
++	while (n < bytes) {
++		UINT32 chunk = (bytes - n < n) ? bytes - n : n;
++		if (reverse) {
++			memcpy(dst + bytes - n - chunk, dst + bytes - chunk, chunk);
++		} else {
++			memcpy(dst + n, dst, chunk);
++		}
++		n += chunk;
++	}
++}
++
+ /* The scalar GRCG writes apply each tile byte independently to enabled
+  * planes. A TDW ignores the CPU data, RMW uses it as a per-bit mask. */
+ static void rep_grcg(UINT8 *base, const UINT8 *src, UINT32 bytes,
+@@ -132,7 +161,7 @@
+                              UINT width, UINT32 value, BOOL move) {
+ 	const UINT8 *source = NULL;
+ 	UINT8 *out;
+-	UINT32 bytes, budget;
++	UINT32 bytes, budget, period = 0;
+ 	UINT page, offset, wait;
+ 	BOOL reverse = (CPU_FLAG & D_FLAG) != 0;
+ #if defined(CPUCORE_IA32)
+@@ -200,8 +229,12 @@
+ 			/* Even disjoint linear pages can alias in host memory.
+ 			 * A forward copy into its source repeats its own data. */
+ 			source = cpu_rep_page(src, FALSE);
+-			if (!source || ((uintptr_t)out > (uintptr_t)source &&
+-			    (uintptr_t)out - (uintptr_t)source < bytes)) return 0;
++			if (!source) return 0;
++			if ((uintptr_t)out > (uintptr_t)source &&
++			    (uintptr_t)out - (uintptr_t)source < bytes) {
++				period = (UINT32)((uintptr_t)out - (uintptr_t)source);
++				if (period < width) return 0;
++			}
+ 		}
+ 	} else
+ #endif
+@@ -217,7 +250,13 @@
+ 			/* Both screen operands, if present, have the same page.
+ 			 * Check aliases before changing any dirty flags. */
+ 			if (reverse ? (src > dst && src - dst < bytes)
+-			            : (dst > src && dst - src < bytes)) return 0;
++			            : (dst > src && dst - src < bytes)) {
++				if (src >= I286_MEMWRITEMAX || dst >= I286_MEMWRITEMAX) return 0;
++				period = reverse ? src - dst : dst - src;
++				/* A sub-element overlap must read a whole word
++				 * or dword before overwriting any part of it. */
++				if (period < width) return 0;
++			}
+ 		}
+ 		if (dst < I286_MEMWRITEMAX) {
+ 			if (dst > I286_MEMWRITEMAX - bytes) return 0;
+@@ -259,7 +298,9 @@
+ 		}
+ 	}
+ 
+-	if (out && source) {
++	if (period) {
++		rep_repeat(out, source, bytes, period, reverse);
++	} else if (out && source) {
+ 		memmove(out, source, bytes);
+ 	} else if (out) {
+ 		rep_fill(out, bytes, width, value);

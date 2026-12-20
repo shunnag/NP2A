@@ -1,0 +1,70 @@
+Subject: i286: fetch short immediate register arithmetic in one read
+Upstream-Status: not reported
+
+What: On arm64 Clang, use the existing checked HMA byte reader for
+opcode and short branch fetches. Read the ModR/M and immediate of
+83 /r together when it names a register and both bytes are in RAM.
+Keep the original sign extension, clocks and arithmetic table.
+
+Why: Decoding a short immediate used to enter the upper memory map
+twice in a row. Recheck A20 and the active display mapping for each
+pair. Do not combine across IP wrap, ITF, device or 32 KiB edges.
+
+--- a/i286c/i286c.c
++++ b/i286c/i286c.c
+@@ -301,13 +301,19 @@
+ 	I286_WORKCLOCK(20);
+ }
+ 
++#if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
++REG8 i286c_upper_read8(UINT32 addr);
++#else
++#define i286c_upper_read8 memp_read8
++#endif
++
+ /* Inline the direct part of memp_read8 for opcode and operand fetch.
+  * Keep the argument single-evaluation (it can be a decoded address). */
+ static inline REG8 i286_read_byte(UINT32 addr) {
+ 	if (addr < I286_MEMREADMAX) {
+ 		return mem[addr];
+ 	}
+-	return memp_read8(addr);
++	return i286c_upper_read8(addr);
+ }
+ #undef i286_memoryread
+ #define i286_memoryread(a) i286_read_byte(a)
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -13,6 +13,7 @@
+ #if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
+ REG8 i286c_upper_read8(UINT32 addr);
+ REG16 i286c_upper_read16(UINT32 addr);
++BOOL i286c_hma_enabled(void);
+ #else
+ #define i286c_upper_read8 memp_read8
+ #define i286c_upper_read16 memp_read16
+@@ -1537,6 +1538,24 @@
+ 	UINT32	madr;
+ 	UINT32	src;
+ 
++#if defined(__aarch64__) && defined(__clang__) && defined(BYTESEX_LITTLE) && !defined(NP2_MEMORY_ASM)
++	/* 83 /r ib with a register operand. Read ModR/M and the
++	 * signed byte together only within a single, live RAM window.
++	 * Wrapping IP, aliases and memory operands use the usual path. */
++	UINT32 addr = CS_BASE + I286_IP;
++	if (I286_IP != 0xffff && (addr < I286_MEMREADMAX - 1 ||
++	    (addr >= 0x100000 && addr < USE_HIMEM &&
++	     ((addr + 1) & 0x7fff) && i286c_hma_enabled()))) {
++		UINT pair = LOADINTELWORD(mem + addr);
++		op = pair & 0xff;
++		if (op >= 0xc0) {
++			I286_IP += 2;
++			I286_WORKCLOCK(3);
++			c_op8xreg16_table[(op >> 3) & 7](REG16_B20(op), __CBW(pair >> 8));
++			return;
++		}
++	}
++#endif
+ 	GET_PCBYTE(op)
+ 	if (op >= 0xc0) {
+ 		I286_WORKCLOCK(3);

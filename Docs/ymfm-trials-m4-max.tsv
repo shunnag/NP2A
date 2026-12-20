@@ -1,0 +1,295 @@
+experiment	Hz	case	trials	seconds	baseline	candidate	baseline_ms_per_second	candidate_ms_per_second	speedup	clock
+compiler	44100	ssg	5	5	O3-neon	O3-scalar	1.131000	2.561000	0.442	wall
+compiler	44100	ssg	5	5	O3-neon	Os-neon	1.131000	2.267000	0.499	wall
+compiler	44100	ssg	5	5	O3-neon	apple-m1	1.131000	1.130000	1.001	wall
+compiler	44100	ssg	5	5	O3-neon	apple-m4	1.131000	1.130000	1.001	wall
+compiler	44100	ssg	5	5	O3-neon	thin-lto	1.131000	1.120000	1.010	wall
+compiler	44100	single	5	5	O3-neon	O3-scalar	1.667000	2.441000	0.683	wall
+compiler	44100	single	5	5	O3-neon	Os-neon	1.667000	2.294000	0.727	wall
+compiler	44100	single	5	5	O3-neon	apple-m1	1.667000	1.650000	1.010	wall
+compiler	44100	single	5	5	O3-neon	apple-m4	1.667000	1.633000	1.021	wall
+compiler	44100	single	5	5	O3-neon	thin-lto	1.667000	1.747000	0.954	wall
+compiler	44100	six	5	5	O3-neon	O3-scalar	5.624000	6.290000	0.894	wall
+compiler	44100	six	5	5	O3-neon	Os-neon	5.624000	7.382000	0.762	wall
+compiler	44100	six	5	5	O3-neon	apple-m1	5.624000	5.685000	0.989	wall
+compiler	44100	six	5	5	O3-neon	apple-m4	5.624000	5.582000	1.008	wall
+compiler	44100	six	5	5	O3-neon	thin-lto	5.624000	5.720000	0.983	wall
+compiler	44100	lfo	5	5	O3-neon	O3-scalar	6.459000	7.247000	0.891	wall
+compiler	44100	lfo	5	5	O3-neon	Os-neon	6.459000	8.698000	0.743	wall
+compiler	44100	lfo	5	5	O3-neon	apple-m1	6.459000	6.423000	1.006	wall
+compiler	44100	lfo	5	5	O3-neon	apple-m4	6.459000	6.399000	1.009	wall
+compiler	44100	lfo	5	5	O3-neon	thin-lto	6.459000	6.069000	1.064	wall
+compiler	44100	mixed	5	5	O3-neon	O3-scalar	5.919000	8.062000	0.734	wall
+compiler	44100	mixed	5	5	O3-neon	Os-neon	5.919000	8.591000	0.689	wall
+compiler	44100	mixed	5	5	O3-neon	apple-m1	5.919000	5.987000	0.989	wall
+compiler	44100	mixed	5	5	O3-neon	apple-m4	5.919000	5.938000	0.997	wall
+compiler	44100	mixed	5	5	O3-neon	thin-lto	5.919000	6.051000	0.978	wall
+fixed-tone	44100	ssg	7	5	every-tick	until-edge	1.066000	0.476000	2.239	wall
+fixed-tone	44100	mixed	7	5	every-tick	until-edge	5.995000	5.302000	1.131	wall
+block-length	44100	single	6	5	per-tick	64	1.047000	0.842000	1.243	wall
+block-length	44100	single	6	5	per-tick	128	1.047000	0.843000	1.242	wall
+block-length	44100	single	6	5	per-tick	256	1.047000	0.841000	1.245	wall
+block-length	44100	six	6	5	per-tick	64	4.834000	4.061000	1.190	wall
+block-length	44100	six	6	5	per-tick	128	4.834000	4.053000	1.193	wall
+block-length	44100	six	6	5	per-tick	256	4.834000	4.052000	1.193	wall
+block-length	44100	lfo	6	5	per-tick	64	5.502000	5.499000	1.001	wall
+block-length	44100	lfo	6	5	per-tick	128	5.502000	5.511000	0.998	wall
+block-length	44100	lfo	6	5	per-tick	256	5.502000	5.500000	1.000	wall
+block-length	44100	mixed	6	5	per-tick	64	5.288000	4.427000	1.194	wall
+block-length	44100	mixed	6	5	per-tick	128	5.288000	4.490000	1.178	wall
+block-length	44100	mixed	6	5	per-tick	256	5.288000	4.461000	1.185	wall
+block-length	50000	opl18	6	5	per-tick	64	6.310000	5.327000	1.185	wall
+block-length	50000	opl18	6	5	per-tick	128	6.310000	5.262000	1.199	wall
+block-length	50000	opl18	6	5	per-tick	256	6.310000	5.240000	1.204	wall
+operators	44100	single	5	5	channel-block	fixed-level	0.669000	0.369000	1.813	wall
+operators	44100	single	5	5	channel-block	test-each-slot	0.669000	0.373000	1.794	wall
+operators	44100	single	5	5	channel-block	omit-last-carrier-shortcut	0.669000	0.512000	1.307	wall
+operators	44100	three	5	5	channel-block	fixed-level	1.381000	0.481000	2.871	wall
+operators	44100	three	5	5	channel-block	test-each-slot	1.381000	0.481000	2.871	wall
+operators	44100	three	5	5	channel-block	omit-last-carrier-shortcut	1.381000	0.887000	1.557	wall
+operators	44100	six	5	5	channel-block	fixed-level	3.166000	1.510000	2.097	wall
+operators	44100	six	5	5	channel-block	test-each-slot	3.166000	1.860000	1.702	wall
+operators	44100	six	5	5	channel-block	omit-last-carrier-shortcut	3.166000	1.493000	2.121	wall
+operators	44100	mixed	5	5	channel-block	fixed-level	3.532000	1.877000	1.882	wall
+operators	44100	mixed	5	5	channel-block	test-each-slot	3.532000	2.267000	1.558	wall
+operators	44100	mixed	5	5	channel-block	omit-last-carrier-shortcut	3.532000	1.879000	1.880	wall
+operators	50000	opl18	5	5	channel-block	fixed-level	4.202000	1.338000	3.141	wall
+operators	50000	opl18	5	5	channel-block	test-each-slot	4.202000	4.073000	1.032	wall
+operators	50000	opl18	5	5	channel-block	omit-last-carrier-shortcut	4.202000	1.318000	3.188	wall
+waveform	44100	single	7	42	power-lookup	full	0.379026	0.380365	0.996	thread-cpu
+waveform	44100	single	7	42	power-lookup	half	0.379026	0.378094	1.002	thread-cpu
+waveform	44100	single	7	42	power-lookup	quarter	0.379026	0.372399	1.018	thread-cpu
+waveform	44100	single	7	42	power-lookup	shifted-half	0.379026	0.376985	1.005	thread-cpu
+waveform	44100	six	7	42	power-lookup	full	1.490156	1.185389	1.257	thread-cpu
+waveform	44100	six	7	42	power-lookup	half	1.490156	1.290585	1.155	thread-cpu
+waveform	44100	six	7	42	power-lookup	quarter	1.490156	1.432373	1.040	thread-cpu
+waveform	44100	six	7	42	power-lookup	shifted-half	1.490156	1.343314	1.109	thread-cpu
+waveform	44100	lfo	7	42	power-lookup	full	1.730110	1.458684	1.186	thread-cpu
+waveform	44100	lfo	7	42	power-lookup	half	1.730110	1.526258	1.134	thread-cpu
+waveform	44100	lfo	7	42	power-lookup	quarter	1.730110	1.666952	1.038	thread-cpu
+waveform	44100	lfo	7	42	power-lookup	shifted-half	1.730110	1.586178	1.091	thread-cpu
+waveform	44100	mixed	7	42	power-lookup	full	1.886064	1.581275	1.193	thread-cpu
+waveform	44100	mixed	7	42	power-lookup	half	1.886064	1.692215	1.115	thread-cpu
+waveform	44100	mixed	7	42	power-lookup	quarter	1.886064	1.817838	1.038	thread-cpu
+waveform	44100	mixed	7	42	power-lookup	shifted-half	1.886064	1.741405	1.083	thread-cpu
+fm-block	44100	single	5	10	before-batch	batch	0.372667		1.348	wall
+fm-block	44100	single	5	10	before-batch	batch-counter	0.372667		1.927	wall
+fm-block	44100	single	5	10	before-batch	batch-counter-mac	0.372667		2.052	wall
+fm-block	44100	six	5	10	before-batch	batch	1.201171		1.081	wall
+fm-block	44100	six	5	10	before-batch	batch-counter	1.201171		1.189	wall
+fm-block	44100	six	5	10	before-batch	batch-counter-mac	1.201171		1.206	wall
+fm-block	44100	lfo	5	10	before-batch	batch	1.470675		1.059	wall
+fm-block	44100	lfo	5	10	before-batch	batch-counter	1.470675		1.100	wall
+fm-block	44100	lfo	5	10	before-batch	batch-counter-mac	1.470675		1.113	wall
+fm-block	44100	phrase	5	10	before-batch	batch	1.999796		1.019	wall
+fm-block	44100	phrase	5	10	before-batch	batch-counter	1.999796		1.053	wall
+fm-block	44100	phrase	5	10	before-batch	batch-counter-mac	1.999796		1.067	wall
+fm-block	96000	single	5	10	before-batch	batch	0.533763		1.247	wall
+fm-block	96000	single	5	10	before-batch	batch-counter	0.533763		1.598	wall
+fm-block	96000	single	5	10	before-batch	batch-counter-mac	0.533763		1.743	wall
+fm-block	96000	six	5	10	before-batch	batch	1.372908		1.084	wall
+fm-block	96000	six	5	10	before-batch	batch-counter	1.372908		1.155	wall
+fm-block	96000	six	5	10	before-batch	batch-counter-mac	1.372908		1.186	wall
+fm-block	96000	lfo	5	10	before-batch	batch	2.070429		1.041	wall
+fm-block	96000	lfo	5	10	before-batch	batch-counter	2.070429		1.064	wall
+fm-block	96000	lfo	5	10	before-batch	batch-counter-mac	2.070429		1.080	wall
+fm-block	96000	phrase	5	10	before-batch	batch	2.643013		1.019	wall
+fm-block	96000	phrase	5	10	before-batch	batch-counter	2.643013		1.026	wall
+fm-block	96000	phrase	5	10	before-batch	batch-counter-mac	2.643013		1.068	wall
+ssg-density	44100	noise	7	11	before-edges	edges	1.141697		2.694	wall
+ssg-density	44100	noise	7	11	before-edges	adaptive	1.141697		2.621	wall
+ssg-density	44100	noise	7	11	before-edges	direct-chip	1.141697		2.657	wall
+ssg-density	44100	envelope	7	11	before-edges	edges	1.090568		2.602	wall
+ssg-density	44100	envelope	7	11	before-edges	adaptive	1.090568		2.575	wall
+ssg-density	44100	envelope	7	11	before-edges	direct-chip	1.090568		2.573	wall
+ssg-density	44100	noise-env	7	11	before-edges	edges	1.126326		2.477	wall
+ssg-density	44100	noise-env	7	11	before-edges	adaptive	1.126326		2.457	wall
+ssg-density	44100	noise-env	7	11	before-edges	direct-chip	1.126326		2.470	wall
+ssg-density	44100	dense	7	11	before-edges	edges	1.167549		0.950	wall
+ssg-density	44100	dense	7	11	before-edges	adaptive	1.167549		1.441	wall
+ssg-density	44100	dense	7	11	before-edges	direct-chip	1.167549		0.964	wall
+ssg-density	48000	noise	7	11	before-edges	edges	1.149992		2.675	wall
+ssg-density	48000	noise	7	11	before-edges	adaptive	1.149992		2.699	wall
+ssg-density	48000	noise	7	11	before-edges	direct-chip	1.149992		2.694	wall
+ssg-density	48000	envelope	7	11	before-edges	edges	1.102496		2.721	wall
+ssg-density	48000	envelope	7	11	before-edges	adaptive	1.102496		2.716	wall
+ssg-density	48000	envelope	7	11	before-edges	direct-chip	1.102496		2.729	wall
+ssg-density	48000	noise-env	7	11	before-edges	edges	1.126443		2.528	wall
+ssg-density	48000	noise-env	7	11	before-edges	adaptive	1.126443		2.509	wall
+ssg-density	48000	noise-env	7	11	before-edges	direct-chip	1.126443		2.510	wall
+ssg-density	48000	dense	7	11	before-edges	edges	1.207720		0.951	wall
+ssg-density	48000	dense	7	11	before-edges	adaptive	1.207720		1.501	wall
+ssg-density	48000	dense	7	11	before-edges	direct-chip	1.207720		0.992	wall
+ssg-density	96000	noise	7	11	before-edges	edges	1.281652		2.397	wall
+ssg-density	96000	noise	7	11	before-edges	adaptive	1.281652		2.399	wall
+ssg-density	96000	noise	7	11	before-edges	direct-chip	1.281652		2.460	wall
+ssg-density	96000	envelope	7	11	before-edges	edges	1.219758		3.227	wall
+ssg-density	96000	envelope	7	11	before-edges	adaptive	1.219758		3.327	wall
+ssg-density	96000	envelope	7	11	before-edges	direct-chip	1.219758		3.347	wall
+ssg-density	96000	noise-env	7	11	before-edges	edges	1.250621		2.287	wall
+ssg-density	96000	noise-env	7	11	before-edges	adaptive	1.250621		2.290	wall
+ssg-density	96000	noise-env	7	11	before-edges	direct-chip	1.250621		2.331	wall
+ssg-density	96000	dense	7	11	before-edges	edges	1.314852		0.946	wall
+ssg-density	96000	dense	7	11	before-edges	adaptive	1.314852		1.445	wall
+ssg-density	96000	dense	7	11	before-edges	direct-chip	1.314852		1.010	wall
+noise-jump	44100	idle	6	12	before-edges	14	0.021122		1.349	wall
+noise-jump	44100	idle	6	12	before-edges	112	0.021122		2.095	wall
+noise-jump	44100	idle	6	12	before-edges	224	0.021122		2.229	wall
+noise-jump	44100	idle	6	12	before-edges	448	0.021122		1.949	wall
+noise-jump	44100	idle	6	12	before-edges	unroll-112	0.021122		1.239	wall
+noise-jump	44100	ssg	6	12	before-edges	14	0.199504		1.212	wall
+noise-jump	44100	ssg	6	12	before-edges	112	0.199504		1.238	wall
+noise-jump	44100	ssg	6	12	before-edges	224	0.199504		1.236	wall
+noise-jump	44100	ssg	6	12	before-edges	448	0.199504		1.226	wall
+noise-jump	44100	ssg	6	12	before-edges	unroll-112	0.199504		1.204	wall
+noise-jump	44100	dense	6	12	before-edges	14	1.175137		1.453	wall
+noise-jump	44100	dense	6	12	before-edges	112	1.175137		1.458	wall
+noise-jump	44100	dense	6	12	before-edges	224	1.175137		1.453	wall
+noise-jump	44100	dense	6	12	before-edges	448	1.175137		1.469	wall
+noise-jump	44100	dense	6	12	before-edges	unroll-112	1.175137		1.448	wall
+noise-jump	48000	idle	6	12	before-edges	14	0.021507		1.376	wall
+noise-jump	48000	idle	6	12	before-edges	112	0.021507		2.024	wall
+noise-jump	48000	idle	6	12	before-edges	224	0.021507		2.009	wall
+noise-jump	48000	idle	6	12	before-edges	448	0.021507		2.034	wall
+noise-jump	48000	idle	6	12	before-edges	unroll-112	0.021507		1.296	wall
+noise-jump	48000	ssg	6	12	before-edges	14	0.190368		1.053	wall
+noise-jump	48000	ssg	6	12	before-edges	112	0.190368		1.082	wall
+noise-jump	48000	ssg	6	12	before-edges	224	0.190368		1.091	wall
+noise-jump	48000	ssg	6	12	before-edges	448	0.190368		1.080	wall
+noise-jump	48000	ssg	6	12	before-edges	unroll-112	0.190368		1.060	wall
+noise-jump	48000	dense	6	12	before-edges	14	1.213891		1.491	wall
+noise-jump	48000	dense	6	12	before-edges	112	1.213891		1.533	wall
+noise-jump	48000	dense	6	12	before-edges	224	1.213891		1.505	wall
+noise-jump	48000	dense	6	12	before-edges	448	1.213891		1.524	wall
+noise-jump	48000	dense	6	12	before-edges	unroll-112	1.213891		1.501	wall
+noise-jump	96000	idle	6	12	before-edges	14	0.026250		1.729	wall
+noise-jump	96000	idle	6	12	before-edges	112	0.026250		2.346	wall
+noise-jump	96000	idle	6	12	before-edges	224	0.026250		2.386	wall
+noise-jump	96000	idle	6	12	before-edges	448	0.026250		1.754	wall
+noise-jump	96000	idle	6	12	before-edges	unroll-112	0.026250		1.612	wall
+noise-jump	96000	ssg	6	12	before-edges	14	0.331182		1.401	wall
+noise-jump	96000	ssg	6	12	before-edges	112	0.331182		1.388	wall
+noise-jump	96000	ssg	6	12	before-edges	224	0.331182		1.381	wall
+noise-jump	96000	ssg	6	12	before-edges	448	0.331182		1.386	wall
+noise-jump	96000	ssg	6	12	before-edges	unroll-112	0.331182		1.398	wall
+noise-jump	96000	dense	6	12	before-edges	14	1.324400		1.479	wall
+noise-jump	96000	dense	6	12	before-edges	112	1.324400		1.493	wall
+noise-jump	96000	dense	6	12	before-edges	224	1.324400		1.485	wall
+noise-jump	96000	dense	6	12	before-edges	448	1.324400		1.486	wall
+noise-jump	96000	dense	6	12	before-edges	unroll-112	1.324400		1.484	wall
+ssg-history	11025	ssg	6	17	before-16-runs	fixed-cutoff	0.424647		5.819	process-cpu
+ssg-history	11025	ssg	6	17	before-16-runs	period-bound	0.424647		5.662	process-cpu
+ssg-history	11025	ssg	6	17	before-16-runs	one-edge	0.424647		5.713	process-cpu
+ssg-history	11025	ssg	6	17	before-16-runs	always-write	0.424647		5.027	process-cpu
+ssg-history	11025	trio	6	17	before-16-runs	fixed-cutoff	0.429794		2.566	process-cpu
+ssg-history	11025	trio	6	17	before-16-runs	period-bound	0.429794		2.526	process-cpu
+ssg-history	11025	trio	6	17	before-16-runs	one-edge	0.429794		2.542	process-cpu
+ssg-history	11025	trio	6	17	before-16-runs	always-write	0.429794		1.689	process-cpu
+ssg-history	11025	rapid	6	17	before-16-runs	fixed-cutoff	0.501176		0.994	process-cpu
+ssg-history	11025	rapid	6	17	before-16-runs	period-bound	0.501176		0.965	process-cpu
+ssg-history	11025	rapid	6	17	before-16-runs	one-edge	0.501176		0.995	process-cpu
+ssg-history	11025	rapid	6	17	before-16-runs	always-write	0.501176		1.010	process-cpu
+ssg-history	11025	ssg64	6	17	before-16-runs	fixed-cutoff	0.420559		4.844	process-cpu
+ssg-history	11025	ssg64	6	17	before-16-runs	period-bound	0.420559		4.781	process-cpu
+ssg-history	11025	ssg64	6	17	before-16-runs	one-edge	0.420559		4.814	process-cpu
+ssg-history	11025	ssg64	6	17	before-16-runs	always-write	0.420559		4.970	process-cpu
+ssg-history	11025	noise	6	17	before-16-runs	fixed-cutoff	0.697088		1.016	process-cpu
+ssg-history	11025	noise	6	17	before-16-runs	period-bound	0.697088		1.011	process-cpu
+ssg-history	11025	noise	6	17	before-16-runs	one-edge	0.697088		1.009	process-cpu
+ssg-history	11025	noise	6	17	before-16-runs	always-write	0.697088		1.017	process-cpu
+ssg-history	22050	ssg	6	17	before-16-runs	fixed-cutoff	0.158735		1.710	process-cpu
+ssg-history	22050	ssg	6	17	before-16-runs	period-bound	0.158735		1.671	process-cpu
+ssg-history	22050	ssg	6	17	before-16-runs	one-edge	0.158735		1.750	process-cpu
+ssg-history	22050	ssg	6	17	before-16-runs	always-write	0.158735		1.643	process-cpu
+ssg-history	22050	trio	6	17	before-16-runs	fixed-cutoff	0.417618		2.006	process-cpu
+ssg-history	22050	trio	6	17	before-16-runs	period-bound	0.417618		2.001	process-cpu
+ssg-history	22050	trio	6	17	before-16-runs	one-edge	0.417618		2.070	process-cpu
+ssg-history	22050	trio	6	17	before-16-runs	always-write	0.417618		1.537	process-cpu
+ssg-history	22050	rapid	6	17	before-16-runs	fixed-cutoff	0.468029		1.009	process-cpu
+ssg-history	22050	rapid	6	17	before-16-runs	period-bound	0.468029		0.955	process-cpu
+ssg-history	22050	rapid	6	17	before-16-runs	one-edge	0.468029		0.999	process-cpu
+ssg-history	22050	rapid	6	17	before-16-runs	always-write	0.468029		1.005	process-cpu
+ssg-history	22050	ssg64	6	17	before-16-runs	fixed-cutoff	0.239294		2.093	process-cpu
+ssg-history	22050	ssg64	6	17	before-16-runs	period-bound	0.239294		2.077	process-cpu
+ssg-history	22050	ssg64	6	17	before-16-runs	one-edge	0.239294		2.073	process-cpu
+ssg-history	22050	ssg64	6	17	before-16-runs	always-write	0.239294		2.166	process-cpu
+ssg-history	22050	noise	6	17	before-16-runs	fixed-cutoff	0.481147		1.663	process-cpu
+ssg-history	22050	noise	6	17	before-16-runs	period-bound	0.481147		1.645	process-cpu
+ssg-history	22050	noise	6	17	before-16-runs	one-edge	0.481147		1.633	process-cpu
+ssg-history	22050	noise	6	17	before-16-runs	always-write	0.481147		1.527	process-cpu
+ssg-history	44100	ssg	6	17	before-16-runs	fixed-cutoff	0.160588		0.988	process-cpu
+ssg-history	44100	ssg	6	17	before-16-runs	period-bound	0.160588		1.158	process-cpu
+ssg-history	44100	ssg	6	17	before-16-runs	one-edge	0.160588		1.238	process-cpu
+ssg-history	44100	ssg	6	17	before-16-runs	always-write	0.160588		1.208	process-cpu
+ssg-history	44100	trio	6	17	before-16-runs	fixed-cutoff	0.370059		1.429	process-cpu
+ssg-history	44100	trio	6	17	before-16-runs	period-bound	0.370059		1.401	process-cpu
+ssg-history	44100	trio	6	17	before-16-runs	one-edge	0.370059		1.426	process-cpu
+ssg-history	44100	trio	6	17	before-16-runs	always-write	0.370059		1.243	process-cpu
+ssg-history	44100	rapid	6	17	before-16-runs	fixed-cutoff	0.453971		0.970	process-cpu
+ssg-history	44100	rapid	6	17	before-16-runs	period-bound	0.453971		0.894	process-cpu
+ssg-history	44100	rapid	6	17	before-16-runs	one-edge	0.453971		0.982	process-cpu
+ssg-history	44100	rapid	6	17	before-16-runs	always-write	0.453971		0.988	process-cpu
+ssg-history	44100	ssg64	6	17	before-16-runs	fixed-cutoff	0.248059		0.982	process-cpu
+ssg-history	44100	ssg64	6	17	before-16-runs	period-bound	0.248059		1.454	process-cpu
+ssg-history	44100	ssg64	6	17	before-16-runs	one-edge	0.248059		1.529	process-cpu
+ssg-history	44100	ssg64	6	17	before-16-runs	always-write	0.248059		1.508	process-cpu
+ssg-history	44100	noise	6	17	before-16-runs	fixed-cutoff	0.410529		1.256	process-cpu
+ssg-history	44100	noise	6	17	before-16-runs	period-bound	0.410529		1.232	process-cpu
+ssg-history	44100	noise	6	17	before-16-runs	one-edge	0.410529		1.224	process-cpu
+ssg-history	44100	noise	6	17	before-16-runs	always-write	0.410529		1.233	process-cpu
+ssg-history	96000	ssg	6	17	before-16-runs	fixed-cutoff	0.233441		0.988	process-cpu
+ssg-history	96000	ssg	6	17	before-16-runs	period-bound	0.233441		0.995	process-cpu
+ssg-history	96000	ssg	6	17	before-16-runs	one-edge	0.233441		1.036	process-cpu
+ssg-history	96000	ssg	6	17	before-16-runs	always-write	0.233441		1.048	process-cpu
+ssg-history	96000	trio	6	17	before-16-runs	fixed-cutoff	0.358706		0.998	process-cpu
+ssg-history	96000	trio	6	17	before-16-runs	period-bound	0.358706		0.915	process-cpu
+ssg-history	96000	trio	6	17	before-16-runs	one-edge	0.358706		0.934	process-cpu
+ssg-history	96000	trio	6	17	before-16-runs	always-write	0.358706		0.931	process-cpu
+ssg-history	96000	rapid	6	17	before-16-runs	fixed-cutoff	0.532265		0.695	process-cpu
+ssg-history	96000	rapid	6	17	before-16-runs	period-bound	0.532265		0.878	process-cpu
+ssg-history	96000	rapid	6	17	before-16-runs	one-edge	0.532265		0.982	process-cpu
+ssg-history	96000	rapid	6	17	before-16-runs	always-write	0.532265		0.977	process-cpu
+ssg-history	96000	ssg64	6	17	before-16-runs	fixed-cutoff	0.329206		0.994	process-cpu
+ssg-history	96000	ssg64	6	17	before-16-runs	period-bound	0.329206		1.141	process-cpu
+ssg-history	96000	ssg64	6	17	before-16-runs	one-edge	0.329206		1.194	process-cpu
+ssg-history	96000	ssg64	6	17	before-16-runs	always-write	0.329206		1.226	process-cpu
+ssg-history	96000	noise	6	17	before-16-runs	fixed-cutoff	0.490882		1.176	process-cpu
+ssg-history	96000	noise	6	17	before-16-runs	period-bound	0.490882		1.209	process-cpu
+ssg-history	96000	noise	6	17	before-16-runs	one-edge	0.490882		1.182	process-cpu
+ssg-history	96000	noise	6	17	before-16-runs	always-write	0.490882		1.207	process-cpu
+short-history	44100	period-284	5	19	no-prefix-sums	2-runs	0.425805	0.216377	1.968	thread-cpu
+short-history	44100	period-284	5	19	no-prefix-sums	3-runs	0.425805	0.214140	1.988	thread-cpu
+short-history	44100	period-284	5	19	no-prefix-sums	4-runs	0.425805	0.225110	1.892	thread-cpu
+short-history	44100	period-125	5	19	no-prefix-sums	2-runs	0.434121	0.242842	1.788	thread-cpu
+short-history	44100	period-125	5	19	no-prefix-sums	3-runs	0.434121	0.222686	1.949	thread-cpu
+short-history	44100	period-125	5	19	no-prefix-sums	4-runs	0.434121	0.234715	1.850	thread-cpu
+short-history	44100	period-62	5	19	no-prefix-sums	2-runs	0.461156	0.437713	1.054	thread-cpu
+short-history	44100	period-62	5	19	no-prefix-sums	3-runs	0.461156	0.279320	1.651	thread-cpu
+short-history	44100	period-62	5	19	no-prefix-sums	4-runs	0.461156	0.265485	1.737	thread-cpu
+short-history	44100	fast-trio	5	19	no-prefix-sums	2-runs	0.657708	0.772248	0.852	thread-cpu
+short-history	44100	fast-trio	5	19	no-prefix-sums	3-runs	0.657708	0.754320	0.872	thread-cpu
+short-history	44100	fast-trio	5	19	no-prefix-sums	4-runs	0.657708	0.791281	0.831	thread-cpu
+short-history	44100	trio-16	5	19	no-prefix-sums	2-runs	1.175923	1.256914	0.936	thread-cpu
+short-history	44100	trio-16	5	19	no-prefix-sums	3-runs	1.175923	1.283204	0.916	thread-cpu
+short-history	44100	trio-16	5	19	no-prefix-sums	4-runs	1.175923	1.288171	0.913	thread-cpu
+short-history	44100	changing-trio	5	19	no-prefix-sums	2-runs	0.691110	0.771601	0.896	thread-cpu
+short-history	44100	changing-trio	5	19	no-prefix-sums	3-runs	0.691110	0.762154	0.907	thread-cpu
+short-history	44100	changing-trio	5	19	no-prefix-sums	4-runs	0.691110	0.751200	0.920	thread-cpu
+short-history	96000	period-284	5	19	no-prefix-sums	2-runs	0.518243	0.379566	1.365	thread-cpu
+short-history	96000	period-284	5	19	no-prefix-sums	3-runs	0.518243	0.379846	1.364	thread-cpu
+short-history	96000	period-284	5	19	no-prefix-sums	4-runs	0.518243	0.389281	1.331	thread-cpu
+short-history	96000	period-125	5	19	no-prefix-sums	2-runs	0.528803	0.386921	1.367	thread-cpu
+short-history	96000	period-125	5	19	no-prefix-sums	3-runs	0.528803	0.390145	1.355	thread-cpu
+short-history	96000	period-125	5	19	no-prefix-sums	4-runs	0.528803	0.392963	1.346	thread-cpu
+short-history	96000	period-62	5	19	no-prefix-sums	2-runs	0.550649	0.394485	1.396	thread-cpu
+short-history	96000	period-62	5	19	no-prefix-sums	3-runs	0.550649	0.398105	1.383	thread-cpu
+short-history	96000	period-62	5	19	no-prefix-sums	4-runs	0.550649	0.410083	1.343	thread-cpu
+short-history	96000	fast-trio	5	19	no-prefix-sums	2-runs	0.737550	0.899316	0.820	thread-cpu
+short-history	96000	fast-trio	5	19	no-prefix-sums	3-runs	0.737550	0.897651	0.822	thread-cpu
+short-history	96000	fast-trio	5	19	no-prefix-sums	4-runs	0.737550	0.922958	0.799	thread-cpu
+short-history	96000	trio-16	5	19	no-prefix-sums	2-runs	1.901805	1.988257	0.957	thread-cpu
+short-history	96000	trio-16	5	19	no-prefix-sums	3-runs	1.901805	2.001270	0.950	thread-cpu
+short-history	96000	trio-16	5	19	no-prefix-sums	4-runs	1.901805	2.025066	0.939	thread-cpu
+short-history	96000	changing-trio	5	19	no-prefix-sums	2-runs	0.744735	0.821079	0.907	thread-cpu
+short-history	96000	changing-trio	5	19	no-prefix-sums	3-runs	0.744735	0.793783	0.938	thread-cpu
+short-history	96000	changing-trio	5	19	no-prefix-sums	4-runs	0.744735	0.809289	0.920	thread-cpu

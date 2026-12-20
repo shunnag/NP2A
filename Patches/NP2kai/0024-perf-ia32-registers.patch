@@ -1,0 +1,208 @@
+Subject: ia32: decode register, immediate and branch pairs on arm64
+Upstream-Status: not reported
+
+What: In the normal Clang arm64 interpreter, fetch two live code bytes
+together only when they are safe to read. Check IP width, CS limit and
+the existing code mapping, including page permissions. Use the original
+flag macros and two-cycle charge for register ALU, MOV and TEST.
+Handle short JZ, JNZ and LOOP with the original destination checks and
+cycle charges. A branch fault must not decrement the counter. Decode
+TEST AL,Ib and IN AL,Ib with the original clocks and cpu_in checks.
+Dispatch other non-prefix, non-string opcodes through the usual table.
+
+Why: Common register pairs have no effective address or memory side
+effects. Reading consecutive bytes together avoids another fetch
+and an indirect call. Screen status polling still performs every port
+access in order. No decoded bytes survive across instructions.
+Tracing, alternate decoders and exceptional fetches keep their old paths.
+
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -517,6 +517,92 @@
+ 	return 0;
+ }
+ 
++#if defined(__aarch64__) && defined(__clang__) && defined(BYTESEX_LITTLE) && \
++    !defined(DEBUG) && !defined(ENABLE_TRAP) && \
++    !defined(IA32_INSTRUCTION_TRACE) && !defined(USE_CPU_MODRMPREFETCH) && \
++    !defined(USE_CPU_INLINEINST) && !defined(USE_CPU_EIPMASK) && \
++    !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
++#define IA32_CODE_PAIR
++/* Only the register forms of ALU, TEST and MOV are eligible.
++ * A zero entry keeps the original handler for the opcode. */
++enum { PAIR_OTHER, PAIR_REG, PAIR_IN, PAIR_TEST, PAIR_JUMP };
++static const UINT8 ia32_pairs[256] = {
++#define PAIR_FOUR(base) \
++	[base] = PAIR_REG, [base+1] = PAIR_REG, [base+2] = PAIR_REG, [base+3] = PAIR_REG
++	PAIR_FOUR(0x00), PAIR_FOUR(0x08), PAIR_FOUR(0x10), PAIR_FOUR(0x18),
++	PAIR_FOUR(0x20), PAIR_FOUR(0x28), PAIR_FOUR(0x30), PAIR_FOUR(0x38),
++	PAIR_FOUR(0x88), [0x84] = PAIR_REG, [0x85] = PAIR_REG,
++	[0xa8] = PAIR_TEST, [0xe4] = PAIR_IN,
++	[0x74] = PAIR_JUMP, [0x75] = PAIR_JUMP, [0xe2] = PAIR_JUMP,
++#undef PAIR_FOUR
++};
++
++/* The ModR/M register form needs no effective address or data
++ * access. Keep arith.mcr's flags, operand widths and two clocks.
++ * Aliases must see both original inputs before any write back. */
++static inline void register_binary(UINT op, UINT modrm)
++{
++	UINT32 dst, src, res;
++	UINT di = modrm & 7;
++	UINT si = (modrm >> 3) & 7;
++	if (op & 2) {
++		di = (modrm >> 3) & 7;
++		si = modrm & 7;
++	}
++	CPU_WORKCLOCK(2);
++	if (!(op & 1)) {
++		UINT8 *out = (di & 4) ? &CPU_REGS_BYTEH(di & 3) : &CPU_REGS_BYTEL(di & 3);
++		src = (si & 4) ? CPU_REGS_BYTEH(si & 3) : CPU_REGS_BYTEL(si & 3);
++		dst = *out;
++		switch (op & 0xfc) {
++		case 0x00: BYTE_ADD(res, dst, src); break;
++		case 0x08: BYTE_OR(dst, src); res = dst; break;
++		case 0x10: BYTE_ADC(res, dst, src); break;
++		case 0x18: BYTE_SBB(res, dst, src); break;
++		case 0x20: BYTE_AND(dst, src); res = dst; break;
++		case 0x28: BYTE_SUB(res, dst, src); break;
++		case 0x30: BYTE_XOR(dst, src); res = dst; break;
++		case 0x84: BYTE_AND(dst, src); return; /* TEST */
++		case 0x88: res = src; break; /* MOV */
++		default:   BYTE_SUB(res, dst, src); return; /* CMP */
++		}
++		*out = (UINT8)res;
++	} else if (CPU_INST_OP32) {
++		src = CPU_REGS_DWORD(si);
++		dst = CPU_REGS_DWORD(di);
++		switch (op & 0xfc) {
++		case 0x00: DWORD_ADD(res, dst, src); break;
++		case 0x08: DWORD_OR(dst, src); res = dst; break;
++		case 0x10: DWORD_ADC(res, dst, src); break;
++		case 0x18: DWORD_SBB(res, dst, src); break;
++		case 0x20: DWORD_AND(dst, src); res = dst; break;
++		case 0x28: DWORD_SUB(res, dst, src); break;
++		case 0x30: DWORD_XOR(dst, src); res = dst; break;
++		case 0x84: DWORD_AND(dst, src); return; /* TEST */
++		case 0x88: res = src; break; /* MOV */
++		default:   DWORD_SUB(res, dst, src); return; /* CMP */
++		}
++		CPU_REGS_DWORD(di) = res;
++	} else {
++		src = CPU_REGS_WORD(si);
++		dst = CPU_REGS_WORD(di);
++		switch (op & 0xfc) {
++		case 0x00: WORD_ADD(res, dst, src); break;
++		case 0x08: WORD_OR(dst, src); res = dst; break;
++		case 0x10: WORD_ADC(res, dst, src); break;
++		case 0x18: WORD_SBB(res, dst, src); break;
++		case 0x20: WORD_AND(dst, src); res = dst; break;
++		case 0x28: WORD_SUB(res, dst, src); break;
++		case 0x30: WORD_XOR(dst, src); res = dst; break;
++		case 0x84: WORD_AND(dst, src); return; /* TEST */
++		case 0x88: res = src; break; /* MOV */
++		default:   WORD_SUB(res, dst, src); return; /* CMP */
++		}
++		CPU_REGS_WORD(di) = (UINT16)res;
++	}
++}
++#endif
++
+ void
+ exec_allstep(void)
+ {
+@@ -597,7 +683,83 @@
+ 			else
+ #endif
+ 			{
+-				GET_PCBYTE(op);
++#if defined(IA32_CODE_PAIR)
++				/* Use two live bytes only if the second fetch is safe.
++				 * Respect IP wrap, CS limits, page boundaries and devices.
++				 * Reuse the existing code cache only on a permission hit. */
++				UINT32 ip = CPU_EIP, addr = CS_BASE + ip;
++				const UINT8 *src = NULL;
++				if (ip < 0xffff || CPU_STATSAVE.cpu_inst_default.op_32) {
++					if (!CPU_STAT_PM)
++						src = addr < CPU_MEMREADMAX - 1 ? mem + addr : upper_code(addr, 2);
++					else if (ip < CPU_STAT_CS_LIMIT) {
++						if (CPU_STAT_PAGING)
++							src = fetch_page(addr, 2, CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE);
++						else
++							src = addr < CPU_MEMREADMAX - 1 ? mem + addr : upper_code(addr, 2);
++					}
++				}
++				if (src) {
++					UINT pair = LOADINTELWORD(src);
++					UINT second = pair >> 8;
++					op = pair & 0xff;
++					const unsigned kind = ia32_pairs[op];
++					if (kind) {
++						if (kind == PAIR_REG && second >= 0xc0) {
++							_ADD_EIP(2);
++							register_binary(op, second);
++							goto next_instruction;
++						}
++						/* Same order as JMPSHORT and LOOP_Jb. Advance by
++						 * the default IP width, then use the operand width
++						 * for the target. A fault must leave CX untouched. */
++						if (kind == PAIR_JUMP) {
++							int loop = op == 0xe2;
++							int taken = loop ? (CPU_INST_AS32 ? CPU_ECX : CPU_CX) != 1
++							                 : !!CC_Z != (op & 1);
++							_ADD_EIP(2);
++							if (taken) {
++								UINT32 dst = CPU_EIP + __CBD(second);
++								CPU_WORKCLOCK((loop ? 8 : 7));
++								if (!CPU_INST_OP32) dst &= 0xffff;
++								if (dst > CPU_STAT_CS_LIMIT) EXCEPTION(GP_EXCEPTION, 0);
++								CPU_EIP = dst;
++							} else {
++								CPU_WORKCLOCK((loop ? 4 : 2));
++							}
++							if (loop) {
++								if (CPU_INST_AS32) CPU_ECX--;
++								else CPU_CX--;
++							}
++							goto next_instruction;
++						}
++						if (kind == PAIR_TEST) { /* TEST AL, Ib */
++							UINT32 tmp = CPU_AL;
++							CPU_WORKCLOCK(3);
++							_ADD_EIP(2);
++							BYTE_AND(tmp, second);
++							goto next_instruction;
++						}
++						if (kind == PAIR_IN) { /* IN AL, Ib */
++							CPU_WORKCLOCK(12);
++							_ADD_EIP(2);
++							/* Keep the CPL, VM86 and TSS checks and every port access. */
++							CPU_AL = cpu_in(second);
++							goto next_instruction;
++						}
++					}
++					_ADD_EIP(1);
++					/* Prefix and string handlers still need the full decoder.
++					 * Other opcodes use the original operand-size table once. */
++					if (!insttable_info[op]) {
++						(*insttable_1byte[CPU_INST_OP32][op])();
++						goto next_instruction;
++					}
++				} else
++#endif
++				{
++					GET_PCBYTE(op);
++				}
+ 			}
+ #if defined(IA32_INSTRUCTION_TRACE)
+ 			ctx[ctx_index].op[prefix] = op;
+@@ -888,5 +1050,9 @@
+ 				}
+ 			}
+ 		}
++#if defined(IA32_CODE_PAIR)
++next_instruction:
++		;
++#endif
+ 	} while (CPU_REMCLOCK > 0);
+ }

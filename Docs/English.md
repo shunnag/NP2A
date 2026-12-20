@@ -30,9 +30,11 @@ Have a copy of your own bootable disk image ready.
 
 Press **⇧⌘M** to return the mouse to the Mac. **Help → NP2A Help** (⇧⌘/) also covers the basics offline.
 
-[Disks and ROMs](en/disks.md) · [Modes and settings](en/settings.md) · [MIDI and SoundFonts](en/midi.md)
+[Disks and ROMs](en/disks.md) · [Modes and settings](en/settings.md) · [FM synthesis](en/sound.md) · [MIDI and SoundFonts](en/midi.md)
 
-## Licence
+## Acknowledgements and licence
+
+The [NP2A version](en/build.md#reading-the-version) credits the Neko Project II base, the [NP21/W](https://github.com/SimK98/np21w) revision and the date of the NP2kai snapshot.
 
 Code written for NP2A is covered by the [MIT licence](../LICENSE).
 See the [third-party notices](../THIRD-PARTY-NOTICES.md) for the included components and optional SoundFont.

@@ -55,7 +55,7 @@ public enum CoreMessage: Equatable, Sendable {
     case cpuOutput(detail: String)
     /// The guest asked the emulator to quit.
     case guestQuit
-    /// A state saved by a build with fmgen, which this build lacks.
+    /// The loader found fmgen data after validation and had to reset the machine.
     case stateNeedsFMGen
     /// A state with a Sound Blaster 16 board, which this build lacks.
     case stateNeedsSoundBlaster16

@@ -1,0 +1,87 @@
+Subject: ia32: keep register TEST in the page loop and shorten decode
+Upstream-Status: not reported
+
+What: Dispatch ordinary opcodes such as x87 directly on entry. Use
+the existing byte register pointers and evaluate F6/F7 register TEST
+with the original two clocks and flag macros. Both /0 and /1 select
+TEST in the upstream Group 3 tables. Leave other Group 3 operations,
+memory forms, cross-page reads and short CS spans to the handlers.
+
+Why: A page decoder costs extra for instructions that immediately
+leave it. Conversely a common TEST reg,imm forces an entire page
+lookup on the next instruction when it need not leave at all.
+
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -562,7 +562,7 @@
+  * A zero entry keeps the original handler. */
+ enum { PAIR_OTHER, PAIR_BINARY, PAIR_IN, PAIR_TEST, PAIR_JUMP, PAIR_INCDEC,
+        PAIR_IMM, PAIR_ACC, PAIR_SHIFT, PAIR_STRING, PAIR_STACK,
+-       PAIR_MOVE_IMM, PAIR_REL8, PAIR_PREFIX };
++       PAIR_MOVE_IMM, PAIR_REL8, PAIR_PREFIX, PAIR_MASK };
+ static const UINT8 ia32_pairs[256] = {
+ #define PAIR_FOUR(base) \
+ 	[base] = PAIR_BINARY, [base+1] = PAIR_BINARY, [base+2] = PAIR_BINARY, [base+3] = PAIR_BINARY
+@@ -577,6 +577,7 @@
+ #undef STEP_FOUR
+ 	[0x80] = PAIR_IMM, [0x81] = PAIR_IMM, [0x83] = PAIR_IMM,
+ 	[0xa9] = PAIR_IMM,
++	[0xf6] = PAIR_MASK, [0xf7] = PAIR_MASK,
+ 	[0x26] = PAIR_PREFIX, [0x2e] = PAIR_PREFIX, [0x36] = PAIR_PREFIX, [0x3e] = PAIR_PREFIX,
+ 	[0x64] = PAIR_PREFIX, [0x65] = PAIR_PREFIX, [0x66] = PAIR_PREFIX, [0x67] = PAIR_PREFIX,
+ 	[0xc0] = PAIR_SHIFT, [0xc1] = PAIR_SHIFT, [0xd0] = PAIR_SHIFT, [0xd1] = PAIR_SHIFT,
+@@ -655,15 +656,16 @@
+ 		STOREINTELWORD(out, (UINT16)res);
+ 	}
+ }
++/* reg8_b20 maps the low three bits to AL..BL and AH..BH. */
+ static inline UINT8 *binary_register(UINT op, UINT i)
+ {
+-	if (!(op & 1)) return (i & 4) ? &CPU_REGS_BYTEH(i & 3) : &CPU_REGS_BYTEL(i & 3);
++	if (!(op & 1)) return reg8_b20[i];
+ 	return (UINT8 *)&CPU_REGS_DWORD(i);
+ }
+ 
+ static inline UINT32 binary_source(UINT op, UINT i)
+ {
+-	if (!(op & 1)) return (i & 4) ? CPU_REGS_BYTEH(i & 3) : CPU_REGS_BYTEL(i & 3);
++	if (!(op & 1)) return *reg8_b20[i];
+ 	return CPU_INST_OP32 ? CPU_REGS_DWORD(i) : CPU_REGS_WORD(i);
+ }
+ 
+@@ -971,6 +973,15 @@
+ 						src = addr < CPU_MEMREADMAX - 1 ? mem + addr : upper_code(addr, 2);
+ 				}
+ 				if (src) {
++					/* PREV_EIP already identifies the instruction.
++					 * Plain table handlers (including x87) do not need
++					 * a page loop. ip < limit guarantees no IP wrap. */
++					op = *src;
++					if (ia32_pairs[op] == PAIR_OTHER && !insttable_info[op]) {
++						CPU_EIP = ip + 1;
++						(*insttable_1byte[CPU_INST_OP32][op])();
++						goto next_instruction;
++					}
+ 					/* The full data span must fit inside this 4 KiB
+ 					 * code mapping and CS. page is relative to CS and
+ 					 * can wrap when its start lies below the segment. */
+@@ -1033,6 +1044,19 @@
+ 							goto next_pair;
+ 						}
+ 					}
++					/* Group 3 maps /0 and /1 to TEST. Only register
++					 * forms with the full immediate on this page. */
++					if (kind == PAIR_MASK && (second & 0xf0) == 0xc0) {
++						UINT width = op == 0xf6 ? 1 : CPU_INST_OP32 ? 4 : 2;
++						if (limit - ip > width && ip - page <= CPU_PAGE_SIZE - 2 - width) {
++							UINT32 value = width == 1 ? src[2] : width == 2 ?
++							               LOADINTELWORD(src + 2) : LOADINTELDWORD(src + 2);
++							CPU_WORKCLOCK(2);
++							register_value(0x84 | (op & 1), second & 7, value);
++							next = (ip + 2 + width) & mask;
++							goto next_pair;
++						}
++					}
+ 					if (kind == PAIR_JUMP) {
+ 						int loop = op == 0xe2;
+ 						int taken = loop ? (CPU_INST_AS32 ? CPU_ECX : CPU_CX) != 1

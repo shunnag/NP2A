@@ -1,0 +1,166 @@
+#!/bin/bash
+# Synthetic OPN/OPL signal and state comparisons. No firmware required.
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -euo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+root=$(cd "$(dirname "$0")/.." && pwd)
+usage() {
+    echo 'usage: Scripts/test-ymfm [--upstream PATCHED_TREE] [--ymfm-dir DIR] [--candidate REF] [--locate BYTE] [--sanitize|--size|--stress|--universal|--guards|--time|--breakdown|--variants] [--show-samples]' >&2
+    echo '  --candidate REF  test a local ymfm-fix commit with freshly patched headers in a temporary copy' >&2
+    echo '  --locate BYTE    map a one-based cmp position to its test, chip and PCM sample or state byte' >&2
+    echo '  --guards         check that ten deliberate errors trip the expected assertions' >&2
+    echo '  --breakdown      time synthesis and NEON separately on arm64, output TSV' >&2
+    echo '  --variants       retest five tuning decisions in temporary arm64 builds, output TSV' >&2
+    echo '  --show-samples   include individual trials for --breakdown or --variants' >&2
+}
+adapter="$root/Sources/NP2Core/ymfm"
+dependency="$root/Vendor/ymfm-fix"
+mode=""
+show_samples=0
+candidate=""
+locate=""
+while (( $# )); do
+    case "$1" in
+        --upstream|--ymfm-dir)
+            if (( $# < 2 )); then usage; exit 2; fi
+            if [[ $1 == --upstream ]]; then adapter="$2/sound/ymfmfix"; else dependency="$2"; fi
+            shift ;;
+        --show-samples) show_samples=1 ;;
+        --locate)
+            if (( $# < 2 )) || [[ ! "$2" =~ ^[1-9][0-9]{0,17}$ || -n "$locate" ]]; then usage; exit 2; fi
+            locate="$2"
+            shift ;;
+        --candidate)
+            if (( $# < 2 )) || [[ -z "$2" || -n "$candidate" ]]; then usage; exit 2; fi
+            candidate="$2"
+            shift ;;
+        --time|--breakdown|--variants|--guards|--sanitize|--size|--stress|--universal)
+            if [[ -n "$mode" ]]; then usage; exit 2; fi
+            mode="$1" ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage; exit 2 ;;
+    esac
+    shift
+done
+if [[ "$show_samples" == 1 && "$mode" != --breakdown && "$mode" != --variants ]]; then usage; exit 2; fi
+if [[ -n "$locate" ]]; then
+    case "$mode" in --time|--breakdown|--variants|--guards) usage; exit 2 ;; esac
+fi
+if [[ ! -f "$dependency/src/ymfm_opn.cpp" ]]; then
+    echo 'Initialise Vendor/ymfm-fix or pass --ymfm-dir DIR.' >&2
+    exit 1
+fi
+if [[ ! -f "$adapter/np2_ymfm.cpp" ]]; then
+    echo 'No adapter found. For a standalone build, pass --upstream PATCHED_TREE.' >&2
+    exit 1
+fi
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/np2a-ymfm.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+if [[ -n "$candidate" ]]; then
+    # Do not move the pin or accidentally use the previous commit's
+    # patched declarations via a quoted include beside the adapter.
+    revision=$(git -C "$dependency" rev-parse --verify --end-of-options "$candidate^{commit}")
+    echo "Testing ymfm-fix $revision in a temporary tree" >&2
+    mkdir "$tmp/chip" "$tmp/adapter"
+    git -C "$dependency" archive "$revision" -- src | tar -xf - -C "$tmp/chip"
+    cp "$adapter"/*.{cpp,h} "$tmp/adapter/"
+    dependency="$tmp/chip"
+    adapter="$tmp/adapter"
+fi
+# Use the same generator as Scripts/patch-upstream. Checking the ordinary
+# case catches a stale local header before either binary gets built.
+. "$root/Scripts/lib/ymfm.sh"
+np2a_ymfm_headers "$dependency" "$root/Patches/ymfm-fix" "$tmp/headers"
+for header in np2_ssg.h np2_operators.h; do
+    if [[ -n "$candidate" ]]; then
+        cp "$tmp/headers/$header" "$adapter/$header"
+    elif ! cmp -s "$tmp/headers/$header" "$adapter/$header"; then
+        echo "$header differs from the patched ymfm-fix header. Check the revision or run Scripts/patch-upstream." >&2
+        exit 1
+    fi
+done
+flags=(-std=c++17 -Wall -Wextra -Wno-unused-parameter -I "$adapter" -isystem "$dependency/src")
+if [[ -n "$locate" ]]; then
+    flags+=("-DNP2_YMFM_LOCATE=${locate}ULL")
+fi
+sources=("$root/Tests/YMFMFix/check.cpp" "$adapter"/np2_{ymfm,ymfm_aux,opl}.cpp)
+case "$mode" in
+    --breakdown|--variants)
+        if ! "${CXX:-clang++}" -dM -E -x c++ /dev/null | grep -F '#define __aarch64__ 1' > /dev/null; then
+            echo "$mode needs an arm64 compiler target for the NEON comparison" >&2
+            exit 1
+        fi
+        flags+=(-O3 -DNDEBUG) ;;
+    --sanitize) flags+=(-O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=all) ;;
+    --size) flags+=(-Os -DNDEBUG) ;;
+    --universal)
+        if [[ $(uname -s) != Darwin || $(uname -m) != arm64 ]]; then
+            echo 'Use --universal on Apple silicon with Rosetta installed.' >&2
+            exit 1
+        fi
+        flags+=(-O3 -DNDEBUG -arch arm64 -arch x86_64) ;;
+    *) flags+=(-O3 -DNDEBUG) ;;
+esac
+"${CXX:-clang++}" "${flags[@]}" -DNP2_YMFM_SCALAR -DNP2_YMFM_REFERENCE "${sources[@]}" -o "$tmp/reference"
+"${CXX:-clang++}" "${flags[@]}" "${sources[@]}" "$root/Tests/YMFMFix/tables.cpp" -o "$tmp/native"
+if [[ "$mode" == --breakdown || "$mode" == --variants ]]; then
+    executables=(native)
+    if [[ "$mode" == --breakdown ]]; then
+        # Cross explicit NEON with the reference renderer to separate
+        # filter gains from those due to the other optimisations.
+        "${CXX:-clang++}" "${flags[@]}" -DNP2_YMFM_REFERENCE "${sources[@]}" -o "$tmp/reference-neon"
+        "${CXX:-clang++}" "${flags[@]}" -DNP2_YMFM_SCALAR "${sources[@]}" "$root/Tests/YMFMFix/tables.cpp" -o "$tmp/optimized-scalar"
+        executables=(reference-neon optimized-scalar native)
+    fi
+    "$tmp/reference" "$tmp/reference.bin" >&2
+    for exe in "${executables[@]}"; do
+        "$tmp/$exe" "$tmp/check.bin" >&2
+        cmp "$tmp/reference.bin" "$tmp/check.bin" >&2
+        echo "$exe PCM and state match the scalar reference" >&2
+    done
+    if [[ "$mode" == --variants ]]; then
+        python3 -B "$root/Tests/YMFMFix/variants.py" "$tmp" "$show_samples" "$adapter" "${CXX:-clang++}" "${flags[@]}"
+    else
+        python3 "$root/Tests/YMFMFix/breakdown.py" "$tmp" "$show_samples"
+    fi
+    exit 0
+fi
+if [[ "$mode" == --universal ]]; then
+    # Each run writes the PCM and the serialised chips in the same order.
+    # Keep one baseline across both architectures as well as both renderers.
+    arch -arm64 "$tmp/reference" "$tmp/reference.bin"
+    for cpu in arm64 x86_64; do
+        for exe in reference native; do
+            if [[ $cpu == arm64 && $exe == reference ]]; then continue; fi
+            arch -"$cpu" "$tmp/$exe" "$tmp/check.bin" > "$tmp/$cpu-$exe.log"
+            cmp "$tmp/reference.bin" "$tmp/check.bin"
+            echo "$cpu $exe matches arm64 reference"
+        done
+    done
+    echo "All four PCM and state captures match ($(wc -c < "$tmp/reference.bin" | tr -d ' ') bytes each)"
+    exit 0
+fi
+if [[ "$mode" == --stress ]]; then
+    "$tmp/reference" --stress "$tmp/reference.bin" > "$tmp/reference.log"
+    "$tmp/native" --stress "$tmp/native.bin"
+else
+    "$tmp/reference" "$tmp/reference.bin" > "$tmp/reference.log"
+    "$tmp/native" "$tmp/native.bin"
+fi
+cmp "$tmp/reference.bin" "$tmp/native.bin"
+echo "Reference and native PCM and states match ($(wc -c < "$tmp/native.bin" | tr -d ' ') bytes)"
+if [[ "$mode" == --guards ]]; then
+    python3 -B "$root/Tests/YMFMFix/guards.py" "$tmp" "$adapter" "${CXX:-clang++}" "${flags[@]}"
+fi
+if [[ "$mode" == --time ]]; then
+    printf 'variant\ttrial\tHz\tcase\tms_per_second\tpeak\tclipped_samples\n'
+    for rate in 44100 48000 96000; do
+        for ((i=1; i<=7; ++i)); do
+            order=(reference native)
+            if (( i % 2 == 0 )); then order=(native reference); fi
+            for exe in "${order[@]}"; do
+                "$tmp/$exe" --time 8 "$rate" | awk -v exe="$exe" -v i="$i" '{ print exe "\t" i "\t" $0 }'
+            done
+        done
+    done
+fi

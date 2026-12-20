@@ -36,9 +36,8 @@ enum Diagnostics {
             lines.append("[\(title)]")
         }
 
-        let info = Bundle.main.infoDictionary ?? [:]
         lines.append("NP2A diagnostics")
-        add("App", "\(info["CFBundleShortVersionString"] ?? "?") (\(info["CFBundleVersion"] ?? "?"))")
+        add("App", NP2AApp.version)
         #if DEBUG
         add("Build", "Debug")
         #else
@@ -48,7 +47,7 @@ enum Diagnostics {
         add("Machine type", machine.rawValue)
         add("Core", "NP2kai \(EmulatorCore.coreVersion(kind: machine)), facade API \(EmulatorCore.apiVersion(kind: machine))")
         add("NeiroKit", EmulatorCore.neiroKitVersion(kind: machine) ?? "not included")
-        add("Core features", "fmgen \(EmulatorCore.hasFeature(.fmgen, kind: machine) ? "yes" : "no"), SB16 \(EmulatorCore.hasFeature(.soundBlaster16, kind: machine) ? "yes" : "no")")
+        add("Core features", "ymfm-fix, fmgen \(EmulatorCore.hasFeature(.fmgen, kind: machine) ? "yes" : "no"), SB16 \(EmulatorCore.hasFeature(.soundBlaster16, kind: machine) ? "yes" : "no")")
         add("macOS", ProcessInfo.processInfo.operatingSystemVersionString)
         add("Mac model", sysctlString("hw.model"))
         add("Chip", sysctlString("machdep.cpu.brand_string"))

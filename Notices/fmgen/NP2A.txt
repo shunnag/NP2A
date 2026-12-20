@@ -1,0 +1,22 @@
+FM Sound Generator with OPN/OPM interface
+Copyright (C) by cisc 1998, 2003.
+
+PSG Sound Implementation
+Copyright (C) cisc 1997, 1999.
+
+NP2Aでの変更（2026年）
+NP2Kaiの sound/fmgen/fmgen_fmgen.cpp に対する変更です。
+Operator::Calc、CalcL、CalcFB、CalcFBL は、エンベロープの減衰量だけで
+出力値が必ず0になるとき、正弦波、振幅変調、対数変換の表の参照を省きます。
+位相、エンベロープ、フィードバックの更新は継続します。
+sound/fmgen/fmgen_psg.cpp では生成時に各カウンターを初期化し、
+復元時には保存したレジスターに従いエンベロープ波形を再選択します。
+保存・復元する音量のコピーは配列の大きさに合わせます。
+原著作者の条件は添付の fmgen_readme.txt をご覧ください。
+
+NP2A changes (2026)
+In fmgen_fmgen.cpp, in the four operator functions listed above, skip lookups only when the
+envelope attenuation alone guarantees zero. Phase, envelope and feedback
+continue to advance. In fmgen_psg.cpp, initialise the counters, select
+the saved envelope shape on restore and limit level copies to the
+size of the array. See the original, unmodified fmgen_readme.txt.

@@ -50,7 +50,7 @@ extern OEMCHAR cdchange_fname[MAX_PATH];
 #include <vram/scrndraw.h>
 #include <vram/dispsync.h>
 #include <sound/tms3631.h>
-#include <sound/fmgen/fmgen_fmgwrap.h>
+#include <np2_ymfm.h>
 #include <math.h>
 #include <timemng.h>
 #include <calendar.h>
@@ -222,20 +222,6 @@ static void apply_sample_rate_setting(UINT32 fallback)
 }
 
 /*
- * Builds without fmgen (NP2A_FMGEN=0) still compile the core with
- * SUPPORT_FMGEN (see Package.swift) but contain no fmgen code, only the
- * no-ops in np2a_nofmgen.c, so the core must never switch fmgen on. The core
- * reads np2cfg.usefmgen in pccore_init() and pccore_reset(); state files do
- * not restore np2cfg.
- */
-static void keep_fmgen_off(void)
-{
-#if defined(NP2A_WITHOUT_FMGEN)
-	np2cfg.usefmgen = 0;
-#endif
-}
-
-/*
  * Sound board IDs of the Sound Blaster 16 boards: upstream's SOUNDID_SB16
  * ... SOUNDID_PC_9801_86_118_SB16 (pccore.h), which exist only with
  * SUPPORT_SOUND_SB16. Builds without it (NP2A_SB16=0) compile none of the
@@ -256,6 +242,12 @@ extern const char np2a_built_without_sb16;
 const char np2a_built_without_sb16 = 1;
 #endif
 
+#if !defined(SUPPORT_FMGEN)
+/* Checked against the actual symbols in both core objects. */
+extern const char np2a_built_without_fmgen;
+const char np2a_built_without_fmgen = 1;
+#endif
+
 static BOOL is_sb16_board(UINT8 sound_id)
 {
 	return ((sound_id >= NP2A_SOUNDID_SB16_FIRST) && (sound_id <= NP2A_SOUNDID_SB16_LAST)) ? TRUE : FALSE;
@@ -265,7 +257,7 @@ bool np2a_has_feature(np2a_feature feature)
 {
 	switch (feature) {
 	case NP2A_FEATURE_FMGEN:
-#if defined(NP2A_WITHOUT_FMGEN)
+#if !defined(SUPPORT_FMGEN)
 		return false;
 #else
 		return true;
@@ -469,7 +461,6 @@ np2a_result np2a_initialize_with_soundfont(const np2a_config *config, const char
 	/* An np2a.ini edited by hand can hold any SampleHz; the core would run
 	   without sound at a rate sound_create() rejects. */
 	apply_sample_rate_setting(44100);
-	keep_fmgen_off();
 	s_save_settings = config->save_settings ? TRUE : FALSE;
 
 	clear_messages();
@@ -564,7 +555,6 @@ void np2a_reset(void)
 		return;
 	}
 	update_config();
-	keep_fmgen_off();
 	/*
 	 * Redo what upstream does only in pccore_init(), so that a reset applies
 	 * the settings and ROM-folder files as a relaunch does:
@@ -651,7 +641,6 @@ static void handle_exit_request(void)
 		return;
 	}
 	np2a_exit_pending = FALSE;
-	keep_fmgen_off();
 	finish_cd_change();
 	pccore_reset();
 	np2a_sound_bind_host_streams();
@@ -1223,7 +1212,6 @@ np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint
 /* Resets the machine after a state load that this build cannot run from. */
 static void reset_after_unusable_state(const char *text)
 {
-	keep_fmgen_off();
 	pccore_reset();
 	np2a_sound_bind_host_streams();
 	np2a_sysmng_reset();
@@ -1301,7 +1289,7 @@ static const UINT8 s_cs4231_div64[8] = {
  * - the beeper's tone step (g_beep.hz, beep_hzset()), from PIT counter 1.
  * Upstream derives the rest again itself: the 86 PCM's steps
  * (pcm86gen_update() in flagload_fm()), the OPNA ADPCM's (adpcm_update() in
- * opna_sfload()), the ymfm OPL3's output rate (YMF262FlagLoad()), the
+ * opna_sfload()), ymfm-fix's OPN filter phase and OPL3 rate (YMF262FlagLoad()), the
  * TMS3631's tones (board14_allkeymake()), and the generators the state holds
  * only the registers of (opngen, psggen, rhythm, oplgen), which
  * fmboard_bind() rebuilds at the current rate. Pending sound events (the
@@ -1310,7 +1298,7 @@ static const UINT8 s_cs4231_div64[8] = {
  */
 static void follow_rate_after_state_load(void)
 {
-#if !defined(NP2A_WITHOUT_FMGEN)
+#if defined(SUPPORT_FMGEN)
 	if (enable_fmgen) {
 		UINT i;
 		/* The clock is the one opna_reset() gives OPNA_Init(). */
@@ -1345,13 +1333,18 @@ np2a_result np2a_state_load(const char *path)
 	if (file_attr(path) == -1) {
 		return NP2A_ERROR_IO;
 	}
+#if !defined(SUPPORT_FMGEN)
+	np2_ymfm_needs_fmgen = 0;
+#endif
 	ret = statsave_check(path, info, sizeof(info));
+#if !defined(SUPPORT_FMGEN)
+	if (np2_ymfm_needs_fmgen) {
+		return NP2A_ERROR_FMGEN_REQUIRED;
+	}
+#endif
 	if (ret & ~(STATFLAG_DISKCHG | STATFLAG_VERCHG | STATFLAG_WARNING)) {
 		return NP2A_ERROR_FAILED;
 	}
-#if defined(NP2A_WITHOUT_FMGEN)
-	np2a_nofmgen_state_seen = 0;
-#endif
 	/* flagload_fdd only opens non-empty slots. Cancel disk changes and
 	   remove media absent from the state after checking the file. */
 	eject_all_floppies();
@@ -1366,12 +1359,11 @@ np2a_result np2a_state_load(const char *path)
 	/* The machine is the state's now: a pending exit() is moot. */
 	np2a_exit_pending = FALSE;
 	disconnect_phantom_scsi_units();
-#if defined(NP2A_WITHOUT_FMGEN)
-	if (np2a_nofmgen_state_seen || enable_fmgen) {
+#if !defined(SUPPORT_FMGEN)
+	if (np2_ymfm_needs_fmgen) {
 		/*
-		 * The state comes from a build that used fmgen. This build cannot
-		 * restore the fmgen chip data, and the OPNA records have been
-		 * misread, so restart the machine rather than run from that state.
+		 * The file changed after statsave_check. Restart to avoid
+		 * running a partially restored state.
 		 */
 		reset_after_unusable_state(
 		    "The state was saved with fmgen, which this build does not include. The machine was reset.");
@@ -1666,34 +1658,6 @@ np2a_result np2a_setting_get(const char *key, char *buf, size_t buf_size)
 }
 
 /*
- * fmboard_updatevolume() sets fmgen's volumes only for the chips in
- * opna.c's opnalist, which nothing fills, so fmgen chips would keep the
- * volumes opna_reset() gave them until the next reset. Sets them as
- * opna_reset() does (same formula and fields), so a change sounds at once
- * and the same as after a reset.
- */
-static void update_fmgen_volume(void)
-{
-#if defined(SUPPORT_FMGEN)
-	UINT i;
-
-	if (!enable_fmgen) {
-		return;
-	}
-	for (i = 0; i < OPNA_MAX; i++) {
-		void *chip = g_opna[i].fmgen;
-		if (chip == NULL) {
-			continue;
-		}
-		OPNA_SetVolumeFM(chip, (int)(pow((double)np2cfg.vol_fm / 128, 0.12) * (20 + 192) - 192));
-		OPNA_SetVolumePSG(chip, (int)(pow((double)np2cfg.vol_ssg / 128, 0.12) * (20 + 192) - 192));
-		OPNA_SetVolumeADPCM(chip, (int)(pow((double)np2cfg.vol_pcm / 128, 0.12) * (20 + 192) - 192));
-		OPNA_SetVolumeRhythmTotal(chip, (int)(pow((double)np2cfg.vol_rhythm / 128, 0.12) * (20 + 192) - 192));
-	}
-#endif
-}
-
-/*
  * Makes a changed setting take effect, as NP2kai for Windows does after its
  * dialogs and menus change it (windows/dialog/d_sound.cpp, d_screen.cpp,
  * windows/np2.cpp). old_xshift: XSHIFT before the change.
@@ -1718,7 +1682,6 @@ static void run_setting_hook(UINT hook, UINT8 old_xshift)
 	switch (hook) {
 	case NP2A_HOOK_VOLUME:
 		fmboard_updatevolume();
-		update_fmgen_volume();
 		break;
 	case NP2A_HOOK_BEEP:
 		beep_setvol(np2cfg.BEEP_VOL);

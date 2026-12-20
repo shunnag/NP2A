@@ -38,7 +38,7 @@
 #                        upstream branch, tag or commit.
 #   --no-fetch           do not fetch from upstream first.
 #   --apply              move the submodule in this checkout, on a new branch,
-#                        and update np2a_upstream.h and the port contracts
+#                        and update np2a_upstream.h, the app version and contracts
 #                        (Docs/port-contract.txt, Docs/port-contract-i286.txt).
 #                        Needs a clean checkout.
 #   --branch NAME        branch for --apply (default: upstream/<short hash>).
@@ -128,8 +128,10 @@ say "pinned: $OLD_SHORT   target: $SHORT ($REF, version $TARGET_VERSION)"
 # ---- upstream change summary ------------------------------------------------
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/np2a-bump.XXXXXX")"
 WT=
+# shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
 	if [ -n "$WT" ] && [ "$KEEP" = 0 ]; then
+		git -C "$NP2A_YMFM" worktree remove --force "$WT/Vendor/ymfm-fix" > /dev/null 2>&1 || true
 		git -C "$NP2A_NEIROKIT" worktree remove --force "$WT/Vendor/NeiroKit" > /dev/null 2>&1 || true
 		git -C "$NP2A_NEIROKIT" worktree prune > /dev/null 2>&1 || true
 		git -C "$SUB" worktree remove --force "$WT/Vendor/NP2kai" > /dev/null 2>&1 || true
@@ -193,6 +195,12 @@ else
 	git -C "$NP2A_ROOT" worktree add --quiet --detach "$WT" HEAD
 	rmdir "$WT/Vendor/NP2kai" 2>/dev/null || true
 	git -C "$SUB" worktree add --quiet --detach "$WT/Vendor/NP2kai" "$TARGET"
+	# Test the dependency pin of the same revision as Package.swift.
+	YMFM_PIN="$(git -C "$NP2A_ROOT" rev-parse --verify --quiet HEAD:Vendor/ymfm-fix || true)"
+	if [ -n "$YMFM_PIN" ]; then
+		rmdir "$WT/Vendor/ymfm-fix" 2>/dev/null || true
+		git -C "$NP2A_YMFM" worktree add --quiet --detach "$WT/Vendor/ymfm-fix" "$YMFM_PIN"
+	fi
 	# NeiroKit at the revision HEAD records, so that the build compiles the
 	# port's MIDI device against the new upstream. Never build this tree
 	# with NP2A_MIDI=0: that would leave the device out.
@@ -238,6 +246,7 @@ skip() {
 # name; the copies of the other patches are still not written then, so the
 # build below compiles the copies of the old revision.
 step "patch-upstream" "$TREE/Scripts/patch-upstream" -v
+step "app-version --update" "$TREE/Scripts/app-version" --update
 step "check-upstream-sources" "$TREE/Scripts/check-upstream-sources"
 step "gen-core-api --check" "$TREE/Scripts/gen-core-api" --check
 if [ "$BUILD" = 1 ]; then
@@ -347,7 +356,7 @@ if [ "$APPLY" = 1 ]; then
 			PATCHED_PATH=Sources/NP2Core/patched
 		fi
 		# shellcheck disable=SC2086
-		git -C "$NP2A_ROOT" add Vendor/NP2kai Sources/NP2Core/port/include/np2a_upstream.h $PATCHED_PATH $CONTRACT_FILES
+		git -C "$NP2A_ROOT" add Vendor/NP2kai App/Version.xcconfig Sources/NP2Core/port/include/np2a_upstream.h $PATCHED_PATH $CONTRACT_FILES
 		{
 			echo "Move NP2kai to $SHORT ($TARGET_VERSION)"
 			echo

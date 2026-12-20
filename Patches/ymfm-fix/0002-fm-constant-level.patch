@@ -1,0 +1,36 @@
+Subject: Grant the constant-level mixer access to phases and feedback
+Upstream-Status: Local, implementation in NP2A's np2_fm.h
+
+Use the existing private counters and attenuation rules without copying
+the chip object or changing its layout, public API or saved-state format.
+The reference build continues to include the unmodified header.
+
+--- a/src/ymfm_fm.h
++++ b/src/ymfm_fm.h
+@@ -34,6 +34,8 @@
+ #pragma once
+ 
+ #define YMFM_DEBUG_LOG_WAVFILES (0)
++
++namespace np2sound { struct Sustained; }
+ 
+ namespace ymfm
+ {
+@@ -168,6 +170,8 @@
+ template<class RegisterType>
+ class fm_operator
+ {
++	friend struct np2sound::Sustained;
++
+ 	// the low precision envelope generator EG_LOW_PRECISION is 7 bits vs. 10 bits as found
+ 	// in all other Yamaha chips; to save 3 bits, the chip drops the two least significant
+ 	// bits, and also limits the max attenuation to 47.6dB by eliminating the most
+@@ -276,6 +280,8 @@
+ template<class RegisterType>
+ class fm_channel
+ {
++	friend struct np2sound::Sustained;
++
+ 	using output_data = ymfm_output<RegisterType::OUTPUTS>;
+ 
+ public:

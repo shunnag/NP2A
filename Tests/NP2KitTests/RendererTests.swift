@@ -17,6 +17,144 @@ struct RendererTests {
         pixels.withUnsafeBytes { store.publish(width: 640, height: 400, bytesPerRow: 640 * 4, pixels: $0) }
     }
 
+    @Test func validatesStorageAndIgnoresPadding() throws {
+        let store = FrameStore()
+        #expect(store.makeCGImage() == nil)
+        #expect(store.contentHash() == 0)
+        Self.publish(store, value: 0)
+        // No padding is required after the last row.
+        let pixels = Array(UInt8(1)...UInt8(28))
+        pixels.withUnsafeBytes { source in
+            store.publish(width: 3, height: 2, bytesPerRow: 16, pixels: source)
+            store.publish(width: Int.max, height: 1, bytesPerRow: 16, pixels: source)
+            store.publish(width: 2, height: Int.max, bytesPerRow: Int.max, pixels: source)
+            store.publish(width: 3, height: 2, bytesPerRow: 17, pixels: source)
+            store.publish(width: 3, height: 2, bytesPerRow: 11, pixels: source)
+        }
+        let expected = Data(pixels[0..<12] + pixels[16..<28])
+        let sequence = store.withFrame(newerThan: 1) { frame in
+            #expect(frame.bytesPerRow == 12)
+            #expect(Data(frame.pixels) == expected)
+        }
+        #expect(sequence == 2)
+        #expect(store.withFrame(newerThan: 2) { _ in Issue.record("duplicate frame") } == nil)
+        let saved = try #require(store.makeCGImage())
+        Self.publish(store, value: 1)
+        #expect((saved.dataProvider?.data as Data?) == expected)
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
+    func sharedAndCopiedImagesAgree() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let store = FrameStore(), reference = FrameStore()
+        // The first frame can predate attachment of the Metal view.
+        Self.publish(store, value: 0x33)
+        let renderer = try MetalScreenRenderer(frameStore: store, device: device)
+        let copied = try MetalScreenRenderer(frameStore: reference, device: device, shareFrames: false)
+        #expect(renderer.uploadIfNeeded())
+        #expect(renderer.statistics.sharedFrames == 0)
+        let alignment = device.minimumLinearTextureAlignment(for: .bgra8Unorm)
+        for (width, height) in [(640, 400), (633, 401), (640, 480), (320, 200)] {
+            let stride = width * 4 + 9
+            var pixels = [UInt8](repeating: 0, count: stride * height - 9)
+            for i in pixels.indices { pixels[i] = UInt8(truncatingIfNeeded: i &* 173 &+ i / 83) }
+            let shared = renderer.statistics.sharedFrames
+            pixels.withUnsafeBytes { src in
+                for destination in [store, reference] {
+                    destination.publish(width: width, height: height, bytesPerRow: stride, pixels: src)
+                }
+            }
+            #expect(store.contentHash() == reference.contentHash())
+            let saved = try #require(store.makeCGImage()?.dataProvider?.data)
+            #expect((saved as Data) == (reference.makeCGImage()?.dataProvider?.data as Data?))
+            for filter in ScreenFilter.allCases {
+                renderer.filter = filter
+                copied.filter = filter
+                let size = CGSize(width: 839, height: 571)
+                let a = try #require(renderer.renderImage(pixelSize: size)?.dataProvider?.data)
+                let b = try #require(copied.renderImage(pixelSize: size)?.dataProvider?.data)
+                #expect((a as Data) == (b as Data))
+            }
+            let aligned = alignment > 0 && width * 4 % alignment == 0
+            #expect(renderer.statistics.sharedFrames - shared == (device.hasUnifiedMemory && aligned ? 1 : 0))
+            #expect(copied.statistics.sharedFrames == 0)
+        }
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
+    func pinnedFramesAreNeverOverwritten() throws {
+        let store = FrameStore()
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        func latest() -> MetalFrame? { store.withStoredFrame(newerThan: 0) { _, shared in shared } ?? nil }
+        var pinned: [MetalFrame] = []
+        for value in UInt8(1)...5 {
+            Self.publish(store, value: value)
+            pinned.append(try #require(latest()))
+            #expect(renderer.uploadIfNeeded())
+        }
+        let snapshot = try #require(store.makeCGImage()?.dataProvider?.data)
+        // Simulate slow GPU submissions or multiple displays retaining all
+        // slots. The next frame must still be published via the copy path.
+        for value in UInt8(6)...10 {
+            Self.publish(store, value: value)
+            #expect(latest() == nil)
+            #expect(renderer.uploadIfNeeded())
+        }
+        #expect(renderer.statistics.sharedFrames == 5)
+        #expect(renderer.statistics.uploads == 10)
+        for (index, frame) in pinned.enumerated() {
+            let data = try #require(frame.pixels)
+            #expect(data.allSatisfy { $0 == UInt8(index + 1) })
+        }
+        let ids = Set(pinned.map(ObjectIdentifier.init))
+        pinned.removeAll()
+        for value in UInt8(11)...25 {
+            Self.publish(store, value: value)
+            let frame = try #require(latest())
+            #expect(ids.contains(ObjectIdentifier(frame)))
+            #expect(renderer.uploadIfNeeded())
+        }
+        #expect(renderer.statistics.sharedFrames == 20)
+        #expect((snapshot as Data).allSatisfy { $0 == 5 })
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
+    func concurrentProducerDoesNotTearFrames() async throws {
+        let store = FrameStore()
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        renderer.filter = .nearest
+        let layer = CAMetalLayer()
+        let size = CGSize(width: 640, height: 400)
+        renderer.configure(layer, drawableSize: size)
+        Self.publish(store, value: 0)
+        #expect(renderer.uploadIfNeeded())
+        let producer = Task.detached {
+            let frames = [0x14, 0xfb, 0x86, 0x42].map { [UInt8](repeating: UInt8($0), count: 640 * 400 * 4) }
+            for i in 0..<1024 {
+                if Task.isCancelled { break }
+                frames[i % frames.count].withUnsafeBytes {
+                    store.publish(width: 640, height: 400, bytesPerRow: 640 * 4, pixels: $0)
+                }
+                if i % 4 == 0 { await Task.yield() }
+            }
+        }
+        defer { producer.cancel() }
+        for _ in 0..<12 {
+            renderer.draw(to: layer)
+            let data = try #require(renderer.renderImage(pixelSize: size)?.dataProvider?.data)
+            let solid = (data as Data).withUnsafeBytes { bytes in
+                let words = bytes.bindMemory(to: UInt32.self)
+                guard let first = words.first else { return false }
+                return words.allSatisfy { $0 == first }
+            }
+            #expect(solid)
+        }
+        await producer.value
+        #expect(renderer.uploadIfNeeded())
+        renderer.waitForDraws()
+        #expect(renderer.statistics.uploads > 1)
+    }
+
     /// Draws into a CAMetalLayer the way the window's view does: a refresh
     /// uploads a newer frame and draws, and draws nothing otherwise.
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))

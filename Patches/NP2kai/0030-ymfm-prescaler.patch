@@ -1,0 +1,209 @@
+Subject: cbus: select YM2203 and YM2608 prescalers on address writes
+Upstream-Status: not reported
+
+What: Forward address cycles 2Dh-2Fh to the ymfm-fix adapter even when
+the guest never writes the data port. Keep the original NP2 timer and
+S98 paths. Fixed-clock YMF288 and YM3438 sockets are not involved.
+
+Why: YM2608 Application Manual, p. 19. A data cycle is not required.
+This patch accompanies 0027 and the adapter headers.
+
+--- a/cbus/board26k.c
++++ b/cbus/board26k.c
+@@ -9,11 +9,17 @@
+ #include <cbus/cbuscore.h>
+ #include <sound/fmboard.h>
+ #include <sound/sound.h>
++#if defined(SUPPORT_YMFM_FIX)
++#include <np2_opna_io.h>
++#endif
+ #include <sound/soundrom.h>
+ 
+ static void IOOUTCALL opn_o188(UINT port, REG8 dat)
+ {
+ 	g_opna[0].s.addrl = dat;
++#if defined(SUPPORT_YMFM_FIX)
++	np2_opna_prescale(&g_opna[0], dat);
++#endif
+ 	g_opna[0].s.data = dat;
+ 	(void)port;
+ }
+--- a/cbus/board86.c
++++ b/cbus/board86.c
+@@ -10,11 +10,17 @@
+ #include <cbus/pcm86io.h>
+ #include <sound/fmboard.h>
+ #include <sound/sound.h>
++#if defined(SUPPORT_YMFM_FIX)
++#include <np2_opna_io.h>
++#endif
+ #include <sound/soundrom.h>
+ 
+ static void IOOUTCALL opna_o188(UINT port, REG8 dat)
+ {
+ 	g_opna[0].s.addrl = dat;
++#if defined(SUPPORT_YMFM_FIX)
++	np2_opna_prescale(&g_opna[0], dat);
++#endif
+ 	g_opna[0].s.data = dat;
+ 	(void)port;
+ }
+--- a/cbus/boardlol.c
++++ b/cbus/boardlol.c
+@@ -6,6 +6,9 @@
+ #include	<sound/sound.h>
+ #include	<sound/soundrom.h>
+ #include	<sound/fmboard.h>
++#if defined(SUPPORT_YMFM_FIX)
++#include <np2_opna_io.h>
++#endif
+ #include	<sound/s98.h>
+ 
+ /**
+@@ -16,6 +19,9 @@
+ static void IOOUTCALL opn_o188(UINT port, REG8 dat) {
+ 
+ 	g_opna[0].s.addrl = dat;
++#if defined(SUPPORT_YMFM_FIX)
++	np2_opna_prescale(&g_opna[0], dat);
++#endif
+ 	g_opna[0].s.data = dat;
+ 	(void)port;
+ }
+--- a/cbus/boardmo.c
++++ b/cbus/boardmo.c
+@@ -10,6 +10,9 @@
+ #include	<cbus/cbuscore.h>
+ #include	<sound/fmboard.h>
+ #include	<sound/sound.h>
++#if defined(SUPPORT_YMFM_FIX)
++#include <np2_opna_io.h>
++#endif
+ #include	<sound/soundrom.h>
+ #include	<sound/ymzadpcm.h>
+ #include	<sound/s98.h>
+@@ -69,6 +72,9 @@
+ static void IOOUTCALL opn_o188(UINT port, REG8 dat)
+ {
+ 	g_opna[0].s.addrl = dat;
++#if defined(SUPPORT_YMFM_FIX)
++	np2_opna_prescale(&g_opna[0], dat);
++#endif
+ 	g_opna[0].s.data = dat;
+ 	(void)port;
+ }
+--- a/cbus/boardpx.c
++++ b/cbus/boardpx.c
+@@ -13,11 +13,17 @@
+ #include <cbus/pcm86io.h>
+ #include <sound/fmboard.h>
+ #include <sound/sound.h>
++#if defined(SUPPORT_YMFM_FIX)
++#include <np2_opna_io.h>
++#endif
+ #include <sound/soundrom.h>
+ 
+ static void IOOUTCALL spb_o088(UINT port, REG8 dat)
+ {
+ 	g_opna[0].s.addrl = dat;
++#if defined(SUPPORT_YMFM_FIX)
++	np2_opna_prescale(&g_opna[0], dat);
++#endif
+ //	g_opna[0].s.data = dat;
+ 	(void)port;
+ }
+@@ -85,6 +91,9 @@
+ static void IOOUTCALL spb_o188(UINT port, REG8 dat)
+ {
+ 	g_opna[1].s.addrl = dat;
++#if defined(SUPPORT_YMFM_FIX)
++	np2_opna_prescale(&g_opna[1], dat);
++#endif
+ //	g_opna[1].s.data = dat;
+ 
+ 	(void)port;
+@@ -153,6 +162,9 @@
+ static void IOOUTCALL p86_o288(UINT port, REG8 dat)
+ {
+ 	g_opna[4].s.addrl = dat;
++#if defined(SUPPORT_YMFM_FIX)
++	np2_opna_prescale(&g_opna[4], dat);
++#endif
+ 	g_opna[4].s.data = dat;
+ 	(void)port;
+ }
+--- a/cbus/boardso.c
++++ b/cbus/boardso.c
+@@ -9,6 +9,9 @@
+ #include <cbus/cbuscore.h>
+ #include <sound/fmboard.h>
+ #include <sound/sound.h>
++#if defined(SUPPORT_YMFM_FIX)
++#include <np2_opna_io.h>
++#endif
+ #include <sound/soundrom.h>
+ #include <sound/s98.h>
+ 
+@@ -17,6 +20,9 @@
+ static void IOOUTCALL opn_o188(UINT port, REG8 dat)
+ {
+ 	g_opna[0].s.addrl = dat;
++#if defined(SUPPORT_YMFM_FIX)
++	np2_opna_prescale(&g_opna[0], dat);
++#endif
+ 	g_opna[0].s.data = dat;
+ 	(void)port;
+ }
+--- a/cbus/boardspb.c
++++ b/cbus/boardspb.c
+@@ -9,6 +9,9 @@
+ #include <cbus/cbuscore.h>
+ #include <sound/fmboard.h>
+ #include <sound/sound.h>
++#if defined(SUPPORT_YMFM_FIX)
++#include <np2_opna_io.h>
++#endif
+ #include <sound/soundrom.h>
+ #include <sound/s98.h>
+ 
+@@ -17,6 +20,9 @@
+ static void IOOUTCALL spb_o188(UINT port, REG8 dat)
+ {
+ 	g_opna[opna_idx].s.addrl = dat;
++#if defined(SUPPORT_YMFM_FIX)
++	np2_opna_prescale(&g_opna[opna_idx], dat);
++#endif
+ //	g_opna[opna_idx].s.data = dat;
+ 
+ 	(void)port;
+--- a/cbus/boardx2.c
++++ b/cbus/boardx2.c
+@@ -10,12 +10,18 @@
+ #include <cbus/pcm86io.h>
+ #include <sound/fmboard.h>
+ #include <sound/sound.h>
++#if defined(SUPPORT_YMFM_FIX)
++#include <np2_opna_io.h>
++#endif
+ #include <sound/soundrom.h>
+ #include <sound/s98.h>
+ 
+ static void IOOUTCALL opn_o088(UINT port, REG8 dat)
+ {
+ 	g_opna[1].s.addrl = dat;
++#if defined(SUPPORT_YMFM_FIX)
++	np2_opna_prescale(&g_opna[1], dat);
++#endif
+ 	g_opna[1].s.data = dat;
+ 	(void)port;
+ }
+@@ -59,6 +65,9 @@
+ static void IOOUTCALL opna_o188(UINT port, REG8 dat)
+ {
+ 	g_opna[0].s.addrl = dat;
++#if defined(SUPPORT_YMFM_FIX)
++	np2_opna_prescale(&g_opna[0], dat);
++#endif
+ 	g_opna[0].s.data = dat;
+ 	(void)port;
+ }

@@ -1,3 +1,11 @@
 # Upstream files and the patches for them keep upstream's bytes (some are CRLF).
-Patches/NP2kai/*.patch -text whitespace=cr-at-eol
-Sources/NP2Core/patched/** -text whitespace=cr-at-eol
+# A context line may contain only a space or a space followed by a tab.
+# Scripts/patch-upstream checks new lines when applying the diffs, then
+# verifies the generated copies byte for byte.
+Patches/NP2kai/*.patch -text -whitespace
+Patches/NP2kai/retired/*.patch -text -whitespace
+Sources/NP2Core/patched/** -text -whitespace
+Patches/NP2kai/build/*.patch -text -whitespace
+Patches/ymfm-fix/*.patch -text -whitespace
+Sources/NP2Core/ymfm/np2_ssg.h -text
+Sources/NP2Core/ymfm/np2_operators.h -text

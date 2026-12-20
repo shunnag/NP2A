@@ -23,6 +23,9 @@ if any(p.name.lower().endswith((".sf2", ".sf2.gz", ".sf3")) for p in app.rglob("
 notice = app / "Contents/Resources/Notices/FluidR3_GM_GS.txt"
 if not notice.is_file() or b"MIT License" not in notice.read_bytes():
     sys.exit("Missing FluidR3 notice")
+chip = notice.parent / "ymfm-fix.txt"
+if not chip.is_file() or b"Aaron Giles" not in chip.read_bytes():
+    sys.exit("Missing ymfm-fix notice")
 PY
 
 run_machine() {
@@ -39,17 +42,29 @@ run_machine() {
     echo "$path/report.json"
     /usr/bin/python3 - "$path/report.json" "$kind" "$app/Contents/Resources/THIRD-PARTY-NOTICES.md" <<'PY'
 import json
+from pathlib import Path
 import os
+import plistlib
+import re
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as report:
     r = json.load(report)
 kind = sys.argv[2]
 errors = list(r["failures"])
+info = plistlib.loads((Path(sys.argv[3]).parents[1] / "Info.plist").read_bytes())
+short, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
+suffix = "f" if r["includesFMGen"] else ""
+app_version = r["appVersion"]
 screen, save = r.get("screen", {}), r.get("stateSave", {})
 checks = {
+    "invalid bundle version": re.fullmatch(r"\d+\.\d+\.\d+", short) and build.isdigit(),
+    "skipped post-playback tests": r["playbackOnly"] is False,
+    "incorrect NP2A version or fmgen suffix": app_version == info["NP2AVersion"] and
+        re.fullmatch(rf"{re.escape(short)}\.\d{{6}}\.{re.escape(build)}{suffix}", app_version),
     "wrong machine": r.get("machineType") == kind,
     "incomplete run": r.get("framesRun") == 660,
+    "no process CPU time": r.get("processCPUSeconds", 0) > 0,
     "boot message missing": screen.get("textRow12") == "NP2A BOOT TEST OK",
     "key echo mismatch": screen.get("textRow14") == "np2aok",
     "missing Metal frame": r.get("renderer", {}).get("uploads", 0) > 0,
@@ -59,10 +74,12 @@ checks = {
     "missing FM tone after save": save.get("peakAfter", 0) > 0.1,
 }
 if "skipped" not in r.get("midi", {}):
-    version = r.get("neiroKitVersion")
+    manifest = Path(sys.argv[3]).parent / "NeiroKit_NeiroEngine.bundle/Contents/Resources/PrivacyInfo.xcprivacy"
+    checks["missing NeiroKit privacy manifest"] = manifest.is_file()
+    neiro_version = r.get("neiroKitVersion")
     with open(sys.argv[3], encoding="utf-8") as notices:
         checks["bundled NeiroKit version differs from the core"] = (
-            version and f"`Vendor/NeiroKit` (release {version})" in notices.read()
+            neiro_version and f"`Vendor/NeiroKit` (release {neiro_version})" in notices.read()
         )
 if kind == "pc9821":
     switch = r.get("machineTypeSwitch", {})
@@ -73,7 +90,7 @@ if kind == "pc9821":
 errors.extend(name for name, passed in checks.items() if not passed)
 if errors or r.get("result") != "pass":
     sys.exit("\n".join(errors) or "self-test failed")
-print(f'{kind} OK, {r["speedPercent"]:.1f}%, {r["audio"]["sampleRate"]} Hz, {r["renderer"]["device"]}')
+print(f'NP2A {app_version} {kind} OK, {r["speedPercent"]:.1f}%, {r["audio"]["sampleRate"]} Hz, {r["renderer"]["device"]}')
 PY
     return "$result"
 }

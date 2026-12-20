@@ -3,6 +3,8 @@
 [NP2A](../../README.md) · [ドキュメント一覧](../README.md) · [English](../en/testing.md)
 
 [ビルド](build.md)したMacアプリのテストには`Scripts/test-mac`を使います。パッケージ単体のテストは`swift test`です。
+高速化パッチの有無で同じ入力を比較する手順は[コアの性能と互換性](performance.md)を参照してください。
+音源ごとの出力比較と旧版を含む速度測定は[FM音源](sound.md)にまとめています。
 
 ## まず両モードを確認する
 
@@ -29,6 +31,7 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | --- | --- |
 | `--core pc9821` / `--core pc9801` | 使用するコア。初期値は`pc9821` |
 | `--frames N` | 実時間で実行するフレーム数。初期値は400 |
+| `--playback-only` | 画面と再生結果の記録後に終了。操作画面や周辺機器の追加検査を省きます。`--switch`とは併用不可 |
 | `--test-floppy` / `--floppy PATH` | 入力を表示し440 HzのFM音を鳴らすディスクを生成、または指定したフロッピーをFDD1に読み取り専用で挿入。併用不可 |
 | `--hdd PATH` | 複数指定可。互換性のあるIDEまたはSASI、次にSCSIに接続してリセット |
 | `--blank-hdd` | 出力先に空の5 MBの`blank.hdi`を作り、先頭に接続。フロッピーなしでハードディスクのアクセスランプを検査 |
@@ -41,6 +44,30 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | `--switch` | 実行後に専用の設定とフォルダでモードの切り替えを検査 |
 
 `--switch-rate`と`--save-state`のフレームは総数より前にします。テストディスクが鳴り始めるのは起動・リセットの約250フレーム後です。保存後に少なくとも1秒分の完全な測定区間を残してください。
+
+## コアの試験をMacアプリで再生する
+
+コアの比較に使った自作ディスクを1枚ずつ書き出せます。先に `Scripts/test-mac` でアプリのコンテナを作ります。次の例はPC-9821で画面を連続更新しながらFMを鳴らします。
+
+```sh
+run=$(mktemp -d "$HOME/Library/Containers/io.github.shunnag.NP2A/Data/tmp/NP2A-run.XXXXXXXX")
+Scripts/benchmark-core --case mixed --write-disk "$run/mixed.hdm"
+out/NP2A.app/Contents/MacOS/NP2A --selftest "$run/report" --playback-only --core pc9821 \
+  --floppy "$run/mixed.hdm" --sample-rate 96000 --frames 1800
+```
+
+`--write-disk` は自作の `--case` 1件を指定し、未使用のファイル名に書き出します。`overlay` で文字と画像の合成、`score` で垂直同期を待ちながらの連続演奏を確認できます。どちらもPC-9801で実行できます。フレームの更新は `report.json` の `renderer`、音声の不足や破棄は `audio.underruns` と `audio.droppedFrames` で確認します。
+
+### アプリ全体のCPU時間を比較する
+
+```sh
+Scripts/build-mac --test
+Scripts/benchmark-app --baseline-through 37 --repeat 5 > app-times.tsv
+```
+
+[benchmark-app](../../Scripts/benchmark-app) は、一時フォルダに0037までの高速化を適用し、画面を通常のコピーで描画する比較版を作ります。上の例では、これとビルド直後の標準版を交互に実行します。引数を `--baseline-through 47` にすると、0047までが適用された版同士で描画の違いを比較できます。番号を省くと比較版から高速化パッチをすべて外します。
+
+PC-9821とPC-9801の `mixed`、PC-9821の `overlay` と `score` を96 kHzで各1,800フレーム動かします。5組なら計40回、待ち時間は25分前後です。`cpu_s` は1実行のCPU時間（秒）です。`elapsed_s`、画面の取得数や描画失敗、音声の不足や破棄も確認してください。速度制限のある実時間試験です。
 
 ## 入力を再現する
 
@@ -66,7 +93,9 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | 項目 | 確認する内容 |
 | --- | --- |
 | `result`、`failures` | 合否と失敗理由 |
+| `appVersion`、`includesFMGen` | [完全なバージョン](build.md#バージョンの読み方)と、実行中のコアにfmgenが含まれるかどうか |
 | `machineType`、`coreVersion`、`apiVersion`、`neiroKitVersion` | 実行した機種と各バージョン |
+| `processCPUSeconds`、`elapsedSeconds` | 実行中にアプリ全体が使ったCPU時間と経過時間（秒）。CPU時間は描画・音声を含む全スレッドの合計。開始前の準備、一時停止中の作業、GPUの実行時間は除外 |
 | `framesRun`、`speedPercent`、`screen`、`keys` | フレーム数、速度、テキスト画面、送信イベント。上の例では12行目に`NP2A BOOT TEST OK`、14行目に`np2aok` |
 | `intervals` | 約1秒ごとの`endFrame`、`frames`、`seconds`、`framesPerSecond`、描画回数と消音前の`audioPeak`・`audioRMS`（1.0がフルスケール） |
 | `renderer` | リフレッシュ、フレームの更新、アップロード、描画、表示できなかった回数 |
@@ -78,8 +107,9 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 
 画面に出さない`CAMetalLayer`をディスプレイの更新に合わせて最大120 Hzで描画します。ディスプレイがない場合や0.5秒間更新がない場合は120 Hzのタイマーを使います。ウインドウサーバが実際に表示した回数は測りません。
 
-- `refreshes`は更新要求、`idleRefreshes`は更新内容がなかった回数です。`framesPublished`は変更された画像の数で、静止画では0になり得ます。`uploads`は転送数、`framesNotShown`は転送前に置き換わった数、`draws`は描画数です。
-- `droppedPresents`はGPU処理中の`droppedBusy`と描画先を取得できなかった`droppedNoDrawable`の合計です。フレームが発行されても転送や描画が一度もない場合は失敗します。
+- `refreshes`は更新要求、`idleRefreshes`は更新内容がなかった回数です。`framesPublished`は変更された画像の数で、静止画では0になり得ます。
+- `uploads`は描画側が取り込んだ画像の数です。このうち`sharedFrames`は共有メモリを使った数です。`uploads - sharedFrames`でテクスチャへの追加コピー回数が分かります。`framesNotShown`は取り込み前に置き換わった数、`draws`は描画数です。
+- `droppedPresents`はGPU処理中の`droppedBusy`と描画先を取得できなかった`droppedNoDrawable`の合計です。フレームが発行されても取り込みや描画が一度もない場合は失敗します。
 - `statusBar`は初回の中央配置、1倍・2倍表示、バーの表示切り替えとクリック先、通知、速度とアクセスランプを検査します。300フレーム以上の実行では起動メディアに応じてランプの点灯を確認します。
 - `settingsDefaults`と`settingsRestore`は初期値と復元、リセット待ち、ディスク保持、設定ファイルへの反映を検査します。既存のベースフォルダや標準以外の初期レートでは初期値検査を省略します。
 - `settingsAdvanced`、`settingsPanes`、`boardSheets`は英日表示、パネルの高さ、ボード設定シートを検査します。`menus`、`keyMapping`、`machineControls`、`recentImages`、`hardDiskMessage`はヘルプ、キー、機種、履歴、ディスクエラーの案内を扱います。
@@ -93,6 +123,16 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | 1 | 検査に失敗、または指定フレーム数の実時間の1.5倍＋10秒以内に実行が完了しなかった |
 | 2 | 引数や準備のエラー |
 | 3 | 全体の時間切れ。上記の実行制限に40秒、`--switch`指定時はさらに60秒を加算 |
+
+## 機種切り替え後のメモリを調べる
+
+コマンドライン版で、PC-9821とPC-9801を交互に起動し、各回の起動メッセージと終了処理を確認できます。1往復ごとに一時オブジェクトを解放してからメモリ使用量を読みます。
+
+```sh
+swift run -c release np2a-headless --switch-stress 12000 --frames 420
+```
+
+M4 Maxでの1回の実行では、24,000回とも起動し、初回後から終了時までの増加は約1.1 MiBでした。一時オブジェクトを終了まで保持した従来のコマンドでは約69.7 MiB増えていました。これはウインドウを開かない検査プロセスの値です。使用量にはアロケーターが再利用する領域も含まれます。
 
 ## 実際のダウンロードを試す場合
 

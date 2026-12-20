@@ -46,9 +46,17 @@ struct SoundPane: View {
                 BoardResourceNotesView(notes: BoardResources.notes(editor.settings.values).filter { note in
                     note.boards.contains { !$0.isMIDIBoard }
                 })
-                if editor.settings.useFMGen != nil {
-                    Toggle("Use fmgen for FM sound", isOn: Binding(get: { editor.settings.useFMGen ?? false },
-                                                                   set: { editor.settings.useFMGen = $0 }))
+                if editor.settings.useFMGen != nil,
+                   SoundBoard.all.first(where: { $0.id == editor.settings.soundBoardID })?.hasOPN == true {
+                    Picker("FM and SSG engine", selection: Binding(
+                        get: { editor.settings.useFMGen ?? false },
+                        set: { editor.settings.useFMGen = $0 }
+                    )) {
+                        Text(verbatim: "ymfm-fix").tag(false)
+                        Text(verbatim: "fmgen").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .settingsHelp(Text("Applies to OPN chips after reset. OPL3 always uses ymfm-fix. Loading a state restores the engine it was saved with."))
                 }
             }
             .disabled(!editor.isLoaded)
@@ -184,7 +192,7 @@ struct BoardOptionsSheet: View {
 
     var body: some View {
         SettingsSheet(title: "Options for \(boardName)", restoreTitle: "Restore Board Defaults",
-                      keys: sections.flatMap(\.keys), editor: editor) {
+                      editor: editor, machineDefaults: BoardSection.restoringDefaults(forBoard: boardID, in: editor.settings)) {
             let notes = BoardResources.notes(editor.settings.values).filter { note in
                 note.boards.contains { !$0.isMIDIBoard }
             }
@@ -216,7 +224,7 @@ struct BoardOptionsSheet: View {
         case .pc9801_118: "PC-9801-118"
         case .mateXPCM: "Mate-X PCM"
         case .soundBlaster16: "Sound Blaster 16"
-        case .speakBoard: String(localized: "Speak Board, Spark Board")
+        case .speakBoard: boardID == 0x24 ? "Speak Board" : boardName
         case .waveStar: "WaveStar"
         }
     }
@@ -277,13 +285,22 @@ struct BoardOptionsSheet: View {
             picker("DMA channel", "optsb16d", BoardChoices.dma03) { "\($0)" }
             picker("Interrupt", "optsb16i", BoardChoices.interruptsSB16, label: interrupt)
         case .speakBoard:
-            jumpers26("optSPBRD")
-            Toggle("Reverse the channels", isOn: editor.bool("optSPB_X"))
+            let ports = BoardSection.fixedOPNPorts(forBoard: boardID)
+            jumpers26("optSPBRD", fixedPorts: ports)
+            if ports.isEmpty {
+                Toggle("Reverse the channels", isOn: editor.bool("optSPB_X"))
+            }
+            let fmgen = editor.settings.useFMGen == true
+            let vrHelp = Text("Select ymfm-fix to use the board’s volume controls (VR).")
+            let vrOn = editor.settings[number: "optSPBVR"] & 3 != 0
             Toggle("Left volume control (VR)", isOn: vr { $0.left } set: { $0.left = $1 })
+                .unavailableRow(fmgen, help: vrHelp)
             Toggle("Right volume control (VR)", isOn: vr { $0.right } set: { $0.right = $1 })
+                .unavailableRow(fmgen, help: vrHelp)
             LabeledContent("Volume control level") {
                 Slider(value: editor.double("optSPBVL"), in: 0...24, step: 1)
             }
+            .unavailableRow(fmgen || !vrOn, help: fmgen ? vrHelp : Text("Turn on the left or right volume control (VR)."))
         case .waveStar:
             picker("I/O port", "optwsio", BoardChoices.ioPortsWaveStar) { hexLabel($0) }
             picker("DMA channel", "optwsdm", BoardChoices.dma03) { "\($0)" }
@@ -340,11 +357,19 @@ struct BoardOptionsSheet: View {
     // MARK: Jumpers and switches
 
     @ViewBuilder
-    private func jumpers26(_ key: String) -> some View {
+    private func jumpers26(_ key: String, fixedPorts: [Int] = []) -> some View {
         let jumpers = Binding<Jumpers26>(get: { Jumpers26(UInt8(clamping: editor.settings[number: key])) },
                                          set: { editor.settings[number: key] = Int($0.byte) })
-        Picker("I/O port", selection: jumpers.ioPort) {
-            ForEach(Jumpers26.ioPorts, id: \.self) { Text(hexLabel(Int($0))).tag($0) }
+        if fixedPorts.isEmpty {
+            Picker("I/O port", selection: jumpers.ioPort) {
+                ForEach(Jumpers26.ioPorts, id: \.self) { Text(hexLabel(Int($0))).tag($0) }
+            }
+        } else {
+            LabeledContent("I/O ports") {
+                Text(verbatim: fixedPorts.map { hexLabel($0) }.joined(separator: " · "))
+                    .monospacedDigit()
+            }
+            .settingsHelp(Text("All of these sound ports are active at the same time."))
         }
         Picker("Interrupt", selection: jumpers.interrupt) {
             Text("INT0").tag(Jumpers26.Interrupt.int0)

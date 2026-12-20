@@ -20,10 +20,100 @@
 #include <sound/fmgen/fmgen_fmgwrap.h>
 #endif	/* SUPPORT_FMGEN */
 
+#if defined(SUPPORT_YMFM_FIX)
+#include <cbus/boardws.h>
+#include <np2_ymfm.h>
+
+#define YMCHIP(o) ((np2_ymfm *)(o)->userdata)
+
+/* OPNA_MODE_2608 is also the I/O model of the 118's OPN3-L socket.
+ * On a combined board the first socket still belongs to the 86. */
+static enum np2_ymfm_model ym_model(PCOPNA opna)
+{
+	UINT8 caps = opna->s.cCaps;
+	if (!(caps & OPNA_HAS_EXTENDEDFM)) return NP2_YM2203;
+	if (!(caps & OPNA_HAS_PSG)) return NP2_YM3438;
+	switch (g_nSoundID) {
+	case SOUNDID_PC_9801_118:
+	case SOUNDID_WAVESTAR:
+#if defined(SUPPORT_SOUND_SB16)
+	case SOUNDID_PC_9801_118_SB16:
+#endif
+		return NP2_YMF288;
+	case SOUNDID_PC_9801_86_118:
+#if defined(SUPPORT_SOUND_SB16)
+	case SOUNDID_PC_9801_86_118_SB16:
+#endif
+		if (opna == &g_opna[1]) return NP2_YMF288;
+		break;
+	default:
+		break;
+	}
+	return NP2_YM2608;
+}
+
+static void SOUNDCALL ym_mix(void *context, SINT32 *pcm, UINT count)
+{
+	POPNA opna = (POPNA)context;
+	UINT gain = (g_nSoundID == SOUNDID_WAVESTAR) ? boardws_getfmvolume() : 15;
+	UINT vr = (opna->s.cCaps & OPNA_HAS_VR) ? np2cfg.spb_vrc : 0;
+	np2_ymfm_mix mix;
+	mix.fm = (UINT8)(np2cfg.vol_fm * gain / 15 * np2cfg.vol_master / 100);
+	mix.ssg = (UINT8)(np2cfg.vol_ssg * gain / 15 * np2cfg.vol_master / 100);
+	mix.stereo = opna->opngen.opnch[0].stereo;
+	mix.extended = opna->opngen.playchannels > 3;
+	mix.speak_board = (g_nSoundID == SOUNDID_SPEAKBOARD ||
+	                   (g_nSoundID == SOUNDID_86_SPEAKBOARD && opna == &g_opna[1]));
+	/* YM2203 boards with separate FM and SSG output jacks. */
+	mix.split = (g_nSoundID == SOUNDID_LITTLEORCHESTRAL) ? NP2_FM_LEFT :
+	            (g_nSoundID == SOUNDID_MULTIMEDIAORCHESTRA) ? NP2_FM_RIGHT : NP2_FM_CENTER;
+	mix.vr_left = (vr & 1) ? np2cfg.spb_vrl : 0;
+	mix.vr_right = (vr & 2) ? np2cfg.spb_vrl : 0;
+	np2_ymfm_render(YMCHIP(opna), pcm, count, &mix);
+}
+
+static void ym_write(POPNA opna, UINT reg, REG8 data)
+{
+	if ((reg >= 0x10 && reg < 0x20) || (reg >= 0x100 && reg < 0x130))
+		return; /* NP2 handles WAV rhythm, ADPCM-B and flag control. */
+	if (reg >= 0x2d && reg <= 0x2f)
+		return; /* Prescaler was already selected by the address write. */
+	if ((opna->s.cCaps & OPNA_HAS_VR) && ((reg & 0xfc) == 0xb4) &&
+	    ((data & 0xc0) == 0x40 || (data & 0xc0) == 0x80))
+		data ^= 0xc0;
+	sound_sync();
+	np2_ymfm_write(YMCHIP(opna), (UINT16)reg, (UINT8)data);
+}
+#endif
+
 static void writeRegister(POPNA opna, UINT nAddress, REG8 cData);
 static void writeExtendedRegister(POPNA opna, UINT nAddress, REG8 cData);
 
 #if defined(SUPPORT_FMGEN)
+/* These two YM2203 boards fix all three FM pans and ignore guest pan
+ * writes. fmgen adds the same SSG to both sides, so the non-FM side
+ * contains the SSG alone. Isolate this chip before subtracting it. */
+static void SOUNDCALL fmgen_split(void *context, SINT32 *pcm, UINT count)
+{
+	const UINT fm = (g_nSoundID == SOUNDID_MULTIMEDIAORCHESTRA) ? 1 : 0;
+	const UINT ssg = 1 - fm;
+	SINT32 stereo[2 * 128];
+	while (count)
+	{
+		UINT i;
+		const UINT frames = (count > 128) ? 128 : count;
+		memset(stereo, 0, 2 * frames * sizeof(*stereo));
+		OPNA_Mix(context, stereo, frames);
+		for (i = 0; i < 2 * frames; i += 2)
+		{
+			pcm[i + fm] += stereo[i + fm] - stereo[i + ssg];
+			pcm[i + ssg] += stereo[i + ssg];
+		}
+		count -= frames;
+		pcm += 2 * frames;
+	}
+}
+
 // dB = 20 log10( (音量0〜1) * (pow(10, 最大dB値/20) - pow(10, 最小dB値/20)) + pow(10, 最小dB値/20) )
 //#define LINEAR2DB(a)	(20 * log10((a) * (pow(10.0, 20/20) - pow(10.0, -192/20)) + pow(10.0, -192/20)))
 #define LINEAR2DB(a)	(pow(a,0.12)*(20+192) - 192)	// XXX: fmgen音量と猫音源音量を一致させるための実験式･･･
@@ -99,10 +189,67 @@ void opna_construct(POPNA opna)
 void opna_destruct(POPNA opna)
 {
 #if defined(SUPPORT_FMGEN)
-	if(enable_fmgen) {
-		if(opna->fmgen) OPNA_Destruct(opna->fmgen);
+	if (opna->fmgen) {
+		opnalist_remove(opna);
+		OPNA_Destruct(opna->fmgen);
+		opna->fmgen = NULL;
 	}
 #endif	/* SUPPORT_FMGEN */
+#if defined(SUPPORT_YMFM_FIX)
+	np2_ymfm_destroy(YMCHIP(opna));
+	opna->userdata = 0;
+#endif
+}
+
+static void reset_generator(POPNA opna)
+{
+	const UINT8 cCaps = opna->s.cCaps;
+#if defined(SUPPORT_FMGEN)
+	UINT i, j;
+	OEMCHAR	path[MAX_PATH];
+#endif
+
+	opna_destruct(opna);
+#if defined(SUPPORT_FMGEN)
+	opna->usefmgen = enable_fmgen;
+	if (enable_fmgen && cCaps) {
+		opna->fmgen = OPNA_Construct();
+		opnalist_push(opna);
+		OPNA_Init(opna->fmgen, OPNA_CLOCK*2, np2cfg.samplingrate, false, "");
+		if (opna->s.cCaps & OPNA_HAS_RHYTHM) {
+			getbiospath(path, "", NELEMENTS(path));
+			OPNA_LoadRhythmSample(opna->fmgen, path);
+		}
+	}
+#endif	/* SUPPORT_FMGEN */
+
+#if defined(SUPPORT_FMGEN)
+	if (opna->fmgen) {
+		OPNA_Reset(opna->fmgen);
+		OPNA_SetReg(opna->fmgen, 0x07, 0xbf);
+		OPNA_SetReg(opna->fmgen, 0x0e, 0xff);
+		OPNA_SetReg(opna->fmgen, 0x0f, 0xff);
+		OPNA_SetReg(opna->fmgen, 0xff, 0x01);
+		for (i = 0; i < 2; i++)
+		{
+			for (j = 0; j < 0x60; j++) {
+				OPNA_SetReg(opna->fmgen, (i * 0x100) + 0x30 + j, 0xff);
+			}
+			for (j = 0; j < 0x04; j++) {
+				OPNA_SetReg(opna->fmgen, (i * 0x100) + 0xb4 + j, 0xc0);
+			}
+		}
+	}
+#endif	/* SUPPORT_FMGEN */
+
+#if defined(SUPPORT_YMFM_FIX)
+	if (cCaps & OPNA_HAS_FM) {
+#if defined(SUPPORT_FMGEN)
+		if (!enable_fmgen)
+#endif
+			opna->userdata = (INTPTR)np2_ymfm_create(ym_model(opna), soundcfg.rate);
+	}
+#endif
 }
 
 /**
@@ -113,22 +260,6 @@ void opna_destruct(POPNA opna)
 void opna_reset(POPNA opna, REG8 cCaps)
 {
 	UINT i;
-#if defined(SUPPORT_FMGEN)
-	UINT j;
-	OEMCHAR	path[MAX_PATH];
-
-	if(enable_fmgen) {
-		if(opna->fmgen) OPNA_Destruct(opna->fmgen);
-		opna->fmgen = OPNA_Construct();
-		OPNA_Init(opna->fmgen, OPNA_CLOCK*2, np2cfg.samplingrate, false, "");
-		getbiospath(path, "", NELEMENTS(path));
-		OPNA_LoadRhythmSample(opna->fmgen, path);
-		OPNA_SetVolumeFM(opna->fmgen, pow((double)np2cfg.vol_fm / 128, 0.12) * (20 + 192) - 192);
-		OPNA_SetVolumePSG(opna->fmgen, pow((double)np2cfg.vol_ssg / 128, 0.12) * (20 + 192) - 192);
-		OPNA_SetVolumeADPCM(opna->fmgen, pow((double)np2cfg.vol_pcm / 128, 0.12) * (20 + 192) - 192);
-		OPNA_SetVolumeRhythmTotal(opna->fmgen, pow((double)np2cfg.vol_rhythm / 128, 0.12) * (20 + 192) - 192);
-	}
-#endif	/* SUPPORT_FMGEN */
 
 	memset(&opna->s, 0, sizeof(opna->s));
 	opna->s.adpcmmask = ~(0x1c);
@@ -147,25 +278,7 @@ void opna_reset(POPNA opna, REG8 cCaps)
 	{
 		opna->s.keyreg[i] = i & 7;
 	}
-#if defined(SUPPORT_FMGEN)
-	if(enable_fmgen) {
-		OPNA_Reset(opna->fmgen);
-		OPNA_SetReg(opna->fmgen, 0x07, 0xbf);
-		OPNA_SetReg(opna->fmgen, 0x0e, 0xff);
-		OPNA_SetReg(opna->fmgen, 0x0f, 0xff);
-		OPNA_SetReg(opna->fmgen, 0xff, 0x01);
-		for (i = 0; i < 2; i++)
-		{
-			for (j = 0; j < 0x60; j++) {
-				OPNA_SetReg(opna->fmgen, (i * 0x100) + 0x30 + j, 0xff);
-			}
-			for (j = 0; j < 0x04; j++) {
-				OPNA_SetReg(opna->fmgen, (i * 0x100) + 0xb4 + j, 0xc0);
-			}
-		}
-	}
-#endif	/* SUPPORT_FMGEN */
-
+	reset_generator(opna);
 	opngen_reset(&opna->opngen);
 	psggen_reset(&opna->psg);
 	rhythm_reset(&opna->rhythm);
@@ -173,14 +286,15 @@ void opna_reset(POPNA opna, REG8 cCaps)
 
 	
 	// 音量初期化
-	opngen_setvol(np2cfg.vol_fm);
-	psggen_setvol(np2cfg.vol_ssg);
-	rhythm_setvol(np2cfg.vol_rhythm);
+	opngen_setvol(np2cfg.vol_fm * np2cfg.vol_master / 100);
+	psggen_setvol(np2cfg.vol_ssg * np2cfg.vol_master / 100);
+	rhythm_setvol(np2cfg.vol_rhythm * np2cfg.vol_master / 100);
 #if defined(SUPPORT_FMGEN)
-	if(np2cfg.usefmgen) {
-		opna_fmgen_setallvolumeFM_linear(np2cfg.vol_fm);
-		opna_fmgen_setallvolumePSG_linear(np2cfg.vol_ssg);
-		opna_fmgen_setallvolumeRhythmTotal_linear(np2cfg.vol_rhythm);
+	if (opna->fmgen) {
+		opna_fmgen_setallvolumeFM_linear(np2cfg.vol_fm * np2cfg.vol_master / 100);
+		opna_fmgen_setallvolumePSG_linear(np2cfg.vol_ssg * np2cfg.vol_master / 100);
+		opna_fmgen_setallvolumeADPCM_linear(np2cfg.vol_adpcm * np2cfg.vol_master / 100);
+		opna_fmgen_setallvolumeRhythmTotal_linear(np2cfg.vol_rhythm * np2cfg.vol_master / 100);
 	}
 #endif	/* SUPPORT_FMGEN */
 	for (UINT i = 0; i < NELEMENTS(g_opna); i++)
@@ -237,7 +351,7 @@ static void restore(POPNA opna)
 		writeRegister(opna, 0x28, opna->s.keyreg[i]);
 	}
 #if defined(SUPPORT_FMGEN)
-	if(enable_fmgen) {
+	if (opna->fmgen) {
 		OPNA_SetReg(opna->fmgen, 0x22, opna->s.reg[0x22]);
 		for (i = 0x30; i < 0xa0; i++)
 		{
@@ -285,7 +399,7 @@ static void restore(POPNA opna)
 		writeRegister(opna, i, opna->s.reg[i]);
 	}
 #if defined(SUPPORT_FMGEN)
-	if(enable_fmgen) {
+	if (opna->fmgen && (opna->s.cCaps & OPNA_HAS_PSG)) {
 		for (i = 0; i < 0x10; i++)
 		{
 			OPNA_SetReg(opna->fmgen, i, opna->s.reg[i]);
@@ -300,7 +414,7 @@ static void restore(POPNA opna)
 		writeRegister(opna, i, opna->s.reg[i]);
 	}
 #if defined(SUPPORT_FMGEN)
-	if(enable_fmgen) {
+	if (opna->fmgen && (opna->s.cCaps & OPNA_HAS_RHYTHM)) {
 		OPNA_SetReg(opna->fmgen, 0x11, opna->s.reg[0x11]);
 		for (i = 0x18; i < 0x1e; i++)
 		{
@@ -328,21 +442,31 @@ void opna_bind(POPNA opna)
 	restore(opna);
 
 #if defined(SUPPORT_FMGEN)
-	if(enable_fmgen) {
-		sound_streamregist(opna->fmgen, (SOUNDCB)OPNA_Mix);
+	if (opna->fmgen) {
+		if (g_nSoundID == SOUNDID_LITTLEORCHESTRAL || g_nSoundID == SOUNDID_MULTIMEDIAORCHESTRA)
+			sound_streamregist(opna->fmgen, fmgen_split);
+		else
+			sound_streamregist(opna->fmgen, (SOUNDCB)OPNA_Mix);
 	} else {
 #endif	/* SUPPORT_FMGEN */
-	if (cCaps & OPNA_HAS_PSG)
+#if defined(SUPPORT_YMFM_FIX)
+	if (YMCHIP(opna)) {
+		sound_streamregist(opna, ym_mix);
+	} else
+#endif
 	{
-		sound_streamregist(&opna->psg, (SOUNDCB)psggen_getpcm);
-	}
-	if (cCaps & OPNA_HAS_VR)
-	{
-		sound_streamregist(&opna->opngen, (SOUNDCB)opngen_getpcmvr);
-	}
-	else
-	{
-		sound_streamregist(&opna->opngen, (SOUNDCB)opngen_getpcm);
+		if (cCaps & OPNA_HAS_PSG)
+		{
+			sound_streamregist(&opna->psg, (SOUNDCB)psggen_getpcm);
+		}
+		if (cCaps & OPNA_HAS_VR)
+		{
+			sound_streamregist(&opna->opngen, (SOUNDCB)opngen_getpcmvr);
+		}
+		else
+		{
+			sound_streamregist(&opna->opngen, (SOUNDCB)opngen_getpcm);
+		}
 	}
 	if (cCaps & OPNA_HAS_RHYTHM)
 	{
@@ -414,8 +538,20 @@ void opna_writeRegister(POPNA opna, UINT nAddress, REG8 cData)
 	}
 
 	writeRegister(opna, nAddress, cData);
+#if defined(SUPPORT_YMFM_FIX)
+	if (YMCHIP(opna)) {
+		ym_write(opna, nAddress, cData);
+	}
+#endif
 #if defined(SUPPORT_FMGEN)
-	if(enable_fmgen) {
+	if (opna->fmgen) {
+		/* fmgen uses a full OPNA even for YM2203 and YM3438 sockets.
+		 * The register shadow, trace and NP2 timer have already run. */
+		if (nAddress < 0x10) {
+			if (!(opna->s.cCaps & OPNA_HAS_PSG)) return;
+		} else if (nAddress < 0x20 && !(opna->s.cCaps & OPNA_HAS_RHYTHM)) {
+			return;
+		}
 		OPNA_SetReg(opna->fmgen, nAddress, cData);
 	}
 #endif	/* SUPPORT_FMGEN */
@@ -437,7 +573,10 @@ static void writeRegister(POPNA opna, UINT nAddress, REG8 cData)
 		if (cCaps & OPNA_HAS_PSG)
 		{
 			keydisp_psg(opna->s.reg, nAddress);
-			psggen_setreg(&opna->psg, nAddress, cData);
+#if defined(SUPPORT_YMFM_FIX)
+			if (!YMCHIP(opna))
+#endif
+				psggen_setreg(&opna->psg, nAddress, cData);
 		}
 	}
 	else if (nAddress < 0x20)
@@ -478,7 +617,10 @@ static void writeRegister(POPNA opna, UINT nAddress, REG8 cData)
 				return;
 			}
 
-			opngen_keyon(&opna->opngen, cChannel, cData);
+#if defined(SUPPORT_YMFM_FIX)
+			if (!YMCHIP(opna))
+#endif
+				opngen_keyon(&opna->opngen, cChannel, cData);
 			keydisp_opnakeyon(opna->s.reg, cData);
 		}
 		else if (nAddress == 0x27)
@@ -502,7 +644,10 @@ static void writeRegister(POPNA opna, UINT nAddress, REG8 cData)
 					break;
 			}
 		}
-		opngen_setreg(&opna->opngen, 0, nAddress, cData);
+#if defined(SUPPORT_YMFM_FIX)
+		if (!YMCHIP(opna))
+#endif
+			opngen_setreg(&opna->opngen, 0, nAddress, cData);
 	}
 }
 
@@ -522,8 +667,15 @@ void opna_writeExtendedRegister(POPNA opna, UINT nAddress, REG8 cData)
 	}
 
 	writeExtendedRegister(opna, nAddress, cData);
+#if defined(SUPPORT_YMFM_FIX)
+	if (YMCHIP(opna)) {
+		ym_write(opna, nAddress + 0x100, cData);
+	}
+#endif
 #if defined(SUPPORT_FMGEN)
-	if(enable_fmgen) {
+	if (opna->fmgen) {
+		/* Keep register 110h (flag control) on boards without ADPCM RAM. */
+		if (nAddress < 0x10 && !(opna->s.cCaps & OPNA_HAS_ADPCM)) return;
 		OPNA_SetReg(opna->fmgen, nAddress + 0x100, cData);
 	}
 #endif	/* SUPPORT_FMGEN */
@@ -580,7 +732,10 @@ static void writeExtendedRegister(POPNA opna, UINT nAddress, REG8 cData)
 						break;
 				}
 			}
-			opngen_setreg(&opna->opngen, 3, nAddress, cData);
+#if defined(SUPPORT_YMFM_FIX)
+			if (!YMCHIP(opna))
+#endif
+				opngen_setreg(&opna->opngen, 3, nAddress, cData);
 		}
 	}
 }
@@ -654,12 +809,19 @@ REG8 opna_read3438ExtRegister(POPNA opna, UINT nAddress)
 int opna_sfsave(PCOPNA opna, STFLAGH sfh, const SFENTRY *tbl)
 {
 	int ret = statflag_write(sfh, &opna->s, sizeof(opna->s));
+#if defined(SUPPORT_FMGEN) || defined(SUPPORT_YMFM_FIX)
+	UINT8 fmgen = 0;
 #if defined(SUPPORT_FMGEN)
-	ret |= statflag_write(sfh, &enable_fmgen, sizeof(enable_fmgen));
-	if(enable_fmgen) {
+	fmgen = (opna->fmgen != NULL);
+#endif
+	ret |= statflag_write(sfh, &fmgen, sizeof(fmgen));
+#endif
+#if defined(SUPPORT_FMGEN)
+	if (fmgen) {
 		void* buf;
 
 		buf = malloc(fmgen_opnadata_size);
+		if (!buf) return STATFLAG_FAILURE;
 		OPNA_DataSave(opna->fmgen, buf);
 		ret |= statflag_write(sfh, buf, fmgen_opnadata_size);
 		free(buf);
@@ -683,21 +845,39 @@ int opna_sfsave(PCOPNA opna, STFLAGH sfh, const SFENTRY *tbl)
 int opna_sfload(POPNA opna, STFLAGH sfh, const SFENTRY *tbl)
 {
 	int ret = statflag_read(sfh, &opna->s, sizeof(opna->s));
+#if defined(SUPPORT_FMGEN) || defined(SUPPORT_YMFM_FIX)
+	UINT8 fmgen;
+	if (ret != STATFLAG_SUCCESS ||
+	    statflag_read(sfh, &fmgen, sizeof(fmgen)) != STATFLAG_SUCCESS || fmgen > 1)
+		return STATFLAG_FAILURE;
 #if defined(SUPPORT_FMGEN)
-	if(statflag_read(sfh, &enable_fmgen, sizeof(enable_fmgen))==STATFLAG_SUCCESS){
-		if(enable_fmgen) {
-			OEMCHAR	path[MAX_PATH];
-			void* buf;
-
-			buf = malloc(fmgen_opnadata_size);
-			ret |= statflag_read(sfh, buf, fmgen_opnadata_size);
-			OPNA_DataLoad(opna->fmgen, buf);
-			free(buf);
+	if (opna->s.cCaps && fmgen != (opna->fmgen != NULL)) {
+		/* Keep the board's stereo mask, extended channels and timers. */
+		enable_fmgen = fmgen;
+		reset_generator(opna);
+	}
+	if (fmgen) {
+		OEMCHAR path[MAX_PATH];
+		void *buf;
+		if (!opna->fmgen) return STATFLAG_FAILURE;
+		buf = malloc(fmgen_opnadata_size);
+		if (!buf) return STATFLAG_FAILURE;
+		ret = statflag_read(sfh, buf, fmgen_opnadata_size);
+		if (ret == STATFLAG_SUCCESS) OPNA_DataLoad(opna->fmgen, buf);
+		free(buf);
+		if (ret != STATFLAG_SUCCESS) return STATFLAG_FAILURE;
+		if (opna->s.cCaps & OPNA_HAS_RHYTHM) {
 			getbiospath(path, "", NELEMENTS(path));
 			OPNA_LoadRhythmSample(opna->fmgen, path);
 		}
 	}
-#endif	/* SUPPORT_FMGEN */
+#else
+	if (fmgen) {
+		np2_ymfm_needs_fmgen = 1;
+		return STATFLAG_FAILURE;
+	}
+#endif
+#endif
 	if (opna->s.cCaps & OPNA_HAS_ADPCM)
 	{
 		ret |= statflag_read(sfh, &opna->adpcm, sizeof(opna->adpcm));

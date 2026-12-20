@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Print NP2A's public version. Only --check and --update need Git history."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "App/Version.xcconfig"
+UPSTREAM = ROOT / "Vendor/NP2kai"
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", UPSTREAM, *args], text=True).strip()
+
+
+def upstream_fields(stored, update):
+    header = git("show", "HEAD:np2ver.h")
+    base = re.search(r'^#define\s+NP2VER_CORE\s+"(\d+\.\d+)"', header, re.M)
+    if not base:
+        raise SystemExit("Check the NP2 base version in Vendor/NP2kai/np2ver.h")
+    # The date belongs to the pinned NP2kai commit in its recorded time zone.
+    date = git("show", "-s", "--format=%cs", "HEAD").replace("-", "")[2:]
+    # NP2kai has used both "merge NP21/W rev101,102" and "NP21/W rev.103/104 merge".
+    title = git("log", "-1", "-i", "--grep=NP21/W.*rev", "--format=%s", "HEAD")
+    merged = re.fullmatch(r"(?:merge )?NP21/W (?:\d+\.\d+ )?rev\.?\s*(\d+(?:\s*[,/-]\s*\d+)*)(?: merge)?",
+                          title, re.I)
+    if merged:
+        revision = re.findall(r"\d+", merged[1])[-1]
+    elif not title and not update and git("rev-parse", "--is-shallow-repository") == "true":
+        # CI can have just the pin. Never use this shortcut to advance it.
+        revision = stored["NP21W_REVISION"]
+        print("Shallow NP2kai checkout: using the recorded NP21/W revision.", file=sys.stderr)
+    else:
+        raise SystemExit(f"Check the NP21/W merge in NP2kai history before updating ({title or 'no merge found'}).")
+    return {"NP2_BASE_VERSION": base[1], "NP21W_REVISION": revision, "NP2KAI_DATE": date}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="verify the upstream fields against the checkout")
+    mode.add_argument("--update", action="store_true", help="refresh only the upstream fields")
+    parser.add_argument("--fmgen", action="store_true", help="show the build with fmgen included")
+    args = parser.parse_args()
+    if not args.fmgen and os.getenv("NP2A_FMGEN", "0") not in ("0", "1"):
+        parser.error("NP2A_FMGEN must be 0 or 1")
+    source = CONFIG.read_text()
+    values = dict(re.findall(r"^(\w+) = ([0-9.]+)$", source, re.M))
+    for key, pattern in [("NP2_BASE_VERSION", r"\d+\.\d+"), ("NP21W_REVISION", r"\d+"),
+                         ("NP2KAI_DATE", r"\d{6}"), ("CURRENT_PROJECT_VERSION", r"[1-9]\d*")]:
+        if not re.fullmatch(pattern, values.get(key, "")):
+            parser.error(f"invalid {key} in {CONFIG}")
+    if args.check or args.update:
+        expected = upstream_fields(values, args.update)
+        for key, value in expected.items():
+            if values[key] != value and not args.update:
+                parser.error(f"{key} should be {value}. Run Scripts/app-version --update")
+            source = re.sub(rf"^{key} = .+$", f"{key} = {value}", source, flags=re.M)
+        if args.update and source != CONFIG.read_text():
+            CONFIG.write_text(source)
+        values.update(expected)
+    suffix = "f" if args.fmgen or os.getenv("NP2A_FMGEN") == "1" else ""
+    print("{NP2_BASE_VERSION}.{NP21W_REVISION}.{NP2KAI_DATE}.{CURRENT_PROJECT_VERSION}".format(**values) + suffix)
+
+
+if __name__ == "__main__":
+    main()

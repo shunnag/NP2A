@@ -1,0 +1,100 @@
+Subject: i286c: inline conventional RAM access in the i286 and V30 interpreters
+Upstream-Status: not reported
+
+What: Inline the low-memory arms of the byte and word accessors. Keep the
+configured read and write bounds distinct and evaluate each argument
+once. All other addresses use the normal physical bus functions.
+
+Why: The per-byte dispatcher was a frequent top sample in opcode and
+operand fetch on Apple silicon. The i286 and V30 also share the main
+instruction handlers. Avoid a call for their common RAM operations.
+
+--- a/i286c/i286c.c
++++ b/i286c/i286c.c
+@@ -296,6 +296,17 @@
+ 	CS_BASE = I286_CS << 4;
+ 	I286_WORKCLOCK(20);
+ }
++
++/* Inline the direct part of memp_read8 for opcode and operand fetch.
++ * Keep the argument single-evaluation (it can be a decoded address). */
++static inline REG8 i286_read_byte(UINT32 addr) {
++	if (addr < I286_MEMREADMAX) {
++		return mem[addr];
++	}
++	return memp_read8(addr);
++}
++#undef i286_memoryread
++#define i286_memoryread(a) i286_read_byte(a)
+ 
+ void i286c(void) {
+ 
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -10,6 +10,46 @@
+ #include "trap/inttrap.h"
+ #endif
+ 
++
++/* Inline the direct part of memp_read8 for opcode and operand fetch.
++ * Keep the argument single-evaluation (it can be a decoded address). */
++static inline REG8 i286_read_byte(UINT32 addr) {
++	if (addr < I286_MEMREADMAX) {
++		return mem[addr];
++	}
++	return memp_read8(addr);
++}
++#undef i286_memoryread
++#define i286_memoryread(a) i286_read_byte(a)
++
++static inline REG16 i286_read_word(UINT32 addr) {
++	if (addr < I286_MEMREADMAX - 1) {
++		return LOADINTELWORD(mem + addr);
++	}
++	return memp_read16(addr);
++}
++#undef i286_memoryread_w
++#define i286_memoryread_w(a) i286_read_word(a)
++
++static inline void i286_write_byte(UINT32 addr, REG8 value) {
++	if (addr < I286_MEMWRITEMAX) {
++		mem[addr] = (UINT8)value;
++	} else {
++		memp_write8(addr, value);
++	}
++}
++#undef i286_memorywrite
++#define i286_memorywrite(a, v) i286_write_byte(a, v)
++
++static inline void i286_write_word(UINT32 addr, REG16 value) {
++	if (addr < I286_MEMWRITEMAX - 1) {
++		STOREINTELWORD(mem + addr, value);
++	} else {
++		memp_write16(addr, value);
++	}
++}
++#undef i286_memorywrite_w
++#define i286_memorywrite_w(a, v) i286_write_word(a, v)
+ 
+ #define	MAX_PREFIX		8
+ 
+--- a/i286c/v30patch.c
++++ b/i286c/v30patch.c
+@@ -932,6 +932,17 @@
+ }
+ #endif
+ 
++/* Inline the direct part of memp_read8 for opcode and operand fetch.
++ * Keep the argument single-evaluation (it can be a decoded address). */
++static inline REG8 i286_read_byte(UINT32 addr) {
++	if (addr < I286_MEMREADMAX) {
++		return mem[addr];
++	}
++	return memp_read8(addr);
++}
++#undef i286_memoryread
++#define i286_memoryread(a) i286_read_byte(a)
++
+ void v30c(void) {
+ 
+ 	UINT	opcode;

@@ -1,0 +1,70 @@
+Subject: video: select overlaid text and graphics colours with NEON
+Upstream-Status: not reported
+
+What: Validate all eight rows in the active 16- or 32-bit text palette
+at each draw span. On uniform rows, use the high nibble for text, and
+replace graphics lanes with an exact table lookup.
+
+Why: Normal text colours repeat across all background colours. Mixed
+blocks previously did sixteen scalar lookups. Keep original indexing
+for custom palettes, saturated sums, filters and unsupported formats.
+No palette assumption survives a raster split.
+
+--- a/vram/sdraw.c
++++ b/vram/sdraw.c
+@@ -164,6 +164,38 @@
+ 	}
+ }
+ 
++/* The normal decoder repeats each of eight text colours across
++ * sixteen graphics entries. Check all packed bytes on every palette
++ * change. Keep exact indexed lookup if even one entry differs. */
++static inline BOOL sd_uniform_text(const UINT8 *palette, int bytes) {
++	for (int i = 0; i < 8; ++i) {
++		const UINT8 *row = palette + bytes * (NP2PAL_TEXT2 + i * 16);
++		if (memcmp(row, row + bytes, 15 * bytes)) return FALSE;
++	}
++	return TRUE;
++}
++
++static inline void sd_overlay(UINT8 *dst, uint8x16_t key, const uint8x16x4_t *graphics,
++                              const uint8x16x4_t *text, int bytes) {
++	/* TBL chooses the text colour by row. TBX replaces indices
++	 * 0..15 with the exact graphics colour, keeping other lanes. */
++	uint8x16_t high = key >> 4;
++	uint8x16x4_t out;
++#pragma clang loop unroll(full)
++	for (int i = 0; i < 4; ++i) {
++		if (i < bytes) {
++			uint8x16_t fg = vqtbl1q_u8(text->val[i], high);
++			out.val[i] = vqtbx1q_u8(fg, graphics->val[i], key);
++		}
++	}
++	if (bytes == 2) {
++		uint8x16x2_t pair = {{out.val[0], out.val[1]}};
++		vst2q_u8(dst, pair);
++	} else {
++		vst4q_u8(dst, out);
++	}
++}
++
+ enum { SD_TEXT = 1, SD_GRAPHICS = 2, SD_BOTH = 3, SD_INTERLEAVE = 4 };
+ 
+ static inline __attribute__((always_inline)) void sd_draw_span(
+@@ -188,6 +220,7 @@
+ 		memcpy(text_colors + bytes * i, palette + bytes * (NP2PAL_GRPH + i * 16), bytes);
+ 	}
+ 	characters = sd_colors(text_colors, bytes);
++	BOOL uniform = both && sd_uniform_text(palette, bytes);
+ 	do {
+ 		if (s->dirty[s->y]) {
+ 			for (x = 0; x < s->width; x += 16) {
+@@ -204,6 +237,8 @@
+ 					sd_pixels(dst, key, &graphics, bytes);
+ 				} else if (!vmaxvq_u8(key & 15) && vmaxvq_u8(key) <= 128) {
+ 					sd_pixels(dst, key >> 4, &characters, bytes);
++				} else if (uniform && vmaxvq_u8(key) < 9 * 16) {
++					sd_overlay(dst, key, &graphics, &characters, bytes);
+ 				} else {
+ 					/* Mixed blocks retain the original summed indices. */
+ 					int i;

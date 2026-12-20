@@ -1,0 +1,29 @@
+Subject: Declare SSG helpers for silent and constant spans
+Upstream-Status: Local, implementation in NP2A's np2_ymfm.cpp
+
+Expose bulk clocking and the two SSG iterators without changing
+the instance or save layout.
+Only the NP2A adapter includes the generated header, ahead of ymfm_opn.h.
+The reference tests compile the library with the original declaration.
+
+--- a/src/ymfm_ssg.h
++++ b/src/ymfm_ssg.h
+@@ -170,6 +170,18 @@
+ 	// master clocking function
+ 	void clock();
+ 
++	// NP2A only: advance the SSG when intermediate outputs are not needed.
++	void advance_counters(uint64_t ticks);
++	// Fixed levels and no audible noise. This is scratch space for one
++	// callback, never part of the chip or its saved state.
++	struct tone_runs {
++		uint32_t period[3], left[3], state;
++		int16_t level[8];
++		uint32_t next(uint32_t limit, int16_t &value);
++	};
++	tone_runs fixed_tones(uint32_t channels, uint64_t ticks);
++	struct changing_runs;
++
+ 	// compute sum of channel outputs
+ 	void output(output_data &output);
+ 

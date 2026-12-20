@@ -277,6 +277,35 @@ public enum BoardSection: String, CaseIterable, Sendable, Identifiable {
         }
     }
 
+    /// boardpx1_bind and boardpx2_bind attach all these ports regardless
+    /// of the port jumper shared with the Speak and Spark boards.
+    public static func fixedOPNPorts(forBoard id: UInt8) -> [Int] {
+        switch id {
+        case 0x30: [0x088, 0x188, 0x488, 0x588]
+        case 0x50: [0x088, 0x188, 0x288, 0x488, 0x588]
+        default: []
+        }
+    }
+
+    /// Only reset controls that apply to the selected board and engine.
+    /// A PX still shares the interrupt and ROM bits of optSPBRD.
+    public static func restoringDefaults(forBoard id: UInt8, in settings: MachineSettings) -> MachineSettings {
+        let fixed = !fixedOPNPorts(forBoard: id).isEmpty
+        let keys = sections(forBoard: id).flatMap(\.keys).filter { key in
+            switch key {
+            case "optSPB_X": !fixed
+            case "optSPBVR", "optSPBVL": settings.useFMGen != true
+            default: true
+            }
+        }
+        var result = settings.restoringDefaults(of: keys)
+        if fixed {
+            let mask = 0xc7 // interrupt and ROM
+            result[number: "optSPBRD"] = (result[number: "optSPBRD"] & mask) | (settings[number: "optSPBRD"] & ~mask)
+        }
+        return result
+    }
+
     /// The values of the Defaults button of the section's page in NP2kai
     /// for Windows (keys it does not set are absent; the PC-9801-14 page has
     /// no Defaults button).

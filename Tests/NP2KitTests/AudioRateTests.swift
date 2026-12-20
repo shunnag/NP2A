@@ -496,7 +496,7 @@ extension BootTests {
         /// The rhythm samples a reset loads: 2608_bd.wav replaced in the ROM
         /// folder takes effect at the reset, the same as at a launch, with
         /// fmgen's rhythm generator (when the build has fmgen) and with
-        /// NP2's own (USEFMGEN off, and every NP2A_FMGEN=0 build).
+        /// NP2's external WAV rhythm player (the default with ymfm-fix).
         @Test(arguments: [true, false])
         func resetReadsRhythmSamples(fmgen: Bool) throws {
             guard !fmgen || EmulatorCore.hasFeature(.fmgen, kind: .pc9821) else { return }

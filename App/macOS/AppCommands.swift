@@ -248,11 +248,18 @@ struct AppCommands: Commands {
 enum AboutPanel {
     @MainActor
     static func show() {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
         let credits = NSAttributedString(
-            string: String(localized: "Emulator core: NP2kai \(EmulatorSession.coreVersion)\nNo ROM files are included."),
+            string: "Neko Project II  ·  NP21/W\n" +
+                String(localized: "Emulator core: NP2kai \(EmulatorSession.coreVersion)\nNo ROM files are included."),
             attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                         .paragraphStyle: paragraph,
                          .foregroundColor: NSColor.secondaryLabelColor])
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        // The public version already contains the build number.
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationVersion: NP2AApp.version, .version: "", .credits: credits
+        ])
         NSApp.activate()
     }
 }

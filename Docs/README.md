@@ -9,6 +9,7 @@
 | [基本操作](ja/guide.md) — 起動、マウス、キー入力、ステート、困ったとき | [User guide](en/guide.md) — Boot, input, save states and troubleshooting |
 | [ディスクとROM](ja/disks.md) — イメージの作成・交換、ファイルの場所、共有フォルダ | [Disks and ROMs](en/disks.md) — Create and change disks, find files and share a folder |
 | [モードと設定](ja/settings.md) — PC-9801とPC-9821の違い、リセット、設定の移行 | [Modes and settings](en/settings.md) — Compare machines, reset and import settings |
+| [FM音源](ja/sound.md) — 音量、音源の選択、互換性、パッチ | [FM synthesis](en/sound.md) — Mixer, engine choice, compatibility and patch |
 | [MIDIとSoundFont](ja/midi.md) — 音源の入手、切り替え、音量、音が出ないとき | [MIDI and SoundFonts](en/midi.md) — Download or switch banks, set levels and troubleshoot playback |
 
 ## 開発 · Development
@@ -17,6 +18,9 @@
 | --- | --- |
 | [ビルド](ja/build.md) — Macアプリ、NP2Kit、コマンドライン、ビルドオプション | [Build guide](en/build.md) — Mac app, NP2Kit, command line and build options |
 | [アプリのテスト](ja/testing.md) — 自動テスト、キー入力の指定、レポート | [App tests](en/testing.md) — Self-test, scripted keys and reports |
+| [コアの性能と互換性](ja/performance.md) — 比較試験、測定条件、結果 | [Core performance and compatibility](en/performance.md) — Differential tests, workload and results |
+| [ymfm-fixの更新手順と設計](ja/ymfm-fix.md) — 上流の変更と見直す処理、対応するテスト | [Updating ymfm-fix](en/ymfm-fix.md) — Design, upstream changes and tests |
+| [音源の高速化実験](ja/ymfm-experiments.md) — 採用理由、失敗例、測り直し方 | [Synthesis experiments](en/ymfm-experiments.md) — Decisions, failed trials and benchmarks |
 | [保守](ja/maintenance.md) — ソース構成、依存関係の更新、CI、音源の配布 | [Maintenance](en/maintenance.md) — Source tree, dependency updates, CI and SoundFont hosting |
 
 ### NP2kaiとの対応 · NP2kai reference

@@ -1,0 +1,59 @@
+Subject: opna: honour master gain at reset and the active engine on WaveStar
+Upstream-Status: not reported
+
+What: Apply the master gain to each part once at reset. The sound state
+loader already reapplies the current mixer levels after restoring a chip.
+Use the active OPNA when handling WaveStar mixer writes.
+
+Why: Per-chip initialisation overwrote the master mute configured by
+pccore. A saved state can also select fmgen until the next reset even
+when the user's current preference is a different engine.
+
+--- a/sound/opna.c
++++ b/sound/opna.c
+@@ -218,10 +218,6 @@
+ 		OPNA_Init(opna->fmgen, OPNA_CLOCK*2, np2cfg.samplingrate, false, "");
+ 		getbiospath(path, "", NELEMENTS(path));
+ 		OPNA_LoadRhythmSample(opna->fmgen, path);
+-		OPNA_SetVolumeFM(opna->fmgen, pow((double)np2cfg.vol_fm / 128, 0.12) * (20 + 192) - 192);
+-		OPNA_SetVolumePSG(opna->fmgen, pow((double)np2cfg.vol_ssg / 128, 0.12) * (20 + 192) - 192);
+-		OPNA_SetVolumeADPCM(opna->fmgen, pow((double)np2cfg.vol_adpcm / 128, 0.12) * (20 + 192) - 192);
+-		OPNA_SetVolumeRhythmTotal(opna->fmgen, pow((double)np2cfg.vol_rhythm / 128, 0.12) * (20 + 192) - 192);
+ 	}
+ #endif	/* SUPPORT_FMGEN */
+ 
+@@ -288,14 +284,15 @@
+ 
+ 	
+ 	// 音量初期化
+-	opngen_setvol(np2cfg.vol_fm);
+-	psggen_setvol(np2cfg.vol_ssg);
+-	rhythm_setvol(np2cfg.vol_rhythm);
+-#if defined(SUPPORT_FMGEN)
+-	if(np2cfg.usefmgen) {
+-		opna_fmgen_setallvolumeFM_linear(np2cfg.vol_fm);
+-		opna_fmgen_setallvolumePSG_linear(np2cfg.vol_ssg);
+-		opna_fmgen_setallvolumeRhythmTotal_linear(np2cfg.vol_rhythm);
++	opngen_setvol(np2cfg.vol_fm * np2cfg.vol_master / 100);
++	psggen_setvol(np2cfg.vol_ssg * np2cfg.vol_master / 100);
++	rhythm_setvol(np2cfg.vol_rhythm * np2cfg.vol_master / 100);
++#if defined(SUPPORT_FMGEN)
++	if (opna->fmgen) {
++		opna_fmgen_setallvolumeFM_linear(np2cfg.vol_fm * np2cfg.vol_master / 100);
++		opna_fmgen_setallvolumePSG_linear(np2cfg.vol_ssg * np2cfg.vol_master / 100);
++		opna_fmgen_setallvolumeADPCM_linear(np2cfg.vol_adpcm * np2cfg.vol_master / 100);
++		opna_fmgen_setallvolumeRhythmTotal_linear(np2cfg.vol_rhythm * np2cfg.vol_master / 100);
+ 	}
+ #endif	/* SUPPORT_FMGEN */
+ 	for (UINT i = 0; i < NELEMENTS(g_opna); i++)
+--- a/cbus/boardws.c
++++ b/cbus/boardws.c
+@@ -99,7 +99,7 @@
+ 	psggen_setvol(np2cfg.vol_ssg * volume / 15 * np2cfg.vol_master / 100);
+ 	rhythm_setvol(np2cfg.vol_rhythm * volume / 15 * np2cfg.vol_master / 100);
+ #if defined(SUPPORT_FMGEN)
+-	if (np2cfg.usefmgen) {
++	if (g_opna[0].fmgen) {
+ 		opna_fmgen_setallvolumeFM_linear(np2cfg.vol_fm * volume / 15 * np2cfg.vol_master / 100);
+ 		opna_fmgen_setallvolumePSG_linear(np2cfg.vol_ssg * volume / 15 * np2cfg.vol_master / 100);
+ 		opna_fmgen_setallvolumeRhythmTotal_linear(np2cfg.vol_rhythm * volume / 15 * np2cfg.vol_master / 100);

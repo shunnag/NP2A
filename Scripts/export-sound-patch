@@ -1,0 +1,72 @@
+#!/bin/bash
+# Export a self-contained NP2Kai source patch. The only extra checkout is
+# madscient/ymfm-fix at the commit printed in the patch header.
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -eo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+. "$(dirname "$0")/lib/lists.sh"
+usage() {
+    echo 'usage: Scripts/export-sound-patch [--fmgen-optimisation] > NP2kai-ymfm-fix.patch' >&2
+}
+optional=0
+case "${1:-}" in
+    --fmgen-optimisation) optional=1; shift ;;
+    --help|-h) usage; exit 0 ;;
+esac
+if (( $# )); then usage; exit 2; fi
+np2a_check_tree
+np2=$(git -C "$NP2A_UPSTREAM" rev-parse HEAD)
+ym=$(git -C "$NP2A_YMFM" rev-parse HEAD)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/np2a-sound.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+patchdir="$NP2A_ROOT/Patches/NP2kai"
+grep -qxF "Dependency: madscient/ymfm-fix $ym" "$patchdir/0027-ymfm-fix.patch" ||
+    np2a_die "0027 has not been reviewed for this ymfm-fix revision"
+"$NP2A_ROOT/Scripts/patch-upstream" --check >&2
+patches=(
+    "$patchdir"/000[12356]-*.patch
+    "$patchdir/0027-ymfm-fix.patch"
+    "$patchdir/0029-little-orchestra.patch"
+    "$patchdir/0030-ymfm-prescaler.patch"
+    "$patchdir/0031-fmgen-split.patch"
+    "$patchdir/0033-wss-no-opna.patch"
+    "$patchdir/0034-fmgen-restore-volume.patch"
+    "$patchdir/0035-opna-mixer.patch"
+    "$patchdir/0036-fmgen-board-capabilities.patch"
+    "$patchdir/0037-fmgen-state-check.patch"
+    "$patchdir/build/ymfm-fix.patch"
+)
+if (( optional )); then
+    patches+=("$patchdir/0028-fmgen-quiet.patch" "$patchdir/0032-fmgen-psg-state.patch")
+    cmp "$NP2A_UPSTREAM/sound/fmgen/fmgen_readme.txt" "$NP2A_ROOT/Notices/fmgen/fmgen_readme.txt" >&2
+fi
+tree="$tmp/source"
+git init -q "$tree"
+printf '* -text\n' > "$tree/.git/info/attributes"
+git -C "$NP2A_UPSTREAM" archive "$np2" -- CMakeLists.txt cbus sdl/Makefile.common sdl/libretro/libretro{.c,_core_options.h} sound pccore.c statsave.c |
+    tar -xf - -C "$tree"
+git -C "$tree" add -f -- .
+for file in "${patches[@]}"; do
+    git -C "$tree" -c core.whitespace=cr-at-eol apply --whitespace=error-all "$file"
+done
+mkdir "$tree/sound/ymfmfix"
+cp "$NP2A_CORE"/ymfm/*.{cpp,h} "$tree/sound/ymfmfix/"
+cp "$NP2A_ROOT/LICENSE" "$tree/sound/ymfmfix/LICENSE-NP2A"
+if (( optional )); then
+    cp "$NP2A_ROOT/Notices/fmgen/NP2A.txt" "$tree/sound/fmgen/"
+fi
+git -C "$tree" add -f -N -- sound
+git -C "$tree" diff --no-color --no-ext-diff --no-textconv --no-renames \
+    --src-prefix=a/ --dst-prefix=b/ > "$tmp/diff"
+git -C "$tree" apply --whitespace=nowarn -R "$tmp/diff"
+git -C "$tree" apply --whitespace=nowarn --check "$tmp/diff"
+printf 'Subject: NP2Kai with ymfm-fix, optional fmgen\nBase-commit: %s\n' "$np2"
+printf 'Dependency: https://github.com/madscient/ymfm-fix.git at %s\n' "$ym"
+printf 'Place ymfm-fix next to NP2kai or set NP2KAI_YMFM_FIX_DIR.\n'
+printf 'CMake: -DNP2KAI_FMGEN=ON, Libretro: NP2KAI_FMGEN=1 to add fmgen.\n'
+printf 'Keep the respective licence texts with distributions.\n\n'
+printf 'Included: %s\n' 'ymfm-fix/0001-ssg-silent-clock.patch (generated header)' \
+    'ymfm-fix/0002-fm-constant-level.patch (generated header)'
+printf 'Included: %s\n' "${patches[@]##*/}"
+printf '\n'
+cat "$tmp/diff"

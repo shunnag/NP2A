@@ -1,0 +1,77 @@
+Subject: video: visit individual dirty cells or blend mixed NEON tiles
+Upstream-Status: not reported
+
+What: Pack the sixteen per-bank change flags into a four-bit stride
+mask. Expand up to three changed cells individually. For denser mixes
+transpose the whole tile and select only changed pixels with NEON.
+
+Why: Testing each of sixteen unpredictable flags is expensive. An
+unconditional redraw would expose VRAM changes outside the selected
+bank or scroll update. Keep clean pixels, original wrap handling,
+damage lines, fully dirty stores and the portable implementation.
+
+--- a/vram/makegrph.c
++++ b/vram/makegrph.c
+@@ -133,7 +133,8 @@
+ #include <arm_neon.h>
+ /* Transpose four single-bit planes into two 4-bit pixels per byte.
+  * The high nibble is four pixels to the left of the low nibble. */
+-static inline void grph_tile(UINT8 *dst, UINT addr) {
++static inline __attribute__((always_inline)) void
++grph_tile(UINT8 *dst, UINT addr, uint8x16_t flags, BOOL blend) {
+ 	uint8x16_t b = vld1q_u8(mem + addr + VRAM_B);
+ 	uint8x16_t r = vld1q_u8(mem + addr + VRAM_R);
+ 	uint8x16_t g = vld1q_u8(mem + addr + VRAM_G);
+@@ -153,6 +154,19 @@
+ 		first.val[i] = vzip1q_u8(px[i] >> 4, px[i] & 15);
+ 		last.val[i] = vzip2q_u8(px[i] >> 4, px[i] & 15);
+ 	}
++	if (blend) {
++		/* Each cell contributes eight pixels, two lanes in each
++		 * component of a four-way interleaved load. */
++		uint8x16x4_t a = vld4q_u8(dst);
++		uint8x16x4_t b = vld4q_u8(dst + 64);
++		uint8x16_t lo = vzip1q_u8(flags, flags);
++		uint8x16_t hi = vzip2q_u8(flags, flags);
++#pragma clang loop unroll(full)
++		for (int i = 0; i < 4; ++i) {
++			first.val[i] = vbslq_u8(lo, first.val[i], a.val[i]);
++			last.val[i] = vbslq_u8(hi, last.val[i], b.val[i]);
++		}
++	}
+ 	vst4q_u8(dst, first);
+ 	vst4q_u8(dst + 64, last);
+ }
+@@ -189,14 +203,25 @@
+ 		/* Never load across a 32 KiB plane wrap. Clean groups need no
+ 		 * writes. Mixed groups retain every unmodified pixel. */
+ 		if (TEXTXMAX - x >= 16 && vc <= 0x8000 - 16) {
+-			uint8x16_t flags = vld1q_u8(vramupdate + vc) & (UINT8)mask;
+-			if (!dirty || vminvq_u8(flags)) {
+-				grph_tile(p, vc + page * VRAM_STEP);
+-				changed = TRUE;
+-			} else if (vmaxvq_u8(flags)) {
+-				for (UINT j = 0; j < 16; j++) {
+-					if (vramupdate[vc + j] & mask)
++			uint8x16_t flags = vtstq_u8(vld1q_u8(vramupdate + vc), vdupq_n_u8(mask));
++			/* Every byte is now 00 or FF. Pack each adjacent pair into
++			 * nibbles, then select one bit per cell in display order. */
++			uint8x8_t cells = vshrn_n_u16(vreinterpretq_u16_u8(flags), 4);
++			UINT64 all = 0x1111111111111111ULL;
++			UINT64 bits = vget_lane_u64(vreinterpret_u64_u8(cells), 0) & all;
++			if (!dirty || bits) {
++				/* A few scalar cells cost less than reading and blending
++				 * an entire tile. An all-dirty tile needs no old pixels. */
++				if (!dirty || bits == all) {
++					grph_tile(p, vc + page * VRAM_STEP, flags, FALSE);
++				} else if (__builtin_popcountll(bits) > 3) {
++					grph_tile(p, vc + page * VRAM_STEP, flags, TRUE);
++				} else {
++					do {
++						UINT j = __builtin_ctzll(bits) >> 2;
+ 						grph_store(p + j * 8, vc + j + page * VRAM_STEP);
++						bits &= bits - 1;
++					} while (bits);
+ 				}
+ 				changed = TRUE;
+ 			}

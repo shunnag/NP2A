@@ -1,0 +1,112 @@
+Subject: sound: leave unconsumed PCM queued until a write needs space
+Upstream-Status: not reported
+
+What: Track the first queued stereo frame independently of the allocation.
+Move the live samples only when the next write needs the space at the
+front. Apply the same rule to mixing, recording and final frame padding.
+Keep the allocation, capacity, locks, callback sizes and clock unchanged.
+
+Why: A small output block can leave several more blocks in the reserve.
+Shifting all of them on every unlock repeatedly copies the same samples.
+The source and destination may overlap when compacting the queue.
+
+--- a/sound/sound.c
++++ b/sound/sound.c
+@@ -30,6 +30,7 @@
+ 
+ typedef struct {
+ 	SINT32	*buffer;
++	SINT32	*first;		/* oldest queued frame */
+ 	SINT32	*ptr;
+ 	UINT	samples;
+ 	UINT	reserve;
+@@ -46,12 +47,26 @@
+ static void streamreset(void) {
+ 
+ 	SNDCSEC_ENTER;
++	sndstream.first = sndstream.buffer;
+ 	sndstream.ptr = sndstream.buffer;
+ 	sndstream.remain = sndstream.samples + sndstream.reserve;
+ 	sndstream.cbreg = sndstream.cb;
+ 	SNDCSEC_LEAVE;
+ }
+ 
++/* remain counts free frames on both sides of the queue. Compact only
++ * when the next contiguous write would exceed the physical end.
++ * Callers already hold the sound lock and bound count by remain. */
++static void streamspace(UINT count) {
++	size_t skipped = (size_t)(sndstream.first - sndstream.buffer) / 2;
++	if (skipped > sndstream.remain - count) {
++		size_t used = (size_t)(sndstream.ptr - sndstream.first);
++		memmove(sndstream.buffer, sndstream.first, used * sizeof(SINT32));
++		sndstream.first = sndstream.buffer;
++		sndstream.ptr = sndstream.buffer + used;
++	}
++}
++
+ static void streamprepare(UINT samples) {
+ 
+ 	CBTBL	*cb;
+@@ -59,6 +74,7 @@
+ 
+ 	count = MIN(sndstream.remain, samples);
+ 	if (count) {
++		streamspace(count);
+ 		ZeroMemory(sndstream.ptr, count * 2 * sizeof(SINT32));
+ 		cb = sndstream.cb;
+ 		while(cb < sndstream.cbreg) {
+@@ -146,6 +162,7 @@
+ 		r = MIN(sndstream.remain, nCount);
+ 		if (r)
+ 		{
++			streamspace(r);
+ 			memcpy(sndstream.ptr, buf32, r * 2 * sizeof(buf32[0]));
+ 			sndstream.ptr += r * 2;
+ 			sndstream.remain -= r;
+@@ -184,8 +201,9 @@
+ 	nCount = MIN(sndstream.remain, nCount);
+ 	if (nCount)
+ 	{
++		streamspace(nCount);
+ 		ptr = sndstream.ptr;
+-		nOrgSize = (UINT)((ptr - sndstream.buffer) / 2);
++		nOrgSize = (UINT)((ptr - sndstream.first) / 2);
+ 		if (nOrgSize == 0)
+ 		{
+ 			nSampleL = 0;
+@@ -412,6 +430,7 @@
+ 			soundcfg.lastclock = CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK;
+ 			beep_eventreset();
+ 		}
++		ret = sndstream.first;
+ 	}
+ 	else {
+ 		locks--;
+@@ -421,20 +440,14 @@
+ 
+ void sound_pcmunlock(const SINT32 *hdl) {
+ 
+-	int		leng;
+-
+ 	if (hdl) {
+-		leng = sndstream.reserve - sndstream.remain;
+-		if (leng > 0) {
+-			//CopyMemory(sndstream.buffer,
+-			//			sndstream.buffer + (sndstream.samples * 2),
+-			//									(sndstream.samples * 2));
+-			CopyMemory(sndstream.buffer,
+-						sndstream.buffer + (sndstream.samples * 2),
+-												leng * 2 * sizeof(SINT32));
+-		}
+-		sndstream.ptr = sndstream.buffer + (leng * 2);
+-//		sndstream.remain = sndstream.samples + sndstream.reserve - leng;
++		if (sndstream.remain < sndstream.reserve) {
++			/* Keep the surplus in place for the next lock. */
++			sndstream.first += sndstream.samples * 2;
++		} else {
++			sndstream.first = sndstream.buffer;
++			sndstream.ptr = sndstream.buffer;
++		}
+ 		sndstream.remain += sndstream.samples;
+ 		SNDCSEC_LEAVE;
+ 		locks--;

@@ -33,7 +33,8 @@ exclude i386c/ia32/instructions/fpu/fpemul_dosbox.c Licence: GPL (DOSBox FPU). N
 exclude i386c/ia32/instructions/fpu/fpemul_dosbox2.c Licence: GPL (DOSBox FPU). NP2A uses the SoftFloat 3 FPU (SUPPORT_FPU_SOFTFLOAT3).
 exclude i386c/ia32/instructions/fpu/fpemul_softfloat.c Licence: SoftFloat 2c terms are not accepted for NP2A; superseded by fpemul_softfloat3.cpp.
 exclude i386c/ia32/instructions/fpu/softfloat/* Licence: SoftFloat 2c terms are not accepted for NP2A; superseded by softfloat3.
-exclude sound/mame/* Licence: GPL (MAME OPL/OPL3/DELTA-T). NP2A builds USE_MAME_BSD with sound/mamebsd (ymfm, BSD-3).
+exclude sound/mame/* Licence: GPL (MAME OPL/OPL3/DELTA-T). NP2A builds USE_MAME_BSD with the sound/mamebsd adapters and ymfm-fix (BSD-3).
+exclude sound/mamebsd/ymfm_*.cpp Replaced by the pinned Vendor/ymfm-fix sources.
 exclude wab/tgui9680* Licence: GPL-2 (LICENSES/LICENSE-TGUI9680.TXT); SUPPORT_TRIDENT_TGUI is not set.
 
 # ---- core files of the port lists ---------------------------------------------
@@ -45,6 +46,7 @@ exclude embed/menubase/* Port UI: the base of the menus embedded in upstream's S
 exclude np2_thread.c Thread helpers of upstream's ports (listed by wx); the port runs no threads of upstream's.
 
 # ---- defines --------------------------------------------------------------
+add-define SUPPORT_YMFM_FIX Use the ymfm-fix adapters from patch 0027.
 drop-define SUPPORT_PNG Needs libpng, which NP2A does not link; screenshots go through ImageIO in NP2Kit.
 drop-define OSLINEBREAK_CRLF Windows line breaks; NP2A sets OSLINEBREAK_LF like upstream's non-Windows builds.
 drop-define USE_CPU_MODRMPREFETCH Upstream sets it only if(WIN32).

@@ -1,0 +1,143 @@
+Subject: ia32: shorten real-mode stack, immediate moves and short branches
+Upstream-Status: not reported
+
+What: Use the interpreter's existing live code span for register pushes
+and pops, segment pushes, relative near calls and near returns on a
+plain real-mode RAM stack. Validate every target and stack operand
+before mutation. Handle MOV reg, immediate and short JC, JNC and JMP.
+
+Why: Calls and stack traffic are frequent in DOS. Keep POP SP/ESP,
+protected stacks, device-backed operands and exceptional branches on
+the normal path. Read the return address on every RET, and preserve
+the independent stack and operand sizes and backout bookkeeping.
+
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -561,7 +561,8 @@
+  * live bytes, even when the previous instruction wrote to code.
+  * A zero entry keeps the original handler. */
+ enum { PAIR_OTHER, PAIR_BINARY, PAIR_IN, PAIR_TEST, PAIR_JUMP, PAIR_INCDEC,
+-       PAIR_IMM, PAIR_ACC, PAIR_SHIFT, PAIR_STRING, PAIR_PREFIX };
++       PAIR_IMM, PAIR_ACC, PAIR_SHIFT, PAIR_STRING, PAIR_STACK,
++       PAIR_MOVE_IMM, PAIR_REL8, PAIR_PREFIX };
+ static const UINT8 ia32_pairs[256] = {
+ #define PAIR_FOUR(base) \
+ 	[base] = PAIR_BINARY, [base+1] = PAIR_BINARY, [base+2] = PAIR_BINARY, [base+3] = PAIR_BINARY
+@@ -588,6 +589,17 @@
+ 	[0x34] = PAIR_ACC, [0x35] = PAIR_ACC,
+ 	[0x3c] = PAIR_ACC, [0x3d] = PAIR_ACC,
+ 	[0xaa] = PAIR_STRING, [0xab] = PAIR_STRING, [0xae] = PAIR_STRING, [0xaf] = PAIR_STRING,
++	[0x50] = PAIR_STACK, [0x51] = PAIR_STACK, [0x52] = PAIR_STACK, [0x53] = PAIR_STACK,
++	[0x54] = PAIR_STACK, [0x55] = PAIR_STACK, [0x56] = PAIR_STACK, [0x57] = PAIR_STACK,
++	[0x58] = PAIR_STACK, [0x59] = PAIR_STACK, [0x5a] = PAIR_STACK, [0x5b] = PAIR_STACK,
++	[0x5d] = PAIR_STACK, [0x5e] = PAIR_STACK, [0x5f] = PAIR_STACK, [0x06] = PAIR_STACK,
++	[0x0e] = PAIR_STACK, [0x16] = PAIR_STACK, [0x1e] = PAIR_STACK, [0xe8] = PAIR_STACK,
++	[0xc2] = PAIR_STACK, [0xc3] = PAIR_STACK,
++	[0xb0] = PAIR_MOVE_IMM, [0xb1] = PAIR_MOVE_IMM, [0xb2] = PAIR_MOVE_IMM, [0xb3] = PAIR_MOVE_IMM,
++	[0xb4] = PAIR_MOVE_IMM, [0xb5] = PAIR_MOVE_IMM, [0xb6] = PAIR_MOVE_IMM, [0xb7] = PAIR_MOVE_IMM,
++	[0xb8] = PAIR_MOVE_IMM, [0xb9] = PAIR_MOVE_IMM, [0xba] = PAIR_MOVE_IMM, [0xbb] = PAIR_MOVE_IMM,
++	[0xbc] = PAIR_MOVE_IMM, [0xbd] = PAIR_MOVE_IMM, [0xbe] = PAIR_MOVE_IMM, [0xbf] = PAIR_MOVE_IMM,
++	[0x72] = PAIR_REL8, [0x73] = PAIR_REL8, [0xeb] = PAIR_REL8,
+ #undef PAIR_FOUR
+ };
+ 
+@@ -802,6 +814,65 @@
+ 	}
+ }
+ 
++/* Ordinary real-mode stack. Do not commit SP, a return address or
++ * call/return rollback state until every byte and target is safe.
++ * POP SP/ESP and unreadable, protected or device-backed stacks keep
++ * the original handlers. */
++static inline __attribute__((always_inline)) int
++stack_step(UINT op, const UINT8 *src, UINT32 ip, UINT32 mask, UINT32 *target)
++{
++	UINT width = CPU_INST_OP32 ? 4 : 2;
++	UINT32 sp = CPU_STAT_SS32 ? CPU_ESP : CPU_SP;
++	UINT32 addr, value, next = (ip + 1) & mask;
++	int pop = (op & 0xf8) == 0x58, ret = (op & 0xfe) == 0xc2;
++
++	if (CPU_STAT_PM) return 0;
++	if (!pop && !ret) {
++		sp -= width;
++		if (!CPU_STAT_SS32) sp &= 0xffff;
++	}
++	addr = SS_BASE + sp;
++	if (addr > CPU_MEMWRITEMAX - width) return 0;
++	if (pop || ret) {
++		value = width == 2 ? LOADINTELWORD(mem + addr) : LOADINTELDWORD(mem + addr);
++		sp += width;
++		if (ret) {
++			if (value > CPU_STAT_CS_LIMIT) return 0;
++			CPU_SET_PREV_ESP();
++			if (op == 0xc2) sp += LOADINTELWORD(src + 1);
++			next = value;
++			CPU_WORKCLOCK(11);
++			CPU_CLEAR_PREV_ESP();
++		} else {
++			if (width == 2) CPU_REGS_WORD(op & 7) = (UINT16)value;
++			else CPU_REGS_DWORD(op & 7) = value;
++			CPU_WORKCLOCK(5);
++		}
++	} else {
++		if (op == 0xe8) {
++			value = (next + width) & mask;
++			next = width == 2 ? (value + LOADINTELWORD(src + 1)) & 0xffff :
++			                    value + LOADINTELDWORD(src + 1);
++			if (next > CPU_STAT_CS_LIMIT) return 0;
++			CPU_SET_PREV_ESP();
++			CPU_WORKCLOCK(7);
++			CPU_CLEAR_PREV_ESP();
++		} else {
++			value = op < 0x40 ? CPU_REGS_SREG(op >> 3) : CPU_REGS_DWORD(op & 7);
++			CPU_WORKCLOCK(3);
++		}
++		if (width == 2) {
++			STOREINTELWORD(mem + addr, (UINT16)value);
++		} else {
++			STOREINTELDWORD(mem + addr, value);
++		}
++	}
++	if (CPU_STAT_SS32) CPU_ESP = sp;
++	else CPU_SP = (UINT16)sp;
++	*target = next;
++	return 1;
++}
++
+ #endif
+ 
+ void
+@@ -1043,6 +1114,33 @@
+ 							goto next_pair;
+ 						}
+ 					}
++					if (kind == PAIR_STACK && limit - ip >= 4 && ip - page <= CPU_PAGE_SIZE - 5 &&
++					    stack_step(op, src, ip, mask, &next))
++						goto next_pair;
++					if (kind == PAIR_MOVE_IMM) {
++						UINT width = (op & 8) ? (CPU_INST_OP32 ? 4 : 2) : 1;
++						if (limit - ip >= width && ip - page < CPU_PAGE_SIZE - width) {
++							if (width == 1) *binary_register(0, op & 7) = second;
++							else if (width == 2) CPU_REGS_WORD(op & 7) = LOADINTELWORD(src + 1);
++							else CPU_REGS_DWORD(op & 7) = LOADINTELDWORD(src + 1);
++							CPU_WORKCLOCK(2);
++							next = (ip + width + 1) & mask;
++							goto next_pair;
++						}
++					}
++					if (kind == PAIR_REL8) {
++						next = (ip + 2) & mask;
++						if (op != 0xeb && !!CC_C == (op & 1)) {
++							CPU_WORKCLOCK(2);
++							goto next_pair;
++						}
++						UINT32 dst = next + __CBD(second);
++						if (!CPU_INST_OP32) dst &= 0xffff;
++						if (dst > CPU_STAT_CS_LIMIT) goto other_pair;
++						next = dst;
++						CPU_WORKCLOCK(7);
++						goto next_pair;
++					}
+ 					goto other_pair;
+ 
+ next_pair:

@@ -48,8 +48,9 @@ Clear it on restore, leaving the current request alone on save. This keeps
 the existing operator state layout. The transient request has no field
 in that layout.
 
-NP2A's patch 0010 specialises reset and save/restore for
-`opl3_registers` in the compiled `ymfm_opl.cpp`. The chip wrapper
-resets the operators before use. On an upstream update, compare these
-two specialisations with the generic methods in `ymfm_fm.ipp`, and
-retire the patch once the generic implementation handles this latch.
+The [original NP2A patch](../../Patches/NP2kai/retired/0010-ymfm-opl3-key-request.patch)
+specialised reset and save/restore on the older copy of ymfm in NP2kai.
+NP2A now builds the [ymfm-fix adapter](../../Sources/NP2Core/ymfm/np2_opl.cpp).
+It preserves the retrigger in the operator's existing key state, which is
+reset and serialised by ymfm-fix. Apply the original patch only to the
+older implementation.

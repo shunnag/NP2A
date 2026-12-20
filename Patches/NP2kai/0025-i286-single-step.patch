@@ -1,0 +1,50 @@
+Subject: i286c: sample the single-step latch before dispatching an instruction
+Upstream-Status: not reported (draft: Docs/upstream-reports/9-i286-single-step.md)
+
+What: Also require the trap latch to have been set before the instruction
+in the 80286 and V30 single-step loops. Preserve the existing check after
+dispatch, including handlers that suppress the trap.
+
+Why: After the first INT 1 clears TF, the same loop can execute an IRET or
+POPF which re-arms TF. Testing only the new state traps before the target
+instruction. The return IP then points to the ADD itself, and its flags
+are missing. The first and subsequent single steps must agree.
+
+--- a/i286c/i286c.c
++++ b/i286c/i286c.c
+@@ -449,12 +449,15 @@
+ 
+ 	if (I286_TRAP) {
+ 		do {
++			/* The handler can clear TF and rearm it in the same
++			 * time slice. Only step a previously armed instruction. */
++			const UINT armed = I286_TRAP;
+ #if defined(ENABLE_TRAP)
+ 			steptrap(CPU_CS, CPU_IP);
+ #endif
+ 			GET_PCBYTE(opcode);
+ 			i286op[opcode]();
+-			if (I286_TRAP) {
++			if (armed && I286_TRAP) {
+ 				i286c_interrupt(1);
+ 			}
+ 			dmax86();
+--- a/i286c/v30patch.c
++++ b/i286c/v30patch.c
+@@ -952,12 +952,15 @@
+ 
+ 	if (I286_TRAP) {
+ 		do {
++			/* The handler can clear TF and rearm it in the same
++			 * time slice. Only step a previously armed instruction. */
++			const UINT armed = I286_TRAP;
+ #if defined(ENABLE_TRAP)
+ 			steptrap(CPU_CS, CPU_IP);
+ #endif
+ 			GET_PCBYTE(opcode);
+ 			v30op[opcode]();
+-			if (I286_TRAP) {
++			if (armed && I286_TRAP) {
+ 				i286c_interrupt(1);
+ 			}
+ 			dmav30();

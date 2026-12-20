@@ -302,8 +302,10 @@ struct UnsupportedNote: View {
 struct SettingsSheet<Content: View>: View {
     let title: LocalizedStringKey
     let restoreTitle: LocalizedStringKey
-    let keys: [String]
+    var keys: [String] = []
     let editor: MachineSettingsEditor
+    /// For boards that share only some bits of a setting.
+    var machineDefaults: MachineSettings?
     /// The tallest the settings get before they scroll.
     var maxFormHeight: CGFloat = 560
     /// A sheet of preferences instead of machine settings: what its
@@ -351,6 +353,9 @@ struct SettingsSheet<Content: View>: View {
                 if let preferences {
                     Button(restoreTitle) { preferences.restore() }
                         .disabled(preferences.isAtDefaults)
+                } else if let machineDefaults {
+                    Button(restoreTitle) { editor.settings = machineDefaults }
+                        .disabled(!editor.isLoaded || editor.settings == machineDefaults)
                 } else {
                     Button(restoreTitle) { editor.restoreDefaults(of: keys) }
                         .disabled(!editor.isLoaded || editor.isAtDefaults(keys))

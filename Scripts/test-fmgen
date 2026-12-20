@@ -1,0 +1,38 @@
+#!/bin/bash
+# Compare optional fmgen operators against upstream, then check PSG state.
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+tests="$root/Tests/FMGen"
+tree="$root/Vendor/NP2kai"
+patched="$root/Sources/NP2Core/patched"
+if [[ $# -eq 2 && "$1" == --upstream ]]; then
+    tree=$(cd "$2" && pwd)
+    patched="$tree"
+elif (( $# )); then
+    echo 'usage: Scripts/test-fmgen [--upstream PATCHED_TREE]' >&2
+    case "$1" in -h|--help) exit 0 ;; *) exit 2 ;; esac
+fi
+if [[ ! -f "$patched/sound/fmgen/fmgen_psg.cpp" ]]; then
+    echo 'Run Scripts/patch-upstream, or pass --upstream with a patched NP2Kai checkout.' >&2
+    exit 1
+fi
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/np2a-fmgen.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+# HEAD is the base of a standalone git apply, even with a modified worktree.
+git -C "$tree" archive HEAD sound/fmgen | tar -xf - -C "$tmp"
+printf '#include <cstring>\n#include <cmath>\n#include <cstdint>\n' > "$tmp/compiler.h"
+flags=(-std=c++17 -Os -DSUPPORT_FMGEN -Wno-unknown-warning-option -Wno-bitwise-conditional-parentheses -I "$tmp" -I "$tmp/sound/fmgen")
+for which in before after; do
+    src="$tmp"
+    if [[ $which == after ]]; then src="$patched"; fi
+    "${CXX:-clang++}" "${flags[@]}" "$tests/operators.cpp" \
+        "$src/sound/fmgen/fmgen_fmgen.cpp" -o "$tmp/$which"
+    "$tmp/$which" > "$tmp/$which.bin"
+    test -s "$tmp/$which.bin"
+done
+cmp "$tmp/before.bin" "$tmp/after.bin"
+echo 'Matched 16,777,216 channel samples and 16,384 channel state snapshots'
+"${CXX:-clang++}" "${flags[@]}" "$tests/psg.cpp" \
+    "$patched/sound/fmgen/fmgen_psg.cpp" -o "$tmp/psg"
+"$tmp/psg"

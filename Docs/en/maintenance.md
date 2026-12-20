@@ -17,12 +17,18 @@ NP2A builds two libraries from NP2kai and runs one at a time. The Mac app uses S
 | [Sources/NP2Core98](../../Sources/NP2Core98/) | PC-9801 i286 core (`np2kai`). Symlinks share upstream sources, the port and patched copies. |
 | [Sources/NP2AudioRender](../../Sources/NP2AudioRender/) | Real-time audio rendering in C and the active core’s function table |
 | [Sources/np2a-headless](../../Sources/np2a-headless/) · [Tests/NP2KitTests](../../Tests/NP2KitTests/) | macOS command-line tool and Swift Testing suites |
+| [Tests/CoreBench](../../Tests/CoreBench/) · [Scripts/benchmark-core](../../Scripts/benchmark-core) | Boot sectors and test drivers for comparing the optimisations on all three CPUs |
+| [Scripts/benchmark-app](../../Scripts/benchmark-app) | [Process CPU time](testing.md#compare-whole-app-cpu-time), rendering and audio statistics in real-time Mac app runs |
+| [App/Version.xcconfig](../../App/Version.xcconfig) · [Scripts/app-version](../../Scripts/app-version) | [Version numbering](build.md#reading-the-version) and verification against upstream history |
+| [Scripts/export-core-patch](../../Scripts/export-core-patch) | [Export a standalone patch](../../Patches/NP2kai/README.md#上流に適用する--standalone-patch) for the pinned upstream NP2kai revision |
+| [Scripts/export-sound-patch](../../Scripts/export-sound-patch) · [Scripts/test-ymfm](../../Scripts/test-ymfm) · [Scripts/test-fmgen](../../Scripts/test-fmgen) | [Sound patch and tests](sound.md) for PCM, pitch, gain and state |
+| [Scripts/test-core-patch](../../Scripts/test-core-patch) | Build and compare upstream Libretro or SDL3 cores with and without the exported patch on Apple silicon |
 
 [NP2A.h](../../Sources/NP2CoreAPI/include/NP2A.h) defines the C API. After editing it, run `Scripts/gen-core-api` to regenerate `NP2ACoreAPI.h` and `np2a_entry.c`. Swift calls the function table returned by each core’s entry point. To keep their state independent the two libraries export only `np2a_core_ia32` and `np2a_core_i286` respectively.
 
 ## Update dependencies
 
-Keep the submodules in [.gitmodules](../../.gitmodules) unmodified. Normal builds use verified revisions. When updating, track the tip of NP2kai’s `wx_alpha` branch, the latest stable NeiroKit release and the latest stable major tag of `actions/checkout`.
+Keep the submodules in [.gitmodules](../../.gitmodules) unmodified. Normal builds use verified revisions. When updating, track the tip of NP2kai’s `wx_alpha` branch, the tip of ymfm-fix’s `main` branch, the latest stable NeiroKit release and the latest stable major tag of `actions/checkout`.
 
 ```sh
 Scripts/check-dependencies
@@ -42,7 +48,19 @@ Choose a check with [Scripts/bump-upstream](../../Scripts/bump-upstream).
 
 The default is a dry run in a temporary worktree of committed HEAD. Uncommitted edits are excluded. The script fetches upstream references unless using `--no-fetch` or `--ref pinned`. It updates `np2a_upstream.h` and patched copies, checks, builds and tests both cores, then reports changes relevant to the port and compiled sources.
 
+`Scripts/app-version --update` refreshes the three upstream fields in [Version.xcconfig](../../App/Version.xcconfig) from `np2ver.h`, the latest NP21/W revision merged into NP2kai ([rev.103/104 example](https://github.com/AZO234/NP2kai/commit/a14bb65f3f4d8a77850fe50344099811b01f0226)), and the pinned commit date in its recorded time zone. The update stops on missing history or an unfamiliar merge title. Advance `CURRENT_PROJECT_VERSION` once per distributed NP2A build. Both editions share this number.
+
 To apply an update in a clean checkout, run `Scripts/bump-upstream --apply`. This leaves the submodule and generated file changes on a new branch. Add `--commit` to commit only after all checks pass. The script never pushes. Run `Scripts/bump-upstream --help` for details.
+
+After updating the core, run `Scripts/benchmark-core --repeat 0` for a [differential check](performance.md). Add `--baseline-through 37` to keep optimisations through 0037 in the reference and isolate later changes. Inspect both paths if upstream changed instruction timings, address translation, VRAM dispatch or GDC status reads, even when the patches applied cleanly.
+
+Use `Scripts/test-core-vectors --data out/cpu-vectors --download` to check recorded hardware results. Compare the [per-opcode counts](../core-vectors.tsv) when updating upstream so that inherited discrepancies stay visible. Enable `hardware_vectors` in the manual CI workflow to run this comparison and fail with a diff if any counts change.
+
+### ymfm-fix
+
+Preview a candidate with `git -C Vendor/ymfm-fix fetch origin main` and `Scripts/test-ymfm --candidate FETCH_HEAD`. The [update and design guide](ymfm-fix.md) maps upstream functions to the corresponding code and tests. Read the [experimental record and rejected approaches](ymfm-experiments.md) before changing block sizes, silence checks or NEON thresholds.
+
+After advancing `Vendor/ymfm-fix`, check the dependency revision in `0027`, the [notice](../../Notices/ymfm-fix.txt) and the [sound guide](sound.md). `Scripts/patch-upstream` applies the [SSG and FM patches](../../Patches/ymfm-fix/) to regenerate `np2_ssg.h` and `np2_operators.h` in `Sources/NP2Core/ymfm/`. Review the clocks, attenuation tables, operator assignment and save format, then rerun `Scripts/test-ymfm --sanitize` and the [standalone builds](sound.md).
 
 ### NeiroKit
 
@@ -50,7 +68,9 @@ To apply an update in a clean checkout, run `Scripts/bump-upstream --apply`. Thi
 2. Run `swift test` and `Scripts/build-mac --test` to verify mixer levels and state restoration in both modes and check the bundled notice.
 3. To see the version in the running app, hold Option and choose **Help → Copy Diagnostics**.
 
-Compare playback using the same music, SoundFont and mixer settings. Starting with 0.7, each 50 units of SF2 initial attenuation reduce the level by 2 dB, down from 5 dB. Version 0.15.0 changed velocity-dependent brightness in SF2 2.01 banks, stereo positioning, GS reverb and XG equalisation.
+Compare playback using the same music, SoundFont and mixer settings. Starting with 0.7, each 50 units of SF2 initial attenuation reduce the level by 2 dB, down from 5 dB. Version 0.15.0 changed velocity-dependent brightness in SF2 2.01 banks, stereo positioning, GS reverb and XG equalisation. Version 0.17.0 processes compatible pairs of voice filters together on Apple silicon and changes note-off lookup. Version [0.18.0](https://github.com/shunnag/NeiroKit/tree/8138d4bacbc009358296d290e88f81eb4bcc64a2) changes GS and XG master volume and tuning, as well as repeated notes in GS. Include chords and repeated note-offs and check that a fade to zero ends in silence.
+
+Version [0.19.0](https://github.com/shunnag/NeiroKit/tree/c6a7dc4fa771f841ef0d323190de6fd1a6aded7a) adds XG VL controls, MU settings and per-port Active Sensing. The new option to substitute GM programs for missing VL voices stays off. Like NP2kai, NP2A filters guest MIDI real-time bytes before the synthesizer. On both machines, [`realTimeBytes`](../../Tests/NP2KitTests/MIDITests.swift) checks that a held note survives more than 420 ms without further input after FEh arrives inside Note On.
 
 ## Local checks and CI
 
@@ -58,6 +78,8 @@ Run these in order from the repository root.
 
 ```sh
 Scripts/patch-upstream --check
+Scripts/test-ymfm
+Scripts/test-fmgen
 Scripts/check-upstream-sources
 Scripts/gen-core-api --check
 Scripts/port-contract --check
@@ -72,7 +94,7 @@ swift test
 | Check | Where to look for differences |
 | --- | --- |
 | `patch-upstream` | [Local patches](../../Patches/NP2kai/README.md#english), `NP2A-PATCHED-SOURCES` in `Package.swift` and the patched copies |
-| `check-upstream-sources` | Upstream CMake, [Package.swift](../../Package.swift) sources and defines, [exclusions](../../Scripts/upstream-exclusions.txt) and `NP2KAI_GIT_HASH` |
+| `check-upstream-sources` | Upstream CMake, [Package.swift](../../Package.swift) sources and defines, [exclusions](../../Scripts/upstream-exclusions.txt), `NP2KAI_GIT_HASH` and the app's upstream version fields |
 | `gen-core-api` | C API declarations and generated function table |
 | `port-contract` | Interfaces required of the port. Regenerate [IA-32](../port-contract.txt) and [i286](../port-contract-i286.txt) without `--check` and inspect the diff. |
 | `check-settings-map` | The [settings map](../settings-map.tsv), Windows INI tables and each core’s `np2a_ini.c` |
@@ -84,7 +106,7 @@ The `pc9821` and `pc9801` columns of the settings map distinguish `live` (in use
 
 Both GitHub Actions workflows run manually via `workflow_dispatch` and need a matching self-hosted Apple silicon runner. There are no push, pull request or scheduled triggers.
 
-- [CI](../../.github/workflows/ci.yml) builds and tests the default package and an `NP2A_MIDI=0` configuration without a NeiroKit checkout. Test the Mac app separately on a local machine.
+- [CI](../../.github/workflows/ci.yml) builds and tests the default package, the optional fmgen build and an `NP2A_MIDI=0` configuration without a NeiroKit checkout. It also checks the exported performance patch against upstream Libretro in two pixel formats across eight workloads, including playback progress and partial screen updates. Test the Mac app separately on a local machine.
 - [Upstream watch](../../.github/workflows/upstream-watch.yml) performs a dry run. For the default `head` target it also reports dependency differences.
 
 ## Host the optional SoundFont

@@ -65,24 +65,45 @@ CLANG="$(xcrun --find clang)"
 TARGET="arm64-apple-macos27.3"
 
 # Newest port header: a change there invalidates every object.
-NEWEST_HEADER="$(ls -t "$NP2A_CORE"/port/include/*.h | head -1)"
+newest_file() {
+	local newest="$1" path
+	for path in "$@"; do
+		if [ "$path" -nt "$newest" ]; then newest="$path"; fi
+	done
+	printf '%s\n' "$newest"
+}
+NEWEST_HEADER="$(newest_file "$NP2A_CORE"/port/include/*.h)"
 
+# The adapter includes implementation files from the pinned dependency.
+NEWEST_CHIP="$(newest_file "$NP2A_CORE"/ymfm/* "$NP2A_YMFM"/src/*)"
+
+# shellcheck disable=SC2329 # Exported to xargs workers.
 compile_one() {
+	local -a lang
+	local chip=""
 	src="$1"
 	obj="$WORK/obj/$(echo "$src" | sed 's|/|__|g; s|\.[a-z]*$||').o"
 	# The file the cores compile: the patched copy of a patched source.
-	file="$NP2A_UPSTREAM/$src"
+	case "$src" in
+	ymfm/*|ymfm-src/*) file="$NP2A_CORE/$src" ;;
+	*) file="$NP2A_UPSTREAM/$src" ;;
+	esac
 	if grep -qxF "$src" "$PATCHED_SOURCES"; then
 		file="$NP2A_PATCHED/$src"
 	fi
-	if [ -f "$obj" ] && [ "$obj" -nt "$file" ] && [ "$obj" -nt "$NEWEST_HEADER" ]; then
+	case "$src" in
+	ymfm/*|sound/mamebsd/*|sound/opna.c|sound/opntimer.c|statsave.c|cbus/board*.c)
+		chip="$NEWEST_CHIP" ;;
+	esac
+	if [ -f "$obj" ] && [ "$obj" -nt "$file" ] && [ "$obj" -nt "$NEWEST_HEADER" ] &&
+	   { [ -z "$chip" ] || [ "$obj" -nt "$chip" ]; }; then
 		return 0
 	fi
 	case "$src" in
-	*.cpp) lang="-x c++ -std=gnu++17" ;;
-	*) lang="-x c -std=gnu11" ;;
+	*.cpp) lang=(-x c++ -std=gnu++17) ;;
+	*) lang=(-x c -std=gnu11) ;;
 	esac
-	if ! "$CLANG" $lang @"$FLAGS" -c "$file" -o "$obj" 2> "$obj.log"; then
+	if ! "$CLANG" "${lang[@]}" @"$FLAGS" -c "$file" -o "$obj" 2> "$obj.log"; then
 		echo "compile failed: $src" >&2
 		sed 's|^|    |' "$obj.log" | head -20 >&2
 		rm -f "$obj"
@@ -94,7 +115,7 @@ export -f compile_one
 PATCHED_SOURCES="$BASE/patched-sources.txt"
 mkdir -p "$BASE"
 np2a_patched_sources > "$PATCHED_SOURCES"
-export CLANG NP2A_UPSTREAM NP2A_PATCHED PATCHED_SOURCES NEWEST_HEADER
+export CLANG NP2A_CORE NP2A_UPSTREAM NP2A_PATCHED PATCHED_SOURCES NEWEST_HEADER NEWEST_CHIP
 
 # contract CONFIG: derives the contract of one core build and writes it, or
 # with --check compares it with the file (sets STATUS to 1 on a difference).
@@ -103,11 +124,11 @@ contract() {
 	case "$config" in
 	ia32)
 		OUT="$NP2A_ROOT/Docs/port-contract.txt"
-		DESCRIPTION="default configuration (fmgen and SB16 on)"
+		DESCRIPTION="ia32 configuration (ymfm-fix, fmgen and SB16 on)"
 		;;
 	i286)
 		OUT="$NP2A_ROOT/Docs/port-contract-i286.txt"
-		DESCRIPTION="i286 configuration (NP2Core98, PC-9801 mode; fmgen and SB16 on)"
+		DESCRIPTION="i286 configuration (NP2Core98, PC-9801 mode, ymfm-fix, fmgen and SB16 on)"
 		;;
 	esac
 	WORK="$BASE/$config"
@@ -134,7 +155,7 @@ contract() {
 	export FLAGS
 
 	SOURCES="$WORK/sources.txt"
-	np2a_sources "$config" > "$SOURCES"
+	{ np2a_sources "$config"; np2a_list YMFM-SOURCES; } > "$SOURCES"
 	: > "$WORK/compiled.txt"
 	if ! xargs -P "$JOBS" -n 1 bash -c 'compile_one "$1"' _ < "$SOURCES"; then
 		np2a_die "$config: some upstream sources failed to compile (see above)"
@@ -183,7 +204,7 @@ contract() {
 		echo "# upstream core. Their types and macros are part of the contract too."
 		echo "[headers]"
 		sed 's|/|__|g; s|\.[a-z]*$|.d|; s|^|'"$WORK"'/obj/|' "$SOURCES" | tr '\n' '\0' | xargs -0 cat \
-			| tr ' \\' '\n\n' | grep "/port/include/" | sed 's|.*/port/include/||' | LC_ALL=C sort -u
+			| tr ' \134' '\n' | grep "/port/include/" | sed 's|.*/port/include/||' | LC_ALL=C sort -u
 		echo
 		echo "# [compiler_base.h] Lines of upstream compiler_base.h that mention"
 		echo "# __LIBRETRO__ or CopyMemory. NP2A's compiler.h defines __LIBRETRO__"

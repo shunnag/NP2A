@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Compare signed NP2A apps in real time. Build out/NP2A.app with Scripts/build-mac --test first.
+
+Write tab-separated samples to stdout. Use only generated disks in temporary
+directories. Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import csv
+import json
+import os
+from pathlib import Path
+import plistlib
+import runpy
+import shutil
+from statistics import median
+import subprocess
+import sys
+import tempfile
+
+BENCH = runpy.run_path(str(Path(__file__).resolve().with_name("benchmark-core")))
+ROOT = BENCH["ROOT"]
+CONTAINER = Path.home() / "Library/Containers/io.github.shunnag.NP2A/Data/tmp"
+CASES = (("pc9821", "mixed"), ("pc9801", "mixed"), ("pc9821", "overlay"), ("pc9821", "score"))
+VIDEO = ("framesPublished", "uploads", "sharedFrames", "framesNotShown", "droppedPresents")
+AUDIO = ("underruns", "droppedFrames")
+
+
+def reference(project, through):
+    """Keep the same Swift code, with ordinary texture uploads instead of shared frames."""
+    BENCH["prepare_project"](project, True, baseline_through=through)
+    for folder in ("App", "NP2A.xcodeproj", "Notices"):
+        shutil.copytree(ROOT / folder, project / folder, ignore=shutil.ignore_patterns("xcuserdata"))
+    for file in ("THIRD-PARTY-NOTICES.md", "Scripts/app-version", "Scripts/build-mac", "Scripts/gen-core-api"):
+        shutil.copy2(ROOT / file, project / file)
+    renderer = project / "Sources/NP2Kit/Presentation/MetalScreenRenderer.swift"
+    source = renderer.read_text()
+    switch = "shareFrames: device.hasUnifiedMemory"
+    if source.count(switch) != 1:
+        raise SystemExit("Check the renderer's default upload path")
+    renderer.write_text(source.replace(switch, "shareFrames: false"))
+    subprocess.run(["Scripts/build-mac"], cwd=project, check=True, stdout=sys.stderr)
+    return project / "out/NP2A.app"
+
+
+def measure(app, model, name, disk, version):
+    with tempfile.TemporaryDirectory(dir=CONTAINER, prefix="NP2A-measure-") as tmp:
+        base = Path(tmp)
+        image = base / (name + ".hdm")
+        image.write_bytes(disk)
+        output = base / "result"
+        command = [app / "Contents/MacOS/NP2A", "--selftest", output, "--playback-only", "--core", model,
+                   "--floppy", image, "--sample-rate", "96000", "--frames", "1800"]
+        subprocess.run(command, check=True, stdout=sys.stderr, timeout=180)
+        report = json.loads((output / "report.json").read_text())
+        video, audio = report["renderer"], report["audio"]
+        if not (report["result"] == "pass" and report["playbackOnly"] and report["configuration"] == "Release"
+                and report["machineType"] == model and report["framesRun"] == 1800
+                and report["appVersion"] == version and not report["includesFMGen"]
+                and report["floppy"]["readOnly"] and image.read_bytes() == disk
+                and audio["started"] and audio["muted"] and video["uploads"] > 0
+                and audio["sampleRate"] == audio["coreSampleRate"] == 96000
+                and report["processCPUSeconds"] > 0):
+            raise SystemExit(f"Incomplete self-test for {model} {name}")
+        if name != "overlay" and not any(s["endFrame"] > 650 and s["audioPeak"] > 0 for s in report["intervals"]):
+            raise SystemExit(f"No audio during {model} {name}")
+        return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline-through", type=int, default=0, metavar="N",
+                        help="keep performance patches through N in the reference (default none)")
+    parser.add_argument("--repeat", type=int, default=3, help="alternating pairs per workload")
+    args = parser.parse_args()
+    current = ROOT / "out/NP2A.app"
+    if args.repeat < 1 or args.baseline_through < 0 or args.baseline_through > max(
+            int(p.name[:4]) for p in (ROOT / "Patches/NP2kai").glob("*-perf-*.patch")):
+        parser.error("invalid repetition count or patch number")
+    if os.getenv("NP2A_FMGEN", "0") != "0" or not current.is_dir() or not CONTAINER.is_dir():
+        parser.error("use the standard build and run Scripts/build-mac --test first")
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", current], check=True)
+    version = subprocess.check_output([ROOT / "Scripts/app-version"], text=True).strip()
+    info = plistlib.loads((current / "Contents/Info.plist").read_bytes())
+    if info.get("NP2AVersion") != version:
+        parser.error("rebuild the standard app first")
+    with tempfile.TemporaryDirectory(prefix="NP2A-reference-") as tmp:
+        apps = [reference(Path(tmp) / "project", args.baseline_through), current]
+        writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
+        writer.writerow(["version", "baseline_through", "machine", "case", "pair", "build", "frames",
+                         "rate_Hz", "cpu_s", "elapsed_s", "resyncs", *VIDEO, *AUDIO])
+        for model, name in CASES:
+            disk = BENCH["boot_image"](name)
+            times = ([], [])
+            for i in range(args.repeat):
+                for j in (i % 2, 1 - i % 2):
+                    r = measure(apps[j], model, name, disk, version)
+                    video, audio = r["renderer"], r["audio"]
+                    if not j and video["sharedFrames"]:
+                        raise SystemExit("The reference used shared frames")
+                    times[j].append(r["processCPUSeconds"])
+                    writer.writerow([version, args.baseline_through, model, name, i + 1, ("reference", "current")[j],
+                                     r["framesRun"], audio["sampleRate"], r["processCPUSeconds"], r["elapsedSeconds"],
+                                     r["pacerResyncs"], *(video[k] for k in VIDEO), *(audio[k] for k in AUDIO)])
+                    sys.stdout.flush()
+            before, after = map(median, times)
+            print(f"{model} {name}: CPU {before:.3f} → {after:.3f} s ({after / before - 1:+.1%})", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

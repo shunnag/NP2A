@@ -1,0 +1,281 @@
+Subject: vram/makegrph.c: expand sixteen planar cells at once on arm64
+Upstream-Status: not reported
+
+What: Transpose the four bitplanes into eight palette indices per cell.
+Skip clean groups and keep per-cell writes for partially dirty rows,
+the end of a row and plane wrap. Retain the scalar table layout for
+other targets and memory configurations.
+
+Why: Graphics-intensive programs perform four table lookups per cell.
+Full rows can use contiguous NEON loads without changing row renewal,
+scroll, plane addressing or display timing.
+Keep the destination byte-addressed: np2_vram can be unaligned.
+
+--- a/vram/makegrph.c
++++ b/vram/makegrph.c
+@@ -11,7 +11,7 @@
+ 
+ 
+ typedef struct {
+-	UINT32	*vm;
++	UINT8	*vm;
+ 	UINT	liney;
+ //	UINT	pitch;
+ 	UINT	lr;
+@@ -128,6 +128,94 @@
+ }
+ #endif
+ 
++
++#if defined(__aarch64__) && defined(__clang__) && defined(BYTESEX_LITTLE) && (!defined(MEMOPTIMIZE) || MEMOPTIMIZE == 0)
++#include <arm_neon.h>
++/* Transpose four single-bit planes into two 4-bit pixels per byte.
++ * The high nibble is four pixels to the left of the low nibble. */
++static inline void grph_tile(UINT8 *dst, UINT addr) {
++	uint8x16_t b = vld1q_u8(mem + addr + VRAM_B);
++	uint8x16_t r = vld1q_u8(mem + addr + VRAM_R);
++	uint8x16_t g = vld1q_u8(mem + addr + VRAM_G);
++	uint8x16_t e = vld1q_u8(mem + addr + VRAM_E);
++	uint8x16_t br0 = vbslq_u8(vdupq_n_u8(0x55), b, r << 1);
++	uint8x16_t br1 = vbslq_u8(vdupq_n_u8(0x55), b >> 1, r);
++	uint8x16_t ge0 = vbslq_u8(vdupq_n_u8(0x55), g, e << 1);
++	uint8x16_t ge1 = vbslq_u8(vdupq_n_u8(0x55), g >> 1, e);
++	uint8x16_t px[4];
++	uint8x16x4_t first, last;
++	px[0] = vbslq_u8(vdupq_n_u8(0x33), br1 >> 2, ge1);
++	px[1] = vbslq_u8(vdupq_n_u8(0x33), br0 >> 2, ge0);
++	px[2] = vbslq_u8(vdupq_n_u8(0x33), br1, ge1 << 2);
++	px[3] = vbslq_u8(vdupq_n_u8(0x33), br0, ge0 << 2);
++#pragma clang loop unroll(full)
++	for (int i = 0; i < 4; i++) {
++		first.val[i] = vzip1q_u8(px[i] >> 4, px[i] & 15);
++		last.val[i] = vzip2q_u8(px[i] >> 4, px[i] & 15);
++	}
++	vst4q_u8(dst, first);
++	vst4q_u8(dst + 64, last);
++}
++#define GRPH_NEON
++#endif
++
++/* The display buffer is byte-aligned. Keep all row pointers in bytes.
++ * Each table pair contains the contributions to eight pixels. A
++ * component contributes a distinct bit, so a 64-bit sum cannot carry
++ * between the pixels. Use memcpy for unaligned sources and destinations. */
++static inline void grph_store(UINT8 *dst, UINT address) {
++#if !defined(MEMOPTIMIZE) || MEMOPTIMIZE == 0
++	UINT64 b, r, g, e;
++	memcpy(&b, grph_table + 2 * mem[address + VRAM_B], 8);
++	memcpy(&r, grph_table + 2 * mem[address + VRAM_R] + 0x200, 8);
++	memcpy(&g, grph_table + 2 * mem[address + VRAM_G] + 0x400, 8);
++	memcpy(&e, grph_table + 2 * mem[address + VRAM_E] + 0x600, 8);
++	b += r + g + e;
++	memcpy(dst, &b, 8);
++#else
++	UINT32 pixels[2];
++	GRPHDATASET(pixels, address);
++	memcpy(dst, pixels, 8);
++#endif
++}
++
++static inline BOOL grph_row(UINT8 *p, UINT vc, UINT page, BOOL dirty) {
++	UINT x = 0;
++	UINT mask = 1 << page;
++	BOOL changed = FALSE;
++
++	while (x < TEXTXMAX) {
++#if defined(GRPH_NEON)
++		/* Never load across a 32 KiB plane wrap. Clean groups need no
++		 * writes. Mixed groups retain every unmodified pixel. */
++		if (TEXTXMAX - x >= 16 && vc <= 0x8000 - 16) {
++			uint8x16_t flags = vld1q_u8(vramupdate + vc) & (UINT8)mask;
++			if (!dirty || vminvq_u8(flags)) {
++				grph_tile(p, vc + page * VRAM_STEP);
++				changed = TRUE;
++			} else if (vmaxvq_u8(flags)) {
++				for (UINT j = 0; j < 16; j++) {
++					if (vramupdate[vc + j] & mask)
++						grph_store(p + j * 8, vc + j + page * VRAM_STEP);
++				}
++				changed = TRUE;
++			}
++			x += 16;
++			vc = LOW15(vc + 16);
++			p += 128;
++			continue;
++		}
++#endif
++		if (!dirty || (vramupdate[vc] & mask)) {
++			grph_store(p, vc + page * VRAM_STEP);
++			changed = TRUE;
++		}
++		x++;
++		vc = LOW15(vc + 1);
++		p += 8;
++	}
++	return changed;
++}
+ 
+ static BOOL grphput_indirty0(MKGRPH mkgrph, int gpos) {
+ 
+@@ -136,9 +224,6 @@
+ 	UINT	remain;
+ 	UINT	pitch;
+ 	UINT	mul;
+-	UINT	vc;
+-	UINT32	*p;
+-	UINT32	*pterm;
+ 
+ 	mg = *mkgrph;
+ 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+@@ -153,23 +238,15 @@
+ 	mul = mg.lr;
+ 	while(1) {
+ 		if ((!(mg.liney & 1)) || (!(gdc.mode1 & 0x10))) {
+-			vc = vad;
+-			p = mg.vm;
+-			pterm = p + (TEXTXMAX * 2);
+-			do {
+-				if (vramupdate[vc] & 1) {
+-					renewal_line[mg.liney] |= 1;
+-					GRPHDATASET(p, vc);
+-				}
+-				vc = LOW15(vc + 1);
+-				p += 2;
+-			} while(p < pterm);
++			if (grph_row(mg.vm, vad, 0, TRUE)) {
++				renewal_line[mg.liney] |= 1;
++			}
+ 		}
+ 		mg.liney++;
+ 		if (mg.liney >= dsync.grphymax) {
+ 			return(TRUE);
+ 		}
+-		mg.vm += TEXTXMAX *2;
++		mg.vm += TEXTXMAX * 8;
+ 		remain--;
+ 		if (!remain) {
+ 			break;
+@@ -192,9 +269,6 @@
+ 	UINT	remain;
+ 	UINT	pitch;
+ 	UINT	mul;
+-	UINT	vc;
+-	UINT32	*p;
+-	UINT32	*pterm;
+ 
+ 	mg = *mkgrph;
+ 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+@@ -209,23 +283,15 @@
+ 	mul = mg.lr;
+ 	while(1) {
+ 		if ((!(mg.liney & 1)) || (!(gdc.mode1 & 0x10))) {
+-			vc = vad;
+-			p = mg.vm;
+-			pterm = p + (TEXTXMAX * 2);
+-			do {
+-				if (vramupdate[vc] & 2) {
+-					renewal_line[mg.liney] |= 2;
+-					GRPHDATASET(p, vc + VRAM_STEP);
+-				}
+-				vc = LOW15(vc + 1);
+-				p += 2;
+-			} while(p < pterm);
++			if (grph_row(mg.vm, vad, 1, TRUE)) {
++				renewal_line[mg.liney] |= 2;
++			}
+ 		}
+ 		mg.liney++;
+ 		if (mg.liney >= dsync.grphymax) {
+ 			return(TRUE);
+ 		}
+-		mg.vm += TEXTXMAX *2;
++		mg.vm += TEXTXMAX * 8;
+ 		remain--;
+ 		if (!remain) {
+ 			break;
+@@ -248,9 +314,6 @@
+ 	UINT	remain;
+ 	UINT	pitch;
+ 	UINT	mul;
+-	UINT	vc;
+-	UINT32	*p;
+-	UINT32	*pterm;
+ 
+ 	mg = *mkgrph;
+ 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+@@ -265,21 +328,14 @@
+ 	mul = mg.lr;
+ 	while(1) {
+ 		if ((!(mg.liney & 1)) || (!(gdc.mode1 & 0x10))) {
+-			vc = vad;
+-			p = mg.vm;
+-			pterm = p + (TEXTXMAX * 2);
+-			do {
+-				GRPHDATASET(p, vc);
+-				vc = LOW15(vc + 1);
+-				p += 2;
+-			} while(p < pterm);
++			grph_row(mg.vm, vad, 0, FALSE);
+ 		}
+ 		renewal_line[mg.liney] |= 1;
+ 		mg.liney++;
+ 		if (mg.liney >= dsync.grphymax) {
+ 			return(TRUE);
+ 		}
+-		mg.vm += TEXTXMAX *2;
++		mg.vm += TEXTXMAX * 8;
+ 		remain--;
+ 		if (!remain) {
+ 			break;
+@@ -302,9 +358,6 @@
+ 	UINT	remain;
+ 	UINT	pitch;
+ 	UINT	mul;
+-	UINT	vc;
+-	UINT32	*p;
+-	UINT32	*pterm;
+ 
+ 	mg = *mkgrph;
+ 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+@@ -319,21 +372,14 @@
+ 	mul = mg.lr;
+ 	while(1) {
+ 		if ((!(mg.liney & 1)) || (!(gdc.mode1 & 0x10))) {
+-			vc = vad;
+-			p = mg.vm;
+-			pterm = p + (TEXTXMAX * 2);
+-			do {
+-				GRPHDATASET(p, vc + VRAM_STEP);
+-				vc = LOW15(vc + 1);
+-				p += 2;
+-			} while(p < pterm);
++			grph_row(mg.vm, vad, 1, FALSE);
+ 		}
+ 		renewal_line[mg.liney] |= 2;
+ 		mg.liney++;
+ 		if (mg.liney >= dsync.grphymax) {
+ 			return(TRUE);
+ 		}
+-		mg.vm += TEXTXMAX *2;
++		mg.vm += TEXTXMAX * 8;
+ 		remain--;
+ 		if (!remain) {
+ 			break;
+@@ -363,7 +409,7 @@
+ 	mg.liney = dsync.grph_vbp;
+ 
+ 	if (!page) {
+-		mg.vm = (UINT32 *)(np2_vram[0] + dsync.grphvad);
++		mg.vm = np2_vram[0] + dsync.grphvad;
+ 		if (!alldraw) {
+ 			while(1) {
+ 				if (grphput_indirty0(&mg, 0)) {
+@@ -407,7 +453,7 @@
+ 		}
+ 	}
+ 	else {
+-		mg.vm = (UINT32 *)(np2_vram[1] + dsync.grphvad);
++		mg.vm = np2_vram[1] + dsync.grphvad;
+ 		if (!alldraw) {
+ 			while(1) {
+ 				if (grphput_indirty1(&mg, 0)) {
