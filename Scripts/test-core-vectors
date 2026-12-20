@@ -417,6 +417,29 @@ def compare(cpu, paths, binaries, base, extended=False, ram_bus=False):
     return report, total["different"]
 
 
+def isolate_ports(core):
+    """Observe the six bus entry points before a PC-98 device can consume a cycle."""
+    path = core / "patched/io/iocore.c"
+    if core.resolve() not in path.resolve().parents:
+        raise ValueError("Expected a private copy of the I/O bus")
+    source = path.read_bytes()
+    for width, t in ((8, "REG8"), (16, "REG16"), (32, "UINT32")):
+        for write in (False, True):
+            name = "out" if write else "inp"
+            arg = f", {t} dat" if write else ""
+            signature = f"iocore_{name}{width}(UINT port{arg}) {{".encode()
+            if source.count(signature) != 1:
+                raise ValueError(f"Review the I/O fixture for {signature!r}")
+            response = "" if write else f" 0x{(1 << width) - 1:x}u"
+            kind = width // 8 | (8 if write else 0)
+            hook = ("\n#if defined(CPUCORE_IA32)\n"
+                    "    extern int vectors_io(unsigned, unsigned);\n"
+                    f"    if (vectors_io(port, {kind})) return{response};\n"
+                    "#endif\n").encode()
+            source = source.replace(signature, signature + hook)
+    path.write_bytes(source)
+
+
 def build(project, options, after):
     vectors = BENCH["TEST"] / "Vectors"
     if not options.ram_bus:
@@ -428,6 +451,7 @@ def build(project, options, after):
         raise ValueError("Expected a private copy of the IA-32 bus")
     with bus.open("ab") as out:
         out.write(b"\n" + (vectors / "ram-bus.inc").read_bytes())
+    isolate_ports(core)
     (project / "Bench").mkdir()
     shutil.copy2(vectors / "main.c", project / "Bench")
     driver = b"#define NP2A_VECTOR_RAM 1\n" + (vectors / "inspect.c").read_bytes()

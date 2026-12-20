@@ -25,17 +25,17 @@ def recordings(paths, counts):
             i = 0
             while i < len(code) and code[i] in PREFIX:
                 i += 1
-            if i >= min(8, len(code)) or len(code) > 15:
+            if i >= len(code):
                 counts["prefix"] += 1
                 continue
             pc = 16 * a["cs"] + a["ip"]
             if any(before.get(pc + n) != value for n, value in enumerate(code)):
                 counts["fetch"] += 1
                 continue
-            # Don't touch the board's I/O ports. HLT, CLTS and interrupt
-            # shadows require observations outside this single instruction.
-            if (0x6c <= op <= 0x6f or 0xe4 <= op <= 0xe7 or 0xec <= op <= 0xef or
-                    op in (0x17, 0xfb, 0xf4, 0xf06) or op == 0x8e and code[i + 1] & 0x38 == 0x10):
+            # The fault fixture replaces every port with an open bus.
+            # Stop on exception delivery, before the first handler
+            # instruction. A faulting SS load establishes no shadow.
+            if 0xe4 <= op <= 0xe7 or 0xec <= op <= 0xef or op in (0xfb, 0xf4):
                 counts["outside"] += 1
                 continue
             if max(max(before), max(after, default=0)) >= 0x110000:
@@ -58,19 +58,27 @@ def recordings(paths, counts):
                        after.get(saved + 1, before.get(saved + 1, 0)) << 8)
             b["fl"] &= 0xcd5
             repeat = op in (0xa4, 0xa5, 0xa6, 0xa7, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf)
+            io = 0
+            if 0x6c <= op <= 0x6f:
+                repeat = 0xf2 in code[:i] or 0xf3 in code[:i]
+                count = (a["cx"] - b["cx"]) & (0xffffffff if 0x67 in code[:i] else 65535)
+                if count:
+                    width = 1 if not op & 1 else 4 if 0x66 in code[:i] else 2
+                    io = (count << 4) | width | (8 if op & 2 else 0)
             data = struct.pack("<21I", *(a[k] for k in REGS), 1, repeat, len(before), len(after), 0)
             for part in (before, after):
                 data += struct.pack(f"<{len(part)}I", *((k << 8) | v for k, v in part.items()))
-            yield (name, rows["total"], vector, saved, stacked, flags, [b[k] for k in REGS]), data
+            yield (name, rows["total"], vector, saved, stacked, flags, io, [b[k] for k in REGS]), data
         counts["exceptions"] += rows["exceptions"]
 
 
 def check(outputs, records, counts, report):
     offset = 0
-    for name, index, vector, saved, stacked, flags, target in records:
+    for name, index, vector, saved, stacked, flags, io, target in records:
         state = list(struct.unpack_from("<17I", outputs, offset))
         actual = state.pop()
-        offset += 68
+        observed_io, = struct.unpack_from("<I", outputs, offset + 68)
+        offset += 72
         ram = {}
         while True:
             word, = struct.unpack_from("<I", outputs, offset)
@@ -81,6 +89,8 @@ def check(outputs, records, counts, report):
         if actual == 257:
             raise SystemExit(f"{name}:{index} CPU panic")
         changed = [k for k, a, b in zip(REGS, state, target) if a != b]
+        if observed_io != io:
+            changed.append(f"io({observed_io:x}/{io:x})")
         if actual != vector:
             outcome = "delivery"
         elif not changed and not ram:
@@ -154,8 +164,16 @@ def main():
                 counts = compare(binary, options.legacy, paths, output)
         else:
             counts = compare(binary, options.legacy, paths)
-    if not options.legacy and counts[6] != Counter(exact=34377):
-        raise SystemExit("Reserved/invalid opcode delivery changed")
+    # These are upper bounds on each class of known difference, not a
+    # tolerance on a combined percentage. Don't allow a new lost #UD
+    # to be hidden by improving another instruction or skipping input.
+    limits = {0: (996, 0, 976, 2), 5: (1846, 0, 0, 3), 6: (34870, 0, 0, 0),
+              12: (16566, 113, 0, 11), 13: (93259, 141, 21, 0), INT: (2767, 0, 0, 0)}
+    for vector, (total, delivery, flags, state) in limits.items():
+        c = counts[vector]
+        if sum(c.values()) != total or (not options.legacy and
+                (c["delivery"] > delivery or c["flags"] > flags or c["state"] > state)):
+            raise SystemExit(f"Review delivery of {NAMES[vector]}: {c}")
     if options.strict and any(sum(c.values()) != c["exact"] for c in counts.values()):
         raise SystemExit("Hardware differences")
 

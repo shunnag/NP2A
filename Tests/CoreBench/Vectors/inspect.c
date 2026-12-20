@@ -67,6 +67,19 @@ static void load_registers(const uint32_t *r)
 }
 
 #if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+/* While replaying an exception, reads see the rig's open bus and
+ * writes are absorbed. Track count, DX, width and direction, including
+ * any premature access before the first failing INS or OUTS element. */
+static unsigned fault_active, io_kind, io_port, io_count;
+int vectors_io(unsigned port, unsigned kind)
+{
+	if (!fault_active) return 0;
+	if (port != io_port || (io_kind && kind != io_kind)) io_kind = 15;
+	else io_kind = kind;
+	io_count++;
+	return 1;
+}
+
 /* Stop after the first fault has pushed its real-mode frame. The
  * normal board loop can already be executing the handler on return.
  * Match the Darwin jump-buffer API of the pinned exception.c. */
@@ -115,6 +128,12 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 		port_reads = 0;
 		port_value = r[20] & 255;
 		load_registers(r);
+#if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+		fault_active = extended == 2;
+		io_count = io_kind = 0;
+		io_port = CPU_DX;
+		if (fault_active) CPU_STAT_HLT = 0;
+#endif
 		for (uint32_t i = 0; i < r[18]; i++) {
 			uint32_t data;
 			if (!fread(&data, sizeof(data), 1, stdin) || (data >> 8) >= sizeof(expected)) return 1;
@@ -149,7 +168,9 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 				if (clocks != 256 || CPU_CS != r[10]) break;
 				/* A repeated string can make progress before the
 				 * fault. Resume only if still at this instruction. */
-				if (++restarts > 65537) return 1;
+				/* A missed fault on a long string must be reported
+				 * without executing billions of excess iterations. */
+				if (++restarts > 65536) break;
 				continue;
 			}
 #endif
@@ -189,6 +210,13 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 		}
 #endif
 		if (!fwrite(result, values, 1, stdout)) return 1;
+#if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+		if (fault_active) {
+			uint32_t io = (io_count << 4) | io_kind;
+			fault_active = 0;
+			if (!fwrite(&io, sizeof(io), 1, stdout)) return 1;
+		}
+#endif
 		/* Compare the entire selected RAM window, including addresses
 		 * where the recording did not expect any write. Return every
 		 * discrepancy so a shared mismatch cannot mask a new one. */
