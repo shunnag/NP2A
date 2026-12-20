@@ -40,6 +40,8 @@ def build(tmp, legacy, timed=False):
         hook = "\n#if defined(CPUCORE_IA32)\n" + hook + "\n#endif\n"
         path.write_bytes(text.replace(marker, marker + hook).encode("latin1"))
 
+    after("patched/pccore.c", "static void drawscreen(void) {",
+          "extern void display_render(void); display_render();")
     after("patched/io/iocore.c", "void IOOUTCALL iocore_out8(UINT port, REG8 dat) {",
           "extern void display_out(unsigned, unsigned); display_out(port, dat);")
     after("patched/i386c/ia32/exception.c", "interrupt(int num, int intrtype, int errorp, int error_code)\n{",
@@ -112,7 +114,7 @@ def run(binary, tmp, options, mult, wait, self_test=False, timed=False):
         check_sync(path, row, options.legacy)
         return
     if options.output:
-        for name in ("frames", "events"):
+        for name in ("frames", "events", "render"):
             shutil.copyfile(path / (name + ".csv"), options.output / f"{tag}-{name}.csv")
     print(f"{tag}: {frames} frames, {len(unique)} screen CRCs, last {row['screen']}", flush=True)
 
@@ -127,6 +129,11 @@ def check_sync(path, row, legacy):
     observed = [(e["event"], int(e["value"])) for e in events]
     if observed != pattern or (row["display"], row["access"]) != ("1", "0"):
         raise SystemExit(f"IRQ2 page test failed: {observed[:16]}")
+    with (path / "render.csv").open() as f:
+        draws = list(csv.DictReader(f))
+    if not draws or draws[-1]["frame"] != row["frame"] or draws[-1]["display"] != "1" or any(
+            draws[-1][plane] != row[plane + "1"] for plane in "brge"):
+        raise SystemExit("Expected the settled display page at the final draw")
     print("IRQ2: display stayed on page 1, CPU access moved from 1 to 0. PASS", flush=True)
 
 
@@ -212,8 +219,8 @@ def main():
         p.error("--legacy does not support RS engines, MP or block-boundary sampling")
     if o.trace and not (0 <= o.trace[0] < o.trace[1] <= o.frames):
         p.error("trace must be a nonempty interval within the frame range")
-    if len(set(cases)) != len(cases) or any(not 1 <= m <= 2048 or not 0 <= v <= 32 for m, v in cases):
-        p.error("use distinct multiplier:wait pairs within 1..2048 and 0..32")
+    if len(set(cases)) != len(cases) or any(m not in B["CLOCK_CHOICES"] or not 0 <= v <= 32 for m, v in cases):
+        p.error(f"use distinct multiplier:wait pairs within 1..{B['CLOCK_CHOICES'][-1]} and 0..32")
     if o.measure is not None and (o.measure <= 0 or o.trace or o.watch != -1 or o.legacy):
         p.error("--measure needs a positive count and excludes --legacy, --trace and --watch")
     if o.interval and (not o.measure or not 0 < o.interval < o.frames):

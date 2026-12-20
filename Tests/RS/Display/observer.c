@@ -14,7 +14,7 @@
 #include <zlib.h>
 
 #define EXPORTED __attribute__((visibility("default")))
-static FILE *events;
+static FILE *events, *render;
 static int current, first, end, trace, watch = -1;
 static unsigned changes, previous[2];
 static const unsigned planes[2][4] = {
@@ -33,7 +33,27 @@ EXPORTED int display_start(int begin, int stop, int offset, int mult, int wait)
     events = fopen("events.csv", "w");
     if (!events) return 0;
     fputs("frame,clock,cs,ip,event,value,display,access\n", events);
+    if (begin < stop) {
+        render = fopen("render.csv", "w");
+        if (!render) {
+            fclose(events);
+            return 0;
+        }
+        fputs("frame,clock,display,b,r,g,e\n", render);
+    }
     return 1;
+}
+
+/* With DispSync, IRQ2 handling can change video memory between this
+ * boundary and the end of run_frame(). Keep the two observations apart. */
+void display_render(void)
+{
+    if (!render || !pcstat.drawframe || gdcs.disp > 1) return;
+    unsigned now = (unsigned)CPU_CLOCK + (unsigned)CPU_BASECLOCK - (unsigned)CPU_REMCLOCK;
+    fprintf(render, "%d,%u,%u", current, now, gdcs.disp);
+    for (unsigned plane = 0; plane < 4; plane++)
+        fprintf(render, ",%08lx", crc32(0, mem + planes[gdcs.disp][plane], 32768));
+    fputc('\n', render);
 }
 
 static void event(const char *kind, unsigned value)
@@ -94,6 +114,11 @@ EXPORTED void display_sample(void)
 EXPORTED int display_finish(void)
 {
     int ok = !ferror(events) && changes <= 1000000;
+    if (render) {
+        if (ferror(render)) ok = 0;
+        if (fclose(render)) ok = 0;
+        render = NULL;
+    }
     return fclose(events) == 0 && ok;
 }
 #endif
