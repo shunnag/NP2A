@@ -25,21 +25,25 @@ typedef struct {
     const RSBlock *node[RS_REGION_NODES];
     unsigned count, ops;
     uint32_t first, end;
+    uint32_t origin, size;
+    const uint8_t *bytes;
+    RSPath path;
 } Graph;
 
 static void consider(Graph *g, uint32_t pc)
 {
-    if (pc >= RS_LOW_SIZE || g->count == RS_REGION_NODES) return;
+    uint32_t offset = pc - g->origin;
+    if (offset >= g->size || g->count == RS_REGION_NODES) return;
     const RSBlock *b = rs_slot(pc);
-    if (b->tag != pc || b->visits < MIN_VISITS || !b->plan.native ||
+    if (b->tag != pc || b->plan.path != g->path || b->visits < MIN_VISITS || !b->plan.native ||
         b->plan.generation != rs_host_generation() || !rs_region_node(b) ||
         g->ops + b->plan.count > RS_REGION_OPS) return;
     for (unsigned i = 0; i < g->count; i++) if (g->node[i] == b) return;
     uint32_t first = g->first < pc ? g->first : pc;
     uint32_t end = pc + b->plan.size;
     if (end < g->end) end = g->end;
-    if (end - first > RS_REGION_BYTES || b->size > RS_LOW_SIZE - pc ||
-        !rs_same(b, mem + pc)) return;
+    if (end - first > RS_REGION_BYTES || b->size > g->size - offset ||
+        !rs_same(b, g->bytes + offset)) return;
     g->first = first;
     g->end = end;
     g->ops += b->plan.count;
@@ -49,7 +53,19 @@ static void consider(Graph *g, uint32_t pc)
 void rs_region_build(RSBlock *head)
 {
     head->visits = RS_DECLINED;
-    Graph g = { .first = head->tag };
+    Graph g = { .first = head->tag, .path = head->plan.path,
+                .size = RS_LOW_SIZE, .bytes = mem };
+    if (rs_paged_path(g.path)) {
+        // One live code translation only. No speculative page walk,
+        // access-bit update or dependency on an adjacent mapping.
+        unsigned available = 0;
+        const uint8_t *p = rs_fetch_window(head->tag, &available);
+        unsigned offset = head->tag & CPU_PAGE_MASK;
+        if (!p || available != CPU_PAGE_SIZE - offset) return;
+        g.origin = head->tag - offset;
+        g.size = CPU_PAGE_SIZE;
+        g.bytes = p - offset;
+    }
     consider(&g, head->tag);
     for (unsigned i = 0; i < g.count; i++) {
         const RSBlock *b = g.node[i];
@@ -73,7 +89,7 @@ void rs_region_build(RSBlock *head)
     e->pc = head->tag;
     e->generation = rs_host_generation();
     e->graph = region;
-    memcpy(e->bytes, mem + region.low, region.span);
+    memcpy(e->bytes, g.bytes + (region.low - g.origin), region.span);
     e->run = run;
     head->visits = RS_LINKED;
     rs_runtime.regions++;
@@ -81,17 +97,25 @@ void rs_region_build(RSBlock *head)
 }
 
 // Revalidate the entire span, including every branch destination,
-// against live conventional RAM. The JIT guards stores against the
+// against the current CPU's live memory. Guard stores against the
 // same span. Never retain a RAM pointer, even on a cache hit.
 #if defined(__clang__)
 __attribute__((no_sanitize("function")))
 #endif
-const RSOp *rs_region_run(RSBlock *b, RSChain *x, uint32_t *pc, uint32_t *prev, RSFlags *flags)
+const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
+                          uint32_t *pc, uint32_t *prev, RSFlags *flags)
 {
     Entry *e = entry(b->tag);
     const RSRegion *g = &e->graph;
+    // Byte identity at the same linear address is insufficient when
+    // the permission regime differs. Rebase only after checking both.
     if (e->pc != b->tag || e->generation != b->plan.generation ||
-        !e->run || memcmp(mem + g->low, e->bytes, g->span)) {
+        g->path != b->plan.path || !e->run) {
+        b->visits = 0;
+        return NULL;
+    }
+    x->code = code - (b->tag - g->low);
+    if (memcmp(x->code, e->bytes, g->span)) {
         b->visits = 0;
         return NULL;
     }

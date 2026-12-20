@@ -72,7 +72,7 @@ start:
     jne failed
 #endif
 
-#if defined(REGIONS)
+#if defined(REGIONS) || defined(PGREGIONS)
 #include "region.inc"
 #elif defined(PORTS)
 #include "ports.inc"

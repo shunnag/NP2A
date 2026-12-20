@@ -14,6 +14,7 @@ enum {
 typedef struct {
     uint32_t low, span;
     uint32_t base, disp; // invariant frame register, lowest slot displacement
+    RSPath path;
     bool padding;
     // 1-based IDs. ID zero means no instruction or no flag change.
     uint16_t offset[RS_REGION_OPS + 1];
@@ -23,7 +24,7 @@ typedef struct {
 enum { RS_HOT = 512, RS_LINKED, RS_DECLINED };
 bool rs_region_node(const RSBlock *);
 void rs_region_build(RSBlock *);
-const RSOp *rs_region_run(RSBlock *, RSChain *, uint32_t *, uint32_t *, RSFlags *);
+const RSOp *rs_region_run(RSBlock *, RSChain *, const uint8_t *, uint32_t *, uint32_t *, RSFlags *);
 bool rs_lower_region(const RSBlock *const nodes[], unsigned count, RSRegion *, RSCode *);
 
 // A failed first guard has no effects. Otherwise reconstruct PREV_EIP

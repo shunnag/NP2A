@@ -111,13 +111,13 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     unsigned segments = 0, runs = 0;
     bool saved_sp = false;
     RSBlock *request = NULL;
-    bool group = path == RS_FLAT && rs_runtime.group;
+    bool group = flat && rs_runtime.group;
     for (;;) {
         s->carry = f.low & RS_CF;
         s->zero_value = !(f.low & RS_ZF);
-        if (group && pc < RS_LOW_SIZE) {
+        if (group && (path != RS_FLAT || pc < RS_LOW_SIZE)) {
             if (b->visits == RS_LINKED) {
-                const RSOp *last = rs_region_run(b, &x, &pc, &prev, &f);
+                const RSOp *last = rs_region_run(b, &x, code, &pc, &prev, &f);
                 if (last) {
                     o = last;
                     runs += x.visits;

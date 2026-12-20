@@ -133,7 +133,7 @@ static void require_bit(Emit *e, SideExit *side, unsigned reg, unsigned bit)
 // layout and the permission/direct bits against the pinned upstream sources.
 // No speculative page walk, A/D update or pointer to a device. A write
 // needs BOTH the dirty, permitted mapping and a direct writable backing.
-static void page_pointer(Emit *e, const RSBlock *block, SideExit *side,
+static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
                          unsigned seg, unsigned width, bool write, bool local)
 {
     if (e->path == RS_V86) {
@@ -190,7 +190,7 @@ static void page_pointer(Emit *e, const RSBlock *block, SideExit *side,
     if (write) {
         op2(e, 0xcb000000, r, ptr, pc_base);
         if (width > 1) put(e, 0x91000000 | ((width - 1) << 10) | (r << 5) | r);
-        put(e, 0xf100001f | ((block->size + width - 1) << 10) | (r << 5));
+        put(e, 0xf100001f | ((code_size + width - 1) << 10) | (r << 5));
         guard_branch(e, side, CC);
     }
 }
@@ -203,7 +203,7 @@ static void low_pointer(Emit *e, const RSBlock *block, SideExit *side,
                         unsigned seg, unsigned width, bool write, bool local)
 {
     if (rs_paged_path(e->path)) {
-        page_pointer(e, block, side, seg, width, write, local);
+        page_pointer(e, block->size, side, seg, width, write, local);
         return;
     }
     if (e->path == RS_REAL) {

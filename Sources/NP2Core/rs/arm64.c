@@ -298,13 +298,13 @@ static void parity_flags(Emit *e, unsigned value)
 // mode. Ordinary chains and promoted words keep their pointer ABI.
 static void operand(Emit *e, bool store, unsigned w, unsigned reg, unsigned p)
 {
-    if (!e->indexed) {
-        access_reg(e, store, w, reg, p, 0);
-        return;
-    }
     if (e->relative) {
         uint32_t op = w == 1 ? 0x38000000 : w == 2 ? 0x78000000 : 0xb8000000;
         put(e, op | (!store << 22) | (e->displacement << 12) | (e->relative << 5) | reg);
+        return;
+    }
+    if (!e->indexed) {
+        access_reg(e, store, w, reg, p, 0);
         return;
     }
     uint32_t op = w == 1 ? 0x38206800 : w == 2 ? 0x78206800 : 0xb8206800;

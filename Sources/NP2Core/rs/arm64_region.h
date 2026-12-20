@@ -24,9 +24,12 @@ static bool region_branch(const RSOp *o)
 
 bool rs_region_node(const RSBlock *b)
 {
-    if (b->mode != (RS_OP32 | RS_AS32) || b->plan.path != RS_FLAT ||
+    if (b->mode != (RS_OP32 | RS_AS32) || b->plan.path < RS_FLAT || b->plan.path > RS_SUPER_WP ||
         !b->plan.count || b->count > RS_MAX_OPS || b->plan.count > b->count || !b->plan.size ||
-        b->tag > RS_LOW_SIZE - b->plan.size) return false;
+        b->tag > UINT32_MAX - b->plan.size) return false;
+    if (b->plan.path == RS_FLAT) {
+        if (b->tag > RS_LOW_SIZE - b->plan.size) return false;
+    } else if ((b->tag & 4095u) + b->plan.size > 4096) return false;
     const RSOp *writer = NULL;
     for (unsigned i = 0; i < b->plan.count; i++) {
         const RSOp *o = b->op + i;
@@ -53,7 +56,7 @@ static void graph_saved(Emit *e, bool save)
 // A compiler commonly spills many live values relative to the same
 // frame register. Require it to be immutable across *all* paths.
 // Bound the address of every slot, including ones skipped at runtime,
-// by one conventional-RAM check. Keep the data in memory: stores must
+// by one RAM or page check. Keep the data in memory: stores must
 // still be visible immediately to overlapping and computed addresses.
 static bool fixed_address(const RSOp *o)
 {
@@ -93,6 +96,20 @@ static void graph_slots(Emit *e, RSRegion *g, unsigned ops, unsigned writes, Sid
     // to the highest slot cannot overflow even on a wrapping guest base.
     unsigned span = high[base] - low[base];
     add(e, a, base + 1, low[base]);
+    if (rs_paged_path(e->path)) {
+        if (bytes & (1u << base)) {
+            extract(e, b, a, 0, 12, false);
+            add(e, b, b, (int)span - 0x457);
+            put(e, 0x7100001f | ((span + 1) << 10) | (b << 5));
+            guard_branch(e, stop, CC);
+        }
+        // The DTLB only grants direct writes to direct-readable pages,
+        // and every write permission implies the matching read bit.
+        // Use the strongest permission required anywhere in the graph.
+        page_pointer(e, g->span, stop, RS_DS, span + 4, !!(stores & (1u << base)), false);
+        put(e, 0xaa0003e0 | (ptr << 16) | slot_base);
+        return;
+    }
     imm(e, b, RS_LOW_SIZE - 4 - span);
     op2(e, 0x6b000000, zr, a, b);
     guard_branch(e, stop, HI);
@@ -117,6 +134,12 @@ static unsigned graph_memory(Emit *e, const RSRegion *g, const RSOp *o, SideExit
         e->relative = slot_base;
         e->displacement = o->disp - g->disp;
         return slot_base;
+    }
+    if (rs_paged_path(e->path)) {
+        address(e, o);
+        unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
+        page_pointer(e, g->span, stop, o->seg, w, rs_stores(o), false);
+        return ptr;
     }
     // Conservative dword bounds for every width. The last three RAM
     // bytes and writes up to three bytes before the code go through
@@ -305,13 +328,15 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     unsigned ops = 0, writes = 0;
     uint32_t high = 0;
     g->low = UINT32_MAX;
+    g->path = blocks[0]->plan.path;
     g->padding = false;
     bool shadow = false;
     for (unsigned j = 0; j < n; ++j) {
         const RSBlock *block = blocks[j];
         Node *node = nodes + j;
-        if (!rs_region_node(block) || ops + block->plan.count > RS_REGION_OPS) return false;
-        chain_flow(block, &node->flow, RS_FLAT);
+        if (!rs_region_node(block) || block->plan.path != g->path ||
+            ops + block->plan.count > RS_REGION_OPS) return false;
+        chain_flow(block, &node->flow, g->path);
         if (node->flow.count != block->plan.count) return false;
         writes |= node->flow.writes;
         if (block->tag < g->low) g->low = block->tag;
@@ -334,9 +359,10 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         if (high < node->fallthrough) high = node->fallthrough;
     }
     g->span = high - g->low;
-    if (g->span > RS_REGION_BYTES) return false;
+    bool paged = rs_paged_path(g->path);
+    if (g->span > RS_REGION_BYTES || (paged && (g->low & 4095u) + g->span > 4096)) return false;
 
-    Emit storage = { .words = out->words, .path = RS_FLAT, .indexed = true, .data_base = ram };
+    Emit storage = { .words = out->words, .path = g->path, .indexed = !paged, .data_base = ram };
     Emit *e = &storage;
     SideExit guards[RS_REGION_OPS + 1];
     graph_saved(e, true);
@@ -344,8 +370,11 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     pair(e, false, SLOT(budget), budget, carry);
     access_reg(e, false, 4, zero, frame, SLOT(zero_value));
     access_reg(e, false, 8, ram, frame, GRAPH_SLOT(ram));
-    imm(e, bound, RS_LOW_SIZE - 4);
-    imm(e, pc_base, g->low - 3);
+    if (paged) access_reg(e, false, 8, pc_base, frame, GRAPH_SLOT(code));
+    else {
+        imm(e, bound, RS_LOW_SIZE - 4);
+        imm(e, pc_base, g->low - 3);
+    }
     if (shadow) access_reg(e, false, 4, overflow, frame, GRAPH_SLOT(overflow));
     mov(e, retired, zr);
     mov(e, iterations, zr); // writer ID

@@ -24,6 +24,89 @@ static uint32_t random32(void)
     return seed ^= seed << 5;
 }
 
+// The emitter reads a live 64-entry DTLB. Exercise remapping, tag
+// collisions, A/D and CPL permissions as well as a writable alias
+// of the code page. Host pointers are local to this oracle invocation.
+typedef struct {
+    uint32_t tag, physical;
+    uint8_t *host;
+    uint32_t flags, pad;
+} Page;
+_Static_assert(sizeof(Page) == 24, "unexpected test layout");
+static Page pages[64];
+static unsigned paged[3], denied, aliases, changed;
+enum { CODE = BASE + 0x420 };
+
+static void map(uint32_t linear, uint32_t physical, unsigned flags)
+{
+    assert(!(physical & 4095) && physical <= RS_LOW_SIZE - 4096);
+    Page *p = &pages[(linear >> 12) & 63];
+    *p = (Page){ (linear & ~4095u) | 1, physical, actual + physical, flags, 0 };
+}
+
+static void setup(RSChain *x, unsigned graph, unsigned trial)
+{
+    paged[g.path - RS_USER]++;
+    x->code = actual + CODE;
+    x->ram = pages;
+    // Valid flags as produced by paging.c. Every writable mapping
+    // implies the corresponding readable mapping, including WP=0.
+    static const unsigned permissions[] = {
+        0x31f, 0x103, 0x301 | 4, 0x30f, 3, 0x307, 0x101, 0x31f,
+    };
+    uint32_t page = (trial + graph) & 1 ? 0x8000 : 0xb000;
+    map(0x40108000, page, 0x31f);
+    map(0x40109000, 0x9000, 0x31f);
+    map(0x4020a000, BASE, 0x31f);
+    map(0x4030b000, page, permissions[(graph + trial) % 8]);
+    map(0xfffff000, 0x9000, 0x31f);
+    map(0, 0, 0x31f);
+    static const uint32_t probe[] = {
+        0x4020a41d, 0x4020a420, 0x4020a42a, 0x4020a410,
+        0x40108ffd, 0x40108fff, 0x40109001, 0x40108457,
+        0x40108448, 0x40148457, 0x4030b504, 0x4030b505,
+        0xfffffff9, 0xfffffffe, 0, 0x40108504
+    };
+    uint32_t *r = x->frame.r;
+    r[RS_BP] = r[RS_SI] = 0x40108504;
+    r[RS_DI] = 0x40109040;
+    if (trial < 16) r[RS_DI] = probe[trial];
+    else if (trial < 32) r[RS_SI] = probe[trial - 16];
+    else if (trial < 48) r[RS_BP] = probe[trial - 32];
+    else if (trial < 56) {
+        r[RS_DI] = 0x4030b504;
+        pages[8].flags = permissions[trial - 48];
+    } else if (trial == 56) pages[8].tag &= ~1u;
+    else if (trial == 57) pages[9].tag ^= 0x80000000;
+    else if (trial == 58) pages[8].tag ^= 1u << 18;
+    else if (trial == 59) pages[9].flags = 3; // device
+    else if (trial == 60) map(0x40109000, page, 0x31f);
+    else if (trial == 61) map(0x40108000, BASE, 0x31f);
+    else if (trial == 62) { r[RS_SI] = r[RS_BP] = r[RS_DI]; changed++; }
+}
+
+// Decode tag, permission and full physical overlap independently
+// of the emitted unsigned comparisons. No A/D upgrades on a miss.
+static bool translate(uint32_t *linear, unsigned width, bool write, unsigned hook_span)
+{
+    uint32_t a = *linear, offset = a & 4095;
+    const Page *p = pages + ((a >> 12) & 63);
+    unsigned allowed = g.path == RS_USER ? (write ? 16 : 2) :
+                       write ? (g.path == RS_SUPER_WP ? 8 : 4) : 1;
+    if (!(p->tag & 1) || p->tag >> 12 != a >> 12 || !(p->flags & allowed) ||
+        !(p->flags & (write ? 512 : 256)) || offset + width > 4096) {
+        denied++;
+        return false;
+    }
+    if (write && offset <= 0x457 && offset + hook_span > 0x457) return false;
+    *linear = p->physical + offset;
+    if (write && *linear < CODE + g.span && *linear + width > CODE) {
+        aliases++;
+        return false;
+    }
+    return true;
+}
+
 static uint32_t get(const RSFrame *s, unsigned reg, unsigned w)
 {
     if (w == 1 && reg >= 4) return (s->r[reg-4] >> 8) & 255;
@@ -59,8 +142,11 @@ static bool execute(const RSOp *o, RSFrame *s, RSFlags *f, uint32_t *pc)
         if (o->index < 8) addr += s->r[o->index] << o->scale;
         if (!(o->mode & RS_AS32)) addr &= 65535;
         if (rs_memory(o)) {
-            if (addr > RS_LOW_SIZE - 4 || (rs_stores(o) &&
-                ((addr == 0x457 && w == 1) || (addr >= BASE - 3 && addr < BASE + g.span)))) {
+            bool store = rs_stores(o);
+            bool valid = g.path == RS_FLAT ? addr <= RS_LOW_SIZE - 4 && (!store ||
+                ((addr != 0x457 || w != 1) && (addr < BASE - 3 || addr >= BASE + g.span))) :
+                translate(&addr, o->src == RS_MEM ? sw : w, store, w == 1);
+            if (!valid) {
                 guards++;
                 return false;
             }
@@ -132,6 +218,7 @@ static bool entry_ok(const RSFrame *s, unsigned n)
         write |= rs_stores(o);
         byte |= rs_stores(o) && o->width == 1;
     }
+    if (g.path != RS_FLAT) return translate(&first, span + 4, write, byte ? span + 1 : 0);
     if (first >= RS_LOW_SIZE || first + span + 4 > RS_LOW_SIZE) return false;
     if (byte && first <= 0x457 && first + span >= 0x457) return false;
     return !write || first >= BASE + g.span || first + span + 4 <= BASE;
@@ -152,6 +239,7 @@ static void compare(RSNative run, unsigned n, unsigned graph, unsigned trial)
     s->r[RS_SI] = trial < sizeof(addr) / sizeof(*addr) ? addr[trial] : 0x8504;
     s->r[RS_DI] = (trial & 3) == 1 ? addr[graph % (sizeof(addr) / sizeof(*addr))] : 0x9040;
     s->r[RS_BP] = 0x8504;
+    if (g.path != RS_FLAT) setup(&x, graph, trial);
     s->r[RS_CX] = (s->r[RS_CX] & 0xffffff00u) | trial;
     s->budget = trial == 0 ? 1 : trial == 1 ? decoded[0].plan.minimum : random32() % 1400 + 1;
     RSFlags f = {random32() & 255, (random32() & 1) << 7};
@@ -160,7 +248,7 @@ static void compare(RSNative run, unsigned n, unsigned graph, unsigned trial)
     s->zero_value = !(f.low & RS_ZF);
     RSFrame ref = *s;
     RSFlags expected = f;
-    uint32_t before = BASE, next = BASE, prev = 0, previous = 0;
+    uint32_t before = g.low, next = g.low, prev = 0, previous = 0;
     const RSOp *last = NULL;
     if (entry_ok(s, n)) last = scalar(n, &ref, &expected, &before, &previous);
     else bypass++;
@@ -185,6 +273,8 @@ static void compare(RSNative run, unsigned n, unsigned graph, unsigned trial)
     const uint32_t bases[] = {s->r[RS_SI], s->r[RS_DI], s->r[RS_BP]};
     for (unsigned i = 0; i < 3; ++i) for (int d = -16; d < 32; ++d) {
         uint32_t p = bases[i] + d;
+        if (g.path != RS_FLAT)
+            p = pages[(p >> 12) & 63].physical + (p & 4095);
         if (p < RS_LOW_SIZE) assert(reference[p] == actual[p]);
     }
 }
@@ -325,6 +415,15 @@ static void full_graph(void)
     }
     body[RS_REGION_NODES-1].tag++;
     assert(!rs_lower_region(all, RS_REGION_NODES, &g, &code));
+    body[RS_REGION_NODES-1].tag--;
+    body[0].plan.path = RS_USER;
+    assert(!rs_lower_region(all, RS_REGION_NODES, &g, &code)); // mixed CPL
+    for (unsigned i = 0; i < RS_REGION_NODES; ++i) body[i].plan.path = RS_USER;
+    assert(rs_lower_region(all, RS_REGION_NODES, &g, &code));
+    for (unsigned i = 0; i < RS_REGION_NODES; ++i) body[i].tag += 4096 - RS_REGION_BYTES + 32;
+    assert(!rs_lower_region(all, RS_REGION_NODES, &g, &code)); // second translation
+    body[0].tag = UINT32_MAX - body[0].plan.size + 1;
+    assert(!rs_region_node(body)); // wrapped fallthrough
 }
 
 int main(int argc, char **argv)
@@ -337,7 +436,9 @@ int main(int argc, char **argv)
     unsigned size[NODES], disp[NODES], cases = 0, graphs = 0;
     for (unsigned i = 0; i < RS_LOW_SIZE; ++i) reference[i] = actual[i] = (uint8_t)random32();
     while (cases < requested) {
-        unsigned n = 2 + random32() % (NODES - 1), pc = BASE;
+        RSPath path = (RSPath)(RS_FLAT + (graphs + skipped) % 4);
+        uint32_t base = path == RS_FLAT ? BASE : 0xf0000420;
+        unsigned n = 2 + random32() % (NODES - 1), pc = base;
         for (unsigned j = 0; j < n; j++) {
             size[j] = generate(bytes[j], disp+j);
             nodes[j] = decoded+j;
@@ -352,11 +453,11 @@ int main(int argc, char **argv)
             if (disp[j] == 1 && delta + 128 >= 256u) delta = 0u - size[j];
             memcpy(bytes[j] + size[j] - disp[j], &delta, disp[j]);
             rs_decode_block(b, bytes[j], size[j], RS_OP32 | RS_AS32);
-            assert(rs_lower_chain(b, &code, RS_FLAT) && b->plan.count == b->count);
+            assert(rs_lower_chain(b, &code, path) && b->plan.count == b->count);
             assert(rs_region_node(b));
         }
         if (!rs_lower_region(nodes, n, &g, &code)) { ++skipped; continue; }
-        assert(g.low == BASE && g.span == pc - BASE);
+        assert(g.low == base && g.span == pc - base && g.path == path);
         RSNative run = rs_host_publish(code.words, code.bytes);
         assert(run);
         for (unsigned i = 0; i < TRIALS && cases < requested; ++i) {
@@ -367,6 +468,9 @@ int main(int argc, char **argv)
         graphs++;
     }
     assert(skipped < graphs);
+    if (cases >= 20000) assert(paged[0] && paged[1] && paged[2] && denied && aliases && changed);
+    printf("Paged frames user=%u super=%u WP=%u, denied=%u physical aliases=%u remaps=%u\n",
+           paged[0], paged[1], paged[2], denied, aliases, changed);
     printf("PASS %u graphs, %u frames, %u nodes, %u backedges, %u data reads, %u stores, "
            "%u guards (%u at joins), %u deadlines, %u invariant (%u declined), %u skipped\n",
            graphs, cases, edges, loops, reads, writes, guards, split, deadlines, saved, bypass, skipped);
