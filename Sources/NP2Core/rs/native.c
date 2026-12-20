@@ -1,7 +1,7 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Bridge from the PC-9821 memory map to a transient, guarded Arm frame.
 #include "machine.h"
-#include "real.h"
+#include "chain.h"
 #include "runtime.h"
 #include "rs_mp.h"
 #include "parallel.h"
@@ -185,16 +185,16 @@ static bool run_virtual(const RSBlock *b, RSFrame *s)
 static bool compile(RSBlock *b)
 {
     RSCode code;
-    bool vm86 = CPU_STAT_PM && CPU_STAT_VM86 && CPU_STAT_PAGING;
+    RSPath path = rs_path();
     if (!rs_lower_mode(b, &code, b->plan.video) || (b->plan.count < 4 && !b->plan.loop)) {
-        if ((CPU_STAT_PM && !vm86) || !rs_lower_real(b, &code, vm86)) return false;
-    } else if ((!CPU_STAT_PM || vm86) && !b->mode && !b->plan.loop && !b->plan.conditional &&
-               !b->plan.video && !b->plan.bank && b->plan.nmem &&
-               b->op[b->plan.count - 1].kind >= RS_JMP) {
+        if (!rs_lower_chain(b, &code, path)) return false;
+    } else if (path && !b->plan.loop && !b->plan.conditional && !b->plan.video &&
+               !b->plan.bank && (path >= RS_FLAT ||
+               (b->plan.nmem && b->op[b->plan.count - 1].kind >= RS_JMP))) {
         // A short fragment leading out of a subroutine is likely to
-        // run between other real-mode fragments. Keep the same ABI.
+        // run between other linked fragments. Keep the same ABI.
         RSCode alternative;
-        if (rs_lower_real(b, &alternative, vm86)) {
+        if (rs_lower_chain(b, &alternative, path)) {
             code.bytes = alternative.bytes;
             memcpy(code.words, alternative.words, code.bytes);
         }
@@ -219,7 +219,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
         if (!compile(b)) { b->heat = UINT8_MAX; return false; }
     }
     if (CPU_REMCLOCK < p->minimum) return false;
-    if (p->real) return rs_real_execute(b, pc, code);
+    if (p->path) return rs_chain_execute(b, pc, code);
     if (p->bank && !rs_simd_ready(p->bank)) return false;
     const RSOp *last = &b->op[p->count - 1];
     uint32_t next = (pc + p->size) & rs_ip_mask(b->mode);

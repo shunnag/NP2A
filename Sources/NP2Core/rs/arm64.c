@@ -14,7 +14,8 @@ enum { capacity = RS_HOST_MAX_CODE / 4 };
 typedef struct {
     uint32_t *words;
     unsigned n;
-    bool failed, promoted, vm86;
+    bool failed, promoted;
+    unsigned path;
 } Emit;
 _Static_assert(sizeof(RSFrame) <= RS_HOST_MAX_FRAME, "frame does not fit");
 _Static_assert(offsetof(RSFrame, window) == 64, "check frame layout");
@@ -571,4 +572,4 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     return true;
 }
 
-#include "arm64_real.h"
+#include "arm64_chain.h"

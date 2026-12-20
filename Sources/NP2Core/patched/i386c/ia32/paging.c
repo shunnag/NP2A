@@ -494,21 +494,24 @@ codefetch_cache_update(UINT32 laddr, int ucrw, struct tlb_entry *ep)
 
 
 #if defined(NP2A_RS)
-/* Read-only view for generated V86 checks. Invalidation stays in
+/* Read-only view for linked V86 and flat protected code. Invalidation stays in
  * this module: never copy a valid bit or a host pointer to a second
  * cache. Any layout or access policy change requires an emitter audit. */
-const void * MEMCALL cpu_rs_v86_tlb(void)
+const void * MEMCALL cpu_rs_data_tlb(void)
 {
 #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
 	_Static_assert(CPU_PAGE_SIZE == 4096 && NENTRY == 64 && TLB_ENTRY_SHIFT == 12 &&
 	    TLB_ENTRY_MASK == 63 && TLB_TAG_SHIFT == 12 &&
 	    TLB_ENTRY_TAG_VALID == 1 && TLBF_USER_READ == 2 && TLBF_USER_WRITE == 16 &&
-	    TLBF_DIRECT_READ == 256 && TLBF_DIRECT_WRITE == 512, "check RS V86 masks");
+	    TLBF_SUPER_READ == 1 && TLBF_SUPER_WRITE == 4 && TLBF_SUPER_WRITE_WP == 8 &&
+	    TLBF_DIRECT_READ == 256 && TLBF_DIRECT_WRITE == 512, "check RS page masks");
 	_Static_assert(sizeof(struct tlb_entry) == 24 &&
 	    __builtin_offsetof(struct tlb_entry, tag) == 0 &&
 	    __builtin_offsetof(struct tlb_entry, host_page) == 8 &&
-	    __builtin_offsetof(struct tlb_entry, fast_flags) == 16, "check RS V86 TLB layout");
-	if (tlb_data_read_fast_flags[1] == TLBF_USER_READ &&
+	    __builtin_offsetof(struct tlb_entry, fast_flags) == 16, "check RS data TLB layout");
+	if (tlb_data_read_fast_flags[0] == TLBF_SUPER_READ &&
+	    tlb_data_write_fast_flags[0] == (CPU_STAT_WP ? TLBF_SUPER_WRITE_WP : TLBF_SUPER_WRITE) &&
+	    tlb_data_read_fast_flags[1] == TLBF_USER_READ &&
 	    tlb_data_write_fast_flags[1] == TLBF_USER_WRITE)
 		return tlb[0].entry;
 #endif

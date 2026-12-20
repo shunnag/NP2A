@@ -13,9 +13,10 @@ typedef struct {
     uint16_t minimum, bytes;
     uint8_t count, size, writer, loop;
     uint8_t nmem, memory[RS_MAX_MEMORY];
-    bool video, conditional, real;
+    bool video, conditional;
+    uint8_t path; // RSPath for linked fragments, zero for loop traces
     uint8_t bank, vector_inputs, vector_outputs;
-    bool saturates, promoted, vm86, cursor, escape;
+    bool saturates, promoted, cursor, escape;
 } RSPlan;
 typedef struct {
     uint32_t tag;

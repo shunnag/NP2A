@@ -1,13 +1,13 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include "machine.h"
-#include "real.h"
+#include "chain.h"
 #include "runtime.h"
 #include "cache.h"
 
 _Static_assert(CPU_MEMWRITEMAX == RS_LOW_SIZE, "revisit the direct conventional RAM aperture");
 _Static_assert(CPU_SEGREG_NUM == 6, "check the real-mode frame");
 
-extern const void * MEMCALL cpu_rs_v86_tlb(void);
+extern const void * MEMCALL cpu_rs_data_tlb(void);
 
 static const void *v86_pages(void)
 {
@@ -22,25 +22,54 @@ static const void *v86_pages(void)
             !(d->flag & CPU_DESC_FLAG_READABLE) || !(d->flag & CPU_DESC_FLAG_WRITABLE) ||
             d->u.seg.segbase != ((uint32_t)CPU_REGS_SREG(i) << 4)) return NULL;
     }
-    return cpu_rs_v86_tlb();
+    return cpu_rs_data_tlb();
+}
+
+// No linked fragment changes CPL, CR0, CR3, CS or SS. Choose a single
+// permission regime for the entire chain, rechecking on every entry.
+// A different address space, CPU or WP policy can reuse the generated
+// code only if all these preconditions and the live page guards hold.
+RSPath rs_path(void)
+{
+    if (!CPU_STAT_PM) return RS_REAL;
+    if (CPU_STAT_VM86) return CPU_STAT_PAGING ? RS_V86 : RS_NO_CHAIN;
+    if (!CPU_STAT_PAGING) return RS_FLAT;
+    if (CPU_STAT_USER_MODE) return RS_USER;
+    return CPU_STAT_WP ? RS_SUPER_WP : RS_SUPER;
+}
+
+static const void *flat_pages(RSPath path)
+{
+    if (CS_BASE || DS_BASE || SS_BASE || !CPU_STAT_SS32 ||
+        CPU_STAT_CS_LIMIT != UINT32_MAX ||
+        CPU_STAT_USER_MODE != (CPU_STAT_CPL == 3 ? CPU_PAGE_USER_MODE : 0) ||
+        !rs_whole_segment(RS_DS, false) || !rs_whole_segment(RS_DS, true) ||
+        !rs_whole_segment(RS_SS, false) || !rs_whole_segment(RS_SS, true)) return NULL;
+    if (path == RS_FLAT) return (CPU_ADRSMASK & 0xfffff) == 0xfffff ? mem : NULL;
+    return cpu_rs_data_tlb();
 }
 
 #if defined(__clang__)
 __attribute__((no_sanitize("function")))
 #endif
-bool rs_real_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
+bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
 {
-    bool vm86 = b->plan.vm86;
-    if ((CPU_STAT_PM && !vm86) || CPU_STAT_SS32 || CPU_STAT_CS_LIMIT < 0xffff) return false;
-    RSReal x;
+    RSPath path = b->plan.path;
+    bool flat = path >= RS_FLAT;
+    uint32_t mask = flat ? UINT32_MAX : UINT16_MAX;
+    if (rs_path() != path || (!flat && (CPU_STAT_SS32 || CPU_STAT_CS_LIMIT < 0xffff)))
+        return false;
+    RSChain x;
     RSFrame *s = &x.frame;
     memcpy(s->r, CPU_STATSAVE.cpu_regs.reg, sizeof(s->r));
     s->budget = CPU_REMCLOCK;
     RSFlags f = {CPU_FLAGL, CPU_OV};
-    x.ram = vm86 ? v86_pages() : mem;
+    x.ram = flat ? flat_pages(path) : path == RS_V86 ? v86_pages() : mem;
     if (!x.ram) return false;
-    memcpy(x.selector, CPU_STATSAVE.cpu_regs.sreg, sizeof(x.selector));
-    for (unsigned i = 0; i < 6; ++i) x.base[i] = CPU_STAT_SREGBASE(i);
+    if (!flat) {
+        memcpy(x.selector, CPU_STATSAVE.cpu_regs.sreg, sizeof(x.selector));
+        for (unsigned i = 0; i < 6; ++i) x.base[i] = CPU_STAT_SREGBASE(i);
+    }
 
     // Keep registers, real-mode segment bases and SP bookkeeping live
     // across near branches. Only previously compiled, byte-identical
@@ -48,7 +77,8 @@ bool rs_real_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
     // invoke a device or change CS while a frame is live.
     const uint32_t generation = b->plan.generation;
     const RSOp *o = NULL;
-    uint32_t prev = pc, flags = CPU_FLAG & ~(O_FLAG | 255u);
+    uint32_t prev = pc, flags = CPU_EFLAG & ~(O_FLAG | 255u);
+    uint32_t push_mask = flat ? ALL_EFLAG & ~(RF_FLAG | VM_FLAG) : ALL_FLAG;
     unsigned segments = 0, runs = 0;
     bool saved_sp = false;
     for (;;) {
@@ -56,7 +86,7 @@ bool rs_real_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
         s->zero_value = !(f.low & RS_ZF);
         x.pc = pc;
         x.code = code;
-        x.push_flags = ((flags | f.low | (f.ov ? O_FLAG : 0)) & ALL_FLAG) | 2;
+        x.push_flags = ((flags | f.low | (f.ov ? O_FLAG : 0)) & push_mask) | 2;
         b->plan.native(&x);
         RSProgress stop = rs_unpack(s->iterations);
         if (!stop.count) {
@@ -72,8 +102,8 @@ bool rs_real_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
         f = rs_exit_flags(b, s, f, stop.writer);
         o = b->op + stop.count - 1;
         prev = pc + stop.size - o->len;
-        pc = (uint16_t)(pc + stop.size);
-        if (o->kind == RS_CALL) pc = (uint16_t)(pc + o->imm);
+        pc = (pc + stop.size) & mask;
+        if (o->kind == RS_CALL) pc = (pc + o->imm) & mask;
         if (o->kind == RS_RET || o->kind == RS_INDIRECT) pc = s->taken;
         else if (o->kind >= RS_JMP) {
             uint32_t cmask = o->mode & RS_AS32 ? UINT32_MAX : UINT16_MAX;
@@ -86,16 +116,16 @@ bool rs_real_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
             }
             if (take) {
                 s->budget -= (int)rs_branch_cost(o) - o->cycles;
-                pc = (uint16_t)(pc + o->imm);
+                pc = (pc + o->imm) & mask;
             }
         }
         if (s->budget <= 0 || o->kind == RS_POPF || stop.count != b->plan.count)
             break;
         uint32_t key = CS_BASE + pc;
         b = rs_slot(key);
-        if (!b->plan.real || b->plan.vm86 != vm86 || b->tag != key || b->plan.generation != generation ||
-            !b->plan.native || s->budget < b->plan.minimum || b->size > 65536 - pc) break;
-        if (!vm86 && key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) code = mem + key;
+        if (b->plan.path != path || b->tag != key || b->plan.generation != generation ||
+            !b->plan.native || s->budget < b->plan.minimum || b->size - 1u > mask - pc) break;
+        if (path == RS_REAL && key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) code = mem + key;
         else {
             unsigned available = 0;
             code = rs_fetch_window(pc, &available);

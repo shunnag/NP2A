@@ -1,7 +1,7 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Included by arm64.c to share its private emitter and integer lowering.
-#include "real.h"
-#define REAL_SLOT(field) ((unsigned)offsetof(RSReal, field))
+#include "chain.h"
+#define CHAIN_SLOT(field) ((unsigned)offsetof(RSChain, field))
 enum { ram = 19, ptr = 20, bound = 21, pc_base = 22, n_saved = 4 };
 
 typedef struct {
@@ -9,18 +9,28 @@ typedef struct {
     uint32_t progress;
 } SideExit;
 
-static bool real_supported(const RSOp *o, const RSProgress *prior)
+static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path)
 {
     unsigned k = o->kind;
+    bool flat = path >= RS_FLAT;
+    if (flat && rs_memory(o) && o->seg != RS_SS && o->seg != RS_DS) return false;
     if (k < RS_IMUL) {
         if (k == RS_CMOV || k == RS_SET) return o->cc >= 2 && o->cc <= 7;
         return true;
     }
     if (rs_is_shift(k))
         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
-               o->src == RS_IMM && o->imm == 1;
+               o->src == RS_IMM && (o->imm == 1 || (flat && !prior->writer && o->imm));
     if (k == RS_FLAG) return o->opcode == 0xfc || o->opcode == 0xfd;
-    if (k == RS_LSEG || k == RS_SSEG || k == RS_LFAR) return true;
+    if (k == RS_LSEG || k == RS_SSEG || k == RS_LFAR) return !flat;
+    if (flat) {
+        if (k == RS_PUSH)
+            return o->width == 4 && (!o->extra || (o->extra == RS_STACK_FLAGS &&
+                   !prior->writer && !prior->direction));
+        if (k == RS_POP) return o->width == 4 && !o->extra && o->dst != RS_SP;
+        if (k == RS_POPF) return false;
+        return k >= RS_CALL && k <= RS_INDIRECT && (o->mode & RS_OP32);
+    }
     if (k == RS_PUSH)
         return o->width == 2 && (o->extra != RS_STACK_FLAGS ||
                (!prior->writer && !prior->direction));
@@ -34,20 +44,20 @@ typedef struct {
     bool ram, alias;
     bool save[RS_MAX_OPS];
     uint8_t need[RS_MAX_OPS];
-} RealFlow;
+} ChainFlow;
 
 // A side exit consumes the last flag writer *before* the faulting
 // instruction. Save actual operands only for writers that can reach an
 // exit, and forward carry/zero only if a later instruction needs them.
-static void real_flow(const RSBlock *block, RealFlow *flow, bool vm86)
+static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
 {
     RSProgress pos = {0};
     for (unsigned i = 0; i < block->count; ++i) {
         const RSOp *o = block->op + i;
         unsigned k = o->kind;
-        if (!real_supported(o, &pos)) break;
+        if (!chain_supported(o, &pos, path)) break;
         // IOPL and VME can change the semantics or raise #GP.
-        if (vm86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS))) break;
+        if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS))) break;
         flow->count++;
         bool stack = k == RS_CALL || k == RS_RET || k == RS_PUSH || k == RS_POP || k == RS_POPF;
         if (stack || rs_memory(o)) {
@@ -79,7 +89,7 @@ static void real_flow(const RSBlock *block, RealFlow *flow, bool vm86)
     flow->incoming = live;
 }
 
-// The real-mode address guards use x19..x22. Preserve them in pairs
+// The linked address guards use x19..x22. Preserve them in pairs
 // only when the block actually uses an address or touches the stack.
 static void preserve(Emit *e, bool save)
 {
@@ -101,18 +111,20 @@ static void require_bit(Emit *e, SideExit *side, unsigned reg, unsigned bit)
 }
 
 // Consult the machine's live DTLB. The companion patch checks this
-// layout and the user/direct bits against the pinned upstream sources.
+// layout and the permission/direct bits against the pinned upstream sources.
 // No speculative page walk, A/D update or pointer to a device. A write
-// needs BOTH the dirty user mapping and a direct writable backing.
-static void v86_pointer(Emit *e, const RSBlock *block, SideExit *side,
-                        unsigned seg, unsigned width, bool write)
+// needs BOTH the dirty, permitted mapping and a direct writable backing.
+static void page_pointer(Emit *e, const RSBlock *block, SideExit *side,
+                         unsigned seg, unsigned width, bool write)
 {
-    unsigned end = bound; // 0x10000 - 2
-    if (width != 2) { add(e, b, bound, 2 - (int)width); end = b; }
-    op2(e, 0x6b000000, zr, a, end);
-    guard_branch(e, side, HI);
-    access_reg(e, false, 4, b, frame, REAL_SLOT(base) + 4 * seg);
-    op2(e, 0x0b000000, a, a, b);
+    if (e->path == RS_V86) {
+        unsigned end = bound; // 0x10000 - 2
+        if (width != 2) { add(e, b, bound, 2 - (int)width); end = b; }
+        op2(e, 0x6b000000, zr, a, end);
+        guard_branch(e, side, HI);
+        access_reg(e, false, 4, b, frame, CHAIN_SLOT(base) + 4 * seg);
+        op2(e, 0x0b000000, a, a, b);
+    }
 
     extract(e, b, a, 12, 6, false);
     op2(e, 0x0b000400, b, b, b);
@@ -123,7 +135,10 @@ static void v86_pointer(Emit *e, const RSBlock *block, SideExit *side,
     op2(e, 0x4a000000, b, b, a);
     put(e, 0x7140041f | (b << 5)); // cmp (tag ^ linear), #4096
     guard_branch(e, side, CS);
-    require_bit(e, side, r, write ? 4 : 1);
+    bool super = e->path == RS_SUPER || e->path == RS_SUPER_WP;
+    unsigned permission = super ? (write ? (e->path == RS_SUPER_WP ? 3 : 2) : 0)
+                                : (write ? 4 : 1);
+    require_bit(e, side, r, permission);
     require_bit(e, side, r, write ? 9 : 8);
     extract(e, a, a, 0, 12, false);
     if (width != 1) {
@@ -150,12 +165,14 @@ static void v86_pointer(Emit *e, const RSBlock *block, SideExit *side,
 static void low_pointer(Emit *e, const RSBlock *block, SideExit *side,
                         unsigned seg, unsigned width, bool write)
 {
-    if (e->vm86) {
-        v86_pointer(e, block, side, seg, width, write);
+    if (rs_paged_path(e->path)) {
+        page_pointer(e, block, side, seg, width, write);
         return;
     }
-    access_reg(e, false, 4, b, frame, REAL_SLOT(base) + 4 * seg);
-    op2(e, 0x0b000000, a, a, b);
+    if (e->path == RS_REAL) {
+        access_reg(e, false, 4, b, frame, CHAIN_SLOT(base) + 4 * seg);
+        op2(e, 0x0b000000, a, a, b);
+    }
     unsigned end = bound;
     if (width != 2) { add(e, b, bound, 2 - (int)width); end = b; }
     op2(e, 0x6b000000, zr, a, end);
@@ -175,56 +192,56 @@ static void low_pointer(Emit *e, const RSBlock *block, SideExit *side,
 
 static void assign_segment(Emit *e, RSProgress *out, unsigned seg, unsigned value)
 {
-    access_reg(e, true, 2, value, frame, REAL_SLOT(selector) + 2 * seg);
+    access_reg(e, true, 2, value, frame, CHAIN_SLOT(selector) + 2 * seg);
     // UBFIZ w14, value, #4, #16
     put(e, 0x53000000 | (28 << 16) | (15 << 10) | (value << 5) | r);
-    access_reg(e, true, 4, r, frame, REAL_SLOT(base) + 4 * seg);
+    access_reg(e, true, 4, r, frame, CHAIN_SLOT(base) + 4 * seg);
     out->segments |= 1u << seg;
 }
 
-static void real_stack(Emit *e, const RSBlock *block, const RSOp *o,
+static void chain_stack(Emit *e, const RSBlock *block, const RSOp *o,
                        SideExit *side, RSProgress *out)
 {
     bool load = o->kind == RS_POP || o->kind == RS_RET || o->kind == RS_POPF;
-    unsigned sp = RS_SP + 1;
-    add(e, a, sp, load ? 0 : -2);
-    extract(e, a, a, 0, 16, false);
-    low_pointer(e, block, side, RS_SS, 2, !load);
+    unsigned sp = RS_SP + 1, width = o->width;
+    add(e, a, sp, load ? 0 : -(int)width);
+    if (width == 2) extract(e, a, a, 0, 16, false);
+    low_pointer(e, block, side, RS_SS, width, !load);
     if (o->kind == RS_RET || o->kind == RS_CALL || (load && o->extra)) {
-        access_reg(e, true, 4, sp, frame, REAL_SLOT(prev_sp));
+        access_reg(e, true, 4, sp, frame, CHAIN_SLOT(prev_sp));
         out->prev = true;
     }
     if (load) {
-        access_reg(e, false, 2, b, ptr, 0);
+        access_reg(e, false, width, b, ptr, 0);
         if (o->kind == RS_RET) {
             // Keep the loaded target in w12 for the common exit.
             mov(e, a, b);
-            imm(e, b, o->imm + 2);
+            imm(e, b, o->imm + width);
             op2(e, 0x0b000000, r, sp, b);
         } else {
             if (o->kind == RS_POPF) mov(e, a, b); // restore on the host
             else if (o->extra) assign_segment(e, out, o->extra - 1, b);
-            else write_reg(e, o->dst, 2, b);
-            add(e, r, sp, 2);
+            else write_reg(e, o->dst, width, b);
+            add(e, r, sp, width);
         }
     } else {
         unsigned value = b;
         if (o->kind == RS_CALL) {
-            access_reg(e, false, 4, b, frame, REAL_SLOT(pc));
+            access_reg(e, false, 4, b, frame, CHAIN_SLOT(pc));
             add(e, b, b, out->size);
         } else if (o->extra == RS_STACK_FLAGS) {
-            access_reg(e, false, 4, b, frame, REAL_SLOT(push_flags));
+            access_reg(e, false, 4, b, frame, CHAIN_SLOT(push_flags));
         } else if (o->extra) {
-            access_reg(e, false, 2, b, frame, REAL_SLOT(selector) + 2 * (o->extra - 1));
+            access_reg(e, false, 2, b, frame, CHAIN_SLOT(selector) + 2 * (o->extra - 1));
         } else if (o->src == RS_IMM) imm(e, b, o->imm);
         else value = o->src + 1;
-        access_reg(e, true, 2, value, ptr, 0);
-        add(e, r, sp, -2);
+        access_reg(e, true, width, value, ptr, 0);
+        add(e, r, sp, -(int)width);
     }
-    write_reg(e, RS_SP, 2, r);
+    write_reg(e, RS_SP, width, r);
 }
 
-static void real_op(Emit *e, const RSBlock *block, unsigned i, const RealFlow *flow,
+static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow *flow,
                     SideExit *side, RSProgress *out)
 {
     const RSOp *o = block->op + i;
@@ -234,14 +251,14 @@ static void real_op(Emit *e, const RSBlock *block, unsigned i, const RealFlow *f
     if (k == RS_INDIRECT) {
         if (o->src == RS_MEM) {
             address(e, o);
-            low_pointer(e, block, side, o->seg, 2, false);
-            access_reg(e, false, 2, a, ptr, 0);
-        } else extract(e, a, o->src + 1, 0, 16, false);
+            low_pointer(e, block, side, o->seg, o->width, false);
+            access_reg(e, false, o->width, a, ptr, 0);
+        } else extract(e, a, o->src + 1, 0, 8 * o->width, false);
         return;
     }
     if (k >= RS_JMP) return; // branch resolved after flags in the host
     if (k == RS_PUSH || k == RS_POP || k == RS_CALL || k == RS_RET || k == RS_POPF) {
-        real_stack(e, block, o, side, out);
+        chain_stack(e, block, o, side, out);
         return;
     }
     if (k == RS_FLAG) {
@@ -255,7 +272,7 @@ static void real_op(Emit *e, const RSBlock *block, unsigned i, const RealFlow *f
         low_pointer(e, block, side, o->seg, w, rs_stores(o));
     }
     if (k == RS_SSEG) {
-        access_reg(e, false, 2, b, frame, REAL_SLOT(selector) + 2 * o->extra);
+        access_reg(e, false, 2, b, frame, CHAIN_SLOT(selector) + 2 * o->extra);
         if (o->dst == RS_MEM) access_reg(e, true, 2, b, ptr, 0);
         else write_reg(e, o->dst, o->width, b);
     } else if (k == RS_LSEG || k == RS_LFAR) {
@@ -273,14 +290,14 @@ static void real_op(Emit *e, const RSBlock *block, unsigned i, const RealFlow *f
     }
 }
 
-bool rs_lower_real(RSBlock *block, RSCode *out, bool vm86)
+bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
 {
-    if (block->mode) return false;
-    Emit storage = { .words = out->words, .vm86 = vm86 };
+    if (!path || block->mode != (path >= RS_FLAT ? RS_OP32 | RS_AS32 : 0)) return false;
+    Emit storage = { .words = out->words, .path = path };
     Emit *e = &storage;
     SideExit side[RS_MAX_OPS];
-    RealFlow flow = {0};
-    real_flow(block, &flow, vm86);
+    ChainFlow flow = {0};
+    chain_flow(block, &flow, path);
     if (!flow.count || (flow.count < 3 && block->op[flow.count - 1].kind < RS_CALL)) return false;
     for (unsigned i = 0; i < 8; i += 2)
         if (flow.reads & (3u << i)) pair(e, false, 4*i, i+1, i+2);
@@ -288,9 +305,11 @@ bool rs_lower_real(RSBlock *block, RSCode *out, bool vm86)
     if (flow.incoming & NEED_Z) access_reg(e, false, 4, zero, frame, SLOT(zero_value));
     if (flow.ram) {
         preserve(e, true);
-        access_reg(e, false, 8, ram, frame, REAL_SLOT(ram));
-        imm(e, bound, (vm86 ? 0x10000 : RS_LOW_SIZE) - 2);
-        if (flow.alias && vm86) access_reg(e, false, 8, pc_base, frame, REAL_SLOT(code));
+        access_reg(e, false, 8, ram, frame, CHAIN_SLOT(ram));
+        if (path == RS_V86) imm(e, bound, 0x10000 - 2);
+        if (path == RS_REAL) imm(e, bound, RS_LOW_SIZE - 2);
+        if (path == RS_FLAT) imm(e, bound, RS_LOW_SIZE - 4096 - 2);
+        if (flow.alias && rs_paged_path(path)) access_reg(e, false, 8, pc_base, frame, CHAIN_SLOT(code));
         else if (flow.alias && block->tag < RS_LOW_SIZE) imm(e, pc_base, block->tag);
     }
     mov(e, lhs, zr);
@@ -301,7 +320,7 @@ bool rs_lower_real(RSBlock *block, RSCode *out, bool vm86)
     for (unsigned i = 0; i < flow.count; ++i) {
         const RSOp *o = block->op + i;
         side[i] = (SideExit){.cycles = clocks, .progress = rs_pack(pos)};
-        real_op(e, block, i, &flow, &side[i], &pos);
+        chain_op(e, block, i, &flow, &side[i], &pos);
         clocks += o->cycles;
     }
     const RSOp *last = &block->op[pos.count - 1];
@@ -324,9 +343,9 @@ bool rs_lower_real(RSBlock *block, RSCode *out, bool vm86)
         bind(e, jump, done);
     }
     if (e->failed) return false;
-    block->plan = (RSPlan){.real = true, .vm86 = vm86, .count = pos.count, .size = pos.size,
+    block->plan = (RSPlan){.path = path, .count = pos.count, .size = pos.size,
                            .minimum = clocks - last->cycles + 1};
     out->bytes = 4 * e->n;
     return true;
 }
-#undef REAL_SLOT
+#undef CHAIN_SLOT

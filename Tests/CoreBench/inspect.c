@@ -1510,6 +1510,109 @@ __attribute__((visibility("default"))) void probe_ia32_exits(int samples)
 	CPU_STATSAVE = saved;
 }
 
+/* Unpaged, user, supervisor and CR0.WP flat code. Physical stack
+ * operands may straddle a page. An ordinary byte store can also change
+ * the next subroutine via a second linear mapping of its code page. */
+__attribute__((visibility("default"))) void probe_ia32_flat(int samples)
+{
+	I386STAT saved = CPU_STATSAVE;
+	static const UINT8 code[] = {
+		0x52,0x88,0x26,0xe8,24,0,0,0,   /* push edx; mov [esi],ah; call +24 */
+		0x01,0xda,0x31,0xd3,0x89,0x17,0xe2,0xf0,0xeb,0xfe,
+		[32] = 0x55,0x89,0xe5,0x9c,0x5a,0x43,0x33,0x17,
+		0x03,0x55,8,0xf6,0xc2,1,0x74,5,0x11,0xd3,0xd1,0xca,0xfd,
+		0x5d,0xc2,4,0
+	};
+	UINT8 initial[16384];
+	for (size_t n = 0; n < sizeof(initial); n++) initial[n] = random_word();
+	UINT32 pde = 0x41067;
+	memcpy(mem + 0x40000, &pde, 4);
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected flat exception at %04x:%08x, CR2=%08x\n", CPU_CS, CPU_EIP, CPU_CR2);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		unsigned path = i % 4;
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_SS32 = 1;
+		CPU_STAT_PAGING = path != 0;
+		CPU_STAT_WP = path == 3 ? 16 : 0;
+		CPU_TRAP = CPU_STAT_VM86 = 0;
+		CPU_CR0 = 1 | (path ? 0x80000000u : 0) | (path == 3 ? 0x10000 : 0);
+		CPU_STAT_PDE_BASE = CPU_CR3 = 0x40000;
+		CPU_CR4 = 0;
+		set_code_sizes(1, 1);
+		CPU_STAT_CS_LIMIT = 0xffffffffu;
+		CPU_CS = 8;
+		CPU_SS = CPU_DS = 16;
+		CPU_STAT_CPL = path == 1 ? 3 : 0;
+		CPU_STAT_USER_MODE = path == 1 ? CPU_PAGE_USER_MODE : 0;
+		CPU_ADRSMASK = 0xffffff;
+		CS_BASE = SS_BASE = DS_BASE = 0;
+		for (unsigned j = 1; j <= 3; ++j) {
+			descriptor_t *d = &CPU_STAT_SREG(j);
+			d->valid = 1;
+			d->flag = CPU_DESC_FLAG_READABLE | CPU_DESC_FLAG_WRITABLE | CPU_DESC_FLAG_WHOLEADR;
+			d->u.seg.limit = 0xffffffffu;
+		}
+		for (unsigned j = 0; j < 5; ++j) {
+			/* Supervisor writes to a read-only mapping are allowed at WP=0. */
+			UINT32 pte = (0x60000 + (j % 4) * 4096) | (path == 2 ? 0x61 : 0x67);
+			memcpy(mem + 0x41180 + j * 4, &pte, 4);
+		}
+		tlb_update_access_flags();
+		tlb_flush_all();
+		CPU_EIP = 0x60000 + path * 256 + (i & 124);
+		CPU_EFLAG = (random_word() & 0x2004d5) | 2;
+		CPU_OV = (i & 4) << 13;
+		CPU_REMCLOCK = 1 + random_word() % 1024;
+		for (unsigned j = 0; j < 8; ++j) CPU_REGS_DWORD(j) = random_word();
+		CPU_ESP = 0x62000 + (random_word() & 31);
+		CPU_ECX = 1 + random_word() % 20;
+		CPU_ESI = i & 128 ? CPU_EIP + 37 + (path && (i & 256) ? 0x4000 : 0) : 0x63040;
+		CPU_EDI = 0x63f00 + (random_word() & 127);
+		CPU_AH = i & 512 ? 0x4b : 0x43;
+		memcpy(initial + CPU_EIP - 0x60000, code, sizeof(code));
+		initial[CPU_EIP - 0x60000 + 52] = i & 1024 ? 0xfd : 0xfc;
+		I386STAT entry = CPU_STATSAVE;
+		for (int j = 0; j < 10; ++j) {
+			CPU_STATSAVE = entry;
+			CPU_AH = 0x43;
+			CPU_ECX = 3;
+			CPU_REMCLOCK = 512;
+			memcpy(mem + 0x60000, initial, sizeof(initial));
+			exec_allstep();
+		}
+		CPU_STATSAVE = entry;
+		memcpy(mem + 0x60000, initial, sizeof(initial));
+		if (i & 2048) tlb_flush_all();
+		do { exec_1step(); } while (CPU_REMCLOCK > 0);
+		I386STAT expected = CPU_STATSAVE;
+		clean_reserved(&expected);
+		uLong data = digest(mem + 0x60000, sizeof(initial));
+		CPU_STATSAVE = entry;
+		memcpy(mem + 0x60000, initial, sizeof(initial));
+		if (i & 2048) tlb_flush_all();
+		exec_allstep();
+		I386STAT actual = CPU_STATSAVE;
+		clean_reserved(&actual);
+		if (memcmp(&expected, &actual, sizeof(actual)) || data != digest(mem + 0x60000, sizeof(initial))) {
+			fprintf(stderr, "Flat %d at %x diverged, IP=%x/%x clocks=%d/%d",
+			        i, entry.cpu_regs.eip.d, expected.cpu_regs.eip.d, CPU_EIP,
+			        expected.remainclock, CPU_REMCLOCK);
+			for (size_t j = 0; j < sizeof(actual); ++j)
+				if (((UINT8 *)&actual)[j] != ((UINT8 *)&expected)[j])
+					fprintf(stderr, " [%zu]=%02x/%02x", j, ((UINT8 *)&expected)[j], ((UINT8 *)&actual)[j]);
+			fputc('\n', stderr);
+			_Exit(1);
+		}
+		printf("flat %d %x %d %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK, data, digest(&actual, sizeof(actual)));
+	}
+	CPU_STATSAVE = saved;
+	tlb_update_access_flags();
+	tlb_flush_all();
+}
+
 __attribute__((visibility("default"))) void probe_ia32_links(int samples)
 {
 	I386STAT saved = CPU_STATSAVE;

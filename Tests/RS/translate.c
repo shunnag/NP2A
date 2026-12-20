@@ -1,7 +1,7 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Differential test. The oracle walks each IR instruction including
 // internal branches. It does not use the flag liveness or Arm emitter.
-#include "real.h"
+#include "chain.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -313,7 +313,7 @@ static void virtual_dos(void)
     RSBlock b = {0};
     RSCode out;
     rs_decode_block(&b, dos, sizeof(dos), 0);
-    assert(rs_lower_real(&b, &out, true) && b.plan.vm86 && b.plan.count == 7);
+    assert(rs_lower_chain(&b, &out, RS_V86) && b.plan.path == RS_V86 && b.plan.count == 7);
     RSNative run = rs_host_publish(out.words, out.bytes);
     assert(run);
     TestTLB map[64] = {0};
@@ -329,7 +329,7 @@ static void virtual_dos(void)
         TestTLB *d = &map[index], *s = &map[slot];
         *d = (TestTLB){address | 1, 0, data, 0x312};
         *s = (TestTLB){slot*4096u | 1, 0, stack, 0x312};
-        RSReal x = {0};
+        RSChain x = {0};
         RSFrame *f = &x.frame;
         x.ram = map;
         x.base[RS_SS] = slot * 4096;
@@ -385,7 +385,7 @@ static void virtual_dos(void)
     const uint8_t privileged[] = {0x9c, 0x9d, 0xc3};
     for (unsigned i = 0; i < 2; ++i) {
         rs_decode_block(&b, privileged+i, sizeof(privileged)-i, 0);
-        assert(!rs_lower_real(&b, &out, true));
+        assert(!rs_lower_chain(&b, &out, RS_V86));
     }
     puts("V86: 32768 guarded stack, descriptor, physical alias and page cases OK");
 }
@@ -416,6 +416,111 @@ static void check_rollback(RSVirtual *vm)
     assert(!memcmp(ram, expect, sizeof(ram)) && s.r[RS_DX] == 0x1234 && s.iterations == 5);
 }
 
+// The same code and DTLB values must be interpreted differently by the
+// kernel with and without CR0.WP, and by user tasks at the same address.
+// Vary access bits independently of the frame, including invalid or
+// non-direct pages whose host pointer must not be used.
+static void flat_protected(void)
+{
+    const uint8_t program[] = {
+        0x50, 0x5b, 0x46,       // push eax, pop ebx, inc esi
+        0x89,0x5f,0x04,         // mov [edi+4],ebx
+        0x8b,0x57,0x04,         // mov edx,[edi+4]
+        0x49,                   // dec ecx
+        0xe8,0x40,0,0,0         // call pc+15+64
+    };
+    const uint8_t epilogue[] = {
+        0x9c, 0x5a,             // pushfd, pop edx
+        0xc2, 0x80, 0x00        // ret 128
+    };
+    RSBlock b = {0}, end = {0};
+    RSCode out;
+    uint32_t saved_seed = seed;
+    uint8_t stack[4096], data[4096], clean[4096];
+    TestTLB map[64] = {0};
+    for (unsigned path = RS_USER; path <= RS_SUPER_WP; ++path) {
+        unsigned write = path == RS_USER ? 16 : path == RS_SUPER ? 4 : 8;
+        unsigned read = path == RS_USER ? 2 : 1;
+        rs_decode_block(&b, program, sizeof(program), RS_OP32 | RS_AS32);
+        assert(rs_lower_chain(&b, &out, path) && b.plan.path == path && b.plan.count == 7);
+        RSNative run = rs_host_publish(out.words, out.bytes);
+        rs_decode_block(&end, epilogue, sizeof(epilogue), RS_OP32 | RS_AS32);
+        assert(rs_lower_chain(&end, &out, path) && end.plan.count == 3);
+        RSNative ret = rs_host_publish(out.words, out.bytes);
+        assert(run && ret);
+        for (unsigned i = 0; i < 32768; ++i) {
+            memset(clean, 0xcc, sizeof(clean));
+            memcpy(stack, clean, sizeof(stack));
+            memcpy(data, clean, sizeof(data));
+            unsigned frame = next() & ~4095u, offset = 32 + next() % 4000;
+            unsigned top = frame + 3 * 4096;
+            TestTLB *d = &map[frame >> 12 & 63], *s = &map[top >> 12 & 63];
+            *d = (TestTLB){frame | 1, 0, data, 0x300 | read | write};
+            *s = (TestTLB){top | 1, 0, stack, 0x300 | read | write};
+            RSChain x = {0};
+            x.ram = map;
+            x.code = clean;
+            x.pc = next();
+            RSFrame *f = &x.frame;
+            uint32_t value = next(), base = top + 0x800;
+            f->r[RS_AX] = value;
+            f->r[RS_CX] = 2;
+            f->r[RS_SI] = 0x7fffffff;
+            f->r[RS_DI] = frame + offset - 4;
+            f->r[RS_SP] = base;
+            f->carry = next() & 1;
+            f->budget = 97;
+            unsigned want = 3;
+            switch (i & 31) {
+            case 0: d->tag &= ~1u; break;
+            case 1: d->tag ^= 0x10000000; break;
+            case 2: d->flags &= ~0x200u; break;
+            case 3: d->flags = 0x31f & ~write; break;
+            case 4: d->flags = 0x31f & ~read; want = 4; break;
+            case 5: d->flags &= ~0x100u; want = 4; break;
+            case 6: f->r[RS_DI] = frame + 4090; break;
+            case 7: f->r[RS_DI] = frame + 4093; break;
+            case 8: x.code = data + offset + 3; break;
+            case 9: x.code = data + offset - (sizeof(program) - 1); break;
+            case 10: x.code = data + offset + 4; want = 7; break;
+            case 11: x.code = data + offset - sizeof(program); want = 7; break;
+            case 12: s->tag = 0; want = 0; break;
+            case 13: s->flags = 0x31f & ~write; want = 0; break;
+            case 14: s->flags = 0x31f & ~read; want = 1; break;
+            case 15: x.code = stack + 0x7fd; want = 0; break;
+            case 16: d->page = NULL; d->flags = 0; break;
+            default: want = 7; break;
+            }
+            run(&x);
+            RSProgress stop = rs_unpack(f->iterations);
+            assert(stop.count == want && stop.writer == (want == 7 ? 6 : want >= 3 ? 3 : 0));
+            assert(f->r[RS_BX] == (want > 1 ? value : 0) && f->r[RS_DX] == (want == 7 ? value : 0));
+            assert(f->r[RS_SP] == base - ((want == 1 || want == 7) ? 4 : 0));
+            assert(f->r[RS_SI] == 0x7fffffffu + (want >= 3));
+            assert(f->r[RS_CX] == (want == 7 ? 1 : 2));
+            unsigned cycles = 0;
+            for (unsigned j = 0; j < want; ++j) cycles += b.op[j].cycles;
+            assert(f->budget == (int)(97 - cycles));
+            uint32_t word = want == 7 ? x.pc + sizeof(program) : value;
+            if (want) memcpy(clean + 0x7fc, &word, 4);
+            assert(!memcmp(stack, clean, sizeof(clean)));
+            memset(clean + 0x7fc, 0xcc, 4);
+            if (want >= 4) memcpy(clean + offset, &value, 4);
+            assert(!memcmp(data, clean, sizeof(clean)));
+            if (want == 7) {
+                assert(stop.prev && x.prev_sp == base);
+                x.push_flags = next();
+                ret(&x);
+                assert(rs_unpack(f->iterations).count == 3);
+                assert(f->taken == word && f->r[RS_SP] == base + 128);
+                assert(f->r[RS_DX] == x.push_flags && x.prev_sp == base - 4);
+            }
+        }
+    }
+    seed = saved_seed;
+    puts("PM32: 98304 user, supervisor, WP, stack and alias cases OK");
+}
+
 int main(int argc, char **argv)
 {
     unsigned count = 40000;
@@ -426,6 +531,7 @@ int main(int argc, char **argv)
     }
     assert(rs_host_can_compile());
     virtual_dos();
+    flat_protected();
     RSVirtual *vm = hv ? rs_vm_create() : NULL;
     if (hv) {
         assert(rs_vm_attach(vm, true));
