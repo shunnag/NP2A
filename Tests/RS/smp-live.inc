@@ -1,6 +1,6 @@
 /* NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
  * Keep a running 32-bit guest with per-CPU timers, stacks, SSE state
- * and separate MSR banks across save, reset, load and backend changes.
+ * and separate x87 control words and MSR banks across save, reset, load and backend changes.
  */
     mov ecx, ebp
     mov ebx, 1
@@ -14,6 +14,24 @@
     or eax, 0x200
     mov cr4, eax
     movd xmm0, esi
+    /* Use all four rounding directions across the CPU set. Keep
+     * ST(0) = +1.5 live over timer interrupts and snapshot transfers. */
+    fninit
+    mov eax, esi
+    and eax, 3
+    shl eax, 10
+    lea edx, [eax+0x37f]
+    push edx
+    fldcw [esp]
+    pop edx
+    shl eax, 3
+    or eax, 0x1f80
+    push eax
+    ldmxcsr [esp]
+    pop eax
+    push 0x3fc00000
+    fld dword ptr [esp]
+    pop eax
     mov ecx, 0x175
     mov eax, esi
     xor edx, edx
@@ -46,6 +64,26 @@ body:
     sti
     hlt
     cli
+    mov edi, 0xbad00009
+    sub esp, 4
+    stmxcsr [esp]
+    pop eax
+    shr eax, 13
+    mov edx, esi
+    and edx, 3
+    cmp eax, edx
+    jne bad
+    mov edi, 0xbad0000a
+    fld st(0)
+    frndint
+    sub esp, 4
+    fistp dword ptr [esp]
+    pop eax
+    and edx, 1
+    add eax, edx
+    cmp eax, 2
+    jne bad
+    mov edi, 0xbad00008
     cmp [esp], esi
     jne bad
     movd eax, xmm0

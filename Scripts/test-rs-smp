@@ -189,8 +189,10 @@ def state_test(exe, temp, modes, n, frames, multiplier):
     state = temp / "running.np2s"
     clean = boot(exe, temp, modes[0], n, disk, frames, multiplier, action="save", state=state)
     initial = clean[1]
-    require(struct.unpack_from("<I", initial, 0x26000)[0] == SUCCESS and
-            initial[0x4f1:0x4f4] != initial[0x26028:0x2602b], "high-resolution timer failed to restart")
+    code, = struct.unpack_from("<I", initial, 0x26000)
+    cpu, = struct.unpack_from("<I", initial, 0x26024)
+    require(code == SUCCESS, f"Live CPU {cpu} failed at {code:08x}")
+    require(initial[0x4f1:0x4f4] != initial[0x26028:0x2602b], "high-resolution timer failed to restart")
     for damaged in damaged_states(temp, state.read_bytes()):
         rejected = boot(exe, temp, modes[0], n, disk, frames, multiplier, action="reject", state=damaged)
         require(rejected[:2] == clean[:2], f"boot changed after {damaged.name}")

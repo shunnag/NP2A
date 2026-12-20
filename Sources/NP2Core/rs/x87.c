@@ -3,9 +3,22 @@
 // control and directed rounding even on machines where long double = double.
 #include "machine.h"
 #include "runtime.h"
+#include "rs_fpu.h"
 #include <i386c/ia32/instructions/fpu/fp.h>
 
 #if defined(SUPPORT_FPU_SOFTFLOAT3) && defined(USE_FPU)
+
+// SoftFloat keeps a working environment outside the x86 register
+// bank. Rebind on every switch, including AP -> boot CPU. The sticky
+// flags live in FSW. SoftFloat's temporary flags belong to one operation
+// and are cleared by the arithmetic helpers before they start.
+void rs_x87_select(void)
+{
+    static const uint8_t rounding[4] = {
+        softfloat_round_near_even, softfloat_round_min, softfloat_round_max, softfloat_round_minMag
+    };
+    softfloat_roundingMode = rounding[(FPU_CTRLWORD >> 10) & 3];
+}
 
 static inline bool ready(const RSOp *o)
 {
@@ -169,6 +182,7 @@ bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc)
     return true;
 }
 #else
+void rs_x87_select(void) {}
 bool rs_x87(const RSOp *o, uint32_t pc) { return false; }
 bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc) { return false; }
 #endif

@@ -5,6 +5,7 @@
 // target, native frame, guest RAM borrow or partially completed LOCK.
 #include "machine.h"
 #include "rs_mp.h"
+#include "rs_fpu.h"
 #include "parallel.h"
 #include "workers.h"
 #include <io/iocore.h>
@@ -292,6 +293,7 @@ static void restore(unsigned i)
     memcpy(&CPU_STATSAVE, &slot[i].state, offsetof(I386STAT, cpu_type));
     CPU_ADRSMASK = mask;
     i386msr = slot[i].msr;
+    rs_x87_select();
 #if defined(USE_CPU_EIPMASK)
     CPU_EIPMASK = CPU_STATSAVE.cpu_inst_default.op_32 ? UINT32_MAX : UINT16_MAX;
 #endif
