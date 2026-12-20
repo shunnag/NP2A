@@ -164,7 +164,54 @@ static void set(RSFrame *s, unsigned reg, unsigned w, uint32_t value)
     else s->r[reg] = (s->r[reg] & ~rs_mask(w)) | (value & rs_mask(w));
 }
 
-static bool execute(const RSOp *o, RSFrame *s, RSFlags *f, uint32_t *pc, const uint32_t *base)
+static unsigned pushes, pops, calls, returns, predicted, different, stack_guards;
+
+// Independent SS model. The interpreter always reads the return value
+// from memory. A prediction may only change where the run ends.
+static bool stack(const RSOp *o, RSFrame *s, uint32_t *next, RSChain *model)
+{
+    unsigned w = o->width, k = o->kind;
+    bool pop = k == RS_POP || k == RS_RET;
+    uint32_t sp = get(s, RS_SP, w);
+    uint32_t offset = pop ? sp : (sp - w) & rs_mask(w);
+    if (g.path == RS_V86 && offset > 65536 - w) return false;
+    uint32_t linear = model->base[RS_SS] + offset;
+    if (rs_paged_path(g.path)) {
+        if (!translate(&linear, w, !pop, 0)) return false;
+    } else if (linear > RS_LOW_SIZE - 4 ||
+               (!pop && linear >= BASE - 3 && linear < BASE + g.span)) return false;
+    if (k == RS_CALL || k == RS_RET) {
+        model->prev_sp = s->r[RS_SP];
+        model->recorded = 1;
+    }
+    if (pop) {
+        uint32_t v = 0;
+        memcpy(&v, reference + linear, w);
+        if (k == RS_RET) {
+            *next = model->base[RS_CS] + v;
+            returns++;
+        } else {
+            set(s, o->dst, w, v);
+            pops++;
+        }
+        set(s, RS_SP, w, sp + w + (k == RS_RET ? o->imm : 0));
+    } else {
+        uint32_t v;
+        if (k == RS_CALL) {
+            v = *next - model->base[RS_CS];
+            *next += o->imm;
+            calls++;
+        } else {
+            v = o->src == RS_IMM ? o->imm : get(s, o->src, w);
+            pushes++;
+        }
+        memcpy(reference + linear, &v, w);
+        set(s, RS_SP, w, offset);
+    }
+    return true;
+}
+
+static bool execute(const RSOp *o, RSFrame *s, RSFlags *f, uint32_t *pc, RSChain *model)
 {
     unsigned k = o->kind, w = o->width;
     uint32_t next = *pc + o->len;
@@ -179,6 +226,11 @@ static bool execute(const RSOp *o, RSFrame *s, RSFlags *f, uint32_t *pc, const u
         }
         if (take) next += o->imm;
         if (next <= *pc) loops++;
+    } else if (k == RS_PUSH || k == RS_POP || k == RS_CALL || k == RS_RET) {
+        if (!stack(o, s, &next, model)) {
+            stack_guards++;
+            return false;
+        }
     } else if (k != RS_NOP) {
         unsigned sw = rs_src_width(o);
         uint32_t addr = o->disp, data = 0;
@@ -192,7 +244,7 @@ static bool execute(const RSOp *o, RSFrame *s, RSFlags *f, uint32_t *pc, const u
                 limits++;
                 return false;
             }
-            if (g.path < RS_FLAT) addr += base[o->seg];
+            if (g.path < RS_FLAT) addr += model->base[o->seg];
             if (g.path == RS_REAL && store && addr >= BASE - 3 && addr < BASE + g.span) overlaps++;
             bool valid = rs_paged_path(g.path) ? translate(&addr, width, store, w == 1) :
                 addr <= RS_LOW_SIZE - 4 && (!store || ((addr != 0x457 || w != 1) &&
@@ -227,7 +279,7 @@ static bool execute(const RSOp *o, RSFrame *s, RSFlags *f, uint32_t *pc, const u
 }
 
 static const RSOp *scalar(unsigned n, RSFrame *s, RSFlags *f, uint32_t *pc, uint32_t *prev,
-                          const uint32_t *base)
+                          RSChain *model)
 {
     const RSOp *last = NULL;
     for (;;) {
@@ -240,12 +292,16 @@ static const RSOp *scalar(unsigned n, RSFrame *s, RSFlags *f, uint32_t *pc, uint
         for (unsigned i = 0; i < b->plan.count; ++i) {
             const RSOp *o = b->op + i;
             uint32_t p = *pc;
-            if (!execute(o, s, f, pc, base)) {
+            if (!execute(o, s, f, pc, model)) {
                 if (last && !i) split++;
                 return last;
             }
             last = o;
             *prev = p;
+            if (o->kind == RS_RET) {
+                if (*pc != b->return_hint) { different++; return last; }
+                predicted++;
+            }
         }
     }
 }
@@ -293,17 +349,27 @@ static void compare(RSNative run, unsigned n, unsigned graph, unsigned trial)
     s->r[RS_BP] = 0x8504;
     if (g.path < RS_FLAT) setup16(&x, graph, trial);
     else if (g.path != RS_FLAT) setup(&x, graph, trial);
+    if (g.path < RS_FLAT) {
+        static const uint32_t offsets[] = {
+            0x7000, 0x7001, 0x7002, 0x7420, 0x7421, 0x7422, 0x7423, 0x7424,
+            0xffff, 0xfffe, 0, 1, 2, 3, 0x8fff, 0x8458
+        };
+        set(s, RS_SP, 2, trial < 16 ? offsets[trial] : 0x7834);
+    }
     s->r[RS_CX] = (s->r[RS_CX] & 0xffffff00u) | trial;
     s->budget = trial == 0 ? 1 : trial == 1 ? decoded[0].plan.minimum : random32() % 1400 + 1;
     RSFlags f = {random32() & 255, (random32() & 1) << 7};
     x.overflow = f.ov;
     s->carry = f.low & RS_CF;
     s->zero_value = !(f.low & RS_ZF);
+    x.recorded = trial & 1;
+    x.prev_sp = 0xabcd0706;
+    RSChain model = x;
     RSFrame ref = *s;
     RSFlags expected = f;
     uint32_t before = g.low, next = g.low, prev = 0, previous = 0;
     const RSOp *last = NULL;
-    if (entry_ok(s, n)) last = scalar(n, &ref, &expected, &before, &previous, x.base);
+    if (entry_ok(s, n)) last = scalar(n, &ref, &expected, &before, &previous, &model);
     else bypass++;
     if (g.path < RS_FLAT && last) {
         previous -= x.base[RS_CS];
@@ -314,6 +380,7 @@ static void compare(RSNative run, unsigned n, unsigned graph, unsigned trial)
     run(&x);
     const RSOp *got = rs_region_finish(&g, &x, &next, &prev, &f);
     bool same = next == before && previous == prev && ref.budget == s->budget &&
+                model.prev_sp == x.prev_sp && model.recorded == !!x.recorded &&
                 f.low == expected.low && f.ov == expected.ov && !memcmp(ref.r, s->r, sizeof(ref.r)) &&
                 (got == NULL) == (last == NULL) && (!got || !memcmp(got, last, sizeof(*got)));
     if (!same) {
@@ -356,6 +423,38 @@ static uint8_t alu(bool memory)
     if (op < 8) return (op << 3) | (random32() & 2) |
                        ((op == RS_ADC || op == RS_SBB) ? 1 : (random32() & 1));
     return (op == 8 || !memory ? 0x84 : 0x88) | (random32() & 1);
+}
+
+// A small caller and callee. Preserve a flag producer across
+// an SS guard, adjust SP with RET n, and alternate the predicted
+// continuation with a legal but different block. Keep a loop edge
+// through the caller so repeated pushes can reach a page boundary.
+static unsigned procedure(uint8_t *bytes, unsigned *disp, unsigned i)
+{
+    unsigned m = 0;
+    *disp = 2;
+    if (!i) {
+        BYTE(0x40);                // inc (e)ax
+        BYTE(0x50 | (random32() & 7));
+        BYTE(0x6a); BYTE(random32());
+        BYTE(0xe8);
+    } else if (i == 1) {
+        BYTE(0x5b);                // pop (e)bx
+        BYTE(0x66);
+        BYTE(0x11); BYTE(0xda);    // adc edx,ebx
+        BYTE(0xe2);                // loop caller
+        *disp = 1;
+    } else if (i == 2) {
+        BYTE(0x4a); BYTE(0xe9);   // dec (e)dx, jump out
+    } else {
+        BYTE(0x55); BYTE(0x89); BYTE(0xe5); // push bp, mov bp,sp
+        BYTE(0x31); BYTE(0xc3);             // xor bx,ax
+        BYTE(0x5d);                         // pop bp
+        BYTE(0xc2); BYTE(2); BYTE(0);
+        *disp = 0;
+    }
+    for (unsigned j = 0; j < *disp; ++j) BYTE(0);
+    return m;
 }
 
 static unsigned generate(uint8_t *bytes, unsigned *disp)
@@ -540,9 +639,11 @@ int main(int argc, char **argv)
     while (cases < requested) {
         RSPath path = (RSPath)(RS_REAL + (graphs + skipped) % 6);
         uint32_t base = !rs_paged_path(path) ? BASE : path == RS_V86 ? 0x80420 : 0xf0000420;
-        unsigned n = 2 + random32() % (NODES - 1), pc = base;
+        bool call = path < RS_FLAT && random32() % 3 == 0;
+        unsigned n = call ? 4 : 2 + random32() % (NODES - 1), pc = base;
         for (unsigned j = 0; j < n; j++) {
-            size[j] = (path < RS_FLAT ? generate16 : generate)(bytes[j], disp+j);
+            size[j] = call ? procedure(bytes[j], disp+j, j) :
+                      (path < RS_FLAT ? generate16 : generate)(bytes[j], disp+j);
             nodes[j] = decoded+j;
             decoded[j].tag = pc;
             pc += size[j];
@@ -550,6 +651,7 @@ int main(int argc, char **argv)
         for (unsigned j = 0; j < n; ++j) {
             RSBlock *b = decoded+j;
             unsigned dst = random32() % (n+1);
+            if (call) dst = j == 0 ? 3 : j == 1 ? 0 : j == 2 ? n : (random32() & 1) ? 1 : 2;
             uint32_t target = dst == n ? pc : decoded[dst].tag;
             uint32_t delta = target - b->tag - size[j];
             if (disp[j] == 1 && delta + 128 >= 256u) delta = 0u - size[j];
@@ -557,6 +659,7 @@ int main(int argc, char **argv)
             rs_decode_block(b, bytes[j], size[j], path < RS_FLAT ? 0 : RS_OP32 | RS_AS32);
             assert(rs_lower_chain(b, &code, path) && b->plan.count == b->count);
             assert(rs_region_node(b));
+            if (call && j == 3) b->return_hint = target;
         }
         if (!rs_lower_region(nodes, n, &g, &code)) { ++skipped; continue; }
         assert(g.low == base && g.span == pc - base && g.path == path);
@@ -572,6 +675,9 @@ int main(int argc, char **argv)
     assert(skipped < graphs);
     if (cases >= 20000) assert(paged[0] && paged[1] && paged[2] && denied && aliases && changed);
     if (cases >= 20000) assert(segmented[0] && segmented[1] && limits && overlaps);
+    if (cases >= 20000) assert(pushes && pops && calls && returns && different && predicted && stack_guards);
+    printf("Stack pushes=%u pops=%u calls=%u returns=%u matched=%u mismatched=%u guards=%u\n",
+           pushes, pops, calls, returns, predicted, different, stack_guards);
     printf("Segmented frames real=%u V86=%u, limits=%u code overlaps=%u IP wraps=%u\n",
            segmented[0], segmented[1], limits, overlaps, wrapped);
     printf("Paged frames user=%u super=%u WP=%u, denied=%u physical aliases=%u remaps=%u\n",

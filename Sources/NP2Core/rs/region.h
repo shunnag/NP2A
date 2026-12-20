@@ -48,6 +48,7 @@ static inline const RSOp *rs_region_finish(const RSRegion *g, const RSChain *x,
     *prev = g->low + g->offset[id];
     if (g->path < RS_FLAT) *prev -= x->base[RS_CS];
     *pc = *prev + o->len + ((x->last & RS_REGION_TAKEN) ? o->imm : 0);
+    if (o->kind == RS_RET) *pc = x->frame.taken;
     if (g->path < RS_FLAT) *pc &= 0xffff;
     if (x->writer) {
         const RSOp *writer = g->op + x->writer;

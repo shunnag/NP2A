@@ -27,6 +27,7 @@ typedef struct {
     uint8_t original[RS_MAX_BYTES];
     RSOp op[RS_MAX_OPS];
     bool padding; // byte 90h requires a live BIOS hook check at entry
+    uint32_t return_hint; // last observed linear RET target, never trusted by generated code
 } RSBlock;
 
 // The hook windows are defined by _NOP and ia32_bioscall. Block size

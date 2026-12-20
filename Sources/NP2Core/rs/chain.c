@@ -109,7 +109,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     uint32_t prev = pc, flags = CPU_EFLAG & ~(O_FLAG | 255u);
     uint32_t push_mask = flat ? ALL_EFLAG & ~(RF_FLAG | VM_FLAG) : ALL_FLAG;
     unsigned segments = 0, runs = 0;
-    bool saved_sp = false;
+    x.recorded = 0;
     RSBlock *request = NULL;
     for (;;) {
         s->carry = f.low & RS_CF;
@@ -137,7 +137,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         }
         runs++;
         segments |= stop.segments;
-        saved_sp |= stop.prev;
+        if (stop.prev) x.recorded = 1;
         if (stop.cli) flags &= ~I_FLAG;
         if (stop.direction == RS_DF_SET) flags |= D_FLAG;
         if (stop.direction == RS_DF_CLEAR) flags &= ~D_FLAG;
@@ -146,8 +146,10 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         prev = pc + stop.size - o->len;
         pc = (pc + stop.size) & mask;
         if (o->kind == RS_CALL) pc = (pc + o->imm) & mask;
-        if (o->kind == RS_RET || o->kind == RS_INDIRECT) pc = s->taken;
-        else if (o->kind >= RS_JMP) {
+        if (o->kind == RS_RET || o->kind == RS_INDIRECT) {
+            pc = s->taken;
+            if (!flat && o->kind == RS_RET) b->return_hint = CS_BASE + pc;
+        } else if (o->kind >= RS_JMP) {
             uint32_t cmask = o->mode & RS_AS32 ? UINT32_MAX : UINT16_MAX;
             uint32_t cx = s->r[RS_CX] & cmask;
             bool take = o->kind == RS_JMP || (o->kind == RS_JCC && rs_condition(o->cc, f))
@@ -183,7 +185,7 @@ follow:
         unsigned i = (unsigned)__builtin_ctz(segments);
         LOAD_SEGREG(i, x.selector[i]);
     }
-    if (saved_sp) { CPU_PREV_ESP = x.prev_sp; CPU_CLEAR_PREV_ESP(); }
+    if (x.recorded) { CPU_PREV_ESP = x.prev_sp; CPU_CLEAR_PREV_ESP(); }
     CPU_FLAG = (CPU_FLAG & ~(I_FLAG | D_FLAG)) | (flags & (I_FLAG | D_FLAG));
     CPU_FLAGL = (uint8_t)f.low;
     CPU_OV = f.ov;

@@ -71,8 +71,12 @@ void rs_region_build(RSBlock *head)
         const RSBlock *b = g.node[i];
         const RSOp *last = b->op + b->plan.count - 1;
         uint32_t pc = b->tag + b->plan.size;
-        if (last->kind >= RS_JMP) consider(&g, pc + last->imm);
-        if (last->kind != RS_JMP) consider(&g, pc);
+        if (last->kind == RS_RET) consider(&g, b->return_hint);
+        else if (last->kind == RS_CALL) consider(&g, pc + last->imm);
+        else {
+            if (last->kind >= RS_JMP) consider(&g, pc + last->imm);
+            if (last->kind != RS_JMP) consider(&g, pc);
+        }
     }
     if (g.count < 2) return;
     RSCode code;

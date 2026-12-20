@@ -22,6 +22,11 @@ static bool region_branch(const RSOp *o)
     return o->kind >= RS_JMP && o->kind <= RS_JCXZ;
 }
 
+static bool region_stack(const RSOp *o)
+{
+    return o->kind == RS_PUSH || o->kind == RS_POP || o->kind == RS_CALL || o->kind == RS_RET;
+}
+
 bool rs_region_node(const RSBlock *b)
 {
     bool flat = b->plan.path >= RS_FLAT;
@@ -38,6 +43,15 @@ bool rs_region_node(const RSBlock *b)
         if (region_branch(o)) {
             if (i + 1 != b->plan.count || ((o->mode ^ b->mode) & RS_OP32)) return false;
             if (rs_host_condition(o) && (!writer || writer->kind > RS_NEG)) return false;
+        } else if (region_stack(o)) {
+            // Keep 32-bit call frames separate. In particular, an
+            // unrelated prologue would invalidate an entire loop's
+            // fixed EBP/ESP slots. Only ordinary 16-bit near calls,
+            // returns, GPRs and immediates join a region.
+            if (flat || o->width != 2 || rs_memory(o) ||
+                (o->kind == RS_PUSH && o->extra) ||
+                (o->kind == RS_POP && (o->extra || o->dst == RS_SP)) ||
+                (o->kind >= RS_CALL && i + 1 != b->plan.count)) return false;
         } else if (o->kind > RS_NOP && !(o->kind >= RS_SHL && o->kind <= RS_SAR)) {
             return false;
         }
@@ -132,6 +146,23 @@ static void graph_slots(Emit *e, RSRegion *g, unsigned ops, unsigned writes, Sid
     op2(e, 0x8b000000, slot_base, ram, a);
 }
 
+// Ordinary RAM only. Both implicit SS accesses and explicit addresses
+// must exclude the entire verified code window, not just their own node.
+static void graph_low(Emit *e, const RSRegion *g, unsigned offset, unsigned width,
+                      bool write, SideExit *stop)
+{
+    op2(e, 0x6b000000, zr, offset, bound);
+    guard_branch(e, stop, HI);
+    if (!write) return;
+    if (width == 1) {
+        put(e, 0x7100001f | (0x457 << 10) | (offset << 5));
+        guard_branch(e, stop, EQ);
+    }
+    op2(e, 0x4b000000, r, offset, pc_base);
+    put(e, 0x7100001f | ((g->span + 3) << 10) | (r << 5));
+    guard_branch(e, stop, CC);
+}
+
 static unsigned graph_memory(Emit *e, const RSRegion *g, const RSOp *o, SideExit *stop)
 {
     e->relative = 0;
@@ -158,18 +189,56 @@ static unsigned graph_memory(Emit *e, const RSRegion *g, const RSOp *o, SideExit
     } else if (o->base < 8 && o->index == RS_NONE && !o->disp && (o->mode & RS_AS32))
         offset = o->base + 1;
     else address_into(e, o, offset);
-    op2(e, 0x6b000000, zr, offset, bound);
-    guard_branch(e, stop, HI);
-    if (rs_stores(o)) {
-        if (o->width == 1) {
-            put(e, 0x7100001f | (0x457 << 10) | (offset << 5));
-            guard_branch(e, stop, EQ);
-        }
-        op2(e, 0x4b000000, r, offset, pc_base);
-        put(e, 0x7100001f | ((g->span + 3) << 10) | (r << 5));
-        guard_branch(e, stop, CC);
-    }
+    graph_low(e, g, offset, o->width, rs_stores(o), stop);
     return offset;
+}
+
+// Do not change ESP or its exception-restart record until the complete
+// SS access is proven safe. Compute the guest return IP from live CS,
+// since the same physical bytes can have different real-mode offsets.
+static void graph_stack(Emit *e, const RSRegion *g, unsigned id, SideExit *stop)
+{
+    const RSOp *o = &g->op[id];
+    unsigned k = o->kind, w = 2, sp = RS_SP + 1;
+    bool load = k == RS_POP || k == RS_RET;
+    e->relative = 0;
+    add(e, a, sp, load ? 0 : -(int)w);
+    extract(e, a, a, 0, 16, false);
+    unsigned p = a;
+    if (e->path == RS_V86) {
+        page_pointer(e, g->span, stop, RS_SS, w, !load, false);
+        p = ptr;
+    } else {
+        access_reg(e, false, 4, b, frame, GRAPH_SLOT(base) + 4 * RS_SS);
+        op2(e, 0x0b000000, a, a, b);
+        graph_low(e, g, a, w, !load, stop);
+    }
+    if (k == RS_RET || k == RS_CALL) {
+        access_reg(e, true, 4, sp, frame, GRAPH_SLOT(prev_sp));
+        access_reg(e, true, 4, visits, frame, GRAPH_SLOT(recorded)); // nonzero
+    }
+    if (load) {
+        operand(e, false, w, b, p);
+        if (k == RS_RET) {
+            access_reg(e, true, 4, b, frame, SLOT(taken));
+            imm(e, a, w + o->imm);
+            op2(e, 0x0b000000, r, sp, a);
+        } else {
+            write_reg(e, o->dst, w, b);
+            add(e, r, sp, w);
+        }
+    } else {
+        unsigned value = b;
+        if (k == RS_CALL) {
+            imm(e, b, g->low + g->offset[id] + o->len);
+            access_reg(e, false, 4, r, frame, GRAPH_SLOT(base) + 4 * RS_CS);
+            op2(e, 0x4b000000, b, b, r);
+        } else if (o->src == RS_IMM) imm(e, b, o->imm);
+        else value = o->src + 1;
+        operand(e, true, w, value, p);
+        add(e, r, sp, -(int)w);
+    }
+    write_reg(e, RS_SP, w, r);
 }
 
 // A later variable shift can leave OF unchanged when its count
@@ -231,15 +300,17 @@ static void graph_flow(const RSRegion *g, Node nodes[], const RSBlock *const blo
                 f->save[i] = exposed;
                 exposed = false;
             }
-            if (rs_memory(o) && !(o->base == g->base && fixed_address(o))) exposed = true;
+            if (region_stack(o) || (rs_memory(o) && !(o->base == g->base && fixed_address(o))))
+                exposed = true;
         }
         const RSOp *last = g->op + node->first + f->count - 1;
         node->condition = graph_condition(last, node->writer, f->count);
         f->incoming = 0;
         node->yes = node->no = n;
         for (unsigned k = 0; k < n; ++k) {
-            if (region_branch(last) && blocks[k]->tag == node->target) node->yes = k;
-            if (last->kind != RS_JMP && blocks[k]->tag == node->fallthrough) node->no = k;
+            if (last->kind >= RS_CALL && blocks[k]->tag == node->target) node->yes = k;
+            if (last->kind != RS_JMP && last->kind != RS_CALL && last->kind != RS_RET &&
+                blocks[k]->tag == node->fallthrough) node->no = k;
         }
     }
     bool changed;
@@ -279,6 +350,10 @@ static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
     unsigned id = node->first + i;
     const RSOp *o = g->op + id;
     if (region_branch(o)) return;
+    if (region_stack(o)) {
+        graph_stack(e, g, id, stop);
+        return;
+    }
     unsigned location = rs_memory(o) ? graph_memory(e, g, o, stop) : ptr;
     bool save = f->save[i];
     bool outgoing = save && node->writer == i + 1;
@@ -321,7 +396,8 @@ static void graph_edge(Emit *e, Node *node, const RSOp *last, unsigned id, bool 
 {
     if (taken) {
         imm(e, retired, id | RS_REGION_TAKEN);
-        add(e, budget, budget, (int)last->cycles - (int)rs_branch_cost(last));
+        if (last->kind != RS_CALL)
+            add(e, budget, budget, (int)last->cycles - (int)rs_branch_cost(last));
         if (node->yes != next) node->taken = put(e, 0x14000000);
     } else {
         imm(e, retired, id);
@@ -364,7 +440,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         if (size != block->plan.size || !size ||
             block->plan.minimum != clocks - last->cycles + 1) return false;
         node->fallthrough = block->tag + size;
-        node->target = node->fallthrough + last->imm;
+        node->target = last->kind == RS_RET ? block->return_hint : node->fallthrough + last->imm;
         if (high < node->fallthrough) high = node->fallthrough;
     }
     g->span = high - g->low;
@@ -415,7 +491,22 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             offset += g->op[id].len;
         }
         add(e, budget, budget, -(int)cycles);
-        bool taken = last->kind == RS_JMP;
+        if (last->kind == RS_RET) {
+            // b holds the actual, zero-extended PC from SS. Never branch
+            // to a guest-provided host address. Compare its linear form
+            // with the sole prevalidated successor, or leave the graph.
+            imm(e, retired, last_id);
+            if (node->yes < n) {
+                access_reg(e, false, 4, a, frame, GRAPH_SLOT(base) + 4 * RS_CS);
+                op2(e, 0x0b000000, b, b, a);
+                imm(e, a, node->target);
+                op2(e, 0x6b000000, zr, b, a);
+                node->taken = put(e, 0x54000000 | EQ);
+            }
+            node->next = put(e, 0x14000000);
+            continue;
+        }
+        bool taken = last->kind == RS_JMP || last->kind == RS_CALL;
         if (region_branch(last) && !taken) {
             taken = node->yes == j + 1;
             unsigned alternate = graph_test(e, node, last, taken);

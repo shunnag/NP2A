@@ -89,6 +89,7 @@ start:
 body:
     xor si, si
     xor di, di
+    mov word ptr fs:[4], 0
     mov word ptr [si], 2
     mov word ptr es:[di], 7
     mov bx, 0x700
@@ -122,6 +123,8 @@ body:
     .word 0x100 + (entry - body), 0x3200
     cmp ax, 0x2004
     jne fail
+    cmp word ptr fs:[4], 2
+    jne fail
     cmp sp, 0xf800
     jne fail
     mov dword ptr fs:[0], 0x52539821
@@ -133,8 +136,27 @@ fail:
 entry:
     mov dx, [si]
     add dx, es:[di]
-    mov gs:[bx], dx
+    push dx
+    .byte 0xe8                    /* force near 16-bit call */
+    .word store - normal
+normal:
     jmp target
+alternate:
+    inc word ptr fs:[4]
+    jmp target
+store:
+    push bp
+    mov bp, sp
+    cmp cx, 129
+    jne ordinary
+    /* Change the actual near return IP on the guest stack after
+       thousands of returns to normal. Only this iteration diverts. */
+    .byte 0x83, 0x46, 2, (alternate - normal)
+ordinary:
+    mov dx, [bp+4]
+    mov gs:[bx], dx
+    pop bp
+    .byte 0xc2, 2, 0               /* near 16-bit ret 2 */
 target:
     .byte 0x05
 constant:

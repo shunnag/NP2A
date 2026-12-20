@@ -22,7 +22,7 @@ typedef struct {
     const uint8_t *code;
     uint32_t base[6];
     uint16_t selector[6];
-    uint32_t pc, push_flags, prev_sp;
+    uint32_t pc, push_flags, prev_sp, recorded;
     uint32_t hma; // 0x100000 only when both unpaged HMA banks are live RAM
     uint32_t banks; // complete 64 KiB banks between 110000h and F00000h
     const uint32_t *devices;
