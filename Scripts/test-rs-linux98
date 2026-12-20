@@ -19,7 +19,7 @@ require = S["require"]
 
 def check(ram, stats, n, frames, mode, scheduler):
     # The PC-98 text plane contains two bytes per cell. The driver can
-    # scroll past the first 25 rows. A long LOC line may wrap at column 80.
+    # scroll past the first 25 rows.
     raw = ram[0xa0000:0xa2000:2]
     text = "".join(chr(c) if 32 <= c < 127 else " " for c in raw)
     console = "\n".join(text[i:i+80].rstrip() for i in range(0, len(text), 80))
@@ -30,7 +30,8 @@ def check(ram, stats, n, frames, mode, scheduler):
     if n > 1:
         require(stats["ipis"] >= 3*(n-1) and stats["slices"] > n, "No AP activity: " + detail)
     require("NP2A-RS Linux/98 SMP test" in text and f"Linux processors = {n}, CPUID = {n}" in text
-            and "COW x87 XMM MXCSR OK" in text and "RS FPU state lost" not in text
+            and "GDC = 80 x 25" in text and f"Processes = {2*n}, COW x87 XMM MXCSR OK" in text
+            and "RS FPU state lost" not in text
             and f"RS LINUX98 PASS CPUs={n}" in text and "RS LINUX98 FAIL" not in text
             and "Kernel panic" not in text and "Oops:" not in text, "Boot or user test failure: " + detail)
     timers = n if n > 1 else 0

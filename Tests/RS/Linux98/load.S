@@ -10,6 +10,10 @@
     mov ax, 0x18
     mov ds, ax
     mov es, ax
+    /* Linux/98 2.4.7 bootsect.S can take the hi-reso path on a normal
+       machine and pass AX=0x0a10 to INT 18h. setup.S then infers 30
+       rows on a 400-line display. Supply the 80x25 loader geometry. */
+    mov byte ptr [esi+14], 25
     cld
     mov esi, IMAGE
     mov edi, DESTINATION

@@ -114,16 +114,18 @@ static unsigned local_timers(unsigned cpus)
         int j;
         unsigned online;
         if ((i && text[i-1] != '\n') || !match(text+i, "LOC:")) continue;
-        j = i+4;
-        while (j < length && text[j] != '\n') j++;
-        sys(4, 1, text+i, j-i+1);
+        /* Keep all eight counters on one 80-column line. Report zero
+           for the 1-CPU case, where no local APIC is advertised. */
+        out("LOC:");
         for (j = i+4, online = 0; online < cpus; ++online) {
             unsigned ticks = 0;
             while (text[j] == ' ') j++;
             while (text[j] >= '0' && text[j] <= '9')
                 ticks = ticks * 10 + text[j++]-'0';
+            out(" "); number(ticks);
             if (!ticks) break;
         }
+        out("\n");
         return online;
     }
     return 0;
@@ -133,9 +135,14 @@ static int run(void)
 {
     int status, i, length, count = 0;
     unsigned cpus, mask = 0, online;
+    unsigned short size[4] = {0};
     cpu_id(&cpus);
-    out("NP2A-RS Linux/98 SMP test\n");
+    out("\nNP2A-RS Linux/98 SMP test\n");
     if (cpus > 8 || !cpus) return 1;
+    /* TIOCGWINSZ on /dev/console. A PASS hidden below row 25 is useless. */
+    if (sys(54, 1, 0x5413, size)) return 10;
+    out("GDC = "); number(size[1]); out(" x "); number(size[0]); out("\n");
+    if (size[0] != 25 || size[1] != 80) return 11;
     if (call(21, (u32)"none", (u32)"/proc", (u32)"proc", 0, 0)) return 2;
     length = read_proc("/proc/cpuinfo");
     for (i = 0; i < length; ++i)
@@ -154,7 +161,7 @@ static int run(void)
         mask |= status >> 8;
     }
     if (!pages(1, 0)) return 9;
-    out("COW x87 XMM MXCSR OK\n");
+    out("Processes = "); number(count*2); out(", COW x87 XMM MXCSR OK\n");
     online = local_timers(cpus);
     out("CPL3 mask = "); number(mask); out(", timers = "); number(online); out("\n");
     if (mask != (1u << cpus)-1) return 6;
