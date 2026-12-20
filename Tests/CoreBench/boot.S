@@ -270,6 +270,59 @@ again:
     cmp eax, [0x230001]
     jne failed
 #endif
+#elif defined(BANKS)
+    /* Unpaged, 32-bit XMS code and data, bank boundaries and A20.
+       Warm a store with a disjoint target before rewriting its own
+       next instruction. Re-enable A20 after the same code reads the
+       low alias. Compare registers as well as the frame transcript. */
+    mov edi, 0x218000
+    mov dword ptr [edi], 0x00ba1e89  /* mov [esi],ebx / mov edx,imm32 */
+    mov dword ptr [edi+3], 0x41736b21
+    mov dword ptr [edi+7], 0x00c3ea31 /* xor edx,ebp / ret */
+    mov ecx, 128
+    mov esi, 0x110004
+1:  add ebx, 0x11234567
+    call edi
+    cmp [esi], ebx
+    jne failed
+    cmp edx, 0x41736b21
+    jne failed
+    add esi, 0x801
+    loop 1b
+    lea esi, [edi+3]
+    call edi
+    cmp edx, ebx
+    jne failed
+    /* Store and load across both 32 KiB HMA slots and two XMS banks. */
+    mov [0x107fff], ebx
+    mov [0x11fffe], ebx
+    cmp [0x107fff], ebx
+    jne failed
+    cmp [0x11fffe], ebx
+    jne failed
+    mov [0x103400], ebx
+    mov ecx, ebx
+    not ecx
+    mov [0x3400], ecx
+    mov edx, 2
+    mov al, 3
+    out 0xf6, al
+    call read_hma
+    cmp esi, ecx
+    jne failed
+    mov al, 2
+    out 0xf6, al
+    call read_hma
+    cmp esi, ebx
+    jne failed
+    test edx, edx
+    jnz failed
+    jmp 2f
+read_hma:
+    mov esi, [0x103400]
+    dec edx
+    ret
+2:
 #elif defined(SPAN)
     /* Odd address across both page and 32 KiB boundaries, then copy
        both ways between low and extended memory. */

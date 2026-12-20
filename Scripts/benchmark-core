@@ -47,7 +47,8 @@ CASES = {
 # The two additional trap cases require the independent 0025 fix. Both
 # NP2A builds include it. Pristine upstream builds can run CASES alone.
 REARM = {"step-popf": "STEP REARM_TF", "step-iret": "STEP REARM_TF STEP_IRET"}
-NP2A_CASES = {**CASES, **REARM, "poll-dx": "RS_POLL", "v86": "PM PAGING USER"}
+NP2A_CASES = {**CASES, **REARM, "poll-dx": "RS_POLL", "v86": "PM PAGING USER",
+              "pm-banks": "PM BANKS"}
 # The additional disk requires a GRCG and two 16-colour VRAM pages.
 # It can be requested independently of the standard benchmark workloads.
 DIAGNOSTICS = {"cpu-check": "", "video-check": "VIDEO_CHECK"}

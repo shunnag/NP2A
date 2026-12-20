@@ -573,6 +573,63 @@ static void flat_protected(void)
     puts("PM32: 98304 user, supervisor, WP, stack and alias cases OK");
 }
 
+// A block may be entered with A20 on, off, then on again. Exercise
+// both banks, unaligned accesses, device holes, partial writes to code,
+// and a failed access after an earlier flag writer.
+static void flat_hma(void)
+{
+    static uint8_t ram[0x110004], ext[0x160004];
+    const uint8_t program[] = {0x46, 0x8b,0x1f, 0x89,0x07, 0x49, 0x75,0xf8};
+    const uint32_t bases[] = {0, 0x9f000, 0xa0000, 0xff000, 0x100000, 0x108000,
+                              0x110000, 0x120000, 0x130000, 0x140000, 0x150000, 0x160000,
+                              0x200000, 0xfee00000, 0xfffffffc};
+    const uint32_t tags[] = {0x2000, 0x100b12, 0x108013, 0x11002c, 0x137050};
+    uint32_t devices[] = {0, 3, 0, 0, 0};
+    uint32_t count = 0;
+    for (unsigned k = 0; k < sizeof(tags)/sizeof(tags[0]); ++k) {
+        RSBlock block = { .tag = tags[k] };
+        RSCode out;
+        rs_decode_block(&block, program, sizeof(program), RS_OP32 | RS_AS32);
+        assert(rs_lower_chain(&block, &out, RS_FLAT) && block.plan.count == 5);
+        RSNative run = rs_host_publish(out.words, out.bytes);
+        assert(run);
+        for (unsigned i = 0; i < 8; ++i) {
+            devices[3] = (i & 4) ? 0x80000000u : 0;
+            for (unsigned j = 0; j <= sizeof(bases)/sizeof(bases[0]); ++j) {
+                uint32_t base = j == sizeof(bases)/sizeof(bases[0]) ? block.tag : bases[j];
+                for (int d = -1024; d <= 1024; ++d) {
+                    RSChain x = { .ram = ram, .pc = block.tag, .hma = (i & 1) ? 0x100000u : 0u,
+                                  .banks = (i & 2) ? 5 : 0, .devices = devices, .extended = ext };
+                    uint32_t addr = base + d, first = 0x1f32acc1, value = 0x45ab9876;
+                    bool mapped = addr <= 0x9f000-4 ||
+                        ((i & 1) && addr >= 0x100000 && addr <= 0x110000-4) ||
+                        ((i & 2) && addr >= 0x110000 && addr <= 0x160000-4 &&
+                         !devices[(addr - 0x110000) >> 16] && (addr >> 16) == ((addr+3) >> 16));
+                    uint8_t *mem = addr >= 0x110000 ? ext : ram;
+                    bool store = mapped && (addr + 4 <= block.tag || addr >= block.tag + block.size);
+                    unsigned want = store ? 5 : mapped ? 2 : 1;
+                    if (addr <= 0x160000) memcpy(mem + addr, &first, 4);
+                    RSFrame *f = &x.frame;
+                    f->r[RS_DI] = addr;
+                    f->r[RS_AX] = value;
+                    f->budget = 77;
+                    run(&x);
+                    RSProgress stop = rs_unpack(f->iterations);
+                    assert(stop.count == want && stop.writer == (store ? 4 : 1));
+                    assert(f->r[RS_BX] == (mapped ? first : 0) && f->r[RS_SI] == 1);
+                    assert(f->r[RS_CX] == (store ? UINT32_MAX : 0));
+                    unsigned clocks = 0;
+                    for (unsigned n = 0; n < want; ++n) clocks += block.op[n].cycles;
+                    assert(f->budget == 77 - (int)clocks);
+                    if (addr <= 0x160000) assert(!memcmp(mem + addr, store ? &value : &first, 4));
+                    count++;
+                }
+            }
+        }
+    }
+    printf("PM32: %u A20, HMA, XMS, device and code-alias guards OK\n", count);
+}
+
 int main(int argc, char **argv)
 {
     collisions();
@@ -585,6 +642,7 @@ int main(int argc, char **argv)
     assert(rs_host_can_compile());
     virtual_dos();
     flat_protected();
+    flat_hma();
     RSVirtual *vm = hv ? rs_vm_create() : NULL;
     if (hv) {
         assert(rs_vm_attach(vm, true));

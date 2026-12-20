@@ -72,6 +72,7 @@
 | [0063](0063-rs-cmpxchg8b.patch) | RSのCMPXCHG8Bで書き込み前に宛先全域を検査 | Check both pages of an RS compare-exchange before writing |
 | [0064](0064-rs-chain-tlb.patch) | RSの連結ブロックで特権、書き込み保護、データページを照合 | Check privilege and page permissions for linked RS code |
 | [0065](0065-rs-global-pages.patch) | RSでCR3変更時にグローバルページを保持 | Retain global pages across CR3 changes on RS |
+| [0066](0066-rs-flat-banks.patch) | RSでページング前の拡張RAMを、実装容量とMMIOの割り当てに照らして確認 | Validate unpaged extended memory against installed RAM and live MMIO banks |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

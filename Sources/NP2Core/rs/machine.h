@@ -109,6 +109,15 @@ static inline uint8_t *rs_page(uint32_t addr, bool write)
 {
     if (CPU_STAT_PAGING)
         return cpu_rs_page(addr, write ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
+#if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
+    // A protected-mode loader can work in the HMA before paging.
+    // The caller bounds this access and any widening to one 4 KiB
+    // page. The two HMA banks are 32 KiB, never VRAM. Check A20 and
+    // live display overlays on each borrow, just as for a paged HMA.
+    if (addr >= 0x100000 && addr < USE_HIMEM &&
+        (CPU_ADRSMASK & 0x1fffff) == 0x1fffff)
+        return memp_live_operand(addr, 1, write, false);
+#endif
     return cpu_rep_page(addr, write);
 }
 

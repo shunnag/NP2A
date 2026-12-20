@@ -118,6 +118,20 @@ static MEMP_ALIGN_CACHE unsigned int memp_fastmmio_high[MEMP_FASTMMIO_HIGH_COUNT
  * Only a marked block goes through the fixed memfn0 code map. */
 const unsigned int *const memp_hma_map = memp_fastmmio_mid;
 
+#if defined(NP2A_RS)
+const unsigned int * MEMCALL memp_rs_banks(unsigned int *count)
+{
+	_Static_assert(USE_HIMEM == 0x110000 && MEMP_FASTMMIO_MID_SHIFT == 16 &&
+	    MEMP_FASTMMIO_MID_LIMIT == 0x1000000 && MEMP_FASTMMIO_LOW_LIMIT == 0x100000 &&
+	    sizeof(memp_fastmmio_mid[0]) == 4, "review RS bank geometry");
+	*count = 0;
+	if ((CPU_ADRSMASK & 0xffffff) == 0xffffff && CPU_EXTMEMBASE &&
+	    CPU_EXTLIMIT16 > USE_HIMEM && CPU_EXTLIMIT16 <= 0xf00000)
+		*count = (CPU_EXTLIMIT16 - USE_HIMEM) >> MEMP_FASTMMIO_MID_SHIFT;
+	return memp_fastmmio_mid + 1;
+}
+#endif
+
 MEMP_FASTMMIO_INLINE UINT32 memp_fastmmio_block_end(UINT32 address)
 {
 	if (address < MEMP_FASTMMIO_LOW_LIMIT) {

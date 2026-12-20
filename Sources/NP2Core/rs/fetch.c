@@ -20,6 +20,9 @@ static inline const uint8_t *window(uint32_t a)
         return codefetch_cache.host_page + (a & CPU_PAGE_MASK);
     }
     if (a < CPU_MEMREADMAX) return mem + a;
+    // A 32-bit loader or DOS extender can run directly from unpaged
+    // extended memory. Reject all A20 aliases, holes and MMIO windows.
+    if (a >= USE_HIMEM && CPU_STAT_PM) return cpu_rep_page(a, false);
     if (a < 0xf8000 || a >= USE_HIMEM || (a & CPU_ADRSMASK) != a) return NULL;
     if (a < 0x100000) return mem + a + (CPU_ITFBANK ? VRAM_STEP : 0);
     return *memp_hma_map ? mem + a : NULL;

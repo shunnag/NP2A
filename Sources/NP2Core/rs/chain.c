@@ -8,6 +8,7 @@ _Static_assert(CPU_MEMWRITEMAX == RS_LOW_SIZE, "revisit the direct conventional 
 _Static_assert(CPU_SEGREG_NUM == 6, "check the real-mode frame");
 
 extern const void * MEMCALL cpu_rs_data_tlb(void);
+extern const unsigned int * MEMCALL memp_rs_banks(unsigned int *count);
 
 static const void *v86_pages(void)
 {
@@ -66,6 +67,20 @@ bool rs_chain_execute(const RSBlock *b, uint32_t pc, const uint8_t *code)
     RSFlags f = {CPU_FLAGL, CPU_OV};
     x.ram = flat ? flat_pages(path) : path == RS_V86 ? v86_pages() : mem;
     if (!x.ram) return false;
+    if (path == RS_FLAT) {
+        // Never retain a mapping across a device instruction or an A20
+        // change. One live probe per 32 KiB slot covers the whole chain.
+        _Static_assert(USE_HIMEM == 0x110000, "review the HMA size");
+        x.hma = x.banks = 0;
+#if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
+        if ((CPU_ADRSMASK & 0x1fffff) == 0x1fffff &&
+            memp_live_operand(0x100000, 1, 0, 0) == mem + 0x100000 &&
+            memp_live_operand(0x108000, 1, 0, 0) == mem + 0x108000)
+            x.hma = 0x100000;
+        x.devices = memp_rs_banks(&x.banks);
+        x.extended = CPU_EXTMEMBASE;
+#endif
+    }
     if (!flat) {
         memcpy(x.selector, CPU_STATSAVE.cpu_regs.sreg, sizeof(x.selector));
         for (unsigned i = 0; i < 6; ++i) x.base[i] = CPU_STAT_SREGBASE(i);

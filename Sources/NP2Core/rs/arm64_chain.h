@@ -158,8 +158,8 @@ static void page_pointer(Emit *e, const RSBlock *block, SideExit *side,
     }
 }
 
-// The guest offset is in w12. A single unsigned comparison excludes
-// the whole device/banked address space and accesses spanning its edge.
+// The guest offset is in w12. Conventional RAM, HMA and extended RAM
+// are disjoint. Exclude accesses spanning any window's edge.
 // Writes to the BIOS hook and to any portion of this block side-exit
 // before any part of the instruction (including SP changes) commits.
 static void low_pointer(Emit *e, const RSBlock *block, SideExit *side,
@@ -176,18 +176,52 @@ static void low_pointer(Emit *e, const RSBlock *block, SideExit *side,
     unsigned end = bound;
     if (width != 2) { add(e, b, bound, 2 - (int)width); end = b; }
     op2(e, 0x6b000000, zr, a, end);
-    guard_branch(e, side, HI);
+    if (e->path == RS_FLAT) {
+        unsigned low = put(e, 0x54000000 | (HI ^ 1)); // b.ls
+        // Above conventional RAM, address XOR 0x100000 is in [0,64K)
+        // exactly for an HMA address. XOR zero always fails here.
+        access_reg(e, false, 4, b, frame, CHAIN_SLOT(hma));
+        op2(e, 0x4a000000, r, a, b);
+        imm(e, b, 0x10000 - width);
+        op2(e, 0x6b000000, zr, r, b);
+        unsigned hma = put(e, 0x54000000 | (HI ^ 1));
+        // Above HMA use only installed, unmasked 64 KiB banks. Check
+        // the live MMIO count before forming a host pointer. A store
+        // and a load spanning banks must go through the regular bus.
+        put(e, 0x51400000 | (0x110 << 10) | (a << 5) | r); // sub w14,w12,#0x110000
+        extract(e, r, r, 16, 16, false);
+        access_reg(e, false, 4, b, frame, CHAIN_SLOT(banks));
+        op2(e, 0x6b000000, zr, r, b);
+        guard_branch(e, side, CS);
+        access_reg(e, false, 8, ptr, frame, CHAIN_SLOT(devices));
+        op2(e, 0x8b000800, ptr, ptr, r);
+        access_reg(e, false, 4, b, ptr, 0);
+        op2(e, 0x6b000000, zr, b, zr);
+        guard_branch(e, side, NE);
+        if (width != 1) {
+            extract(e, r, a, 0, 16, false);
+            imm(e, b, 0x10000 - width);
+            op2(e, 0x6b000000, zr, r, b);
+            guard_branch(e, side, HI);
+        }
+        access_reg(e, false, 8, ptr, frame, CHAIN_SLOT(extended));
+        unsigned high = put(e, 0x14000000);
+        bind(e, hma, e->n);
+        bind(e, low, e->n);
+        put(e, 0xaa0003e0 | (ram << 16) | ptr);
+        bind(e, high, e->n);
+    } else guard_branch(e, side, HI);
     if (write && width == 1) {
         put(e, 0x7100001f | (0x457 << 10) | (a << 5));
         guard_branch(e, side, EQ);
     }
-    if (write && block->tag < RS_LOW_SIZE) {
+    if (write && (e->path == RS_FLAT || block->tag < RS_LOW_SIZE)) {
         op2(e, 0x4b000000, r, a, pc_base);
         add(e, r, r, width - 1);
         put(e, 0x7100001f | ((block->size + width - 1) << 10) | (r << 5));
         guard_branch(e, side, CC);
     }
-    op2(e, 0x8b000000, ptr, ram, a);
+    op2(e, 0x8b000000, ptr, e->path == RS_FLAT ? ptr : ram, a);
 }
 
 static void assign_segment(Emit *e, RSProgress *out, unsigned seg, unsigned value)
@@ -310,7 +344,7 @@ bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
         if (path == RS_REAL) imm(e, bound, RS_LOW_SIZE - 2);
         if (path == RS_FLAT) imm(e, bound, RS_LOW_SIZE - 4096 - 2);
         if (flow.alias && rs_paged_path(path)) access_reg(e, false, 8, pc_base, frame, CHAIN_SLOT(code));
-        else if (flow.alias && block->tag < RS_LOW_SIZE) imm(e, pc_base, block->tag);
+        else if (flow.alias && (path == RS_FLAT || block->tag < RS_LOW_SIZE)) imm(e, pc_base, block->tag);
     }
     mov(e, lhs, zr);
     mov(e, rhs, zr);
