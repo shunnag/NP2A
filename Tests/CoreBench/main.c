@@ -17,6 +17,7 @@ void probe_ia32_simd(int samples);
 void probe_ia32_strings(int samples);
 void probe_ia32_exits(int samples);
 void probe_ia32_irq(int samples);
+void probe_ia32_rates(void);
 void probe_ia32_far(int samples);
 void probe_ia32_flat(int samples);
 void probe_ia32_links(int samples);
@@ -331,6 +332,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	if (ia32 && !strcmp(mode, "rates")) {
+		probe_ia32_rates();
+		api->terminate();
+		return 0;
+	}
 	if (ia32 && (!strcmp(mode, "hot") || !strcmp(mode, "x87") ||
 	             !strcmp(mode, "simd") || !strcmp(mode, "strings") || !strcmp(mode, "exits") ||
 	             !strcmp(mode, "flat") || !strcmp(mode, "irqflags") ||

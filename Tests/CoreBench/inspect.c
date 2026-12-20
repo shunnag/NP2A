@@ -11,6 +11,7 @@
 #include <cpucore.h>
 #include <pccore.h>
 #include <sound/sound.h>
+#include <sound/beep.h>
 #include "np2a_port.h"
 #include <io/iocore.h>
 #include <vram/vram.h>
@@ -25,6 +26,9 @@
 #if defined(CPUCORE_IA32)
 #include <ia32/cpu.h>
 #include <ia32/instructions/string_inst.h>
+#include <cbus/mpu98ii.h>
+#include <cbus/smpu98.h>
+#include <cbus/pc9861k.h>
 #include <nevent.h>
 #define probe probe_ia32
 
@@ -1675,6 +1679,95 @@ __attribute__((visibility("default"))) void probe_ia32_irq(int samples)
 	if (CPU_EIP < 2 || CPU_EIP > 33 || CPU_REMCLOCK > 0 || !(CPU_FLAG & I_FLAG)) _Exit(1);
 #endif
 	CPU_STATSAVE = saved;
+}
+
+/* Run interleaved 1, 166, 1000 and 6000 ms device timers, beginning
+ * part way through a scheduler slice and across a CPU_CLOCK wrap.
+ * The two longer durations match the PC-98 ATAPI tray-change timeouts. */
+static UINT64 probe_elapsed, probe_expired[4];
+
+static void probe_timeout(NEVENTITEM item)
+{
+	int id = (int)(item - g_nevent.item) - NEVENT_MUSICGEN;
+	if (id < 0 || id > 3 || probe_expired[id] || !(item->flag & NEVENT_SETEVENT)) _Exit(1);
+	probe_expired[id] = probe_elapsed - 131;
+}
+
+static void probe_timeouts(void)
+{
+	nevent_allreset();
+	CPU_CLOCK = 0xfffff000U;
+	CPU_BASECLOCK = NEVENT_MAXCLOCK;
+	CPU_REMCLOCK = NEVENT_MAXCLOCK - 131;
+	static const int delays[] = {1, 166, 1000, 6000};
+	for (int i = 3; i >= 0; --i)
+		nevent_setbyms((NEVENTID)(NEVENT_MUSICGEN + i), delays[i], probe_timeout, NEVENT_ABSOLUTE);
+	for (int i = 0; g_nevent.readyevents && i < 20000; ++i) {
+		if (CPU_BASECLOCK <= 0) break;
+		probe_elapsed += CPU_BASECLOCK;
+		CPU_REMCLOCK = 0;
+		nevent_progress();
+	}
+	for (int i = 0; i < 4; ++i) printf(" %llu", (unsigned long long)probe_expired[i]);
+}
+
+// Read the real device dividers after boot, without starting output to
+// a MIDI or serial endpoint. The status read opens the emulated board.
+__attribute__((visibility("default"))) void probe_ia32_rates(void)
+{
+	printf("%u %u %u %u %u %u", pccore.baseclock, pccore.multiple, pccore.realclock,
+	       soundcfg.rate, soundcfg.hzbase, soundcfg.clockbase);
+	// Cross the 32-bit board clock wrap with one speaker edge at 1 ms
+	// and one buffer transfer at 10 ms. Check the clock actually consumed.
+	UINT32 start = 0xfffff000U;
+	CPU_BASECLOCK = CPU_REMCLOCK = 0;
+	CPU_CLOCK = soundcfg.lastclock = start;
+	beep_eventinit();
+	g_beep.buz = 1;
+	CPU_CLOCK += pccore.realclock / 1000;
+	beep_lheventset(1);
+	printf(" %u", g_beep.events == 1 ? g_beep.event[0].clock : 0);
+	CPU_CLOCK = start + pccore.realclock / 100;
+	sound_sync();
+	printf(" %u", (UINT32)(soundcfg.lastclock - start));
+	mpu98.enable = 1;
+	mpu98.flag2 = smpu98.flag2 = 0;
+	mpu98.tempo = smpu98.tempo = 100;
+	mpu98.reltempo = smpu98.reltempo = 64;
+	mpu98.inttimebase = smpu98.inttimebase = 5;
+	mpu98ii_changeclock();
+	smpu98_changeclock();
+	printf(" %d %d %u %u", mpu98.stepclock, smpu98.stepclock, mpu98.xferclock, smpu98.xferclock);
+	np2cfg.pc9861sw[0] = 0xe7;
+	pc9861k.en = 1;
+	pc9861k_bind();
+	(void)iocore_inp8(0xb0);
+	printf(" %u %d", pc9861k.ch1.speed, pc9861k.ch1.clk);
+	_NEVENTITEM event = {.flag = NEVENT_SETEVENT};
+	pit.ch[2].flag = 0;
+	rs232cfifo.vfast = 0x81;
+	g_nevent.item[NEVENT_RS232C].clock = 0;
+	rs232ctimer(&event);
+	printf(" %d", g_nevent.item[NEVENT_RS232C].clock);
+	CPU_STAT_PM = CPU_STAT_VM86 = CPU_STAT_PAGING = 0;
+	CPU_CS = 0x6000;
+	segdesc_init(CPU_CS_INDEX, CPU_CS, &CPU_CS_DESC);
+	set_code_sizes(0, 0);
+	CPU_EIP = 0;
+	CPU_BASECLOCK = CPU_REMCLOCK = NEVENT_MAXCLOCK;
+	CPU_MSR_TSC = (UINT64)1 << 40;
+	np2cfg.consttsc = 1;
+	mem[0x60000] = 0x0f;
+	mem[0x60001] = 0x31;
+	exec_1step();
+	printf(" %llu", (unsigned long long)(CPU_MSR_TSC - (((UINT64)CPU_EDX << 32) | CPU_EAX)));
+	probe_timeouts();
+	// Change the multiplier through the guest port with a long timer live.
+	nevent_setbyms(NEVENT_CDWAIT, 6000, NULL, NEVENT_ABSOLUTE);
+	iocore_out8(0x7ed, 20);
+	for (const char *p = "changeclockmul"; *p; ++p) iocore_out8(0x7ef, *p);
+	printf(" %u %d", pccore.multiple, g_nevent.item[NEVENT_CDWAIT].clock);
+	putchar('\n');
 }
 
 /* A far call, a tail jump to a third CS and a far return. Exercise
