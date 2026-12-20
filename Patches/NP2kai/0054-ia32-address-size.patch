@@ -1,0 +1,176 @@
+Subject: ia32: wrap table and bit offsets to the address size
+Upstream-Status: candidate
+
+What: Truncate XLAT and register-indexed memory BT, BTS, BTR, BTC after
+adding the offset in 16-bit address mode. Use unsigned bit masks. Keep
+32-bit addresses and immediate bit forms independent.
+
+Why: The final addition could reach memory in the next or previous 64 KiB
+window. Non-faulting 386EX records include both directions and both
+operand sizes. A dword operand does not imply a 32-bit address.
+
+--- a/i386c/ia32/instructions/bit_byte.c
++++ b/i386c/ia32/instructions/bit_byte.c
+@@ -34,9 +34,16 @@
+ #define	BIT_MAKEBIT16(v)	(1 << BIT_INDEX16(v))
+ 
+ #define	BIT_OFFSET32(v)		(4 * (((SINT32)(v)) >> 5))
+ #define	BIT_INDEX32(v)		((v) & 0x1f)
+-#define	BIT_MAKEBIT32(v)	(1 << BIT_INDEX32(v))
++#define	BIT_MAKEBIT32(v)	(1U << BIT_INDEX32(v))
++
++static UINT32
++bit_string_address(UINT32 offset, SINT32 delta)
++{
++	offset += (UINT32)delta;
++	return CPU_INST_AS32 ? offset : (UINT16)offset;
++}
+ 
+ 
+ /*
+  * BT
+@@ -52,9 +59,9 @@
+ 		dst = *(CPU_REG16_B20(op));
+ 	} else {
+ 		CPU_WORKCLOCK(7);
+ 		madr = calc_ea_dst(op);
+-		madr += BIT_OFFSET16(src);
++		madr = bit_string_address(madr, BIT_OFFSET16(src));
+ 		dst = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
+ 	}
+ 	CPU_FLAGL &= ~C_FLAG;
+ 	CPU_FLAGL |= (dst >> BIT_INDEX16(src)) & 1;
+@@ -71,9 +78,9 @@
+ 		dst = *(CPU_REG32_B20(op));
+ 	} else {
+ 		CPU_WORKCLOCK(7);
+ 		madr = calc_ea_dst(op);
+-		madr += BIT_OFFSET32(src);
++		madr = bit_string_address(madr, BIT_OFFSET32(src));
+ 		dst = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+ 	}
+ 	CPU_FLAGL &= ~C_FLAG;
+ 	CPU_FLAGL |= (dst >> BIT_INDEX32(src)) & 1;
+@@ -142,9 +149,9 @@
+ 		}
+ 	} else {
+ 		CPU_WORKCLOCK(7);
+ 		madr = calc_ea_dst(op);
+-		madr += BIT_OFFSET16(src);
++		madr = bit_string_address(madr, BIT_OFFSET16(src));
+ 		dst = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
+ 		if (dst & bit) {
+ 			CPU_FLAGL |= C_FLAG;
+ 		} else {
+@@ -177,9 +184,9 @@
+ 		}
+ 	} else {
+ 		CPU_WORKCLOCK(7);
+ 		madr = calc_ea_dst(op);
+-		madr += BIT_OFFSET32(src);
++		madr = bit_string_address(madr, BIT_OFFSET32(src));
+ 		dst = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+ 		if (dst & bit) {
+ 			CPU_FLAGL |= C_FLAG;
+ 		} else {
+@@ -287,9 +294,9 @@
+ 		}
+ 	} else {
+ 		CPU_WORKCLOCK(7);
+ 		madr = calc_ea_dst(op);
+-		madr += BIT_OFFSET16(src);
++		madr = bit_string_address(madr, BIT_OFFSET16(src));
+ 		dst = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
+ 		if (dst & bit) {
+ 			CPU_FLAGL |= C_FLAG;
+ 		} else {
+@@ -322,9 +329,9 @@
+ 		}
+ 	} else {
+ 		CPU_WORKCLOCK(7);
+ 		madr = calc_ea_dst(op);
+-		madr += BIT_OFFSET32(src);
++		madr = bit_string_address(madr, BIT_OFFSET32(src));
+ 		dst = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+ 		if (dst & bit) {
+ 			CPU_FLAGL |= C_FLAG;
+ 		} else {
+@@ -432,9 +439,9 @@
+ 		*out = (UINT16)res;
+ 	} else {
+ 		CPU_WORKCLOCK(7);
+ 		madr = calc_ea_dst(op);
+-		madr += BIT_OFFSET16(src);
++		madr = bit_string_address(madr, BIT_OFFSET16(src));
+ 		dst = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
+ 		if (dst & bit) {
+ 			CPU_FLAGL |= C_FLAG;
+ 		} else {
+@@ -467,9 +474,9 @@
+ 		*out = res;
+ 	} else {
+ 		CPU_WORKCLOCK(7);
+ 		madr = calc_ea_dst(op);
+-		madr += BIT_OFFSET32(src);
++		madr = bit_string_address(madr, BIT_OFFSET32(src));
+ 		dst = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+ 		if (dst & bit) {
+ 			CPU_FLAGL |= C_FLAG;
+ 		} else {
+@@ -568,9 +575,9 @@
+ 		/* dest reg is undefined */
+ 	} else {
+ 		CPU_FLAGL &= ~Z_FLAG;
+ 		for (bit = 0; bit < 15; bit++) {
+-			if (src & (1 << bit))
++			if (src & (1U << bit))
+ 				break;
+ 		}
+ 		*out = (UINT16)bit;
+ 	}
+@@ -589,9 +596,9 @@
+ 		/* dest reg is undefined */
+ 	} else {
+ 		CPU_FLAGL &= ~Z_FLAG;
+ 		for (bit = 0; bit < 31; bit++) {
+-			if (src & (1 << bit))
++			if (src & (1U << bit))
+ 				break;
+ 		}
+ 		*out = (UINT32)bit;
+ 	}
+@@ -613,9 +620,9 @@
+ 		/* dest reg is undefined */
+ 	} else {
+ 		CPU_FLAGL &= ~Z_FLAG;
+ 		for (bit = 15; bit > 0; bit--) {
+-			if (src & (1 << bit))
++			if (src & (1U << bit))
+ 				break;
+ 		}
+ 		*out = (UINT16)bit;
+ 	}
+@@ -634,9 +641,9 @@
+ 		/* dest reg is undefined */
+ 	} else {
+ 		CPU_FLAGL &= ~Z_FLAG;
+ 		for (bit = 31; bit > 0; bit--) {
+-			if (src & (1 << bit))
++			if (src & (1U << bit))
+ 				break;
+ 		}
+ 		*out = (UINT32)bit;
+ 	}
+--- a/i386c/ia32/instructions/misc_inst.c
++++ b/i386c/ia32/instructions/misc_inst.c
+@@ -119,9 +119,9 @@
+ 
+ 	CPU_WORKCLOCK(5);
+ 	CPU_INST_SEGREG_INDEX = DS_FIX;
+ 	if (!CPU_INST_AS32) {
+-		CPU_AL = cpu_vmemoryread(CPU_INST_SEGREG_INDEX, CPU_BX + CPU_AL);
++		CPU_AL = cpu_vmemoryread(CPU_INST_SEGREG_INDEX, (UINT16)(CPU_BX + CPU_AL));
+ 	} else {
+ 		CPU_AL = cpu_vmemoryread(CPU_INST_SEGREG_INDEX, CPU_EBX + CPU_AL);
+ 	}
+ }

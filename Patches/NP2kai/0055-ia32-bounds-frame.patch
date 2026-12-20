@@ -1,0 +1,64 @@
+Subject: ia32: signed bounds and 16-bit stack frame chains
+Upstream-Status: candidate
+
+What: Compare both limits of BOUND as signed words/dwords. When ENTER
+walks a 16-bit stack, keep its intermediate BP within that address size.
+
+Why: Crossing zero rejected valid array indices. Nested frames near BP=0
+read the wrong segment offset on underflow. Both discrepancies appear in
+recordings of non-faulting 386EX instructions.
+
+--- a/i386c/ia32/instructions/ctrl_trans.c
++++ b/i386c/ia32/instructions/ctrl_trans.c
+@@ -1558,11 +1558,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		reg = *(CPU_REG16_B53(op));
+ 		madr = calc_ea_dst(op);
+-		if (reg >= cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr) &&
+-		    reg <= cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 2)) {
+-				return;
++		if ((SINT16)reg >= (SINT16)cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr) &&
++		    (SINT16)reg <= (SINT16)cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 2)) {
++			return;
+ 		}
+ 		EXCEPTION(BR_EXCEPTION, 0);
+ 		return;
+ 	}
+@@ -1579,11 +1579,11 @@
+ 	GET_MODRM_PCBYTE(op);
+ 	if (op < 0xc0) {
+ 		reg = *(CPU_REG32_B53(op));
+ 		madr = calc_ea_dst(op);
+-		if (reg >= cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr) &&
+-		    reg <= cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr + 4)) {
+-				return;
++		if ((SINT32)reg >= (SINT32)cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr) &&
++		    (SINT32)reg <= (SINT32)cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr + 4)) {
++			return;
+ 		}
+ 		EXCEPTION(BR_EXCEPTION, 0);
+ 		return;
+ 	}
+@@ -1633,9 +1633,9 @@
+ 			if (!CPU_STAT_SS32) {
+ 				bp = CPU_BP;
+ 				new_bp = CPU_SP;
+ 				while (level--) {
+-					bp -= 2;
++					bp = (UINT16)(bp - 2);
+ 					CPU_SP -= 2;
+ 					val = cpu_vmemoryread_w(CPU_SS_INDEX, bp);
+ 					cpu_vmemorywrite_w(CPU_SS_INDEX, CPU_SP, (UINT16)val);
+ 				}
+@@ -1712,9 +1712,9 @@
+ 			} else {
+ 				bp = CPU_BP;
+ 				new_bp = CPU_ESP;
+ 				while (level--) {
+-					bp -= 4;
++					bp = (UINT16)(bp - 4);
+ 					CPU_SP -= 4;
+ 					val = cpu_vmemoryread_d(CPU_SS_INDEX, bp);
+ 					cpu_vmemorywrite_d(CPU_SS_INDEX, CPU_SP, val);
+ 				}
