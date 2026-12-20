@@ -51,9 +51,9 @@ size_t rs_mp_table(uint8_t *dest, uint32_t base, unsigned count, uint32_t featur
         dword(p + 4, RS_MODEL_SIGNATURE);
         dword(p + 8, features);
     }
-    // ISA denotes the 16 legacy IRQ numbers, not a claim of AT I/O ports.
+    // Linux/98 MP_BUS_NEC98 selects the PC-98 IRQ wiring, including IRQ7.
     p[0] = 1;
-    memcpy(p + 2, "ISA   ", 6);
+    memcpy(p + 2, "NEC98 ", 6);
     p += 8;
     p[0] = 2;
     p[1] = RS_IO_ID;

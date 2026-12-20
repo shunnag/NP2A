@@ -50,7 +50,7 @@ static void table(unsigned n)
             ++cpus;
             p += 12;
             break;
-        case 1: assert(!p[1] && !memcmp(p + 2, "ISA   ", 6)); break;
+        case 1: assert(!p[1] && !memcmp(p + 2, "NEC98 ", 6)); break;
         case 2: assert(p[1] == RS_IO_ID && read32(p + 4) == RS_IOAPIC_BASE); break;
         case 3:
             assert(p[5] == p[7] && p[6] == RS_IO_ID && p[7] < 16);

@@ -41,6 +41,8 @@ def check_mp(ram, n):
         entry = struct.unpack_from("<BBBBII", table, 44 + i*20)
         require(entry[:5] == (0, i, 0x14, 1 if i else 3, 0x306d4) and entry[5] & 0x200,
                 f"bad processor entry {entry}")
+    offset = 44 + n * 20
+    require(table[offset:offset+8] == b"\x01\x00NEC98 ", "expected PC-98 MP bus")
     require(not any(ram[ROM+16+length:ROM+512]), "unexpected MP tail")
 
 
