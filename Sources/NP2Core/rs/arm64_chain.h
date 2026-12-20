@@ -9,7 +9,17 @@ typedef struct {
     uint32_t progress;
 } SideExit;
 
-static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path)
+// A variable shift may keep every flag (zero count) or the
+// reference's undefined OF (>1). It can be a block's first writer.
+// After an earlier writer, accept it only if the next instruction
+// unconditionally replaces the full flags before any possible exit.
+static bool replaces_flags(const RSOp *next)
+{
+    return next && !rs_memory(next) &&
+           (next->kind <= RS_TEST || next->kind == RS_NEG);
+}
+
+static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path, const RSOp *next)
 {
     unsigned k = o->kind;
     bool flat = path >= RS_FLAT;
@@ -19,6 +29,7 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path)
         if (k == RS_CMOV || k == RS_SET) return o->cc >= 2 && o->cc <= 7;
         return true;
     }
+    if (rs_variable_shift(o)) return !prior->writer || replaces_flags(next);
     if (rs_is_shift(k))
         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
                o->src == RS_IMM && (o->imm == 1 || (flat && !prior->writer && o->imm));
@@ -57,7 +68,7 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
     for (unsigned i = 0; i < block->count; ++i) {
         const RSOp *o = block->op + i;
         unsigned k = o->kind;
-        if (!chain_supported(o, &pos, path)) break;
+        if (!chain_supported(o, &pos, path, i + 1 < block->count ? o + 1 : NULL)) break;
         // These forms require a live privilege guard before entry.
         if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS)))
             flow->requires_if = true;
@@ -90,7 +101,9 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
         if (o->kind >= RS_JMP) continue; // resolved after materializing flags on exit
         if (flow->save[i] && (o->kind == RS_INC || o->kind == RS_DEC)) live |= NEED_C;
         flow->need[i] = live & rs_sets(o);
-        live = rs_uses(o) | (live & ~rs_sets(o));
+        // A masked zero count forwards the old C and Z.
+        if (!rs_variable_shift(o)) live &= ~rs_sets(o);
+        live |= rs_uses(o);
     }
     flow->incoming = live;
 }
@@ -375,12 +388,13 @@ bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
     mov(e, rhs, zr);
     mov(e, a, zr);
     RSProgress pos = {0};
-    unsigned clocks = 0;
+    unsigned clocks = 0, extra = 0;
     for (unsigned i = 0; i < flow.count; ++i) {
         const RSOp *o = block->op + i;
         side[i] = (SideExit){.cycles = clocks, .progress = rs_pack(pos)};
         chain_op(e, block, i, &flow, &side[i], &pos);
         clocks += o->cycles;
+        if (rs_variable_shift(o)) extra += 31;
     }
     const RSOp *last = &block->op[pos.count - 1];
     add(e, budget, budget, -(int)clocks);
@@ -403,7 +417,7 @@ bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
     }
     if (e->failed) return false;
     block->plan = (RSPlan){.path = path, .count = pos.count, .size = pos.size,
-                           .minimum = clocks - last->cycles + 1, .requires_if = flow.requires_if};
+                           .minimum = clocks + extra - last->cycles + 1, .requires_if = flow.requires_if};
     out->bytes = 4 * e->n;
     return true;
 }

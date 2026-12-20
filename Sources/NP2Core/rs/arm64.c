@@ -211,6 +211,33 @@ static unsigned shift(Emit *e, const RSOp *o, unsigned x, unsigned need)
     return r;
 }
 
+// x86 and Arm both mask the shift to five bits. Charge just that
+// amount, even for shifts larger than an 8- or 16-bit destination.
+// CL == 0 keeps all prior flags. The operands saved before this point
+// also cover a shift of CL itself, or a side exit at the next load.
+static unsigned variable_shift(Emit *e, const RSOp *o, unsigned x, unsigned y, unsigned need)
+{
+    unsigned bits = o->width * 8;
+    bool left = o->kind == RS_SHL || o->kind == RS_SAL;
+    bool sign = o->kind == RS_SAR;
+    uint32_t op = left ? 0x1ac02000 : sign ? 0x1ac02800 : 0x1ac02400; // LSLV, ASRV, LSRV
+    if (sign && bits < 32) extract(e, x, x, 0, bits, true);
+    extract(e, b, y, 0, 5, false);
+    op2(e, 0x4b000000, budget, budget, b);
+    op2(e, op, r, x, b);
+    if (need & (NEED_C | NEED_Z)) {
+        unsigned skip = put(e, 0x34000000 | b); // cbz
+        if (need & NEED_C) {
+            add(e, b, b, -1);
+            op2(e, op, b, x, b);
+            extract(e, carry, b, left ? bits - 1 : 0, 1, false);
+        }
+        if (need & NEED_Z) extract(e, zero, r, 0, bits, false);
+        bind(e, skip, e->n);
+    }
+    return r;
+}
+
 static unsigned arithmetic(Emit *e, const RSOp *o, unsigned x, unsigned y, unsigned need)
 {
     unsigned k = o->kind;
@@ -311,7 +338,10 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
         if (need & NEED_C) mov(e, carry, zr);
         break;
     default:
-        value = rs_is_shift(k) ? shift(e, o, x, need) : arithmetic(e, o, x, y, need);
+        if (rs_variable_shift(o)) {
+            value = variable_shift(e, o, x, y, need);
+            need &= ~NEED_Z;
+        } else value = rs_is_shift(k) ? shift(e, o, x, need) : arithmetic(e, o, x, y, need);
         break;
     }
     if (need & NEED_NZCV) signed_flags(e, k, w, x, y);

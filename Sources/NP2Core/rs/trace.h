@@ -76,7 +76,7 @@ static inline RSFlags rs_exit_flags(const RSBlock *b, const RSFrame *s, RSFlags 
     if (writer) {
         const RSOp *op = b->op + writer - 1;
         if (rs_is_shift(op->kind)) {
-            rs_shift(op, s->lhs, op->imm, &f);
+            rs_shift(op, s->lhs, op->src == RS_CX ? s->rhs : op->imm, &f);
             return f;
         }
         if (op->kind == RS_ADC || op->kind == RS_SBB) f.low = s->carry_in;

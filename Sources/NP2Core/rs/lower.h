@@ -20,13 +20,18 @@ static inline unsigned rs_uses(const RSOp *o)
     }
 }
 
+static inline bool rs_variable_shift(const RSOp *o)
+{
+    return o->kind >= RS_SHL && o->kind <= RS_SAR && o->src == RS_CX;
+}
+
 static inline unsigned rs_sets(const RSOp *o)
 {
     unsigned k = o->kind;
     if (k == RS_INC || k == RS_DEC) return NEED_Z;
     if (k == RS_IMUL) return NEED_C;
     if (k <= RS_NEG) return NEED_C | NEED_Z;
-    if (rs_is_shift(k) && o->imm) return k < RS_SHL ? NEED_C : NEED_C | NEED_Z;
+    if (rs_is_shift(k) && (o->imm || rs_variable_shift(o))) return k < RS_SHL ? NEED_C : NEED_C | NEED_Z;
     return 0;
 }
 

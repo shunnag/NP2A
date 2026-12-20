@@ -701,6 +701,70 @@ static void flat_hma(void)
     printf("PM32: %u A20, HMA, XMS, device and code-alias guards OK\n", count);
 }
 
+// Cross the zero-count path with carry/zero consumers, high bytes,
+// self-shifts, an incoming writer, and a rejected following data read.
+static void count_shifts(void)
+{
+    uint32_t saved_seed = seed;
+    unsigned cases = 0;
+    for (unsigned w = 1; w <= 4; w *= 2)
+    for (unsigned group = 4; group < 8; ++group)
+    for (unsigned dst = 0; dst < 8; ++dst)
+    for (unsigned prior = 0; prior < 2; ++prior) {
+        uint8_t bytes[24] = {0x39,0xd0}; // cmp eax,edx
+        unsigned n = prior ? 2 : 0;
+        if (w == 2) bytes[n++] = 0x66;
+        bytes[n++] = w == 1 ? 0xd2 : 0xd3;
+        bytes[n++] = 0xc0 | (group << 3) | dst;
+        if (prior) {
+            bytes[n++] = 0x83; bytes[n++] = 0xd7; bytes[n++] = 0; // adc edi,0
+        } else {
+            const uint8_t tail[] = {
+                0x0f,0x92,0xc3, 0x0f,0x94,0xc7, // setb bl, sete bh
+                0x8b,0x3d,0,0,0x0a,0            // mov edi,[a0000h] (guard)
+            };
+            memcpy(bytes+n, tail, sizeof(tail));
+            n += sizeof(tail);
+        }
+        RSBlock b = {0};
+        RSCode out;
+        rs_decode_block(&b, bytes, n, RS_OP32 | RS_AS32);
+        assert(rs_lower_chain(&b, &out, RS_FLAT) && b.plan.count == b.count);
+        RSNative run = rs_host_publish(out.words, out.bytes);
+        assert(run);
+        for (unsigned j = 0; j < 1024; ++j) {
+            RSChain x = {0};
+            RSFrame *s = &x.frame;
+            for (unsigned i = 0; i < 8; i++) s->r[i] = next();
+            s->r[RS_CX] = (s->r[RS_CX] & ~255u) | (j & 255);
+            RSFlags f = {next() & 0xff, (next() & 1) << 15}, expected = f;
+            s->carry = f.low & RS_CF;
+            s->zero_value = !(f.low & RS_ZF);
+            s->budget = 128;
+            RSFrame ref = *s;
+            if (prior) rs_alu(RS_CMP, 4, ref.r[RS_AX], ref.r[RS_DX], &expected);
+            uint32_t value = rs_shift(b.op + prior, get(&ref, dst, w), ref.r[RS_CX], &expected);
+            set(&ref, dst, w, value);
+            if (prior) ref.r[RS_DI] = rs_alu(RS_ADC, 4, ref.r[RS_DI], 0, &expected);
+            else {
+                set(&ref, 3, 1, expected.low & RS_CF);
+                set(&ref, 7, 1, !!(expected.low & RS_ZF));
+            }
+            run(&x);
+            RSProgress stop = rs_unpack(s->iterations);
+            assert(stop.count == 3 && stop.size == n - (prior ? 0 : 6));
+            f = rs_exit_flags(&b, s, f, stop.writer);
+            assert(f.low == expected.low && f.ov == expected.ov);
+            assert(!memcmp(ref.r, s->r, sizeof(ref.r)));
+            int32_t clocks = b.op[0].cycles + b.op[1].cycles + b.op[2].cycles + (j & 31);
+            assert(s->budget == 128 - clocks);
+            ++cases;
+        }
+    }
+    seed = saved_seed;
+    printf("CL: %u counts, carry, zero, high bytes and guarded exits OK\n", cases);
+}
+
 static void bios_hooks(void)
 {
     const uint32_t edges[] = {0xc8000, 0xd8000, 0xf8000, 0x100000, 0xfffe0, 0};
@@ -741,6 +805,7 @@ int main(int argc, char **argv)
         else count = (unsigned)strtoul(argv[i], NULL, 10);
     }
     assert(rs_host_can_compile());
+    count_shifts();
     bios_hooks();
     virtual_dos();
     flat_protected();
