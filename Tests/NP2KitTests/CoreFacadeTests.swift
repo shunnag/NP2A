@@ -19,9 +19,11 @@ private extension BoardResource {
 extension BootTests {
     @Suite struct CoreFacadeTests {
         @Test func apiVersion() {
+            let expected = Int(NP2A_API_VERSION)
+            #expect(expected == 7)
             for kind in CoreKind.allCases {
-                #expect(EmulatorCore.apiVersion(kind: kind) == 6)
-                #expect(CoreCatalog(kind).apiVersion == 6)
+                #expect(EmulatorCore.apiVersion(kind: kind) == expected)
+                #expect(CoreCatalog(kind).apiVersion == expected)
             }
         }
 

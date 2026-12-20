@@ -67,9 +67,9 @@ def export(parts, work):
     def read(path, rev=tip):
         return git("show", f"{rev}:{path}")
 
-    def stage(path, content):
+    def stage(path, content, mode="100644"):
         blob = git("hash-object", "-w", "--stdin", data=content).decode().strip()
-        git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+        git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
 
     def take(names):
         require(names <= changed, "Missing RS files: " + str(sorted(names - changed)))
@@ -146,15 +146,41 @@ def export(parts, work):
             # shared with later RS-only patches (e.g. 0053/0067 and
             # 0076 touch both x87 files). Never copy the tip's result.
             vendor = git("rev-parse", f"{BASE}:Vendor/NP2kai").strip().decode()
-            for path in sorted(additions):
-                if path.encode() not in known:
-                    original = subprocess.run(["git", "show", f"{vendor}:{path}"],
-                                              env=vendor_env, cwd=ROOT / "Vendor/NP2kai",
-                                              stdout=subprocess.PIPE, check=True).stdout
-                    stage(f"{PATCHED}/{path}", original)
+            def upstream(*args):
+                return subprocess.run(["git", *args], env=vendor_env, cwd=ROOT / "Vendor/NP2kai",
+                                      stdout=subprocess.PIPE, check=True).stdout
+
+            modes = {}
+            for entry in upstream("ls-tree", "-rz", vendor).split(b"\0"):
+                if entry:
+                    mode, path = entry.split(b"\t", 1)
+                    modes[path] = mode.split()[0].decode()
+            new_files = sorted(path for path in additions if path.encode() not in known)
+            for path in new_files:
+                stage(f"{PATCHED}/{path}", upstream("show", f"{vendor}:{path}"), modes[path.encode()])
             for patch in sorted(patches):
                 git("apply", "--cached", "--whitespace=nowarn", "--directory=" + PATCHED,
                     "-", data=read(patch))
+            # Match Scripts/patch-upstream's relocate() on fresh copies.
+            # Resolve membership in the pinned tree, retaining spelling
+            # (including ../) and original CRLF in the emitted file.
+            for path in new_files:
+                base_dir = os.path.dirname(path).encode()
+                if not base_dir:
+                    continue
+
+                def relocate(match):
+                    target = base_dir + b"/" + match[2]
+                    if os.path.normpath(target) not in modes:
+                        return match[0]
+                    return match[1] + b"<" + target + b">"
+
+                generated = f"{PATCHED}/{path}"
+                before = git("show", ":" + generated)
+                after = re.sub(rb'^([ \t]*#[ \t]*include[ \t]*)"([^"\r\n]+)"',
+                               relocate, before, flags=re.MULTILINE)
+                if before != after:
+                    stage(generated, after, modes[path.encode()])
             all_sources = known | {s.encode() for s in additions}
             entries = b"".join(b'    "' + s + b'",\n' for s in sorted(all_sources))
             stage("Package.swift", base[:start] + entries + base[end:])
