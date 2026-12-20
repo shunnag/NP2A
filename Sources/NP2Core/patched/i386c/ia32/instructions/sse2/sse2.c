@@ -1809,7 +1809,7 @@ void SSE2_PMOVMSKB(void)
 	sub = (op & 7);
 	data1 = (UINT32*)CPU_REG32_B53(op);
 	if ((op) >= 0xc0) {
-		data2 = (UINT8*)(&(FPU_STAT.reg[sub]));
+		data2 = FPU_STAT.xmm_reg[sub].ul8;
 	} else {
 		EXCEPTION(UD_EXCEPTION, 0);
 	}

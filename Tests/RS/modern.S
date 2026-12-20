@@ -163,6 +163,116 @@ cross:
     les ebx, [0x30000]
     cmp ebx, 0x87654321
     jne failed
+#elif defined(VECTORS) || defined(STATE)
+    inc edi
+    mov eax, 1
+    cpuid
+    and edx, 0x07800000
+    cmp edx, 0x07800000           /* MMX, FXSR, SSE, SSE2 */
+    jne failed
+    and ecx, 0x00180201
+    cmp ecx, 0x00180201           /* SSE3, SSSE3, SSE4.1, SSE4.2 */
+    jne failed
+    mov eax, cr0
+    and eax, -13
+    mov cr0, eax
+    mov eax, cr4
+    or eax, 0x600
+    mov cr4, eax
+    fninit
+#if defined(STATE)
+    /* Writing an MMX register establishes MMX state even when the
+       producing instruction was introduced with SSE. */
+    inc edi
+    fld1
+    pmulhuw mm1, mm0
+    fnstsw ax
+    test ax, 0x3800
+    jnz failed
+    emms
+    inc edi
+    fld1
+    pinsrw mm1, eax, 2
+    fnstsw ax
+    test ax, 0x3800
+    jnz failed
+    emms
+    inc edi
+    fld1
+    pextrw eax, mm1, 3
+    fnstsw ax
+    test ax, 0x3800
+    jnz failed
+    emms
+    inc edi
+    fld1
+    pmovmskb eax, mm1
+    fnstsw ax
+    test ax, 0x3800
+    jnz failed
+    emms
+    inc edi
+    fld1
+    pcmpeqd xmm0, xmm0
+    pcmpeqd xmm1, xmm1
+    fxsave [0x40000]
+    pxor xmm1, xmm1
+    fxrstor [0x40000]
+    movd edx, xmm1
+    cmp edx, -1
+    jne failed
+    fnstsw ax
+    and ax, 0x3800
+    cmp ax, 0x3800
+    jne failed
+    fistp dword ptr [0x30000]
+    cmp dword ptr [0x30000], 1
+    jne failed
+#else
+    inc edi
+    mov dword ptr [0x30000], 0x12348000
+    mov dword ptr [0x30004], 0
+    mov dword ptr [0x30008], 0
+    mov dword ptr [0x3000c], 0x00010002
+    pxor xmm0, xmm0
+    psubsw xmm0, [0x30000]
+    movdqu [0x30010], xmm0
+    cmp dword ptr [0x30010], 0xedcc7fff
+    jne failed
+    cmp dword ptr [0x3001c], 0xfffffffe
+    jne failed
+    inc edi
+    mov eax, 0x3f800000           /* 1.0 */
+    movd xmm1, eax
+    shufps xmm1, xmm1, 0
+    haddps xmm1, xmm1
+    movd eax, xmm1
+    cmp eax, 0x40000000
+    jne failed
+    inc edi
+    mov eax, 0x01020304
+    movd xmm2, eax
+    mov eax, 0x80030201
+    movd xmm3, eax
+    pshufb xmm2, xmm3
+    movd eax, xmm2
+    cmp eax, 0x00010203
+    jne failed
+    inc edi
+    mov eax, 12345
+    movd xmm4, eax
+    pmulld xmm4, xmm4
+    movd eax, xmm4
+    cmp eax, 152399025
+    jne failed
+    inc edi
+    pxor xmm5, xmm5
+    pcmpeqd xmm6, xmm6
+    pcmpgtq xmm5, xmm6
+    pmovmskb eax, xmm5
+    cmp eax, 65535
+    jne failed
+#endif
 #elif defined(COUNT)
     inc edi
     xor eax, eax

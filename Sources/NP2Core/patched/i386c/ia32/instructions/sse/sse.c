@@ -1166,6 +1166,7 @@ void SSE_PEXTRW(void)
 
 	SSE_check_NM_EXCEPTION();
 	SSE_setTag();
+	MMX_setTag();
 	CPU_SSEWORKCLOCK;
 	GET_MODRM_PCBYTE((op));
 	idx = (op >> 3) & 7;
@@ -1258,6 +1259,7 @@ void SSE_PMOVMSKB(void)
 
 	SSE_check_NM_EXCEPTION();
 	SSE_setTag();
+	MMX_setTag();
 	CPU_SSEWORKCLOCK;
 	GET_MODRM_PCBYTE((op));
 	idx = (op >> 3) & 7;
