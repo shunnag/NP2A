@@ -1,6 +1,6 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include "machine.h"
-#include "region.h"
+#include "region_edge.h"
 #include "runtime.h"
 #include "cache.h"
 #include "rs_mp.h"
@@ -45,6 +45,31 @@ static const void *flat_pages(RSPath path)
 {
     if (path == RS_FLAT) return (CPU_ADRSMASK & 0xfffff) == 0xfffff ? mem : NULL;
     return cpu_rs_data_tlb();
+}
+
+// Only the unchecked legacy presets wrap the fetch between the last
+// opcode byte and its operands. The code is not a contiguous window:
+// validate both bytes against live RAM, even on a direct cache hit.
+// This cache is local to the CPU dispatch thread, never a worker.
+static const RSOp *wrapped_pair(RSChain *x, RSFlags *flags, uint32_t *pc)
+{
+    static struct { uint16_t bytes; RSOp op; } cache[128];
+    const uint8_t *p = mem + CS_BASE;
+    uint8_t bytes[] = {p[0xffff], p[0]};
+    unsigned key = bytes[0] | (bytes[1] << 8);
+    unsigned slot = (key ^ (key >> 7)) & 127;
+    RSOp *o = &cache[slot].op;
+    if (cache[slot].bytes != key || !o->len) {
+        cache[slot].bytes = key;
+        o->len = 0;
+        rs_decode(o, bytes, 2, 0);
+    }
+    if (o->len != 2 || o->head != 1 || rs_memory(o)) return NULL;
+    RSEdge state = {.pc = 0xffff, .flags = *flags};
+    if (!rs_edge_op(o, x, &state, NULL)) return NULL;
+    *flags = state.flags;
+    *pc = (uint16_t)state.pc;
+    return o;
 }
 
 #if defined(__clang__)
@@ -188,6 +213,16 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         if (stop.count != b->plan.count) break;
 follow:
         if (s->budget <= 0 || o->kind == RS_POPF || pc > mask) break;
+        if (pc == UINT16_MAX && path == RS_REAL && advance == UINT16_MAX &&
+            CS_BASE <= RS_LOW_SIZE - 0x10000) {
+            const RSOp *split = wrapped_pair(&x, &f, &pc);
+            if (!split) break;
+            o = split;
+            prev = UINT16_MAX;
+            rs_runtime.scalar++;
+            rs_runtime.wrapped++;
+            if (s->budget <= 0 || pc == UINT16_MAX) break;
+        }
         uint32_t key = CS_BASE + pc;
         b = rs_slot(key);
         if (b->mode != mode || b->plan.path != path || b->tag != key || b->plan.generation != generation ||

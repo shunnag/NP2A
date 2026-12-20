@@ -1982,6 +1982,87 @@ __attribute__((visibility("default"))) void probe_ia32_far(int samples)
 	CPU_STATSAVE = saved;
 }
 
+/* A hot CALL enters CS:ffff. Replace the split instruction between
+ * every pair of runs, including changes to the byte at CS:0000 only.
+ * Do not reuse a contiguous fetch past 64 KiB. Stop on either side
+ * of the boundary, or execute a successor when given a larger budget. */
+__attribute__((visibility("default"))) void probe_ia32_wrapped(int samples)
+{
+	I386STAT saved = CPU_STATSAVE;
+	const UINT8 call[] = {0x9a, 0xff, 0xff, 0x00, 0x30};
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected wrapped transfer fault at %04x:%08x vector %u\n",
+		        CPU_CS, CPU_EIP, CPU_STAT_PREV_EXCEPTION);
+		_Exit(1);
+	}
+	memcpy(mem + 0x71000, call, sizeof(call));
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_VM86 = CPU_STAT_PAGING = CPU_TRAP = 0;
+		CPU_CS = 0x7000;
+		CPU_SS = CPU_DS = 0x5000;
+		segdesc_init(CPU_CS_INDEX, CPU_CS, &CPU_CS_DESC);
+		segdesc_init(CPU_DS_INDEX, CPU_DS, &CPU_DS_DESC);
+		segdesc_init(CPU_SS_INDEX, CPU_SS, &CPU_SS_DESC);
+		CPU_SS_DESC.d = CPU_STAT_SS32 = 0;
+		set_code_sizes(0, 0);
+		set_cpl(0);
+		CPU_ADRSMASK = 0xffffff;
+		CPU_EIP = 0x1000;
+		CPU_EFLAG = (random_word() & 0x6d5) | 2;
+		CPU_OV = i & 1 ? 0x8000 : 0;
+		for (int r = 0; r < 8; ++r) CPU_REGS_DWORD(r) = random_word();
+		CPU_ESP = 0xabcd2000;
+		if (i & 2) CPU_CX = (i >> 2) & 3;
+		unsigned cut = random_word() % 8;
+		CPU_REMCLOCK = cut < 2 ? 1 + random_word() % 13 : cut < 6 ? 14 : 15 + random_word() % 38;
+		UINT8 op, b = random_word();
+		switch ((i / 4) % 16) {
+		case 0: case 1: case 2:
+			op = (random_word() & 0x3b); b |= 0xc0; break;
+		case 3: op = 0x04 | (random_word() & 0x38); break;
+		case 4: op = 0x84 | (random_word() & 3); b |= 0xc0; break;
+		case 5: op = 0x88 | (random_word() & 3); b |= 0xc0; break;
+		case 6: op = 0xb0 | (random_word() & 7); break;
+		case 7: case 8: op = 0xd0 | (random_word() & 3); b |= 0xc0; break;
+		case 9: op = 0xf6 | (random_word() & 1); b = 0xd0 | (b & 15); break;
+		case 10: op = 0xfe | (random_word() & 1); b = 0xc0 | (b & 15); break;
+		case 11: case 12: op = 0x70 | (random_word() & 15); break;
+		case 13: op = 0xe0 | (random_word() & 3); break;
+		case 14: op = 0xeb; break;
+		default: op = i & 1 ? 0x66 : 0x2e; b = 0x40 | (b & 15); break;
+		}
+		if (cut >= 6 && ((op & 0xf0) == 0x70 || (op & 0xf0) == 0xe0)) b = 15;
+		mem[0x3ffff] = op;
+		mem[0x30000] = b;
+		mem[0x40000] = ~b;
+		mem[0x30001] = mem[0x30010] = 0xeb;
+		mem[0x30002] = mem[0x30011] = 0xfe;
+		I386STAT entry = CPU_STATSAVE;
+		if (i < 32) {
+			CPU_REMCLOCK = 1;
+			exec_allstep();
+			CPU_STATSAVE = entry;
+		}
+		memset(mem + 0x51ff0, 0x5a, 32);
+		do { exec_1step(); } while (CPU_REMCLOCK > 0);
+		I386STAT expected = CPU_STATSAVE;
+		uLong data = digest(mem + 0x51ff0, 32);
+		CPU_STATSAVE = entry;
+		memset(mem + 0x51ff0, 0x5a, 32);
+		exec_allstep();
+		if (memcmp(&expected, &CPU_STATSAVE, sizeof(expected)) ||
+		    data != digest(mem + 0x51ff0, 32) || CPU_CS != 0x3000) {
+			fprintf(stderr, "Wrapped %d %02x %02x cut %u diverged, IP=%x/%x clocks=%d\n",
+			        i, op, b, cut, CPU_EIP, expected.cpu_regs.eip.d, CPU_REMCLOCK);
+			_Exit(1);
+		}
+		printf("wrapped %d %x %d %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK,
+		       data, digest(&expected, sizeof(expected)));
+	}
+	CPU_STATSAVE = saved;
+}
+
 /* A synthetic board changes its status, ends a slice or patches the
  * mask of a polling loop *during* IN. Include all transaction times and
  * the CPU's architecturally visible indices in the reference digest. */
