@@ -147,6 +147,32 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
     return true;
 }
 
+// A register may stand in for a word of private ordinary RAM only for
+// a whole loop with invariant addresses, no devices, no conditional
+// accesses, and no partial overlaps. The emitter verifies the actual
+// pointer differences too, including under paging or 16-bit wrapping.
+static bool promote(const RSBlock *b, RSFlow *flow)
+{
+    const RSPlan *p = &b->plan;
+    if (!p->loop || !p->nmem || p->conditional || p->video ||
+        flow->invariant != (1u << p->nmem) - 1) return false;
+    const RSOp *first = &b->op[p->memory[0]];
+    unsigned width = p->bank ? p->bank : 4;
+    for (unsigned i = 0; i < p->nmem; ++i) {
+        const RSOp *o = b->op + p->memory[i];
+        if (o->width != width || rs_src_width(o) != width ||
+            o->seg != first->seg || o->base != first->base || o->index != first->index ||
+            o->scale != first->scale || ((o->mode ^ first->mode) & RS_AS32)) return false;
+        int32_t d = (int32_t)(o->disp - first->disp);
+        if (d < -4095 || d > 4095 || d % (int)width) return false;
+        unsigned j = 0;
+        while (j < i && b->op[p->memory[j]].disp != o->disp) ++j;
+        flow->slot[i] = j;
+        if (rs_stores(o)) flow->writeback |= 1u << j;
+    }
+    return true;
+}
+
 bool rs_lower_mode(RSBlock *b, RSCode *code, bool video)
 {
     code->bytes = 0;
@@ -164,6 +190,7 @@ bool rs_lower_mode(RSBlock *b, RSCode *code, bool video)
         // per iteration. Leave those to the scalar PC-98 bus.
         if (video && b->plan.bank) continue;
         b->plan.video = video && b->plan.nmem && !b->plan.conditional;
+        b->plan.promoted = promote(b, &flow);
         if (rs_arm64(b, &flow, code)) return true;
     }
     b->plan = (RSPlan){0};

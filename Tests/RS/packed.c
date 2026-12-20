@@ -61,11 +61,69 @@ static void actual(unsigned op, unsigned width, RSVector *x, RSVector y, bool sa
 }
 #endif
 
+#if defined(__aarch64__)
+// Different virtual windows, repeated loads from the same physical
+// data and a store back to the first operand. The last subcase forces
+// a partial alias that must leave the entire frame uncommitted.
+static unsigned cached_vectors(unsigned op, unsigned width)
+{
+    if (op == 0x7f) return 0;
+    uint8_t bytes[24];
+    unsigned n = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        if (width == 16) bytes[n++] = 0x66;
+        bytes[n++] = 0x0f;
+        bytes[n++] = i == 0 ? 0x6f : i == 1 ? op : 0x7f;
+        bytes[n++] = i == 1 ? 0x43 : 0x03;
+        if (i == 1) bytes[n++] = width;
+    }
+    bytes[n++] = 0x49;
+    bytes[n++] = 0x75;
+    bytes[n] = 0u - (n + 1);
+    RSBlock b = {0};
+    RSCode out;
+    rs_decode_block(&b, bytes, n+1, 3);
+    assert(rs_lower(&b, &out) && b.plan.promoted && b.plan.bank == width);
+    RSNative run = rs_host_publish(out.words, out.bytes);
+    assert(run);
+    for (unsigned i = 0; i < 1024; ++i) {
+        RSFrame f = {.budget = 4096};
+        uint8_t ram[64], want[64];
+        for (unsigned j = 0; j < sizeof(ram); ++j) want[j] = ram[j] = draw();
+        unsigned offset = draw() & 15;
+        unsigned count = 1 + draw() % 32;
+        bool alias = i % 7 == 0;
+        f.r[RS_CX] = count;
+        f.r[RS_BX] = offset;
+        for (unsigned j = 0; j < 3; ++j)
+            f.window[j] = rs_window((uintptr_t)ram - (j == 1 && alias ? 1 : 0), 0, 47);
+        RSVector x = {0}, y = {0};
+        memcpy(&x, want+offset, width);
+        memcpy(&y, want+offset+width, width);
+        if (!alias) {
+            for (unsigned j = 0; j < count; ++j) rs_packed_apply(&b.op[1], &x, &y);
+            memcpy(want+offset, &x, width);
+        }
+        run(&f);
+        assert(!memcmp(ram, want, sizeof(ram)));
+        if (alias) {
+            assert(f.r[RS_CX] == count && !f.iterations && f.budget == 4096);
+        } else {
+            assert(!memcmp(&f.vectors[0], &x, width) && !f.r[RS_CX] && f.iterations == count);
+        }
+    }
+    return 1024;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     unsigned samples = argc == 2 ? (unsigned)strtoul(argv[1], NULL, 10) : 4096;
     if (!samples || samples > 1000000) return 2;
     unsigned count = 0;
+#if defined(__aarch64__)
+    unsigned cached = 0;
+#endif
     for (size_t i = 0; i < sizeof(ops) / sizeof(*ops); i++)
     for (unsigned width = 8; width <= 16; width += 8)
     for (unsigned same = 0; same < 2; ++same) {
@@ -78,6 +136,11 @@ int main(int argc, char **argv)
         assert(decoded.kind == RS_PACK && decoded.width == width && !decoded.dst &&
                decoded.src == 1 - same);
 #if defined(__aarch64__)
+        if (!same) {
+            uint32_t old = seed;
+            cached += cached_vectors(op, width);
+            seed = old;
+        }
         RSBlock block = {0};
         RSCode out;
         rs_decode_block(&block, code + offset, sizeof(code) - offset, 3);
@@ -123,6 +186,9 @@ int main(int argc, char **argv)
             count++;
         }
     }
+#if defined(__aarch64__)
+    printf("Promoted vectors: %u cases OK\n", cached);
+#endif
     printf("Packed integer arithmetic: %u cases OK\n", count);
     return 0;
 }

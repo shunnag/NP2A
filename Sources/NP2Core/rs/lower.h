@@ -37,6 +37,8 @@ static inline unsigned rs_reg_mask(unsigned r, unsigned w)
 
 typedef struct {
     unsigned cycles, invariant; // bit per loop-invariant memory operand
+    unsigned writeback;
+    uint8_t slot[RS_MAX_MEMORY]; // first reference to each promoted word
     int skip[RS_MAX_OPS];
     unsigned join[RS_MAX_OPS], need[RS_MAX_OPS];
 } RSFlow;

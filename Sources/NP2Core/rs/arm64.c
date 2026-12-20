@@ -14,7 +14,7 @@ enum { capacity = RS_HOST_MAX_CODE / 4 };
 typedef struct {
     uint32_t *words;
     unsigned n;
-    bool failed;
+    bool failed, promoted;
 } Emit;
 _Static_assert(sizeof(RSFrame) <= RS_HOST_MAX_FRAME, "frame does not fit");
 _Static_assert(offsetof(RSFrame, window) == 64, "check frame layout");
@@ -262,10 +262,12 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
         imm(e, a, o->imm);
         x = a;
     } else if (k != RS_MOV && k != RS_MOVSX && k != RS_MOVZX && k != RS_LEA && k != RS_SET) {
-        if (o->dst == RS_MEM) { access_reg(e, false, w, a, ptr, 0); x = a; }
+        if (o->dst == RS_MEM && e->promoted) x = ptr;
+        else if (o->dst == RS_MEM) { access_reg(e, false, w, a, ptr, 0); x = a; }
         else x = read_reg(e, a, o->dst, w);
     }
-    if (o->src == RS_MEM) { access_reg(e, false, sw, b, ptr, 0); y = b; }
+    if (o->src == RS_MEM && e->promoted) y = ptr;
+    else if (o->src == RS_MEM) { access_reg(e, false, sw, b, ptr, 0); y = b; }
     else if (o->src < 8) y = read_reg(e, b, o->src, sw);
     else if (o->src == RS_IMM && o->imm && !rs_is_shift(k)) {
         imm(e, b, o->imm);
@@ -337,7 +339,8 @@ static void lower_op(Emit *e, const RSOp *o, unsigned need, bool snapshot,
             op2(e, 0x1a800000 | (cond << 12), budget, a, budget);
         }
     }
-    if (o->dst == RS_MEM) access_reg(e, true, w, value, ptr, 0);
+    if (o->dst == RS_MEM && e->promoted) mov(e, ptr, value);
+    else if (o->dst == RS_MEM) access_reg(e, true, w, value, ptr, 0);
     else write_reg(e, o->dst, w, value);
 }
 
@@ -372,13 +375,63 @@ static bool selectable(const RSOp *op, const RSFlow *flow, unsigned i, unsigned 
 
 #include "arm64_packed.h"
 
+// The low word of X19..X26 or V19..V26 holds a cached RAM value.
+// Check every relationship before the first load. Failure (including
+// aliasing through a second PTE) makes no change to either CPU or RAM.
+static void load_words(Emit *e, const RSBlock *block, const RSFlow *flow, unsigned *fail)
+{
+    const RSPlan *p = &block->plan;
+    for (unsigned i = 1; i < p->nmem; ++i) {
+        int32_t d = (int32_t)(block->op[p->memory[i]].disp - block->op[p->memory[0]].disp);
+        unsigned other = first_pointer;
+        if (d) {
+            put(e, (d < 0 ? 0xd1000000 : 0x91000000) | ((unsigned)(d < 0 ? -d : d) << 10) |
+                   (first_pointer << 5) | a);
+            other = a;
+        }
+        op2(e, 0xeb000000, zr, first_pointer + i, other);
+        fail[p->nmem + i - 1] = put(e, 0x54000000 | NE);
+    }
+    for (unsigned i = 0; i < p->nmem; ++i) {
+        if (flow->slot[i] != i) continue;
+        const RSOp *o = &block->op[p->memory[i]];
+        if (rs_stores(o) && (o->kind == RS_MOV || o->kind == RS_PACK)) continue;
+        unsigned reg = first_pointer + i;
+        if (p->bank) vector_transfer(e, false, p->bank, reg, reg, 0);
+        else access_reg(e, false, 4, reg, reg, 0);
+    }
+}
+
+// All addresses were proved invariant. Restore the pointer using
+// exactly the same offset expression and window as the original guard.
+static void store_words(Emit *e, const RSBlock *block, const RSFlow *flow)
+{
+    const RSPlan *p = &block->plan;
+    if (!flow->writeback) return;
+    unsigned skip = put(e, 0x34000000 | iterations);
+    for (unsigned i = 0; i < p->nmem; ++i) {
+        if (!(flow->writeback & (1u << i))) continue;
+        unsigned reg = first_pointer + i;
+        if (p->bank) vector_transfer(e, true, p->bank, reg, reg, 0);
+        else {
+            access_reg(e, false, 8, b, frame, SLOT(window) + i * sizeof(RSWindow));
+            address(e, &block->op[p->memory[i]]);
+            op2(e, 0x8b000000, b, b, a);
+            access_reg(e, true, 4, reg, b, 0);
+        }
+    }
+    bind(e, skip, e->n);
+}
+
 bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
 {
     Emit storage = { .words = out->words };
     Emit *e = &storage;
     const RSPlan *p = &block->plan;
     const RSOp *last = &block->op[p->count - 1];
-    unsigned fail[RS_MAX_MEMORY];
+    unsigned fail[2 * RS_MAX_MEMORY];
+    unsigned guards = p->promoted ? 2 * p->nmem - 1 : p->nmem;
+    e->promoted = p->promoted;
     for (unsigned i = 0; i < 8; i += 2) pair(e, false, 4 * i, i + 1, i + 2);
     for (unsigned i = 0; i < p->nmem; ++i)
         access_reg(e, true, 8, first_pointer + i, frame, SLOT(saved) + 8 * i);
@@ -394,6 +447,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     // guard must not move a guest load, store or dirty-bit update.
     for (unsigned i = 0; i < p->nmem; ++i)
         if (flow->invariant & (1u << i)) fail[i] = guard(e, &block->op[p->memory[i]], i);
+    if (p->promoted) load_words(e, block, flow, fail);
     unsigned top = e->n, memory = 0;
     for (unsigned i = 0; i < p->nmem; ++i)
         if (!(flow->invariant & (1u << i))) fail[i] = guard(e, &block->op[p->memory[i]], i);
@@ -434,8 +488,16 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
             } else pending = conditional(e, op, true);
             continue;
         }
-        if (op->kind == RS_PACK) vector_op(e, op, first_pointer + memory);
-        else lower_op(e, op, flow->need[i], p->writer == i + 1, first_pointer + memory, NULL, 0);
+        unsigned source = first_pointer + memory;
+        if (p->promoted && rs_memory(op)) source = first_pointer + flow->slot[memory];
+        if (op->kind == RS_PACK) {
+            RSOp v = *op;
+            if (p->promoted) {
+                if (v.src == RS_MEM) v.src = source;
+                if (v.dst == RS_MEM) v.dst = source;
+            }
+            vector_op(e, &v, source);
+        } else lower_op(e, op, flow->need[i], p->writer == i + 1, source, NULL, 0);
         if (p->video && rs_stores(op)) mark_dirty(e, memory, op->width);
         if (rs_memory(op)) memory++;
     }
@@ -457,7 +519,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
             unsigned loop = put(e, 0x54000000 | GE);
             bind(e, loop, top);
         }
-        for (unsigned i = 0; i < p->nmem; ++i) bind(e, fail[i], e->n);
+        for (unsigned i = 0; i < guards; ++i) bind(e, fail[i], e->n);
         imm(e, a, 1);
         if (fall) {
             finished = put(e, 0x14000000);
@@ -467,7 +529,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     if (last->kind != RS_JMP) {
         add(e, budget, budget, -(int)flow->cycles);
         if (last->kind < RS_JMP)
-            for (unsigned i = 0; i < p->nmem; ++i) bind(e, fail[i], e->n);
+            for (unsigned i = 0; i < guards; ++i) bind(e, fail[i], e->n);
         mov(e, a, zr);
     }
     if (finished) bind(e, finished, e->n);
@@ -475,6 +537,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     pair(e, true, SLOT(budget), budget, carry);
     if (p->writer) pair(e, true, SLOT(lhs), lhs, rhs);
     pair(e, true, SLOT(taken), a, iterations);
+    if (p->promoted) store_words(e, block, flow);
     if (p->bank) vector_bank(e, p, true);
     for (unsigned i = 0; i < p->nmem; ++i)
         access_reg(e, false, 8, first_pointer + i, frame, SLOT(saved) + 8 * i);

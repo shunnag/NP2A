@@ -41,11 +41,18 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
     const RSPlan *p = &b->plan;
     for (;;) {
         unsigned index[RS_MAX_OPS] = {0};
+        uintptr_t first = 0;
         for (unsigned i = 0; i < p->nmem; i++) {
             unsigned j = p->memory[i];
             uint32_t addr = address(s, &b->op[j]);
             RSWindow win = s->window[i];
             if (addr - win.first > win.span) return;
+            if (p->promoted) {
+                uintptr_t host = win.bias + addr;
+                if (!i) first = host;
+                int32_t d = (int32_t)(b->op[j].disp - b->op[p->memory[0]].disp);
+                if (host != first + d) return;
+            }
             index[j] = i;
         }
         if (p->video) s->budget -= (int32_t)s->waits;
@@ -104,7 +111,7 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
     }
 }
 
-static unsigned imul, overflow, sign, parity, signed_compare;
+static unsigned promoted, imul, overflow, sign, parity, signed_compare;
 static unsigned lowered, ram, video, vm_runs, vm_memory, guards, loops, instructions;
 static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
 {
@@ -112,6 +119,7 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
     assert(fn);
     lowered++;
     ram += !!b->plan.nmem;
+    promoted += b->plan.promoted;
     video += b->plan.video;
     loops += b->plan.loop;
     instructions += b->plan.count;
@@ -136,6 +144,12 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
         for (unsigned i = 0; i < b->plan.nmem; i++) {
             unsigned addr = address(&s, &b->op[b->plan.memory[i]]);
             unsigned off = next() % 64;
+            // Exercise both coherent windows and deliberately wrong
+            // alias relationships. A failed preflight cannot write RAM.
+            if (b->plan.promoted && n != 2) {
+                int32_t d = (int32_t)(b->op[b->plan.memory[i]].disp - b->op[b->plan.memory[0]].disp);
+                if (d >= -32 && d <= 32) off = 63 + d;
+            }
             if (addr < off) off = addr;
             unsigned first = addr - off;
             s.window[i] = rs_window((uintptr_t)actual - first, first, n == 4 ? 0 : 245);
@@ -180,6 +194,30 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
                     want.low,got.low,want.ov,got.ov,t.budget,s.budget,t.iterations,s.iterations,t.taken,s.taken);
             exit(1);
         }
+    }
+}
+
+static void cached_words(RSVirtual *vm, unsigned count)
+{
+    for (unsigned t = 0; t < count; ++t) {
+        RSBlock b = {.mode = 3};
+        RSCode out;
+        unsigned words = 1 + next() % RS_MAX_MEMORY;
+        for (unsigned i = 0; i < words; ++i) {
+            unsigned kind = next() % (RS_MOV + 2);
+            if (kind > RS_MOV) kind = RS_XCHG;
+            unsigned reg = next() % 7;
+            bool load = (kind <= RS_TEST || kind == RS_MOV) && (next() & 1);
+            b.op[b.count++] = (RSOp){.kind=kind, .width=4, .mode=3, .len=1, .cycles=7,
+                .dst=load ? reg : RS_MEM, .src=load ? RS_MEM : reg,
+                .base=RS_DI, .index=RS_NONE, .disp=(next() & 7) * 4};
+        }
+        b.op[b.count++] = (RSOp){.kind=RS_DEC, .mode=3, .width=4, .len=1, .cycles=2,
+                                 .dst=RS_CX, .src=RS_NONE};
+        b.op[b.count++] = (RSOp){.kind=RS_JCC, .mode=3, .width=4, .len=1, .cycles=2,
+                                 .dst=RS_NONE, .src=RS_NONE, .imm=0u-words-2, .cc=5};
+        assert(rs_lower(&b, &out) && b.plan.loop && b.plan.promoted);
+        test(&b, &out, vm);
     }
 }
 
@@ -315,6 +353,15 @@ int main(int argc, char **argv)
     rs_decode_block(&block, dynamic, sizeof(dynamic), RS_OP32|RS_AS32);
     assert(rs_lower(&block, &code) && block.plan.nmem == 2 && block.plan.loop);
     test(&block, &code, vm);
+    const uint8_t cached[] = {
+        0x01,0x07, 0x8b,0x5f,0x04, 0x33,0x17, 0x89,0x57,0x04, 0x49, 0x75,0xf3
+    };
+    rs_decode_block(&block, cached, sizeof(cached), RS_OP32|RS_AS32);
+    assert(rs_lower(&block, &code) && block.plan.promoted);
+    test(&block, &code, vm);
+    block.op[1].disp = 2; // partial overlap, retain ordered loads and stores
+    assert(rs_lower(&block, &code) && !block.plan.promoted);
+    test(&block, &code, vm);
     const uint8_t crossing[] = {0x89,0xc7, 0x89,0x15, 0x49, 0x75,0xf9};
     rs_decode_block(&block, crossing, sizeof(crossing), 0);
     assert(!rs_lower(&block, &code)); // address depends on a prior write
@@ -322,12 +369,13 @@ int main(int argc, char **argv)
         generate(&block);
         if (rs_lower_mode(&block, &code, next() & 1)) test(&block, &code, vm);
     }
+    cached_words(vm, count / 32);
     printf("%u blocks (%u instructions), %u frames, %u loops, %u memory, %u video, "
            "%u rejected entries, HVF %u + %u RAM TSO %u, arena generation %u\n",
            lowered,instructions,lowered*5,loops,ram,video,guards,vm_runs,vm_memory,
            rs_vm_has_tso(vm),rs_host_generation());
-    printf("IMUL %u, overflow %u, sign %u, parity %u, signed compare %u\n",
-           imul,overflow,sign,parity,signed_compare);
+    printf("RAM promotion %u, IMUL %u, overflow %u, sign %u, parity %u, signed compare %u\n",
+           promoted,imul,overflow,sign,parity,signed_compare);
     if (count >= 10000) {
         assert(imul > count / 50 && signed_compare > count / 100);
         assert(overflow > count / 200 && sign > count / 200 && parity > count / 200);
