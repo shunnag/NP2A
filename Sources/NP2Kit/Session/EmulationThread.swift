@@ -30,6 +30,7 @@ struct EmulationStatus: Sendable, Equatable {
     var speed: Double = 0
     var framesPerSecond: Double = 0
     var resyncCount = 0
+    var rsStatus: RSStatus?
     var midi = MIDISummary()
     var midiBytes: UInt64 = 0
 }
@@ -358,6 +359,7 @@ final class EmulationThread: Sendable {
         status.speed = meter.speed
         status.framesPerSecond = meter.framesPerSecond
         status.resyncCount = pacer.resyncCount
+        status.rsStatus = core.rsStatus
         let midi = try? core.midiStatus()
         status.midi = midi.map(MIDISummary.init) ?? MIDISummary()
         status.midiBytes = midi?.bytes ?? 0

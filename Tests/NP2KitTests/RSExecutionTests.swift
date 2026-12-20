@@ -1,0 +1,65 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+
+import Foundation
+import NP2CoreAPI
+import Testing
+@testable import NP2Kit
+
+extension BootTests {
+    @Suite struct RSExecutionTests {
+        @Test(arguments: CoreKind.allCases)
+        func switchWithoutReset(_ kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let api = kind.api.pointee
+            var empty = np2a_rs_status()
+            #expect(api.rs_get_status(&empty) == NP2A_ERROR_STATE)
+            #expect(api.rs_select(NP2A_RS_PORTABLE) == NP2A_ERROR_STATE)
+            var configuration = EmulatorConfiguration(baseDirectory: base)
+            configuration.rsBackend = .portable
+            configuration.deterministic = true
+            let core = try EmulatorCore(configuration: configuration, kind: kind)
+            if !EmulatorCore.hasFeature(.rs, kind: kind) {
+                #expect(core.rsStatus == nil)
+                #expect(throws: EmulatorError.invalidState) { try core.selectRSBackend(.automatic) }
+                return
+            }
+            #expect(kind == .pc9821)
+            #expect(core.rsStatus?.requested == .portable)
+            #expect(api.rs_select(np2a_rs_backend(rawValue: 99)) == NP2A_ERROR_INVALID_ARGUMENT)
+            core.run(frames: 12)
+            let old = try #require(core.rsStatus)
+            #expect(old.scalar > 0)
+            #expect(old.runs == 0)
+            for mode in [RSBackend.automatic, .hvf, .tso, .portable] {
+                let before = core.frameCount
+                let status = try core.selectRSBackend(mode)
+                #expect(status.requested == mode)
+                #expect(status.scalar >= old.scalar)
+                #expect(!status.vm || status.jit)
+                #expect(!status.tso || (status.vm && mode == .tso))
+                if mode == .portable { #expect(!status.jit) }
+                #expect(core.frameCount == before)
+                core.run(frames: 3)
+                #expect(core.frameCount == before + 3)
+            }
+        }
+
+        @Test func matchingFrameAndAudioHashes() throws {
+            guard EmulatorCore.hasFeature(.rs, kind: .pc9821) else { return }
+            func run(_ mode: RSBackend) throws -> [UInt64] {
+                let base = try BootTests.makeBaseDirectory()
+                defer { try? FileManager.default.removeItem(at: base) }
+                var config = EmulatorConfiguration(baseDirectory: base)
+                config.deterministic = true
+                config.rsBackend = mode
+                let core = try EmulatorCore(configuration: config)
+                var frames = [UInt64]()
+                let samples = BootTests.run(core, frames: 32, frameHashes: &frames)
+                return frames + [UInt64(samples.audio), samples.hash]
+            }
+            let reference = try run(.portable)
+            #expect(try run(.automatic) == reference)
+        }
+    }
+}

@@ -259,6 +259,12 @@ static BOOL is_sb16_board(UINT8 sound_id)
 bool np2a_has_feature(np2a_feature feature)
 {
 	switch (feature) {
+	case NP2A_FEATURE_RS:
+#if defined(NP2A_RS)
+		return true;
+#else
+		return false;
+#endif
 	case NP2A_FEATURE_FMGEN:
 #if !defined(SUPPORT_FMGEN)
 		return false;
@@ -551,6 +557,47 @@ void np2a_terminate(void)
 	dosio_term();
 	np2a_input_term();
 	np2a_initialized = FALSE;
+}
+
+np2a_result np2a_rs_select(np2a_rs_backend mode)
+{
+#if defined(NP2A_RS)
+	_Static_assert((int)NP2A_RS_AUTOMATIC == RS_AUTO && (int)NP2A_RS_PORTABLE == RS_PORTABLE &&
+	    (int)NP2A_RS_VM_TSO == RS_VM_TSO && (int)NP2A_RS_VM_ARM == RS_VM_ARM, "RS backend ABI");
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	if ((unsigned)mode > RS_VM_ARM) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	rs_select((unsigned)mode);
+	return NP2A_OK;
+#else
+	(void)mode;
+	return NP2A_ERROR_STATE;
+#endif
+}
+
+np2a_result np2a_rs_get_status(np2a_rs_status *out)
+{
+	if (!out) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	*out = (np2a_rs_status){0};
+#if defined(NP2A_RS)
+	if (np2a_initialized) {
+		const RSRuntime *s = &rs_runtime;
+		*out = (np2a_rs_status){
+			.requested = (np2a_rs_backend)s->mode, .jit = s->jit, .vm = s->vm, .tso = s->tso,
+			.decoded = s->decoded, .scalar = s->scalar, .assists = s->assists, .boundary = s->boundary,
+			.compiled = s->compiled, .runs = s->runs, .iterations = s->iterations,
+			.memory_runs = s->memory_runs, .rejected = s->rejected, .virtual_runs = s->virtual_runs,
+			.virtual_errors = s->virtual_errors
+		};
+		return NP2A_OK;
+	}
+#endif
+	return NP2A_ERROR_STATE;
 }
 
 bool np2a_is_initialized(void)

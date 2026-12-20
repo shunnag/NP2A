@@ -696,7 +696,8 @@ extension BootTests {
             let keys98 = EmulatorCore.settingKeys(kind: .pc9801)
             let optional = (EmulatorCore.hasFeature(.soundBlaster16, kind: .pc9821) ? 0 : 4)
                 + (EmulatorCore.hasFeature(.fmgen, kind: .pc9821) ? 0 : 1) + (EmulatorCore.hasFeature(.midi, kind: .pc9821) ? 0 : 5)
-            for feature in CoreFeature.allCases {
+            #expect(!EmulatorCore.hasFeature(.rs, kind: .pc9801))
+            for feature in CoreFeature.allCases where feature != .rs {
                 #expect(EmulatorCore.hasFeature(feature, kind: .pc9801) == EmulatorCore.hasFeature(feature, kind: .pc9821))
             }
             #expect(keys21.count == 164 - optional)

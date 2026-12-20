@@ -20,7 +20,7 @@ extension BootTests {
     @Suite struct CoreFacadeTests {
         @Test func apiVersion() {
             for kind in CoreKind.allCases {
-                #expect(EmulatorCore.apiVersion(kind: kind) == 4)
+                #expect(EmulatorCore.apiVersion(kind: kind) == 5)
                 #expect(CoreCatalog(kind).apiVersion == 4)
             }
         }
