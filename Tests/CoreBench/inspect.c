@@ -1869,6 +1869,10 @@ __attribute__((visibility("default"))) void probe(int samples)
 #endif
 	} else if (!samples) {
 		report_frame();
+	} else if (samples == -2) {
+		/* The MP test compares the complete low-memory backing store
+		 * byte by byte, including the area used for BIOS tables. */
+		if (fwrite(mem, 1, 0x200000, stdout) != 0x200000) abort();
 	} else {
 		printf("memory %08lx %08lx\n", digest(mem, 0x200000), digest(CPU_EXTMEM, CPU_EXTMEMSIZE));
 	}

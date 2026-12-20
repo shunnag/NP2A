@@ -167,6 +167,11 @@ int main(int argc, char **argv)
 	CHECK(api->initialize(&config));
 	api->set_save_on_terminate(false);
 	const char *cpu = getenv("NP2A_TEST_CPU");
+	const char *cpus = getenv("NP2A_TEST_CPUS");
+	if (cpus) {
+		if (!ia32 || !cpu || !cpus[0] || cpus[1]) return 2;
+		CHECK(api->rs_processors((uint32_t)(cpus[0] - '0')));
+	}
 	/* The default PC-9821 persona on the comparison branch predates
 	 * SSE2. Use the same explicit, pre-existing CPUID on both sides. */
 	if (!cpu && (strstr(argv[3], "/mmx.hdm") || strstr(argv[3], "/sse2.hdm") || !strcmp(mode, "simd")))
@@ -356,11 +361,19 @@ int main(int argc, char **argv)
 		        progress[1], progress[2]);
 		return 1;
 	}
+	if (cpus) {
+		np2a_rs_status status;
+		CHECK(api->rs_get_status(&status));
+		fprintf(stderr, "processors=%u online=%u starts=%llu slices=%llu ipis=%llu\n",
+		        status.processors, status.online_mask, (unsigned long long)status.starts,
+		        (unsigned long long)status.slices, (unsigned long long)status.ipis);
+	}
 	if (timed) {
 		printf("%.9f %llu %llu %u\n", elapsed * 1e-9, (unsigned long long)samples,
 		       (unsigned long long)api->emulated_time_ns(), progress[0]);
 	} else {
 		probe(-1);
+		if (!strcmp(mode, "physical")) probe(-2);
 		if (!strcmp(mode, "save")) CHECK(api->state_save(argv[9]));
 	}
 	api->terminate();

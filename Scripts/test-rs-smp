@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Boot the same PC-9821 guest on 2, 4 or 8 RS CPUs. Optionally test uniprocessor OSes.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import runpy
+import struct
+import subprocess
+import tempfile
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
+ROM = 0xfbe00
+RAM_SIZE = 0x200000
+SUCCESS = 0x52539821
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def check_mp(ram, n):
+    if n == 1:
+        require(not any(ram[ROM:ROM+512]), "non-empty MP ROM in single CPU mode")
+        return
+    p, h = ram[ROM:ROM+16], ram[ROM+16:ROM+60]
+    require(p[:4] == b"_MP_" and int.from_bytes(p[4:8], "little") == ROM+16 and
+            p[8:10] == b"\x01\x04" and not sum(p) % 256, "bad MP floating pointer")
+    length, = struct.unpack_from("<H", h, 4)
+    table = ram[ROM+16:ROM+16+length]
+    require(h[:4] == b"PCMP" and h[6] == 4 and 44 < length <= 496 and not sum(table) % 256,
+            "bad MP checksum")
+    require(struct.unpack_from("<HI", h, 34) == (n+19, 0xfee00000), "wrong entry count or APIC base")
+    for i in range(n):
+        entry = struct.unpack_from("<BBBBII", table, 44 + i*20)
+        require(entry[:5] == (0, i, 0x14, 1 if i else 3, 0x306d4) and entry[5] & 0x200,
+                f"bad processor entry {entry}")
+    require(not any(ram[ROM+16+length:ROM+512]), "unexpected MP tail")
+
+
+def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)"):
+    env = dict(os.environ, NP2A_TEST_CPU=preset, NP2A_TEST_CPUS=str(n),
+               NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
+    with tempfile.TemporaryDirectory(dir=temp) as d:
+        path = Path(d)
+        (path / "np2a.ini").write_text("[NP2A]\n")
+        p = subprocess.run([exe, "pc9821", path, disk, "physical", "0", str(frames),
+                            str(multiplier), "44100"], env=env, cwd=path, capture_output=True, timeout=180)
+    err = p.stderr.decode(errors="replace")
+    require(not p.returncode and len(p.stdout) > RAM_SIZE,
+            f"{disk.name} {mode} {n} CPUs: failed ({p.returncode})\n{err[-2048:]}")
+    trace = p.stdout[:-RAM_SIZE].splitlines()
+    ram = p.stdout[-RAM_SIZE:]
+    require(len(trace) == frames+1 and trace[-1].split()[:2] ==
+            [b"memory", f"{zlib.crc32(ram):08x}".encode()], "truncated trace")
+    s = {k: int(v) for k, v in re.findall(r"([a-z_]+)=(\d+)", err)}
+    actual = n if preset == "RS (IA-32)" else 1
+    require(s.get("processors") == actual and s.get("jit") == (mode != "portable") and
+            s.get("vm") == (mode in ("hvf", "tso")) and s.get("tso") == (mode == "tso") and
+            not s["vm_errors"], "wrong backend or CPU count\n" + err)
+    check_mp(ram, actual)
+    return trace, ram, s
+
+
+def smp(ram, stats, n):
+    result = struct.unpack_from("<10I", ram, 0x26000)
+    tickets = struct.unpack_from("<8I", ram, 0x26100)
+    mask, total = (1 << n) - 1, n * 32768
+    expected = (SUCCESS, total, mask, mask-1, mask-1, mask, mask, n, ROM)
+    require(result[:9] == expected, "SMP guest failed: " + " ".join(f"{v:08x}" for v in result))
+    require(all(tickets[:n]) and not any(tickets[n:]) and
+            sum(tickets) & 0xffffffff == (total*(total-1)//2) & 0xffffffff, f"bad tickets: {tickets}")
+    require(stats["online"] == mask and stats["starts"] == n-1 and stats["ipis"] == 5
+            and stats["slices"] >= n-1, "incorrect AP lifecycle")
+
+
+def uniprocessor(before, after, label):
+    ta, a, _ = before
+    tb, b, s = after
+    require(ta[:-1] == tb[:-1] and ta[-1].split()[2] == tb[-1].split()[2],
+            label + ": frame or extended memory differences")
+    require(a[:ROM] == b[:ROM] and a[ROM+512:] == b[ROM+512:],
+            label + ": unexpected differences outside the MP table")
+    require(s["online"] == 1 and s["starts"] == s["slices"] == s["ipis"] == 0,
+            label + ": a uniprocessor guest unexpectedly started another CPU")
+    print(f"{label}: {len(ta)-1} frames, APs parked, only {sum(x!=y for x,y in zip(a,b))} "
+          "bytes differ in the MP table", flush=True)
+
+
+def suite(temp, exe, args):
+    modes = args.mode or ["auto", "portable"]
+    counts = args.cpus or [2, 4, 8]
+    if any(m in ("hvf", "tso") for m in modes):
+        exe = W["admit_vm"](temp, exe)
+    frames = max(540, 320 + 2304 // args.multiplier)
+    disk = temp / "smp.hdm"
+    disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S"))
+    for n in counts:
+        reference = None
+        for mode in modes:
+            trace, ram, stats = boot(exe, temp, mode, n, disk, frames, args.multiplier)
+            smp(ram, stats, n)
+            if reference is None:
+                reference = trace
+            require(reference == trace, f"{mode} {n} CPUs: trace differs from {modes[0]}")
+            print(f"{mode:8} {n} CPUs: guest detected all CPUs, {n*32768} XADD, "
+                  f"{n-1} APs, IPIs, HLT and timers OK", flush=True)
+    for case in ("alu", "freedos", "elks"):
+        disk = temp / (case + ".hdm")
+        if case == "alu":
+            disk.write_bytes(B["boot_image"](case))
+        else:
+            source = getattr(args, case)
+            if not source:
+                continue
+            require(B["disk_hash"](source) == B["SYSTEMS"][case], "unexpected image: " + str(source))
+            disk.write_bytes(source.read_bytes())
+        for preset in (["RS (IA-32)", "Intel Pentium III"] if case == "alu" else ["RS (IA-32)"]):
+            def run(n):
+                return boot(exe, temp, modes[0], n, disk, B["SYSTEM_FRAMES"].get(case, frames),
+                            args.multiplier, preset=preset)
+            before = run(1)
+            for n in counts:
+                uniprocessor(before, run(n), f"{case} {preset} request={n}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--binary", type=Path)
+    p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
+    p.add_argument("--cpus", type=int, choices=(2,4,8), action="append")
+    p.add_argument("--multiplier", type=int, choices=range(1,97), default=8, metavar="1-96")
+    p.add_argument("--freedos", type=Path)
+    p.add_argument("--elks", type=Path)
+    args = p.parse_args()
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-smp-") as d:
+        tmp = Path(d)
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+            exe = B["build"](tmp / "after", False, False, rs=True)
+        suite(tmp, exe, args)
+
+
+if __name__ == "__main__":
+    main()
