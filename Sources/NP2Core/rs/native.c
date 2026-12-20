@@ -1,7 +1,7 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Bridge from the PC-9821 memory map to a transient, guarded Arm frame.
 #include "machine.h"
-#include "trace.h"
+#include "real.h"
 #include "runtime.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -171,7 +171,9 @@ static bool run_virtual(const RSBlock *b, RSFrame *s)
 static bool compile(RSBlock *b)
 {
     RSCode code;
-    if (!rs_lower_mode(b, &code, b->plan.video) || (b->plan.count < 4 && !b->plan.loop)) return false;
+    if (!rs_lower_mode(b, &code, b->plan.video) || (b->plan.count < 4 && !b->plan.loop)) {
+        if (CPU_STAT_PM || !rs_lower_real(b, &code)) return false;
+    }
     RSPlan *p = &b->plan;
     p->native = rs_host_publish(code.words, code.bytes);
     if (!p->native) return false;
@@ -192,6 +194,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
         if (!compile(b)) { b->heat = UINT8_MAX; return false; }
     }
     if (CPU_REMCLOCK < p->minimum) return false;
+    if (p->real) return rs_real_execute(b, pc);
     const RSOp *last = &b->op[p->count - 1];
     uint32_t next = (pc + p->size) & rs_ip_mask(b->mode);
     uint32_t target = (next + last->imm) & rs_ip_mask(b->mode);

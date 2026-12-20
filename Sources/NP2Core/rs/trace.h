@@ -49,14 +49,22 @@ static inline bool rs_lower(RSBlock *b, RSCode *code)
 }
 bool rs_vm_memory(RSVirtual *, const uint32_t *, unsigned, const RSBlock *, RSFrame *);
 bool rs_native(RSBlock *, const uint8_t *code, uint32_t pc);
-static inline RSFlags rs_trace_flags(const RSBlock *b, const RSFrame *s, RSFlags f)
+static inline RSFlags rs_exit_flags(const RSBlock *b, const RSFrame *s, RSFlags f, unsigned writer)
 {
-    if (b->plan.writer) {
-        const RSOp *op = b->op + b->plan.writer - 1;
+    if (writer) {
+        const RSOp *op = b->op + writer - 1;
+        if (rs_is_shift(op->kind)) {
+            rs_shift(op, s->lhs, op->imm, &f);
+            return f;
+        }
         if (op->kind == RS_ADC || op->kind == RS_SBB) f.low = s->carry_in;
         else if (op->kind == RS_INC || op->kind == RS_DEC) f.low = s->carry;
         rs_alu(op->kind, op->width, s->lhs, s->rhs, &f);
     }
     return f;
+}
+static inline RSFlags rs_trace_flags(const RSBlock *b, const RSFrame *s, RSFlags f)
+{
+    return rs_exit_flags(b, s, f, b->plan.writer);
 }
 #endif

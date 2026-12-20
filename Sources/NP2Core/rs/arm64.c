@@ -400,3 +400,5 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     out->bytes = e->n * 4;
     return true;
 }
+
+#include "arm64_real.h"
