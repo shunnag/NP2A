@@ -51,6 +51,10 @@ def main():
             expected, diagnostics = run(baseline.resolve(), tmp, args.samples, "reference", suite)
             if "RS mode=" in diagnostics:
                 raise SystemExit("The reference unexpectedly contains RS")
+            if suite == "ports":
+                reference = re.search(r"^ports remaps=(\d+)$", diagnostics, re.M)
+                if not reference:
+                    raise SystemExit("Rebuild the reference to test code page changes during IN")
             for mode in ("portable", "auto"):
                 actual, diagnostics = run(binary.resolve(), tmp, args.samples, mode, suite)
                 stats = dict(re.findall(r"([a-z_]+)=(\d+)", diagnostics))
@@ -71,7 +75,12 @@ def main():
                 for a, b in zip(expected, actual):
                     if a != b:
                         raise SystemExit(f"{mode} mismatch\nNP2A {a}\nRS   {b}")
-                print(f"{suite} {mode}: {len(actual)} CPU/RAM snapshots match, {stats['runs']} native runs")
+                extra = ""
+                if suite == "ports":
+                    if stats.get("remaps") != reference[1]:
+                        raise SystemExit("Different count of code page changes during IN")
+                    extra = f", {reference[1]} page changes during IN"
+                print(f"{suite} {mode}: {len(actual)} CPU/RAM snapshots match, {stats['runs']} native runs{extra}")
 
 
 if __name__ == "__main__":

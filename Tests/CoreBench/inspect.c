@@ -2087,9 +2087,13 @@ __attribute__((visibility("default"))) void probe_ia32_wrapped(int samples)
 	CPU_STATSAVE = saved;
 }
 
-/* A synthetic board changes its status, ends a slice or patches the
- * mask of a polling loop *during* IN. Include all transaction times and
- * the CPU's architecturally visible indices in the reference digest. */
+static void flat_paging(unsigned path);
+
+/* A synthetic board changes its status, ends a slice, or replaces the
+ * mask of a polling loop *during* IN, in place or via an updated PTE.
+ * Record the clock and the CPU's visible indices at each transaction. */
+static int port_redirect;
+static unsigned port_moves;
 static UINT8 *port_patch;
 static UINT port_events, port_pause, port_toggle;
 static uLong port_crc;
@@ -2107,13 +2111,24 @@ static UINT IOINPCALL test_input(UINT port)
 {
 	UINT status = (port_events < port_toggle ? 0x40 : 0xc0) | (port_events & 7);
 	test_output(port, status);
-	if (port_patch && port_events == 2) *port_patch ^= 0x80;
+	if (port_patch && port_events == 2) {
+		if (port_redirect) {
+			/* Keep the access bits. Move linear page 60h to frame 61h. */
+			UINT32 pte;
+			memcpy(&pte, mem + 0x41180, 4);
+			pte ^= 0x1000;
+			memcpy(mem + 0x41180, &pte, 4);
+			tlb_flush_page(0x60000);
+			++port_moves;
+		} else *port_patch ^= 0x80;
+	}
 	return status;
 }
 
 __attribute__((visibility("default"))) void probe_ia32_ports(int samples)
 {
 	I386STAT saved = CPU_STATSAVE;
+	port_moves = 0;
 	for (unsigned p = 0x58; p <= 0x5b; ++p) {
 		if (iocore_attachinp(p, test_input) != SUCCESS || iocore_attachout(p, test_output) != SUCCESS)
 			_Exit(1);
@@ -2146,6 +2161,16 @@ __attribute__((visibility("default"))) void probe_ia32_ports(int samples)
 		for (unsigned off = 0; off < 0x800; off += 4) {
 			UINT32 value = random_word();
 			memcpy(mem + 0x10000 + off, &value, 4);
+		}
+		/* Mix 16/32-bit polling, paged ring 0 (WP off/on), ring 3 and
+		 * unpaged code. Port permissions are covered separately in PORTS. */
+		if ((i & 1) && (i & 0x600)) {
+			UINT32 pde = 0x41067;
+			memcpy(mem + 0x40000, &pde, 4);
+			flat_paging((i >> 11) & 3);
+			if ((i & 0x600) == 0x200) set_code_sizes(0, 0);
+			CS_BASE = 0x60000;
+			CPU_EFLAG |= IOPL_FLAG;
 		}
 		port_events = port_crc = 0;
 		port_pause = i & 128 ? 1 + random_word() % 8 : 0;
@@ -2187,13 +2212,46 @@ __attribute__((visibility("default"))) void probe_ia32_ports(int samples)
 		}
 		*p++ = 0xeb;
 		*p = 0xfe;
+		I386STAT entry = CPU_STATSAVE;
+		UINT8 mask = port_patch ? *port_patch : 0;
 		exec_allstep();
 		I386STAT state = CPU_STATSAVE;
 		clean_reserved(&state);
+		if (CPU_STAT_PAGING && port_patch && *port_patch != mask) {
+			/* Replay the same input. This time the original page stays
+			 * untouched and only the new page contains the new mask. */
+			unsigned before = port_moves;
+			UINT events = port_events;
+			uLong crc = port_crc;
+			memcpy(base + 4096, base, 64);
+			*port_patch = mask;
+			CPU_STATSAVE = entry;
+			tlb_flush_all();
+			port_events = port_crc = 0;
+			port_redirect = 1;
+			exec_allstep();
+			port_redirect = 0;
+			I386STAT replay = CPU_STATSAVE;
+			clean_reserved(&replay);
+			if (port_moves != before + 1 || crc != port_crc || events != port_events ||
+			    *port_patch != mask ||
+			    memcmp(&state, &replay, sizeof(state))) {
+				fprintf(stderr, "IN page change diverged at %d: IP %x/%x, events %u/%u\n",
+				        i, state.cpu_regs.eip.d, CPU_EIP, events, port_events);
+				_Exit(1);
+			}
+		}
 		printf("ports %d %x %d %u %08lx %08lx %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK,
 		       port_events, port_crc, digest(&state, sizeof(state)), digest(base, 64), digest(mem + 0x10000, 0x800));
 	}
+	fprintf(stderr, "ports remaps=%u\n", port_moves);
+	if (samples >= 16384 && !port_moves) {
+		fprintf(stderr, "No code page was remapped during IN\n");
+		_Exit(1);
+	}
 	CPU_STATSAVE = saved;
+	tlb_update_access_flags();
+	tlb_flush_all();
 }
 
 /* Flat 32-bit code with a warmed alias of page 60h at page 64h. */
