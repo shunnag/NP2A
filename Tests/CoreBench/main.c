@@ -10,7 +10,7 @@
 #include <zlib.h>
 
 void probe_ia32(int samples);
-int probe_ia32_vm86(void);
+int probe_ia32_dos_mode(void);
 void probe_ia32_hot(int samples);
 void probe_ia32_x87(int samples);
 void probe_ia32_simd(int samples);
@@ -63,7 +63,7 @@ static void dos_input(const np2a_core_api *api, int frame, bool hard_disk)
 
 /* Equal traces alone would also accept two identical boot failures. */
 static int check_system(const np2a_core_api *api, bool dos, bool hard_disk,
-                        bool application, uint32_t *progress)
+                        int application, uint32_t *progress)
 {
 	uint8_t cells[80 * 25 * 2];
 	char text[80 * 25 + 1];
@@ -74,7 +74,8 @@ static int check_system(const np2a_core_api *api, bool dos, bool hard_disk,
 	}
 	text[80 * 25] = '\0';
 	if (application) {
-		if (!strstr(text, "RS XMS OK") || !strstr(text, "RS SHELL OK")) {
+		if (!strstr(text, "RS XMS OK") || !strstr(text, "RS SHELL OK") ||
+		    (application == 2 && !strstr(text, "RS DPMI OK"))) {
 			fprintf(stderr, "DOS application failed\n");
 			for (unsigned i = 0; i < 25; ++i) fprintf(stderr, "%.80s\n", text + i * 80);
 			return 1;
@@ -149,8 +150,11 @@ int main(int argc, char **argv)
 	bool scsi = strstr(argv[3], "/scsi.hdi") != NULL;
 	bool hard_disk = scsi || strstr(argv[3], "/hdd.hdi");
 	bool dos = hard_disk || strstr(argv[3], "/freedos.hdm");
-	bool application = ia32 && strstr(argv[3], "/rsdos.hdm");
-	int vm86 = 0;
+	int application = !ia32 ? 0 : strstr(argv[3], "/rsdpmi.hdm") ? 2 :
+	                  strstr(argv[3], "/rsdos.hdm") ? 1 : 0;
+	int vm86 = 0, user32 = 0;
+	uint64_t first32 = 0, last32 = 0;
+	int first_frame = 0, last_frame = 0;
 	bool system_disk = application || dos || strstr(argv[3], "/elks.hdm");
 	bool audible = false;
 	np2a_config config;
@@ -237,7 +241,20 @@ int main(int argc, char **argv)
 			started = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
 		}
 		if (dos) dos_input(api, i, hard_disk);
-		if (application) vm86 += probe_ia32_vm86();
+		if (application) {
+			int cpu_mode = probe_ia32_dos_mode();
+			vm86 += cpu_mode == 1;
+			if (cpu_mode == 2) {
+				/* Same sampling point for both cores, including any
+				 * intervening guest interrupts and page faults. */
+				if (timed) last32 = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+				last_frame = i;
+				if (!user32++) {
+					first32 = last32;
+					first_frame = i;
+				}
+			}
+		}
 		api->run_frame();
 		np2a_framebuffer fb;
 		CHECK(api->get_framebuffer(&fb));
@@ -272,7 +289,12 @@ int main(int argc, char **argv)
 	uint64_t elapsed = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - started;
 	uint32_t progress[6] = {0};
 	if (system_disk) {
-		if (application) fprintf(stderr, "VM86 frames=%d\n", vm86);
+		if (application) fprintf(stderr, "VM86 frames=%d user32=%d start=%d end=%d client_ns=%llu\n",
+		                         vm86, user32, first_frame, last_frame, last32 - first32);
+		if (application == 2 && user32 < 100) {
+			fprintf(stderr, "Expected a sustained 32-bit DPMI client at CPL 3\n");
+			return 1;
+		}
 		if (check_system(api, dos, hard_disk, application, progress)) return 1;
 	} else {
 		CHECK(api->debug_read_memory(0x26000, progress, sizeof(progress)));

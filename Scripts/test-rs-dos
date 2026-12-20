@@ -12,6 +12,7 @@ from statistics import median
 import struct
 import subprocess
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
@@ -20,7 +21,16 @@ CONFIGS = ("fdxms286", "himemx", "emm386")
 FRAMES = 1800
 
 
-def make_disk(original, cfg):
+def cwsdpmi(archive):
+    # Read only the chosen entry from the pinned FreeDOS package. It
+    # is launched by FreeCOM in the emulator, never on the host.
+    if B["disk_hash"](archive) != "deacda0488e1cdd7c4a9f32fab45662b34c0ed6b2d7d4d13bc07041b62004a8c":
+        raise SystemExit("expected csdpmi7b.zip from the FreeDOS archive")
+    with zipfile.ZipFile(archive) as z:
+        return z.read("bin/CWSDPMI.EXE")
+
+
+def make_disk(original, cfg, host=None):
     # This is the geometry of one hash-pinned 1232 KiB FAT12 floppy.
     # BIOS sectors, DOS kernel and drivers are left as delivered.
     image = bytearray(original)
@@ -78,8 +88,17 @@ def make_disk(original, cfg):
         return data
 
     update(b"FDCONFIGSYS", config)
-    update(b"AUTOEXECBAT", lambda old: old.rstrip(b"\x1a") +
-           b"RSXMS.COM\r\nIF ERRORLEVEL 1 GOTO END\r\nECHO RS SHELL OK\r\n:END\r\n\x1a")
+    commands = ["RSXMS.COM", "IF ERRORLEVEL 1 GOTO END"]
+    if host:
+        add(b"CWSDPMI EXE", host)
+        add(b"RSDPMI  COM", B["assemble"](ROOT / "Tests/RS/dpmi.S")[:1024])
+        commands.extend(["CWSDPMI -p -s-", "RSDPMI.COM", "IF ERRORLEVEL 38 GOTO END",
+                         "IF ERRORLEVEL 37 GOTO OK"])
+        for n in reversed(range(1, 16)):
+            commands.append(f"IF ERRORLEVEL {n} ECHO STAGE {n}")
+        commands.extend(["GOTO END", ":OK", "ECHO RS DPMI OK"])
+    commands.extend(["ECHO RS SHELL OK", ":END", "\x1a"])
+    update(b"AUTOEXECBAT", lambda old: old.rstrip(b"\x1a") + "\r\n".join(commands).encode())
     payload = bytes(((i * 137 + (i >> 6) + (i >> 10) * 19) & 255) for i in range(0x6000))
     digest = 2166136261
     for byte in payload:
@@ -101,7 +120,7 @@ def run(exe, tmp, disk, cfg, mode, timed, modern=False):
                               capture_output=True, text=True, timeout=120)
     if proc.returncode:
         raise SystemExit(f"{cfg} {mode} failed ({proc.returncode})\n{proc.stderr[-4096:]}")
-    stats = {k: int(v) for k, v in re.findall(r"([a-z_]+)=(\d+)", proc.stderr)}
+    stats = {k: int(v) for k, v in re.findall(r"([a-z_0-9]+)=(\d+)", proc.stderr)}
     if mode == "np2a":
         if "RS mode=" in proc.stderr:
             raise SystemExit("The specified reference contains RS")
@@ -115,48 +134,61 @@ def run(exe, tmp, disk, cfg, mode, timed, modern=False):
         raise SystemExit("Unexpected VM86 state\n" + proc.stderr)
     if timed:
         sec, *summary = proc.stdout.split()
-        return float(sec) * 1000, (summary, frames)
+        interval = stats["client_ns"] * 1e-6
+        if disk.name == "rsdpmi.hdm" and interval <= 0:
+            raise SystemExit("Missing CPL3 measurement")
+        return float(sec) * 1000, interval, (summary, frames, stats["user32"], stats["start"], stats["end"])
     lines = proc.stdout.splitlines()
     if len(lines) != FRAMES + 1:
         raise SystemExit(f"Expected {FRAMES + 1} snapshots in {mode}")
-    return lines, frames
+    return lines, (frames, stats["user32"])
 
 
 def compare(paths, root, disk, cfg, repeat, modern):
+    label = "XMS, DPMI" if disk.name == "rsdpmi.hdm" else "XMS"
     ref, expected = run(paths["np2a"], root, disk, cfg, "np2a", False)
     for mode, exe in paths.items():
         if mode == "np2a":
             continue
         lines, count = run(exe, root, disk, cfg, mode, False)
         if count != expected:
-            raise SystemExit(f"{cfg} {mode} VM86 count mismatch {count}/{expected}")
+            raise SystemExit(f"{cfg} {mode} CPU mode count mismatch {count}/{expected}")
         for n, (a, b) in enumerate(zip(ref, lines)):
             if a != b:
                 raise SystemExit(f"{cfg} {mode} frame {n+1}\nNP2A {a}\nRS   {b}")
-        print(f"{cfg:9} {mode:9} {FRAMES} frames match, {count} VM86, XMS and DOS exit OK", flush=True)
+        print(f"{cfg:9} {mode:9} {FRAMES} frames match, {count[0]} VM86, {count[1]} CPL3/32, {label} and DOS exit OK", flush=True)
         if modern:
             # A different CPUID may legitimately change a driver's execution.
             _, count = run(exe, root, disk, cfg, mode, False, modern=True)
-            print(f"{cfg:9} {mode:9} RS (IA-32), {count} VM86, XMS and DOS exit OK", flush=True)
+            print(f"{cfg:9} {mode:9} RS (IA-32), {count[0]} VM86, {count[1]} CPL3/32, {label} and DOS exit OK", flush=True)
     times = {mode: [] for mode in paths}
+    client = {mode: [] for mode in paths}
     reference = None
     for i in range(repeat):
         for mode in list(paths)[::1 if i % 2 == 0 else -1]:
-            ms, state = run(paths[mode], root, disk, cfg, mode, True)
+            ms, interval, state = run(paths[mode], root, disk, cfg, mode, True)
             if reference is not None and state != reference:
                 raise SystemExit(f"{cfg} {mode} timing run diverged\n{state}\n{reference}")
             reference = state
             times[mode].append(ms)
+            client[mode].append(interval)
     if repeat:
         for mode, values in times.items():
             speed = median(times["np2a"]) / median(values)
             print(f"{cfg:9} {mode:9} {median(values):9.3f} ms  {speed:.3f}x   " +
                   " ".join(f"{v:.3f}" for v in values), flush=True)
+            if disk.name == "rsdpmi.hdm":
+                t = median(client[mode])
+                start, end = reference[-2:]
+                print(f"  CPL3 window [{start},{end}) {t:9.3f} ms  {median(client['np2a']) / t:.3f}x   " +
+                      " ".join(f"{v:.3f}" for v in client[mode]), flush=True)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--freedos", type=Path, required=True, metavar="fd98_2hd.img")
+    p.add_argument("--cwsdpmi", type=Path, metavar="csdpmi7b.zip",
+                   help="also load CWSDPMI and execute a 32-bit protected-mode DOS client")
     p.add_argument("--driver", choices=CONFIGS, action="append")
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
     p.add_argument("--modern", action="store_true", help="also exercise the RS CPU profile")
@@ -169,6 +201,7 @@ def main():
     if B["disk_hash"](args.freedos) != B["SYSTEMS"]["freedos"]:
         p.error("expected the unmodified FreeDOS(98) 20220123 fd98_2hd.img")
     original = args.freedos.read_bytes()
+    host = cwsdpmi(args.cwsdpmi) if args.cwsdpmi else None
     with tempfile.TemporaryDirectory(prefix="np2a-rs-dos-") as work:
         tmp = Path(work)
         if not (args.baseline and args.binary):
@@ -181,8 +214,8 @@ def main():
         for mode in modes:
             paths[mode] = vm if mode in ("hvf", "tso") else binary.resolve()
         for cfg in args.driver or CONFIGS:
-            disk = tmp / "rsdos.hdm"
-            disk.write_bytes(make_disk(original, cfg))
+            disk = tmp / ("rsdpmi.hdm" if host else "rsdos.hdm")
+            disk.write_bytes(make_disk(original, cfg, host))
             compare(paths, tmp, disk, cfg, args.repeat, args.modern)
     if original != args.freedos.read_bytes():
         raise SystemExit("Source media changed during test")

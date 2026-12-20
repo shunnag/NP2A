@@ -28,9 +28,11 @@
 #include <nevent.h>
 #define probe probe_ia32
 
-__attribute__((visibility("default"))) int probe_ia32_vm86(void)
+__attribute__((visibility("default"))) int probe_ia32_dos_mode(void)
 {
-	return CPU_STAT_VM86 != 0;
+	if (CPU_STAT_VM86) return 1;
+	if (CPU_STAT_PM && CPU_STAT_CPL == 3 && CPU_STATSAVE.cpu_inst_default.op_32) return 2;
+	return 0;
 }
 
 /* These probes construct CS directly, bypassing load_cs(). The optional
