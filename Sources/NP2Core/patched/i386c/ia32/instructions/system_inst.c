@@ -259,14 +259,17 @@ MOV_CdRd(void)
 
 	CPU_WORKCLOCK(11);
 	GET_MODRM_PCBYTE(op);
-	if (op >= 0xc0) {
+	/* The Mod bits do not select a memory operand here. */
+	idx = (op >> 3) & 7;
+	if (idx == 0 || idx == 2 || idx == 3 ||
+	    (idx == 4 && i386cpuid.cpu_family != CPU_80386_FAMILY &&
+	     i386cpuid.cpu_family != CPU_I486DX_FAMILY)) {
 		if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0)) {
 			VERBOSE(("MOV_CdRd: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 			EXCEPTION(GP_EXCEPTION, 0);
 		}
 
 		src = *(CPU_REG32_B20(op));
-		idx = (op >> 3) & 7;
 
 		switch (idx) {
 		case 0: /* CR0 */
@@ -396,11 +399,6 @@ MOV_CdRd(void)
 				tlb_flush_all();
 			}
 			break;
-
-		default:
-			ia32_panic("MOV_CdRd: CR reg index (%d)", idx);
-			/*NOTREACHED*/
-			break;
 		}
 		return;
 	}
@@ -416,14 +414,17 @@ MOV_RdCd(void)
 
 	CPU_WORKCLOCK(11);
 	GET_MODRM_PCBYTE(op);
-	if (op >= 0xc0) {
+	/* The Mod bits do not select a memory operand here. */
+	idx = (op >> 3) & 7;
+	if (idx == 0 || idx == 2 || idx == 3 ||
+	    (idx == 4 && i386cpuid.cpu_family != CPU_80386_FAMILY &&
+	     i386cpuid.cpu_family != CPU_I486DX_FAMILY)) {
 		if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0)) {
 			VERBOSE(("MOV_RdCd: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 			EXCEPTION(GP_EXCEPTION, 0);
 		}
 
 		out = CPU_REG32_B20(op);
-		idx = (op >> 3) & 7;
 
 		switch (idx) {
 		case 0:
@@ -440,11 +441,6 @@ MOV_RdCd(void)
 
 		case 4:
 			*out = CPU_CR4;
-			break;
-
-		default:
-			ia32_panic("MOV_RdCd: CR reg index (%d)", idx);
-			/*NOTREACHED*/
 			break;
 		}
 		VERBOSE(("MOV_RdCd: %04x:%08x: cr%d: 0x%08x -> %s", CPU_CS, CPU_PREV_EIP, idx, *out, reg32_str[op & 7]));
@@ -884,7 +880,10 @@ MOV_DdRd(void)
 
 	CPU_WORKCLOCK(11);
 	GET_MODRM_PCBYTE(op);
-	if (op >= 0xc0) {
+	/* The Mod bits do not select a memory operand here. */
+	idx = (op >> 3) & 7;
+	if ((idx & 6) != 4 || !(CPU_CR4 & CPU_CR4_DE)) {
+		if (idx == 4 || idx == 5) idx += 2;
 		if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0)) {
 			VERBOSE(("MOV_DdRd: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 			EXCEPTION(GP_EXCEPTION, 0);
@@ -897,9 +896,7 @@ MOV_DdRd(void)
 		}
 
 		src = *(CPU_REG32_B20(op));
-		idx = (op >> 3) & 7;
 
-		CPU_DR(idx) = src;
 		switch (idx) {
 		case 0:
 		case 1:
@@ -917,10 +914,6 @@ MOV_DdRd(void)
 			CPU_STAT_BP = 0;
 			break;
 
-		default:
-			ia32_panic("MOV_DdRd: DR reg index (%d)", idx);
-			/*NOTREACHED*/
-			break;
 		}
 
 		return;
@@ -937,7 +930,10 @@ MOV_RdDd(void)
 
 	CPU_WORKCLOCK(11);
 	GET_MODRM_PCBYTE(op);
-	if (op >= 0xc0) {
+	/* The Mod bits do not select a memory operand here. */
+	idx = (op >> 3) & 7;
+	if ((idx & 6) != 4 || !(CPU_CR4 & CPU_CR4_DE)) {
+		if (idx == 4 || idx == 5) idx += 2;
 		if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0)) {
 			VERBOSE(("MOV_RdDd: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 			EXCEPTION(GP_EXCEPTION, 0);
@@ -950,7 +946,6 @@ MOV_RdDd(void)
 		}
 
 		out = CPU_REG32_B20(op);
-		idx = (op >> 3) & 7;
 
 		switch (idx) {
 		case 0:
@@ -960,18 +955,12 @@ MOV_RdDd(void)
 			*out = CPU_DR(idx);
 			break;
 
-		case 4:
 		case 6:
 			*out = (CPU_DR6 & 0x0000f00f) | 0xffff0ff0;
 			break;
 
 		case 7:
 			*out = CPU_DR7;
-			break;
-
-		default:
-			ia32_panic("MOV_RdDd: DR reg index (%d)", idx);
-			/*NOTREACHED*/
 			break;
 		}
 		return;

@@ -13,7 +13,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 TASKS = ("TASKMAP", "VMGATE", "TASK16", "VME", "ENTERPAGE", "ENTERWORD")
-TESTS = ("LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "BIOSBYTE", "I386", "NEW386", "ALIGN", "PORTS", *TASKS, "REALREGIONS", "V86REGIONS", "LIMITS", "COLDREGIONS", "NULLREGIONS", "STACKREGIONS", "READREGIONS", "FETCH", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
+SYSTEM = ("SYS386", "SYS486", "SYSMODERN")
+TESTS = (*SYSTEM, "LEGACY", "MODEL", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "BIOSBYTE", "I386", "NEW386", "ALIGN", "PORTS", *TASKS, "REALREGIONS", "V86REGIONS", "LIMITS", "COLDREGIONS", "NULLREGIONS", "STACKREGIONS", "READREGIONS", "FETCH", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
 
 
 def run(exe, tmp, name, mode, reference=False):
@@ -23,6 +24,8 @@ def run(exe, tmp, name, mode, reference=False):
     (base / "np2a.ini").write_text("[NP2A]\n")
     if not disk.exists():
         source = "segmented.S" if name in ("REALREGIONS", "V86REGIONS") else "modern.S"
+        if name in SYSTEM:
+            source = "system.S"
         if name == "LIMITS":
             source = "real-limits.S"
         if name in ("I386", "NEW386"):
@@ -31,8 +34,9 @@ def run(exe, tmp, name, mode, reference=False):
             source = "bda.S"
         disk.write_bytes(B["assemble"](ROOT / "Tests/RS" / source, ["-D" + name]))
     env = dict(os.environ, NP2A_RS_ENGINE=mode,
-               NP2A_TEST_CPU="Intel 80386" if name == "I386" else
-               "Intel Core i Gen 1" if name == "TEXTBASE" or (reference and name in TASKS) else
+               NP2A_TEST_CPU="Intel 80386" if name in ("I386", "SYS386") else
+               "Intel i486DX" if name == "SYS486" else
+               "Intel Core i Gen 1" if name == "TEXTBASE" or (reference and name in (*TASKS, "SYSMODERN")) else
                "Intel Pentium III" if name in ("LEGACY", "BIOSBYTE") else "RS (IA-32)")
     path = {"COLDREGIONS": "flat", "NULLREGIONS": "flat", "STACKREGIONS": "flat", "READREGIONS": "flat", "FETCH": "flat", "REGIONS": "flat", "PGREGIONS": "paged", "REALREGIONS": "real", "LIMITS": "real", "V86REGIONS": "v86"}.get(name)
     check_graph = path and mode == "auto" and env.get("NP2A_RS_REGIONS") != "0"
