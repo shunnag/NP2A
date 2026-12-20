@@ -527,35 +527,22 @@ static int32_t horizon(const RSParticipant *active, unsigned n, int32_t window)
         const RSBlock *b = rs_backedge[a->id];
         // Avoid copying another CPU's entire working set when this
         // one has already left its loop, e.g. on an interrupt.
+        RSRepeat h;
         if (b && b->plan.path) {
-            if (!candidate(b, a->cpu->cpu_regs.eip.d)) return 0;
-            continue;
-        }
-        if (!b || !b->plan.loop || a->cpu->cpu_regs.eip.d - b->tag >= b->plan.size) return 0;
-        if (b->plan.count < 2) continue;
-        const RSOp *end = &b->op[b->plan.count - 1];
-        uint32_t steps;
-        if (end->kind == RS_LOOP && end->cc == 2 && (end->mode & RS_AS32)) {
-            steps = a->cpu->cpu_regs.reg[RS_CX].d;
+            const RSRegionCode *e = candidate(b, a->cpu->cpu_regs.eip.d);
+            if (!e) return 0;
+            h = e->graph.repeat;
         } else {
-            if (end->kind != RS_JCC) continue;
-            const RSOp *op = end - 1;
-            if (op->dst >= 8 || op->width != 4) continue;
-            uint32_t value = a->cpu->cpu_regs.reg[op->dst].d;
-            if (end->cc == 5 && (op->kind == RS_DEC ||
-                (op->kind == RS_SUB && op->src == RS_IMM && op->imm == 1))) {
-                steps = value;
-            } else if ((end->cc == 2 || end->cc == 5 || end->cc == 6) &&
-                       op->kind == RS_CMP && op->src == RS_IMM && b->plan.count >= 3 &&
-                       op[-1].dst == op->dst && op[-1].width == 4 && op[-1].kind == RS_INC) {
-                // INC, CMP, JB/JNZ or JBE. Include the final equal
-                // iteration only in the unsigned inclusive case.
-                steps = op->imm - value + (end->cc == 6);
-            } else continue;
+            if (!b || !b->plan.loop || !b->plan.count ||
+                a->cpu->cpu_regs.eip.d - b->tag >= b->plan.size) return 0;
+            const RSOp *end = &b->op[b->plan.count - 1];
+            h = rs_repeat(end, b->plan.count, b->plan.prefix + rs_branch_cost(end));
         }
+        if (!h.period) continue;
+        uint32_t value = a->cpu->cpu_regs.reg[h.reg].d;
+        uint32_t steps = h.down ? value : h.limit - value;
         if (!steps) continue; // wrapped counter or a pending fallthrough
-        unsigned cycles = b->plan.prefix + rs_branch_cost(end);
-        uint64_t span = (uint64_t)(steps - 1) * cycles;
+        uint64_t span = (uint64_t)(steps - 1) * h.period;
         if (span < (unsigned)window) window = (int32_t)span & ~(RS_QUANTUM - 1);
         if (window < 4 * RS_QUANTUM) return 0;
     }

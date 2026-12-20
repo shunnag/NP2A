@@ -612,6 +612,42 @@ static unsigned generate16(uint8_t *bytes, unsigned *disp)
     return m;
 }
 
+// The root can be on a detour, not the loop header. Follow the
+// shorter of the two paths independently of graph storage order.
+static void counted_graph(void)
+{
+    static const uint8_t codelets[][6] = {
+        {0x85,0xc9,0x74,3},              // test ecx, ecx; jz tail
+        {0x4b,0xeb,0},                   // dec ebx; jmp tail
+        {0x46,0x83,0xfe,31,0x76,0xf3},   // inc esi; cmp esi,31; jbe head
+    };
+    const unsigned sizes[] = {4,3,6};
+    RSBlock b[3] = {0};
+    uint32_t pc = BASE;
+    for (unsigned i = 0; i < 3; i++) {
+        b[i].tag = pc;
+        rs_decode_block(b+i, codelets[i], sizes[i], RS_AS32 | RS_OP32);
+        assert(b[i].size == sizes[i] && rs_lower_chain(b+i, &code, RS_USER));
+        pc += sizes[i];
+    }
+    const RSBlock *paths[] = {b+1,b+2,b};
+    unsigned first = b[0].op[0].cycles + 7;
+    unsigned alt = b[0].op[0].cycles + b[0].op[1].cycles + b[1].op[0].cycles + 7;
+    unsigned tail = b[2].op[0].cycles + b[2].op[1].cycles + 7;
+    assert(first < alt);
+    assert(rs_lower_region(paths, 3, &g, &code));
+    assert(g.repeat.period == first + tail && g.header == BASE);
+    assert(!g.repeat.down && g.repeat.reg == RS_SI && g.repeat.limit == 32);
+    // When the shortcut exits the region, only the detour returns.
+    b[0].op[1].imm = 100;
+    assert(rs_lower_region(paths, 3, &g, &code));
+    assert(g.repeat.period == alt + tail);
+    assert(rs_lower_region(paths+1, 2, &g, &code) && !g.repeat.period);
+    b[0].op[1].imm = 3;
+    b[2].op[0].dst = RS_CX;
+    assert(rs_lower_region(paths, 3, &g, &code) && !g.repeat.period);
+}
+
 // Exercise IDs above 127, all graph slots, the last branch and the
 // largest supported byte span. The final branch exits either way.
 static void full_graph(void)
@@ -707,6 +743,7 @@ int main(int argc, char **argv)
     unsigned requested = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 10) : 200000;
     if (argc > 2) seed = (unsigned)strtoul(argv[2], NULL, 0);
     assert(requested && seed && rs_host_can_compile());
+    counted_graph();
     full_graph();
     uint8_t bytes[NODES][RS_MAX_BYTES];
     unsigned size[NODES], disp[NODES], cases = 0, graphs = 0;

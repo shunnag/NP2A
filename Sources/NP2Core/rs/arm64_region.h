@@ -16,6 +16,7 @@ typedef struct {
     unsigned first, writer, start, timeout, taken, next, yes, no, outgoing, condition;
     uint32_t target, fallthrough;
     int reserve;
+    unsigned prefix; // base cycles up to the last op, without variable shift counts
 } Node;
 
 static bool region_branch(const RSOp *o)
@@ -347,6 +348,49 @@ static void graph_flow(const RSRegion *g, Node nodes[], const RSBlock *const blo
     } while (changed);
 }
 
+// Choose the shortest path around a counted backedge, including
+// taken/fallthrough penalties. This runs at translation time only.
+// Ignore unreachable destinations and loops without a known count.
+static RSRepeat graph_repeat(RSRegion *g, const Node nodes[], unsigned n)
+{
+    if (g->path < RS_FLAT) return (RSRepeat){0};
+    for (unsigned i = 0; i < n; i++) {
+        const Node *tail = nodes + i;
+        if (tail->yes >= n || tail->target >= tail->fallthrough) continue;
+        const RSOp *end = g->op + tail->first + tail->flow.count - 1;
+        RSRepeat hint = rs_repeat(end, tail->flow.count, tail->prefix + rs_branch_cost(end));
+        if (!hint.period) continue;
+        unsigned costs[RS_REGION_NODES];
+        for (unsigned k = 0; k < n; k++) costs[k] = UINT32_MAX;
+        costs[i] = hint.period;
+        bool changed;
+        do {
+            changed = false;
+            for (unsigned j = 0; j < n; j++) {
+                const Node *node = nodes + j;
+                const RSOp *last = g->op + node->first + node->flow.count - 1;
+                unsigned a = node->yes, b = node->no, base = node->prefix;
+                unsigned cost = costs[j];
+                if (a < n && costs[a] < cost)
+                    cost = costs[a] + base + rs_branch_cost(last);
+                if (b < n && costs[b] < cost) {
+                    unsigned next = costs[b] + base + last->cycles;
+                    if (next < cost) cost = next;
+                }
+                if (cost < costs[j]) {
+                    costs[j] = cost;
+                    changed = true;
+                }
+            }
+        } while (changed);
+        if (costs[tail->yes] == UINT32_MAX) continue;
+        hint.period = costs[tail->yes];
+        g->header = tail->target;
+        return hint;
+    }
+    return (RSRepeat){0};
+}
+
 static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
                      const RSOp *branch, bool shadow, SideExit *stop)
 {
@@ -443,6 +487,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             if (o->opcode == 0x90) g->padding = true;
             size += o->len;
             clocks += o->cycles + (rs_variable_shift(o) ? 31 : 0);
+            if (i + 1 < node->flow.count) node->prefix += o->cycles;
         }
         const RSOp *last = g->op + ops;
         if (size != block->plan.size || !size ||
@@ -480,6 +525,8 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     SideExit entry = {0};
     graph_slots(e, g, ops, writes, &entry);
     graph_flow(g, nodes, blocks, n);
+    g->header = 0;
+    g->repeat = graph_repeat(g, nodes, n);
     // Keep the budget relative to the first cycle on which this node's
     // last instruction could issue. Each edge pays its actual cost and
     // changes that origin in one add. A negative result must exit

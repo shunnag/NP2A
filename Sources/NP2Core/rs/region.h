@@ -11,7 +11,39 @@ enum {
     RS_REGION_TAKEN = 256
 };
 
+// A hint for grouping independent CPU slices. Code may change the
+// counter, wrap it, or take another exit. Correctness never relies
+// on the estimate. A zero period means there is no usable hint.
 typedef struct {
+    uint32_t limit;
+    unsigned period;
+    uint8_t reg;
+    bool down;
+} RSRepeat;
+
+static inline RSRepeat rs_repeat(const RSOp *end, unsigned count, unsigned period)
+{
+    if (count >= 2 && end->kind == RS_LOOP && end->cc == 2 && (end->mode & RS_AS32))
+        return (RSRepeat){0, period, RS_CX, true};
+    if (count >= 2 && end->kind == RS_JCC) {
+        const RSOp *o = end - 1;
+        if (o->dst >= 8 || o->width != 4) return (RSRepeat){0};
+        if (end->cc == 5 && (o->kind == RS_DEC ||
+            (o->kind == RS_SUB && o->src == RS_IMM && o->imm == 1)))
+            return (RSRepeat){0, period, o->dst, true};
+        // INC, CMP, JB/JNZ or JBE. Only the inclusive case has
+        // another iteration once the unsigned operands compare equal.
+        if ((end->cc == 2 || end->cc == 5 || end->cc == 6) && o->kind == RS_CMP &&
+            o->src == RS_IMM && count >= 3 && o[-1].dst == o->dst &&
+            o[-1].width == 4 && o[-1].kind == RS_INC)
+            return (RSRepeat){o->imm + (end->cc == 6), period, o->dst, false};
+    }
+    return (RSRepeat){0};
+}
+
+typedef struct {
+    RSRepeat repeat;
+    uint32_t header; // target of the estimated backedge when period is nonzero
     uint32_t low, span;
     uint32_t base, disp; // invariant frame register, lowest slot displacement
     RSPath path;

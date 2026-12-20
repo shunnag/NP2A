@@ -5,6 +5,8 @@
 #include "cache.h"
 #include "region.h"
 #include "runtime.h"
+#include "parallel.h"
+#include "rs_mp.h"
 
 enum { SLOTS = 256, MIN_VISITS = 16 };
 static RSRegionCode entries[SLOTS];
@@ -135,6 +137,19 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
     x->overflow = flags->ov;
     e->run(x);
     if (!x->last) return NULL;
+    // A slice can begin in a rarely taken arm. Prefer a translation
+    // rooted at the counted loop header so the next job can enter it
+    // within one lap. This pointer is only a hint. The scheduler must
+    // still validate the complete candidate against the active CPU.
+    if (rs_mp_count > 1 && g->path >= RS_FLAT && x->visits >= 16) {
+        const RSBlock *next = b;
+        if (g->repeat.period && b->tag != g->header) {
+            const RSBlock *h = rs_slot(g->header);
+            if (h->tag == g->header && h->plan.visits == RS_LINKED && h->plan.path == g->path)
+                next = h;
+        }
+        rs_backedge[rs_mp_id] = next;
+    }
     rs_runtime.region_runs++;
     rs_runtime.region_blocks += x->visits;
     rs_runtime.by_path[g->path >= RS_USER ? 3 : g->path - RS_REAL] += x->visits;
