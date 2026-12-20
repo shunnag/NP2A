@@ -515,7 +515,12 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
             write_reg(e, op->base, op->mode & RS_AS32 ? 4 : 2, a);
         } else {
             bool save = p->writer == i + 1 || p->escape == i + 1;
+            // Only the serial PC-98 bus owner can call a locked trace.
+            // Host fences order the actual load and store. No register
+            // promotion, private RAM copy or worker can hide the write.
+            if (rs_locked(op)) put(e, 0xd5033bbf); // DMB ISH
             lower_op(e, op, flow->need[i], save, source, NULL, 0);
+            if (rs_locked(op)) put(e, 0xd5033bbf);
         }
         if (p->video && rs_stores(op)) mark_dirty(e, memory, op->width);
         if (rs_memory(op)) memory++;

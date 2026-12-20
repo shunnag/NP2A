@@ -14,7 +14,7 @@ enum RSKind {
     RS_LEA, RS_XCHG, RS_BSWAP, RS_CMOV, RS_SET, RS_NOP, RS_IMUL,
     // Group 2, with /6 treated as SHL.
     RS_ROL, RS_ROR, RS_RCL, RS_RCR, RS_SHL, RS_SHR, RS_SAL, RS_SAR,
-    RS_WIDE, RS_SIGN, RS_INTERLOCK, RS_COUNTER,
+    RS_WIDE, RS_SIGN, RS_COUNTER,
     RS_PUSH, RS_POP, RS_LSEG, RS_SSEG, RS_LFAR, RS_FLAG, RS_X87, RS_PACK, RS_CURSOR,
     RS_CALL, RS_RET, RS_POPF, RS_JMP, RS_JCC, RS_LOOP, RS_JCXZ, RS_INDIRECT,
     RS_FRAME, RS_IRET, RS_STRING, RS_SERVICE
@@ -49,6 +49,12 @@ static inline bool rs_is_string(unsigned b)
     return (b >= 0xa4 && b <= 0xa7) || (b >= 0xaa && b <= 0xaf);
 }
 static inline bool rs_memory(const RSOp *op) { return op->src == RS_MEM || op->dst == RS_MEM; }
+// XCHG with a memory operand implicitly locks the bus. A rejected
+// encoding has no decoded operands and still goes through #UD checks.
+static inline bool rs_locked(const RSOp *op)
+{
+    return op->dst == RS_MEM && ((op->mode & RS_LOCK) || op->kind == RS_XCHG);
+}
 static inline bool rs_stores(const RSOp *op)
 {
     return op->dst == RS_MEM && op->kind != RS_CMP && op->kind != RS_TEST;

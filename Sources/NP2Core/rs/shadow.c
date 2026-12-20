@@ -32,7 +32,7 @@ bool rs_vm_memory(RSVirtual *vm, const uint32_t *words, unsigned bytes,
                   const RSBlock *b, RSFrame *s)
 {
     const RSPlan *p = &b->plan;
-    if (!p->nmem || p->nmem > RS_MAX_MEMORY || p->video || p->bank) return false;
+    if (!p->nmem || p->nmem > RS_MAX_MEMORY || p->video || p->locked || p->bank) return false;
     Shadow image;
     memset(&image.frame, 0, sizeof(image.frame));
     memcpy(&image.frame, s, offsetof(RSFrame, lhs));

@@ -141,6 +141,17 @@ static void decoder(void)
     assert(!rs_memory(&x) && x.cycles == 2 && x.seg == RS_CS);
     const uint8_t locked[] = {0xf0,0x0f,0x1f,0x00};
     assert(rs_decode(&x, locked, sizeof(locked), 3) == 2 && x.kind == RS_SERVICE);
+    const uint8_t rmw[] = {0xf0,0x83,0x40,0xf9,0xff};
+    assert(rs_decode(&x, rmw, sizeof(rmw), 3) == 5 && rs_locked(&x) && x.kind == RS_ADD);
+    assert(x.imm == UINT32_MAX && x.disp == (uint32_t)-7 && x.cycles == 7);
+    const uint8_t implicit[] = {0x87,0x1f};
+    assert(rs_decode(&x, implicit, sizeof(implicit), 3) == 2 && rs_locked(&x));
+    for (unsigned b = 0; b < 256; ++b) {
+        const uint8_t reg[] = {0xf0,b,0xc0,0,0,0};
+        if (rs_decode(&x, reg, sizeof(reg), 3)) assert(!rs_locked(&x));
+    }
+    const uint8_t cmp[] = {0xf0,0x83,0x38,0x01};
+    assert(rs_decode(&x, cmp, sizeof(cmp), 3) == 2 && x.kind == RS_SERVICE);
     const uint8_t hook[] = {0x90};
     assert(rs_decode(&x, hook, sizeof(hook), 3) == 1 && x.kind == RS_SERVICE);
     uint8_t stream[16];

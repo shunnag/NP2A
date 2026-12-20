@@ -101,6 +101,7 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
             unsigned address = rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
             if (p.nmem >= RS_MAX_MEMORY || (address & changed)) return false;
             p.memory[p.nmem++] = i;
+            p.locked |= rs_locked(o);
         }
         if (k == RS_PACK) {
             // Only one register bank is live. MMX aliases the x87 stack.
@@ -132,7 +133,7 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
     p.conditional = join != 0 || p.escape;
     // Every MMX operation establishes the x87/MMX tag state. A condition
     // could skip all of them, so conditional paths remain scalar for now.
-    if (p.bank && p.conditional) return false;
+    if (p.bank && (p.conditional || p.locked)) return false;
     p.size = offset;
     p.writer = writer;
     p.minimum = cycles + worst - last->cycles + 1;
@@ -186,7 +187,7 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
 static bool promote(const RSBlock *b, RSFlow *flow)
 {
     const RSPlan *p = &b->plan;
-    if (!p->loop || !p->nmem || p->conditional || p->video ||
+    if (!p->loop || !p->nmem || p->conditional || p->video || p->locked ||
         flow->invariant != (1u << p->nmem) - 1) return false;
     const RSOp *first = &b->op[p->memory[0]];
     unsigned width = p->bank ? p->bank : 4;
@@ -220,7 +221,7 @@ bool rs_lower_target(RSBlock *b, RSCode *code, bool video, bool afp, bool scratc
         if (!plan(b, &flow, n)) continue;
         // A conditional access could incur a different number of waits
         // per iteration. Leave those to the scalar PC-98 bus.
-        if (video && b->plan.bank) continue;
+        if (video && (b->plan.bank || b->plan.locked)) continue;
         b->plan.video = video && b->plan.nmem && rs_fixed_accesses(&b->plan);
         b->plan.promoted = promote(b, &flow);
         b->plan.checked = b->plan.floating && !afp;

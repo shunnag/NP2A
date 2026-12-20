@@ -19,7 +19,7 @@ bool rs_spin(const RSBlock *b, uint32_t pc, const uint8_t *code)
     const RSOp *mov = b->op, *x = mov + 1, *test = mov + 2, *jump = mov + 3;
     unsigned r = mov->dst, w = mov->width;
     if (mov->kind != RS_MOV || mov->src != RS_IMM || r >= 8 || !mov->imm ||
-        x->extra != RS_XCHG || x->src != r || x->width != w ||
+        x->kind != RS_XCHG || x->src != r || x->width != w ||
         test->kind != RS_TEST || test->width != w || test->dst != r || test->src != r ||
         jump->kind != RS_JCC || jump->cc != 5 || jump->imm + b->size != 0 ||
         mov->rep || test->rep || jump->rep || ((jump->mode ^ b->mode) & RS_OP32) ||
@@ -70,7 +70,8 @@ static unsigned barrier_wait(const RSOp *o, const uint8_t *code, unsigned size, 
 {
     const RSOp *load = o + 1, *test = o + 2, *jump = o + 3;
     unsigned r = load->dst;
-    if ((o->extra != RS_ADD && o->extra != RS_OR) || o->width != 4 ||
+    if ((o->kind != RS_ADD && o->kind != RS_OR) || o->width != 4 ||
+        o->src != RS_IMM || o->imm ||
         load->kind != RS_MOV || load->src != RS_MEM || load->width != 4 || r >= 8 ||
         r == o->base || r == o->index || r == load->base || r == load->index ||
         test->kind != RS_TEST || test->width != 4 || test->dst != r || test->src != r ||
@@ -139,8 +140,9 @@ bool rs_wait(const RSBlock *b, uint32_t pc, const uint8_t *code)
 }
 
 // The old profiles retain their existing single-instruction helpers.
-// On RS all legal LOCK forms, XADD, CMPXCHG[8B] and the BT family use
-// this path. The decoder hands off while the first ModR/M is still live.
+// On RS this path covers every legal LOCK, XADD, CMPXCHG[8B] and BT
+// including page crossings and devices. On handoff the first ModR/M
+// is still live.
 enum { SWAP = 0x100, ADD_SWAP, COMPARE_SWAP, BIT_TEST, BIT_SET, BIT_RESET, BIT_CHANGE };
 typedef struct {
     unsigned kind, width;

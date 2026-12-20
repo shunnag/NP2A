@@ -21,6 +21,7 @@ void probe_ia32_irq(int samples);
 void probe_ia32_rates(void);
 void probe_ia32_far(int samples);
 void probe_ia32_flat(int samples);
+void probe_ia32_locked(int samples);
 void probe_ia32_links(int samples);
 void probe_i286(int samples);
 
@@ -348,7 +349,7 @@ int main(int argc, char **argv)
 	}
 	if (ia32 && (!strcmp(mode, "hot") || !strcmp(mode, "x87") ||
 	             !strcmp(mode, "simd") || !strcmp(mode, "strings") || !strcmp(mode, "exits") ||
-	             !strcmp(mode, "flat") || !strcmp(mode, "irqflags") || !strcmp(mode, "egc-fill") ||
+	             !strcmp(mode, "flat") || !strcmp(mode, "locked") || !strcmp(mode, "irqflags") || !strcmp(mode, "egc-fill") ||
 	             !strcmp(mode, "far") || !strcmp(mode, "links"))) {
 		if (!strcmp(mode, "hot")) probe_ia32_hot(frames);
 		else if (!strcmp(mode, "x87")) probe_ia32_x87(frames);
@@ -358,6 +359,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(mode, "exits")) probe_ia32_exits(frames);
 		else if (!strcmp(mode, "irqflags")) probe_ia32_irq(frames);
 		else if (!strcmp(mode, "far")) probe_ia32_far(frames);
+		else if (!strcmp(mode, "locked")) probe_ia32_locked(frames);
 		else if (!strcmp(mode, "flat")) probe_ia32_flat(frames);
 		else probe_ia32_links(frames);
 		api->terminate();

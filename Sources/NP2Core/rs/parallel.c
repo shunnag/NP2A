@@ -67,7 +67,7 @@ static const RSBlock *suffix(const RSBlock *b, unsigned offset)
     RSCode code;
     if (t->size != size || !rs_lower_target(t, &code, false, !b->plan.checked, true) ||
         p->size != size ||
-        p->loop || p->escape || p->path || p->video || p->cursor) return NULL;
+        p->loop || p->escape || p->path || p->video || p->locked || p->cursor) return NULL;
     p->native = rs_host_publish(code.words, code.bytes);
     if (!p->native) return NULL;
     p->generation = rs_host_generation();
@@ -153,7 +153,7 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
     const descriptor_t *cs = &c->sreg[CPU_CS_INDEX];
     uint32_t pc = s->cpu_regs.eip.d, off = pc - b->tag;
     if (b->mode != (RS_OP32 | RS_AS32) || !p->native || !p->loop || p->path ||
-        p->cursor || p->escape || p->video || p->generation != rs_host_generation() ||
+        p->cursor || p->escape || p->video || p->locked || p->generation != rs_host_generation() ||
         (p->bank && p->bank != 16) || off >= p->size || !SEG_IS_VALID(cs) || cs->u.seg.segbase ||
         !b->size || cs->u.seg.limit < b->tag + b->size - 1) return false;
     j->cpu = cpu;

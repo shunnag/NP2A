@@ -1970,6 +1970,121 @@ __attribute__((visibility("default"))) void probe_ia32_far(int samples)
 	CPU_STATSAVE = saved;
 }
 
+/* Flat 32-bit code with a warmed alias of page 60h at page 64h. */
+static void flat_paging(unsigned path)
+{
+	CPU_STAT_PM = CPU_STAT_SS32 = 1;
+	CPU_STAT_PAGING = path != 0;
+	CPU_STAT_WP = path == 3 ? 16 : 0;
+	CPU_TRAP = CPU_STAT_VM86 = 0;
+	CPU_CR0 = 1 | (path ? 0x80000000u : 0) | (path == 3 ? 0x10000 : 0);
+	CPU_STAT_PDE_BASE = CPU_CR3 = 0x40000;
+	CPU_CR4 = 0;
+	set_code_sizes(1, 1);
+	CPU_STAT_CS_LIMIT = 0xffffffffu;
+	CPU_CS = 8;
+	CPU_SS = CPU_DS = 16;
+	CPU_STAT_CPL = path == 1 ? 3 : 0;
+	CPU_STAT_USER_MODE = path == 1 ? CPU_PAGE_USER_MODE : 0;
+	CPU_ADRSMASK = 0xffffff;
+	CS_BASE = SS_BASE = DS_BASE = 0;
+	for (unsigned j = 1; j <= 3; ++j) {
+		descriptor_t *d = &CPU_STAT_SREG(j);
+		d->valid = 1;
+		d->flag = CPU_DESC_FLAG_READABLE | CPU_DESC_FLAG_WRITABLE | CPU_DESC_FLAG_WHOLEADR;
+		d->u.seg.limit = 0xffffffffu;
+	}
+	for (unsigned j = 0; j < 5; ++j) {
+		/* Supervisor writes to a read-only mapping are allowed at WP=0. */
+		UINT32 pte = (0x60000 + (j % 4) * 4096) | (path == 2 ? 0x61 : 0x67);
+		memcpy(mem + 0x41180 + j * 4, &pte, 4);
+	}
+	tlb_update_access_flags();
+	tlb_flush_all();
+}
+
+/* Compare every direct lock encoding and implicit memory XCHG with
+ * the original bus. Include split-page unaligned accesses, partial
+ * budgets, stale code through a second mapping and high-byte operands. */
+__attribute__((visibility("default"))) void probe_ia32_locked(int samples)
+{
+	I386STAT saved = CPU_STATSAVE;
+	UINT32 pde = 0x41067;
+	memcpy(mem + 0x40000, &pde, 4);
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Locked fault at %04x:%08x, CR2=%08x\n", CPU_CS, CPU_EIP, CPU_CR2);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		unsigned path = i % 4;
+		flat_paging(path);
+		CPU_EIP = 0x60000;
+		CPU_EFLAG = (random_word() & 0x2004d5) | 2;
+		CPU_OV = (i & 4) << 13;
+		CPU_REMCLOCK = 1 + random_word() % 720;
+		for (unsigned j = 0; j < 8; ++j) CPU_REGS_DWORD(j) = random_word();
+		CPU_ECX = 1 + random_word() % 64;
+		CPU_EDI = 0x62000 + (random_word() & 7) - 3;
+		unsigned kind = i / 4 % 27, width = i / 108 % 3;
+		UINT8 *start = mem + CPU_EIP, *p = start;
+		if (kind != 26) *p++ = 0xf0;
+		if (width == 1) *p++ = 0x66;
+		UINT8 wide = width != 0;
+		if (kind < 7) {
+			*p++ = (kind << 3) | wide;
+			*p++ = 7 | (!wide && (i & 8) ? 0x20 : 0);
+		} else if (kind < 21) {
+			unsigned sign = kind >= 14 && wide;
+			*p++ = sign ? 0x83 : 0x80 | wide;
+			*p++ = 7 | ((kind % 7) << 3);
+			UINT32 imm = random_word();
+			unsigned bytes = sign ? 1 : 1u << width;
+			memcpy(p, &imm, bytes);
+			p += bytes;
+		} else if (kind < 25) {
+			*p++ = (kind < 23 ? 0xfe : 0xf6) | wide;
+			*p++ = 7 | ((kind - 21) << 3);
+		} else {
+			*p++ = 0x86 | wide;
+			*p++ = !wide ? 0x27 : 7;
+		}
+		if (kind == 6 && !width && path && (i & 512)) {
+			/* XOR AL toggles the very next INC/DEC. */
+			p[-1] = 7;
+			CPU_AL = 8;
+			CPU_EDI = 0x64000 + (p - start);
+			*p++ = 0x43;
+		}
+		*p++ = 0xe2;
+		*p = (UINT8)(start - p - 1);
+		p++;
+		*p++ = 0xeb;
+		*p = 0xfe;
+		UINT8 bytes[48], data[32];
+		memcpy(bytes, start, sizeof(bytes));
+		for (int n = 0; n < 32; ++n) data[n] = random_word();
+		I386STAT entry = CPU_STATSAVE;
+		for (int pass = 0; pass < 2; ++pass) {
+			CPU_STATSAVE = entry;
+			memcpy(start, bytes, sizeof(bytes));
+			memcpy(mem + 0x61ff0, data, sizeof(data));
+			if (!pass) {
+				CPU_REMCLOCK = 480;
+				CPU_ECX = 30;
+			}
+			exec_allstep();
+		}
+		I386STAT actual = CPU_STATSAVE;
+		clean_reserved(&actual);
+		printf("locked %d %x %d %08lx %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK,
+		       digest(&actual, sizeof(actual)), digest(mem + 0x61ff0, sizeof(data)), digest(start, sizeof(bytes)));
+	}
+	CPU_STATSAVE = saved;
+	tlb_update_access_flags();
+	tlb_flush_all();
+}
+
 /* Unpaged, user, supervisor and CR0.WP flat code. Physical stack
  * operands may straddle a page. An ordinary byte store can also change
  * the next subroutine via a second linear mapping of its code page. */
@@ -1994,34 +2109,7 @@ __attribute__((visibility("default"))) void probe_ia32_flat(int samples)
 	for (int i = 0; i < samples; ++i) {
 		unsigned path = i % 4;
 		CPU_STATSAVE = saved;
-		CPU_STAT_PM = CPU_STAT_SS32 = 1;
-		CPU_STAT_PAGING = path != 0;
-		CPU_STAT_WP = path == 3 ? 16 : 0;
-		CPU_TRAP = CPU_STAT_VM86 = 0;
-		CPU_CR0 = 1 | (path ? 0x80000000u : 0) | (path == 3 ? 0x10000 : 0);
-		CPU_STAT_PDE_BASE = CPU_CR3 = 0x40000;
-		CPU_CR4 = 0;
-		set_code_sizes(1, 1);
-		CPU_STAT_CS_LIMIT = 0xffffffffu;
-		CPU_CS = 8;
-		CPU_SS = CPU_DS = 16;
-		CPU_STAT_CPL = path == 1 ? 3 : 0;
-		CPU_STAT_USER_MODE = path == 1 ? CPU_PAGE_USER_MODE : 0;
-		CPU_ADRSMASK = 0xffffff;
-		CS_BASE = SS_BASE = DS_BASE = 0;
-		for (unsigned j = 1; j <= 3; ++j) {
-			descriptor_t *d = &CPU_STAT_SREG(j);
-			d->valid = 1;
-			d->flag = CPU_DESC_FLAG_READABLE | CPU_DESC_FLAG_WRITABLE | CPU_DESC_FLAG_WHOLEADR;
-			d->u.seg.limit = 0xffffffffu;
-		}
-		for (unsigned j = 0; j < 5; ++j) {
-			/* Supervisor writes to a read-only mapping are allowed at WP=0. */
-			UINT32 pte = (0x60000 + (j % 4) * 4096) | (path == 2 ? 0x61 : 0x67);
-			memcpy(mem + 0x41180 + j * 4, &pte, 4);
-		}
-		tlb_update_access_flags();
-		tlb_flush_all();
+		flat_paging(path);
 		CPU_EIP = 0x60000 + path * 256 + (i & 124);
 		CPU_EFLAG = (random_word() & 0x2004d5) | 2;
 		CPU_OV = (i & 4) << 13;

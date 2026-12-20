@@ -226,11 +226,11 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
                             const uint8_t *code, unsigned size)
 {
     unsigned k = o->kind, w = o->width;
-    if (k == RS_INTERLOCK) {
+    if (rs_locked(o)) {
         // Also execute the successful or partial iteration of a wait.
         // Only the bus owner reaches this point. The portable engine
         // keeps the full ModR/M + permission + RMW path as an oracle.
-        if (!rs_runtime.jit || !rs_modern() || !CPU_STAT_PM || CPU_STAT_VM86 ||
+        if (!rs_runtime.jit || !CPU_STAT_PM || CPU_STAT_VM86 ||
             CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP) return ASSIST;
         uint32_t offset = rs_offset(o), last;
         uint32_t addr = CPU_STAT_SREGBASE(o->seg) + offset;
@@ -241,11 +241,12 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         if (!p) return ASSIST;
         atomic_thread_fence(memory_order_seq_cst);
         uint32_t old = rs_read(p, w);
-        if (o->extra == RS_XCHG) {
+        if (k == RS_XCHG) {
             rs_write(p, w, rs_get(o->src, w));
             rs_put(o->src, w, old);
         } else {
-            rs_write(p, w, rs_alu(o->extra, w, old, o->imm, &s->f));
+            uint32_t v = o->src < 8 ? rs_get(o->src, w) : o->imm;
+            rs_write(p, w, rs_alu(k, w, old, v, &s->f));
         }
         atomic_thread_fence(memory_order_seq_cst);
         s->pc = next;
@@ -367,8 +368,8 @@ static RSShadow execute_block(bool step)
         if (!block->count) { return rs_boundary(step); }
     }
     if (!step && block->count == 4 && rs_runtime.jit) {
-        if (block->op[1].kind == RS_INTERLOCK && rs_spin(block, pc, code)) return RS_NO_SHADOW;
-        if ((block->op[0].kind == RS_INTERLOCK || block->op[0].kind == RS_COUNTER) &&
+        if (rs_locked(&block->op[1]) && rs_spin(block, pc, code)) return RS_NO_SHADOW;
+        if ((rs_locked(&block->op[0]) || block->op[0].kind == RS_COUNTER) &&
             rs_wait(block, pc, code)) return RS_NO_SHADOW;
     }
     if (!step && block->op[0].kind == RS_X87 &&

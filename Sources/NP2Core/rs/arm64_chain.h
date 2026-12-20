@@ -13,6 +13,7 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path)
 {
     unsigned k = o->kind;
     bool flat = path >= RS_FLAT;
+    if (rs_locked(o)) return false;
     if (flat && rs_memory(o) && o->seg != RS_SS && o->seg != RS_DS) return false;
     if (k < RS_IMUL) {
         if (k == RS_CMOV || k == RS_SET) return o->cc >= 2 && o->cc <= 7;

@@ -226,7 +226,7 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
         RSFlags want = f;
         oracle(b, &t, &want);
         if (!t.iterations) ++guards;
-        if (vm && b->plan.nmem && !b->plan.video && n == 3) {
+        if (vm && b->plan.nmem && !b->plan.video && !b->plan.locked && n == 3) {
             assert(rs_vm_memory(vm, code->words, code->bytes, b, &s));
             ++vm_memory;
         } else if (vm && !b->plan.nmem && n == 3) {
@@ -259,9 +259,10 @@ static void cached_words(RSVirtual *vm, unsigned count)
         RSBlock b = {.mode = 3};
         RSCode out;
         unsigned words = 1 + next() % RS_MAX_MEMORY;
+        bool locked = false;
         for (unsigned i = 0; i < words; ++i) {
             unsigned kind = next() % (RS_MOV + 2);
-            if (kind > RS_MOV) kind = RS_XCHG;
+            if (kind > RS_MOV) { kind = RS_XCHG; locked = true; }
             unsigned reg = next() % 7;
             bool load = (kind <= RS_TEST || kind == RS_MOV) && (next() & 1);
             b.op[b.count++] = (RSOp){.kind=kind, .width=4, .mode=3, .len=1, .cycles=7,
@@ -272,7 +273,8 @@ static void cached_words(RSVirtual *vm, unsigned count)
                                  .dst=RS_CX, .src=RS_NONE};
         b.op[b.count++] = (RSOp){.kind=RS_JCC, .mode=3, .width=4, .len=1, .cycles=2,
                                  .dst=RS_NONE, .src=RS_NONE, .imm=0u-words-2, .cc=5};
-        assert(rs_lower(&b, &out) && b.plan.loop && b.plan.promoted);
+        assert(rs_lower(&b, &out) && b.plan.loop);
+        assert(b.plan.locked == locked && b.plan.promoted == !locked);
         test(&b, &out, vm);
     }
 }
@@ -759,6 +761,22 @@ int main(int argc, char **argv)
         assert(rs_lower(&block, &code) && block.plan.loop && block.plan.escape == 2);
         assert(block.plan.escape_pc == 5 && block.plan.writer == 5 && !block.plan.promoted);
         for (int j = 0; j < 32; ++j) test(&block, &code, vm);
+    }
+    // RMWs are never eligible for private host or hypervisor copies.
+    // Exercise every direct one-byte family and all three operand sizes.
+    for (unsigned m = 0; m < 4; ++m)
+    for (unsigned size = 0; size < 2; ++size)
+    for (unsigned k = 0; k < 12; ++k) {
+        uint8_t mem = m & RS_AS32 ? 7 : 5;
+        uint8_t op = k < 7 ? k * 8 : k == 7 ? 0x86 : k < 10 ? 0xfe : 0xf6;
+        uint8_t reg = k < 8 ? 5 : k - 8;
+        const uint8_t rmw[] = {0xf0,op | size,mem | reg << 3,0xe2,0xfb};
+        rs_decode_block(&block, rmw, sizeof(rmw), m);
+        assert(rs_lower(&block, &code) && block.plan.locked && block.plan.loop);
+        assert(!block.plan.promoted && !block.plan.video && !block.plan.path);
+        assert(!rs_lower_chain(&block, &code, RS_FLAT));
+        assert(rs_lower(&block, &code));
+        for (int j = 0; j < 16; ++j) test(&block, &code, NULL);
     }
     // Store and reload through ES, including aliased planes. Compare
     // the early exit, dirty map, wait clocks and the first failed guard.

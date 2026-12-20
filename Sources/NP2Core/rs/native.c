@@ -93,6 +93,7 @@ void rs_stop(void)
             fprintf(stderr, "RS checked_fp=%llu fp_retries=%llu\n", s.checked_runs, s.fp_retries);
         if (s.afp_runs) fprintf(stderr, "RS afp_runs=%llu afp_jit=%llu\n", s.afp_runs, s.afp_jit);
         if (s.spins) fprintf(stderr, "RS spins=%llu\n", s.spins);
+        if (s.locked) fprintf(stderr, "RS locked=%llu\n", s.locked);
         if (s.batches || s.parallel || s.conflicts)
             fprintf(stderr, "RS batches=%llu parallel=%llu jobs=%llu peak=%u conflicts=%llu "
                     "user_batches=%llu user_parallel=%llu\n", s.batches, s.parallel, s.jobs, s.peak,
@@ -259,6 +260,10 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     }
     if (CPU_REMCLOCK < p->minimum) return false;
     if (p->path) return rs_chain_execute(b, pc, code);
+    // A memory exchange is a lock even without F0. Keep both forms
+    // on this thread, outside device execution and cooperative jobs.
+    if (p->locked && (!CPU_STAT_PM || CPU_STAT_VM86 || CPU_STAT_BP ||
+        CPU_STAT_BP_EVENT || CPU_TRAP)) return false;
     if (p->xmm && !rs_modern()) return false;
     if (p->floating && ((!p->checked && !rs_runtime.afp) ||
                         (SSE_MXCSR & RSF_MASKS) != RSF_MASKS)) return false;
@@ -287,7 +292,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     if ((unsigned)CPU_REMCLOCK < p->minimum + state.waits) return false;
     memcpy(state.r, CPU_STATSAVE.cpu_regs.reg, sizeof(state.r));
     // Keep board waits and display timing in their original units.
-    bool boost = rs_boost.shift && !p->video;
+    bool boost = rs_boost.shift && !p->video && !p->locked;
     int32_t budget = boost ? rs_boost_budget(rs_mp_id, CPU_REMCLOCK) : CPU_REMCLOCK;
     state.budget = budget;
     if (p->bank) rs_simd_load(state.vectors, p->bank);
@@ -300,7 +305,8 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     state.zero_value = !(f.low & RS_ZF);
     // The HV transition is much more expensive than a function call.
     // Amortize it on long backedges. Video always runs on the host.
-    if (!vm || p->video || p->bank || !p->loop || state.budget < 256 || !run_virtual(b, &state))
+    if (!vm || p->video || p->bank || p->locked || !p->loop ||
+        state.budget < 256 || !run_virtual(b, &state))
         p->native(&state);
     if (!state.iterations) {
         if (p->checked && (state.guest_fpsr & RSF_RETRY)) {
@@ -338,8 +344,9 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
         CPU_EIP = state.taken ? target : next;
     }
     rs_set_context(last, last->kind != RS_CURSOR || last->src == RS_MEM);
-    if (rs_mp_count > 1 && p->loop && state.taken == RS_TAKEN) rs_backedge[rs_mp_id] = b;
+    if (rs_mp_count > 1 && p->loop && !p->locked && state.taken == RS_TAKEN) rs_backedge[rs_mp_id] = b;
     rs_runtime.runs++;
+    if (p->locked) rs_runtime.locked += state.iterations;
     rs_runtime.memory_runs += !!p->nmem;
     rs_runtime.simd_runs += !!p->bank;
     rs_runtime.iterations += state.iterations;
