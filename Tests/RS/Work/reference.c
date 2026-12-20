@@ -1,5 +1,6 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Independent C answer generator or an optional x86 host measurement.
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,6 +53,22 @@ static void reference(State *s, unsigned groups, const char *name)
             if ((int32_t)b < (int32_t)a) b = a;
             d = rotate(d, 25);
         }
+    } else if (!strcmp(name, "floating")) {
+        uint32_t key[4];
+        float accum[4] = {0};
+        memcpy(key, mem, sizeof(key));
+        while (n--) {
+            for (unsigned i = 0; i < 4; ++i) {
+                mem[i] += key[i];
+                uint32_t bits = (mem[i] & 0x007fffffu) | 0x3f800000u;
+                float value;
+                memcpy(&value, &bits, sizeof(value));
+                accum[i] = sqrtf(accum[i] * 0.5f + value);
+                memcpy(&bits, &accum[i], sizeof(bits));
+                mem[i] ^= bits;
+            }
+        }
+        memcpy(s->v + 8, accum, sizeof(accum));
     } else if (!strcmp(name, "shuffle")) {
         uint32_t key[4], u[4], v[4];
         memcpy(key, mem, sizeof(key));
@@ -94,7 +111,8 @@ int main(int argc, char **argv)
     State s = {{0x139ac574, 0x9bb80395, 0x681dbb27, 0x52685201}};
     if (argc == 4) s.v[0] += (unsigned)atoi(argv[3]);
     memcpy(&s.v[4], s.v, 16);
-    unsigned count = strcmp(argv[1], "pixels") && strcmp(argv[1], "shuffle") ? 8 : 12;
+    unsigned count = strcmp(argv[1], "pixels") && strcmp(argv[1], "shuffle") &&
+                     strcmp(argv[1], "floating") ? 8 : 12;
     uint64_t elapsed = 0;
 #if defined(HOST_X86)
     run_x86(&s, 1);

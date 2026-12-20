@@ -59,7 +59,7 @@ init_job:
     mov [esi+8], edx
     mov [esi+12], edi
     mov dword ptr [esi+48], 0
-#if defined(PIXELS) || defined(SHUFFLE)
+#if defined(PIXELS) || defined(SHUFFLE) || defined(FLOATING)
     mov ecx, cr0
     and ecx, -13
     mov cr0, ecx
@@ -68,6 +68,9 @@ init_job:
     mov cr4, ecx
     movdqu xmm2, [esi]
     pxor xmm0, xmm0
+#endif
+#if defined(FLOATING)
+#include "Work/float.inc"
 #endif
 #if defined(MP_PAGED_WORK)
     push esi
@@ -160,7 +163,7 @@ complete:
     mov [esi+20], ebx
     mov [esi+24], edx
     mov [esi+28], edi
-#if defined(PIXELS) || defined(SHUFFLE)
+#if defined(PIXELS) || defined(SHUFFLE) || defined(FLOATING)
     movdqu [esi+32], xmm0
 #endif
 #if defined(MP_FIXED)

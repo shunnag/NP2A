@@ -226,11 +226,14 @@ def workers(temp, exe, counts, args):
                         ("sleep", ["-DRAM", "-DMP_PAGED_WORK", "-DMP_SLEEP"]),
                         ("alias", ["-DRAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"]),
                         ("vectors", ["-DPIXELS", "-DMP_PAGED_WORK"]),
+                        ("floating", ["-DFLOATING", "-DMP_PAGED_WORK"]),
                         ("shuffle", ["-DSHUFFLE", "-DMP_PAGED_WORK"]),
                         ("integer", ["-DINTEGER"]), ("ram", ["-DRAM"]),
                         ("branch", ["-DBRANCH"]), ("pixels", ["-DPIXELS"]),
                         ("skew", ["-DINTEGER", "-DMP_SKEW"]), ("overlap", ["-DRAM", "-DMP_OVERLAP"])):
         for n in counts:
+            if name == "floating" and not args.require_afp:
+                continue
             conflict = name in ("overlap", "alias")
             disk = temp / (name + ".hdm")
             groups = 8
@@ -250,6 +253,8 @@ def workers(temp, exe, counts, args):
                             f"unexpected AP wakeup: {mask:x} timers {timers}")
                 return result
             ref = run("serial")
+            if name == "floating":
+                require(ref[2].get("afp_jit", 0), "no AFP-enabled JIT trace")
             for scheduler in ("parallel", "pool", "auto", "batch"):
                 tr, ram, stats = run(scheduler)
                 if tr != ref[0]:
@@ -280,7 +285,7 @@ def suite(temp, exe, args):
     if any(m in ("hvf", "tso") for m in modes):
         exe = W["admit_vm"](temp, exe)
     frames = max(540, 320 + 2304 // args.multiplier)
-    if args.workers or args.require_overlap:
+    if args.workers or args.require_overlap or args.require_afp:
         require(not args.mode and not args.states, "worker test uses the direct JIT only")
         workers(temp, exe, counts, args)
         return
@@ -330,6 +335,7 @@ def main():
     p.add_argument("--cpus", type=int, choices=(2,4,8), action="append")
     p.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], default=8, metavar="1..1747")
     p.add_argument("--states", action="store_true", help="compare resume to uninterrupted execution")
+    p.add_argument("--require-afp", action="store_true", help="include IEEE arithmetic on AFP-capable hosts")
     p.add_argument("--workers", action="store_true", help="check parallel execution against serial traces")
     p.add_argument("--require-overlap", action="store_true", help="also require simultaneous native calls")
     p.add_argument("--freedos", type=Path)

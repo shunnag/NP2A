@@ -113,21 +113,29 @@ found:
     loop 2b
     cmp eax, ebp
     jne bad
+#if !defined(MP_WORK)
     mov [0x2601c], eax
+#endif
     mov edi, 0x26000
     mov ecx, 7
     xor eax, eax
     rep stosd
+#if !defined(MP_WORK)
+    /* The worker kernels initialize their own result buffers and never
+       send vector 81h. Keep room for the FP kernel in one 1 KiB sector. */
     mov edi, 0x26100
     mov ecx, 8
     rep stosd
+#endif
     mov esi, 0x1fc00
     mov edi, 0x30000
     mov ecx, 16
     rep movsd
     xor esi, esi
+#if !defined(MP_WORK)
     mov dword ptr [0x28408], 0x0008ffb0
     mov dword ptr [0x2840c], 0x00018e00
+#endif
 #if defined(MP_LIVE)
     mov dword ptr [0x28410], 0x0008ffe0
 #else

@@ -19,7 +19,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "Tests/RS/Work"
 BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
-CASES = ("integer", "ram", "branch", "pixels", "shuffle")
+CASES = ("integer", "ram", "branch", "pixels", "shuffle", "floating")
 
 
 def compile_reference(tmp, name=None):
@@ -51,7 +51,10 @@ def admit_vm(tmp, binary):
 
 
 def run_pc(binary, mode, base, disk, groups, multiplier):
-    env = dict(os.environ, NP2A_TEST_CPU="Intel Core i Gen 1", NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
+    # Legacy presets keep the original FP rules. Use the virtual model
+    # for the RS side only when exercising its MXCSR-aware arithmetic.
+    profile = "RS (IA-32)" if disk.stem == "floating" and mode != "np2a" else "Intel Core i Gen 1"
+    env = dict(os.environ, NP2A_TEST_CPU=profile, NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
     result = subprocess.run([binary, "pc9821", base, disk, "work", "0", str(groups), str(multiplier), "44100"],
                             env=env, capture_output=True, text=True, timeout=300)
     if result.returncode:
@@ -156,7 +159,8 @@ def compare(tmp, paths, name, groups, multiplier, repeat, samples, host, qemu):
             print("  ms:", " ".join(f"{n:.3f}" for n in values))
             if mode in stats and "runs" in stats[mode]:
                 print("  RS:", " ".join(f"{k}={stats[mode][k]}" for k in
-                                        ("runs", "iterations", "scalar", "assist", "vm_runs", "vm_ram")))
+                                        ("runs", "iterations", "scalar", "assist", "vm_runs", "vm_ram", "afp_jit")
+                                        if k in stats[mode]))
 
 
 def main():
@@ -202,6 +206,8 @@ def main():
             if not shutil.which("qemu-system-i386"):
                 p.error("--qemu requires qemu-system-i386 on PATH")
             print(subprocess.check_output(["qemu-system-i386", "--version"], text=True).splitlines()[0])
+        if "floating" in cases:
+            print("FP profile: Intel Core i Gen 1 on NP2A, RS (IA-32) on RS. Other cases: Core i Gen 1.")
         print("work      backend    frames  median_ms  M iter/s   vs NP2A")
         for name, case in cases.items():
             compare(tmp, dict(paths, case=case), name, args.groups, args.multiplier, args.repeat,
