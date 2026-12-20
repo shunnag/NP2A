@@ -15,6 +15,13 @@ static inline bool rs_paged_path(RSPath path)
 {
     return path == RS_V86 || path >= RS_USER;
 }
+// CALL r16/r32 reads the unmodified source, including when it is
+// (E)SP. Memory-indirect calls need a second permission guard and
+// use the normal restartable frame handler.
+static inline bool rs_call_reg(const RSOp *o)
+{
+    return o->kind == RS_FRAME && o->opcode == 0xff && o->extra == 2 && o->src < 8;
+}
 enum { RS_LOW_SIZE = 0xa0000, RS_DF_KEEP = 0, RS_DF_CLEAR, RS_DF_SET };
 typedef struct {
     RSFrame frame;

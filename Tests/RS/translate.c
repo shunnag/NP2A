@@ -458,6 +458,62 @@ static void permissions(void)
     }
 }
 
+// A register-indirect near call pushes the return IP while observing
+// the old target (even SP). If the stack is not directly writable, or
+// aliases the call, stop before changing it or charging the instruction.
+static void register_calls(void)
+{
+    uint32_t saved_seed = seed;
+    uint8_t *ram = calloc(1, RS_LOW_SIZE);
+    assert(ram);
+    TestTLB map[RS_TLB_COUNT] = {0};
+    for (unsigned path = RS_REAL; path <= RS_SUPER_WP; ++path) {
+        bool flat = path >= RS_FLAT, paged = rs_paged_path(path);
+        unsigned w = flat ? 4 : 2;
+        for (unsigned reg = 0; reg < 8; ++reg) {
+            uint8_t code[] = {0xff, 0xd0 + reg};
+            RSBlock b = {.tag = 0x4231};
+            RSCode out;
+            rs_decode_block(&b, code, sizeof(code), flat ? 3 : 0);
+            assert(b.count == 1 && rs_call_reg(&b.op[0]));
+            assert(rs_lower_chain(&b, &out, path) && b.plan.count == 1);
+            RSNative run = rs_host_publish(out.words, out.bytes);
+            assert(run);
+            for (unsigned i = 0; i < 512; ++i) {
+                bool alias = !(i & 7), blocked = paged && (i & 7) == 1;
+                unsigned address = alias ? b.tag : 0x4400 + next() % 3000;
+                map[4] = (TestTLB){0x4001, 0, ram + 0x4000, blocked ? 0x11f : 0x31f};
+                page_tag(&map[4]);
+                RSChain x = {0};
+                x.ram = paged ? (const void *)map : ram;
+                x.code = ram + b.tag;
+                x.pc = flat ? b.tag : b.tag - 0x4000;
+                x.base[RS_SS] = flat ? 0 : 0x4000;
+                RSFrame *f = &x.frame;
+                for (unsigned r = 0; r < 8; ++r) f->r[r] = next();
+                uint32_t sp = flat ? address + w : 0xc1350000u + address - 0x4000 + w;
+                f->r[RS_SP] = sp;
+                f->budget = 17;
+                uint32_t target = f->r[reg] & rs_mask(w);
+                memset(ram + address - 1, 0xcc, w + 2);
+                run(&x);
+                RSProgress stop = rs_unpack(f->iterations);
+                bool ok = !alias && !blocked;
+                assert(stop.count == ok && stop.prev == ok && stop.size == 2u * ok);
+                assert(f->budget == (ok ? 10 : 17) && f->r[RS_SP] == sp - w * ok);
+                if (ok) assert(x.prev_sp == sp && f->taken == target);
+                uint32_t value = 0;
+                memcpy(&value, ram + address, w);
+                assert(value == ((ok ? x.pc + 2 : 0xccccccccu) & rs_mask(w)));
+                assert(ram[address - 1] == 0xcc && ram[address + w] == 0xcc);
+            }
+        }
+    }
+    free(ram);
+    seed = saved_seed;
+    puts("CALL: 24576 old register, stack permission and code-alias cases OK");
+}
+
 static void virtual_dos(void)
 {
     const uint8_t dos[] = {
@@ -916,6 +972,7 @@ int main(int argc, char **argv)
     bios_hooks();
     permissions();
     virtual_dos();
+    register_calls();
     flat_protected();
     local_id();
     flat_hma();

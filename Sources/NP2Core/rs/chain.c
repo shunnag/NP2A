@@ -151,7 +151,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         prev = pc + stop.size - o->len;
         pc = (pc + stop.size) & advance;
         if (o->kind == RS_CALL) pc = (pc + o->imm) & mask;
-        if (o->kind == RS_RET || o->kind == RS_INDIRECT) {
+        if (o->kind == RS_RET || o->kind == RS_INDIRECT || rs_call_reg(o)) {
             pc = s->taken;
             if (!flat && o->kind == RS_RET) b->return_hint = CS_BASE + pc;
         } else if (o->kind >= RS_JMP) {

@@ -35,6 +35,7 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
                o->src == RS_IMM && (o->imm == 1 || (flat && !prior->writer && o->imm));
     if (k == RS_FLAG) return o->opcode == 0xfa || o->opcode == 0xfc || o->opcode == 0xfd;
+    if (rs_call_reg(o)) return o->width == (flat ? 4 : 2);
     if (k == RS_LSEG && o->extra == RS_SS) return false;
     if (k == RS_LSEG || k == RS_SSEG || k == RS_LFAR) return !flat;
     if (flat) {
@@ -74,11 +75,12 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
         if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS)))
             flow->requires_if = true;
         flow->count++;
-        bool stack = k == RS_CALL || k == RS_RET || k == RS_PUSH || k == RS_POP || k == RS_POPF;
+        bool call = k == RS_CALL || rs_call_reg(o);
+        bool stack = call || k == RS_RET || k == RS_PUSH || k == RS_POP || k == RS_POPF;
         if (stack || rs_memory(o)) {
             flow->ram = true;
             if (pos.writer) flow->save[pos.writer - 1] = true;
-            if (rs_stores(o) || k == RS_PUSH || k == RS_CALL) flow->alias = true;
+            if (rs_stores(o) || k == RS_PUSH || call) flow->alias = true;
         }
         if (stack) flow->writes |= 1u << RS_SP;
         unsigned src = rs_reg_mask(o->src, rs_src_width(o));
@@ -297,7 +299,8 @@ static void chain_stack(Emit *e, const RSBlock *block, const RSOp *o,
     add(e, a, sp, load ? 0 : -(int)width);
     if (width == 2) extract(e, a, a, 0, 16, false);
     low_pointer(e, block, side, RS_SS, width, !load, false);
-    if (o->kind == RS_RET || o->kind == RS_CALL || (load && o->extra)) {
+    bool call = o->kind == RS_CALL || rs_call_reg(o);
+    if (o->kind == RS_RET || call || (load && o->extra)) {
         access_reg(e, true, 4, sp, frame, CHAIN_SLOT(prev_sp));
         out->prev = true;
     }
@@ -316,7 +319,7 @@ static void chain_stack(Emit *e, const RSBlock *block, const RSOp *o,
         }
     } else {
         unsigned value = b;
-        if (o->kind == RS_CALL) {
+        if (call) {
             access_reg(e, false, 4, b, frame, CHAIN_SLOT(pc));
             add(e, b, b, out->size);
         } else if (o->extra == RS_STACK_FLAGS) {
@@ -326,6 +329,7 @@ static void chain_stack(Emit *e, const RSBlock *block, const RSOp *o,
         } else if (o->src == RS_IMM) imm(e, b, o->imm);
         else value = o->src + 1;
         access_reg(e, true, width, value, ptr, 0);
+        if (rs_call_reg(o)) extract(e, a, o->src + 1, 0, 8 * width, false);
         add(e, r, sp, -(int)width);
     }
     write_reg(e, RS_SP, width, r);
@@ -346,11 +350,12 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
         } else extract(e, a, o->src + 1, 0, 8 * o->width, false);
         return;
     }
-    if (k >= RS_JMP) return; // branch resolved after flags in the host
-    if (k == RS_PUSH || k == RS_POP || k == RS_CALL || k == RS_RET || k == RS_POPF) {
+    if (k == RS_PUSH || k == RS_POP || k == RS_CALL || k == RS_RET ||
+        k == RS_POPF || rs_call_reg(o)) {
         chain_stack(e, block, o, side, out);
         return;
     }
+    if (k >= RS_JMP) return; // branch resolved after flags in the host
     if (k == RS_FLAG) {
         if (o->opcode == 0xfa) out->cli = true;
         else out->direction = o->opcode == 0xfd ? RS_DF_SET : RS_DF_CLEAR;
