@@ -498,6 +498,14 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
                 if (v.dst == RS_MEM) v.dst = source;
             }
             vector_op(e, &v, source);
+        } else if (op->kind == RS_CURSOR) {
+            RSOp move = *op;
+            move.kind = RS_MOV;
+            lower_op(e, &move, 0, false, source, NULL, 0);
+            access_reg(e, false, 4, a, frame, SLOT(direction));
+            unsigned shift = op->width == 4 ? 2 : op->width == 2 ? 1 : 0;
+            op2(e, 0x0b000000 | (shift << 10), a, op->base + 1, a);
+            write_reg(e, op->base, op->mode & RS_AS32 ? 4 : 2, a);
         } else lower_op(e, op, flow->need[i], p->writer == i + 1, source, NULL, 0);
         if (p->video && rs_stores(op)) mark_dirty(e, memory, op->width);
         if (rs_memory(op)) memory++;

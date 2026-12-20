@@ -113,7 +113,7 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
         }
         before = linear & 0x7fff;
         after = 0x8000 - w - before;
-        state->waits += wait * (write && o->kind != RS_MOV && o->kind != RS_SET ? 2 : 1);
+        state->waits += wait * (write && o->kind != RS_MOV && o->kind != RS_SET && o->kind != RS_CURSOR ? 2 : 1);
         if (write) {
             state->plane_mask = 0x01010101u * bit;
             state->dirty[i] = (uintptr_t)dirty - (uintptr_t)ptr;
@@ -218,6 +218,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     if (pc > CPU_STAT_CS_LIMIT || CPU_STAT_CS_LIMIT - pc < p->size - 1u) return false;
     RSFrame state;
     state.waits = state.plane_mask = 0;
+    state.direction = CPU_FLAG & D_FLAG ? -1 : 1;
     for (unsigned i = 0; i < p->nmem; ++i) {
         if (!direct(&state, i, p, &b->op[p->memory[i]], code, b->size)) {
             rs_runtime.rejected++;
@@ -247,7 +248,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     CPU_REMCLOCK = state.budget;
     CPU_PREV_EIP = pc + (p->size - last->len);
     CPU_EIP = state.taken ? target : next;
-    rs_set_context(last, true);
+    rs_set_context(last, last->kind != RS_CURSOR || last->src == RS_MEM);
     rs_runtime.runs++;
     rs_runtime.memory_runs += !!p->nmem;
     rs_runtime.simd_runs += !!p->bank;

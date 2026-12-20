@@ -90,7 +90,8 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
             else if (o->src == RS_MEM) memcpy(&y, m, sw);
             else if (o->src == RS_IMM) y = o->imm;
             if (k == RS_IMUL && o->opcode != 0x0f) x = o->imm;
-            if (k == RS_LEA) v = address(s, o);
+            if (k == RS_CURSOR) v = y;
+            else if (k == RS_LEA) v = address(s, o);
             else if (k == RS_MOVSX) v = rs_sext(y, sw);
             else if (k == RS_XCHG) { v = y; set(s, o->src, w, x); }
             else if (k == RS_CMOV) v = rs_condition(o->cc, *f) ? y : x;
@@ -106,6 +107,10 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
                 }
             }
             else set(s, o->dst, w, v);
+            if (k == RS_CURSOR) {
+                unsigned aw = o->mode & RS_AS32 ? 4 : 2;
+                set(s, o->base, aw, get(s, o->base, aw) + s->direction * w);
+            }
         }
         if (!s->taken || !p->loop || s->budget < p->minimum + (int)s->waits) return;
     }
@@ -140,6 +145,7 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
             s.r[i] = n == 1 ? 0 : n == 2 ? UINT32_MAX : next();
         RSFlags f = {next() & 255, next() & 0x800};
         s.carry = f.low & 1;
+        s.direction = n & 1 ? -1 : 1;
         s.zero_value = !(f.low & RS_ZF);
         for (unsigned i = 0; i < b->plan.nmem; i++) {
             unsigned addr = address(&s, &b->op[b->plan.memory[i]]);
@@ -445,6 +451,17 @@ int main(int argc, char **argv)
     const uint8_t needs_product_carry[] = {0x6b,0xc0,0x7f, 0x11,0xc2, 0x49, 0x75,0xf8};
     rs_decode_block(&block, needs_product_carry, sizeof(needs_product_carry), RS_OP32|RS_AS32);
     assert(!rs_lower(&block, &code));
+    // Both address sizes, all widths, DF in both directions. These
+    // include a zero-sized guard and register wrap on the second lap.
+    for (unsigned m = 0; m < 4; ++m)
+    for (unsigned op = 0xaa; op <= 0xad; ++op)
+    for (unsigned v = 0; v < 2; ++v) {
+        const uint8_t cursor[] = {op, 0x01,0xd0, 0x49, 0x75,0xfa};
+        rs_decode_block(&block, cursor, sizeof(cursor), m);
+        assert(rs_lower_mode(&block, &code, v) && block.plan.loop && block.plan.cursor &&
+               block.plan.nmem == 1 && !block.plan.promoted);
+        test(&block, &code, vm);
+    }
     // LOOP updates ECX implicitly. The first guard can be hoisted,
     // but [ecx] must be checked before every store, including wrapping.
     const uint8_t dynamic[] = {0x8b,0x07, 0x89,0x01, 0xe2,0xfa};

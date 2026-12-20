@@ -36,6 +36,7 @@ bool rs_vm_memory(RSVirtual *vm, const uint32_t *words, unsigned bytes,
     Shadow image;
     memset(&image.frame, 0, sizeof(image.frame));
     memcpy(&image.frame, s, offsetof(RSFrame, lhs));
+    if (p->cursor) image.frame.direction = s->direction;
     Slice part[RS_MAX_MEMORY], sorted[RS_MAX_MEMORY];
     for (unsigned i = 0; i < p->nmem; ++i) {
         const RSOp *o = &b->op[p->memory[i]];

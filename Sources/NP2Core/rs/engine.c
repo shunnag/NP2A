@@ -282,7 +282,8 @@ static void execute(bool step)
     for (unsigned i = 0; i < n; ++i) {
         uint32_t prev = run.pc;
         const RSOp *op = &block->op[i];
-        Result status = op->kind >= RS_STRING ? ASSIST :
+        bool implicit = op->kind == RS_CURSOR;
+        Result status = op->kind >= RS_STRING || implicit ? ASSIST :
                         scalar(&run, op, (prev + op->len) & mask, code, block->size);
         if (status != ASSIST) run.cycles += op->cycles;
         if (status == MORE && run.cycles < CPU_REMCLOCK && i + 1 < n) continue;
@@ -293,12 +294,12 @@ static void execute(bool step)
         CPU_FLAGL = (uint8_t)run.f.low;
         CPU_OV = run.f.ov;
         if (status == ASSIST) {
-            if (!step && op->kind >= RS_STRING && op->head == 1) {
+            if (!step && (op->kind >= RS_STRING || implicit) && op->head == 1) {
                 unsigned delta = (prev - pc) & mask;
                 rs_set_context(op, false);
                 rs_poll(code + delta, available - delta, delta);
             }
-            if (op->kind == RS_STRING) {
+            if (op->kind == RS_STRING || implicit) {
                 rs_runtime.scalar++;
                 CPU_EIP = (prev + op->len) & mask;
                 rs_set_context(op, false);

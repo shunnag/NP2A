@@ -34,7 +34,7 @@ static bool supported(const RSOp *op, unsigned mode)
     if (k >= RS_JMP)
         return k <= RS_JCXZ && !((op->mode ^ mode) & RS_OP32);
     if (rs_is_shift(k)) return op->src == RS_IMM && k != RS_RCL && k != RS_RCR;
-    return k <= RS_IMUL || k == RS_PACK;
+    return k <= RS_IMUL || k == RS_PACK || k == RS_CURSOR;
 }
 
 static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
@@ -90,6 +90,10 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
             }
             if (o->cc >= RSV_UADD) p.saturates = true;
         } else if (k != RS_CMP && k != RS_TEST) changed |= rs_reg_mask(o->dst, o->width);
+        if (k == RS_CURSOR) {
+            p.cursor = true;
+            changed |= 1u << o->base;
+        }
         if (k == RS_XCHG) changed |= rs_reg_mask(o->src, o->width);
         if (rs_sets(o)) writer = i + 1;
     }

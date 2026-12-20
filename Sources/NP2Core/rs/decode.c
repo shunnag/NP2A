@@ -178,6 +178,17 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.kind = RS_STRING;
         x.width = b & 1 ? wide : 1;
         x.cycles = 0; // per element, plus REP startup
+        // A single LODS/STOS advances one implicit register, has no
+        // REP restart state, and can share the guarded MOV lowering.
+        if (!x.rep && ((b & 0xfe) == 0xac || ((b & 0xfe) == 0xaa && !(x.mode & RS_OVERRIDE)))) {
+            bool read = (b & 0xfe) == 0xac;
+            x.kind = RS_CURSOR;
+            x.cycles = read ? 5 : 3;
+            x.base = read ? RS_SI : RS_DI;
+            x.src = read ? RS_MEM : RS_AX;
+            x.dst = read ? RS_AX : RS_MEM;
+            default_segment(&x, read ? RS_DS : RS_ES);
+        }
     } else if (b >= 0xb0 && b < 0xc0) {
         x.kind = RS_MOV;
         x.dst = b & 7;
