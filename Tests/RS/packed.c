@@ -145,6 +145,7 @@ static unsigned cached_vectors(unsigned op, unsigned width)
 #endif
 
 #include "media-vectors.inc"
+#include "shuffle-vectors.inc"
 
 int main(int argc, char **argv)
 {
@@ -222,5 +223,6 @@ int main(int argc, char **argv)
 #endif
     printf("Packed integer arithmetic: %u cases OK\n", count);
     printf("SSE4.1 media: %u cases OK\n", media_vectors(samples));
+    printf("Immediate shuffles: %u cases OK\n", shuffle_vectors(samples));
     return 0;
 }

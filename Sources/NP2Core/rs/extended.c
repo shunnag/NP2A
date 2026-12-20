@@ -243,7 +243,10 @@ static bool packed_access(const RSOp *op, unsigned sub, bool map38)
     unsigned m = rs_octet(), reg = (m >> 3) & 7, rm = m < 0xc0 ? RS_MEM : m & 7;
     v.src = sub == 0x7f ? reg : rm;
     v.dst = sub == 0x7f ? rm : reg;
-    uint32_t need = v.width == 16 ? CPU_FEATURE_SSE2 : CPU_FEATURE_MMX;
+    uint32_t offset = m < 0xc0 ? rs_ea(m) : 0;
+    if (rs_shuffle(v.cc)) v.imm = rs_octet();
+    uint32_t need = v.cc == RSV_SHUFPS ? CPU_FEATURE_SSE :
+                    v.width == 16 ? CPU_FEATURE_SSE2 : CPU_FEATURE_MMX;
     if (!(i386cpuid.cpu_feature & need) || (CPU_CR0 & CPU_CR0_EM) ||
         (v.width == 16 && !(CPU_CR4 & CPU_CR4_OSFXSR))) { EXCEPTION(UD_EXCEPTION, 0); }
     if (CPU_CR0 & CPU_CR0_TS) { EXCEPTION(NM_EXCEPTION, 0); }
@@ -252,8 +255,8 @@ static bool packed_access(const RSOp *op, unsigned sub, bool map38)
     else {
         uint8_t operand[16];
         bool store = v.dst == RS_MEM;
-        unsigned align = v.width == 16 && !v.rep ? 16 : 1;
-        RSOperand mem = rs_prepare(rs_ea(m), v.width, align, store);
+        unsigned align = rs_xmm_aligned(&v) ? 16 : 1;
+        RSOperand mem = rs_prepare(offset, v.width, align, store);
         if (!store) rs_transfer(mem, operand, 0, v.width, false);
         rs_simd_step(&v, operand);
         if (store) rs_transfer(mem, operand, 0, v.width, true);
@@ -320,6 +323,7 @@ void rs_extended(const RSOp *op)
     if (sub == 0x3a) {
         if (!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSSE3)) { EXCEPTION(UD_EXCEPTION, 0); }
         unsigned code = rs_octet();
+        if (code == 0x0f && packed_access(op, 0x10f, false)) return;
         if (rs_media(op, 0x100 | code, size_override())) return;
         if (code >= 0x60 && code <= 0x63) { text_compare(op, code); return; }
         if ((code >= 8 && code <= 11) || code == 0x40 || code == 0x41) {

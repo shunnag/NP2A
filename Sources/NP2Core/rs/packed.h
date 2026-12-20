@@ -11,6 +11,7 @@ enum {
     RSV_EQ, RSV_GT, RSV_AVG, RSV_UMIN, RSV_UMAX, RSV_SMIN, RSV_SMAX,
     RSV_MUL, RSV_MULH, RSV_MULHU, RSV_MADD, RSV_ZIPL, RSV_ZIPH,
     RSV_UADD, RSV_USUB, RSV_SADD, RSV_SSUB,
+    RSV_ALIGNR, RSV_SHUFW, RSV_SHUFLW, RSV_SHUFHW, RSV_SHUFD, RSV_SHUFPS, RSV_SHUFPD,
     // 40h..7fh are legacy SSE encodings for the RS floating-point path.
     RSV_UNALIGNED = 0x40, RSV_ALIGNED, RSV_MEDIA38, RSV_MEDIA3A,
     RSV_ANDPS = 0x54, RSV_ANDNPS, RSV_ORPS, RSV_XORPS,
@@ -22,9 +23,14 @@ static inline bool rs_xmm_encoding(unsigned cc)
     return cc >= RSV_UNALIGNED && cc < RSV_MAP38;
 }
 
+static inline bool rs_shuffle(unsigned cc)
+{
+    return cc >= RSV_ALIGNR && cc <= RSV_SHUFPD;
+}
+
 static inline bool rs_xmm_aligned(const RSOp *op)
 {
-    return op->width == 16 && (!op->rep || rs_fp_horizontal_op(op->cc)) &&
+    return op->width == 16 && (!op->rep || rs_fp_horizontal_op(op->cc) || rs_shuffle(op->cc)) &&
            op->cc != RSV_UNALIGNED;
 }
 
@@ -113,8 +119,18 @@ static inline bool rs_packed(RSOp *op, unsigned second, unsigned defaults)
         [0xfb] = {RSV_SUB, 3}, [0xfc] = {RSV_ADD, 0}, [0xfd] = {RSV_ADD, 1},
         [0xfe] = {RSV_ADD, 2},
     };
-    if (!table[second].code) return false;
     bool xmm = ((op->mode ^ defaults) & RS_OP32) != 0;
+    if (second == 0x70 || second == 0xc6 || second == 0x10f) {
+        if (op->rep && (xmm || second != 0x70)) return false;
+        op->kind = RS_PACK;
+        op->width = xmm || op->rep || second == 0xc6 ? 16 : 8;
+        if (second == 0x10f) op->cc = RSV_ALIGNR;
+        else if (second == 0xc6) op->cc = xmm ? RSV_SHUFPD : RSV_SHUFPS;
+        else op->cc = xmm ? RSV_SHUFD : op->rep == 0xf2 ? RSV_SHUFLW :
+                      op->rep == 0xf3 ? RSV_SHUFHW : RSV_SHUFW;
+        return true;
+    }
+    if (second >= 256 || !table[second].code) return false;
     if (op->rep) {
         if (op->rep != 0xf3 || xmm || table[second].code != RSV_MOVE) return false;
         xmm = true; // MOVDQU
@@ -150,6 +166,7 @@ static inline bool rs_packed38(RSOp *op, unsigned sub, unsigned defaults)
 
 static inline unsigned rs_vector_extension(unsigned cc)
 {
+    if (cc == RSV_ALIGNR) return 1;
     if (cc == RSV_MEDIA38 || cc == RSV_MEDIA3A) return 2;
     if (rs_fp_horizontal_op(cc)) return cc == RSF_DOT ? 2 : 8;
     if (cc < RSV_MAP38) return 0;

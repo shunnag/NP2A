@@ -196,7 +196,8 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         } else if (second == 0x38 || second == 0x3a) {
             unsigned sub = (second == 0x3a ? 0x100u : 0) | take(&s, 1);
             m = take(&s, 1);
-            if (!rs_decode_media(&x, sub, defaults, m) &&
+            if (!(sub == 0x10f && rs_packed(&x, sub, defaults)) &&
+                !rs_decode_media(&x, sub, defaults, m) &&
                 !(second == 0x38 ? rs_packed38(&x, sub, defaults)
                                  : rs_decode_horizontal(&x, sub, (x.mode ^ defaults) & RS_OP32)))
                 goto assist;
@@ -207,6 +208,7 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             operands(&s, &x, take(&s, 1), true);
         } else if (rs_packed(&x, second, defaults)) {
             operands(&s, &x, take(&s, 1), second != 0x7f);
+            if (rs_shuffle(x.cc)) x.imm = take(&s, 1);
         } else if (rs_decode_xmm(&x, second, defaults)) {
             m = take(&s, 1);
             // Scalar memory operands use shorter loads and stores than

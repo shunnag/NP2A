@@ -124,6 +124,31 @@ void rs_packed_apply(const RSOp *o, RSVector *dst, const RSVector *src)
         apply38(k & 0x7f, size, n, dst, src);
         return;
     }
+    if (rs_shuffle(k)) {
+        // Snapshot both sources. A shuffle is a parallel assignment.
+        RSVector z = {0};
+        unsigned control = o->imm;
+        if (k == RSV_ALIGNR) {
+            for (unsigned i = 0; i < n; i++) {
+                unsigned pos = i + control;
+                if (pos < n) z.lane[i] = src->lane[pos];
+                else if (pos < 2*n) z.lane[i] = dst->lane[pos-n];
+            }
+        } else {
+            unsigned bytes = k == RSV_SHUFPD ? 8 : k >= RSV_SHUFD ? 4 : 2;
+            unsigned base = k == RSV_SHUFHW ? 8 : 0;
+            unsigned bits = bytes == 8 ? 1 : 2;
+            unsigned count = 1u << bits;
+            memcpy(z.lane, src->lane, n);
+            for (unsigned i = 0; i < count; ++i) {
+                const RSVector *x = k >= RSV_SHUFPS && i < count/2 ? dst : src;
+                unsigned lane = (control >> (i*bits)) & (count-1);
+                memcpy(z.lane + base + bytes*i, x->lane + base + bytes*lane, bytes);
+            }
+        }
+        memcpy(dst->lane, z.lane, n);
+        return;
+    }
     if (k == RSV_ZIPL || k == RSV_ZIPH) {
         unsigned off = k == RSV_ZIPH ? n / 2 : 0;
         RSVector out;

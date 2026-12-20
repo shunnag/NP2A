@@ -289,6 +289,49 @@ static void vector_float(Emit *e, const RSOp *o, unsigned d, unsigned s)
     if (scalar) put(e, (o->extra ? 0x6e080400 : 0x6e040400) | (dest << 5) | d);
 }
 
+static void vector_shuffle(Emit *e, const RSOp *o, unsigned d, unsigned s, uint32_t q)
+{
+    unsigned cc = o->cc, control = o->imm;
+    if (cc == RSV_ALIGNR) {
+        // EXT uses a concatenation in low-to-high order. Beyond the
+        // first register the second half of the window must be zero.
+        if (control < o->width) {
+            op2(e, q | 0x2e000000 | (control << 11), d, s, d);
+        } else if (control >= 2u * o->width) {
+            put(e, q | 0x0f00e400 | d);
+        } else if (control > o->width) {
+            put(e, q | 0x0f00e411);
+            op2(e, q | 0x2e000000 | ((control-o->width) << 11), d, d, 17);
+        }
+        return;
+    }
+    bool pair = cc == RSV_SHUFPS || cc == RSV_SHUFPD;
+    unsigned bytes = cc == RSV_SHUFPD ? 8 : cc >= RSV_SHUFD ? 4 : 2;
+    unsigned base = cc == RSV_SHUFHW ? 4 : 0;
+    unsigned bits = bytes == 8 ? 1 : 2, count = 1u << bits;
+    if ((!pair || s == d) && (bytes == 8 ? (control & 3) == 2 : control == 0xe4)) {
+        if (d != s) op2(e, q | 0x0ea01c00, d, s, s);
+        return;
+    }
+    if ((!pair || s == d) && o->width == bytes*count &&
+        (bytes == 8 ? (control & 1) == ((control >> 1) & 1) : control == (control & 3) * 85)) {
+        unsigned from = control & (count-1);
+        put(e, q | 0x0e000400 | ((2*from+1)*bytes << 16) | (s << 5) | d); // DUP
+        return;
+    }
+    // Seed from the unmodified source so unchanged lanes cost nothing,
+    // including the other half of PSHUFLW and PSHUFHW. V17 keeps the
+    // original low elements live even when d is the only source.
+    op2(e, q | 0x0ea01c00, 17, s, s);
+    for (unsigned i = 0; i < count; i++) {
+        unsigned reg = pair && i < count/2 ? d : s;
+        unsigned from = base + ((control >> (i*bits)) & (count-1)), to = base+i;
+        if (reg != s || from != to)
+            put(e, 0x6e000400 | ((2*to+1)*bytes << 16) | (from*bytes << 11) | (reg << 5) | 17);
+    }
+    op2(e, q | 0x0ea01c00, d, 17, 17);
+}
+
 static void vector_op(Emit *e, const RSOp *o, unsigned pointer)
 {
     unsigned d = o->dst, s = o->src, width = o->width;
@@ -312,6 +355,10 @@ static void vector_op(Emit *e, const RSOp *o, unsigned pointer)
     }
     uint32_t q = width == 16 ? 0x40000000 : 0;
     uint32_t size = (uint32_t)o->extra << 22;
+    if (rs_shuffle(o->cc)) {
+        vector_shuffle(e, o, d, s, q);
+        return;
+    }
     if (o->cc >= RSV_MAP38) {
         vector38(e, o->cc & 0x7f, d, s, q, size);
         return;
