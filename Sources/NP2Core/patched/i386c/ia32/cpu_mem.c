@@ -535,6 +535,16 @@ err:
 	EXCEPTION(exc, 0);
 }
 
+#if defined(NP2A_RS)
+void MEMCALL
+cpu_rs_prepare_q(int idx, UINT32 offset)
+{
+	UINT32 paddr[2];
+
+	cpu_vmemorywrite_prepare_common(idx, offset, 8, paddr, NULL);
+}
+#endif
+
 void MEMCALL
 cpu_vmemorywrite_prepare_b(int idx, UINT32 offset, UINT32 *paddr)
 {

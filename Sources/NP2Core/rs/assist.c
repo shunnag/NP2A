@@ -30,7 +30,9 @@ static void service(const RSOp *op, bool step)
     unsigned b = op->opcode;
     rs_set_context(op, false);
     if (op->mode & RS_LOCK) atomic_thread_fence(memory_order_seq_cst);
-    if (rs_is_string(b)) {
+    if (b != 0x0f && (op->mode & RS_LOCK) && rs_modern()) {
+        rs_rmw(op, b);
+    } else if (rs_is_string(b)) {
         rs_string(b, step);
     } else if ((b == 0x0f || b == 0xc4) && rs_modern()) {
         rs_extended(op);

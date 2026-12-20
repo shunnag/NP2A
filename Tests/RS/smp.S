@@ -137,6 +137,8 @@ found:
 common:
 #if defined(MP_PAGES)
 #include "smp-paging.inc"
+#elif defined(MP_CAS)
+#include "smp-cas.inc"
 #elif defined(MP_SPIN)
 #include "smp-spin.inc"
 #elif defined(MP_WORK)

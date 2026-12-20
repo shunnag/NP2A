@@ -106,6 +106,16 @@ def irq(ram, stats, n):
             "AP 1 did not restart exactly once")
 
 
+def cas(ram, stats, n):
+    total = n << 14
+    require(struct.unpack_from("<6I", ram, 0x26000) ==
+            (SUCCESS, total, n, n, total, (-total) & 0xffffffff), "torn compare-exchange pair")
+    differences = struct.unpack_from("<8I", ram, 0x26100)
+    require(not any(differences[n:]) and sum(differences) & 0xffffffff == 0,
+            "different 32-bit and 64-bit ticket sums")
+    require(stats["online"] == (1 << n)-1 and stats["starts"] == n-1, "incorrect AP lifecycle")
+
+
 def spin(ram, stats, n):
     require(struct.unpack_from("<4I", ram, 0x26000) == (SUCCESS, 96*n, n, n),
             "concurrent update in protected section")
@@ -253,7 +263,8 @@ def suite(temp, exe, args):
             single_state(exe, temp, modes[0], n, frames, args.multiplier)
         return
     for case, flags, validate in (("smp", [], smp), ("paging", ["-DMP_PAGES"], pages),
-                                  ("mp-irq", ["-DMP_IRQ"], irq), ("spin", ["-DMP_SPIN"], spin)):
+                                  ("mp-irq", ["-DMP_IRQ"], irq), ("spin", ["-DMP_SPIN"], spin),
+                                  ("cas", ["-DMP_CAS"], cas)):
         disk = temp / (case + ".hdm")
         disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
         for n in counts:

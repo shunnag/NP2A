@@ -159,6 +159,9 @@ static inline bool rs_modern(void)
 bool rs_x87(const RSOp *, uint32_t pc);
 bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc);
 void rs_extended(const RSOp *);
+unsigned rs_octet(void);
+uint32_t rs_ea(unsigned modrm);
+void rs_rmw(const RSOp *, unsigned opcode);
 const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size);
 bool rs_frame(const RSOp *, uint32_t *next);
 void rs_string(unsigned opcode, bool step);

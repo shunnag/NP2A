@@ -339,6 +339,223 @@ cross:
     call esi
     test eax, eax
     jnz failed
+#elif defined(ATOMIC)
+    inc edi
+    mov dword ptr [0x26004], 0
+    mov dword ptr [0x26008], 0
+    mov dword ptr [0x28030], 0x0008ff00
+    mov dword ptr [0x28034], 0x00018e00
+    mov dword ptr [0x28070], 0x0008ff40
+    mov dword ptr [0x28074], 0x00018e00
+    lidt [0x1fc6e]
+    mov esi, 0x60000
+    .byte 0xf0, 0x01, 0xc0         /* LOCK ADD reg, reg */
+    .byte 0xf0, 0x39, 0x06         /* LOCK CMP mem, reg */
+    .byte 0xf0, 0x89, 0x06         /* LOCK MOV mem, reg */
+    .byte 0xf0, 0x0f, 0xa3, 0x06   /* LOCK BT mem, reg */
+    .byte 0xf0, 0x0f, 0xb1, 0xc0   /* LOCK CMPXCHG reg, reg */
+    .byte 0x0f, 0xc7, 0xc8         /* CMPXCHG8B reg */
+    cmp dword ptr [0x26004], 6
+    jne failed
+    inc edi
+    /* Low memory, with one read-only page and one absent page. */
+    push edi
+    mov edi, 0x41000
+    mov eax, 3
+    mov ecx, 256
+1:  stosd
+    add eax, 4096
+    loop 1b
+    pop edi
+    mov dword ptr [0x40000], 0x41003
+    mov dword ptr [0x41180], 0x60001
+    mov dword ptr [0x41184], 0x61002
+    mov dword ptr [esi], 0x12345678
+    mov dword ptr [esi+4092], 0xfeedface
+    mov dword ptr [esi+4096], 0x89abcdef
+    mov eax, 0x40000
+    mov cr3, eax
+    mov eax, cr0
+    or eax, 0x80010000
+    mov cr0, eax
+    /* A comparison failure is still a write access. */
+    xor eax, eax
+    mov ebx, 0x42
+    stc
+mismatch:
+    lock cmpxchg [esi], ebx
+    je failed
+    jnc failed
+    cmp eax, 0x12345678
+    jne failed
+    cmp [esi], eax
+    jne failed
+    test byte ptr [0x41180], 0x40
+    jz failed
+    inc edi
+    add esi, 4092
+    mov edx, 0xaabbccdd
+    mov ecx, 0x99887766
+    cmp eax, eax
+    stc
+pair:
+    lock cmpxchg8b [esi]
+    je failed
+    jnc failed
+    cmp eax, 0xfeedface
+    jne failed
+    cmp edx, 0x89abcdef
+    jne failed
+    cmp [esi], eax
+    jne failed
+    cmp [esi+4], edx
+    jne failed
+    inc edi
+    cmp dword ptr [0x26008], 2
+    jne failed
+    test byte ptr [0x41184], 0x40
+    jz failed
+    lock cmpxchg8b [esi]
+    jne failed
+    cmp [esi], ebx
+    jne failed
+    cmp [esi+4], ecx
+    jne failed
+    cmp eax, 0xfeedface
+    jne failed
+    cmp edx, 0x89abcdef
+    jne failed
+    /* Misaligned, split 64-bit success and a split 32-bit add. */
+    inc edi
+    add esi, 1
+    mov eax, [esi]
+    mov edx, [esi+4]
+    cmpxchg8b [esi]
+    jne failed
+    cmp [esi], ebx
+    jne failed
+    cmp [esi+4], ecx
+    jne failed
+    lock xadd [esi], ecx
+    cmp ecx, 0x42
+    jne failed
+    cmp dword ptr [esi], 0x998877a8
+    jne failed
+    cmp dword ptr [esi+4], 0x99887766
+    jne failed
+#elif defined(LOCKS)
+    inc edi
+    mov esi, 0x51000
+    mov dword ptr [esi], 0
+    mov dword ptr [esi-4], 0
+    mov ecx, -17
+    lock bts word ptr [esi], cx
+    jc failed
+    cmp dword ptr [esi-4], 0x8000
+    jne failed
+    bt dword ptr [esi], ecx
+    jnc failed
+    lock btr dword ptr [esi], ecx
+    jnc failed
+    mov ecx, 47
+    lock btc dword ptr [esi-4], ecx
+    jc failed
+    lock bts dword ptr [esi], 15
+    jnc failed
+    lock btc dword ptr [esi], 15
+    jnc failed
+    lock btr word ptr [esi], 15
+    jc failed
+    cmp dword ptr [esi], 0
+    jne failed
+    cmp dword ptr [esi-4], 0
+    jne failed
+    mov edx, 1
+    mov ecx, -1
+    bts edx, ecx
+    jc failed
+    btc dx, 0
+    jnc failed
+    btr edx, ecx
+    jnc failed
+    or edx, edx
+    jnz failed
+    inc edi
+    mov eax, 0x12348081
+    xadd ah, al
+    jno failed
+    jnc failed
+    cmp eax, 0x12340180
+    jne failed
+    xadd ax, ax
+    cmp eax, 0x12340300
+    jne failed
+    cmpxchg ah, al
+    je failed
+    cmp eax, 0x12340303
+    jne failed
+    mov ebx, 0x89abcdef
+    cmpxchg ah, bl
+    jne failed
+    cmp eax, 0x1234ef03
+    jne failed
+    cmpxchg eax, ebx
+    jne failed
+    cmp eax, ebx
+    jne failed
+    inc edi
+    mov dword ptr [esi], 0x7fffffff
+    stc
+    lock inc dword ptr [esi]
+    jno failed
+    jnc failed
+    lock dec dword ptr [esi]
+    jno failed
+    jnc failed
+    lock not byte ptr [esi+1]
+    jno failed
+    jnc failed
+    lock neg word ptr [esi]
+    jnc failed
+    cmp dword ptr [esi], 0x7fffff01
+    jne failed
+    mov eax, 0x800000fe
+    stc
+    lock adc [esi], eax
+    jnc failed
+    jnz failed
+    lock sbb dword ptr [esi], -2
+    jnc failed
+    lock add word ptr [esi], 0x4000
+    lock or byte ptr [esi], ah
+    lock xor dword ptr [esi], 0xdead0000
+    lock sub byte ptr [esi], al
+    lock and dword ptr [esi], 0xffffff0f
+    cmp dword ptr [esi], 0xdead4003
+    jne failed
+    inc edi
+    mov eax, 0x11223344
+    lock cmpxchg [esi], ah
+    je failed
+    cmp eax, 0x11223303
+    jne failed
+    lock cmpxchg [esi], ah
+    jne failed
+    lock xadd [esi+1], ah
+    cmp eax, 0x11224003
+    jne failed
+    cmp dword ptr [esi], 0xdead7333
+    jne failed
+    /* Address-size override with both a register and an immediate. */
+    mov bx, 0xe004
+    mov dword ptr [0xe000], 0
+    mov cx, -17
+    lock btc word ptr [bx], cx
+    jc failed
+    lock bts dword ptr [bx-4], 19
+    jc failed
+    cmp dword ptr [0xe000], 0x88000
+    jne failed
 #elif defined(MODEL)
     inc edi
     mov eax, 1
@@ -777,6 +994,56 @@ stack16:
     mov dword ptr [0x40008], 0x83
 2:  invlpg [eax]
     inc dword ptr [0x26004]
+    pop eax
+    add esp, 4
+    iretd
+#endif
+#if defined(ATOMIC)
+    .org 0x300
+    inc dword ptr [0x26004]
+    cmp dword ptr [0x26004], 4
+    jb 1f
+    cmp dword ptr [0x26004], 5
+    ja 1f
+    inc dword ptr [esp]
+1:  add dword ptr [esp], 3
+    iretd
+    .org 0x340
+    push eax
+    mov eax, [esp+16]
+    and eax, 0x41
+    cmp eax, 0x41                  /* CF and ZF as at entry */
+    jne failed
+    mov eax, cr2
+    cmp eax, 0x60000
+    jne 1f
+    cmp dword ptr [esp+4], 3
+    jne failed
+    cmp dword ptr [esp], 0
+    jne failed
+    .byte 0x81, 0x7c, 0x24, 0x08
+    .long 0x1fc00 + (mismatch - start)
+    jne failed
+    cmp dword ptr [eax], 0x12345678
+    jne failed
+    or dword ptr [0x41180], 2
+    jmp 2f
+1:  cmp eax, 0x61000
+    jne failed
+    cmp dword ptr [esp+4], 2
+    jne failed
+    cmp dword ptr [esp], 0x12345678
+    jne failed
+    cmp edx, 0xaabbccdd
+    jne failed
+    .byte 0x81, 0x7c, 0x24, 0x08
+    .long 0x1fc00 + (pair - start)
+    jne failed
+    cmp dword ptr [esi], 0xfeedface
+    jne failed
+    or dword ptr [0x41184], 1
+2:  invlpg [eax]
+    inc dword ptr [0x26008]
     pop eax
     add esp, 4
     iretd
