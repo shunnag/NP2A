@@ -103,6 +103,15 @@ static RSShadow service(const RSOp *op, bool step)
         rs_rmw(op, b);
     } else if ((b == 0x8f || b == 0xc6 || b == 0xc7) && rs_modern()) {
         pop_or_mov(b);
+    } else if (b == 0x61 && !CPU_STAT_PM && rs_modern()) {
+        // The saved SP slot is not read, but it is part of the frame.
+        // Even a wrapping 16-bit stack must fit each complete item.
+        // Check the skipped slot without touching MMIO. POPA/D validate
+        // the other seven before committing any general register.
+        unsigned w = CPU_INST_OP32 ? 4 : 2;
+        uint32_t slot = CPU_STAT_SS32 ? CPU_ESP + 3 * w : (uint16_t)(CPU_SP + 3 * w);
+        if (!rs_real_span(RS_SS, slot, w)) { EXCEPTION(SS_EXCEPTION, 0); }
+        insttable_1byte[CPU_INST_OP32][b]();
     } else if (b == 0x62 && rs_modern()) {
         bounds();
     } else if (b == 0x17 || b == 0x8e) {

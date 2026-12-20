@@ -203,6 +203,26 @@ across_end:
     cmp word ptr fs:[4], 8
     jne failed
 
+    /* POPA skips the saved SP, but the slot can itself straddle
+       the stack limit. Do not issue a read or commit other GPRs. */
+    expect 12, restore, restored
+    mov di, 0x7711
+    mov si, 0x1144
+    mov sp, 0xfff9
+restore:
+    popa
+    jmp failed
+restored:
+    cmp sp, 0xfff9
+    jne failed
+    mov sp, 0xf800
+    cmp di, 0x7711
+    jne failed
+    cmp si, 0x1144
+    jne failed
+    cmp word ptr fs:[4], 9
+    jne failed
+
     /* The HimemX sequence. Load wide DS and ES, clear CR0.PE and
        reload real selectors. Keep the limit but update the base. */
     inc word ptr fs:[0]

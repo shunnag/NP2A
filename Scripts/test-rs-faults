@@ -21,7 +21,7 @@ def recordings(paths, counts):
     for name, path in paths.items():
         op = V["opcode_number"](name)
         rows = Counter()
-        for a, b, before, after, code, _, exc in V["moo_records"](path, "80386", rows, exceptions=True):
+        for a, b, before, after, code, file_mask, exc in V["moo_records"](path, "80386", rows, exceptions=True):
             i = 0
             while i < len(code) and code[i] in PREFIX:
                 i += 1
@@ -46,28 +46,38 @@ def recordings(paths, counts):
                 vector = INT
             if vector not in NAMES:
                 raise ValueError((name, rows["total"], vector))
+            # A sequential fetch past the last byte can fault after the
+            # arithmetic instruction retired. Then the opcode's defined
+            # flag mask also applies to the copy on the interrupt stack.
+            flags = 0xcd5
+            if vector == 0:
+                flags = 0x400
+            elif vector == 13 and a["ip"] + len(code) == 0x10000:
+                flags = V["defined_flags"](op, code, i, a, file_mask)
+            stacked = (after.get(saved, before.get(saved, 0)) |
+                       after.get(saved + 1, before.get(saved + 1, 0)) << 8)
             b["fl"] &= 0xcd5
             repeat = op in (0xa4, 0xa5, 0xa6, 0xa7, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf)
             data = struct.pack("<21I", *(a[k] for k in REGS), 1, repeat, len(before), len(after), 0)
             for part in (before, after):
                 data += struct.pack(f"<{len(part)}I", *((k << 8) | v for k, v in part.items()))
-            yield (name, rows["total"], vector, saved, [b[k] for k in REGS]), data
+            yield (name, rows["total"], vector, saved, stacked, flags, [b[k] for k in REGS]), data
         counts["exceptions"] += rows["exceptions"]
 
 
 def check(outputs, records, counts, report):
     offset = 0
-    for name, index, vector, saved, target in records:
+    for name, index, vector, saved, stacked, flags, target in records:
         state = list(struct.unpack_from("<17I", outputs, offset))
         actual = state.pop()
         offset += 68
-        ram = []
+        ram = {}
         while True:
             word, = struct.unpack_from("<I", outputs, offset)
             offset += 4
             if word == 0xffffffff:
                 break
-            ram.append(word >> 8)
+            ram[word >> 8] = word & 255
         if actual == 257:
             raise SystemExit(f"{name}:{index} CPU panic")
         changed = [k for k, a, b in zip(REGS, state, target) if a != b]
@@ -75,11 +85,13 @@ def check(outputs, records, counts, report):
             outcome = "delivery"
         elif not changed and not ram:
             outcome = "exact"
-        elif (vector == 0 and changed == ["fl"] and (state[9] ^ target[9]) & 0x400 == 0
+        elif (changed == ["fl"] and not ((state[9] ^ target[9]) & flags)
               and set(ram) <= {saved, saved + 1}):
-            # The 386EX may stack intermediate ALU flags on a divide
-            # fault. Retain the discrepancy in both raw and total counts.
-            outcome = "flags"
+            # Keep these raw mismatches in the report. A 386EX may
+            # stack intermediate arithmetic flags on a divide fault.
+            # Unrelated bits, including IF and reserved bits, must match.
+            observed = (ram.get(saved, stacked & 255) | ram.get(saved + 1, stacked >> 8) << 8)
+            outcome = "state" if (observed ^ stacked) & ~(0xcd5 & ~flags) else "flags"
         else:
             outcome = "state"
         counts[vector][outcome] += 1
