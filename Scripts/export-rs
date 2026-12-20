@@ -78,6 +78,11 @@ def export(parts, work):
         paths.update(("Scripts/benchmark-core", "Scripts/test-core-vectors",
                       "Scripts/check-settings-map", "Docs/settings-map.tsv"))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-app"))
+        if "settings" not in parts:
+            # Avoid adding an unused GUI preference to the headless
+            # library. The stable app exhaustively switches on these keys.
+            paths.difference_update(("Sources/NP2Kit/Library/AppPreferences.swift",
+                                     "Tests/NP2KitTests/LibraryTests.swift"))
         take(paths)
         # An opt-in core must not silently move a user's library, change the
         # release configuration, grant entitlements, or replace the normal CPU.
@@ -94,9 +99,13 @@ def export(parts, work):
             value = replace(read(model), b"NP2A-RS", b"NP2A", 3)
             value = replace(value, 'return "NP2A — \\(name)"'.encode(), b"return name")
             stage(model, value)
+            test = "App/macOS/SelfTest.swift"
+            stage(test, replace(read(test), b"NP2A-RS Help", b"NP2A Help"))
             loc = "App/macOS/Localizable.xcstrings"
             stage(loc, replace(read(loc), b"NP2A-RS", b"NP2A", 6))
         else:
+            test = "Tests/NP2KitTests/SettingsTests.swift"
+            stage(test, replace(read(test), b", .machineMode, .rsBackend]", b", .machineMode]"))
             path = "Docs/settings-map.tsv"
             # Machine owns the key for storage and Reset Defaults even
             # when the picker itself is omitted from the app export.
