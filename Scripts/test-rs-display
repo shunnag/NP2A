@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Observe PC-9821 page selection, IRQ2 and frame checksums on a fresh disk copy.
+With no arguments, boot the built-in two-page IRQ2 regression test.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import csv
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+SRC = ROOT / "Tests/RS/Display"
+
+
+def build(tmp, legacy):
+    p = tmp / "build"
+    manifest = B["prepare_project"](p, False, rs=not legacy)
+    core = p / "Sources/NP2Core"
+    (p / "Bench").mkdir()
+    shutil.copyfile(SRC / "main.c", p / "Bench/main.c")
+    shutil.copyfile(SRC / "observer.c", core / "port/observer.c")
+
+    # Add observers only to the copy, never to the vendor tree or app.
+    def after(relative, marker, hook):
+        path = core / relative
+        if not path.resolve().is_relative_to(core.resolve()):
+            raise SystemExit("expected a private source copy")
+        text = path.read_bytes().decode("latin1").replace("\r\n", "\n")
+        if text.count(marker) != 1:
+            raise SystemExit("review the display probe for " + relative)
+        hook = "\n#if defined(CPUCORE_IA32)\n" + hook + "\n#endif\n"
+        path.write_bytes(text.replace(marker, marker + hook).encode("latin1"))
+
+    after("patched/io/iocore.c", "void IOOUTCALL iocore_out8(UINT port, REG8 dat) {",
+          "extern void display_out(unsigned, unsigned); display_out(port, dat);")
+    after("patched/i386c/ia32/exception.c", "interrupt(int num, int intrtype, int errorp, int error_code)\n{",
+          "extern void display_interrupt(int, int); display_interrupt(num, intrtype);")
+    if not legacy:
+        after("rs/engine.c", "    const uint32_t pc = CPU_EIP;",
+              "extern void display_boundary(void); display_boundary();")
+    return B["compile_bench"](p, manifest)
+
+
+def pair(s):
+    try:
+        a, b = s.split(":")
+        return int(a), int(b)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected two integers separated by ':'") from None
+
+
+def run(binary, tmp, options, mult, wait, self_test=False):
+    tag = f"x{mult}-v{wait}"
+    path = tmp / ("self-" + tag if self_test else tag)
+    path.mkdir()
+    cpus = 0 if options.legacy else options.cpus
+    # No imported .ini, external ROM, host drive, key injection, or writes
+    # to the original. Recopy even for consecutive trials at the same clock.
+    settings = dict(pc_model="VX", clk_base=2457600, clk_mult=mult, ExMemory=64,
+                    ITF_WORK="true", DIPswtch="3e e3 7b", MEMswtch="48 05 04 08 01 20 00 6e",
+                    SNDboard="04", opt86BRD="7f", USEMPU98="true", optMPU98="82",
+                    USE_BIOS="true", BIOSIOEM="true", CONSTTSC="true", TIMERFIX="true",
+                    IDE_BIOS="false", AIDEBIOS="false", IDERWAIT=0, USE98PCI="false",
+                    VRAMwait=f"01 01 {wait:02x} {int(bool(wait)):02x} 08 01",
+                    DispSync="true", Real_Pal="false", RPal_tim=32, uPD72020="false",
+                    GRCG_EGC=2, color16b="true", GDCWOVRG="true", USEPEGCP="true",
+                    USE_CLGD="true", CLGDTYPE="005b", SampleHz=options.rate,
+                    use_hdrv="false", hdrv_acc=0, hdrvroot="", calendar="false")
+    if cpus:
+        settings.update(rs_cpus=cpus, cpu_fami=6, cpu_mode=61, cpu_step=4,
+                        cpu_feat="07888113", cpu_fecx="00980201")
+    (path / "np2a.ini").write_text("[NP2A]\n" + "".join(f"{k}={v}\n" for k, v in settings.items()))
+    if self_test:
+        disk = path / "sync.hdm"
+        disk.write_bytes(B["assemble"](SRC / "sync.S"))
+        frames, start, stop, watch = 900, 0, 900, -1 if options.legacy else 0x100
+    else:
+        disk = path / "hdd.hdi"
+        shutil.copyfile(options.hdi, disk)
+        frames, watch = options.frames, options.watch
+        start, stop = options.trace or (0, frames)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
+    env["NP2A_RS_ENGINE"] = options.engine
+    args = [binary, path, disk, *map(str, (frames, mult, wait, options.rate, cpus, start, stop, watch))]
+    with (path / "frames.csv").open("wb") as out:
+        subprocess.run(args, cwd=path, env=env, stdout=out, check=True, timeout=options.timeout)
+    unique = set()
+    total = 0
+    with (path / "frames.csv").open() as f:
+        for total, row in enumerate(csv.DictReader(f), 1):
+            unique.add(row["screen"])
+    if total != frames:
+        raise SystemExit(f"{tag}: incomplete frame log")
+    if self_test:
+        check_sync(path, row, options.legacy)
+        return
+    if options.output:
+        for name in ("frames", "events"):
+            shutil.copyfile(path / (name + ".csv"), options.output / f"{tag}-{name}.csv")
+    print(f"{tag}: {frames} frames, {len(unique)} screen CRCs, last {row['screen']}", flush=True)
+
+
+def check_sync(path, row, legacy):
+    with (path / "events.csv").open() as f:
+        events = [e for e in csv.DictReader(f) if e["cs"] == "1fc0"]
+    pattern = [("out-a4", 1), ("out-a6", 1), ("changed-e1", 0x100),
+               ("out-64", 0xfb), ("int-0a", 10), ("out-a6", 0), ("changed-e0", 0x100)]
+    if legacy:
+        pattern = [pair for pair in pattern if not pair[0].startswith("changed-")]
+    observed = [(e["event"], int(e["value"])) for e in events]
+    if observed != pattern or (row["display"], row["access"]) != ("1", "0"):
+        raise SystemExit(f"IRQ2 page test failed: {observed[:16]}")
+    print("IRQ2: display stayed on page 1, CPU access moved from 1 to 0. PASS", flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--hdi", type=Path, help="local, auto-booting IDE image to copy for each trial")
+    p.add_argument("--case", type=pair, action="append", help="multiplier:VRAM-wait, repeatable")
+    p.add_argument("--frames", type=int, default=3600)
+    p.add_argument("--rate", type=int, default=44100, choices=(44100, 48000, 96000))
+    p.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), default=1)
+    p.add_argument("--engine", choices=("auto", "portable"), default="auto")
+    p.add_argument("--legacy", action="store_true", help="build this tree with NP2A_RS=0")
+    p.add_argument("--trace", type=pair, help="port and IRQ events for frames [start:end)")
+    p.add_argument("--watch", type=lambda x: int(x, 0), default=-1, help="E-plane byte offset, both pages (RS)")
+    p.add_argument("--output", type=Path, help="new directory for per-frame and per-event CSVs")
+    p.add_argument("--timeout", type=int, default=300, help="per trial, in seconds")
+    o = p.parse_args()
+    cases = o.case or [(16, 6), (80, 6)]
+    if not (1 <= o.frames <= 1000000 and o.timeout > 0 and -1 <= o.watch <= 32767):
+        p.error("invalid frame count, timeout or plane offset")
+    if o.legacy and (o.cpus != 1 or o.engine != "auto" or o.watch != -1):
+        p.error("--legacy does not support RS engines, MP or block-boundary sampling")
+    if o.trace and not (0 <= o.trace[0] < o.trace[1] <= o.frames):
+        p.error("trace must be a nonempty interval within the frame range")
+    if len(set(cases)) != len(cases) or any(not 1 <= m <= 2048 or not 0 <= v <= 32 for m, v in cases):
+        p.error("use distinct multiplier:wait pairs within 1..2048 and 0..32")
+    if o.hdi:
+        if not o.hdi.is_file() or o.hdi.suffix.lower() != ".hdi":
+            p.error("expected a local .hdi file")
+        before = B["disk_hash"](o.hdi)
+    elif o.case or o.output or o.trace or o.watch != -1:
+        p.error("give --hdi for custom trials or run without arguments for the IRQ2 self-test")
+    with tempfile.TemporaryDirectory(prefix="np2a-display-") as root:
+        tmp = Path(root).resolve()
+        binary = build(tmp, o.legacy)
+        run(binary, tmp, o, 40, 6, True)
+        if o.hdi:
+            if o.output:
+                o.output.mkdir(mode=0o700)
+            for case in cases:
+                with tempfile.TemporaryDirectory(dir=tmp) as work:
+                    run(binary, Path(work), o, *case)
+            if before != B["disk_hash"](o.hdi):
+                raise SystemExit("the original image changed during the test")
+
+
+if __name__ == "__main__":
+    main()
