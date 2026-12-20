@@ -223,6 +223,17 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.extra = RS_STACK_FLAGS;
         x.cycles = 3;
         break;
+    case 0x9a: case 0xea:
+        x.kind = RS_FRAME;
+        x.cycles = b == 0x9a ? 13 : 11;
+        x.imm = take(&s, wide);
+        x.disp = take(&s, 2);
+        break;
+    case 0xca: case 0xcb:
+        x.kind = RS_FRAME;
+        x.cycles = 15;
+        if (b == 0xca) x.imm = take(&s, 2);
+        break;
     case 0xcf:
         x.kind = RS_IRET;
         x.cycles = 22;
@@ -401,6 +412,15 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         m = take(&s, 1);
         group = (m >> 3) & 7;
         x.dst = rm(&s, &x, m);
+        if (b == 0xff && (group == 3 || group == 5)) {
+            if (x.dst != RS_MEM) goto assist;
+            x.kind = RS_FRAME;
+            x.extra = group;
+            x.src = RS_MEM;
+            x.dst = RS_NONE;
+            x.cycles = group == 3 ? 16 : 11;
+            break;
+        }
         if (b == 0xff && (group == 2 || group == 6)) {
             x.kind = RS_FRAME;
             x.extra = group;

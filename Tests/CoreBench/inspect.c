@@ -1677,6 +1677,102 @@ __attribute__((visibility("default"))) void probe_ia32_irq(int samples)
 	CPU_STATSAVE = saved;
 }
 
+/* A far call, a tail jump to a third CS and a far return. Exercise
+ * overlapping pointers and stack slots, split instructions and both
+ * address widths. No generated host jump may outlive the change of CS. */
+static UINT8 *emit_far(UINT8 *p, UINT8 *data, int call, unsigned w, int indirect,
+                       int as32, UINT32 disp, UINT32 offset, UINT16 selector)
+{
+	if (w == 4) *p++ = 0x66;
+	if (indirect) {
+		if (as32) *p++ = 0x67;
+		*p++ = 0xff;
+		*p++ = (call ? 0x18 : 0x28) | (as32 ? 5 : 6);
+		memcpy(p, &disp, as32 ? 4 : 2);
+		memcpy(data + disp - 0x1f80, &offset, w);
+		memcpy(data + disp - 0x1f80 + w, &selector, 2);
+		return p + (as32 ? 4 : 2);
+	}
+	*p++ = call ? 0x9a : 0xea;
+	memcpy(p, &offset, w);
+	memcpy(p + w, &selector, 2);
+	return p + w + 2;
+}
+
+__attribute__((visibility("default"))) void probe_ia32_far(int samples)
+{
+	I386STAT saved = CPU_STATSAVE;
+	UINT8 initial[256];
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected far transfer fault at %04x:%08x vector %u\n",
+		        CPU_CS, CPU_EIP, CPU_STAT_PREV_EXCEPTION);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_VM86 = !!(i & 1);
+		CPU_STAT_PAGING = CPU_TRAP = 0;
+		CPU_CS = 0x7000;
+		CPU_SS = CPU_DS = 0x3000;
+		segdesc_init(CPU_CS_INDEX, CPU_CS, &CPU_CS_DESC);
+		segdesc_init(CPU_DS_INDEX, CPU_DS, &CPU_DS_DESC);
+		segdesc_init(CPU_SS_INDEX, CPU_SS, &CPU_SS_DESC);
+		CPU_SS_DESC.d = CPU_STAT_SS32 = !(i & 1) && (i & 512);
+		set_code_sizes(0, 0);
+		set_cpl(i & 1 ? 3 : 0);
+		CPU_ADRSMASK = 0xffffff;
+		CPU_REMCLOCK = i & 1024 ? 99 : 1 + random_word() % 65;
+		CPU_EIP = 0x1ff5 + random_word() % 16;
+		CPU_EFLAG = (random_word() & 0x6d5) | 2 | (i & 1 ? VM_FLAG : 0);
+		CPU_OV = (i & 16) ? 0x8000 : 0;
+		CPU_ESP = 0x1ff0 + random_word() % 32;
+		if (!CPU_STAT_SS32) CPU_ESP |= 0xabcd0000;
+		CPU_EDX = 0x11223344;
+		memset(initial, 0x5a, sizeof(initial));
+		unsigned w = i & 2 ? 4 : 2, n = i & 128 ? 13 : 0;
+		UINT32 where = i & 256 ? CPU_SP - 2 * w : 0x2020;
+		UINT8 *p = mem + CS_BASE + CPU_EIP;
+		*p++ = 0x42;
+		p = emit_far(p, initial, 1, w, i & 4, i & 8, where, 0x1ffc, 0x7400);
+		*p++ = 0x42;
+		*p++ = 0xeb; *p = 0xfe;
+		p = mem + 0x75ffc;
+		*p++ = 0x42;
+		emit_far(p, initial, 0, i & 16 ? 4 : 2, i & 32, i & 64, 0x2041, 0x1100, 0x7700);
+		p = mem + 0x78100;
+		*p++ = 0x42;
+		if (w == 4) *p++ = 0x66;
+		*p++ = n ? 0xca : 0xcb;
+		memcpy(p, &n, 2);
+
+		I386STAT entry = CPU_STATSAVE;
+		for (int j = 0; j < 10; ++j) {
+			CPU_STATSAVE = entry;
+			CPU_REMCLOCK = 1;
+			exec_allstep();
+		}
+		CPU_STATSAVE = entry;
+		memcpy(mem + 0x31f80, initial, sizeof(initial));
+		do { exec_1step(); } while (CPU_REMCLOCK > 0);
+		I386STAT expected = CPU_STATSAVE;
+		uLong data = digest(mem + 0x31f80, sizeof(initial));
+		CPU_STATSAVE = entry;
+		memcpy(mem + 0x31f80, initial, sizeof(initial));
+		UINT32 top = CPU_ESP + n;
+		exec_allstep();
+		if (memcmp(&expected, &CPU_STATSAVE, sizeof(expected)) ||
+		    data != digest(mem + 0x31f80, sizeof(initial)) ||
+		    ((i & 1024) && (CPU_EDX != 0x11223348 || CPU_CS != 0x7000 || CPU_ESP != top))) {
+			fprintf(stderr, "Far transfer %d at %x diverged, CS:IP=%x:%x SP=%x/%x EDX=%x\n",
+			        i, entry.cpu_regs.eip.d, CPU_CS, CPU_EIP, CPU_ESP, top, CPU_EDX);
+			_Exit(1);
+		}
+		printf("far %d %x %d %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK,
+		       data, digest(&expected, sizeof(expected)));
+	}
+	CPU_STATSAVE = saved;
+}
+
 /* Unpaged, user, supervisor and CR0.WP flat code. Physical stack
  * operands may straddle a page. An ordinary byte store can also change
  * the next subroutine via a second linear mapping of its code page. */

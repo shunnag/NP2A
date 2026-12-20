@@ -119,13 +119,59 @@ static bool push_rm(const RSOp *o, unsigned w, unsigned sw, uint32_t *next)
     return true;
 }
 
+// Real-mode and V86 far transfers use a fresh CS with a 64 KiB limit.
+// Finish all probes first. CALL may overwrite the pointer it just read,
+// while RETF n must pop both fields before discarding the parameters.
+static bool far_transfer(const RSOp *o, unsigned w, unsigned sw, uint32_t *next)
+{
+    if (CPU_STAT_PM && !CPU_STAT_VM86) return false;
+    uint32_t ip = o->imm, cs = o->disp;
+    uint32_t sp = rs_get(RS_SP, sw);
+    if (o->opcode == 0xca || o->opcode == 0xcb) {
+        const uint8_t *p = stack_span(sp, sw, 2 * w, false);
+        if (!p) return false;
+        ip = rs_read(p, w);
+        if (ip > UINT16_MAX) return false;
+        cs = rs_read(p + w, w);
+        save_sp(CPU_ESP);
+        rs_put(RS_SP, sw, sp + 2 * w + o->imm);
+    } else {
+        if (o->opcode == 0xff) {
+            const uint8_t *p = ram(o->seg, rs_offset(o), w + 2, false);
+            if (!p) return false;
+            ip = rs_read(p, w);
+            cs = rs_read(p + w, 2);
+        }
+        if (ip > UINT16_MAX) return false;
+        if (o->opcode == 0x9a || o->extra == 3) {
+            const descriptor_t *ss = &CPU_SS_DESC;
+            if (!SEG_IS_VALID(ss) || !SEG_IS_PRESENT(ss) || SEG_IS_SYSTEM(ss) ||
+                SEG_IS_CODE(ss) || !SEG_IS_WRITABLE_DATA(ss) || SEG_IS_EXPANDDOWN_DATA(ss) ||
+                !!ss->d != (sw == 4) || sp < 2 * w || sp - 1 > ss->u.seg.limit) return false;
+            sp -= 2 * w;
+            uint8_t *p = stack_span(sp, sw, 2 * w, true);
+            if (!p) return false;
+            rs_write(p + w, w, CPU_CS);
+            rs_write(p, w, *next);
+            rs_put(RS_SP, sw, sp);
+        }
+    }
+    LOAD_SEGREG(RS_CS, (uint16_t)cs);
+    *next = ip;
+    return true;
+}
+
 bool rs_frame(const RSOp *o, uint32_t *next)
 {
     unsigned w = o->width, sw = CPU_STAT_SS32 ? 4 : 2;
     switch (o->opcode) {
     case 0x60: case 0x61: return registers(w, sw, o->opcode & 1);
     case 0x8f: return pop_rm(o, w, sw);
-    case 0xff: return push_rm(o, w, sw, next);
+    case 0x9a: case 0xea: case 0xca: case 0xcb:
+        return far_transfer(o, w, sw, next);
+    case 0xff:
+        if (o->extra == 3 || o->extra == 5) return far_transfer(o, w, sw, next);
+        return push_rm(o, w, sw, next);
     case 0xc8: return enter(o, w, sw);
     case 0xc9: {
         uint32_t bp = rs_get(RS_BP, sw);

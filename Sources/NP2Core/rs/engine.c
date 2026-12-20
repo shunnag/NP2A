@@ -164,10 +164,14 @@ static inline Result control(RSRun *s, const RSOp *o, uint32_t next,
         case 0x9f: CPU_AH = (s->f.low & SZAPC_FLAG) | 2; break;
         }
     } else if (o->kind == RS_LFAR) {
-        uint32_t linear = CPU_STAT_SREGBASE(o->seg) + rs_offset(o);
-        if (CPU_STAT_PM || linear > CPU_MEMWRITEMAX - w - 2) return ASSIST;
-        uint32_t value = rs_read(mem + linear, w);
-        uint16_t selector = rs_read(mem + linear + w, 2);
+        if (CPU_STAT_PM && !CPU_STAT_VM86) return ASSIST;
+        uint32_t offset = rs_offset(o);
+        if (!CPU_STAT_PM && CPU_STAT_SREGBASE(o->seg) + offset > CPU_MEMWRITEMAX - w - 2)
+            return ASSIST;
+        p = rs_operand(o->seg, offset, w + 2, false, false);
+        if (!p) return ASSIST;
+        uint32_t value = rs_read(p, w);
+        uint16_t selector = rs_read(p + w, 2);
         LOAD_SEGREG(seg, selector);
         rs_put(o->dst, w, value);
     } else {
