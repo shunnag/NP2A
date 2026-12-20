@@ -166,7 +166,7 @@ static void oracle(const RSBlock *b, RSFrame *s, RSFlags *f)
     }
 }
 
-static unsigned promoted, imul, overflow, sign, parity, signed_compare;
+static unsigned promoted, strided, imul, overflow, sign, parity, signed_compare;
 static unsigned lowered, ram, video, vm_runs, vm_memory, guards, loops, instructions;
 static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
 {
@@ -175,6 +175,7 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
     lowered++;
     ram += !!b->plan.nmem;
     promoted += b->plan.promoted;
+    strided += b->plan.strided;
     video += b->plan.video;
     loops += b->plan.loop;
     instructions += b->plan.count;
@@ -249,6 +250,56 @@ static void test(const RSBlock *b, const RSCode *code, RSVirtual *vm)
             fprintf(stderr,"flags %x/%x ov %x/%x budget %d/%d iter %u/%u taken %u/%u\n",
                     want.low,got.low,want.ov,got.ov,t.budget,s.budget,t.iterations,s.iterations,t.taken,s.taken);
             exit(1);
+        }
+    }
+}
+
+// A complete 16-bit segment can occupy the middle of a larger host
+// allocation. The byte past FFFFh is accessible but must never be used.
+static void strides(RSVirtual *vm)
+{
+    RSBlock b;
+    RSCode code;
+    for (int d = -1; d <= 1; d += 2) {
+        uint8_t loop[] = {0x88,0x04, d < 0 ? 0x4e : 0x46, 0xe2,0xfb};
+        rs_decode_block(&b, loop, sizeof(loop), 0);
+        assert(rs_lower(&b, &code) && b.plan.strided);
+        RSNative fn = rs_host_publish(code.words, code.bytes);
+        assert(fn);
+        uint8_t bytes[65536 + 64] = {0};
+        RSFrame s = {.budget = 9000};
+        s.r[RS_AX] = 0x5a;
+        s.r[RS_SI] = 0x43210000 | (d < 0 ? 5 : 65530);
+        s.r[RS_CX] = 0x9876000c;
+        s.window[0] = rs_window((uintptr_t)(bytes + 32), 0, 65567);
+        fn(&s);
+        assert(s.iterations == 12 && !s.taken && s.r[RS_CX] == 0x98760000);
+        assert(s.r[RS_SI] == (0x43210000 | (d < 0 ? 65529 : 6)));
+        for (int i = -32; i < 65536 + 32; ++i)
+            assert(bytes[32+i] == ((i >= 0 && i < 6) || (i >= 65530 && i <= 65535) ? 0x5a : 0));
+    }
+
+    // MOV [base+index*scale], INC/DEC/ADD/SUB and LOOP can all
+    // contribute to the step. Check narrowing, XCHG and high bytes.
+    static const struct { bool fast; unsigned n; uint8_t bytes[24]; } cases[] = {
+        {true,  5, {0x8b,0x04,0x8e,0xe2,0xfb}}, // -4 via ECX
+        {true,  8, {0x89,0x04,0x8e,0x83,0xee,0x04,0xe2,0xf8}}, // -8
+        {true, 16, {0x8b,0x04,0x8e,0x89,0x04,0x8f,0x8b,0x1a,
+                    0x83,0xc6,2,0x83,0xc7,8,0xe2,0xf0}}, // -2, +4, invariant
+        {true, 10, {0x89,0x1e,0x81,0xc6,0x00,0x08,0,0,0xe2,0xf6}}, // +2048
+        {false, 6, {0x8b,0x06,0x66,0x46,0xe2,0xfa}}, // INC SI, not ESI
+        {false, 6, {0x8b,0x18,0xfe,0xc4,0xe2,0xfa}}, // INC AH, not ESP
+        {false, 6, {0x8b,0x18,0x86,0x21,0xe2,0xfa}}, // XCHG [ECX],AH
+        {false, 6, {0x8b,0x06,0x87,0xf3,0xe2,0xfa}}, // XCHG ESI,EBX
+        {false, 6, {0x8b,0x04,0x8e,0x46,0xe2,0xfa}}, // -3
+        {false, 6, {0x8b,0x04,0x8e,0x67,0xe2,0xfa}}, // LOOP updates only CX
+    };
+    for (unsigned i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
+        rs_decode_block(&b, cases[i].bytes, cases[i].n, 3);
+        for (int v = 0; v < 2; ++v) {
+            assert(rs_lower_mode(&b, &code, v) && b.plan.loop && b.plan.strided == cases[i].fast);
+            for (unsigned j = 0; j < 32; ++j) test(&b, &code, vm);
+            if (b.plan.locked) break;
         }
     }
 }
@@ -971,12 +1022,13 @@ int main(int argc, char **argv)
         if (rs_lower_mode(&block, &code, next() & 1)) test(&block, &code, vm);
     }
     cached_words(vm, count / 32);
+    strides(vm);
     printf("%u blocks (%u instructions), %u frames, %u loops, %u memory, %u video, "
            "%u rejected entries, HVF %u + %u RAM TSO %u, arena generation %u\n",
            lowered,instructions,lowered*5,loops,ram,video,guards,vm_runs,vm_memory,
            rs_vm_has_tso(vm),rs_host_generation());
-    printf("RAM promotion %u, IMUL %u, overflow %u, sign %u, parity %u, signed compare %u\n",
-           promoted,imul,overflow,sign,parity,signed_compare);
+    printf("RAM promotion %u, strided %u, IMUL %u, overflow %u, sign %u, parity %u, signed compare %u\n",
+           promoted,strided,imul,overflow,sign,parity,signed_compare);
     if (count >= 10000) {
         assert(imul > count / 50 && signed_compare > count / 100);
         assert(overflow > count / 200 && sign > count / 200 && parity > count / 200);

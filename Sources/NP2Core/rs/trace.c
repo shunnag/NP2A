@@ -216,6 +216,55 @@ static bool promote(const RSBlock *b, RSFlow *flow)
     return true;
 }
 
+// plan() already proves that every effective address uses register
+// values at loop entry. For each of those registers, determine the
+// number of low bytes whose value advances by a constant modulo 2^N.
+// A partial write (including AH..BH) cannot justify a wider recurrence.
+static bool progressions(const RSBlock *b, RSFlow *flow)
+{
+    const RSPlan *p = &b->plan;
+    if (!p->loop || p->stationary || p->conditional || p->cursor ||
+        p->nmem == RS_MAX_MEMORY) return false; // one saved register for the limit
+    unsigned width[8] = {4,4,4,4,4,4,4,4};
+    uint32_t delta[8] = {0};
+    for (unsigned i = 0; i < p->count; i++) {
+        const RSOp *o = b->op + i;
+        unsigned k = o->kind, w = o->width, reg = o->dst;
+        if (k == RS_PACK || k == RS_CMP || k == RS_TEST) continue;
+        if (k == RS_XCHG && o->src < 8) width[w == 1 ? o->src & 3 : o->src] = 0;
+        if (k == RS_LOOP) {
+            reg = RS_CX;
+            w = o->mode & RS_AS32 ? 4 : 2;
+            --delta[reg];
+        } else if (reg >= 8) continue;
+        else if (w == 1) { width[reg & 3] = 0; continue; }
+        else if (k == RS_INC || k == RS_DEC) delta[reg] += k == RS_INC ? 1 : -1;
+        else if ((k == RS_ADD || k == RS_SUB) && o->src == RS_IMM)
+            delta[reg] += k == RS_ADD ? o->imm : -o->imm;
+        else w = 0;
+        if (width[reg] > w) width[reg] = w;
+    }
+    for (unsigned i = 0; i < p->nmem; i++) {
+        if (flow->invariant & (1u << i)) continue;
+        const RSOp *o = b->op + p->memory[i];
+        unsigned aw = o->mode & RS_AS32 ? 4 : 2;
+        uint32_t d = 0;
+        if (o->base < 8) {
+            if (width[o->base] < aw) return false;
+            d = delta[o->base];
+        }
+        if (o->index < 8) {
+            if (width[o->index] < aw) return false;
+            d += delta[o->index] << o->scale;
+        }
+        if (aw == 2) d = rs_sext(d, 2);
+        uint32_t step = (int32_t)d < 0 ? -d : d;
+        if (!step || step > 4095 || (step & (step - 1))) return false;
+        flow->stride[i] = (int16_t)d;
+    }
+    return true;
+}
+
 bool rs_lower_target(RSBlock *b, RSCode *code, bool video, bool afp, bool scratch)
 {
     code->bytes = 0;
@@ -235,6 +284,7 @@ bool rs_lower_target(RSBlock *b, RSCode *code, bool video, bool afp, bool scratc
         b->plan.video = video && b->plan.nmem && rs_fixed_accesses(&b->plan);
         b->plan.promoted = promote(b, &flow);
         b->plan.stationary = b->plan.loop && flow.invariant == (1u << b->plan.nmem) - 1;
+        b->plan.strided = progressions(b, &flow);
         b->plan.checked = b->plan.floating && !afp;
         if (b->plan.checked && !b->plan.promoted && !scratch) {
             bool store = false;

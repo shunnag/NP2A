@@ -142,6 +142,31 @@ static unsigned guard(Emit *e, const RSOp *o, unsigned i)
     return fail;
 }
 
+// At a successful guard, b = address - first, r = span, a = address.
+// Cache how many *more* laps are legal for every moving operand. The
+// window already stops at the 32-bit wrap. A 16-bit offset can wrap
+// inside a wider window, so constrain the forward distance there too.
+static void stride_limit(Emit *e, const RSOp *o, int step, unsigned cap, bool first)
+{
+    if (step < 0) mov(e, r, b);
+    else {
+        op2(e, 0x4b000000, r, r, b);
+        if (!(o->mode & RS_AS32)) {
+            imm(e, b, 65535);
+            op2(e, 0x4b000000, b, b, a);
+            op2(e, 0x6b000000, zr, b, r);
+            op2(e, 0x1a800000 | (CC << 12), r, b, r);
+        }
+    }
+    unsigned shift = __builtin_ctz((unsigned)(step < 0 ? -step : step));
+    if (shift) extract(e, r, r, shift, 32 - shift, false);
+    if (first) mov(e, cap, r);
+    else {
+        op2(e, 0x6b000000, zr, r, cap);
+        op2(e, 0x1a800000 | (CC << 12), cap, r, cap);
+    }
+}
+
 // Return a register and whether nonzero denotes true. Z is represented
 // by the last truncated result. Branches on Z need no flag packing.
 static unsigned predicate(Emit *e, const RSOp *o, bool *nz)
@@ -488,10 +513,12 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     const RSOp *last = &block->op[p->count - 1];
     unsigned fail[2 * RS_MAX_MEMORY];
     unsigned guards = p->promoted ? 2 * p->nmem - 1 : p->nmem;
+    unsigned saved = p->nmem + p->strided;
+    unsigned cap = first_pointer + p->nmem;
     e->promoted = p->promoted;
     e->checked = p->checked;
     for (unsigned i = 0; i < 8; i += 2) pair(e, false, 4 * i, i + 1, i + 2);
-    for (unsigned i = 0; i < p->nmem; ++i)
+    for (unsigned i = 0; i < saved; ++i)
         access_reg(e, true, 8, first_pointer + i, frame, SLOT(saved) + 8 * i);
     pair(e, false, SLOT(budget), budget, carry);
     access_reg(e, false, 4, zero, frame, SLOT(zero_value));
@@ -506,9 +533,16 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     for (unsigned i = 0; i < p->nmem; ++i)
         if (flow->invariant & (1u << i)) fail[i] = guard(e, &block->op[p->memory[i]], i);
     if (p->promoted) load_words(e, block, flow, fail);
-    unsigned top = e->n, memory = 0;
-    for (unsigned i = 0; i < p->nmem; ++i)
-        if (!(flow->invariant & (1u << i))) fail[i] = guard(e, &block->op[p->memory[i]], i);
+    unsigned recheck = e->n, memory = 0;
+    bool first = true;
+    for (unsigned i = 0; i < p->nmem; ++i) {
+        if (flow->invariant & (1u << i)) continue;
+        const RSOp *o = &block->op[p->memory[i]];
+        fail[i] = guard(e, o, i);
+        if (p->strided) stride_limit(e, o, flow->stride[i], cap, first);
+        first = false;
+    }
+    unsigned top = e->n;
     if (p->video) {
         access_reg(e, false, 4, a, frame, SLOT(waits));
         op2(e, 0x4b000000, budget, budget, a);
@@ -594,8 +628,23 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
                 left = a;
             }
             put(e, 0x7100001f | (left << 5) | ((unsigned)p->minimum << 10));
-            unsigned loop = put(e, 0x54000000 | GE);
-            bind(e, loop, top);
+            if (p->strided) {
+                unsigned stop = put(e, 0x54000000 | (GE ^ 1));
+                put(e, 0x71000400 | (cap << 5) | cap); // subs wCap,wCap,#1
+                for (unsigned i = 0; i < p->nmem; i++) {
+                    int d = flow->stride[i];
+                    if (!d) continue;
+                    unsigned ptr = first_pointer + i;
+                    unsigned step = d < 0 ? -d : d;
+                    put(e, (d < 0 ? 0xd1000000 : 0x91000000) |
+                           (step << 10) | (ptr << 5) | ptr);
+                }
+                // Never dereference a pointer after the last legal lap.
+                // Recompute from guest registers, including address wrap.
+                bind(e, put(e, 0x54000000 | CS), top);
+                bind(e, put(e, 0x14000000), recheck);
+                bind(e, stop, e->n);
+            } else bind(e, put(e, 0x54000000 | GE), recheck);
         }
         for (unsigned i = 0; i < guards; ++i) bind(e, fail[i], e->n);
         imm(e, a, 1);
@@ -639,7 +688,7 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
     }
     if (p->promoted) store_words(e, block, flow);
     if (p->bank) vector_bank(e, p, true);
-    for (unsigned i = 0; i < p->nmem; ++i)
+    for (unsigned i = 0; i < saved; ++i)
         access_reg(e, false, 8, first_pointer + i, frame, SLOT(saved) + 8 * i);
     put(e, 0xd65f03c0); // ret, never a guest address
     if (e->failed) return false;

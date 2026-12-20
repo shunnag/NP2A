@@ -19,6 +19,7 @@ typedef struct {
     bool saturates, promoted, stationary, cursor, xmm, floating, checked;
     uint8_t escape, escape_pc; // index and byte offset of an early Jcc, zero if absent
     uint16_t visits; // linked entries, reset when code or plan changes
+    bool strided; // every varying address advances by a proven constant
 } RSPlan;
 typedef struct {
     uint32_t tag;
