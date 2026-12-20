@@ -503,6 +503,10 @@ static void commit(const Job *j, I386STAT *s, bool parallel)
         rs_runtime.by_path[j->graph->path >= RS_USER ? 3 : 2] += blocks;
         rs_runtime.graph_jobs++;
         rs_runtime.graph_parallel += parallel;
+        if (j->graph->path == RS_USER && j->nmem) {
+            rs_runtime.user_graph++;
+            rs_runtime.user_graph_parallel += parallel;
+        }
         rs_runtime.memory_runs += !!j->nmem;
         rs_runtime.runs += blocks;
         rs_runtime.iterations += blocks;

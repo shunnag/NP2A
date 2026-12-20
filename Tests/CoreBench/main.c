@@ -11,6 +11,7 @@
 
 void probe_ia32(int samples);
 int probe_ia32_dos_mode(void);
+void probe_ia32_graphs(uint64_t *count, uint64_t *parallel);
 void probe_ia32_hot(int samples);
 void probe_ia32_x87(int samples);
 void probe_ia32_simd(int samples);
@@ -211,7 +212,7 @@ static int read_tram(const np2a_core_api *api, char *text)
  * following COW/FPU test. Include the frames displaying both markers.
  * Each endpoint can include up to one extra video frame of other work. */
 typedef struct {
-	uint64_t last_ns, sum_ns;
+	uint64_t last_ns, sum_ns, graphs, parallel;
 	unsigned frames;
 	bool active, done;
 } FilterTiming;
@@ -226,8 +227,11 @@ static int linux98_done(const np2a_core_api *api, FilterTiming *time, int frame)
 			time->sum_ns += time->last_ns;
 			time->frames++;
 			if (strstr(text, "PCM jobs = 16")) {
-				fprintf(stderr, "RS filter_ns=%llu filter_frames=%u\n",
-				        (unsigned long long)time->sum_ns, time->frames);
+				uint64_t count, parallel;
+				probe_ia32_graphs(&count, &parallel);
+				fprintf(stderr, "RS filter_ns=%llu filter_frames=%u filter_graph=%llu filter_parallel=%llu\n",
+				        (unsigned long long)time->sum_ns, time->frames,
+				        (unsigned long long)(count - time->graphs), (unsigned long long)(parallel - time->parallel));
 				time->done = true;
 			}
 		}
@@ -443,6 +447,7 @@ int main(int argc, char **argv)
 				}
 			}
 		}
+		if (linux98 && !filter.active) probe_ia32_graphs(&filter.graphs, &filter.parallel);
 		uint64_t before = linux98 ? clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) : 0;
 		api->run_frame();
 		if (linux98) filter.last_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - before;

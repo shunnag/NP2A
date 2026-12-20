@@ -10,6 +10,7 @@ typedef struct {
     uint64_t spins, barriers, delays, locked, polls;
     uint64_t batches, parallel, jobs, conflicts, user_batches, user_parallel, stream_jobs;
     uint64_t user_stream, user_stream_parallel, graph_jobs, graph_parallel;
+    uint64_t user_graph, user_graph_parallel;
     bool jit, vm, tso, diagnostics, afp, group;
     uint64_t regions, region_runs, region_blocks, by_path[4];
     uint64_t afp_runs, afp_jit, checked_runs, fp_retries;

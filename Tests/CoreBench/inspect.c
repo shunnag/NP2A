@@ -33,8 +33,20 @@
 #include <nevent.h>
 #if defined(NP2A_RS)
 #include "rs_mp.h"
+#include "runtime.h"
 #endif
 #define probe probe_ia32
+
+/* Count only committed CPL3 graphs with private data mappings. */
+__attribute__((visibility("default"))) void probe_ia32_graphs(uint64_t *count, uint64_t *parallel)
+{
+#if defined(NP2A_RS)
+	*count = rs_runtime.user_graph;
+	*parallel = rs_runtime.user_graph_parallel;
+#else
+	*count = *parallel = 0;
+#endif
+}
 
 __attribute__((visibility("default"))) int probe_ia32_dos_mode(void)
 {

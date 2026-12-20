@@ -70,8 +70,8 @@ class Archive:
             out.write(b"\0" * (-out.tell() % 512))
 
 
-def pcm_header():
-    """Independent 3-tap FIR. Python // floors signed sums just like SAR."""
+def pcm_header(effect="fir"):
+    """Independent signed PCM oracles. For the 3-tap FIR, // matches SAR."""
     checks = []
     passes = 64
     for job in range(16):
@@ -81,17 +81,23 @@ def pcm_header():
             x = (1664525 * x + 1013904223) & 0xffffffff
             block.append((x >> 16) - 32768)
         for _ in range(passes):
-            src = [0, 0] + block
-            block = [(a + 2*b + c) // 4 for a, b, c in zip(src, src[1:], src[2:])]
+            if effect == "median":
+                src = [0, 0] + block
+                block = [sorted(row)[1] for row in zip(src, src[1:], src[2:])]
+            elif effect == "limiter":
+                block = [min(32767, max(-32768, 2*a-b)) for a, b in zip(block, [0] + block)]
+            else:
+                src = [0, 0] + block
+                block = [(a + 2*b + c) // 4 for a, b, c in zip(src, src[1:], src[2:])]
         checksum = 0x9801
         for sample in block:
             checksum = (checksum * 33 + (sample & 65535)) & 0xffffffff
         checks.append(f"0x{checksum:08x}u")
-    return (f"#define PCM_PASSES {passes}\n"
+    return (f"#define PCM_PASSES {passes}\n#define PCM_{effect.upper()} 1\n"
             "static const unsigned expected_pcm[16] = {" + ",".join(checks) + "};\n").encode()
 
 
-def build(files, work, *, keep_idle=False, pcm=False):
+def build(files, work, *, keep_idle=False, pcm=None):
     qemu = shutil.which("qemu-system-i386")
     require(qemu, "Install QEMU with qemu-system-i386 or use an already built --disk.")
     archive = Archive()
@@ -122,7 +128,7 @@ echo BUILD-STATUS-$?
         payload = (HERE / name).read_bytes()
         if name == "init.c" and pcm:
             archive.add("work/pcm.inc", (HERE / "pcm.inc").read_bytes())
-            payload = pcm_header() + payload
+            payload = pcm_header(pcm) + payload
         archive.add("work/" + name, payload)
     if keep_idle:
         archive.add("work/keep-idle", b"1\n")

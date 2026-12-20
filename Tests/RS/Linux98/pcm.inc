@@ -17,6 +17,37 @@ static unsigned samples(unsigned job)
         id = cpu_id(&count);
         if (id > 7 || id >= count) return 0;
         mask |= 1u << id;
+#if PCM_MEDIAN
+        /* Three-sample median. The compiler generates different
+           paths for rising, falling and isolated impulse samples. */
+        {
+            int a = 0, b = 0;
+            for (i = 0; i < 2048; ++i) {
+                int v = pcm[pass & 1][i];
+                int y;
+                if (a < b) y = v < a ? a : v > b ? b : v;
+                else y = v < b ? b : v > a ? a : v;
+                pcm[(pass + 1) & 1][i] = y;
+                a = b;
+                b = v;
+            }
+        }
+#elif PCM_LIMITER
+        /* Ordinary C. Let the guest compiler choose register usage,
+           branches and addressing modes. Pre-emphasis followed by
+           a signed 16-bit hard limiter, one block per process. */
+        {
+            int previous = 0;
+            for (i = 0; i < 2048; ++i) {
+                int v = pcm[pass & 1][i];
+                int out = 2 * v - previous;
+                previous = v;
+                if (out > 32767) out = 32767;
+                if (out < -32768) out = -32768;
+                pcm[(pass + 1) & 1][i] = out;
+            }
+        }
+#else
         /* Each row starts with two zero samples. Use explicit signed
            arithmetic so old i386 compilers agree on negative rounding.
            Register EBX tracks the older sample and EDX the previous. */
@@ -36,6 +67,7 @@ static unsigned samples(unsigned job)
             "jne 1b"
             : : "S"(pcm[pass & 1]), "D"(pcm[(pass + 1) & 1])
             : "eax", "ebx", "ecx", "edx", "memory", "cc");
+#endif
         if ((pass & 7) == 7) sys(158, 0, 0, 0);
     }
     for (i = 0; i < 2048; ++i)
@@ -49,7 +81,13 @@ static int filter(unsigned cpus)
     unsigned time[4], start, elapsed, mask = 0;
     pcm[0][0] = 123;
     pcm[1][0] = -456;
+#if PCM_MEDIAN
+    out("RS PCM BEGIN MEDIAN\n");
+#elif PCM_LIMITER
+    out("RS PCM BEGIN LIMITER\n");
+#else
     out("RS PCM BEGIN\n");
+#endif
     start = sys(43, time, 0, 0);
     for (i = 0; i < 16; ++i) {
         int pid = sys(2, 0, 0, 0);

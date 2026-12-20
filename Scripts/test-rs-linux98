@@ -48,10 +48,15 @@ def check_plane(plane, stats, n, frames, mode, scheduler, *, pcm=False):
     require(len(ticks) == n and sum(t > 0 for t in ticks) == timers, "Bad LOC line: " + detail)
     result = re.search(r"PCM jobs = 16, mask = (\d+), ticks = (\d+)", text)
     if pcm or result:
+        if pcm:
+            name = re.search(r"RS PCM BEGIN(?: (LIMITER|MEDIAN))?", text)
+            require(name and (name[1] or "FIR").lower() == pcm, "PCM program mismatch: " + detail)
         require(result and int(result[1]) == mask, "Missing process or incorrect PCM result: " + detail)
         streams = f"{stats.get('user_stream_parallel', 0)}/{stats.get('user_stream', 0)}"
+        graphs = f"{stats.get('filter_parallel', 0)}/{stats.get('filter_graph', 0)}"
         print(f"  PCM: {result[2]} guest ticks" +
-              (f", parallel user streams = {streams}" if scheduler != "app" else ""), flush=True)
+              (f", parallel user streams = {streams}, filter graphs = {graphs}"
+               if scheduler != "app" else ""), flush=True)
     if scheduler in ("serial", "batch"):
         require(not stats.get("user_parallel", 0), "Unexpected parallel work: " + detail)
     print(f"{prefix}, AP starts={n-1} IPIs={stats['ipis']} CPL3={mask:#04x} LOC={ticks} "
@@ -64,8 +69,8 @@ def main():
     parser.add_argument("--fetch", action="store_true", help="download missing pinned files over HTTPS")
     parser.add_argument("--disk", type=Path, help="reuse an image made by this test, no QEMU or fetch")
     parser.add_argument("--write-disk", type=Path, help="save a NEW private test disk for local use")
-    parser.add_argument("--pcm", action="store_true",
-                        help="include or require 16 independent PCM filter processes")
+    parser.add_argument("--pcm", nargs="?", choices=("fir", "limiter", "median"), const="fir",
+                        help="include or require 16 independent PCM processes (default filter: fir)")
     parser.add_argument("--repeat", type=int, default=1, help="repeat PCM runs in alternating order")
     parser.add_argument("--keep-idle", action="store_true",
                         help="build a comparison kernel retaining init_idle after free_initmem")
@@ -120,6 +125,8 @@ def main():
                     require(stats.get("user_parallel", 0), f"No ring 3 parallel work with {n} CPUs")
                     if args.pcm:
                         require(stats.get("user_stream_parallel", 0), f"No ring 3 streams with {n} CPUs")
+                    if args.pcm == "median":
+                        require(stats.get("filter_parallel", 0), f"No parallel median graphs with {n} CPUs")
                 if args.pcm:
                     require(stats.get("filter_frames", 0) and stats.get("filter_ns", 0),
                             "No PCM markers in Linux/98 text output")
