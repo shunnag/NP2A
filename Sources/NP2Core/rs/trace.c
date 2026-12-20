@@ -234,6 +234,7 @@ bool rs_lower_target(RSBlock *b, RSCode *code, bool video, bool afp, bool scratc
         if (video && (b->plan.bank || b->plan.locked)) continue;
         b->plan.video = video && b->plan.nmem && rs_fixed_accesses(&b->plan);
         b->plan.promoted = promote(b, &flow);
+        b->plan.stationary = b->plan.loop && flow.invariant == (1u << b->plan.nmem) - 1;
         b->plan.checked = b->plan.floating && !afp;
         if (b->plan.checked && !b->plan.promoted && !scratch) {
             bool store = false;

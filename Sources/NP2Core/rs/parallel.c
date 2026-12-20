@@ -1,7 +1,8 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Coalesce only quanta in which the CPUs cannot observe each other.
-// Workers have a private register file and at most 128 bytes of ordinary
-// data. No worker may reenter the emulator, touch the code cache, access
+// Workers have a private register file and at most 8 ordinary operands
+// (128 bytes), which may be sparse within their own private page.
+// No worker may reenter the emulator, touch the code cache, access
 // the guest bus, take an exception or call into Hypervisor.framework.
 #if defined(__APPLE__) && defined(__aarch64__)
 #include <dispatch/dispatch.h>
@@ -20,7 +21,9 @@ _Static_assert((int)RS_CPUS <= RS_BOOST_CPUS, "increase fractional counter stora
 
 const RSBlock *rs_backedge[RS_CPUS];
 enum { SCHED_AUTO, SCHED_SERIAL, SCHED_BATCH, SCHED_POOL, SCHED_PARALLEL };
-enum { PRIVATE_BYTES = 128, TAILS = 256 };
+enum { TAILS = 256 };
+_Static_assert(RS_MAX_MEMORY * 16 <= CPU_PAGE_SIZE, "worker slots must fit");
+static _Alignas(128) uint8_t scratch[RS_CPUS][CPU_PAGE_SIZE];
 static unsigned policy;
 static RSBlock tails[TAILS];
 
@@ -35,15 +38,21 @@ void rs_batch_start(void)
 }
 
 typedef struct {
+    uint8_t *host;
+    uint32_t linear;
+    uint16_t offset;
+    uint8_t width;
+    bool store;
+} Access;
+
+typedef struct {
     _Alignas(128) RSFrame frame;
-    uint8_t data[PRIVATE_BYTES];
+    Access data[RS_MAX_MEMORY];
     const RSBlock *block;
     const uint8_t *code;
-    uint8_t *ram;
     unsigned cpu;
     RSNative run;
     RSFlags flags;
-    uint32_t first, end;
     bool measure;
     uint64_t begin_time, end_time;
 } Job;
@@ -79,8 +88,8 @@ extern uint8_t * MEMCALL cpu_rs_mp_page(unsigned, uint32_t, int, int);
 
 // All translations are resolved before dispatch. A miss must run in
 // the serial engine to observe page faults, A/D changes and device I/O.
-// The worker's data and instruction spans each fit in one warm page,
-// with no TLB replacement or dependency on another CPU's address space.
+// Each individual access fits in one warm page, with no TLB
+// replacement or dependency on another CPU's address space.
 static uint8_t *borrow(const Job *j, const CPU_STAT *c, uint32_t a, unsigned w, int access)
 {
     if ((a & CPU_PAGE_MASK) > CPU_PAGE_SIZE - w || a > UINT32_MAX - w) return NULL;
@@ -92,44 +101,109 @@ static uint8_t *borrow(const Job *j, const CPU_STAT *c, uint32_t a, unsigned w, 
     return mem + a;
 }
 
-static bool windows(Job *j, const RSBlock *b, const I386STAT *s, bool tail)
+static bool overlaps(const uint8_t *p, unsigned n, const uint8_t *q, unsigned m)
 {
+    // Host addresses, including aliases through different CR3s.
+    return (uintptr_t)p - (uintptr_t)q < m || (uintptr_t)q - (uintptr_t)p < n;
+}
+
+static void local_windows(Job *j, unsigned first)
+{
+    for (unsigned i = first; i < j->block->plan.nmem; ++i) {
+        const Access *a = j->data + i;
+        uintptr_t ptr = (uintptr_t)(scratch[j->cpu] + a->offset);
+        j->frame.window[i - first] = rs_window(ptr - a->linear, a->linear, 0);
+    }
+}
+
+static bool windows(Job *j, const I386STAT *s)
+{
+    const RSBlock *b = j->block;
     const RSPlan *p = &b->plan;
     if (!p->nmem) return true;
-    if (!tail && !p->promoted) return false;
-    uint32_t low = UINT32_MAX, high = 0;
+    if (!p->stationary) return false;
     RSFrame *f = &j->frame;
     for (unsigned i = 0; i < p->nmem; ++i) {
         const RSOp *o = b->op + p->memory[i];
-        // EIP and operands use flat, whole-range 32-bit segments.
         if (!(o->mode & RS_AS32) || o->seg >= CPU_SEGREG_NUM) return false;
         const descriptor_t *d = &s->cpu_stat.sreg[o->seg];
+        bool store = rs_stores(o);
         unsigned flags = CPU_DESC_FLAG_WHOLEADR | CPU_DESC_FLAG_READABLE |
-                         (rs_stores(o) ? CPU_DESC_FLAG_WRITABLE : 0);
+                         (store ? CPU_DESC_FLAG_WRITABLE : 0);
         if (!SEG_IS_VALID(d) || (d->flag & flags) != flags || d->u.seg.segbase) return false;
         uint32_t a = o->disp;
         if (o->base < 8) a += f->r[o->base];
         if (o->index < 8) a += f->r[o->index] << o->scale;
-        unsigned w = o->width;
-        if (w != rs_src_width(o) || (rs_xmm_aligned(o) && (a & 15))) return false;
-        uint8_t *ptr = borrow(j, &s->cpu_stat, a, w, rs_stores(o) ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
-        if (!ptr || (i && (a ^ low) >= CPU_PAGE_SIZE)) return false;
-        if (tail) {
-            if (a < j->first || a + w > j->end || ptr != j->ram + (a - j->first)) return false;
-        } else if (a < low) j->ram = ptr;
-        if (low > a) low = a;
-        if (high < a + w) high = a + w;
-        f->window[i].first = a;
+        unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
+        if (!w || w > 16 || (rs_xmm_aligned(o) && (a & 15))) return false;
+        uint8_t *ptr = borrow(j, &s->cpu_stat, a, w, store ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
+        if (!ptr) return false;
+
+        unsigned offset = i * 16;
+        if (p->promoted) {
+            // The preloaded-word JIT checks the same displacements on
+            // its host pointers. Preserve holes but never read them.
+            if (i && (a ^ j->data[0].linear) >= CPU_PAGE_SIZE) return false;
+            offset = a & CPU_PAGE_MASK;
+        } else {
+            // Independent addresses may use different pages. Preserve
+            // exact aliases within the job. A partially overlapping
+            // store needs the serial implementation's byte ordering.
+            for (unsigned k = 0; k < i; ++k) {
+                const Access *other = j->data + k;
+                if (other->host == ptr && other->width == w) offset = other->offset;
+                else if ((store || other->store) && overlaps(ptr, w, other->host, other->width))
+                    return false;
+            }
+        }
+        j->data[i] = (Access){ptr, a, offset, w, store};
+        memcpy(scratch[j->cpu] + offset, ptr, w);
     }
-    if (tail) {
-        if (low < j->first || high > j->end) return false;
-    } else {
-        if (high - low > PRIVATE_BYTES) return false;
-        j->first = low;
-        j->end = high;
+    local_windows(j, 0);
+    return true;
+}
+
+// A suffix contains exactly the trailing memory operands. Confirm the
+// mapping against the *full* loop before reusing its private slots.
+// Callee-visible inputs, actual addresses and the JIT's equality guards
+// must also hold when the suffix returns to the start of the loop.
+static bool suffix_windows(Job *j, const RSBlock *tail)
+{
+    const RSBlock *b = j->block;
+    const RSPlan *p = &tail->plan;
+    if (!p->nmem) return true;
+    if (p->nmem > b->plan.nmem) return false;
+    unsigned first = b->plan.nmem - p->nmem;
+    for (unsigned i = 0; i < p->nmem; ++i) {
+        const RSOp *o = tail->op + p->memory[i];
+        const RSOp *original = b->op + b->plan.memory[first + i];
+        if (memcmp(o, original, sizeof(*o))) return false;
     }
-    for (unsigned i = 0; i < p->nmem; ++i)
-        f->window[i] = rs_window((uintptr_t)j->data - j->first, f->window[i].first, 0);
+    local_windows(j, first);
+    return true;
+}
+
+// Shared reads cannot observe a partial update. A store must be
+// disjoint from all code (including its own) and every other CPU's
+// actual operands, regardless of linear address and active CR3.
+static bool independent(const Job *jobs, unsigned count)
+{
+    for (unsigned i = 0; i < count; ++i) {
+        const Job *j = jobs + i;
+        for (unsigned t = 0; t < j->block->plan.nmem; ++t) {
+            const Access *a = j->data + t;
+            if (!a->store) continue;
+            for (unsigned k = 0; k < count; ++k) {
+                const Job *other = jobs + k;
+                if (overlaps(a->host, a->width, other->code, other->block->size)) return false;
+                if (i == k) continue;
+                for (unsigned m = 0; m < other->block->plan.nmem; ++m) {
+                    const Access *d = other->data + m;
+                    if (overlaps(a->host, a->width, d->host, d->width)) return false;
+                }
+            }
+        }
+    }
     return true;
 }
 
@@ -145,7 +219,7 @@ __attribute__((no_sanitize("function")))
 static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, int32_t budget)
 {
     const CPU_STAT *c = &s->cpu_stat;
-    if (!b || b->padding || budget < RS_QUANTUM || !c->protected_mode || c->vm86 ||
+    if (cpu >= RS_CPUS || !b || b->padding || budget < RS_QUANTUM || !c->protected_mode || c->vm86 ||
         c->resetreq || c->hlt || c->bp || c->bp_ev || c->trap || c->nerror ||
         (s->cpu_regs.eflags.d & T_FLAG) ||
         !s->cpu_inst_default.op_32 || !s->cpu_inst_default.as_32) return false;
@@ -161,7 +235,6 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
     if (!j->code || !rs_same(b, j->code)) return false;
     j->block = b;
     j->run = p->native;
-    j->first = j->end = 0;
     j->flags = (RSFlags){s->cpu_regs.eflags.b.l, c->ovflag};
     RSFrame *f = &j->frame;
     f->budget = budget;
@@ -183,16 +256,15 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
         }
         memcpy(f->vectors, s->fpu_stat.xmm_reg, sizeof(f->vectors));
     }
-    if (!windows(j, b, s, false)) return false;
-    if (p->nmem) memcpy(j->data, j->ram, j->end - j->first);
+    if (!windows(j, s)) return false;
     if (off) {
         const RSBlock *t = suffix(b, off);
-        if (!t || !windows(j, t, s, true) || f->budget < t->plan.minimum) return false;
+        if (!t || !suffix_windows(j, t) || f->budget < t->plan.minimum) return false;
         inputs(j);
         t->plan.native(f);
         if (f->taken != RS_TAKEN || f->iterations != 1 || f->budget < p->minimum) return false;
         j->flags = rs_trace_flags(t, f, j->flags);
-        if (t->plan.nmem && !windows(j, b, s, true)) return false;
+        if (t->plan.nmem) local_windows(j, 0);
     }
     inputs(j);
     return true;
@@ -266,11 +338,8 @@ static void commit(const Job *j, I386STAT *s)
         else { rs_runtime.afp_runs++; rs_runtime.afp_jit++; }
     }
     for (unsigned i = 0; i < p->nmem; ++i) {
-        const RSOp *op = b->op + p->memory[i];
-        if (rs_stores(op)) {
-            uint32_t a = f->window[i].first;
-            memcpy(j->ram + (a - j->first), j->data + (a - j->first), op->width);
-        }
+        const Access *a = j->data + i;
+        if (a->store) memcpy(a->host, scratch[j->cpu] + a->offset, a->width);
     }
     rs_runtime.runs++;
     rs_runtime.iterations += f->iterations;
@@ -293,24 +362,9 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
         if (!prepare(&jobs[i], p->id, p->cpu, rs_backedge[p->id], work[i]) ||
             generation != rs_host_generation()) return 0;
     }
-    // Reject even read/read overlaps. A successful transaction is equivalent
-    // in any CPU order. Every byte of every instruction stays immutable.
-    for (unsigned i = 0; i < n; ++i) {
-        const Job *j = &jobs[i];
-        if (!j->end) continue;
-        uintptr_t a = (uintptr_t)j->ram;
-        uintptr_t end = a + (j->end - j->first);
-        for (unsigned k = 0; k < n; ++k) {
-            // Two CR3s can map the same RAM under different linear
-            // addresses, or distinct pages to the same linear address.
-            uintptr_t code = (uintptr_t)jobs[k].code;
-            uintptr_t data = jobs[k].end ? (uintptr_t)jobs[k].ram : 0;
-            if ((a < code + jobs[k].block->size && code < end) ||
-                (i != k && data && a < data + (jobs[k].end - jobs[k].first) && data < end)) {
-                rs_runtime.conflicts++;
-                return 0;
-            }
-        }
+    if (!independent(jobs, n)) {
+        rs_runtime.conflicts++;
+        return 0;
     }
     bool parallel = run_jobs(jobs, n, window << shift);
     int32_t first_exit = window + 1;

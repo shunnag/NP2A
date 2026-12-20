@@ -225,6 +225,8 @@ def workers(temp, exe, counts, args):
     for name, flags in (("paged", ["-DRAM", "-DMP_PAGED_WORK"]),
                         ("sleep", ["-DRAM", "-DMP_PAGED_WORK", "-DMP_SLEEP"]),
                         ("alias", ["-DRAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"]),
+                        ("table", ["-DMP_TABLE", "-DMP_PAGED_WORK"]),
+                        ("sparse", ["-DMP_SPARSE"]), ("partial", ["-DMP_PARTIAL"]),
                         ("vectors", ["-DPIXELS", "-DMP_PAGED_WORK"]),
                         ("floating", ["-DFLOATING", "-DMP_PAGED_WORK"]),
                         ("shuffle", ["-DSHUFFLE", "-DMP_PAGED_WORK"]),
@@ -232,7 +234,7 @@ def workers(temp, exe, counts, args):
                         ("branch", ["-DBRANCH"]), ("pixels", ["-DPIXELS"]),
                         ("skew", ["-DINTEGER", "-DMP_SKEW"]), ("overlap", ["-DRAM", "-DMP_OVERLAP"])):
         for n in counts:
-            conflict = name in ("overlap", "alias")
+            conflict = name in ("overlap", "alias", "partial")
             disk = temp / (name + ".hdm")
             groups = 8
             disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S",

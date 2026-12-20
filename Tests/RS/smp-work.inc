@@ -1,6 +1,7 @@
 /* NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
  * One package, one independent job per fitted CPU. A barrier separates
- * warm-up and timing. Every input and every result is private to its CPU.
+ * warm-up and timing. The shared-operand tests deliberately include
+ * common reads, interleaved results and conflicting partial stores.
  */
     mov edi, 0xbad00010
     cmp ebp, CPUS
@@ -124,7 +125,40 @@ enter:
 #endif
     jmp kernel
 kernel:
+#if defined(MP_TABLE)
+    /* A common read-only constant in the boot sector, plus a private
+       page with two different widths, duplicate addresses and an
+       independent register base. All CPUs must see the same table. */
+    add eax, [0x1fc30]
+    xor [esi], eax
+    movzx ebx, byte ptr [0x1fc34]
+    add ebx, [esi]
+    xor [esi+8], ebx
+    ror eax, 3
+    sub ecx, 1
+    jnz kernel
+#elif defined(MP_SPARSE)
+    /* Each span crosses other CPUs' spans. Individual words do not.
+       Preloaded slots retain their original relative displacements. */
+    add eax, [esi]
+    mov [esi+0x900], eax
+    add ebx, [esi+0x900]
+    xor [esi+4], ebx
+    ror eax, 3
+    sub ecx, 1
+    jnz kernel
+#elif defined(MP_PARTIAL)
+    /* Read only the last byte of the preceding CPU's output via
+       an unaligned word, while writing to a private address. */
+    movzx ebx, word ptr [esi-61]
+    add eax, ebx
+    mov [esi], eax
+    ror eax, 3
+    sub ecx, 1
+    jnz kernel
+#else
 #include "Work/loop.inc"
+#endif
 #if defined(MP_OVERLAP) || defined(MP_PAGED_WORK)
     pop esi
 #endif

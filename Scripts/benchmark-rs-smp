@@ -53,7 +53,8 @@ def suite(temp, exe, args):
         for n in sorted(set([1] + (args.cpus or [2, 4, 8]))):
             disk = temp / f"{case}.hdm"
             jobs = 8 if args.fixed else n
-            flags = ["-DMP_WORK", f"-DCPUS={n}", "-D" + case.upper(), f"-DGROUPS={args.groups}"]
+            define = ("MP_" if case in ("table", "sparse") else "") + case.upper()
+            flags = ["-DMP_WORK", f"-DCPUS={n}", "-D" + define, f"-DGROUPS={args.groups}"]
             if args.fixed:
                 flags.append("-DMP_FIXED")
             disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
@@ -94,7 +95,8 @@ def main():
     p.add_argument("--binary", type=Path)
     p.add_argument("--mode", choices=("auto", "portable", "tso", "hvf"), default="auto")
     p.add_argument("--scheduler", action="append", choices=("serial", "batch", "parallel", "pool", "auto"))
-    p.add_argument("--case", action="append", choices=W["CASES"])
+    p.add_argument("--case", action="append", choices=(*W["CASES"], "table", "sparse"),
+                   help="repeat for multiple kernels. table and sparse are additional SMP memory tests")
     p.add_argument("--cpus", type=int, action="append", choices=(1, 2, 4, 8))
     p.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], metavar="1..1747", default=8)
     p.add_argument("--groups", type=int, default=64)

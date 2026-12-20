@@ -18,6 +18,11 @@
     .byte 0x66, 0xea
     .long 0x1fc70
     .short 8
+#if defined(MP_TABLE)
+    .org 0x30
+    .long 0x17860598
+    .byte 0x42
+#endif
     .org 0x40
     .quad 0, 0x00cf9a000000ffff, 0x00cf92000000ffff
     .short 23

@@ -43,6 +43,21 @@ static void reference(State *s, unsigned groups, const char *name)
             mem[1] += a;
             mem[3] = d;
         }
+    } else if (!strcmp(name, "table")) {
+        while (n--) {
+            a += 0x17860598;
+            mem[0] ^= a;
+            b = 0x42 + mem[0];
+            mem[2] ^= b;
+            a = rotate(a, 29);
+        }
+    } else if (!strcmp(name, "sparse")) {
+        while (n--) {
+            a += mem[0];
+            b += a;
+            mem[1] ^= b;
+            a = rotate(a, 29);
+        }
     } else if (!strcmp(name, "branch")) {
         while (n--) {
             a = a * 1664525u + 1013904223u;
