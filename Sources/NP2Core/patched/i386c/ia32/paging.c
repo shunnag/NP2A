@@ -206,6 +206,9 @@ struct tlb_entry {
 /*	pde & pte & CPU_PTE_USER_MODE	(1 << 2)	*/
 #define	TLB_ENTRY_TAG_DIRTY		CPU_PTE_DIRTY		/* (1 << 6) */
 #define	TLB_ENTRY_TAG_GLOBAL		CPU_PTE_GLOBAL_PAGE	/* (1 << 8) */
+#if defined(NP2A_RS)
+#define TLB_RS_LARGE 0x80u
+#endif
 #define	TLB_ENTRY_TAG_MAX_SHIFT		12
 	UINT32	paddr;	/* physical address */
 #if IA32_MEMORY_FAST_PATH
@@ -1697,6 +1700,11 @@ check_leaf:
 		pte = (paddr & CPU_PTE_BASEADDR_MASK) | (pte & CPU_PAGE_MASK);
 #endif
 		ep = tlb_update(laddr, pte, (bit & (CPU_PTE_WRITABLE | CPU_PTE_USER_MODE)) + ((ucrw & CPU_PAGE_CODE) ? 1 : 0));
+#if defined(NP2A_RS)
+		if ((pde & CPU_PDE_PAGE_SIZE) && (CPU_CR4 & CPU_CR4_PSE) &&
+		    (rs_mp_features() & CPU_FEATURE_PSE))
+			ep->tag |= TLB_RS_LARGE;
+#endif
 		if (cached_ep != NULL) {
 			*cached_ep = ep;
 		}
@@ -1748,6 +1756,10 @@ tlb_flush()
 	int i;
 	int n;
 
+#if defined(NP2A_RS)
+	UINT32 retain = (CPU_CR4 & CPU_CR4_PGE) && (rs_mp_features() & CPU_FEATURE_PGE)
+	    ? TLB_ENTRY_TAG_GLOBAL : 0;
+#endif
 	/* Keep the precomputed CR0.WP-dependent write flag synchronized. */
 	tlb_update_access_flags();
 
@@ -1758,7 +1770,11 @@ tlb_flush()
 	for (n = 0; n < NTLB; n++) {
 		for (i = 0; i < NENTRY ; i++) {
 			ep = &tlb[n].entry[i];
+#if defined(NP2A_RS)
+			if (TLB_IS_VALID(ep) && !(ep->tag & retain)) {
+#else
 			if (TLB_IS_VALID(ep) && !TLB_IS_GLOBAL(ep)) {
+#endif
 				TLB_SET_INVALID(ep);
 			}
 		}
@@ -1779,10 +1795,21 @@ tlb_flush_page(UINT32 laddr)
 	int n;
 
 #if defined(NP2A_RS)
-	/* An INVLPG anywhere in a large page invalidates all its
-	 * translations, even if the OS already replaced the PDE. */
+	/* The old mapping determines the invalidation span. Include
+	 * global translations, but leave other linear ranges alone. */
 	if ((CPU_CR4 & CPU_CR4_PSE) && (rs_mp_features() & CPU_FEATURE_PSE)) {
-		tlb_flush_all();
+		int i;
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
+		codefetch_cache_invalidate();
+#endif
+		for (n = 0; n < NTLB; ++n) {
+			for (i = 0; i < NENTRY; ++i) {
+				ep = &tlb[n].entry[i];
+				if (TLB_IS_VALID(ep) && ((ep->tag ^ laddr) &
+				    ((ep->tag & TLB_RS_LARGE) ? 0xffc00000u : 0xfffff000u)) == 0)
+					TLB_SET_INVALID(ep);
+			}
+		}
 		return;
 	}
 #endif

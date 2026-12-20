@@ -556,6 +556,103 @@ pair:
     jc failed
     cmp dword ptr [0xe000], 0x88000
     jne failed
+#elif defined(PGE)
+    /* Test RS's retention policy, including the global bit of a PSE
+       leaf. A real CPU may evict translations at any time. */
+    inc edi
+    mov eax, 1
+    cpuid
+    and edx, 0x2008
+    cmp edx, 0x2008
+    jne failed
+    mov dword ptr [0x40000], 0x83
+    mov dword ptr [0x40004], 0x42003
+    mov dword ptr [0x40008], 0x183
+    mov dword ptr [0x41000], 0x83
+    mov dword ptr [0x41004], 0x43003
+    mov dword ptr [0x41008], 0x44003
+    mov dword ptr [0x42004], 0x51103
+    mov dword ptr [0x42008], 0x52003
+    mov dword ptr [0x4200c], 0x53103
+    mov dword ptr [0x43004], 0x54103
+    mov dword ptr [0x43008], 0x55003
+    mov dword ptr [0x4300c], 0x56103
+    mov dword ptr [0x44158], 0x57003
+    mov dword ptr [0x51000], 11
+    mov dword ptr [0x52000], 22
+    mov word ptr [0x53000], 0xc340
+    mov dword ptr [0x54000], 44
+    mov dword ptr [0x55000], 55
+    mov word ptr [0x56000], 0xc348
+    mov word ptr [0x57000], 0xc340
+    mov eax, 0x90
+    mov cr4, eax
+    mov eax, 0x40000
+    mov cr3, eax
+    mov eax, cr0
+    or eax, 0x80010000
+    mov cr0, eax
+    inc edi
+    mov ebx, 0x00403000
+    mov esi, 0x00856000
+    xor eax, eax
+    call ebx
+    call esi
+    test eax, eax
+    jnz failed
+    cmp dword ptr [0x00401000], 11
+    jne failed
+    cmp dword ptr [0x00402000], 22
+    jne failed
+    cmp word ptr [esi], 0xc348
+    jne failed
+    inc edi
+    mov ecx, 0x41000
+    mov cr3, ecx
+    cmp dword ptr [0x00401000], 11
+    jne failed
+    cmp dword ptr [0x00402000], 55
+    jne failed
+    cmp word ptr [esi], 0xc348
+    jne failed
+    call ebx
+    cmp eax, 1
+    jne failed
+    call esi
+    test eax, eax
+    jnz failed
+    inc edi
+    invlpg [0x00800418]
+    cmp word ptr [esi], 0xc340
+    jne failed
+    call esi
+    cmp eax, 1
+    jne failed
+    cmp dword ptr [0x00401000], 11
+    jne failed
+    call ebx
+    cmp eax, 2
+    jne failed
+    inc edi
+    invlpg [ebx]
+    call ebx
+    cmp eax, 1
+    jne failed
+    invlpg [0x00401abc]
+    cmp dword ptr [0x00401000], 44
+    jne failed
+    inc edi
+    mov eax, 0x40000
+    mov cr3, eax
+    cmp dword ptr [0x00401000], 44
+    jne failed
+    mov eax, 0x10
+    mov cr4, eax
+    cmp dword ptr [0x00401000], 11
+    jne failed
+    mov cr3, ecx
+    cmp dword ptr [0x00401000], 44
+    jne failed
 #elif defined(MODEL)
     inc edi
     mov eax, 1
