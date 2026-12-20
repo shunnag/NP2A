@@ -139,7 +139,7 @@ bool rs_x87(const RSOp *o, uint32_t pc)
 bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc)
 {
     if (count < 2 || (FPU_CTRLWORD & 0x3f) != 0x3f || !ready(ops)) return false;
-    unsigned n = 0, cost = 0, mask = rs_ip_mask(rs_defaults());
+    unsigned n = 0, cost = 0, mask = rs_sequential_mask(rs_defaults());
     uint32_t at = pc, last = pc;
     while (n < count && ops[n].kind == RS_X87) {
         if ((ops[n].mode ^ ops->mode) & RS_OP32) return false;

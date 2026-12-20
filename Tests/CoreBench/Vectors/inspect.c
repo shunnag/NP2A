@@ -137,6 +137,15 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 #if defined(NP2A_VECTOR_RAM)
 			if (extended == 2) {
 				clocks = fault_step(); /* vector replaces cycle count */
+				/* The rig appends a HLT. When the tested instruction
+				 * ends at FFFF, the subsequent fetch itself faults.
+				 * Only perform that fetch with a proven out-of-limit
+				 * EIP, never execute a sentinel or a branch target. */
+				if (clocks == 256 && CPU_CS == r[10] && CPU_EIP == 0x10000 &&
+				    CPU_STAT_CS_LIMIT == 0xffff) {
+					clocks = fault_step();
+					break;
+				}
 				if (clocks != 256 || CPU_CS != r[10]) break;
 				/* A repeated string can make progress before the
 				 * fault. Resume only if still at this instruction. */

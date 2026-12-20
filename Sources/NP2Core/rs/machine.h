@@ -31,6 +31,15 @@ static inline unsigned rs_defaults(void)
          | (CPU_STATSAVE.cpu_inst_default.as_32 ? RS_AS32 : 0);
 }
 
+// The default operand size masks a *taken* relative branch, but
+// does not truncate a sequential instruction fetch on a 386+. At
+// FFFF the final byte still retires. The next fetch at 10000 raises
+// #GP with a stacked IP of zero. Keep the older presets unchanged.
+static inline uint32_t rs_sequential_mask(unsigned mode)
+{
+    return (mode & RS_OP32) || (!CPU_STAT_PM && rs_modern()) ? UINT32_MAX : UINT16_MAX;
+}
+
 static inline void rs_set_context(const RSOp *op, bool resolved)
 {
     CPU_INST_OP32 = (op->mode & RS_OP32) != 0;

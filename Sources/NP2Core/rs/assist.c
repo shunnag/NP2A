@@ -126,13 +126,18 @@ static RSShadow service(const RSOp *op, bool step)
 
 RSShadow rs_assist(const RSOp *op, bool step)
 {
-    CPU_EIP = (CPU_PREV_EIP + op->head) & rs_ip_mask(rs_defaults());
+    // Select the upstream instruction helpers' _ADD_EIP mask before
+    // fetching a ModRM, displacement or immediate. Never inherit it
+    // across a vCPU switch, mode transition or restored state.
+    CPU_EIPMASK = rs_sequential_mask(rs_defaults());
+    CPU_EIP = (CPU_PREV_EIP + op->head) & CPU_EIPMASK;
     return service(op, step);
 }
 
 RSShadow rs_boundary(bool step)
 {
     unsigned defaults = rs_defaults();
+    CPU_EIPMASK = rs_sequential_mask(defaults);
     RSOp op = { .mode = defaults, .seg = RS_NO_SEG };
     CPU_STATSAVE.cpu_inst = CPU_STATSAVE.cpu_inst_default;
     for (unsigned i = 0; i < 15; ++i) {

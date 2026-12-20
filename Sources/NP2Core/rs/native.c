@@ -287,7 +287,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
                         (SSE_MXCSR & RSF_MASKS) != RSF_MASKS)) return false;
     if (p->bank && (!rs_simd_ready(p->bank) || !rs_extensions(p->extensions))) return false;
     const RSOp *last = &b->op[p->count - 1];
-    uint32_t next = (pc + p->size) & rs_ip_mask(b->mode);
+    uint32_t next = (pc + p->size) & rs_sequential_mask(b->mode);
     uint32_t target = (next + last->imm) & rs_ip_mask(b->mode);
     if (last->kind >= RS_JMP && (target > CPU_STAT_CS_LIMIT ||
         (p->loop && target != pc))) return false;

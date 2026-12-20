@@ -74,7 +74,7 @@ static bool status_loop(const RSOp *op, const uint8_t *p, unsigned n)
     bool counted = (jump & 0xfe) == 0xe0;
     if (!counted && (jump & 0xfe) != 0x74) return false;
     unsigned mode = rs_defaults(), aw = mode & RS_AS32 ? 4 : 2;
-    uint32_t pc = CPU_PREV_EIP, mask = rs_ip_mask(mode);
+    uint32_t pc = CPU_PREV_EIP, mask = rs_sequential_mask(mode);
     if (pc > CPU_STAT_CS_LIMIT || CPU_STAT_CS_LIMIT - pc < size - 1) return false;
     uint8_t original[8];
     memcpy(original, p, size);

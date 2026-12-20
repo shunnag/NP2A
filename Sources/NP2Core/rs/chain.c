@@ -60,6 +60,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     RSPath path = b->plan.path;
     bool flat = path >= RS_FLAT;
     uint32_t mask = flat ? UINT32_MAX : UINT16_MAX;
+    uint32_t advance = path == RS_REAL && rs_modern() ? UINT32_MAX : mask;
     if (rs_path() != path || (b->plan.requires_if && !rs_can_set_if()) ||
         (!flat && (CPU_STAT_SS32 || CPU_STAT_CS_LIMIT < 0xffff)))
         return false;
@@ -148,7 +149,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         f = rs_exit_flags(b, s, f, stop.writer);
         o = b->op + stop.count - 1;
         prev = pc + stop.size - o->len;
-        pc = (pc + stop.size) & mask;
+        pc = (pc + stop.size) & advance;
         if (o->kind == RS_CALL) pc = (pc + o->imm) & mask;
         if (o->kind == RS_RET || o->kind == RS_INDIRECT) {
             pc = s->taken;
@@ -169,7 +170,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         }
         if (stop.count != b->plan.count) break;
 follow:
-        if (s->budget <= 0 || o->kind == RS_POPF) break;
+        if (s->budget <= 0 || o->kind == RS_POPF || pc > mask) break;
         uint32_t key = CS_BASE + pc;
         b = rs_slot(key);
         if (b->plan.path != path || b->tag != key || b->plan.generation != generation ||

@@ -862,6 +862,7 @@ let midiDefines: [String] = [
 // BEGIN NP2A-RS-DEFINES
 let rsDefines: [String] = [
     "NP2A_RS",
+    "USE_CPU_EIPMASK",
     "NP2A_EGC_FILL",
 ]
 // END NP2A-RS-DEFINES

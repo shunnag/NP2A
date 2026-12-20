@@ -382,7 +382,7 @@ static RSShadow execute_block(bool step)
     }
     unsigned n = step ? 1 : block->count;
     RSRun run = {pc, 0, { CPU_FLAGL, CPU_OV }, 0};
-    unsigned mask = rs_ip_mask(mode);
+    unsigned mask = rs_sequential_mask(mode);
     bool enabled = false;
     for (unsigned i = 0; i < n; ++i) {
         uint32_t prev = run.pc;

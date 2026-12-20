@@ -50,6 +50,7 @@ frame:
     jne failed
     mov ax, word ptr fs:[10]
     mov [bp+2], ax
+    mov [bp+4], cs
     pop ax
     pop bp
     inc word ptr fs:[4]
@@ -163,6 +164,43 @@ after_scan:
     cmp di, 0xffff
     jne failed
     cmp word ptr fs:[4], 6
+    jne failed
+
+    /* At FFFF an INC is valid. A subsequent fetch at 10000h must
+       fault with a saved IP of zero. A taken jump, however, masks
+       the target and can return to zero without raising #GP. */
+    mov ax, 0x4500
+    mov gs, ax
+    mov byte ptr gs:[0], 0xcb
+    mov byte ptr gs:[0xffff], 0x43
+    xor bx, bx
+    expect 13, start, past_end
+    .byte 0x9a
+    .word 0xffff, 0x4500
+    jmp failed
+past_end:
+    add sp, 4
+    cmp bx, 1
+    jne failed
+    mov word ptr fs:[6], 0
+    mov word ptr gs:[0xfffe], 0x00eb
+    .byte 0x9a
+    .word 0xfffe, 0x4500
+    cmp sp, 0xf800
+    jne failed
+    /* Fetching the 2-byte immediate starting at FFFF must fault
+       before modifying BX. Return to the test through the handler. */
+    mov word ptr gs:[0xfffe], 0x01bb
+    expect 13, start, across_end
+    mov word ptr fs:[8], 0xfffe
+    .byte 0x9a
+    .word 0xfffe, 0x4500
+    jmp failed
+across_end:
+    add sp, 4
+    cmp bx, 1
+    jne failed
+    cmp word ptr fs:[4], 8
     jne failed
 
     /* The HimemX sequence. Load wide DS and ES, clear CR0.PE and
