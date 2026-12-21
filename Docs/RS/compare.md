@@ -194,6 +194,7 @@ Scripts/benchmark-rs-win32 --output out/RS-comparison/Win32
 - 浮動小数点は `RSX87.EXE` を実行します。PC-98の起動試験とQEMUで使う[同じ命令列](../../Tests/RS/x87-round.S)と[整数で求めた期待値](../../Tests/RS/x87-round.py)で精度3通りと丸め4方向を調べます。続けて、2スレッドに異なるFPU制御語を設定して検算します。
 - 先頭に[Windowsの認識したCPU数](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-system_info)と、システム全体・プロセスのCPUマスクを10進数で表示します。`processors=2 active_mask=3 process_mask=3` はCPU 0・1が両方使える状態です。利用できるCPUが複数あるときは、検算中だけ主スレッドと追加スレッドを先頭の2個に個別に固定し、計時前に主スレッドの設定を戻します。1個でも2スレッドの切り替えを試せます。Mac側で同時に何コア使ったかは、この表示からは分かりません。
 - `RSX87.EXE` の計時区間は1スレッドです。`x = x × (1 + 2⁻¹⁰) + 1` を0から400回繰り返します。レジスタに保持すると `407E915E096F5F76`、毎回64ビットでメモリに書くと `407E915E096F5F75` になることと、制御語・例外・スタック位置を毎組確認します。既定値はこの組を512組 × 16回です。`OK 52539821` が成功を示します。`FAIL BAD00001` から `BAD00024` は丸めの検査位置、`1xx`・`2xx`・`480` はCPUの割り当てやスレッド操作、`3xx`・`4xx`・`5xx` はそれぞれ主スレッド、追加スレッド、計時中の失敗です。末尾の1はレジスタ、2はメモリ、3はFPU状態の不一致です。
+- RSでは [`RSSMP.EXE`](windows2000.md#使えるcpuを1つずつ調べる) で、実行を許されたすべてのCPUでの検算とAPIC IDの照合ができます。RSX87の単一スレッドの計測とは独立です。
 - ホストで `BEGIN` から `OK` までを計ります。`guest_ms` はゲストの [GetTickCount](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-gettickcount) の差です。エミュレータによってゲストの時計の進み方が異なるため、これだけで比較しないでください。
 
-FAT12の整合性と全ファイルの読み戻しを確認しました。CrossOverの一時環境では4本とも既定の反復数で照合値が一致しました。
+FAT12の整合性と全ファイルの読み戻しを確認しました。CrossOverの一時環境ではRS専用の `RSSMP.EXE` を除く4本とも既定の反復数で照合値が一致しました。

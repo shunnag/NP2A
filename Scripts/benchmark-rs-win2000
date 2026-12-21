@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Time the x87 test inside an already installed, offline PC-9800 Windows 2000 guest.
+Only use a shut-down test HDI which boots directly to an unlocked Explorer desktop.
+The driver opens Run with Ctrl+Esc, R and runs RSSMP and RSX87 from the test floppy.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import statistics
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SETUP = runpy.run_path(str(ROOT / "Scripts/test-rs-win2000"))
+WIN = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win32"))
+W, B = SETUP["W"], SETUP["B"]
+HARNESS = ROOT / "Tests/RS/Win32"
+
+
+def build_cpu(tmp, previous):
+    if previous:
+        project, manifest = W["previous_project"](tmp)
+    else:
+        project = tmp / "current"
+        manifest = B["prepare_project"](project, False, rs=True)
+    # Observe leaf 0 only in the disposable timing build. Keep all
+    # returned registers and clock charges identical to ordinary CPUID.
+    src = project / "Sources/NP2Core/rs/extended.c"
+    before = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
+    after = before + """
+    if (leaf == 0 && CPU_EBX == 0x52535838u && (sub >> 8) == 0x373230u &&
+        CPU_STAT_PM && CPU_STAT_CPL == 3 && !CPU_STAT_VM86) {
+        extern void rs_test_win32_mark(unsigned, unsigned);
+        rs_test_win32_mark(sub & 255, CPU_EDX);
+    }"""
+    body = src.read_text()
+    if body.count(before) != 1 or project not in src.resolve().parents:
+        raise SystemExit("Review the timing probe placement")
+    src.write_text(body.replace(before, after))
+    return B["build_probe"](project, manifest, harness=HARNESS)
+
+
+def floppy(tmp):
+    work = tmp / "program"
+    work.mkdir()
+    files = WIN["build"](work, 512, 16, timing=True)
+    image = tmp / "timing.hdm"
+    image.write_bytes(WIN["floppy"](files))
+    image.chmod(0o400)
+    return image
+
+
+def measure(tmp, binary, fd, args):
+    with tempfile.TemporaryDirectory(dir=tmp) as folder:
+        vm = Path(folder)
+        board = args.cpus > 1 or args.apic
+        settings = SETUP["SETTINGS"].replace("ExMemory=64", f"ExMemory={args.memory}")
+        (vm / "np2a.ini").write_text(settings + "SYSIOMSK=ff00\n" + ("rs_apic=true\n" if board else ""))
+        shutil.copyfile(args.hdi, vm / "system.hdi")
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("NP2A_TEST_", "NP2A_RS_"))}
+        env.update(NP2A_RS_ENGINE="portable" if args.portable else "auto", NP2A_RS_STATS="1")
+        result = subprocess.run([binary, vm, fd, str(args.cpus), str(args.boot_frames),
+                                 str(args.repeat), str(args.expected), str(int(board))],
+                                cwd=vm, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, timeout=3600)
+        print(result.stdout.rstrip(), flush=True)
+        times = [int(n) for n in re.findall(r"^OK 52539821 .* groups=512 .* host_ns=(\d+)$",
+                                            result.stdout, re.M)]
+        if (result.returncode or len(times) != args.repeat or "SMP x87 OK" not in result.stdout or
+                f" JIT={int(not args.portable)}" not in result.stdout):
+            raise SystemExit("Check the desktop, PC-98 configuration and --boot-frames.\n" +
+                             result.stderr[-1000:])
+        return times
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--hdi", type=Path, required=True, help="powered-off test HDI, copied before each boot")
+    p.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), required=True,
+                   help="check your edition first (Professional supports up to two)")
+    p.add_argument("--apic", action="store_true", help="keep the MP table and APIC with a single CPU")
+    p.add_argument("--portable", action="store_true", help="use the RS interpreter for all boots")
+    p.add_argument("--expected", type=int, choices=(1, 2, 4, 8), help="CPUs usable by Windows (default: --cpus)")
+    p.add_argument("--memory", type=int, default=64, choices=(64, 128, 256), help="extended memory (MiB)")
+    p.add_argument("--boot-frames", type=int, default=45000)
+    p.add_argument("--repeat", type=int, default=3, help="launches per boot")
+    compare = p.add_mutually_exclusive_group()
+    compare.add_argument("--previous", action="store_true", help="also boot the previous RS CPU on the same board")
+    compare.add_argument("--previous-first", action="store_true", help="compare in reverse order")
+    compare.add_argument("--balanced", action="store_true", help="four cold boots: current, previous, previous, current")
+    args = p.parse_args()
+    args.expected = args.expected or args.cpus
+    args.hdi = args.hdi.expanduser().resolve()
+    if not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi":
+        p.error("pass an installed test HDI")
+    if not 1 <= args.repeat <= 20 or args.expected > args.cpus or not 1 <= args.boot_frames <= 300000:
+        p.error("check the processor count, 1..20 repeats and 1..300000 boot frames")
+    os.umask(0o077)
+    subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True, cwd=ROOT)
+    order = [False, True] if args.previous or args.previous_first or args.balanced else [False]
+    if args.previous_first:
+        order.reverse()
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as directory:
+        tmp = Path(directory).resolve()
+        disk = floppy(tmp)
+        cpus = {old: build_cpu(tmp, old) for old in order}
+        samples = {old: [] for old in order}
+        if args.balanced:
+            order += order[::-1]
+        print("Interpreter" if args.portable else "Arm64 JIT", flush=True)
+        for i, old in enumerate(order, 1):
+            print(f"Boot {i}, CPU", W["PREVIOUS"][:7] if old else "current", flush=True)
+            samples[old].extend(measure(tmp, cpus[old], disk, args))
+        medians = {old: statistics.median(times) for old, times in samples.items()}
+        for old, median in medians.items():
+            name = W["PREVIOUS"][:7] if old else "current"
+            print(f"{name}: median {median/1e6:.3f} ms over {len(samples[old])} launches", flush=True)
+        if len(medians) == 2:
+            print(f"Previous/current wall time {medians[True]/medians[False]:.2f}x")
+
+
+if __name__ == "__main__":
+    main()

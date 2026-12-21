@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export three PC-9821 integer kernels and an x87 test for a Win32 NT guest.
+"""Export three PC-9821 integer kernels and two x87 tests for a Win32 NT guest.
 Use a new directory. Outputs include a non-bootable 1232 KiB PC-98 FAT12 data disk.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
@@ -18,7 +18,8 @@ TOOLS = W["WORK"]
 APIS = {"GetStdHandle": 4, "WriteFile": 20, "ExitProcess": 4, "GetTickCount": 0,
         "CreateThread": 24, "WaitForSingleObject": 8, "GetExitCodeThread": 8, "CloseHandle": 4,
         "GetCurrentProcess": 0, "GetCurrentThread": 0, "GetSystemInfo": 4,
-        "GetProcessAffinityMask": 12, "SetThreadAffinityMask": 8}
+        "GetProcessAffinityMask": 12, "SetThreadAffinityMask": 8,
+        "CreateEventA": 16, "SetEvent": 4}
 PROGRAMS = {"integer": "RSINT.EXE", "ram": "RSRAM.EXE", "branch": "RSJUMP.EXE"}
 
 
@@ -61,7 +62,7 @@ def floppy(files):
     return image
 
 
-def build(tmp, groups, rounds):
+def build(tmp, groups, rounds, *, timing=False):
     def run(*args):
         subprocess.run(args, cwd=tmp, check=True)
 
@@ -81,7 +82,10 @@ def build(tmp, groups, rounds):
 
     def compile_case(key, filename, stem, expected, *extra):
         target = ["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-D" + key.upper()]
-        run(*target, "-c", TOOLS / (stem + ".S"), "-o", "kernel.obj")
+        if timing and key in ("x87", "smp"):
+            target.append("-DRS_TEST_TIMING")
+        assembly = "win32-x87" if key == "smp" else stem
+        run(*target, "-c", TOOLS / (assembly + ".S"), "-o", "kernel.obj")
         run(*target, "-c", TOOLS / (stem + ".c"), "-O2", "-march=i386", "-ffreestanding", "-fno-builtin",
             "-Wall", "-Wextra", "-Werror", "-DNAME=" + key,
             f"-DGROUPS={groups}", f"-DROUNDS={rounds}", "-DEXPECTED=" + expected,
@@ -99,17 +103,33 @@ def build(tmp, groups, rounds):
         if len(body) < 6 or body[-2:] != bytes([0x75, 256 - len(body)]) or data[filename].count(body) != 1:
             raise SystemExit("Different IA-32 loop in " + filename)
         guide.append(f"{filename:12} {key:10} expected OK {expected[0].upper()}")
-    table = runpy.run_path(str(TOOLS.parent / "x87-round.py"))["answers"]()
+    oracle = runpy.run_path(str(TOOLS.parent / "x87-round.py"))
+    table = oracle["answers"]()
     run("xcrun", "clang", "-target", "i386-pc-windows-msvc", "-c",
         TOOLS.parent / "x87-round.S", "-o", "rounds.obj")
     compile_case("x87", "RSX87.EXE", "win32-x87", ",".join(map(str, table)), "rounds.obj")
     if len(table) != 12 * 26 or data["RSX87.EXE"].count(table) != 1:
         raise SystemExit("Missing x87 rounding table")
+    for bits, rc, cw in ((64, 0, 0x037f), (24, 2, 0x087f)):
+        result = struct.pack("<IQQ", cw, oracle["madd"](bits, rc), oracle["madd"](bits, rc, spill=True))
+        if data["RSX87.EXE"].count(result) != 1:
+            raise SystemExit("Incorrect x87 thread test constants")
+    modes = bytearray()
+    for pc, bits in ((0, 24), (2, 53), (3, 64)):
+        for rc in range(4):
+            modes += struct.pack("<IQQ", 0x7f | pc << 8 | rc << 10,
+                                 oracle["madd"](bits, rc), oracle["madd"](bits, rc, spill=True))
+    compile_case("smp", "RSSMP.EXE", "win32-smp", ",".join(map(str, struct.unpack("<60I", modes))))
+    if data["RSSMP.EXE"].count(modes) != 1:
+        raise SystemExit("Missing x87 multiprocessor test answers")
     guide += ["", "RSX87.EXE    x87        expected OK 52539821",
               "Shows the Windows processor count and active/process CPU masks.",
               "Checks 12 modes and two threads before timing a single thread.",
               "Uses two distinct CPUs when the process is allowed to do so.",
-              f"{groups} x 400 updates in registers and in memory. Repeat {rounds} times."]
+              f"{groups} x 400 updates in registers and in memory. Repeat {rounds} times.", "",
+              "RSSMP.EXE    RS only, CPUID required. One thread per allowed CPU (0 to 7).",
+              f"Checks all 12 modes on every thread, {groups} pairs per mode.",
+              "With all CPUs enabled, expect OK APIC mask 00000001, 03, 0F or FF."]
     data["README.TXT"] = ("\r\n".join(guide) + "\r\n").encode("ascii")
     return data
 
@@ -129,7 +149,7 @@ def main():
     for name, raw in files.items():
         with (args.output / name).open("xb") as target:
             target.write(raw)
-    print("Verified three loop bodies and the x87 table. Use RSWIN32.HDM as a data disk.", flush=True)
+    print("Verified three loop bodies and both x87 tables. Use RSWIN32.HDM as a data disk.", flush=True)
 
 
 if __name__ == "__main__":
