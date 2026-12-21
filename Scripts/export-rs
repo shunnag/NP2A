@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make a verified patch against NP2A 0.86.104.260905.12 from committed RS work.
+"""Make a verified patch from committed RS work (default NP2A base 0.86.104.260905.12).
 No checkout, worktree update, branch change, or write to the repository index.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
@@ -51,7 +51,7 @@ def replace(data, old, new, n=1):
     return data.replace(old, new)
 
 
-def export(parts, work, *, fixes=FIXES):
+def export(parts, work, *, fixes=FIXES, base_rev=BASE):
     environment = {k: v for k, v in os.environ.items()
                    if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES")}
@@ -63,12 +63,27 @@ def export(parts, work, *, fixes=FIXES):
     tip = git("rev-parse", "--verify", "HEAD").strip().decode()
     require(tip != BASE, "Run this on NP2A-RS, not on the upstream base.")
     git("merge-base", "--is-ancestor", BASE, tip)
+    if base_rev != BASE:
+        # A newer stable release can already contain earlier fixes.
+        # Rebuild independent patches on its tree rather than relaxing
+        # Git's context checks or replacing the other port's headers.
+        require(parts <= fixes.keys() and not parts & (HEADERS.keys() | {"egc-fill"}),
+                "--base is for independent fixes without port header changes")
+        base_rev = git("rev-parse", "--verify", "--end-of-options", base_rev + "^{commit}").decode().strip()
+        git("merge-base", "--is-ancestor", BASE, base_rev)
+        require(git("rev-parse", base_rev + ":Vendor/NP2kai") == git("rev-parse", BASE + ":Vendor/NP2kai"),
+                "Review the NP2kai version before moving this fix")
+        installed = git("ls-tree", "-r", "--name-only", base_rev, "Patches/NP2kai").decode().splitlines()
+        for part in parts:
+            for number in fixes[part]:
+                require(not any(p.startswith(f"Patches/NP2kai/{number:04}-") for p in installed),
+                        f"{part}: patch {number:04} already present on the selected base")
     vendor_env = environment.copy()
     objects = (ROOT / git("rev-parse", "--git-path", "objects").decode().strip()).resolve()
     (work / "objects").mkdir()
     environment.update(GIT_INDEX_FILE=str(work / "index"), GIT_OBJECT_DIRECTORY=str(work / "objects"),
                        GIT_ALTERNATE_OBJECT_DIRECTORIES=str(objects))
-    git("read-tree", BASE)
+    git("read-tree", base_rev)
     changed = set(git("diff", "--name-only", "--no-renames", "-z", BASE, tip).decode().split("\0")[:-1])
 
     def read(path, rev=tip):
@@ -149,7 +164,7 @@ def export(parts, work, *, fixes=FIXES):
                 patches.add(found[0])
                 additions.update(s[6:].decode() for s in read(found[0]).splitlines() if s.startswith(b"+++ b/"))
         if patches:
-            base = read("Package.swift", BASE)
+            base = read("Package.swift", base_rev)
             start = base.index(b"\n", base.index(b"let patchedSources: Set<String> = [")) + 1
             end = base.index(b"]", start)
             known = set(re.findall(rb'"([^"]+)"', base[start:end]))
@@ -238,18 +253,18 @@ def export(parts, work, *, fixes=FIXES):
                     if any(b"(" + Path(p).name.encode() + b")" in line for p in patches)]
             require(len(rows) == len(patches), "Missing patch descriptions in " + INDEX)
             marker = "\n[旧0010]".encode()
-            stage(INDEX, replace(read(INDEX, BASE), marker, b"".join(rows) + marker))
+            stage(INDEX, replace(read(INDEX, base_rev), marker, b"".join(rows) + marker))
         take(names)
 
     target = git("write-tree").strip()
     diff = git("diff", "--cached", "--binary", "--full-index", "--no-color", "--no-ext-diff",
-               "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", BASE)
+               "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base_rev)
     require(diff, "No changes")
-    header = ("Subject: NP2A-RS " + ", ".join(sorted(parts)) + "\nBase-commit: " + BASE +
+    header = ("Subject: NP2A-RS " + ", ".join(sorted(parts)) + "\nBase-commit: " + base_rev +
               "\nSource-commit: " + tip + "\n\n").encode()
     patch = header + diff
     # Replay the exact artifact on the base, not the user's worktree.
-    git("read-tree", BASE)
+    git("read-tree", base_rev)
     git("apply", "--cached", "--whitespace=nowarn", "-", data=patch)
     require(git("write-tree").strip() == target, "Patch replay changed the target tree")
     if "full" in parts:
@@ -297,15 +312,19 @@ def main():
     choice.add_argument("--bundle", type=Path, help="write all verified alternatives to a NEW directory")
     choice.add_argument("--component", action="append", choices=CHOICES,
                         help="repeat to combine. floating includes jit, jit includes host and isa, settings includes core")
+    parser.add_argument("--base", default=BASE, metavar="REV",
+                        help="rebuild a new independent fix such as x87 against a later NP2A revision")
     parser.add_argument("--output", type=Path, help="write a NEW patch file (default: stdout)")
     args = parser.parse_args()
     if args.bundle:
+        if args.base != BASE:
+            parser.error("--base requires --component")
         if args.output or args.bundle.exists():
             parser.error("--bundle requires a new directory and cannot be combined with --output")
         bundle(args.bundle)
         return
     with tempfile.TemporaryDirectory(prefix="np2a-rs-export-") as tmp:
-        data = export(set(args.component), Path(tmp).resolve())
+        data = export(set(args.component), Path(tmp).resolve(), base_rev=args.base)
     if args.output:
         if args.output.exists():
             parser.error("output already exists: " + str(args.output))
