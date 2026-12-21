@@ -120,6 +120,25 @@ static void reference(State *s, unsigned groups, const char *name)
                 mem[i] ^= bits;
             }
         }
+    } else if (!strcmp(name, "fp-stream")) {
+        // Recreate every input from the job ID and its lane index.
+        // The four square roots and additions each round separately.
+        uint32_t first = rotate(a, 19);
+        float accum[4] = {0};
+        for (unsigned i = 0; i < 4; ++i) mem[i] = first + 0x5003u * i;
+        for (unsigned j = 0; j < n; ++j) {
+            for (unsigned i = 0; i < 4; ++i) {
+                uint32_t bits = first + 0x5003u * (4 * (j & 255) + i);
+                float value;
+                memcpy(&value, &bits, sizeof(value));
+                for (unsigned k = 0; k < 4; ++k) {
+                    value = sqrtf(value);
+                    accum[i] += value;
+                }
+            }
+        }
+        result = 0;
+        memcpy(s->v + 8, accum, sizeof(accum));
     } else if (!strcmp(name, "floating")) {
         uint32_t key[4];
         float accum[4] = {0};
@@ -179,7 +198,8 @@ int main(int argc, char **argv)
     if (argc == 4) s.v[0] += (unsigned)atoi(argv[3]);
     memcpy(&s.v[4], s.v, 16);
     unsigned count = strcmp(argv[1], "pixels") && strcmp(argv[1], "shuffle") &&
-                     strcmp(argv[1], "floating") && strcmp(argv[1], "dot") ? 8 : 12;
+                     strcmp(argv[1], "floating") && strcmp(argv[1], "dot") &&
+                     strcmp(argv[1], "fp-stream") ? 8 : 12;
     uint64_t elapsed = 0;
 #if defined(HOST_X86)
     run_x86(&s, 1);

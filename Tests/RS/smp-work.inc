@@ -93,7 +93,7 @@ init_job:
     movdqu xmm2, [esi]
     pxor xmm0, xmm0
 #endif
-#if defined(FLOATING) || defined(DOT)
+#if (defined(FLOATING) || defined(DOT)) && !defined(MP_STREAM)
 #include "Work/float.inc"
 #endif
 #if defined(MP_STREAM)
@@ -106,7 +106,18 @@ init_job:
     mov ecx, 1024
 #endif
     cld
+#if defined(FLOATING)
+    /* Keep all 1024 single-precision inputs positive, normal and
+       distinct, and give each CPU a different starting mantissa. */
+    push eax
+    ror eax, 13
+1:  stosd
+    add eax, 0x5003
+    loop 1b
+    pop eax
+#else
     rep stosd
+#endif
     xor edi, edi
     pop esi
 #elif defined(MP_PAGED_WORK)
@@ -247,6 +258,22 @@ kernel:
     inc edi
     and edi, 2047
     sub ecx, 1
+    jnz kernel
+#elif defined(MP_STREAM) && defined(FLOATING)
+    /* Different page per CPU. Walk one page of 256 vectors, then
+       restart. The two half steps can be split by the APIC timer. */
+    mov edi, 256
+1:  movaps xmm1, [esi]
+    .rept 4
+    sqrtps xmm1, xmm1
+    addps xmm0, xmm1
+    .endr
+    add esi, 8
+    add esi, 8
+    dec edi
+    jnz 1b
+    sub esi, 4096
+    sub ecx, 256
     jnz kernel
 #elif defined(MP_STREAM)
     /* A changing pointer revisits every word. A second virtual page

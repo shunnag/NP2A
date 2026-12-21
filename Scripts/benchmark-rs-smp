@@ -54,7 +54,11 @@ def suite(temp, exe, args):
             disk = temp / f"{case}.hdm"
             jobs = 8 if args.fixed else n
             define = ("MP_" if case in ("table", "sparse", "stream", "graph", "tree") else "") + case.upper()
-            flags = ["-DMP_WORK", f"-DCPUS={n}", "-D" + define, f"-DGROUPS={args.groups}"]
+            flags = ["-DMP_WORK", f"-DCPUS={n}", f"-DGROUPS={args.groups}"]
+            if case == "fp-stream":
+                flags.extend(["-DFLOATING", "-DMP_STREAM"])
+            else:
+                flags.append("-D" + define)
             if case == "tree":
                 flags.extend(["-DMP_GRAPH", "-DMP_PAGED_WORK", "-DMP_NOIRQ"])
             if args.fixed:
@@ -98,8 +102,8 @@ def main():
     p.add_argument("--binary", type=Path)
     p.add_argument("--mode", choices=("auto", "portable", "tso", "hvf"), default="auto")
     p.add_argument("--scheduler", action="append", choices=("serial", "batch", "parallel", "pool", "auto"))
-    p.add_argument("--case", action="append", choices=(*W["CASES"], "table", "sparse", "stream", "graph", "tree"),
-                   help="repeat for multiple kernels. graph, tree, table, sparse and stream are additional SMP tests")
+    p.add_argument("--case", action="append", choices=(*W["CASES"], "table", "sparse", "stream", "fp-stream", "graph", "tree"),
+                   help="repeat for multiple kernels. graph, tree, table, sparse, stream and fp-stream are SMP tests")
     p.add_argument("--cpus", type=int, action="append", choices=(1, 2, 4, 8))
     p.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], metavar="1..1747", default=8)
     p.add_argument("--groups", type=int, default=64)

@@ -170,9 +170,9 @@ static bool windows(Job *j, const I386STAT *s)
         unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
         if (!w || w > 16 || (rs_xmm_aligned(o) && (a & 15))) return false;
         if (j->stream) {
-            // The general range guard does not imply alignment after
-            // a stride. Keep aligned XMM operations on the serial path.
-            if (rs_xmm_aligned(o) || !stream_window(j, i, &s->cpu_stat, a, w, store)) return false;
+            // A page guard alone cannot prove alignment on the next lap.
+            if (rs_xmm_aligned(o) && !(p->aligned_steps & (1u << i))) return false;
+            if (!stream_window(j, i, &s->cpu_stat, a, w, store)) return false;
             continue;
         }
         uint8_t *ptr = borrow(j, &s->cpu_stat, a, w, store ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
@@ -396,6 +396,15 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
         if (f->taken != RS_TAKEN || f->iterations != 1 || f->budget < p->minimum) return false;
         j->edge.flags = rs_trace_flags(t, f, j->edge.flags);
         if (t->plan.nmem) local_windows(j, 0);
+        // An interrupt can split two pointer updates. The full stride
+        // proves alignment only between complete iterations. Check it
+        // again after executing the suffix on the worker's private copy.
+        if (p->aligned_steps) {
+            for (unsigned i = 0; i < p->nmem; ++i) {
+                const RSOp *o = b->op + p->memory[i];
+                if (rs_xmm_aligned(o) && (rs_frame_offset(f, o) & 15)) return false;
+            }
+        }
     }
     inputs(j);
     return true;
