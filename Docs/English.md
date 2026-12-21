@@ -12,6 +12,19 @@ Microsoft Windows 2000 Professional for the PC-9800 series ran on **two CPUs**, 
 | :---: | :---: |
 | [![Both processors under load](images/rs-win2000-cpus.png)](images/rs-win2000-cpus.png) | [![NEC PC-9800 MPS Multiprocessor device working correctly](images/rs-win2000-mps.png)](images/rs-win2000-mps.png) |
 
+<details>
+<summary>Compare one and two CPUs after SP4 and Update Rollup 1 v2 (KB891861)</summary>
+
+The Mac app booted a fresh copy of the same disk for each run. Both configurations kept APIC enabled for the installed multiprocessor HAL. The graphs show CPU usage inside Windows.
+
+| One CPU | Two CPUs |
+| :---: | :---: |
+| [<img src="images/rs-win2000-app-1.png" width="420" alt="One CPU history graph in Task Manager">](images/rs-win2000-app-1.png) | [<img src="images/rs-win2000-app.png" width="420" alt="Two CPU history graphs in Task Manager">](images/rs-win2000-app.png) |
+
+[Per-CPU results](images/rs-win2000-context.png) · [Installed updates](images/rs-win2000-updates.png) · [Original release on one CPU with APIC enabled](images/rs-win2000-1-apic.png)
+
+</details>
+
 <sub>Microsoft Windows 2000 Professional · Used with permission from Microsoft.</sub>
 
 [Setup and HAL selection](RS/windows2000.md) · [SP4 and KB891861 v2](RS/windows2000.md#更新後の2-cpuとカーネル) · [Windows timings](RS/windows2000.md#windowsでの測定結果) · [x87 performance](RS/x87.md) (Japanese)

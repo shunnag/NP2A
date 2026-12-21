@@ -14,6 +14,19 @@ Windows 2000 Professional 日本語版で、[このエディションの上限](
 | :---: | :---: |
 | [![CPU使用率100%で、左右の履歴にそれぞれ負荷が出ている](Docs/images/rs-win2000-cpus.png)](Docs/images/rs-win2000-cpus.png) | [![PC-9800 MPS マルチプロセッサのプロパティ。製造元はNEC、状態は正常](Docs/images/rs-win2000-mps.png)](Docs/images/rs-win2000-mps.png) |
 
+<details>
+<summary>SP4＋KB891861 v2 適用後の1 CPUと2 CPUを見比べる</summary>
+
+同じ更新済みディスクを複製し、Macアプリで起動しました。2 CPU用のHALを使うので、1 CPUでもAPICを有効にしています。グラフはWindowsから見たCPU使用率です。
+
+| 1 CPU | 2 CPU |
+| :---: | :---: |
+| [<img src="Docs/images/rs-win2000-app-1.png" width="420" alt="タスク マネージャのCPU使用率の履歴が1つ">](Docs/images/rs-win2000-app-1.png) | [<img src="Docs/images/rs-win2000-app.png" width="420" alt="タスク マネージャのCPU使用率の履歴が2つ">](Docs/images/rs-win2000-app.png) |
+
+[CPU 0と1の計算結果](Docs/images/rs-win2000-context.png) · [更新の一覧](Docs/images/rs-win2000-updates.png) · [初期版をAPIC付き1 CPUで起動](Docs/images/rs-win2000-1-apic.png)
+
+</details>
+
 <sub>Microsoft Windows 2000 Professional · Used with permission from Microsoft.</sub>
 
 [セットアップとHALの選択](Docs/RS/windows2000.md) · [更新後の画面](Docs/RS/windows2000.md#更新後の2-cpuとカーネル) · [計算時間](Docs/RS/windows2000.md#windowsでの測定結果) · [x87の高速化](Docs/RS/x87.md)

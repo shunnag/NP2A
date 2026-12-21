@@ -36,6 +36,9 @@ section[hidden]{display:none}
 figcaption{font-size:14px;font-weight:600;padding:11px 5px 1px}
 figcaption span:last-child{color:var(--mint);font-size:14px}
 .note{font-size:13px;margin:10px 0 18px}
+.jump{color:var(--mint);font-weight:600;font-size:14px;text-underline-offset:.22em}
+.jump:focus-visible{outline:2px solid currentColor;outline-offset:4px}
+#windows,#screens{scroll-margin-top:18px}
 .flex{margin:26px 0 14px}.flex p{font-size:14px}
 .tag{font-weight:600;background:#17332e;color:var(--mint);border-radius:6px;line-height:1.8;padding:4px 11px;font-size:14px}
 .table{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -68,7 +71,7 @@ select{min-height:38px;background:var(--field);border:1px solid #45566d;border-r
 .replay{margin:0 0 12px 29px;padding:0;list-style:none;font-size:13px;font-variant-numeric:tabular-nums}
 .replay li{padding:10px 12px;text-wrap:pretty;background:var(--field);border-radius:6px;color:var(--dim)}
 .replay strong{display:block;color:var(--main);margin-bottom:3px}.replay span{display:block}
-@media(min-width:910px){.replay{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.replay li{margin:0}}
+@media(min-width:910px){.replay{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:10px}.replay li{margin:0}}
 ul{padding-left:1.3em;color:var(--dim);margin:8px 0}li{margin:6px 0}
 code{font-family:ui-monospace,"SFMono-Regular",monospace;letter-spacing:0}
 .notes{padding:20px;background:var(--field);border-radius:12px;margin:17px 0}.notes li{font-size:15px}
@@ -110,17 +113,25 @@ dialog img{display:block;max-width:100%;max-height:81vh;object-fit:contain;margi
 <section id="windows">
 <div class="flex"><h2>PC-9800版 Professional</h2><span class="tag">2 CPU · APIC ID 0 / 1</span></div>
 <div class="grid" id="proof"></div>
-<p class="note">Microsoft Windows 2000 Professional · Used with permission from Microsoft. 初期版の画面です。画像を選ぶと拡大できます。</p>
+<div class="buttons note"><p>Microsoft Windows 2000 Professional · Used with permission from Microsoft. 初期版の画面です。画像を選ぶと拡大できます。</p>
+<a class="jump" href="#screens">更新後の1 CPUと2 CPUの画面へ ↓</a></div>
 <div class="flex"><h2>更新前後の確認</h2><small>Windows 5.0 · Build 2195</small></div>
 <div id="versions" class="table" tabindex="0" role="region" aria-label="HALとカーネルのバージョン"></div>
 <p class="note" id="vnote"></p>
-<div class="flex"><h2>Windows上での計算時間</h2><p>各行の単位はms。短いほど高速です。</p></div>
+<div class="flex"><h2>Windows上での計算時間</h2>
+<select id="winscope" aria-label="Windowsの試行の集計方法">
+<option value="all">全6回の中央値</option>
+<option value="first">起動後の初回のみ（2回の中央値）</option>
+<option value="later">2・3回目のみ（4回の中央値）</option>
+<option value="sum">全6回の合計時間</option>
+</select></div>
 <p class="lead" id="winlead"></p>
+<p class="note" id="winselection" aria-live="polite"></p>
 <div class="table" id="winruns" tabindex="0" role="region" aria-label="Windows上での計測結果"></div>
 <p class="note">RSSMPは各CPUで12モードを検算するため、2 CPUでは計算量が倍になります。RSX87は1スレッドで毎回同じ回数の積和を行います。もう片方のCPUでWindowsが実行する処理にも時間がかかります。</p>
 <div id="wintraces"></div>
-<div class="flex"><h2>実行結果の画面</h2></div>
-<p class="lead">RSCTXは同じCPUで2スレッドを交互に動かし、各8回の復帰後に80ビットの値、精度、丸め、XMM、MXCSRを確認します。画面内のguest_msはゲスト内の時間です。</p>
+<div class="flex" id="screens"><h2>実行結果の画面</h2><a class="jump" href="#windows">最初の画面へ ↑</a></div>
+<p class="lead">RSCTXは同じCPUで2スレッドを交互に動かし、各8回の復帰後に80ビットの値、精度、丸め、XMM、MXCSRを確認します。画面のCPU使用率とguest_msは、Windowsから見た使用率と経過時間です。</p>
 <div class="grid" id="more"></div>
 </section>
 <section id="math" hidden>
@@ -161,8 +172,9 @@ dialog img{display:block;max-width:100%;max-height:81vh;object-fit:contain;margi
 <li>専用の演算試験は倍率8。起動480フレームを除き1,200フレームを比較。実行順を入れ替え、Macで計った時間の中央値を使用</li></ul>
 </div>
 <div class="notes"><h3>速度比の読み方</h3><ul>
-<li>各行の速度比は、比較元の中央値を変更後の中央値で割った値です。1倍を超えた行は処理時間が短縮しています。</li>
+<li>速度比は、比較元の時間を変更後の時間で割った値です。通常は中央値を使います。Windowsで「全6回の合計時間」を選ぶと、各版の合計時間で計算します。</li>
 <li>旧RSは <code>161632b</code>、新RSは <code>63779cb</code> のCPUです。変更ごとの比較では各グラフの上に比較元と変更後のコミット番号を示します。割り込み制御や周辺機器の差を避けるため、これらを共通にしてCPU部分を変えています。</li>
+<li>Windowsの表は、最終計測の24回の起動で得た72組の結果です。条件と試行順をそろえると、仮想クロック数、CPUの割り当て、追加CPUの実行区間の合計、CPU間割り込みの送信レジスタへの書き込み回数が一致しました。</li>
 <li>WindowsではPC-9800版のProfessionalが使える2 CPUまでを確認しました。ゲストCPUの数とMac上で同時に実行されるスレッドの数は異なります。</li>
 <li>CPU Lab x87はOSなしで起動します。Windows用のRSSMPと共通の計算部分200バイト、整数から求めた期待値240バイトを照合しました。4 CPUで48条件、8 CPUで96条件です。</li>
 </ul></div>
@@ -171,7 +183,7 @@ dialog img{display:block;max-width:100%;max-height:81vh;object-fit:contain;margi
 <li>正規数同士の大小比較は120,163,845組でSoftFloatとMPFRに一致しました。ゼロ、非正規数、無限大、NaNなどは従来の処理を使います。</li>
 <li>精度と丸め方向、スタック位置、例外、RAMとCPU状態を確認。ランダムに生成した100万件のx87命令列で逐次実行と照合しました。</li>
 <li>積和をレジスタだけで計算したときの結果は <code>407e915e096f5f76</code>。毎回倍精度のメモリを通した結果は <code>407e915e096f5f75</code>。末尾1ビットの差も検査しています。QEMUでも同じ命令列で全12条件の結果が一致し、各条件の期待値を1ビット変えた24件を検出しました。</li>
-<li>ゲスト内部の計時は、OSの割り込みとスケジューリングを含む区間をMac側で測りました。時刻表示や <code>GetTickCount</code> の数字は速度比較に使っていません。</li></ul>
+<li>Windowsの表で使うのは、計算開始から検算を終えるまでにMacで経過した時間（<code>host_ns</code>）です。OSの割り込みやスケジューリングも含みます。MacのプロセスCPU時間（<code>process_ns</code>）やゲストの <code>GetTickCount</code> は別に扱います。</li></ul>
 </div>
 </section>
 </main>
@@ -194,24 +206,46 @@ $("vnote").textContent=D.vnote;$("winlead").textContent=D.winlead;
 const med=a=>{let s=[...a].sort((a,b)=>a-b),m=s.length>>1;return s.length%2?s[m]:(s[m]+s[m-1])/2};
 const format=(x,k)=>x.toLocaleString("ja-JP",{minimumFractionDigits:k,maximumFractionDigits:k}),fmt=x=>format(x,2),winfmt=x=>format(x,3),ratio=x=>x.toFixed(2)+" 倍";
 function samples(a,b,base,show=fmt,after="新RS"){let n=node("div",undefined,"samples");for(const [label,s] of [[base,a],[after,b]]){n.append(node("span",label+"　"+s.length+" 回（ms）"),node("code",s.map(show).join("　")))}return n}
-table("winruns",["環境","処理","旧RS","新RS","速度比"],D.runs.map(([os,job,a,b])=>[os,job,winfmt(med(a)),winfmt(med(b)),ratio(med(a)/med(b))]));
-for(const [os,job,a,b,board] of D.runs){
- const el=node("details",undefined,"traces"),list=node("ol",undefined,"replay");
- el.append(node("summary",os+"　"+job+" の試行時間とCPUの動作"),samples(a,b,"旧RS",winfmt),list);
- board.forEach(([clocks,ipis,total,oldSplit,newSplit],i)=>{
-  const li=node("li"),num=x=>format(x,0);
-  li.append(node("strong","起動後 "+(i+1)+" 回目"),num(clocks)+" クロック",
-             node("span","IPI書き込み "+num(ipis)+" 回"));
-  if(total){
-   const distinct=oldSplit[0]!==newSplit[0],parts=v=>v.map(num).join(" ＋ ");
-   li.append(node("span","追加CPU　個別 ＋ 一括 ＝ "+num(total)+" 区間"));
-   li.append(node("span",(distinct?"旧RS　":"共通　")+parts(oldSplit)));
-   if(distinct)li.append(node("span","新RS　"+parts(newSplit)));
-  }
-  list.append(li);
- });
- $("wintraces").append(el);
+function showWindows(){
+ const scope=$("winscope").value;
+ const include=i=>scope==="first" ? i%3===0 : scope==="later" ? i%3!==0 : true;
+ const measure=scope==="sum" ? a=>a.reduce((sum,x)=>sum+x,0) : med;
+ const traces=$("wintraces"),opened=[...traces.children].map(el=>el.open),rows=[];
+ traces.replaceChildren();
+ $("winruns").replaceChildren();
+ const notes={
+  all:"初回を含めて、各版6回の中央値を比べます。",
+  first:"各版2回の起動で、それぞれ最初の1回を取り出して比べます。",
+  later:"各版2回の起動で、それぞれ2・3回目を取り出し、4回の中央値を比べます。",
+  sum:"初回を含めて、各版6回すべてにかかった時間を合計して比べます。"
+ };
+ $("winselection").textContent=notes[scope];
+ for(const [os,job,oldTimes,newTimes,board] of D.runs){
+  const a=oldTimes.filter((_,i)=>include(i)),b=newTimes.filter((_,i)=>include(i));
+  const oldTime=measure(a),newTime=measure(b);
+  rows.push([os,job,winfmt(oldTime),winfmt(newTime),ratio(oldTime/newTime)]);
+  const el=node("details",undefined,"traces"),list=node("ol",undefined,"replay");
+  el.open=!!opened[rows.length-1];
+  el.append(node("summary",os+"　"+job+" の試行時間とCPUの動作"),samples(a,b,"旧RS",winfmt),list);
+  board.forEach(([clocks,ipis,total,oldSplit,newSplit],i)=>{
+   if(!include(i))return;
+   const li=node("li"),num=x=>format(x,0);
+   li.append(node("strong","起動後 "+(i+1)+" 回目"),num(clocks)+" クロック",
+              node("span","IPI書き込み "+num(ipis)+" 回"));
+   if(total){
+    const distinct=oldSplit[0]!==newSplit[0],parts=v=>v.map(num).join(" ＋ ");
+    li.append(node("span","追加CPU　個別 ＋ 一括 ＝ "+num(total)+" 区間"));
+    li.append(node("span",(distinct?"旧RS　":"共通　")+parts(oldSplit)));
+    if(distinct)li.append(node("span","新RS　"+parts(newSplit)));
+   }
+   list.append(li);
+  });
+  traces.append(el);
+ }
+ table("winruns",["環境","処理","旧RS","新RS","速度比"],rows);
 }
+$("winscope").onchange=showWindows;
+showWindows();
 function draw(id,key){
  $(id+"note").textContent=D.charts[key].note;
  const {base,rows}=D.charts[key],ratios=rows.filter(r=>r[3]!=="xmm-float").map(r=>med(r[1])/med(r[2]));
