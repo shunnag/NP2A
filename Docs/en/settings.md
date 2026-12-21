@@ -62,6 +62,14 @@ In **Advanced**, search by name, description, INI key, Shared, PC-9801 or PC-982
 
 Both machines default to ymfm-fix. Builds with fmgen show an engine selector in Sound for boards with OPN chips. Choose the engine separately for each machine and reset to apply.
 
+## Base clock and multiplier
+
+**For PC-9821, choose 2.4576 MHz and adjust speed with the multiplier.** The base clock also sets the timer frequency seen by software. [The 5 and 10 MHz families use 2.4576 MHz, and the 8 MHz family uses 1.9968 MHz](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=132). [PC-9801 models vary](https://www.nisoc.or.jp/~karl/freebsd-pc98/serial.html).
+
+Change these values under Settings → Machine, then reset the machine. To try a speed close to 200 MHz, use 2.4576 MHz × 82 for 201.52 MHz. If sound breaks up or animation flickers, try a lower multiplier first. Some programs depend on the timing of screen updates.
+
+The effective multiplier is limited to 1747 at 2.4576 MHz and 2048 at 1.9968 MHz. If a setting in Advanced exceeds that limit, NP2A keeps the requested value and shows the effective multiplier and frequency next to CPU Clock.
+
 ## Software Update
 
 In the [official release](https://github.com/shunnag/NP2A/releases/latest), choose **NP2A → Check for Updates…** for a manual check. Both machines share **Settings → General → Software Update**.

@@ -411,6 +411,27 @@ extension BootTests {
             #expect(try guestSwitches(core) == guest)
         }
 
+        @Test(arguments: CoreKind.allCases) func clockDisplayUsesTheEffectiveMultiplier(kind: CoreKind) {
+            var settings = MachineSettings(kind: kind)
+            settings.baseClock = .mhz2_5
+            settings.multiplier = 0
+            #expect(settings.effectiveMultiplier == 1)
+            settings.multiplier = 81
+            #expect(abs(settings.cpuMHz - 199.0656) < 0.0001)
+            for requested: UInt32 in [1747, 1748, 2048] {
+                settings.multiplier = requested
+                #expect(settings.effectiveMultiplier == 1747)
+                #expect(abs(settings.cpuMHz - 4293.4272) < 0.0001)
+                #expect(settings.values["clk_mult"] == String(requested))
+            }
+            // Switching crystals must not discard the value entered in Advanced.
+            settings.baseClock = .mhz2_0
+            #expect(settings.effectiveMultiplier == 2048)
+            #expect(abs(settings.cpuMHz - 4089.4464) < 0.0001)
+            settings.multiplier = UInt32.max
+            #expect(settings.effectiveMultiplier == 2048)
+        }
+
         /// What the Settings window writes (MachineSettings) passes the
         /// core's validation, and the core's values parse back unchanged.
         @Test(arguments: CoreKind.allCases) func machineSettingsMatchTheCore(kind: CoreKind) throws {

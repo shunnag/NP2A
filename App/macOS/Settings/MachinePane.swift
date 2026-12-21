@@ -67,12 +67,18 @@ struct MachinePane: View {
                     Text("2.4576 MHz").tag(BaseClock.mhz2_5)
                     Text("1.9968 MHz").tag(BaseClock.mhz2_0)
                 }
+                .settingsHelp(Text("Use 2.4576 MHz for the PC-9821 and 1.9968 MHz for 8 MHz PC-9801 models. This also sets the timer frequency. Adjust CPU speed with the multiplier."))
                 Picker("Multiplier", selection: $editor.settings.multiplier) {
                     ForEach(multipliers, id: \.self) { value in
                         Text("×\(value)").tag(value)
                     }
                 }
+                .settingsHelp(Text("If sound breaks up or animation flickers, lower the multiplier and reset the machine."))
                 LabeledContent("CPU clock") {
+                    if editor.settings.effectiveMultiplier != editor.settings.multiplier {
+                        Text("×\(editor.settings.effectiveMultiplier)")
+                            .foregroundStyle(.secondary)
+                    }
                     Text(editor.settings.cpuMHz.formatted(.number.precision(.fractionLength(2))) + " MHz")
                         .monospacedDigit()
                 }
