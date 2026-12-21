@@ -75,6 +75,19 @@ The second example uses `--x87` to keep rendering identical. By default its refe
 
 In both modes the app creates a temporary disk, boots it read-only, checks that it is unchanged, returns the report on stdout and removes the temporary files. The script needs no access to the app's container.
 
+#### Interpreting skipped frames
+
+`framesNotShown` counts images replaced by a newer one before the renderer could acquire them. `droppedPresents` counts refreshes where the renderer had work but could not draw. When the first counter rises, check `renderer.refreshSource` in the app's JSON report and divide `refreshes` by `seconds` in each entry of `intervals`.
+
+We ran PC-9801 `mixed` in four alternating pairs on an M4 Max with a 120 Hz display. Both versions used shared buffers. We added only the benchmark input and output to the [build 13 sources](https://github.com/shunnag/NP2A/tree/v0.86.104.260905.13). All eight runs completed 122,638 guest loops each with no dropped presents, audio underruns, discarded audio frames or resynchronisation.
+
+| Build | Replaced frames per run | Total / published | Lowest observed refreshes per second in each run |
+| --- | --- | ---: | --- |
+| Build 13 | 20, 36, 2, 2 | 60 / 6,472 | 72.6, 69.0, 110.3, 115.6 |
+| Through 0106 | 0, 16, 0, 33 | 49 / 6,472 | 119.1, 76.2, 118.9, 57.8 |
+
+Replacements clustered in intervals with fewer display callbacks. Run-to-run variation is too large to infer a change in rendering performance.
+
 ## Replay input
 
 [The headless tool](build.md#run-without-a-window) accepts the same `--keys` script. Separate `FRAME:KEY[+HOLD]` entries with commas. For example, `600:RETURN,900:DOWN,905:z+40` presses Return after 600 frames, Down after 900 and Z after 905. The default hold is six frames. The Z in this example lasts 40. A second is about 56.4 frames.
