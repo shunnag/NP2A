@@ -134,6 +134,18 @@ swift run -c release np2a-headless --switch-stress 12000 --frames 420
 
 One M4 Max run completed all 24,000 starts with a footprint increase of about 1.1 MiB between the first pair and the end. The previous command held temporary objects until exit and grew by about 69.7 MiB in the same test. These numbers describe the headless test process and include memory the allocator may reuse.
 
+## Check Windows 2000 Setup for PC-9800
+
+The optional [boot test](../../Scripts/test-core-win2000) requires your own Japanese Windows 2000 Professional PC-9800 CD image (December 1999), Xcode, Python 3 and 7-Zip (`7zz` or `7z`). Substitute your local ISO path.
+
+```sh
+Scripts/test-core-win2000 --iso "/path/to/PC-9800.iso" --matrix
+```
+
+The test uses a PC-9821 with a Pentium III, 64 MB of extended memory and 16-bit I/O addressing. It reads four setup floppies from the CD and creates temporary 1,024 MB HDI and NHD images. Setup detects the machine automatically. With `--matrix`, the test also selects both single-CPU 10 MHz entries on the F5 menu, including the second timer option. The CPU speed stays the same.
+
+For each selection, the test compares per-frame CPU and audio records and the final RAM checksum across both disk formats. It stops at the licence prompt or an unexpected screen. It never installs Windows or enters a product key. See also [how to prepare a disk](disks.md#prepare-for-windows-2000-for-pc-9800).
+
 ## Optional live downloads
 
 Only these tests contact external servers and download the bank to a temporary directory. You can skip them for routine checks.

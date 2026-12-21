@@ -36,6 +36,14 @@ Press ⌘N for **New Disk Image…**. New images contain no operating system.
 - Create D88 (2HD or 2DD) or raw (2HD or 1.44 MB) floppies.
 - Create NHD, HDI, THD or Virtual98 `.hdd` hard disks. You can open existing Virtual PC `.vhd` files, a separate format.
 - HDI supports up to 4,112 MB. Enabling large hard disk images in **Settings → Advanced** allows NHD images up to 130,558 MB.
+- New HDI and NHD images normally include a boot loader. Choose **Leave the boot sector empty** to let the guest installer write its own. The choice applies only to the new image.
+
+### Prepare for Windows 2000 for PC-9800
+
+1. In PC-9821 mode, enable **Settings → Machine → Start-up → Always use 16-bit I/O port addressing** and reset. This prevents unintended resets during device detection. Restore the previous setting if older software needs it.
+2. Create a new HDI or NHD with **Leave the boot sector empty** selected. Disconnect other hard disks to avoid selecting one by mistake.
+3. Attach the new disk and CD-ROM to IDE. Use copies of `CDBOOT1.IMG` through `CDBOOT4.IMG` from `BOOTDISK/NEC98` on the PC-9800 CD in FDD1 in order.
+4. When Setup asks to initialise the disk, **confirm it contains no data you need** before pressing I. Insert setup disk 1 again when prompted to restart.
 
 ### Configure CD-ROM and IDE
 

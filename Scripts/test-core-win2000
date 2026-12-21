@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Boot a user-provided Japanese Windows 2000 Professional PC-9800 disc up to
+its licence prompt. This checks the 1999-12 setup screens. No installation,
+product key, network connection or user hard disk is required.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+HARNESS = B["TEST"] / "Win2000"
+SETTINGS = """[NP2A]
+pc_model=VX
+clk_base=2457600
+SYSIOMSK=ff00
+ExMemory=64
+IDE1TYPE=1
+IDE2TYPE=2
+IDE3TYPE=0
+IDE4TYPE=0
+IDE_BIOS=true
+AIDEBIOS=true
+USE98PCI=false
+USE_CLGD=false
+"""
+
+
+def media(tmp, iso):
+    seven = shutil.which("7zz") or shutil.which("7z")
+    if not seven:
+        raise SystemExit("Install 7-Zip (7zz or 7z) to read the four boot floppy images")
+    images = []
+    for n in range(1, 5):
+        image = tmp / f"disk{n}.img"
+        member = f"BOOTDISK/NEC98/CDBOOT{n}.IMG"
+        # Request one member by its exact name, without extracting paths.
+        with subprocess.Popen([seven, "x", "-tiso", "-so", str(iso), member], stdout=subprocess.PIPE) as p:
+            data = p.stdout.read(1474561)
+            if len(data) > 1474560:
+                p.kill()
+            if p.wait() or len(data) != 1474560:
+                raise SystemExit(f"Expected a 1.44 MB {member} on the PC-9800 disc")
+        image.write_bytes(data)
+        image.chmod(0o400)
+        images.append(image)
+    return images
+
+
+# Number of Up keys from Other on the Japanese PC-9800 F5 menu.
+HALS = {"auto": 0, "10mhz": 1, "timer": 2}
+
+
+def boot(tmp, binary, iso, disks, fmt, hal):
+    with tempfile.TemporaryDirectory(dir=tmp) as folder:
+        root = Path(folder)
+        (root / "np2a.ini").write_text(SETTINGS)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_TEST_")}
+        steps = HALS[hal]
+        result = subprocess.run([binary, root, iso, *disks, fmt, str(steps)], cwd=root,
+                                env=env, capture_output=True, text=True, timeout=600)
+        trace = result.stdout.splitlines()
+        frames = 13235 + (780 + 1307 + 67 * steps + 1307 - 2700 if steps else 0)
+        if result.returncode or len(trace) != frames + 1 or not trace[-1].startswith("RAM="):
+            raise SystemExit(f"{hal} {fmt} stopped at {len(trace)} records\n" + result.stderr[-2000:])
+        return trace
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--iso", required=True, type=Path)
+    parser.add_argument("--matrix", action="store_true", help="also select both single-CPU HALs with F5")
+    parser.add_argument("--baseline-through", type=int, metavar="N",
+                        help="also compare with optimisations after patch N disabled")
+    args = parser.parse_args()
+    iso = args.iso.resolve()
+    if not iso.is_file():
+        parser.error("expected a PC-9800 CD image")
+    limit = args.baseline_through
+    if limit is not None and (limit < 0 or not any(int(p.name[:4]) > limit for p in
+                                                      (ROOT / "Patches/NP2kai").glob("*-perf-*.patch"))):
+        parser.error("the reference must omit at least one performance patch")
+    with tempfile.TemporaryDirectory(prefix="np2a-setup-") as work:
+        tmp = Path(work)
+        disks = media(tmp, iso)
+        subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+        builds = {"current": B["build"](tmp / "current", False, False, HARNESS)}
+        if limit is not None:
+            builds["reference"] = B["build"](tmp / "reference", True, False, HARNESS, baseline_through=limit)
+        for hal in HALS if args.matrix else ("auto",):
+            expected = None
+            for label, exe in builds.items():
+                for fmt in ("hdi", "nhd"):
+                    trace = boot(tmp, exe, iso, disks, fmt, hal)
+                    if expected is None:
+                        expected = trace
+                    if trace != expected:
+                        i = next(i for i, pair in enumerate(zip(trace, expected)) if pair[0] != pair[1])
+                        raise SystemExit(f"{hal} {label} {fmt}: record {i+1} differs\n{expected[i]}\n{trace[i]}")
+                    print(f"{hal:6} {label:9} {fmt} {len(trace)-1} frames OK, {trace[-1]}", flush=True)
+    print("Setup traces agree. Stopped at the licence prompt.")
+
+
+if __name__ == "__main__":
+    main()

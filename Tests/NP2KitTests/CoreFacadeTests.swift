@@ -209,6 +209,40 @@ extension BootTests {
             #expect(size == (format == .nhd ? 512 : 4096) + 15 * 8 * 17 * 512)
         }
 
+        @Test(arguments: [NewHardDiskFormat.nhd, .hdi])
+        func installerCanWriteBootSector(format: NewHardDiskFormat) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let standard = base.appending(path: "standard.\(format.fileExtension)")
+            let empty = base.appending(path: "empty.\(format.fileExtension)")
+            try EmulatorCore.createHardDisk(at: standard, format: format, sizeMB: 1)
+            try EmulatorCore.createHardDisk(at: empty, format: format, sizeMB: 1, emptyBootSector: true)
+            let old = try Data(contentsOf: standard)
+            let new = try Data(contentsOf: empty)
+            let header = format == .nhd ? 512 : 4096
+            #expect(format.supportsEmptyBootSector)
+            try #require(old.count == new.count && old.count >= header + 512)
+            #expect(old.prefix(header) == new.prefix(header))
+            #expect(old[header + 4 ..< header + 8] == Data("IPL1".utf8))
+            #expect(old[header + 510] == 0x55 && old[header + 511] == 0xaa)
+            #expect(old.dropFirst(header + 512) == new.dropFirst(header + 512))
+            #expect(new.dropFirst(header).allSatisfy { $0 == 0 })
+        }
+
+        @Test(arguments: [NewHardDiskFormat.thd, .vhd])
+        func unsupportedBootSectorOptionDoesNotReplaceDisk(format: NewHardDiskFormat) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let disk = base.appending(path: "disk.\(format.fileExtension)")
+            let marker = Data("original".utf8)
+            try marker.write(to: disk)
+            #expect(!format.supportsEmptyBootSector)
+            #expect(throws: EmulatorError.invalidArgument) {
+                try EmulatorCore.createHardDisk(at: disk, format: format, sizeMB: 5, emptyBootSector: true)
+            }
+            #expect(try Data(contentsOf: disk) == marker)
+        }
+
         @Test func createsHardDisks() throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }

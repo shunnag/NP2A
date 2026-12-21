@@ -121,6 +121,7 @@ struct MachinePane: View {
                     .dependentRow(on: "Run the BIOS start-up test (ITF)", isOn: editor.settings[bool: "ITF_WORK"])
                 if catalog.availability(of: "SYSIOMSK") == .live {
                     Toggle("Always use 16-bit I/O port addressing", isOn: ioDecoding)
+                        .settingsHelp(Text("Turn this on before installing Windows 2000. Some older software expects the same device to respond at multiple I/O addresses."))
                     if !ioDecodingIsClear {
                         Text("I/O port mask \(hexLabel(editor.settings[number: "SYSIOMSK"])) (Advanced)")
                             .font(.callout)

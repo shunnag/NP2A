@@ -651,10 +651,13 @@ public enum NewHardDiskFormat: String, CaseIterable, Sendable, Codable {
     /// Virtual98 HDD (.hdd, SCSI only), 2...512 MB.
     case vhd
 
-    var cValue: np2a_hdd_format {
+    /// These formats let the guest install its own IPL during disk initialisation.
+    public var supportsEmptyBootSector: Bool { self == .nhd || self == .hdi }
+
+    func cValue(emptyBootSector: Bool) -> np2a_hdd_format {
         switch self {
-        case .nhd: NP2A_HDD_NHD
-        case .hdi: NP2A_HDD_HDI
+        case .nhd: emptyBootSector ? NP2A_HDD_NHD_EMPTY : NP2A_HDD_NHD
+        case .hdi: emptyBootSector ? NP2A_HDD_HDI_EMPTY : NP2A_HDD_HDI
         case .thd: NP2A_HDD_THD
         case .vhd: NP2A_HDD_VHD
         }
@@ -1112,13 +1115,21 @@ public final class EmulatorCore {
         }
     }
 
-    /// Creates a blank hard disk image of sizeMB megabytes.
+    /// Creates a blank hard disk image with the usual boot loader.
     public static func createHardDisk(at url: URL, format: NewHardDiskFormat, sizeMB: Int) throws {
-        guard sizeMB > 0, sizeMB <= Int(UInt32.max) else { throw EmulatorError.invalidArgument }
+        try createHardDisk(at: url, format: format, sizeMB: sizeMB, emptyBootSector: false)
+    }
+
+    /// Use an empty HDI or NHD boot sector for installers that write their own IPL.
+    public static func createHardDisk(at url: URL, format: NewHardDiskFormat, sizeMB: Int,
+                                      emptyBootSector: Bool) throws {
+        guard sizeMB > 0, sizeMB <= Int(UInt32.max),
+              !emptyBootSector || format.supportsEmptyBootSector else { throw EmulatorError.invalidArgument }
+        let kind = format.cValue(emptyBootSector: emptyBootSector)
         try writeAtomically(to: url) { temporary in
             let result = temporary.withUnsafeFileSystemRepresentation { path -> np2a_result in
                 guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
-                return imageAPI.pointee.create_hard_disk(path, format.cValue, UInt32(sizeMB))
+                return imageAPI.pointee.create_hard_disk(path, kind, UInt32(sizeMB))
             }
             try EmulatorError.check(result)
         }

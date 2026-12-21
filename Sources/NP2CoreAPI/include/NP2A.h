@@ -677,7 +677,9 @@ typedef enum np2a_hdd_format {
 	NP2A_HDD_NHD = 0,	/**< T98-Next NHD; 1..2097151 MB; SASI/IDE and SCSI */
 	NP2A_HDD_HDI = 1,	/**< Anex86 HDI; 1..4112 MB; SASI/IDE and SCSI */
 	NP2A_HDD_THD = 2,	/**< T98 THD; 5..256 MB; SASI/IDE only */
-	NP2A_HDD_VHD = 3	/**< Virtual98 HDD (.hdd); 2..512 MB; SCSI only */
+	NP2A_HDD_VHD = 3,	/**< Virtual98 HDD (.hdd); 2..512 MB; SCSI only */
+	NP2A_HDD_NHD_EMPTY = 4,	/**< NHD with a zeroed boot sector for guest initialisation */
+	NP2A_HDD_HDI_EMPTY = 5	/**< HDI with a zeroed boot sector for guest initialisation */
 } np2a_hdd_format;
 
 /**
@@ -690,8 +692,9 @@ NP2A_API np2a_result np2a_create_floppy(const char *path, np2a_floppy_format for
 
 /**
  * [any thread] Creates a blank hard disk image of size_mb megabytes at path
- * (overwriting a file there), with upstream's boot loader stub in the first
- * sector. NHD and HDI are written in full. THD and HDD use sparse files. Fails with
+ * (overwriting a file there). The first sector contains upstream's boot
+ * loader stub unless an _EMPTY variant was selected. NHD and HDI are
+ * written in full. THD and HDD use sparse files. Fails with
  * NP2A_ERROR_INVALID_ARGUMENT for sizes outside the format's range.
  */
 NP2A_API np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint32_t size_mb);
