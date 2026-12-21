@@ -290,6 +290,8 @@ def bundle(folder):
         files[label + ".patch"] = patch
     files["README.txt"] = (
         f"NP2A-RS\nBase    {BASE}\nSource  {source}\n\n"
+        f"全{len(TARGETS)}本（修正{len(FIXES)}組、研究モジュール{len(PARTS)}組、"
+        f"一式{len(TARGETS) - len(FIXES) - len(PARTS)}種類）\n"
         "各パッチは同じ基点から適用します。連続適用はできません。\n"
         "すべてを適用する場合は full.patch だけを使用します。\n"
         "複数の変更を選ぶ場合は Scripts/export-rs の --component を繰り返します。\n\n"

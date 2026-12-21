@@ -6,6 +6,7 @@ import argparse
 from itertools import combinations
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -106,6 +107,10 @@ def test_build(tree, label):
         verify("swift", "test", "-c", "release", NP2A_FMGEN="0")
         return
     if label in ("core", "settings"):
+        # The offline replay check and HLT control disk both depend on
+        # shared code outside the CPU folder. Neither needs Windows media.
+        verify("python3", "Tests/RS/Win32/replay.py")
+        verify("Scripts/test-rs-lab", "--x87", "--build-only", "--write-disk", str(tree.parent / "lab.hdm"))
         standalone = run(tree, "Scripts/export-core-patch")
         included = [s for s in standalone.splitlines() if s.startswith(b"Included: ")]
         require(included and all(b"-rs-" not in s for s in included), "RS hook in upstream export")
@@ -144,6 +149,17 @@ def files_in(patch):
         changes[key] = chunk.rstrip(b"\n")
     require(changes, "Empty patch")
     return changes
+
+
+def check_guide(text):
+    """Keep the two component tables in sync when a fix or module is added."""
+    sections = text.split("| `--component` |")[1:]
+    require(len(sections) == 2, "Missing component table in Docs/RS/port.md")
+    for section, name in zip(sections, ("FIXES", "PARTS")):
+        rows = re.findall(r"^\| `([^`]+)` \|", section.split("\n\n", 1)[0], re.M)
+        require(sorted(rows) == sorted(X[name]), f"Review {name} in Docs/RS/port.md")
+    for label in X["TARGETS"].keys() - X["FIXES"].keys() - X["PARTS"].keys():
+        require(f"`{label}.patch`" in text, f"Missing {label}.patch in Docs/RS/port.md")
 
 
 def check_combinations(units):
@@ -186,6 +202,7 @@ def main():
     parser.add_argument("--build", action="append", choices=(*X["FIXES"], "modules", "fixes", "isolated", "core", "settings", "all"),
                         help="also run tests or compile selected exports in fresh archives")
     args = parser.parse_args()
+    check_guide((ROOT / "Docs/RS/port.md").read_text(encoding="utf-8"))
     units = {}
     for label, parts in X["TARGETS"].items():
         with tempfile.TemporaryDirectory(prefix="np2a-rs-transfer-") as tmp:
