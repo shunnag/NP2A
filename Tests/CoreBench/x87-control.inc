@@ -3,7 +3,7 @@
  * by x87_answers() contains CW, two significands, two shorts and a double.
  * Keep looping to allow a state save in the middle of a calculation. */
     mov ebp, 0x50000
-    mov esi, 0x1fe80
+    mov esi, 0x1fc00 + X87_TABLE_OFFSET
     mov ebx, 12
     mov dword ptr [ebp], 2
     mov dword ptr [ebp+4], 3
@@ -22,11 +22,21 @@ next_mode:
     fnclex
     fld1
     fchs
-    fnsave [ebp+128]
-    frstor [ebp+128]
+    fnsave [ebp+32]
+    frstor [ebp+32]
     fidiv dword ptr [ebp+4]
     mov dx, 0xbffd
     call check_extended
+
+    /* The reverse form must give the same -1/3 and exception flags. */
+    fnclex
+    fild dword ptr [ebp+4]
+    fld1
+    fchs
+    fdivrp st(1), st(0)
+    sub esi, 8
+    call check_extended
+
     fld dword ptr [ebp+8]
     fld st(0)
     fchs
@@ -68,6 +78,30 @@ next_mode:
     cmp dword ptr [ebp+16], 0x80000000
     jne failed
     cmp word ptr [ebp+20], 0x4000
+    jne failed
+
+    /* Compare both subtract directions with adding -1. Subtracting
+       one from the FSCALE result leaves exactly 1 + 2^-62 at PC=11
+       but must round at PC=00 and PC=10. */
+    fld tbyte ptr [ebp+12]
+    fld1
+    fchs
+    faddp st(1), st(0)
+    fld tbyte ptr [ebp+12]
+    fld1
+    fsubp st(1), st(0)
+    fcomp st(1)
+    fnstsw ax
+    sahf
+    jp failed
+    jne failed
+    fld1
+    fld tbyte ptr [ebp+12]
+    fsubrp st(1), st(0)
+    fcompp
+    fnstsw ax
+    sahf
+    jp failed
     jne failed
     add esi, 14
     dec ebx

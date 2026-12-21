@@ -138,7 +138,9 @@ def boot_image(name, *, opna=None):
     definitions = DIAGNOSTICS[name] if name in DIAGNOSTICS else NP2A_CASES[name]
     flags = ["-D" + option for option in definitions.split()]
     if name == "x87-control":
-        flags.append("-DX87_ANSWERS=" + ",".join(map(str, x87_answers())))
+        answers = x87_answers()
+        flags += [f"-DX87_TABLE_OFFSET={1024 - len(answers)}",
+                  "-DX87_ANSWERS=" + ",".join(map(str, answers))]
     if name in MADD_PRECISION:
         cw = MADD_PRECISION[name]
         expected = next(row[-1] for row in x87_rows() if row[0] == cw)

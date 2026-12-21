@@ -730,7 +730,7 @@ failed:
     jmp failed
 
 #if defined(X87_CONTROL)
-    .org 0x280
+    .org X87_TABLE_OFFSET
     .byte X87_ANSWERS
 #endif
 #if defined(FAULT) || defined(LIMIT) || defined(CS_LIMIT) || defined(REWRITE)
