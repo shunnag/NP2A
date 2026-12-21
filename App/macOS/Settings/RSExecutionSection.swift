@@ -101,7 +101,7 @@ struct RSProcessorsRow: View {
             .disabled(!supportsMP && count.wrappedValue == 1)
         }
         .settingsHelp(supportsMP
-            ? Text("Takes effect on reset. Use 1 for classic software. Only an SMP guest can start more CPUs. The emulated BIOS is required.")
+            ? Text("Use 1 for classic software. More CPUs require the emulated BIOS and an SMP guest. For dual-CPU Windows 2000, select 2 before installing. Reset to apply.")
             : Text("For multiple CPUs choose RS (IA-32), a PC-9801VX or VM compatibility model and the emulated BIOS. Other profiles run with one CPU."))
         if supportsMP && count.wrappedValue == 1 {
             Toggle("Keep APIC enabled with one CPU", isOn: editor.bool("rs_apic"))

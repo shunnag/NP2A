@@ -5909,12 +5909,12 @@
         }
       }
     },
-    "Takes effect on reset. Use 1 for classic software. Only an SMP guest can start more CPUs. The emulated BIOS is required." : {
+    "Use 1 for classic software. More CPUs require the emulated BIOS and an SMP guest. For dual-CPU Windows 2000, select 2 before installing. Reset to apply." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "リセット後に反映します。従来のソフトには 1 をお勧めします。複数のCPUを起動するには、内蔵の互換BIOSとSMP対応のOSが必要です。"
+            "value" : "従来のソフトには1 CPUをお勧めします。複数CPUには内蔵の互換BIOSとSMP対応のOSが必要です。Windows 2000で2 CPUを使う場合は、インストール前に2を選んでください。リセット後に反映します。"
           }
         }
       }
