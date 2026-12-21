@@ -54,6 +54,9 @@
 | [0045](0045-perf-i286-address.patch) | 80286・V30のメモリ操作で、24通りの実効アドレスを命令内で計算 | Compute the 24 effective address forms in the 80286 and V30 memory handlers |
 | [0046](0046-perf-ia32-dispatch.patch) | IA-32でx87などの命令の呼び出しを短縮し、レジスタと即値のTESTを直接処理 | Dispatch ordinary IA-32 handlers earlier and keep register-immediate TEST in the page loop |
 | [0047](0047-perf-i286-immediate.patch) | 80286・V30で上位メモリの命令取得を短縮し、83hのレジスタ指定と即値をまとめて読む | Shorten 80286 and V30 high-memory fetches and read the two operand bytes of register opcode 83h together |
+| [0050](0050-ia32-simd-buffers.patch) | SIMDのメモリオペランドを型の異なるポインタで読み書きしないよう修正 | Transfer SIMD operands without pointer aliasing |
+| [0051](0051-ia32-mmx-tags.patch) | SSEのMMX形式でもx87のタグとTOPを更新 | Set x87 tags and TOP for MMX forms of SSE instructions |
+| [0052](0052-ia32-sse2-movemask.patch) | SSE2のPMOVMSKBでXMMレジスタの全16バイトを参照 | Read the full XMM source for PMOVMSKB |
 | [0053](0053-ia32-wait.patch) | WAITを後続命令から独立させ、例外と割り込みの境界を復元 | Retire WAIT independently of the next instruction |
 | [0054](0054-ia32-address-size.patch) | XLATとビット操作の最終アドレスを16ビットで折り返す | Wrap 16-bit addresses for XLAT and register-indexed bit operations |
 | [0055](0055-ia32-bounds-frame.patch) | BOUNDの符号付き比較とENTERの16ビットフレーム参照を修正 | Fix signed bounds and 16-bit stack frame chains |
@@ -66,6 +69,7 @@
 | [0074](0074-mxcsr-task-switch.patch) | プロセス切り替え時のMXCSRの例外と復元 | Restore lazy SIMD ownership before MXCSR memory access |
 | [0077](0077-simd-fault.patch) | SIMD浮動小数点例外（#XM）の再試行と割り込みフレーム | Deliver #XM without an error code at the faulting EIP. |
 | [0080](0080-ia32-ide-work-byte.patch) | 物理0457hのIDE用バイト書き込み規則をTLBヒット時と別名マッピングでも維持 | Preserve the IDE byte rule on cached writes and aliases of physical page zero |
+| [0083](0083-ia32-sse42-text.patch) | SSE4.2の4種類の文字列比較で有効長、最上位の位置、XMM0への出力、フラグを修正 | Compare packed strings with correct lengths, index, mask and flags |
 | [0084](0084-ia32-live-task-maps.patch) | タスクを切り替えずにI/O許可表の位置を変更した場合も、現在のTSSに従ってポートとV86割り込みを処理 | Read the current TSS offsets for port access and V86 interrupts |
 | [0085](0085-ia32-v86-word-gate.patch) | 仮想8086モードから16ビット割り込みゲートを通るときの9ワードを保存 | Save the nine-word frame on virtual-8086 interrupts through a 16-bit gate |
 | [0086](0086-ia32-smsw-register.patch) | 32ビットレジスタへのSMSWはCR0全体を返し、メモリには16ビットだけ書き込む | Return all of CR0 for SMSW r32 and retain word-sized memory writes |
@@ -73,6 +77,8 @@
 | [0088](0088-ia32-enter-final-stack.patch) | ENTERで確保後のスタック位置への書き込み権限を調べ、例外時にはフレームポインタを維持 | Probe the final stack pointer before committing the ENTER frame pointer |
 | [0091](0091-ia32-system-registers.patch) | CR・DRの世代別判定とDR4/5の別名、予約番号の不正命令例外 | Decode MOV CR and DR, respect CR4.DE and deliver #UD for reserved registers |
 | [0092](0092-ia32-test-registers.patch) | 80386・i486のテストレジスタを独立した診断用メモリに接続 | Isolated diagnostic registers for 386/486, invalid opcode on later models |
+| [0093](0093-ia32-media-operands.patch) | SSE4.1の転送幅・レジスタ重複・PTEST・MPSADBWの演算を修正 | Use sized SSE4.1 operands, read before widening, and compute both PTEST flags and all byte differences |
+| [0094](0094-ia32-palignr.patch) | PALIGNRでMMX／XMMの元の値を連結し、指定バイト数だけ右シフト | Select a byte window from the original MMX or XMM operands and zero-pad large PALIGNR counts |
 | [0095](0095-ia32-single-step.patch) | 命令開始時のTFでシングルステップを判定し、割り込み許可と繰り返し命令を区別 | Sample TF before dispatch and deliver one step per REP element |
 | [0098](0098-ia32-halt.patch) | HLTの前置バイトとデバッグ例外を考慮し、割り込みまで停止状態を維持 | Keep halted CPUs asleep and resume after the complete HLT instruction |
 

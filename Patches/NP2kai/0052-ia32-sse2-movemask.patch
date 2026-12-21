@@ -1,0 +1,52 @@
+Subject: ia32: read the XMM source for 66 0F D7 (PMOVMSKB)
+Upstream-Status: candidate
+
+What: Read bits 7, 15, ..., 127 of the selected XMM register. Leave
+the unprefixed 64-bit MMX instruction unchanged.
+
+Why: The SSE2 form indexed the x87/MMX bank. Comparing two XMM vectors
+and reducing the result to a byte mask then depended on unrelated state.
+
+--- a/i386c/ia32/instructions/sse2/sse2.c
++++ b/i386c/ia32/instructions/sse2/sse2.c
+@@ -1793,39 +1793,39 @@
+ 		data1[i] = (data1[i] < data2[i] ? data1[i] : data2[i]);
+ 	}
+ 	TRACEOUT(("SSE2_PMINUB"));
+ }
+ void SSE2_PMOVMSKB(void)
+ {
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 	UINT32 *data1;
+ 	UINT8 *data2;
+ 
+ 	SSE2_check_NM_EXCEPTION();
+ 	SSE2_setTag();
+ 	CPU_SSE2WORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	data1 = (UINT32*)CPU_REG32_B53(op);
+ 	if ((op) >= 0xc0) {
+-		data2 = (UINT8*)(&(FPU_STAT.reg[sub]));
++		data2 = FPU_STAT.xmm_reg[sub].ul8;
+ 	} else {
+ 		EXCEPTION(UD_EXCEPTION, 0);
+ 	}
+ 	*data1 = ((UINT32)(data2[0] >> 7) & 0x1 )|
+ 			 ((UINT32)(data2[1] >> 6) & 0x2 )|
+ 			 ((UINT32)(data2[2] >> 5) & 0x4 )|
+ 			 ((UINT32)(data2[3] >> 4) & 0x8 )|
+ 			 ((UINT32)(data2[4] >> 3) & 0x10)|
+ 			 ((UINT32)(data2[5] >> 2) & 0x20)|
+ 			 ((UINT32)(data2[6] >> 1) & 0x40)|
+ 			 ((UINT32)(data2[7] >> 0) & 0x80)|
+ 			 (((UINT32)(data2[8] >> 7) & 0x1 ) << 8)|
+ 			 (((UINT32)(data2[9] >> 6) & 0x2 ) << 8)|
+ 			 (((UINT32)(data2[10]>> 5) & 0x4 ) << 8)|
+ 			 (((UINT32)(data2[11]>> 4) & 0x8 ) << 8)|
+ 			 (((UINT32)(data2[12]>> 3) & 0x10) << 8)|
+ 			 (((UINT32)(data2[13]>> 2) & 0x20) << 8)|
+ 			 (((UINT32)(data2[14]>> 1) & 0x40) << 8)|
+ 			 (((UINT32)(data2[15]>> 0) & 0x80) << 8);

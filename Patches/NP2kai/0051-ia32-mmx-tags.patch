@@ -1,0 +1,113 @@
+Subject: ia32: activate the MMX register bank for SSE's MMX forms
+Upstream-Status: candidate
+
+What: Use the existing MMX tag transition in the MMX forms only, alongside
+the SSE check. The 66-prefixed XMM forms remain independent of x87.
+
+Why: PMULHUW, PINSRW, PEXTRW and PMOVMSKB must set x87 tag state and
+clear TOP just like PAVGW, PADDW and the other MMX operations.
+
+--- a/i386c/ia32/instructions/sse/sse.c
++++ b/i386c/ia32/instructions/sse/sse.c
+@@ -1157,47 +1157,49 @@
+ 	}
+ }
+ void SSE_PEXTRW(void)
+ {
+ 	UINT32 imm8;
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 	UINT32 *data1;
+ 	UINT16 *data2;
+ 
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
++	MMX_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	data1 = (UINT32*)CPU_REG32_B53(op);
+ 	if ((op) >= 0xc0) {
+ 		data2 = (UINT16*)(&(FPU_STAT.reg[sub]));
+ 	} else {
+ 		EXCEPTION(UD_EXCEPTION, 0);
+ 	}
+ 	GET_MODRM_PCBYTE((imm8));
+ 	*data1 = (UINT32)data2[imm8 & 0x3];
+ }
+ void SSE_PINSRW(void)
+ {
+ 	UINT32 imm8;
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 	UINT16 *data1;
+ 	UINT16 data2;
+ 
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
++	MMX_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	data1 = (UINT16*)(&(FPU_STAT.reg[idx]));
+ 	if ((op) >= 0xc0) {
+ 		data2 = (UINT16)((*CPU_REG32_B20(op)) & 0xffff);
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+ 		data2 = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, maddr+ 0);
+ 	}
+@@ -1248,24 +1250,25 @@
+ 		data1[i] = (data1[i] < data2[i] ? data1[i] : data2[i]);
+ 	}
+ }
+ void SSE_PMOVMSKB(void)
+ {
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 	UINT32 *data1;
+ 	UINT8 *data2;
+ 
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
++	MMX_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	data1 = (UINT32*)CPU_REG32_B53(op);
+ 	if ((op) >= 0xc0) {
+ 		data2 = (UINT8*)(&(FPU_STAT.reg[sub]));
+ 	} else {
+ 		EXCEPTION(UD_EXCEPTION, 0);
+ 	}
+ 	*data1 = ((data2[0] >> 7) & 0x1 )|
+ 			 ((data2[1] >> 6) & 0x2 )|
+@@ -1277,24 +1280,25 @@
+ 			 ((data2[7] >> 0) & 0x80);
+ }
+ void SSE_PMULHUW(void)
+ {
+ 	UINT32 op;
+ 	UINT idx, sub;
+ 	SSEREG data2buf;
+ 	UINT16 *data1, *data2;
+ 	int i;
+ 	
+ 	SSE_check_NM_EXCEPTION();
+ 	SSE_setTag();
++	MMX_setTag();
+ 	CPU_SSEWORKCLOCK;
+ 	GET_MODRM_PCBYTE((op));
+ 	idx = (op >> 3) & 7;
+ 	sub = (op & 7);
+ 	data1 = (UINT16*)(&(FPU_STAT.reg[idx]));
+ 	if ((op) >= 0xc0) {
+ 		data2 = (UINT16*)(&(FPU_STAT.reg[sub]));
+ 	} else {
+ 		UINT32 maddr;
+ 		maddr = calc_ea_dst((op));
+ 		data2buf.d[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
+ 		data2buf.d[1] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+4);
