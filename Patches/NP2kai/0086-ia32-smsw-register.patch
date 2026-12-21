@@ -1,0 +1,25 @@
+Subject: ia32: return CR0 for a dword SMSW register destination
+Upstream-Status: not reported
+
+Why: test386.asm POST 22h compares SMSW r32 with MOV r32,CR0.
+Zero-extension lost PG and other high bits. The older ISA references
+leave these bits undefined. Use the full CR0 value as in QEMU TCG.
+
+What: Only the dword register case changes. Memory stores and word
+register operations are still 16 bits. Cycle charges are unchanged.
+
+--- a/i386c/ia32/instructions/system_inst.c
++++ b/i386c/ia32/instructions/system_inst.c
+@@ -487,11 +487,11 @@
+ 	UINT32 madr;
+ 
+ 	if (op >= 0xc0) {
+ 		CPU_WORKCLOCK(2);
+ 		if (CPU_INST_OP32) {
+-			*(CPU_REG32_B20(op)) = (UINT16)CPU_CR0;
++			*(CPU_REG32_B20(op)) = CPU_CR0;
+ 		} else {
+ 			*(CPU_REG16_B20(op)) = (UINT16)CPU_CR0;
+ 		}
+ 	} else {
+ 		CPU_WORKCLOCK(3);

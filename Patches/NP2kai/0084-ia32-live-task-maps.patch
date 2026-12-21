@@ -1,0 +1,198 @@
+Subject: ia32: look up the current TSS maps at the instruction boundary
+Upstream-Status: not reported
+
+Why: A guest can move or disable the I/O map without loading TR again. The
+hidden task register caches the descriptor, not the contents of the TSS.
+
+What: Read the offset through the supervisor bus only when the instruction
+needs it. Bound the two-byte port window against the inclusive limit.
+Use the same live offset for the VME software interrupt map. Retain the
+old state layout. This also avoids an unnecessary TSS access at LTR.
+
+Reproduced with test386.asm POST 20h. The V86 test at POST 21h moves
+the map in the other direction, without a new LTR.
+
+--- a/i386c/ia32/cpu_io.c
++++ b/i386c/ia32/cpu_io.c
+@@ -38,23 +38,22 @@
+ 	UINT off;
+ 	UINT16 map;
+ 	UINT16 mask;
+ 
+-	if (CPU_STAT_IOLIMIT == 0) {
+-		VERBOSE(("check_io: CPU_STAT_IOLIMIT == 0 (port = %04x, len = %d)", port, len));
++	/* The guest can update the map offset without executing LTR. */
++	if (CPU_TR_DESC.type != CPU_SYSDESC_TYPE_TSS_BUSY_32 || CPU_TR_LIMIT < 103) {
+ 		EXCEPTION(GP_EXCEPTION, 0);
+ 	}
+-
+-	if ((port + len) / 8 >= CPU_STAT_IOLIMIT) {
+-		VERBOSE(("check_io: out of range: CPU_STAT_IOLIMIT(%08x) (port = %04x, len = %d)", CPU_STAT_IOLIMIT, port, len));
++	off = cpu_kmemoryread_w(CPU_TR_BASE + 102) + port / 8;
++	/* Read a word even when only one bit is needed. The last byte
++	   of the map is followed by an all-ones byte inside the TSS. */
++	if (off >= CPU_TR_LIMIT) {
+ 		EXCEPTION(GP_EXCEPTION, 0);
+ 	}
+-
+-	off = port / 8;
+ 	mask = ((1 << len) - 1) << (port % 8);
+-	map = cpu_kmemoryread_w(CPU_STAT_IOADDR + off);
++	map = cpu_kmemoryread_w(CPU_TR_BASE + off);
+ 	if (map & mask) {
+-		VERBOSE(("check_io: (bitmap(0x%04x) & bit(0x%04x)) != 0 (CPU_STAT_IOADDR=0x%08x, offset=0x%04x, port = 0x%04x, len = %d)", map, mask, CPU_STAT_IOADDR, off, port, len));
++		VERBOSE(("check_io: (bitmap(0x%04x) & bit(0x%04x)) != 0 (CPU_TR_BASE=0x%08x, offset=0x%04x, port = 0x%04x, len = %d)", map, mask, CPU_TR_BASE, off, port, len));
+ 		EXCEPTION(GP_EXCEPTION, 0);
+ 	}
+ }
+ 
+--- a/i386c/ia32/task.c
++++ b/i386c/ia32/task.c
+@@ -66,9 +66,8 @@
+ load_tr(UINT16 selector)
+ {
+ 	selector_t task_sel;
+ 	int rv;
+-	UINT16 iobase;
+ 
+ 	rv = parse_selector(&task_sel, selector);
+ 	if (rv < 0 || task_sel.ldt || !SEG_IS_SYSTEM(&task_sel.desc)) {
+ 		EXCEPTION(GP_EXCEPTION, task_sel.idx);
+@@ -79,16 +78,14 @@
+ 	case CPU_SYSDESC_TYPE_TSS_16:
+ 		if (task_sel.desc.u.seg.limit < TSS_16_LIMIT) {
+ 			EXCEPTION(TS_EXCEPTION, task_sel.idx);
+ 		}
+-		iobase = 0;
+ 		break;
+ 
+ 	case CPU_SYSDESC_TYPE_TSS_32:
+ 		if (task_sel.desc.u.seg.limit < TSS_32_LIMIT) {
+ 			EXCEPTION(TS_EXCEPTION, task_sel.idx);
+ 		}
+-		iobase = cpu_kmemoryread_w(task_sel.desc.u.seg.segbase + 102);
+ 		break;
+ 
+ 	default:
+ 		EXCEPTION(GP_EXCEPTION, task_sel.idx);
+@@ -109,20 +106,9 @@
+ 	CPU_TR = task_sel.selector;
+ 	CPU_TR_DESC = task_sel.desc;
+ 	CPU_TR_DESC.type |= CPU_SYSDESC_TYPE_TSS_BUSY_IND;
+ 
+-	/* I/O deny bitmap */
+-	CPU_STAT_IOLIMIT = 0;
+-	if (CPU_TR_DESC.type == CPU_SYSDESC_TYPE_TSS_BUSY_32) {
+-		if (iobase < CPU_TR_LIMIT) {
+-			CPU_STAT_IOLIMIT = (UINT16)(CPU_TR_LIMIT - iobase);
+-			CPU_STAT_IOADDR = CPU_TR_BASE + iobase;
+-			VERBOSE(("load_tr: enable ioport control: iobase=0x%04x, base=0x%08x, limit=0x%08x", iobase, CPU_STAT_IOADDR, CPU_STAT_IOLIMIT));
+-		}
+-	}
+-	if (CPU_STAT_IOLIMIT == 0) {
+-		VERBOSE(("load_tr: disable ioport control."));
+-	}
++	CPU_STAT_IOADDR = CPU_STAT_IOLIMIT = 0;
+ }
+ 
+ void CPUCALL
+ get_stack_pointer_from_tss(UINT pl, UINT16 *new_ss, UINT32 *new_esp)
+@@ -188,9 +174,8 @@
+ 	UINT32 new_flags;
+ 	UINT32 cr3 = 0;
+ 	UINT16 sreg[CPU_SEGREG_NUM];
+ 	UINT16 ldtr;
+-	UINT16 iobase;
+ 	UINT16 t;
+ 
+ 	selector_t cs_sel, ss_sel;
+ 	int rv;
+@@ -279,9 +264,8 @@
+ 		t = cpu_kmemoryread_w(task_base + 100);
+ 		if (t & 1) {
+ 			CPU_STAT_BP_EVENT |= CPU_STAT_BP_EVENT_TASK;
+ 		}
+-		iobase = cpu_kmemoryread_w(task_base + 102);
+ 	} else {
+ 		eip = cpu_kmemoryread_w(task_base + 14);
+ 		new_flags = cpu_kmemoryread_w(task_base + 16);
+ 		for (i = 0; i < CPU_REG_NUM; i++) {
+@@ -293,9 +277,8 @@
+ 		for (; i < CPU_SEGREG_NUM; i++) {
+ 			sreg[i] = 0;
+ 		}
+ 		ldtr = cpu_kmemoryread_w(task_base + 42);
+-		iobase = 0;
+ 		t = 0;
+ 	}
+ 
+ #if defined(DEBUG)
+@@ -329,9 +312,8 @@
+ 	}
+ 	VERBOSE(("task_switch: ldtr    = 0x%04x", ldtr));
+ 	if (!task16) {
+ 		VERBOSE(("task_switch: t       = 0x%04x", t));
+-		VERBOSE(("task_switch: iobase  = 0x%04x", iobase));
+ 	}
+ #endif
+ 
+ 	/* if IRET or JMP, clear busy flag in this task: need */
+@@ -470,16 +452,9 @@
+ 	/* load new LDTR */
+ 	CPU_LDTR_DESC.valid = 0;
+ 	load_ldtr(ldtr, TS_EXCEPTION);
+ 
+-	/* I/O deny bitmap */
+-	CPU_STAT_IOLIMIT = 0;
+-	if (!task16 && iobase != 0 && iobase < CPU_TR_DESC.u.seg.limit) {
+-		CPU_STAT_IOLIMIT = (UINT16)(CPU_TR_DESC.u.seg.limit - iobase);
+-		CPU_STAT_IOADDR = task_base + iobase;
+-	}
+-	VERBOSE(("task_switch: ioaddr = %08x, limit = %08x", CPU_STAT_IOADDR,
+-	    CPU_STAT_IOLIMIT));
++	CPU_STAT_IOADDR = CPU_STAT_IOLIMIT = 0;
+ 
+ 	/* set new EFLAGS */
+ 	set_eflags(new_flags, I_FLAG|IOPL_FLAG|RF_FLAG|VM_FLAG|VIF_FLAG|VIP_FLAG);
+ 
+--- a/i386c/ia32/instructions/ctrl_trans.c
++++ b/i386c/ia32/instructions/ctrl_trans.c
+@@ -88,15 +88,9 @@
+ 
+ 	if (!(CPU_CR4 & CPU_CR4_VME)) {
+ 		return FALSE;
+ 	}
+-	if (CPU_TR_DESC.type != CPU_SYSDESC_TYPE_TSS_BUSY_32) {
+-		return FALSE;
+-	}
+-	if (CPU_STAT_IOLIMIT == 0) {
+-		return FALSE;
+-	}
+-	if (CPU_STAT_IOADDR < CPU_TR_BASE) {
++	if (CPU_TR_DESC.type != CPU_SYSDESC_TYPE_TSS_BUSY_32 || CPU_TR_LIMIT < 103) {
+ 		return FALSE;
+ 	}
+ 
+ 	/*
+@@ -104,15 +98,18 @@
+ 	 * bitmap is the 32 bytes immediately before the I/O permission bitmap.
+ 	 * A clear bit means emulate the software interrupt in VM86; a set bit
+ 	 * means trap to the VM86 monitor with #GP(0).
+ 	 */
+-	iobase = CPU_STAT_IOADDR - CPU_TR_BASE;
++	iobase = cpu_kmemoryread_w(CPU_TR_BASE + 102);
+ 	if (iobase < 32) {
+ 		return FALSE;
+ 	}
+-	redir_base = CPU_STAT_IOADDR - 32;
++	redir_base = iobase - 32;
+ 	off = vect >> 3;
+-	map = cpu_lmemoryread(redir_base + off, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
++	if (redir_base + off > CPU_TR_LIMIT) {
++		return FALSE;
++	}
++	map = cpu_kmemoryread(CPU_TR_BASE + redir_base + off);
+ 
+ 	return (map & (1 << (vect & 7))) == 0;
+ }
+ 

@@ -1,0 +1,47 @@
+Subject: ia32: retire WAIT as a separate instruction
+Upstream-Status: candidate
+
+What: Dispatch 9B through the same FPU handler in either operand size.
+Account for a short, standalone operation (two model clocks) even when
+there is no FPU. Keep the existing #NM and #MF tests.
+
+Why: Treating 9B as a prefix executes the next instruction under the
+wrong saved IP, even HLT, and loses the single-step boundary. Tested
+against 1,498 386EX WAIT vectors and both PC-9821 dispatchers.
+
+--- a/i386c/ia32/inst_table.c
++++ b/i386c/ia32/inst_table.c
+@@ -235,9 +235,9 @@
+ 	0,
+ 	0,				/* 98 */
+ 	0,
+ 	0,
+-	INST_PREFIX,				/* FWAIT */
++	0,				/* FWAIT */
+ 	0,
+ 	0,
+ 	0,
+ 	0,
+@@ -786,9 +786,9 @@
+ 		XCHG_EDIEAX,
+ 		CWDE,			/* 98 */
+ 		CDQ,
+ 		CALL32_Ap,
+-		undef_op,			/* FWAIT */
++		FPU_FWAIT,			/* FWAIT */
+ 		PUSHFD_Fd,
+ 		POPFD_Fd,
+ 		SAHF,
+ 		LAHF,
+--- a/i386c/ia32/instructions/fpu.c
++++ b/i386c/ia32/instructions/fpu.c
+@@ -421,8 +421,9 @@
+ 
+ void
+ FPU_FWAIT(void)
+ {
++	CPU_WORKCLOCK(2);
+ #if defined(USE_FPU)
+ 	// FPUなしなら何もしない
+ 	if(!(i386cpuid.cpu_feature & CPU_FEATURE_FPU)){
+ 		return;

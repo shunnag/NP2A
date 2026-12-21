@@ -36,6 +36,26 @@
 #endif
 
 
+#include <np2a_test_regs.h>
+
+/* Single CPU 386/486 diagnostics. Never expose the emulator's own
+ * translation caches or the addresses they contain. */
+static NP2ATestBanks np2a_test_banks;
+int np2a_test_active;
+
+void
+np2a_test_reset(void)
+{
+	memset(&np2a_test_banks, 0, sizeof(np2a_test_banks));
+	np2a_test_active = 0;
+}
+
+void
+np2a_test_flush(UINT32 linear, int all)
+{
+	np2a_test_invalidate(&np2a_test_banks, linear, all);
+}
+
 void CPUCALL
 LGDT_Ms(UINT32 op)
 {
@@ -259,14 +279,17 @@ MOV_CdRd(void)
 
 	CPU_WORKCLOCK(11);
 	GET_MODRM_PCBYTE(op);
-	if (op >= 0xc0) {
+	/* The Mod bits do not select a memory operand here. */
+	idx = (op >> 3) & 7;
+	if (idx == 0 || idx == 2 || idx == 3 ||
+	    (idx == 4 && i386cpuid.cpu_family != CPU_80386_FAMILY &&
+	     i386cpuid.cpu_family != CPU_I486DX_FAMILY)) {
 		if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0)) {
 			VERBOSE(("MOV_CdRd: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 			EXCEPTION(GP_EXCEPTION, 0);
 		}
 
 		src = *(CPU_REG32_B20(op));
-		idx = (op >> 3) & 7;
 
 		switch (idx) {
 		case 0: /* CR0 */
@@ -396,11 +419,6 @@ MOV_CdRd(void)
 				tlb_flush_all();
 			}
 			break;
-
-		default:
-			ia32_panic("MOV_CdRd: CR reg index (%d)", idx);
-			/*NOTREACHED*/
-			break;
 		}
 		return;
 	}
@@ -416,14 +434,17 @@ MOV_RdCd(void)
 
 	CPU_WORKCLOCK(11);
 	GET_MODRM_PCBYTE(op);
-	if (op >= 0xc0) {
+	/* The Mod bits do not select a memory operand here. */
+	idx = (op >> 3) & 7;
+	if (idx == 0 || idx == 2 || idx == 3 ||
+	    (idx == 4 && i386cpuid.cpu_family != CPU_80386_FAMILY &&
+	     i386cpuid.cpu_family != CPU_I486DX_FAMILY)) {
 		if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0)) {
 			VERBOSE(("MOV_RdCd: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 			EXCEPTION(GP_EXCEPTION, 0);
 		}
 
 		out = CPU_REG32_B20(op);
-		idx = (op >> 3) & 7;
 
 		switch (idx) {
 		case 0:
@@ -440,11 +461,6 @@ MOV_RdCd(void)
 
 		case 4:
 			*out = CPU_CR4;
-			break;
-
-		default:
-			ia32_panic("MOV_RdCd: CR reg index (%d)", idx);
-			/*NOTREACHED*/
 			break;
 		}
 		VERBOSE(("MOV_RdCd: %04x:%08x: cr%d: 0x%08x -> %s", CPU_CS, CPU_PREV_EIP, idx, *out, reg32_str[op & 7]));
@@ -489,7 +505,7 @@ SMSW_Ew(UINT32 op)
 	if (op >= 0xc0) {
 		CPU_WORKCLOCK(2);
 		if (CPU_INST_OP32) {
-			*(CPU_REG32_B20(op)) = (UINT16)CPU_CR0;
+			*(CPU_REG32_B20(op)) = CPU_CR0;
 		} else {
 			*(CPU_REG16_B20(op)) = (UINT16)CPU_CR0;
 		}
@@ -884,7 +900,10 @@ MOV_DdRd(void)
 
 	CPU_WORKCLOCK(11);
 	GET_MODRM_PCBYTE(op);
-	if (op >= 0xc0) {
+	/* The Mod bits do not select a memory operand here. */
+	idx = (op >> 3) & 7;
+	if ((idx & 6) != 4 || !(CPU_CR4 & CPU_CR4_DE)) {
+		if (idx == 4 || idx == 5) idx += 2;
 		if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0)) {
 			VERBOSE(("MOV_DdRd: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 			EXCEPTION(GP_EXCEPTION, 0);
@@ -897,9 +916,7 @@ MOV_DdRd(void)
 		}
 
 		src = *(CPU_REG32_B20(op));
-		idx = (op >> 3) & 7;
 
-		CPU_DR(idx) = src;
 		switch (idx) {
 		case 0:
 		case 1:
@@ -917,10 +934,6 @@ MOV_DdRd(void)
 			CPU_STAT_BP = 0;
 			break;
 
-		default:
-			ia32_panic("MOV_DdRd: DR reg index (%d)", idx);
-			/*NOTREACHED*/
-			break;
 		}
 
 		return;
@@ -937,7 +950,10 @@ MOV_RdDd(void)
 
 	CPU_WORKCLOCK(11);
 	GET_MODRM_PCBYTE(op);
-	if (op >= 0xc0) {
+	/* The Mod bits do not select a memory operand here. */
+	idx = (op >> 3) & 7;
+	if ((idx & 6) != 4 || !(CPU_CR4 & CPU_CR4_DE)) {
+		if (idx == 4 || idx == 5) idx += 2;
 		if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0)) {
 			VERBOSE(("MOV_RdDd: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 			EXCEPTION(GP_EXCEPTION, 0);
@@ -950,7 +966,6 @@ MOV_RdDd(void)
 		}
 
 		out = CPU_REG32_B20(op);
-		idx = (op >> 3) & 7;
 
 		switch (idx) {
 		case 0:
@@ -960,18 +975,12 @@ MOV_RdDd(void)
 			*out = CPU_DR(idx);
 			break;
 
-		case 4:
 		case 6:
 			*out = (CPU_DR6 & 0x0000f00f) | 0xffff0ff0;
 			break;
 
 		case 7:
 			*out = CPU_DR7;
-			break;
-
-		default:
-			ia32_panic("MOV_RdDd: DR reg index (%d)", idx);
-			/*NOTREACHED*/
 			break;
 		}
 		return;
@@ -988,6 +997,7 @@ INVD(void)
 		VERBOSE(("INVD: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 		EXCEPTION(GP_EXCEPTION, 0);
 	}
+	if (np2a_test_active) np2a_test_flush_cache(&np2a_test_banks);
 }
 
 void
@@ -999,6 +1009,7 @@ WBINVD(void)
 		VERBOSE(("WBINVD: VM86(%s) or CPL(%d) != 0", CPU_STAT_VM86 ? "true" : "false", CPU_STAT_CPL));
 		EXCEPTION(GP_EXCEPTION, 0);
 	}
+	if (np2a_test_active) np2a_test_flush_cache(&np2a_test_banks);
 }
 
 void CPUCALL
@@ -1080,7 +1091,9 @@ HLT(void)
 
 	VERBOSE(("HLT: do HLT."));
 	CPU_HALT();
-	CPU_EIP = CPU_PREV_EIP;
+	/* Park on F4 itself, including after 66/67 or segment overrides.
+	 * The wake-up path advances by one without refetching this byte. */
+	_ADD_EIP(-1);
 	CPU_STAT_HLT = 1;
 }
 
@@ -1229,18 +1242,46 @@ RDPMC(void)
 	}
 }
 
+static void
+np2a_mov_test(int write)
+{
+	UINT32 op, *gpr;
+	unsigned idx;
+	int i486 = i386cpuid.cpu_family == CPU_I486DX_FAMILY;
+	if (!i486 && i386cpuid.cpu_family != CPU_80386_FAMILY) {
+		EXCEPTION(UD_EXCEPTION, 0);
+		return;
+	}
+	GET_MODRM_PCBYTE(op);
+	idx = (op >> 3) & 7;
+	if (idx < (i486 ? 3u : 6u)) {
+		EXCEPTION(UD_EXCEPTION, 0);
+		return;
+	}
+	CPU_WORKCLOCK((i486 ? (!write && idx == 3 ? 3 : 4) : 12));
+	if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0)) {
+		EXCEPTION(GP_EXCEPTION, 0);
+		return;
+	}
+	np2a_test_active = 1;
+	gpr = CPU_REG32_B20(op);
+	if (write) {
+		np2a_test_write(&np2a_test_banks, CPU_STATSAVE.cpu_regs.tr, idx, *gpr, i486);
+	} else {
+		*gpr = np2a_test_read(&np2a_test_banks, CPU_STATSAVE.cpu_regs.tr, idx);
+	}
+}
+
 void
 MOV_TdRd(void)
 {
-
-	ia32_panic("MOV_TdRd: not implemented yet!");
+	np2a_mov_test(1);
 }
 
 void
 MOV_RdTd(void)
 {
-
-	ia32_panic("MOV_RdTd: not implemented yet!");
+	np2a_mov_test(0);
 }
 
 // 中途半端＆ノーチェック注意

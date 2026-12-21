@@ -260,6 +260,10 @@ if [ -s "$TMP/touched" ] && [ "$FAIL" = 0 ]; then
 			# compiled against the pinned implementation with the patched one.
 			extra=(-include "$NP2A_CORE/ymfm/np2_opl.h")
 			replaced="$NP2A_CORE/upstream/sound/mamebsd/ymfm_opl.h" ;;
+		i386c/ia32/instructions/system_inst.c)
+			if grep -q '^#include <np2a_test_regs.h>' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
+				extra=(-include "$NP2A_CORE/port/include/np2a_test_regs.h")
+			fi ;;
 		vram/makegrph.c|vram/sdraw.c)
 			if [[ "$TRIPLE" == arm64-* ]] && grep -q '^#include <arm_neon.h>' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
 				extra=(-include "$RESOURCE/include/arm_neon.h")

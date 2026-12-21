@@ -1,0 +1,126 @@
+Subject: ia32: handle 386 and 486 diagnostic register transfers
+Upstream-Status: port-specific
+
+What: Give the old privileged MOV instructions private diagnostic
+banks and feed them the same invalidation events as the CPU. Later
+processors signal #UD. Requires port/include/np2a_test_regs.h.
+
+Why: Machine diagnostics use TR6/7 to write and read back test tags,
+and TR3..5 on a 486 for cache tests. These opcodes previously called
+ia32_panic on every model. Keep all test data out of normal memory
+translation and the PC-98 memory bus.
+
+--- a/i386c/ia32/instructions/system_inst.c
++++ b/i386c/ia32/instructions/system_inst.c
+@@ -37,4 +37,24 @@
+ 
+ 
++#include <np2a_test_regs.h>
++
++/* Single CPU 386/486 diagnostics. Never expose the emulator's own
++ * translation caches or the addresses they contain. */
++static NP2ATestBanks np2a_test_banks;
++int np2a_test_active;
++
++void
++np2a_test_reset(void)
++{
++	memset(&np2a_test_banks, 0, sizeof(np2a_test_banks));
++	np2a_test_active = 0;
++}
++
++void
++np2a_test_flush(UINT32 linear, int all)
++{
++	np2a_test_invalidate(&np2a_test_banks, linear, all);
++}
++
+ void CPUCALL
+ LGDT_Ms(UINT32 op)
+@@ -978,4 +998,5 @@
+ 		EXCEPTION(GP_EXCEPTION, 0);
+ 	}
++	if (np2a_test_active) np2a_test_flush_cache(&np2a_test_banks);
+ }
+ 
+@@ -989,4 +1010,5 @@
+ 		EXCEPTION(GP_EXCEPTION, 0);
+ 	}
++	if (np2a_test_active) np2a_test_flush_cache(&np2a_test_banks);
+ }
+ 
+@@ -1219,9 +1241,38 @@
+ }
+ 
++static void
++np2a_mov_test(int write)
++{
++	UINT32 op, *gpr;
++	unsigned idx;
++	int i486 = i386cpuid.cpu_family == CPU_I486DX_FAMILY;
++	if (!i486 && i386cpuid.cpu_family != CPU_80386_FAMILY) {
++		EXCEPTION(UD_EXCEPTION, 0);
++		return;
++	}
++	GET_MODRM_PCBYTE(op);
++	idx = (op >> 3) & 7;
++	if (idx < (i486 ? 3u : 6u)) {
++		EXCEPTION(UD_EXCEPTION, 0);
++		return;
++	}
++	CPU_WORKCLOCK((i486 ? (!write && idx == 3 ? 3 : 4) : 12));
++	if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL != 0)) {
++		EXCEPTION(GP_EXCEPTION, 0);
++		return;
++	}
++	np2a_test_active = 1;
++	gpr = CPU_REG32_B20(op);
++	if (write) {
++		np2a_test_write(&np2a_test_banks, CPU_STATSAVE.cpu_regs.tr, idx, *gpr, i486);
++	} else {
++		*gpr = np2a_test_read(&np2a_test_banks, CPU_STATSAVE.cpu_regs.tr, idx);
++	}
++}
++
+ void
+ MOV_TdRd(void)
+ {
+-
+-	ia32_panic("MOV_TdRd: not implemented yet!");
++	np2a_mov_test(1);
+ }
+ 
+@@ -1229,6 +1280,5 @@
+ MOV_RdTd(void)
+ {
+-
+-	ia32_panic("MOV_RdTd: not implemented yet!");
++	np2a_mov_test(0);
+ }
+ 
+--- a/i386c/ia32/paging.c
++++ b/i386c/ia32/paging.c
+@@ -1755,4 +1755,7 @@
+ tlb_init(void)
+ {
++	extern int np2a_test_active;
++	extern void np2a_test_reset(void);
++	if (np2a_test_active) np2a_test_reset();
+ 	memset(tlb, 0, sizeof(tlb));
+ 	tlb_update_access_flags();
+@@ -1765,4 +1768,7 @@
+ tlb_flush()
+ {
++	extern int np2a_test_active;
++	extern void np2a_test_flush(UINT32, int);
++	if (np2a_test_active) np2a_test_flush(0, 1);
+ 	struct tlb_entry *ep;
+ 	int i;
+@@ -1803,4 +1809,7 @@
+ tlb_flush_page(UINT32 laddr)
+ {
++	extern int np2a_test_active;
++	extern void np2a_test_flush(UINT32, int);
++	if (np2a_test_active) np2a_test_flush(laddr, 0);
+ 	struct tlb_entry *ep;
+ 	int idx;

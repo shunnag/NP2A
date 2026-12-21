@@ -1,0 +1,21 @@
+Subject: ia32: deliver SIMD floating-point faults at the faulting instruction
+Upstream-Status: candidate
+
+What: Handle exception 19 as a restartable fault without an error
+code, like the x87 arithmetic fault.
+
+Why: The exception vector and its class are defined already, but the
+dispatcher treats it as unknown. An unmasked SSE exception with
+CR4.OSXMMEXCPT set must preserve the destination and let the OS
+examine MXCSR before an IRET retries the instruction.
+
+--- a/i386c/ia32/exception.c
++++ b/i386c/ia32/exception.c
+@@ -119,6 +119,7 @@
+ 	case DE_EXCEPTION:	/* (F) 除算エラー */
+ 	case DB_EXCEPTION:	/* (F/T) デバッグ */
+ 	case BR_EXCEPTION:	/* (F) BOUND の範囲外 */
++	case XF_EXCEPTION:	/* (F) SIMD floating-point exception, no error code */
+ 	case NM_EXCEPTION:	/* (F) デバイス使用不可 (FPU が無い) */
+ 	case MF_EXCEPTION:	/* (F) 浮動小数点エラー */
+ 		CPU_EIP = CPU_PREV_EIP;

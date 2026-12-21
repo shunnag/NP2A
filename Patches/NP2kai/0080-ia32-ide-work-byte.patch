@@ -1,0 +1,31 @@
+Subject: ia32: preserve the IDE work byte on cached page writes
+Upstream-Status: candidate
+
+What: Keep the ordinary per-width bus path for writes through a TLB
+entry mapping physical page zero. Continue to cache the translation,
+read pointer, D bit and permissions, including the supervisor WP case.
+
+Why: memp_write8 and memp_write8_fast ignore writes to 0457h for
+the IDE workaround. A cold byte store reached that handler, but a
+subsequent store through a writable translation changed the byte.
+A cached writable pointer could also stream into 0457h from an
+adjacent address. The existing handler owns the width distinction.
+
+--- a/i386c/ia32/paging.c
++++ b/i386c/ia32/paging.c
+@@ -408,11 +408,14 @@
+ 		}
+ 	}
+ 
+ 	if (direct) {
+ 		flags |= TLBF_DIRECT_READ;
+-		if (flags & (TLBF_SUPER_WRITE|TLBF_SUPER_WRITE_WP|TLBF_USER_WRITE)) {
++		/* Preserve memp_write8's 0457h rule on hits and aliases.
++		 * Bulk users may borrow a range anywhere within the page. */
++		if ((entry & CPU_PTE_BASEADDR_MASK) &&
++		    (flags & (TLBF_SUPER_WRITE|TLBF_SUPER_WRITE_WP|TLBF_USER_WRITE))) {
+ 			flags |= TLBF_DIRECT_WRITE;
+ 		}
+ 	}
+ 	return flags;
+ }

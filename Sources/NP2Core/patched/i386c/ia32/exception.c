@@ -119,6 +119,7 @@ exception(int num, int error_code)
 	case DE_EXCEPTION:	/* (F) 除算エラー */
 	case DB_EXCEPTION:	/* (F/T) デバッグ */
 	case BR_EXCEPTION:	/* (F) BOUND の範囲外 */
+	case XF_EXCEPTION:	/* (F) SIMD floating-point exception, no error code */
 	case NM_EXCEPTION:	/* (F) デバイス使用不可 (FPU が無い) */
 	case MF_EXCEPTION:	/* (F) 浮動小数点エラー */
 		CPU_EIP = CPU_PREV_EIP;
@@ -243,6 +244,16 @@ interrupt(int num, int intrtype, int errorp, int error_code)
 
 	CPU_SET_PREV_ESP();
 
+	/* A single-step trap on HLT also resumes at the following
+	 * instruction. Wake before validating the gate: a fault during
+	 * interrupt delivery must not leave its handler asleep. */
+	if (CPU_STAT_HLT && (intrtype == INTR_TYPE_EXTINTR ||
+	    (intrtype == INTR_TYPE_EXCEPTION && num == DB_EXCEPTION))) {
+		CPU_STAT_HLT = 0;
+		CPU_EIP++;
+		CPU_PREV_EIP = CPU_EIP;
+	}
+
 	if (!CPU_STAT_PM) {
 		/* real mode */
 		CPU_WORKCLOCK(20);
@@ -251,12 +262,6 @@ interrupt(int num, int intrtype, int errorp, int error_code)
 		if (idt_idx + 3 > CPU_IDTR_LIMIT) {
 			VERBOSE(("interrupt: real-mode IDTR limit check failure (idx = 0x%04x, limit = 0x%08x", idt_idx, CPU_IDTR_LIMIT));
 			EXCEPTION(GP_EXCEPTION, idt_idx + 2);
-		}
-
-		if ((intrtype == INTR_TYPE_EXTINTR) && CPU_STAT_HLT) {
-			VERBOSE(("interrupt: reset HTL in real mode"));
-			CPU_EIP++;
-			CPU_STAT_HLT = 0;
 		}
 
 		REGPUSH0(REAL_FLAGREG);
@@ -329,12 +334,6 @@ interrupt(int num, int intrtype, int errorp, int error_code)
 		if (!SEG_IS_PRESENT(&gsd)) {
 			VERBOSE(("interrupt: gate descriptor is not present."));
 			EXCEPTION(NP_EXCEPTION, exc_errcode);
-		}
-
-		if ((intrtype == INTR_TYPE_EXTINTR) && CPU_STAT_HLT) {
-			VERBOSE(("interrupt: reset HTL in protected mode"));
-			CPU_EIP++;
-			CPU_STAT_HLT = 0;
 		}
 
 		switch (gsd.type) {
@@ -575,22 +574,30 @@ interrupt_intr_or_trap(const descriptor_t *gsdp, int intrtype, int errorp, int e
 		load_cs(cs_sel.selector, &cs_sel.desc, cs_sel.desc.dpl);
 		CPU_EIP = new_ip;
 
-		if (is32bit) {
-			if (CPU_STAT_VM86) {
+		if (CPU_STAT_VM86) {
+			/* The IDT gate selects the width of all nine saved values. */
+			if (is32bit) {
 				PUSH0_32(CPU_GS);
 				PUSH0_32(CPU_FS);
 				PUSH0_32(CPU_DS);
 				PUSH0_32(CPU_ES);
-
-				LOAD_SEGREG(CPU_GS_INDEX, 0);
-				CPU_STAT_SREG(CPU_GS_INDEX).valid = 0;
-				LOAD_SEGREG(CPU_FS_INDEX, 0);
-				CPU_STAT_SREG(CPU_FS_INDEX).valid = 0;
-				LOAD_SEGREG(CPU_DS_INDEX, 0);
-				CPU_STAT_SREG(CPU_DS_INDEX).valid = 0;
-				LOAD_SEGREG(CPU_ES_INDEX, 0);
-				CPU_STAT_SREG(CPU_ES_INDEX).valid = 0;
+			} else {
+				PUSH0_16(CPU_GS);
+				PUSH0_16(CPU_FS);
+				PUSH0_16(CPU_DS);
+				PUSH0_16(CPU_ES);
 			}
+
+			LOAD_SEGREG(CPU_GS_INDEX, 0);
+			CPU_STAT_SREG(CPU_GS_INDEX).valid = 0;
+			LOAD_SEGREG(CPU_FS_INDEX, 0);
+			CPU_STAT_SREG(CPU_FS_INDEX).valid = 0;
+			LOAD_SEGREG(CPU_DS_INDEX, 0);
+			CPU_STAT_SREG(CPU_DS_INDEX).valid = 0;
+			LOAD_SEGREG(CPU_ES_INDEX, 0);
+			CPU_STAT_SREG(CPU_ES_INDEX).valid = 0;
+		}
+		if (is32bit) {
 			PUSH0_32(old_ss);
 			PUSH0_32(old_sp);
 			PUSH0_32(old_flags);
@@ -600,9 +607,6 @@ interrupt_intr_or_trap(const descriptor_t *gsdp, int intrtype, int errorp, int e
 				PUSH0_32(error_code);
 			}
 		} else {
-			if (CPU_STAT_VM86) {
-				ia32_panic("interrupt: 16bit gate && VM86");
-			}
 			PUSH0_16(old_ss);
 			PUSH0_16(old_sp);
 			PUSH0_16(old_flags);

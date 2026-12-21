@@ -396,7 +396,10 @@ tlb_make_fast_flags(UINT entry, int bit, int n, int direct)
 
 	if (direct) {
 		flags |= TLBF_DIRECT_READ;
-		if (flags & (TLBF_SUPER_WRITE|TLBF_SUPER_WRITE_WP|TLBF_USER_WRITE)) {
+		/* Preserve memp_write8's 0457h rule on hits and aliases.
+		 * Bulk users may borrow a range anywhere within the page. */
+		if ((entry & CPU_PTE_BASEADDR_MASK) &&
+		    (flags & (TLBF_SUPER_WRITE|TLBF_SUPER_WRITE_WP|TLBF_USER_WRITE))) {
 			flags |= TLBF_DIRECT_WRITE;
 		}
 	}
@@ -1611,6 +1614,9 @@ pf_exception:
 void
 tlb_init(void)
 {
+	extern int np2a_test_active;
+	extern void np2a_test_reset(void);
+	if (np2a_test_active) np2a_test_reset();
 	memset(tlb, 0, sizeof(tlb));
 	tlb_update_access_flags();
 #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
@@ -1621,6 +1627,9 @@ tlb_init(void)
 void MEMCALL
 tlb_flush()
 {
+	extern int np2a_test_active;
+	extern void np2a_test_flush(UINT32, int);
+	if (np2a_test_active) np2a_test_flush(0, 1);
 	struct tlb_entry *ep;
 	int i;
 	int n;
@@ -1651,6 +1660,9 @@ tlb_flush_all()
 void MEMCALL
 tlb_flush_page(UINT32 laddr)
 {
+	extern int np2a_test_active;
+	extern void np2a_test_flush(UINT32, int);
+	if (np2a_test_active) np2a_test_flush(laddr, 0);
 	struct tlb_entry *ep;
 	int idx;
 	int n;
