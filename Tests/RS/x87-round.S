@@ -68,6 +68,26 @@ next_mode:
     add esi, 6
     dec ebx
     jnz next_mode
+#ifdef TCG
+    /* The QEMU-only extension lives directly in the BIOS ROM. Run the
+       exact Win32 and CPU Lab kernel, and pack the mode and error into the low two bytes. */
+    mov esi, 0xf0000 + PAIR_ANSWERS
+    mov ebx, 0xf0000 + PAIR_CODE
+    mov edi, 0xbad10000
+pair_mode:
+    push 2
+    push esi
+    call ebx
+    add esp, 8
+    test eax, eax
+    jz 1f
+    or edi, eax
+    jmp failed
+1:  add esi, 20
+    add edi, 0x100
+    cmp edi, 0xbad10c00
+    jb pair_mode
+#endif
     mov edi, 0x52539821
 failed:
 #ifdef _WIN32

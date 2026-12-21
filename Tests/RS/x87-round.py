@@ -69,8 +69,8 @@ def madd_code(assemble_text):
     return assemble_text(HERE / "Work/win32-x87.S", ["-DLAB_X87"])
 
 
-def sector(assemble, tcg=False):
-    image = bytearray(assemble(HERE / "x87-round.S", ["-DTCG"] if tcg else []))
+def sector(assemble, flags=()):
+    image = bytearray(assemble(HERE / "x87-round.S", flags))
     table = answers()
     if len(table) > 512:
         raise ValueError("x87 answers exceed boot sector")
@@ -78,15 +78,38 @@ def sector(assemble, tcg=False):
     return bytes(image)
 
 
-if __name__ == "__main__":
-    assemble = runpy.run_path(str(HERE.parents[1] / "Scripts/benchmark-core"))["assemble"]
-    run_tcg = runpy.run_path(str(HERE / "tcg.py"))["run_tcg"]
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "x87.rom"
-        rom = bytearray(sector(assemble, True)[:65536])
-        rom[0xfff0:0xfff5] = bytes.fromhex("ea 00 00 00 f0")
+def check_tcg(path, bench, run_tcg):
+    # The first KiB is copied into RAM at reset. Keep the extra kernel
+    # and its 12 answers in the remaining ROM, mapped at F0000h.
+    start, data = 0x400, 0x500
+    flags = ["-DTCG", f"-DPAIR_CODE={start}", f"-DPAIR_ANSWERS={data}"]
+    rom = bytearray(sector(bench["assemble"], flags)[:65536])
+    code, table = madd_code(bench["assemble_text"]), madd_table()
+    if start + len(code) > data or len(table) != 12 * 20:
+        raise ValueError("Review x87 pair ROM layout")
+    rom[start:start + len(code)] = code
+    rom[data:data + len(table)] = table
+    rom[0xfff0:0xfff5] = bytes.fromhex("ea 00 00 00 f0")
+
+    def check(expected):
         path.write_bytes(rom)
         _, words = run_tcg(path, 1)
-        if words != ["52539821"]:
-            raise SystemExit(f"QEMU x87 failed at checkpoint {words[0]}")
-    print("QEMU TCG x87: sqrt(2), -1/3, +/-2.5 in all 12 PC/RC modes OK")
+        if words != [expected]:
+            raise SystemExit(f"QEMU x87: expected {expected}, got {words[0]}")
+
+    check("52539821")
+    # Flip one low bit at a time to catch skipped checks or modes.
+    for mode in range(12):
+        for error, field in ((1, 4), (2, 12)):
+            index = data + mode * 20 + field
+            rom[index] ^= 1
+            check(f"bad1{mode:02x}{error:02x}")
+            rom[index] ^= 1
+
+
+if __name__ == "__main__":
+    bench = runpy.run_path(str(HERE.parents[1] / "Scripts/benchmark-core"))
+    run_tcg = runpy.run_path(str(HERE / "tcg.py"))["run_tcg"]
+    with tempfile.TemporaryDirectory() as tmp:
+        check_tcg(Path(tmp) / "x87.rom", bench, run_tcg)
+    print("QEMU TCG x87: sqrt(2), -1/3, +/-2.5, register/RAM multiply-add in 12 PC/RC modes, 24 negative controls OK")
