@@ -1267,18 +1267,20 @@ np2a_result np2a_create_hard_disk(const char *path, np2a_hdd_format format, uint
 	}
 	switch (format) {
 	case NP2A_HDD_NHD:
+	case NP2A_HDD_NHD_EMPTY:
 		if ((size_mb < 1) || (size_mb > NHD_MAXSIZE2)) {
 			return NP2A_ERROR_INVALID_ARGUMENT;
 		}
-		newdisk_nhd_ex(path, size_mb, 0, &progress, &cancel);
+		newdisk_nhd_ex(path, size_mb, format == NP2A_HDD_NHD_EMPTY, &progress, &cancel);
 		break;
 	case NP2A_HDD_HDI:
+	case NP2A_HDD_HDI_EMPTY:
 		/* The header holds the size in bytes as a 32-bit integer.
 		   hddsize2CHS uses 15 cylinders of 8 x 17 sectors per MB here. */
 		if ((size_mb < 1) || (size_mb > UINT32_MAX / (15 * 8 * 17 * 512))) {
 			return NP2A_ERROR_INVALID_ARGUMENT;
 		}
-		newdisk_hdi_ex(path, size_mb, 0, &progress, &cancel);
+		newdisk_hdi_ex(path, size_mb, format == NP2A_HDD_HDI_EMPTY, &progress, &cancel);
 		break;
 	case NP2A_HDD_THD:
 		if ((size_mb < 5) || (size_mb > 256)) {

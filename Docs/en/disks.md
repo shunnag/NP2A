@@ -36,6 +36,7 @@ Press ⌘N for **New Disk Image…**. New images contain no operating system.
 - Create D88 (2HD or 2DD) or raw (2HD or 1.44 MB) floppies.
 - Create NHD, HDI, THD or Virtual98 `.hdd` hard disks. You can open existing Virtual PC `.vhd` files, a separate format.
 - HDI supports up to 4,112 MB. Enabling large hard disk images in **Settings → Advanced** allows NHD images up to 130,558 MB.
+- For the PC-9800 edition of Windows 2000, turn on **Leave the boot sector empty** when creating a new HDI or NHD. This option defaults to off. Select the new disk in Setup and confirm it contains no data you need. When prompted, press I to initialise it and write the Windows boot code. Insert setup disk 1 again when Setup asks you to restart.
 
 ### Configure CD-ROM and IDE
 

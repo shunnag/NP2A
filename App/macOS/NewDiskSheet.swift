@@ -23,6 +23,7 @@ struct NewDiskSheet: View {
     @State private var sizeText = "40"
     @State private var label = ""
     @State private var insertAfterCreating = true
+    @State private var emptyBootSector = false
     @State private var isCreating = false
     @State private var creationError: String?
     /// The sheet's window: the save panel is a sheet on it.
@@ -92,6 +93,10 @@ struct NewDiskSheet: View {
                         Text("Sizes from \(range.lowerBound) to \(range.upperBound) MB.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                    }
+                    if hardDiskFormat.supportsEmptyBootSector {
+                        Toggle("Leave the boot sector empty", isOn: $emptyBootSector)
+                            .help("Select this to let Windows 2000 Setup initialize the disk and install its own boot code.")
                     }
                     if let slot = model.availableDiskSlots.first(where: { $0.acceptsHardDisk(fileExtension: hardDiskFormat.fileExtension) }) {
                         Toggle(isOn: $insertAfterCreating) {
@@ -175,6 +180,7 @@ struct NewDiskSheet: View {
         let isFloppy = kind == .floppy
         let floppyFormat = floppyFormat
         let hardDiskFormat = hardDiskFormat
+        let leaveEmpty = hardDiskFormat.supportsEmptyBootSector && emptyBootSector
         guard isFloppy || size != nil else {
             isCreating = false
             return
@@ -195,7 +201,8 @@ struct NewDiskSheet: View {
                     if isFloppy {
                         try EmulatorCore.createFloppy(at: url, format: floppyFormat, label: label)
                     } else {
-                        try EmulatorCore.createHardDisk(at: url, format: hardDiskFormat, sizeMB: sizeMB)
+                        try EmulatorCore.createHardDisk(at: url, format: hardDiskFormat, sizeMB: sizeMB,
+                                                        emptyBootSector: leaveEmpty)
                     }
                 }.value
                 if insert && model.machineType == machine && !model.isSwitchingMachineType {
