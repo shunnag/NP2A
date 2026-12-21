@@ -9,7 +9,7 @@
 #endif
 
 typedef sw_extFloat80_t F80;
-enum { ADD, SUB, MUL, DIV, SQRT };
+enum { ADD, SUB, MUL, DIV, SQRT, PACK };
 static uint64_t state = 0x9821, checked;
 static uint64_t next(void)
 {
@@ -24,7 +24,7 @@ static void match(const char *name, unsigned op, F80 a, F80 b,
     if (x.signif == ref.signif && x.signExp == ref.signExp && flags == expected) return;
     fprintf(stderr, "%s op=%c precision=%u mode=%u %04x:%016" PRIx64 " %04x:%016" PRIx64
             " -> %04x:%016" PRIx64 " (%02x), expected %04x:%016" PRIx64 " (%02x)\n",
-            name, "+-*/S"[op], extF80_roundingPrecision, softfloat_roundingMode,
+            name, "+-*/SP"[op], extF80_roundingPrecision, softfloat_roundingMode,
             a.signExp, a.signif, b.signExp, b.signif, x.signExp, x.signif, flags,
             ref.signExp, ref.signif, expected);
     exit(1);
@@ -133,6 +133,38 @@ static void pair(F80 a, F80 b)
         oracle(op, a, b, x, softfloat_exceptionFlags, initial);
 #endif
         ++checked;
+    }
+}
+
+// Probe guard, round and sticky bits independently. The high word is
+// normalized. Check both retained parities, a carry into the exponent,
+// and the two exponent boundaries where SoftFloat must still take over.
+static uint64_t packed;
+static void packing(void)
+{
+    static const int exponents[] = {0, 1, 0x3fff, 0x7ffd, 0x7ffe, 0x7fff};
+    static const uint64_t tails[] = {0, 1, RS_F80_ONE - 1, RS_F80_ONE, RS_F80_ONE + 1, UINT64_MAX};
+    unsigned precision = extF80_roundingPrecision;
+    unsigned shift = precision == 80 ? 0 : precision == 64 ? 11 : 40;
+    uint64_t unit = UINT64_C(1) << shift;
+    uint64_t retained[] = {RS_F80_ONE, RS_F80_ONE + unit, -2 * unit, -unit};
+    uint64_t low[] = {0, 1, (unit / 2) - 1, unit / 2, (unit / 2) + 1, unit - 1};
+    for (unsigned sign = 0; sign < 2; ++sign)
+    for (unsigned e = 0; e < sizeof(exponents)/sizeof(*exponents); ++e)
+    for (unsigned i = 0; i < sizeof(retained)/sizeof(*retained); ++i)
+    for (unsigned j = 0; j < (shift ? sizeof(low)/sizeof(*low) : 1); ++j)
+    for (unsigned k = 0; k < sizeof(tails)/sizeof(*tails); ++k) {
+        int exp = exponents[e];
+        uint64_t sig = retained[i] | low[j], tail = tails[k];
+        unsigned initial = (packed & 1) ? softfloat_flag_invalid : 0;
+        softfloat_exceptionFlags = initial;
+        F80 ref = softfloat_roundPackToExtF80(sign, exp, sig, tail, precision);
+        unsigned expected = softfloat_exceptionFlags;
+        softfloat_exceptionFlags = initial;
+        F80 x = rs_f80_pack(sign, exp, sig, tail);
+        match("packing", PACK, (F80){sig, exp | (sign << 15)}, (F80){tail, 0},
+              x, softfloat_exceptionFlags, ref, expected);
+        ++packed;
     }
 }
 
@@ -249,6 +281,7 @@ int main(int argc, char **argv)
             rnd = rounding[rc];
             mpfr_set_prec(dst, p == 0 ? 64 : p == 1 ? 53 : 24);
 #endif
+            packing();
             edges();
             sqrt_boundaries();
             for (unsigned long i = 0; i < n; ++i) {
@@ -265,6 +298,7 @@ int main(int argc, char **argv)
             }
         }
     }
+    printf("x87: %" PRIu64 " rounding boundaries and flags match\n", packed);
     printf("x87: %" PRIu64 " SoftFloat conversions and flags match\n", converted);
     printf("x87: %" PRIu64 " SoftFloat results and flags match (3 precisions x 4 rounding modes)\n", checked);
 #ifdef RS_TEST_MPFR

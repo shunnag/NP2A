@@ -41,9 +41,14 @@ Scripts/test-rs-x87 --mpfr 1000000
 python3 Tests/RS/x87-round.py
 Scripts/test-rs-hot --suite x87 --suite simd --asan --samples 50000
 Scripts/benchmark-rs-x87 --show-samples
+Scripts/benchmark-rs-x87 --rounding --show-samples
 ```
 
-2行目はMPFR・GMPと `pkg-config`、3行目は `qemu-system-i386` を使う追加検証です。最後の行は実験前のRSをGitの履歴から読みます。[再現条件、測定値と適用範囲](x87.md)も参照してください。
+2行目はMPFR・GMPと `pkg-config`、3行目は `qemu-system-i386` を使う追加検証です。最後の2行は実験前のRSをGitの履歴から読みます。`--rounding` は仮数24・53・64ビットと4方向の丸めを組み合わせ、各条件で乗算と加算を400回ずつ繰り返した結果を整数で求めた期待値と比べます。[再現条件、測定値と適用範囲](x87.md)も参照してください。
+
+### PC-9800版Windows 2000
+
+[セットアップの自動検出とF5選択](windows2000.md#cdだけを使った再試験)は手元のCDイメージを使う追加試験です。15通りの構成を対象とし、使用許諾画面で止まります。インストール後は[Win32プログラム](windows2000.md#windows上でcpuと浮動小数点を確認する)で、ゲストから見えるCPU数とスレッドごとのFPU状態を確認できます。
 
 [FPSTRIDE](../../Tests/RS/fp-stride.inc) は16バイト境界を維持する配列と、最初または2回目にずれる配列を検査します。複数CPUでは、`Scripts/test-rs-smp --worker-case fp-stream` でタイマー割り込みとページ変換を含めて検査できます。`Scripts/benchmark-rs-smp --case fp-stream --fixed` で同じ総仕事量の結果をCの計算とも比較できます。
 

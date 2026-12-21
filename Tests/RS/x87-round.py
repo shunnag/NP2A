@@ -27,6 +27,36 @@ def answers():
     return bytes(rows)
 
 
+def madd(bits, direction, spill=False):
+    """Positive x <- x * 1025/1024 + 1. Round after each guest instruction."""
+    def rounded(value, places):
+        discard = value.bit_length() - places
+        if discard <= 0:
+            return value
+        unit = 1 << discard
+        whole, rest = divmod(value, unit)
+        if direction == 0:
+            whole += rest * 2 > unit or (rest * 2 == unit and whole & 1)
+        elif direction == 2:
+            whole += rest != 0
+        return whole * unit
+
+    # Fixed point, with space below the 64-bit significand for all
+    # ten multiplier bits. Every nonzero intermediate is >= 1.
+    x = 0
+    for _ in range(400):
+        if x % 1024:
+            raise ArithmeticError("inexact intermediate")
+        product = rounded(x * 1025 // 1024, bits)
+        x = rounded(product + (1 << 80), bits)
+        if spill:
+            x = rounded(x, 53)
+    x = rounded(x, 53)
+    exponent = x.bit_length() - 1 - 80
+    significand = x >> (80 + exponent - 52)
+    return ((exponent + 1023) << 52) | (significand - (1 << 52))
+
+
 def sector(assemble, tcg=False):
     image = bytearray(assemble(HERE / "x87-round.S", ["-DTCG"] if tcg else []))
     table = answers()

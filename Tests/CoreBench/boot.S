@@ -170,6 +170,13 @@ user_input:
     and eax, -13
     mov cr0, eax
     fninit
+#if defined(MADD_CW)
+    mov word ptr [0x500fc], MADD_CW
+    fldcw [0x500fc]
+#else
+#define MADD_LO 0x096f5f76
+#define MADD_HI 0x407e915e
+#endif
 #if defined(PROJECT) || defined(CLIP)
     /* Two arrays with different strides and page boundaries. */
     mov dword ptr [0x50100], 0x44000000   /* 512 */
@@ -568,10 +575,10 @@ read_hma:
     fstp qword ptr [esi+1]
     fstp st(0)
     fstp st(0)
-    cmp dword ptr [esi+1], 0x096f5f76
+    cmp dword ptr [esi+1], MADD_LO
 #endif
     jne failed
-    cmp dword ptr [esi+5], 0x407e915e
+    cmp dword ptr [esi+5], MADD_HI
     jne failed
 #elif defined(DIVIDE)
     /* Harmonic sum. Change both divisor and accumulator each time. */

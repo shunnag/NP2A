@@ -40,6 +40,20 @@ def previous_build(tmp, harness=B["TEST"]):
     return B["build_probe"](*previous_project(tmp), harness=harness)
 
 
+def rounding_disks():
+    """Separate MADD disks for all supported x87 PC/RC combinations."""
+    madd = runpy.run_path(str(ROOT / "Tests/RS/x87-round.py"))["madd"]
+    disks = {}
+    for pc, bits in ((0, 24), (2, 53), (3, 64)):
+        for rc, label in enumerate(("near", "down", "up", "zero")):
+            word = 0x7f | pc << 8 | rc << 10
+            result = madd(bits, rc)
+            flags = ["-DPM", "-DX87", "-DMADD", f"-DMADD_CW={word}",
+                     f"-DMADD_LO={result & 0xffffffff}", f"-DMADD_HI={result >> 32}"]
+            disks[f"p{bits}-{label}"] = B["assemble"](B["TEST"] / "boot.S", flags)
+    return disks
+
+
 def compare(tmp, profile, engines, options):
     os.environ["NP2A_TEST_CPU"] = profile
     machine = tmp / "pc9821"
@@ -50,8 +64,12 @@ def compare(tmp, profile, engines, options):
           f"{options.repeat} trials | milliseconds", flush=True)
     print(f"{'case':12} " + " ".join(f"{k:>10}" for k in engines) + "  previous/RS", flush=True)
     orders = list(itertools.permutations(engines))
-    for name in options.cases:
-        B["make_disk"](name, tmp)
+    disks = rounding_disks() if options.rounding else {}
+    for name in disks or options.cases:
+        if disks:
+            (tmp / (name + ".hdm")).write_bytes(disks[name])
+        else:
+            B["make_disk"](name, tmp)
         for key, binary in engines.items():
             if key != "RS":
                 # Cross-load each writer's state in both readers as well
@@ -86,7 +104,13 @@ def main():
     parser.add_argument("--frames", type=int, default=1200)
     parser.add_argument("--repeat", type=int, default=6, help="six balances all orders, zero checks parity only")
     parser.add_argument("--show-samples", action="store_true")
+    parser.add_argument("--rounding", action="store_true",
+                        help="use the RS profile and 12 x87 precision/rounding disks")
     args = parser.parse_args()
+    if args.rounding:
+        if args.case or args.profile == "common":
+            parser.error("--rounding uses its own disks and needs the RS profile")
+        args.profile = "rs"
     if not 1 <= args.frames <= 100000 or args.repeat < 0:
         parser.error("expected 1..100000 frames and a nonnegative repeat count")
     for name in list(os.environ):
@@ -94,7 +118,8 @@ def main():
             del os.environ[name]
     os.environ.update(NP2A_RS_ENGINE="auto", NP2A_FMGEN="0", NP2A_MIDI="1", NP2A_SB16="1")
     options = SimpleNamespace(multiplier=8, rate=44100, systems={}, cases=tuple(dict.fromkeys(args.case or CASES)),
-                              repeat=args.repeat, frames=args.frames, show_samples=args.show_samples)
+                              repeat=args.repeat, frames=args.frames, show_samples=args.show_samples,
+                              rounding=args.rounding)
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix="np2a-rs-x87-") as path:
         tmp = Path(path).resolve()
