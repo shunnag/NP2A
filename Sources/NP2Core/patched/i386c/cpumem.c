@@ -27,6 +27,11 @@ static void trace_fmt_ex(const char *fmt, ...)
 #include	<cpucore.h>
 #if defined(NP2A_RS)
 #include <rs_mp.h>
+/* The caller checks that the access fits in the low dword of a 16-byte
+   slot. Sample once, even for the running timer register. */
+static inline UINT32 rs_mp_read_lane(UINT32 address) {
+	return rs_mp_read(address & ~3u) >> ((address & 3u) * 8);
+}
 #endif
 #include	<pccore.h>
 #include	<io/iocore.h>
@@ -908,6 +913,10 @@ UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw)
 #endif
 
 static REG8 MEMCALL memp_read8_slow(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
+#endif
 	if (hma_plain(address)) return mem[address];
 #if defined(SUPPORT_WAB_GA1280A)
 	{
@@ -1006,6 +1015,10 @@ static REG8 MEMCALL memp_read8_slow(UINT32 address) {
 }
 
 static REG16 MEMCALL memp_read16_slow(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
+#endif
 	REG16 ret;
 
 	if ((address + 1) & 0x7fff) {			// non 32kb boundary
@@ -1832,6 +1845,10 @@ static void MEMCALL memp_write32_paging_slow(UINT32 address, UINT32 value) {
 
 // ---- 通常メモリ読み込み関数
 REG8 MEMCALL memp_read8(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
+#endif
 	
 #ifdef MEM_BDA_TRACEOUT
 	if(0x400 <= address && address < 0x600){
@@ -1955,6 +1972,10 @@ REG8 MEMCALL memp_read8(UINT32 address) {
 }
 
 REG16 MEMCALL memp_read16(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
+#endif
 
 	REG16	ret;
 	

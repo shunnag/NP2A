@@ -172,6 +172,26 @@ common:
 #elif defined(MP_IRQ)
 #include "smp-irq.inc"
 #else
+    /* Windows 2000 probes the version with a byte compare. Check
+       nonzero byte lanes too, with a different ID on every AP. */
+    mov edi, 0xbad00009
+    cmp byte ptr [0xfee00030], 0x14
+    jne bad
+    cmp word ptr [0xfee00031], 0x0500
+    jne bad
+    cmp word ptr [0xfee00032], 5
+    jne bad
+    movzx eax, byte ptr [0xfee00023]
+    cmp eax, esi
+    jne bad
+    test esi, esi
+    jnz 1f
+    mov dword ptr [0xfec00000], 1
+    cmp byte ptr [0xfec00010], 0x11
+    jne bad
+    cmp word ptr [0xfec00012], 15
+    jne bad
+1:
     /* All CPUs contend for the same cache line. The first and last
        ticket, counter and per-CPU sums are checked outside as well. */
     mov edi, 0xbad00005
