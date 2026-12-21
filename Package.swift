@@ -305,6 +305,8 @@ let patchedSources: Set<String> = [
     "i386c/ia32/instructions/flag_ctrl.c",
     "i386c/ia32/instructions/fpu.c",
     "i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp",
+    "i386c/ia32/instructions/fpu/softfloat3/s_normRoundPackToExtF80.c",
+    "i386c/ia32/instructions/fpu/softfloat3/s_normSubnormalExtF80Sig.c",
     "i386c/ia32/instructions/misc_inst.c",
     "i386c/ia32/instructions/seg_reg.c",
     "i386c/ia32/instructions/sse/sse.c",

@@ -106,6 +106,7 @@
 | [0097](0097-perf-rs-tlb-flush.patch) | グローバルページを保持しないときだけ当該CPUのTLBを一括消去 | Clear just the current RS CPU's TLB in bulk when no global entries survive |
 | [0098](0098-ia32-halt.patch) | HLTの前置バイトとデバッグ例外を考慮し、割り込みまで停止状態を維持 | Keep halted CPUs asleep and resume after the complete HLT instruction |
 | [0099](0099-perf-ia32-rep-pages.patch) | 連続している通常RAMに限って、REP転送を4 KiB境界の先までまとめる（NP2A_REP_PAGES） | Join pre-validated RAM pages during forward IA-32 MOVS and STOS |
+| [0100](0100-ia32-x87-zero.patch) | SoftFloatでx87のゼロを正規化するときの64ビット幅シフトを回避 | Avoid shifts by 64 when normalizing a zero x87 significand |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

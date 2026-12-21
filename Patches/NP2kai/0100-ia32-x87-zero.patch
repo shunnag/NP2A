@@ -1,0 +1,35 @@
+Subject: ia32: avoid shifting a zero extended significand by 64
+Upstream-Status: local
+
+What: Retain the exponent adjustment but leave the zero words alone
+when both halves of a normalization input are zero.
+
+Why: Adding two zeros of the same sign (including +0 minus -0) reaches
+the subnormal helper with a zero significand. The extended subtraction
+path can also reach its two-word helper with both words zero on a
+noncanonical input. A count of 64 is meaningful for the leading zero
+count but not for a C shift of a 64-bit word. Preserve SoftFloat's
+existing flag and packing logic, even for the noncanonical case.
+
+--- a/i386c/ia32/instructions/fpu/softfloat3/s_normRoundPackToExtF80.c
++++ b/i386c/ia32/instructions/fpu/softfloat3/s_normRoundPackToExtF80.c
+@@ -58,7 +58,7 @@
+     }
+     shiftDist = softfloat_countLeadingZeros64( sig );
+     exp -= shiftDist;
+-    if ( shiftDist ) {
++    if ( shiftDist && (shiftDist < 64) ) {
+         sig128 = softfloat_shortShiftLeft128( sig, sigExtra, shiftDist );
+         sig = sig128.v64;
+         sigExtra = sig128.v0;
+--- a/i386c/ia32/instructions/fpu/softfloat3/s_normSubnormalExtF80Sig.c
++++ b/i386c/ia32/instructions/fpu/softfloat3/s_normSubnormalExtF80Sig.c
+@@ -45,7 +45,7 @@
+ 
+     shiftDist = softfloat_countLeadingZeros64( sig );
+     z.exp = -shiftDist;
+-    z.sig = sig<<shiftDist;
++    z.sig = sig<<(shiftDist & 63);
+     return z;
+ 
+ }
