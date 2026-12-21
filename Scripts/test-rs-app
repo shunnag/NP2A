@@ -26,13 +26,8 @@ def validate_guest(name, plane, stats, args, frames, expected):
         return
     rows = [plane[i:i+160:2].decode("ascii", "replace").strip() for i in range(0, 4000, 160)]
     text = "\n".join(rows)
-    if name == "lab":
-        tickets = 3 * LAB["GROUPS"] * n
-        for i in range(n):
-            require(rows[8+i].endswith("PASS") and all(f"{v:08X}" in rows[8+i]
-                    for v in expected[i*3:i*3+3]), "Incorrect CPU result\n" + text)
-        require(f"{n} / {n}" in rows[18] and f"{tickets:03} / {tickets:03}" in rows[18]
-                and rows[21].startswith("PASS "), "Missing CPU Lab summary\n" + text)
+    if name in ("lab", "lab-x87"):
+        LAB["check_screen"](rows, n, expected, name == "lab-x87")
     if name == "xv6":
         cpus = [int(x) for x in re.findall(r"^cpu(\d+): starting \1$", text, re.MULTILINE)]
         require(sorted(cpus) == list(range(n)) and "RS OK 16 children, 16 KiB each, pipe and file OK" in text
@@ -44,7 +39,7 @@ def play(binary, temp, args, name, image, expected):
     n, mode = args.cpus, args.mode
     disk = temp / (name + ".hdm")
     disk.write_bytes(image)
-    frames = {"lab": 840, "linux98": 980, "xv6": 1340}[name]
+    frames = {"lab": 840, "lab-x87": 1050, "linux98": 980, "xv6": 1340}[name]
     cmd = [binary, "--selftest", "-", "--playback-only", "--core", "pc9821", "--rs-cpus", str(n),
            "--floppy", disk, "--frames", str(frames)]
     if args.apic:
@@ -102,6 +97,7 @@ def main():
     p.add_argument("--apic", action="store_true", help="keep the APIC board with --cpus 1")
     p.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), default=8)
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), default="auto")
+    p.add_argument("--x87", action="store_true", help="run CPU Lab with all 12 x87 modes")
     p.add_argument("--linux98", type=Path, help="HDM from test-rs-linux98")
     p.add_argument("--xv6", type=Path, help="HDM from test-rs-xv6, with or without --compute 8")
     p.add_argument("--screens", type=Path, help="write new PNGs to this directory")
@@ -117,8 +113,8 @@ def main():
     if args.screens:
         args.screens.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory(dir=sandbox) as d:
-        image, expected = LAB["build"](Path(build))
-        play(binary, Path(d), args, "lab", image, expected)
+        image, expected = LAB["build"](Path(build), args.x87)
+        play(binary, Path(d), args, "lab-x87" if args.x87 else "lab", image, expected)
         for name, path in (("linux98", args.linux98), ("xv6", args.xv6)):
             if path:
                 play(binary, Path(d), args, name, path.read_bytes(), None)

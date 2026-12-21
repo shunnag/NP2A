@@ -19,6 +19,11 @@
 #define SIGNATURE 0x2601c
 #define LANE 0x26100
 #define TOTAL (3*GROUPS)
+#ifdef LAB_X87
+#define PASSED_MASK 0xfff
+#else
+#define PASSED_MASK 7
+#endif
 #define AT(label) (0x20000+(label-start))
 
 .macro message label
@@ -141,8 +146,8 @@ ap:
     mov dword ptr [0xfee000f0], 0x1ff
     mov dword ptr [0xfee00350], 0x10000
 cpu:
-    /* Each 64-byte record stores id, row, stage, groups, sum of
-       tickets, three checksums and the three status bits. */
+    /* The two tests share the CPU number, screen row, progress,
+       ticket accounting and pass mask within each 64-byte record. */
     mov eax, cr0
     and eax, -13
     mov cr0, eax
@@ -174,6 +179,9 @@ cpu:
 sync:
     cmp dword ptr [RELEASE], 1
     jne sync
+#ifdef LAB_X87
+#include "lab-x87.inc"
+#else
     call setup
 next1:
     mov ecx, 65536
@@ -213,11 +221,12 @@ pixel_loop:
     call progress
     jnz next3
     call verify
+#endif
     mov edi, [ebp+4]
     add edi, 2*72
     message passed
     mov eax, 0x00810081
-    cmp dword ptr [ebp+32], 7
+    cmp dword ptr [ebp+32], PASSED_MASK
     je 1f
     lock inc dword ptr [FAILURES]
     mov eax, 0x00410041
@@ -278,6 +287,7 @@ park:
     hlt
     jmp park
 
+#ifndef LAB_X87
 setup:
     mov eax, [ebp]
     imul esi, eax, 64
@@ -293,6 +303,7 @@ setup:
     movdqu xmm2, [esi]
     pxor xmm0, xmm0
     ret
+#endif
 
 progress:
     pushad
@@ -300,9 +311,11 @@ progress:
     lock xadd [TICKETS], eax
     add [ebp+16], eax
     mov ecx, [ebp+12]
+#ifndef LAB_X87
     test ecx, 3
     jnz 1f
     shr ecx, 2
+#endif
     mov edi, [ebp+4]
     /* Middle two rows of a 2x4 character. Leave a half-cell
        between the three stages and a gap between adjacent CPUs. */
@@ -324,6 +337,7 @@ progress:
     popad
     ret
 
+#ifndef LAB_X87
 verify:
     mov [esi+16], eax
     mov [esi+20], ebx
@@ -365,6 +379,7 @@ verify:
     call hex
     inc dword ptr [ebp+8]
     ret
+#endif
 
 decimal:
     pushad
@@ -408,6 +423,14 @@ text:
 running: .asciz " RUN"
 passed:  .asciz "PASS"
 error:   .asciz "FAIL"
+#ifdef LAB_X87
+success: .asciz "PASS    All CPUs passed 12 x87 modes. Register and memory results OK."
+failure: .asciz "FAIL    Check CPU startup, APIC ID, x87 result or shared counter."
+#else
 success: .asciz "PASS    All processors match the reference. Shared counter verified."
 failure: .asciz "FAIL    Processor startup, checksum or shared counter mismatch."
+#endif
 legacy:  .asciz "SELECT  RS (IA-32) in PC-9821 settings, then reset the machine."
+#ifdef LAB_X87
+#include "Work/win32-x87.S"
+#endif

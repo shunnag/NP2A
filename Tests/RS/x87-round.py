@@ -57,6 +57,18 @@ def madd(bits, direction, spill=False):
     return ((exponent + 1023) << 52) | (significand - (1 << 52))
 
 
+def madd_table():
+    """Control word and register/spill answers for the Windows and standalone guests."""
+    return b"".join(struct.pack("<IQQ", 0x7f | pc << 8 | rc << 10,
+                                madd(bits, rc), madd(bits, rc, spill=True))
+                    for pc, bits in ((0, 24), (2, 53), (3, 64)) for rc in range(4))
+
+
+def madd_code(assemble_text):
+    """Relocation-free .text of the shared i386 arithmetic routine."""
+    return assemble_text(HERE / "Work/win32-x87.S", ["-DLAB_X87"])
+
+
 def sector(assemble, tcg=False):
     image = bytearray(assemble(HERE / "x87-round.S", ["-DTCG"] if tcg else []))
     table = answers()

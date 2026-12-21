@@ -17,9 +17,10 @@ W = S["W"]
 B = S["B"]
 require = S["require"]
 GROUPS = 16
+MODES = 12
 
 
-def screen():
+def screen(x87=False):
     # One text cell is a word. The separate attribute plane has the
     # same pitch. Keep all strings in the single-byte part of the font.
     text = bytearray(b" \0" * 2000)
@@ -33,17 +34,17 @@ def screen():
         attr[offset:offset + 2*len(raw):2] = bytes([color])*len(raw)
 
     put(1, 3, " " * 74, 0xa5)
-    put(1, 5, "NP2A-RS   /   CPU LAB", 0xa5)
+    put(1, 5, "NP2A-RS   /   CPU LAB" + ("   /   x87" if x87 else ""), 0xa5)
     put(1, 58, "PC-9821    IA-32", 0xa5)
     put(3, 5, "- PROCESSORS")
     put(3, 25, "CPUID", 0xa1)
     put(3, 33, "--------")
     put(3, 49, "WORK", 0xa1)
-    put(3, 56, "3 x 1,048,576 / CPU")
+    put(3, 56, "12 x 512 PAIRS / CPU" if x87 else "3 x 1,048,576 / CPU")
     put(6, 5, "CPU", 0xa1)
-    put(6, 15, "INTEGER", 0xa1)
-    put(6, 29, "MEMORY", 0xa1)
-    put(6, 43, "SSE2", 0xa1)
+    headings = ("24 BITS", "53 BITS", "64 BITS") if x87 else ("INTEGER", "MEMORY", "SSE2")
+    for col, heading in zip((15, 29, 43), headings):
+        put(6, col, heading, 0xa1)
     put(6, 57, "PROGRESS", 0xa1)
     put(6, 72, "TEST", 0xa1)
     put(7, 3, "-" * 74, 0x21)
@@ -52,7 +53,7 @@ def screen():
         put(row, 5, f"{i:02}")
         put(row, 8, "BSP" if i == 0 else "AP", 0xc1 if i == 0 else 0xa1)
         for col in (15, 29, 43):
-            put(row, col, "--------")
+            put(row, col, ". . . ." if x87 else "--------")
         put(row, 57, "." * 12, 0xa1)
         put(row, 72, "WAIT", 0xc1)
     put(16, 3, "-" * 74, 0x21)
@@ -62,64 +63,105 @@ def screen():
     put(18, 44, "000 / ---")
     put(18, 57, "SHARED TICKETS", 0xa1)
     put(21, 3, " " * 74, 0xc5)
-    put(21, 5, "RUN     Starting CPUs and checking integer, RAM and pixel results.", 0xc5)
+    if x87:
+        put(4, 5, "N  Nearest / even     D  Down     U  Up     Z  Toward zero", 0xa1)
+        put(21, 5, "RUN     Checking x87 precision and rounding on each CPU.", 0xc5)
+    else:
+        put(21, 5, "RUN     Starting CPUs and checking integer, RAM and pixel results.", 0xc5)
     return text + attr
 
 
-def build(temp):
-    oracle = W["compile_reference"](temp)
-    expected = []
-    for cpu in range(8):
-        for case in ("integer", "ram", "pixels"):
-            result = subprocess.check_output([oracle, case, str(GROUPS - 1), str(cpu)], text=True).split()
-            expected.append(int(result[1], 16))
-    code = B["assemble_text"](SRC / "lab.S", [f"-DGROUPS={GROUPS}"], limit=8192)
-    payload = code.ljust(8192, b"\0") + screen() + struct.pack("<24I", *expected)
+def build(temp, x87=False):
+    if x87:
+        reference = runpy.run_path(str(SRC / "x87-round.py"))
+        expected = reference["madd_table"]()
+        require(len(expected) == 20 * MODES, "Unexpected x87 reference size")
+        table = expected
+        flags = ["-DLAB_X87", f"-DGROUPS={MODES // 3}"]
+    else:
+        oracle = W["compile_reference"](temp)
+        expected = []
+        for cpu in range(8):
+            for case in ("integer", "ram", "pixels"):
+                result = subprocess.check_output([oracle, case, str(GROUPS - 1), str(cpu)], text=True).split()
+                expected.append(int(result[1], 16))
+        table = struct.pack("<24I", *expected)
+        flags = [f"-DGROUPS={GROUPS}"]
+    code = B["assemble_text"](SRC / "lab.S", flags, limit=8192)
+    if x87:
+        require(code.count(reference["madd_code"](B["assemble_text"])) == 1,
+                "Missing the shared x87 arithmetic routine")
+    payload = code.ljust(8192, b"\0") + screen(x87) + table
     boot = B["assemble"](SRC / "boot32.S", ["-DKERNEL_ENTRY=0x20040", f"-DSECTORS={(len(payload)+1023)//1024}"])
     return boot[:1024] + payload + boot[1024+len(payload):], expected
 
 
-def check(ram, stats, n, expected):
+def check_screen(rows, n, expected, x87=False):
+    tickets = n * (MODES if x87 else 3 * GROUPS)
+    for i in range(n):
+        row = rows[8+i]
+        if x87:
+            ok = row.count("N D U Z") == 3 and row.lstrip().startswith(f"{i:02} ")
+        else:
+            ok = all(f"{v:08X}" in row for v in expected[3*i:3*i+3])
+        require(row.endswith("PASS") and ok, "Incorrect CPU result: " + row)
+    require(f"{tickets:03} / {tickets:03}" in rows[18] and f"{n} / {n}" in rows[18]
+            and rows[21].lstrip().startswith("PASS "), "Incorrect CPU Lab summary")
+
+
+def check(ram, stats, n, expected, x87=False):
     status = struct.unpack_from("<8I", ram, 0x26000)
     rows = [ram[a:a+160:2].decode("ascii", errors="replace").rstrip() for a in range(0xa0000, 0xa0fa0, 160)]
-    tickets = 3*GROUPS*n
+    tickets = n * (MODES if x87 else 3 * GROUPS)
     require(status == (0x52539821, n, (1 << n)-1, tickets, n, 0, 1, 0x306d4),
             f"Unexpected guest status {status}\n" + "\n".join(rows))
     require(stats["online"] == (1 << n)-1 and stats["starts"] == n-1 and
             stats["ipis"] == (4 if n > 1 else 0), "Bad AP lifecycle")
+    if x87:
+        require(ram[0x22000+8000:0x22000+8000+len(expected)] == expected, "x87 answers changed in RAM")
     total = 0
     for i in range(n):
         ident, addr, stages, count, subtotal, *rest = struct.unpack_from("<9I", ram, 0x26100+64*i)
         total += subtotal
-        values = expected[3*i:3*i+3]
-        require(ident == i and addr == 0xa0000+160*(8+i) and stages == 3 and
-                count == 3*GROUPS and rest == values + [7], f"CPU {i} incorrect lane state")
-        require(rows[8+i].endswith("PASS") and all(f"{v:08X}" in rows[8+i] for v in values),
-                f"Incorrect CPU row {rows[8+i]}")
-    require(total == tickets*(tickets-1)//2 and f"{tickets:03} / {tickets:03}" in rows[18] and
-            f"{n} / {n}" in rows[18] and "PASS " in rows[21], "Incorrect summary or ticket sum")
+        require(ident == i and addr == 0xa0000+160*(8+i) and count == tickets // n,
+                f"CPU {i} incorrect lane state")
+        if x87:
+            errors = 0x26100 + 64*i + 36
+            require(stages == rest[3] == (1 << MODES) - 1 and not any(ram[errors:errors+MODES]),
+                    f"CPU {i} missing or incorrect x87 mode")
+        else:
+            require(stages == 3 and rest == expected[3*i:3*i+3] + [7], f"CPU {i} checksum mismatch")
+    require(total == tickets*(tickets-1)//2, "Incorrect ticket sum")
+    check_screen(rows, n, expected, x87)
 
 
-def controls(exe, temp, mode, disk, n, frames, multiplier):
+def controls(exe, temp, mode, disk, n, frames, multiplier, x87=False):
     # Confirm the screen can fail, too. No altered disk is exported.
     _, ram, _ = S["boot"](exe, temp, mode, 1, disk, frames, multiplier, preset="Intel Pentium III")
     message = ram[0xa0000+160*21:0xa0000+160*22:2]
     require(b"SELECT  RS" in message, "legacy preset did not show the selection hint")
     broken = temp / "incorrect-answer.hdm"
     data = bytearray(disk.read_bytes())
-    data[1024 + 8192 + 8000 + (n * 3 - 1) * 4] ^= 1
+    # The last x87 mode's memory answer is shared by all processors.
+    offset = (MODES - 1) * 20 + 12 if x87 else (n * 3 - 1) * 4
+    data[1024 + 8192 + 8000 + offset] ^= 1
     broken.write_bytes(data)
     _, ram, _ = S["boot"](exe, temp, mode, n, broken, frames, multiplier)
-    require(struct.unpack_from("<I", ram, 0x26014)[0] == 1 and
+    if x87:
+        for i in range(n):
+            first = 0x26100 + 64*i + 36
+            require(ram[first:first+MODES] == bytes(MODES-1) + b"\x02", "Expected a spill mismatch")
+    require(struct.unpack_from("<I", ram, 0x26014)[0] == (n if x87 else 1) and
             b"FAIL" in ram[0xa0000+160*(7+n):0xa0000+160*(8+n):2] and
             b"FAIL" in ram[0xa0000+160*21:0xa0000+160*22:2],
             "an incorrect answer did not fail the guest check")
-    print("Legacy selection hint and incorrect final SSE2 result detected")
+    print("Legacy selection hint and incorrect", "x87 spill" if x87 else "final SSE2", "result detected")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--write-disk", type=Path, help="export a new HDM disk for the app")
+    p.add_argument("--x87", action="store_true", help="run the same 12 register/spill modes as RSSMP.EXE")
     p.add_argument("--build-only", action="store_true", help="skip the emulator tests")
     p.add_argument("--binary", type=Path, help="existing RS core-bench for local iteration")
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
@@ -131,8 +173,8 @@ def main():
         p.error("--build-only requires --write-disk")
     with tempfile.TemporaryDirectory(prefix="np2a-rs-lab-") as tmp:
         t = Path(tmp)
-        data, expected = build(t)
-        print("CPU Lab HDM SHA-256", hashlib.sha256(data).hexdigest(), flush=True)
+        data, expected = build(t, args.x87)
+        print("CPU Lab x87 HDM SHA-256" if args.x87 else "CPU Lab HDM SHA-256", hashlib.sha256(data).hexdigest(), flush=True)
         if not args.build_only:
             disk = t / "cpu-lab.hdm"
             disk.write_bytes(data)
@@ -144,16 +186,19 @@ def main():
             modes = args.mode or ("auto", "portable")
             if any(mode in ("hvf", "tso") for mode in modes):
                 exe = W["admit_vm"](t, exe)
-            frames = 400 + 3800 // args.multiplier
+            frames = 400 + (5200 if args.x87 else 3800) // args.multiplier
             for n in args.cpus or (1, 2, 4, 8):
                 before = None
                 for mode in modes:
                     trace, ram, stats = S["boot"](exe, t, mode, n, disk, frames, args.multiplier, apic=args.apic)
-                    check(ram, stats, n, expected)
-                    require(before is None or before == trace, f"frame mismatch for {n} CPUs in {mode}")
-                    before = trace
-                    print(f"{mode:8} {n} CPU, {n*3} answers, {n*3*GROUPS} tickets, {frames} frames OK", flush=True)
-            controls(exe, t, modes[0], disk, max(args.cpus or (8,)), frames, args.multiplier)
+                    check(ram, stats, n, expected, args.x87)
+                    require(before is None or before == (trace, ram),
+                            f"frame or RAM mismatch for {n} CPUs in {mode}")
+                    before = trace, ram
+                    jobs = n * (MODES if args.x87 else 3)
+                    tickets = jobs if args.x87 else jobs * GROUPS
+                    print(f"{mode:8} {n} CPU, {jobs} checks, {tickets} tickets, {frames} frames OK", flush=True)
+            controls(exe, t, modes[0], disk, max(args.cpus or (8,)), frames, args.multiplier, args.x87)
         if args.write_disk:
             with args.write_disk.open("xb") as out:
                 out.write(data)

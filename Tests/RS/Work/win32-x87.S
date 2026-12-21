@@ -3,8 +3,10 @@
  * in Tests/CoreBench/boot.S in a paged Win32 process. */
 .intel_syntax noprefix
 .text
+#ifndef LAB_X87
 .set @feat.00, 1
 .globl _run_pair
+#endif
 _run_pair:
     push esi
     push edi

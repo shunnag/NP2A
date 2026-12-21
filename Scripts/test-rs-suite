@@ -41,6 +41,7 @@ def main():
         check("lab", "--cpus", "1", "--apic")
         check("fallback")
         if options.full:
+            check("lab", "--x87")
             for test in ("pcmp", "x87"):
                 subprocess.run([ROOT / "Scripts" / ("test-rs-" + test)], cwd=ROOT, check=True)
             check("clocks")

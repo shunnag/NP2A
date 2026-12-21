@@ -115,14 +115,13 @@ def build(tmp, groups, rounds, *, timing=False):
         result = struct.pack("<IQQ", cw, oracle["madd"](bits, rc), oracle["madd"](bits, rc, spill=True))
         if data["RSX87.EXE"].count(result) != 1:
             raise SystemExit("Incorrect x87 thread test constants")
-    modes = bytearray()
-    for pc, bits in ((0, 24), (2, 53), (3, 64)):
-        for rc in range(4):
-            modes += struct.pack("<IQQ", 0x7f | pc << 8 | rc << 10,
-                                 oracle["madd"](bits, rc), oracle["madd"](bits, rc, spill=True))
+    modes = oracle["madd_table"]()
     compile_case("smp", "RSSMP.EXE", "win32-smp", ",".join(map(str, struct.unpack("<60I", modes))))
     if data["RSSMP.EXE"].count(modes) != 1:
         raise SystemExit("Missing x87 multiprocessor test answers")
+    kernel = oracle["madd_code"](W["BENCH"]["assemble_text"])
+    if any(data[name].count(kernel) != 1 for name in ("RSX87.EXE", "RSSMP.EXE")):
+        raise SystemExit("Windows and CPU Lab x87 instructions differ")
     compile_case("ctx", "RSCTX.EXE", "win32-ctx", "")
     guide += ["", "RSX87.EXE    x87        expected OK 52539821",
               "Shows the Windows processor count and active/process CPU masks.",
