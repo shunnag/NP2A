@@ -16,15 +16,17 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 PREVIOUS = "161632b024ffb253cd2829fa0a4a3962478d448c"
+BEFORE_FLAGS = "ab36e511b6d6b028a2a6d7ae71735235379f70ad"
+BASELINES = {rev[:7]: rev for rev in (PREVIOUS, BEFORE_FLAGS)}
 CASES = tuple(name for name in B["CASES"] if name.startswith("x87")) + ("xmm-float",)
 CONTROLS = ("pm-alu", "pm-data", "mixed", "mmx", "sse2")
 
 
-def previous_project(tmp):
+def previous_project(tmp, revision=PREVIOUS):
     # Replace only the CPU in a disposable tree. In particular use the
     # same patched SoftFloat, timing driver and audio code on all sides.
     cpu = "Sources/NP2Core/rs"
-    archive = subprocess.check_output(["git", "archive", PREVIOUS, cpu], cwd=ROOT)
+    archive = subprocess.check_output(["git", "archive", revision, cpu], cwd=ROOT)
     tree = tmp / "previous"
     manifest = B["prepare_project"](tree, False, rs=True)
     (tree / cpu).rename(tmp / "unused")
@@ -36,8 +38,8 @@ def previous_project(tmp):
     return tree, manifest
 
 
-def previous_build(tmp, harness=B["TEST"]):
-    return B["build_probe"](*previous_project(tmp), harness=harness)
+def previous_build(tmp, harness=B["TEST"], revision=PREVIOUS):
+    return B["build_probe"](*previous_project(tmp, revision), harness=harness)
 
 
 def rounding_disks():
@@ -101,6 +103,8 @@ def main():
     parser.add_argument("--case", action="append", choices=CASES + CONTROLS,
                         help="repeat to select specific disks, including optional non-x87 controls")
     parser.add_argument("--profile", choices=("common", "rs", "both"), default="both")
+    parser.add_argument("--baseline", choices=tuple(BASELINES), default=PREVIOUS[:7],
+                        help="161632b before x87 changes (default), ab36e51 before Arm64 RBIT")
     parser.add_argument("--frames", type=int, default=1200)
     parser.add_argument("--repeat", type=int, default=6, help="six balances all orders, zero checks parity only")
     parser.add_argument("--show-samples", action="store_true")
@@ -123,8 +127,10 @@ def main():
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix="np2a-rs-x87-") as path:
         tmp = Path(path).resolve()
-        print(f"Building previous RS ({PREVIOUS}) and current RS", flush=True)
-        engines = {"previous": previous_build(tmp), "RS": B["build"](tmp / "rs", False, False, rs=True)}
+        revision = BASELINES[args.baseline]
+        print(f"Building previous RS ({revision}) and current RS", flush=True)
+        engines = {"previous": previous_build(tmp, revision=revision),
+                   "RS": B["build"](tmp / "rs", False, False, rs=True)}
         if args.profile != "rs":
             legacy = B["build"](tmp / "legacy", False, False, rs=False)
             compare(tmp / "common", "Intel Core i Gen 1", {"NP2A": legacy, **engines}, options)
