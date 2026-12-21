@@ -15,6 +15,24 @@ static unsigned assigned, observed, version, apic[8], resumed[2], xmm;
 uint64_t rs_test_win32_batched;
 static uint64_t start, stop, slices, batched, ipis;
 static uint32_t clocks;
+static int observe_halt, recording;
+static uint64_t halts[RS_CPUS];
+
+/* The HLT handler is instrumented only in the optional observation build.
+ * Keep interrupts and the guest clock unchanged, including during idle. */
+void rs_test_win32_halt(void)
+{
+    if (recording) ++halts[rs_mp_id];
+}
+
+static void report_halts(const char *label, unsigned frames)
+{
+    printf("HLT %s", label);
+    if (frames) printf(" frames=%u", frames);
+    for (unsigned i = 0; i < rs_mp_count; ++i)
+        printf("%s%llu", i ? "," : " counts=", (unsigned long long)halts[i]);
+    putchar('\n');
+}
 
 /* Sample the board only outside the timed interval. rs_mp_slices counts
  * additional CPU dispatches, not guest thread switches or host threads. */
@@ -24,12 +42,17 @@ static void begin_interval(void)
     slices = rs_mp_slices;
     batched = rs_test_win32_batched;
     ipis = rs_mp_ipis;
+    if (observe_halt) {
+        for (unsigned i = 0; i < RS_CPUS; ++i) halts[i] = 0;
+        recording = 1;
+    }
     start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
 }
 
 static void end_interval(void)
 {
     stop = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    recording = 0;
     clocks = (uint32_t)CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK - clocks;
     slices = rs_mp_slices - slices;
     batched = rs_test_win32_batched - batched;
@@ -115,6 +138,17 @@ void rs_test_win32_mark(unsigned n, unsigned value)
 }
 
 #define API __attribute__((visibility("default")))
+API void rs_test_win32_idle(unsigned frames)
+{
+    if (!frames) {
+        observe_halt = 1;
+        begin_interval();
+    } else {
+        end_interval();
+        report_halts("idle", frames);
+    }
+}
+
 API int rs_test_win32_done(void)
 {
     return problem || phase == 31 || phase == 63 || phase == 127;
@@ -147,6 +181,7 @@ API int rs_test_win32_report(unsigned expected, unsigned probe)
     printf("clocks32=%u ap_slices=%llu ap_batched=%llu ipis=%llu host_ns=%llu\n", (unsigned)clocks,
            (unsigned long long)slices, (unsigned long long)batched,
            (unsigned long long)ipis, (unsigned long long)(stop - start));
+    if (observe_halt) report_halts(phase == 63 ? "RSSMP" : "RSX87", 0);
     phase = 0;
     return 0;
 }

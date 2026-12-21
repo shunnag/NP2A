@@ -8,6 +8,7 @@
 
 #define CHECK(call) do { if ((call) != NP2A_OK) { fprintf(stderr, "%s failed\n", #call); exit(1); } } while (0)
 extern int rs_test_win32_done(void);
+extern void rs_test_win32_idle(unsigned);
 extern int rs_test_win32_report(unsigned, unsigned);
 static const np2a_core_api *api;
 
@@ -53,13 +54,16 @@ static void launch(unsigned probe)
 
 int main(int argc, char **argv)
 {
-    if (argc != 8) return 2;
+    if (argc != 9) return 2;
     unsigned cpus = (unsigned)atoi(argv[3]);
     unsigned boot = (unsigned)atoi(argv[4]);
+    bool lab = !strcmp(argv[5], "lab");
     unsigned repeat = (unsigned)atoi(argv[5]);
     unsigned expected = (unsigned)atoi(argv[6]);
     bool board = atoi(argv[7]) != 0;
-    if (!cpus || cpus > 8 || (cpus & (cpus - 1)) || !boot || !repeat ||
+    unsigned idle = (unsigned)atoi(argv[8]);
+    if (idle > boot || (lab && !idle)) return 2;
+    if (!cpus || cpus > 8 || (cpus & (cpus - 1)) || !boot || (!lab && !repeat) ||
         !expected || expected > cpus || (expected & (expected - 1))) return 2;
     setbuf(stdout, NULL);
     api = np2a_core_ia32();
@@ -76,11 +80,20 @@ int main(int argc, char **argv)
     while (i < api->cpu_preset_count() && strcmp(api->cpu_preset_name(i), "RS (IA-32)")) i++;
     if (i == api->cpu_preset_count()) return 1;
     CHECK(api->cpu_preset_apply(i));
-    char hdd[4096];
-    if (snprintf(hdd, sizeof(hdd), "%s/system.hdi", argv[1]) >= (int)sizeof(hdd)) return 1;
-    CHECK(api->hdd_set(NP2A_HDD_IDE0, hdd));
+    if (lab) {
+        CHECK(api->fdd_insert(0, argv[2], true));
+    } else {
+        char hdd[4096];
+        if (snprintf(hdd, sizeof(hdd), "%s/system.hdi", argv[1]) >= (int)sizeof(hdd)) return 1;
+        CHECK(api->hdd_set(NP2A_HDD_IDE0, hdd));
+    }
     api->reset();
-    run(boot);
+    run(boot - idle);
+    if (idle) {
+        rs_test_win32_idle(0);
+        run(idle);
+        rs_test_win32_idle(idle);
+    }
     np2a_rs_status s = {0};
     CHECK(api->rs_get_status(&s));
     printf("Booted %u frames, fitted=%u APIC=%d online=%x starts=%llu JIT=%d\n",
@@ -90,6 +103,10 @@ int main(int argc, char **argv)
     if (s.apic_present != board || s.online_mask != (1u << expected) - 1 || s.processors != cpus ||
         s.requested != (portable ? NP2A_RS_PORTABLE : NP2A_RS_AUTOMATIC) ||
         (portable ? s.jit || s.runs : !s.jit || !s.runs)) return 1;
+    if (lab) {
+        api->terminate();
+        return 0;
+    }
     CHECK(api->fdd_insert(0, argv[2], true));
     run(180);
     /* The preemption test runs once, outside both measured workloads. */

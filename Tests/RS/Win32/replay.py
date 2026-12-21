@@ -7,7 +7,9 @@ import re
 import runpy
 
 ROOT = Path(__file__).resolve().parents[3]
-check = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win2000"))["check_replay"]
+driver = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win2000"))
+check = driver["check_replay"]
+halt_records = driver["halt_records"]
 
 
 def main():
@@ -43,7 +45,28 @@ Context OK processors=2 threads=2 returns=8 masks=3,3 x87=1 SSE=1"""
     reject(current.replace("host_ns=1", "host_ns=0"), "missing host time")
     reject(current.replace(" ap_batched=122", ""), "missing batch count")
     reject(current.split("Context OK")[0], "missing context")
-    print("Windows replay: stable per-build dispatches, guest counters and CPU assignments OK")
+    if halt_records(current, 1, 0, 2):
+        raise SystemExit("HLT probe enabled by default")
+    sample = "HLT idle frames=2700 counts=0,23\nHLT RSSMP counts=2,3\nHLT RSX87 counts=15,1"
+    halts = halt_records(sample, 1, 2700, 2)
+    idle = []
+    check(current, 1, idle, halts=halts)
+    check(previous, 1, idle, halts=halts)
+    try:
+        check(previous, 1, idle, halts=halt_records(sample.replace("15,1", "15,2"), 1, 2700, 2))
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit("Accepted a different per-CPU HLT count")
+    for text in (sample.replace("0,23", "0"), sample.replace("0,23", "0,-1"),
+                 sample.replace("2700", "2699"), sample.replace("RSSMP", "RSX87"),
+                 sample.split("HLT RSX87")[0], sample + "\nHLT RSX87 counts=15,1"):
+        try:
+            halt_records(text, 1, 2700, 2)
+        except SystemExit:
+            continue
+        raise SystemExit("Accepted malformed HLT counts")
+    print("Windows replay: dispatches, HLT counts, guest counters and CPU assignments OK")
 
 
 if __name__ == "__main__":

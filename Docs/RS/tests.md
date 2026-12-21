@@ -131,13 +131,14 @@ Scripts/test-rs-fallback --simulate-tso
 
 ## PC-9800版Windows 2000の起動とHAL
 
-手元にWindowsがなくても、`python3 Tests/RS/Win32/replay.py` で、個別実行と一括実行の内訳を区別する[照合処理](../../Scripts/benchmark-rs-win2000)を検査できます。これは `Scripts/test-rs-suite --full` に含まれます。`Scripts/check-rs-win2000-samples` は[公表した216組の記録と表](windows2000.md#windowsでの測定結果)を照合します。
+手元にWindowsがなくても、`python3 Tests/RS/Win32/replay.py` で、追加CPUの個別実行・一括実行やCPUごとの停止命令の回数を比較する[照合処理](../../Scripts/benchmark-rs-win2000)を検査できます。これは `Scripts/test-rs-suite --full` に含まれます。`Scripts/check-rs-win2000-samples` は[公表した216組の記録と表](windows2000.md#windowsでの測定結果)を照合します。
 
 以下の追加試験にはお手持ちのWindowsを使います。
 
 - 日本語版のCDから[自動検出とF5の選択](windows2000.md#cdだけを使った再試験)を15通り試します。既存の仮想HDDを使わず、使用許諾画面で止まります。
 - インストール済みの検証用HDIは、シャットダウン後に[HALとカーネルの照合](windows2000.md#インストール先の確認)ができます。[SP4とKB891861 v2](windows2000.md#service-pack-4と更新プログラム-ロールアップ-1)の場合はそれぞれの更新ファイルを指定します。
 - [Win32プログラム](windows2000.md#windows上でcpuと浮動小数点を確認する)で、Windowsが認識したCPU数と、CPUごとのx87の設定、計算結果、[スレッド切り替え時のレジスタ](windows2000.md#同じcpu上で2つのスレッドを切り替える)を検査します。[ゲスト内の計算の計測](windows2000.md#ゲスト内の計算だけをmacで計時する)には、起動ごとに停止済みHDIの複製を使います。
+- [停止命令の計測](windows2000.md#停止命令を直接数える)を追加するには `--idle-frames` に待機区間のフレーム数を指定します。CPU Labでカウンタが動くことを確かめてから、デスクトップ待機中と計算中で `HLT` の回数を分けて記録します。
 
 ## 公開版と直接比較する
 

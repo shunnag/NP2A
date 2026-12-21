@@ -21,7 +21,7 @@ W, B = SETUP["W"], SETUP["B"]
 HARNESS = ROOT / "Tests/RS/Win32"
 
 
-def build_cpu(tmp, previous, candidate=None):
+def build_cpu(tmp, previous, candidate=None, *, observe_halt=False):
     if previous:
         project, manifest = W["previous_project"](tmp)
     else:
@@ -56,6 +56,17 @@ def build_cpu(tmp, previous, candidate=None):
     if body.count(before) != 1 or project not in src.resolve().parents:
         raise SystemExit("Review the AP batch counter placement")
     src.write_text(body.replace(before, after))
+
+    if observe_halt:
+        # Count the instruction only after the BIOS hook and privilege check.
+        # Polling cpu_stat.hlt at scheduling boundaries misses short sleeps.
+        src = project / "Sources/NP2Core/patched/i386c/ia32/instructions/system_inst.c"
+        mark = b"CPU_STAT_HLT = 1;"
+        body = src.read_bytes()
+        if body.count(mark) != 1 or project not in src.resolve().parents:
+            raise SystemExit("Review the HLT probe placement")
+        hook = b" { extern void rs_test_win32_halt(void); rs_test_win32_halt(); }"
+        src.write_bytes(body.replace(mark, mark + hook))
     return B["build_probe"](project, manifest, harness=HARNESS)
 
 
@@ -69,7 +80,20 @@ def floppy(tmp):
     return image
 
 
-def check_replay(output, repeat, first, same_cpu=None):
+def halt_records(output, repeat, idle_frames, cpus):
+    lines = [line for line in output.splitlines() if line.startswith("HLT ")]
+    expected = ["idle"] + ["RSSMP", "RSX87"] * repeat if idle_frames else []
+    if len(lines) != len(expected):
+        raise SystemExit("Incomplete HLT observations")
+    counts = ",".join([r"[0-9]+"] * cpus)
+    for label, line in zip(expected, lines):
+        frames = f" frames={idle_frames}" if label == "idle" else ""
+        if not re.fullmatch(rf"HLT {label}{frames} counts={counts}", line):
+            raise SystemExit("Invalid HLT observation")
+    return lines
+
+
+def check_replay(output, repeat, first, same_cpu=None, *, halts=()):
     """Compare the total across builds and both dispatch counts within each build."""
     trial = ("Windows 2000 build ", "SMP x87 OK ", "OK 52539821 ")
     expected = ("Booted ",) + trial * repeat + ("Context OK ",)
@@ -86,9 +110,9 @@ def check_replay(output, repeat, first, same_cpu=None):
             exact[i] = line.rsplit(" host_ns=", 1)[0]
             total = sum(map(int, match.groups()))
             rows[i] = re.sub(r"ap_slices=\d+ ap_batched=\d+", f"ap_total={total}", exact[i])
-    compare_records(first, rows)
+    compare_records(first, [*rows, *halts])
     if same_cpu is not None:
-        compare_records(same_cpu, exact)
+        compare_records(same_cpu, [*exact, *halts])
 
 
 def compare_records(first, rows):
@@ -101,40 +125,64 @@ def compare_records(first, rows):
         raise SystemExit("Guest replay length differs")
 
 
-def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
+def run_guest(tmp, binary, fd, args, *, lab_window=0):
     with tempfile.TemporaryDirectory(dir=tmp) as folder:
         vm = Path(folder)
         board = args.cpus > 1 or args.apic
         settings = SETUP["SETTINGS"].replace("ExMemory=64", f"ExMemory={args.memory}")
         (vm / "np2a.ini").write_text(settings + "SYSIOMSK=ff00\n" + ("rs_apic=true\n" if board else ""))
-        shutil.copyfile(args.hdi, vm / "system.hdi")
+        if lab_window:
+            boot, repeat, expected, idle = 1100, "lab", args.cpus, lab_window
+        else:
+            shutil.copyfile(args.hdi, vm / "system.hdi")
+            boot, repeat, expected, idle = args.boot_frames, args.repeat, args.expected, args.idle_frames
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("NP2A_TEST_", "NP2A_RS_"))}
         env.update(NP2A_RS_ENGINE="portable" if args.portable else "auto", NP2A_RS_STATS="1")
         if args.serial:
             env["NP2A_RS_SMP"] = "serial"
-        result = subprocess.run([binary, vm, fd, str(args.cpus), str(args.boot_frames),
-                                 str(args.repeat), str(args.expected), str(int(board))],
-                                cwd=vm, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, timeout=3600)
-        print(result.stdout.rstrip(), flush=True)
-        reported = re.findall(r"^Windows 2000 build 2195 SP(\d+)$", result.stdout, re.M)
-        if args.expect_sp is not None and any(int(sp) != args.expect_sp for sp in reported):
-            raise SystemExit("Unexpected Windows service pack")
-        times = {name: [int(n) for n in re.findall(rf"^{marker} .* groups=512 .*?host_ns=(\d+)$",
-                                                   result.stdout, re.M)]
-                 for name, marker in (("RSSMP", "SMP x87 OK"), ("RSX87", "OK 52539821"))}
-        if (result.returncode or len(reported) != args.repeat or len(set(reported)) != 1 or
-                any(len(t) != args.repeat for t in times.values()) or
-                result.stdout.count("Context OK ") != 1 or
-                f" JIT={int(not args.portable)}" not in result.stdout):
-            raise SystemExit("Check the desktop, PC-98 configuration and --boot-frames.\n" +
-                             result.stderr[-1000:])
-        if (args.serial or args.portable) and re.search(r" ap_batched=[1-9]", result.stdout):
-            raise SystemExit("Unexpected AP batch in serial execution")
-        if replay is not None:
-            check_replay(result.stdout, args.repeat, replay, same_cpu)
-        return int(reported[0]), times
+        return subprocess.run([binary, vm, fd, str(args.cpus), str(boot), str(repeat), str(expected),
+                               str(int(board)), str(idle)], cwd=vm, env=env, capture_output=True,
+                              text=True, timeout=3600)
+
+
+def check_halt_probe(tmp, binaries, args):
+    """CPU Lab executes HLT once per CPU and stays parked. No Windows disk is opened."""
+    lab = runpy.run_path(str(ROOT / "Scripts/test-rs-lab"))
+    fd = tmp / "lab.hdm"
+    fd.write_bytes(lab["build"](tmp, x87=True)[0])
+    fd.chmod(0o400)
+    for binary in binaries:
+        for frames, hits in ((1100, "1"), (40, "0")):
+            result = run_guest(tmp, binary, fd, args, lab_window=frames)
+            counts = halt_records(result.stdout, 0, frames, args.cpus)
+            expected = ",".join([hits] * args.cpus)
+            if result.returncode or counts != [f"HLT idle frames={frames} counts={expected}"]:
+                raise SystemExit("CPU Lab HLT control failed. Check the probe before measuring Windows.")
+    print("CPU Lab: one HLT per CPU, no repeat while parked", flush=True)
+
+
+def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
+    result = run_guest(tmp, binary, fd, args)
+    print(result.stdout.rstrip(), flush=True)
+    reported = re.findall(r"^Windows 2000 build 2195 SP(\d+)$", result.stdout, re.M)
+    if args.expect_sp is not None and any(int(sp) != args.expect_sp for sp in reported):
+        raise SystemExit("Unexpected Windows service pack")
+    times = {name: [int(n) for n in re.findall(rf"^{marker} .* groups=512 .*?host_ns=(\d+)$",
+                                               result.stdout, re.M)]
+             for name, marker in (("RSSMP", "SMP x87 OK"), ("RSX87", "OK 52539821"))}
+    if (result.returncode or len(reported) != args.repeat or len(set(reported)) != 1 or
+            any(len(t) != args.repeat for t in times.values()) or
+            result.stdout.count("Context OK ") != 1 or
+            f" JIT={int(not args.portable)}" not in result.stdout):
+        raise SystemExit("Check the desktop, PC-98 configuration and --boot-frames.\n" +
+                         result.stderr[-1000:])
+    if (args.serial or args.portable) and re.search(r" ap_batched=[1-9]", result.stdout):
+        raise SystemExit("Unexpected AP batch in serial execution")
+    halts = halt_records(result.stdout, args.repeat, args.idle_frames, args.cpus)
+    if replay is not None:
+        check_replay(result.stdout, args.repeat, replay, same_cpu, halts=halts)
+    return int(reported[0]), times
 
 
 def main():
@@ -150,6 +198,8 @@ def main():
     p.add_argument("--expected", type=int, choices=(1, 2, 4, 8), help="CPUs usable by Windows (default: --cpus)")
     p.add_argument("--memory", type=int, default=64, choices=(64, 128, 256), help="extended memory (MiB)")
     p.add_argument("--boot-frames", type=int, default=45000)
+    p.add_argument("--idle-frames", type=int, default=0, metavar="N",
+                   help="count HLT per CPU over the final N boot frames and each timed interval")
     p.add_argument("--expect-sp", type=int, choices=range(5), help="verify GetVersionExA (0 for the original CD)")
     p.add_argument("--repeat", type=int, default=3, help="pairs of RSSMP and RSX87 launches per boot")
     p.add_argument("--verify-replay", action="store_true",
@@ -165,6 +215,8 @@ def main():
         p.error("pass an installed test HDI")
     if not 1 <= args.repeat <= 20 or args.expected > args.cpus or not 1 <= args.boot_frames <= 300000:
         p.error("check the processor count, 1..20 repeats and 1..300000 boot frames")
+    if not 0 <= args.idle_frames <= args.boot_frames:
+        p.error("--idle-frames must be between 0 and --boot-frames")
     if args.verify_replay and not (args.previous or args.previous_first or args.balanced):
         p.error("--verify-replay requires --previous, --previous-first or --balanced")
     os.umask(0o077)
@@ -175,7 +227,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as directory:
         tmp = Path(directory).resolve()
         disk = floppy(tmp)
-        cpus = {old: build_cpu(tmp, old, args.candidate) for old in order}
+        cpus = {old: build_cpu(tmp, old, args.candidate, observe_halt=bool(args.idle_frames))
+                for old in order}
+        if args.idle_frames:
+            check_halt_probe(tmp, cpus.values(), args)
         names = {True: W["PREVIOUS"][:7], False: args.candidate or "current"}
         samples = {name: {old: [] for old in order} for name in ("RSSMP", "RSX87")}
         versions = set()
