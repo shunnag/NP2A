@@ -255,7 +255,7 @@ void MEMCALL memp_mmio_map_reset(void)
 // 複雑な判定は止めて少しでも怪しければNULLを返す
 UINT8 * MEMCALL memp_get_direct_host_page(UINT32 address)
 {
-	if (address < I286_MEMWRITEMAX && address + CPU_PAGE_SIZE < I286_MEMWRITEMAX) { 
+	if (address <= I286_MEMWRITEMAX - CPU_PAGE_SIZE) {
 		return mem + address; // I286_MEMWRITEMAX未満は安全。I286_MEMREADMAXよりI286_MEMWRITEMAXの方が小さいので小さい方で判定
 	}
 	address &= CPU_ADRSMASK;
@@ -505,10 +505,7 @@ static const VACCTBL vacctbl[0x10] = {
 /* A REP access must not bypass an auxiliary display, a bank switch
  * or an unused plane. Confirm the actual dispatch table, not just the
  * mode bits. The caller never spans a 32 KiB window. */
-BOOL MEMCALL memp_rep_window(UINT32 addr, BOOL write) {
-	UINT bank = addr >> 15;
-	const VACCTBL *v = vacctbl + (vramop.operate & 15);
-
+static BOOL rep_low_map(void) {
 #if defined(SUPPORT_WAB_GA1280A) || defined(SUPPORT_IA32_HAXM) || defined(SUPPORT_TEXTHOOK)
 	return FALSE;
 #endif
@@ -524,9 +521,24 @@ BOOL MEMCALL memp_rep_window(UINT32 addr, BOOL write) {
 		return FALSE;
 	}
 #endif
-	if ((CPU_ADRSMASK & 0xfffff) != 0xfffff) {
-		return FALSE;
-	}
+	return (CPU_ADRSMASK & 0xfffff) == 0xfffff;
+}
+
+#if defined(NP2A_EGC_FILL)
+BOOL MEMCALL memp_rep_egc(UINT32 addr) {
+	UINT bank = addr >> 15;
+	if ((bank < (VRAM_B >> 15) || bank > (VRAM_G >> 15)) &&
+	    bank != (VRAM_E >> 15)) return FALSE;
+	return rep_low_map() && memfn0.wr8[bank] == memegc_wr8 &&
+	       memfn0.wr16[bank] == memegc_wr16 && memfn0.wr32[bank] == memegc_wr32;
+}
+#endif
+
+BOOL MEMCALL memp_rep_window(UINT32 addr, BOOL write) {
+	UINT bank = addr >> 15;
+	const VACCTBL *v = vacctbl + (vramop.operate & 15);
+
+	if (!rep_low_map()) return FALSE;
 	if (bank == (0xa0000 >> 15)) {
 		return write && memfn0.wr8[bank] == memtram_wr8 &&
 		       memfn0.wr16[bank] == memtram_wr16 &&

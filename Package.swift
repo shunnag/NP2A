@@ -806,6 +806,8 @@ let coreDefines: [String] = [
 // BEGIN NP2A-IA32-DEFINES
 let ia32Defines: [String] = [
     "CPUCORE_IA32",
+    "NP2A_EGC_FILL",
+    "NP2A_REP_PAGES",
     "IA32_PAGING_EACHSIZE",
     "IA32_REBOOT_ON_PANIC",
     "SUPPORT_CRT31KHZ",

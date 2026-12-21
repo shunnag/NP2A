@@ -62,12 +62,14 @@
 | [0055](0055-ia32-bounds-frame.patch) | BOUNDの符号付き比較とENTERの16ビットフレーム参照を修正 | Fix signed bounds and 16-bit stack frame chains |
 | [0060](0060-hrt-resume.patch) | 高分解能タイマーの次の発火時刻と分周位相を復元 | Preserve the high-resolution timer deadline and divider phases |
 | [0067](0067-deterministic-ia32-registers.patch) | x87の80ビット転送と実モードのセグメント記述子で保存される未使用領域を初期化 | Initialize spare bytes in x87 register transfers and real-mode descriptors. |
+| [0068](0068-perf-ia32-conventional-page.patch) | テキストVRAM直前の通常RAMページを直接アクセスの対象に追加 | Allow the last whole RAM page up to 9FFFFh in the direct mapping |
 | [0070](0070-device-clock-products.patch) | シリアル・MIDI・TSC のクロック換算を64ビット化 | Widen clock products in serial, MIDI and TSC conversion |
 | [0071](0071-audio-clock-precision.patch) | 音声とBEEPのクロック比を丸めずに変換 | Preserve sample ratios and 16.16 speaker intervals |
 | [0072](0072-long-device-waits.patch) | 倍速動作時もディスク交換とFDCの待ち時間を維持 | Carry long device deadlines across board clock wraps |
 | [0073](0073-effective-multiplier.patch) | クロック折り返しを防ぎ、ゲストによる倍率変更を補正 | Bound board Hz and retain the full multiplier across guest switches |
 | [0074](0074-mxcsr-task-switch.patch) | プロセス切り替え時のMXCSRの例外と復元 | Restore lazy SIMD ownership before MXCSR memory access |
 | [0077](0077-simd-fault.patch) | SIMD浮動小数点例外（#XM）の再試行と割り込みフレーム | Deliver #XM without an error code at the faulting EIP. |
+| [0078](0078-perf-egc-fill.patch) | IA-32のEGCでシフトが1ワードごとに初期状態に戻る連続書き込みをまとめる。通常のラッチと画面待ちを保持（NP2A_EGC_FILL） | Batch fixed-point EGC fills while preserving latches, dirty bits, masks and waits |
 | [0080](0080-ia32-ide-work-byte.patch) | 物理0457hのIDE用バイト書き込み規則をTLBヒット時と別名マッピングでも維持 | Preserve the IDE byte rule on cached writes and aliases of physical page zero |
 | [0083](0083-ia32-sse42-text.patch) | SSE4.2の4種類の文字列比較で有効長、最上位の位置、XMM0への出力、フラグを修正 | Compare packed strings with correct lengths, index, mask and flags |
 | [0084](0084-ia32-live-task-maps.patch) | タスクを切り替えずにI/O許可表の位置を変更した場合も、現在のTSSに従ってポートとV86割り込みを処理 | Read the current TSS offsets for port access and V86 interrupts |
@@ -81,6 +83,7 @@
 | [0094](0094-ia32-palignr.patch) | PALIGNRでMMX／XMMの元の値を連結し、指定バイト数だけ右シフト | Select a byte window from the original MMX or XMM operands and zero-pad large PALIGNR counts |
 | [0095](0095-ia32-single-step.patch) | 命令開始時のTFでシングルステップを判定し、割り込み許可と繰り返し命令を区別 | Sample TF before dispatch and deliver one step per REP element |
 | [0098](0098-ia32-halt.patch) | HLTの前置バイトとデバッグ例外を考慮し、割り込みまで停止状態を維持 | Keep halted CPUs asleep and resume after the complete HLT instruction |
+| [0099](0099-perf-ia32-rep-pages.patch) | 連続している通常RAMに限って、REP転送を4 KiB境界の先までまとめる（NP2A_REP_PAGES） | Join pre-validated RAM pages during forward IA-32 MOVS and STOS |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

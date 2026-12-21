@@ -1,0 +1,24 @@
+Subject: ia32: admit the last complete page below text RAM
+Upstream-Status: candidate
+
+What: Use an inclusive last starting address for a complete 4 KiB
+page in conventional RAM. The first text cell and any access that
+crosses a page boundary still use the ordinary memory path.
+
+Why: The page from 9F000h to 9FFFFh ends just before A0000h. Excluding
+it sent a kernel stack to the slow path nearly two million times during
+an eight-CPU Linux/98 startup. All borrowers already check their spans.
+
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -271,9 +271,9 @@
+ // ページング時にメモリ直接アクセス可能かどうか調べて可能ならポインタを返す。不可ならNULLを返す。
+ // 複雑な判定は止めて少しでも怪しければNULLを返す
+ UINT8 * MEMCALL memp_get_direct_host_page(UINT32 address)
+ {
+-	if (address < I286_MEMWRITEMAX && address + CPU_PAGE_SIZE < I286_MEMWRITEMAX) { 
++	if (address <= I286_MEMWRITEMAX - CPU_PAGE_SIZE) {
+ 		return mem + address; // I286_MEMWRITEMAX未満は安全。I286_MEMREADMAXよりI286_MEMWRITEMAXの方が小さいので小さい方で判定
+ 	}
+ 	address &= CPU_ADRSMASK;
+ 	address &= 0xfffff000UL;
