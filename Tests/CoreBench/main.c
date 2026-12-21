@@ -103,6 +103,18 @@ int main(int argc, char **argv)
 	config.deterministic = true;
 	CHECK(api->initialize(&config));
 	api->set_save_on_terminate(false);
+	const char *cpu = getenv("NP2A_TEST_CPU");
+	if (ia32 && cpu) {
+		size_t i = 0;
+		while (i < api->cpu_preset_count() && strcmp(cpu, api->cpu_preset_name(i))) ++i;
+		if (i == api->cpu_preset_count()) {
+			fprintf(stderr, "Unknown test CPU %s\n", cpu);
+			return 1;
+		}
+		CHECK(api->cpu_preset_apply(i));
+		api->reset();
+		if (api->cpu_preset_current() != (int)i) return 1;
+	}
 	const char *engine = getenv("NP2A_TEST_SYNTH");
 	if (engine) {
 		char value[16];

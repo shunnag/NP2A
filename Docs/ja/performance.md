@@ -4,6 +4,11 @@
 
 NP2Aはゲストのクロックと画面の更新周期を維持しながら、同じ処理を終えるまでにMacが費やす時間を減らします。通常のビルドにはパッチ適用済みのソースが含まれています。設定の変更は不要です。
 
+## ビルド13以降の修正
+
+- PC-9821で起動時にCPUをリセットすると、経過時間を読む命令 `RDTSC` が64ビットの上限付近からゼロに戻ることがありました。[0104](../../Patches/NP2kai/0104-ia32-reset-tsc.patch) は、次のイベントまで先に加算していた時間をリセット直後に戻します。
+- [0100](../../Patches/NP2kai/0100-ia32-x87-zero.patch) は、x87のゼロの加減算などで64ビットの値を64ビット分シフトしていた箇所を修正します。ゼロの符号と演算前の例外フラグを保持します。
+
 ## ビルド13での変更
 
 [NP2A-RSで個別に検証した19組](https://github.com/shunnag/NP2A/blob/161632b024ffb253cd2829fa0a4a3962478d448c/Docs/RS/port.md)を従来のコアに適用しました。うち3件が高速化です。通常RAMの末尾ページへのアクセス（0068）、EGCで同じ値を書き続ける塗りつぶし（0078）、複数ページをまたぐREP MOVS・STOS（0099）が対象です。後の2件はラッチの動きや物理アドレスの連続性などを確認できる場合にまとめて処理します。RSコア、JIT、複数CPUは実験用ブランチに残しています。
@@ -179,6 +184,7 @@ swift test --sanitize thread --filter RendererTests
 ```sh
 Scripts/test-core-clocks
 Scripts/test-core-pcmp
+Scripts/test-core-x87
 Scripts/benchmark-core --repeat 0 --stress 12800
 Scripts/benchmark-core --baseline-through 47 --repeat 0 --stress 12800 --video-waits --rate 96000
 Scripts/benchmark-core --core v30 --case mixed --case irq --repeat 3
@@ -192,7 +198,9 @@ Scripts/benchmark-core --asan --video-waits --multiplier 16 --rate 96000 --stres
 [比較スクリプト](../../Scripts/benchmark-core)は適用済みソースを確認し、一時ディレクトリにRelease版を2組作ります。基準版ではファイル名に `-perf-` を含むパッチだけを外してソースを再生成します。両方に[0011のV30修正](../../Patches/NP2kai/0011-i286-preserve-v30-on-reset.patch)と[0025の連続シングルステップ修正](../../Patches/NP2kai/0025-i286-single-step.patch)を適用し、同じCPU同士で比べます。実行中のアプリとユーザー設定には触れません。元のNP2kaiに高速化だけを適用するには、[単独パッチの書き出し手順](../../Patches/NP2kai/README.md#上流に適用する--standalone-patch)を参照してください。
 
 - `--baseline-through 47` でビルド13の高速化3件だけを比較します。`37` なら0037より後の13件、省略時は全27件です。以前の性能表の10件だけを比較する場合は、ビルド12のタグで `--baseline-through 37` を使います。
-- `Scripts/test-core-clocks` は基準クロック2種類、倍率25通り、音声レート6種類で、音声・MIDI・シリアルと長い待ち時間を検査します。`Scripts/test-core-pcmp` はSSE4.2の文字列比較を検査します。Rosettaがある場合は `--rosetta` でx86_64版も実行できます。
+- `Scripts/test-core-clocks` は基準クロック2種類、倍率25通り、音声レート6種類で、音声・MIDI・シリアルと長い待ち時間を検査します。テスト用の起動ディスクで、CPUリセット直後の時刻と、I/Oポートのアドレス設定によるリセットの違いも確認します。
+- `Scripts/test-core-pcmp` はSSE4.2の文字列比較を検査します。Rosettaがある場合は `--rosetta` でx86_64版も実行できます。
+- `Scripts/test-core-x87` はASanとUBSanを有効にし、3種類の精度と4種類の丸め方でゼロの正規化を検査します。
 - `--repeat 0` は一致の検査だけを実行します。手動CIでは `--stress 12800` を併用します。`--asan` は両方をAddressSanitizer付きでビルドし、計時を省きます。
 - `--core` と `--case` は複数回指定できます。`pc9821` はIA-32、`pc9801` は80286、`v30` はV30です。`pm-` は保護モード、`pg-` はページング有効です。`--stress 0` で内部関数の無作為試験を省けます。
 - `--show-samples` を付けると、中央値の右に各回の所要時間（ミリ秒）が `基準版/高速化版` の順で表示されます。SDL3版でも利用できます。

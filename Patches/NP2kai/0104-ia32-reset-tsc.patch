@@ -1,0 +1,25 @@
+Subject: ia32: keep the active time slice when resetting the TSC
+Upstream-Status: candidate
+
+What: After CPU_SHUT, restore exactly the ticks already charged for
+this iteration of pccore_exec. Reuse baseclk so that the adjustment
+at the end of the slice still cancels the original charge, even if
+a device has shortened the slice. Leave power-on reset alone.
+
+Why: CPU_SHUT clears the MSR, but the event clocks continue to run.
+RDTSC subtracts the remaining time from zero and a PC-98 boot sector
+can observe the counter wrap from near UINT64_MAX shortly after boot.
+
+--- a/pccore.c
++++ b/pccore.c
+@@ -1962,6 +1962,10 @@
+       }
+ #endif
+       CPU_SHUT();
++#if defined(USE_TSC)
++      /* CPU_SHUT cleared the MSR. Restore this slice's outstanding credit. */
++      CPU_MSR_TSC = baseclk;
++#endif
+     }
+ #if defined(SUPPORT_IA32_HAXM)
+     if (np2hax.enable) {

@@ -4,6 +4,11 @@
 
 NP2A reduces the time the Mac needs to perform the same work while preserving the guest clock and display refresh schedule. Normal builds include the patched sources. No settings changes are needed.
 
+## Fixes since build 13
+
+- During PC-9821 startup, `RDTSC` could wrap from near the 64-bit limit to zero. [0104](../../Patches/NP2kai/0104-ia32-reset-tsc.patch) restores the time already charged through the next event when the CPU resets.
+- [0100](../../Patches/NP2kai/0100-ia32-x87-zero.patch) prevents a shift by 64 on a 64-bit value during x87 normalization. This includes additions and subtractions of signed zeros. The sign and existing exception flags are preserved.
+
 ## Changes in build 13
 
 The standard cores use [19 groups of changes tested separately in NP2A-RS](https://github.com/shunnag/NP2A/blob/161632b024ffb253cd2829fa0a4a3962478d448c/Docs/RS/port.md). Three improve performance. They cover accesses to the last page of conventional RAM (0068), repeated EGC fills (0078) and REP MOVS and STOS across pages (0099). The latter two check the latch behaviour or physical memory layout before batching writes. The RS processor, JIT and multiprocessing remain on the experimental branch.
@@ -179,6 +184,7 @@ On a Mac with the submodules checked out, run the following commands from the re
 ```sh
 Scripts/test-core-clocks
 Scripts/test-core-pcmp
+Scripts/test-core-x87
 Scripts/benchmark-core --repeat 0 --stress 12800
 Scripts/benchmark-core --baseline-through 47 --repeat 0 --stress 12800 --video-waits --rate 96000
 Scripts/benchmark-core --core v30 --case mixed --case irq --repeat 3
@@ -192,7 +198,9 @@ Scripts/benchmark-core --asan --video-waits --multiplier 16 --rate 96000 --stres
 [The script](../../Scripts/benchmark-core) checks the patched sources and creates two Release builds in temporary directories. It regenerates the reference sources with only the patches named `-perf-` removed. Both builds include [the V30 fix in 0011](../../Patches/NP2kai/0011-i286-preserve-v30-on-reset.patch) and [the repeated single-step fix in 0025](../../Patches/NP2kai/0025-i286-single-step.patch). Each pair runs the same CPU. The installed app and user settings are left alone. See [exporting a standalone patch](../../Patches/NP2kai/README.md#上流に適用する--standalone-patch) to apply just the optimisations to an upstream NP2kai checkout.
 
 - `--baseline-through 47` isolates the three optimisations added in build 13. Use `37` for the thirteen after 0037, or omit it for all 27. To reproduce the ten-patch comparison in the earlier tables, use `--baseline-through 37` at the build 12 tag.
-- `Scripts/test-core-clocks` checks audio, MIDI, serial timing and long waits with two base clocks, 25 multipliers and six audio rates. `Scripts/test-core-pcmp` checks SSE4.2 string comparisons. Add `--rosetta` to run the x86_64 tests as well on a Mac with Rosetta.
+- `Scripts/test-core-clocks` checks audio, MIDI, serial timing and long waits with two base clocks, 25 multipliers and six audio rates. Synthetic disks check the timestamp immediately after reset and which I/O addresses can reset the CPU.
+- `Scripts/test-core-pcmp` checks SSE4.2 string comparisons. Add `--rosetta` to run the x86_64 tests as well on a Mac with Rosetta.
+- `Scripts/test-core-x87` checks zero normalization with ASan and UBSan at three precisions and in all four rounding modes.
 - `--repeat 0` runs only the consistency checks. Manual CI combines this with `--stress 12800`. `--asan` builds both versions with AddressSanitizer and skips timing.
 - Repeat `--core` and `--case` to select multiple targets or tests. `pc9821` runs IA-32, `pc9801` runs the 80286 and `v30` runs the V30. The `pm-` cases use protected mode, and `pg-` also enables paging. Use `--stress 0` to skip the randomised internal tests.
 - `--show-samples` appends each pair of elapsed times in milliseconds in `before/after` order. The SDL3 comparison supports the same option.

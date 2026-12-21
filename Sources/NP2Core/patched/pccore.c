@@ -1962,6 +1962,10 @@ void pccore_exec(BOOL draw) {
       }
 #endif
       CPU_SHUT();
+#if defined(USE_TSC)
+      /* CPU_SHUT cleared the MSR. Restore this slice's outstanding credit. */
+      CPU_MSR_TSC = baseclk;
+#endif
     }
 #if defined(SUPPORT_IA32_HAXM)
     if (np2hax.enable) {
