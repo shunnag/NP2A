@@ -98,7 +98,7 @@ Scripts/test-rs-win2000 --iso "$ISO" --cpus 2 \
 | 2 CPU、0102適用前 | HAL98TMR.DLL | NTOSKRNL.EX_ |
 | 2 CPU、0102適用後 | HAL98MP.DLL（107,872バイト） | NTKRNLMP.EX_（展開後1,611,712バイト） |
 
-同じ版で確かめるには、停止済みのテスト用HDIと元のCDを用意します。次の[照合ツール](../../Tests/RS/Win2000/hal.py)は先頭パーティションがNTFSで、`WINNT`にインストールした場合に使えます。一時領域にパーティションの容量と同じだけの空きが必要です。`--expect` は省略可能です。更新を適用してファイルの内容が変わった環境は識別できません。
+同じ版で確かめるには、停止済みのテスト用HDIと元のCDを用意します。次の[照合ツール](../../Tests/RS/Win2000/hal.py)は先頭パーティションがNTFSで、`WINNT`にインストールした場合に使えます。一時領域にパーティションの容量と同じだけの空きが必要です。`--expect` は省略可能です。`--iso` は初期版の照合用です。更新後は[対応するパッケージ](#service-pack-4と更新プログラム-ロールアップ-1)と照合してください。
 
 ```sh
 python3 Tests/RS/Win2000/hal.py --iso "$ISO" --hdi /path/to/test.hdi --expect mps-mp
@@ -107,6 +107,45 @@ python3 Tests/RS/Win2000/hal.py --iso "$ISO" --hdi /path/to/test.hdi --expect mp
 起動セクタの `EB 52 00`を認識しない[7-ZipのNTFS判定](https://github.com/ip7z/7zip/blob/main/CPP/7zip/Archive/NtfsHandler.cpp#L105-L111)には、検査用に切り出したボリュームの先頭ジャンプ直後の1バイトを `90` にした一時入力を使いました。起動するディスク、OSファイル、CDはこの操作の対象外です。
 
 2 CPUで自動選択したディスクからWindowsを起動すると、追加CPUへの起動は1回、起動済みマスクは `0x03`（CPU 0と1）でした。セットアップ中の送信レジスタへの書き込み回数には自分自身への割り込みも含まれます。追加CPUの起動回数とは別に数えます。
+
+## Service Pack 4と更新プログラム ロールアップ 1
+
+日本語のPC-9800版Professionalで、初期版からService Pack 4（SP4）、[SP4用の更新プログラム ロールアップ 1](https://learn.microsoft.com/ja-jp/security-updates/securityadvisories/2005/891861)（KB891861、[2005年9月のv2](https://internet.watch.impress.co.jp/cda/news/2005/09/14/9132.html)のNEC98版）の順に適用します。アプリとリポジトリには更新ファイルを含めていません。
+
+### 使ったファイルの確認
+
+手元のファイルをMicrosoftの配信データと照合し、全バイトの一致を確認しました。SHA-256は同じファイルかを調べるための値です。ファイルの入手元や現在の署名の信頼性は別途確認してください。
+
+| 日本語版 | バイト数 | SHA-256 |
+| --- | ---: | --- |
+| SP4（`NEC98` を含むネットワークインストール用） | 136,766,896 | `ca03755cd266b885cfc964f7de5370a65c2726f3ff6165b3b11b25fd1f44b3b1` |
+| KB891861 v2（`nec98-jpn`） | 32,394,744 | `09cea1fa3d33932eecfb50d3a4ae3fa19d1031d810fa881df87814bc7308ad8a` |
+
+### 再試験するには
+
+停止済みの検証用HDIを複製します。新しい作業フォルダで、お手持ちの更新ファイルをデータCDにします。以下は `xorriso` を使う例です。
+
+```sh
+SP4="/path/to/w2ksp4_ja.exe"
+KB="/path/to/windows2000-kb891861-v2-nec98-jpn.exe"
+shasum -a 256 "$SP4" "$KB"
+xorriso -as mkisofs -quiet -V RS2KFIX -J -o fixes.iso -graft-points \
+  "SP4.EXE=$SP4" "KB891861.EXE=$KB"
+```
+
+Windows 2000は[サポートが終了](https://www.support.nec.co.jp/View.aspx?id=3010100061)しています。検証機はネットワークから切り離し、作成したCDを接続します。CDがDドライブの例です。
+
+1. `D:\SP4.EXE` を実行します。追加使用許諾を確認し、セットアップの案内に従って再起動します。
+2. CPUとx87の検査を実行し、Windowsをシャットダウンします。このディスクを `sp4.hdi` として保管します。
+3. その複製で `D:\KB891861.EXE` を実行します。追加使用許諾を確認し、再起動後にもう一度検査します。シャットダウンしたディスクを `rollup.hdi` とします。
+4. 次のコマンドで、更新プログラムから展開したファイルと、それぞれのディスクに実際に入ったファイルを照合します。
+
+```sh
+python3 Tests/RS/Win2000/hal.py --hdi sp4.hdi --sp4 "$SP4" --expect mps-mp
+python3 Tests/RS/Win2000/hal.py --hdi rollup.hdi --sp4 "$SP4" --rollup "$KB" --expect mps-mp
+```
+
+HALとカーネルはファイル名やバージョン番号だけで判定せず、内容が同じ組を特定します。KB891861 v2にはPC-9800用カーネルの更新があり、HALはSP4のファイルを参照します。Windowsが返すサービスパック番号だけでは両者を区別できません。
 
 ## Windows上でCPUと浮動小数点を確認する
 

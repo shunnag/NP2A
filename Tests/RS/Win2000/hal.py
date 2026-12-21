@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Match an installed PC-98 HAL and kernel against an original Windows 2000 disc.
+"""Match an installed PC-98 HAL and kernel against a Windows 2000 disc or updates.
 Read a powered-off HDI with WINNT on the first NTFS partition. Neither input is mounted.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
 import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -62,14 +63,18 @@ def volume(hdi, target):
                 remaining -= len(chunk)
 
 
-def compare(hdi, iso, work):
+def compare(hdi, source, work, *, sp4=False, rollup=None):
     seven = shutil.which("7zz") or shutil.which("7z")
     if not seven:
         raise SystemExit("Install 7-Zip (7zz or 7z)")
 
     def read(fmt, filename, *members):
-        with subprocess.Popen([seven, "x", "-t" + fmt, "-so", "-ssc-", filename, *members],
-                              stdout=subprocess.PIPE, stdin=subprocess.DEVNULL) as p:
+        # Allow 7-Zip to locate the embedded CAB in a self-extracting package.
+        args = [seven, "x", "-so", "-ssc-"]
+        if fmt:
+            args.append("-t" + fmt)
+        with subprocess.Popen([*args, filename, *members], stdout=subprocess.PIPE,
+                              stdin=subprocess.DEVNULL) as p:
             data = p.stdout.read(8 << 20)
             if len(data) == 8 << 20:
                 p.kill()
@@ -85,16 +90,27 @@ def compare(hdi, iso, work):
         sources = sorted({names[index] for names in TARGETS.values()})
         found = []
         for name in sources:
-            raw = read("iso", iso, "NEC98/" + name)
-            if name.endswith("_"):
+            # KB891861 v2 for PC-9800 replaces the kernel, not HAL98MP.
+            if rollup and index == 1:
+                raw = read(None, rollup, name.replace(".EX_", ".EXE"))
+            else:
+                raw = read(None if sp4 else "iso", source, "NEC98/" + name)
+            if name.endswith("_") and not (rollup and index == 1):
                 cab = work / (name + ".cab")
                 cab.write_bytes(raw)
                 raw = read("cab", cab)
             if raw == installed:
                 found.append(name)
         if not found:
-            raise SystemExit(f"{dest} differs from all disc candidates. Check the edition and service pack.")
-        print(f"{dest} ({len(installed)} bytes) matches {', '.join(found)}")
+            raise SystemExit(f"{dest} differs from every candidate. Check the edition and installed updates.")
+        # Version numbers are descriptive. Only exact byte matches count.
+        checked = work / dest
+        checked.write_bytes(installed)
+        info = subprocess.run([seven, "l", "-tPE", checked], stdout=subprocess.PIPE, check=True)
+        version = re.search(rb"^FileVersion:\s*([0-9.]+)", info.stdout, re.M)
+        details = f" v{version[1].decode()}" if version else ""
+        labels = [name.replace(".EX_", ".EXE") if rollup else name for name in found]
+        print(f"{dest}{details} ({len(installed)} bytes) matches {', '.join(labels)}")
         matches = {key for key in matches if TARGETS[key][index] in found}
     if len(matches) != 1:
         raise SystemExit("The two files do not identify a single setup target")
@@ -103,13 +119,20 @@ def compare(hdi, iso, work):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--iso", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--iso", type=Path, help="original PC-9800 installation CD")
+    source.add_argument("--sp4", type=Path, help="PC-9800 SP4 network installer EXE")
+    parser.add_argument("--rollup", type=Path, help="also use KB891861 v2 NEC98 for the kernel")
     parser.add_argument("--hdi", type=Path, required=True)
     parser.add_argument("--expect", choices=TARGETS)
     args = parser.parse_args()
+    if args.rollup and not args.sp4:
+        parser.error("--rollup needs --sp4 for the HAL")
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="np2a-rs-hal-") as work:
-        target = compare(args.hdi.expanduser().resolve(), args.iso.expanduser().resolve(), Path(work))
+        target = compare(args.hdi.expanduser().resolve(), (args.iso or args.sp4).expanduser().resolve(),
+                         Path(work), sp4=bool(args.sp4),
+                         rollup=args.rollup.expanduser().resolve() if args.rollup else None)
     print("Installed target", target)
     if args.expect and target != args.expect:
         raise SystemExit("Expected " + args.expect)
