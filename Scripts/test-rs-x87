@@ -1,0 +1,25 @@
+#!/bin/bash
+# NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+target=.build/rs-x87
+mkdir -p "$target"
+d=Vendor/NP2kai/i386c/ia32/instructions/fpu/softfloat3
+soft=("$d"/{softfloat_state,softfloat_raiseFlags,extF80_{add,sub,mul,div,sqrt},s_{addMags,subMags,roundPackTo}ExtF80}.c)
+soft+=("$d"/s_{approxRecip32_1,approxRecipSqrt32_1,approxRecipSqrt_1Ks,approxRecip_1Ks,propagateNaNExtF80UI}.c)
+soft+=("$d"/s_{add128,sub128,le128,mul64ByShifted32To128,mul64To128,shiftRightJam128,shiftRightJam64Extra,countLeadingZeros8}.c)
+patched=Sources/NP2Core/patched/i386c/ia32/instructions/fpu/softfloat3
+soft+=("$patched"/{s_normRoundPackToExtF80,s_normSubnormalExtF80Sig}.c)
+flags=(-std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-label -ISources/NP2Core/rs -IVendor/NP2kai)
+flags+=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+prog=test
+if [[ ${1:-} == --mpfr ]]; then
+    # Optional independent oracle, never linked into the emulator.
+    pkg-config --exists mpfr gmp || { echo "Expected MPFR and GMP (pkg-config)" >&2; exit 1; }
+    read -r -a extra <<<"$(pkg-config --cflags --libs mpfr gmp)"
+    flags+=(-DRS_TEST_MPFR "${extra[@]}")
+    prog=mpfr
+    shift
+fi
+xcrun clang "${flags[@]}" Tests/RS/x87.c "${soft[@]}" -o "$target/$prog"
+"$target/$prog" "$@"

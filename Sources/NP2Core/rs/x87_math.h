@@ -1,0 +1,153 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Binary80 arithmetic. Keep every result as a significand, exponent
+// and discarded bits until the one rounding required by the guest.
+#ifndef NP2A_X87_MATH_H
+#define NP2A_X87_MATH_H
+#include <i386c/ia32/instructions/fpu/softfloat3/softfloat.h>
+#include <i386c/ia32/instructions/fpu/softfloat3/internals.h>
+
+#define RS_F80_ONE (UINT64_C(1) << 63)
+
+// Only canonical finite normals have an explicit integer bit and a
+// nonzero, non-reserved exponent. This also excludes MMX payloads.
+static inline bool rs_f80_normal(sw_extFloat80_t a)
+{
+    return (unsigned)((a.signExp & 0x7fff) - 1) < 0x7ffe && (a.signif >> 63);
+}
+
+static inline sw_extFloat80_t rs_f80_pack(bool sign, int exp, uint64_t sig, uint64_t tail)
+{
+    // Preserve SoftFloat's boundary handling, directed modes and reduced
+    // precision. In the common mode round to nearest, ties to even.
+    if ((unsigned)(exp - 1) >= 0x7ffd || extF80_roundingPrecision != 80 ||
+        softfloat_roundingMode != softfloat_round_near_even)
+        return softfloat_roundPackToExtF80(sign, exp, sig, tail, extF80_roundingPrecision);
+    if (tail) {
+        softfloat_exceptionFlags |= softfloat_flag_inexact;
+        sig += tail > RS_F80_ONE || (tail == RS_F80_ONE && (sig & 1));
+        if (!sig) { sig = RS_F80_ONE; ++exp; }
+    }
+    return (sw_extFloat80_t){ .signif = sig, .signExp = (uint16_t)(exp | (sign << 15)) };
+}
+
+static inline sw_extFloat80_t rs_f80_add(sw_extFloat80_t a, sw_extFloat80_t b, bool sub)
+{
+    int ea = a.signExp & 0x7fff, eb = b.signExp & 0x7fff;
+    int delta = ea - eb;
+    if (!rs_f80_normal(a) || !rs_f80_normal(b) || delta < -63 || delta > 63)
+        return sub ? extF80_sub(a, b) : extF80_add(a, b);
+
+    bool sa = a.signExp >> 15, sb = (b.signExp >> 15) ^ sub;
+    if (!delta && sa == sb) {
+        // The two explicit integer bits guarantee a carry.
+        uint64_t sum = a.signif + b.signif;
+        return rs_f80_pack(sa, ea + 1, RS_F80_ONE | (sum >> 1), sum << 63);
+    }
+    bool swap = delta < 0 || (!delta && a.signif < b.signif);
+    bool sign = swap ? sb : sa;
+    int exp = swap ? eb : ea;
+    uint64_t large = swap ? b.signif : a.signif, small = swap ? a.signif : b.signif;
+    unsigned shift = swap ? -delta : delta;
+    // At most 63 places of alignment. Even a carry to the left
+    // leaves all discarded bits in the low word.
+    __uint128_t x = (__uint128_t)large << 64;
+    __uint128_t y = (__uint128_t)small << (64 - shift);
+    if (sa == sb) {
+        __uint128_t sum = x + y;
+        if (sum < x) {
+            sum = (sum >> 1) | ((__uint128_t)RS_F80_ONE << 64);
+            ++exp;
+        }
+        return rs_f80_pack(sign, exp, sum >> 64, (uint64_t)sum);
+    }
+    __uint128_t diff = x - y;
+    uint64_t high = diff >> 64;
+    // Exact cancellation includes the sign of zero. Keep it and
+    // cancellation beyond 63 bits with the reference implementation.
+    if (!high) return sub ? extF80_sub(a, b) : extF80_add(a, b);
+    unsigned zeros = __builtin_clzll(high);
+    diff <<= zeros;
+    return rs_f80_pack(sign, exp - (int)zeros, diff >> 64, (uint64_t)diff);
+}
+
+static inline sw_extFloat80_t rs_f80_mul(sw_extFloat80_t a, sw_extFloat80_t b)
+{
+    if (!rs_f80_normal(a) || !rs_f80_normal(b)) return extF80_mul(a, b);
+    __uint128_t p = (__uint128_t)a.signif * b.signif;
+    int carry = p >> 127;
+    int exp = (a.signExp & 0x7fff) + (b.signExp & 0x7fff) - 0x3fff + carry;
+    p <<= 1 - carry;
+    return rs_f80_pack((a.signExp ^ b.signExp) >> 15, exp, p >> 64, (uint64_t)p);
+}
+
+// Integer residual refinement. A reciprocal estimate gives about 31
+// bits. The next two products use successively smaller residuals. The
+// estimates only choose a candidate, never its rounding or exceptions.
+static inline sw_extFloat80_t rs_f80_div(sw_extFloat80_t a, sw_extFloat80_t b)
+{
+    if (!rs_f80_normal(a) || !rs_f80_normal(b)) return extF80_div(a, b);
+    uint64_t d = b.signif;
+    int small = a.signif < d;
+    int exp = (a.signExp & 0x7fff) - (b.signExp & 0x7fff) + 0x3fff - small;
+    __uint128_t num = (__uint128_t)a.signif << (63 + small);
+    // Round the divisor up to form a lower estimate of 2^95 / d.
+    uint64_t r = RS_F80_ONE / ((d >> 32) + 1);
+    uint64_t q = ((__uint128_t)a.signif * r) >> (32 - small);
+    __uint128_t rem = num - (__uint128_t)q * d;
+    // q, then both increments, are lower bounds (round down).
+    // Since r > (2^95/d) * (1 - 2^-30), rem starts below 2^99.
+    // Dropping 36 low places keeps the product small and advances
+    // by floor(rem * r / 2^95) to within one extra unit.
+    q += ((__uint128_t)(uint64_t)(rem >> 36) * r) >> 59;
+    rem = num - (__uint128_t)q * d;
+    // rem is now below 2^70. The final product fits in 64 bits.
+    q += ((uint64_t)(rem >> 60) * r) >> 35;
+    rem = num - (__uint128_t)q * d;
+    if (rem >= d) { ++q; rem -= d; }
+    // Certify q*d <= num < (q+1)*d before using the result.
+    if (rem >= d || !(q >> 63)) return extF80_div(a, b);
+    uint64_t tail = ((rem << 1) >= d ? RS_F80_ONE : 0) | (rem && (rem << 1) != d);
+    return rs_f80_pack((a.signExp ^ b.signExp) >> 15, exp, q, tail);
+}
+
+static inline sw_extFloat80_t rs_f80_sqrt(sw_extFloat80_t a)
+{
+    if (!rs_f80_normal(a) || a.signExp >> 15) return extF80_sqrt(a);
+#if !defined(__aarch64__) || !defined(__APPLE__)
+    return extF80_sqrt(a);
+#else
+    unsigned odd = a.signExp & 1;
+    __uint128_t num = (__uint128_t)a.signif << (64 - odd);
+    // Use only a positive, normalized binary64 in [1,4) as a seed.
+    // The only possible host exception is inexact. Respect an enabled
+    // trap by declining the estimate, and leave both FP registers intact.
+    uint64_t x = ((uint64_t)(1024 - odd) << 52) | ((a.signif << 1) >> 12);
+    uint64_t control, status, seed, inv;
+    __asm__ volatile("mrs %0, fpcr\ntbnz %0, #12, 1f\nmrs %1, fpsr\n"
+                     "fmov d0, %4\nfsqrt d1, d0\nfrsqrte d2, d0\n"
+                     "fmul d3, d0, d2\nfrsqrts d3, d3, d2\nfmul d2, d2, d3\n"
+                     "msr fpsr, %1\nfmov %2, d1\nfmov %3, d2\n1:"
+                     : "=&r"(control), "=&r"(status), "=&r"(seed), "=&r"(inv)
+                     : "r"(x) : "v0", "v1", "v2", "v3", "memory");
+    if (control & (1u << 12)) return extF80_sqrt(a);
+    // Leave two binary64 ulps of headroom for the rounding of the
+    // seed. The integer residual uses all 64 bits of the original input.
+    uint64_t q = (seed << 11) - 4096;
+    // Approximate 2^95 / q, hence the shift by 96 below for
+    // (num - q*q) / (2*q). The exact test also covers inv near 1.
+    uint64_t r = 0x80000000u | (uint32_t)(inv >> 21);
+    __uint128_t rem = num - (__uint128_t)q * q;
+    q += ((__uint128_t)(uint64_t)(rem >> 32) * r) >> 64;
+    rem = num - (__uint128_t)q * q;
+    if (rem > (__uint128_t)2 * q) {
+        rem -= (__uint128_t)2 * q + 1;
+        ++q;
+    }
+    // q^2 <= num < (q+1)^2. A midpoint would require a fractional
+    // radicand, so the discarded part exceeds 1/2 iff rem > q.
+    if (rem > (__uint128_t)2 * q || !(q >> 63)) return extF80_sqrt(a);
+    uint64_t tail = (rem > q ? RS_F80_ONE : 0) | (rem != 0);
+    return rs_f80_pack(false, (a.signExp + 0x3fff) >> 1, q, tail);
+#endif
+}
+#endif

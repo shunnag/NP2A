@@ -1,0 +1,223 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Differential binary80 arithmetic independent of the decoder and timer.
+#include "x87_math.h"
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#ifdef RS_TEST_MPFR
+#include <mpfr.h>
+#endif
+
+typedef sw_extFloat80_t F80;
+enum { ADD, SUB, MUL, DIV, SQRT };
+static uint64_t state = 0x9821, checked;
+static uint64_t next(void)
+{
+    state ^= state << 13;
+    state ^= state >> 7;
+    return state ^= state << 17;
+}
+
+static void match(const char *name, unsigned op, F80 a, F80 b,
+                  F80 x, unsigned flags, F80 ref, unsigned expected)
+{
+    if (x.signif == ref.signif && x.signExp == ref.signExp && flags == expected) return;
+    fprintf(stderr, "%s op=%c precision=%u mode=%u %04x:%016" PRIx64 " %04x:%016" PRIx64
+            " -> %04x:%016" PRIx64 " (%02x), expected %04x:%016" PRIx64 " (%02x)\n",
+            name, "+-*/S"[op], extF80_roundingPrecision, softfloat_roundingMode,
+            a.signExp, a.signif, b.signExp, b.signif, x.signExp, x.signif, flags,
+            ref.signExp, ref.signif, expected);
+    exit(1);
+}
+
+#ifdef RS_TEST_MPFR
+static mpfr_t lhs, rhs, dst;
+static mpfr_rnd_t rnd;
+static uint64_t independent;
+static void set(mpfr_t v, F80 x)
+{
+    mpfr_set_uj_2exp(v, x.signif, (x.signExp & 0x7fff) - 0x3fff - 63, MPFR_RNDN);
+    if (x.signExp & 0x8000) mpfr_neg(v, v, MPFR_RNDN);
+}
+
+// MPFR rounds directly to the requested significand length, with a
+// wider exponent range. Leave special values and gradual underflow to
+// the SoftFloat comparison, including sticky exception flags.
+static void oracle(unsigned op, F80 a, F80 b, F80 x, unsigned flags, unsigned initial)
+{
+    if (!rs_f80_normal(a) || (op == SQRT ? a.signExp >> 15 : !rs_f80_normal(b))) return;
+    int inexact;
+    switch (op) {
+    case ADD: inexact = mpfr_add(dst, lhs, rhs, rnd); break;
+    case SUB: inexact = mpfr_sub(dst, lhs, rhs, rnd); break;
+    case MUL: inexact = mpfr_mul(dst, lhs, rhs, rnd); break;
+    case DIV: inexact = mpfr_div(dst, lhs, rhs, rnd); break;
+    default: inexact = mpfr_sqrt(dst, lhs, rnd); break;
+    }
+    F80 ref = { .signExp = mpfr_signbit(dst) ? 0x8000 : 0 };
+    if (!mpfr_zero_p(dst)) {
+        int e = mpfr_get_exp(dst) - 1 + 0x3fff;
+        if (e < 1 || e >= 0x7fff) return;
+        ref.signExp |= e;
+        mpfr_abs(dst, dst, MPFR_RNDN);
+        if (mpfr_set_exp(dst, 64)) abort();
+        ref.signif = mpfr_get_uj(dst, MPFR_RNDN);
+    }
+    unsigned expected = initial | (inexact ? softfloat_flag_inexact : 0);
+    match("MPFR", op, a, b, x, flags, ref, expected);
+    ++independent;
+}
+#endif
+
+static void pair(F80 a, F80 b)
+{
+#ifdef RS_TEST_MPFR
+    set(lhs, a);
+    set(rhs, b);
+#endif
+    for (unsigned op = ADD; op <= SQRT; ++op) {
+        unsigned initial = (checked & 1) ? softfloat_flag_infinite : 0;
+        softfloat_exceptionFlags = initial;
+        F80 ref = op == ADD ? extF80_add(a, b) : op == SUB ? extF80_sub(a, b)
+                : op == MUL ? extF80_mul(a, b) : op == DIV ? extF80_div(a, b)
+                : extF80_sqrt(a);
+        unsigned expected = softfloat_exceptionFlags;
+        softfloat_exceptionFlags = initial;
+        F80 x = op <= SUB ? rs_f80_add(a, b, op == SUB) : op == MUL ? rs_f80_mul(a, b)
+              : op == DIV ? rs_f80_div(a, b) : rs_f80_sqrt(a);
+        match("SoftFloat", op, a, b, x, softfloat_exceptionFlags, ref, expected);
+#ifdef RS_TEST_MPFR
+        oracle(op, a, b, x, softfloat_exceptionFlags, initial);
+#endif
+        ++checked;
+    }
+}
+
+static void edges(void)
+{
+    static const uint16_t exps[] = { 0, 1, 2, 0x3ffe, 0x3fff, 0x4000, 0x7ffd, 0x7ffe, 0x7fff };
+    static const uint64_t bits[] = {
+        0, 1, RS_F80_ONE - 1, RS_F80_ONE, RS_F80_ONE + 1, RS_F80_ONE + 2,
+        RS_F80_ONE + 1024, RS_F80_ONE + (UINT64_C(1) << 39),
+        UINT64_C(0xc000000000000000), UINT64_MAX - 1, UINT64_MAX
+    };
+    for (unsigned i = 0; i < sizeof(exps)/sizeof(*exps); ++i)
+        for (unsigned j = 0; j < sizeof(bits)/sizeof(*bits); ++j)
+            for (unsigned k = 0; k < sizeof(bits)/sizeof(*bits); ++k) {
+                F80 a = {bits[j], exps[i]}, b = {bits[k], 0x3fff};
+                pair(a, b);
+                pair(b, a);
+                b.signExp = a.signExp | 0x8000;
+                pair(a, b);
+            }
+    // Neighbours of halfway points for all three precisions, including
+    // carry out, opposite signs and cancellation across a binade.
+    for (int d = 0; d <= 66; ++d)
+        for (int i = -3; i <= 3; ++i)
+            for (int j = -2; j <= 2; ++j) {
+                F80 a = {RS_F80_ONE + i, 0x3fff};
+                if (i < 0) { a.signif = (uint64_t)i; --a.signExp; }
+                F80 b = {RS_F80_ONE + j, 0x3fff - d};
+                if (j < 0) { b.signif = (uint64_t)j; --b.signExp; }
+                pair(a, b);
+                a.signExp |= 0x8000;
+                pair(b, a);
+            }
+}
+
+// Construct radicands on either side of sqrt rounding thresholds.
+// For precision 64 the exact midpoint squared is q*q + q + 1/4.
+// At reduced precision the midpoint itself fits in 64 bits.
+static void sqrt_boundaries(void)
+{
+    unsigned shift = extF80_roundingPrecision == 32 ? 40 : extF80_roundingPrecision == 64 ? 11 : 0;
+    uint64_t unit = UINT64_C(1) << shift;
+    for (unsigned i = 0; i < 4096; ++i) {
+        uint64_t q = (next() | RS_F80_ONE) & ~(unit - 1);
+        uint64_t mid = q + (unit >> 1);
+        __uint128_t square = (__uint128_t)mid * mid + (shift ? 0 : q);
+        unsigned large = square >> 127;
+        F80 a = {square >> (63 + large), 0x3fff + large};
+        F80 b = {q, 0x3fff};
+        pair(a, b);
+        if (++a.signif == 0) { a.signif = RS_F80_ONE; ++a.signExp; }
+        pair(a, b);
+    }
+}
+
+// A different host rounding mode may change the estimate, never the
+// guest answer. Check preservation of sticky FPSR flags and a caller
+// that enables the inexact trap (where the implementation permits it).
+static void host_environment(void)
+{
+#if defined(__APPLE__) && defined(__aarch64__)
+    uint64_t old, flags;
+    __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(old), "=r"(flags) :: "memory");
+    for (unsigned i = 0; i < 8; ++i) {
+        uint64_t ctrl = ((uint64_t)(i & 3) << 22) | ((uint64_t)(i >> 2) << 12);
+        uint64_t status = i & 1 ? 0x08000005 : 0;
+        for (unsigned j = 0; j < 4096; ++j) {
+            F80 a = {j < 4 ? (j & 1 ? UINT64_MAX : RS_F80_ONE) : next() | RS_F80_ONE,
+                     (uint16_t)(0x3fff + ((j >> 1) & 1))};
+            softfloat_exceptionFlags = 0;
+            F80 ref = extF80_sqrt(a);
+            unsigned expected = softfloat_exceptionFlags;
+            softfloat_exceptionFlags = 0;
+            uint64_t entry, before, exit, after;
+            __asm__ volatile("msr fpcr, %2\nmsr fpsr, %3\nmrs %0, fpcr\nmrs %1, fpsr"
+                             : "=&r"(entry), "=&r"(before) : "r"(ctrl), "r"(status) : "memory");
+            F80 x = rs_f80_sqrt(a);
+            __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr\nmsr fpcr, %2\nmsr fpsr, %3"
+                             : "=&r"(exit), "=&r"(after) : "r"(old), "r"(flags) : "memory");
+            if (entry != exit || before != after) abort();
+            match("host FPCR", SQRT, a, a, x, softfloat_exceptionFlags, ref, expected);
+        }
+    }
+#endif
+}
+
+int main(int argc, char **argv)
+{
+    char *end = NULL;
+    unsigned long n = argc == 2 ? strtoul(argv[1], &end, 10) : 65536;
+    if (argc > 2 || !n || n > 10000000 || (end && *end)) {
+        fprintf(stderr, "usage: %s [pairs per mode, 1..10000000]\n", argv[0]);
+        return 2;
+    }
+#ifdef RS_TEST_MPFR
+    mpfr_inits2(64, lhs, rhs, dst, (mpfr_ptr)0);
+    static const mpfr_rnd_t rounding[] = {MPFR_RNDN, MPFR_RNDZ, MPFR_RNDD, MPFR_RNDU};
+#endif
+    host_environment();
+    static const uint8_t precision[] = {80, 64, 32};
+    for (unsigned p = 0; p < 3; ++p) {
+        extF80_roundingPrecision = precision[p];
+        for (unsigned rc = 0; rc < 4; ++rc) {
+            softfloat_roundingMode = rc;
+#ifdef RS_TEST_MPFR
+            rnd = rounding[rc];
+            mpfr_set_prec(dst, p == 0 ? 64 : p == 1 ? 53 : 24);
+#endif
+            edges();
+            sqrt_boundaries();
+            for (unsigned long i = 0; i < n; ++i) {
+                F80 a = {next() | RS_F80_ONE, next() & 0xffff};
+                F80 b = {next() | RS_F80_ONE, next() & 0xffff};
+                if (i & 1) {
+                    a.signExp = (a.signExp & 0x8000) | (0x3fc0 + next() % 128);
+                    b.signExp = (b.signExp & 0x8000) | (0x3fc0 + next() % 128);
+                }
+                if (i % 5 == 0) b.signif &= UINT64_C(0xffffffff00000000);
+                if (i % 7 == 0) b.signExp = a.signExp;
+                if (i % 11 == 0) b.signif = a.signif;
+                pair(a, b);
+            }
+        }
+    }
+    printf("x87: %" PRIu64 " SoftFloat results and flags match (3 precisions x 4 rounding modes)\n", checked);
+#ifdef RS_TEST_MPFR
+    printf("x87: %" PRIu64 " independent MPFR results and flags match\n", independent);
+    mpfr_clears(lhs, rhs, dst, (mpfr_ptr)0);
+#endif
+    return 0;
+}
