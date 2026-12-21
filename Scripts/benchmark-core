@@ -195,6 +195,10 @@ def build(project, reference, address_sanitizer, harness=TEST, *, sound_referenc
           baseline_through=0, rs=False):
     manifest = prepare_project(project, reference, sound_reference=sound_reference,
                                baseline_through=baseline_through, rs=rs)
+    return build_probe(project, manifest, address_sanitizer, harness)
+
+
+def build_probe(project, manifest, address_sanitizer=False, harness=TEST):
     # No changes to the real package manifest or the two exported core tables.
     (project / "Bench").mkdir()
     shutil.copy2(harness / "main.c", project / "Bench")

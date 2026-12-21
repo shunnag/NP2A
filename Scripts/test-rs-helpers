@@ -10,7 +10,6 @@ import io
 import os
 from pathlib import Path
 import runpy
-import shutil
 import subprocess
 import tempfile
 
@@ -56,10 +55,7 @@ def compile_probe(folder):
         fprintf(stderr, "route_op=%llu route_services=%llu route_first=%llu route_second=%llu "
                 "route_group=%llu route_split=%llu route_float=%llu\n", tally_op, tally_services,
                 tally_first, tally_second, tally_group, tally_split, tally_x87);''', 1))
-    (folder / "Bench").mkdir()
-    shutil.copy2(B["TEST"] / "main.c", folder / "Bench")
-    shutil.copy2(B["TEST"] / "inspect.c", folder / "Sources/NP2Core/port")
-    return B["compile_bench"](folder, manifest)
+    return B["build_probe"](folder, manifest)
 
 
 def evaluate(t, clean, probe, name, cpus, image, expected):
