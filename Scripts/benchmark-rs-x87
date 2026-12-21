@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 PREVIOUS = "161632b024ffb253cd2829fa0a4a3962478d448c"
 BEFORE_FLAGS = "ab36e511b6d6b028a2a6d7ae71735235379f70ad"
-BASELINES = {rev[:7]: rev for rev in (PREVIOUS, BEFORE_FLAGS)}
+BEFORE_PLAN = "0360953843810f8184eb9866732a8a236b0a7049"
+BASELINES = {rev[:7]: rev for rev in (PREVIOUS, BEFORE_FLAGS, BEFORE_PLAN)}
 CASES = tuple(name for name in B["CASES"] if name.startswith("x87")) + ("xmm-float",)
 CONTROLS = ("pm-alu", "pm-data", "mixed", "mmx", "sse2")
 
@@ -104,7 +105,8 @@ def main():
                         help="repeat to select specific disks, including optional non-x87 controls")
     parser.add_argument("--profile", choices=("common", "rs", "both"), default="both")
     parser.add_argument("--baseline", choices=tuple(BASELINES), default=PREVIOUS[:7],
-                        help="161632b before x87 changes (default), ab36e51 before Arm64 RBIT")
+                        help="161632b before x87 changes (default), ab36e51 before Arm64 RBIT, "
+                             "0360953 before register loop planning")
     parser.add_argument("--frames", type=int, default=1200)
     parser.add_argument("--repeat", type=int, default=6, help="six balances all orders, zero checks parity only")
     parser.add_argument("--show-samples", action="store_true")

@@ -1299,6 +1299,8 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 	static const UINT8 round[] = {softfloat_round_near_even,softfloat_round_min,
 	                              softfloat_round_max,softfloat_round_minMag};
 	static const UINT16 exps[] = {0,1,0x3fc0,0x3ffe,0x3fff,0x4010,0x7ffe,0x7fff};
+	static const UINT8 pc[] = {0, 2, 3}, precision[] = {32, 64, 80};
+	unsigned saved_pc = extF80_roundingPrecision, saved_rc = softfloat_roundingMode;
 	I386STAT saved = CPU_STATSAVE;
 	for (unsigned j = 0; j < 4; j++) {
 		x87_trap(j, 0);
@@ -1324,9 +1326,13 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 		CPU_ECX = (i & 8 ? 0x9f000000 : 0) | (random_word() & 31);
 		FPU_STAT_TOP = random_word() & 7;
 		FPU_STATUSWORD = random_word() & 0x47ff;
-		FPU_CTRLWORD = 0x37f | ((i >> 1) & 3) << 10;
+		/* Inject the same working precision in the two cores. Their
+		   normal profiles can interpret the control word differently. */
+		unsigned mode = (i >> 4) % 3;
+		FPU_CTRLWORD = 0x7f | (pc[mode] << 8) | ((i >> 1) & 3) << 10;
 		FPU_STAT.round = (FP_RND)((i >> 1) & 3);
 		softfloat_roundingMode = round[FPU_STAT.round];
+		extF80_roundingPrecision = precision[mode];
 		FPU_STAT.mmxenable = (i >> 3) & 1;
 		for (unsigned j = 0; j < 8; j++) {
 			UINT16 exponent = PICK(exps);
@@ -1359,9 +1365,36 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 			memcpy(data, initial, sizeof(initial));
 		}
 		UINT8 *start = mem + CS_BASE + CPU_EIP, *p = start;
-		unsigned n = 1 + random_word() % 12;
+		/* Exercise full D8/DC chains without intervening stack changes.
+		   Reuse the last pair in both directions and alias ST(0). Keep
+		   random TOP, initial flags, tags, NaNs, budget and loop width. */
+		const int chain = !ram && (i & (64 | 1024)) == 64;
+		unsigned n = 1 + random_word() % (chain ? 22 : 12);
+		unsigned pair = 0;
 		for (unsigned j = 0; j < n; ++j) {
-			if (ram && !j && i % 5 == 0) {
+			if (chain) {
+				unsigned group = PICK(groups), slot = random_word() & 7;
+				switch ((i >> 8) & 3) {
+				case 0: /* Output of one op can feed either input of the next. */
+					if (!(j & 1)) pair = (j & 2) ? 0 : 1 + slot % 7;
+					slot = pair;
+					*p++ = ((i ^ j) & 1) ? 0xd8 : 0xdc;
+					break;
+				case 1: /* Fixed non-TOP destination, or ST(0) on both sides. */
+					*p++ = 0xdc;
+					slot = (i >> 3) & 7;
+					break;
+				case 2: /* Fixed left operand with unchanged register inputs. */
+					if (group >= 4) group &= 6;
+					if (!slot) slot = 1;
+					*p++ = 0xd8;
+					break;
+				default: /* One accumulator, including FSUBR and FDIVR. */
+					*p++ = 0xd8;
+					break;
+				}
+				*p++ = 0xc0 | (group << 3) | slot;
+			} else if (ram && !j && i % 5 == 0) {
 				*p++ = 0x89; *p++ = i & 1 ? 0x0e : 0x0c; /* MOV [E/SI],(E)CX */
 			} else if (ram && (!j || (random_word() & 1))) {
 				static const UINT8 transfers[] = {0,2,3,5,7};
@@ -1504,6 +1537,8 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 		       digest(&FPU_STAT, sizeof(FPU_STAT)), digest(&actual, sizeof(actual)));
 	}
 	CPU_STATSAVE = saved;
+	extF80_roundingPrecision = saved_pc;
+	softfloat_roundingMode = saved_rc;
 }
 
 /* On the original Core i preset, packed SSE arithmetic uses the host's

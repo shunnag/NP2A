@@ -139,16 +139,26 @@ static inline void unary(unsigned m, unsigned top, unsigned i)
     }
 }
 
+// DC/DE change the destination and the meaning of /4 vs /5 and
+// /6 vs /7. Add/multiply still take the destination first (NaN payloads).
+static inline bool reverse_math(unsigned group, bool to_top)
+{
+    return group >= 4 && ((group & 1) != !to_top);
+}
+
+static inline sw_extFloat80_t rs_f80_binary(unsigned group, sw_extFloat80_t a, sw_extFloat80_t b)
+{
+    if (group == 1) return rs_f80_mul(a, b);
+    if (group < 6) return rs_f80_add(a, b, group != 0);
+    return rs_f80_div(a, b);
+}
+
 static inline void arithmetic(unsigned group, unsigned dst, unsigned src, bool reverse)
 {
     sw_extFloat80_t a = FPU_STAT.reg[reverse ? src : dst].d;
     sw_extFloat80_t b = FPU_STAT.reg[reverse ? dst : src].d;
     softfloat_exceptionFlags = 0;
-    sw_extFloat80_t result;
-    if (group == 1) result = rs_f80_mul(a, b);
-    else if (group < 6) result = rs_f80_add(a, b, group != 0);
-    else result = rs_f80_div(a, b);
-    FPU_STAT.reg[dst].d = result;
+    FPU_STAT.reg[dst].d = rs_f80_binary(group, a, b);
     exceptions();
 }
 
@@ -179,9 +189,8 @@ static inline void compute(const RSOp *o)
         compare(top, i, group - 2);
         return;
     }
-    // DC and DE exchange the operands of the subtract and divide groups.
     bool to_top = o->opcode == 0xd8;
-    bool reverse = group >= 4 && ((group & 1) != !to_top);
+    bool reverse = reverse_math(group, to_top);
     if (o->opcode != 0xde) FPU_STATUSWORD &= ~FP_C1_FLAG;
     arithmetic(group, to_top ? top : i, to_top ? i : top, reverse);
     if (o->opcode == 0xde && (group < 6 || !(FPU_STATUSWORD & ~FPU_CTRLWORD & FP_ZE_FLAG)))
@@ -244,7 +253,7 @@ static inline void memory(const RSOp *o, uint8_t *p)
             return;
         }
         FPU_STATUSWORD &= ~FP_C1_FLAG;
-        arithmetic(group, top, 8, group >= 4 && (group & 1));
+        arithmetic(group, top, 8, reverse_math(group, true));
     } else if (rs_stores(o)) {
         store_value(o, top, p);
         if (group == 2) FPU_STATUSWORD &= ~FP_C1_FLAG;
@@ -474,6 +483,42 @@ static uint32_t ram_loop(const RSOp *ops, const X87Loop *loop, uint32_t runs,
     return runs;
 }
 
+// Masked D8/DC arithmetic with one destination has just one live
+// recurrence. TOP is fixed, every other register is invariant, and no
+// store is visible outside this clock slice. Keep each rounded result
+// as the next input, including ST(0) op ST(0), and update FSW per op.
+static __attribute__((noinline)) bool accumulator_loop(const RSOp *ops, unsigned n, uint32_t runs)
+{
+    struct Step { uint8_t group, lhs, rhs; } plan[RS_MAX_OPS];
+    unsigned top = FPU_STAT_TOP, dst = top;
+    if (runs < 2 || !n || n > RS_MAX_OPS) return false;
+    for (unsigned j = 0; j < n; ++j) {
+        unsigned m = ops[j].imm, group = (m >> 3) & 7;
+        bool to_top = ops[j].opcode == 0xd8;
+        if ((!to_top && ops[j].opcode != 0xdc) || group == 2 || group == 3) return false;
+        unsigned i = (top + m) & 7, out = to_top ? top : i;
+        if (j && out != dst) return false;
+        dst = out;
+        bool top_first = to_top != reverse_math(group, to_top);
+        plan[j] = (struct Step){group, top_first ? top : i, top_first ? i : top};
+    }
+    FP_REG *reg = FPU_STAT.reg;
+    sw_extFloat80_t acc = reg[dst].d;
+    FPU_STATUSWORD &= ~FP_C1_FLAG;
+    for (uint32_t iter = 0; iter < runs; ++iter) {
+        for (unsigned j = 0; j < n; ++j) {
+            struct Step op = plan[j];
+            sw_extFloat80_t lhs = op.lhs == dst ? acc : reg[op.lhs].d;
+            sw_extFloat80_t rhs = op.rhs == dst ? acc : reg[op.rhs].d;
+            softfloat_exceptionFlags = 0;
+            acc = rs_f80_binary(op.group, lhs, rhs);
+            exceptions();
+        }
+    }
+    reg[dst].d = acc;
+    return true;
+}
+
 // Limit the run by the clock *before* the final branch, which may
 // overdraw the budget. Handle any partial iteration one op at a time.
 bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *code, unsigned size)
@@ -544,7 +589,7 @@ bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *co
         const X87Loop loop = { first, n, updates, tail, r, w, value };
         runs = ram_loop(ops, &loop, runs, code, size, &branch);
         if (!runs) return false;
-    } else {
+    } else if (!accumulator_loop(ops, n, runs)) {
         for (uint32_t iter = 0; iter < runs; iter++) {
             for (unsigned j = 0; j < n; j++) compute(ops + j);
         }
