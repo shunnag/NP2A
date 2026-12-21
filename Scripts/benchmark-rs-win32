@@ -16,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
 TOOLS = W["WORK"]
 APIS = {"GetStdHandle": 4, "WriteFile": 20, "ExitProcess": 4, "GetTickCount": 0,
-        "CreateThread": 24, "WaitForSingleObject": 8, "GetExitCodeThread": 8, "CloseHandle": 4}
+        "CreateThread": 24, "WaitForSingleObject": 8, "GetExitCodeThread": 8, "CloseHandle": 4,
+        "GetCurrentProcess": 0, "GetCurrentThread": 0, "GetSystemInfo": 4,
+        "GetProcessAffinityMask": 12, "SetThreadAffinityMask": 8}
 PROGRAMS = {"integer": "RSINT.EXE", "ram": "RSRAM.EXE", "branch": "RSJUMP.EXE"}
 
 
@@ -104,7 +106,9 @@ def build(tmp, groups, rounds):
     if len(table) != 12 * 26 or data["RSX87.EXE"].count(table) != 1:
         raise SystemExit("Missing x87 rounding table")
     guide += ["", "RSX87.EXE    x87        expected OK 52539821",
+              "Shows the Windows processor count and active/process CPU masks.",
               "Checks 12 modes and two threads before timing a single thread.",
+              "Uses two distinct CPUs when the process is allowed to do so.",
               f"{groups} x 400 updates in registers and in memory. Repeat {rounds} times."]
     data["README.TXT"] = ("\r\n".join(guide) + "\r\n").encode("ascii")
     return data
