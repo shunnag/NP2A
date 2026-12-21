@@ -151,15 +151,23 @@ def notarize(app, profile):
     run("spctl", "--assess", "--type", "execute", "-vv", app)
 
 
-def publish_files(sdk, app, info, directory):
-    # Sign the final, stapled ZIP, then the exact bytes of the single-item feed.
+def release_notes(version, docs=ROOT / "Docs"):
+    # Bind the notes to this release so a new build cannot reuse an old summary.
+    notes = {}
+    for language, label in [("en", "Full release notes on GitHub"), ("ja", "GitHubで詳しい変更内容を読む")]:
+        path = docs / language / "releases" / f"{version}.md"
+        body = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+        if not body:
+            sys.exit(f"Missing or empty Sparkle release notes: {path}")
+        # Sparkle treats descriptions starting with a URL as external notes.
+        if body.startswith(("https://", "http://")):
+            sys.exit(f"Start the Sparkle release notes with text: {path}")
+        notes[language] = f"{body}\n\n[{label}]({RELEASES}/tag/v{version})"
+    return notes
+
+
+def appcast(info, package, signature, published, notes):
     version = info["NP2AVersion"]
-    update = [sdk / "bin/sign_update", "--account", BUNDLE]
-    package = directory / f"NP2A-{version}.zip"
-    feed = directory / "appcast.xml"
-    archive(app, package)
-    signature = read(*update, "-p", package)
-    run(*update, "--verify", package, signature)
     ET.register_namespace("sparkle", NS)
     rss = ET.Element("rss", version="2.0")
     channel = ET.SubElement(rss, "channel")
@@ -168,7 +176,14 @@ def publish_files(sdk, app, info, directory):
     item = ET.SubElement(channel, "item")
     ET.SubElement(item, "title").text = f"NP2A {version}"
     ET.SubElement(item, "link").text = f"{RELEASES}/tag/v{version}"
-    ET.SubElement(item, "pubDate").text = formatdate(usegmt=True)
+    ET.SubElement(item, "pubDate").text = published
+    # Sparkle uses description for the offer and fullReleaseNotesLink for
+    # Version History when up to date. The RSS link alone shows no notes.
+    for language, body in notes.items():
+        ET.SubElement(item, "description", {
+            "xml:lang": language, f"{{{NS}}}format": "markdown",
+        }).text = body
+    ET.SubElement(item, f"{{{NS}}}fullReleaseNotesLink").text = RELEASES
     for key, value in [("version", info["CFBundleVersion"]), ("shortVersionString", version),
                        ("minimumSystemVersion", info["LSMinimumSystemVersion"])]:
         ET.SubElement(item, f"{{{NS}}}{key}").text = value
@@ -178,11 +193,26 @@ def publish_files(sdk, app, info, directory):
         f"{{{NS}}}edSignature": signature,
     })
     ET.indent(rss)
-    ET.ElementTree(rss).write(feed, encoding="utf-8", xml_declaration=True)
+    return ET.tostring(rss, encoding="utf-8", xml_declaration=True)
+
+
+def sign_feed(update, package, feed):
     run(*update, feed)
     run(*update, "--verify", feed)
-    (directory / "SHA256SUMS").write_text("".join(
+    (feed.parent / "SHA256SUMS").write_text("".join(
         f"{digest(path)}  {path.name}\n" for path in (package, feed)))
+
+
+def publish_files(sdk, app, info, directory, notes):
+    # Sign the final, stapled ZIP, then the exact bytes of the single-item feed.
+    update = [sdk / "bin/sign_update", "--account", BUNDLE]
+    package = directory / f"NP2A-{info['NP2AVersion']}.zip"
+    feed = directory / "appcast.xml"
+    archive(app, package)
+    signature = read(*update, "-p", package)
+    run(*update, "--verify", package, signature)
+    feed.write_bytes(appcast(info, package, signature, formatdate(usegmt=True), notes))
+    sign_feed(update, package, feed)
 
 
 def main():
@@ -197,6 +227,8 @@ def main():
     if args.notarize and not profile:
         parser.error("Set NP2A_NOTARY_PROFILE to the notarytool Keychain profile")
     version = read("Scripts/app-version", "--check")
+    if args.notarize:
+        notes = release_notes(version)
     destination = ROOT / "out/releases" / version
     if args.notarize and destination.exists():
         sys.exit(f"Refusing to overwrite {destination}")
@@ -218,7 +250,7 @@ def main():
             notarize(app, profile)
             assets = stage / "assets"
             assets.mkdir()
-            publish_files(sdk, app, info, assets)
+            publish_files(sdk, app, info, assets, notes)
             destination.parent.mkdir(parents=True, exist_ok=True)
             assets.rename(destination)
             print(f"Ready for GitHub Releases: {destination}")

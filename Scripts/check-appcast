@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Check Sparkle's update text in a sample feed or a published appcast."""
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+
+import argparse
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+from xml.etree import ElementTree as ET
+
+SCRIPTS = Path(__file__).resolve().parent
+RELEASE = runpy.run_path(str(SCRIPTS / "release-mac"))
+SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+
+
+def check(item, version, notes):
+    if item.findtext(SPARKLE + "shortVersionString") != version:
+        sys.exit(f"Expected an appcast for NP2A {version}")
+    if item.find(SPARKLE + "releaseNotesLink") is not None:
+        sys.exit("An external releaseNotesLink overrides the embedded notes")
+    descriptions = item.findall("description")
+    if len(descriptions) != 2 or {node.get(LANG) for node in descriptions} != {"ja", "en"}:
+        sys.exit("Expected one Japanese and one English description with xml:lang")
+    for node in descriptions:
+        lang = node.get(LANG)
+        if node.text != notes[lang] or node.get(SPARKLE + "format") != "markdown":
+            sys.exit(f"Expected the current Markdown for {lang} in the appcast")
+        if not node.text.endswith(f"]({RELEASE['RELEASES']}/tag/v{version})"):
+            sys.exit(f"Missing link to the full release notes for {lang}")
+    if item.findtext(SPARKLE + "fullReleaseNotesLink") != RELEASE["RELEASES"]:
+        sys.exit("Missing Version History link")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("feed", type=Path, nargs="?", help="appcast.xml for the current version")
+    args = parser.parse_args()
+    version = RELEASE["read"](SCRIPTS / "app-version")
+    notes = RELEASE["release_notes"](version)
+    if args.feed:
+        root = ET.parse(args.feed).getroot()
+    else:
+        # Exercise the actual generator without a build, signing key or network.
+        info = {"NP2AVersion": version, "CFBundleVersion": version.split(".")[-1],
+                "LSMinimumSystemVersion": "27.3"}
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / f"NP2A-{version}.zip"
+            package.touch()
+            root = ET.fromstring(RELEASE["appcast"](info, package, "test", "test", notes))
+    items = root.findall("./channel/item")
+    if len(items) != 1:
+        sys.exit("Expected one update in the appcast")
+    check(items[0], version, notes)
+    print(f"NP2A {version}: inline ja/en notes, release links and Version History OK")
+
+
+if __name__ == "__main__":
+    main()

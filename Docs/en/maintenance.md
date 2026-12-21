@@ -97,6 +97,7 @@ Scripts/gen-core-api --check
 Scripts/port-contract --check
 Scripts/check-settings-map
 Scripts/check-menu-map
+Scripts/check-appcast
 swift build
 Scripts/check-core-isolation
 Scripts/check-licenses
@@ -111,6 +112,7 @@ swift test
 | `port-contract` | Interfaces required of the port. Regenerate [IA-32](../port-contract.txt) and [i286](../port-contract-i286.txt) without `--check` and inspect the diff. |
 | `check-settings-map` | The [settings map](../settings-map.tsv), Windows INI tables and each core’s `np2a_ini.c` |
 | `check-menu-map` | The [menu map](../menu-map.tsv), Windows resources and commands added at runtime |
+| `check-appcast` | Japanese and English summaries, release links and Version History. No signing key required. |
 | `check-core-isolation` | Public, common and weak symbols of `NP2Core.o` and `NP2Core98.o` in each products directory |
 | `check-licenses` | Compiled sources, object symbols, [third-party notices](../../THIRD-PARTY-NOTICES.md) and excluded files |
 
@@ -123,7 +125,7 @@ Both GitHub Actions workflows run manually via `workflow_dispatch` and need a ma
 
 ## Publish the official app
 
-1. Increase `CURRENT_PROJECT_VERSION` beyond every previous release. Sparkle compares this integer. Keep it increasing even when the upstream version or date changes. Run `Scripts/app-version --check` and the checks above. Commit the release changes.
+1. Increase `CURRENT_PROJECT_VERSION` beyond every previous release. Sparkle compares this integer. Keep it increasing even when the upstream version or date changes. Run `Scripts/app-version --check` to get the version. Summarise the changes and any upgrade precautions in `Docs/ja/releases/<version>.md` and `Docs/en/releases/<version>.md`. Run the checks above and commit the release changes.
 2. Use a Developer ID Application certificate, a [notarytool Keychain profile](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and the NP2A Sparkle key in the `io.github.shunnag.NP2A` Keychain account. If multiple Developer ID certificates exist, specify a SHA-1 fingerprint in `NP2A_SIGN_IDENTITY`. Keep a secure backup of the private key outside the repository. If it goes missing, restore the original key.
 3. Substitute your own Keychain profile below. Omit `--notarize` to stop after signing and testing.
 
@@ -132,10 +134,13 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export NP2A_NOTARY_PROFILE="your-notary-profile"
 Scripts/release-mac --notarize
 version=$(Scripts/app-version --check)
+Scripts/check-appcast "out/releases/$version/appcast.xml"
 (cd "out/releases/$version" && shasum -a 256 -c SHA256SUMS)
 ```
 
 The script checks both cores for the absence of fmgen, inspects the signed release and runs a signed copy in a dedicated test container. After notarization it staples the ticket, packages the ZIP and signs and verifies both ZIP and feed. Files go to `out/releases/<version>/`. The script neither overwrites an existing release nor uploads anything to GitHub.
+
+[Sparkle](https://sparkle-project.org/documentation/publishing/) displays Markdown embedded in the appcast’s `description` elements. The script appends a link to the release in each language and sets `fullReleaseNotesLink` for Version History. Editing the GitHub release body alone leaves the embedded text unchanged. If you change the feed, sign it again and regenerate `SHA256SUMS`.
 
 4. Create an annotated `v<version>` tag on the tested commit and push the branch and tag. Use the tag for a GitHub release. Attach exactly `NP2A-<version>.zip`, `appcast.xml` and `SHA256SUMS` and mark it latest. Keep the signed files byte-for-byte intact.
 5. Download the [latest feed](https://github.com/shunnag/NP2A/releases/latest/download/appcast.xml) and its ZIP without authentication. Compare both with the signed files. Extract the ZIP and run `xcrun stapler validate NP2A.app`, `spctl --assess --type execute -vv NP2A.app` and `Scripts/test-mac --bundle-only /path/to/NP2A.app`.

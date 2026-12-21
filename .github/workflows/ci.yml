@@ -89,6 +89,9 @@ jobs:
       - name: Scripts/check-menu-map
         run: Scripts/check-menu-map
 
+      - name: Check Japanese and English Sparkle release notes
+        run: Scripts/check-appcast
+
       - name: swift build
         run: swift build
 

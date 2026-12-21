@@ -97,6 +97,7 @@ Scripts/gen-core-api --check
 Scripts/port-contract --check
 Scripts/check-settings-map
 Scripts/check-menu-map
+Scripts/check-appcast
 swift build
 Scripts/check-core-isolation
 Scripts/check-licenses
@@ -111,6 +112,7 @@ swift test
 | `port-contract` | 移植層が提供する機能の一覧。[IA-32](../port-contract.txt)と[i286](../port-contract-i286.txt)を`--check`なしで再生成し、差分を確認 |
 | `check-settings-map` | [設定の対応表](../settings-map.tsv)とWindows版のINIテーブル、各コアの`np2a_ini.c` |
 | `check-menu-map` | [メニューの対応表](../menu-map.tsv)とWindows版のリソースおよび実行時に追加するコマンド |
+| `check-appcast` | 署名鍵を使わずに更新画面の日本語・英語の本文、詳細リンク、バージョン履歴を検査 |
 | `check-core-isolation` | 各ビルド先にある`NP2Core.o`と`NP2Core98.o`の公開・共通・弱シンボル |
 | `check-licenses` | コンパイル対象、オブジェクトのシンボル、[サードパーティの表記](../../THIRD-PARTY-NOTICES.md)、禁止ファイルの混入 |
 
@@ -123,7 +125,7 @@ GitHub Actionsはどちらも手動実行（`workflow_dispatch`）で、対応�
 
 ## 公式アプリをリリースする
 
-1. `CURRENT_PROJECT_VERSION` を過去のどの配布版よりも大きくします。Sparkleはこの整数で新旧を比較します。上流の版や日付が変わってもリセットしません。`Scripts/app-version --check` と上記の検査を実行し、リリース対象の変更をコミットします。
+1. `CURRENT_PROJECT_VERSION` を過去のどの配布版よりも大きくします。Sparkleはこの整数で新旧を比較します。上流の版や日付が変わってもリセットしません。`Scripts/app-version --check` で版番号を確認し、`Docs/ja/releases/<version>.md` と `Docs/en/releases/<version>.md` に変更点と更新時の注意を短く書きます。上記の検査を実行し、リリース対象の変更をコミットします。
 2. Developer ID Application証明書、[notarytoolのキーチェーンプロファイル](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)、NP2A用のSparkle署名鍵（キーチェーンのアカウント `io.github.shunnag.NP2A`）が必要です。証明書が複数ある場合は `NP2A_SIGN_IDENTITY` に対象のSHA-1を指定します。秘密鍵はリポジトリに保存せず、安全な場所にバックアップします。鍵が見つからない場合は元の鍵を復元し、勝手に作り直さないでください。
 3. 下のコマンドを実行します。プロファイル名は手元のものに置き換えてください。`--notarize` を省略すると署名とテストで終了します。
 
@@ -132,10 +134,13 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export NP2A_NOTARY_PROFILE="your-notary-profile"
 Scripts/release-mac --notarize
 version=$(Scripts/app-version --check)
+Scripts/check-appcast "out/releases/$version/appcast.xml"
 (cd "out/releases/$version" && shasum -a 256 -c SHA256SUMS)
 ```
 
 スクリプトは両コアにfmgenがないことを確認し、署名した配布版の構成を検査します。実行テストには署名したコピーと専用のコンテナを使います。公証後にチケットを添付してZIPを作り、ZIPと更新フィードを署名・検証します。出力先は `out/releases/<version>/` です。既存の出力は上書きせず、GitHubへの送信も行いません。
+
+[Sparkleの更新画面](https://sparkle-project.org/documentation/publishing/)には、更新フィードの `description` に埋め込んだMarkdownが表示されます。スクリプトは両言語の本文に該当リリースへのリンクを追加し、`fullReleaseNotesLink` に履歴のURLを設定します。GitHub Releasesの説明文だけを編集しても画面の本文は変わりません。フィードを変更した場合は再署名し、`SHA256SUMS` も更新します。
 
 4. テストしたコミットに `v<version>` の注釈付きタグを付け、ブランチとタグをプッシュします。GitHub Releasesで同じタグを指定し、`NP2A-<version>.zip`、`appcast.xml`、`SHA256SUMS` の3ファイルを添付して最新リリースとして公開します。署名後にファイルを変更すると検証に失敗します。
 5. 公開後に [latestのフィード](https://github.com/shunnag/NP2A/releases/latest/download/appcast.xml) とそこに記載されたZIPを認証なしで取得し、署名したファイルとの一致を確認します。ZIPを展開し、`xcrun stapler validate NP2A.app`、`spctl --assess --type execute -vv NP2A.app`、`Scripts/test-mac --bundle-only /path/to/NP2A.app` で確認します。

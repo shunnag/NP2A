@@ -74,6 +74,8 @@ The effective multiplier is limited to 1747 at 2.4576 MHz and 2048 at 1.9968 MHz
 
 In the [official release](https://github.com/shunnag/NP2A/releases/latest), choose **NP2A → Check for Updates…** for a manual check. Both machines share **Settings → General → Software Update**.
 
+The update window shows the main changes. Choose **Full release notes on GitHub** for details. If you’re up to date, **Version History** opens the [release list](https://github.com/shunnag/NP2A/releases).
+
 - **Automatically check for updates** lets Sparkle check GitHub Releases periodically. Manual checks still work when this is off.
 - **Download updates and install on quit** normally applies a downloaded update the next time you quit NP2A. Follow any prompts for authorisation. Turn this off to choose when to download.
 
