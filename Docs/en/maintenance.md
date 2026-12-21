@@ -74,6 +74,8 @@ Version [0.19.0](https://github.com/shunnag/NeiroKit/tree/c6a7dc4fa771f841ef0d32
 
 [0.21.0](https://github.com/shunnag/NeiroKit/releases/tag/0.21.0) changes playback of edited GS tones, SoundFont controller modulation and note releases. Check existing MIDI states and the level of the standard bank when updating.
 
+[0.25.0](https://github.com/shunnag/NeiroKit/releases/tag/0.25.0) indexes active voices by part for controller and key events. Versions 0.22 through 0.24 also changed XG VL part assignment and tuning, mono/poly switching and percussion rendering. NP2A leaves the optional VL breath assignment off. Keep the SoundFont and volume fixed when comparing continuous playback and states from the version that shipped with 0.21.0 on both machines.
+
 ### Sparkle
 
 Verify the version and SHA-256 of the [stable Sparkle distribution](https://github.com/sparkle-project/Sparkle/releases/latest). Update `SPARKLE` and `SHA256` in [Scripts/release-mac](../../Scripts/release-mac) and the link in the [notices](../../THIRD-PARTY-NOTICES.md). Review changes to [sandbox integration](https://sparkle-project.org/documentation/sandboxing/) and [signed feeds](https://sparkle-project.org/documentation/).

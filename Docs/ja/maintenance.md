@@ -74,6 +74,8 @@ Scripts/check-dependencies
 
 [0.21.0](https://github.com/shunnag/NeiroKit/releases/tag/0.21.0)ではGSで編集した音色と、SoundFontのコントローラ変調・離鍵後の再生などが変わりました。更新時には既存のMIDIステートと、標準音源での音量も確認します。
 
+[0.25.0](https://github.com/shunnag/NeiroKit/releases/tag/0.25.0)ではコントローラーの操作や離鍵をパート単位で処理します。0.22〜0.24でXGのVL音色の割り当てや調律、モノ／ポリ切り替え、打楽器の処理も変わりました。VL用のブレス設定は既定のオフを保ちます。音源や音量を変えずに、両機種で0.21.0を使っていた配布版の保存状態と、新しい版での連続演奏を確認します。
+
 ### Sparkle
 
 [Sparkleの安定版](https://github.com/sparkle-project/Sparkle/releases/latest)から配布アーカイブのバージョンとSHA-256を確認し、[Scripts/release-mac](../../Scripts/release-mac)の `SPARKLE` と `SHA256`、[同梱表記](../../THIRD-PARTY-NOTICES.md)のリンクを更新します。[App Sandboxの設定](https://sparkle-project.org/documentation/sandboxing/)と[署名付きフィード](https://sparkle-project.org/documentation/)の変更点を確認してください。
