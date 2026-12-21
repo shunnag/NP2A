@@ -69,8 +69,51 @@ static void oracle(unsigned op, F80 a, F80 b, F80 x, unsigned flags, unsigned in
 }
 #endif
 
+static uint64_t converted;
+
+static void conversions(F80 a, uint64_t bits)
+{
+    const uint8_t rc = softfloat_roundingMode;
+    unsigned initial = converted & 1 ? softfloat_flag_infinite : 0;
+    for (int i = 0; i < 4; ++i) {
+        softfloat_exceptionFlags = initial;
+        F80 ref = i == 0 ? i32_to_extF80((int32_t)bits)
+                : i == 1 ? i64_to_extF80((int64_t)bits)
+                : i == 2 ? f32_to_extF80((sw_float32_t){(uint32_t)bits})
+                         : f64_to_extF80((sw_float64_t){bits});
+        unsigned expected = softfloat_exceptionFlags;
+        softfloat_exceptionFlags = initial;
+        F80 x = i == 0 ? rs_f80_from_int((int32_t)bits)
+              : i == 1 ? rs_f80_from_int((int64_t)bits)
+              : i == 2 ? rs_f80_from_f32((uint32_t)bits) : rs_f80_from_f64(bits);
+        if (ref.signExp != x.signExp || ref.signif != x.signif || softfloat_exceptionFlags != expected) {
+            fprintf(stderr, "x87 load form %d mode %u bits %016" PRIx64 " diverged\n", i, rc, bits);
+            exit(1);
+        }
+        ++converted;
+    }
+    for (int i = 0; i < 5; ++i) {
+        softfloat_exceptionFlags = initial;
+        uint64_t ref = i == 0 ? (uint64_t)extF80_to_i16(a, rc, true)
+                     : i == 1 ? (uint64_t)extF80_to_i32(a, rc, true)
+                     : i == 2 ? (uint64_t)extF80_to_i64(a, rc, true)
+                     : i == 3 ? extF80_to_f32(a).v : extF80_to_f64(a).v;
+        unsigned expected = softfloat_exceptionFlags;
+        softfloat_exceptionFlags = initial;
+        uint64_t x = i < 3 ? (uint64_t)rs_f80_to_int(a, 2u << i) : rs_f80_to_real(a, i == 4);
+        if (ref != x || softfloat_exceptionFlags != expected) {
+            fprintf(stderr, "x87 store form %d mode %u %04x:%016" PRIx64
+                    " -> %016" PRIx64 " (%02x), expected %016" PRIx64 " (%02x)\n",
+                    i, rc, a.signExp, a.signif, x, softfloat_exceptionFlags, ref, expected);
+            exit(1);
+        }
+        ++converted;
+    }
+}
+
 static void pair(F80 a, F80 b)
 {
+    conversions(a, b.signif ^ ((uint64_t)(b.signExp >> 15) << 63));
 #ifdef RS_TEST_MPFR
     set(lhs, a);
     set(rhs, b);
@@ -110,6 +153,14 @@ static void edges(void)
                 b.signExp = a.signExp | 0x8000;
                 pair(a, b);
             }
+    // Stores around binary32/64 exponent limits and signed integer thresholds.
+    static const uint16_t limits[] = {0x3c00,0x3c01,0x3f80,0x3f81,0x400d,0x400e,
+                                      0x401d,0x401e,0x403d,0x403e,0x407d,0x407e,0x43fd,0x43fe};
+    for (unsigned i = 0; i < sizeof(limits)/sizeof(*limits); ++i)
+        for (unsigned j = 0; j < sizeof(bits)/sizeof(*bits); ++j) {
+            conversions((F80){bits[j], limits[i]}, bits[j]);
+            conversions((F80){bits[j], limits[i] | 0x8000}, ~bits[j]);
+        }
     // Neighbours of halfway points for all three precisions, including
     // carry out, opposite signs and cancellation across a binade.
     for (int d = 0; d <= 66; ++d)
@@ -214,6 +265,7 @@ int main(int argc, char **argv)
             }
         }
     }
+    printf("x87: %" PRIu64 " SoftFloat conversions and flags match\n", converted);
     printf("x87: %" PRIu64 " SoftFloat results and flags match (3 precisions x 4 rounding modes)\n", checked);
 #ifdef RS_TEST_MPFR
     printf("x87: %" PRIu64 " independent MPFR results and flags match\n", independent);

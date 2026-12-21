@@ -15,6 +15,73 @@ static inline bool rs_f80_normal(sw_extFloat80_t a)
     return (unsigned)((a.signExp & 0x7fff) - 1) < 0x7ffe && (a.signif >> 63);
 }
 
+static inline uint64_t rs_f80_nearest(uint64_t sig, uint64_t tail)
+{
+    if (tail) {
+        softfloat_exceptionFlags |= softfloat_flag_inexact;
+        sig += tail > RS_F80_ONE || (tail == RS_F80_ONE && (sig & 1));
+    }
+    return sig;
+}
+
+// Widen integers and ordinary IEEE inputs by exact shifts. Retain
+// SoftFloat's handling of zeros, subnormals and NaN payloads.
+static inline sw_extFloat80_t rs_f80_from_int(int64_t x)
+{
+    if (!x) return (sw_extFloat80_t){0};
+    uint64_t mag = x < 0 ? -(uint64_t)x : (uint64_t)x;
+    unsigned shift = __builtin_clzll(mag);
+    return (sw_extFloat80_t){ .signif = mag << shift,
+        .signExp = (uint16_t)((x < 0 ? 0x8000 : 0) | (0x403e - shift)) };
+}
+
+static inline sw_extFloat80_t rs_f80_from_f32(uint32_t bits)
+{
+    unsigned exp = (bits >> 23) & 0xff;
+    if (exp - 1 >= 0xfe) return f32_to_extF80((sw_float32_t){bits});
+    return (sw_extFloat80_t){ .signif = RS_F80_ONE | ((uint64_t)bits << 40),
+        .signExp = (uint16_t)(((bits >> 16) & 0x8000) | (exp + 0x3f80)) };
+}
+
+static inline sw_extFloat80_t rs_f80_from_f64(uint64_t bits)
+{
+    unsigned exp = (bits >> 52) & 0x7ff;
+    if (exp - 1 >= 0x7fe) return f64_to_extF80((sw_float64_t){bits});
+    return (sw_extFloat80_t){ .signif = RS_F80_ONE | (bits << 11),
+        .signExp = (uint16_t)(((bits >> 48) & 0x8000) | (exp + 0x3c00)) };
+}
+
+// Nonzero finite values with an integer part, a spare magnitude bit
+// after rounding, and a simple nearest/even mode. All overflow, NaN,
+// sub-unit and directed cases use the machine conversion.
+static inline int64_t rs_f80_to_int(sw_extFloat80_t x, unsigned bytes)
+{
+    unsigned exp = (x.signExp & 0x7fff) - 0x3fff;
+    if (exp < 8 * bytes - 2 && (x.signif >> 63) &&
+        softfloat_roundingMode == softfloat_round_near_even) {
+        uint64_t a = rs_f80_nearest(x.signif >> (63 - exp), x.signif << (1 + exp));
+        return x.signExp >> 15 ? -(int64_t)a : (int64_t)a;
+    }
+    if (bytes == 8) return extF80_to_i64(x, softfloat_roundingMode, true);
+    if (bytes == 4) return extF80_to_i32(x, softfloat_roundingMode, true);
+    return extF80_to_i16(x, softfloat_roundingMode, true);
+}
+
+// Single rounding for normal, non-overflowing results. The explicit
+// integer bit is added to the exponent field, including any carry.
+static inline uint64_t rs_f80_to_real(sw_extFloat80_t x, bool wide)
+{
+    unsigned biased = (x.signExp & 0x7fff) - (wide ? 0x3c01 : 0x3f81);
+    if (biased < (wide ? 0x7fd : 0xfd) && (x.signif >> 63) &&
+        softfloat_roundingMode == softfloat_round_near_even) {
+        unsigned places = wide ? 52 : 23;
+        uint64_t bits = rs_f80_nearest(x.signif >> (63 - places), x.signif << (1 + places));
+        uint64_t sign = (uint64_t)(x.signExp >> 15) << (wide ? 63 : 31);
+        return sign | (((uint64_t)biased << places) + bits);
+    }
+    return wide ? extF80_to_f64(x).v : extF80_to_f32(x).v;
+}
+
 static inline sw_extFloat80_t rs_f80_pack(bool sign, int exp, uint64_t sig, uint64_t tail)
 {
     // Preserve SoftFloat's boundary handling, directed modes and reduced
@@ -22,11 +89,8 @@ static inline sw_extFloat80_t rs_f80_pack(bool sign, int exp, uint64_t sig, uint
     if ((unsigned)(exp - 1) >= 0x7ffd || extF80_roundingPrecision != 80 ||
         softfloat_roundingMode != softfloat_round_near_even)
         return softfloat_roundPackToExtF80(sign, exp, sig, tail, extF80_roundingPrecision);
-    if (tail) {
-        softfloat_exceptionFlags |= softfloat_flag_inexact;
-        sig += tail > RS_F80_ONE || (tail == RS_F80_ONE && (sig & 1));
-        if (!sig) { sig = RS_F80_ONE; ++exp; }
-    }
+    sig = rs_f80_nearest(sig, tail);
+    if (!sig) { sig = RS_F80_ONE; ++exp; }
     return (sw_extFloat80_t){ .signif = sig, .signExp = (uint16_t)(exp | (sign << 15)) };
 }
 
