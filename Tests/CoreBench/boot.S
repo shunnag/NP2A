@@ -170,6 +170,41 @@ user_input:
     and eax, -13
     mov cr0, eax
     fninit
+#if defined(PROJECT) || defined(CLIP)
+    /* Two arrays with different strides and page boundaries. */
+    mov dword ptr [0x50100], 0x44000000   /* 512 */
+    mov dword ptr [0x50104], 0x3f400000   /* 3/4 */
+    mov dword ptr [0x50108], 0x3f000000   /* 1/2 */
+    mov esi, 0x52f00
+    xor ecx, ecx
+1:  movzx eax, cl
+    sub eax, 128
+    mov [esi], ax
+    imul eax, ecx, 13
+    movzx eax, al
+    sub eax, 128
+    mov [esi+2], ax
+    mov eax, ecx
+    and eax, 63
+    lea eax, [eax*2+257]
+    mov [esi+4], ax
+    add esi, 6
+    inc ecx
+    cmp ecx, 400
+    jb 1b
+#elif defined(DOT)
+    mov ecx, 400
+1:  mov [0x50100], ecx
+    fild dword ptr [0x50100]
+    fstp dword ptr [0x52000+ecx*4-4]
+    mov eax, 401
+    sub eax, ecx
+    mov [0x50100], eax
+    fild dword ptr [0x50100]
+    fstp dword ptr [0x52800+ecx*4-4]
+    dec ecx
+    jnz 1b
+#endif
 #elif defined(LIMIT) || defined(CS_LIMIT)
     lidt [0x1fc96]
     mov dword ptr [0x28068], 0x0008ff00
@@ -278,8 +313,190 @@ again:
     rep movsd
     cmp eax, [edi-4]
     jne failed
+#elif defined(X87_CONTROL)
+#include "x87-control.inc"
 #elif defined(X87)
     mov ecx, 400
+#if defined(CLIP)
+    /* Count points inside a circle. The branch observes the result
+       via the traditional x87 status -> AH -> flags sequence. */
+    mov dword ptr [0x5010c], 10000
+    mov esi, 0x52f00
+    xor ebx, ebx
+1:  fild word ptr [esi]
+    fmul st(0), st(0)
+    fild word ptr [esi+2]
+    fmul st(0), st(0)
+    faddp
+    ficomp dword ptr [0x5010c]
+    fnstsw ax
+    sahf
+    jae 2f
+    inc ebx
+2:  add esi, 6
+    dec ecx
+    jnz 1b
+    cmp ebx, 195
+    jne failed
+#elif defined(PROJECT) || defined(ORBIT)
+    mov edi, 0x55c00
+#if defined(INTERLEAVED)
+    /* Consume each projected point immediately. This interleaves integer
+       work with the x87 loop. Both orderings must produce the same checksum. */
+    xor eax, eax
+#endif
+#if defined(ORBIT)
+    /* Plot a circle with FSINCOS. 400 different k/64 radian inputs,
+       descending. Scale to 16-bit coordinates before checksumming. */
+    mov esi, 0x50100
+    mov dword ptr [esi+4], 0x3c800000   /* 1/64 */
+    mov dword ptr [esi+8], 0x46800000   /* 16384 */
+1:  mov [esi], ecx
+    fild dword ptr [esi]
+    fmul dword ptr [esi+4]
+    fsincos
+    fmul dword ptr [esi+8]
+    fistp word ptr [edi]
+    fmul dword ptr [esi+8]
+    fistp word ptr [edi+2]
+#else
+    /* Rotate, scale and project 400 signed XYZ triples onto the screen.
+       Odd positive Z avoids midpoint ties. Check every packed XY pair. */
+    mov esi, 0x52f00
+1:  fld dword ptr [0x50100]
+    fidiv word ptr [esi+4]
+    fild word ptr [esi]
+    fmul dword ptr [0x50104]
+    fild word ptr [esi+2]
+    fmul dword ptr [0x50108]
+    fsubp st(1), st(0)
+    fmul st(0), st(1)
+    fistp word ptr [edi]
+    fild word ptr [esi]
+    fmul dword ptr [0x50108]
+    fild word ptr [esi+2]
+    fmul dword ptr [0x50104]
+    faddp
+    fmulp
+    fistp word ptr [edi+2]
+#if defined(INTERLEAVED)
+    rol eax, 5
+    xor eax, [edi]
+#endif
+    add esi, 6
+#endif
+    add edi, 4
+    dec ecx
+    jnz 1b
+#if !defined(INTERLEAVED)
+    mov esi, 0x55c00
+    mov ecx, 400
+    xor eax, eax
+2:  rol eax, 5
+    xor eax, [esi]
+    add esi, 4
+    dec ecx
+    jnz 2b
+#endif
+#if defined(ORBIT)
+    cmp eax, 0xd50110a0
+#else
+    cmp eax, 0x74790244
+#endif
+    jne failed
+#elif defined(DOT)
+    /* A dot product over two arrays, indexed by the loop counter. */
+    fldz
+1:  fld dword ptr [0x52000+ecx*4-4]
+    fmul dword ptr [0x52800+ecx*4-4]
+    faddp
+    dec ecx
+    jnz 1b
+    fistp dword ptr [0x50100]
+    cmp dword ptr [0x50100], 10746800
+    jne failed
+#elif defined(MADD) || defined(MEMORY)
+    /* x <- x * (1 + 2^-10) + 1. Rounding to binary64 on every
+       trip through memory changes the last bit of the final result. */
+    mov esi, 0x51000
+    mov dword ptr [esi+12], 0x3f802000
+#if defined(MEMORY)
+    mov dword ptr [esi+1], 0
+    mov dword ptr [esi+5], 0
+    mov dword ptr [esi+16], 0
+    mov dword ptr [esi+20], 0x3ff00000
+1:  fld qword ptr [esi+1]
+    fmul dword ptr [esi+12]
+    fadd qword ptr [esi+16]
+    fstp qword ptr [esi+1]
+    dec ecx
+    jnz 1b
+    cmp dword ptr [esi+1], 0x096f5f75
+#else
+    fld1
+    fld dword ptr [esi+12]
+    fldz
+1:  fmul st(0), st(1)
+    fadd st(0), st(2)
+    dec ecx
+    jnz 1b
+    fstp qword ptr [esi+1]
+    fstp st(0)
+    fstp st(0)
+    cmp dword ptr [esi+1], 0x096f5f76
+#endif
+    jne failed
+    cmp dword ptr [esi+5], 0x407e915e
+    jne failed
+#elif defined(DIVIDE)
+    /* Harmonic sum. Change both divisor and accumulator each time. */
+    fldz
+    fldz
+1:  fld1
+    faddp
+    fld1
+    fdiv st(0), st(1)
+    faddp st(2), st(0)
+    dec ecx
+    jnz 1b
+    fstp st(0)
+    fstp qword ptr [0x50100]
+    cmp dword ptr [0x50100], 0xa6227d6b
+    jne failed
+    cmp dword ptr [0x50104], 0x401a479b
+    jne failed
+#elif defined(INTEGER)
+    /* Sum k*(k+1) for k=400..1 with integer loads and stores. */
+    mov esi, 0x51000
+    mov dword ptr [esi+4], 0
+1:  mov [esi], ecx
+    fild dword ptr [esi]
+    fld1
+    faddp
+    fimul word ptr [esi]
+    fiadd dword ptr [esi+4]
+    fistp dword ptr [esi+4]
+    dec ecx
+    jnz 1b
+    cmp dword ptr [esi+4], 21493600
+    jne failed
+#elif defined(SERIES)
+    /* Add sqrt(1)..sqrt(400). Both accumulator and input change on
+       every iteration, including after many identical clock slices. */
+    fldz
+    fldz
+1:  fld1
+    faddp
+    fld st(0)
+    fsqrt
+    faddp st(2), st(0)
+    dec ecx
+    jnz 1b
+    fstp st(0)
+    fistp dword ptr [0x50100]
+    cmp dword ptr [0x50100], 5343
+    jne failed
+#else
     fld1
 1:  fld1
     faddp
@@ -289,6 +506,7 @@ again:
     fistp dword ptr [0x50100]
     cmp dword ptr [0x50100], 2
     jne failed
+#endif
 #elif defined(ALIAS)
     inc eax
     mov esi, 0x54000
@@ -480,6 +698,10 @@ failed:
     mov dword ptr [0x26000], 0
     jmp failed
 
+#if defined(X87_CONTROL)
+    .org 0x280
+    .byte X87_ANSWERS
+#endif
 #if defined(FAULT) || defined(LIMIT) || defined(CS_LIMIT) || defined(REWRITE)
     .org 0x300
     /* Record the fault and repair the page, segment or instruction. */

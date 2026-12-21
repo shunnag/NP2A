@@ -633,41 +633,58 @@ static void FPU_FLDZ(void) {
 	FPU_STAT.mmxenable = 0;
 }
 
+/* The x87 PC field only affects add, subtract, multiply, divide
+ * (including integer operands) and square root. Read the actual
+ * control word so FLDENV, FRSTOR, FXRSTOR and state loads all work.
+ * SoftFloat's 32/64/80 select 24/53/64 significand bits. Preserve the
+ * previous full precision for the reserved PC=01 encoding. */
+static INLINE void FPU_ArithmeticBegin(void) {
+	static const UINT8 precision[] = { 32, 80, 64, 80 };
+	FPU_SoftFloatBegin();
+	extF80_roundingPrecision = precision[(FPU_CTRLWORD >> 8) & 3];
+}
+static INLINE void FPU_ArithmeticEnd(void) {
+	/* Internal arithmetic in FPREM, FSCALE and the logarithms is
+	 * independent of PC. No guest memory access occurs in the pair. */
+	extF80_roundingPrecision = 80;
+	FPU_SoftFloatEnd();
+}
+
 // 四則演算
 static INLINE void FPU_FADD(UINT op1, UINT op2) {
-	FPU_SoftFloatBegin();
+	FPU_ArithmeticBegin();
 	FPU_STAT.reg[op1].d = floatx80_add(FPU_STAT.reg[op1].d, FPU_STAT.reg[op2].d);
-	FPU_SoftFloatEnd();
+	FPU_ArithmeticEnd();
 	return;
 }
 static INLINE void FPU_FMUL(UINT st, UINT other) {
-	FPU_SoftFloatBegin();
+	FPU_ArithmeticBegin();
 	FPU_STAT.reg[st].d = floatx80_mul(FPU_STAT.reg[st].d, FPU_STAT.reg[other].d);
-	FPU_SoftFloatEnd();
+	FPU_ArithmeticEnd();
 	return;
 }
 static INLINE void FPU_FSUB(UINT st, UINT other) {
-	FPU_SoftFloatBegin();
+	FPU_ArithmeticBegin();
 	FPU_STAT.reg[st].d = floatx80_sub(FPU_STAT.reg[st].d, FPU_STAT.reg[other].d);
-	FPU_SoftFloatEnd();
+	FPU_ArithmeticEnd();
 	return;
 }
 static INLINE void FPU_FSUBR(UINT st, UINT other) {
-	FPU_SoftFloatBegin();
+	FPU_ArithmeticBegin();
 	FPU_STAT.reg[st].d = floatx80_sub(FPU_STAT.reg[other].d, FPU_STAT.reg[st].d);
-	FPU_SoftFloatEnd();
+	FPU_ArithmeticEnd();
 	return;
 }
 static INLINE void FPU_FDIV(UINT st, UINT other) {
-	FPU_SoftFloatBegin();
+	FPU_ArithmeticBegin();
 	FPU_STAT.reg[st].d = floatx80_div(FPU_STAT.reg[st].d, FPU_STAT.reg[other].d);
-	FPU_SoftFloatEnd();
+	FPU_ArithmeticEnd();
 	return;
 }
 static INLINE void FPU_FDIVR(UINT st, UINT other) {
-	FPU_SoftFloatBegin();
+	FPU_ArithmeticBegin();
 	FPU_STAT.reg[st].d = floatx80_div(FPU_STAT.reg[other].d, FPU_STAT.reg[st].d);
-	FPU_SoftFloatEnd();
+	FPU_ArithmeticEnd();
 	return;
 }
 static INLINE void FPU_FADD_EA(UINT op1) {
@@ -772,9 +789,9 @@ static void FPU_FPATAN(void) {
 	return;
 }
 static void FPU_FSQRT(void) {
-	FPU_SoftFloatBegin();
+	FPU_ArithmeticBegin();
 	FPU_STAT.reg[FPU_STAT_TOP].d = floatx80_sqrt(FPU_STAT.reg[FPU_STAT_TOP].d);
-	FPU_SoftFloatEnd();
+	FPU_ArithmeticEnd();
 	return;
 }
 static void FPU_FRNDINT(void) {

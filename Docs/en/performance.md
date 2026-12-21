@@ -8,6 +8,15 @@ NP2A reduces the time the Mac needs to perform the same work while preserving th
 
 - During PC-9821 startup, `RDTSC` could wrap from near the 64-bit limit to zero. [0104](../../Patches/NP2kai/0104-ia32-reset-tsc.patch) restores the time already charged through the next event when the CPU resets.
 - [0100](../../Patches/NP2kai/0100-ia32-x87-zero.patch) prevents a shift by 64 on a 64-bit value during x87 normalization. This includes additions and subtractions of signed zeros. The sign and existing exception flags are preserved.
+- [0105](../../Patches/NP2kai/0105-ia32-x87-precision.patch) applies guest precision control to the four basic arithmetic operations and square root. **Programs selecting a 24-bit or 53-bit significand can now produce different results.** The default remains 64 bits. The saved state format is unchanged.
+
+The affected operations follow [Intel's manual, volume 1, section 8.1.5.2](https://software.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-1-manual.pdf#page=199). [SoftFloat's precision settings](https://www.jhauser.us/arithmetic/SoftFloat-3/doc/SoftFloat.html#6.3) of 32, 64 and 80 correspond to 24, 53 and 64 significand bits. The reserved PC=01 encoding retains the previous 64-bit behaviour. Each instruction reads the current control word, including after a state load.
+
+```sh
+Scripts/benchmark-core --core pc9821 --case x87-control --repeat 0 --stress 0
+```
+
+The [test disk](../../Tests/CoreBench/x87-control.inc) checks √2, −1/3, integer conversion of ±2.5 and 400 multiplies and adds at three precisions in four rounding modes. Python generates the expected values with integers. The guest also checks division after FNSAVE and FRSTOR, and that FSCALE keeps the low significand bit even at reduced precision.
 
 ## Changes in build 13
 

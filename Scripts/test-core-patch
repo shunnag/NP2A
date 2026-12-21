@@ -203,9 +203,9 @@ def libretro_tests(temp, trees, cases, revision, options):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    available = {**BENCH["CASES"], **BENCH["REARM"]}
     parser.add_argument("--case", action="append",
-                        choices=sorted(BENCH["NP2A_CASES"].keys() | BENCH["DIAGNOSTICS"].keys()
-                                       | BENCH["EXTRA_CASES"]))
+                        choices=sorted(available.keys() | BENCH["DIAGNOSTICS"].keys() | BENCH["EXTRA_CASES"]))
     parser.add_argument("--step-fix", type=Path, help="apply the optional single-step patch to both SDL3 builds")
     parser.add_argument("--sound-patch", type=Path, help="apply the exported ymfm-fix patch to both builds")
     parser.add_argument("--ymfm-dir", type=Path, default=ROOT / "Vendor/ymfm-fix",
@@ -229,7 +229,9 @@ def main():
         parser.error("timing requires --sdl3, a positive count and no --ubsan")
     # Stock 16-bit cores can stop before the second ADD. Run the two
     # reproductions by default only when 0025 is applied on both sides.
-    cases = dict.fromkeys(args.case or BENCH["NP2A_CASES" if args.step_fix else "CASES"])
+    # NP2A's x87-control diagnostic depends on a separate correctness
+    # patch which the standalone performance series does not include.
+    cases = dict.fromkeys(args.case or (available if args.step_fix else BENCH["CASES"]))
     if (args.step_fix or cases.keys() & BENCH["REARM"].keys()) and not (args.sdl3 or args.ubsan):
         parser.error("repeated trap tests require --sdl3 or --ubsan")
     with tempfile.TemporaryDirectory(prefix="np2a-standalone-") as path:

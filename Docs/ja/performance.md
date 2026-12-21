@@ -8,6 +8,15 @@ NP2Aはゲストのクロックと画面の更新周期を維持しながら、�
 
 - PC-9821で起動時にCPUをリセットすると、経過時間を読む命令 `RDTSC` が64ビットの上限付近からゼロに戻ることがありました。[0104](../../Patches/NP2kai/0104-ia32-reset-tsc.patch) は、次のイベントまで先に加算していた時間をリセット直後に戻します。
 - [0100](../../Patches/NP2kai/0100-ia32-x87-zero.patch) は、x87のゼロの加減算などで64ビットの値を64ビット分シフトしていた箇所を修正します。ゼロの符号と演算前の例外フラグを保持します。
+- [0105](../../Patches/NP2kai/0105-ia32-x87-precision.patch) は、ゲストが指定した仮数の精度を四則演算と平方根に反映します。以前は常に64ビットでした。**24ビットや53ビットを指定するソフトでは計算結果が変わります。** ステートの形式と初期値の64ビットは従来通りです。
+
+精度の対象は[Intelの仕様書 第1巻 8.1.5.2節](https://software.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-1-manual.pdf#page=199)に従います。[SoftFloat](https://www.jhauser.us/arithmetic/SoftFloat-3/doc/SoftFloat.html#6.3)の精度指定32・64・80が仮数24・53・64ビットに対応します。予約値のPC=01は従来の64ビットを維持します。制御語は命令の実行時に読むので、ステートからの復元にも追加のフィールドは不要です。
+
+```sh
+Scripts/benchmark-core --core pc9821 --case x87-control --repeat 0 --stress 0
+```
+
+[テスト用ディスク](../../Tests/CoreBench/x87-control.inc)は3精度・4方向で、√2、−1/3、±2.5の整数化、400回の乗算と加算を検査します。期待値はPythonの整数演算で生成します。FNSAVE・FRSTOR後の除算と、精度を下げてもFSCALEが仮数の最下位ビットを保つことも確認します。
 
 ## ビルド13での変更
 
