@@ -1416,6 +1416,25 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 			}
 			*skip = p - skip - 1;
 		}
+		if (advance && (i & 2048)) {
+			/* Consume the previous store at full or half width. Include
+			   carry input, counter/pointer dependencies and a masked
+			   address update that must fall back to single operations. */
+			static const UINT8 op[] = {0x03,0x0b,0x23,0x2b,0x33,0x8b,0x13};
+			if (random_word() & 1) *p++ = 0x66;
+			*p++ = 0xc1; *p++ = 0xc0 | ((random_word() & 7) << 3);
+			*p++ = random_word();
+			if (random_word() & 1) *p++ = 0x66;
+			*p++ = PICK(op); *p++ = 0x46 | (random_word() & 1);
+			*p++ = random_word();
+			switch (random_word() & 7) {
+			case 0: *p++ = 0x33; *p++ = 0xc1; break; /* XOR EAX,ECX */
+			case 1: *p++ = 0x03; *p++ = 0xc6; break; /* ADD EAX,ESI */
+			case 2: *p++ = 0x83; *p++ = 0xe7; *p++ = 0xfe; break; /* AND EDI,-2 */
+			case 3: *p++ = 0x8b; *p++ = 0xd8; break; /* MOV EBX,EAX */
+			case 4: *p++ = 0x83; *p++ = 0xe1; *p++ = 0x1f; break; /* AND ECX,31 */
+			}
+		}
 		if (advance) {
 			/* Step through input and output in either direction. Sometimes
 			   the second update only contributes carry or overflow. */

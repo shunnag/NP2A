@@ -342,8 +342,31 @@ static inline void status_step(const RSOp *s, StatusBranch *branch)
     CPU_FLAGL = f.low; // the final DEC overwrites OF and preserves CF
 }
 
-// [optional counter spill] [first, end) x87 operations [optional
-// status branch] [updates, tail) pointer steps [DEC/JNZ or LOOP].
+// Between an x87 store and the pointer steps, a consumer can read the
+// just-written bytes or earlier GPR results. It may not read flags or
+// change RAM. A following ADD/SUB must overwrite all arithmetic flags.
+static inline bool consumer(const RSOp *o)
+{
+    if (o->dst >= 8 || o->src == RS_NONE || o->width < 2) return false;
+    unsigned k = o->kind;
+    if (rs_is_shift(k)) return o->src == RS_IMM && k != RS_RCL && k != RS_RCR;
+    if (k == RS_ADD || k == RS_SUB) return o->src != RS_IMM;
+    return k == RS_AND || k == RS_OR || k == RS_XOR || k == RS_MOV;
+}
+
+static inline void consume(const RSOp *o, const uint8_t *p)
+{
+    unsigned w = o->width;
+    uint32_t a = rs_get(o->dst, w);
+    uint32_t b = p ? rs_read(p, w) : o->src == RS_IMM ? o->imm : rs_get(o->src, w);
+    RSFlags f = {0};
+    uint32_t result = rs_is_shift(o->kind) ? rs_shift(o, a, b, &f)
+                                           : rs_alu(o->kind, w, a, b, &f);
+    rs_put(o->dst, w, result);
+}
+
+// [optional counter spill] [first, end) x87 operations [optional status
+// branch or consumers] [updates, tail) pointer steps [DEC/JNZ or LOOP].
 typedef struct {
     unsigned first, end, updates, tail;
     unsigned reg, width;
@@ -365,11 +388,18 @@ static uint32_t ram_loop(const RSOp *ops, const X87Loop *loop, uint32_t runs,
     // the full 32-bit registers wraps exactly like address generation.
     uint32_t delta[RS_NONE + 1] = {0};
     delta[counter] = UINT32_MAX;
-    if (branch->writes & (1u << counter)) return 0;
+    unsigned bound = branch->writes ? n : loop->updates;
+    unsigned writes = branch->writes, reads = 0;
+    for (unsigned j = n; j < bound; ++j) {
+        writes |= 1u << ops[j].dst;
+        if (ops[j].src < 8) reads |= 1u << ops[j].src;
+    }
+    // The counter and pointer registers are materialized only on exit.
+    if ((writes | reads) & (1u << counter)) return 0;
     for (unsigned j = loop->updates; j < loop->tail; ++j) {
         const RSOp *update = ops + j;
         if (update->dst >= 8 || delta[update->dst] || !update->imm ||
-            (branch->writes & (1u << update->dst))) return 0;
+            ((writes | reads) & (1u << update->dst))) return 0;
         delta[update->dst] = update->kind == RS_ADD ? update->imm : -update->imm;
     }
     unsigned last = n;
@@ -377,13 +407,13 @@ static uint32_t ram_loop(const RSOp *ops, const X87Loop *loop, uint32_t runs,
     // A leading spill of the counter can feed FILD/FIMUL etc.
     if (loop->first && (ops->dst != RS_MEM || ops->src != r || ops->width != w || w == 1))
         return 0;
-    for (unsigned j = 0; j < n; ++j) {
+    for (unsigned j = 0; j < bound; ++j) {
         const RSOp *o = ops + j;
         if (!rs_memory(o)) {
             address[j] = NULL;
             continue;
         }
-        if (branch->writes & ((1u << o->base) | (1u << o->index))) return 0;
+        if (writes & ((1u << o->base) | (1u << o->index))) return 0;
         uint32_t a = rs_offset(o);
         uint8_t *p = operand(o, a);
         if (!p) return 0;
@@ -402,7 +432,7 @@ static uint32_t ram_loop(const RSOp *ops, const X87Loop *loop, uint32_t runs,
         }
         stride[j] = step;
         address[j] = p;
-        if (j >= loop->first) { last = j; offset = a; }
+        if (j >= loop->first && j < n) { last = j; offset = a; }
     }
     for (uint32_t iter = 0; iter < runs; ++iter) {
         if (loop->first) rs_write(address[0] + (int)iter * stride[0], w, loop->value - iter);
@@ -411,6 +441,9 @@ static uint32_t ram_loop(const RSOp *ops, const X87Loop *loop, uint32_t runs,
             else compute(ops + j);
         }
         if (branch->writes) status_step(ops + n, branch);
+        for (unsigned j = n; j < bound; ++j) {
+            consume(ops + j, address[j] ? address[j] + (int)iter * stride[j] : NULL);
+        }
     }
     if (last < n) {
         FPU_DATAPTR_SEG = CPU_REGS_SREG(ops[last].seg);
@@ -461,6 +494,11 @@ bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *co
         // Reserve the more expensive path and refund any unused clocks.
         if (at > CPU_STAT_CS_LIMIT || at > rs_ip_mask(ops[n + 2].mode)) return false;
         cost += branch.saved;
+    } else if (ram) {
+        while (updates < count && consumer(ops + updates)) {
+            cost += ops[updates].cycles;
+            at = (at + ops[updates++].len) & mask;
+        }
     }
     unsigned tail = updates;
     while (ram && tail < count && tail < updates + 2 && ops[tail].width == 4 &&
@@ -468,6 +506,7 @@ bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *co
         cost += ops[tail].cycles;
         at = (at + ops[tail++].len) & mask;
     }
+    if (!branch.writes && updates > n && tail == updates) return false;
     unsigned r, w;
     const RSOp *br = ops + count - 1;
     bool dec = br->kind == RS_JCC;
