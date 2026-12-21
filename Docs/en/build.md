@@ -42,9 +42,9 @@ In Xcode, run the shared `NP2A` scheme in [NP2A.xcodeproj](../../NP2A.xcodeproj)
 
 ### Reading the version
 
-About NP2A and Copy Diagnostics show the full version. In `0.86.104.260905.14`, `0.86` is the NP2 base, `104` is the [NP21/W revision](https://github.com/SimK98/np21w/blob/main/version.html), `260905` is the date of the [pinned NP2kai commit](https://github.com/AZO234/NP2kai/commit/5939e0c6d5985c4c08fc70f289a83290e5d3e6f7) (5 September 2026), and `14` is the NP2A build number. The edition that includes fmgen displays `0.86.104.260905.14f` regardless of the selected sound engine.
+About NP2A and Copy Diagnostics show the full version. In `0.86.104.260905.15`, `0.86` is the NP2 base, `104` is the [NP21/W revision](https://github.com/SimK98/np21w/blob/main/version.html), `260905` is the date of the [pinned NP2kai commit](https://github.com/AZO234/NP2kai/commit/5939e0c6d5985c4c08fc70f289a83290e5d3e6f7) (5 September 2026), and `15` is the NP2A build number. The edition that includes fmgen displays `0.86.104.260905.15f` regardless of the selected sound engine.
 
-Run `Scripts/app-version` or `Scripts/app-version --fmgen` to check before building. The app stores the full string in `NP2AVersion` in `Info.plist`. The macOS [version](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring) and [build number](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion) are `0.86.104` and `14` respectively.
+Run `Scripts/app-version` or `Scripts/app-version --fmgen` to check before building. The app stores the full string in `NP2AVersion` in `Info.plist`. The macOS [version](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring) and [build number](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion) are `0.86.104` and `15` respectively.
 
 ## Swift package and tests
 
