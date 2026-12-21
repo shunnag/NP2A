@@ -180,10 +180,20 @@ def make_disk(name, directory):
     (directory / (name + ".hdm")).write_bytes(boot_image(name))
 
 
-def prepare_project(project, reference, *, sound_reference=False, baseline_through=0):
+def prepare_project(project, reference, *, sound_reference=False, baseline_through=0, xcode=False):
     """Recreate the normal target list, including fixes shared by both builds."""
     project.mkdir()
-    (project / "Vendor").symlink_to(ROOT / "Vendor")
+    vendor = project / "Vendor"
+    if xcode:
+        # Xcode can open a symlinked NeiroKit twice, as a folder and
+        # as a package. Give the reference app its own local package.
+        vendor.mkdir()
+        for name in ("NP2kai", "ymfm-fix"):
+            (vendor / name).symlink_to(ROOT / "Vendor" / name)
+        shutil.copytree(ROOT / "Vendor/NeiroKit", vendor / "NeiroKit",
+                        ignore=shutil.ignore_patterns(".build", ".git", ".swiftpm", ".DS_Store"))
+    else:
+        vendor.symlink_to(ROOT / "Vendor")
     shutil.copytree(ROOT / "Sources", project / "Sources", symlinks=True)
     shutil.copytree(ROOT / "Tests/NP2KitTests", project / "Tests/NP2KitTests")
     manifest = (ROOT / "Package.swift").read_text()

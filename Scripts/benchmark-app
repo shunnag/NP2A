@@ -19,88 +19,107 @@ import tempfile
 
 BENCH = runpy.run_path(str(Path(__file__).resolve().with_name("benchmark-core")))
 ROOT = BENCH["ROOT"]
-CONTAINER = Path.home() / "Library/Containers/io.github.shunnag.NP2A/Data/tmp"
 CASES = (("pc9821", "mixed"), ("pc9801", "mixed"), ("pc9821", "overlay"), ("pc9821", "score"))
+X87_CASES = (("pc9821", "x87-madd53"), ("pc9821", "x87-div"), ("pc9821", "x87-3d"))
 VIDEO = ("framesPublished", "uploads", "sharedFrames", "framesNotShown", "droppedPresents")
 AUDIO = ("underruns", "droppedFrames")
 
 
-def reference(project, through):
-    """Keep the same Swift code, with ordinary texture uploads instead of shared frames."""
-    BENCH["prepare_project"](project, True, baseline_through=through)
+def reference(project, through, *, shared_renderer):
+    """Keep rendering identical when measuring just the x87 changes."""
+    BENCH["prepare_project"](project, True, baseline_through=through, xcode=True)
     for folder in ("App", "NP2A.xcodeproj", "Notices"):
         shutil.copytree(ROOT / folder, project / folder, ignore=shutil.ignore_patterns("xcuserdata"))
     for file in ("THIRD-PARTY-NOTICES.md", "Scripts/app-version", "Scripts/build-mac", "Scripts/gen-core-api"):
         shutil.copy2(ROOT / file, project / file)
-    renderer = project / "Sources/NP2Kit/Presentation/MetalScreenRenderer.swift"
-    source = renderer.read_text()
-    switch = "shareFrames: device.hasUnifiedMemory"
-    if source.count(switch) != 1:
-        raise SystemExit("Check the renderer's default upload path")
-    renderer.write_text(source.replace(switch, "shareFrames: false"))
+    if not shared_renderer:
+        renderer = project / "Sources/NP2Kit/Presentation/MetalScreenRenderer.swift"
+        source = renderer.read_text()
+        switch = "shareFrames: device.hasUnifiedMemory"
+        if source.count(switch) != 1:
+            raise SystemExit("Check the renderer's default upload path")
+        renderer.write_text(source.replace(switch, "shareFrames: false"))
     subprocess.run(["Scripts/build-mac"], cwd=project, check=True, stdout=sys.stderr)
     return project / "out/NP2A.app"
 
 
 def measure(app, model, name, disk, version):
-    with tempfile.TemporaryDirectory(dir=CONTAINER, prefix="NP2A-measure-") as tmp:
-        base = Path(tmp)
-        image = base / (name + ".hdm")
-        image.write_bytes(disk)
-        output = base / "result"
-        command = [app / "Contents/MacOS/NP2A", "--selftest", output, "--playback-only", "--core", model,
-                   "--floppy", image, "--sample-rate", "96000", "--frames", "1800"]
-        subprocess.run(command, check=True, stdout=sys.stderr, timeout=180)
-        report = json.loads((output / "report.json").read_text())
-        video, audio = report["renderer"], report["audio"]
-        if not (report["result"] == "pass" and report["playbackOnly"] and report["configuration"] == "Release"
-                and report["machineType"] == model and report["framesRun"] == 1800
-                and report["appVersion"] == version and not report["includesFMGen"]
-                and report["floppy"]["readOnly"] and image.read_bytes() == disk
-                and audio["started"] and audio["muted"] and video["uploads"] > 0
-                and audio["sampleRate"] == audio["coreSampleRate"] == 96000
-                and report["processCPUSeconds"] > 0):
-            raise SystemExit(f"Incomplete self-test for {model} {name}")
-        if name != "overlay" and not any(s["endFrame"] > 650 and s["audioPeak"] > 0 for s in report["intervals"]):
-            raise SystemExit(f"No audio during {model} {name}")
-        return report
+    # The parent process need not have access to the app's container.
+    if len(disk) != 77 * 2 * 8 * 1024 or any(disk[1024:]):
+        raise SystemExit(f"Expected a single CoreBench boot sector for {name}")
+    command = [app / "Contents/MacOS/NP2A", "--selftest", "-", "--core-bench", "--core", model,
+               "--sample-rate", "96000", "--frames", "1800"]
+    result = subprocess.run(command, input=disk[:1024], stdout=subprocess.PIPE, timeout=180)
+    reports = [line.partition(b"=")[2] for line in result.stdout.splitlines()
+               if line.startswith(b"NP2A_SELFTEST_REPORT=")]
+    if len(reports) != 1:
+        raise SystemExit(f"Missing self-test report for {model} {name}. Run Scripts/build-mac --test first.")
+    report = json.loads(reports[0])
+    if result.returncode or report["result"] != "pass":
+        raise SystemExit(f"Failed self-test for {model} {name}: {report['failures']}")
+    video, audio = report["renderer"], report["audio"]
+    if not (report["playbackOnly"] and report["configuration"] == "Release"
+            and report["baseDirectoryKind"] == "temporary"
+            and report["machineType"] == model and report["framesRun"] == 1800
+            and report["appVersion"] == version and not report["includesFMGen"]
+            and all(report["floppy"][k] for k in ("readOnly", "ready", "inserted"))
+            and report["coreBenchProgress"] > 0
+            and audio["started"] and audio["muted"] and video["uploads"] > 0
+            and audio["sampleRate"] == audio["coreSampleRate"] == 96000
+            and report["processCPUSeconds"] > 0):
+        raise SystemExit(f"Incomplete self-test for {model} {name}")
+    if name in ("mixed", "score") and not any(s["endFrame"] > 650 and s["audioPeak"] > 0 for s in report["intervals"]):
+        raise SystemExit(f"No audio during {model} {name}")
+    return report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline-through", type=int, default=0, metavar="N",
-                        help="keep performance patches through N in the reference (default none)")
+    parser.add_argument("--x87", action="store_true", help="compare x87 workloads with identical renderers")
+    parser.add_argument("--baseline-through", type=int, metavar="N",
+                        help="keep performance patches through N in the reference (default 99 for --x87, else 0)")
     parser.add_argument("--repeat", type=int, default=3, help="alternating pairs per workload")
     args = parser.parse_args()
+    if args.baseline_through is None:
+        args.baseline_through = 99 if args.x87 else 0
     current = ROOT / "out/NP2A.app"
     if args.repeat < 1 or args.baseline_through < 0 or args.baseline_through > max(
             int(p.name[:4]) for p in (ROOT / "Patches/NP2kai").glob("*-perf-*.patch")):
         parser.error("invalid repetition count or patch number")
-    if os.getenv("NP2A_FMGEN", "0") != "0" or not current.is_dir() or not CONTAINER.is_dir():
+    if os.getenv("NP2A_FMGEN", "0") != "0" or not current.is_dir() or not (ROOT / ".build").is_dir():
         parser.error("use the standard build and run Scripts/build-mac --test first")
     subprocess.run(["codesign", "--verify", "--deep", "--strict", current], check=True)
     version = subprocess.check_output([ROOT / "Scripts/app-version"], text=True).strip()
     info = plistlib.loads((current / "Contents/Info.plist").read_bytes())
     if info.get("NP2AVersion") != version:
         parser.error("rebuild the standard app first")
-    with tempfile.TemporaryDirectory(prefix="NP2A-reference-") as tmp:
-        apps = [reference(Path(tmp) / "project", args.baseline_through), current]
+    # Keep the signed app under the build tree. macOS can refuse to
+    # issue an extension for an application in the system temp folder.
+    with tempfile.TemporaryDirectory(dir=ROOT / ".build", prefix="NP2A-reference-") as tmp:
+        apps = [reference(Path(tmp) / "project", args.baseline_through, shared_renderer=args.x87), current]
         writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
         writer.writerow(["version", "baseline_through", "machine", "case", "pair", "build", "frames",
-                         "rate_Hz", "cpu_s", "elapsed_s", "resyncs", *VIDEO, *AUDIO])
-        for model, name in CASES:
+                         "rate_Hz", "cpu_s", "elapsed_s", "resyncs", *VIDEO, *AUDIO, "guest_progress"])
+        for model, name in (X87_CASES if args.x87 else CASES):
             disk = BENCH["boot_image"](name)
             times = ([], [])
+            progress = shared = None
             for i in range(args.repeat):
                 for j in (i % 2, 1 - i % 2):
                     r = measure(apps[j], model, name, disk, version)
                     video, audio = r["renderer"], r["audio"]
-                    if not j and video["sharedFrames"]:
+                    if not j and not args.x87 and video["sharedFrames"]:
                         raise SystemExit("The reference used shared frames")
+                    if args.x87 and progress is not None and r["coreBenchProgress"] != progress:
+                        raise SystemExit(f"Different amounts of guest work for {model} {name}")
+                    if args.x87 and shared is not None and shared != bool(video["sharedFrames"]):
+                        raise SystemExit(f"Different frame upload paths for {model} {name}")
+                    progress = r["coreBenchProgress"]
+                    shared = bool(video["sharedFrames"])
                     times[j].append(r["processCPUSeconds"])
                     writer.writerow([version, args.baseline_through, model, name, i + 1, ("reference", "current")[j],
                                      r["framesRun"], audio["sampleRate"], r["processCPUSeconds"], r["elapsedSeconds"],
-                                     r["pacerResyncs"], *(video[k] for k in VIDEO), *(audio[k] for k in AUDIO)])
+                                     r["pacerResyncs"], *(video[k] for k in VIDEO), *(audio[k] for k in AUDIO), progress])
                     sys.stdout.flush()
             before, after = map(median, times)
             print(f"{model} {name}: CPU {before:.3f} → {after:.3f} s ({after / before - 1:+.1%})", file=sys.stderr)

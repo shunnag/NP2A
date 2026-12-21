@@ -32,6 +32,7 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | `--core pc9821` / `--core pc9801` | Select the core. The default is `pc9821`. |
 | `--frames N` | Run N frames in real time. The default is 400. |
 | `--playback-only` | Stop after the screenshot and playback report, skipping subsequent UI and device checks. Incompatible with `--switch`. |
+| `--core-bench` | Used by `Scripts/benchmark-app` with `--selftest -`. Reads a 1,024-byte boot sector from stdin. Cannot use other disks or an existing base directory. |
 | `--test-floppy` / `--floppy PATH` | Generate a keyboard echo disk with a 440 Hz FM tone or insert a read-only floppy in FDD1. Choose one. |
 | `--hdd PATH` | Repeat to attach compatible disks to IDE or SASI, then SCSI. The machine resets before execution. |
 | `--blank-hdd` | Create a blank 5 MB `blank.hdi` in the output directory and attach it first. Omit floppies to test the hard disk lamp. |
@@ -63,11 +64,16 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest "$run/report" --playback-only --core
 ```sh
 Scripts/build-mac --test
 Scripts/benchmark-app --baseline-through 37 --repeat 5 > app-times.tsv
+Scripts/benchmark-app --x87 --repeat 4 > x87-app-times.tsv
 ```
 
-[benchmark-app](../../Scripts/benchmark-app) builds a temporary reference with performance patches through 0037 and ordinary texture uploads. It alternates the reference with the standard app you just built. Set `--baseline-through 47` to compare the two upload paths with patches through 0047 on both sides. Omitting the option excludes all performance patches from the reference.
+[benchmark-app](../../Scripts/benchmark-app) builds a temporary reference and alternates it with the standard app you just built. The first example uses performance patches through 0037 and ordinary texture uploads in the reference. Omitting the number excludes all performance patches from that reference. To compare only the upload paths, use the highest performance patch number in your checkout.
 
 The script runs `mixed` on PC-9821 and PC-9801, plus `overlay` and `score` on PC-9821, for 1,800 frames at 96 kHz. Five pairs take about 25 minutes across 40 runs. Each row shows CPU seconds in `cpu_s`. Check `elapsed_s`, acquired frames, dropped presents, audio underruns and discarded samples alongside CPU time. These runs are paced in real time.
+
+The second example uses `--x87` to keep rendering identical. By default its reference keeps performance patches through 0099 and all fixes, including precision control. The script runs `x87-madd53`, `x87-div` and `x87-3d` on PC-9821 and checks that every run of each workload uses the same upload path and completes the same number of guest iterations (`guest_progress`).
+
+In both modes the app creates a temporary disk, boots it read-only, checks that it is unchanged, returns the report on stdout and removes the temporary files. The script needs no access to the app's container.
 
 ## Replay input
 
@@ -142,11 +148,22 @@ The optional [boot test](../../Scripts/test-core-win2000) requires your own Japa
 
 ```sh
 Scripts/test-core-win2000 --iso "/path/to/PC-9800.iso" --matrix
+Scripts/test-core-win2000 --iso "/path/to/PC-9800.iso" --matrix --baseline-through 99
 ```
 
 The test uses a PC-9821 with a Pentium III, 64 MB of extended memory and 16-bit I/O addressing. It reads four setup floppies from the CD and creates temporary 1,024 MB HDI and NHD images. Setup detects the machine automatically. With `--matrix`, the test also selects both single-CPU 10 MHz entries on the F5 menu, including the second timer option. The CPU speed stays the same.
 
 For each selection, the test compares per-frame CPU and audio records and the final RAM checksum across both disk formats. It stops at the licence prompt or an unexpected screen. It never installs Windows or enters a product key. See also [how to prepare a disk](disks.md#prepare-for-windows-2000-for-pc-9800).
+
+The second command adds a reference build without performance patches after 0099. It boots 12 times across three machine selections, two image formats and two builds. All four traces for each selection must agree.
+
+These results use NP2kai `5939e0c` with patches through 0106, a 2.4576 MHz clock at 16× and 44.1 kHz audio. The RAM CRC32 covers the first 64 MiB except the hardware region at A0000h–FFFFFh.
+
+| Setup selection | Frames to the licence prompt | RAM CRC32 |
+| --- | ---: | --- |
+| Automatic | 13,235 | `04e99fc2` |
+| 10 MHz | 13,996 | `4e783038` |
+| 10 MHz with second timer | 14,063 | `076f550c` |
 
 ## Optional live downloads
 

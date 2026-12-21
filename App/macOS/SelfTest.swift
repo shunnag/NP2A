@@ -49,6 +49,9 @@ enum SelfTest {
           --floppy PATH     insert a floppy image (read-only) into drive 1
           --test-floppy     generate and boot a floppy with keyboard echo and
                             a sustained 440 Hz FM tone, without external files
+          --core-bench      for Scripts/benchmark-app only. With output-dir -,
+                            read a 1024-byte boot sector from stdin, play a
+                            temporary floppy and return the report on stdout
           --hdd PATH        attach a hard disk image (repeat: the IDE units set to
                             hard disk from the primary master on, then SCSI 0-3);
                             the machine is reset before it runs
@@ -95,6 +98,7 @@ enum SelfTest {
         var playbackOnly = false
         var floppy: URL?
         var testFloppy = false
+        var coreBench = false
         var hardDisks: [URL] = []
         var blankHardDisk = false
         var baseDirectory: URL?
@@ -141,6 +145,9 @@ enum SelfTest {
                 options.floppy = URL(fileURLWithPath: try value(arg))
             case "--test-floppy":
                 options.testFloppy = true
+            case "--core-bench":
+                options.coreBench = true
+                options.playbackOnly = true
             case "--hdd":
                 options.hardDisks.append(URL(fileURLWithPath: try value(arg)))
             case "--blank-hdd":
@@ -189,6 +196,14 @@ enum SelfTest {
         }
         if options.playbackOnly && options.machineTypeSwitch {
             throw ParseError.message("--playback-only cannot run the --switch checks")
+        }
+        if options.coreBench {
+            guard output == "-", options.floppy == nil, !options.testFloppy, options.baseDirectory == nil,
+                  options.hardDisks.isEmpty, !options.blankHardDisk, options.shotEvery == 0,
+                  options.saveStateFrame == nil else {
+                throw ParseError.message("--core-bench requires temporary output (-) and its own media")
+            }
+            options.floppy = options.output.appending(path: "benchmark.hdm")
         }
         if options.testFloppy {
             guard options.floppy == nil else { throw ParseError.message("choose --test-floppy or --floppy") }
@@ -340,12 +355,16 @@ enum SelfTest {
                 .appendingPathComponent("NP2A-selftest-\(UUID().uuidString)", isDirectory: true)
             temporaryBase = base
         }
+        var temporaryOutput: URL?
+        var benchmarkDisk: Data?
         defer {
             if let temporaryBase { try? fileManager.removeItem(at: temporaryBase) }
+            if let temporaryOutput { try? fileManager.removeItem(at: temporaryOutput) }
         }
         let library = EmulatorLibrary(baseDirectory: base)
         do {
-            try fileManager.createDirectory(at: options.output, withIntermediateDirectories: true)
+            try fileManager.createDirectory(at: options.output, withIntermediateDirectories: !options.coreBench)
+            if options.coreBench { temporaryOutput = options.output }
             // The report must be written (the App Sandbox lets a Release build
             // write only inside its container and where the user chose).
             let probe = options.output.appending(path: ".selftest-\(UUID().uuidString)")
@@ -356,7 +375,24 @@ enum SelfTest {
                 FileHandle.standardError.write(Data("selftest: cannot write to \(options.output.path): \(error.localizedDescription)\n".utf8))
                 return 2
             }
-            FileHandle.standardOutput.write(Data("NP2A_SELFTEST_OUTPUT=\(options.output.path)\n".utf8))
+            if options.coreBench, let image = options.floppy {
+                // CoreBench programs fit in the first sector of a blank
+                // 2HD. Read one extra byte to reject oversized input.
+                var disk = Data()
+                while disk.count < 1025, let bytes = try FileHandle.standardInput.read(upToCount: 1025 - disk.count),
+                      !bytes.isEmpty {
+                    disk.append(bytes)
+                }
+                guard disk.count == 1024 else {
+                    FileHandle.standardError.write(Data("selftest: expected a 1024-byte boot sector\n".utf8))
+                    return 2
+                }
+                disk.count = TestDisks.raw2HDSize
+                try disk.write(to: image, options: .withoutOverwriting)
+                benchmarkDisk = disk
+            } else {
+                FileHandle.standardOutput.write(Data("NP2A_SELFTEST_OUTPUT=\(options.output.path)\n".utf8))
+            }
             if options.testFloppy, let image = options.floppy {
                 let tone = TestDisks.fmSetting(hz: 440)
                 try TestDisks.bootFloppy(opnaWrites: TestDisks.fmTone(fnum: tone.fnum, block: tone.block))
@@ -779,6 +815,13 @@ enum SelfTest {
             let state = session.floppies[0]
             report["floppy"] = ["path": floppy.path, "ready": state.isReady, "readOnly": state.isReadOnly,
                                 "inserted": state.path != nil]
+            if let benchmarkDisk {
+                let counter = try? await session.readMemory(address: 0x26000, count: 4)
+                let progress = counter?.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) } ?? 0
+                report["coreBenchProgress"] = progress
+                if progress == 0 { failures.append("CoreBench guest did not make progress") }
+                if (try? Data(contentsOf: floppy)) != benchmarkDisk { failures.append("CoreBench disk changed") }
+            }
         }
         report["messages"] = session.recentMessages.map { ["level": "\($0.level)", "title": $0.title, "text": $0.text] }
 
@@ -3233,7 +3276,7 @@ enum SelfTest {
             try data.write(to: output.appending(path: "report.json"))
             // The shell running a Developer ID build may not be allowed to
             // read its container. Return this run's report to the parent.
-            if ProcessInfo.processInfo.environment["NP2A_SELFTEST_REPORT_STDOUT"] == "1" {
+            if report["coreBenchProgress"] != nil || ProcessInfo.processInfo.environment["NP2A_SELFTEST_REPORT_STDOUT"] == "1" {
                 let json = try JSONSerialization.data(withJSONObject: report)
                 FileHandle.standardOutput.write(Data("NP2A_SELFTEST_REPORT=".utf8) + json + Data([10]))
             }
