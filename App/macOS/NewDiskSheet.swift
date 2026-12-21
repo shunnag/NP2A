@@ -17,20 +17,23 @@ struct NewDiskSheet: View {
 
     @State private var kind: Kind
     @State private var floppyFormat = NewFloppyFormat.d88_2HD
-    @State private var hardDiskFormat = NewHardDiskFormat.nhd
+    @State private var hardDiskFormat: NewHardDiskFormat
     /// The size field's text; New Disk Image takes it only when it is a
     /// size the format allows (NewHardDiskFormat.size(from:)).
     @State private var sizeText = "40"
     @State private var label = ""
     @State private var insertAfterCreating = true
-    @State private var emptyBootSector = false
+    @State private var emptyBootSector: Bool
     @State private var isCreating = false
     @State private var creationError: String?
     /// The sheet's window: the save panel is a sheet on it.
     @State private var window: NSWindow?
 
-    init(model: AppModel, sizeText: String = "40") {
+    init(model: AppModel, sizeText: String = "40", hardDiskFormat: NewHardDiskFormat = .nhd,
+         emptyBootSector: Bool = false) {
         _sizeText = State(initialValue: sizeText)
+        _hardDiskFormat = State(initialValue: hardDiskFormat)
+        _emptyBootSector = State(initialValue: emptyBootSector)
         self.model = model
         _kind = State(initialValue: model.newDiskKind)
     }

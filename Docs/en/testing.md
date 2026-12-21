@@ -105,6 +105,8 @@ Overlap holds to make chords, as in `100:SHIFT+12,102:1`. Key names are case-ins
 
 ### Rendering and interface checks
 
+`newDiskSheet` compares the initial sheet with one rendered with “Leave the boot sector empty” selected. The option starts off for HDI and NHD and is hidden for other formats. The test also saves the NHD sheet in `new-disk.png`.
+
 An offscreen `CAMetalLayer` follows display refreshes up to 120 Hz. A 120 Hz timer takes over when no display is available or no refresh arrives for half a second. The test cannot count actual presentations by the window server.
 
 - `refreshes` counts update requests. `idleRefreshes` counts requests with nothing new to draw. `framesPublished` counts changed pictures and can be zero on a still screen.

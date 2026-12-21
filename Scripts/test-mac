@@ -71,6 +71,7 @@ with os.fdopen(3, encoding="utf-8") as lines:
 kind = sys.argv[1]
 notices_path = Path(sys.argv[2])
 errors = list(r["failures"])
+print("New disk options", r["newDiskSheet"])
 info = plistlib.loads((notices_path.parents[1] / "Info.plist").read_bytes())
 short, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
 suffix = "f" if r["includesFMGen"] else ""

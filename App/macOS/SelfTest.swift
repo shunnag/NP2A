@@ -833,6 +833,7 @@ enum SelfTest {
                                                                failures: &failures)
         report["settingsAdvanced"] = settingsAdvancedCheck(kind: session.kind, failures: &failures)
         report["settingsPanes"] = await settingsPanesCheck(session, output: options.output, failures: &failures)
+        report["newDiskSheet"] = await newDiskSheetCheck(session.kind, output: options.output, failures: &failures)
         report["boardSheets"] = await boardSheetsCheck(session, failures: &failures)
         report["menus"] = await menuCheck(output: options.output, failures: &failures)
         report["appIcon"] = await appIconCheck(output: options.output, failures: &failures)
@@ -1980,6 +1981,56 @@ enum SelfTest {
         #endif
         return ["checks": results.count, "maxPaneHeights": maxPaneHeights, "chrome": layout.chrome,
                 "accessibility": accessibility, "results": results, "skippedDebugOnly": skipped]
+    }
+
+    /// Inspect new, unopened sheets. A floppy or a format that cannot
+    /// omit the IPL must never offer the installer option.
+    private static func newDiskSheetCheck(_ kind: CoreKind, output: URL, failures: inout [String]) async -> [String: Any] {
+        let model = AppModel(preview: true, machineType: kind)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        // An offscreen window may have no accessibility tree. Render
+        // the same sheet twice with just the boot option changed.
+        func render(_ sheet: NewDiskSheet) async -> NSBitmapImageRep? {
+            let view = NSHostingView(rootView: sheet)
+            window.contentView = view
+            window.setContentSize(view.fittingSize)
+            window.makeFirstResponder(nil)
+            view.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(50))
+            view.layoutSubtreeIfNeeded()
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds),
+                  let bytes = bitmap.bitmapData else { return nil }
+            memset(bytes, 0, bitmap.bytesPerRow * bitmap.pixelsHigh)
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            return bitmap
+        }
+        var results: [String: String] = [:]
+        for format in [nil] + NewHardDiskFormat.allCases.map(Optional.some) {
+            let name = format?.rawValue ?? "floppy"
+            model.newDiskKind = format == nil ? .floppy : .hardDisk
+            let disk = format ?? .nhd
+            guard let initial = await render(NewDiskSheet(model: model, hardDiskFormat: disk)),
+                  let enabled = await render(NewDiskSheet(model: model, hardDiskFormat: disk, emptyBootSector: true)) else {
+                failures.append("newDiskSheet \(name): could not capture the sheet")
+                continue
+            }
+            if format == .nhd {
+                try? initial.representation(using: .png, properties: [:])?.write(to: output.appending(path: "new-disk.png"))
+            }
+            let changed = !sameBitmaps(initial, enabled)
+            if changed != (format == .nhd || format == .hdi) {
+                failures.append("newDiskSheet \(name): check visibility and initial state of the boot sector option")
+            }
+            results[name] = changed ? "off by default" : "hidden"
+        }
+        return results
     }
 
     /// The first element in view's accessibility tree labelled label.
