@@ -64,6 +64,9 @@ def main():
                     raise SystemExit("Not enough native execution\n" + diagnostics)
                 if suite == "simd" and mode == "auto" and args.samples >= 100 and int(stats["simd"]) < args.samples // 4:
                     raise SystemExit("Not enough native SIMD execution\n" + diagnostics)
+                if suite == "simd" and mode == "auto" and args.samples >= 512:
+                    if not all(int(stats.get(key, 0)) for key in ("checked_fp", "fp_retries")):
+                        raise SystemExit("Missing packed SSE completion or retry\n" + diagnostics)
                 if suite == "ports" and mode == "auto" and args.samples >= 256 and not int(stats.get("polls", 0)):
                     raise SystemExit("No polling tails executed\n" + diagnostics)
                 if suite == "locked" and mode == "auto" and args.samples >= 100 and int(stats.get("locked", 0)) < args.samples:

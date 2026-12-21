@@ -249,7 +249,7 @@ static bool compile(RSBlock *b)
 {
     RSCode code;
     RSPath path = rs_path();
-    if (!rs_lower_target(b, &code, b->plan.video, rs_runtime.afp, false) ||
+    if (!rs_lower_target(b, &code, b->plan.video, rs_runtime.afp && rs_modern(), false) ||
         (b->plan.count < 4 && !b->plan.loop)) {
         if (!rs_lower_chain(b, &code, path)) return false;
     } else if (path && !b->plan.loop && !b->plan.conditional && !b->plan.video &&
@@ -274,6 +274,37 @@ static bool compile(RSBlock *b)
     return true;
 }
 
+// NP2kai's original packed SSE handlers do ordinary C float arithmetic.
+// They ignore MXCSR and never set its sticky bits. Reuse only disposable,
+// checked read-only loops on a host with the default FP environment.
+// Replay arithmetic involving denormals or NaNs in the original handlers.
+static bool legacy_float(const RSBlock *b)
+{
+#if defined(__aarch64__)
+    const RSPlan *p = &b->plan;
+    if (!p->checked || !p->loop) return false;
+    uint64_t fpcr;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+    if (fpcr) return false;
+    for (unsigned i = 0; i < p->count; ++i) {
+        const RSOp *o = b->op + i;
+        if (rs_stores(o)) return false;
+        if (o->kind != RS_PACK) continue;
+        if (o->rep || o->extra) return false;
+        switch (o->cc) {
+        case RSV_ALIGNED: case RSV_UNALIGNED:
+        case RSF_ADD: case RSF_SUB: case RSF_MUL: case RSF_DIV:
+            break;
+        default:
+            return false;
+        }
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 // Compiled entries have no Clang type metadata at PC-8.
 #if defined(__clang__)
 __attribute__((no_sanitize("function")))
@@ -290,7 +321,8 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     // on this thread, outside device execution and cooperative jobs.
     if (p->locked && (!CPU_STAT_PM || CPU_STAT_VM86 || CPU_STAT_BP ||
         CPU_STAT_BP_EVENT || CPU_TRAP)) return false;
-    if (p->xmm && !rs_modern()) return false;
+    bool legacy = p->xmm && !rs_modern();
+    if (legacy && !legacy_float(b)) return false;
     if (p->floating && ((!p->checked && !rs_runtime.afp) ||
                         (SSE_MXCSR & RSF_MASKS) != RSF_MASKS)) return false;
     if (p->bank && (!rs_simd_ready(p->bank) || !rs_extensions(p->extensions))) return false;
@@ -323,7 +355,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     state.budget = budget;
     if (p->bank) rs_simd_load(state.vectors, p->bank);
     if (p->floating) {
-        state.guest_fpcr = rs_fp_jit_control(SSE_MXCSR, p->checked);
+        state.guest_fpcr = rs_fp_jit_control(legacy ? RSF_MASKS : SSE_MXCSR, p->checked);
         state.guest_fpsr = 0;
     }
     RSFlags f = {CPU_FLAGL, CPU_OV};
@@ -349,7 +381,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
 #endif
     if (p->bank) rs_simd_save(state.vectors, p->bank);
     if (p->floating) {
-        SSE_MXCSR |= rs_fp_status(state.guest_fpsr);
+        if (!legacy) SSE_MXCSR |= rs_fp_status(state.guest_fpsr);
         if (p->checked) rs_runtime.checked_runs++;
         else { rs_runtime.afp_runs++; rs_runtime.afp_jit++; }
     }

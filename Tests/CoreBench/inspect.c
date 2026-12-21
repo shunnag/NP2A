@@ -1506,6 +1506,37 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 	CPU_STATSAVE = saved;
 }
 
+/* On the original Core i preset, packed SSE arithmetic uses the host's
+ * default float setting and leaves MXCSR untouched. Inject exceptional
+ * inputs after several good iterations, or exercise arbitrary bits. */
+static UINT8 *simd_legacy_float(UINT8 *p, int i, UINT8 *initial)
+{
+	static const UINT8 math[] = {0x58,0x59,0x5c,0x5e};
+	static const UINT32 exceptional[] = {
+		1, 0x80400000, 0x7fc00123, 0x7f800001, 0xff800000, 0x80000000, 0x7f7fffff,
+	};
+	SSE_MXCSR = 0x1f80 | (random_word() & 0xe07f);
+	CPU_ECX = 10 + (random_word() & 15);
+	CPU_REMCLOCK = (i & 4) ? 600 : 1 + random_word() % 500;
+	for (unsigned j = 0; j < 4; ++j) {
+		UINT32 f = 0x3f000000 | (random_word() & 0xffffff);
+		memcpy(FPU_STAT.xmm_reg[0].ul8 + j * 4, &f, 4);
+	}
+	for (unsigned j = 0; j < CPU_ECX * 4; ++j) {
+		UINT32 v = 0x3f000000 | (random_word() & 0x80ffffff);
+		if ((i & 8) && j == 29) v = PICK(exceptional);
+		if (i & 16) v = random_word();
+		memcpy(initial + CPU_ESI + j * 4, &v, 4);
+	}
+	UINT8 addr = i & 2 ? 6 : 4; /* [ESI] or [SI] */
+	*p++ = 0x0f; *p++ = (i & 32) ? 0x10 : 0x28; *p++ = 8 | addr;
+	*p++ = 0x0f; *p++ = PICK(math); *p++ = 8 | addr;
+	*p++ = 0x0f; *p++ = PICK(math); *p++ = 0xc1;
+	if (i & 64) { *p++ = 0x0f; *p++ = 0x11; *p++ = addr; } /* reject stores */
+	*p++ = 0x83; *p++ = 0xc6; *p++ = 16;
+	return p;
+}
+
 /* Random register aliases, unaligned loads/stores and clock edges.
  * Check both banks, including MMX's interaction with the x87 tags. */
 __attribute__((visibility("default"))) void probe_ia32_simd(int samples)
@@ -1547,7 +1578,8 @@ __attribute__((visibility("default"))) void probe_ia32_simd(int samples)
 		}
 		for (unsigned j = 0; j < sizeof(initial); j++) initial[j] = random_word();
 		UINT8 *start = mem + CS_BASE + CPU_EIP, *p = start;
-		unsigned n = 3 + random_word() % 12, xmm = i & 1;
+		const int legacy = (i & 129) == 129;
+		unsigned n = legacy ? 0 : 3 + random_word() % 12, xmm = i & 1;
 		for (unsigned j = 0; j < n; ++j) {
 			if ((i & 16) && j == n / 2) xmm ^= 1;
 			UINT8 op = PICK(operations);
@@ -1563,7 +1595,8 @@ __attribute__((visibility("default"))) void probe_ia32_simd(int samples)
 				*p++ = random_word();
 			} else *p++ = 0xc0 | reg | (random_word() & 7);
 		}
-		*p++ = 0x83; *p++ = 0xc6; *p++ = 3;
+		if (legacy) p = simd_legacy_float(start, i, initial);
+		else { *p++ = 0x83; *p++ = 0xc6; *p++ = 3; }
 		*p++ = 0x49; *p++ = 0x75;
 		*p = (UINT8)(start - p - 1); ++p;
 		*p++ = 0xeb; *p++ = 0xfe;
