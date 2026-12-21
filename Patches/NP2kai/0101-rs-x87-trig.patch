@@ -1,0 +1,32 @@
+Subject: ia32: let decoded RS trigonometric instructions use the same x87 helpers
+Upstream-Status: port-specific
+
+What: Expose the five existing trigonometric functions to the RS core
+when it has already decoded a D9 register instruction.
+
+Why: Avoid re-entering the generic escape dispatcher inside a counted
+loop. Reuse the same conversions, host math functions and x87 stack
+effects. RS still checks eligibility, clears C1 and charges each clock.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -778,6 +778,19 @@
+ 	FPU_SoftFloatEnd();
+ 	return;
+ }
++#if defined(NP2A_RS)
++extern "C" void rs_x87_trig(unsigned modrm)
++{
++	switch (modrm) {
++	case 0xf2: FPU_FPTAN(); break;
++	case 0xf3: FPU_FPATAN(); break;
++	case 0xfb: FPU_FSINCOS(); break;
++	case 0xfe: FPU_FSIN(); break;
++	case 0xff: FPU_FCOS(); break;
++	}
++}
++#endif
++
+ static void FPU_FSQRT(void) {
+ 	FPU_SoftFloatBegin();
+ 	FPU_STAT.reg[FPU_STAT_TOP].d = floatx80_sqrt(FPU_STAT.reg[FPU_STAT_TOP].d);

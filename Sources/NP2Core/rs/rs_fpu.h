@@ -9,6 +9,9 @@ extern "C" {
 // Synchronise the arithmetic library with the active CPU's x87 control word.
 void rs_x87_select(void);
 
+// Use NP2kai's own host conversions and stack effects (patch 0101).
+void rs_x87_trig(unsigned modrm);
+
 #ifdef __cplusplus
 }
 #endif

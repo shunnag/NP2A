@@ -117,6 +117,8 @@ static inline void unary(unsigned m, unsigned top, unsigned i)
         else if (m == 0xe4) {
             r[8].d = (sw_extFloat80_t){0};
             compare(top, 8, 0);
+        } else if (m != 0xfa && m != 0xfc) {
+            rs_x87_trig(m);
         } else {
             softfloat_exceptionFlags = 0;
             r[top].d = m == 0xfa ? rs_f80_sqrt(r[top].d)

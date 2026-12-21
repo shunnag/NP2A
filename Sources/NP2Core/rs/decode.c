@@ -470,7 +470,8 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             }
         } else if (b == 0xd9) {
             if (m >= 0xd0 && m != 0xe0 && m != 0xe1 && m != 0xe4 && m != 0xe8 &&
-                m != 0xee && m != 0xfa && m != 0xfc) goto assist;
+                m != 0xee && m != 0xf2 && m != 0xf3 && m != 0xfa && m != 0xfb &&
+                m != 0xfc && m != 0xfe && m != 0xff) goto assist;
             if (group == 7) x.cycles += 50;
         } else if (b == 0xdd) {
             if (group < 2 || group > 5) goto assist;
