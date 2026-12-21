@@ -188,12 +188,12 @@ static inline void load_value(const RSOp *o, unsigned slot, const uint8_t *p)
     } else if (o->width == 8) {
         uint64_t q;
         memcpy(&q, p, 8);
-        r->d = (o->opcode & 2) ? i64_to_extF80((int64_t)q) : f64_to_extF80((sw_float64_t){q});
+        r->d = (o->opcode & 2) ? rs_f80_from_int((int64_t)q) : rs_f80_from_f64(q);
     } else if (o->width == 2) {
-        r->d = i32_to_extF80((int16_t)rs_read(p, 2));
+        r->d = rs_f80_from_int((int16_t)rs_read(p, 2));
     } else {
         uint32_t d = rs_read(p, 4);
-        r->d = (o->opcode & 2) ? i32_to_extF80((int32_t)d) : f32_to_extF80((sw_float32_t){d});
+        r->d = (o->opcode & 2) ? rs_f80_from_int((int32_t)d) : rs_f80_from_f32(d);
     }
 }
 
@@ -205,19 +205,19 @@ static inline void store_value(const RSOp *o, unsigned top, uint8_t *p)
     } else if (o->opcode & 2) {
         softfloat_exceptionFlags = 0;
         if (o->width == 8) {
-            int64_t q = extF80_to_i64(v, softfloat_roundingMode, true);
+            int64_t q = rs_f80_to_int(v, 8);
             memcpy(p, &q, 8);
         } else if (o->width == 4) {
-            rs_write(p, 4, extF80_to_i32(v, softfloat_roundingMode, true));
+            rs_write(p, 4, rs_f80_to_int(v, 4));
         } else {
-            rs_write(p, 2, extF80_to_i16(v, softfloat_roundingMode, true));
+            rs_write(p, 2, rs_f80_to_int(v, 2));
         }
         exceptions();
     } else if (o->width == 8) {
-        uint64_t q = extF80_to_f64(v).v;
+        uint64_t q = rs_f80_to_real(v, true);
         memcpy(p, &q, 8);
     } else {
-        rs_write(p, 4, extF80_to_f32(v).v);
+        rs_write(p, 4, rs_f80_to_real(v, false));
     }
 }
 
