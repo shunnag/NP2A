@@ -11,7 +11,7 @@
 #include <rs_mp.h>
 
 static unsigned phase, count, active_mask, process_mask, main_cpu, second_cpu, problem, groups;
-static unsigned assigned, observed, apic[8];
+static unsigned assigned, observed, version, apic[8], resumed[2], xmm;
 static uint64_t start, stop;
 static uint32_t first, last;
 
@@ -20,7 +20,8 @@ void rs_test_win32_mark(unsigned n, unsigned value)
     switch (n) {
     case 1:
         if (phase != 0) break;
-        assigned = observed = 0;
+        assigned = observed = version = groups = 0;
+        resumed[0] = resumed[1] = 0;
         count = value & 255;
         active_mask = (value >> 8) & 255;
         process_mask = value >> 16;
@@ -50,9 +51,15 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         if (phase != 15 || value != 0x52539821) break;
         phase = 31;
         return;
+    case 10: /* Release the worker gate, with no console output until all threads finish. */
+        if (phase != 1 || !version) break;
+        groups = value;
+        phase = 9;
+        start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        return;
     case 7: {  /* One completed x87 worker pinned to each Windows CPU. */
         unsigned cpu = value & 255, id = value >> 8;
-        if (phase != 1 || cpu >= 8 || id >= 8 || id != rs_mp_id ||
+        if (phase != 9 || cpu >= 8 || id >= 8 || id != rs_mp_id ||
             (assigned & (1u << cpu)) || (observed & (1u << id))) break;
         assigned |= 1u << cpu;
         observed |= 1u << id;
@@ -60,8 +67,26 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         return;
     }
     case 8:
-        if (phase != 1 || value != observed || observed != active_mask || assigned != process_mask) break;
+        stop = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        if (phase != 9 || value != observed || observed != active_mask || assigned != process_mask) break;
         phase = 63;
+        return;
+    case 9:
+        if (phase != 1 || version || (value & 0xffff) != 2195) break;
+        version = value;
+        return;
+    case 11: { /* Each lane returned eight times on the chosen processor. */
+        unsigned bit = value & 255, lane = value >> 8;
+        if ((phase != 1 && phase != 17) || lane > 1 || !(bit & active_mask) ||
+            (bit & (bit - 1)) || (resumed[lane] & bit) || rs_mp_id != apic[__builtin_ctz(bit)]) break;
+        resumed[lane] |= bit;
+        phase = 17;
+        return;
+    }
+    case 12:
+        if (phase != 17 || value > 1 || resumed[0] != active_mask || resumed[1] != active_mask) break;
+        xmm = value;
+        phase = 127;
         return;
     case 6:
         problem = value ? value : ~0u;
@@ -73,20 +98,29 @@ void rs_test_win32_mark(unsigned n, unsigned value)
 #define API __attribute__((visibility("default")))
 API int rs_test_win32_done(void)
 {
-    return problem || phase == 31 || phase == 63;
+    return problem || phase == 31 || phase == 63 || phase == 127;
 }
 
-API int rs_test_win32_report(unsigned expected, bool all)
+API int rs_test_win32_report(unsigned expected, unsigned probe)
 {
-    if (problem || phase != (all ? 63 : 31) || count != expected ||
-        (!all && (!groups || stop <= start)) ||
+    static const unsigned complete[] = {31, 63, 127}; /* X87, SMP, CONTEXT */
+    if (problem || probe >= 3 || phase != complete[probe] || count != expected ||
+        (phase != 127 && (groups != 512 || stop <= start)) ||
         active_mask != (1u << expected) - 1 || process_mask != active_mask) {
         fprintf(stderr, "x87 probe stopped at phase %u, Windows CPUs %u, error %08x\n",
                 phase, count, problem);
         return 1;
     }
-    if (all) {
-        printf("SMP x87 OK processors=%u active=%x assigned=%x APIC=%x\n", count, active_mask, assigned, observed);
+    if (phase == 127) {
+        printf("Context OK processors=%u threads=2 returns=8 masks=%x,%x x87=1 SSE=%u\n",
+               count, resumed[0], resumed[1], xmm);
+        phase = 0;
+        return 0;
+    }
+    if (phase == 63) {
+        printf("Windows 2000 build %u SP%u\n", version & 0xffff, version >> 16);
+        printf("SMP x87 OK processors=%u active=%x assigned=%x APIC=%x groups=%u host_ns=%llu\n",
+               count, active_mask, assigned, observed, groups, (unsigned long long)(stop - start));
         phase = 0;
         return 0;
     }

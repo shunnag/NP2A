@@ -15,6 +15,8 @@ static void mark(unsigned phase, unsigned value)
 
 typedef unsigned (__stdcall *thread_main)(void *);
 API void *CreateThread(void *, unsigned, thread_main, void *, unsigned, unsigned *);
+API void *CreateEventA(void *, int, int, const char *);
+API int SetEvent(void *);
 API unsigned WaitForSingleObject(void *, unsigned);
 API int GetExitCodeThread(void *, unsigned *);
 API int CloseHandle(void *);

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Time the x87 test inside an already installed, offline PC-9800 Windows 2000 guest.
 Only use a shut-down test HDI which boots directly to an unlocked Explorer desktop.
-The driver opens Run with Ctrl+Esc, R and runs RSSMP and RSX87 from the test floppy.
+The driver opens Run with Ctrl+Esc, R and runs RSSMP, RSX87 and RSCTX from the test floppy.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -69,13 +69,19 @@ def measure(tmp, binary, fd, args):
                                 cwd=vm, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, timeout=3600)
         print(result.stdout.rstrip(), flush=True)
-        times = [int(n) for n in re.findall(r"^OK 52539821 .* groups=512 .* host_ns=(\d+)$",
-                                            result.stdout, re.M)]
-        if (result.returncode or len(times) != args.repeat or "SMP x87 OK" not in result.stdout or
+        reported = re.findall(r"^Windows 2000 build 2195 SP(\d+)$", result.stdout, re.M)
+        if args.expect_sp is not None and any(int(sp) != args.expect_sp for sp in reported):
+            raise SystemExit("Unexpected Windows service pack")
+        times = {name: [int(n) for n in re.findall(rf"^{marker} .* groups=512 .*?host_ns=(\d+)$",
+                                                   result.stdout, re.M)]
+                 for name, marker in (("RSSMP", "SMP x87 OK"), ("RSX87", "OK 52539821"))}
+        if (result.returncode or len(reported) != args.repeat or len(set(reported)) != 1 or
+                any(len(t) != args.repeat for t in times.values()) or
+                result.stdout.count("Context OK ") != 1 or
                 f" JIT={int(not args.portable)}" not in result.stdout):
             raise SystemExit("Check the desktop, PC-98 configuration and --boot-frames.\n" +
                              result.stderr[-1000:])
-        return times
+        return int(reported[0]), times
 
 
 def main():
@@ -88,7 +94,8 @@ def main():
     p.add_argument("--expected", type=int, choices=(1, 2, 4, 8), help="CPUs usable by Windows (default: --cpus)")
     p.add_argument("--memory", type=int, default=64, choices=(64, 128, 256), help="extended memory (MiB)")
     p.add_argument("--boot-frames", type=int, default=45000)
-    p.add_argument("--repeat", type=int, default=3, help="launches per boot")
+    p.add_argument("--expect-sp", type=int, choices=range(5), help="verify GetVersionExA (0 for the original CD)")
+    p.add_argument("--repeat", type=int, default=3, help="pairs of RSSMP and RSX87 launches per boot")
     compare = p.add_mutually_exclusive_group()
     compare.add_argument("--previous", action="store_true", help="also boot the previous RS CPU on the same board")
     compare.add_argument("--previous-first", action="store_true", help="compare in reverse order")
@@ -109,19 +116,26 @@ def main():
         tmp = Path(directory).resolve()
         disk = floppy(tmp)
         cpus = {old: build_cpu(tmp, old) for old in order}
-        samples = {old: [] for old in order}
+        samples = {name: {old: [] for old in order} for name in ("RSSMP", "RSX87")}
+        versions = set()
         if args.balanced:
             order += order[::-1]
         print("Interpreter" if args.portable else "Arm64 JIT", flush=True)
         for i, old in enumerate(order, 1):
             print(f"Boot {i}, CPU", W["PREVIOUS"][:7] if old else "current", flush=True)
-            samples[old].extend(measure(tmp, cpus[old], disk, args))
-        medians = {old: statistics.median(times) for old, times in samples.items()}
-        for old, median in medians.items():
-            name = W["PREVIOUS"][:7] if old else "current"
-            print(f"{name}: median {median/1e6:.3f} ms over {len(samples[old])} launches", flush=True)
-        if len(medians) == 2:
-            print(f"Previous/current wall time {medians[True]/medians[False]:.2f}x")
+            sp, times = measure(tmp, cpus[old], disk, args)
+            versions.add(sp)
+            if len(versions) > 1:
+                raise SystemExit("The Windows service pack changed between boots")
+            for name, values in times.items():
+                samples[name][old].extend(values)
+        for program, measurements in samples.items():
+            medians = {old: statistics.median(t) for old, t in measurements.items()}
+            for old, median in medians.items():
+                name = W["PREVIOUS"][:7] if old else "current"
+                print(f"{program} {name}: median {median/1e6:.3f} ms over {len(measurements[old])} launches")
+            if len(medians) == 2:
+                print(f"{program} previous/current wall time {medians[True]/medians[False]:.2f}x")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@
 
 #define CHECK(call) do { if ((call) != NP2A_OK) { fprintf(stderr, "%s failed\n", #call); exit(1); } } while (0)
 extern int rs_test_win32_done(void);
-extern int rs_test_win32_report(unsigned, bool);
+extern int rs_test_win32_report(unsigned, unsigned);
 static const np2a_core_api *api;
 
 static void run(unsigned n)
@@ -31,7 +31,9 @@ static void key(unsigned k)
     run(4);
 }
 
-static void launch(bool all)
+enum { X87, SMP, CONTEXT };
+
+static void launch(unsigned probe)
 {
     api->key_down(0x74);
     key(0x00);  /* Ctrl+Esc */
@@ -39,12 +41,13 @@ static void launch(bool all)
     run(240);
     key(0x13);  /* R */
     run(240);
-    /* a:\rssmp.exe or a:\rsx87.exe on a Japanese PC-98 keyboard */
+    /* A:\RSX87.EXE, A:\RSSMP.EXE or A:\RSCTX.EXE on a Japanese PC-98 keyboard. */
     static const uint8_t path[][12] = {
         {0x1d, 0x27, 0x0d, 0x13, 0x1e, 0x2a, 8, 7, 0x31, 0x12, 0x2a, 0x12},
-        {0x1d, 0x27, 0x0d, 0x13, 0x1e, 0x1e, 0x2f, 0x19, 0x31, 0x12, 0x2a, 0x12}
+        {0x1d, 0x27, 0x0d, 0x13, 0x1e, 0x1e, 0x2f, 0x19, 0x31, 0x12, 0x2a, 0x12},
+        {0x1d, 0x27, 0x0d, 0x13, 0x1e, 0x2b, 0x14, 0x2a, 0x31, 0x12, 0x2a, 0x12}
     };
-    for (size_t i = 0; i < sizeof(path[0]); ++i) key(path[all][i]);
+    for (size_t i = 0; i < sizeof(path[0]); ++i) key(path[probe][i]);
     key(0x1c);
 }
 
@@ -89,10 +92,12 @@ int main(int argc, char **argv)
         (portable ? s.jit || s.runs : !s.jit || !s.runs)) return 1;
     CHECK(api->fdd_insert(0, argv[2], true));
     run(180);
-    for (unsigned pass = 0; pass <= repeat; ++pass) {
-        launch(pass == 0);
+    /* The preemption test runs once, outside both measured workloads. */
+    for (unsigned pass = 0; pass <= repeat * 2; ++pass) {
+        unsigned probe = pass == repeat * 2 ? CONTEXT : (pass & 1) ? X87 : SMP;
+        launch(probe);
         for (unsigned n = 0; n < 8000 && !rs_test_win32_done(); ++n) run(1);
-        if (rs_test_win32_report(expected, pass == 0)) return 1;
+        if (rs_test_win32_report(expected, probe)) return 1;
         run(550);
     }
     api->terminate();

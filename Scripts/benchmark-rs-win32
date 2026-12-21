@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export three PC-9821 integer kernels and two x87 tests for a Win32 NT guest.
+"""Export three PC-9821 integer kernels and three FPU tests for a Win32 NT guest.
 Use a new directory. Outputs include a non-bootable 1232 KiB PC-98 FAT12 data disk.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
@@ -19,7 +19,8 @@ APIS = {"GetStdHandle": 4, "WriteFile": 20, "ExitProcess": 4, "GetTickCount": 0,
         "CreateThread": 24, "WaitForSingleObject": 8, "GetExitCodeThread": 8, "CloseHandle": 4,
         "GetCurrentProcess": 0, "GetCurrentThread": 0, "GetSystemInfo": 4,
         "GetProcessAffinityMask": 12, "SetThreadAffinityMask": 8,
-        "CreateEventA": 16, "SetEvent": 4}
+        "CreateEventA": 16, "SetEvent": 4, "GetVersionExA": 4,
+        "IsProcessorFeaturePresent": 4}
 PROGRAMS = {"integer": "RSINT.EXE", "ram": "RSRAM.EXE", "branch": "RSJUMP.EXE"}
 
 
@@ -82,7 +83,7 @@ def build(tmp, groups, rounds, *, timing=False):
 
     def compile_case(key, filename, stem, expected, *extra):
         target = ["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-D" + key.upper()]
-        if timing and key in ("x87", "smp"):
+        if timing and key in ("x87", "smp", "ctx"):
             target.append("-DRS_TEST_TIMING")
         assembly = "win32-x87" if key == "smp" else stem
         run(*target, "-c", TOOLS / (assembly + ".S"), "-o", "kernel.obj")
@@ -122,14 +123,20 @@ def build(tmp, groups, rounds, *, timing=False):
     compile_case("smp", "RSSMP.EXE", "win32-smp", ",".join(map(str, struct.unpack("<60I", modes))))
     if data["RSSMP.EXE"].count(modes) != 1:
         raise SystemExit("Missing x87 multiprocessor test answers")
+    compile_case("ctx", "RSCTX.EXE", "win32-ctx", "")
     guide += ["", "RSX87.EXE    x87        expected OK 52539821",
               "Shows the Windows processor count and active/process CPU masks.",
               "Checks 12 modes and two threads before timing a single thread.",
               "Uses two distinct CPUs when the process is allowed to do so.",
               f"{groups} x 400 updates in registers and in memory. Repeat {rounds} times.", "",
               "RSSMP.EXE    RS only, CPUID required. One thread per allowed CPU (0 to 7).",
+              "Shows guest build and service pack when reported by Windows.",
               f"Checks all 12 modes on every thread, {groups} pairs per mode.",
-              "With all CPUs enabled, expect OK APIC mask 00000001, 03, 0F or FF."]
+              "With all CPUs enabled, expect OK APIC mask 00000001, 03, 0F or FF.", "",
+              "RSCTX.EXE    Windows 2000. Two threads take turns on each CPU.",
+              "Checks x87 and, if Windows reports SSE, MXCSR and XMM0/7.",
+              "OK CPU mask should match process_mask (hex vs decimal).",
+              "Waiting for thread switches is intentional. Do not time this test."]
     data["README.TXT"] = ("\r\n".join(guide) + "\r\n").encode("ascii")
     return data
 
