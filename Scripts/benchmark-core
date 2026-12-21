@@ -33,6 +33,7 @@ CASES = {
     "x87-sum": "PM X87 SERIES", "x87-madd": "PM X87 MADD", "x87-div": "PM X87 DIVIDE",
     "x87-mem": "PM X87 MEMORY", "x87-int": "PM X87 INTEGER", "x87-dot": "PM X87 DOT",
     "x87-3d": "PM X87 PROJECT", "x87-branch": "PM X87 CLIP", "x87-orbit": "PM X87 ORBIT",
+    "x87-mixed": "PM X87 PROJECT INTERLEAVED",
     "mmx": "PM MEDIA MMX", "sse2": "PM MEDIA",
     "pm-alu": "PM ALU", "pm-data": "PM DATA", "pm-copy": "PM COPY",
     "pm-high": "PM COPY HIGH", "pm-span": "PM SPAN", "pm-cs": "PM CS_LIMIT",

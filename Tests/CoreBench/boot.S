@@ -444,6 +444,11 @@ read_hma:
     jne failed
 #elif defined(PROJECT) || defined(ORBIT)
     mov edi, 0x55c00
+#if defined(INTERLEAVED)
+    /* Consume each projected point immediately. This interleaves integer
+       work with the x87 loop. Both orderings must produce the same checksum. */
+    xor eax, eax
+#endif
 #if defined(ORBIT)
     /* Plot a circle with FSINCOS. 400 different k/64 radian inputs,
        descending. Scale to 16-bit coordinates before checksumming. */
@@ -478,11 +483,16 @@ read_hma:
     faddp
     fmulp
     fistp word ptr [edi+2]
+#if defined(INTERLEAVED)
+    rol eax, 5
+    xor eax, [edi]
+#endif
     add esi, 6
 #endif
     add edi, 4
     dec ecx
     jnz 1b
+#if !defined(INTERLEAVED)
     mov esi, 0x55c00
     mov ecx, 400
     xor eax, eax
@@ -491,6 +501,7 @@ read_hma:
     add esi, 4
     dec ecx
     jnz 2b
+#endif
 #if defined(ORBIT)
     cmp eax, 0xd50110a0
 #else
