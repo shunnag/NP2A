@@ -73,6 +73,19 @@ def boot(tmp, binary, iso, images, count, mode, hal, apic):
         return trace
 
 
+def selections(args):
+    if args.matrix:
+        for cpus, apic in ((1, False), (1, True), (2, True), (4, True), (8, True)):
+            for hal, steps in HALS.items():
+                if (cpus > 2 and steps) or (not apic and steps >= 3):
+                    continue
+                yield cpus, apic, hal
+        return
+    for hal in args.hal or ["auto"]:
+        for cpus in args.cpus or ((2,) if HALS[hal] >= 3 and not args.apic else (1, 2)):
+            yield cpus, cpus > 1 or args.apic, hal
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--iso", required=True, type=Path)
@@ -80,14 +93,17 @@ def main():
     p.add_argument("--apic", action="store_true", help="keep the MP table and APIC with a single CPU")
     p.add_argument("--hal", action="append", choices=HALS,
                    help="automatic selection (default) or an explicit F5 choice, repeatable")
+    p.add_argument("--matrix", action="store_true",
+                   help="all 15 automatic and applicable F5 combinations, including 4/8 CPU detection")
     p.add_argument("--previous", action="store_true",
                    help="also run the pre-x87 RS CPU with the same current board and APIC fixes")
     args = p.parse_args()
     iso = args.iso.expanduser().resolve()
     if not iso.is_file() or iso.suffix.lower() != ".iso":
         p.error("pass a PC-9800 .iso file")
-    hals = args.hal or ["auto"]
-    if not args.apic and args.cpus and 1 in args.cpus and any(HALS[h] >= 3 for h in hals):
+    if args.matrix and (args.hal or args.cpus or args.apic):
+        p.error("--matrix selects the CPU counts, APIC setting and HALs")
+    if not args.apic and args.cpus and 1 in args.cpus and any(HALS[h] >= 3 for h in args.hal or []):
         p.error("use --apic for an MPS HAL with just one CPU")
     os.umask(0o077)
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True, cwd=ROOT)
@@ -98,18 +114,16 @@ def main():
         cases = [("current", current, "auto"), ("current", current, "portable")]
         if args.previous:
             cases.append((W["PREVIOUS"][:7], W["previous_build"](tmp, HARNESS), "auto"))
-        for hal in hals:
-            for count in args.cpus or ((2,) if HALS[hal] >= 3 and not args.apic else (1, 2)):
-                apic = count > 1 or args.apic
-                expected = None
-                for version, binary, mode in cases:
-                    print(f"Windows 2000 setup, {version} RS, {count} CPU(s), APIC {int(apic)}, HAL {hal}", flush=True)
-                    trace = boot(tmp, binary, iso, images, count, mode, hal, apic)
-                    if expected is None:
-                        expected = trace
-                    if trace != expected:
-                        i = next(i for i, pair in enumerate(zip(trace, expected)) if pair[0] != pair[1])
-                        raise SystemExit(f"record {i+1} differs\n{expected[i]}\n{trace[i]}")
+        for count, apic, hal in selections(args):
+            expected = None
+            for version, binary, mode in cases:
+                print(f"Windows 2000 setup, {version} RS, {count} CPU(s), APIC {int(apic)}, HAL {hal}", flush=True)
+                trace = boot(tmp, binary, iso, images, count, mode, hal, apic)
+                if expected is None:
+                    expected = trace
+                if trace != expected:
+                    i = next(i for i, pair in enumerate(zip(trace, expected)) if pair[0] != pair[1])
+                    raise SystemExit(f"record {i+1} differs\n{expected[i]}\n{trace[i]}")
     print("Setup traces agree. Stopped at the licence prompt.")
 
 
