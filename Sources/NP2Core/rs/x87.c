@@ -199,9 +199,8 @@ static inline void compute(const RSOp *o)
 
 // Use the same conversions and exception boundaries as SF_ESC0..7.
 // No host floating-point operation may quiet a signalling NaN on load.
-static inline void load_value(const RSOp *o, unsigned slot, const uint8_t *p)
+static inline __attribute__((always_inline)) void load_value(const RSOp *o, FP_REG *r, const uint8_t *p)
 {
-    FP_REG *r = &FPU_STAT.reg[slot];
     if (o->width == 10) {
         memset(r, 0, sizeof(*r));
         memcpy(r->b, p, 10);
@@ -241,13 +240,13 @@ static inline void store_value(const RSOp *o, unsigned top, uint8_t *p)
     }
 }
 
-static inline void memory(const RSOp *o, uint8_t *p)
+static inline __attribute__((always_inline)) void memory(const RSOp *o, uint8_t *p)
 {
     unsigned top = FPU_STAT_TOP, group = (o->imm >> 3) & 7;
     if (!(o->opcode & 1)) {
         // The ninth slot is NP2kai's operand scratch, also visible in
         // CPU snapshots. DE with a memory operand does not pop.
-        load_value(o, 8, p);
+        load_value(o, &FPU_STAT.reg[8], p);
         if (group == 2 || group == 3) {
             compare(top, 8, group - 2);
             return;
@@ -259,7 +258,7 @@ static inline void memory(const RSOp *o, uint8_t *p)
         if (group == 2) FPU_STATUSWORD &= ~FP_C1_FLAG;
         else pop(top);
     } else {
-        load_value(o, push(top), p);
+        load_value(o, &FPU_STAT.reg[push(top)], p);
     }
 }
 
@@ -393,6 +392,48 @@ typedef struct {
     uint32_t value;
 } X87Loop;
 
+// Within one checked RAM interval each iteration pushes a single value,
+// uses only memory operands, then pops it with a store or ST(i) operation.
+// With all exceptions masked, only the first push can overflow. Keep the
+// slot live through the interval, including its final value under the
+// empty tag. The ninth register still records the last memory operand.
+static __attribute__((noinline)) bool temporary_loop(const RSOp *ops, unsigned n,
+    uint8_t *const *address, const int *stride, uint32_t runs)
+{
+    if (runs < 2 || !(ops->opcode & 1) || (ops->imm & 0x38)) return false;
+    const RSOp *last = ops + n - 1;
+    unsigned end = (last->imm >> 3) & 7;
+    bool reduce = last->opcode == 0xde && last->imm >= 0xc0 && (last->imm & 7) && end != 2 && end != 3;
+    if (!reduce && (!address[n - 1] || !(last->opcode & 1) || end != 3)) return false;
+    for (unsigned j = 1; j + 1 < n; ++j) {
+        unsigned group = (ops[j].imm >> 3) & 7;
+        if (!address[j] || (ops[j].opcode & 1) || group == 2 || group == 3) return false;
+    }
+    unsigned slot = push(FPU_STAT_TOP), other = (slot + last->imm) & 7;
+    FP_REG *reg = FPU_STAT.reg;
+    FPU_STATUSWORD &= ~FP_C1_FLAG;
+    for (uint32_t iter = 0; iter < runs; ++iter) {
+        FP_REG input;
+        load_value(ops, &input, address[0] + stride[0] * (int)iter);
+        sw_extFloat80_t acc = input.d;
+        for (unsigned j = 1; j + 1 < n; ++j) {
+            unsigned group = (ops[j].imm >> 3) & 7;
+            load_value(ops + j, &input, address[j] + stride[j] * (int)iter);
+            sw_extFloat80_t arg = input.d;
+            reg[8].d = arg;
+            bool reverse = reverse_math(group, true);
+            softfloat_exceptionFlags = 0;
+            acc = rs_f80_binary(group, reverse ? arg : acc, reverse ? acc : arg);
+            exceptions();
+        }
+        reg[slot].d = acc;
+        if (reduce) arithmetic(end, other, slot, reverse_math(end, false));
+        else store_value(last, slot, address[n - 1] + stride[n - 1] * (int)iter);
+    }
+    pop(slot);
+    return true;
+}
+
 // Bind addresses, never values. Every load must see all earlier stores,
 // even through another segment or physical alias. There are no mapping
 // changes, device accesses, traps or event callbacks in this interval.
@@ -454,15 +495,18 @@ static uint32_t ram_loop(const RSOp *ops, const X87Loop *loop, uint32_t runs,
         address[j] = p;
         if (j >= loop->first && j < n) { last = j; offset = a; }
     }
-    for (uint32_t iter = 0; iter < runs; ++iter) {
-        if (loop->first) rs_write(address[0] + (int)iter * stride[0], w, loop->value - iter);
-        for (unsigned j = loop->first; j < n; ++j) {
-            if (address[j]) memory(ops + j, address[j] + (int)iter * stride[j]);
-            else compute(ops + j);
-        }
-        if (branch->writes) status_step(ops + n, branch);
-        for (unsigned j = n; j < bound; ++j) {
-            consume(ops + j, address[j] ? address[j] + (int)iter * stride[j] : NULL);
+    if (loop->first || branch->writes || n != bound || n < 3 || !address[0] || !address[1] ||
+        !temporary_loop(ops, n, address, stride, runs)) {
+        for (uint32_t iter = 0; iter < runs; ++iter) {
+            if (loop->first) rs_write(address[0] + (int)iter * stride[0], w, loop->value - iter);
+            for (unsigned j = loop->first; j < n; ++j) {
+                if (address[j]) memory(ops + j, address[j] + (int)iter * stride[j]);
+                else compute(ops + j);
+            }
+            if (branch->writes) status_step(ops + n, branch);
+            for (unsigned j = n; j < bound; ++j) {
+                consume(ops + j, address[j] ? address[j] + (int)iter * stride[j] : NULL);
+            }
         }
     }
     if (last < n) {

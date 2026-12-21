@@ -1364,15 +1364,33 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 				initial[j] = random_word();
 			memcpy(data, initial, sizeof(initial));
 		}
+		/* Exercise one temporary ST(0) from FLD/FILD through memory
+		   arithmetic to an FP/integer store or a pop into ST(i).
+		   Use both overlapping words and distinct elements. */
+		const int temporary = ram && (i & 0x3000) == 0x1000;
+		if (temporary) CPU_EIP = 0x2100;
 		UINT8 *start = mem + CS_BASE + CPU_EIP, *p = start;
 		/* Exercise full D8/DC chains without intervening stack changes.
 		   Reuse the last pair in both directions and alias ST(0). Keep
 		   random TOP, initial flags, tags, NaNs, budget and loop width. */
 		const int chain = !ram && (i & (64 | 1024)) == 64;
-		unsigned n = 1 + random_word() % (chain ? 22 : 12);
+		unsigned n = temporary ? 3 + random_word() % 15 : 1 + random_word() % (chain ? 22 : 12);
 		unsigned pair = 0;
 		for (unsigned j = 0; j < n; ++j) {
-			if (chain) {
+			if (temporary) {
+				unsigned group = PICK(groups);
+				if (j == n - 1 && (i & 256)) {
+					*p++ = 0xde;
+					*p++ = 0xc0 | (group << 3) | (1 + random_word() % 7);
+					continue;
+				}
+				const int transfer = !j || j == n - 1;
+				if (transfer) group = j ? 3 : 0;
+				if (random_word() & 1) *p++ = 0x36;
+				*p++ = 0xd8 | (random_word() & 6) | transfer;
+				*p++ = 0x40 | (group << 3) | (i & 1 ? 6 : 4) | (advance && (random_word() & 1));
+				*p++ = (i & 2048) ? j * 6 + 1 : 1 + random_word() % 9;
+			} else if (chain) {
 				unsigned group = PICK(groups), slot = random_word() & 7;
 				switch ((i >> 8) & 3) {
 				case 0: /* Output of one op can feed either input of the next. */
