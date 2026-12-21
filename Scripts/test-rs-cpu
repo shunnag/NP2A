@@ -15,7 +15,7 @@ B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 TASKS = ("TASKMAP", "VMGATE", "TASK16", "VME", "ENTERPAGE", "ENTERWORD")
 SYSTEM = ("SYS386", "SYS486", "SYS486SX", "SYSMODERN")
 PRIVILEGE = ("PRIV386", "PRIV486")
-TESTS = (*SYSTEM, *PRIVILEGE, "LEGACY", "MODEL", "TRACE", "TRACE386", "HALT", "SEP", "SEPV86", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "MEDIA", "MEDIAPAGES", "ALIGNVECTOR", "HORIZONTAL", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "MAPSELF", "CR3SELF", "KERNELCS", "KERNELPG", "BIOSBYTE", "REPPAGES", "I386", "NEW386", "ALIGN", "PORTS", *TASKS, "REALREGIONS", "V86REGIONS", "LIMITS", "COLDREGIONS", "NULLREGIONS", "STACKREGIONS", "READREGIONS", "FETCH", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
+TESTS = (*SYSTEM, *PRIVILEGE, "LEGACY", "MODEL", "TRACE", "TRACE386", "HALT", "SEP", "SEPV86", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "MEDIA", "MEDIAPAGES", "ALIGNVECTOR", "HORIZONTAL", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "X87PAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "MAPSELF", "CR3SELF", "KERNELCS", "KERNELPG", "BIOSBYTE", "REPPAGES", "I386", "NEW386", "ALIGN", "PORTS", *TASKS, "REALREGIONS", "V86REGIONS", "LIMITS", "COLDREGIONS", "NULLREGIONS", "STACKREGIONS", "READREGIONS", "FETCH", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
 
 
 def run(exe, tmp, name, mode, reference=False):
@@ -42,7 +42,7 @@ def run(exe, tmp, name, mode, reference=False):
                NP2A_TEST_CPU="Intel 80386" if name in ("I386", "SYS386", "PRIV386", "TRACE386") else
                "Intel i486DX" if name in ("SYS486", "PRIV486") else
                "Intel i486SX" if name == "SYS486SX" else
-               "Intel Core i Gen 1" if name == "TEXTBASE" or (reference and name in (*TASKS, "REPPAGES", "HALT", "TRACE", "SYSMODERN", "KERNELCS", "KERNELPG", "MEDIA", "MEDIAPAGES", "ALIGNVECTOR")) else
+               "Intel Core i Gen 1" if name == "TEXTBASE" or (reference and name in (*TASKS, "REPPAGES", "X87PAGES", "HALT", "TRACE", "SYSMODERN", "KERNELCS", "KERNELPG", "MEDIA", "MEDIAPAGES", "ALIGNVECTOR")) else
                "Intel Pentium III" if name in ("LEGACY", "BIOSBYTE") else "RS (IA-32)")
     path = {"COLDREGIONS": "flat", "NULLREGIONS": "flat", "STACKREGIONS": "flat", "READREGIONS": "flat", "FETCH": "flat", "REGIONS": "flat", "PGREGIONS": "paged", "REALREGIONS": "real", "LIMITS": "real", "V86REGIONS": "v86"}.get(name)
     thresholds = {}

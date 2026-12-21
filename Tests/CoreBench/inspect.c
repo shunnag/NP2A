@@ -1164,7 +1164,7 @@ __attribute__((visibility("default"))) void probe_ia32_hot(int samples)
 /* Exercise non-canonical x87 inputs as well as ordinary numbers. The
  * exception path has to leave IP on the faulting instruction even if
  * earlier operations have been decoded in the same block. */
-static void x87_trap(unsigned fault)
+static void x87_trap(unsigned fault, int memory)
 {
 	I386STAT saved = CPU_STATSAVE;
 	CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
@@ -1191,6 +1191,12 @@ static void x87_trap(unsigned fault)
 	/* INC BX, FDIV ST,ST(1), FLD1, JMP $. A newly raised unmasked
 	   divide-by-zero is delivered on the following waiting operation. */
 	UINT8 code[] = {0x43,0xd8,0xf1,0xd9,0xe8,0xeb,0xfe};
+	if (memory) {
+		CPU_DS = 0x5000; DS_BASE = 0x50000;
+		CPU_SI = 0x345;
+		memset(mem + DS_BASE + CPU_SI, 0, 8);
+		code[1] = 0xdc; code[2] = 0x34; /* FDIV qword [SI] */
+	}
 	memcpy(mem + CS_BASE + CPU_EIP, code, sizeof(code));
 	if (sigsetjmp(exec_1step_jmpbuf, 0) == 0) {
 		exec_allstep();
@@ -1247,21 +1253,50 @@ static void x87_environment(void)
 	}
 }
 
+/* The first store aliases the following DEC/JNZ via another selector.
+ * A batched run must decline, and a scalar store must end its block. */
+static void x87_self_write(void)
+{
+	CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
+	set_code_sizes(0, 0);
+	CPU_CR0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
+	CPU_FLAG = 2;
+	CPU_CS = 0x7000; CS_BASE = 0x70000;
+	CPU_DS = 0x6fff; DS_BASE = 0x6fff0;
+	CPU_STAT_CS_LIMIT = 0xffff;
+	CPU_BX = 5;
+	CPU_EIP = 0x1400;
+	CPU_REMCLOCK = 240;
+	FPU_CTRLWORD = 0x37f;
+	FPU_STATUSWORD = FPU_STAT_TOP = 0;
+	FPU_STAT.tag[0] = TAG_Valid;
+	FPU_STAT.reg[0].d = i32_to_extF80(0x40feeb43); /* INC BX, JMP $, INC AX */
+	const UINT8 code[] = {0xdb,0x16,0x14,0x14,0x4b,0x75,0xf9,0xeb,0xfe};
+	memcpy(mem + CS_BASE + CPU_EIP, code, sizeof(code));
+	exec_allstep();
+	if (CPU_EIP != 0x1405 || CPU_BX != 6 || FPU_INSTPTR_OFFSET != 0x1400 ||
+	    FPU_DATAPTR_SEG != CPU_DS || FPU_DATAPTR_OFFSET != 0x1414) abort();
+}
+
 __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 {
 	static const UINT8 math[] = {0xd8,0xdc,0xde};
 	static const UINT8 groups[] = {0,1,4,5,6,7};
-	static const UINT8 solo[] = {0xe0,0xe1,0xe8,0xee,0xfa,0xfc};
+	static const UINT8 solo[] = {0xe0,0xe1,0xe4,0xe8,0xee,0xf2,0xf3,0xfa,0xfb,0xfc,0xfe,0xff};
 	static const UINT8 round[] = {softfloat_round_near_even,softfloat_round_min,
 	                              softfloat_round_max,softfloat_round_minMag};
 	static const UINT16 exps[] = {0,1,0x3fc0,0x3ffe,0x3fff,0x4010,0x7ffe,0x7fff};
 	I386STAT saved = CPU_STATSAVE;
-	for (unsigned j = 0; j < 4; j++) x87_trap(j);
+	for (unsigned j = 0; j < 4; j++) {
+		x87_trap(j, 0);
+		x87_trap(j, 1);
+	}
 	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
 		fprintf(stderr, "Unexpected masked x87 exception\n");
 		_Exit(1);
 	}
 	x87_environment();
+	x87_self_write();
 	for (int i = 0; i < samples; ++i) {
 		CPU_STATSAVE = saved;
 		CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
@@ -1290,16 +1325,93 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 			FPU_STAT.reg[j].d.signExp = exponent | (random_word() & 0x8000);
 			FPU_STAT.tag[j] = (FP_TAG)(random_word() & 3);
 		}
+		/* Interleave register-only loops with mixed RAM transfers.
+		   [SI+disp8], [ESI+disp8], SS overrides, misalignment, page
+		   splits and overlapping operands use the same two small windows. */
+		const int ram = (i >= 12 && (i < 48 || (i & 128)));
+		const int advance = ram && (i & 513) == 513;
+		UINT8 initial[2048];
+		UINT8 *data = mem + 0x40e00;
+		if (ram) {
+			CPU_DS = 0x4000; DS_BASE = 0x40000;
+			CPU_SS = 0x4040; SS_BASE = 0x40400;
+			CPU_ESI = 0x1000;
+			if ((i & 257) == 257 || advance) CPU_ECX = 1 + random_word() % 31;
+			if (advance) {
+				CPU_EDI = 0x1000;
+				CPU_EBX = -(int)(random_word() & 31);
+			}
+			for (unsigned j = 0; j < sizeof(initial); ++j)
+				initial[j] = random_word();
+			memcpy(data, initial, sizeof(initial));
+		}
 		UINT8 *start = mem + CS_BASE + CPU_EIP, *p = start;
 		unsigned n = 1 + random_word() % 12;
 		for (unsigned j = 0; j < n; ++j) {
-			if ((random_word() & 3) == 0) {
+			if (ram && !j && i % 5 == 0) {
+				*p++ = 0x89; *p++ = i & 1 ? 0x0e : 0x0c; /* MOV [E/SI],(E)CX */
+			} else if (ram && (!j || (random_word() & 1))) {
+				static const UINT8 transfers[] = {0,2,3,5,7};
+				UINT8 op = 0xd8 | (random_word() & 7);
+				UINT8 g = (op & 1) ? transfers[random_word() % ((op & 2) ? 5 : 3)] : random_word() & 7;
+				if (random_word() & 1) *p++ = 0x36;
+				*p++ = op;
+				if ((i & 257) == 257 && (random_word() & 1)) {
+					/* [ESI + ECX*{1,2,4} + disp8], sometimes across two pages. */
+					*p++ = 0x44 | (g << 3);
+					*p++ = 0x0e | (random_word() % 3) << 6;
+					*p++ = -(int)(random_word() & 63);
+				} else {
+					*p++ = 0x40 | (g << 3) | (i & 1 ? 6 : 4) | (advance && (random_word() & 1));
+					*p++ = (random_word() & 1) ? random_word() : -(int)(random_word() & 7);
+				}
+			} else if ((random_word() & 7) == 0) {
+				*p++ = 0xdd; *p++ = 0xd0 + (random_word() & 31);
+			} else if ((random_word() & 7) == 0) {
+				switch (random_word() & 3) {
+				case 0: *p++ = 0xda; *p++ = 0xe9; break; /* FUCOMPP */
+				case 1: *p++ = 0xde; *p++ = 0xd9; break; /* FCOMPP */
+				default:
+					*p++ = (random_word() & 1) ? 0xd8 : 0xdc;
+					*p++ = 0xd0 | (random_word() & 15);
+				}
+			} else if ((random_word() & 3) == 0) {
 				*p++ = 0xd9;
 				*p++ = (random_word() & 1) ? PICK(solo) : 0xc0 | (random_word() & 15);
 			} else {
 				*p++ = PICK(math);
 				unsigned group = PICK(groups);
 				*p++ = 0xc0 | (group << 3) | (random_word() & 7);
+			}
+		}
+		if ((i & 1040) == 1040) {
+			/* FNSTSW preserves FIP. Feed its result through SAHF or
+			   TEST AH and a short, sometimes ineligible condition. */
+			*p++ = 0xdf; *p++ = 0xe0;
+			if (random_word() & 1) *p++ = 0x9e;
+			else { *p++ = 0xf6; *p++ = 0xc4; *p++ = random_word(); }
+			*p++ = 0x70 | (random_word() & 15);
+			UINT8 *skip = p++;
+			switch (random_word() % 5) {
+			case 0: *p++ = 0x43; break;
+			case 1: *p++ = 0x4d; break;
+			case 2: *p++ = 0x83; *p++ = 0xc3; *p++ = random_word(); break;
+			case 3: *p++ = 0x83; *p++ = 0xed; *p++ = random_word(); break;
+			default:
+				*p++ = 0xb8;
+				for (int k = 0; k < (i & 1 ? 4 : 2); ++k) *p++ = random_word();
+			}
+			*skip = p - skip - 1;
+		}
+		if (advance) {
+			/* Step through input and output in either direction. Sometimes
+			   the second update only contributes carry or overflow. */
+			*p++ = 0x83; *p++ = (random_word() & 1) ? 0xc6 : 0xee;
+			*p++ = 1 + random_word() % 8;
+			if (random_word() & 1) {
+				*p++ = 0x83;
+				*p++ = (random_word() & 1) ? 0xc3 : (random_word() & 1) ? 0xc7 : 0xef;
+				*p++ = 1 + random_word() % 8;
 			}
 		}
 		if (i & 16) {
@@ -1340,10 +1452,12 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 		I386STAT entry = CPU_STATSAVE;
 		do { exec_1step(); } while (CPU_REMCLOCK > 0);
 		I386STAT expected = CPU_STATSAVE;
+		uLong bytes = ram ? digest(data, sizeof(initial)) : 0;
 		CPU_STATSAVE = entry;
+		if (ram) memcpy(data, initial, sizeof(initial));
 		exec_allstep();
 		I386STAT actual = CPU_STATSAVE;
-		if (memcmp(&expected, &actual, sizeof(actual))) {
+		if (memcmp(&expected, &actual, sizeof(actual)) || (ram && bytes != digest(data, sizeof(initial)))) {
 			fprintf(stderr, "x87 loop %d at %x diverged, IP=%x/%x clocks=%d/%d bytes=",
 			        i, entry.cpu_regs.eip.d, expected.cpu_regs.eip.d, CPU_EIP,
 			        expected.remainclock, CPU_REMCLOCK);
@@ -1354,7 +1468,7 @@ __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
 			fputc('\n', stderr);
 			_Exit(1);
 		}
-		printf("x87 %d %x %d %04x %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK, FPU_STATUSWORD,
+		printf("x87 %d %x %d %04x %08lx %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK, FPU_STATUSWORD, bytes,
 		       digest(&FPU_STAT, sizeof(FPU_STAT)), digest(&actual, sizeof(actual)));
 	}
 	CPU_STATSAVE = saved;

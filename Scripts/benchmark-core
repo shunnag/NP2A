@@ -30,7 +30,10 @@ CASES = {
     "overlay": "GRAPHICS FULL OVERLAY",
     "mixed": "GRAPHICS FM MIX", "retrace": "RETRACE", "pg-retrace": "PM PAGING RETRACE",
     "idle": "IDLE", "fm": "FM IDLE", "floppy": "DISK", "x87": "PM X87",
-    "x87-sum": "PM X87 SERIES", "mmx": "PM MEDIA MMX", "sse2": "PM MEDIA",
+    "x87-sum": "PM X87 SERIES", "x87-madd": "PM X87 MADD", "x87-div": "PM X87 DIVIDE",
+    "x87-mem": "PM X87 MEMORY", "x87-int": "PM X87 INTEGER", "x87-dot": "PM X87 DOT",
+    "x87-3d": "PM X87 PROJECT", "x87-branch": "PM X87 CLIP", "x87-orbit": "PM X87 ORBIT",
+    "mmx": "PM MEDIA MMX", "sse2": "PM MEDIA",
     "pm-alu": "PM ALU", "pm-data": "PM DATA", "pm-copy": "PM COPY",
     "pm-high": "PM COPY HIGH", "pm-span": "PM SPAN", "pm-cs": "PM CS_LIMIT",
     "pm-scan": "PM SCAN", "pm-compare": "PM COMPARE",
@@ -340,7 +343,7 @@ def compare_suite(binaries, directory, options):
         for name in cases:
             if name in IA32_ONLY and core != "pc9821":
                 continue
-            mode = "save" if name in {"mixed", "pg-copy"} else "check"
+            mode = "save" if name in {"mixed", "pg-copy", "x87-sum", "x87-3d", "x87-branch", "x87-orbit"} else "check"
             frames = SYSTEM_FRAMES.get(name, boot_frames(options) + max(80, 640 // options.multiplier))
             verify(binaries, core, directory, name, mode, frames, options)
             timings = ""

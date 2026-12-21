@@ -40,7 +40,8 @@ def main():
         check("lab")
         check("fallback")
         if options.full:
-            subprocess.run([ROOT / "Scripts/test-rs-pcmp"], cwd=ROOT, check=True)
+            for test in ("pcmp", "x87"):
+                subprocess.run([ROOT / "Scripts" / ("test-rs-" + test)], cwd=ROOT, check=True)
             check("clocks")
             check("smp")
             check("smp", "--states")

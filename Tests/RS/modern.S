@@ -64,7 +64,7 @@ start:
 #define TASK_TEST
     cmp eax, 1
     jb failed
-#elif defined(KERNELCS) || defined(KERNELPG) || defined(REPPAGES)
+#elif defined(KERNELCS) || defined(KERNELPG) || defined(REPPAGES) || defined(X87PAGES)
     cmp eax, 1
     jb failed
 #elif defined(TEXTBASE) || defined(MEDIA) || defined(MEDIAPAGES) || defined(ALIGNVECTOR)
@@ -115,6 +115,8 @@ start:
 #include "timestamps.inc"
 #elif defined(FXPAGES)
 #include "fxpages.inc"
+#elif defined(X87PAGES)
+#include "x87-pages.inc"
 #elif defined(GUARDS)
 #include "packed-guards.inc"
 #elif defined(SSEFLOAT)
