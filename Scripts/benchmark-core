@@ -58,6 +58,8 @@ CHECK_ONLY = {"floppy", "irq", "real32", "pm-span", "pm-limit", "pm-cs", "pg-fau
 IA32_ONLY = {name for name in CASES if CASES[name].startswith("PM ")} | {"packed", "real32", "vram32"}
 CORES = ("pc9821", "pc9801", "v30")
 STRESS_GROUPS = {"pc9821": 17, "pc9801": 11, "v30": 9}
+# Each of these probes needs its own freshly reset memory mapping.
+TRANSFER_PROBES = ("egc-fill", "rep-pages")
 # Optional, user-supplied PC-98 images. The keyboard script, frame
 # counts and text RAM checks are specific to these two releases.
 SYSTEMS = {
@@ -148,6 +150,12 @@ def prepare_project(project, reference, *, sound_reference=False, baseline_throu
         end = manifest.index("]", begin)
         entries = "".join(f'    "{s}",\n' for s in sorted(sources))
         manifest = manifest[:manifest.index("\n", begin) + 1] + entries + manifest[end:]
+        # Leave out the matching build flags as well. For example, the
+        # reference through 0047 patches memvram.c but does not include
+        # the EGC helper or its additional header from 0078.
+        for feature, flag in ((78, "NP2A_EGC_FILL"), (99, "NP2A_REP_PAGES")):
+            if reference and baseline_through < feature:
+                manifest = manifest.replace(f'    "{flag}",\n', '')
         if sound_reference:
             # Same CPU, clocks, resampler, mixer and OPL3 key semantics.
             # Only bypass level tables, silent clocks and SIMD.
@@ -159,7 +167,10 @@ def prepare_project(project, reference, *, sound_reference=False, baseline_throu
         shutil.copytree(ROOT / "Patches/ymfm-fix", project / "Patches/ymfm-fix")
         shutil.copytree(ROOT / "Scripts/lib", project / "Scripts/lib")
         shutil.copy2(ROOT / "Scripts/patch-upstream", project / "Scripts")
-        subprocess.run(["Scripts/patch-upstream"], cwd=project, check=True, stdout=subprocess.DEVNULL)
+        rebuilt = subprocess.run(["Scripts/patch-upstream"], cwd=project, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT)
+        if rebuilt.returncode:
+            raise SystemExit(rebuilt.stdout.decode(errors="replace"))
     return manifest
 
 
@@ -213,7 +224,10 @@ def run(binary, core, directory, name, mode, frames, options, state=None):
         seconds, *counters = result.split()
         return float(seconds), counters
     lines = result.splitlines()
-    expected = frames * STRESS_GROUPS[core] if mode == "stress" else frames + 1
+    if mode in TRANSFER_PROBES:
+        expected = frames
+    else:
+        expected = frames * STRESS_GROUPS[core] if mode == "stress" else frames + 1
     if len(lines) != expected:
         raise SystemExit(f"{core} {name}: expected {expected} records, got {len(lines)}")
     if mode != "stress" and core != "pc9821":
@@ -311,6 +325,10 @@ def compare_suite(binaries, directory, options):
         if not options.systems and options.stress and core in STRESS_GROUPS:
             verify(binaries, core, directory, "internal", "stress", options.stress, options)
             groups = STRESS_GROUPS[core]
+            if core == "pc9821":
+                for test in TRANSFER_PROBES:
+                    verify(binaries, core, directory, "internal", test, options.stress, options)
+                groups += len(TRANSFER_PROBES)
             print(f"{core:8} stress       OK ({groups} groups of {options.stress})", flush=True)
         for name in cases:
             if name in IA32_ONLY and core != "pc9821":

@@ -10,6 +10,9 @@
 #include <zlib.h>
 
 void probe_ia32(int samples);
+void probe_ia32_rates(void);
+void probe_ia32_egc(int samples);
+void probe_ia32_reppages(int samples);
 void probe_i286(int samples);
 
 #define CHECK(call) do { \
@@ -117,8 +120,16 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	if (!strcmp(mode, "stress")) {
-		probe(frames);
+	if (ia32 && !strcmp(mode, "rates")) {
+		probe_ia32_rates();
+		api->terminate();
+		return 0;
+	}
+	if (!strcmp(mode, "stress") || !strcmp(mode, "egc-fill") || !strcmp(mode, "rep-pages")) {
+		if (!strcmp(mode, "stress")) probe(frames);
+		else if (!ia32) return 2;
+		else if (!strcmp(mode, "egc-fill")) probe_ia32_egc(frames);
+		else probe_ia32_reppages(frames);
 		api->terminate();
 		return 0;
 	}

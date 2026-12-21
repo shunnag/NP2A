@@ -114,6 +114,11 @@ jobs:
           trap 'rm -rf "$NP2A_TEST_FMGEN_STATE"' EXIT
           swift test
 
+      - name: Check SSE4.2 comparison results and clock limits
+        run: |
+          Scripts/test-core-pcmp
+          Scripts/test-core-clocks
+
       - name: Compare the Release cores with and without optimisations
         run: Scripts/benchmark-core --repeat 0 --stress 12800
 

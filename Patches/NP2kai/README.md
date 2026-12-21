@@ -93,6 +93,10 @@
 
 ## 上流に適用する / Standalone patch
 
+NP2AではIA-32用ビルドで0078と0099を有効にします。他の移植先でこの2つの高速化を使うには、IA-32のCコンパイル時に `-DNP2A_EGC_FILL`（EGCによる塗りつぶし）と `-DNP2A_REP_PAGES`（連続するRAMページへの転送）を指定します。
+
+NP2A enables patches 0078 and 0099 in its IA-32 build. To enable them in another IA-32 port, add `-DNP2A_EGC_FILL` for EGC fills and `-DNP2A_REP_PAGES` for transfers across consecutive RAM pages to its C flags.
+
 NP2Aのルートで[書き出しスクリプト](../../Scripts/export-core-patch)を実行すると、高速化だけをまとめたパッチができます。パッチ先頭の `Base-commit` と同じ版の、変更のない別のNP2kai作業ツリーを指定してください。NP2A内の `Vendor/NP2kai` は変更しません。分割版の高速化パッチとの重複適用はできません。
 
 From the NP2A root, [export](../../Scripts/export-core-patch) the optimisations as one patch. Replace the path below with a separate clean NP2kai checkout at the patch's `Base-commit`. Leave NP2A's submodule intact. Apply either the combined patch or the individual performance patches once.

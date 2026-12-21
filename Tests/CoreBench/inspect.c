@@ -25,6 +25,11 @@
 #if defined(CPUCORE_IA32)
 #include <ia32/cpu.h>
 #include <ia32/instructions/string_inst.h>
+#include <mem/memegc.h>
+#include <sound/beep.h>
+#include <cbus/mpu98ii.h>
+#include <cbus/smpu98.h>
+#include <cbus/pc9861k.h>
 #include <nevent.h>
 #define probe probe_ia32
 
@@ -38,6 +43,95 @@ static void set_code_sizes(UINT operand32, UINT address32)
 #if defined(USE_CPU_EIPMASK)
 	CPU_EIPMASK = operand32 ? 0xffffffffU : 0xffff;
 #endif
+}
+
+/* Run interleaved 1, 166, 1000 and 6000 ms device timers, beginning
+ * part way through a scheduler slice and across a CPU_CLOCK wrap.
+ * The two longer durations match the PC-98 ATAPI tray-change timeouts. */
+static UINT64 probe_elapsed, probe_expired[4];
+
+static void probe_timeout(NEVENTITEM item)
+{
+	int id = (int)(item - g_nevent.item) - NEVENT_MUSICGEN;
+	if (id < 0 || id > 3 || probe_expired[id] || !(item->flag & NEVENT_SETEVENT)) _Exit(1);
+	probe_expired[id] = probe_elapsed - 131;
+}
+
+static void probe_timeouts(void)
+{
+	nevent_allreset();
+	CPU_CLOCK = 0xfffff000U;
+	CPU_BASECLOCK = NEVENT_MAXCLOCK;
+	CPU_REMCLOCK = NEVENT_MAXCLOCK - 131;
+	static const int delays[] = {1, 166, 1000, 6000};
+	for (int i = 3; i >= 0; --i)
+		nevent_setbyms((NEVENTID)(NEVENT_MUSICGEN + i), delays[i], probe_timeout, NEVENT_ABSOLUTE);
+	for (int i = 0; g_nevent.readyevents && i < 20000; ++i) {
+		if (CPU_BASECLOCK <= 0) break;
+		probe_elapsed += CPU_BASECLOCK;
+		CPU_REMCLOCK = 0;
+		nevent_progress();
+	}
+	for (int i = 0; i < 4; ++i) printf(" %llu", (unsigned long long)probe_expired[i]);
+}
+
+// Read the real device dividers after boot, without starting output to
+// a MIDI or serial endpoint. The status read opens the emulated board.
+__attribute__((visibility("default"))) void probe_ia32_rates(void)
+{
+	printf("%u %u %u %u %u %u", pccore.baseclock, pccore.multiple, pccore.realclock,
+	       soundcfg.rate, soundcfg.hzbase, soundcfg.clockbase);
+	// Cross the 32-bit board clock wrap with one speaker edge at 1 ms
+	// and one buffer transfer at 10 ms. Check the clock actually consumed.
+	UINT32 start = 0xfffff000U;
+	CPU_BASECLOCK = CPU_REMCLOCK = 0;
+	CPU_CLOCK = soundcfg.lastclock = start;
+	beep_eventinit();
+	g_beep.buz = 1;
+	CPU_CLOCK += pccore.realclock / 1000;
+	beep_lheventset(1);
+	printf(" %u", g_beep.events == 1 ? g_beep.event[0].clock : 0);
+	CPU_CLOCK = start + pccore.realclock / 100;
+	sound_sync();
+	printf(" %u", (UINT32)(soundcfg.lastclock - start));
+	mpu98.enable = 1;
+	mpu98.flag2 = smpu98.flag2 = 0;
+	mpu98.tempo = smpu98.tempo = 100;
+	mpu98.reltempo = smpu98.reltempo = 64;
+	mpu98.inttimebase = smpu98.inttimebase = 5;
+	mpu98ii_changeclock();
+	smpu98_changeclock();
+	printf(" %d %d %u %u", mpu98.stepclock, smpu98.stepclock, mpu98.xferclock, smpu98.xferclock);
+	np2cfg.pc9861sw[0] = 0xe7;
+	pc9861k.en = 1;
+	pc9861k_bind();
+	(void)iocore_inp8(0xb0);
+	printf(" %u %d", pc9861k.ch1.speed, pc9861k.ch1.clk);
+	_NEVENTITEM event = {.flag = NEVENT_SETEVENT};
+	pit.ch[2].flag = 0;
+	rs232cfifo.vfast = 0x81;
+	g_nevent.item[NEVENT_RS232C].clock = 0;
+	rs232ctimer(&event);
+	printf(" %d", g_nevent.item[NEVENT_RS232C].clock);
+	CPU_STAT_PM = CPU_STAT_VM86 = CPU_STAT_PAGING = 0;
+	CPU_CS = 0x6000;
+	segdesc_init(CPU_CS_INDEX, CPU_CS, &CPU_CS_DESC);
+	set_code_sizes(0, 0);
+	CPU_EIP = 0;
+	CPU_BASECLOCK = CPU_REMCLOCK = NEVENT_MAXCLOCK;
+	CPU_MSR_TSC = (UINT64)1 << 40;
+	np2cfg.consttsc = 1;
+	mem[0x60000] = 0x0f;
+	mem[0x60001] = 0x31;
+	exec_1step();
+	printf(" %llu", (unsigned long long)(CPU_MSR_TSC - (((UINT64)CPU_EDX << 32) | CPU_EAX)));
+	probe_timeouts();
+	// Change the multiplier through the guest port with a long timer live.
+	nevent_setbyms(NEVENT_CDWAIT, 6000, NULL, NEVENT_ABSOLUTE);
+	iocore_out8(0x7ed, 20);
+	for (const char *p = "changeclockmul"; *p; ++p) iocore_out8(0x7ef, *p);
+	printf(" %u %d", pccore.multiple, g_nevent.item[NEVENT_CDWAIT].clock);
+	putchar('\n');
 }
 #else
 #include <i286c.h>
@@ -1228,6 +1322,233 @@ static void pcm_queue(int n)
 	free(t.queue);
 	unlink(path);
 }
+
+#if defined(CPUCORE_IA32)
+/* Ignore implementation-defined segment padding in the register digest. */
+static void clean_reserved(I386STAT *s)
+{
+	for (int j = 0; j < CPU_SEGREG_NUM; ++j) s->cpu_stat.sreg[j].u.seg.d_pad = 0;
+}
+
+/* Compare the CPU, the full planar image, dirty map, EGC shifter and
+ * a subsequent source-only ROP against the ordinary PC-98 bus. Exercise
+ * ambiguous map and shifter states as well as long, eligible fills. */
+__attribute__((visibility("default"))) void probe_ia32_egc(int samples)
+{
+	static const unsigned planes[] = {VRAM_B, VRAM_R, VRAM_G, VRAM_E};
+	I386STAT saved = CPU_STATSAVE;
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected EGC exception at %04x:%08x\n", CPU_CS, CPU_EIP);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = CPU_TRAP = 0;
+		set_code_sizes(0, 0);
+		CPU_STAT_CS_LIMIT = 0xffff;
+		CPU_CS = 0x6000;
+		CS_BASE = 0x60000;
+		CPU_EIP = 0x700;
+		unsigned reverse = (i >> 1) & 1, dword = i & 1, wide = (i >> 2) & 1;
+		unsigned variant = (i / 8) % 16;
+		unsigned off = random_word() & 0x7fe;
+		off += reverse ? 0x6000 : 0x800;
+		unsigned target = PICK(planes);
+		if (variant == 8) off |= 1;
+		if (variant == 9) {
+			target = VRAM_R;
+			off = reverse ? 0x8000 + (off & 30) : 0x7fe0 + (off & 30);
+		}
+		CPU_ES = target >> 4;
+		ES_BASE = target;
+		CPU_FLAG = 2 | (reverse ? D_FLAG : 0);
+		CPU_ECX = (wide ? 0 : 0x11110000) | (variant == 10 ? (i / 128) % 7 : 32 + random_word() % 1024);
+		CPU_EDI = (wide ? 0 : 0x49da0000) | off;
+		CPU_EAX = random_word();
+		CPU_REMCLOCK = variant == 11 ? 1 + random_word() % 40 : 100 + random_word() % 24000;
+		UINT8 *code = mem + CS_BASE + CPU_EIP;
+		if (wide) *code++ = 0x67;
+		if (dword) *code++ = 0x66;
+		*code++ = (i & 0x80) ? 0xf2 : 0xf3;
+		*code++ = 0xab;
+		*code++ = 0xeb;
+		*code = 0xfe;
+		egc_reset(NULL);
+		egc.access = random_word() & 15;
+		egc.mask.w = variant < 3 ? 0xffff : variant == 3 ? 0 : random_word();
+		if (variant == 4) egc.ope = 0x200;   /* pattern capture */
+		if (variant == 5) egc.sft = 0x1000;  /* reverse shift */
+		if (variant == 6) egc.leng = 31;
+		if (variant == 7) egc.ope = 0x1000;
+		if (variant == 12) egc.sft = 0x42;
+		egcshift();
+		gdcs.access = (i >> 8) & 1;
+		gdcs.grphdisp = random_word() & 3;
+		vramop.operate = ((i & 0x80) ? 10 : 14) | gdcs.access;
+		memm_vram(variant == 13 ? gdcs.access : vramop.operate);
+		MEMWAIT_VRAM = random_word() % 8;
+		MEMWAIT_GRCG = random_word() % 32;
+		memset(vramupdate, random_word() & 3, sizeof(vramupdate));
+		if (variant == 14) egc_writebyte(VRAM_R, (REG8)random_word());
+		exec_allstep();
+		I386STAT state = CPU_STATSAVE;
+		clean_reserved(&state);
+		_EGC latch = egc;
+		latch.inptr = latch.outptr = NULL;
+		uLong crc = digest(mem + VRAM_B, 3 * 32768);
+		crc = crc32(crc, mem + VRAM_E, 32768);
+		crc = crc32(crc, mem + VRAM1_B, 3 * 32768);
+		crc = crc32(crc, mem + VRAM1_E, 32768);
+		printf("egc-fill %d %x %d %08lx %08lx %08lx %08lx %u %td %td", i, CPU_EIP, CPU_REMCLOCK,
+		       digest(&state, sizeof(state)), crc, digest(vramupdate, sizeof(vramupdate)),
+		       digest(&latch, sizeof(latch)), gdcs.grphdisp, egc.inptr - egc.buf, egc.outptr - egc.buf);
+		egc.ope = 0x08f0; /* copy the hidden source, without shifting in new data */
+		egc.access = 0;
+		egc.mask.w = egc.srcmask.w = 0xffff;
+		egc_writeword(VRAM_B, 0);
+		for (int p = 0; p < 4; ++p) {
+			UINT16 value;
+			memcpy(&value, mem + planes[p] + (gdcs.access ? VRAM_STEP : 0), 2);
+			printf(" %04x", value);
+		}
+		putchar('\n');
+	}
+	CPU_STATSAVE = saved;
+}
+
+static void flat_paging(unsigned path)
+{
+	CPU_STAT_PM = CPU_STAT_SS32 = 1;
+	CPU_STAT_PAGING = path != 0;
+	CPU_STAT_WP = path == 3 ? 16 : 0;
+	CPU_TRAP = CPU_STAT_VM86 = 0;
+	CPU_CR0 = 1 | (path ? 0x80000000u : 0) | (path == 3 ? 0x10000 : 0);
+	CPU_STAT_PDE_BASE = CPU_CR3 = 0x40000;
+	CPU_CR4 = 0;
+	set_code_sizes(1, 1);
+	CPU_STAT_CS_LIMIT = 0xffffffffu;
+	CPU_CS = 8;
+	CPU_SS = CPU_DS = 16;
+	CPU_STAT_CPL = path == 1 ? 3 : 0;
+	CPU_STAT_USER_MODE = path == 1 ? CPU_PAGE_USER_MODE : 0;
+	CPU_ADRSMASK = 0xffffff;
+	CS_BASE = SS_BASE = DS_BASE = 0;
+	for (unsigned j = 1; j <= 3; ++j) {
+		descriptor_t *d = &CPU_STAT_SREG(j);
+		d->valid = 1;
+		d->flag = CPU_DESC_FLAG_READABLE | CPU_DESC_FLAG_WRITABLE | CPU_DESC_FLAG_WHOLEADR;
+		d->u.seg.limit = 0xffffffffu;
+	}
+	for (unsigned j = 0; j < 5; ++j) {
+		/* Supervisor writes to a read-only mapping are allowed at WP=0. */
+		UINT32 pte = (0x60000 + (j % 4) * 4096) | (path == 2 ? 0x61 : 0x67);
+		memcpy(mem + 0x41180 + j * 4, &pte, 4);
+	}
+	tlb_update_access_flags();
+	tlb_flush_all();
+}
+
+/* A reference that reads a complete element before any byte of
+ * its write, even when different linear mappings overlap. Compare
+ * bytes, clock, restart IP and remaining count independently of the
+ * reference and optimised builds, then compare their CPU and page-table state. */
+__attribute__((visibility("default"))) void probe_ia32_reppages(int samples)
+{
+	I386STAT saved = CPU_STATSAVE;
+	static UINT8 initial[65536], expected[65536];
+	for (unsigned j = 0; j < sizeof(initial); j++) initial[j] = random_word();
+	UINT32 pde = 0x41067;
+	memcpy(mem + 0x40000, &pde, 4);
+	if (sigsetjmp(exec_1step_jmpbuf, 0)) {
+		fprintf(stderr, "Unexpected REP fault at %04x:%08x, CR2=%08x\n", CPU_CS, CPU_EIP, CPU_CR2);
+		_Exit(1);
+	}
+	for (int i = 0; i < samples; ++i) {
+		CPU_STATSAVE = saved;
+		unsigned path = 1 + i % 3, width = 1u << (i / 3 % 3);
+		int move = (i / 9) & 1, short_index = (i / 18) & 1;
+		flat_paging(path);
+		CPU_ES = 24;
+		CPU_ES_DESC = CPU_DS_DESC;
+		DS_BASE = 0x10000;
+		ES_BASE = 0x18000;
+		CPU_EIP = 0x60000;
+		CPU_EFLAG = (random_word() & 0xd5) | 2;
+		CPU_EAX = random_word();
+		unsigned mapping[16];
+		unsigned layout = i / 36 % 6;
+		for (unsigned j = 0; j < 16; ++j) {
+			unsigned slot = j;
+			if (layout == 1 || layout == 3) slot &= 7;
+			if (layout == 2 || layout == 3) slot ^= (j & 4) ? 3 : 0;
+			if (layout == 4 && j >= 8) slot = (j + 1) & 7;
+			if (layout == 5) slot = random_word() & 15;
+			mapping[j] = slot << 12;
+			UINT32 pte = (0x10000 + mapping[j]) | (path == 2 ? 1 : 7);
+			memcpy(mem + 0x41040 + j * 4, &pte, 4);
+		}
+		memcpy(mem + 0x10000, initial, sizeof(initial));
+		memcpy(expected, initial, sizeof(expected));
+		unsigned warm = i % 7 < 4 ? 0xffff : random_word();
+		for (unsigned j = 0; j < 16; ++j) {
+			if (!(warm & (1u << j))) continue;
+			if (j < 8) (void)cpu_vmemoryread(CPU_DS_INDEX, j << 12);
+			else cpu_vmemorywrite(CPU_ES_INDEX, (j - 8) << 12, initial[mapping[j]]);
+		}
+		unsigned si = 0x1ff8 + (random_word() & 15);
+		unsigned di = si + (random_word() & 31) - 15;
+		unsigned count = 1 + random_word() % (0x5f00 / width);
+		unsigned cost = move ? 5 : 3;
+		int clock = 5 + (int)(cost * count);
+		if (i % 5 == 1) clock = 1 + random_word() % clock;
+		/* Never enter an unrelated instruction after the last transfer. */
+		if (i % 5 == 2) clock = 1 + random_word() % (clock < 17 ? clock : 17);
+		if (i % 5 == 3 && !short_index) count = UINT32_MAX;
+		unsigned done = clock <= 5 ? 1 : 1 + (clock - 6) / cost;
+		if (done > count) done = count;
+		for (unsigned k = 0; k < done * width; k += width) {
+			UINT32 v = CPU_EAX;
+			if (move) {
+				for (unsigned b = 0; b < width; ++b) {
+					unsigned off = si + k + b;
+					((UINT8 *)&v)[b] = expected[mapping[off >> 12] + (off & 4095)];
+				}
+			}
+			for (unsigned b = 0; b < width; ++b) {
+				unsigned off = di + k + b;
+				expected[mapping[8 + (off >> 12)] + (off & 4095)] = ((UINT8 *)&v)[b];
+			}
+		}
+		UINT8 *p = mem + 0x60000;
+		if (short_index) *p++ = 0x67;
+		if (width == 2) *p++ = 0x66;
+		*p++ = i & 1 ? 0xf3 : 0xf2;
+		*p++ = (move ? 0xa4 : 0xaa) + (width != 1);
+		UINT32 high = short_index ? 0x91340000 : 0;
+		CPU_ESI = high | si;
+		CPU_EDI = high | di;
+		CPU_ECX = high | count;
+		CPU_REMCLOCK = clock;
+		exec_allstep();
+		if (CPU_EIP != (count == done ? (UINT32)(p - mem) : 0x60000) ||
+		    CPU_REMCLOCK != clock - 5 - (int)(cost * done) ||
+		    CPU_ESI != high + si + (move ? done * width : 0) ||
+		    CPU_EDI != high + di + done * width || CPU_ECX != high + count - done ||
+		    memcmp(expected, mem + 0x10000, sizeof(expected))) {
+			fprintf(stderr, "REP %d width=%u move=%d done=%u/%u EIP=%x CX=%x SI=%x DI=%x clock=%d\n",
+			        i, width, move, done, count, CPU_EIP, CPU_ECX, CPU_ESI, CPU_EDI, CPU_REMCLOCK);
+			_Exit(1);
+		}
+		I386STAT actual = CPU_STATSAVE;
+		clean_reserved(&actual);
+		printf("rep-pages %d %x %d %08lx %08lx %08lx\n", i, CPU_EIP, CPU_REMCLOCK,
+		       digest(&actual, sizeof(actual)), digest(mem + 0x10000, sizeof(initial)), digest(mem + 0x41040, 64));
+	}
+	CPU_STATSAVE = saved;
+	tlb_update_access_flags();
+	tlb_flush_all();
+}
+#endif
 
 __attribute__((visibility("default"))) void probe(int samples)
 {

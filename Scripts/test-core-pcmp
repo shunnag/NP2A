@@ -1,10 +1,10 @@
 #!/bin/bash
-# NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+# NP2A | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-target=.build/rs-pcmp
+target=.build/core-pcmp
 mkdir -p "$target"
-flags=(-std=c11 -Wall -Wextra -Werror -O2 -g -ISources/NP2Core/port/include Tests/RS/pcmp.c)
+flags=(-std=c11 -Wall -Wextra -Werror -O2 -g -ISources/NP2Core/port/include Tests/CoreBench/pcmp.c)
 if [[ "${1:-}" == --rosetta ]]; then
     shift
     xcrun clang -arch x86_64 -mno-red-zone -msse4.2 "${flags[@]}" -o "$target/reference"
