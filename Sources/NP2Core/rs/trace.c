@@ -302,6 +302,12 @@ bool rs_lower_target(RSBlock *b, RSCode *code, bool video, bool afp, bool scratc
         b->plan.promoted = promote(b, &flow);
         b->plan.stationary = b->plan.loop && flow.invariant == (1u << b->plan.nmem) - 1;
         b->plan.strided = progressions(b, &flow);
+        if (b->plan.strided && b->plan.bank == 16) {
+            // Only use steps from a complete proof. Invariant operands
+            // have zero stride. Address-size wrap also preserves bits 0..3.
+            for (unsigned i = 0; i < b->plan.nmem; ++i)
+                if (!(flow.stride[i] & 15)) b->plan.aligned_steps |= 1u << i;
+        }
         b->plan.checked = b->plan.floating && !afp;
         if (b->plan.checked && !b->plan.promoted && !scratch) {
             bool store = false;

@@ -361,6 +361,20 @@ static void strides(RSVirtual *vm)
             assert(bytes[32+i] == ((i >= 0 && i < 6) || (i >= 65530 && i <= 65535) ? 0x5a : 0));
     }
 
+    // Each memory operand needs its own proof. A failed progression
+    // must discard the partial proof for ESI from the same trace.
+    uint8_t packed[] = {
+        0x0f,0x28,0x06, 0x0f,0x58,0x07, 0x0f,0x29,0x03, // [ESI], [EDI], [EBX]
+        0x83,0xc6,16, 0x83,0xef,8, 0x49,0x75,0xee
+    };
+    for (unsigned step = 8; step <= 16; step += 4) {
+        packed[14] = (uint8_t)step;
+        rs_decode_block(&b, packed, sizeof(packed), 3);
+        assert(rs_lower_target(&b, &code, false, true, false));
+        assert(b.plan.loop && b.plan.nmem == 3 && b.plan.strided == (step != 12));
+        assert(b.plan.aligned_steps == (step == 8 ? 5 : step == 16 ? 7 : 0));
+    }
+
     // MOV [base+index*scale], INC/DEC/ADD/SUB and LOOP can all
     // contribute to the step. Check narrowing, XCHG and high bytes.
     static const struct { bool fast; unsigned n; uint8_t bytes[24]; } cases[] = {

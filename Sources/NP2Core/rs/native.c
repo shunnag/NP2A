@@ -207,11 +207,12 @@ static bool direct(RSFrame *state, unsigned i, RSPlan *plan, const RSOp *o,
             if (after > pc - address - w) after = (unsigned)(pc - address - w);
         }
     }
-    // Pin aligned legacy XMM operands to this address. If a later
-    // iteration moves the cursor, revalidate before executing it.
+    // Validate the linear address even for a proven stride. Keep the
+    // ordinary page, segment and code guards. Pin to a single address
+    // when a later iteration could change the alignment.
     if (rs_xmm_aligned(o) && rs_modern()) {
         if (linear & 15) return false;
-        before = after = 0;
+        if (!(plan->aligned_steps & (1u << i))) before = after = 0;
     }
     if (before > offset) before = offset;
     if (after > last - offset) after = last - offset;
