@@ -8,7 +8,7 @@
 
 ## PC-9800版のWindowsを動かす
 
-Microsoft Windows 2000 Professional 日本語版で、[このエディションの上限](Docs/RS/windows2000.md#エディションとcpu数)となる **2 CPU** が動作しました。タスク マネージャの左右のグラフは、CPU 0と1にそれぞれ浮動小数点の計算を割り当てたときの使用率です。
+Windows 2000 Professional 日本語版で、[このエディションの上限](Docs/RS/windows2000.md#エディションとcpu数)となる **2 CPU** が動作しました。初期版、SP4、SP4＋KB891861 v2で両CPUの計算結果を確認しています。下は初期版でCPU 0と1に浮動小数点の計算を割り当てたときの画面です。
 
 | 2 CPUの使用率 | デバイス マネージャ |
 | :---: | :---: |
@@ -16,7 +16,9 @@ Microsoft Windows 2000 Professional 日本語版で、[このエディション�
 
 <sub>Microsoft Windows 2000 Professional · Used with permission from Microsoft.</sub>
 
-[セットアップとHALの選択](Docs/RS/windows2000.md) · [SP4とKB891861 v2の動作確認](Docs/RS/windows2000.md#更新後の2-cpuとカーネル) · [x87の高速化](Docs/RS/x87.md)
+[セットアップとHALの選択](Docs/RS/windows2000.md) · [更新後の画面](Docs/RS/windows2000.md#更新後の2-cpuとカーネル) · [計算時間](Docs/RS/windows2000.md#windowsでの測定結果) · [x87の高速化](Docs/RS/x87.md)
+
+測定値をグラフで見るには、リポジトリのルートで `Scripts/report-rs-fpu RS-FPU.html` を実行して、生成されたHTMLを開きます。Python 3だけで作成でき、Windowsのディスクは不要です。
 
 ## Macで試す
 
@@ -38,5 +40,7 @@ open out/NP2A-RS.app
 | [<img src="Docs/images/rs-linux98-4.png" width="420" alt="Linux/98が4 CPUを認識し、4個すべてでプログラムを実行した画面">](Docs/images/rs-linux98-4.png) | [<img src="Docs/images/rs-lab.png" width="420" alt="CPU Labで8 CPUが整数演算、メモリ、SSE2と共有カウンタの試験を完了した画面">](Docs/images/rs-lab.png) |
 
 普段のソフトには **1 CPU** を推奨します。複数CPUを使うには対応OSが必要です。TSOは任意です。実験版の設定・保存場所は本流と分けてあり、自動更新はありません。お手持ちのディスクはコピーしてお使いください。
+
+Windows用の試験と同じ計算を、[CPU Labのx87版](Docs/RS/README.md#cpu-labでx87を試す)でOSなしでも実行できます。[4 CPUの結果](Docs/images/rs-lab-x87-4.png) · [8 CPUの結果](Docs/images/rs-lab-x87-8.png)
 
 [OSの動作検証](Docs/RS/smp.md) · [テストを再現する](Docs/RS/tests.md) · [共通の使い方](Docs/README.md) · [MITライセンス](LICENSE) · [第三者のライセンス](THIRD-PARTY-NOTICES.md)

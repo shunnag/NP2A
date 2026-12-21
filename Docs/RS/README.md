@@ -17,7 +17,7 @@ NP2A-RSは、PC-9821がそのまま進化していたら、という仮定で作
 | [PC-9800版Windows 2000](windows2000.md)を試す | セットアップ前に1または2 CPUを選び、16ビットI/Oを有効化。新規HDIは起動セクタを空にする |
 | V30や80286で動かす | PC-9801へ切り替え、CPUの種類を選択 |
 
-1 CPUでもMPテーブルとAPICを必要とするOSには、RS (IA-32) の **1 CPUでもAPICを有効にする** を使います。通常はオフ、2 CPU以上では自動的に有効です。
+1 CPUでもMPテーブルとAPICを必要とするOSには、RS (IA-32) の **1 CPUでもAPICを有効にする** を使います。通常はオフ、2 CPU以上では自動的に有効です。[2 CPUでインストールしたWindows 2000を1 CPUで起動する場合](windows2000.md#2-cpuでインストールした後に1-cpuで起動する)もオンにしてください。
 
 CPUの種類・数やAPICの設定を変更したら **マシン → リセット…（⌥⌘R）** で反映します。CPUの種類はゲストに見せる仕様です。従来の種類を選んでも、このブランチのPC-9821はRSで命令を実行します。PC-9801に切り替えるとRSも複数CPUの設定も外れます。
 
@@ -45,6 +45,22 @@ Scripts/test-rs-lab --build-only --write-disk out/CPU-Lab.hdm
 - `LOCK XADD` は全CPUで共有する連番を検査します。行ごとの `PASS` に加え、最下段の総合判定も確認します。`SELECT RS` が出たらCPUの種類を確認してリセットしてください。
 - 1 CPU＋APICで試す場合はこの版のディスクを作成してください。以前のCPU LabはAPICのある1 CPUを非対応と判定します。
 - `Scripts/test-rs-lab` を引数なしで実行すると、表示文字・RAM・各CPUの計算値のほか、期待値をわざと変えたディスクで `FAIL` になることも自動確認します。
+
+### CPU Labでx87を試す
+
+Windows用の [RSSMP.EXE](windows2000.md#使えるcpuを1つずつ調べる) と同じ演算を、OSを使わずに1・2・4・8 CPUで検査できます。次のコマンドでx87専用ディスクを作成し、FDD1から起動します。
+
+```sh
+Scripts/test-rs-lab --x87 --build-only --write-disk out/CPU-Lab-x87.hdm
+```
+
+| 4 CPU・48条件 | 8 CPU・96条件 |
+| --- | --- |
+| [![PC-9821で4 CPUが12モードずつ完了したCPU Labの画面](../images/rs-lab-x87-4.png)](../images/rs-lab-x87-4.png) | [![PC-9821で8 CPUが12モードずつ完了したCPU Labの画面](../images/rs-lab-x87-8.png)](../images/rs-lab-x87-8.png) |
+
+各行がCPU 1個です。左から仮数24・53・64ビットの結果が並びます。緑色の `N D U Z` は、それぞれ最近接偶数・負の無限大・正の無限大・ゼロ方向への丸めで、レジスタ内とメモリ経由の両方に合格した印です。失敗した条件には赤い `!` が出ます。
+
+各CPUが異なる順番で12条件を検査し、終わるたびにCPU番号を確かめます。4 CPUなら `COMPLETED 4 / 4`、共有カウンタ `048 / 048` と最下段の `PASS` まで確認してください。ここで測っているのはゲストCPUの動作です。Windows 2000 Professionalで確認できたのは[2 CPUまで](windows2000.md#エディションとcpu数)です。
 
 ## Mac側の処理方式
 

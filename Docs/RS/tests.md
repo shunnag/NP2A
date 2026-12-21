@@ -15,13 +15,13 @@ Scripts/test-rs-suite
 
 | 試験 | 判定方法 |
 | --- | --- |
-| `test-rs-cpu` | 72種の起動コードを自動とインタープリタで実行。例外番号・保存IP・レジスタ・メモリをゲスト自身が確認し、最後に `52539821` を返す。主要な変換経路で実際に生成コードを通った回数も確認する。 |
-| `test-rs-lab` | 1・2・4・8 CPUの計算、共有カウンタ、画面への表示を検査。誤った期待値を入れたディスクで失敗することも確認する。 |
+| `test-rs-cpu` | 75通りの起動試験を自動とインタープリタで実行。例外番号・保存IP・レジスタ・メモリをゲスト自身が確認し、最後に `52539821` を返す。主要な変換経路で実際に生成コードを通った回数も確認する。 |
+| `test-rs-lab` | 1・2・4・8 CPUの計算、共有カウンタ、画面への表示を検査。誤った期待値を入れたディスクで失敗することも確認する。`--x87` で[浮動小数点の12モード](README.md#cpu-labでx87を試す)を選べる。 |
 | `test-rs-fallback` | 署名を変えた一時バイナリを使用。JITと仮想化の両方、JITだけ、どちらもない状態で、動作方式と540フレームの出力を照合する。 |
 | `test-rs-clocks --quick` | 2種類の基準周波数・5倍率・2サンプルレートで、タイマー、音源、MIDI、シリアル、TSCを検査する。 |
 | `test-rs-smp --cpus 2 --states` | 2 CPUの保存・再開を連続運転と照合し、1 CPUの記録に切り替えたときの残存状態も調べる。 |
 
-`Scripts/test-rs-suite --full` は上の範囲を広げます。クロックは25倍率・6レートの300構成、SMPは2・4・8 CPUで割り込み・ページング・同期・保存状態と5通りのスケジューラを照合します。さらにRSを含まない一時ビルドと、実行途中のCPU・RAM、PC-9821・80286・V30でのディスク起動を比較します。`--full` はこの範囲の一括指定です。以下の外部記録、OS、Macアプリ、負荷試験、移植の検証は個別に行います。
+`Scripts/test-rs-suite --full` ではCPU Labのx87版も実行します。クロックは25倍率・6レートの300構成、SMPは2・4・8 CPUで割り込み・ページング・同期・保存状態と5通りのスケジューラを照合します。さらにRSを含まない一時ビルドと、実行途中のCPU・RAM、PC-9821・80286・V30でのディスク起動を比較します。`--full` はこの範囲の一括指定です。以下の外部記録、OS、Macアプリ、負荷試験、移植の検証は個別に行います。
 
 ### リセット直後の時刻カウンター
 
@@ -37,14 +37,23 @@ Windows 2000のために1 CPUのAPICを試す過程で、通常の1 CPUでもリ
 
 ```sh
 Scripts/test-rs-cpu --case X87ROUND --case X87PAGES --case PRECISION --case FPSTRIDE
-Scripts/test-rs-x87 --mpfr 1000000
+Scripts/test-rs-x87 --mpfr 10000000
 python3 Tests/RS/x87-round.py
 Scripts/test-rs-hot --suite x87 --suite simd --asan --samples 50000
 Scripts/benchmark-rs-x87 --show-samples
 Scripts/benchmark-rs-x87 --rounding --show-samples
 ```
 
-2行目はMPFR・GMPと `pkg-config`、3行目は `qemu-system-i386` を使う追加検証です。最後の2行は実験前のRSをGitの履歴から読みます。`--rounding` は仮数24・53・64ビットと4方向の丸めを組み合わせ、各条件で乗算と加算を400回ずつ繰り返した結果を整数で求めた期待値と比べます。[再現条件、測定値と適用範囲](x87.md)も参照してください。
+2行目はMPFR・GMPと `pkg-config`、3行目は `qemu-system-i386` を使う追加検証です。QEMUでも[WindowsとCPU Labの積和](../../Tests/RS/Work/win32-x87.S)を12モードで実行します。各モードでレジスタ内とメモリ経由の答えを1ビットずつ変え、24回すべてで該当するモードと誤りの種類を返すことも検査します。
+
+最後の2行は実験前のRSをGitの履歴から読みます。`--rounding` は仮数24・53・64ビットと4方向の丸めを組み合わせ、各条件で乗算と加算を400回ずつ繰り返した結果を整数で求めた期待値と比べます。[再現条件、測定値と適用範囲](x87.md)も参照してください。
+
+Windowsの[RSSMP.EXE](windows2000.md#使えるcpuを1つずつ調べる)と共通の演算をOSなしで確認できます。1行目は各CPU数でJITとインタープリタの全フレームと最終RAMを比較します。2行目はビルド済みのMacアプリで4 CPUの検査を実行し、画面を新しいフォルダに保存します。
+
+```sh
+Scripts/test-rs-lab --x87
+Scripts/test-rs-app --app out/NP2A-RS.app --cpus 4 --x87 --screens out/x87-screens
+```
 
 [FPSTRIDE](../../Tests/RS/fp-stride.inc) は16バイト境界を維持する配列と、最初または2回目にずれる配列を検査します。複数CPUでは、`Scripts/test-rs-smp --worker-case fp-stream` でタイマー割り込みとページ変換を含めて検査できます。`Scripts/benchmark-rs-smp --case fp-stream --fixed` で同じ総仕事量の結果をCの計算とも比較できます。
 
@@ -103,6 +112,15 @@ Scripts/test-rs-fallback --simulate-tso
 
 25万件の入力のうち7,894件でこの交換を実行しました。従来コア、RSのインタープリタ、自動ですべて一致しました。別の一時ビルドで機器側の `tlb_flush_page(0x60000)` だけを外したときは、3方式とも入力番号2,627で差を検出しました。書き換えた場合は終了IPが `702h` で入力が21回、古い対応を残した場合は `706h` で3回でした。
 
+### システムポートのアドレス
+
+`Scripts/test-rs-cpu --case IOALIAS --case IO16` は[同じ起動コード](../../Tests/RS/io-alias.S)で `SYSIOMSK=00d1` と `ff00` を比較します。Windowsや外部のディスクは不要です。
+
+- 各アドレスについて、`00F0h` の読み取り、A20を有効にする `00F2h` の書き込み、CPUをリセットする `00F0h` の書き込みに相当するかを検査します。
+- 上位バイトが `01h`、`02h`、`03h`、`10h` の場合、前者でのみ同じ機器に届きます。`04h` では両方とも届かず、`00h` ならどちらも届きます。失敗時は `bad0` に続く4桁が検査中のポート番号です。
+- リセットの直前に `37h` に `0Eh` を書いてSHUT0をクリアし、`0000:0404h` に復帰用のSPとSSを置きます。リセットが起きると[内蔵BIOS](https://github.com/AZO234/NP2kai/blob/5939e0c6d5985c4c08fc70f289a83290e5d3e6f7/romimage/BIOS/BIOSFD80.ASM#L22-L30)の `RETF` で指定先に復帰し、起きなければ `OUT` の次の命令に進みます。検査するのは一時的なエミュレータ内だけです。
+- [Windows 2000のセットアップ](windows2000.md#デバイスの検出中に再起動するとき)では16ビットのアドレスを使います。以前のソフトが前提とする応答も独立に検査できます。
+
 ### ページをまたぐ転送
 
 `Scripts/test-rs-cpu --case REPPAGES` は[専用の32ビットコード](../../Tests/RS/rep-pages.inc)で `REP STOSD` と `REP MOVSD` を調べます。連続するページの途中から別の物理ページを割り当て、書き換えてはいけない領域の値も検査します。2つの仮想アドレスに同じ物理領域を割り当てる試験では、4バイトずつ転送先を先へずらし、直前の書き込みを次の要素で読み返します。
@@ -113,7 +131,9 @@ Scripts/test-rs-fallback --simulate-tso
 
 ## PC-9800版Windows 2000の起動とHAL
 
-お手持ちのWindowsを使う追加試験です。外部ディスク不要の一括試験には含めていません。
+手元にWindowsがなくても、`python3 Tests/RS/Win32/replay.py` で、個別実行と一括実行の内訳を区別する[照合処理](../../Scripts/benchmark-rs-win2000)を検査できます。これは `Scripts/test-rs-suite --full` に含まれます。`Scripts/check-rs-win2000-samples` は[公表した216組の記録と表](windows2000.md#windowsでの測定結果)を照合します。
+
+以下の追加試験にはお手持ちのWindowsを使います。
 
 - 日本語版のCDから[自動検出とF5の選択](windows2000.md#cdだけを使った再試験)を15通り試します。既存の仮想HDDを使わず、使用許諾画面で止まります。
 - インストール済みの検証用HDIは、シャットダウン後に[HALとカーネルの照合](windows2000.md#インストール先の確認)ができます。[SP4とKB891861 v2](windows2000.md#service-pack-4と更新プログラム-ロールアップ-1)の場合はそれぞれの更新ファイルを指定します。

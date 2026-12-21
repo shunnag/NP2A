@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Check the three Windows 2000 measurements without Windows or a compiler.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+from collections import defaultdict
+import csv
+from pathlib import Path
+from statistics import median
+
+DOCS = Path(__file__).resolve().parents[1] / "Docs/RS"
+SYSTEMS = {"RTM": ("初期版", 0, 18700), "SP4": ("SP4", 4, 23500), "KB": ("SP4＋KB891861 v2", 4, 24000)}
+OLD, REGISTER, FINAL = "161632b", "71d47eb", "63779cb"
+PROBES = ("rssmp", "rsx87")
+
+
+def read(name, revision, counters):
+    order = (revision, OLD, OLD, revision)
+    samples = defaultdict(list)
+    seen = set()
+    fields = "system sp cpus mode boot rs_cpu trial boot_frames apic_mask main_cpu worker_cpu sse".split()
+    if name == "samples":
+        # The first campaign only recorded the guest clock delta for RSX87.
+        fields.extend(("rssmp_ns", "rsx87_ns", "rsx87_clocks32"))
+    else:
+        fields.extend(f"{p}_{s}" for p in PROBES for s in ("ns", "clocks32", "ap_slices", "ap_batched", "ipis"))
+    path = DOCS / f"windows2000-{name}.tsv"
+    with path.open(encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        if reader.fieldnames != fields:
+            raise ValueError(f"{path.name}: unexpected columns")
+        for row in reader:
+            where = f"{path.name}:{reader.line_num}"
+            if None in row or any(not v for v in row.values()):
+                raise ValueError(f"{where}: malformed row")
+            system = row["system"]
+            cpus, boot, trial = (int(row[k]) for k in ("cpus", "boot", "trial"))
+            key = system, cpus, boot, trial
+            if (key in seen or system not in SYSTEMS or cpus not in (1, 2)
+                    or not 1 <= boot <= len(order) or not 1 <= trial <= 3):
+                raise ValueError(f"{where}: unexpected or duplicate {key}")
+            seen.add(key)
+            _, sp, frames = SYSTEMS[system]
+            cpu = order[boot - 1]
+            if (row["rs_cpu"] != cpu or row["mode"] != "jit" or int(row["sp"]) != sp
+                    or int(row["boot_frames"]) != frames or int(row["sse"]) != 1
+                    or int(row["main_cpu"]) != 0 or int(row["worker_cpu"]) != cpus - 1
+                    or int(row["apic_mask"]) != (1 << cpus) - 1):
+                raise ValueError(f"{where}: unexpected processor or guest state")
+            # Compare like-numbered launches, including cold starts. A
+            # different CPU can group a different number of AP slots.
+            def compare(field, value, *scope):
+                counter = (system, cpus, trial, field, *scope)
+                if value < 0 or counters.setdefault(counter, value) != value:
+                    raise ValueError(f"{where}: inconsistent {field}")
+
+            for probe in PROBES:
+                if probe + "_clocks32" not in row:
+                    continue
+                clocks = int(row[probe + "_clocks32"])
+                if not 0 < clocks < 2**32:
+                    raise ValueError(f"{where}: invalid clock count")
+                compare(probe + "_clocks32", clocks)
+                if name == "samples":
+                    continue
+                compare(probe + "_ipis", int(row[probe + "_ipis"]))
+                calls, batches = (int(row[probe + suffix]) for suffix in ("_ap_slices", "_ap_batched"))
+                compare(probe + "_ap_slices", calls, cpu)
+                compare(probe + "_ap_batched", batches, cpu)
+                if bool(calls + batches) != (cpus == 2):
+                    raise ValueError(f"{where}: unexpected AP activity")
+                compare(probe + "_ap_total", calls + batches)
+            for test in PROBES:
+                ns = int(row[f"{test}_ns"])
+                if ns <= 0:
+                    raise ValueError(f"{where}: non-positive time")
+                samples[system, cpus, test, cpu == revision].append(ns)
+    if len(seen) != len(SYSTEMS) * 2 * len(order) * 3:
+        raise ValueError(f"{path.name}: incomplete matrix")
+    return samples
+
+
+def medians(samples, key):
+    return tuple(median(samples[key + (current,)]) / 1e6 for current in (False, True))
+
+
+def rows(first, replay, final):
+    for cpus in (2, 1):
+        for system, (name, _, _) in SYSTEMS.items():
+            for test in PROBES:
+                key = system, cpus, test
+                a, b = medians(first, key)
+                c, d = medians(replay, key)
+                e, f = medians(final, key)
+                title = f"| {name}　{cpus} CPU | {test.upper()} |"
+                yield (f"{title} {e:,.3f} | {f:,.3f} | {e / f:.2f}倍 |",
+                       f"{title} {a:,.3f} | {b:,.3f} | {a / b:.2f}倍 | {c / d:.2f}倍 |")
+
+
+def check(verbose=False, *, counters=None):
+    if counters is None:
+        counters = {}
+    first = read("samples", REGISTER, counters)
+    replay = read("replay", REGISTER, counters)
+    final = read("final", FINAL, counters)
+    published = (DOCS / "windows2000.md").read_text(encoding="utf-8").splitlines()
+    for current, earlier in rows(first, replay, final):
+        for line in (current, earlier):
+            if published.count(line) != 1:
+                raise ValueError("Missing or inconsistent measurement: " + line)
+        if verbose:
+            print(current)
+    return final
+
+
+if __name__ == "__main__":
+    try:
+        check(verbose=True)
+        print("72 boots and 216 pairs: matching guest clocks, AP totals and per-build counts, both tables verified")
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc

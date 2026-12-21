@@ -6,7 +6,7 @@
 
 ## Windows on the PC-9821
 
-Microsoft Windows 2000 Professional for the PC-9800 series ran on **two CPUs**, the [limit for this edition](RS/windows2000.md#エディションとcpu数). The two graphs show CPU usage during floating-point tests pinned to each processor.
+Microsoft Windows 2000 Professional for the PC-9800 series ran on **two CPUs**, the [limit for this edition](RS/windows2000.md#エディションとcpu数). Both CPUs passed the floating-point tests on the original release, SP4, and SP4 with Update Rollup 1 v2 (KB891861). The graphs show a test pinned to each processor on the original release.
 
 | Task Manager | Device Manager |
 | :---: | :---: |
@@ -14,7 +14,11 @@ Microsoft Windows 2000 Professional for the PC-9800 series ran on **two CPUs**, 
 
 <sub>Microsoft Windows 2000 Professional · Used with permission from Microsoft.</sub>
 
-[Setup and tests (Japanese)](RS/windows2000.md) · [x87 performance (Japanese)](RS/x87.md)
+[Setup and HAL selection](RS/windows2000.md) · [SP4 and KB891861 v2](RS/windows2000.md#更新後の2-cpuとカーネル) · [Windows timings](RS/windows2000.md#windowsでの測定結果) · [x87 performance](RS/x87.md) (Japanese)
+
+Run `Scripts/report-rs-fpu RS-FPU.html` from the repository root to generate an offline report with screenshots and timings. It requires Python 3 and works without Windows installation media.
+
+[CPU Lab for x87](RS/README.md#cpu-labでx87を試す) runs the same arithmetic as the Windows probe directly from a boot disk. See the results for [four](images/rs-lab-x87-4.png) and [eight](images/rs-lab-x87-8.png) guest processors.
 
 ## Try it on a Mac
 

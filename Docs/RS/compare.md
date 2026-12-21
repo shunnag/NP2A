@@ -198,4 +198,4 @@ Scripts/benchmark-rs-win32 --output out/RS-comparison/Win32
 - [`RSCTX.EXE`](windows2000.md#同じcpu上で2つのスレッドを切り替える) はWindows 2000用の検査です。各CPUに2本ずつスレッドを割り当て、切り替えの前後でx87のレジスタと設定を照合します。SSEが使える場合はXMMとMXCSRも調べます。
 - ホストで `BEGIN` から `OK` までを計ります。`guest_ms` はゲストの [GetTickCount](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-gettickcount) の差です。エミュレータによってゲストの時計の進み方が異なるため、これだけで比較しないでください。
 
-FAT12の整合性と全ファイルの読み戻しを確認しました。CrossOverの一時環境では整数3本と `RSX87.EXE` が既定の反復数で照合値と一致し、`RSCTX.EXE` も検査を通過しました。RS専用の `RSSMP.EXE` はPC-9800版Windows 2000内で検査します。
+FAT12の整合性と全ファイルの読み戻しを確認しました。CrossOverの一時環境では整数3本と `RSX87.EXE` が既定の反復数で照合値と一致し、`RSCTX.EXE` も検査を通過しました。RS専用の `RSSMP.EXE` はPC-9800版Windows 2000内で検査します。[停止済みのHDIからMacで計る手順](windows2000.md#ゲスト内の計算だけをmacで計時する)と[1・2 CPUでの測定結果](windows2000.md#windowsでの測定結果)を参照してください。
