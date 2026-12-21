@@ -1,0 +1,119 @@
+Subject: sound: keep the exact PC-98 clock ratio and defer speaker division
+Upstream-Status: candidate
+
+What: Use wide products for both directions of sample conversion and
+the JAST stream. Keep the factor of 25 shared by both PC-98 oscillators
+and the supported sample rates. Divide the speaker interval once per edge.
+
+Why: At 2.4576 MHz times 204 the old reduction changed 44100 Hz to
+44400 Hz. At times 407 the mixer ran at 44800 Hz and a one-millisecond
+edge became zero at 11025 Hz. Keep unsigned wrap in cycle differences,
+and saturate unusually long speaker intervals at the mixer input limit.
+
+--- a/sound/sound.c
++++ b/sound/sound.c
+@@ -310,9 +310,8 @@
+ void sound_changeclock(void) {
+ 
+ 	UINT32	clk;
+ 	UINT	hz;
+-	UINT	hzmax;
+ 
+ 	if (sndstream.buffer == NULL) {
+ 		return;
+ 	}
+@@ -320,14 +319,8 @@
+ 	// とりあえず 25で割り切れる。
+ 	clk = pccore.realclock / 25;
+ 	hz = soundcfg.rate / 25;
+ 
+-	// で、クロック数に合せて調整。(64bit演算しろよな的)
+-	hzmax = (1 << (32 - 8)) / (clk >> 8);
+-	while(hzmax < hz) {
+-		clk = (clk + 1) >> 1;
+-		hz = (hz + 1) >> 1;
+-	}
+ 	TRACEOUT(("hzbase/clockbase = %d/%d", hz, clk));
+ 	soundcfg.hzbase = hz;
+ 	soundcfg.clockbase = clk;
+ 	soundcfg.minclock = 2 * clk / hz;
+@@ -363,9 +356,9 @@
+ 	if (length < soundcfg.minclock)
+ 	{
+ 		return;
+ 	}
+-	length = (length * soundcfg.hzbase) / soundcfg.clockbase;
++	length = (UINT32)((UINT64)length * soundcfg.hzbase / soundcfg.clockbase);
+ 	if (length == 0)
+ 	{
+ 		return;
+ 	}
+@@ -391,9 +384,9 @@
+ 	}
+ 	else
+ #endif	/* defined(SUPPORT_WAVEREC) */
+ 		streamprepare(length);
+-	soundcfg.lastclock += length * soundcfg.clockbase / soundcfg.hzbase;
++	soundcfg.lastclock += (UINT32)((UINT64)length * soundcfg.clockbase / soundcfg.hzbase);
+ 	beep_eventreset();
+ 	SNDCSEC_LEAVE;
+ 
+ 	soundcfg.writecount += length;
+--- a/generic/cmjasts.c
++++ b/generic/cmjasts.c
+@@ -90,9 +90,9 @@
+ 	hdl->events = 0;
+ 	pcmdata = hdl->lastpcm;
+ 	hdl->lastpcm = hdl->pcm;
+ 	while(e < eterm) {
+-		pterm = (e->clock * soundcfg.hzbase) / soundcfg.clockbase;
++		pterm = (UINT)((UINT64)(UINT32)e->clock * soundcfg.hzbase / soundcfg.clockbase);
+ 		if (pterm >= count) {
+ 			break;
+ 		}
+ 		while(pos < pterm) {
+--- a/sound/beepc.c
++++ b/sound/beepc.c
+@@ -59,14 +59,10 @@
+ }
+ 
+ void beep_changeclock(void) {
+ 
+-	UINT32	hz;
+-	UINT	rate;
+-
+-	hz = pccore.realclock / 25;
+-	rate = beepcfg.rate / 25;
+-	beepcfg.samplebase = (1 << 16) * rate / hz;
++	// Scale the numerator only. Do not round the duration of one CPU tick.
++	beepcfg.samplebase = (beepcfg.rate / 25) << 16;
+ }
+ 
+ void beep_reset(void) {
+ 
+@@ -105,9 +101,9 @@
+ static void beep_eventset(void) {
+ 
+ 	BPEVENT	*evt;
+ 	int		enable;
+-	SINT32	clk;
++	UINT32	clk;
+ 
+ 	enable = g_beep.low & g_beep.buz;
+ 	if (g_beep.enable != enable) {
+ #if defined(BEEPLOG)
+@@ -131,9 +127,13 @@
+ 		if (g_beep.events < BEEPEVENT_MAX) {
+ 			clk = CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK;
+ 			evt = g_beep.event + g_beep.events;
+ 			g_beep.events++;
+-			evt->clock = (clk - g_beep.clock) * beepcfg.samplebase;
++			// The mixer consumes a signed 16.16 interval between edges.
++			UINT32 base = pccore.realclock / 25;
++			UINT64 span = (UINT64)(UINT32)(clk - g_beep.clock) * beepcfg.samplebase;
++			span = base ? span / base : 0;
++			evt->clock = (span > 0x7fffffff) ? 0x7fffffff : (UINT32)span;
+ 			evt->enable = enable;
+ 			g_beep.clock = clk;
+ 		}
+ 	}

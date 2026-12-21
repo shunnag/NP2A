@@ -461,6 +461,9 @@ static void pccore_set(const NP2CFG *pConfig) {
   } else if (multiple > CPU_MULTIPLE_MAX) {
     multiple = CPU_MULTIPLE_MAX;
   }
+  if (multiple > 0xffffffffU / pccore.baseclock) {
+    multiple = 0xffffffffU / pccore.baseclock;
+  }
   pccore.multiple = multiple;
   pccore.maxmultiple = pccore.multiple;
   pccore.realclock = pccore.baseclock * multiple;
@@ -1858,6 +1861,13 @@ static void pccore_asynccpu() {
 }
 #endif
 
+#if defined(USE_TSC)
+static UINT32 pccore_tsc_clocks(UINT32 clocks) {
+  if (pccore.multiple == pccore.maxmultiple) return clocks;
+  return (UINT32)((UINT64)clocks * pccore.maxmultiple / pccore.multiple);
+}
+#endif
+
 void pccore_exec(BOOL draw) {
 
   // ここでローカル変数を使うとsetjmp周りの最適化で破壊される可能性があるので注意
@@ -1897,8 +1907,8 @@ void pccore_exec(BOOL draw) {
     resetcnt++;
 #endif
 #if defined(USE_TSC)
-    CPU_MSR_TSC += CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
-    baseclk = CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
+    baseclk = pccore_tsc_clocks(CPU_BASECLOCK);
+    CPU_MSR_TSC += baseclk;
 #endif
     pic_irq();
 #if defined(SUPPORT_IA32_HAXM)
@@ -1974,8 +1984,7 @@ void pccore_exec(BOOL draw) {
 #endif
     }
 #if defined(USE_TSC)
-    CPU_MSR_TSC = CPU_MSR_TSC - baseclk +
-                  CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
+    CPU_MSR_TSC = CPU_MSR_TSC - baseclk + pccore_tsc_clocks(CPU_BASECLOCK);
 #endif
 #if defined(SUPPORT_HRTIMER)
     upd4990_hrtimer_count();

@@ -1,0 +1,138 @@
+Subject: PC-98: restore the high-resolution timer at its original deadline
+Upstream-Status: not reported
+
+What: Keep both divider phases in the existing hardware state. Save the
+64 Hz event by ID. Do not overwrite the programmed frequency or reschedule
+the timer when binding a restored machine. Handle disable and re-enable.
+
+Why: Continuing past a saved frame changed the 32 Hz BIOS count at 04F1h
+and CPU scheduling. Function-local static counters survived machine reset,
+the event was omitted by both save tables, and bind forced a new period.
+Programming zero could also leave a divide by zero on the queued callback.
+
+--- a/io/upd4990.c
++++ b/io/upd4990.c
+@@ -98,27 +98,27 @@
+ 
+ static void upd4990_hrtimer_setinterval(int absolute);
+ 
+ void upd4990_hrtimer_proc(NEVENTITEM item) {
+-	static UINT32 divcounter = 0;
+-	static UINT32 divcounter32 = 0;
+-	divcounter++;
+-	if(divcounter >= 64 / uPD4990HRT.hrtimerdiv){ // 64 -> hrtimerdiv
++	/* Keep the divider phase in the existing HRT save record. */
++	if (!uPD4990HRT.hrtimerdiv) return;
++	uPD4990HRT.clockcounter++;
++	if(uPD4990HRT.clockcounter >= 64 / uPD4990HRT.hrtimerdiv){ // 64 -> hrtimerdiv
+ 		pic_setirq(15);
+-		divcounter = 0;
++		uPD4990HRT.clockcounter = 0;
+ 	}
+ 	if(uPD4990HRT.hrtimerclock32){
+-		divcounter32++;
+-		if(divcounter32 >= 2){ // 64 -> 32
++		uPD4990HRT.clockcounter32++;
++		if(uPD4990HRT.clockcounter32 >= 2){ // 64 -> 32
+ 			UINT32 hrtimertimeuint;
+ 			
+ 			hrtimertimeuint = LOADINTELDWORD(mem+0x04F1);
+ 			hrtimertimeuint++;
+ 			if((hrtimertimeuint & 0x3fffff) >= 24*60*60*32){
+ 				hrtimertimeuint = ((hrtimertimeuint & ~0x3fffff) + 0x400000) & 0xffffff; // 日付変わった
+ 			}
+ 			STOREINTELDWORD(mem+0x04F1, hrtimertimeuint); // XXX: 04F4にも書いちゃってるけど差し当たっては問題なさそうなので･･･
+-			divcounter32 = 0;
++			uPD4990HRT.clockcounter32 = 0;
+ 		}
+ 	}
+ 	upd4990_hrtimer_setinterval(0);
+ }
+@@ -128,8 +128,10 @@
+ 	}
+ }
+ 
+ static void upd4990_hrtimer_start(void) {
++	uPD4990HRT.hrtimerdiv = 32;
++	uPD4990HRT.hrtimerclock = pccore.baseclock / 32;
+ 	uPD4990HRT.hrtimerclock32 = pccore.baseclock / 32;
+ 	uPD4990HRT.clockcounter = 0;
+ 	uPD4990HRT.clockcounter32 = 0;
+ }
+@@ -186,8 +188,10 @@
+ 		uPD4990HRT.hrtimerdiv = 16;
+ 		uPD4990HRT.hrtimerclock = pccore.baseclock/uPD4990HRT.hrtimerdiv;
+ 		break;
+ 	}
++	if (!uPD4990HRT.hrtimerdiv) nevent_reset(NEVENT_HRTIMER);
++	else if (!nevent_iswork(NEVENT_HRTIMER)) upd4990_hrtimer_setinterval(1);
+ 	(void)port;
+ }
+ 
+ static REG8 IOOUTCALL upd4990_i128(UINT port) {
+@@ -230,10 +234,9 @@
+ 	iocore_attachinp(0x0022, upd4990_i22);
+ 	iocore_attachout(0x0128, upd4990_o128);
+ 	iocore_attachinp(0x0128, upd4990_i128);
+ 
+-	uPD4990HRT.hrtimerdiv = 32;
+-	uPD4990HRT.hrtimerclock = pccore.baseclock/uPD4990HRT.hrtimerdiv;
+-	upd4990_hrtimer_setinterval(1);
++	/* Binding after a load must not replace the saved event. */
++	if (!nevent_iswork(NEVENT_HRTIMER)) upd4990_hrtimer_setinterval(1);
+ #endif
+ }
+ 
+--- a/statsave.c
++++ b/statsave.c
+@@ -680,8 +680,15 @@
+   UINT32 flag;
+   NEVENTCB proc;
+ } NEVTITEM;
+ 
++#if defined(SUPPORT_HRTIMER)
++/* The upstream evtnum and evtproc tables have no high-res timer entry.
++ * Its callback is unique so the event ID suffices to reconstruct it. */
++void upd4990_hrtimer_proc(NEVENTITEM item);
++#define HRT_EVENT_ID PROCID('h','r','t','m')
++#endif
++
+ static int nevent_write(STFLAGH sfh, NEVENTID num) {
+ 
+   NEVTITEM nit;
+   UINT i;
+@@ -694,8 +701,14 @@
+     }
+   }
+   nit.clock = g_nevent.item[num].clock;
+   nit.flag = g_nevent.item[num].flag;
++#if defined(SUPPORT_HRTIMER)
++  if (num == NEVENT_HRTIMER) {
++    nit.id = HRT_EVENT_ID;
++    return statflag_write(sfh, &nit, sizeof(nit));
++  }
++#endif
+   nit.proc = g_nevent.item[num].proc;
+   if (PROC2NUM(nit.proc, evtproc)) {
+     nit.proc = NULL;
+   }
+@@ -729,8 +742,19 @@
+   UINT i;
+   NEVENTID num;
+ 
+   ret = statflag_read(sfh, &nit, sizeof(nit));
++  if (ret != STATFLAG_SUCCESS) return ret;
++#if defined(SUPPORT_HRTIMER)
++  if (nit.id == HRT_EVENT_ID) {
++    if (*pos >= NEVENT_MAXEVENTS) return STATFLAG_FAILURE;
++    g_nevent.item[NEVENT_HRTIMER].clock = nit.clock;
++    g_nevent.item[NEVENT_HRTIMER].flag = nit.flag;
++    g_nevent.item[NEVENT_HRTIMER].proc = upd4990_hrtimer_proc;
++    tbl[(*pos)++] = NEVENT_HRTIMER;
++    return ret;
++  }
++#endif
+ 
+   for (i = 0; i < NELEMENTS(evtnum); i++) {
+     if (nit.id == evtnum[i].id) {
+       break;

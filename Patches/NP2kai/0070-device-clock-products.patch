@@ -1,0 +1,113 @@
+Subject: timers: widen device and TSC products before division
+Upstream-Status: candidate
+
+What: Use 64-bit intermediates in the two MPU tempo generators, the
+PC-9861K and V FAST serial dividers and the IA-32 TSC conversions.
+Skip redundant scaling when board and maximum multipliers coincide.
+
+Why: At 2.4576 MHz times 96 a 600-baud PC-9861K character took 353020
+cycles instead of 3932160. At times 350 both MIDI tick periods became
+5832 cycles instead of 4300800. A full 400000h slice at times 1024 lost
+all its TSC ticks. All of the quotients fit their destination fields.
+
+--- a/cbus/mpu98ii.c
++++ b/cbus/mpu98ii.c
+@@ -149,7 +149,7 @@
+ 	if (!(mpu98.flag2 & MPUFLAG2_FSKRESO)) {
+ 		l *= mpu98.inttimebase;							//	*12
+ 	}
+-	mpu98.stepclock = (pccore.realclock * 5 / l);		//	/12
++	mpu98.stepclock = (SINT32)((UINT64)pccore.realclock * 5 / l);		//	/12
+ }
+ 
+ static void sethclk(REG8 data) {
+--- a/cbus/smpu98.c
++++ b/cbus/smpu98.c
+@@ -148,7 +148,7 @@
+ 	if (!(smpu98.flag2 & MPUFLAG2_FSKRESO)) {
+ 		l *= smpu98.inttimebase;							//	*12
+ 	}
+-	smpu98.stepclock = (pccore.realclock * 5 / l);		//	/12
++	smpu98.stepclock = (SINT32)((UINT64)pccore.realclock * 5 / l);		//	/12
+ }
+ 
+ static void sethclk(REG8 data) {
+--- a/cbus/pc9861k.c
++++ b/cbus/pc9861k.c
+@@ -90,7 +90,7 @@
+ 
+ static void pc9861_makeclk(PC9861CH m, UINT32 mul2) {
+ 
+-	m->clk = pccore.realclock * mul2 / ((m->speed) * 2);
++	m->clk = (SINT32)((UINT64)pccore.realclock * mul2 / (m->speed * 2));
+ }
+ 
+ static void pc9861ch1_open(void) {
+--- a/io/pit.c
++++ b/io/pit.c
+@@ -145,11 +145,9 @@
+ 			};
+ 			int speed;
+ 			speed = speedtbl[rs232cfifo.vfast & 0xf];
+-			if(speed != 0){
+-				nevent_set(NEVENT_RS232C, pccore.realclock * 8 / speed, rs232ctimer, NEVENT_RELATIVE);
+-			}else{
+-				nevent_set(NEVENT_RS232C, pccore.realclock * 8 / 9600, rs232ctimer, NEVENT_RELATIVE);
+-			}
++			if (!speed) speed = 9600;
++			nevent_set(NEVENT_RS232C, (SINT32)((UINT64)pccore.realclock * 8 / speed),
++			           rs232ctimer, NEVENT_RELATIVE);
+ 		}else
+ #endif
+ 		if ((pitch->ctrl & 0x0c) == 0x04) {
+--- a/pccore.c
++++ b/pccore.c
+@@ -1866,2 +1866,9 @@
+ 
++#if defined(USE_TSC)
++static UINT32 pccore_tsc_clocks(UINT32 clocks) {
++  if (pccore.multiple == pccore.maxmultiple) return clocks;
++  return (UINT32)((UINT64)clocks * pccore.maxmultiple / pccore.multiple);
++}
++#endif
++
+ void pccore_exec(BOOL draw) {
+@@ -1908,4 +1915,4 @@
+ #if defined(USE_TSC)
+-    CPU_MSR_TSC += CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
+-    baseclk = CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
++    baseclk = pccore_tsc_clocks(CPU_BASECLOCK);
++    CPU_MSR_TSC += baseclk;
+ #endif
+@@ -1994,4 +2001,3 @@
+ #if defined(USE_TSC)
+-    CPU_MSR_TSC = CPU_MSR_TSC - baseclk +
+-                  CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
++    CPU_MSR_TSC = CPU_MSR_TSC - baseclk + pccore_tsc_clocks(CPU_BASECLOCK);
+ #endif
+--- a/i386c/ia32/instructions/system_inst.c
++++ b/i386c/ia32/instructions/system_inst.c
+@@ -1181,7 +1181,7 @@
+ 		// CPUクロックに依存しないカウンタ値にする
+ 		UINT64 tsc_tmp;
+ 		if(CPU_REMCLOCK != -1){
+-			tsc_tmp = CPU_MSR_TSC - CPU_REMCLOCK * pccore.maxmultiple / pccore.multiple;
++			tsc_tmp = CPU_MSR_TSC - (SINT64)CPU_REMCLOCK * pccore.maxmultiple / pccore.multiple;
+ 		}else{
+ 			tsc_tmp = CPU_MSR_TSC;
+ 		}
+@@ -1193,11 +1193,12 @@
+ 		static UINT64 tsc_cur = 0;
+ 		UINT64 tsc_tmp;
+ 		if(CPU_REMCLOCK != -1){
+-			tsc_tmp = CPU_MSR_TSC - CPU_REMCLOCK * pccore.maxmultiple / pccore.multiple;
++			tsc_tmp = CPU_MSR_TSC - (SINT64)CPU_REMCLOCK * pccore.maxmultiple / pccore.multiple;
+ 		}else{
+ 			tsc_tmp = CPU_MSR_TSC;
+ 		}
+-		tsc_cur += (tsc_tmp - tsc_last) * pccore.multiple / pccore.maxmultiple;
++		if (pccore.multiple == pccore.maxmultiple) tsc_cur += tsc_tmp - tsc_last;
++		else tsc_cur += (tsc_tmp - tsc_last) * pccore.multiple / pccore.maxmultiple;
+ 		tsc_last = tsc_tmp;
+ 		CPU_EDX = ((tsc_cur >> 32) & 0xffffffff);
+ 		CPU_EAX = (tsc_cur & 0xffffffff);
