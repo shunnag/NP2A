@@ -15,13 +15,29 @@ Scripts/test-rs-suite
 
 | 試験 | 判定方法 |
 | --- | --- |
-| `test-rs-cpu` | 69種の起動コードを自動とインタープリタで実行。例外番号・保存IP・レジスタ・メモリをゲスト自身が確認し、最後に `52539821` を返す。主要な変換経路で実際に生成コードを通った回数も確認する。 |
+| `test-rs-cpu` | 72種の起動コードを自動とインタープリタで実行。例外番号・保存IP・レジスタ・メモリをゲスト自身が確認し、最後に `52539821` を返す。主要な変換経路で実際に生成コードを通った回数も確認する。 |
 | `test-rs-lab` | 1・2・4・8 CPUの計算、共有カウンタ、画面への表示を検査。誤った期待値を入れたディスクで失敗することも確認する。 |
 | `test-rs-fallback` | 署名を変えた一時バイナリを使用。JITと仮想化の両方、JITだけ、どちらもない状態で、動作方式と540フレームの出力を照合する。 |
 | `test-rs-clocks --quick` | 2種類の基準周波数・5倍率・2サンプルレートで、タイマー、音源、MIDI、シリアル、TSCを検査する。 |
 | `test-rs-smp --cpus 2 --states` | 2 CPUの保存・再開を連続運転と照合し、1 CPUの記録に切り替えたときの残存状態も調べる。 |
 
 `Scripts/test-rs-suite --full` は上の範囲を広げます。クロックは25倍率・6レートの300構成、SMPは2・4・8 CPUで割り込み・ページング・同期・保存状態と5通りのスケジューラを照合します。さらにRSを含まない一時ビルドと、実行途中のCPU・RAM、PC-9821・80286・V30でのディスク起動を比較します。`--full` はこの範囲の一括指定です。以下の外部記録、OS、Macアプリ、負荷試験、移植の検証は個別に行います。
+
+### x87とSSEの精度、例外、メモリ
+
+`Scripts/test-rs-suite --full` には、[演算と変換](../../Tests/RS/x87.c)のSoftFloat照合、CPU実行中の比較、保存・再開が含まれます。[X87PAGES](../../Tests/RS/x87-pages.inc) はページ境界、読み取り専用ページ、別の仮想アドレスからのコード更新を検査します。[X87ROUND](../../Tests/RS/x87-round.S) は3種類の精度と4方向の丸めを切り替え、整数だけで計算した期待値を使います。
+
+```sh
+Scripts/test-rs-cpu --case X87ROUND --case X87PAGES --case PRECISION --case FPSTRIDE
+Scripts/test-rs-x87 --mpfr 1000000
+python3 Tests/RS/x87-round.py
+Scripts/test-rs-hot --suite x87 --suite simd --asan --samples 50000
+Scripts/benchmark-rs-x87 --show-samples
+```
+
+2行目はMPFR・GMPと `pkg-config`、3行目は `qemu-system-i386` を使う追加検証です。最後の行は実験前のRSをGitの履歴から読みます。[再現条件、測定値と適用範囲](x87.md)も参照してください。
+
+[FPSTRIDE](../../Tests/RS/fp-stride.inc) は16バイト境界を維持する配列と、最初または2回目にずれる配列を検査します。複数CPUでは、`Scripts/test-rs-smp --worker-case fp-stream` でタイマー割り込みとページ変換を含めて検査できます。`Scripts/benchmark-rs-smp --case fp-stream --fixed` で同じ総仕事量の結果をCの計算とも比較できます。
 
 ### TSOを利用できない場合
 
@@ -226,7 +242,7 @@ Scripts/benchmark-core --rs --core pc9821 --core pc9801 --asan --stress 16000
 - 同じ[Arm64の変換試験](../../Tests/RS/translate.c)で、一括保存・復帰と `LEAVE` 18,432件、遠距離呼び出しと復帰12,288件、`INT` と `IRET` 65,792件を検査します。最後の試験は256個のベクタすべてを使い、直前の演算で生じるオーバーフローと、変更せず引き継ぐキャリーの両方を確認します。
 - 制御レジスタの読み書き36,864件、ページ無効化の実効アドレス12,288件を追加で確認します。後者は全256通りのSIB（倍率、インデックス、基底の指定）を含み、メモリを一切与えずに実行します。
 - AddressSanitizerとUndefinedBehaviorSanitizerでC側のメモリと演算を検証します。生成したArm命令自体にはClangの計測コードが入りません。実行前後のレジスタとメモリ、書き込み範囲の前後、途中で打ち切った位置を対照実装と比較します。
-- 独立したスレッド試験はThreadSanitizer付きで100,000回、499,995個の仕事が各1回処理されることを確認しました。SMPの実機能は[30種類の処理](../../Scripts/test-rs-smp)で逐次実行も含めて照合し、Mac側の計算時間の重なりも測ります。実際に並行した回数はMacの負荷で変わります。
+- 独立したスレッド試験はThreadSanitizer付きで100,000回、499,995個の仕事が各1回処理されることを確認しました。SMPの実機能は[31種類の処理](../../Scripts/test-rs-smp)で逐次実行も含めて照合し、Mac側の計算時間の重なりも測ります。実際に並行した回数はMacの負荷で変わります。
 - `test-rs-hot` は14種類それぞれに80,000入力を与え、自動とインタープリタのそれぞれで1,120,000件のCPUとRAMの記録を従来コアと照合しました。`benchmark-core` の負荷試験と異なり、各経路の実行回数も確認します。
 
 ### 命令表を呼ぶ回数

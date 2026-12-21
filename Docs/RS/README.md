@@ -1,6 +1,6 @@
 # NP2A-RS で遊ぶ
 
-[トップ](../../README.md) · [コアの設計](core.md) · [複数CPUとOS](smp.md) · [性能](results.md) · [比較手順](compare.md) · [検証](tests.md) · [移植](port.md)
+[トップ](../../README.md) · [コアの設計](core.md) · [x87とSSEの高速化](x87.md) · [複数CPUとOS](smp.md) · [性能](results.md) · [比較手順](compare.md) · [検証](tests.md) · [移植](port.md)
 
 NP2A-RSは、PC-9821がそのまま進化していたら、という仮定で作った実験機です。CPUの実行は独自のRSが担当します。内蔵BIOS、ディスク、画面、音源、周辺機器、例外処理の一部などはNP2kaiの資産を利用します。
 
