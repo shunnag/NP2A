@@ -4,6 +4,18 @@
 
 **An experimental PC-9821 for Apple silicon, with one, two, four or eight processors.** RS implements an x86 execution engine and an Arm64 JIT. It shares the [NP2kai](https://github.com/AZO234/NP2kai) machine, peripherals, architectural state and selected instruction services. The PC-9801 keeps its V30 and 80286 cores.
 
+## Windows on the PC-9821
+
+Microsoft Windows 2000 Professional for the PC-9800 series ran on **two CPUs**, the [limit for this edition](RS/windows2000.md#エディションとcpu数). The two graphs show CPU usage during floating-point tests pinned to each processor.
+
+| Task Manager | Device Manager |
+| :---: | :---: |
+| [![Both processors under load](images/rs-win2000-cpus.png)](images/rs-win2000-cpus.png) | [![NEC PC-9800 MPS Multiprocessor device working correctly](images/rs-win2000-mps.png)](images/rs-win2000-mps.png) |
+
+<sub>Microsoft Windows 2000 Professional · Used with permission from Microsoft.</sub>
+
+[Setup and tests (Japanese)](RS/windows2000.md) · [x87 performance (Japanese)](RS/x87.md)
+
 ## Try it on a Mac
 
 From a local `NP2A-RS` checkout, use macOS 27.3 or later on Apple silicon, Xcode 27.3 and Python 3.9 or later.
@@ -19,7 +31,9 @@ open out/NP2A-RS.app
 2. Drop `CPU-Lab.hdm` on FDD1 and reset with **⌥⌘R**. Check the per-CPU results and the shared ticket count. Use a fresh filename to rebuild the disk.
 3. Try four or eight processors. **Started CPUs** counts the CPUs your guest has brought online. A single-threaded DOS guest normally starts just one.
 
-<img src="images/rs-lab.png" width="640" alt="Eight CPUs passing the CPU Lab test">
+| Four CPUs running Linux/98 | Eight CPUs running CPU Lab |
+| :---: | :---: |
+| [<img src="images/rs-linux98-4.png" width="420" alt="Linux/98 running user code on four processors">](images/rs-linux98-4.png) | [<img src="images/rs-lab.png" width="420" alt="Eight CPUs passing the CPU Lab test">](images/rs-lab.png) |
 
 The execution backend can be changed while running. TSO is an optional experiment for translated loops inside an Arm VM. Keep Automatic for everyday use. The clock shown is a guest timing target. Reduce it if audio breaks up.
 
