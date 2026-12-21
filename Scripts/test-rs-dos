@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Exercise DOS, XMS and V86 on a temporary FreeDOS(98) 20220123 floppy.
+The original image is never mounted. No guest software is downloaded.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import runpy
+from statistics import median
+import struct
+import subprocess
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
+CONFIGS = ("fdxms286", "himemx", "emm386")
+FRAMES = 1800
+
+
+def cwsdpmi(archive):
+    # Read only the chosen entry from the pinned FreeDOS package. It
+    # is launched by FreeCOM in the emulator, never on the host.
+    if B["disk_hash"](archive) != "deacda0488e1cdd7c4a9f32fab45662b34c0ed6b2d7d4d13bc07041b62004a8c":
+        raise SystemExit("expected csdpmi7b.zip from the FreeDOS archive")
+    with zipfile.ZipFile(archive) as z:
+        return z.read("bin/CWSDPMI.EXE")
+
+
+def make_disk(original, cfg, host=None):
+    # This is the geometry of one hash-pinned 1232 KiB FAT12 floppy.
+    # BIOS sectors, DOS kernel and drivers are left as delivered.
+    image = bytearray(original)
+    fat = image[1024:3072]
+    entries = range(5 * 1024, 11 * 1024, 32)
+    clusters = range(2, 1232 - 9)
+
+    def ptr(cluster):
+        if cluster not in clusters:
+            raise ValueError("invalid cluster")
+        return (cluster + 9) * 1024
+
+    def link(cluster, target=None):
+        start = cluster * 3 // 2
+        shift = 4 if cluster & 1 else 0
+        pair, = struct.unpack_from("<H", fat, start)
+        if target is None:
+            return (pair >> shift) & 0xfff
+        pair = (pair & ~(0xfff << shift)) | (target << shift)
+        struct.pack_into("<H", fat, start, pair)
+
+    def entry(name):
+        return next(i for i in entries if image[i:i+11] == name)
+
+    def update(name, convert):
+        i = entry(name)
+        c, n = struct.unpack_from("<HI", image, i + 26)
+        start = ptr(c)
+        text = convert(bytes(image[start:start+n]))
+        if n > 1024 or link(c) < 0xff8 or len(text) > 1024:
+            raise ValueError("expected one-cluster configuration file")
+        image[start:start+1024] = text.ljust(1024, b"\0")
+        struct.pack_into("<I", image, i+28, len(text))
+
+    def add(name, data):
+        i = next(i for i in entries if not image[i])
+        free = [c for c in clusters if not link(c)]
+        chain = free[::2][: (len(data) + 1023) // 1024]  # require real FAT traversal
+        if len(chain) * 1024 < len(data) or len(name) != 11:
+            raise ValueError("invalid FAT allocation")
+        image[i:i+32] = struct.pack("<11sB14xHI", name, 0x20, chain[0], len(data))
+        for n, c in enumerate(chain):
+            link(c, chain[n+1] if n+1 < len(chain) else 0xfff)
+            start = ptr(c)
+            image[start:start+1024] = data[n*1024:n*1024+1024].ljust(1024, b"\0")
+
+    def config(data):
+        if cfg == "fdxms286":
+            return data
+        # FreeDOS(98)'s READMEJA.TXT recommends this pair, without RAM.
+        data = data.replace(b"DEVICE=FDXMS286", b"rem DEVICE=FDXMS286")
+        data = data.replace(b"rem DEVICE=386\\HIMEMX", b"DEVICE=386\\HIMEMX")
+        if cfg == "emm386":
+            data = data.replace(b"rem DEVICE=386\\EMM386", b"DEVICE=386\\EMM386")
+        return data
+
+    update(b"FDCONFIGSYS", config)
+    commands = ["RSXMS.COM", "IF ERRORLEVEL 1 GOTO END"]
+    if host:
+        add(b"CWSDPMI EXE", host)
+        add(b"RSDPMI  COM", B["assemble"](ROOT / "Tests/RS/dpmi.S")[:1024])
+        commands.extend(["CWSDPMI -p -s-", "RSDPMI.COM", "IF ERRORLEVEL 38 GOTO END",
+                         "IF ERRORLEVEL 37 GOTO OK"])
+        for n in reversed(range(1, 16)):
+            commands.append(f"IF ERRORLEVEL {n} ECHO STAGE {n}")
+        commands.extend(["GOTO END", ":OK", "ECHO RS DPMI OK"])
+    commands.extend(["ECHO RS SHELL OK", ":END", "\x1a"])
+    update(b"AUTOEXECBAT", lambda old: old.rstrip(b"\x1a") + "\r\n".join(commands).encode())
+    payload = bytes(((i * 137 + (i >> 6) + (i >> 10) * 19) & 255) for i in range(0x6000))
+    digest = 2166136261
+    for byte in payload:
+        digest = ((digest ^ byte) * 16777619) & 0xffffffff
+    program = B["assemble"](ROOT / "Tests/RS/xms.S", [f"-DEXPECTED={hex(digest)}"])[:1024]
+    add(b"RSXMS   COM", program)
+    add(b"RSDATA  BIN", payload)
+    image[1024:3072] = image[3072:5120] = fat
+    return image
+
+
+def run(exe, tmp, disk, cfg, mode, timed, modern=False):
+    with tempfile.TemporaryDirectory(dir=tmp) as work:
+        (Path(work) / "np2a.ini").write_text("[NP2A]\n")
+        env = dict(os.environ, NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1",
+                   NP2A_TEST_CPU="RS (IA-32)" if modern else "Intel Core i Gen 1")
+        proc = subprocess.run([exe, "pc9821", work, disk, "time" if timed else "check",
+                               "0", str(FRAMES), "8", "44100"], env=env, cwd=work,
+                              capture_output=True, text=True, timeout=120)
+    if proc.returncode:
+        raise SystemExit(f"{cfg} {mode} failed ({proc.returncode})\n{proc.stderr[-4096:]}")
+    stats = {k: int(v) for k, v in re.findall(r"([a-z_0-9]+)=(\d+)", proc.stderr)}
+    if mode == "np2a":
+        if "RS mode=" in proc.stderr:
+            raise SystemExit("The specified reference contains RS")
+    elif stats.get("jit") != (mode != "portable"):
+        raise SystemExit("Requested JIT mode was unavailable\n" + proc.stderr)
+    if mode in ("hvf", "tso") and (not stats.get("vm") or stats.get("tso") != (mode == "tso")
+                                  or stats.get("vm_errors")):
+        raise SystemExit("Requested VM mode was unavailable\n" + proc.stderr)
+    frames = stats.get("frames")
+    if frames is None or (frames > 0) != (cfg == "emm386"):
+        raise SystemExit("Unexpected VM86 state\n" + proc.stderr)
+    if timed:
+        sec, *summary = proc.stdout.split()
+        interval = stats["client_ns"] * 1e-6
+        if disk.name == "rsdpmi.hdm" and interval <= 0:
+            raise SystemExit("Missing CPL3 measurement")
+        return float(sec) * 1000, interval, (summary, frames, stats["user32"], stats["start"], stats["end"])
+    lines = proc.stdout.splitlines()
+    if len(lines) != FRAMES + 1:
+        raise SystemExit(f"Expected {FRAMES + 1} snapshots in {mode}")
+    return lines, (frames, stats["user32"])
+
+
+def compare(paths, root, disk, cfg, repeat, modern):
+    label = "XMS, DPMI" if disk.name == "rsdpmi.hdm" else "XMS"
+    ref, expected = run(paths["np2a"], root, disk, cfg, "np2a", False)
+    for mode, exe in paths.items():
+        if mode == "np2a":
+            continue
+        lines, count = run(exe, root, disk, cfg, mode, False)
+        if count != expected:
+            raise SystemExit(f"{cfg} {mode} CPU mode count mismatch {count}/{expected}")
+        for n, (a, b) in enumerate(zip(ref, lines)):
+            if a != b:
+                raise SystemExit(f"{cfg} {mode} frame {n+1}\nNP2A {a}\nRS   {b}")
+        print(f"{cfg:9} {mode:9} {FRAMES} frames match, {count[0]} VM86, {count[1]} CPL3/32, {label} and DOS exit OK", flush=True)
+        if modern:
+            # A different CPUID may legitimately change a driver's execution.
+            _, count = run(exe, root, disk, cfg, mode, False, modern=True)
+            print(f"{cfg:9} {mode:9} RS (IA-32), {count[0]} VM86, {count[1]} CPL3/32, {label} and DOS exit OK", flush=True)
+    times = {mode: [] for mode in paths}
+    client = {mode: [] for mode in paths}
+    reference = None
+    for i in range(repeat):
+        for mode in list(paths)[::1 if i % 2 == 0 else -1]:
+            ms, interval, state = run(paths[mode], root, disk, cfg, mode, True)
+            if reference is not None and state != reference:
+                raise SystemExit(f"{cfg} {mode} timing run diverged\n{state}\n{reference}")
+            reference = state
+            times[mode].append(ms)
+            client[mode].append(interval)
+    if repeat:
+        for mode, values in times.items():
+            speed = median(times["np2a"]) / median(values)
+            print(f"{cfg:9} {mode:9} {median(values):9.3f} ms  {speed:.3f}x   " +
+                  " ".join(f"{v:.3f}" for v in values), flush=True)
+            if disk.name == "rsdpmi.hdm":
+                t = median(client[mode])
+                start, end = reference[-2:]
+                print(f"  CPL3 window [{start},{end}) {t:9.3f} ms  {median(client['np2a']) / t:.3f}x   " +
+                      " ".join(f"{v:.3f}" for v in client[mode]), flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--freedos", type=Path, required=True, metavar="fd98_2hd.img")
+    p.add_argument("--cwsdpmi", type=Path, metavar="csdpmi7b.zip",
+                   help="also load CWSDPMI and execute a 32-bit protected-mode DOS client")
+    p.add_argument("--driver", choices=CONFIGS, action="append")
+    p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
+    p.add_argument("--modern", action="store_true", help="also exercise the RS CPU profile")
+    p.add_argument("--repeat", type=int, default=0, help="also time boot through shell return")
+    p.add_argument("--baseline", type=Path, help="prebuilt optimized NP2A core-bench")
+    p.add_argument("--binary", type=Path, help="prebuilt RS core-bench")
+    args = p.parse_args()
+    if not 0 <= args.repeat <= 100:
+        p.error("expected 0..100 repetitions")
+    if B["disk_hash"](args.freedos) != B["SYSTEMS"]["freedos"]:
+        p.error("expected the unmodified FreeDOS(98) 20220123 fd98_2hd.img")
+    original = args.freedos.read_bytes()
+    host = cwsdpmi(args.cwsdpmi) if args.cwsdpmi else None
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-dos-") as work:
+        tmp = Path(work)
+        if not (args.baseline and args.binary):
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+        baseline = args.baseline or B["build"](tmp / "before", False, False, rs=False)
+        binary = args.binary or B["build"](tmp / "after", False, False, rs=True)
+        modes = args.mode or ["auto", "portable"]
+        paths = {"np2a": baseline.resolve()}
+        vm = W["admit_vm"](tmp, binary) if {"hvf", "tso"} & set(modes) else None
+        for mode in modes:
+            paths[mode] = vm if mode in ("hvf", "tso") else binary.resolve()
+        for cfg in args.driver or CONFIGS:
+            disk = tmp / ("rsdpmi.hdm" if host else "rsdos.hdm")
+            disk.write_bytes(make_disk(original, cfg, host))
+            compare(paths, tmp, disk, cfg, args.repeat, args.modern)
+    if original != args.freedos.read_bytes():
+        raise SystemExit("Source media changed during test")
+
+
+if __name__ == "__main__":
+    main()

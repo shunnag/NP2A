@@ -1,0 +1,195 @@
+/* NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+ * Host timing at two observed CPUIDs. No I/O, logging or guest writes
+ * inside the measured interval. Only built in the disposable test core. */
+#include <compiler.h>
+#if defined(CPUCORE_IA32)
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+#include <cpucore.h>
+#include <pccore.h>
+#include <rs_mp.h>
+
+static unsigned phase, count, active_mask, process_mask, main_cpu, second_cpu, problem, groups;
+static unsigned assigned, observed, version, apic[8], resumed[2], xmm;
+uint64_t rs_test_win32_batched;
+static uint64_t start, stop, process_start, process_stop, slices, batched, ipis;
+static uint32_t clocks;
+static int observe_halt, recording;
+static uint64_t halts[RS_CPUS];
+
+/* The HLT handler is instrumented only in the optional observation build.
+ * Keep interrupts and the guest clock unchanged, including during idle. */
+void rs_test_win32_halt(void)
+{
+    if (recording) ++halts[rs_mp_id];
+}
+
+static void report_halts(const char *label, unsigned frames)
+{
+    printf("HLT %s", label);
+    if (frames) printf(" frames=%u", frames);
+    for (unsigned i = 0; i < rs_mp_count; ++i)
+        printf("%s%llu", i ? "," : " counts=", (unsigned long long)halts[i]);
+    putchar('\n');
+}
+
+/* Sample the board only outside the timed interval. rs_mp_slices counts
+ * additional CPU dispatches, not guest thread switches or host threads. */
+static void begin_interval(void)
+{
+    clocks = (uint32_t)CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK;
+    slices = rs_mp_slices;
+    batched = rs_test_win32_batched;
+    ipis = rs_mp_ipis;
+    if (observe_halt) {
+        for (unsigned i = 0; i < RS_CPUS; ++i) halts[i] = 0;
+        recording = 1;
+    }
+    /* Bracket the wall timer so that reading process usage cannot
+     * extend the original wall interval. Include all worker threads. */
+    process_start = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
+    start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+}
+
+static void end_interval(void)
+{
+    stop = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    process_stop = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
+    recording = 0;
+    clocks = (uint32_t)CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK - clocks;
+    slices = rs_mp_slices - slices;
+    batched = rs_test_win32_batched - batched;
+    ipis = rs_mp_ipis - ipis;
+}
+
+void rs_test_win32_mark(unsigned n, unsigned value)
+{
+    switch (n) {
+    case 1:
+        if (phase != 0) break;
+        assigned = observed = version = groups = 0;
+        resumed[0] = resumed[1] = 0;
+        count = value & 255;
+        active_mask = (value >> 8) & 255;
+        process_mask = value >> 16;
+        phase = 1;
+        return;
+    case 2:
+        if ((phase != 1 && phase != 5) ||
+            (count > 1 ? value != 2 || rs_mp_id != apic[1] : value != 0 || rs_mp_id != apic[0])) break;
+        second_cpu = rs_mp_id;
+        phase |= 2;
+        return;
+    case 3:
+        if ((phase != 1 && phase != 3) || value != 1 || rs_mp_id != apic[0]) break;
+        main_cpu = rs_mp_id;
+        phase |= 4;
+        return;
+    case 4:
+        if (phase != 7) break;
+        groups = value;
+        phase = 15;
+        begin_interval();
+        return;
+    case 5:
+        end_interval();
+        if (phase != 15 || value != 0x52539821) break;
+        phase = 31;
+        return;
+    case 10: /* Release the worker gate, with no console output until all threads finish. */
+        if (phase != 1 || !version) break;
+        groups = value;
+        phase = 9;
+        begin_interval();
+        return;
+    case 7: {  /* One completed x87 worker pinned to each Windows CPU. */
+        unsigned cpu = value & 255, id = value >> 8;
+        if (phase != 9 || cpu >= 8 || id >= 8 || id != rs_mp_id ||
+            (assigned & (1u << cpu)) || (observed & (1u << id))) break;
+        assigned |= 1u << cpu;
+        observed |= 1u << id;
+        apic[cpu] = id;
+        return;
+    }
+    case 8:
+        end_interval();
+        if (phase != 9 || value != observed || observed != active_mask || assigned != process_mask) break;
+        phase = 63;
+        return;
+    case 9:
+        if (phase != 1 || version || (value & 0xffff) != 2195) break;
+        version = value;
+        return;
+    case 11: { /* Each lane returned eight times on the chosen processor. */
+        unsigned bit = value & 255, lane = value >> 8;
+        if ((phase != 1 && phase != 17) || lane > 1 || !(bit & active_mask) ||
+            (bit & (bit - 1)) || (resumed[lane] & bit) || rs_mp_id != apic[__builtin_ctz(bit)]) break;
+        resumed[lane] |= bit;
+        phase = 17;
+        return;
+    }
+    case 12:
+        if (phase != 17 || value > 1 || resumed[0] != active_mask || resumed[1] != active_mask) break;
+        xmm = value;
+        phase = 127;
+        return;
+    case 6:
+        problem = value ? value : ~0u;
+        return;
+    }
+    problem = 0xff000000 | n;
+}
+
+#define API __attribute__((visibility("default")))
+API void rs_test_win32_idle(unsigned frames)
+{
+    if (!frames) {
+        observe_halt = 1;
+        begin_interval();
+    } else {
+        end_interval();
+        report_halts("idle", frames);
+    }
+}
+
+API int rs_test_win32_done(void)
+{
+    return problem || phase == 31 || phase == 63 || phase == 127;
+}
+
+API int rs_test_win32_report(unsigned expected, unsigned probe)
+{
+    static const unsigned complete[] = {31, 63, 127}; /* X87, SMP, CONTEXT */
+    if (problem || probe >= 3 || phase != complete[probe] || count != expected ||
+        (phase != 127 && (groups != 512 || !start || stop <= start ||
+                          !process_start || process_stop <= process_start)) ||
+        active_mask != (1u << expected) - 1 || process_mask != active_mask) {
+        fprintf(stderr, "x87 probe stopped at phase %u, Windows CPUs %u, error %08x\n",
+                phase, count, problem);
+        return 1;
+    }
+    if (phase == 127) {
+        printf("Context OK processors=%u threads=2 returns=8 masks=%x,%x x87=1 SSE=%u\n",
+               count, resumed[0], resumed[1], xmm);
+        phase = 0;
+        return 0;
+    }
+    if (phase == 63) {
+        printf("Windows 2000 build %u SP%u\n", version & 0xffff, version >> 16);
+        printf("SMP x87 OK processors=%u active=%x assigned=%x APIC=%x groups=%u ",
+               count, active_mask, assigned, observed, groups);
+    } else {
+        printf("OK 52539821 processors=%u active=%x process=%x threads=%u,%u groups=%u ",
+               count, active_mask, process_mask, main_cpu, second_cpu, groups);
+    }
+    printf("clocks32=%u ap_slices=%llu ap_batched=%llu ipis=%llu "
+           "host_ns=%llu process_ns=%llu\n", (unsigned)clocks,
+           (unsigned long long)slices, (unsigned long long)batched,
+           (unsigned long long)ipis, (unsigned long long)(stop - start),
+           (unsigned long long)(process_stop - process_start));
+    if (observe_halt) report_halts(phase == 63 ? "RSSMP" : "RSX87", 0);
+    phase = 0;
+    return 0;
+}
+#endif

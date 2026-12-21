@@ -77,6 +77,8 @@ enum SelfTest {
                             directory) as Machine > Save State does, then check
                             that the sound goes on after it
           --core TYPE       the machine type to run: pc9821 (default) or pc9801
+          --rs-cpus N       start the RS (IA-32) guest profile with 1, 2, 4 or 8 CPUs
+          --rs-apic         keep the APIC board with --rs-cpus 1
           --switch          after the run, the app's machine type switch: start
                             the PC-9821 machine, switch to the PC-9801 one through
                             Settings > Machine > Machine mode (Cancel first: the
@@ -108,6 +110,8 @@ enum SelfTest {
         var rateSwitch: (rate: UInt32, frame: UInt64)?
         var saveStateFrame: UInt64?
         var core = CoreKind.pc9821
+        var rsProcessors: Int?
+        var rsAPIC = false
         var machineTypeSwitch = false
     }
 
@@ -180,6 +184,13 @@ enum SelfTest {
                     throw ParseError.message("--save-state needs a frame > 0")
                 }
                 options.saveStateFrame = frame
+            case "--rs-apic":
+                options.rsAPIC = true
+            case "--rs-cpus":
+                guard let n = Int(try value(arg)), [1, 2, 4, 8].contains(n) else {
+                    throw ParseError.message("--rs-cpus needs 1, 2, 4 or 8")
+                }
+                options.rsProcessors = n
             case "--core":
                 guard let kind = CoreKind(rawValue: try value(arg)) else {
                     throw ParseError.message("--core needs pc9821 or pc9801")
@@ -193,6 +204,12 @@ enum SelfTest {
                 // Ignore what the system adds (for example -NSDocumentRevisionsDebugMode).
                 if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
             }
+        }
+        if options.rsAPIC && options.rsProcessors != 1 {
+            throw ParseError.message("--rs-apic requires --rs-cpus 1")
+        }
+        if options.rsProcessors != nil && options.core != .pc9821 {
+            throw ParseError.message("--rs-cpus requires pc9821")
         }
         if options.playbackOnly && options.machineTypeSwitch {
             throw ParseError.message("--playback-only cannot run the --switch checks")
@@ -454,6 +471,30 @@ enum SelfTest {
         report["baseDirectoryKind"] = options.baseDirectory == nil ? "temporary" : "given"
         report["settingsDefaults"] = await settingsDefaultsCheck(session, options: options, failures: &failures)
 
+        // Cold-plug the guest CPUs through the same edit and reset as
+        // Settings, after checking defaults and before the first frame.
+        if let count = options.rsProcessors {
+            do {
+                let editor = MachineSettingsEditor(kind: kind)
+                await editor.load(session)
+                let catalog = editor.catalog
+                guard editor.isLoaded, let index = catalog.cpuPresets.firstIndex(of: "RS (IA-32)"),
+                      let preset = catalog.cpuPresetSettings(index) else { throw EmulatorError.invalidState }
+                for (key, value) in preset { editor.settings[value: key] = value }
+                editor.settings[number: "rs_cpus"] = count
+                editor.settings[bool: "rs_apic"] = options.rsAPIC
+                _ = try await editor.commit(to: session, save: false)
+                try await session.reset()
+                // The command completes before the new status notification reaches the UI.
+                let actual = try await session.perform { $0.rsStatus }
+                guard actual?.processors == count, actual?.hasAPIC == (count > 1 || options.rsAPIC) else {
+                    throw EmulatorError.failed
+                }
+            } catch {
+                failures.append("RS CPU selection: \(error)")
+            }
+        }
+
         // Disks: hard disks need a reset, so attach them first.
         var hardDisks = options.hardDisks
         if options.blankHardDisk {
@@ -664,6 +705,21 @@ enum SelfTest {
         keyboard.releaseAll()
         report["framesRequested"] = options.frames
         report["framesRun"] = framesRun
+        if let rs = try? await session.perform({ $0.rsStatus }) {
+            report["rs"] = [
+                "requested": rs.requested.rawValue, "jit": rs.jit, "vm": rs.vm, "tso": rs.tso,
+                "decoded": rs.decoded, "scalar": rs.scalar, "assists": rs.assists,
+                "boundary": rs.boundary, "compiled": rs.compiled, "runs": rs.runs,
+                "iterations": rs.iterations, "memoryRuns": rs.memoryRuns, "rejected": rs.rejected,
+                "virtualRuns": rs.virtualRuns, "virtualErrors": rs.virtualErrors,
+                "virtualMemoryRuns": rs.virtualMemoryRuns,
+                "boost": rs.boost, "boostSaved": rs.boostSaved, "boostLimited": rs.boostLimited,
+                "requestedProcessors": rs.requestedProcessors, "processors": rs.processors, "apic": rs.hasAPIC,
+                "batches": rs.batches, "parallel": rs.parallel, "jobs": rs.jobs, "conflicts": rs.conflicts,
+                "userBatches": rs.userBatches, "userParallel": rs.userParallel, "peak": rs.peak,
+                "onlineMask": rs.onlineMask, "starts": rs.starts, "slices": rs.slices, "ipis": rs.ipis
+            ] as [String: Any]
+        }
         report["elapsedSeconds"] = elapsed
         report["processCPUSeconds"] = Double(processCPU) / 1e9
         report["pausedSeconds"] = seconds(pausedTime)
@@ -805,6 +861,12 @@ enum SelfTest {
             screen["textRow12"] = (rows["12"] ?? "").trimmingCharacters(in: .whitespaces)
             screen["textRow14"] = (rows["14"] ?? "").trimmingCharacters(in: .whitespaces)
         }
+        // A PC-98 console can scroll the GDC origin beyond row 25.
+        // Capture the character plane for scripted RS boot tests only.
+        if options.rsProcessors != nil, options.playbackOnly,
+           let cells = try? await session.readMemory(address: 0xa0000, count: 0x2000) {
+            screen["rsTextPlane"] = Data(cells).base64EncodedString()
+        }
         if options.testFloppy, frames - (options.rateSwitch?.frame ?? 0) >= UInt64(samplerCheckFrames),
            screen["textRow12"] as? String != TestDisks.defaultMessage {
             failures.append("the generated test floppy did not print its boot message")
@@ -871,11 +933,13 @@ enum SelfTest {
         // also checks that sf2_file is empty again).
         report["midi"] = await midiCheck(session, output: options.output, failures: &failures)
 
+        // Photograph the active configuration before Restore Defaults changes it.
+        report["settingsPanes"] = await settingsPanesCheck(session, output: options.output, failures: &failures)
+
         // Restore Defaults, after the timed run (it changes settings).
         report["settingsRestore"] = await settingsRestoreCheck(session, base: base, save: options.baseDirectory == nil,
                                                                failures: &failures)
         report["settingsAdvanced"] = settingsAdvancedCheck(kind: session.kind, failures: &failures)
-        report["settingsPanes"] = await settingsPanesCheck(session, output: options.output, failures: &failures)
         report["newDiskSheet"] = await newDiskSheetCheck(session.kind, output: options.output, failures: &failures)
         report["boardSheets"] = await boardSheetsCheck(session, failures: &failures)
         report["menus"] = await menuCheck(output: options.output, failures: &failures)
@@ -1813,6 +1877,8 @@ enum SelfTest {
     private static func settingsPanesCheck(_ session: EmulatorSession, output: URL, failures: inout [String]) async -> [String: Any] {
         let model = AppModel(preview: true, machineType: session.kind)
         await model.settingsEditor.load(session)
+        model.previewRSStatus = session.rsStatus
+        model.preferences.rsBackend = session.rsStatus?.requested ?? .automatic
         let layout = SettingsWindowLayout.shared
         let router = SettingsRouter.shared
         let savedSelection = router.selection
@@ -1915,9 +1981,10 @@ enum SelfTest {
                 // search field has a label (when the accessibility tree of a
                 // window that is not on screen is built at all).
                 if name == "main" {
-                    if pane == .devices, let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+                    if pane == .devices || pane == .machine,
+                       let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
                         hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
-                        try? bitmap.representation(using: .png, properties: [:])?.write(to: output.appending(path: "devices.png"))
+                        try? bitmap.representation(using: .png, properties: [:])?.write(to: output.appending(path: "\(pane.rawValue).png"))
                     }
                     let labels = Self.accessibilityLabels(of: hosting)
                     var found: [String: Bool] = ["pane": labels.contains(pane.title)]
@@ -2243,7 +2310,7 @@ enum SelfTest {
         // unit has its own section (when the machine has one).
         let driveSettings = String(localized: "Drive Settings…")
         let items = allItems()
-        let helpTitle = String(localized: "NP2A Help")
+        let helpTitle = String(localized: "NP2A-RS Help")
         let help = items.first { $0.title == helpTitle }
         report["helpItem"] = help != nil
         if help == nil { failures.append("menus: no \(helpTitle) item") }
@@ -3264,6 +3331,7 @@ enum SelfTest {
             p.gamepadButtons = mapping
         case .gamepadDPad: p.gamepadDPad = !d.gamepadDPad
         case .machineMode: p.machineMode = d.machineMode.other
+        case .rsBackend: p.rsBackend = .portable
         }
     }
 

@@ -1,0 +1,254 @@
+auto  8 fixed jobs, 32 × 65536 iterations per job, multiplier 8
+case      CPUs scheduler    frames   median_ms   Miter/s  vs_serial   vs_1cpu      slices
+integer      1 serial         2118      34.151    491.27     1.000x    1.000x           0
+  ms: 34.209 34.151 33.901 34.187 33.346
+  RS: runs=33301 iterations=19527745 scalar=67246 assist=483 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=0 graph_jobs=0 graph_parallel=0 peak=0
+integer      2 serial         1059     126.228    132.91     1.000x    0.271x      366110
+  ms: 126.228 126.166 126.419 125.574 126.680
+  RS: runs=1399533 iterations=19631977 scalar=3377458 assist=3575 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+integer      2 auto           1059      20.522    817.52     6.151x    1.664x        9942
+  ms: 20.461 20.399 21.212 20.522 21.451
+  RS: runs=49929 iterations=19591199 scalar=113062 assist=3575 batches=4897 parallel=4896 jobs=9794 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=2
+integer      4 serial          530     124.860    134.37     1.000x    0.274x      553425
+  ms: 124.584 125.306 124.860 125.623 124.675
+  RS: runs=1419041 iterations=19763560 scalar=3487405 assist=3609 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+integer      4 auto            530      12.720   1318.95     9.816x    2.685x       14919
+  ms: 12.720 12.900 12.533 12.729 12.329
+  RS: runs=50124 iterations=19721990 scalar=113991 assist=3609 batches=2469 parallel=2465 jobs=9876 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=4
+integer      8 serial          265     122.364    137.11     1.000x    0.279x      655722
+  ms: 125.729 123.375 122.203 121.981 122.364
+  RS: runs=1446016 iterations=20022979 scalar=3619782 assist=3677 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+integer      8 auto            265       8.752   1916.93    13.981x    3.902x       17822
+  ms: 9.097 8.764 8.698 8.363 8.752
+  RS: runs=50837 iterations=19984432 scalar=128171 assist=3677 batches=1253 parallel=1249 jobs=10024 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=8
+ram          1 serial         3756      33.534    500.31     1.000x    1.000x           0
+  ms: 34.142 33.534 33.435 33.605 33.421
+  RS: runs=51463 iterations=19529509 scalar=111569 assist=483 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=0 graph_jobs=0 graph_parallel=0 peak=0
+ram          2 serial         1878     286.432     58.57     1.000x    0.117x      649019
+  ms: 286.432 284.748 283.407 289.157 288.133
+  RS: runs=2613180 iterations=19715498 scalar=6620708 assist=3575 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+ram          2 auto           1878      26.049    644.06    10.996x    1.287x       18497
+  ms: 27.430 26.049 25.765 25.843 27.167
+  RS: runs=76490 iterations=19585199 scalar=208953 assist=3575 batches=8668 parallel=8657 jobs=17336 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=2
+ram          4 serial          939     284.768     58.92     1.000x    0.118x      981068
+  ms: 284.768 281.068 287.344 286.811 281.084
+  RS: runs=2649683 iterations=19855567 scalar=6713212 assist=3609 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+ram          4 auto            939      18.968    884.48    15.013x    1.768x       27423
+  ms: 19.567 19.222 18.866 18.430 18.968
+  RS: runs=75780 iterations=19715983 scalar=208934 assist=3609 batches=4370 parallel=4367 jobs=17480 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=4
+ram          8 serial          470     277.806     60.39     1.000x    0.121x     1162189
+  ms: 274.279 277.806 281.267 271.534 278.423
+  RS: runs=2697806 iterations=20124196 scalar=6834128 assist=3677 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+ram          8 auto            470      17.564    955.21    15.817x    1.909x       32289
+  ms: 18.213 17.148 17.564 16.676 17.811
+  RS: runs=76380 iterations=19978582 scalar=209953 assist=3677 batches=2217 parallel=2189 jobs=17736 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=8
+branch       1 serial         2721      25.094    668.57     1.000x    1.000x           0
+  ms: 25.094 25.478 25.035 25.009 25.320
+  RS: runs=38709 iterations=19527257 scalar=68567 assist=483 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=0 graph_jobs=0 graph_parallel=0 peak=0
+branch       2 serial         1361     145.971    114.93     1.000x    0.172x      470129
+  ms: 146.516 145.608 146.994 145.971 145.790
+  RS: runs=1782562 iterations=19591409 scalar=3696105 assist=3575 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+branch       2 auto           1361      17.942    935.08     8.136x    1.399x       12976
+  ms: 17.539 17.942 18.164 17.133 18.134
+  RS: runs=58875 iterations=19588118 scalar=117364 assist=3575 batches=6287 parallel=6286 jobs=12574 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=2
+branch       4 serial          681     143.914    116.58     1.000x    0.174x      710674
+  ms: 145.865 143.089 143.914 143.128 144.604
+  RS: runs=1795939 iterations=19722242 scalar=3726065 assist=3609 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+branch       4 auto            681      11.090   1512.81    12.977x    2.263x       19258
+  ms: 11.475 10.945 10.937 11.544 11.090
+  RS: runs=58495 iterations=19719132 scalar=116457 assist=3609 batches=3170 parallel=3166 jobs=12680 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=4
+branch       8 serial          341     141.246    118.78     1.000x    0.178x      841890
+  ms: 140.954 141.550 141.714 141.246 139.535
+  RS: runs=1823650 iterations=19984288 scalar=3782704 assist=3677 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+branch       8 auto            341       8.528   1967.41    16.563x    2.943x       22803
+  ms: 8.351 8.848 8.548 8.528 8.518
+  RS: runs=59080 iterations=19981172 scalar=117209 assist=3677 batches=1608 parallel=1598 jobs=12864 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=8
+pixels       1 serial         1011      32.524    515.84     1.000x    1.000x           0
+  ms: 33.450 32.524 31.446 33.739 31.393
+  RS: runs=21282 iterations=19527032 scalar=30164 assist=510 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=0 graph_jobs=0 graph_parallel=0 peak=0
+pixels       2 serial          505     120.708    138.99     1.000x    0.269x      174737
+  ms: 120.009 122.363 120.708 122.201 120.286
+  RS: runs=568362 iterations=19565964 scalar=1047178 assist=3605 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+pixels       2 auto            505      19.249    871.57     6.271x    1.690x        4285
+  ms: 19.249 18.792 19.306 18.721 19.325
+  RS: runs=32312 iterations=19595633 scalar=43613 assist=3605 batches=2340 parallel=2336 jobs=4680 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=2
+pixels       4 serial          253     119.981    139.83     1.000x    0.271x      264188
+  ms: 120.612 117.815 119.691 120.097 119.981
+  RS: runs=572581 iterations=19696841 scalar=1055633 assist=3645 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+pixels       4 auto            253      11.690   1435.19    10.264x    2.782x        6458
+  ms: 11.746 11.690 11.599 11.806 11.526
+  RS: runs=32465 iterations=19726785 scalar=44217 assist=3645 batches=1179 parallel=1175 jobs=4716 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=4
+pixels       8 serial          126     118.419    141.68     1.000x    0.275x      312977
+  ms: 118.322 118.419 118.716 116.955 119.223
+  RS: runs=581296 iterations=19958764 scalar=1071593 assist=3725 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+pixels       8 auto            126       9.676   1733.83    12.238x    3.361x        7689
+  ms: 9.481 9.425 9.676 10.204 10.634
+  RS: runs=32826 iterations=19989025 scalar=45234 assist=3725 batches=596 parallel=540 jobs=4768 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=8
+shuffle      1 serial         1300      49.728    337.38     1.000x    1.000x           0
+  ms: 51.045 49.517 48.900 52.062 49.728
+  RS: runs=24146 iterations=19527006 scalar=43621 assist=510 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=0 graph_jobs=0 graph_parallel=0 peak=0
+shuffle      2 serial          650     161.451    103.92     1.000x    0.308x      224675
+  ms: 160.581 161.451 161.285 161.557 164.148
+  RS: runs=768094 iterations=19565871 scalar=1947572 assist=3605 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+shuffle      2 auto            650      29.433    570.02     5.485x    1.690x        5786
+  ms: 29.709 29.717 28.647 29.129 29.433
+  RS: runs=36802 iterations=19594152 scalar=70524 assist=3605 batches=3005 parallel=2999 jobs=6010 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=2
+shuffle      4 serial          325     159.062    105.48     1.000x    0.313x      339639
+  ms: 158.891 159.062 159.863 158.301 161.272
+  RS: runs=773738 iterations=19696684 scalar=1960983 assist=3645 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+shuffle      4 auto            325      17.461    960.85     9.110x    2.848x        8643
+  ms: 17.794 17.461 17.189 17.510 16.976
+  RS: runs=36844 iterations=19725234 scalar=70726 assist=3645 batches=1514 parallel=1510 jobs=6056 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=4
+shuffle      8 serial          162     155.290    108.04     1.000x    0.320x      402402
+  ms: 155.290 157.735 154.678 155.152 156.221
+  RS: runs=785487 iterations=19958396 scalar=1992537 assist=3725 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+shuffle      8 auto            162      12.487   1343.57    12.436x    3.982x       10334
+  ms: 14.303 12.277 12.379 12.487 13.324
+  RS: runs=37310 iterations=19987355 scalar=72561 assist=3725 batches=770 parallel=725 jobs=6160 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=8
+floating     1 serial         1396      94.486    177.56     1.000x    1.000x           0
+  ms: 90.694 95.005 89.104 96.370 94.486
+  RS: runs=25481 iterations=19527443 scalar=20270 assist=27352 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=0 graph_jobs=0 graph_parallel=0 peak=0
+floating     2 serial          698     282.354     59.42     1.000x    0.335x      241321
+  ms: 282.043 285.670 282.354 282.430 281.207
+  RS: runs=867853 iterations=19599150 scalar=381307 assist=1867538 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+floating     2 auto            698      54.668    306.89     5.165x    1.728x        6166
+  ms: 51.884 55.762 52.760 55.484 54.668
+  RS: runs=38663 iterations=19594125 scalar=25905 assist=57207 batches=3231 parallel=3208 jobs=6462 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=2
+floating     4 serial          349     280.487     59.81     1.000x    0.337x      364788
+  ms: 278.914 280.901 282.250 280.487 279.585
+  RS: runs=874415 iterations=19730317 scalar=384091 assist=1880558 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+floating     4 auto            349      32.434    517.28     8.648x    2.913x        9357
+  ms: 34.005 32.230 32.883 32.434 32.187
+  RS: runs=38828 iterations=19725252 scalar=25848 assist=55966 batches=1627 parallel=1597 jobs=6508 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=4
+floating     8 serial          175     279.197     60.09     1.000x    0.338x      432201
+  ms: 279.197 280.306 278.985 278.535 280.441
+  RS: runs=888313 iterations=19992454 scalar=391113 assist=1911216 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+floating     8 auto            175      28.685    584.87     9.733x    3.294x       11218
+  ms: 28.685 27.981 34.495 30.623 27.473
+  RS: runs=39433 iterations=19987206 scalar=27018 assist=57441 batches=827 parallel=684 jobs=6616 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=8
+dot          1 serial         1300      78.697    213.19     1.000x    1.000x           0
+  ms: 78.697 81.675 77.095 82.804 77.927
+  RS: runs=24592 iterations=19527443 scalar=21847 assist=21246 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=0 graph_jobs=0 graph_parallel=0 peak=0
+dot          2 serial          650     243.888     68.79     1.000x    0.323x      224675
+  ms: 243.808 241.839 244.609 243.888 245.239
+  RS: runs=801198 iterations=19599197 scalar=481032 assist=1401077 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+dot          2 auto            650      46.416    361.46     5.254x    1.695x        5691
+  ms: 46.178 46.636 47.150 45.239 46.416
+  RS: runs=37191 iterations=19594771 scalar=28581 assist=43209 batches=3005 parallel=2988 jobs=6010 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=2
+dot          4 serial          325     242.179     69.28     1.000x    0.325x      339639
+  ms: 242.613 244.423 241.326 242.179 241.909
+  RS: runs=807388 iterations=19730287 scalar=484938 assist=1412078 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+dot          4 auto            325      27.651    606.75     8.758x    2.846x        8672
+  ms: 27.511 27.651 27.597 28.079 28.672
+  RS: runs=37403 iterations=19725814 scalar=28954 assist=43650 batches=1514 parallel=1466 jobs=6056 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=4
+dot          8 serial          162     238.646     70.30     1.000x    0.330x      402402
+  ms: 238.868 238.646 237.108 239.279 238.031
+  RS: runs=819739 iterations=19992477 scalar=492547 assist=1434127 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+dot          8 auto            162      22.862    733.86    10.439x    3.442x       10187
+  ms: 22.862 22.564 23.713 21.180 22.990
+  RS: runs=37700 iterations=19987891 scalar=29555 assist=44659 batches=770 parallel=662 jobs=6160 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=8
+table        1 serial         2407      22.138    757.86     1.000x    1.000x           0
+  ms: 22.164 21.524 22.138 22.850 19.862
+  RS: runs=40110 iterations=19531366 scalar=55566 assist=483 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=0 graph_jobs=0 graph_parallel=0 peak=0
+table        2 serial         1204     163.346    102.71     1.000x    0.136x      416055
+  ms: 160.865 162.011 163.573 163.346 164.084
+  RS: runs=1799726 iterations=19832764 scalar=2686825 assist=3575 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+table        2 auto           1204      15.775   1063.52    10.355x    1.403x       11484
+  ms: 15.443 15.877 15.775 15.674 16.105
+  RS: runs=57924 iterations=19592928 scalar=92851 assist=3575 batches=5567 parallel=5561 jobs=11134 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=2
+table        4 serial          602     160.578    104.48     1.000x    0.138x      628908
+  ms: 159.536 160.578 161.583 159.752 162.438
+  RS: runs=1819987 iterations=19963846 scalar=2743082 assist=3609 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+table        4 auto            602      11.192   1499.01    14.347x    1.978x       17118
+  ms: 10.993 10.780 11.192 11.575 11.310
+  RS: runs=57287 iterations=19723594 scalar=95665 assist=3609 batches=2803 parallel=2797 jobs=11212 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=4
+table        8 serial          301     154.817    108.37     1.000x    0.143x      745086
+  ms: 151.703 155.399 154.494 154.817 155.357
+  RS: runs=1857307 iterations=20234121 scalar=2795872 assist=3677 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+table        8 auto            301       8.400   1997.24    18.430x    2.635x       20338
+  ms: 8.324 8.299 8.556 8.400 8.562
+  RS: runs=59040 iterations=19987107 scalar=92308 assist=3677 batches=1422 parallel=1414 jobs=11376 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=8
+sparse       1 serial         1974      13.659   1228.29     1.000x    1.000x           0
+  ms: 13.659 13.568 13.416 13.998 13.754
+  RS: runs=32927 iterations=19529085 scalar=42580 assist=483 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=0 graph_jobs=0 graph_parallel=0 peak=0
+sparse       2 serial          987     118.192    141.95     1.000x    0.116x      341152
+  ms: 118.834 118.192 116.788 120.299 114.246
+  RS: runs=1383593 iterations=19715613 scalar=1911890 assist=3575 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+sparse       2 auto            987      10.764   1558.66    10.980x    1.269x        9130
+  ms: 10.794 10.477 10.562 11.160 10.764
+  RS: runs=49281 iterations=19593350 scalar=69899 assist=3575 batches=4562 parallel=4560 jobs=9124 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=2
+sparse       4 serial          493     116.064    144.55     1.000x    0.118x      515687
+  ms: 115.830 116.546 117.386 115.063 116.064
+  RS: runs=1393713 iterations=19847461 scalar=1927923 assist=3609 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+sparse       4 auto            493       7.921   2118.17    14.653x    1.724x       13733
+  ms: 7.171 8.182 7.921 7.949 7.379
+  RS: runs=49159 iterations=19724305 scalar=70531 assist=3609 batches=2299 parallel=2298 jobs=9196 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=4
+sparse       8 serial          246     109.950    152.59     1.000x    0.124x      611010
+  ms: 110.205 107.060 109.950 110.344 109.358
+  RS: runs=1415251 iterations=20111616 scalar=1962042 assist=3677 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+sparse       8 auto            246       6.355   2640.16    17.302x    2.149x       16325
+  ms: 6.212 6.355 6.857 6.585 6.239
+  RS: runs=49751 iterations=19986882 scalar=71763 assist=3677 batches=1167 parallel=1158 jobs=9336 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=8
+stream       1 serial         2359      30.867    543.54     1.000x    1.000x           0
+  ms: 30.867 30.666 30.992 30.198 31.820
+  RS: runs=35074 iterations=19527375 scalar=56146 assist=484 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=0 graph_jobs=0 graph_parallel=0 peak=0
+stream       2 serial         1180     167.223    100.33     1.000x    0.185x      407740
+  ms: 164.636 170.251 171.631 167.223 164.642
+  RS: runs=1532873 iterations=19599216 scalar=2811546 assist=3577 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+stream       2 auto           1180      23.770    705.81     7.035x    1.299x       11185
+  ms: 23.400 24.549 23.770 25.056 23.030
+  RS: runs=53411 iterations=19589871 scalar=97598 assist=3577 batches=5455 parallel=5462 jobs=10910 stream_jobs=10910 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=2
+stream       4 serial          590     165.231    101.54     1.000x    0.187x      616371
+  ms: 165.285 165.231 165.476 162.746 163.110
+  RS: runs=1544466 iterations=19730396 scalar=2832170 assist=3613 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+stream       4 auto            590      16.450   1019.91    10.045x    1.876x       16619
+  ms: 16.826 16.777 16.401 16.450 16.309
+  RS: runs=53068 iterations=19720980 scalar=97093 assist=3613 batches=2748 parallel=2744 jobs=10992 stream_jobs=10992 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=4
+stream       8 serial          295     157.982    106.20     1.000x    0.195x      730254
+  ms: 160.947 158.589 156.628 155.425 157.982
+  RS: runs=1568452 iterations=19992787 scalar=2878106 assist=3685 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=0
+stream       8 auto            295      13.873   1209.32    11.388x    2.225x       19803
+  ms: 13.586 14.498 13.302 13.873 14.159
+  RS: runs=53862 iterations=19983240 scalar=99450 assist=3685 batches=1394 parallel=1358 jobs=11152 stream_jobs=11152 region_blocks=5039 graph_jobs=0 graph_parallel=0 peak=8
+graph        1 serial         1637      71.412    234.94     1.000x    1.000x           0
+  ms: 72.081 71.275 71.319 71.772 71.412
+  RS: runs=42111439 iterations=44782969 scalar=28575 assist=483 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=42081596 graph_jobs=0 graph_parallel=0 peak=0
+graph        2 serial          819     136.624    122.80     1.000x    0.523x      282906
+  ms: 137.039 136.624 136.042 136.336 136.848
+  RS: runs=42281209 iterations=44953104 scalar=929124 assist=3575 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=42225669 graph_jobs=0 graph_parallel=0 peak=0
+graph        2 auto            819      39.133    428.72     3.491x    1.825x        4435
+  ms: 39.322 38.837 39.133 38.775 39.177
+  RS: runs=42272559 iterations=44944454 scalar=29901 assist=3575 batches=3788 parallel=3777 jobs=7576 stream_jobs=0 region_blocks=42251678 graph_jobs=7576 graph_parallel=7552 peak=2
+graph        4 serial          409     134.348    124.88     1.000x    0.532x      427623
+  ms: 134.510 134.348 134.196 134.348 134.180
+  RS: runs=42608956 iterations=45280969 scalar=940853 assist=3609 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=42552664 graph_jobs=0 graph_parallel=0 peak=0
+graph        4 auto            409      21.658    774.64     6.203x    3.297x        6665
+  ms: 22.952 21.920 21.658 21.342 21.216
+  RS: runs=42600232 iterations=45272245 scalar=29716 assist=3609 batches=1909 parallel=1904 jobs=7634 stream_jobs=0 region_blocks=42579328 graph_jobs=7634 graph_parallel=7610 peak=4
+graph        8 serial          205     132.850    126.29     1.000x    0.538x      506705
+  ms: 133.530 132.618 132.850 133.470 132.114
+  RS: runs=43264512 iterations=45937733 scalar=965204 assist=3677 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=43214464 graph_jobs=0 graph_parallel=0 peak=0
+graph        8 auto            205      13.358   1255.95     9.945x    5.346x        7969
+  ms: 13.326 14.353 13.358 12.947 13.680
+  RS: runs=43255468 iterations=45928689 scalar=30754 assist=3677 batches=969 parallel=940 jobs=7752 stream_jobs=0 region_blocks=43234617 graph_jobs=7752 graph_parallel=7512 peak=8
+tree         1 serial         2407      73.701    227.64     1.000x    1.000x           0
+  ms: 73.494 74.901 73.593 74.188 73.701
+  RS: runs=42111445 iterations=44782975 scalar=41846 assist=489 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=42083231 graph_jobs=0 graph_parallel=0 peak=0
+tree         2 serial         1204     192.461     87.17     1.000x    0.383x      416040
+  ms: 192.461 190.417 192.894 191.161 193.448
+  RS: runs=42281218 iterations=44953038 scalar=1790480 assist=3587 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=42146039 graph_jobs=0 graph_parallel=0 peak=0
+tree         2 auto           1204      43.295    387.51     4.445x    1.702x        6600
+  ms: 43.295 43.232 43.012 44.084 44.077
+  RS: runs=42265593 iterations=44937413 scalar=44331 assist=3587 batches=5566 parallel=5559 jobs=11132 stream_jobs=11132 region_blocks=42242407 graph_jobs=11132 graph_parallel=11116 peak=2
+tree         4 serial          602     188.444     89.03     1.000x    0.391x      628891
+  ms: 188.109 188.444 189.282 187.117 189.199
+  RS: runs=42608978 iterations=45281265 scalar=1778804 assist=3633 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=42471942 graph_jobs=0 graph_parallel=0 peak=0
+tree         4 auto            602      26.573    631.37     7.092x    2.774x        9804
+  ms: 27.334 26.573 26.121 26.801 25.756
+  RS: runs=42593462 iterations=45265749 scalar=43743 assist=3633 batches=2804 parallel=2796 jobs=11214 stream_jobs=11214 region_blocks=42570457 graph_jobs=11214 graph_parallel=11178 peak=4
+tree         8 serial          301     183.719     91.32     1.000x    0.401x      745069
+  ms: 183.719 185.865 183.216 183.703 184.855
+  RS: runs=43264551 iterations=45937545 scalar=1782909 assist=3725 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=43141519 graph_jobs=0 graph_parallel=0 peak=0
+tree         8 auto            301      19.502    860.29     9.421x    3.779x       11672
+  ms: 19.923 19.502 18.995 19.156 19.776
+  RS: runs=43248660 iterations=45921654 scalar=43824 assist=3725 batches=1422 parallel=1374 jobs=11376 stream_jobs=11376 region_blocks=43225783 graph_jobs=11376 graph_parallel=10984 peak=8

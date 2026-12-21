@@ -6,7 +6,7 @@
 
 import Foundation
 
-/// The files of NP2A under one base directory (Application Support/NP2A,
+/// The files of NP2A under one base directory (Application Support/NP2A-RS,
 /// inside the app's sandbox container):
 ///
 /// - np2a.ini: machine settings, written by the core: section [NP2A] for
@@ -26,7 +26,7 @@ public struct EmulatorLibrary: Sendable, Equatable {
 
     /// The default location in Application Support.
     public static func standard() -> EmulatorLibrary {
-        EmulatorLibrary(baseDirectory: URL.applicationSupportDirectory.appending(path: "NP2A", directoryHint: .isDirectory))
+        EmulatorLibrary(baseDirectory: URL.applicationSupportDirectory.appending(path: "NP2A-RS", directoryHint: .isDirectory))
     }
 
     public var romsDirectory: URL { baseDirectory.appending(path: "ROMs", directoryHint: .isDirectory) }
@@ -49,13 +49,41 @@ public struct EmulatorLibrary: Sendable, Equatable {
     /// library. On the first use of the PC-9801 machine it carries the
     /// settings that use copies from the PC-9821 machine
     /// (firstUseSettings(for:)).
-    public func configuration(for kind: CoreKind) -> EmulatorConfiguration {
+    /// Opt into the RS app's first-run model explicitly. A restored
+    /// configuration (including a custom CPUID) always wins.
+    public func configuration(for kind: CoreKind, rsBackend: RSBackend? = nil) -> EmulatorConfiguration {
         var configuration = EmulatorConfiguration(baseDirectory: baseDirectory)
         configuration.romDirectory = romsDirectory
         configuration.loadSettings = true
         configuration.saveSettings = true
         configuration.initialSettings = firstUseSettings(for: kind)
+        if let rsBackend, kind == .pc9821, EmulatorCore.hasFeature(.rs, kind: kind) {
+            configuration.rsBackend = rsBackend
+            let catalog = CoreCatalog(kind)
+            if isNewPC9821, let index = catalog.cpuPresets.firstIndex(of: "RS (IA-32)"),
+               let values = catalog.cpuPresetSettings(index) {
+                configuration.initialSettings = SettingsPane.cpuPresetKeys.compactMap { key in
+                    values[key].map { SettingsFile.Entry(key, $0) }
+                }
+            }
+        }
         return configuration
+    }
+
+    private var isNewPC9821: Bool {
+        do {
+            let data = try Data(contentsOf: settingsFile)
+            return !Self.iniLines(String(decoding: data, as: UTF8.self)).contains { line in
+                if case .section(let name) = line {
+                    return Self.sameName(name, CoreKind.pc9821.settingsSection)
+                }
+                return false
+            }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return true
+        } catch {
+            return false
+        }
     }
 
     // MARK: First use of the PC-9801 machine type

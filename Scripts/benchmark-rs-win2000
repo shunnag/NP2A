@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Time the x87 test inside an already installed, offline PC-9800 Windows 2000 guest.
+Only use a shut-down test HDI which boots directly to an unlocked Explorer desktop.
+The driver opens Run with Ctrl+Esc, R and runs RSSMP, RSX87 and RSCTX from the test floppy.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import statistics
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SETUP = runpy.run_path(str(ROOT / "Scripts/test-rs-win2000"))
+WIN = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win32"))
+W, B = SETUP["W"], SETUP["B"]
+HARNESS = ROOT / "Tests/RS/Win32"
+HOST_TIMES = r" host_ns=([1-9]\d*) process_ns=([1-9]\d*)$"
+
+
+def build_cpu(tmp, previous, candidate=None, *, observe_halt=False):
+    if previous:
+        project, manifest = W["previous_project"](tmp)
+    else:
+        project, manifest = W["candidate_project"](tmp, candidate)
+    # Observe leaf 0 only in the disposable timing build. Keep all
+    # returned registers and clock charges identical to ordinary CPUID.
+    src = project / "Sources/NP2Core/rs/extended.c"
+    before = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
+    after = before + """
+    if (leaf == 0 && CPU_EBX == 0x52535838u && (sub >> 8) == 0x373230u &&
+        CPU_STAT_PM && CPU_STAT_CPL == 3 && !CPU_STAT_VM86) {
+        extern void rs_test_win32_mark(unsigned, unsigned);
+        rs_test_win32_mark(sub & 255, CPU_EDX);
+    }"""
+    body = src.read_text()
+    if body.count(before) != 1 or project not in src.resolve().parents:
+        raise SystemExit("Review the timing probe placement")
+    src.write_text(body.replace(before, after))
+
+    # rs_mp_slices counts individual AP dispatches. In a committed batch
+    # each participating AP covers span / QUANTUM slots. A partial final
+    # slot still calls ia32() in rs_mp_advance and is counted there.
+    src = project / "Sources/NP2Core/rs/mp.c"
+    before = "    span = rs_batch(active, n, span);"
+    after = before + """
+    if (span) {
+        extern uint64_t rs_test_win32_batched;
+        for (unsigned i = 1; i < n; ++i)
+            rs_test_win32_batched += span / QUANTUM - (active[i].ahead < span);
+    }"""
+    body = src.read_text()
+    if body.count(before) != 1 or project not in src.resolve().parents:
+        raise SystemExit("Review the AP batch counter placement")
+    src.write_text(body.replace(before, after))
+
+    if observe_halt:
+        # Count the instruction only after the BIOS hook and privilege check.
+        # Polling cpu_stat.hlt at scheduling boundaries misses short sleeps.
+        src = project / "Sources/NP2Core/patched/i386c/ia32/instructions/system_inst.c"
+        mark = b"CPU_STAT_HLT = 1;"
+        body = src.read_bytes()
+        if body.count(mark) != 1 or project not in src.resolve().parents:
+            raise SystemExit("Review the HLT probe placement")
+        hook = b" { extern void rs_test_win32_halt(void); rs_test_win32_halt(); }"
+        src.write_bytes(body.replace(mark, mark + hook))
+    return B["build_probe"](project, manifest, harness=HARNESS)
+
+
+def floppy(tmp):
+    work = tmp / "program"
+    work.mkdir()
+    files = WIN["build"](work, 512, 16, timing=True)
+    image = tmp / "timing.hdm"
+    image.write_bytes(WIN["floppy"](files))
+    image.chmod(0o400)
+    return image
+
+
+def halt_records(output, repeat, idle_frames, cpus):
+    lines = [line for line in output.splitlines() if line.startswith("HLT ")]
+    expected = ["idle"] + ["RSSMP", "RSX87"] * repeat if idle_frames else []
+    if len(lines) != len(expected):
+        raise SystemExit("Incomplete HLT observations")
+    counts = ",".join([r"[0-9]+"] * cpus)
+    for label, line in zip(expected, lines):
+        frames = f" frames={idle_frames}" if label == "idle" else ""
+        if not re.fullmatch(rf"HLT {label}{frames} counts={counts}", line):
+            raise SystemExit("Invalid HLT observation")
+    return lines
+
+
+def check_replay(output, repeat, first, same_cpu=None, *, halts=()):
+    """Compare the total across builds and both dispatch counts within each build."""
+    trial = ("Windows 2000 build ", "SMP x87 OK ", "OK 52539821 ")
+    expected = ("Booted ",) + trial * repeat + ("Context OK ",)
+    rows = [line for line in output.splitlines() if line.startswith(("Booted ", *trial, "Context OK "))]
+    if len(rows) != len(expected) or any(not line.startswith(tag) for line, tag in zip(rows, expected)):
+        raise SystemExit("Incomplete Windows probe output")
+    exact = rows.copy()
+    fields = r" clocks32=\d+ ap_slices=(\d+) ap_batched=(\d+) ipis=\d+" + HOST_TIMES
+    for i, line in enumerate(rows):
+        if line.startswith(("SMP x87 OK ", "OK 52539821 ")):
+            match = re.search(fields, line)
+            if not match:
+                raise SystemExit("Missing Windows board counters")
+            exact[i] = line.rsplit(" host_ns=", 1)[0]
+            total = int(match[1]) + int(match[2])
+            rows[i] = re.sub(r"ap_slices=\d+ ap_batched=\d+", f"ap_total={total}", exact[i])
+    compare_records(first, [*rows, *halts])
+    if same_cpu is not None:
+        compare_records(same_cpu, [*exact, *halts])
+
+
+def compare_records(first, rows):
+    if not first:
+        first.extend(rows)
+    elif rows != first:
+        for i, (a, b) in enumerate(zip(first, rows), start=1):
+            if a != b:
+                raise SystemExit(f"Guest replay differs at record {i}\nfirst: {a}\n now: {b}")
+        raise SystemExit("Guest replay length differs")
+
+
+def run_guest(tmp, binary, fd, args, *, lab_window=0):
+    with tempfile.TemporaryDirectory(dir=tmp) as folder:
+        vm = Path(folder)
+        board = args.cpus > 1 or args.apic
+        settings = SETUP["SETTINGS"].replace("ExMemory=64", f"ExMemory={args.memory}")
+        (vm / "np2a.ini").write_text(settings + "SYSIOMSK=ff00\n" + ("rs_apic=true\n" if board else ""))
+        if lab_window:
+            boot, repeat, expected, idle = 1100, "lab", args.cpus, lab_window
+        else:
+            shutil.copyfile(args.hdi, vm / "system.hdi")
+            boot, repeat, expected, idle = args.boot_frames, args.repeat, args.expected, args.idle_frames
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("NP2A_TEST_", "NP2A_RS_"))}
+        env.update(NP2A_RS_ENGINE="portable" if args.portable else "auto", NP2A_RS_STATS="1")
+        if args.serial:
+            env["NP2A_RS_SMP"] = "serial"
+        return subprocess.run([binary, vm, fd, str(args.cpus), str(boot), str(repeat), str(expected),
+                               str(int(board)), str(idle)], cwd=vm, env=env, capture_output=True,
+                              text=True, timeout=3600)
+
+
+def check_halt_probe(tmp, binaries, args):
+    """CPU Lab executes HLT once per CPU and stays parked. No Windows disk is opened."""
+    lab = runpy.run_path(str(ROOT / "Scripts/test-rs-lab"))
+    fd = tmp / "lab.hdm"
+    fd.write_bytes(lab["build"](tmp, x87=True)[0])
+    fd.chmod(0o400)
+    for binary in binaries:
+        for frames, hits in ((1100, "1"), (40, "0")):
+            result = run_guest(tmp, binary, fd, args, lab_window=frames)
+            counts = halt_records(result.stdout, 0, frames, args.cpus)
+            expected = ",".join([hits] * args.cpus)
+            if result.returncode or counts != [f"HLT idle frames={frames} counts={expected}"]:
+                raise SystemExit("CPU Lab HLT control failed. Check the probe before measuring Windows.")
+    print("CPU Lab: one HLT per CPU, no repeat while parked", flush=True)
+
+
+def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
+    result = run_guest(tmp, binary, fd, args)
+    print(result.stdout.rstrip(), flush=True)
+    reported = re.findall(r"^Windows 2000 build 2195 SP(\d+)$", result.stdout, re.M)
+    if args.expect_sp is not None and any(int(sp) != args.expect_sp for sp in reported):
+        raise SystemExit("Unexpected Windows service pack")
+    times = {}
+    for name, marker in (("RSSMP", "SMP x87 OK"), ("RSX87", "OK 52539821")):
+        pattern = rf"^{marker} .* groups=512 .*?" + HOST_TIMES
+        times[name] = [(int(wall), int(cpu)) for wall, cpu in re.findall(pattern, result.stdout, re.M)]
+    if (result.returncode or len(reported) != args.repeat or len(set(reported)) != 1 or
+            any(len(t) != args.repeat for t in times.values()) or
+            result.stdout.count("Context OK ") != 1 or
+            f" JIT={int(not args.portable)}" not in result.stdout):
+        raise SystemExit("Check the desktop, PC-98 configuration and --boot-frames.\n" +
+                         result.stderr[-1000:])
+    if (args.serial or args.portable) and re.search(r" ap_batched=[1-9]", result.stdout):
+        raise SystemExit("Unexpected AP batch in serial execution")
+    halts = halt_records(result.stdout, args.repeat, args.idle_frames, args.cpus)
+    if replay is not None:
+        check_replay(result.stdout, args.repeat, replay, same_cpu, halts=halts)
+    return int(reported[0]), times
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--hdi", type=Path, required=True, help="powered-off test HDI, copied before each boot")
+    p.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), required=True,
+                   help="check your edition first (Professional supports up to two)")
+    p.add_argument("--candidate", choices=tuple(W["CANDIDATES"]),
+                   help="use a published RS CPU revision instead of the working tree")
+    p.add_argument("--apic", action="store_true", help="keep the MP table and APIC with a single CPU")
+    p.add_argument("--serial", action="store_true", help="disable SMP batching, keep the selected CPU engine")
+    p.add_argument("--portable", action="store_true", help="use the RS interpreter for all boots")
+    p.add_argument("--expected", type=int, choices=(1, 2, 4, 8), help="CPUs usable by Windows (default: --cpus)")
+    p.add_argument("--memory", type=int, default=64, choices=(64, 128, 256), help="extended memory (MiB)")
+    p.add_argument("--boot-frames", type=int, default=45000)
+    p.add_argument("--idle-frames", type=int, default=0, metavar="N",
+                   help="count HLT per CPU over the final N boot frames and each timed interval")
+    p.add_argument("--expect-sp", type=int, choices=range(5), help="verify GetVersionExA (0 for the original CD)")
+    p.add_argument("--repeat", type=int, default=3, help="pairs of RSSMP and RSX87 launches per boot")
+    p.add_argument("--verify-replay", action="store_true",
+                   help="check guest clocks, AP totals, IPIs and assignments, plus per-build dispatches")
+    compare = p.add_mutually_exclusive_group()
+    compare.add_argument("--previous", action="store_true", help="also boot the previous RS CPU on the same board")
+    compare.add_argument("--previous-first", action="store_true", help="compare in reverse order")
+    compare.add_argument("--balanced", action="store_true", help="four cold boots: current, previous, previous, current")
+    args = p.parse_args()
+    args.expected = args.expected or args.cpus
+    args.hdi = args.hdi.expanduser().resolve()
+    if not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi":
+        p.error("pass an installed test HDI")
+    if not 1 <= args.repeat <= 20 or args.expected > args.cpus or not 1 <= args.boot_frames <= 300000:
+        p.error("check the processor count, 1..20 repeats and 1..300000 boot frames")
+    if not 0 <= args.idle_frames <= args.boot_frames:
+        p.error("--idle-frames must be between 0 and --boot-frames")
+    if args.verify_replay and not (args.previous or args.previous_first or args.balanced):
+        p.error("--verify-replay requires --previous, --previous-first or --balanced")
+    os.umask(0o077)
+    subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True, cwd=ROOT)
+    order = [False, True] if args.previous or args.previous_first or args.balanced else [False]
+    if args.previous_first:
+        order.reverse()
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as directory:
+        tmp = Path(directory).resolve()
+        disk = floppy(tmp)
+        cpus = {old: build_cpu(tmp, old, args.candidate, observe_halt=bool(args.idle_frames))
+                for old in order}
+        if args.idle_frames:
+            check_halt_probe(tmp, cpus.values(), args)
+        names = {True: W["PREVIOUS"][:7], False: args.candidate or "current"}
+        samples = {name: {old: [] for old in order} for name in ("RSSMP", "RSX87")}
+        versions = set()
+        if args.balanced:
+            order += order[::-1]
+        replay = [] if args.verify_replay else None
+        by_build = {old: [] for old in cpus}
+        print("Interpreter" if args.portable else "Arm64 JIT", flush=True)
+        if args.serial:
+            print("SMP scheduling: serial", flush=True)
+        for i, old in enumerate(order, 1):
+            print(f"Boot {i}, CPU", names[old], flush=True)
+            sp, times = measure(tmp, cpus[old], disk, args, replay, by_build[old])
+            versions.add(sp)
+            if len(versions) > 1:
+                raise SystemExit("The Windows service pack changed between boots")
+            for name, values in times.items():
+                samples[name][old].extend(values)
+        if replay:
+            print(f"Guest replay OK: {len(order)} boots, {args.repeat} matching pairs per boot")
+        for program, measurements in samples.items():
+            for index, label in enumerate(("wall", "process CPU")):
+                medians = {}
+                for old, records in measurements.items():
+                    value = statistics.median(pair[index] for pair in records)
+                    medians[old] = value
+                    print(f"{program} {names[old]}: {label} median {value/1e6:.3f} ms over {len(records)} launches")
+                if len(medians) == 2:
+                    print(f"{program} previous/current {label} time {medians[True]/medians[False]:.2f}x")
+
+
+if __name__ == "__main__":
+    main()

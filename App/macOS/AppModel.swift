@@ -103,6 +103,9 @@ struct NoticeAction: Identifiable, Sendable {
 @Observable
 final class AppModel {
     let session = EmulatorSession()
+    /// The Settings layout test presents a snapshot without starting a second machine.
+    var previewRSStatus: RSStatus?
+    var rsDisplayStatus: RSStatus? { isPreview ? previewRSStatus ?? session.rsStatus : session.rsStatus }
     let preferences: AppPreferences
     #if NP2A_SPARKLE
     let updates: SoftwareUpdates?
@@ -347,7 +350,7 @@ final class AppModel {
             // (What a quit interrupted while saving, or a state not to use.)
             resumeFile.remove()
         }
-        var configuration = library.configuration(for: kind)
+        var configuration = library.configuration(for: kind, rsBackend: preferences.rsBackend)
         // Copy the font grant only when first use actually copies a font path.
         if configuration.initialSettings.contains(where: { $0.key == "fontfile" && !$0.value.isEmpty }) {
             bookmarks.copyFile(name: Self.fontFileBookmark, from: .pc9821)
@@ -1935,7 +1938,7 @@ final class AppModel {
             return notice(String(localized: "Could Not Load the State"),
                           String(localized: "The state was saved with a Sound Blaster 16 board, which this build does not include. The machine was reset."))
         case .other(let title, let text):
-            return Notice(title: title.isEmpty ? String(localized: "NP2A") : title, message: text,
+            return Notice(title: title.isEmpty ? String(localized: "NP2A-RS") : title, message: text,
                           isError: message.level == .error)
         }
     }
@@ -2051,9 +2054,9 @@ final class AppModel {
 
     var windowTitle: String {
         if let name = session.floppies.first(where: { !$0.isEmpty })?.url?.deletingPathExtension().lastPathComponent {
-            return name
+            return "NP2A-RS — \(name)"
         }
-        return "NP2A"
+        return "NP2A-RS"
     }
 
     /// While the status bar is hidden (or in full screen): the notice, the

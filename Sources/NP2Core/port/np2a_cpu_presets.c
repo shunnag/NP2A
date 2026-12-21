@@ -23,6 +23,9 @@
 #include <cpucore.h>
 
 #if defined(CPUCORE_IA32)
+#if defined(NP2A_RS)
+#include "../rs/model.h"
+#endif
 
 typedef struct {
 	const char *name;
@@ -49,8 +52,8 @@ typedef struct {
 #define IS_AMD_INTEL	FALSE
 #define IS_AMD_AMD	TRUE
 
-/* d_config.cpp s_cputype without "(custom)" and the 80286 entry, in its
-   order: Intel IDs 1-13, AMD IDs 15-21, then Neko Processor II (255). */
+/* Keep upstream order, with the optional RS profile beside Intel's.
+   The INI and saved settings identify a CPU by its fields, not this index. */
 static const CPUPRESET s_presets[] = {
 	PRESET("Intel 80386", INTEL, 80386),
 	PRESET("Intel i486SX", INTEL, I486SX),
@@ -65,6 +68,11 @@ static const CPUPRESET s_presets[] = {
 	PRESET("Intel Core 2 Gen 1", INTEL, CORE_2_DUO),
 	PRESET("Intel Core 2 Gen 2", INTEL, CORE_2_DUOW),
 	PRESET("Intel Core i Gen 1", INTEL, CORE_I),
+#if defined(NP2A_RS)
+	{ RS_PRESET_NAME, CPU_VENDOR_INTEL, FALSE, RS_FAMILY, RS_MODEL, RS_STEPPING,
+	  CPU_FEATURES_CORE_I & CPU_FEATURES_ALL, CPU_FEATURES_ECX_CORE_I & CPU_FEATURES_ECX_ALL,
+	  0, 0, 0, RS_BRAND, 0 },
+#endif
 	PRESET("AMD K6-2", AMD, AMD_K6_2),
 	PRESET("AMD K6-III", AMD, AMD_K6_III),
 	PRESET("AMD K7 Athlon", AMD, AMD_K7_ATHLON),

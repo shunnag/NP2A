@@ -113,6 +113,9 @@ typedef struct np2a_core_api {
 	np2a_result (*_Nonnull calendar_set)(const np2a_datetime *datetime);
 	np2a_result (*_Nonnull initialize_with_soundfont)(const np2a_config *config, const char *soundfont);
 	const char *(*_Nonnull neirokit_version)(void);
+	np2a_result (*_Nonnull rs_select)(np2a_rs_backend mode);
+	np2a_result (*_Nonnull rs_get_status)(np2a_rs_status *out);
+	np2a_result (*_Nonnull rs_processors)(uint32_t count);
 } np2a_core_api;
 
 /** The PC-9821 core (NP2Core: IA-32 CPU). */

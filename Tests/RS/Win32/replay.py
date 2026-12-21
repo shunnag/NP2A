@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Exercise the Windows replay verifier without a guest disk or an installed OS.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+from pathlib import Path
+import re
+import runpy
+
+ROOT = Path(__file__).resolve().parents[3]
+driver = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win2000"))
+check = driver["check_replay"]
+halt_records = driver["halt_records"]
+
+
+def main():
+    # The first RTM launch grouped 122 or 130 slots into batches. The
+    # same CPU must reproduce the split, even when both totals agree.
+    current = """Booted 18700 frames, fitted=2 APIC=1 online=3 starts=1 JIT=1
+Windows 2000 build 2195 SP0
+SMP x87 OK processors=2 active=3 assigned=3 APIC=3 groups=512 clocks32=158185534 ap_slices=354902 ap_batched=122 ipis=437 host_ns=1 process_ns=3
+OK 52539821 processors=2 active=3 process=3 threads=0,1 groups=512 clocks32=180116556 ap_slices=2307285 ap_batched=292 ipis=591 host_ns=2 process_ns=4
+Context OK processors=2 threads=2 returns=8 masks=3,3 x87=1 SSE=1"""
+    previous = current.replace("354902", "354894").replace("batched=122", "batched=130")
+    common, new, old = [], [], []
+    check(current, 1, common, new)
+    serial = current.replace("354902 ap_batched=122", "355024 ap_batched=0")
+    serial = serial.replace("2307285 ap_batched=292", "2307577 ap_batched=0")
+    check(serial, 1, common, [])
+    check(previous, 1, common, old)
+    check(previous.replace("host_ns=1", "host_ns=31"), 1, common, old)
+    check(current.replace("host_ns=2", "host_ns=90"), 1, common, new)
+    # Process time can exceed elapsed time when workers run in parallel.
+    check(current.replace("process_ns=4", "process_ns=1"), 1, common, new)
+
+    def reject(text, field, same=None):
+        try:
+            check(text, 1, common, same)
+        except SystemExit:
+            return
+        raise SystemExit(f"Accepted a replay with changed {field}")
+
+    reject(previous, "dispatch counts within one build", new)
+    for field in ("ap_slices", "ap_batched", "clocks32", "ipis", "threads", "APIC",
+                  "assigned", "masks", "SSE", "returns", "groups"):
+        changed = re.sub(field + r"=(\d+)", lambda m: f"{field}={int(m[1]) + 1}", current, count=1)
+        reject(changed, field)
+    reject(current.replace("host_ns=1", "host_ns=0"), "missing host time")
+    reject(current.replace(" process_ns=3", ""), "missing process time")
+    reject(current.replace("process_ns=4", "process_ns=0"), "zero process time")
+    reject(current.replace("process_ns=4", "process_ns=-1"), "negative process time")
+    reject(current.replace(" ap_batched=122", ""), "missing batch count")
+    reject(current.split("Context OK")[0], "missing context")
+    if halt_records(current, 1, 0, 2):
+        raise SystemExit("HLT probe enabled by default")
+    sample = "HLT idle frames=2700 counts=0,23\nHLT RSSMP counts=2,3\nHLT RSX87 counts=15,1"
+    halts = halt_records(sample, 1, 2700, 2)
+    idle = []
+    check(current, 1, idle, halts=halts)
+    check(previous, 1, idle, halts=halts)
+    try:
+        check(previous, 1, idle, halts=halt_records(sample.replace("15,1", "15,2"), 1, 2700, 2))
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit("Accepted a different per-CPU HLT count")
+    for text in (sample.replace("0,23", "0"), sample.replace("0,23", "0,-1"),
+                 sample.replace("2700", "2699"), sample.replace("RSSMP", "RSX87"),
+                 sample.split("HLT RSX87")[0], sample + "\nHLT RSX87 counts=15,1"):
+        try:
+            halt_records(text, 1, 2700, 2)
+        except SystemExit:
+            continue
+        raise SystemExit("Accepted malformed HLT counts")
+    print("Windows replay: dispatches, HLT counts, guest counters and CPU assignments OK")
+
+
+if __name__ == "__main__":
+    main()

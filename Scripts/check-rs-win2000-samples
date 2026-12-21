@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Check the Windows 2000 measurements without Windows or a compiler.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+from collections import defaultdict
+import csv
+from pathlib import Path
+from statistics import median
+
+DOCS = Path(__file__).resolve().parents[1] / "Docs/RS"
+SYSTEMS = {"RTM": ("初期版", 0, 18700), "SP4": ("SP4", 4, 23500), "KB": ("SP4＋KB891861 v2", 4, 24000)}
+OLD, REGISTER, FINAL = "161632b", "71d47eb", "63779cb"
+PROBES = ("rssmp", "rsx87")
+
+
+def records(path, fields):
+    with path.open(encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        if reader.fieldnames != fields:
+            raise ValueError(f"{path.name}: unexpected columns")
+        for row in reader:
+            where = f"{path.name}:{reader.line_num}"
+            if None in row or any(not v for v in row.values()):
+                raise ValueError(f"{where}: malformed row")
+            yield where, row
+
+
+def check_board(counters, key, cpu, probe, row, where):
+    """Compare the same guest and trial. Only the split can vary between CPU builds."""
+    _, cpus, _ = key
+
+    def compare(field, value, *scope):
+        counter = (*key, probe + "_" + field, *scope)
+        if value < 0 or counters.setdefault(counter, value) != value:
+            raise ValueError(f"{where}: inconsistent {probe} {field}")
+
+    clocks = int(row["clocks32"])
+    if not 0 < clocks < 2**32:
+        raise ValueError(f"{where}: invalid clock count")
+    compare("clocks32", clocks)
+    if "ipis" not in row:  # First campaign.
+        return
+    compare("ipis", int(row["ipis"]))
+    calls, batches = int(row["ap_slices"]), int(row["ap_batched"])
+    compare("ap_slices", calls, cpu)
+    compare("ap_batched", batches, cpu)
+    if bool(calls + batches) != (cpus == 2):
+        raise ValueError(f"{where}: unexpected AP activity")
+    compare("ap_total", calls + batches)
+
+
+def read(name, revision, counters):
+    order = (revision, OLD, OLD, revision)
+    samples = defaultdict(list)
+    seen = set()
+    fields = "system sp cpus mode boot rs_cpu trial boot_frames apic_mask main_cpu worker_cpu sse".split()
+    if name == "samples":
+        # The first campaign only recorded the guest clock delta for RSX87.
+        fields.extend(("rssmp_ns", "rsx87_ns", "rsx87_clocks32"))
+    else:
+        fields.extend(f"{p}_{s}" for p in PROBES for s in ("ns", "clocks32", "ap_slices", "ap_batched", "ipis"))
+    path = DOCS / f"windows2000-{name}.tsv"
+    for where, row in records(path, fields):
+        system = row["system"]
+        cpus, boot, trial = (int(row[k]) for k in ("cpus", "boot", "trial"))
+        key = system, cpus, boot, trial
+        if (key in seen or system not in SYSTEMS or cpus not in (1, 2)
+                or not 1 <= boot <= len(order) or not 1 <= trial <= 3):
+            raise ValueError(f"{where}: unexpected or duplicate {key}")
+        seen.add(key)
+        _, sp, frames = SYSTEMS[system]
+        cpu = order[boot - 1]
+        if (row["rs_cpu"] != cpu or row["mode"] != "jit" or int(row["sp"]) != sp
+                or int(row["boot_frames"]) != frames or int(row["sse"]) != 1
+                or int(row["main_cpu"]) != 0 or int(row["worker_cpu"]) != cpus - 1
+                or int(row["apic_mask"]) != (1 << cpus) - 1):
+            raise ValueError(f"{where}: unexpected processor or guest state")
+        for test in PROBES:
+            board = {k.removeprefix(test + "_"): v for k, v in row.items() if k.startswith(test + "_")}
+            if "clocks32" in board:
+                check_board(counters, (system, cpus, trial), cpu, test, board, where)
+            ns = int(row[f"{test}_ns"])
+            if ns <= 0:
+                raise ValueError(f"{where}: non-positive time")
+            samples[system, cpus, test, cpu == revision].append((boot, trial, ns))
+    if len(seen) != len(SYSTEMS) * 2 * len(order) * 3:
+        raise ValueError(f"{path.name}: incomplete matrix")
+    # The report separates first launches from subsequent ones. Keep the
+    # boot and trial order even if the input records have been rearranged.
+    return {key: [ns for _, _, ns in sorted(values)] for key, values in samples.items()}
+
+
+def supplemental(name, counters):
+    """Two-CPU SP4 + KB891861 only. Keep these reruns out of the main medians."""
+    order = (FINAL, OLD, OLD, FINAL)
+    waits = (24000, 26700) if name == "wait" else (24000,)
+    fields = "boot rs_cpu trial test clocks32 ap_slices ap_batched ipis host_ns".split()
+    if name == "wait":
+        fields.insert(0, "boot_frames")
+    else:
+        fields.append("process_ns")
+    path = DOCS / f"windows2000-{name}.tsv"
+    seen = set()
+    times = defaultdict(list)
+    for where, row in records(path, fields):
+        frames = int(row.get("boot_frames", "24000"))
+        boot, trial = int(row["boot"]), int(row["trial"])
+        cpu, probe = row["rs_cpu"], row["test"]
+        key = frames, boot, trial, probe
+        if (key in seen or frames not in waits or not 1 <= boot <= 4 or not 1 <= trial <= 3
+                or order[boot - 1] != cpu or probe not in PROBES):
+            raise ValueError(f"{where}: unexpected or duplicate {key}")
+        seen.add(key)
+        # At 24000 frames all four board counters must match the main
+        # table. The longer wait changes guest activity, so compare its
+        # four boots only with one another.
+        system = "KB" if frames == 24000 else "KB-long"
+        check_board(counters, (system, 2, trial), cpu, probe, row, where)
+        for clock in ("host_ns", "process_ns"):
+            if clock in row:
+                ns = int(row[clock])
+                if ns <= 0:
+                    raise ValueError(f"{where}: non-positive time")
+                times[frames, cpu, probe, clock].append((trial, ns))
+    if len(seen) != len(waits) * len(order) * 3 * len(PROBES):
+        raise ValueError(f"{path.name}: incomplete matrix")
+
+    def ms(frames, cpu, probe, clock="host_ns", *, first=False):
+        return median(ns for trial, ns in times[frames, cpu, probe, clock] if not first or trial == 1) / 1e6
+
+    if name == "wait":
+        for frames in waits:
+            yield (f"| {frames:,} | {ms(frames, OLD, 'rssmp'):,.3f} | {ms(frames, FINAL, 'rssmp'):,.3f} | "
+                   f"{ms(frames, FINAL, 'rssmp', first=True):,.3f} | {ms(frames, FINAL, 'rsx87'):,.3f} |")
+    else:
+        for probe in PROBES:
+            values = (ms(24000, cpu, probe, clock) for cpu in (OLD, FINAL) for clock in ("host_ns", "process_ns"))
+            yield f"| {probe.upper()} | " + " | ".join(f"{v:,.3f}" for v in values) + " |"
+
+
+def medians(samples, key):
+    return tuple(median(samples[key + (current,)]) / 1e6 for current in (False, True))
+
+
+def rows(first, replay, final):
+    for cpus in (2, 1):
+        for system, (name, _, _) in SYSTEMS.items():
+            for test in PROBES:
+                key = system, cpus, test
+                a, b = medians(first, key)
+                c, d = medians(replay, key)
+                e, f = medians(final, key)
+                title = f"| {name}　{cpus} CPU | {test.upper()} |"
+                yield (f"{title} {e:,.3f} | {f:,.3f} | {e / f:.2f}倍 |",
+                       f"{title} {a:,.3f} | {b:,.3f} | {a / b:.2f}倍 | {c / d:.2f}倍 |")
+
+
+def launch_rows(final):
+    """Match the three alternative windows on the updated 2-CPU guest."""
+    before, after = (final["KB", 2, "rssmp", current] for current in (False, True))
+    for title, trials, measure in (
+        ("初回のみの中央値", (0, 3), median),
+        ("2・3回目の中央値", (1, 2, 4, 5), median),
+        ("6回の合計", range(6), sum),
+    ):
+        a, b = (measure(times[i] for i in trials) / 1e6 for times in (before, after))
+        yield f"| {title} | {a:,.3f} | {b:,.3f} | {a / b:.2f}倍 |"
+
+
+def check(verbose=False, *, counters=None):
+    if counters is None:
+        counters = {}
+    first = read("samples", REGISTER, counters)
+    replay = read("replay", REGISTER, counters)
+    final = read("final", FINAL, counters)
+    published = (DOCS / "windows2000.md").read_text(encoding="utf-8").splitlines()
+    for current, earlier in rows(first, replay, final):
+        for line in (current, earlier):
+            if published.count(line) != 1:
+                raise ValueError("Missing or inconsistent measurement: " + line)
+        if verbose:
+            print(current)
+    for line in launch_rows(final):
+        if published.count(line) != 1:
+            raise ValueError("Missing or inconsistent launch measurement: " + line)
+        if verbose:
+            print(line)
+    for name in ("wait", "process"):
+        for line in supplemental(name, counters):
+            if published.count(line) != 1:
+                raise ValueError("Missing or inconsistent supplemental measurement: " + line)
+            if verbose:
+                print(line)
+    return final
+
+
+if __name__ == "__main__":
+    try:
+        check(verbose=True)
+        print("72 boots / 216 pairs plus 12 boots / 36 additional pairs: guest counters and five tables verified")
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc

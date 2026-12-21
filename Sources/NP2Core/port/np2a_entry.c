@@ -97,6 +97,9 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.calendar_set = np2a_calendar_set,
 		.initialize_with_soundfont = np2a_initialize_with_soundfont,
 		.neirokit_version = np2a_neirokit_version,
+		.rs_select = np2a_rs_select,
+		.rs_get_status = np2a_rs_get_status,
+		.rs_processors = np2a_rs_processors,
 	};
 	return &api;
 }

@@ -1,0 +1,112 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// A bounded graph of previously linked blocks in a single mode. A node
+// accepts one existing entry point. Targets outside the graph exit.
+// The code generator never follows guest pointers or reads guest RAM.
+#ifndef NP2A_RS_REGION_H
+#define NP2A_RS_REGION_H
+#include "chain.h"
+
+enum {
+    RS_REGION_NODES = 32, RS_REGION_OPS = 240, RS_REGION_BYTES = 2048,
+    RS_REGION_TAKEN = 256
+};
+
+// A hint for grouping independent CPU slices. Code may change the
+// counter, wrap it, or take another exit. Correctness never relies
+// on the estimate. A zero period means there is no usable hint.
+typedef struct {
+    uint32_t limit;
+    unsigned period;
+    uint8_t reg;
+    bool down;
+} RSRepeat;
+
+static inline RSRepeat rs_repeat(const RSOp *end, unsigned count, unsigned period)
+{
+    if (count >= 2 && end->kind == RS_LOOP && end->cc == 2 && (end->mode & RS_AS32))
+        return (RSRepeat){0, period, RS_CX, true};
+    if (count >= 2 && end->kind == RS_JCC) {
+        const RSOp *o = end - 1;
+        if (o->dst >= 8 || o->width != 4) return (RSRepeat){0};
+        if (end->cc == 5 && (o->kind == RS_DEC ||
+            (o->kind == RS_SUB && o->src == RS_IMM && o->imm == 1)))
+            return (RSRepeat){0, period, o->dst, true};
+        // INC, CMP, JB/JNZ or JBE. Only the inclusive case has
+        // another iteration once the unsigned operands compare equal.
+        if ((end->cc == 2 || end->cc == 5 || end->cc == 6) && o->kind == RS_CMP &&
+            o->src == RS_IMM && count >= 3 && o[-1].dst == o->dst &&
+            o[-1].width == 4 && o[-1].kind == RS_INC)
+            return (RSRepeat){o->imm + (end->cc == 6), period, o->dst, false};
+    }
+    return (RSRepeat){0};
+}
+
+typedef struct {
+    RSRepeat repeat;
+    uint32_t header; // target of the estimated backedge when period is nonzero
+    uint32_t low, span;
+    uint32_t base, disp; // invariant frame register, lowest slot displacement
+    RSPath path;
+    bool padding;
+    uint8_t ram, count;
+    // 1-based IDs. ID zero means no instruction or no flag change.
+    uint16_t offset[RS_REGION_OPS + 1];
+    RSOp op[RS_REGION_OPS + 1];
+} RSRegion;
+
+// Per-node intervals. A head has a nonzero width. Members use a
+// byte displacement from that head's lowest address. This plan does
+// not outlive compilation and never contains a guest RAM pointer.
+typedef struct {
+    uint32_t members, stores;
+    uint8_t delta[RS_MAX_OPS], width[RS_MAX_OPS];
+} RSLocalSlots;
+void rs_local_slots(RSLocalSlots *, const RSRegion *, const RSOp *, unsigned);
+
+// Owned by the serial compiler. All workers return before the next
+// publication. The live mapping is validated separately for each CPU.
+typedef struct {
+    RSNative run;
+    uint32_t pc, generation, mode;
+    RSRegion graph;
+    uint8_t bytes[RS_REGION_BYTES];
+} RSRegionCode;
+
+enum { RS_HOT = 512, RS_LINKED, RS_DECLINED };
+const RSRegionCode *rs_region_cached(const RSBlock *);
+bool rs_region_node(const RSBlock *);
+void rs_region_build(RSBlock *);
+const RSOp *rs_region_run(RSBlock *, RSChain *, const uint8_t *, uint32_t *, uint32_t *, RSFlags *);
+bool rs_lower_region(const RSBlock *const nodes[], unsigned count, RSRegion *, RSCode *);
+
+// A linear cache hit can have a different CS:IP. Do not permit
+// fallthrough or a taken edge to enter a block across an IP wrap.
+// Wrapped targets leave the graph, then resume at the masked IP.
+static inline bool rs_region_fits(const RSRegion *g, uint32_t cs)
+{
+    return g->path >= RS_FLAT ||
+           (g->low >= cs && g->low - cs <= 0x10000u - g->span);
+}
+
+// A failed first guard has no effects. Otherwise reconstruct PREV_EIP
+// even if the first access of a *different* block failed. The active
+// writer and the last retired instruction may be in different blocks.
+static inline const RSOp *rs_region_finish(const RSRegion *g, const RSChain *x,
+                                           uint32_t *pc, uint32_t *prev, RSFlags *flags)
+{
+    if (!x->last) return NULL;
+    unsigned id = x->last & 255;
+    const RSOp *o = g->op + id;
+    *prev = g->low + g->offset[id];
+    if (g->path < RS_FLAT) *prev -= x->base[RS_CS];
+    *pc = *prev + o->len + ((x->last & RS_REGION_TAKEN) ? o->imm : 0);
+    if (o->kind == RS_RET) *pc = x->frame.taken;
+    if (g->path < RS_FLAT) *pc &= 0xffff;
+    if (x->writer) {
+        const RSOp *writer = g->op + x->writer;
+        if (rs_is_shift(writer->kind)) flags->ov = x->overflow;
+        *flags = rs_writer_flags(writer, &x->frame, *flags);
+    }
+    return o;
+}
+#endif

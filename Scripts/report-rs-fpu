@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Rebuild the offline x87, SSE and Windows 2000 comparison from the published samples.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import base64
+import json
+from pathlib import Path
+import re
+import runpy
+from statistics import median
+
+HERE = Path(__file__).resolve().parent
+DOCS = HERE.parent / "Docs"
+WIN = runpy.run_path(str(HERE / "check-rs-win2000-samples"))
+CASES = {
+    "x87": "同じ値に収束する平方根", "x87-sum": "1〜400の平方根の累積",
+    "x87-madd": "レジスタ内の乗算と加算", "x87-div": "除算と累積",
+    "x87-mem": "実数の読み書き", "x87-int": "整数を介した計算",
+    "x87-dot": "配列の内積", "x87-3d": "3D投影", "x87-branch": "円の内外判定",
+    "x87-orbit": "円周上の座標", "x87-mixed": "3D投影と整数処理の混在",
+    "xmm-float": "SSEの単精度二乗和",
+}
+ROUNDING = {f"p{bits}-{rc}": f"{bits} bit ／ {name}" for bits in (24, 53, 64)
+            for rc, name in (("near", "最近接・偶数"), ("down", "下向き"), ("up", "上向き"), ("zero", "ゼロ方向"))}
+
+
+def read_charts(path, before, after, *, recheck=False):
+    """Check profile, revision, trial count, medians and speed before plotting the raw trials."""
+    text = path.read_text(encoding="utf-8")
+    if not text.startswith("NP2A-RS CPU " + after):
+        raise ValueError("Unexpected CPU revision")
+    charts = {}
+    tables = re.split(r"^Scripts/benchmark-rs-x87 ", text, flags=re.M)[1:]
+    if len(tables) != (1 if recheck else 4):
+        raise ValueError("Unexpected number of benchmark commands")
+    for table in tables:
+        flags = table.splitlines()[0].split()
+        step = "--baseline" in flags
+        rounding = "--rounding" in flags
+        base = before if step else WIN["OLD"]
+        count = 20 if recheck else (8 if step else 6)
+        if (f"Building previous RS ({base}" not in table or "--repeat" not in flags or
+                flags[flags.index("--repeat") + 1] != str(count) or
+                (step and flags[flags.index("--baseline") + 1] != base)):
+            raise ValueError("Inconsistent comparison build")
+        labels = ROUNDING if rounding else CASES
+        blocks = re.split(r"^(Intel Core i Gen 1|RS \(IA-32\)) \| ", table, flags=re.M)
+        for profile, block in zip(blocks[1::2], blocks[2::2]):
+            common = profile == "Intel Core i Gen 1"
+            cpus = ["NP2A", "previous", "RS"] if common else ["previous", "RS"]
+            lines = iter(block.strip().splitlines())
+            if (next(lines, "") != f"480 warm-up + 1200 measured frames | {count} trials | milliseconds" or
+                    next(lines, "").split() != ["case", *cpus, "previous/RS"]):
+                raise ValueError("Wrong frame count, trials or columns")
+            rows = {}
+            for header in lines:
+                key, *summary, speed = header.split()
+                if key not in labels or key in rows or len(summary) != len(cpus):
+                    raise ValueError("Invalid or duplicate case: " + key)
+                samples = rows[key] = {}
+                for cpu, published in zip(cpus, summary):
+                    engine, *numbers = next(lines, "").split()
+                    times = list(map(float, numbers))
+                    if (engine != cpu or len(times) != count or not all(0 < x < 1e9 for x in times)
+                            or not abs(median(times) - float(published)) <= 0.005001):
+                        raise ValueError(f"{profile} {key} {cpu}: inconsistent time")
+                    samples[cpu] = times
+                ratio = median(samples["previous"]) / median(samples["RS"])
+                if not speed.endswith("x") or not abs(ratio - float(speed[:-1])) <= 0.000501:
+                    raise ValueError(f"{profile} {key}: inconsistent speed")
+            if rows.keys() != labels.keys() or (common and (step or rounding)):
+                raise ValueError("Unexpected set of disks or CPU profile")
+            kind = ("roundstep" if step else "roundall") if rounding else ("step" if step else "modern")
+            for engine in cpus[:-1]:
+                name = ("legacy" if engine == "NP2A" else "common") if common else kind
+                if name in charts:
+                    raise ValueError("Duplicate profile: " + name)
+                charts[name] = {
+                    "base": "NP2A" if engine == "NP2A" else ("変更前" if step else "旧RS"),
+                    "note": f'{"NP2A" if engine == "NP2A" else base} → {after}　各{count}回　1,200フレーム',
+                    "rows": [[label, rows[key][engine], rows[key]["RS"], key] for key, label in labels.items()],
+                }
+    expected = {"step"} if recheck else {"legacy", "common", "modern", "step", "roundall", "roundstep"}
+    if charts.keys() != expected:
+        raise ValueError("Missing profile")
+    return charts
+
+
+def images(*entries):
+    result = []
+    for caption, stem in entries:
+        data = (DOCS / "images" / f"rs-{stem}.png").read_bytes()
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("Invalid screenshot: " + stem)
+        result.append([caption, "data:image/png;base64," + base64.b64encode(data).decode("ascii")])
+    return result
+
+
+def measurements():
+    folder = DOCS / "RS"
+    memory = "6e38814"
+    charts = read_charts(folder / "x87-order-samples.txt", memory, WIN["FINAL"])
+    register = read_charts(folder / "x87-samples.txt", "0360953", WIN["REGISTER"])
+    ram = read_charts(folder / "x87-memory-samples.txt", WIN["REGISTER"], memory)
+    charts["register"], charts["roundreg"] = register["step"], register["roundstep"]
+    charts["memory"], charts["roundmem"] = ram["step"], ram["roundstep"]
+    charts["repeat"] = read_charts(folder / "x87-memory-recheck.txt", WIN["REGISTER"], memory,
+                                   recheck=True)["step"]
+    charts["repeatorder"] = read_charts(folder / "x87-order-recheck.txt", memory, WIN["FINAL"],
+                                        recheck=True)["step"]
+    counters = {}
+    final = WIN["check"](counters=counters)
+    runs = []
+    for cpus in (2, 1):
+        for system, (title, _, _) in WIN["SYSTEMS"].items():
+            for test in WIN["PROBES"]:
+                trials = [[x / 1e6 for x in final[system, cpus, test, new]] for new in (False, True)]
+                board = []
+                for index in range(1, 4):
+                    key = system, cpus, index
+                    clocks, ipis, total = (counters[key + (test + suffix,)]
+                                           for suffix in ("_clocks32", "_ipis", "_ap_total"))
+                    split = [[counters[key + (test + suffix, cpu)] for suffix in ("_ap_slices", "_ap_batched")]
+                             for cpu in (WIN["OLD"], WIN["FINAL"])]
+                    board.append([clocks, ipis, total, *split])
+                runs.append([f"{title}　{cpus} CPU", test.upper(), *trials, board])
+    return {
+        "charts": charts,
+        "runs": runs,
+        "proof": images(("CPU 0 / 1　浮動小数点の計算中", "win2000-cpus"),
+                        ("NEC　PC-9800 MPS マルチプロセッサ", "win2000-mps")),
+        "more": images(("Macアプリ　更新後の1 CPU（APICあり）", "win2000-app-1"),
+                       ("Macアプリ　更新後の2 CPU", "win2000-app"),
+                       ("更新一覧　SP4とロールアップ 1", "win2000-updates"),
+                       ("SP4＋KB891861 v2　CPUとスレッドの検算", "win2000-context"),
+                       ("初期版　2 CPU用ディスクを1 CPUで起動（APICあり）", "win2000-1-apic"),
+                       ("Linux/98　4 CPUで実行", "linux98-4"),
+                       ("CPU Lab x87　4 CPUで48条件を検算（OSなし）", "lab-x87-4"),
+                       ("CPU Lab x87　8 CPUで96条件を検算（OSなし）", "lab-x87-8")),
+        "versions": [["初期版", "5.0.2168.1", "5.0.2195.1", "2 CPU 合格"],
+                     ["SP4", "5.0.2195.6655", "5.0.2195.6717", "2 CPU 合格"],
+                     ["SP4＋KB891861 v2", "5.0.2195.6655", "5.0.2195.7045", "2 CPU 合格"]],
+        "vnote": "再起動後に計算を検査し、シャットダウン後のHALとカーネルを配布ファイルと全バイト照合しました。"
+                 "2 CPUでインストールしたWindowsを1 CPUで起動するときは「1 CPUでもAPICを有効にする」をオンにします。",
+        "winlead": "各環境で新RS、旧RS、旧RS、新RSの順に起動し、毎回3組ずつ計測しました。"
+                   "時間はミリ秒で、短いほど高速です。集計方法を選ぶと表と試行の詳細が切り替わります。",
+    }
+
+
+def render(data):
+    template = (HERE / "lib/rs-fpu-report.html").read_text(encoding="utf-8")
+    if template.count("__DATA__") != 1:
+        raise ValueError("Missing report data slot")
+    body = json.dumps(data, separators=(",", ":"), ensure_ascii=False).replace("<", "\\u003c")
+    return template.replace("__DATA__", body)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", nargs="?", type=Path, help="new HTML file, omit to verify only")
+    args = parser.parse_args()
+    html = render(measurements())
+    if args.output:
+        with args.output.open("x", encoding="utf-8") as target:
+            target.write(html)
+    print("Verified x87, XMM and Windows 2000 data")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, IndexError) as exc:
+        raise SystemExit(str(exc)) from exc

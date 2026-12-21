@@ -1,0 +1,80 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Bind vector register numbers to NP2kai's architectural save area.
+// No host vector type, packing or unaligned access is assumed here.
+#ifndef NP2A_RS_SIMD_H
+#define NP2A_RS_SIMD_H
+#include "machine.h"
+#include "packed.h"
+
+static inline bool rs_extensions(unsigned set)
+{
+    uint32_t need = ((set & 1) ? CPU_FEATURE_ECX_SSSE3 : 0) |
+                    ((set & 2) ? CPU_FEATURE_ECX_SSE4_1 : 0) |
+                    ((set & 4) ? CPU_FEATURE_ECX_SSE4_2 : 0) |
+                    ((set & 8) ? CPU_FEATURE_ECX_SSE3 : 0);
+    // Existing Core 2 and Core i presets advertise subsets of this
+    // map. Keep their feature gates even when a translation is cached.
+    return (i386cpuid.cpu_feature_ecx & need) == need;
+}
+
+static inline bool rs_simd_ready(unsigned w)
+{
+    // The MMX subset also contains the extensions introduced with SSE
+    // and SSE2. Older personas use their own feature-gated handlers.
+    uint32_t need = CPU_FEATURE_MMX | CPU_FEATURE_SSE | CPU_FEATURE_SSE2;
+    return (w == 8 || w == 16) && (i386cpuid.cpu_feature & need) == need &&
+           (w == 8 || !rs_modern() || (CPU_CR4 & CPU_CR4_OSFXSR)) &&
+           !(CPU_CR0 & (CPU_CR0_TS | CPU_CR0_EM));
+}
+
+static inline void rs_mmx_tags(void)
+{
+    if (!FPU_STAT.mmxenable) {
+        FPU_STAT.mmxenable = 1;
+        for (unsigned i = 0; i < 8; i++) {
+            FPU_STAT.tag[i] = TAG_Valid;
+            FPU_STAT.reg[i].ul.ext = 0xffff;
+        }
+    }
+    FPU_STAT_TOP = 0;
+    FPU_STATUSWORD &= ~0x3800;
+}
+
+static inline uint8_t *rs_simd_register(unsigned reg, unsigned w)
+{
+    return w == 8 ? FPU_STAT.reg[reg].b : FPU_STAT.xmm_reg[reg].ul8;
+}
+
+static inline void rs_simd_step(const RSOp *o, uint8_t *operand)
+{
+    unsigned w = o->width;
+    if (w == 8) rs_mmx_tags();
+    uint8_t *dst = o->dst == RS_MEM ? operand : rs_simd_register(o->dst, w);
+    const uint8_t *src = o->src == RS_MEM ? operand : rs_simd_register(o->src, w);
+    if (o->cc == RSV_MOVE) {
+        if (dst != src) memcpy(dst, src, w);
+    } else {
+        RSVector x, y;
+        memcpy(x.lane, dst, w);
+        memcpy(y.lane, src, w);
+        rs_packed_apply(o, &x, &y);
+        memcpy(dst, x.lane, w);
+    }
+}
+
+static inline void rs_simd_load(RSVector *bank, unsigned w)
+{
+    _Static_assert(sizeof(XMM_REG) == 16, "unexpected XMM layout");
+    if (w == 16) memcpy(bank, FPU_STAT.xmm_reg, 8 * sizeof(RSVector));
+    else for (unsigned i = 0; i < 8; i++) memcpy(bank[i].lane, FPU_STAT.reg[i].b, 8);
+}
+
+static inline void rs_simd_save(const RSVector *bank, unsigned w)
+{
+    if (w == 16) memcpy(FPU_STAT.xmm_reg, bank, 8 * sizeof(RSVector));
+    else {
+        rs_mmx_tags();
+        for (unsigned i = 0; i < 8; i++) memcpy(FPU_STAT.reg[i].b, bank[i].lane, 8);
+    }
+}
+#endif

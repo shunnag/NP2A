@@ -1,36 +1,61 @@
-# NP2A
+# NP2A-RS
 
-<img src="images/np2a.png" align="right" width="96" height="96" alt="">
+[日本語](../README.md) · [Common controls](en/guide.md) · [Research notes (Japanese)](RS/README.md)
 
-[日本語](../README.md) · [User guide](en/guide.md) · [Build](en/build.md) · [Docs](README.md) · [NP2A-RS experimental branch](https://github.com/shunnag/NP2A/tree/NP2A-RS)
+**An experimental PC-9821 for Apple silicon, with one, two, four or eight processors.** RS implements an x86 execution engine and an Arm64 JIT. It shares the [NP2kai](https://github.com/AZO234/NP2kai) machine, peripherals, architectural state and selected instruction services. The PC-9801 keeps its V30 and 80286 cores.
 
-NP2A is a **PC-9801 and PC-9821 emulator for Mac** based on [NP2kai](https://github.com/AZO234/NP2kai).
-Switch between the two machines in the app. Each remembers its own disks and save states.
+This branch builds on [NP2A 0.86.104.260905.15](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.15). The experimental app keeps its own preferences and save states.
 
-## Install
+## Windows on the PC-9821
 
-Use a **Mac with Apple silicon and macOS 27.3 or later**. Download `NP2A-….zip` from the [latest release](https://github.com/shunnag/NP2A/releases/latest), unzip it and move `NP2A.app` to Applications.
+Microsoft Windows 2000 Professional for the PC-9800 series ran on **two CPUs**, the [limit for this edition](RS/windows2000.md#エディションとcpu数). Both CPUs passed the floating-point tests on the original release, SP4, and SP4 with Update Rollup 1 v2 (KB891861). The graphs show a test pinned to each processor on the original release.
 
-The official app uses ymfm-fix and [updates automatically](en/settings.md#software-update). Choose **NP2A → Check for Updates…** to check manually.
+| Task Manager | Device Manager |
+| :---: | :---: |
+| [![Both processors under load](images/rs-win2000-cpus.png)](images/rs-win2000-cpus.png) | [![NEC PC-9800 MPS Multiprocessor device working correctly](images/rs-win2000-mps.png)](images/rs-win2000-mps.png) |
 
-To use fmgen, follow the [step-by-step build and setup guide](en/fmgen.md). The fmgen edition is source-only and has no automatic updater.
+<details>
+<summary>Compare one and two CPUs after SP4 and Update Rollup 1 v2 (KB891861)</summary>
 
-## Boot your PC-98
+The Mac app booted a fresh copy of the same disk for each run. Both configurations kept APIC enabled for the installed multiprocessor HAL. The graphs show CPU usage inside Windows.
 
-NP2A can start with its built-in BIOS and Mac fonts. **No ROMs, operating systems or disk images are included.**
-Have a copy of your own bootable disk image ready.
+| One CPU | Two CPUs |
+| :---: | :---: |
+| [<img src="images/rs-win2000-app-1.png" width="420" alt="One CPU history graph in Task Manager">](images/rs-win2000-app-1.png) | [<img src="images/rs-win2000-app.png" width="420" alt="Two CPU history graphs in Task Manager">](images/rs-win2000-app.png) |
 
-1. NP2A starts in PC-9821 mode. For a PC-9801, choose **Machine → Machine Mode**.
-2. Drop a bootable floppy image on **FDD1** in the toolbar or open a bootable hard disk image with **⌘O**.
-3. Choose **Machine → Reset…** (**⌥⌘R**) to boot from the disk.
+[Per-CPU results](images/rs-win2000-context.png) · [Installed updates](images/rs-win2000-updates.png) · [Original release on one CPU with APIC enabled](images/rs-win2000-1-apic.png)
 
-Press **⇧⌘M** to return the mouse to the Mac. **Help → NP2A Help** (⇧⌘/) also covers the basics offline.
+</details>
 
-[Disks and ROMs](en/disks.md) · [Modes and settings](en/settings.md) · [FM synthesis](en/sound.md) · [MIDI and SoundFonts](en/midi.md)
+<sub>Microsoft Windows 2000 Professional · Used with permission from Microsoft.</sub>
 
-## Acknowledgements and licence
+[Setup and HAL selection](RS/windows2000.md) · [SP4 and KB891861 v2](RS/windows2000.md#更新後の2-cpuとカーネル) · [Windows timings](RS/windows2000.md#windowsでの測定結果) · [x87 performance](RS/x87.md) (Japanese)
 
-The [NP2A version](en/build.md#reading-the-version) credits the Neko Project II base, the [NP21/W](https://github.com/SimK98/np21w) revision and the date of the NP2kai snapshot.
+Run `Scripts/report-rs-fpu RS-FPU.html` from the repository root to generate an offline report with screenshots and timings. It requires Python 3 and works without Windows installation media.
 
-Code written for NP2A is covered by the [MIT licence](../LICENSE).
-See the [third-party notices](../THIRD-PARTY-NOTICES.md) for the included components and optional SoundFont.
+[CPU Lab for x87](RS/README.md#cpu-labでx87を試す) runs the same arithmetic as the Windows probe directly from a boot disk. See the results for [four](images/rs-lab-x87-4.png) and [eight](images/rs-lab-x87-8.png) guest processors.
+
+## Try it on a Mac
+
+From a local `NP2A-RS` checkout, use macOS 27.3 or later on Apple silicon, Xcode 27.3 and Python 3.9 or later.
+
+```sh
+git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit
+Scripts/build-mac --test
+Scripts/test-rs-lab --build-only --write-disk out/CPU-Lab.hdm
+open out/NP2A-RS.app
+```
+
+1. In **Settings → Machine**, choose **PC-9821**, **RS (IA-32)**, **2 CPUs** and **Automatic (Arm64 JIT)**. Use the built-in BIOS with a PC-9801VX or VM compatibility model.
+2. Drop `CPU-Lab.hdm` on FDD1 and reset with **⌥⌘R**. Check the per-CPU results and the shared ticket count. Use a fresh filename to rebuild the disk.
+3. Try four or eight processors. **Started CPUs** counts the CPUs your guest has brought online. A single-threaded DOS guest normally starts just one.
+
+| Four CPUs running Linux/98 | Eight CPUs running CPU Lab |
+| :---: | :---: |
+| [<img src="images/rs-linux98-4.png" width="420" alt="Linux/98 running user code on four processors">](images/rs-linux98-4.png) | [<img src="images/rs-lab.png" width="420" alt="Eight CPUs passing the CPU Lab test">](images/rs-lab.png) |
+
+The execution backend can be changed while running. TSO is an optional experiment for translated loops inside an Arm VM. Keep Automatic for everyday use. The clock shown is a guest timing target. Reduce it if audio breaks up.
+
+RS has a separate app ID and library. It does not auto-update. Use copies of your own disks. A saved machine includes its processor configuration. Keep experimental saves separate from your [mainline NP2A](https://github.com/shunnag/NP2A/tree/main) saves.
+
+[Guest systems](RS/smp.md) · [Measurements](RS/results.md) · [Tests](RS/tests.md) · [Porting](RS/port.md) · [MIT licence](../LICENSE) · [Third-party notices](../THIRD-PARTY-NOTICES.md)

@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Check actual screen results in the signed macOS app, using temporary copies.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+LAB = runpy.run_path(str(ROOT / "Scripts/test-rs-lab"))
+LINUX = runpy.run_path(str(ROOT / "Scripts/test-rs-linux98"))
+require = LAB["require"]
+
+
+def validate_guest(name, plane, stats, args, frames, expected):
+    n = args.cpus
+    if name == "linux98":
+        LINUX["check_plane"](plane, dict(stats, online=stats["onlineMask"], user_parallel=stats["userParallel"]), n, frames, args.mode, "app", apic=args.apic)
+        return
+    rows = [plane[i:i+160:2].decode("ascii", "replace").strip() for i in range(0, 4000, 160)]
+    text = "\n".join(rows)
+    if name in ("lab", "lab-x87"):
+        LAB["check_screen"](rows, n, expected, name == "lab-x87")
+    if name == "xv6":
+        cpus = [int(x) for x in re.findall(r"^cpu(\d+): starting \1$", text, re.MULTILINE)]
+        require(sorted(cpus) == list(range(n)) and "RS OK 16 children, 16 KiB each, pipe and file OK" in text
+                and ("RS workers begin" not in text or f"RS workers OK {n}" in text)
+                and "RS FAIL" not in text and "panic:" not in text, "xv6 failed\n" + text)
+
+
+def play(binary, temp, args, name, image, expected):
+    n, mode = args.cpus, args.mode
+    disk = temp / (name + ".hdm")
+    disk.write_bytes(image)
+    frames = {"lab": 840, "lab-x87": 1050, "linux98": 980, "xv6": 1340}[name]
+    cmd = [binary, "--selftest", "-", "--playback-only", "--core", "pc9821", "--rs-cpus", str(n),
+           "--floppy", disk, "--frames", str(frames)]
+    if args.apic:
+        cmd.append("--rs-apic")
+    if name == "xv6":
+        cmd += ["--keys", "600:s,612:m,624:p,636:return"]
+    env = dict(os.environ, NP2A_SELFTEST_REPORT_STDOUT="1", NP2A_RS_STATS="1",
+               NP2A_RS_ENGINE=mode, NP2A_RS_SMP="auto")
+    p = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=300)
+    reports = [s for s in p.stdout.splitlines() if s.startswith("NP2A_SELFTEST_REPORT=")]
+    require(len(reports) == 1, "No self-test report\n" + p.stderr[-1024:])
+    r = json.loads(reports[0].split("=", 1)[1])
+    require(r["baseDirectoryKind"] == "temporary" and r["playbackOnly"] and r["framesRun"] == frames
+            and r["machineType"] == "pc9821" and r["floppy"]["readOnly"] and r["floppy"]["inserted"]
+            and disk.read_bytes() == image, "Incomplete run or modified test disk")
+    require(not p.returncode and r["result"] == "pass" and not r["failures"],
+            str(r["failures"]) + "\n" + p.stderr[-1024:])
+    rs = r["rs"]
+    require(rs["requestedProcessors"] == rs["processors"] == n and rs["starts"] == n-1
+            and rs["onlineMask"] == (1 << n)-1 and rs["apic"] == (args.apic or n > 1),
+            f"Incorrect CPU state {rs}")
+    vm = mode in ("tso", "hvf")
+    require(rs["requested"] == ("automatic" if mode == "auto" else mode)
+            and rs["jit"] == (mode != "portable") and bool(rs["runs"]) == rs["jit"]
+            and not rs["virtualErrors"] and rs["vm"] == bool(rs["virtualRuns"]) == vm
+            and rs["tso"] == (mode == "tso"), f"Backend not exercised {rs}")
+    require(0 <= rs["userParallel"] <= min(rs["parallel"], rs["userBatches"]) and
+            rs["userBatches"] <= rs["batches"] and 2*rs["batches"] <= rs["jobs"] <= n*rs["batches"]
+            and 0 <= rs["peak"] <= n, f"Inconsistent parallel work {rs}")
+    if mode == "turbo":
+        require(rs["boost"] and rs["boostSaved"] > 0, f"CPU boost did not run {rs}")
+    else:
+        require(not (rs["boost"] or rs["boostSaved"] or rs["boostLimited"]), f"Unexpected boost {rs}")
+    if mode not in ("auto", "turbo") or n == 1:
+        require(not (rs["batches"] or rs["parallel"] or rs["peak"]), f"Unexpected host work {rs}")
+    screen = r["screen"]
+    require(r["renderer"]["uploads"] > 0 and screen["width"] == 640 and screen["height"] == 400,
+            "Missing PC-98 video")
+    plane = base64.b64decode(screen["rsTextPlane"], validate=True)
+    require(len(plane) == 8192, "Incomplete text VRAM")
+    validate_guest(name, plane, rs, args, frames, expected)
+    png = Path(screen["png"]).read_bytes()
+    require(png.startswith(b"\x89PNG\r\n\x1a\n"), "Missing screen image")
+    if args.screens:
+        with (args.screens / f"{name}-{n}-{mode}.png").open("xb") as output:
+            output.write(png)
+    print(f"{name} {n} CPUs {mode} {frames} frames, JIT={rs['runs']} VM={rs['virtualRuns']} "
+          f"IPIs={rs['ipis']} peak={rs['peak']} user={rs['userParallel']}/{rs['userBatches']} "
+          f"speed={r['speedPercent']:.1f}% PASS", flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--app", type=Path, default=ROOT / "out/NP2A-RS.app")
+    p.add_argument("--apic", action="store_true", help="keep the APIC board with --cpus 1")
+    p.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), default=8)
+    p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), default="auto")
+    p.add_argument("--x87", action="store_true", help="run CPU Lab with all 12 x87 modes")
+    p.add_argument("--linux98", type=Path, help="HDM from test-rs-linux98")
+    p.add_argument("--xv6", type=Path, help="HDM from test-rs-xv6, with or without --compute 8")
+    p.add_argument("--screens", type=Path, help="write new PNGs to this directory")
+    args = p.parse_args()
+    if args.apic and args.cpus != 1:
+        p.error("--apic requires --cpus 1")
+    app = args.app.resolve()
+    subprocess.run([ROOT / "Scripts/test-mac", "--bundle-only", app], check=True)
+    binary = app / "Contents/MacOS/NP2A-RS"
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    sandbox = Path.home() / "Library/Containers" / info["CFBundleIdentifier"] / "Data/tmp"
+    require(sandbox.is_dir(), "Use Scripts/build-mac --test first to create the app container.")
+    if args.screens:
+        args.screens.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory(dir=sandbox) as d:
+        image, expected = LAB["build"](Path(build), args.x87)
+        play(binary, Path(d), args, "lab-x87" if args.x87 else "lab", image, expected)
+        for name, path in (("linux98", args.linux98), ("xv6", args.xv6)):
+            if path:
+                play(binary, Path(d), args, name, path.read_bytes(), None)
+
+
+if __name__ == "__main__":
+    main()

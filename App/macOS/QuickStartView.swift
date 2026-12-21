@@ -5,11 +5,13 @@
 //
 
 import AppKit
+import NP2Kit
 import SwiftUI
 
 struct QuickStartView: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         ScrollView {
@@ -26,7 +28,7 @@ struct QuickStartView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Starting your PC-98").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                    Text("NP2A starts in PC-9821 mode by default. Choose Machine > Machine Mode to switch to PC-9801.")
+                    Text("PC-9821 is the default mode. Choose Machine > Machine Mode to switch to PC-9801.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -39,8 +41,18 @@ struct QuickStartView: View {
                 }
                 .disabled(!model.session.isRunning || !model.machineTypeControlsEnabled)
             }
-            topic("BIOS and fonts", symbol: "cpu") {
-                Text("NP2A can start with its built-in BIOS and Mac fonts. To use your own bios.rom and font.rom, put them in the ROM folder and reopen NP2A.")
+            if EmulatorCore.hasFeature(.rs, kind: .pc9821) {
+                topic("PC-9821 CPUs and timing", symbol: "cpu") {
+                    Text("For DOS and games, start with 1 CPU and Automatic. If the picture breaks up at high speed, lower the multiplier and reset. Test with a copy of your disk.")
+                    Text("For an SMP guest, select RS (IA-32), the VX or VM model and the built-in BIOS. Choose 2, 4 or 8 CPUs and reset. Started CPUs shows how many the guest has brought online.")
+                    Button("Machine Settings…") {
+                        SettingsRouter.shared.selection = .machine
+                        openSettings()
+                    }
+                }
+            }
+            topic("BIOS and fonts", symbol: "memorychip") {
+                Text("You can start with the built-in BIOS and Mac fonts. To use your own bios.rom and font.rom, put them in the ROM folder and reopen the app.")
                 Button("Show ROM Folder in Finder") { model.showROMFolder() }
             }
             topic("Mouse and keyboard", symbol: "keyboard") {

@@ -1,0 +1,16 @@
+#!/bin/bash
+# NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+target=.build/rs-regions
+mkdir -p "$target"
+src=Sources/NP2Core/rs
+flags=(-std=c11 -O2 -g -Wall -Wextra -Werror)
+if [[ "${1:-}" == --sanitize ]]; then
+    flags+=(-fsanitize=address,undefined -fno-sanitize=function -fno-sanitize-recover=all)
+    shift
+fi
+xcrun clang "${flags[@]}" -I"$src" Tests/RS/regions.c \
+    "$src"/{decode,trace,arm64,host}.c -o "$target/test"
+codesign --force --sign - --options runtime --entitlements Tests/RS/host.entitlements "$target/test"
+"$target/test" "$@"

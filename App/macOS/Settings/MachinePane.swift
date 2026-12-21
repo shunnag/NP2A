@@ -23,6 +23,10 @@ struct MachinePane: View {
             // Outside the settings, which wait for the machine: the machine
             // type can be changed after a failed start too.
             MachineTypeSection(model: model)
+            if catalog.hasFeature(.rs) {
+                RSExecutionSection(model: model)
+                    .disabled(!editor.isLoaded)
+            }
             machineSettings
                 .disabled(!editor.isLoaded)
         }
@@ -62,6 +66,11 @@ struct MachinePane: View {
                             Text("Custom (see Advanced)").tag(Int?.none)
                         }
                     }
+                    .settingsHelp(Text("The CPU type controls what PC-98 software sees after a reset. Try an older model for software that checks the CPU."))
+                }
+                if catalog.has("rs_cpus") {
+                    RSProcessorsRow(model: model, editor: editor,
+                                    supportsMP: rsProfile && editor.settings.model != .epson)
                 }
                 Picker("Base clock", selection: $editor.settings.baseClock) {
                     Text("2.4576 MHz").tag(BaseClock.mhz2_5)
@@ -69,7 +78,7 @@ struct MachinePane: View {
                 }
                 .settingsHelp(Text("Use 2.4576 MHz for the PC-9821 and 1.9968 MHz for 8 MHz PC-9801 models. This also sets the timer frequency. Adjust CPU speed with the multiplier."))
                 Picker("Multiplier", selection: $editor.settings.multiplier) {
-                    ForEach(multipliers, id: \.self) { value in
+                    ForEach(editor.settings.multiplierChoices(rsProfile: rsProfile), id: \.self) { value in
                         Text("×\(value)").tag(value)
                     }
                 }
@@ -82,6 +91,7 @@ struct MachinePane: View {
                     Text(editor.settings.cpuMHz.formatted(.number.precision(.fractionLength(2))) + " MHz")
                         .monospacedDigit()
                 }
+                .settingsHelp(Text("This is the target clock for the guest. Lower the multiplier if sound breaks up or software runs too fast. Higher values can slow the whole machine when several CPUs are active."))
                 if catalog.fpuTypes.isEmpty {
                     LockedSetting("FPU", mode: .pc9821)
                 } else {
@@ -251,10 +261,8 @@ struct MachinePane: View {
         }
     }
 
-    private var multipliers: [UInt32] {
-        var values = MachineSettings.multiplierChoices
-        if !values.contains(editor.settings.multiplier) { values.append(editor.settings.multiplier) }
-        return values.sorted()
+    private var rsProfile: Bool {
+        catalog.hasFeature(.rs) && cpuPreset.map { catalog.cpuPresets[$0] == "RS (IA-32)" } == true
     }
 
     private var memoryChoices: [Int] {

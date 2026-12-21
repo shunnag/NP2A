@@ -203,6 +203,16 @@ public struct MachineSettings: Sendable, Equatable {
     /// CPU clock in MHz after a reset.
     public var cpuMHz: Double { Double(baseClock.rawValue) * Double(effectiveMultiplier) / 1_000_000 }
 
+    public func multiplierChoices(rsProfile: Bool) -> [UInt32] {
+        var choices = Self.multiplierChoices
+        if rsProfile && kind == .pc9821 {
+            // Include the multiple nearest 1 GHz for either oscillator.
+            choices += [256, 320, 384, baseClock == .mhz2_5 ? 407 : 501, 512]
+        }
+        if !choices.contains(multiplier) { choices.append(multiplier) }
+        return choices.sorted()
+    }
+
     /// Reads values of a machine type (missing or malformed ones keep their
     /// defaults; keys its core lacks are ignored).
     public init(values: [String: String], kind: CoreKind) {

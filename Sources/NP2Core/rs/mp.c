@@ -1,0 +1,509 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// One PC-98, one bus and multiple architectural CPUs. An event advances
+// once, irrespective of how many guest processors used its clock budget.
+// Switching occurs only after returning from ia32() with no live jump
+// target, native frame, guest RAM borrow or partially completed LOCK.
+#include "machine.h"
+#include "rs_mp.h"
+#include "rs_fpu.h"
+#include "parallel.h"
+#include "workers.h"
+#include <io/iocore.h>
+#include "runtime.h"
+#include "bits.h"
+#include "boost.h"
+#include <statsave.h>
+#include <i386c/ia32/interface.h>
+#include <pccore.h>
+#include <stdio.h>
+#if defined(SUPPORT_GAMEPORT)
+#include <limits.h>
+extern int gameport_tsccounter;
+#endif
+
+unsigned rs_mp_id, rs_mp_count = 1, rs_mp_requested = 1;
+uint8_t rs_apic_requested;
+bool rs_apic_active;
+uint64_t rs_mp_slices, rs_mp_ipis, rs_mp_starts;
+uint32_t rs_tsc_credit;
+
+// The upstream save record reserves 32 64-bit slots for per-CPU MSRs.
+// Use the last one for the OS-written AUX value, including on the BSP.
+enum { AUX_SLOT = 31 };
+_Static_assert(sizeof(I386MSR_REG) <= AUX_SLOT * sizeof(uint64_t) &&
+               sizeof(i386msr.regs) >= (AUX_SLOT + 1) * sizeof(uint64_t), "review AUX slot");
+enum { QUANTUM = RS_QUANTUM, MP_ROM = 0xfbe00 };
+
+typedef struct {
+    I386STAT state;
+    I386MSR msr;
+    uint64_t last_tick, tsc_bias;
+    int32_t ahead;
+} Processor;
+
+static RSFabric bus;
+static Processor slot[RS_CPUS];
+static uint32_t previous_mask;
+static uint64_t elapsed;
+
+static uint64_t clock_now(void)
+{
+    int64_t used = (int64_t)CPU_BASECLOCK - CPU_REMCLOCK;
+    return elapsed + (used > 0 ? (uint64_t)used : 0);
+}
+
+static void sync_timer(unsigned id, uint64_t now)
+{
+    Processor *p = &slot[id];
+    if (now <= p->last_tick) return;
+    if (bus.cpu[id].current) rs_local_tick(&bus.cpu[id], (uint32_t)(now - p->last_tick));
+    p->last_tick = now;
+}
+
+static bool runnable(unsigned id)
+{
+    if (!slot[id].state.cpu_stat.hlt) return true;
+    return rs_lapic_pending(&bus.cpu[id], (slot[id].state.cpu_regs.eflags.d & I_FLAG) != 0);
+}
+
+uint32_t rs_mp_features(void)
+{
+    uint32_t features = i386cpuid.cpu_feature & CPU_FEATURES_ALL;
+    if (rs_modern()) features |= CPU_FEATURE_PSE | CPU_FEATURE_PGE | CPU_FEATURE_MSR | CPU_FEATURE_SEP;
+    if (rs_apic_active) {
+        features |= CPU_FEATURE_APIC;
+        if (rs_mp_count > 1) features |= CPU_FEATURE_HTT;
+        if (!(bus.cpu[rs_mp_id].base & RS_APIC_ENABLE)) features &= ~CPU_FEATURE_APIC;
+    }
+    return features;
+}
+
+uint32_t rs_mp_online(void)
+{
+    uint32_t mask = 1;
+    for (unsigned i = 1; i < rs_mp_count; ++i)
+        if (bus.cpu[i].state == RS_ONLINE) mask |= 1u << i;
+    return mask;
+}
+
+void rs_mp_shutdown_reset(void)
+{
+    // CPU_SHUT can occur inside a prepaid slice. Only an external
+    // reset or state load discards that slice's TSC credit.
+    rs_workers_stop();
+    rs_boost_reset();
+    rs_mp_id = 0;
+    rs_fabric_init(&bus, rs_mp_count);
+    memset(rs_backedge, 0, sizeof(rs_backedge));
+    memset(slot, 0, sizeof(slot));
+    previous_mask = CPU_ADRSMASK;
+    elapsed = 0;
+    rs_mp_tlb_clear();
+}
+
+void rs_mp_reset(void)
+{
+    rs_mp_slices = rs_mp_ipis = rs_mp_starts = 0;
+    rs_mp_id = 0;
+    rs_mp_count = 1;
+    rs_apic_active = false;
+    // Only use a known empty range of NP2kai's simulated ROM. Never
+    // overwrite a user's BIOS or publish CPUs without a matching table.
+    if ((rs_mp_requested > 1 || rs_apic_requested) && rs_valid_count(rs_mp_requested) &&
+        rs_modern() &&
+        !(pccore.rom & PCROM_BIOS) && !(pccore.model & PCMODEL_EPSON)) {
+        unsigned i = 0;
+        while (i < RS_MP_BYTES && mem[MP_ROM + i] == 0) ++i;
+        if (i == RS_MP_BYTES) {
+            rs_apic_active = true;
+            rs_mp_count = rs_mp_requested;
+        }
+    }
+    rs_tsc_credit = 0;
+    rs_mp_shutdown_reset();
+    if (rs_apic_active) {
+        rs_mp_table(mem + MP_ROM, MP_ROM, rs_mp_count, rs_mp_features());
+    }
+    if (rs_runtime.diagnostics && (rs_mp_requested > 1 || rs_apic_requested))
+        fprintf(stderr, "RS MP reset requested=%u count=%u model=%d firmware=%d\n",
+                rs_mp_requested, rs_mp_count, rs_modern(), !!(pccore.rom & PCROM_BIOS));
+}
+
+static uint64_t single_timestamp(void)
+{
+    // I/O can shorten a slice without immediately reconciling the
+    // provisional credit. Stepping outside pccore uses the ordinary
+    // end-of-slice TSC as its baseline.
+    uint32_t prepaid = rs_tsc_credit ? rs_tsc_credit : (uint32_t)CPU_BASECLOCK;
+    return CPU_MSR_TSC - prepaid + ((int64_t)CPU_BASECLOCK - CPU_REMCLOCK);
+}
+
+uint64_t rs_mp_tsc(void)
+{
+#if defined(SUPPORT_GAMEPORT)
+    if (gameport_tsccounter < INT_MAX) ++gameport_tsccounter;
+#endif
+    // The APIC board charges on its own slice boundaries, even when
+    // only the BSP is fitted. TSC and local timers must use that clock.
+    return rs_apic_active ? clock_now() + slot[rs_mp_id].tsc_bias : single_timestamp();
+}
+
+void rs_mp_timestamp(bool with_aux)
+{
+    if ((CPU_CR4 & CPU_CR4_TSD) && CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL))
+        EXCEPTION(GP_EXCEPTION, 0);
+    uint64_t value = rs_mp_tsc();
+    CPU_EAX = (uint32_t)value;
+    CPU_EDX = (uint32_t)(value >> 32);
+    if (with_aux) CPU_ECX = (uint32_t)i386msr.regs[AUX_SLOT];
+    CPU_WORKCLOCK(12);
+}
+
+bool rs_mp_msr(bool write)
+{
+    RSLocal *c = &bus.cpu[rs_mp_id];
+    bool sysenter = CPU_ECX >= 0x174 && CPU_ECX <= 0x176;
+    if (!sysenter && CPU_ECX != 0xc0000103 && CPU_ECX != 0x10 &&
+        (CPU_ECX != 0x1b || !rs_apic_active)) return false;
+    if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL)) { EXCEPTION(GP_EXCEPTION, 0); }
+    if (sysenter) {
+        // Keep the same saved register layout as the other CPU presets.
+        // The 32-bit transfer instructions consume only the low bits.
+        uint64_t *reg = CPU_ECX == 0x174 ? &i386msr.reg.ia32_sysenter_cs :
+                        CPU_ECX == 0x175 ? &i386msr.reg.ia32_sysenter_esp :
+                                           &i386msr.reg.ia32_sysenter_eip;
+        if (write) *reg = (uint64_t)CPU_EDX << 32 | CPU_EAX;
+        else {
+            CPU_EAX = (uint32_t)*reg;
+            CPU_EDX = (uint32_t)(*reg >> 32);
+        }
+        CPU_WORKCLOCK(12);
+        return true;
+    }
+    if (CPU_ECX == 0xc0000103) {
+        if (write) {
+            if (CPU_EDX) EXCEPTION(GP_EXCEPTION, 0);
+            i386msr.regs[AUX_SLOT] = CPU_EAX;
+        } else {
+            CPU_EAX = (uint32_t)i386msr.regs[AUX_SLOT];
+            CPU_EDX = 0;
+        }
+        CPU_WORKCLOCK(12);
+        return true;
+    }
+    if (CPU_ECX == 0x10) {
+        if (write) {
+            uint64_t value = (uint64_t)CPU_EDX << 32 | CPU_EAX;
+            if (rs_apic_active) slot[rs_mp_id].tsc_bias = value - clock_now();
+            else CPU_MSR_TSC += value - single_timestamp();
+            CPU_WORKCLOCK(12);
+        } else rs_mp_timestamp(false);
+        return true;
+    }
+    CPU_WORKCLOCK(12);
+    if (write) {
+        // This board has fixed APIC pages and no x2APIC.
+        if (CPU_EDX || (CPU_EAX & ~(RS_BSP | RS_APIC_ENABLE)) != RS_LAPIC_BASE)
+            EXCEPTION(GP_EXCEPTION, 0);
+        c->base = (c->base & ~RS_APIC_ENABLE) | (CPU_EAX & RS_APIC_ENABLE);
+    } else {
+        CPU_EAX = c->base;
+        CPU_EDX = 0;
+    }
+    return true;
+}
+
+bool rs_mp_pic(void) { return rs_lapic_pic(&bus); }
+void rs_mp_line(unsigned irq, bool raised) { rs_ioapic_line(&bus, irq, raised); }
+
+uint32_t rs_mp_read(uint32_t address)
+{
+    if (address < RS_LAPIC_BASE) return rs_ioapic_read(&bus, address & 4095);
+    if (!(bus.cpu[rs_mp_id].base & RS_APIC_ENABLE)) return UINT32_MAX;
+    if ((address & 4095) == 0x390) sync_timer(rs_mp_id, clock_now());
+    return rs_lapic_read(&bus, rs_mp_id, address & 4095);
+}
+
+void rs_mp_write(uint32_t address, uint32_t value)
+{
+    unsigned off = address & 4095;
+    if (address < RS_LAPIC_BASE) {
+        rs_ioapic_write(&bus, off, value);
+    } else if (bus.cpu[rs_mp_id].base & RS_APIC_ENABLE) {
+        sync_timer(rs_mp_id, clock_now());
+        rs_lapic_write(&bus, rs_mp_id, off, value);
+        if (off == 0x300) rs_mp_ipis++;
+        if (off == 0x300 || off == 0x380 || off == 0x80 || off == 0xb0)
+            IRQCHECKTERM();
+    }
+}
+
+bool rs_mp_enter(void)
+{
+    int vector = rs_lapic_ack(&bus, rs_mp_id, CPU_isEI != 0);
+    if (vector >= 0) {
+        CPU_INTERRUPT(vector, 0);
+        if (CPU_REMCLOCK <= 0) return false;
+    }
+    if (rs_mp_id && CPU_STAT_HLT) {
+        CPU_HALT();
+        return false;
+    }
+    return true;
+}
+
+static bool batch(void)
+{
+    if (!rs_backedge[0] || dmac.working || CPU_REMCLOCK <= 0 || CPU_REMCLOCK > CPU_BASECLOCK)
+        return false;
+    RSParticipant active[RS_CPUS];
+    unsigned n = 0;
+    // An accepted loop cannot issue an IPI, access a device or change IF.
+    // Stop at or before the next timer expiry. Never speculate across an
+    // already pending interrupt or the BSP's virtual wire PIC service.
+    int32_t span = CPU_BASECLOCK;
+    if (span > 1024 * QUANTUM) span = 1024 * QUANTUM;
+    for (unsigned i = 0; i < rs_mp_count; ++i) {
+        const RSLocal *c = &bus.cpu[i];
+        if (c->state == RS_WAIT_SIPI) continue;
+        if (c->state != RS_ONLINE) return false;
+        I386STAT *cpu = i ? &slot[i].state : &CPU_STATSAVE;
+        bool enabled = (cpu->cpu_regs.eflags.d & I_FLAG) != 0;
+        if ((!i && enabled && rs_lapic_pic(&bus)) || rs_lapic_pending(c, enabled)) return false;
+        uint64_t next = rs_local_deadline(c);
+        if (next < (unsigned)span) span = (int32_t)next;
+        // A halted AP cannot change memory until it wakes. Its local
+        // timer above still limits the window of all other CPUs.
+        if (i && cpu->cpu_stat.hlt) continue;
+        if (!rs_backedge[i]) return false;
+        int32_t ahead = i ? slot[i].ahead : CPU_BASECLOCK - CPU_REMCLOCK;
+        active[n++] = (RSParticipant){cpu, i, ahead};
+    }
+    // Preserve the same interleave boundary on both sides of the group.
+    span &= ~(QUANTUM - 1);
+    span = rs_batch(active, n, span);
+    if (!span) return false;
+    CPU_BASECLOCK = span;
+    CPU_REMCLOCK = span - active[0].ahead;
+    for (unsigned i = 1; i < n; ++i) slot[active[i].id].ahead = active[i].ahead;
+    return true;
+}
+
+void rs_mp_limit(void)
+{
+    // A uniprocessor OS need not pay for empty time slices on parked APs.
+    if (CPU_BASECLOCK <= QUANTUM) return;
+    if (CPU_BASECLOCK >= 4 * QUANTUM && batch()) return;
+    for (unsigned i = 0; i < rs_mp_count; ++i) {
+        const RSLocal *c = &bus.cpu[i];
+        if (c->current || (i && (c->state == RS_STARTING ||
+                                (c->state == RS_ONLINE && runnable(i))))) {
+            CPU_REMCLOCK -= CPU_BASECLOCK - QUANTUM;
+            CPU_BASECLOCK = QUANTUM;
+            break;
+        }
+    }
+}
+
+// I386STAT has both private state and board state. Keep A20, ITF and
+// memory bank selection global, and retain the current physical clock.
+// No GPR pointers move: NP2kai's single-instruction services refer to this
+// same active register file. Cold TLBs are selected before initialisation.
+static void save(unsigned i)
+{
+    memcpy(&slot[i].state, &CPU_STATSAVE, offsetof(I386STAT, cpu_type));
+    slot[i].msr = i386msr;
+}
+
+static void restore(unsigned i)
+{
+    uint32_t mask = CPU_ADRSMASK;
+    rs_mp_id = i;
+    memcpy(&CPU_STATSAVE, &slot[i].state, offsetof(I386STAT, cpu_type));
+    CPU_ADRSMASK = mask;
+    i386msr = slot[i].msr;
+    rs_x87_select();
+#if defined(USE_CPU_EIPMASK)
+    CPU_EIPMASK = CPU_STATSAVE.cpu_inst_default.op_32 ? UINT32_MAX : UINT16_MAX;
+#endif
+#if defined(USE_CPU_MODRMPREFETCH)
+    opCache = 0;
+#endif
+    if (previous_mask != mask) {
+        previous_mask = mask;
+        rs_mp_tlb_clear();
+    } else rs_mp_tlb_select();
+}
+
+static void start(unsigned i)
+{
+    RSLocal *c = &bus.cpu[i];
+    uint32_t mask = CPU_ADRSMASK;
+#if defined(USE_TSC)
+    uint64_t stamp = CPU_MSR_TSC;
+#endif
+    rs_mp_id = i;
+    memset(&CPU_STATSAVE, 0, offsetof(I386STAT, cpu_type));
+    i386msr = (I386MSR){.version = I386MSR_VERSION};
+    ia32_initreg();
+    CPU_ADRSMASK = mask;
+#if defined(USE_TSC)
+    CPU_MSR_TSC = stamp;
+#endif
+    LOAD_SEGREG(CPU_CS_INDEX, (uint16_t)c->vector << 8);
+    CPU_EIP = 0;
+    CPU_EDX = RS_MODEL_SIGNATURE;
+    c->state = RS_ONLINE;
+    slot[i].ahead = 0;
+    rs_mp_starts++;
+}
+
+void rs_mp_advance(void)
+{
+    int32_t window = CPU_BASECLOCK;
+    if (window <= 0) return;
+    int32_t done[RS_CPUS] = {0};
+    bool saved = false;
+    for (unsigned i = 1; i < rs_mp_count; ++i) {
+        RSLocal *c = &bus.cpu[i];
+        if (c->state == RS_WAIT_SIPI) continue;
+        if (c->state == RS_ONLINE && !runnable(i)) {
+            done[i] = slot[i].ahead;
+            continue;
+        }
+        if (!saved) {
+            done[0] = CPU_BASECLOCK - CPU_REMCLOCK;
+            save(0);
+            saved = true;
+        }
+        // A SIPI is a boundary. Set CS:IP now and issue the first
+        // instruction on the following slice, never before the IPI.
+        if (c->state == RS_STARTING) {
+            start(i);
+            save(i);
+            continue;
+        }
+        restore(i);
+        CPU_REMCLOCK = CPU_BASECLOCK - slot[i].ahead;
+        if (CPU_REMCLOCK > 0) {
+            rs_mp_slices++;
+            ia32();
+        }
+        // If a device or IRQCHECKTERM shortened this event, time already
+        // spent by its other CPUs is debited on their next dispatch.
+        done[i] = CPU_BASECLOCK - CPU_REMCLOCK;
+        if (CPU_RESETREQ) {
+            c->state = RS_WAIT_SIPI;
+            CPU_RESETREQ = 0;
+        }
+        save(i);
+    }
+    if (saved) {
+        restore(0);
+        CPU_REMCLOCK = CPU_BASECLOCK - done[0];
+        for (unsigned i = 1; i < rs_mp_count; ++i)
+            slot[i].ahead = done[i] > CPU_BASECLOCK ? done[i] - CPU_BASECLOCK : 0;
+    }
+    if (CPU_BASECLOCK > 0) {
+        elapsed += (uint32_t)CPU_BASECLOCK;
+        for (unsigned i = 0; i < rs_mp_count; ++i) sync_timer(i, elapsed);
+    }
+}
+
+// Only the BSP is represented in the ordinary NP2kai CPU and MSR records.
+// Save its local timer and TSC offset, not a second copy of its registers.
+// Like I386STAT, this record is for the same build ABI. It never contains
+// I386EXT, a TLB entry, host pointer, JIT code or hardware vCPU handle.
+typedef struct {
+    RSFabric fabric;
+    uint64_t ticks, starts, slices, ipis;
+    uint64_t bsp_tick, bsp_bias;
+    Processor ap[RS_CPUS - 1];
+} Package;
+
+static uint32_t checksum(const Package *image)
+{
+    const uint8_t *p = (const uint8_t *)(const void *)image;
+    uint32_t crc = UINT32_MAX;
+    for (size_t i = 0; i < sizeof(*image); ++i) crc = rs_crc32c(crc, p[i], 1);
+    return ~crc;
+}
+
+void rs_mp_unplug(void)
+{
+    // A state without an MP record has no APIC board. Drop any old
+    // processors and pending interrupts before restoring optional state.
+    rs_mp_count = 1;
+    rs_apic_active = false;
+    rs_mp_starts = rs_mp_slices = rs_mp_ipis = 0;
+    rs_tsc_credit = 0;
+    rs_mp_shutdown_reset();
+}
+
+bool rs_mp_save(STFLAGH file)
+{
+    if (rs_mp_id || !rs_apic_active || bus.count != rs_mp_count) return false;
+    Package image;
+    memset(&image, 0, sizeof(image));
+    image.fabric = bus;
+    image.ticks = elapsed;
+    image.starts = rs_mp_starts;
+    image.slices = rs_mp_slices;
+    image.ipis = rs_mp_ipis;
+    image.bsp_tick = slot[0].last_tick;
+    image.bsp_bias = slot[0].tsc_bias;
+    memcpy(image.ap, slot + 1, sizeof(Processor) * (rs_mp_count - 1));
+    uint32_t crc = checksum(&image);
+    return !statflag_write(file, &image, sizeof(image)) &&
+           !statflag_write(file, &crc, sizeof(crc));
+}
+
+static bool valid_package(const Package *image)
+{
+    const RSFabric *f = &image->fabric;
+    if (!rs_valid_count(f->count) || f->last >= f->count ||
+        f->io_id > 15 || f->cpu[0].state != RS_ONLINE) return false;
+    for (unsigned i = 0; i < f->count; ++i) {
+        const RSLocal *c = &f->cpu[i];
+        if (c->state > RS_ONLINE || c->phase > 127 || (c->divider & ~11u) ||
+            (c->base & ~RS_APIC_ENABLE) != (RS_LAPIC_BASE | (i ? 0 : RS_BSP))) return false;
+        if (!i || c->state != RS_ONLINE) continue;
+        const Processor *p = &image->ap[i - 1];
+        const I386STAT *s = &p->state;
+        if (p->ahead < 0 || p->ahead > 0x1000000 ||
+            s->cpu_inst_default.op_32 > 1 || s->cpu_inst_default.as_32 > 1 ||
+            s->cpu_inst.op_32 > 1 || s->cpu_inst.as_32 > 1 ||
+            (s->cpu_inst.seg_used && s->cpu_inst.seg_base >= CPU_SEGREG_NUM) ||
+            s->cpu_stat.ss_32 > 1 || s->cpu_stat.sreg[CPU_CS_INDEX].dpl > 3 ||
+            p->msr.version != I386MSR_VERSION) return false;
+#if defined(USE_FPU)
+        if (s->fpu_stat.top >= 8) return false;
+#endif
+    }
+    return true;
+}
+
+bool rs_mp_load(STFLAGH file, unsigned size, bool restore_state)
+{
+    Package image;
+    uint32_t crc;
+    if (size != sizeof(image) + sizeof(crc) ||
+        statflag_read(file, &image, sizeof(image)) || statflag_read(file, &crc, sizeof(crc)) ||
+        crc != checksum(&image) || !valid_package(&image)) return false;
+    if (restore_state) {
+        if (!rs_modern() || rs_mp_id) return false;
+        bus = image.fabric;
+        rs_mp_count = bus.count;
+        rs_apic_active = true;
+        elapsed = image.ticks;
+        rs_mp_starts = image.starts;
+        rs_mp_slices = image.slices;
+        rs_mp_ipis = image.ipis;
+        slot[0].last_tick = image.bsp_tick;
+        slot[0].tsc_bias = image.bsp_bias;
+        memcpy(slot + 1, image.ap, sizeof(image.ap));
+        previous_mask = CPU_ADRSMASK;
+        rs_mp_tlb_clear();
+    }
+    return true;
+}

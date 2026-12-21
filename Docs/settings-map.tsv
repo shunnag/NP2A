@@ -19,7 +19,7 @@ NekoProject21	hdrv_acc	dialog	hdrv_acc	pane:Devices	Devices > Mac folder sharing
 NekoProject21	usehdrvn	dialog	-	gated:hostdrvnt	SUPPORT_HOSTDRVNT is not compiled	-	-
 NekoProject21	pc_model	dialog	pc_model	pane:Machine	Machine > Start-up > Compatibility model. This setting is independent of Machine mode.	live	live
 NekoProject21	clk_base	dialog	clk_base	pane:Machine	Machine > Base clock	live	live
-NekoProject21	clk_mult	dialog	clk_mult	pane:Machine	Machine > Multiplier; any value 1-2048 in Advanced > Machine (CPU clock multiplier)	live	live
+NekoProject21	clk_mult	dialog	clk_mult	pane:Machine	Machine > Multiplier, or 1-2048 in Advanced > Machine (effective maximum 1747 at 2.4576 MHz)	live	live
 NekoProject21	DIPswtch	ini	DIPswtch	advanced	Advanced > Machine > DIP switches. Guest-owned (SWITCH.COM), applied at reset. SW3-8 also sets CPU type in PC-9801 mode. IDE in PC-9821 mode requires SW2-6 to be unchecked.	live	live
 NekoProject21	MEMswtch	ini	MEMswtch	advanced	byte editor; guest-owned, edits stay pending until reset	live	live
 NekoProject21	ExMemory	menu	ExMemory	pane:Machine	Machine > CPU and memory > Memory. Advanced displays the stored value while the V30 limits usable memory to 640 KB.	live	live
@@ -416,3 +416,5 @@ NP2A	keyrepeat_interval	-	keyrepeat_interval	advanced	key repeat of the emulated
 NP2A	KEY_MODE	menu	KEY_MODE	pane:Input	Input > PC-98 keyboard > Keys as a joystick; live: the facade calls keystat_resetjoykey; Windows sets it from Device > Keyboard but does not save it	live	live
 NP2A	XSHIFT	menu	XSHIFT	pane:Input	Input > PC-98 keyboard > SHIFT, CTRL, GRPH locks; live: the facade releases the keys whose lock changed (keystat_forcerelease), as windows/np2.cpp does; Windows sets it from Device > Keyboard (SHIFT, CTRL, GRPH lock) but does not save it	live	live
 NP2A	sf2_file	-	sf2_file	pane:Devices	SoundFont of the built-in MIDI synthesizer, one for both machine types: the app keeps the standard or custom source and the custom bookmark (SoundFontStore), and sets the active path in whichever core starts, Restore Defaults keeps it; live: the facade opens it and connects the MIDI boards (np2a_midi.c); Windows has host MIDI devices instead	live	live
+NP2A	rs_cpus	-	rs_cpus	pane:Machine	Guest CPU count at reset for RS (IA-32) with the emulated PC-98 BIOS. rs_mp_reset preserves a single CPU for other profiles.	live	absent
+NP2A	rs_apic	-	rs_apic	pane:Machine	Keep the APIC board with one RS processor at reset. More than one CPU always uses the board.	live	absent

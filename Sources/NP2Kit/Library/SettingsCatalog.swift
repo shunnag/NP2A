@@ -34,7 +34,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
         let keys: [String] = switch self {
         case .general: ["fontfile"]
         case .machine:
-            ["pc_model", "clk_base", "clk_mult", "ExMemory", "FPU_TYPE", "SYSIOMSK",
+            ["pc_model", "clk_base", "clk_mult", "rs_cpus", "rs_apic", "ExMemory", "FPU_TYPE", "SYSIOMSK",
              "ITF_WORK", "memckspd", "calendar", "CAL_VOFS", "USE98PCI", "PCI_PCMC", "P_BIOS32"]
                 + Self.cpuPresetKeys
         case .display:

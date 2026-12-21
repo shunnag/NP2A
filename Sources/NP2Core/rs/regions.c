@@ -1,0 +1,159 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Only the CPU thread builds regions, after committing an ordinary
+// chain. No change to the decoder or guest-visible memory permissions.
+#include "machine.h"
+#include "cache.h"
+#include "region.h"
+#include "runtime.h"
+#include "parallel.h"
+#include "rs_mp.h"
+
+enum { SLOTS = 256, MIN_VISITS = 16 };
+static RSRegionCode entries[SLOTS];
+
+static RSRegionCode *entry(uint32_t pc)
+{
+    return entries + ((pc * 2654435769u) >> 24);
+}
+
+typedef struct {
+    const RSBlock *node[RS_REGION_NODES];
+    unsigned count, ops, mode;
+    uint32_t first, end;
+    uint32_t origin, size;
+    const uint8_t *bytes;
+    RSPath path;
+} Graph;
+
+static void consider(Graph *g, uint32_t pc)
+{
+    uint32_t offset = pc - g->origin;
+    if (offset >= g->size || g->count == RS_REGION_NODES) return;
+    const RSBlock *b = rs_slot(pc);
+    if (b->tag != pc || b->mode != g->mode || b->plan.path != g->path ||
+        b->plan.visits < MIN_VISITS || !b->plan.native ||
+        b->plan.generation != rs_host_generation() || !rs_region_node(b) ||
+        g->ops + b->plan.count > RS_REGION_OPS) return;
+    for (unsigned i = 0; i < g->count; i++) if (g->node[i] == b) return;
+    uint32_t first = g->first < pc ? g->first : pc;
+    uint32_t end = pc + b->plan.size;
+    if (end < g->end) end = g->end;
+    if (end - first > RS_REGION_BYTES || b->size > g->size - offset ||
+        !rs_same(b, g->bytes + offset)) return;
+    g->first = first;
+    g->end = end;
+    g->ops += b->plan.count;
+    g->node[g->count++] = b;
+}
+
+void rs_region_build(RSBlock *head)
+{
+    head->plan.visits = RS_DECLINED;
+    // Graph edges use only the direct slots. A second mapping of
+    // the same PC can run its own translation, but cannot be a root.
+    if (head != rs_slot(head->tag)) return;
+    Graph g = { .first = head->tag, .path = head->plan.path, .mode = head->mode,
+                .size = RS_LOW_SIZE, .bytes = mem };
+    if (rs_paged_path(g.path)) {
+        // One live code translation only. No speculative page walk,
+        // access-bit update or dependency on an adjacent mapping.
+        unsigned available = 0;
+        const uint8_t *p = rs_fetch_window(head->tag - CS_BASE, &available);
+        unsigned offset = head->tag & CPU_PAGE_MASK;
+        if (!p || available != CPU_PAGE_SIZE - offset) return;
+        g.origin = head->tag - offset;
+        g.size = CPU_PAGE_SIZE;
+        g.bytes = p - offset;
+    }
+    consider(&g, head->tag);
+    for (unsigned i = 0; i < g.count; i++) {
+        const RSBlock *b = g.node[i];
+        const RSOp *last = b->op + b->plan.count - 1;
+        uint32_t pc = b->tag + b->plan.size;
+        if (last->kind == RS_RET) consider(&g, b->return_hint);
+        else if (last->kind == RS_CALL) consider(&g, pc + last->imm);
+        else {
+            if (last->kind >= RS_JMP) consider(&g, pc + last->imm);
+            if (last->kind != RS_JMP) consider(&g, pc);
+        }
+    }
+    if (g.count < 2) return;
+    RSCode code;
+    RSRegion region = {0};
+    // Breadth-first order makes each smaller prefix a valid graph.
+    // Shrink to fit the same code limit as a single trace.
+    while (!rs_lower_region(g.node, g.count, &region, &code)) {
+        g.count = g.count * 4 / 5;
+        if (g.count < 2) return;
+    }
+    RSNative run = rs_host_publish(code.words, code.bytes);
+    if (!run) return;
+    RSRegionCode *e = entry(head->tag);
+    e->pc = head->tag;
+    e->mode = head->mode;
+    e->generation = rs_host_generation();
+    e->graph = region;
+    memcpy(e->bytes, g.bytes + (region.low - g.origin), region.span);
+    e->run = run;
+    head->plan.visits = RS_LINKED;
+    rs_runtime.regions++;
+    rs_runtime.compiled++;
+}
+
+const RSRegionCode *rs_region_cached(const RSBlock *b)
+{
+    const RSRegionCode *e = entry(b->tag);
+    if (e->pc != b->tag || e->mode != b->mode || e->generation != b->plan.generation ||
+        e->graph.path != b->plan.path || !e->run) return NULL;
+    return e;
+}
+
+// Revalidate the entire span, including every branch destination,
+// against the current CPU's live memory. Guard stores against the
+// same span. Never retain a RAM pointer, even on a cache hit.
+#if defined(__clang__)
+__attribute__((no_sanitize("function")))
+#endif
+const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
+                          uint32_t *pc, uint32_t *prev, RSFlags *flags)
+{
+    // Byte identity at the same linear address is insufficient when
+    // the permission regime differs. Rebase only after checking both.
+    const RSRegionCode *e = rs_region_cached(b);
+    if (!e) {
+        b->plan.visits = 0;
+        return NULL;
+    }
+    const RSRegion *g = &e->graph;
+    if (!rs_region_fits(g, CS_BASE) || (x->blocked & g->ram)) return NULL;
+    // A region records 16-bit exits only. Use the linked fragment
+    // to distinguish a sequential 10000h from a branch to zero.
+    if (g->path == RS_REAL && g->low - CS_BASE == 0x10000u - g->span && rs_checked())
+        return NULL;
+    x->code = code - (b->tag - g->low);
+    if (memcmp(x->code, e->bytes, g->span)) {
+        b->plan.visits = 0;
+        return NULL;
+    }
+    if (g->padding && !rs_padding_safe(g->low - CS_BASE, g->span)) return NULL;
+    x->overflow = flags->ov;
+    e->run(x);
+    if (!x->last) return NULL;
+    // A slice can begin in a rarely taken arm. Prefer a translation
+    // rooted at the counted loop header so the next job can enter it
+    // within one lap. This pointer is only a hint. The scheduler must
+    // still validate the complete candidate against the active CPU.
+    if (rs_mp_count > 1 && g->path >= RS_FLAT && x->visits >= 16) {
+        const RSBlock *next = b;
+        if (g->repeat.period && b->tag != g->header) {
+            const RSBlock *h = rs_slot(g->header);
+            if (h->tag == g->header && h->plan.visits == RS_LINKED && h->plan.path == g->path)
+                next = h;
+        }
+        rs_backedge[rs_mp_id] = next;
+    }
+    rs_runtime.region_runs++;
+    rs_runtime.region_blocks += x->visits;
+    rs_runtime.by_path[g->path >= RS_USER ? 3 : g->path - RS_REAL] += x->visits;
+    return rs_region_finish(g, x, pc, prev, flags);
+}

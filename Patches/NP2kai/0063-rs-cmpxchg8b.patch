@@ -1,0 +1,35 @@
+Subject: ia32: check a complete RS compare-exchange destination
+Upstream-Status: port-specific
+
+What: Expose NP2kai's existing prepare-before-write path for an eight
+byte operand, without performing a bus read or committing any data.
+
+Why: A failed CMPXCHG8B still has a write cycle. Validate both pages and
+the whole segment before the read, including when the comparison will
+fail. A fault on the second page must leave both halves unchanged.
+
+--- a/i386c/ia32/cpu_mem.c
++++ b/i386c/ia32/cpu_mem.c
+@@ -532,12 +532,22 @@
+ 	VERBOSE(("cpu_vmemorywrite_prepare: type = %d, offset = %08x, length = %d, limit = %08x", sdp->type, offset, length, sdp->u.seg.limit));
+ 	exc = CHOOSE_EXCEPTION(idx);
+ err:
+ 	EXCEPTION(exc, 0);
+ }
+ 
++#if defined(NP2A_RS)
++void MEMCALL
++cpu_rs_prepare_q(int idx, UINT32 offset)
++{
++	UINT32 paddr[2];
++
++	cpu_vmemorywrite_prepare_common(idx, offset, 8, paddr, NULL);
++}
++#endif
++
+ void MEMCALL
+ cpu_vmemorywrite_prepare_b(int idx, UINT32 offset, UINT32 *paddr)
+ {
+ 	UINT32 tmp[2];
+ 	UINT remain;
+ 

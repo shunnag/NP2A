@@ -1,0 +1,8 @@
+# FreeBSD 8.4-RELEASE pc98, boot and two split sets in 1,228,800-byte format
+# https://archive.freebsd.org/old-releases/pc98/8.4-RELEASE/floppies/CHECKSUM.SHA256
+4eb62ad23e8949a91acd5210f72e24a8a976dd1055ccf18b3382c2828d3b4a16 boot-small.flp https://archive.freebsd.org/old-releases/pc98/8.4-RELEASE/floppies/boot-small.flp
+c78ca374a4d3b19621ee1f83f226253c8f1e2311ca42a08ccba73b26e5dbd45a kern-small1.flp https://archive.freebsd.org/old-releases/pc98/8.4-RELEASE/floppies/kern-small1.flp
+81afa739c31265d8b61076cedb410e0a5278a3aa540519892b0201f65ecd6b22 kern-small2.flp https://archive.freebsd.org/old-releases/pc98/8.4-RELEASE/floppies/kern-small2.flp
+23a88b3375ffcb487a100c65dea3d57c60965e504080e6bbc0e0fb29d675468b kern-small3.flp https://archive.freebsd.org/old-releases/pc98/8.4-RELEASE/floppies/kern-small3.flp
+b5a757c9449d53782bb82f557fcdd3a961ab87b9ff22eadcbd9dd1be5642f718 mfsroot-small1.flp https://archive.freebsd.org/old-releases/pc98/8.4-RELEASE/floppies/mfsroot-small1.flp
+0bafb4b0a3bb8c743cdad869f87c990a5883c7d00f82597989b3367f836ab3fd mfsroot-small2.flp https://archive.freebsd.org/old-releases/pc98/8.4-RELEASE/floppies/mfsroot-small2.flp

@@ -903,6 +903,19 @@ static void FPU_FRNDINT(void) {
 	FPU_STAT.reg[FPU_STAT_TOP].d = floatx80_round_to_int(FPU_STAT.reg[FPU_STAT_TOP].d);
 	FPU_SoftFloatEnd();
 }
+#if defined(NP2A_RS)
+extern "C" void rs_x87_trig(unsigned modrm)
+{
+	switch (modrm) {
+	case 0xf2: FPU_FPTAN(); break;
+	case 0xf3: FPU_FPATAN(); break;
+	case 0xfb: FPU_FSINCOS(); break;
+	case 0xfe: FPU_FSIN(); break;
+	case 0xff: FPU_FCOS(); break;
+	}
+}
+#endif
+
 static void FPU_F2XM1(void) {
 	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(pow(2.0, floatx80_to_c_double(FPU_STAT.reg[FPU_STAT_TOP].d)) - 1);
 }

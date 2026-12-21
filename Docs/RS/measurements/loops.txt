@@ -1,0 +1,118 @@
+4,194,304 iterations + 65,536 warm-up. 8x within NP2A.
+integer  OK c3d5eda0   SHA-256 014248ad97cec9504b0de7e87062a349491001ae62e45471424ac261f619cc16
+ram      OK 7b4ab6ea   SHA-256 bf1a78be18b131dd9c2a6ed98f5a1d36ea5ddc29a6acf09e863a01624e30f372
+branch   OK 2bc74121   SHA-256 29538ac98f42097778c99324309dbc48817cfea5313b4cf312bc0bfcccc207c6
+pixels   OK 2cecdb2e   SHA-256 97e7a531e2f43cd2a79c54861e99ccf99e9af276d6d3287d7f54824d3a5d63b3
+shuffle  OK 51bbece2   SHA-256 371e89f585ce00765801d38b566af1c3cd5012d898b70a6dd1cb1f6709df9cf1
+floating OK 4e734613   SHA-256 499bada9e866557a915881e077097ad35dae0dc1600770053b766fadddf29f15
+dot      OK 07a4fd18   SHA-256 353267e039b222c80cb8e58809250510f80c402b50c1ab1e67e1a13b90a9ba5e
+QEMU emulator version 11.2.0
+DOSBox-X 2026.12.01, PC-98, Pentium 4, fixed 100000 cycles, turbo
+FP profile (floating, dot): Intel Core i Gen 1 on NP2A, RS (IA-32) on RS. Other cases: Core i Gen 1.
+work      backend    frames  median_ms  M iter/s   vs NP2A
+integer   np2a          530    223.490      18.77     1.000x
+  ms: 222.794 223.912 225.552 222.231 223.490 222.680 225.808
+integer   auto          530      8.553     490.37    26.129x
+  ms: 8.553 8.575 8.593 8.601 8.502 8.467 8.466
+  RS: runs=18375 iterations=6944795 scalar=27199 assist=483 vm_runs=0 vm_ram=0
+integer   portable      530    478.822       8.76     0.467x
+  ms: 480.705 479.343 481.118 477.143 478.822 477.408 474.333
+  RS: runs=0 iterations=0 scalar=51456125 assist=483 vm_runs=0 vm_ram=0
+integer   dx-normal       -    190.410      22.03        n/a
+  ms: 189.872 191.693 190.410 188.509 189.459 191.101 190.641
+integer   dx-dynrec       -     47.869      87.62        n/a
+  ms: 48.347 48.890 47.435 46.898 47.869 47.720 48.144
+integer   qemu-tcg        -      9.806     427.72        n/a
+  ms: 9.850 9.536 9.788 9.551 12.043 9.806 10.053
+integer   x86-loop        -      8.418     498.22        n/a
+  ms: 8.503 8.400 8.418 8.275 8.575 8.593 7.965
+ram       np2a          939    314.783      13.32     1.000x
+  ms: 314.527 316.692 314.484 320.607 316.064 313.346 314.783
+ram       auto          939      8.553     490.37    36.802x
+  ms: 8.757 8.477 8.615 8.553 8.628 8.529 8.522
+  RS: runs=22810 iterations=6945084 scalar=39368 assist=483 vm_runs=0 vm_ram=0
+ram       portable      939    592.179       7.08     0.532x
+  ms: 590.618 592.179 592.768 599.010 588.341 589.665 601.123
+  RS: runs=0 iterations=0 scalar=51456105 assist=483 vm_runs=0 vm_ram=0
+ram       dx-normal       -    234.208      17.91        n/a
+  ms: 245.199 232.548 234.741 234.208 236.890 231.272 233.420
+ram       dx-dynrec       -     51.567      81.34        n/a
+  ms: 51.567 50.275 52.679 50.318 48.509 52.443 53.850
+ram       qemu-tcg        -     27.490     152.57        n/a
+  ms: 27.657 27.354 27.748 27.243 27.943 27.490 27.246
+ram       x86-loop        -     16.852     248.89        n/a
+  ms: 16.302 16.810 17.323 16.846 17.353 17.184 16.852
+branch    np2a          680    205.397      20.42     1.000x
+  ms: 204.985 204.341 205.397 207.441 206.922 206.589 204.721
+branch    auto          680      6.289     666.97    32.662x
+  ms: 6.435 6.382 6.147 6.168 6.514 6.250 6.289
+  RS: runs=19858 iterations=6944695 scalar=28817 assist=483 vm_runs=0 vm_ram=0
+branch    portable      680    380.301      11.03     0.540x
+  ms: 380.749 380.301 381.351 379.826 377.149 378.824 389.663
+  RS: runs=0 iterations=0 scalar=42938946 assist=483 vm_runs=0 vm_ram=0
+branch    dx-normal       -    167.395      25.06        n/a
+  ms: 167.047 165.901 166.690 167.606 167.395 167.487 167.815
+branch    dx-dynrec       -    135.962      30.85        n/a
+  ms: 135.908 136.447 136.699 141.106 135.915 135.962 135.732
+branch    qemu-tcg        -     20.445     205.15        n/a
+  ms: 20.007 20.164 20.615 20.445 20.105 20.677 20.678
+branch    x86-loop        -     12.197     343.89        n/a
+  ms: 11.895 12.197 12.955 11.876 12.153 12.869 12.439
+pixels    np2a          252    417.006      10.06     1.000x
+  ms: 417.006 413.015 428.938 414.639 419.311 416.029 423.739
+pixels    auto          252      8.146     514.89    51.191x
+  ms: 8.146 8.364 8.328 7.678 7.604 8.009 8.209
+  RS: runs=15505 iterations=6944656 scalar=18972 assist=486 vm_runs=0 vm_ram=0
+pixels    portable      252   1700.766       2.47     0.245x
+  ms: 1697.660 1701.435 1700.766 1718.805 1692.508 1674.506 1705.779
+  RS: runs=0 iterations=0 scalar=34416854 assist=486 vm_runs=0 vm_ram=0
+pixels    dx-normal       -    198.634      21.12        n/a
+  ms: 200.642 196.681 198.784 198.569 198.634 198.679 198.521
+pixels    dx-dynrec       -    567.011       7.40        n/a
+  ms: 572.767 567.309 563.451 562.450 564.297 572.411 567.011
+pixels    qemu-tcg        -     52.805      79.43        n/a
+  ms: 53.845 52.453 52.305 53.147 53.119 52.474 52.805
+pixels    x86-loop        -     21.934     191.22        n/a
+  ms: 23.795 21.934 21.982 22.807 21.639 21.740 21.686
+  DOSBox-X: shuffle requires SSE4.1, outside the Pentium 4 profile
+shuffle   np2a          325    570.092       7.36     1.000x
+  ms: 561.372 570.092 571.705 570.788 576.030 569.048 561.123
+shuffle   auto          325     12.350     339.61    46.160x
+  ms: 12.827 11.979 11.539 12.350 12.593 11.708 12.406
+  RS: runs=16203 iterations=6944624 scalar=22542 assist=486 vm_runs=0 vm_ram=0
+shuffle   portable      325   1497.451       2.80     0.381x
+  ms: 1503.101 1488.062 1495.494 1510.420 1504.840 1484.911 1497.451
+  RS: runs=0 iterations=0 scalar=47196343 assist=486 vm_runs=0 vm_ram=0
+shuffle   qemu-tcg        -     60.849      68.93        n/a
+  ms: 60.849 60.993 60.692 61.059 60.849 60.678 61.084
+shuffle   x86-loop        -     20.003     209.68        n/a
+  ms: 21.081 19.852 21.114 21.868 20.003 19.633 19.984
+floating  np2a          349    397.317      10.56     1.000x
+  ms: 398.885 397.317 387.974 402.729 396.831 397.593 386.526
+floating  auto          349     22.101     189.78    17.977x
+  ms: 23.670 21.781 22.211 24.063 21.754 22.101 21.672
+  RS: runs=16592 iterations=6944785 scalar=16281 assist=6954 vm_runs=0 vm_ram=0 afp_jit=2731
+floating  portable      349   2026.365       2.07     0.196x
+  ms: 2023.714 2040.092 2026.365 2022.551 2033.440 2039.448 2022.387
+  RS: runs=0 iterations=0 scalar=13117645 assist=38339049 vm_runs=0 vm_ram=0
+floating  dx-normal       -    201.319      20.83        n/a
+  ms: 200.706 202.838 200.716 204.183 200.561 201.319 204.466
+floating  dx-dynrec       -    844.365       4.97        n/a
+  ms: 844.477 842.370 847.459 855.363 843.361 841.290 844.365
+floating  qemu-tcg        -    110.149      38.08        n/a
+  ms: 110.457 110.572 110.338 109.963 110.149 109.157 109.849
+floating  x86-loop        -     29.196     143.66        n/a
+  ms: 28.609 29.555 29.196 29.983 28.651 28.804 30.505
+  DOSBox-X: dot requires SSE4.1, outside the Pentium 4 profile
+dot       np2a          325    418.447      10.02     1.000x
+  ms: 422.223 423.903 418.447 418.150 423.417 416.292 413.898
+dot       auto          325     19.584     214.17    21.366x
+  ms: 19.455 20.582 18.707 19.584 19.751 20.188 18.761
+  RS: runs=16373 iterations=6944789 scalar=16723 assist=5806 vm_runs=0 vm_ram=0 afp_jit=2308
+dot       portable      325   1828.231       2.29     0.229x
+  ms: 1853.763 1826.686 1839.800 1836.866 1828.231 1826.577 1806.384
+  RS: runs=0 iterations=0 scalar=17377497 assist=29819369 vm_runs=0 vm_ram=0
+dot       qemu-tcg        -    462.324       9.07        n/a
+  ms: 466.445 465.584 461.040 462.324 465.951 457.295 457.645
+dot       x86-loop        -     28.459     147.38        n/a
+  ms: 28.459 28.527 28.423 30.684 28.208 28.485 28.144

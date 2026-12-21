@@ -1,0 +1,109 @@
+# RSから本流へ移す
+
+[操作](README.md) · [コア](core.md) · [測定結果](results.md) · [試験](tests.md) · [上流へのパッチ一覧](../../Patches/NP2kai/README.md)
+
+基点は[NP2A 0.86.104.260905.15](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.15) の `b443a6200daa0d1d9fd31ba695d50c2eff2eee3a` です。RSの統合コミットの第1親がこのリリース、第2親が[移行前のRS](https://github.com/shunnag/NP2A/tree/bead74580d422f4d469c1bd963d5b2a4aeac1fe5)です。双方の履歴を保ち、リリースとの差分だけを取り出せます。
+
+ビルド15と同じNP2kai `5939e0c`、NeiroKit 0.29.0、ymfm-fix `7c4ea3a` を使います。ビルド13・14の修正も基点に含まれます。たとえば [x87の精度制御と高速化](../ja/x87.md)、[リセット時のTSC補正](../../Patches/NP2kai/0104-ia32-reset-tsc.patch)、[空の起動セクタの指定](../ja/disks.md)は追加のパッチが不要です。旧版向けの修正単位の切り出しは[当時の手順](https://github.com/shunnag/NP2A/blob/bead74580d422f4d469c1bd963d5b2a4aeac1fe5/Docs/RS/port.md)に残しています。
+
+## どれを選ぶか
+
+| 目的 | 一式のファイル名 | 取り込まれる範囲 |
+| --- | --- | --- |
+| 研究部分を試す | `modules.patch` | 単体試験付きの研究モジュール。通常のアプリの動作・ビルドは変わりません。 |
+| ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
+| 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
+| 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
+
+[書き出しツール](../../Scripts/export-rs)はコミット済みの `HEAD` を対象にします。各パッチは同じ基点から適用します。複数の項目を取り込む場合は `--component` を繰り返して1本にまとめます。`core` は研究モジュールを含み、`settings` は `core` を含みます。
+
+## まず小さな変更を試す
+
+RSのクローンで、デコーダと割り込み制御を一緒に取り出す例です。Git履歴を浅く取得した場合は先に基点までの履歴を取得してください。検証用の作業ツリーだけを変更します。
+
+```sh
+git status --short
+base=v0.86.104.260905.15
+git merge-base --is-ancestor "$base" HEAD
+trial=$(mktemp -d)
+Scripts/export-rs --component isa --component apic --output "$trial/cpu.patch"
+git worktree add --detach "$trial/NP2A" "$base"
+(
+    set -e
+    cd "$trial/NP2A"
+    git apply --check --index --whitespace=nowarn "$trial/cpu.patch"
+    git apply --index --whitespace=nowarn "$trial/cpu.patch"
+    git diff --cached --stat
+    git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit
+    Scripts/test-rs-isa
+    Scripts/test-rs-apic
+    Scripts/test-rs-workers
+)
+```
+
+`--whitespace=nowarn` は上流のCRLFと元の字下げを保持します。適用時の競合はエラーです。本流に移すときは検証用の作業ツリーでブランチを作り、差分を確認してコミットします。本流が進んでいる場合はそのコミットを最新の本流から分けた統合用ブランチに移し、改めて検証します。
+
+## 研究部分を単体で試す
+
+| `--component` | 依存関係と試験 |
+| --- | --- |
+| `isa` | デコード、算術、フラグ、比較。`Scripts/test-rs-isa` |
+| `host` | JITのメモリ管理、Hypervisor.framework、TSO。`Scripts/test-rs-host` と `Scripts/test-rs-ordering` |
+| `jit` | `isa` と `host` を含みます。`Scripts/test-rs-translate`、`Scripts/test-rs-regions`、`Scripts/test-rs-simd` |
+| `floating` | `jit` を含み、NP2kai内のSoftFloatを使います。`Scripts/test-rs-floating` |
+| `apic` | 割り込み制御、MPテーブル、ワーカースレッド。`Scripts/test-rs-apic` と `Scripts/test-rs-workers` |
+| `boost` | フレーム時間と演算量の調整。`Scripts/test-rs-boost` |
+
+これらは実験用ソースと試験を切り出したものです。例えば `apic` だけではPC-98から追加CPUは見えません。複数CPUをマシンに接続するにはCPU状態・割り込み・タイマー・保存状態をまとめて扱う `core` が必要です。[Windows 2000の自動検出](windows2000.md)に使うAPICのバイト読み出し（0102）と、1 CPUでの任意のAPIC（0103）も `core` で有効になります。設定画面も必要なら `settings` を選びます。
+
+## CPUと設定画面
+
+上の手順で `--component settings` または `--component core` を選んだ作業ツリーで実行します。
+
+```sh
+NP2A_RS=0 swift test -c release --scratch-path .build/legacy
+NP2A_RS=1 swift test -c release --scratch-path .build/with-rs
+Scripts/check-settings-map
+Scripts/test-rs-cpu
+Scripts/test-rs-smp --states
+Scripts/test-rs-display --cpus 4
+Scripts/test-rs-helpers --cpus 2 --cpus 8
+```
+
+`Scripts/test-rs-*` は試験用にRSの有無を明示してビルドします。部分移植では `NP2A_RS=1` のときだけRSが有効になります。実験ブランチ本体は既定で有効です。RSのC APIを使う呼出し側も同時に更新し、初期化前に機能フラグを確認します。PC-9801にRSのシンボルが混入していないか確認してください。
+
+`--build core` と `--build settings` は書き出したソースだけで、Windowsの計測記録の照合処理を検査し、[CPU Labのx87用ディスク](README.md#cpu-labでx87を試す)を作成します。どちらにもWindowsのディスクは不要です。
+
+`core` だけを基点に移した状態でも、[垂直同期の試験](timing.md#自分のディスクで調べる)と[命令表を呼ぶ回数の計測](tests.md#命令表を呼ぶ回数)を実行できます。上記の最後の2行は自作のディスクを生成します。手元では最後の行に `--disk-dir "$DISKS" --guest CPU-Lab --guest Linux98 --guest xv6` を付け、[用意したディスク](smp.md)のフォルダを指定しました。Xcode付属のPython 3.9で2・8 CPUの計24回を実行し、6条件の結果が[RS本体の同じ行](measurements/helpers.tsv)と一致しました。RSのアプリIDを必要とする画面試験は `full` にだけ入ります。
+
+`settings` は本流のアプリ名を使います。`NP2A_RS=1 Scripts/build-mac` でコンパイルだけを試せます。通常の本流版のコンテナを使うため、別の設定で起動したいときは実験ブランチのアプリを使います。Hardened RuntimeでJITや仮想化を許可する場合には、必要に応じて `com.apple.security.cs.allow-jit` と `com.apple.security.hypervisor` を署名対象で検討します。部分移植はこれらの権限を自動追加しません。[権限なしの動作](host.md)も確認してください。
+
+## 旧RSと比較するときの履歴
+
+`full.patch` はファイル一式を復元できます。過去のCPUと比較する[演算試験](x87.md#再現方法と互換性の範囲)や[Windows上の計時](windows2000.md#ゲスト内の計算だけをmacで計時する)にはGitの履歴も使います。最終計測と同じ組み合わせを指定する場合は、旧RS `161632b` と新RS `63779cb` のツリーを参照します。履歴のないソース一式から試す場合は、別の場所に `NP2A-RS` をクローンし、そこから測定してください。
+
+```sh
+git clone --branch NP2A-RS https://github.com/shunnag/NP2A.git NP2A-RS-study
+cd NP2A-RS-study
+git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit
+git cat-file -e '161632b^{tree}'
+git cat-file -e '63779cb^{tree}'
+```
+
+## 書き出しと検証の仕組み
+
+```sh
+Scripts/export-rs --bundle out/RS-patches-15
+(cd out/RS-patches-15 && shasum -a 256 -c SHA256SUMS)
+Scripts/test-rs-export --combinations
+Scripts/test-rs-export --build modules
+Scripts/test-rs-export --build core --build settings
+Scripts/test-rs-release --all-cores
+```
+
+- `--bundle` は新しいディレクトリに6モジュールと4種類の一式、説明、SHA-256を保存します。既存の出力を上書きしません。
+- [書き出し](../../Scripts/export-rs)には一時インデックスと一時オブジェクト領域を使用します。生成したパッチを基点に再適用し、GitのツリーIDを照合します。`full` は画像や実行権限を含めてRSのコミットと同じツリーであることも確認します。
+- [移植試験](../../Scripts/test-rs-export)の `--combinations` は6モジュールの全63通りでファイルごとの差分を照合します。`--build all` は6つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。
+- [公開版との比較](tests.md#公開版と直接比較する)にはリリース時のテストプログラム、ディスク、依存関係を使います。`Scripts/export-core-patch` はNP2kai単体向けなので、RSのフックを除外します。
+
+次のリリースを基点にするときは、旧RSの先端を保ったまま新しいタグから統合し、`Scripts/export-rs` の `BASE` と `VERSION` を更新します。本流で採用済みの処理を重ねず、NP2kaiのパッチからソースを再生成し、上の検証をやり直します。
