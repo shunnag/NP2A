@@ -21,12 +21,11 @@ W, B = SETUP["W"], SETUP["B"]
 HARNESS = ROOT / "Tests/RS/Win32"
 
 
-def build_cpu(tmp, previous):
+def build_cpu(tmp, previous, candidate=None):
     if previous:
         project, manifest = W["previous_project"](tmp)
     else:
-        project = tmp / "current"
-        manifest = B["prepare_project"](project, False, rs=True)
+        project, manifest = W["candidate_project"](tmp, candidate)
     # Observe leaf 0 only in the disposable timing build. Keep all
     # returned registers and clock charges identical to ordinary CPUID.
     src = project / "Sources/NP2Core/rs/extended.c"
@@ -41,6 +40,22 @@ def build_cpu(tmp, previous):
     if body.count(before) != 1 or project not in src.resolve().parents:
         raise SystemExit("Review the timing probe placement")
     src.write_text(body.replace(before, after))
+
+    # rs_mp_slices counts individual AP dispatches. In a committed batch
+    # each participating AP covers span / QUANTUM slots. A partial final
+    # slot still calls ia32() in rs_mp_advance and is counted there.
+    src = project / "Sources/NP2Core/rs/mp.c"
+    before = "    span = rs_batch(active, n, span);"
+    after = before + """
+    if (span) {
+        extern uint64_t rs_test_win32_batched;
+        for (unsigned i = 1; i < n; ++i)
+            rs_test_win32_batched += span / QUANTUM - (active[i].ahead < span);
+    }"""
+    body = src.read_text()
+    if body.count(before) != 1 or project not in src.resolve().parents:
+        raise SystemExit("Review the AP batch counter placement")
+    src.write_text(body.replace(before, after))
     return B["build_probe"](project, manifest, harness=HARNESS)
 
 
@@ -54,18 +69,29 @@ def floppy(tmp):
     return image
 
 
-def check_replay(output, repeat, first):
-    """Compare corresponding launches, including the first cold launch of each program."""
-    rows = [line for line in output.splitlines() if line.startswith(
-        ("Booted ", "Windows 2000 build ", "SMP x87 OK ", "OK 52539821 ", "Context OK "))]
-    if len(rows) != 3 * repeat + 2:
+def check_replay(output, repeat, first, same_cpu=None):
+    """Compare the total across builds and both dispatch counts within each build."""
+    trial = ("Windows 2000 build ", "SMP x87 OK ", "OK 52539821 ")
+    expected = ("Booted ",) + trial * repeat + ("Context OK ",)
+    rows = [line for line in output.splitlines() if line.startswith(("Booted ", *trial, "Context OK "))]
+    if len(rows) != len(expected) or any(not line.startswith(tag) for line, tag in zip(rows, expected)):
         raise SystemExit("Incomplete Windows probe output")
-    fields = r" clocks32=\d+ ap_slices=\d+ ipis=\d+ host_ns=[1-9]\d*$"
+    exact = rows.copy()
+    fields = r" clocks32=\d+ ap_slices=(\d+) ap_batched=(\d+) ipis=\d+ host_ns=[1-9]\d*$"
     for i, line in enumerate(rows):
         if line.startswith(("SMP x87 OK ", "OK 52539821 ")):
-            if not re.search(fields, line):
+            match = re.search(fields, line)
+            if not match:
                 raise SystemExit("Missing Windows board counters")
-            rows[i] = line.rsplit(" host_ns=", 1)[0]
+            exact[i] = line.rsplit(" host_ns=", 1)[0]
+            total = sum(map(int, match.groups()))
+            rows[i] = re.sub(r"ap_slices=\d+ ap_batched=\d+", f"ap_total={total}", exact[i])
+    compare_records(first, rows)
+    if same_cpu is not None:
+        compare_records(same_cpu, exact)
+
+
+def compare_records(first, rows):
     if not first:
         first.extend(rows)
     elif rows != first:
@@ -75,7 +101,7 @@ def check_replay(output, repeat, first):
         raise SystemExit("Guest replay length differs")
 
 
-def measure(tmp, binary, fd, args, replay=None):
+def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
     with tempfile.TemporaryDirectory(dir=tmp) as folder:
         vm = Path(folder)
         board = args.cpus > 1 or args.apic
@@ -85,6 +111,8 @@ def measure(tmp, binary, fd, args, replay=None):
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("NP2A_TEST_", "NP2A_RS_"))}
         env.update(NP2A_RS_ENGINE="portable" if args.portable else "auto", NP2A_RS_STATS="1")
+        if args.serial:
+            env["NP2A_RS_SMP"] = "serial"
         result = subprocess.run([binary, vm, fd, str(args.cpus), str(args.boot_frames),
                                  str(args.repeat), str(args.expected), str(int(board))],
                                 cwd=vm, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -102,8 +130,10 @@ def measure(tmp, binary, fd, args, replay=None):
                 f" JIT={int(not args.portable)}" not in result.stdout):
             raise SystemExit("Check the desktop, PC-98 configuration and --boot-frames.\n" +
                              result.stderr[-1000:])
+        if (args.serial or args.portable) and re.search(r" ap_batched=[1-9]", result.stdout):
+            raise SystemExit("Unexpected AP batch in serial execution")
         if replay is not None:
-            check_replay(result.stdout, args.repeat, replay)
+            check_replay(result.stdout, args.repeat, replay, same_cpu)
         return int(reported[0]), times
 
 
@@ -112,7 +142,10 @@ def main():
     p.add_argument("--hdi", type=Path, required=True, help="powered-off test HDI, copied before each boot")
     p.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), required=True,
                    help="check your edition first (Professional supports up to two)")
+    p.add_argument("--candidate", choices=tuple(W["CANDIDATES"]),
+                   help="use a published RS CPU revision instead of the working tree")
     p.add_argument("--apic", action="store_true", help="keep the MP table and APIC with a single CPU")
+    p.add_argument("--serial", action="store_true", help="disable SMP batching, keep the selected CPU engine")
     p.add_argument("--portable", action="store_true", help="use the RS interpreter for all boots")
     p.add_argument("--expected", type=int, choices=(1, 2, 4, 8), help="CPUs usable by Windows (default: --cpus)")
     p.add_argument("--memory", type=int, default=64, choices=(64, 128, 256), help="extended memory (MiB)")
@@ -120,7 +153,7 @@ def main():
     p.add_argument("--expect-sp", type=int, choices=range(5), help="verify GetVersionExA (0 for the original CD)")
     p.add_argument("--repeat", type=int, default=3, help="pairs of RSSMP and RSX87 launches per boot")
     p.add_argument("--verify-replay", action="store_true",
-                   help="require identical guest clocks, AP slices, IPIs and CPU assignments across boots")
+                   help="check guest clocks, AP totals, IPIs and assignments, plus per-build dispatches")
     compare = p.add_mutually_exclusive_group()
     compare.add_argument("--previous", action="store_true", help="also boot the previous RS CPU on the same board")
     compare.add_argument("--previous-first", action="store_true", help="compare in reverse order")
@@ -142,16 +175,20 @@ def main():
     with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as directory:
         tmp = Path(directory).resolve()
         disk = floppy(tmp)
-        cpus = {old: build_cpu(tmp, old) for old in order}
+        cpus = {old: build_cpu(tmp, old, args.candidate) for old in order}
+        names = {True: W["PREVIOUS"][:7], False: args.candidate or "current"}
         samples = {name: {old: [] for old in order} for name in ("RSSMP", "RSX87")}
         versions = set()
         if args.balanced:
             order += order[::-1]
         replay = [] if args.verify_replay else None
+        by_build = {old: [] for old in cpus}
         print("Interpreter" if args.portable else "Arm64 JIT", flush=True)
+        if args.serial:
+            print("SMP scheduling: serial", flush=True)
         for i, old in enumerate(order, 1):
-            print(f"Boot {i}, CPU", W["PREVIOUS"][:7] if old else "current", flush=True)
-            sp, times = measure(tmp, cpus[old], disk, args, replay)
+            print(f"Boot {i}, CPU", names[old], flush=True)
+            sp, times = measure(tmp, cpus[old], disk, args, replay, by_build[old])
             versions.add(sp)
             if len(versions) > 1:
                 raise SystemExit("The Windows service pack changed between boots")
@@ -162,7 +199,7 @@ def main():
         for program, measurements in samples.items():
             medians = {old: statistics.median(t) for old, t in measurements.items()}
             for old, median in medians.items():
-                name = W["PREVIOUS"][:7] if old else "current"
+                name = names[old]
                 print(f"{program} {name}: median {median/1e6:.3f} ms over {len(measurements[old])} launches")
             if len(medians) == 2:
                 print(f"{program} previous/current wall time {medians[True]/medians[False]:.2f}x")

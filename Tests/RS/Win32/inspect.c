@@ -12,7 +12,8 @@
 
 static unsigned phase, count, active_mask, process_mask, main_cpu, second_cpu, problem, groups;
 static unsigned assigned, observed, version, apic[8], resumed[2], xmm;
-static uint64_t start, stop, slices, ipis;
+uint64_t rs_test_win32_batched;
+static uint64_t start, stop, slices, batched, ipis;
 static uint32_t clocks;
 
 /* Sample the board only outside the timed interval. rs_mp_slices counts
@@ -21,6 +22,7 @@ static void begin_interval(void)
 {
     clocks = (uint32_t)CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK;
     slices = rs_mp_slices;
+    batched = rs_test_win32_batched;
     ipis = rs_mp_ipis;
     start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
 }
@@ -30,6 +32,7 @@ static void end_interval(void)
     stop = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     clocks = (uint32_t)CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK - clocks;
     slices = rs_mp_slices - slices;
+    batched = rs_test_win32_batched - batched;
     ipis = rs_mp_ipis - ipis;
 }
 
@@ -141,8 +144,9 @@ API int rs_test_win32_report(unsigned expected, unsigned probe)
         printf("OK 52539821 processors=%u active=%x process=%x threads=%u,%u groups=%u ",
                count, active_mask, process_mask, main_cpu, second_cpu, groups);
     }
-    printf("clocks32=%u ap_slices=%llu ipis=%llu host_ns=%llu\n", (unsigned)clocks,
-           (unsigned long long)slices, (unsigned long long)ipis, (unsigned long long)(stop - start));
+    printf("clocks32=%u ap_slices=%llu ap_batched=%llu ipis=%llu host_ns=%llu\n", (unsigned)clocks,
+           (unsigned long long)slices, (unsigned long long)batched,
+           (unsigned long long)ipis, (unsigned long long)(stop - start));
     phase = 0;
     return 0;
 }
