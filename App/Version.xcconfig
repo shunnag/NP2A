@@ -4,7 +4,7 @@ NP21W_REVISION = 104
 NP2KAI_DATE = 260905
 
 // Advance once per NP2A build. Both editions share this number.
-CURRENT_PROJECT_VERSION = 13
+CURRENT_PROJECT_VERSION = 14
 
 // Keep Apple's version fields numeric. NP2AVersion carries the full public name.
 MARKETING_VERSION = $(NP2_BASE_VERSION).$(NP21W_REVISION)

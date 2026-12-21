@@ -4,7 +4,7 @@
 
 The [official download](https://github.com/shunnag/NP2A/releases/latest) uses ymfm-fix. If you want to hear how the same OPN board sounds with fmgen, you can build an app that lets you choose between the two engines. The fmgen edition is source-only. There is no downloadable fmgen binary, update checker or automatic installer.
 
-This walkthrough uses the source for build 13 of the standard edition. **0.86.104.260905.13f** in About NP2A means fmgen is available. The default engine is still ymfm-fix. Step 4 shows how to switch.
+This walkthrough uses the source for build 14 of the standard edition. **0.86.104.260905.14f** in About NP2A means fmgen is available. The default engine is still ymfm-fix. Step 4 shows how to switch.
 
 ## 1. Prepare your Mac
 
@@ -30,13 +30,13 @@ The commands create a new `NP2A-fmgen` folder in your home directory. If you alr
 
 ```sh
 cd "$HOME"
-git clone --branch v0.86.104.260905.13 https://github.com/shunnag/NP2A.git NP2A-fmgen
+git clone --branch v0.86.104.260905.14 https://github.com/shunnag/NP2A.git NP2A-fmgen
 cd NP2A-fmgen
 git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit
 Scripts/app-version --fmgen
 ```
 
-Git may report a `detached HEAD` when checking out a tag. This is expected. The last command should print `0.86.104.260905.13f`. NP2kai already includes fmgen. The repository supplies the local patches.
+Git may report a `detached HEAD` when checking out a tag. This is expected. The last command should print `0.86.104.260905.14f`. NP2kai already includes fmgen. The repository supplies the local patches.
 
 ## 3. Build and test the app
 

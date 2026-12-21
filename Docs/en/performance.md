@@ -4,7 +4,7 @@
 
 NP2A reduces the time the Mac needs to perform the same work while preserving the guest clock and display refresh schedule. Normal builds include the patched sources. No settings changes are needed.
 
-## Changes since build 13
+## Changes in build 14
 
 - During PC-9821 startup, `RDTSC` could wrap from near the 64-bit limit to zero. [0104](../../Patches/NP2kai/0104-ia32-reset-tsc.patch) restores the time already charged through the next event when the CPU resets.
 - [0100](../../Patches/NP2kai/0100-ia32-x87-zero.patch) prevents a shift by 64 on a 64-bit value during x87 normalization. This includes additions and subtractions of signed zeros. The sign and existing exception flags are preserved.
@@ -374,7 +374,7 @@ The `idle` and `fm` cases on SDL3 time only `pccore_exec`, including interrupt w
 
 ## Verified configurations
 
-### Mainline through patch 0106
+### Build 14 (through patch 0106)
 
 On an M4 Max, the builds with and without optimisations agreed on all 153 cases across PC-9821, 80286 and V30. Internal comparisons also matched for 499,200 cases at 44.1 kHz and 249,600 cases with AddressSanitizer, multiplier 16, 96 kHz and display sync. The [hardware comparison](../core-vectors.tsv) matched build 13. We checked x87 precision separately [against SoftFloat3 and MPFR](x87.md).
 

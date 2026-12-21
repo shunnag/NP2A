@@ -42,9 +42,9 @@ Xcodeでは[NP2A.xcodeproj](../../NP2A.xcodeproj)の共有スキーム`NP2A`を�
 
 ### バージョンの読み方
 
-「NP2Aについて」と「診断情報をコピー」に表示する `0.86.104.260905.13` は、左から順にNP2のベース版 `0.86`、[NP21/W](https://github.com/SimK98/np21w/blob/main/version.html) のリビジョン `104`、[NP2kaiの固定コミット](https://github.com/AZO234/NP2kai/commit/5939e0c6d5985c4c08fc70f289a83290e5d3e6f7) の日付 `260905`（2026年9月5日）、NP2Aのビルド番号 `13` です。fmgenを組み込んだ版は `0.86.104.260905.13f` です。選択中の音源を変えても末尾は変わりません。
+「NP2Aについて」と「診断情報をコピー」に表示する `0.86.104.260905.14` は、左から順にNP2のベース版 `0.86`、[NP21/W](https://github.com/SimK98/np21w/blob/main/version.html) のリビジョン `104`、[NP2kaiの固定コミット](https://github.com/AZO234/NP2kai/commit/5939e0c6d5985c4c08fc70f289a83290e5d3e6f7) の日付 `260905`（2026年9月5日）、NP2Aのビルド番号 `14` です。fmgenを組み込んだ版は `0.86.104.260905.14f` です。選択中の音源を変えても末尾は変わりません。
 
-`Scripts/app-version` と `Scripts/app-version --fmgen` でビルド前に確認できます。アプリの `Info.plist` では `NP2AVersion` に完全な表記を保存し、macOSの[バージョン](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring)と[ビルド番号](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion)にはそれぞれ `0.86.104` と `13` を使います。
+`Scripts/app-version` と `Scripts/app-version --fmgen` でビルド前に確認できます。アプリの `Info.plist` では `NP2AVersion` に完全な表記を保存し、macOSの[バージョン](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring)と[ビルド番号](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion)にはそれぞれ `0.86.104` と `14` を使います。
 
 ## Swiftパッケージとテスト
 
