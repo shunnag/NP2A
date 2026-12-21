@@ -15,7 +15,7 @@ B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 TASKS = ("TASKMAP", "VMGATE", "TASK16", "VME", "ENTERPAGE", "ENTERWORD")
 SYSTEM = ("SYS386", "SYS486", "SYS486SX", "SYSMODERN")
 PRIVILEGE = ("PRIV386", "PRIV486")
-TESTS = (*SYSTEM, *PRIVILEGE, "LEGACY", "MODEL", "TRACE", "TRACE386", "HALT", "SEP", "SEPV86", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "MEDIA", "MEDIAPAGES", "ALIGNVECTOR", "HORIZONTAL", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "X87PAGES", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "MAPSELF", "CR3SELF", "KERNELCS", "KERNELPG", "BIOSBYTE", "REPPAGES", "I386", "NEW386", "ALIGN", "PORTS", *TASKS, "REALREGIONS", "V86REGIONS", "LIMITS", "COLDREGIONS", "NULLREGIONS", "STACKREGIONS", "READREGIONS", "FETCH", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
+TESTS = (*SYSTEM, *PRIVILEGE, "LEGACY", "MODEL", "TRACE", "TRACE386", "HALT", "SEP", "SEPV86", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "MEDIA", "MEDIAPAGES", "ALIGNVECTOR", "HORIZONTAL", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "X87PAGES", "X87ROUND", "LAZY", "PRECISION", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "MAPSELF", "CR3SELF", "KERNELCS", "KERNELPG", "BIOSBYTE", "REPPAGES", "I386", "NEW386", "ALIGN", "PORTS", *TASKS, "REALREGIONS", "V86REGIONS", "LIMITS", "COLDREGIONS", "NULLREGIONS", "STACKREGIONS", "READREGIONS", "FETCH", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
 
 
 def run(exe, tmp, name, mode, reference=False):
@@ -23,7 +23,10 @@ def run(exe, tmp, name, mode, reference=False):
     base = tmp / (name.lower() + "-" + mode)
     base.mkdir()
     (base / "np2a.ini").write_text("[NP2A]\n")
-    if not disk.exists():
+    if not disk.exists() and name == "X87ROUND":
+        x87 = runpy.run_path(str(ROOT / "Tests/RS/x87-round.py"))
+        disk.write_bytes(x87["sector"](B["assemble"]))
+    elif not disk.exists():
         source = "segmented.S" if name in ("REALREGIONS", "V86REGIONS") else "modern.S"
         if name in SYSTEM:
             source = "system.S"

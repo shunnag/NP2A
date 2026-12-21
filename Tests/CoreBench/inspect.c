@@ -1276,6 +1276,19 @@ static void x87_self_write(void)
 	exec_allstep();
 	if (CPU_EIP != 0x1405 || CPU_BX != 6 || FPU_INSTPTR_OFFSET != 0x1400 ||
 	    FPU_DATAPTR_SEG != CPU_DS || FPU_DATAPTR_OFFSET != 0x1414) abort();
+
+	/* The first write is harmless. A negative stride reaches the
+	   code only on the second iteration, changing DEC to INC. */
+	set_code_sizes(1, 1);
+	CPU_EIP = 0x1440;
+	CPU_REMCLOCK = 240;
+	CPU_EBX = 5;
+	CPU_EDI = 0x1465;
+	const UINT8 stepped[] = {0xdb,0x17,0x83,0xef,0x10,0x4b,0x75,0xf8,0xeb,0xfe};
+	memcpy(mem + CS_BASE + CPU_EIP, stepped, sizeof(stepped));
+	exec_allstep();
+	if (CPU_EIP != 0x1446 || CPU_EBX != 5 || CPU_EDI != 0x1445 ||
+	    FPU_INSTPTR_OFFSET != 0x1440 || FPU_DATAPTR_OFFSET != 0x1455) abort();
 }
 
 __attribute__((visibility("default"))) void probe_ia32_x87(int samples)
