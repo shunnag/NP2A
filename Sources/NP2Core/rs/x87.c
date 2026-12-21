@@ -44,11 +44,22 @@ static inline void record(const RSOp *o, uint32_t pc)
 static inline void exceptions(void)
 {
     unsigned flags = softfloat_exceptionFlags;
+#if defined(__aarch64__) && defined(__clang__)
+    // RBIT puts the four low SoftFloat flags in x87 order. Leave bit 1
+    // (denormal operand) untouched and map invalid separately to bit 0.
+    _Static_assert(softfloat_flag_inexact == 1 && softfloat_flag_underflow == 2 &&
+                   softfloat_flag_overflow == 4 && softfloat_flag_infinite == 8 &&
+                   FP_PE_FLAG == 32 && FP_UE_FLAG == 16 && FP_OE_FLAG == 8 && FP_ZE_FLAG == 4,
+                   "Review the SoftFloat to x87 flag order");
+    unsigned reversed = __builtin_bitreverse32(flags);
+    FPU_STATUSWORD |= ((reversed >> 26) & 0x3c) | ((flags & softfloat_flag_invalid) ? FP_IE_FLAG : 0);
+#else
     FPU_STATUSWORD |= ((flags & softfloat_flag_invalid) ? FP_IE_FLAG : 0) |
                       ((flags & softfloat_flag_infinite) ? FP_ZE_FLAG : 0) |
                       ((flags & softfloat_flag_overflow) ? FP_OE_FLAG : 0) |
                       ((flags & softfloat_flag_underflow) ? FP_UE_FLAG : 0) |
                       ((flags & softfloat_flag_inexact) ? FP_PE_FLAG : 0);
+#endif
 }
 
 static inline unsigned push(unsigned top)
