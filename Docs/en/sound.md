@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) · [日本語](../ja/sound.md) · [Settings](settings.md) · [Core performance and compatibility](performance.md)
 
-Both the PC-9801 and PC-9821 use [ymfm-fix](https://github.com/madscient/ymfm-fix/tree/f20308e15af506bfc3f6f30e14484b330acee89b) by default. The standard build needs no engine selection.
+Both the PC-9801 and PC-9821 use [ymfm-fix](https://github.com/madscient/ymfm-fix/tree/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5) by default. The standard build needs no engine selection.
 
 See [Build NP2A with fmgen](fmgen.md) for setup and engine selection. The two editions store settings and resume data separately.
 
@@ -129,7 +129,7 @@ The [adapter](../../Sources/NP2Core/ymfm/) runs FM and SSG at their own chip clo
 - Tests compare filter history and phase over 2,520 FM blocks and 1,280 SSG windows, and SSG noise and envelopes over 3,072 intervals with single-frame processing. They also check the low ten fractional phase bits, counter wrap and loading a playing state over a silent chip.
 - [Both machine modes](../../Tests/NP2KitTests/YMFMTests.swift) pair the 86 with a Speak Board or a 118. The 118 must keep its pitch when the 86 changes its prescaler, both before and after a save and reload. Additional tests cover the WaveStar mixer, PCM86 panning and gain, and ADPCM level changes across state loads. Libretro tests isolate the second chip on the 86 with Speak Board and check mute and unmute on both the master and FM controls.
 - On the 86 with Chibi-oto, playing FM, SSG, ADPCM, rhythm and PCM86 together gave the exact sum of the five solo recordings, sample for sample, on both machines with either engine.
-- The FM envelope tests follow the [fork’s YM2608 hardware notes](https://github.com/madscient/ymfm-fix/blob/f20308e15af506bfc3f6f30e14484b330acee89b/doc/fork/upstream-review.md#L320-L356). Changing SSG-EG mode mid-note reversed the envelope in three cases including 08h to 0Ch. Rewriting 08h left it unchanged. In mode 0Dh the hold was silent for 22 out of 100 notes. The exact notes affected depend on write timing.
+- The FM envelope tests follow the [fork’s YM2608 hardware notes](https://github.com/madscient/ymfm-fix/blob/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5/doc/fork/upstream-review.md#L320-L356). Changing SSG-EG mode mid-note reversed the envelope in three cases including 08h to 0Ch. Rewriting 08h left it unchanged. In mode 0Dh the hold was silent for 22 out of 100 notes. The exact notes affected depend on write timing.
 - [Waveform and timing checks](../../Tests/YMFMFix/tables.cpp) compare all 1,048,576 phase and attenuation combinations for each of the YM2203 and YM2608. Both chips and the YMF262 also cover the first possible envelope step on either side of counter wraparound.
 - We directed the listening test to 33 ports in 21 configurations across both machines and both engines. All 132 recordings passed pitch, stereo routing and relative level checks without clipping. Separate SSG, rhythm and ADPCM checks produced sound in all 20 supported cases and silence in all 28 cases where the hardware is absent.
 - `Scripts/test-fmgen` compares 16,777,216 channel samples and 16,384 state snapshots against upstream. It also checks 64 PSG startup cases and restores all 16 envelope shapes into a separate instance.

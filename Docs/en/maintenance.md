@@ -78,6 +78,17 @@ Version [0.19.0](https://github.com/shunnag/NeiroKit/tree/c6a7dc4fa771f841ef0d32
 
 [0.26.0](https://github.com/shunnag/NeiroKit/tree/0.26.0) changes live Core MIDI 2.0 input. NP2A feeds guest MIDI bytes directly into NeiroCore. When upgrading, resume states saved during GM, GS and XG playback in the previous release and check program selection, held notes and volume on both machines.
 
+The update to [NeiroKit 0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0) includes changes to voice rendering on Apple silicon, XG and XGlite electronic drums, and GS Gate Reverb. Use these commands with the same directory to save a held note with a generated test SoundFont before an update and load it afterwards.
+
+```sh
+states=$(mktemp -d)
+NP2A_TEST_MIDI_STATE_WRITE="$states" swift test -c release --filter MIDIStateCompatibilityTests
+# Update the dependencies before loading the states.
+NP2A_TEST_MIDI_STATE_READ="$states" swift test -c release --filter MIDIStateCompatibilityTests
+```
+
+The test covers the default setting, GM, GS (SC-88), XG and XGlite on both machines. It checks the restored program and pitch and prints peak levels for comparison.
+
 ### Sparkle
 
 Verify the version and SHA-256 of the [stable Sparkle distribution](https://github.com/sparkle-project/Sparkle/releases/latest). Update `SPARKLE` and `SHA256` in [Scripts/release-mac](../../Scripts/release-mac) and the link in the [notices](../../THIRD-PARTY-NOTICES.md). Review changes to [sandbox integration](https://sparkle-project.org/documentation/sandboxing/) and [signed feeds](https://sparkle-project.org/documentation/).
@@ -125,7 +136,7 @@ Both GitHub Actions workflows run manually via `workflow_dispatch` and need a ma
 
 ## Publish the official app
 
-1. Increase `CURRENT_PROJECT_VERSION` beyond every previous release. Sparkle compares this integer. Keep it increasing even when the upstream version or date changes. Run `Scripts/app-version --check` to get the version. Summarise the changes and any upgrade precautions in `Docs/ja/releases/<version>.md` and `Docs/en/releases/<version>.md`. Run the checks above and commit the release changes.
+1. Increase `CURRENT_PROJECT_VERSION` beyond every previous release. Sparkle compares this integer. Keep it increasing even when the upstream version or date changes. Run `Scripts/app-version --check` to get the version. Summarise the changes and any upgrade precautions in `Docs/ja/releases/<version>.md` and `Docs/en/releases/<version>.md`. Run `Scripts/check-dependencies` again before release. Review any new changes for compatibility, run the checks above and commit the release changes.
 2. Use a Developer ID Application certificate, a [notarytool Keychain profile](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and the NP2A Sparkle key in the `io.github.shunnag.NP2A` Keychain account. If multiple Developer ID certificates exist, specify a SHA-1 fingerprint in `NP2A_SIGN_IDENTITY`. Keep a secure backup of the private key outside the repository. If it goes missing, restore the original key.
 3. Substitute your own Keychain profile below. Omit `--notarize` to stop after signing and testing.
 

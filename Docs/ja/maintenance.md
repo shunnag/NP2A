@@ -78,6 +78,17 @@ Scripts/check-dependencies
 
 [0.26.0](https://github.com/shunnag/NeiroKit/tree/0.26.0)ではCore MIDI 2.0のライブ入力処理が変わりました。NP2AはゲストのMIDIバイト列をNeiroCoreへ直接渡します。更新時は両機種でGM・GS・XGの演奏中に作った旧版のステートを読み込み、音色・保持中の音・音量を確認してください。
 
+NeiroKit [0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0)への更新では、Appleシリコンでの発音処理、XG・XGliteの電子ドラム、GSのGate Reverbが変わりました。次のコマンドでテスト用のSoundFontと演奏中のステートを作れます。更新前に保存し、同じフォルダを指定して更新後に読み込みます。
+
+```sh
+states=$(mktemp -d)
+NP2A_TEST_MIDI_STATE_WRITE="$states" swift test -c release --filter MIDIStateCompatibilityTests
+# 依存関係を更新してから読み込む
+NP2A_TEST_MIDI_STATE_READ="$states" swift test -c release --filter MIDIStateCompatibilityTests
+```
+
+PC-9801とPC-9821のそれぞれで既定の設定、GM、GS（SC-88）、XG、XGliteを試します。復元した音色と音程を検査し、音量の比較用にピーク値を表示します。
+
 ### Sparkle
 
 [Sparkleの安定版](https://github.com/sparkle-project/Sparkle/releases/latest)から配布アーカイブのバージョンとSHA-256を確認し、[Scripts/release-mac](../../Scripts/release-mac)の `SPARKLE` と `SHA256`、[同梱表記](../../THIRD-PARTY-NOTICES.md)のリンクを更新します。[App Sandboxの設定](https://sparkle-project.org/documentation/sandboxing/)と[署名付きフィード](https://sparkle-project.org/documentation/)の変更点を確認してください。
@@ -125,7 +136,7 @@ GitHub Actionsはどちらも手動実行（`workflow_dispatch`）で、対応�
 
 ## 公式アプリをリリースする
 
-1. `CURRENT_PROJECT_VERSION` を過去のどの配布版よりも大きくします。Sparkleはこの整数で新旧を比較します。上流の版や日付が変わってもリセットしません。`Scripts/app-version --check` で版番号を確認し、`Docs/ja/releases/<version>.md` と `Docs/en/releases/<version>.md` に変更点と更新時の注意を短く書きます。上記の検査を実行し、リリース対象の変更をコミットします。
+1. `CURRENT_PROJECT_VERSION` を過去のどの配布版よりも大きくします。Sparkleはこの整数で新旧を比較します。上流の版や日付が変わってもリセットしません。`Scripts/app-version --check` で版番号を確認し、`Docs/ja/releases/<version>.md` と `Docs/en/releases/<version>.md` に変更点と更新時の注意を短く書きます。`Scripts/check-dependencies` で公開前に上流を再確認します。更新があれば差分と互換性を確認し、上記の検査を実行してリリース対象の変更をコミットします。
 2. Developer ID Application証明書、[notarytoolのキーチェーンプロファイル](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)、NP2A用のSparkle署名鍵（キーチェーンのアカウント `io.github.shunnag.NP2A`）が必要です。証明書が複数ある場合は `NP2A_SIGN_IDENTITY` に対象のSHA-1を指定します。秘密鍵はリポジトリに保存せず、安全な場所にバックアップします。鍵が見つからない場合は元の鍵を復元し、勝手に作り直さないでください。
 3. 下のコマンドを実行します。プロファイル名は手元のものに置き換えてください。`--notarize` を省略すると署名とテストで終了します。
 

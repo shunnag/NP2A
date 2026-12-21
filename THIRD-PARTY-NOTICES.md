@@ -1,6 +1,6 @@
 # Third-party notices
 
-NP2A自体はMITライセンスです（`LICENSE`を参照）。NP2CoreライブラリはNP2kaiの一部をコンパイルしており、NP2kaiはgitサブモジュール`Vendor/NP2kai`として特定のリビジョンに固定されています。また、`NP2A_MIDI=0`でビルドした場合を除き、NeiroKitのNeiroCore（SoundFontシンセサイザー）もコンパイルします。NeiroKitはgitサブモジュール`Vendor/NeiroKit`として、リリース0.26.0に固定されています。PC-9801モード用のNP2Core98ライブラリは同じNP2kaiのソースをi286 CPUの構成でコンパイルしており、そのi286コア（`i286c`）には下記のNP2 developer teamのライセンス（`LICENSES/LICENSE.TXT`）が適用されます。このファイルには、NP2Aのビルドがコンパイルするサードパーティのコードのライセンスを、そのコードに限って記載しています。Package.swiftがコンパイルしないソース（`Scripts/upstream-exclusions.txt`を参照）はここでは扱っておらず、どのNP2Aのバイナリにも含まれていません。
+NP2A自体はMITライセンスです（`LICENSE`を参照）。NP2CoreライブラリはNP2kaiの一部をコンパイルしており、NP2kaiはgitサブモジュール`Vendor/NP2kai`として特定のリビジョンに固定されています。また、`NP2A_MIDI=0`でビルドした場合を除き、NeiroKitのNeiroCore（SoundFontシンセサイザー）もコンパイルします。NeiroKitはgitサブモジュール`Vendor/NeiroKit`として、リリース0.29.0に固定されています。PC-9801モード用のNP2Core98ライブラリは同じNP2kaiのソースをi286 CPUの構成でコンパイルしており、そのi286コア（`i286c`）には下記のNP2 developer teamのライセンス（`LICENSES/LICENSE.TXT`）が適用されます。このファイルには、NP2Aのビルドがコンパイルするサードパーティのコードのライセンスを、そのコードに限って記載しています。Package.swiftがコンパイルしないソース（`Scripts/upstream-exclusions.txt`を参照）はここでは扱っておらず、どのNP2Aのバイナリにも含まれていません。
 
 NP2kaiのいくつかのファイルは、`Patches/NP2kai`のパッチを当てた形でコンパイルしています（コピーは`Sources/NP2Core/patched`、一覧は`Package.swift`の`NP2A-PATCHED-SOURCES`）。パッチを当てたコピーとパッチには、変更したファイルのアップストリームのライセンス（そのファイルに該当する下記の表記）がそのまま適用されます。NP2AのMITライセンスは適用されません。
 
@@ -15,7 +15,7 @@ NP2Aのバイナリを配布する人は、これらの表記（fmgenをコン�
 NP2A itself is under the MIT licence (see `LICENSE`). The NP2Core library
 compiles parts of NP2kai, pinned as the git submodule `Vendor/NP2kai`, and,
 unless built with `NP2A_MIDI=0`, NeiroKit's NeiroCore (a SoundFont
-synthesizer), pinned at its release 0.26.0 as the git submodule
+synthesizer), pinned at its release 0.29.0 as the git submodule
 `Vendor/NeiroKit`. The NP2Core98 library, for PC-9801 mode, compiles the
 same NP2kai sources in the i286 configuration; its i286 core (`i286c`) is
 covered by the NP2 developer team's licence below (`LICENSES/LICENSE.TXT`). This
@@ -543,7 +543,7 @@ only the three levels. The default build contains no fmgen code.
 ## shunnag (NeiroKit, compiled unless NP2A_MIDI=0)
 
 The default build compiles the NeiroCore product (the C interface and the
-Swift NeiroEngine) from the git submodule `Vendor/NeiroKit` (release 0.26.0).
+Swift NeiroEngine) from the git submodule `Vendor/NeiroKit` (release 0.29.0).
 It synthesizes the emulated MIDI boards' output. np2a-headless and the tests
 also link its NeiroTestSupport library (a generated test SoundFont), under the
 same licence; the app does not. Builds made with `NP2A_MIDI=0` compile none

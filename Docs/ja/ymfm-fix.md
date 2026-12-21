@@ -2,7 +2,9 @@
 
 [開発資料](../README.md) · [English](../en/ymfm-fix.md) · [実験記録と見送った案](ymfm-experiments.md) · [ボードと音量](sound.md)
 
-この資料は[ymfm-fix `f20308e`](https://github.com/madscient/ymfm-fix/tree/f20308e15af506bfc3f6f30e14484b330acee89b)とNP2kai `5939e0c` を組み合わせた時点の記録です。次の更新では、[0027の依存リビジョン](../../Patches/NP2kai/0027-ymfm-fix.patch)を起点にしてください。NP2kai側での配線と、ymfm-fixの合成処理を分けて調べます。
+この資料は[ymfm-fix `7c4ea3a`](https://github.com/madscient/ymfm-fix/tree/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5)とNP2kai `5939e0c` を組み合わせた時点の記録です。次の更新では、[0027の依存リビジョン](../../Patches/NP2kai/0027-ymfm-fix.patch)を起点にしてください。NP2kai側での配線と、ymfm-fixの合成処理を分けて調べます。
+
+ビルド15で取り込んだ `7c4ea3a` までの変更は、主にYMF278BのPCM処理です。NP2Aは `ymfm_pcm.cpp` をコンパイルしますが、PC-98のYM2608などを鳴らす経路ではこのチップを使いません。[従来の測定値](ymfm-experiments.md)は測定時の `f20308e` のままです。
 
 **同じ上流版を使い、最適化を切っても入れても、出力とその先の発音が一致すること**を基準にします。上流が発音を修正した場合、以前のPCMと異なること自体はあり得ます。音量を絞ったまま進む位相や、次の書き込みで聞こえる残響も検査します。
 
@@ -38,7 +40,7 @@ HEADと `old` が違えば、どの差分を試しているか先に確認しま
 | `ymfm_opl.cpp`、`ymfm_fm.ipp` の `output_rhythm_ch*`、`keyonoff` | `opl_generate`、`released`、OPL3用のキー処理 | 楽器間での位相参照、4演算子の再割り当て、再発音 | `opl`、`opl_parity` |
 | クロック、音声の型、出力範囲、サンプル数 | `Filter`、`Stream`、`Device::mix_to` | 飽和と丸め、履歴の上書き、パン変更直後の左右差 | `filters`、`filter_batches`、`ssg_windows`、`stereo_tail`、`ssg_dc` |
 
-参照先は[上流の共通FM処理](https://github.com/madscient/ymfm-fix/blob/f20308e15af506bfc3f6f30e14484b330acee89b/src/ymfm_fm.ipp)、[OPN](https://github.com/madscient/ymfm-fix/blob/f20308e15af506bfc3f6f30e14484b330acee89b/src/ymfm_opn.cpp)、[OPL](https://github.com/madscient/ymfm-fix/blob/f20308e15af506bfc3f6f30e14484b330acee89b/src/ymfm_opl.cpp)、[SSG](https://github.com/madscient/ymfm-fix/blob/f20308e15af506bfc3f6f30e14484b330acee89b/src/ymfm_ssg.cpp)、[アダプター](../../Sources/NP2Core/ymfm/)、[単体試験](../../Tests/YMFMFix/check.cpp)、[全数照合](../../Tests/YMFMFix/tables.cpp)、[NP2Aの統合試験](../../Tests/NP2KitTests/YMFMTests.swift)です。表は関数名で追えるようにしています。
+参照先は[上流の共通FM処理](https://github.com/madscient/ymfm-fix/blob/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5/src/ymfm_fm.ipp)、[OPN](https://github.com/madscient/ymfm-fix/blob/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5/src/ymfm_opn.cpp)、[OPL](https://github.com/madscient/ymfm-fix/blob/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5/src/ymfm_opl.cpp)、[SSG](https://github.com/madscient/ymfm-fix/blob/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5/src/ymfm_ssg.cpp)、[アダプター](../../Sources/NP2Core/ymfm/)、[単体試験](../../Tests/YMFMFix/check.cpp)、[全数照合](../../Tests/YMFMFix/tables.cpp)、[NP2Aの統合試験](../../Tests/NP2KitTests/YMFMTests.swift)です。表は関数名で追えるようにしています。
 
 ### 2. 作業中の版を動かさずに試す
 
@@ -161,7 +163,7 @@ CMake、Ninja、SDL3、SDL3_ttfを使います。書き出し時には `0027` �
 
 境界の試験では、41,600 Hzの3,072フレームが通常分周のFMでちょうど4,096クロックになることを使います。`channel_blocks` は3,071、3,072、3,073フレームとその直後の1フレームを検査します。位相には別の落とし穴があります。`0x55555555 × 3 = 0xffffffff` は正しい32ビットの増分ですが、位相増分のキャッシュでは同じ値が「毎回計算する」という目印です。`Sustained::advance` は積をキャッシュへ格納せず、符号なしのまま位相へ足します。
 
-ここでのSSG-EGはFM演算子の特殊エンベロープです。独立の矩形波を作るSSGとは検査も処理も違います。上流でSSG-EGが変わったら[実測に基づく試験](https://github.com/madscient/ymfm-fix/blob/f20308e15af506bfc3f6f30e14484b330acee89b/doc/fork/upstream-review.md#L320-L356)と `ssg_eg` を先に見ます。
+ここでのSSG-EGはFM演算子の特殊エンベロープです。独立の矩形波を作るSSGとは検査も処理も違います。上流でSSG-EGが変わったら[実測に基づく試験](https://github.com/madscient/ymfm-fix/blob/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5/doc/fork/upstream-review.md#L320-L356)と `ssg_eg` を先に見ます。
 
 #### 例　12クロック目で通常処理に戻す理由
 

@@ -2,7 +2,9 @@
 
 [Development docs](../README.md) · [日本語](../ja/ymfm-fix.md) · [Experiments and rejected approaches](ymfm-experiments.md) · [Board routing and levels](sound.md)
 
-This guide describes [ymfm-fix `f20308e`](https://github.com/madscient/ymfm-fix/tree/f20308e15af506bfc3f6f30e14484b330acee89b) with NP2kai `5939e0c`. For a later checkout start with the dependency line in [0027](../../Patches/NP2kai/0027-ymfm-fix.patch). Review the synth and the wiring on the NP2kai side separately.
+This guide describes [ymfm-fix `7c4ea3a`](https://github.com/madscient/ymfm-fix/tree/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5) with NP2kai `5939e0c`. For a later checkout start with the dependency line in [0027](../../Patches/NP2kai/0027-ymfm-fix.patch). Review the synth and the wiring on the NP2kai side separately.
+
+Build 15 updates the pin to `7c4ea3a`. The changes in the synthesis code affect YMF278B PCM. NP2A compiles `ymfm_pcm.cpp` but the PC-98 boards emulated here do not use this chip. The [earlier measurements](ymfm-experiments.md) refer to the tested revision `f20308e`.
 
 **Within each upstream revision, switching the optimisations on and off must produce the same samples and the same subsequent notes.** A chip correction upstream may legitimately change PCM between revisions. Test what happens when a muted voice is turned back up and when old samples leave the filter after a new write.
 
@@ -38,7 +40,7 @@ If HEAD differs from `old`, identify the local changes first. `-W` shows surroun
 | `ymfm_opl.cpp`, `output_rhythm_ch*`, `keyonoff` in `ymfm_fm.ipp` | `opl_generate`, `released`, OPL3 key handling | Cross-channel phases, four-operator remapping, retrigger | `opl`, `opl_parity` |
 | Clock, sample type, output range or frame count | `Filter`, `Stream`, `Device::mix_to` | Clipping, rounding, overwritten history, pan transitions | `filters`, `filter_batches`, `ssg_windows`, `stereo_tail`, `ssg_dc` |
 
-Start at the named functions in the [FM engine](https://github.com/madscient/ymfm-fix/blob/f20308e15af506bfc3f6f30e14484b330acee89b/src/ymfm_fm.ipp), [OPN](https://github.com/madscient/ymfm-fix/blob/f20308e15af506bfc3f6f30e14484b330acee89b/src/ymfm_opn.cpp), [OPL](https://github.com/madscient/ymfm-fix/blob/f20308e15af506bfc3f6f30e14484b330acee89b/src/ymfm_opl.cpp), [SSG](https://github.com/madscient/ymfm-fix/blob/f20308e15af506bfc3f6f30e14484b330acee89b/src/ymfm_ssg.cpp), [adapter](../../Sources/NP2Core/ymfm/), [signal tests](../../Tests/YMFMFix/check.cpp), [exhaustive checks](../../Tests/YMFMFix/tables.cpp) and [guest tests](../../Tests/NP2KitTests/YMFMTests.swift).
+Start at the named functions in the [FM engine](https://github.com/madscient/ymfm-fix/blob/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5/src/ymfm_fm.ipp), [OPN](https://github.com/madscient/ymfm-fix/blob/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5/src/ymfm_opn.cpp), [OPL](https://github.com/madscient/ymfm-fix/blob/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5/src/ymfm_opl.cpp), [SSG](https://github.com/madscient/ymfm-fix/blob/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5/src/ymfm_ssg.cpp), [adapter](../../Sources/NP2Core/ymfm/), [signal tests](../../Tests/YMFMFix/check.cpp), [exhaustive checks](../../Tests/YMFMFix/tables.cpp) and [guest tests](../../Tests/NP2KitTests/YMFMTests.swift).
 
 ### 2. Try a revision without moving the checkout
 
@@ -155,7 +157,7 @@ The main code is in `Preparation`, `ChannelBlock` and `Sustained` in [np2_fm.h](
 
 At 41,600 Hz, 3,072 frames consume exactly 4,096 FM ticks with the normal divisor. `channel_blocks` checks 3,071, 3,072 and 3,073 frames and the following single frame. Phase has a separate trap. The product `0x55555555 × 3 = 0xffffffff` is a valid 32-bit increment, but the phase-step cache reserves that value for dynamic updates. `Sustained::advance` adds the unsigned product directly to phase without storing it in the cache.
 
-SSG-EG is the special envelope of an FM operator. The separate SSG produces square waves and noise. When upstream changes SSG-EG, start with the [hardware observations](https://github.com/madscient/ymfm-fix/blob/f20308e15af506bfc3f6f30e14484b330acee89b/doc/fork/upstream-review.md#L320-L356) and `ssg_eg`.
+SSG-EG is the special envelope of an FM operator. The separate SSG produces square waves and noise. When upstream changes SSG-EG, start with the [hardware observations](https://github.com/madscient/ymfm-fix/blob/7c4ea3ad08693ca853f82a27ca3fc9792aecfcc5/doc/fork/upstream-review.md#L320-L356) and `ssg_eg`.
 
 #### Example of a return to ordinary synthesis on tick 12
 
