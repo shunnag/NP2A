@@ -95,6 +95,30 @@ git worktree add --detach "$trial/NP2A" "$base"
 
 従来のCPUで有効になるのは0100だけです。`x87_math.h` は単体試験から使えます。RSの命令デコードや三角関数の呼び出しを含む0101は `core` 側に分けました。[演算の仕組みと比較結果](x87.md)も参照してください。`--base` は移植用ヘッダーの追加を伴わない独立した修正用です。`core` や `--bundle` の基点は従来どおりです。
 
+### .13 で時刻と新規ディスクも試す
+
+インストーラ自身にPC-98の起動コードを書き込ませたい場合は、新規HDI・NHD作成時に起動セクタを空にできる差分を独立して移せます。既存のディスクには何もしません。`de00d67` のうち、RS用の書き出しスクリプトの変更を除きます。
+
+```sh
+trial=$(mktemp -d)
+base=v0.86.104.260905.13
+Scripts/export-rs --base "$base" --component x87 --component reset-tsc --output "$trial/cpu.patch"
+git diff --binary --full-index de00d67^ de00d67 -- . ':!Scripts/export-rs' > "$trial/disk.patch"
+git worktree add --detach "$trial/NP2A" "$base"
+(
+    set -e
+    cd "$trial/NP2A"
+    git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit
+    git apply --check "$trial/cpu.patch" "$trial/disk.patch"
+    git apply "$trial/cpu.patch" "$trial/disk.patch"
+    Scripts/patch-upstream --check
+    Scripts/test-rs-x87
+    swift test -c release
+)
+```
+
+`main` の `a5b363c` のコピーに、この3つの変更を適用して確認しました。NeiroKitは適用先の版を使い、Swiftの269件、演算と変換の4,901,100件、設定表とコアAPIの照合に合格しました。別途、同じ本流のコピーで [RESETTSC](../../Tests/RS/reset-tsc.S) が0104の適用前に失敗し、適用後に成功することを確認しました。いずれの差分にもRSのCPU本体やWindowsのファイルは含まれません。
+
 ## 研究部分を単体で試す
 
 | `--component` | 依存関係と試験 |
