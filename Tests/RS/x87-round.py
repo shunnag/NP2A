@@ -9,9 +9,8 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 
 
-def sector(assemble, tcg=False):
-    image = bytearray(assemble(HERE / "x87-round.S", ["-DTCG"] if tcg else []))
-    offset = 512
+def answers():
+    rows = bytearray()
     for pc, p in ((0, 24), (2, 53), (3, 64)):
         # At p bits, sqrt(2) is measured in units of 2^(1-p),
         # and the magnitude of -1/3 in units of 2^(-1-p).
@@ -24,10 +23,16 @@ def sector(assemble, tcg=False):
             b = quotient + (rc == 1 or (rc == 0 and 2 * remainder > 3))
             row = struct.pack("<HQHQHhh", cw, a << (64 - p), 0x3fff, b << (64 - p), 0xbffd,
                               3 if rc == 2 else 2, -3 if rc == 1 else -2)
-            image[offset:offset+len(row)] = row
-            offset += len(row)
-    if offset > 1024:
+            rows.extend(row)
+    return bytes(rows)
+
+
+def sector(assemble, tcg=False):
+    image = bytearray(assemble(HERE / "x87-round.S", ["-DTCG"] if tcg else []))
+    table = answers()
+    if len(table) > 512:
         raise ValueError("x87 answers exceed boot sector")
+    image[512:512 + len(table)] = table
     return bytes(image)
 
 

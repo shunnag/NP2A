@@ -1,18 +1,36 @@
 /* NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
- * The same protected-mode test runs as a PC-98 disk and a TCG ROM.
- * x87-round.py appends 12 independent expected answers at offset 512. */
+ * Use the same checks and integer-generated table on the PC-98, in
+ * a QEMU TCG ROM and in a Win32 process with a user-mode FPU. */
+#ifdef _WIN32
+.intel_syntax noprefix
+.text
+.set @feat.00, 1
+.globl _check_rounds
+_check_rounds:
+    push ebp
+    push ebx
+    push edi
+    push esi
+    mov esi, [esp+20]
+    sub esp, 28
+    mov ebp, esp
+    fnstcw [ebp+24]
+#else
 #include "Work/boot.inc"
     mov eax, cr0
     and eax, -13
     mov cr0, eax
+#endif
     fninit
 #ifdef TCG
     mov al, 'S'
     out 0xe9, al
 #endif
     mov edi, 0xbad00000
+#ifndef _WIN32
     mov esi, 0x10200
     mov ebp, 0x40000
+#endif
     mov dword ptr [ebp], 2
     mov dword ptr [ebp+4], 3
     mov dword ptr [ebp+8], 0x40200000   /* 2.5 */
@@ -52,6 +70,17 @@ next_mode:
     jnz next_mode
     mov edi, 0x52539821
 failed:
+#ifdef _WIN32
+    fninit
+    fldcw [ebp+24]
+    mov eax, edi
+    lea esp, [ebp+28]    /* a failing check can leave a return address */
+    pop esi
+    pop edi
+    pop ebx
+    pop ebp
+    ret
+#else
 #ifdef TCG
     mov al, 'E'
     out 0xe9, al
@@ -67,6 +96,7 @@ failed:
 #endif
     hlt
     jmp failed
+#endif
 check:
     fnstsw ax
     and ax, 0x38ff
@@ -83,4 +113,6 @@ check:
     jne failed
     add esi, 10
     ret
+#ifndef _WIN32
     .org 512
+#endif
