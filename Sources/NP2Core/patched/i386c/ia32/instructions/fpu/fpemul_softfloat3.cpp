@@ -117,6 +117,11 @@ static INLINE void FPU_SetCW(UINT16 cword)
 	}
 }
 
+#if defined(NP2A_X87_MATH) && defined(__SIZEOF_INT128__)
+#include "np2a_x87_math.h"
+#define NP2A_USE_X87_MATH
+#endif
+
 /* SoftFloat reports exceptions raised by the current host-side operation.
  * x87 exception flags are sticky, so each operation starts with an empty
  * SoftFloat flag set and merges only newly raised exceptions into the x87
@@ -129,6 +134,10 @@ static INLINE void FPU_SoftFloatBegin(void)
 static INLINE void FPU_SoftFloatEnd(void)
 {
 	const UINT8 flags = softfloat_exceptionFlags;
+#ifdef NP2A_USE_X87_MATH
+	/* An exact operation leaves all sticky flags and TOP untouched. */
+	if (!flags) return;
+#endif
 	const UINT16 result = (UINT16)(
 		((flags & softfloat_flag_invalid) >> 4) |
 		((flags & softfloat_flag_infinite) >> 1) |
@@ -138,6 +147,67 @@ static INLINE void FPU_SoftFloatEnd(void)
 	FPU_STATUSWORD |= result;
 }
 
+#ifdef NP2A_USE_X87_MATH
+static INLINE sw_extFloat80_t c_float_to_floatx80(float value) {
+	uint32_t bits;
+	memcpy(&bits, &value, sizeof(bits));
+	return np2a_f80_from_f32(bits);
+}
+static INLINE sw_extFloat80_t c_double_to_floatx80(double value) {
+	uint64_t bits;
+	memcpy(&bits, &value, sizeof(bits));
+	return np2a_f80_from_f64(bits);
+}
+/* Preserve the original straight-line widening between sin and cos.
+ * A branch here can inhibit Clang's paired call. Moving both calls
+ * before the conversion can introduce pairing in instrumented builds.
+ * The two libm paths can differ in the last bit on Darwin. */
+static INLINE sw_extFloat80_t c_double_to_floatx80_trig(double value) {
+	sw_float64_t bits;
+	memcpy(&bits, &value, sizeof(bits));
+	return f64_to_extF80(bits);
+}
+static INLINE sw_extFloat80_t int16_to_floatx80(SINT16 value) {
+	return np2a_f80_from_int(value);
+}
+static INLINE sw_extFloat80_t int32_to_floatx80(SINT32 value) {
+	return np2a_f80_from_int(value);
+}
+static INLINE sw_extFloat80_t int64_to_floatx80(SINT64 value) {
+	return np2a_f80_from_int(value);
+}
+
+static INLINE float floatx80_to_c_float(sw_extFloat80_t value) {
+	uint32_t bits = (uint32_t)np2a_f80_to_real(value, false);
+	float result;
+	memcpy(&result, &bits, sizeof(result));
+	return result;
+}
+static INLINE double floatx80_to_c_double(sw_extFloat80_t value) {
+	uint64_t bits = (uint64_t)np2a_f80_to_real(value, true);
+	double result;
+	memcpy(&result, &bits, sizeof(result));
+	return result;
+}
+static INLINE SINT16 floatx80_to_int16_np2(sw_extFloat80_t value) {
+	return np2a_f80_to_int(value, 2);
+}
+static INLINE SINT32 floatx80_to_int32_np2(sw_extFloat80_t value) {
+	return np2a_f80_to_int(value, 4);
+}
+static INLINE SINT64 floatx80_to_int64_np2(const sw_extFloat80_t value) {
+	return np2a_f80_to_int(value, 8);
+}
+static INLINE SINT16 floatx80_to_int16(sw_extFloat80_t value) {
+	return np2a_f80_to_int(value, 2);
+}
+static INLINE SINT32 floatx80_to_int32(sw_extFloat80_t value) {
+	return np2a_f80_to_int(value, 4);
+}
+static INLINE SINT64 floatx80_to_int64(const sw_extFloat80_t value) {
+	return np2a_f80_to_int(value, 8);
+}
+#else
 static INLINE sw_extFloat80_t c_float_to_floatx80(float value) {
 	sw_float32_t f = *(sw_float32_t*)(&value);
 	return f32_to_extF80(f);
@@ -182,6 +252,7 @@ static INLINE SINT32 floatx80_to_int32(sw_extFloat80_t value) {
 static INLINE SINT64 floatx80_to_int64(const sw_extFloat80_t value) {
 	return extF80_to_i64(value, softfloat_roundingMode, true);
 }
+#endif
 static INLINE SINT16 floatx80_to_int16_round_to_zero(sw_extFloat80_t value) {
 	return extF80_to_i16(value, softfloat_round_minMag, true);
 }
@@ -196,6 +267,29 @@ static INLINE sw_extFloat80_t floatx80_round_to_int(const sw_extFloat80_t value)
 	return extF80_roundToInt(value, softfloat_roundingMode, true);
 }
 
+#ifdef NP2A_USE_X87_MATH
+static INLINE sw_extFloat80_t floatx80_add(sw_extFloat80_t a, sw_extFloat80_t b) {
+	return np2a_f80_add(a, b, false);
+}
+static INLINE sw_extFloat80_t floatx80_sub(sw_extFloat80_t a, sw_extFloat80_t b) {
+	return np2a_f80_add(a, b, true);
+}
+static INLINE sw_extFloat80_t floatx80_mul(sw_extFloat80_t a, sw_extFloat80_t b) {
+	return np2a_f80_mul(a, b);
+}
+static INLINE sw_extFloat80_t floatx80_div(sw_extFloat80_t a, sw_extFloat80_t b) {
+	return np2a_f80_div(a, b);
+}
+static INLINE bool floatx80_eq(sw_extFloat80_t a, sw_extFloat80_t b) {
+	return np2a_f80_eq(a, b);
+}
+static INLINE bool floatx80_lt(sw_extFloat80_t a, sw_extFloat80_t b) {
+	return np2a_f80_lt(a, b);
+}
+static INLINE bool floatx80_is_nan(sw_extFloat80_t a) {
+	return np2a_f80_snan(a);
+}
+#else
 static INLINE sw_extFloat80_t floatx80_add(sw_extFloat80_t a, sw_extFloat80_t b) {
 	return extF80_add(a, b);
 }
@@ -217,13 +311,18 @@ static INLINE bool floatx80_lt(sw_extFloat80_t a, sw_extFloat80_t b) {
 static INLINE bool floatx80_is_nan(sw_extFloat80_t a) {
 	return extF80_isSignalingNaN(a);
 }
+#endif
 static INLINE bool floatx80_is_inf(sw_extFloat80_t a) {
 	uint16_t exponent = a.signExp & 0x7FFF;
 	uint64_t significand = a.signif;
 	return (exponent == 0x7FFF) && (significand == UINT64_C(0x8000000000000000));
 }
 static INLINE sw_extFloat80_t floatx80_sqrt(sw_extFloat80_t a) {
+#ifdef NP2A_USE_X87_MATH
+	return np2a_f80_sqrt(a);
+#else
 	return extF80_sqrt(a);
+#endif
 }
 
 
@@ -767,8 +866,13 @@ static void FPU_FSINCOS(void) {
 
 	FPU_SoftFloatBegin();
 	temp = floatx80_to_c_double(FPU_STAT.reg[FPU_STAT_TOP].d);
+#ifdef NP2A_USE_X87_MATH
+	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80_trig(sin(temp));
+	FPU_push(c_double_to_floatx80_trig(cos(temp)));
+#else
 	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(sin(temp));
 	FPU_push(c_double_to_floatx80(cos(temp)));
+#endif
 	FPU_STATUSWORD &= ~FP_C2_FLAG;
 	FPU_SoftFloatEnd();
 	return;

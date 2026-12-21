@@ -100,6 +100,7 @@ np2a_pcmp.h
 np2a_sse41.h
 np2a_test_regs.h
 np2a_upstream.h
+np2a_x87_math.h
 oemtext.h
 scrnmng.h
 soundmng.h

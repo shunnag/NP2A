@@ -63,7 +63,8 @@ jobs:
         run: |
           Scripts/test-core-patch --patch-dir "$RUNNER_TEMP" \
             --case hma --case stack --case pg-data --case pg-retrace \
-            --case scatter --case stripes --case overlay --case score
+            --case scatter --case stripes --case overlay --case score \
+            --case x87-sum --case x87-div --case x87-orbit --case x87-sincos
 
       - name: Export both standalone sound patches and compare the synthesizers
         run: |
@@ -125,6 +126,11 @@ jobs:
 
       - name: Compare the Release cores with and without optimisations
         run: Scripts/benchmark-core --repeat 0 --stress 12800
+
+      - name: Check x87 results and state restores with AddressSanitizer
+        run: |
+          Scripts/benchmark-core --asan --core pc9821 --multiplier 16 --video-waits --rate 96000 \
+            --case x87-control --case x87-flags --case x87-pages --case x87-orbit --case x87-sincos --stress 0
 
       - name: Compare FM and SSG output before and after each engine’s optimisations
         run: Scripts/benchmark-sound

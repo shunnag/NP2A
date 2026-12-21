@@ -49,6 +49,7 @@ exclude np2_thread.c Thread helpers of upstream's ports (listed by wx); the port
 add-define SUPPORT_YMFM_FIX Use the ymfm-fix adapters from patch 0027.
 add-define NP2A_EGC_FILL Batch eligible EGC fills in the IA-32 core (0078).
 add-define NP2A_REP_PAGES Combine pre-validated contiguous RAM pages in IA-32 REP MOVS/STOS (0099).
+add-define NP2A_X87_MATH Specialize binary80 arithmetic with integer residual checks (0106).
 drop-define SUPPORT_PNG Needs libpng, which NP2A does not link; screenshots go through ImageIO in NP2Kit.
 drop-define OSLINEBREAK_CRLF Windows line breaks; NP2A sets OSLINEBREAK_LF like upstream's non-Windows builds.
 drop-define USE_CPU_MODRMPREFETCH Upstream sets it only if(WIN32).

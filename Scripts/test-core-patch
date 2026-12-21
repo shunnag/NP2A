@@ -40,10 +40,11 @@ def extract(temp, name):
 
 def libretro_build(tree, revision, options):
     print(f"Building Libretro {tree.name} patch", flush=True)
+    flags = ["-f", tree.parent / "extra.mk"]
     if options.sound_patch:
-        flags = [f"NP2KAI_YMFM_FIX_DIR={options.ymfm_dir.resolve()}", f"NP2KAI_FMGEN={int(options.fmgen)}"]
+        flags += [f"NP2KAI_YMFM_FIX_DIR={options.ymfm_dir.resolve()}", f"NP2KAI_FMGEN={int(options.fmgen)}"]
     else:
-        flags = ["-f", tree.parent / "extra.mk", "CXX_VER=-std=gnu++17"]
+        flags.append("CXX_VER=-std=gnu++17")
     run(["make", "-j8", "-f", "Makefile.libretro", *flags,
          "platform=osx", "arch=arm64", "CC=clang", "CXX=clang++",
          "NP2KAI_VERSION=standalone-test", "NP2KAI_HASH=" + revision[:7]], tree / "sdl")
@@ -138,16 +139,21 @@ def compare(temp, cores, name, setting, options):
 def sdl_tests(temp, trees, cases, options, fix):
     for tree in trees:
         print(f"Building SDL3 {tree.name} patch", flush=True)
-        # Exercise the same opt-in C paths as the Libretro builds.
-        flags = ["-DCMAKE_C_FLAGS_INIT=-DNP2A_EGC_FILL -DNP2A_REP_PAGES"]
+        # Exercise the same opt-in paths as the Libretro builds.
+        flags = ["-DCMAKE_C_FLAGS_INIT=-DNP2A_EGC_FILL -DNP2A_REP_PAGES",
+                 "-DCMAKE_CXX_FLAGS_INIT=-DNP2A_X87_MATH"]
         if options.sound_patch:
             flags += [f"-DNP2KAI_YMFM_FIX_DIR={options.ymfm_dir.resolve()}",
                       f"-DNP2KAI_FMGEN={'ON' if options.fmgen else 'OFF'}"]
-        if options.ubsan and tree.name == "after":
-            # The upstream reference has known alignment and signed shift
-            # diagnostics. Instrument the patched files in the new build.
+        if options.ubsan:
+            # Instrument all optimised sources. Upstream has known alignment
+            # and shift diagnostics elsewhere, but the x87 translation unit
+            # needs matching flags on both sides. On Darwin UBSan can keep
+            # Clang from combining sin/cos, changing the last bit of FSINCOS.
             stats = run(["git", "apply", "--numstat", temp / "performance.patch"], tree)
             sources = [row.split("\t")[-1] for row in stats.decode().splitlines()]
+            if tree.name == "before":
+                sources = [s for s in sources if s.endswith("/fpemul_softfloat3.cpp")]
             flags.append("-DNP2A_UBSAN_SOURCES=" + ";".join(sources))
         run(["cmake", "-S", ".", "-B", "build", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", *flags,
              f"-DCMAKE_PROJECT_INCLUDE={ROOT}/Tests/CoreBench/sdl.cmake", "-DBUILD_WX=OFF",
@@ -178,12 +184,12 @@ def sdl_tests(temp, trees, cases, options, fix):
 def libretro_tests(temp, trees, cases, revision, options):
     # Both builds need C++17 and the two YMZ sources missing from
     # Makefile.libretro at 5939e0c. Leave the upstream files untouched.
-    (temp / "extra.mk").write_text(
-        # Both EGC and paged REP optimisations are opt-in on other ports.
-        # Defining it for both builds also checks the public build flags.
-        "CFLAGS += -DNP2A_EGC_FILL -DNP2A_REP_PAGES\n"
-        "SOURCES_C += ../sound/ymzadpcmc.c ../sound/ymzadpcmg.c\n"
-        "$(TARGET): $(OBJECTS)\n")
+    extra = ("CFLAGS += -DNP2A_EGC_FILL -DNP2A_REP_PAGES\n"
+             "CXXFLAGS += -DNP2A_X87_MATH\n")
+    if not options.sound_patch:
+        extra += ("SOURCES_C += ../sound/ymzadpcmc.c ../sound/ymzadpcmg.c\n"
+                  "$(TARGET): $(OBJECTS)\n")
+    (temp / "extra.mk").write_text(extra)
     cores = [libretro_build(tree, revision, options) for tree in trees]
     include = temp / "before/sdl/libretro/libretro-common/include"
     run(["xcrun", "clang", "-O2", "-Wall", "-Wextra", "-I", include,
@@ -229,7 +235,7 @@ def main():
         parser.error("timing requires --sdl3, a positive count and no --ubsan")
     # Stock 16-bit cores can stop before the second ADD. Run the two
     # reproductions by default only when 0025 is applied on both sides.
-    # NP2A's x87-control diagnostic depends on a separate correctness
+    # NP2A's precision tests depend on a separate correctness
     # patch which the standalone performance series does not include.
     cases = dict.fromkeys(args.case or (available if args.step_fix else BENCH["CASES"]))
     if (args.step_fix or cases.keys() & BENCH["REARM"].keys()) and not (args.sdl3 or args.ubsan):

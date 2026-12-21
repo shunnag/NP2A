@@ -32,7 +32,8 @@ CASES = {
     "x87-sum": "PM X87 SERIES", "x87-madd": "PM X87 MADD", "x87-div": "PM X87 DIVIDE",
     "x87-mem": "PM X87 MEMORY", "x87-int": "PM X87 INTEGER", "x87-dot": "PM X87 DOT",
     "x87-3d": "PM X87 PROJECT", "x87-branch": "PM X87 CLIP", "x87-orbit": "PM X87 ORBIT",
-    "x87-mixed": "PM X87 PROJECT INTERLEAVED",
+    "x87-mixed": "PM X87 PROJECT INTERLEAVED", "x87-pages": "PM X87_PAGES",
+    "x87-flags": "PM X87 X87_FLAGS", "x87-sincos": "PM X87 SINCOS",
     "pm-alu": "PM ALU", "pm-data": "PM DATA", "pm-copy": "PM COPY",
     "pm-high": "PM COPY HIGH", "pm-span": "PM SPAN", "pm-cs": "PM CS_LIMIT",
     "pm-scan": "PM SCAN", "pm-compare": "PM COMPARE",
@@ -51,7 +52,9 @@ CASES = {
 # Only the NP2A builds include the trap (0025) and precision (0105)
 # corrections. Pristine upstream builds can run CASES alone.
 REARM = {"step-popf": "STEP REARM_TF", "step-iret": "STEP REARM_TF STEP_IRET"}
-NP2A_CASES = {**CASES, **REARM, "x87-control": "PM X87 X87_CONTROL"}
+MADD_PRECISION = {"x87-madd24": 0x007f, "x87-madd53": 0x027f}
+NP2A_CASES = {**CASES, **REARM, "x87-control": "PM X87 X87_CONTROL",
+              **dict.fromkeys(MADD_PRECISION, CASES["x87-madd"])}
 # The additional disk requires a GRCG and two 16-colour VRAM pages.
 # It can be requested independently of the standard benchmark workloads.
 DIAGNOSTICS = {"cpu-check": "", "video-check": "VIDEO_CHECK"}
@@ -59,9 +62,11 @@ DIAGNOSTICS = {"cpu-check": "", "video-check": "VIDEO_CHECK"}
 EXTRA_CASES = {"score"}
 CHECK_ONLY = {"floppy", "irq", "real32", "pm-span", "pm-limit", "pm-cs", "pg-fault", "pg-wp",
               "pg-code", "pg-alias", "pg-remap", "pg-user-w", "pg-user-r", "pg-user-s", "pg-user-c",
-              "ip-wrap", "step", "boundary", "rmw", "egc", "palette", "hdd", "scsi", "x87-control",
+              "ip-wrap", "step", "boundary", "rmw", "egc", "palette", "hdd", "scsi",
+              "x87-control", "x87-pages", "x87-flags", "x87-sincos",
               *DIAGNOSTICS, *REARM}
-SAVE_CASES = {"mixed", "pg-copy", "x87-control", "x87-sum", "x87-3d", "x87-branch", "x87-orbit"}
+SAVE_CASES = {"mixed", "pg-copy", "x87-control", "x87-pages", "x87-sum", "x87-3d", "x87-branch",
+              "x87-orbit", *MADD_PRECISION}
 IA32_ONLY = {name for name, flags in NP2A_CASES.items() if flags.startswith("PM ")} | {"packed", "real32", "vram32"}
 CORES = ("pc9821", "pc9801", "v30")
 STRESS_GROUPS = {"pc9821": 17, "pc9801": 11, "v30": 9}
@@ -85,7 +90,7 @@ def disk_hash(path):
     return digest.hexdigest()
 
 
-def x87_answers():
+def x87_rows():
     """Generate exact results independently of the host FPU or SoftFloat."""
     def madd(bits, rc):
         # Positive x = x * (1 + 2^-10) + 1 in fixed point, with 80
@@ -117,8 +122,12 @@ def x87_answers():
             cw = 0x7f | pc << 8 | rc << 10
             a = root + (rc == 2 or (rc == 0 and (2 * root + 1)**2 < 4 * n))
             b = q + (rc == 1 or (rc == 0 and 2 * rem > 3))
-            yield from struct.pack("<HQQhhQ", cw, a << (64 - bits), b << (64 - bits),
-                                   3 if rc == 2 else 2, -3 if rc == 1 else -2, madd(bits, rc))
+            yield (cw, a << (64 - bits), b << (64 - bits),
+                   3 if rc == 2 else 2, -3 if rc == 1 else -2, madd(bits, rc))
+
+
+def x87_answers():
+    return b"".join(struct.pack("<HQQhhQ", *row) for row in x87_rows())
 
 
 def boot_image(name, *, opna=None):
@@ -130,6 +139,10 @@ def boot_image(name, *, opna=None):
     flags = ["-D" + option for option in definitions.split()]
     if name == "x87-control":
         flags.append("-DX87_ANSWERS=" + ",".join(map(str, x87_answers())))
+    if name in MADD_PRECISION:
+        cw = MADD_PRECISION[name]
+        expected = next(row[-1] for row in x87_rows() if row[0] == cw)
+        flags += [f"-DMADD_CW={cw}", f"-DMADD_LO={expected & 0xffffffff:#x}", f"-DMADD_HI={expected >> 32:#x}"]
     if opna:
         if name != "fm":
             raise ValueError("the extended register table needs the FM boot sector")
@@ -198,7 +211,7 @@ def prepare_project(project, reference, *, sound_reference=False, baseline_throu
         # Leave out the matching build flags as well. For example, the
         # reference through 0047 patches memvram.c but does not include
         # the EGC helper or its additional header from 0078.
-        for feature, flag in ((78, "NP2A_EGC_FILL"), (99, "NP2A_REP_PAGES")):
+        for feature, flag in ((78, "NP2A_EGC_FILL"), (99, "NP2A_REP_PAGES"), (106, "NP2A_X87_MATH")):
             if reference and baseline_through < feature:
                 manifest = manifest.replace(f'    "{flag}",\n', '')
         if sound_reference:

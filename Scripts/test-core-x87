@@ -5,11 +5,34 @@ cd "$(dirname "$0")/.."
 target=.build/core-x87
 mkdir -p "$target"
 d=Vendor/NP2kai/i386c/ia32/instructions/fpu/softfloat3
-soft=("$d"/{softfloat_state,softfloat_raiseFlags,extF80_{add,sub},s_{addMags,subMags,roundPackTo}ExtF80}.c)
-soft+=("$d"/s_{add128,sub128,shiftRightJam128,shiftRightJam64Extra,countLeadingZeros8,propagateNaNExtF80UI}.c)
+soft=("$d"/{softfloat_state,softfloat_raiseFlags,extF80_{add,sub,mul,div,sqrt,eq,lt,isSignalingNaN},s_{addMags,subMags,roundPackTo}ExtF80}.c)
+soft+=("$d"/s_{approxRecip32_1,approxRecipSqrt32_1,approxRecipSqrt_1Ks,approxRecip_1Ks,propagateNaNExtF80UI}.c)
+soft+=("$d"/s_{add128,sub128,le128,lt128,mul64ByShifted32To128,mul64To128,shiftRightJam128,shiftRightJam64Extra,countLeadingZeros8}.c)
+soft+=("$d"/{{i,f}{32,64}_to_extF80,extF80_to_{i16,i32,i64,f32,f64}}.c)
+soft+=("$d"/s_{roundToI{16,32,64},roundPackToF{32,64},shiftRightJam{32,64},normSubnormalF{32,64}Sig}.c)
+soft+=("$d"/s_{{f32,f64,extF80}UIToCommonNaN,commonNaNTo{F32,F64,ExtF80}UI}.c)
 patched=Sources/NP2Core/patched/i386c/ia32/instructions/fpu/softfloat3
 soft+=("$patched"/{s_normRoundPackToExtF80,s_normSubnormalExtF80Sig}.c)
-flags=(-std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-label -IVendor/NP2kai)
+flags=(-std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-label -ISources/NP2Core/port/include -IVendor/NP2kai)
+if [[ ${1:-} == --rosetta ]]; then
+    # Exercise the portable integer paths and SoftFloat square root
+    # without the Apple silicon estimate. MPFR stays native-only.
+    shift
+    xcrun clang -arch x86_64 -mno-red-zone -fsanitize=undefined -fno-sanitize-recover=all \
+        "${flags[@]}" Tests/CoreBench/x87.c "${soft[@]}" -o "$target/rosetta"
+    echo "x86_64 (Rosetta)"
+    /usr/bin/arch -x86_64 "$target/rosetta" "$@"
+    echo "Native"
+fi
 flags+=(-fsanitize=address,undefined -fno-sanitize-recover=all)
-xcrun clang "${flags[@]}" Tests/CoreBench/x87.c "${soft[@]}" -o "$target/test"
-"$target/test"
+prog=test
+if [[ ${1:-} == --mpfr ]]; then
+    # Optional independent oracle, never linked into the emulator.
+    pkg-config --exists mpfr gmp || { echo "Expected MPFR and GMP (pkg-config)" >&2; exit 1; }
+    read -r -a extra <<<"$(pkg-config --cflags --libs mpfr gmp)"
+    flags+=(-DNP2A_TEST_MPFR "${extra[@]}")
+    prog=mpfr
+    shift
+fi
+xcrun clang "${flags[@]}" Tests/CoreBench/x87.c "${soft[@]}" -o "$target/$prog"
+"$target/$prog" "$@"

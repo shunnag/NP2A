@@ -810,6 +810,7 @@ let ia32Defines: [String] = [
     "CPUCORE_IA32",
     "NP2A_EGC_FILL",
     "NP2A_REP_PAGES",
+    "NP2A_X87_MATH",
     "IA32_PAGING_EACHSIZE",
     "IA32_REBOOT_ON_PANIC",
     "SUPPORT_CRT31KHZ",

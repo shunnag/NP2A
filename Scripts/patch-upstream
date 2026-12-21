@@ -260,6 +260,11 @@ if [ -s "$TMP/touched" ] && [ "$FAIL" = 0 ]; then
 			# compiled against the pinned implementation with the patched one.
 			extra=(-include "$NP2A_CORE/ymfm/np2_opl.h")
 			replaced="$NP2A_CORE/upstream/sound/mamebsd/ymfm_opl.h" ;;
+		i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp)
+			if grep -qx -- '-DNP2A_X87_MATH' "$TMP/flags.$config.rsp" &&
+			   grep -q '^#include "np2a_x87_math.h"' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
+				extra=(-include "$NP2A_CORE/port/include/np2a_x87_math.h")
+			fi ;;
 		i386c/ia32/instructions/system_inst.c)
 			if grep -q '^#include <np2a_test_regs.h>' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
 				extra=(-include "$NP2A_CORE/port/include/np2a_test_regs.h")

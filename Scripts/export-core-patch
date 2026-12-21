@@ -31,12 +31,26 @@ for patch in "${patches[@]}"; do
     git -C "$tree" -c core.whitespace=cr-at-eol apply --whitespace=error-all "$patch"
 done
 
+# 0106 includes its helper next to the upstream C++ source. Keep the
+# exported file self-contained, including the licence of the new code.
+helper=i386c/ia32/instructions/fpu/np2a_x87_math.h
+{
+    printf '/*\n'
+    sed -n '1,/^SOFTWARE\.$/p' "$NP2A_ROOT/LICENSE"
+    printf '*/\n'
+    tail -n +2 "$NP2A_CORE/port/include/np2a_x87_math.h"
+} > "$tree/$helper"
+git -C "$tree" add -N -f -- "$helper"
+
 # Multiple patches touch the same files. Produce a single diff against
 # upstream and check that reversing it restores every byte of the input.
 git -C "$tree" diff --no-color --no-ext-diff --no-textconv --no-renames \
     --unified=3 --src-prefix=a/ --dst-prefix=b/ > "$tmp/changes"
+git -C "$tree" update-index --force-remove -- "$helper"
 git -C "$tree" apply --whitespace=nowarn --reverse "$tmp/changes"
+[[ ! -e "$tree/$helper" ]] || np2a_die "export did not remove $helper on reverse"
 git -C "$tree" diff --exit-code --quiet
+git -C "$tree" apply --check --whitespace=nowarn "$tmp/changes"
 printf 'Subject: NP2kai core optimisations from NP2A\nBase-commit: %s\n\n' "$revision"
 printf 'Included: %s\n' "${patches[@]##*/}"
 printf '\n'

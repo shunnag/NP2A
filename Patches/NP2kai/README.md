@@ -87,6 +87,7 @@
 | [0100](0100-ia32-x87-zero.patch) | SoftFloatでx87のゼロを正規化するときの64ビット幅シフトを回避 | Avoid shifts by 64 when normalizing a zero x87 significand |
 | [0104](0104-ia32-reset-tsc.patch) | CPUリセット直後のRDTSCが64ビット上限付近からゼロに戻るのを修正 | Preserve the prepaid slice when resetting the IA-32 TSC |
 | [0105](0105-ia32-x87-precision.patch) | x87の四則演算と平方根で制御語が指定する仮数の精度を反映 | Honour x87 precision control for arithmetic and square root |
+| [0106](0106-perf-ia32-x87.patch) | x87の通常値を整数演算で処理し、除算と平方根は余りを検証（NP2A_X87_MATH） | Specialize common binary80 operations and verify division and square root by residual |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
@@ -96,9 +97,15 @@
 
 ## 上流に適用する / Standalone patch
 
-NP2AではIA-32用ビルドで0078と0099を有効にします。他の移植先でこの2つの高速化を使うには、IA-32のCコンパイル時に `-DNP2A_EGC_FILL`（EGCによる塗りつぶし）と `-DNP2A_REP_PAGES`（連続するRAMページへの転送）を指定します。
+NP2AのIA-32版では以下の3件を有効にしています。他の移植先ではコンパイラのオプションで選択できます。0106の[演算ヘッダー](../../Sources/NP2Core/port/include/np2a_x87_math.h)は書き出したパッチに含まれます。0100や0105などの修正は別途適用できます。
 
-NP2A enables patches 0078 and 0099 in its IA-32 build. To enable them in another IA-32 port, add `-DNP2A_EGC_FILL` for EGC fills and `-DNP2A_REP_PAGES` for transfers across consecutive RAM pages to its C flags.
+NP2A enables these three optimisations for IA-32. Other ports can select them with compiler flags. The exported patch includes the [arithmetic header](../../Sources/NP2Core/port/include/np2a_x87_math.h) for 0106. Correctness fixes such as 0100 and 0105 are available separately.
+
+| Patch | Compiler | Flag | 対象 / Scope |
+| --- | --- | --- | --- |
+| 0078 | C | `-DNP2A_EGC_FILL` | EGCの塗りつぶし / EGC fills |
+| 0099 | C | `-DNP2A_REP_PAGES` | 連続するRAMページの転送 / Contiguous RAM transfers |
+| 0106 | C++ | `-DNP2A_X87_MATH` | x87の演算 / SoftFloat3 with `__uint128_t` |
 
 NP2Aのルートで[書き出しスクリプト](../../Scripts/export-core-patch)を実行すると、高速化だけをまとめたパッチができます。パッチ先頭の `Base-commit` と同じ版の、変更のない別のNP2kai作業ツリーを指定してください。NP2A内の `Vendor/NP2kai` は変更しません。分割版の高速化パッチとの重複適用はできません。
 
@@ -147,6 +154,7 @@ Example for macOS arm64 with CMake, Ninja, SDL3 and SDL3_ttf. Use the patched ch
 
 ```sh
 cmake -S "$upstream" -B "$upstream/build-sdl3" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  '-DCMAKE_C_FLAGS_INIT=-DNP2A_EGC_FILL -DNP2A_REP_PAGES' -DCMAKE_CXX_FLAGS_INIT=-DNP2A_X87_MATH \
   -DBUILD_WX=OFF -DBUILD_X=OFF -DBUILD_SDL=ON -DUSE_SDL=3 \
   -DBUILD_I286=ON -DUSE_NETWORK=OFF
 cmake --build "$upstream/build-sdl3" --target sdlnp2kai sdlnp21kai
