@@ -105,7 +105,7 @@ git worktree add --detach "$trial/NP2A" "$base"
 | `apic` | 割り込み制御、MPテーブル、ワーカースレッド。`Scripts/test-rs-apic` と `Scripts/test-rs-workers` |
 | `boost` | フレーム時間と演算量の調整。`Scripts/test-rs-boost` |
 
-これらは実験用ソースと試験を切り出したものです。例えば `apic` だけではPC-98から追加CPUは見えません。複数CPUをマシンに接続するにはCPU状態・割り込み・タイマー・保存状態をまとめて扱う `core` が必要です。
+これらは実験用ソースと試験を切り出したものです。例えば `apic` だけではPC-98から追加CPUは見えません。複数CPUをマシンに接続するにはCPU状態・割り込み・タイマー・保存状態をまとめて扱う `core` が必要です。[Windows 2000の自動検出](windows2000.md)に使うAPICのバイト読み出し（0102）も `core` で有効になります。
 
 ## CPUと設定画面
 

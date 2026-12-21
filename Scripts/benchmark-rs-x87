@@ -20,7 +20,7 @@ CASES = tuple(name for name in B["CASES"] if name.startswith("x87")) + ("xmm-flo
 CONTROLS = ("pm-alu", "pm-data", "mixed", "mmx", "sse2")
 
 
-def previous_build(tmp):
+def previous_project(tmp):
     # Replace only the CPU in a disposable tree. In particular use the
     # same patched SoftFloat, timing driver and audio code on all sides.
     cpu = "Sources/NP2Core/rs"
@@ -29,7 +29,11 @@ def previous_build(tmp):
     manifest = B["prepare_project"](tree, False, rs=True)
     (tree / cpu).rename(tmp / "unused")
     subprocess.run(["/usr/bin/tar", "-xf", "-"], cwd=tree, input=archive, check=True)
-    return B["build_probe"](tree, manifest)
+    return tree, manifest
+
+
+def previous_build(tmp, harness=B["TEST"]):
+    return B["build_probe"](*previous_project(tmp), harness=harness)
 
 
 def compare(tmp, profile, engines, options):
