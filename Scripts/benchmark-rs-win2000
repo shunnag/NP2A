@@ -54,7 +54,28 @@ def floppy(tmp):
     return image
 
 
-def measure(tmp, binary, fd, args):
+def check_replay(output, repeat, first):
+    """Compare corresponding launches, including the first cold launch of each program."""
+    rows = [line for line in output.splitlines() if line.startswith(
+        ("Booted ", "Windows 2000 build ", "SMP x87 OK ", "OK 52539821 ", "Context OK "))]
+    if len(rows) != 3 * repeat + 2:
+        raise SystemExit("Incomplete Windows probe output")
+    fields = r" clocks32=\d+ ap_slices=\d+ ipis=\d+ host_ns=[1-9]\d*$"
+    for i, line in enumerate(rows):
+        if line.startswith(("SMP x87 OK ", "OK 52539821 ")):
+            if not re.search(fields, line):
+                raise SystemExit("Missing Windows board counters")
+            rows[i] = line.rsplit(" host_ns=", 1)[0]
+    if not first:
+        first.extend(rows)
+    elif rows != first:
+        for i, (a, b) in enumerate(zip(first, rows), start=1):
+            if a != b:
+                raise SystemExit(f"Guest replay differs at record {i}\nfirst: {a}\n now: {b}")
+        raise SystemExit("Guest replay length differs")
+
+
+def measure(tmp, binary, fd, args, replay=None):
     with tempfile.TemporaryDirectory(dir=tmp) as folder:
         vm = Path(folder)
         board = args.cpus > 1 or args.apic
@@ -81,6 +102,8 @@ def measure(tmp, binary, fd, args):
                 f" JIT={int(not args.portable)}" not in result.stdout):
             raise SystemExit("Check the desktop, PC-98 configuration and --boot-frames.\n" +
                              result.stderr[-1000:])
+        if replay is not None:
+            check_replay(result.stdout, args.repeat, replay)
         return int(reported[0]), times
 
 
@@ -96,6 +119,8 @@ def main():
     p.add_argument("--boot-frames", type=int, default=45000)
     p.add_argument("--expect-sp", type=int, choices=range(5), help="verify GetVersionExA (0 for the original CD)")
     p.add_argument("--repeat", type=int, default=3, help="pairs of RSSMP and RSX87 launches per boot")
+    p.add_argument("--verify-replay", action="store_true",
+                   help="require identical guest clocks, AP slices, IPIs and CPU assignments across boots")
     compare = p.add_mutually_exclusive_group()
     compare.add_argument("--previous", action="store_true", help="also boot the previous RS CPU on the same board")
     compare.add_argument("--previous-first", action="store_true", help="compare in reverse order")
@@ -107,6 +132,8 @@ def main():
         p.error("pass an installed test HDI")
     if not 1 <= args.repeat <= 20 or args.expected > args.cpus or not 1 <= args.boot_frames <= 300000:
         p.error("check the processor count, 1..20 repeats and 1..300000 boot frames")
+    if args.verify_replay and not (args.previous or args.previous_first or args.balanced):
+        p.error("--verify-replay requires --previous, --previous-first or --balanced")
     os.umask(0o077)
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True, cwd=ROOT)
     order = [False, True] if args.previous or args.previous_first or args.balanced else [False]
@@ -120,15 +147,18 @@ def main():
         versions = set()
         if args.balanced:
             order += order[::-1]
+        replay = [] if args.verify_replay else None
         print("Interpreter" if args.portable else "Arm64 JIT", flush=True)
         for i, old in enumerate(order, 1):
             print(f"Boot {i}, CPU", W["PREVIOUS"][:7] if old else "current", flush=True)
-            sp, times = measure(tmp, cpus[old], disk, args)
+            sp, times = measure(tmp, cpus[old], disk, args, replay)
             versions.add(sp)
             if len(versions) > 1:
                 raise SystemExit("The Windows service pack changed between boots")
             for name, values in times.items():
                 samples[name][old].extend(values)
+        if replay:
+            print(f"Guest replay OK: {len(order)} boots, {args.repeat} matching pairs per boot")
         for program, measurements in samples.items():
             medians = {old: statistics.median(t) for old, t in measurements.items()}
             for old, median in medians.items():

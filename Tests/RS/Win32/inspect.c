@@ -12,8 +12,26 @@
 
 static unsigned phase, count, active_mask, process_mask, main_cpu, second_cpu, problem, groups;
 static unsigned assigned, observed, version, apic[8], resumed[2], xmm;
-static uint64_t start, stop;
-static uint32_t first, last;
+static uint64_t start, stop, slices, ipis;
+static uint32_t clocks;
+
+/* Sample the board only outside the timed interval. rs_mp_slices counts
+ * additional CPU dispatches, not guest thread switches or host threads. */
+static void begin_interval(void)
+{
+    clocks = (uint32_t)CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK;
+    slices = rs_mp_slices;
+    ipis = rs_mp_ipis;
+    start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+}
+
+static void end_interval(void)
+{
+    stop = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    clocks = (uint32_t)CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK - clocks;
+    slices = rs_mp_slices - slices;
+    ipis = rs_mp_ipis - ipis;
+}
 
 void rs_test_win32_mark(unsigned n, unsigned value)
 {
@@ -42,12 +60,10 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         if (phase != 7) break;
         groups = value;
         phase = 15;
-        first = (uint32_t)CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK;
-        start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        begin_interval();
         return;
     case 5:
-        stop = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
-        last = (uint32_t)CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK;
+        end_interval();
         if (phase != 15 || value != 0x52539821) break;
         phase = 31;
         return;
@@ -55,7 +71,7 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         if (phase != 1 || !version) break;
         groups = value;
         phase = 9;
-        start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        begin_interval();
         return;
     case 7: {  /* One completed x87 worker pinned to each Windows CPU. */
         unsigned cpu = value & 255, id = value >> 8;
@@ -67,7 +83,7 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         return;
     }
     case 8:
-        stop = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        end_interval();
         if (phase != 9 || value != observed || observed != active_mask || assigned != process_mask) break;
         phase = 63;
         return;
@@ -119,14 +135,14 @@ API int rs_test_win32_report(unsigned expected, unsigned probe)
     }
     if (phase == 63) {
         printf("Windows 2000 build %u SP%u\n", version & 0xffff, version >> 16);
-        printf("SMP x87 OK processors=%u active=%x assigned=%x APIC=%x groups=%u host_ns=%llu\n",
-               count, active_mask, assigned, observed, groups, (unsigned long long)(stop - start));
-        phase = 0;
-        return 0;
+        printf("SMP x87 OK processors=%u active=%x assigned=%x APIC=%x groups=%u ",
+               count, active_mask, assigned, observed, groups);
+    } else {
+        printf("OK 52539821 processors=%u active=%x process=%x threads=%u,%u groups=%u ",
+               count, active_mask, process_mask, main_cpu, second_cpu, groups);
     }
-    printf("OK 52539821 processors=%u active=%x process=%x threads=%u,%u groups=%u clocks32=%u host_ns=%llu\n",
-           count, active_mask, process_mask, main_cpu, second_cpu, groups, (unsigned)(last - first),
-           (unsigned long long)(stop - start));
+    printf("clocks32=%u ap_slices=%llu ipis=%llu host_ns=%llu\n", (unsigned)clocks,
+           (unsigned long long)slices, (unsigned long long)ipis, (unsigned long long)(stop - start));
     phase = 0;
     return 0;
 }
