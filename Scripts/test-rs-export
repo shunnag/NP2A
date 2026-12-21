@@ -100,6 +100,8 @@ def test_build(tree, label):
         verify(str(ROOT / "Scripts/test-rs-cpu"), "--binary", str(binary), "--reference", *cases)
     # A correctly regenerated file alone does not prove that the fix
     # builds in isolation: a later patch may have provided a dependency.
+    if label in ("x87", "fixes"):
+        verify("Scripts/test-rs-x87")
     if label in X["FIXES"]:
         verify("swift", "test", "-c", "release", NP2A_FMGEN="0")
         return
@@ -145,7 +147,7 @@ def files_in(patch):
 
 
 def check_combinations(units):
-    # The 19 fixes and six modules deliberately share some sources. Testing
+    # The fixes and standalone modules deliberately share some sources. Testing
     # the full selection alone can conceal an extra dependency in a pair.
     keys = tuple(units)
     groups = [*combinations(keys, 2), *combinations(keys, len(keys) - 1), keys]
