@@ -11,13 +11,6 @@
 
 sigjmp_buf exec_1step_jmpbuf;
 
-// Even two different mappings of the same physical page must see each
-// other's writes. Compare host addresses, not segment or linear numbers.
-static inline bool aliases(const uint8_t *p, unsigned w, const uint8_t *code, unsigned n)
-{
-    return (uintptr_t)p - (uintptr_t)code < n || (uintptr_t)code - (uintptr_t)p < w;
-}
-
 // Keep the instruction pointer, ALU flags and ordinary clock charges
 // local until an instruction can actually leave the block. VRAM wait
 // states still go straight to the bus clock. A rejected access always
@@ -81,7 +74,7 @@ static inline Result stack(RSRun *s, const RSOp *o, uint32_t next,
         } else if (o->extra) v = CPU_REGS_SREG(o->extra - 1);
         else v = o->src == RS_IMM ? o->imm : rs_get(o->src, w);
         rs_write(p, w, v);
-        if (aliases(p, w, code, size)) status = END;
+        if (rs_aliases(p, w, code, size)) status = END;
     }
     if (k == RS_RET || k == RS_CALL || (load && o->extra)) {
         CPU_PREV_ESP = CPU_ESP;
@@ -105,7 +98,7 @@ static inline Result software_interrupt(RSRun *s, const RSOp *o, uint32_t next)
     uint32_t sp = CPU_SP - 6, frame = SS_BASE + sp;
     if (index + 3 > CPU_IDTR_LIMIT || address > CPU_MEMWRITEMAX - 4 ||
         frame > CPU_MEMWRITEMAX - 6 || !rs_real_span(RS_SS, sp, 6) ||
-        aliases(mem + frame, 6, mem + address, 4)) return ASSIST;
+        rs_aliases(mem + frame, 6, mem + address, 4)) return ASSIST;
     uint32_t target = rs_read(mem + address, 4);
     CPU_SET_PREV_ESP();
     rs_save_interrupt(frame, (uint16_t)next, CPU_FLAG, s->f);
@@ -229,7 +222,7 @@ static inline Result control(RSRun *s, const RSOp *o, uint32_t next,
         }
     }
     s->pc = next;
-    return store && aliases(p, w, code, size) ? END : MORE;
+    return store && rs_aliases(p, w, code, size) ? END : MORE;
 }
 
 static inline Result wide_alu(const RSOp *o, uint32_t src, RSFlags *f)
@@ -282,7 +275,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         }
         atomic_thread_fence(memory_order_seq_cst);
         s->pc = next;
-        return aliases(p, w, code, size) ? END : MORE;
+        return rs_aliases(p, w, code, size) ? END : MORE;
     }
     if (k == RS_COUNTER) {
         if (!rs_runtime.jit || !rs_modern() || CPU_REMCLOCK > CPU_BASECLOCK ||
@@ -338,7 +331,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         s->pc = next;
         // Calls and far transfers always end the decode. For an ordinary
         // stack operation, the next instruction can already have changed.
-        return store.size && aliases(store.address, store.size, code, size) ? END : MORE;
+        return store.size && rs_aliases(store.address, store.size, code, size) ? END : MORE;
     }
     if (k == RS_PACK) {
         if (rs_xmm_encoding(o->cc)) return ASSIST;
@@ -355,12 +348,13 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         }
         rs_simd_step(o, addr);
         s->pc = next;
-        return rs_stores(o) && aliases(addr, w, code, size) ? END : MORE;
+        return rs_stores(o) && rs_aliases(addr, w, code, size) ? END : MORE;
     }
     if (k == RS_X87) {
-        if (!rs_x87(o, s->pc)) return ASSIST;
+        uint8_t *stored = NULL;
+        if (!rs_x87(o, s->pc, &stored)) return ASSIST;
         s->pc = next;
-        return MORE;
+        return stored && rs_aliases(stored, w, code, size) ? END : MORE;
     }
     if (k >= RS_PUSH) {
         if ((k >= RS_LSEG && k <= RS_FLAG) || k == RS_INDIRECT)
@@ -402,7 +396,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
     if (k == RS_CMP || k == RS_TEST) return MORE;
     if (write) {
         rs_write(p, w, r);
-        return aliases(p, w, code, size) ? END : MORE;
+        return rs_aliases(p, w, code, size) ? END : MORE;
     }
     rs_put(o->dst, w, r);
     return MORE;
@@ -461,8 +455,9 @@ static RSShadow execute_block(bool step)
         if ((rs_locked(&block->op[0]) || block->op[0].kind == RS_COUNTER) &&
             rs_wait(block, pc, code)) return RS_NO_SHADOW;
     }
-    if (!step && block->op[0].kind == RS_X87 &&
-        rs_x87_loop(block->op, block->count, pc)) return RS_NO_SHADOW;
+    if (!step && (block->op[0].kind == RS_X87 ||
+                  (block->op[0].kind == RS_MOV && block->count > 2 && block->op[1].kind == RS_X87)) &&
+        rs_x87_loop(block->op, block->count, pc, code, block->size)) return RS_NO_SHADOW;
     if (!step && rs_runtime.jit && block->heat != UINT8_MAX) {
         if (block->heat < 8) block->heat++;
         else if ((!block->padding || rs_padding_safe(pc, block->size)) &&

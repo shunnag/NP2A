@@ -41,8 +41,8 @@ def compile_probe(folder):
     # fault. A boundary fetch enters service directly. A native cache hit may
     # run many operations, so no total is claimed for modes with the JIT.
     edit("engine.c", ("        uint32_t prev = run.pc;", "        ++tally_op;\n        uint32_t prev = run.pc;", 1))
-    edit("x87.c", ("rs_runtime.scalar += runs * count;",
-                   "tally_x87 += (unsigned long long)runs * count;\n    rs_runtime.scalar += runs * count;", 1))
+    edit("x87.c", ("rs_runtime.scalar += runs * count - branch.skipped;",
+                   "tally_x87 += (unsigned long long)runs * count - branch.skipped;\n    rs_runtime.scalar += runs * count - branch.skipped;", 1))
     edit("assist.c",
          ("static RSShadow service(const RSOp *op, bool step)\n{",
           "static RSShadow service(const RSOp *op, bool step)\n{\n    ++tally_services;", 1),

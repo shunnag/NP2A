@@ -445,17 +445,45 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.imm = take(&s, x.width);
         if (rs_memory(&x)) x.cycles = 7;
         break;
-    case 0xd8: case 0xd9: case 0xdc: case 0xde:
+    case 0xd8: case 0xd9: case 0xda: case 0xdb:
+    case 0xdc: case 0xdd: case 0xde: case 0xdf:
         m = take(&s, 1);
-        if (m < 0xc0) goto assist;
         group = (m >> 3) & 7;
-        if (b == 0xd9) {
-            if (m >= 0xd0 && m != 0xe0 && m != 0xe1 && m != 0xe8 && m != 0xee &&
-                m != 0xfa && m != 0xfc) goto assist;
-        } else if (group == 2 || group == 3) goto assist;
         x.kind = RS_X87;
         x.imm = m;
-        x.cycles = b == 0xd9 && group == 7 ? 56 : b == 0xd8 && group >= 6 ? 36 : 6;
+        x.cycles = 6;
+        if (m < 0xc0) {
+            // Even escapes combine a real or signed integer with ST(0).
+            // Odd escapes transfer one value. Keep environment, BCD and
+            // truncating forms on the machine's faulting path.
+            static const uint8_t width[] = { 4, 4, 8, 2 };
+            x.width = width[(b >> 1) & 3];
+            if (b & 1) {
+                if ((b & 2) && (group == 5 || group == 7))
+                    x.width = b == 0xdb ? 10 : 8;
+                else if (group != 0 && group != 2 && group != 3) goto assist;
+                if (group == 0 || group == 5) x.src = rm(&s, &x, m);
+                else x.dst = rm(&s, &x, m);
+            } else {
+                if (group >= 6) x.cycles += 30;
+                x.src = rm(&s, &x, m);
+            }
+        } else if (b == 0xd9) {
+            if (m >= 0xd0 && m != 0xe0 && m != 0xe1 && m != 0xe4 && m != 0xe8 &&
+                m != 0xee && m != 0xfa && m != 0xfc) goto assist;
+            if (group == 7) x.cycles += 50;
+        } else if (b == 0xdd) {
+            if (group < 2 || group > 5) goto assist;
+        } else if (b == 0xdf && m == 0xe0) {
+            x.dst = RS_AX; // FNSTSW AX observes the stack pointer
+            x.width = 2;
+        } else if (b == 0xda) {
+            if (m != 0xe9) goto assist; // FUCOMPP
+        } else {
+            if (b != 0xd8 && b != 0xdc && b != 0xde) goto assist;
+            if (b == 0xde && (group == 2 || (group == 3 && m != 0xd9))) goto assist;
+            if (b == 0xd8 && group >= 6) x.cycles += 30;
+        }
         break;
     case 0xe0: case 0xe1: case 0xe2: case 0xe3:
         x.kind = b == 0xe3 ? RS_JCXZ : RS_LOOP;

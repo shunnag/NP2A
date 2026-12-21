@@ -84,6 +84,13 @@ static inline uint32_t rs_offset(const RSOp *op)
     return op->mode & RS_AS32 ? a : (uint16_t)a;
 }
 
+// Even two different mappings of the same physical page must see each
+// other's writes. Compare host addresses, not segment or linear numbers.
+static inline bool rs_aliases(const uint8_t *p, unsigned w, const uint8_t *code, unsigned n)
+{
+    return (uintptr_t)p - (uintptr_t)code < n || (uintptr_t)code - (uintptr_t)p < w;
+}
+
 static inline uint32_t rs_read(const uint8_t *p, unsigned width)
 {
     uint32_t d;
@@ -252,8 +259,8 @@ static inline void rs_set_if(bool on)
     CPU_FLAG = (CPU_FLAG & ~I_FLAG) | (on ? I_FLAG : 0);
 }
 
-bool rs_x87(const RSOp *, uint32_t pc);
-bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc);
+bool rs_x87(const RSOp *, uint32_t pc, uint8_t **stored);
+bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc, const uint8_t *code, unsigned size);
 void rs_extended(const RSOp *);
 void rs_386_extended(unsigned sub);
 bool rs_386_wide(unsigned w, unsigned group, uint32_t src, RSFlags *f);
