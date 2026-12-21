@@ -1103,6 +1103,7 @@ typedef enum np2a_rs_backend {
 typedef struct np2a_rs_status {
 	np2a_rs_backend requested;
 	bool jit, vm, tso;
+	bool apic_present;	/**< APIC board fitted at reset or restored from a state. */
 	/** Cumulative since machine creation, including across switches. */
 	uint64_t decoded, scalar, assists, boundary, compiled;
 	uint64_t runs, iterations, memory_runs, rejected, virtual_runs, virtual_errors, virtual_memory_runs;

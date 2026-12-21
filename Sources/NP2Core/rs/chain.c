@@ -129,7 +129,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         // linked path. Only sample the side-effect-free ID register.
         const uint32_t a = RS_LAPIC_BASE + 0x20;
         x.local_address = 0;
-        if (rs_mp_count > 1 && (a & CPU_ADRSMASK) == a) {
+        if (rs_apic_active && (a & CPU_ADRSMASK) == a) {
             x.local_address = a;
             x.local_value = rs_mp_read(a);
         }

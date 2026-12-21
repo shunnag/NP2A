@@ -6,6 +6,20 @@
 
 RSではCPU数を **1・2・4・8** から選べます。2 CPU以上のときは、同じRAMとPC-98の周辺機器を共有する対称型マルチプロセッサ（SMP）として起動します。CPUIDで見える形は1パッケージ、各コア1スレッドです。ソケット構成、チップセット、BIOSの内容までRv20と同一ではありません。実機ROMでのSMP、4個以上を搭載した実在機との互換性は未確認です。
 
+### 1 CPUで割り込み方式を切り替える
+
+[PC-9800版Windows 2000](windows2000.md)は、1 CPUでも従来の機種とMPS対応機種で異なるHALを使います。**1 CPUでもAPICを有効にする** は、CPU数の変更と割り込み方式の変更を別々に検証するための設定です。APICを実装している場合は、1 CPUでもローカルタイマーとRDTSCが同じ時計を使います。
+
+ディスクの作り方は下の各OSの節を参照してください。検証したLinux/98では、1 CPUにAPICを付けるとローカルタイマーの割り込み回数が0から79に変わり、x87・XMM・MXCSRの切り替え試験が通りました。xv6では1 CPUのまま、タイマー割り込みと16個の子プロセスの動作を確認しました。どちらもインタープリタと自動で照合します。
+
+```sh
+Scripts/test-rs-linux98 --disk out/RS-tests/Linux98.hdm --cpus 1 --apic
+Scripts/test-rs-xv6 --source out/RS-tests/xv6.zip --compute 8 --cpus 1 --apic
+Scripts/test-rs-smp --states
+```
+
+最後の試験はOS不要です。APICのある1・2・4・8 CPUで、割り込みの間もx87とXMMの値を保持し、保存してAPICのない1 CPU環境で復元します。その後の84フレームでCPU状態、RAM、タイマー、時刻を連続実行と照合します。
+
 ## 試せるOS
 
 | ディスク | 複数CPUに設定したとき | 確認した範囲 |
@@ -60,7 +74,7 @@ Scripts/test-rs-xv6 --source out/RS-tests/xv6.zip --compute 8 \
   --write-disk out/RS-tests/xv6.hdm
 ```
 
-1 CPUではPC-98のPICとPIT、複数CPUではAPICを使います。同じディスクをFDD1から起動し、`$` が出たら `smp` を入力してReturnを押します。`RS workers OK` に続くCPU数、16個の子プロセスの結果、シェルに戻るところを確認します。ファイルシステムはRAM上にあるためリセットで元に戻ります。
+標準の1 CPUではPC-98のPICとPIT、MPテーブルがあるときはAPICを使います。同じディスクをFDD1から起動し、`$` が出たら `smp` を入力してReturnを押します。`RS workers OK` に続くCPU数、16個の子プロセスの結果、シェルに戻るところを確認します。ファイルシステムはRAM上にあるためリセットで元に戻ります。
 
 OSとの境界を確認するには、次の2行を別々に試します。
 
@@ -80,7 +94,7 @@ Scripts/test-rs-xv6 --source out/RS-tests/xv6.zip --sysenter --compute 8 --sched
 ## PC-98側の仕組み
 
 1. リセット時にCPUの種類と台数を調べます。2 CPU以上はRS (IA-32)、内蔵BIOS、非EPSON機で、物理アドレス `FBE00h–FBFFFh` の512バイトがすべて空いている場合に限ります。外部BIOSや使用済みの領域には書き込まず、1 CPUで続行します。
-2. [MPテーブル](../../Sources/NP2Core/rs/mptable.c)はIntel MP 1.4形式です。バス識別子はLinux/98が認識する `NEC98 ` とし、ATのIRQ0とIRQ2の入れ替えを避け、PC-98のカスケードIRQ7は除外します。1 CPUではMPテーブルとAPICを出しません。
+2. [MPテーブル](../../Sources/NP2Core/rs/mptable.c)はIntel MP 1.4形式です。バス識別子はLinux/98が認識する `NEC98 ` とし、ATのIRQ0とIRQ2の入れ替えを避け、PC-98のカスケードIRQ7は除外します。1 CPUでは通常、MPテーブルとAPICを出しません。**1 CPUでもAPICを有効にする**（`rs_apic=true`）を選ぶと、起動CPUだけが載ったMPテーブルを用意し、CPUIDのAPICビットを有効にします。HTTビットは立てません。2 CPU以上ではこの設定に関係なくAPICを使います。
 3. [割り込み制御](../../Sources/NP2Core/rs/apic.c)は各CPUにローカルAPIC（`FEE00000h`）、基板上に16入力のI/O APIC（`FEC00000h`、ID 8）を持ちます。起動直後は8259からCPU 0のLINT0へ割り込みが届きます。OSは経路を変更し、INITとSTARTUP IPIを使って追加CPUを起動します。重複するSTARTUPで走行中のCPUを再起動しません。
 4. ローカルタイマー、優先度、割り込みの受付と完了、固定・最低優先度配送、NMI、IPIを扱います。APICアドレスは固定です。x2APICやACPIによる列挙、ホットプラグ、NUMAには対応していません。
 5. [CPU切替](../../Sources/NP2Core/rs/mp.c)ではレジスタ、セグメント、制御レジスタ、MSR、x87とXMM、丸め設定、各CPUのアドレス変換を分けます。A20、メモリバンク、ディスク、音源、DMA、仮想時刻はマシンで共有します。CPUIDが示す台数、起動済みのビット、ゲストの実行履歴を別々に検査します。
@@ -128,4 +142,4 @@ Scripts/test-rs-smp --worker-case edge --worker-case pg-edge --require-overlap
 
 ## 保存と復元
 
-通常のCPU記録に起動CPUを入れ、複数CPUのときだけ追加レコードに残りのCPUと割り込み、タイマー、時刻差を保存します。長さ・検査値・各フィールドの範囲を確認して復元します。TLB、生成コード、ホストのポインタ、仮想CPUのハンドルは保存しません。1 CPUの状態を読み込んだ場合は以前のAPと保留割り込みを残しません。保存形式は実験中で、同じビルド内での利用を想定しています。
+通常のCPU記録に起動CPUを入れ、APICを備えた構成では追加レコードに割り込み、タイマー、時刻差と、存在する場合は追加CPUの状態を保存します。長さ・検査値・各フィールドの範囲を確認して復元します。TLB、生成コード、ホストのポインタ、仮想CPUのハンドルは保存しません。標準の1 CPUの状態を読み込んだ場合は以前のAPと保留割り込みを残しません。APICの有無を含めて保存時の構成に戻り、リセット時に改めて現在の設定を反映します。保存形式は実験中で、同じビルド内での利用を想定しています。

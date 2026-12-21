@@ -25,8 +25,8 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def check_mp(ram, n):
-    if n == 1:
+def check_mp(ram, n, apic=False):
+    if n == 1 and not apic:
         require(not any(ram[ROM:ROM+512]), "non-empty MP ROM in single CPU mode")
         return
     p, h = ram[ROM:ROM+16], ram[ROM+16:ROM+60]
@@ -39,7 +39,8 @@ def check_mp(ram, n):
     require(struct.unpack_from("<HI", h, 34) == (n+19, 0xfee00000), "wrong entry count or APIC base")
     for i in range(n):
         entry = struct.unpack_from("<BBBBII", table, 44 + i*20)
-        require(entry[:5] == (0, i, 0x14, 1 if i else 3, 0x306d4) and entry[5] & 0x200,
+        require(entry[:5] == (0, i, 0x14, 1 if i else 3, 0x306d4) and entry[5] & 0x200
+                and bool(entry[5] & 1 << 28) == (n > 1),
                 f"bad processor entry {entry}")
     offset = 44 + n * 20
     require(table[offset:offset+8] == b"\x01\x00NEC98 ", "expected PC-98 MP bus")
@@ -47,14 +48,15 @@ def check_mp(ram, n):
 
 
 def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)",
-         action="physical", state=None, restore=None, scheduler=None):
+         action="physical", state=None, restore=None, scheduler=None, apic=False, restore_apic=False):
     env = dict(os.environ, NP2A_TEST_CPU=preset, NP2A_TEST_CPUS=str(n),
                NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
     if scheduler is not None:
         env["NP2A_RS_SMP"] = scheduler
     with tempfile.TemporaryDirectory(dir=temp) as d:
         path = Path(d)
-        (path / "np2a.ini").write_text("[NP2A]\n" + ("ExMemory=32\n" if action in ("linux98", "freebsd") else ""))
+        ini = "[NP2A]\n" + ("ExMemory=32\n" if action in ("linux98", "freebsd") else "")
+        (path / "np2a.ini").write_text(ini + ("rs_apic=true\n" if apic else ""))
         if action == "freebsd":
             for i in range(6):
                 (path / f"disk{i}.hdm").write_bytes(disk.with_name(f"disk{i}.hdm").read_bytes())
@@ -76,7 +78,7 @@ def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)",
     require(s.get("processors") == actual and s.get("jit") == (mode != "portable") and
             s.get("vm") == (mode in ("hvf", "tso")) and s.get("tso") == (mode == "tso") and
             not s["vm_errors"], "wrong backend or CPU count\n" + err)
-    check_mp(ram, actual)
+    check_mp(ram, actual, restore_apic if restore else apic)
     return trace, ram, s
 
 
@@ -204,24 +206,25 @@ def single_state(exe, temp, mode, n, frames, multiplier):
 
 def state_test(exe, temp, modes, n, frames, multiplier):
     disk = temp / "live.hdm"
-    disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", ["-DMP_LIVE"]))
+    flags = ["-DMP_LIVE"] + (["-DMP_SINGLE_APIC"] if n == 1 else [])
+    disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
     span = 84
-    full, goal, _ = boot(exe, temp, modes[0], n, disk, frames + span, multiplier)
+    full, goal, _ = boot(exe, temp, modes[0], n, disk, frames + span, multiplier, apic=True)
     state = temp / "running.np2s"
-    clean = boot(exe, temp, modes[0], n, disk, frames, multiplier, action="save", state=state)
+    clean = boot(exe, temp, modes[0], n, disk, frames, multiplier, action="save", state=state, apic=True)
     initial = clean[1]
     code, = struct.unpack_from("<I", initial, 0x26000)
     cpu, = struct.unpack_from("<I", initial, 0x26024)
     require(code == SUCCESS, f"Live CPU {cpu} failed at {code:08x}")
     require(initial[0x4f1:0x4f4] != initial[0x26028:0x2602b], "high-resolution timer failed to restart")
     for damaged in damaged_states(temp, state.read_bytes()):
-        rejected = boot(exe, temp, modes[0], n, disk, frames, multiplier, action="reject", state=damaged)
+        rejected = boot(exe, temp, modes[0], n, disk, frames, multiplier, action="reject", state=damaged, apic=True)
         require(rejected[:2] == clean[:2], f"boot changed after {damaged.name}")
     print(f"reject   {modes[0]:8} {n} CPUs: checksum, duplicate and truncated, boot unchanged", flush=True)
     reference = None
     for mode in modes:
         trace, ram, stats = boot(exe, temp, mode, 1, disk, span, multiplier, action="resume",
-                                 state=state, restore=n)
+                                 state=state, restore=n, restore_apic=True)
         require(stats["online"] == (1 << n)-1 and stats["starts"] == n-1, "AP missing on resume")
         require(struct.unpack_from("<I", ram, 0x26000)[0] == SUCCESS, "running guest failed")
         for i in range(n):
@@ -349,6 +352,7 @@ def suite(temp, exe, args):
         workers(temp, exe, counts, args)
         return
     if args.states:
+        state_test(exe, temp, modes, 1, frames, args.multiplier)
         for n in counts:
             state_test(exe, temp, modes, n, frames, args.multiplier)
             single_state(exe, temp, modes[0], n, frames, args.multiplier)

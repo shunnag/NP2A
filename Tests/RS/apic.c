@@ -185,6 +185,23 @@ static void timers(void)
 int main(void)
 {
     assert(!rs_fabric_init(&f, 3) && !rs_fabric_init(&f, 0) && !rs_fabric_init(&f, 16));
+    table(1);
+    assert(rs_fabric_init(&f, 1) && rs_lapic_pic(&f));
+    write_local(0, 0xf0, 0x1ff);
+    write_local(0, 0x350, RS_MASKED);
+    assert(!rs_lapic_pic(&f));
+    io(16, 0x51);
+    rs_ioapic_line(&f, 0, true);
+    assert(rs_lapic_ack(&f, 0, true) == 0x51);
+    write_local(0, 0xb0, 0);
+    write_local(0, 0x300, 0x40061); // self IPI
+    assert(rs_lapic_ack(&f, 0, true) == 0x61);
+    write_local(0, 0xb0, 0);
+    write_local(0, 0x320, 0x71);
+    write_local(0, 0x380, 4);
+    rs_lapic_tick(&f, 8);
+    assert(rs_lapic_ack(&f, 0, true) == 0x71);
+    puts("1 CPU: MP table, I/O APIC, self IPI and timer OK");
     for (unsigned n = 2; n <= RS_CPUS; n *= 2) {
         table(n);
         exchange(n);

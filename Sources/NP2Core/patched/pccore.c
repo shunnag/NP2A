@@ -1913,7 +1913,7 @@ void pccore_exec(BOOL draw) {
     resetcnt++;
 #endif
 #if defined(NP2A_RS)
-    if (rs_mp_count > 1) rs_mp_limit();
+    if (rs_apic_active) rs_mp_limit();
 #endif
 #if defined(USE_TSC)
     baseclk = pccore_tsc_clocks(CPU_BASECLOCK);
@@ -1923,7 +1923,7 @@ void pccore_exec(BOOL draw) {
 #endif
 #endif
 #if defined(NP2A_RS)
-    if (rs_mp_count == 1 || rs_mp_pic())
+    if (!rs_apic_active || rs_mp_pic())
 #endif
     pic_irq();
 #if defined(SUPPORT_IA32_HAXM)
@@ -2002,7 +2002,7 @@ void pccore_exec(BOOL draw) {
 #endif
     }
 #if defined(NP2A_RS)
-    if (rs_mp_count > 1) rs_mp_advance();
+    if (rs_apic_active) rs_mp_advance();
 #endif
 #if defined(USE_TSC)
     CPU_MSR_TSC = CPU_MSR_TSC - baseclk + pccore_tsc_clocks(CPU_BASECLOCK);

@@ -54,16 +54,16 @@ def media(tmp, iso):
 HALS = {"auto": 0, "10mhz": 1, "timer": 2, "mps-up": 3, "mps-mp": 4}
 
 
-def boot(tmp, binary, iso, images, count, mode, hal):
+def boot(tmp, binary, iso, images, count, mode, hal, apic):
     steps = HALS[hal]
     frames = 13235 + (780 + 1307 + 67 * steps + 1307 - 2700 if steps else 0)
     screens = 6 + (steps + 2 if steps else 0)
     with tempfile.TemporaryDirectory(dir=tmp) as d:
         directory = Path(d)
-        (directory / "np2a.ini").write_text(SETTINGS)
+        (directory / "np2a.ini").write_text(SETTINGS + ("rs_apic=true\n" if apic else ""))
         env = {k: v for k, v in os.environ.items() if not k.startswith(("NP2A_TEST_", "NP2A_RS_"))}
         env.update(NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
-        result = subprocess.run([binary, directory, iso, str(count), *images, str(steps)], cwd=d, env=env,
+        result = subprocess.run([binary, directory, iso, str(count), *images, str(steps), str(int(apic))], cwd=d, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=600)
         trace = result.stdout.splitlines()
         if result.returncode or len(trace) != frames + 1 or not trace[-1].startswith("RAM="):
@@ -77,6 +77,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--iso", required=True, type=Path)
     p.add_argument("--cpus", action="append", type=int, choices=(1, 2, 4, 8))
+    p.add_argument("--apic", action="store_true", help="keep the MP table and APIC with a single CPU")
     p.add_argument("--hal", action="append", choices=HALS,
                    help="automatic selection (default) or an explicit F5 choice, repeatable")
     p.add_argument("--previous", action="store_true",
@@ -86,8 +87,8 @@ def main():
     if not iso.is_file() or iso.suffix.lower() != ".iso":
         p.error("pass a PC-9800 .iso file")
     hals = args.hal or ["auto"]
-    if args.cpus and 1 in args.cpus and any(HALS[h] >= 3 for h in hals):
-        p.error("the RS board exposes APICs only with two or more CPUs")
+    if not args.apic and args.cpus and 1 in args.cpus and any(HALS[h] >= 3 for h in hals):
+        p.error("use --apic for an MPS HAL with just one CPU")
     os.umask(0o077)
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True, cwd=ROOT)
     with tempfile.TemporaryDirectory(prefix="np2a-rs-win2000-") as folder:
@@ -98,11 +99,12 @@ def main():
         if args.previous:
             cases.append((W["PREVIOUS"][:7], W["previous_build"](tmp, HARNESS), "auto"))
         for hal in hals:
-            for count in args.cpus or ((2,) if HALS[hal] >= 3 else (1, 2)):
+            for count in args.cpus or ((2,) if HALS[hal] >= 3 and not args.apic else (1, 2)):
+                apic = count > 1 or args.apic
                 expected = None
                 for version, binary, mode in cases:
-                    print(f"Windows 2000 setup, {version} RS, {count} CPU(s), HAL {hal}", flush=True)
-                    trace = boot(tmp, binary, iso, images, count, mode, hal)
+                    print(f"Windows 2000 setup, {version} RS, {count} CPU(s), APIC {int(apic)}, HAL {hal}", flush=True)
+                    trace = boot(tmp, binary, iso, images, count, mode, hal, apic)
                     if expected is None:
                         expected = trace
                     if trace != expected:

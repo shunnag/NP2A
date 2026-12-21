@@ -109,6 +109,7 @@
 | [0100](0100-ia32-x87-zero.patch) | SoftFloatでx87のゼロを正規化するときの64ビット幅シフトを回避 | Avoid shifts by 64 when normalizing a zero x87 significand |
 | [0101](0101-rs-x87-trig.patch) | RSがデコード済みの三角関数命令からNP2kaiの計算を直接呼び出す | Share the x87 trigonometric helpers with the RS decoder |
 | [0102](0102-rs-apic-read.patch) | RSでAPICレジスタをバイト・ワード単位で読み出せるようにする | Read individual bytes and words of RS APIC registers |
+| [0103](0103-rs-single-apic.patch) | RSの1 CPU構成でも必要に応じてAPICを残す | Optionally keep the APIC board when running RS with one CPU |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

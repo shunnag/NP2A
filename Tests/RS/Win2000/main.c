@@ -67,11 +67,12 @@ static void tap(unsigned key, unsigned frames)
 
 int main(int argc, char **argv)
 {
-    /* A private directory, ISO, CPU count, four floppies and F5 menu position. */
-    if (argc != 9) return 2;
+    /* A private directory, ISO, CPU count, four floppies, F5 menu position and board. */
+    if (argc != 10) return 2;
     unsigned cpus = (unsigned)atoi(argv[3]);
     unsigned choice = (unsigned)atoi(argv[8]);
-    if (choice > 4 || (choice >= 3 && cpus < 2)) return 2;
+    bool board = atoi(argv[9]) != 0;
+    if (choice > 4 || (choice >= 3 && !board)) return 2;
     api = np2a_core_ia32();
     np2a_config c;
     api->config_init(&c);
@@ -128,13 +129,14 @@ int main(int argc, char **argv)
     CHECK(api->rs_get_status(&s));
     const char *mode = getenv("NP2A_RS_ENGINE");
     bool portable = mode && !strcmp(mode, "portable");
-    if (s.processors != cpus || s.requested != (portable ? NP2A_RS_PORTABLE : NP2A_RS_AUTOMATIC) ||
+    if (s.apic_present != board || s.processors != cpus ||
+        s.requested != (portable ? NP2A_RS_PORTABLE : NP2A_RS_AUTOMATIC) ||
         (portable && (s.jit || s.runs))) return 1;
     /* Setup uses the uniprocessor MPS HAL for both MPS targets.
        The interprocessor interrupt writes distinguish it from the
        timer HAL even when all six prompts look identical. */
-    bool apic = choice ? choice >= 3 : cpus > 1;
-    if (s.online_mask != 1 || s.starts != 0 || (s.ipis != 0) != apic) {
+    bool uses_apic = choice ? choice >= 3 : board;
+    if (s.online_mask != 1 || s.starts != 0 || (s.ipis != 0) != uses_apic) {
         fprintf(stderr, "Unexpected setup APIC state online=%x starts=%llu IPIs=%llu\n",
                 s.online_mask, (unsigned long long)s.starts, (unsigned long long)s.ipis);
         return 1;

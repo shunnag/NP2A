@@ -103,9 +103,18 @@ struct RSProcessorsRow: View {
         .settingsHelp(supportsMP
             ? Text("Takes effect on reset. Use 1 for classic software. Only an SMP guest can start more CPUs. The emulated BIOS is required.")
             : Text("For multiple CPUs choose RS (IA-32), a PC-9801VX or VM compatibility model and the emulated BIOS. Other profiles run with one CPU."))
-        if let status = model.rsDisplayStatus, status.processors > 1 || count.wrappedValue > 1 {
+        if supportsMP && count.wrappedValue == 1 {
+            Toggle("Keep APIC enabled with one CPU", isOn: editor.bool("rs_apic"))
+                .settingsHelp(Text("Use this for a guest that requires an MPS interrupt controller. With two or more CPUs, APIC is always enabled. Reset to apply."))
+        }
+        if let status = model.rsDisplayStatus, status.hasAPIC || count.wrappedValue > 1 {
             LabeledContent("Started CPUs") {
                 HStack(spacing: 5) {
+                    if status.hasAPIC && status.processors == 1 {
+                        Text(verbatim: "APIC")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     ForEach(0..<status.processors, id: \.self) { i in
                         let started = status.onlineMask & (1 << i) != 0
                         Image(systemName: started ? "cpu.fill" : "cpu")

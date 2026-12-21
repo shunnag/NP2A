@@ -29,6 +29,10 @@ def previous_project(tmp):
     manifest = B["prepare_project"](tree, False, rs=True)
     (tree / cpu).rename(tmp / "unused")
     subprocess.run(["/usr/bin/tar", "-xf", "-"], cwd=tree, input=archive, check=True)
+    # Retain the same interrupt board, including the optional single-CPU
+    # APIC, and the board's side-effect-free LAPIC ID load in linked code.
+    for name in ("apic.c", "chain.c", "mp.c", "mptable.c", "rs_mp.h"):
+        (tree / cpu / name).write_bytes((tmp / "unused" / name).read_bytes())
     return tree, manifest
 
 

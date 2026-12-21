@@ -22,6 +22,8 @@ extern int gameport_tsccounter;
 #endif
 
 unsigned rs_mp_id, rs_mp_count = 1, rs_mp_requested = 1;
+uint8_t rs_apic_requested;
+bool rs_apic_active;
 uint64_t rs_mp_slices, rs_mp_ipis, rs_mp_starts;
 uint32_t rs_tsc_credit;
 
@@ -68,8 +70,9 @@ uint32_t rs_mp_features(void)
 {
     uint32_t features = i386cpuid.cpu_feature & CPU_FEATURES_ALL;
     if (rs_modern()) features |= CPU_FEATURE_PSE | CPU_FEATURE_PGE | CPU_FEATURE_MSR | CPU_FEATURE_SEP;
-    if (rs_mp_count > 1) {
-        features |= CPU_FEATURE_APIC | CPU_FEATURE_HTT;
+    if (rs_apic_active) {
+        features |= CPU_FEATURE_APIC;
+        if (rs_mp_count > 1) features |= CPU_FEATURE_HTT;
         if (!(bus.cpu[rs_mp_id].base & RS_APIC_ENABLE)) features &= ~CPU_FEATURE_APIC;
     }
     return features;
@@ -102,19 +105,24 @@ void rs_mp_reset(void)
     rs_mp_slices = rs_mp_ipis = rs_mp_starts = 0;
     rs_mp_id = 0;
     rs_mp_count = 1;
+    rs_apic_active = false;
     // Only use a known empty range of NP2kai's simulated ROM. Never
     // overwrite a user's BIOS or publish CPUs without a matching table.
-    if (rs_mp_requested > 1 && rs_valid_count(rs_mp_requested) && rs_modern() &&
+    if ((rs_mp_requested > 1 || rs_apic_requested) && rs_valid_count(rs_mp_requested) &&
+        rs_modern() &&
         !(pccore.rom & PCROM_BIOS) && !(pccore.model & PCMODEL_EPSON)) {
         unsigned i = 0;
         while (i < RS_MP_BYTES && mem[MP_ROM + i] == 0) ++i;
-        if (i == RS_MP_BYTES) rs_mp_count = rs_mp_requested;
+        if (i == RS_MP_BYTES) {
+            rs_apic_active = true;
+            rs_mp_count = rs_mp_requested;
+        }
     }
     rs_mp_shutdown_reset();
-    if (rs_mp_count > 1) {
+    if (rs_apic_active) {
         rs_mp_table(mem + MP_ROM, MP_ROM, rs_mp_count, rs_mp_features());
     }
-    if (rs_runtime.diagnostics && rs_mp_requested > 1)
+    if (rs_runtime.diagnostics && (rs_mp_requested > 1 || rs_apic_requested))
         fprintf(stderr, "RS MP reset requested=%u count=%u model=%d firmware=%d\n",
                 rs_mp_requested, rs_mp_count, rs_modern(), !!(pccore.rom & PCROM_BIOS));
 }
@@ -133,7 +141,9 @@ uint64_t rs_mp_tsc(void)
 #if defined(SUPPORT_GAMEPORT)
     if (gameport_tsccounter < INT_MAX) ++gameport_tsccounter;
 #endif
-    return rs_mp_count == 1 ? single_timestamp() : clock_now() + slot[rs_mp_id].tsc_bias;
+    // The APIC board charges on its own slice boundaries, even when
+    // only the BSP is fitted. TSC and local timers must use that clock.
+    return rs_apic_active ? clock_now() + slot[rs_mp_id].tsc_bias : single_timestamp();
 }
 
 void rs_mp_timestamp(bool with_aux)
@@ -152,7 +162,7 @@ bool rs_mp_msr(bool write)
     RSLocal *c = &bus.cpu[rs_mp_id];
     bool sysenter = CPU_ECX >= 0x174 && CPU_ECX <= 0x176;
     if (!sysenter && CPU_ECX != 0xc0000103 && CPU_ECX != 0x10 &&
-        (CPU_ECX != 0x1b || rs_mp_count < 2)) return false;
+        (CPU_ECX != 0x1b || !rs_apic_active)) return false;
     if (CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL)) { EXCEPTION(GP_EXCEPTION, 0); }
     if (sysenter) {
         // Keep the same saved register layout as the other CPU presets.
@@ -182,8 +192,8 @@ bool rs_mp_msr(bool write)
     if (CPU_ECX == 0x10) {
         if (write) {
             uint64_t value = (uint64_t)CPU_EDX << 32 | CPU_EAX;
-            if (rs_mp_count == 1) CPU_MSR_TSC += value - single_timestamp();
-            else slot[rs_mp_id].tsc_bias = value - clock_now();
+            if (rs_apic_active) slot[rs_mp_id].tsc_bias = value - clock_now();
+            else CPU_MSR_TSC += value - single_timestamp();
             CPU_WORKCLOCK(12);
         } else rs_mp_timestamp(false);
         return true;
@@ -419,16 +429,17 @@ static uint32_t checksum(const Package *image)
 
 void rs_mp_unplug(void)
 {
-    // A one-CPU state loaded into a multiple-CPU machine has no MP
-    // section. Do not keep any of the old CPUs or their pending IPIs.
+    // A state without an MP record has no APIC board. Drop any old
+    // processors and pending interrupts before restoring optional state.
     rs_mp_count = 1;
+    rs_apic_active = false;
     rs_mp_starts = rs_mp_slices = rs_mp_ipis = 0;
     rs_mp_shutdown_reset();
 }
 
 bool rs_mp_save(STFLAGH file)
 {
-    if (rs_mp_id || rs_mp_count <= 1 || bus.count != rs_mp_count) return false;
+    if (rs_mp_id || !rs_apic_active || bus.count != rs_mp_count) return false;
     Package image;
     memset(&image, 0, sizeof(image));
     image.fabric = bus;
@@ -447,7 +458,7 @@ bool rs_mp_save(STFLAGH file)
 static bool valid_package(const Package *image)
 {
     const RSFabric *f = &image->fabric;
-    if (!rs_valid_count(f->count) || f->count <= 1 || f->last >= f->count ||
+    if (!rs_valid_count(f->count) || f->last >= f->count ||
         f->io_id > 15 || f->cpu[0].state != RS_ONLINE) return false;
     for (unsigned i = 0; i < f->count; ++i) {
         const RSLocal *c = &f->cpu[i];
@@ -480,6 +491,7 @@ bool rs_mp_load(STFLAGH file, unsigned size, bool restore_state)
         if (!rs_modern() || rs_mp_id) return false;
         bus = image.fabric;
         rs_mp_count = bus.count;
+        rs_apic_active = true;
         elapsed = image.ticks;
         rs_mp_starts = image.starts;
         rs_mp_slices = image.slices;

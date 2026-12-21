@@ -99,6 +99,56 @@ extension BootTests {
             #expect(library.configuration(for: .pc9821, rsBackend: .automatic).initialSettings == fresh.initialSettings)
         }
 
+        @Test func optionalAPICIsIndependentOfTheProcessorCount() throws {
+            #expect(EmulatorCore.settingInfo("rs_apic", kind: .pc9801) == nil)
+            guard EmulatorCore.hasFeature(.rs, kind: .pc9821) else {
+                #expect(EmulatorCore.settingInfo("rs_apic", kind: .pc9821) == nil)
+                return
+            }
+            #expect(MachineSettings.takesEffectAtReset("rs_apic"))
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let library = EmulatorLibrary(baseDirectory: base)
+            try library.prepare()
+            let pic = base.appending(path: "pic.np2s")
+            let apic = base.appending(path: "apic.np2s")
+            do {
+                let core = try EmulatorCore(configuration: library.configuration(for: .pc9821, rsBackend: .automatic))
+                #expect(core.setting("rs_apic") == "false")
+                #expect(core.rsStatus?.hasAPIC == false)
+                core.run(frames: 420)
+                try core.saveState(to: pic)
+                try core.setSetting("rs_apic", to: "true")
+                #expect(core.rsStatus?.hasAPIC == false)
+                core.reset()
+                core.run(frames: 420)
+                #expect(core.rsStatus?.hasAPIC == true)
+                #expect(core.rsStatus?.processors == 1)
+                #expect(try core.readMemory(address: 0xfbe00, count: 4) == Array("_MP_".utf8))
+                try core.saveState(to: apic)
+                try core.loadState(from: pic)
+                #expect(core.rsStatus?.hasAPIC == false)
+                try core.setSetting("rs_apic", to: "false")
+                try core.setSetting("rs_cpus", to: "2")
+                core.reset()
+                #expect(core.rsStatus?.hasAPIC == true)
+                try core.loadState(from: apic)
+                #expect(core.rsStatus?.processors == 1 && core.rsStatus?.hasAPIC == true)
+                try core.setSetting("rs_cpus", to: "1")
+                core.reset()
+                #expect(core.rsStatus?.hasAPIC == false)
+                try core.setSetting("rs_apic", to: "true")
+                try core.saveSettings()
+            }
+            let core = try EmulatorCore(configuration: library.configuration(for: .pc9821, rsBackend: .automatic))
+            #expect(core.setting("rs_apic") == "true")
+            #expect(core.rsStatus?.hasAPIC == true)
+            let old = try #require(CoreCatalog(.pc9821).cpuPresets.firstIndex(of: "Intel Pentium III"))
+            try core.applyCPUPreset(old)
+            core.reset()
+            #expect(core.rsStatus?.hasAPIC == false)
+        }
+
         @Test func processorCountIsMachineLocalAndColdPlugged() throws {
             let ia32 = CoreKind.pc9821.api.pointee
             #expect(ia32.rs_processors(2) == NP2A_ERROR_STATE)

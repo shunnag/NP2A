@@ -28,7 +28,7 @@ size_t rs_mp_table(uint8_t *dest, uint32_t base, unsigned count, uint32_t featur
 {
     _Static_assert(16 + 44 + 20 * RS_CPUS + 8 * (2 + RS_PINS - 1 + 2) <= RS_MP_BYTES,
                    "MP tables must fit in the reserved space");
-    if (!dest || count < 2 || !rs_valid_count(count) || (base & 15) ||
+    if (!dest || !rs_valid_count(count) || (base & 15) ||
         base > 0x100000 - RS_MP_BYTES) return 0;
     memset(dest, 0, RS_MP_BYTES);
     memcpy(dest, "_MP_", 4);

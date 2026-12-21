@@ -1,6 +1,7 @@
 /* NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
  * One PC-98 boot record used without modification on 2, 4 and 8 CPUs.
  * The guest discovers the package, starts its APs and checks the result.
+ * MP_SINGLE_APIC exercises only the BSP on the optional one-CPU board.
  */
 .intel_syntax noprefix
 .text
@@ -52,6 +53,10 @@ start:
     jmp common
 #endif
     jz bad
+#ifdef MP_SINGLE_APIC
+    test edx, 0x10000000     /* APIC, no HTT */
+    jnz bad
+#endif
     shr ebx, 16
     movzx ebp, bl
     shr ebx, 8
@@ -77,6 +82,12 @@ start:
     shr eax, 24
     cmp eax, esi
     jne bad
+#ifdef MP_SINGLE_APIC
+    cmp ebp, 1
+    jne bad
+    test esi, esi
+    jnz bad
+#else
     mov eax, 0xb
     mov ecx, 1
     cpuid
@@ -84,6 +95,7 @@ start:
     jne bad
     cmp ebx, ebp
     jne bad
+#endif
     mov dword ptr [0xfee000f0], 0x1ff
     mov dword ptr [0xfee00350], 0x10000
     lidt [0x1fc5e]
@@ -148,10 +160,12 @@ found:
     mov dword ptr [0x28410], 0x0008ffd0
 #endif
     mov dword ptr [0x28414], 0x00018e00
+#ifndef MP_SINGLE_APIC
     mov dword ptr [0xfee00300], 0x000cc500
     mov dword ptr [0xfee00300], 0x000c8500
     mov dword ptr [0xfee00300], 0x000c4630
     mov dword ptr [0xfee00300], 0x000c4630
+#endif
 common:
 #if defined(MP_PAGES)
 #include "smp-paging.inc"

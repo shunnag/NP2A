@@ -21,6 +21,7 @@ public enum RSBackend: String, CaseIterable, Sendable {
 public struct RSStatus: Equatable, Sendable {
     public let requested: RSBackend
     public let jit, vm, tso: Bool
+    public let hasAPIC: Bool
     /// The saved configuration, the running hardware and the CPUs started by the guest.
     public let requestedProcessors, processors, onlineMask: Int
     public var onlineProcessors: Int { onlineMask.nonzeroBitCount }
@@ -38,6 +39,7 @@ public struct RSStatus: Equatable, Sendable {
     init(_ s: np2a_rs_status) {
         requested = RSBackend.allCases.first { $0.cValue == s.requested } ?? .automatic
         (jit, vm, tso) = (s.jit, s.vm, s.tso)
+        hasAPIC = s.apic_present
         requestedProcessors = Int(s.requested_cpus)
         processors = Int(s.processors)
         onlineMask = Int(s.online_mask)

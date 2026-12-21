@@ -184,7 +184,7 @@ ia32(void)
 	switch (sigsetjmp(exec_1step_jmpbuf, 1)) {
 	case 0:
 #if defined(NP2A_RS)
-		if (rs_mp_count > 1 && !rs_mp_enter()) return;
+		if (rs_apic_active && !rs_mp_enter()) return;
 #endif
 		break;
 

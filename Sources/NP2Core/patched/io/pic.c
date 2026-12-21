@@ -231,7 +231,7 @@ void picmask(NEVENTITEM item) {
 
 void pic_setirq(REG8 irq) {
 #if defined(NP2A_RS)
-	if (rs_mp_count > 1) rs_mp_line(irq, 1);
+	if (rs_apic_active) rs_mp_line(irq, 1);
 #endif
 
 	PICITEM	pi;
@@ -272,7 +272,7 @@ void pic_setirq(REG8 irq) {
 
 void pic_resetirq(REG8 irq) {
 #if defined(NP2A_RS)
-	if (rs_mp_count > 1) rs_mp_line(irq, 0);
+	if (rs_apic_active) rs_mp_line(irq, 0);
 #endif
 
 	PICITEM		pi;

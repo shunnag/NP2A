@@ -19,11 +19,11 @@ B = S["B"]
 require = S["require"]
 
 
-def check(ram, stats, n, frames, mode, scheduler, *, pcm=False):
-    check_plane(ram[0xa0000:0xa2000], stats, n, frames, mode, scheduler, pcm=pcm)
+def check(ram, stats, n, frames, mode, scheduler, *, pcm=False, apic=False):
+    check_plane(ram[0xa0000:0xa2000], stats, n, frames, mode, scheduler, pcm=pcm, apic=apic)
 
 
-def check_plane(plane, stats, n, frames, mode, scheduler, *, pcm=False):
+def check_plane(plane, stats, n, frames, mode, scheduler, *, pcm=False, apic=False):
     # The PC-98 text plane contains two bytes per cell. The driver can
     # scroll past the first 25 rows.
     require(len(plane) == 0x2000, "Truncated GDC character plane")
@@ -41,7 +41,7 @@ def check_plane(plane, stats, n, frames, mode, scheduler, *, pcm=False):
             and "RS FPU state lost" not in text
             and f"RS LINUX98 PASS CPUs={n}" in text and "RS LINUX98 FAIL" not in text
             and "Kernel panic" not in text and "Oops:" not in text, "Boot or user test failure: " + detail)
-    timers = n if n > 1 else 0
+    timers = n if n > 1 or apic else 0
     require(f"CPL3 mask = {mask}, timers = {timers}" in text, "Missing user activity: " + detail)
     line = re.search(r"LOC:\s*([\d ]+?)\s+CPL3 mask", text)
     ticks = tuple(map(int, line[1].split())) if line else ()
@@ -77,6 +77,7 @@ def main():
     parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
     parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), action="append")
     parser.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], default=16, metavar="1..1747")
+    parser.add_argument("--apic", action="store_true", help="keep the MP table and APIC with a single CPU")
     parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), action="append")
     parser.add_argument("--schedulers", action="store_true", help="compare all five direct JIT scheduling modes")
     args = parser.parse_args()
@@ -119,8 +120,8 @@ def main():
             sequence = [key for r in range(args.repeat) for key in (runs if r % 2 == 0 else runs[::-1])]
             for mode, scheduler in sequence:
                 trace, ram, stats = S["boot"](exe, t, mode, n, disk, limit, args.multiplier,
-                                              action="linux98", scheduler=scheduler)
-                check(ram, stats, n, len(trace)-1, mode, scheduler, pcm=args.pcm)
+                                              action="linux98", scheduler=scheduler, apic=args.apic)
+                check(ram, stats, n, len(trace)-1, mode, scheduler, pcm=args.pcm, apic=args.apic)
                 if scheduler in ("parallel", "pool") and n > 1 and args.multiplier == 16:
                     require(stats.get("user_parallel", 0), f"No ring 3 parallel work with {n} CPUs")
                     if args.pcm:

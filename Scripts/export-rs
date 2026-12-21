@@ -141,10 +141,13 @@ def export(parts, work, *, fixes=FIXES, base_rev=BASE):
             test = "Tests/NP2KitTests/SettingsTests.swift"
             stage(test, replace(read(test), b", .machineMode, .rsBackend]", b", .machineMode]"))
             path = "Docs/settings-map.tsv"
-            # Machine owns the key for storage and Reset Defaults even
+            # Machine owns these keys for storage and Reset Defaults even
             # when the picker itself is omitted from the app export.
-            stage(path, replace(read(path), b"\trs_cpus\tpane:Machine\t",
-                                b"\trs_cpus\tpane:Machine\tOptional settings UI. "))
+            value = read(path)
+            for key in ("rs_cpus", "rs_apic"):
+                row = f"\t{key}\tpane:Machine\t".encode()
+                value = replace(value, row, row + b"Optional settings UI. ")
+            stage(path, value)
     else:
         names, additions, patches = set(), set(), set()
         dependencies = parts | ({"jit"} if "floating" in parts else set())

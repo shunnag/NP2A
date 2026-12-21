@@ -6,6 +6,8 @@
 // Cold-plug is explicit and only takes effect at the next machine reset.
 // Ordinary PC-9821 models never see this board extension.
 extern unsigned rs_mp_count, rs_mp_id, rs_mp_requested;
+extern uint8_t rs_apic_requested;
+extern bool rs_apic_active;
 extern uint64_t rs_mp_slices, rs_mp_ipis, rs_mp_starts;
 extern uint32_t rs_tsc_credit;
 struct TagStatFlagHandle;

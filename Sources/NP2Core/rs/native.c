@@ -86,7 +86,7 @@ void rs_stop(void)
         if (s.mode == RS_TURBO)
             fprintf(stderr, "RS boost_frames=%llu boost_high=%u boost_saved=%llu boost_limited=%llu\n",
                     rs_boost.frames, 1u << rs_boost.high, rs_boost.saved, rs_boost.limited);
-        if (rs_mp_count > 1)
+        if (rs_apic_active)
             fprintf(stderr, "RS MP count=%u online=%u starts=%llu slices=%llu ipis=%llu\n",
                     rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
         if (s.barriers || s.delays)

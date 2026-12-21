@@ -163,7 +163,7 @@ static void route_pin(RSFabric *f, unsigned pin)
 
 void rs_ioapic_line(RSFabric *f, unsigned irq, bool raised)
 {
-    if (irq >= RS_PINS || f->count < 2) return;
+    if (irq >= RS_PINS || !f->count) return;
     if (raised) {
         f->lines |= 1u << irq;
         // pic_setirq reports each edge, even for a line with no separate

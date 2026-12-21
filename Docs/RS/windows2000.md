@@ -34,8 +34,8 @@ CDの `NEC98/TXTSETUP.SIF` の `[Hal.Load]` と `[Hal]` にある対応です。
 
 - 最初はRSを2 CPUにしても、1 CPUと同じHAL98TMR.DLLが入りました。F5でMPSを指定すると、`Setup is starting Windows 2000` で割り込みを無効にしたままHLTに入り、追加CPUは起動しませんでした。
 - WindowsのローダーとMPS用HALはどちらもローカルAPICのバージョン（物理アドレス `FEE00030h`）を1バイトで読みます。RSは従来、4バイトのアクセスだけをAPICに渡していました。MPテーブル自体は読み取れていました。
-- [0102](../../Patches/NP2kai/0102-rs-apic-read.patch)で、1個のレジスタ内に収まる8・16ビットの読み出しを追加しました。タイマーのように値が変わるレジスタも1回の読み出しで処理します。部分書き込みは追加していません。1 CPU、実機BIOS、PC-9801では適用されない経路です。[Linux KVMのローカルAPICの実装](https://github.com/torvalds/linux/blob/master/arch/x86/kvm/lapic.c)もレジスタ内の読み出し幅を区別しています。
-- 1 CPUの標準構成でF5からMPSマルチを強制すると、APICとMPテーブルが見つからず同じ位置で停止しました。CPUを2個以上にしてからリセットし、自動検出で始めてください。
+- [0102](../../Patches/NP2kai/0102-rs-apic-read.patch)で、1個のレジスタ内に収まる8・16ビットの読み出しを追加しました。タイマーのように値が変わるレジスタも1回の読み出しで処理します。部分書き込みは追加していません。標準の1 CPU、実機BIOS、PC-9801では適用されない経路です。[Linux KVMのローカルAPICの実装](https://github.com/torvalds/linux/blob/master/arch/x86/kvm/lapic.c)もレジスタ内の読み出し幅を区別しています。
+- 1 CPUの標準構成でF5からMPSマルチを強制すると、APICとMPテーブルが見つからず同じ位置で停止しました。[0103](../../Patches/NP2kai/0103-rs-single-apic.patch)で、1 CPUのまま **1 CPUでもAPICを有効にする** を選べるようにしました。CPU数の設定と同様、リセットで反映します。既定値はオフです。
 - `Scripts/test-rs-smp` はWindowsなしで実行できます。全CPUから個別にAPIC IDとバージョンを読み、ブートCPUではI/O APICも検査します。
 
 ## CDだけを使った再試験
@@ -45,11 +45,13 @@ XcodeとPython 3、7-Zip（`7zz` または `7z`）を使います。`ISO` は手
 ```sh
 ISO="/path/to/Windows 2000 Professional PC-9800.iso"
 Scripts/test-rs-win2000 --iso "$ISO" --previous
+Scripts/test-rs-win2000 --iso "$ISO" --cpus 1 --apic --previous \
+  --hal auto --hal mps-mp --hal mps-up --hal timer --hal 10mhz
 Scripts/test-rs-win2000 --iso "$ISO" --cpus 2 \
   --hal mps-mp --hal mps-up --hal timer --hal 10mhz
 ```
 
-[試験スクリプト](../../Scripts/test-rs-win2000)は毎回一時ディレクトリに空のHDIを作り、4枚のFDをCDから読み出します。先に進む前に画面を照合し、使用許諾画面で入力を終えます。キーも旧製品も不要です。自動選択は既定で1・2 CPU、F5のMPSは2 CPUです。`--previous` は現在のマシン構成を維持してRSのCPUソースだけを `161632b` に戻すため、そのコミットを含むGit履歴が必要です。旧CPUにも同じAPICの修正を使います。
+[試験スクリプト](../../Scripts/test-rs-win2000)は毎回一時ディレクトリに空のHDIを作り、4枚のFDをCDから読み出します。先に進む前に画面を照合し、使用許諾画面で入力を終えます。キーも旧製品も不要です。自動選択は既定で1・2 CPU、F5のMPSは2 CPUです。`--apic` は1 CPUのときにもMPテーブルとAPICを追加します。`--previous` は現在のマシン構成を維持してRSのCPUソースだけを `161632b` に戻すため、そのコミットを含むGit履歴が必要です。旧CPUにも同じAPICの修正を使います。
 
 | CPU数 | 指定 | フレーム | 照合画面数 | 最終RAMのCRC32 | APICの送信レジスタへの書き込み回数 |
 | ---: | --- | ---: | ---: | --- | ---: |

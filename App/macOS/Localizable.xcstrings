@@ -5879,6 +5879,36 @@
         }
       }
     },
+    "Keep APIC enabled with one CPU" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 CPUでもAPICを有効にする"
+          }
+        }
+      }
+    },
+    "Use this for a guest that requires an MPS interrupt controller. With two or more CPUs, APIC is always enabled. Reset to apply." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MPS対応の割り込みコントローラが必要なOS用です。2 CPU以上では常に有効です。リセット後に反映します。"
+          }
+        }
+      }
+    },
+    "Turn this on before installing Windows 2000. Some older software expects the same device to respond at multiple I/O addresses." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000をインストールする前にオンにします。古いソフトの一部は、複数のI/Oアドレスで同じ機器が応答することを前提にしています。"
+          }
+        }
+      }
+    },
     "Takes effect on reset. Use 1 for classic software. Only an SMP guest can start more CPUs. The emulated BIOS is required." : {
       "localizations" : {
         "ja" : {

@@ -51,7 +51,7 @@ def board(p):
     mp = p / "mp.c"
     raw = mp.read_text()
     change(mp, raw[raw.index("  uchar *bda;"):raw.index("  return mpsearch1(0xF0000,")], "")
-    # The single-CPU board has no MP table or APIC. Retain upstream's
+    # The default single-CPU board has no MP table or APIC. Retain upstream's
     # hard failure on missing firmware if CPUID advertises an APIC.
     change(mp, '    panic("Expect to run on an SMP");', """
   {
@@ -221,14 +221,14 @@ SECTIONS {
     return code[:1024] + data + bytes(len(code)-1024-len(data))
 
 
-def check(ram, stats, n, mode, frames, groups, policy, sep):
+def check(ram, stats, n, mode, frames, groups, policy, sep, apic=False):
     magic, sectors, error, state, length = struct.unpack_from("<IHBBI", ram, 0x19000)
     text = ram[0x1a000:0x1c000][:length].decode(errors="replace")
     context = f"{mode} {n} CPU(s), {frames} frames, disk={sectors}/{error}/{state}\n{text}"
     require(magic == 0x78869821 and state == 2 and error == 0 and 1 < sectors < 449 and
             0 < length < 8192, "boot failed: " + context)
     require(stats["online"] == (1 << n) - 1 and stats["starts"] == n-1 and
-            stats["ipis"] == (4*(n-1)+n if n > 1 else 0), "MP startup or IPI count failed: " + context)
+            stats["ipis"] == (4*(n-1)+n if n > 1 or apic else 0), "MP startup or IPI count failed: " + context)
     cpus = [int(x) for x in re.findall(r"^cpu(\d+): starting \1$", text, re.MULTILINE)]
     require(sorted(cpus) == list(range(n)), "missing or duplicate CPU: " + context)
     msg = "RS OK 16 children, 16 KiB each, pipe and file OK"
@@ -265,6 +265,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=f"Source: {URL}  SHA-256: {SHA}")
     parser.add_argument("--source", required=True, type=Path, help="pinned xv6-public zip from MIT PDOS")
     parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
+    parser.add_argument("--apic", action="store_true", help="keep the MP table and APIC with a single CPU")
     parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), action="append")
     parser.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), action="append")
     parser.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], default=8, metavar="1..1747")
@@ -299,8 +300,8 @@ def main():
             previous = None
             for mode, policy in runs:
                 trace, ram, stats = S["boot"](exe, t, mode, n, disk, limit,
-                                              args.multiplier, action="xv6", scheduler=policy)
-                check(ram, stats, n, mode, len(trace)-1, args.compute, policy, args.sysenter)
+                                              args.multiplier, action="xv6", scheduler=policy, apic=args.apic)
+                check(ram, stats, n, mode, len(trace)-1, args.compute, policy, args.sysenter, args.apic)
                 if mode == "turbo":
                     require(stats.get("boost_saved", 0) > 0, "Adaptive boost did not run")
                     continue  # This timing mode deliberately follows host load.

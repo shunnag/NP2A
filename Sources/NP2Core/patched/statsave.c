@@ -1709,7 +1709,7 @@ int statsave_save_d(void) {
   tblterm = tbl + NELEMENTS(np2tbl);
   while (tbl < tblterm) {
 #if defined(NP2A_RS)
-    if (rs_mp_count > 1 && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
+    if (rs_apic_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
       static const SFENTRY mp = {"RS-MP", 1, STATFLAG_BIN, NULL, 0};
       ret |= statflag_createsection(sffh, &mp);
       if (ret == STATFLAG_FAILURE || !rs_mp_save(&sffh->sfh)) {

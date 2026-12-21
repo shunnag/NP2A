@@ -914,7 +914,7 @@ UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw)
 
 static REG8 MEMCALL memp_read8_slow(UINT32 address) {
 #if defined(NP2A_RS)
-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
 		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
 #endif
 	if (hma_plain(address)) return mem[address];
@@ -1016,7 +1016,7 @@ static REG8 MEMCALL memp_read8_slow(UINT32 address) {
 
 static REG16 MEMCALL memp_read16_slow(UINT32 address) {
 #if defined(NP2A_RS)
-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
 		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
 #endif
 	REG16 ret;
@@ -1127,7 +1127,7 @@ static REG16 MEMCALL memp_read16_slow(UINT32 address) {
 
 static UINT32 MEMCALL memp_read32_slow(UINT32 address) {
 #if defined(NP2A_RS)
-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK))
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK))
 		return rs_mp_read(address);
 #endif
 	UINT32 ret;
@@ -1604,7 +1604,7 @@ static void MEMCALL memp_write16_slow(UINT32 address, REG16 value) {
 
 static void MEMCALL memp_write32_slow(UINT32 address, UINT32 value) {
 #if defined(NP2A_RS)
-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK)) {
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK)) {
 		rs_mp_write(address, value);
 		return;
 	}
@@ -1846,7 +1846,7 @@ static void MEMCALL memp_write32_paging_slow(UINT32 address, UINT32 value) {
 // ---- 通常メモリ読み込み関数
 REG8 MEMCALL memp_read8(UINT32 address) {
 #if defined(NP2A_RS)
-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
 		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
 #endif
 	
@@ -1973,7 +1973,7 @@ REG8 MEMCALL memp_read8(UINT32 address) {
 
 REG16 MEMCALL memp_read16(UINT32 address) {
 #if defined(NP2A_RS)
-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
 		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
 #endif
 
@@ -2106,7 +2106,7 @@ REG16 MEMCALL memp_read16(UINT32 address) {
 
 UINT32 MEMCALL memp_read32(UINT32 address) {
 #if defined(NP2A_RS)
-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK))
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK))
 		return rs_mp_read(address);
 #endif
 
@@ -2790,7 +2790,7 @@ void MEMCALL memp_write16(UINT32 address, REG16 value) {
 
 void MEMCALL memp_write32(UINT32 address, UINT32 value) {
 #if defined(NP2A_RS)
-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK)) {
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK)) {
 		rs_mp_write(address, value);
 		return;
 	}
