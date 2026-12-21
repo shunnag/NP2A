@@ -5889,12 +5889,12 @@
         }
       }
     },
-    "Use this for a guest that requires an MPS interrupt controller. With two or more CPUs, APIC is always enabled. Reset to apply." : {
+    "Turn this on for MPS guests, including Windows 2000 installed with two CPUs. Two or more CPUs always use APIC. Reset to apply." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "MPS対応の割り込みコントローラが必要なOS用です。2 CPU以上では常に有効です。リセット後に反映します。"
+            "value" : "2 CPUでインストールしたWindows 2000など、MPS対応のOSを1 CPUで起動するときにオンにします。2 CPU以上では常に有効です。リセット後に反映します。"
           }
         }
       }

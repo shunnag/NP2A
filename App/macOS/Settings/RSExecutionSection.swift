@@ -105,7 +105,7 @@ struct RSProcessorsRow: View {
             : Text("For multiple CPUs choose RS (IA-32), a PC-9801VX or VM compatibility model and the emulated BIOS. Other profiles run with one CPU."))
         if supportsMP && count.wrappedValue == 1 {
             Toggle("Keep APIC enabled with one CPU", isOn: editor.bool("rs_apic"))
-                .settingsHelp(Text("Use this for a guest that requires an MPS interrupt controller. With two or more CPUs, APIC is always enabled. Reset to apply."))
+                .settingsHelp(Text("Turn this on for MPS guests, including Windows 2000 installed with two CPUs. Two or more CPUs always use APIC. Reset to apply."))
         }
         if let status = model.rsDisplayStatus, status.hasAPIC || count.wrappedValue > 1 {
             LabeledContent("Started CPUs") {
