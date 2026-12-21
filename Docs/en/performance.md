@@ -4,19 +4,12 @@
 
 NP2A reduces the time the Mac needs to perform the same work while preserving the guest clock and display refresh schedule. Normal builds include the patched sources. No settings changes are needed.
 
-## Fixes since build 13
+## Changes since build 13
 
 - During PC-9821 startup, `RDTSC` could wrap from near the 64-bit limit to zero. [0104](../../Patches/NP2kai/0104-ia32-reset-tsc.patch) restores the time already charged through the next event when the CPU resets.
 - [0100](../../Patches/NP2kai/0100-ia32-x87-zero.patch) prevents a shift by 64 on a 64-bit value during x87 normalization. This includes additions and subtractions of signed zeros. The sign and existing exception flags are preserved.
 - [0105](../../Patches/NP2kai/0105-ia32-x87-precision.patch) applies guest precision control to the four basic arithmetic operations and square root. **Programs selecting a 24-bit or 53-bit significand can now produce different results.** The default remains 64 bits. The saved state format is unchanged.
-
-The affected operations follow [Intel's manual, volume 1, section 8.1.5.2](https://software.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-1-manual.pdf#page=199). [SoftFloat's precision settings](https://www.jhauser.us/arithmetic/SoftFloat-3/doc/SoftFloat.html#6.3) of 32, 64 and 80 correspond to 24, 53 and 64 significand bits. The reserved PC=01 encoding retains the previous 64-bit behaviour. Each instruction reads the current control word, including after a state load.
-
-```sh
-Scripts/benchmark-core --core pc9821 --case x87-control --repeat 0 --stress 0
-```
-
-The [test disk](../../Tests/CoreBench/x87-control.inc) checks √2, −1/3, integer conversion of ±2.5 and 400 multiplies and adds at three precisions in four rounding modes. Python generates the expected values with integers. The guest also checks division after FNSAVE and FRSTOR, and that FSCALE keeps the low significand bit even at reduced precision.
+- [0106](../../Patches/NP2kai/0106-perf-ia32-x87.patch) speeds up x87 operations on PC-9821. On an M4 Max, the thirteen x87 workloads on the mainline core ran 1.08–1.57× as fast, with a median speedup of **1.21×**. See [operations, checks and measurements](x87.md).
 
 ## Changes in build 13
 
@@ -24,7 +17,7 @@ The standard cores use [19 groups of changes tested separately in NP2A-RS](https
 
 The fixes cover IA-32 instructions and exceptions, the IDE BIOS work area, [audio and device timing at high multipliers](settings.md#base-clock-and-multiplier) and the high-resolution timer on resume. We resumed `mixed` and `pg-copy` states from build 12 in build 13 and found identical results for the next 48 frames. Keep the original states if you plan to downgrade. The older timer code can produce different results when reading newer states.
 
-The [hardware comparison](../core-vectors.tsv) matched the build 12 report. The two versions of the core with and without optimisations agreed on all 697,240 executions. The same 541 cases differed from the hardware recordings. The performance tables and configuration measurements below cover changes through build 12 and exclude the three new optimisations.
+The [hardware comparison](../core-vectors.tsv) matched the build 12 report. The two versions of the core with and without optimisations agreed on all 697,240 executions. The same 541 cases differed from the hardware recordings. The tables in the next section cover changes through build 12 and exclude the three new optimisations.
 
 ## Results on Apple Silicon
 
@@ -206,10 +199,10 @@ Scripts/benchmark-core --asan --video-waits --multiplier 16 --rate 96000 --stres
 
 [The script](../../Scripts/benchmark-core) checks the patched sources and creates two Release builds in temporary directories. It regenerates the reference sources with only the patches named `-perf-` removed. Both builds include [the V30 fix in 0011](../../Patches/NP2kai/0011-i286-preserve-v30-on-reset.patch) and [the repeated single-step fix in 0025](../../Patches/NP2kai/0025-i286-single-step.patch). Each pair runs the same CPU. The installed app and user settings are left alone. See [exporting a standalone patch](../../Patches/NP2kai/README.md#上流に適用する--standalone-patch) to apply just the optimisations to an upstream NP2kai checkout.
 
-- `--baseline-through 47` isolates the three optimisations added in build 13. Use `37` for the thirteen after 0037, or omit it for all 27. To reproduce the ten-patch comparison in the earlier tables, use `--baseline-through 37` at the build 12 tag.
+- `--baseline-through 99` isolates 0106. Use `47` for the last four optimisations, `37` for the last fourteen or omit the option for all 28. To reproduce the ten-patch comparison in the earlier tables, use `--baseline-through 37` at the build 12 tag.
 - `Scripts/test-core-clocks` checks audio, MIDI, serial timing and long waits with two base clocks, 25 multipliers and six audio rates. Synthetic disks check the timestamp immediately after reset and which I/O addresses can reset the CPU.
 - `Scripts/test-core-pcmp` checks SSE4.2 string comparisons. Add `--rosetta` to run the x86_64 tests as well on a Mac with Rosetta.
-- `Scripts/test-core-x87` checks zero normalization with ASan and UBSan at three precisions and in all four rounding modes.
+- `Scripts/test-core-x87` checks zero normalization, arithmetic, comparisons, conversions and exception flags with ASan and UBSan at three precisions and in all four rounding modes. Use `--rosetta` to also test the x86_64 build with UBSan, without the Apple silicon square root estimate. Run the optional MPFR check separately.
 - `--repeat 0` runs only the consistency checks. Manual CI combines this with `--stress 12800`. `--asan` builds both versions with AddressSanitizer and skips timing.
 - Repeat `--core` and `--case` to select multiple targets or tests. `pc9821` runs IA-32, `pc9801` runs the 80286 and `v30` runs the V30. The `pm-` cases use protected mode, and `pg-` also enables paging. Use `--stress 0` to skip the randomised internal tests.
 - `--show-samples` appends each pair of elapsed times in milliseconds in `before/after` order. The SDL3 comparison supports the same option.
@@ -240,15 +233,15 @@ Scripts/benchmark-core --case video-check --repeat 0 --stress 0
 
 The first command creates a disk. Boot it as described for the CPU diagnostic. Expect four `PASS` results for independent VRAM pages, tile writes, masked read-modify-write and plane write protection. Disabling the GRCG causes the last three checks to fail. The diagnostic writes to VRAM and leaves the disk unchanged.
 
-The second command runs the same checks automatically. The upstream test script also accepts `--case video-check`. This additional test is outside the default 137 cases and the timing tables. It has yet to be tested on a physical PC-98.
+The second command runs the same checks automatically. The upstream test script also accepts `--case video-check`. This additional test is outside the default 153 cases and the timing tables. It has yet to be tested on a physical PC-98.
 
 ## What the tests compare
 
-Each [boot sector](../../Tests/CoreBench/boot.S) runs from a read-only 2HD floppy image. Including the CPU diagnostic, the full suite checks 137 cases across three CPUs and times 91 of them. With the default CPU multiplier of 8, the script compares 560 frames from power-on.
+Each [boot sector](../../Tests/CoreBench/boot.S) runs from a read-only 2HD floppy image. Including the CPU diagnostic, the full suite checks 153 cases across three CPUs and times 103 of them. With the default CPU multiplier of 8, the script compares 560 frames from power-on.
 
 1. Each frame is checked for emulated time, CPU state including remaining cycles, conventional RAM, text and graphics VRAM, dirty flags, display dimensions and pixels, PCM content and sample count. Larger regions use CRC32. The comparison masks an undefined reserved field in the IA-32 segment descriptors. Extended RAM is included in the final check.
 2. Additional checks cover guest progress, the active CPU, audible FM output, timer interrupts during REP and the precise state at segment and page faults. The workloads also exercise instruction pointer wraparound, the stack, self-modifying code, page remapping, aliases, EGC and GRCG. Protected-mode reads, writes, scans and comparisons at privilege level 3 test fault addresses, flags and restart positions.
-3. In `mixed` and `pg-copy`, both builds load each other's states and their own. The script compares 48 frames after resumption. Save files contain host pointers and padding, so the test compares execution results.
+3. In `mixed`, `pg-copy` and selected x87 workloads including precision control and page faults (`SAVE_CASES` in the [script](../../Scripts/benchmark-core)), both builds load each other's states and their own. The script compares 48 frames after resumption. Save files contain host pointers and padding, so the test compares execution results.
 4. [Test-only code](../../Tests/CoreBench/inspect.c) varies direction, overlap, scan and comparison stop positions, banks, waits, drawing ranges and colours with a fixed seed. A single-instruction probe varies all 256 ModR/M bytes (displacements for branches) across 44 opcodes on each CPU. On IA-32 it also tests with and without the operand-size override. The 80286 and V30 tests also fetch instructions in high memory as A20 changes, across 32 KiB boundaries and with IP wrapping from FFFFh to 0000h. Use at least `--stress 12800` to cover every combination. With `--stress 30000`, 19 groups for IA-32, 11 for the 80286 and nine for the V30 provide 1,170,000 comparisons. Build 13 adds fresh-machine checks for EGC latches and pixels, and REP transfers across adjacent, aliased and disjoint pages. Only the temporary builds include the probe.
 5. The `hma` disk relocates code into the high memory area above 1 MiB and runs it across a 32 KiB boundary. Internal tests also vary A20, ITF ROM banks, NEC and Epson memory maps and Cirrus windows while checking instruction fetch and data access near boundaries.
 6. The `vram32` disk writes and reads back dwords on both drawing pages of the PC-9821. A stride of 77 bytes varies the alignment and exercises accesses across 32 KiB plane boundaries.
@@ -326,7 +319,7 @@ Scripts/test-core-patch --ubsan
 
 By default the script builds both upstream Libretro cores (IA-32). At `5939e0c` this requires C++17 and two extra sources, `ymzadpcmc.c` and `ymzadpcmg.c`. Both builds use the same make arguments and supplemental makefile in a temporary directory. The upstream sources and Makefile stay intact.
 
-The [test frontend](../../Tests/CoreBench/libretro.c) boots 63 images in both RGB565 (Cirrus off) and XRGB8888 (Cirrus on). For each configuration it compares 1,150 frames before and after applying the patch. Checks cover display dimensions, pixels, audio content and sample count, guest progress and the RAM regions used by the tests. Pixels, audio and RAM are compared with CRC32.
+The [test frontend](../../Tests/CoreBench/libretro.c) boots 76 images in both RGB565 (Cirrus off) and XRGB8888 (Cirrus on). For each configuration it compares 1,150 frames before and after applying the patch. Checks cover display dimensions, pixels, audio content and sample count, guest progress and the RAM regions used by the tests. Pixels, audio and RAM are compared with CRC32.
 
 `--sdl3` requires CMake 3.19 or later, Ninja, SDL3 and SDL3_ttf. The tests used SDL 3.4.22 and SDL3_ttf 3.2.2. If CMake cannot find a dependency, set `CMAKE_PREFIX_PATH` to its installation prefix. It builds the upstream `sdlnp2kai` and `sdlnp21kai` executables with a [frame recorder](../../Tests/CoreBench/sdl.c) and uses SDL's dummy audio and video drivers. After the PC-9821 and 80286 comparisons, the script applies 0011 to both copies and runs the V30 tests. Each comparison covers the CPU type, remaining clock cycles, test RAM, text and graphics VRAM, rendered dimensions, pixel format and pixel CRC32 for 1,150 frames.
 
@@ -377,11 +370,19 @@ The table includes every case slower initially and below 0.98× on recheck, plus
 
 The `idle` and `fm` cases on SDL3 time only `pccore_exec`, including interrupt waits. NP2A includes framebuffer and PCM retrieval. Audio engines, timing boundaries and presentation differ, so these data cannot rank the two applications against each other.
 
-`--ubsan` runs the SDL3 tests with UndefinedBehaviorSanitizer on the 19 files changed by the performance patch in the optimised build only. It stops on the first diagnostic. This checks for regressions in the [VRAM read and display alignment issues](../upstream-reports/8-vram-access.md) observed in the original build.
+`--ubsan` runs the SDL3 tests with UndefinedBehaviorSanitizer on the sources changed by the performance patch. It also instruments the original `fpemul_softfloat3.cpp` to keep the compilation of trigonometric functions comparable. It stops on the first diagnostic. This checks for regressions in the [VRAM read and display alignment issues](../upstream-reports/8-vram-access.md) observed in the original build.
 
 ## Verified configurations
 
-All the following comparisons matched on the M4 Max. Only the performance patches differ within each pair.
+### Mainline through patch 0106
+
+On an M4 Max, the builds with and without optimisations agreed on all 153 cases across PC-9821, 80286 and V30. Internal comparisons also matched for 499,200 cases at 44.1 kHz and 249,600 cases with AddressSanitizer, multiplier 16, 96 kHz and display sync. The [hardware comparison](../core-vectors.tsv) matched build 13. We checked x87 precision separately [against SoftFloat3 and MPFR](x87.md).
+
+On upstream NP2kai, the exported performance patch matched the reference in 152 Libretro cases, 150 SDL3 cases including the single-step fix and 144 SDL3 cases with UBSan. The [Windows 2000 setup test](testing.md#check-windows-2000-setup-for-pc-9800) used the NP2A core and stopped at the licence prompt.
+
+### Through build 12
+
+The following results cover the 137 cases used through build 12 on the same M4 Max. Only the performance patches differ within each pair.
 
 | Configuration | Scope |
 | --- | --- |

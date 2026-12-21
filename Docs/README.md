@@ -20,6 +20,7 @@
 | [ビルド](ja/build.md) — Macアプリ、NP2Kit、コマンドライン、ビルドオプション | [Build guide](en/build.md) — Mac app, NP2Kit, command line and build options |
 | [アプリのテスト](ja/testing.md) — 自動テスト、キー入力の指定、レポート | [App tests](en/testing.md) — Self-test, scripted keys and reports |
 | [コアの性能と互換性](ja/performance.md) — 比較試験、測定条件、結果 | [Core performance and compatibility](en/performance.md) — Differential tests, workload and results |
+| [PC-9821のx87演算](ja/x87.md) — 精度の修正、高速化と検証結果 | [x87 arithmetic on PC-9821](en/x87.md) — Precision fixes, optimisations and measurements |
 | [ymfm-fixの更新手順と設計](ja/ymfm-fix.md) — 上流の変更と見直す処理、対応するテスト | [Updating ymfm-fix](en/ymfm-fix.md) — Design, upstream changes and tests |
 | [音源の高速化実験](ja/ymfm-experiments.md) — 採用理由、失敗例、測り直し方 | [Synthesis experiments](en/ymfm-experiments.md) — Decisions, failed trials and benchmarks |
 | [保守](ja/maintenance.md) — ソース構成、依存関係の更新、CI、音源の配布 | [Maintenance](en/maintenance.md) — Source tree, dependency updates, CI and SoundFont hosting |
