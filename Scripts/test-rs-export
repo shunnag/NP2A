@@ -66,7 +66,7 @@ def test_build(tree, label):
         verify("Scripts/port-contract", "--check", "ia32")
     diagnostics = {
         "simd-fixes": ("ALIGNVECTOR",), "step": ("TRACE", "TRACE386"), "halt": ("HALT",),
-        "rep-pages": ("REPPAGES",),
+        "rep-pages": ("REPPAGES",), "reset-tsc": ("RESETTSC",),
         "ide-byte": ("BIOSBYTE",), "pcmp": ("TEXTBASE",), "sse41": ("MEDIA", "MEDIAPAGES"),
         "ia32-fixes": ("ENTERPAGE", "ENTERWORD"),
         "task": ("TASKMAP", "VMGATE", "TASK16", "VME"),

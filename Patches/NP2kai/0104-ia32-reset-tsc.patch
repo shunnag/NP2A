@@ -1,0 +1,26 @@
+Subject: ia32: restart the TSC at zero on an in-slice CPU reset
+Upstream-Status: candidate
+
+What: Restore the credit for the current slice when ia32shut resets
+the CPU inside pccore_exec. Leave power-on register initialization
+alone. Use a wide product even when the multiplier is very large.
+
+Why: The event scheduler prepays TSC through the end of each slice.
+CPU_SHUT resets the MSR but leaves the event clocks running. The next
+RDTSC then subtracts a time that was already cleared. At the start of
+a PC-98 boot sector, this exposed a value near UINT64_MAX and a wrap
+to zero within the first few timer interrupts.
+
+--- a/i386c/ia32/interface.c
++++ b/i386c/ia32/interface.c
+@@ -138,6 +138,10 @@
+ {
+ 	memset(&i386core.s, 0, offsetof(I386STAT, cpu_type));
+ 	ia32_initreg();
++#if defined(USE_TSC)
++	/* pccore_exec has already charged this slice through its end. */
++	CPU_MSR_TSC = (UINT32)((UINT64)CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple);
++#endif
+ #if defined(SUPPORT_IA32_HAXM)
+ 	i386hax_resetVMCPU();
+ 	i386haxfunc_vcpu_getREGs(&np2haxstat.state);

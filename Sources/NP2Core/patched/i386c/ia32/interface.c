@@ -138,6 +138,10 @@ ia32shut(void)
 {
 	memset(&i386core.s, 0, offsetof(I386STAT, cpu_type));
 	ia32_initreg();
+#if defined(USE_TSC)
+	/* pccore_exec has already charged this slice through its end. */
+	CPU_MSR_TSC = (UINT32)((UINT64)CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple);
+#endif
 #if defined(SUPPORT_IA32_HAXM)
 	i386hax_resetVMCPU();
 	i386haxfunc_vcpu_getREGs(&np2haxstat.state);

@@ -68,6 +68,7 @@ git worktree add --detach "$trial/NP2A" "$base"
 | `halt` | 0098 | 前置バイトを伴うHLTの復帰位置、待機中の書き換えと割り込み。TFの一般的な判定には `step` も併用 |
 | `rep-pages` | 0099 | REP MOVS・STOS転送時の連続ページ検査。IA-32だけに `NP2A_REP_PAGES` を追加 |
 | `x87` | 0100 | ゼロの正規化で起きる未定義シフトを修正。独立したbinary80演算とその試験を同梱 |
+| `reset-tsc` | 0104 | IA-32のCPUリセット直後からRDTSCが増えることを確認。RSやAPICの導入は不要 |
 
 各組には対応する上流差分・生成物・必要なビルド定義が入ります。`pcmp`、`sse41`、`system` のいずれかを選ぶと、選んだ組が使うヘッダーだけが [IA-32の移植用ファイル一覧](../port-contract.txt) に加わります。`Scripts/port-contract --check ia32` で確認できます。通常の `Scripts/export-core-patch` はRS専用の変更を含めません。RS固有の試験を本流に常設したい場合は `core` 側も確認してください。保存形式、例外処理や時間換算を変える修正では、既存の本流版で作った状態・実ソフトでの確認を追加してください。
 

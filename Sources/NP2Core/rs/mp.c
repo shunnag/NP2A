@@ -88,6 +88,8 @@ uint32_t rs_mp_online(void)
 
 void rs_mp_shutdown_reset(void)
 {
+    // CPU_SHUT can occur inside a prepaid slice. Only an external
+    // reset or state load discards that slice's TSC credit.
     rs_workers_stop();
     rs_boost_reset();
     rs_mp_id = 0;
@@ -96,7 +98,6 @@ void rs_mp_shutdown_reset(void)
     memset(slot, 0, sizeof(slot));
     previous_mask = CPU_ADRSMASK;
     elapsed = 0;
-    rs_tsc_credit = 0;
     rs_mp_tlb_clear();
 }
 
@@ -118,6 +119,7 @@ void rs_mp_reset(void)
             rs_mp_count = rs_mp_requested;
         }
     }
+    rs_tsc_credit = 0;
     rs_mp_shutdown_reset();
     if (rs_apic_active) {
         rs_mp_table(mem + MP_ROM, MP_ROM, rs_mp_count, rs_mp_features());
@@ -434,6 +436,7 @@ void rs_mp_unplug(void)
     rs_mp_count = 1;
     rs_apic_active = false;
     rs_mp_starts = rs_mp_slices = rs_mp_ipis = 0;
+    rs_tsc_credit = 0;
     rs_mp_shutdown_reset();
 }
 
