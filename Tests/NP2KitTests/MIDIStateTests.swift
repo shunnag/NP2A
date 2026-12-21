@@ -584,7 +584,7 @@ extension BootTests {
     /// State files across builds. Run in every build (default, NP2A_MIDI=0,
     /// an earlier commit's): with NP2A_TEST_MIDI_STATE_WRITE set to a
     /// directory, a build with MIDI output writes states with a note held
-    /// through the MPU-PC98II (midi-<machine type>.s0) and the test bank
+    /// through the MPU-PC98II (default, GM, GS, XG and XGlite) and the test bank
     /// there; with NP2A_TEST_MIDI_STATE_READ set to a directory, every build
     /// loads the states in it: they load, the machine runs on, and a build
     /// with MIDI output plays them back as their sections say (a state with
@@ -594,6 +594,10 @@ extension BootTests {
     @Suite struct MIDIStateCompatibilityTests {
         static let environment = ProcessInfo.processInfo.environment
 
+        // The host's module choice is intentionally independent of a state.
+        // Match it on both sides. Older fixtures use the default profile.
+        static let modules = [("midi-gm", 1), ("midi-sc88", 4), ("midi-xg", 6), ("midi-xglite", 8)]
+
         @Test(arguments: CoreKind.allCases) func statesAcrossBuilds(kind: CoreKind) throws {
             let midi = EmulatorCore.hasFeature(.midi, kind: kind)
             if let write = Self.environment["NP2A_TEST_MIDI_STATE_WRITE"].map(URL.init(fileURLWithPath:)), midi {
@@ -602,12 +606,20 @@ extension BootTests {
                 let base = try BootTests.makeBaseDirectory()
                 defer { try? FileManager.default.removeItem(at: base) }
                 let core = try MIDITests.core(base: base, soundFont: font, kind: kind)
-                try MIDITests.send(core, MIDITests.octaveNote)
-                _ = AudioRateTests.capture(core, frames: 3)
-                let url = write.appending(path: "midi-\(kind.rawValue).s0")
-                try? FileManager.default.removeItem(at: url)
-                try core.saveState(to: url)
-                #expect(try MIDITests.stateRecords(url)["CMMPU98"] != nil)
+                func writeNote(_ prefix: String) throws {
+                    try MIDITests.send(core, MIDITests.octaveNote)
+                    _ = AudioRateTests.capture(core, frames: 3)
+                    let url = write.appending(path: "\(prefix)-\(kind.rawValue).s0")
+                    try? FileManager.default.removeItem(at: url)
+                    try core.saveState(to: url)
+                    #expect(try MIDITests.stateRecords(url)["CMMPU98"] != nil)
+                    try core.midiPanic()
+                }
+                try writeNote("midi")
+                for (prefix, module) in Self.modules {
+                    try core.setSetting("mpu98mod", to: String(module))
+                    try writeNote(prefix)
+                }
             }
             guard let read = Self.environment["NP2A_TEST_MIDI_STATE_READ"].map(URL.init(fileURLWithPath:)) else { return }
             let states = try FileManager.default.contentsOfDirectory(at: read, includingPropertiesForKeys: nil)
@@ -616,9 +628,11 @@ extension BootTests {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
             let font = midi ? try MIDITests.soundFont(in: base) : nil
-            let core = try MIDITests.core(base: base, soundFont: font, kind: kind)
             for url in states {
                 let name = url.lastPathComponent
+                let module = Self.modules.first { name == "\($0.0)-\(kind.rawValue).s0" }?.1
+                let settings = midi ? module.map { [("mpu98mod", String($0))] } ?? [] : []
+                let core = try MIDITests.core(base: base, soundFont: font, settings: settings, kind: kind)
                 let hasSection = try MIDITests.stateRecords(url)["CMMPU98"] != nil
                 let frames = core.frameCount
                 try core.loadState(from: url)
@@ -630,7 +644,12 @@ extension BootTests {
                 let state = try core.debugMIDIState().units[0]
                 if hasSection {
                     #expect(state.restore == .sameSoundFont && state.restruck == 1, "\(name)")
-                    #expect(MIDITests.isA5(MIDITests.level(core).hz), "\(name)")
+                    let unit = try core.debugMIDI().units[0]
+                    if let module { #expect(unit.profile == module, "\(name)") }
+                    #expect(unit.parts[0].program == 1 && unit.parts[0].hasPreset, "\(name)")
+                    let level = MIDITests.level(core)
+                    #expect(MIDITests.isA5(level.hz), "\(name)")
+                    print("\(name) restored peak=\(level.peak) at \(level.hz ?? 0) Hz")
                 } else {
                     #expect(state.restore == .none && state.runningStatus == 0, "\(name)")
                     #expect(try core.midiStatus().activeVoices == 0, "\(name)")
