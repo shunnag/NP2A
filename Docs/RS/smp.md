@@ -29,7 +29,7 @@ Scripts/test-rs-smp --states
 | Linux/98 2.4.7 | すべてをOSが起動 | 各CPUでユーザーモードの演算、割り込み、仮想記憶、プロセス切替 |
 | PC-98用に移植したxv6 | すべてをOSが起動 | シェル、キーボード、タスク分配、パイプ、RAM上のファイル |
 | [FreeBSD/pc98 8.4](../../Tests/RS/freebsd.txt) | この配布ディスクでは1個のまま | 純正FDを順に入れ替えてsysinstallの主メニューまで。インストールは行わない |
-| [Windows 2000 Professional PC-9800版](windows2000.md) | 2 CPUで自動セットアップするとHAL98MPを選択 | インストール先とCDの照合、Windowsから2個目のCPUを起動 |
+| [Windows 2000 Professional PC-9800版](windows2000.md) | 2 CPUで自動セットアップするとHAL98MPを選択 | [初期版・SP4・KB891861 v2](windows2000.md#更新後の2-cpuとカーネル)で2 CPUを確認し、各CPUで浮動小数点を検算 |
 | DOSや通常のゲーム | 通常は1個のまま | 追加CPUは起動要求を待つ。普段の利用には1 CPUを推奨 |
 
 設定の **起動済みのCPU** はOS側の動作を示します。CPUが8個起動しても、同時に走るプロセスが1個なら、それだけで8倍速にはなりません。[同じ仕事量での比較](results.md)もご覧ください。

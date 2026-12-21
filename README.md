@@ -16,7 +16,7 @@ Microsoft Windows 2000 Professional 日本語版で、[このエディション�
 
 <sub>Microsoft Windows 2000 Professional · Used with permission from Microsoft.</sub>
 
-[セットアップと検証結果](Docs/RS/windows2000.md) · [x87の高速化](Docs/RS/x87.md)
+[セットアップとHALの選択](Docs/RS/windows2000.md) · [SP4とKB891861 v2の動作確認](Docs/RS/windows2000.md#更新後の2-cpuとカーネル) · [x87の高速化](Docs/RS/x87.md)
 
 ## Macで試す
 

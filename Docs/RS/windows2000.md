@@ -112,6 +112,26 @@ python3 Tests/RS/Win2000/hal.py --iso "$ISO" --hdi /path/to/test.hdi --expect mp
 
 日本語のPC-9800版Professionalで、初期版からService Pack 4（SP4）、[SP4用の更新プログラム ロールアップ 1](https://learn.microsoft.com/ja-jp/security-updates/securityadvisories/2005/891861)（KB891861、[2005年9月のv2](https://internet.watch.impress.co.jp/cda/news/2005/09/14/9132.html)のNEC98版）の順に適用します。アプリとリポジトリには更新ファイルを含めていません。
 
+### 更新後の2 CPUとカーネル
+
+初期版の自動セットアップで入ったマルチプロセッサ環境を複製し、SP4、次にKB891861 v2を適用しました。各段階で再起動し、ゲスト内の検査とシャットダウン後のファイル照合を行いました。ファイル名はシステムディレクトリでの名前に対応する配布ファイルを示します。
+
+| インストール状態 | HAL98MP.DLL | NTKRNLMP.EXE | WindowsのCPU数 |
+| --- | --- | --- | ---: |
+| 初期版 | 5.0.2168.1（107,872バイト） | 5.0.2195.1（1,611,712バイト） | 2 |
+| SP4 | 5.0.2195.6655（107,904バイト） | 5.0.2195.6717（1,694,976バイト） | 2 |
+| SP4＋KB891861 v2 | 5.0.2195.6655（107,904バイト） | 5.0.2195.7045（1,714,240バイト） | 2 |
+
+KB891861 v2の適用後もWindowsは `5.0 build 2195 Service Pack 4` と表示します。「アプリケーションの追加と削除」のロールアップを選ぶと、サポート情報に `kbid=891861`、バージョン `20050809.32623` が表示されました。これは実行した配布ファイル内の `update.inf` の `BUILDTIMESTAMP` と一致します。SP4だけのディスクを誤って `--rollup` 付きで検査すると、HALは一致し、カーネルの不一致で停止しました。
+
+| 更新の一覧 | 更新後に実行した3つの試験 |
+| --- | --- |
+| [![SP4と更新プログラム ロールアップ1が両方表示された画面](../images/rs-win2000-updates.png)](../images/rs-win2000-updates.png) | [![CPU 0と1のAPIC ID、x87の12モード、各スレッド8回の復帰を検算した画面](../images/rs-win2000-context.png)](../images/rs-win2000-context.png) |
+
+<sub>Microsoft Windows 2000 Professional · Used with permission from Microsoft.</sub>
+
+SP4でもロールアップ適用後でも、両CPUのAPIC IDは0と1、`OK APIC mask` は `00000003` でした。各CPUで12モードの検算、別々のCPUで異なる制御語を使う2スレッド、同じCPUに固定した2スレッドのx87・XMM・MXCSRの復元に合格しました。追加で `--groups 8 --rounds 1` の整数・メモリ・分岐を実行し、それぞれ `797D0DC9`、`E9020563`、`27DC0A89` が一致しました。これらは特定の計算と切り替えの検証で、OSの全機能やすべてのドライバの動作は確認していません。
+
 ### 使ったファイルの確認
 
 手元のファイルをMicrosoftの配信データと照合し、全バイトの一致を確認しました。SHA-256は同じファイルかを調べるための値です。ファイルの入手元や現在の署名の信頼性は別途確認してください。
