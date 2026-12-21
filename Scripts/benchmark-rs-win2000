@@ -19,6 +19,7 @@ SETUP = runpy.run_path(str(ROOT / "Scripts/test-rs-win2000"))
 WIN = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win32"))
 W, B = SETUP["W"], SETUP["B"]
 HARNESS = ROOT / "Tests/RS/Win32"
+HOST_TIMES = r" host_ns=([1-9]\d*) process_ns=([1-9]\d*)$"
 
 
 def build_cpu(tmp, previous, candidate=None, *, observe_halt=False):
@@ -101,14 +102,14 @@ def check_replay(output, repeat, first, same_cpu=None, *, halts=()):
     if len(rows) != len(expected) or any(not line.startswith(tag) for line, tag in zip(rows, expected)):
         raise SystemExit("Incomplete Windows probe output")
     exact = rows.copy()
-    fields = r" clocks32=\d+ ap_slices=(\d+) ap_batched=(\d+) ipis=\d+ host_ns=[1-9]\d*$"
+    fields = r" clocks32=\d+ ap_slices=(\d+) ap_batched=(\d+) ipis=\d+" + HOST_TIMES
     for i, line in enumerate(rows):
         if line.startswith(("SMP x87 OK ", "OK 52539821 ")):
             match = re.search(fields, line)
             if not match:
                 raise SystemExit("Missing Windows board counters")
             exact[i] = line.rsplit(" host_ns=", 1)[0]
-            total = sum(map(int, match.groups()))
+            total = int(match[1]) + int(match[2])
             rows[i] = re.sub(r"ap_slices=\d+ ap_batched=\d+", f"ap_total={total}", exact[i])
     compare_records(first, [*rows, *halts])
     if same_cpu is not None:
@@ -168,9 +169,10 @@ def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
     reported = re.findall(r"^Windows 2000 build 2195 SP(\d+)$", result.stdout, re.M)
     if args.expect_sp is not None and any(int(sp) != args.expect_sp for sp in reported):
         raise SystemExit("Unexpected Windows service pack")
-    times = {name: [int(n) for n in re.findall(rf"^{marker} .* groups=512 .*?host_ns=(\d+)$",
-                                               result.stdout, re.M)]
-             for name, marker in (("RSSMP", "SMP x87 OK"), ("RSX87", "OK 52539821"))}
+    times = {}
+    for name, marker in (("RSSMP", "SMP x87 OK"), ("RSX87", "OK 52539821")):
+        pattern = rf"^{marker} .* groups=512 .*?" + HOST_TIMES
+        times[name] = [(int(wall), int(cpu)) for wall, cpu in re.findall(pattern, result.stdout, re.M)]
     if (result.returncode or len(reported) != args.repeat or len(set(reported)) != 1 or
             any(len(t) != args.repeat for t in times.values()) or
             result.stdout.count("Context OK ") != 1 or
@@ -252,12 +254,14 @@ def main():
         if replay:
             print(f"Guest replay OK: {len(order)} boots, {args.repeat} matching pairs per boot")
         for program, measurements in samples.items():
-            medians = {old: statistics.median(t) for old, t in measurements.items()}
-            for old, median in medians.items():
-                name = names[old]
-                print(f"{program} {name}: median {median/1e6:.3f} ms over {len(measurements[old])} launches")
-            if len(medians) == 2:
-                print(f"{program} previous/current wall time {medians[True]/medians[False]:.2f}x")
+            for index, label in enumerate(("wall", "process CPU")):
+                medians = {}
+                for old, records in measurements.items():
+                    value = statistics.median(pair[index] for pair in records)
+                    medians[old] = value
+                    print(f"{program} {names[old]}: {label} median {value/1e6:.3f} ms over {len(records)} launches")
+                if len(medians) == 2:
+                    print(f"{program} previous/current {label} time {medians[True]/medians[False]:.2f}x")
 
 
 if __name__ == "__main__":

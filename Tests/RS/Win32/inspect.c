@@ -13,7 +13,7 @@
 static unsigned phase, count, active_mask, process_mask, main_cpu, second_cpu, problem, groups;
 static unsigned assigned, observed, version, apic[8], resumed[2], xmm;
 uint64_t rs_test_win32_batched;
-static uint64_t start, stop, slices, batched, ipis;
+static uint64_t start, stop, process_start, process_stop, slices, batched, ipis;
 static uint32_t clocks;
 static int observe_halt, recording;
 static uint64_t halts[RS_CPUS];
@@ -46,12 +46,16 @@ static void begin_interval(void)
         for (unsigned i = 0; i < RS_CPUS; ++i) halts[i] = 0;
         recording = 1;
     }
+    /* Bracket the wall timer so that reading process usage cannot
+     * extend the original wall interval. Include all worker threads. */
+    process_start = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
     start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
 }
 
 static void end_interval(void)
 {
     stop = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    process_stop = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
     recording = 0;
     clocks = (uint32_t)CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK - clocks;
     slices = rs_mp_slices - slices;
@@ -158,7 +162,8 @@ API int rs_test_win32_report(unsigned expected, unsigned probe)
 {
     static const unsigned complete[] = {31, 63, 127}; /* X87, SMP, CONTEXT */
     if (problem || probe >= 3 || phase != complete[probe] || count != expected ||
-        (phase != 127 && (groups != 512 || stop <= start)) ||
+        (phase != 127 && (groups != 512 || !start || stop <= start ||
+                          !process_start || process_stop <= process_start)) ||
         active_mask != (1u << expected) - 1 || process_mask != active_mask) {
         fprintf(stderr, "x87 probe stopped at phase %u, Windows CPUs %u, error %08x\n",
                 phase, count, problem);
@@ -178,9 +183,11 @@ API int rs_test_win32_report(unsigned expected, unsigned probe)
         printf("OK 52539821 processors=%u active=%x process=%x threads=%u,%u groups=%u ",
                count, active_mask, process_mask, main_cpu, second_cpu, groups);
     }
-    printf("clocks32=%u ap_slices=%llu ap_batched=%llu ipis=%llu host_ns=%llu\n", (unsigned)clocks,
+    printf("clocks32=%u ap_slices=%llu ap_batched=%llu ipis=%llu "
+           "host_ns=%llu process_ns=%llu\n", (unsigned)clocks,
            (unsigned long long)slices, (unsigned long long)batched,
-           (unsigned long long)ipis, (unsigned long long)(stop - start));
+           (unsigned long long)ipis, (unsigned long long)(stop - start),
+           (unsigned long long)(process_stop - process_start));
     if (observe_halt) report_halts(phase == 63 ? "RSSMP" : "RSX87", 0);
     phase = 0;
     return 0;

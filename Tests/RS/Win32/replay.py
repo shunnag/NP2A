@@ -17,8 +17,8 @@ def main():
     # same CPU must reproduce the split, even when both totals agree.
     current = """Booted 18700 frames, fitted=2 APIC=1 online=3 starts=1 JIT=1
 Windows 2000 build 2195 SP0
-SMP x87 OK processors=2 active=3 assigned=3 APIC=3 groups=512 clocks32=158185534 ap_slices=354902 ap_batched=122 ipis=437 host_ns=1
-OK 52539821 processors=2 active=3 process=3 threads=0,1 groups=512 clocks32=180116556 ap_slices=2307285 ap_batched=292 ipis=591 host_ns=2
+SMP x87 OK processors=2 active=3 assigned=3 APIC=3 groups=512 clocks32=158185534 ap_slices=354902 ap_batched=122 ipis=437 host_ns=1 process_ns=3
+OK 52539821 processors=2 active=3 process=3 threads=0,1 groups=512 clocks32=180116556 ap_slices=2307285 ap_batched=292 ipis=591 host_ns=2 process_ns=4
 Context OK processors=2 threads=2 returns=8 masks=3,3 x87=1 SSE=1"""
     previous = current.replace("354902", "354894").replace("batched=122", "batched=130")
     common, new, old = [], [], []
@@ -29,6 +29,8 @@ Context OK processors=2 threads=2 returns=8 masks=3,3 x87=1 SSE=1"""
     check(previous, 1, common, old)
     check(previous.replace("host_ns=1", "host_ns=31"), 1, common, old)
     check(current.replace("host_ns=2", "host_ns=90"), 1, common, new)
+    # Process time can exceed elapsed time when workers run in parallel.
+    check(current.replace("process_ns=4", "process_ns=1"), 1, common, new)
 
     def reject(text, field, same=None):
         try:
@@ -43,6 +45,9 @@ Context OK processors=2 threads=2 returns=8 masks=3,3 x87=1 SSE=1"""
         changed = re.sub(field + r"=(\d+)", lambda m: f"{field}={int(m[1]) + 1}", current, count=1)
         reject(changed, field)
     reject(current.replace("host_ns=1", "host_ns=0"), "missing host time")
+    reject(current.replace(" process_ns=3", ""), "missing process time")
+    reject(current.replace("process_ns=4", "process_ns=0"), "zero process time")
+    reject(current.replace("process_ns=4", "process_ns=-1"), "negative process time")
     reject(current.replace(" ap_batched=122", ""), "missing batch count")
     reject(current.split("Context OK")[0], "missing context")
     if halt_records(current, 1, 0, 2):
