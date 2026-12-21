@@ -131,6 +131,8 @@ start:
 #include "horizontal.inc"
 #elif defined(FPLOOP)
 #include "fp-loop.inc"
+#elif defined(FPSTRIDE)
+#include "fp-stride.inc"
 #elif defined(FPTRAPS)
 #include "fp-traps.inc"
 #elif defined(CVT)

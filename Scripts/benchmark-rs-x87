@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay identical PC-9821 x87 disks on the legacy, previous RS and current RS cores.
+"""Replay identical PC-9821 x87 and XMM disks on the legacy, previous RS and current RS cores.
 Requires the NP2A-RS history, Python 3.9+ and Xcode. No guest assets are downloaded.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
@@ -16,7 +16,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 PREVIOUS = "161632b024ffb253cd2829fa0a4a3962478d448c"
-CASES = tuple(name for name in B["CASES"] if name.startswith("x87"))
+CASES = tuple(name for name in B["CASES"] if name.startswith("x87")) + ("xmm-float",)
 CONTROLS = ("pm-alu", "pm-data", "mixed", "mmx", "sse2")
 
 

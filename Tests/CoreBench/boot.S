@@ -211,7 +211,11 @@ user_input:
     mov cr4, eax
     mov edi, 0x52000
     mov ecx, 2048
+#if defined(XMM_FLOAT)
+    mov eax, 0x3fc00000
+#else
     mov eax, 0x815f2f07
+#endif
     rep stosd
 #endif
 #elif defined(LIMIT) || defined(CS_LIMIT)
@@ -383,9 +387,25 @@ read_hma:
     cmp eax, [edi-4]
     jne failed
 #elif defined(MEDIA)
+    mov esi, 0x52000
+#if defined(XMM_FLOAT)
+    /* Accumulate 512 aligned vectors of four squares each. Read
+       across a page boundary, with no rounding for this input. */
+    mov ecx, 512
+    pxor xmm0, xmm0
+1:  movaps xmm1, [esi]
+    mulps xmm1, [esi]
+    addps xmm0, xmm1
+    add esi, 16
+    dec ecx
+    jnz 1b
+    movd eax, xmm0
+    cmp eax, 0x44900000           /* 512 × 1.5² = 1152 */
+    jne failed
+    cmp dword ptr [esi-4], 0x3fc00000
+#else
     /* Blend two interleaved byte streams in RAM and accumulate sums.
        The source is overwritten only after it has been consumed. */
-    mov esi, 0x52000
 #if defined(MMX)
     mov ecx, 1024
     pxor mm0, mm0
@@ -418,6 +438,7 @@ read_hma:
 #endif
     jne failed
     cmp dword ptr [esi-4], 0x80808080
+#endif
     jne failed
 #elif defined(X87)
     mov ecx, 400

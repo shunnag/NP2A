@@ -341,7 +341,8 @@ int main(int argc, char **argv)
 	}
 	/* The default PC-9821 persona on the comparison branch predates
 	 * SSE2. Use the same explicit, pre-existing CPUID on both sides. */
-	if (!cpu && (strstr(argv[3], "/mmx.hdm") || strstr(argv[3], "/sse2.hdm") || !strcmp(mode, "simd")))
+	if (!cpu && (strstr(argv[3], "/mmx.hdm") || strstr(argv[3], "/sse2.hdm") ||
+	             strstr(argv[3], "/xmm-float.hdm") || !strcmp(mode, "simd")))
 		cpu = "Intel Core i Gen 1";
 	if (cpu) {
 		size_t i = 0;
