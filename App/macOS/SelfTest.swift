@@ -75,6 +75,7 @@ enum SelfTest {
                             that the sound goes on after it
           --core TYPE       the machine type to run: pc9821 (default) or pc9801
           --rs-cpus N       start the RS (IA-32) guest profile with 1, 2, 4 or 8 CPUs
+          --rs-apic         keep the APIC board with --rs-cpus 1
           --switch          after the run, the app's machine type switch: start
                             the PC-9821 machine, switch to the PC-9801 one through
                             Settings > Machine > Machine mode (Cancel first: the
@@ -106,6 +107,7 @@ enum SelfTest {
         var saveStateFrame: UInt64?
         var core = CoreKind.pc9821
         var rsProcessors: Int?
+        var rsAPIC = false
         var machineTypeSwitch = false
     }
 
@@ -175,6 +177,8 @@ enum SelfTest {
                     throw ParseError.message("--save-state needs a frame > 0")
                 }
                 options.saveStateFrame = frame
+            case "--rs-apic":
+                options.rsAPIC = true
             case "--rs-cpus":
                 guard let n = Int(try value(arg)), [1, 2, 4, 8].contains(n) else {
                     throw ParseError.message("--rs-cpus needs 1, 2, 4 or 8")
@@ -193,6 +197,9 @@ enum SelfTest {
                 // Ignore what the system adds (for example -NSDocumentRevisionsDebugMode).
                 if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
             }
+        }
+        if options.rsAPIC && options.rsProcessors != 1 {
+            throw ParseError.message("--rs-apic requires --rs-cpus 1")
         }
         if options.rsProcessors != nil && options.core != .pc9821 {
             throw ParseError.message("--rs-cpus requires pc9821")
@@ -439,11 +446,14 @@ enum SelfTest {
                       let preset = catalog.cpuPresetSettings(index) else { throw EmulatorError.invalidState }
                 for (key, value) in preset { editor.settings[value: key] = value }
                 editor.settings[number: "rs_cpus"] = count
+                editor.settings[bool: "rs_apic"] = options.rsAPIC
                 _ = try await editor.commit(to: session, save: false)
                 try await session.reset()
                 // The command completes before the new status notification reaches the UI.
-                let actual = try await session.perform { $0.rsStatus?.processors }
-                guard actual == count else { throw EmulatorError.failed }
+                let actual = try await session.perform { $0.rsStatus }
+                guard actual?.processors == count, actual?.hasAPIC == (count > 1 || options.rsAPIC) else {
+                    throw EmulatorError.failed
+                }
             } catch {
                 failures.append("RS CPU selection: \(error)")
             }
@@ -668,7 +678,7 @@ enum SelfTest {
                 "virtualRuns": rs.virtualRuns, "virtualErrors": rs.virtualErrors,
                 "virtualMemoryRuns": rs.virtualMemoryRuns,
                 "boost": rs.boost, "boostSaved": rs.boostSaved, "boostLimited": rs.boostLimited,
-                "requestedProcessors": rs.requestedProcessors, "processors": rs.processors,
+                "requestedProcessors": rs.requestedProcessors, "processors": rs.processors, "apic": rs.hasAPIC,
                 "batches": rs.batches, "parallel": rs.parallel, "jobs": rs.jobs, "conflicts": rs.conflicts,
                 "userBatches": rs.userBatches, "userParallel": rs.userParallel, "peak": rs.peak,
                 "onlineMask": rs.onlineMask, "starts": rs.starts, "slices": rs.slices, "ipis": rs.ipis

@@ -38,6 +38,7 @@ def main():
 
         check("cpu")
         check("lab")
+        check("lab", "--cpus", "1", "--apic")
         check("fallback")
         if options.full:
             for test in ("pcmp", "x87"):

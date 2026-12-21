@@ -10,15 +10,16 @@ RSではCPU数を **1・2・4・8** から選べます。2 CPU以上のときは
 
 [PC-9800版Windows 2000](windows2000.md)は、1 CPUでも従来の機種とMPS対応機種で異なるHALを使います。**1 CPUでもAPICを有効にする** は、CPU数の変更と割り込み方式の変更を別々に検証するための設定です。APICを実装している場合は、1 CPUでもローカルタイマーとRDTSCが同じ時計を使います。
 
-ディスクの作り方は下の各OSの節を参照してください。検証したLinux/98では、1 CPUにAPICを付けるとローカルタイマーの割り込み回数が0から79に変わり、x87・XMM・MXCSRの切り替え試験が通りました。xv6では1 CPUのまま、タイマー割り込みと16個の子プロセスの動作を確認しました。どちらもインタープリタと自動で照合します。
+ディスクの作り方は下の各OSの節を参照してください。検証したLinux/98では、1 CPUにAPICを付けるとローカルタイマーの割り込み回数が0から単体試験で79、Macアプリで77に変わり、x87・XMM・MXCSRの切り替え試験が通りました。割り込み回数は検査時点によって変わります。xv6では1 CPUのまま、タイマー割り込みと16個の子プロセスの動作を確認しました。どちらもインタープリタと自動で照合します。
 
 ```sh
 Scripts/test-rs-linux98 --disk out/RS-tests/Linux98.hdm --cpus 1 --apic
 Scripts/test-rs-xv6 --source out/RS-tests/xv6.zip --compute 8 --cpus 1 --apic
+Scripts/test-rs-app --cpus 1 --apic --linux98 out/RS-tests/Linux98.hdm --xv6 out/RS-tests/xv6.hdm
 Scripts/test-rs-smp --states
 ```
 
-最後の試験はOS不要です。APICのある1・2・4・8 CPUで、割り込みの間もx87とXMMの値を保持し、保存してAPICのない1 CPU環境で復元します。その後の84フレームでCPU状態、RAM、タイマー、時刻を連続実行と照合します。
+アプリの検査は `Scripts/build-mac --test` を先に実行し、設定画面と同じ経路で切り替えます。最後の試験はOS不要です。APICのある1・2・4・8 CPUで、割り込みの間もx87とXMMの値を保持し、保存してAPICのない1 CPU環境で復元します。その後の84フレームでCPU状態、RAM、タイマー、時刻を連続実行と照合します。
 
 ## 試せるOS
 

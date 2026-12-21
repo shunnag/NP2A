@@ -88,7 +88,7 @@ bsp:
     shr ecx, 16
     and ecx, 0xff
     cmp ecx, 1
-    jbe unsupported
+    jb unsupported                  /* a single BSP can have an APIC */
     cmp ecx, 8
     ja unsupported
 detected:

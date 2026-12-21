@@ -43,6 +43,7 @@ Scripts/test-rs-lab --build-only --write-disk out/CPU-Lab.hdm
 
 - `BSP` は最初のCPU、`AP` は次に起動したCPUです。各行は異なる入力から整数演算・メモリ・SSE2の結果を求め、Mac側で計算した期待値と照合します。
 - `LOCK XADD` は全CPUで共有する連番を検査します。行ごとの `PASS` に加え、最下段の総合判定も確認します。`SELECT RS` が出たらCPUの種類を確認してリセットしてください。
+- 1 CPU＋APICで試す場合はこの版のディスクを作成してください。以前のCPU LabはAPICのある1 CPUを非対応と判定します。
 - `Scripts/test-rs-lab` を引数なしで実行すると、表示文字・RAM・各CPUの計算値のほか、期待値をわざと変えたディスクで `FAIL` になることも自動確認します。
 
 ## Mac側の処理方式

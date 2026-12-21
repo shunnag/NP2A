@@ -22,7 +22,7 @@ require = LAB["require"]
 def validate_guest(name, plane, stats, args, frames, expected):
     n = args.cpus
     if name == "linux98":
-        LINUX["check_plane"](plane, dict(stats, online=stats["onlineMask"], user_parallel=stats["userParallel"]), n, frames, args.mode, "app")
+        LINUX["check_plane"](plane, dict(stats, online=stats["onlineMask"], user_parallel=stats["userParallel"]), n, frames, args.mode, "app", apic=args.apic)
         return
     rows = [plane[i:i+160:2].decode("ascii", "replace").strip() for i in range(0, 4000, 160)]
     text = "\n".join(rows)
@@ -47,6 +47,8 @@ def play(binary, temp, args, name, image, expected):
     frames = {"lab": 840, "linux98": 980, "xv6": 1340}[name]
     cmd = [binary, "--selftest", "-", "--playback-only", "--core", "pc9821", "--rs-cpus", str(n),
            "--floppy", disk, "--frames", str(frames)]
+    if args.apic:
+        cmd.append("--rs-apic")
     if name == "xv6":
         cmd += ["--keys", "600:s,612:m,624:p,636:return"]
     env = dict(os.environ, NP2A_SELFTEST_REPORT_STDOUT="1", NP2A_RS_STATS="1",
@@ -62,7 +64,8 @@ def play(binary, temp, args, name, image, expected):
             str(r["failures"]) + "\n" + p.stderr[-1024:])
     rs = r["rs"]
     require(rs["requestedProcessors"] == rs["processors"] == n and rs["starts"] == n-1
-            and rs["onlineMask"] == (1 << n)-1, f"Incorrect CPU state {rs}")
+            and rs["onlineMask"] == (1 << n)-1 and rs["apic"] == (args.apic or n > 1),
+            f"Incorrect CPU state {rs}")
     vm = mode in ("tso", "hvf")
     require(rs["requested"] == ("automatic" if mode == "auto" else mode)
             and rs["jit"] == (mode != "portable") and bool(rs["runs"]) == rs["jit"]
@@ -96,12 +99,15 @@ def play(binary, temp, args, name, image, expected):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--app", type=Path, default=ROOT / "out/NP2A-RS.app")
+    p.add_argument("--apic", action="store_true", help="keep the APIC board with --cpus 1")
     p.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), default=8)
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), default="auto")
     p.add_argument("--linux98", type=Path, help="HDM from test-rs-linux98")
     p.add_argument("--xv6", type=Path, help="HDM from test-rs-xv6, with or without --compute 8")
     p.add_argument("--screens", type=Path, help="write new PNGs to this directory")
     args = p.parse_args()
+    if args.apic and args.cpus != 1:
+        p.error("--apic requires --cpus 1")
     app = args.app.resolve()
     subprocess.run([ROOT / "Scripts/test-mac", "--bundle-only", app], check=True)
     binary = app / "Contents/MacOS/NP2A-RS"

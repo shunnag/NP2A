@@ -123,6 +123,7 @@ def main():
     p.add_argument("--build-only", action="store_true", help="skip the emulator tests")
     p.add_argument("--binary", type=Path, help="existing RS core-bench for local iteration")
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
+    p.add_argument("--apic", action="store_true", help="keep the MP table and APIC with a single CPU")
     p.add_argument("--cpus", choices=(1, 2, 4, 8), type=int, action="append")
     p.add_argument("--multiplier", choices=B["CLOCK_CHOICES"], type=int, metavar="1..1747", default=8)
     args = p.parse_args()
@@ -147,7 +148,7 @@ def main():
             for n in args.cpus or (1, 2, 4, 8):
                 before = None
                 for mode in modes:
-                    trace, ram, stats = S["boot"](exe, t, mode, n, disk, frames, args.multiplier)
+                    trace, ram, stats = S["boot"](exe, t, mode, n, disk, frames, args.multiplier, apic=args.apic)
                     check(ram, stats, n, expected)
                     require(before is None or before == trace, f"frame mismatch for {n} CPUs in {mode}")
                     before = trace
