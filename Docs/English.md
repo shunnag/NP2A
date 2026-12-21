@@ -2,7 +2,7 @@
 
 <img src="images/np2a.png" align="right" width="96" height="96" alt="">
 
-[日本語](../README.md) · [User guide](en/guide.md) · [Build](en/build.md) · [Docs](README.md)
+[日本語](../README.md) · [User guide](en/guide.md) · [Build](en/build.md) · [Docs](README.md) · [NP2A-RS experimental branch](https://github.com/shunnag/NP2A/tree/NP2A-RS)
 
 NP2A is a **PC-9801 and PC-9821 emulator for Mac** based on [NP2kai](https://github.com/AZO234/NP2kai).
 Switch between the two machines in the app. Each remembers its own disks and save states.

@@ -4,13 +4,21 @@
 
 NP2A reduces the time the Mac needs to perform the same work while preserving the guest clock and display refresh schedule. Normal builds include the patched sources. No settings changes are needed.
 
+## Changes in build 13
+
+The standard cores use [19 groups of changes tested separately in NP2A-RS](https://github.com/shunnag/NP2A/blob/161632b024ffb253cd2829fa0a4a3962478d448c/Docs/RS/port.md). Three improve performance. They cover accesses to the last page of conventional RAM (0068), repeated EGC fills (0078) and REP MOVS and STOS across pages (0099). The latter two check the latch behaviour or physical memory layout before batching writes. The RS processor, JIT and multiprocessing remain on the experimental branch.
+
+The fixes cover IA-32 instructions and exceptions, the IDE BIOS work area, [audio and device timing at high multipliers](settings.md#base-clock-and-multiplier) and the high-resolution timer on resume. We resumed `mixed` and `pg-copy` states from build 12 in build 13 and found identical results for the next 48 frames. Keep the original states if you plan to downgrade. The older timer code can produce different results when reading newer states.
+
+The [hardware comparison](../core-vectors.tsv) matched the build 12 report. The two versions of the core with and without optimisations agreed on all 697,240 executions. The same 541 cases differed from the hardware recordings. The performance tables and configuration measurements below cover changes through build 12 and exclude the three new optimisations.
+
 ## Results on Apple Silicon
 
 [CPU time in the app](#process-cpu-time-during-real-time-playback) · [Frame uploads](#handing-frames-to-metal-in-np2a) · [Hardware recordings](#comparison-with-hardware-recordings) · [Reproduction](#reproducing-the-comparison) · [Standalone patch](#test-the-patch-on-upstream-np2kai)
 
-During real-time playback at 96 kHz on an M4 Max, the ten new patches and shared textures reduced median process CPU time in the standard app by 7.7% on PC-9821 and 6.4% on PC-9801. This workload combines arithmetic, memory access, video and FM. Four of five pairs on PC-9821 and three of five on PC-9801 used less CPU time.
+During real-time playback at 96 kHz on an M4 Max, patches 0038–0047 and shared textures reduced median process CPU time in the standard app by 7.7% on PC-9821 and 6.4% on PC-9801. This workload combines arithmetic, memory access, video and FM. Four of five pairs on PC-9821 and three of five on PC-9801 used less CPU time.
 
-The tables below measure the core alone. One reference keeps the 14 optimisations through 0037. The other removes all 24. **The ten new patches** use the build through 0037 as their reference. PC-9821 times were `mixed` (1,200 frames) 503.82 → 467.25 ms and `score` (4,800 frames) 503.62 → 48.92 ms. Processing fewer host instructions during retrace polling accounts for much of the playback gain. Both sides use the same synthesizer and emit the same sample count.
+The tables below measure the core alone. One reference keeps the 14 optimisations through 0037. The other removes all 24. **Patches 0038–0047** use the build through 0037 as their reference. PC-9821 times were `mixed` (1,200 frames) 503.82 → 467.25 ms and `score` (4,800 frames) 503.62 → 48.92 ms. Processing fewer host instructions during retrace polling accounts for much of the playback gain. Both sides use the same synthesizer and emit the same sample count.
 
 Both NP2A core comparisons used macOS 27.4, Xcode 27.3, arm64 Release, NP2kai `5939e0c`, fixes 0011 and 0025, ymfm-fix, CPU multiplier 8 and 44,100 Hz. We alternated order per pair and divided median reference time by median optimised time. Values below 1× indicate a longer run. OS tests cover 2,200 frames from boot. Other tests measure a fixed interval after warm-up.
 
@@ -169,7 +177,10 @@ swift test --sanitize thread --filter RendererTests
 On a Mac with the submodules checked out, run the following commands from the repository root. They require Xcode and Python 3.9 or later. The tests supply their own boot media and run without third-party operating systems or ROMs.
 
 ```sh
+Scripts/test-core-clocks
+Scripts/test-core-pcmp
 Scripts/benchmark-core --repeat 0 --stress 12800
+Scripts/benchmark-core --baseline-through 47 --repeat 0 --stress 12800 --video-waits --rate 96000
 Scripts/benchmark-core --core v30 --case mixed --case irq --repeat 3
 Scripts/benchmark-core --repeat 5 --frames 1200 --stress 30000 --show-samples
 Scripts/benchmark-core --case score --repeat 5 --frames 4800 --stress 0 --show-samples
@@ -180,7 +191,8 @@ Scripts/benchmark-core --asan --video-waits --multiplier 16 --rate 96000 --stres
 
 [The script](../../Scripts/benchmark-core) checks the patched sources and creates two Release builds in temporary directories. It regenerates the reference sources with only the patches named `-perf-` removed. Both builds include [the V30 fix in 0011](../../Patches/NP2kai/0011-i286-preserve-v30-on-reset.patch) and [the repeated single-step fix in 0025](../../Patches/NP2kai/0025-i286-single-step.patch). Each pair runs the same CPU. The installed app and user settings are left alone. See [exporting a standalone patch](../../Patches/NP2kai/README.md#上流に適用する--standalone-patch) to apply just the optimisations to an upstream NP2kai checkout.
 
-- `--baseline-through 37` keeps the first 14 performance patches in the reference. This isolates the ten changes from 0038 to 0047. Omit it to measure all 24.
+- `--baseline-through 47` isolates the three optimisations added in build 13. Use `37` for the thirteen after 0037, or omit it for all 27. To reproduce the ten-patch comparison in the earlier tables, use `--baseline-through 37` at the build 12 tag.
+- `Scripts/test-core-clocks` checks audio, MIDI, serial timing and long waits with two base clocks, 25 multipliers and six audio rates. `Scripts/test-core-pcmp` checks SSE4.2 string comparisons. Add `--rosetta` to run the x86_64 tests as well on a Mac with Rosetta.
 - `--repeat 0` runs only the consistency checks. Manual CI combines this with `--stress 12800`. `--asan` builds both versions with AddressSanitizer and skips timing.
 - Repeat `--core` and `--case` to select multiple targets or tests. `pc9821` runs IA-32, `pc9801` runs the 80286 and `v30` runs the V30. The `pm-` cases use protected mode, and `pg-` also enables paging. Use `--stress 0` to skip the randomised internal tests.
 - `--show-samples` appends each pair of elapsed times in milliseconds in `before/after` order. The SDL3 comparison supports the same option.
@@ -220,7 +232,7 @@ Each [boot sector](../../Tests/CoreBench/boot.S) runs from a read-only 2HD flopp
 1. Each frame is checked for emulated time, CPU state including remaining cycles, conventional RAM, text and graphics VRAM, dirty flags, display dimensions and pixels, PCM content and sample count. Larger regions use CRC32. The comparison masks an undefined reserved field in the IA-32 segment descriptors. Extended RAM is included in the final check.
 2. Additional checks cover guest progress, the active CPU, audible FM output, timer interrupts during REP and the precise state at segment and page faults. The workloads also exercise instruction pointer wraparound, the stack, self-modifying code, page remapping, aliases, EGC and GRCG. Protected-mode reads, writes, scans and comparisons at privilege level 3 test fault addresses, flags and restart positions.
 3. In `mixed` and `pg-copy`, both builds load each other's states and their own. The script compares 48 frames after resumption. Save files contain host pointers and padding, so the test compares execution results.
-4. [Test-only code](../../Tests/CoreBench/inspect.c) varies direction, overlap, scan and comparison stop positions, banks, waits, drawing ranges and colours with a fixed seed. A single-instruction probe varies all 256 ModR/M bytes (displacements for branches) across 44 opcodes on each CPU. On IA-32 it also tests with and without the operand-size override. The 80286 and V30 tests also fetch instructions in high memory as A20 changes, across 32 KiB boundaries and with IP wrapping from FFFFh to 0000h. Use at least `--stress 12800` to cover every combination. With `--stress 30000`, 17 groups for IA-32, 11 for the 80286 and nine for the V30 provide 1,110,000 comparisons. Only the temporary builds include the probe.
+4. [Test-only code](../../Tests/CoreBench/inspect.c) varies direction, overlap, scan and comparison stop positions, banks, waits, drawing ranges and colours with a fixed seed. A single-instruction probe varies all 256 ModR/M bytes (displacements for branches) across 44 opcodes on each CPU. On IA-32 it also tests with and without the operand-size override. The 80286 and V30 tests also fetch instructions in high memory as A20 changes, across 32 KiB boundaries and with IP wrapping from FFFFh to 0000h. Use at least `--stress 12800` to cover every combination. With `--stress 30000`, 19 groups for IA-32, 11 for the 80286 and nine for the V30 provide 1,170,000 comparisons. Build 13 adds fresh-machine checks for EGC latches and pixels, and REP transfers across adjacent, aliased and disjoint pages. Only the temporary builds include the probe.
 5. The `hma` disk relocates code into the high memory area above 1 MiB and runs it across a 32 KiB boundary. Internal tests also vary A20, ITF ROM banks, NEC and Epson memory maps and Cirrus windows while checking instruction fetch and data access near boundaries.
 6. The `vram32` disk writes and reads back dwords on both drawing pages of the PC-9821. A stride of 77 bytes varies the alignment and exercises accesses across 32 KiB plane boundaries.
 7. `pg-code` places the second byte of `ADD`, `IN` and `TEST` on an absent page. It checks the faulting IP, address and unchanged register, maps a different physical page and verifies that ADD runs exactly once. The `pg-user-*` tests deny a read of port A0h at CPL 3, check the unchanged AL and saved instruction pointer on #GP, then grant access and retry the same instruction. `step-popf` and `step-iret` repeatedly arm the trap flag through POPF and IRET. `step` single-steps an ADD and checks the saved instruction pointer, result and flags. In `ip-wrap` and `pm-cs`, the opcode and operand straddle the 16-bit IP boundary and the code segment limit respectively. A `LOOP` target beyond the limit must raise a fault without changing the counter.

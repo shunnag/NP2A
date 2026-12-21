@@ -2,7 +2,7 @@
 
 <img src="Docs/images/np2a.png" align="right" width="96" height="96" alt="">
 
-[English](Docs/English.md) · [使い方](Docs/ja/guide.md) · [開発](Docs/ja/build.md) · [資料一覧](Docs/README.md)
+[English](Docs/English.md) · [使い方](Docs/ja/guide.md) · [開発](Docs/ja/build.md) · [資料一覧](Docs/README.md) · [実験用ブランチ NP2A-RS](https://github.com/shunnag/NP2A/tree/NP2A-RS)
 
 NP2Aは、[NP2kai](https://github.com/AZO234/NP2kai)をベースにした **Mac用のPC-9801／PC-9821エミュレータ** です。機種ごとにディスク構成を記憶し、作業中の状態を保存して後から再開できます。
 
