@@ -87,10 +87,15 @@ static inline void compare(unsigned top, unsigned other, unsigned pops)
 {
     sw_extFloat80_t a = FPU_STAT.reg[top].d, b = FPU_STAT.reg[other].d;
     FPU_STATUSWORD &= ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG);
-    if (FPU_STAT.tag[top] > TAG_Zero || FPU_STAT.tag[other] > TAG_Zero ||
-        extF80_isSignalingNaN(a) || extF80_isSignalingNaN(b))
+    if (FPU_STAT.tag[top] > TAG_Zero || FPU_STAT.tag[other] > TAG_Zero) {
         FPU_STATUSWORD |= FP_C3_FLAG | FP_C2_FLAG | FP_C0_FLAG;
-    else if (extF80_eq(a, b)) FPU_STATUSWORD |= FP_C3_FLAG;
+    } else if (rs_f80_normal(a) && rs_f80_normal(b)) {
+        int order = rs_f80_normal_order(a, b);
+        if (order < 0) FPU_STATUSWORD |= FP_C0_FLAG;
+        else if (order == 0) FPU_STATUSWORD |= FP_C3_FLAG;
+    } else if (extF80_isSignalingNaN(a) || extF80_isSignalingNaN(b)) {
+        FPU_STATUSWORD |= FP_C3_FLAG | FP_C2_FLAG | FP_C0_FLAG;
+    } else if (extF80_eq(a, b)) FPU_STATUSWORD |= FP_C3_FLAG;
     else if (extF80_lt(a, b)) FPU_STATUSWORD |= FP_C0_FLAG;
     if (pops) pop(top);
     if (pops == 2) pop((top + 1) & 7);

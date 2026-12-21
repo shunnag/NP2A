@@ -15,6 +15,19 @@ static inline bool rs_f80_normal(sw_extFloat80_t a)
     return (unsigned)((a.signExp & 0x7fff) - 1) < 0x7ffe && (a.signif >> 63);
 }
 
+// Normal encodings have one explicit integer bit and a biased
+// exponent. The exponent and significand therefore sort by magnitude.
+// Require rs_f80_normal on both sides. In particular, leave both
+// representations of zero and all NaNs with the original helpers.
+static inline int rs_f80_normal_order(sw_extFloat80_t a, sw_extFloat80_t b)
+{
+    bool negative = a.signExp >> 15;
+    if (negative != (b.signExp >> 15)) return negative ? -1 : 1;
+    if (a.signExp == b.signExp && a.signif == b.signif) return 0;
+    bool less = a.signExp < b.signExp || (a.signExp == b.signExp && a.signif < b.signif);
+    return less != negative ? -1 : 1;
+}
+
 static inline uint64_t rs_f80_nearest(uint64_t sig, uint64_t tail)
 {
     if (tail) {

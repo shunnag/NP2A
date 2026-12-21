@@ -5,9 +5,9 @@ cd "$(dirname "$0")/.."
 target=.build/rs-x87
 mkdir -p "$target"
 d=Vendor/NP2kai/i386c/ia32/instructions/fpu/softfloat3
-soft=("$d"/{softfloat_state,softfloat_raiseFlags,extF80_{add,sub,mul,div,sqrt},s_{addMags,subMags,roundPackTo}ExtF80}.c)
+soft=("$d"/{softfloat_state,softfloat_raiseFlags,extF80_{add,sub,mul,div,sqrt,eq,lt},s_{addMags,subMags,roundPackTo}ExtF80}.c)
 soft+=("$d"/s_{approxRecip32_1,approxRecipSqrt32_1,approxRecipSqrt_1Ks,approxRecip_1Ks,propagateNaNExtF80UI}.c)
-soft+=("$d"/s_{add128,sub128,le128,mul64ByShifted32To128,mul64To128,shiftRightJam128,shiftRightJam64Extra,countLeadingZeros8}.c)
+soft+=("$d"/s_{add128,sub128,le128,lt128,mul64ByShifted32To128,mul64To128,shiftRightJam128,shiftRightJam64Extra,countLeadingZeros8}.c)
 soft+=("$d"/{{i,f}{32,64}_to_extF80,extF80_to_{i16,i32,i64,f32,f64}}.c)
 soft+=("$d"/s_{roundToI{16,32,64},roundPackToF{32,64},shiftRightJam{32,64},normSubnormalF{32,64}Sig}.c)
 soft+=("$d"/s_{{f32,f64,extF80}UIToCommonNaN,commonNaNTo{F32,F64,ExtF80}UI}.c)

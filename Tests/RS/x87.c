@@ -10,7 +10,7 @@
 
 typedef sw_extFloat80_t F80;
 enum { ADD, SUB, MUL, DIV, SQRT, PACK };
-static uint64_t state = 0x9821, checked;
+static uint64_t state = 0x9821, checked, compared;
 static uint64_t next(void)
 {
     state ^= state << 13;
@@ -118,6 +118,25 @@ static void pair(F80 a, F80 b)
     set(lhs, a);
     set(rhs, b);
 #endif
+    if (rs_f80_normal(a) && rs_f80_normal(b)) {
+        unsigned initial = (compared & 1) ? softfloat_flag_inexact : 0;
+        softfloat_exceptionFlags = initial;
+        int expected = extF80_eq(a, b) ? 0 : extF80_lt(a, b) ? -1 : 1;
+        int order = rs_f80_normal_order(a, b);
+        if (order != expected || softfloat_exceptionFlags != initial) {
+            fprintf(stderr, "x87 normal order: %04x:%016" PRIx64 " vs %04x:%016" PRIx64
+                    " -> %d, expected %d\n", a.signExp, a.signif, b.signExp, b.signif, order, expected);
+            exit(1);
+        }
+#ifdef RS_TEST_MPFR
+        int exact = mpfr_cmp(lhs, rhs);
+        if (order != (exact > 0) - (exact < 0)) {
+            fprintf(stderr, "x87 normal order differs from MPFR\n");
+            exit(1);
+        }
+#endif
+        ++compared;
+    }
     for (unsigned op = ADD; op <= SQRT; ++op) {
         unsigned initial = (checked & 1) ? softfloat_flag_infinite : 0;
         softfloat_exceptionFlags = initial;
@@ -299,6 +318,7 @@ int main(int argc, char **argv)
         }
     }
     printf("x87: %" PRIu64 " rounding boundaries and flags match\n", packed);
+    printf("x87: %" PRIu64 " normal comparisons and flags match\n", compared);
     printf("x87: %" PRIu64 " SoftFloat conversions and flags match\n", converted);
     printf("x87: %" PRIu64 " SoftFloat results and flags match (3 precisions x 4 rounding modes)\n", checked);
 #ifdef RS_TEST_MPFR
