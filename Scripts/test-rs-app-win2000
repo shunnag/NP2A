@@ -14,6 +14,7 @@ from pathlib import Path
 import plistlib
 import re
 import runpy
+from statistics import median
 import subprocess
 import tempfile
 import time
@@ -71,6 +72,24 @@ def check_execution(rs, mode):
     check_backend(rs, mode)
 
 
+def checked_app(path):
+    app = path.expanduser().resolve()
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    ident = info["CFBundleIdentifier"]
+    require(ident == "io.github.shunnag.NP2A.RS" and info["CFBundleExecutable"] == "NP2A-RS",
+            "Use the standard RS app")
+    return app / "Contents/MacOS/NP2A-RS", ident, info["NP2AVersion"]
+
+
+def compare(runs):
+    """The final minute is an interval of Mac process time, not guest CPU utilisation."""
+    require(len(runs) == 4, "Expected four separate boots")
+    for name, pair in (("candidate", (runs[0], runs[3])), ("reference", (runs[1], runs[2]))):
+        cpu, tail = (median(v) for v in zip(*pair))
+        print(f"{name}: median CPU {cpu:.3f} s, last minute {tail:.2f}% of one Mac core")
+
+
 def playback(args, binary, path):
     base, result = path / "base", path / "result"
     base.mkdir()
@@ -87,10 +106,14 @@ def playback(args, binary, path):
     settings += f"SNDboard={AUDIO[args.audio]:02x}\n"
     if args.audio == "sb16":
         settings += "USEMPU98=false\noptsb16p=d2\noptsb16i=5\noptsb16d=3\noptsb16A=false\n"
-    # Start at x4 so the test verifies that the preset actually changes it.
-    (base / "np2a.ini").write_text(settings + "clk_base=2457600\nclk_mult=4\n")
+    # In normal tests verify that the preset actually changes x4 to x32.
+    # To compare to build 15 before the preset existed, give both apps
+    # the same hardware and use the original CPU selection interface.
+    multiplier = 32 if args.compare_app else 4
+    (base / "np2a.ini").write_text(settings + f"clk_base=2457600\nclk_mult={multiplier}\n")
     cmd = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
-           "--base-dir", base, "--hdd", disk, "--rs-windows2000", "--frames", str(args.frames)]
+           "--base-dir", base, "--hdd", disk, "--frames", str(args.frames)]
+    cmd += ["--rs-cpus", "2", "--shot-every", "3000"] if args.compare_app else ["--rs-windows2000"]
     frame = args.rsinfo_fd or args.rsinfo
     if args.fast_until:
         cmd += ["--fast-until", str(args.fast_until)]
@@ -134,11 +157,12 @@ def playback(args, binary, path):
             "Unexpected app session or disk")
     rs = r["rs"]
     check_execution(rs, args.mode)
-    hw = r["rsWindows2000"]
-    require(hw["multiplier"] == 32 and hw["ioMask"] == 0xff00 and hw["memoryMB"] == 64 and hw["ide"]
-            and hw["pci"] == args.pci and hw["cirrus"] == (args.display == "xe10")
-            and hw["npdisp"] == (args.display == "npdisp") and hw["soundBoard"] == AUDIO[args.audio],
-            "Unexpected Windows 2000 preset")
+    if not args.compare_app:
+        hw = r["rsWindows2000"]
+        require(hw["multiplier"] == 32 and hw["ioMask"] == 0xff00 and hw["memoryMB"] == 64 and hw["ide"]
+                and hw["pci"] == args.pci and hw["cirrus"] == (args.display == "xe10")
+                and hw["npdisp"] == (args.display == "npdisp") and hw["soundBoard"] == AUDIO[args.audio],
+                "Unexpected Windows 2000 preset")
     require(r["audio"]["muted"] and r["renderer"]["uploads"] and r["intervals"], "No playback measurements")
     rows = r["intervals"]
     print(f"2 CPUs online, {r['framesRun']} frames, {r['framesPerSecond']:.3f} fps, "
@@ -163,6 +187,18 @@ def playback(args, binary, path):
         elapsed = last[-1][0] - last[0][0]
         print(f"Last {elapsed:.1f} s: {100 * (last[-1][1] - last[0][1]) / elapsed:.2f}% of one Mac core")
     print(f"Muted playback: {r['audio']['underruns']} underruns, {r['audio']['droppedFrames']} frames dropped")
+    if args.compare_app:
+        require(len(last) > 1 and 55 <= elapsed <= 60, "Not enough final-minute CPU samples")
+        require(len(r["screenshots"]) >= args.frames // 3000, "Missing frame captures")
+        require(98 <= r["speedPercent"] <= 102, "Playback could not keep up with the guest clock")
+        start_ms, end_ms = (round(s[0] * 1000) for s in (last[0], last[-1]))
+        start_cs, end_cs = (round(s[1] * 100) for s in (last[0], last[-1]))
+        print("frames online_mask wall_us process_us start_ms start_cpu_cs end_ms end_cpu_cs "
+              "underruns dropped resyncs")
+        print("sample", r["framesRun"], rs["onlineMask"], round(r["elapsedSeconds"] * 1e6),
+              round(r["processCPUSeconds"] * 1e6), start_ms, start_cs, end_ms, end_cs,
+              r["audio"]["underruns"], r["audio"]["droppedFrames"], r["pacerResyncs"], flush=True)
+        return r["processCPUSeconds"], 1000 * (end_cs - start_cs) / (end_ms - start_ms)
     if args.trace_pacing:
         # Only expose numeric diagnostics from the private run.
         samples = re.findall(rb"^NP2A_PACING ((?:[0-9]+ ){8}[0-9]+)$", (path / "log").read_bytes(), re.M)
@@ -190,6 +226,8 @@ def playback(args, binary, path):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--app", type=Path, default=ROOT / "out/NP2A-RS.app")
+    p.add_argument("--compare-app", type=Path, metavar="REFERENCE.app",
+                   help="four normal-speed boots in candidate/reference/reference/candidate order, native display and 86")
     p.add_argument("--disk", "--hdi", type=Path, required=True, help="powered-off test HDI or NHD")
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), default="auto",
                    help="require the selected engine to run, without a fallback")
@@ -215,23 +253,30 @@ def main():
         p.error("allow at least 1500 frames after launching RSINFO")
     if not 0 <= args.fast_until <= min(args.frames - 1000, frame if frame else args.frames):
         p.error("end fast forward before the probe and allow at least 1000 normal frames")
-    app = args.app.resolve()
-    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
-    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-    ident = info["CFBundleIdentifier"]
-    require(ident == "io.github.shunnag.NP2A.RS" and info["CFBundleExecutable"] == "NP2A-RS",
-            "Use the standard RS app")
+    if args.compare_app and (args.frames < 6000 or args.display != "native" or args.audio != "86"
+                             or args.mode != "auto" or args.trace_pacing or args.fast_until or frame):
+        p.error("--compare-app requires native display, 86, auto and at least 6000 frames without input or tracing")
+    binary, ident, version = checked_app(args.app)
+    apps = [(binary, version)]
+    if args.compare_app:
+        other, _, ref_version = checked_app(args.compare_app)
+        require(not other.samefile(binary), "Expected two different application builds")
+        apps = [apps[0], (other, ref_version), (other, ref_version), apps[0]]
     sandbox = Path.home() / "Library/Containers" / ident / "Data/tmp"
     require(sandbox.is_dir(), "Run Scripts/build-mac --test first")
     digest = SETUP["B"]["disk_hash"]
     before = digest(args.disk)
-    print("NP2A-RS", info["NP2AVersion"], "2 CPUs", args.mode, args.display, args.audio, "temporary",
-          args.disk.suffix[1:].upper(), flush=True)
+    runs = []
     try:
-        with tempfile.TemporaryDirectory(dir=sandbox, prefix="NP2A-RS-win-") as tmp:
-            playback(args, app / "Contents/MacOS/NP2A-RS", Path(tmp))
+        for i, (exe, build) in enumerate(apps, 1):
+            print(f"Boot {i}/{len(apps)} NP2A-RS", build, "2 CPUs", args.mode, args.display, args.audio,
+                  "temporary", args.disk.suffix[1:].upper(), flush=True)
+            with tempfile.TemporaryDirectory(dir=sandbox, prefix="NP2A-RS-win-") as tmp:
+                runs.append(playback(args, exe, Path(tmp)))
     finally:
         require(before == digest(args.disk), "The source disk changed during the test")
+    if args.compare_app:
+        compare(runs)
 
 
 if __name__ == "__main__":

@@ -167,29 +167,56 @@ def launch_rows(final):
         yield f"| {title} | {a:,.3f} | {b:,.3f} | {a / b:.2f}倍 |"
 
 
-def check_app():
+def app_results(name, *, paired=False):
     fields = ("revision frames online_mask wall_us process_us start_ms start_cpu_cs "
               "end_ms end_cpu_cs underruns dropped resyncs").split()
-    published = (DOCS / "windows2000-performance.md").read_text(encoding="utf-8").splitlines()
-    revisions = []
-    for where, row in records(DOCS / "windows2000-app.tsv", fields):
+    if paired:
+        fields.insert(0, "boot")
+    for i, (where, row) in enumerate(records(DOCS / name, fields), 1):
+        if paired and int(row.pop("boot")) != i:
+            raise ValueError(f"{where}: unexpected boot order")
         revision = row.pop("revision")
         values = {k: int(v) for k, v in row.items()}
         dt = values["end_ms"] - values["start_ms"]
         cpu = values["end_cpu_cs"] - values["start_cpu_cs"]
         if (min(values.values()) < 0 or values["frames"] != 18000 or values["online_mask"] != 3
-                or not values["wall_us"] or not values["process_us"] or values["resyncs"]
-                or not 57000 <= dt <= 60000 or cpu < 0):
+                or not values["wall_us"] or not values["process_us"] or (not paired and values["resyncs"])
+                or not 57000 <= dt <= 60000 or cpu < 0 or values["end_ms"] > values["wall_us"] / 1000 + 5000):
             raise ValueError(f"{where}: invalid app interval")
         fps = values["frames"] * 1e6 / values["wall_us"]
-        result = (f" | {fps:.3f} | {values['process_us'] / 1e6:.2f}秒 | {cpu * 1000 / dt:.2f}% | "
-                  f"{values['underruns']} / {values['dropped']} |")
+        if not 58.8 <= fps <= 61.2:
+            raise ValueError(f"{where}: expected normal speed")
+        yield where, revision, (fps, values["process_us"] / 1e6, cpu * 1000 / dt,
+                                values["underruns"], values["dropped"], values["resyncs"])
+
+
+def check_app():
+    published = (DOCS / "windows2000-performance.md").read_text(encoding="utf-8").splitlines()
+    revisions = []
+    for where, revision, sample in app_results("windows2000-app.tsv"):
+        fps, cpu, tail, underruns, drops, _ = sample
+        result = f" | {fps:.3f} | {cpu:.2f}秒 | {tail:.2f}% | {underruns} / {drops} |"
         name = "待機ループの処理を導入した段階" if revision == "idle" else f"`{revision}`"
         if sum(name in line and line.endswith(result) for line in published) != 1:
             raise ValueError(f"{where}: app result disagrees with table: {result}")
         revisions.append(revision)
     if revisions != ["24c95e1", "idle", "91cc8e7", "0ae1a5c", "8c89493"]:
         raise ValueError("Incomplete app measurements")
+
+    order, groups = [], defaultdict(list)
+    for _, revision, sample in app_results("windows2000-app-compare.tsv", paired=True):
+        order.append(revision)
+        groups[revision].append(sample)
+    if order != ["3b568a0", "24c95e1", "24c95e1", "3b568a0"]:
+        raise ValueError("Expected four boots in candidate/reference/reference/candidate order")
+    for revision, samples in groups.items():
+        # Durations and the two CPU loads are medians. Count all audio and pacing events.
+        fps, cpu, tail, underruns, drops, syncs = [
+            (median if j < 3 else sum)(series) for j, series in enumerate(zip(*samples))
+        ]
+        line = f"| {revision} | {fps:.3f} | {cpu:.2f}秒 | {tail:.2f}% | {underruns} / {drops} / {syncs} |"
+        if published.count(line) != 1:
+            raise ValueError("Inconsistent app comparison: " + line)
 
 
 def check_desktop():
@@ -403,7 +430,7 @@ if __name__ == "__main__":
         check_workload("xe10-final", "3001a4a", "be1cd29", 18000, rounds=2, replay=replay)
         check_workload("xe10-jit", "3001a4a", "fbeba4e", 18000, rounds=2, replay=replay)
         print("72 boots / 216 pairs plus 12 boots / 36 additional pairs: guest counters and five tables verified")
-        print("5 Mac app boots: CPU time, idle load, frame rates and audio counters verified")
+        print("5 Mac app boots plus 4 paired launches: CPU time, idle load, frame rates and audio counters verified")
         print("12 desktop boots / 312 intervals: trial order, durations and two tables verified")
         print("9 replay windows / 81 trials: compiler rotation, machine counters and LTO table verified")
         print("7 replay windows / 84 trials: idle comparisons, register transfer and CPU times verified")
