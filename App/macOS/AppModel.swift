@@ -416,7 +416,7 @@ final class AppModel {
         }
         await refreshDrives()
         await reloadSettings()
-        updateSharedFolderAccess()
+        await updateSharedFolderAccess()
         await reportSoundFontProblem()
         if resuming {
             guard await resume(from: resumeFile, resumeOnlyFloppies: resumeOnlyFloppies) else {
@@ -748,7 +748,7 @@ final class AppModel {
                 guard !keys.isEmpty else { break }
                 resetTracker.wrote(keys, before: before)
                 if keys.contains(where: Self.sharedFolderKeys.contains) {
-                    updateSharedFolderAccess()
+                    await updateSharedFolderAccess()
                 }
                 if keys.contains(where: DiskSlot.ideTypeKeys.contains) {
                     await refreshDrives()
@@ -758,7 +758,7 @@ final class AppModel {
         } catch {
             show(error)
             await reloadSettings()
-            updateSharedFolderAccess()
+            await updateSharedFolderAccess()
             return false
         }
     }
@@ -1007,7 +1007,7 @@ final class AppModel {
     // MARK: Shared folder
 
     static let sharedFolderBookmark = "sharedFolder"
-    static let sharedFolderKeys: Set<String> = ["use_hdrv", "hdrvroot", "hdrv_acc"]
+    static let sharedFolderKeys = SettingsFile.sharedFolderKeys
 
     /// Chooses the folder the guest's Hostdrv driver shares (hdrvroot) and
     /// keeps access to it across launches. From the Settings window: the
@@ -1026,7 +1026,7 @@ final class AppModel {
             sharedFolderAccess = nil
             settingsEditor.settings[text: "hdrvroot"] = url.path(percentEncoded: false)
             // Also when hdrvroot names the folder already (chosen again).
-            updateSharedFolderAccess()
+            Task { await updateSharedFolderAccess() }
         }
     }
 
@@ -1036,7 +1036,27 @@ final class AppModel {
     /// off (use_hdrv) or hdrvroot names a folder NP2A has no bookmark of
     /// (one set in np2a.ini by hand). A bookmarked folder that is gone turns
     /// sharing off with a notice; one that moved is shared at its new path.
-    func updateSharedFolderAccess() {
+    func updateSharedFolderAccess() async {
+        openSharedFolderBookmark()
+        guard settingsEditor.catalog.has("usehdrvn") else { return }
+        let settings = settingsEditor.settings
+        let canRead = settings[bool: "usehdrvn"] && settings[number: "hdrv_acc"] == 1 &&
+                      sharedFolderAccess == .readOnly
+        let folder = canRead ? settings[text: "hdrvroot"] : nil
+        do {
+            let opened = try await session.setReadOnlyNTFolder(folder)
+            if !opened, let folder, folder == settingsEditor.settings[text: "hdrvroot"] {
+                sharedFolderAccess = nil
+                post(Notice(title: String(localized: "Shared Folder Not Found"),
+                            message: String(localized: "NP2A cannot open this folder. Choose it again."),
+                            isError: true, symbol: "folder.badge.questionmark"))
+            }
+        } catch {
+            if canRead { show(error) }
+        }
+    }
+
+    private func openSharedFolderBookmark() {
         let name = Self.sharedFolderBookmark
         let settings = settingsEditor.settings
         let root = settings[text: "hdrvroot"]
@@ -2091,6 +2111,8 @@ final class AppModel {
 
     static func describe(_ error: any Error) -> String {
         switch error {
+        case is RSSharedFolderBusy:
+            String(localized: "Close files on the Windows shared drive before saving.")
         case let error as EmulatorError:
             switch error {
             case .invalidArgument: String(localized: "The emulator rejected the request (invalid argument).")

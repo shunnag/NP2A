@@ -16,7 +16,7 @@ NekoProject21	biospath	hidden(PFRO)	biospath	hidden	the ROM folder (Settings > G
 NekoProject21	use_hdrv	dialog	use_hdrv	pane:Devices	Devices > Mac folder sharing > Share a Mac folder with the PC-98 (Hostdrv). Access starts before the guest reaches the folder.	live	live
 NekoProject21	hdrvroot	dialog	hdrvroot	pane:Devices	Devices > Mac folder sharing > Folder. Each machine keeps its own folder bookmarks. HOSTDRV0-9 history is N/A.	live	live
 NekoProject21	hdrv_acc	dialog	hdrv_acc	pane:Devices	Devices > Mac folder sharing > The PC-98 can read, write, delete. Permissions are per mode. Write or delete requires read-write access.	live	live
-NekoProject21	usehdrvn	dialog	-	gated:hostdrvnt	SUPPORT_HOSTDRVNT is not compiled	-	-
+NekoProject21	usehdrvn	dialog	usehdrvn	pane:Devices	Devices > Mac folder sharing > Read-only Windows 2000 drive. Requires a selected Mac folder and read-only access on PC-9821 RS.	live	absent
 NekoProject21	pc_model	dialog	pc_model	pane:Machine	Machine > Start-up > Compatibility model. This setting is independent of Machine mode.	live	live
 NekoProject21	clk_base	dialog	clk_base	pane:Machine	Machine > Base clock	live	live
 NekoProject21	clk_mult	dialog	clk_mult	pane:Machine	Machine > Multiplier, or 1-2048 in Advanced > Machine (effective maximum 1747 at 2.4576 MHz)	live	live

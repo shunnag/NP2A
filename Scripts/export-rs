@@ -153,6 +153,7 @@ def export(parts, work):
             take({"App/macOS/Settings/MachinePane.swift", "App/macOS/Settings/RSExecutionSection.swift",
                   "App/macOS/Settings/DisplayPane.swift", "App/macOS/Settings/DrivesPane.swift",
                   "App/macOS/Settings/InputPane.swift",
+                  "App/macOS/Settings/DevicesPane.swift",
                   "App/macOS/QuickStartView.swift"})
             commands = "App/macOS/AppCommands.swift"
             stage(commands, replace(read(commands), b"NP2A-RS", b"NP2A", 2))
@@ -184,7 +185,7 @@ def export(parts, work):
                 value = replace(value, mouse_row(value), mouse_row(read(path, BASE)))
             for key, pane in (("rs_cpus", "Machine"), ("rs_apic", "Machine"),
                               ("rs_nd2", "Display"), ("USENP2ST", "Drives"), ("rs_clip", "Input"),
-                              ("rs_joy", "Input")):
+                              ("rs_joy", "Input"), ("usehdrvn", "Devices")):
                 row = f"\t{key}\tpane:{pane}\t".encode()
                 value = replace(value, row, row + b"Optional settings UI. ")
             stage(path, value)

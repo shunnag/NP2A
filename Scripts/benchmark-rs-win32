@@ -42,6 +42,7 @@ DESKTOP_APIS = {
 # SHA-256 of each unmodified HDM on the official NP21/W downloads page.
 # Keep optional, user-supplied media separate from our own tools.
 DRIVERS = {
+    "hstdrvnt/hstdrvnt.hdm": ("HSTDRVNT.HDM", "17f3aadc588941d7fe89792b582e3d3c71b959d04d216b3e8a732e563f7c206e"),
     "npjoy.hdm": ("NPJOY.HDM", "9368a4b92438d8f8b6ce192a28852898c95371d2a525e13ec61218e43212d673"),
     "npstor/npstor.hdm": ("NPSTOR.HDM", "697169ea6fe20dfb6f9cad48a8021efe49ee387da0d7fb7ee20c12b2ac0dd850"),
     "npdisp2k.hdm": ("NPDISP2K.HDM", "1637ede25d54c524b98233a7eb566a14f494300f79ae9a3710d2f3b3323596e0"),

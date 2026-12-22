@@ -20,7 +20,7 @@ extension BootTests {
     @Suite struct CoreFacadeTests {
         @Test func apiVersion() {
             let expected = Int(NP2A_API_VERSION)
-            #expect(expected == 7)
+            #expect(expected == 8) // RS status includes the text transfer endpoint.
             for kind in CoreKind.allCases {
                 #expect(EmulatorCore.apiVersion(kind: kind) == expected)
                 #expect(CoreCatalog(kind).apiVersion == expected)

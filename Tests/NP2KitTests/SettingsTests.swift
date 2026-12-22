@@ -66,7 +66,7 @@ extension BootTests {
             return text.split(separator: "\n").dropFirst().map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
         }
 
-        static let rsKeys = ["rs_cpus", "rs_apic", "rs_nd2", "USENP2ST", "rs_clip", "rs_joy"]
+        static let rsKeys = ["rs_cpus", "rs_apic", "rs_nd2", "USENP2ST", "rs_clip", "rs_joy", "usehdrvn"]
 
         /// Each machine type's table (the PC-9801 one's count and its
         /// differences: pc9801TableFollowsThePC9821One).

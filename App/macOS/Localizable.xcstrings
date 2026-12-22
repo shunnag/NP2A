@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Allow reading only, then install HOSTDRV.INF from HSTDRVNT.HDM in Windows 2000." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み取りだけを許可し、Windows 2000 で HSTDRVNT.HDM の HOSTDRV.INF をインストールします。"
+          }
+        }
+      }
+    },
     "Check NPCLIP or try a shorter selection." : {
       "localizations" : {
         "ja" : {
@@ -27,6 +37,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "クリップボードの内容が変わりました"
+          }
+        }
+      }
+    },
+    "Close files on the Windows shared drive before saving." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存する前に、Windows の共有ドライブで開いているファイルを閉じてください。"
           }
         }
       }
@@ -258,6 +278,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "WSS は Windows 標準の Mate-X ドライバに対応します。86音源で PCM と FM MIDI を使うには NP21/W の WDM ドライバが必要です。ボードを選ぶと、そのボードのスイッチを初期値に戻します。"
+          }
+        }
+      }
+    },
+    "Windows 2000 drive (read-only)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000 用ドライブ（読み取り専用）"
           }
         }
       }

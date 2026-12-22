@@ -50,7 +50,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
             // mpu98mod before sf2_file: the self-test changes the first
             // setting of a pane that applies at once.
             Self.midiBoardKeys + ["mpu98mod", "smpuAmod", "smpuBmod", "sf2_file",
-                                  "pc9861_e", "pc9861_s", "use_hdrv", "hdrvroot", "hdrv_acc"]
+                                  "pc9861_e", "pc9861_s", "use_hdrv", "hdrvroot", "hdrv_acc", "usehdrvn"]
         case .advanced: Self.advancedKeys
         }
         return keys.filter { CoreCatalog.sharedInfo($0) != nil }

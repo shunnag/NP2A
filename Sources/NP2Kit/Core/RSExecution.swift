@@ -96,7 +96,19 @@ public struct RSTextTransfer: Equatable, Sendable {
     }
 }
 
+/// Windows must release its file objects before the emulator can save.
+public struct RSSharedFolderBusy: Error, Sendable {}
+
 extension EmulatorSession {
+    /// Called after the Mac app has opened the selected bookmark. A path
+    /// in an imported INI file by itself is never an authorisation.
+    public func setReadOnlyNTFolder(_ folder: String?) async throws -> Bool {
+        try await perform { core in
+            guard let folder else { return core.api.pointee.rs_share_folder(nil) }
+            return folder.withCString { core.api.pointee.rs_share_folder($0) }
+        }
+    }
+
     /// Convert only on an explicit transfer. All port operations share
     /// the core's serial frame boundary, including a concurrent reset.
     public func sendText(_ text: String, to endpoint: RSTextTransfer) async throws -> Bool {

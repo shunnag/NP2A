@@ -1390,6 +1390,7 @@ public final class EmulatorCore {
                 guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
                 return api.pointee.state_save(path)
             }
+            if result == NP2A_ERROR_SHARED_FOLDER_BUSY { throw RSSharedFolderBusy() }
             try EmulatorError.check(result)
             // Check the final record before committing the slot. In
             // particular a short final write must leave the old slot intact.
