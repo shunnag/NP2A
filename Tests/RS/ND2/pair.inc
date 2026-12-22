@@ -3,6 +3,7 @@
 #if defined(__aarch64__)
 extern uint8_t *rs_pixel_fixture(unsigned);
 extern int rs_pixel_changed(void);
+extern unsigned rs_reference_pixels;
 #define PAIR_CHECK(e) do { if (!(e)) { fprintf(stderr, "Xe10 scheduler %d: %s\n", __LINE__, #e); return 0; } } while (0)
 
 // Exercise every bit of the exact CPU prefix. The first excluded byte
@@ -63,7 +64,7 @@ static int verify_idle_checks(void)
 // Use the real dispatcher, idle probe, page tables and LAPIC countdown.
 // The BSP loops through CLI, repeated identity loads, STI and its shadow.
 // No fabricated idle certificate or binding to a Windows address.
-int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, unsigned tail)
+int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, uint32_t alias, unsigned tail)
 {
     PAIR_CHECK(verify_idle_checks());
     const I386STAT copy = CPU_STATSAVE;
@@ -201,20 +202,26 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, unsigned tail)
     // After a grouped transfer the last issue may be the store, ADD,
     // DEC or taken JNZ. Record the next IP for each CPU separately.
     const unsigned expected = (1u << 7) | (1u << 10) | (1u << 11) | 1u;
-    unsigned endings = 0;
+    unsigned endings[2] = {0};
     unsigned joined = 0, mid = 0, timed_out = 0;
     for (unsigned k = 0; k < 256; ++k) {
         const int32_t budget = 2048 + (k * 97) % 16000;
         const int32_t event = 2 * ticks + (k * 53) % 6600;
         const int32_t timer = k % 8 ? 2 * ticks + (k * 137) % 6000 : 4 * ticks;
         const int32_t debt = k % (ticks - 20);
-        const bool leading = (k & 2) != 0;
+        const bool leading = (k & 2) != 0, conflict = (k & 8) != 0;
         I386STAT fast;
         uint8_t reference[4096];
         RSFabric timed;
         int32_t total = 0, ahead = 0;
         uint64_t windows = 0;
         for (unsigned pass = 0; pass < 2; ++pass) {
+            // The reference can end on a load, evicting the store page.
+            // Give each new trial the same warm entry on its copying CPU.
+            rs_reference_pixels = pass;
+            rs_mp_id = 1;
+            rs_mp_tlb_select();
+            PAIR_CHECK(laddr2paddr(vram, CPU_PAGE_WRITE_DATA) == 0xf0000000);
             rs_mp_id = 0;
             rs_mp_tlb_select();
             CPU_STATSAVE = idle;
@@ -222,6 +229,7 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, unsigned tail)
             slot[1].state = copy;
             slot[1].ahead = debt;
             if (leading) slot[1].state.cpu_regs.eip.d = ip + 96;
+            if (conflict) slot[1].state.cpu_regs.reg[RS_SI].d = alias + 16;
             slot[1].state.cpu_regs.reg[RS_CX].d = 160 + (k & 63);
             if (k & 4) slot[1].state.cpu_regs.reg[RS_DI].d = vram + 4096 - 4 * (91 + (k & 63));
             bus = initial;
@@ -247,7 +255,7 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, unsigned tail)
                     if (leading) ++mid;
                     unsigned offset = slot[1].state.cpu_regs.eip.d - ip;
                     PAIR_CHECK(offset < 13);
-                    endings |= 1u << offset;
+                    endings[conflict] |= 1u << offset;
                 }
                 if (total == timer) {
                     PAIR_CHECK(rs_lapic_pending(&bus.cpu[k & 1], true));
@@ -267,7 +275,8 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, unsigned tail)
             }
         }
     }
-    PAIR_CHECK(endings == expected);
+    rs_reference_pixels = 0;
+    PAIR_CHECK(endings[0] == expected && endings[1] == expected);
     PAIR_CHECK(joined > 175 && mid > 60 && timed_out);
     printf("Xe10: 256 scheduler comparisons (%u extended, %u mid-slice, %u at expiry), stale-proof guards OK\n",
            joined, mid, timed_out);
@@ -323,22 +332,25 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, unsigned tail)
     DENY_BSP(CPU_EDI, ram);
 #undef DENY_BSP
 
-    joined = mid = timed_out = endings = 0;
+    joined = mid = timed_out = endings[0] = endings[1] = 0;
     for (unsigned k = 0; k < 256; ++k) {
         const int32_t budget = 2048 + (k * 71) % 16000;
         const int32_t event = QUANTUM + (k * 67) % 6200;
         const int32_t timer = k % 16 ? QUANTUM + (k * 163) % 6800 : ticks;
         const int32_t debt = k & 1 ? QUANTUM - ticks + k % (ticks - 20) :
             (k * 41) % (QUANTUM - 20);
-        const bool leading = (k & 2) != 0;
+        const bool leading = (k & 2) != 0, conflict = (k & 8) != 0;
         I386STAT fast;
         uint8_t reference[4096];
         RSFabric timed;
         int32_t total = 0, ahead = 0;
         uint64_t windows = 0;
         for (unsigned pass = 0; pass < 2; ++pass) {
+            rs_reference_pixels = pass;
             CPU_STATSAVE = copy;
+            PAIR_CHECK(laddr2paddr(vram, CPU_PAGE_WRITE_DATA) == 0xf0000000);
             if (leading) CPU_EIP = ip + 96;
+            if (conflict) CPU_ESI = alias + 16;
             CPU_ECX = 160 + (k & 63);
             if (k & 4) CPU_EDI = vram + 4096 - 4 * (91 + (k & 63));
             slot[0].last_tick = slot[1].last_tick = elapsed = 0;
@@ -370,7 +382,7 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, unsigned tail)
                     ++joined;
                     if (leading) ++mid;
                     PAIR_CHECK(CPU_EIP - ip < 13);
-                    endings |= 1u << (CPU_EIP - ip);
+                    endings[conflict] |= 1u << (CPU_EIP - ip);
                 }
                 if (total == timer) {
                     PAIR_CHECK(rs_lapic_pending(&bus.cpu[(k >> 2) & 1], true));
@@ -390,7 +402,8 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, unsigned tail)
             }
         }
     }
-    PAIR_CHECK(endings == expected);
+    rs_reference_pixels = 0;
+    PAIR_CHECK(endings[0] == expected && endings[1] == expected);
     PAIR_CHECK(joined > 170 && mid > 65 && timed_out);
     printf("Xe10: 256 BSP comparisons (%u extended, %u mid-slice, %u at expiry), AP proof and debt OK\n",
            joined, mid, timed_out);

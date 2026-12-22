@@ -23,8 +23,16 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     base = Path(tmp)
     project = base / "test"
     manifest = bench["prepare_project"](project, False, rs=True)
-    with (project / "Sources/NP2Core/rs/engine.c").open("ab") as out:
-        out.write(b"\n" + (tests / "pixels.inc").read_bytes())
+    # The scheduler reference pass must also disable the ordinary
+    # single-slice copy. Restrict this switch to the disposable core.
+    engine = project / "Sources/NP2Core/rs/engine.c"
+    code = engine.read_bytes()
+    call = b"pixel_loop(block, pc)"
+    if code.count(call) != 1:
+        raise SystemExit("Check the RS pixel dispatch before comparing schedulers")
+    engine.write_bytes(b"unsigned rs_reference_pixels;\n" +
+                       code.replace(call, b"!rs_reference_pixels && " + call) +
+                       b"\n" + (tests / "pixels.inc").read_bytes())
     mp = project / "Sources/NP2Core/rs/mp.c"
     prefix = b"#define RS_NO_NEON 1\n" if args.scalar_idle else b""
     mp.write_bytes(prefix + mp.read_bytes() + b"\n" + (tests / "pair.inc").read_bytes())
