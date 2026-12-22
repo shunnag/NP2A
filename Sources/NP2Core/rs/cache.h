@@ -4,7 +4,8 @@
 #include "block.h"
 #include <string.h>
 
-enum { RS_ENTRIES = 4096, RS_VICTIM_BITS = 9, RS_VICTIMS = 1 << RS_VICTIM_BITS };
+enum { RS_INDEX_BITS = 14, RS_ENTRIES = 1 << RS_INDEX_BITS,
+       RS_VICTIM_BITS = 11, RS_VICTIMS = 1 << RS_VICTIM_BITS };
 extern RSBlock rs_victims[RS_VICTIMS];
 extern RSBlock rs_blocks[RS_ENTRIES];
 static inline RSBlock *rs_slot(uint32_t key)
@@ -48,6 +49,13 @@ static inline RSBlock *rs_victim(uint32_t key)
     return &rs_victims[(key * 2654435769u) >> (32 - RS_VICTIM_BITS)];
 }
 
+// Only count instructions were decoded. The cache slots are distinct
+// and the plan, original bytes and return prediction precede this prefix.
+static inline void rs_copy_block(RSBlock *dst, const RSBlock *src)
+{
+    memcpy(dst, src, offsetof(RSBlock, op) + src->count * sizeof(src->op[0]));
+}
+
 static inline RSBlock *rs_recover(RSBlock *slot, const uint8_t *code, unsigned size,
                                   uint32_t key, unsigned mode)
 {
@@ -59,17 +67,18 @@ static inline RSBlock *rs_recover(RSBlock *slot, const uint8_t *code, unsigned s
         // fresh decode of a short routine. Links only see the first slot.
         if (slot->tag == key) return in;
         if (in == out) {
-            RSBlock tmp = *in;
-            *out = *slot;
-            *slot = tmp;
+            RSBlock tmp;
+            rs_copy_block(&tmp, in);
+            rs_copy_block(out, slot);
+            rs_copy_block(slot, &tmp);
         } else {
-            if (slot->heat) *out = *slot;
-            *slot = *in;
+            if (slot->heat) rs_copy_block(out, slot);
+            rs_copy_block(slot, in);
         }
         // rs_native still requires a matching code arena generation.
         return slot;
     }
-    if (slot->heat) *out = *slot;
+    if (slot->heat) rs_copy_block(out, slot);
     return NULL;
 }
 #endif

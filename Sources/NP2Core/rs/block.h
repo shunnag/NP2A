@@ -25,13 +25,15 @@ typedef struct {
     uint16_t prefix; // least cycles before the final instruction (no escape)
 } RSPlan;
 typedef struct {
-    uint32_t tag;
+    // The tag and all instruction bytes fit in the first 128 bytes.
+    // Keep the variable-length IR last so a short victim costs less.
+    _Alignas(128) uint32_t tag;
     uint8_t mode, size, count, heat;
-    RSPlan plan;
     uint8_t original[RS_MAX_BYTES];
-    RSOp op[RS_MAX_OPS];
+    RSPlan plan;
     bool padding; // byte 90h requires a live BIOS hook check at entry
     uint32_t return_hint; // last observed linear RET target, never trusted by generated code
+    RSOp op[RS_MAX_OPS];
 } RSBlock;
 
 // The hook windows are defined by _NOP and ia32_bioscall. Block size

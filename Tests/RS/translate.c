@@ -12,8 +12,21 @@ RSBlock rs_blocks[RS_ENTRIES], rs_victims[RS_VICTIMS];
 
 static void collisions(void)
 {
+    // A one-op collision should not copy 23 stale operations. Check both
+    // endpoints as well as the plan, firmware guard and RET hint.
+    for (unsigned n = 0; n <= RS_MAX_OPS; ++n) {
+        RSBlock src = {.count = n, .padding = true, .return_hint = 0xfff01234,
+                       .plan = {.generation = 197, .count = n}};
+        RSBlock dst = {0};
+        for (unsigned i = 0; i < RS_MAX_OPS; ++i) src.op[i].imm = 0x12340000 + i;
+        rs_copy_block(&dst, &src);
+        assert(dst.count == n && dst.padding && dst.return_hint == src.return_hint);
+        assert(dst.plan.generation == 197 && dst.plan.count == n);
+        for (unsigned i = 0; i < RS_MAX_OPS; ++i)
+            assert(dst.op[i].imm == (i < n ? src.op[i].imm : 0));
+    }
     const uint8_t code[] = {0xb8,0x2a,0,0,0}, modified[] = {0xb8,0x2b,0,0,0};
-    uint32_t a = 0x1234, b = a ^ 0x1001;
+    uint32_t a = 0x1234, b = a ^ ((uint32_t)RS_ENTRIES << 12);
     RSBlock *hot = rs_slot(a);
     assert(hot == rs_slot(b) && rs_victim(a) != rs_victim(b));
     hot->tag = a;
@@ -35,8 +48,10 @@ static void collisions(void)
     // Both hashes collide. Neither half of a swap can be overwritten
     // before the other is copied.
     uint32_t c = 0;
-    for (unsigned i = 1; i < 65536; ++i) {
-        c = b ^ (i << 12) ^ (i & 4095);
+    for (uint32_t i = 1; i < (1u << (32 - RS_INDEX_BITS)); ++i) {
+        // Invert key ^ (key >> 12) with the same low index bits.
+        uint32_t d = i << RS_INDEX_BITS;
+        c = b ^ d ^ (d >> 12) ^ (d >> 24);
         if (rs_victim(b) == rs_victim(c)) break;
     }
     assert(hot == rs_slot(c) && rs_victim(b) == rs_victim(c));
