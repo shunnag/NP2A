@@ -1,0 +1,19 @@
+#!/bin/bash
+# NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+target=.build/rs-translate
+mkdir -p "$target"
+src=Sources/NP2Core/rs
+flags=(-std=c11 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter)
+if [[ "${1:-}" == --sanitize ]]; then
+    # Emitted Arm functions do not have Clang type metadata at PC-8.
+    flags+=(-fsanitize=address,undefined -fno-sanitize=function -fno-sanitize-recover=all)
+    shift
+fi
+xcrun clang "${flags[@]}" -I"$src" Tests/RS/idle.c "$src/decode.c" -o "$target/idle"
+"$target/idle"
+xcrun clang "${flags[@]}" -I"$src" Tests/RS/translate.c \
+    "$src"/{decode,trace,arm64,host,virtual,shadow}.c -framework Hypervisor -o "$target/test"
+codesign --force --sign - --options runtime --entitlements Tests/RS/host.entitlements "$target/test"
+"$target/test" "$@"

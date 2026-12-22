@@ -1,0 +1,199 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Legacy SSE and SSE2 encodings in the RS profile. Exact-width transfers
+// and staged writes preserve the old destination on an exception.
+#include "machine.h"
+#include "runtime.h"
+#include "simd.h"
+#include <np2a_sse41.h>
+
+static void check_xmm(unsigned width)
+{
+    uint32_t feature = width == 8 ? CPU_FEATURE_SSE2 : CPU_FEATURE_SSE;
+    if (!(i386cpuid.cpu_feature & feature) || (CPU_CR0 & CPU_CR0_EM) ||
+        !(CPU_CR4 & CPU_CR4_OSFXSR)) { EXCEPTION(UD_EXCEPTION, 0); }
+    if (CPU_CR0 & CPU_CR0_TS) { EXCEPTION(NM_EXCEPTION, 0); }
+}
+
+static void status(uint32_t flags)
+{
+    SSE_MXCSR |= flags;
+    if (flags & ~(SSE_MXCSR >> 7)) {
+        if (CPU_CR4 & CPU_CR4_OSXMMEXCPT) { EXCEPTION(XF_EXCEPTION, 0); }
+        else { EXCEPTION(UD_EXCEPTION, 0); }
+    }
+}
+
+// Legacy CVT{,T}, CMP, COMI and SSE4.1 ROUND. Source and destination
+// widths can differ. Do not read another lane from a short memory form,
+// even when crossing a mapped page would usually be harmless.
+static bool numeric(const RSOp *op, unsigned sub, bool p66)
+{
+    bool f2 = op->rep == 0xf2, f3 = op->rep == 0xf3, rep = f2 || f3;
+    bool comi = sub == 0x2e || sub == 0x2f;
+    bool round = sub >= 0x108 && sub <= 0x10b;
+    bool cmp = sub == 0xc2;
+    bool gpr_in = sub == 0x2a, gpr_out = sub == 0x2c || sub == 0x2d;
+    if (!(gpr_in || gpr_out || comi || cmp || round || sub == 0x5a ||
+          sub == 0x5b || sub == 0xe6)) return false;
+    // CVTPI and CVT*PI interact with the x87/MMX stack.
+    if ((gpr_in || gpr_out) && !rep) return false;
+    if ((p66 && rep) || (comi && rep) || (sub == 0x5b && f2) ||
+        (sub == 0xe6 && !rep && !p66) ||
+        (round && (!p66 || !(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSE4_1)))) {
+        EXCEPTION(UD_EXCEPTION, 0);
+    }
+    unsigned m = rs_octet(), reg = (m >> 3) & 7;
+    uint32_t offset = m < 0xc0 ? rs_ea(m) : 0;
+    unsigned imm = round || cmp ? rs_octet() : 0;
+    unsigned w = round ? (sub & 1 ? 8 : 4) : (p66 || f2 ? 8 : 4);
+    bool scalar = round ? sub >= 0x10a : rep || comi;
+    RSConversion v = {w, w, scalar ? 1 : 16 / w, RSF_CURRENT};
+    switch (sub) {
+    case 0x2a: v.from = RSF_I32; break;
+    case 0x2c: case 0x2d:
+        v.to = RSF_I32;
+        if (sub == 0x2c) v.rc = 3;
+        break;
+    case 0x5a: v.to = 12 - w; v.lanes = rep ? 1 : 2; break;
+    case 0x5b:
+        v = (RSConversion){p66 || f3 ? RSF_F32 : RSF_I32,
+                            p66 || f3 ? RSF_I32 : RSF_F32, 4, f3 ? 3 : RSF_CURRENT};
+        break;
+    case 0xe6:
+        v = (RSConversion){f3 ? RSF_I32 : RSF_F64, f3 ? RSF_F64 : RSF_I32,
+                            2, p66 ? 3 : RSF_CURRENT};
+        break;
+    default: if (round) v.rc = imm & 15;
+    }
+    check_xmm(sub == 0x5a || sub == 0x5b || sub == 0xe6 || round ? 8 : w);
+    CPU_WORKCLOCK(2);
+    RSFloat x, y = {0};
+    memcpy(&x, &SSE_XMMREG(reg), 16);
+    if (m < 0xc0) {
+        unsigned size = (v.from ? v.from : 4) * v.lanes;
+        RSOperand mem = rs_prepare(offset, size, size == 16 ? 16 : 1, false);
+        rs_transfer(mem, y.byte, 0, size, false);
+    } else if (gpr_in) y.d[0] = CPU_REGS_DWORD(m & 7);
+    else memcpy(&y, &SSE_XMMREG(m & 7), 16);
+    if (comi || cmp) {
+        unsigned pred = cmp ? imm & 7 : sub == 0x2f ? RSF_SIGNAL : RSF_QUIET;
+        status(rs_fp_compare(&x, &y, w, scalar, pred, SSE_MXCSR));
+    } else status(rs_fp_convert(&x, &y, v, SSE_MXCSR));
+    if (comi) {
+        CPU_FLAGL = (CPU_FLAGL & ~(RS_CF | RS_AF | RS_PF | RS_ZF | RS_SF)) | x.d[0];
+        CPU_OV = 0;
+    } else if (gpr_out) CPU_REGS_DWORD(reg) = x.d[0];
+    else memcpy(&SSE_XMMREG(reg), &x, 16);
+    return true;
+}
+
+// Size the operand after decoding the map, and validate both pages
+// before updating guest state. The pure register operations are shared
+// with the independent correction for the Core i preset.
+bool rs_media(const RSOp *op, unsigned code, bool p66)
+{
+    bool extract = np2a_media_extract(code);
+    bool insert = np2a_media_insert_gpr(code);
+    if (!rs_media_vector(code) && !extract && !insert && code != 0x17) return false;
+    if (op->rep || !p66 || !rs_extensions(2)) { EXCEPTION(UD_EXCEPTION, 0); }
+    unsigned m = rs_octet(), reg = (m >> 3) & 7, n = np2a_media_size(code);
+    if (code == 0x2a && m >= 0xc0) { EXCEPTION(UD_EXCEPTION, 0); }
+    uint32_t offset = m < 0xc0 ? rs_ea(m) : 0;
+    unsigned imm = code >= 0x100 ? rs_octet() : 0;
+    check_xmm(8);
+    CPU_WORKCLOCK(2);
+    NP2AMedia x, y = {0}, mask;
+    memcpy(&x, &SSE_XMMREG(reg), 16);
+    if (extract) {
+        y.d[0] = np2a_media_lane(x, code, imm);
+        if (m >= 0xc0) CPU_REGS_DWORD(m & 7) = y.d[0];
+        else rs_transfer(rs_prepare(offset, n, 1, true), y.b, 0, n, true);
+        return true;
+    }
+    if (m < 0xc0) {
+        if (code == 0x121) imm &= 63;
+        rs_transfer(rs_prepare(offset, n, n == 16 ? 16 : 1, false), y.b, 0, n, false);
+    } else if (insert) y.d[0] = CPU_REGS_DWORD(m & 7);
+    else memcpy(&y, &SSE_XMMREG(m & 7), 16);
+    if (code == 0x17) {
+        CPU_FLAG = (CPU_FLAG & ~0x8d5u) | np2a_ptest(x, y);
+        CPU_OV = 0;
+    } else {
+        memcpy(&mask, &SSE_XMMREG(0), 16);
+        x = np2a_media_vector(x, y, mask, code, imm);
+        memcpy(&SSE_XMMREG(reg), &x, 16);
+    }
+    return true;
+}
+
+bool rs_xmm(const RSOp *op, unsigned sub, bool prefix66)
+{
+    if (sub == 0x7c || sub == 0x7d || sub == 0xd0 || sub == 0x140 || sub == 0x141) {
+        RSOp v = *op;
+        if (!rs_decode_horizontal(&v, sub, prefix66) || !rs_extensions(rs_vector_extension(v.cc))) {
+            EXCEPTION(UD_EXCEPTION, 0);
+        }
+        unsigned m = rs_octet(), reg = (m >> 3) & 7;
+        uint32_t offset = m < 0xc0 ? rs_ea(m) : 0;
+        unsigned mask = v.cc == RSF_DOT ? rs_octet() : 0;
+        check_xmm(8);
+        CPU_WORKCLOCK(2);
+        RSFloat x, y;
+        memcpy(&x, &SSE_XMMREG(reg), 16);
+        if (m < 0xc0) {
+            RSOperand mem = rs_prepare(offset, 16, 16, false);
+            rs_transfer(mem, y.byte, 0, 16, false);
+        } else memcpy(&y, &SSE_XMMREG(m & 7), 16);
+        status(rs_fp_horizontal(&x, &y, v.cc, v.extra ? 8 : 4, mask, SSE_MXCSR));
+        memcpy(&SSE_XMMREG(reg), &x, 16);
+        return true;
+    }
+    bool arithmetic = rs_fp_arithmetic(sub);
+    bool move = (sub & ~1u) == 0x10 || (sub & ~1u) == 0x28 || sub == 0x2b;
+    bool logic = sub >= 0x54 && sub <= 0x57;
+    if (!arithmetic && !move && !logic) return numeric(op, sub, prefix66);
+    bool scalar = op->rep != 0;
+    if (scalar && (prefix66 || (!arithmetic && (sub & ~1u) != 0x10))) {
+        EXCEPTION(UD_EXCEPTION, 0);
+    }
+    unsigned width = (prefix66 || op->rep == 0xf2) ? 8 : 4;
+    unsigned m = rs_octet(), reg = (m >> 3) & 7;
+    if (sub == 0x2b && m >= 0xc0) { EXCEPTION(UD_EXCEPTION, 0); }
+    check_xmm(width);
+    CPU_WORKCLOCK(2);
+    unsigned size = scalar ? width : 16;
+    bool store = move && (sub & 1);
+    unsigned dst = store && m >= 0xc0 ? m & 7 : reg;
+    RSFloat x, y = {0};
+    memcpy(&x, &SSE_XMMREG(dst), 16);
+    if (m >= 0xc0) memcpy(&y, &SSE_XMMREG(store ? reg : (m & 7)), 16);
+    else {
+        unsigned align = scalar || (sub & ~1u) == 0x10 ? 1 : 16;
+        RSOperand mem = rs_prepare(rs_ea(m), size, align, store);
+        if (store) {
+            rs_transfer(mem, x.byte, 0, size, true);
+            return true;
+        }
+        rs_transfer(mem, y.byte, 0, size, false);
+    }
+    if (move) {
+        // Only scalar loads from memory clear the upper part.
+        memcpy(x.byte, y.byte, m >= 0xc0 ? size : 16);
+    } else if (logic) {
+        for (unsigned i = 0; i < 2; i++) {
+            if (sub == 0x54) x.q[i] &= y.q[i];
+            else if (sub == 0x55) x.q[i] = ~x.q[i] & y.q[i];
+            else if (sub == 0x56) x.q[i] |= y.q[i];
+            else x.q[i] ^= y.q[i];
+        }
+    } else {
+        uint32_t csr = SSE_MXCSR;
+        bool native = rs_runtime.afp && (csr & RSF_MASKS) == RSF_MASKS;
+        uint32_t flags = native ? rs_fp_arm(&x, &y, sub, width, scalar, csr)
+                                : rs_fp_soft(&x, &y, sub, width, scalar, csr);
+        rs_runtime.afp_runs += native;
+        status(flags);
+    }
+    memcpy(&SSE_XMMREG(dst), &x, 16);
+    return true;
+}

@@ -8,6 +8,13 @@
 #define NP2A_PORT_SOURCE 1
 #include <compiler.h>
 #include "np2a_port.h"
+#if defined(NP2A_RS)
+#include "../rs/runtime.h"
+#include "../rs/rs_mp.h"
+#include "../rs/boost.h"
+#include "../rs/clip.h"
+#include "../rs/ntshare.h"
+#endif
 
 #include <os/lock.h>
 #include <sys/stat.h>
@@ -256,6 +263,12 @@ static BOOL is_sb16_board(UINT8 sound_id)
 bool np2a_has_feature(np2a_feature feature)
 {
 	switch (feature) {
+	case NP2A_FEATURE_RS:
+#if defined(NP2A_RS)
+		return true;
+#else
+		return false;
+#endif
 	case NP2A_FEATURE_FMGEN:
 #if !defined(SUPPORT_FMGEN)
 		return false;
@@ -483,6 +496,9 @@ np2a_result np2a_initialize_with_soundfont(const np2a_config *config, const char
 	commng_initialize();
 	sysmng_initialize();
 	taskmng_initialize();
+#if defined(NP2A_RS)
+	rs_start();
+#endif
 	pccore_init();
 	S98_init();
 #if defined(SUPPORT_WAB)
@@ -528,6 +544,11 @@ void np2a_terminate(void)
 	eject_all_floppies();
 	cancel_cd_change();
 	pccore_term();
+#if defined(NP2A_RS)
+	rs_stop();
+	rs_clip_reset(&rs_clip, false);
+	rs_nt_stop();
+#endif
 	/* After pccore_term(): its sound_term() freed the synthesizers, and the
 	   boards' destructors have released their MIDI handles. */
 	np2a_midi_terminate();
@@ -542,6 +563,106 @@ void np2a_terminate(void)
 	dosio_term();
 	np2a_input_term();
 	np2a_initialized = FALSE;
+}
+
+np2a_result np2a_rs_select(np2a_rs_backend mode)
+{
+#if defined(NP2A_RS)
+	_Static_assert((int)NP2A_RS_AUTOMATIC == RS_AUTO && (int)NP2A_RS_PORTABLE == RS_PORTABLE &&
+	    (int)NP2A_RS_VM_TSO == RS_VM_TSO && (int)NP2A_RS_VM_ARM == RS_VM_ARM &&
+	    (int)NP2A_RS_TURBO == RS_TURBO, "RS backend ABI");
+	if (!np2a_initialized) {
+		return NP2A_ERROR_STATE;
+	}
+	if ((unsigned)mode > RS_TURBO) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	rs_select((unsigned)mode);
+	return NP2A_OK;
+#else
+	(void)mode;
+	return NP2A_ERROR_STATE;
+#endif
+}
+
+np2a_result np2a_rs_processors(uint32_t count)
+{
+#if defined(NP2A_RS)
+	if (!np2a_initialized) return NP2A_ERROR_STATE;
+	if (!rs_valid_count(count)) return NP2A_ERROR_INVALID_ARGUMENT;
+	rs_mp_requested = count;
+	return NP2A_OK;
+#else
+	(void)count;
+	return NP2A_ERROR_STATE;
+#endif
+}
+
+bool np2a_rs_share_folder(const char *folder)
+{
+#if defined(NP2A_RS)
+	return np2a_initialized && rs_nt_authorize(folder);
+#else
+	(void)folder;
+	return false;
+#endif
+}
+
+bool np2a_rs_text_send(uint32_t session, const uint8_t *text, uint32_t bytes)
+{
+#if defined(NP2A_RS)
+	return np2a_initialized && rs_clip_send(&rs_clip, session, text, bytes);
+#else
+	(void)session;
+	(void)text;
+	(void)bytes;
+	return false;
+#endif
+}
+
+bool np2a_rs_text_receive(uint32_t session, uint32_t generation, uint8_t *text, uint32_t bytes)
+{
+#if defined(NP2A_RS)
+	return np2a_initialized && rs_clip_receive(&rs_clip, session, generation, text, bytes);
+#else
+	(void)session;
+	(void)generation;
+	(void)text;
+	(void)bytes;
+	return false;
+#endif
+}
+
+np2a_result np2a_rs_get_status(np2a_rs_status *out)
+{
+	if (!out) {
+		return NP2A_ERROR_INVALID_ARGUMENT;
+	}
+	*out = (np2a_rs_status){0};
+#if defined(NP2A_RS)
+	if (np2a_initialized) {
+		const RSRuntime *s = &rs_runtime;
+		*out = (np2a_rs_status){
+			.requested = (np2a_rs_backend)s->mode, .jit = s->jit, .vm = s->vm, .tso = s->tso,
+			.decoded = s->decoded, .scalar = s->scalar, .assists = s->assists, .boundary = s->boundary,
+			.compiled = s->compiled, .runs = s->runs, .iterations = s->iterations,
+			.memory_runs = s->memory_runs, .rejected = s->rejected, .virtual_runs = s->virtual_runs,
+			.virtual_errors = s->virtual_errors, .virtual_memory_runs = s->virtual_memory_runs,
+			.apic_present = rs_apic_active, .requested_cpus = rs_mp_requested, .processors = rs_mp_count, .online_mask = rs_mp_online(),
+			.starts = rs_mp_starts, .slices = rs_mp_slices, .ipis = rs_mp_ipis,
+			.batches = s->batches, .parallel = s->parallel, .jobs = s->jobs,
+			.conflicts = s->conflicts, .user_batches = s->user_batches,
+			.user_parallel = s->user_parallel, .peak = s->peak,
+			.boost = rs_boost.active ? 1u << rs_boost.target : 0,
+			.boost_saved = rs_boost.saved, .boost_limited = rs_boost.limited,
+			.text_session = rs_clip.enabled ? rs_clip.session : 0,
+			.text_limit = rs_clip.limit, .text_pending = rs_clip.offered,
+			.text_received = rs_clip.received, .text_bytes = rs_clip.incoming_size
+		};
+		return NP2A_OK;
+	}
+#endif
+	return NP2A_ERROR_STATE;
 }
 
 bool np2a_is_initialized(void)
@@ -660,6 +781,13 @@ void np2a_run_frame(void)
 	/* An exit() requested between frames (np2a_debug_io_out8). */
 	handle_exit_request();
 	s_msgbox_mark = np2a_msgbox_count;
+#if defined(NP2A_RS)
+	uint64_t start = 0;
+	if (rs_runtime.mode == RS_TURBO) {
+		start = np2a_clock_emulated_ns();
+		rs_turbo_begin();
+	}
+#endif
 	np2a_input_apply();
 	np2a_clock_frame_begin();
 	/* The MIDI ports follow the SoundFont setting and the boards' state
@@ -669,6 +797,9 @@ void np2a_run_frame(void)
 	BOOL changing_disc = cdchange_flag;
 #endif
 	pccore_exec(TRUE);
+#if defined(NP2A_RS)
+	rs_frame_end();
+#endif
 #if defined(SUPPORT_IDEIO)
 	if (changing_disc && !cdchange_flag && !sxsi_getfilename(cdchange_drv)) {
 		np2a_post_message(NP2A_MESSAGE_ERROR, "CD image file open error", "CD-ROM");
@@ -677,6 +808,9 @@ void np2a_run_frame(void)
 	clocks = np2a_clock_frame_end();
 	np2a_sound_drain(clocks);
 	np2a_sysmng_frame();
+#if defined(NP2A_RS)
+	if (rs_runtime.mode == RS_TURBO) rs_turbo_end(np2a_clock_emulated_ns() - start);
+#endif
 	s_frames++;
 	s_frames_since_reset++;
 	handle_exit_request();
@@ -1265,6 +1399,9 @@ np2a_result np2a_state_save(const char *path)
 	if (!np2a_initialized) {
 		return NP2A_ERROR_STATE;
 	}
+#if defined(NP2A_RS)
+	if (rs_nt_busy()) return NP2A_ERROR_SHARED_FOLDER_BUSY;
+#endif
 	if (!finish_floppy_changes() || !finish_cd_change()) {
 		return NP2A_ERROR_IO;
 	}

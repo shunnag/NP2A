@@ -23,6 +23,12 @@
 #include <scrnmng.h>
 #include <soundmng.h>
 #include <statsave.h>
+#if defined(NP2A_RS)
+#include <rs_mp.h>
+#include <rs_display.h>
+#include <rs_storage.h>
+#include <ntshare.h>
+#endif
 #if defined(SUPPORT_YMFM_FIX)
 #include <np2_ymfm.h>
 #endif
@@ -1734,6 +1740,40 @@ int statsave_save_d(void) {
   tbl = np2tbl;
   tblterm = tbl + NELEMENTS(np2tbl);
   while (tbl < tblterm) {
+#if defined(NP2A_RS)
+    if (rs_nt_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
+      static const SFENTRY ntdrive = {"RS-NTHD", 1, STATFLAG_BIN, NULL, 0};
+      ret |= statflag_createsection(sffh, &ntdrive);
+      if (ret == STATFLAG_FAILURE || !rs_nt_save(&sffh->sfh)) {
+        ret = STATFLAG_FAILURE;
+        break;
+      }
+    }
+    if (rs_stor_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
+      static const SFENTRY storage = {"RS-STOR", 1, STATFLAG_BIN, NULL, 0};
+      ret |= statflag_createsection(sffh, &storage);
+      if (ret == STATFLAG_FAILURE || !rs_stor_save(&sffh->sfh)) {
+        ret = STATFLAG_FAILURE;
+        break;
+      }
+    }
+    if (rs_nd2.pixels && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
+      static const SFENTRY display = {"NPDISP2K", 1, STATFLAG_BIN, NULL, 0};
+      ret |= statflag_createsection(sffh, &display);
+      if (ret == STATFLAG_FAILURE || !rs_nd2_save(&sffh->sfh)) {
+        ret = STATFLAG_FAILURE;
+        break;
+      }
+    }
+    if (rs_apic_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
+      static const SFENTRY mp = {"RS-MP", 1, STATFLAG_BIN, NULL, 0};
+      ret |= statflag_createsection(sffh, &mp);
+      if (ret == STATFLAG_FAILURE || !rs_mp_save(&sffh->sfh)) {
+        ret = STATFLAG_FAILURE;
+        break;
+      }
+    }
+#endif
     ret |= statflag_createsection(sffh, tbl);
     switch (tbl->type & STATFLAG_MASK) {
     case STATFLAG_BIN:
@@ -1830,6 +1870,9 @@ int statsave_check(const OEMCHAR *filename, OEMCHAR *buf, int size) {
   SFFILEH sffh;
   int ret;
   BOOL done;
+#if defined(NP2A_RS)
+  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
+#endif
   const SFENTRY *tbl;
   const SFENTRY *tblterm;
 
@@ -1842,6 +1885,54 @@ int statsave_check(const OEMCHAR *filename, OEMCHAR *buf, int size) {
   ret = STATFLAG_SUCCESS;
   while ((!done) && (ret != STATFLAG_FAILURE)) {
     ret |= statflag_readsection(sffh);
+    if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "RS-NTHD\0\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_nt_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_nt_load(&sffh->sfh, sffh->sfh.hdr.size, false))
+        ret = STATFLAG_FAILURE;
+      rs_nt_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
+    if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "RS-STOR\0\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_stor_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_stor_load(&sffh->sfh, sffh->sfh.hdr.size, false))
+        ret = STATFLAG_FAILURE;
+      rs_stor_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
+    if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "NPDISP2K\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_nd2_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_nd2_load(&sffh->sfh, sffh->sfh.hdr.size, false))
+        ret = STATFLAG_FAILURE;
+      rs_nd2_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
+    if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "RS-MP\0\0\0\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_mp_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_mp_load(&sffh->sfh, sffh->sfh.hdr.size, false))
+        ret = STATFLAG_FAILURE;
+      rs_mp_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
     tbl = np2tbl;
     tblterm = tbl + NELEMENTS(np2tbl);
     while (tbl < tblterm) {
@@ -1859,6 +1950,11 @@ int statsave_check(const OEMCHAR *filename, OEMCHAR *buf, int size) {
         break;
 
       case STATFLAG_TERM:
+#if defined(NP2A_RS)
+        if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
+        if (rs_stor_active != !!rs_stor_seen) ret = STATFLAG_FAILURE;
+        if (rs_nt_active != !!rs_nt_seen) ret = STATFLAG_FAILURE;
+#endif
         done = TRUE;
         break;
 
@@ -1946,6 +2042,9 @@ int statsave_load_d(void) {
   SFFILEH sffh;
   int ret;
   BOOL done;
+#if defined(NP2A_RS)
+  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
+#endif
   const SFENTRY *tbl;
   const SFENTRY *tblterm;
   UINT i;
@@ -1982,6 +2081,9 @@ int statsave_load_d(void) {
   ret |= flagload_common(&sffh->sfh, np2tbl);
 
   CPU_RESET();
+#if defined(NP2A_RS)
+  rs_mp_unplug();
+#endif
   CPU_SETEXTSIZE((UINT32)pccore.extmem);
   nevent_allreset();
 
@@ -1998,6 +2100,54 @@ int statsave_load_d(void) {
   done = FALSE;
   while ((!done) && (ret != STATFLAG_FAILURE)) {
     ret |= statflag_readsection(sffh);
+    if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "RS-NTHD\0\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_nt_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_nt_load(&sffh->sfh, sffh->sfh.hdr.size, true))
+        ret = STATFLAG_FAILURE;
+      rs_nt_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
+    if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "RS-STOR\0\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_stor_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_stor_load(&sffh->sfh, sffh->sfh.hdr.size, true))
+        ret = STATFLAG_FAILURE;
+      rs_stor_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
+    if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "NPDISP2K\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_nd2_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_nd2_load(&sffh->sfh, sffh->sfh.hdr.size, true))
+        ret = STATFLAG_FAILURE;
+      rs_nd2_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
+    if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "RS-MP\0\0\0\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_mp_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_mp_load(&sffh->sfh, sffh->sfh.hdr.size, true))
+        ret = STATFLAG_FAILURE;
+      rs_mp_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
     tbl = np2tbl + 1;
     tblterm = np2tbl + NELEMENTS(np2tbl);
     while (tbl < tblterm) {
@@ -2014,6 +2164,11 @@ int statsave_load_d(void) {
         break;
 
       case STATFLAG_TERM:
+#if defined(NP2A_RS)
+        if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
+        if (rs_stor_active != !!rs_stor_seen) ret = STATFLAG_FAILURE;
+        if (rs_nt_active != !!rs_nt_seen) ret = STATFLAG_FAILURE;
+#endif
         done = TRUE;
         break;
 
@@ -2136,6 +2291,10 @@ int statsave_load_d(void) {
   iocore_build();
   iocore_bind();
   cbuscore_bind();
+#if defined(NP2A_RS)
+  rs_stor_bind();
+  rs_nt_bind();
+#endif
   fmboard_bind();
 
   // DA/UAと要素番号の対応関係を初期化

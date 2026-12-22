@@ -1,0 +1,116 @@
+# Neko Project 21/W への提案用パッチ
+
+[配布ページ](https://simk98.github.io/np21w/download.html#np21w-main)の ver0.86 rev108β7 本体に含まれる `np21w-src-rev108-scanlines-v2.zip` 用です。NP2Aのビルドでは使用しません。上流への送付は行っていません。
+
+| 単独で試せる差分 | 確認する動作 | 個別試験 |
+| --- | --- | --- |
+| [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
+| [NT共有ドライブ](rev108b7-hostdrvnt.patch) | 一覧の最後の1件とバッファ不足時の再試行 | [test-hostdrive.py](test-hostdrive.py) |
+| [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
+| [Cirrus](rev108b7-cirrus-packed.patch) | 通常の画素書き込みで16・32ビット分の判定を共有 | [test-packed.py](test-packed.py) |
+
+各試験は上記のソースZIPをそのまま受け取り、一時フォルダで対象の差分だけを適用します。MacではPython 3.9以降、Git、ClangとClang++を用意し、リポジトリのルートで次のように実行します。Windowsのディスクやゲスト用ドライバは不要です。
+
+```sh
+src="/path/to/np21w-src-rev108-scanlines-v2.zip"
+python3 Patches/NP21W/test-state.py "$src"
+python3 Patches/NP21W/test-hostdrive.py "$src"
+python3 Patches/NP21W/test-npdisp.py "$src" --sanitize
+python3 Patches/NP21W/test-packed.py "$src"
+```
+
+## Windows向けに4ファイルをコンパイルする
+
+4つのパッチは独立しています。一緒に使う場合の確認には、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。
+
+```sh
+python3 Patches/NP21W/test-win-objects.py \
+  /path/to/np21w-src-rev108-scanlines-v2.zip \
+  --bin /path/to/llvm-mingw/bin
+```
+
+M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcxproj` のReleaseの定義とヘッダ検索順を使用しました。Clang用にCP932をUTF-8に変換し、Cでは空の引数リストを引数なしとして扱うC23、`tchar.h`、元のMSVC側と同じ `sigjmp_buf` の別名を指定しました。Cirrusと共有ドライブに元からあるポインタ型の不一致は警告として両方で比較しました。別のソース版に差し替えた場合は照合を中止します。
+
+| ファイル | Win32の警告数 | x64の警告数 | 外部関数名の数（各対象） |
+| --- | ---: | ---: | ---: |
+| `statsave.c` | 6 → 6 | 7 → 7 | 6 |
+| `generic/hostdrvnt.c` | 11 → 11 | 12 → 12 | 11 |
+| `wab/cirrus_vga.c` | 17 → 17 | 18 → 18 | 113 |
+| `wab/npdisp2k/npdisp_w2k_blt.cpp` | 0 → 0 | 1 → 1 | 9 |
+
+8組すべてでCOFFの対象CPU、命令を含むセクションの変化、外部関数名の一致、警告内容の追加がないことを確認しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+
+## 保存中のホストアドレスをなくす
+
+Windows 2000の同じ処理を複数回再生したところ、CirrusとPCIの保存内容にプロセスごとの差がありました。[差分](rev108b7-device-state.patch)は次の2点を変更します。
+
+- Cirrusの初回BitBLT前は転送位置のポインタがNULLになり得ます。そこで配列先頭との差を求めるとCの動作が未定義です。未開始時は2個のゼロを書き、復元時も開始位置が終了位置より後ろの場合や、終了位置がバッファ末尾を超える場合は先頭に戻します。転送中の有効なオフセットと末尾の直後は保存できます。
+- PCIの構造体をそのまま保存するとレジスタ書き込み関数のアドレスが残ります。保存時は複製上で各スロットの `regwfn` を消します。復元時も旧ファイルの値を消し、従来の `pcidev_bind` と `pc98_cirrus_vga_load` で実行中の関数を設定します。
+
+レコード長、バージョン、PCI設定空間、関数の再登録順を維持します。ポインタ幅が異なるビルド間の互換性や、転送の途中で保存した場合のROPの再現は別件です。
+
+## 再現方法
+
+配布物の中にあるソースZIPのSHA-256は `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482` です。リポジトリのルートで以下を実行します。
+
+```sh
+python3 Patches/NP21W/test-state.py /path/to/np21w-src-rev108-scanlines-v2.zip
+```
+
+Python 3、Git、Clangが必要です。テストは対象5ファイルの内容を照合し、一時ディレクトリで差分を適用します。変更したCの処理、元のPCI型、転送位置を進めるマクロを取り出し、メモリ上の入出力でASanとUBSanを有効にして実行します。Windowsやゲストディスクは不要です。対象版と異なるファイルは自動で更新せず、再登録経路と構造体を再確認してください。
+
+M4 Max上で全32スロット、旧形式、メモリ確保失敗、PCI以外のレコード、転送前と8,193通りの位置、範囲外3例を確認しました。対応するNP2kai版では [0108](../NP2kai/0108-device-state.patch) と [実際のコアを使う試験](../../Scripts/test-core-devices)に加えて、Windows 2000を起動して復元を確認しています。
+
+**上流での確認項目**　NP21/WのWindows版全体は未ビルドです。採用前にWindowsの32ビット版・64ビット版で、PCIの有無と内蔵Cirrusの有無を変えて保存し、別プロセスで復元してからPCI設定の読み書きと画面転送を確認してください。
+
+## NT共有ドライブの一覧とバッファの境界
+
+[Hostdrv for Windows NT 1.5](https://simk98.github.io/np21w/help/hostdrv.html) でWindows 2000から共有ドライブを開くと、Mac版ではドライブが見えても一覧が空になりました。長さの判定がホストの `MAX_PATH` に依存し、Windows向けの616バイトがMac上で8,288バイトになっていました。さらに、元の複数件処理は長さが1件分と一致すると0件、2件分なら1件しか返せません。この境界条件はWindowsで `MAX_PATH=260` でも発生します。
+
+[差分](rev108b7-hostdrvnt.patch)はWin32版の従来の固定長を保ちます。ファイル名の開始位置94バイトと260個のUTF-16コード単位を合わせ、[Microsoftの配置規則](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_both_dir_information)に従い8の倍数に切り上げます。616はこのドライバとの取り決めで、NT一般の固定長ではありません。
+
+- 1件指定のときは長さを確かめてから検索を進めます。容量不足で再試行したとき先頭の1件を失いません。
+- 複数件のときは残り領域と1件の長さが同じなら格納します。各件のサイズと名前の末尾をクリアし、最後のレコードの先頭4バイトだけをゼロにします。
+
+```sh
+python3 Patches/NP21W/test-hostdrive.py /path/to/np21w-src-rev108-scanlines-v2.zip
+```
+
+テストは公式ソースのハッシュを確認し、差分の適用後に実際の型、長さの計算、初期化、単独・複数の格納ループをコンパイルします。検索カーソルとゲストメモリはテスト用です。両方のパス長について615、616、1,231〜1,848バイトの境界と再試行を確認しました。WindowsホストではNTFSの短縮名、長い名前、空ディレクトリ、エクスプローラの再読み込みも確認してください。
+
+RSのフォルダ選択、読み取り専用の実装、ポートの接続は [0116](../NP2kai/0116-rs-hostdrive.patch) と [ntshare.c](../../Sources/NP2Core/rs/ntshare.c) に分離しています。
+
+## NPDISPの画面内転送で退避する範囲を減らす
+
+rev108β7は、重なった領域に対する論理演算で転送元を事前に保存しています。[差分](rev108b7-npdisp-row.patch)は結果を保ったまま、ブラシを使わない単一矩形で必要な退避を最大1行に抑えます。複数の矩形が絡む場合やブラシが必要な場合には従来の経路を使います。ゲストのクロック計算、描画範囲の通知、ドライバとの通信は変更しません。
+
+- 下へ移動する場合は下の行から、上へ移動する場合は上の行から処理します。
+- 同じ行を右へ移動する論理演算で、未処理の画素に上書きする場合だけ元の1行を保存します。単純コピーは従来の `memmove` で処理します。
+- 1024×768・32ビットの矩形を右に1画素ずらしてXORする例では、バッファの要求サイズが3,145,728バイトから4,096バイトになります。すでに確保済みの領域が解放されることや、プロセスの常駐メモリがその分減ることは意味しません。
+
+```sh
+python3 Patches/NP21W/test-npdisp.py /path/to/np21w-src-rev108-scanlines-v2.zip --sanitize
+```
+
+公式ソースをハッシュで照合し、元の矩形退避とパッチ後の処理を同じプログラムに組み込みます。M4 Maxで8・16・24・32ビット、転送元を使う12演算、全方向の重なり、幅の広い行など14,161例を比較し、行の余白も含めて一致しました。対象は転送関数です。Windowsホストの本体では、クリッピングやフレーム更新も含めた確認が必要です。
+
+ゲスト側で確認するには [Windows 2000用の試験ディスク](../../Docs/RS/windows2000-desktop.md#動作を確かめる) の `DRAW.BAT` を使います。PC-9800版SP4では、同一ビットマップ上の重なるXORで、比較用のメモリ描画も転送前の値から求めた結果と異なることがありました。この操作だけは元の画素を別に保存して判定し、`screen=0` が正解です。RSの結果は[測定記録](../../Docs/RS/windows2000-performance.md)に記載しています。
+
+## Cirrusの画素書き込みの判定をまとめる
+
+PC-9800版Windows 2000 SP4でXe10を使うと、ドライバがMMIOを有効にしたまま、制御レジスタから離れた画素にも32ビット単位で書き込みます。従来はバイトごとに同じモードと転送先を調べていました。[差分](rev108b7-cirrus-packed.patch)は、連続した通常の画素に収まる16・32ビット書き込みだけ、最初に一度判定します。メモリの境界、MMIO、プレーナ、色展開、BitBLTへのデータ転送、ビッグエンディアンでは元の処理を使います。5446用の特例と更新通知の呼び出し順も維持します。
+
+```sh
+python3 Patches/NP21W/test-packed.py /path/to/np21w-src-rev108-scanlines-v2.zip --timing
+```
+
+このリポジトリ内で `--np2kai` も付けると、[0118](../NP2kai/0118-perf-cirrus-packed.patch) の適用前後も調べます。各ソースにつき通常と `TARGET_WORDS_BIGENDIAN` の2通りでそれぞれ2,621,440例をASan・UBSan付きで比較しました。VRAMと更新フラグ、模擬したMMIO・BitBLTなどの呼び出し記録が全例で一致しました。ビッグエンディアンは条件コンパイルの試験です。
+
+| rev108β7の書き込み幅 | 位置 | 変更前 | 変更後 |
+| --- | --- | ---: | ---: |
+| 16ビット | 整列 | 57.381 ms | 26.135 ms |
+| 16ビット | 1バイトずらす | 57.212 ms | 26.196 ms |
+| 32ビット | 整列 | 55.296 ms | 13.853 ms |
+| 32ビット | 1バイトずらす | 57.279 ms | 13.834 ms |
+
+`--timing` はM4 Max・Clang `-O3` で関数だけを計測した例です。1行1,600バイトの画面で320×192画素・16ビット色の矩形を256回書き込み、前後の順序を交互に変えた10試行の中央値です。`cpu_physical_memory_set_dirty` は対象ソースと同じ空の関数です。各試行で4 MiB全体も比較しています。Windowsホストでのアプリ全体の速度は別途測定が必要です。

@@ -301,6 +301,18 @@ struct KeyMappingTests {
         ])
     }
 
+    @Test func virtualJoystickAxes() {
+        let axis = GamepadInput.axis
+        #expect(axis(0, false, false) == 32768)
+        #expect(axis(-0.5, false, false) == 16384)
+        #expect(axis(0.5, false, false) == 49151)
+        #expect(axis(-2, false, false) == 0)
+        #expect(axis(1, false, false) == 65535)
+        #expect(axis(0.2, true, false) == 0)
+        #expect(axis(-0.8, false, true) == 65535)
+        #expect(axis(.nan, false, false) == 32768)
+    }
+
     @Test func gamepadMapping() {
         let buttons = GamepadInput.buttons(up: true, down: true, left: true, right: false,
                                            a: true, b: false, x: false, y: true)

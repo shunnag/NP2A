@@ -1,0 +1,50 @@
+{
+  "clang": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "cores": 16,
+  "dependencies": {
+    "NP2kai": "5939e0c6d5985c4c08fc70f289a83290e5d3e6f7",
+    "NeiroKit": "9014a31f29ce8d090742151ad8fe4df3607acadc",
+    "ymfm-fix": "f20308e15af506bfc3f6f30e14484b330acee89b"
+  },
+  "host": "Apple M4 Max",
+  "inputs": {
+    "Linux98-Limiter.hdm": "f3ba8b6ea0f8f9235458435f4ed4d1f28d8df8d038fe3c29b0ce41ecb60894d4",
+    "Linux98-Median.hdm": "50bf50c7c28e728f6dea8cd63decdf3a7a5e3382b78c8d16908150b51cbbcae8",
+    "Linux98-PCM.hdm": "c587fdfd4dd690c1e1e6b86668b679e09e995b19a62e9bfcbb490a21b28babdc",
+    "dosbox-x": "6cf142ded25492da133fafed8c0677d9594106692195f022af3103921833ee40",
+    "fd1232-pc98.img": "9b4c68e2d6be6596e4f179a33c4932c82b853ee87c9181bf50a4bb697f791ba4",
+    "fd98_2hd.img": "4798d73fc51071e651b853ab30d5b9690db99c7964f546af4907d5f78af3ee38",
+    "fd98_hd_250m.hdi": "8d39154cc1db153d2b8e856994da2cec343a8c647dd9364ae0ba8d0fd20511cf",
+    "zlib-1.4.tar.gz": "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
+  },
+  "macOS": "27.4",
+  "modified": false,
+  "options": {
+    "dosbox_x": true,
+    "pcm": true,
+    "qemu": true,
+    "quick": false,
+    "rosetta": true,
+    "systems": true,
+    "vm": true,
+    "zlib": true
+  },
+  "results": {
+    "boost.txt": "727086b7fe4739ed3891596245f607b54767f11945a38c65a441d4b10d4e3f7d",
+    "core.txt": "bd06041a1b47db024c77e09dbb1049008d03e8dde79a6d43da2a2887ee079424",
+    "hvf.txt": "5ea72fd672f91d07aa3a697783f09e3ef71ae6fbcd60640573eb9c3dd379df06",
+    "loops.txt": "0bcf59c53b93389af3baf0c0aaf9010db1f16b92ba4d5a10daa4dc4f9279ef86",
+    "pcm-fir.txt": "a1d6acbe213e2a8bb84981e9828d94f905f4f806d0eec6725e3dc2679f109875",
+    "pcm-limiter.txt": "1a719ab807b7f42c84d50fb315a788a328c81940e6b88715d88ba3628c45b1db",
+    "pcm-median.txt": "31061947fd994aa63f00ab4f42182adecd3ba7d65396798d89c41d6627d34148",
+    "smp.txt": "301a016cb404c3c7fc646513a24817a94d38d031274011d0effb1ee7e741848c",
+    "systems.txt": "7468c6aeb1275e9cc84de2aaf84ab80b4e2a260b93a4cfcc5a283cef13a3b6c0",
+    "video.txt": "8368b4b1ec382382c5c46ce33574484b84854c9eeaa80de9c57dddc7d057fc8b",
+    "zlib-kernel.txt": "bf92cb28be8ed15243af5fadafec08002de3e6fc00d9ad0d5cf2a9b37aa76653",
+    "zlib-super.txt": "e197007fbad14e85df9775b63eb8cb691931a63a6d5a2a5ffc0b6f51c92e8743",
+    "zlib-user.txt": "249daabe8b9cb01e4ff4b77118f1a7b92324b5bafef2e85f381c85f65b2df676",
+    "zlib.txt": "3c0b34c68be989fac2cebf7746cfb634fb18eb2d026e10d2b4cc556746c5d5f4"
+  },
+  "revision": "89a7fd3055ab5735657d133ff909c82f3bb70fa7",
+  "swift": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+}

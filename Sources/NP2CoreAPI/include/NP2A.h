@@ -124,6 +124,13 @@
  *   with a SoundFont (CMMPU98, CMSMPUA, CMSMPUB): programs, controllers
  *   and the keys sounding. Builds without it load such files and ignore the
  *   sections; files without them load as before.
+ *
+ * NP2A-RS experimental interfaces
+ *
+ *   Version 5 adds the host backend selector and status. Version 6
+ *   includes SMP execution telemetry. Version 7 adds the optional
+ *   adaptive mode and extends status. Recompile clients together with
+ *   both cores. PC-9801 and non-RS builds expose no NP2A_FEATURE_RS.
  * ---------------------------------------------------------------------------
  */
 
@@ -163,7 +170,7 @@ extern "C" {
 #endif
 
 /** Version of this interface. Bumped on incompatible changes. */
-#define NP2A_API_VERSION 4
+#define NP2A_API_VERSION 8
 
 /** Result codes. Zero is success; all errors are negative. */
 typedef enum np2a_result {
@@ -172,7 +179,8 @@ typedef enum np2a_result {
 	NP2A_ERROR_STATE = -2,			/**< not initialised / already initialised */
 	NP2A_ERROR_IO = -3,			/**< a file could not be read or written */
 	NP2A_ERROR_FAILED = -4,			/**< the core reported a failure */
-	NP2A_ERROR_FMGEN_REQUIRED = -5		/**< the saved state requires fmgen */
+	NP2A_ERROR_FMGEN_REQUIRED = -5,		/**< the saved state requires fmgen */
+	NP2A_ERROR_SHARED_FOLDER_BUSY = -6	/**< Windows has an open host file */
 } np2a_result;
 
 /* ---- configuration ------------------------------------------------------ */
@@ -260,7 +268,9 @@ typedef enum np2a_feature {
 	/** MIDI output through NeiroKit's SoundFont synthesizer. Builds with
 	    NP2A_MIDI=0 leave it out: every MIDI port then has no device, as a
 	    MIDI board with no SoundFont chosen. */
-	NP2A_FEATURE_MIDI = 3
+	NP2A_FEATURE_MIDI = 3,
+	/** RS execution is a PC-9821 build choice, independent of CPUID. */
+	NP2A_FEATURE_RS = 4
 } np2a_feature;
 
 /** Whether this build includes a feature. Callable at any time. */
@@ -1079,6 +1089,64 @@ NP2A_API np2a_result np2a_initialize_with_soundfont(const np2a_config *config, c
     without MIDI output. Static storage, any thread. */
 NP2A_API const char *np2a_neirokit_version(void);
 
+/** RS on the PC-9821. Select a backend between frames on the CPU thread.
+    Selection preserves registers, time, RAM and peripherals. The active
+    paths can differ from the request on a host without JIT, HVF or TSO. */
+typedef enum np2a_rs_backend {
+	NP2A_RS_AUTOMATIC = 0,
+	NP2A_RS_PORTABLE = 1,
+	NP2A_RS_VM_TSO = 2,
+	NP2A_RS_VM_ARM = 3,
+	/** Adaptive CPU boost. Alters guest instruction timing for the RS model. */
+	NP2A_RS_TURBO = 4
+} np2a_rs_backend;
+
+typedef struct np2a_rs_status {
+	np2a_rs_backend requested;
+	bool jit, vm, tso;
+	bool apic_present;	/**< APIC board fitted at reset or restored from a state. */
+	/** Cumulative since machine creation, including across switches. */
+	uint64_t decoded, scalar, assists, boundary, compiled;
+	uint64_t runs, iterations, memory_runs, rejected, virtual_runs, virtual_errors, virtual_memory_runs;
+	/** Multiprocessor counters since reset. See rs_processors below. */
+	uint32_t requested_cpus, processors, online_mask;
+	uint64_t starts, slices, ipis;
+	/** Host execution since machine creation. Parallel counts attempts
+	    including retries. Batches and jobs count committed work only.
+	    User counts include only fully paged ring 3 batches. Peak is
+	    sampled overlap of worker intervals with NP2A_RS_STATS set. */
+	uint64_t batches, parallel, jobs, conflicts, user_batches, user_parallel;
+	uint32_t peak;
+	/** Target ratio on eligible paths at the next frame (zero if inactive).
+	    Cumulative extra work and limited frames since reset or selection. */
+	uint32_t boost;
+	uint64_t boost_saved, boost_limited;
+	/** NPCLIP endpoint. No text is included. A zero session means the
+	    device is off. A zero limit means the driver is not ready. */
+	uint32_t text_session, text_limit, text_pending, text_received, text_bytes;
+} np2a_rs_status;
+
+/** Both return NP2A_ERROR_STATE for an inactive or non-RS core. */
+NP2A_API np2a_result np2a_rs_select(np2a_rs_backend mode);
+NP2A_API np2a_result np2a_rs_get_status(np2a_rs_status *out);
+
+/** Request 1, 2, 4 or 8 processors at next reset. Multiple processors
+ * require the RS (IA-32) preset and simulated BIOS. Check processors
+ * after reset and online_mask after the guest has started the APs.
+ * Processor zero, the bootstrap processor, is always online. */
+NP2A_API np2a_result np2a_rs_processors(uint32_t count);
+
+/** Explicit NPCLIP transfers on the emulation thread. UTF-16LE byte
+    counts exclude NUL. Use the identifiers from the latest rs_status.
+    Receiving consumes one complete update. Neither touches macOS. */
+NP2A_API bool np2a_rs_text_send(uint32_t session, const uint8_t *text, uint32_t bytes);
+NP2A_API bool np2a_rs_text_receive(uint32_t session, uint32_t generation, uint8_t *text, uint32_t bytes);
+
+/** Like joystick_set, with one matching sample for the optional NPJOY
+ *  adapter. Axes are left/top 0, right/bottom 65535, center 32768.
+ *  face holds A, B, X, Y in bits 0...3 before sound-board remapping. */
+NP2A_API void np2a_joystick_sample(bool connected, uint32_t buttons, uint16_t x, uint16_t y, uint8_t face);
+
 /**
  * [any thread] Optional NP21/W seamless mouse. Coordinates span 0...65535
  * from the top left of the guest image. Set available to false on capture,
@@ -1087,6 +1155,12 @@ NP2A_API const char *np2a_neirokit_version(void);
 NP2A_API void np2a_mouse_position(bool available, uint16_t x, uint16_t y);
 /** [any thread] The guest has read an available position since entry. */
 NP2A_API bool np2a_mouse_position_used(void);
+
+/**
+ * [core thread] Authorise the selected read-only NT share for this session.
+ * NULL revokes access. An INI path or a saved state cannot grant access.
+ */
+NP2A_API bool np2a_rs_share_folder(const char *folder);
 
 /**
  * [core thread] During silent fast forward, continue running the chips and

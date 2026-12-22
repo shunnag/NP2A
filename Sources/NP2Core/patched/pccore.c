@@ -13,6 +13,12 @@
 #include <sysmng.h>
 #include <timemng.h>
 #include <cpucore.h>
+#if defined(NP2A_RS)
+#include <rs_mp.h>
+#include <rs_display.h>
+#include <rs_storage.h>
+#include <ntshare.h>
+#endif
 #include <pccore.h>
 #include <io/iocore.h>
 #include <io/gdc_sub.h>
@@ -1388,6 +1394,14 @@ void pccore_reset(void) {
   pal_change(1);
 
   bios_initialize();
+#if defined(NP2A_RS)
+  rs_mp_reset();
+  rs_nd2_reset();
+  rs_stor_reset();
+  rs_stor_bind();
+  rs_nt_reset();
+  rs_nt_bind();
+#endif
 
   CS_BASE = 0xf0000;
   CPU_CS = 0xf000;
@@ -1906,9 +1920,18 @@ void pccore_exec(BOOL draw) {
 #if defined(TRACE)
     resetcnt++;
 #endif
+#if defined(NP2A_RS)
+    if (rs_apic_active) rs_mp_limit();
+#endif
 #if defined(USE_TSC)
     baseclk = pccore_tsc_clocks(CPU_BASECLOCK);
     CPU_MSR_TSC += baseclk;
+#if defined(NP2A_RS)
+    rs_tsc_credit = baseclk;
+#endif
+#endif
+#if defined(NP2A_RS)
+    if (!rs_apic_active || rs_mp_pic())
 #endif
     pic_irq();
 #if defined(SUPPORT_IA32_HAXM)
@@ -1966,6 +1989,9 @@ void pccore_exec(BOOL draw) {
       /* CPU_SHUT cleared the MSR. Restore this slice's outstanding credit. */
       CPU_MSR_TSC = baseclk;
 #endif
+#if defined(NP2A_RS)
+      rs_mp_shutdown_reset();
+#endif
     }
 #if defined(SUPPORT_IA32_HAXM)
     if (np2hax.enable) {
@@ -1987,8 +2013,14 @@ void pccore_exec(BOOL draw) {
       }
 #endif
     }
+#if defined(NP2A_RS)
+    if (rs_apic_active) rs_mp_advance();
+#endif
 #if defined(USE_TSC)
     CPU_MSR_TSC = CPU_MSR_TSC - baseclk + pccore_tsc_clocks(CPU_BASECLOCK);
+#if defined(NP2A_RS)
+    rs_tsc_credit = 0;
+#endif
 #endif
 #if defined(SUPPORT_HRTIMER)
     upd4990_hrtimer_count();

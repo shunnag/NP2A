@@ -29,6 +29,20 @@
 #include <pccore.h>
 #include <np2.h>
 #include <ini.h>
+#if defined(NP2A_RS)
+#include <rs_mp.h>
+#include <rs_display.h>
+#include <rs_storage.h>
+#include <clip.h>
+#include <npjoy.h>
+static const UINT32 s_rs_cpus[] = {1, 2, 4, 8};
+static UINT32 s_default_rs_cpus = 1;
+static UINT8 s_default_rs_apic;
+static UINT8 s_default_rs_nd2;
+static UINT8 s_default_rs_stor;
+static UINT8 s_default_rs_clip;
+static UINT8 s_default_rs_joy;
+#endif
 
 #if !defined(SUPPORT_SCSI) || \
 	!defined(SUPPORT_WAB) || !defined(SUPPORT_CL_GD5430) || \
@@ -47,7 +61,7 @@
 /* One section per machine type, as upstream's ports keep the two
    configurations apart (windows/ini.cpp: [NekoProject21], [NekoProjectII]):
    their defaults and ranges differ (ExMemory, SYSIOMSK), and the PC-9801
-   core lacks 18 of the PC-9821 core's keys. [NP2A] keeps the name and
+   core lacks several PC-9821 keys. [NP2A] keeps the name and
    format it had before the PC-9801 core existed. */
 #if defined(CPUCORE_IA32)
 #define NP2A_INI_SECTION	"NP2A"
@@ -119,6 +133,15 @@ static const INITBL s_items[] = {
 	STR("pc_model", np2cfg.model, RESET, FLAGS(INIMETA_MODEL)),
 	U32("clk_base", INITYPE_UINT32, np2cfg.baseclock, 0, RESET, CHOICES(s_baseclocks)),
 	U32("clk_mult", INITYPE_UINT32, np2cfg.multiple, 0, RESET, RANGE(1, 2048)),
+#if defined(NP2A_RS)
+	U32("rs_cpus", INITYPE_UINT32, rs_mp_requested, 0, RESET, CHOICES(s_rs_cpus)),
+	U8("rs_apic", INITYPE_BOOL, rs_apic_requested, 0, RESET),
+	U8("rs_nd2", INITYPE_BOOL, rs_nd2_requested, 0, RESET),
+	U8("USENP2ST", INITYPE_BOOL, rs_stor_requested, 0, RESET),
+	U8("rs_clip", INITYPE_BOOL, rs_clip_requested, 0, RESET),
+	U8("rs_joy", INITYPE_BOOL, rs_joy_requested, 0, RESET),
+	U8("usehdrvn", INITYPE_BOOL, np2cfg.hdrvntenable, 0, RESET),
+#endif
 	ARGH8("DIPswtch", np2cfg.dipsw, RESET, HOOK(DIPSW), FLAGS(GUEST)),
 	ARGH8("MEMswtch", np2cfg.memsw, RESET, HOOK(MEMSW), FLAGS(GUEST)),
 #if defined(SUPPORT_LARGE_MEMORY)
@@ -1247,6 +1270,9 @@ static BOOL s_defaults_taken;
 static void apply_and_snapshot_defaults(void)
 {
 	pccore_setdefault();
+#if defined(NP2A_RS)
+	np2cfg.hdrvntenable = 0;
+#endif
 #if defined(NP2A_MIDI)
 	np2cfg.vol_midi = NP2A_MIDI_VOLUME_DEFAULT;
 #endif
@@ -1259,6 +1285,14 @@ void np2a_ini_setdefault(void)
 {
 	pthread_mutex_lock(&s_defaults_lock);
 	apply_and_snapshot_defaults();
+#if defined(NP2A_RS)
+	rs_mp_requested = s_default_rs_cpus;
+	rs_apic_requested = s_default_rs_apic;
+	rs_nd2_requested = s_default_rs_nd2;
+	rs_stor_requested = s_default_rs_stor;
+	rs_clip_requested = s_default_rs_clip;
+	rs_joy_requested = s_default_rs_joy;
+#endif
 	pthread_mutex_unlock(&s_defaults_lock);
 }
 
@@ -1283,6 +1317,32 @@ static BRESULT default_item(const INITBL *p, INITBL *out)
 
 	take_defaults();
 	*out = *p;
+#if defined(NP2A_RS)
+	if (p->value == (void *)&rs_mp_requested) {
+		out->value = &s_default_rs_cpus;
+		return SUCCESS;
+	}
+	if (p->value == (void *)&rs_apic_requested) {
+		out->value = &s_default_rs_apic;
+		return SUCCESS;
+	}
+	if (p->value == (void *)&rs_nd2_requested) {
+		out->value = &s_default_rs_nd2;
+		return SUCCESS;
+	}
+	if (p->value == (void *)&rs_clip_requested) {
+		out->value = &s_default_rs_clip;
+		return SUCCESS;
+	}
+	if (p->value == (void *)&rs_joy_requested) {
+		out->value = &s_default_rs_joy;
+		return SUCCESS;
+	}
+	if (p->value == (void *)&rs_stor_requested) {
+		out->value = &s_default_rs_stor;
+		return SUCCESS;
+	}
+#endif
 	if (p->value == (void *)&np2a_sample_rate_setting) {
 		out->value = &s_default_rate;
 		return SUCCESS;

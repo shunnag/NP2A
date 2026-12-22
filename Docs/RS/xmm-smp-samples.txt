@@ -1,0 +1,27 @@
+NP2A-RS e6cc047edac7360e2258997bc4f8ac3d0279aabe
+Apple M4 Max (16 cores), macOS 27.4, Xcode 27.3, 2026-12-21
+Scripts/benchmark-rs-smp --case fp-stream --groups 32 --fixed --repeat 6 --show-samples
+
+auto  8 fixed jobs, 32 × 65536 iterations per job, multiplier 8
+case      CPUs scheduler    frames   median_ms   Miter/s  vs_serial   vs_1cpu      slices
+fp-stream    1 serial         1494      52.047    322.34     1.000x    1.000x           0
+  ms: 51.346 52.194 52.090 51.692 52.631 52.005
+  RS: runs=223720 iterations=19602416 scalar=18218 assist=35386 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=0 graph_jobs=0 graph_parallel=0 peak=0
+fp-stream    2 serial          747     296.637     56.56     1.000x    0.175x      258290
+  ms: 296.088 296.144 296.042 298.683 298.841 297.130
+  RS: runs=1125432 iterations=19675352 scalar=218241 assist=2404101 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=137159 graph_jobs=0 graph_parallel=0 peak=0
+fp-stream    2 auto            747     132.102    127.00     2.246x    0.394x       75470
+  ms: 131.472 132.092 132.112 132.607 132.125 131.142
+  RS: runs=451973 iterations=19624921 scalar=87429 assist=790603 batches=32543 parallel=0 jobs=65086 stream_jobs=65086 region_blocks=32659 graph_jobs=0 graph_parallel=0 peak=0
+fp-stream    4 serial          373     295.023     56.87     1.000x    0.176x      390447
+  ms: 294.322 294.810 294.049 296.361 295.235 295.445
+  RS: runs=1134507 iterations=19809293 scalar=222780 assist=2439735 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=140271 graph_jobs=0 graph_parallel=0 peak=0
+fp-stream    4 auto            373     136.462    122.94     2.162x    0.381x      120333
+  ms: 137.615 136.727 136.197 138.446 135.578 135.505
+  RS: runs=474575 iterations=19758562 scalar=100965 assist=856482 batches=16230 parallel=1 jobs=64920 stream_jobs=64920 region_blocks=39370 graph_jobs=0 graph_parallel=0 peak=2
+fp-stream    8 serial          187     292.026     57.45     1.000x    0.178x      462678
+  ms: 293.238 291.604 295.874 292.447 290.968 290.426
+  RS: runs=1150855 iterations=20076825 scalar=225018 assist=2462942 batches=0 parallel=0 jobs=0 stream_jobs=0 region_blocks=141612 graph_jobs=0 graph_parallel=0 peak=0
+fp-stream    8 auto            187     136.463    122.94     2.140x    0.381x      144037
+  ms: 138.090 139.705 136.475 136.452 136.002 135.554
+  RS: runs=485150 iterations=20026442 scalar=105486 assist=877641 batches=8199 parallel=1 jobs=65592 stream_jobs=65592 region_blocks=41721 graph_jobs=0 graph_parallel=0 peak=2

@@ -34,23 +34,23 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
         let keys: [String] = switch self {
         case .general: ["fontfile"]
         case .machine:
-            ["pc_model", "clk_base", "clk_mult", "ExMemory", "FPU_TYPE", "SYSIOMSK",
+            ["pc_model", "clk_base", "clk_mult", "rs_cpus", "rs_apic", "ExMemory", "FPU_TYPE", "SYSIOMSK",
              "ITF_WORK", "memckspd", "calendar", "CAL_VOFS", "USE98PCI", "PCI_PCMC", "P_BIOS32"]
                 + Self.cpuPresetKeys
         case .display:
             ["skipline", "skplight", "LCD_MODE", "DispSync", "Real_Pal", "uPD72020", "USEPEGCP", "GDCWOVRG",
-             "VRAMwait", "RPal_tim", "USE_CLGD", "CLGDTYPE", "CLGDFCUR", "WAB_ANSW"]
+             "VRAMwait", "RPal_tim", "USE_CLGD", "CLGDTYPE", "CLGDFCUR", "WAB_ANSW", "rs_nd2"]
         case .sound:
             ["SNDboard", "USEFMGEN", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "volume_V",
              "DAVOLUME", "Seek_Snd", "Seek_Vol", "BEEP_vol", "NBEEPOFS", "SampleHz", "Latencys"]
                 + BoardSection.allCases.flatMap(\.keys)
-        case .drives: DiskSlot.ideTypeKeys + ["IDE_BIOS", "AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC", "USE144FD"]
-        case .input: ["KEY_MODE", "XSHIFT", "MS_RAPID", "SLOWMOUS", "btn_MODE", "btnRAPID", "GAMEPORT", "ANLG_JOY"]
+        case .drives: DiskSlot.ideTypeKeys + ["IDE_BIOS", "AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC", "USE144FD", "USENP2ST"]
+        case .input: ["KEY_MODE", "XSHIFT", "MS_RAPID", "SLOWMOUS", "btn_MODE", "btnRAPID", "GAMEPORT", "ANLG_JOY", "rs_clip", "rs_joy"]
         case .devices:
             // mpu98mod before sf2_file: the self-test changes the first
             // setting of a pane that applies at once.
             Self.midiBoardKeys + ["mpu98mod", "smpuAmod", "smpuBmod", "sf2_file",
-                                  "pc9861_e", "pc9861_s", "use_hdrv", "hdrvroot", "hdrv_acc"]
+                                  "pc9861_e", "pc9861_s", "use_hdrv", "hdrvroot", "hdrv_acc", "usehdrvn"]
         case .advanced: Self.advancedKeys
         }
         return keys.filter { CoreCatalog.sharedInfo($0) != nil }

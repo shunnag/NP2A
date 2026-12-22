@@ -50,7 +50,7 @@ public enum SettingsFile {
     }
 
     /// The keys of the shared folder (Hostdrv).
-    public static let sharedFolderKeys: Set<String> = ["use_hdrv", "hdrvroot", "hdrv_acc"]
+    public static let sharedFolderKeys: Set<String> = ["use_hdrv", "hdrvroot", "hdrv_acc", "usehdrvn"]
 
     /// Keys of NP2kai for Windows that NP2A keeps as preferences.
     public static let preferenceKeys = ["Joy1_btn", "Joy1POVC", "e_resume"]

@@ -1,0 +1,87 @@
+4,194,304 iterations + 65,536 warm-up. 8x within NP2A.
+integer  OK c3d5eda0   SHA-256 014248ad97cec9504b0de7e87062a349491001ae62e45471424ac261f619cc16
+ram      OK 7b4ab6ea   SHA-256 bf1a78be18b131dd9c2a6ed98f5a1d36ea5ddc29a6acf09e863a01624e30f372
+branch   OK 2bc74121   SHA-256 29538ac98f42097778c99324309dbc48817cfea5313b4cf312bc0bfcccc207c6
+pixels   OK 2cecdb2e   SHA-256 97e7a531e2f43cd2a79c54861e99ccf99e9af276d6d3287d7f54824d3a5d63b3
+shuffle  OK 51bbece2   SHA-256 371e89f585ce00765801d38b566af1c3cd5012d898b70a6dd1cb1f6709df9cf1
+floating OK 4e734613   SHA-256 499bada9e866557a915881e077097ad35dae0dc1600770053b766fadddf29f15
+dot      OK 07a4fd18   SHA-256 353267e039b222c80cb8e58809250510f80c402b50c1ab1e67e1a13b90a9ba5e
+FP profile (floating, dot): Intel Core i Gen 1 on NP2A, RS (IA-32) on RS. Other cases: Core i Gen 1.
+work      backend    frames  median_ms  M iter/s   vs NP2A
+integer   np2a          530    225.422      18.61     1.000x
+  ms: 222.745 221.324 222.468 230.062 228.871 225.422 227.841
+integer   auto          530      8.298     505.43    27.164x
+  ms: 8.298 8.213 8.426 7.987 8.535 8.635 8.296
+  RS: runs=18375 iterations=6944795 scalar=27199 assist=483 vm_runs=0 vm_ram=0
+integer   hvf           530     18.087     231.89    12.463x
+  ms: 19.736 17.787 17.601 19.580 18.546 18.087 17.813
+  RS: runs=22822 iterations=6944795 scalar=27199 assist=483 vm_runs=7542 vm_ram=4796
+integer   tso           530     18.011     232.87    12.516x
+  ms: 18.011 16.500 18.708 17.195 18.611 19.869 17.407
+  RS: runs=22822 iterations=6944795 scalar=27199 assist=483 vm_runs=7542 vm_ram=4796
+ram       np2a          939    315.060      13.31     1.000x
+  ms: 312.891 315.045 321.191 320.170 313.161 315.060 315.271
+ram       auto          939      8.508     493.01    37.033x
+  ms: 8.559 8.287 8.508 8.728 8.458 8.536 8.229
+  RS: runs=22810 iterations=6945084 scalar=39368 assist=483 vm_runs=0 vm_ram=0
+ram       hvf           939     25.777     162.71    12.222x
+  ms: 24.911 26.283 26.023 24.286 25.777 26.927 25.391
+  RS: runs=27257 iterations=6945084 scalar=39368 assist=483 vm_runs=9612 vm_ram=9576
+ram       tso           939     26.031     161.13    12.103x
+  ms: 26.070 24.831 25.236 27.005 26.031 25.882 28.545
+  RS: runs=27257 iterations=6945084 scalar=39368 assist=483 vm_runs=9612 vm_ram=9576
+branch    np2a          680    206.368      20.32     1.000x
+  ms: 206.368 207.293 204.616 205.034 208.878 207.287 206.305
+branch    auto          680      6.208     675.61    33.241x
+  ms: 6.252 6.208 6.299 6.160 6.220 6.186 6.207
+  RS: runs=19858 iterations=6944695 scalar=28817 assist=483 vm_runs=0 vm_ram=0
+branch    hvf           680     18.514     226.55    11.147x
+  ms: 18.033 18.200 18.514 18.874 18.839 18.061 18.532
+  RS: runs=24305 iterations=6944695 scalar=28817 assist=483 vm_runs=8301 vm_ram=4796
+branch    tso           680     18.716     224.10    11.026x
+  ms: 18.268 19.510 18.716 18.641 19.126 18.047 19.160
+  RS: runs=24305 iterations=6944695 scalar=28817 assist=483 vm_runs=8301 vm_ram=4796
+pixels    np2a          252    422.803       9.92     1.000x
+  ms: 413.131 427.058 425.288 420.865 426.518 416.627 422.803
+pixels    auto          252      8.123     516.38    52.053x
+  ms: 8.309 8.078 8.123 8.011 7.577 8.211 8.265
+  RS: runs=15505 iterations=6944656 scalar=18972 assist=486 vm_runs=0 vm_ram=0
+pixels    hvf           252      7.839     535.03    53.933x
+  ms: 7.998 7.758 7.898 7.839 7.684 7.907 7.468
+  RS: runs=19952 iterations=6944656 scalar=18972 assist=486 vm_runs=4833 vm_ram=4797
+pixels    tso           252      8.113     517.00    52.116x
+  ms: 8.044 8.113 8.242 7.928 8.007 8.232 8.342
+  RS: runs=19952 iterations=6944656 scalar=18972 assist=486 vm_runs=4833 vm_ram=4797
+shuffle   np2a          325    569.420       7.37     1.000x
+  ms: 573.478 572.008 568.586 563.618 567.909 577.520 569.420
+shuffle   auto          325     12.017     349.02    47.383x
+  ms: 12.017 12.834 11.912 11.765 12.575 12.543 11.770
+  RS: runs=16203 iterations=6944624 scalar=22542 assist=486 vm_runs=0 vm_ram=0
+shuffle   hvf           325     12.002     349.48    47.445x
+  ms: 12.536 11.476 12.002 13.201 11.877 11.691 12.769
+  RS: runs=20650 iterations=6944624 scalar=22542 assist=486 vm_runs=4833 vm_ram=4797
+shuffle   tso           325     12.267     341.90    46.417x
+  ms: 12.267 12.793 12.747 11.690 11.687 12.716 11.943
+  RS: runs=20650 iterations=6944624 scalar=22542 assist=486 vm_runs=4833 vm_ram=4797
+floating  np2a          349    396.314      10.58     1.000x
+  ms: 395.335 396.314 398.927 400.599 402.610 394.769 389.179
+floating  auto          349     23.723     176.81    16.706x
+  ms: 23.260 23.306 23.742 23.723 23.000 23.841 24.116
+  RS: runs=16592 iterations=6944785 scalar=16281 assist=6954 vm_runs=0 vm_ram=0 afp_jit=2731
+floating  hvf           349     22.488     186.52    17.624x
+  ms: 24.048 21.781 22.491 21.929 21.844 22.488 23.006
+  RS: runs=21039 iterations=6944785 scalar=16281 assist=6954 vm_runs=4833 vm_ram=4797 afp_jit=2731
+floating  tso           349     22.995     182.40    17.235x
+  ms: 21.820 23.682 21.955 23.082 22.268 24.457 22.995
+  RS: runs=21039 iterations=6944785 scalar=16281 assist=6954 vm_runs=4833 vm_ram=4797 afp_jit=2731
+dot       np2a          325    416.663      10.07     1.000x
+  ms: 416.663 416.229 417.761 415.684 420.567 424.689 416.177
+dot       auto          325     19.403     216.17    21.474x
+  ms: 19.462 19.005 20.449 19.066 20.773 19.403 18.601
+  RS: runs=16373 iterations=6944789 scalar=16723 assist=5806 vm_runs=0 vm_ram=0 afp_jit=2308
+dot       hvf           325     20.253     207.09    20.573x
+  ms: 20.629 20.866 19.566 20.625 18.940 18.959 20.253
+  RS: runs=20820 iterations=6944789 scalar=16723 assist=5806 vm_runs=4833 vm_ram=4797 afp_jit=2308
+dot       tso           325     19.091     219.70    21.825x
+  ms: 19.654 18.726 20.771 19.091 20.513 18.667 19.084
+  RS: runs=20820 iterations=6944789 scalar=16723 assist=5806 vm_runs=4833 vm_ram=4797 afp_jit=2308

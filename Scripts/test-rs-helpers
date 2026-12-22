@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Observe RS instruction-table calls on test media, in temporary source copies only.
+Without arguments, build CPU Lab. Optionally add the Linux/98 and xv6 images.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import csv
+import hashlib
+import io
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+DISKS = ("CPU-Lab", "Linux98", "xv6", "Linux98-PCM", "Linux98-Limiter", "Linux98-Median")
+L = runpy.run_path(str(ROOT / "Scripts/test-rs-lab"))
+S, B = L["S"], L["B"]
+LINUX = runpy.run_path(str(ROOT / "Scripts/test-rs-linux98"))
+XV = runpy.run_path(str(ROOT / "Scripts/test-rs-xv6"))
+require = S["require"]
+
+
+def compile_probe(folder):
+    manifest = B["prepare_project"](folder, False, rs=True)
+    src = folder / "Sources/NP2Core/rs"
+    header = "unsigned long long tally_op, tally_services, tally_first, tally_second, tally_group, tally_split, tally_x87;"
+
+    def edit(name, *edits):
+        path = (src / name).resolve()
+        require(path.is_relative_to(folder.resolve()), "Refusing to edit a non-private file")
+        text = path.read_text()
+        for old, new, n in edits:
+            require(text.count(old) == n, "Revisit probe: " + name + " " + old)
+            text = text.replace(old, new)
+        path.write_text(("" if name == "native.c" else "extern ") + header + "\n" + text)
+
+    # Count scalar attempts before executing an operation, including ones that
+    # fault. A boundary fetch enters service directly. A native cache hit may
+    # run many operations, so no total is claimed for modes with the JIT.
+    edit("engine.c", ("        uint32_t prev = run.pc;", "        ++tally_op;\n        uint32_t prev = run.pc;", 1))
+    edit("x87.c", ("rs_runtime.scalar += runs * count - branch.skipped;",
+                   "tally_x87 += (unsigned long long)runs * count - branch.skipped;\n    rs_runtime.scalar += runs * count - branch.skipped;", 1))
+    edit("assist.c",
+         ("static RSShadow service(const RSOp *op, bool step)\n{",
+          "static RSShadow service(const RSOp *op, bool step)\n{\n    ++tally_services;", 1),
+         ("return service(&op, step);", "++tally_split;\n        return service(&op, step);", 1),
+         ("insttable_1byte[CPU_INST_OP32][b]();", "++tally_first; insttable_1byte[CPU_INST_OP32][b]();", 2))
+    edit("extended.c",
+         ("insttable_G7[group](m);", "++tally_group; insttable_G7[group](m);", 1),
+         ("fn();", "++tally_second; fn();", 3))
+    # No 386-only paths are reachable under the RS (IA-32) profile.
+    edit("native.c", ("RSRuntime s = rs_runtime;", r'''RSRuntime s = rs_runtime;
+        fprintf(stderr, "route_op=%llu route_services=%llu route_first=%llu route_second=%llu "
+                "route_group=%llu route_split=%llu route_float=%llu\n", tally_op, tally_services,
+                tally_first, tally_second, tally_group, tally_split, tally_x87);''', 1))
+    return B["build_probe"](folder, manifest)
+
+
+def evaluate(t, clean, probe, name, cpus, image, expected):
+    disk = t / (name + ".hdm")
+    disk.write_bytes(image)
+    kind, mult, limit = {"CPU-Lab": ("physical", 8, 875), "xv6": ("xv6", 8, 1690)}.get(name, ("linux98", 16, 2725))
+    print(name, cpus, "CPU(s)", hashlib.sha256(image).hexdigest(), flush=True)
+    row = [name, cpus]
+    base = None
+    for mode in ("portable", "auto"):
+        for exe in (clean, probe):
+            trace, ram, stats = S["boot"](exe, t, mode, cpus, disk, limit, mult,
+                                          action=kind, scheduler="auto")
+            frames = len(trace) - 1
+            require(stats["online"] == (1 << cpus) - 1, "some CPUs did not start")
+            if kind == "physical":
+                L["check"](ram, stats, cpus, expected)
+            elif kind == "linux98":
+                pcm = {"Linux98-Limiter": "limiter", "Linux98-Median": "median", "Linux98-PCM": "fir"}.get(name, False)
+                LINUX["check"](ram, stats, cpus, frames, mode, "auto", pcm=pcm)
+            else:
+                XV["check"](ram, stats, cpus, mode, frames, 8, "auto", False)
+            require(disk.read_bytes() == image, "modified test image")
+            if base is None:
+                base = trace, ram
+                row.append(frames)
+            require((trace, ram) == base, "different frame or final memory after adding counters or changing modes")
+            if exe == clean:
+                require("route_op" not in stats, "counters leaked into clean build")
+                continue
+
+            def get(key):
+                return stats["route_" + key]
+
+            entries = get("op") + get("split") + get("float")
+            table = get("first") + get("second") + get("group")
+            require(0 < table <= get("services") <= entries, "inconsistent table calls")
+            require(get("services") == stats["assist"] + get("split"), "service count mismatch")
+            # REP, grouped polls and fault restarts are counted as they
+            # reach the dispatcher, not as a count of retired instructions.
+            if mode == "portable":
+                require(not stats["jit"] and not stats["runs"], "unwanted compiled code")
+                require(entries >= stats["scalar"] + get("services"), "undercounting")
+                row.extend([entries, get("services"), get("first"), get("second"), get("group"),
+                            table, f"{100*table/entries:.5f}"])
+            else:
+                require(stats["jit"] and stats["runs"], "missing compiled code")
+                row.extend([table, stats["runs"]])
+    print("trace and memory OK", *row, flush=True)
+    return row
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--disk-dir", type=Path, help="where to read prebuilt .hdm test images")
+    parser.add_argument("--guest", action="append", choices=DISKS,
+                        help="repeatable, default CPU-Lab only, or all six with --disk-dir")
+    parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), action="append")
+    parser.add_argument("--table", type=Path, help="also write a new TSV file")
+    args = parser.parse_args()
+    guests = args.guest or (DISKS if args.disk_dir else ("CPU-Lab",))
+    counts = args.cpus or (1, 2, 4, 8)
+    if len(set(guests)) != len(guests) or len(set(counts)) != len(counts):
+        parser.error("use distinct guests and CPU counts")
+    if args.table and (args.table.exists() or not args.table.parent.is_dir()):
+        parser.error("--table needs a new file in an existing directory")
+    for guest in guests:
+        if guest != "CPU-Lab":
+            if not args.disk_dir or not (args.disk_dir / (guest + ".hdm")).is_file():
+                parser.error(f"provide --disk-dir containing {guest}.hdm")
+    for name in list(os.environ):
+        if name.startswith(("NP2A_RS_", "NP2A_TEST_")):
+            del os.environ[name]
+    os.environ.update(NP2A_FMGEN="0", NP2A_MIDI="1", NP2A_SB16="1")
+    subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-route-") as td:
+        t = Path(td).resolve()
+        lab, expected = L["build"](t)
+        print("Compiling counters in a private copy", flush=True)
+        probe = compile_probe(t / "probe")
+        print("Compiling unmodified engine in a second copy", flush=True)
+        clean = B["build"](t / "clean", False, False, rs=True)
+        records = []
+        for name in guests:
+            image = lab if name == "CPU-Lab" else (args.disk_dir / (name + ".hdm")).read_bytes()
+            require(len(image) == 1232 * 1024, "expected a 1232 KiB test disk")
+            for cpus in counts:
+                records.append(evaluate(t, clean, probe, name, cpus, image, expected))
+        text = io.StringIO()
+        writer = csv.writer(text, lineterminator="\n", delimiter="\t")
+        writer.writerow(("disk cpus frames portable_dispatch portable_service primary extended group7 "
+                         "portable_table percent auto_table auto_jit_runs").split())
+        writer.writerows(records)
+        if args.table:
+            with args.table.open("x") as dst:
+                dst.write(text.getvalue())
+        print(text.getvalue(), end="")
+        print("All routes OK", flush=True)
+
+
+if __name__ == "__main__":
+    main()

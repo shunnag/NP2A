@@ -66,6 +66,8 @@ extension BootTests {
             return text.split(separator: "\n").dropFirst().map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
         }
 
+        static let rsKeys = ["rs_cpus", "rs_apic", "rs_nd2", "USENP2ST", "rs_clip", "rs_joy", "usehdrvn"]
+
         /// Each machine type's table (the PC-9801 one's count and its
         /// differences: pc9801TableFollowsThePC9821One).
         @Test(arguments: CoreKind.allCases) func everyKeyHasMetadata(kind: CoreKind) throws {
@@ -76,8 +78,11 @@ extension BootTests {
                 let new = ["USE_BIOS", "BIOSIOEM", "MODELNUM", "cpu_fxcx", "USEPEGCP", "USECDECC", "CDDTSKIP",
                            "GDCWOVRG", "KEY_MODE", "XSHIFT"]
                 #expect(Set(new).isSubset(of: keys))
-                #expect(keys.count == 164 - (catalog.hasFeature(.soundBlaster16) ? 0 : 4)
+                #expect(keys.count == 164 + (catalog.hasFeature(.rs) ? Self.rsKeys.count : 0) - (catalog.hasFeature(.soundBlaster16) ? 0 : 4)
                         - (catalog.hasFeature(.fmgen) ? 0 : 1) - (catalog.hasFeature(.midi) ? 0 : 5))
+            }
+            for key in Self.rsKeys {
+                #expect(keys.contains(key) == catalog.hasFeature(.rs), "\(key)")
             }
             #expect(!keys.contains("CD_ASYNC"))
             #expect(keys.contains("optsb16p") == catalog.hasFeature(.soundBlaster16))
@@ -560,7 +565,7 @@ extension BootTests {
             #expect(Set(preferenceKeys).count == preferenceKeys.count)
             // The status bar is shown or hidden from the View menu; the
             // machine type is no pane's setting to restore.
-            #expect(Set(preferenceKeys) == Set(AppPreferences.Key.allCases).subtracting([.showsStatusBar, .machineMode]))
+            #expect(Set(preferenceKeys) == Set(AppPreferences.Key.allCases).subtracting([.showsStatusBar, .machineMode, .rsBackend]))
         }
 
         /// Every core setting NP2A shows belongs to exactly one pane: all but
@@ -600,7 +605,8 @@ extension BootTests {
             defer { try? FileManager.default.removeItem(at: base) }
             let core = try EmulatorCore(configuration: Self.config(base: base), kind: .pc9821)
             let names = EmulatorCore.cpuPresets(kind: .pc9821)
-            #expect(names.count == 21)
+            #expect(names.filter { $0 != "RS (IA-32)" }.count == 21)
+            #expect(Set(names).count == names.count)
             #expect(names.first == "Intel 80386")
             #expect(names.last == "Neko Processor II")
             #expect(core.currentCPUPreset.map { names[$0] } == "Intel Pentium III")
@@ -685,11 +691,11 @@ extension BootTests {
         /// The PC-9821 core's keys that the PC-9801 core's table leaves out:
         /// its np2cfg has no field for them (no IDE controller, game port,
         /// mode X or PCI).
-        static let absentInPC9801: Set<String> = [
+        static let absentInPC9801 = Set([
             "HDD3FILE", "HDD4FILE", "IDE1TYPE", "IDE2TYPE", "IDE3TYPE", "IDE4TYPE", "IDE_BIOS", "AIDEBIOS",
             "IDEBADDR", "IDERWAIT", "IDEWWAIT", "IDEMWAIT", "GAMEPORT", "ANLG_JOY", "USEMODEX", "USE98PCI",
             "PCI_PCMC", "P_BIOS32",
-        ]
+        ] + (EmulatorCore.hasFeature(.rs, kind: .pc9821) ? rsKeys : []))
 
         /// Keys only the PC-9821 core reads: the PC-9801 core flags them
         /// NP2A_SETTING_UNUSED_BY_CORE (each checked against the readers in
@@ -716,10 +722,11 @@ extension BootTests {
             let keys98 = EmulatorCore.settingKeys(kind: .pc9801)
             let optional = (EmulatorCore.hasFeature(.soundBlaster16, kind: .pc9821) ? 0 : 4)
                 + (EmulatorCore.hasFeature(.fmgen, kind: .pc9821) ? 0 : 1) + (EmulatorCore.hasFeature(.midi, kind: .pc9821) ? 0 : 5)
-            for feature in CoreFeature.allCases {
+            #expect(!EmulatorCore.hasFeature(.rs, kind: .pc9801))
+            for feature in CoreFeature.allCases where feature != .rs {
                 #expect(EmulatorCore.hasFeature(feature, kind: .pc9801) == EmulatorCore.hasFeature(feature, kind: .pc9821))
             }
-            #expect(keys21.count == 164 - optional)
+            #expect(keys21.count == keys98.count + Self.absentInPC9801.count)
             #expect(keys98.count == 146 - optional)
             #expect(Self.absentInPC9801.isSubset(of: keys21))
             #expect(keys98 == keys21.filter { !Self.absentInPC9801.contains($0) })

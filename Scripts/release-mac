@@ -16,6 +16,9 @@ import tempfile
 from email.utils import formatdate
 from xml.etree import ElementTree as ET
 
+if __name__ == "__main__":
+    sys.exit("NP2A-RS is a local experiment. Use Scripts/build-mac --test on this branch.")
+
 ROOT = Path(__file__).resolve().parents[1]
 DERIVED = ROOT / ".build/NP2A-distribution"
 BUNDLE = "io.github.shunnag.NP2A"

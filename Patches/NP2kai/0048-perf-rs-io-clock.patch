@@ -1,0 +1,25 @@
+Subject: io: expose the bound I/O cycle charge to the optional RS engine
+Upstream-Status: port-specific
+
+What: Provide a read-only query for the bus clock latched at iocore_bind
+when NP2A_RS is defined. No change to port bindings or handlers.
+
+Why: Converting elapsed GDC polling clocks to complete LOOP iterations
+requires the actual per-access charge. A multiplier may change after
+the device was bound.
+
+--- a/io/iocore.c
++++ b/io/iocore.c
+@@ -637,6 +637,12 @@
+ 	iocore_cbbind(bindfn, NELEMENTS(bindfn));
+ }
+ 
++#if defined(NP2A_RS)
++UINT rs_io_bus_clocks(void) {
++	return iocore.busclock;
++}
++#endif
++
+ void IOOUTCALL iocore_out8(UINT port, REG8 dat) {
+ 
+ 	IOFUNC	iof;

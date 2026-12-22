@@ -1,0 +1,81 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Mac port adapter for NPDISP's Windows 2000 protocol.
+#include "rs_guest.h"
+#include "rs_display.h"
+#include "bits.h"
+#include <pccore.h>
+#include <statsave.h>
+#include <stdlib.h>
+
+uint8_t rs_nd2_requested;
+ND2 rs_nd2;
+
+void rs_nd2_reset(void)
+{
+    nd2_destroy(&rs_nd2);
+    if (!rs_nd2_requested || np2cfg.usegd5430) return;
+    if (nd2_create(&rs_nd2, guest_page, NULL)) {
+        const char *value = getenv("NP2A_RS_NPDISP_BLIT");
+        rs_nd2.accelerate = !value || strcmp(value, "0") != 0;
+    }
+}
+
+// Store only the used prefix of VRAM. The rest was zero at power-on.
+// Neither the guest page callback nor the scratch surface is persistent.
+typedef struct {
+    ND2State state;
+    uint32_t size;
+} Header;
+
+static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
+{
+    const uint8_t *p = data;
+    for (; size >= 4; size -= 4, p += 4) {
+        uint32_t word;
+        memcpy(&word, p, 4);
+        value = rs_crc32c(value, word, 4);
+    }
+    while (size--) value = rs_crc32c(value, *p++, 1);
+    return value;
+}
+
+bool rs_nd2_save(STFLAGH file)
+{
+    Header header = {rs_nd2.state, rs_nd2.written};
+    if (!rs_nd2.pixels || !nd2_valid(&header.state) || header.size > ND2_SIZE) return false;
+    uint32_t crc = update_crc(UINT32_MAX, &header, sizeof(header));
+    crc = ~update_crc(crc, rs_nd2.pixels, header.size);
+    return !statflag_write(file, &header, sizeof(header)) &&
+           (!header.size || !statflag_write(file, rs_nd2.pixels, header.size)) &&
+           !statflag_write(file, &crc, sizeof(crc));
+}
+
+bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
+{
+    Header header;
+    uint32_t crc;
+    if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header)) ||
+        header.size > ND2_SIZE || size != sizeof(header) + header.size + sizeof(crc) ||
+        !nd2_valid(&header.state)) return false;
+    uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
+    uint8_t buf[16384];
+    for (unsigned i = 0; i < header.size; ) {
+        unsigned n = header.size - i;
+        if (n > sizeof(buf)) n = sizeof(buf);
+        uint8_t *out = restore ? (uint8_t *)rs_nd2.pixels + i : buf;
+        if (statflag_read(file, out, n)) return false;
+        sum = update_crc(sum, out, n);
+        i += n;
+    }
+    if (statflag_read(file, &crc, sizeof(crc)) || crc != ~sum) return false;
+    if (restore) {
+        // Preserve the active board when a preference change still awaits
+        // reset. Only the old high-water tail can contain stale pixels.
+        if (header.size < rs_nd2.written)
+            memset((uint8_t *)rs_nd2.pixels + header.size, 0, rs_nd2.written - header.size);
+        rs_nd2.state = header.state;
+        rs_nd2.written = header.size;
+        rs_nd2.dirty = rs_nd2.resized = true;
+    }
+    return true;
+}

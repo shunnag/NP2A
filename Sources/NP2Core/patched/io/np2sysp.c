@@ -8,6 +8,10 @@
 #include <bios/sxsibios.h>
 #include <cpucore.h>
 #include <io/iocore.h>
+#if defined(NP2A_RS)
+#include <clip.h>
+#include <npjoy.h>
+#endif
 #include <pccore.h>
 
 #if defined(SUPPORT_HOSTDRV)
@@ -898,7 +902,19 @@ static const OEMCHAR str_syspcredit[] = OEMTEXT(NP2SYSP_CREDIT);
 #define str_syspcredit str_null
 #endif
 
+#if defined(NP2A_RS)
+/* The NT driver checks this service before touching the data ports. */
+static void text_device_version(const void *unused, long value) {
+  (void)unused;
+  (void)value;
+  setoutstr(rs_clip.enabled ? OEMTEXT("NPCL0101") : OEMTEXT("NOCL"));
+}
+#endif
+
 static const SYSPCMD np2spcmd[] = {
+#if defined(NP2A_RS)
+  {"npclip", text_device_version, NULL, 0},
+#endif
     {cmd_np2, np2sysp_outstr, rep_np2, 0},
     {cmd_ver, np2sysp_outstr, str_syspver, 0},
 
@@ -1025,6 +1041,10 @@ void np2sysp_reset(const NP2CFG *pConfig) {
 }
 
 void np2sysp_bind(void) {
+#if defined(NP2A_RS)
+  rs_clip_bind();
+  rs_joy_bind();
+#endif
 
   iocore_attachout(0x07ed, np2sysp_o7ed);
   iocore_attachout(0x07ef, np2sysp_o7ef);

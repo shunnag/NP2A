@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Run the normal signed Mac app with a private copy of a two-CPU Windows 2000 HDI or NHD.
+
+Pass a powered-off PC-9800 MPS installation matching the selected boards.
+No guest input by default. For the audio probe the guest must log in to
+Explorer. Use --rsinfo-fd for a fresh read-only test disk at A: or
+--rsinfo for the trusted probe already installed at C:\\RSINFO.EXE.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import runpy
+from statistics import median
+import struct
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+SETUP = runpy.run_path(str(ROOT / "Scripts/test-rs-win2000"))
+check_backend = runpy.run_path(str(ROOT / "Scripts/test-rs-app"))["check_backend"]
+AUDIO = {"86": 0x04, "wss": 0x60, "sb16": 0x41}
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def launch(frame, drive):
+    # Use physical PC-98 key names. Never send events to other Mac apps.
+    actions = [f"{frame}:ctrl+12", f"{frame+4}:esc+5", f"{frame+254}:r+3"]
+    names = {":": "colon", "\\": "yen", ".": "period"}
+    t = frame + 505
+    for key in drive + r":\rsinfo.exe":
+        actions.append(f"{t}:{names.get(key, key)}+3")
+        t += 9
+    return ",".join(actions + [f"{t+4}:return+3"])
+
+
+def probe_floppy(path):
+    # Build the probe from this checkout. Never run a program from a user-supplied FD.
+    win = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win32"))
+    work = path / "build"
+    work.mkdir()
+    exe = win["desktop_tools"](work)["RSINFO.EXE"]
+    image = path / "RSINFO.HDM"
+    image.write_bytes(win["floppy"]({"RSINFO.EXE": exe}))
+    image.chmod(0o400)
+    return image
+
+
+def cpu_seconds(pid):
+    # Only this child. Sample cumulative CPU time rather than ps's decaying %cpu.
+    proc = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "time="], text=True, capture_output=True)
+    fields = proc.stdout.strip().split(":")
+    if proc.returncode or not fields[0]:
+        return None
+    return sum(float(n) * 60 ** power for power, n in enumerate(reversed(fields)))
+
+
+def sample_cpu(proc, elapsed, samples):
+    # The app may terminate while ps runs. A final time of 0:00.00
+    # for an exiting process must never become a negative idle load.
+    cpu = cpu_seconds(proc.pid)
+    if cpu is None or proc.poll() is not None:
+        return
+    require(cpu >= 0 and (not samples or cpu >= samples[-1][1]), "Process CPU time went backwards")
+    samples.append((elapsed, cpu))
+
+
+def check_execution(rs, mode):
+    """Fail a performance comparison if the application fell back to a different engine."""
+    require(rs["requestedProcessors"] == rs["processors"] == 2 and rs["apic"] and
+            rs["onlineMask"] == 3 and rs["starts"] > 0, "Both guest CPUs must be online")
+    print(f"Engine {rs['requested']}, JIT runs {rs['runs']}, VM runs {rs['virtualRuns']}, "
+          f"TSO {rs['tso']}, VM errors {rs['virtualErrors']}, "
+          f"boost target {rs['boost']}, saved {rs['boostSaved']}")
+    check_backend(rs, mode)
+
+
+def checked_app(path):
+    app = path.expanduser().resolve()
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    ident = info["CFBundleIdentifier"]
+    require(ident == "io.github.shunnag.NP2A.RS" and info["CFBundleExecutable"] == "NP2A-RS",
+            "Use the standard RS app")
+    return app / "Contents/MacOS/NP2A-RS", ident, info["NP2AVersion"]
+
+
+def screen_size(text):
+    match = re.fullmatch(r"([1-9][0-9]{0,4})x([1-9][0-9]{0,4})", text)
+    if not match:
+        raise argparse.ArgumentTypeError("use WIDTHxHEIGHT, for example 800x600")
+    return tuple(map(int, match.groups()))
+
+
+def check_frames(result, shots, frames, period, expected):
+    # Verify the actual framebuffer PNGs. The selected adapter and
+    # window size alone do not tell us whether the driver switched mode.
+    indices = range(period, frames + 1, period)
+    require(len(shots) == len(indices), "Missing frame captures")
+    sizes = []
+    for frame, shot in zip(indices, shots):
+        image = result / f"frame-{frame:06d}.png"
+        require(image.is_file() and not image.is_symlink() and Path(shot).resolve() == image.resolve(),
+                f"Unexpected capture at frame {frame}")
+        with image.open("rb") as f:
+            header = f.read(24)
+        require(len(header) == 24 and header[:16] == b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+                f"Missing PNG dimensions at frame {frame}")
+        width, height = struct.unpack_from(">II", header, 16)
+        require(width and height, f"Empty framebuffer at frame {frame}")
+        sizes.append((width, height))
+    require(sizes, "No framebuffer dimensions")
+    print("Framebuffer:", " ".join(f"{w}x{h}" for w, h in sizes))
+    if expected:
+        require(sizes[-1] == expected, f"Last capture does not match {expected[0]}x{expected[1]}")
+    return sizes[-1]
+
+
+def compare(runs):
+    """The final minute is an interval of Mac process time, not guest CPU utilisation."""
+    require(len(runs) == 4, "Expected four separate boots")
+    require(len({size for _, _, size in runs}) == 1, "Different final screen modes")
+    for name, pair in (("candidate", (runs[0], runs[3])), ("reference", (runs[1], runs[2]))):
+        cpu, tail = median(x[0] for x in pair), median(x[1] for x in pair)
+        print(f"{name}: median CPU {cpu:.3f} s, last minute {tail:.2f}% of one Mac core")
+
+
+def playback(args, binary, path):
+    base, result = path / "base", path / "result"
+    base.mkdir()
+    result.mkdir()
+    disk = base / ("system" + args.disk.suffix.lower())
+    SETUP["duplicate_hdi"](args.disk, disk)
+    settings = SETUP["SETTINGS"] + "SYSIOMSK=ff00\nrs_apic=true\n"
+    if args.pci:
+        settings = settings.replace("USE98PCI=false", "USE98PCI=true")
+    if args.display == "xe10":
+        settings = settings.replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
+    if args.display == "npdisp":
+        settings += "rs_nd2=true\n"
+    settings += f"SNDboard={AUDIO[args.audio]:02x}\n"
+    if args.audio == "sb16":
+        settings += "USEMPU98=false\noptsb16p=d2\noptsb16i=5\noptsb16d=3\noptsb16A=false\n"
+    # In normal tests verify that the preset actually changes x4 to x32.
+    # To compare to build 15 before the preset existed, give both apps
+    # the same hardware and use the original CPU selection interface
+    # for native graphics. Test the guest adapter preset on both builds
+    # when a display driver is required.
+    legacy = args.compare_app is not None and args.display == "native"
+    multiplier = 32 if legacy else 4
+    (base / "np2a.ini").write_text(settings + f"clk_base=2457600\nclk_mult={multiplier}\n")
+    cmd = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
+           "--base-dir", base, "--hdd", disk, "--frames", str(args.frames)]
+    cmd += ["--rs-cpus", "2"] if legacy else ["--rs-windows2000"]
+    if args.audio_buffer_ms is not None:
+        cmd += ["--audio-buffer-ms", str(args.audio_buffer_ms)]
+    period = 3000 if args.compare_app else args.frames
+    if args.compare_app or args.expect_size:
+        cmd += ["--shot-every", str(period)]
+    frame = args.rsinfo_fd or args.rsinfo
+    if args.fast_until:
+        cmd += ["--fast-until", str(args.fast_until)]
+    if args.rsinfo_fd:
+        image = probe_floppy(path)
+        cmd += ["--floppy", image, "--floppy-at", str(frame)]
+    if frame:
+        cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
+    env.update(NP2A_RS_ENGINE=args.mode, NP2A_RS_STATS="1", NP2A_RS_SMP="auto")
+    if args.trace_pacing:
+        env["NP2A_TRACE_PACING"] = "1"
+    samples = []
+    with (path / "log").open("wb") as log:
+        with subprocess.Popen(cmd, cwd=path, env=env, stdout=log, stderr=log) as proc:
+            start = time.monotonic()
+            try:
+                while proc.poll() is None:
+                    elapsed = time.monotonic() - start
+                    require(elapsed < args.timeout, "Playback timed out")
+                    sample_cpu(proc, elapsed, samples)
+                    try:
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
+                time_at_exit = time.monotonic() - start
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+    report = result / "report.json"
+    require(proc.returncode == 0 and report.is_file(), "Playback failed or did not produce a report")
+    r = json.loads(report.read_bytes())
+    require(r["result"] == "pass" and not r["failures"] and r["framesRun"] == args.frames and
+            r["playbackOnly"] and r["machineType"] == "pc9821" and r["configuration"] == "Release" and
+            r["baseDirectoryKind"] == "given" and Path(r["hardDisks"][0]["path"]).samefile(disk),
+            "Unexpected app session or disk")
+    rs = r["rs"]
+    check_execution(rs, args.mode)
+    if args.compare_app or args.expect_size:
+        resolution = check_frames(result, r.get("screenshots", []), args.frames, period, args.expect_size)
+    if not legacy:
+        hw = r.get("rsWindows2000")
+        require(hw, "This app does not support the requested Windows 2000 preset")
+        require(hw["multiplier"] == 32 and hw["ioMask"] == 0xff00 and hw["memoryMB"] == 64 and hw["ide"]
+                and hw["pci"] == args.pci and hw["cirrus"] == (args.display == "xe10")
+                and hw["npdisp"] == (args.display == "npdisp") and hw["soundBoard"] == AUDIO[args.audio],
+                "Unexpected Windows 2000 preset")
+    require(r["audio"]["muted"] and r["renderer"]["uploads"] and r["intervals"], "No playback measurements")
+    rate = r["audio"]["sampleRate"]
+    target = int(rate * ((args.audio_buffer_ms or 50) / 1000))
+    require(rate > 0 and r["audio"]["targetQueuedFrames"] == target, "Wrong Mac audio queue target")
+    print(f"Audio target: {target} frames at {rate} Hz ({args.audio_buffer_ms or 50} ms)")
+    rows = r["intervals"]
+    print(f"2 CPUs online, {r['framesRun']} frames, {r['framesPerSecond']:.3f} fps, "
+          f"process CPU {r['processCPUSeconds']:.3f} s")
+    print(f"Mac overlap peak {rs['peak']}, parallel user batches "
+          f"{rs['userParallel']}/{rs['userBatches']} eligible")
+    if args.fast_until:
+        fast = r["fastForward"]
+        paced = r["elapsedSeconds"] - fast["seconds"]
+        require(fast["frames"] == args.fast_until and 0 < fast["seconds"] and paced > 0,
+                "Missing fast forward boundary")
+        require(fast["skippedAudioFrames"] > 0, "Fast forward left the playback queue enabled")
+        print(f"Silent fast forward: {fast['frames']} frames in {fast['seconds']:.3f} s, "
+              f"process CPU {fast['processCPUSeconds']:.3f} s, "
+              f"{fast['skippedAudioFrames']} audio frames intentionally skipped, "
+              f"{fast['underruns']} underruns, {fast['droppedFrames']} frames dropped")
+        print(f"Normal speed: {(args.frames - fast['frames']) / paced:.3f} fps, "
+              f"{r['audio']['underruns'] - fast['underruns']} underruns, "
+              f"{r['audio']['droppedFrames'] - fast['droppedFrames']} frames dropped")
+    last = [s for s in samples if s[0] >= samples[-1][0] - 60]
+    if args.compare_app:
+        require(last and 0 <= time_at_exit - last[-1][0] <= 5, "Missing CPU samples near app exit")
+    if len(last) > 1:
+        elapsed = last[-1][0] - last[0][0]
+        print(f"Last {elapsed:.1f} s: {100 * (last[-1][1] - last[0][1]) / elapsed:.2f}% of one Mac core")
+    print(f"Muted playback: {r['audio']['underruns']} underruns, {r['audio']['droppedFrames']} frames dropped")
+    if args.compare_app:
+        require(len(last) > 1 and 55 <= elapsed <= 60, "Not enough final-minute CPU samples")
+        require(98 <= r["speedPercent"] <= 102, "Playback could not keep up with the guest clock")
+        start_ms, end_ms = (round(s[0] * 1000) for s in (last[0], last[-1]))
+        start_cs, end_cs = (round(s[1] * 100) for s in (last[0], last[-1]))
+        print("frames online_mask wall_us process_us start_ms start_cpu_cs end_ms end_cpu_cs "
+              "underruns dropped resyncs")
+        print("sample", r["framesRun"], rs["onlineMask"], round(r["elapsedSeconds"] * 1e6),
+              round(r["processCPUSeconds"] * 1e6), start_ms, start_cs, end_ms, end_cs,
+              r["audio"]["underruns"], r["audio"]["droppedFrames"], r["pacerResyncs"], flush=True)
+        return r["processCPUSeconds"], 1000 * (end_cs - start_cs) / (end_ms - start_ms), resolution
+    if args.trace_pacing:
+        # Only expose numeric diagnostics from the private run.
+        samples = re.findall(rb"^NP2A_PACING ((?:[0-9]+ ){8}[0-9]+)$", (path / "log").read_bytes(), re.M)
+        require(bool(samples), "No frame timings found in app output")
+        for line in dict.fromkeys(samples):
+            index, late, run, cpu, publish, before, queued, target, count = map(int, line.split())
+            print(f"Frame {index} late {late/1e6:.2f} ms, core {run/1e6:.2f} ms, "
+                  f"thread CPU {cpu/1e6:.2f} ms, publish {publish/1e6:.2f} ms, "
+                  f"audio {before}->{queued}/{target}, underruns {count}")
+    for row in rows:
+        if row["endFrame"] > args.fast_until and (row["audioUnderruns"] or row["audioDroppedFrames"]):
+            print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
+                  "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"])
+    if args.rsinfo_fd:
+        fd = r["floppy"]
+        require(r.get("floppyInsertedAt") == frame and fd["ready"] and fd["readOnly"] and
+                fd["inserted"] and Path(fd["path"]).samefile(image), "Test FD not mounted as requested")
+    if frame:
+        peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
+                    <= frame + 1500), default=0)
+        require(peak > 0, "No signal during the probe interval. Check login, audio driver and RSINFO path.")
+        print(f"Peak during probe window: {peak:.5f} before mute")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--app", type=Path, default=ROOT / "out/NP2A-RS.app")
+    p.add_argument("--compare-app", type=Path, metavar="REFERENCE.app",
+                   help="four normal-speed boots with 86 audio in candidate/reference/reference/candidate order")
+    p.add_argument("--expect-size", type=screen_size, metavar="WIDTHxHEIGHT",
+                   help="require this framebuffer size at the last capture (every 3000 frames for --compare-app)")
+    p.add_argument("--disk", "--hdi", type=Path, required=True, help="powered-off test HDI or NHD")
+    p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), default="auto",
+                   help="require the selected engine to run, without a fallback")
+    p.add_argument("--frames", type=int, default=18000)
+    p.add_argument("--trace-pacing", action="store_true", help="report maximum frame costs and underrun timings")
+    p.add_argument("--fast-until", type=int, default=0, metavar="FRAME",
+                   help="end silent fast forward at this frame, then measure normal playback separately")
+    p.add_argument("--timeout", type=int, default=720)
+    p.add_argument("--display", choices=("native", "xe10", "npdisp"), default="native")
+    p.add_argument("--audio", choices=tuple(AUDIO), default="86")
+    p.add_argument("--audio-buffer-ms", type=int, choices=(50, 80, 100),
+                   help="select and verify a Mac playback target for one app (default 50)")
+    p.add_argument("--pci", action="store_true", help="only for Windows installed with PCI")
+    probe = p.add_mutually_exclusive_group()
+    probe.add_argument("--rsinfo-fd", type=int, metavar="FRAME", help="build and insert a test FD at FRAME, run A:\\RSINFO.EXE")
+    probe.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
+    args = p.parse_args()
+    args.disk = args.disk.expanduser().resolve()
+    if not args.disk.is_file() or args.disk.suffix.lower() not in (".hdi", ".nhd"):
+        p.error("pass a powered-off Windows 2000 test HDI or NHD")
+    if not 1000 <= args.frames <= 300000 or args.timeout < 1:
+        p.error("choose a positive timeout and 1000..300000 frames")
+    frame = args.rsinfo_fd if args.rsinfo_fd is not None else args.rsinfo
+    if frame is not None and not 1 <= frame <= args.frames - 1500:
+        p.error("allow at least 1500 frames after launching RSINFO")
+    if not 0 <= args.fast_until <= min(args.frames - 1000, frame if frame else args.frames):
+        p.error("end fast forward before the probe and allow at least 1000 normal frames")
+    if args.compare_app and args.audio_buffer_ms is not None:
+        p.error("--compare-app uses the default audio target on both builds")
+    if args.compare_app and (args.frames < 6000 or args.audio != "86"
+                             or args.mode != "auto" or args.trace_pacing or args.fast_until or frame):
+        p.error("--compare-app requires 86, auto and at least 6000 frames without input or tracing")
+    binary, ident, version = checked_app(args.app)
+    apps = [(binary, version)]
+    if args.compare_app:
+        other, _, ref_version = checked_app(args.compare_app)
+        require(not other.samefile(binary), "Expected two different application builds")
+        apps = [apps[0], (other, ref_version), (other, ref_version), apps[0]]
+    sandbox = Path.home() / "Library/Containers" / ident / "Data/tmp"
+    require(sandbox.is_dir(), "Run Scripts/build-mac --test first")
+    digest = SETUP["B"]["disk_hash"]
+    before = digest(args.disk)
+    runs = []
+    try:
+        for i, (exe, build) in enumerate(apps, 1):
+            print(f"Boot {i}/{len(apps)} NP2A-RS", build, "2 CPUs", args.mode, args.display, args.audio,
+                  "temporary", args.disk.suffix[1:].upper(), flush=True)
+            with tempfile.TemporaryDirectory(dir=sandbox, prefix="NP2A-RS-win-") as tmp:
+                runs.append(playback(args, exe, Path(tmp)))
+    finally:
+        require(before == digest(args.disk), "The source disk changed during the test")
+    if args.compare_app:
+        compare(runs)
+
+
+if __name__ == "__main__":
+    main()

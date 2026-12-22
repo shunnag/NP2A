@@ -5,11 +5,11 @@
 set -euo pipefail
 bundle_only=0
 if [[ "${1:-}" == --bundle-only ]]; then bundle_only=1; shift; fi
-if (( $# > 1 )); then echo "usage: Scripts/test-mac [--bundle-only] [NP2A.app]" >&2; exit 2; fi
-app="${1:-$(dirname "$0")/../out/NP2A.app}"
-binary="$app/Contents/MacOS/NP2A"
+if (( $# > 1 )); then echo "usage: Scripts/test-mac [--bundle-only] [NP2A-RS.app]" >&2; exit 2; fi
+app="${1:-$(dirname "$0")/../out/NP2A-RS.app}"
+binary="$app/Contents/MacOS/NP2A-RS"
 codesign --verify --strict --deep "$app"
-/usr/bin/python3 - "$app" "$(dirname "$0")/../App/Updates.plist" <<'PY'
+/usr/bin/python3 - "$app" <<'PY'
 import plistlib
 from pathlib import Path
 import subprocess
@@ -24,17 +24,16 @@ info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
 updates = {k: v for k, v in info.items() if k.startswith("SU")}
 framework = app / "Contents/Frameworks/Sparkle.framework"
 linked = "Sparkle.framework/" in subprocess.check_output(
-    ["otool", "-L", app / "Contents/MacOS/NP2A"], text=True)
+    ["otool", "-L", app / "Contents/MacOS/NP2A-RS"], text=True)
 services = entitlements.get("com.apple.security.temporary-exception.mach-lookup.global-name", [])
 if updates or linked or framework.exists() or services:
-    if info["NP2AVersion"].endswith("f"):
-        sys.exit("fmgen builds must not include an updater")
-    if not linked or not framework.is_dir() or updates != plistlib.loads(Path(sys.argv[2]).read_bytes()):
-        sys.exit("Incomplete Sparkle installation or unexpected feed configuration")
-    if sorted(services) != [info["CFBundleIdentifier"] + suffix for suffix in ("-spki", "-spks")]:
-        sys.exit("Incorrect sandbox permissions for the Sparkle installer")
-    if not (app / "Contents/Resources/Notices/Sparkle.txt").is_file():
-        sys.exit("Missing Sparkle notice")
+    sys.exit("The experimental app must not include a release updater")
+for key in ("app-sandbox", "cs.allow-jit", "hypervisor"):
+    if entitlements.get("com.apple.security." + key) is not True:
+        sys.exit("Missing NP2A-RS entitlement: " + key)
+suffix = ".fmgen" if info["NP2AVersion"].endswith("f") else ""
+if info["CFBundleIdentifier"] != "io.github.shunnag.NP2A.RS" + suffix or info["CFBundleExecutable"] != "NP2A-RS":
+    sys.exit("Wrong experimental bundle")
 if any(p.name.lower().endswith((".sf2", ".sf2.gz", ".sf3")) for p in app.rglob("*")):
     sys.exit("An instrument bank is bundled with the app")
 notice = app / "Contents/Resources/Notices/FluidR3_GM_GS.txt"
@@ -45,6 +44,17 @@ if not chip.is_file() or b"Aaron Giles" not in chip.read_bytes():
     sys.exit("Missing ymfm-fix notice")
 PY
 if (( bundle_only )); then exit 0; fi
+
+# The public CLI must exit before the usual machine (and Resume) can
+# start. The signed HDI and advisory lock checks live in test-rs-app-cli.
+/usr/bin/python3 - "$binary" <<'PY'
+import subprocess
+import sys
+for arg, phrase in (("--help", "--windows-2000"), ("--version", "NP2A-RS ")):
+    message = subprocess.check_output([sys.argv[1], arg], text=True, timeout=20)
+    if phrase not in message:
+        sys.exit(f"Invalid output from {arg}")
+PY
 
 run_machine() {
     local kind="$1" log path result=0
@@ -103,18 +113,34 @@ if "skipped" not in r.get("midi", {}):
             neiro_version and f"`Vendor/NeiroKit` (release {neiro_version})" in notices.read()
         )
 if kind == "pc9821":
+    rs = r.get("rs", {})
+    request = os.getenv("NP2A_RS_ENGINE", "automatic")
+    checks["wrong RS backend"] = rs.get("requested") == ("automatic" if request == "auto" else request)
+    count = int(os.getenv("NP2A_RS_TEST_CPUS", "4"))
+    checks["wrong guest processor count"] = rs.get("requestedProcessors") == rs.get("processors") == count
+    checks["uniprocessor guest started APs"] = rs.get("onlineMask") == 1 and rs.get("slices") == 0
+    checks["RS scalar path not exercised"] = rs.get("scalar", 0) > 0
+    if request == "portable":
+        checks["interpreter used compiled code"] = not rs.get("jit") and rs.get("runs") == 0
+    elif rs.get("jit") or os.getenv("NP2A_RS_REQUIRE_JIT") == "1":
+        checks["no native RS execution"] = rs.get("runs", 0) > 0
+    if os.getenv("NP2A_RS_REQUIRE_TSO") == "1":
+        checks["no TSO execution"] = rs.get("tso") and rs.get("virtualRuns", 0) > 0
+    print("RS", rs)
     switch = r.get("machineTypeSwitch", {})
     if os.getenv("NP2A_TEST_FLUIDR3") == "1":
         checks["missing FluidR3 download check"] = bool(switch.get("midi", {}).get("fluidR3", {}).get("name"))
     checks["write protection lost after switch"] = switch.get("writeProtectedAfterSwitch")
     checks["saved disk not restored"] = switch.get("stateNotices", {}).get("restoredProtectedFloppy")
+else:
+    checks["RS enabled on PC-9801"] = "rs" not in r
 errors.extend(name for name, passed in checks.items() if not passed)
 if errors or r.get("result") != "pass":
     sys.exit("\n".join(errors) or "self-test failed")
-print(f'NP2A {app_version} {kind} OK, {r["speedPercent"]:.1f}%, {r["audio"]["sampleRate"]} Hz, {r["renderer"]["device"]}')
+print(f'NP2A-RS {app_version} {kind} OK, {r["speedPercent"]:.1f}%, {r["audio"]["sampleRate"]} Hz, {r["renderer"]["device"]}')
 PY
     return "$result"
 }
 
-run_machine pc9821 --switch
+run_machine pc9821 --rs-cpus "${NP2A_RS_TEST_CPUS:-4}" --switch
 run_machine pc9801

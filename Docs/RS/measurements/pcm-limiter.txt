@@ -1,0 +1,221 @@
+Linux/98 disk SHA-256 f3ba8b6ea0f8f9235458435f4ed4d1f28d8df8d038fe3c29b0ce41ecb60894d4
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      batch    1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      parallel 1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      pool     1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      auto     1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      auto     1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      pool     1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      parallel 1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      batch    1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      batch    1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      parallel 1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      pool     1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      auto     1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      auto     1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      pool     1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      parallel 1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      batch    1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      batch    1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      parallel 1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      pool     1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+  PCM: 289 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      auto     1 CPUs 712 frames, AP starts=0 IPIs=0 CPL3=0x01 LOC=(0,) parallel user batches=n/a
+PCM 1 CPUs auto serial: median 11.921 ms, samples 11.862 11.740 11.921 12.353 12.455
+PCM 1 CPUs auto batch: median 12.127 ms, samples 12.127 11.798 12.127 12.318 11.848
+PCM 1 CPUs auto parallel: median 11.907 ms, samples 11.907 11.881 11.924 11.907 11.760
+PCM 1 CPUs auto pool: median 11.947 ms, samples 11.470 11.947 12.112 11.647 12.111
+PCM 1 CPUs auto auto: median 11.849 ms, samples 11.849 11.931 12.044 11.568 11.731
+  PCM: 147 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=n/a
+  PCM: 147 guest ticks, parallel user streams = 0/1743, filter graphs = 0/0
+auto      batch    2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=0
+  PCM: 147 guest ticks, parallel user streams = 1743/1743, filter graphs = 0/0
+auto      parallel 2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=2094
+  PCM: 147 guest ticks, parallel user streams = 1743/1743, filter graphs = 0/0
+auto      pool     2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=2094
+  PCM: 147 guest ticks, parallel user streams = 1523/1743, filter graphs = 0/0
+auto      auto     2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=1844
+  PCM: 147 guest ticks, parallel user streams = 1516/1743, filter graphs = 0/0
+auto      auto     2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=1835
+  PCM: 147 guest ticks, parallel user streams = 1743/1743, filter graphs = 0/0
+auto      pool     2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=2094
+  PCM: 147 guest ticks, parallel user streams = 1743/1743, filter graphs = 0/0
+auto      parallel 2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=2094
+  PCM: 147 guest ticks, parallel user streams = 0/1743, filter graphs = 0/0
+auto      batch    2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=0
+  PCM: 147 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=n/a
+  PCM: 147 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=n/a
+  PCM: 147 guest ticks, parallel user streams = 0/1743, filter graphs = 0/0
+auto      batch    2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=0
+  PCM: 147 guest ticks, parallel user streams = 1743/1743, filter graphs = 0/0
+auto      parallel 2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=2094
+  PCM: 147 guest ticks, parallel user streams = 1743/1743, filter graphs = 0/0
+auto      pool     2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=2094
+  PCM: 147 guest ticks, parallel user streams = 1499/1743, filter graphs = 0/0
+auto      auto     2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=1820
+  PCM: 147 guest ticks, parallel user streams = 1530/1743, filter graphs = 0/0
+auto      auto     2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=1847
+  PCM: 147 guest ticks, parallel user streams = 1743/1743, filter graphs = 0/0
+auto      pool     2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=2094
+  PCM: 147 guest ticks, parallel user streams = 1743/1743, filter graphs = 0/0
+auto      parallel 2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=2094
+  PCM: 147 guest ticks, parallel user streams = 0/1743, filter graphs = 0/0
+auto      batch    2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=0
+  PCM: 147 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=n/a
+  PCM: 147 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=n/a
+  PCM: 147 guest ticks, parallel user streams = 0/1743, filter graphs = 0/0
+auto      batch    2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=0
+  PCM: 147 guest ticks, parallel user streams = 1743/1743, filter graphs = 0/0
+auto      parallel 2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=2094
+  PCM: 147 guest ticks, parallel user streams = 1743/1743, filter graphs = 0/0
+auto      pool     2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=2094
+  PCM: 147 guest ticks, parallel user streams = 1484/1743, filter graphs = 0/0
+auto      auto     2 CPUs 664 frames, AP starts=1 IPIs=68 CPL3=0x03 LOC=(232, 230) parallel user batches=1805
+PCM 2 CPUs auto serial: median 39.017 ms, samples 39.823 38.995 38.313 39.017 39.163
+PCM 2 CPUs auto batch: median 18.666 ms, samples 18.463 18.854 18.528 18.666 18.753
+PCM 2 CPUs auto parallel: median 23.823 ms, samples 23.399 23.860 24.428 23.724 23.823
+PCM 2 CPUs auto pool: median 19.413 ms, samples 18.848 18.378 19.535 19.916 19.413
+PCM 2 CPUs auto auto: median 19.102 ms, samples 18.201 19.142 19.102 18.421 19.217
+  PCM: 75 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=n/a
+  PCM: 75 guest ticks, parallel user streams = 0/1136, filter graphs = 0/0
+auto      batch    4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=0
+  PCM: 75 guest ticks, parallel user streams = 1136/1136, filter graphs = 0/0
+auto      parallel 4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=1671
+  PCM: 75 guest ticks, parallel user streams = 1136/1136, filter graphs = 0/0
+auto      pool     4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=1671
+  PCM: 75 guest ticks, parallel user streams = 489/1136, filter graphs = 0/0
+auto      auto     4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=922
+  PCM: 75 guest ticks, parallel user streams = 471/1136, filter graphs = 0/0
+auto      auto     4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=906
+  PCM: 75 guest ticks, parallel user streams = 1136/1136, filter graphs = 0/0
+auto      pool     4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=1671
+  PCM: 75 guest ticks, parallel user streams = 1136/1136, filter graphs = 0/0
+auto      parallel 4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=1671
+  PCM: 75 guest ticks, parallel user streams = 0/1136, filter graphs = 0/0
+auto      batch    4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=0
+  PCM: 75 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=n/a
+  PCM: 75 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=n/a
+  PCM: 75 guest ticks, parallel user streams = 0/1136, filter graphs = 0/0
+auto      batch    4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=0
+  PCM: 75 guest ticks, parallel user streams = 1136/1136, filter graphs = 0/0
+auto      parallel 4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=1671
+  PCM: 75 guest ticks, parallel user streams = 1136/1136, filter graphs = 0/0
+auto      pool     4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=1671
+  PCM: 75 guest ticks, parallel user streams = 493/1136, filter graphs = 0/0
+auto      auto     4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=929
+  PCM: 75 guest ticks, parallel user streams = 501/1136, filter graphs = 0/0
+auto      auto     4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=936
+  PCM: 75 guest ticks, parallel user streams = 1136/1136, filter graphs = 0/0
+auto      pool     4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=1671
+  PCM: 75 guest ticks, parallel user streams = 1136/1136, filter graphs = 0/0
+auto      parallel 4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=1671
+  PCM: 75 guest ticks, parallel user streams = 0/1136, filter graphs = 0/0
+auto      batch    4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=0
+  PCM: 75 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=n/a
+  PCM: 75 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=n/a
+  PCM: 75 guest ticks, parallel user streams = 0/1136, filter graphs = 0/0
+auto      batch    4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=0
+  PCM: 75 guest ticks, parallel user streams = 1136/1136, filter graphs = 0/0
+auto      parallel 4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=1671
+  PCM: 75 guest ticks, parallel user streams = 1136/1136, filter graphs = 0/0
+auto      pool     4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=1671
+  PCM: 75 guest ticks, parallel user streams = 476/1136, filter graphs = 0/0
+auto      auto     4 CPUs 648 frames, AP starts=3 IPIs=97 CPL3=0x0f LOC=(160, 159, 159, 159) parallel user batches=910
+PCM 4 CPUs auto serial: median 37.922 ms, samples 37.169 38.674 37.922 37.541 38.087
+PCM 4 CPUs auto batch: median 21.675 ms, samples 21.675 20.887 20.857 21.697 22.017
+PCM 4 CPUs auto parallel: median 29.069 ms, samples 29.475 29.069 27.931 28.423 29.912
+PCM 4 CPUs auto pool: median 22.532 ms, samples 22.550 22.438 22.532 22.931 22.413
+PCM 4 CPUs auto auto: median 22.295 ms, samples 22.295 22.870 22.454 21.755 22.152
+  PCM: 43 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=n/a
+  PCM: 43 guest ticks, parallel user streams = 0/615, filter graphs = 0/0
+auto      batch    8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=0
+  PCM: 43 guest ticks, parallel user streams = 615/615, filter graphs = 0/0
+auto      parallel 8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=1340
+  PCM: 43 guest ticks, parallel user streams = 615/615, filter graphs = 0/0
+auto      pool     8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=1340
+  PCM: 43 guest ticks, parallel user streams = 26/615, filter graphs = 0/0
+auto      auto     8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=457
+  PCM: 43 guest ticks, parallel user streams = 25/615, filter graphs = 0/0
+auto      auto     8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=442
+  PCM: 43 guest ticks, parallel user streams = 615/615, filter graphs = 0/0
+auto      pool     8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=1340
+  PCM: 43 guest ticks, parallel user streams = 615/615, filter graphs = 0/0
+auto      parallel 8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=1340
+  PCM: 43 guest ticks, parallel user streams = 0/615, filter graphs = 0/0
+auto      batch    8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=0
+  PCM: 43 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=n/a
+  PCM: 43 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=n/a
+  PCM: 43 guest ticks, parallel user streams = 0/615, filter graphs = 0/0
+auto      batch    8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=0
+  PCM: 43 guest ticks, parallel user streams = 615/615, filter graphs = 0/0
+auto      parallel 8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=1340
+  PCM: 43 guest ticks, parallel user streams = 615/615, filter graphs = 0/0
+auto      pool     8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=1340
+  PCM: 43 guest ticks, parallel user streams = 25/615, filter graphs = 0/0
+auto      auto     8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=462
+  PCM: 43 guest ticks, parallel user streams = 24/615, filter graphs = 0/0
+auto      auto     8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=450
+  PCM: 43 guest ticks, parallel user streams = 615/615, filter graphs = 0/0
+auto      pool     8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=1340
+  PCM: 43 guest ticks, parallel user streams = 615/615, filter graphs = 0/0
+auto      parallel 8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=1340
+  PCM: 43 guest ticks, parallel user streams = 0/615, filter graphs = 0/0
+auto      batch    8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=0
+  PCM: 43 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=n/a
+  PCM: 43 guest ticks, parallel user streams = 0/0, filter graphs = 0/0
+auto      serial   8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=n/a
+  PCM: 43 guest ticks, parallel user streams = 0/615, filter graphs = 0/0
+auto      batch    8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=0
+  PCM: 43 guest ticks, parallel user streams = 615/615, filter graphs = 0/0
+auto      parallel 8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=1340
+  PCM: 43 guest ticks, parallel user streams = 615/615, filter graphs = 0/0
+auto      pool     8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=1340
+  PCM: 43 guest ticks, parallel user streams = 24/615, filter graphs = 0/0
+auto      auto     8 CPUs 680 frames, AP starts=7 IPIs=141 CPL3=0xff LOC=(140, 138, 138, 138, 138, 138, 138, 138) parallel user batches=468
+PCM 8 CPUs auto serial: median 38.039 ms, samples 38.039 39.020 37.914 38.038 38.704
+PCM 8 CPUs auto batch: median 29.084 ms, samples 29.746 29.084 28.811 29.520 29.026
+PCM 8 CPUs auto parallel: median 31.781 ms, samples 31.535 31.113 31.781 35.500 32.047
+PCM 8 CPUs auto pool: median 35.727 ms, samples 35.637 35.488 36.893 36.400 35.727
+PCM 8 CPUs auto auto: median 29.499 ms, samples 29.387 29.836 29.499 29.303 29.891

@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Create an offline comparison from RS suite, release or app measurements.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import ast
+import csv
+import hashlib
+import io
+import json
+import math
+from pathlib import Path
+import re
+from statistics import median
+
+TEMPLATE = Path(__file__).resolve().parent / "lib" / "rs-report.html"
+
+
+def require(value, why):
+    if not value:
+        raise SystemExit(why)
+
+
+def read_logs(directory):
+    manifest = (directory / "manifest.json").read_bytes()
+    info = json.loads(manifest)
+    hashes = dict(info["results"], **{"manifest.json": hashlib.sha256(manifest).hexdigest()})
+    lines = sorted((directory / "SHA256SUMS").read_text().splitlines())
+    require(lines == sorted(f"{checksum}  {name}" for name, checksum in hashes.items()),
+            "manifest.json does not match SHA256SUMS")
+    logs = {}
+    for name, digest in info["results"].items():
+        require(re.fullmatch("[a-z0-9-]+[.]txt", name), "Invalid benchmark log name")
+        data = (directory / name).read_bytes()
+        require(hashlib.sha256(data).hexdigest() == digest, "Changed log: " + name)
+        logs[name[:-4]] = data.decode().splitlines()
+    return info, logs
+
+
+def values(rows, name, mode, items, mid=None):
+    numbers = list(map(float, items))
+    require(numbers and all(0 < x < 1e12 for x in numbers), f"Invalid sample: {name}/{mode}")
+    if mid is not None:
+        require(math.isclose(float(mid), median(numbers), abs_tol=0.0011), f"Median mismatch: {name}/{mode}")
+    entry = rows.setdefault(name, {})
+    require(mode not in entry, f"Duplicate: {name}/{mode}")
+    entry[mode] = numbers
+
+
+def read_app(data):
+    pairs, counts, versions = {}, {}, set()
+    with io.StringIO(data.decode("utf-8")) as f:
+        for row in csv.DictReader(f, delimiter="\t"):
+            require(row["baseline_through"] == "rs" and row["frames"] == "1800" and row["rate_Hz"] == "96000",
+                    "Expected benchmark-app --rs measurements")
+            versions.add(row["version"])
+            name = row["machine"] + " / " + row["case"]
+            key = row["build"]
+            trials = pairs.setdefault(name, {}).setdefault(key, {})
+            i = int(row["pair"])
+            require(key in ("reference", "current") and i not in trials, "Unexpected app trial")
+            trials[i] = float(row["cpu_s"])
+            for field in ("underruns", "droppedFrames", "resyncs"):
+                require(int(row[field]) >= 0, "Negative event count: " + field)
+                counts[field] = counts.get(field, 0) + int(row[field])
+    require(len(versions) == 1, "Expected a single app version")
+    rows = {}
+    n = len(next(iter(pairs.values())).get("reference", {}))
+    for name, pair in pairs.items():
+        require(set(pair) == {"reference", "current"} and
+                pair["reference"].keys() == pair["current"].keys() == set(range(1, n + 1)),
+                "Unpaired app trial: " + name)
+        for k, m in (("reference", "np2a"), ("current", "auto")):
+            values(rows, name, m, (pair[k][i] for i in sorted(pair[k])))
+    require(set(rows) == {"pc9821 / mixed", "pc9801 / mixed", "pc9821 / overlay", "pc9821 / score"},
+            "Expected all four playback tests")
+    return rows, counts, versions.pop()
+
+
+def core_rows(lines, key):
+    rows = {}
+    for line in lines:
+        if "|" not in line:
+            continue
+        summary, samples = line.split("|")
+        if key == "release" and len(summary.split()) == 5:
+            work, frames, before, after, _ = summary.split()
+        else:
+            machine, work, status, frames, before, after, _ = summary.split()
+            require(machine == "pc9821" and status == "OK", "Unverified core result")
+        name = work + " / " + frames + " F"
+        trials = [v.split("/") for v in samples.split()]
+        require(all(len(pair) == 2 for pair in trials), "Unpaired measurements: " + name)
+        for i, mode in enumerate(("release" if key == "release" else "np2a", "auto")):
+            values(rows, name, mode, (v[i] for v in trials))
+            require(abs(float((before, after)[i]) - median(rows[name][mode])) <= 0.0051,
+                    "Unexpected median in " + key)
+    require(rows, "No measurements in " + key)
+    return rows
+
+
+def read_release(data):
+    lines = data.decode().splitlines()
+    version = lines[0].removeprefix("Building v") if lines else ""
+    require(lines and lines[0].startswith("Building v") and re.fullmatch(r"0\.86\.\d+\.\d{6}\.\d+", version) and
+            re.fullmatch(r"OK \d+ cases with the release driver, including both state directions", lines[-1]),
+            "Expected a successful test-rs-release log")
+    return core_rows(lines, "release"), version
+
+
+def parse(logs):
+    pages = {k: core_rows(logs[k], k) for k in ("core", "video", "systems") if k in logs}
+    for key in ("loops", "hvf", "zlib", "zlib-user", "zlib-kernel", "zlib-super", "smp"):
+        if key not in logs:
+            continue
+        group = "zlib" if key.startswith("zlib") else key
+        rows = pages.setdefault(group, {})
+        for i, line in enumerate(logs[key]):
+            if not line.startswith("  ms:"):
+                continue
+            parts = logs[key][i - 1].split()
+            work, mode, _, mid = parts[:4]
+            if group == "smp":
+                mode = parts[1] + "/" + parts[2]
+                mid = parts[4]
+            if group == "zlib":
+                work += " / " + key.removeprefix("zlib-").replace("zlib", "flat")
+            values(rows, work, mode, line[5:].split(), mid)
+    for key in ("pcm-median", "pcm-limiter", "pcm-fir"):
+        if key not in logs:
+            continue
+        for line in logs[key]:
+            if line.startswith("PCM "):
+                a, b = line.split(", samples ")
+                _, n, _, engine, scheduler, _, mid, _ = a.split()
+                require(engine == "auto", "Expected direct execution with Linux/98")
+                values(pages.setdefault("pcm", {}), key[4:], n + "/" + scheduler.rstrip(":"), b.split(), mid)
+    if "boost" in logs:
+        lines = logs["boost"]
+        for i, line in enumerate(lines):
+            if not line.startswith("  auto (frames, ms, peak)"):
+                continue
+            work, n, frames, boosted, _, host, _, accelerated, _ = lines[i - 1].split()
+            name = work + " / " + n + " CPU"
+            for j, mode in enumerate(("auto", "turbo")):
+                prefix = f"  {mode} (frames, ms, peak) "
+                require(lines[i + j].startswith(prefix), "Expected paired boost trials")
+                data = ast.literal_eval(lines[i + j][len(prefix):])
+                for k, group in enumerate(("boost", "boost-host")):
+                    mid = ((frames, boosted), (host, accelerated))[k][j]
+                    values(pages.setdefault(group, {}), name, mode, (item[k] for item in data), mid)
+    require(pages and all(pages.values()), "Missing samples")
+    for key, rows in pages.items():
+        for name, trials in rows.items():
+            require(len(trials) >= 2 and len({len(v) for v in trials.values()}) == 1,
+                    f"Incomplete measurements: {key}/{name}")
+    return pages
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("directory", type=Path, nargs="?",
+                   help="benchmark-rs-suite --output directory (omit for standalone --release or --app results)")
+    p.add_argument("--app", type=Path, help="optional benchmark-app --rs TSV")
+    p.add_argument("--release", type=Path, help="optional test-rs-release --repeat N --show-samples log")
+    p.add_argument("--output", type=Path, required=True, help="new HTML file")
+    opts = p.parse_args()
+    if opts.directory:
+        info, logs = read_logs(opts.directory)
+        pages = parse(logs)
+    elif opts.release or opts.app:
+        # Separate measurements have no suite manifest. Avoid attributing an
+        # independent run to the machine and revision of an older suite.
+        info, pages = {}, {}
+    else:
+        p.error("provide a benchmark directory, --release or --app")
+    if opts.release:
+        data = opts.release.read_bytes()
+        pages["release"], info["releaseVersion"] = read_release(data)
+        info["releaseSHA256"] = hashlib.sha256(data).hexdigest()
+    if opts.app:
+        data = opts.app.read_bytes()
+        pages["app"], info["audio"], info["appVersion"] = read_app(data)
+        info["appSHA256"] = hashlib.sha256(data).hexdigest()
+    payload = json.dumps({"host": info, "pages": pages}, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
+    template = TEMPLATE.read_text(encoding="utf-8")
+    require(template.count("REPORT_DATA") == 1, "Expected one JSON placeholder")
+    require(not opts.output.exists(), f"Choose a new output file: {opts.output}")
+    with opts.output.open("x", encoding="utf-8") as f:
+        f.write(template.replace("REPORT_DATA", payload))
+    print(f"{len(pages)} groups, {sum(len(g) for g in pages.values())} comparisons: {opts.output}")
+
+
+if __name__ == "__main__":
+    main()

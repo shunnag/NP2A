@@ -1,12 +1,132 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Open Task Manager in Windows 2000. The Performance tab shows the CPU history." : {
+    "Select “%@” to allow Windows to read and write this disk. Access is remembered for this command." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Windows 2000 のタスク マネージャを開きます。「パフォーマンス」で CPU の使用履歴を確認できます。"
+            "value" : "Windows で読み書きする「%@」を選択してください。次回このファイルを指定したときもアクセスを許可します。"
+          }
+        }
+      }
+    },
+    "Allow reading only, then install HOSTDRV.INF from HSTDRVNT.HDM in Windows 2000." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み取りだけを許可し、Windows 2000 で HSTDRVNT.HDM の HOSTDRV.INF をインストールします。"
+          }
+        }
+      }
+    },
+    "Check NPCLIP or try a shorter selection." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NPCLIP の動作を確認するか、選択範囲を短くしてください。"
+          }
+        }
+      }
+    },
+    "Choose Joystick port above and run NPJINST.EXE in Windows. The left stick and A, B, X, Y work independently of sound board mappings." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上で「ジョイスティックポート」を選び、Windows で NPJINST.EXE を実行します。左スティックと A・B・X・Y は音源ボードのボタン割り当てに影響されません。"
+          }
+        }
+      }
+    },
+    "Clipboard Changed" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードの内容が変わりました"
+          }
+        }
+      }
+    },
+    "Close files on the Windows shared drive before saving." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存する前に、Windows の共有ドライブで開いているファイルを閉じてください。"
+          }
+        }
+      }
+    },
+    "Copy Text from Windows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows のテキストを Mac にコピー"
+          }
+        }
+      }
+    },
+    "Copy some text on the Mac first" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先に Mac でテキストをコピーしてください"
+          }
+        }
+      }
+    },
+    "Copy the text in Windows again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows でもう一度テキストをコピーしてください。"
+          }
+        }
+      }
+    },
+    "Could Not Copy Text" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキストをコピーできませんでした"
+          }
+        }
+      }
+    },
+    "Could Not Send Text" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキストを送信できませんでした"
+          }
+        }
+      }
+    },
+    "Exchange text with Windows 2000 (NPCLIP)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000 とテキストをやりとりする（NPCLIP）"
+          }
+        }
+      }
+    },
+    "Fast SCSI (npstor)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高速 SCSI（npstor）"
           }
         }
       }
@@ -21,6 +141,96 @@
         }
       }
     },
+    "Install and run NPCLIP in Windows. Use the Edit menu to send or receive text. NP2A never syncs the Mac clipboard automatically." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows に NPCLIP を導入して起動します。「編集」メニューで送受信したときだけ、Mac のクリップボードを使います。"
+          }
+        }
+      }
+    },
+    "Install the NT version of NPCLIP.INF in Windows 2000, restart Windows, then run NPCLIP.EXE. Choose the direction of each transfer in the Edit menu." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000 で NT 版の NPCLIP.INF をインストールし、Windows を再起動して NPCLIP.EXE を実行してください。「編集」メニューでテキストを送受信できます。"
+          }
+        }
+      }
+    },
+    "Open Task Manager in Windows 2000. The Performance tab shows the CPU history." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000 のタスク マネージャを開きます。「パフォーマンス」で CPU の使用履歴を確認できます。"
+          }
+        }
+      }
+    },
+    "Send Clipboard Text to Windows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードのテキストを Windows へ送る"
+          }
+        }
+      }
+    },
+    "Start NPCLIP in Windows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows で NPCLIP を起動するには"
+          }
+        }
+      }
+    },
+    "Start NPCLIP in Windows…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows で NPCLIP を起動するには…"
+          }
+        }
+      }
+    },
+    "Text Copied from Windows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows のテキストを Mac にコピーしました"
+          }
+        }
+      }
+    },
+    "Text Sent to Windows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows にテキストを送りました"
+          }
+        }
+      }
+    },
+    "Use the NP21/W npstor driver in Windows 2000 with a SCSI disk below (512-byte sectors, up to 15 heads). Reset to apply. IDE drives are unaffected." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下の SCSI にディスク（512 バイト／セクタ、15 ヘッド以下）を接続し、Windows 2000 に NP21/W の npstor ドライバを導入します。リセット後に反映されます。IDE の動作は変わりません。"
+          }
+        }
+      }
+    },
     ", " : {
       "comment" : "Between board names in a list",
       "localizations" : {
@@ -28,6 +238,106 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "、"
+          }
+        }
+      }
+    },
+    "Install drivers inside Windows. Make NPDISP the primary display and disable the second monitor. Use the Windows 2000 mouse driver for seamless input." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ドライバは Windows 内で導入します。NPDISP はプライマリにし、もう一方のモニタを無効にします。シームレス操作には Windows 2000 用マウスドライバを使います。"
+          }
+        }
+      }
+    },
+    "Keep current" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更しない"
+          }
+        }
+      }
+    },
+    "NP21/W drivers for Windows 2000" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NP21/W の Windows 2000 用ドライバ"
+          }
+        }
+      }
+    },
+    "Select one accelerator and reset. NPDISP requires the NP21/W Windows 2000 display driver." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切り替えはリセット後に反映されます。NPDISP には NP21/W の Windows 2000 用ディスプレイドライバが必要です。"
+          }
+        }
+      }
+    },
+    "Shut down Windows before resetting the PC-9821. Install any new drivers in Windows." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リセット前に Windows をシャットダウンしてください。追加ドライバは Windows 内で導入します。"
+          }
+        }
+      }
+    },
+    "Virtual joystick for Windows 2000 (NPJOY)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000 用仮想ジョイスティック（NPJOY）"
+          }
+        }
+      }
+    },
+    "SB16 needs INT1 (IRQ 5), which a MIDI board is using. Check the MIDI interrupt in Devices and in Windows." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SB16 で使う INT1（IRQ 5）を MIDI ボードが使用中です。「デバイス」と Windows で MIDI の割り込みを確認してください。"
+          }
+        }
+      }
+    },
+    "WSS uses the Mate-X driver in Windows. The 86 and SB16 need separate NP21/W drivers. SB16 also needs files from Windows 2000. Choosing a board resets its switches." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WSS は Windows 標準の Mate-X ドライバ、86音源と SB16 は NP21/W の各ドライバを使います。SB16 には Windows 2000 のファイルも必要です。ボードを選ぶと、そのボードのスイッチを初期値に戻します。"
+          }
+        }
+      }
+    },
+    "Windows 2000 drive (read-only)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000 用ドライブ（読み取り専用）"
+          }
+        }
+      }
+    },
+    "Xe10 uses the Cirrus driver supplied with Windows. NPDISP uses a separate Windows 2000 driver for 32-bit color." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xe10 は Windows 標準の Cirrus ドライバに対応します。NPDISP は専用ドライバで32ビットカラーを表示します。"
           }
         }
       }
@@ -711,14 +1021,14 @@
         }
       }
     },
-    "About NP2A" : {
+    "About NP2A-RS" : {
       "comment" : "The title of a button that opens a panel showing information about the app.",
       "isCommentAutoGenerated" : true,
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NP2Aについて"
+            "value" : "NP2A-RSについて"
           }
         }
       }
@@ -909,6 +1219,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "OPN系音源の変更はリセット後に反映されます。OPL3は常にymfm-fixを使います。ステートを読み込むと、保存時の音源で再開します。"
+          }
+        }
+      }
+    },
+    "Apply" : {
+      "comment" : "Apply the selected settings without resetting the emulated machine.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "適用"
           }
         }
       }
@@ -1751,6 +2072,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "トラックファイルを選択…"
+          }
+        }
+      }
+    },
+    "Choose two CPUs before installing Windows. An existing installation needs the PC-9800 MPS multiprocessor HAL." : {
+      "comment" : "The preset cannot replace an installed guest HAL.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windowsのインストール前に2 CPUを選びます。既存のWindowsで2 CPUを使うには、PC-9800用のMPSマルチプロセッサHALが必要です。"
           }
         }
       }
@@ -2888,6 +3220,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "エミュレータコア: NP2kai %@\nROMファイルは含まれていません。"
+          }
+        }
+      }
+    },
+    "Enables IDE and automatic IDE BIOS selection. Fills only unused slots. No image is mounted or created." : {
+      "comment" : "No disk image is mounted or created.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IDEとIDE BIOSの自動選択を有効にします。空きスロットだけを使い、イメージの接続や作成は行いません。"
           }
         }
       }
@@ -4318,6 +4661,17 @@
         }
       }
     },
+    "Keep the PCI setting used during Windows installation." : {
+      "comment" : "Explains the lock beside the current PCI setting.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windowsのインストール時と同じPCI設定を維持します。"
+          }
+        }
+      }
+    },
     "Key repeat delay" : {
       "comment" : "Advanced setting keyrepeat_delay (np2a.ini key)",
       "localizations" : {
@@ -5687,24 +6041,304 @@
         }
       }
     },
-    "NP2A" : {
+    "CPU boost (experimental)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPUブースト（実験）"
+          }
+        }
+      }
+    },
+    "Boost target" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "演算の加速目標"
+          }
+        }
+      }
+    },
+    "Requires RS (IA-32) and JIT" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RS（IA-32）とJITが必要です"
+          }
+        }
+      }
+    },
+    "Runs eligible computations faster when the Mac has time to spare. The display, timers and audio keep their original rates. Use Automatic for timing-sensitive software." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Macに余力があるとき、一部の演算を加速します。画面・タイマー・音源の基準速度は変わりません。タイミングに敏感なソフトには「自動」を選んでください。"
+          }
+        }
+      }
+    },
+    "The target applies to translated computations in registers and RAM. It changes with the load. It is neither a measured speed nor the PC-98 clock." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変換済みのレジスタ・RAM演算に適用する係数です。負荷に合わせて変わります。PC-98のクロックや実測の速度とは異なります。"
+          }
+        }
+      }
+    },
+    "PC-9821 CPUs and timing" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC-9821のCPUと速度"
+          }
+        }
+      }
+    },
+    "For DOS and games, start with 1 CPU and Automatic. If the picture breaks up at high speed, lower the multiplier and reset. Test with a copy of your disk." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DOSやゲームでは、まず1 CPUと「自動」で試してください。高速時に表示が崩れるときは倍率を下げてリセットします。実験にはディスクのコピーを使ってください。"
+          }
+        }
+      }
+    },
+    "For an SMP guest, select RS (IA-32), the VX or VM model and the built-in BIOS. Choose 2, 4 or 8 CPUs and reset. Started CPUs shows how many the guest has brought online." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数CPU対応のOSでは、RS（IA-32）、互換機種のVXまたはVM、内蔵の互換BIOSを選びます。CPU数を2・4・8から選んでリセットすると、「起動済みのCPU」でOSが起動した数を確認できます。"
+          }
+        }
+      }
+    },
+    "Machine Settings…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシン設定…"
+          }
+        }
+      }
+    },
+    "RS execution" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RSの実行方式"
+          }
+        }
+      }
+    },
+    "Run on this Mac" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac側の処理方式"
+          }
+        }
+      }
+    },
+    "Automatic (Arm64 JIT)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動（Arm64 JIT）"
+          }
+        }
+      }
+    },
+    "Interpreter" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "逐次実行"
+          }
+        }
+      }
+    },
+    "Hypervisor with TSO" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hypervisor（TSO優先）"
+          }
+        }
+      }
+    },
+    "Hypervisor without TSO" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hypervisor（TSOなし）"
+          }
+        }
+      }
+    },
+    "Switch instantly without resetting. Automatic translates hot code directly. Hypervisor tries eligible loops in an Arm VM. If unavailable, RS falls back to the JIT or interpreter." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リセットせずに切り替えられます。自動では繰り返す処理をArm命令に変換します。Hypervisorでは一部のループをArm仮想マシンで実行します。利用できない場合はJITや逐次実行に切り替わります。"
+          }
+        }
+      }
+    },
+    "Active execution" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の実行方式"
+          }
+        }
+      }
+    },
+    "Using a fallback" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "利用可能な方式に切り替えて実行中"
+          }
+        }
+      }
+    },
+    "TSO applies only inside the Arm VM. Device access and timing stay with the PC-98 emulator." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TSOはArm仮想マシン内だけで使われます。機器へのアクセスや動作タイミングはPC-98エミュレータが管理します。"
+          }
+        }
+      }
+    },
+    "The CPU type controls what PC-98 software sees after a reset. Try an older model for software that checks the CPU." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リセット後にPC-98のソフトが認識するCPUを選びます。CPUの種類を判定するソフトには旧世代のモデルも試せます。"
+          }
+        }
+      }
+    },
+    "PC-9821 CPUs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC-9821 のCPU数"
+          }
+        }
+      }
+    },
+    "Keep APIC enabled with one CPU" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 CPUでもAPICを有効にする"
+          }
+        }
+      }
+    },
+    "Turn this on for MPS guests, including Windows 2000 installed with two CPUs. Two or more CPUs always use APIC. Reset to apply." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2 CPUでインストールしたWindows 2000など、MPS対応のOSを1 CPUで起動するときにオンにします。2 CPU以上では常に有効です。リセット後に反映します。"
+          }
+        }
+      }
+    },
+    "Use 1 for classic software. More CPUs require the emulated BIOS and an SMP guest. For dual-CPU Windows 2000, select 2 before installing. Reset to apply." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "従来のソフトには1 CPUをお勧めします。複数CPUには内蔵の互換BIOSとSMP対応のOSが必要です。Windows 2000で2 CPUを使う場合は、インストール前に2を選んでください。リセット後に反映します。"
+          }
+        }
+      }
+    },
+    "For multiple CPUs choose RS (IA-32), a PC-9801VX or VM compatibility model and the emulated BIOS. Other profiles run with one CPU." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数のCPUを使うには、CPUの種類を RS（IA-32）、互換機種を PC-9801VX または VM に設定し、内蔵の互換BIOSを使います。それ以外では1 CPUで動作します。"
+          }
+        }
+      }
+    },
+    "Started CPUs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "起動済みのCPU"
+          }
+        }
+      }
+    },
+    "Filled icons show CPUs started by the guest, including halted ones. The total is the running configuration. A saved state restores its own CPU count." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "塗りつぶしたアイコンは、ゲストが起動したCPUです。割り込み待ちも含みます。分母は現在の搭載数です。保存状態を読み込むと、保存時のCPU数に戻ります。"
+          }
+        }
+      }
+    },
+    "Multiple CPUs require RS (IA-32) and the emulated PC-98 BIOS." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数のCPUには RS（IA-32）と内蔵の互換BIOSが必要です。"
+          }
+        }
+      }
+    },
+    "NP2A-RS" : {
       "comment" : "Title of the alert shown when a message is received.",
       "isCommentAutoGenerated" : true,
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NP2A"
+            "value" : "NP2A-RS"
           }
         }
       }
     },
-    "NP2A can start with its built-in BIOS and Mac fonts. To use your own bios.rom and font.rom, put them in the ROM folder and reopen NP2A." : {
+    "You can start with the built-in BIOS and Mac fonts. To use your own bios.rom and font.rom, put them in the ROM folder and reopen the app." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "内蔵BIOSとMacのフォントで起動できます。お手持ちのbios.romやfont.romを使うときは、ROMフォルダに入れてNP2Aを起動し直します。"
+            "value" : "内蔵BIOSとMacのフォントで起動できます。お手持ちのbios.romやfont.romを使うときは、ROMフォルダに入れてアプリを起動し直します。"
           }
         }
       }
@@ -5797,12 +6431,12 @@
         }
       }
     },
-    "NP2A Help" : {
+    "NP2A-RS Help" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NP2Aヘルプ"
+            "value" : "NP2A-RSヘルプ"
           }
         }
       }
@@ -5829,7 +6463,7 @@
         }
       }
     },
-    "NP2A starts in PC-9821 mode by default. Choose Machine > Machine Mode to switch to PC-9801." : {
+    "PC-9821 is the default mode. Choose Machine > Machine Mode to switch to PC-9801." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -6352,6 +6986,17 @@
         }
       }
     },
+    "PC-9801VX · Built-in BIOS · 16-bit I/O" : {
+      "comment" : "Hardware used for Windows 2000.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC-9801VX・内蔵の互換BIOS・16ビットI/O"
+          }
+        }
+      }
+    },
     "PC-9821 always supports 16 analog colors. This option can be changed in PC-9801 mode." : {
       "comment" : "PC-9821, color16b",
       "localizations" : {
@@ -6535,6 +7180,17 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "ポートBの音源"
+          }
+        }
+      }
+    },
+    "Prepare primary IDE for a hard disk and CD-ROM" : {
+      "comment" : "Option to fill vacant IDE slots.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライマリIDEにハードディスクとCD-ROMを設定"
           }
         }
       }
@@ -7141,6 +7797,28 @@
         }
       }
     },
+    "Review 2-CPU Setup…" : {
+      "comment" : "Shows the proposed configuration before changing machine settings.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2 CPUの設定を確認…"
+          }
+        }
+      }
+    },
+    "Review the RS CPU, memory, BIOS and I/O settings before applying them." : {
+      "comment" : "Help for the Windows 2000 setup button.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RSのCPU、メモリ、BIOS、I/Oの設定を適用前に確認します。"
+          }
+        }
+      }
+    },
     "Rhythm" : {
       "comment" : "The name of the volume slider for the rhythm sound.",
       "isCommentAutoGenerated" : true,
@@ -7740,6 +8418,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "設定を読み込みました"
+          }
+        }
+      }
+    },
+    "Settings match" : {
+      "comment" : "Current machine settings already match the proposed profile.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定済み"
           }
         }
       }
@@ -8598,6 +9287,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ベースクロックに掛ける倍率です。リセット時に2.4576 MHzでは1～1747倍、1.9968 MHzでは1～2048倍の範囲に収めます。起動音の長さの調整（SBEEPADJ）には設定値を使います。"
+          }
+        }
+      }
+    },
+    "This is the target clock for the guest. Lower the multiplier if sound breaks up or software runs too fast. Higher values can slow the whole machine when several CPUs are active." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲスト側の目標クロックです。音が途切れたり、ソフトが速く動きすぎたりする場合は倍率を下げてください。複数のCPUが動作中は、倍率を上げるとかえって全体が遅くなることがあります。"
           }
         }
       }
@@ -10122,6 +10821,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ウインドウアクセラレータのオプション…"
+          }
+        }
+      }
+    },
+    "Windows 2000" : {
+      "comment" : "Machine preset for Windows 2000 on a PC-9821.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000"
           }
         }
       }

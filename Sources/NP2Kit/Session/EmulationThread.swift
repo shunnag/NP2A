@@ -34,6 +34,7 @@ struct EmulationStatus: Sendable, Equatable {
     var speed: Double = 0
     var framesPerSecond: Double = 0
     var resyncCount = 0
+    var rsStatus: RSStatus?
     var midi = MIDISummary()
     var midiBytes: UInt64 = 0
 }
@@ -298,9 +299,13 @@ final class EmulationThread: Sendable {
             }
 
             let frameStart = Self.now()
+            let timing = trace.enabled && mode == .normal
+            let queued = timing ? EmulatorCore.audioAvailable : 0
+            let cpuStart = timing ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
             let before = core.emulatedTimeNanoseconds
             core.runFrame()
-            let coreDone = trace.enabled ? Self.now() : 0
+            let cpu = timing ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- cpuStart : 0
+            let coreDone = timing ? Self.now() : 0
             let duration = core.emulatedTimeNanoseconds &- before
 
             var sizeChanged = false
@@ -320,7 +325,7 @@ final class EmulationThread: Sendable {
             if mode == .normal {
                 if trace.enabled {
                     trace.record(frame: core.frameCount, deadline: pacer.deadline, start: frameStart,
-                                 coreDone: coreDone, end: finished, target: audioTarget)
+                                 coreDone: coreDone, cpu: cpu, end: finished, before: queued, target: audioTarget)
                 }
                 pacer.frameCompleted(frameStart: frameStart, now: finished, frameDuration: duration,
                                      audioFill: audioTarget > 0 ? EmulatorCore.audioAvailable : nil,
@@ -377,6 +382,7 @@ final class EmulationThread: Sendable {
         status.speed = meter.speed
         status.framesPerSecond = meter.framesPerSecond
         status.resyncCount = pacer.resyncCount
+        status.rsStatus = core.rsStatus
         let midi = try? core.midiStatus()
         status.midi = midi.map(MIDISummary.init) ?? MIDISummary()
         status.midiBytes = midi?.bytes ?? 0
@@ -412,24 +418,30 @@ private struct PacingTrace {
     let enabled = ProcessInfo.processInfo.environment["NP2A_TRACE_PACING"] == "1"
     private struct Sample {
         let frame: UInt64
-        let late, run, publish: UInt64
-        let queued, target: Int
+        let late, run, cpu, publish: UInt64
+        let before, queued, target: Int
         let underruns: UInt64
+        // Includes worker synchronization and I/O as well as preemption.
+        var offThread: UInt64 { run - min(run, cpu) }
     }
     private var worstLate: Sample?
     private var worstRun: Sample?
+    private var worstCPU: Sample?
+    private var worstWait: Sample?
     private var worstPublish: Sample?
     private var audio: [Sample] = []
     private var lastUnderruns: UInt64 = 0
 
     mutating func record(frame: UInt64, deadline: UInt64?, start: UInt64,
-                         coreDone: UInt64, end: UInt64, target: Int) {
+                         coreDone: UInt64, cpu: UInt64, end: UInt64, before: Int, target: Int) {
         let sample = Sample(frame: frame, late: start - min(start, deadline ?? start),
-                            run: coreDone - start, publish: end - coreDone,
-                            queued: EmulatorCore.audioAvailable, target: target,
+                            run: coreDone - start, cpu: cpu, publish: end - coreDone,
+                            before: before, queued: EmulatorCore.audioAvailable, target: target,
                             underruns: NP2AAudioRenderGetStats().underruns)
         if worstLate == nil || sample.late > (worstLate?.late ?? 0) { worstLate = sample }
         if sample.run > (worstRun?.run ?? 0) { worstRun = sample }
+        if sample.cpu > (worstCPU?.cpu ?? 0) { worstCPU = sample }
+        if sample.offThread > (worstWait?.offThread ?? 0) { worstWait = sample }
         if sample.publish > (worstPublish?.publish ?? 0) { worstPublish = sample }
         if sample.underruns > lastUnderruns && audio.count < 12 { audio.append(sample) }
         lastUnderruns = sample.underruns
@@ -437,9 +449,9 @@ private struct PacingTrace {
 
     func finish() {
         guard enabled else { return }
-        for sample in [worstLate, worstRun, worstPublish].compactMap({ $0 }) + audio {
-            print("NP2A_PACING", sample.frame, sample.late, sample.run, sample.publish,
-                  sample.queued, sample.target, sample.underruns)
+        for sample in [worstLate, worstRun, worstCPU, worstWait, worstPublish].compactMap({ $0 }) + audio {
+            print("NP2A_PACING", sample.frame, sample.late, sample.run, sample.cpu, sample.publish,
+                  sample.before, sample.queued, sample.target, sample.underruns)
         }
     }
 }

@@ -15,6 +15,9 @@ import PackageDescription
 // ymfm-fix is the default for both machines. Opt into cisc's separately
 // licensed fmgen at build time to offer it as a second OPN synthesizer.
 let withFmgen = Context.environment["NP2A_FMGEN"] == "1"
+// The NP2A-RS branch replaces only the PC-9821 dispatcher. Reference
+// builds intentionally omit the new engine, HVF and its compile flag.
+let withRS = Context.environment["NP2A_RS"] != "0"
 
 // The Sound Blaster 16 emulation (CT1741 DSP, CT1745 mixer and the SB16
 // board) is compiled unless the package is built with NP2A_SB16=0, which
@@ -287,6 +290,9 @@ let patchedSources: Set<String> = [
     "fdd/diskdrv.c",
     "fdd/newdisk.c",
     "generic/cmjasts.c",
+    "generic/hostdrv.c",
+    "generic/hostdrvnt.c",
+    "generic/hostdrvwincompat.c",
     "i286c/cpumem.c",
     "i286c/i286c.c",
     "i286c/i286c_mn.c",
@@ -306,6 +312,7 @@ let patchedSources: Set<String> = [
     "i386c/ia32/instructions/fpu/softfloat3/s_normRoundPackToExtF80.c",
     "i386c/ia32/instructions/fpu/softfloat3/s_normSubnormalExtF80Sig.c",
     "i386c/ia32/instructions/misc_inst.c",
+    "i386c/ia32/instructions/seg_reg.c",
     "i386c/ia32/instructions/sse/sse.c",
     "i386c/ia32/instructions/sse2/sse2.c",
     "i386c/ia32/instructions/sse3/sse3.c",
@@ -317,11 +324,13 @@ let patchedSources: Set<String> = [
     "i386c/ia32/instructions/system_inst.c",
     "i386c/ia32/interface.c",
     "i386c/ia32/paging.c",
+    "i386c/ia32/resolve.c",
     "i386c/ia32/segments.c",
     "i386c/ia32/task.c",
     "io/gdc.c",
     "io/iocore.c",
     "io/np2sysp.c",
+    "io/pic.c",
     "io/pit.c",
     "io/upd4990.c",
     "mem/memvram.c",
@@ -865,6 +874,13 @@ let midiDefines: [String] = [
 ]
 // END NP2A-MIDI-DEFINES
 
+// BEGIN NP2A-RS-DEFINES
+let rsDefines: [String] = [
+    "NP2A_RS",
+    "USE_CPU_EIPMASK",
+]
+// END NP2A-RS-DEFINES
+
 // Header search paths of both core targets, relative to the target's
 // directory (Sources/NP2Core, Sources/NP2Core98), followed by those of the
 // core's CPU (CMakeLists.txt NP2kai_ia32_include_dirs and
@@ -1006,6 +1022,8 @@ let coreAPIHeaderPath = "../NP2CoreAPI/include"
 // linker merges across objects. unsafeFlags are accepted because the
 // package is used as a root or local package only.
 func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
+    let rs = core.variant == "ia32" && withRS
+    let cpuSources = rs ? core.sources.filter { $0 != "i386c/ia32/cpu.c" } : core.sources
     let entry: [CSetting] = [
         .headerSearchPath(coreAPIHeaderPath),
         .define("NP2A_CORE_ENTRY", to: core.entry),
@@ -1019,6 +1037,12 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
         .define("NP2A_IN_CORE"),
     ]
     let isolation: [CSetting] = [.unsafeFlags(["-fvisibility=hidden", "-fno-common"])]
+    // Full LTO only for the experimental IA-32 release build. ThinLTO
+    // diverged on x87 test 536. See Docs/RS/windows2000-performance.md.
+    let rsOptions: [CSetting] = [
+        .headerSearchPath("rs"),
+        .unsafeFlags(["-O3", "-flto=full"], .when(configuration: .release)),
+    ]
     let isolationCXX: [CXXSetting] = [
         .unsafeFlags(["-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common"]),
         // Inline the per-tick FM and SSG loops in Release. Keep the
@@ -1030,19 +1054,20 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
         dependencies: withMIDI ? [.product(name: "NeiroCore", package: "NeiroKit")] : [],
         path: path,
         exclude: upstreamSubmodules,
-        sources: (upstreamSources + core.sources).map(corePath)
+        sources: (upstreamSources + cpuSources).map(corePath)
+            + (rs ? ["rs"] : [])
             + ymfmSources
             + (withFmgen ? fmgenSources.map(corePath) : [])
             + (withSB16 ? sb16Sources.map(corePath) : [])
             + ["port"],
         publicHeadersPath: "include",
-        cSettings: coreCSettings(core) + entry + isolation,
+        cSettings: coreCSettings(core) + entry + isolation + (rs ? rsDefines.map { CSetting.define($0) } + rsOptions : []),
         cxxSettings: coreCXXSettings(core) + entryCXX + isolationCXX,
         linkerSettings: [
             .linkedFramework("CoreFoundation"),
             .linkedFramework("CoreGraphics"),
             .linkedFramework("CoreText"),
-        ]
+        ] + (rs ? [.linkedFramework("Hypervisor", .when(platforms: [.macOS]))] : [])
     )
 }
 

@@ -1,0 +1,277 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Same inputs, two independent arithmetic implementations. Do not turn
+// NaNs into host C floating-point values, even for comparisons or output.
+#include "floating.h"
+#include <i386c/ia32/instructions/fpu/softfloat3/softfloat.h>
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static uint32_t seed = 0x9801abcd;
+static uint32_t draw(void)
+{
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    return seed;
+}
+
+static uint64_t operand(unsigned i, unsigned w)
+{
+    if (i >= 24) return w == 4 ? draw() : ((uint64_t)draw() << 32) | draw();
+    uint64_t one = w == 4 ? 0x3f800000 : UINT64_C(0x3ff0000000000000);
+    uint64_t tiny = w == 4 ? 0x00800000 : UINT64_C(0x0010000000000000);
+    uint64_t inf = one * 2 + tiny;
+    uint64_t sign = inf + tiny;
+    uint64_t bits[] = {0, sign, 1, sign+1, tiny-1, tiny, tiny+1, tiny+sign, one-1, one, one+1,
+                       one-tiny, one+tiny, one+sign, inf-1, inf+sign-1, inf, inf+sign,
+                       inf+1, inf+sign+2, inf+tiny/2, inf+tiny/2+4, inf+sign+tiny/2+3, sign+one-1};
+    return bits[i];
+}
+
+#if defined(__x86_64__)
+#include "floating-x86.inc"
+static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, bool scalar, uint32_t csr)
+{
+    uint32_t saved, out;
+#define ARITH(mnemonic) __asm__ volatile("stmxcsr %0\nldmxcsr %3\nmovdqu %2, %%xmm0\n" \
+                         "movdqu %4, %%xmm1\n" mnemonic " %%xmm1, %%xmm0\n" \
+                         "stmxcsr %1\nmovdqu %%xmm0, %2\nldmxcsr %0" \
+                     : "=&m"(saved), "=&m"(out), "+m"(*dst) : "m"(csr), "m"(*src) \
+                     : "xmm0", "xmm1", "memory")
+#define FORM(inst) do { \
+        if (w == 4 && scalar) ARITH(inst "ss"); \
+        else if (w == 4) ARITH(inst "ps"); \
+        else if (scalar) ARITH(inst "sd"); \
+        else ARITH(inst "pd"); \
+    } while (0)
+    switch (op) {
+    case RSF_ADD: FORM("add"); break;
+    case RSF_SUB: FORM("sub"); break;
+    case RSF_MUL: FORM("mul"); break;
+    case RSF_DIV: FORM("div"); break;
+    case RSF_SQRT: FORM("sqrt"); break;
+    case RSF_MIN: FORM("min"); break;
+    default: FORM("max"); break;
+    }
+#undef FORM
+#undef ARITH
+    return out & 63;
+}
+#else
+#include "trace.h"
+static bool afp;
+static unsigned retries;
+static RSNative compile(unsigned op, unsigned w, bool scalar, bool alias, bool checked)
+{
+    unsigned skip = !scalar && w == 4;
+    uint8_t code[] = {scalar ? (w == 4 ? 0xf3 : 0xf2) : 0x66,
+                      0x0f, op, alias ? 0xc0 : 0xc1, 0xeb, (uint8_t)(skip - 6u)};
+    RSBlock b = {0};
+    RSCode out;
+    rs_decode_block(&b, code + skip, 6 - skip, 3);
+    assert(b.count == 2 && rs_lower_target(&b, &out, false, !checked, false));
+    assert(b.plan.xmm && b.plan.floating && b.plan.checked == checked);
+    assert(b.plan.bank == 16 && b.plan.loop && b.op[0].src == 1u - alias);
+    RSNative run = rs_host_publish(out.words, out.bytes);
+    assert(run);
+    return run;
+}
+
+static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, bool scalar, uint32_t csr)
+{
+    uint64_t a, b, c, d;
+    __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(a), "=r"(b) :: "memory");
+    static RSNative forms[2][16][2][2][2];
+    bool alias = !memcmp(dst, src, 16);
+    RSFloat x = *dst;
+    unsigned f = afp ? rs_fp_arm(dst, src, op, w, scalar, csr)
+                     : rs_fp_soft(dst, src, op, w, scalar, csr);
+    for (unsigned checked = !afp; checked < 2; ++checked) {
+        RSNative *run = &forms[checked][op & 15][w == 8][scalar][alias];
+        if (!*run) *run = compile(op, w, scalar, alias, checked);
+        RSFrame state = { .budget = 9, .guest_fpcr = rs_fp_jit_control(csr, checked) };
+        memcpy(&state.vectors[0], &x, 16);
+        memcpy(&state.vectors[1], src, 16);
+        (*run)(&state);
+        assert(!memcmp(&state.vectors[1], src, 16));
+        if (checked && (state.guest_fpsr & RSF_RETRY)) {
+            ++retries;
+            assert(!state.iterations);
+            continue;
+        }
+        assert(state.taken && state.iterations == 1 && !state.budget);
+        if (memcmp(&state.vectors[0], dst, 16) || f != rs_fp_status(state.guest_fpsr)) {
+            fprintf(stderr, "JIT mismatch, checked=%u op=%x w=%u scalar=%u csr=%x "
+                    "a=%016llx b=%016llx flags=%x FPSR=%x\n", checked, op, w, scalar, csr,
+                    (unsigned long long)x.q[0], (unsigned long long)src->q[0], f, state.guest_fpsr);
+            abort();
+        }
+    }
+    __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(c), "=r"(d) :: "memory");
+    assert(a == c && b == d);
+    return f;
+}
+
+static void retry_memory(void)
+{
+    // The first four iterations produce normal values. The fifth
+    // underflows exactly. Even the earlier stores must be discarded.
+    uint8_t bytes[] = {0x0f,0x10,0x03, 0x0f,0x59,0xc1, 0x0f,0x11,0x03, 0x49,0x75,0};
+    bytes[sizeof(bytes)-1] = (uint8_t)(0u-sizeof(bytes));
+    RSBlock b = {0};
+    RSCode out;
+    rs_decode_block(&b, bytes, sizeof(bytes), 3);
+    assert(rs_lower(&b, &out) && b.plan.checked && b.plan.promoted && b.plan.nmem == 2);
+    RSNative run = rs_host_publish(out.words, out.bytes);
+    assert(run);
+    for (unsigned i = 1; i <= 9; ++i) {
+        RSFloat mem = {.d={0x02800000}}, mult = {.d={0x3f000000}};
+        RSFrame frame = {.budget = 512, .guest_fpcr = rs_fp_jit_control(0x1f80, true)};
+        frame.r[RS_CX] = i;
+        frame.window[0] = frame.window[1] = rs_window((uintptr_t)&mem, 0, 0);
+        memcpy(&frame.vectors[1], &mult, 16);
+        run(&frame);
+        if (i < 5) {
+            assert(frame.iterations == i && !frame.guest_fpsr);
+            assert(mem.d[0] == 0x02800000u - i*0x800000u);
+        } else {
+            assert(!frame.iterations && (frame.guest_fpsr & RSF_RETRY));
+            assert(mem.d[0] == 0x02800000u);
+        }
+        assert(!(mem.d[1] | mem.d[2] | mem.d[3]));
+    }
+    // A varying cursor would store to RAM before knowing the outcome.
+    // A shorter generated prefix is OK, a direct store is not.
+    uint8_t moving[] = {0x0f,0x59,0xc1,0x0f,0x11,0x03,0x83,0xc3,0x10,0x49,0x75,0xf4};
+    rs_decode_block(&b, moving, sizeof(moving), 3);
+    assert(!rs_lower(&b, &out) || b.plan.count < 2);
+}
+#endif
+
+#include "floating-horizontal.inc"
+
+static void range_faults(void)
+{
+    // With the range exception unmasked, PE reflects rounding of the
+    // significand, independent of exponent clamping (Intel SDM 11.5).
+    for (unsigned w = 4; w <= 8; w += 4) {
+        uint64_t one = w == 4 ? 0x3f800000u : UINT64_C(0x3ff0000000000000);
+        uint64_t tiny = w == 4 ? 0x00800000u : UINT64_C(0x0010000000000000);
+        uint64_t high = one * 2, two = one + tiny;
+        RSFloat x = {.q={high}}, y = {.q={two}};
+        assert(rs_fp_soft(&x, &y, RSF_MUL, w, true, 0x1b80) == RSF_OE);
+        x.q[0] = high+1;
+        y.q[0] = two+1;
+        assert(rs_fp_soft(&x, &y, RSF_MUL, w, true, 0x1b80) == (RSF_OE | RSF_PE));
+        x.q[0] = y.q[0] = high;
+        assert(rs_fp_soft(&x, &y, RSF_ADD, w, true, 0x1b80) == RSF_OE);
+        x.q[0] = y.q[0] = tiny;
+        assert(rs_fp_soft(&x, &y, RSF_MUL, w, true, 0x1780) == RSF_UE);
+        x.q[0] = 1;
+        y.q[0] = two;
+        assert(rs_fp_soft(&x, &y, RSF_DIV, w, true, 0x1780) == (RSF_DE | RSF_UE));
+        x.q[0] = 1;
+        y.q[0] = two + tiny/2;
+        assert(rs_fp_soft(&x, &y, RSF_DIV, w, true, 0x1780) == (RSF_DE | RSF_UE | RSF_PE));
+    }
+}
+
+static void known(void)
+{
+    RSFloat x = {.d = {0x3f800000,0x3f800000,0x00000001,0x7fc00000}};
+    RSFloat y = {.d = {0,0x40400000,0x00800000,0x7f800001}};
+    RSFloat z = x;
+    assert(rs_fp_soft(&z, &y, RSF_DIV, 4, false, 0x1d80) == 7);
+    z = x;
+    assert(rs_fp_soft(&z, &y, RSF_DIV, 4, false, 0x1f80) == 0x27);
+    assert(z.d[0] == 0x7f800000 && z.d[1] == 0x3eaaaaab && z.d[3] == x.d[3]);
+    x.d[0] = 0x00800000;
+    y.d[0] = 0x3f000000;
+    z = x;
+    assert(rs_fp_soft(&z, &y, RSF_MUL, 4, true, 0x1780) == RSF_UE);
+    z = x;
+    assert(rs_fp_soft(&z, &y, RSF_MUL, 4, true, 0x1f80) == 0 && z.d[0] == 0x00400000);
+    assert(rs_fp_soft(&x, &y, RSF_MUL, 4, true, 0x9f80) == 0x30 && !x.d[0]);
+}
+
+static void comparison_status(void)
+{
+    for (unsigned w = 4; w <= 8; w += 4)
+    for (unsigned reverse = 0; reverse < 2; ++reverse)
+    for (unsigned p = 0; p < 10; ++p)
+    for (unsigned i = 0; i < 3; ++i) {
+        RSFloat a = {0}, b = {0};
+        uint64_t x = operand(i == 0 ? 20 : i == 1 ? 18 : 9, w);
+        a.q[0] = reverse ? x : 1;
+        b.q[0] = reverse ? 1 : x;
+        unsigned expected = i == 2 ? RSF_DE :
+            i == 1 || p == 1 || p == 2 || p == 5 || p == 6 || p == 9 ? RSF_IE : 0;
+        assert(rs_fp_compare(&a, &b, w, true, p, RSF_MASKS) == expected);
+        if (i < 2 && p >= 8) assert(a.d[0] == 0x45);
+    }
+    RSFloat a = {.d = {0x7fc00000, 1}}, b = {.d = {1, 0x3f800000}};
+    assert(rs_fp_compare(&a, &b, 4, false, 3, RSF_MASKS) == RSF_DE);
+    assert(a.d[0] == UINT32_MAX && a.d[1] == 0);
+}
+
+int main(int argc, char **argv)
+{
+    const unsigned ops[] = {RSF_ADD, RSF_SUB, RSF_MUL, RSF_DIV, RSF_SQRT, RSF_MIN, RSF_MAX};
+    unsigned extra = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 10) : 4096;
+    assert(extra <= 1000000);
+    softfloat_exceptionFlags = 0x11;
+    softfloat_roundingMode = softfloat_round_max;
+    known();
+    range_faults();
+    comparison_status();
+#if !defined(__x86_64__)
+    afp = rs_fp_available();
+    if (!afp && getenv("REQUIRE_AFP")) { fputs("FEAT_AFP unavailable\n", stderr); return 1; }
+    retry_memory();
+#endif
+    unsigned count = 0, errors = 0;
+    for (unsigned i = 0; i < sizeof(ops)/sizeof(ops[0]); ++i)
+    for (unsigned width = 4; width <= 8; width += 4)
+    for (unsigned scalar = 0; scalar < 2; ++scalar)
+    for (unsigned mode = 0; mode < 16; ++mode)
+    for (unsigned k = 0; k < 24*24 + extra; ++k) {
+        RSFloat a, b;
+        for (unsigned j = 0; j < 16/width; j++) {
+            unsigned p = k < 24*24 ? (k/24+j)%24 : 24;
+            unsigned q = k < 24*24 ? (k%24+j)%24 : 24;
+            if (width == 4) {
+                a.d[j] = (uint32_t)operand(p, width);
+                b.d[j] = (uint32_t)operand(q, width);
+            } else {
+                a.q[j] = operand(p, width);
+                b.q[j] = operand(q, width);
+            }
+        }
+        unsigned csr = 0x1f80 | ((mode & 7) << 13) | ((mode & 8) << 3);
+        RSFloat x = a, y = a;
+        unsigned f = rs_fp_soft(&x, &b, ops[i], width, scalar, csr);
+        unsigned g = reference(&y, &b, ops[i], width, scalar, csr);
+        ++count;
+        if (f != g || memcmp(&x, &y, 16)) {
+            if (++errors <= 8)
+                fprintf(stderr, "%02x %u %s csr=%04x test=%u %016llx,%016llx "
+                        "soft=%016llx:%02x reference=%016llx:%02x\n", ops[i], width,
+                        scalar ? "scalar" : "packed", csr, k, (unsigned long long)a.q[0],
+                        (unsigned long long)b.q[0], (unsigned long long)x.q[0], f,
+                        (unsigned long long)y.q[0], g);
+        }
+    }
+    assert(softfloat_exceptionFlags == 0x11 && softfloat_roundingMode == softfloat_round_max);
+    printf("%u SSE numerical and status comparisons, %u differences\n", count, errors);
+#if !defined(__x86_64__)
+    assert(retries && retries < count);
+    printf("AFP=%u, base Arm JIT accepted %u, clean retries %u\n", afp, count - retries, retries);
+#else
+    if (more(extra)) return 1;
+#endif
+    if (horizontal(extra)) return 1;
+    assert(softfloat_exceptionFlags == 0x11 && softfloat_roundingMode == softfloat_round_max);
+    return errors != 0;
+}

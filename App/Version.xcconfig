@@ -13,4 +13,4 @@ NP2A_VERSION = $(MARKETING_VERSION).$(NP2KAI_DATE).$(CURRENT_PROJECT_VERSION)$(N
 
 // A locally signed fmgen build needs its own sandbox and resume files.
 NP2A_BUNDLE_SUFFIX_1 = .fmgen
-PRODUCT_BUNDLE_IDENTIFIER = io.github.shunnag.NP2A$(NP2A_BUNDLE_SUFFIX_$(NP2A_FMGEN))
+PRODUCT_BUNDLE_IDENTIFIER = io.github.shunnag.NP2A.RS$(NP2A_BUNDLE_SUFFIX_$(NP2A_FMGEN))

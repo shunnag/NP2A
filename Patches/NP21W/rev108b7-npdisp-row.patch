@@ -1,0 +1,60 @@
+--- a/wab/npdisp2k/npdisp_w2k_blt.cpp
++++ b/wab/npdisp2k/npdisp_w2k_blt.cpp
+@@ -390,7 +390,7 @@
+ 	return 1;
+ }
+ 
+-static void npdisp_w2k_bltCopyScreenRect(const NPDISP_W2K_RECT *rect, int dstX, int dstY, int srcX, int srcY, UINT32 bytesPerPixel)
++static void npdisp_w2k_bltScreenRect(const NPDISP_W2K_RECT *rect, int dstX, int dstY, int srcX, int srcY, UINT32 bytesPerPixel, UINT8 rop)
+ {
+ 	UINT8 *bits = (UINT8 *)npdispwin.pBits;
+ 	int sx;
+@@ -401,6 +401,7 @@
+ 	int last;
+ 	int step;
+ 	int y;
++	int saveRow;
+ 	UINT32 rowBytes;
+ 
+ 	if (!rect) return;
+@@ -409,6 +410,10 @@
+ 	width = rect->right - rect->left;
+ 	height = rect->bottom - rect->top;
+ 	rowBytes = (UINT32)width * bytesPerPixel;
++	/* Reverse vertical overlap. A logical ROP can overwrite a later
++	 * source pixel on the same row when the destination moves right. */
++	saveRow = rop != 0xcc && sy == rect->top && sx < rect->left && sx + width > rect->left;
++	if (saveRow) npdisp_w2k_bltRowScratch.resize(rowBytes);
+ 	if (rect->top > sy && rect->top < sy + height) {
+ 		first = height - 1;
+ 		last = -1;
+@@ -422,7 +427,16 @@
+ 	for (y = first; y != last; y += step) {
+ 		UINT8 *dst = bits + (UINT32)(rect->top + y) * npdispwin.stride + (UINT32)rect->left * bytesPerPixel;
+ 		UINT8 *src = bits + (UINT32)(sy + y) * npdispwin.stride + (UINT32)sx * bytesPerPixel;
+-		memmove(dst, src, rowBytes);
++		if (rop == 0xcc) {
++			memmove(dst, src, rowBytes);
++		}
++		else {
++			if (saveRow) {
++				memcpy(&npdisp_w2k_bltRowScratch[0], src, rowBytes);
++				src = &npdisp_w2k_bltRowScratch[0];
++			}
++			npdisp_w2k_bltApplyRow(dst, src, width, 0, rop);
++		}
+ 	}
+ }
+ 
+@@ -597,9 +611,9 @@
+ 		}
+ 	}
+ 
+-	if (srcIsScreen && rop == 0xcc && clipRects.size() == 1 && !useRealizedPattern) {
++	if (srcIsScreen && clipRects.size() == 1 && !usesPattern && (rop == 0xcc || sourceOverlap)) {
+ 		UINT64 workPixels = npdisp_w2k_bltWorkPixels(&clipRects);
+-		npdisp_w2k_bltCopyScreenRect(&clipRects[0], dstX, dstY, srcX, srcY, bytesPerPixel);
++		npdisp_w2k_bltScreenRect(&clipRects[0], dstX, dstY, srcX, srcY, bytesPerPixel, rop);
+ 		npdisp_w2k_bltUpdateDirty(&clipRects);
+ 		npdisp_w2k_chargePixels(workPixels);
+ 		npdisp_w2k_traceBitBltClass(NPDISP_W2K_BITBLT_TRACE_S2S, workPixels, 0, 0);

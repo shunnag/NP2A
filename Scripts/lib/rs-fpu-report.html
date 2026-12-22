@@ -1,0 +1,270 @@
+<!doctype html>
+<!-- NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE). -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>NP2A-RS ｜ PC-9821の浮動小数点と複数CPU</title>
+<style>
+:root{--bg:#0d131c;--field:#141e2a;--line:#2c3a49;--main:#eff6fd;--dim:#acbecf;--mint:#71e9b7;--old:#93a5be;--orange:#ffce87}
+*{box-sizing:border-box}
+html{background:var(--bg);color:var(--main);font:16px/1.72 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;font-feature-settings:"palt";letter-spacing:.025em}
+body{margin:auto;max-width:1220px;padding:0 clamp(16px,4vw,54px) 38px}
+h1,h2,h3,p,figure{margin:0}h1{font-size:clamp(23px,3vw,36px);line-height:1.4;letter-spacing:-.01em}h2{font-size:clamp(20px,2vw,26px)}h3{font-size:18px}
+header,footer,nav,.flex,.buttons,figcaption{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding:30px 0 24px}
+.brand,.num,small{font:600 13px/1.6 ui-monospace,"SFMono-Regular",monospace;letter-spacing:.04em}
+.brand{color:var(--mint);display:flex;gap:12px;align-items:center;font-size:17px}
+.mark{height:22px;width:30px;display:flex;align-items:end;gap:3px}
+.mark i{flex:1;background:var(--mint);height:100%;border-radius:1px}
+.mark i:nth-child(1){height:36%}.mark i:nth-child(2){height:70%}.mark i:nth-child(4){height:60%}
+small,footer,p,.note,.num{color:var(--dim)}
+p{line-height:1.85}h1+p{margin-top:10px}
+nav{justify-content:flex-start;column-gap:24px;margin:25px 0;border-bottom:1px solid var(--line)}
+button,select{font:inherit;color:inherit;background:transparent;border:0;padding:0;cursor:pointer}
+nav button{min-height:40px;border-bottom:3px solid transparent;line-height:3;margin-bottom:-1px;font-weight:600;font-size:15px;color:var(--dim)}
+nav button[aria-pressed="true"]{border-color:var(--mint);color:var(--mint)}
+button:hover,summary:hover{color:var(--mint)}
+button:focus-visible,summary:focus-visible,select:focus-visible{outline:2px solid var(--mint);outline-offset:4px}
+section[hidden]{display:none}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.shot{border:1px solid var(--line);background:var(--field);border-radius:12px;overflow:hidden;padding:10px}
+.shot button{width:100%;display:block;cursor:zoom-in}.shot button:focus-visible{outline-offset:3px}
+.shot img{display:block;width:100%;height:auto}
+figcaption{font-size:14px;font-weight:600;padding:11px 5px 1px}
+figcaption span:last-child{color:var(--mint);font-size:14px}
+.note{font-size:13px;margin:10px 0 18px}
+.jump{color:var(--mint);font-weight:600;font-size:14px;text-underline-offset:.22em}
+.jump:focus-visible{outline:2px solid currentColor;outline-offset:4px}
+#windows,#screens{scroll-margin-top:18px}
+.flex{margin:26px 0 14px}.flex p{font-size:14px}
+.tag{font-weight:600;background:#17332e;color:var(--mint);border-radius:6px;line-height:1.8;padding:4px 11px;font-size:14px}
+.table{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap;font-variant-numeric:tabular-nums}
+td,th{padding:13px 14px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left;padding-left:8px}
+th{font-weight:500;color:var(--dim);background:var(--field)}td:last-child{font-weight:650;color:var(--mint)}td em{font-style:normal;color:var(--orange)}
+details{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}details[open] summary{color:var(--mint)}
+.row,.charthead{display:grid;grid-template-columns:minmax(196px,1.25fr) minmax(120px,1.6fr) 104px 104px 78px;gap:14px;align-items:center}
+.row{padding:13px 8px;font-size:15px}
+.row span:first-child::before,.traces summary::before{content:'›';color:var(--dim);display:inline-block;width:20px;font-size:18px;line-height:1}
+details[open] .row span:first-child::before,details[open].traces summary::before{transform:translate(-5px,4px) rotate(90deg)}
+.row samp,.row b,.charthead span:nth-child(n+3){text-align:right;white-space:nowrap}
+.row samp,.row b,.metric strong{font:500 14px/1.55 ui-monospace,monospace;letter-spacing:-.02em}
+.row b,.row samp:nth-child(4){color:var(--mint)}
+.row b{font-weight:bold;font-size:16px}
+.row samp:nth-child(3){color:var(--old)}.row .loss{color:var(--orange)}
+.track{display:grid;gap:4px}
+.track i{height:6px;background:var(--old);border-radius:1px}
+.track i:last-child{background:var(--mint)}
+.charthead{padding:10px 8px;font-size:13px;background:var(--field);color:var(--dim);border-bottom:1px solid var(--line)}
+select{min-height:38px;background:var(--field);border:1px solid #45566d;border-radius:7px;padding:8px 14px;font-size:15px}
+.lead{margin:16px 0;font-size:15px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:18px 0}
+.metric{border:1px solid var(--line);border-radius:9px;padding:18px;background:var(--field);font-size:14px;color:var(--dim)}
+.metric strong{font-size:28px;display:block;color:var(--main);font-weight:700}.metric:first-child strong{color:var(--mint)}
+.samples{padding:4px 15px 12px 29px;color:var(--dim);font-size:13px}.samples code{display:block;overflow-wrap:anywhere;font-size:13px}
+.traces summary{padding:10px 0;font-size:14px}
+.replay{margin:0 0 12px 29px;padding:0;list-style:none;font-size:13px;font-variant-numeric:tabular-nums}
+.replay li{padding:10px 12px;text-wrap:pretty;background:var(--field);border-radius:6px;color:var(--dim)}
+.replay strong{display:block;color:var(--main);margin-bottom:3px}.replay span{display:block}
+@media(min-width:910px){.replay{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:10px}.replay li{margin:0}}
+ul{padding-left:1.3em;color:var(--dim);margin:8px 0}li{margin:6px 0}
+code{font-family:ui-monospace,"SFMono-Regular",monospace;letter-spacing:0}
+.notes{padding:20px;background:var(--field);border-radius:12px;margin:17px 0}.notes li{font-size:15px}
+footer{margin-top:28px;padding-top:15px;border-top:1px solid var(--line);font-size:13px}
+dialog{border:1px solid var(--line);background:var(--bg);color:var(--main);max-width:min(97vw,1600px);padding:12px;border-radius:10px}dialog::backdrop{background:#000d}
+dialog img{display:block;max-width:100%;max-height:81vh;object-fit:contain;margin:auto}dialog .flex{margin:6px 0 10px}
+@media(max-width:840px){.grid{grid-template-columns:1fr}.charthead,.row{grid-template-columns:1fr 79px 79px 66px;gap:7px}.row .track,.charthead span:nth-child(2),.wide{display:none}nav{column-gap:16px}.row,.row samp,.row b{font-size:13px}.metric{padding:10px}.metric strong{font-size:23px}}
+@media(max-width:550px){.charthead,.row{grid-template-columns:1fr 1fr 1fr;gap:7px}.charthead span:first-child{display:none}.row span:first-child{grid-column:1/-1;font-size:15px}.metric{font-size:12px}.metric strong{font-size:18px}.metrics{gap:6px}nav button{font-size:14px}nav{column-gap:13px}select{width:100%;font-size:14px}.samples{padding-left:6px}p{font-size:15px}}
+@media(max-width:570px){header{gap:5px;padding:21px 0 19px}header small{font-size:11px;letter-spacing:0}nav{display:grid;grid-template-columns:1.35fr 1fr 1fr 1fr;gap:5px}nav button{white-space:nowrap;font-size:clamp(11px,3.3vw,14px)}.metric strong{white-space:nowrap}.table{margin-right:-12px}.table td,.table th{padding:8px 6px;font-size:13px}.table th:first-child,.table td:first-child{padding-left:2px}.shot{padding:6px}figcaption,figcaption span:last-child{font-size:12px}figcaption span:last-child{white-space:nowrap}}
+@media(max-width:359px){.metric{letter-spacing:0;padding:8px 6px;font-size:11px}.metric strong{font-size:16px}.samples{padding-right:0}.samples code{font-size:12px}.brand{font-size:15px}.row,.charthead{padding-left:0;padding-right:0}}
+@media(max-width:640px){
+ .table{margin:0;overflow:visible}
+ .table :is(table,tbody){display:block;white-space:normal}
+ .table thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+ .table tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;border-block-end:1px solid var(--line);padding:12px 4px}
+ .table tbody td,.table tbody td:first-child{font-size:13px;border:0;padding:0;letter-spacing:0;text-align:left;font-weight:500;align-self:center}
+ .table tbody td::before{content:attr(data-label);font-size:11px;color:var(--dim);display:block}
+ .table tbody td:first-child{font-weight:bold}
+ .table tbody td:first-child::before,#winruns td:nth-child(2)::before,#versions td:last-child::before{display:none}
+ #versions tr{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #versions td:last-child{grid-area:1/2;text-align:right}
+ #winruns td:first-child{grid-column:1/3}
+ #winruns td:nth-child(2){color:var(--dim);text-align:right}
+ #winruns td:last-child{font-weight:bold;text-align:right}
+}
+</style>
+</head>
+<body>
+<header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>NP2A-RS</div><small>Apple M4 Max · Arm64 JIT</small></header>
+<h1>PC-9821の浮動小数点と<wbr><span style="white-space:nowrap">複数CPU</span></h1>
+<p>Windows 2000の実行画面と、新旧のRSやNP2kaiで同じ計算に要した時間を比較できます。</p>
+<nav aria-label="試験の種類">
+<button data-id="windows" aria-pressed="true">Windows 2000</button>
+<button data-id="math" aria-pressed="false">x87とSSE</button>
+<button data-id="round" aria-pressed="false">丸め方向</button>
+<button data-id="setup" aria-pressed="false">検証条件</button>
+</nav>
+<main>
+<section id="windows">
+<div class="flex"><h2>PC-9800版 Professional</h2><span class="tag">2 CPU · APIC ID 0 / 1</span></div>
+<div class="grid" id="proof"></div>
+<div class="buttons note"><p>Microsoft Windows 2000 Professional · Used with permission from Microsoft. 初期版の画面です。画像を選ぶと拡大できます。</p>
+<a class="jump" href="#screens">更新後の1 CPUと2 CPUの画面へ ↓</a></div>
+<div class="flex"><h2>更新前後の確認</h2><small>Windows 5.0 · Build 2195</small></div>
+<div id="versions" class="table" tabindex="0" role="region" aria-label="HALとカーネルのバージョン"></div>
+<p class="note" id="vnote"></p>
+<div class="flex"><h2>Windows上での計算時間</h2>
+<select id="winscope" aria-label="Windowsの試行の集計方法">
+<option value="all">全6回の中央値</option>
+<option value="first">起動後の初回のみ（2回の中央値）</option>
+<option value="later">2・3回目のみ（4回の中央値）</option>
+<option value="sum">全6回の合計時間</option>
+</select></div>
+<p class="lead" id="winlead"></p>
+<p class="note" id="winselection" aria-live="polite"></p>
+<div class="table" id="winruns" tabindex="0" role="region" aria-label="Windows上での計測結果"></div>
+<p class="note">RSSMPは各CPUで12モードを検算するため、2 CPUでは計算量が倍になります。RSX87は1スレッドで毎回同じ回数の積和を行います。もう片方のCPUでWindowsが実行する処理にも時間がかかります。</p>
+<div id="wintraces"></div>
+<div class="flex" id="screens"><h2>実行結果の画面</h2><a class="jump" href="#windows">最初の画面へ ↑</a></div>
+<p class="lead">RSCTXは同じCPUで2スレッドを交互に動かし、各8回の復帰後に80ビットの値、精度、丸め、XMM、MXCSRを確認します。画面のCPU使用率とguest_msは、Windowsから見た使用率と経過時間です。</p>
+<div class="grid" id="more"></div>
+</section>
+<section id="math" hidden>
+<div class="flex"><h2>1 CPUで同じ処理を実行</h2>
+<select id="profile" aria-label="CPU設定と比較元">
+<option value="arithmetic">RS (IA-32) ／ 丸め・桁合わせの変更</option>
+<option value="shared">NP2kai ／ 共通の演算コードだけを変更</option>
+<option value="modern">RS (IA-32) ／ 旧RSと比較</option>
+<option value="common">Intel Core i Gen 1 ／ 旧RSと比較</option>
+<option value="legacy">Intel Core i Gen 1 ／ 従来のNP2Aと比較</option>
+<option value="register">レジスタの変更だけを比較</option>
+<option value="memory">メモリ演算の変更だけを比較</option>
+<option value="repeat">メモリ演算を再測定（20回）</option>
+<option value="step">大小比較の変更だけを比較</option>
+<option value="repeatorder">大小比較を再測定（20回）</option>
+</select></div>
+<p id="mathnote" class="note"></p>
+<div id="mathstats" aria-live="polite"></div>
+<p class="lead">処理時間はミリ秒です。<span class="wide">各行で長い方を100%とし、バーが短いほど高速です。</span>行を選ぶと試行ごとの時間が開きます。</p>
+<div id="mathchart"></div>
+<p class="note">x87の11件を集計しました。最後のSSEは別系統の最適化です。同じ倍率がOS全体やゲームにも当てはまるとは限りません。</p>
+</section>
+<section id="round" hidden>
+<div class="flex"><h2>3精度と4つの丸め方向</h2><select id="roundref" aria-label="丸め方向の比較元">
+<option value="roundarithmetic">RS (IA-32) ／ 丸め・桁合わせの変更</option>
+<option value="roundshared">NP2kai ／ 共通の演算コードだけを変更</option>
+<option value="roundrepeatshared">NP2kai ／ 共通の演算コードを再測定（20回）</option>
+<option value="roundall">旧RSと比較</option><option value="roundreg">レジスタの変更だけを比較</option>
+<option value="roundmem">メモリ演算の変更だけを比較</option>
+<option value="roundstep">大小比較の変更だけを比較</option></select></div>
+<p id="roundnote" class="note"></p>
+<div id="roundstats" aria-live="polite"></div>
+<p class="lead">0から始め、1＋2⁻¹⁰ を掛けて1を加える操作を400回繰り返します。乗算と加算のそれぞれで指定の方向に丸め、整数で計算した値と照合しました。</p>
+<div id="roundchart"></div>
+<p class="note">タイマーまでの実行区間で書き込み先が同じ場合、途中の80ビット値を保持します。読み出し順序、丸めと例外の反映は命令ごとに保ちます。</p>
+</section>
+<section id="setup" hidden>
+<h2>再現条件</h2>
+<div class="notes"><h3>測定環境</h3>
+<ul><li>Apple M4 Max、macOS 27.4、Xcode 27.3、Releaseビルド</li>
+<li>PC-9821、内蔵BIOS、RS (IA-32)、音声44,100 Hz。共通CPU設定を選んだ場合はIntel Core i Gen 1を使用</li>
+<li>Windows 2000は倍率16、拡張メモリ64 MiB、16ビットI/Oを使用。各更新段階で同じディスクを起動ごとに複製し、1 CPUでも2 CPUでもAPICとマルチプロセッサ用HALを使用</li>
+<li>専用の演算試験は倍率8。起動480フレームを除き1,200フレームを比較。実行順を入れ替え、Macで計った時間の中央値を使用</li></ul>
+</div>
+<div class="notes"><h3>速度比の読み方</h3><ul>
+<li>速度比は、比較元の時間を変更後の時間で割った値です。通常は中央値を使います。Windowsで「全6回の合計時間」を選ぶと、各版の合計時間で計算します。</li>
+<li>「丸め・桁合わせ」と「共通の演算コード」は <code>ee2aff9</code> から <code>7125f3b</code> への変更です。NP2kaiではIntel Core i Gen 1設定を使い、演算ヘッダーだけを交換しています。</li>
+<li>旧RSは <code>161632b</code>、新RSは <code>63779cb</code> のCPUです。変更ごとの比較では各グラフの上に比較元と変更後のコミット番号を示します。割り込み制御や周辺機器の差を避けるため、これらを共通にしてCPU部分を変えています。</li>
+<li>Windowsの表は、最終計測の24回の起動で得た72組の結果です。条件と試行順をそろえると、仮想クロック数、CPUの割り当て、追加CPUの実行区間の合計、CPU間割り込みの送信レジスタへの書き込み回数が一致しました。</li>
+<li>WindowsではPC-9800版のProfessionalが使える2 CPUまでを確認しました。ゲストCPUの数とMac上で同時に実行されるスレッドの数は異なります。</li>
+<li>CPU Lab x87はOSなしで起動します。Windows用のRSSMPと共通の計算部分200バイト、整数から求めた期待値240バイトを照合しました。4 CPUで48条件、8 CPUで96条件です。</li>
+</ul></div>
+<div class="notes"><h3>検算</h3><ul>
+<li>SoftFloatと四則演算・平方根600,968,940件、変換1,081,777,356件を照合し、結果と例外フラグが一致しました。独立したMPFRとの照合も510,836,212件で一致しました。</li>
+<li>正規数同士の大小比較は120,163,845組でSoftFloatとMPFRに一致しました。ゼロ、非正規数、無限大、NaNなどは従来の処理を使います。</li>
+<li>精度と丸め方向、スタック位置、例外、RAMとCPU状態を確認。ランダムに生成した100万件のx87命令列で逐次実行と照合しました。</li>
+<li>積和をレジスタだけで計算したときの結果は <code>407e915e096f5f76</code>。毎回倍精度のメモリを通した結果は <code>407e915e096f5f75</code>。末尾1ビットの差も検査しています。QEMUでも同じ命令列で全12条件の結果が一致し、各条件の期待値を1ビット変えた24件を検出しました。</li>
+<li>Windowsの表で使うのは、計算開始から検算を終えるまでにMacで経過した時間（<code>host_ns</code>）です。OSの割り込みやスケジューリングも含みます。MacのプロセスCPU時間（<code>process_ns</code>）やゲストの <code>GetTickCount</code> は別に扱います。</li></ul>
+</div>
+</section>
+</main>
+<footer><span>NP2A-RS　検証記録</span><span>ローカル版 · 外部接続不要</span></footer>
+<dialog id="viewer"><div class="flex"><strong id="caption"></strong><button id="close">閉じる　×</button></div><img id="large" alt=""></dialog>
+<script id="d" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), D=JSON.parse($("d").textContent);
+function node(tag,txt,cls){let x=document.createElement(tag);if(txt!==undefined)x.textContent=txt;if(cls)x.className=cls;return x}
+const nav=document.querySelectorAll("nav button");
+nav.forEach(btn=>btn.onclick=()=>{for(const b of nav){const selected=b===btn;b.setAttribute("aria-pressed",String(selected));$(b.dataset.id).hidden=!selected}});
+function shots(id,items){for(const [title,src] of items){const f=node("figure",undefined,"shot"),btn=node("button"),img=new Image(),c=node("figcaption");img.src=src;img.alt=title;btn.append(img);btn.onclick=()=>{$("large").src=img.src;$("large").alt=title;$("caption").textContent=title;$("viewer").showModal()};c.append(node("span",title),node("span","拡大 ↗"));f.append(btn,c);$(id).append(f)}}
+shots("proof",D.proof);shots("more",D.more);
+$("close").onclick=()=>$("viewer").close();
+$("viewer").onclick=e=>{if(e.target===$("viewer"))$("viewer").close()};
+function table(id,labels,rows){const t=node("table"),head=t.createTHead().insertRow();labels.forEach(v=>head.append(node("th",v)));const body=t.createTBody();for(const row of rows){const r=body.insertRow();row.forEach((v,i)=>{let t=node("td",v);t.dataset.label=labels[i];r.append(t)})}$(id).append(t)}
+table("versions",["更新状態","HAL98MP.DLL","NTKRNLMP.EXE","x87検算"],D.versions);
+$("vnote").textContent=D.vnote;$("winlead").textContent=D.winlead;
+const med=a=>{let s=[...a].sort((a,b)=>a-b),m=s.length>>1;return s.length%2?s[m]:(s[m]+s[m-1])/2};
+const format=(x,k)=>x.toLocaleString("ja-JP",{minimumFractionDigits:k,maximumFractionDigits:k}),fmt=x=>format(x,2),winfmt=x=>format(x,3),ratio=x=>x.toFixed(2)+" 倍";
+function samples(a,b,base,show=fmt,after="新RS"){let n=node("div",undefined,"samples");for(const [label,s] of [[base,a],[after,b]]){n.append(node("span",label+"　"+s.length+" 回（ms）"),node("code",s.map(show).join("　")))}return n}
+function showWindows(){
+ const scope=$("winscope").value;
+ const include=i=>scope==="first" ? i%3===0 : scope==="later" ? i%3!==0 : true;
+ const measure=scope==="sum" ? a=>a.reduce((sum,x)=>sum+x,0) : med;
+ const traces=$("wintraces"),opened=[...traces.children].map(el=>el.open),rows=[];
+ traces.replaceChildren();
+ $("winruns").replaceChildren();
+ const notes={
+  all:"初回を含めて、各版6回の中央値を比べます。",
+  first:"各版2回の起動で、それぞれ最初の1回を取り出して比べます。",
+  later:"各版2回の起動で、それぞれ2・3回目を取り出し、4回の中央値を比べます。",
+  sum:"初回を含めて、各版6回すべてにかかった時間を合計して比べます。"
+ };
+ $("winselection").textContent=notes[scope];
+ for(const [os,job,oldTimes,newTimes,board] of D.runs){
+  const a=oldTimes.filter((_,i)=>include(i)),b=newTimes.filter((_,i)=>include(i));
+  const oldTime=measure(a),newTime=measure(b);
+  rows.push([os,job,winfmt(oldTime),winfmt(newTime),ratio(oldTime/newTime)]);
+  const el=node("details",undefined,"traces"),list=node("ol",undefined,"replay");
+  el.open=!!opened[rows.length-1];
+  el.append(node("summary",os+"　"+job+" の試行時間とCPUの動作"),samples(a,b,"旧RS",winfmt),list);
+  board.forEach(([clocks,ipis,total,oldSplit,newSplit],i)=>{
+   if(!include(i))return;
+   const li=node("li"),num=x=>format(x,0);
+   li.append(node("strong","起動後 "+(i+1)+" 回目"),num(clocks)+" クロック",
+              node("span","IPI書き込み "+num(ipis)+" 回"));
+   if(total){
+    const distinct=oldSplit[0]!==newSplit[0],parts=v=>v.map(num).join(" ＋ ");
+    li.append(node("span","追加CPU　個別 ＋ 一括 ＝ "+num(total)+" 区間"));
+    li.append(node("span",(distinct?"旧RS　":"共通　")+parts(oldSplit)));
+    if(distinct)li.append(node("span","新RS　"+parts(newSplit)));
+   }
+   list.append(li);
+  });
+  traces.append(el);
+ }
+ table("winruns",["環境","処理","旧RS","新RS","速度比"],rows);
+}
+$("winscope").onchange=showWindows;
+showWindows();
+function draw(id,key){
+ $(id+"note").textContent=D.charts[key].note;
+ const {base,rows}=D.charts[key],ratios=rows.filter(r=>r[3]!=="xmm-float").map(r=>med(r[1])/med(r[2]));
+ const after=base==="変更前"?"変更後":"新RS";
+ let stats=$(id+"stats");stats.className="metrics";stats.replaceChildren();
+ for(let [label,v] of [["速度比の中央値",med(ratios)],["最小",Math.min(...ratios)],["最大",Math.max(...ratios)]]){let a=node("div",label,"metric");a.append(node("strong",ratio(v)));stats.append(a)}
+ let content=$(id+"chart"),h=node("div",undefined,"charthead");content.replaceChildren(h);
+ for(let x of ["処理","時間の比較",base+" ms",after+" ms","速度比"])h.append(node("span",x));
+ for(const [title,a,b] of rows){const A=med(a),B=med(b),dt=node("details"),row=node("summary",undefined,"row"),track=node("span",undefined,"track");
+ for(let time of [A,B]){let bar=node("i");bar.style.width=(100*time/Math.max(A,B))+"%";track.append(bar)}
+ row.append(node("span",title),track,node("samp",fmt(A)),node("samp",fmt(B)),node("b",ratio(A/B),B>A?"loss":""));dt.append(row,samples(a,b,base,fmt,after));content.append(dt)}
+}
+for(let [id,ref] of [["math","profile"],["round","roundref"]]){const ctl=$(ref);ctl.onchange=()=>draw(id,ctl.value);ctl.onchange()}
+</script>
+</body>
+</html>

@@ -187,6 +187,8 @@ struct DevicesPane: View {
     private var sharedFolder: some View {
         let root = editor.settings[text: "hdrvroot"]
         let sharing = editor.settings[bool: "use_hdrv"]
+        let nt = editor.has("usehdrvn") && editor.settings[bool: "usehdrvn"]
+        let readOnly = editor.settings[number: "hdrv_acc"] == 1
         return Section("Mac folder sharing", scope: .machine(editor.kind)) {
             Toggle("Share a Mac folder with the PC-98 (Hostdrv)", isOn: editor.bool("use_hdrv"))
                 .settingsHelp(Text("The folder and access permissions are set separately for each mode."))
@@ -204,7 +206,13 @@ struct DevicesPane: View {
                 Toggle("The PC-98 can write", isOn: editor.bit("hdrv_acc", 2))
                 Toggle("The PC-98 can delete", isOn: editor.bit("hdrv_acc", 4))
             }
+            .disabled(nt && readOnly)
             .dependentRow(on: "Share a Mac folder with the PC-98 (Hostdrv)", isOn: sharing)
+            if editor.has("usehdrvn") {
+                Toggle("Windows 2000 drive (read-only)", isOn: editor.bool("usehdrvn"))
+                    .disabled(!nt && (!sharing || !readOnly))
+                    .settingsHelp(Text("Allow reading only, then install HOSTDRV.INF from HSTDRVNT.HDM in Windows 2000."))
+            }
             if sharing && root.isEmpty {
                 // On by default (as in NP2kai), with no folder: nothing is
                 // shared (hostdrv_mount() needs a folder), so no warning.
@@ -215,9 +223,15 @@ struct DevicesPane: View {
                     .foregroundStyle(.secondary)
             }
         } footer: {
-            Text("With the Hostdrv driver (HOSTDRV.COM) running on the PC-98, the folder is a drive there.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            Group {
+                if nt {
+                    Text("Allow reading only, then install HOSTDRV.INF from HSTDRVNT.HDM in Windows 2000.")
+                } else {
+                    Text("With the Hostdrv driver (HOSTDRV.COM) running on the PC-98, the folder is a drive there.")
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
         }
     }
 

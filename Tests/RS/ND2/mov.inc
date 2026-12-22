@@ -1,0 +1,189 @@
+/* Appended only to the temporary RS engine. The reference fetches the
+ * original instruction through the bus, including prefixes and ModR/M.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include <stdio.h>
+
+#define MOV_CHECK(x) do { if (!(x)) { \
+    fprintf(stderr, "%s:%d: MOV case %u: %s\n", __FILE__, __LINE__, trial, #x); return 0; \
+} } while (0)
+
+enum { MOV_RAM = 0x60000, MOV_IP = 0x1800, MOV_SIZE = 0x9000 };
+
+static void mov_setup(bool pm)
+{
+    rs_boost.shift = dmac.working = 0;
+    CPU_TRAP = CPU_STAT_BP = CPU_STAT_BP_EVENT = 0;
+    CPU_CR4 = CPU_STAT_VM86 = CPU_STAT_USER_MODE = CPU_STAT_CPL = CPU_STAT_WP = CPU_STAT_PAGING = 0;
+    CPU_STAT_PM = CPU_STAT_SS32 = pm;
+    CPU_ADRSMASK = CPU_EIPMASK = UINT32_MAX;
+    CPU_STATSAVE.cpu_inst_default.as_32 = CPU_STATSAVE.cpu_inst_default.op_32 = pm;
+    CPU_STATSAVE.cpu_inst_default.seg_base = RS_DS;
+    i386cpuid.cpu_family = RS_FAMILY;
+    i386cpuid.cpu_model = RS_MODEL;
+    i386cpuid.cpu_stepping = RS_STEPPING;
+    for (unsigned i = RS_CS; i <= RS_FS; ++i) {
+        descriptor_t *d = &CPU_STAT_SREG(i);
+        memset(d, 0, sizeof(*d));
+        d->s = d->valid = d->p = d->u.seg.wr = 1;
+        d->d = pm;
+        d->u.seg.c = i == RS_CS;
+        d->u.seg.segbase = MOV_RAM + (i == RS_FS ? 0x4000 : 0);
+        d->u.seg.limit = pm ? UINT32_MAX : UINT16_MAX;
+        d->flag = CPU_DESC_FLAG_READABLE | CPU_DESC_FLAG_WRITABLE;
+        if (pm) d->flag |= CPU_DESC_FLAG_WHOLEADR;
+    }
+    CPU_EIP = CPU_PREV_EIP = MOV_IP;
+    CPU_BASECLOCK = CPU_REMCLOCK = 1000;
+    tlb_flush_all();
+}
+
+static int mov_compare(unsigned trial, unsigned len)
+{
+    uint8_t *ram = mem + MOV_RAM, *code = ram + MOV_IP;
+    static uint8_t input[MOV_SIZE], expected[MOV_SIZE];
+    RSOp op;
+    MOV_CHECK(rs_decode(&op, code, len, rs_defaults()) == len && op.kind == RS_MOV);
+    const I386STAT initial = CPU_STATSAVE;
+    memcpy(input, ram, MOV_SIZE);
+    MOV_CHECK(rs_boundary(true, -1) == RS_NO_SHADOW);
+    uint32_t gpr[8];
+    for (unsigned i = 0; i < 8; ++i) gpr[i] = CPU_REGS_DWORD(i);
+    const int clocks = CPU_BASECLOCK - CPU_REMCLOCK;
+    MOV_CHECK(CPU_EIP == MOV_IP + len && clocks == op.cycles);
+    const uint32_t flags = CPU_EFLAG, ov = CPU_OV;
+    memcpy(expected, ram, MOV_SIZE);
+    CPU_STATSAVE = initial;
+    CPU_BASECLOCK = CPU_REMCLOCK = 1000;
+    memcpy(ram, input, MOV_SIZE);
+    RSRun run = {MOV_IP, 0, {CPU_FLAGL, CPU_OV}, 0};
+    MOV_CHECK(scalar(&run, &op, MOV_IP + len, code, len) == MORE);
+    MOV_CHECK(run.pc == MOV_IP + len && !run.cycles && CPU_REMCLOCK == 1000);
+    MOV_CHECK(CPU_EFLAG == flags && run.f.low == (flags & 255) && run.f.ov == ov);
+    for (unsigned i = 0; i < 8; ++i) MOV_CHECK(CPU_REGS_DWORD(i) == gpr[i]);
+    MOV_CHECK(!memcmp(expected, ram, MOV_SIZE));
+    return 1;
+}
+
+static int mov_guards(unsigned trial)
+{
+    mov_setup(true);
+    uint8_t *code = mem + MOV_RAM + MOV_IP;
+    const I386STAT initial = CPU_STATSAVE;
+    for (unsigned w = 1; w <= 4; w *= 2) {
+        // Overwrite a byte or word of the *following* MOV immediate.
+        // A cached fallthrough would still load the previous value.
+        CPU_STATSAVE = initial;
+        uint8_t *p = code;
+        if (w == 2) *p++ = 0x66;
+        *p++ = w == 1 ? 0x88 : 0x89;
+        *p++ = 5;
+        unsigned len = (unsigned)(p - code) + 4;
+        uint32_t address = MOV_IP + len + 1;
+        memcpy(p, &address, 4);
+        p[4] = 0xbb;  // MOV EBX, immediate 32
+        memset(p + 5, 0, 4);
+        p[9] = 0xeb;
+        p[10] = 0;
+        CPU_EAX = 0x812345fe;
+        CPU_EBX = UINT32_MAX;
+        CPU_BASECLOCK = CPU_REMCLOCK = 1000;
+        MOV_CHECK(execute_block(false) == RS_NO_SHADOW);
+        MOV_CHECK(CPU_EIP == MOV_IP + len && CPU_EBX == UINT32_MAX);
+        MOV_CHECK(execute_block(true) == RS_NO_SHADOW);
+        MOV_CHECK(CPU_EIP == MOV_IP + len + 5 && CPU_EBX == (CPU_EAX & rs_mask(w)));
+
+        for (unsigned write = 0; write < 2; ++write) {
+            for (unsigned fault = 0; fault < 4; ++fault) {
+                if (fault == 3 && w == 1 && !write) continue;
+                CPU_STATSAVE = initial;
+                uint8_t *q = code;
+                if (w == 2) *q++ = 0x66;
+                *q++ = 0xa0 + 2 * write + (w != 1);
+                address = fault < 3 ? 0x4103 : w == 1 ? 0x4457 : 0x4fff;
+                memcpy(q, &address, 4);
+                descriptor_t *ds = &CPU_STAT_SREG(RS_DS);
+                if (!fault) ds->valid = 0;
+                if (fault == 1) ds->flag &= ~(write ? CPU_DESC_FLAG_WRITABLE : CPU_DESC_FLAG_READABLE);
+                if (fault == 2) {
+                    ds->flag &= ~CPU_DESC_FLAG_WHOLEADR;
+                    ds->u.seg.limit = address + w - 2;
+                }
+                RSOp op;
+                unsigned n = (unsigned)(q + 4 - code);
+                MOV_CHECK(rs_decode(&op, code, n, rs_defaults()) == n && op.kind == RS_MOV);
+                uint32_t eax = CPU_EAX, before;
+                memcpy(&before, mem + MOV_RAM + address, 4);
+                RSRun run = {MOV_IP, 7, {0x47, 1}, 0};
+                MOV_CHECK(scalar(&run, &op, MOV_IP + n, code, n) == ASSIST);
+                MOV_CHECK(run.pc == MOV_IP && run.cycles == 7 && run.f.low == 0x47 && run.f.ov == 1);
+                MOV_CHECK(eax == CPU_EAX && !memcmp(&before, mem + MOV_RAM + address, 4));
+            }
+        }
+    }
+    return 1;
+}
+
+__attribute__((visibility("default"))) int rs_mov_check(void)
+{
+    unsigned trial = 0;
+    uint8_t *ram = mem + MOV_RAM, *code = ram + MOV_IP;
+    for (unsigned i = 0; i < MOV_SIZE; ++i) ram[i] = (uint8_t)(i * 31 + (i >> 4));
+    for (unsigned pm = 0; pm < 2; ++pm) {
+        mov_setup(pm);
+        const I386STAT initial = CPU_STATSAVE;
+        for (unsigned w = 1; w <= 4; w *= 2) {
+            for (unsigned reg = 0; reg < 8; ++reg) {
+                for (unsigned kind = 0; kind < 32; ++kind) {
+                    CPU_STATSAVE = initial;
+                    CPU_REMCLOCK = CPU_BASECLOCK = 1000;
+                    ++trial;
+                    CPU_EFLAG = 2 | (trial * 97 & 0xd5);
+                    CPU_OV = trial & 1 ? 0x80000000u : 0;
+                    for (unsigned i = 0; i < 8; ++i)
+                        CPU_REGS_DWORD(i) = 0x8941ff07u * (trial + i * 17);
+                    uint8_t *p = code;
+                    if (w != 1 && (w == 4) != pm) *p++ = 0x66;
+                    const uint32_t imm = 0x8fe07141u * trial;
+                    if (kind < 16) {
+                        *p++ = 0x88 + (kind >= 8 ? 2 : 0) + (w != 1);
+                        *p++ = 0xc0 | (reg << 3) | (kind & 7);
+                    } else if (kind == 16) {
+                        *p++ = 0xb0 + 8 * (w != 1) + reg;
+                        memcpy(p, &imm, w);
+                        p += w;
+                    } else {
+                        unsigned form = (kind - 17) / 3;
+                        bool wide = (kind - 17) % 3 != 0;
+                        bool fs = (kind - 17) % 3 == 2;
+                        if (fs) *p++ = 0x64;
+                        if (wide != pm) *p++ = 0x67;
+                        uint32_t at = 0x4101 + 11 * reg;
+                        if (form >= 3) {
+                            *p++ = 0xa0 + 2 * (form == 4) + (w != 1);
+                        } else {
+                            *p++ = (form == 2 ? 0xc6 : form == 1 ? 0x8a : 0x88) + (w != 1);
+                            unsigned field = form == 2 ? 0 : reg << 3;
+                            if (fs) {
+                                *p++ = field | 4;
+                                *p++ = 0x8d; // ECX * 4 plus displacement, no base
+                                at -= 4 * CPU_ECX;
+                            } else *p++ = field | (wide ? 5 : 6);
+                        }
+                        memcpy(p, &at, wide ? 4 : 2);
+                        p += wide ? 4 : 2;
+                        if (form == 2) {
+                            memcpy(p, &imm, w);
+                            p += w;
+                        }
+                    }
+                    if (!mov_compare(trial, (unsigned)(p - code))) return 0;
+                }
+            }
+        }
+    }
+    if (!mov_guards(trial)) return 0;
+    printf("RS MOV: %u bus comparisons, access guards and self-modifying code OK\n", trial);
+    return 1;
+}
+
+#undef MOV_CHECK

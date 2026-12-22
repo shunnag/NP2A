@@ -2,7 +2,7 @@
 
 [NP2A](../../README.md) · [ドキュメント一覧](../README.md) · [English](../en/guide.md)
 
-初めて使う方は[配布版のインストール](../../README.md#インストール)か[fmgen版のビルド](fmgen.md)から始めてください。アプリ内の「ヘルプ」→「NP2Aヘルプ」（⇧⌘/）でも、オフラインで基本操作を確認できます。
+このブランチでは[NP2A-RSをビルド](../../README.md#macで試す)します。通常版の手順は[配布版のインストール](https://github.com/shunnag/NP2A/blob/v0.86.104.260905.16/README.md#インストール)と[fmgen版のビルド](fmgen.md)をご覧ください。アプリ内の「ヘルプ」→「NP2Aヘルプ」（⇧⌘/）でも、オフラインで基本操作を確認できます。
 
 ## ディスクから起動する
 
@@ -42,7 +42,7 @@
 
 ### Windows 2000のシームレスマウス
 
-標準版では1 CPU用にセットアップしたWindows 2000を使います。NP2A-RSで2 CPU用にセットアップした仮想HDDは、CPU数を1にしてもAPICが必要です。[RSでの起動手順](https://github.com/shunnag/NP2A/blob/NP2A-RS/Docs/RS/windows2000.md#2-cpuでインストールした後に1-cpuで起動する)を参照してください。
+標準版では1 CPU用にセットアップしたWindows 2000を使います。NP2A-RSで2 CPU用にセットアップした仮想HDDは、CPU数を1にしてもAPICが必要です。[RSでの起動手順](../RS/windows2000.md#2-cpuでインストールした後に1-cpuで起動する)を参照してください。
 
 1. Windowsをシャットダウンし、仮想HDDを複製します。ドライバの導入はまず複製で試してください。
 2. [NP21/Wの配布ページ](https://simk98.github.io/np21w/download.html)からシームレスマウスドライバ for WinNT（npmouse）を入手します。Windows 2000で付属のディスクを開き、`W2K\INSTALL.BAT` を実行します。同梱の説明を確認してから再起動します。

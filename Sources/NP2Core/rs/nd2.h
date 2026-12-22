@@ -1,0 +1,40 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Windows 2000 linear display protocol documented in NP21/W's
+// wab/npdisp2k/npdisp_w2k.h. The device has no host graphics or CPU ABI.
+#ifndef NP2A_RS_ND2_H
+#define NP2A_RS_ND2_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define ND2_BASE 0xc0000000u
+#define ND2_CONTROL 0xefff0000u
+enum { ND2_SIZE = 64 * 1024 * 1024, ND2_PAGE = 4096 };
+
+typedef struct {
+    uint32_t active, mode, address, status;
+    uint32_t width, height, depth, stride;
+} ND2State;
+
+typedef struct {
+    ND2State state;
+    // Only ordinary memory on the calling CPU. The page callback never
+    // walks a device or exposes a guest pointer as a host address.
+    uint8_t *(*page)(void *context, uint32_t linear, bool write);
+    void *context;
+    uint32_t *pixels, *scratch;
+    unsigned capacity, written;
+    bool dirty, resized, accelerate;
+} ND2;
+
+bool nd2_create(ND2 *, uint8_t *(*page)(void *, uint32_t, bool), void *context);
+void nd2_destroy(ND2 *);
+bool nd2_valid(const ND2State *);
+bool nd2_geometry(const ND2 *, unsigned *width, unsigned *height);
+uint32_t nd2_read(ND2 *, uint32_t address, unsigned bytes);
+void nd2_write(ND2 *, uint32_t address, unsigned bytes, uint32_t value);
+static inline bool nd2_contains(uint32_t address)
+{
+    return address - ND2_BASE < ND2_SIZE || address - ND2_CONTROL < ND2_PAGE;
+}
+#endif

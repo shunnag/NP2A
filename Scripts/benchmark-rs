@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Measure the time for fixed PC-9821 work, or export the same boot disks for another emulator.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+from statistics import median
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+WORK = ROOT / "Tests/RS/Work"
+run_tcg = runpy.run_path(str(ROOT / "Tests/RS/tcg.py"))["run_tcg"]
+BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+CASES = ("integer", "ram", "branch", "pixels", "shuffle", "floating", "dot")
+
+
+def run_dosbox(binary, mode, disk, groups, count):
+    return runpy.run_path(str(WORK / "dosbox.py"))["run"](binary, mode, disk, groups, count)
+
+
+def compile_reference(tmp, name=None):
+    output = tmp / (name or "reference")
+    cmd = ["xcrun", "clang", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "reference.c"]
+    if name:
+        cmd += ["-arch", "x86_64", "-DHOST_X86", "-D" + name.upper(), "host.S"]
+    subprocess.run([*cmd, "-o", output], cwd=WORK, check=True)
+    return output
+
+
+def make_case(reference, base, name, groups):
+    expected = subprocess.check_output([reference, name, str(groups)], text=True).split()[1:]
+    disk = base / (name + ".hdm")
+    data = BENCH["assemble"](WORK / "work.S", ["-D" + name.upper(), f"-DGROUPS={groups}",
+                                            "-DEXPECTED=0x" + expected[0]])
+    with disk.open("xb") as f:
+        f.write(data)
+    print(f"{name:8} OK {expected[0]}   SHA-256 {hashlib.sha256(data).hexdigest()}", flush=True)
+    return disk, expected
+
+
+def admit_vm(tmp, binary):
+    target = tmp / "vm-bench"
+    shutil.copy2(binary, target)
+    subprocess.run(["codesign", "--force", "--sign", "-", "--options", "runtime",
+                    "--entitlements", ROOT / "Tests/RS/host.entitlements", target], check=True)
+    return target
+
+
+def run_pc(binary, mode, base, disk, groups, multiplier):
+    # Legacy presets keep the original FP rules. Use the virtual model
+    # for the RS side only when exercising its MXCSR-aware arithmetic.
+    profile = "RS (IA-32)" if disk.stem in ("floating", "dot") and mode != "np2a" else "Intel Core i Gen 1"
+    env = dict(os.environ, NP2A_TEST_CPU=profile, NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
+    result = subprocess.run([binary, "pc9821", base, disk, "work", "0", str(groups), str(multiplier), "44100"],
+                            env=env, capture_output=True, text=True, timeout=300)
+    if result.returncode:
+        raise SystemExit(f"{mode} {disk.name} failed ({result.returncode})\n{result.stderr[-2048:]}")
+    stats = {k: int(v) for k, v in re.findall(r"([a-z_]+)=(\d+)", result.stderr)}
+    if mode == "np2a":
+        if "RS mode=" in result.stderr:
+            raise SystemExit("The specified reference contains RS")
+    elif stats.get("jit") != (mode != "portable"):
+        raise SystemExit("Requested JIT mode was unavailable\n" + result.stderr)
+    if mode in ("hvf", "tso") and (not stats.get("vm") or stats.get("tso") != (mode == "tso")
+                                  or stats.get("vm_errors")):
+        raise SystemExit("Requested VM mode was unavailable\n" + result.stderr)
+    frames, ns, *words = result.stdout.split()
+    return int(frames), int(ns), words, stats
+
+
+def make_rom(tmp, name, groups, loop):
+    # This PC firmware boots from the reset vector and copies the very
+    # same 32-bit work to the same guest address. No SeaBIOS/OS involved.
+    data = BENCH["assemble_text"](WORK / "work.S",
+                                  ["-DTCG", "-D" + name.upper(), f"-DGROUPS={groups}"], limit=65536)
+    if len(data) != 65536 or data[512:data.index(bytes.fromhex("ff0500600200"), 512)] != loop:
+        raise SystemExit(f"Machine code differs between PC-98 and PC in {name}")
+    path = tmp / (name + ".rom")
+    path.write_bytes(data)
+    return path
+
+
+def compare(tmp, paths, name, groups, multiplier, repeat, samples, host, qemu):
+    expected_disk, expected = paths.pop("case")
+    if host or qemu:
+        raw = expected_disk.read_bytes()
+        body = raw[512:raw.index(bytes.fromhex("ff0500600200"), 512)]
+    if qemu:
+        paths["qemu-tcg"] = make_rom(tmp, name, groups, body)
+    if host:
+        exe = compile_reference(tmp, name)
+        # sub ecx,1 / jnz kernel. Both the taken edge and skipped bytes
+        # must match between the .code32 and .code64 assemblers.
+        if (len(body) < 6 or body[-2:] != bytes((0x75, 256 - len(body)))
+                or exe.read_bytes().count(body) != 1):
+            raise SystemExit(f"Machine code differs between guest and host in {name}")
+        paths["x86-loop"] = exe
+    if name in ("shuffle", "dot") and "dx-normal" in paths:
+        print(f"  DOSBox-X: {name} requires SSE4.1, outside the Pentium 4 profile")
+        del paths["dx-normal"], paths["dx-dynrec"]
+    times = {key: [] for key in paths}
+    stats = {}
+    expected_frames = None
+    for i in range(repeat):
+        for mode in list(paths)[::1 if i % 2 == 0 else -1]:
+            if mode == "x86-loop":
+                ns, *words = subprocess.check_output(["/usr/bin/arch", "-x86_64", paths[mode],
+                                                      name, str(groups)], text=True, timeout=300).split()
+                ns = int(ns)
+            elif mode == "qemu-tcg":
+                ns, words = run_tcg(paths[mode], len(expected))
+            elif mode.startswith("dx-"):
+                ns, words = run_dosbox(paths[mode], mode, expected_disk, groups, len(expected))
+            else:
+                base = tmp / f"{name}-{i}-{mode}"
+                base.mkdir()
+                (base / "np2a.ini").write_text("[NP2A]\n")
+                frames, ns, words, stats[mode] = run_pc(paths[mode], mode, base, expected_disk, groups, multiplier)
+                if expected_frames is not None and frames != expected_frames:
+                    raise SystemExit(f"Different virtual frame counts for {name}: {frames}/{expected_frames}")
+                expected_frames = frames
+            if words != expected or ns <= 0:
+                raise SystemExit(f"{name} {mode} mismatch\nC {expected}\nreceived {words}")
+            times[mode].append(ns / 1e6)
+    for mode, values in times.items():
+        t = median(values)
+        same_clock = mode not in ("x86-loop", "qemu-tcg") and not mode.startswith("dx-")
+        speed = f"{median(times['np2a']) / t:.3f}x" if same_clock else "n/a"
+        frames = expected_frames if same_clock else "-"
+        rate = groups * 65536 / (t * 1000)
+        print(f"{name:9} {mode:9} {frames:>7} {t:10.3f} {rate:10.2f} {speed:>10}", flush=True)
+        if samples:
+            print("  ms:", " ".join(f"{n:.3f}" for n in values))
+            if mode in stats and "runs" in stats[mode]:
+                print("  RS:", " ".join(f"{k}={stats[mode][k]}" for k in
+                                        ("runs", "iterations", "scalar", "assist", "vm_runs", "vm_ram", "afp_jit", "checked_fp", "fp_retries")
+                                        if k in stats[mode]))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--case", choices=CASES, action="append")
+    p.add_argument("--groups", type=int, default=64, help="timed groups of 65536 iterations, after one warm-up group")
+    p.add_argument("--repeat", type=int, default=5)
+    p.add_argument("--multiplier", type=int, choices=BENCH["CLOCK_CHOICES"], metavar="1..1747", default=8)
+    p.add_argument("--mode", choices=("auto", "portable", "tso", "hvf"), action="append")
+    p.add_argument("--dosbox-x", type=Path, help="local PC-98 binary built with Tests/RS/Work/dosbox.py")
+    p.add_argument("--rosetta", action="store_true", help="also time only the x86 loop, outside the PC-98")
+    p.add_argument("--qemu", action="store_true", help="compare the same loop on QEMU TCG (PC, no PC-98 devices)")
+    p.add_argument("--show-samples", action="store_true")
+    p.add_argument("--write-disks", type=Path, help="export the self-checking disks to a new folder and exit")
+    p.add_argument("--baseline", type=Path, help="prebuilt optimized NP2A core-bench")
+    p.add_argument("--binary", type=Path, help="prebuilt RS core-bench")
+    args = p.parse_args()
+    if not 1 <= args.groups <= 65534 or not 1 <= args.repeat <= 100:
+        p.error("expected 1..65534 groups and 1..100 repetitions")
+    if args.write_disks and args.write_disks.exists():
+        p.error(f"output directory exists: {args.write_disks}")
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-bench-") as work:
+        tmp = Path(work)
+        reference = compile_reference(tmp)
+        base = args.write_disks or tmp
+        if args.write_disks:
+            base.mkdir(parents=True)
+        print(f"{args.groups * 65536:,} iterations + 65,536 warm-up. {args.multiplier}x within NP2A.")
+        cases = {n: make_case(reference, base, n, args.groups) for n in dict.fromkeys(args.case or CASES)}
+        if args.write_disks:
+            return
+        if not args.binary or not args.baseline:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True)
+        paths = {"np2a": args.baseline or BENCH["build"](tmp / "before", False, False, rs=False)}
+        binary = args.binary or BENCH["build"](tmp / "after", False, False, rs=True)
+        vm = None
+        for mode in args.mode or ["auto"]:
+            if mode in ("hvf", "tso"):
+                vm = vm or admit_vm(tmp, binary)
+                paths[mode] = vm
+            else:
+                paths[mode] = binary
+        if args.qemu:
+            if not shutil.which("qemu-system-i386"):
+                p.error("--qemu requires qemu-system-i386 on PATH")
+            print(subprocess.check_output(["qemu-system-i386", "--version"], text=True).splitlines()[0])
+        if args.dosbox_x:
+            paths["dx-normal"] = paths["dx-dynrec"] = args.dosbox_x
+            print("DOSBox-X 2026.12.01, PC-98, Pentium 4, fixed 100000 cycles, turbo")
+        if "floating" in cases or "dot" in cases:
+            print("FP profile (floating, dot): Intel Core i Gen 1 on NP2A, RS (IA-32) on RS. Other cases: Core i Gen 1.")
+        print("work      backend    frames  median_ms  M iter/s   vs NP2A")
+        for name, case in cases.items():
+            compare(tmp, dict(paths, case=case), name, args.groups, args.multiplier, args.repeat,
+                    args.show_samples, args.rosetta, args.qemu)
+
+
+if __name__ == "__main__":
+    main()

@@ -66,6 +66,10 @@ struct InputPane: View {
                                     help: Text("Set “\(String(localized: "Controller"))” to something other than “\(String(localized: "Off"))” to change this."))
             }
             Section("PC-98 keyboard", scope: .machine(editor.kind)) {
+                if editor.catalog.has("rs_clip") {
+                    Toggle("Exchange text with Windows 2000 (NPCLIP)", isOn: editor.bool("rs_clip"))
+                        .settingsHelp(Text("Install and run NPCLIP in Windows. Use the Edit menu to send or receive text. NP2A never syncs the Mac clipboard automatically."))
+                }
                 Toggle("SHIFT locks when pressed", isOn: editor.bit("XSHIFT", 1))
                     .settingsHelp(Text("The right Shift key only, as on NP2kai for Windows."))
                 Toggle("CTRL locks when pressed", isOn: editor.bit("XSHIFT", 2))
@@ -84,6 +88,10 @@ struct InputPane: View {
             }
             .disabled(!editor.isLoaded)
             Section("Joystick", scope: .machine(editor.kind)) {
+                if editor.catalog.has("rs_joy") {
+                    Toggle("Virtual joystick for Windows 2000 (NPJOY)", isOn: editor.bool("rs_joy"))
+                        .settingsHelp(Text("Choose Joystick port above and run NPJINST.EXE in Windows. The left stick and A, B, X, Y work independently of sound board mappings."))
+                }
                 Toggle("Swap the joystick buttons", isOn: editor.bool("btn_MODE"))
                 Toggle("Rapid fire for the joystick buttons", isOn: editor.bool("btnRAPID"))
                 if editor.catalog.availability(of: "GAMEPORT") == .live {

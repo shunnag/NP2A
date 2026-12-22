@@ -1,0 +1,715 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// x87 register and RAM paths. Keep SoftFloat's extended exponent, precision
+// control and directed rounding even on machines where long double = double.
+#include "machine.h"
+#include "runtime.h"
+#include "block.h"
+#include "rs_fpu.h"
+#include "rs_mp.h"
+#include <i386c/ia32/instructions/fpu/fp.h>
+
+#if defined(SUPPORT_FPU_SOFTFLOAT3) && defined(USE_FPU)
+#include <np2a_x87_math.h>
+
+// SoftFloat keeps a working environment outside the x86 register
+// bank. Rebind on every switch, including AP -> boot CPU. The sticky
+// flags live in FSW. SoftFloat's temporary flags belong to one operation
+// and are cleared by the arithmetic helpers before they start.
+void rs_x87_select(void)
+{
+    static const uint8_t rounding[4] = {
+        softfloat_round_near_even, softfloat_round_min, softfloat_round_max, softfloat_round_minMag
+    };
+    softfloat_roundingMode = rounding[(FPU_CTRLWORD >> 10) & 3];
+    extF80_roundingPrecision = 80;
+}
+
+// Match 0105 on both the RS profile and legacy CPU presets. Read PC at
+// the operation, not at FLDCW. A fallback instruction (such as FSCALE)
+// may have to run at full precision between two decoded operations.
+static inline void arithmetic_begin(void)
+{
+    static const uint8_t precision[] = { 32, 80, 64, 80 };
+    extF80_roundingPrecision = precision[(FPU_CTRLWORD >> 8) & 3];
+}
+
+static inline void arithmetic_end(void)
+{
+    extF80_roundingPrecision = 80;
+}
+
+static inline bool ready(const RSOp *o)
+{
+    return insttable_1byte[o->mode & RS_OP32][0xd9] == SF_ESC1 &&
+           !(CPU_CR0 & (CPU_CR0_TS | CPU_CR0_EM)) &&
+           !(FPU_STATUSWORD & ~FPU_CTRLWORD & 0x3f);
+}
+
+static inline void record(const RSOp *o, uint32_t pc)
+{
+    FPU_INSTPTR_SEG = CPU_CS;
+    FPU_INSTPTR_OFFSET = pc;
+    FPU_LASTINSTOP = ((o->opcode & 7) << 8) | o->imm;
+}
+
+static inline void exceptions(void)
+{
+    unsigned flags = softfloat_exceptionFlags;
+#if defined(__aarch64__) && defined(__clang__)
+    // RBIT puts the four low SoftFloat flags in x87 order. Leave bit 1
+    // (denormal operand) untouched and map invalid separately to bit 0.
+    _Static_assert(softfloat_flag_inexact == 1 && softfloat_flag_underflow == 2 &&
+                   softfloat_flag_overflow == 4 && softfloat_flag_infinite == 8 &&
+                   FP_PE_FLAG == 32 && FP_UE_FLAG == 16 && FP_OE_FLAG == 8 && FP_ZE_FLAG == 4,
+                   "Review the SoftFloat to x87 flag order");
+    unsigned reversed = __builtin_bitreverse32(flags);
+    FPU_STATUSWORD |= ((reversed >> 26) & 0x3c) | ((flags & softfloat_flag_invalid) ? FP_IE_FLAG : 0);
+#else
+    FPU_STATUSWORD |= ((flags & softfloat_flag_invalid) ? FP_IE_FLAG : 0) |
+                      ((flags & softfloat_flag_infinite) ? FP_ZE_FLAG : 0) |
+                      ((flags & softfloat_flag_overflow) ? FP_OE_FLAG : 0) |
+                      ((flags & softfloat_flag_underflow) ? FP_UE_FLAG : 0) |
+                      ((flags & softfloat_flag_inexact) ? FP_PE_FLAG : 0);
+#endif
+}
+
+static inline unsigned push(unsigned top)
+{
+    unsigned slot = (top + 7) & 7;
+    FPU_STAT_TOP = slot;
+    if (FPU_STAT.tag[slot] == TAG_Valid) FPU_STATUSWORD |= FP_C1_FLAG | FP_SF_FLAG | FP_IE_FLAG;
+    else FPU_STATUSWORD &= ~FP_C1_FLAG;
+    FPU_STAT.tag[slot] = TAG_Valid;
+    return slot;
+}
+
+static inline void pop(unsigned top)
+{
+    if (FPU_STAT.tag[top] == TAG_Empty) FPU_STATUSWORD |= FP_SF_FLAG | FP_IE_FLAG;
+    FPU_STATUSWORD &= ~FP_C1_FLAG;
+    FPU_STAT.tag[top] = TAG_Empty;
+    FPU_STAT.mmxenable = 0;
+    FPU_STAT_TOP = (top + 1) & 7;
+}
+
+// Match the machine's FCOM/FUCOM implementation, including its tag
+// test and distinction between signalling and quiet NaN payloads.
+static inline void compare(unsigned top, unsigned other, unsigned pops)
+{
+    sw_extFloat80_t a = FPU_STAT.reg[top].d, b = FPU_STAT.reg[other].d;
+    FPU_STATUSWORD &= ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG);
+    if (FPU_STAT.tag[top] > TAG_Zero || FPU_STAT.tag[other] > TAG_Zero) {
+        FPU_STATUSWORD |= FP_C3_FLAG | FP_C2_FLAG | FP_C0_FLAG;
+    } else if (np2a_f80_normal(a) && np2a_f80_normal(b)) {
+        int order = np2a_f80_normal_order(a, b);
+        if (order < 0) FPU_STATUSWORD |= FP_C0_FLAG;
+        else if (order == 0) FPU_STATUSWORD |= FP_C3_FLAG;
+    } else if (extF80_isSignalingNaN(a) || extF80_isSignalingNaN(b)) {
+        FPU_STATUSWORD |= FP_C3_FLAG | FP_C2_FLAG | FP_C0_FLAG;
+    } else if (extF80_eq(a, b)) FPU_STATUSWORD |= FP_C3_FLAG;
+    else if (extF80_lt(a, b)) FPU_STATUSWORD |= FP_C0_FLAG;
+    if (pops) pop(top);
+    if (pops == 2) pop((top + 1) & 7);
+}
+
+static inline void unary(unsigned m, unsigned top, unsigned i)
+{
+    FP_REG *r = FPU_STAT.reg;
+    FP_TAG *tags = FPU_STAT.tag;
+    if (m < 0xc8 || m == 0xe8 || m == 0xee) {
+        unsigned slot = push(top);
+        if (m < 0xc8) {
+            r[slot] = r[i];
+            tags[slot] = tags[i];
+        } else if (m == 0xe8) {
+            r[slot].d.signExp = 0x3fff;
+            r[slot].d.signif = UINT64_C(1) << 63;
+        } else {
+            r[slot].d.signExp = 0;
+            r[slot].d.signif = 0;
+            tags[slot] = TAG_Zero;
+            FPU_STAT.mmxenable = 0;
+        }
+    } else if (m < 0xd0) {
+        FP_REG a = r[top];
+        FP_TAG t = tags[top];
+        r[top] = r[i];
+        tags[top] = tags[i];
+        r[i] = a;
+        tags[i] = t;
+    } else {
+        FPU_STATUSWORD &= ~FP_C1_FLAG;
+        if (m == 0xe0) r[top].d.signExp ^= 0x8000;
+        else if (m == 0xe1) r[top].d.signExp &= 0x7fff;
+        else if (m == 0xe4) {
+            r[8].d = (sw_extFloat80_t){0};
+            compare(top, 8, 0);
+        } else if (m != 0xfa && m != 0xfc) {
+            rs_x87_trig(m);
+        } else {
+            softfloat_exceptionFlags = 0;
+            if (m == 0xfa) {
+                arithmetic_begin();
+                r[top].d = np2a_f80_sqrt(r[top].d);
+                arithmetic_end();
+            } else {
+                r[top].d = extF80_roundToInt(r[top].d, softfloat_roundingMode, true);
+            }
+            exceptions();
+        }
+    }
+}
+
+// DC/DE change the destination and the meaning of /4 vs /5 and
+// /6 vs /7. Add/multiply still take the destination first (NaN payloads).
+static inline bool reverse_math(unsigned group, bool to_top)
+{
+    return group >= 4 && ((group & 1) != !to_top);
+}
+
+static inline sw_extFloat80_t binary_op(unsigned group, sw_extFloat80_t a, sw_extFloat80_t b)
+{
+    arithmetic_begin();
+    sw_extFloat80_t result = group == 1 ? np2a_f80_mul(a, b) :
+                             group < 6 ? np2a_f80_add(a, b, group != 0) : np2a_f80_div(a, b);
+    arithmetic_end();
+    return result;
+}
+
+static inline void arithmetic(unsigned group, unsigned dst, unsigned src, bool reverse)
+{
+    sw_extFloat80_t a = FPU_STAT.reg[reverse ? src : dst].d;
+    sw_extFloat80_t b = FPU_STAT.reg[reverse ? dst : src].d;
+    softfloat_exceptionFlags = 0;
+    FPU_STAT.reg[dst].d = binary_op(group, a, b);
+    exceptions();
+}
+
+static inline void compute(const RSOp *o)
+{
+    unsigned top = FPU_STAT_TOP, m = o->imm;
+    unsigned i = (top + m) & 7, group = (m >> 3) & 7;
+    if (o->opcode == 0xd9) {
+        unary(m, top, i);
+        return;
+    }
+    if (o->opcode == 0xda || (o->opcode == 0xde && m == 0xd9)) {
+        compare(top, (top + 1) & 7, 2);
+        return;
+    }
+    if (o->opcode == 0xdd) {
+        if (group >= 4) {
+            compare(top, i, group - 4);
+            return;
+        }
+        FPU_STAT.reg[i] = FPU_STAT.reg[top];
+        FPU_STAT.tag[i] = FPU_STAT.tag[top];
+        if (group == 3) pop(top);
+        else FPU_STATUSWORD &= ~FP_C1_FLAG;
+        return;
+    }
+    if (group == 2 || group == 3) {
+        compare(top, i, group - 2);
+        return;
+    }
+    bool to_top = o->opcode == 0xd8;
+    bool reverse = reverse_math(group, to_top);
+    if (o->opcode != 0xde) FPU_STATUSWORD &= ~FP_C1_FLAG;
+    arithmetic(group, to_top ? top : i, to_top ? i : top, reverse);
+    if (o->opcode == 0xde && (group < 6 || !(FPU_STATUSWORD & ~FPU_CTRLWORD & FP_ZE_FLAG)))
+        pop(top);
+}
+
+// Use the same conversions and exception boundaries as SF_ESC0..7.
+// No host floating-point operation may quiet a signalling NaN on load.
+static inline __attribute__((always_inline)) void load_value(const RSOp *o, FP_REG *r, const uint8_t *p)
+{
+    if (o->width == 10) {
+        memset(r, 0, sizeof(*r));
+        memcpy(r->b, p, 10);
+    } else if (o->width == 8) {
+        uint64_t q;
+        memcpy(&q, p, 8);
+        r->d = (o->opcode & 2) ? np2a_f80_from_int((int64_t)q) : np2a_f80_from_f64(q);
+    } else if (o->width == 2) {
+        r->d = np2a_f80_from_int((int16_t)rs_read(p, 2));
+    } else {
+        uint32_t d = rs_read(p, 4);
+        r->d = (o->opcode & 2) ? np2a_f80_from_int((int32_t)d) : np2a_f80_from_f32(d);
+    }
+}
+
+static inline void store_value(const RSOp *o, unsigned top, uint8_t *p)
+{
+    sw_extFloat80_t v = FPU_STAT.reg[top].d;
+    if (o->width == 10) {
+        memcpy(p, FPU_STAT.reg[top].b, 10);
+    } else if (o->opcode & 2) {
+        softfloat_exceptionFlags = 0;
+        if (o->width == 8) {
+            int64_t q = np2a_f80_to_int(v, 8);
+            memcpy(p, &q, 8);
+        } else if (o->width == 4) {
+            rs_write(p, 4, np2a_f80_to_int(v, 4));
+        } else {
+            rs_write(p, 2, np2a_f80_to_int(v, 2));
+        }
+        exceptions();
+    } else if (o->width == 8) {
+        uint64_t q = np2a_f80_to_real(v, true);
+        memcpy(p, &q, 8);
+    } else {
+        rs_write(p, 4, np2a_f80_to_real(v, false));
+    }
+}
+
+static inline __attribute__((always_inline)) void memory(const RSOp *o, uint8_t *p)
+{
+    unsigned top = FPU_STAT_TOP, group = (o->imm >> 3) & 7;
+    if (!(o->opcode & 1)) {
+        // The ninth slot is NP2kai's operand scratch, also visible in
+        // CPU snapshots. DE with a memory operand does not pop.
+        load_value(o, &FPU_STAT.reg[8], p);
+        if (group == 2 || group == 3) {
+            compare(top, 8, group - 2);
+            return;
+        }
+        FPU_STATUSWORD &= ~FP_C1_FLAG;
+        arithmetic(group, top, 8, reverse_math(group, true));
+    } else if (rs_stores(o)) {
+        store_value(o, top, p);
+        if (group == 2) FPU_STATUSWORD &= ~FP_C1_FLAG;
+        else pop(top);
+    } else {
+        load_value(o, &FPU_STAT.reg[push(top)], p);
+    }
+}
+
+static inline uint8_t *operand(const RSOp *o, uint32_t offset)
+{
+    if (CPU_STAT_BP || CPU_STAT_BP_EVENT) return NULL;
+    if (!CPU_STAT_PM && CPU_STAT_SREGBASE(o->seg) + offset > CPU_MEMWRITEMAX - o->width)
+        return NULL;
+    return rs_operand(o->seg, offset, o->width, rs_stores(o), false);
+}
+
+bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored)
+{
+    if (!ready(o)) return false;
+    if (o->dst == RS_AX) {
+        // FNSTSW AX is a control instruction. Do not record it as FIP.
+        FP_TOP_SET(FPU_STAT_TOP);
+        CPU_AX = FPU_STATUSWORD;
+        return true;
+    }
+    if (rs_memory(o)) {
+        // Do not touch the stack or the FPU pointers until we know
+        // the entire operand lives in ordinary, accessible RAM.
+        uint32_t offset = rs_offset(o);
+        uint8_t *p = operand(o, offset);
+        if (!p) return false;
+        record(o, pc);
+        FPU_DATAPTR_SEG = CPU_REGS_SREG(o->seg);
+        FPU_DATAPTR_OFFSET = offset;
+        memory(o, p);
+        if (rs_stores(o)) *stored = p;
+    } else {
+        record(o, pc);
+        compute(o);
+    }
+    return true;
+}
+
+// Limit a series of same-width transfers to one segment and one
+// already accessible page. A cold successor can fault on its first use.
+static unsigned span(const RSOp *o, uint32_t offset, int step)
+{
+    uint32_t page = (CPU_STAT_SREGBASE(o->seg) + offset) & CPU_PAGE_MASK;
+    if (page > (unsigned)CPU_PAGE_SIZE - o->width ||
+        step > CPU_PAGE_MASK || step < -CPU_PAGE_MASK) return 0;
+    uint32_t room;
+    if (step > 0) {
+        uint32_t limit = CPU_STAT_SREG(o->seg).u.seg.limit;
+        if (!(o->mode & RS_AS32) && limit > UINT16_MAX) limit = UINT16_MAX;
+        if (limit < o->width - 1u || offset > limit - (o->width - 1u)) return 0;
+        room = limit - (o->width - 1u) - offset;
+        uint32_t end = CPU_PAGE_SIZE - o->width - page;
+        if (room > end) room = end;
+    } else {
+        room = offset < page ? offset : page;
+    }
+    return 1 + room / (unsigned)(step > 0 ? step : -step);
+}
+
+// DOS code often copies a comparison to AH, examines it and branches
+// over one register operation. Keep that decision inside each iteration,
+// without speculating a memory access on either side of the branch.
+typedef struct {
+    unsigned writes, skipped, saved;
+} StatusBranch;
+
+static bool status_branch(const RSOp *s, StatusBranch *branch)
+{
+    const RSOp *test = s + 1, *jump = s + 2, *body = s + 3;
+    if (!((test->kind == RS_FLAG && test->opcode == 0x9e) ||
+          (test->kind == RS_TEST && test->width == 1 && test->dst == 4 && test->src == RS_IMM)))
+        return false;
+    // SAHF leaves OF alone. The test must not consume it.
+    if (jump->kind != RS_JCC || jump->cc < 2 || jump->cc > 11 || jump->imm != body->len)
+        return false;
+    if (body->dst >= 8 || body->width < 2 ||
+        !(body->kind == RS_INC || body->kind == RS_DEC ||
+          ((body->kind == RS_ADD || body->kind == RS_SUB || body->kind == RS_MOV) &&
+           body->src == RS_IMM))) return false;
+    unsigned fall = jump->cycles + body->cycles, taken = rs_branch_cost(jump);
+    if (taken < fall) return false;
+    branch->writes = (1u << RS_AX) | (1u << body->dst);
+    branch->saved = taken - fall;
+    return true;
+}
+
+static inline void status_step(const RSOp *s, StatusBranch *branch)
+{
+    FP_TOP_SET(FPU_STAT_TOP);
+    CPU_AX = FPU_STATUSWORD;
+    RSFlags f = { (CPU_AH & SZAPC_FLAG) | 2, 0 };
+    if (s[1].kind == RS_TEST) rs_alu(RS_TEST, 1, CPU_AH, s[1].imm, &f);
+    if (rs_condition(s[2].cc, f)) {
+        ++branch->skipped;
+    } else {
+        const RSOp *body = s + 3;
+        unsigned r = body->dst, w = body->width;
+        rs_put(r, w, rs_alu(body->kind, w, rs_get(r, w), body->imm, &f));
+    }
+    CPU_FLAGL = f.low; // the final DEC overwrites OF and preserves CF
+}
+
+// Between an x87 store and the pointer steps, a consumer can read the
+// just-written bytes or earlier GPR results. It may not read flags or
+// change RAM. A following ADD/SUB must overwrite all arithmetic flags.
+static inline bool consumer(const RSOp *o)
+{
+    if (o->dst >= 8 || o->src == RS_NONE || o->width < 2) return false;
+    unsigned k = o->kind;
+    if (rs_is_shift(k)) return o->src == RS_IMM && k != RS_RCL && k != RS_RCR;
+    if (k == RS_ADD || k == RS_SUB) return o->src != RS_IMM;
+    return k == RS_AND || k == RS_OR || k == RS_XOR || k == RS_MOV;
+}
+
+static inline void consume(const RSOp *o, const uint8_t *p)
+{
+    unsigned w = o->width;
+    uint32_t a = rs_get(o->dst, w);
+    uint32_t b = p ? rs_read(p, w) : o->src == RS_IMM ? o->imm : rs_get(o->src, w);
+    RSFlags f = {0};
+    uint32_t result = rs_is_shift(o->kind) ? rs_shift(o, a, b, &f)
+                                           : rs_alu(o->kind, w, a, b, &f);
+    rs_put(o->dst, w, result);
+}
+
+// [optional counter spill] [first, end) x87 operations [optional status
+// branch or consumers] [updates, tail) pointer steps [DEC/JNZ or LOOP].
+typedef struct {
+    unsigned first, end, updates, tail;
+    unsigned reg, width;
+    uint32_t value;
+    unsigned cost, taken;
+} X87Loop;
+
+// Within one checked RAM interval each iteration pushes a single value,
+// uses only memory operands, then pops it with a store or ST(i) operation.
+// With all exceptions masked, only the first push can overflow. Keep the
+// slot live through the interval, including its final value under the
+// empty tag. The ninth register still records the last memory operand.
+static __attribute__((noinline)) bool temporary_loop(const RSOp *ops, unsigned n,
+    uint8_t *const *address, const int *stride, uint32_t runs)
+{
+    if (runs < 2 || !(ops->opcode & 1) || (ops->imm & 0x38)) return false;
+    const RSOp *last = ops + n - 1;
+    unsigned end = (last->imm >> 3) & 7;
+    bool reduce = last->opcode == 0xde && last->imm >= 0xc0 && (last->imm & 7) && end != 2 && end != 3;
+    if (!reduce && (!address[n - 1] || !(last->opcode & 1) || end != 3)) return false;
+    for (unsigned j = 1; j + 1 < n; ++j) {
+        unsigned group = (ops[j].imm >> 3) & 7;
+        if (!address[j] || (ops[j].opcode & 1) || group == 2 || group == 3) return false;
+    }
+    unsigned slot = push(FPU_STAT_TOP), other = (slot + last->imm) & 7;
+    FP_REG *reg = FPU_STAT.reg;
+    FPU_STATUSWORD &= ~FP_C1_FLAG;
+    for (uint32_t iter = 0; iter < runs; ++iter) {
+        FP_REG input;
+        load_value(ops, &input, address[0] + stride[0] * (int)iter);
+        sw_extFloat80_t acc = input.d;
+        for (unsigned j = 1; j + 1 < n; ++j) {
+            unsigned group = (ops[j].imm >> 3) & 7;
+            load_value(ops + j, &input, address[j] + stride[j] * (int)iter);
+            sw_extFloat80_t arg = input.d;
+            reg[8].d = arg;
+            bool reverse = reverse_math(group, true);
+            softfloat_exceptionFlags = 0;
+            acc = binary_op(group, reverse ? arg : acc, reverse ? acc : arg);
+            exceptions();
+        }
+        reg[slot].d = acc;
+        if (reduce) arithmetic(end, other, slot, reverse_math(end, false));
+        else store_value(last, slot, address[n - 1] + stride[n - 1] * (int)iter);
+    }
+    pop(slot);
+    return true;
+}
+
+// Bind addresses, never values. Every load must see all earlier stores,
+// even through another segment or physical alias. There are no mapping
+// changes, device accesses, traps or event callbacks in this interval.
+static uint32_t ram_loop(const RSOp *ops, const X87Loop *loop, uint32_t runs,
+                         const uint8_t *code, unsigned size, StatusBranch *branch)
+{
+    unsigned r = loop->reg, w = loop->width, n = loop->end;
+    uint8_t *address[RS_MAX_OPS];
+    int stride[RS_MAX_OPS];
+    unsigned counter = w == 1 ? r & 3 : r;
+    // A loop may advance its input and output pointers after the x87
+    // work. No two updates may write the same register. Arithmetic on
+    // the full 32-bit registers wraps exactly like address generation.
+    uint32_t delta[RS_NONE + 1] = {0};
+    delta[counter] = UINT32_MAX;
+    unsigned bound = branch->writes ? n : loop->updates;
+    unsigned writes = branch->writes, reads = 0;
+    for (unsigned j = n; j < bound; ++j) {
+        writes |= 1u << ops[j].dst;
+        if (ops[j].src < 8) reads |= 1u << ops[j].src;
+    }
+    // The counter and pointer registers are materialized only on exit.
+    if ((writes | reads) & (1u << counter)) return 0;
+    for (unsigned j = loop->updates; j < loop->tail; ++j) {
+        const RSOp *update = ops + j;
+        if (update->dst >= 8 || delta[update->dst] || !update->imm ||
+            ((writes | reads) & (1u << update->dst))) return 0;
+        delta[update->dst] = update->kind == RS_ADD ? update->imm : -update->imm;
+    }
+    unsigned last = n;
+    uint32_t offset = 0;
+    // A leading spill of the counter can feed FILD/FIMUL etc.
+    if (loop->first && (ops->dst != RS_MEM || ops->src != r || ops->width != w || w == 1))
+        return 0;
+    for (unsigned j = 0; j < bound; ++j) {
+        const RSOp *o = ops + j;
+        if (!rs_memory(o)) {
+            address[j] = NULL;
+            continue;
+        }
+        if (writes & ((1u << o->base) | (1u << o->index))) return 0;
+        uint32_t a = rs_offset(o);
+        uint8_t *p = operand(o, a);
+        if (!p) return 0;
+        // The counter must not wrap in the middle of an address sequence.
+        if ((o->base == counter || o->index == counter) && (w == 1 || !loop->value)) return 0;
+        int step = (int32_t)(delta[o->base] + (delta[o->index] << o->scale));
+        if (step) {
+            unsigned limit = span(o, a, step);
+            if (!limit) return 0;
+            if (runs > limit) runs = limit;
+        }
+        if (rs_stores(o)) {
+            int end = (int)(runs - 1) * step;
+            const uint8_t *low = end < 0 ? p + end : p;
+            if (rs_aliases(low, o->width + (end < 0 ? -end : end), code, size)) return 0;
+        }
+        stride[j] = step;
+        address[j] = p;
+        if (j >= loop->first && j < n) { last = j; offset = a; }
+    }
+    // All operands passed the normal page and code checks above. A
+    // fixed address remains valid for more iterations. Disallow pointer
+    // updates, status-dependent work, consumers and multiple stores.
+    if (rs_mp_count == 2 && loop->value > runs + 1 && !loop->first &&
+        !branch->writes && loop->tail == n && n == bound) {
+        const uint8_t *store = NULL;
+        unsigned width = 0;
+        bool fixed = true;
+        for (unsigned j = 0; j < n; ++j) {
+            if (!address[j]) continue;
+            if (stride[j] || (store && rs_stores(ops + j))) {
+                fixed = false;
+                break;
+            }
+            if (rs_stores(ops + j)) {
+                store = address[j];
+                width = ops[j].width;
+            }
+        }
+        if (fixed) {
+            uint32_t extended = rs_mp_x87_span(loop->cost, loop->taken, loop->value - 1, store, width);
+            if (extended) runs = extended;
+        }
+    }
+    if (loop->first || branch->writes || n != bound || n < 3 || !address[0] || !address[1] ||
+        !temporary_loop(ops, n, address, stride, runs)) {
+        for (uint32_t iter = 0; iter < runs; ++iter) {
+            if (loop->first) rs_write(address[0] + (int)iter * stride[0], w, loop->value - iter);
+            for (unsigned j = loop->first; j < n; ++j) {
+                if (address[j]) memory(ops + j, address[j] + (int)iter * stride[j]);
+                else compute(ops + j);
+            }
+            if (branch->writes) status_step(ops + n, branch);
+            for (unsigned j = n; j < bound; ++j) {
+                consume(ops + j, address[j] ? address[j] + (int)iter * stride[j] : NULL);
+            }
+        }
+    }
+    if (last < n) {
+        FPU_DATAPTR_SEG = CPU_REGS_SREG(ops[last].seg);
+        FPU_DATAPTR_OFFSET = offset + (runs - 1) * stride[last];
+    }
+    // Only the flags of the last ADD/SUB are live. DEC preserves CF
+    // and LOOP preserves all flags, including when a page cuts a run.
+    for (unsigned j = loop->updates; j < loop->tail; ++j) {
+        const RSOp *update = ops + j;
+        unsigned dst = update->dst;
+        uint32_t prev = rs_get(dst, 4) + (runs - 1) * delta[dst];
+        RSFlags f = { CPU_FLAGL, CPU_OV };
+        rs_put(dst, 4, rs_alu(update->kind, 4, prev, update->imm, &f));
+        CPU_FLAGL = f.low;
+        CPU_OV = f.ov;
+    }
+    return runs;
+}
+
+// Masked D8/DC arithmetic with one destination has just one live
+// recurrence. TOP is fixed, every other register is invariant, and no
+// store is visible outside this clock slice. Keep each rounded result
+// as the next input, including ST(0) op ST(0), and update FSW per op.
+static __attribute__((noinline)) bool accumulator_loop(const RSOp *ops, unsigned n, uint32_t runs)
+{
+    struct Step { uint8_t group, lhs, rhs; } plan[RS_MAX_OPS];
+    unsigned top = FPU_STAT_TOP, dst = top;
+    if (runs < 2 || !n || n > RS_MAX_OPS) return false;
+    for (unsigned j = 0; j < n; ++j) {
+        unsigned m = ops[j].imm, group = (m >> 3) & 7;
+        bool to_top = ops[j].opcode == 0xd8;
+        if ((!to_top && ops[j].opcode != 0xdc) || group == 2 || group == 3) return false;
+        unsigned i = (top + m) & 7, out = to_top ? top : i;
+        if (j && out != dst) return false;
+        dst = out;
+        bool top_first = to_top != reverse_math(group, to_top);
+        plan[j] = (struct Step){group, top_first ? top : i, top_first ? i : top};
+    }
+    FP_REG *reg = FPU_STAT.reg;
+    sw_extFloat80_t acc = reg[dst].d;
+    FPU_STATUSWORD &= ~FP_C1_FLAG;
+    for (uint32_t iter = 0; iter < runs; ++iter) {
+        for (unsigned j = 0; j < n; ++j) {
+            struct Step op = plan[j];
+            sw_extFloat80_t lhs = op.lhs == dst ? acc : reg[op.lhs].d;
+            sw_extFloat80_t rhs = op.rhs == dst ? acc : reg[op.rhs].d;
+            softfloat_exceptionFlags = 0;
+            acc = binary_op(op.group, lhs, rhs);
+            exceptions();
+        }
+    }
+    reg[dst].d = acc;
+    return true;
+}
+
+// Limit the run by the clock *before* the final branch, which may
+// overdraw the budget. Handle any partial iteration one op at a time.
+bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *code, unsigned size)
+{
+    unsigned first = ops->kind == RS_MOV;
+    if (count < first + 2 || (FPU_CTRLWORD & 0x3f) != 0x3f || !ready(ops + first)) return false;
+    unsigned n = first, cost = first ? ops->cycles : 0, mask = rs_sequential_mask(rs_defaults());
+    uint32_t at = (pc + (first ? ops->len : 0)) & mask, last = pc;
+    bool ram = first;
+    while (n < count && ops[n].kind == RS_X87 && ops[n].dst >= 8) {
+        if ((ops[n].mode ^ ops[first].mode) & RS_OP32) return false;
+        ram |= rs_memory(ops + n);
+        cost += ops[n].cycles;
+        last = at;
+        at = (at + ops[n++].len) & mask;
+    }
+    if (n == first || n == count) return false;
+    StatusBranch branch = {0};
+    unsigned updates = n;
+    if (ops[n].kind == RS_X87) {
+        if (ops[n].dst != RS_AX || ((ops[n].mode ^ ops[first].mode) & RS_OP32) ||
+            count < n + 6 || !status_branch(ops + n, &branch)) return false;
+        ram = true;
+        updates += 4;
+        for (unsigned j = n; j < updates; ++j) {
+            cost += ops[j].cycles;
+            at = (at + ops[j].len) & mask;
+        }
+        // Reserve the more expensive path and refund any unused clocks.
+        if (at > CPU_STAT_CS_LIMIT || at > rs_ip_mask(ops[n + 2].mode)) return false;
+        cost += branch.saved;
+    } else if (ram) {
+        while (updates < count && consumer(ops + updates)) {
+            cost += ops[updates].cycles;
+            at = (at + ops[updates++].len) & mask;
+        }
+    }
+    unsigned tail = updates;
+    while (ram && tail < count && tail < updates + 2 && ops[tail].width == 4 &&
+           ops[tail].src == RS_IMM && (ops[tail].kind == RS_ADD || ops[tail].kind == RS_SUB)) {
+        cost += ops[tail].cycles;
+        at = (at + ops[tail++].len) & mask;
+    }
+    if (!branch.writes && updates > n && tail == updates) return false;
+    unsigned r, w;
+    const RSOp *br = ops + count - 1;
+    bool dec = br->kind == RS_JCC;
+    if (dec && count == tail + 2 && br->cc == 5 && ops[tail].kind == RS_DEC && ops[tail].dst < 8) {
+        r = ops[tail].dst;
+        w = ops[tail].width;
+        cost += ops[tail].cycles;
+        at = (at + ops[tail].len) & mask;
+    } else if (!branch.writes && count == tail + 1 && br->kind == RS_LOOP && br->cc == 2) {
+        r = RS_CX;
+        w = br->mode & RS_AS32 ? 4 : 2;
+    } else return false;
+    uint32_t next = (at + br->len) & mask;
+    if (((next + br->imm) & rs_ip_mask(br->mode)) != pc || pc > CPU_STAT_CS_LIMIT ||
+        CPU_REMCLOCK <= (int)cost) return false;
+    unsigned taken = rs_branch_cost(br);
+    uint32_t runs = 1 + ((unsigned)CPU_REMCLOCK - cost - 1) / (cost + taken);
+    uint32_t value = rs_get(r, w);
+    // Starting at zero takes 2^bits iterations to fall through. Use
+    // the last taken branch count so 2^32 need not be represented.
+    uint32_t last_taken = (value - 1u) & rs_mask(w);
+    if (runs - 1u > last_taken) runs = last_taken + 1u;
+    if (!ram && rs_mp_count == 2 && last_taken > runs) {
+        uint32_t extended = rs_mp_x87_span(cost + taken, taken, last_taken, NULL, 0);
+        if (extended) runs = extended;
+    }
+    if (ram) {
+        const X87Loop loop = { first, n, updates, tail, r, w, value, cost + taken, taken };
+        runs = ram_loop(ops, &loop, runs, code, size, &branch);
+        if (!runs) return false;
+    } else if (!accumulator_loop(ops, n, runs)) {
+        for (uint32_t iter = 0; iter < runs; iter++) {
+            for (unsigned j = 0; j < n; j++) compute(ops + j);
+        }
+    }
+    record(ops + n - 1, last);
+    uint32_t end = (value - runs) & rs_mask(w);
+    rs_put(r, w, end);
+    if (dec) {
+        RSFlags f = { CPU_FLAGL, CPU_OV };
+        rs_alu(RS_DEC, w, (end + 1) & rs_mask(w), 0, &f);
+        CPU_FLAGL = f.low;
+        CPU_OV = f.ov;
+    }
+    CPU_PREV_EIP = at;
+    CPU_EIP = end ? pc : next;
+    rs_set_context(br, true);
+    uint32_t saved = (runs - branch.skipped) * branch.saved;
+    CPU_WORKCLOCK(runs * (cost + taken) - (end ? 0 : taken - br->cycles) - saved);
+    rs_runtime.scalar += runs * count - branch.skipped;
+    return true;
+}
+#else
+void rs_x87_select(void) {}
+bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored) { return false; }
+bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *code, unsigned size)
+{ return false; }
+#endif

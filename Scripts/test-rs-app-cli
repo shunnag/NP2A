@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Exercise the CLI of a signed RS app. Uses only temporary, blank HDI and NHD images.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import plistlib
+import struct
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def check(app):
+    subprocess.run(["codesign", "--verify", "--strict", "--deep", app], check=True)
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    bundle = info["CFBundleIdentifier"]
+    if bundle not in ("io.github.shunnag.NP2A.RS", "io.github.shunnag.NP2A.RS.fmgen"):
+        raise SystemExit("Expected NP2A-RS.app")
+    binary = app / "Contents/MacOS/NP2A-RS"
+    sandbox = Path.home() / "Library/Containers" / bundle / "Data/tmp"
+
+    def run(status, *args, expect=(), cwd=None):
+        result = subprocess.run([binary, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, cwd=cwd, timeout=30)
+        if result.returncode != status or not all(word in result.stdout for word in expect):
+            raise SystemExit(f"Unexpected status or output for {args}: {result.returncode}\n"
+                             f"{result.stdout}\n{result.stderr}")
+        if status and ("NP2A-RS:" not in result.stderr or result.stdout):
+            raise SystemExit(f"Missing diagnostic for {args}")
+        return result.stderr
+
+    run(0, "--version", expect=[info["NP2AVersion"]])
+    for flag in ("--help", "-h"):
+        run(0, flag, expect=["--windows-2000", "--check", "--fast-start", "--no-seamless",
+                             "--audio-buffer-ms 50|80|100", "HDI", "NHD"])
+    for language, help_text, error_text in (("ja", "読み込みません", "引数"), ("en", "not loaded", "argument")):
+        prefix = ["-AppleLanguages", f"({language})"]
+        lock = "同時使用" if language == "ja" else "share this lock"
+        run(0, *prefix, "--help", expect=[help_text, lock])
+        message = run(os.EX_USAGE, *prefix, "--windows-2000", "/test.hdi", "--audio", "88")
+        if error_text not in message or "--audio" not in message:
+            raise SystemExit(f"Missing {language} diagnostic for --audio")
+        for ext in ("hdi", "nhd"):
+            message = run(os.EX_USAGE, *prefix, "--windows-2000", "guest." + ext, "--check")
+            if not all(word in message for word in ("HDI", "NHD", "絶対パス" if language == "ja" else "absolute")):
+                raise SystemExit(f"Missing {language} diagnostic for a relative {ext} path")
+    run(os.EX_USAGE, "--check")
+    run(os.EX_USAGE, "/guest.hdi")
+    run(os.EX_USAGE, "-windows-2000", "/guest.nhd")
+    run(os.EX_USAGE, "--windows-2000", "--check")
+    run(os.EX_USAGE, "--windows-2000", "/guest.hdi", "--selftest")
+    run(os.EX_USAGE, "--windows-2000", "guest.hdi", "--audio", "unknown", "--check")
+    run(os.EX_USAGE, "--windows-2000", "guest.hdi", "--display", "unknown", "--check")
+    run(os.EX_USAGE, "--windows-2000", "guest.hdi", "--pci", "--pci", "--check")
+    run(os.EX_DATAERR, "--windows-2000", "/image.iso", "--check")
+    with tempfile.TemporaryDirectory(dir=sandbox, prefix="NP2A-RS-cli-") as tmp:
+        image = Path(tmp) / "日本語 1.HDI"
+        args = ["--check", "--windows-2000", image]
+        run(os.EX_NOINPUT, *args)
+        header = struct.pack("<8I", 0, 0, 4096, 16384, 512, 8, 2, 2)
+        image.write_bytes(header)
+        run(os.EX_DATAERR, *args)
+        image.write_bytes(header.ljust(4096 + 16384, b"\0"))
+        original = image.read_bytes(), image.stat().st_mtime_ns
+        run(0, *args, expect=["HDI OK PC-9821 RS", "CPUs=2", "APIC=on", "RAM=64MB", "PCI=off",
+                             "display=xe10", "audio=86", "seamless=on", "fast-start=off", "audio-buffer-ms=50"])
+        for ms in ("50", "80", "100"):
+            run(0, *args, "--audio-buffer-ms", ms, expect=[f"audio-buffer-ms={ms}", "audio=86"])
+        run(os.EX_USAGE, *args, "--audio-buffer-ms", "0")
+        run(os.EX_USAGE, *args, "--audio-buffer-ms", "80", "--audio-buffer-ms", "100")
+        run(os.EX_USAGE, "--windows-2000", image.name, "--check", cwd=tmp)
+        run(0, "--windows-2000", image, "--no-seamless", "--display", "npdisp", "--audio", "off",
+            "--check", "--fast-start", "--pci", cwd=tmp,
+            expect=["PCI=on", "display=npdisp", "audio=off", "seamless=off", "fast-start=on"])
+        with image.open("rb+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            run(os.EX_TEMPFAIL, *args)
+            run(os.EX_TEMPFAIL, "--windows-2000", image)
+        image.chmod(0o400)
+        if os.getuid() != 0:
+            run(os.EX_NOPERM, *args)
+        image.chmod(0o600)
+        run(0, *args)
+        if (image.read_bytes(), image.stat().st_mtime_ns) != original or list(Path(tmp).iterdir()) != [image]:
+            raise SystemExit("Preflight changed the disk or created additional files")
+        nhd = Path(tmp) / "日本語 2.NhD"
+        header = b"T98HDDIMAGE.R0\0".ljust(0x110, b"\0") + struct.pack("<IIHHH", 512, 2, 2, 8, 512)
+        valid = header.ljust(512 + 16384, b"\0")
+        for data in (image.read_bytes(), valid[:-1], b"X" + valid[1:]):
+            nhd.write_bytes(data)
+            run(os.EX_DATAERR, "--windows-2000", nhd, "--check")
+        nhd.write_bytes(valid)
+        start = nhd.stat().st_mtime_ns
+        run(0, "--windows-2000", nhd, "--check", expect=["NHD OK", "IDE0=NHD", "CPUs=2"])
+        with nhd.open("rb+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            run(os.EX_TEMPFAIL, "--windows-2000", nhd, "--check")
+        if nhd.read_bytes() != valid or nhd.stat().st_mtime_ns != start:
+            raise SystemExit("Preflight changed the NHD")
+    print("RS CLI: help, version, syntax, hardware, absolute paths, Japanese names, write access, lock and unmodified HDI and NHD OK")
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--app", type=Path, default=ROOT / "out/NP2A-RS.app")
+    check(cli.parse_args().app.resolve())

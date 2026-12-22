@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE). -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>NP2A-RS ｜ Windows 2000 の実測</title>
+<style>
+:root{color-scheme:light dark;--bg:#f2f5f8;--paper:#fff;--text:#172a3c;--sub:#43586a;--link:#094fac;--box:#f2f6fa;--edge:#cedbe6}
+@media(prefers-color-scheme:dark){
+  :root{--bg:#0f1824;--paper:#182535;--text:#f0f5fb;--sub:#b5c6d8;--link:#9dc9ff;--box:#101d2d;--edge:#30465f}
+}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--text);margin:0;font:1rem/1.7 system-ui,sans-serif}
+main{max-width:66rem;margin:4vh auto;padding:clamp(16px,4.5vw,52px);border-radius:16px;background:var(--paper)}
+h1{font-size:clamp(1.55rem,4vw,2.5rem);line-height:1.25;letter-spacing:-.02em;margin:8px 0}
+small,footer{font-size:.89rem;color:var(--sub)}
+footer{padding-top:12px;border-top:1px solid var(--edge)}
+@media(max-width:680px){main{margin:0 auto;border-radius:0;font-size:.94rem}}
+</style>
+<style id="comparison">
+.compare{min-inline-size:0;border:1px solid var(--edge);background:var(--box);border-radius:14px;margin:1.45rem 0;padding:clamp(10px,2.8vw,28px)}
+.compare legend{padding:0 8px;color:var(--sub);font-size:.91rem;font-weight:650}
+.metrics{display:flex;gap:6px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.metrics input{position:absolute;clip-path:inset(50%);width:1px;height:1px}
+.metrics label{background:var(--paper);border:1px solid var(--edge);cursor:pointer;padding:5px 12px;border-radius:20px;font-size:14px}
+.metrics label:hover{border-color:var(--link)}
+.metrics input:checked+label{background:#145abd;color:white;border-color:#145abd}
+.metrics input:focus-visible+label{outline:3px solid var(--link);outline-offset:3px}
+.panel{display:none;flex-basis:100%;min-width:0;margin-top:14px;padding-top:12px;border-top:1px solid var(--edge)}
+.panel header{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 14px}
+.panel header span{color:var(--link);font-size:1.32em;font-weight:670}
+.entry{display:grid;align-items:center;gap:12px;grid-template-columns:minmax(154px,24%) 1fr 108px;font-size:15px;line-height:1.5;margin:14px 0}
+.entry div{position:relative;background:var(--paper);overflow:hidden;border-radius:6px;height:15px}
+.entry i{display:block;background:#899db3;height:100%;border-radius:6px}
+.entry:last-of-type i{background:#16877d}
+.entry em{position:absolute;top:50%;width:7px;height:7px;background:var(--text);border:1px solid var(--paper);border-radius:50%;transform:translate(-50%,-50%)}
+.entry strong{text-align:right}
+.panel p{color:var(--sub);font-size:.91rem}
+.panel details{margin:.85rem 0 0;border:0;padding:0;background:transparent}
+.panel summary{color:var(--link);font-size:.93rem;font-weight:600;cursor:pointer}
+.panel .box{margin:10px 0;overflow:auto}
+.panel table{width:100%;font-size:.92rem;border-collapse:collapse}
+.panel th,.panel td{padding:.45em;border-bottom:1px solid var(--edge);text-align:right;white-space:normal;line-height:1.4}
+.panel small{overflow-wrap:anywhere}
+@media(max-width:680px){
+  .metrics label{font-size:13px;padding:4px 8px}
+  .entry{grid-template-columns:auto 104px;gap:3px;font-size:14px}
+  .entry div{grid-column:1/3;grid-row:2;height:12px}
+  .entry strong{grid-column:2;grid-row:1}
+  .panel table{font-size:.83rem}
+}
+@media print{.metrics label{display:none}.panel{display:block;break-inside:avoid}}
+@@RULES@@
+</style>
+</head>
+<body>
+<main>
+<small>NP2A-RS　/　PC-9821　/　Apple M4 Max</small>
+<h1>Windows 2000 の実測</h1>
+<p>Windows 2000 Professional 日本語版 SP4 ＋ KB891861 v2。仮想CPUの数、画面の描画、Macの負荷を同じ処理で比べます。</p>
+<fieldset class="compare">
+<legend>比較する項目</legend>
+<div class="metrics">
+@@CHARTS@@
+</div>
+<p>棒は中央値、点は各回の値です。変化率は上の行を基準にしています。測定回数の少ない項目や小さな差には、Macの負荷が影響します。</p>
+</fieldset>
+<footer>macOS 27.4　·　Xcode 27.3　·　2.4576 MHz × 32　·　64 MiB　·　MPS HAL<br>
+英数字7桁はRSブランチのコミットです。元の記録はリポジトリの <code>Docs/RS</code> にあります。</footer>
+</main>
+</body>
+</html>

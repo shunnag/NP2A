@@ -113,8 +113,15 @@ typedef struct np2a_core_api {
 	np2a_result (*_Nonnull calendar_set)(const np2a_datetime *datetime);
 	np2a_result (*_Nonnull initialize_with_soundfont)(const np2a_config *config, const char *soundfont);
 	const char *(*_Nonnull neirokit_version)(void);
+	np2a_result (*_Nonnull rs_select)(np2a_rs_backend mode);
+	np2a_result (*_Nonnull rs_get_status)(np2a_rs_status *out);
+	np2a_result (*_Nonnull rs_processors)(uint32_t count);
+	bool (*_Nonnull rs_text_send)(uint32_t session, const uint8_t *text, uint32_t bytes);
+	bool (*_Nonnull rs_text_receive)(uint32_t session, uint32_t generation, uint8_t *text, uint32_t bytes);
+	void (*_Nonnull joystick_sample)(bool connected, uint32_t buttons, uint16_t x, uint16_t y, uint8_t face);
 	void (*_Nonnull mouse_position)(bool available, uint16_t x, uint16_t y);
 	bool (*_Nonnull mouse_position_used)(void);
+	bool (*_Nonnull rs_share_folder)(const char *folder);
 	uint64_t (*_Nonnull audio_fast_forward)(bool enabled);
 	uint32_t (*_Nonnull audio_output_epoch)(void) NP2A_NONBLOCKING;
 } np2a_core_api;

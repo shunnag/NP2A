@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Test RS devices, the shared page walker and state preflight without guest media.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from pathlib import Path
+import os
+import runpy
+import shutil
+import struct
+import subprocess
+import tempfile
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--asan", action="store_true", help="enable AddressSanitizer in the temporary core")
+parser.add_argument("--scalar-idle", action="store_true",
+                    help="exercise the portable idle comparison and register copy on Arm64")
+args = parser.parse_args()
+root = Path(__file__).resolve().parents[1]
+bench = runpy.run_path(str(root / "Scripts/benchmark-core"))
+tests = root / "Tests/RS/ND2"
+with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
+    base = Path(tmp)
+    project = base / "test"
+    manifest = bench["prepare_project"](project, False, rs=True)
+    # The scheduler reference pass must also disable the ordinary
+    # single-slice copy. Restrict this switch to the disposable core.
+    engine = project / "Sources/NP2Core/rs/engine.c"
+    code = engine.read_bytes()
+    call = b"pixel_loop(block, pc)"
+    if code.count(call) != 1:
+        raise SystemExit("Check the RS pixel dispatch before comparing schedulers")
+    engine.write_bytes(b"unsigned rs_reference_pixels;\n" +
+                       code.replace(call, b"!rs_reference_pixels && " + call) +
+                       b"\n" + (tests / "pixels.inc").read_bytes() +
+                       b"\n" + (tests / "mov.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/x87.c").open("ab") as out:
+        out.write(b"\n" + (tests / "x87.inc").read_bytes())
+    mp = project / "Sources/NP2Core/rs/mp.c"
+    prefix = b"#define RS_NO_NEON 1\n" if args.scalar_idle else b""
+    mp.write_bytes(prefix + mp.read_bytes() + b"\n" + (tests / "pair.inc").read_bytes())
+    with (project / "Sources/NP2Core/patched/wab/cirrus_vga.c").open("ab") as out:
+        out.write(b"\n" + (tests / "xe10.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/display.c").open("ab") as out:
+        out.write(b"\n" + (tests / "map.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/storage.c").open("ab") as out:
+        out.write(b"\n" + (tests / "storage.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/clip_ports.c").open("ab") as out:
+        out.write(b"\n" + (tests / "clip.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/npjoy.c").open("ab") as out:
+        out.write(b"\n" + (tests / "joy.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/ntshare.c").open("ab") as out:
+        out.write(b"\n" + (tests / "nt.inc").read_bytes())
+    shutil.copytree(tests, project / "Bench", ignore=shutil.ignore_patterns("*.inc"))
+    exe = bench["compile_bench"](project, manifest, args.asan)
+    state = base / "display.s0"
+
+    def run(mode, *extra, board="true", cirrus="false"):
+        machine = base / f"{mode}-{board}-{cirrus}"
+        machine.mkdir()
+        (machine / "np2a.ini").write_text(
+            f"[NP2A]\nExMemory=8\nUSE_CLGD={cirrus}\nCLGDTYPE=005b\nrs_nd2={board}\n")
+        subprocess.run([exe, machine, mode, state, *extra], check=True)
+
+    folder = base.resolve() / "Shared files"
+    data = folder / "Data"
+    data.mkdir(parents=True)
+    (data / "test.txt").write_bytes(b"test")
+    (data / "test.link").symlink_to("test.txt")
+    (folder / "alias").symlink_to("Data")
+    os.mkfifo(data / "pipe")
+    run("mov", board="false")
+    run("x87", board="false")
+    run("pixels", board="false", cirrus="true")
+    run("nt", folder, data, board="false")
+    if (data / "test.txt").read_bytes() != b"test" or (data / "new.txt").exists():
+        raise SystemExit("The read-only share changed")
+    contents = state.read_bytes()
+    start = contents.index(b"RS-NTHD\0\0\0")
+    size, = struct.unpack_from("<I", contents, start + 12)
+    stop = start + 16 + ((size + 15) & ~15)
+    drive = contents[start:stop]
+    if b"\x5c\x00R\x00S\x00" in drive or os.fsencode(folder) in drive:
+        raise SystemExit("NT state stored a volume or Mac path")
+    cases = [b"", drive + drive, drive[:-16]]
+    for off in (10, 12, 16, 20, 22, 24, 26, 28, 16 + size - 1):
+        cases.append(drive[:off] + bytes([drive[off] ^ 1]) + drive[off+1:])
+    invalid_nt = []
+    for i, value in enumerate(cases):
+        path = base / f"nt-invalid-{i}.s0"
+        path.write_bytes(contents[:start] + value + contents[stop:])
+        invalid_nt.append(path)
+    run("ntbad", *invalid_nt, board="false")
+    print(f"Read-only NT share, grant lifecycle, Windows cache and {len(cases)} invalid states OK", flush=True)
+    run("joy", board="false")
+    print("NPJOY sample, disconnect, reset and state load OK", flush=True)
+    run("clip", board="false")
+    print("NPCLIP UTF-16, reset and state load OK", flush=True)
+    run("save")
+    data = state.read_bytes()
+    pos = 48
+    while data[pos:pos+10] != b"NPDISP2K\0\0":
+        size, = struct.unpack_from("<I", data, pos + 12)
+        pos += 16 + ((size + 15) & ~15)
+    size, = struct.unpack_from("<I", data, pos + 12)
+    end = pos + 16 + ((size + 15) & ~15)
+    if size != 36 + 4099 + 4 or end >= len(data):
+        raise SystemExit("Unexpected NPDISP state size")
+    bad = []
+
+    def invalid(name, contents):
+        path = base / (name + ".s0")
+        path.write_bytes(contents)
+        bad.append(path)
+
+    invalid("missing", data[:pos] + data[end:])
+    invalid("duplicate", data[:end] + data[pos:])
+    invalid("truncated", data[:pos + 16 + size - 1])
+    for name, offset in (("version", 10), ("length", 12), ("mode", 20),
+                         ("pixels", 52), ("checksum", 16 + size - 1)):
+        i = pos + offset
+        invalid(name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+    run("restore", *bad)
+    run("other", board="false")
+    run("other", cirrus="true")
+    print(f"NPDISP: page tables, MMIO, framebuffer, reset, state round trip, {len(bad)} invalid states, 2 incompatible boards OK")
+
+    disk = base / "data.hdi"
+    with disk.open("xb") as image:
+        image.write(struct.pack("<8I", 0, 0, 4096, 1048576, 512, 32, 8, 8))
+        image.truncate(4096 + 1048576)
+    state = base / "storage.s0"
+    run("storage", disk)
+    data = state.read_bytes()
+    pos = 48
+    while data[pos:pos+10] != b"RS-STOR\0\0\0":
+        size, = struct.unpack_from("<I", data, pos + 12)
+        pos += 16 + ((size + 15) & ~15)
+    size, = struct.unpack_from("<I", data, pos + 12)
+    assert size == 16
+    end = pos + 16 + size
+    bad = []
+    invalid("missing", data[:pos] + data[end:])
+    invalid("duplicate", data[:end] + data[pos:])
+    invalid("truncated", data[:end - 1])
+    for name, offset in (("version", 10), ("length", 12), ("address", 16),
+                         ("armed", 20), ("written", 24), ("checksum", 28)):
+        i = pos + offset
+        invalid(name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+    run("storage-restore", disk, *bad)
+    print(f"npstor: SCSI ports, CHS, I/O, BUSY, DMA bounds, reset, state round trip, {len(bad)} invalid states OK")

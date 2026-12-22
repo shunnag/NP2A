@@ -25,6 +25,15 @@ static void trace_fmt_ex(const char *fmt, ...)
 #ifndef NP2_MEMORY_ASM
 
 #include	<cpucore.h>
+#if defined(NP2A_RS)
+#include <rs_mp.h>
+#include <rs_display.h>
+/* The caller checks that the access fits in the low dword of a 16-byte
+   slot. Sample once, even for the running timer register. */
+static inline UINT32 rs_mp_read_lane(UINT32 address) {
+	return rs_mp_read(address & ~3u) >> ((address & 3u) * 8);
+}
+#endif
 #include	<pccore.h>
 #include	<io/iocore.h>
 #include	<mem/memtram.h>
@@ -114,6 +123,20 @@ static MEMP_ALIGN_CACHE unsigned int memp_fastmmio_high[MEMP_FASTMMIO_HIGH_COUNT
 /* cpu.c reads the live counter for the first 64 KiB above 1 MiB.
  * Only a marked block goes through the fixed memfn0 code map. */
 const unsigned int *const memp_hma_map = memp_fastmmio_mid;
+
+#if defined(NP2A_RS)
+const unsigned int * MEMCALL memp_rs_banks(unsigned int *count)
+{
+	_Static_assert(USE_HIMEM == 0x110000 && MEMP_FASTMMIO_MID_SHIFT == 16 &&
+	    MEMP_FASTMMIO_MID_LIMIT == 0x1000000 && MEMP_FASTMMIO_LOW_LIMIT == 0x100000 &&
+	    sizeof(memp_fastmmio_mid[0]) == 4, "review RS bank geometry");
+	*count = 0;
+	if ((CPU_ADRSMASK & 0xffffff) == 0xffffff && CPU_EXTMEMBASE &&
+	    CPU_EXTLIMIT16 > USE_HIMEM && CPU_EXTLIMIT16 <= 0xf00000)
+		*count = (CPU_EXTLIMIT16 - USE_HIMEM) >> MEMP_FASTMMIO_MID_SHIFT;
+	return memp_fastmmio_mid + 1;
+}
+#endif
 
 MEMP_FASTMMIO_INLINE UINT32 memp_fastmmio_block_end(UINT32 address)
 {
@@ -835,10 +858,10 @@ static inline BOOL hma_plain(UINT32 address) {
  * dispatch pair. Never bypass device windows, waits or dirty marks.
  * The caller already knows that all instruction bytes are live and
  * no exception or bus access can intervene before this operation. */
-UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw)
+static inline UINT8 *memp_live_region(UINT32 addr, UINT width)
 {
 	const VACCTBL *v;
-	UINT plane, offset, slot, bit;
+	UINT plane, slot;
 	if ((addr & 0x7fff) > 0x8000 - width ||
 	    (addr & CPU_ADRSMASK) != addr || !no_display_overlay()) return NULL;
 	if (addr >= 0x100000)
@@ -855,6 +878,32 @@ UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw)
 	} else {
 		if (memfn0.rd32[slot] != v->rd32 || memfn0.wr32[slot] != v->wr32) return NULL;
 	}
+	return mem + addr + plane * VRAM_STEP;
+}
+
+#if defined(NP2A_RS)
+UINT8 * MEMCALL memp_rs_video(UINT32 addr, UINT width, UINT8 **dirty, UINT *bit, UINT *wait)
+{
+	UINT8 *p;
+	if (addr >= 0x100000 || (p = memp_live_region(addr, width)) == NULL) return NULL;
+	*dirty = vramupdate + (addr & 0x7fff);
+	*bit = 1 << (vramop.operate & 1);
+	*wait = MEMWAIT_VRAM * (width == 4 ? 2 : 1);
+	return p;
+}
+
+void MEMCALL memp_rs_display(UINT bit)
+{
+	gdcs.grphdisp |= bit;
+}
+#endif
+
+UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw)
+{
+	UINT plane, offset, bit;
+	UINT8 *p = memp_live_region(addr, width);
+	if (!p || addr >= 0x100000) return p;
+	plane = vramop.operate & 1;
 	CPU_REMCLOCK -= MEMWAIT_VRAM * (width == 4 ? 2 : 1) * (rmw ? 2 : 1);
 	if (write) {
 		bit = 1 << plane;
@@ -862,11 +911,17 @@ UINT8 * MEMCALL memp_live_operand(UINT32 addr, UINT width, int write, int rmw)
 		for (UINT i = 0; i < width; ++i) vramupdate[offset + i] |= bit;
 		gdcs.grphdisp |= bit;
 	}
-	return mem + addr + plane * VRAM_STEP;
+	return p;
 }
 #endif
 
 static REG8 MEMCALL memp_read8_slow(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 1);
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
+#endif
 	if (hma_plain(address)) return mem[address];
 #if defined(SUPPORT_WAB_GA1280A)
 	{
@@ -965,6 +1020,12 @@ static REG8 MEMCALL memp_read8_slow(UINT32 address) {
 }
 
 static REG16 MEMCALL memp_read16_slow(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 2);
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
+#endif
 	REG16 ret;
 
 	if ((address + 1) & 0x7fff) {			// non 32kb boundary
@@ -1072,6 +1133,12 @@ static REG16 MEMCALL memp_read16_slow(UINT32 address) {
 }
 
 static UINT32 MEMCALL memp_read32_slow(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 4);
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK))
+		return rs_mp_read(address);
+#endif
 	UINT32 ret;
 
 	if ((address & 0x7fff) <= 0x8000 - 4) {			// non 32kb boundary
@@ -1307,6 +1374,12 @@ static PF_UINT32 MEMCALL memp_read32_codefetch_slow(UINT32 address) {
 }
 
 static void MEMCALL memp_write8_slow(UINT32 address, REG8 value) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 1, value);
+		return;
+	}
+#endif
 	if (hma_plain(address)) {
 		mem[address] = (UINT8)value;
 		return;
@@ -1423,6 +1496,12 @@ static void MEMCALL memp_write8_slow(UINT32 address, REG8 value) {
 }
 
 static void MEMCALL memp_write16_slow(UINT32 address, REG16 value) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 2, value);
+		return;
+	}
+#endif
 	if ((address + 1) & 0x7fff) {			// non 32kb boundary
 		if (hma_plain(address)) {
 			STOREINTELWORD(mem + address, value);
@@ -1545,6 +1624,16 @@ static void MEMCALL memp_write16_slow(UINT32 address, REG16 value) {
 }
 
 static void MEMCALL memp_write32_slow(UINT32 address, UINT32 value) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 4, value);
+		return;
+	}
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK)) {
+		rs_mp_write(address, value);
+		return;
+	}
+#endif
 	if ((address & 0x7fff) <= 0x8000 - 4) {			// non 32kb boundary
 		if (hma_plain(address)) {
 			STOREINTELDWORD(mem + address, value);
@@ -1781,6 +1870,12 @@ static void MEMCALL memp_write32_paging_slow(UINT32 address, UINT32 value) {
 
 // ---- 通常メモリ読み込み関数
 REG8 MEMCALL memp_read8(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 1);
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
+#endif
 	
 #ifdef MEM_BDA_TRACEOUT
 	if(0x400 <= address && address < 0x600){
@@ -1904,6 +1999,12 @@ REG8 MEMCALL memp_read8(UINT32 address) {
 }
 
 REG16 MEMCALL memp_read16(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 2);
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
+#endif
 
 	REG16	ret;
 	
@@ -2033,6 +2134,12 @@ REG16 MEMCALL memp_read16(UINT32 address) {
 }
 
 UINT32 MEMCALL memp_read32(UINT32 address) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 4);
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK))
+		return rs_mp_read(address);
+#endif
 
 	//UINT32	pos;
 	UINT32	ret;
@@ -2405,6 +2512,12 @@ PF_UINT32 MEMCALL memp_read32_paging_fast(UINT32 address) {
 
 // ---- 通常メモリ書き込み関数
 void MEMCALL memp_write8(UINT32 address, REG8 value) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 1, value);
+		return;
+	}
+#endif
 	
 #ifdef MEM_BDA_TRACEOUT
 	if(0x400 <= address && address < 0x600){
@@ -2551,6 +2664,12 @@ void MEMCALL memp_write8(UINT32 address, REG8 value) {
 }
 
 void MEMCALL memp_write16(UINT32 address, REG16 value) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 2, value);
+		return;
+	}
+#endif
 
 	
 #ifdef MEM_BDA_TRACEOUT
@@ -2713,6 +2832,16 @@ void MEMCALL memp_write16(UINT32 address, REG16 value) {
 }
 
 void MEMCALL memp_write32(UINT32 address, UINT32 value) {
+#if defined(NP2A_RS)
+	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 4, value);
+		return;
+	}
+	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK)) {
+		rs_mp_write(address, value);
+		return;
+	}
+#endif
 
 	//UINT32	pos;
 	
@@ -2891,6 +3020,30 @@ void MEMCALL memp_write16_fast(UINT32 address, REG16 value) {
 	}
 	STOREINTELWORD(CPU_EXTMEMBASE + address, value);
 }
+
+#if defined(NP2A_RS)
+/* Mirror the first linear Xe10 window in memp_write32_slow. Keep the
+ * board decode live: a valid DTLB entry does not identify a device. */
+int MEMCALL memp_rs_pixels(UINT32 addr, const UINT8 *src, UINT bytes)
+{
+#if defined(SUPPORT_CL_GD5430) && !defined(SUPPORT_WAB_GA1280A) && !defined(SUPPORT_IA32_HAXM)
+	extern int cirrus_rs_pixels(UINT32, const UINT8 *, UINT);
+	const UINT32 base = np2clvga.VRAMWindowAddr;
+	if (base < 0x1000000 || (base & 0xffffff) || addr < base ||
+	    addr - base > VRAMWINDOW_SIZE - bytes ||
+	    !np2clvga.enabled || !cirrusvga_opaque || !(cirrusvga_wab_46e8 & 8) ||
+	    np2clvga.gd54xxtype != CIRRUS_98ID_Xe10 ||
+	    np2clvga.pciLFB_Addr || np2clvga.pciMMIO_Addr ||
+	    g_cirrus_linear_write[2] != cirrus_linear_writel ||
+	    rs_nd2_mmio(addr) || (rs_apic_active && rs_mp_mmio(addr)) ||
+	    !memp_fastmmio_range_is_marked(addr, 4))
+		return 0;
+	return cirrus_rs_pixels(addr, src, bytes);
+#else
+	return 0;
+#endif
+}
+#endif
 
 void MEMCALL memp_write32_fast(UINT32 address, UINT32 value) {
 	UINT32 raw = address;

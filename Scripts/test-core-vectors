@@ -8,7 +8,9 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
+import re
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
@@ -77,13 +79,22 @@ def files(cpu):
     return names
 
 
-def corpus(directory, cpu, download):
+FULL_386 = "86f12416d897df810e69903bb94ac1938b83305ebf619d067dce8219e5bd38ca"
+
+
+def corpus(directory, cpu, download, extended=False):
     folder, _, revision = DATA[cpu]
     paths = {}
     digest = hashlib.sha256()
     repository = "wickerwaka/nuV30" if cpu == "v30" else f"SingleStepTests/{cpu}"
     suffix = ".json.gz" if cpu == "v30" else ".MOO.gz"
-    for name in files(cpu):
+    names = files(cpu)
+    if extended:
+        names = (ROOT / "Tests/RS/80386.txt").read_text().split()
+        if (cpu != "80386" or len(names) != 941 or names != sorted(set(names)) or
+                any(not re.fullmatch(r"[0-9A-F]+(?:\.[0-7])?", name) for name in names)):
+            raise ValueError("Invalid 386EX test list")
+    for name in names:
         path = directory / cpu / folder / (name + suffix)
         if not path.exists() and download:
             url = f"https://raw.githubusercontent.com/{repository}/{revision}/{folder}/{path.name}"
@@ -95,7 +106,7 @@ def corpus(directory, cpu, download):
             raise SystemExit(f"Missing {path}. Supply the pinned files or use --download")
         digest.update(name.encode() + hashlib.sha256(path.read_bytes()).digest())
         paths[name] = path
-    if digest.hexdigest() != DIGESTS[cpu]:
+    if digest.hexdigest() != (FULL_386 if extended else DIGESTS[cpu]):
         raise SystemExit(f"{cpu}: unexpected data. See the revisions in Docs/en/performance.md")
     return paths
 
@@ -124,7 +135,7 @@ def ram(state):
     return dict(struct.iter_unpack("<IB", raw[4:]))
 
 
-def moo_records(path, cpu, counts):
+def moo_records(path, cpu, counts, *, exceptions=False):
     """Read V20 and Intel recordings with sparse final registers."""
     it = chunks(gzip.decompress(path.read_bytes()))
     tag, header = next(it)
@@ -145,6 +156,9 @@ def moo_records(path, cpu, counts):
         row = dict(chunks(test, 4))
         if b"EXCP" in row:
             counts["exceptions"] += 1
+            if exceptions is False:
+                continue
+        elif exceptions is True:
             continue
         start = dict(chunks(row[b"INIT"]))
         end = dict(chunks(row[b"FINA"]))
@@ -160,7 +174,8 @@ def moo_records(path, cpu, counts):
             b["ip"] = (b["ip"] - 1) & 0xffff
         if b"RM32" in end or b"RMSK" in end:
             raise ValueError("Unexpected test mask")
-        yield a, b, before, after, code, file_mask, 0xffff
+        tail = row.get(b"EXCP") if exceptions is not False else 0xffff
+        yield a, b, before, after, code, file_mask, tail
     if counts["total"] != int.from_bytes(header[4:8], "little"):
         raise ValueError(f"Invalid MOO test count in {path}")
 
@@ -180,15 +195,84 @@ def v30_records(path, cpu, counts):
         yield a, b, dict(start["ram"]), dict(end["ram"]), bytes(row["bytes"]), 0xcd5, row.get("iord", 0xffff)
 
 
-def encode(path, cpu, op):
-    """Keep non-faulting tests in conventional RAM. Preserve original segments and offsets."""
+def opcode_number(name):
+    # A single digit after a dot selects a group suboperation (83.2).
+    # Keep the 0F escape but remove operand/address and segment prefixes.
+    opcode = name[:-2] if name[-2] == "." else name
+    return int(opcode[-4:] if opcode[-4:-2] == "0F" else opcode[-2:], 16)
+
+
+def defined_flags(op, code, i, a, mask):
+    """Only compare flags defined for the operation and actual shift count."""
+    if op in (0xfa3, 0xfab, 0xfb3, 0xfba, 0xfbb):  # bit strings
+        return mask & 0x401
+    if op in (0xfbc, 0xfbd):
+        return mask & 0x440
+    if op in (0x69, 0x6b, 0xfaf):
+        return mask & 0xc01
+    if op in (0x37, 0x3f):
+        return mask & 0x411
+    if op in (0xd4, 0xd5):
+        return mask & 0x4c4
+    double = op in (0xfa4, 0xfa5, 0xfac, 0xfad)
+    if double or op in (0xc0, 0xc1, 0xd0, 0xd1, 0xd2, 0xd3):
+        implicit = op in (0xd0, 0xd1)
+        immediate = op in (0xc0, 0xc1, 0xfa4, 0xfac)
+        n = 1 if implicit else (code[-1] if immediate else a["cx"]) & 31
+        group = ((code[i + 1] >> 3) & 7) if not double else 4
+        bits = 8 if not double and not op & 1 else (32 if 0x66 in code[:i] else 16)
+        if n > 1:
+            mask &= ~0x800
+        if n and group >= 4:
+            mask &= ~0x10
+            if not double and n >= bits and group != 7:
+                mask &= ~1
+    return mask
+
+
+def flag_mask(op, code, i, a, file_mask, extended):
+    # CF, PF, AF, ZF, SF, DF and OF, ignoring undefined AF after logic.
+    mask = file_mask
+    logical_group1 = op in (0x80, 0x81, 0x82, 0x83) and (code[i + 1] & 0x38) in (0x08, 0x20, 0x30)
+    group3_test = op in GROUP3_TEST and (code[i + 1] & 0x38) < 0x10
+    if ((op & 0x1fc) in (0x08, 0x20, 0x30) or op in (0x84, 0x85, 0xa8, 0xa9)
+            or group3_test or logical_group1):
+        mask &= ~0x10
+    if extended:
+        mask = defined_flags(op, code, i, a, mask)
+    return mask
+
+
+def has_modrm(op):
+    return (op in ALU or op in GROUPS or op in GROUP3_TEST or op in (
+        0x62, 0x69, 0x6b, 0x82, 0x86, 0x87, 0x8c, 0x8d, 0x8e, 0x8f, 0xc4, 0xc5,
+        0xc6, 0xc7, 0xd2, 0xd3, 0xfe, 0xff) or 0xf90 <= op <= 0xf9f or
+        0xfa3 <= op <= 0xfbf and op not in (0xfa8, 0xfa9))
+
+
+def scaled_no_index(op, code, i):
+    # A nonzero scale without an index scales the base on the 386EX
+    # but has no effect on later CPUs. Keep these in all comparisons.
+    return (has_modrm(op) and 0x67 in code[:i] and i + 2 < len(code)
+            and code[i+1] < 0xc0 and code[i+1] & 7 == 4 and code[i+2] >= 0x40
+            and code[i+2] & 0x38 == 0x20)
+
+
+def double_overshift(op, code, i, cx):
+    return (op in (0xfa4, 0xfa5, 0xfac, 0xfad)
+            and 0x66 not in code[:i] and ((cx if op & 1 else code[-1]) & 31) > 16)
+
+
+def encode(path, cpu, op, extended=False, ram_bus=False):
+    """Keep non-faulting tests inside the selected RAM window. Preserve original segments and offsets."""
     wide = cpu == "80386"
     records = v30_records if cpu == "v30" else moo_records
     expected = []
     payload = bytearray()
     counts = Counter()
+    limit = 0x110000 if ram_bus else 0xa0000
     for a, b, before, after, code, file_mask, iord in records(path, cpu, counts):
-        if max(max(before, default=0), max(after, default=0)) >= 0xa0000:
+        if max(max(before, default=0), max(after, default=0)) >= limit:
             counts["mapping"] += 1
             continue
         ip = (a["cs"] & 0xffff) * 16 + a["ip"]
@@ -207,24 +291,31 @@ def encode(path, cpu, op):
         if cpu == "v20" and any(x in (0x64, 0x65) for x in code[:i]):
             counts["nec_rep"] += 1
             continue
-        if code[i] != op:
+        if int.from_bytes(code[i:i + (2 if op > 255 else 1)], "big") != op:
             raise ValueError((path.name, code.hex()))
-        # CF, PF, AF, ZF, SF, DF and OF, ignoring undefined AF after logic.
-        mask = file_mask
-        logical_group1 = op in (0x80, 0x81, 0x83) and (code[i + 1] & 0x38) in (0x08, 0x20, 0x30)
-        if (op & 0xfc) in (0x08, 0x20, 0x30, 0x84) or op == 0xa8 or op in GROUP3_TEST or logical_group1:
-            mask &= ~0x10
+        if op > 255:
+            i += 1
+        # The board and the test rig have different I/O buses. A write
+        # must never reach a PC-98 peripheral during this CPU test.
+        # Skip shadows that deliberately execute a second instruction,
+        # HLT and CLTS (no architectural CR0 observation in this driver).
+        if extended and (op in (0x6c, 0x6d, 0x6e, 0x6f, 0xe5, 0xe6, 0xe7, 0xec, 0xed, 0xee, 0xef,
+                                 0x17, 0xfb, 0xf4, 0xf06, 0xcc, 0xcd) or
+                         (op == 0x8e and code[i + 1] & 0x38 == 0x10)):
+            counts["outside_rig"] += 1
+            continue
+        mask = flag_mask(op, code, i, a, file_mask, extended)
         # The hardware executes the entire transfer before fetching HLT.
         # For IA-32, fund the REP startup and each unconditional iteration
         # at the core's own rate. A shorter slice could incorrectly refetch
         # the instruction in a test that overwrites its own opcode.
-        repeat = op in STRINGS and any(x in (0xf2, 0xf3) for x in code[:i])
+        repeat = op in STRINGS | {0xac, 0xad} and any(x in (0xf2, 0xf3) for x in code[:i])
         budget = 1
-        if wide and repeat and (op & 0xfe) in (0xa4, 0xaa):
+        if wide and repeat and (op & 0xfe) in (0xa4, 0xaa, 0xac):
             count = a["cx"] if 0x67 in code[:i] else a["cx"] & 0xffff
             if count > 0xffff:
                 raise ValueError("Unexpected transfer length")
-            budget = 5 + count * (5 if (op & 0xfe) == 0xa4 else 3)
+            budget = 5 + count * (3 if (op & 0xfe) == 0xaa else 5)
         if not wide:
             # The 16-bit core charges LOCK separately before the instruction.
             budget += 2 * code[:i].count(0xf0)
@@ -240,26 +331,31 @@ def encode(path, cpu, op):
         payload += struct.pack(f"<{len(before)}I", *((k << 8) | v for k, v in before.items()))
         payload += struct.pack(f"<{len(after)}I", *((k << 8) | v for k, v in after.items()))
         b["fl"] &= mask
-        undefined_sib = False
-        if op in ALU or op in GROUPS or op in GROUP3_TEST:
+        undefined_sib = wide and scaled_no_index(op, code, i)
+        if has_modrm(op):
             kind = "register" if code[i + 1] >= 0xc0 else "memory"
-            # The 386EX suite documents a scaled base for nonzero scale
-            # with no index. Keep these undefined encodings in the parity
-            # test and identify their contribution to hardware differences.
-            if (wide and 0x67 in code[:i] and kind == "memory"
-                    and code[i + 1] & 7 == 4):
-                sib = code[i + 2]
-                undefined_sib = sib >= 0x40 and sib & 0x38 == 0x20
         elif op in ACCUMULATOR or op in (0xa8, 0xa9) or 0x40 <= op < 0x50 or 0xb0 <= op < 0xc0:
             kind = "register"
         elif op == 0xe4:
             kind = "input"
-        elif op in STRINGS:
+        elif op in STRINGS | {0xac, 0xad}:
             kind = "string"
         else:
-            kind = "stack" if op in STACK else "branch"
-        expected.append((counts["total"], kind, [b[k] for k in ORDER[:10]], mask,
-                         code.hex(), undefined_sib))
+            if op in STACK | {0x07, 0x1f, 0x60, 0x61, 0x68, 0x6a, 0x9a, 0x9c, 0x9d, 0xc8, 0xc9,
+                              0xca, 0xcb, 0xcf, 0xfa0, 0xfa1, 0xfa8, 0xfa9}:
+                kind = "stack"
+            elif op in (0xa0, 0xa1, 0xa2, 0xa3, 0xd7):
+                kind = "memory"
+            elif 0x70 <= op <= 0x7f or 0xf80 <= op <= 0xf8f or 0xe0 <= op <= 0xeb or op == 0xce:
+                kind = "branch"
+            else:
+                kind = "register"
+        # SHLD/SHRD with a count greater than the operand width have
+        # undefined results on later IA-32. Still require byte-exact
+        # parity. These counts may overlap the old SIB encodings.
+        overshift = extended and double_overshift(op, code, i, a["cx"])
+        expected.append((counts["total"], kind, [b[k] for k in (ORDER if extended else ORDER[:10])],
+                         mask, code.hex(), undefined_sib, overshift))
     counts["tested"] = len(expected)
     return payload, expected, counts
 
@@ -268,21 +364,23 @@ def check(label, outputs, expected, counts):
     """Require parity including clock charges. Count inherited hardware differences separately."""
     results, optimised = outputs
     offset = 0
-    for idx, kind, target, mask, code, undefined_sib in expected:
-        # Ten register/flag values, emulated clocks and all bytes that
+    for idx, kind, target, mask, code, undefined_sib, overshift in expected:
+        # Register/flag values, emulated clocks and all bytes that
         # differ from the expected RAM image, terminated by UINT32_MAX.
-        stop = offset + 44
+        fixed = 4 * (len(target) + 1)
+        stop = offset + fixed
         while struct.unpack_from("<I", results, stop)[0] != 0xffffffff:
             stop += 4
         stop += 4
         if results[offset:stop] != optimised[offset:stop]:
             raise SystemExit(f"{label} test {idx} ({code}): the performance patch changed execution")
-        got = list(struct.unpack_from("<10I", results, offset))
+        got = list(struct.unpack_from(f"<{len(target)}I", results, offset))
         got[9] &= mask
-        ram_diff = results[offset + 44:stop - 4]
+        ram_diff = results[offset + fixed:stop - 4]
         offset = stop
         counts[kind] += 1
         counts["undefined_sib"] += undefined_sib
+        counts["overshift"] += overshift
         if got != target or ram_diff:
             fields = [f"{n} {x:x}/{y:x}" for n, x, y in zip(ORDER, target, got) if x != y]
             if ram_diff:
@@ -291,6 +389,8 @@ def check(label, outputs, expected, counts):
             print(f"{label} test {idx} ({code}), hardware/core: {', '.join(fields)}", flush=True)
             counts["different"] += 1
             counts["different_sib"] += undefined_sib
+            counts["different_overshift"] += overshift
+            counts["different_other"] += int(not (undefined_sib or overshift))
     if offset != len(results) or offset != len(optimised):
         raise ValueError("Incomplete run")
 
@@ -298,9 +398,10 @@ def check(label, outputs, expected, counts):
 COLUMNS = ("total", "mapping", "exceptions", "fetch", "prefix_limit", "nec_rep",
            "register", "memory", "stack", "branch", "string", "input", "tested", "different",
            "undefined_sib", "different_sib")
+EXTENDED_COLUMNS = (*COLUMNS, "outside_rig", "overshift", "different_overshift", "different_other")
 
 
-def compare(cpu, paths, binaries, base):
+def compare(cpu, paths, binaries, base, extended=False, ram_bus=False):
     base.mkdir()
     settings = "[NP2A]" if cpu == "80386" else "[NP2A.PC9801]"
     if cpu in ("v20", "v30"):
@@ -308,21 +409,72 @@ def compare(cpu, paths, binaries, base):
     (base / "np2a.ini").write_text(settings + "\n")
     total = Counter()
     report = []
+    columns = EXTENDED_COLUMNS if extended else COLUMNS
     for name, path in paths.items():
-        # A single digit after a dot selects a group suboperation
-        # (83.2). A full byte can be the opcode after a prefix (26.8B).
-        opcode = name[:-2] if name[-2] == "." else name
-        blob, expected, counts = encode(path, cpu, int(opcode[-2:], 16))
-        outputs = [subprocess.check_output([exe, cpu, base], input=blob, timeout=90) for exe in binaries]
+        blob, expected, counts = encode(path, cpu, opcode_number(name), extended, ram_bus)
+        model = "80386-full" if extended else cpu
+        outputs = [subprocess.check_output([exe, model, base], input=blob, timeout=90)
+                   for exe in binaries] if expected else [b"", b""]
         check(f"{cpu}/{name}", outputs, expected, counts)
-        report.append("\t".join([cpu, name] + [str(counts[k]) for k in COLUMNS]))
+        report.append("\t".join([cpu, name] + [str(counts[k]) for k in columns]))
         total.update(counts)
     n = total["tested"]
-    if not n or n + sum(total[k] for k in COLUMNS[1:6]) != total["total"]:
+    if not n or n + total['outside_rig'] + sum(total[k] for k in COLUMNS[1:6]) != total["total"]:
         raise ValueError("Incomplete test accounting")
     print(f"{cpu}: {n} identical executions, {n - total['different']} match recorded results, "
           f"{total['different']} differences shared by both builds", flush=True)
+    if extended:
+        print(f"{len(paths)} files, {total['total']} records, {total['mapping']} outside RAM, "
+              f"{total['exceptions']} exceptions, {total['outside_rig']} unsupported rig cases, "
+              f"{total['prefix_limit']} long prefixes")
+        print(f"Shared mismatches include {total['different_sib']} invalid 386 SIB forms, "
+              f"{total['different_overshift']} wide double shifts (sets may overlap), "
+              f"{total['different_other']} other cases")
     return report, total["different"]
+
+
+def isolate_ports(core):
+    """Observe the six bus entry points before a PC-98 device can consume a cycle."""
+    path = core / "patched/io/iocore.c"
+    if core.resolve() not in path.resolve().parents:
+        raise ValueError("Expected a private copy of the I/O bus")
+    source = path.read_bytes()
+    for width, t in ((8, "REG8"), (16, "REG16"), (32, "UINT32")):
+        for write in (False, True):
+            name = "out" if write else "inp"
+            arg = f", {t} dat" if write else ""
+            signature = f"iocore_{name}{width}(UINT port{arg}) {{".encode()
+            if source.count(signature) != 1:
+                raise ValueError(f"Review the I/O fixture for {signature!r}")
+            response = "" if write else f" 0x{(1 << width) - 1:x}u"
+            kind = width // 8 | (8 if write else 0)
+            value = "dat" if write else "0"
+            hook = ("\n#if defined(CPUCORE_IA32)\n"
+                    "    extern int vectors_io(unsigned, unsigned, unsigned);\n"
+                    f"    if (vectors_io(port, {kind}, {value})) return{response};\n"
+                    "#endif\n").encode()
+            source = source.replace(signature, signature + hook)
+    path.write_bytes(source)
+
+
+def build(project, options, after, *, isolated_driver=None):
+    vectors = BENCH["TEST"] / "Vectors"
+    if not options.ram_bus:
+        return BENCH["build"](project, not after and not options.rs, False, vectors, rs=options.rs and after)
+    driver_dir = isolated_driver or vectors
+    manifest = BENCH["prepare_project"](project, False, rs=after)
+    core = project / "Sources/NP2Core"
+    bus = core / "patched/i386c/cpumem.c"
+    if not bus.is_file() or project.resolve() not in bus.resolve().parents:
+        raise ValueError("Expected a private copy of the IA-32 bus")
+    with bus.open("ab") as out:
+        out.write(b"\n" + (vectors / "ram-bus.inc").read_bytes())
+    isolate_ports(core)
+    (project / "Bench").mkdir()
+    shutil.copy2(driver_dir / "main.c", project / "Bench")
+    driver = b"#define NP2A_VECTOR_RAM 1\n" + (driver_dir / "inspect.c").read_bytes()
+    (core / "port/inspect.c").write_bytes(driver)
+    return BENCH["compile_bench"](project, manifest)
 
 
 def main():
@@ -331,23 +483,35 @@ def main():
     parser.add_argument("--cpu", choices=DATA, action="append", help="v20 uses the V30 core for common instructions")
     parser.add_argument("--download", action="store_true", help="fetch missing test files from the pinned revisions")
     parser.add_argument("--report", type=Path, help="create a per-opcode TSV")
+    parser.add_argument("--rs", action="store_true", help="compare fully patched NP2A to RS")
+    parser.add_argument("--extended", action="store_true",
+                        help="use all 941 pinned 386EX files and check segment registers with --rs")
+    parser.add_argument("--ram-bus", action="store_true",
+                        help="map RAM through 10FFFFh in private 386EX cores (requires --rs --extended)")
     parser.add_argument("--strict", action="store_true", help="also fail on inherited hardware discrepancies")
     options = parser.parse_args()
+    if options.rs and not options.cpu:
+        options.cpu = ["80386"]
+    if options.extended and (not options.rs or options.cpu != ["80386"]):
+        parser.error("--extended requires --rs and just the 80386 dataset")
+    if options.ram_bus and not options.extended:
+        parser.error("--ram-bus requires --rs --extended")
     if sys.byteorder != "little":
         parser.error("the vector test harness requires a little-endian Mac")
     if options.report and options.report.exists():
         parser.error(f"report already exists: {options.report}")
-    paths = {cpu: corpus(options.data, cpu, options.download) for cpu in dict.fromkeys(options.cpu or DATA)}
+    paths = {cpu: corpus(options.data, cpu, options.download, options.extended)
+             for cpu in dict.fromkeys(options.cpu or DATA)}
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
-    rows = ["\t".join(("dataset", "opcode", *COLUMNS))]
+    # Keep the existing CI report byte-compatible outside the 941-file test.
+    columns = EXTENDED_COLUMNS if options.extended else COLUMNS
+    rows = ["\t".join(("dataset", "opcode", *columns))]
     differences = 0
     with tempfile.TemporaryDirectory(prefix="np2a-vectors-") as tmp:
         directory = Path(tmp)
-        sources = BENCH["TEST"] / "Vectors"
-        binaries = [BENCH["build"](directory / name, name == "before", False, sources)
-                    for name in ("before", "after")]
+        binaries = [build(directory / name, options, name == "after") for name in ("before", "after")]
         for cpu, data in paths.items():
-            result, count = compare(cpu, data, binaries, directory / cpu)
+            result, count = compare(cpu, data, binaries, directory / cpu, options.extended, options.ram_bus)
             rows.extend(result)
             differences += count
     if options.report:

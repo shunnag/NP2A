@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare signed NP2A apps in real time. Build out/NP2A.app with Scripts/build-mac --test first.
+"""Compare signed NP2A apps in real time. Build out/NP2A-RS.app with Scripts/build-mac --test first.
 
 Write tab-separated samples to stdout. Use only generated disks in temporary
 directories. Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -25,13 +25,23 @@ VIDEO = ("framesPublished", "uploads", "sharedFrames", "framesNotShown", "droppe
 AUDIO = ("underruns", "droppedFrames")
 
 
-def reference(project, through, *, shared_renderer):
-    """Keep rendering identical when measuring just the x87 changes."""
-    BENCH["prepare_project"](project, True, baseline_through=through, xcode=True)
+def reference(project, through, *, rs, shared_renderer):
+    """Use identical video and sound for CPU comparisons. Keep the original upload test separately."""
+    manifest = BENCH["prepare_project"](project, not rs, baseline_through=through, rs=False, xcode=True)
+    if rs:
+        # prepare_project regenerates these only when omitting upstream patches.
+        (project / "Package.swift").write_text(manifest)
+        shutil.copytree(ROOT / "Patches", project / "Patches")
+        shutil.copytree(ROOT / "Scripts/lib", project / "Scripts/lib")
+        shutil.copy2(ROOT / "Scripts/patch-upstream", project / "Scripts")
     for folder in ("App", "NP2A.xcodeproj", "Notices"):
         shutil.copytree(ROOT / folder, project / folder, ignore=shutil.ignore_patterns("xcuserdata"))
     for file in ("THIRD-PARTY-NOTICES.md", "Scripts/app-version", "Scripts/build-mac", "Scripts/gen-core-api"):
         shutil.copy2(ROOT / file, project / file)
+    # The reference manifest deliberately omits RS. Assert this in the
+    # isolated build too, without allowing a non-RS product in out/.
+    builder = project / "Scripts/build-mac"
+    builder.write_text(builder.read_text().replace("expected_rs=1", "expected_rs=0"))
     if not shared_renderer:
         renderer = project / "Sources/NP2Kit/Presentation/MetalScreenRenderer.swift"
         source = renderer.read_text()
@@ -40,14 +50,14 @@ def reference(project, through, *, shared_renderer):
             raise SystemExit("Check the renderer's default upload path")
         renderer.write_text(source.replace(switch, "shareFrames: false"))
     subprocess.run(["Scripts/build-mac"], cwd=project, check=True, stdout=sys.stderr)
-    return project / "out/NP2A.app"
+    return project / "out/NP2A-RS.app"
 
 
 def measure(app, model, name, disk, version):
     # The parent process need not have access to the app's container.
     if len(disk) != 77 * 2 * 8 * 1024 or any(disk[1024:]):
         raise SystemExit(f"Expected a single CoreBench boot sector for {name}")
-    command = [app / "Contents/MacOS/NP2A", "--selftest", "-", "--core-bench", "--core", model,
+    command = [app / "Contents/MacOS/NP2A-RS", "--selftest", "-", "--core-bench", "--core", model,
                "--sample-rate", "96000", "--frames", "1800"]
     result = subprocess.run(command, input=disk[:1024], stdout=subprocess.PIPE, timeout=180)
     reports = [line.partition(b"=")[2] for line in result.stdout.splitlines()
@@ -76,15 +86,18 @@ def measure(app, model, name, disk, version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--x87", action="store_true", help="compare x87 workloads with identical renderers")
-    parser.add_argument("--baseline-through", type=int, metavar="N",
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--rs", action="store_true", help="compare only the CPU, keep Metal and all shared optimisations")
+    selection.add_argument("--baseline-through", type=int, metavar="N",
                         help="keep performance patches through N in the reference (default 99 for --x87, else 0)")
     parser.add_argument("--repeat", type=int, default=3, help="alternating pairs per workload")
     args = parser.parse_args()
     if args.baseline_through is None:
-        args.baseline_through = 99 if args.x87 else 0
-    current = ROOT / "out/NP2A.app"
+        args.baseline_through = 99 if args.x87 and not args.rs else 0
+    current = ROOT / "out/NP2A-RS.app"
     if args.repeat < 1 or args.baseline_through < 0 or args.baseline_through > max(
-            int(p.name[:4]) for p in (ROOT / "Patches/NP2kai").glob("*-perf-*.patch")):
+            int(p.name[:4]) for p in (ROOT / "Patches/NP2kai").glob("*-perf-*.patch")
+            if BENCH["standalone_performance"](p)):
         parser.error("invalid repetition count or patch number")
     if os.getenv("NP2A_FMGEN", "0") != "0" or not current.is_dir() or not (ROOT / ".build").is_dir():
         parser.error("use the standard build and run Scripts/build-mac --test first")
@@ -93,10 +106,16 @@ def main():
     info = plistlib.loads((current / "Contents/Info.plist").read_bytes())
     if info.get("NP2AVersion") != version:
         parser.error("rebuild the standard app first")
+    for name in list(os.environ):
+        if name.startswith(("NP2A_RS_", "NP2A_TEST_")):
+            del os.environ[name]
+    os.environ["NP2A_RS_ENGINE"] = "auto"
+    shared_renderer = args.rs or args.x87
     # Keep the signed app under the build tree. macOS can refuse to
     # issue an extension for an application in the system temp folder.
     with tempfile.TemporaryDirectory(dir=ROOT / ".build", prefix="NP2A-reference-") as tmp:
-        apps = [reference(Path(tmp) / "project", args.baseline_through, shared_renderer=args.x87), current]
+        apps = [reference(Path(tmp) / "project", args.baseline_through, rs=args.rs,
+                          shared_renderer=shared_renderer), current]
         writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
         writer.writerow(["version", "baseline_through", "machine", "case", "pair", "build", "frames",
                          "rate_Hz", "cpu_s", "elapsed_s", "resyncs", *VIDEO, *AUDIO, "guest_progress"])
@@ -108,16 +127,26 @@ def main():
                 for j in (i % 2, 1 - i % 2):
                     r = measure(apps[j], model, name, disk, version)
                     video, audio = r["renderer"], r["audio"]
-                    if not j and not args.x87 and video["sharedFrames"]:
+                    if not j and not shared_renderer and video["sharedFrames"]:
                         raise SystemExit("The reference used shared frames")
                     if args.x87 and progress is not None and r["coreBenchProgress"] != progress:
                         raise SystemExit(f"Different amounts of guest work for {model} {name}")
-                    if args.x87 and shared is not None and shared != bool(video["sharedFrames"]):
+                    if shared_renderer and shared is not None and shared != bool(video["sharedFrames"]):
                         raise SystemExit(f"Different frame upload paths for {model} {name}")
                     progress = r["coreBenchProgress"]
                     shared = bool(video["sharedFrames"])
+                    if args.rs:
+                        if not video["sharedFrames"]:
+                            raise SystemExit("Expected Metal shared frames in both apps")
+                        rs = r.get("rs")
+                        if j and model == "pc9821":
+                            if not rs or not rs["jit"] or rs["vm"] or rs["boost"] or rs["processors"] != 1:
+                                raise SystemExit(f"Expected the automatic JIT with one CPU, got {rs}")
+                        elif rs is not None:
+                            raise SystemExit(f"RS detected in the reference or PC-9801: {rs}")
                     times[j].append(r["processCPUSeconds"])
-                    writer.writerow([version, args.baseline_through, model, name, i + 1, ("reference", "current")[j],
+                    writer.writerow([version, "rs" if args.rs else args.baseline_through,
+                                     model, name, i + 1, ("reference", "current")[j],
                                      r["framesRun"], audio["sampleRate"], r["processCPUSeconds"], r["elapsedSeconds"],
                                      r["pacerResyncs"], *(video[k] for k in VIDEO), *(audio[k] for k in AUDIO), progress])
                     sys.stdout.flush()

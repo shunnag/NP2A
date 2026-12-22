@@ -26,7 +26,16 @@ while read -r file; do files+=("$file"); done < <(np2a_patched_sources)
 (( ${#files[@]} )) || np2a_die "empty patched source list"
 git -C "$NP2A_UPSTREAM" archive "$revision" -- "${files[@]}" | tar -xf - -C "$tree"
 git -C "$tree" add -f -- "${files[@]}"
-patches=("$NP2A_ROOT"/Patches/NP2kai/*-perf-*.patch)
+# The RS-only changes require its port, private TLB layout and CPU
+# hooks. Keep this export applicable to unmodified upstream NP2kai.
+patches=()
+for patch in "$NP2A_ROOT"/Patches/NP2kai/*-perf-*.patch; do
+    case "${patch##*/}" in
+        *-rs-*) continue ;;
+    esac
+    patches+=("$patch")
+done
+(( ${#patches[@]} )) || np2a_die "empty upstream performance patch list"
 for patch in "${patches[@]}"; do
     git -C "$tree" -c core.whitespace=cr-at-eol apply --whitespace=error-all "$patch"
 done

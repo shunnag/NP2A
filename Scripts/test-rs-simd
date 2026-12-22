@@ -1,0 +1,21 @@
+#!/bin/bash
+# NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+target=.build/rs-simd
+mkdir -p "$target"
+src=Sources/NP2Core/rs
+flags=(-std=c11 -Wall -Wextra -Werror -O2 -g -I"$src" -ISources/NP2Core/port/include)
+if [[ "${1:-}" == --rosetta ]]; then
+    shift
+    xcrun clang -arch x86_64 -msse4.1 "${flags[@]}" Tests/RS/packed.c \
+        "$src"/{decode,packed}.c -o "$target/reference"
+    printf 'x86_64   '
+    /usr/bin/arch -x86_64 "$target/reference" "$@"
+fi
+xcrun clang -arch arm64 "${flags[@]}" -fsanitize=address,undefined \
+    -fno-sanitize=function -fno-sanitize-recover=all Tests/RS/packed.c \
+    "$src"/{decode,packed,trace,arm64,host}.c -o "$target/test"
+codesign --force --sign - --options runtime --entitlements Tests/RS/host.entitlements "$target/test"
+printf 'Arm JIT  '
+"$target/test" "$@"

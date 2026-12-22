@@ -98,6 +98,8 @@ public struct EmulatorConfiguration: Sendable {
     /// A value the core rejects keeps the setting as np2a.ini or the default
     /// had it. Empty: nothing is set and there is no extra reset.
     public var initialSettings: [SettingsFile.Entry] = []
+    /// nil keeps the process default, including NP2A_RS_ENGINE for tools.
+    public var rsBackend: RSBackend?
     /// The SoundFont the machine starts with (sf2_file): a path, or "" for
     /// none, set right after the core has read np2a.ini and before the
     /// machine runs (and before a state is loaded into it), with no reset:
@@ -630,12 +632,15 @@ public enum CoreFeature: CaseIterable, Sendable {
     /// MIDI output through NeiroKit's SoundFont synthesizer; left out by
     /// NP2A_MIDI=0.
     case midi
+    /// Experimental RS processor, PC-9821 only.
+    case rs
 
     var cValue: np2a_feature {
         switch self {
         case .fmgen: NP2A_FEATURE_FMGEN
         case .soundBlaster16: NP2A_FEATURE_SB16
         case .midi: NP2A_FEATURE_MIDI
+        case .rs: NP2A_FEATURE_RS
         }
     }
 }
@@ -786,6 +791,9 @@ public final class EmulatorCore {
             throw EmulatorError(result) ?? .failed
         }
         NP2AActiveCoreSet(api)
+        if let mode = configuration.rsBackend, api.pointee.has_feature(NP2A_FEATURE_RS) {
+            _ = api.pointee.rs_select(mode.cValue)
+        }
         if !configuration.initialSettings.isEmpty {
             // Rejected values keep what np2a.ini or the default gave.
             for entry in configuration.initialSettings {
@@ -931,6 +939,9 @@ public final class EmulatorCore {
     /// State of the pad on the joystick port. Any thread.
     public static func setJoystick(connected: Bool, buttons: JoystickButtons) {
         NP2AActiveCoreGet()?.pointee.joystick_set(connected, buttons.rawValue)
+    }
+    static func sampleJoystick(buttons: JoystickButtons, x: UInt16, y: UInt16, face: UInt8) {
+        NP2AActiveCoreGet()?.pointee.joystick_sample(true, buttons.rawValue, x, y, face)
     }
 
     public func keyDown(_ code: UInt8) { api.pointee.key_down(code) }
@@ -1387,6 +1398,7 @@ public final class EmulatorCore {
                 guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
                 return api.pointee.state_save(path)
             }
+            if result == NP2A_ERROR_SHARED_FOLDER_BUSY { throw RSSharedFolderBusy() }
             try EmulatorError.check(result)
             // Check the final record before committing the slot. In
             // particular a short final write must leave the old slot intact.
