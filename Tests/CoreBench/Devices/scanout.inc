@@ -18,10 +18,68 @@ static UINT32 displayed_pixel(np2a_framebuffer *fb, int x, int y)
     return color & 0xffffff;
 }
 
+/* Simulate a driver leaving the MMIO aperture enabled. Compare the
+   wide writers with ordered lane accesses on both compiled cores. */
+static int check_packed_stores(void)
+{
+    static CirrusVGAState s;
+    UINT8 expected[512], actual[512], fifo[4];
+    int saved = cirrusvga_updated;
+    memset(&s, 0, sizeof(s));
+    s.cirrus_addr_mask = sizeof(actual) - 1;
+    s.linear_mmio_mask = sizeof(actual) - 256;
+    s.sr[4] = 8;
+    s.sr[0x17] = 0x44;
+    s.gr[0x0b] = 0x24;
+    for (unsigned width = 2; width <= 4; width += 2) {
+        for (unsigned i = 0; i + width <= 256; ++i) {
+            UINT32 addr = 0xf0000000u + i, value = 0x4512abefu ^ i;
+            s.vram_ptr = expected;
+            memset(expected, 0x66, sizeof(expected));
+            for (unsigned byte = 0; byte < width; ++byte)
+                cirrus_linear_writeb(&s, addr + byte, (value >> (8 * byte)) & 255);
+            s.vram_ptr = actual;
+            memset(actual, 0x66, sizeof(actual));
+            cirrusvga_updated = 0;
+            SCREEN(cirrus_packed_write(&s, addr, value, width));
+            SCREEN(cirrusvga_updated && !memcmp(actual, expected, sizeof(actual)));
+            memset(actual, 0x66, sizeof(actual));
+            cirrusvga_updated = 0;
+            if (width == 2) cirrus_linear_writew(&s, addr, value);
+            else cirrus_linear_writel(&s, addr, value);
+            SCREEN(cirrusvga_updated && !memcmp(actual, expected, sizeof(actual)));
+        }
+        cirrusvga_updated = 0;
+        SCREEN(!cirrus_packed_write(&s, 257 - width, 1, width));
+        s.sr[0x17] = 0;
+        SCREEN(!cirrus_packed_write(&s, 513 - width, 1, width));
+        s.sr[0x17] = 0x44;
+        s.cirrus_srcptr = fifo;
+        s.cirrus_srcptr_end = fifo + 1;
+        SCREEN(!cirrus_packed_write(&s, 0, 1, width));
+        s.cirrus_srcptr = s.cirrus_srcptr_end = NULL;
+        s.sr[4] = 0;
+        SCREEN(!cirrus_packed_write(&s, 0, 1, width));
+        s.sr[4] = 8;
+        s.gr[5] = 4;
+        SCREEN(!cirrus_packed_write(&s, 0, 1, width));
+        s.gr[5] = 0;
+        s.gr[0x0b] = 2;
+        SCREEN(!cirrus_packed_write(&s, 0, 1, width));
+        s.gr[0x0b] = 0x14;
+        SCREEN(!cirrus_packed_write(&s, 0, 1, width));
+        s.gr[0x0b] = 0x24;
+        SCREEN(!cirrusvga_updated && !memcmp(actual, expected, sizeof(actual)));
+    }
+    cirrusvga_updated = saved;
+    return 1;
+}
+
 __attribute__((visibility("default"))) int check_display(void)
 {
     np2a_framebuffer fb;
     CirrusVGAState *s = cirrusvga;
+    SCREEN(check_packed_stores());
     /* Actual CRTC, including address units, 555/565 and a padded pitch. */
     SCREEN(s && s->vram_ptr && s->get_resolution && s->get_bpp);
     np2clvga.gd54xxtype = CIRRUS_98ID_Xe10;
