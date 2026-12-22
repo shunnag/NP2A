@@ -30,7 +30,11 @@ static void draw(void)
 {
     enum { width = 320, height = 192, frames = 256 };
     /* A new, visible popup using a system class, no writes to the desktop DC. */
-    void *window = CreateWindowExA(0, "STATIC", "", 0x90000000u, 16, 16, width, height, 0, 0, 0, 0);
+    // A late console activation can cover the popup. GetPixel on a clipped
+    // screen DC returns CLR_INVALID even when BitBlt succeeded.
+    const unsigned topmost = 0x8;  // WS_EX_TOPMOST
+    void *window = CreateWindowExA(topmost, "STATIC", "", 0x90000000u,
+                                  16, 16, width, height, 0, 0, 0, 0);
     if (!window) fail(0x401);
     UpdateWindow(window);
     void *dc = GetDC(window);
