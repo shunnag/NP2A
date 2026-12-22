@@ -51,11 +51,16 @@ static inline bool np2a_f80_snan(sw_extFloat80_t a)
     return !np2a_f80_normal(a) && extF80_isSignalingNaN(a);
 }
 
-static inline uint64_t np2a_f80_nearest(uint64_t sig, uint64_t tail)
+// The high bit of tail is half a unit. Lower digits can be
+// collapsed into a single sticky bit, even for directed rounding.
+static inline uint64_t np2a_f80_round(uint64_t sig, uint64_t tail, bool sign, unsigned mode)
 {
     if (tail) {
         softfloat_exceptionFlags |= softfloat_flag_inexact;
-        sig += tail > NP2A_F80_ONE || (tail == NP2A_F80_ONE && (sig & 1));
+        if (mode == softfloat_round_near_even)
+            sig += tail > NP2A_F80_ONE || (tail == NP2A_F80_ONE && (sig & 1));
+        else
+            sig += mode == (sign ? softfloat_round_min : softfloat_round_max);
     }
     return sig;
 }
@@ -101,14 +106,15 @@ static inline sw_extFloat80_t np2a_f80_from_f64(uint64_t bits)
 }
 
 // Nonzero finite values with an integer part, a spare magnitude bit
-// after rounding, and a simple nearest/even mode. All overflow, NaN,
-// sub-unit and directed cases use the machine conversion.
+// after rounding and one of the four x87 rounding modes. Keep overflow,
+// NaNs and magnitudes below 1 with the machine conversion.
 static inline int64_t np2a_f80_to_int(sw_extFloat80_t x, unsigned bytes)
 {
     unsigned exp = (x.signExp & 0x7fff) - 0x3fff;
     if (exp < 8 * bytes - 2 && (x.signif >> 63) &&
-        softfloat_roundingMode == softfloat_round_near_even) {
-        uint64_t a = np2a_f80_nearest(x.signif >> (63 - exp), x.signif << (1 + exp));
+        softfloat_roundingMode <= softfloat_round_max) {
+        uint64_t a = np2a_f80_round(x.signif >> (63 - exp), x.signif << (1 + exp),
+                                    x.signExp >> 15, softfloat_roundingMode);
         return x.signExp >> 15 ? -(int64_t)a : (int64_t)a;
     }
     if (bytes == 8) return extF80_to_i64(x, softfloat_roundingMode, true);
@@ -122,23 +128,39 @@ static inline uint64_t np2a_f80_to_real(sw_extFloat80_t x, bool wide)
 {
     unsigned biased = (x.signExp & 0x7fff) - (wide ? 0x3c01 : 0x3f81);
     if (biased < (wide ? 0x7fd : 0xfd) && (x.signif >> 63) &&
-        softfloat_roundingMode == softfloat_round_near_even) {
+        softfloat_roundingMode <= softfloat_round_max) {
         unsigned places = wide ? 52 : 23;
-        uint64_t bits = np2a_f80_nearest(x.signif >> (63 - places), x.signif << (1 + places));
+        uint64_t bits = np2a_f80_round(x.signif >> (63 - places), x.signif << (1 + places),
+                                       x.signExp >> 15, softfloat_roundingMode);
         uint64_t sign = (uint64_t)(x.signExp >> 15) << (wide ? 63 : 31);
         return sign | (((uint64_t)biased << places) + bits);
     }
     return wide ? extF80_to_f64(x).v : extF80_to_f32(x).v;
 }
 
+// On Apple silicon, keeping the final rounding next to its producer
+// avoids a call for every ordinary x87 arithmetic result.
+#if defined(__clang__) && defined(__aarch64__)
+__attribute__((always_inline))
+#endif
 static inline sw_extFloat80_t np2a_f80_pack(bool sign, int exp, uint64_t sig, uint64_t tail)
 {
-    // Preserve SoftFloat's boundary handling, directed modes and reduced
-    // precision. In the common mode round to nearest, ties to even.
-    if ((unsigned)(exp - 1) >= 0x7ffd || extF80_roundingPrecision != 80 ||
-        softfloat_roundingMode != softfloat_round_near_even)
-        return softfloat_roundPackToExtF80(sign, exp, sig, tail, extF80_roundingPrecision);
-    sig = np2a_f80_nearest(sig, tail);
+    // The four x87 modes occupy SoftFloat values 0 through 3. Keep
+    // exponent edges and any other mode or precision with SoftFloat.
+    unsigned precision = extF80_roundingPrecision, mode = softfloat_roundingMode;
+    if ((unsigned)(exp - 1) >= 0x7ffd || mode > softfloat_round_max ||
+        (precision != 80 && precision != 64 && precision != 32))
+        return softfloat_roundPackToExtF80(sign, exp, sig, tail, precision);
+    if (precision == 80) {
+        sig = np2a_f80_round(sig, tail, sign, mode);
+    } else {
+        // Retain the extended exponent range and round directly to
+        // 53 or 24 significant bits. Never round to 64 bits first.
+        unsigned shift = precision == 64 ? 11 : 40;
+        uint64_t discarded = (sig << (64 - shift)) | (tail != 0);
+        sig = np2a_f80_round(sig >> shift, discarded, sign, mode) << shift;
+    }
+    // The input was normalized. A zero here means the rounding carried.
     if (!sig) { sig = NP2A_F80_ONE; ++exp; }
     return np2a_f80_words(sig, (uint16_t)(exp | (sign << 15)));
 }
@@ -163,16 +185,19 @@ static inline sw_extFloat80_t np2a_f80_add(sw_extFloat80_t a, sw_extFloat80_t b,
     unsigned shift = swap ? -delta : delta;
     // At most 63 places of alignment. Even a carry to the left
     // leaves all discarded bits in the low word.
-    __uint128_t x = (__uint128_t)large << 64;
-    __uint128_t y = (__uint128_t)small << (64 - shift);
     if (sa == sb) {
-        __uint128_t sum = x + y;
-        if (sum < x) {
-            sum = (sum >> 1) | ((__uint128_t)NP2A_F80_ONE << 64);
+        // Equal exponents returned above, so both shifts are in 1..63.
+        uint64_t hi = large + (small >> shift);
+        uint64_t lo = small << (64 - shift);
+        if (hi < large) {
+            lo = (hi << 63) | (lo >> 1);
+            hi = NP2A_F80_ONE | (hi >> 1);
             ++exp;
         }
-        return np2a_f80_pack(sign, exp, sum >> 64, (uint64_t)sum);
+        return np2a_f80_pack(sign, exp, hi, lo);
     }
+    __uint128_t x = (__uint128_t)large << 64;
+    __uint128_t y = (__uint128_t)small << (64 - shift);
     __uint128_t diff = x - y;
     uint64_t high = diff >> 64;
     // Exact cancellation includes the sign of zero. Keep it and
@@ -189,8 +214,11 @@ static inline sw_extFloat80_t np2a_f80_mul(sw_extFloat80_t a, sw_extFloat80_t b)
     __uint128_t p = (__uint128_t)a.signif * b.signif;
     int carry = p >> 127;
     int exp = (a.signExp & 0x7fff) + (b.signExp & 0x7fff) - 0x3fff + carry;
-    p <<= 1 - carry;
-    return np2a_f80_pack((a.signExp ^ b.signExp) >> 15, exp, p >> 64, (uint64_t)p);
+    // A normalized product needs at most one shift. Keep both words
+    // and move the top bit of the lower word across the boundary.
+    uint64_t hi = p >> 64, lo = (uint64_t)p;
+    return np2a_f80_pack((a.signExp ^ b.signExp) >> 15, exp,
+                         carry ? hi : (hi << 1) | (lo >> 63), carry ? lo : lo << 1);
 }
 
 // Integer residual refinement. A reciprocal estimate gives about 31
