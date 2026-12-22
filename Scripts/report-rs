@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read a verified benchmark-rs-suite directory and create an offline comparison.
+"""Create an offline comparison from RS suite, release or app measurements.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -74,7 +74,7 @@ def read_app(data):
             values(rows, name, m, (pair[k][i] for i in sorted(pair[k])))
     require(set(rows) == {"pc9821 / mixed", "pc9801 / mixed", "pc9821 / overlay", "pc9821 / score"},
             "Expected all four playback tests")
-    return rows, counts
+    return rows, counts, versions.pop()
 
 
 def core_rows(lines, key):
@@ -159,20 +159,28 @@ def parse(logs):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("directory", type=Path, help="benchmark-rs-suite --output directory")
+    p.add_argument("directory", type=Path, nargs="?",
+                   help="benchmark-rs-suite --output directory (omit for standalone --release or --app results)")
     p.add_argument("--app", type=Path, help="optional benchmark-app --rs TSV")
     p.add_argument("--release", type=Path, help="optional test-rs-release --repeat N --show-samples log")
     p.add_argument("--output", type=Path, required=True, help="new HTML file")
     opts = p.parse_args()
-    info, logs = read_logs(opts.directory)
-    pages = parse(logs)
+    if opts.directory:
+        info, logs = read_logs(opts.directory)
+        pages = parse(logs)
+    elif opts.release or opts.app:
+        # Separate measurements have no suite manifest. Avoid attributing an
+        # independent run to the machine and revision of an older suite.
+        info, pages = {}, {}
+    else:
+        p.error("provide a benchmark directory, --release or --app")
     if opts.release:
         data = opts.release.read_bytes()
         pages["release"], info["releaseVersion"] = read_release(data)
         info["releaseSHA256"] = hashlib.sha256(data).hexdigest()
     if opts.app:
         data = opts.app.read_bytes()
-        pages["app"], info["audio"] = read_app(data)
+        pages["app"], info["audio"], info["appVersion"] = read_app(data)
         info["appSHA256"] = hashlib.sha256(data).hexdigest()
     payload = json.dumps({"host": info, "pages": pages}, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
     template = TEMPLATE.read_text(encoding="utf-8")

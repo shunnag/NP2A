@@ -103,11 +103,14 @@ const names = {integer:"整数演算",ram:"RAMの読み書き",branch:"条件分
   alu8:"8ビット演算",data:"データの読み書き",hma:"HMA",scan:"検索",compare:"比較",strings:"文字列操作",reverse:"逆方向転送",
   overlap:"重なる領域の転送",stack:"スタック",scroll:"スクロール",readback:"画面の読み戻し",planes:"プレーン描画",full:"全面描画",
   scatter:"分散した画素の更新",stripes:"縞模様",packed:"256色描画",vram32:"32ビットのVRAM転送",fm:"FM再生と割り込み待ち",
-  "pg-retrace":"ページング・垂直同期",x87:"x87", "x87-sum":"x87の級数計算",mmx:"MMX",sse2:"SSE2",
+  "pg-retrace":"ページング・垂直同期",x87:"x87", "x87-sum":"x87の平方根の和",mmx:"MMX",sse2:"SSE2",
   "pm-alu":"保護モード・演算","pm-data":"保護モード・読み書き","pm-copy":"保護モード・コピー","pm-high":"保護モード・拡張RAM",
   "pm-scan":"保護モード・検索","pm-compare":"保護モード・比較","pg-alu":"ページング・演算","pg-data":"ページング・読み書き",
   "pg-scan":"ページング・検索","pg-compare":"ページング・比較","pm-banks":"保護モード・バンク切替","real-int":"実モードの割り込み",
   delay:"待ちループ","poll-dx":"ポートのポーリング",
+  "x87-madd":"x87の乗算と加算","x87-madd24":"x87の乗算と加算（24ビット）","x87-madd53":"x87の乗算と加算（53ビット）",
+  "x87-div":"x87の逆数の和","x87-mem":"x87の倍精度での保存","x87-int":"x87の整数読み書きと積和","x87-dot":"x87の内積",
+  "x87-3d":"x87の3D投影","x87-branch":"x87の円内判定","x87-orbit":"x87の三角関数と座標変換","x87-mixed":"x87と整数の混合処理",
   "pg-copy":"ページング・コピー","pg-high":"ページング・拡張RAM",copy:"コピー",alu:"整数演算",tiles:"GRCGタイル書き込み",egc:"EGC",text:"文字表示"};
 const sections = {
  core:["基本","同じフレーム数を進める","従来コアはRSと共通の修正を適用しています。画面と音源を含め、実時間に合わせる待ちを入れずに測定しました。Fはフレーム数です。"],
@@ -121,7 +124,7 @@ const sections = {
  pcm:["Linux/98","16プロセスの音声処理","Linux/98上の処理区間を測定しました。ゲストのスケジューリングを含み、起動時間は除いています。"],
  boost:["ブースト・ゲスト","ゲスト内の経過フレーム数","計算が完了するまでにPC-9821で進んだフレーム数です。Mac側の処理時間の変化は次の試験で確認できます。"],
  "boost-host":["ブースト・Mac","Mac側の所要時間","CPUブーストの有無で同じ計算を終えるのにMacが費やした時間です。"],
- app:["アプリ","再生中に使ったCPU時間","署名済みアプリで1,800フレームを96 kHzで再生しました。PC-9801は両方とも同じCPUです。1回の再生中にアプリが消費したCPU時間です。"]
+ app:["アプリ","再生中に使ったCPU時間","バージョン "+h.appVersion+" の署名済みアプリで1,800フレームを96 kHzで再生しました。PC-9801は両方とも同じCPUです。1回の再生中にアプリが消費したCPU時間です。"]
 };
 function modeText(name) {
   if (!name.includes("/")) return modes[name] || name;
@@ -197,8 +200,12 @@ function choose(id) {
   el("sort").selectedIndex=0;
   draw();
 }
-el("system").textContent=h.host+"　"+h.cores+"コア　macOS "+h.macOS+"\n"+h.revision.slice(0,10)+(h.modified?"　未コミットの変更あり":"")+(h.options.quick?"　短縮試験":"");
-el("note").textContent="一括計測のログは生成時にSHA-256を照合しました。";
+if (h.host) {
+  el("system").textContent=h.host+"　"+h.cores+"コア　macOS "+h.macOS+"\n"+h.revision.slice(0,10)+(h.modified?"　未コミットの変更あり":"")+(h.options.quick?"　短縮試験":"");
+  el("note").textContent="一括計測のログは生成時にSHA-256を照合しました。";
+} else {
+  el("system").textContent=[h.releaseVersion && "公開版 "+h.releaseVersion,h.appVersion && "アプリ "+h.appVersion].filter(Boolean).join("\n");
+}
 for (const [title,digest] of [["公開版",h.releaseSHA256],["アプリ",h.appSHA256]]) {
   if(digest) node(el("note"),"span"," "+title+"の別計測ファイルのSHA-256は "+digest+" です。");
 }
