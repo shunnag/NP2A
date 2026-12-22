@@ -180,16 +180,19 @@ static inline sw_extFloat80_t np2a_f80_add(sw_extFloat80_t a, sw_extFloat80_t b,
     unsigned shift = swap ? -delta : delta;
     // At most 63 places of alignment. Even a carry to the left
     // leaves all discarded bits in the low word.
-    __uint128_t x = (__uint128_t)large << 64;
-    __uint128_t y = (__uint128_t)small << (64 - shift);
     if (sa == sb) {
-        __uint128_t sum = x + y;
-        if (sum < x) {
-            sum = (sum >> 1) | ((__uint128_t)NP2A_F80_ONE << 64);
+        // Equal exponents returned above, so both shifts are in 1..63.
+        uint64_t hi = large + (small >> shift);
+        uint64_t lo = small << (64 - shift);
+        if (hi < large) {
+            lo = (hi << 63) | (lo >> 1);
+            hi = NP2A_F80_ONE | (hi >> 1);
             ++exp;
         }
-        return np2a_f80_pack(sign, exp, sum >> 64, (uint64_t)sum);
+        return np2a_f80_pack(sign, exp, hi, lo);
     }
+    __uint128_t x = (__uint128_t)large << 64;
+    __uint128_t y = (__uint128_t)small << (64 - shift);
     __uint128_t diff = x - y;
     uint64_t high = diff >> 64;
     // Exact cancellation includes the sign of zero. Keep it and
@@ -206,8 +209,11 @@ static inline sw_extFloat80_t np2a_f80_mul(sw_extFloat80_t a, sw_extFloat80_t b)
     __uint128_t p = (__uint128_t)a.signif * b.signif;
     int carry = p >> 127;
     int exp = (a.signExp & 0x7fff) + (b.signExp & 0x7fff) - 0x3fff + carry;
-    p <<= 1 - carry;
-    return np2a_f80_pack((a.signExp ^ b.signExp) >> 15, exp, p >> 64, (uint64_t)p);
+    // A normalized product needs at most one shift. Keep both words
+    // and move the top bit of the lower word across the boundary.
+    uint64_t hi = p >> 64, lo = (uint64_t)p;
+    return np2a_f80_pack((a.signExp ^ b.signExp) >> 15, exp,
+                         carry ? hi : (hi << 1) | (lo >> 63), carry ? lo : lo << 1);
 }
 
 // Integer residual refinement. A reciprocal estimate gives about 31
