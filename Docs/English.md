@@ -48,7 +48,10 @@ The Mac app booted a fresh copy of the same disk for each run. Both configuratio
 
 [Setup and HAL selection](RS/windows2000.md) · [SP4 and KB891861 v2](RS/windows2000.md#更新後の2-cpuとカーネル) · [Windows timings](RS/windows2000.md#windowsでの測定結果) · [x87 performance](RS/x87.md) (Japanese)
 
-Run `Scripts/report-rs-fpu RS-FPU.html` from the repository root to generate an offline report with screenshots and timings. It requires Python 3 and works without Windows installation media.
+With Python 3, generate either offline report from the repository root. Both use the recorded results and work without Windows media. Choose a new file for each report.
+
+- `Scripts/check-rs-win2000-samples --html Windows2000.html` compares guest workloads, video transfers and Mac CPU time.
+- `Scripts/report-rs-fpu RS-FPU.html` shows the floating-point tests with screenshots and timings.
 
 [CPU Lab for x87](RS/README.md#cpu-labでx87を試す) runs the same arithmetic as the Windows probe directly from a boot disk. See the results for [four](images/rs-lab-x87-4.png) and [eight](images/rs-lab-x87-8.png) guest processors.
 

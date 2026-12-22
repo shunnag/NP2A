@@ -2,9 +2,11 @@
 """Check the Windows 2000 measurements without Windows or a compiler.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
+import argparse
 from collections import defaultdict
 import csv
 from pathlib import Path
+import re
 from statistics import median
 
 DOCS = Path(__file__).resolve().parents[1] / "Docs/RS"
@@ -167,15 +169,22 @@ def launch_rows(final):
         yield f"| {title} | {a:,.3f} | {b:,.3f} | {a / b:.2f}倍 |"
 
 
-def app_results(name, *, paired=False):
+def app_results(name, *, paired=False, screen=None):
     fields = ("revision frames online_mask wall_us process_us start_ms start_cpu_cs "
               "end_ms end_cpu_cs underruns dropped resyncs").split()
     if paired:
         fields.insert(0, "boot")
+    if screen:
+        fields.append("frame_sizes")
     for i, (where, row) in enumerate(records(DOCS / name, fields), 1):
         if paired and int(row.pop("boot")) != i:
             raise ValueError(f"{where}: unexpected boot order")
         revision = row.pop("revision")
+        if screen:
+            sizes = row.pop("frame_sizes").split(",")
+            if (len(sizes) != 6 or any(not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", x) for x in sizes)
+                    or sizes[-1] != screen):
+                raise ValueError(f"{where}: unexpected final resolution or missing screen mode")
         values = {k: int(v) for k, v in row.items()}
         dt = values["end_ms"] - values["start_ms"]
         cpu = values["end_cpu_cs"] - values["start_cpu_cs"]
@@ -203,11 +212,17 @@ def check_app():
     if revisions != ["24c95e1", "idle", "91cc8e7", "0ae1a5c", "8c89493"]:
         raise ValueError("Incomplete app measurements")
 
+    old_app = check_comparison("windows2000-app-compare.tsv", "24c95e1", "3b568a0", published)
+    new_app = check_comparison("windows2000-app-xe10.tsv", "3b568a0", "d08dd57", published, screen="800x600")
+    return old_app, new_app
+
+
+def check_comparison(table, old, new, published, *, screen=None):
     order, groups = [], defaultdict(list)
-    for _, revision, sample in app_results("windows2000-app-compare.tsv", paired=True):
+    for _, revision, sample in app_results(table, paired=True, screen=screen):
         order.append(revision)
         groups[revision].append(sample)
-    if order != ["3b568a0", "24c95e1", "24c95e1", "3b568a0"]:
+    if order != [new, old, old, new]:
         raise ValueError("Expected four boots in candidate/reference/reference/candidate order")
     for revision, samples in groups.items():
         # Durations and the two CPU loads are medians. Count all audio and pacing events.
@@ -217,6 +232,7 @@ def check_app():
         line = f"| {revision} | {fps:.3f} | {cpu:.2f}秒 | {tail:.2f}% | {underruns} / {drops} / {syncs} |"
         if published.count(line) != 1:
             raise ValueError("Inconsistent app comparison: " + line)
+    return {rev: groups[rev] for rev in (old, new)}
 
 
 def check_desktop():
@@ -260,6 +276,7 @@ def check_desktop():
         line = "| " + " | ".join([name, *values]) + " |"
         if published.count(line) != 1:
             raise ValueError("Missing or inconsistent desktop measurement: " + line)
+    return samples
 
 
 def check_intervals(table, builds, repetitions):
@@ -398,17 +415,19 @@ def check_workload(table, old, new, idle, *, rounds=1, replay=None, label_prefix
     samples, names = workload_data(table, order, idle, replay)
     published = (DOCS / "windows2000-performance.md").read_text(encoding="utf-8").splitlines()
     prefix = label_prefix or (new if rounds > 1 else None)
-    for name in (("GDI", "Idle") if prefix else names):
+    complete = not prefix or table in ("xe10-all", "xe10-fpu")
+    for name in (names if complete else ("GDI", "Idle")):
         times = [median(v) / 1e6 for rev in (old, new) for v in zip(*samples[rev, name])]
         label = f"{prefix} · {name}" if prefix else name
         line = f"| {label} | " + " | ".join(f"{t:.2f}" for t in [*times, times[0] / times[2]]) + " |"
         if published.count(line) != 1:
             raise ValueError("Missing or inconsistent Windows comparison: " + line)
+    return (old, new), samples
 
 
-def check_cpu_counts(replay):
+def check_cpu_counts(replay, table="xe10-cpus", revision="fbeba4e"):
     """Both two-CPU runs must also agree with the other Xe10 measurements."""
-    samples, _ = workload_data("xe10-cpus", [2, 1, 1, 2], 18000, replay, cpu_revision="fbeba4e")
+    samples, _ = workload_data(table, [2, 1, 1, 2], 18000, replay, cpu_revision=revision)
     published = (DOCS / "windows2000-performance.md").read_text(encoding="utf-8").splitlines()
     for n in (1, 2):
         values = [f"{n} CPU", str((1 << n) - 1), f"{median(samples[n, 'guest']):g}"]
@@ -417,6 +436,7 @@ def check_cpu_counts(replay):
         line = "| " + " | ".join(values) + " |"
         if published.count(line) != 1:
             raise ValueError("Inconsistent CPU count comparison: " + line)
+    return samples
 
 
 def check(verbose=False, *, counters=None):
@@ -446,11 +466,124 @@ def check(verbose=False, *, counters=None):
     return final
 
 
+def charts(apps, cpu, display, xe10, fpu):
+    """Use only the rows already checked against the published tables."""
+    previous, current = apps
+    xe = "xe10-current-cpus"
+    counts = (1, 2)
+    cores = ("1 CPU", "2 CPU")
+    xe_revisions, xe_samples = xe10
+    fp_revisions, fp_samples = fpu
+
+    def revisions(keys):
+        old, new = keys
+        return f"変更前  {old}", f"変更後  {new}"
+
+    def series(data, keys, probe, field=0, divisor=1e6):
+        return [[row[field] / divisor for row in data[key, probe]] for key in keys]
+
+    def column(groups, index):
+        return [[v[index] for v in group] for group in groups.values()]
+
+    # Each entry keeps its source name adjacent to the two series.
+    yield ("Xe10 起動", "起動と待機に使ったMacのCPU時間", "秒",
+           "Xe10・86音源で18,000フレームを標準速度で再生。全4回で800×600への切り替えを確認しました。",
+           "app-xe10", revisions(current), column(current, 1))
+    yield ("Xe10 待機", "待機中のMacのCPU使用率", "%",
+           "Xe10の起動試験の最後の約58秒間。Macの1コア分が100%です。Windowsが示すCPU使用率とは別の値です。",
+           "app-xe10", revisions(current), column(current, 2))
+    yield ("標準画面 起動", "追加ドライバを入れる前の起動と待機", "秒",
+           "追加ドライバなしで約5分、標準速度で再生したMacのCPU時間です。24c95e1はビルド15を基点にしたRSです。",
+           "app-compare", revisions(previous), column(previous, 1))
+    yield ("標準画面 待機", "追加ドライバを入れる前の待機負荷", "%",
+           "追加ドライバなしでの起動試験の最後の約58秒間。Macの1コア分を100%としています。",
+           "app-compare", revisions(previous), column(previous, 2))
+    yield ("計算・Windows", "1 CPUと2 CPUで計算にかかったWindows内の時間", "ms",
+           "2,097,152サンプルの計算を分担し、全16ブロックの結果と実行したCPUを照合しました。",
+           xe, cores, [cpu[n, "guest"] for n in counts])
+    yield ("計算・Mac経過", "1 CPUと2 CPUで計算を終えるまでの経過時間", "ms",
+           "実時間との同期を外したコアで測った値です。CPU数だけを変え、1 CPUでもAPICを有効にしました。",
+           xe, cores, series(cpu, counts, "RSPCM"))
+    yield ("計算・CPU時間", "1 CPUと2 CPUで計算に使ったMacのCPU時間", "ms",
+           "フィルター計算中にMacの全スレッドが使ったCPU時間の合計です。分担すると経過時間が短くても合計は増えることがあります。",
+           xe, cores, series(cpu, counts, "RSPCM", 1))
+    yield ("CPU数と描画", "Xe10でCPU数だけを変えたGDIの経過時間", "ms",
+           "1 CPUと2 CPUで同じ描画を256回行いました。複数のCPUに分けられない処理にはCPU切り替えの負担が加わります。",
+           xe, cores, series(cpu, counts, "GDI"))
+    yield ("CPU数とx87", "同じ1スレッドのx87演算の経過時間", "ms",
+           "仮想CPUを増やしても同時に計算するスレッドは1つです。Macの経過時間を比較します。",
+           xe, cores, series(cpu, counts, "RSX87"))
+    yield ("CPU数と待機", "待機中にコアが使ったMacのCPU時間", "秒",
+           "Xe10で18,000フレーム待機。Metalへの転送と実時間の待ちを外したコアで測定しました。",
+           xe, cores, series(cpu, counts, "Idle", 1, 1e9))
+    yield ("Xe10 描画", "画素転送の改善前後で比べたGDIの経過時間", "ms",
+           "2 CPUで256回描画し、Macで経過時間を測りました。別途、各起動で305,019画素を検査しました。",
+           "xe10-all", revisions(xe_revisions), series(xe_samples, xe_revisions, "GDI"))
+    yield ("描画改善と待機", "画素転送の改善前後で比べた待機中のCPU時間", "秒",
+           "Xe10、2 CPU、18,000フレームの待機で、Macの全スレッドのCPU時間を合計しました。実時間との同期は外しています。",
+           "xe10-all", revisions(xe_revisions), series(xe_samples, xe_revisions, "Idle", 1, 1e9))
+    for probe, title, desc in (("RSSMP", "2スレッド", "仮数精度3種類と丸め方向4種類の積和計算を両CPUで検査します。"),
+                               ("RSX87", "1スレッド", "仮数64ビットの最近接偶数丸めで計算します。")):
+        yield ("x87 " + title, "x87の演算を改善した前後のCPU時間", "ms",
+               "2 CPUのWindowsで" + desc + "Macの全スレッドの合計です。",
+               "xe10-fpu", revisions(fp_revisions), series(fp_samples, fp_revisions, probe, 1))
+    yield ("NPDISP", "専用ディスプレイでのGDIの経過時間", "ms",
+           "専用ディスプレイの画像転送処理だけを切り替え、同じ描画を比較しました。",
+           "desktop", ("高速化オフ", "高速化オン"), series(display, ("npdisp-software", "npdisp"), "GDI"))
+    for probe, title in (("Write", "書き込み"), ("Read", "読み出し")):
+        yield (title, "2 MiBの" + title + "にかかった時間", "ms",
+               "同じNTFSディスクをIDEと専用SCSIに接続。32 KiBずつ64回転送し、読み戻して全バイトを検査しました。",
+               "desktop", ("IDE 2", "SCSI 0 · npstor"), series(display, ("data-ide", "data-npstor"), probe))
+
+
+def render(data):
+    """Generate a self-contained report. Preserve every trial, including slow ones."""
+    from html import escape
+
+    template = (Path(__file__).resolve().parent / "lib/rs-win2000-report.html").read_text(encoding="utf-8")
+    controls, panels, rules = [], [], []
+    for i, (title, heading, unit, detail, source, names, series) in enumerate(data):
+        left, right = series
+        if len(left) != len(right) or len(left) < 2 or min(*left, *right) <= 0:
+            raise ValueError(f"{title}: expected positive measurements on both sides")
+        first, last = map(median, series)
+        scale = max(*left, *right) * 1.02
+        delta = round(100 * (last / first - 1), 1)
+        change = "変化なし" if not delta else f"{abs(delta):.1f}% " + ("減" if delta < 0 else "増")
+        active = " checked" if not i else ""
+        controls.append(f'<input type="radio" name="plot" id="sel{i}" aria-controls="panel{i}"{active}>'
+                        f'<label for="sel{i}">{escape(title)}</label>')
+        rules.append(f"#sel{i}:checked ~ #panel{i}" + "{display:block}")
+        panels.append(f'<section id="panel{i}" class="panel" aria-labelledby="label{i}">'
+                      f'<header><b id="label{i}">{escape(heading)}</b><span>{change}</span></header>')
+        for name, values in zip(names, series):
+            dots = "".join(f'<em style="left:{100 * x / scale:.5f}%"></em>' for x in values)
+            panels.append(f'<div class="entry"><span>{escape(name)}</span><div aria-hidden="true">'
+                          f'<i style="width:{100 * median(values) / scale:.5f}%"></i>{dots}</div>'
+                          f'<strong>{median(values):.2f} {unit}</strong></div>')
+        panels.append(f'<p>{escape(detail)}</p><details><summary>各回の値を見る（{len(left)}回ずつ）</summary>'
+                      '<div class="box"><table><thead><tr><th scope="col">回</th>')
+        panels.extend(f'<th scope="col">{escape(name)}<br>（{unit}）</th>' for name in names)
+        panels.append('</tr></thead><tbody>')
+        for trial, (a, b) in enumerate(zip(left, right), 1):
+            panels.append(f'<tr><th scope="row">{trial}</th><td>{a:.4f}</td><td>{b:.4f}</td></tr>')
+        panels.append('</tbody></table></div>'
+                      f'<small>元の記録　<code class="source">windows2000-{source}.tsv</code></small>'
+                      '</details></section>')
+    if not panels or template.count("@@RULES@@") != 1 or template.count("@@CHARTS@@") != 1:
+        raise ValueError("Missing Windows report content")
+    return template.replace("@@RULES@@", "\n".join(rules)).replace("@@CHARTS@@", "\n".join(controls + panels))
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--html", type=Path, metavar="NEW_FILE",
+                        help="write an offline comparison of the verified samples to a new HTML file")
+    args = parser.parse_args()
     try:
         check(verbose=True)
-        check_app()
-        check_desktop()
+        apps = check_app()
+        display = check_desktop()
         check_intervals("lto", ("O3", "ThinLTO", "FullLTO"), 3)
         check_intervals("registers", ("base", "compare", "compare-copy"), 4)
         check_intervals("code", ("base", "bounded"), 8)
@@ -469,9 +602,12 @@ if __name__ == "__main__":
         check_workload("xe10-pair", "fbeba4e", "42e52a7", 18000, rounds=2, replay=replay)
         check_workload("xe10-dtlb", "42e52a7", "808b17e", 18000, rounds=2, replay=replay)
         check_workload("xe10-tail", "808b17e", "e84d453", 18000, rounds=2, replay=replay)
+        xe10 = check_workload("xe10-all", "3001a4a", "5a6e8aa", 18000, rounds=2, replay=replay, label_prefix="全体")
+        fpu = check_workload("xe10-fpu", "ee2aff9", "7125f3b", 18000, rounds=2, replay=replay, label_prefix="x87")
         check_cpu_counts(replay)
+        cpu = check_cpu_counts(replay, "xe10-current-cpus", "5a6e8aa")
         print("72 boots / 216 pairs plus 12 boots / 36 additional pairs: guest counters and five tables verified")
-        print("5 Mac app boots plus 4 paired launches: CPU time, idle load, frame rates and audio counters verified")
+        print("5 Mac app boots plus 8 paired launches: CPU time, idle load, frame rates and audio counters verified")
         print("12 desktop boots / 312 intervals: trial order, durations and two tables verified")
         print("9 replay windows / 81 trials: compiler rotation, machine counters and LTO table verified")
         print("7 replay windows / 84 trials: idle comparisons, register transfer and CPU times verified")
@@ -481,7 +617,12 @@ if __name__ == "__main__":
         print("6 boots / 90 intervals: CPU masks, AP slices, IPIs, FIR guest time and medians verified")
         print("8 boots / 224 intervals: integer and Xe10 results, control workloads and time ratios verified")
         print("4 NPDISP boots / 112 intervals: GDI, idle time and guest counters verified")
-        print("4 Xe10 boots / 112 intervals: APIC masks and one-vs-two-CPU work verified")
-        print("56 boots / 1568 intervals: long idle and Xe10 replays match across CPU revisions")
+        print("8 Xe10 boots / 224 intervals: APIC masks and one-vs-two-CPU work verified")
+        print("72 boots / 2016 intervals: long idle and Xe10 replays match across CPU revisions")
+        if args.html:
+            report = render(charts(apps, cpu, display, xe10, fpu))
+            with args.html.open("x", encoding="utf-8") as output:
+                output.write(report)
+            print(f"Wrote {args.html}")
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc

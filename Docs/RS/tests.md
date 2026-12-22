@@ -137,7 +137,7 @@ Scripts/test-rs-fallback --simulate-tso
 
 ## PC-9800版Windows 2000の起動とHAL
 
-手元にWindowsがなくても、`python3 Tests/RS/Win32/replay.py` で、追加CPUの個別実行・一括実行やCPUごとの停止命令の回数を比較する[照合処理](../../Scripts/benchmark-rs-win2000)を検査できます。これは `Scripts/test-rs-suite --full` に含まれます。`Scripts/check-rs-win2000-samples` は[公表した216組の記録と表](windows2000.md#windowsでの測定結果)を照合します。
+手元にWindowsがなくても、`python3 Tests/RS/Win32/replay.py` で、追加CPUの個別実行・一括実行やCPUごとの停止命令の回数を比較する[照合処理](../../Scripts/benchmark-rs-win2000)を検査できます。これは `Scripts/test-rs-suite --full` に含まれます。`Scripts/check-rs-win2000-samples` は[Windowsでの演算](windows2000.md#windowsでの測定結果)と[起動、描画、待機の測定結果](windows2000-performance.md)を元の試行から集計し、表と照合します。`--html Windows2000.html` を付けると、検算した値からオフラインで開けるグラフを作ります。出力先には新しいファイルを指定してください。
 
 署名済みアプリの[コマンドライン起動](windows2000-desktop.md#コマンドラインから起動する)も、Windowsなしで確認できます。
 
@@ -147,7 +147,7 @@ Scripts/build-mac --test
 Scripts/test-rs-app-cli --app out/NP2A-RS.app
 ```
 
-最初の試験ではNP2Aで作ったHDIとNHDを最初のフレームの前に接続し、設定ファイルとディスクが変わらないことを確認します。最後の試験では専用の一時フォルダに空のイメージを作り、ヘッダの異常、読み書きの権限、使用中のロック、日英の表示と終了コードを調べます。普段接続しているディスクは使いません。
+最初の試験ではNP2Aで作ったHDIとNHDを最初のフレームの前に接続し、設定ファイルとディスクが変わらないことを確認します。実際の音声出力ノードに対し、音を補充しない間に各バッファで何回分の音が不足するかも調べます。最後の試験では専用の一時フォルダに空のイメージを作り、ヘッダの異常、読み書きの権限、使用中のロック、日英の表示と終了コードを調べます。普段接続しているディスクは使いません。
 
 以下の追加試験にはお手持ちのWindowsを使います。
 
