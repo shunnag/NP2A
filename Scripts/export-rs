@@ -45,6 +45,7 @@ FAST_FORWARD = "72307f3ceb5633b3001194c99f4d7bdc225648a6"
 SEND_KEY = "052fb2d1d70f21094da773e3912092302a28e9d9"
 PLAYBACK_GUIDE = "1acd22eccc51774b4e602dd82d5756207b1afee7"
 PLAYBACK = (FAST_FORWARD, SEND_KEY, PLAYBACK_GUIDE)
+WINDOWS_LAUNCH = "6495e3c3ec01fafba05b99426f30d1f8c7fbcd84"
 
 
 def require(ok, reason):
@@ -91,6 +92,17 @@ def export(parts, work):
         require(names <= changed, "Missing RS files: " + str(sorted(names - changed)))
         if names:
             git("restore", "--staged", "--source=" + tip, "--", *sorted(names))
+
+    def without_launch(path):
+        # The isolated CLI depends on a different @main and launch delegate.
+        # Undo its contribution to shared UI files in the export index,
+        # preserving later edits and failing if a three-way merge conflicts.
+        git("merge-base", "--is-ancestor", WINDOWS_LAUNCH, tip)
+        patch = git("diff", "--no-ext-diff", "--binary", "--full-index",
+                    WINDOWS_LAUNCH, WINDOWS_LAUNCH + "^", "--", path)
+        stage(path, read(path))
+        git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=patch)
+        return git("show", ":" + path)
 
     def stable(devices, playback):
         # Main has neither the three RS entry points at the end of the
@@ -171,7 +183,9 @@ def export(parts, work):
                       "Scripts/report-rs", "Scripts/lib/rs-report.html",
                       "Scripts/check-licenses", "Scripts/check-settings-map", "Docs/settings-map.tsv"))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app",
-                                 "Scripts/test-rs-app-display", "Scripts/test-rs-app-win2000",
+                                 "Scripts/test-rs-app-display", "Scripts/test-rs-app-win2000", "Scripts/test-rs-app-cli",
+                                 "Sources/NP2Kit/Library/RSWindows2000Launch.swift",
+                                 "Tests/NP2KitTests/RSWindows2000LaunchTests.swift",
                                  "Tests/RS/Display/pixels.c"))
         if not parts & {"settings", "devices"}:
             # Avoid adding an unused GUI preference to the headless
@@ -197,13 +211,13 @@ def export(parts, work):
             commands = "App/macOS/AppCommands.swift"
             stage(commands, replace(read(commands), b"NP2A-RS", b"NP2A", 2))
             model = "App/macOS/AppModel.swift"
-            value = replace(read(model), b"NP2A-RS", b"NP2A", 3)
+            value = replace(without_launch(model), b"NP2A-RS", b"NP2A", 3)
             value = replace(value, 'return "NP2A — \\(name)"'.encode(), b"return name")
             stage(model, value)
             test = "App/macOS/SelfTest.swift"
             stage(test, replace(read(test), b"NP2A-RS Help", b"NP2A Help"))
             loc = "App/macOS/Localizable.xcstrings"
-            stage(loc, replace(read(loc), b"NP2A-RS", b"NP2A", 6))
+            stage(loc, replace(without_launch(loc), b"NP2A-RS", b"NP2A", 6))
         else:
             test = "Tests/NP2KitTests/SettingsTests.swift"
             stage(test, replace(read(test), b", .machineMode, .rsBackend]", b", .machineMode]"))

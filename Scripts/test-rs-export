@@ -173,6 +173,14 @@ def main():
             if label in X["PARTS"] or label == "modules":
                 require(all(p.startswith(("Sources/NP2Core/rs/", "Tests/RS/", "Scripts/test-rs-"))
                             for p in paths), label + " is not isolated")
+            launch = {"App/macOS/RSCommandLine.swift", "Scripts/test-rs-app-cli",
+                      "Sources/NP2Kit/Library/RSWindows2000Launch.swift",
+                      "Tests/NP2KitTests/RSWindows2000LaunchTests.swift"}
+            if label == "full":
+                require(launch <= paths and b"windowsLaunch" in patch, "Full export lost CLI startup")
+            else:
+                require(not launch & paths and b"windowsLaunch" not in patch and b"RSHDILock" not in patch,
+                        label + " includes parts of the RS-only command line")
             if label != "full":
                 require(not any(p.startswith(("App/Version", "NP2A.xcodeproj/", "Vendor/", "Patches/NP21W/")) or
                                 p in (".gitmodules", "Scripts/release-mac", "App/Updates.plist", "Scripts/build-mac") or
@@ -213,6 +221,7 @@ def main():
                          "Patches/NP2kai/0114-rs-npclip.patch", "Patches/NP2kai/0115-rs-npjoy.patch",
                          "Patches/NP2kai/0116-rs-hostdrive.patch", "Patches/NP2kai/0119-rs-xe10-copy.patch",
                          "Sources/NP2Core/rs/pixel_loop.h", "Tests/RS/ND2/pixels.inc", "Tests/RS/ND2/xe10.inc",
+                         "Tests/RS/ND2/pair.inc",
                          "Scripts/test-rs-nd2-core",
                          "Tests/RS/Work/win32-draw.h"} <= paths, label + " lost Windows device hooks or tests")
                 require("Scripts/test-rs-helpers" in paths and

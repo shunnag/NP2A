@@ -26,11 +26,15 @@
 
 [0118](../../Patches/NP2kai/0118-perf-cirrus-packed.patch) はCirrusの通常の画素に収まる16・32ビット書き込みをまとめて処理します。RSのCPUには依存しません。NP21/Wで使う場合は[別の差分と境界試験](../../Patches/NP21W/README.md#cirrusの画素書き込みの判定をまとめる)があります。
 
+0119と、待機中の主CPUを確認しながら第2 CPUの転送ループをまとめる処理は、RSのメモリ管理と実行順に依存します。これらは`core`・`settings`・`full`に含め、`devices`と`desktop`には含めません。[画素と実行順を照合した結果](windows2000-performance.md#xe10の画素転送と2-cpu)には、0118からの改善も含まれます。
+
 `playback` は[早送りと音声](windows2000-performance.md#早送りと音声)から、本流で使える範囲を抜き出します。RS固有のWindows再生試験を除外し、従来のマウスでも入力で速度を戻せるようにします。`desktop.patch` だけを作るときは `Scripts/export-rs --component devices --component playback --output desktop.patch` を実行します。`devices.patch` を先に当てる必要はありません。
 
 **IDEの動作変更**　[0117](../../Patches/NP2kai/0117-ide-init.patch) はNP21/W rev108β7と同じ初期値を使います。メディアのないCDドライブを先頭にしたとき、コントローラ初期化 `8300h` の戻り値が変わります。ドライブ別の検出 `8400h` は従来どおりです。[確認方法と結果](windows2000-performance.md#ide初期化と本流との比較)もご覧ください。
 
-RS専用の0107と0112〜0116は `core` に含めました。Windows 2000用のNPDISP、npstor、NPCLIP、NPJOY、読み取り専用のHostdrvを接続します。`settings` を選ぶと入力・表示・ドライブ・共有ドライブなどの設定、Mac側の権限と明示的なテキストの受け渡しも利用できます。ドライバは[個別に用意](windows2000-desktop.md)します。NP21/W rev108β7用には[保存状態とNTディレクトリの修正](../../Patches/NP21W/README.md)を別に用意しました。
+RS専用の0107と0112〜0116は `core` に含めました。Windows 2000用のNPDISP、npstor、NPCLIP、NPJOY、読み取り専用のHostdrvを接続します。`settings` を選ぶと入力・表示・ドライブ・共有ドライブなどの設定、Mac側の権限と明示的なテキストの受け渡しも利用できます。ドライバは[個別に用意](windows2000-desktop.md)します。NP21/W rev108β7用には[保存状態、NTディレクトリ、NPDISP、Cirrus用の独立した差分](../../Patches/NP21W/README.md)を用意しました。
+
+[Windows 2000のコマンドライン起動](windows2000-desktop.md#コマンドラインから起動する)はアプリの起動処理とファイルのアクセス権を扱います。`full`だけに含め、本流の起動処理と自動更新を保つ部分移植からは外しています。過去のCPUやデバイスと比較する `--baseline` には該当するコミットの履歴が必要です。
 
 ```sh
 Scripts/test-rs-export --build devices
