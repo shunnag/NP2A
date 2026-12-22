@@ -51,6 +51,16 @@ DRIVERS = {
 
 
 def driver_disk(path):
+    # NPCLIP 0.1.1 ships loose DOS, Win16, Win32 and NT files. Only
+    # the NT set is suitable for this disk. Admit the exact archive
+    # before reading the fixed names. Never extract paths to the host.
+    if path.stat().st_size == 50578:
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() == "0dfb41e759af448e807bc2eebf58b149fd4fcafb3c37d1930c2f0821995909cd":
+            from io import BytesIO
+            with zipfile.ZipFile(BytesIO(raw)) as archive:
+                names = ("nt/INSTINF.EXE", "nt/NPCLIP.EXE", "nt/NPCLIP.INF", "nt/npclip.sys", "readme.txt")
+                return "NPCLIP.HDM", floppy({Path(k).name.upper(): archive.read(k) for k in names})
     with zipfile.ZipFile(path) as archive:
         disks = [x for x in archive.infolist() if x.filename in DRIVERS]
         if len(disks) != 1 or disks[0].file_size != 1232 * 1024:
@@ -218,7 +228,7 @@ def main():
     p.add_argument("--rounds", type=int, default=16, help="repeat the same input for a longer host interval")
     p.add_argument("--desktop", action="store_true", help="add Windows 2000 display, audio and disk tests")
     p.add_argument("--driver", type=Path, action="append", default=[], metavar="ZIP",
-                   help="copy one recognised, user-supplied NP21/W HDM separately for local use")
+                   help="make a separate disk from an original NP21/W archive for local use")
     args = p.parse_args()
     if args.output.exists() or not 1 <= args.groups <= 65534 or not 1 <= args.rounds <= 256:
         p.error("choose a new directory, 1..65534 groups and 1..256 rounds")

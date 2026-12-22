@@ -60,6 +60,7 @@ def test_build(tree, label):
         # Test the minimal archive as well as the combination. Building
         # everything together can conceal a missing header or fixture.
         options = {"ordering": ["20000"], "translate": ["--sanitize", "25000"], "nd2": ["--sanitize"],
+                   "clip": ["--sanitize"],
                    "regions": ["--sanitize", "32768"], "simd": ["256"],
                    "floating": ["--qemu", "256"] if shutil.which("qemu-system-i386") else ["256"]}
         names = X["PARTS"] if label == "modules" else [label]

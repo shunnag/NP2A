@@ -22,6 +22,7 @@ PARTS = {
     "host": ("host.c host.h virtual.c vm_priv.h", "host ordering", "host.entitlements host-options.c ordering.S"),
     "isa": ("isa.h decode.c integer.h arith386.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
     "nd2": ("nd2.c nd2.h", "nd2", ""),
+    "clip": ("clip.c clip.h", "clip", ""),
     "apic": ("apic.c apic.h model.h mptable.c workers.c workers.h", "apic workers", ""),
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd", "idle.c packed.c media-vectors.inc shuffle-vectors.inc"),
@@ -151,7 +152,10 @@ def export(parts, work):
         if "settings" in parts:
             take({"App/macOS/Settings/MachinePane.swift", "App/macOS/Settings/RSExecutionSection.swift",
                   "App/macOS/Settings/DisplayPane.swift", "App/macOS/Settings/DrivesPane.swift",
+                  "App/macOS/Settings/InputPane.swift",
                   "App/macOS/QuickStartView.swift"})
+            commands = "App/macOS/AppCommands.swift"
+            stage(commands, replace(read(commands), b"NP2A-RS", b"NP2A", 2))
             model = "App/macOS/AppModel.swift"
             value = replace(read(model), b"NP2A-RS", b"NP2A", 3)
             value = replace(value, 'return "NP2A — \\(name)"'.encode(), b"return name")
@@ -179,7 +183,7 @@ def export(parts, work):
 
                 value = replace(value, mouse_row(value), mouse_row(read(path, BASE)))
             for key, pane in (("rs_cpus", "Machine"), ("rs_apic", "Machine"),
-                              ("rs_nd2", "Display"), ("USENP2ST", "Drives")):
+                              ("rs_nd2", "Display"), ("USENP2ST", "Drives"), ("rs_clip", "Input")):
                 row = f"\t{key}\tpane:{pane}\t".encode()
                 value = replace(value, row, row + b"Optional settings UI. ")
             stage(path, value)
