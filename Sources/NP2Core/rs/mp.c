@@ -586,7 +586,7 @@ static void extend_pair(int32_t ticks, unsigned periods)
 // The bounded copy has no I/O and only writes VRAM, disjoint from the
 // ordinary RAM allowed in the idle proof. Charge time only after success.
 uint32_t rs_mp_pixel_copy(uint32_t from, uint32_t to, uint32_t last, uint32_t cost,
-                          uint32_t taken, uint32_t *value)
+                          uint32_t tail, uint32_t *value, unsigned *excess)
 {
     if (pair.extra_bsp || CPU_REMCLOCK > pair.initial || rs_runtime.mode != RS_AUTO ||
         bus.cpu[1].state != RS_ONLINE || CPU_STAT_CPL || CPU_STAT_USER_MODE ||
@@ -598,8 +598,11 @@ uint32_t rs_mp_pixel_copy(uint32_t from, uint32_t to, uint32_t last, uint32_t co
     if (next <= CPU_BASECLOCK) return 0;
     unsigned remaining = (unsigned)(next - CPU_BASECLOCK);
     if (remaining < room) room = remaining;
-    RSIdleSpan span = rs_idle_span(CPU_REMCLOCK, ticks, room, cost, taken, last);
+    RSIdleSpan span = rs_idle_span(CPU_REMCLOCK, ticks, room, cost, tail, last);
     if (!span.runs || !cpu_rs_pixels(from, to, span.runs * 4, value)) return 0;
+    // Measure from the original slice. extend_pair also applies the
+    // one-time BSP debit when its peer shortens the first quantum.
+    *excess = span.runs * cost - ((unsigned)CPU_REMCLOCK + span.periods * (unsigned)ticks);
     extend_pair(ticks, span.periods);
     return span.runs;
 }

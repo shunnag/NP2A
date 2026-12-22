@@ -63,7 +63,7 @@ static int verify_idle_checks(void)
 // Use the real dispatcher, idle probe, page tables and LAPIC countdown.
 // The BSP loops through CLI, repeated identity loads, STI and its shadow.
 // No fabricated idle certificate or binding to a Windows address.
-int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
+int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, unsigned tail)
 {
     PAIR_CHECK(verify_idle_checks());
     const I386STAT copy = CPU_STATSAVE;
@@ -145,13 +145,14 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
     uint8_t before[4096];
     memcpy(before, pixels, sizeof(before));
     uint32_t value = 0x76543210;
+    unsigned excess = UINT32_MAX;
     const uint64_t slices = rs_mp_slices;
 #define DENY(key, replacement) do { \
         __typeof__(key) old = (key); (key) = (replacement); \
-        PAIR_CHECK(!rs_mp_pixel_copy(CPU_ESI, CPU_EDI, 100, 21, 7, &value)); \
+        PAIR_CHECK(!rs_mp_pixel_copy(CPU_ESI, CPU_EDI, 100, 21, tail, &value, &excess)); \
         (key) = old; \
         PAIR_CHECK(CPU_BASECLOCK == ticks && CPU_REMCLOCK == ticks - 3 && !pair.extra_bsp); \
-        PAIR_CHECK(!rs_pixel_changed() && rs_mp_slices == slices && value == 0x76543210); \
+        PAIR_CHECK(!rs_pixel_changed() && rs_mp_slices == slices && value == 0x76543210 && excess == UINT32_MAX); \
         PAIR_CHECK(!memcmp(before, pixels, sizeof(before))); \
     } while (0)
     DENY(rs_mp_count, 4);
@@ -197,6 +198,10 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
     DENY(CPU_EDI, ram);
 #undef DENY
 
+    // After a grouped transfer the last issue may be the store, ADD,
+    // DEC or taken JNZ. Record the next IP for each CPU separately.
+    const unsigned expected = (1u << 7) | (1u << 10) | (1u << 11) | 1u;
+    unsigned endings = 0;
     unsigned joined = 0, mid = 0, timed_out = 0;
     for (unsigned k = 0; k < 256; ++k) {
         const int32_t budget = 2048 + (k * 97) % 16000;
@@ -218,6 +223,7 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
             slot[1].ahead = debt;
             if (leading) slot[1].state.cpu_regs.eip.d = ip + 96;
             slot[1].state.cpu_regs.reg[RS_CX].d = 160 + (k & 63);
+            if (k & 4) slot[1].state.cpu_regs.reg[RS_DI].d = vram + 4096 - 4 * (91 + (k & 63));
             bus = initial;
             bus.cpu[k & 1].current = timer;
             bus.cpu[k & 1].lvt[0] = 0x51;
@@ -236,7 +242,13 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
             } while (pass && elapsed < (unsigned)total);
             if (!pass) {
                 total = (int32_t)elapsed;
-                if (total > ticks) { ++joined; if (leading) ++mid; }
+                if (total > ticks) {
+                    ++joined;
+                    if (leading) ++mid;
+                    unsigned offset = slot[1].state.cpu_regs.eip.d - ip;
+                    PAIR_CHECK(offset < 13);
+                    endings |= 1u << offset;
+                }
                 if (total == timer) {
                     PAIR_CHECK(rs_lapic_pending(&bus.cpu[k & 1], true));
                     ++timed_out;
@@ -255,6 +267,7 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
             }
         }
     }
+    PAIR_CHECK(endings == expected);
     PAIR_CHECK(joined > 175 && mid > 60 && timed_out);
     printf("Xe10: 256 scheduler comparisons (%u extended, %u mid-slice, %u at expiry), stale-proof guards OK\n",
            joined, mid, timed_out);
@@ -289,10 +302,10 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
     uint64_t first = rs_mp_slices;
 #define DENY_BSP(key, replacement) do { \
         __typeof__(key) old = (key); (key) = (replacement); \
-        PAIR_CHECK(!rs_mp_pixel_copy(CPU_ESI, CPU_EDI, 160, 21, 7, &value)); \
+        PAIR_CHECK(!rs_mp_pixel_copy(CPU_ESI, CPU_EDI, 160, 21, tail, &value, &excess)); \
         (key) = old; \
         PAIR_CHECK(CPU_BASECLOCK == QUANTUM && CPU_REMCLOCK == QUANTUM && !grouped); \
-        PAIR_CHECK(!rs_pixel_changed() && rs_mp_slices == first && value == 0x76543210); \
+        PAIR_CHECK(!rs_pixel_changed() && rs_mp_slices == first && value == 0x76543210 && excess == UINT32_MAX); \
         PAIR_CHECK(!memcmp(before, pixels, sizeof(before))); \
     } while (0)
     DENY_BSP(g_nevent.item[0].clock, QUANTUM + ticks - 1);
@@ -310,7 +323,7 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
     DENY_BSP(CPU_EDI, ram);
 #undef DENY_BSP
 
-    joined = mid = timed_out = 0;
+    joined = mid = timed_out = endings = 0;
     for (unsigned k = 0; k < 256; ++k) {
         const int32_t budget = 2048 + (k * 71) % 16000;
         const int32_t event = QUANTUM + (k * 67) % 6200;
@@ -327,6 +340,7 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
             CPU_STATSAVE = copy;
             if (leading) CPU_EIP = ip + 96;
             CPU_ECX = 160 + (k & 63);
+            if (k & 4) CPU_EDI = vram + 4096 - 4 * (91 + (k & 63));
             slot[0].last_tick = slot[1].last_tick = elapsed = 0;
             slot[1].state = idle;
             slot[1].ahead = 0;
@@ -352,7 +366,12 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
             } while (pass && elapsed < (unsigned)total);
             if (!pass) {
                 total = (int32_t)elapsed;
-                if (total > ticks) { ++joined; if (leading) ++mid; }
+                if (total > ticks) {
+                    ++joined;
+                    if (leading) ++mid;
+                    PAIR_CHECK(CPU_EIP - ip < 13);
+                    endings |= 1u << (CPU_EIP - ip);
+                }
                 if (total == timer) {
                     PAIR_CHECK(rs_lapic_pending(&bus.cpu[(k >> 2) & 1], true));
                     ++timed_out;
@@ -371,6 +390,7 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
             }
         }
     }
+    PAIR_CHECK(endings == expected);
     PAIR_CHECK(joined > 170 && mid > 65 && timed_out);
     printf("Xe10: 256 BSP comparisons (%u extended, %u mid-slice, %u at expiry), AP proof and debt OK\n",
            joined, mid, timed_out);

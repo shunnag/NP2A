@@ -11,7 +11,7 @@
 // A counted dword copy on the bus owner. This is gated by the live
 // decoded operands, never by a driver name, address or code signature.
 // Stay on the same pair of pages. Only the MP scheduler may extend
-// the slice, and only through a taken branch.
+// the slice, and only through an iteration known to reach its store.
 static bool pixel_loop(const RSBlock *b, uint32_t pc)
 {
     if (b->count != 6) return false;
@@ -55,27 +55,42 @@ static bool pixel_loop(const RSBlock *b, uint32_t pc)
     if (n > count) n = count;
     if (!n) return false;
     if (limit >= count) limit = count - 1;
+    unsigned excess = 0;
+    unsigned tail = cost - load->cycles - load[1].cycles;
     uint32_t combined = rs_mp_count == 2 && limit > n ?
-        rs_mp_pixel_copy(from, to, limit, cost, taken, &last) : 0;
+        rs_mp_pixel_copy(from, to, limit, cost, tail, &last, &excess) : 0;
     if (combined) n = combined;
     else if (!cpu_rs_pixels(from, to, n * 4, &last)) return false;
 
-    // DEC preserves carry from the last destination ADD. Earlier flags
-    // and intermediate register values are overwritten without a read.
+    // The budget ends inside the last issued instruction. A combined
+    // copy always reaches its last store, but its ADD, DEC and JNZ may
+    // belong to the next slice. Retire only the issued prefix.
+    unsigned cycles = n * cost;
+    uint32_t next = pc + b->size;
+    const RSOp *end = br;
+    for (unsigned c = taken; end > store && excess >= c; c = end->cycles) {
+        excess -= c;
+        cycles -= c;
+        next -= end->len;
+        --end;
+    }
+
+    // The source ADD sets flags until the destination ADD. DEC then
+    // preserves carry from the latter. Neither MOV changes flags.
     RSFlags f = {CPU_FLAGL, CPU_OV};
-    rs_alu(RS_ADD, 4, to + (n - 1) * 4, 4, &f);
-    rs_alu(RS_DEC, 4, count - n + 1, 0, &f);
+    rs_alu(RS_ADD, 4, (end == store ? from : to) + (n - 1) * 4, 4, &f);
+    if (end >= dec) rs_alu(RS_DEC, 4, count - n + 1, 0, &f);
     rs_put(tmp, 4, last);
     rs_put(src, 4, from + n * 4);
-    rs_put(dst, 4, to + n * 4);
-    rs_put(counter, 4, count - n);
+    rs_put(dst, 4, to + (n - (end == store)) * 4);
+    rs_put(counter, 4, count - n + (end < dec));
     CPU_FLAGL = (uint8_t)f.low;
     CPU_OV = f.ov;
-    CPU_PREV_EIP = pc + b->size - br->len;
-    CPU_EIP = n == count ? pc + b->size : pc;
-    rs_set_context(br, true);
-    CPU_WORKCLOCK(n * cost - (n == count ? taken - br->cycles : 0));
-    rs_runtime.scalar += n * 6;
+    CPU_PREV_EIP = next - end->len;
+    CPU_EIP = end == br && n != count ? pc : next;
+    rs_set_context(end, true);
+    CPU_WORKCLOCK(cycles - (n == count ? taken - br->cycles : 0));
+    rs_runtime.scalar += n * 6 - (br - end);
     return true;
 }
 

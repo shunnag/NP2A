@@ -18,14 +18,16 @@ typedef struct {
 typedef struct { uint32_t periods, runs; } RSIdleSpan;
 
 // The first slice has 'budget' clocks left. Every further idle period
-// adds exactly 'ticks' clocks after charging the previous overrun. End
-// on a taken branch, so no unexamined instruction can use spare clocks.
+// adds exactly 'ticks' clocks after charging the previous overrun.
+// Stop within a suffix the caller can retire precisely. For x87 only
+// the taken branch qualifies. A pixel copy can stop at its last store
+// or later and must leave any unissued instructions for the next slice.
 // 'room' excludes the first slice and is bounded by the board deadline.
 static inline RSIdleSpan rs_idle_span(uint32_t budget, uint32_t ticks, uint32_t room,
-                                     uint32_t cost, uint32_t taken, uint32_t last)
+                                     uint32_t cost, uint32_t suffix, uint32_t last)
 {
     const RSIdleSpan none = {0, 0};
-    if (!budget || !ticks || !taken || taken >= cost || !last) return none;
+    if (!budget || !ticks || !suffix || suffix >= cost || !last) return none;
     uint64_t cap = (uint64_t)cost * last;
     if (cap <= budget) return none;
     if (cap - budget < room) room = (uint32_t)(cap - budget);
@@ -34,7 +36,7 @@ static inline RSIdleSpan rs_idle_span(uint32_t budget, uint32_t ticks, uint32_t 
     for (unsigned i = 0; periods && i < 32; ++i, --periods) {
         uint64_t end = (uint64_t)budget + periods * ticks;
         uint32_t runs = (uint32_t)((end - 1) / cost + 1);
-        if ((uint64_t)runs * cost - end < taken) return (RSIdleSpan){periods, runs};
+        if ((uint64_t)runs * cost - end < suffix) return (RSIdleSpan){periods, runs};
     }
     return none;
 }
