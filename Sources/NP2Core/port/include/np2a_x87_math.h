@@ -138,6 +138,11 @@ static inline uint64_t np2a_f80_to_real(sw_extFloat80_t x, bool wide)
     return wide ? extF80_to_f64(x).v : extF80_to_f32(x).v;
 }
 
+// On Apple silicon, keeping the final rounding next to its producer
+// avoids a call for every ordinary x87 arithmetic result.
+#if defined(__clang__) && defined(__aarch64__)
+__attribute__((always_inline))
+#endif
 static inline sw_extFloat80_t np2a_f80_pack(bool sign, int exp, uint64_t sig, uint64_t tail)
 {
     // The four x87 modes occupy SoftFloat values 0 through 3. Keep
