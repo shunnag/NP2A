@@ -282,12 +282,22 @@
         }
       }
     },
-    "WSS uses the Mate-X driver in Windows. The 86 board needs the NP21/W WDM driver for PCM and FM MIDI. Selecting a board restores its default switches." : {
+    "SB16 needs INT1 (IRQ 5), which a MIDI board is using. Check the MIDI interrupt in Devices and in Windows." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "WSS は Windows 標準の Mate-X ドライバに対応します。86音源で PCM と FM MIDI を使うには NP21/W の WDM ドライバが必要です。ボードを選ぶと、そのボードのスイッチを初期値に戻します。"
+            "value" : "SB16 で使う INT1（IRQ 5）を MIDI ボードが使用中です。「デバイス」と Windows で MIDI の割り込みを確認してください。"
+          }
+        }
+      }
+    },
+    "WSS uses the Mate-X driver in Windows. The 86 and SB16 need separate NP21/W drivers. SB16 also needs files from Windows 2000. Choosing a board resets its switches." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WSS は Windows 標準の Mate-X ドライバ、86音源と SB16 は NP21/W の各ドライバを使います。SB16 には Windows 2000 のファイルも必要です。ボードを選ぶと、そのボードのスイッチを初期値に戻します。"
           }
         }
       }

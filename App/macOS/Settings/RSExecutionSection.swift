@@ -152,8 +152,14 @@ struct RSWindows2000Sheet: View {
                             Text("Keep current").tag(RSWindows2000.Audio.keep)
                             Text(verbatim: "WSS · Mate-X").tag(RSWindows2000.Audio.mateX)
                             Text(verbatim: "PC-9801-86").tag(RSWindows2000.Audio.pc9801_86)
+                            if editor.catalog.hasFeature(.soundBlaster16) {
+                                Text(verbatim: "SB16").tag(RSWindows2000.Audio.soundBlaster16)
+                                    .disabled(profile.midiUsesINT1)
+                            }
                         }
-                        .settingsHelp(Text("WSS uses the Mate-X driver in Windows. The 86 board needs the NP21/W WDM driver for PCM and FM MIDI. Selecting a board restores its default switches."))
+                        .settingsHelp(profile.midiUsesINT1
+                            ? Text("SB16 needs INT1 (IRQ 5), which a MIDI board is using. Check the MIDI interrupt in Devices and in Windows.")
+                            : Text("WSS uses the Mate-X driver in Windows. The 86 and SB16 need separate NP21/W drivers. SB16 also needs files from Windows 2000. Choosing a board resets its switches."))
                     }
                 }
                 .pickerStyle(.segmented)

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import runpy
 import shutil
 import subprocess
@@ -20,6 +21,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = runpy.run_path(str(ROOT / "Scripts/test-rs-win2000"))
+AUDIO = {"86": 0x04, "wss": 0x60, "sb16": 0x41}
 
 
 def require(condition, message):
@@ -73,12 +75,16 @@ def playback(args, binary, path):
         settings = settings.replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
     if args.display == "npdisp":
         settings += "rs_nd2=true\n"
-    settings += "SNDboard=" + ("60" if args.audio == "wss" else "04") + "\n"
+    settings += f"SNDboard={AUDIO[args.audio]:02x}\n"
+    if args.audio == "sb16":
+        settings += "USEMPU98=false\noptsb16p=d2\noptsb16i=5\noptsb16d=3\noptsb16A=false\n"
     # Start at x4 so the test verifies that the preset actually changes it.
     (base / "np2a.ini").write_text(settings + "clk_base=2457600\nclk_mult=4\n")
     cmd = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
            "--base-dir", base, "--hdd", disk, "--rs-windows2000", "--frames", str(args.frames)]
     frame = args.rsinfo_fd or args.rsinfo
+    if args.fast_until:
+        cmd += ["--fast-until", str(args.fast_until)]
     if args.rsinfo_fd:
         image = probe_floppy(path)
         cmd += ["--floppy", image, "--floppy-at", str(frame)]
@@ -86,6 +92,8 @@ def playback(args, binary, path):
         cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
     env.update(NP2A_RS_ENGINE="auto", NP2A_RS_STATS="1", NP2A_RS_SMP="auto")
+    if args.trace_pacing:
+        env["NP2A_TRACE_PACING"] = "1"
     samples = []
     with (path / "log").open("wb") as log:
         with subprocess.Popen(cmd, cwd=path, env=env, stdout=log, stderr=log) as proc:
@@ -121,7 +129,7 @@ def playback(args, binary, path):
     hw = r["rsWindows2000"]
     require(hw["multiplier"] == 32 and hw["ioMask"] == 0xff00 and hw["memoryMB"] == 64 and hw["ide"]
             and hw["pci"] == args.pci and hw["cirrus"] == (args.display == "xe10")
-            and hw["npdisp"] == (args.display == "npdisp") and hw["soundBoard"] == (96 if args.audio == "wss" else 4),
+            and hw["npdisp"] == (args.display == "npdisp") and hw["soundBoard"] == AUDIO[args.audio],
             "Unexpected Windows 2000 preset")
     require(r["audio"]["muted"] and r["renderer"]["uploads"] and r["intervals"], "No playback measurements")
     rows = r["intervals"]
@@ -129,13 +137,34 @@ def playback(args, binary, path):
           f"process CPU {r['processCPUSeconds']:.3f} s")
     print(f"Mac overlap peak {rs['peak']}, parallel user batches "
           f"{rs['userParallel']}/{rs['userBatches']} eligible")
+    if args.fast_until:
+        fast = r["fastForward"]
+        paced = r["elapsedSeconds"] - fast["seconds"]
+        require(fast["frames"] == args.fast_until and 0 < fast["seconds"] and paced > 0,
+                "Missing fast forward boundary")
+        require(fast["skippedAudioFrames"] > 0, "Fast forward left the playback queue enabled")
+        print(f"Silent fast forward: {fast['frames']} frames in {fast['seconds']:.3f} s, "
+              f"process CPU {fast['processCPUSeconds']:.3f} s, "
+              f"{fast['skippedAudioFrames']} audio frames intentionally skipped, "
+              f"{fast['underruns']} underruns, {fast['droppedFrames']} frames dropped")
+        print(f"Normal speed: {(args.frames - fast['frames']) / paced:.3f} fps, "
+              f"{r['audio']['underruns'] - fast['underruns']} underruns, "
+              f"{r['audio']['droppedFrames'] - fast['droppedFrames']} frames dropped")
     last = [s for s in samples if s[0] >= samples[-1][0] - 60]
     if len(last) > 1:
         elapsed = last[-1][0] - last[0][0]
         print(f"Last {elapsed:.1f} s: {100 * (last[-1][1] - last[0][1]) / elapsed:.2f}% of one Mac core")
     print(f"Muted playback: {r['audio']['underruns']} underruns, {r['audio']['droppedFrames']} frames dropped")
+    if args.trace_pacing:
+        # Only expose numeric diagnostics from the private run.
+        samples = re.findall(rb"^NP2A_PACING ((?:[0-9]+ ){6}[0-9]+)$", (path / "log").read_bytes(), re.M)
+        require(bool(samples), "No frame timings found in app output")
+        for line in dict.fromkeys(samples):
+            index, late, run, publish, queued, target, count = map(int, line.split())
+            print(f"Frame {index} late {late/1e6:.2f} ms, core {run/1e6:.2f} ms, "
+                  f"publish {publish/1e6:.2f} ms, audio {queued}/{target}, underruns {count}")
     for row in rows:
-        if row["audioUnderruns"] or row["audioDroppedFrames"]:
+        if row["endFrame"] > args.fast_until and (row["audioUnderruns"] or row["audioDroppedFrames"]):
             print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
                   "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"])
     if args.rsinfo_fd:
@@ -154,9 +183,12 @@ def main():
     p.add_argument("--app", type=Path, default=ROOT / "out/NP2A-RS.app")
     p.add_argument("--hdi", type=Path, required=True)
     p.add_argument("--frames", type=int, default=18000)
+    p.add_argument("--trace-pacing", action="store_true", help="report maximum frame costs and underrun timings")
+    p.add_argument("--fast-until", type=int, default=0, metavar="FRAME",
+                   help="end silent fast forward at this frame, then measure normal playback separately")
     p.add_argument("--timeout", type=int, default=720)
     p.add_argument("--display", choices=("native", "xe10", "npdisp"), default="native")
-    p.add_argument("--audio", choices=("86", "wss"), default="86")
+    p.add_argument("--audio", choices=tuple(AUDIO), default="86")
     p.add_argument("--pci", action="store_true", help="only for Windows installed with PCI")
     probe = p.add_mutually_exclusive_group()
     probe.add_argument("--rsinfo-fd", type=int, metavar="FRAME", help="build and insert a test FD at FRAME, run A:\\RSINFO.EXE")
@@ -170,6 +202,8 @@ def main():
     frame = args.rsinfo_fd if args.rsinfo_fd is not None else args.rsinfo
     if frame is not None and not 1 <= frame <= args.frames - 1500:
         p.error("allow at least 1500 frames after launching RSINFO")
+    if not 0 <= args.fast_until <= min(args.frames - 1000, frame if frame else args.frames):
+        p.error("end fast forward before the probe and allow at least 1000 normal frames")
     app = args.app.resolve()
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())

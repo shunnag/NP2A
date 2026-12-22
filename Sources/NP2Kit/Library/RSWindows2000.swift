@@ -24,7 +24,7 @@ extension MachineSettings {
 /// machine, change the host backend, mount images or trigger a reset.
 public struct RSWindows2000: Sendable {
     public enum Audio: Hashable, Sendable {
-        case keep, mateX, pc9801_86
+        case keep, mateX, pc9801_86, soundBlaster16
     }
 
     public let original: MachineSettings
@@ -62,6 +62,16 @@ public struct RSWindows2000: Sendable {
             || !original[bool: "IDE_BIOS"] || !original[bool: "AIDEBIOS"]
     }
 
+    /// The PC-98 WDM driver's default is IRQ 5 (INT1). Never disable a
+    /// user's MIDI board or silently move it to a different interrupt.
+    public var midiUsesINT1: Bool {
+        func usesINT1(_ enabled: String, _ switches: String) -> Bool {
+            original[bool: enabled] &&
+                MPUSwitches(UInt8(clamping: original[number: switches])).interrupt == .int1
+        }
+        return usesINT1("USEMPU98", "optMPU98") || usesINT1("USE_SMPU", "opt_SMPU")
+    }
+
     /// Only an explicit board choice changes the devices used by Windows.
     /// The Xe10 option names a specific model supported by the inbox driver.
     public func configuration(prepareIDE: Bool, display: RSWindowAccelerator? = nil,
@@ -82,6 +92,13 @@ public struct RSWindows2000: Sendable {
         case .pc9801_86:
             next.soundBoardID = 0x04
             next = next.restoringDefaults(of: BoardSection.pc9801_86.keys)
+        case .soundBlaster16:
+            if !midiUsesINT1 && CoreCatalog(.pc9821).hasFeature(.soundBlaster16) {
+                next.soundBoardID = 0x41
+                next[number: "optsb16p"] = 0xd2
+                next[number: "optsb16i"] = 5
+                next[number: "optsb16d"] = 3
+            }
         }
         guard prepareIDE && canPrepareIDE else { return next }
         var switches = next[bytes: "DIPswtch"]

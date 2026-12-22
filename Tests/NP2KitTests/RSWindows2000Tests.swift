@@ -159,4 +159,33 @@ struct RSWindows2000Tests {
         #expect(inbox[number: "opt86BRD"] == 0x40)
         #expect(inbox[bool: "USE98PCI"] && inbox.ideTypes == current.ideTypes)
     }
+
+    @Test
+    func sb16DefaultsAndMidiInterrupt() throws {
+        guard CoreCatalog(.pc9821).hasFeature(.rs),
+              CoreCatalog(.pc9821).hasFeature(.soundBlaster16) else { return }
+        var current = MachineSettings(kind: .pc9821)
+        current.soundBoardID = 4
+        current[number: "optsb16p"] = 0xda
+        current[number: "optsb16d"] = 0
+        current[number: "optsb16i"] = 10
+        current[bool: "USEMPU98"] = true
+        current[number: "optMPU98"] = 0x82
+        current[bool: "USE_SMPU"] = false
+        let plan = try #require(RSWindows2000(current))
+        #expect(!plan.midiUsesINT1)
+        let sb = plan.configuration(prepareIDE: false, audio: .soundBlaster16)
+        #expect(sb.soundBoardID == 0x41 && sb[number: "optsb16p"] == 0xd2)
+        #expect(sb[number: "optsb16d"] == 3 && sb[number: "optsb16i"] == 5)
+        #expect(sb[bool: "USEMPU98"] && sb[number: "optMPU98"] == 0x82)
+        #expect(plan.configuration(prepareIDE: false)[number: "optsb16p"] == 0xda)
+        for (enabled, switches) in [("USEMPU98", "optMPU98"), ("USE_SMPU", "opt_SMPU")] {
+            current[bool: "USEMPU98"] = false
+            current[bool: enabled] = true
+            current[number: switches] = 0x81
+            let conflict = try #require(RSWindows2000(current))
+            #expect(conflict.midiUsesINT1)
+            #expect(conflict.configuration(prepareIDE: false, audio: .soundBlaster16) == conflict.settings)
+        }
+    }
 }
