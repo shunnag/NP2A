@@ -537,15 +537,44 @@ static int statflag_checkpath(STFLAGH sfh, const OEMCHAR *dvname) {
 
 // ---- common
 
+#if defined(SUPPORT_PC9821) && defined(SUPPORT_PCI)
+/* Bind handlers from the local build after loading, never from the image. */
+static void pci_clear_callbacks(PCIDEV image) {
+  UINT i;
+  for (i = 0; i < PCI_DEVICES_MAX; i++) {
+    image->devices[i].regwfn = NULL;
+  }
+}
+#endif
+
 static int flagsave_common(STFLAGH sfh, const SFENTRY *tbl) {
 
+#if defined(SUPPORT_PC9821) && defined(SUPPORT_PCI)
+  if (tbl->arg1 == &pcidev && tbl->arg2 == sizeof(pcidev)) {
+    int ret;
+    PCIDEV image = (PCIDEV)_MALLOC(sizeof(pcidev), "PCI state");
+    if (!image) return STATFLAG_FAILURE;
+    memcpy(image, &pcidev, sizeof(pcidev));
+    pci_clear_callbacks(image);
+    ret = statflag_write(sfh, image, sizeof(pcidev));
+    _MFREE(image);
+    return ret;
+  }
+#endif
   return (statflag_write(sfh, tbl->arg1, tbl->arg2));
 }
 
 static int flagload_common(STFLAGH sfh, const SFENTRY *tbl) {
 
+  int ret;
   memset(tbl->arg1, 0, tbl->arg2);
-  return (statflag_read(sfh, tbl->arg1, MIN(tbl->arg2, sfh->hdr.size)));
+  ret = statflag_read(sfh, tbl->arg1, MIN(tbl->arg2, sfh->hdr.size));
+#if defined(SUPPORT_PC9821) && defined(SUPPORT_PCI)
+  if (tbl->arg1 == &pcidev && tbl->arg2 == sizeof(pcidev)) {
+    pci_clear_callbacks(&pcidev);
+  }
+#endif
+  return ret;
 }
 
 // ---- memory

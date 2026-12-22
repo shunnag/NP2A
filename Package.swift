@@ -346,6 +346,7 @@ let patchedSources: Set<String> = [
     "vram/makegrex.c",
     "vram/makegrph.c",
     "vram/sdraw.c",
+    "wab/cirrus_vga.c",
 ]
 // END NP2A-PATCHED-SOURCES
 
