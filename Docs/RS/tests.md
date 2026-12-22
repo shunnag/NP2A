@@ -175,7 +175,7 @@ Scripts/test-rs-release --all-cores --stress 12800 --freedos "$media/fd98_2hd.im
 
 [ビルド16の検証](build16.md)ではOS起動を含めて342件を照合します。RSの有効・無効でそれぞれPC-9821は19群、80286は11群、V30は9群の入力を1群あたり12,800件ずつ検査します。
 
-[ビルド12との比較](https://github.com/shunnag/NP2A/blob/bead74580d422f4d469c1bd963d5b2a4aeac1fe5/Docs/RS/tests.md#公開版と直接比較する)で差が出たWAIT、タイマー、TSSのI/Oマップはすでに本流で修正されています。ビルド15との比較で過去の差を許容する処理はありません。
+[ビルド12との比較](https://github.com/shunnag/NP2A/blob/bead74580d422f4d469c1bd963d5b2a4aeac1fe5/Docs/RS/tests.md#公開版と直接比較する)で差が出たWAIT、タイマー、TSSのI/Oマップはすでに本流で修正されています。ビルド16との比較でも、過去に差が出た項目を含めて全件の一致を求めています。
 
 ## モード切り替えとページングの診断
 
