@@ -6,6 +6,8 @@
 
 [速度比較](#公開版15とrsの速度比較) · [互換性](#互換性の検証) · [CPU数とOS](#cpu数とos) · [再現手順](#手元で確認する)
 
+このページの本数と測定結果は、ビルド15への統合を記録した `24c95e1` の時点のものです。その後、[Windows 2000を2 CPUで使うための改善](windows2000-desktop.md)で [0108〜0119](../../Patches/NP2kai/README.md) を追加しました。追加後は `Scripts/patch-upstream --check` で117本・79ファイルを照合しています。[同じ基点からの比較](windows2000-performance.md#macアプリの負荷)と[本流に移す範囲](port.md)も参照してください。
+
 ## 公開版と共有するもの
 
 - NP2kai `5939e0c`、NeiroKit 0.29.0、ymfm-fix `7c4ea3a` は公開版と同じです。NP2kaiに順番に適用する80本も変更せず、RSに必要な25本を追加しました。`Scripts/patch-upstream --check` で105本の適用結果とリポジトリの74ファイルを照合しました。
