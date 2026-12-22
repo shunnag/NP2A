@@ -128,14 +128,19 @@ def halted(ram, stats, n):
 
 
 def idle(ram, stats, n):
-    require(struct.unpack_from("<5I", ram, 0x26000) == (SUCCESS, 0x1ff80, n, n, n),
+    # Each timer toggles bit 4 of the shared indirect target once.
+    target = 0x1ff80 ^ ((n & 1) << 4)
+    require(struct.unpack_from("<5I", ram, 0x26000) == (SUCCESS, target, n, n, n),
             "idle path missed a timer or shared update")
     stamps = struct.unpack_from("<8I", ram, 0x26100)
     require(stamps[0] and all(b > a for a, b in zip(stamps[:n-1], stamps[1:n])) and
             not any(stamps[n:]), "missing or out-of-order wakeup")
     enabled = stats["jit"] and os.environ.get("NP2A_RS_IDLE") != "0" and \
         os.environ.get("NP2A_RS_SMP") != "serial"
-    require(bool(stats.get("idle_ap", 0)) == bool(enabled), "unexpected idle dispatch")
+    key = "idle_ap" if n > 1 else "idle_periods"
+    require(bool(stats.get(key, 0)) == bool(enabled), "unexpected idle dispatch")
+    if n == 1:
+        require(not (stats["slices"] or stats.get("idle_ap")), "one CPU dispatched an AP")
 
 
 def idle_pair(exe, temp, modes, frames, multiplier, *, integer):
@@ -428,20 +433,24 @@ def suite(temp, exe, args):
             idle_pair(exe, temp, modes, frames, args.multiplier, integer=integer)
     for case, flags, validate in (("smp", [], smp), ("paging", ["-DMP_PAGES"], pages),
                                   ("mp-irq", ["-DMP_IRQ"], irq), ("mp-trace", ["-DMP_TRACE"], debug_steps),
-                                  ("mp-halt", ["-DMP_HALT"], halted), ("mp-idle", ["-DMP_IDLE"], idle),
+                                  ("mp-halt", ["-DMP_HALT"], halted),
+                                  ("up-idle", ["-DMP_IDLE", "-DMP_SINGLE_APIC"], idle),
+                                  ("mp-idle", ["-DMP_IDLE"], idle),
                                   ("spin", ["-DMP_SPIN"], spin),
                                   ("waits", ["-DMP_WAIT"], waits), ("cas", ["-DMP_CAS"], cas)):
         disk = temp / (case + ".hdm")
         disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
-        for n in counts:
+        single_apic = "-DMP_SINGLE_APIC" in flags
+        for n in ([1] if single_apic else counts):
             reference = None
             for mode in modes:
-                trace, ram, stats = boot(exe, temp, mode, n, disk, frames, args.multiplier)
+                trace, ram, stats = boot(exe, temp, mode, n, disk, frames, args.multiplier, apic=single_apic)
                 validate(ram, stats, n)
                 if validate is idle and stats["jit"]:
                     oracle, memory, counters = boot(exe, temp, mode, n, disk, frames, args.multiplier,
-                                                     scheduler="serial")
-                    require(not counters.get("idle_ap") and (trace, ram) == (oracle, memory) and
+                                                     scheduler="serial", apic=single_apic)
+                    require(not (counters.get("idle_ap") or counters.get("idle_bsp")) and
+                            (trace, ram) == (oracle, memory) and
                             all(stats[key] == counters[key] for key in ("ipis", "starts", "slices")),
                             f"{mode} {n} CPUs: changed idle clock, IRQ delivery or architectural state")
                 if reference is None:

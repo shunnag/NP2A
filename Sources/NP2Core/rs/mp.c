@@ -415,9 +415,12 @@ static inline int32_t idle_period(const I386STAT *cpu, unsigned id, int32_t ahea
                                   int32_t window, bool learn)
 {
     const CPU_REGS *r = &cpu->cpu_regs;
+    // ia32a20enable flushes the running CPU's TLB. Only a second CPU
+    // needs restore() to invalidate borrowed translations after an A20
+    // change. A one-CPU MPS board never switches contexts.
     if (r->prev_eip.d + 1 != r->eip.d || !(r->eflags.d & I_FLAG) || ahead < 0 || ahead >= window ||
         !idle_enabled || !rs_runtime.jit || rs_boost.shift || !rs_modern() ||
-        CPU_ADRSMASK != UINT32_MAX || previous_mask != CPU_ADRSMASK || dmac.working ||
+        CPU_ADRSMASK != UINT32_MAX || (rs_mp_count > 1 && previous_mask != CPU_ADRSMASK) || dmac.working ||
         bus.cpu[id].state != RS_ONLINE || rs_lapic_pending(&bus.cpu[id], true)) return 0;
     IdleCheck *proof = &checks[id];
     uint32_t pci = 0;
@@ -574,7 +577,7 @@ void rs_mp_limit(void)
     grouped = false;
     pair.limit = CPU_BASECLOCK;
     pair.initial = pair.bsp_period = pair.extra_bsp = 0;
-    if (rs_mp_count > 1 && CPU_REMCLOCK > 0 && CPU_REMCLOCK <= CPU_BASECLOCK &&
+    if (CPU_REMCLOCK > 0 && CPU_REMCLOCK <= CPU_BASECLOCK &&
         CPU_PREV_EIP + 1 == CPU_EIP && !rs_mp_pic()) {
         int32_t ahead = CPU_BASECLOCK - CPU_REMCLOCK;
         int32_t budget = CPU_BASECLOCK > QUANTUM ? QUANTUM : CPU_BASECLOCK;
