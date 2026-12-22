@@ -397,10 +397,11 @@ if __name__ == "__main__":
         check_workload("xe10", "3001a4a", "22db731", 3000)
         check_workload("nd2-final", "22db731", "be1cd29", 3000, label_prefix="NPDISP")
         # The 18,000-frame idle runs have the same guest input through
-        # three revisions. Match their guest state across both series.
+        # four revisions. Match their guest state across all three series.
         replay = {}
         check_workload("xe10-long", "3001a4a", "22db731", 18000, rounds=4, replay=replay)
         check_workload("xe10-final", "3001a4a", "be1cd29", 18000, rounds=2, replay=replay)
+        check_workload("xe10-jit", "3001a4a", "fbeba4e", 18000, rounds=2, replay=replay)
         print("72 boots / 216 pairs plus 12 boots / 36 additional pairs: guest counters and five tables verified")
         print("5 Mac app boots: CPU time, idle load, frame rates and audio counters verified")
         print("12 desktop boots / 312 intervals: trial order, durations and two tables verified")
@@ -410,6 +411,6 @@ if __name__ == "__main__":
         print("6 boots / 90 intervals: CPU masks, AP slices, IPIs, FIR guest time and medians verified")
         print("8 boots / 224 intervals: integer and Xe10 results, control workloads and time ratios verified")
         print("4 NPDISP boots / 112 intervals: GDI, idle time and guest counters verified")
-        print("24 boots / 672 intervals: long idle and Xe10 replays match across all three CPU revisions")
+        print("32 boots / 896 intervals: long idle and Xe10 replays match across all four CPU revisions")
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
