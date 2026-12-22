@@ -89,6 +89,9 @@ void rs_stop(void)
         if (rs_apic_active)
             fprintf(stderr, "RS MP count=%u online=%u starts=%llu slices=%llu ipis=%llu\n",
                     rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
+        if (s.idle_periods || s.idle_bsp || s.idle_ap)
+            fprintf(stderr, "RS idle_periods=%llu idle_clocks=%llu idle_bsp=%llu idle_ap=%llu\n",
+                    s.idle_periods, s.idle_clocks, s.idle_bsp, s.idle_ap);
         if (s.barriers || s.delays)
             fprintf(stderr, "RS barriers=%llu delays=%llu\n", s.barriers, s.delays);
         if (s.checked_runs || s.fp_retries)

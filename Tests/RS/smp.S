@@ -173,6 +173,8 @@ common:
 #include "smp-trace.inc"
 #elif defined(MP_HALT)
 #include "smp-halt.inc"
+#elif defined(MP_IDLE)
+#include "smp-idle.inc"
 #elif defined(MP_CAS)
 #include "smp-cas.inc"
 #elif defined(MP_WAIT)

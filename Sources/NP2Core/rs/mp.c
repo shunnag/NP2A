@@ -12,10 +12,13 @@
 #include "runtime.h"
 #include "bits.h"
 #include "boost.h"
+#include "idle.h"
+#include <nevent.h>
 #include <statsave.h>
 #include <i386c/ia32/interface.h>
 #include <pccore.h>
 #include <stdio.h>
+#include <stdlib.h>
 #if defined(SUPPORT_GAMEPORT)
 #include <limits.h>
 extern int gameport_tsccounter;
@@ -45,6 +48,28 @@ static RSFabric bus;
 static Processor slot[RS_CPUS];
 static uint32_t previous_mask;
 static uint64_t elapsed;
+static bool idle_enabled;
+
+// The read set is checked against the selected CPU's current TLB on
+// every reuse. No host pointer, TLB validity bit or speculative write
+// survives a call. Register bytes include segment caches and the
+// previous instruction, up to but excluding the untouched FPU state.
+enum { IDLE_STATE = offsetof(I386STAT, cpu_inst_default) + sizeof(CPU_INST) };
+typedef struct {
+    uint32_t linear;
+    uint16_t index, size;
+    int access;
+} IdleRead;
+typedef struct {
+    int32_t ticks, pending;
+    uint32_t pci;
+    unsigned count, size;
+    uint8_t input[IDLE_STATE], bytes[512];
+    IdleRead reads[24];
+} IdleCheck;
+static IdleCheck checks[RS_CPUS];
+static bool grouped;
+
 
 static uint64_t clock_now(void)
 {
@@ -93,6 +118,8 @@ void rs_mp_shutdown_reset(void)
     rs_workers_stop();
     rs_boost_reset();
     rs_mp_id = 0;
+    memset(checks, 0, sizeof(checks));
+    grouped = false;
     rs_fabric_init(&bus, rs_mp_count);
     memset(rs_backedge, 0, sizeof(rs_backedge));
     memset(slot, 0, sizeof(slot));
@@ -103,6 +130,9 @@ void rs_mp_shutdown_reset(void)
 
 void rs_mp_reset(void)
 {
+    const char *idle = getenv("NP2A_RS_IDLE");
+    const char *schedule = getenv("NP2A_RS_SMP");
+    idle_enabled = (!idle || strcmp(idle, "0")) && (!schedule || strcmp(schedule, "serial"));
     rs_mp_slices = rs_mp_ipis = rs_mp_starts = 0;
     rs_mp_id = 0;
     rs_mp_count = 1;
@@ -289,8 +319,159 @@ static bool batch(void)
     return true;
 }
 
+extern uint8_t * MEMCALL cpu_rs_mp_page(unsigned, uint32_t, int, int);
+typedef struct { const CPU_STAT *state; unsigned id; } IdleCPU;
+
+static const uint8_t *idle_page(const void *context, unsigned seg, uint32_t at,
+                                unsigned size, bool store)
+{
+    const IdleCPU *p = context;
+    const descriptor_t *s = &p->state->sreg[seg];
+    uint32_t a = s->u.seg.segbase + at;
+    if (!SEG_IS_VALID(s) || !SEG_IS_PRESENT(s) || SEG_IS_SYSTEM(s) ||
+        at > s->u.seg.limit || size - 1 > s->u.seg.limit - at ||
+        (a & CPU_PAGE_MASK) + size > CPU_PAGE_SIZE) return NULL;
+    if (seg != RS_CS && (SEG_IS_CODE(s) || SEG_IS_EXPANDDOWN_DATA(s) ||
+                         (store && !SEG_IS_WRITABLE_DATA(s)))) return NULL;
+    int access = seg == RS_CS ? CPU_PAGE_READ_CODE : store ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA;
+    const uint8_t *ptr = cpu_rs_mp_page(p->id, a, access, p->state->page_wp);
+    if (!ptr) return NULL;
+    IdleCheck *proof = &checks[p->id];
+    if (proof->size + size > sizeof(proof->bytes)) return NULL;
+    // Consecutive decodes usually borrow overlapping 15-byte windows.
+    // Merge them only within the same direct page and access class.
+    if (proof->count && seg == RS_CS) {
+        IdleRead *prev = &proof->reads[proof->count - 1];
+        uint32_t offset = a - prev->linear;
+        if (prev->access == access && offset <= prev->size &&
+            (prev->linear ^ a) < CPU_PAGE_SIZE) {
+            if (offset + size > prev->size) {
+                memcpy(proof->bytes + prev->index + offset, ptr, size);
+                prev->size = (uint16_t)(offset + size);
+                proof->size = prev->index + prev->size;
+            }
+            return ptr;
+        }
+    }
+    if (proof->count == sizeof(proof->reads) / sizeof(proof->reads[0])) return NULL;
+    proof->reads[proof->count++] = (IdleRead){a, (uint16_t)proof->size, (uint16_t)size, access};
+    memcpy(proof->bytes + proof->size, ptr, size);
+    proof->size += size;
+    return ptr;
+}
+
+static bool matches(const IdleCheck *proof, unsigned id, const I386STAT *cpu)
+{
+    if (memcmp(proof->input, cpu, IDLE_STATE)) return false;
+    for (unsigned j = 0; j < proof->count; ++j) {
+        const IdleRead *r = &proof->reads[j];
+        const uint8_t *ptr = cpu_rs_mp_page(id, r->linear, r->access, cpu->cpu_stat.page_wp);
+        if (!ptr || memcmp(proof->bytes + r->index, ptr, r->size)) return false;
+    }
+    return true;
+}
+
+// Learning requires a normal retirement at exactly the predicted
+// boundary. A failed probe never creates a skip, even on its first hit.
+static void learn_idle(const I386STAT *cpu, unsigned id, int32_t ahead, int32_t budget, uint32_t pci)
+{
+    const CPU_REGS *r = &cpu->cpu_regs;
+    const CPU_STAT *s = &cpu->cpu_stat;
+    const descriptor_t *cs = &s->sreg[RS_CS];
+    IdleCheck *proof = &checks[id];
+    proof->ticks = proof->pending = 0;
+    if ((r->eflags.d & (T_FLAG | RF_FLAG)) || !s->protected_mode || !s->paging ||
+        s->vm86 || s->user_mode || !s->ss_32 || !cpu->cpu_inst_default.op_32 ||
+        !cpu->cpu_inst_default.as_32 || !SEG_IS_CODE(cs) || cs->rpl ||
+        cs->u.seg.segbase || cs->u.seg.limit != UINT32_MAX || s->trap || s->bp ||
+        s->bp_ev || s->nerror || s->resetreq || s->hlt || s->backout_sp) return;
+    uint32_t pc = r->eip.d;
+    if ((pc & CPU_PAGE_MASK) < 2) return;
+    const uint8_t *prefix = cpu_rs_mp_page(id, pc - 2, CPU_PAGE_READ_CODE, s->page_wp);
+    if (!prefix || prefix[0] != 0xfb || prefix[1] != 0x90) return;
+    IdleCPU context = { s, id };
+    RSIdleView v = { .pc = pc, .flags = {r->eflags.d & 255, s->ovflag}, .pci_entry = pci,
+                     .context = &context, .borrow = idle_page };
+    memcpy(v.reg, r->reg, sizeof(v.reg));
+    proof->count = proof->size = 0;
+    int32_t ticks = (int32_t)rs_idle_period(&v);
+    if (!ticks || ticks > budget) return;
+    memcpy(proof->input, cpu, IDLE_STATE);
+    proof->pci = pci;
+    proof->ticks = ticks;
+    proof->pending = ahead + ticks;
+}
+
+static inline int32_t idle_period(const I386STAT *cpu, unsigned id, int32_t ahead,
+                                  int32_t window, bool learn)
+{
+    const CPU_REGS *r = &cpu->cpu_regs;
+    if (r->prev_eip.d + 1 != r->eip.d || !(r->eflags.d & I_FLAG) || ahead < 0 || ahead >= window ||
+        !idle_enabled || !rs_runtime.jit || rs_boost.shift || !rs_modern() ||
+        CPU_ADRSMASK != UINT32_MAX || previous_mask != CPU_ADRSMASK || dmac.working ||
+        bus.cpu[id].state != RS_ONLINE || rs_lapic_pending(&bus.cpu[id], true)) return 0;
+    IdleCheck *proof = &checks[id];
+    uint32_t pci = 0;
+#if defined(SUPPORT_PCI)
+    pci = pcidev.bios32entrypoint;
+#endif
+    if (proof->ticks && !proof->pending && proof->pci == pci && matches(proof, id, cpu))
+        return proof->ticks <= window - ahead ? proof->ticks : 0;
+    if (learn) learn_idle(cpu, id, ahead, window - ahead, pci);
+    return 0;
+}
+
+static inline void retire_idle(unsigned id, int32_t used)
+{
+    IdleCheck *p = &checks[id];
+    if (p->pending) {
+        if (p->pending != used || CPU_REMCLOCK || memcmp(p->input, &CPU_STATSAVE, IDLE_STATE))
+            p->ticks = 0;
+        p->pending = 0;
+    }
+}
+
+// One proven BSP period ends at its STI shadow, as in IRQCHECKTERM.
+// If every AP has the same period and no debt, all of the following
+// complete windows are identical. Include neither a partial period
+// nor any time beyond the earliest board or local timer event.
+static void advance_idle(int32_t ahead, int32_t ticks)
+{
+    int32_t limit = CPU_BASECLOCK;
+    CPU_BASECLOCK = ahead + ticks;
+    CPU_REMCLOCK = 0;
+    rs_runtime.idle_bsp++;
+    if (g_nevent.waitevents || pccore.multiple != pccore.maxmultiple || limit - ahead < ticks * 2)
+        return;
+    for (unsigned i = 0; i < rs_mp_count; ++i) {
+        uint64_t next = rs_local_deadline(&bus.cpu[i]);
+        if (next < (unsigned)limit) limit = (int32_t)next;
+        if (limit - ahead < ticks * 2) return;
+        if (i && (slot[i].ahead ||
+            idle_period(&slot[i].state, i, 0, ticks, false) != ticks)) return;
+    }
+    unsigned periods = (unsigned)((limit - ahead) / ticks);
+    CPU_BASECLOCK = (int32_t)periods * ticks;
+    CPU_REMCLOCK = -ahead;
+    rs_mp_slices += (uint64_t)periods * (rs_mp_count - 1);
+    rs_runtime.idle_periods += periods;
+    rs_runtime.idle_clocks += CPU_BASECLOCK;
+    grouped = true;
+}
+
 void rs_mp_limit(void)
 {
+    grouped = false;
+    if (rs_mp_count > 1 && CPU_REMCLOCK > 0 && CPU_REMCLOCK <= CPU_BASECLOCK &&
+        CPU_PREV_EIP + 1 == CPU_EIP && !rs_mp_pic()) {
+        int32_t ahead = CPU_BASECLOCK - CPU_REMCLOCK;
+        int32_t budget = CPU_BASECLOCK > QUANTUM ? QUANTUM : CPU_BASECLOCK;
+        int32_t ticks = idle_period(&CPU_STATSAVE, 0, ahead, budget, true);
+        if (ticks) {
+            advance_idle(ahead, ticks);
+            return;
+        }
+    }
     // A uniprocessor OS need not pay for empty time slices on parked APs.
     if (CPU_BASECLOCK <= QUANTUM) return;
     if (CPU_BASECLOCK >= 4 * QUANTUM && batch()) return;
@@ -338,6 +519,7 @@ static void restore(unsigned i)
 static void start(unsigned i)
 {
     RSLocal *c = &bus.cpu[i];
+    checks[i].ticks = checks[i].pending = 0;
     uint32_t mask = CPU_ADRSMASK;
 #if defined(USE_TSC)
     uint64_t stamp = CPU_MSR_TSC;
@@ -362,17 +544,27 @@ void rs_mp_advance(void)
 {
     int32_t window = CPU_BASECLOCK;
     if (window <= 0) return;
-    int32_t done[RS_CPUS] = {0};
-    bool saved = false;
-    for (unsigned i = 1; i < rs_mp_count; ++i) {
+    int32_t done[RS_CPUS] = {CPU_BASECLOCK - CPU_REMCLOCK};
+    retire_idle(0, done[0]);
+    bool saved = false, advanced = false;
+    for (unsigned i = 1; !grouped && i < rs_mp_count; ++i) {
         RSLocal *c = &bus.cpu[i];
         if (c->state == RS_WAIT_SIPI) continue;
         if (c->state == RS_ONLINE && !runnable(i)) {
             done[i] = slot[i].ahead;
             continue;
         }
+        advanced = true;
+        int32_t ticks = idle_period(&slot[i].state, i, slot[i].ahead, CPU_BASECLOCK, true);
+        if (ticks) {
+            // Recheck after the preceding CPU. It may have changed the
+            // data, code, mapping, reset state or sent an IPI.
+            done[i] = CPU_BASECLOCK = slot[i].ahead + ticks;
+            rs_mp_slices++;
+            rs_runtime.idle_ap++;
+            continue;
+        }
         if (!saved) {
-            done[0] = CPU_BASECLOCK - CPU_REMCLOCK;
             save(0);
             saved = true;
         }
@@ -392,14 +584,15 @@ void rs_mp_advance(void)
         // If a device or IRQCHECKTERM shortened this event, time already
         // spent by its other CPUs is debited on their next dispatch.
         done[i] = CPU_BASECLOCK - CPU_REMCLOCK;
+        retire_idle(i, done[i]);
         if (CPU_RESETREQ) {
             c->state = RS_WAIT_SIPI;
             CPU_RESETREQ = 0;
         }
         save(i);
     }
-    if (saved) {
-        restore(0);
+    if (saved) restore(0);
+    if (advanced) {
         CPU_REMCLOCK = CPU_BASECLOCK - done[0];
         for (unsigned i = 1; i < rs_mp_count; ++i)
             slot[i].ahead = done[i] > CPU_BASECLOCK ? done[i] - CPU_BASECLOCK : 0;
@@ -492,6 +685,8 @@ bool rs_mp_load(STFLAGH file, unsigned size, bool restore_state)
         crc != checksum(&image) || !valid_package(&image)) return false;
     if (restore_state) {
         if (!rs_modern() || rs_mp_id) return false;
+        memset(checks, 0, sizeof(checks));
+        grouped = false;
         bus = image.fabric;
         rs_mp_count = bus.count;
         rs_apic_active = true;

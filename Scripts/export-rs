@@ -23,7 +23,7 @@ PARTS = {
     "isa": ("isa.h decode.c integer.h arith386.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
     "apic": ("apic.c apic.h model.h mptable.c workers.c workers.h", "apic workers", ""),
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
-            "trace.c trace.h packed.c shadow.c rs_page.h", "translate regions simd", "packed.c media-vectors.inc shuffle-vectors.inc"),
+            "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd", "idle.c packed.c media-vectors.inc shuffle-vectors.inc"),
 }
 CHOICES = (*PARTS, "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}

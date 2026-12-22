@@ -127,6 +127,17 @@ def halted(ram, stats, n):
             "missing wakeup or unexpected AP lifecycle")
 
 
+def idle(ram, stats, n):
+    require(struct.unpack_from("<5I", ram, 0x26000) == (SUCCESS, 0x1ff80, n, n, n),
+            "idle path missed a timer or shared update")
+    stamps = struct.unpack_from("<8I", ram, 0x26100)
+    require(stamps[0] and all(b > a for a, b in zip(stamps[:n-1], stamps[1:n])) and
+            not any(stamps[n:]), "missing or out-of-order wakeup")
+    enabled = stats["jit"] and os.environ.get("NP2A_RS_IDLE") != "0" and \
+        os.environ.get("NP2A_RS_SMP") != "serial"
+    require(bool(stats.get("idle_ap", 0)) == bool(enabled), "unexpected idle dispatch")
+
+
 def irq(ram, stats, n):
     mask = (1 << n) - 1
     require(struct.unpack_from("<9I", ram, 0x26000) ==
@@ -359,7 +370,8 @@ def suite(temp, exe, args):
         return
     for case, flags, validate in (("smp", [], smp), ("paging", ["-DMP_PAGES"], pages),
                                   ("mp-irq", ["-DMP_IRQ"], irq), ("mp-trace", ["-DMP_TRACE"], debug_steps),
-                                  ("mp-halt", ["-DMP_HALT"], halted), ("spin", ["-DMP_SPIN"], spin),
+                                  ("mp-halt", ["-DMP_HALT"], halted), ("mp-idle", ["-DMP_IDLE"], idle),
+                                  ("spin", ["-DMP_SPIN"], spin),
                                   ("waits", ["-DMP_WAIT"], waits), ("cas", ["-DMP_CAS"], cas)):
         disk = temp / (case + ".hdm")
         disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
@@ -368,6 +380,12 @@ def suite(temp, exe, args):
             for mode in modes:
                 trace, ram, stats = boot(exe, temp, mode, n, disk, frames, args.multiplier)
                 validate(ram, stats, n)
+                if validate is idle and stats["jit"]:
+                    oracle, memory, counters = boot(exe, temp, mode, n, disk, frames, args.multiplier,
+                                                     scheduler="serial")
+                    require(not counters.get("idle_ap") and (trace, ram) == (oracle, memory) and
+                            all(stats[key] == counters[key] for key in ("ipis", "starts", "slices")),
+                            f"{mode} {n} CPUs: changed idle clock, IRQ delivery or architectural state")
                 if reference is None:
                     reference = trace
                 require(reference == trace, f"{mode} {n} CPUs: trace differs from {modes[0]}")
