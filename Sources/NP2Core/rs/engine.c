@@ -444,7 +444,7 @@ static RSShadow execute_block(bool step)
         CPU_EIPMASK = rs_sequential_mask(rs_defaults());
         CPU_STATSAVE.cpu_inst = CPU_STATSAVE.cpu_inst_default;
         uint32_t phys = laddr2paddr(CS_BASE + pc, CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE);
-        code = cpu_rs_page(CS_BASE + pc, CPU_PAGE_READ_CODE);
+        RS_INLINE_CODE_PAGE code = cpu_rs_page(CS_BASE + pc, CPU_PAGE_READ_CODE);
         if (!code) {
             rs_runtime.boundary++;
             return rs_boundary(step, cpu_memoryread_codefetch(phys));

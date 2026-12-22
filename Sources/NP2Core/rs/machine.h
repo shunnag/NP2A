@@ -19,6 +19,18 @@ _Static_assert(sizeof(CPU_STATSAVE.cpu_regs.reg) == 8 * sizeof(uint32_t), "unexp
 _Static_assert(RS_CF == C_FLAG && RS_AF == A_FLAG && RS_SF == S_FLAG &&
                RS_ZF == Z_FLAG && RS_PF == P_FLAG, "unexpected flags ABI");
 
+// Let full LTO specialize the two instruction-fetch lookups for
+// CPU_PAGE_READ_CODE. Inlining the page helper at every data access
+// also expands the scalar engine. Keep those decisions with Clang.
+#if defined(__clang__) && defined(__aarch64__) && defined(__has_c_attribute)
+#if __has_c_attribute(clang::always_inline)
+#define RS_INLINE_CODE_PAGE [[clang::always_inline]]
+#endif
+#endif
+#ifndef RS_INLINE_CODE_PAGE
+#define RS_INLINE_CODE_PAGE
+#endif
+
 extern uint8_t * MEMCALL cpu_rep_page(uint32_t linear, int write);
 extern uint8_t * MEMCALL cpu_rs_page(uint32_t linear, int access);
 extern int MEMCALL cpu_rs_pixels(uint32_t from, uint32_t to, unsigned bytes, uint32_t *last);

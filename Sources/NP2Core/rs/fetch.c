@@ -34,7 +34,7 @@ static inline const uint8_t *window(uint32_t a)
         if (!codefetch_cache.host_page ||
             (a & ~CPU_PAGE_MASK) != codefetch_cache.lpage ||
             codefetch_cache.ucrw != (CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE))
-            return cpu_rs_page(a, CPU_PAGE_READ_CODE);
+            RS_INLINE_CODE_PAGE return cpu_rs_page(a, CPU_PAGE_READ_CODE);
         return codefetch_cache.host_page + (a & CPU_PAGE_MASK);
     }
     // A 32-bit loader or DOS extender can run directly from unpaged
@@ -43,6 +43,11 @@ static inline const uint8_t *window(uint32_t a)
     return rs_low_code(a);
 }
 
+// Specialize the hot block-entry and chained-branch callers under LTO.
+// Keep the same live page, segment and byte checks for every fetch.
+#if defined(__clang__) && defined(__aarch64__)
+__attribute__((always_inline))
+#endif
 const uint8_t *rs_fetch_window(uint32_t pc, unsigned *size)
 {
     uint32_t a = CS_BASE + pc;
