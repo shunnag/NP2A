@@ -80,12 +80,16 @@ def test_build(tree, label):
         require(included and all(b"-rs-" not in s for s in included), "RS hook in upstream export")
     verify("Scripts/gen-core-api", "--check")
     verify("Scripts/check-settings-map")
-    for mode in ("0", "1"):
+    if label == "devices":
+        verify("Scripts/port-contract", "--check", "i286")
+        verify("Scripts/check-menu-map")
+        verify("Scripts/test-core-devices")
+    for mode in (("0",) if label == "devices" else ("0", "1")):
         print(f"  {label} NP2A_RS={mode}", flush=True)
         env = dict(NP2A_RS=mode, NP2A_FMGEN="0")
         args = ["--scratch-path", ".build/test" + mode, "-c", "release"]
         verify("swift", "test", *args, **env)
-        if label == "settings":
+        if label in ("devices", "settings"):
             # Build, never launch an app with the stable bundle ID.
             # Keep a fresh derived directory for each manifest.
             verify("Scripts/build-mac", **env)
@@ -149,7 +153,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--combinations", action="store_true",
                         help="replay every nonempty subset of the standalone modules")
-    parser.add_argument("--build", action="append", choices=(*X["PARTS"], "modules", "core", "settings", "all"),
+    parser.add_argument("--build", action="append", choices=(*X["PARTS"], "modules", "devices", "core", "settings", "all"),
                         help="also run tests or compile selected exports in fresh archives")
     args = parser.parse_args()
     check_guide((ROOT / "Docs/RS/port.md").read_text(encoding="utf-8"))
@@ -170,8 +174,18 @@ def main():
                                 p in (".gitmodules", "Scripts/release-mac", "App/Updates.plist", "Scripts/build-mac") or
                                 p.endswith(("Info.plist", ".entitlements")) and p.startswith("App/")
                                 for p in paths), label + " changed app identity, release or signing")
-                if label != "settings":
+                if label not in ("settings", "devices"):
                     require(not any(p.startswith("App/") for p in paths), label + " changed UI")
+            device_patches = {"Patches/NP2kai/0108-device-state.patch", "Patches/NP2kai/0109-absolute-mouse.patch",
+                              "Patches/NP2kai/0110-cirrus-scanout.patch"}
+            if label in ("devices", "core", "settings"):
+                require(device_patches <= paths and "Scripts/test-core-devices" in paths, "Missing device changes")
+            if label == "devices":
+                require(not any(p.startswith(("Sources/NP2Core/rs/", "Tests/RS/", "Scripts/test-rs-"))
+                                or "-rs-" in p for p in paths), "RS code in stable devices export")
+                require(not re.search(rb"^\+[^+].*(NP2A[-_]RS|\brs_[a-z]|rsBackend)", patch, re.M),
+                        "RS-specific references in stable devices export")
+                require(b"+NP2A_API void np2a_mouse_position" in patch, "Missing mouse API")
             if label in ("core", "settings"):
                 require({"Scripts/report-rs", "Scripts/lib/rs-report.html", "Scripts/check-licenses"} <= paths,
                         label + " lost the measurement or licence checks")
@@ -182,7 +196,7 @@ def main():
                         label + " should move the help page together with machine settings")
                 require(b'+let withRS = Context.environment["NP2A_RS"] == "1"' in patch and
                         b'path: "NP2A-RS"' not in patch, label + " changed defaults")
-                require(all("-rs-" in p for p in paths if p.endswith(".patch")),
+                require(all("-rs-" in p for p in paths - device_patches if p.endswith(".patch")),
                         label + " rewrote a released NP2kai patch")
             print(f"{label:12} {len(paths):3} paths, {len(patch):7} bytes, replay OK", flush=True)
             if label == "full":

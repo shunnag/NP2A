@@ -25,10 +25,16 @@ PARTS = {
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd", "idle.c packed.c media-vectors.inc shuffle-vectors.inc"),
 }
-CHOICES = (*PARTS, "core", "settings", "full")
+CHOICES = (*PARTS, "devices", "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}
 TARGETS["modules"] = set(PARTS)
 LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
+CONTRACTS = {"Docs/port-contract.txt", "Docs/port-contract-i286.txt"}
+# These changes are also useful on the shipping CPU. Replay only the
+# reviewed device commits, even when later RS work edits the same files.
+DEVICES = ("f030ee3630e1bcba8467e2d9bfcd2cadb9e711ba",  # saved device state
+           "0b3a9dd8cca157f4dcbb42935ca7d01836d3f374",  # seamless mouse
+           "b3ccb608eeb2c0e603dbc408290ef22972c3ba05")  # Cirrus
 
 
 def require(ok, reason):
@@ -76,6 +82,41 @@ def export(parts, work):
         if names:
             git("restore", "--staged", "--source=" + tip, "--", *sorted(names))
 
+    def devices():
+        # Main has neither the three RS entry points at the end of the
+        # table nor the RS-specific patch 0107. Append the device entries
+        # to the stable table in the same order, preserving every old slot.
+        anchors = {
+            "Sources/NP2CoreAPI/include/NP2A.h": b"NP2A_API const char *np2a_neirokit_version(void);\n\n",
+            "Sources/NP2CoreAPI/include/NP2ACoreAPI.h": b"\tconst char *(*_Nonnull neirokit_version)(void);\n",
+            "Sources/NP2Core/port/np2a_entry.c": b"\t\t.neirokit_version = np2a_neirokit_version,\n",
+            "Patches/NP2kai/README.md": b"| [0106]",
+        }
+        entries = {path: b"" for path in anchors}
+        for commit in DEVICES:
+            git("merge-base", "--is-ancestor", commit, tip)
+            before = commit + "^"
+            names = set(git("diff", "--name-only", before, commit).decode().splitlines())
+            for path in names & anchors.keys():
+                lines = git("diff", "-U0", before, commit, "--", path).splitlines(keepends=True)
+                require(not any(s.startswith(b"-") and not s.startswith(b"--- ") for s in lines),
+                        f"Review the stable insertion in {path}")
+                entries[path] += b"".join(s[1:] for s in lines if s.startswith(b"+") and not s.startswith(b"+++ "))
+            files = names - anchors.keys() - CONTRACTS
+            if files:
+                patch = git("diff", "--binary", "--full-index", "--no-ext-diff", before, commit, "--", *sorted(files))
+                git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=patch)
+        for path, anchor in anchors.items():
+            value = read(path, BASE)
+            if path.endswith("README.md"):
+                anchor, = (line for line in value.splitlines(keepends=True) if line.startswith(anchor))
+            require(entries[path], "Missing device additions to " + path)
+            stage(path, replace(value, anchor, anchor + entries[path]))
+        take(CONTRACTS)
+
+    if parts & {"devices", "settings"} and "full" not in parts:
+        devices()
+
     if "full" in parts:
         git("read-tree", tip)
     elif parts & {"core", "settings"}:
@@ -83,13 +124,14 @@ def export(parts, work):
             "Sources/", "Tests/", "Patches/NP2kai/", "Scripts/test-rs-", "Scripts/benchmark-rs"
         ))}
         paths.update(("Scripts/benchmark-core", "Scripts/benchmark-sound", "Scripts/test-core-vectors",
+                      "Scripts/test-core-devices", *CONTRACTS,
                       "Scripts/export-core-patch", "Scripts/check-rs-win2000-samples",
                       "Scripts/report-rs-fpu", "Scripts/lib/rs-fpu-report.html",
                       "Scripts/report-rs", "Scripts/lib/rs-report.html",
                       "Scripts/check-licenses", "Scripts/check-settings-map", "Docs/settings-map.tsv"))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app",
                                  "Scripts/test-rs-app-display", "Tests/RS/Display/pixels.c"))
-        if "settings" not in parts:
+        if not parts & {"settings", "devices"}:
             # Avoid adding an unused GUI preference to the headless
             # library. The stable app exhaustively switches on these keys.
             paths.difference_update(("Sources/NP2Kit/Library/AppPreferences.swift",
@@ -122,6 +164,17 @@ def export(parts, work):
             # Machine owns these keys for storage and Reset Defaults even
             # when the picker itself is omitted from the app export.
             value = read(path)
+            if "devices" not in parts:
+                # The core-only export has the input API but deliberately
+                # leaves the stable app's controls and defaults untouched.
+                key = "Sources/NP2Kit/Library/SettingsCatalog.swift"
+                stage(key, replace(read(key), b".clickToCapture, .seamlessMouse,", b".clickToCapture,"))
+
+                def mouse_row(data):
+                    row, = (line for line in data.splitlines(True) if b"\tMOUSE_NC\t" in line)
+                    return row
+
+                value = replace(value, mouse_row(value), mouse_row(read(path, BASE)))
             for key in ("rs_cpus", "rs_apic"):
                 row = f"\t{key}\tpane:Machine\t".encode()
                 value = replace(value, row, row + b"Optional settings UI. ")
@@ -175,6 +228,7 @@ def bundle(folder):
         "すべてを適用する場合は full.patch だけを使用します。\n"
         "複数の変更を選ぶ場合は Scripts/export-rs の --component を繰り返します。\n\n"
         "研究モジュールの一式      modules.patch\n  " + "  ".join(PARTS) + "\n"
+        "本流向けの周辺機器と入力  devices.patch\n"
         "CPUを選択できるパッケージ  core.patch\n"
         "CPUとMac版の設定画面      settings.patch\n"
         "実験版のツリー全体        full.patch\n\n"
