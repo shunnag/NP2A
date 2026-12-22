@@ -13,13 +13,25 @@ static inline RSBlock *rs_slot(uint32_t key)
     return &rs_blocks[(key ^ (key >> 12)) & (RS_ENTRIES - 1)];
 }
 
+// Two fixed-size comparisons let Clang inline the frequent medium-sized
+// blocks and regions. Overlap is safe. Neither end may cross a page or
+// read a byte outside the span already validated by the caller.
+static inline bool rs_same_span(const uint8_t *a, const uint8_t *b, unsigned n)
+{
+    if (n >= 16 && n <= 32)
+        return !memcmp(a, b, 16) && !memcmp(a + n - 16, b + n - 16, 16);
+    if (n > 32 && n <= 64)
+        return !memcmp(a, b, 32) && !memcmp(a + n - 32, b + n - 32, 32);
+    return !memcmp(a, b, n);
+}
+
 // Byte identity must be checked after every intervening guest store,
 // including stores from a previous block in the same dispatch. Unaligned
 // loads use memcpy and never read even one byte beyond the validated span.
 static inline bool rs_same(const RSBlock *b, const uint8_t *p)
 {
     unsigned n = b->size;
-    if (n > 16) return memcmp(p, b->original, n) == 0;
+    if (n > 16) return rs_same_span(p, b->original, n);
     if (n >= 8) {
         uint64_t a, x, y, z;
         memcpy(&a, p, 8);

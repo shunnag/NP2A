@@ -131,7 +131,7 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
     if (g->path == RS_REAL && g->low - CS_BASE == 0x10000u - g->span && rs_checked())
         return NULL;
     x->code = code - (b->tag - g->low);
-    if (memcmp(x->code, e->bytes, g->span)) {
+    if (!rs_same_span(x->code, e->bytes, g->span)) {
         b->plan.visits = 0;
         return NULL;
     }

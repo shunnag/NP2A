@@ -26,16 +26,35 @@ static void identity(void)
             uint8_t *code = allocation + offset;
             memcpy(code, block.original, n);
             assert(rs_same(&block, code));
+            assert(rs_same_span(code, block.original, n));
             for (unsigned i = 0; i < n; ++i) {
                 code[i] ^= 1u << (i & 7);
                 assert(!rs_same(&block, code));
+                assert(!rs_same_span(code, block.original, n));
                 code[i] = block.original[i];
                 ++checked;
             }
             free(allocation);
         }
     }
-    printf("Code identity: %u single-byte changes, all lengths and alignments OK\n", checked);
+    // Regions may cover more than one block. Include the fallback
+    // through the maximum even if RS_MAX_BYTES changes in the future.
+    uint8_t original[RS_REGION_BYTES];
+    memset(original, 0xa5, sizeof(original));
+    for (unsigned n = RS_MAX_BYTES + 1; n <= RS_REGION_BYTES; ++n) {
+        uint8_t *code = malloc(n);
+        assert(code);
+        memcpy(code, original, n);
+        assert(rs_same_span(code, original, n));
+        for (unsigned i = 0; i < n; ++i) {
+            code[i] ^= 1u << (i & 7);
+            assert(!rs_same_span(code, original, n));
+            code[i] = original[i];
+            ++checked;
+        }
+        free(code);
+    }
+    printf("Code identity: %u single-byte changes in blocks and regions OK\n", checked);
 }
 
 static void collisions(void)
