@@ -29,9 +29,11 @@ BEFORE_PACKED = "3001a4acd62be3f87831678f62fb9a3ead478505"
 BEFORE_PIXELS = "54f8db6d3f2ab91a023d611c3639b7582d5ca78b"
 BEFORE_PIXEL_PAIR = "e43e5794f18dd9123292da13572ee943326d4a6c"
 BEFORE_IDLE_COMPARE = "22db731240518d8a1aabd162d409f137ba0026b8"
+AFTER_IDLE_COMPARE = "be1cd29836aa10dbcc6e1ae68c1e00441c51a2d0"
 PIXEL_REVISIONS = (BEFORE_PACKED, BEFORE_PIXELS, BEFORE_PIXEL_PAIR)
+SCHEDULER_REVISIONS = (BEFORE_PAIR, BEFORE_INTEGER, *PIXEL_REVISIONS, BEFORE_IDLE_COMPARE, AFTER_IDLE_COMPARE)
 CANDIDATES = {rev[:7]: rev for rev in (AFTER_FLAGS, BEFORE_MEMORY, BEFORE_ORDER, AFTER_ORDER,
-                                       BEFORE_PAIR, BEFORE_INTEGER, *PIXEL_REVISIONS, BEFORE_IDLE_COMPARE)}
+                                       *SCHEDULER_REVISIONS)}
 CASES = tuple(name for name in B["CASES"] if name.startswith("x87") and name not in B["CHECK_ONLY"]) + ("xmm-float",)
 CONTROLS = ("pm-alu", "pm-data", "mixed", "mmx", "sse2")
 
@@ -54,7 +56,7 @@ def previous_project(tmp, revision=PREVIOUS):
     manifest = B["prepare_project"](tree, False, rs=True)
     (tree / cpu).rename(tmp / "unused")
     subprocess.run(["/usr/bin/tar", "-xf", "-"], cwd=tree, input=archive, check=True)
-    if revision in (BEFORE_PAIR, BEFORE_INTEGER, *PIXEL_REVISIONS, BEFORE_IDLE_COMPARE):
+    if revision in SCHEDULER_REVISIONS:
         # Already has all the device interfaces. Include its scheduler
         # unchanged so the Windows replay can measure both new paths.
         return tree, manifest
