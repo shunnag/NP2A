@@ -16,6 +16,7 @@
 #if defined(NP2A_RS)
 #include <rs_mp.h>
 #include <rs_display.h>
+#include <rs_storage.h>
 #endif
 #include <pccore.h>
 #include <io/iocore.h>
@@ -1395,6 +1396,8 @@ void pccore_reset(void) {
 #if defined(NP2A_RS)
   rs_mp_reset();
   rs_nd2_reset();
+  rs_stor_reset();
+  rs_stor_bind();
 #endif
 
   CS_BASE = 0xf0000;

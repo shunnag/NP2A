@@ -7,6 +7,7 @@
 extern int nd2_board(void);
 extern int nd2_map_test(void);
 extern int nd2_draw_test(int phase);
+extern int storage_test(int phase);
 
 int main(int argc, char **argv)
 {
@@ -19,7 +20,28 @@ int main(int argc, char **argv)
     REQUIRE(api->initialize(&config) == NP2A_OK);
     api->set_save_on_terminate(false);
     api->run_frame();
-    if (!strcmp(argv[2], "other")) {
+    if (!strncmp(argv[2], "storage", 7)) {
+        REQUIRE(argc >= 5);
+        REQUIRE(storage_test(-1));
+        REQUIRE(api->setting_set("USENP2ST", "true") == NP2A_OK);
+        api->reset();
+        REQUIRE(storage_test(-1));
+        REQUIRE(api->hdd_set(NP2A_HDD_SCSI0, argv[4]) == NP2A_OK);
+        api->reset();
+        if (!strcmp(argv[2], "storage")) {
+            REQUIRE(storage_test(0));
+            REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        } else {
+            for (int i = 5; i < argc; ++i)
+                REQUIRE(api->state_load(argv[i]) == NP2A_ERROR_FAILED);
+            REQUIRE(api->setting_set("USENP2ST", "false") == NP2A_OK);
+            REQUIRE(api->state_load(argv[3]) == NP2A_OK);
+            REQUIRE(storage_test(1));
+            api->reset();
+            REQUIRE(storage_test(-1));
+            REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED);
+        }
+    } else if (!strcmp(argv[2], "other")) {
         REQUIRE(!nd2_board());
         REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED);
     } else {
@@ -59,6 +81,7 @@ int main(int argc, char **argv)
     api->set_save_on_terminate(false);
     char value[16];
     REQUIRE(api->setting_get("rs_nd2", value, sizeof(value)) != NP2A_OK);
+    REQUIRE(api->setting_get("USENP2ST", value, sizeof(value)) != NP2A_OK);
     api->terminate();
     return 0;
 }

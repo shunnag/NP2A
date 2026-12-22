@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test NPDISP's RS-only MMIO, page walker and state preflight without guest media.
+"""Test RS display and SCSI, the shared page walker and state preflight without guest media.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 from pathlib import Path
@@ -18,6 +18,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     manifest = bench["prepare_project"](project, False, rs=True)
     with (project / "Sources/NP2Core/rs/display.c").open("ab") as out:
         out.write(b"\n" + (tests / "map.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/storage.c").open("ab") as out:
+        out.write(b"\n" + (tests / "storage.inc").read_bytes())
     shutil.copytree(tests, project / "Bench", ignore=shutil.ignore_patterns("*.inc"))
     exe = bench["compile_bench"](project, manifest)
     state = base / "display.s0"
@@ -57,3 +59,28 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     run("other", board="false")
     run("other", cirrus="true")
     print(f"NPDISP: page tables, MMIO, framebuffer, reset, state round trip, {len(bad)} invalid states, 2 incompatible boards OK")
+
+    disk = base / "data.hdi"
+    with disk.open("xb") as image:
+        image.write(struct.pack("<8I", 0, 0, 4096, 1048576, 512, 32, 8, 8))
+        image.truncate(4096 + 1048576)
+    state = base / "storage.s0"
+    run("storage", disk)
+    data = state.read_bytes()
+    pos = 48
+    while data[pos:pos+10] != b"RS-STOR\0\0\0":
+        size, = struct.unpack_from("<I", data, pos + 12)
+        pos += 16 + ((size + 15) & ~15)
+    size, = struct.unpack_from("<I", data, pos + 12)
+    assert size == 16
+    end = pos + 16 + size
+    bad = []
+    invalid("missing", data[:pos] + data[end:])
+    invalid("duplicate", data[:end] + data[pos:])
+    invalid("truncated", data[:end - 1])
+    for name, offset in (("version", 10), ("length", 12), ("address", 16),
+                         ("armed", 20), ("written", 24), ("checksum", 28)):
+        i = pos + offset
+        invalid(name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+    run("storage-restore", disk, *bad)
+    print(f"npstor: SCSI ports, CHS, I/O, BUSY, DMA bounds, reset, state round trip, {len(bad)} invalid states OK")
