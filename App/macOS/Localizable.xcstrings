@@ -121,6 +121,16 @@
         }
       }
     },
+    "Fast forward until a key or click" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キー入力かクリックまで早送り"
+          }
+        }
+      }
+    },
     "Install and run NPCLIP in Windows. Use the Edit menu to send or receive text. NP2A never syncs the Mac clipboard automatically." : {
       "localizations" : {
         "ja" : {

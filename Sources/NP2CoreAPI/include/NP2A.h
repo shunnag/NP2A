@@ -1162,6 +1162,15 @@ NP2A_API bool np2a_mouse_position_used(void);
  */
 NP2A_API bool np2a_rs_share_folder(const char *folder);
 
+/**
+ * [core thread] During silent fast forward, continue running the chips and
+ * MIDI mixer, but keep their output out of the playback queue. Returns the
+ * cumulative number of stereo frames skipped since initialization.
+ */
+NP2A_API uint64_t np2a_audio_fast_forward(bool enabled);
+/** [audio thread] Changes at each transition, odd while silently advancing. */
+NP2A_API uint32_t np2a_audio_output_epoch(void) NP2A_NONBLOCKING;
+
 #ifdef __cplusplus
 }
 #endif

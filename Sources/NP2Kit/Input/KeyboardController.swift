@@ -28,6 +28,7 @@ public final class KeyboardController {
     @ObservationIgnored private var held: [UInt16: UInt8] = [:]
     @ObservationIgnored private var pressCount: [UInt8: Int] = [:]
     private let sink: Sink
+    @ObservationIgnored var beforePress: (() -> Void)?
 
     /// The default sink sends to the core (any thread is fine for input).
     public init(mapping: KeyMapping, sink: Sink? = nil) {
@@ -109,6 +110,7 @@ public final class KeyboardController {
     /// Sends one key stroke: press and release (Send Key menu). The release
     /// is delayed by the caller-supplied duration so that the guest sees it.
     public func tap(_ code: UInt8, modifiers: [UInt8] = [], holdFor duration: Duration = .milliseconds(80)) async {
+        beforePress?()
         for modifier in modifiers { sink(modifier, true) }
         sink(code, true)
         try? await Task.sleep(for: duration)
@@ -120,6 +122,7 @@ public final class KeyboardController {
         let count = pressCount[code, default: 0]
         pressCount[code] = count + 1
         if count == 0 {
+            beforePress?()
             sink(code, true)
         }
     }

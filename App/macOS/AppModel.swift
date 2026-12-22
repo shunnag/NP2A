@@ -289,13 +289,14 @@ final class AppModel {
         input.wheelAdjustHandler = { [weak self] action, steps in
             self?.adjust(action, steps: steps)
         }
+        input.interactionHandler = { [weak session] in session?.resumeOnInput() }
         // F12 set to No Wait (Settings > Input).
         input.noWaitHandler = { [weak self] change in
             guard let self else { return }
             switch change {
             case .on: speedMode = .noWait
             case .off: speedMode = .normal
-            case .toggle: speedMode = speedMode == .noWait ? .normal : .noWait
+            case .toggle: speedMode = speedMode == .normal ? .noWait : .normal
             }
         }
     }
@@ -2156,6 +2157,7 @@ final class AppModel {
         if let notice { return notice.summary }
         if input.isMouseCaptured { return String(localized: "Mouse captured. Press ⇧⌘M to release.") }
         if session.runState == .paused { return String(localized: "Paused") }
+        if session.speedMode == .untilInput { return String(localized: "Fast forward until a key or click") }
         if session.speedMode == .noWait { return String(localized: "No Wait") }
         if resetPending { return String(localized: "Changes take effect when the machine is reset.") }
         // Else the machine type, which the status bar shows at its end.
@@ -2179,6 +2181,10 @@ final class AppModel {
         }
         if isPaused {
             return StatusMessage(id: "paused", symbol: "pause.circle", title: String(localized: "Paused"))
+        }
+        if session.speedMode == .untilInput {
+            return StatusMessage(id: "untilInput", symbol: "forward.fill",
+                                 title: String(localized: "Fast forward until a key or click"))
         }
         if session.speedMode == .noWait {
             return StatusMessage(id: "noWait", symbol: "hare", title: String(localized: "No Wait"))

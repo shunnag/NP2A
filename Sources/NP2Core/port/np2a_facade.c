@@ -879,6 +879,16 @@ size_t np2a_audio_capacity(void)
 	return np2a_sound_capacity();
 }
 
+uint64_t np2a_audio_fast_forward(bool enabled)
+{
+	return np2a_sound_fast_forward(enabled);
+}
+
+uint32_t np2a_audio_output_epoch(void)
+{
+	return np2a_sound_output_epoch();
+}
+
 /* ---- drives ------------------------------------------------------------- */
 
 static BOOL floppy_pending(REG8 drive)

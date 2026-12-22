@@ -87,7 +87,16 @@ public final class EmulatorSession {
     public private(set) var audioError: (any Error)?
     /// Speed mode of the emulation loop.
     public var speedMode: SpeedMode = .normal {
-        didSet { thread?.setSpeedMode(speedMode) }
+        didSet {
+            audio?.fastForwarding = speedMode == .untilInput
+            thread?.setSpeedMode(speedMode)
+        }
+    }
+
+    /// End a one-shot fast forward before forwarding the event itself.
+    /// The ordinary No Wait setting and the user's mute preference survive.
+    public func resumeOnInput() {
+        if speedMode == .untilInput { speedMode = .normal }
     }
 
     /// Version string of the bundled NP2kai core (both machine types' cores
@@ -181,6 +190,7 @@ public final class EmulatorSession {
         stopAudio(thread: thread)
         guard let options = audioOptions else { return }
         let output = AudioOutput(sampleRate: sampleRate, options: options)
+        output.fastForwarding = speedMode == .untilInput
         do {
             try output.start()
             audio = output
@@ -229,6 +239,7 @@ public final class EmulatorSession {
 
     private func didStop() {
         thread = nil
+        resumeOnInput()
         soundFontCall = nil
         stopAudio(thread: nil)
         audioOptions = nil

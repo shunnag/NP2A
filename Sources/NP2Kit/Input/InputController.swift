@@ -57,6 +57,12 @@ public final class InputController {
     /// the app sets the speed.
     @ObservationIgnored public var noWaitHandler: ((NoWaitChange) -> Void)?
 
+    /// A key destined for the guest or a click inside the display.
+    /// Pointer tracking and focus changes alone leave fast forward active.
+    @ObservationIgnored public var interactionHandler: (() -> Void)? {
+        didSet { keyboard.beforePress = interactionHandler }
+    }
+
     /// Applies a capture change on the platform view; returns success.
     @ObservationIgnored var captureHandler: ((Bool) -> Bool)?
     @ObservationIgnored var trackingChanged: (() -> Void)?

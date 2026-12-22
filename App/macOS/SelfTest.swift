@@ -46,6 +46,8 @@ enum SelfTest {
           --frames N        frames to run in real time (default 400)
           --playback-only   finish after the playback report and screenshot,
                             skipping the subsequent UI and device checks
+          --fast-until N    simulate the first input after N fast frames
+                            (playback only, before any scripted keys)
           --floppy PATH     insert a floppy image (read-only) into drive 1
           --floppy-at FRAME delay --floppy until this frame, before its keys
           --test-floppy     generate and boot a floppy with keyboard echo and
@@ -100,6 +102,7 @@ enum SelfTest {
         var output: URL
         var frames = 400
         var playbackOnly = false
+        var fastUntil: UInt64?
         var floppy: URL?
         var floppyFrame: UInt64?
         var testFloppy = false
@@ -149,6 +152,11 @@ enum SelfTest {
             case "--frames":
                 guard let n = Int(try value(arg)), n > 0 else { throw ParseError.message("--frames needs a positive number") }
                 options.frames = n
+            case "--fast-until":
+                guard let n = UInt64(try value(arg)), n > 0 else {
+                    throw ParseError.message("--fast-until needs a positive frame number")
+                }
+                options.fastUntil = n
             case "--floppy":
                 options.floppy = URL(fileURLWithPath: try value(arg))
             case "--floppy-at":
@@ -233,6 +241,12 @@ enum SelfTest {
         }
         if let frame = options.floppyFrame, options.floppy == nil || frame >= UInt64(options.frames) {
             throw ParseError.message("--floppy-at requires --floppy and a frame before --frames")
+        }
+        if let frame = options.fastUntil {
+            guard options.playbackOnly, !options.coreBench, options.rateSwitch == nil,
+                  frame < UInt64(options.frames), options.keys.steps.allSatisfy({ $0.frame >= frame }) else {
+                throw ParseError.message("--fast-until requires playback only, before --frames and no earlier keys or rate change")
+            }
         }
         if options.coreBench {
             guard output == "-", options.floppy == nil, !options.testFloppy, options.baseDirectory == nil,
@@ -579,6 +593,7 @@ enum SelfTest {
         let frames = UInt64(options.frames)
         let keySteps = options.keys.steps.filter { $0.frame < frames }
         var stops = Set(keySteps.map(\.frame))
+        if let frame = options.fastUntil { stops.insert(frame) }
         if let frame = options.floppyFrame { stops.insert(frame) }
         if options.shotEvery > 0 {
             stops.formUnion(stride(from: UInt64(options.shotEvery), to: frames, by: options.shotEvery))
@@ -670,6 +685,7 @@ enum SelfTest {
         // Account for all threads (including audio and presentation) only
         // during active playback. Sample at existing stops, never per frame.
         var processCPU: UInt64 = 0
+        if options.fastUntil != nil { session.speedMode = .untilInput }
         var cpuStart = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
         session.resume()
         for stop in stops.sorted() {
@@ -687,6 +703,20 @@ enum SelfTest {
                 break
             }
             let pausedAt = ContinuousClock.now
+            if stop == options.fastUntil {
+                if session.speedMode != .untilInput { failures.append("fast forward stopped early") }
+                session.resumeOnInput()
+                if session.speedMode != .normal { failures.append("fast forward did not end") }
+                let stats = session.audio?.statistics
+                let skipped = try? await session.perform { $0.fastForwardedAudioFrames }
+                report["fastForward"] = [
+                    "frames": stop,
+                    "skippedAudioFrames": skipped ?? 0,
+                    "seconds": seconds(pausedAt - runStart - pausedTime),
+                    "processCPUSeconds": Double(processCPU) / 1e9,
+                    "underruns": stats?.underruns ?? 0, "droppedFrames": stats?.droppedFrames ?? 0
+                ] as [String: Any]
+            }
             if stop == options.floppyFrame { await insertTestFloppy() }
             while stepIndex < keySteps.count, keySteps[stepIndex].frame == stop {
                 let step = keySteps[stepIndex]
@@ -1362,6 +1392,18 @@ enum SelfTest {
             }
             model.settingsEditor.settings = prior
             if !(await model.commitSettings()) { fail("could not restore the shared-folder settings") }
+        }
+
+        // Exercise the real menu binding and the key path together. There
+        // is no persistent change to the volume or the background mute.
+        let beforeMute = model.session.audio?.isMuted
+        model.speedMode = .untilInput
+        model.input.focusLost()
+        if model.speedMode != .untilInput { fail("focus change ended fast forward") }
+        model.input.keyboard.pressCode(PC98Key.shift)
+        model.input.keyboard.releaseCode(PC98Key.shift)
+        if model.speedMode != .normal || model.session.audio?.isMuted != beforeMute {
+            fail("fast forward did not preserve mute or return to normal on a key")
         }
 
         // The toolbar also works when Settings > Input was never opened.

@@ -205,6 +205,9 @@ struct KeyMappingTests {
     @MainActor
     @Test func screenClickRespectsCapturePreference() throws {
         let input = InputController()
+        let playback = EmulatorSession()
+        input.interactionHandler = { playback.resumeOnInput() }
+        playback.speedMode = .untilInput
         let view = EmulatorMTKView(frame: .zero, device: nil)
         view.input = input
         var captures: [Bool] = []
@@ -213,7 +216,10 @@ struct KeyMappingTests {
                                                   timestamp: 0, windowNumber: 0, context: nil,
                                                   eventNumber: 1, clickCount: 1, pressure: 1))
         input.clickToCapture = false
+        view.mouseMoved(with: click)
+        #expect(playback.speedMode == .untilInput)
         view.mouseDown(with: click)
+        #expect(playback.speedMode == .normal)
         #expect(captures.isEmpty && !input.isMouseCaptured && !input.leftButton)
         input.toggleMouseCapture()
         #expect(input.isMouseCaptured)
@@ -221,7 +227,9 @@ struct KeyMappingTests {
         #expect(captures == [true, false])
 
         input.clickToCapture = true
+        playback.speedMode = .untilInput
         view.mouseDown(with: click)
+        #expect(playback.speedMode == .normal)
         #expect(input.isMouseCaptured && !input.leftButton)
         input.focusLost()
         #expect(!input.isMouseCaptured && captures == [true, false, true, false])

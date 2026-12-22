@@ -102,7 +102,13 @@ static size_t pull_silence(size_t frames) NP2A_NONBLOCKING
 	return 0;
 }
 
-static void render(AudioBufferList *abl, AVAudioFrameCount frames, uint32_t *preroll) NP2A_NONBLOCKING
+typedef struct {
+	uint32_t epoch;
+	uint32_t cap;
+	uint32_t preroll;
+} Playback;
+
+static void render(AudioBufferList *abl, AVAudioFrameCount frames, Playback *playback) NP2A_NONBLOCKING
 {
 	/* One load per callback: the whole callback uses one core's table. */
 	const np2a_core_api *api = NP2AActiveCoreGet();
@@ -119,15 +125,29 @@ static void render(AudioBufferList *abl, AVAudioFrameCount frames, uint32_t *pre
 	right = ((abl->mNumberBuffers > 1) && (abl->mBuffers[1].mData != NULL))
 		? (float *)abl->mBuffers[1].mData : NULL;
 
+	/* Fast frames have no playback samples. Re-prime even when a very short
+	   fast forward began and ended between calls. Only the consumer moves
+	   the read cursor beyond any pre-transition samples. */
+	if (api != NULL) {
+		uint32_t epoch = api->audio_output_epoch();
+		if (epoch != playback->epoch) {
+			playback->epoch = epoch;
+			playback->preroll = playback->cap;
+			api->audio_pull(s_scratch, 0);
+		}
+		if (epoch & 1u) {
+			api = NULL;
+		}
+	}
 	/* The first video frame supplies only about 17 ms of audio. Allow
 	   the requested queue to build before playing any of it, so that the
 	   first burst of device callbacks cannot split the startup sound.
 	   Never wait on the producer or delay the tail once playback starts. */
-	if (api != NULL && *preroll != 0) {
+	if (api != NULL && playback->preroll != 0) {
 		uint32_t target = atomic_load_explicit(&s_target_queued, memory_order_relaxed);
 		size_t available = api->audio_available();
-		if (available >= target || available >= *preroll) {
-			*preroll = 0;
+		if (available >= target || available >= playback->preroll) {
+			playback->preroll = 0;
 		} else {
 			/* Retire any pre-reset frames, even in a full queue. */
 			api->audio_pull(s_scratch, 0);
@@ -160,7 +180,7 @@ static void render(AudioBufferList *abl, AVAudioFrameCount frames, uint32_t *pre
 		done += n;
 	}
 	atomic_fetch_add_explicit(&s_rendered, frames, memory_order_relaxed);
-	if (got_total < frames) {
+	if (api != NULL && got_total < frames && api->audio_output_epoch() == playback->epoch) {
 		if (atomic_load_explicit(&s_pulled, memory_order_relaxed) > 0) {
 			atomic_fetch_add_explicit(&s_underruns, 1, memory_order_relaxed);
 		}
@@ -184,13 +204,14 @@ AVAudioSourceNode *NP2AMakeAudioSourceNode(AVAudioFormat *format)
 {
 	/* Per source, touched only by its render thread. Cap startup buffering
 	   at 50 ms even for a custom latency longer than the ring can hold. */
-	__block uint32_t preroll = (uint32_t)(format.sampleRate * 0.05);
+	uint32_t cap = (uint32_t)(format.sampleRate * 0.05);
+	__block Playback playback = { 0, cap, cap };
 	return [[AVAudioSourceNode alloc] initWithFormat:format
 		realtimeSafeRenderBlock:^OSStatus(BOOL *isSilence, const AudioTimeStamp *timestamp,
 						  AVAudioFrameCount frameCount, AudioBufferList *outputData) {
 			(void)isSilence;
 			(void)timestamp;
-			render(outputData, frameCount, &preroll);
+			render(outputData, frameCount, &playback);
 			return noErr;
 		}];
 }

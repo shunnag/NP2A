@@ -229,6 +229,7 @@ final class EmulatorMTKView: MTKView {
 
     override func mouseDown(with event: NSEvent) {
         guard let input else { return }
+        input.interactionHandler?()
         window?.makeFirstResponder(self)
         if !captured && input.clickToCapture {
             input.setMouseCaptured(true)
@@ -244,6 +245,7 @@ final class EmulatorMTKView: MTKView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        input?.interactionHandler?()
         if input?.usesSeamlessMouse == true { window?.makeFirstResponder(self) }
         guard let input, captured || absoluteMove(event) else {
             super.rightMouseDown(with: event)

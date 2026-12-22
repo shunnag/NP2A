@@ -121,6 +121,7 @@ struct AppCommands: Commands {
             Divider()
             Picker("Speed", selection: Binding(get: { model.speedMode }, set: { model.speedMode = $0 })) {
                 Text("Normal").tag(SpeedMode.normal)
+                Text("Fast forward until a key or click").tag(SpeedMode.untilInput)
                 Text("No Wait").tag(SpeedMode.noWait)
             }
             Divider()
