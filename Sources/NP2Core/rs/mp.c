@@ -264,6 +264,8 @@ void rs_mp_write(uint32_t address, uint32_t value)
     }
 }
 
+static bool paired_loop(void);
+
 bool rs_mp_enter(void)
 {
     int vector = rs_lapic_ack(&bus, rs_mp_id, CPU_isEI != 0);
@@ -275,6 +277,7 @@ bool rs_mp_enter(void)
         CPU_HALT();
         return false;
     }
+    if (rs_mp_count == 2 && CPU_STAT_USER_MODE && paired_loop()) return false;
     return true;
 }
 
@@ -472,10 +475,9 @@ static struct {
     int32_t limit, initial, bsp_period, extra_bsp;
 } pair;
 
-// An x87 loop may write one fixed RAM operand. Check the physical
-// mapping against the peer's code, reads and call/return stack slot,
-// including aliases in separate address spaces.
-static bool idle_disjoint(unsigned id, const uint8_t *store, unsigned width)
+// Check each physical store against the peer's code, reads and
+// call/return stack slot, including aliases in separate address spaces.
+bool rs_mp_idle_disjoint(unsigned id, const uint8_t *store, unsigned width)
 {
     const IdleCheck *proof = checks + id;
     for (unsigned i = 0; i < proof->count; ++i) {
@@ -486,12 +488,10 @@ static bool idle_disjoint(unsigned id, const uint8_t *store, unsigned width)
     return true;
 }
 
-// Extend only a fixed-cost, masked user-mode loop at the start of its
-// dispatch. No instruction in it can change mappings, signal the peer,
-// observe time, or access the bus. The caller must finish the reported
-// iterations and charge their full cost without returning to the decoder.
-uint32_t rs_mp_x87_span(uint32_t cost, uint32_t taken, uint32_t last,
-                        const uint8_t *store, unsigned width)
+// A single user-mode worker may borrow whole periods of an idle peer.
+// The first dispatch is already budgeted. Both local timers and the
+// board constrain how much *additional* time is available.
+static int32_t pair_window(unsigned *room)
 {
     unsigned id = rs_mp_id;
     if (rs_mp_count != 2 || !rs_apic_active || grouped || pair.limit < 2 * QUANTUM ||
@@ -511,30 +511,62 @@ uint32_t rs_mp_x87_span(uint32_t cost, uint32_t taken, uint32_t last,
         if (next < (unsigned)limit) limit = (int32_t)next;
     }
     int32_t ticks = idle_period(&slot[peer].state, peer, 0, base, false);
-    // Even a whole iteration must fit one period. An overrun of a
-    // single instruction cannot suppress the next AP dispatch.
-    if (ticks < (int32_t)cost || (id && ticks != base) || limit - base < ticks ||
-        (store && !idle_disjoint(peer, store, width))) return 0;
-    RSIdleSpan span = rs_idle_span(CPU_REMCLOCK, ticks, limit - base, cost, taken, last);
-    if (!span.runs) return 0;
+    if (!ticks || (id && ticks != base) || limit - base < ticks) return 0;
+    *room = (unsigned)(limit - base);
+    return ticks;
+}
 
+static void extend_pair(int32_t ticks, unsigned periods)
+{
     // An idle AP shortens the first full quantum to 'ticks'. Carry
     // that debit unchanged; all later periods add 'ticks' to both clocks.
     // With an idle BSP the first period was already charged by advance_idle.
-    int32_t extra = (int32_t)span.periods * ticks;
-    if (id) {
+    int32_t extra = (int32_t)periods * ticks;
+    if (rs_mp_id) {
         pair.extra_bsp = extra;
-        rs_runtime.idle_bsp += span.periods;
-        rs_mp_slices += span.periods;
+        rs_runtime.idle_bsp += periods;
+        rs_mp_slices += periods;
     } else {
         grouped = true;
-        rs_runtime.idle_ap += span.periods + 1;
-        rs_mp_slices += span.periods + 1;
+        rs_runtime.idle_ap += periods + 1;
+        rs_mp_slices += periods + 1;
     }
-    rs_runtime.idle_x87[id] += span.periods;
-    CPU_REMCLOCK += extra + ticks - base;
+    CPU_REMCLOCK += extra + ticks - CPU_BASECLOCK;
     CPU_BASECLOCK = extra + ticks;
+}
+
+// The x87 caller must finish the reported iterations and charge their
+// full cost without returning to the decoder.
+uint32_t rs_mp_x87_span(uint32_t cost, uint32_t taken, uint32_t last,
+                        const uint8_t *store, unsigned width)
+{
+    unsigned room;
+    int32_t ticks = pair_window(&room);
+    if (!ticks || (unsigned)ticks < cost ||
+        (store && !rs_mp_idle_disjoint(1 - rs_mp_id, store, width))) return 0;
+    RSIdleSpan span = rs_idle_span(CPU_REMCLOCK, ticks, room, cost, taken, last);
+    if (!span.runs) return 0;
+    extend_pair(ticks, span.periods);
+    rs_runtime.idle_x87[rs_mp_id] += span.periods;
     return span.runs;
+}
+
+// After interrupt delivery and before the first instruction. A stale
+// loop hint or a partial attempt must leave the original slice intact.
+static bool paired_loop(void)
+{
+    unsigned id = rs_mp_id, room;
+    const RSBlock *b = rs_backedge[id];
+    if (!b || CPU_EIP - b->tag >= b->plan.size || !b->plan.loop ||
+        !checks[1 - id].ticks || rs_runtime.mode != RS_AUTO) return false;
+    int32_t ticks = pair_window(&room), spent;
+    if (!ticks) return false;
+    unsigned periods = rs_idle_job(id, (unsigned)ticks, room, &spent);
+    if (!periods) return false;
+    extend_pair(ticks, periods);
+    CPU_REMCLOCK -= spent;
+    rs_runtime.idle_jit[id] += periods;
+    return true;
 }
 
 void rs_mp_limit(void)

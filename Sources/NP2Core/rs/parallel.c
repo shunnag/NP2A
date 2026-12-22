@@ -10,6 +10,7 @@
 #include <mach/mach_time.h>
 #endif
 #include "parallel.h"
+#include "rs_mp.h"
 #include "simd.h"
 #include "workers.h"
 #include "cache.h"
@@ -347,7 +348,8 @@ static void inputs(Job *j)
 #if defined(__clang__)
 __attribute__((no_sanitize("function")))
 #endif
-static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, int32_t budget)
+static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, int32_t budget,
+                    bool exact)
 {
     const CPU_STAT *c = &s->cpu_stat;
     if (cpu >= RS_CPUS || !b || b->padding || budget < RS_QUANTUM || !c->protected_mode || c->vm86 ||
@@ -393,7 +395,7 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
         memcpy(f->vectors, s->fpu_stat.xmm_reg, sizeof(f->vectors));
     }
     if (!windows(j, s)) return false;
-    j->repair = p->conditional && !p->bank && !rs_boost.shift;
+    j->repair = (exact || p->conditional) && !p->bank && !rs_boost.shift;
     if (off && j->repair) {
         if (!rs_trace_edge(b, &j->chain, &j->edge, true) || f->budget < p->minimum) return false;
         j->edge.last = NULL;
@@ -537,6 +539,58 @@ static void commit(const Job *j, I386STAT *s, bool parallel)
     rs_runtime.simd_runs += !!p->bank;
 }
 
+// A loop may straddle the idle peer's interrupt boundaries. A single
+// instruction must never overrun an entire period, otherwise an AP
+// dispatch could disappear. Conditional laps can have different costs.
+// Only the actual execution on private registers and RAM is binding.
+unsigned rs_idle_job(unsigned id, unsigned ticks, unsigned room, int32_t *spent)
+{
+    const RSBlock *b = rs_backedge[id];
+    const RSPlan *p = &b->plan;
+    if (p->path || p->cursor || p->escape || p->video || p->locked || p->bank ||
+        (p->nmem && !p->stationary) || !p->count || p->count > b->count) return 0;
+    const RSOp *end = b->op + p->count - 1;
+    RSRepeat hint = rs_repeat(end, p->count, p->prefix + rs_branch_cost(end));
+    if (!hint.period) return 0;
+    uint32_t reg = CPU_STATSAVE.cpu_regs.reg[hint.reg].d;
+    uint32_t left = hint.down ? reg : hint.limit - reg;
+    if (left < 4) return 0;
+    uint64_t cap = (uint64_t)(left - 1) * hint.period;
+    unsigned first = (unsigned)CPU_REMCLOCK;
+    if (cap <= first) return 0;
+    if (cap - first < room) room = (unsigned)(cap - first);
+    unsigned periods = room / ticks;
+    if (periods < 3) return 0;
+    for (unsigned i = 0; i < p->count; ++i) {
+        const RSOp *o = b->op + i;
+        if (o->cycles > ticks || (o->kind >= RS_JMP && rs_branch_cost(o) > ticks)) return 0;
+    }
+
+    int32_t budget = (int32_t)(first + periods * ticks);
+    Job j;
+    if (!prepare(&j, id, &CPU_STATSAVE, b, budget, true) || !independent(&j, 1)) return 0;
+    for (unsigned i = 0; i < j.nmem; ++i) {
+        const Access *a = j.data + i;
+        if (a->store && ((a->linear & CPU_PAGE_MASK) == 0x457 ||
+                         !rs_mp_idle_disjoint(1 - id, a->host, a->width))) return 0;
+    }
+    j.measure = false;
+    run_job(&j, 0);
+    const RSFrame *f = &j.chain.frame;
+    if (!f->iterations || f->taken != RS_TAKEN) return 0;
+    // Unlike a two-worker batch there is no serial tail. Retire every
+    // remaining instruction up to the deadline on the same private data.
+    if (f->budget > 0) {
+        if (j.edge.last || f->budget >= p->minimum) return 0;
+        j.edge.flags = rs_trace_flags(b, f, j.edge.flags);
+        if (!rs_trace_edge(b, &j.chain, &j.edge, false)) return 0;
+    }
+    if (f->budget > 0 || f->budget <= -(int32_t)ticks) return 0;
+    *spent = budget - f->budget;
+    commit(&j, &CPU_STATSAVE, false);
+    return periods;
+}
+
 // Several processes may run the same short loop at different
 // positions. Estimate its last complete iteration before making any
 // copies. This is a scheduling hint only. No count, address, branch,
@@ -607,7 +661,7 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
         const RSParticipant *p = active + i;
         if (p->ahead < 0 || p->ahead >= window) return 0;
         work[i] = ((window - p->ahead) << shift) - (shift ? rs_boost.fraction[p->id] : 0);
-        if (!prepare(&jobs[i], p->id, p->cpu, rs_backedge[p->id], work[i]) ||
+        if (!prepare(&jobs[i], p->id, p->cpu, rs_backedge[p->id], work[i], false) ||
             generation != rs_host_generation()) return 0;
     }
     if (!independent(jobs, n)) {

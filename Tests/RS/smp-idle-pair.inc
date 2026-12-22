@@ -1,5 +1,5 @@
 /* NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
- * One CPL3 x87 worker, one interruptible kernel waiter. Give the two
+ * One CPL3 worker, one interruptible kernel waiter. Give the two
  * CPUs independent page directories. Map a second linear view of RAM
  * to test writes that physically alias the waiter's input. */
     mov edi, esi
@@ -21,7 +21,7 @@
     or eax, 0x80010000
     mov cr0, eax
     mov ebx, 0x26000
-    cmp esi, MP_IDLE_FP
+    cmp esi, MP_IDLE_PAIR
     je worker
     mov dword ptr [ebx+4], 0x1ffb0
     mov dword ptr [ebx+36], 0
@@ -66,6 +66,33 @@ worker:
     .org 0x2f0
     rdtsc
     mov [ebx+20], eax
+#ifdef IDLE_INTEGER
+    xor eax, eax
+    mov ecx, 24000
+1:  inc eax
+    test eax, 1
+    jz even
+    xor edx, eax
+even:
+    rol edx, 5
+    dec ecx
+    jnz 1b
+    mov [ebx+24], eax
+    /* A misleading DEC/JNZ count. Any uncommitted private increments
+     * on the early exit must be invisible when the loop resumes. */
+    xor esi, esi
+    mov [ebx+52], esi
+    mov ecx, 9001
+early:
+    add dword ptr [ebx+52], 1
+    inc esi
+    cmp esi, 2000
+    jb more
+    mov ecx, 1
+more:
+    dec ecx
+    jnz early
+#else
     fld1
     fldz
     mov ecx, 24000
@@ -73,6 +100,7 @@ worker:
     dec ecx
     jnz 1b
     fistp dword ptr [ebx+24]
+#endif
     rdtsc
     mov [ebx+44], eax
 #ifdef ALIAS_INPUT
@@ -80,10 +108,32 @@ worker:
 #else
     lea edi, [ebx+0x400028]
 #endif
+#ifdef IDLE_INTEGER
+    xor eax, eax
+#endif
     mov ecx, 24000
+#ifdef IDLE_INTEGER
+    /* Warm the very same store and translation for 8000 laps before
+     * its first visible change. The waiter must wake within the loop. */
+2:  add [edi], eax
+    xor edx, [edi]
+    rol edx, 7
+    /* Two different linear pages with the same data TLB index force
+     * a fallback even when the written words are disjoint. */
+#ifdef IDLE_TLB_MISS
+    mov [ebx+56], eax
+#else
+    mov [edi+32], edx
+#endif
+    cmp ecx, 16001
+    ja unchanged
+    mov eax, 1
+unchanged:
+#else
 2:  fild dword ptr [edi]
     fadd st(0), st(1)
     fistp dword ptr [edi]
+#endif
     dec ecx
     jnz 2b
     rdtsc

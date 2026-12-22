@@ -17,5 +17,6 @@ typedef struct {
     int32_t ahead;
 } RSParticipant;
 int32_t rs_batch(RSParticipant *, unsigned count, int32_t window);
+unsigned rs_idle_job(unsigned id, unsigned ticks, unsigned room, int32_t *spent);
 void rs_batch_start(void);
 #endif

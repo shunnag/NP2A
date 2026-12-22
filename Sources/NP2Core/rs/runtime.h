@@ -9,7 +9,7 @@ typedef struct {
     unsigned mode, peak;
     uint64_t spins, barriers, delays, locked, polls;
     uint64_t idle_periods, idle_clocks, idle_bsp, idle_ap;
-    uint64_t idle_x87[2];
+    uint64_t idle_x87[2], idle_jit[2];
     uint64_t batches, parallel, jobs, conflicts, user_batches, user_parallel, stream_jobs;
     uint64_t user_stream, user_stream_parallel, graph_jobs, graph_parallel;
     uint64_t user_graph, user_graph_parallel;

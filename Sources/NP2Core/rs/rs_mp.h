@@ -20,6 +20,7 @@ void rs_mp_tlb_select(void);
 void rs_mp_tlb_clear(void);
 void rs_mp_limit(void);
 void rs_mp_advance(void);
+bool rs_mp_idle_disjoint(unsigned peer, const uint8_t *store, unsigned width);
 uint32_t rs_mp_x87_span(uint32_t cost, uint32_t taken, uint32_t last,
                         const uint8_t *store, unsigned width);
 bool rs_mp_enter(void);
