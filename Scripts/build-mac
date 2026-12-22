@@ -38,6 +38,7 @@ fi
 xcodebuild -project NP2A.xcodeproj -scheme NP2A -configuration Release \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" NP2A_FMGEN="$NP2A_FMGEN" -quiet build
 products="$derived/Build/Products/Release"
+Scripts/check-core-isolation "$products"
 # Catch an Xcode package cache that reused the other manifest configuration.
 for core in NP2Core NP2Core98; do
     symbols=$(nm -U -j "$products/$core.o")
