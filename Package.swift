@@ -1037,11 +1037,11 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
         .define("NP2A_IN_CORE"),
     ]
     let isolation: [CSetting] = [.unsafeFlags(["-fvisibility=hidden", "-fno-common"])]
-    // ThinLTO can specialize cross-file page probes and dispatch in the
-    // RS build. Keep the deployment ISA and floating-point rules intact.
+    // Full LTO only for the experimental IA-32 release build. ThinLTO
+    // diverged on x87 test 536. See Docs/RS/windows2000-performance.md.
     let rsOptions: [CSetting] = [
         .headerSearchPath("rs"),
-        .unsafeFlags(["-O3", "-flto=thin"], .when(configuration: .release)),
+        .unsafeFlags(["-O3", "-flto=full"], .when(configuration: .release)),
     ]
     let isolationCXX: [CXXSetting] = [
         .unsafeFlags(["-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common"]),
