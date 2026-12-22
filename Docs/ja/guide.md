@@ -42,6 +42,8 @@
 
 ### Windows 2000のシームレスマウス
 
+標準版では1 CPU用にセットアップしたWindows 2000を使います。NP2A-RSで2 CPU用にセットアップした仮想HDDは、CPU数を1にしてもAPICが必要です。[RSでの起動手順](https://github.com/shunnag/NP2A/blob/NP2A-RS/Docs/RS/windows2000.md#2-cpuでインストールした後に1-cpuで起動する)を参照してください。
+
 1. Windowsをシャットダウンし、仮想HDDを複製します。ドライバの導入はまず複製で試してください。
 2. [NP21/Wの配布ページ](https://simk98.github.io/np21w/download.html)からシームレスマウスドライバ for WinNT（npmouse）を入手します。Windows 2000で付属のディスクを開き、`W2K\INSTALL.BAT` を実行します。同梱の説明を確認してから再起動します。
 3. Macの「設定」→「入力」で「非キャプチャ時にシームレスマウスを使う」をオンにします。右上のボタンでクリックキャプチャに切り替えても、この選択は残ります。
