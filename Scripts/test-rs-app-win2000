@@ -2,8 +2,9 @@
 """Run the normal signed Mac app with a private copy of a two-CPU Windows 2000 HDI.
 
 Pass a powered-off PC-9800 MPS installation matching the selected boards.
-No guest input by default. With --rsinfo only, the guest must log in to
-Explorer and have the trusted RSINFO.EXE probe installed at C:\\RSINFO.EXE.
+No guest input by default. For the audio probe the guest must log in to
+Explorer. Use --rsinfo-fd for a fresh read-only test disk at A: or
+--rsinfo for the trusted probe already installed at C:\\RSINFO.EXE.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -26,15 +27,27 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def launch(frame):
+def launch(frame, drive):
     # Use physical PC-98 key names. Never send events to other Mac apps.
     actions = [f"{frame}:ctrl+12", f"{frame+4}:esc+5", f"{frame+254}:r+3"]
     names = {":": "colon", "\\": "yen", ".": "period"}
     t = frame + 505
-    for key in r"c:\rsinfo.exe":
+    for key in drive + r":\rsinfo.exe":
         actions.append(f"{t}:{names.get(key, key)}+3")
         t += 9
     return ",".join(actions + [f"{t+4}:return+3"])
+
+
+def probe_floppy(path):
+    # Build the probe from this checkout. Never run a program from a user-supplied FD.
+    win = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win32"))
+    work = path / "build"
+    work.mkdir()
+    exe = win["desktop_tools"](work)["RSINFO.EXE"]
+    image = path / "RSINFO.HDM"
+    image.write_bytes(win["floppy"]({"RSINFO.EXE": exe}))
+    image.chmod(0o400)
+    return image
 
 
 def cpu_seconds(pid):
@@ -65,8 +78,12 @@ def playback(args, binary, path):
     (base / "np2a.ini").write_text(settings + "clk_base=2457600\nclk_mult=4\n")
     cmd = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
            "--base-dir", base, "--hdd", disk, "--rs-windows2000", "--frames", str(args.frames)]
-    if args.rsinfo:
-        cmd += ["--keys", launch(args.rsinfo)]
+    frame = args.rsinfo_fd or args.rsinfo
+    if args.rsinfo_fd:
+        image = probe_floppy(path)
+        cmd += ["--floppy", image, "--floppy-at", str(frame)]
+    if frame:
+        cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
     env.update(NP2A_RS_ENGINE="auto", NP2A_RS_STATS="1", NP2A_RS_SMP="auto")
     samples = []
@@ -121,9 +138,13 @@ def playback(args, binary, path):
         if row["audioUnderruns"] or row["audioDroppedFrames"]:
             print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
                   "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"])
-    if args.rsinfo:
-        peak = max((row["audioPeak"] for row in rows if args.rsinfo + 600 <= row["endFrame"]
-                    <= args.rsinfo + 1500), default=0)
+    if args.rsinfo_fd:
+        fd = r["floppy"]
+        require(r.get("floppyInsertedAt") == frame and fd["ready"] and fd["readOnly"] and
+                fd["inserted"] and Path(fd["path"]).samefile(image), "Test FD not mounted as requested")
+    if frame:
+        peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
+                    <= frame + 1500), default=0)
         require(peak > 0, "No signal during the probe interval. Check login, audio driver and RSINFO path.")
         print(f"Peak during probe window: {peak:.5f} before mute")
 
@@ -137,14 +158,17 @@ def main():
     p.add_argument("--display", choices=("native", "xe10", "npdisp"), default="native")
     p.add_argument("--audio", choices=("86", "wss"), default="86")
     p.add_argument("--pci", action="store_true", help="only for Windows installed with PCI")
-    p.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
+    probe = p.add_mutually_exclusive_group()
+    probe.add_argument("--rsinfo-fd", type=int, metavar="FRAME", help="build and insert a test FD at FRAME, run A:\\RSINFO.EXE")
+    probe.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
     args = p.parse_args()
     args.hdi = args.hdi.expanduser().resolve()
     if not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi":
         p.error("pass a powered-off Windows 2000 test HDI")
     if not 1000 <= args.frames <= 300000 or args.timeout < 1:
         p.error("choose a positive timeout and 1000..300000 frames")
-    if args.rsinfo is not None and not 1 <= args.rsinfo <= args.frames - 1500:
+    frame = args.rsinfo_fd if args.rsinfo_fd is not None else args.rsinfo
+    if frame is not None and not 1 <= frame <= args.frames - 1500:
         p.error("allow at least 1500 frames after launching RSINFO")
     app = args.app.resolve()
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)

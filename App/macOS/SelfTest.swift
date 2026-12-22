@@ -47,6 +47,7 @@ enum SelfTest {
           --playback-only   finish after the playback report and screenshot,
                             skipping the subsequent UI and device checks
           --floppy PATH     insert a floppy image (read-only) into drive 1
+          --floppy-at FRAME delay --floppy until this frame, before its keys
           --test-floppy     generate and boot a floppy with keyboard echo and
                             a sustained 440 Hz FM tone, without external files
           --core-bench      for Scripts/benchmark-app only. With output-dir -,
@@ -100,6 +101,7 @@ enum SelfTest {
         var frames = 400
         var playbackOnly = false
         var floppy: URL?
+        var floppyFrame: UInt64?
         var testFloppy = false
         var coreBench = false
         var hardDisks: [URL] = []
@@ -149,6 +151,11 @@ enum SelfTest {
                 options.frames = n
             case "--floppy":
                 options.floppy = URL(fileURLWithPath: try value(arg))
+            case "--floppy-at":
+                guard let n = UInt64(try value(arg)), n > 0 else {
+                    throw ParseError.message("--floppy-at needs a positive frame number")
+                }
+                options.floppyFrame = n
             case "--test-floppy":
                 options.testFloppy = true
             case "--core-bench":
@@ -223,6 +230,9 @@ enum SelfTest {
         }
         if options.playbackOnly && options.machineTypeSwitch {
             throw ParseError.message("--playback-only cannot run the --switch checks")
+        }
+        if let frame = options.floppyFrame, options.floppy == nil || frame >= UInt64(options.frames) {
+            throw ParseError.message("--floppy-at requires --floppy and a frame before --frames")
         }
         if options.coreBench {
             guard output == "-", options.floppy == nil, !options.testFloppy, options.baseDirectory == nil,
@@ -552,13 +562,16 @@ enum SelfTest {
                 failures.append("reset: \(error)")
             }
         }
-        if let floppy = options.floppy {
+        func insertTestFloppy() async {
+            guard let floppy = options.floppy else { return }
             do {
                 try await session.insertFloppy(drive: 0, url: floppy, readOnly: true)
+                report["floppyInsertedAt"] = options.floppyFrame ?? 0
             } catch {
                 failures.append("insert floppy: \(error)")
             }
         }
+        if options.floppyFrame == nil { await insertTestFloppy() }
 
         // The keyboard the app uses, sending to the core. Keys with a host
         // key go through the host key mapping (HID usage -> PC-98 code).
@@ -566,6 +579,7 @@ enum SelfTest {
         let frames = UInt64(options.frames)
         let keySteps = options.keys.steps.filter { $0.frame < frames }
         var stops = Set(keySteps.map(\.frame))
+        if let frame = options.floppyFrame { stops.insert(frame) }
         if options.shotEvery > 0 {
             stops.formUnion(stride(from: UInt64(options.shotEvery), to: frames, by: options.shotEvery))
         }
@@ -673,6 +687,7 @@ enum SelfTest {
                 break
             }
             let pausedAt = ContinuousClock.now
+            if stop == options.floppyFrame { await insertTestFloppy() }
             while stepIndex < keySteps.count, keySteps[stepIndex].frame == stop {
                 let step = keySteps[stepIndex]
                 var path = "direct"
@@ -943,10 +958,11 @@ enum SelfTest {
             if statusSampler.sampleCount == 0 || statusSampler.speedPercent == 0 {
                 failures.append("status bar sampler: \(statusSampler.sampleCount) samples, speed \(statusSampler.speedPercent) %")
             }
-            if options.floppy != nil, statusSampler.floppyLampsSeen & 1 == 0 {
+            let bootsFromFloppy = options.floppy != nil && options.floppyFrame == nil
+            if bootsFromFloppy, statusSampler.floppyLampsSeen & 1 == 0 {
                 failures.append("status bar sampler: never saw the drive 1 lamp lit while booting from the floppy")
             }
-            if options.floppy == nil, !hardDisks.isEmpty, !statusSampler.hardDiskLampSeen {
+            if !bootsFromFloppy, !hardDisks.isEmpty, !statusSampler.hardDiskLampSeen {
                 failures.append("status bar sampler: never saw the hard disk lamp lit while booting from the hard disk")
             }
         }
