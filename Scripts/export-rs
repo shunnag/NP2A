@@ -27,9 +27,10 @@ PARTS = {
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd", "idle.c packed.c media-vectors.inc shuffle-vectors.inc"),
 }
-CHOICES = (*PARTS, "devices", "core", "settings", "full")
+CHOICES = (*PARTS, "devices", "playback", "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}
 TARGETS["modules"] = set(PARTS)
+TARGETS["desktop"] = {"devices", "playback"}
 LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
 CONTRACTS = {"Docs/port-contract.txt", "Docs/port-contract-i286.txt"}
 # These changes are also useful on the shipping CPU. Replay only the
@@ -39,6 +40,7 @@ DEVICES = ("f030ee3630e1bcba8467e2d9bfcd2cadb9e711ba",  # saved device state
            "b3ccb608eeb2c0e603dbc408290ef22972c3ba05",  # Cirrus
            "47ec0160cd882ac8709795eab306b49cf0ae5fb6",  # disabled Cirrus and HMA
            "31f6343fb1a2418ba7d5975ea94d5d413f79b8d2")  # IDE controller initialization
+PLAYBACK = "72307f3ceb5633b3001194c99f4d7bdc225648a6"
 
 
 def require(ok, reason):
@@ -86,7 +88,7 @@ def export(parts, work):
         if names:
             git("restore", "--staged", "--source=" + tip, "--", *sorted(names))
 
-    def devices():
+    def stable(devices, playback):
         # Main has neither the three RS entry points at the end of the
         # table nor the RS-specific patch 0107. Append the device entries
         # to the stable table in the same order, preserving every old slot.
@@ -94,13 +96,36 @@ def export(parts, work):
             "Sources/NP2CoreAPI/include/NP2A.h": b"NP2A_API const char *np2a_neirokit_version(void);\n\n",
             "Sources/NP2CoreAPI/include/NP2ACoreAPI.h": b"\tconst char *(*_Nonnull neirokit_version)(void);\n",
             "Sources/NP2Core/port/np2a_entry.c": b"\t\t.neirokit_version = np2a_neirokit_version,\n",
-            "Patches/NP2kai/README.md": b"| [0106]",
         }
+        if devices:
+            anchors["Patches/NP2kai/README.md"] = b"| [0106]"
         entries = {path: b"" for path in anchors}
-        for commit in DEVICES:
+        for commit in (DEVICES if devices else ()) + ((PLAYBACK,) if playback else ()):
             git("merge-base", "--is-ancestor", commit, tip)
             before = commit + "^"
             names = set(git("diff", "--name-only", before, commit).decode().splitlines())
+            if commit == PLAYBACK:
+                # The stable app has neither --playback-only nor the RS test
+                # preset. Retain its self-test. Insert the one new translation
+                # above the existing catalog even if the mouse patch ran first.
+                names.remove("App/macOS/SelfTest.swift")
+                loc = "App/macOS/Localizable.xcstrings"
+                names.remove(loc)
+                lines = git("diff", "-U0", before, commit, "--", loc).splitlines(keepends=True)
+                addition = b"".join(line[1:] for line in lines if line.startswith(b"+    "))
+                key = b'  "strings" : {\n'
+                require(b'"Fast forward until a key or click"' in addition, "Missing playback translation")
+                stage(loc, replace(git("show", ":" + loc), key, key + addition))
+                if not devices:
+                    # The old mouse paths lack the viewport conversion calls,
+                    # so place both observers at method entry.
+                    view = "Sources/NP2Kit/Presentation/ScreenView+AppKit.swift"
+                    names.remove(view)
+                    data = read(view, BASE)
+                    for name in (b"mouseDown", b"rightMouseDown"):
+                        start = b"    override func " + name + b"(with event: NSEvent) {\n"
+                        data = replace(data, start, start + b"        input?.interactionHandler?()\n")
+                    stage(view, data)
             for path in names & anchors.keys():
                 lines = git("diff", "-U0", before, commit, "--", path).splitlines(keepends=True)
                 require(not any(s.startswith(b"-") and not s.startswith(b"--- ") for s in lines),
@@ -114,12 +139,13 @@ def export(parts, work):
             value = read(path, BASE)
             if path.endswith("README.md"):
                 anchor, = (line for line in value.splitlines(keepends=True) if line.startswith(anchor))
-            require(entries[path], "Missing device additions to " + path)
+            require(entries[path], "Missing stable additions to " + path)
             stage(path, replace(value, anchor, anchor + entries[path]))
-        take(CONTRACTS)
+        if devices:
+            take(CONTRACTS)
 
-    if parts & {"devices", "settings"} and "full" not in parts:
-        devices()
+    if parts & {"devices", "playback", "settings"} and "full" not in parts:
+        stable(bool(parts & {"devices", "settings"}), "playback" in parts and "settings" not in parts)
 
     if "full" in parts:
         git("read-tree", tip)
@@ -243,6 +269,8 @@ def bundle(folder):
         "複数の変更を選ぶ場合は Scripts/export-rs の --component を繰り返します。\n\n"
         "研究モジュールの一式      modules.patch\n  " + "  ".join(PARTS) + "\n"
         "本流向けの周辺機器と入力  devices.patch\n"
+        "入力までの早送りと音声    playback.patch\n"
+        "上の2種類をまとめて適用   desktop.patch\n"
         "CPUを選択できるパッケージ  core.patch\n"
         "CPUとMac版の設定画面      settings.patch\n"
         "実験版のツリー全体        full.patch\n\n"

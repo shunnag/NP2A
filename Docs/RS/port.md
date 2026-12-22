@@ -12,6 +12,8 @@
 | --- | --- | --- |
 | 研究部分を試す | `modules.patch` | 単体試験付きの研究モジュール。通常のアプリの動作・ビルドは変わりません。 |
 | 本流の周辺機器を改善する | `devices.patch` | PCI・Cirrusの保存と復元、シームレスマウス、Cirrusの描画、HMA判定、IDE初期化。従来のCPU、アプリ名、設定場所、署名、自動更新を維持します。 |
+| 本流で起動待ちを短くする | `playback.patch` | 入力までの早送り、音声の再開処理、Macの速度メニューとテスト。NP2kai本体へのパッチは追加しません。 |
+| 本流で両方使う | `desktop.patch` | `devices` と `playback` を合わせた1本。従来のCPUとリリース設定を維持します。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
 | 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
 | 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
@@ -22,12 +24,15 @@
 
 `devices` は本流向けに選んだ0108〜0111と0117のコミットから組み立てます。Cirrusが無効な場合のHMA判定を含みます。マウスのAPIを本流の関数表の末尾に加え、既存の順序を保ちます。ビルド15のアーカイブ上で確認できます。
 
+`playback` は[早送りと音声](windows2000-performance.md#早送りと音声)から、本流で使える範囲を抜き出します。RS固有のWindows再生試験を除外し、従来のマウスでも入力で速度を戻せるようにします。`desktop.patch` だけを作るときは `Scripts/export-rs --component devices --component playback --output desktop.patch` を実行します。`devices.patch` を先に当てる必要はありません。
+
 **IDEの動作変更**　[0117](../../Patches/NP2kai/0117-ide-init.patch) はNP21/W rev108β7と同じ初期値を使います。メディアのないCDドライブを先頭にしたとき、コントローラ初期化 `8300h` の戻り値が変わります。ドライブ別の検出 `8400h` は従来どおりです。[確認方法と結果](windows2000-performance.md#ide初期化と本流との比較)もご覧ください。
 
 RS専用の0107と0112〜0116は `core` に含めました。Windows 2000用のNPDISP、npstor、NPCLIP、NPJOY、読み取り専用のHostdrvを接続します。`settings` を選ぶと入力・表示・ドライブ・共有ドライブなどの設定、Mac側の権限と明示的なテキストの受け渡しも利用できます。ドライバは[個別に用意](windows2000-desktop.md)します。NP21/W rev108β7用には[保存状態とNTディレクトリの修正](../../Patches/NP21W/README.md)を別に用意しました。
 
 ```sh
 Scripts/test-rs-export --build devices
+Scripts/test-rs-export --build playback --build desktop
 ```
 
 ## まず小さな変更を試す
@@ -116,7 +121,7 @@ Scripts/test-rs-export --build core --build settings
 Scripts/test-rs-release --all-cores
 ```
 
-- `--bundle` は新しいディレクトリに8モジュールと5種類の一式、説明、SHA-256を保存します。既存の出力を上書きしません。
+- `--bundle` は新しいディレクトリに8モジュールと7種類の一式、説明、SHA-256を保存します。既存の出力を上書きしません。
 - [書き出し](../../Scripts/export-rs)には一時インデックスと一時オブジェクト領域を使用します。生成したパッチを基点に再適用し、GitのツリーIDを照合します。`full` は画像や実行権限を含めてRSのコミットと同じツリーであることも確認します。
 - [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合します。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。
 - [公開版との比較](tests.md#公開版と直接比較する)にはリリース時のテストプログラム、ディスク、依存関係を使います。`Scripts/export-core-patch` はNP2kai単体向けなので、RSのフックを除外します。
