@@ -125,6 +125,7 @@
 | [0117](0117-ide-init.patch) | IDE初期化時に未定義の引数を渡さない。NP21/W rev108β7と同じ修正 | Initialize the device pointer for the BIOS command 8300h |
 | [0118](0118-perf-cirrus-packed.patch) | Cirrusの通常の画面メモリに限り16・32ビット書き込みのモード判定を共有 | Check the mode once for packed Cirrus word and dword stores |
 | [0119](0119-rs-xe10-copy.patch) | RSの転送ループで変換済みのRAMとXe10の画面メモリを確認 | Validate the live Xe10 window and both translations before an RS copy |
+| [0120](0120-rs-xe10-dtlb.patch) | Xe10転送時にデータTLBの同じ枠を使う2ページを再照合 | Check colliding RAM and Xe10 translations without replacing the final DTLB entry |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

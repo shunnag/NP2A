@@ -7,6 +7,119 @@ extern int rs_pixel_changed(void);
 extern int rs_pixel_pair_test(uint32_t, uint32_t, uint32_t);
 
 #define PIXEL(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); return 0; } } while (0)
+
+#if defined(__aarch64__)
+#include "rs_page.h"
+
+extern const void * MEMCALL cpu_rs_data_tlb(void);
+
+// Each load displaces the write translation, which the store must
+// reproduce exactly. Use the same slot with varying virtual distances.
+static int check_pixel_conflict(const RSBlock *b, uint32_t ip, uint32_t table,
+                                uint32_t page, uint32_t vram, uint8_t *pixels)
+{
+    const uint32_t stride = RS_TLB_COUNT * CPU_PAGE_SIZE;
+    const uint32_t alias = vram - stride, source = page - RS_TLB_COUNT * 4;
+    const uint32_t dir = 0x60ffc, target = 0xf0000000;
+    const I386STAT start = CPU_STATSAVE;
+    const uint32_t pde = memp_read32(dir);
+    PIXEL((pde & ~CPU_PAGE_MASK) == table);
+    memp_write32(source, 0x63007);
+    tlb_flush_page(vram);
+    CPU_ESI = alias + 16;
+    uint32_t last = 0xbadc0de;
+    PIXEL(rs_pixel_fixture(0));
+    PIXEL(laddr2paddr(vram, CPU_PAGE_WRITE_DATA) == target);
+    // Cold A bit, then a warm source with an evicted destination.
+    PIXEL(!cpu_rs_pixels(CPU_ESI, CPU_EDI, 64, &last) && memp_read32(source) == 0x63007);
+    PIXEL(laddr2paddr(alias, CPU_PAGE_READ_DATA) == 0x63000);
+    PIXEL(!cpu_rs_pixels(CPU_ESI, CPU_EDI, 64, &last));
+    PIXEL(laddr2paddr(vram, CPU_PAGE_WRITE_DATA) == target);
+    const uint32_t r = memp_read32(source), w = memp_read32(page);
+    const uint8_t *data = cpu_rs_data_tlb();
+    PIXEL(data);
+    // paging.c asserts the DTLB layout, including size, on Arm64.
+    uint8_t tlb[24 * RS_TLB_COUNT], reference[4096];
+    memcpy(tlb, data, sizeof(tlb));
+    memset(pixels, 0x39, sizeof(reference));
+    memcpy(reference, pixels, sizeof(reference));
+#define COLD(address, replacement) do { \
+        uint32_t prior = memp_read32(address); \
+        memp_write32(address, replacement); \
+        PIXEL(!cpu_rs_pixels(CPU_ESI, CPU_EDI, 64, &last)); \
+        PIXEL(memp_read32(address) == (replacement)); \
+        memp_write32(address, prior); \
+        PIXEL(last == 0xbadc0de && !rs_pixel_changed()); \
+        PIXEL(!memcmp(reference, pixels, sizeof(reference)) && !memcmp(tlb, data, sizeof(tlb))); \
+    } while (0)
+    COLD(source, r & ~CPU_PTE_PRESENT);
+    COLD(source, r & ~CPU_PTE_ACCESS);
+    COLD(source, target | 0x27); // a device read
+    COLD(dir, pde & ~CPU_PDE_PRESENT);
+    COLD(dir, pde & ~CPU_PDE_ACCESS);
+    COLD(dir, pde & ~CPU_PDE_WRITABLE);
+    COLD(dir, pde | CPU_PDE_PAGE_SIZE);
+    COLD(dir, target | 0x27); // table now in MMIO
+    COLD(page, w & ~CPU_PTE_PRESENT);
+    COLD(page, w & ~CPU_PTE_ACCESS);
+    COLD(page, w & ~CPU_PTE_DIRTY);
+    COLD(page, w & ~CPU_PTE_WRITABLE);
+    COLD(page, w ^ CPU_PTE_GLOBAL_PAGE);
+    COLD(page, w ^ CPU_PTE_USER_MODE);
+    COLD(page, w + 4096); // stale but still inside the same Xe10 window
+#undef COLD
+    CPU_CR4 |= CPU_CR4_PAE;
+    PIXEL(!cpu_rs_pixels(CPU_ESI, CPU_EDI, 64, &last));
+    CPU_CR4 &= ~CPU_CR4_PAE;
+    CPU_STAT_PDE_BASE = target;
+    PIXEL(!cpu_rs_pixels(CPU_ESI, CPU_EDI, 64, &last));
+    CPU_STAT_PDE_BASE = 0x60000;
+    PIXEL(!memcmp(reference, pixels, sizeof(reference)) && !memcmp(tlb, data, sizeof(tlb)));
+    PIXEL(!rs_pixel_changed() && last == 0xbadc0de);
+
+    for (unsigned i = 0; i < 256; ++i) {
+        const unsigned distance = 1 + i % 7;
+        const uint32_t at = page - 4 * distance * RS_TLB_COUNT;
+        const uint32_t src = vram - distance * stride;
+        const uint32_t read = 0x63021 | ((i & 7) << 1);
+        const uint32_t write = w | (i & 8 ? CPU_PTE_USER_MODE : 0) | (i & 16 ? CPU_PTE_GLOBAL_PAGE : 0);
+        CPU_STATSAVE = start;
+        memp_write32(at, read);
+        memp_write32(page, write);
+        tlb_flush_page(vram);
+        PIXEL(laddr2paddr(vram, CPU_PAGE_WRITE_DATA) == target);
+        memcpy(tlb, data, sizeof(tlb));
+        CPU_ESI = src + ((i * 89u) & 4092);
+        CPU_EDI = vram + ((i * 193u) & 4092);
+        CPU_ECX = i ? 1 + (i * 147u) % 256u : 1024;
+        CPU_REMCLOCK = i ? 21 + i * 73u % 4096u : 21504;
+        const I386STAT before = CPU_STATSAVE;
+        memset(pixels, 0x95, 4096);
+        PIXEL(rs_pixel_fixture(0));
+        PIXEL(pixel_loop(b, ip));
+        PIXEL(rs_pixel_changed() && !memcmp(tlb, data, sizeof(tlb)));
+        const I386STAT fast = CPU_STATSAVE;
+        const unsigned n = before.cpu_regs.reg[RS_CX].d - CPU_ECX;
+        PIXEL(n && n <= 1024 && (i || n == 1024));
+        memcpy(reference, pixels, sizeof(reference));
+        CPU_STATSAVE = before;
+        memset(pixels, 0x95, 4096);
+        PIXEL(rs_pixel_fixture(0));
+        for (unsigned j = 0; j < 6 * n; ++j) PIXEL(execute_block(true) == RS_NO_SHADOW);
+        PIXEL(rs_pixel_changed() && !memcmp(reference, pixels, sizeof(reference)));
+        PIXEL(!memcmp(&fast, &CPU_STATSAVE, sizeof(fast)) && !memcmp(tlb, data, sizeof(tlb)));
+        PIXEL(memp_read32(dir) == pde && memp_read32(at) == read && memp_read32(page) == write);
+        memp_write32(at, 0);
+    }
+    memp_write32(page, w);
+    tlb_flush_page(vram);
+    PIXEL(laddr2paddr(vram, CPU_PAGE_WRITE_DATA) == target);
+    CPU_STATSAVE = start;
+    puts("Xe10: 256 DTLB conflict comparisons, page walks and final translations OK");
+    return 1;
+}
+#endif
+
 __attribute__((visibility("default"))) int rs_pixel_check(void)
 {
 #if defined(__aarch64__)
@@ -142,6 +255,7 @@ __attribute__((visibility("default"))) int rs_pixel_check(void)
         trials++;
     }
     CPU_STATSAVE = start;
+    PIXEL(check_pixel_conflict(&b, ip, table, page, vram, pixels));
     PIXEL(rs_pixel_pair_test(ip, ram, vram));
     tlb_flush_page(vram);
     memp_write32(page, 0x64007);

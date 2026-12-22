@@ -1,0 +1,90 @@
+Subject: ia32: handle colliding DTLB slots in an RS Xe10 copy
+Upstream-Status: port-specific
+
+What: For the same-slot case in 0119, verify both live 4 KiB mappings
+through ordinary RAM. Accept only an already accessed RAM source and
+a writable, dirty Xe10 target whose next walk would exactly reproduce
+its current data TLB entry. Leave all translation state untouched.
+
+Why: A direct-mapped translation cache otherwise misses twice per
+dword for some window positions. Neither the usual page walk nor the
+guest-visible A/D updates may be suppressed on an unverified page.
+Changing the cache size or indexing would also affect unrelated code.
+
+--- a/i386c/ia32/paging.c
++++ b/i386c/ia32/paging.c
+@@ -533,8 +533,53 @@
+ 	return NULL;
+ }
+ 
+-/* Both translations must already be usable without a walk or A/D
+- * update. In particular, never write to a new page before the bus
++#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
++/* Read only an ordinary, already accessed 4 KiB mapping. A walk which
++ * would update A/D, consult MMIO or require a permission decision stays
++ * with the ordinary engine. This helper never populates the TLB. */
++static int
++rs_pixel_pte(UINT32 linear, UINT32 *pde, UINT32 *pte)
++{
++	const UINT8 *page = memp_get_direct_host_page(CPU_STAT_PDE_BASE);
++	if (!page) return 0;
++	*pde = LOADINTELDWORD(page + ((linear >> 20) & 0xffc));
++	if ((*pde & (CPU_PDE_PRESENT | CPU_PDE_ACCESS | CPU_PDE_PAGE_SIZE)) !=
++	    (CPU_PDE_PRESENT | CPU_PDE_ACCESS)) return 0;
++	page = memp_get_direct_host_page(*pde & CPU_PDE_BASEADDR_MASK);
++	if (!page) return 0;
++	*pte = LOADINTELDWORD(page + ((linear >> 10) & 0xffc));
++	return (*pte & (CPU_PTE_PRESENT | CPU_PTE_ACCESS)) ==
++	       (CPU_PTE_PRESENT | CPU_PTE_ACCESS);
++}
++
++/* The two pages can occupy the same DTLB slot. Each ordinary iteration
++ * would evict the destination and then recreate the very same entry.
++ * Verify both walks and the exact final entry, including permissions
++ * and global flags, before omitting that cycle. Only VRAM is written. */
++static const UINT8 *
++rs_pixel_conflict(UINT32 from, UINT32 to, const struct tlb_entry *w)
++{
++	UINT32 pde, pte, bit;
++	struct tlb_entry final;
++	if (((from ^ to) & (TLB_ENTRY_MASK << TLB_ENTRY_SHIFT)) ||
++	    CPU_STAT_CPL || CPU_STAT_USER_MODE || !CPU_STAT_PAGING || CPU_STAT_VM86 ||
++	    (CPU_CR4 & CPU_CR4_PAE) || (CPU_STAT_PDE_BASE & CPU_PAGE_MASK) ||
++	    !rs_pixel_pte(to, &pde, &pte) || !(pte & CPU_PTE_DIRTY) ||
++	    !(pde & pte & CPU_PTE_WRITABLE) ||
++	    (pte & CPU_PTE_BASEADDR_MASK) != w->paddr || w->host_page ||
++	    memp_get_direct_host_page(w->paddr)) return NULL;
++	bit = pde & pte & (CPU_PTE_WRITABLE | CPU_PTE_USER_MODE);
++	TLB_SET_VALID(&final);
++	TLB_SET_TAG_ADDR(&final, to);
++	TLB_SET_TAG_FLAGS(&final, pte, bit);
++	if (final.tag != w->tag || tlb_make_fast_flags(pte, bit, 0, 0) != w->fast_flags ||
++	    !rs_pixel_pte(from, &pde, &pte)) return NULL;
++	return memp_get_direct_host_page(pte & CPU_PTE_BASEADDR_MASK);
++}
++#endif
++
++/* Neither translation may need a fault or A/D update. In
++ * particular, never write to a new page before the bus
+  * has set its dirty bit. Each range stays within a single 4 KiB page. */
+ int MEMCALL cpu_rs_pixels(UINT32 from, UINT32 to, UINT bytes, UINT32 *last)
+ {
+@@ -548,9 +593,15 @@
+ 	    CPU_ADRSMASK != 0xffffffffu || !cpu_rs_data_tlb()) return 0;
+ 	r = tlb_lookup_data_read_fast(from, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+ 	w = tlb_lookup_data_write_fast(to, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
+-	if (!r || !(r->fast_flags & TLBF_DIRECT_READ) ||
+-	    !w || (w->fast_flags & TLBF_DIRECT_WRITE)) return 0;
+-	src = r->host_page + TLB_PAGE_OFFSET(from);
++	if (!w || (w->fast_flags & TLBF_DIRECT_WRITE)) return 0;
++	if (!r) {
++		src = rs_pixel_conflict(from, to, w);
++		if (!src) return 0;
++	} else {
++		if (!(r->fast_flags & TLBF_DIRECT_READ)) return 0;
++		src = r->host_page;
++	}
++	src += TLB_PAGE_OFFSET(from);
+ 	if (!memp_rs_pixels(w->paddr + TLB_PAGE_OFFSET(to), src, bytes)) return 0;
+ 	*last = LOADINTELDWORD(src + bytes - 4);
+ 	return 1;

@@ -221,6 +221,7 @@ def main():
                 require({"Patches/NP2kai/0112-rs-npdisp2k.patch", "Patches/NP2kai/0113-rs-storage.patch",
                          "Patches/NP2kai/0114-rs-npclip.patch", "Patches/NP2kai/0115-rs-npjoy.patch",
                          "Patches/NP2kai/0116-rs-hostdrive.patch", "Patches/NP2kai/0119-rs-xe10-copy.patch",
+                         "Patches/NP2kai/0120-rs-xe10-dtlb.patch",
                          "Sources/NP2Core/rs/pixel_loop.h", "Tests/RS/ND2/pixels.inc", "Tests/RS/ND2/xe10.inc",
                          "Tests/RS/ND2/pair.inc",
                          "Scripts/test-rs-nd2-core",
