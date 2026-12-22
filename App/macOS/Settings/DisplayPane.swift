@@ -80,8 +80,23 @@ struct DisplayPane: View {
             }
             .disabled(!editor.isLoaded)
             Section("Window accelerator", scope: .machine(editor.kind)) {
-                Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
-                Button("Window Accelerator Options…") { showAccelerator = true }
+                if editor.catalog.has("rs_nd2") {
+                    Picker("Board", selection: $editor.settings.rsWindowAccelerator) {
+                        Text("Off").tag(RSWindowAccelerator.off)
+                        Text(verbatim: "Cirrus").tag(RSWindowAccelerator.cirrus)
+                        Text(verbatim: "NPDISP").tag(RSWindowAccelerator.npdisp)
+                    }
+                    .pickerStyle(.segmented)
+                    .settingsHelp(Text("Select one accelerator and reset. NPDISP requires the NP21/W Windows 2000 display driver."))
+                    if editor.settings.rsWindowAccelerator == .npdisp {
+                        RSDriverLink()
+                    } else if editor.settings.rsWindowAccelerator == .cirrus {
+                        Button("Window Accelerator Options…") { showAccelerator = true }
+                    }
+                } else {
+                    Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
+                    Button("Window Accelerator Options…") { showAccelerator = true }
+                }
             }
             .disabled(!editor.isLoaded)
         }
@@ -172,7 +187,9 @@ struct WindowAcceleratorSheet: View {
         SettingsSheet(title: "Window Accelerator", restoreTitle: "Restore Accelerator Defaults",
                       keys: Self.keys, editor: editor) {
             Section {
-                Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
+                if !editor.catalog.has("rs_nd2") {
+                    Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
+                }
                 Picker("Board", selection: editor.number("CLGDTYPE")) {
                     ForEach(Self.boards, id: \.id) { board in
                         // The PCI CL-GD5446 needs the PCI bus of PC-9821 mode

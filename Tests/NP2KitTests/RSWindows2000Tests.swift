@@ -65,4 +65,54 @@ struct RSWindows2000Tests {
         current.ideTypes = [.none, .none, .cdrom, .none]
         #expect(RSWindows2000(current)?.canPrepareIDE == false)
     }
+
+    @Test func displayMutualExclusionAndModelRetention() {
+        var legacy = MachineSettings(kind: .pc9801)
+        let original = legacy
+        legacy.rsWindowAccelerator = .npdisp
+        #expect(legacy == original)
+        let catalog = CoreCatalog(.pc9821)
+        #expect(catalog.has("rs_nd2") == catalog.hasFeature(.rs))
+        #expect(!CoreCatalog(.pc9801).has("rs_nd2"))
+        guard catalog.has("rs_nd2") else { return }
+        var machine = MachineSettings(kind: .pc9821)
+        #expect(MachineSettings.takesEffectAtReset("rs_nd2"))
+        #expect(SettingsPane.display.resetKeys.contains("rs_nd2"))
+        machine[number: "CLGDTYPE"] = 0x102
+        machine[bool: "USE_CLGD"] = true
+        machine[bool: "rs_nd2"] = true
+        #expect(machine.rsWindowAccelerator == .cirrus)
+        machine.rsWindowAccelerator = .npdisp
+        #expect(machine[bool: "rs_nd2"] && !machine[bool: "USE_CLGD"])
+        #expect(MachineSettings(values: machine.values, kind: .pc9821).rsWindowAccelerator == .npdisp)
+        machine.rsWindowAccelerator = .cirrus
+        #expect(!machine[bool: "rs_nd2"] && machine[bool: "USE_CLGD"])
+        #expect(machine[number: "CLGDTYPE"] == 0x102)
+        machine.rsWindowAccelerator = .off
+        #expect(!machine[bool: "USE_CLGD"] && !machine[bool: "rs_nd2"])
+    }
+
+    @Test func optionalBoardsDoNotReconfigureBusesOrUnrelatedJumpers() throws {
+        guard CoreCatalog(.pc9821).hasFeature(.rs) else { return }
+        let defaults = MachineSettings(kind: .pc9821)
+        var current = defaults
+        current[bool: "USE98PCI"] = true
+        current[bool: "CLGDFCUR"] = true
+        current[number: "opt86BRD"] = 0x40
+        current[number: "optwssip"] = 5
+        current.ideTypes = [.cdrom, .none, .hardDisk, .none]
+        let plan = try #require(RSWindows2000(current))
+        let driver = plan.configuration(prepareIDE: true, display: .npdisp, audio: .pc9801_86)
+        #expect(driver.rsWindowAccelerator == .npdisp && driver[bool: "CLGDFCUR"])
+        #expect(driver.soundBoardID == 0x04 && driver[number: "opt86BRD"] == defaults[number: "opt86BRD"])
+        #expect(driver[number: "optwssip"] == 5)
+        #expect(driver[bool: "USE98PCI"] && driver.ideTypes == current.ideTypes)
+        #expect(RSWindows2000(driver)?.configuration(prepareIDE: false) == driver)
+        let inbox = plan.configuration(prepareIDE: false, display: .cirrus, audio: .mateX)
+        #expect(inbox.rsWindowAccelerator == .cirrus && !inbox[bool: "CLGDFCUR"])
+        #expect(inbox[number: "CLGDTYPE"] == 0x5b)
+        #expect(inbox.soundBoardID == 0x60 && inbox[number: "optwssip"] == defaults[number: "optwssip"])
+        #expect(inbox[number: "opt86BRD"] == 0x40)
+        #expect(inbox[bool: "USE98PCI"] && inbox.ideTypes == current.ideTypes)
+    }
 }

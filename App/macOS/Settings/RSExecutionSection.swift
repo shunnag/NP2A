@@ -3,6 +3,15 @@
 import NP2Kit
 import SwiftUI
 
+struct RSDriverLink: View {
+    var body: some View {
+        Link(destination: URL(string: "https://simk98.github.io/np21w/download.html")!) {
+            Label("NP21/W drivers for Windows 2000", systemImage: "arrow.up.right.square")
+        }
+        .settingsHelp(Text("Install drivers inside Windows. Make NPDISP the primary display and disable the second monitor. Use the Windows 2000 mouse driver for seamless input."))
+    }
+}
+
 /// This is a host choice. Never mark the guest hardware as needing a reset.
 struct RSExecutionSection: View {
     let model: AppModel
@@ -86,10 +95,12 @@ struct RSWindows2000Sheet: View {
     let editor: MachineSettingsEditor
     @Environment(\.dismiss) private var dismiss
     @State private var prepareIDE = false
+    @State private var display: RSWindowAccelerator?
+    @State private var audio = RSWindows2000.Audio.keep
 
     var body: some View {
         let profile = editor.isLoaded ? RSWindows2000(editor.settings) : nil
-        let next = profile?.configuration(prepareIDE: prepareIDE)
+        let next = profile?.configuration(prepareIDE: prepareIDE, display: display, audio: audio)
         VStack(alignment: .leading, spacing: 16) {
             Label("Windows 2000", systemImage: "cpu")
                 .font(.title2.weight(.semibold))
@@ -125,11 +136,34 @@ struct RSWindows2000Sheet: View {
                 }
                 .monospacedDigit()
                 Divider()
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                    GridRow {
+                        Text("Window accelerator")
+                        Picker("Window accelerator", selection: $display) {
+                            Text("Keep current").tag(Optional<RSWindowAccelerator>.none)
+                            Text(verbatim: "Cirrus · Xe10").tag(RSWindowAccelerator.cirrus)
+                            Text(verbatim: "NPDISP").tag(RSWindowAccelerator.npdisp)
+                        }
+                        .settingsHelp(Text("Xe10 uses the Cirrus driver supplied with Windows. NPDISP uses a separate Windows 2000 driver for 32-bit color."))
+                    }
+                    GridRow {
+                        Text("Sound board")
+                        Picker("Sound board", selection: $audio) {
+                            Text("Keep current").tag(RSWindows2000.Audio.keep)
+                            Text(verbatim: "WSS · Mate-X").tag(RSWindows2000.Audio.mateX)
+                            Text(verbatim: "PC-9801-86").tag(RSWindows2000.Audio.pc9801_86)
+                        }
+                        .settingsHelp(Text("WSS uses the Mate-X driver in Windows. The 86 board needs the NP21/W WDM driver for PCM and FM MIDI. Selecting a board restores its default switches."))
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
                 if profile.canPrepareIDE {
                     Toggle("Prepare primary IDE for a hard disk and CD-ROM", isOn: $prepareIDE)
                         .settingsHelp(Text("Enables IDE and automatic IDE BIOS selection. Fills only unused slots. No image is mounted or created."))
                 }
-                Text("Keep the PCI and display settings used during installation. Shut down Windows before resetting the PC-9821.")
+                RSDriverLink()
+                Text("Shut down Windows before resetting the PC-9821. Install any new drivers in Windows.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

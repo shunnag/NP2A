@@ -1,8 +1,32 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 
+public enum RSWindowAccelerator: Hashable, Sendable {
+    case off, cirrus, npdisp
+}
+
+extension MachineSettings {
+    /// Use the same precedence as the reset path for a hand-edited INI.
+    /// Changing the adapter preserves the previous Cirrus model.
+    public var rsWindowAccelerator: RSWindowAccelerator {
+        get {
+            if self[bool: "USE_CLGD"] { return .cirrus }
+            return self[bool: "rs_nd2"] ? .npdisp : .off
+        }
+        set {
+            guard kind == .pc9821, CoreCatalog(kind).has("rs_nd2") else { return }
+            self[bool: "USE_CLGD"] = newValue == .cirrus
+            self[bool: "rs_nd2"] = newValue == .npdisp
+        }
+    }
+}
+
 /// A proposed PC-9821 configuration. Constructing it does not write the
 /// machine, change the host backend, mount images or trigger a reset.
 public struct RSWindows2000: Sendable {
+    public enum Audio: Hashable, Sendable {
+        case keep, mateX, pc9801_86
+    }
+
     public let original: MachineSettings
     public let settings: MachineSettings
 
@@ -38,11 +62,30 @@ public struct RSWindows2000: Sendable {
             || !original[bool: "IDE_BIOS"] || !original[bool: "AIDEBIOS"]
     }
 
-    public func configuration(prepareIDE: Bool) -> MachineSettings {
-        guard prepareIDE && canPrepareIDE else { return settings }
+    /// Only an explicit board choice changes the devices used by Windows.
+    /// The Xe10 option names a specific model supported by the inbox driver.
+    public func configuration(prepareIDE: Bool, display: RSWindowAccelerator? = nil,
+                              audio: Audio = .keep) -> MachineSettings {
         var next = settings
+        if let display {
+            next.rsWindowAccelerator = display
+            if display == .cirrus {
+                next[number: "CLGDTYPE"] = 0x5b
+                next[bool: "CLGDFCUR"] = false
+            }
+        }
+        switch audio {
+        case .keep: break
+        case .mateX:
+            next.soundBoardID = 0x60
+            next = next.restoringDefaults(of: BoardSection.mateXPCM.keys)
+        case .pc9801_86:
+            next.soundBoardID = 0x04
+            next = next.restoringDefaults(of: BoardSection.pc9801_86.keys)
+        }
+        guard prepareIDE && canPrepareIDE else { return next }
         var switches = next[bytes: "DIPswtch"]
-        guard switches.count > 1 else { return settings }
+        guard switches.count > 1 else { return next }
         switches[1] |= 0x20  // SW2-6 off, IDE present
         next[bytes: "DIPswtch"] = switches
         next.ideTypes[0] = .hardDisk

@@ -12,6 +12,76 @@
         }
       }
     },
+    "Install drivers inside Windows. Make NPDISP the primary display and disable the second monitor. Use the Windows 2000 mouse driver for seamless input." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ドライバは Windows 内で導入します。NPDISP はプライマリにし、もう一方のモニタを無効にします。シームレス操作には Windows 2000 用マウスドライバを使います。"
+          }
+        }
+      }
+    },
+    "Keep current" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更しない"
+          }
+        }
+      }
+    },
+    "NP21/W drivers for Windows 2000" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NP21/W の Windows 2000 用ドライバ"
+          }
+        }
+      }
+    },
+    "Select one accelerator and reset. NPDISP requires the NP21/W Windows 2000 display driver." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切り替えはリセット後に反映されます。NPDISP には NP21/W の Windows 2000 用ディスプレイドライバが必要です。"
+          }
+        }
+      }
+    },
+    "Shut down Windows before resetting the PC-9821. Install any new drivers in Windows." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リセット前に Windows をシャットダウンしてください。追加ドライバは Windows 内で導入します。"
+          }
+        }
+      }
+    },
+    "WSS uses the Mate-X driver in Windows. The 86 board needs the NP21/W WDM driver for PCM and FM MIDI. Selecting a board restores its default switches." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WSS は Windows 標準の Mate-X ドライバに対応します。86音源で PCM と FM MIDI を使うには NP21/W の WDM ドライバが必要です。ボードを選ぶと、そのボードのスイッチを初期値に戻します。"
+          }
+        }
+      }
+    },
+    "Xe10 uses the Cirrus driver supplied with Windows. NPDISP uses a separate Windows 2000 driver for 32-bit color." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xe10 は Windows 標準の Cirrus ドライバに対応します。NPDISP は専用ドライバで32ビットカラーを表示します。"
+          }
+        }
+      }
+    },
     "“%@” (%@) changed after NP2A saved the machine’s state." : {
       "comment" : "Resume notice: a disk image file was written or replaced since the quit. Arguments: file name, drive",
       "localizations" : {
@@ -4331,17 +4401,6 @@
         }
       }
     },
-    "Keep the PCI and display settings used during installation. Shut down Windows before resetting the PC-9821." : {
-      "comment" : "Preserving the PCI bus and avoiding data loss.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PCIと画面の設定はインストール時のままお使いください。PC-9821をリセットする前にWindowsをシャットダウンしてください。"
-          }
-        }
-      }
-    },
     "Keep the PCI setting used during Windows installation." : {
       "comment" : "Explains the lock beside the current PCI setting.",
       "localizations" : {
@@ -5948,16 +6007,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "2 CPUでインストールしたWindows 2000など、MPS対応のOSを1 CPUで起動するときにオンにします。2 CPU以上では常に有効です。リセット後に反映します。"
-          }
-        }
-      }
-    },
-    "Turn this on before installing Windows 2000. Some older software expects the same device to respond at multiple I/O addresses." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Windows 2000をインストールする前にオンにします。古いソフトの一部は、複数のI/Oアドレスで同じ機器が応答することを前提にしています。"
           }
         }
       }
