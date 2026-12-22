@@ -17,6 +17,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
 TOOLS = W["WORK"]
+MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
+floppy = MEDIA["floppy"]
 APIS = {"GetStdHandle": 4, "WriteFile": 20, "ExitProcess": 4, "GetTickCount": 0,
         "CreateThread": 24, "WaitForSingleObject": 8, "GetExitCodeThread": 8, "CloseHandle": 4,
         "GetCurrentProcess": 0, "GetCurrentThread": 0, "GetSystemInfo": 4,
@@ -84,35 +86,6 @@ def linker():
         for path in tools.glob("lib/rustlib/*/bin/rust-lld"):
             return [str(path), "-flavor", "link"]
     raise SystemExit("Set LLD_LINK to lld-link or install Rust with rust-lld.")
-
-
-def floppy(files):
-    # 77 cylinders, 2 heads, 8 sectors, 192 root entries and two FATs.
-    image = bytearray(1232 * 1024)
-    struct.pack_into("<3s8sHBHBHHBHHHIIBBBI11s8s", image, 0, b"\xeb\x3c\x90", b"NP2A-RS ", 1024, 1, 1,
-                     2, 192, 1232, 0xfe, 2, 8, 2, 0, 0, 0, 0, 0x29, 0x98210001, b"NO NAME    ", b"FAT12   ")
-    image[62:66] = b"\xfa\xf4\xeb\xfd"  # Halt if accidentally selected as the boot disk.
-    image[510:512] = b"\x55\xaa"
-    fat = bytearray(2048)
-    fat[:3] = b"\xfe\xff\xff"
-    cluster = 2
-    for i, (name, contents) in enumerate(files.items()):
-        base, suffix = name.split(".")
-        path = (base.ljust(8) + suffix).encode("ascii")
-        n = (len(contents) + 1023) // 1024
-        if i >= 192 or len(path) != 11 or not n or cluster + n > 1223:
-            raise ValueError("Bad FAT12 entry " + name)
-        struct.pack_into("<11sB12xHHI", image, 5120 + 32*i, path, 0x20, 0x5c21, cluster, len(contents))
-        start = (cluster + 9) * 1024
-        image[start:start+len(contents)] = contents
-        for j in range(n):
-            offset, shift = cluster * 3 // 2, 4 * (cluster % 2)
-            previous, = struct.unpack_from("<H", fat, offset)
-            next_id = 0xfff if j + 1 == n else cluster + 1
-            struct.pack_into("<H", fat, offset, previous | next_id << shift)
-            cluster += 1
-    image[1024:5120] = fat * 2
-    return image
 
 
 def imports(tmp, apis):
@@ -245,7 +218,11 @@ def main():
     p.add_argument("--desktop", action="store_true", help="add Windows 2000 display, audio, FIR and disk tests")
     p.add_argument("--driver", type=Path, action="append", default=[], metavar="ZIP",
                    help="make a separate disk from an original NP21/W archive for local use")
+    p.add_argument("--kit", action="store_true",
+                   help="add RSSETUP.HDM with desktop tests and local copies of the selected drivers")
     args = p.parse_args()
+    if args.kit and not args.driver:
+        p.error("--kit requires at least one --driver ZIP")
     if args.output.exists() or not 1 <= args.groups <= 65534 or not 1 <= args.rounds <= 256:
         p.error("choose a new directory, 1..65534 groups and 1..256 rounds")
     try:
@@ -253,14 +230,19 @@ def main():
     except (ValueError, OSError, zipfile.BadZipFile, RuntimeError) as error:
         p.error(str(error))
     with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as d:
-        files = build(Path(d).resolve(), args.groups, args.rounds, desktop=args.desktop)
-    files["RSWIN32.HDM"] = floppy(files)
+        files = build(Path(d).resolve(), args.groups, args.rounds, desktop=args.desktop or args.kit)
+    disks = {"RSWIN32.HDM": floppy(files)}
+    if args.kit:
+        disks["RSSETUP.HDM"] = MEDIA["setup_disk"](files, drivers)
+    files.update(disks)
     files.update(drivers)
     args.output.mkdir(parents=True)
     for name, raw in files.items():
         with (args.output / name).open("xb") as target:
             target.write(raw)
     print("Verified three loop bodies and both x87 tables. Use RSWIN32.HDM as a data disk.", flush=True)
+    if args.kit:
+        print("For local use only. Open START.TXT on RSSETUP.HDM after Windows starts.")
 
 
 if __name__ == "__main__":

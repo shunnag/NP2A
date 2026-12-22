@@ -7,6 +7,7 @@ import re
 import runpy
 import struct
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
 driver = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win2000"))
@@ -52,7 +53,47 @@ def storage_inputs():
         bad(path)
 
 
+def kit_inputs():
+    win = driver["WIN"]
+    media = win["MEDIA"]
+    read, write = media["read_disk"], media["floppy"]
+    files = {"W2K": {"INSTALL.BAT": b"local", "NPMOUSE.SYS": bytes(range(256)) * 7},
+             "README.TXT": b"test"}
+    disk = write(files)
+    assert len(disk) == 1232 * 1024 and disk[1024:3072] == disk[3072:5120]
+    assert read(disk) == files
+    kit = media["setup_disk"]({"CHECK.BAT": b"test"}, {"NPMOUSE.HDM": disk})
+    tree = read(kit)
+    assert tree["NPMOUSE"] == files and b"W2K\\INSTALL.BAT" in tree["MOUSE.BAT"]
+    guide = tree["START.TXT"].decode("cp932")
+    assert "MOUSE.BAT" in guide and "NPDISP" not in guide
+
+    def invalid(fn, *args):
+        try:
+            fn(*args)
+        except ValueError:
+            return
+        raise SystemExit("Accepted bad PC-98 driver media")
+    invalid(write, {"BAD/FILE": b"bad"})
+    invalid(write, {"BIG.BIN": bytes(1222 * 1024)})
+    invalid(write, {"DIR": {f"F{i}": b"x" for i in range(31)}})
+    invalid(read, disk[:-1])
+    damaged = bytearray(disk)
+    damaged[1024] ^= 1
+    invalid(read, damaged)
+    # Make cluster 2 point back to itself, in both copies of the FAT.
+    for offset in (1024, 3072):
+        struct.pack_into("<H", disk, offset + 3, 2)
+    invalid(read, disk)
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "fake.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("npmouse/npmouse.hdm", write(files))
+        invalid(win["driver_disk"], path)
+
+
 def main():
+    kit_inputs()
     storage_inputs()
     # The first RTM launch grouped 122 or 130 slots into batches. The
     # same CPU must reproduce the split, even when both totals agree.
