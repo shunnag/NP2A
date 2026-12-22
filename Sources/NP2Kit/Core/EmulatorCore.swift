@@ -932,6 +932,9 @@ public final class EmulatorCore {
     public static func setJoystick(connected: Bool, buttons: JoystickButtons) {
         NP2AActiveCoreGet()?.pointee.joystick_set(connected, buttons.rawValue)
     }
+    static func sampleJoystick(buttons: JoystickButtons, x: UInt16, y: UInt16, face: UInt8) {
+        NP2AActiveCoreGet()?.pointee.joystick_sample(true, buttons.rawValue, x, y, face)
+    }
 
     public func keyDown(_ code: UInt8) { api.pointee.key_down(code) }
     public func keyUp(_ code: UInt8) { api.pointee.key_up(code) }

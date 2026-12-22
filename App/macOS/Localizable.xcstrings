@@ -11,6 +11,16 @@
         }
       }
     },
+    "Choose Joystick port above and run NPJINST.EXE in Windows. The left stick and A, B, X, Y work independently of sound board mappings." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上で「ジョイスティックポート」を選び、Windows で NPJINST.EXE を実行します。左スティックと A・B・X・Y は音源ボードのボタン割り当てに影響されません。"
+          }
+        }
+      }
+    },
     "Clipboard Changed" : {
       "localizations" : {
         "ja" : {
@@ -228,6 +238,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "リセット前に Windows をシャットダウンしてください。追加ドライバは Windows 内で導入します。"
+          }
+        }
+      }
+    },
+    "Virtual joystick for Windows 2000 (NPJOY)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000 用仮想ジョイスティック（NPJOY）"
           }
         }
       }

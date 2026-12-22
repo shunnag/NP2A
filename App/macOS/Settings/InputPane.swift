@@ -88,6 +88,10 @@ struct InputPane: View {
             }
             .disabled(!editor.isLoaded)
             Section("Joystick", scope: .machine(editor.kind)) {
+                if editor.catalog.has("rs_joy") {
+                    Toggle("Virtual joystick for Windows 2000 (NPJOY)", isOn: editor.bool("rs_joy"))
+                        .settingsHelp(Text("Choose Joystick port above and run NPJINST.EXE in Windows. The left stick and A, B, X, Y work independently of sound board mappings."))
+                }
                 Toggle("Swap the joystick buttons", isOn: editor.bool("btn_MODE"))
                 Toggle("Rapid fire for the joystick buttons", isOn: editor.bool("btnRAPID"))
                 if editor.catalog.availability(of: "GAMEPORT") == .live {

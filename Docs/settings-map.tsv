@@ -420,3 +420,4 @@ NP2A	rs_cpus	-	rs_cpus	pane:Machine	Guest CPU count at reset for RS (IA-32) with
 NP2A	rs_apic	-	rs_apic	pane:Machine	Keep the APIC board with one RS processor at reset. More than one CPU always uses the board.	live	absent
 NP2A	rs_nd2	-	rs_nd2	pane:Display	Optional Windows 2000 display adapter for the PC-9821 RS build. Requires the NP21/W guest driver.	live	absent
 NP2A	rs_clip	-	rs_clip	pane:Input	Optional Windows 2000 text ports for the PC-9821 RS build. The Mac clipboard changes only on user request.	live	absent
+NP2A	rs_joy	-	rs_joy	pane:Input	Optional Windows 2000 virtual joystick for the PC-9821 RS build. Separate from the game port.	live	absent
