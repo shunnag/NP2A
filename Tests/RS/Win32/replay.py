@@ -95,6 +95,21 @@ Context OK processors=2 threads=2 returns=8 masks=3,3 x87=1 SSE=1"""
         raise SystemExit("HLT probe enabled by default")
     sample = "HLT idle frames=2700 counts=0,23\nHLT RSSMP counts=2,3\nHLT RSX87 counts=15,1"
     halts = halt_records(sample, 1, 2700, 2)
+    fir = ("\nFIR OK processors=2 active=3 assigned=3 APIC=3 samples=2097152 guest_ms=422 "
+           "clocks32=33110000 ap_slices=52256 ap_batched=8 ipis=192 host_ns=1 process_ns=2")
+    pcm_halts = halt_records(sample + "\nHLT RSPCM counts=1,2", 1, 2700, 2, pcm=True)
+    pcm = []
+    check(current + fir, 1, pcm, pcm=True, halts=pcm_halts)
+    remap = fir.replace("52256 ap_batched=8", "52264 ap_batched=0")
+    check(previous + remap, 1, pcm, pcm=True, halts=pcm_halts)
+    for bad in ("", fir + fir, fir.replace("422", "423"), fir.replace("APIC=3", "APIC=1"),
+                fir.replace("2097152", "2097151"), fir.replace("52256", "52257")):
+        try:
+            check(current + bad, 1, pcm, pcm=True, halts=pcm_halts)
+        except SystemExit:
+            continue
+        raise SystemExit("Accepted missing or different PCM work")
+    reject(current + fir, "unrequested PCM probe")
     idle = []
     check(current, 1, idle, halts=halts)
     check(previous, 1, idle, halts=halts)

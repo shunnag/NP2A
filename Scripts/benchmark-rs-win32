@@ -131,10 +131,14 @@ def desktop_tools(tmp, *, timing=False):
     api = imports(tmp, DESKTOP_APIS)
     flags = ["-DRS_TEST_TIMING"] if timing else []
     files = {}
-    for case, exe in (("info", "RSINFO.EXE"), ("desktop", "RSDESK.EXE"), ("gdi", "RSGDI.EXE")):
+    pcm = runpy.run_path(str(TOOLS.parent / "Linux98/build.py"))
+    (tmp / "pcm-values.h").write_bytes(pcm["pcm_header"]("fir"))
+    for case, exe in (("info", "RSINFO.EXE"), ("desktop", "RSDESK.EXE"), ("gdi", "RSGDI.EXE"),
+                      ("pcm", "RSPCM.EXE")):
+        header = ["-include", "pcm-values.h"] if case == "pcm" else []
         subprocess.run(["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-march=i386",
                         "-ffreestanding", "-fno-builtin", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-Wno-unused-function", *flags, "-c", TOOLS / f"win32-{case}.c", "-o", "desktop.obj"],
+                        "-Wno-unused-function", *flags, *header, "-c", TOOLS / f"win32-{case}.c", "-o", "desktop.obj"],
                        cwd=tmp, check=True)
         subprocess.run([*linker(), "/machine:x86", "/nodefaultlib", "/subsystem:console,4.00",
                         "/osversion:4.00", "/timestamp:0", "/entry:mainCRTStartup",
@@ -222,9 +226,12 @@ def build(tmp, groups, rounds, *, timing=False, desktop=False):
                   "A:\\CHECK.BAT runs both checks and waits for a key at the end.",
                   "RSGDI.EXE    Compare every screen pixel with a 32-bit DIB at each step.",
                   "             Use 16/24/32-bit color. Keep the test window visible.",
-                  "A:\\DRAW.BAT runs RSGDI separately and waits for a key."]
+                  "A:\\DRAW.BAT runs RSGDI separately and waits for a key.",
+                  "RSPCM.EXE    Checks 16 PCM blocks split across the active CPUs.",
+                  "A:\\PCM.BAT runs it and waits. Expect OK 16/16, APIC mask 3 for two CPUs."]
         data["CHECK.BAT"] = (b"@echo off\r\nA:\\RSINFO.EXE\r\nA:\\RSDESK.EXE\r\npause\r\n")
         data["DRAW.BAT"] = b"@echo off\r\nA:\\RSGDI.EXE\r\npause\r\n"
+        data["PCM.BAT"] = b"@echo off\r\nA:\\RSPCM.EXE\r\npause\r\n"
     data["README.TXT"] = ("\r\n".join(guide) + "\r\n").encode("ascii")
     return data
 
@@ -234,7 +241,7 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--groups", type=int, default=512, help="groups per round, as in benchmark-rs")
     p.add_argument("--rounds", type=int, default=16, help="repeat the same input for a longer host interval")
-    p.add_argument("--desktop", action="store_true", help="add Windows 2000 display, audio and disk tests")
+    p.add_argument("--desktop", action="store_true", help="add Windows 2000 display, audio, FIR and disk tests")
     p.add_argument("--driver", type=Path, action="append", default=[], metavar="ZIP",
                    help="make a separate disk from an original NP21/W archive for local use")
     args = p.parse_args()

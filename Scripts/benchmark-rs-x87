@@ -23,7 +23,8 @@ BEFORE_ORDER = "6e38814810e4a148b5733782e1c59189d43a1827"
 BASELINES = {rev[:7]: rev for rev in (PREVIOUS, BEFORE_FLAGS, BEFORE_PLAN, BEFORE_MEMORY, BEFORE_ORDER)}
 AFTER_FLAGS = "3fef84ce5d7e710e3cb6fc0ecb156c95fd9e792c"
 AFTER_ORDER = "63779cba1fb90837eda04abce4baa0dc6f790f45"
-CANDIDATES = {rev[:7]: rev for rev in (AFTER_FLAGS, BEFORE_MEMORY, BEFORE_ORDER, AFTER_ORDER)}
+BEFORE_PAIR = "7a45a260ad729d21570b97c0e8b53bd98269cce3"
+CANDIDATES = {rev[:7]: rev for rev in (AFTER_FLAGS, BEFORE_MEMORY, BEFORE_ORDER, AFTER_ORDER, BEFORE_PAIR)}
 CASES = tuple(name for name in B["CASES"] if name.startswith("x87") and name not in B["CHECK_ONLY"]) + ("xmm-float",)
 CONTROLS = ("pm-alu", "pm-data", "mixed", "mmx", "sse2")
 
@@ -41,11 +42,21 @@ def previous_project(tmp, revision=PREVIOUS):
     manifest = B["prepare_project"](tree, False, rs=True)
     (tree / cpu).rename(tmp / "unused")
     subprocess.run(["/usr/bin/tar", "-xf", "-"], cwd=tree, input=archive, check=True)
-    # Retain the same interrupt board, including the optional single-CPU
-    # APIC, and the board's side-effect-free LAPIC ID load in linked code.
-    for name in ("apic.c", "chain.c", "mp.c", "mptable.c", "rs_mp.h", "idle.h", "runtime.h",
-                 "display.c", "nd2.c", "nd2.h", "rs_display.h",
-                 "storage.c", "rs_storage.h", "rs_guest.h"):
+    if revision == BEFORE_PAIR:
+        # Already has all the device interfaces. Include its scheduler
+        # unchanged so the Windows replay can measure both new paths.
+        return tree, manifest
+    # All older FPU revisions share the build-15 board's APIC interface.
+    # The current scheduler needs loop entry points those cores lack.
+    # Keep their scheduler at the last revision before that API change.
+    board = ("apic.c", "chain.c", "mp.c", "mptable.c", "rs_mp.h", "idle.h", "runtime.h")
+    archive = subprocess.check_output(["git", "archive", BEFORE_PAIR,
+                                       *(cpu + "/" + name for name in board)], cwd=ROOT)
+    subprocess.run(["/usr/bin/tar", "-xf", "-"], cwd=tree, input=archive, check=True)
+    for name in ("display.c", "nd2.c", "nd2.h", "rs_display.h",
+                 "storage.c", "rs_storage.h", "rs_guest.h",
+                 "clip.c", "clip.h", "clip_ports.c", "npjoy.c", "npjoy.h",
+                 "ntshare.c", "ntshare.h", "ntshare_abi.h"):
         (tree / cpu / name).write_bytes((tmp / "unused" / name).read_bytes())
     return tree, manifest
 

@@ -9,15 +9,17 @@
 #include <cpucore.h>
 #include <pccore.h>
 #include <rs_mp.h>
+#include <runtime.h>
 
 static unsigned phase, count, active_mask, process_mask, main_cpu, second_cpu, problem, groups;
 static unsigned assigned, observed, version, apic[8], resumed[2], xmm;
 uint64_t rs_test_win32_batched;
 static uint64_t start, stop, process_start, process_stop, slices, batched, ipis;
+static uint64_t user_batches, user_parallel;
 static uint32_t clocks;
 static int observe_halt, recording;
 static uint64_t halts[RS_CPUS];
-static unsigned width, height, depth, pcm, midi;
+static unsigned width, height, depth, pcm, midi, guest_ms;
 static struct {
     uint64_t host, process;
     uint32_t clocks;
@@ -122,9 +124,9 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         phase = 9;
         begin_interval();
         return;
-    case 7: {  /* One completed x87 worker pinned to each Windows CPU. */
+    case 7: case 28: {  /* One completed x87 or FIR worker per Windows CPU. */
         unsigned cpu = value & 255, id = value >> 8;
-        if (phase != 9 || cpu >= 8 || id >= 8 || id != rs_mp_id ||
+        if (phase != (n == 7 ? 9 : 27) || cpu >= 8 || id >= 8 || id != rs_mp_id ||
             (assigned & (1u << cpu)) || (observed & (1u << id))) break;
         assigned |= 1u << cpu;
         observed |= 1u << id;
@@ -189,6 +191,21 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         if (phase != 25 || value) break;
         phase = 26;
         return;
+    case 27:
+        if (phase != 1 || value != 2097152) break;
+        phase = 27;
+        user_batches = rs_runtime.user_batches;
+        user_parallel = rs_runtime.user_parallel;
+        begin_interval();
+        return;
+    case 29:
+        if (phase != 27 || observed != active_mask || assigned != process_mask) break;
+        end_interval();
+        user_batches = rs_runtime.user_batches - user_batches;
+        user_parallel = rs_runtime.user_parallel - user_parallel;
+        guest_ms = value;
+        phase = 29;
+        return;
     case 6:
         problem = value ? value : ~0u;
         return;
@@ -212,7 +229,8 @@ API void rs_test_win32_idle(unsigned frames)
 
 API int rs_test_win32_done(void)
 {
-    return problem || phase == 31 || phase == 63 || phase == 127 || phase == 18 || phase == 26;
+    return problem || phase == 31 || phase == 63 || phase == 127 ||
+           phase == 18 || phase == 26 || phase == 29;
 }
 
 API int rs_test_win32_display(unsigned expected, unsigned w, unsigned h, unsigned peak)
@@ -231,9 +249,11 @@ API int rs_test_win32_display(unsigned expected, unsigned w, unsigned h, unsigne
 
 API int rs_test_win32_report(unsigned expected, unsigned probe)
 {
-    static const unsigned complete[] = {31, 63, 127, 18, 26}; /* X87, SMP, CONTEXT, INFO, DESKTOP */
-    if (problem || probe >= 5 || probe == 3 || phase != complete[probe] || count != expected ||
-        ((phase == 31 || phase == 63) && (groups != 512 || !start || stop <= start ||
+    static const unsigned complete[] = {31, 63, 127, 18, 26, 29}; /* X87, SMP, CONTEXT, INFO, DESKTOP, FIR */
+    if (problem || probe >= sizeof(complete) / sizeof(*complete) || probe == 3 ||
+        phase != complete[probe] || count != expected ||
+        ((phase == 31 || phase == 63) && groups != 512) ||
+        ((phase == 31 || phase == 63 || phase == 29) && (!start || stop <= start ||
                           !process_start || process_stop <= process_start)) ||
         active_mask != (1u << expected) - 1 || process_mask != active_mask) {
         fprintf(stderr, "Win32 probe stopped at phase %u, Windows CPUs %u, error %08x\n",
@@ -265,7 +285,12 @@ API int rs_test_win32_report(unsigned expected, unsigned probe)
         phase = 0;
         return 0;
     }
-    if (phase == 63) {
+    if (phase == 29) {
+        printf("FIR scheduling user_batches=%llu user_parallel=%llu\n",
+               (unsigned long long)user_batches, (unsigned long long)user_parallel);
+        printf("FIR OK processors=%u active=%x assigned=%x APIC=%x samples=2097152 guest_ms=%u ",
+               count, active_mask, assigned, observed, guest_ms);
+    } else if (phase == 63) {
         printf("Windows 2000 build %u SP%u\n", version & 0xffff, version >> 16);
         printf("SMP x87 OK processors=%u active=%x assigned=%x APIC=%x groups=%u ",
                count, active_mask, assigned, observed, groups);
@@ -278,7 +303,7 @@ API int rs_test_win32_report(unsigned expected, unsigned probe)
            (unsigned long long)slices, (unsigned long long)batched,
            (unsigned long long)ipis, (unsigned long long)(stop - start),
            (unsigned long long)(process_stop - process_start));
-    if (observe_halt) report_halts(phase == 63 ? "RSSMP" : "RSX87", 0);
+    if (observe_halt) report_halts(phase == 29 ? "RSPCM" : phase == 63 ? "RSSMP" : "RSX87", 0);
     phase = 0;
     return 0;
 }

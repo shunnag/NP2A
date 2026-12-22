@@ -40,7 +40,7 @@ static void key(unsigned k)
     run(4);
 }
 
-enum { X87, SMP, CONTEXT, INFO, DESKTOP };
+enum { X87, SMP, CONTEXT, INFO, DESKTOP, FIR };
 static const char *data_bus;
 
 static void launch(unsigned probe)
@@ -54,7 +54,8 @@ static void launch(unsigned probe)
     /* Key positions on a Japanese PC-98 keyboard. */
     static const char map[] = "@1234567890-^\\@@" "qwertyuiop@[@asdfghjkl;:]zxcvbnm,./@ ";
     static const char *paths[] = {
-        "a:\\rsx87.exe", "a:\\rssmp.exe", "a:\\rsctx.exe", "a:\\rsinfo.exe", "a:\\rsdesk.exe"
+        "a:\\rsx87.exe", "a:\\rssmp.exe", "a:\\rsctx.exe", "a:\\rsinfo.exe", "a:\\rsdesk.exe",
+        "a:\\rspcm.exe"
     };
     const char *tool = data_bus && probe == DESKTOP ? "a:\\rsdata.bat" : paths[probe];
     for (const char *p = tool; *p; ++p) {
@@ -153,6 +154,14 @@ int main(int argc, char **argv)
                 CHECK(api->get_framebuffer(&fb));
                 if (rs_test_win32_display(expected, fb.width, fb.height, peak)) return 1;
             } else if (rs_test_win32_report(expected, probe)) return 1;
+            run(550);
+        }
+    }
+    if (getenv("NP2A_TEST_PCM")) {
+        for (unsigned pass = 0; pass < repeat; ++pass) {
+            launch(FIR);
+            for (unsigned n = 0; n < 8000 && !rs_test_win32_done(); ++n) run(1);
+            if (rs_test_win32_report(expected, FIR)) return 1;
             run(550);
         }
     }
