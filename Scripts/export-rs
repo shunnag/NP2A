@@ -133,7 +133,8 @@ def export(parts, work):
                       "Scripts/report-rs", "Scripts/lib/rs-report.html",
                       "Scripts/check-licenses", "Scripts/check-settings-map", "Docs/settings-map.tsv"))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app",
-                                 "Scripts/test-rs-app-display", "Tests/RS/Display/pixels.c"))
+                                 "Scripts/test-rs-app-display", "Scripts/test-rs-app-win2000",
+                                 "Tests/RS/Display/pixels.c"))
         if not parts & {"settings", "devices"}:
             # Avoid adding an unused GUI preference to the headless
             # library. The stable app exhaustively switches on these keys.

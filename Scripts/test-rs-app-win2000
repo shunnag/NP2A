@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Run the normal signed Mac app with a private copy of a two-CPU Windows 2000 HDI.
+
+Pass a powered-off PC-9800 MPS installation matching the selected boards.
+No guest input by default. With --rsinfo only, the guest must log in to
+Explorer and have the trusted RSINFO.EXE probe installed at C:\\RSINFO.EXE.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import runpy
+import shutil
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+SETUP = runpy.run_path(str(ROOT / "Scripts/test-rs-win2000"))
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def launch(frame):
+    # Use physical PC-98 key names. Never send events to other Mac apps.
+    actions = [f"{frame}:ctrl+12", f"{frame+4}:esc+5", f"{frame+254}:r+3"]
+    names = {":": "colon", "\\": "yen", ".": "period"}
+    t = frame + 505
+    for key in r"c:\rsinfo.exe":
+        actions.append(f"{t}:{names.get(key, key)}+3")
+        t += 9
+    return ",".join(actions + [f"{t+4}:return+3"])
+
+
+def cpu_seconds(pid):
+    # Only this child. Sample cumulative CPU time rather than ps's decaying %cpu.
+    proc = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "time="], text=True, capture_output=True)
+    fields = proc.stdout.strip().split(":")
+    if proc.returncode or not fields[0]:
+        return None
+    return sum(float(n) * 60 ** power for power, n in enumerate(reversed(fields)))
+
+
+def playback(args, binary, path):
+    base, result = path / "base", path / "result"
+    base.mkdir()
+    result.mkdir()
+    disk = base / "system.hdi"
+    shutil.copyfile(args.hdi, disk)
+    require(not disk.samefile(args.hdi), "The test requires a private copy")
+    settings = SETUP["SETTINGS"] + "SYSIOMSK=ff00\nrs_apic=true\n"
+    if args.pci:
+        settings = settings.replace("USE98PCI=false", "USE98PCI=true")
+    if args.display == "xe10":
+        settings = settings.replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
+    if args.display == "npdisp":
+        settings += "rs_nd2=true\n"
+    settings += "SNDboard=" + ("60" if args.audio == "wss" else "04") + "\n"
+    # Start at x4 so the test verifies that the preset actually changes it.
+    (base / "np2a.ini").write_text(settings + "clk_base=2457600\nclk_mult=4\n")
+    cmd = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
+           "--base-dir", base, "--hdd", disk, "--rs-windows2000", "--frames", str(args.frames)]
+    if args.rsinfo:
+        cmd += ["--keys", launch(args.rsinfo)]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
+    env.update(NP2A_RS_ENGINE="auto", NP2A_RS_STATS="1", NP2A_RS_SMP="auto")
+    samples = []
+    with (path / "log").open("wb") as log:
+        with subprocess.Popen(cmd, cwd=path, env=env, stdout=log, stderr=log) as proc:
+            start = time.monotonic()
+            try:
+                while proc.poll() is None:
+                    elapsed = time.monotonic() - start
+                    require(elapsed < args.timeout, "Playback timed out")
+                    cpu = cpu_seconds(proc.pid)
+                    if cpu is not None:
+                        samples.append((elapsed, cpu))
+                    try:
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+    report = result / "report.json"
+    require(proc.returncode == 0 and report.is_file(), "Playback failed or did not produce a report")
+    r = json.loads(report.read_bytes())
+    require(r["result"] == "pass" and not r["failures"] and r["framesRun"] == args.frames and
+            r["playbackOnly"] and r["machineType"] == "pc9821" and r["configuration"] == "Release" and
+            r["baseDirectoryKind"] == "given" and Path(r["hardDisks"][0]["path"]).samefile(disk),
+            "Unexpected app session or disk")
+    rs = r["rs"]
+    require(rs["processors"] == 2 and rs["apic"] and rs["onlineMask"] == 3 and rs["jit"] and rs["runs"],
+            "The two processors did not come online with the automatic Arm64 engine")
+    hw = r["rsWindows2000"]
+    require(hw["multiplier"] == 32 and hw["ioMask"] == 0xff00 and hw["memoryMB"] == 64 and hw["ide"]
+            and hw["pci"] == args.pci and hw["cirrus"] == (args.display == "xe10")
+            and hw["npdisp"] == (args.display == "npdisp") and hw["soundBoard"] == (96 if args.audio == "wss" else 4),
+            "Unexpected Windows 2000 preset")
+    require(r["audio"]["muted"] and r["renderer"]["uploads"] and r["intervals"], "No playback measurements")
+    rows = r["intervals"]
+    print(f"2 CPUs online, {r['framesRun']} frames, {r['framesPerSecond']:.3f} fps, "
+          f"process CPU {r['processCPUSeconds']:.3f} s")
+    print(f"Mac overlap peak {rs['peak']}, parallel user batches "
+          f"{rs['userParallel']}/{rs['userBatches']} eligible")
+    last = [s for s in samples if s[0] >= samples[-1][0] - 60]
+    if len(last) > 1:
+        elapsed = last[-1][0] - last[0][0]
+        print(f"Last {elapsed:.1f} s: {100 * (last[-1][1] - last[0][1]) / elapsed:.2f}% of one Mac core")
+    print(f"Muted playback: {r['audio']['underruns']} underruns, {r['audio']['droppedFrames']} frames dropped")
+    for row in rows:
+        if row["audioUnderruns"] or row["audioDroppedFrames"]:
+            print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
+                  "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"])
+    if args.rsinfo:
+        peak = max((row["audioPeak"] for row in rows if args.rsinfo + 600 <= row["endFrame"]
+                    <= args.rsinfo + 1500), default=0)
+        require(peak > 0, "No signal during the probe interval. Check login, audio driver and RSINFO path.")
+        print(f"Peak during probe window: {peak:.5f} before mute")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--app", type=Path, default=ROOT / "out/NP2A-RS.app")
+    p.add_argument("--hdi", type=Path, required=True)
+    p.add_argument("--frames", type=int, default=18000)
+    p.add_argument("--timeout", type=int, default=720)
+    p.add_argument("--display", choices=("native", "xe10", "npdisp"), default="native")
+    p.add_argument("--audio", choices=("86", "wss"), default="86")
+    p.add_argument("--pci", action="store_true", help="only for Windows installed with PCI")
+    p.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
+    args = p.parse_args()
+    args.hdi = args.hdi.expanduser().resolve()
+    if not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi":
+        p.error("pass a powered-off Windows 2000 test HDI")
+    if not 1000 <= args.frames <= 300000 or args.timeout < 1:
+        p.error("choose a positive timeout and 1000..300000 frames")
+    if args.rsinfo is not None and not 1 <= args.rsinfo <= args.frames - 1500:
+        p.error("allow at least 1500 frames after launching RSINFO")
+    app = args.app.resolve()
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    ident = info["CFBundleIdentifier"]
+    require(ident == "io.github.shunnag.NP2A.RS" and info["CFBundleExecutable"] == "NP2A-RS",
+            "Use the standard RS app")
+    sandbox = Path.home() / "Library/Containers" / ident / "Data/tmp"
+    require(sandbox.is_dir(), "Run Scripts/build-mac --test first")
+    digest = SETUP["B"]["disk_hash"]
+    before = digest(args.hdi)
+    print("NP2A-RS", info["NP2AVersion"], "2 CPUs", args.display, args.audio, "temporary HDI", flush=True)
+    try:
+        with tempfile.TemporaryDirectory(dir=sandbox, prefix="NP2A-RS-win-") as tmp:
+            playback(args, app / "Contents/MacOS/NP2A-RS", Path(tmp))
+    finally:
+        require(before == digest(args.hdi), "The source HDI changed during the test")
+
+
+if __name__ == "__main__":
+    main()
