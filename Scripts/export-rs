@@ -127,10 +127,12 @@ def export(parts, work):
         paths = {p for p in changed if p.startswith((
             "Sources/", "Tests/", "Patches/NP2kai/", "Scripts/test-rs-", "Scripts/benchmark-rs"
         ))}
+        # Keep the report that reads the caller's logs. The FPU report
+        # and table verifier need the full branch's Docs/RS data and
+        # screenshots, which are not part of either opt-in code patch.
         paths.update(("Scripts/benchmark-core", "Scripts/benchmark-sound", "Scripts/test-core-vectors",
                       "Scripts/test-core-devices", *CONTRACTS,
-                      "Scripts/export-core-patch", "Scripts/check-rs-win2000-samples",
-                      "Scripts/report-rs-fpu", "Scripts/lib/rs-fpu-report.html",
+                      "Scripts/export-core-patch",
                       "Scripts/report-rs", "Scripts/lib/rs-report.html",
                       "Scripts/check-licenses", "Scripts/check-settings-map", "Docs/settings-map.tsv"))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app",

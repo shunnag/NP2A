@@ -97,11 +97,11 @@ def test_build(tree, label):
             verify("Scripts/build-mac", **env)
             derived = tree / ".build/NP2A-mac"
             products = derived / "Build/Products/Release"
-            verify("Scripts/check-core-isolation", str(products))
             verify("Scripts/check-licenses", str(products), **env)
         else:
             path = run(tree, "swift", "build", *args, "--show-bin-path", **env)
             products = Path(path.decode().strip().splitlines()[-1])
+        verify("Scripts/check-core-isolation", str(products))
         for core in ("NP2Core", "NP2Core98"):
             symbols = run(tree, "nm", "-U", "-j", products / (core + ".o")).splitlines()
             expected = mode == "1" and core == "NP2Core"
@@ -192,6 +192,11 @@ def main():
             if label in ("core", "settings"):
                 require({"Scripts/report-rs", "Scripts/lib/rs-report.html", "Scripts/check-licenses"} <= paths,
                         label + " lost the measurement or licence checks")
+                require("Sources/NP2Core/rs/isolation.S" in paths,
+                        label + " lost the native input for the RS relocatable link")
+                require(not ({"Scripts/check-rs-win2000-samples", "Scripts/report-rs-fpu",
+                              "Scripts/lib/rs-fpu-report.html"} & paths),
+                        label + " includes report tools without their research data")
                 require({"Patches/NP2kai/0112-rs-npdisp2k.patch", "Patches/NP2kai/0113-rs-storage.patch",
                          "Patches/NP2kai/0114-rs-npclip.patch", "Patches/NP2kai/0115-rs-npjoy.patch",
                          "Patches/NP2kai/0116-rs-hostdrive.patch", "Scripts/test-rs-nd2-core",
