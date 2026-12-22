@@ -35,7 +35,8 @@ def check(app):
 
     run(0, "--version", expect=[info["NP2AVersion"]])
     for flag in ("--help", "-h"):
-        run(0, flag, expect=["--windows-2000", "--check", "--fast-start", "--no-seamless", "HDI", "NHD"])
+        run(0, flag, expect=["--windows-2000", "--check", "--fast-start", "--no-seamless",
+                             "--audio-buffer-ms 50|80|100", "HDI", "NHD"])
     for language, help_text, error_text in (("ja", "読み込みません", "引数"), ("en", "not loaded", "argument")):
         prefix = ["-AppleLanguages", f"({language})"]
         lock = "同時使用" if language == "ja" else "share this lock"
@@ -66,7 +67,11 @@ def check(app):
         image.write_bytes(header.ljust(4096 + 16384, b"\0"))
         original = image.read_bytes(), image.stat().st_mtime_ns
         run(0, *args, expect=["HDI OK PC-9821 RS", "CPUs=2", "APIC=on", "RAM=64MB", "PCI=off",
-                             "display=xe10", "audio=86", "seamless=on", "fast-start=off"])
+                             "display=xe10", "audio=86", "seamless=on", "fast-start=off", "audio-buffer-ms=50"])
+        for ms in ("50", "80", "100"):
+            run(0, *args, "--audio-buffer-ms", ms, expect=[f"audio-buffer-ms={ms}", "audio=86"])
+        run(os.EX_USAGE, *args, "--audio-buffer-ms", "0")
+        run(os.EX_USAGE, *args, "--audio-buffer-ms", "80", "--audio-buffer-ms", "100")
         run(os.EX_USAGE, "--windows-2000", image.name, "--check", cwd=tmp)
         run(0, "--windows-2000", image, "--no-seamless", "--display", "npdisp", "--audio", "off",
             "--check", "--fast-start", "--pci", cwd=tmp,

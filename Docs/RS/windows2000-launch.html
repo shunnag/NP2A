@@ -121,6 +121,16 @@ footer { padding:16px 2px; font-size:.87rem; color:var(--sub) }
       <p>WindowsをインストールしたときにPCIが有効だった場合に選びます。</p>
     </div>
     <details>
+      <summary>音が途切れるとき</summary>
+      <label for="buffer">Macの音声バッファ</label>
+      <select id="buffer" aria-describedby="buffer-help">
+        <option value="50">50 ms（標準）</option>
+        <option value="80">80 ms</option>
+        <option value="100">100 ms</option>
+      </select>
+      <p id="buffer-help" class="hint">ほかの作業中に音が途切れる場合は80 msを試してください。大きくすると音が出るまでの時間も長くなります。</p>
+    </details>
+    <details>
       <summary>アプリの場所を変更する</summary>
       <label for="app">NP2A-RS.app のパス</label>
       <input id="app" type="text" value="/Applications/NP2A-RS.app" aria-describedby="error" autocomplete="off" spellcheck="false" autocapitalize="off">
@@ -184,6 +194,7 @@ function update() {
   }
 
   const args = ['--windows-2000 "$disk"', "--display", field("display").value, "--audio", field("audio").value];
+  if (field("buffer").value !== "50") args.push("--audio-buffer-ms", field("buffer").value);
   if (field("fast").checked) args.push("--fast-start");
   if (!field("seamless").checked) args.push("--no-seamless");
   if (field("pci").checked) args.push("--pci");

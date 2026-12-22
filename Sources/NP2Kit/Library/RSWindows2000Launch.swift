@@ -54,6 +54,18 @@ public struct RSWindows2000Launch: Sendable {
         }
     }
 
+    /// Host output only. Leave the guest's mixer, clock, and sound board unchanged.
+    public enum AudioBuffer: Int, Sendable, CaseIterable {
+        case standard = 50, extended = 80, long = 100
+
+        public init?(argument: String) {
+            guard let ms = Int(argument), String(ms) == argument else { return nil }
+            self.init(rawValue: ms)
+        }
+
+        public var seconds: Double { Double(rawValue) / 1_000 }
+    }
+
     public enum Audio: String, Sendable {
         case board86 = "86", wss, sb16, off
         var board: RSWindows2000.Audio {
@@ -106,6 +118,7 @@ public struct RSWindows2000Launch: Sendable {
     public let format: DiskFormat
     public let display: Display
     public let audio: Audio
+    public let audioBuffer: AudioBuffer
     public let pci: Bool
     public let fastStart: Bool
     public let seamless: Bool
@@ -131,6 +144,7 @@ public struct RSWindows2000Launch: Sendable {
         var file: String?
         var display = Display.xe10
         var audio = Audio.board86
+        var audioBuffer = AudioBuffer.standard
         while let key = args.next() {
             if key.hasPrefix("-psn_") { continue }
             if ["-NSDocumentRevisionsDebugMode", "-ApplePersistenceIgnoreState",
@@ -140,7 +154,7 @@ public struct RSWindows2000Launch: Sendable {
             }
             guard flags.insert(key).inserted else { throw Failure.syntax(key) }
             switch key {
-            case "--windows-2000", "--display", "--audio":
+            case "--windows-2000", "--display", "--audio", "--audio-buffer-ms":
                 guard let value = args.next(), !value.isEmpty, !value.hasPrefix("-"),
                       !value.utf8.contains(0) else { throw Failure.syntax(key) }
                 switch key {
@@ -148,6 +162,9 @@ public struct RSWindows2000Launch: Sendable {
                 case "--display":
                     guard let choice = Display(rawValue: value) else { throw Failure.syntax(key) }
                     display = choice
+                case "--audio-buffer-ms":
+                    guard let choice = AudioBuffer(argument: value) else { throw Failure.syntax(key) }
+                    audioBuffer = choice
                 default:
                     guard let choice = Audio(rawValue: value) else { throw Failure.syntax(key) }
                     audio = choice
@@ -185,7 +202,8 @@ public struct RSWindows2000Launch: Sendable {
         if audio == .off { settings.soundBoardID = 0 }
         guard settings.rsWindowAccelerator == display.accelerator,
               audio != .sb16 || settings.soundBoardID == 0x41 else { throw Failure.unsupported }
-        return .windows2000(Self(image: image, format: format, display: display, audio: audio, pci: pci,
+        return .windows2000(Self(image: image, format: format, display: display, audio: audio,
+                                 audioBuffer: audioBuffer, pci: pci,
                                  fastStart: flags.contains("--fast-start"), seamless: !flags.contains("--no-seamless"),
                                  checkOnly: flags.contains("--check"), settings: settings))
     }
@@ -237,7 +255,7 @@ public struct RSWindows2000Launch: Sendable {
     public var summary: String {
         "PC-9821 RS CPUs=2 APIC=on RAM=64MB IDE0=\(format.rawValue.uppercased()) PCI=\(pci ? "on" : "off") " +
         "display=\(display.rawValue) audio=\(audio.rawValue) seamless=\(seamless ? "on" : "off") " +
-        "fast-start=\(fastStart ? "on" : "off")"
+        "fast-start=\(fastStart ? "on" : "off") audio-buffer-ms=\(audioBuffer.rawValue)"
     }
 }
 

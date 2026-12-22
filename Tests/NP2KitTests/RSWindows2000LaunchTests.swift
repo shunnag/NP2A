@@ -1,7 +1,9 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 
 #if os(macOS)
+import AVFAudio
 import Foundation
+import NP2AudioRender
 import Testing
 @testable import NP2Kit
 
@@ -92,6 +94,14 @@ extension BootTests {
             }
             let plan = try launch(args)
             #expect(plan.image.path == args[1])
+            #expect(plan.audioBuffer == .standard)
+            #expect(plan.audioBuffer.seconds == AudioOutput.Options().targetLatency)
+            for choice in Launch.AudioBuffer.allCases {
+                let other = try launch(args + ["--audio-buffer-ms", String(choice.rawValue)])
+                #expect(other.audioBuffer == choice)
+                #expect(other.settings.values == plan.settings.values)
+                #expect(other.summary.contains("audio-buffer-ms=\(choice.rawValue)"))
+            }
             #expect(!plan.pci && !plan.fastStart && !plan.checkOnly && plan.seamless)
             #expect(plan.settings[bool: "rs_apic"] && plan.settings[number: "rs_cpus"] == 2)
             #expect(!plan.settings[bool: "USE98PCI"])
@@ -110,6 +120,60 @@ extension BootTests {
             #expect(other.settings.soundBoardID == 0 && other.settings.rsWindowAccelerator == .npdisp)
             #expect(!other.settings[bool: "USEMPU98"] && !other.settings[bool: "USE_SMPU"])
             #expect(other.library != plan.library)
+        }
+
+        @Test func invalidOutputBuffers() {
+            let args = ["--windows-2000", "/disk.nhd", "--audio-buffer-ms"]
+            for rest in [[], ["0"], ["-1"], ["050"], ["+80"], ["80.0"], ["100ms"], ["150"],
+                         ["999999999999999999999999"], ["50", "--audio-buffer-ms", "80"]] {
+                #expect(throws: Launch.Failure.syntax("--audio-buffer-ms")) { try Launch.parse(args + rest) }
+            }
+        }
+
+        /// Let the actual source render ten 256-frame requests without a refill.
+        /// At 44.1 kHz this covers one video period followed by a 41 ms stall.
+        /// Use no physical audio device and never depend on wall-clock sleeps.
+        @Test(arguments: Launch.AudioBuffer.allCases)
+        func outputAcrossProducerDelay(buffer: Launch.AudioBuffer) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let rate = 44_100
+            let core = try EmulatorCore(configuration: AudioRateTests.configuration(base: base, rate: UInt32(rate)),
+                                        kind: .pc9821)
+            let target = AudioOutput(sampleRate: rate, options: .init(targetLatency: buffer.seconds)).targetQueuedFrames
+            #expect(target == rate * buffer.rawValue / 1_000)
+            let format = try #require(AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2))
+            let engine = AVAudioEngine()
+            let node = NP2AMakeAudioSourceNode(format)
+            engine.attach(node)
+            try engine.connectNode(node, to: engine.mainMixerNode, format: format)
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 256)
+            let output = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256))
+            try engine.start()
+            defer {
+                engine.stop()
+                NP2AAudioRenderSetLatencyLimit(6615, 2205)
+                NP2AAudioRenderResetStats()
+            }
+            AudioRateTests.drain()
+            core.run(frames: 12)
+            let excess = EmulatorCore.audioAvailable - target
+            try #require(excess > 0)
+            var data = [Int16](repeating: 0, count: 2 * excess)
+            _ = data.withUnsafeMutableBufferPointer { EmulatorCore.pullAudio(into: $0.baseAddress!, frames: excess) }
+            try #require(EmulatorCore.audioAvailable == target)
+            NP2AAudioRenderResetStats()
+            NP2AAudioRenderSetLatencyLimit(6615, UInt32(target))
+            for _ in 0..<10 {
+                let status = try engine.renderOffline(256, to: output)
+                try #require(status == .success)
+            }
+            let stats = NP2AAudioRenderGetStats()
+            #expect(stats.renderedFrames == 2560)
+            #expect(stats.pulledFrames == UInt64(min(2560, target)))
+            #expect(stats.underruns == (buffer == .standard ? 2 : 0))
+            #expect(stats.droppedFrames == 0)
+            #expect(EmulatorCore.audioAvailable == max(0, target - 2560))
         }
 
         @Test func lockValidationAndReplacement() throws {

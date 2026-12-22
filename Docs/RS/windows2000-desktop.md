@@ -53,6 +53,7 @@ open -n -a "$app" "$disk" --args --windows-2000 "$disk" --fast-start
 | `--windows-2000 /path/to/disk.hdi` | 必須。絶対パスでHDIかNHDを1台指定します。空白や日本語を含むときも上の例のように引用符で囲みます。 |
 | `--display xe10` | 標準のCirrus · Xe10。専用ドライバなら`npdisp`、増設ボードなしなら`off`。 |
 | `--audio 86` | 標準のPC-9801-86。Mate-Xは`wss`、Sound Blaster 16は`sb16`、音源ボードなしは`off`。 |
+| `--audio-buffer-ms 80` | ほかの作業中に音が途切れるときに試します。標準は50 ms。80 msと100 msを選べます。長いほど短時間の処理の遅れに強くなり、音が出るまでの時間も延びます。 |
 | `--pci` | PCIありでWindowsをインストールしたときだけ付けます。省略時はPCIなしです。 |
 | `--no-seamless` | NT用シームレスマウスが未導入のときに付けます。クリックでのキャプチャはオフです。手動切り替えは⇧⌘Mです。 |
 | `--fast-start` | 最初のキーかクリックまで無音で早送りします。省略時は標準速度です。 |

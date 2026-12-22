@@ -390,10 +390,9 @@ final class AppModel {
         do {
             // Mount the boot floppy before the first frame. A resume must
             // also wait for the state before the BIOS can write to a disk.
-            try await session.start(configuration: configuration, kind: kind,
-                                    audio: AudioOutput.Options(volume: Float(preferences.volume),
-                                                               isMuted: preferences.isMuted),
-                                    paused: true)
+            var audio = AudioOutput.Options(volume: Float(preferences.volume), isMuted: preferences.isMuted)
+            if let windowsLaunch { audio.targetLatency = windowsLaunch.audioBuffer.seconds }
+            try await session.start(configuration: configuration, kind: kind, audio: audio, paused: true)
             if let boot {
                 guard let launchDisk else { throw RSWindows2000Launch.Failure.configuration }
                 try await boot.attach(to: session, holding: launchDisk)

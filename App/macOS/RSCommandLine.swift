@@ -25,6 +25,8 @@ enum RSCommandLine {
 
       --display xe10|npdisp|off   Display adapter (default xe10)
       --audio 86|wss|sb16|off     Sound board (default PC-9801-86)
+      --audio-buffer-ms 50|80|100 Mac audio queue target (default 50 ms).
+                                  Higher values tolerate stalls but delay sound.
       --pci                       Enable PCI only for a PCI installation
       --no-seamless               Disable NT seamless mouse integration
       --fast-start                Run muted and unpaced until the first key or click
@@ -45,6 +47,8 @@ enum RSCommandLine {
 
       --display xe10|npdisp|off   画面（標準はCirrus · Xe10）
       --audio 86|wss|sb16|off     音源（標準はPC-9801-86、offで音源なし）
+      --audio-buffer-ms 50|80|100 Macの音声バッファの目標値（標準50 ms）
+                                  大きくすると一時的な遅れに強くなり、音が出るのが遅くなります。
       --pci                       PCIありでインストールした場合に指定
       --no-seamless               NT用シームレスマウスを使わない
       --fast-start                最初のキーかクリックまで無音で早送り

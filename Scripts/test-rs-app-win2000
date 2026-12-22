@@ -160,6 +160,8 @@ def playback(args, binary, path):
     cmd = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
            "--base-dir", base, "--hdd", disk, "--frames", str(args.frames)]
     cmd += ["--rs-cpus", "2"] if legacy else ["--rs-windows2000"]
+    if args.audio_buffer_ms is not None:
+        cmd += ["--audio-buffer-ms", str(args.audio_buffer_ms)]
     period = 3000 if args.compare_app else args.frames
     if args.compare_app or args.expect_size:
         cmd += ["--shot-every", str(period)]
@@ -215,6 +217,10 @@ def playback(args, binary, path):
                 and hw["npdisp"] == (args.display == "npdisp") and hw["soundBoard"] == AUDIO[args.audio],
                 "Unexpected Windows 2000 preset")
     require(r["audio"]["muted"] and r["renderer"]["uploads"] and r["intervals"], "No playback measurements")
+    rate = r["audio"]["sampleRate"]
+    target = int(rate * ((args.audio_buffer_ms or 50) / 1000))
+    require(rate > 0 and r["audio"]["targetQueuedFrames"] == target, "Wrong Mac audio queue target")
+    print(f"Audio target: {target} frames at {rate} Hz ({args.audio_buffer_ms or 50} ms)")
     rows = r["intervals"]
     print(f"2 CPUs online, {r['framesRun']} frames, {r['framesPerSecond']:.3f} fps, "
           f"process CPU {r['processCPUSeconds']:.3f} s")
@@ -292,6 +298,8 @@ def main():
     p.add_argument("--timeout", type=int, default=720)
     p.add_argument("--display", choices=("native", "xe10", "npdisp"), default="native")
     p.add_argument("--audio", choices=tuple(AUDIO), default="86")
+    p.add_argument("--audio-buffer-ms", type=int, choices=(50, 80, 100),
+                   help="select and verify a Mac playback target for one app (default 50)")
     p.add_argument("--pci", action="store_true", help="only for Windows installed with PCI")
     probe = p.add_mutually_exclusive_group()
     probe.add_argument("--rsinfo-fd", type=int, metavar="FRAME", help="build and insert a test FD at FRAME, run A:\\RSINFO.EXE")
@@ -307,6 +315,8 @@ def main():
         p.error("allow at least 1500 frames after launching RSINFO")
     if not 0 <= args.fast_until <= min(args.frames - 1000, frame if frame else args.frames):
         p.error("end fast forward before the probe and allow at least 1000 normal frames")
+    if args.compare_app and args.audio_buffer_ms is not None:
+        p.error("--compare-app uses the default audio target on both builds")
     if args.compare_app and (args.frames < 6000 or args.audio != "86"
                              or args.mode != "auto" or args.trace_pacing or args.fast_until or frame):
         p.error("--compare-app requires 86, auto and at least 6000 frames without input or tracing")
