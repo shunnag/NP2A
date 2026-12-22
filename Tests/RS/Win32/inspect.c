@@ -12,7 +12,7 @@
 #include <runtime.h>
 
 static unsigned phase, count, active_mask, process_mask, main_cpu, second_cpu, problem, groups;
-static unsigned assigned, observed, version, apic[8], resumed[2], xmm;
+static unsigned assigned, observed, version, apic[8], resumed[2], xmm, signature;
 uint64_t rs_test_win32_batched;
 static uint64_t start, stop, process_start, process_stop, slices, batched, ipis;
 static uint64_t user_batches, user_parallel;
@@ -206,6 +206,18 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         guest_ms = value;
         phase = 29;
         return;
+    case 30:
+        if (phase != 1 || value != 512) break;
+        groups = value;
+        phase = 30;
+        begin_interval();
+        return;
+    case 32:
+        if (phase != 30) break;
+        end_interval();
+        signature = value;
+        phase = 32;
+        return;
     case 6:
         problem = value ? value : ~0u;
         return;
@@ -230,7 +242,7 @@ API void rs_test_win32_idle(unsigned frames)
 API int rs_test_win32_done(void)
 {
     return problem || phase == 31 || phase == 63 || phase == 127 ||
-           phase == 18 || phase == 26 || phase == 29;
+           phase == 18 || phase == 26 || phase == 29 || phase == 32;
 }
 
 API int rs_test_win32_display(unsigned expected, unsigned w, unsigned h, unsigned peak)
@@ -249,11 +261,14 @@ API int rs_test_win32_display(unsigned expected, unsigned w, unsigned h, unsigne
 
 API int rs_test_win32_report(unsigned expected, unsigned probe)
 {
-    static const unsigned complete[] = {31, 63, 127, 18, 26, 29}; /* X87, SMP, CONTEXT, INFO, DESKTOP, FIR */
+    static const unsigned complete[] = {31, 63, 127, 18, 26, 29, 32, 32, 32};
+    static const unsigned sums[] = {0xa88e1fe1, 0xc3727fe0, 0x6a701b08};
+    static const char *const loops[] = {"RSINT", "RSRAM", "RSJUMP"};
     if (problem || probe >= sizeof(complete) / sizeof(*complete) || probe == 3 ||
         phase != complete[probe] || count != expected ||
         ((phase == 31 || phase == 63) && groups != 512) ||
-        ((phase == 31 || phase == 63 || phase == 29) && (!start || stop <= start ||
+        (phase == 32 && signature != sums[probe - 6]) ||
+        ((phase == 31 || phase == 63 || phase == 29 || phase == 32) && (!start || stop <= start ||
                           !process_start || process_stop <= process_start)) ||
         active_mask != (1u << expected) - 1 || process_mask != active_mask) {
         fprintf(stderr, "Win32 probe stopped at phase %u, Windows CPUs %u, error %08x\n",
@@ -285,7 +300,11 @@ API int rs_test_win32_report(unsigned expected, unsigned probe)
         phase = 0;
         return 0;
     }
-    if (phase == 29) {
+    const char *name = phase == 29 ? "RSPCM" : phase == 63 ? "RSSMP" : "RSX87";
+    if (phase == 32) {
+        name = loops[probe - 6];
+        printf("%s OK %08x processors=%u active=%x groups=%u ", name, signature, count, active_mask, groups);
+    } else if (phase == 29) {
         printf("FIR scheduling user_batches=%llu user_parallel=%llu\n",
                (unsigned long long)user_batches, (unsigned long long)user_parallel);
         printf("FIR OK processors=%u active=%x assigned=%x APIC=%x samples=2097152 guest_ms=%u ",
@@ -303,7 +322,7 @@ API int rs_test_win32_report(unsigned expected, unsigned probe)
            (unsigned long long)slices, (unsigned long long)batched,
            (unsigned long long)ipis, (unsigned long long)(stop - start),
            (unsigned long long)(process_stop - process_start));
-    if (observe_halt) report_halts(phase == 29 ? "RSPCM" : phase == 63 ? "RSSMP" : "RSX87", 0);
+    if (observe_halt) report_halts(name, 0);
     phase = 0;
     return 0;
 }

@@ -147,7 +147,7 @@ def desktop_tools(tmp, *, timing=False):
     return files
 
 
-def build(tmp, groups, rounds, *, timing=False, desktop=False):
+def build(tmp, groups, rounds, *, timing=False, desktop=False, loops=False):
     def run(*args):
         subprocess.run(args, cwd=tmp, check=True)
 
@@ -163,13 +163,14 @@ def build(tmp, groups, rounds, *, timing=False, desktop=False):
 
     def compile_case(key, filename, stem, expected, *extra):
         target = ["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-D" + key.upper()]
-        if timing and key in ("x87", "smp", "ctx"):
+        timed_loop = timing and loops and key in PROGRAMS
+        if timing and (key in ("x87", "smp", "ctx") or timed_loop):
             target.append("-DRS_TEST_TIMING")
         assembly = "win32-x87" if key == "smp" else stem
         run(*target, "-c", TOOLS / (assembly + ".S"), "-o", "kernel.obj")
         run(*target, "-c", TOOLS / (stem + ".c"), "-O2", "-march=i386", "-ffreestanding", "-fno-builtin",
             "-Wall", "-Wextra", "-Werror", "-DNAME=" + key,
-            f"-DGROUPS={groups}", f"-DROUNDS={rounds}", "-DEXPECTED=" + expected,
+            f"-DGROUPS={groups}", f"-DROUNDS={1 if timed_loop else rounds}", "-DEXPECTED=" + expected,
             "-o", "console.obj")
         run(*link, "/machine:x86", "/nodefaultlib", "/subsystem:console,4.00", "/osversion:4.00",
             "/timestamp:0", "/entry:mainCRTStartup", "/out:" + filename,

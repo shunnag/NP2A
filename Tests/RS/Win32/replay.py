@@ -110,6 +110,23 @@ Context OK processors=2 threads=2 returns=8 masks=3,3 x87=1 SSE=1"""
             continue
         raise SystemExit("Accepted missing or different PCM work")
     reject(current + fir, "unrequested PCM probe")
+    loops, lines = [], ""
+    for name, sig in driver["LOOPS"].items():
+        lines += (f"\n{name} OK {sig} processors=2 active=3 groups=512 clocks32=1000000 "
+                  "ap_slices=512 ap_batched=8 ipis=3 host_ns=20000 process_ns=19000")
+    loop_halts = halt_records(sample + "".join(f"\nHLT {name} counts=0,0" for name in driver["LOOPS"]),
+                              1, 2700, 2, loops=True)
+    check(current + lines, 1, loops, loops=True, halts=loop_halts)
+    check(previous + lines.replace("512 ap_batched=8", "520 ap_batched=0"), 1,
+          loops, loops=True, halts=loop_halts)
+    for bad in ("", lines + lines, lines.replace("a88e1fe1", "a88e1fe0"), lines.replace("ipis=3", "ipis=2"),
+                lines.replace("groups=512", "groups=128"), lines.replace("RSJUMP", "RSRAM")):
+        try:
+            check(current + bad, 1, loops, loops=True, halts=loop_halts)
+        except SystemExit:
+            continue
+        raise SystemExit("Accepted missing or different integer loop results")
+    reject(current + lines, "unrequested integer probes")
     idle = []
     check(current, 1, idle, halts=halts)
     check(previous, 1, idle, halts=halts)
@@ -142,7 +159,7 @@ Read OK units=64 clocks32=65363605 host_ns=159523792 process_ns=159162000"""
         except SystemExit:
             continue
         raise SystemExit(f"Accepted an invalid desktop record {bad}")
-    print("Windows replay: dispatches, HLT counts, CPU assignments, GDI, sound and disk timings OK")
+    print("Windows replay: dispatches, HLT, CPU assignments, integer loops, GDI, sound and disk timings OK")
 
 
 if __name__ == "__main__":

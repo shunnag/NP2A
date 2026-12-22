@@ -4,6 +4,7 @@ Only use a shut-down test HDI which boots directly to an unlocked Explorer deskt
 The driver opens Run with Ctrl+Esc, R and runs RSSMP, RSX87 and RSCTX from the test floppy.
 With --desktop it also plays test tones, draws and verifies a 2 MiB temporary file on the copy.
 With --pcm it checks the same 16 FIR blocks on any supported processor count.
+With --loops it measures one fixed integer, RAM and branch workload per pass.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -24,6 +25,7 @@ W, B = SETUP["W"], SETUP["B"]
 HARNESS = ROOT / "Tests/RS/Win32"
 HOST_TIMES = r" host_ns=([1-9]\d*) process_ns=([1-9]\d*)$"
 DESKTOP = {"GDI": 256, "Write": 64, "Read": 64}
+LOOPS = {"RSINT": "a88e1fe1", "RSRAM": "c3727fe0", "RSJUMP": "6a701b08"}
 
 
 def observe_storage(project, manifest):
@@ -52,9 +54,10 @@ def observe_storage(project, manifest):
     return manifest.replace(key, key + '\n    "fdd/sxsi.c",')
 
 
-def build_cpu(tmp, previous, candidate=None, *, observe_halt=False, observe_disk=False):
+def build_cpu(tmp, previous, candidate=None, *, baseline=None, observe_halt=False, observe_disk=False):
     if previous:
-        project, manifest = W["previous_project"](tmp)
+        revision = W["CANDIDATES"][baseline] if baseline else W["PREVIOUS"]
+        project, manifest = W["previous_project"](tmp, revision)
     else:
         project, manifest = W["candidate_project"](tmp, candidate)
     # Observe leaf 0 only in the disposable timing build. Keep all
@@ -126,10 +129,10 @@ def data_image(path, system):
     return path
 
 
-def floppy(tmp, *, desktop=False, drive=None):
+def floppy(tmp, *, desktop=False, drive=None, loops=False):
     work = tmp / "program"
     work.mkdir()
-    files = WIN["build"](work, 512, 16, timing=True, desktop=desktop)
+    files = WIN["build"](work, 512, 16, timing=True, desktop=desktop, loops=loops)
     if drive:
         files["RSDATA.BAT"] = data_probe(drive)
     image = tmp / "timing.hdm"
@@ -138,11 +141,13 @@ def floppy(tmp, *, desktop=False, drive=None):
     return image
 
 
-def halt_records(output, repeat, idle_frames, cpus, *, pcm=False):
+def halt_records(output, repeat, idle_frames, cpus, *, pcm=False, loops=False):
     lines = [line for line in output.splitlines() if line.startswith("HLT ")]
     expected = ["idle"] + ["RSSMP", "RSX87"] * repeat if idle_frames else []
     if idle_frames and pcm:
         expected += ["RSPCM"] * repeat
+    if idle_frames and loops:
+        expected += list(LOOPS) * repeat
     if len(lines) != len(expected):
         raise SystemExit("Incomplete HLT observations")
     counts = ",".join([r"[0-9]+"] * cpus)
@@ -153,19 +158,23 @@ def halt_records(output, repeat, idle_frames, cpus, *, pcm=False):
     return lines
 
 
-def check_replay(output, repeat, first, same_cpu=None, *, halts=(), pcm=False):
+def check_replay(output, repeat, first, same_cpu=None, *, halts=(), pcm=False, loops=False):
     """Compare the total across builds and both dispatch counts within each build."""
     trial = ("Windows 2000 build ", "SMP x87 OK ", "OK 52539821 ")
     expected = ("Booted ",) + trial * repeat + ("Context OK ",)
     if pcm:
         expected += ("FIR OK ",) * repeat
-    rows = [line for line in output.splitlines() if line.startswith(("Booted ", *trial, "Context OK ", "FIR OK "))]
+    kernels = tuple(f"{name} OK " for name in LOOPS)
+    if loops:
+        expected += tuple(f"{name} OK {sig} " for name, sig in LOOPS.items()) * repeat
+    markers = ("Booted ", *trial, "Context OK ", "FIR OK ", *kernels)
+    rows = [line for line in output.splitlines() if line.startswith(markers)]
     if len(rows) != len(expected) or any(not line.startswith(tag) for line, tag in zip(rows, expected)):
         raise SystemExit("Incomplete Windows probe output")
     exact = rows.copy()
     fields = r" clocks32=\d+ ap_slices=(\d+) ap_batched=(\d+) ipis=\d+" + HOST_TIMES
     for i, line in enumerate(rows):
-        if line.startswith(("SMP x87 OK ", "OK 52539821 ", "FIR OK ")):
+        if line.startswith(("SMP x87 OK ", "OK 52539821 ", "FIR OK ", *kernels)):
             match = re.search(fields, line)
             if not match:
                 raise SystemExit("Missing Windows board counters")
@@ -232,6 +241,8 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
             env["NP2A_RS_IDLE"] = "0"
         if args.pcm and not lab_window:
             env["NP2A_TEST_PCM"] = "1"
+        if args.loops and not lab_window:
+            env["NP2A_TEST_LOOPS"] = "1"
         return subprocess.run([binary, vm, fd, str(args.cpus), str(boot), str(repeat), str(expected),
                                str(int(board)), str(idle), str(16 if lab_window else args.multiplier),
                                str(int(args.desktop and not lab_window))], cwd=vm, env=env, capture_output=True,
@@ -288,6 +299,12 @@ def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
         pattern = (rf"^FIR OK processors={args.expected} active={mask:x} assigned={mask:x} APIC={mask:x} "
                    r"samples=2097152 guest_ms=\d+ clocks32=[1-9]\d+ .*?" + HOST_TIMES)
         times["RSPCM"] = [(int(wall), int(cpu)) for wall, cpu in re.findall(pattern, result.stdout, re.M)]
+    if args.loops:
+        mask = (1 << args.expected) - 1
+        for name, sig in LOOPS.items():
+            pattern = (rf"^{name} OK {sig} processors={args.expected} active={mask:x} groups=512 "
+                       r"clocks32=[1-9]\d+ .*?" + HOST_TIMES)
+            times[name] = [(int(wall), int(cpu)) for wall, cpu in re.findall(pattern, result.stdout, re.M)]
     if (result.returncode or len(reported) != args.repeat or len(set(reported)) != 1 or
             any(len(t) != args.repeat for t in times.values()) or
             result.stdout.count("Context OK ") != 1 or
@@ -303,11 +320,12 @@ def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
         times["Idle"] = [(int(wall), int(cpu)) for wall, cpu in re.findall(pattern, result.stdout, re.M)]
         if len(times["Idle"]) != 1:
             raise SystemExit("Missing idle observation")
-    halts = halt_records(result.stdout, args.repeat, args.idle_frames, args.cpus, pcm=args.pcm)
+    halts = halt_records(result.stdout, args.repeat, args.idle_frames, args.cpus, pcm=args.pcm, loops=args.loops)
     if replay is not None:
         extra = [line.split(" host_ns=")[0] for line in result.stdout.splitlines()
                  if line.startswith(("RSINFO OK ", "GDI OK ", "Write OK ", "Read OK ", "Data OK "))]
-        check_replay(result.stdout, args.repeat, replay, same_cpu, halts=[*halts, *extra], pcm=args.pcm)
+        check_replay(result.stdout, args.repeat, replay, same_cpu, halts=[*halts, *extra],
+                     pcm=args.pcm, loops=args.loops)
     return int(reported[0]), times
 
 
@@ -317,7 +335,9 @@ def main():
     p.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), required=True,
                    help="check your edition first (Professional supports up to two)")
     p.add_argument("--candidate", choices=tuple(W["CANDIDATES"]),
-                   help="use a published RS CPU revision instead of the working tree")
+                   help="use a pinned RS CPU revision instead of the working tree")
+    p.add_argument("--baseline", choices=tuple(W["CANDIDATES"]),
+                   help="select the comparison CPU for --previous, --previous-first or --balanced")
     p.add_argument("--apic", action="store_true", help="keep the MP table and APIC with a single CPU")
     scheduling = p.add_mutually_exclusive_group()
     scheduling.add_argument("--serial", action="store_true", help="disable SMP batching, keep the selected CPU engine")
@@ -328,6 +348,7 @@ def main():
     p.add_argument("--pci", action="store_true", help="only for guests installed with PCI enabled")
     p.add_argument("--multiplier", type=int, help="1..64 (default 16, or 32 with --desktop or --pcm)")
     p.add_argument("--pcm", action="store_true", help="split 16 PCM filter blocks across all active CPUs")
+    p.add_argument("--loops", action="store_true", help="time 512 x 65536 laps per integer, RAM and branch probe")
     p.add_argument("--desktop", action="store_true", help="run display, audio and storage probes after the CPU probes")
     p.add_argument("--data-hdi", type=Path, help="copy a second, formatted PC-98 HDI for --desktop")
     p.add_argument("--data-bus", choices=("ide", "npstor"), help="attach the data copy to IDE2 or SCSI0")
@@ -350,7 +371,7 @@ def main():
     compare.add_argument("--balanced", action="store_true", help="four cold boots: current, previous, previous, current")
     args = p.parse_args()
     if args.multiplier is None:
-        args.multiplier = 32 if args.desktop or args.pcm else 16
+        args.multiplier = 32 if args.desktop or args.pcm or args.loops else 16
     if not 1 <= args.multiplier <= 64:
         p.error("choose a multiplier between 1 and 64")
     if args.software_blit and args.display != "npdisp":
@@ -373,8 +394,8 @@ def main():
         p.error("check the processor count, 1..20 repeats and 1..300000 boot frames")
     if not 0 <= args.idle_frames <= args.boot_frames:
         p.error("--idle-frames must be between 0 and --boot-frames")
-    if args.verify_replay and not (args.previous or args.previous_first or args.balanced):
-        p.error("--verify-replay requires --previous, --previous-first or --balanced")
+    if (args.verify_replay or args.baseline) and not (args.previous or args.previous_first or args.balanced):
+        p.error("--verify-replay and --baseline require --previous, --previous-first or --balanced")
     os.umask(0o077)
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True, cwd=ROOT)
     order = [False, True] if args.previous or args.previous_first or args.balanced else [False]
@@ -382,16 +403,18 @@ def main():
         order.reverse()
     with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as directory:
         tmp = Path(directory).resolve()
-        disk = floppy(tmp, desktop=args.desktop or args.pcm, drive=args.data_drive)
-        cpus = {old: build_cpu(tmp, old, args.candidate, observe_halt=bool(args.idle_frames),
+        disk = floppy(tmp, desktop=args.desktop or args.pcm, drive=args.data_drive, loops=args.loops)
+        cpus = {old: build_cpu(tmp, old, args.candidate, baseline=args.baseline, observe_halt=bool(args.idle_frames),
                                observe_disk=bool(args.data_bus))
                 for old in order}
         if args.idle_frames:
             check_halt_probe(tmp, cpus.values(), args)
-        names = {True: W["PREVIOUS"][:7], False: args.candidate or "current"}
+        names = {True: args.baseline or W["PREVIOUS"][:7], False: args.candidate or "current"}
         tests = ["RSSMP", "RSX87"]
         if args.pcm:
             tests.append("RSPCM")
+        if args.loops:
+            tests.extend(LOOPS)
         if args.desktop:
             tests.extend(DESKTOP)
         if args.idle_frames:
@@ -404,7 +427,7 @@ def main():
         by_build = {old: [] for old in cpus}
         print("Interpreter" if args.portable else "Arm64 JIT", flush=True)
         print(f"PC-9821 x{args.multiplier} PCI={args.pci} display={args.display} "
-              f"audio={args.audio or 'default'} desktop={args.desktop} pcm={args.pcm} "
+              f"audio={args.audio or 'default'} desktop={args.desktop} pcm={args.pcm} loops={args.loops} "
               f"software_blit={args.software_blit} no_idle={args.no_idle}", flush=True)
         if args.serial:
             print("SMP scheduling: serial", flush=True)
