@@ -29,6 +29,7 @@ enum RSCommandLine {
                                   Higher values tolerate stalls but delay sound.
       --pci                       Enable PCI only for a PCI installation
       --no-seamless               Disable NT seamless mouse integration
+      --rsmouse                   Send wheel events to an installed RSMOUSE driver
       --fast-start                Run muted and unpaced until the first key or click
       --check                     Check the disk, access and lock without booting
 
@@ -51,6 +52,7 @@ enum RSCommandLine {
                                   大きくすると一時的な遅れに強くなり、音が出るのが遅くなります。
       --pci                       PCIありでインストールした場合に指定
       --no-seamless               NT用シームレスマウスを使わない
+      --rsmouse                   導入済みの RSMOUSE にホイール入力を送る
       --fast-start                最初のキーかクリックまで無音で早送り
       --check                     起動せずにディスクの形式、権限、ロックを確認
 

@@ -122,6 +122,7 @@ public struct RSWindows2000Launch: Sendable {
     public let pci: Bool
     public let fastStart: Bool
     public let seamless: Bool
+    public let mouseWheel: Bool
     public let checkOnly: Bool
     public let settings: MachineSettings
 
@@ -169,7 +170,7 @@ public struct RSWindows2000Launch: Sendable {
                     guard let choice = Audio(rawValue: value) else { throw Failure.syntax(key) }
                     audio = choice
                 }
-            case "--help", "-h", "--version", "--pci", "--fast-start", "--no-seamless", "--check": break
+            case "--help", "-h", "--version", "--pci", "--fast-start", "--no-seamless", "--rsmouse", "--check": break
             default: throw Failure.syntax(key)
             }
         }
@@ -179,6 +180,9 @@ public struct RSWindows2000Launch: Sendable {
             throw Failure.syntax(option)
         }
         guard let file else { throw Failure.syntax("--windows-2000") }
+        if flags.contains("--rsmouse") && flags.contains("--no-seamless") {
+            throw Failure.syntax("--rsmouse + --no-seamless")
+        }
         // App Sandbox may change the working directory to the container.
         // PWD can be inherited from a different directory by a script.
         guard file.hasPrefix("/") else { throw Failure.absolutePath }
@@ -192,6 +196,7 @@ public struct RSWindows2000Launch: Sendable {
         return .windows2000(Self(image: image, format: format, display: display, audio: audio,
                                  audioBuffer: audioBuffer, pci: pci,
                                  fastStart: flags.contains("--fast-start"), seamless: !flags.contains("--no-seamless"),
+                                 mouseWheel: flags.contains("--rsmouse"),
                                  checkOnly: flags.contains("--check"), settings: settings))
     }
 
@@ -242,6 +247,7 @@ public struct RSWindows2000Launch: Sendable {
     public var summary: String {
         "PC-9821 RS CPUs=2 APIC=on RAM=64MB IDE0=\(format.rawValue.uppercased()) PCI=\(pci ? "on" : "off") " +
         "display=\(display.rawValue) audio=\(audio.rawValue) seamless=\(seamless ? "on" : "off") " +
+        "rsmouse=\(mouseWheel ? "on" : "off") " +
         "fast-start=\(fastStart ? "on" : "off") audio-buffer-ms=\(audioBuffer.rawValue)"
     }
 }

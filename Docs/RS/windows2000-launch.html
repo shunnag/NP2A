@@ -117,6 +117,8 @@ footer { padding:16px 2px; font-size:.87rem; color:var(--sub) }
       <p>早送り中は音が出ません。</p>
       <label class="line"><input type="checkbox" id="seamless" checked>シームレスマウスを使う</label>
       <p>WindowsにNT用のドライバを入れていない場合は外します。</p>
+      <label class="line"><input type="checkbox" id="wheel">Windows にホイール入力を送る</label>
+      <p>試作ドライバ RSMOUSE を導入した複製でのみ選びます。</p>
       <label class="line"><input type="checkbox" id="pci">PCIを使う</label>
       <p>WindowsをインストールしたときにPCIが有効だった場合に選びます。</p>
     </div>
@@ -173,6 +175,8 @@ function valid(path, suffix) {
 }
 
 function update() {
+  field("wheel").disabled = !field("seamless").checked;
+  if (field("wheel").disabled) field("wheel").checked = false;
   const disk = field("disk").value;
   const app = field("app").value;
   const check = field("check").checked;
@@ -197,6 +201,7 @@ function update() {
   if (field("buffer").value !== "50") args.push("--audio-buffer-ms", field("buffer").value);
   if (field("fast").checked) args.push("--fast-start");
   if (!field("seamless").checked) args.push("--no-seamless");
+  if (field("wheel").checked) args.push("--rsmouse");
   if (field("pci").checked) args.push("--pci");
   if (check) args.push("--check");
   const start = check ? '"$app/Contents/MacOS/NP2A-RS"' : 'open -n -a "$app" "$disk" --args';

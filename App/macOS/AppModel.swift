@@ -276,6 +276,7 @@ final class AppModel {
                 preferences.machineMode = .pc9821
                 preferences.clickToCapture = false
                 preferences.seamlessMouse = windows.seamless
+                if windows.mouseWheel { preferences.wheelAction = .seamlessWheel }
                 preferences.isMuted = windows.audio == .off
                 preferences.doNotSaveSettings = true
                 preferences.resume = false

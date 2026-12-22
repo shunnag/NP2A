@@ -81,6 +81,7 @@ extension BootTests {
                         ok + ["--pci", "--pci"], ok + ["--display"], ok + ["--audio", "midi"],
                         ok + ["--display", "vga"], ok + ["--selftest"], ok + ["--help"],
                         ok + ["-h"], ok + ["--version"], ["-AppleLocale", "--version", "--help"],
+                        ok + ["--rsmouse", "--no-seamless"], ok + ["--rsmouse", "--rsmouse"],
                         ok + ["--fast-start", "guest.hdi"]] {
                 #expect(throws: Launch.Failure.self) { try Launch.parse(bad) }
             }
@@ -106,6 +107,10 @@ extension BootTests {
                 #expect(other.summary.contains("audio-buffer-ms=\(choice.rawValue)"))
             }
             #expect(!plan.pci && !plan.fastStart && !plan.checkOnly && plan.seamless)
+            #expect(!plan.mouseWheel)
+            let wheel = try launch(args + ["--rsmouse"])
+            #expect(wheel.mouseWheel && wheel.seamless && wheel.settings.values == plan.settings.values)
+            #expect(wheel.summary.contains("rsmouse=on"))
             #expect(plan.settings[bool: "rs_apic"] && plan.settings[number: "rs_cpus"] == 2)
             #expect(!plan.settings[bool: "USE98PCI"])
             #expect(plan.settings[bool: "IDE_BIOS"] && plan.settings[bool: "AIDEBIOS"])
