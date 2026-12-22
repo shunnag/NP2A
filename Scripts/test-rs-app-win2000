@@ -63,6 +63,16 @@ def cpu_seconds(pid):
     return sum(float(n) * 60 ** power for power, n in enumerate(reversed(fields)))
 
 
+def sample_cpu(proc, elapsed, samples):
+    # The app may terminate while ps runs. A final time of 0:00.00
+    # for an exiting process must never become a negative idle load.
+    cpu = cpu_seconds(proc.pid)
+    if cpu is None or proc.poll() is not None:
+        return
+    require(cpu >= 0 and (not samples or cpu >= samples[-1][1]), "Process CPU time went backwards")
+    samples.append((elapsed, cpu))
+
+
 def check_execution(rs, mode):
     """Fail a performance comparison if the application fell back to a different engine."""
     require(rs["requestedProcessors"] == rs["processors"] == 2 and rs["apic"] and
@@ -173,13 +183,12 @@ def playback(args, binary, path):
                 while proc.poll() is None:
                     elapsed = time.monotonic() - start
                     require(elapsed < args.timeout, "Playback timed out")
-                    cpu = cpu_seconds(proc.pid)
-                    if cpu is not None:
-                        samples.append((elapsed, cpu))
+                    sample_cpu(proc, elapsed, samples)
                     try:
                         proc.wait(timeout=2)
                     except subprocess.TimeoutExpired:
                         pass
+                time_at_exit = time.monotonic() - start
             finally:
                 if proc.poll() is None:
                     proc.terminate()
@@ -225,6 +234,8 @@ def playback(args, binary, path):
               f"{r['audio']['underruns'] - fast['underruns']} underruns, "
               f"{r['audio']['droppedFrames'] - fast['droppedFrames']} frames dropped")
     last = [s for s in samples if s[0] >= samples[-1][0] - 60]
+    if args.compare_app:
+        require(last and 0 <= time_at_exit - last[-1][0] <= 5, "Missing CPU samples near app exit")
     if len(last) > 1:
         elapsed = last[-1][0] - last[0][0]
         print(f"Last {elapsed:.1f} s: {100 * (last[-1][1] - last[0][1]) / elapsed:.2f}% of one Mac core")
