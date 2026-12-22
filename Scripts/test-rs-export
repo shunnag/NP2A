@@ -187,10 +187,12 @@ def main():
                       "Sources/NP2Kit/Library/RSWindows2000Launch.swift",
                       "Tests/NP2KitTests/RSWindows2000LaunchTests.swift"}
             if label == "full":
-                require(launch <= paths and b"windowsLaunch" in patch and b"RSBootDiskLock" in patch,
+                require(launch <= paths and b"windowsLaunch" in patch and b"RSBootDiskLock" in patch
+                        and b"--audio-buffer-ms" in patch,
                         "Full export lost CLI startup or disk locking")
             else:
-                require(not launch & paths and b"windowsLaunch" not in patch and b"RSBootDiskLock" not in patch,
+                require(not launch & paths and b"windowsLaunch" not in patch and b"RSBootDiskLock" not in patch
+                        and b"--audio-buffer-ms" not in patch and b"RSWindows2000Launch" not in patch,
                         label + " includes parts of the RS-only command line")
             if label != "full":
                 require(not any(p.startswith(("App/Version", "NP2A.xcodeproj/", "Vendor/", "Patches/NP21W/")) or
@@ -226,7 +228,7 @@ def main():
                 require("Sources/NP2Core/rs/isolation.S" in paths,
                         label + " lost the native input for the RS relocatable link")
                 require(not ({"Scripts/check-rs-win2000-samples", "Scripts/report-rs-fpu",
-                              "Scripts/lib/rs-fpu-report.html"} & paths),
+                              "Scripts/lib/rs-fpu-report.html", "Scripts/lib/rs-win2000-report.html"} & paths),
                         label + " includes report tools without their research data")
                 require({"Patches/NP2kai/0112-rs-npdisp2k.patch", "Patches/NP2kai/0113-rs-storage.patch",
                          "Patches/NP2kai/0114-rs-npclip.patch", "Patches/NP2kai/0115-rs-npjoy.patch",

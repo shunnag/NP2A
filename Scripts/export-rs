@@ -47,7 +47,8 @@ SEND_KEY = "052fb2d1d70f21094da773e3912092302a28e9d9"
 PLAYBACK_GUIDE = "1acd22eccc51774b4e602dd82d5756207b1afee7"
 PLAYBACK = (FAST_FORWARD, SEND_KEY, PLAYBACK_GUIDE)
 WINDOWS_LAUNCH = ("6495e3c3ec01fafba05b99426f30d1f8c7fbcd84",  # HDI startup
-                  "76d34a8b40584e9b17371ac3522de91118248605")  # add NHD
+                  "76d34a8b40584e9b17371ac3522de91118248605",  # add NHD
+                  "d08dd57b0ae49d5e03e5e5ec6f217d53005645cc")  # per-launch audio buffer
 
 
 def require(ok, reason):
@@ -220,7 +221,7 @@ def export(parts, work):
             value = replace(value, 'return "NP2A — \\(name)"'.encode(), b"return name")
             stage(model, value)
             test = "App/macOS/SelfTest.swift"
-            stage(test, replace(read(test), b"NP2A-RS Help", b"NP2A Help"))
+            stage(test, replace(without_launch(test), b"NP2A-RS Help", b"NP2A Help"))
             loc = "App/macOS/Localizable.xcstrings"
             stage(loc, replace(without_launch(loc), b"NP2A-RS", b"NP2A", 6))
         else:
