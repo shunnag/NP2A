@@ -7,6 +7,7 @@
 #include "runtime.h"
 #include "simd.h"
 #include "rs_mp.h"
+#include "pixel_loop.h"
 #include <stdatomic.h>
 
 sigjmp_buf exec_1step_jmpbuf;
@@ -464,6 +465,8 @@ static RSShadow execute_block(bool step)
         block = translate(block, code, available, key, mode);
         if (!block->count) return rs_boundary(step, *code);
     }
+    if (!step && block->count == 6 && block->op[0].opcode == 0x8b &&
+        rs_runtime.jit && pixel_loop(block, pc)) return RS_NO_SHADOW;
     if (!step && block->count == 4 && rs_runtime.jit) {
         if (rs_locked(&block->op[1]) && rs_spin(block, pc, code)) return RS_NO_SHADOW;
         if ((rs_locked(&block->op[0]) || block->op[0].kind == RS_COUNTER) &&

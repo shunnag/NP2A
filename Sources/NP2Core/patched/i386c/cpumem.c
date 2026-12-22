@@ -3021,6 +3021,30 @@ void MEMCALL memp_write16_fast(UINT32 address, REG16 value) {
 	STOREINTELWORD(CPU_EXTMEMBASE + address, value);
 }
 
+#if defined(NP2A_RS)
+/* Mirror the first linear Xe10 window in memp_write32_slow. Keep the
+ * board decode live: a valid DTLB entry does not identify a device. */
+int MEMCALL memp_rs_pixels(UINT32 addr, const UINT8 *src, UINT bytes)
+{
+#if defined(SUPPORT_CL_GD5430) && !defined(SUPPORT_WAB_GA1280A) && !defined(SUPPORT_IA32_HAXM)
+	extern int cirrus_rs_pixels(UINT32, const UINT8 *, UINT);
+	const UINT32 base = np2clvga.VRAMWindowAddr;
+	if (base < 0x1000000 || (base & 0xffffff) || addr < base ||
+	    addr - base > VRAMWINDOW_SIZE - bytes ||
+	    !np2clvga.enabled || !cirrusvga_opaque || !(cirrusvga_wab_46e8 & 8) ||
+	    np2clvga.gd54xxtype != CIRRUS_98ID_Xe10 ||
+	    np2clvga.pciLFB_Addr || np2clvga.pciMMIO_Addr ||
+	    g_cirrus_linear_write[2] != cirrus_linear_writel ||
+	    rs_nd2_mmio(addr) || (rs_apic_active && rs_mp_mmio(addr)) ||
+	    !memp_fastmmio_range_is_marked(addr, 4))
+		return 0;
+	return cirrus_rs_pixels(addr, src, bytes);
+#else
+	return 0;
+#endif
+}
+#endif
+
 void MEMCALL memp_write32_fast(UINT32 address, UINT32 value) {
 	UINT32 raw = address;
 

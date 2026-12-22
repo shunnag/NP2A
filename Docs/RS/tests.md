@@ -23,6 +23,12 @@ Scripts/test-rs-suite
 
 `Scripts/test-rs-suite --full` ではCPU Labのx87版も実行します。クロックは25倍率・6レートの300構成、SMPは2・4・8 CPUで割り込み・ページング・同期・保存状態と5通りのスケジューラを照合します。さらにRSを含まない一時ビルドと、実行途中のCPU・RAM、PC-9821・80286・V30でのディスク起動を比較します。`--full` はこの範囲の一括指定です。以下の外部記録、OS、Macアプリ、負荷試験、移植の検証は個別に行います。
 
+### Windows用の周辺機器を単体で調べる
+
+`Scripts/test-rs-nd2-core` は、Xe10、NPDISP、追加SCSI、NT共有ドライブ、クリップボード、ジョイスティックを一時ビルドの中で検査します。`--asan` でAddressSanitizerを有効にできます。通常の機器検査は `Scripts/test-rs-suite --full` に含まれます。
+
+Xe10の検査では実コア上でページテーブルを構成し、RAMからVRAMへの転送を512通りの条件で1命令ずつの実行と比較します。途中でCPUの持ち時間が切れる場合、ページの末尾で加算が桁あふれする場合、減算でオーバーフローする場合も含みます。CPUの保存領域とVRAMの1ページ全体が一致すること、画面モード・変換・権限が変わると書き込む前に通常処理へ戻ることを確認します。実際のWindows用には[画面の画素を照合する試験](windows2000-performance.md#画素の照合)もあります。
+
 ### リセット直後の時刻カウンター
 
 [RESETTSC](../../Tests/RS/reset-tsc.S)はPC-98の起動ディスク上で、最初のRDTSCの上位32ビットがゼロで、その後も単調に増えることを調べます。`Scripts/test-rs-cpu --case RESETTSC --case TIMESTAMPS` でMSRへの書き込み、特権、TSC_AUXとあわせて確認できます。

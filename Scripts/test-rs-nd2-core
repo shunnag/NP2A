@@ -2,6 +2,7 @@
 """Test RS devices, the shared page walker and state preflight without guest media.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
+import argparse
 from pathlib import Path
 import os
 import runpy
@@ -10,6 +11,9 @@ import struct
 import subprocess
 import tempfile
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--asan", action="store_true", help="enable AddressSanitizer in the temporary core")
+args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 bench = runpy.run_path(str(root / "Scripts/benchmark-core"))
 tests = root / "Tests/RS/ND2"
@@ -17,6 +21,10 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     base = Path(tmp)
     project = base / "test"
     manifest = bench["prepare_project"](project, False, rs=True)
+    with (project / "Sources/NP2Core/rs/engine.c").open("ab") as out:
+        out.write(b"\n" + (tests / "pixels.inc").read_bytes())
+    with (project / "Sources/NP2Core/patched/wab/cirrus_vga.c").open("ab") as out:
+        out.write(b"\n" + (tests / "xe10.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/display.c").open("ab") as out:
         out.write(b"\n" + (tests / "map.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/storage.c").open("ab") as out:
@@ -28,7 +36,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     with (project / "Sources/NP2Core/rs/ntshare.c").open("ab") as out:
         out.write(b"\n" + (tests / "nt.inc").read_bytes())
     shutil.copytree(tests, project / "Bench", ignore=shutil.ignore_patterns("*.inc"))
-    exe = bench["compile_bench"](project, manifest)
+    exe = bench["compile_bench"](project, manifest, args.asan)
     state = base / "display.s0"
 
     def run(mode, *extra, board="true", cirrus="false"):
@@ -45,6 +53,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     (data / "test.link").symlink_to("test.txt")
     (folder / "alias").symlink_to("Data")
     os.mkfifo(data / "pipe")
+    run("pixels", board="false", cirrus="true")
     run("nt", folder, data, board="false")
     if (data / "test.txt").read_bytes() != b"test" or (data / "new.txt").exists():
         raise SystemExit("The read-only share changed")

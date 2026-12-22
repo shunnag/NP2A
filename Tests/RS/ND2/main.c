@@ -5,6 +5,7 @@
 
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); return 1; } } while (0)
 extern int nd2_board(void);
+extern int rs_pixel_check(void);
 extern int nd2_map_test(void);
 extern int nd2_draw_test(int phase);
 extern int storage_test(int phase);
@@ -31,7 +32,9 @@ int main(int argc, char **argv)
     REQUIRE(api->initialize(&config) == NP2A_OK);
     api->set_save_on_terminate(false);
     api->run_frame();
-    if (!strcmp(argv[2], "nt")) {
+    if (!strcmp(argv[2], "pixels")) {
+        REQUIRE(rs_pixel_check());
+    } else if (!strcmp(argv[2], "nt")) {
         REQUIRE(argc == 6 && !nt_active());
         REQUIRE(api->setting_set("hdrvroot", argv[4]) == NP2A_OK);
         REQUIRE(api->setting_set("use_hdrv", "true") == NP2A_OK);

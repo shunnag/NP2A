@@ -211,7 +211,9 @@ def main():
                         label + " includes report tools without their research data")
                 require({"Patches/NP2kai/0112-rs-npdisp2k.patch", "Patches/NP2kai/0113-rs-storage.patch",
                          "Patches/NP2kai/0114-rs-npclip.patch", "Patches/NP2kai/0115-rs-npjoy.patch",
-                         "Patches/NP2kai/0116-rs-hostdrive.patch", "Scripts/test-rs-nd2-core",
+                         "Patches/NP2kai/0116-rs-hostdrive.patch", "Patches/NP2kai/0119-rs-xe10-copy.patch",
+                         "Sources/NP2Core/rs/pixel_loop.h", "Tests/RS/ND2/pixels.inc", "Tests/RS/ND2/xe10.inc",
+                         "Scripts/test-rs-nd2-core",
                          "Tests/RS/Work/win32-draw.h"} <= paths, label + " lost Windows device hooks or tests")
                 require("Scripts/test-rs-helpers" in paths and
                         not ({"Scripts/test-rs-app", "Scripts/test-rs-app-display", "Scripts/test-rs-app-win2000",

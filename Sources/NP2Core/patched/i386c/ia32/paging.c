@@ -533,6 +533,32 @@ const void * MEMCALL cpu_rs_data_tlb(void)
 	return NULL;
 }
 
+/* Both translations must already be usable without a walk or A/D
+ * update. In particular, never write to a new page before the bus
+ * has set its dirty bit. Each range stays within a single 4 KiB page. */
+int MEMCALL cpu_rs_pixels(UINT32 from, UINT32 to, UINT bytes, UINT32 *last)
+{
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
+	extern int MEMCALL memp_rs_pixels(UINT32, const UINT8 *, UINT);
+	const struct tlb_entry *r, *w;
+	const UINT8 *src;
+	if (!bytes || bytes > CPU_PAGE_SIZE || ((from | to | bytes) & 3) ||
+	    TLB_PAGE_OFFSET(from) > CPU_PAGE_SIZE - bytes ||
+	    TLB_PAGE_OFFSET(to) > CPU_PAGE_SIZE - bytes ||
+	    CPU_ADRSMASK != 0xffffffffu || !cpu_rs_data_tlb()) return 0;
+	r = tlb_lookup_data_read_fast(from, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+	w = tlb_lookup_data_write_fast(to, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
+	if (!r || !(r->fast_flags & TLBF_DIRECT_READ) ||
+	    !w || (w->fast_flags & TLBF_DIRECT_WRITE)) return 0;
+	src = r->host_page + TLB_PAGE_OFFSET(from);
+	if (!memp_rs_pixels(w->paddr + TLB_PAGE_OFFSET(to), src, bytes)) return 0;
+	*last = LOADINTELDWORD(src + bytes - 4);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
 UINT8 * MEMCALL
 cpu_rs_mp_page(unsigned id, UINT32 addr, int access, int wp)
 {

@@ -44,7 +44,7 @@ def main():
         if options.full:
             subprocess.run([sys.executable, ROOT / "Tests/RS/Win32/replay.py"], cwd=ROOT, check=True)
             check("lab", "--x87")
-            for test in ("test-rs-pcmp", "test-core-x87"):
+            for test in ("test-rs-pcmp", "test-core-x87", "test-rs-nd2-core"):
                 subprocess.run([ROOT / "Scripts" / test], cwd=ROOT, check=True)
             check("clocks")
             check("smp")
