@@ -8,6 +8,7 @@
 | [NT共有ドライブ](rev108b7-hostdrvnt.patch) | 一覧の最後の1件とバッファ不足時の再試行 | [test-hostdrive.py](test-hostdrive.py) |
 | [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
 | [Cirrus](rev108b7-cirrus-packed.patch) | 通常の画素書き込みで16・32ビット分の判定を共有 | [test-packed.py](test-packed.py) |
+| [PCI BIOS](rev108b7-pci-find.patch) | 同一型番の2枚目を検索し、3枚目で終了 | [test-pci-find.py](test-pci-find.py) |
 
 各試験は上記のソースZIPをそのまま受け取り、一時フォルダで対象の差分だけを適用します。MacではPython 3.9以降、Git、ClangとClang++を用意し、リポジトリのルートで次のように実行します。Windowsのディスクやゲスト用ドライバは不要です。
 
@@ -17,11 +18,12 @@ python3 Patches/NP21W/test-state.py "$src"
 python3 Patches/NP21W/test-hostdrive.py "$src"
 python3 Patches/NP21W/test-npdisp.py "$src" --sanitize
 python3 Patches/NP21W/test-packed.py "$src"
+python3 Patches/NP21W/test-pci-find.py "$src"
 ```
 
-## Windows向けに4ファイルをコンパイルする
+## Windows向けに5ファイルをコンパイルする
 
-4つのパッチは独立しています。一緒に使う場合の確認には、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。
+5つのパッチは独立しています。一緒に使う場合の確認には、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \
@@ -37,8 +39,15 @@ M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcx
 | `generic/hostdrvnt.c` | 11 → 11 | 12 → 12 | 11 |
 | `wab/cirrus_vga.c` | 17 → 17 | 18 → 18 | 113 |
 | `wab/npdisp2k/npdisp_w2k_blt.cpp` | 0 → 0 | 1 → 1 | 9 |
+| `bios/bios1a.c` | 0 → 0 | 1 → 1 | 5 |
 
-8組すべてでCOFFの対象CPU、命令を含むセクションの変化、外部関数名の一致、警告内容の追加がないことを確認しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+10組すべてでCOFFの対象CPU、命令を含むセクションの変化、外部関数名の一致、警告内容の追加がないことを確認しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+
+## PCIで同一型番を2枚探す
+
+[PCI BIOS 2.1 §4.1.2](https://www-online.kek.jp/~yasu/Parallel-CAMAC/bios21spec.pdf#page=13) の Find PCI Device（AX=B102h）はSIで一致順を指定します。元の処理は毎回先頭を返すため、SIを増やして列挙するプログラムが終了できません。クラス検索と同様に、有効でベンダーとデバイスの両IDが一致したときだけ番号を減らします。DX=FFFFh には BAD_VENDOR_ID を返します。
+
+スロット5と28の両方に `121A:0002` を置いた試験では、SI=0ならBX=0028h、1なら00E0h、2以降ならCF=1、AH=86hになります。SI全域と不正なベンダーIDの計65,537件で、不一致が65,536件から0件になりました。NP21/Wでは配布ソースの該当分岐を抽出して検査し、[NP2kai版](../NP2kai/0121-pci-find.patch)では実際のコアに対し16ビットとBIOS32の両方の呼び出しを試しています。どのカードを有効にするかは変更しません。PC-98側の割り込み入口やWindowsのPnPがこの関数を利用するかは別途確認が必要です。
 
 ## 保存中のホストアドレスをなくす
 
