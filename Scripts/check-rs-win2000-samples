@@ -311,18 +311,17 @@ def check_pair():
             raise ValueError("Missing or inconsistent CPU measurement: " + line)
 
 
-def check_integer():
+def check_workload(table, old, new, idle):
     """Match the fixed-work results and guest counters before comparing host time."""
-    old, new = "04e91ae", "efe0f9c"
     order = [new, old, old, new]
     values = {"RSINT": "a88e1fe1", "RSRAM": "c3727fe0", "RSJUMP": "6a701b08",
               "RSSMP": "512", "RSX87": "52539821", "RSPCM": "2097152",
-              "GDI": "256", "Write": "64", "Read": "64", "Idle": "1200"}
+              "GDI": "256", "Write": "64", "Read": "64", "Idle": str(idle)}
     fields = "boot revision run probe result clocks32 ap_slices ap_batched ipis host_ns process_ns".split()
     pending = {(boot, name, i) for boot in range(1, 5) for name in values
                for i in range(1, 2 if name == "Idle" else 4)}
     same, samples = {}, defaultdict(list)
-    for where, row in records(DOCS / "windows2000-integer.tsv", fields):
+    for where, row in records(DOCS / f"windows2000-{table}.tsv", fields):
         boot, revision, name, i = int(row["boot"]), row["revision"], row["probe"], int(row["run"])
         if ((boot, name, i) not in pending or order[boot - 1] != revision or row["result"] != values[name]):
             raise ValueError(f"{where}: unexpected boot, workload or result")
@@ -385,12 +384,13 @@ if __name__ == "__main__":
         check_desktop()
         check_lto()
         check_pair()
-        check_integer()
+        check_workload("integer", "04e91ae", "efe0f9c", 1200)
+        check_workload("xe10", "3001a4a", "22db731", 3000)
         print("72 boots / 216 pairs plus 12 boots / 36 additional pairs: guest counters and five tables verified")
         print("5 Mac app boots: CPU time, idle load, frame rates and audio counters verified")
         print("12 desktop boots / 312 intervals: trial order, durations and two tables verified")
         print("9 replay windows / 81 trials: compiler rotation, machine counters and LTO table verified")
         print("6 boots / 90 intervals: CPU masks, AP slices, IPIs, FIR guest time and medians verified")
-        print("4 boots / 112 intervals: integer workload results, control workloads and time ratios verified")
+        print("8 boots / 224 intervals: integer and Xe10 results, control workloads and time ratios verified")
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
