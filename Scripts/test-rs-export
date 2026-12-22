@@ -191,11 +191,12 @@ def main():
                       "Tests/NP2KitTests/RSWindows2000LaunchTests.swift"}
             if label == "full":
                 require(launch <= paths and b"windowsLaunch" in patch and b"RSBootDiskLock" in patch
-                        and b"--audio-buffer-ms" in patch,
+                        and b"--audio-buffer-ms" in patch and b"--rsmouse" in patch,
                         "Full export lost CLI startup or disk locking")
             else:
                 require(not launch & paths and b"windowsLaunch" not in patch and b"RSBootDiskLock" not in patch
-                        and b"--audio-buffer-ms" not in patch and b"RSWindows2000Launch" not in patch,
+                        and b"--audio-buffer-ms" not in patch and b"--rsmouse" not in patch
+                        and b"RSWindows2000Launch" not in patch,
                         label + " includes parts of the RS-only command line")
             if label != "full":
                 require(not any(p.startswith(("App/Version", "NP2A.xcodeproj/", "Vendor/", "Patches/NP21W/")) or
@@ -205,6 +206,12 @@ def main():
                 if label != "settings":
                     require(not any(p.startswith("App/") for p in paths), label + " changed UI")
             if label in ("core", "settings"):
+                require({"Patches/NP2kai/0122-rs-seamless-wheel.patch", "Guest/Windows2000/Mouse/packet.h",
+                         "Scripts/build-rs-mouse", "Scripts/test-rs-mouse", "Tests/RS/Mouse/packet.c"} <= paths,
+                        label + " lost the guest filter or mouse tests")
+                require(not {"Patches/NP2kai/0121-pci-find.patch", "Sources/NP2Core/patched/bios/bios1a.c"} & paths
+                        and b"0121-pci-find" not in patch and b"check_pci_find" not in patch,
+                        label + " included the standalone PCI search fix")
                 require({"Scripts/report-rs", "Scripts/lib/rs-report.html", "Scripts/check-licenses"} <= paths,
                         label + " lost the measurement or licence checks")
                 require("Sources/NP2Core/rs/isolation.S" in paths,

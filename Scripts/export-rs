@@ -31,9 +31,13 @@ CHOICES = (*PARTS, "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}
 TARGETS["modules"] = set(PARTS)
 LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
+# Reversible against the tagged main. A consumer can cherry-pick any of
+# these independently of RS. Keep feature exports free of their effects.
+INDEPENDENT = (("e512bade56527b398fc398c0cce32033b997e1b9", "0121"),)
 WINDOWS_LAUNCH = ("6495e3c3ec01fafba05b99426f30d1f8c7fbcd84",  # HDI startup
                   "76d34a8b40584e9b17371ac3522de91118248605",  # add NHD
-                  "d08dd57b0ae49d5e03e5e5ec6f217d53005645cc")  # per-launch audio buffer
+                  "d08dd57b0ae49d5e03e5e5ec6f217d53005645cc", # per-launch audio buffer
+                  "d4a3691e843cf65c676fa6cf190d8762137f94fd") # per-launch RSMOUSE
 
 
 def require(ok, reason):
@@ -130,6 +134,17 @@ def export(parts, work):
                                b"// builds intentionally omit the new engine, HVF and its compile flag.",
                         b"// Set NP2A_RS=1 for the experimental PC-9821 CPU. Disabled by default.")
         stage("Package.swift", value)
+        catalog = "Patches/NP2kai/README.md"
+        rows = read(catalog).splitlines(keepends=True)
+        for commit, number in reversed(INDEPENDENT):
+            git("merge-base", "--is-ancestor", commit, tip)
+            delta = git("diff", "--no-ext-diff", "--binary", "--full-index", commit, commit + "^",
+                        "--", "Package.swift", "Patches/NP2kai/*.patch", "Sources", "Tests")
+            git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=delta)
+            entries = [r for r in rows if r.startswith(f"| [{number}](".encode())]
+            require(len(entries) == 1, f"Review independent fix {number}")
+            rows.remove(entries[0])
+        stage(catalog, b"".join(rows))
         stage(LIBRARY, replace(read(LIBRARY), b"NP2A-RS", b"NP2A", 2))
         if "settings" in parts:
             take({"App/macOS/Settings/MachinePane.swift", "App/macOS/Settings/RSExecutionSection.swift",
