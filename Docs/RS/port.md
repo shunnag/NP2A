@@ -11,7 +11,7 @@
 | 目的 | 一式のファイル名 | 取り込まれる範囲 |
 | --- | --- | --- |
 | 研究部分を試す | `modules.patch` | 単体試験付きの研究モジュール。通常のアプリの動作・ビルドは変わりません。 |
-| 本流の周辺機器を改善する | `devices.patch` | PCI・Cirrusの保存と復元、シームレスマウス、Cirrusの描画、HMA判定、IDE初期化。従来のCPU、アプリ名、設定場所、署名、自動更新を維持します。 |
+| 本流の周辺機器を改善する | `devices.patch` | PCI・Cirrusの保存と復元、シームレスマウス、Cirrusの画面更新と画素書き込み、HMA判定、IDE初期化。従来のCPU、アプリ名、設定場所、署名、自動更新を維持します。 |
 | 本流で起動待ちを短くする | `playback.patch` | 入力までの早送り、音声の再開処理、CTRL+SHIFT+ESC、押し続けたキーの保持、日英の操作説明とテスト。NP2kai本体へのパッチは追加しません。 |
 | 本流で両方使う | `desktop.patch` | `devices` と `playback` を合わせた1本。従来のCPUとリリース設定を維持します。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
@@ -22,7 +22,9 @@
 
 `core` と `settings` には、手元の計測ログを読む `Scripts/report-rs` を含めます。測定表の原本、画像、それらを使う `Scripts/report-rs-fpu` と `Scripts/check-rs-win2000-samples` はRSブランチか `full` で使えます。RSを有効にするときは [isolation.S](../../Sources/NP2Core/rs/isolation.S) も一緒に取り込んでください。Releaseでのリンク時最適化をPC-9821の内部で完結させるために必要です。
 
-`devices` は本流向けに選んだ0108〜0111と0117のコミットから組み立てます。Cirrusが無効な場合のHMA判定を含みます。マウスのAPIを本流の関数表の末尾に加え、既存の順序を保ちます。ビルド15のアーカイブ上で確認できます。
+`devices` は本流向けに選んだ0108〜0111・0117・0118のコミットから組み立てます。Cirrusが無効な場合のHMA判定を含みます。マウスのAPIを本流の関数表の末尾に加え、既存の順序を保ちます。ビルド15のアーカイブ上で確認できます。
+
+[0118](../../Patches/NP2kai/0118-perf-cirrus-packed.patch) はCirrusの通常の画素に収まる16・32ビット書き込みをまとめて処理します。RSのCPUには依存しません。NP21/Wで使う場合は[別の差分と境界試験](../../Patches/NP21W/README.md#cirrusの画素書き込みの判定をまとめる)があります。
 
 `playback` は[早送りと音声](windows2000-performance.md#早送りと音声)から、本流で使える範囲を抜き出します。RS固有のWindows再生試験を除外し、従来のマウスでも入力で速度を戻せるようにします。`desktop.patch` だけを作るときは `Scripts/export-rs --component devices --component playback --output desktop.patch` を実行します。`devices.patch` を先に当てる必要はありません。
 

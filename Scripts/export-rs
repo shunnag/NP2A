@@ -39,7 +39,8 @@ DEVICES = ("f030ee3630e1bcba8467e2d9bfcd2cadb9e711ba",  # saved device state
            "0b3a9dd8cca157f4dcbb42935ca7d01836d3f374",  # seamless mouse
            "b3ccb608eeb2c0e603dbc408290ef22972c3ba05",  # Cirrus
            "47ec0160cd882ac8709795eab306b49cf0ae5fb6",  # disabled Cirrus and HMA
-           "31f6343fb1a2418ba7d5975ea94d5d413f79b8d2")  # IDE controller initialization
+           "31f6343fb1a2418ba7d5975ea94d5d413f79b8d2",  # IDE controller initialization
+           "54f8db6d3f2ab91a023d611c3639b7582d5ca78b")  # Cirrus packed pixels
 FAST_FORWARD = "72307f3ceb5633b3001194c99f4d7bdc225648a6"
 SEND_KEY = "052fb2d1d70f21094da773e3912092302a28e9d9"
 PLAYBACK_GUIDE = "1acd22eccc51774b4e602dd82d5756207b1afee7"
