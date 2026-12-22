@@ -92,7 +92,7 @@ Windows 2000 Professional SP4＋KB891861 v2を終了した状態のHDIから複�
 
 ```sh
 Scripts/benchmark-rs-win2000 --hdi "$SYSTEM_HDI" --cpus 2 --expect-sp 4 \
-  --display xe10 --audio 86 --desktop --pcm --loops --multiplier 32 \
+  --display xe10 --audio 86 --desktop --pixels --pcm --loops --multiplier 32 \
   --boot-frames 21200 --idle-frames 3000 --repeat 3
 ```
 
@@ -203,6 +203,8 @@ Scripts/benchmark-rs-win2000 --hdi "$SYSTEM_HDI" --cpus 2 --expect-sp 4 \
 ```
 
 ### 画素の照合
+
+`Scripts/benchmark-rs-win2000` で `--desktop --pixels` を指定すると、時間を測る項目がすべて終わった後、ゲスト内で `RSGDI.EXE` を1回起動します。色深度が `RSINFO` の値と一致し、9段階の完了通知が順番に届き、最後に全画素の検査数が一致することを確認します。Xe10・16ビットでの成功表示は `RSGDI OK depth=16 stages=9 pixels=305019` です。8ビット表示は `--pixels` の対象外です。手動では試験用FDの `A:\DRAW.BAT` で確認できます。
 
 [NP21/Wの変更履歴](https://simk98.github.io/np21w/version.html)に専用ディスプレイで円の描画を修正した記録があるため、速度とは別に [RSGDI](../../Tests/RS/Work/win32-gdi.c) を作りました。円、楕円、上下のスクロール、クリッピング、論理演算を、最前面のテストウインドウとメモリ上の32ビット画像に対して実行します。[GdiFlush](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-createdibsection) の後で、237×143画素を9段階、計305,019画素検査します。32ビット表示ではRGBの24ビット、16ビット表示では色変換を考慮して各色上位5ビットを比較します。
 

@@ -242,6 +242,16 @@ Read OK units=64 clocks32=65363605 host_ns=159523792 process_ns=159162000"""
     timing = driver["desktop_times"](sample, 1, "npdisp", "86")
     if timing["GDI"] != [(168902000, 168665000)]:
         raise SystemExit("Incorrect desktop timing")
+    pixels = "\nRSGDI OK depth=32 stages=9 pixels=305019"
+    if driver["desktop_times"](sample + pixels, 1, "npdisp", "86", pixels=True) != timing:
+        raise SystemExit("The pixel check changed the timed intervals")
+    for message in ("", pixels * 2, pixels.replace("32", "16"), pixels.replace("stages=9", "stages=8"),
+                    pixels.replace("305019", "305018"), pixels.replace("OK", "FAIL")):
+        try:
+            driver["desktop_times"](sample + message, 1, "npdisp", "86", pixels=True)
+        except SystemExit:
+            continue
+        raise SystemExit("Accepted an invalid pixel comparison")
     for field, bad in (("x32", "x16"), ("peak=1275", "peak=0"), ("pcm=1", "pcm=0"),
                        ("units=256", "units=255"), ("Read OK", "Read FAIL"),
                        ("host_ns=168902000", "host_ns=0")):

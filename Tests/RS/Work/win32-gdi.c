@@ -82,6 +82,7 @@ void mainCRTStartup(void)
     show_count("GDI bits/pixel=", depth);
     write_line("\r\n");
     if (depth != 16 && depth != 24 && depth != 32) fail(0x507);
+    mark(33, (unsigned)depth);
     unsigned mask = depth == 16 ? 0xf8f8f8u : 0xffffffu;
     Canvas expected = canvas(dc), actual = canvas(dc);
     const unsigned *a = actual.bits, *e = expected.bits;
@@ -122,6 +123,7 @@ void mainCRTStartup(void)
                     unsigned p = y * width + x;
                     ((unsigned *)expected.bits)[p] = before[p] ^ before[p + 19 * width - 6];
                 }
+            mark(34, i + 1);
             continue;
         }
         if (bad) {
@@ -134,6 +136,7 @@ void mainCRTStartup(void)
             write_line("\r\n");
             fail(0x520 + i);
         }
+        mark(34, i + 1);
     }
     release(actual);
     release(expected);
@@ -141,5 +144,6 @@ void mainCRTStartup(void)
     show_count("GDI pixels OK stages=", stages);
     show_count(" checked=", stages * width * height);
     write_line("\r\n");
+    mark(35, stages * width * height);
     ExitProcess(0);
 }

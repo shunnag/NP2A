@@ -218,6 +218,18 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         signature = value;
         phase = 32;
         return;
+    case 33:
+        if (phase != 1 || value != depth || (depth != 16 && depth != 24 && depth != 32)) break;
+        phase = 33;
+        return;
+    case 34:
+        if (phase != 33 || value != groups + 1 || value > 9) break;
+        groups = value;
+        return;
+    case 35:
+        if (phase != 33 || groups != 9 || value != 237 * 143 * groups) break;
+        phase = 35;
+        return;
     case 6:
         problem = value ? value : ~0u;
         return;
@@ -242,7 +254,7 @@ API void rs_test_win32_idle(unsigned frames)
 API int rs_test_win32_done(void)
 {
     return problem || phase == 31 || phase == 63 || phase == 127 ||
-           phase == 18 || phase == 26 || phase == 29 || phase == 32;
+           phase == 18 || phase == 26 || phase == 29 || phase == 32 || phase == 35;
 }
 
 API int rs_test_win32_display(unsigned expected, unsigned w, unsigned h, unsigned peak)
@@ -261,7 +273,7 @@ API int rs_test_win32_display(unsigned expected, unsigned w, unsigned h, unsigne
 
 API int rs_test_win32_report(unsigned expected, unsigned probe)
 {
-    static const unsigned complete[] = {31, 63, 127, 18, 26, 29, 32, 32, 32};
+    static const unsigned complete[] = {31, 63, 127, 18, 26, 29, 32, 32, 32, 35};
     static const unsigned sums[] = {0xa88e1fe1, 0xc3727fe0, 0x6a701b08};
     static const char *const loops[] = {"RSINT", "RSRAM", "RSJUMP"};
     if (problem || probe >= sizeof(complete) / sizeof(*complete) || probe == 3 ||
@@ -274,6 +286,11 @@ API int rs_test_win32_report(unsigned expected, unsigned probe)
         fprintf(stderr, "Win32 probe stopped at phase %u, Windows CPUs %u, error %08x\n",
                 phase, count, problem);
         return 1;
+    }
+    if (phase == 35) {
+        printf("RSGDI OK depth=%u stages=%u pixels=%u\n", depth, groups, 237 * 143 * groups);
+        phase = 0;
+        return 0;
     }
     if (phase == 26) {
         if (data_unit) {
