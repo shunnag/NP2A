@@ -139,8 +139,19 @@ Scripts/test-rs-fallback --simulate-tso
 
 手元にWindowsがなくても、`python3 Tests/RS/Win32/replay.py` で、追加CPUの個別実行・一括実行やCPUごとの停止命令の回数を比較する[照合処理](../../Scripts/benchmark-rs-win2000)を検査できます。これは `Scripts/test-rs-suite --full` に含まれます。`Scripts/check-rs-win2000-samples` は[公表した216組の記録と表](windows2000.md#windowsでの測定結果)を照合します。
 
+署名済みアプリの[コマンドライン起動](windows2000-desktop.md#コマンドラインから起動する)も、Windowsなしで確認できます。
+
+```sh
+swift test --filter RSWindows2000LaunchTests
+Scripts/build-mac --test
+Scripts/test-rs-app-cli --app out/NP2A-RS.app
+```
+
+最初の試験ではNP2Aで作ったHDIとNHDを最初のフレームの前に接続し、設定ファイルとディスクが変わらないことを確認します。最後の試験では専用の一時フォルダに空のイメージを作り、ヘッダの異常、読み書きの権限、使用中のロック、日英の表示と終了コードを調べます。普段接続しているディスクは使いません。
+
 以下の追加試験にはお手持ちのWindowsを使います。
 
+- 停止済みのHDIまたはNHDから[署名済みMacアプリを試す](windows2000-performance.md#macアプリの負荷)には `Scripts/test-rs-app-win2000 --disk "$SYSTEM_DISK"` を使います。実行ごとに一時コピーを作り、終了後に元のファイルのハッシュを再確認します。画面、音源、PCIはインストール時の構成に合わせてください。
 - 日本語版のCDから[自動検出とF5の選択](windows2000.md#cdだけを使った再試験)を15通り試します。既存の仮想HDDを使わず、使用許諾画面で止まります。
 - インストール済みの検証用HDIは、シャットダウン後に[HALとカーネルの照合](windows2000.md#インストール先の確認)ができます。[SP4とKB891861 v2](windows2000.md#service-pack-4と更新プログラム-ロールアップ-1)の場合はそれぞれの更新ファイルを指定します。
 - [Win32プログラム](windows2000.md#windows上でcpuと浮動小数点を確認する)で、Windowsが認識したCPU数と、CPUごとのx87の設定、計算結果、[スレッド切り替え時のレジスタ](windows2000.md#同じcpu上で2つのスレッドを切り替える)を検査します。[ゲスト内の計算の計測](windows2000.md#ゲスト内の計算だけをmacで計時する)には、起動ごとに停止済みHDIの複製を使います。
