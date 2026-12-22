@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-compile the four complete NP21/W files before and after all three patches.
+"""Cross-compile the four complete NP21/W files before and after all four patches.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
