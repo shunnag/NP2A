@@ -316,6 +316,31 @@ static void edges(void)
             }
 }
 
+// Force the two aligned words just below, at and just above a carry.
+// Also place the low word immediately around half a unit. A carry
+// shifts the low bit of the upper word into the rounding position.
+static uint64_t aligned;
+static void carry_boundaries(void)
+{
+    for (unsigned shift = 1; shift <= 63; ++shift)
+    for (int low = -1; low <= 1; ++low)
+    for (int high = -1; high <= 1; ++high) {
+        uint64_t small = NP2A_F80_ONE + (UINT64_C(1) << (shift - 1)) + low;
+        uint64_t large = -(small >> shift) + high;
+        if (!(large >> 63)) continue;
+        for (unsigned sign = 0; sign < 2; ++sign) {
+            F80 a = {large, 0x3fff | (sign << 15)};
+            F80 b = {small, (0x3fff - shift) | (sign << 15)};
+            pair(a, b);
+            pair(b, a);
+            b.signExp ^= 0x8000;
+            pair(a, b);
+            pair(b, a);
+            aligned += 4;
+        }
+    }
+}
+
 // Construct radicands on either side of sqrt rounding thresholds.
 // For precision 64 the exact midpoint squared is q*q + q + 1/4.
 // At reduced precision the midpoint itself fits in 64 bits.
@@ -393,6 +418,7 @@ int main(int argc, char **argv)
             packing();
             store_rounding();
             edges();
+            carry_boundaries();
             sqrt_boundaries();
             for (unsigned long i = 0; i < n; ++i) {
                 F80 a = {next() | NP2A_F80_ONE, next() & 0xffff};
@@ -410,6 +436,7 @@ int main(int argc, char **argv)
     }
     puts("x87: signed zeros and two-word normalization OK");
     printf("x87: %" PRIu64 " rounding boundaries and flags match\n", packed);
+    printf("x87: %" PRIu64 " aligned operand pairs and flags match\n", aligned);
     printf("x87: %" PRIu64 " store rounding boundaries and flags match\n", stores);
     printf("x87: %" PRIu64 " normal comparisons and flags match\n", compared);
     printf("x87: %" PRIu64 " SoftFloat conversions and flags match\n", converted);
