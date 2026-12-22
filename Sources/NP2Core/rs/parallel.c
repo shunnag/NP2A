@@ -31,6 +31,14 @@ static _Alignas(128) uint8_t scratch[RS_CPUS][PRIVATE_SIZE];
 static _Alignas(128) RSEdgePage private_pages[RS_CPUS][RS_TLB_COUNT];
 static unsigned policy;
 static RSBlock tails[TAILS];
+// On the emulation queue only. An address predicts which private job
+// to try first, never the validity, length or outcome of a transaction.
+static uint64_t short_runs[128];
+
+static uint64_t *short_slot(const RSBlock *block)
+{
+    return short_runs + ((block->tag ^ (block->tag >> 8)) & 127);
+}
 
 void rs_batch_start(void)
 {
@@ -40,6 +48,7 @@ void rs_batch_start(void)
              s && !strcmp(s, "pool") ? SCHED_POOL :
              s && !strcmp(s, "parallel") ? SCHED_PARALLEL : SCHED_AUTO;
     memset(rs_backedge, 0, sizeof(rs_backedge));
+    memset(short_runs, 0, sizeof(short_runs));
 }
 
 typedef struct {
@@ -605,19 +614,49 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
         rs_runtime.conflicts++;
         return 0;
     }
-    bool parallel = run_jobs(jobs, n, window << shift);
+    // A pair can repeatedly exit almost immediately (e.g. while the
+    // kernel polls). Try the previously short job locally before waking
+    // a worker. A stale prediction costs at most one parallel attempt.
+    bool predict = n == 2 && policy == SCHED_AUTO;
+    unsigned first = 0;
+    bool local = false;
+    if (predict) {
+        for (unsigned i = 0; i < 2; ++i) {
+            if (*short_slot(jobs[i].block) == (uint64_t)jobs[i].block->tag + 1) {
+                first = i;
+                local = true;
+                break;
+            }
+        }
+    }
+    bool parallel = !local && run_jobs(jobs, n, window << shift);
     int32_t first_exit = window + 1;
-    for (unsigned i = 0; i < n; ++i) {
+    for (unsigned k = 0; k < n; ++k) {
+        unsigned i = k ^ first;  // first can only be 1 for a pair.
+        if (local) {
+            jobs[i].measure = false;
+            run_job(jobs, i);
+        }
         const RSFrame *f = &jobs[i].chain.frame;
         bool complete;
         if (jobs[i].graph) complete = jobs[i].edge.last != NULL;
         else {
-            if (!f->iterations) return 0;
+            if (!f->iterations) {
+                if (predict) *short_slot(jobs[i].block) = (uint64_t)jobs[i].block->tag + 1;
+                return 0;
+            }
             complete = f->taken == RS_TAKEN && f->budget < (RS_QUANTUM << shift) && safe_tail(&jobs[i]);
         }
+        if (predict && local && !k) *short_slot(jobs[i].block) = 0;
         if (!complete) {
             int32_t spent = shift ? active[i].ahead +
                 rs_boost_ticks(active[i].id, work[i] - f->budget) : window - f->budget;
+            // The retry would round down to fewer than four quanta.
+            // Neither job can commit, even if the other one completes.
+            if (predict && spent <= 4 * RS_QUANTUM) {
+                *short_slot(jobs[i].block) = (uint64_t)jobs[i].block->tag + 1;
+                return 0;
+            }
             if (spent > window) spent = window;
             if (spent < first_exit) first_exit = spent;
         }
