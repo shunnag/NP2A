@@ -45,7 +45,7 @@ def read_charts(path, before, after, *, recheck=False, arithmetic=False):
         count = 20 if recheck else (8 if step else 6)
         shared = "--shared-math" in flags
         if arithmetic:
-            expected = ["--frames", "1200", "--show-samples", "--repeat", "8",
+            expected = ["--frames", "1200", "--show-samples", "--repeat", str(count),
                         "--baseline", before, "--candidate", after]
             expected.extend(["--shared-math"] if shared else ["--profile", "rs"])
             if rounding:
@@ -106,7 +106,7 @@ def read_charts(path, before, after, *, recheck=False, arithmetic=False):
                 }
     expected = {"step"} if recheck else {"legacy", "common", "modern", "step", "roundall", "roundstep"}
     if arithmetic:
-        expected = {"arithmetic", "roundarithmetic", "shared", "roundshared"}
+        expected = {"roundshared"} if recheck else {"arithmetic", "roundarithmetic", "shared", "roundshared"}
     if charts.keys() != expected:
         raise ValueError("Missing profile")
     return charts
@@ -115,16 +115,16 @@ def read_charts(path, before, after, *, recheck=False, arithmetic=False):
 def check_arithmetic_tables(charts, path):
     """Keep the two comparison tables and the interactive charts in sync."""
     lines = path.read_text(encoding="utf-8").splitlines()
-    for prefix in ("", "round"):
-        for rs, legacy in zip(charts[prefix + "arithmetic"]["rows"], charts[prefix + "shared"]["rows"]):
-            fields = [rs[3]]
-            for _, before, after, key in (rs, legacy):
+    for names in (("arithmetic", "shared"), ("roundarithmetic", "roundshared"), ("roundrepeatshared",)):
+        for group in zip(*(charts[name]["rows"] for name in names)):
+            fields = [group[0][3]]
+            for _, before, after, key in group:
                 if key != fields[0]:
                     raise ValueError("Mismatched x87 test names")
                 old, new = median(before), median(after)
                 fields.extend([f"{old:.2f}", f"{new:.2f}", f"{old/new:.3f}"])
             if lines.count("| " + " | ".join(fields) + " |") != 1:
-                raise ValueError("Inconsistent x87 table: " + rs[3])
+                raise ValueError("Inconsistent x87 table: " + fields[0])
 
 
 def images(*entries):
@@ -149,9 +149,11 @@ def measurements():
                                    recheck=True)["step"]
     charts["repeatorder"] = read_charts(folder / "x87-order-recheck.txt", memory, WIN["FINAL"],
                                         recheck=True)["step"]
-    charts.update(read_charts(folder / "x87-shared-samples.txt",
-                              "ee2aff903e525a8bab208310885915b227d156b9",
-                              "7125f3b658044f9a4a36926ecafe832a19ce6d86", arithmetic=True))
+    shared = ("ee2aff903e525a8bab208310885915b227d156b9",
+              "7125f3b658044f9a4a36926ecafe832a19ce6d86")
+    charts.update(read_charts(folder / "x87-shared-samples.txt", *shared, arithmetic=True))
+    repeat = read_charts(folder / "x87-shared-recheck.txt", *shared, recheck=True, arithmetic=True)
+    charts["roundrepeatshared"] = repeat["roundshared"]
     check_arithmetic_tables(charts, folder / "x87.md")
     counters = {}
     final = WIN["check"](counters=counters)
