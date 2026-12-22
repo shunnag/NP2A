@@ -38,7 +38,8 @@ def check(app):
         run(0, flag, expect=["--windows-2000", "--check", "--fast-start", "--no-seamless", "HDI", "NHD"])
     for language, help_text, error_text in (("ja", "読み込みません", "引数"), ("en", "not loaded", "argument")):
         prefix = ["-AppleLanguages", f"({language})"]
-        run(0, *prefix, "--help", expect=[help_text])
+        lock = "同時使用" if language == "ja" else "share this lock"
+        run(0, *prefix, "--help", expect=[help_text, lock])
         message = run(os.EX_USAGE, *prefix, "--windows-2000", "/test.hdi", "--audio", "88")
         if error_text not in message or "--audio" not in message:
             raise SystemExit(f"Missing {language} diagnostic for --audio")

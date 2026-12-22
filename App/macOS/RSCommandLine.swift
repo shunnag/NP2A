@@ -33,6 +33,8 @@ enum RSCommandLine {
     Match the installed HAL, bus and drivers. This does not install Windows.
     On first use macOS may ask you to select the requested disk. --check never
     prompts and cannot verify the guest OS. Windows writes to the specified disk.
+    Only --windows-2000 sessions share this lock. Never open the same disk in
+    another emulator or in a regular NP2A-RS window while it is in use.
     Use a powered-off copy. Shut down Windows before quitting or reusing the disk.
 
     """
@@ -50,6 +52,7 @@ enum RSCommandLine {
 
     インストール時のHAL、バス、ドライバに合わせます。OSのインストール機能はありません。
     macOSが許可を求めたら指定のディスクを選びます。--check は選択画面を出さず、OSの内容は調べません。
+    ロックは --windows-2000 で起動したアプリ間だけで有効です。通常起動や他のアプリとの同時使用は避けてください。
     Windowsは指定のディスクに書き込みます。停止中のコピーを使い、終了前にWindowsをシャットダウンしてください。
 
     """
