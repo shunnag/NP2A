@@ -167,6 +167,31 @@ def launch_rows(final):
         yield f"| {title} | {a:,.3f} | {b:,.3f} | {a / b:.2f}倍 |"
 
 
+def check_app():
+    fields = ("revision frames online_mask wall_us process_us start_ms start_cpu_cs "
+              "end_ms end_cpu_cs underruns dropped resyncs").split()
+    published = (DOCS / "windows2000-performance.md").read_text(encoding="utf-8").splitlines()
+    revisions = []
+    for where, row in records(DOCS / "windows2000-app.tsv", fields):
+        revision = row.pop("revision")
+        values = {k: int(v) for k, v in row.items()}
+        dt = values["end_ms"] - values["start_ms"]
+        cpu = values["end_cpu_cs"] - values["start_cpu_cs"]
+        if (min(values.values()) < 0 or values["frames"] != 18000 or values["online_mask"] != 3
+                or not values["wall_us"] or not values["process_us"] or values["resyncs"]
+                or not 57000 <= dt <= 60000 or cpu < 0):
+            raise ValueError(f"{where}: invalid app interval")
+        fps = values["frames"] * 1e6 / values["wall_us"]
+        result = (f" | {fps:.3f} | {values['process_us'] / 1e6:.2f}秒 | {cpu * 1000 / dt:.2f}% | "
+                  f"{values['underruns']} / {values['dropped']} |")
+        name = "待機ループの処理を導入した段階" if revision == "idle" else f"`{revision}`"
+        if sum(name in line and line.endswith(result) for line in published) != 1:
+            raise ValueError(f"{where}: app result disagrees with table: {result}")
+        revisions.append(revision)
+    if revisions != ["24c95e1", "idle", "91cc8e7", "0ae1a5c", "8c89493"]:
+        raise ValueError("Incomplete app measurements")
+
+
 def check_desktop():
     """Rebuild the two timing tables. Do not pool the pilot boots."""
     display = {
@@ -242,6 +267,90 @@ def check_lto():
             raise ValueError("Missing or inconsistent LTO measurement: " + line)
 
 
+def check_pair():
+    """Compare like-for-like AP work, guest time and IPIs for every cold boot."""
+    boots = [(rev, n, sched) for rev in ("7a45a26", "04e91ae")
+             for n, sched in ((2, "auto"), (1, "auto"), (2, "batch"))]
+    programs = ("RSSMP", "RSX87", "RSPCM")
+    fields = ("revision cpus scheduling run probe mask clocks32 ap_slices ap_batched ipis "
+              "host_ns process_ns guest_ms user_batches user_parallel").split()
+    pending = {(boot, probe, i) for boot in boots for probe in programs for i in range(1, 6)}
+    matched, samples = {}, defaultdict(list)
+    for where, row in records(DOCS / "windows2000-pair.tsv", fields):
+        n, i, probe = int(row["cpus"]), int(row["run"]), row["probe"]
+        boot = row["revision"], n, row["scheduling"]
+        if (boot, probe, i) not in pending or int(row["mask"]) != (1 << n) - 1:
+            raise ValueError(f"{where}: invalid boot, run or processor mask")
+        pending.remove((boot, probe, i))
+        clocks, slices, batches, ipis, wall, cpu = (int(row[k]) for k in fields[6:12])
+        if min(wall, cpu, clocks) <= 0 or min(slices, batches, ipis) < 0 or bool(slices) != (n == 2):
+            raise ValueError(f"{where}: invalid time or AP counter")
+        key = n, probe, i
+        guest = clocks, slices, batches, ipis, row["guest_ms"], row["user_batches"]
+        if matched.setdefault(key, guest) != guest:
+            raise ValueError(f"{where}: Windows time or execution changed between builds or schedulers")
+        if probe == "RSPCM":
+            ms, user, parallel = (int(row[k]) for k in fields[-3:])
+            if (ms <= 0 or bool(batches) != (n == 2) or not 0 <= parallel <= user or
+                    bool(parallel) != (n == 2 and boot[2] == "auto")):
+                raise ValueError(f"{where}: invalid FIR accounting")
+            samples[boot, "guest"].append(ms)
+        elif any(row[k] != "-" for k in fields[-3:]) or batches:
+            raise ValueError(f"{where}: unexpected FIR or batch values")
+        samples[boot, probe].append(wall)
+        samples[boot, probe + "_cpu"].append(cpu)
+    if pending:
+        raise ValueError("Missing Windows CPU measurements")
+    published = (DOCS / "windows2000-performance.md").read_text(encoding="utf-8").splitlines()
+    for boot in boots:
+        values = [*map(str, boot), str(median(samples[boot, "guest"]))]
+        for probe in programs:
+            values += [f"{median(samples[boot, probe + suffix]) / 1e6:.2f}" for suffix in ("", "_cpu")]
+        line = "| " + " | ".join(values) + " |"
+        if published.count(line) != 1:
+            raise ValueError("Missing or inconsistent CPU measurement: " + line)
+
+
+def check_integer():
+    """Match the fixed-work results and guest counters before comparing host time."""
+    old, new = "04e91ae", "efe0f9c"
+    order = [new, old, old, new]
+    values = {"RSINT": "a88e1fe1", "RSRAM": "c3727fe0", "RSJUMP": "6a701b08",
+              "RSSMP": "512", "RSX87": "52539821", "RSPCM": "2097152",
+              "GDI": "256", "Write": "64", "Read": "64", "Idle": "1200"}
+    fields = "boot revision run probe result clocks32 ap_slices ap_batched ipis host_ns process_ns".split()
+    pending = {(boot, name, i) for boot in range(1, 5) for name in values
+               for i in range(1, 2 if name == "Idle" else 4)}
+    same, samples = {}, defaultdict(list)
+    for where, row in records(DOCS / "windows2000-integer.tsv", fields):
+        boot, revision, name, i = int(row["boot"]), row["revision"], row["probe"], int(row["run"])
+        if ((boot, name, i) not in pending or order[boot - 1] != revision or row["result"] != values[name]):
+            raise ValueError(f"{where}: unexpected boot, workload or result")
+        pending.remove((boot, name, i))
+        guest = tuple(row[k] for k in fields[5:9])
+        if same.setdefault((name, i), guest) != guest:
+            raise ValueError(f"{where}: Windows workload changed")
+        if name == "Idle":
+            valid = guest == ("-",) * 4
+        elif name in ("GDI", "Write", "Read"):
+            valid = int(guest[0]) > 0 and guest[1:] == ("-",) * 3
+        else:
+            clocks, slices, batches, ipis = map(int, guest)
+            valid = 0 < clocks < 2**32 and slices > 0 and batches >= 0 and ipis >= 0
+        times = int(row["host_ns"]), int(row["process_ns"])
+        if not valid or min(times) <= 0:
+            raise ValueError(f"{where}: invalid execution counters or times")
+        samples[revision, name].append(times)
+    if pending:
+        raise ValueError("Missing Windows workload intervals")
+    published = (DOCS / "windows2000-performance.md").read_text(encoding="utf-8").splitlines()
+    for name in values:
+        times = [median(v) / 1e6 for rev in (old, new) for v in zip(*samples[rev, name])]
+        line = f"| {name} | " + " | ".join(f"{t:.2f}" for t in [*times, times[0] / times[2]]) + " |"
+        if published.count(line) != 1:
+            raise ValueError("Missing or inconsistent Windows comparison: " + line)
+
+
 def check(verbose=False, *, counters=None):
     if counters is None:
         counters = {}
@@ -272,10 +381,16 @@ def check(verbose=False, *, counters=None):
 if __name__ == "__main__":
     try:
         check(verbose=True)
+        check_app()
         check_desktop()
         check_lto()
+        check_pair()
+        check_integer()
         print("72 boots / 216 pairs plus 12 boots / 36 additional pairs: guest counters and five tables verified")
+        print("5 Mac app boots: CPU time, idle load, frame rates and audio counters verified")
         print("12 desktop boots / 312 intervals: trial order, durations and two tables verified")
         print("9 replay windows / 81 trials: compiler rotation, machine counters and LTO table verified")
+        print("6 boots / 90 intervals: CPU masks, AP slices, IPIs, FIR guest time and medians verified")
+        print("4 boots / 112 intervals: integer workload results, control workloads and time ratios verified")
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
