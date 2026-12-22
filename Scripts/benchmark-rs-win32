@@ -32,7 +32,9 @@ DESKTOP_APIS = {
                "CreateWindowExA": 48, "DestroyWindow": 4, "UpdateWindow": 4},
     "gdi32": {"GetDeviceCaps": 8, "CreateCompatibleDC": 4, "CreateCompatibleBitmap": 12,
               "SelectObject": 8, "DeleteObject": 4, "DeleteDC": 4, "PatBlt": 24,
-              "BitBlt": 36, "GetPixel": 12, "GdiFlush": 0},
+              "BitBlt": 36, "GetPixel": 12, "GdiFlush": 0, "CreateDIBSection": 24,
+              "CreateSolidBrush": 4, "Ellipse": 20, "SaveDC": 4, "RestoreDC": 8,
+              "IntersectClipRect": 20, "ExcludeClipRect": 20},
     "winmm": {"waveOutGetNumDevs": 0, "waveOutGetDevCapsA": 12, "waveOutOpen": 24,
               "waveOutPrepareHeader": 12, "waveOutWrite": 12, "waveOutReset": 4,
               "waveOutUnprepareHeader": 12, "waveOutClose": 4, "midiOutGetNumDevs": 0,
@@ -129,7 +131,7 @@ def desktop_tools(tmp, *, timing=False):
     api = imports(tmp, DESKTOP_APIS)
     flags = ["-DRS_TEST_TIMING"] if timing else []
     files = {}
-    for case, exe in (("info", "RSINFO.EXE"), ("desktop", "RSDESK.EXE")):
+    for case, exe in (("info", "RSINFO.EXE"), ("desktop", "RSDESK.EXE"), ("gdi", "RSGDI.EXE")):
         subprocess.run(["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-march=i386",
                         "-ffreestanding", "-fno-builtin", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-Wno-unused-function", *flags, "-c", TOOLS / f"win32-{case}.c", "-o", "desktop.obj"],
@@ -217,8 +219,12 @@ def build(tmp, groups, rounds, *, timing=False, desktop=False):
                   "RSDESK.EXE   Keep its window visible. Draws 256 frames, then writes",
                   "             and verifies a new 2 MiB temporary file in %TEMP%.",
                   "             Requires 16 MiB free. The file is deleted when closed.",
-                  "A:\\CHECK.BAT runs both checks and waits for a key at the end."]
+                  "A:\\CHECK.BAT runs both checks and waits for a key at the end.",
+                  "RSGDI.EXE    Compare every screen pixel with a 32-bit DIB at each step.",
+                  "             Use 16/24/32-bit color. Keep the test window visible.",
+                  "A:\\DRAW.BAT runs RSGDI separately and waits for a key."]
         data["CHECK.BAT"] = (b"@echo off\r\nA:\\RSINFO.EXE\r\nA:\\RSDESK.EXE\r\npause\r\n")
+        data["DRAW.BAT"] = b"@echo off\r\nA:\\RSGDI.EXE\r\npause\r\n"
     data["README.TXT"] = ("\r\n".join(guide) + "\r\n").encode("ascii")
     return data
 
