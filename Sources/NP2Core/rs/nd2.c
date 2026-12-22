@@ -164,6 +164,27 @@ static void touched(ND2 *d, unsigned end)
     d->dirty = true;
 }
 
+// Repeated nibbles in ROP3 describe a Boolean function of S and D
+// independent of the brush. Dispatch once per line so the compiler can
+// vectorize the common cases. No source pixel is overwritten before use.
+static void source_row(uint32_t *dst, const uint32_t *src, unsigned w, unsigned rop)
+{
+    switch (rop) {
+    case 0x11: for (unsigned x = 0; x < w; ++x) dst[x] = ~(src[x] | dst[x]); break;
+    case 0x22: for (unsigned x = 0; x < w; ++x) dst[x] &= ~src[x]; break;
+    case 0x33: for (unsigned x = 0; x < w; ++x) dst[x] = ~src[x]; break;
+    case 0x44: for (unsigned x = 0; x < w; ++x) dst[x] = src[x] & ~dst[x]; break;
+    case 0x66: for (unsigned x = 0; x < w; ++x) dst[x] ^= src[x]; break;
+    case 0x77: for (unsigned x = 0; x < w; ++x) dst[x] = ~(src[x] & dst[x]); break;
+    case 0x88: for (unsigned x = 0; x < w; ++x) dst[x] &= src[x]; break;
+    case 0x99: for (unsigned x = 0; x < w; ++x) dst[x] = ~(src[x] ^ dst[x]); break;
+    case 0xbb: for (unsigned x = 0; x < w; ++x) dst[x] |= ~src[x]; break;
+    case 0xcc: memmove(dst, src, 4 * w); break;
+    case 0xdd: for (unsigned x = 0; x < w; ++x) dst[x] = src[x] | ~dst[x]; break;
+    case 0xee: for (unsigned x = 0; x < w; ++x) dst[x] |= src[x]; break;
+    }
+}
+
 // The driver replays an unsupported request in software. Return before
 // painting anything for complex clips, masked or translated copies,
 // pattern brushes and operations outside this fast path.
@@ -203,19 +224,24 @@ static unsigned blit(ND2 *d)
     case 0xf0: case 0x5a:
         if (!fetch(d, q.brush, &color, sizeof(color)) || color == UINT32_MAX) return UNSUPPORTED;
         break;
-    case 0xcc: {
+    default: {
         Point origin;
-        if (!(q.flags & 8) || !q.src || !fetch(d, q.point, &origin, sizeof(origin))) return UNSUPPORTED;
+        if ((rop >> 4) != (rop & 15) || !(q.flags & 8) || !q.src ||
+            !fetch(d, q.point, &origin, sizeof(origin))) return UNSUPPORTED;
         int64_t sx = origin.x + left - x, sy = origin.y + top - y;
         if (q.flags & 2) {
             sx += q.src_origin.x;
             sy += q.src_origin.y;
             if (sx < 0 || sy < 0 || sx + w > width || sy + h > height) return UNSUPPORTED;
             const uint32_t *src = d->pixels + sy * width + sx;
-            // Scroll in either direction without overwriting a later row.
+            // Reverse the rows for a downward scroll. An in-place logical
+            // operation moving right within a scanline needs the old row.
+            bool snapshot = rop != 0xcc && sy == top && sx < left && sx + w > left;
+            if (snapshot && !reserve(d, w)) return UNSUPPORTED;
             for (unsigned i = 0; i < h; ++i) {
                 unsigned row = (sy < top ? h - 1 - i : i) * width;
-                memmove(dst + row, src + row, 4 * w);
+                if (snapshot) memcpy(d->scratch, src + row, 4 * w);
+                source_row(dst + row, snapshot ? d->scratch : src + row, w, rop);
             }
             touched(d, (unsigned)bottom * width * 4);
             return OK;
@@ -223,13 +249,12 @@ static unsigned blit(ND2 *d)
         if (!bitmap(d, q.src, sx, sy, w, h)) return UNSUPPORTED;
         break;
     }
-    default: return UNSUPPORTED;
     }
     for (unsigned i = 0; i < h; ++i) {
         uint32_t *out = dst + i * width;
         switch (rop) {
         case 0x00: case 0xff: memset(out, rop, 4 * w); break;
-        case 0xcc: memcpy(out, d->scratch + i * w, 4 * w); break;
+        default: source_row(out, d->scratch + i * w, w, rop); break;
         case 0xf0:
             for (unsigned j = 0; j < w; ++j) out[j] = color;
             break;

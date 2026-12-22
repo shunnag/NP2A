@@ -114,6 +114,21 @@ static void draw(uint32_t *q, unsigned status)
     assert(command(16) == status);
 }
 
+static uint32_t sample(unsigned x, unsigned y)
+{
+    return (64u * y + x) * 0x42a34f7bu + 0xc6e1938fu;
+}
+
+static uint32_t truth(unsigned op, uint32_t src, uint32_t dst)
+{
+    uint32_t result = 0;
+    for (unsigned bit = 0; bit < 32; ++bit) {
+        unsigned index = ((src >> bit & 1) << 1) | (dst >> bit & 1);
+        result |= (op >> index & 1) << bit;
+    }
+    return result;
+}
+
 static void rendering(void)
 {
     uint32_t q[25] = {0x10000, 100, 16, 9, 1, SURFACE, 0, 0, 0, RECT, POINT,
@@ -125,6 +140,17 @@ static void rendering(void)
     draw(q, 1);
     assert(pixels[0] == 11 && pixels[1] == 12 && pixels[2] == 13 && pixels[640] == 7);
     assert(!pixels[3] && !pixels[643] && !pixels[1280]);
+
+    for (unsigned op = 0; op < 16; ++op) {
+        q[14] = op * 0x1111u;
+        pixels[0] = sample(12, 9);
+        draw(q, 1);
+        assert(pixels[0] == truth(op, 11, sample(12, 9)));
+    }
+    q[14] = 0x6969; // also depends on the pattern
+    draw(q, 3);
+    q[14] = 0xcccc;
+    draw(q, 1);
 
     // Page 1 of the bitmap is valid. The final row is unavailable.
     // Retrying in Windows must not see even a partial blit.
@@ -167,30 +193,33 @@ static void rendering(void)
     assert(!(get(0x28) & 0x10) && !device.dirty);
     device.accelerate = true;
 
-    // Scroll every overlapping displacement in a 17 by 17 window.
-    // The reference always reads a snapshot of the entire source.
+    // Test all 16 two-input truth tables at every overlapping
+    // displacement. Both operands come from the unmodified image.
     q[3] = 11;
     q[15] = q[16] = 0;
     unsigned cases = 0;
-    for (int dy = -8; dy <= 8; ++dy) {
-        for (int dx = -8; dx <= 8; ++dx) {
+    for (unsigned op = 0; op < 16; ++op) {
+        q[14] = op * 0x1111u;
+        for (int dy = -8; dy <= 8; ++dy) for (int dx = -8; dx <= 8; ++dx) {
             for (unsigned y = 0; y < 26; ++y)
                 for (unsigned x = 0; x < 26; ++x)
-                    pixels[640 * y + x] = 64 * y + x;
+                    pixels[640 * y + x] = sample(x, y);
             memcpy(ram + RECT, (int32_t[]){8 + dx, 8 + dy, 17 + dx, 17 + dy}, 16);
             memcpy(ram + POINT, (int32_t[]){8, 8}, 8);
             draw(q, 1);
             for (int y = 0; y < 26; ++y) {
                 for (int x = 0; x < 26; ++x) {
                     bool dst = x >= 8 + dx && x < 17 + dx && y >= 8 + dy && y < 17 + dy;
-                    uint32_t expected = dst ? (y - dy) * 64 + x - dx : y * 64 + x;
+                    uint32_t expected = sample(x, y);
+                    if (dst) expected = truth(op, sample(x - dx, y - dy), expected);
                     assert(pixels[y * 640 + x] == expected);
                 }
             }
             ++cases;
         }
     }
-    assert(cases == 289);
+    assert(cases == 16 * 289);
+    q[14] = 0xcccc;
     memcpy(ram + RECT, (int32_t[]){INT32_MIN, INT32_MIN, INT32_MAX, INT32_MAX}, 16);
     q[15] = q[16] = INT32_MAX;
     draw(q, 3);
@@ -213,6 +242,6 @@ int main(void)
     rendering();
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
-    puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 289 scrolls and fallback OK");
+    puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");
     return 0;
 }
