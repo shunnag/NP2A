@@ -31,9 +31,11 @@
 #include <ini.h>
 #if defined(NP2A_RS)
 #include <rs_mp.h>
+#include <rs_display.h>
 static const UINT32 s_rs_cpus[] = {1, 2, 4, 8};
 static UINT32 s_default_rs_cpus = 1;
 static UINT8 s_default_rs_apic;
+static UINT8 s_default_rs_nd2;
 #endif
 
 #if !defined(SUPPORT_SCSI) || \
@@ -128,6 +130,7 @@ static const INITBL s_items[] = {
 #if defined(NP2A_RS)
 	U32("rs_cpus", INITYPE_UINT32, rs_mp_requested, 0, RESET, CHOICES(s_rs_cpus)),
 	U8("rs_apic", INITYPE_BOOL, rs_apic_requested, 0, RESET),
+	U8("rs_nd2", INITYPE_BOOL, rs_nd2_requested, 0, RESET),
 #endif
 	ARGH8("DIPswtch", np2cfg.dipsw, RESET, HOOK(DIPSW), FLAGS(GUEST)),
 	ARGH8("MEMswtch", np2cfg.memsw, RESET, HOOK(MEMSW), FLAGS(GUEST)),
@@ -1272,6 +1275,7 @@ void np2a_ini_setdefault(void)
 #if defined(NP2A_RS)
 	rs_mp_requested = s_default_rs_cpus;
 	rs_apic_requested = s_default_rs_apic;
+	rs_nd2_requested = s_default_rs_nd2;
 #endif
 	pthread_mutex_unlock(&s_defaults_lock);
 }
@@ -1304,6 +1308,10 @@ static BRESULT default_item(const INITBL *p, INITBL *out)
 	}
 	if (p->value == (void *)&rs_apic_requested) {
 		out->value = &s_default_rs_apic;
+		return SUCCESS;
+	}
+	if (p->value == (void *)&rs_nd2_requested) {
+		out->value = &s_default_rs_nd2;
 		return SUCCESS;
 	}
 #endif

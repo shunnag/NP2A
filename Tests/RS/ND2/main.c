@@ -1,0 +1,64 @@
+/* Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include <NP2ACoreAPI.h>
+#include <stdio.h>
+#include <string.h>
+
+#define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); return 1; } } while (0)
+extern int nd2_board(void);
+extern int nd2_map_test(void);
+extern int nd2_draw_test(int phase);
+
+int main(int argc, char **argv)
+{
+    REQUIRE(argc >= 4);
+    const np2a_core_api *api = np2a_core_ia32();
+    np2a_config config;
+    api->config_init(&config);
+    config.base_dir = argv[1];
+    config.deterministic = true;
+    REQUIRE(api->initialize(&config) == NP2A_OK);
+    api->set_save_on_terminate(false);
+    api->run_frame();
+    if (!strcmp(argv[2], "other")) {
+        REQUIRE(!nd2_board());
+        REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED);
+    } else {
+        REQUIRE(nd2_board());
+        REQUIRE(nd2_map_test());
+        REQUIRE(nd2_draw_test(0));
+        np2a_framebuffer fb;
+        REQUIRE(api->get_framebuffer(&fb) == NP2A_OK);
+        REQUIRE(fb.width == 1024 && fb.height == 768 && fb.bytes_per_row == 4096);
+        REQUIRE(fb.dirty && fb.size_changed);
+        REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !fb.dirty && !fb.size_changed);
+        if (!strcmp(argv[2], "save")) {
+            REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        } else {
+            for (int i = 4; i < argc; ++i) {
+                REQUIRE(api->state_load(argv[i]) == NP2A_ERROR_FAILED);
+                REQUIRE(nd2_draw_test(2));
+                REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !fb.dirty && !fb.size_changed);
+            }
+            REQUIRE(nd2_draw_test(1));
+            REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width != 1024 && fb.size_changed);
+            // A pending preference must not replace the active display on load.
+            REQUIRE(api->setting_set("rs_nd2", "false") == NP2A_OK);
+            REQUIRE(api->state_load(argv[3]) == NP2A_OK);
+            REQUIRE(nd2_draw_test(2));
+            REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 1024 && fb.dirty && fb.size_changed);
+            api->reset();
+            REQUIRE(!nd2_board());
+        }
+    }
+    api->terminate();
+    api = np2a_core_i286();
+    api->config_init(&config);
+    config.base_dir = argv[1];
+    config.deterministic = true;
+    REQUIRE(api->initialize(&config) == NP2A_OK);
+    api->set_save_on_terminate(false);
+    char value[16];
+    REQUIRE(api->setting_get("rs_nd2", value, sizeof(value)) != NP2A_OK);
+    api->terminate();
+    return 0;
+}

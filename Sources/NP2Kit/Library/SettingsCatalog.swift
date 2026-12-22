@@ -39,7 +39,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
                 + Self.cpuPresetKeys
         case .display:
             ["skipline", "skplight", "LCD_MODE", "DispSync", "Real_Pal", "uPD72020", "USEPEGCP", "GDCWOVRG",
-             "VRAMwait", "RPal_tim", "USE_CLGD", "CLGDTYPE", "CLGDFCUR", "WAB_ANSW"]
+             "VRAMwait", "RPal_tim", "USE_CLGD", "CLGDTYPE", "CLGDFCUR", "WAB_ANSW", "rs_nd2"]
         case .sound:
             ["SNDboard", "USEFMGEN", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "volume_V",
              "DAVOLUME", "Seek_Snd", "Seek_Vol", "BEEP_vol", "NBEEPOFS", "SampleHz", "Latencys"]

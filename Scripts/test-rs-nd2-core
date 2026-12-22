@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Test NPDISP's RS-only MMIO, page walker and state preflight without guest media.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+from pathlib import Path
+import runpy
+import shutil
+import struct
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+bench = runpy.run_path(str(root / "Scripts/benchmark-core"))
+tests = root / "Tests/RS/ND2"
+with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
+    base = Path(tmp)
+    project = base / "test"
+    manifest = bench["prepare_project"](project, False, rs=True)
+    with (project / "Sources/NP2Core/rs/display.c").open("ab") as out:
+        out.write(b"\n" + (tests / "map.inc").read_bytes())
+    shutil.copytree(tests, project / "Bench", ignore=shutil.ignore_patterns("*.inc"))
+    exe = bench["compile_bench"](project, manifest)
+    state = base / "display.s0"
+
+    def run(mode, *extra, board="true", cirrus="false"):
+        machine = base / f"{mode}-{board}-{cirrus}"
+        machine.mkdir()
+        (machine / "np2a.ini").write_text(
+            f"[NP2A]\nExMemory=8\nUSE_CLGD={cirrus}\nCLGDTYPE=005b\nrs_nd2={board}\n")
+        subprocess.run([exe, machine, mode, state, *extra], check=True)
+
+    run("save")
+    data = state.read_bytes()
+    pos = 48
+    while data[pos:pos+10] != b"NPDISP2K\0\0":
+        size, = struct.unpack_from("<I", data, pos + 12)
+        pos += 16 + ((size + 15) & ~15)
+    size, = struct.unpack_from("<I", data, pos + 12)
+    end = pos + 16 + ((size + 15) & ~15)
+    if size != 36 + 4099 + 4 or end >= len(data):
+        raise SystemExit("Unexpected NPDISP state size")
+    bad = []
+
+    def invalid(name, contents):
+        path = base / (name + ".s0")
+        path.write_bytes(contents)
+        bad.append(path)
+
+    invalid("missing", data[:pos] + data[end:])
+    invalid("duplicate", data[:end] + data[pos:])
+    invalid("truncated", data[:pos + 16 + size - 1])
+    for name, offset in (("version", 10), ("length", 12), ("mode", 20),
+                         ("pixels", 52), ("checksum", 16 + size - 1)):
+        i = pos + offset
+        invalid(name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+    run("restore", *bad)
+    run("other", board="false")
+    run("other", cirrus="true")
+    print(f"NPDISP: page tables, MMIO, framebuffer, reset, state round trip, {len(bad)} invalid states, 2 incompatible boards OK")

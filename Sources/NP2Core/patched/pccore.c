@@ -15,6 +15,7 @@
 #include <cpucore.h>
 #if defined(NP2A_RS)
 #include <rs_mp.h>
+#include <rs_display.h>
 #endif
 #include <pccore.h>
 #include <io/iocore.h>
@@ -1393,6 +1394,7 @@ void pccore_reset(void) {
   bios_initialize();
 #if defined(NP2A_RS)
   rs_mp_reset();
+  rs_nd2_reset();
 #endif
 
   CS_BASE = 0xf0000;

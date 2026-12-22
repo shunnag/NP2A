@@ -117,6 +117,7 @@
 | [0109](0109-absolute-mouse.patch) | 非Windowsホストからもシームレスマウスの絶対座標を提供 | Allow other hosts to implement the NP21/W getmpos interface |
 | [0110](0110-cirrus-scanout.patch) | Cirrusの解像度・色深度・カーソルをホストの表示面に直接出力 | Optional native presentation of Cirrus graphics modes |
 | [0111](0111-disabled-cirrus.patch) | Cirrusが無効なときだけ残存するPCIアドレスをHMA判定から除外 | Ignore stale BARs when the Cirrus board is disabled |
+| [0112](0112-rs-npdisp2k.patch) | RSでWindows 2000用NPDISPのメモリ領域と保存状態を接続 | Optional NPDISP Windows 2000 MMIO and state hooks on RS |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
