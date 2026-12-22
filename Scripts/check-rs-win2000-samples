@@ -269,7 +269,7 @@ def check_intervals(table, builds, repetitions):
         "10000": "Cirrus 10,000", "22000": "Cirrus 22,000", "desk": "Cirrus RSDESK",
         "ndesk": "NPDISP RSDESK", "ndraw": "NPDISP RSGDI", "nidle": "NPDISP 待機",
     }
-    if table in ("registers", "code"):
+    if table in ("registers", "code", "fetch"):
         del labels["desk"], labels["ndraw"]
     fields = "interval frames repetition order build wall_us process_us sections ap_slices ipis".split()
     pending = {(key, rep, n) for key in labels for rep in range(1, repetitions + 1)
@@ -454,6 +454,7 @@ if __name__ == "__main__":
         check_intervals("lto", ("O3", "ThinLTO", "FullLTO"), 3)
         check_intervals("registers", ("base", "compare", "compare-copy"), 4)
         check_intervals("code", ("base", "bounded"), 8)
+        check_intervals("fetch", ("base", "inline"), 8)
         check_pair()
         check_workload("integer", "04e91ae", "efe0f9c", 1200)
         check_workload("xe10", "3001a4a", "22db731", 3000)
@@ -472,6 +473,7 @@ if __name__ == "__main__":
         print("9 replay windows / 81 trials: compiler rotation, machine counters and LTO table verified")
         print("7 replay windows / 84 trials: idle comparisons, register transfer and CPU times verified")
         print("7 replay windows / 112 trials: code comparison order, counters and CPU times verified")
+        print("7 replay windows / 112 trials: instruction fetch order, counters and CPU times verified")
         print("6 boots / 90 intervals: CPU masks, AP slices, IPIs, FIR guest time and medians verified")
         print("8 boots / 224 intervals: integer and Xe10 results, control workloads and time ratios verified")
         print("4 NPDISP boots / 112 intervals: GDI, idle time and guest counters verified")
