@@ -10,7 +10,10 @@
 extern int rs_test_win32_done(void);
 extern void rs_test_win32_idle(unsigned);
 extern int rs_test_win32_report(unsigned, unsigned);
+extern int rs_test_win32_display(unsigned, unsigned, unsigned, unsigned);
 static const np2a_core_api *api;
+static bool listen;
+static unsigned peak;
 
 static void run(unsigned n)
 {
@@ -20,6 +23,10 @@ static void run(unsigned n)
         for (size_t size; (size = api->audio_available()) != 0;) {
             if (size > 4096) size = 4096;
             if (api->audio_pull(pcm, size) != size) exit(1);
+            if (listen) for (size_t i = 0; i < size * 2; ++i) {
+                unsigned value = (unsigned)abs(pcm[i]);
+                if (value > peak) peak = value;
+            }
         }
     }
 }
@@ -32,7 +39,7 @@ static void key(unsigned k)
     run(4);
 }
 
-enum { X87, SMP, CONTEXT };
+enum { X87, SMP, CONTEXT, INFO, DESKTOP };
 
 static void launch(unsigned probe)
 {
@@ -42,19 +49,22 @@ static void launch(unsigned probe)
     run(240);
     key(0x13);  /* R */
     run(240);
-    /* A:\RSX87.EXE, A:\RSSMP.EXE or A:\RSCTX.EXE on a Japanese PC-98 keyboard. */
-    static const uint8_t path[][12] = {
-        {0x1d, 0x27, 0x0d, 0x13, 0x1e, 0x2a, 8, 7, 0x31, 0x12, 0x2a, 0x12},
-        {0x1d, 0x27, 0x0d, 0x13, 0x1e, 0x1e, 0x2f, 0x19, 0x31, 0x12, 0x2a, 0x12},
-        {0x1d, 0x27, 0x0d, 0x13, 0x1e, 0x2b, 0x14, 0x2a, 0x31, 0x12, 0x2a, 0x12}
+    /* Key positions on a Japanese PC-98 keyboard. */
+    static const char map[] = "@1234567890-^\\@@" "qwertyuiop@[@asdfghjkl;:]zxcvbnm,./@ ";
+    static const char *paths[] = {
+        "a:\\rsx87.exe", "a:\\rssmp.exe", "a:\\rsctx.exe", "a:\\rsinfo.exe", "a:\\rsdesk.exe"
     };
-    for (size_t i = 0; i < sizeof(path[0]); ++i) key(path[probe][i]);
+    for (const char *p = paths[probe]; *p; ++p) {
+        const char *scan = strchr(map, *p);
+        if (!scan) exit(2);
+        key((unsigned)(scan - map));
+    }
     key(0x1c);
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 9) return 2;
+    if (argc != 11) return 2;
     unsigned cpus = (unsigned)atoi(argv[3]);
     unsigned boot = (unsigned)atoi(argv[4]);
     bool lab = !strcmp(argv[5], "lab");
@@ -62,6 +72,9 @@ int main(int argc, char **argv)
     unsigned expected = (unsigned)atoi(argv[6]);
     bool board = atoi(argv[7]) != 0;
     unsigned idle = (unsigned)atoi(argv[8]);
+    unsigned multiplier = (unsigned)atoi(argv[9]);
+    bool desktop = atoi(argv[10]) != 0;
+    if (!multiplier || multiplier > 64) return 2;
     if (idle > boot || (lab && !idle)) return 2;
     if (!cpus || cpus > 8 || (cpus & (cpus - 1)) || !boot || (!lab && !repeat) ||
         !expected || expected > cpus || (expected & (expected - 1))) return 2;
@@ -70,7 +83,7 @@ int main(int argc, char **argv)
     np2a_config config;
     api->config_init(&config);
     config.base_dir = argv[1];
-    config.cpu_multiplier = 16;
+    config.cpu_multiplier = multiplier;
     config.sample_rate = 44100;
     config.deterministic = true;
     CHECK(api->initialize(&config));
@@ -116,6 +129,21 @@ int main(int argc, char **argv)
         for (unsigned n = 0; n < 8000 && !rs_test_win32_done(); ++n) run(1);
         if (rs_test_win32_report(expected, probe)) return 1;
         run(550);
+    }
+    if (desktop) {
+        for (unsigned pass = 0; pass <= repeat; ++pass) {
+            unsigned probe = pass ? DESKTOP : INFO;
+            launch(probe);
+            listen = probe == INFO;
+            for (unsigned n = 0; n < 8000 && !rs_test_win32_done(); ++n) run(1);
+            listen = false;
+            if (probe == INFO) {
+                np2a_framebuffer fb;
+                CHECK(api->get_framebuffer(&fb));
+                if (rs_test_win32_display(expected, fb.width, fb.height, peak)) return 1;
+            } else if (rs_test_win32_report(expected, probe)) return 1;
+            run(550);
+        }
     }
     api->terminate();
     return 0;

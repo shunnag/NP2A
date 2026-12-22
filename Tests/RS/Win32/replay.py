@@ -71,7 +71,22 @@ Context OK processors=2 threads=2 returns=8 masks=3,3 x87=1 SSE=1"""
         except SystemExit:
             continue
         raise SystemExit("Accepted malformed HLT counts")
-    print("Windows replay: dispatches, HLT counts, guest counters and CPU assignments OK")
+    sample = """RSINFO OK processors=2 active=3 display=1024x768x32 pcm=1 midi=2 peak=1275
+GDI OK units=256 clocks32=70563109 host_ns=168902000 process_ns=168665000
+Write OK units=64 clocks32=59859805 host_ns=154030583 process_ns=153730000
+Read OK units=64 clocks32=65363605 host_ns=159523792 process_ns=159162000"""
+    timing = driver["desktop_times"](sample, 1, "npdisp", "86")
+    if timing["GDI"] != [(168902000, 168665000)]:
+        raise SystemExit("Incorrect desktop timing")
+    for field, bad in (("x32", "x16"), ("peak=1275", "peak=0"), ("pcm=1", "pcm=0"),
+                       ("units=256", "units=255"), ("Read OK", "Read FAIL"),
+                       ("host_ns=168902000", "host_ns=0")):
+        try:
+            driver["desktop_times"](sample.replace(field, bad), 1, "npdisp", "86")
+        except SystemExit:
+            continue
+        raise SystemExit(f"Accepted an invalid desktop record {bad}")
+    print("Windows replay: dispatches, HLT counts, CPU assignments, GDI, sound and disk timings OK")
 
 
 if __name__ == "__main__":

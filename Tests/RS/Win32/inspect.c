@@ -17,6 +17,11 @@ static uint64_t start, stop, process_start, process_stop, slices, batched, ipis;
 static uint32_t clocks;
 static int observe_halt, recording;
 static uint64_t halts[RS_CPUS];
+static unsigned width, height, depth, pcm, midi;
+static struct {
+    uint64_t host, process;
+    uint32_t clocks;
+} desktop[3];
 
 /* The HLT handler is instrumented only in the optional observation build.
  * Keep interrupts and the guest clock unchanged, including during idle. */
@@ -134,6 +139,42 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         xmm = value;
         phase = 127;
         return;
+    case 16:
+        if (phase != 1) break;
+        width = value & 0xffff;
+        height = value >> 16;
+        phase = 116;
+        return;
+    case 17:
+        if (phase != 116) break;
+        depth = value & 255;
+        pcm = (value >> 8) & 255;
+        midi = value >> 16;
+        phase = 117;
+        return;
+    case 18:
+        if (phase != 117 || value) break;
+        phase = 18;
+        return;
+    case 20: case 22: case 24:
+        if (phase != (n == 20 ? 1 : n - 1) || value != (n == 20 ? 256 : 64)) break;
+        phase = n;
+        begin_interval();
+        return;
+    case 21: case 23: case 25: {
+        if (phase != n - 1 || value != (n == 21 ? 256 : 64)) break;
+        end_interval();
+        unsigned i = (n - 21) / 2;
+        desktop[i].host = stop - start;
+        desktop[i].process = process_stop - process_start;
+        desktop[i].clocks = clocks;
+        phase = n;
+        return;
+    }
+    case 26:
+        if (phase != 25 || value) break;
+        phase = 26;
+        return;
     case 6:
         problem = value ? value : ~0u;
         return;
@@ -150,24 +191,50 @@ API void rs_test_win32_idle(unsigned frames)
     } else {
         end_interval();
         report_halts("idle", frames);
+        printf("Idle frames=%u host_ns=%llu process_ns=%llu\n", frames,
+               (unsigned long long)(stop - start), (unsigned long long)(process_stop - process_start));
     }
 }
 
 API int rs_test_win32_done(void)
 {
-    return problem || phase == 31 || phase == 63 || phase == 127;
+    return problem || phase == 31 || phase == 63 || phase == 127 || phase == 18 || phase == 26;
+}
+
+API int rs_test_win32_display(unsigned expected, unsigned w, unsigned h, unsigned peak)
+{
+    if (problem || phase != 18 || count != expected || active_mask != (1u << expected) - 1 ||
+        active_mask != process_mask || !depth || !width || !height || width != w || height != h) {
+        fprintf(stderr, "RSINFO phase=%u error=%x Windows=%ux%u Mac=%ux%u\n",
+                phase, problem, width, height, w, h);
+        return 1;
+    }
+    printf("RSINFO OK processors=%u active=%x display=%ux%ux%u pcm=%u midi=%u peak=%u\n",
+           count, active_mask, width, height, depth, pcm, midi, peak);
+    phase = 0;
+    return 0;
 }
 
 API int rs_test_win32_report(unsigned expected, unsigned probe)
 {
-    static const unsigned complete[] = {31, 63, 127}; /* X87, SMP, CONTEXT */
-    if (problem || probe >= 3 || phase != complete[probe] || count != expected ||
-        (phase != 127 && (groups != 512 || !start || stop <= start ||
+    static const unsigned complete[] = {31, 63, 127, 18, 26}; /* X87, SMP, CONTEXT, INFO, DESKTOP */
+    if (problem || probe >= 5 || probe == 3 || phase != complete[probe] || count != expected ||
+        ((phase == 31 || phase == 63) && (groups != 512 || !start || stop <= start ||
                           !process_start || process_stop <= process_start)) ||
         active_mask != (1u << expected) - 1 || process_mask != active_mask) {
-        fprintf(stderr, "x87 probe stopped at phase %u, Windows CPUs %u, error %08x\n",
+        fprintf(stderr, "Win32 probe stopped at phase %u, Windows CPUs %u, error %08x\n",
                 phase, count, problem);
         return 1;
+    }
+    if (phase == 26) {
+        static const char *const names[] = {"GDI", "Write", "Read"};
+        for (unsigned i = 0; i < 3; ++i) {
+            printf("%s OK units=%u clocks32=%u host_ns=%llu process_ns=%llu\n",
+                   names[i], i ? 64 : 256, desktop[i].clocks,
+                   (unsigned long long)desktop[i].host, (unsigned long long)desktop[i].process);
+        }
+        phase = 0;
+        return 0;
     }
     if (phase == 127) {
         printf("Context OK processors=%u threads=2 returns=8 masks=%x,%x x87=1 SSE=%u\n",

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Time the x87 test inside an already installed, offline PC-9800 Windows 2000 guest.
+"""Time CPU and optional desktop tests in an installed, offline PC-9800 Windows 2000 guest.
 Only use a shut-down test HDI which boots directly to an unlocked Explorer desktop.
 The driver opens Run with Ctrl+Esc, R and runs RSSMP, RSX87 and RSCTX from the test floppy.
+With --desktop it also plays test tones, draws and verifies a 2 MiB temporary file on the copy.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -20,6 +21,7 @@ WIN = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win32"))
 W, B = SETUP["W"], SETUP["B"]
 HARNESS = ROOT / "Tests/RS/Win32"
 HOST_TIMES = r" host_ns=([1-9]\d*) process_ns=([1-9]\d*)$"
+DESKTOP = {"GDI": 256, "Write": 64, "Read": 64}
 
 
 def build_cpu(tmp, previous, candidate=None, *, observe_halt=False):
@@ -71,10 +73,10 @@ def build_cpu(tmp, previous, candidate=None, *, observe_halt=False):
     return B["build_probe"](project, manifest, harness=HARNESS)
 
 
-def floppy(tmp):
+def floppy(tmp, *, desktop=False):
     work = tmp / "program"
     work.mkdir()
-    files = WIN["build"](work, 512, 16, timing=True)
+    files = WIN["build"](work, 512, 16, timing=True, desktop=desktop)
     image = tmp / "timing.hdm"
     image.write_bytes(WIN["floppy"](files))
     image.chmod(0o400)
@@ -119,6 +121,8 @@ def check_replay(output, repeat, first, same_cpu=None, *, halts=()):
 def compare_records(first, rows):
     if not first:
         first.extend(rows)
+    elif len(first) != len(rows):
+        raise SystemExit("Guest replay differs in length")
     elif rows != first:
         for i, (a, b) in enumerate(zip(first, rows), start=1):
             if a != b:
@@ -131,6 +135,17 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
         vm = Path(folder)
         board = args.cpus > 1 or args.apic
         settings = SETUP["SETTINGS"].replace("ExMemory=64", f"ExMemory={args.memory}")
+        if not lab_window:
+            if args.display == "xe10":
+                settings = settings.replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
+            if args.display == "npdisp":
+                settings += "rs_nd2=true\n"
+            if args.audio == "wss":
+                settings += "SNDboard=60\n"
+            if args.audio == "86":
+                settings += "SNDboard=04\n"
+            if args.pci:
+                settings = settings.replace("USE98PCI=false", "USE98PCI=true")
         (vm / "np2a.ini").write_text(settings + "SYSIOMSK=ff00\n" + ("rs_apic=true\n" if board else ""))
         if lab_window:
             boot, repeat, expected, idle = 1100, "lab", args.cpus, lab_window
@@ -142,8 +157,13 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
         env.update(NP2A_RS_ENGINE="portable" if args.portable else "auto", NP2A_RS_STATS="1")
         if args.serial:
             env["NP2A_RS_SMP"] = "serial"
+        if args.software_blit:
+            env["NP2A_RS_NPDISP_BLIT"] = "0"
+        if args.no_idle:
+            env["NP2A_RS_IDLE"] = "0"
         return subprocess.run([binary, vm, fd, str(args.cpus), str(boot), str(repeat), str(expected),
-                               str(int(board)), str(idle)], cwd=vm, env=env, capture_output=True,
+                               str(int(board)), str(idle), str(16 if lab_window else args.multiplier),
+                               str(int(args.desktop and not lab_window))], cwd=vm, env=env, capture_output=True,
                               text=True, timeout=3600)
 
 
@@ -161,6 +181,25 @@ def check_halt_probe(tmp, binaries, args):
             if result.returncode or counts != [f"HLT idle frames={frames} counts={expected}"]:
                 raise SystemExit("CPU Lab HLT control failed. Check the probe before measuring Windows.")
     print("CPU Lab: one HLT per CPU, no repeat while parked", flush=True)
+
+
+def desktop_times(output, repeats, display, audio):
+    info = re.findall(r"^RSINFO OK processors=\d+ active=[0-9a-f]+ display=(\d+)x(\d+)x(\d+) "
+                      r"pcm=(\d+) midi=(\d+) peak=(\d+)$", output, re.M)
+    if len(info) != 1:
+        raise SystemExit("Missing Windows display and audio result")
+    w, h, bpp, pcm, midi, peak = map(int, info[0])
+    if display == "npdisp" and bpp != 32 or display == "xe10" and (w < 640 or h < 480 or bpp < 8):
+        raise SystemExit("Check the selected Windows display driver and primary monitor")
+    if audio and (not pcm or not midi or not peak):
+        raise SystemExit("Check the selected Windows sound board and driver")
+    times = {}
+    for name, units in DESKTOP.items():
+        pattern = rf"^{name} OK units={units} clocks32=[1-9]\d*" + HOST_TIMES
+        times[name] = [(int(wall), int(cpu)) for wall, cpu in re.findall(pattern, output, re.M)]
+        if len(times[name]) != repeats:
+            raise SystemExit(f"Missing or invalid {name} interval")
+    return times
 
 
 def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
@@ -181,9 +220,18 @@ def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
                          result.stderr[-1000:])
     if (args.serial or args.portable) and re.search(r" ap_batched=[1-9]", result.stdout):
         raise SystemExit("Unexpected AP batch in serial execution")
+    if args.desktop:
+        times.update(desktop_times(result.stdout, args.repeat, args.display, args.audio))
+    if args.idle_frames:
+        pattern = rf"^Idle frames={args.idle_frames}" + HOST_TIMES
+        times["Idle"] = [(int(wall), int(cpu)) for wall, cpu in re.findall(pattern, result.stdout, re.M)]
+        if len(times["Idle"]) != 1:
+            raise SystemExit("Missing idle observation")
     halts = halt_records(result.stdout, args.repeat, args.idle_frames, args.cpus)
     if replay is not None:
-        check_replay(result.stdout, args.repeat, replay, same_cpu, halts=halts)
+        extra = [line.split(" host_ns=")[0] for line in result.stdout.splitlines()
+                 if line.startswith(("RSINFO OK ", "GDI OK ", "Write OK ", "Read OK "))]
+        check_replay(result.stdout, args.repeat, replay, same_cpu, halts=[*halts, *extra])
     return int(reported[0]), times
 
 
@@ -199,6 +247,14 @@ def main():
     p.add_argument("--portable", action="store_true", help="use the RS interpreter for all boots")
     p.add_argument("--expected", type=int, choices=(1, 2, 4, 8), help="CPUs usable by Windows (default: --cpus)")
     p.add_argument("--memory", type=int, default=64, choices=(64, 128, 256), help="extended memory (MiB)")
+    p.add_argument("--pci", action="store_true", help="only for guests installed with PCI enabled")
+    p.add_argument("--multiplier", type=int, help="1..64 (default 16, or 32 with --desktop)")
+    p.add_argument("--desktop", action="store_true", help="run display, audio and storage probes after the CPU probes")
+    p.add_argument("--display", choices=("native", "xe10", "npdisp"), default="native",
+                   help="use the display board matching the installed driver")
+    p.add_argument("--audio", choices=("86", "wss"), help="select an installed sound board and require audio in --desktop")
+    p.add_argument("--software-blit", action="store_true", help="disable NPDISP blits for comparison")
+    p.add_argument("--no-idle", action="store_true", help="do not coalesce proven idle loops")
     p.add_argument("--boot-frames", type=int, default=45000)
     p.add_argument("--idle-frames", type=int, default=0, metavar="N",
                    help="count HLT per CPU over the final N boot frames and each timed interval")
@@ -211,6 +267,12 @@ def main():
     compare.add_argument("--previous-first", action="store_true", help="compare in reverse order")
     compare.add_argument("--balanced", action="store_true", help="four cold boots: current, previous, previous, current")
     args = p.parse_args()
+    if args.multiplier is None:
+        args.multiplier = 32 if args.desktop else 16
+    if not 1 <= args.multiplier <= 64:
+        p.error("choose a multiplier between 1 and 64")
+    if args.software_blit and args.display != "npdisp":
+        p.error("--software-blit requires --display npdisp")
     args.expected = args.expected or args.cpus
     args.hdi = args.hdi.expanduser().resolve()
     if not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi":
@@ -228,19 +290,27 @@ def main():
         order.reverse()
     with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as directory:
         tmp = Path(directory).resolve()
-        disk = floppy(tmp)
+        disk = floppy(tmp, desktop=args.desktop)
         cpus = {old: build_cpu(tmp, old, args.candidate, observe_halt=bool(args.idle_frames))
                 for old in order}
         if args.idle_frames:
             check_halt_probe(tmp, cpus.values(), args)
         names = {True: W["PREVIOUS"][:7], False: args.candidate or "current"}
-        samples = {name: {old: [] for old in order} for name in ("RSSMP", "RSX87")}
+        tests = ["RSSMP", "RSX87"]
+        if args.desktop:
+            tests.extend(DESKTOP)
+        if args.idle_frames:
+            tests.append("Idle")
+        samples = {name: {old: [] for old in order} for name in tests}
         versions = set()
         if args.balanced:
             order += order[::-1]
         replay = [] if args.verify_replay else None
         by_build = {old: [] for old in cpus}
         print("Interpreter" if args.portable else "Arm64 JIT", flush=True)
+        print(f"PC-9821 x{args.multiplier} PCI={args.pci} display={args.display} "
+              f"audio={args.audio or 'default'} desktop={args.desktop} "
+              f"software_blit={args.software_blit} no_idle={args.no_idle}", flush=True)
         if args.serial:
             print("SMP scheduling: serial", flush=True)
         for i, old in enumerate(order, 1):
