@@ -14,7 +14,6 @@ from pathlib import Path
 import plistlib
 import re
 import runpy
-import shutil
 import subprocess
 import tempfile
 import time
@@ -77,8 +76,7 @@ def playback(args, binary, path):
     base.mkdir()
     result.mkdir()
     disk = base / "system.hdi"
-    shutil.copyfile(args.hdi, disk)
-    require(not disk.samefile(args.hdi), "The test requires a private copy")
+    SETUP["duplicate_hdi"](args.hdi, disk)
     settings = SETUP["SETTINGS"] + "SYSIOMSK=ff00\nrs_apic=true\n"
     if args.pci:
         settings = settings.replace("USE98PCI=false", "USE98PCI=true")
