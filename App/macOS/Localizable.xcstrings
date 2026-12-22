@@ -1,6 +1,26 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Fast SCSI (npstor)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高速 SCSI（npstor）"
+          }
+        }
+      }
+    },
+    "Use the NP21/W npstor driver in Windows 2000 with a SCSI disk below (512-byte sectors, up to 15 heads). Reset to apply. IDE drives are unaffected." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下の SCSI にディスク（512 バイト／セクタ、15 ヘッド以下）を接続し、Windows 2000 に NP21/W の npstor ドライバを導入します。リセット後に反映されます。IDE の動作は変わりません。"
+          }
+        }
+      }
+    },
     ", " : {
       "comment" : "Between board names in a list",
       "localizations" : {

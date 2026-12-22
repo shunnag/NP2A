@@ -150,7 +150,8 @@ def export(parts, work):
         stage(LIBRARY, replace(read(LIBRARY), b"NP2A-RS", b"NP2A", 2))
         if "settings" in parts:
             take({"App/macOS/Settings/MachinePane.swift", "App/macOS/Settings/RSExecutionSection.swift",
-                  "App/macOS/Settings/DisplayPane.swift", "App/macOS/QuickStartView.swift"})
+                  "App/macOS/Settings/DisplayPane.swift", "App/macOS/Settings/DrivesPane.swift",
+                  "App/macOS/QuickStartView.swift"})
             model = "App/macOS/AppModel.swift"
             value = replace(read(model), b"NP2A-RS", b"NP2A", 3)
             value = replace(value, 'return "NP2A — \\(name)"'.encode(), b"return name")
@@ -177,7 +178,8 @@ def export(parts, work):
                     return row
 
                 value = replace(value, mouse_row(value), mouse_row(read(path, BASE)))
-            for key, pane in (("rs_cpus", "Machine"), ("rs_apic", "Machine"), ("rs_nd2", "Display")):
+            for key, pane in (("rs_cpus", "Machine"), ("rs_apic", "Machine"),
+                              ("rs_nd2", "Display"), ("USENP2ST", "Drives")):
                 row = f"\t{key}\tpane:{pane}\t".encode()
                 value = replace(value, row, row + b"Optional settings UI. ")
             stage(path, value)

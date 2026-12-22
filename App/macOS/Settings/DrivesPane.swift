@@ -50,6 +50,10 @@ struct DrivesPane: View {
                     }
                 }
                 Section("SCSI", scope: .machine(editor.kind)) {
+                    if catalog.has("USENP2ST") {
+                        Toggle("Fast SCSI (npstor)", isOn: editor.bool("USENP2ST"))
+                            .settingsHelp(Text("Use the NP21/W npstor driver in Windows 2000 with a SCSI disk below (512-byte sectors, up to 15 heads). Reset to apply. IDE drives are unaffected."))
+                    }
                     ForEach(catalog.hardDiskSlots, id: \.self) { slot in
                         if case .scsi = slot { diskRow(slot) }
                     }

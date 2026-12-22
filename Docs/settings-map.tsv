@@ -195,7 +195,7 @@ NekoProject21	USETHOOK	hidden(PFRO)	USETHOOK	dead	read only under SUPPORT_TEXTHO
 NekoProject21	RASCSI92	hidden(PFRO)	RASCSI92	advanced	IDE and SCSI detail with no Windows control	live	live
 NekoProject21	NBEEPOFS	menu	NBEEPOFS	pane:Sound	Sound > Beep > Correct the beep PCM offset; live: sound/beepg.c reads it when it mixes	live	live
 NekoProject21	CAL_VOFS	state	CAL_VOFS	pane:Machine	Machine > Clock; guest-owned state (calendar_set stores it)	live	live
-NekoProject21	USENP2ST	hidden(PFRO)	-	gated:np2scsi	SUPPORT_NP2SCSI is not compiled	-	-
+NekoProject21	USENP2ST	hidden(PFRO)	USENP2ST	pane:Drives	Optional synchronous npstor interface for SCSI hard disks on the PC-9821 RS build.	live	absent
 NekoProject21	CPUSPEED	menu	CPUSPEED	dead	no reader; Machine menu > Speed replaces it	live	live
 NekoProject21	fontface	hidden(PFRO)	fontface	advanced	substitute font name used when no font ROM is present; applied at reset	live	live
 NekoProject21	SLOWMOUS	menu	SLOWMOUS	pane:Input	Input > PC-98 mouse > Limit the mouse's top speed; live: io/mouseif.c reads it per mouse update	live	live

@@ -66,6 +66,19 @@ struct RSWindows2000Tests {
         #expect(RSWindows2000(current)?.canPrepareIDE == false)
     }
 
+    @Test func fastStorageIsOptionalAndRequiresReset() {
+        let catalog = CoreCatalog(.pc9821)
+        #expect(catalog.has("USENP2ST") == catalog.hasFeature(.rs))
+        #expect(!CoreCatalog(.pc9801).has("USENP2ST"))
+        guard catalog.has("USENP2ST") else { return }
+        #expect(MachineSettings.takesEffectAtReset("USENP2ST"))
+        #expect(SettingsPane.drives.resetKeys.contains("USENP2ST"))
+        var machine = MachineSettings(kind: .pc9821)
+        #expect(!machine[bool: "USENP2ST"])
+        machine[bool: "USENP2ST"] = true
+        #expect(MachineSettings(values: machine.values, kind: .pc9821)[bool: "USENP2ST"])
+    }
+
     @Test func displayMutualExclusionAndModelRetention() {
         var legacy = MachineSettings(kind: .pc9801)
         let original = legacy
