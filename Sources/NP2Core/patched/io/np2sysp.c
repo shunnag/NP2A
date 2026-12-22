@@ -10,6 +10,7 @@
 #include <io/iocore.h>
 #if defined(NP2A_RS)
 #include <clip.h>
+#include <npjoy.h>
 #endif
 #include <pccore.h>
 
@@ -1042,6 +1043,7 @@ void np2sysp_reset(const NP2CFG *pConfig) {
 void np2sysp_bind(void) {
 #if defined(NP2A_RS)
   rs_clip_bind();
+  rs_joy_bind();
 #endif
 
   iocore_attachout(0x07ed, np2sysp_o7ed);

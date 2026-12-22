@@ -1141,6 +1141,11 @@ NP2A_API np2a_result np2a_rs_processors(uint32_t count);
 NP2A_API bool np2a_rs_text_send(uint32_t session, const uint8_t *text, uint32_t bytes);
 NP2A_API bool np2a_rs_text_receive(uint32_t session, uint32_t generation, uint8_t *text, uint32_t bytes);
 
+/** Like joystick_set, with one matching sample for the optional NPJOY
+ *  adapter. Axes are left/top 0, right/bottom 65535, center 32768.
+ *  face holds A, B, X, Y in bits 0...3 before sound-board remapping. */
+NP2A_API void np2a_joystick_sample(bool connected, uint32_t buttons, uint16_t x, uint16_t y, uint8_t face);
+
 /**
  * [any thread] Optional NP21/W seamless mouse. Coordinates span 0...65535
  * from the top left of the guest image. Set available to false on capture,

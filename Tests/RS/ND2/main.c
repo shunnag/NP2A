@@ -8,6 +8,8 @@ extern int nd2_board(void);
 extern int nd2_map_test(void);
 extern int nd2_draw_test(int phase);
 extern int storage_test(int phase);
+extern int joy_status(void);
+extern int joy_report(unsigned x, unsigned y);
 extern int clip_version(int enabled);
 extern int clip_connect(uint32_t session);
 extern int clip_copy(const uint8_t *text, unsigned n);
@@ -23,7 +25,29 @@ int main(int argc, char **argv)
     REQUIRE(api->initialize(&config) == NP2A_OK);
     api->set_save_on_terminate(false);
     api->run_frame();
-    if (!strcmp(argv[2], "clip")) {
+    if (!strcmp(argv[2], "joy")) {
+        int detached = joy_status();
+        REQUIRE(api->setting_set("rs_joy", "true") == NP2A_OK);
+        REQUIRE(joy_status() == detached);
+        api->reset();
+        REQUIRE(joy_status() == 0xa0 && joy_report(32768, 32768));
+        api->joystick_sample(true, NP2A_JOY_BUTTON2, 0x1234, 0xabcd, 0xf5);
+        REQUIRE(joy_status() == 0xb5);
+        api->joystick_set(false, 0xff);
+        REQUIRE(joy_report(0x1234, 0xabcd));
+        REQUIRE(joy_status() == 0xa0 && joy_report(32768, 32768));
+        api->joystick_set(true, NP2A_JOY_LEFT | NP2A_JOY_DOWN | NP2A_JOY_RAPID2);
+        REQUIRE(joy_status() == 0xb8 && joy_report(0, 65535));
+        api->joystick_sample(true, 0, 65535, 0, 10);
+        REQUIRE(joy_status() == 0xba && joy_status() == 0xba && joy_report(65535, 0));
+        REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        api->joystick_set(false, 0);
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK);
+        REQUIRE(joy_status() == 0xa0 && joy_report(32768, 32768));
+        REQUIRE(api->setting_set("rs_joy", "false") == NP2A_OK);
+        api->reset();
+        REQUIRE(joy_status() == detached);
+    } else if (!strcmp(argv[2], "clip")) {
         static const uint8_t text[] = {0xe5, 0x65, 0x2c, 0x67, 0x9e, 0x8a, 13, 0, 10, 0};
         uint8_t out[sizeof(text)];
         np2a_rs_status s;

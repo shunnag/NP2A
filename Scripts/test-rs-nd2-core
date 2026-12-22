@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         out.write(b"\n" + (tests / "storage.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/clip_ports.c").open("ab") as out:
         out.write(b"\n" + (tests / "clip.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/npjoy.c").open("ab") as out:
+        out.write(b"\n" + (tests / "joy.inc").read_bytes())
     shutil.copytree(tests, project / "Bench", ignore=shutil.ignore_patterns("*.inc"))
     exe = bench["compile_bench"](project, manifest)
     state = base / "display.s0"
@@ -33,6 +35,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             f"[NP2A]\nExMemory=8\nUSE_CLGD={cirrus}\nCLGDTYPE=005b\nrs_nd2={board}\n")
         subprocess.run([exe, machine, mode, state, *extra], check=True)
 
+    run("joy", board="false")
+    print("NPJOY sample, disconnect, reset and state load OK", flush=True)
     run("clip", board="false")
     print("NPCLIP UTF-16, reset and state load OK", flush=True)
     run("save")

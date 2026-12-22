@@ -118,6 +118,7 @@ typedef struct np2a_core_api {
 	np2a_result (*_Nonnull rs_processors)(uint32_t count);
 	bool (*_Nonnull rs_text_send)(uint32_t session, const uint8_t *text, uint32_t bytes);
 	bool (*_Nonnull rs_text_receive)(uint32_t session, uint32_t generation, uint8_t *text, uint32_t bytes);
+	void (*_Nonnull joystick_sample)(bool connected, uint32_t buttons, uint16_t x, uint16_t y, uint8_t face);
 	void (*_Nonnull mouse_position)(bool available, uint16_t x, uint16_t y);
 	bool (*_Nonnull mouse_position_used)(void);
 } np2a_core_api;

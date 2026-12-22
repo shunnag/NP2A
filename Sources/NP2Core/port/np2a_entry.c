@@ -102,6 +102,7 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.rs_processors = np2a_rs_processors,
 		.rs_text_send = np2a_rs_text_send,
 		.rs_text_receive = np2a_rs_text_receive,
+		.joystick_sample = np2a_joystick_sample,
 		.mouse_position = np2a_mouse_position,
 		.mouse_position_used = np2a_mouse_position_used,
 	};

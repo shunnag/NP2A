@@ -19,6 +19,9 @@
 #include <commng.h>
 
 #include <stdatomic.h>
+#if defined(NP2A_RS)
+#include <npjoy.h>
+#endif
 
 /* ---- port settings ------------------------------------------------------ */
 
@@ -61,14 +64,31 @@ BOOL taskmng_sleep(UINT32 tick)
    thread whenever the guest reads the joystick port. */
 #define NP2A_JOY_CONNECTED	0x80000000u
 
-static _Atomic uint32_t s_joystick;
+static _Atomic uint64_t s_joystick = UINT64_C(0x8000800000000000);
+
+#if defined(NP2A_RS)
+uint8_t rs_joy_sample(uint16_t *x, uint16_t *y)
+{
+	uint64_t sample = atomic_load_explicit(&s_joystick, memory_order_relaxed);
+	*x = (uint16_t)(sample >> 32);
+	*y = (uint16_t)(sample >> 48);
+	return (sample & NP2A_JOY_CONNECTED) ? (uint8_t)((sample >> 8) & 15u) : 0xff;
+}
+#endif
 
 void np2a_joystick_set(bool connected, uint32_t buttons)
 {
-	uint32_t v = buttons & 0xffu;
-	if (connected) {
-		v |= NP2A_JOY_CONNECTED;
-	}
+	int x = !!(buttons & NP2A_JOY_RIGHT) - !!(buttons & NP2A_JOY_LEFT);
+	int y = !!(buttons & NP2A_JOY_DOWN) - !!(buttons & NP2A_JOY_UP);
+	np2a_joystick_sample(connected, buttons, x < 0 ? 0 : x ? 65535 : 32768,
+		y < 0 ? 0 : y ? 65535 : 32768, (uint8_t)(buttons >> 4));
+}
+
+void np2a_joystick_sample(bool connected, uint32_t buttons, uint16_t x, uint16_t y, uint8_t face)
+{
+	uint64_t v = connected ? (uint64_t)y << 48 | (uint64_t)x << 32 |
+		NP2A_JOY_CONNECTED | (uint32_t)(face & 15u) << 8 | (buttons & 0xffu) :
+		UINT64_C(0x8000800000000000);
 	atomic_store_explicit(&s_joystick, v, memory_order_relaxed);
 }
 
@@ -76,7 +96,7 @@ void np2a_joystick_set(bool connected, uint32_t buttons)
    All bits set means no direction and no button. */
 REG8 joymng_getstat(void)
 {
-	uint32_t v = atomic_load_explicit(&s_joystick, memory_order_relaxed);
+	uint32_t v = (uint32_t)atomic_load_explicit(&s_joystick, memory_order_relaxed);
 	REG8 ret = 0xff;
 
 	if (!(v & NP2A_JOY_CONNECTED)) {

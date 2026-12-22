@@ -120,6 +120,7 @@
 | [0112](0112-rs-npdisp2k.patch) | RSでWindows 2000用NPDISPのメモリ領域と保存状態を接続 | Optional NPDISP Windows 2000 MMIO and state hooks on RS |
 | [0113](0113-rs-storage.patch) | RSで追加SCSIディスク用のnpstorポートと保存状態を接続 | Optional synchronous NP21/W storage ports and state hooks on RS |
 | [0114](0114-rs-npclip.patch) | RSでWindows 2000用NPCLIPのポートを選択式で接続 | Opt-in NPCLIP text ports on RS, cleared on reset and state load |
+| [0115](0115-rs-npjoy.patch) | RSでNPJOYの2軸・4ボタンの入力を選択式で接続 | Optional NP21/W virtual joystick ports using one latched sample |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
