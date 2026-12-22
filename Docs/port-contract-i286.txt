@@ -7,6 +7,7 @@
 # The port layer (Sources/NP2Core/port) must define each of them.
 # Format: symbol <- upstream sources that reference it
 [symbols]
+_cirrus_scanout <- wab/cirrus_vga.c
 _commng_create <- cbus/mpu98ii.c cbus/pc9861k.c cbus/smpu98.c io/printif.c io/serial.c statsave.c
 _commng_destroy <- cbus/mpu98ii.c cbus/pc9861k.c cbus/smpu98.c io/printif.c io/serial.c statsave.c
 _file_attr <- diskimage/fd/fdd_bkdsk.c diskimage/fd/fdd_d88.c diskimage/fd/fdd_dcp.c diskimage/fd/fdd_nfd.c diskimage/fd/fdd_vfdd.c diskimage/fd/fdd_xdf.c fdd/diskdrv.c font/font.c generic/hostdrv.c sound/vermouth/midimod.c
@@ -84,6 +85,7 @@ _timemng_gettime <- calendar.c fdd/sxsi.c io/np2sysp.c
 # [headers] Port headers (Sources/NP2Core/port/include) included by the
 # upstream core. Their types and macros are part of the contract too.
 [headers]
+cirrus_scanout.h
 cmmidi.h
 cmpara.h
 cmserial.h
