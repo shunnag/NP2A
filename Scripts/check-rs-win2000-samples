@@ -466,6 +466,8 @@ if __name__ == "__main__":
         check_workload("xe10-final", "3001a4a", "be1cd29", 18000, rounds=2, replay=replay)
         check_workload("xe10-jit", "3001a4a", "fbeba4e", 18000, rounds=2, replay=replay)
         check_workload("xe10-pair", "fbeba4e", "42e52a7", 18000, rounds=2, replay=replay)
+        check_workload("xe10-dtlb", "42e52a7", "808b17e", 18000, rounds=2, replay=replay)
+        check_workload("xe10-tail", "808b17e", "e84d453", 18000, rounds=2, replay=replay)
         check_cpu_counts(replay)
         print("72 boots / 216 pairs plus 12 boots / 36 additional pairs: guest counters and five tables verified")
         print("5 Mac app boots plus 4 paired launches: CPU time, idle load, frame rates and audio counters verified")
@@ -478,6 +480,6 @@ if __name__ == "__main__":
         print("8 boots / 224 intervals: integer and Xe10 results, control workloads and time ratios verified")
         print("4 NPDISP boots / 112 intervals: GDI, idle time and guest counters verified")
         print("4 Xe10 boots / 112 intervals: APIC masks and one-vs-two-CPU work verified")
-        print("40 boots / 1120 intervals: long idle and Xe10 replays match across CPU revisions")
+        print("56 boots / 1568 intervals: long idle and Xe10 replays match across CPU revisions")
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
