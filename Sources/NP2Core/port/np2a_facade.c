@@ -12,6 +12,7 @@
 #include "../rs/runtime.h"
 #include "../rs/rs_mp.h"
 #include "../rs/boost.h"
+#include "../rs/clip.h"
 #endif
 
 #include <os/lock.h>
@@ -544,6 +545,7 @@ void np2a_terminate(void)
 	pccore_term();
 #if defined(NP2A_RS)
 	rs_stop();
+	rs_clip_reset(&rs_clip, false);
 #endif
 	/* After pccore_term(): its sound_term() freed the synthesizers, and the
 	   boards' destructors have released their MIDI handles. */
@@ -594,6 +596,31 @@ np2a_result np2a_rs_processors(uint32_t count)
 #endif
 }
 
+bool np2a_rs_text_send(uint32_t session, const uint8_t *text, uint32_t bytes)
+{
+#if defined(NP2A_RS)
+	return np2a_initialized && rs_clip_send(&rs_clip, session, text, bytes);
+#else
+	(void)session;
+	(void)text;
+	(void)bytes;
+	return false;
+#endif
+}
+
+bool np2a_rs_text_receive(uint32_t session, uint32_t generation, uint8_t *text, uint32_t bytes)
+{
+#if defined(NP2A_RS)
+	return np2a_initialized && rs_clip_receive(&rs_clip, session, generation, text, bytes);
+#else
+	(void)session;
+	(void)generation;
+	(void)text;
+	(void)bytes;
+	return false;
+#endif
+}
+
 np2a_result np2a_rs_get_status(np2a_rs_status *out)
 {
 	if (!out) {
@@ -615,7 +642,10 @@ np2a_result np2a_rs_get_status(np2a_rs_status *out)
 			.conflicts = s->conflicts, .user_batches = s->user_batches,
 			.user_parallel = s->user_parallel, .peak = s->peak,
 			.boost = rs_boost.active ? 1u << rs_boost.target : 0,
-			.boost_saved = rs_boost.saved, .boost_limited = rs_boost.limited
+			.boost_saved = rs_boost.saved, .boost_limited = rs_boost.limited,
+			.text_session = rs_clip.enabled ? rs_clip.session : 0,
+			.text_limit = rs_clip.limit, .text_pending = rs_clip.offered,
+			.text_received = rs_clip.received, .text_bytes = rs_clip.incoming_size
 		};
 		return NP2A_OK;
 	}

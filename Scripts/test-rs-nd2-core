@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test RS display and SCSI, the shared page walker and state preflight without guest media.
+"""Test RS display, SCSI, text, the shared page walker and state preflight without guest media.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 from pathlib import Path
@@ -20,6 +20,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         out.write(b"\n" + (tests / "map.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/storage.c").open("ab") as out:
         out.write(b"\n" + (tests / "storage.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/clip_ports.c").open("ab") as out:
+        out.write(b"\n" + (tests / "clip.inc").read_bytes())
     shutil.copytree(tests, project / "Bench", ignore=shutil.ignore_patterns("*.inc"))
     exe = bench["compile_bench"](project, manifest)
     state = base / "display.s0"
@@ -31,6 +33,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             f"[NP2A]\nExMemory=8\nUSE_CLGD={cirrus}\nCLGDTYPE=005b\nrs_nd2={board}\n")
         subprocess.run([exe, machine, mode, state, *extra], check=True)
 
+    run("clip", board="false")
+    print("NPCLIP UTF-16, reset and state load OK", flush=True)
     run("save")
     data = state.read_bytes()
     pos = 48

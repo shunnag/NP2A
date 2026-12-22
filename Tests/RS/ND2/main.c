@@ -8,6 +8,9 @@ extern int nd2_board(void);
 extern int nd2_map_test(void);
 extern int nd2_draw_test(int phase);
 extern int storage_test(int phase);
+extern int clip_version(int enabled);
+extern int clip_connect(uint32_t session);
+extern int clip_copy(const uint8_t *text, unsigned n);
 
 int main(int argc, char **argv)
 {
@@ -20,7 +23,37 @@ int main(int argc, char **argv)
     REQUIRE(api->initialize(&config) == NP2A_OK);
     api->set_save_on_terminate(false);
     api->run_frame();
-    if (!strncmp(argv[2], "storage", 7)) {
+    if (!strcmp(argv[2], "clip")) {
+        static const uint8_t text[] = {0xe5, 0x65, 0x2c, 0x67, 0x9e, 0x8a, 13, 0, 10, 0};
+        uint8_t out[sizeof(text)];
+        np2a_rs_status s;
+        REQUIRE(api->rs_get_status(&s) == NP2A_OK && !s.text_session);
+        REQUIRE(clip_version(0));
+        REQUIRE(api->setting_set("rs_clip", "true") == NP2A_OK);
+        REQUIRE(clip_version(0));
+        api->reset();
+        REQUIRE(clip_version(1));
+        REQUIRE(api->rs_get_status(&s) == NP2A_OK && s.text_session && !s.text_limit);
+        REQUIRE(clip_connect(s.text_session));
+        REQUIRE(api->rs_get_status(&s) == NP2A_OK && s.text_limit == 1024);
+        uint32_t original = s.text_session;
+        REQUIRE(api->rs_text_send(original, text, sizeof(text)));
+        REQUIRE(clip_copy(text, sizeof(text)));
+        REQUIRE(api->rs_get_status(&s) == NP2A_OK && s.text_received && s.text_bytes == sizeof(text));
+        REQUIRE(api->rs_text_receive(original, s.text_received, out, sizeof(out)));
+        REQUIRE(!memcmp(out, text, sizeof(text)));
+        REQUIRE(!api->rs_text_receive(original, s.text_received, out, sizeof(out)));
+        REQUIRE(api->rs_text_send(original, text, sizeof(text)));
+        REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK);
+        REQUIRE(api->rs_get_status(&s) == NP2A_OK && s.text_session != original && s.text_session);
+        REQUIRE(!s.text_limit && !s.text_pending && !s.text_received && !s.text_bytes);
+        REQUIRE(!api->rs_text_send(original, text, sizeof(text)));
+        REQUIRE(clip_version(1) && clip_connect(s.text_session));
+        REQUIRE(api->setting_set("rs_clip", "false") == NP2A_OK);
+        api->reset();
+        REQUIRE(clip_version(0));
+    } else if (!strncmp(argv[2], "storage", 7)) {
         REQUIRE(argc >= 5);
         REQUIRE(storage_test(-1));
         REQUIRE(api->setting_set("USENP2ST", "true") == NP2A_OK);
@@ -82,6 +115,7 @@ int main(int argc, char **argv)
     char value[16];
     REQUIRE(api->setting_get("rs_nd2", value, sizeof(value)) != NP2A_OK);
     REQUIRE(api->setting_get("USENP2ST", value, sizeof(value)) != NP2A_OK);
+    REQUIRE(api->setting_get("rs_clip", value, sizeof(value)) != NP2A_OK);
     api->terminate();
     return 0;
 }

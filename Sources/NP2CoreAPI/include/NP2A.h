@@ -170,7 +170,7 @@ extern "C" {
 #endif
 
 /** Version of this interface. Bumped on incompatible changes. */
-#define NP2A_API_VERSION 7
+#define NP2A_API_VERSION 8
 
 /** Result codes. Zero is success; all errors are negative. */
 typedef enum np2a_result {
@@ -1120,6 +1120,9 @@ typedef struct np2a_rs_status {
 	    Cumulative extra work and limited frames since reset or selection. */
 	uint32_t boost;
 	uint64_t boost_saved, boost_limited;
+	/** NPCLIP endpoint. No text is included. A zero session means the
+	    device is off. A zero limit means the driver is not ready. */
+	uint32_t text_session, text_limit, text_pending, text_received, text_bytes;
 } np2a_rs_status;
 
 /** Both return NP2A_ERROR_STATE for an inactive or non-RS core. */
@@ -1131,6 +1134,12 @@ NP2A_API np2a_result np2a_rs_get_status(np2a_rs_status *out);
  * after reset and online_mask after the guest has started the APs.
  * Processor zero, the bootstrap processor, is always online. */
 NP2A_API np2a_result np2a_rs_processors(uint32_t count);
+
+/** Explicit NPCLIP transfers on the emulation thread. UTF-16LE byte
+    counts exclude NUL. Use the identifiers from the latest rs_status.
+    Receiving consumes one complete update. Neither touches macOS. */
+NP2A_API bool np2a_rs_text_send(uint32_t session, const uint8_t *text, uint32_t bytes);
+NP2A_API bool np2a_rs_text_receive(uint32_t session, uint32_t generation, uint8_t *text, uint32_t bytes);
 
 /**
  * [any thread] Optional NP21/W seamless mouse. Coordinates span 0...65535

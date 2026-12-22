@@ -33,11 +33,13 @@
 #include <rs_mp.h>
 #include <rs_display.h>
 #include <rs_storage.h>
+#include <clip.h>
 static const UINT32 s_rs_cpus[] = {1, 2, 4, 8};
 static UINT32 s_default_rs_cpus = 1;
 static UINT8 s_default_rs_apic;
 static UINT8 s_default_rs_nd2;
 static UINT8 s_default_rs_stor;
+static UINT8 s_default_rs_clip;
 #endif
 
 #if !defined(SUPPORT_SCSI) || \
@@ -134,6 +136,7 @@ static const INITBL s_items[] = {
 	U8("rs_apic", INITYPE_BOOL, rs_apic_requested, 0, RESET),
 	U8("rs_nd2", INITYPE_BOOL, rs_nd2_requested, 0, RESET),
 	U8("USENP2ST", INITYPE_BOOL, rs_stor_requested, 0, RESET),
+	U8("rs_clip", INITYPE_BOOL, rs_clip_requested, 0, RESET),
 #endif
 	ARGH8("DIPswtch", np2cfg.dipsw, RESET, HOOK(DIPSW), FLAGS(GUEST)),
 	ARGH8("MEMswtch", np2cfg.memsw, RESET, HOOK(MEMSW), FLAGS(GUEST)),
@@ -1280,6 +1283,7 @@ void np2a_ini_setdefault(void)
 	rs_apic_requested = s_default_rs_apic;
 	rs_nd2_requested = s_default_rs_nd2;
 	rs_stor_requested = s_default_rs_stor;
+	rs_clip_requested = s_default_rs_clip;
 #endif
 	pthread_mutex_unlock(&s_defaults_lock);
 }
@@ -1316,6 +1320,10 @@ static BRESULT default_item(const INITBL *p, INITBL *out)
 	}
 	if (p->value == (void *)&rs_nd2_requested) {
 		out->value = &s_default_rs_nd2;
+		return SUCCESS;
+	}
+	if (p->value == (void *)&rs_clip_requested) {
+		out->value = &s_default_rs_clip;
 		return SUCCESS;
 	}
 	if (p->value == (void *)&rs_stor_requested) {
