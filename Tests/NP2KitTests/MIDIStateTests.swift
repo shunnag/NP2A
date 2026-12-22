@@ -111,6 +111,14 @@ extension BootTests.MIDITests {
             clear: [0xf0, 0x43, 0x10, 0x4c, 8, 0, 0x76, 12, 0xf7])
     }
 
+    @Test(arguments: CoreKind.allCases) func vlKeyScalingAcrossBankAndState(kind: CoreKind) throws {
+        // Native VL 09 00 17 in full XG. Only a non-default setting adds
+        // the optional level/filter key scaling record to the snapshot.
+        try Self.checkSnapshotEdit(kind: kind, profile: "6",
+            edit:  [0xf0, 0x43, 0x10, 0x57, 9, 0, 0x17, 48, 80, 72, 44, 0xf7],
+            clear: [0xf0, 0x43, 0x10, 0x57, 9, 0, 0x17, 60, 64, 60, 64, 0xf7])
+    }
+
     @Test(arguments: CoreKind.allCases) func gsReverbFilterAcrossBankAndState(kind: CoreKind) throws {
         // SC-88Pro, reverb pre-filter 6, then off. The last data byte is the GS checksum.
         try Self.checkSnapshotEdit(kind: kind, profile: "5",

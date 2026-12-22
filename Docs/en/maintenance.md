@@ -78,7 +78,11 @@ Version [0.19.0](https://github.com/shunnag/NeiroKit/tree/c6a7dc4fa771f841ef0d32
 
 [0.26.0](https://github.com/shunnag/NeiroKit/tree/0.26.0) changes live Core MIDI 2.0 input. NP2A feeds guest MIDI bytes directly into NeiroCore. When upgrading, resume states saved during GM, GS and XG playback in the previous release and check program selection, held notes and volume on both machines.
 
-The update to [NeiroKit 0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0) includes changes to voice rendering on Apple silicon, XG and XGlite electronic drums, and GS Gate Reverb. Use these commands with the same directory to save a held note with a generated test SoundFont before an update and load it afterwards.
+The update to [NeiroKit 0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0) includes changes to voice rendering on Apple silicon, XG and XGlite electronic drums, and GS Gate Reverb.
+
+[0.33.0](https://github.com/shunnag/NeiroKit/releases/tag/0.33.0) includes faster voice replacement for dense chords and key scaling for level and brightness on XG VL voices. NP2A continues to send the MIDI byte stream from the guest. Changing VL key scaling from its defaults adds four bytes of settings to the snapshot. `vlKeyScalingAcrossBankAndState` edits these parameters, switches SoundFonts and reloads a state on each machine.
+
+Use these commands with the same directory to save a held note with a generated test SoundFont before an update and load it afterwards.
 
 ```sh
 states=$(mktemp -d)

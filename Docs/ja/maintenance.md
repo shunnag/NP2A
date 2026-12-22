@@ -78,7 +78,11 @@ Scripts/check-dependencies
 
 [0.26.0](https://github.com/shunnag/NeiroKit/tree/0.26.0)ではCore MIDI 2.0のライブ入力処理が変わりました。NP2AはゲストのMIDIバイト列をNeiroCoreへ直接渡します。更新時は両機種でGM・GS・XGの演奏中に作った旧版のステートを読み込み、音色・保持中の音・音量を確認してください。
 
-NeiroKit [0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0)への更新では、Appleシリコンでの発音処理、XG・XGliteの電子ドラム、GSのGate Reverbが変わりました。次のコマンドでテスト用のSoundFontと演奏中のステートを作れます。更新前に保存し、同じフォルダを指定して更新後に読み込みます。
+NeiroKit [0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0)への更新では、Appleシリコンでの発音処理、XG・XGliteの電子ドラム、GSのGate Reverbが変わりました。
+
+[0.33.0](https://github.com/shunnag/NeiroKit/releases/tag/0.33.0)への更新には、同時発音数の上限に達した後の和音処理と、XGのVL音色で鍵域に合わせて音量や明るさを変える制御が含まれます。アプリ用の新しい入力APIは使わず、従来どおりゲストのMIDIバイト列を渡します。VLのキースケーリングを初期値から変更するとスナップショットに4バイトの設定が加わります。`vlKeyScalingAcrossBankAndState` はこの設定を変更してからSoundFontを切り替え、保存したステートを両機種で読み直します。
+
+次のコマンドでテスト用のSoundFontと演奏中のステートを作れます。更新前に保存し、同じフォルダを指定して更新後に読み込みます。
 
 ```sh
 states=$(mktemp -d)
