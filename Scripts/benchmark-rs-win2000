@@ -12,6 +12,7 @@ import re
 import runpy
 import shutil
 import statistics
+import struct
 import subprocess
 import tempfile
 
@@ -24,7 +25,33 @@ HOST_TIMES = r" host_ns=([1-9]\d*) process_ns=([1-9]\d*)$"
 DESKTOP = {"GDI": 256, "Write": 64, "Read": 64}
 
 
-def build_cpu(tmp, previous, candidate=None, *, observe_halt=False):
+def observe_storage(project, manifest):
+    """Watch the mounted drive, not just Windows' reported drive letter."""
+    key = 'let patchedSources: Set<String> = ['
+    source = project / "Sources/NP2Core"
+    target = source / "patched/fdd/sxsi.c"
+    if manifest.count(key) != 1 or target.exists() or project not in target.resolve().parents:
+        raise SystemExit("Review the disk timing probe placement")
+    # upstream is a symlink. Only write the new file in the disposable build.
+    data = (source / "upstream/fdd/sxsi.c").read_bytes()
+    for write, name in enumerate(("read", "write")):
+        before = f"return(sxsi->{name}(sxsi, pos, buf, size));".encode()
+        if data.count(before) != 1:
+            raise SystemExit("Review SXSI transfer results")
+        after = f"""#if defined(CPUCORE_IA32)
+        extern void rs_test_win32_io(unsigned, unsigned, unsigned);
+        REG8 result = sxsi->{name}(sxsi, pos, buf, size);
+        if (!result) rs_test_win32_io(drv, {write}, size);
+        return result;
+#else
+        """.encode() + before + b"\n#endif"
+        data = data.replace(before, after)
+    target.parent.mkdir(exist_ok=True)
+    target.write_bytes(data)
+    return manifest.replace(key, key + '\n    "fdd/sxsi.c",')
+
+
+def build_cpu(tmp, previous, candidate=None, *, observe_halt=False, observe_disk=False):
     if previous:
         project, manifest = W["previous_project"](tmp)
     else:
@@ -70,13 +97,40 @@ def build_cpu(tmp, previous, candidate=None, *, observe_halt=False):
             raise SystemExit("Review the HLT probe placement")
         hook = b" { extern void rs_test_win32_halt(void); rs_test_win32_halt(); }"
         src.write_bytes(body.replace(mark, mark + hook))
+    if observe_disk:
+        manifest = observe_storage(project, manifest)
     return B["build_probe"](project, manifest, harness=HARNESS)
 
 
-def floppy(tmp, *, desktop=False):
+def data_probe(drive):
+    if not re.fullmatch(r"[D-Z]:", drive):
+        raise ValueError("specify the guest data volume, for example E:")
+    return (f"@echo off\r\nsetlocal\r\nset TMP={drive}\\\r\nset TEMP={drive}\\\r\n"
+            "A:\\RSDESK.EXE\r\n").encode("ascii")
+
+
+def data_image(path, system):
+    path = path.expanduser().resolve()
+    if not path.is_file() or path.suffix.lower() != ".hdi" or path.samefile(system):
+        raise ValueError("provide a separate, powered-off data HDI")
+    with path.open("rb") as f:
+        header = f.read(32)
+    if len(header) != 32:
+        raise ValueError("short data HDI")
+    _, _, offset, size, sector, sectors, heads, cylinders = struct.unpack("<8I", header)
+    if not (32 <= offset and sector == 512 and 1 <= sectors <= 255 and 1 <= heads <= 15 and
+            1 <= cylinders <= 65535 and size == sector * sectors * heads * cylinders and
+            offset + size == path.stat().st_size):
+        raise ValueError("check data HDI size and geometry (512-byte sectors, 1..15 heads)")
+    return path
+
+
+def floppy(tmp, *, desktop=False, drive=None):
     work = tmp / "program"
     work.mkdir()
     files = WIN["build"](work, 512, 16, timing=True, desktop=desktop)
+    if drive:
+        files["RSDATA.BAT"] = data_probe(drive)
     image = tmp / "timing.hdm"
     image.write_bytes(WIN["floppy"](files))
     image.chmod(0o400)
@@ -135,6 +189,11 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
         vm = Path(folder)
         board = args.cpus > 1 or args.apic
         settings = SETUP["SETTINGS"].replace("ExMemory=64", f"ExMemory={args.memory}")
+        bus = None if lab_window else args.data_bus
+        if bus == "npstor":
+            settings += "USENP2ST=true\n"
+        elif bus == "ide":
+            settings = settings.replace("IDE3TYPE=0", "IDE3TYPE=1")
         if not lab_window:
             if args.display == "xe10":
                 settings = settings.replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
@@ -155,6 +214,9 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("NP2A_TEST_", "NP2A_RS_"))}
         env.update(NP2A_RS_ENGINE="portable" if args.portable else "auto", NP2A_RS_STATS="1")
+        if bus:
+            shutil.copyfile(args.data_hdi, vm / "data.hdi")
+            env["NP2A_TEST_DATA"] = bus
         if args.serial:
             env["NP2A_RS_SMP"] = "serial"
         if args.software_blit:
@@ -230,7 +292,7 @@ def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
     halts = halt_records(result.stdout, args.repeat, args.idle_frames, args.cpus)
     if replay is not None:
         extra = [line.split(" host_ns=")[0] for line in result.stdout.splitlines()
-                 if line.startswith(("RSINFO OK ", "GDI OK ", "Write OK ", "Read OK "))]
+                 if line.startswith(("RSINFO OK ", "GDI OK ", "Write OK ", "Read OK ", "Data OK "))]
         check_replay(result.stdout, args.repeat, replay, same_cpu, halts=[*halts, *extra])
     return int(reported[0]), times
 
@@ -250,6 +312,9 @@ def main():
     p.add_argument("--pci", action="store_true", help="only for guests installed with PCI enabled")
     p.add_argument("--multiplier", type=int, help="1..64 (default 16, or 32 with --desktop)")
     p.add_argument("--desktop", action="store_true", help="run display, audio and storage probes after the CPU probes")
+    p.add_argument("--data-hdi", type=Path, help="copy a second, formatted PC-98 HDI for --desktop")
+    p.add_argument("--data-bus", choices=("ide", "npstor"), help="attach the data copy to IDE2 or SCSI0")
+    p.add_argument("--data-drive", type=str.upper, help="Windows volume letter of the data copy, e.g. E:")
     p.add_argument("--display", choices=("native", "xe10", "npdisp"), default="native",
                    help="use the display board matching the installed driver")
     p.add_argument("--audio", choices=("86", "wss"), help="select an installed sound board and require audio in --desktop")
@@ -277,6 +342,14 @@ def main():
     args.hdi = args.hdi.expanduser().resolve()
     if not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi":
         p.error("pass an installed test HDI")
+    if any(v is not None for v in (args.data_hdi, args.data_bus, args.data_drive)):
+        if not (args.desktop and args.data_hdi and args.data_bus and args.data_drive):
+            p.error("use --desktop, --data-hdi, --data-bus and --data-drive together")
+        try:
+            args.data_hdi = data_image(args.data_hdi, args.hdi)
+            data_probe(args.data_drive)
+        except (ValueError, OSError) as exc:
+            p.error(str(exc))
     if not 1 <= args.repeat <= 20 or args.expected > args.cpus or not 1 <= args.boot_frames <= 300000:
         p.error("check the processor count, 1..20 repeats and 1..300000 boot frames")
     if not 0 <= args.idle_frames <= args.boot_frames:
@@ -290,8 +363,9 @@ def main():
         order.reverse()
     with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as directory:
         tmp = Path(directory).resolve()
-        disk = floppy(tmp, desktop=args.desktop)
-        cpus = {old: build_cpu(tmp, old, args.candidate, observe_halt=bool(args.idle_frames))
+        disk = floppy(tmp, desktop=args.desktop, drive=args.data_drive)
+        cpus = {old: build_cpu(tmp, old, args.candidate, observe_halt=bool(args.idle_frames),
+                               observe_disk=bool(args.data_bus))
                 for old in order}
         if args.idle_frames:
             check_halt_probe(tmp, cpus.values(), args)

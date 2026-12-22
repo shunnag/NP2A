@@ -11,6 +11,7 @@ extern int rs_test_win32_done(void);
 extern void rs_test_win32_idle(unsigned);
 extern int rs_test_win32_report(unsigned, unsigned);
 extern int rs_test_win32_display(unsigned, unsigned, unsigned, unsigned);
+extern void rs_test_win32_disk(unsigned);
 static const np2a_core_api *api;
 static bool listen;
 static unsigned peak;
@@ -40,6 +41,7 @@ static void key(unsigned k)
 }
 
 enum { X87, SMP, CONTEXT, INFO, DESKTOP };
+static const char *data_bus;
 
 static void launch(unsigned probe)
 {
@@ -54,7 +56,8 @@ static void launch(unsigned probe)
     static const char *paths[] = {
         "a:\\rsx87.exe", "a:\\rssmp.exe", "a:\\rsctx.exe", "a:\\rsinfo.exe", "a:\\rsdesk.exe"
     };
-    for (const char *p = paths[probe]; *p; ++p) {
+    const char *tool = data_bus && probe == DESKTOP ? "a:\\rsdata.bat" : paths[probe];
+    for (const char *p = tool; *p; ++p) {
         const char *scan = strchr(map, *p);
         if (!scan) exit(2);
         key((unsigned)(scan - map));
@@ -99,6 +102,14 @@ int main(int argc, char **argv)
         char hdd[4096];
         if (snprintf(hdd, sizeof(hdd), "%s/system.hdi", argv[1]) >= (int)sizeof(hdd)) return 1;
         CHECK(api->hdd_set(NP2A_HDD_IDE0, hdd));
+        data_bus = getenv("NP2A_TEST_DATA");
+        if (data_bus) {
+            if (!desktop || (strcmp(data_bus, "ide") && strcmp(data_bus, "npstor"))) return 2;
+            if (snprintf(hdd, sizeof(hdd), "%s/data.hdi", argv[1]) >= (int)sizeof(hdd)) return 1;
+            np2a_hdd_slot slot = !strcmp(data_bus, "ide") ? NP2A_HDD_IDE2 : NP2A_HDD_SCSI0;
+            CHECK(api->hdd_set(slot, hdd));
+            rs_test_win32_disk(slot);
+        }
     }
     api->reset();
     run(boot - idle);

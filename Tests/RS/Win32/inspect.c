@@ -22,6 +22,20 @@ static struct {
     uint64_t host, process;
     uint32_t clocks;
 } desktop[3];
+static unsigned data_unit;
+static uint64_t data_bytes[2];
+
+__attribute__((visibility("default"))) void rs_test_win32_disk(unsigned unit)
+{
+    data_unit = unit;
+}
+
+/* Only included in the disposable dual-disk timing build. Count successful
+ * operations on the selected device, not background writes to the system. */
+void rs_test_win32_io(unsigned unit, unsigned write, unsigned size)
+{
+    if (unit == data_unit && phase == (write ? 22 : 24)) data_bytes[write] += size;
+}
 
 /* The HLT handler is instrumented only in the optional observation build.
  * Keep interrupts and the guest clock unchanged, including during idle. */
@@ -227,6 +241,15 @@ API int rs_test_win32_report(unsigned expected, unsigned probe)
         return 1;
     }
     if (phase == 26) {
+        if (data_unit) {
+            if (data_bytes[0] < 2097152 || data_bytes[1] < 2097152) {
+                fprintf(stderr, "Insufficient I/O on unit %x. Check --data-drive and guest driver.\n", data_unit);
+                return 1;
+            }
+            printf("Data OK unit=%x written=%llu read=%llu\n", data_unit,
+                   (unsigned long long)data_bytes[1], (unsigned long long)data_bytes[0]);
+            data_bytes[0] = data_bytes[1] = 0;
+        }
         static const char *const names[] = {"GDI", "Write", "Read"};
         for (unsigned i = 0; i < 3; ++i) {
             printf("%s OK units=%u clocks32=%u host_ns=%llu process_ns=%llu\n",

@@ -5,6 +5,8 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 from pathlib import Path
 import re
 import runpy
+import struct
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 driver = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win2000"))
@@ -12,7 +14,46 @@ check = driver["check_replay"]
 halt_records = driver["halt_records"]
 
 
+def storage_inputs():
+    probe = driver["data_probe"]
+    assert probe("E:") == b"@echo off\r\nsetlocal\r\nset TMP=E:\\\r\nset TEMP=E:\\\r\nA:\\RSDESK.EXE\r\n"
+    for drive in ("A:", "C:", "E", "E:\\", "E:\r\n", "D:&pause", "E: "):
+        try:
+            probe(drive)
+        except ValueError:
+            continue
+        raise SystemExit("Accepted an invalid drive")
+    with tempfile.TemporaryDirectory() as folder:
+        system = Path(folder, "system.hdi")
+        system.touch()
+        path = Path(folder, "data.hdi")
+        validate = driver["data_image"]
+        def bad(image):
+            try:
+                validate(image, system)
+            except ValueError:
+                return
+            raise SystemExit("Accepted an invalid data image")
+        bad(system)
+        path.write_bytes(b"x")
+        bad(path)
+        with path.open("wb") as f:
+            f.write(struct.pack("<8I", 0, 0, 4096, 1048576, 512, 32, 8, 8))
+            f.truncate(4096 + 1048576)
+        assert validate(path, system) == path.resolve()
+        with path.open("r+b") as f:
+            f.seek(24)
+            f.write(struct.pack("<2I", 16, 4))
+        bad(path)
+        with path.open("r+b") as f:
+            f.seek(24)
+            f.write(struct.pack("<2I", 8, 8))
+            f.truncate(4096 + 1048575)
+        bad(path)
+
+
 def main():
+    storage_inputs()
     # The first RTM launch grouped 122 or 130 slots into batches. The
     # same CPU must reproduce the split, even when both totals agree.
     current = """Booted 18700 frames, fitted=2 APIC=1 online=3 starts=1 JIT=1
