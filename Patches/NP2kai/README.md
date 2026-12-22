@@ -114,6 +114,7 @@
 | [0106](0106-perf-ia32-x87.patch) | x87の通常値を整数演算で処理し、除算と平方根は余りを検証（NP2A_X87_MATH） | Specialize common binary80 operations and verify division and square root by residual |
 | [0107](0107-rs-shutdown-reset.patch) | 0104によるTSC補正の後でRSの追加CPUをリセット | Notify the RS processor bus after restoring the current TSC credit |
 | [0108](0108-device-state.patch) | Cirrusの未使用転送位置とPCIの関数アドレスを保存状態から除外 | Save valid Cirrus transfer offsets and rebind PCI handlers locally |
+| [0109](0109-absolute-mouse.patch) | 非Windowsホストからもシームレスマウスの絶対座標を提供 | Allow other hosts to implement the NP21/W getmpos interface |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

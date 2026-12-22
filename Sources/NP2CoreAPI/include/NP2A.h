@@ -1132,6 +1132,15 @@ NP2A_API np2a_result np2a_rs_get_status(np2a_rs_status *out);
  * Processor zero, the bootstrap processor, is always online. */
 NP2A_API np2a_result np2a_rs_processors(uint32_t count);
 
+/**
+ * [any thread] Optional NP21/W seamless mouse. Coordinates span 0...65535
+ * from the top left of the guest image. Set available to false on capture,
+ * leaving the image, or losing focus. Off by default.
+ */
+NP2A_API void np2a_mouse_position(bool available, uint16_t x, uint16_t y);
+/** [any thread] The guest has read an available position since entry. */
+NP2A_API bool np2a_mouse_position_used(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -344,7 +344,7 @@ NekoProject21	SCRNMODE	state	-	not-applicable:macOS window restoration and full 
 NekoProject21	SAVESCRN	ini	-	not-applicable:macOS window restoration and full screen	window and full-screen state	-	-
 NekoProject21	SVSCRMUL	dialog	-	not-applicable:macOS window restoration and full screen	window and full-screen state	-	-
 NekoProject21	SCRN_MUL	state	-	not-applicable:View > Actual Size, Double Size, Fit to Screen	window scale	-	-
-NekoProject21	MOUSE_NC	menu	-	gated:mouse-without-capture	Input > Move the pointer without capturing, shown disabled: needs absolute pointer tracking the port does not implement	-	-
+NekoProject21	MOUSE_NC	menu	-	pane:Input	Input > Mouse > Seamless mouse when capture is off (AppPreferences.seamlessMouse, NP21/W guest driver)	-	-
 NekoProject21	CPUSTABF	menu	-	not-applicable:none	clock stabiliser of the Windows frame loop	-	-
 NekoProject21	READONLY	hidden(PFRO)	-	advanced	Advanced > NP2A > Do not save machine settings (AppPreferences.doNotSaveSettings). In both modes unsaved machine settings are lost on switch or quit. Shared preferences are still saved.	-	-
 NekoProject21	TICKMODE	hidden(PFRO)	-	not-applicable:none	Windows tick counter source	-	-

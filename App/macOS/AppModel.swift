@@ -601,6 +601,7 @@ final class AppModel {
         input.keyboard.mapping = keyMapping
         input.mouseSpeed = preferences.mouseSpeed
         input.clickToCapture = preferences.clickToCapture
+        input.seamlessMouse = preferences.seamlessMouse
         input.wheelAction = preferences.wheelAction
         input.modifiedWheelAction = preferences.modifiedWheelAction
         gamepad.mode = preferences.gamepadMode
@@ -617,6 +618,20 @@ final class AppModel {
         set {
             preferences.clickToCapture = newValue
             input.clickToCapture = newValue
+        }
+    }
+
+    /// Temporarily choosing click capture in the toolbar preserves the
+    /// user's choice for the next time capture is off.
+    var seamlessMouse: Bool {
+        get { preferences.seamlessMouse }
+        set {
+            if newValue {
+                clickToCapture = false
+                input.setMouseCaptured(false)
+            }
+            preferences.seamlessMouse = newValue
+            input.seamlessMouse = newValue
         }
     }
 

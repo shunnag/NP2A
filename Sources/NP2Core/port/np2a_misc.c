@@ -15,6 +15,7 @@
 #include <taskmng.h>
 #include <joymng.h>
 #include <mousemng.h>
+#include <scrnmng.h>
 #include <commng.h>
 
 #include <stdatomic.h>
@@ -128,10 +129,12 @@ void joymng_sync(void)
 /* ---- mouse -------------------------------------------------------------- */
 
 MOUSEMNG mousemng;
+static _Atomic bool s_mouse_position_used;
 
 void mousemng_initialize(void)
 {
 	memset(&mousemng, 0, sizeof(mousemng));
+	atomic_store(&s_mouse_position_used, false);
 	mousemng.btn = uPD8255A_LEFTBIT | uPD8255A_RIGHTBIT;
 }
 
@@ -148,7 +151,7 @@ UINT8 mousemng_getstat(SINT16 *x, SINT16 *y, int clear)
 
 static SINT16 addclamp(SINT16 v, int d)
 {
-	int r = (int)v + d;
+	long long r = (long long)v + d;
 	if (r > 32767) {
 		r = 32767;
 	} else if (r < -32768) {
@@ -166,6 +169,51 @@ void mousemng_onmove(int dx, int dy)
 {
 	mousemng.x = addclamp(mousemng.x, dx);
 	mousemng.y = addclamp(mousemng.y, dy);
+}
+
+/* The NT mouse filter queries getmpos on receipt of a mouse packet.
+   Supply one small step only when the position changes. No host window
+   coordinates, buttons or cursor visibility are queried by the core. */
+void mousemng_setabspos(BOOL available, UINT16 x, UINT16 y)
+{
+	if (!available) {
+		if (mousemng.absolute) {
+			mousemng.x = mousemng.y = 0;
+			mousemng.absx = mousemng.absy = 0;
+			mousemng.absolute = FALSE;
+			atomic_store(&s_mouse_position_used, false);
+		}
+		return;
+	}
+	if (mousemng.absolute && x == mousemng.absx && y == mousemng.absy) return;
+	mousemng.x = x < mousemng.absx ? -1 : x > mousemng.absx;
+	mousemng.y = y < mousemng.absy ? -1 : y > mousemng.absy;
+	if (!mousemng.x && !mousemng.y) mousemng.x = 1;
+	mousemng.absx = x;
+	mousemng.absy = y;
+	mousemng.absolute = TRUE;
+}
+
+UINT8 mousemng_getabspos(int *x, int *y)
+{
+	if (!mousemng.absolute) return 0;
+	*x = mousemng.absx;
+	*y = mousemng.absy;
+	atomic_store(&s_mouse_position_used, true);
+	return 1;
+}
+
+bool np2a_mouse_position_used(void)
+{
+	return atomic_load(&s_mouse_position_used);
+}
+
+UINT8 mousemng_getabspospixel(int *x, int *y)
+{
+	if (!mousemng_getabspos(x, y) || scrnmng.width <= 0 || scrnmng.height <= 0) return 0;
+	*x = (*x * scrnmng.width) >> 16;
+	*y = (*y * scrnmng.height) >> 16;
+	return 1;
 }
 
 /* The bits are active low: a pressed button clears its bit. */

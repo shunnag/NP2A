@@ -752,7 +752,7 @@ static void np2sysp_getmpos(const void *arg1, long arg2) {
   UINT8 mode = (np2sysp.outval >> 24) & 0xff;
 
   if (mode == 0 || mode == 1 || mode == 2 || mode == 3) {
-#if defined(NP2_WIN)
+#if defined(NP2_WIN) || defined(SUPPORT_MOUSE_ABSOLUTE)
     if (mousemng_getabspos(&mouseX, &mouseY))
 #else
     if (0)
@@ -806,7 +806,7 @@ static void np2sysp_getmpos(const void *arg1, long arg2) {
 	}
 	else if (mode == 6)
 	{
-#if defined(NP2_WIN)
+#if defined(NP2_WIN) || defined(SUPPORT_MOUSE_ABSOLUTE)
 		if (mousemng_getabspospixel(&mouseX, &mouseY))
 		{
 			if (mouseX < 0) mouseX = 0;

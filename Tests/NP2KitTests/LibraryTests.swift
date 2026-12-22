@@ -576,6 +576,7 @@ struct LibraryTests {
             p.conversionKeys = .commandKeys
             p.mouseSpeed = 2
             p.clickToCapture = false
+            p.seamlessMouse = true
             p.gamepadMode = .keys
             p.remountFloppies = false
             p.showsStatusBar = false

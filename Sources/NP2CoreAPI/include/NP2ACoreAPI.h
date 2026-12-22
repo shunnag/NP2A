@@ -116,6 +116,8 @@ typedef struct np2a_core_api {
 	np2a_result (*_Nonnull rs_select)(np2a_rs_backend mode);
 	np2a_result (*_Nonnull rs_get_status)(np2a_rs_status *out);
 	np2a_result (*_Nonnull rs_processors)(uint32_t count);
+	void (*_Nonnull mouse_position)(bool available, uint16_t x, uint16_t y);
+	bool (*_Nonnull mouse_position_used)(void);
 } np2a_core_api;
 
 /** The PC-9821 core (NP2Core: IA-32 CPU). */

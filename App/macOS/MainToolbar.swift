@@ -70,7 +70,7 @@ struct MainToolbar: CustomizableToolbarContent {
         }
         ToolbarSpacer(.fixed)
         ToolbarItem(id: "clickToCapture") {
-            ClickToCaptureButton(isOn: Bindable(model).clickToCapture)
+            ClickToCaptureButton(isOn: Bindable(model).clickToCapture, seamless: model.input.usesSeamlessMouse)
         }
         ToolbarItem(id: "mouse") {
             Toggle(isOn: Binding(get: { model.input.isMouseCaptured },
@@ -92,19 +92,20 @@ struct MainToolbar: CustomizableToolbarContent {
 /// above and ⇧⌘M still capture or release the pointer directly.
 private struct ClickToCaptureButton: View {
     @Binding var isOn: Bool
+    var seamless = false
 
     var body: some View {
         Toggle(isOn: $isOn) {
             Label {
                 Text("Capture on Click")
             } icon: {
-                Image(systemName: isOn ? "cursorarrow.rays" : "cursorarrow")
+                Image(systemName: isOn ? "cursorarrow.rays" : seamless ? "cursorarrow.motionlines" : "cursorarrow")
                     .insetToolbarIcon
                     .frame(width: 18)
             }
         }
         .toggleStyle(.button)
-        .help(isOn
+        .help(seamless ? Text("Seamless mouse via the NP21/W driver. Press ⇧⌘M for relative movement.") : isOn
             ? Text("Clicking the screen captures the mouse. Press ⇧⌘M to release it.")
             : Text("Clicking the screen only gives it focus. Press ⇧⌘M to capture the mouse."))
         .accessibilityLabel("Click the screen to capture the mouse")

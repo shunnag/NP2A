@@ -52,6 +52,8 @@ _ini_read <- wab/wab.c
 _ini_write <- wab/wab.c
 _joymng_getstat <- cbus/amd98.c sound/fmboard.c
 _modulefile <- wab/wab.c
+_mousemng_getabspos <- io/np2sysp.c
+_mousemng_getabspospixel <- io/np2sysp.c
 _mousemng_getstat <- io/mouseif.c io/np2sysp.c
 _np2a_port_gettick <- fdd/fdd_mtr.c keystat.c timing.c wab/wab_rly.c
 _np2a_port_msgbox <- fdd/diskdrv.c

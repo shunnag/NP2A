@@ -43,14 +43,14 @@ struct InputPane: View {
                 }
                 Toggle("Click the screen to capture the mouse", isOn: Bindable(model).clickToCapture)
                     .settingsHelp(Text("The pointer button in the toolbar changes this setting. Press ⇧⌘M to capture or release the mouse at any time."))
+                Toggle("Seamless mouse when capture is off", isOn: Bindable(model).seamlessMouse)
+                    .settingsHelp(Text("Requires the NP21/W mouse driver in the guest. Enabling this turns off click capture. Use the toolbar pointer button to switch back."))
                 Picker("Scroll wheel", selection: $preferences.wheelAction) {
                     wheelChoices
                 }
                 Picker("Scroll wheel with Control or Shift", selection: $preferences.modifiedWheelAction) {
                     wheelChoices
                 }
-                Toggle("Move the PC-98 pointer without capturing the mouse", isOn: .constant(false))
-                    .unsupportedRow()
             }
             Section("Game controller", scope: .shared) {
                 Picker("Controller", selection: $preferences.gamepadMode) {

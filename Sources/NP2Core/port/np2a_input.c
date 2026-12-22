@@ -36,9 +36,20 @@ static UINT s_keycount;
 static BOOL s_overflow;
 static int s_mouse_dx;
 static int s_mouse_dy;
+static BOOL s_mouse_absolute;
+static UINT16 s_mouse_x, s_mouse_y;
 static BOOL s_mouse_left;
 static BOOL s_mouse_right;
 static BOOL s_mouse_buttons_changed;
+/* A trackpad tap can contain both edges between two guest frames.
+   Preserve each edge at its own position, coalescing motion only. */
+enum { MOUSE_EDGES = 16 };
+typedef struct {
+	UINT16 x, y;
+	BOOL left, right;
+} MouseEdge;
+static MouseEdge s_edges[MOUSE_EDGES];
+static unsigned s_first_edge, s_edge_count;
 /* NP2A_LOCK_* bits as of the last frame (np2a_keyboard_locks). */
 static _Atomic uint32_t s_locks;
 
@@ -80,9 +91,12 @@ void np2a_input_init(void)
 	s_overflow = FALSE;
 	s_mouse_dx = 0;
 	s_mouse_dy = 0;
+	s_mouse_absolute = FALSE;
+	s_mouse_x = s_mouse_y = 0;
 	s_mouse_left = FALSE;
 	s_mouse_right = FALSE;
 	s_mouse_buttons_changed = FALSE;
+	s_first_edge = s_edge_count = 0;
 	os_unfair_lock_unlock(&s_lock);
 	atomic_store(&s_locks, 0);
 }
@@ -98,6 +112,8 @@ void np2a_input_apply(void)
 	UINT count;
 	BOOL overflow;
 	int dx, dy;
+	BOOL absolute;
+	UINT16 x, y;
 	BOOL left, right, buttons;
 	UINT i;
 
@@ -107,9 +123,22 @@ void np2a_input_apply(void)
 	overflow = s_overflow;
 	dx = s_mouse_dx;
 	dy = s_mouse_dy;
+	absolute = s_mouse_absolute;
+	x = s_mouse_x;
+	y = s_mouse_y;
 	left = s_mouse_left;
 	right = s_mouse_right;
 	buttons = s_mouse_buttons_changed;
+	if (s_edge_count) {
+		MouseEdge edge = s_edges[s_first_edge];
+		s_first_edge = (s_first_edge + 1) % MOUSE_EDGES;
+		--s_edge_count;
+		x = edge.x;
+		y = edge.y;
+		left = edge.left;
+		right = edge.right;
+		buttons = TRUE;
+	}
 	s_keycount = 0;
 	s_overflow = FALSE;
 	s_mouse_dx = 0;
@@ -136,7 +165,8 @@ void np2a_input_apply(void)
 		/* Events were lost; do not leave keys stuck down. */
 		keystat_allrelease();
 	}
-	if (dx || dy) {
+	mousemng_setabspos(absolute, x, y);
+	if (!absolute && (dx || dy)) {
 		mousemng_onmove(dx, dy);
 	}
 	if (buttons) {
@@ -189,8 +219,28 @@ void np2a_mouse_move(int32_t dx, int32_t dy)
 void np2a_mouse_buttons(bool left, bool right)
 {
 	os_unfair_lock_lock(&s_lock);
+	if (s_mouse_absolute && (left != s_mouse_left || right != s_mouse_right)) {
+		/* On overflow discard stale clicks and deliver the current state. */
+		if (s_edge_count == MOUSE_EDGES) s_edge_count = 0;
+		unsigned index = (s_first_edge + s_edge_count++) % MOUSE_EDGES;
+		s_edges[index] = (MouseEdge){s_mouse_x, s_mouse_y, left, right};
+	}
 	s_mouse_left = left ? TRUE : FALSE;
 	s_mouse_right = right ? TRUE : FALSE;
 	s_mouse_buttons_changed = TRUE;
+	os_unfair_lock_unlock(&s_lock);
+}
+
+void np2a_mouse_position(bool available, uint16_t x, uint16_t y)
+{
+	os_unfair_lock_lock(&s_lock);
+	if (s_mouse_absolute && !available) {
+		s_edge_count = 0;
+		s_mouse_left = s_mouse_right = FALSE;
+		s_mouse_buttons_changed = TRUE;
+	}
+	s_mouse_absolute = available ? TRUE : FALSE;
+	s_mouse_x = available ? x : 0;
+	s_mouse_y = available ? y : 0;
 	os_unfair_lock_unlock(&s_lock);
 }

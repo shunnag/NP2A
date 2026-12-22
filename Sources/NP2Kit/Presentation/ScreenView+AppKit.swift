@@ -58,14 +58,23 @@ public enum MacKeyboardLayout {
 final class EmulatorMTKView: MTKView {
     weak var input: InputController? {
         didSet {
+            guard oldValue !== input else { return }
+            oldValue?.leaveGuestImage()
             oldValue?.captureHandler = nil
+            oldValue?.trackingChanged = nil
+            oldValue?.restorePointer = nil
             input?.captureHandler = { [weak self] captured in
                 self?.applyCapture(captured) ?? false
             }
+            input?.trackingChanged = { [weak self] in self?.updateMouseTracking() }
+            input?.restorePointer = { [weak self] in self?.restoreHostPointer() }
+            updateMouseTracking()
         }
     }
 
     private var captured = false
+    private var seamlessArea: NSTrackingArea?
+    private var hidesHostPointer = false
     private var observers: [any NSObjectProtocol] = []
 
     override var acceptsFirstResponder: Bool { true }
@@ -167,25 +176,76 @@ final class EmulatorMTKView: MTKView {
 
     // MARK: Mouse
 
+    private func updateMouseTracking() {
+        if input?.usesSeamlessMouse == true {
+            guard seamlessArea == nil else { return }
+            let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow,
+                                      .mouseEnteredAndExited, .mouseMoved, .enabledDuringMouseDrag],
+                                      owner: self)
+            addTrackingArea(area)
+            seamlessArea = area
+        } else if let area = seamlessArea {
+            removeTrackingArea(area)
+            seamlessArea = nil
+        }
+    }
+
+    private func restoreHostPointer() {
+        if hidesHostPointer {
+            NSCursor.setHiddenUntilMouseMoves(false)
+            hidesHostPointer = false
+        }
+    }
+
+    @discardableResult
+    private func absoluteMove(_ event: NSEvent) -> Bool {
+        guard let input, input.usesSeamlessMouse else { return false }
+        guard let window, window.isKeyWindow, NSApp.isActive, window.firstResponder === self,
+              let renderer = delegate as? MetalScreenRenderer,
+              let point = ScreenGeometry.mousePosition(convert(event.locationInWindow, from: nil),
+                  bounds: bounds, flipped: isFlipped, drawable: drawableSize,
+                  viewport: renderer.viewport(in: drawableSize)) else {
+            input.leaveGuestImage()
+            return false
+        }
+        // Never hide a working Mac cursor for a guest without the driver.
+        if input.pointingAtGuest && EmulatorCore.mousePositionUsed {
+            NSCursor.setHiddenUntilMouseMoves(true)
+            hidesHostPointer = true
+        } else {
+            restoreHostPointer()
+        }
+        input.pointAtGuest(point)
+        return true
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if event.trackingArea === seamlessArea { absoluteMove(event) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if event.trackingArea === seamlessArea { input?.leaveGuestImage() }
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let input else { return }
         window?.makeFirstResponder(self)
-        if !captured {
-            if input.clickToCapture {
-                input.setMouseCaptured(true)
-            }
+        if !captured && input.clickToCapture {
+            input.setMouseCaptured(true)
             return
         }
+        guard captured || absoluteMove(event) else { return }
         input.setMouseButtons(left: true, right: input.rightButton)
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let input, captured else { return }
+        guard let input, captured || absoluteMove(event) else { return }
         input.setMouseButtons(left: false, right: input.rightButton)
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        guard let input, captured else {
+        if input?.usesSeamlessMouse == true { window?.makeFirstResponder(self) }
+        guard let input, captured || absoluteMove(event) else {
             super.rightMouseDown(with: event)
             return
         }
@@ -193,13 +253,13 @@ final class EmulatorMTKView: MTKView {
     }
 
     override func rightMouseUp(with event: NSEvent) {
-        guard let input, captured else { return }
+        guard let input, captured || absoluteMove(event) else { return }
         input.setMouseButtons(left: input.leftButton, right: false)
     }
 
-    override func mouseMoved(with event: NSEvent) { relativeMove(event) }
-    override func mouseDragged(with event: NSEvent) { relativeMove(event) }
-    override func rightMouseDragged(with event: NSEvent) { relativeMove(event) }
+    override func mouseMoved(with event: NSEvent) { move(event) }
+    override func mouseDragged(with event: NSEvent) { move(event) }
+    override func rightMouseDragged(with event: NSEvent) { move(event) }
 
     override func scrollWheel(with event: NSEvent) {
         guard let input else {
@@ -213,9 +273,12 @@ final class EmulatorMTKView: MTKView {
         input.scrollWheel(delta: delta, precise: event.hasPreciseScrollingDeltas, modified: modified)
     }
 
-    private func relativeMove(_ event: NSEvent) {
-        guard captured else { return }
-        input?.mouseMoved(dx: event.deltaX, dy: event.deltaY)
+    private func move(_ event: NSEvent) {
+        if captured {
+            input?.mouseMoved(dx: event.deltaX, dy: event.deltaY)
+        } else {
+            absoluteMove(event)
+        }
     }
 
     private func applyCapture(_ capture: Bool) -> Bool {

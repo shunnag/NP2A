@@ -919,6 +919,12 @@ public final class EmulatorCore {
         KeyboardLocks(rawValue: NP2AActiveCoreGet()?.pointee.keyboard_locks() ?? 0)
     }
     public static func mouseMove(dx: Int32, dy: Int32) { NP2AActiveCoreGet()?.pointee.mouse_move(dx, dy) }
+    static func mousePosition(_ point: (x: UInt16, y: UInt16)?) {
+        NP2AActiveCoreGet()?.pointee.mouse_position(point != nil, point?.x ?? 0, point?.y ?? 0)
+    }
+    static var mousePositionUsed: Bool {
+        NP2AActiveCoreGet()?.pointee.mouse_position_used() ?? false
+    }
     public static func mouseButtons(left: Bool, right: Bool) {
         NP2AActiveCoreGet()?.pointee.mouse_buttons(left, right)
     }

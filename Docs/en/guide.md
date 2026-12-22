@@ -34,10 +34,19 @@ The pointer button at the top right of the toolbar toggles **Capture on Click**.
 
 - A **pointer with rays** means clicking the display gives control of the mouse to the PC-98. This is the default.
 - A **plain pointer** means clicking only focuses the display. Press ⇧⌘M when you want to capture the mouse.
+- A **pointer with motion lines** means the seamless mouse is enabled. Move into the picture to point at the same location in the guest.
 
 Use **⇧⌘M** to release the mouse in either case. Switching apps also releases it. Customize Toolbar lets you add a separate Capture Mouse button for manual control.
 
 Both machines share this setting. **Settings → Input** has the same switch, plus pointer speed and scroll wheel actions. Choose between no action, volume, mouse speed, arrow keys and ROLL UP/DOWN. You can set a separate action for scrolling with Control or Shift held.
+
+### Seamless mouse in Windows 2000
+
+1. Shut down Windows and duplicate the virtual hard disk. Try the driver on the copy first.
+2. Get the seamless mouse driver for WinNT (npmouse) from the [NP21/W downloads](https://simk98.github.io/np21w/download.html). In Windows 2000, open the supplied disk and run `W2K\INSTALL.BAT`. Follow the included instructions and restart Windows.
+3. In **Settings → Input**, enable **Seamless mouse when capture is off**. The toolbar button can temporarily switch back to Capture on Click without losing this choice.
+
+Leaving the image or switching apps releases the buttons and stops position updates. For games that use relative movement, capture the mouse with ⇧⌘M. To remove the driver, turn off seamless mode, run `W2K\UNINST.BAT` in Windows 2000 and restart it.
 
 ## Keyboard and controllers
 
