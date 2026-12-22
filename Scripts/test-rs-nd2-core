@@ -32,7 +32,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         raise SystemExit("Check the RS pixel dispatch before comparing schedulers")
     engine.write_bytes(b"unsigned rs_reference_pixels;\n" +
                        code.replace(call, b"!rs_reference_pixels && " + call) +
-                       b"\n" + (tests / "pixels.inc").read_bytes())
+                       b"\n" + (tests / "pixels.inc").read_bytes() +
+                       b"\n" + (tests / "mov.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/x87.c").open("ab") as out:
         out.write(b"\n" + (tests / "x87.inc").read_bytes())
     mp = project / "Sources/NP2Core/rs/mp.c"
@@ -68,6 +69,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     (data / "test.link").symlink_to("test.txt")
     (folder / "alias").symlink_to("Data")
     os.mkfifo(data / "pipe")
+    run("mov", board="false")
     run("x87", board="false")
     run("pixels", board="false", cirrus="true")
     run("nt", folder, data, board="false")
