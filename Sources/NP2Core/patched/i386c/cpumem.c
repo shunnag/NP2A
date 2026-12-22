@@ -829,12 +829,14 @@ static const MEMFNF memfnf = {
 /* For a raw address from F8000h through 10FFFFh, rule out
  * every auxiliary display window before using the fixed map.
  * A mask can only reduce the address. The window-2 alias remap
- * begins at F80000h, well above this range. Conservatively decline
- * nonzero PCI BARs and the other two windows even when inactive. */
+ * begins at F80000h, well above this range. When the board is
+ * disabled all six slow dispatchers skip it, even if PCI probe
+ * values survive a state load. Keep the full guard otherwise. */
 static inline BOOL no_display_overlay(void) {
 #if defined(SUPPORT_WAB_GA1280A) || defined(SUPPORT_WAB_NPDISP) || defined(SUPPORT_IA32_HAXM)
 	return FALSE;
 #elif defined(SUPPORT_CL_GD5430)
+	if (!np2clvga.enabled) return TRUE;
 	return !(np2clvga.pciLFB_Addr | np2clvga.pciMMIO_Addr |
 	         np2clvga.VRAMWindowAddr | np2clvga.VRAMWindowAddr3) &&
 	       (!np2clvga.VRAMWindowAddr2 || np2clvga.VRAMWindowAddr2 >= USE_HIMEM);

@@ -5,6 +5,7 @@
 
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "%s failed\n", #expr); return 1; } } while (0)
 extern int check_cirrus(void);
+extern int check_hma(void);
 extern int check_pci(const char *path, int enabled);
 extern int check_mouse_ia32(void);
 extern int check_mouse_i286(void);
@@ -29,6 +30,7 @@ int main(int argc, char **argv)
     REQUIRE(api->state_load(argv[2]) == NP2A_OK);
     REQUIRE(check_pci(argv[2], pci));
     REQUIRE(check_mouse_ia32());
+    REQUIRE(check_hma());
     REQUIRE(check_cirrus());
     if (cirrus) REQUIRE(check_display_ia32());
     api->terminate();
@@ -42,7 +44,7 @@ int main(int argc, char **argv)
     REQUIRE(check_mouse_i286());
     if (cirrus) REQUIRE(check_display_i286());
     api->terminate();
-    printf("PCI=%s Cirrus=%s: callbacks, transfer state, mouse%s OK\n",
+    printf("PCI=%s Cirrus=%s: HMA, callbacks, transfer state, mouse%s OK\n",
            argv[3], argv[4], cirrus ? ", scanout and cursors" : "");
     return 0;
 }

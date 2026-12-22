@@ -16,7 +16,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
     project = base / "test"
     manifest = bench["prepare_project"](project, False)
     # Inspect private device types in a temporary build only.
-    for path, test in (("patched/wab/cirrus_vga.c", "cirrus.inc"),
+    for path, test in (("patched/i386c/cpumem.c", "hma.inc"),
+                       ("patched/wab/cirrus_vga.c", "cirrus.inc"),
                        ("patched/wab/cirrus_vga.c", "scanout.inc"),
                        ("port/np2a_input.c", "mouse.inc")):
         with (project / "Sources/NP2Core" / path).open("ab") as out:
