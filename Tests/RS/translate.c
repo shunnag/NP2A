@@ -10,6 +10,34 @@
 
 RSBlock rs_blocks[RS_ENTRIES], rs_victims[RS_VICTIMS];
 
+static void identity(void)
+{
+    // Match every legal instruction span including unaligned starts and
+    // page ends. A one-byte self-modification anywhere must invalidate it.
+    RSBlock block = {0};
+    unsigned checked = 0;
+    for (unsigned n = 1; n <= RS_MAX_BYTES; ++n) {
+        block.size = n;
+        for (unsigned i = 0; i < n; ++i) block.original[i] = 131 * i + n;
+        for (unsigned offset = 0; offset < 16; ++offset) {
+            // The sanitizer redzone starts at the very next byte.
+            uint8_t *allocation = malloc(offset + n);
+            assert(allocation);
+            uint8_t *code = allocation + offset;
+            memcpy(code, block.original, n);
+            assert(rs_same(&block, code));
+            for (unsigned i = 0; i < n; ++i) {
+                code[i] ^= 1u << (i & 7);
+                assert(!rs_same(&block, code));
+                code[i] = block.original[i];
+                ++checked;
+            }
+            free(allocation);
+        }
+    }
+    printf("Code identity: %u single-byte changes, all lengths and alignments OK\n", checked);
+}
+
 static void collisions(void)
 {
     // A one-op collision should not copy 23 stale operations. Check both
@@ -1403,6 +1431,7 @@ static void bios_hooks(void)
 
 int main(int argc, char **argv)
 {
+    identity();
     collisions();
     unsigned count = 40000;
     bool hv = false;
