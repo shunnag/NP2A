@@ -1,6 +1,6 @@
 # RSの検証を再現する
 
-[操作](README.md) · [CPU](core.md) · [複数CPU](smp.md) · [Appleシリコン](host.md) · [描画の調査](timing.md) · [性能](results.md) · [移植](port.md)
+[操作](README.md) · [ビルド15の結果](build15.md) · [CPU](core.md) · [複数CPU](smp.md) · [Appleシリコン](host.md) · [描画の調査](timing.md) · [性能](results.md) · [移植](port.md)
 
 ## 外部ディスクを使わずに確認する
 

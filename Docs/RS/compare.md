@@ -58,12 +58,14 @@ Scripts/benchmark-rs-suite --output out/measurement-full \
 [集計ツール](../../Scripts/report-rs)は、入力の一覧とSHA-256、ログから読み直した試行値と中央値を照合し、単独で開けるHTMLを作ります。外部への通信はありません。出力先には新しいファイルを指定します。
 
 ```sh
+mkdir -p out
+Scripts/report-rs --release Docs/RS/measurements/release15.txt --output out/RS-15.html
 Scripts/report-rs out/measurement --output out/check.html
 Scripts/report-rs out/measurement-full --app out/rs-app.tsv \
   --release out/rs-release.txt --output out/NP2A-RS.html
 ```
 
-`--app` は下記のアプリ再生試験、`--release` は[公開版との比較](tests.md#公開版と直接比較する)を追加するときだけ指定します。後者は `Scripts/test-rs-release --repeat 5 --show-samples > out/rs-release.txt` の出力です。どちらも一括計測とは別の記録です。比較表の末尾に2ファイルのSHA-256を表示します。比較する2つの方式を選び、行を開くと測定値をすべて確認できます。棒の長さは行単位で正規化します。時間が増えた項目だけを表示することもできます。
+最初の `Scripts/report-rs` は[ビルド15の記録](build15.md)だけを表示します。`--release` に `Scripts/test-rs-release --repeat 8 --show-samples > out/rs-release.txt` で作った自分の記録を指定することもできます。2つ目は一括計測の例です。3つ目は一括計測に `--app` でアプリ再生試験、`--release` で[公開版との比較](tests.md#公開版と直接比較する)を追加します。`--app` も単独で指定できます。公開版とアプリの版はそれぞれのログから読み取り、比較表の末尾に各ファイルのSHA-256を表示します。比較する2つの方式を選び、行を開くと測定値をすべて確認できます。棒の長さは行単位で正規化します。時間が増えた項目だけを表示することもできます。
 
 ## 1 CPUで何を計るか
 

@@ -6,7 +6,7 @@
 
 **Appleシリコンで、最大8 CPUのPC-9821を動かす実験版です。** [NP2A](https://github.com/shunnag/NP2A/tree/main)のPC-9821用に、独自のx86コア「RS」とArm64 JITを開発しています。PC-9801は従来のV30／80286コアで動きます。
 
-[NP2A 0.86.104.260905.15](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.15) をベースにしています。標準版と別のアプリとしてビルドでき、設定とステートも分かれます。
+[NP2A 0.86.104.260905.15](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.15) をベースにしています。標準版と別のアプリとしてビルドでき、設定とステートも分かれます。[ビルド15での検証結果](Docs/RS/build15.md)
 
 ## PC-9800版のWindowsを動かす
 
@@ -37,9 +37,11 @@ Windows 2000 Professional 日本語版で、[このエディションの上限](
 
 ## Macで試す
 
-Appleシリコン、macOS 27.3以降、Xcode 27.3、Python 3.9以降が必要です。`NP2A-RS` ブランチのルートで実行します。
+Appleシリコン、macOS 27.3以降、Xcode 27.3、Python 3.9以降が必要です。初めて取得するときは次の手順を使います。すでに `NP2A-RS` ブランチにいる場合は3行目から実行します。
 
 ```sh
+git clone --branch NP2A-RS https://github.com/shunnag/NP2A.git NP2A-RS
+cd NP2A-RS
 git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit
 Scripts/build-mac --test
 Scripts/test-rs-lab --build-only --write-disk out/CPU-Lab.hdm

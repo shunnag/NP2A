@@ -2,7 +2,7 @@
 
 [NP2A](../English.md) · [All documentation](../README.md) · [日本語](../ja/guide.md)
 
-Start by [installing the official app](../English.md#install) or [building with fmgen](fmgen.md). **Help → NP2A Help** (⇧⌘/) covers the basics offline.
+On this branch, [build NP2A-RS](../English.md#try-it-on-a-mac). For the mainline app, see [installation](https://github.com/shunnag/NP2A/blob/v0.86.104.260905.15/Docs/English.md#install) or [building with fmgen](fmgen.md). **Help → NP2A Help** (⇧⌘/) covers the basics offline.
 
 ## Boot from a disk
 

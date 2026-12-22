@@ -4,7 +4,7 @@
 
 **An experimental PC-9821 for Apple silicon, with one, two, four or eight processors.** RS implements an x86 execution engine and an Arm64 JIT. It shares the [NP2kai](https://github.com/AZO234/NP2kai) machine, peripherals, architectural state and selected instruction services. The PC-9801 keeps its V30 and 80286 cores.
 
-This branch builds on [NP2A 0.86.104.260905.15](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.15). The experimental app keeps its own preferences and save states.
+This branch builds on [NP2A 0.86.104.260905.15](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.15). The experimental app keeps its own preferences and save states. [Build 15 verification (Japanese)](RS/build15.md)
 
 ## Windows on the PC-9821
 
@@ -37,9 +37,11 @@ Run `Scripts/report-rs-fpu RS-FPU.html` from the repository root to generate an 
 
 ## Try it on a Mac
 
-From a local `NP2A-RS` checkout, use macOS 27.3 or later on Apple silicon, Xcode 27.3 and Python 3.9 or later.
+Use macOS 27.3 or later on Apple silicon, Xcode 27.3 and Python 3.9 or later. Skip the first two commands if you are already at the root of an `NP2A-RS` checkout.
 
 ```sh
+git clone --branch NP2A-RS https://github.com/shunnag/NP2A.git NP2A-RS
+cd NP2A-RS
 git submodule update --init Vendor/NP2kai Vendor/ymfm-fix Vendor/NeiroKit
 Scripts/build-mac --test
 Scripts/test-rs-lab --build-only --write-disk out/CPU-Lab.hdm
