@@ -2,6 +2,27 @@
 
 [配布ページ](https://simk98.github.io/np21w/download.html#np21w-main)の ver0.86 rev108β7 本体に含まれる `np21w-src-rev108-scanlines-v2.zip` 用です。NP2Aのビルドでは使用しません。上流への送付は行っていません。
 
+## Windows向けに4ファイルをコンパイルする
+
+3つのパッチは独立しています。一緒に使う場合の確認には、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。
+
+```sh
+python3 Patches/NP21W/test-win-objects.py \
+  /path/to/np21w-src-rev108-scanlines-v2.zip \
+  --bin /path/to/llvm-mingw/bin
+```
+
+M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcxproj` のReleaseの定義とヘッダ検索順を使用しました。Clang用にCP932をUTF-8に変換し、Cでは空の引数リストを引数なしとして扱うC23、`tchar.h`、元のMSVC側と同じ `sigjmp_buf` の別名を指定しました。Cirrusと共有ドライブに元からあるポインタ型の不一致は警告として両方で比較しました。別のソース版に差し替えた場合は照合を中止します。
+
+| ファイル | Win32の警告数 | x64の警告数 | 外部関数名の数（各対象） |
+| --- | ---: | ---: | ---: |
+| `statsave.c` | 6 → 6 | 7 → 7 | 6 |
+| `generic/hostdrvnt.c` | 11 → 11 | 12 → 12 | 11 |
+| `wab/cirrus_vga.c` | 17 → 17 | 18 → 18 | 113 |
+| `wab/npdisp2k/npdisp_w2k_blt.cpp` | 0 → 0 | 1 → 1 | 9 |
+
+8組すべてでCOFFの対象CPU、命令を含むセクションの変化、外部関数名の一致、警告内容の追加がないことを確認しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+
 ## 保存中のホストアドレスをなくす
 
 Windows 2000の同じ処理を複数回再生したところ、CirrusとPCIの保存内容にプロセスごとの差がありました。[差分](rev108b7-device-state.patch)は次の2点を変更します。

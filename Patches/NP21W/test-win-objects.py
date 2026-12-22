@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Cross-compile the four complete NP21/W files before and after all three patches.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from collections import Counter
+import hashlib
+from pathlib import Path
+import re
+import struct
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+ARCHIVE = "c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482"
+PROJECT = "win9x/np21vs2019.vcxproj"
+SOURCES = ("statsave.c", "generic/hostdrvnt.c", "wab/cirrus_vga.c", "wab/npdisp2k/npdisp_w2k_blt.cpp")
+PATCHES = ("rev108b7-device-state.patch", "rev108b7-hostdrvnt.patch", "rev108b7-npdisp-row.patch")
+TARGETS = {"Win32": ("i686", 0x14c), "x64": ("x86_64", 0x8664)}
+
+
+def stage(archive, root, patched):
+    # Only read sources from the reviewed archive. Do not run its build
+    # events, scripts or tools. Apply the diffs to the original bytes.
+    with zipfile.ZipFile(archive) as z:
+        for entry in z.infolist():
+            rel = entry.filename.partition("/")[2]
+            if Path(rel).suffix.lower() not in {".h", ".hxx", ".hpp", ".cpp", ".c", ".inc",
+                                                 ".tbl", ".vcxproj", ".inl", ".def", ".tcc"}:
+                continue
+            target = root / rel
+            if not target.resolve().is_relative_to(root):
+                raise SystemExit("Unexpected path in source archive")
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.write_bytes(z.read(entry))
+    if patched:
+        subprocess.run(["git", "apply", "--whitespace=nowarn", *(HERE / p for p in PATCHES)],
+                       cwd=root, check=True)
+    # Clang reads source in UTF-8. Convert both trees identically.
+    for file in root.rglob("*"):
+        if file.is_file():
+            data = file.read_bytes()
+            try:
+                data.decode("utf-8")
+            except UnicodeDecodeError:
+                try:
+                    converted = data.decode("cp932")
+                except UnicodeDecodeError:
+                    continue  # Binary tables.
+                file.write_bytes(converted.encode("utf-8"))
+
+
+def flags(project, platform):
+    selected, = (group for group in project.findall("./{*}ItemDefinitionGroup")
+                 if f"'Release|{platform}'" in group.get("Condition", ""))
+    compiler = selected.find("{*}ClCompile")
+    defs = compiler.findtext("{*}PreprocessorDefinitions").split(";")
+    paths = compiler.findtext("{*}AdditionalIncludeDirectories").replace("\\", "/").split(";")
+    if not {"SUPPORT_WAB", "SUPPORT_CL_GD5430", "SUPPORT_NPDISP_W2K", "SUPPORT_PCI",
+            "SUPPORT_HOSTDRVNT"}.issubset(defs):
+        raise SystemExit("Check the NP21/W Release configuration")
+    return ["-O2", "-DUNICODE", "-D_UNICODE", "-fms-extensions",
+            *("-D" + x for x in defs if x and not x.startswith("%")),
+            *("-I" + x for x in paths if x)]
+
+
+def code(path, machine):
+    """Check that a patch actually changed compiled instructions, not just
+    the COFF timestamp or a symbol offset. Includes separate COMDAT sections.
+    """
+    raw = path.read_bytes()
+    target, count = struct.unpack_from("<HH", raw)
+    if target != machine or struct.unpack_from("<H", raw, 16)[0] != 0:
+        raise SystemExit("Unexpected COFF object header")
+    sections = []
+    for i in range(count):
+        offset = 20 + i * 40
+        if struct.unpack_from("<I", raw, offset + 36)[0] & 0x20:
+            size, start = struct.unpack_from("<II", raw, offset + 16)
+            if start + size > len(raw):
+                raise SystemExit("Truncated code section")
+            if size:
+                sections.append(raw[start:start + size])
+    if not sections:
+        raise SystemExit("No code in object")
+    return sections
+
+
+def build(root, tools, platform, source, params):
+    arch, machine = TARGETS[platform]
+    cxx = source.endswith(".cpp")
+    cc = tools / (arch + "-w64-mingw32-clang" + ("++" if cxx else ""))
+    # Empty TLB argument lists mean (void) in C23. Restore the jump buffer
+    # alias of win9x/compiler.h and include the Windows TCHAR declarations.
+    # Keep existing incompatible pointer diagnostics visible to the comparison.
+    compat = [] if cxx else ["-std=c23", "-Dsigjmp_buf=jmp_buf", "-include", "tchar.h",
+                             "-Wno-error=incompatible-pointer-types",
+                             "-Wno-error=incompatible-function-pointer-types"]
+    obj = root / (arch + "-" + Path(source).name + ".obj")
+    proc = subprocess.run([cc, *params, *compat, "-c", "../" + source, "-o", obj],
+                          cwd=root / "win9x", stderr=subprocess.PIPE, text=True)
+    if proc.returncode:
+        raise SystemExit(proc.stderr)
+    warnings = Counter(re.findall(r"warning: (.+)", proc.stderr))
+    nm = subprocess.check_output([tools / "llvm-nm", "-g", "--defined-only", obj], text=True)
+    functions = set(re.findall(r"^\S+\s+T\s+(\S+)$", nm, re.M))
+    if not functions:
+        raise SystemExit(f"{source}: no external functions found")
+    return code(obj, machine), functions, warnings
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--bin", type=Path, required=True, help="LLVM-MinGW bin directory")
+    args = parser.parse_args()
+    if hashlib.sha256(args.archive.read_bytes()).hexdigest() != ARCHIVE:
+        parser.error("Review the source archive before using another revision")
+    with tempfile.TemporaryDirectory(prefix="np21w-coff-") as tmp:
+        base, patched = (Path(tmp).resolve() / name for name in ("original", "proposed"))
+        stage(args.archive, base, False)
+        stage(args.archive, patched, True)
+        project = ET.parse(base / PROJECT)
+        units = {item.get("Include", "").replace("\\", "/") for item in project.findall(".//{*}ClCompile")}
+        for platform in TARGETS:
+            params = flags(project, platform)
+            for source in SOURCES:
+                if "../" + source not in units:
+                    raise SystemExit(f"{source} not in the Visual Studio project")
+                a, names, old = build(base, args.bin.resolve(), platform, source, params)
+                b, current, new = build(patched, args.bin.resolve(), platform, source, params)
+                if a == b or current != names or new - old:
+                    raise SystemExit(f"{platform} {source} unchanged={a == b} "
+                                     f"symbols={names ^ current} added warnings={new - old}")
+                print(f"{platform:5} {source}: changed code, {len(names)} external functions, "
+                      f"{sum(old.values())} -> {sum(new.values())} warnings, none added", flush=True)
+
+
+if __name__ == "__main__":
+    main()
