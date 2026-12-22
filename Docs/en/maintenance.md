@@ -80,7 +80,7 @@ Version [0.19.0](https://github.com/shunnag/NeiroKit/tree/c6a7dc4fa771f841ef0d32
 
 The update to [NeiroKit 0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0) includes changes to voice rendering on Apple silicon, XG and XGlite electronic drums, and GS Gate Reverb.
 
-[0.33.0](https://github.com/shunnag/NeiroKit/releases/tag/0.33.0) includes faster voice replacement for dense chords and key scaling for level and brightness on XG VL voices. NP2A continues to send the MIDI byte stream from the guest. Changing VL key scaling from its defaults adds four bytes of settings to the snapshot. `vlKeyScalingAcrossBankAndState` edits these parameters, switches SoundFonts and reloads a state on each machine.
+[0.34.0](https://github.com/shunnag/NeiroKit/releases/tag/0.34.0) includes faster voice replacement for dense chords and key scaling for level and brightness on XG VL voices. NP2A sends the guest’s MIDI byte stream directly and leaves the live performance option `refreshesInputDuringRender` unused. Changing VL key scaling from its defaults adds four bytes of settings to the snapshot. `vlKeyScalingAcrossBankAndState` edits these parameters, switches SoundFonts and reloads a state on each machine.
 
 Use these commands with the same directory to save a held note with a generated test SoundFont before an update and load it afterwards.
 
@@ -147,7 +147,7 @@ Both GitHub Actions workflows run manually via `workflow_dispatch` and need a ma
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export NP2A_NOTARY_PROFILE="your-notary-profile"
-Scripts/release-mac --notarize
+Scripts/check-dependencies && Scripts/release-mac --notarize
 version=$(Scripts/app-version --check)
 Scripts/check-appcast "out/releases/$version/appcast.xml"
 (cd "out/releases/$version" && shasum -a 256 -c SHA256SUMS)

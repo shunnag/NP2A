@@ -80,7 +80,7 @@ Scripts/check-dependencies
 
 NeiroKit [0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0)への更新では、Appleシリコンでの発音処理、XG・XGliteの電子ドラム、GSのGate Reverbが変わりました。
 
-[0.33.0](https://github.com/shunnag/NeiroKit/releases/tag/0.33.0)への更新には、同時発音数の上限に達した後の和音処理と、XGのVL音色で鍵域に合わせて音量や明るさを変える制御が含まれます。アプリ用の新しい入力APIは使わず、従来どおりゲストのMIDIバイト列を渡します。VLのキースケーリングを初期値から変更するとスナップショットに4バイトの設定が加わります。`vlKeyScalingAcrossBankAndState` はこの設定を変更してからSoundFontを切り替え、保存したステートを両機種で読み直します。
+[0.34.0](https://github.com/shunnag/NeiroKit/releases/tag/0.34.0)への更新には、同時発音数の上限に達した後の和音処理と、XGのVL音色で鍵域に合わせて音量や明るさを変える制御が含まれます。NP2AはゲストのMIDIバイト列を直接渡すため、ライブ演奏用の `refreshesInputDuringRender` は使いません。VLのキースケーリングを初期値から変更するとスナップショットに4バイトの設定が加わります。`vlKeyScalingAcrossBankAndState` はこの設定を変更してからSoundFontを切り替え、保存したステートを両機種で読み直します。
 
 次のコマンドでテスト用のSoundFontと演奏中のステートを作れます。更新前に保存し、同じフォルダを指定して更新後に読み込みます。
 
@@ -147,7 +147,7 @@ GitHub Actionsはどちらも手動実行（`workflow_dispatch`）で、対応�
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export NP2A_NOTARY_PROFILE="your-notary-profile"
-Scripts/release-mac --notarize
+Scripts/check-dependencies && Scripts/release-mac --notarize
 version=$(Scripts/app-version --check)
 Scripts/check-appcast "out/releases/$version/appcast.xml"
 (cd "out/releases/$version" && shasum -a 256 -c SHA256SUMS)
