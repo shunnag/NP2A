@@ -19,7 +19,7 @@ public struct RSWindows2000Launch: Sendable {
             if Bundle.main.preferredLocalizations.first == "ja" {
                 return switch self {
                 case .syntax(let option): "引数が正しくないか重複しています（\(option)）。--help で使い方を確認してください。"
-                case .absolutePath: "ディスクは \"$HOME/Windows 2000.hdi\" のように絶対パスで指定してください。"
+                case .absolutePath: "HDIまたはNHDは \"$HOME/Windows 2000.hdi\" のように絶対パスで指定してください。"
                 case .unsupported: "このビルドには指定された機器が含まれていません。"
                 case .access: "ディスクを読み書きできません。アクセス権を確認するか、--check を外してファイルを選んでください。"
                 case .missing: "ディスクが見つかりません。ファイルの場所を確認してください。"
@@ -31,7 +31,7 @@ public struct RSWindows2000Launch: Sendable {
             }
             return switch self {
             case .syntax(let option): "Invalid or repeated argument \(option). See --help."
-            case .absolutePath: "Use an absolute HDI path, for example \"$HOME/Windows 2000.hdi\". See --help."
+            case .absolutePath: "Use an absolute path to an HDI or NHD disk, for example \"$HOME/Windows 2000.hdi\". See --help."
             case .unsupported: "This build does not include the requested RS hardware."
             case .access: "Cannot open the disk for reading and writing. Check permissions or launch without --check to select it."
             case .missing: "The disk was not found. Check the file path."

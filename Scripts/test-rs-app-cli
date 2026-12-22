@@ -42,6 +42,10 @@ def check(app):
         message = run(os.EX_USAGE, *prefix, "--windows-2000", "/test.hdi", "--audio", "88")
         if error_text not in message or "--audio" not in message:
             raise SystemExit(f"Missing {language} diagnostic for --audio")
+        for ext in ("hdi", "nhd"):
+            message = run(os.EX_USAGE, *prefix, "--windows-2000", "guest." + ext, "--check")
+            if not all(word in message for word in ("HDI", "NHD", "絶対パス" if language == "ja" else "absolute")):
+                raise SystemExit(f"Missing {language} diagnostic for a relative {ext} path")
     run(os.EX_USAGE, "--check")
     run(os.EX_USAGE, "/guest.hdi")
     run(os.EX_USAGE, "-windows-2000", "/guest.nhd")
