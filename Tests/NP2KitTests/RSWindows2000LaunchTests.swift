@@ -21,6 +21,42 @@ extension BootTests {
             return data
         }
 
+        private func nhd(header: UInt32 = 512, cylinders: UInt32 = 2, heads: UInt16 = 2,
+                         sectors: UInt16 = 8, bytes: UInt16 = 512) -> Data {
+            var data = Data("T98HDDIMAGE.R0\0".utf8)
+            data.count = 0x110
+            data.append([header, cylinders].map(\.littleEndian).withUnsafeBytes { Data($0) })
+            data.append([heads, sectors, bytes].map(\.littleEndian).withUnsafeBytes { Data($0) })
+            data.count = 512 + 16384
+            return data
+        }
+
+        @Test func nhdGeometryAndSignature() throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let disk = base.appending(path: "試験 2.NhD")
+            var wrongSignature = nhd()
+            wrongSignature[14] = 1
+            for bytes in [hdi(), wrongSignature, Data(nhd().prefix(511)), Data(nhd().dropLast()),
+                          nhd(header: 511), nhd(header: 513), nhd(cylinders: 0), nhd(cylinders: 65536),
+                          nhd(heads: 0), nhd(heads: 256), nhd(sectors: 0), nhd(sectors: 256),
+                          nhd(bytes: 128), nhd(bytes: 1024), nhd(header: .max, cylinders: .max,
+                                                            heads: .max, sectors: .max, bytes: .max)] {
+                try bytes.write(to: disk)
+                #expect(throws: Launch.Failure.invalidDisk) { try RSBootDiskLock(disk) }
+                #expect(try Data(contentsOf: disk) == bytes)
+            }
+            var extended = nhd(header: 4096)
+            extended.count += 4096 - 512
+            for bytes in [nhd(), extended, nhd(sectors: 16, bytes: 256), nhd(sectors: 4, bytes: 1024)] {
+                try bytes.write(to: disk)
+                let lock = try RSBootDiskLock(disk)
+                #expect(throws: Launch.Failure.busy) { try RSBootDiskLock(disk) }
+                try lock.verifyIdentity()
+                #expect(try Data(contentsOf: disk) == bytes)
+            }
+        }
+
         @Test func ordinaryLaunchAndErrors() throws {
             guard case .app = try Launch.parse([]),
                   case .app = try Launch.parse(["-psn_0_12345"]),
@@ -36,6 +72,7 @@ extension BootTests {
             let ok = ["--windows-2000", "/guest.hdi"]
             for bad in [["--check"], ["--typo"], ["guest.hdi"], ["-windows-2000", "/guest.hdi"],
                         ["--windows-2000"], ["--windows-2000", ""],
+                        ["guest.nhd"], ["-windows-2000", "/guest.NHD"], ["--windows-2000", "test.nhd"],
                         ["--windows-2000", "--check"], ["--windows-2000", "/image.iso"],
                         ["--windows-2000", "guest.hdi"], ["--windows-2000", "~/guest.hdi"],
                         ["--windows-2000", "disk\0.hdi"], ok + ok, ok + ["--check", "--check"],
@@ -81,30 +118,30 @@ extension BootTests {
             defer { try? fm.removeItem(at: base) }
             let disk = base.appending(path: "試験 1.hdi")
             let alias = base.appending(path: "alias.hdi")
-            #expect(throws: Launch.Failure.missing) { try RSHDILock(disk) }
+            #expect(throws: Launch.Failure.missing) { try RSBootDiskLock(disk) }
             try fm.createDirectory(at: alias, withIntermediateDirectories: false)
-            #expect(throws: Launch.Failure.invalidHDI) { try RSHDILock(alias) }
+            #expect(throws: Launch.Failure.invalidDisk) { try RSBootDiskLock(alias) }
             try fm.removeItem(at: alias)
             for bytes in [Data(), Data(hdi().dropLast()), hdi([0,0,31,0,512,1,1,1]),
                           hdi([0,0,4096,0,128,2,2,1]), hdi([0,0,4096,0,512,0,1,1]),
                           hdi([0,0,4096,0,512,8,0,2]), hdi([0,0,4096,0,512,8,2,0]),
                           hdi([0,0,.max,1,.max,.max,.max,.max])] {
                 try bytes.write(to: disk)
-                #expect(throws: Launch.Failure.invalidHDI) { try RSHDILock(disk) }
+                #expect(throws: Launch.Failure.invalidDisk) { try RSBootDiskLock(disk) }
                 #expect(try Data(contentsOf: disk) == bytes)
             }
             try hdi().write(to: disk)
             try fm.linkItem(at: disk, to: alias)
             do {
-                let lock = try RSHDILock(disk)
-                #expect(throws: Launch.Failure.busy) { try RSHDILock(alias) }
+                let lock = try RSBootDiskLock(disk)
+                #expect(throws: Launch.Failure.busy) { try RSBootDiskLock(alias) }
                 try lock.verifyIdentity()
                 try hdi().write(to: disk, options: .atomic)
                 #expect(throws: Launch.Failure.changed) { try lock.verifyIdentity() }
             }
-            try RSHDILock(alias).verifyIdentity()
+            try RSBootDiskLock(alias).verifyIdentity()
             #expect(try Data(contentsOf: alias) == hdi())
-            let lock = try RSHDILock(disk)
+            let lock = try RSBootDiskLock(disk)
             try hdi().dropLast().write(to: disk)
             #expect(throws: Launch.Failure.changed) { try lock.verifyIdentity() }
         }
@@ -114,19 +151,24 @@ extension BootTests {
             guard catalog.hasFeature(.rs) else { return }
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
-            let image = base.appending(path: "テスト HDI.hdi")
-            try hdi().write(to: image)
             let ini = base.appending(path: "np2a.ini")
             let previous = Data("[NP2A]\nrs_cpus=8\nHDD1FILE=untouched.hdi\n".utf8)
             try previous.write(to: ini)
             var choices = [[], ["--display", "npdisp", "--audio", "wss", "--pci"], ["--display", "off", "--audio", "off"]]
             if catalog.hasFeature(.soundBlaster16) { choices.append(["--audio", "sb16"]) }
-            for choice in choices {
+            let cases = Launch.DiskFormat.allCases.flatMap { format in choices.map { (format, $0) } }
+            for (index, entry) in cases.enumerated() {
+                let (format, choice) = entry
+                let image = base.appending(path: "テスト \(index).\(format.rawValue.uppercased())")
+                try EmulatorCore.createHardDisk(at: image, format: format == .hdi ? .hdi : .nhd, sizeMB: 5)
+                let original = try Data(contentsOf: image)
                 let plan = try launch(["--windows-2000", image.path] + choice)
+                #expect(plan.format == format)
+                #expect(plan.summary.contains("IDE0=\(format.rawValue.uppercased())"))
                 var configuration = plan.configuration
                 configuration.baseDirectory = base
                 configuration.romDirectory = base
-                let disk = try RSHDILock(plan.image)
+                let disk = try RSBootDiskLock(plan.image)
                 let session = EmulatorSession()
                 try await session.start(configuration: configuration, kind: .pc9821, audio: nil, paused: true)
                 do {
@@ -144,7 +186,7 @@ extension BootTests {
                 }
                 await session.stop()
                 #expect(try Data(contentsOf: ini) == previous)
-                #expect(try Data(contentsOf: image) == hdi())
+                #expect(try Data(contentsOf: image) == original)
             }
         }
     }

@@ -10,7 +10,7 @@
 
 ## PC-9800版のWindowsを動かす
 
-すでに2 CPU用のWindows 2000が入ったHDIは、[コマンドラインから起動](Docs/RS/windows2000-desktop.md#コマンドラインから起動する)できます。普段の設定と接続ディスクは切り替えずに使えます。
+すでに2 CPU用のWindows 2000が入ったHDIやNHDは、[コマンドラインから起動](Docs/RS/windows2000-desktop.md#コマンドラインから起動する)できます。普段の設定と接続ディスクは切り替えずに使えます。
 
 **[Windows 2000を2 CPUで使う](Docs/RS/windows2000-desktop.md)**　「設定 → マシン」で2 CPU用の構成を確認できます。NP21/Wのドライバを使うと、1024×768の32ビット表示、シームレスマウス、86音源、データ用SCSI、Macとのファイルや文字の受け渡しができます。[速度と待機時の測定](Docs/RS/windows2000-performance.md)
 

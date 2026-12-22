@@ -13,19 +13,19 @@ public struct RSWindows2000Launch: Sendable {
     }
 
     public enum Failure: LocalizedError, Equatable {
-        case syntax(String), absolutePath, unsupported, access, missing, invalidHDI, busy, changed, configuration
+        case syntax(String), absolutePath, unsupported, access, missing, invalidDisk, busy, changed, configuration
 
         public var errorDescription: String? {
             if Bundle.main.preferredLocalizations.first == "ja" {
                 return switch self {
                 case .syntax(let option): "引数が正しくないか重複しています（\(option)）。--help で使い方を確認してください。"
-                case .absolutePath: "HDIは \"$HOME/Windows 2000.hdi\" のように絶対パスで指定してください。"
+                case .absolutePath: "ディスクは \"$HOME/Windows 2000.hdi\" のように絶対パスで指定してください。"
                 case .unsupported: "このビルドには指定された機器が含まれていません。"
-                case .access: "HDIを読み書きできません。アクセス権を確認するか、--check を外してファイルを選んでください。"
-                case .missing: "HDIが見つかりません。ファイルの場所を確認してください。"
-                case .invalidHDI: "有効なHDIではありません。拡張子、ヘッダ、ディスク容量を確認してください。"
-                case .busy: "HDIが使用中かロックできません。別のウインドウで使用中の場合は先にWindowsをシャットダウンして閉じてください。"
-                case .changed: "起動準備中にHDIが変わりました。ファイルの場所を確認してからやり直してください。"
+                case .access: "ディスクを読み書きできません。アクセス権を確認するか、--check を外してファイルを選んでください。"
+                case .missing: "ディスクが見つかりません。ファイルの場所を確認してください。"
+                case .invalidDisk: "有効なHDIまたはNHDを指定してください。拡張子、ヘッダ、ディスク容量を確認してください。"
+                case .busy: "ディスクが使用中かロックできません。別のウインドウで使用中の場合は先にWindowsをシャットダウンして閉じてください。"
+                case .changed: "起動準備中にディスクが変わりました。ファイルの場所を確認してからやり直してください。"
                 case .configuration: "PC-9821の機器構成かIDEディスクを確認できなかったため、起動を中止しました。"
                 }
             }
@@ -33,11 +33,11 @@ public struct RSWindows2000Launch: Sendable {
             case .syntax(let option): "Invalid or repeated argument \(option). See --help."
             case .absolutePath: "Use an absolute HDI path, for example \"$HOME/Windows 2000.hdi\". See --help."
             case .unsupported: "This build does not include the requested RS hardware."
-            case .access: "Cannot open the HDI for reading and writing. Check permissions or launch without --check to select it."
-            case .missing: "The HDI was not found. Check the file path."
-            case .invalidHDI: "Expected a regular .hdi file with a complete ANEX86 header and disk data."
-            case .busy: "This HDI is already in use or cannot be locked. Shut down the other machine first."
-            case .changed: "The HDI changed while preparing the machine. Check the path and try again."
+            case .access: "Cannot open the disk for reading and writing. Check permissions or launch without --check to select it."
+            case .missing: "The disk was not found. Check the file path."
+            case .invalidDisk: "Expected a regular .hdi or .nhd file with a complete header and disk data."
+            case .busy: "This disk is already in use or cannot be locked. Shut down the other machine first."
+            case .changed: "The disk changed while preparing the machine. Check the path and try again."
             case .configuration: "The PC-9821 did not accept the requested hardware or IDE disk. Boot cancelled."
             }
         }
@@ -66,7 +66,44 @@ public struct RSWindows2000Launch: Sendable {
         }
     }
 
+    public enum DiskFormat: String, Sendable, CaseIterable {
+        case hdi, nhd
+
+        // NP2kai fdd/sxsihdd.c uses the geometry, not the 32-bit HDI
+        // byte count, which can wrap. Read just the fixed header of
+        // the selected format, including NHD's exact 15-byte signature.
+        fileprivate func accepts(fd: Int32, size: off_t) -> Bool {
+            let count = self == .nhd ? 512 : 32
+            guard size >= count else { return false }
+            var bytes = [UInt8](repeating: 0, count: count)
+            return bytes.withUnsafeMutableBytes { buffer in
+                guard pread(fd, buffer.baseAddress!, count, 0) == count else { return false }
+                func word(_ offset: Int) -> UInt64 {
+                    UInt64(UInt16(littleEndian: buffer.loadUnaligned(fromByteOffset: offset, as: UInt16.self)))
+                }
+                func dword(_ offset: Int) -> UInt64 {
+                    UInt64(UInt32(littleEndian: buffer.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+                }
+                let header, cylinders, heads, sectors, bytesPerSector: UInt64
+                switch self {
+                case .hdi:
+                    (header, cylinders, heads, sectors, bytesPerSector) =
+                        (dword(8), dword(28), dword(24), dword(20), dword(16))
+                case .nhd:
+                    guard buffer.starts(with: "T98HDDIMAGE.R0\0".utf8) else { return false }
+                    (header, cylinders, heads, sectors, bytesPerSector) =
+                        (dword(0x110), dword(0x114), word(0x118), word(0x11a), word(0x11c))
+                }
+                guard header >= count, [256, 512, 1024].contains(bytesPerSector),
+                      (1..<256).contains(sectors), (1..<256).contains(heads),
+                      (1..<65536).contains(cylinders) else { return false }
+                return header + cylinders * heads * sectors * bytesPerSector <= UInt64(size)
+            }
+        }
+    }
+
     public let image: URL
+    public let format: DiskFormat
     public let display: Display
     public let audio: Audio
     public let pci: Bool
@@ -81,7 +118,9 @@ public struct RSWindows2000Launch: Sendable {
             // A bare filename or misspelled switch must not resume a
             // different machine with its configured disks.
             if let first = arguments.first,
-               !first.hasPrefix("-") || arguments.contains(where: { $0.lowercased().hasSuffix(".hdi") }) {
+               !first.hasPrefix("-") || arguments.contains(where: { arg in
+                   DiskFormat.allCases.contains { arg.lowercased().hasSuffix("." + $0.rawValue) }
+               }) {
                 throw Failure.syntax("(--windows-2000 required)")
             }
             return .app
@@ -127,7 +166,7 @@ public struct RSWindows2000Launch: Sendable {
         // PWD can be inherited from a different directory by a script.
         guard file.hasPrefix("/") else { throw Failure.absolutePath }
         let image = URL(fileURLWithPath: file, isDirectory: false).standardizedFileURL
-        guard image.pathExtension.lowercased() == "hdi" else { throw Failure.invalidHDI }
+        guard let format = DiskFormat(rawValue: image.pathExtension.lowercased()) else { throw Failure.invalidDisk }
         let pci = flags.contains("--pci")
         var base = MachineSettings(kind: .pc9821)
         base[bool: "USE98PCI"] = pci
@@ -146,7 +185,7 @@ public struct RSWindows2000Launch: Sendable {
         if audio == .off { settings.soundBoardID = 0 }
         guard settings.rsWindowAccelerator == display.accelerator,
               audio != .sb16 || settings.soundBoardID == 0x41 else { throw Failure.unsupported }
-        return .windows2000(Self(image: image, display: display, audio: audio, pci: pci,
+        return .windows2000(Self(image: image, format: format, display: display, audio: audio, pci: pci,
                                  fastStart: flags.contains("--fast-start"), seamless: !flags.contains("--no-seamless"),
                                  checkOnly: flags.contains("--check"), settings: settings))
     }
@@ -176,7 +215,7 @@ public struct RSWindows2000Launch: Sendable {
     /// Core initial settings are deliberately best-effort for normal launches.
     /// For an explicit boot verify the actual machine before the first frame.
     @MainActor
-    public func attach(to session: EmulatorSession, holding disk: RSHDILock) async throws {
+    public func attach(to session: EmulatorSession, holding disk: RSBootDiskLock) async throws {
         guard !checkOnly, disk.image.path == image.path, session.kind == .pc9821,
               session.runState == .paused else { throw Failure.configuration }
         try disk.verifyIdentity()
@@ -196,7 +235,7 @@ public struct RSWindows2000Launch: Sendable {
     }
 
     public var summary: String {
-        "PC-9821 RS CPUs=2 APIC=on RAM=64MB IDE0=HDI PCI=\(pci ? "on" : "off") " +
+        "PC-9821 RS CPUs=2 APIC=on RAM=64MB IDE0=\(format.rawValue.uppercased()) PCI=\(pci ? "on" : "off") " +
         "display=\(display.rawValue) audio=\(audio.rawValue) seamless=\(seamless ? "on" : "off") " +
         "fast-start=\(fastStart ? "on" : "off")"
     }
@@ -204,44 +243,38 @@ public struct RSWindows2000Launch: Sendable {
 
 /// Hold the advisory lock for the entire CLI session, including resets.
 /// Other emulators and ordinary GUI sessions need not honour this lock.
-public final class RSHDILock {
+public final class RSBootDiskLock {
     private let fd: Int32
     private let size: off_t
     public let image: URL
 
     public init(_ image: URL) throws {
         typealias Failure = RSWindows2000Launch.Failure
-        guard image.isFileURL, image.pathExtension.lowercased() == "hdi" else { throw Failure.invalidHDI }
+        guard image.isFileURL,
+              let format = RSWindows2000Launch.DiskFormat(rawValue: image.pathExtension.lowercased()) else {
+            throw Failure.invalidDisk
+        }
         var pathInfo = stat()
         let found = image.withUnsafeFileSystemRepresentation { path in
             path.map { stat($0, &pathInfo) == 0 } ?? false
         }
-        if found && pathInfo.st_mode & S_IFMT != S_IFREG { throw Failure.invalidHDI }
+        if found && pathInfo.st_mode & S_IFMT != S_IFREG { throw Failure.invalidDisk }
         let handle = image.withUnsafeFileSystemRepresentation { path in
             path.map { open($0, O_RDWR | O_CLOEXEC | O_NONBLOCK) } ?? -1
         }
         guard handle >= 0 else {
             if errno == ENOENT || errno == ENOTDIR { throw Failure.missing }
-            if errno == EISDIR { throw Failure.invalidHDI }
+            if errno == EISDIR { throw Failure.invalidDisk }
             throw Failure.access
         }
         do {
             var info = stat()
-            guard fstat(handle, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw Failure.invalidHDI }
+            guard fstat(handle, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw Failure.invalidDisk }
             guard !found || (info.st_dev == pathInfo.st_dev && info.st_ino == pathInfo.st_ino) else {
                 throw Failure.changed
             }
             guard flock(handle, LOCK_EX | LOCK_NB) == 0 else { throw Failure.busy }
-            // NP2kai fdd/sxsihdd.c uses CHS, not the 32-bit HDI byte
-            // count (which can wrap on larger disks). Bound before multiplying.
-            var words = [UInt32](repeating: 0, count: 8)
-            guard words.withUnsafeMutableBytes({ pread(handle, $0.baseAddress!, $0.count, 0) }) == 32 else {
-                throw Failure.invalidHDI
-            }
-            let h = words.map { UInt64(UInt32(littleEndian: $0)) }
-            guard h[2] >= 32, [256, 512, 1024].contains(h[4]),
-                  (1..<256).contains(h[5]), (1..<256).contains(h[6]), (1..<65536).contains(h[7]),
-                  h[2] + h[4] * h[5] * h[6] * h[7] <= UInt64(info.st_size) else { throw Failure.invalidHDI }
+            guard format.accepts(fd: handle, size: info.st_size) else { throw Failure.invalidDisk }
             self.size = info.st_size
         } catch {
             close(handle)

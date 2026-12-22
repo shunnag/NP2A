@@ -180,7 +180,7 @@ final class AppModel {
     /// or written (no window size either).
     let isPreview: Bool
     let windowsLaunch: RSWindows2000Launch?
-    @ObservationIgnored private var launchDisk: RSHDILock?
+    @ObservationIgnored private var launchDisk: RSBootDiskLock?
     /// The machine type NP2A runs (AppPreferences.machineMode): the one the
     /// session, the settings, the drives and the state slots are of. It
     /// changes only through switchMachineType(to:).
@@ -318,7 +318,7 @@ final class AppModel {
     /// launch. A PC-9801 machine that does not start says so in an alert
     /// that offers the PC-9821 machine (the PC-9821 machine, as ever, shows
     /// the error in the window).
-    func start(holding disk: RSHDILock? = nil) async {
+    func start(holding disk: RSBootDiskLock? = nil) async {
         guard !session.isRunning, !isStartingAtLaunch else { return }
         guard (windowsLaunch == nil) == (disk == nil) else {
             startupError = RSWindows2000Launch.Failure.configuration.localizedDescription
