@@ -179,7 +179,8 @@ def main():
                 if label not in ("settings", "devices"):
                     require(not any(p.startswith("App/") for p in paths), label + " changed UI")
             device_patches = {"Patches/NP2kai/0108-device-state.patch", "Patches/NP2kai/0109-absolute-mouse.patch",
-                              "Patches/NP2kai/0110-cirrus-scanout.patch", "Patches/NP2kai/0111-disabled-cirrus.patch"}
+                              "Patches/NP2kai/0110-cirrus-scanout.patch", "Patches/NP2kai/0111-disabled-cirrus.patch",
+                              "Patches/NP2kai/0117-ide-init.patch"}
             if label in ("devices", "core", "settings"):
                 require(device_patches <= paths and "Scripts/test-core-devices" in paths, "Missing device changes")
             if label == "devices":

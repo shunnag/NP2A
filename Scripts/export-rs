@@ -37,7 +37,8 @@ CONTRACTS = {"Docs/port-contract.txt", "Docs/port-contract-i286.txt"}
 DEVICES = ("f030ee3630e1bcba8467e2d9bfcd2cadb9e711ba",  # saved device state
            "0b3a9dd8cca157f4dcbb42935ca7d01836d3f374",  # seamless mouse
            "b3ccb608eeb2c0e603dbc408290ef22972c3ba05",  # Cirrus
-           "47ec0160cd882ac8709795eab306b49cf0ae5fb6")  # disabled Cirrus and HMA
+           "47ec0160cd882ac8709795eab306b49cf0ae5fb6",  # disabled Cirrus and HMA
+           "31f6343fb1a2418ba7d5975ea94d5d413f79b8d2")  # IDE controller initialization
 
 
 def require(ok, reason):

@@ -17,7 +17,7 @@ RELEASE = X["BASE"]
 VERSION = X["VERSION"]
 
 
-def build(tmp):
+def build(tmp, fixed):
     # Both standalone and transfer tests must run against the pinned tree.
     for module in ("NP2kai", "NeiroKit", "ymfm-fix"):
         version = run(ROOT, "git", "rev-parse", f"{RELEASE}:Vendor/{module}")
@@ -27,16 +27,42 @@ def build(tmp):
     old = runpy.run_path(str(tree / "Scripts/benchmark-core"))
     require(run(tree, "Scripts/app-version", "--check").decode().strip() == VERSION,
             "Review the release version and pinned commit")
-    print(f"Building v{VERSION}", flush=True)
-    release = old["build"](tmp / "release", False, False)
+    # A real change in the IDE initialization status propagates into the
+    # guest's saved FLAGS. Compare like with like, never drop RAM bytes.
+    # One pair uses build 15's exact BIOS. The second exercises the actual
+    # branch against build 15 with only the one-line fix from NP21/W.
+    bios = "bios/sxsibios.c"
+    original = (tree / "Vendor/NP2kai" / bios).read_bytes()
+    declaration = b"  UINT type;\r\n  SXSIDEV sxsi;\r\n"
+    corrected = original.replace(declaration, declaration.replace(b"sxsi;", b"sxsi = NULL;"))
+    require(original.count(declaration) == 1 and
+            corrected == (ROOT / "Sources/NP2Core/patched" / bios).read_bytes(),
+            "Review the isolated IDE initialization fix")
+    marker = 'let patchedSources: Set<String> = [\n    "bios/bios1b.c",\n'
+    added = marker + '    "bios/sxsibios.c",\n'
+    target = tmp / "release"
+    print(f"Building v{VERSION} with {'0117' if fixed else 'original BIOS'}", flush=True)
+    if fixed:
+        manifest = old["prepare_project"](target, False)
+        require(manifest.count(marker) == 1 and added not in manifest, "Unexpected release manifest")
+        (target / "Sources/NP2Core/patched" / bios).write_bytes(corrected)
+        release = B["build_probe"](target, manifest.replace(marker, added), False, old["TEST"])
+    else:
+        release = old["build"](target, False, False)
     print("Building both RS branch configurations with the release driver", flush=True)
-    candidates = [B["build"](tmp / name, False, False, old["TEST"], rs=enabled)
-                  for name, enabled in (("legacy", False), ("rs", True))]
+    candidates = []
+    for name, enabled in (("legacy", False), ("rs", True)):
+        target = tmp / name
+        manifest = B["prepare_project"](target, False, rs=enabled)
+        require(manifest.count(added) == 1, "Unexpected branch manifest")
+        if not fixed:
+            manifest = manifest.replace(added, marker)
+        candidates.append(B["build_probe"](target, manifest, False, old["TEST"]))
     return old, release, candidates
 
 
-def check(tmp, options):
-    old, release, candidates = build(tmp)
+def check(tmp, options, fixed):
+    old, release, candidates = build(tmp, fixed)
     cases = list(old["NP2A_CASES"]) + ["score", "video-check"]
     systems = {}
     for key, names in [("freedos", ["freedos"]), ("elks", ["elks"]), ("freedos_hdi", ["hdd", "scsi"])]:
@@ -62,12 +88,15 @@ def check(tmp, options):
                     args.repeat = 0
                 old["compare_suite"]([release, candidate], folder, args)
                 comparisons += len(media or selected)
-    print(f"OK {comparisons} cases with the release driver, including both state directions")
+    print(f"OK {comparisons} cases with the release driver, both state directions, "
+          f"BIOS={'0117' if fixed else 'original'}", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all-cores", action="store_true", help="also compare the PC-9801 80286 and V30")
+    parser.add_argument("--bios", choices=("both", "original", "0117"), default="both",
+                        help="use matching IDE BIOS code on both sides (default: verify both pairs)")
     parser.add_argument("--freedos", type=Path, help="FreeDOS(98) 20220123 2HD")
     parser.add_argument("--freedos-hdi", type=Path, help="FreeDOS(98) 20220123 250 MB")
     parser.add_argument("--elks", type=Path, help="ELKS 0.9.2 fd1232-pc98")
@@ -83,8 +112,9 @@ def main():
         if name.startswith(("NP2A_RS_", "NP2A_TEST_")):
             del os.environ[name]
     os.environ.update(NP2A_FMGEN="0", NP2A_MIDI="1", NP2A_SB16="1")
-    with tempfile.TemporaryDirectory(prefix="np2a-rs-release-") as tmp:
-        check(Path(tmp).resolve(), options)
+    for bios in (("original", "0117") if options.bios == "both" else (options.bios,)):
+        with tempfile.TemporaryDirectory(prefix="np2a-rs-release-") as tmp:
+            check(Path(tmp).resolve(), options, bios == "0117")
 
 
 if __name__ == "__main__":
