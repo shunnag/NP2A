@@ -80,6 +80,82 @@ struct RSExecutionSection: View {
     }
 }
 
+/// Preview only. SettingsView commits a single edit and handles the normal
+/// pending-reset indicator. A mode switch cannot write another machine.
+struct RSWindows2000Sheet: View {
+    let editor: MachineSettingsEditor
+    @Environment(\.dismiss) private var dismiss
+    @State private var prepareIDE = false
+
+    var body: some View {
+        let profile = editor.isLoaded ? RSWindows2000(editor.settings) : nil
+        let next = profile?.configuration(prepareIDE: prepareIDE)
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Windows 2000", systemImage: "cpu")
+                .font(.title2.weight(.semibold))
+            if let profile, let next {
+                Text("Choose two CPUs before installing Windows. An existing installation needs the PC-9800 MPS multiprocessor HAL.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 9) {
+                    GridRow {
+                        Text("CPU type").foregroundStyle(.secondary)
+                        Text(verbatim: "2 × RS (IA-32)  ·  APIC  ·  SoftFloat")
+                    }
+                    GridRow {
+                        Text("CPU clock").foregroundStyle(.secondary)
+                        Text(verbatim: "2.4576 MHz × \(next.multiplier)  ·  \(next.cpuMHz.formatted(.number.precision(.fractionLength(2)))) MHz")
+                    }
+                    GridRow {
+                        Text("Memory").foregroundStyle(.secondary)
+                        Text(verbatim: "\(next.memoryMB) MB")
+                    }
+                    GridRow {
+                        Text("Compatibility model").foregroundStyle(.secondary)
+                        Text("PC-9801VX · Built-in BIOS · 16-bit I/O")
+                    }
+                    GridRow {
+                        Text(verbatim: "PCI").foregroundStyle(.secondary)
+                        Label {
+                            if next[bool: "USE98PCI"] { Text("On") } else { Text("Off") }
+                        } icon: {
+                            Image(systemName: "lock")
+                        }
+                        .help("Keep the PCI setting used during Windows installation.")
+                    }
+                }
+                .monospacedDigit()
+                Divider()
+                if profile.canPrepareIDE {
+                    Toggle("Prepare primary IDE for a hard disk and CD-ROM", isOn: $prepareIDE)
+                        .settingsHelp(Text("Enables IDE and automatic IDE BIOS selection. Fills only unused slots. No image is mounted or created."))
+                }
+                Text("Keep the PCI and display settings used during installation. Shut down Windows before resetting the PC-9821.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                if next == editor.settings {
+                    Label("Settings match", systemImage: "checkmark.circle")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Apply") {
+                    if let next, let profile, editor.isLoaded, editor.settings == profile.original {
+                        editor.settings = next
+                    }
+                    dismiss()
+                }
+                .disabled(next == nil || next == editor.settings)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// Number of processors fitted at reset and how many the guest actually started.
 struct RSProcessorsRow: View {
     let model: AppModel

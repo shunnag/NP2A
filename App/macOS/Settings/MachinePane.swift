@@ -14,6 +14,7 @@ struct MachinePane: View {
     let model: AppModel
     @Bindable var editor: MachineSettingsEditor
     @State private var calendarDate = Date()
+    @State private var showWindows2000 = false
 
     /// The machine type whose settings the pane shows.
     private var catalog: CoreCatalog { editor.catalog }
@@ -31,6 +32,9 @@ struct MachinePane: View {
                 .disabled(!editor.isLoaded)
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showWindows2000) {
+            RSWindows2000Sheet(editor: editor)
+        }
         .safeAreaBar(edge: .bottom) {
             SettingsPaneFooter(pane: .machine, model: model, editor: editor,
                                resetMessage: "Changes take effect when the machine is reset.",
@@ -71,6 +75,10 @@ struct MachinePane: View {
                 if catalog.has("rs_cpus") {
                     RSProcessorsRow(model: model, editor: editor,
                                     supportsMP: rsProfile && editor.settings.model != .epson)
+                    LabeledContent("Windows 2000") {
+                        Button("Review 2-CPU Setup…") { showWindows2000 = true }
+                            .settingsHelp(Text("Review the RS CPU, memory, BIOS and I/O settings before applying them."))
+                    }
                 }
                 Picker("Base clock", selection: $editor.settings.baseClock) {
                     Text("2.4576 MHz").tag(BaseClock.mhz2_5)
