@@ -4,6 +4,7 @@
 #include <stdio.h>
 extern uint8_t *rs_pixel_fixture(unsigned);
 extern int rs_pixel_changed(void);
+extern int rs_pixel_pair_test(uint32_t, uint32_t, uint32_t);
 
 #define PIXEL(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); return 0; } } while (0)
 __attribute__((visibility("default"))) int rs_pixel_check(void)
@@ -141,6 +142,7 @@ __attribute__((visibility("default"))) int rs_pixel_check(void)
         trials++;
     }
     CPU_STATSAVE = start;
+    PIXEL(rs_pixel_pair_test(ip, ram, vram));
     tlb_flush_page(vram);
     memp_write32(page, 0x64007);
     PIXEL(laddr2paddr(vram, CPU_PAGE_WRITE_DATA) == 0x64000);

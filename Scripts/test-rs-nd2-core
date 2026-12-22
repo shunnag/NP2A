@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     manifest = bench["prepare_project"](project, False, rs=True)
     with (project / "Sources/NP2Core/rs/engine.c").open("ab") as out:
         out.write(b"\n" + (tests / "pixels.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/mp.c").open("ab") as out:
+        out.write(b"\n" + (tests / "pair.inc").read_bytes())
     with (project / "Sources/NP2Core/patched/wab/cirrus_vga.c").open("ab") as out:
         out.write(b"\n" + (tests / "xe10.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/display.c").open("ab") as out:

@@ -23,6 +23,8 @@ void rs_mp_advance(void);
 bool rs_mp_idle_disjoint(unsigned peer, const uint8_t *store, unsigned width);
 uint32_t rs_mp_x87_span(uint32_t cost, uint32_t taken, uint32_t last,
                         const uint8_t *store, unsigned width);
+uint32_t rs_mp_pixel_copy(uint32_t from, uint32_t to, uint32_t last, uint32_t cost,
+                          uint32_t taken, uint32_t *value);
 bool rs_mp_enter(void);
 bool rs_mp_pic(void);
 void rs_mp_line(unsigned irq, bool raised);

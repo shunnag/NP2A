@@ -491,15 +491,17 @@ bool rs_mp_idle_disjoint(unsigned id, const uint8_t *store, unsigned width)
     return true;
 }
 
-// A single user-mode worker may borrow whole periods of an idle peer.
+// One worker may borrow whole periods of an idle peer. User-mode loops
+// enter at dispatch. Only the bounded RAM-to-VRAM copy can enter later.
 // The first dispatch is already budgeted. Both local timers and the
 // board constrain how much *additional* time is available.
-static int32_t pair_window(unsigned *room)
+static int32_t pair_window(unsigned *room, bool pixels)
 {
     unsigned id = rs_mp_id;
     if (rs_mp_count != 2 || !rs_apic_active || grouped || pair.limit < 2 * QUANTUM ||
-        CPU_REMCLOCK <= 0 || CPU_REMCLOCK != pair.initial || id != !!pair.bsp_period ||
-        rs_runtime.vm || !CPU_STAT_PM || !CPU_STAT_PAGING || !CPU_STAT_USER_MODE ||
+        CPU_REMCLOCK <= 0 || id != !!pair.bsp_period ||
+        (!pixels && (CPU_REMCLOCK != pair.initial || !CPU_STAT_USER_MODE)) ||
+        rs_runtime.vm || !CPU_STAT_PM || !CPU_STAT_PAGING ||
         CPU_STAT_VM86 || CPU_RESETREQ || CPU_TRAP || (CPU_EFLAG & (T_FLAG | RF_FLAG)) ||
         CPU_STATSAVE.cpu_stat.bp || CPU_STATSAVE.cpu_stat.bp_ev || g_nevent.waitevents ||
         rs_mp_pic() || pccore.multiple != pccore.maxmultiple ||
@@ -538,13 +540,37 @@ static void extend_pair(int32_t ticks, unsigned periods)
     CPU_BASECLOCK = extra + ticks;
 }
 
+// Only the AP can reach this kernel copy after a proven idle BSP slice.
+// Revalidate the peer's live registers, mappings and reads, then cap by
+// the current event queue as earlier AP instructions may have changed it.
+// The bounded copy has no I/O and only writes VRAM, disjoint from the
+// ordinary RAM allowed in the idle proof. Charge time only after success.
+uint32_t rs_mp_pixel_copy(uint32_t from, uint32_t to, uint32_t last, uint32_t cost,
+                          uint32_t taken, uint32_t *value)
+{
+    if (rs_mp_id != 1 || !pair.bsp_period || pair.extra_bsp ||
+        CPU_REMCLOCK > pair.initial || rs_runtime.mode != RS_AUTO ||
+        bus.cpu[1].state != RS_ONLINE || CPU_STAT_CPL || CPU_STAT_USER_MODE ||
+        !g_nevent.readyevents) return 0;
+    unsigned room;
+    int32_t ticks = pair_window(&room, true);
+    if (!ticks || (unsigned)ticks < cost) return 0;
+    int32_t next = g_nevent.item[g_nevent.level[0]].clock;
+    if (next <= ticks) return 0;
+    if ((unsigned)(next - ticks) < room) room = (unsigned)(next - ticks);
+    RSIdleSpan span = rs_idle_span(CPU_REMCLOCK, ticks, room, cost, taken, last);
+    if (!span.runs || !cpu_rs_pixels(from, to, span.runs * 4, value)) return 0;
+    extend_pair(ticks, span.periods);
+    return span.runs;
+}
+
 // The x87 caller must finish the reported iterations and charge their
 // full cost without returning to the decoder.
 uint32_t rs_mp_x87_span(uint32_t cost, uint32_t taken, uint32_t last,
                         const uint8_t *store, unsigned width)
 {
     unsigned room;
-    int32_t ticks = pair_window(&room);
+    int32_t ticks = pair_window(&room, false);
     if (!ticks || (unsigned)ticks < cost ||
         (store && !rs_mp_idle_disjoint(1 - rs_mp_id, store, width))) return 0;
     RSIdleSpan span = rs_idle_span(CPU_REMCLOCK, ticks, room, cost, taken, last);
@@ -562,7 +588,7 @@ static bool paired_loop(void)
     const RSBlock *b = rs_backedge[id];
     if (!b || CPU_EIP - b->tag >= b->plan.size || !b->plan.loop ||
         !checks[1 - id].ticks || rs_runtime.mode != RS_AUTO) return false;
-    int32_t ticks = pair_window(&room), spent;
+    int32_t ticks = pair_window(&room, false), spent;
     if (!ticks) return false;
     unsigned periods = rs_idle_job(id, (unsigned)ticks, room, &spent);
     if (!periods) return false;

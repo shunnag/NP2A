@@ -1,0 +1,216 @@
+/* Appended only to the disposable mp.c test build.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#if defined(__aarch64__)
+extern uint8_t *rs_pixel_fixture(unsigned);
+extern int rs_pixel_changed(void);
+#define PAIR_CHECK(e) do { if (!(e)) { fprintf(stderr, "Xe10 scheduler %d: %s\n", __LINE__, #e); return 0; } } while (0)
+
+// Use the real dispatcher, idle probe, page tables and LAPIC countdown.
+// The BSP loops through CLI, repeated identity loads, STI and its shadow.
+// No fabricated idle certificate or binding to a Windows address.
+int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
+{
+    const I386STAT copy = CPU_STATSAVE;
+    const __typeof__(g_nevent) events = g_nevent;
+    const RSRuntime runtime = rs_runtime;
+    const bool previous_apic = rs_apic_active;
+    const unsigned previous_count = rs_mp_count;
+    const unsigned multiple = pccore.maxmultiple;
+    const uint32_t entry = ip + 512;
+    uint8_t *p = mem + 0x62000 + 512;
+    *p++ = 0xfa;
+    for (unsigned j = 0; j < 14; ++j) { *p++ = 0x8b; *p++ = 0x06; }
+    *p++ = 0xfb;
+    *p++ = 0x90;
+    *p++ = 0x74;
+    *p = (uint8_t)-33;
+    // An independent branch before the first load exercises entry in
+    // the middle of an AP slice in addition to pre-existing time debt.
+    mem[0x62000 + 96] = 0x74;
+    mem[0x62000 + 97] = (uint8_t)-98;
+    rs_mp_count = 2;
+    rs_apic_active = true;
+    idle_enabled = rs_runtime.jit = true;
+    rs_runtime.vm = false;
+    rs_runtime.mode = RS_AUTO;
+    previous_mask = UINT32_MAX;
+    pccore.maxmultiple = pccore.multiple;
+    PAIR_CHECK(rs_fabric_init(&bus, 2));
+    for (unsigned j = 0; j < 2; ++j) {
+        bus.cpu[j].state = RS_ONLINE;
+        bus.cpu[j].svr |= RS_SW_ENABLE;
+        bus.cpu[j].lvt[3] = RS_MASKED;
+        bus.cpu[j].divider = 11; // divide by one
+    }
+    // Warm the second processor's private translations, then return to
+    // the original BSP TLB. Never copy pointers from one CPU to another.
+    rs_mp_id = 1;
+    rs_mp_tlb_select();
+    tlb_flush_all();
+    PAIR_CHECK(laddr2paddr(ip, CPU_PAGE_READ_CODE) == 0x62000);
+    PAIR_CHECK(laddr2paddr(ram, CPU_PAGE_READ_DATA) == 0x63000);
+    PAIR_CHECK(laddr2paddr(vram, CPU_PAGE_WRITE_DATA) == 0xf0000000);
+    save(1);
+    rs_mp_id = 0;
+    rs_mp_tlb_select();
+
+    CPU_EIP = entry + 31;
+    CPU_PREV_EIP = CPU_EIP - 1;
+    memcpy(&CPU_EAX, mem + 0x63010, 4);
+    CPU_BASECLOCK = CPU_REMCLOCK = QUANTUM;
+    ia32();
+    PAIR_CHECK(CPU_EIP == entry + 31 && CPU_PREV_EIP == CPU_EIP - 1 && !CPU_REMCLOCK);
+    const int32_t ticks = CPU_BASECLOCK;
+    PAIR_CHECK(ticks > 21 && ticks < QUANTUM);
+    CPU_BASECLOCK = CPU_REMCLOCK = QUANTUM;
+    memset(checks, 0, sizeof(checks));
+    PAIR_CHECK(!idle_period(&CPU_STATSAVE, 0, 0, QUANTUM, true));
+    PAIR_CHECK(checks[0].pending == ticks && checks[0].count >= 2);
+    ia32();
+    retire_idle(0, CPU_BASECLOCK - CPU_REMCLOCK);
+    PAIR_CHECK(idle_period(&CPU_STATSAVE, 0, 0, QUANTUM, false) == ticks);
+    save(0);
+    const I386STAT idle = CPU_STATSAVE;
+    const RSFabric initial = bus;
+    g_nevent.waitevents = 0;
+    g_nevent.readyevents = 1;
+    g_nevent.level[0] = 0;
+    g_nevent.item[0].clock = 8192;
+    grouped = false;
+    pair.limit = 8192;
+    pair.initial = pair.bsp_period = ticks;
+    pair.extra_bsp = 0;
+    restore(1);
+    CPU_BASECLOCK = ticks;
+    CPU_REMCLOCK = ticks - 3;
+    uint8_t *pixels = rs_pixel_fixture(0);
+    PAIR_CHECK(pixels);
+    memset(pixels, 0x6d, 4096);
+    uint8_t before[4096];
+    memcpy(before, pixels, sizeof(before));
+    uint32_t value = 0x76543210;
+    const uint64_t slices = rs_mp_slices;
+#define DENY(key, replacement) do { \
+        __typeof__(key) old = (key); (key) = (replacement); \
+        PAIR_CHECK(!rs_mp_pixel_copy(CPU_ESI, CPU_EDI, 100, 21, 7, &value)); \
+        (key) = old; \
+        PAIR_CHECK(CPU_BASECLOCK == ticks && CPU_REMCLOCK == ticks - 3 && !pair.extra_bsp); \
+        PAIR_CHECK(!rs_pixel_changed() && rs_mp_slices == slices && value == 0x76543210); \
+        PAIR_CHECK(!memcmp(before, pixels, sizeof(before))); \
+    } while (0)
+    DENY(rs_mp_count, 4);
+    DENY(rs_mp_id, 0);
+    DENY(rs_apic_active, false);
+    DENY(bus.cpu[0].nmi, 1);
+    DENY(bus.cpu[1].nmi, 1);
+    DENY(bus.cpu[0].irr[3], 1);
+    DENY(bus.cpu[1].irr[3], 1);
+    DENY(bus.cpu[0].svr, 0xff);
+    DENY(bus.cpu[0].state, RS_STARTING);
+    DENY(bus.cpu[1].state, RS_WAIT_SIPI);
+    DENY(bus.cpu[0].current, 2 * ticks - 1);
+    DENY(bus.cpu[1].current, ticks);
+    DENY(grouped, true);
+    DENY(g_nevent.waitevents, 1);
+    DENY(g_nevent.readyevents, 0);
+    DENY(g_nevent.item[0].clock, ticks);
+    DENY(g_nevent.item[0].clock, 2 * ticks - 1);
+    DENY(pair.limit, QUANTUM);
+    DENY(pair.initial, ticks - 4);
+    DENY(pair.bsp_period, ticks - 1);
+    DENY(pccore.maxmultiple, pccore.multiple + 1);
+    DENY(idle_enabled, false);
+    DENY(rs_runtime.vm, true);
+    DENY(rs_runtime.mode, RS_TURBO);
+    DENY(rs_runtime.jit, false);
+    DENY(previous_mask, 0xfffff);
+    DENY(CPU_STAT_USER_MODE, CPU_PAGE_USER_MODE);
+    DENY(CPU_STAT_CPL, 3);
+    DENY(CPU_STAT_PM, 0);
+    DENY(CPU_STAT_PAGING, 0);
+    DENY(CPU_EFLAG, CPU_EFLAG | RF_FLAG);
+    DENY(CPU_RESETREQ, 1);
+    DENY(CPU_TRAP, 1);
+    DENY(dmac.working, 1);
+    DENY(slot[0].state.cpu_regs.eip.d, 0);
+    DENY(checks[0].pending, 1);
+    DENY(mem[0x62000 + 512], 0xf4);
+    DENY(mem[0x63010], mem[0x63010] ^ 1);
+    DENY(CPU_ESI, ram + 1);
+    DENY(CPU_EDI, vram + 4092);
+    DENY(CPU_EDI, ram);
+#undef DENY
+
+    unsigned joined = 0, mid = 0, timed_out = 0;
+    for (unsigned k = 0; k < 256; ++k) {
+        const int32_t budget = 2048 + (k * 97) % 16000;
+        const int32_t event = 2 * ticks + (k * 53) % 6600;
+        const int32_t timer = k % 8 ? 2 * ticks + (k * 137) % 6000 : 4 * ticks;
+        const int32_t debt = k % (ticks - 20);
+        const bool leading = (k & 2) != 0;
+        I386STAT fast;
+        uint8_t reference[4096];
+        RSFabric timed;
+        int32_t total = 0, ahead = 0;
+        uint64_t windows = 0;
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            rs_mp_id = 0;
+            rs_mp_tlb_select();
+            CPU_STATSAVE = idle;
+            slot[0].last_tick = slot[1].last_tick = elapsed = 0;
+            slot[1].state = copy;
+            slot[1].ahead = debt;
+            if (leading) slot[1].state.cpu_regs.eip.d = ip + 96;
+            slot[1].state.cpu_regs.reg[RS_CX].d = 160 + (k & 63);
+            bus = initial;
+            bus.cpu[k & 1].current = timer;
+            bus.cpu[k & 1].lvt[0] = 0x51;
+            uint64_t prior = rs_mp_slices;
+            memset(pixels, 0xa1, 4096);
+            do {
+                CPU_BASECLOCK = CPU_REMCLOCK = budget - (int32_t)elapsed;
+                g_nevent.item[0].clock = event - (int32_t)elapsed;
+                rs_mp_limit();
+                PAIR_CHECK(CPU_BASECLOCK == ticks && !CPU_REMCLOCK && pair.bsp_period == ticks);
+                if (pass) pair.limit = 0; // one ordinary AP slice per BSP period
+                rs_mp_advance();
+                PAIR_CHECK(!rs_mp_id && !CPU_REMCLOCK);
+                PAIR_CHECK(!memcmp(&CPU_STATSAVE, &idle, IDLE_STATE));
+                PAIR_CHECK(elapsed <= (unsigned)budget && elapsed <= (unsigned)timer && elapsed <= (unsigned)event);
+            } while (pass && elapsed < (unsigned)total);
+            if (!pass) {
+                total = (int32_t)elapsed;
+                if (total > ticks) { ++joined; if (leading) ++mid; }
+                if (total == timer) {
+                    PAIR_CHECK(rs_lapic_pending(&bus.cpu[k & 1], true));
+                    ++timed_out;
+                }
+                windows = rs_mp_slices - prior;
+                PAIR_CHECK(total == (int32_t)windows * ticks);
+                fast = slot[1].state;
+                timed = bus;
+                ahead = slot[1].ahead;
+                memcpy(reference, pixels, sizeof(reference));
+            } else {
+                PAIR_CHECK((unsigned)total == elapsed && rs_mp_slices - prior == windows);
+                PAIR_CHECK(ahead == slot[1].ahead && !memcmp(&timed, &bus, sizeof(timed)));
+                PAIR_CHECK(!memcmp(&fast, &slot[1].state, sizeof(fast)));
+                PAIR_CHECK(!memcmp(reference, pixels, sizeof(reference)));
+            }
+        }
+    }
+    PAIR_CHECK(joined > 175 && mid > 60 && timed_out);
+    printf("Xe10: 256 scheduler comparisons (%u extended, %u mid-slice, %u at expiry), stale-proof guards OK\n",
+           joined, mid, timed_out);
+    rs_mp_id = 0;
+    rs_mp_count = previous_count;
+    rs_apic_active = previous_apic;
+    rs_runtime = runtime;
+    pccore.maxmultiple = multiple;
+    g_nevent = events;
+    CPU_STATSAVE = copy;
+    rs_mp_tlb_select();
+    return 1;
+}
+#undef PAIR_CHECK
+#endif

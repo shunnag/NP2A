@@ -4,14 +4,14 @@
 #include "machine.h"
 #include "trace.h"
 #include "runtime.h"
+#include "rs_mp.h"
 #include "boost.h"
 #include <io/iocore.h>
 
-extern int MEMCALL cpu_rs_pixels(uint32_t from, uint32_t to, unsigned bytes, uint32_t *last);
-
 // A counted dword copy on the bus owner. This is gated by the live
 // decoded operands, never by a driver name, address or code signature.
-// A complete iteration may not outlive its CPU slice or either page.
+// Stay on the same pair of pages. Only the MP scheduler may extend
+// the slice, and only through a taken branch.
 static bool pixel_loop(const RSBlock *b, uint32_t pc)
 {
     if (b->count != 6) return false;
@@ -50,10 +50,15 @@ static bool pixel_loop(const RSBlock *b, uint32_t pc)
     unsigned n = (unsigned)CPU_REMCLOCK / cost;
     unsigned readable = (CPU_PAGE_SIZE - (from & CPU_PAGE_MASK)) / 4;
     unsigned writable = (CPU_PAGE_SIZE - (to & CPU_PAGE_MASK)) / 4;
+    unsigned limit = readable < writable ? readable : writable;
+    if (n > limit) n = limit;
     if (n > count) n = count;
-    if (n > readable) n = readable;
-    if (n > writable) n = writable;
-    if (!n || !cpu_rs_pixels(from, to, n * 4, &last)) return false;
+    if (!n) return false;
+    if (limit >= count) limit = count - 1;
+    uint32_t combined = rs_mp_count == 2 && rs_mp_id == 1 && limit > n ?
+        rs_mp_pixel_copy(from, to, limit, cost, taken, &last) : 0;
+    if (combined) n = combined;
+    else if (!cpu_rs_pixels(from, to, n * 4, &last)) return false;
 
     // DEC preserves carry from the last destination ADD. Earlier flags
     // and intermediate register values are overwritten without a read.
