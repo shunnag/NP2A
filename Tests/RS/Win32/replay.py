@@ -68,6 +68,33 @@ def kit_inputs():
     guide = tree["START.TXT"].decode("cp932")
     assert "MOUSE.BAT" in guide and "NPDISP" not in guide
 
+    # Exercise the guest-side staging layout with inert files. No Microsoft
+    # files and no execution of third-party code are required for this test.
+    class Archive:
+        def read(self, key):
+            return key.encode("ascii")
+
+    audio = {name + ".HDM": media["audio_tools"](name, Archive())
+             for name in ("SB16WDM", "MPUWDM")}
+    combined = read(media["setup_disk"]({}, audio))
+    for folder, system, destination in (("SB16WDM", "ctlsb16", "RSSB16"), ("MPUWDM", "msmpu401", "RSMPU")):
+        files = combined[folder]
+        assert files == read(audio[folder + ".HDM"])
+        assert all(not k.endswith(".SYS") for k in files)
+        batch = files["PREP.BAT"].decode("ascii").splitlines()
+        assert f"if exist C:\\{destination} goto exists" in batch
+        for name in (system, "portcls"):
+            assert f'expand "%cab%" -F:{name}.sys .' in batch
+        for alias, data in files.items():
+            if alias != "PREP.BAT":
+                original = data.decode("ascii").split("/")[1]
+                assert f'copy "%~dp0{alias}" {original} >nul' in batch
+        assert all(not line.lower().startswith(("patch", "call", "start", "del", "ren")) for line in batch)
+    assert "MOUSE.BAT" not in combined
+    assert b"SB16WDM\\PREP.BAT" in combined["SB16.BAT"]
+    assert b"MPUWDM\\PREP.BAT" in combined["MPU.BAT"]
+    assert "MPU.BAT" not in tree and "SB16.BAT" not in tree
+
     def invalid(fn, *args):
         try:
             fn(*args)
@@ -90,6 +117,12 @@ def kit_inputs():
         with zipfile.ZipFile(path, "w") as z:
             z.writestr("npmouse/npmouse.hdm", write(files))
         invalid(win["driver_disk"], path)
+        for size in (29175, 32623):
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("MPUPC98II_W2K/patch.bat", b"fake")
+            with path.open("ab") as f:
+                f.truncate(size)
+            invalid(win["driver_disk"], path)
 
 
 def main():

@@ -5,6 +5,7 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
 import hashlib
+from io import BytesIO
 import os
 from pathlib import Path
 import runpy
@@ -27,7 +28,7 @@ APIS = {"GetStdHandle": 4, "WriteFile": 20, "ExitProcess": 4, "GetTickCount": 0,
         "IsProcessorFeaturePresent": 4}
 PROGRAMS = {"integer": "RSINT.EXE", "ram": "RSRAM.EXE", "branch": "RSJUMP.EXE"}
 DESKTOP_APIS = {
-    "kernel32": {**APIS, "Sleep": 4, "GetTempPathA": 8, "GetDiskFreeSpaceExA": 16,
+    "kernel32": {**APIS, "Sleep": 4, "GetCommandLineW": 0, "GetTempPathA": 8, "GetDiskFreeSpaceExA": 16,
                  "GetCurrentProcessId": 0, "CreateFileA": 28, "ReadFile": 20,
                  "FlushFileBuffers": 4, "SetFilePointer": 16},
     "user32": {"GetDC": 4, "ReleaseDC": 8, "GetSystemMetrics": 4,
@@ -57,13 +58,25 @@ DRIVERS = {
 
 
 def driver_disk(path):
+    # These two archives provide patch tools only. The guest's own CAB and
+    # the generated Windows drivers never pass through the disk builder.
+    audio = {
+        29175: ("MPUWDM", "6daf0f96f4c7403a753433da089858bfc68081616a860b8537f544520ef09f09"),
+        32623: ("SB16WDM", "08d2f4ccaeb6a6153eaf88370a3f64d4c5c0140f37d8bba36fce8d6355ddf557"),
+    }
+    size = path.stat().st_size
+    if size in audio:
+        name, digest = audio[size]
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() == digest:
+            with zipfile.ZipFile(BytesIO(raw)) as archive:
+                return name + ".HDM", MEDIA["audio_tools"](name, archive)
     # NPCLIP 0.1.1 ships loose DOS, Win16, Win32 and NT files. Only
     # the NT set is suitable for this disk. Admit the exact archive
     # before reading the fixed names. Never extract paths to the host.
-    if path.stat().st_size == 50578:
+    if size == 50578:
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() == "0dfb41e759af448e807bc2eebf58b149fd4fcafb3c37d1930c2f0821995909cd":
-            from io import BytesIO
             with zipfile.ZipFile(BytesIO(raw)) as archive:
                 names = ("nt/INSTINF.EXE", "nt/NPCLIP.EXE", "nt/NPCLIP.INF", "nt/npclip.sys", "readme.txt")
                 return "NPCLIP.HDM", floppy({Path(k).name.upper(): archive.read(k) for k in names})
@@ -194,6 +207,8 @@ def build(tmp, groups, rounds, *, timing=False, desktop=False, loops=False):
         data.update(desktop_tools(tmp, timing=timing))
         guide += ["", "Windows 2000 desktop checks. Start Windows before inserting the disk.",
                   "RSINFO.EXE   CPU masks, video, waveOut and MIDI. Plays two test tones.",
+                  "             RSINFO - - lists devices silently. RSINFO 0 - tests PCM #0.",
+                  "             RSINFO - 1 tests only MIDI #1 if listed. Use the numbers above.",
                   "RSDESK.EXE   Keep its window visible. Draws 256 frames, then writes",
                   "             and verifies a new 2 MiB temporary file in %TEMP%.",
                   "             Requires 16 MiB free. The file is deleted when closed.",

@@ -122,10 +122,45 @@ def floppy(files):
 
 # All names refer to the verified disk images. Never auto-run an
 # installer or make a choice of hardware on the user's behalf.
+def audio_tools(name, archive):
+    """Recreate the original long names on the guest, keeping FAT12 short names.
+    PREP only copies files to a new directory. Leave PATCH.BAT and the
+    installation decision to the user after reading the original notes.
+    """
+    root, folder, driver, files = {
+        "MPUWDM": ("MPUPC98II_W2K", "RSMPU", "msmpu401",
+                   ["MSMPU98.EXE", "PORTM98.EXE", "mpu98ii.inf"]),
+        "SB16WDM": ("SB16_98_W2K", "RSSB16", "ctlsb16",
+                    ["CTLSB1698.EXE", "PORTC98.EXE", "wdma_ctl98.inf", "gameport_ctl98.inf"]),
+    }[name]
+    aliases = {"CTLSB1698.EXE": "CTLSB16.EXE", "wdma_ctl98.inf": "SB16.INF",
+               "gameport_ctl98.inf": "GAMEPORT.INF"}
+    output = {}
+    dest = "C:\\" + folder
+    cmd = ["@echo off", "setlocal", r'set "cab=%SystemRoot%\Driver Cache\nec98\driver.cab"',
+           'if not exist "%cab%" goto missing', f"if exist {dest} goto exists",
+           f"md {dest}", "if errorlevel 1 goto error", f"pushd {dest}", "if errorlevel 1 goto error"]
+    for filename in files + ["readme.txt", "patch.bat"]:
+        source = aliases.get(filename, filename.upper())
+        output[source] = archive.read(root + "/" + filename)
+        cmd += [f'copy "%~dp0{source}" {filename} >nul', "if errorlevel 1 goto fail"]
+    for sys in (driver, "portcls"):
+        cmd += [f'expand "%cab%" -F:{sys}.sys .', f"if not exist {sys}.sys goto fail"]
+    cmd += ["popd", f"echo Ready in {dest}. Read README.TXT before running PATCH.BAT.",
+            "goto end", ":missing", 'echo Missing "%cab%". Check your Windows 2000 CD.',
+            "goto end", ":exists", f"echo {dest} already exists. No files copied.",
+            "goto end", ":fail", "popd", ":error", f"echo Preparation failed. Check {dest}.",
+            ":end", "endlocal", "pause", ""]
+    output["PREP.BAT"] = "\r\n".join(cmd).encode("ascii")
+    return floppy(output)
+
+
 GUIDE = {
     "NPMOUSE": r"マウス        MOUSE.BAT （NPMOUSE\W2K\INSTALL.BAT を起動）",
     "NPDISP2K": r"画面          NPDISP2K\NPDISP.INF",
     "SND86WDM": r"86音源        SND86WDM\SND86WDM.INF",
+    "SB16WDM": r"SB16          SB16.BAT → C:\RSSB16",
+    "MPUWDM": r"MPU-PC98II    MPU.BAT → C:\RSMPU",
     "NPSTOR": r"データ用SCSI  NPSTOR\NPSTOR.INF",
     "NPCLIP": r"文字の共有    NPCLIP\NPCLIP.INF",
     "HSTDRVNT": r"共有ドライブ  HSTDRVNT\HOSTDRV.INF",
@@ -147,13 +182,25 @@ def setup_disk(utilities, drivers):
             lines.append(text)
     if len(contents) != len(utilities) + len(drivers) or not drivers:
         raise ValueError("Select at least one supported NP21/W archive")
-    if "NPMOUSE" in contents:
-        contents["MOUSE.BAT"] = b'@echo off\r\ncall "%~dp0NPMOUSE\\W2K\\INSTALL.BAT"\r\n'
+    # The Windows 2000 Run dialog can ask for another disk when opening
+    # nested batch files on PC-98 floppy media. Keep entry points at A:\.
+    for folder, shortcut, script in (("NPMOUSE", "MOUSE.BAT", r"W2K\INSTALL.BAT"),
+                                    ("SB16WDM", "SB16.BAT", "PREP.BAT"),
+                                    ("MPUWDM", "MPU.BAT", "PREP.BAT")):
+        if folder in contents:
+            contents[shortcut] = f'@echo off\r\ncall "%~dp0{folder}\\{script}"\r\n'.encode("ascii")
     if "NPDISP2K" in contents or "SND86WDM" in contents:
         lines += ["", "画面と音源は「ハードウェアの追加と削除」の「ディスク使用」で指定します。"]
     if "NPDISP2K" in contents:
         lines.append("NPDISPを使用する場合はプライマリに設定し、２台目を無効にします。")
+    if "SB16WDM" in contents or "MPUWDM" in contents:
+        lines += ["", "音源の準備用バッチは Windows 2000 のドライバのコピーと配布ツールを用意します。",
+                  "導入する場合だけ、作成したフォルダで README.TXT を確認後に PATCH.BAT を実行します。",
+                  "SB16とMPU-PC98IIで同じ割り込みを使わないようにします。"]
     lines += ["", "動作確認", "CHECK.BAT    CPU数・画面・音声・ディスク（テスト音が鳴ります）",
+              "RSINFO - -   音を出さずに出力先と番号を一覧表示",
+              "RSINFO 0 -   PCMの0番だけ試聴",
+              "RSINFO - 1   MIDIの1番だけ試聴（一覧にある場合）",
               "PCM.BAT      全CPUで音声データを計算（無音）",
               "DRAW.BAT     画面のピクセルを照合（16ビット以上）", ""]
     contents["START.TXT"] = "\r\n".join(lines).encode("cp932")

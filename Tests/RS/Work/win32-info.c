@@ -1,4 +1,4 @@
-/* Query the NT guest and play one PCM tone and one MIDI note on output 0.
+/* Query the NT guest and test the selected PCM and MIDI outputs (default 0).
  * No registration data, disk writes or changes to the mixer.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "win32-threads.h"
@@ -22,6 +22,7 @@ API unsigned midiOutShortMsg(void *, unsigned);
 API unsigned midiOutReset(void *);
 API unsigned midiOutClose(void *);
 API void Sleep(unsigned);
+API const unsigned short *GetCommandLineW(void);
 
 static unsigned devices(int midi)
 {
@@ -47,7 +48,45 @@ static unsigned devices(int midi)
     return count;
 }
 
-static unsigned tone(void)
+/* Use the Unicode command line so a Japanese program path can be quoted.
+   With arguments, require both columns and validate them before playback.
+   A dash skips the output, so "- -" lists devices without making sound. */
+static const unsigned short *skip_space(const unsigned short *p)
+{
+    while (*p == ' ' || *p == '\t') p++;
+    return p;
+}
+
+static int outputs(const unsigned short *p, unsigned counts[2], unsigned ids[2])
+{
+    int quoted = 0;
+    for (; *p; p++) {
+        if (*p == '"') quoted = !quoted;
+        if (!quoted && (*p == ' ' || *p == '\t')) break;
+    }
+    p = skip_space(p);
+    if (quoted) return 0;
+    if (!*p) return 1;
+    for (unsigned i = 0; i < 2; i++) {
+        if (*p == '-') {
+            ids[i] = counts[i];
+            p++;
+        } else {
+            if (*p < '0' || *p > '9') return 0;
+            unsigned n = 0;
+            do {
+                n = n * 10 + *p++ - '0';
+                if (n >= counts[i] || n >= 0xffff) return 0;
+            } while (*p >= '0' && *p <= '9');
+            ids[i] = n;
+        }
+        if (*p && *p != ' ' && *p != '\t') return 0;
+        p = skip_space(p);
+    }
+    return !*p;
+}
+
+static unsigned tone(unsigned id)
 {
     static short samples[44100];
     static struct {
@@ -69,8 +108,9 @@ static unsigned tone(void)
     head.data = samples;
     head.bytes = sizeof(samples);
     void *h;
-    unsigned rc = waveOutOpen(&h, 0, &format, 0, 0, 0);
-    show_count("PCM #0 441 Hz / 1 s (44.1 kHz 16 bit) open=", rc);
+    unsigned rc = waveOutOpen(&h, id, &format, 0, 0, 0);
+    show_count("PCM #", id);
+    show_count(" 441 Hz / 1 s (44.1 kHz 16 bit) open=", rc);
     if (!rc) {
         rc = waveOutPrepareHeader(h, &head, sizeof(head));
         if (!rc) {
@@ -97,11 +137,12 @@ static unsigned tone(void)
     return rc;
 }
 
-static unsigned note(void)
+static unsigned note(unsigned id)
 {
     void *h;
-    unsigned rc = midiOutOpen(&h, 0, 0, 0, 0);
-    show_count("MIDI #0 A4 / 700 ms open=", rc);
+    unsigned rc = midiOutOpen(&h, id, 0, 0, 0);
+    show_count("MIDI #", id);
+    show_count(" A4 / 700 ms open=", rc);
     if (!rc) {
         rc = midiOutShortMsg(h, 0x005c4590);
         show_count(" on=", rc);
@@ -133,12 +174,17 @@ void mainCRTStartup(void)
     show_count(" monitors=", GetSystemMetrics(80));
     write_line("\r\n");
     mark(16, width | height << 16);
-    unsigned pcm = devices(0), midi = devices(1);
-    mark(17, depth | pcm << 8 | midi << 16);
-    unsigned rc = pcm ? tone() : 0;
-    if (midi) {
-        Sleep(1100);
-        rc |= note();
+    unsigned counts[2] = {devices(0), devices(1)}, ids[2] = {0, 0};
+    mark(17, depth | counts[0] << 8 | counts[1] << 16);
+    if (!outputs(GetCommandLineW(), counts, ids)) {
+        write_line("Use RSINFO [PCM MIDI] with the listed numbers or - to skip.\r\n");
+        fail(0x303);
+    }
+    int play_pcm = ids[0] < counts[0];
+    unsigned rc = play_pcm ? tone(ids[0]) : 0;
+    if (ids[1] < counts[1]) {
+        if (play_pcm) Sleep(1100);
+        rc |= note(ids[1]);
     }
     if (rc) fail(0x302);
     mark(18, 0);
