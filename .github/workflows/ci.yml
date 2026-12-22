@@ -118,8 +118,9 @@ jobs:
           trap 'rm -rf "$NP2A_TEST_FMGEN_STATE"' EXIT
           swift test
 
-      - name: Check SSE4.2, x87, clock limits and CPU resets
+      - name: Check devices, SSE4.2, x87, clock limits and CPU resets
         run: |
+          Scripts/test-core-devices
           Scripts/test-core-pcmp
           Scripts/test-core-x87
           Scripts/test-core-clocks

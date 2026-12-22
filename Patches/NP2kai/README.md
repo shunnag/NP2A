@@ -91,7 +91,7 @@
 | [0108](0108-device-state.patch) | Cirrusの未使用転送位置とPCIの関数アドレスを保存状態から除外 | Save valid Cirrus transfer offsets and rebind PCI handlers locally |
 | [0109](0109-absolute-mouse.patch) | 非Windowsホストからもシームレスマウスの絶対座標を提供 | Allow other hosts to implement the NP21/W getmpos interface |
 | [0110](0110-cirrus-scanout.patch) | Cirrusの解像度・色深度・カーソルをホストの表示面に直接出力 | Optional native presentation of Cirrus graphics modes |
-| [0111](0111-disabled-cirrus.patch) | Cirrusが無効なときだけ残存するPCIアドレスをHMA判定から除外 | Ignore stale BARs when the Cirrus board is disabled |
+| [0111](0111-perf-disabled-cirrus.patch) | 0022のHMA判定でCirrusが無効なときだけ残存するPCIアドレスを除外 | Ignore stale BARs in 0022’s HMA check when Cirrus is disabled |
 | [0117](0117-ide-init.patch) | IDE初期化時に未定義の引数を渡さない。NP21/W rev108β7と同じ修正 | Initialize the device pointer for the BIOS command 8300h |
 | [0118](0118-perf-cirrus-packed.patch) | Cirrusの通常の画面メモリに限り16・32ビット書き込みのモード判定を共有 | Check the mode once for packed Cirrus word and dword stores |
 

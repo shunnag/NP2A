@@ -26,7 +26,7 @@ Press **⌘,** to open Settings. Look at the symbol in each section heading. Hov
 
 | Indicator | Applies to | Examples |
 | --- | --- | --- |
-| Two displays, Shared | Both machines | Output volume, mute, Capture on Click, SoundFont, ROM folder |
+| Two displays, Shared | Both machines | Output volume, mute, Capture on Click, [seamless mouse](guide.md#seamless-mouse-in-windows-2000), SoundFont, ROM folder |
 | One display and the current machine name | This machine only | CPU, disks, FM and MIDI mixer levels, MIDI boards, shared Mac folder and permissions |
 | Lock and a machine name | Available on the named machine | IDE on PC-9821, graphics charger on PC-9801 |
 
@@ -113,5 +113,5 @@ While a machine is running, choose **File → Export Settings…** or **Import S
 Settings dims controls for features unavailable in this build.
 
 - **Devices** — MIDI input, external MIDI devices, Mac connections for COM1–3 and the printer, networking (LGY-98) and physical CD drives are unavailable. The guest can see a PC-9861K but cannot communicate with the Mac through it.
-- **Sound and input** — Relay and floppy seek sounds, JastSound, moving the pointer without capture, pasting kanji and listing nearby floppy images are unavailable.
+- **Sound and input** — Relay and floppy seek sounds, JastSound, pasting kanji and listing nearby floppy images are unavailable.
 - **Mode and build options** — PC-9821 fixes `GRCG_EGC` and `color16b`. The FPU uses Berkeley SoftFloat. DOSBox FPU options are unavailable. Builds without Sound Blaster 16 disable those board choices.
