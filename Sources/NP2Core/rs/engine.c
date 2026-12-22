@@ -415,6 +415,20 @@ static RSBlock *translate(RSBlock *block, const uint8_t *code, unsigned size, ui
     return block;
 }
 
+// A paged OS visits many one-time startup paths on both processors.
+// Wait longer before paying for an executable fragment in this case.
+// A loop back to the first byte amortizes compilation on its next lap.
+// Keep the original latency for those loops and for all other backends.
+static inline bool warming_up(const RSBlock *b)
+{
+    if (b->heat < 8) return true;
+    if (b->heat >= 64 || b->plan.native || rs_mp_count < 2 ||
+        !CPU_STAT_PAGING || rs_runtime.mode != RS_AUTO ||
+        b->mode != (RS_OP32 | RS_AS32)) return false;
+    const RSOp *last = &b->op[b->count - 1];
+    return last->kind < RS_JMP || last->kind > RS_JCXZ || last->imm + b->size != 0;
+}
+
 static RSShadow execute_block(bool step)
 {
     const uint32_t pc = CPU_EIP;
@@ -459,7 +473,7 @@ static RSShadow execute_block(bool step)
                   (block->op[0].kind == RS_MOV && block->count > 2 && block->op[1].kind == RS_X87)) &&
         rs_x87_loop(block->op, block->count, pc, code, block->size)) return RS_NO_SHADOW;
     if (!step && rs_runtime.jit && block->heat != UINT8_MAX) {
-        if (block->heat < 8) block->heat++;
+        if (warming_up(block)) block->heat++;
         else if ((!block->padding || rs_padding_safe(pc, block->size)) &&
                  rs_native(block, code, pc)) return RS_NO_SHADOW;
     }
