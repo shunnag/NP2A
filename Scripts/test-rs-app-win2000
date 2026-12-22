@@ -21,6 +21,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = runpy.run_path(str(ROOT / "Scripts/test-rs-win2000"))
+check_backend = runpy.run_path(str(ROOT / "Scripts/test-rs-app"))["check_backend"]
 AUDIO = {"86": 0x04, "wss": 0x60, "sb16": 0x41}
 
 
@@ -61,6 +62,16 @@ def cpu_seconds(pid):
     return sum(float(n) * 60 ** power for power, n in enumerate(reversed(fields)))
 
 
+def check_execution(rs, mode):
+    """Fail a performance comparison if the application fell back to a different engine."""
+    require(rs["requestedProcessors"] == rs["processors"] == 2 and rs["apic"] and
+            rs["onlineMask"] == 3 and rs["starts"] > 0, "Both guest CPUs must be online")
+    print(f"Engine {rs['requested']}, JIT runs {rs['runs']}, VM runs {rs['virtualRuns']}, "
+          f"TSO {rs['tso']}, VM errors {rs['virtualErrors']}, "
+          f"boost target {rs['boost']}, saved {rs['boostSaved']}")
+    check_backend(rs, mode)
+
+
 def playback(args, binary, path):
     base, result = path / "base", path / "result"
     base.mkdir()
@@ -91,7 +102,7 @@ def playback(args, binary, path):
     if frame:
         cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
-    env.update(NP2A_RS_ENGINE="auto", NP2A_RS_STATS="1", NP2A_RS_SMP="auto")
+    env.update(NP2A_RS_ENGINE=args.mode, NP2A_RS_STATS="1", NP2A_RS_SMP="auto")
     if args.trace_pacing:
         env["NP2A_TRACE_PACING"] = "1"
     samples = []
@@ -124,8 +135,7 @@ def playback(args, binary, path):
             r["baseDirectoryKind"] == "given" and Path(r["hardDisks"][0]["path"]).samefile(disk),
             "Unexpected app session or disk")
     rs = r["rs"]
-    require(rs["processors"] == 2 and rs["apic"] and rs["onlineMask"] == 3 and rs["jit"] and rs["runs"],
-            "The two processors did not come online with the automatic Arm64 engine")
+    check_execution(rs, args.mode)
     hw = r["rsWindows2000"]
     require(hw["multiplier"] == 32 and hw["ioMask"] == 0xff00 and hw["memoryMB"] == 64 and hw["ide"]
             and hw["pci"] == args.pci and hw["cirrus"] == (args.display == "xe10")
@@ -183,6 +193,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--app", type=Path, default=ROOT / "out/NP2A-RS.app")
     p.add_argument("--hdi", type=Path, required=True)
+    p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), default="auto",
+                   help="require the selected engine to run, without a fallback")
     p.add_argument("--frames", type=int, default=18000)
     p.add_argument("--trace-pacing", action="store_true", help="report maximum frame costs and underrun timings")
     p.add_argument("--fast-until", type=int, default=0, metavar="FRAME",
@@ -215,7 +227,7 @@ def main():
     require(sandbox.is_dir(), "Run Scripts/build-mac --test first")
     digest = SETUP["B"]["disk_hash"]
     before = digest(args.hdi)
-    print("NP2A-RS", info["NP2AVersion"], "2 CPUs", args.display, args.audio, "temporary HDI", flush=True)
+    print("NP2A-RS", info["NP2AVersion"], "2 CPUs", args.mode, args.display, args.audio, "temporary HDI", flush=True)
     try:
         with tempfile.TemporaryDirectory(dir=sandbox, prefix="NP2A-RS-win-") as tmp:
             playback(args, app / "Contents/MacOS/NP2A-RS", Path(tmp))

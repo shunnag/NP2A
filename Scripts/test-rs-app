@@ -19,6 +19,20 @@ LINUX = runpy.run_path(str(ROOT / "Scripts/test-rs-linux98"))
 require = LAB["require"]
 
 
+def check_backend(rs, mode):
+    """Fail a comparison if the app fell back to another execution engine."""
+    vm = mode in ("tso", "hvf")
+    require(rs["requested"] == ("automatic" if mode == "auto" else mode)
+            and rs["jit"] == (mode != "portable") and bool(rs["runs"]) == rs["jit"]
+            and not rs["virtualErrors"] and rs["vm"] == bool(rs["virtualRuns"]) == vm
+            and rs["tso"] == (mode == "tso"), f"Backend not exercised {rs}")
+    # The next frame's boost target is an integer multiplier, not a flag.
+    if mode == "turbo":
+        require(rs["boost"] > 0 and rs["boostSaved"] > 0, f"CPU boost did not run {rs}")
+    else:
+        require(not (rs["boost"] or rs["boostSaved"] or rs["boostLimited"]), f"Unexpected boost {rs}")
+
+
 def validate_guest(name, plane, stats, args, frames, expected):
     n = args.cpus
     if name == "linux98":
@@ -61,18 +75,10 @@ def play(binary, temp, args, name, image, expected):
     require(rs["requestedProcessors"] == rs["processors"] == n and rs["starts"] == n-1
             and rs["onlineMask"] == (1 << n)-1 and rs["apic"] == (args.apic or n > 1),
             f"Incorrect CPU state {rs}")
-    vm = mode in ("tso", "hvf")
-    require(rs["requested"] == ("automatic" if mode == "auto" else mode)
-            and rs["jit"] == (mode != "portable") and bool(rs["runs"]) == rs["jit"]
-            and not rs["virtualErrors"] and rs["vm"] == bool(rs["virtualRuns"]) == vm
-            and rs["tso"] == (mode == "tso"), f"Backend not exercised {rs}")
+    check_backend(rs, mode)
     require(0 <= rs["userParallel"] <= min(rs["parallel"], rs["userBatches"]) and
             rs["userBatches"] <= rs["batches"] and 2*rs["batches"] <= rs["jobs"] <= n*rs["batches"]
             and 0 <= rs["peak"] <= n, f"Inconsistent parallel work {rs}")
-    if mode == "turbo":
-        require(rs["boost"] and rs["boostSaved"] > 0, f"CPU boost did not run {rs}")
-    else:
-        require(not (rs["boost"] or rs["boostSaved"] or rs["boostLimited"]), f"Unexpected boost {rs}")
     if mode not in ("auto", "turbo") or n == 1:
         require(not (rs["batches"] or rs["parallel"] or rs["peak"]), f"Unexpected host work {rs}")
     screen = r["screen"]
