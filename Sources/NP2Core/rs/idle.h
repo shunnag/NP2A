@@ -8,6 +8,47 @@
 #include "integer.h"
 #include <string.h>
 
+enum { RS_IDLE_LIMIT = 32 };
+typedef struct {
+    uint32_t linear;
+    uint16_t index, size;
+    int access;
+} RSIdleRead;
+
+// Each range has already passed its segment, page and access checks.
+// Collapse overlapping decoder windows once, after a successful probe.
+// Never read a gap, cross a page, or use a read to justify a stack write.
+static inline unsigned rs_idle_compact(RSIdleRead *reads, unsigned n, unsigned page_size)
+{
+    for (unsigned j = 1; j < n; ++j) {
+        RSIdleRead key = reads[j];
+        unsigned i = j;
+        while (i) {
+            const RSIdleRead *r = &reads[i - 1];
+            if (r->access < key.access ||
+                (r->access == key.access && r->linear <= key.linear)) break;
+            reads[i] = *r;
+            --i;
+        }
+        reads[i] = key;
+    }
+    unsigned count = 0;
+    for (unsigned j = 0; j < n; ++j) {
+        RSIdleRead r = reads[j];
+        if (count) {
+            RSIdleRead *prev = &reads[count - 1];
+            unsigned offset = r.linear - prev->linear;
+            if (prev->access == r.access && offset <= prev->size &&
+                (prev->linear ^ r.linear) < page_size) {
+                if (offset + r.size > prev->size) prev->size = (uint16_t)(offset + r.size);
+                continue;
+            }
+        }
+        reads[count++] = r;
+    }
+    return count;
+}
+
 typedef struct {
     uint32_t pc, reg[8], pci_entry;
     RSFlags flags;
@@ -38,7 +79,7 @@ static inline unsigned rs_idle_period(const RSIdleView *v)
     unsigned ticks = 0;
     RSFlags flags = v->flags;
     bool cli = false, call = false;
-    for (unsigned n = 0; n < 32; ++n) {
+    for (unsigned n = 0; n < RS_IDLE_LIMIT; ++n) {
         // Leave split instructions, IP wrap and the PCI BIOS32 hook
         // with the ordinary engine. Only an unprefixed NOP may end STI.
         const uint8_t *p = v->borrow(v->context, RS_CS, pc, 15, false);

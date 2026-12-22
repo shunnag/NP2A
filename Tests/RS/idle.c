@@ -22,8 +22,54 @@ static void word(Image *m, uint32_t at, uint32_t value)
     memcpy(m->data + at, &value, 4);
 }
 
+static void intervals(void)
+{
+    RSIdleRead r[] = {
+        {0x1000, 0, 4, 1}, {0xff8, 0, 8, 1}, {0xfff, 0, 1, 1},
+        {0x1004, 0, 4, 2}, {0x1001, 0, 7, 1}, {0x1009, 0, 4, 1},
+        {UINT32_MAX - 3, 0, 4, 1}, {0, 0, 4, 1}, {0x1007, 0, 1, 1}
+    };
+    assert(!rs_idle_compact(r, 0, 4096));
+    assert(rs_idle_compact(r, sizeof(r) / sizeof(r[0]), 4096) == 6);
+    assert(!r[0].linear && r[0].size == 4);
+    assert(r[1].linear == 0xff8 && r[1].size == 8);
+    assert(r[2].linear == 0x1000 && r[2].size == 8 && r[2].access == 1);
+    assert(r[3].linear == 0x1009 && r[3].size == 4);
+    assert(r[4].linear == UINT32_MAX - 3 && r[4].size == 4);
+    assert(r[5].linear == 0x1004 && r[5].size == 4 && r[5].access == 2);
+
+    // Compare exact byte coverage with a bitmap, including interleaved
+    // code, data and stack accesses and the maximum number of reads.
+    uint32_t seed = 1;
+    for (unsigned trial = 0; trial < 1024; ++trial) {
+        RSIdleRead spans[3 * RS_IDLE_LIMIT];
+        uint8_t map[3][256] = {{0}};
+        unsigned n = 1 + trial % (3 * RS_IDLE_LIMIT);
+        for (unsigned j = 0; j < n; ++j) {
+            seed = 1664525 * seed + 1013904223;
+            unsigned a = seed >> 24, access = seed % 3;
+            unsigned size = access ? 4 : 15;
+            if ((a & 63) + size > 64) size = 64 - (a & 63);
+            memset(map[access] + a, 1, size);
+            spans[j] = (RSIdleRead){a, 0, (uint16_t)size, (int)access};
+        }
+        unsigned m = rs_idle_compact(spans, n, 64);
+        for (unsigned j = 0; j < m; ++j) {
+            const RSIdleRead *s = spans + j;
+            assert((s->linear & 63) + s->size <= 64);
+            for (unsigned k = 0; k < s->size; ++k) {
+                uint8_t *p = &map[s->access][s->linear + k];
+                assert(*p == 1);
+                *p = 0;
+            }
+        }
+        assert(!memcmp(map, (uint8_t[3][256]){{0}}, sizeof(map)));
+    }
+}
+
 int main(void)
 {
+    intervals();
     Image m = {0};
     RSIdleView v = {.pc = 256, .flags = {RS_PF | RS_ZF, 0}, .context = &m, .borrow = borrow};
     v.reg[RS_SP] = 512;

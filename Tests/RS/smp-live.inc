@@ -36,14 +36,19 @@
     push 0x3fc00000
     fld dword ptr [esp]
     pop eax
-    mov ecx, 0x175
-    mov eax, esi
-    xor edx, edx
+    /* Distinguish both halves of all three SYSENTER MSRs on each CPU. */
+    mov ecx, 0x174
+    mov edx, esi
+4:  lea eax, [ecx+esi]
     wrmsr
+    inc ecx
+    cmp cl, 0x77
+    jb 4b
+    xor edx, edx
     mov ecx, 0xc0000103
     lea eax, [esi+0x5a5a0000]
     wrmsr
-    mov ecx, 0x175
+    mov ecx, 0x174
     push esi
     lock bts dword ptr [0x26008], esi
 1:  cmp [0x26008], ebx
@@ -112,9 +117,15 @@ bad:
     movd eax, xmm0
     cmp eax, esi
     jne bad
-    rdmsr
+4:  rdmsr
+    cmp edx, esi
+    jne bad
+    sub eax, ecx
     cmp eax, esi
     jne bad
+    inc ecx
+    cmp cl, 0x77
+    jb 4b
     test esi, esi
     jnz 1f
     cmp dword ptr [0x26100], 256
@@ -134,7 +145,7 @@ bad:
     sub ecx, 0x5a5a0000
     cmp ecx, esi
     jne bad
-    mov ecx, 0x175
+    mov ecx, 0x174
     mov ebp, eax
     push edx
     sub eax, [0x26300+esi*4]

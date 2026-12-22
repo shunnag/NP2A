@@ -33,8 +33,8 @@ uint32_t rs_tsc_credit;
 // The upstream save record reserves 32 64-bit slots for per-CPU MSRs.
 // Use the last one for the OS-written AUX value, including on the BSP.
 enum { AUX_SLOT = 31 };
-_Static_assert(sizeof(I386MSR_REG) <= AUX_SLOT * sizeof(uint64_t) &&
-               sizeof(i386msr.regs) >= (AUX_SLOT + 1) * sizeof(uint64_t), "review AUX slot");
+_Static_assert(I386MSR_VERSION == 1 && sizeof(I386MSR_REG) == 3 * sizeof(uint64_t) &&
+               sizeof(i386msr.regs) == (AUX_SLOT + 1) * sizeof(uint64_t), "review MSR banks");
 enum { QUANTUM = RS_QUANTUM, MP_ROM = 0xfbe00 };
 
 typedef struct {
@@ -56,16 +56,12 @@ static bool idle_enabled;
 // previous instruction, up to but excluding the untouched FPU state.
 enum { IDLE_STATE = offsetof(I386STAT, cpu_inst_default) + sizeof(CPU_INST) };
 typedef struct {
-    uint32_t linear;
-    uint16_t index, size;
-    int access;
-} IdleRead;
-typedef struct {
     int32_t ticks, pending;
     uint32_t pci;
-    unsigned count, size;
+    unsigned count;
     uint8_t input[IDLE_STATE], bytes[512];
-    IdleRead reads[24];
+    // At most one decode, an indirect load and a checked return slot per op.
+    RSIdleRead reads[3 * RS_IDLE_LIMIT];
 } IdleCheck;
 static IdleCheck checks[RS_CPUS];
 static bool grouped;
@@ -337,36 +333,46 @@ static const uint8_t *idle_page(const void *context, unsigned seg, uint32_t at,
     const uint8_t *ptr = cpu_rs_mp_page(p->id, a, access, p->state->page_wp);
     if (!ptr) return NULL;
     IdleCheck *proof = &checks[p->id];
-    if (proof->size + size > sizeof(proof->bytes)) return NULL;
-    // Consecutive decodes usually borrow overlapping 15-byte windows.
-    // Merge them only within the same direct page and access class.
-    if (proof->count && seg == RS_CS) {
-        IdleRead *prev = &proof->reads[proof->count - 1];
-        uint32_t offset = a - prev->linear;
-        if (prev->access == access && offset <= prev->size &&
-            (prev->linear ^ a) < CPU_PAGE_SIZE) {
-            if (offset + size > prev->size) {
-                memcpy(proof->bytes + prev->index + offset, ptr, size);
-                prev->size = (uint16_t)(offset + size);
-                proof->size = prev->index + prev->size;
-            }
-            return ptr;
-        }
-    }
     if (proof->count == sizeof(proof->reads) / sizeof(proof->reads[0])) return NULL;
-    proof->reads[proof->count++] = (IdleRead){a, (uint16_t)proof->size, (uint16_t)size, access};
-    memcpy(proof->bytes + proof->size, ptr, size);
-    proof->size += size;
+    proof->reads[proof->count++] = (RSIdleRead){a, 0, (uint16_t)size, access};
     return ptr;
+}
+
+// No guest, worker or device runs between the read-only probe and this
+// snapshot. A missing mapping or a full buffer simply declines the proof.
+static bool snapshot_idle(IdleCheck *proof, unsigned id, int wp)
+{
+    proof->count = rs_idle_compact(proof->reads, proof->count, CPU_PAGE_SIZE);
+    unsigned used = 0;
+    for (unsigned j = 0; j < proof->count; ++j) {
+        RSIdleRead *r = &proof->reads[j];
+        const uint8_t *ptr = cpu_rs_mp_page(id, r->linear, r->access, wp);
+        if (!ptr || used + r->size > sizeof(proof->bytes)) return false;
+        r->index = (uint16_t)used;
+        memcpy(proof->bytes + used, ptr, r->size);
+        used += r->size;
+    }
+    return true;
 }
 
 static bool matches(const IdleCheck *proof, unsigned id, const I386STAT *cpu)
 {
     if (memcmp(proof->input, cpu, IDLE_STATE)) return false;
-    for (unsigned j = 0; j < proof->count; ++j) {
-        const IdleRead *r = &proof->reads[j];
-        const uint8_t *ptr = cpu_rs_mp_page(id, r->linear, r->access, cpu->cpu_stat.page_wp);
-        if (!ptr || memcmp(proof->bytes + r->index, ptr, r->size)) return false;
+    for (unsigned j = 0; j < proof->count; ) {
+        const RSIdleRead *r = &proof->reads[j];
+        const uint8_t *page = cpu_rs_mp_page(id, r->linear & ~CPU_PAGE_MASK,
+                                             r->access, cpu->cpu_stat.page_wp);
+        if (!page) return false;
+        // Reuse this lookup only within this invocation and access class.
+        do {
+            const uint8_t *ptr = page + (r->linear & CPU_PAGE_MASK);
+            const uint8_t *saved = proof->bytes + r->index;
+            if (r->size == 4) {
+                if (memcmp(saved, ptr, 4)) return false;
+            } else if (memcmp(saved, ptr, r->size)) return false;
+            if (++j == proof->count) break;
+            ++r;
+        } while (r->access == r[-1].access && (r->linear ^ r[-1].linear) < CPU_PAGE_SIZE);
     }
     return true;
 }
@@ -393,9 +399,9 @@ static void learn_idle(const I386STAT *cpu, unsigned id, int32_t ahead, int32_t 
     RSIdleView v = { .pc = pc, .flags = {r->eflags.d & 255, s->ovflag}, .pci_entry = pci,
                      .context = &context, .borrow = idle_page };
     memcpy(v.reg, r->reg, sizeof(v.reg));
-    proof->count = proof->size = 0;
+    proof->count = 0;
     int32_t ticks = (int32_t)rs_idle_period(&v);
-    if (!ticks || ticks > budget) return;
+    if (!ticks || ticks > budget || !snapshot_idle(proof, id, s->page_wp)) return;
     memcpy(proof->input, cpu, IDLE_STATE);
     proof->pci = pci;
     proof->ticks = ticks;
@@ -486,6 +492,16 @@ void rs_mp_limit(void)
     }
 }
 
+// Only SYSENTER and TSC_AUX are live in this MSR format. Keep the BSP's
+// reserved words in i386msr and each AP's in its save record. They are
+// preserved across a state round trip without copying them on every slice.
+static inline void transfer_msr(I386MSR *dst, const I386MSR *src)
+{
+    dst->version = src->version;
+    dst->reg = src->reg;
+    dst->regs[AUX_SLOT] = src->regs[AUX_SLOT];
+}
+
 // I386STAT has both private state and board state. Keep A20, ITF and
 // memory bank selection global, and retain the current physical clock.
 // No GPR pointers move: NP2kai's single-instruction services refer to this
@@ -493,7 +509,7 @@ void rs_mp_limit(void)
 static void save(unsigned i)
 {
     memcpy(&slot[i].state, &CPU_STATSAVE, offsetof(I386STAT, cpu_type));
-    slot[i].msr = i386msr;
+    transfer_msr(&slot[i].msr, &i386msr);
 }
 
 static void restore(unsigned i)
@@ -502,7 +518,7 @@ static void restore(unsigned i)
     rs_mp_id = i;
     memcpy(&CPU_STATSAVE, &slot[i].state, offsetof(I386STAT, cpu_type));
     CPU_ADRSMASK = mask;
-    i386msr = slot[i].msr;
+    transfer_msr(&i386msr, &slot[i].msr);
     rs_x87_select();
 #if defined(USE_CPU_EIPMASK)
     CPU_EIPMASK = CPU_STATSAVE.cpu_inst_default.op_32 ? UINT32_MAX : UINT16_MAX;
@@ -526,7 +542,8 @@ static void start(unsigned i)
 #endif
     rs_mp_id = i;
     memset(&CPU_STATSAVE, 0, offsetof(I386STAT, cpu_type));
-    i386msr = (I386MSR){.version = I386MSR_VERSION};
+    slot[i].msr = (I386MSR){.version = I386MSR_VERSION};
+    transfer_msr(&i386msr, &slot[i].msr);
     ia32_initreg();
     CPU_ADRSMASK = mask;
 #if defined(USE_TSC)

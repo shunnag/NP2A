@@ -150,7 +150,7 @@ found:
     mov ecx, 16
     rep movsd
     xor esi, esi
-#if !defined(MP_WORK)
+#if !defined(MP_WORK) && !defined(MP_LIVE)
     mov dword ptr [0x28408], 0x0008ffb0
     mov dword ptr [0x2840c], 0x00018e00
 #endif
