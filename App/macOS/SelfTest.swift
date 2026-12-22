@@ -1315,6 +1315,39 @@ enum SelfTest {
         model.settingsEditor.settings.fmVolume = 37
         await model.commitSettings()
 
+        if model.settingsEditor.catalog.has("usehdrvn") {
+            // Resolve a real sandbox bookmark in this model's temporary
+            // library. The same INI path alone must not grant access.
+            let prior = model.settingsEditor.settings
+            let name = AppModel.sharedFolderBookmark
+            let share = folder.appending(path: "RS 読み取り", directoryHint: .isDirectory)
+            do {
+                try FileManager.default.createDirectory(at: share, withIntermediateDirectories: false)
+                model.settingsEditor.settings[bool: "use_hdrv"] = true
+                model.settingsEditor.settings[number: "hdrv_acc"] = 1
+                model.settingsEditor.settings[bool: "usehdrvn"] = true
+                model.settingsEditor.settings[text: "hdrvroot"] = share.path(percentEncoded: false)
+                if !(await model.commitSettings()) || model.sharedFolderAccess != nil {
+                    fail("the NT share accepted a path without a folder bookmark")
+                }
+                model.bookmarks.setFolder(share, name: name)
+                await model.updateSharedFolderAccess()
+                if model.sharedFolderAccess != .readOnly {
+                    fail("the NT share could not open the selected folder read-only")
+                }
+                model.bookmarks.setFolder(nil, name: name)
+                await model.updateSharedFolderAccess()
+                if model.sharedFolderAccess != nil || model.bookmarks.folderAccessMode(name: name) != nil {
+                    fail("the NT share retained a revoked bookmark")
+                }
+                report["ntFolder"] = ["unselected", "read-only", "revoked"]
+            } catch {
+                fail("could not create the NT folder fixture: \(error.localizedDescription)")
+            }
+            model.settingsEditor.settings = prior
+            if !(await model.commitSettings()) { fail("could not restore the shared-folder settings") }
+        }
+
         // The toolbar also works when Settings > Input was never opened.
         let captureOnClick = Bindable(model).clickToCapture
         if !captureOnClick.wrappedValue || !model.input.clickToCapture { fail("click to capture is not on by default") }
