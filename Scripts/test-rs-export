@@ -192,8 +192,11 @@ def main():
                         "RS-specific references in stable " + label + " export")
                 require((b"+NP2A_API void np2a_mouse_position" in patch) == (label != "playback"),
                         label + " has the wrong mouse API")
-                for feature in (b"+NP2A_API uint64_t np2a_audio_fast_forward", b"SpeedMode.untilInput"):
+                for feature in (b"+NP2A_API uint64_t np2a_audio_fast_forward", b"SpeedMode.untilInput",
+                                b'+        SendableKey("CTRL+SHIFT+ESC"', b"taskManagerChordSharesHeldShift"):
                     require((feature in patch) == (label != "devices"), label + " has the wrong speed controls")
+                if label != "devices":
+                    require({"Docs/ja/guide.md", "Docs/en/guide.md"} <= paths, label + " lost playback instructions")
                 if label == "playback":
                     require(not any(p.startswith("Patches/") for p in paths),
                             "Standalone playback patched the upstream CPU")

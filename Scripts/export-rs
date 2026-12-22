@@ -40,7 +40,10 @@ DEVICES = ("f030ee3630e1bcba8467e2d9bfcd2cadb9e711ba",  # saved device state
            "b3ccb608eeb2c0e603dbc408290ef22972c3ba05",  # Cirrus
            "47ec0160cd882ac8709795eab306b49cf0ae5fb6",  # disabled Cirrus and HMA
            "31f6343fb1a2418ba7d5975ea94d5d413f79b8d2")  # IDE controller initialization
-PLAYBACK = "72307f3ceb5633b3001194c99f4d7bdc225648a6"
+FAST_FORWARD = "72307f3ceb5633b3001194c99f4d7bdc225648a6"
+SEND_KEY = "052fb2d1d70f21094da773e3912092302a28e9d9"
+PLAYBACK_GUIDE = "1acd22eccc51774b4e602dd82d5756207b1afee7"
+PLAYBACK = (FAST_FORWARD, SEND_KEY, PLAYBACK_GUIDE)
 
 
 def require(ok, reason):
@@ -100,23 +103,28 @@ def export(parts, work):
         if devices:
             anchors["Patches/NP2kai/README.md"] = b"| [0106]"
         entries = {path: b"" for path in anchors}
-        for commit in (DEVICES if devices else ()) + ((PLAYBACK,) if playback else ()):
+        for commit in (DEVICES if devices else ()) + (PLAYBACK if playback else ()):
             git("merge-base", "--is-ancestor", commit, tip)
             before = commit + "^"
             names = set(git("diff", "--name-only", before, commit).decode().splitlines())
-            if commit == PLAYBACK:
+            if commit == PLAYBACK_GUIDE:
+                # Omit RS-only measurements and setup instructions.
+                names = {"Docs/ja/guide.md", "Docs/en/guide.md"}
+            if commit in (FAST_FORWARD, SEND_KEY):
                 # The stable app has neither --playback-only nor the RS test
                 # preset. Retain its self-test. Insert the one new translation
                 # above the existing catalog even if the mouse patch ran first.
-                names.remove("App/macOS/SelfTest.swift")
+                if commit == FAST_FORWARD:
+                    names.remove("App/macOS/SelfTest.swift")
                 loc = "App/macOS/Localizable.xcstrings"
                 names.remove(loc)
                 lines = git("diff", "-U0", before, commit, "--", loc).splitlines(keepends=True)
                 addition = b"".join(line[1:] for line in lines if line.startswith(b"+    "))
                 key = b'  "strings" : {\n'
-                require(b'"Fast forward until a key or click"' in addition, "Missing playback translation")
+                expected = b'"Fast forward until a key or click"' if commit == FAST_FORWARD else b'"Open Task Manager'
+                require(expected in addition, "Missing playback translation")
                 stage(loc, replace(git("show", ":" + loc), key, key + addition))
-                if not devices:
+                if not devices and commit == FAST_FORWARD:
                     # The old mouse paths lack the viewport conversion calls,
                     # so place both observers at method entry.
                     view = "Sources/NP2Kit/Presentation/ScreenView+AppKit.swift"
