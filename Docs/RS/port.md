@@ -18,7 +18,9 @@
 
 [書き出しツール](../../Scripts/export-rs)はコミット済みの `HEAD` を対象にします。各パッチは同じ基点から適用します。複数の項目を取り込む場合は `--component` を繰り返して1本にまとめます。`core` は研究モジュールを含み、`settings` は `core` を含みます。
 
-`devices` は本流向けに選んだ0108〜0111のコミットから組み立てます。Cirrusが無効な場合のHMA判定を含み、RS専用の0107と0112は除外します。マウスのAPIを本流の関数表の末尾に加え、既存の順序を保ちます。`core` は周辺機器のコア側とNPDISPの接続を含み、`settings` は入力・表示とWindows 2000の設定画面も含みます。ビルド15のアーカイブ上で確認できます。
+`devices` は本流向けに選んだ0108〜0111のコミットから組み立てます。Cirrusが無効な場合のHMA判定を含みます。マウスのAPIを本流の関数表の末尾に加え、既存の順序を保ちます。ビルド15のアーカイブ上で確認できます。
+
+RS専用の0107と0112〜0116は `core` に含めました。Windows 2000用のNPDISP、npstor、NPCLIP、NPJOY、読み取り専用のHostdrvを接続します。`settings` を選ぶと入力・表示・ドライブ・共有ドライブなどの設定、Mac側の権限と明示的なテキストの受け渡しも利用できます。ドライバは[個別に用意](windows2000-desktop.md)します。NP21/W rev108β7用には[保存状態とNTディレクトリの修正](../../Patches/NP21W/README.md)を別に用意しました。
 
 ```sh
 Scripts/test-rs-export --build devices
@@ -110,9 +112,9 @@ Scripts/test-rs-export --build core --build settings
 Scripts/test-rs-release --all-cores
 ```
 
-- `--bundle` は新しいディレクトリに7モジュールと5種類の一式、説明、SHA-256を保存します。既存の出力を上書きしません。
+- `--bundle` は新しいディレクトリに8モジュールと5種類の一式、説明、SHA-256を保存します。既存の出力を上書きしません。
 - [書き出し](../../Scripts/export-rs)には一時インデックスと一時オブジェクト領域を使用します。生成したパッチを基点に再適用し、GitのツリーIDを照合します。`full` は画像や実行権限を含めてRSのコミットと同じツリーであることも確認します。
-- [移植試験](../../Scripts/test-rs-export)の `--combinations` は7モジュールの全127通りでファイルごとの差分を照合します。`--build all` は7つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。
+- [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合します。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。
 - [公開版との比較](tests.md#公開版と直接比較する)にはリリース時のテストプログラム、ディスク、依存関係を使います。`Scripts/export-core-patch` はNP2kai単体向けなので、RSのフックを除外します。
 
 次のリリースを基点にするときは、旧RSの先端を保ったまま新しいタグから統合し、`Scripts/export-rs` の `BASE` と `VERSION` を更新します。本流で採用済みの処理を重ねず、NP2kaiのパッチからソースを再生成し、上の検証をやり直します。

@@ -8,6 +8,8 @@ This branch builds on [NP2A 0.86.104.260905.15](https://github.com/shunnag/NP2A/
 
 ## Windows on the PC-9821
 
+In **Settings → Machine**, preview the two-CPU Windows 2000 configuration. Start with a copy of the guest disk and keep the PCI configuration used at installation. The [desktop guide](RS/windows2000-desktop.md) covers optional [NP21/W drivers](https://simk98.github.io/np21w/download.html), the seamless mouse, accelerated graphics, sound, data disks, text transfer and a read-only Mac folder. See the [measurements and limitations](RS/windows2000-performance.md). Both guides are in Japanese.
+
 Microsoft Windows 2000 Professional for the PC-9800 series ran on **two CPUs**, the [limit for this edition](RS/windows2000.md#エディションとcpu数). Both CPUs passed the floating-point tests on the original release, SP4, and SP4 with Update Rollup 1 v2 (KB891861). The graphs show a test pinned to each processor on the original release.
 
 | Task Manager | Device Manager |

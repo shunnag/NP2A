@@ -167,6 +167,81 @@ def launch_rows(final):
         yield f"| {title} | {a:,.3f} | {b:,.3f} | {a / b:.2f}倍 |"
 
 
+def check_desktop():
+    """Rebuild the two timing tables. Do not pool the pilot boots."""
+    display = {
+        "npdisp-no-idle": "NPDISP、待機の短縮をオフ",
+        "npdisp-software": "NPDISP、画像転送の高速化をオフ",
+        "npdisp": "NPDISP、両方オン",
+        "xe10": "参考値　Cirrus Xe10",
+    }
+    drives = {"data-ide": "IDE 2", "data-npstor": "専用SCSI 0、npstor"}
+    pilots = {f"data-{trial}-{bus}" for trial in ("early", "busy") for bus in ("ide", "npstor")}
+    probes = ("RSSMP", "RSX87", "GDI", "Write", "Read", "Idle")
+    sizes = {(board, probe): (2 if board in drives else 1) * (1 if probe == "Idle" else 5)
+             for board in display.keys() | drives.keys() | pilots for probe in probes}
+    samples = defaultdict(list)
+    fields = "board probe run clocks32 wall_ns process_ns".split()
+    for where, row in records(DOCS / "windows2000-desktop.tsv", fields):
+        key = row["board"], row["probe"]
+        if key not in sizes or int(row["run"]) != len(samples[key]) + 1:
+            raise ValueError(f"{where}: unexpected board, probe or trial order")
+        clocks = row["clocks32"]
+        if not (clocks == "-" if key[1] == "Idle" else 0 < int(clocks) < 2**32):
+            raise ValueError(f"{where}: unexpected clock count")
+        pair = int(row["wall_ns"]), int(row["process_ns"])
+        if min(pair) <= 0:
+            raise ValueError(f"{where}: expected positive durations")
+        samples[key].append(pair)
+    if {key: len(data) for key, data in samples.items()} != sizes:
+        raise ValueError("Missing or extra Windows 2000 desktop measurements")
+    published = (DOCS / "windows2000-performance.md").read_text(encoding="utf-8").splitlines()
+
+    def timing(board, probe, index):
+        return median(pair[index] for pair in samples[board, probe]) / 1e6
+
+    for board, name in {**display, **drives}.items():
+        if board in display:
+            values = [f"{timing(board, probe, 0):,.2f}" for probe in probes]
+        else:
+            values = [f"{timing(board, probe, i):.2f} ms" for probe in ("Write", "Read") for i in (0, 1)]
+        line = "| " + " | ".join([name, *values]) + " |"
+        if published.count(line) != 1:
+            raise ValueError("Missing or inconsistent desktop measurement: " + line)
+
+
+def check_lto():
+    """Verify the rotation, matched machine counters and CPU time medians."""
+    labels = {
+        "2000": "Cirrus 2,000", "4000": "Cirrus 4,000", "6000": "Cirrus 6,000",
+        "10000": "Cirrus 10,000", "22000": "Cirrus 22,000", "desk": "Cirrus RSDESK",
+        "ndesk": "NPDISP RSDESK", "ndraw": "NPDISP RSGDI", "nidle": "NPDISP 待機",
+    }
+    builds = ("O3", "ThinLTO", "FullLTO")
+    fields = "interval frames repetition order build wall_us process_us sections ap_slices ipis".split()
+    pending = {(key, rep, n) for key in labels for rep in range(1, 4) for n in range(1, 4)}
+    matched, timings = {}, defaultdict(list)
+    for where, row in records(DOCS / "windows2000-lto.tsv", fields):
+        key, rep, n = row["interval"], int(row["repetition"]), int(row["order"])
+        if (key, rep, n) not in pending or row["build"] != builds[(rep + n - 2) % 3]:
+            raise ValueError(f"{where}: unexpected build or trial order")
+        pending.remove((key, rep, n))
+        state = tuple(int(row[k]) for k in ("frames", "sections", "ap_slices", "ipis"))
+        if min(state) <= 0 or matched.setdefault(key, state) != state or state[1] != (57 if key.startswith("n") else 56):
+            raise ValueError(f"{where}: inconsistent frame count, sections, AP activity or IPIs")
+        if min(int(row["wall_us"]), int(row["process_us"])) <= 0:
+            raise ValueError(f"{where}: invalid duration")
+        timings[key, row["build"]].append(int(row["process_us"]))
+    if pending:
+        raise ValueError("Missing LTO measurements")
+    published = (DOCS / "windows2000-performance.md").read_text(encoding="utf-8").splitlines()
+    for key, name in labels.items():
+        values = [f"{median(timings[key, build]) / 1000:,.1f}" for build in builds]
+        line = "| " + " | ".join([name, str(matched[key][0]), *values]) + " |"
+        if published.count(line) != 1:
+            raise ValueError("Missing or inconsistent LTO measurement: " + line)
+
+
 def check(verbose=False, *, counters=None):
     if counters is None:
         counters = {}
@@ -197,6 +272,10 @@ def check(verbose=False, *, counters=None):
 if __name__ == "__main__":
     try:
         check(verbose=True)
+        check_desktop()
+        check_lto()
         print("72 boots / 216 pairs plus 12 boots / 36 additional pairs: guest counters and five tables verified")
+        print("12 desktop boots / 312 intervals: trial order, durations and two tables verified")
+        print("9 replay windows / 81 trials: compiler rotation, machine counters and LTO table verified")
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc

@@ -10,6 +10,8 @@
 
 ## PC-9800版のWindowsを動かす
 
+**[Windows 2000を2 CPUで使う](Docs/RS/windows2000-desktop.md)**　「設定 → マシン」で2 CPU用の構成を確認できます。NP21/Wのドライバを使うと、1024×768の32ビット表示、シームレスマウス、86音源、データ用SCSI、Macとのファイルや文字の受け渡しができます。[速度と待機時の測定](Docs/RS/windows2000-performance.md)
+
 Windows 2000 Professional 日本語版で、[このエディションの上限](Docs/RS/windows2000.md#エディションとcpu数)となる **2 CPU** が動作しました。初期版、SP4、SP4＋KB891861 v2で両CPUの計算結果を確認しています。下は初期版でCPU 0と1に浮動小数点の計算を割り当てたときの画面です。
 
 | 2 CPUの使用率 | デバイス マネージャ |
