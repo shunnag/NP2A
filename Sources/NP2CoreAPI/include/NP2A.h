@@ -179,7 +179,8 @@ typedef enum np2a_result {
 	NP2A_ERROR_STATE = -2,			/**< not initialised / already initialised */
 	NP2A_ERROR_IO = -3,			/**< a file could not be read or written */
 	NP2A_ERROR_FAILED = -4,			/**< the core reported a failure */
-	NP2A_ERROR_FMGEN_REQUIRED = -5		/**< the saved state requires fmgen */
+	NP2A_ERROR_FMGEN_REQUIRED = -5,		/**< the saved state requires fmgen */
+	NP2A_ERROR_SHARED_FOLDER_BUSY = -6	/**< Windows has an open host file */
 } np2a_result;
 
 /* ---- configuration ------------------------------------------------------ */
@@ -1154,6 +1155,12 @@ NP2A_API void np2a_joystick_sample(bool connected, uint32_t buttons, uint16_t x,
 NP2A_API void np2a_mouse_position(bool available, uint16_t x, uint16_t y);
 /** [any thread] The guest has read an available position since entry. */
 NP2A_API bool np2a_mouse_position_used(void);
+
+/**
+ * [core thread] Authorise the selected read-only NT share for this session.
+ * NULL revokes access. An INI path or a saved state cannot grant access.
+ */
+NP2A_API bool np2a_rs_share_folder(const char *folder);
 
 #ifdef __cplusplus
 }

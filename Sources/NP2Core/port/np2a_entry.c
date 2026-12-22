@@ -105,6 +105,7 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.joystick_sample = np2a_joystick_sample,
 		.mouse_position = np2a_mouse_position,
 		.mouse_position_used = np2a_mouse_position_used,
+		.rs_share_folder = np2a_rs_share_folder,
 	};
 	return &api;
 }

@@ -17,6 +17,7 @@
 #include <rs_mp.h>
 #include <rs_display.h>
 #include <rs_storage.h>
+#include <ntshare.h>
 #endif
 #include <pccore.h>
 #include <io/iocore.h>
@@ -1398,6 +1399,8 @@ void pccore_reset(void) {
   rs_nd2_reset();
   rs_stor_reset();
   rs_stor_bind();
+  rs_nt_reset();
+  rs_nt_bind();
 #endif
 
   CS_BASE = 0xf0000;

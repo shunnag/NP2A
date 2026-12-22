@@ -9,6 +9,12 @@ extern int nd2_map_test(void);
 extern int nd2_draw_test(int phase);
 extern int storage_test(int phase);
 extern int joy_status(void);
+extern int nt_active(void);
+extern int nt_read_sample(void);
+extern int nt_open_file(void);
+extern void nt_cleanup(void);
+extern int nt_cached(void);
+extern void nt_begin_request(void);
 extern int joy_report(unsigned x, unsigned y);
 extern int clip_version(int enabled);
 extern int clip_connect(uint32_t session);
@@ -25,7 +31,50 @@ int main(int argc, char **argv)
     REQUIRE(api->initialize(&config) == NP2A_OK);
     api->set_save_on_terminate(false);
     api->run_frame();
-    if (!strcmp(argv[2], "joy")) {
+    if (!strcmp(argv[2], "nt")) {
+        REQUIRE(argc == 6 && !nt_active());
+        REQUIRE(api->setting_set("hdrvroot", argv[4]) == NP2A_OK);
+        REQUIRE(api->setting_set("use_hdrv", "true") == NP2A_OK);
+        REQUIRE(api->setting_set("hdrv_acc", "1") == NP2A_OK);
+        REQUIRE(api->setting_set("usehdrvn", "true") == NP2A_OK);
+        api->reset();
+        REQUIRE(!nt_active() && !nt_read_sample());
+        REQUIRE(api->rs_share_folder(argv[5]) && !nt_active());
+        REQUIRE(api->rs_share_folder(argv[4]) && nt_active() && nt_read_sample());
+        REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        nt_begin_request();
+        REQUIRE(api->state_save(argv[3]) == NP2A_ERROR_SHARED_FOLDER_BUSY);
+        api->reset();
+        REQUIRE(nt_active() && nt_open_file());
+        REQUIRE(api->rs_share_folder(argv[4]));
+        REQUIRE(api->state_save(argv[3]) == NP2A_ERROR_SHARED_FOLDER_BUSY);
+        nt_cleanup();
+        REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        api->reset();
+        REQUIRE(nt_active() && !nt_cached());
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK && nt_active() && nt_cached());
+        REQUIRE(nt_read_sample());
+        REQUIRE(api->rs_share_folder(NULL) && !nt_active() && !nt_read_sample());
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK && !nt_active());
+        REQUIRE(nt_cached() && !nt_read_sample());
+        REQUIRE(api->rs_share_folder(argv[4]) && nt_active());
+        REQUIRE(api->setting_set("hdrv_acc", "3") == NP2A_OK);
+        REQUIRE(!nt_active() && !nt_read_sample());
+        REQUIRE(api->setting_set("hdrv_acc", "1") == NP2A_OK);
+        REQUIRE(nt_active() && !api->rs_share_folder("") && !nt_active());
+        REQUIRE(api->setting_set("usehdrvn", "false") == NP2A_OK);
+        api->reset();
+        REQUIRE(api->rs_share_folder(argv[4]) && !nt_active());
+    } else if (!strcmp(argv[2], "ntbad")) {
+        REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED);
+        REQUIRE(api->setting_set("usehdrvn", "true") == NP2A_OK);
+        api->reset();
+        for (int i = 4; i < argc; ++i) {
+            REQUIRE(api->state_load(argv[i]) == NP2A_ERROR_FAILED);
+            REQUIRE(!nt_cached() && !nt_active());
+        }
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK && nt_cached() && !nt_active());
+    } else if (!strcmp(argv[2], "joy")) {
         int detached = joy_status();
         REQUIRE(api->setting_set("rs_joy", "true") == NP2A_OK);
         REQUIRE(joy_status() == detached);
@@ -140,6 +189,9 @@ int main(int argc, char **argv)
     REQUIRE(api->setting_get("rs_nd2", value, sizeof(value)) != NP2A_OK);
     REQUIRE(api->setting_get("USENP2ST", value, sizeof(value)) != NP2A_OK);
     REQUIRE(api->setting_get("rs_clip", value, sizeof(value)) != NP2A_OK);
+    REQUIRE(api->setting_get("rs_joy", value, sizeof(value)) != NP2A_OK);
+    REQUIRE(api->setting_get("usehdrvn", value, sizeof(value)) != NP2A_OK);
+    REQUIRE(!api->rs_share_folder(NULL));
     api->terminate();
     return 0;
 }

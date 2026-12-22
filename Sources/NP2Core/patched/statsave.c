@@ -27,6 +27,7 @@
 #include <rs_mp.h>
 #include <rs_display.h>
 #include <rs_storage.h>
+#include <ntshare.h>
 #endif
 #if defined(SUPPORT_YMFM_FIX)
 #include <np2_ymfm.h>
@@ -1740,6 +1741,14 @@ int statsave_save_d(void) {
   tblterm = tbl + NELEMENTS(np2tbl);
   while (tbl < tblterm) {
 #if defined(NP2A_RS)
+    if (rs_nt_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
+      static const SFENTRY ntdrive = {"RS-NTHD", 1, STATFLAG_BIN, NULL, 0};
+      ret |= statflag_createsection(sffh, &ntdrive);
+      if (ret == STATFLAG_FAILURE || !rs_nt_save(&sffh->sfh)) {
+        ret = STATFLAG_FAILURE;
+        break;
+      }
+    }
     if (rs_stor_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
       static const SFENTRY storage = {"RS-STOR", 1, STATFLAG_BIN, NULL, 0};
       ret |= statflag_createsection(sffh, &storage);
@@ -1862,7 +1871,7 @@ int statsave_check(const OEMCHAR *filename, OEMCHAR *buf, int size) {
   int ret;
   BOOL done;
 #if defined(NP2A_RS)
-  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE;
+  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
 #endif
   const SFENTRY *tbl;
   const SFENTRY *tblterm;
@@ -1876,6 +1885,18 @@ int statsave_check(const OEMCHAR *filename, OEMCHAR *buf, int size) {
   ret = STATFLAG_SUCCESS;
   while ((!done) && (ret != STATFLAG_FAILURE)) {
     ret |= statflag_readsection(sffh);
+    if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "RS-NTHD\0\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_nt_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_nt_load(&sffh->sfh, sffh->sfh.hdr.size, false))
+        ret = STATFLAG_FAILURE;
+      rs_nt_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
     if (ret != STATFLAG_FAILURE &&
         !memcmp(sffh->sfh.hdr.index, "RS-STOR\0\0", 10)) {
 #if defined(NP2A_RS)
@@ -1932,6 +1953,7 @@ int statsave_check(const OEMCHAR *filename, OEMCHAR *buf, int size) {
 #if defined(NP2A_RS)
         if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
         if (rs_stor_active != !!rs_stor_seen) ret = STATFLAG_FAILURE;
+        if (rs_nt_active != !!rs_nt_seen) ret = STATFLAG_FAILURE;
 #endif
         done = TRUE;
         break;
@@ -2021,7 +2043,7 @@ int statsave_load_d(void) {
   int ret;
   BOOL done;
 #if defined(NP2A_RS)
-  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE;
+  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
 #endif
   const SFENTRY *tbl;
   const SFENTRY *tblterm;
@@ -2079,6 +2101,18 @@ int statsave_load_d(void) {
   while ((!done) && (ret != STATFLAG_FAILURE)) {
     ret |= statflag_readsection(sffh);
     if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "RS-NTHD\0\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_nt_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_nt_load(&sffh->sfh, sffh->sfh.hdr.size, true))
+        ret = STATFLAG_FAILURE;
+      rs_nt_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
+    if (ret != STATFLAG_FAILURE &&
         !memcmp(sffh->sfh.hdr.index, "RS-STOR\0\0", 10)) {
 #if defined(NP2A_RS)
       if (rs_stor_seen || sffh->sfh.hdr.ver != 1 ||
@@ -2133,6 +2167,7 @@ int statsave_load_d(void) {
 #if defined(NP2A_RS)
         if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
         if (rs_stor_active != !!rs_stor_seen) ret = STATFLAG_FAILURE;
+        if (rs_nt_active != !!rs_nt_seen) ret = STATFLAG_FAILURE;
 #endif
         done = TRUE;
         break;
@@ -2258,6 +2293,7 @@ int statsave_load_d(void) {
   cbuscore_bind();
 #if defined(NP2A_RS)
   rs_stor_bind();
+  rs_nt_bind();
 #endif
   fmboard_bind();
 

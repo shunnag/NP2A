@@ -140,6 +140,7 @@ static const INITBL s_items[] = {
 	U8("USENP2ST", INITYPE_BOOL, rs_stor_requested, 0, RESET),
 	U8("rs_clip", INITYPE_BOOL, rs_clip_requested, 0, RESET),
 	U8("rs_joy", INITYPE_BOOL, rs_joy_requested, 0, RESET),
+	U8("usehdrvn", INITYPE_BOOL, np2cfg.hdrvntenable, 0, RESET),
 #endif
 	ARGH8("DIPswtch", np2cfg.dipsw, RESET, HOOK(DIPSW), FLAGS(GUEST)),
 	ARGH8("MEMswtch", np2cfg.memsw, RESET, HOOK(MEMSW), FLAGS(GUEST)),
@@ -1269,6 +1270,9 @@ static BOOL s_defaults_taken;
 static void apply_and_snapshot_defaults(void)
 {
 	pccore_setdefault();
+#if defined(NP2A_RS)
+	np2cfg.hdrvntenable = 0;
+#endif
 #if defined(NP2A_MIDI)
 	np2cfg.vol_midi = NP2A_MIDI_VOLUME_DEFAULT;
 #endif

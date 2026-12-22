@@ -13,6 +13,7 @@
 #include "../rs/rs_mp.h"
 #include "../rs/boost.h"
 #include "../rs/clip.h"
+#include "../rs/ntshare.h"
 #endif
 
 #include <os/lock.h>
@@ -546,6 +547,7 @@ void np2a_terminate(void)
 #if defined(NP2A_RS)
 	rs_stop();
 	rs_clip_reset(&rs_clip, false);
+	rs_nt_stop();
 #endif
 	/* After pccore_term(): its sound_term() freed the synthesizers, and the
 	   boards' destructors have released their MIDI handles. */
@@ -593,6 +595,16 @@ np2a_result np2a_rs_processors(uint32_t count)
 #else
 	(void)count;
 	return NP2A_ERROR_STATE;
+#endif
+}
+
+bool np2a_rs_share_folder(const char *folder)
+{
+#if defined(NP2A_RS)
+	return np2a_initialized && rs_nt_authorize(folder);
+#else
+	(void)folder;
+	return false;
 #endif
 }
 
@@ -1377,6 +1389,9 @@ np2a_result np2a_state_save(const char *path)
 	if (!np2a_initialized) {
 		return NP2A_ERROR_STATE;
 	}
+#if defined(NP2A_RS)
+	if (rs_nt_busy()) return NP2A_ERROR_SHARED_FOLDER_BUSY;
+#endif
 	if (!finish_floppy_changes() || !finish_cd_change()) {
 		return NP2A_ERROR_IO;
 	}

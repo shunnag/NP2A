@@ -121,6 +121,7 @@ typedef struct np2a_core_api {
 	void (*_Nonnull joystick_sample)(bool connected, uint32_t buttons, uint16_t x, uint16_t y, uint8_t face);
 	void (*_Nonnull mouse_position)(bool available, uint16_t x, uint16_t y);
 	bool (*_Nonnull mouse_position_used)(void);
+	bool (*_Nonnull rs_share_folder)(const char *folder);
 } np2a_core_api;
 
 /** The PC-9821 core (NP2Core: IA-32 CPU). */

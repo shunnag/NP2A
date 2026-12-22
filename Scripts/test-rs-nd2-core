@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Test RS display, SCSI, text, the shared page walker and state preflight without guest media.
+"""Test RS devices, the shared page walker and state preflight without guest media.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 from pathlib import Path
+import os
 import runpy
 import shutil
 import struct
@@ -24,6 +25,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         out.write(b"\n" + (tests / "clip.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/npjoy.c").open("ab") as out:
         out.write(b"\n" + (tests / "joy.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/ntshare.c").open("ab") as out:
+        out.write(b"\n" + (tests / "nt.inc").read_bytes())
     shutil.copytree(tests, project / "Bench", ignore=shutil.ignore_patterns("*.inc"))
     exe = bench["compile_bench"](project, manifest)
     state = base / "display.s0"
@@ -35,6 +38,33 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             f"[NP2A]\nExMemory=8\nUSE_CLGD={cirrus}\nCLGDTYPE=005b\nrs_nd2={board}\n")
         subprocess.run([exe, machine, mode, state, *extra], check=True)
 
+    folder = base.resolve() / "Shared files"
+    data = folder / "Data"
+    data.mkdir(parents=True)
+    (data / "test.txt").write_bytes(b"test")
+    (data / "test.link").symlink_to("test.txt")
+    (folder / "alias").symlink_to("Data")
+    os.mkfifo(data / "pipe")
+    run("nt", folder, data, board="false")
+    if (data / "test.txt").read_bytes() != b"test" or (data / "new.txt").exists():
+        raise SystemExit("The read-only share changed")
+    contents = state.read_bytes()
+    start = contents.index(b"RS-NTHD\0\0\0")
+    size, = struct.unpack_from("<I", contents, start + 12)
+    stop = start + 16 + ((size + 15) & ~15)
+    drive = contents[start:stop]
+    if b"\x5c\x00R\x00S\x00" in drive or os.fsencode(folder) in drive:
+        raise SystemExit("NT state stored a volume or Mac path")
+    cases = [b"", drive + drive, drive[:-16]]
+    for off in (10, 12, 16, 20, 22, 24, 26, 28, 16 + size - 1):
+        cases.append(drive[:off] + bytes([drive[off] ^ 1]) + drive[off+1:])
+    invalid_nt = []
+    for i, value in enumerate(cases):
+        path = base / f"nt-invalid-{i}.s0"
+        path.write_bytes(contents[:start] + value + contents[stop:])
+        invalid_nt.append(path)
+    run("ntbad", *invalid_nt, board="false")
+    print(f"Read-only NT share, grant lifecycle, Windows cache and {len(cases)} invalid states OK", flush=True)
     run("joy", board="false")
     print("NPJOY sample, disconnect, reset and state load OK", flush=True)
     run("clip", board="false")
