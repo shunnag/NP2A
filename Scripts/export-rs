@@ -45,7 +45,8 @@ FAST_FORWARD = "72307f3ceb5633b3001194c99f4d7bdc225648a6"
 SEND_KEY = "052fb2d1d70f21094da773e3912092302a28e9d9"
 PLAYBACK_GUIDE = "1acd22eccc51774b4e602dd82d5756207b1afee7"
 PLAYBACK = (FAST_FORWARD, SEND_KEY, PLAYBACK_GUIDE)
-WINDOWS_LAUNCH = "6495e3c3ec01fafba05b99426f30d1f8c7fbcd84"
+WINDOWS_LAUNCH = ("6495e3c3ec01fafba05b99426f30d1f8c7fbcd84",  # HDI startup
+                  "76d34a8b40584e9b17371ac3522de91118248605")  # add NHD
 
 
 def require(ok, reason):
@@ -97,11 +98,13 @@ def export(parts, work):
         # The isolated CLI depends on a different @main and launch delegate.
         # Undo its contribution to shared UI files in the export index,
         # preserving later edits and failing if a three-way merge conflicts.
-        git("merge-base", "--is-ancestor", WINDOWS_LAUNCH, tip)
-        patch = git("diff", "--no-ext-diff", "--binary", "--full-index",
-                    WINDOWS_LAUNCH, WINDOWS_LAUNCH + "^", "--", path)
         stage(path, read(path))
-        git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=patch)
+        for commit in reversed(WINDOWS_LAUNCH):
+            git("merge-base", "--is-ancestor", commit, tip)
+            patch = git("diff", "--no-ext-diff", "--binary", "--full-index",
+                        commit, commit + "^", "--", path)
+            if patch:
+                git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=patch)
         return git("show", ":" + path)
 
     def stable(devices, playback):
