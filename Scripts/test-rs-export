@@ -59,7 +59,7 @@ def test_build(tree, label):
     if label == "modules" or label in X["PARTS"]:
         # Test the minimal archive as well as the combination. Building
         # everything together can conceal a missing header or fixture.
-        options = {"ordering": ["20000"], "translate": ["--sanitize", "25000"],
+        options = {"ordering": ["20000"], "translate": ["--sanitize", "25000"], "nd2": ["--sanitize"],
                    "regions": ["--sanitize", "32768"], "simd": ["256"],
                    "floating": ["--qemu", "256"] if shutil.which("qemu-system-i386") else ["256"]}
         names = X["PARTS"] if label == "modules" else [label]
@@ -74,6 +74,7 @@ def test_build(tree, label):
         # The offline replay check and HLT control disk both depend on
         # shared code outside the CPU folder. Neither needs Windows media.
         verify("python3", "Tests/RS/Win32/replay.py")
+        verify("Scripts/test-rs-nd2-core")
         verify("Scripts/test-rs-lab", "--x87", "--build-only", "--write-disk", str(tree.parent / "lab.hdm"))
         standalone = run(tree, "Scripts/export-core-patch")
         included = [s for s in standalone.splitlines() if s.startswith(b"Included: ")]
@@ -177,7 +178,7 @@ def main():
                 if label not in ("settings", "devices"):
                     require(not any(p.startswith("App/") for p in paths), label + " changed UI")
             device_patches = {"Patches/NP2kai/0108-device-state.patch", "Patches/NP2kai/0109-absolute-mouse.patch",
-                              "Patches/NP2kai/0110-cirrus-scanout.patch"}
+                              "Patches/NP2kai/0110-cirrus-scanout.patch", "Patches/NP2kai/0111-disabled-cirrus.patch"}
             if label in ("devices", "core", "settings"):
                 require(device_patches <= paths and "Scripts/test-core-devices" in paths, "Missing device changes")
             if label == "devices":
@@ -194,6 +195,8 @@ def main():
                         label + " must keep helper counts and exclude RS bundle-specific playback")
                 require(("App/macOS/QuickStartView.swift" in paths) == (label == "settings"),
                         label + " should move the help page together with machine settings")
+                require(("App/macOS/Settings/DisplayPane.swift" in paths) == (label == "settings"),
+                        label + " should move the NPDISP picker together with machine settings")
                 require(b'+let withRS = Context.environment["NP2A_RS"] == "1"' in patch and
                         b'path: "NP2A-RS"' not in patch, label + " changed defaults")
                 require(all("-rs-" in p for p in paths - device_patches if p.endswith(".patch")),

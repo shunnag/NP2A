@@ -21,6 +21,7 @@ PARTS = {
     "floating": ("afp.c floating.c", "floating", "floating-x86.inc floating-horizontal.inc compare-tcg.S compare-tcg.py tcg.py Work/boot.inc"),
     "host": ("host.c host.h virtual.c vm_priv.h", "host ordering", "host.entitlements host-options.c ordering.S"),
     "isa": ("isa.h decode.c integer.h arith386.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
+    "nd2": ("nd2.c nd2.h", "nd2", ""),
     "apic": ("apic.c apic.h model.h mptable.c workers.c workers.h", "apic workers", ""),
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd", "idle.c packed.c media-vectors.inc shuffle-vectors.inc"),
@@ -34,7 +35,8 @@ CONTRACTS = {"Docs/port-contract.txt", "Docs/port-contract-i286.txt"}
 # reviewed device commits, even when later RS work edits the same files.
 DEVICES = ("f030ee3630e1bcba8467e2d9bfcd2cadb9e711ba",  # saved device state
            "0b3a9dd8cca157f4dcbb42935ca7d01836d3f374",  # seamless mouse
-           "b3ccb608eeb2c0e603dbc408290ef22972c3ba05")  # Cirrus
+           "b3ccb608eeb2c0e603dbc408290ef22972c3ba05",  # Cirrus
+           "47ec0160cd882ac8709795eab306b49cf0ae5fb6")  # disabled Cirrus and HMA
 
 
 def require(ok, reason):
@@ -148,7 +150,7 @@ def export(parts, work):
         stage(LIBRARY, replace(read(LIBRARY), b"NP2A-RS", b"NP2A", 2))
         if "settings" in parts:
             take({"App/macOS/Settings/MachinePane.swift", "App/macOS/Settings/RSExecutionSection.swift",
-                  "App/macOS/QuickStartView.swift"})
+                  "App/macOS/Settings/DisplayPane.swift", "App/macOS/QuickStartView.swift"})
             model = "App/macOS/AppModel.swift"
             value = replace(read(model), b"NP2A-RS", b"NP2A", 3)
             value = replace(value, 'return "NP2A — \\(name)"'.encode(), b"return name")
@@ -175,8 +177,8 @@ def export(parts, work):
                     return row
 
                 value = replace(value, mouse_row(value), mouse_row(read(path, BASE)))
-            for key in ("rs_cpus", "rs_apic"):
-                row = f"\t{key}\tpane:Machine\t".encode()
+            for key, pane in (("rs_cpus", "Machine"), ("rs_apic", "Machine"), ("rs_nd2", "Display")):
+                row = f"\t{key}\tpane:{pane}\t".encode()
                 value = replace(value, row, row + b"Optional settings UI. ")
             stage(path, value)
     else:
