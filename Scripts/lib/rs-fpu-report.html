@@ -100,9 +100,9 @@ dialog img{display:block;max-width:100%;max-height:81vh;object-fit:contain;margi
 </style>
 </head>
 <body>
-<header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>NP2A-RS</div><small>Apple M4 Max · Arm64 JIT · 63779cb</small></header>
+<header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>NP2A-RS</div><small>Apple M4 Max · Arm64 JIT</small></header>
 <h1>PC-9821の浮動小数点と<wbr><span style="white-space:nowrap">複数CPU</span></h1>
-<p>Windows 2000での実行結果と、同じ計算を新旧のRSコアで繰り返した時間を比較できます。</p>
+<p>Windows 2000の実行画面と、新旧のRSやNP2kaiで同じ計算に要した時間を比較できます。</p>
 <nav aria-label="試験の種類">
 <button data-id="windows" aria-pressed="true">Windows 2000</button>
 <button data-id="math" aria-pressed="false">x87とSSE</button>
@@ -137,6 +137,8 @@ dialog img{display:block;max-width:100%;max-height:81vh;object-fit:contain;margi
 <section id="math" hidden>
 <div class="flex"><h2>1 CPUで同じ処理を実行</h2>
 <select id="profile" aria-label="CPU設定と比較元">
+<option value="arithmetic">RS (IA-32) ／ 丸め・桁合わせの変更</option>
+<option value="shared">NP2kai ／ 共通の演算コードだけを変更</option>
 <option value="modern">RS (IA-32) ／ 旧RSと比較</option>
 <option value="common">Intel Core i Gen 1 ／ 旧RSと比較</option>
 <option value="legacy">Intel Core i Gen 1 ／ 従来のNP2Aと比較</option>
@@ -154,6 +156,8 @@ dialog img{display:block;max-width:100%;max-height:81vh;object-fit:contain;margi
 </section>
 <section id="round" hidden>
 <div class="flex"><h2>3精度と4つの丸め方向</h2><select id="roundref" aria-label="丸め方向の比較元">
+<option value="roundarithmetic">RS (IA-32) ／ 丸め・桁合わせの変更</option>
+<option value="roundshared">NP2kai ／ 共通の演算コードだけを変更</option>
 <option value="roundall">旧RSと比較</option><option value="roundreg">レジスタの変更だけを比較</option>
 <option value="roundmem">メモリ演算の変更だけを比較</option>
 <option value="roundstep">大小比較の変更だけを比較</option></select></div>
@@ -173,6 +177,7 @@ dialog img{display:block;max-width:100%;max-height:81vh;object-fit:contain;margi
 </div>
 <div class="notes"><h3>速度比の読み方</h3><ul>
 <li>速度比は、比較元の時間を変更後の時間で割った値です。通常は中央値を使います。Windowsで「全6回の合計時間」を選ぶと、各版の合計時間で計算します。</li>
+<li>「丸め・桁合わせ」と「共通の演算コード」は <code>ee2aff9</code> から <code>7125f3b</code> への変更です。NP2kaiではIntel Core i Gen 1設定を使い、演算ヘッダーだけを交換しています。</li>
 <li>旧RSは <code>161632b</code>、新RSは <code>63779cb</code> のCPUです。変更ごとの比較では各グラフの上に比較元と変更後のコミット番号を示します。割り込み制御や周辺機器の差を避けるため、これらを共通にしてCPU部分を変えています。</li>
 <li>Windowsの表は、最終計測の24回の起動で得た72組の結果です。条件と試行順をそろえると、仮想クロック数、CPUの割り当て、追加CPUの実行区間の合計、CPU間割り込みの送信レジスタへの書き込み回数が一致しました。</li>
 <li>WindowsではPC-9800版のProfessionalが使える2 CPUまでを確認しました。ゲストCPUの数とMac上で同時に実行されるスレッドの数は異なります。</li>

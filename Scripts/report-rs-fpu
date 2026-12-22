@@ -25,9 +25,12 @@ ROUNDING = {f"p{bits}-{rc}": f"{bits} bit ／ {name}" for bits in (24, 53, 64)
             for rc, name in (("near", "最近接・偶数"), ("down", "下向き"), ("up", "上向き"), ("zero", "ゼロ方向"))}
 
 
-def read_charts(path, before, after, *, recheck=False):
+def read_charts(path, before, after, *, recheck=False, arithmetic=False):
     """Check profile, revision, trial count, medians and speed before plotting the raw trials."""
     text = path.read_text(encoding="utf-8")
+    if arithmetic:
+        old, new = before, after
+        before, after = before[:7], after[:7]
     if not text.startswith("NP2A-RS CPU " + after):
         raise ValueError("Unexpected CPU revision")
     charts = {}
@@ -40,7 +43,22 @@ def read_charts(path, before, after, *, recheck=False):
         rounding = "--rounding" in flags
         base = before if step else WIN["OLD"]
         count = 20 if recheck else (8 if step else 6)
-        if (f"Building previous RS ({base}" not in table or "--repeat" not in flags or
+        shared = "--shared-math" in flags
+        if arithmetic:
+            expected = ["--frames", "1200", "--show-samples", "--repeat", "8",
+                        "--baseline", before, "--candidate", after]
+            expected.extend(["--shared-math"] if shared else ["--profile", "rs"])
+            if rounding:
+                expected.append("--rounding")
+            if flags != expected:
+                raise ValueError("Wrong arithmetic arguments")
+            build = (f"NP2kai + shared x87: {old} and {new}" if shared else
+                     f"Building previous RS ({old}) and RS ({new})")
+            if text.splitlines()[0] != "NP2A-RS CPU " + new or table.splitlines()[2:3] != [build]:
+                raise ValueError("Inconsistent arithmetic build")
+        elif shared or f"Building previous RS ({base}" not in table:
+            raise ValueError("Wrong comparison baseline")
+        if ("--repeat" not in flags or
                 flags[flags.index("--repeat") + 1] != str(count) or
                 (step and flags[flags.index("--baseline") + 1] != base)):
             raise ValueError("Inconsistent comparison build")
@@ -48,10 +66,13 @@ def read_charts(path, before, after, *, recheck=False):
         blocks = re.split(r"^(Intel Core i Gen 1|RS \(IA-32\)) \| ", table, flags=re.M)
         for profile, block in zip(blocks[1::2], blocks[2::2]):
             common = profile == "Intel Core i Gen 1"
-            cpus = ["NP2A", "previous", "RS"] if common else ["previous", "RS"]
+            if arithmetic and (common != shared or len(blocks) != 3):
+                raise ValueError("Unexpected arithmetic profile")
+            target = "current" if shared else "RS"
+            cpus = ["NP2A", "previous", target] if common and not shared else ["previous", target]
             lines = iter(block.strip().splitlines())
             if (next(lines, "") != f"480 warm-up + 1200 measured frames | {count} trials | milliseconds" or
-                    next(lines, "").split() != ["case", *cpus, "previous/RS"]):
+                    next(lines, "").split() != ["case", *cpus, "previous/" + target]):
                 raise ValueError("Wrong frame count, trials or columns")
             rows = {}
             for header in lines:
@@ -66,25 +87,44 @@ def read_charts(path, before, after, *, recheck=False):
                             or not abs(median(times) - float(published)) <= 0.005001):
                         raise ValueError(f"{profile} {key} {cpu}: inconsistent time")
                     samples[cpu] = times
-                ratio = median(samples["previous"]) / median(samples["RS"])
+                ratio = median(samples["previous"]) / median(samples[target])
                 if not speed.endswith("x") or not abs(ratio - float(speed[:-1])) <= 0.000501:
                     raise ValueError(f"{profile} {key}: inconsistent speed")
-            if rows.keys() != labels.keys() or (common and (step or rounding)):
+            if rows.keys() != labels.keys() or (common and not shared and (step or rounding)):
                 raise ValueError("Unexpected set of disks or CPU profile")
             kind = ("roundstep" if step else "roundall") if rounding else ("step" if step else "modern")
             for engine in cpus[:-1]:
                 name = ("legacy" if engine == "NP2A" else "common") if common else kind
+                if arithmetic:
+                    name = ("round" if rounding else "") + ("shared" if shared else "arithmetic")
                 if name in charts:
                     raise ValueError("Duplicate profile: " + name)
                 charts[name] = {
                     "base": "NP2A" if engine == "NP2A" else ("変更前" if step else "旧RS"),
                     "note": f'{"NP2A" if engine == "NP2A" else base} → {after}　各{count}回　1,200フレーム',
-                    "rows": [[label, rows[key][engine], rows[key]["RS"], key] for key, label in labels.items()],
+                    "rows": [[label, rows[key][engine], rows[key][target], key] for key, label in labels.items()],
                 }
     expected = {"step"} if recheck else {"legacy", "common", "modern", "step", "roundall", "roundstep"}
+    if arithmetic:
+        expected = {"arithmetic", "roundarithmetic", "shared", "roundshared"}
     if charts.keys() != expected:
         raise ValueError("Missing profile")
     return charts
+
+
+def check_arithmetic_tables(charts, path):
+    """Keep the two comparison tables and the interactive charts in sync."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for prefix in ("", "round"):
+        for rs, legacy in zip(charts[prefix + "arithmetic"]["rows"], charts[prefix + "shared"]["rows"]):
+            fields = [rs[3]]
+            for _, before, after, key in (rs, legacy):
+                if key != fields[0]:
+                    raise ValueError("Mismatched x87 test names")
+                old, new = median(before), median(after)
+                fields.extend([f"{old:.2f}", f"{new:.2f}", f"{old/new:.3f}"])
+            if lines.count("| " + " | ".join(fields) + " |") != 1:
+                raise ValueError("Inconsistent x87 table: " + rs[3])
 
 
 def images(*entries):
@@ -109,6 +149,10 @@ def measurements():
                                    recheck=True)["step"]
     charts["repeatorder"] = read_charts(folder / "x87-order-recheck.txt", memory, WIN["FINAL"],
                                         recheck=True)["step"]
+    charts.update(read_charts(folder / "x87-shared-samples.txt",
+                              "ee2aff903e525a8bab208310885915b227d156b9",
+                              "7125f3b658044f9a4a36926ecafe832a19ce6d86", arithmetic=True))
+    check_arithmetic_tables(charts, folder / "x87.md")
     counters = {}
     final = WIN["check"](counters=counters)
     runs = []
