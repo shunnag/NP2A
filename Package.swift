@@ -272,6 +272,7 @@ let upstreamSources: [String] = [
 // where.
 // BEGIN NP2A-PATCHED-SOURCES
 let patchedSources: Set<String> = [
+    "bios/bios1a.c",
     "bios/bios1b.c",
     "bios/sxsibios.c",
     "cbus/board118.c",

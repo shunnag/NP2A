@@ -2,12 +2,64 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #if defined(CPUCORE_IA32)
 #include <stdio.h>
+#include <bios/bios.h>
+
+/* PCI BIOS 2.1, Find PCI Device. The same service is reached by the
+   interrupt and BIOS32. Exercise non-contiguous slots and other IDs. */
+static int check_pci_find(void)
+{
+    static const struct {
+        UINT16 vendor, device, index;
+        UINT8 status, slot;
+    } cases[] = {
+        {0x121a, 2, 0, 0, 5}, {0x121a, 2, 1, 0, 28},
+        {0x121a, 2, 2, 0x86, 0}, {0x121a, 2, 0xffff, 0x86, 0},
+        {0x121a, 3, 0, 0, 8}, {0x121a, 3, 1, 0x86, 0},
+        {0x121a, 4, 0, 0x86, 0}, {0xffff, 2, 0, 0x83, 0}
+    };
+    static _PCIDEVICE saved[PCI_DEVICES_MAX];
+    const UINT32 ax = CPU_EAX, bx = CPU_EBX, cx = CPU_ECX, dx = CPU_EDX, si = CPU_ESI;
+    const UINT8 flags = CPU_FLAGL;
+    int ok = 1;
+    memcpy(saved, pcidev.devices, sizeof(saved));
+    memset(pcidev.devices, 0, sizeof(saved));
+    for (unsigned j = 0; j < PCI_DEVICES_MAX; j++) {
+        PCIDEVICE p = &pcidev.devices[j];
+        p->enable = j == 5 || j == 7 || j == 8 || j == 28;
+        p->header.vendorID = j == 7 ? 0x1234 : 0x121a;
+        p->header.deviceID = j == 8 ? 3 : 2;
+    }
+    for (int mode = 0; mode < 2; mode++) {
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            CPU_AX = 0xb102;
+            CPU_BX = 0xdead;
+            CPU_CX = cases[i].device;
+            CPU_DX = cases[i].vendor;
+            CPU_ESI = 0xa4560000u | cases[i].index;
+            CPU_FLAGL = cases[i].status ? 0x42 : 0x43;
+            bios0x1a_pci_part(mode);
+            if (CPU_AH != cases[i].status || CPU_FLAGL != (cases[i].status ? 0x43 : 0x42) ||
+                (!cases[i].status && CPU_BX != (cases[i].slot << 3)) ||
+                CPU_ESI != (0xa4560000u | cases[i].index) ||
+                CPU_CX != cases[i].device || CPU_DX != cases[i].vendor) {
+                fprintf(stderr, "PCI mode %d %04x:%04x SI=%04x returned AH=%02x BX=%04x CF=%d\n",
+                        mode, cases[i].vendor, cases[i].device, cases[i].index, CPU_AH, CPU_BX, CPU_FLAGL & 1);
+                ok = 0;
+            }
+        }
+    }
+    memcpy(pcidev.devices, saved, sizeof(saved));
+    CPU_EAX = ax; CPU_EBX = bx; CPU_ECX = cx; CPU_EDX = dx; CPU_ESI = si;
+    CPU_FLAGL = flags;
+    return ok;
+}
 
 __attribute__((visibility("default"))) int check_pci(const char *path, int enabled)
 {
     extern int pcidev_pcmc_deviceid;
     if (!!pcidev.enable != enabled) return 0;
     if (enabled && !pcidev.devices[pcidev_pcmc_deviceid].regwfn) return 0;
+    if (enabled && !check_pci_find()) return 0;
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     /* NP2 state header, followed by 16-byte aligned sections. */
