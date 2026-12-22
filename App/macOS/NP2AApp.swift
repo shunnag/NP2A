@@ -8,7 +8,6 @@ import AppKit
 import NP2Kit
 import SwiftUI
 
-@main
 struct NP2AApp: App {
     /// Includes the NP2kai snapshot, NP2A build and optional fmgen suffix.
     static let version = Bundle.main.object(forInfoDictionaryKey: "NP2AVersion") as? String ?? "?"
@@ -24,7 +23,7 @@ struct NP2AApp: App {
         .defaultSize(width: 640, height: 476)
         .windowToolbarStyle(.unified)
         .defaultLaunchBehavior(SelfTest.isRequested ? .suppressed : .presented)
-        .restorationBehavior(SelfTest.isRequested ? .disabled : .automatic)
+        .restorationBehavior(SelfTest.isRequested || delegate.model.windowsLaunch != nil ? .disabled : .automatic)
         .commands {
             AppCommands(model: delegate.model)
         }
@@ -65,7 +64,8 @@ enum SceneID {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The self-test and the preview host keep the person's preferences and
     /// library out of it.
-    @MainActor let model = AppModel(preview: AppDelegate.isPreviewHost || SelfTest.isRequested)
+    @MainActor let model = AppModel(preview: AppDelegate.isPreviewHost || SelfTest.isRequested,
+                                    windows: RSCommandLine.launch)
     @MainActor private var terminating = false
 
     /// The process hosts Xcode previews.
@@ -100,12 +100,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DockIcon.shared.isPinned = true
         }
         #endif
-        Task { await model.start() }
+        Task { await RSCommandLine.start(model) }
     }
 
     @MainActor
     func application(_ application: NSApplication, open urls: [URL]) {
         guard !SelfTest.isRequested, !Self.isPreviewHost else { return }
+        // Launch Services may deliver the boot HDI to grant sandbox access.
+        // It is already reserved for IDE 0, never mount it a second time.
+        let urls = urls.filter { $0.standardizedFileURL.path != model.windowsLaunch?.image.path }
+        guard !urls.isEmpty else { return }
         Task {
             // Files opened at launch wait for the core.
             while (!model.session.isRunning || !model.machineTypeControlsEnabled) && model.startupError == nil {
@@ -118,7 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !SelfTest.isRequested
+        // Launch Services can close a transient window while a hidden
+        // main window is still running (open -j). Keep its HDI alive.
+        if model.windowsLaunch != nil, sender.isHidden, let main = model.mainWindow,
+           sender.windows.contains(where: { $0 === main }) { return false }
+        return !SelfTest.isRequested
     }
 
     @MainActor
@@ -127,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         terminating = true
         Task {
             await model.shutdown()
+            RSCommandLine.endAccess()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

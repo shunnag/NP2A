@@ -179,6 +179,8 @@ final class AppModel {
     /// For Xcode previews or the self-test: nothing of the person's is read
     /// or written (no window size either).
     let isPreview: Bool
+    let windowsLaunch: RSWindows2000Launch?
+    @ObservationIgnored private var launchDisk: RSHDILock?
     /// The machine type NP2A runs (AppPreferences.machineMode): the one the
     /// session, the settings, the drives and the state slots are of. It
     /// changes only through switchMachineType(to:).
@@ -254,17 +256,26 @@ final class AppModel {
     /// write the app's own; machineType: the machine type such a model
     /// starts as (by default the PC-9821 one). The app's own model starts as
     /// the machine type the preferences name.
-    init(preview: Bool = false, library previewLibrary: EmulatorLibrary? = nil, machineType previewMachine: CoreKind? = nil) {
+    init(preview: Bool = false, library previewLibrary: EmulatorLibrary? = nil, machineType previewMachine: CoreKind? = nil,
+         windows: RSWindows2000Launch? = nil) {
         isPreview = preview
+        windowsLaunch = windows
         #if NP2A_SPARKLE
         updates = preview ? nil : SoftwareUpdates()
         #endif
-        if preview {
+        if preview || windows != nil {
             preferences = AppPreferences(store: MemoryPreferenceStore())
-            if let previewMachine {
+            if let windows {
+                preferences.machineMode = .pc9821
+                preferences.clickToCapture = false
+                preferences.seamlessMouse = windows.seamless
+                preferences.isMuted = windows.audio == .off
+                preferences.doNotSaveSettings = true
+                preferences.resume = false
+            } else if let previewMachine {
                 preferences.machineMode = previewMachine
             }
-            library = previewLibrary ?? EmulatorLibrary(baseDirectory: FileManager.default.temporaryDirectory
+            library = windows?.library ?? previewLibrary ?? EmulatorLibrary(baseDirectory: FileManager.default.temporaryDirectory
                 .appending(path: "NP2A-preview", directoryHint: .isDirectory))
             bookmarks = BookmarkStore(defaults: MemoryPreferenceStore(), keyPrefix: "NP2A-preview",
                                       machine: preferences.machineMode)
@@ -307,8 +318,13 @@ final class AppModel {
     /// launch. A PC-9801 machine that does not start says so in an alert
     /// that offers the PC-9821 machine (the PC-9821 machine, as ever, shows
     /// the error in the window).
-    func start() async {
+    func start(holding disk: RSHDILock? = nil) async {
         guard !session.isRunning, !isStartingAtLaunch else { return }
+        guard (windowsLaunch == nil) == (disk == nil) else {
+            startupError = RSWindows2000Launch.Failure.configuration.localizedDescription
+            return
+        }
+        launchDisk = disk
         // A switch must not start the other machine while this one starts
         // (startMachine is not re-entrant): the controls wait for it.
         isStartingAtLaunch = true
@@ -346,12 +362,13 @@ final class AppModel {
         // Resume: a state kept at the last quit is loaded once the machine
         // has started (not in previews or the self-test).
         let resumeFile = library.resumeFile(kind: kind)
-        let resuming = atLaunch && !isPreview && preferences.resume && resumeFile.exists
-        if atLaunch && !isPreview && !resuming {
+        let resuming = atLaunch && windowsLaunch == nil && !isPreview && preferences.resume && resumeFile.exists
+        if atLaunch && windowsLaunch == nil && !isPreview && !resuming {
             // (What a quit interrupted while saving, or a state not to use.)
             resumeFile.remove()
         }
-        var configuration = library.configuration(for: kind, rsBackend: preferences.rsBackend)
+        let boot = atLaunch ? windowsLaunch : nil
+        var configuration = boot?.configuration ?? library.configuration(for: kind, rsBackend: preferences.rsBackend)
         // Copy the font grant only when first use actually copies a font path.
         if configuration.initialSettings.contains(where: { $0.key == "fontfile" && !$0.value.isEmpty }) {
             bookmarks.copyFile(name: Self.fontFileBookmark, from: .pc9821)
@@ -377,7 +394,12 @@ final class AppModel {
                                     audio: AudioOutput.Options(volume: Float(preferences.volume),
                                                                isMuted: preferences.isMuted),
                                     paused: true)
+            if let boot {
+                guard let launchDisk else { throw RSWindows2000Launch.Failure.configuration }
+                try await boot.attach(to: session, holding: launchDisk)
+            }
         } catch {
+            if boot != nil { await session.stop() }
             startupError = Self.describe(error)
             updateDockIcon()
             return false
@@ -428,6 +450,7 @@ final class AppModel {
             recordReset()
         }
         try? await session.setSavesSettingsOnStop(!preferences.doNotSaveSettings)
+        if boot?.fastStart == true { speedMode = .untilInput }
         session.resume()
         if !servicesStarted {
             servicesStarted = true
@@ -580,7 +603,7 @@ final class AppModel {
         // Resume: the machine's state for the next launch, saved after any
         // reset under way. Previews and the self-test keep none.
         // (A machine that never started keeps the state it did not load.)
-        if !isPreview && !isStartingAtLaunch {
+        if windowsLaunch == nil && !isPreview && !isStartingAtLaunch {
             if !preferences.resume {
                 library.resumeFile(kind: machineType).remove()
             } else if session.isRunning {
@@ -590,6 +613,7 @@ final class AppModel {
             }
         }
         await session.stop()
+        launchDisk = nil
         bookmarks.endAllAccess()
         // The core freed the SoundFont as it stopped.
         soundFonts.endAccess()
@@ -2144,7 +2168,9 @@ final class AppModel {
         if let name = session.floppies.first(where: { !$0.isEmpty })?.url?.deletingPathExtension().lastPathComponent {
             return "NP2A-RS — \(name)"
         }
-        return "NP2A-RS"
+        let title = "NP2A-RS"
+        if let windowsLaunch { return "\(title) — \(windowsLaunch.image.deletingPathExtension().lastPathComponent)" }
+        return title
     }
 
     /// While the status bar is hidden (or in full screen): the notice, the

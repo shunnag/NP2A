@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Select “%@” to allow Windows to read and write this disk. Access is remembered for this command." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows で読み書きする「%@」を選択してください。次回このファイルを指定したときもアクセスを許可します。"
+          }
+        }
+      }
+    },
     "Allow reading only, then install HOSTDRV.INF from HSTDRVNT.HDM in Windows 2000." : {
       "localizations" : {
         "ja" : {

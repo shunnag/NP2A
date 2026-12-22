@@ -45,6 +45,17 @@ if not chip.is_file() or b"Aaron Giles" not in chip.read_bytes():
 PY
 if (( bundle_only )); then exit 0; fi
 
+# The public CLI must exit before the usual machine (and Resume) can
+# start. The signed HDI and advisory lock checks live in test-rs-app-cli.
+/usr/bin/python3 - "$binary" <<'PY'
+import subprocess
+import sys
+for arg, phrase in (("--help", "--windows-2000"), ("--version", "NP2A-RS ")):
+    message = subprocess.check_output([sys.argv[1], arg], text=True, timeout=20)
+    if phrase not in message:
+        sys.exit(f"Invalid output from {arg}")
+PY
+
 run_machine() {
     local kind="$1" log path result=0
     shift

@@ -1,0 +1,167 @@
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+
+import AppKit
+import NP2Kit
+import UniformTypeIdentifiers
+
+/// Parse before creating an App, so --check, --version, --help and usage
+/// errors cannot start the user's ordinary machine (including Resume).
+@main
+@MainActor
+enum RSCommandLine {
+    private(set) static var launch: RSWindows2000Launch?
+    private static var grant: URL?
+
+    private static let usage = """
+    NP2A-RS [--help | --version]
+    NP2A-RS --windows-2000 /absolute/path/FILE.hdi [options]
+    """
+
+    private static let help = """
+    Boot a writable PC-9800 Windows 2000 MPS installation on IDE 0.
+    RS (IA-32), two CPUs, APIC, 64 MB, automatic backend, 2.4576 MHz x 32.
+    Ordinary settings, mounted disks, shared folders and Resume are not loaded.
+
+      --display xe10|npdisp|off   Display adapter (default xe10)
+      --audio 86|wss|sb16|off     Sound board (default PC-9801-86)
+      --pci                       Enable PCI only for a PCI installation
+      --no-seamless               Disable NT seamless mouse integration
+      --fast-start                Run muted and unpaced until the first key or click
+      --check                     Check the HDI, access and lock without booting
+
+    Match the installed HAL, bus and drivers. This does not install Windows.
+    On first use macOS may ask you to select the requested HDI. --check never
+    prompts and cannot verify the guest OS. Windows writes to the specified HDI.
+    Use a powered-off copy. Shut down Windows before quitting or reusing the disk.
+
+    """
+    private static let japaneseHelp = """
+    PC-9800 MPS用のWindows 2000をIDEの1台目から起動します。
+    RS (IA-32)、2 CPU、APIC、64 MB、自動、2.4576 MHz × 32。
+    普段の設定、接続中のディスク、共有フォルダ、再開状態は読み込みません。
+
+      --display xe10|npdisp|off   画面（標準はCirrus · Xe10）
+      --audio 86|wss|sb16|off     音源（標準はPC-9801-86、offで消音）
+      --pci                       PCIありでインストールした場合に指定
+      --no-seamless               NT用シームレスマウスを使わない
+      --fast-start                最初のキーかクリックまで無音で早送り
+      --check                     起動せずにHDIの形式、権限、ロックを確認
+
+    インストール時のHAL、バス、ドライバに合わせます。OSのインストール機能はありません。
+    macOSが許可を求めたら指定のHDIを選びます。--check は選択画面を出さず、OSの内容は調べません。
+    Windowsは指定のHDIに書き込みます。停止中のコピーを使い、終了前にWindowsをシャットダウンしてください。
+
+    """
+
+    static func main() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if SelfTest.isRequested && args.contains("--windows-2000") {
+            fail(RSWindows2000Launch.Failure.syntax("--selftest"))
+        }
+        guard !SelfTest.isRequested, !AppDelegate.isPreviewHost else {
+            NP2AApp.main()
+            return
+        }
+        do {
+            switch try RSWindows2000Launch.parse(args) {
+            case .app: break
+            case .help:
+                print(usage)
+                print()
+                print(Bundle.main.preferredLocalizations.first == "ja" ? japaneseHelp : help)
+                print("""
+                disk="$HOME/Windows 2000.hdi"
+                NP2A-RS --windows-2000 "$disk" --fast-start
+                """)
+                return
+            case .version: print("NP2A-RS \(NP2AApp.version)"); return
+            case .windows2000(let plan):
+                if plan.checkOnly {
+                    defer { endAccess() }
+                    let disk = try openDisk(plan)
+                    try disk.verifyIdentity()
+                    print("HDI OK \(plan.summary)")
+                    return
+                }
+                launch = plan
+            }
+        } catch {
+            fail(error)
+        }
+        NP2AApp.main()
+    }
+
+    private static func fail(_ error: Error) -> Never {
+        FileHandle.standardError.write(Data("NP2A-RS: \(error.localizedDescription)\n".utf8))
+        switch error as? RSWindows2000Launch.Failure {
+        case .syntax, .absolutePath: exit(EX_USAGE)
+        case .missing: exit(EX_NOINPUT)
+        case .access: exit(EX_NOPERM)
+        case .busy: exit(EX_TEMPFAIL)
+        case .invalidHDI: exit(EX_DATAERR)
+        default: exit(EX_CONFIG)
+        }
+    }
+
+    /// This grant belongs to one CLI image only. Never follow a bookmark
+    /// to a moved disk when the command still names the original path.
+    private static func openDisk(_ plan: RSWindows2000Launch) throws -> RSHDILock {
+        let file = plan.library.baseDirectory.appending(path: "HDI.bookmark")
+        if let data = try? Data(contentsOf: file) {
+            var stale = false
+            if let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI],
+                                  relativeTo: nil, bookmarkDataIsStale: &stale),
+               url.standardizedFileURL.path == plan.image.path, url.startAccessingSecurityScopedResource() {
+                grant = url
+            }
+        }
+        return try RSHDILock(plan.image)
+    }
+
+    private static func authorize(_ plan: RSWindows2000Launch) async throws -> RSHDILock {
+        let panel = NSOpenPanel()
+        panel.directoryURL = plan.image.deletingLastPathComponent()
+        panel.allowedContentTypes = [UTType(filenameExtension: "hdi") ?? .data]
+        panel.message = String(localized: "Select “\(plan.image.lastPathComponent)” to allow Windows to read and write this disk. Access is remembered for this command.")
+        let result = await panel.begin()
+        guard result == .OK, let url = panel.url else { exit(EX_NOPERM) }
+        guard url.standardizedFileURL.path == plan.image.path else { throw RSWindows2000Launch.Failure.changed }
+        if url.startAccessingSecurityScopedResource() { grant = url }
+        let disk = try RSHDILock(plan.image)
+        try plan.library.prepare()
+        let file = plan.library.baseDirectory.appending(path: "HDI.bookmark")
+        try BookmarkStore.makeBookmark(for: url).write(to: file, options: .atomic)
+        return disk
+    }
+
+    static func start(_ model: AppModel) async {
+        guard let launch else {
+            await model.start()
+            return
+        }
+        do {
+            let disk: RSHDILock
+            do {
+                disk = try openDisk(launch)
+            } catch RSWindows2000Launch.Failure.access {
+                endAccess()
+                disk = try await authorize(launch)
+            }
+            await model.start(holding: disk)
+            guard model.session.isRunning else {
+                if let message = model.startupError {
+                    FileHandle.standardError.write(Data("NP2A-RS: \(message)\n".utf8))
+                }
+                exit(EX_CONFIG)
+            }
+            FileHandle.standardError.write(Data("NP2A-RS: started \(launch.summary)\n".utf8))
+        } catch {
+            fail(error)
+        }
+    }
+
+    static func endAccess() {
+        grant?.stopAccessingSecurityScopedResource()
+        grant = nil
+    }
+}
