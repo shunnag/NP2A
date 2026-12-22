@@ -235,20 +235,22 @@ def check_desktop():
             raise ValueError("Missing or inconsistent desktop measurement: " + line)
 
 
-def check_lto():
+def check_intervals(table, builds, repetitions):
     """Verify the rotation, matched machine counters and CPU time medians."""
     labels = {
         "2000": "Cirrus 2,000", "4000": "Cirrus 4,000", "6000": "Cirrus 6,000",
         "10000": "Cirrus 10,000", "22000": "Cirrus 22,000", "desk": "Cirrus RSDESK",
         "ndesk": "NPDISP RSDESK", "ndraw": "NPDISP RSGDI", "nidle": "NPDISP 待機",
     }
-    builds = ("O3", "ThinLTO", "FullLTO")
+    if table == "registers":
+        del labels["desk"], labels["ndraw"]
     fields = "interval frames repetition order build wall_us process_us sections ap_slices ipis".split()
-    pending = {(key, rep, n) for key in labels for rep in range(1, 4) for n in range(1, 4)}
+    pending = {(key, rep, n) for key in labels for rep in range(1, repetitions + 1)
+               for n in range(1, len(builds) + 1)}
     matched, timings = {}, defaultdict(list)
-    for where, row in records(DOCS / "windows2000-lto.tsv", fields):
+    for where, row in records(DOCS / f"windows2000-{table}.tsv", fields):
         key, rep, n = row["interval"], int(row["repetition"]), int(row["order"])
-        if (key, rep, n) not in pending or row["build"] != builds[(rep + n - 2) % 3]:
+        if (key, rep, n) not in pending or row["build"] != builds[(rep + n - 2) % len(builds)]:
             raise ValueError(f"{where}: unexpected build or trial order")
         pending.remove((key, rep, n))
         state = tuple(int(row[k]) for k in ("frames", "sections", "ap_slices", "ipis"))
@@ -258,13 +260,13 @@ def check_lto():
             raise ValueError(f"{where}: invalid duration")
         timings[key, row["build"]].append(int(row["process_us"]))
     if pending:
-        raise ValueError("Missing LTO measurements")
+        raise ValueError(f"Missing {table} measurements")
     published = (DOCS / "windows2000-performance.md").read_text(encoding="utf-8").splitlines()
     for key, name in labels.items():
         values = [f"{median(timings[key, build]) / 1000:,.1f}" for build in builds]
         line = "| " + " | ".join([name, str(matched[key][0]), *values]) + " |"
         if published.count(line) != 1:
-            raise ValueError("Missing or inconsistent LTO measurement: " + line)
+            raise ValueError(f"Missing or inconsistent {table} measurement: " + line)
 
 
 def check_pair():
@@ -382,7 +384,8 @@ if __name__ == "__main__":
         check(verbose=True)
         check_app()
         check_desktop()
-        check_lto()
+        check_intervals("lto", ("O3", "ThinLTO", "FullLTO"), 3)
+        check_intervals("registers", ("base", "compare", "compare-copy"), 4)
         check_pair()
         check_workload("integer", "04e91ae", "efe0f9c", 1200)
         check_workload("xe10", "3001a4a", "22db731", 3000)
@@ -390,6 +393,7 @@ if __name__ == "__main__":
         print("5 Mac app boots: CPU time, idle load, frame rates and audio counters verified")
         print("12 desktop boots / 312 intervals: trial order, durations and two tables verified")
         print("9 replay windows / 81 trials: compiler rotation, machine counters and LTO table verified")
+        print("7 replay windows / 84 trials: idle comparisons, register transfer and CPU times verified")
         print("6 boots / 90 intervals: CPU masks, AP slices, IPIs, FIR guest time and medians verified")
         print("8 boots / 224 intervals: integer and Xe10 results, control workloads and time ratios verified")
     except (OSError, ValueError) as exc:
