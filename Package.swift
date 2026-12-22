@@ -1036,11 +1036,11 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
         .define("NP2A_IN_CORE"),
     ]
     let isolation: [CSetting] = [.unsafeFlags(["-fvisibility=hidden", "-fno-common"])]
-    // Optimize the RS dispatch, page probes and device loops for speed.
-    // Leave the deployment ISA and the floating-point rules unchanged.
+    // ThinLTO can specialize cross-file page probes and dispatch in the
+    // RS build. Keep the deployment ISA and floating-point rules intact.
     let rsOptions: [CSetting] = [
         .headerSearchPath("rs"),
-        .unsafeFlags(["-O3"], .when(configuration: .release)),
+        .unsafeFlags(["-O3", "-flto=thin"], .when(configuration: .release)),
     ]
     let isolationCXX: [CXXSetting] = [
         .unsafeFlags(["-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common"]),
