@@ -157,12 +157,13 @@ def playback(args, binary, path):
     print(f"Muted playback: {r['audio']['underruns']} underruns, {r['audio']['droppedFrames']} frames dropped")
     if args.trace_pacing:
         # Only expose numeric diagnostics from the private run.
-        samples = re.findall(rb"^NP2A_PACING ((?:[0-9]+ ){6}[0-9]+)$", (path / "log").read_bytes(), re.M)
+        samples = re.findall(rb"^NP2A_PACING ((?:[0-9]+ ){8}[0-9]+)$", (path / "log").read_bytes(), re.M)
         require(bool(samples), "No frame timings found in app output")
         for line in dict.fromkeys(samples):
-            index, late, run, publish, queued, target, count = map(int, line.split())
+            index, late, run, cpu, publish, before, queued, target, count = map(int, line.split())
             print(f"Frame {index} late {late/1e6:.2f} ms, core {run/1e6:.2f} ms, "
-                  f"publish {publish/1e6:.2f} ms, audio {queued}/{target}, underruns {count}")
+                  f"thread CPU {cpu/1e6:.2f} ms, publish {publish/1e6:.2f} ms, "
+                  f"audio {before}->{queued}/{target}, underruns {count}")
     for row in rows:
         if row["endFrame"] > args.fast_until and (row["audioUnderruns"] or row["audioDroppedFrames"]):
             print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
