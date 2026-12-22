@@ -1,0 +1,116 @@
+Subject: statsave: keep host addresses out of Cirrus and PCI records
+Upstream-Status: candidate
+
+What: Encode uninitialized BitBLT cursors as zero offsets and validate
+both saved offsets before restoring a transfer. Write PCI configuration
+without local callbacks and ignore old callback values during load.
+Keep both record sizes and the existing rebinding sequence unchanged.
+
+Why: An idle VGA adapter can have two null transfer pointers. Subtracting
+the buffer address then produces an undefined, process-dependent result.
+PCI register handlers are installed locally and differ across launches.
+The differences obscure guest-state comparisons between CPU engines.
+
+--- a/wab/cirrus_vga.c
++++ b/wab/cirrus_vga.c
+@@ -5047,7 +5047,7 @@
+ 	UINT8 *f = cirrusvga_statsavebuf; 
+ 	//char test[500] = {0};
+ 	uint32_t_ state_ver = 5;
+-	uint32_t_ intbuf;
++	uint32_t_ cursor[2] = {0, 0};
+ 	
+     array_write(f, pos, &state_ver, sizeof(state_ver)); // ステートセーブ バージョン番号
+ 	
+@@ -5143,10 +5143,12 @@
+ 	array_write(f, pos, &s->cirrus_blt_mode, sizeof(s->cirrus_blt_mode));
+ 	array_write(f, pos, &s->cirrus_blt_modeext, sizeof(s->cirrus_blt_modeext));
+ 	array_write(f, pos, s->cirrus_bltbuf, sizeof(s->cirrus_bltbuf));
+-	intbuf = (UINT32)(s->cirrus_srcptr - s->cirrus_bltbuf);
+-	array_write(f, pos, &intbuf, sizeof(intbuf));
+-	intbuf = (UINT32)(s->cirrus_srcptr_end - s->cirrus_bltbuf);
+-	array_write(f, pos, &intbuf, sizeof(intbuf));
++	/* Before the first transfer both pointers may still be NULL. */
++	if (s->cirrus_srcptr && s->cirrus_srcptr_end) {
++		cursor[0] = (UINT32)(s->cirrus_srcptr - s->cirrus_bltbuf);
++		cursor[1] = (UINT32)(s->cirrus_srcptr_end - s->cirrus_bltbuf);
++	}
++	array_write(f, pos, cursor, sizeof(cursor));
+ 	array_write(f, pos, &s->cirrus_srccounter, sizeof(s->cirrus_srccounter));
+ 	array_write(f, pos, &s->last_hw_cursor_size, sizeof(s->last_hw_cursor_size));
+ 	array_write(f, pos, &s->last_hw_cursor_x, sizeof(s->last_hw_cursor_x));
+@@ -5187,7 +5189,7 @@
+ 	UINT8 *f = cirrusvga_statsavebuf; 
+     int pos = 0;
+ 	uint32_t_ state_ver = 0;
+-	uint32_t_ intbuf;
++	uint32_t_ cursor[2];
+ 	//int width, height;
+ 
+ #if defined(SUPPORT_IA32_HAXM)
+@@ -5340,10 +5342,13 @@
+ 		array_read(f, pos, &s->cirrus_blt_mode, sizeof(s->cirrus_blt_mode));
+ 		array_read(f, pos, &s->cirrus_blt_modeext, sizeof(s->cirrus_blt_modeext));
+ 		array_read(f, pos, s->cirrus_bltbuf, sizeof(s->cirrus_bltbuf));
+-		array_read(f, pos, &intbuf, sizeof(intbuf));
+-		s->cirrus_srcptr = s->cirrus_bltbuf + intbuf;
+-		array_read(f, pos, &intbuf, sizeof(intbuf));
+-		s->cirrus_srcptr_end = s->cirrus_bltbuf + intbuf;
++		array_read(f, pos, cursor, sizeof(cursor));
++		/* Old idle states may contain offsets derived from NULL. */
++		if (cursor[0] > cursor[1] || cursor[1] > sizeof(s->cirrus_bltbuf)) {
++			cursor[0] = cursor[1] = 0;
++		}
++		s->cirrus_srcptr = s->cirrus_bltbuf + cursor[0];
++		s->cirrus_srcptr_end = s->cirrus_bltbuf + cursor[1];
+ 		array_read(f, pos, &s->cirrus_srccounter, sizeof(s->cirrus_srccounter));
+ 		array_read(f, pos, &s->last_hw_cursor_size, sizeof(s->last_hw_cursor_size));
+ 		array_read(f, pos, &s->last_hw_cursor_x, sizeof(s->last_hw_cursor_x));
+--- a/statsave.c
++++ b/statsave.c
+@@ -535,15 +535,44 @@
+ 
+ // ---- common
+ 
++#if defined(SUPPORT_PC9821) && defined(SUPPORT_PCI)
++/* Bind handlers from the local build after loading, never from the image. */
++static void pci_clear_callbacks(PCIDEV image) {
++	UINT i;
++	for (i = 0; i < PCI_DEVICES_MAX; i++) {
++		image->devices[i].regwfn = NULL;
++	}
++}
++#endif
++
+ static int flagsave_common(STFLAGH sfh, const SFENTRY *tbl) {
+ 
++#if defined(SUPPORT_PC9821) && defined(SUPPORT_PCI)
++	if (tbl->arg1 == &pcidev && tbl->arg2 == sizeof(pcidev)) {
++		int ret;
++		PCIDEV image = (PCIDEV)_MALLOC(sizeof(pcidev), "PCI state");
++		if (!image) return STATFLAG_FAILURE;
++		memcpy(image, &pcidev, sizeof(pcidev));
++		pci_clear_callbacks(image);
++		ret = statflag_write(sfh, image, sizeof(pcidev));
++		_MFREE(image);
++		return ret;
++	}
++#endif
+ 	return(statflag_write(sfh, tbl->arg1, tbl->arg2));
+ }
+ 
+ static int flagload_common(STFLAGH sfh, const SFENTRY *tbl) {
+ 
++	int ret;
+ 	memset(tbl->arg1, 0, tbl->arg2);
+-	return(statflag_read(sfh, tbl->arg1, min(tbl->arg2, sfh->hdr.size)));
++	ret = statflag_read(sfh, tbl->arg1, min(tbl->arg2, sfh->hdr.size));
++#if defined(SUPPORT_PC9821) && defined(SUPPORT_PCI)
++	if (tbl->arg1 == &pcidev && tbl->arg2 == sizeof(pcidev)) {
++		pci_clear_callbacks(&pcidev);
++	}
++#endif
++	return ret;
+ }
+ 
+ 
