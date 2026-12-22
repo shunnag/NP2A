@@ -77,6 +77,11 @@ git worktree add --detach "$trial/NP2A" "$base"
 
 ## CPUと設定画面
 
+PC-9821の初期設定と復元先は、移植する範囲で分けています。
+
+- RSアプリと `settings`（`NP2A_RS=1`）は、`CoreCatalog.appDefaults` を各画面の復元先にします。初回起動とWindows 2000の構成確認も同じ `RSWindows2000` を使います。設定ファイルにPC-9821のセクションがあれば、1 CPUの指定も未指定の項目も上書きしません。
+- `core` 単独、本流のビルド、PC-9801、比較測定用のコアでは従来の値を使います。コアの初期値や読み込み途中のINIの補完には `CoreCatalog.defaults` を使い、アプリの初期設定と区別します。
+
 上の手順で `--component settings` または `--component core` を選んだ作業ツリーで実行します。
 
 ```sh

@@ -8,6 +8,10 @@ This branch builds on [NP2A 0.86.104.260905.16](https://github.com/shunnag/NP2A/
 
 ## Windows on the PC-9821
 
+A new PC-9821 starts with two RS CPUs, Automatic (Arm64 JIT), 64 MB of extended memory, Xe10 graphics, PC-9801-86 sound and a primary IDE hard disk and CD-ROM. PCI is off. Existing settings are preserved.
+
+To preview these defaults, open **Settings → Machine → Review 2-CPU Setup… → Restore Defaults**. This keeps the current PCI setting and existing drives. Choose **Apply**, then reset only after shutting down Windows. Windows needs the PC-9800 MPS multiprocessor HAL to use both CPUs. Enable seamless input after installing the NT mouse driver.
+
 To boot a powered-off copy of a PC-9800 MPS installation without changing your regular settings, give the absolute path to an HDI (ANEX86) or an NHD (T98-Next). Windows writes directly to this file.
 
 ```sh

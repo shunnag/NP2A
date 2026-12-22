@@ -73,7 +73,7 @@ public struct RSWindows2000Launch: Sendable {
             case .board86: .pc9801_86
             case .wss: .mateX
             case .sb16: .soundBlaster16
-            case .off: .keep
+            case .off: .off
             }
         }
     }
@@ -185,23 +185,10 @@ public struct RSWindows2000Launch: Sendable {
         let image = URL(fileURLWithPath: file, isDirectory: false).standardizedFileURL
         guard let format = DiskFormat(rawValue: image.pathExtension.lowercased()) else { throw Failure.invalidDisk }
         let pci = flags.contains("--pci")
-        var base = MachineSettings(kind: .pc9821)
-        base[bool: "USE98PCI"] = pci
-        base[bool: "use_hdrv"] = false
-        base[bool: "usehdrvn"] = false
-        base[bool: "rs_clip"] = false
-        base.memoryMB = 64
-        base.ideTypes = [.none, .none, .none, .none]
-        if audio == .sb16 || audio == .off {
-            base[bool: "USEMPU98"] = false
-            base[bool: "USE_SMPU"] = false
-        }
-        if audio == .sb16 { base[bool: "optsb16A"] = false }
-        guard let plan = RSWindows2000(base) else { throw Failure.unsupported }
-        var settings = plan.configuration(prepareIDE: true, display: display.accelerator, audio: audio.board)
-        if audio == .off { settings.soundBoardID = 0 }
-        guard settings.rsWindowAccelerator == display.accelerator,
-              audio != .sb16 || settings.soundBoardID == 0x41 else { throw Failure.unsupported }
+        var selection = RSWindows2000.Selection(restoreDefaults: true)
+        selection.display = display.accelerator
+        selection.audio = audio.board
+        guard let settings = RSWindows2000.freshSettings(pci: pci, selection: selection) else { throw Failure.unsupported }
         return .windows2000(Self(image: image, format: format, display: display, audio: audio,
                                  audioBuffer: audioBuffer, pci: pci,
                                  fastStart: flags.contains("--fast-start"), seamless: !flags.contains("--no-seamless"),

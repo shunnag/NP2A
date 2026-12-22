@@ -106,6 +106,7 @@ final class AppModel {
     /// The Settings layout test presents a snapshot without starting a second machine.
     var previewRSStatus: RSStatus?
     var rsDisplayStatus: RSStatus? { isPreview ? previewRSStatus ?? session.rsStatus : session.rsStatus }
+    private(set) var isSwitchingRSBackend = false
     let preferences: AppPreferences
     #if NP2A_SPARKLE
     let updates: SoftwareUpdates?
@@ -155,7 +156,12 @@ final class AppModel {
     private(set) var resetTracker = ResetTracker()
     /// Counts the starts and resets of the machine, for views that show
     /// what the core derives at a reset (the calendar).
-    private(set) var resetCount = 0
+    private(set) var resetCount = 0 {
+        didSet { windows2000Changes.removeAll() }
+    }
+    /// Also show Reset Now under Machine when its Windows sheet only
+    /// changed a board or a drive. The reset tracker decides what is pending.
+    private(set) var windows2000Changes: Set<String> = []
     /// Access to the shared folder (Hostdrv) in effect: nil while it is not
     /// shared, or NP2A has no bookmark of the folder hdrvroot names.
     private(set) var sharedFolderAccess: BookmarkStore.FolderAccess?
@@ -194,7 +200,8 @@ final class AppModel {
     private(set) var isStartingAtLaunch = false
     /// Whether the machine-type controls take a choice.
     var machineTypeControlsEnabled: Bool {
-        MachineTypeSwitch.controlsEnabled(switchInProgress: isSwitchingMachineType || isStartingAtLaunch || isChangingSoundFont)
+        MachineTypeSwitch.controlsEnabled(switchInProgress: isSwitchingMachineType || isStartingAtLaunch
+                                          || isChangingSoundFont || isSwitchingRSBackend)
     }
     /// The gamepad, the system observers and the watch over the core's
     /// messages are set up (once, at the first machine that starts).
@@ -289,7 +296,7 @@ final class AppModel {
         }
         machineType = preferences.machineMode
         settingsEditor = MachineSettingsEditor(kind: preferences.machineMode)
-        ideTypes = MachineSettings(kind: preferences.machineMode).ideTypes
+        ideTypes = CoreCatalog(preferences.machineMode).appDefaults.ideTypes
         input = InputController(mapping: KeyMapping(layout: .ansi))
         gamepad = GamepadInput(mode: .joystick)
         renderer = try? MetalScreenRenderer(frameStore: session.frameStore)
@@ -787,6 +794,32 @@ final class AppModel {
         }
     }
 
+    /// A sheet opened for an earlier configuration must not edit the current one.
+    func applyWindows2000(_ profile: RSWindows2000, selection: RSWindows2000.Selection) {
+        guard !isSwitchingRSBackend, settingsEditor.isLoaded, settingsEditor.settings == profile.original else { return }
+        let next = profile.configuration(selection)
+        windows2000Changes.formUnion(next.changes(from: profile.original).map(\.key))
+        settingsEditor.settings = next
+        if selection.restoreDefaults {
+            Task { await selectRSBackend(AppPreferences.defaults.rsBackend) }
+        }
+    }
+
+    /// Both the picker and Restore Defaults change execution immediately.
+    /// Save only an accepted choice, and only for the same machine.
+    func selectRSBackend(_ mode: RSBackend) async {
+        guard !isSwitchingRSBackend, preferences.rsBackend != mode, session.kind == .pc9821,
+              settingsEditor.isLoaded, settingsEditor.catalog.hasFeature(.rs) else { return }
+        isSwitchingRSBackend = true
+        defer { isSwitchingRSBackend = false }
+        do {
+            try await session.selectRSBackend(mode)
+            if session.kind == .pc9821 && settingsEditor.isLoaded { preferences.rsBackend = mode }
+        } catch {
+            if session.isRunning && session.kind == .pc9821 { show(error) }
+        }
+    }
+
     /// Changes a machine setting from a menu, through the shared editor.
     func setMachineSetting(_ change: (inout MachineSettings) -> Void) {
         change(&settingsEditor.settings)
@@ -1217,7 +1250,7 @@ final class AppModel {
             preferences.machineMode = kind
         }
         hardDisks = [:]
-        ideTypes = MachineSettings(kind: kind).ideTypes
+        ideTypes = CoreCatalog(kind).appDefaults.ideTypes
         hardDiskProblems = [:]
         unopenedHardDisks = [:]
         hardDiskRemoved = false

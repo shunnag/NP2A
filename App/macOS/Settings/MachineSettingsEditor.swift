@@ -22,8 +22,9 @@ final class MachineSettingsEditor {
 
     init(kind: CoreKind = .pc9821) {
         self.kind = kind
-        settings = MachineSettings(kind: kind)
-        applied = MachineSettings(kind: kind)
+        let defaults = CoreCatalog(kind).appDefaults
+        settings = defaults
+        applied = defaults
     }
 
     /// What the machine type has (the panes show the rest disabled).
@@ -35,7 +36,7 @@ final class MachineSettingsEditor {
     func reset(kind: CoreKind) {
         isLoaded = false
         self.kind = kind
-        applied = MachineSettings(kind: kind)
+        applied = catalog.appDefaults
         settings = applied
     }
 
@@ -91,12 +92,12 @@ final class MachineSettingsEditor {
 
     /// Sets keys to their defaults (the Restore buttons of the sheets).
     func restoreDefaults(of keys: [String]) {
-        settings = settings.restoringDefaults(of: keys)
+        settings = settings.restoringDefaults(of: keys, using: catalog.appDefaults)
     }
 
     /// Whether every key of keys has its default.
     func isAtDefaults(_ keys: [String]) -> Bool {
-        settings.keysDifferingFromDefaults(keys).isEmpty
+        settings.keysDifferingFromDefaults(keys, using: catalog.appDefaults).isEmpty
     }
 
     // MARK: Bindings to settings without a typed property

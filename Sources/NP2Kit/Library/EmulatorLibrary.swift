@@ -49,8 +49,8 @@ public struct EmulatorLibrary: Sendable, Equatable {
     /// library. On the first use of the PC-9801 machine it carries the
     /// settings that use copies from the PC-9821 machine
     /// (firstUseSettings(for:)).
-    /// Opt into the RS app's first-run model explicitly. A restored
-    /// configuration (including a custom CPUID) always wins.
+    /// Only the Mac app opts into the RS first-run profile. A saved
+    /// configuration (including an explicit single CPU) always wins.
     public func configuration(for kind: CoreKind, rsBackend: RSBackend? = nil) -> EmulatorConfiguration {
         var configuration = EmulatorConfiguration(baseDirectory: baseDirectory)
         configuration.romDirectory = romsDirectory
@@ -59,11 +59,9 @@ public struct EmulatorLibrary: Sendable, Equatable {
         configuration.initialSettings = firstUseSettings(for: kind)
         if let rsBackend, kind == .pc9821, EmulatorCore.hasFeature(.rs, kind: kind) {
             configuration.rsBackend = rsBackend
-            let catalog = CoreCatalog(kind)
-            if isNewPC9821, let index = catalog.cpuPresets.firstIndex(of: "RS (IA-32)"),
-               let values = catalog.cpuPresetSettings(index) {
-                configuration.initialSettings = SettingsPane.cpuPresetKeys.compactMap { key in
-                    values[key].map { SettingsFile.Entry(key, $0) }
+            if isNewPC9821, let profile = RSWindows2000.defaults {
+                configuration.initialSettings = profile.changes(from: CoreCatalog(kind).defaults).map {
+                    SettingsFile.Entry($0.key, $0.value)
                 }
             }
         }

@@ -78,13 +78,31 @@ extension BootTests {
             #expect(library.configuration(for: .pc9801, rsBackend: .portable).rsBackend == nil)
             #expect(library.configuration(for: .pc9821).initialSettings.isEmpty)
             let fresh = library.configuration(for: .pc9821, rsBackend: .automatic)
-            #expect(Set(fresh.initialSettings.map(\.key)) == Set(SettingsPane.cpuPresetKeys))
+            let catalog = CoreCatalog(.pc9821)
+            let profile = try #require(RSWindows2000.defaults)
+            #expect(fresh.initialSettings.map(\.key) == profile.changes(from: catalog.defaults).map(\.key))
             let names = CoreCatalog(.pc9821).cpuPresets
             let rs = try #require(names.firstIndex(of: "RS (IA-32)"))
             let original = try #require(names.firstIndex(of: "Intel Pentium III"))
             do {
                 let core = try EmulatorCore(configuration: fresh)
                 #expect(core.currentCPUPreset == rs)
+                let active = MachineSettings(values: Dictionary(uniqueKeysWithValues: catalog.machineSettingsKeys.compactMap { key in
+                    core.setting(key).map { (key, $0) }
+                }), kind: .pc9821)
+                #expect(active == profile)
+                #expect(core.rsStatus?.processors == 2 && core.rsStatus?.hasAPIC == true)
+                #expect(core.rsStatus?.requested == .automatic)
+                #expect(active.ideEnabled && active[bool: "IDE_BIOS"] && active[bool: "AIDEBIOS"])
+                #expect(active.ideTypes == [.hardDisk, .cdrom, .none, .none])
+                #expect(!active[bool: "USE_BIOS"] && !active[bool: "USE98PCI"])
+                #expect(catalog.extendedMemoryMB(active) == 64 && active.fpu == .softFloat)
+                #expect(active.multiplier == 32 && active.baseClock == .mhz2_5)
+                #expect(active.rsWindowAccelerator == .cirrus && active[number: "CLGDTYPE"] == 0x5b)
+                #expect(active.soundBoardID == 4 && active[number: "SYSIOMSK"] == 0xff00)
+                try core.setSetting("rs_cpus", to: "1")
+                try core.setSetting("rs_apic", to: "false")
+                try core.setSetting("clk_mult", to: "8")
                 try core.applyCPUPreset(original)
                 try core.saveSettings()
             }
@@ -94,7 +112,11 @@ extension BootTests {
                 let core = try EmulatorCore(configuration: existing)
                 #expect(core.currentCPUPreset == original)
                 #expect(core.rsStatus?.requested == .portable)
+                #expect(core.rsStatus?.processors == 1 && core.rsStatus?.hasAPIC == false)
+                #expect(core.setting("clk_mult") == "8")
             }
+            try " [np2a] \r\n".write(to: library.settingsFile, atomically: true, encoding: .utf8)
+            #expect(library.configuration(for: .pc9821, rsBackend: .automatic).initialSettings.isEmpty)
             try "[NP2A.PC9801]\n".write(to: library.settingsFile, atomically: true, encoding: .utf8)
             #expect(library.configuration(for: .pc9821, rsBackend: .automatic).initialSettings == fresh.initialSettings)
         }
@@ -114,7 +136,10 @@ extension BootTests {
             let apic = base.appending(path: "apic.np2s")
             do {
                 let core = try EmulatorCore(configuration: library.configuration(for: .pc9821, rsBackend: .automatic))
-                #expect(core.setting("rs_apic") == "false")
+                #expect(core.setting("rs_apic") == "true")
+                try core.setSetting("rs_cpus", to: "1")
+                try core.setSetting("rs_apic", to: "false")
+                core.reset()
                 #expect(core.rsStatus?.hasAPIC == false)
                 core.run(frames: 420)
                 try core.saveState(to: pic)
@@ -167,12 +192,13 @@ extension BootTests {
             let state = base.appending(path: "multiprocessor.np2s")
             do {
                 let core = try EmulatorCore(configuration: library.configuration(for: .pc9821, rsBackend: .automatic))
-                #expect(core.setting("rs_cpus") == "1")
-                #expect(core.rsStatus?.processors == 1)
+                #expect(core.setting("rs_cpus") == "2")
+                #expect(core.rsStatus?.processors == 2)
+                try core.setSetting("rs_apic", to: "false")
                 #expect(ia32.rs_processors(5) == NP2A_ERROR_INVALID_ARGUMENT)
                 #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("rs_cpus", to: "3") }
-                var prior = 1
-                for count in [2, 4, 8, 2, 1, 8] {
+                var prior = 2
+                for count in [1, 2, 4, 8, 2, 1, 8] {
                     try core.setSetting("rs_cpus", to: String(count))
                     #expect(core.rsStatus?.requestedProcessors == count)
                     #expect(core.rsStatus?.processors == prior)

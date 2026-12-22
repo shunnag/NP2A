@@ -15,7 +15,6 @@ struct RSDriverLink: View {
 /// This is a host choice. Never mark the guest hardware as needing a reset.
 struct RSExecutionSection: View {
     let model: AppModel
-    @State private var switching = false
 
     var body: some View {
         Section("RS execution", scope: .machine(.pc9821)) {
@@ -26,7 +25,7 @@ struct RSExecutionSection: View {
                 Text("Hypervisor with TSO").tag(RSBackend.tso)
                 Text("Hypervisor without TSO").tag(RSBackend.hvf)
             }
-            .disabled(switching)
+            .disabled(model.isSwitchingRSBackend)
             .settingsHelp(model.preferences.rsBackend == .turbo
                 ? Text("Runs eligible computations faster when the Mac has time to spare. The display, timers and audio keep their original rates. Use Automatic for timing-sensitive software.")
                 : Text("Switch instantly without resetting. Automatic translates hot code directly. Hypervisor tries eligible loops in an Arm VM. If unavailable, RS falls back to the JIT or interpreter."))
@@ -59,17 +58,7 @@ struct RSExecutionSection: View {
 
     private var selection: Binding<RSBackend> {
         Binding(get: { model.preferences.rsBackend }, set: { mode in
-            guard !switching, model.session.kind == .pc9821 else { return }
-            switching = true
-            Task {
-                defer { switching = false }
-                do {
-                    try await model.session.selectRSBackend(mode)
-                    model.preferences.rsBackend = mode
-                } catch {
-                    if model.session.isRunning && model.session.kind == .pc9821 { model.show(error) }
-                }
-            }
+            Task { await model.selectRSBackend(mode) }
         })
     }
 
@@ -92,15 +81,16 @@ struct RSExecutionSection: View {
 /// Preview only. SettingsView commits a single edit and handles the normal
 /// pending-reset indicator. A mode switch cannot write another machine.
 struct RSWindows2000Sheet: View {
+    let model: AppModel
     let editor: MachineSettingsEditor
     @Environment(\.dismiss) private var dismiss
-    @State private var prepareIDE = false
-    @State private var display: RSWindowAccelerator?
-    @State private var audio = RSWindows2000.Audio.keep
+    @State var selection = RSWindows2000.Selection()
 
     var body: some View {
         let profile = editor.isLoaded ? RSWindows2000(editor.settings) : nil
-        let next = profile?.configuration(prepareIDE: prepareIDE, display: display, audio: audio)
+        let next = profile?.configuration(selection)
+        let changeBackend = selection.restoreDefaults && model.preferences.rsBackend != AppPreferences.defaults.rsBackend
+        let matches = next == editor.settings && !changeBackend
         VStack(alignment: .leading, spacing: 16) {
             Label("Windows 2000", systemImage: "cpu")
                 .font(.title2.weight(.semibold))
@@ -117,8 +107,14 @@ struct RSWindows2000Sheet: View {
                         Text(verbatim: "2.4576 MHz × \(next.multiplier)  ·  \(next.cpuMHz.formatted(.number.precision(.fractionLength(2)))) MHz")
                     }
                     GridRow {
-                        Text("Memory").foregroundStyle(.secondary)
+                        Text("Extended memory").foregroundStyle(.secondary)
                         Text(verbatim: "\(next.memoryMB) MB")
+                    }
+                    if selection.restoreDefaults {
+                        GridRow {
+                            Text("Run on this Mac").foregroundStyle(.secondary)
+                            Text("Automatic (Arm64 JIT)")
+                        }
                     }
                     GridRow {
                         Text("Compatibility model").foregroundStyle(.secondary)
@@ -138,8 +134,8 @@ struct RSWindows2000Sheet: View {
                 Divider()
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
                     GridRow {
-                        Text("Window accelerator")
-                        Picker("Window accelerator", selection: $display) {
+                        Text("Display")
+                        Picker("Window accelerator", selection: $selection.display) {
                             Text("Keep current").tag(Optional<RSWindowAccelerator>.none)
                             Text(verbatim: "Cirrus · Xe10").tag(RSWindowAccelerator.cirrus)
                             Text(verbatim: "NPDISP").tag(RSWindowAccelerator.npdisp)
@@ -147,8 +143,8 @@ struct RSWindows2000Sheet: View {
                         .settingsHelp(Text("Xe10 uses the Cirrus driver supplied with Windows. NPDISP uses a separate Windows 2000 driver for 32-bit color."))
                     }
                     GridRow {
-                        Text("Sound board")
-                        Picker("Sound board", selection: $audio) {
+                        Text("Sound")
+                        Picker("Sound board", selection: $selection.audio) {
                             Text("Keep current").tag(RSWindows2000.Audio.keep)
                             Text(verbatim: "WSS · Mate-X").tag(RSWindows2000.Audio.mateX)
                             Text(verbatim: "PC-9801-86").tag(RSWindows2000.Audio.pc9801_86)
@@ -165,7 +161,7 @@ struct RSWindows2000Sheet: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 if profile.canPrepareIDE {
-                    Toggle("Prepare primary IDE for a hard disk and CD-ROM", isOn: $prepareIDE)
+                    Toggle("Prepare primary IDE for a hard disk and CD-ROM", isOn: $selection.prepareIDE)
                         .settingsHelp(Text("Enables IDE and automatic IDE BIOS selection. Fills only unused slots. No image is mounted or created."))
                 }
                 RSDriverLink()
@@ -174,19 +170,22 @@ struct RSWindows2000Sheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                if next == editor.settings {
+                Button("Restore Defaults") {
+                    selection = .init(restoreDefaults: true)
+                }
+                .disabled(profile == nil || selection == .init(restoreDefaults: true))
+                .settingsHelp(Text("Preview Automatic, 2 CPUs, 64 MB, Xe10, PC-9801-86 and primary IDE. Keep PCI and configured drives. Choose Apply to save."))
+                if matches {
                     Label("Settings match", systemImage: "checkmark.circle")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Apply") {
-                    if let next, let profile, editor.isLoaded, editor.settings == profile.original {
-                        editor.settings = next
-                    }
+                    if let profile { model.applyWindows2000(profile, selection: selection) }
                     dismiss()
                 }
-                .disabled(next == nil || next == editor.settings)
+                .disabled(next == nil || matches || model.isSwitchingRSBackend)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -243,7 +242,7 @@ struct RSProcessorsRow: View {
                 }
             }
             .settingsHelp(Text("Filled icons show CPUs started by the guest, including halted ones. The total is the running configuration. A saved state restores its own CPU count."))
-            if count.wrappedValue > 1 && status.processors == 1 && !SettingsPane.machine.resetKeys.contains(where: model.pendingResetChanges.contains) {
+            if count.wrappedValue > 1 && status.processors == 1 && !model.resetPending {
                 Label("Multiple CPUs require RS (IA-32) and the emulated PC-98 BIOS.", systemImage: "info.circle")
                     .font(.callout)
                     .foregroundStyle(.secondary)

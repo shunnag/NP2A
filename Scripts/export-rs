@@ -129,6 +129,9 @@ def export(parts, work):
         stage(LIBRARY, replace(read(LIBRARY), b"NP2A-RS", b"NP2A", 2))
         if "settings" in parts:
             take({"App/macOS/Settings/MachinePane.swift", "App/macOS/Settings/RSExecutionSection.swift",
+                  "App/macOS/Settings/MachineSettingsEditor.swift", "App/macOS/Settings/AdvancedPane.swift",
+                  "App/macOS/Settings/SettingsView.swift", "App/macOS/Settings/SettingsPreviews.swift",
+                  "App/macOS/Settings/MIDIPreviews.swift",
                   "App/macOS/Settings/DisplayPane.swift", "App/macOS/Settings/DrivesPane.swift",
                   "App/macOS/Settings/InputPane.swift",
                   "App/macOS/Settings/DevicesPane.swift",
@@ -144,6 +147,11 @@ def export(parts, work):
             loc = "App/macOS/Localizable.xcstrings"
             stage(loc, replace(without_launch(loc), b"NP2A-RS", b"NP2A", 6))
         else:
+            # Without the RS controls the stable app starts the core with
+            # no backend override. Keep Restore Defaults on that same profile.
+            profile = "Sources/NP2Kit/Library/RSWindows2000.swift"
+            stage(profile, replace(read(profile), b"var hasRSSettings: Bool { hasFeature(.rs) }",
+                                   b"var hasRSSettings: Bool { false }"))
             test = "Tests/NP2KitTests/SettingsTests.swift"
             stage(test, replace(read(test), b", .machineMode, .rsBackend]", b", .machineMode]"))
             path = "Docs/settings-map.tsv"

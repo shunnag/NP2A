@@ -19,6 +19,16 @@ struct MachinePane: View {
     /// The machine type whose settings the pane shows.
     private var catalog: CoreCatalog { editor.catalog }
 
+    private var restoreMessage: LocalizedStringResource {
+        guard catalog.hasFeature(.rs) else {
+            return "The changes take effect when the machine is reset. The machine's clock is then set to the Mac's date and time again."
+        }
+        if editor.settings[bool: "USE98PCI"] {
+            return "Restoring Machine defaults turns off PCI. If Windows was installed with PCI, cancel and use Review 2-CPU Setup to keep it enabled."
+        }
+        return "Restores Automatic, 2 CPUs, 64 MB and the built-in BIOS. Shut down Windows before resetting. The clock will follow the Mac again."
+    }
+
     var body: some View {
         Form {
             // Outside the settings, which wait for the machine: the machine
@@ -33,12 +43,12 @@ struct MachinePane: View {
         }
         .formStyle(.grouped)
         .sheet(isPresented: $showWindows2000) {
-            RSWindows2000Sheet(editor: editor)
+            RSWindows2000Sheet(model: model, editor: editor)
         }
         .safeAreaBar(edge: .bottom) {
             SettingsPaneFooter(pane: .machine, model: model, editor: editor,
                                resetMessage: "Changes take effect when the machine is reset.",
-                               restoreMessage: "The changes take effect when the machine is reset. The machine's clock is then set to the Mac's date and time again.")
+                               restoreMessage: restoreMessage)
         }
         .modifier(SettingsPaneHeight())
         // The running clock, again when the mode or the offset changes
@@ -77,7 +87,7 @@ struct MachinePane: View {
                                     supportsMP: rsProfile && editor.settings.model != .epson)
                     LabeledContent("Windows 2000") {
                         Button("Review 2-CPU Setup…") { showWindows2000 = true }
-                            .settingsHelp(Text("Review the RS CPU, memory, BIOS and I/O settings before applying them."))
+                            .settingsHelp(Text("Review the configuration or restore the Windows 2000 defaults, including Xe10 graphics and PC-9801-86 sound."))
                     }
                 }
                 Picker("Base clock", selection: $editor.settings.baseClock) {
@@ -213,9 +223,8 @@ struct MachinePane: View {
                 set: { editor.settings[number: "memckspd"] = $0 ? 8 : 1 })
     }
 
-    /// SYSIOMSK: the high byte widens the decoding of the system ports
-    /// (iocore.c). NP2kai for Windows sets FF00h or 0000h; off restores the
-    /// default, whose high byte is 0 as well.
+    /// Turning this off uses the core's original mask, even though the RS
+    /// app starts with the 16-bit setting enabled.
     private var ioDecoding: Binding<Bool> {
         Binding(get: { editor.settings[number: "SYSIOMSK"] == 0xff00 },
                 set: { on in

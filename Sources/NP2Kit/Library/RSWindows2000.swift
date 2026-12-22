@@ -4,6 +4,18 @@ public enum RSWindowAccelerator: Hashable, Sendable {
     case off, cirrus, npdisp
 }
 
+extension CoreCatalog {
+    /// The core-only export keeps the standard app's UI and restore policy.
+    var hasRSSettings: Bool { hasFeature(.rs) }
+
+    /// The Mac app starts and restores this profile. Keep the raw defaults
+    /// for the core, partially populated INI files and reference programs.
+    public var appDefaults: MachineSettings {
+        if hasRSSettings, let settings = RSWindows2000.defaults { return settings }
+        return defaults
+    }
+}
+
 extension MachineSettings {
     /// Use the same precedence as the reset path for a hand-edited INI.
     /// Changing the adapter preserves the previous Cirrus model.
@@ -24,11 +36,52 @@ extension MachineSettings {
 /// machine, change the host backend, mount images or trigger a reset.
 public struct RSWindows2000: Sendable {
     public enum Audio: Hashable, Sendable {
-        case keep, mateX, pc9801_86, soundBlaster16
+        case keep, mateX, pc9801_86, soundBlaster16, off
     }
 
+    /// A sheet edits this selection until Apply. Opening the sheet on
+    /// an existing installation preserves the boards and any extra RAM.
+    public struct Selection: Equatable, Sendable {
+        public var prepareIDE: Bool
+        public var display: RSWindowAccelerator?
+        public var audio: Audio
+        public let restoreDefaults: Bool
+
+        public init(restoreDefaults: Bool = false) {
+            self.restoreDefaults = restoreDefaults
+            prepareIDE = restoreDefaults
+            display = restoreDefaults ? .cirrus : nil
+            audio = restoreDefaults ? .pc9801_86 : .keep
+        }
+    }
+
+    private static let memoryMB = 64
     public let original: MachineSettings
     public let settings: MachineSettings
+
+    /// One source for a new PC-9821, Restore Defaults and --windows-2000.
+    /// No disk paths or host permissions are part of this configuration.
+    static let defaults = freshSettings(pci: false, selection: Selection(restoreDefaults: true))
+
+    static func freshSettings(pci: Bool, selection: Selection) -> MachineSettings? {
+        let audio = selection.audio
+        var base = MachineSettings(kind: .pc9821)
+        base[bool: "USE98PCI"] = pci
+        base[bool: "use_hdrv"] = false
+        base[bool: "usehdrvn"] = false
+        base[bool: "rs_clip"] = false
+        base.ideTypes = [.none, .none, .none, .none]
+        if audio == .soundBlaster16 || audio == .off {
+            base[bool: "USEMPU98"] = false
+            base[bool: "USE_SMPU"] = false
+        }
+        if audio == .soundBlaster16 { base[bool: "optsb16A"] = false }
+        guard let plan = Self(base) else { return nil }
+        let next = plan.configuration(selection)
+        guard next.rsWindowAccelerator == selection.display,
+              audio != .soundBlaster16 || next.soundBoardID == 0x41 else { return nil }
+        return next
+    }
 
     /// Windows 2000 chooses its HAL and PCI support during installation.
     /// Keep the bus topology, accelerators, sound boards and attached media.
@@ -43,7 +96,9 @@ public struct RSWindows2000: Sendable {
         next.model = .vx
         next.baseClock = .mhz2_5
         next.multiplier = 32
-        next.memoryMB = max(current.memoryMB, 64)
+        next.memoryMB = max(current.memoryMB, Self.memoryMB)
+        // SW3-8 suppresses extended memory even in the PC-9821 core.
+        next.selectsV30 = false
         next.fpu = .softFloat
         next[number: "rs_cpus"] = 2
         next[bool: "rs_apic"] = true
@@ -72,6 +127,12 @@ public struct RSWindows2000: Sendable {
         return usesINT1("USEMPU98", "optMPU98") || usesINT1("USE_SMPU", "opt_SMPU")
     }
 
+    public func configuration(_ selection: Selection) -> MachineSettings {
+        var next = configuration(prepareIDE: selection.prepareIDE, display: selection.display, audio: selection.audio)
+        if selection.restoreDefaults { next.memoryMB = Self.memoryMB }
+        return next
+    }
+
     /// Only an explicit board choice changes the devices used by Windows.
     /// The Xe10 option names a specific model supported by the inbox driver.
     public func configuration(prepareIDE: Bool, display: RSWindowAccelerator? = nil,
@@ -86,6 +147,7 @@ public struct RSWindows2000: Sendable {
         }
         switch audio {
         case .keep: break
+        case .off: next.soundBoardID = 0
         case .mateX:
             next.soundBoardID = 0x60
             next = next.restoringDefaults(of: BoardSection.mateXPCM.keys)
@@ -101,10 +163,8 @@ public struct RSWindows2000: Sendable {
             }
         }
         guard prepareIDE && canPrepareIDE else { return next }
-        var switches = next[bytes: "DIPswtch"]
-        guard switches.count > 1 else { return next }
-        switches[1] |= 0x20  // SW2-6 off, IDE present
-        next[bytes: "DIPswtch"] = switches
+        next.ideEnabled = true
+        guard next.ideEnabled else { return next }
         next.ideTypes[0] = .hardDisk
         next.ideTypes[1] = .cdrom
         next[bool: "IDE_BIOS"] = true

@@ -44,7 +44,7 @@ struct QuickStartView: View {
             if EmulatorCore.hasFeature(.rs, kind: .pc9821) {
                 topic("PC-9821 CPUs and timing", symbol: "cpu") {
                     Text("For DOS and games, start with 1 CPU and Automatic. If the picture breaks up at high speed, lower the multiplier and reset. Test with a copy of your disk.")
-                    Text("For an SMP guest, select RS (IA-32), the VX or VM model and the built-in BIOS. Choose 2, 4 or 8 CPUs and reset. Started CPUs shows how many the guest has brought online.")
+                    Text("A new PC-9821 starts with 2 CPUs and 64 MB for Windows 2000. In Machine settings, choose Review 2-CPU Setup, then Restore Defaults to preview this configuration. Started CPUs shows how many the guest has brought online.")
                     Button("Machine Settings…") {
                         SettingsRouter.shared.selection = .machine
                         openSettings()
@@ -52,7 +52,11 @@ struct QuickStartView: View {
                 }
             }
             topic("BIOS and fonts", symbol: "memorychip") {
-                Text("You can start with the built-in BIOS and Mac fonts. To use your own bios.rom and font.rom, put them in the ROM folder and reopen the app.")
+                if EmulatorCore.hasFeature(.rs, kind: .pc9821) {
+                    Text("Keep the built-in BIOS for multiple CPUs. For one CPU you can place bios.rom in the ROM folder and enable Use a BIOS ROM image in Advanced. You can use font.rom with either BIOS.")
+                } else {
+                    Text("You can start with the built-in BIOS and Mac fonts. To use your own bios.rom and font.rom, put them in the ROM folder and reopen the app.")
+                }
                 Button("Show ROM Folder in Finder") { model.showROMFolder() }
             }
             topic("Mouse and keyboard", symbol: "keyboard") {

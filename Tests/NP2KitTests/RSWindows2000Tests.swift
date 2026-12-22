@@ -4,6 +4,59 @@ import Foundation
 @testable import NP2Kit
 
 struct RSWindows2000Tests {
+    @MainActor
+    @Test func appDefaultsAndPaneRestoreAgree() throws {
+        let catalog = CoreCatalog(.pc9821)
+        #expect(CoreCatalog(.pc9801).appDefaults == CoreCatalog(.pc9801).defaults)
+        let defaults = catalog.appDefaults
+        guard catalog.hasRSSettings else {
+            #expect(defaults == catalog.defaults)
+            return
+        }
+        let preferences = AppPreferences(store: MemoryPreferenceStore())
+        let machine = SettingsPane.machine
+        let drives = SettingsPane.drives
+        for pane in SettingsPane.allCases {
+            #expect(pane.isAtDefaults(defaults, preferences))
+            #expect(!pane.restoreTakesEffectAtReset(defaults))
+        }
+        // An otherwise correct CPU configuration is not ready for SMP
+        // if an external BIOS is selected or SW3-8 suppresses memory.
+        for key in ["USE_BIOS", "rs_apic", "rs_cpus", "SYSIOMSK", "DIPswtch"] {
+            var edited = defaults
+            switch key {
+            case "DIPswtch": edited.selectsV30 = true
+            case "rs_cpus": edited[number: key] = 1
+            case "SYSIOMSK": edited[number: key] = 0xd1
+            default: edited[bool: key].toggle()
+            }
+            #expect(!machine.isAtDefaults(edited, preferences), "\(key)")
+            #expect(machine.restoreTakesEffectAtReset(edited), "\(key)")
+            machine.restoreDefaults(&edited, preferences, scope: .machine)
+            #expect(edited == defaults, "\(key)")
+        }
+        var edited = catalog.defaults
+        edited[bytes: "DIPswtch"] = [0xde, 0x55, 0xa5]
+        edited[text: "fontfile"] = "/custom.bmp"
+        edited.fmVolume = 18
+        edited.rsWindowAccelerator = .npdisp
+        preferences.volume = 0.25
+        machine.restoreDefaults(&edited, preferences)
+        #expect(machine.isAtDefaults(edited, preferences))
+        #expect(edited[bytes: "DIPswtch"] == [0xde, 0x55, 0x25])
+        #expect(edited.ideTypes == catalog.defaults.ideTypes)
+        #expect(!drives.isAtDefaults(edited, preferences) && drives.restoreTakesEffectAtReset(edited))
+        drives.restoreDefaults(&edited, preferences, scope: .machine)
+        #expect(edited.ideEnabled && edited.ideTypes == defaults.ideTypes)
+        #expect(edited[bytes: "DIPswtch"] == [0xde, 0x75, 0x25])
+        #expect(edited.rsWindowAccelerator == .npdisp)
+        #expect(edited[text: "fontfile"] == "/custom.bmp" && edited.fmVolume == 18)
+        #expect(preferences.volume == 0.25)
+        for pane in SettingsPane.allCases { pane.restoreDefaults(&edited, preferences, scope: .machine) }
+        #expect(edited == defaults)
+        #expect(preferences.volume == 0.25)
+    }
+
     @Test func manualTextTransfersAreOptional() throws {
         let catalog = CoreCatalog(.pc9821)
         #expect(catalog.has("rs_clip") == catalog.hasFeature(.rs))
@@ -18,6 +71,37 @@ struct RSWindows2000Tests {
             let preset = try #require(RSWindows2000(machine))
             #expect(preset.settings[bool: "rs_clip"] == enabled)
         }
+    }
+
+    @Test func defaultSelectionKeepsExistingPCIAndMedia() throws {
+        let catalog = CoreCatalog(.pc9821)
+        guard catalog.hasRSSettings else { return }
+        let restore = RSWindows2000.Selection(restoreDefaults: true)
+        var current = catalog.appDefaults
+        current.memoryMB = 120
+        current[bool: "USE98PCI"] = true
+        current[bool: "IDE_BIOS"] = false
+        current[bool: "AIDEBIOS"] = false
+        current.ideEnabled = false
+        current.ideTypes = [.hardDisk, .none, .hardDisk, .none]
+        current.rsWindowAccelerator = .npdisp
+        current.soundBoardID = 0x60
+        current.fmVolume = 19
+        current[bool: "rs_clip"] = true
+        let plan = try #require(RSWindows2000(current))
+        #expect(plan.configuration(.init()) == current)
+        let restored = plan.configuration(restore)
+        #expect(plan.original == current)
+        #expect(restored[bool: "USE98PCI"] && restored.memoryMB == 64)
+        #expect(restored.ideEnabled && restored[bool: "IDE_BIOS"] && restored[bool: "AIDEBIOS"])
+        #expect(restored.ideTypes == [.hardDisk, .cdrom, .hardDisk, .none])
+        #expect(restored.rsWindowAccelerator == .cirrus && restored[number: "CLGDTYPE"] == 0x5b)
+        #expect(restored.soundBoardID == 4 && restored.fmVolume == 19)
+        #expect(restored[bool: "rs_clip"])
+        #expect(RSWindows2000(restored)?.configuration(restore) == restored)
+        current.ideTypes = [.hardDisk, .hardDisk, .cdrom, .none]
+        #expect(RSWindows2000(current)?.configuration(restore).ideTypes == current.ideTypes)
+        #expect(RSWindows2000(catalog.appDefaults)?.configuration(restore) == catalog.appDefaults)
     }
 
     @Test func textTransfersUseWindowsUnicodeAndLineEndings() throws {
@@ -90,7 +174,8 @@ struct RSWindows2000Tests {
         #expect(!cpu.ideEnabled && cpu.ideTypes == current.ideTypes)
         let drives = plan.configuration(prepareIDE: true)
         #expect(drives.ideEnabled && drives[bool: "IDE_BIOS"] && drives[bool: "AIDEBIOS"])
-        #expect(drives[bytes: "DIPswtch"] == [0xde, 0x75, 0xa5])
+        #expect(drives[bytes: "DIPswtch"] == [0xde, 0x75, 0x25])
+        #expect(CoreCatalog(.pc9821).extendedMemoryMB(drives) == 64)
         #expect(drives.ideTypes == [.hardDisk, .cdrom, .hardDisk, .none])
         #expect(RSWindows2000(drives)?.configuration(prepareIDE: true) == drives)
         current.ideTypes = [.none, .none, .cdrom, .none]

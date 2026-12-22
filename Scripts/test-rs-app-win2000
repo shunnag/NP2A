@@ -133,12 +133,7 @@ def compare(runs):
         print(f"{name}: median CPU {cpu:.3f} s, last minute {tail:.2f}% of one Mac core")
 
 
-def playback(args, binary, path):
-    base, result = path / "base", path / "result"
-    base.mkdir()
-    result.mkdir()
-    disk = base / ("system" + args.disk.suffix.lower())
-    SETUP["duplicate_hdi"](args.disk, disk)
+def test_settings(args, legacy):
     settings = SETUP["SETTINGS"] + "SYSIOMSK=ff00\nrs_apic=true\n"
     if args.pci:
         settings = settings.replace("USE98PCI=false", "USE98PCI=true")
@@ -154,12 +149,23 @@ def playback(args, binary, path):
     # the same hardware and use the original CPU selection interface
     # for native graphics. Test the guest adapter preset on both builds
     # when a display driver is required.
-    legacy = args.compare_app is not None and args.display == "native"
     multiplier = 32 if legacy else 4
-    (base / "np2a.ini").write_text(settings + f"clk_base=2457600\nclk_mult={multiplier}\n")
+    return settings + f"clk_base=2457600\nclk_mult={multiplier}\n"
+
+
+def playback(args, binary, path):
+    base, result = path / "base", path / "result"
+    base.mkdir()
+    result.mkdir()
+    disk = base / ("system" + args.disk.suffix.lower())
+    SETUP["duplicate_hdi"](args.disk, disk)
+    legacy = args.compare_app is not None and args.display == "native"
     cmd = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
-           "--base-dir", base, "--hdd", disk, "--frames", str(args.frames)]
-    cmd += ["--rs-cpus", "2"] if legacy else ["--rs-windows2000"]
+           "--hdd", disk, "--frames", str(args.frames)]
+    if not args.defaults:
+        (base / "np2a.ini").write_text(test_settings(args, legacy))
+        cmd += ["--base-dir", base]
+        cmd += ["--rs-cpus", "2"] if legacy else ["--rs-windows2000"]
     if args.audio_buffer_ms is not None:
         cmd += ["--audio-buffer-ms", str(args.audio_buffer_ms)]
     period = 3000 if args.compare_app else args.frames
@@ -174,7 +180,9 @@ def playback(args, binary, path):
     if frame:
         cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
-    env.update(NP2A_RS_ENGINE=args.mode, NP2A_RS_STATS="1", NP2A_RS_SMP="auto")
+    env["NP2A_RS_STATS"] = "1"
+    if not args.defaults:
+        env.update(NP2A_RS_ENGINE=args.mode, NP2A_RS_SMP="auto")
     if args.trace_pacing:
         env["NP2A_TRACE_PACING"] = "1"
     samples = []
@@ -203,13 +211,20 @@ def playback(args, binary, path):
     r = json.loads(report.read_bytes())
     require(r["result"] == "pass" and not r["failures"] and r["framesRun"] == args.frames and
             r["playbackOnly"] and r["machineType"] == "pc9821" and r["configuration"] == "Release" and
-            r["baseDirectoryKind"] == "given" and Path(r["hardDisks"][0]["path"]).samefile(disk),
+            r["baseDirectoryKind"] == ("temporary" if args.defaults else "given") and
+            Path(r["hardDisks"][0]["path"]).samefile(disk),
             "Unexpected app session or disk")
     rs = r["rs"]
     check_execution(rs, args.mode)
     if args.compare_app or args.expect_size:
         resolution = check_frames(result, r.get("screenshots", []), args.frames, period, args.expect_size)
-    if not legacy:
+    if args.defaults:
+        defaults = r["settingsDefaults"]
+        require("rsWindows2000" not in r and defaults["cpuType"] == "RS (IA-32)" and
+                len(defaults["panes"]) == 8 and set(defaults["panes"].values()) == {"at defaults"},
+                "Expected a fresh launch with no preset or saved configuration")
+        print("First launch: all 8 panes at defaults, no INI or CPU override")
+    elif not legacy:
         hw = r.get("rsWindows2000")
         require(hw, "This app does not support the requested Windows 2000 preset")
         require(hw["multiplier"] == 32 and hw["ioMask"] == 0xff00 and hw["memoryMB"] == 64 and hw["ide"]
@@ -296,7 +311,10 @@ def main():
     p.add_argument("--fast-until", type=int, default=0, metavar="FRAME",
                    help="end silent fast forward at this frame, then measure normal playback separately")
     p.add_argument("--timeout", type=int, default=720)
-    p.add_argument("--display", choices=("native", "xe10", "npdisp"), default="native")
+    p.add_argument("--defaults", action="store_true",
+                   help="start with the app's first-run settings, without an INI or preset (Xe10, 86, no PCI)")
+    p.add_argument("--display", choices=("native", "xe10", "npdisp"),
+                   help="default: native, or xe10 with --defaults")
     p.add_argument("--audio", choices=tuple(AUDIO), default="86")
     p.add_argument("--audio-buffer-ms", type=int, choices=(50, 80, 100),
                    help="select and verify a Mac playback target for one app (default 50)")
@@ -305,6 +323,10 @@ def main():
     probe.add_argument("--rsinfo-fd", type=int, metavar="FRAME", help="build and insert a test FD at FRAME, run A:\\RSINFO.EXE")
     probe.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
     args = p.parse_args()
+    if args.defaults and (args.pci or args.compare_app or args.mode != "auto" or args.audio != "86"
+                          or args.display not in (None, "xe10") or args.audio_buffer_ms is not None):
+        p.error("--defaults uses Automatic, Xe10, 86, no PCI and the default audio buffer on a single build")
+    args.display = args.display or ("xe10" if args.defaults else "native")
     args.disk = args.disk.expanduser().resolve()
     if not args.disk.is_file() or args.disk.suffix.lower() not in (".hdi", ".nhd"):
         p.error("pass a powered-off Windows 2000 test HDI or NHD")

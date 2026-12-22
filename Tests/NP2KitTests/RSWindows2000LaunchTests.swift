@@ -94,6 +94,9 @@ extension BootTests {
             }
             let plan = try launch(args)
             #expect(plan.image.path == args[1])
+            #expect(plan.settings == CoreCatalog(.pc9821).appDefaults)
+            let empty = EmulatorLibrary(baseDirectory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+            #expect(plan.configuration.initialSettings == empty.configuration(for: .pc9821, rsBackend: .automatic).initialSettings)
             #expect(plan.audioBuffer == .standard)
             #expect(plan.audioBuffer.seconds == AudioOutput.Options().targetLatency)
             for choice in Launch.AudioBuffer.allCases {

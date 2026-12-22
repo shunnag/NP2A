@@ -6111,12 +6111,12 @@
         }
       }
     },
-    "For an SMP guest, select RS (IA-32), the VX or VM model and the built-in BIOS. Choose 2, 4 or 8 CPUs and reset. Started CPUs shows how many the guest has brought online." : {
+    "A new PC-9821 starts with 2 CPUs and 64 MB for Windows 2000. In Machine settings, choose Review 2-CPU Setup, then Restore Defaults to preview this configuration. Started CPUs shows how many the guest has brought online." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "複数CPU対応のOSでは、RS（IA-32）、互換機種のVXまたはVM、内蔵の互換BIOSを選びます。CPU数を2・4・8から選んでリセットすると、「起動済みのCPU」でOSが起動した数を確認できます。"
+            "value" : "PC-9821の初期設定はWindows 2000向けの2 CPU・64 MBです。マシン設定で「2 CPUの設定を確認…」→「デフォルトに戻す」を選ぶと、適用前に構成を確認できます。「起動済みのCPU」はOSが起動した数です。"
           }
         }
       }
@@ -7808,13 +7808,53 @@
         }
       }
     },
-    "Review the RS CPU, memory, BIOS and I/O settings before applying them." : {
+    "Review the configuration or restore the Windows 2000 defaults, including Xe10 graphics and PC-9801-86 sound." : {
       "comment" : "Help for the Windows 2000 setup button.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RSのCPU、メモリ、BIOS、I/Oの設定を適用前に確認します。"
+            "value" : "構成を確認したり、画面のXe10や86音源を含めてWindows 2000向けのデフォルトに戻したりできます。"
+          }
+        }
+      }
+    },
+    "Preview Automatic, 2 CPUs, 64 MB, Xe10, PC-9801-86 and primary IDE. Keep PCI and configured drives. Choose Apply to save." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「自動」、2 CPU、64 MB、Xe10、86音源、プライマリIDEの設定を表示します。PCIと既存のドライブ構成は維持します。「適用」を押すまで設定は変わりません。"
+          }
+        }
+      }
+    },
+    "Restoring Machine defaults turns off PCI. If Windows was installed with PCI, cancel and use Review 2-CPU Setup to keep it enabled." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンの設定を戻すとPCIがオフになります。PCIを有効にしてWindowsをインストールした場合は、キャンセルして「2 CPUの設定を確認…」から変更するとPCIを維持できます。"
+          }
+        }
+      }
+    },
+    "Restores Automatic, 2 CPUs, 64 MB and the built-in BIOS. Shut down Windows before resetting. The clock will follow the Mac again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「自動」、2 CPU、拡張メモリ64 MB、内蔵BIOSに戻します。Windowsをシャットダウンしてからリセットしてください。時計は再びMacの日時に合わせます。"
+          }
+        }
+      }
+    },
+    "Keep the built-in BIOS for multiple CPUs. For one CPU you can place bios.rom in the ROM folder and enable Use a BIOS ROM image in Advanced. You can use font.rom with either BIOS." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数CPUでは内蔵BIOSを使います。1 CPUでお手持ちのbios.romを使うときは、ROMフォルダに入れて「詳細」の「BIOS ROMイメージを使用」をオンにします。font.romはどちらのBIOSでも使えます。"
           }
         }
       }

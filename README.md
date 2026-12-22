@@ -10,9 +10,9 @@
 
 ## PC-9800版のWindowsを動かす
 
-すでに2 CPU用のWindows 2000が入ったHDIやNHDは、[コマンドラインから起動](Docs/RS/windows2000-desktop.md#コマンドラインから起動する)できます。普段の設定と接続ディスクは切り替えずに使えます。
+PC-9821の初期設定は **2 CPU・64 MB・Xe10・86音源** です。以前の設定を使っている場合は「設定 → マシン → 2 CPUの設定を確認… → デフォルトに戻す」で構成を確認してから「適用」を押します。リセットの前にWindowsをシャットダウンしてください。
 
-**[Windows 2000を2 CPUで使う](Docs/RS/windows2000-desktop.md)**　「設定 → マシン」で2 CPU用の構成を確認できます。NP21/Wのドライバを使うと、1024×768の32ビット表示、シームレスマウス、86音源、データ用SCSI、Macとのファイルや文字の受け渡しができます。[速度と待機時の測定](Docs/RS/windows2000-performance.md)
+**[Windows 2000を2 CPUで使う](Docs/RS/windows2000-desktop.md)**　NP21/Wのドライバでシームレスマウスや86音源を使えます。普段の設定と接続ディスクを変えずに[コマンドラインから起動](Docs/RS/windows2000-desktop.md#コマンドラインから起動する)することもできます。[速度と待機時の測定](Docs/RS/windows2000-performance.md)
 
 Windows 2000 Professional 日本語版で、[このエディションの上限](Docs/RS/windows2000.md#エディションとcpu数)となる **2 CPU** が動作しました。初期版、SP4、SP4＋KB891861 v2で両CPUの計算結果を確認しています。下は初期版でCPU 0と1に浮動小数点の計算を割り当てたときの画面です。
 

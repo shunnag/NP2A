@@ -137,6 +137,20 @@ Scripts/test-rs-fallback --simulate-tso
 
 ## PC-9800版Windows 2000の起動とHAL
 
+### PC-9821の初期設定と復元
+
+`Scripts/build-mac --test` は一時フォルダを使い、1 CPUからの復元、リセット後の2 CPUとAPIC、Mac側の実行方式だけを戻した場合の即時反映、Windows 2000の確認画面でボードだけを変更した場合のリセット案内を調べます。PC-9821のレポートには `machineTypeSwitch.rsDefaults` と、日本語・英語の確認画面が残ります。
+
+初期設定のままゲストを試すには、PCIなし・Xe10・86音源のPC-9800 MPS環境をシャットダウンし、HDIかNHDのパスを `SYSTEM_DISK` に指定します。次の試験は一時コピーを使い、INI、CPU数、実行方式を外から指定しません。8画面の設定がすべて初期値と一致し、2 CPUが起動して画面が800×600になることを確認します。
+
+```sh
+Scripts/test-rs-app-win2000 --defaults --disk "$SYSTEM_DISK" --expect-size 800x600 --frames 18200 --trace-pacing
+```
+
+自動ログオン後にデスクトップが表示され、86音源のドライバが入っている場合は、`--rsinfo-fd 15500` を追加すると、試験用FDからプログラムを起動して音声信号も検査できます。
+
+### 起動ディスクとHALの確認
+
 手元にWindowsがなくても、`python3 Tests/RS/Win32/replay.py` で、追加CPUの個別実行・一括実行やCPUごとの停止命令の回数を比較する[照合処理](../../Scripts/benchmark-rs-win2000)を検査できます。これは `Scripts/test-rs-suite --full` に含まれます。`Scripts/check-rs-win2000-samples` は[Windowsでの演算](windows2000.md#windowsでの測定結果)と[起動、描画、待機の測定結果](windows2000-performance.md)を元の試行から集計し、表と照合します。`--html Windows2000.html` を付けると、検算した値からオフラインで開けるグラフを作ります。出力先には新しいファイルを指定してください。
 
 署名済みアプリの[コマンドライン起動](windows2000-desktop.md#コマンドラインから起動する)も、Windowsなしで確認できます。

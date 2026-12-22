@@ -216,7 +216,7 @@ struct AdvancedSettingRow: View {
     let lockedSection: Bool
 
     var body: some View {
-        let defaultValue = editor.catalog.defaults[value: entry.key] ?? ""
+        let defaultValue = editor.catalog.appDefaults[value: entry.key] ?? ""
         // A value kept by this core but not used is locked for both
         // editing and restoring, just like a key the core lacks.
         let isLocked = editor.catalog.availability(of: entry.key) != .live

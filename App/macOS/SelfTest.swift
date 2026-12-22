@@ -468,7 +468,10 @@ enum SelfTest {
 
         let kind = options.core
         DriveNames.machineType = kind
-        var configuration = library.configuration(for: kind)
+        // Exercise the same first use as the Mac app. Allow the test
+        // runner to choose the host engine through NP2A_RS_ENGINE.
+        var configuration = library.configuration(for: kind, rsBackend: options.coreBench ? nil : .automatic)
+        if ProcessInfo.processInfo.environment["NP2A_RS_ENGINE"] != nil { configuration.rsBackend = nil }
         configuration.loadSettings = options.baseDirectory != nil
         configuration.saveSettings = false
         configuration.sampleRate = options.sampleRate
@@ -1178,6 +1181,70 @@ enum SelfTest {
 
         await model.start()
         await phase("start", expect: .pc9821, icon: .ra43)
+        if model.catalog.hasFeature(.rs), model.settingsEditor.isLoaded {
+            // Use the button's action on a live single-CPU machine, then
+            // check the host-only case without resetting the guest.
+            let editor = model.settingsEditor
+            let machine = SettingsPaneFooter(pane: .machine, model: model, editor: editor)
+            editor.settings[number: "rs_cpus"] = 1
+            editor.settings[bool: "rs_apic"] = false
+            editor.settings[bool: "USE_BIOS"] = true
+            editor.settings.memoryMB = 32
+            let start = model.resetCount
+            model.reset()
+            await until(5) { model.resetCount > start }
+            await model.selectRSBackend(.portable)
+            let before = try? await model.session.perform { $0.rsStatus }
+            if before?.processors != 1 || before?.requested != .portable || !machine.canRestore(.machine) {
+                fail("cannot restore the one-CPU RS fixture")
+            }
+            await captureRSDefaults(model: model, output: output, failures: &failures)
+            machine.restore(.machine)
+            await model.commitSettings()
+            await until(2) { model.preferences.rsBackend == .automatic }
+            if !machine.resetPending || machine.canRestore(.machine) || model.resetCount != start + 1 {
+                fail("restoring the PC-9821 should wait for a reset")
+            }
+            model.reset()
+            await until(5) { model.resetCount > start + 1 }
+            let active = try? await model.session.perform { $0.rsStatus }
+            if active?.processors != 2 || active?.hasAPIC != true || active?.requested != .automatic ||
+                editor.settings.memoryMB != 64 || editor.settings.multiplier != 32 || editor.settings[bool: "USE_BIOS"] {
+                fail("restoring the PC-9821 did not start the two-CPU profile")
+            }
+            await model.selectRSBackend(.portable)
+            if !machine.canRestore(.machine) || machine.resetPending { fail("host-only restore should be available") }
+            machine.restore(.machine)
+            await until(2) { model.preferences.rsBackend == .automatic }
+            let restored = try? await model.session.perform { $0.rsStatus }
+            if restored?.requested != .automatic || model.resetCount != start + 2 || machine.resetPending
+                || machine.canRestore(.machine) { fail("host-only restore did not apply immediately") }
+            // With the CPU already correct, a change made in the Windows
+            // sheet must still offer a reset here, until the next boot.
+            editor.settings.rsWindowAccelerator = .off
+            editor.settings.soundBoardID = 0
+            editor.settings[bool: "IDE_BIOS"] = false
+            model.reset()
+            await until(5) { model.resetCount > start + 2 }
+            if let plan = RSWindows2000(editor.settings) {
+                await model.selectRSBackend(.portable)
+                model.applyWindows2000(plan, selection: .init(restoreDefaults: true))
+                await model.commitSettings()
+                await until(2) { model.preferences.rsBackend == .automatic }
+                if !machine.resetPending || editor.settings.rsWindowAccelerator != .cirrus ||
+                    editor.settings.soundBoardID != 0x04 || !editor.settings[bool: "IDE_BIOS"] ||
+                    model.preferences.rsBackend != .automatic {
+                    fail("the Windows 2000 sheet did not stage the board and drive changes")
+                }
+                model.reset()
+                await until(5) { model.resetCount > start + 3 }
+                if machine.resetPending || !model.windows2000Changes.isEmpty {
+                    fail("Windows 2000 changes still pending after reset")
+                }
+            } else { fail("missing Windows 2000 setup") }
+            report["rsDefaults"] = ["processors": restored?.processors ?? 0, "memoryMB": editor.settings.memoryMB,
+                                    "backend": model.preferences.rsBackend.rawValue]
+        }
         // The SoundFont, one for both machine types: chosen in PC-9821
         // mode through the model (as the open panel's choice is), a file
         // that is no SoundFont refused with the first one playing on; each
@@ -2225,6 +2292,39 @@ enum SelfTest {
                 "accessibility": accessibility, "results": results, "skippedDebugOnly": skipped]
     }
 
+    /// The default selection is a preview. Neither opening the sheet nor
+    /// rendering all the proposed changes may edit a running machine.
+    private static func captureRSDefaults(model: AppModel, output: URL, failures: inout [String]) async {
+        let editor = model.settingsEditor
+        let original = editor.settings
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        defer { window.contentView = nil; window.close() }
+        for (language, restore) in [("ja", false), ("ja", true), ("en", true)] {
+            let sheet = RSWindows2000Sheet(model: model, editor: editor, selection: .init(restoreDefaults: restore))
+                .environment(\.locale, Locale(identifier: language))
+                .background(Color(nsColor: .windowBackgroundColor))
+            let view = NSHostingView(rootView: sheet)
+            window.contentView = view
+            window.setContentSize(view.fittingSize)
+            window.makeFirstResponder(nil)
+            view.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(100))
+            view.layoutSubtreeIfNeeded()
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                failures.append("Could not render Windows 2000 defaults (\(language))")
+                continue
+            }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let url = output.appending(path: restore ? "rs-defaults-\(language).png" : "rs-setup-\(language).png")
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+        }
+        if editor.settings != original || model.preferences.rsBackend != .portable {
+            failures.append("Windows 2000 preview changed settings before Apply")
+        }
+    }
+
     /// Inspect new, unopened sheets. A floppy or a format that cannot
     /// omit the IPL must never offer the installer option.
     private static func newDiskSheetCheck(_ kind: CoreKind, output: URL, failures: inout [String]) async -> [String: Any] {
@@ -3238,14 +3338,15 @@ enum SelfTest {
     }
 
     /// On a fresh base directory (no np2a.ini) and fresh preferences, every
-    /// pane of the Settings window is at its defaults: the core's defaults
-    /// and AppPreferences.defaults agree with what the panes restore.
+    /// pane matches the app profile and preferences it will restore.
     private static func settingsDefaultsCheck(_ session: EmulatorSession, options: Options,
                                               failures: inout [String]) async -> [String: Any] {
         if options.baseDirectory != nil {
             return ["skipped": "--base-dir: the settings are that folder's np2a.ini"]
         }
-        if options.sampleRate != MachineSettings(kind: session.kind).sampleRate {
+        let catalog = CoreCatalog(session.kind)
+        let defaults = options.coreBench ? catalog.defaults : catalog.appDefaults
+        if options.sampleRate != defaults.sampleRate {
             return ["skipped": "--sample-rate \(options.sampleRate) is not the default"]
         }
         let kind = session.kind
@@ -3258,8 +3359,8 @@ enum SelfTest {
         let preferences = AppPreferences(store: MemoryPreferenceStore())
         var panes: [String: Any] = [:]
         for pane in SettingsPane.allCases {
-            let differing = editor.settings.keysDifferingFromDefaults(pane.coreKeys)
-            if pane.isAtDefaults(editor.settings, preferences) {
+            let differing = editor.settings.keysDifferingFromDefaults(pane.restoredKeys(in: kind), using: defaults)
+            if options.coreBench ? differing.isEmpty : pane.isAtDefaults(editor.settings, preferences) {
                 panes[pane.rawValue] = "at defaults"
             } else {
                 panes[pane.rawValue] = differing
@@ -3378,7 +3479,7 @@ enum SelfTest {
                 result["restored"] = written
                 result["resetPending"] = resetPending || written.contains(where: MachineSettings.takesEffectAtReset)
                 let core = MachineSettings(values: try await session.settings(catalog.machineSettingsKeys), kind: kind)
-                let differing = core.keysDifferingFromDefaults(restorable)
+                let differing = core.keysDifferingFromDefaults(restorable, using: catalog.appDefaults)
                 if !differing.isEmpty { fail("not the defaults in the core: \(differing)") }
                 if !preferences.isAtDefaults(pane.preferenceKeys) { fail("preferences not at their defaults") }
                 if !pane.isAtDefaults(editor.settings, preferences) { fail("the pane is not at its defaults") }
@@ -3415,7 +3516,7 @@ enum SelfTest {
         }
         let keys = SettingsPane.allCases.flatMap(\.coreKeys).filter(catalog.has)
         let missing = keys.filter { values[$0] == nil }
-        let differing = MachineSettings(values: values, kind: kind).keysDifferingFromDefaults(keys)
+        let differing = MachineSettings(values: values, kind: kind).keysDifferingFromDefaults(keys, using: catalog.appDefaults)
         if !missing.isEmpty || !differing.isEmpty {
             failures.append("settingsRestore: np2a.ini lacks \(missing), holds other values for \(differing)")
         }

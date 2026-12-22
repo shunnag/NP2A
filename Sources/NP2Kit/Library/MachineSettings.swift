@@ -326,9 +326,17 @@ public struct MachineSettings: Sendable, Equatable {
     /// The PC-9821 IDE controller needs DIP switch SW2-6 to be off
     /// (a set bit in the saved switch bank, pccore_set).
     public var ideEnabled: Bool {
-        guard kind == .pc9821 else { return false }
-        let bytes = self[bytes: "DIPswtch"]
-        return bytes.count > 1 && bytes[1] & 0x20 != 0
+        get {
+            guard kind == .pc9821 else { return false }
+            let bytes = self[bytes: "DIPswtch"]
+            return bytes.count > 1 && bytes[1] & 0x20 != 0
+        }
+        set {
+            var bytes = self[bytes: "DIPswtch"]
+            guard kind == .pc9821, bytes.count > 1 else { return }
+            bytes[1] = newValue ? bytes[1] | 0x20 : bytes[1] & ~0x20
+            self[bytes: "DIPswtch"] = bytes
+        }
     }
 
     /// DIP switch SW3-8 (DIPswtch byte 2, bit 7), which selects the V30
@@ -381,18 +389,19 @@ public struct MachineSettings: Sendable, Equatable {
 
     /// The keys of keys whose values differ from the machine type's
     /// defaults (keys its core lacks never do). Compared as this type
-    /// formats them, so "04" and "4" are the same SNDboard.
-    public func keysDifferingFromDefaults(_ keys: [String]) -> [String] {
+    /// formats them, so "04" and "4" are the same SNDboard. The Mac editor
+    /// supplies the app's profile, while a bare core uses its own defaults.
+    public func keysDifferingFromDefaults(_ keys: [String], using profile: MachineSettings? = nil) -> [String] {
         let mine = values
-        let defaults = Self.defaults(kind).values
+        let defaults = (profile ?? Self.defaults(kind)).values
         return keys.filter { mine[$0] != defaults[$0] }
     }
 
     /// These settings with the values of keys set to the machine type's
     /// defaults.
-    public func restoringDefaults(of keys: [String]) -> MachineSettings {
+    public func restoringDefaults(of keys: [String], using profile: MachineSettings? = nil) -> MachineSettings {
         var mine = values
-        let defaults = Self.defaults(kind).values
+        let defaults = (profile ?? Self.defaults(kind)).values
         for key in keys {
             mine[key] = defaults[key]
         }
