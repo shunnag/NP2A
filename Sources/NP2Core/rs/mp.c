@@ -19,6 +19,14 @@
 #include <pccore.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+#include <arm_neon.h>
+#ifdef __has_builtin
+#if __has_builtin(__builtin_memcpy_inline)
+#define RS_INLINE_CPU_COPY 1
+#endif
+#endif
+#endif
 #if defined(SUPPORT_GAMEPORT)
 #include <limits.h>
 extern int gameport_tsccounter;
@@ -45,7 +53,7 @@ typedef struct {
 } Processor;
 
 static RSFabric bus;
-static Processor slot[RS_CPUS];
+static _Alignas(128) Processor slot[RS_CPUS];
 static uint32_t previous_mask;
 static uint64_t elapsed;
 static bool idle_enabled;
@@ -59,7 +67,7 @@ typedef struct {
     int32_t ticks, pending;
     uint32_t pci;
     unsigned count;
-    uint8_t input[IDLE_STATE], bytes[512];
+    _Alignas(64) uint8_t input[IDLE_STATE], bytes[512];
     // At most one decode, an indirect load and a checked return slot per op.
     RSIdleRead reads[3 * RS_IDLE_LIMIT];
 } IdleCheck;
@@ -358,9 +366,43 @@ static bool snapshot_idle(IdleCheck *proof, unsigned id, int wp)
     return true;
 }
 
+// A reuse usually compares equal. Compare the exact same prefix as
+// retirement, including padding. The last vector ends before the FPU.
+static inline bool same_idle_input(const IdleCheck *proof, const I386STAT *cpu)
+{
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+    _Static_assert(IDLE_STATE >= 16, "idle state must contain a full vector");
+    const uint8_t *a = proof->input, *b = (const uint8_t *)cpu;
+    if (memcmp(a, b, 16)) return false;
+    uint8x16_t diff = vdupq_n_u8(0);
+#if defined(__clang__)
+#pragma clang loop unroll(full)
+#endif
+    for (size_t i = 16; i <= IDLE_STATE - 16; i += 16)
+        diff = vorrq_u8(diff, veorq_u8(vld1q_u8(a + i), vld1q_u8(b + i)));
+    if (IDLE_STATE % 16) {
+        size_t i = IDLE_STATE - 16;
+        diff = vorrq_u8(diff, veorq_u8(vld1q_u8(a + i), vld1q_u8(b + i)));
+    }
+    return vmaxvq_u8(diff) == 0;
+#else
+    return memcmp(proof->input, cpu, IDLE_STATE) == 0;
+#endif
+}
+
+// Use overlapping ends only within one validated span. Never read an
+// extra byte, even when the following page happens to be ordinary RAM.
+static inline bool same_idle_bytes(const uint8_t *a, const uint8_t *b, unsigned n)
+{
+    if (n == 4) return !memcmp(a, b, 4);
+    if (n >= 8 && n <= 16) return !memcmp(a, b, 8) && !memcmp(a + n - 8, b + n - 8, 8);
+    if (n > 16 && n <= 32) return !memcmp(a, b, 16) && !memcmp(a + n - 16, b + n - 16, 16);
+    return !memcmp(a, b, n);
+}
+
 static bool matches(const IdleCheck *proof, unsigned id, const I386STAT *cpu)
 {
-    if (memcmp(proof->input, cpu, IDLE_STATE)) return false;
+    if (!same_idle_input(proof, cpu)) return false;
     for (unsigned j = 0; j < proof->count; ) {
         const RSIdleRead *r = &proof->reads[j];
         const uint8_t *page = cpu_rs_mp_page(id, r->linear & ~CPU_PAGE_MASK,
@@ -370,9 +412,7 @@ static bool matches(const IdleCheck *proof, unsigned id, const I386STAT *cpu)
         do {
             const uint8_t *ptr = page + (r->linear & CPU_PAGE_MASK);
             const uint8_t *saved = proof->bytes + r->index;
-            if (r->size == 4) {
-                if (memcmp(saved, ptr, 4)) return false;
-            } else if (memcmp(saved, ptr, r->size)) return false;
+            if (!same_idle_bytes(saved, ptr, r->size)) return false;
             if (++j == proof->count) break;
             ++r;
         } while (r->access == r[-1].access && (r->linear ^ r[-1].linear) < CPU_PAGE_SIZE);
@@ -437,7 +477,7 @@ static inline void retire_idle(unsigned id, int32_t used)
 {
     IdleCheck *p = &checks[id];
     if (p->pending) {
-        if (p->pending != used || CPU_REMCLOCK || memcmp(p->input, &CPU_STATSAVE, IDLE_STATE))
+        if (p->pending != used || CPU_REMCLOCK || !same_idle_input(p, &CPU_STATSAVE))
             p->ticks = 0;
         p->pending = 0;
     }
@@ -642,13 +682,25 @@ static inline void transfer_msr(I386MSR *dst, const I386MSR *src)
     dst->regs[AUX_SLOT] = src->regs[AUX_SLOT];
 }
 
+// Only the active CPU and a separate slot are ever copied. Avoid a
+// library call for the fixed-size prefix on Arm64. No register bank
+// is assumed clean, including the x87 and SIMD state on an idle peer.
+static inline void switch_registers(I386STAT *dst, const I386STAT *src)
+{
+#ifdef RS_INLINE_CPU_COPY
+    __builtin_memcpy_inline(dst, src, offsetof(I386STAT, cpu_type));
+#else
+    memcpy(dst, src, offsetof(I386STAT, cpu_type));
+#endif
+}
+
 // I386STAT has both private state and board state. Keep A20, ITF and
 // memory bank selection global, and retain the current physical clock.
 // No GPR pointers move: NP2kai's single-instruction services refer to this
 // same active register file. Cold TLBs are selected before initialisation.
 static void save(unsigned i)
 {
-    memcpy(&slot[i].state, &CPU_STATSAVE, offsetof(I386STAT, cpu_type));
+    switch_registers(&slot[i].state, &CPU_STATSAVE);
     transfer_msr(&slot[i].msr, &i386msr);
 }
 
@@ -656,7 +708,7 @@ static void restore(unsigned i)
 {
     uint32_t mask = CPU_ADRSMASK;
     rs_mp_id = i;
-    memcpy(&CPU_STATSAVE, &slot[i].state, offsetof(I386STAT, cpu_type));
+    switch_registers(&CPU_STATSAVE, &slot[i].state);
     CPU_ADRSMASK = mask;
     transfer_msr(&i386msr, &slot[i].msr);
     rs_x87_select();

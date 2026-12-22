@@ -13,6 +13,8 @@ import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--asan", action="store_true", help="enable AddressSanitizer in the temporary core")
+parser.add_argument("--scalar-idle", action="store_true",
+                    help="exercise the portable idle comparison and register copy on Arm64")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 bench = runpy.run_path(str(root / "Scripts/benchmark-core"))
@@ -23,8 +25,9 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     manifest = bench["prepare_project"](project, False, rs=True)
     with (project / "Sources/NP2Core/rs/engine.c").open("ab") as out:
         out.write(b"\n" + (tests / "pixels.inc").read_bytes())
-    with (project / "Sources/NP2Core/rs/mp.c").open("ab") as out:
-        out.write(b"\n" + (tests / "pair.inc").read_bytes())
+    mp = project / "Sources/NP2Core/rs/mp.c"
+    prefix = b"#define RS_NO_NEON 1\n" if args.scalar_idle else b""
+    mp.write_bytes(prefix + mp.read_bytes() + b"\n" + (tests / "pair.inc").read_bytes())
     with (project / "Sources/NP2Core/patched/wab/cirrus_vga.c").open("ab") as out:
         out.write(b"\n" + (tests / "xe10.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/display.c").open("ab") as out:

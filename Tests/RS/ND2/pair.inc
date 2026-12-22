@@ -5,11 +5,67 @@ extern uint8_t *rs_pixel_fixture(unsigned);
 extern int rs_pixel_changed(void);
 #define PAIR_CHECK(e) do { if (!(e)) { fprintf(stderr, "Xe10 scheduler %d: %s\n", __LINE__, #e); return 0; } } while (0)
 
+// Exercise every bit of the exact CPU prefix. The first excluded byte
+// belongs to other state and must not change the result of the check.
+static int verify_idle_checks(void)
+{
+    I386STAT cpu;
+    IdleCheck proof;
+    memset(&cpu, 0xa5, sizeof(cpu));
+    memset(proof.input, 0xa5, sizeof(proof.input));
+    PAIR_CHECK(same_idle_input(&proof, &cpu));
+    for (unsigned i = 0; i < IDLE_STATE; ++i) {
+        for (unsigned bit = 0; bit < 8; ++bit) {
+            proof.input[i] ^= (uint8_t)(1u << bit);
+            PAIR_CHECK(!same_idle_input(&proof, &cpu));
+            proof.input[i] ^= (uint8_t)(1u << bit);
+        }
+    }
+    _Static_assert(IDLE_STATE < sizeof(cpu), "check the first excluded byte");
+    ((uint8_t *)&cpu)[IDLE_STATE] ^= 0xff;
+    PAIR_CHECK(same_idle_input(&proof, &cpu));
+
+    // Copy the complete register bank including the FPU. Leave the
+    // model, memory banks and board clocks belonging to the destination.
+    I386STAT dst;
+    memset(&dst, 0x3c, sizeof(dst));
+    for (unsigned i = 0; i < sizeof(cpu); ++i) ((uint8_t *)&cpu)[i] = (uint8_t)(i * 43 + 1);
+    switch_registers(&dst, &cpu);
+    PAIR_CHECK(!memcmp(&dst, &cpu, offsetof(I386STAT, cpu_type)));
+    for (unsigned i = offsetof(I386STAT, cpu_type); i < sizeof(dst); ++i)
+        PAIR_CHECK(((const uint8_t *)&dst)[i] == 0x3c);
+
+    // End both spans immediately at the allocation boundary so ASan
+    // detects even a one-byte overread. Vary both starting alignments.
+    unsigned changed = 0;
+    for (unsigned n = 1; n <= sizeof(proof.bytes); ++n) {
+        for (unsigned offset = 0; offset < 16; ++offset) {
+            uint8_t *x = malloc(n + offset), *y = malloc(n + 15 - offset);
+            PAIR_CHECK(x && y);
+            uint8_t *a = x + offset, *b = y + (15 - offset);
+            memset(a, 0x5a, n);
+            memset(b, 0x5a, n);
+            PAIR_CHECK(same_idle_bytes(a, b, n));
+            for (unsigned i = 0; i < n; ++i) {
+                b[i] ^= 0x40;
+                PAIR_CHECK(!same_idle_bytes(a, b, n));
+                b[i] ^= 0x40;
+                ++changed;
+            }
+            free(x);
+            free(y);
+        }
+    }
+    printf("Idle: %u register bits and %u byte changes detected\n", (unsigned)IDLE_STATE * 8, changed);
+    return 1;
+}
+
 // Use the real dispatcher, idle probe, page tables and LAPIC countdown.
 // The BSP loops through CLI, repeated identity loads, STI and its shadow.
 // No fabricated idle certificate or binding to a Windows address.
 int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
 {
+    PAIR_CHECK(verify_idle_checks());
     const I386STAT copy = CPU_STATSAVE;
     const __typeof__(g_nevent) events = g_nevent;
     const RSRuntime runtime = rs_runtime;
