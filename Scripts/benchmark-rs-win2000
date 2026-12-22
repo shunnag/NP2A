@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import re
 import runpy
-import shutil
 import statistics
 import struct
 import subprocess
@@ -223,13 +222,13 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
         if lab_window:
             boot, repeat, expected, idle = 1100, "lab", args.cpus, lab_window
         else:
-            shutil.copyfile(args.hdi, vm / "system.hdi")
+            SETUP["duplicate_hdi"](args.hdi, vm / "system.hdi")
             boot, repeat, expected, idle = args.boot_frames, args.repeat, args.expected, args.idle_frames
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("NP2A_TEST_", "NP2A_RS_"))}
         env.update(NP2A_RS_ENGINE="portable" if args.portable else "auto", NP2A_RS_STATS="1")
         if bus:
-            shutil.copyfile(args.data_hdi, vm / "data.hdi")
+            SETUP["duplicate_hdi"](args.data_hdi, vm / "data.hdi")
             env["NP2A_TEST_DATA"] = bus
         if args.serial:
             env["NP2A_RS_SMP"] = "serial"

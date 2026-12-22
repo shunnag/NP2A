@@ -42,6 +42,23 @@ def storage_inputs():
             f.write(struct.pack("<8I", 0, 0, 4096, 1048576, 512, 32, 8, 8))
             f.truncate(4096 + 1048576)
         assert validate(path, system) == path.resolve()
+        duplicate = driver["SETUP"]["duplicate_hdi"]
+        copy = Path(folder, "複製 1.hdi")
+        path.chmod(0o400)
+        duplicate(path, copy)
+        assert copy.stat().st_mode & 0o777 == 0o600 and not path.samefile(copy)
+        assert copy.read_bytes() == path.read_bytes()
+        with copy.open("r+b") as f:
+            f.write(b"test")
+        assert path.read_bytes()[:4] == bytes(4) and path.stat().st_mode & 0o777 == 0o400
+        for existing in (copy, path, system):
+            try:
+                duplicate(path, existing)
+            except FileExistsError:
+                continue
+            raise SystemExit("Overwrote an existing HDI")
+        assert copy.read_bytes()[:4] == b"test"
+        path.chmod(0o600)
         with path.open("r+b") as f:
             f.seek(24)
             f.write(struct.pack("<2I", 16, 4))

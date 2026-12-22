@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +29,23 @@ AIDEBIOS=true
 USE98PCI=false
 USE_CLGD=false
 """
+
+
+def duplicate_hdi(source, target):
+    """Give a test boot a private, writable disk in its new temporary directory."""
+    if os.path.lexists(target):
+        raise FileExistsError(target)
+    # macOS cp -c uses copy-on-write when possible and falls back to a
+    # normal copy across volumes. Do not propagate flags that constrain a
+    # writable test disk or prevent the temporary directory being removed.
+    if sys.platform == "darwin" and not source.stat().st_flags & (
+            stat.UF_IMMUTABLE | stat.SF_IMMUTABLE | stat.UF_APPEND | stat.SF_APPEND):
+        subprocess.run(["/bin/cp", "-c", source.absolute(), target.absolute()], check=True)
+    else:
+        shutil.copyfile(source, target)
+    if target.samefile(source) or target.stat().st_size != source.stat().st_size:
+        raise ValueError("Expected an independent, complete HDI copy")
+    target.chmod(0o600)
 
 
 def media(tmp, iso):
