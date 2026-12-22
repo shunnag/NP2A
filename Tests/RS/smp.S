@@ -175,6 +175,8 @@ common:
 #include "smp-halt.inc"
 #elif defined(MP_IDLE)
 #include "smp-idle.inc"
+#elif defined(MP_IDLE_FP)
+#include "smp-idle-fp.inc"
 #elif defined(MP_CAS)
 #include "smp-cas.inc"
 #elif defined(MP_WAIT)

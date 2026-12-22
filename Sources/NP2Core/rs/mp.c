@@ -465,9 +465,83 @@ static void advance_idle(int32_t ahead, int32_t ticks)
     grouped = true;
 }
 
+// One dispatch only. No cached addresses, no state file dependency.
+// A nonzero bsp_period means CPU 0 has already retired a proven idle
+// period and CPU 1 is about to execute. Otherwise CPU 0 goes first.
+static struct {
+    int32_t limit, initial, bsp_period, extra_bsp;
+} pair;
+
+// An x87 loop may write one fixed RAM operand. Check the physical
+// mapping against the peer's code, reads and call/return stack slot,
+// including aliases in separate address spaces.
+static bool idle_disjoint(unsigned id, const uint8_t *store, unsigned width)
+{
+    const IdleCheck *proof = checks + id;
+    for (unsigned i = 0; i < proof->count; ++i) {
+        const RSIdleRead *r = proof->reads + i;
+        const uint8_t *p = cpu_rs_mp_page(id, r->linear, r->access, slot[id].state.cpu_stat.page_wp);
+        if (!p || rs_aliases(store, width, p, r->size)) return false;
+    }
+    return true;
+}
+
+// Extend only a fixed-cost, masked user-mode loop at the start of its
+// dispatch. No instruction in it can change mappings, signal the peer,
+// observe time, or access the bus. The caller must finish the reported
+// iterations and charge their full cost without returning to the decoder.
+uint32_t rs_mp_x87_span(uint32_t cost, uint32_t taken, uint32_t last,
+                        const uint8_t *store, unsigned width)
+{
+    unsigned id = rs_mp_id;
+    if (rs_mp_count != 2 || !rs_apic_active || grouped || pair.limit < 2 * QUANTUM ||
+        CPU_REMCLOCK <= 0 || CPU_REMCLOCK != pair.initial || id != !!pair.bsp_period ||
+        rs_runtime.vm || !CPU_STAT_PM || !CPU_STAT_PAGING || !CPU_STAT_USER_MODE ||
+        CPU_STAT_VM86 || CPU_RESETREQ || CPU_TRAP || (CPU_EFLAG & (T_FLAG | RF_FLAG)) ||
+        CPU_STATSAVE.cpu_stat.bp || CPU_STATSAVE.cpu_stat.bp_ev || g_nevent.waitevents ||
+        rs_mp_pic() || pccore.multiple != pccore.maxmultiple ||
+        rs_lapic_pending(&bus.cpu[id], CPU_isEI != 0)) return 0;
+    unsigned peer = 1 - id;
+    int32_t base = id ? pair.bsp_period : QUANTUM;
+    if (CPU_BASECLOCK != base || (!id && slot[1].ahead)) return 0;
+    int32_t limit = pair.limit;
+    if (limit > 1024 * QUANTUM) limit = 1024 * QUANTUM;
+    for (unsigned i = 0; i < 2; ++i) {
+        uint64_t next = rs_local_deadline(&bus.cpu[i]);
+        if (next < (unsigned)limit) limit = (int32_t)next;
+    }
+    int32_t ticks = idle_period(&slot[peer].state, peer, 0, base, false);
+    // Even a whole iteration must fit one period. An overrun of a
+    // single instruction cannot suppress the next AP dispatch.
+    if (ticks < (int32_t)cost || (id && ticks != base) || limit - base < ticks ||
+        (store && !idle_disjoint(peer, store, width))) return 0;
+    RSIdleSpan span = rs_idle_span(CPU_REMCLOCK, ticks, limit - base, cost, taken, last);
+    if (!span.runs) return 0;
+
+    // An idle AP shortens the first full quantum to 'ticks'. Carry
+    // that debit unchanged; all later periods add 'ticks' to both clocks.
+    // With an idle BSP the first period was already charged by advance_idle.
+    int32_t extra = (int32_t)span.periods * ticks;
+    if (id) {
+        pair.extra_bsp = extra;
+        rs_runtime.idle_bsp += span.periods;
+        rs_mp_slices += span.periods;
+    } else {
+        grouped = true;
+        rs_runtime.idle_ap += span.periods + 1;
+        rs_mp_slices += span.periods + 1;
+    }
+    rs_runtime.idle_x87[id] += span.periods;
+    CPU_REMCLOCK += extra + ticks - base;
+    CPU_BASECLOCK = extra + ticks;
+    return span.runs;
+}
+
 void rs_mp_limit(void)
 {
     grouped = false;
+    pair.limit = CPU_BASECLOCK;
+    pair.initial = pair.bsp_period = pair.extra_bsp = 0;
     if (rs_mp_count > 1 && CPU_REMCLOCK > 0 && CPU_REMCLOCK <= CPU_BASECLOCK &&
         CPU_PREV_EIP + 1 == CPU_EIP && !rs_mp_pic()) {
         int32_t ahead = CPU_BASECLOCK - CPU_REMCLOCK;
@@ -475,6 +549,10 @@ void rs_mp_limit(void)
         int32_t ticks = idle_period(&CPU_STATSAVE, 0, ahead, budget, true);
         if (ticks) {
             advance_idle(ahead, ticks);
+            if (!ahead && !grouped && rs_mp_count == 2) {
+                pair.bsp_period = ticks;
+                pair.initial = ticks - slot[1].ahead;
+            }
             return;
         }
     }
@@ -487,6 +565,7 @@ void rs_mp_limit(void)
                                 (c->state == RS_ONLINE && runnable(i))))) {
             CPU_REMCLOCK -= CPU_BASECLOCK - QUANTUM;
             CPU_BASECLOCK = QUANTUM;
+            pair.initial = CPU_REMCLOCK;
             break;
         }
     }
@@ -610,7 +689,7 @@ void rs_mp_advance(void)
     }
     if (saved) restore(0);
     if (advanced) {
-        CPU_REMCLOCK = CPU_BASECLOCK - done[0];
+        CPU_REMCLOCK = CPU_BASECLOCK - done[0] - pair.extra_bsp;
         for (unsigned i = 1; i < rs_mp_count; ++i)
             slot[i].ahead = done[i] > CPU_BASECLOCK ? done[i] - CPU_BASECLOCK : 0;
     }

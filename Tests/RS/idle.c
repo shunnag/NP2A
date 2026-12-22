@@ -67,9 +67,45 @@ static void intervals(void)
     }
 }
 
+static void spans(void)
+{
+    // Independent oracle: retire the body and taken branch separately,
+    // adding a new idle period only after the previous budget is spent.
+    for (unsigned cost = 2; cost < 80; cost += 3) {
+        for (unsigned branch = 1; branch < cost; branch += 3) {
+            for (unsigned ticks = cost; ticks < cost + 55; ticks += 5) {
+                for (unsigned budget = 1; budget <= 128; budget += 5) {
+                    const unsigned last = 57;
+                    unsigned room = 19 * ticks + 1, runs = 0;
+                    RSIdleSpan expected = {0, 0};
+                    int left = (int)budget;
+                    for (unsigned k = 0; k <= room / ticks; ++k) {
+                        while (left > 0 && runs < last) {
+                            left -= (int)(cost - branch);
+                            int before = left;
+                            left -= (int)branch;
+                            ++runs;
+                            if (k && before > 0 && left <= 0) expected = (RSIdleSpan){k, runs};
+                        }
+                        left += (int)ticks;
+                    }
+                    RSIdleSpan span = rs_idle_span(budget, ticks, room, cost, branch, last);
+                    assert(span.runs == expected.runs && span.periods == expected.periods);
+                }
+            }
+        }
+    }
+    assert(!rs_idle_span(12, 48, 47, 15, 7, 20).runs);
+    assert(!rs_idle_span(12, 48, 48, 15, 7, 3).runs);
+    assert(rs_idle_span(12, 48, 48, 15, 7, 4).runs == 4);
+    assert(!rs_idle_span(1, 16, UINT32_MAX, 16, 7, UINT32_MAX).runs);
+    assert(rs_idle_span(16, 16, 1 << 20, 16, 7, UINT32_MAX).periods == 65536);
+}
+
 int main(void)
 {
     intervals();
+    spans();
     Image m = {0};
     RSIdleView v = {.pc = 256, .flags = {RS_PF | RS_ZF, 0}, .context = &m, .borrow = borrow};
     v.reg[RS_SP] = 512;

@@ -5,6 +5,7 @@
 #include "runtime.h"
 #include "block.h"
 #include "rs_fpu.h"
+#include "rs_mp.h"
 #include <i386c/ia32/instructions/fpu/fp.h>
 
 #if defined(SUPPORT_FPU_SOFTFLOAT3) && defined(USE_FPU)
@@ -412,6 +413,7 @@ typedef struct {
     unsigned first, end, updates, tail;
     unsigned reg, width;
     uint32_t value;
+    unsigned cost, taken;
 } X87Loop;
 
 // Within one checked RAM interval each iteration pushes a single value,
@@ -516,6 +518,30 @@ static uint32_t ram_loop(const RSOp *ops, const X87Loop *loop, uint32_t runs,
         stride[j] = step;
         address[j] = p;
         if (j >= loop->first && j < n) { last = j; offset = a; }
+    }
+    // All operands passed the normal page and code checks above. A
+    // fixed address remains valid for more iterations. Disallow pointer
+    // updates, status-dependent work, consumers and multiple stores.
+    if (rs_mp_count == 2 && loop->value > runs + 1 && !loop->first &&
+        !branch->writes && loop->tail == n && n == bound) {
+        const uint8_t *store = NULL;
+        unsigned width = 0;
+        bool fixed = true;
+        for (unsigned j = 0; j < n; ++j) {
+            if (!address[j]) continue;
+            if (stride[j] || (store && rs_stores(ops + j))) {
+                fixed = false;
+                break;
+            }
+            if (rs_stores(ops + j)) {
+                store = address[j];
+                width = ops[j].width;
+            }
+        }
+        if (fixed) {
+            uint32_t extended = rs_mp_x87_span(loop->cost, loop->taken, loop->value - 1, store, width);
+            if (extended) runs = extended;
+        }
     }
     if (loop->first || branch->writes || n != bound || n < 3 || !address[0] || !address[1] ||
         !temporary_loop(ops, n, address, stride, runs)) {
@@ -651,8 +677,12 @@ bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *co
     // the last taken branch count so 2^32 need not be represented.
     uint32_t last_taken = (value - 1u) & rs_mask(w);
     if (runs - 1u > last_taken) runs = last_taken + 1u;
+    if (!ram && rs_mp_count == 2 && last_taken > runs) {
+        uint32_t extended = rs_mp_x87_span(cost + taken, taken, last_taken, NULL, 0);
+        if (extended) runs = extended;
+    }
     if (ram) {
-        const X87Loop loop = { first, n, updates, tail, r, w, value };
+        const X87Loop loop = { first, n, updates, tail, r, w, value, cost + taken, taken };
         runs = ram_loop(ops, &loop, runs, code, size, &branch);
         if (!runs) return false;
     } else if (!accumulator_loop(ops, n, runs)) {

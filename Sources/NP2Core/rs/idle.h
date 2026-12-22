@@ -15,6 +15,30 @@ typedef struct {
     int access;
 } RSIdleRead;
 
+typedef struct { uint32_t periods, runs; } RSIdleSpan;
+
+// The first slice has 'budget' clocks left. Every further idle period
+// adds exactly 'ticks' clocks after charging the previous overrun. End
+// on a taken branch, so no unexamined instruction can use spare clocks.
+// 'room' excludes the first slice and is bounded by the board deadline.
+static inline RSIdleSpan rs_idle_span(uint32_t budget, uint32_t ticks, uint32_t room,
+                                     uint32_t cost, uint32_t taken, uint32_t last)
+{
+    const RSIdleSpan none = {0, 0};
+    if (!budget || !ticks || !taken || taken >= cost || !last) return none;
+    uint64_t cap = (uint64_t)cost * last;
+    if (cap <= budget) return none;
+    if (cap - budget < room) room = (uint32_t)(cap - budget);
+    uint32_t periods = room / ticks;
+    // Some loop lengths have no such boundary. Limit the search cost.
+    for (unsigned i = 0; periods && i < 32; ++i, --periods) {
+        uint64_t end = (uint64_t)budget + periods * ticks;
+        uint32_t runs = (uint32_t)((end - 1) / cost + 1);
+        if ((uint64_t)runs * cost - end < taken) return (RSIdleSpan){periods, runs};
+    }
+    return none;
+}
+
 // Each range has already passed its segment, page and access checks.
 // Collapse overlapping decoder windows once, after a successful probe.
 // Never read a gap, cross a page, or use a read to justify a stack write.

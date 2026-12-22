@@ -138,6 +138,40 @@ def idle(ram, stats, n):
     require(bool(stats.get("idle_ap", 0)) == bool(enabled), "unexpected idle dispatch")
 
 
+def idle_fp(exe, temp, modes, frames, multiplier):
+    for worker in (0, 1):
+        for alias in (False, True):
+            flags = [f"-DMP_IDLE_FP={worker}"] + (["-DALIAS_INPUT"] if alias else [])
+            disk = temp / "idle-fp.hdm"
+            disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
+            reference = None
+            for mode in modes:
+                trace, ram, stats = boot(exe, temp, mode, 2, disk, frames, multiplier)
+                words = struct.unpack_from("<13I", ram, 0x26000)
+                timer, wake, start, reg_end, mem_end = (words[i] for i in (2, 4, 5, 11, 12))
+                require(words[0] == SUCCESS and words[6] == 24000 and
+                        words[9:11] == ((24000, 0) if alias else (1, 24000)),
+                        "x87 register or memory result differs")
+                require(start < timer < reg_end < mem_end and
+                        abs(wake - (reg_end if alias else mem_end)) <= 2048,
+                        "waiter missed a timer or the first visible write")
+                enabled = mode == "auto" and os.environ.get("NP2A_RS_IDLE") != "0" and \
+                    os.environ.get("NP2A_RS_SMP") != "serial"
+                key = "idle_fp_ap" if worker else "idle_fp_bsp"
+                require(bool(stats.get(key)) == enabled, f"{mode}: unexpected {key} count")
+                records = trace, ram, tuple(stats[k] for k in ("ipis", "starts", "slices"))
+                if mode == "auto":
+                    oracle, memory, counters = boot(exe, temp, mode, 2, disk, frames, multiplier, scheduler="serial")
+                    require(not counters.get(key) and records == (
+                        oracle, memory, tuple(counters[k] for k in ("ipis", "starts", "slices"))),
+                        "idle x87 changed guest state, clock or AP dispatches")
+                if reference is None:
+                    reference = records
+                require(reference == records, f"idle x87 differs between {modes[0]} and {mode}")
+                print(f"idle-fp  {mode:8} worker={worker} alias={alias} periods={stats.get(key, 0)} OK",
+                      flush=True)
+
+
 def irq(ram, stats, n):
     mask = (1 << n) - 1
     require(struct.unpack_from("<9I", ram, 0x26000) ==
@@ -368,6 +402,8 @@ def suite(temp, exe, args):
             state_test(exe, temp, modes, n, frames, args.multiplier)
             single_state(exe, temp, modes[0], n, frames, args.multiplier)
         return
+    if 2 in counts:
+        idle_fp(exe, temp, modes, frames, args.multiplier)
     for case, flags, validate in (("smp", [], smp), ("paging", ["-DMP_PAGES"], pages),
                                   ("mp-irq", ["-DMP_IRQ"], irq), ("mp-trace", ["-DMP_TRACE"], debug_steps),
                                   ("mp-halt", ["-DMP_HALT"], halted), ("mp-idle", ["-DMP_IDLE"], idle),

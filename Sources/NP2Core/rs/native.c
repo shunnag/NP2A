@@ -92,6 +92,8 @@ void rs_stop(void)
         if (s.idle_periods || s.idle_bsp || s.idle_ap)
             fprintf(stderr, "RS idle_periods=%llu idle_clocks=%llu idle_bsp=%llu idle_ap=%llu\n",
                     s.idle_periods, s.idle_clocks, s.idle_bsp, s.idle_ap);
+        if (s.idle_x87[0] || s.idle_x87[1])
+            fprintf(stderr, "RS idle_fp_bsp=%llu idle_fp_ap=%llu\n", s.idle_x87[0], s.idle_x87[1]);
         if (s.barriers || s.delays)
             fprintf(stderr, "RS barriers=%llu delays=%llu\n", s.barriers, s.delays);
         if (s.checked_runs || s.fp_retries)
