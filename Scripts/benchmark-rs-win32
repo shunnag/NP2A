@@ -4,6 +4,7 @@ Use a new directory. Outputs include a non-bootable 1232 KiB PC-98 FAT12 data di
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import runpy
@@ -11,6 +12,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
@@ -22,6 +24,40 @@ APIS = {"GetStdHandle": 4, "WriteFile": 20, "ExitProcess": 4, "GetTickCount": 0,
         "CreateEventA": 16, "SetEvent": 4, "GetVersionExA": 4,
         "IsProcessorFeaturePresent": 4}
 PROGRAMS = {"integer": "RSINT.EXE", "ram": "RSRAM.EXE", "branch": "RSJUMP.EXE"}
+DESKTOP_APIS = {
+    "kernel32": {**APIS, "Sleep": 4, "GetTempPathA": 8, "GetDiskFreeSpaceExA": 16,
+                 "GetCurrentProcessId": 0, "CreateFileA": 28, "ReadFile": 20,
+                 "FlushFileBuffers": 4, "SetFilePointer": 16},
+    "user32": {"GetDC": 4, "ReleaseDC": 8, "GetSystemMetrics": 4,
+               "CreateWindowExA": 48, "DestroyWindow": 4, "UpdateWindow": 4},
+    "gdi32": {"GetDeviceCaps": 8, "CreateCompatibleDC": 4, "CreateCompatibleBitmap": 12,
+              "SelectObject": 8, "DeleteObject": 4, "DeleteDC": 4, "PatBlt": 24,
+              "BitBlt": 36, "GetPixel": 12, "GdiFlush": 0},
+    "winmm": {"waveOutGetNumDevs": 0, "waveOutGetDevCapsA": 12, "waveOutOpen": 24,
+              "waveOutPrepareHeader": 12, "waveOutWrite": 12, "waveOutReset": 4,
+              "waveOutUnprepareHeader": 12, "waveOutClose": 4, "midiOutGetNumDevs": 0,
+              "midiOutGetDevCapsA": 12, "midiOutOpen": 20, "midiOutShortMsg": 8,
+              "midiOutReset": 4, "midiOutClose": 4},
+}
+# SHA-256 of each unmodified HDM on the official NP21/W downloads page.
+# Keep optional, user-supplied media separate from our own tools.
+DRIVERS = {
+    "npmouse/npmouse.hdm": ("NPMOUSE.HDM", "aa14c386d0750cc1531594b533f86db01d5dcd5059b20eaa7d78ceab2ddad622"),
+    "snd86wdm.hdm": ("SND86WDM.HDM", "0462cf56dbb13f4d88a4c529925f56b6f9cf65bf414870d0703659278a029a9d"),
+    "npsysprt/npsysprt.HDM": ("NPSYSPRT.HDM", "f5863fde12b31db349f125e3fbe9e4e2ba27dbf3616f647c3024e6c87e193486"),
+}
+
+
+def driver_disk(path):
+    with zipfile.ZipFile(path) as archive:
+        disks = [x for x in archive.infolist() if x.filename in DRIVERS]
+        if len(disks) != 1 or disks[0].file_size != 1232 * 1024:
+            raise ValueError(f"Expected one supported NP21/W disk in {path}")
+        name, expected = DRIVERS[disks[0].filename]
+        raw = archive.read(disks[0])
+        if hashlib.sha256(raw).hexdigest() != expected:
+            raise ValueError(f"Unrecognised revision of {name}. Check the official archive and documentation.")
+        return name, raw
 
 
 def linker():
@@ -63,16 +99,40 @@ def floppy(files):
     return image
 
 
-def build(tmp, groups, rounds, *, timing=False):
+def imports(tmp, apis):
+    link = linker()
+    libs, aliases = [], []
+    for dll, entries in apis.items():
+        (tmp / f"{dll}.def").write_text(f"LIBRARY {dll.upper()}.dll\nEXPORTS\n" + "\n".join(entries) + "\n")
+        subprocess.run([*link, "/lib", "/machine:x86", f"/def:{dll}.def",
+                        f"/out:{dll}.lib"], cwd=tmp, check=True)
+        libs.append(f"{dll}.lib")
+        aliases += [f"/alternatename:__imp__{name}@{size}=__imp__{name}" for name, size in entries.items()]
+    return libs + aliases
+
+
+def desktop_tools(tmp, *, timing=False):
+    api = imports(tmp, DESKTOP_APIS)
+    flags = ["-DRS_TEST_TIMING"] if timing else []
+    files = {}
+    for case, exe in (("info", "RSINFO.EXE"), ("desktop", "RSDESK.EXE")):
+        subprocess.run(["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-march=i386",
+                        "-ffreestanding", "-fno-builtin", "-O2", "-Wall", "-Wextra", "-Werror",
+                        "-Wno-unused-function", *flags, "-c", TOOLS / f"win32-{case}.c", "-o", "desktop.obj"],
+                       cwd=tmp, check=True)
+        subprocess.run([*linker(), "/machine:x86", "/nodefaultlib", "/subsystem:console,4.00",
+                        "/osversion:4.00", "/timestamp:0", "/entry:mainCRTStartup",
+                        "/out:" + exe, "desktop.obj", *api], cwd=tmp, check=True)
+        files[exe] = (tmp / exe).read_bytes()
+    return files
+
+
+def build(tmp, groups, rounds, *, timing=False, desktop=False):
     def run(*args):
         subprocess.run(args, cwd=tmp, check=True)
 
     link = linker()
-    # The only Windows dependency is KERNEL32. Use the platform linker
-    # to create an import library for the undecorated exports.
-    (tmp / "kernel32.def").write_text("LIBRARY KERNEL32.dll\nEXPORTS\n" + "\n".join(APIS) + "\n")
-    run(*link, "/lib", "/machine:x86", "/def:kernel32.def", "/out:kernel32.lib")
-    aliases = [f"/alternatename:__imp__{name}@{size}=__imp__{name}" for name, size in APIS.items()]
+    api = imports(tmp, {"kernel32": APIS})
     ref = W["compile_reference"](tmp)
     data = {}
     guide = ["NP2A-RS   PC-9821 / Win32 console", "",
@@ -93,7 +153,7 @@ def build(tmp, groups, rounds, *, timing=False):
             "-o", "console.obj")
         run(*link, "/machine:x86", "/nodefaultlib", "/subsystem:console,4.00", "/osversion:4.00",
             "/timestamp:0", "/entry:mainCRTStartup", "/out:" + filename,
-            "kernel32.lib", "kernel.obj", "console.obj", *extra, *aliases)
+            "kernel.obj", "console.obj", *extra, *api)
         data[filename] = (tmp / filename).read_bytes()
 
     for key, filename in PROGRAMS.items():
@@ -136,6 +196,15 @@ def build(tmp, groups, rounds, *, timing=False):
               "Checks x87 and, if Windows reports SSE, MXCSR and XMM0/7.",
               "OK CPU mask should match process_mask (hex vs decimal).",
               "Waiting for thread switches is intentional. Do not time this test."]
+    if desktop:
+        data.update(desktop_tools(tmp, timing=timing))
+        guide += ["", "Windows 2000 desktop checks. Start Windows before inserting the disk.",
+                  "RSINFO.EXE   CPU masks, video, waveOut and MIDI. Plays two test tones.",
+                  "RSDESK.EXE   Keep its window visible. Draws 256 frames, then writes",
+                  "             and verifies a new 2 MiB temporary file in %TEMP%.",
+                  "             Requires 16 MiB free. The file is deleted when closed.",
+                  "A:\\CHECK.BAT runs both checks and waits for a key at the end."]
+        data["CHECK.BAT"] = (b"@echo off\r\nA:\\RSINFO.EXE\r\nA:\\RSDESK.EXE\r\npause\r\n")
     data["README.TXT"] = ("\r\n".join(guide) + "\r\n").encode("ascii")
     return data
 
@@ -145,12 +214,20 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--groups", type=int, default=512, help="groups per round, as in benchmark-rs")
     p.add_argument("--rounds", type=int, default=16, help="repeat the same input for a longer host interval")
+    p.add_argument("--desktop", action="store_true", help="add Windows 2000 display, audio and disk tests")
+    p.add_argument("--driver", type=Path, action="append", default=[], metavar="ZIP",
+                   help="copy one recognised, user-supplied NP21/W HDM separately for local use")
     args = p.parse_args()
     if args.output.exists() or not 1 <= args.groups <= 65534 or not 1 <= args.rounds <= 256:
         p.error("choose a new directory, 1..65534 groups and 1..256 rounds")
+    try:
+        drivers = dict(driver_disk(path) for path in args.driver)
+    except (ValueError, OSError, zipfile.BadZipFile, RuntimeError) as error:
+        p.error(str(error))
     with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as d:
-        files = build(Path(d).resolve(), args.groups, args.rounds)
+        files = build(Path(d).resolve(), args.groups, args.rounds, desktop=args.desktop)
     files["RSWIN32.HDM"] = floppy(files)
+    files.update(drivers)
     args.output.mkdir(parents=True)
     for name, raw in files.items():
         with (args.output / name).open("xb") as target:
