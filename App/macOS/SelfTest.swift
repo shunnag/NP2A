@@ -2486,7 +2486,7 @@ enum SelfTest {
         // Machine > Send Key: the items whose names do not say it all have
         // their help as a tooltip and as accessibility help (VoiceOver).
         var sendKeyHelp: [String: Any] = [:]
-        for title in ["CTRL+GRPH+DEL", "_"] {
+        for title in ["CTRL+GRPH+DEL", "CTRL+SHIFT+ESC", "_"] {
             guard let item = items.first(where: { $0.title == title }) else {
                 failures.append("menus: no Send Key > \(title) item")
                 continue

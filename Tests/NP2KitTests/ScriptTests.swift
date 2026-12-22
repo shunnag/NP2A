@@ -114,6 +114,42 @@ struct ScriptTests {
     }
 
     @MainActor
+    @Test func taskManagerChordSharesHeldShift() async throws {
+        let key = try #require(SendableKey.all.first { $0.name == "CTRL+SHIFT+ESC" })
+        var events: [(UInt8, Bool)] = []
+        let keyboard = KeyboardController(mapping: KeyMapping(layout: .jis)) { events.append(($0, $1)) }
+        await keyboard.tap(key.code, modifiers: key.modifiers, holdFor: .zero)
+        #expect(events.map(\.0) == [0x74, 0x70, 0, 0, 0x70, 0x74])
+        #expect(events.map(\.1) == [true, true, true, false, false, false])
+        events.removeAll()
+        keyboard.pressCode(PC98Key.shift)
+        await keyboard.tap(key.code, modifiers: key.modifiers, holdFor: .zero)
+        #expect(keyboard.heldCodes == [PC98Key.shift])
+        #expect(events.map(\.0) == [0x70, 0x74, 0, 0, 0x74])
+        keyboard.releaseCode(PC98Key.shift)
+        #expect(events.last?.0 == 0x70 && events.last?.1 == false)
+    }
+
+    @MainActor
+    @Test func interruptedChordLeavesNewPressAlone() async {
+        let keyboard = KeyboardController(mapping: KeyMapping(layout: .jis)) { _, _ in }
+        let pending = Task { @MainActor in
+            await keyboard.tap(PC98Key.escape, modifiers: [PC98Key.shift], holdFor: .seconds(30))
+        }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !keyboard.heldCodes.contains(PC98Key.escape) && ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        #expect(keyboard.heldCodes == [PC98Key.shift, PC98Key.escape])
+        keyboard.releaseAll()
+        keyboard.pressCode(PC98Key.shift)
+        pending.cancel()
+        await pending.value
+        #expect(keyboard.heldCodes == [PC98Key.shift])
+        keyboard.releaseAll()
+    }
+
+    @MainActor
     @Test func sendsUnderscoreWithShift() async throws {
         // The ろ key types “_” only with SHIFT (the BIOS's key table), so
         // Send Key > _ presses SHIFT with it, as paste does.

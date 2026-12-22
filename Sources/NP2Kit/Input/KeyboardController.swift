@@ -27,6 +27,7 @@ public final class KeyboardController {
 
     @ObservationIgnored private var held: [UInt16: UInt8] = [:]
     @ObservationIgnored private var pressCount: [UInt8: Int] = [:]
+    @ObservationIgnored private var releaseGeneration: UInt64 = 0
     private let sink: Sink
     @ObservationIgnored var beforePress: (() -> Void)?
 
@@ -38,7 +39,7 @@ public final class KeyboardController {
         }
     }
 
-    /// PC-98 codes currently held because of host keys.
+    /// PC-98 codes currently held by host keys, scripts or Send Key.
     public var heldCodes: Set<UInt8> { Set(pressCount.keys) }
 
     /// A host key went down. Returns false when the key has no PC-98
@@ -99,6 +100,7 @@ public final class KeyboardController {
     /// Releases every held key (not the locks): call when the view loses
     /// focus, the window resigns key or the app deactivates.
     public func releaseAll() {
+        releaseGeneration &+= 1
         let codes = pressCount.keys.sorted()
         held.removeAll()
         pressCount.removeAll()
@@ -110,12 +112,16 @@ public final class KeyboardController {
     /// Sends one key stroke: press and release (Send Key menu). The release
     /// is delayed by the caller-supplied duration so that the guest sees it.
     public func tap(_ code: UInt8, modifiers: [UInt8] = [], holdFor duration: Duration = .milliseconds(80)) async {
-        beforePress?()
-        for modifier in modifiers { sink(modifier, true) }
-        sink(code, true)
+        // A physically held modifier must stay down after the chord. If the
+        // app lost focus in between, releaseAll already retired these presses
+        // and a new physical key down may now own the very same scan code.
+        let generation = releaseGeneration
+        for modifier in modifiers { press(modifier) }
+        press(code)
         try? await Task.sleep(for: duration)
-        sink(code, false)
-        for modifier in modifiers.reversed() { sink(modifier, false) }
+        guard generation == releaseGeneration else { return }
+        release(code)
+        for modifier in modifiers.reversed() { release(modifier) }
     }
 
     private func press(_ code: UInt8) {
@@ -178,6 +184,7 @@ public struct SendableKey: Sendable, Hashable, Identifiable {
         // NP2kai for Windows: Device > Keyboard > Send Ctrl+Alt+Del, which
         // presses GRPH, CTRL and DEL (windows/np2.cpp).
         SendableKey("CTRL+GRPH+DEL", PC98Key.delete, modifiers: [PC98Key.graph, PC98Key.control]),
+        SendableKey("CTRL+SHIFT+ESC", PC98Key.escape, modifiers: [PC98Key.control, PC98Key.shift]),
         SendableKey("GRPH", PC98Key.graph),
     ]
 }
