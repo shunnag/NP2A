@@ -1033,6 +1033,12 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
         .define("NP2A_IN_CORE"),
     ]
     let isolation: [CSetting] = [.unsafeFlags(["-fvisibility=hidden", "-fno-common"])]
+    // Optimize the RS dispatch, page probes and device loops for speed.
+    // Leave the deployment ISA and the floating-point rules unchanged.
+    let rsOptions: [CSetting] = [
+        .headerSearchPath("rs"),
+        .unsafeFlags(["-O3"], .when(configuration: .release)),
+    ]
     let isolationCXX: [CXXSetting] = [
         .unsafeFlags(["-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common"]),
         // Inline the per-tick FM and SSG loops in Release. Keep the
@@ -1051,7 +1057,7 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
             + (withSB16 ? sb16Sources.map(corePath) : [])
             + ["port"],
         publicHeadersPath: "include",
-        cSettings: coreCSettings(core) + entry + isolation + (rs ? rsDefines.map { CSetting.define($0) } + [.headerSearchPath("rs")] : []),
+        cSettings: coreCSettings(core) + entry + isolation + (rs ? rsDefines.map { CSetting.define($0) } + rsOptions : []),
         cxxSettings: coreCXXSettings(core) + entryCXX + isolationCXX,
         linkerSettings: [
             .linkedFramework("CoreFoundation"),
