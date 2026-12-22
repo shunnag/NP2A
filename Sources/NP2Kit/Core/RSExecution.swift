@@ -1,6 +1,7 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 
 import NP2CoreAPI
+import Foundation
 
 /// Host execution is independent of the guest CPUID and clock.
 public enum RSBackend: String, CaseIterable, Sendable {
@@ -20,6 +21,7 @@ public enum RSBackend: String, CaseIterable, Sendable {
 /// A snapshot. Counters span backend changes, never machine changes.
 public struct RSStatus: Equatable, Sendable {
     public let requested: RSBackend
+    public let textTransfer: RSTextTransfer?
     public let jit, vm, tso: Bool
     public let hasAPIC: Bool
     /// The saved configuration, the running hardware and the CPUs started by the guest.
@@ -37,6 +39,7 @@ public struct RSStatus: Equatable, Sendable {
     public let runs, iterations, memoryRuns, rejected, virtualRuns, virtualErrors, virtualMemoryRuns: UInt64
 
     init(_ s: np2a_rs_status) {
+        textTransfer = RSTextTransfer(s)
         requested = RSBackend.allCases.first { $0.cValue == s.requested } ?? .automatic
         (jit, vm, tso) = (s.jit, s.vm, s.tso)
         hasAPIC = s.apic_present
@@ -51,6 +54,72 @@ public struct RSStatus: Equatable, Sendable {
         (virtualRuns, virtualErrors) = (s.virtual_runs, s.virtual_errors)
         virtualMemoryRuns = s.virtual_memory_runs
         (boost, boostSaved, boostLimited) = (Int(s.boost), s.boost_saved, s.boost_limited)
+    }
+}
+
+/// A snapshot of a user-enabled NPCLIP session. No clipboard content is
+/// read by polling the emulator. A reset or a new driver invalidates it.
+public struct RSTextTransfer: Equatable, Sendable {
+    let session: UInt32
+    let limit: UInt32
+    let generation: UInt32
+    let bytes: UInt32
+    public let pending: Bool
+    public var ready: Bool { limit > 0 }
+    public var hasText: Bool { generation != 0 && bytes > 0 }
+
+    init?(_ s: np2a_rs_status) {
+        guard s.text_session != 0 else { return nil }
+        session = s.text_session
+        limit = s.text_limit
+        pending = s.text_pending != 0
+        generation = s.text_received
+        bytes = s.text_bytes
+    }
+
+    static func encode(_ text: String, limit: UInt32) -> Data? {
+        let capacity = Int(limit / 2)
+        guard !text.isEmpty, text.utf8.prefix(capacity * 3 + 1).count <= capacity * 3,
+              !text.utf8.contains(0) else { return nil }
+        let windows = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\n", with: "\r\n")
+        guard windows.utf16.count <= capacity else { return nil }
+        return windows.data(using: .utf16LittleEndian)
+    }
+
+    static func decode(_ data: Data) -> String? {
+        guard !data.isEmpty, data.count.isMultiple(of: 2),
+              let text = String(data: data, encoding: .utf16LittleEndian),
+              !text.utf8.contains(0) else { return nil }
+        return text.replacingOccurrences(of: "\r\n", with: "\n")
+    }
+}
+
+extension EmulatorSession {
+    /// Convert only on an explicit transfer. All port operations share
+    /// the core's serial frame boundary, including a concurrent reset.
+    public func sendText(_ text: String, to endpoint: RSTextTransfer) async throws -> Bool {
+        guard !endpoint.pending, let data = RSTextTransfer.encode(text, limit: endpoint.limit) else { return false }
+        return try await perform { core in
+            data.withUnsafeBytes { buffer in
+                core.api.pointee.rs_text_send(endpoint.session, buffer.bindMemory(to: UInt8.self).baseAddress!,
+                                              UInt32(data.count))
+            }
+        }
+    }
+
+    public func receiveText(from endpoint: RSTextTransfer) async throws -> String? {
+        guard endpoint.hasText, endpoint.bytes <= endpoint.limit else { return nil }
+        let data: Data? = try await perform { core in
+            var data = Data(count: Int(endpoint.bytes))
+            let received = data.withUnsafeMutableBytes { buffer in
+                core.api.pointee.rs_text_receive(endpoint.session, endpoint.generation,
+                                                 buffer.bindMemory(to: UInt8.self).baseAddress!, endpoint.bytes)
+            }
+            return received ? data : nil
+        }
+        return data.flatMap(RSTextTransfer.decode)
     }
 }
 

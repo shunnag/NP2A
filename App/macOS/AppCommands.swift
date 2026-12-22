@@ -60,6 +60,17 @@ struct AppCommands: Commands {
             Button("Paste as Keystrokes") { model.pasteText() }
                 .keyboardShortcut("v", modifiers: [.command, .option])
                 .disabled(!model.isRunning)
+            if let endpoint = model.session.textTransfer {
+                Divider()
+                if endpoint.ready {
+                    Button("Send Clipboard Text to Windows") { model.sendClipboardText(endpoint) }
+                        .disabled(!model.isRunning || endpoint.pending)
+                    Button("Copy Text from Windows") { model.receiveClipboardText(endpoint) }
+                        .disabled(!model.isRunning || !endpoint.hasText)
+                } else {
+                    Button("Start NPCLIP in Windows…") { model.showTextInstructions() }
+                }
+            }
         }
         CommandGroup(before: .toolbar) {
             Button("Actual Size") { zoom(1) }

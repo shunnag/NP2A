@@ -45,7 +45,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
              "DAVOLUME", "Seek_Snd", "Seek_Vol", "BEEP_vol", "NBEEPOFS", "SampleHz", "Latencys"]
                 + BoardSection.allCases.flatMap(\.keys)
         case .drives: DiskSlot.ideTypeKeys + ["IDE_BIOS", "AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC", "USE144FD", "USENP2ST"]
-        case .input: ["KEY_MODE", "XSHIFT", "MS_RAPID", "SLOWMOUS", "btn_MODE", "btnRAPID", "GAMEPORT", "ANLG_JOY"]
+        case .input: ["KEY_MODE", "XSHIFT", "MS_RAPID", "SLOWMOUS", "btn_MODE", "btnRAPID", "GAMEPORT", "ANLG_JOY", "rs_clip"]
         case .devices:
             // mpu98mod before sf2_file: the self-test changes the first
             // setting of a pane that applies at once.

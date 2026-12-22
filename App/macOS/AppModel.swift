@@ -1827,6 +1827,56 @@ final class AppModel {
         pasteTask = Task { await input.keyboard.type(text) }
     }
 
+    func showTextInstructions() {
+        presentAlert(Notice(title: String(localized: "Start NPCLIP in Windows"),
+                            message: String(localized: "Install the NT version of NPCLIP.INF in Windows 2000, restart Windows, then run NPCLIP.EXE. Choose the direction of each transfer in the Edit menu."),
+                            isError: false))
+    }
+
+    // Read the pasteboard only for an explicit send. Guest writes land in
+    // the private endpoint and cannot replace the Mac clipboard by themselves.
+    func sendClipboardText(_ endpoint: RSTextTransfer) {
+        guard isRunning, endpoint.ready, !endpoint.pending,
+              let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+            post(Notice(title: String(localized: "Copy some text on the Mac first"), message: "",
+                        isError: false, isWarning: true))
+            return
+        }
+        Task {
+            guard (try? await session.sendText(text, to: endpoint)) == true else {
+                post(Notice(title: String(localized: "Could Not Send Text"),
+                            message: String(localized: "Check NPCLIP or try a shorter selection."),
+                            isError: false, isWarning: true))
+                return
+            }
+            post(Notice(title: String(localized: "Text Sent to Windows"), message: "",
+                        isError: false, symbol: "doc.on.clipboard"))
+        }
+    }
+
+    func receiveClipboardText(_ endpoint: RSTextTransfer) {
+        let board = NSPasteboard.general
+        let previous = board.changeCount
+        Task {
+            guard let text = try? await session.receiveText(from: endpoint), !text.isEmpty,
+                  board.changeCount == previous else {
+                post(Notice(title: String(localized: "Clipboard Changed"),
+                            message: String(localized: "Copy the text in Windows again."),
+                            isError: false, isWarning: true))
+                return
+            }
+            board.prepareForNewContents(with: .currentHostOnly)
+            if board.setString(text, forType: .string) {
+                post(Notice(title: String(localized: "Text Copied from Windows"), message: "",
+                            isError: false, symbol: "doc.on.clipboard"))
+            } else {
+                post(Notice(title: String(localized: "Could Not Copy Text"),
+                            message: String(localized: "Copy the text in Windows again."),
+                            isError: false, isWarning: true))
+            }
+        }
+    }
+
     // MARK: Messages and errors
 
     private func floppyFailure(_ drive: Int) -> Notice {

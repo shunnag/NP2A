@@ -1,12 +1,162 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Check NPCLIP or try a shorter selection." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NPCLIP の動作を確認するか、選択範囲を短くしてください。"
+          }
+        }
+      }
+    },
+    "Clipboard Changed" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードの内容が変わりました"
+          }
+        }
+      }
+    },
+    "Copy Text from Windows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows のテキストを Mac にコピー"
+          }
+        }
+      }
+    },
+    "Copy some text on the Mac first" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先に Mac でテキストをコピーしてください"
+          }
+        }
+      }
+    },
+    "Copy the text in Windows again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows でもう一度テキストをコピーしてください。"
+          }
+        }
+      }
+    },
+    "Could Not Copy Text" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキストをコピーできませんでした"
+          }
+        }
+      }
+    },
+    "Could Not Send Text" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキストを送信できませんでした"
+          }
+        }
+      }
+    },
+    "Exchange text with Windows 2000 (NPCLIP)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000 とテキストをやりとりする（NPCLIP）"
+          }
+        }
+      }
+    },
     "Fast SCSI (npstor)" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "高速 SCSI（npstor）"
+          }
+        }
+      }
+    },
+    "Install and run NPCLIP in Windows. Use the Edit menu to send or receive text. NP2A never syncs the Mac clipboard automatically." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows に NPCLIP を導入して起動します。「編集」メニューで送受信したときだけ、Mac のクリップボードを使います。"
+          }
+        }
+      }
+    },
+    "Install the NT version of NPCLIP.INF in Windows 2000, restart Windows, then run NPCLIP.EXE. Choose the direction of each transfer in the Edit menu." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000 で NT 版の NPCLIP.INF をインストールし、Windows を再起動して NPCLIP.EXE を実行してください。「編集」メニューでテキストを送受信できます。"
+          }
+        }
+      }
+    },
+    "Send Clipboard Text to Windows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードのテキストを Windows へ送る"
+          }
+        }
+      }
+    },
+    "Start NPCLIP in Windows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows で NPCLIP を起動するには"
+          }
+        }
+      }
+    },
+    "Start NPCLIP in Windows…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows で NPCLIP を起動するには…"
+          }
+        }
+      }
+    },
+    "Text Copied from Windows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows のテキストを Mac にコピーしました"
+          }
+        }
+      }
+    },
+    "Text Sent to Windows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows にテキストを送りました"
           }
         }
       }

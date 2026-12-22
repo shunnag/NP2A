@@ -1,8 +1,39 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 import Testing
+import Foundation
 @testable import NP2Kit
 
 struct RSWindows2000Tests {
+    @Test func manualTextTransfersAreOptional() throws {
+        let catalog = CoreCatalog(.pc9821)
+        #expect(catalog.has("rs_clip") == catalog.hasFeature(.rs))
+        #expect(!CoreCatalog(.pc9801).has("rs_clip"))
+        guard catalog.has("rs_clip") else { return }
+        #expect(MachineSettings.takesEffectAtReset("rs_clip"))
+        #expect(SettingsPane.input.resetKeys.contains("rs_clip"))
+        var machine = MachineSettings(kind: .pc9821)
+        #expect(!machine[bool: "rs_clip"])
+        for enabled in [false, true] {
+            machine[bool: "rs_clip"] = enabled
+            let preset = try #require(RSWindows2000(machine))
+            #expect(preset.settings[bool: "rs_clip"] == enabled)
+        }
+    }
+
+    @Test func textTransfersUseWindowsUnicodeAndLineEndings() throws {
+        let text = "日本語\r\nRS\nPC-98\r🌐"
+        let expected = "日本語\nRS\nPC-98\n🌐"
+        let bytes = try #require(RSTextTransfer.encode(text, limit: 36))
+        #expect(bytes.count == 36)
+        #expect(Array(bytes.prefix(2)) == [0xe5, 0x65])
+        #expect(RSTextTransfer.decode(bytes) == expected)
+        #expect(RSTextTransfer.encode(text, limit: 35) == nil)
+        #expect(RSTextTransfer.encode("", limit: 100) == nil)
+        #expect(RSTextTransfer.encode("a\0b", limit: 100) == nil)
+        #expect(RSTextTransfer.decode(Data([0x41])) == nil)
+        #expect(RSTextTransfer.decode(Data([0, 0])) == nil)
+    }
+
     @Test func gatedByMachineAndBackend() {
         #expect(RSWindows2000(MachineSettings(kind: .pc9801)) == nil)
         #expect((RSWindows2000(MachineSettings(kind: .pc9821)) != nil) == CoreCatalog(.pc9821).hasFeature(.rs))

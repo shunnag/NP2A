@@ -66,6 +66,8 @@ extension BootTests {
             return text.split(separator: "\n").dropFirst().map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
         }
 
+        static let rsKeys = ["rs_cpus", "rs_apic", "rs_nd2", "USENP2ST", "rs_clip"]
+
         /// Each machine type's table (the PC-9801 one's count and its
         /// differences: pc9801TableFollowsThePC9821One).
         @Test(arguments: CoreKind.allCases) func everyKeyHasMetadata(kind: CoreKind) throws {
@@ -76,11 +78,12 @@ extension BootTests {
                 let new = ["USE_BIOS", "BIOSIOEM", "MODELNUM", "cpu_fxcx", "USEPEGCP", "USECDECC", "CDDTSKIP",
                            "GDCWOVRG", "KEY_MODE", "XSHIFT"]
                 #expect(Set(new).isSubset(of: keys))
-                #expect(keys.count == 164 + (catalog.hasFeature(.rs) ? 2 : 0) - (catalog.hasFeature(.soundBlaster16) ? 0 : 4)
+                #expect(keys.count == 164 + (catalog.hasFeature(.rs) ? Self.rsKeys.count : 0) - (catalog.hasFeature(.soundBlaster16) ? 0 : 4)
                         - (catalog.hasFeature(.fmgen) ? 0 : 1) - (catalog.hasFeature(.midi) ? 0 : 5))
             }
-            #expect(keys.contains("rs_cpus") == catalog.hasFeature(.rs))
-            #expect(keys.contains("rs_apic") == catalog.hasFeature(.rs))
+            for key in Self.rsKeys {
+                #expect(keys.contains(key) == catalog.hasFeature(.rs), "\(key)")
+            }
             #expect(!keys.contains("CD_ASYNC"))
             #expect(keys.contains("optsb16p") == catalog.hasFeature(.soundBlaster16))
             #expect(keys.contains("USEFMGEN") == catalog.hasFeature(.fmgen))
@@ -692,7 +695,7 @@ extension BootTests {
             "HDD3FILE", "HDD4FILE", "IDE1TYPE", "IDE2TYPE", "IDE3TYPE", "IDE4TYPE", "IDE_BIOS", "AIDEBIOS",
             "IDEBADDR", "IDERWAIT", "IDEWWAIT", "IDEMWAIT", "GAMEPORT", "ANLG_JOY", "USEMODEX", "USE98PCI",
             "PCI_PCMC", "P_BIOS32",
-        ] + (EmulatorCore.hasFeature(.rs, kind: .pc9821) ? ["rs_cpus", "rs_apic"] : []))
+        ] + (EmulatorCore.hasFeature(.rs, kind: .pc9821) ? rsKeys : []))
 
         /// Keys only the PC-9821 core reads: the PC-9801 core flags them
         /// NP2A_SETTING_UNUSED_BY_CORE (each checked against the readers in
