@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[3]
 driver = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win2000"))
 check = driver["check_replay"]
 halt_records = driver["halt_records"]
+order = driver["balanced_order"]
+assert order(1) == [False, True, True, False]
+assert order(3) == order(1) + [True, False, False, True] + order(1)
 
 
 def storage_inputs():
