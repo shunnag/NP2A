@@ -26,7 +26,7 @@ A new blank disk contains no operating system. Some software writes to disk, so 
 | Actual, double or triple size | ⌘1, ⌘2, ⌘3 |
 | Fit to screen / toggle the status bar | ⌘0 / ⌘/ |
 
-Choose **Machine → Speed** for Normal or No Wait. **Settings → General** controls whether NP2A asks before resetting.
+Choose **Machine → Speed** for Normal, Fast forward until a key or click, or No Wait. Fast forward mutes playback temporarily. A guest key or a click in the display returns to normal speed. The guest receives that first key. No Wait continues across input. **Settings → General** controls whether NP2A asks before resetting.
 
 ## Mouse
 
@@ -60,7 +60,7 @@ NP2A maps keys by position. It detects JIS, ANSI and ISO layouts automatically, 
 | Page Up / Page Down | ROLL UP / ROLL DOWN, optionally reversed |
 | Caps Lock | CAPS. Choose **Machine → Kana Lock** for カナ. |
 
-- **Machine → Send Key** sends STOP, COPY, HELP, `_` (SHIFT and ろ), CTRL+GRPH+DEL and other special keys. Whether CTRL+GRPH+DEL restarts the machine depends on the guest software. Use Reset with the built-in BIOS.
+- **Machine → Send Key** sends STOP, COPY, HELP, `_` (SHIFT and ろ) and other special keys. In Windows 2000, CTRL+SHIFT+ESC opens Task Manager and CTRL+GRPH+DEL opens Windows Security. Use Reset to restart a machine with the built-in BIOS.
 - **Settings → Input → F12 key** offers vf2, COPY, STOP, keypad `=` or `,`, user keys 1 and 2 (76h and 77h), mouse capture and No Wait (hold or toggle).
 - **Machine → Keyboard Mode** lets keys act as joystick 1 or 2. You can also latch SHIFT, CTRL and GRPH. Only right Shift (7Dh) latches.
 - A game controller drives the joystick port by default. Use **Settings → Input → Button Mapping…** to choose triggers, rapid fire and D-pad support. A and B default to triggers 1 and 2, X and Y to their rapid-fire equivalents. The left stick is always available.
@@ -78,7 +78,7 @@ Enable **Settings → General → Resume the machine where it stopped** to conti
 
 Use the toolbar to swap disks and adjust the volume. Resizing the window preserves the picture’s aspect ratio.
 
-- The left side of the status bar shows notices, pause, No Wait and pending resets. Warnings stay for about ten seconds. Hover for the full text. VoiceOver reads notices aloud.
+- The left side of the status bar shows notices, pause, fast forward, No Wait and pending resets. Warnings stay for about ten seconds. Hover for the full text. VoiceOver reads notices aloud.
 - The right side shows drives, speed, frame rate, audio, [MIDI](midi.md), key locks, mouse capture and the current machine. A drive lamp lights for five frames (about 90 ms) on each access. Hover over the hard disk lamp for the list of images.
 - FDD3 and FDD4 appear when occupied, and CD-ROM appears when configured. Details such as frame rate disappear as the window narrows.
 - Hiding the bar with ⌘/ preserves the picture size. With the bar hidden or in full screen, notices and mouse hints move to the window subtitle.
