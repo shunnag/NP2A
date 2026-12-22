@@ -15,6 +15,7 @@ import plistlib
 import re
 import runpy
 from statistics import median
+import struct
 import subprocess
 import tempfile
 import time
@@ -82,11 +83,43 @@ def checked_app(path):
     return app / "Contents/MacOS/NP2A-RS", ident, info["NP2AVersion"]
 
 
+def screen_size(text):
+    match = re.fullmatch(r"([1-9][0-9]{0,4})x([1-9][0-9]{0,4})", text)
+    if not match:
+        raise argparse.ArgumentTypeError("use WIDTHxHEIGHT, for example 800x600")
+    return tuple(map(int, match.groups()))
+
+
+def check_frames(result, shots, frames, period, expected):
+    # Verify the actual framebuffer PNGs. The selected adapter and
+    # window size alone do not tell us whether the driver switched mode.
+    indices = range(period, frames + 1, period)
+    require(len(shots) == len(indices), "Missing frame captures")
+    sizes = []
+    for frame, shot in zip(indices, shots):
+        image = result / f"frame-{frame:06d}.png"
+        require(image.is_file() and not image.is_symlink() and Path(shot).resolve() == image.resolve(),
+                f"Unexpected capture at frame {frame}")
+        with image.open("rb") as f:
+            header = f.read(24)
+        require(len(header) == 24 and header[:16] == b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+                f"Missing PNG dimensions at frame {frame}")
+        width, height = struct.unpack_from(">II", header, 16)
+        require(width and height, f"Empty framebuffer at frame {frame}")
+        sizes.append((width, height))
+    require(sizes, "No framebuffer dimensions")
+    print("Framebuffer:", " ".join(f"{w}x{h}" for w, h in sizes))
+    if expected:
+        require(sizes[-1] == expected, f"Last capture does not match {expected[0]}x{expected[1]}")
+    return sizes[-1]
+
+
 def compare(runs):
     """The final minute is an interval of Mac process time, not guest CPU utilisation."""
     require(len(runs) == 4, "Expected four separate boots")
+    require(len({size for _, _, size in runs}) == 1, "Different final screen modes")
     for name, pair in (("candidate", (runs[0], runs[3])), ("reference", (runs[1], runs[2]))):
-        cpu, tail = (median(v) for v in zip(*pair))
+        cpu, tail = median(x[0] for x in pair), median(x[1] for x in pair)
         print(f"{name}: median CPU {cpu:.3f} s, last minute {tail:.2f}% of one Mac core")
 
 
@@ -108,12 +141,18 @@ def playback(args, binary, path):
         settings += "USEMPU98=false\noptsb16p=d2\noptsb16i=5\noptsb16d=3\noptsb16A=false\n"
     # In normal tests verify that the preset actually changes x4 to x32.
     # To compare to build 15 before the preset existed, give both apps
-    # the same hardware and use the original CPU selection interface.
-    multiplier = 32 if args.compare_app else 4
+    # the same hardware and use the original CPU selection interface
+    # for native graphics. Test the guest adapter preset on both builds
+    # when a display driver is required.
+    legacy = args.compare_app is not None and args.display == "native"
+    multiplier = 32 if legacy else 4
     (base / "np2a.ini").write_text(settings + f"clk_base=2457600\nclk_mult={multiplier}\n")
     cmd = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
            "--base-dir", base, "--hdd", disk, "--frames", str(args.frames)]
-    cmd += ["--rs-cpus", "2", "--shot-every", "3000"] if args.compare_app else ["--rs-windows2000"]
+    cmd += ["--rs-cpus", "2"] if legacy else ["--rs-windows2000"]
+    period = 3000 if args.compare_app else args.frames
+    if args.compare_app or args.expect_size:
+        cmd += ["--shot-every", str(period)]
     frame = args.rsinfo_fd or args.rsinfo
     if args.fast_until:
         cmd += ["--fast-until", str(args.fast_until)]
@@ -157,8 +196,11 @@ def playback(args, binary, path):
             "Unexpected app session or disk")
     rs = r["rs"]
     check_execution(rs, args.mode)
-    if not args.compare_app:
-        hw = r["rsWindows2000"]
+    if args.compare_app or args.expect_size:
+        resolution = check_frames(result, r.get("screenshots", []), args.frames, period, args.expect_size)
+    if not legacy:
+        hw = r.get("rsWindows2000")
+        require(hw, "This app does not support the requested Windows 2000 preset")
         require(hw["multiplier"] == 32 and hw["ioMask"] == 0xff00 and hw["memoryMB"] == 64 and hw["ide"]
                 and hw["pci"] == args.pci and hw["cirrus"] == (args.display == "xe10")
                 and hw["npdisp"] == (args.display == "npdisp") and hw["soundBoard"] == AUDIO[args.audio],
@@ -189,7 +231,6 @@ def playback(args, binary, path):
     print(f"Muted playback: {r['audio']['underruns']} underruns, {r['audio']['droppedFrames']} frames dropped")
     if args.compare_app:
         require(len(last) > 1 and 55 <= elapsed <= 60, "Not enough final-minute CPU samples")
-        require(len(r["screenshots"]) >= args.frames // 3000, "Missing frame captures")
         require(98 <= r["speedPercent"] <= 102, "Playback could not keep up with the guest clock")
         start_ms, end_ms = (round(s[0] * 1000) for s in (last[0], last[-1]))
         start_cs, end_cs = (round(s[1] * 100) for s in (last[0], last[-1]))
@@ -198,7 +239,7 @@ def playback(args, binary, path):
         print("sample", r["framesRun"], rs["onlineMask"], round(r["elapsedSeconds"] * 1e6),
               round(r["processCPUSeconds"] * 1e6), start_ms, start_cs, end_ms, end_cs,
               r["audio"]["underruns"], r["audio"]["droppedFrames"], r["pacerResyncs"], flush=True)
-        return r["processCPUSeconds"], 1000 * (end_cs - start_cs) / (end_ms - start_ms)
+        return r["processCPUSeconds"], 1000 * (end_cs - start_cs) / (end_ms - start_ms), resolution
     if args.trace_pacing:
         # Only expose numeric diagnostics from the private run.
         samples = re.findall(rb"^NP2A_PACING ((?:[0-9]+ ){8}[0-9]+)$", (path / "log").read_bytes(), re.M)
@@ -227,7 +268,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--app", type=Path, default=ROOT / "out/NP2A-RS.app")
     p.add_argument("--compare-app", type=Path, metavar="REFERENCE.app",
-                   help="four normal-speed boots in candidate/reference/reference/candidate order, native display and 86")
+                   help="four normal-speed boots with 86 audio in candidate/reference/reference/candidate order")
+    p.add_argument("--expect-size", type=screen_size, metavar="WIDTHxHEIGHT",
+                   help="require this framebuffer size at the last capture (every 3000 frames for --compare-app)")
     p.add_argument("--disk", "--hdi", type=Path, required=True, help="powered-off test HDI or NHD")
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), default="auto",
                    help="require the selected engine to run, without a fallback")
@@ -253,9 +296,9 @@ def main():
         p.error("allow at least 1500 frames after launching RSINFO")
     if not 0 <= args.fast_until <= min(args.frames - 1000, frame if frame else args.frames):
         p.error("end fast forward before the probe and allow at least 1000 normal frames")
-    if args.compare_app and (args.frames < 6000 or args.display != "native" or args.audio != "86"
+    if args.compare_app and (args.frames < 6000 or args.audio != "86"
                              or args.mode != "auto" or args.trace_pacing or args.fast_until or frame):
-        p.error("--compare-app requires native display, 86, auto and at least 6000 frames without input or tracing")
+        p.error("--compare-app requires 86, auto and at least 6000 frames without input or tracing")
     binary, ident, version = checked_app(args.app)
     apps = [(binary, version)]
     if args.compare_app:

@@ -407,7 +407,7 @@ def check_workload(table, old, new, idle, *, rounds=1, replay=None, label_prefix
 
 
 def check_cpu_counts(replay):
-    """Both two-CPU runs must also agree with the four-revision Xe10 measurements."""
+    """Both two-CPU runs must also agree with the other Xe10 measurements."""
     samples, _ = workload_data("xe10-cpus", [2, 1, 1, 2], 18000, replay, cpu_revision="fbeba4e")
     published = (DOCS / "windows2000-performance.md").read_text(encoding="utf-8").splitlines()
     for n in (1, 2):
@@ -459,11 +459,12 @@ if __name__ == "__main__":
         check_workload("xe10", "3001a4a", "22db731", 3000)
         check_workload("nd2-final", "22db731", "be1cd29", 3000, label_prefix="NPDISP")
         # The 18,000-frame idle runs have the same guest input through
-        # four revisions. Match their guest state across all three series.
+        # all Xe10 revisions. Compare the guest state across every series.
         replay = {}
         check_workload("xe10-long", "3001a4a", "22db731", 18000, rounds=4, replay=replay)
         check_workload("xe10-final", "3001a4a", "be1cd29", 18000, rounds=2, replay=replay)
         check_workload("xe10-jit", "3001a4a", "fbeba4e", 18000, rounds=2, replay=replay)
+        check_workload("xe10-pair", "fbeba4e", "42e52a7", 18000, rounds=2, replay=replay)
         check_cpu_counts(replay)
         print("72 boots / 216 pairs plus 12 boots / 36 additional pairs: guest counters and five tables verified")
         print("5 Mac app boots plus 4 paired launches: CPU time, idle load, frame rates and audio counters verified")
@@ -475,6 +476,6 @@ if __name__ == "__main__":
         print("8 boots / 224 intervals: integer and Xe10 results, control workloads and time ratios verified")
         print("4 NPDISP boots / 112 intervals: GDI, idle time and guest counters verified")
         print("4 Xe10 boots / 112 intervals: APIC masks and one-vs-two-CPU work verified")
-        print("32 boots / 896 intervals: long idle and Xe10 replays match across all four CPU revisions")
+        print("40 boots / 1120 intervals: long idle and Xe10 replays match across CPU revisions")
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
