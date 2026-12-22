@@ -8,10 +8,12 @@ extern int check_cirrus(void);
 extern int check_pci(const char *path, int enabled);
 extern int check_mouse_ia32(void);
 extern int check_mouse_i286(void);
+extern int check_display_ia32(void);
+extern int check_display_i286(void);
 
 int main(int argc, char **argv)
 {
-    REQUIRE(argc == 4);
+    REQUIRE(argc == 5);
     const np2a_core_api *api = np2a_core_ia32();
     np2a_config config;
     api->config_init(&config);
@@ -21,12 +23,14 @@ int main(int argc, char **argv)
     api->set_save_on_terminate(false);
     api->run_frame();
     int pci = !strcmp(argv[3], "true");
+    int cirrus = !strcmp(argv[4], "true");
     REQUIRE(api->state_save(argv[2]) == NP2A_OK);
     REQUIRE(check_pci(argv[2], pci));
     REQUIRE(api->state_load(argv[2]) == NP2A_OK);
     REQUIRE(check_pci(argv[2], pci));
     REQUIRE(check_mouse_ia32());
     REQUIRE(check_cirrus());
+    if (cirrus) REQUIRE(check_display_ia32());
     api->terminate();
     api = np2a_core_i286();
     api->config_init(&config);
@@ -36,7 +40,9 @@ int main(int argc, char **argv)
     api->set_save_on_terminate(false);
     api->run_frame();
     REQUIRE(check_mouse_i286());
+    if (cirrus) REQUIRE(check_display_i286());
     api->terminate();
-    printf("PCI=%s: callbacks, idle and active Cirrus transfers, absolute and relative mouse OK\n", argv[3]);
+    printf("PCI=%s Cirrus=%s: callbacks, transfer state, mouse%s OK\n",
+           argv[3], argv[4], cirrus ? ", scanout and cursors" : "");
     return 0;
 }

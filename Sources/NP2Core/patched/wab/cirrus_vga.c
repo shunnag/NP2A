@@ -5537,7 +5537,11 @@ int cirrusvga_drawGraphic(){
 	line_offset = cirrusvga->cr[0x13] | ((cirrusvga->cr[0x1b] & 0x10) << 4);
 	line_offset <<= 3;
 
+#if defined(SUPPORT_CIRRUS_SCANOUT)
+	UINT32 start = (UINT32)np2wab.vramoffs;
+#else
 	vram_ptr = cirrusvga->vram_ptr + np2wab.vramoffs;
+#endif
 	lastvramoffs = np2wab.vramoffs;
 	
 	//if(cirrusvga->device_id == CIRRUS_ID_CLGD5446 || (np2clvga.gd54xxtype & CIRRUS_98ID_GA98NBMASK) == CIRRUS_98ID_GA98NBIC || (np2clvga.gd54xxtype & CIRRUS_98ID_WABMASK) == CIRRUS_98ID_WAB){
@@ -5553,7 +5557,11 @@ int cirrusvga_drawGraphic(){
 				(((int)(cirrusvga->cr[0x1b] >> 0) & 0x01) << 16)|
 				(((int)(cirrusvga->cr[0x0c] >> 0) & 0xff) << 8)|
 				(((int)(cirrusvga->cr[0x0d] >> 0) & 0xff) << 0);
+#if defined(SUPPORT_CIRRUS_SCANOUT)
+			start += (UINT32)addroffset * 4;
+#else
 			vram_ptr += addroffset * 4; // ???
+#endif
 		}
 	//}
 	
@@ -5650,6 +5658,9 @@ int cirrusvga_drawGraphic(){
 		}
 	}
 	
+#if defined(SUPPORT_CIRRUS_SCANOUT)
+	const int scan_depth = bpp;
+#endif
 	// WAB解像度設定
 	realWidth = width;
 	realHeight = height;
@@ -5701,12 +5712,47 @@ int cirrusvga_drawGraphic(){
 			width = 1600;
 			height = 1024;
 			scanpixW = 1600;
+#if defined(SUPPORT_CIRRUS_SCANOUT)
+			start = (UINT32)np2wab.vramoffs;
+#else
 			vram_ptr = cirrusvga->vram_ptr + np2wab.vramoffs;
+#endif
 			cursot_ofs_x = (addroffset*8/bpp) % 1600;
 			cursot_ofs_y = (addroffset*8/bpp) / 1600;
 		}
 	}
 	
+#if defined(SUPPORT_CIRRUS_SCANOUT)
+	/* Keep CRTC arithmetic in bytes until the host wraps at the VRAM
+	   boundary. 15-bit pixels still occupy two bytes. */
+	CIRRUS_SCANOUT frame = {0};
+	frame.width = width;
+	frame.height = height;
+	frame.depth = scan_depth;
+	frame.pitch = line_offset ? scanW : width * ((scan_depth + 7) / 8);
+	frame.start = start;
+	frame.vram = cirrusvga->vram_ptr;
+	frame.size = cirrusvga->real_vram_size;
+	frame.palette = cirrusvga->palette;
+	if (cirrusvga->sr[0x12] & CIRRUS_CURSOR_SHOW) {
+		frame.cursor_x = cirrusvga->hw_cursor_x + cursot_ofs_x;
+		frame.cursor_y = cirrusvga->hw_cursor_y + cursot_ofs_y;
+		if ((np2clvga.gd54xxtype & CIRRUS_98ID_GA98NBMASK) == CIRRUS_98ID_GA98NBIC &&
+		    width == 320 && height == 240)
+			frame.cursor_y /= 2;
+		if (np2cfg.gd5430fakecur) {
+			frame.arrow = FakeMouseCursorData;
+		} else {
+			frame.cursor_size = (cirrusvga->sr[0x12] & CIRRUS_CURSOR_LARGE) ? 64 : 32;
+			frame.cursor_bank = cirrusvga->sr[0x13];
+			frame.cursor_limit = (np2clvga.gd54xxtype <= 0xff &&
+				np2clvga.gd54xxtype != CIRRUS_98ID_PCI) ? 1024 * 1024 : frame.size;
+			frame.cursor_palette = cirrusvga->cirrus_hidden_palette;
+		}
+	}
+	cirrus_scanout(&frame);
+	return 0; /* host already owns the completed surface */
+#endif
 	// WAB解像度更新
 	np2wab.realWidth = realWidth;
 	np2wab.realHeight = realHeight;

@@ -12,9 +12,6 @@
 
 #include <pccore.h>
 #include <scrnmng.h>
-#if defined(SUPPORT_WAB)
-#include <wab/wab.h>
-#endif
 
 SCRNMNG scrnmng;
 
@@ -23,6 +20,13 @@ static UINT8 *s_pixels;
 static size_t s_capacity;	/* bytes allocated at s_pixels */
 static BOOL s_dirty;
 static BOOL s_size_changed;
+
+static void invalidate_scanout(void)
+{
+#if defined(SUPPORT_CIRRUS_SCANOUT)
+	np2a_cirrus_invalidate();
+#endif
+}
 
 #define NP2A_SCRN_BPP	32
 
@@ -61,6 +65,7 @@ BRESULT scrnmng_create(UINT8 mode)
 		return FAILURE;
 	}
 	memset(s_pixels, 0, s_capacity);
+	invalidate_scanout();
 	scrnmng.bpp = NP2A_SCRN_BPP;
 	scrnmng.flag = SCRNFLAG_ENABLE;
 	scrnmng.enable = TRUE;
@@ -97,6 +102,7 @@ static void resize(int width, int height)
 	}
 	scrnmng.width = width;
 	scrnmng.height = height;
+	invalidate_scanout();
 	memset(s_pixels, 0, (size_t)width * (size_t)height * (NP2A_SCRN_BPP / 8));
 	s_size_changed = TRUE;
 	s_dirty = TRUE;
@@ -139,6 +145,7 @@ const SCRNSURF *scrnmng_surflock(void)
 void scrnmng_surfunlock(const SCRNSURF *surf)
 {
 	(void)surf;
+	invalidate_scanout();
 	s_dirty = TRUE;
 }
 
@@ -151,29 +158,14 @@ void scrnmng_updatecursor(void)
 {
 }
 
-/* Window accelerator (WAB / Cirrus) output: on non-Windows ports the board
-   renders 32-bit pixels of the current screen size into np2wabwnd.pBuffer. */
-static void copy_wab(void)
-{
-#if defined(SUPPORT_WAB)
-	if ((s_pixels != NULL) && (np2wabwnd.pBuffer != NULL)) {
-		size_t bytes = (size_t)scrnmng.width * (size_t)scrnmng.height * (NP2A_SCRN_BPP / 8);
-		if (bytes <= s_capacity) {
-			memcpy(s_pixels, np2wabwnd.pBuffer, bytes);
-			s_dirty = TRUE;
-		}
-	}
-#endif
-}
-
+/* Cirrus presents directly into the port surface. There is no GDI
+   intermediate image to copy from either of these legacy callbacks. */
 void scrnmng_blthdc(void)
 {
-	copy_wab();
 }
 
 void scrnmng_bltwab(void)
 {
-	copy_wab();
 }
 
 void scrnmng_updatefsres(void)
@@ -189,6 +181,7 @@ RGB16 scrnmng_makepal16(RGB32 pal32)
 
 void np2a_scrn_init(void)
 {
+	invalidate_scanout();
 	s_dirty = TRUE;
 	s_size_changed = TRUE;
 }
