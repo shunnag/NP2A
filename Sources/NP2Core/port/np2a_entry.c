@@ -108,6 +108,7 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.rs_share_folder = np2a_rs_share_folder,
 		.audio_fast_forward = np2a_audio_fast_forward,
 		.audio_output_epoch = np2a_audio_output_epoch,
+		.mouse_wheel = np2a_mouse_wheel,
 	};
 	return &api;
 }

@@ -1,0 +1,168 @@
+/* Boot a private copy of the test disk and exercise a real edit control.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include <NP2ACoreAPI.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const np2a_core_api *api;
+static unsigned frames, status[12], seen[12];
+static void require(int ok, const char *what, int line)
+{
+    if (!ok) {
+        fprintf(stderr, "frame %u, line %d: %s\n", frames, line, what);
+        exit(1);
+    }
+}
+#define CHECK(x) require(!!(x), #x, __LINE__)
+
+/* Reports originate in the temporary CPL3 test programs only. */
+void wheel_trial_report(unsigned id, unsigned value)
+{
+    static const char *names[] = {
+        "trial", "selector", "restart error", "SM_MOUSEWHEELPRESENT",
+        "WM_MOUSEWHEEL", "top", "caret", "move", "key", "button", "screen"
+    };
+    CHECK(id < sizeof(names) / sizeof(*names));
+    if (id && (id != 7 || !seen[id] || value != status[id]))
+        printf("%6u %-22s %d\n", frames, names[id], (int)value);
+    status[id] = value;
+    seen[id]++;
+}
+
+static void run(unsigned count)
+{
+    static int16_t samples[8192];
+    while (count--) {
+        api->run_frame();
+        frames++;
+        for (size_t n; (n = api->audio_available());) {
+            if (n > 4096) n = 4096;
+            CHECK(api->audio_pull(samples, n) == n);
+        }
+        if (!(frames % 5000)) {
+            np2a_rs_status s = {0};
+            np2a_framebuffer fb;
+            CHECK(api->rs_get_status(&s) == NP2A_OK && api->get_framebuffer(&fb) == NP2A_OK);
+            printf("%6u online=%x display=%dx%d\n", frames, s.online_mask, fb.width, fb.height);
+        }
+    }
+}
+
+static void key(unsigned code)
+{
+    api->key_down(code);
+    run(3);
+    api->key_up(code);
+    run(5);
+}
+
+static void launch(const char *tool, unsigned marker)
+{
+    static const char map[] = "@1234567890-^\\@@qwertyuiop@[@asdfghjkl;:]zxcvbnm,./@ ";
+    unsigned count = seen[marker];
+    printf("%6u launching %s\n", frames, tool);
+    api->key_down(0x74);
+    key(0);
+    api->key_up(0x74);
+    run(240);
+    key(0x13);
+    run(240);
+    for (; *tool; ++tool) {
+        const char *p = strchr(map, *tool);
+        CHECK(p);
+        key((unsigned)(p - map));
+    }
+    key(0x1c);
+    for (unsigned f = 0; f < 4000 && seen[marker] == count; ++f) run(1);
+    CHECK(seen[marker] == count + 1);
+}
+
+static void desktop(const char *disk, unsigned wait)
+{
+    run(wait);
+    np2a_framebuffer fb;
+    np2a_rs_status s = {0};
+    CHECK(api->rs_get_status(&s) == NP2A_OK);
+    CHECK(s.processors == 2 && s.apic_present && s.online_mask == 3);
+    CHECK(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 800 && fb.height == 600);
+    CHECK(api->fdd_insert(0, disk, true) == NP2A_OK);
+    run(180);
+}
+
+static void enter(void)
+{
+    launch("a:\\rswcheck.exe", 3);
+    run(240);
+    api->mouse_position(true, 24576, 21845);
+    run(120);
+    CHECK(api->mouse_position_used());
+}
+
+static void change(int restore)
+{
+    launch(restore ? "a:\\rswoff.exe" : "a:\\rswon.exe", 1);
+    CHECK(status[1] == 10u + restore);
+    run(240);
+    CHECK(!seen[2]);
+    CHECK(api->fdd_eject(0) == NP2A_OK);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 4) return 2;
+    setbuf(stdout, NULL);
+    api = np2a_core_ia32();
+    np2a_config c;
+    api->config_init(&c);
+    c.base_dir = argv[1];
+    c.cpu_multiplier = 32;
+    c.sample_rate = 44100;
+    c.deterministic = true;
+    CHECK(api->initialize(&c) == NP2A_OK);
+    api->set_save_on_terminate(false);
+    CHECK(api->rs_processors(2) == NP2A_OK);
+    size_t preset = 0;
+    while (preset < api->cpu_preset_count() && strcmp(api->cpu_preset_name(preset), "RS (IA-32)")) preset++;
+    CHECK(preset < api->cpu_preset_count() && api->cpu_preset_apply(preset) == NP2A_OK);
+    CHECK(api->hdd_set(NP2A_HDD_IDE0, argv[3]) == NP2A_OK);
+    api->reset();
+    desktop(argv[2], 17000);
+    change(0);
+    desktop(argv[2], 24000);
+    enter();
+    CHECK(status[3] && !seen[4] && seen[5] == 1 && !status[5] && !status[6]);
+    unsigned first = 0;
+    for (int i = 0; i < 4; i++) {
+        static const int steps[] = {-1, -2, 2, 1};
+        api->mouse_wheel(steps[i]);
+        run(120);
+        CHECK(seen[4] == (unsigned)i + 1 && (int)status[4] == 120 * steps[i]);
+        CHECK(abs((int)(status[10] & 65535) - 300) <= 1 && abs((int)(status[10] >> 16) - 200) <= 1);
+        CHECK(!status[6] && !seen[8]);
+        CHECK(seen[5] == (unsigned)i + 2 && seen[6] == seen[5]);
+        if (i == 0) first = status[5];
+        CHECK(first > 0 && status[5] == (i == 3 ? 0 : i == 1 ? first * 3 : first));
+    }
+    api->mouse_buttons(true, false);
+    run(30);
+    api->mouse_buttons(false, false);
+    run(60);
+    CHECK(seen[9] == 2 && !status[9]);
+    api->mouse_position(false, 0, 0);
+    api->mouse_move(8, -6);
+    api->mouse_wheel(-3);
+    run(120);
+    CHECK(seen[4] == 4 && !api->mouse_position_used());
+    change(1);
+    desktop(argv[2], 24000);
+    enter();
+    CHECK(seen[3] == 2 && !status[3]);
+    unsigned moves = seen[7];
+    api->mouse_wheel(-1);
+    run(120);
+    CHECK(seen[4] == 4 && seen[7] == moves);
+    api->terminate();
+    puts("RSMOUSE: native wheel, stationary pointer, edit control, buttons, capture and NPMOUSE rollback OK");
+    return 0;
+}

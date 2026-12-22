@@ -98,7 +98,8 @@ def export(parts, work):
         git("read-tree", tip)
     elif parts & {"core", "settings"}:
         paths = {p for p in changed if p.startswith((
-            "Sources/", "Tests/", "Patches/NP2kai/", "Scripts/test-rs-", "Scripts/benchmark-rs"
+            "Sources/", "Tests/", "Patches/NP2kai/", "Scripts/test-rs-", "Scripts/benchmark-rs",
+            "Guest/Windows2000/Mouse/", "Scripts/build-rs-mouse"
         ))}
         # Keep the report that reads the caller's logs. The FPU report
         # and table verifier need the full branch's Docs/RS data and
@@ -116,6 +117,9 @@ def export(parts, work):
             # Avoid adding an unused GUI preference to the headless
             # library. The stable app exhaustively switches on these keys.
             paths.difference_update(("Sources/NP2Kit/Library/AppPreferences.swift",
+                                     "Sources/NP2Kit/Input/InputController.swift",
+                                     "Sources/NP2Kit/Presentation/ScreenView+AppKit.swift",
+                                     "Tests/NP2KitTests/SeamlessWheelTests.swift",
                                      "Tests/NP2KitTests/LibraryTests.swift"))
         take(paths)
         # An opt-in core must not silently move a user's library, change the

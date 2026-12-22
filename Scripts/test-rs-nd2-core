@@ -21,6 +21,11 @@ bench = runpy.run_path(str(root / "Scripts/benchmark-core"))
 tests = root / "Tests/RS/ND2"
 with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     base = Path(tmp)
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    *(["-fsanitize=address,undefined"] if args.asan else []),
+                    "-I", root / "Guest/Windows2000/Mouse", tests.parent / "Mouse/packet.c",
+                    "-o", base / "mouse"], check=True)
+    subprocess.run([base / "mouse"], check=True)
     project = base / "test"
     manifest = bench["prepare_project"](project, False, rs=True)
     # The scheduler reference pass must also disable the ordinary
@@ -49,6 +54,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         out.write(b"\n" + (tests / "clip.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/npjoy.c").open("ab") as out:
         out.write(b"\n" + (tests / "joy.inc").read_bytes())
+    with (project / "Sources/NP2Core/port/np2a_input.c").open("ab") as out:
+        out.write(b"\n" + (tests / "wheel.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/ntshare.c").open("ab") as out:
         out.write(b"\n" + (tests / "nt.inc").read_bytes())
     shutil.copytree(tests, project / "Bench", ignore=shutil.ignore_patterns("*.inc"))
@@ -69,6 +76,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     (data / "test.link").symlink_to("test.txt")
     (folder / "alias").symlink_to("Data")
     os.mkfifo(data / "pipe")
+    run("wheel", board="false")
     run("mov", board="false")
     run("x87", board="false")
     run("pixels", board="false", cirrus="true")

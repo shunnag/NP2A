@@ -37,6 +37,10 @@ static BOOL s_overflow;
 static int s_mouse_dx;
 static int s_mouse_dy;
 static BOOL s_mouse_absolute;
+#if defined(NP2A_RS)
+static int s_wheel;
+static BOOL s_cancel_wheel;
+#endif
 static UINT16 s_mouse_x, s_mouse_y;
 static BOOL s_mouse_left;
 static BOOL s_mouse_right;
@@ -92,6 +96,10 @@ void np2a_input_init(void)
 	s_mouse_dx = 0;
 	s_mouse_dy = 0;
 	s_mouse_absolute = FALSE;
+#if defined(NP2A_RS)
+	s_wheel = 0;
+	s_cancel_wheel = TRUE;
+#endif
 	s_mouse_x = s_mouse_y = 0;
 	s_mouse_left = FALSE;
 	s_mouse_right = FALSE;
@@ -129,6 +137,13 @@ void np2a_input_apply(void)
 	left = s_mouse_left;
 	right = s_mouse_right;
 	buttons = s_mouse_buttons_changed;
+#if defined(NP2A_RS)
+	const BOOL cancel_wheel = s_cancel_wheel;
+	s_cancel_wheel = FALSE;
+	/* Let queued button edges reach their own positions first. */
+	const int wheel = s_edge_count ? 0 : s_wheel;
+	s_wheel -= wheel;
+#endif
 	if (s_edge_count) {
 		MouseEdge edge = s_edges[s_first_edge];
 		s_first_edge = (s_first_edge + 1) % MOUSE_EDGES;
@@ -165,7 +180,13 @@ void np2a_input_apply(void)
 		/* Events were lost; do not leave keys stuck down. */
 		keystat_allrelease();
 	}
+#if defined(NP2A_RS)
+	if (cancel_wheel) mousemng_wheel_reset();
+#endif
 	mousemng_setabspos(absolute, x, y);
+#if defined(NP2A_RS)
+	if (wheel) mousemng_scroll(wheel);
+#endif
 	if (!absolute && (dx || dy)) {
 		mousemng_onmove(dx, dy);
 	}
@@ -235,6 +256,10 @@ void np2a_mouse_position(bool available, uint16_t x, uint16_t y)
 {
 	os_unfair_lock_lock(&s_lock);
 	if (s_mouse_absolute && !available) {
+#if defined(NP2A_RS)
+		s_wheel = 0;
+		s_cancel_wheel = TRUE;
+#endif
 		s_edge_count = 0;
 		s_mouse_left = s_mouse_right = FALSE;
 		s_mouse_buttons_changed = TRUE;
@@ -243,4 +268,15 @@ void np2a_mouse_position(bool available, uint16_t x, uint16_t y)
 	s_mouse_x = available ? x : 0;
 	s_mouse_y = available ? y : 0;
 	os_unfair_lock_unlock(&s_lock);
+}
+
+void np2a_mouse_wheel(int32_t steps)
+{
+#if defined(NP2A_RS)
+	os_unfair_lock_lock(&s_lock);
+	if (s_mouse_absolute) s_wheel = clampadd(s_wheel, steps);
+	os_unfair_lock_unlock(&s_lock);
+#else
+	(void)steps;
+#endif
 }

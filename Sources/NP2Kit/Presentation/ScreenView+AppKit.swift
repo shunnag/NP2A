@@ -272,6 +272,9 @@ final class EmulatorMTKView: MTKView {
         // scrolling direction setting.
         let delta = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
         let modified = !event.modifierFlags.intersection([.control, .shift]).isEmpty
+        if (modified ? input.modifiedWheelAction : input.wheelAction) == .seamlessWheel {
+            guard input.usesSeamlessMouse, absoluteMove(event) else { return }
+        }
         input.scrollWheel(delta: delta, precise: event.hasPreciseScrollingDeltas, modified: modified)
     }
 

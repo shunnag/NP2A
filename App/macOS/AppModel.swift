@@ -679,7 +679,7 @@ final class AppModel {
             preferences.volume = min(1, max(0, preferences.volume + 0.02 * Double(steps)))
         case .mouseSpeed:
             preferences.mouseSpeed = min(4, max(0.25, preferences.mouseSpeed * pow(1.25, Double(steps))))
-        case .none, .cursorKeys, .rollKeys:
+        case .none, .seamlessWheel, .cursorKeys, .rollKeys:
             return
         }
         applyPreferences()

@@ -933,6 +933,10 @@ public final class EmulatorCore {
     static var mousePositionUsed: Bool {
         NP2AActiveCoreGet()?.pointee.mouse_position_used() ?? false
     }
+
+    static func mouseWheel(steps: Int32) {
+        NP2AActiveCoreGet()?.pointee.mouse_wheel(steps)
+    }
     public static func mouseButtons(left: Bool, right: Bool) {
         NP2AActiveCoreGet()?.pointee.mouse_buttons(left, right)
     }

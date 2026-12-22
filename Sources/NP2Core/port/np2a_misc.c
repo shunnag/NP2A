@@ -151,8 +151,59 @@ void joymng_sync(void)
 MOUSEMNG mousemng;
 static _Atomic bool s_mouse_position_used;
 
+#if defined(NP2A_RS)
+/* Emulation thread only. A PC-98 bus mouse has no wheel interrupt.
+   A tiny bus movement wakes the Windows class driver only after the
+   guest has identified itself. The filter replaces it with the same
+   absolute position. No timer or additional guest IRQ is needed. */
+static bool s_wheel_driver;
+static int s_pending_wheel;
+
+void mousemng_wheel_reset(void)
+{
+	s_wheel_driver = false;
+	s_pending_wheel = 0;
+}
+
+void mousemng_scroll(int steps)
+{
+	if (!mousemng.absolute || !s_wheel_driver) return;
+	long long sum = (long long)s_pending_wheel + steps;
+	s_pending_wheel = sum > 31 ? 31 : sum < -31 ? -31 : (int)sum;
+	if (!mousemng.x && !mousemng.y && s_pending_wheel) mousemng.x = 1;
+}
+
+/* mw1: W, two 6+6+4 bit coordinates (low group first), detents + 32,
+   check group and NUL. Printable groups keep the system port's string
+   framing and leave its parameter register and every guest register alone. */
+void mousemng_wheel_reply(char *reply)
+{
+	int x, y;
+	if (!mousemng_getabspos(&x, &y)) {
+		reply[0] = 'R';
+		reply[1] = 0;
+		return;
+	}
+	s_wheel_driver = true;
+	reply[0] = 'W';
+	for (int i = 1; i <= 6; ++i) {
+		int v = i <= 3 ? x : y;
+		reply[i] = 32 + ((v >> (6 * ((i - 1) % 3))) & 63);
+	}
+	reply[7] = 64 + s_pending_wheel;
+	s_pending_wheel = 0;
+	unsigned check = 0;
+	for (int i = 1; i <= 7; ++i) check = check * 3 + reply[i];
+	reply[8] = 32 + (check & 63);
+	reply[9] = 0;
+}
+#endif
+
 void mousemng_initialize(void)
 {
+#if defined(NP2A_RS)
+	mousemng_wheel_reset();
+#endif
 	memset(&mousemng, 0, sizeof(mousemng));
 	atomic_store(&s_mouse_position_used, false);
 	mousemng.btn = uPD8255A_LEFTBIT | uPD8255A_RIGHTBIT;

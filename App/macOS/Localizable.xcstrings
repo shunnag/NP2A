@@ -10865,6 +10865,27 @@
         }
       }
     },
+    "Choose what the wheel does over the guest screen." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : { "state" : "translated", "value" : "ゲスト画面上でホイールを回したときの動作を選びます。" }
+        }
+      }
+    },
+    "Windows 2000 wheel (RSMOUSE)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : { "state" : "translated", "value" : "Windows 2000に送る（RSMOUSE）" }
+        }
+      }
+    },
+    "Windows 2000 scrolling requires RSMOUSE and seamless mouse mode. Release capture to scroll." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : { "state" : "translated", "value" : "Windows 2000にRSMOUSEを導入し、シームレスマウスをオンにします。キャプチャを解除するとスクロールできます。" }
+        }
+      }
+    },
     "Windows 2000" : {
       "comment" : "Machine preset for Windows 2000 on a PC-9821.",
       "localizations" : {

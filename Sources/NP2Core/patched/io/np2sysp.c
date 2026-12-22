@@ -750,6 +750,15 @@ static void np2sysp_cngconfig(const void *arg1, long arg2) {
   (void)arg1;
   (void)arg2;
 }
+#if defined(NP2A_RS)
+static void np2sysp_mw1(const void *arg1, long arg2) {
+  mousemng_wheel_reply(np2sysp.outstr);
+  np2sysp.outpos = 0;
+  (void)arg1;
+  (void)arg2;
+}
+#endif
+
 static void np2sysp_getmpos(const void *arg1, long arg2) {
   OEMCHAR str[16] = {0};
   int mouseX, mouseY;
@@ -950,6 +959,9 @@ static const SYSPCMD np2spcmd[] = {
     {cmd_getconfig, np2sysp_getconfig, NULL, 0},
     {cmd_cngconfig, np2sysp_cngconfig, NULL, 0},
     {cmd_getmpos, np2sysp_getmpos, NULL, 0},
+#if defined(NP2A_RS)
+    {"mw1", np2sysp_mw1, NULL, 0},
+#endif
 };
 
 static BRESULT np2syspcmp(const char *p) {
@@ -1036,6 +1048,9 @@ static REG8 IOINPCALL np2sysp_i0e9(UINT port) { return ((UINT8)port); }
 void np2sysp_reset(const NP2CFG *pConfig) {
 
   ZeroMemory(&np2sysp, sizeof(np2sysp));
+#if defined(NP2A_RS)
+  mousemng_wheel_reset();
+#endif
 
   (void)pConfig;
 }

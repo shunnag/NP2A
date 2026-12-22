@@ -6,6 +6,7 @@
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); return 1; } } while (0)
 extern int nd2_board(void);
 extern int rs_pixel_check(void);
+extern int rs_wheel_check(void);
 extern int rs_mov_check(void);
 extern int rs_x87_loop_check(void);
 extern int nd2_map_test(void);
@@ -34,7 +35,9 @@ int main(int argc, char **argv)
     REQUIRE(api->initialize(&config) == NP2A_OK);
     api->set_save_on_terminate(false);
     api->run_frame();
-    if (!strcmp(argv[2], "pixels")) {
+    if (!strcmp(argv[2], "wheel")) {
+        REQUIRE(rs_wheel_check());
+    } else if (!strcmp(argv[2], "pixels")) {
         REQUIRE(rs_pixel_check());
     } else if (!strcmp(argv[2], "mov")) {
         REQUIRE(rs_mov_check());

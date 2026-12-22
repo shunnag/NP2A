@@ -48,9 +48,11 @@ struct InputPane: View {
                 Picker("Scroll wheel", selection: $preferences.wheelAction) {
                     wheelChoices
                 }
+                .settingsHelp(wheelHelp)
                 Picker("Scroll wheel with Control or Shift", selection: $preferences.modifiedWheelAction) {
                     wheelChoices
                 }
+                .settingsHelp(wheelHelp)
             }
             Section("Game controller", scope: .shared) {
                 Picker("Controller", selection: $preferences.gamepadMode) {
@@ -129,10 +131,22 @@ struct InputPane: View {
     @ViewBuilder
     private var wheelChoices: some View {
         Text("Nothing").tag(WheelAction.none)
+        if editor.catalog.hasFeature(.rs) || model.preferences.wheelAction == .seamlessWheel ||
+            model.preferences.modifiedWheelAction == .seamlessWheel {
+            Text("Windows 2000 wheel (RSMOUSE)").tag(WheelAction.seamlessWheel)
+                .disabled(!editor.catalog.hasFeature(.rs))
+        }
         Text("Volume").tag(WheelAction.volume)
         Text("Mouse speed").tag(WheelAction.mouseSpeed)
         Text("Up and down arrow keys").tag(WheelAction.cursorKeys)
         Text("ROLL UP and ROLL DOWN").tag(WheelAction.rollKeys)
+    }
+
+    private var wheelHelp: Text {
+        if editor.catalog.hasFeature(.rs) {
+            return Text("Windows 2000 scrolling requires RSMOUSE and seamless mouse mode. Release capture to scroll.")
+        }
+        return Text("Choose what the wheel does over the guest screen.")
     }
 
     private func f12Name(_ key: F12Key) -> String {

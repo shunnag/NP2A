@@ -1171,6 +1171,10 @@ NP2A_API uint64_t np2a_audio_fast_forward(bool enabled);
 /** [audio thread] Changes at each transition, odd while silently advancing. */
 NP2A_API uint32_t np2a_audio_output_epoch(void) NP2A_NONBLOCKING;
 
+/** [any thread] Signed vertical detents for an attached seamless wheel driver.
+ * No relative motion or key events are generated for legacy guests. */
+NP2A_API void np2a_mouse_wheel(int32_t steps);
+
 #ifdef __cplusplus
 }
 #endif
