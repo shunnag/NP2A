@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 enum RSCommandLine {
     private(set) static var launch: RSWindows2000Launch?
     private static var grant: URL?
+    private static var documentLaunch = false
 
     private static let usage = """
     NP2A-RS [--help | --version]
@@ -91,8 +92,8 @@ enum RSCommandLine {
         NP2AApp.main()
     }
 
-    private static func fail(_ error: Error) -> Never {
-        FileHandle.standardError.write(Data("NP2A-RS: \(error.localizedDescription)\n".utf8))
+    private static func fail(_ error: Error, message: String? = nil) -> Never {
+        FileHandle.standardError.write(Data("NP2A-RS: \(message ?? error.localizedDescription)\n".utf8))
         switch error as? RSWindows2000Launch.Failure {
         case .syntax, .absolutePath: exit(EX_USAGE)
         case .missing: exit(EX_NOINPUT)
@@ -101,6 +102,28 @@ enum RSCommandLine {
         case .invalidHDI: exit(EX_DATAERR)
         default: exit(EX_CONFIG)
         }
+    }
+
+    /// Launch Services supplies a document event for sandbox access. Its
+    /// initial files must never replace IDE 0 or attach an extra disk.
+    static func documents(_ urls: [URL], running: Bool) -> [URL] {
+        guard let launch else { return urls }
+        if !running && !urls.isEmpty {
+            documentLaunch = true
+            return []
+        }
+        return urls.filter { $0.standardizedFileURL.path != launch.image.path }
+    }
+
+    /// 'open' has no terminal to report a disk error to. Reuse the app's
+    /// startup error view. Direct invocations still exit with a status.
+    private static func startupFailure(_ error: Error, model: AppModel) async {
+        guard documentLaunch else { fail(error, message: model.startupError) }
+        await model.shutdown()
+        endAccess()
+        let message = model.startupError ?? error.localizedDescription
+        model.startupError = message
+        FileHandle.standardError.write(Data("NP2A-RS: \(message)\n".utf8))
     }
 
     /// This grant belongs to one CLI image only. Never follow a bookmark
@@ -149,14 +172,12 @@ enum RSCommandLine {
             }
             await model.start(holding: disk)
             guard model.session.isRunning else {
-                if let message = model.startupError {
-                    FileHandle.standardError.write(Data("NP2A-RS: \(message)\n".utf8))
-                }
-                exit(EX_CONFIG)
+                await startupFailure(RSWindows2000Launch.Failure.configuration, model: model)
+                return
             }
             FileHandle.standardError.write(Data("NP2A-RS: started \(launch.summary)\n".utf8))
         } catch {
-            fail(error)
+            await startupFailure(error, model: model)
         }
     }
 

@@ -16,7 +16,20 @@ public struct RSWindows2000Launch: Sendable {
         case syntax(String), absolutePath, unsupported, access, missing, invalidHDI, busy, changed, configuration
 
         public var errorDescription: String? {
-            switch self {
+            if Bundle.main.preferredLocalizations.first == "ja" {
+                return switch self {
+                case .syntax(let option): "引数が正しくないか重複しています（\(option)）。--help で使い方を確認してください。"
+                case .absolutePath: "HDIは \"$HOME/Windows 2000.hdi\" のように絶対パスで指定してください。"
+                case .unsupported: "このビルドには指定された機器が含まれていません。"
+                case .access: "HDIを読み書きできません。アクセス権を確認するか、--check を外してファイルを選んでください。"
+                case .missing: "HDIが見つかりません。ファイルの場所を確認してください。"
+                case .invalidHDI: "有効なHDIではありません。拡張子、ヘッダ、ディスク容量を確認してください。"
+                case .busy: "HDIが使用中かロックできません。別のウインドウで使用中の場合は先にWindowsをシャットダウンして閉じてください。"
+                case .changed: "起動準備中にHDIが変わりました。ファイルの場所を確認してからやり直してください。"
+                case .configuration: "PC-9821の機器構成かIDEディスクを確認できなかったため、起動を中止しました。"
+                }
+            }
+            return switch self {
             case .syntax(let option): "Invalid or repeated argument \(option). See --help."
             case .absolutePath: "Use an absolute HDI path, for example \"$HOME/Windows 2000.hdi\". See --help."
             case .unsupported: "This build does not include the requested RS hardware."
@@ -64,8 +77,6 @@ public struct RSWindows2000Launch: Sendable {
 
     /// Excludes argv[0]. Preserve Finder and Xcode's single-dash defaults.
     public static func parse(_ arguments: [String]) throws -> Command {
-        if arguments == ["--help"] || arguments == ["-h"] { return .help }
-        if arguments == ["--version"] { return .version }
         guard arguments.contains(where: { $0.hasPrefix("--") || $0 == "-h" }) else {
             // A bare filename or misspelled switch must not resume a
             // different machine with its configured disks.
@@ -85,7 +96,7 @@ public struct RSWindows2000Launch: Sendable {
             if key.hasPrefix("-psn_") { continue }
             if ["-NSDocumentRevisionsDebugMode", "-ApplePersistenceIgnoreState",
                 "-NSShowNonLocalizedStrings", "-AppleLanguages", "-AppleLocale"].contains(key) {
-                guard args.next() != nil else { throw Failure.syntax(key) }
+                guard let value = args.next(), !value.hasPrefix("-") else { throw Failure.syntax(key) }
                 continue
             }
             guard flags.insert(key).inserted else { throw Failure.syntax(key) }
@@ -102,11 +113,16 @@ public struct RSWindows2000Launch: Sendable {
                     guard let choice = Audio(rawValue: value) else { throw Failure.syntax(key) }
                     audio = choice
                 }
-            case "--pci", "--fast-start", "--no-seamless", "--check": break
+            case "--help", "-h", "--version", "--pci", "--fast-start", "--no-seamless", "--check": break
             default: throw Failure.syntax(key)
             }
         }
-        guard let file else { throw Failure.syntax("(--windows-2000 required)") }
+        if flags == ["--help"] || flags == ["-h"] { return .help }
+        if flags == ["--version"] { return .version }
+        if let option = ["--help", "-h", "--version"].first(where: flags.contains) {
+            throw Failure.syntax(option)
+        }
+        guard let file else { throw Failure.syntax("--windows-2000") }
         // App Sandbox may change the working directory to the container.
         // PWD can be inherited from a different directory by a script.
         guard file.hasPrefix("/") else { throw Failure.absolutePath }

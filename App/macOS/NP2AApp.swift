@@ -106,9 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func application(_ application: NSApplication, open urls: [URL]) {
         guard !SelfTest.isRequested, !Self.isPreviewHost else { return }
-        // Launch Services may deliver the boot HDI to grant sandbox access.
-        // It is already reserved for IDE 0, never mount it a second time.
-        let urls = urls.filter { $0.standardizedFileURL.path != model.windowsLaunch?.image.path }
+        let urls = RSCommandLine.documents(urls, running: model.session.isRunning)
         guard !urls.isEmpty else { return }
         Task {
             // Files opened at launch wait for the core.

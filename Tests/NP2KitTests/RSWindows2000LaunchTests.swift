@@ -26,6 +26,8 @@ extension BootTests {
                   case .app = try Launch.parse(["-psn_0_12345"]),
                   case .app = try Launch.parse(["-NP2ADockIcon", "Neko98-RA2"]),
                   case .help = try Launch.parse(["--help"]),
+                  case .help = try Launch.parse(["-AppleLanguages", "(ja)", "--help"]),
+                  case .version = try Launch.parse(["--version", "-psn_0_12345"]),
                   case .help = try Launch.parse(["-h"]),
                   case .version = try Launch.parse(["--version"]) else {
                 Issue.record("Unexpected startup mode")
@@ -39,6 +41,7 @@ extension BootTests {
                         ["--windows-2000", "disk\0.hdi"], ok + ok, ok + ["--check", "--check"],
                         ok + ["--pci", "--pci"], ok + ["--display"], ok + ["--audio", "midi"],
                         ok + ["--display", "vga"], ok + ["--selftest"], ok + ["--help"],
+                        ok + ["-h"], ok + ["--version"], ["-AppleLocale", "--version", "--help"],
                         ok + ["--fast-start", "guest.hdi"]] {
                 #expect(throws: Launch.Failure.self) { try Launch.parse(bad) }
             }
