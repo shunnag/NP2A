@@ -248,6 +248,30 @@ static inline Result wide_alu(const RSOp *o, uint32_t src, RSFlags *f)
     return MORE;
 }
 
+// A plain MOV takes a single source, never reads its destination and
+// leaves the arithmetic flags untouched. Keep access checks before
+// retirement and stop after a write to any byte in the decoded block.
+static inline Result move_value(RSRun *s, const RSOp *o, uint32_t next,
+                                const uint8_t *code, unsigned size)
+{
+    unsigned w = o->width;
+    bool store = o->dst == RS_MEM;
+    uint8_t *addr = NULL;
+    if (rs_memory(o)) {
+        addr = rs_operand(o->seg, rs_offset(o), w, store, false);
+        if (!addr) return ASSIST;
+    }
+    uint32_t value = o->src < 8 ? rs_get(o->src, w) :
+                     o->src == RS_MEM ? rs_read(addr, w) : o->imm;
+    s->pc = next;
+    if (store) {
+        rs_write(addr, w, value);
+        return rs_aliases(addr, w, code, size) ? END : MORE;
+    }
+    rs_put(o->dst, w, value);
+    return MORE;
+}
+
 static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
                             const uint8_t *code, unsigned size)
 {
@@ -278,6 +302,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         s->pc = next;
         return rs_aliases(p, w, code, size) ? END : MORE;
     }
+    if (k == RS_MOV) return move_value(s, o, next, code, size);
     if (k == RS_COUNTER) {
         if (!rs_runtime.jit || !rs_modern() || CPU_REMCLOCK > CPU_BASECLOCK ||
             ((CPU_CR4 & CPU_CR4_TSD) && CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL)))
@@ -368,13 +393,13 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
     uint8_t *p = NULL;
     if (rs_memory(o)) {
         unsigned width = o->src == RS_MEM ? sw : w;
-        p = rs_operand(o->seg, rs_offset(o), width, write, write && k != RS_MOV && k != RS_SET);
+        p = rs_operand(o->seg, rs_offset(o), width, write, write && k != RS_SET);
         if (!p) return ASSIST;
     }
     s->pc = next;
     uint32_t a = 0, b = 0, r;
     if (k == RS_IMUL && o->opcode != 0x0f) a = o->imm;
-    else if (k != RS_MOV && k != RS_SET && k != RS_MOVSX && k != RS_MOVZX && k != RS_LEA
+    else if (k != RS_SET && k != RS_MOVSX && k != RS_MOVZX && k != RS_LEA
              && k != RS_WIDE && k != RS_SIGN)
         a = o->dst == RS_MEM ? rs_read(p, w) : rs_get(o->dst, w);
     if (o->src < 8) b = rs_get(o->src, sw);
