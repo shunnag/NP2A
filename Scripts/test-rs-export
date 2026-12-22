@@ -172,10 +172,10 @@ def main():
                 require(all(p.startswith(("Sources/NP2Core/rs/", "Tests/RS/", "Scripts/test-rs-"))
                             for p in paths), label + " is not isolated")
             if label != "full":
-                require(not any(p.startswith(("App/Version", "NP2A.xcodeproj/", "Vendor/")) or
+                require(not any(p.startswith(("App/Version", "NP2A.xcodeproj/", "Vendor/", "Patches/NP21W/")) or
                                 p in (".gitmodules", "Scripts/release-mac", "App/Updates.plist", "Scripts/build-mac") or
                                 p.endswith(("Info.plist", ".entitlements")) and p.startswith("App/")
-                                for p in paths), label + " changed app identity, release or signing")
+                                for p in paths), label + " changed app identity, release, signing or upstream proposals")
                 if label not in ("settings", "devices"):
                     require(not any(p.startswith("App/") for p in paths), label + " changed UI")
             device_patches = {"Patches/NP2kai/0108-device-state.patch", "Patches/NP2kai/0109-absolute-mouse.patch",
@@ -191,8 +191,13 @@ def main():
             if label in ("core", "settings"):
                 require({"Scripts/report-rs", "Scripts/lib/rs-report.html", "Scripts/check-licenses"} <= paths,
                         label + " lost the measurement or licence checks")
+                require({"Patches/NP2kai/0112-rs-npdisp2k.patch", "Patches/NP2kai/0113-rs-storage.patch",
+                         "Patches/NP2kai/0114-rs-npclip.patch", "Patches/NP2kai/0115-rs-npjoy.patch",
+                         "Patches/NP2kai/0116-rs-hostdrive.patch", "Scripts/test-rs-nd2-core",
+                         "Tests/RS/Work/win32-draw.h"} <= paths, label + " lost Windows device hooks or tests")
                 require("Scripts/test-rs-helpers" in paths and
-                        not ({"Scripts/test-rs-app-display", "Tests/RS/Display/pixels.c"} & paths),
+                        not ({"Scripts/test-rs-app", "Scripts/test-rs-app-display", "Scripts/test-rs-app-win2000",
+                              "Tests/RS/Display/pixels.c"} & paths),
                         label + " must keep helper counts and exclude RS bundle-specific playback")
                 require(("App/macOS/QuickStartView.swift" in paths) == (label == "settings"),
                         label + " should move the help page together with machine settings")
