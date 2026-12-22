@@ -14,11 +14,14 @@
 | 本流の周辺機器を改善する | `devices.patch` | PCI・Cirrusの保存と復元、シームレスマウス、Cirrusの画面更新と画素書き込み、HMA判定、IDE初期化。従来のCPU、アプリ名、設定場所、署名、自動更新を維持します。 |
 | 本流で起動待ちを短くする | `playback.patch` | 入力までの早送り、音声の再開処理、CTRL+SHIFT+ESC、押し続けたキーの保持、日英の操作説明とテスト。NP2kai本体へのパッチは追加しません。 |
 | 本流で両方使う | `desktop.patch` | `devices` と `playback` を合わせた1本。従来のCPUとリリース設定を維持します。 |
+| 本流のx87だけを変更する | `x87.patch` | 正規数の丸めと変換、境界試験と日英の解説。CPUの切り替えやアプリの変更はありません。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
 | 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
 | 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
 
 [書き出しツール](../../Scripts/export-rs)はコミット済みの `HEAD` を対象にします。各パッチは同じ基点から適用します。複数の項目を取り込む場合は `--component` を繰り返して1本にまとめます。`core` は研究モジュールを含み、`settings` は `core` を含みます。
+
+`x87` は[丸め処理と境界試験](../ja/x87.md#丸めの範囲)を取り出します。`Scripts/export-rs --component x87 --output x87.patch` で単独のパッチを作れます。`devices` や `playback`、その両方と同時に移す場合は、それぞれの `--component` を追加してください。`core`、`settings`、`full` には含まれます。RS固有のループ処理や実行順の変更は本流向けの `x87.patch` には含まれません。
 
 `core` と `settings` には、手元の計測ログを読む `Scripts/report-rs` を含めます。測定表の原本、画像、それらを使う `Scripts/report-rs-fpu` と `Scripts/check-rs-win2000-samples` はRSブランチか `full` で使えます。RSを有効にするときは [isolation.S](../../Sources/NP2Core/rs/isolation.S) も一緒に取り込んでください。Releaseでのリンク時最適化をPC-9821の内部で完結させるために必要です。
 
@@ -127,9 +130,9 @@ Scripts/test-rs-export --build core --build settings
 Scripts/test-rs-release --all-cores
 ```
 
-- `--bundle` は新しいディレクトリに8モジュールと7種類の一式、説明、SHA-256を保存します。既存の出力を上書きしません。
+- `--bundle` は新しいディレクトリに8モジュールと8種類の一式、説明、SHA-256を保存します。既存の出力を上書きしません。
 - [書き出し](../../Scripts/export-rs)には一時インデックスと一時オブジェクト領域を使用します。生成したパッチを基点に再適用し、GitのツリーIDを照合します。`full` は画像や実行権限を含めてRSのコミットと同じツリーであることも確認します。
-- [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合します。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。
+- [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合し、さらに `x87` と `devices`、`playback`、両方との組み合わせをそれぞれ確かめます。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。
 - [公開版との比較](tests.md#公開版と直接比較する)にはリリース時のテストプログラム、ディスク、依存関係を使います。`Scripts/export-core-patch` はNP2kai単体向けなので、RSのフックを除外します。
 
 次のリリースを基点にするときは、旧RSの先端を保ったまま新しいタグから統合し、`Scripts/export-rs` の `BASE` と `VERSION` を更新します。本流で採用済みの処理を重ねず、NP2kaiのパッチからソースを再生成し、上の検証をやり直します。

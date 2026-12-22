@@ -14,7 +14,7 @@ import tempfile
 
 X = runpy.run_path(str(Path(__file__).resolve().with_name("export-rs")))
 ROOT, BASE, require = X["ROOT"], X["BASE"], X["require"]
-STABLE = {"devices", "playback", "desktop"}
+STABLE = {"x87", "devices", "playback", "desktop"}
 
 
 def run(cwd, *args, data=None, **variables):
@@ -86,6 +86,8 @@ def test_build(tree, label):
     if label in STABLE:
         verify("Scripts/port-contract", "--check", "i286")
         verify("Scripts/check-menu-map")
+    if label == "x87":
+        verify("Scripts/test-core-x87", "65536")
     if label in ("devices", "desktop"):
         verify("Scripts/test-core-devices")
     for mode in (("0",) if label in STABLE else ("0", "1")):
@@ -161,7 +163,7 @@ def main():
                         help="also run tests or compile selected exports in fresh archives")
     args = parser.parse_args()
     check_guide((ROOT / "Docs/RS/port.md").read_text(encoding="utf-8"))
-    units = {}
+    units, stable = {}, {}
     for label, parts in X["TARGETS"].items():
         with tempfile.TemporaryDirectory(prefix="np2a-rs-transfer-") as tmp:
             work = Path(tmp).resolve()
@@ -170,6 +172,14 @@ def main():
             paths = set(files)
             if label in X["PARTS"]:
                 units[label] = files
+            if label in STABLE:
+                stable[label] = files
+            if label == "x87":
+                require(paths == X["X87"], "Shared arithmetic must be isolated from RS")
+            elif label in ("core", "settings", "full"):
+                require(X["X87"] <= paths, label + " lost the shared x87 code, tests or documentation")
+            else:
+                require(not X["X87"] & paths, "Unexpected x87 changes in " + label)
             if label in X["PARTS"] or label == "modules":
                 require(all(p.startswith(("Sources/NP2Core/rs/", "Tests/RS/", "Scripts/test-rs-"))
                             for p in paths), label + " is not isolated")
@@ -200,12 +210,12 @@ def main():
                                 or "-rs-" in p for p in paths), "RS code in stable " + label + " export")
                 require(not re.search(rb"^\+[^+].*(NP2A[-_]RS|\brs_[a-z]|rsBackend)", patch, re.M),
                         "RS-specific references in stable " + label + " export")
-                require((b"+NP2A_API void np2a_mouse_position" in patch) == (label != "playback"),
+                require((b"+NP2A_API void np2a_mouse_position" in patch) == (label in ("devices", "desktop")),
                         label + " has the wrong mouse API")
                 for feature in (b"+NP2A_API uint64_t np2a_audio_fast_forward", b"SpeedMode.untilInput",
                                 b'+        SendableKey("CTRL+SHIFT+ESC"', b"taskManagerChordSharesHeldShift"):
-                    require((feature in patch) == (label != "devices"), label + " has the wrong speed controls")
-                if label != "devices":
+                    require((feature in patch) == (label in ("playback", "desktop")), label + " has the wrong speed controls")
+                if label in ("playback", "desktop"):
                     require({"Docs/ja/guide.md", "Docs/en/guide.md"} <= paths, label + " lost playback instructions")
                 if label == "playback":
                     require(not any(p.startswith("Patches/") for p in paths),
@@ -223,7 +233,7 @@ def main():
                          "Patches/NP2kai/0116-rs-hostdrive.patch", "Patches/NP2kai/0119-rs-xe10-copy.patch",
                          "Patches/NP2kai/0120-rs-xe10-dtlb.patch",
                          "Sources/NP2Core/rs/pixel_loop.h", "Tests/RS/ND2/pixels.inc", "Tests/RS/ND2/xe10.inc",
-                         "Tests/RS/ND2/pair.inc",
+                         "Tests/RS/ND2/pair.inc", "Tests/RS/ND2/x87.inc",
                          "Scripts/test-rs-nd2-core",
                          "Tests/RS/Work/win32-draw.h"} <= paths, label + " lost Windows device hooks or tests")
                 require("Scripts/test-rs-helpers" in paths and
@@ -246,6 +256,11 @@ def main():
                 test_build(unpack(work, patch), label)
     if args.combinations:
         check_combinations(units)
+        for label in ("devices", "playback", "desktop"):
+            with tempfile.TemporaryDirectory(prefix="np2a-rs-x87-") as tmp:
+                patch = X["export"](X["TARGETS"][label] | {"x87"}, Path(tmp).resolve())
+            require(files_in(patch) == stable[label] | stable["x87"], "Inconsistent x87 + " + label)
+        print("Shared x87 also applies with devices, playback or both")
 
 
 if __name__ == "__main__":

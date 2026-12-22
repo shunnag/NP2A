@@ -27,7 +27,8 @@ PARTS = {
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd", "idle.c packed.c media-vectors.inc shuffle-vectors.inc"),
 }
-CHOICES = (*PARTS, "devices", "playback", "core", "settings", "full")
+X87 = {"Sources/NP2Core/port/include/np2a_x87_math.h", "Tests/CoreBench/x87.c", "Docs/ja/x87.md", "Docs/en/x87.md"}
+CHOICES = (*PARTS, "x87", "devices", "playback", "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}
 TARGETS["modules"] = set(PARTS)
 TARGETS["desktop"] = {"devices", "playback"}
@@ -180,6 +181,7 @@ def export(parts, work):
         # Keep the report that reads the caller's logs. The FPU report
         # and table verifier need the full branch's Docs/RS data and
         # screenshots, which are not part of either opt-in code patch.
+        paths.update(X87)
         paths.update(("Scripts/benchmark-core", "Scripts/benchmark-sound", "Scripts/test-core-vectors",
                       "Scripts/test-core-devices", *CONTRACTS,
                       "Scripts/export-core-patch",
@@ -246,7 +248,7 @@ def export(parts, work):
                 value = replace(value, row, row + b"Optional settings UI. ")
             stage(path, value)
     else:
-        names = set()
+        names = set(X87) if "x87" in parts else set()
         dependencies = parts | ({"jit"} if "floating" in parts else set())
         if "jit" in dependencies:
             dependencies.update({"host", "isa"})
@@ -294,6 +296,7 @@ def bundle(folder):
         "すべてを適用する場合は full.patch だけを使用します。\n"
         "複数の変更を選ぶ場合は Scripts/export-rs の --component を繰り返します。\n\n"
         "研究モジュールの一式      modules.patch\n  " + "  ".join(PARTS) + "\n"
+        "本流向けのx87丸めと試験   x87.patch\n"
         "本流向けの周辺機器と入力  devices.patch\n"
         "入力までの早送りと音声    playback.patch\n"
         "上の2種類をまとめて適用   desktop.patch\n"
