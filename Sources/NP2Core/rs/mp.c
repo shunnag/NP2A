@@ -580,24 +580,24 @@ static void extend_pair(int32_t ticks, unsigned periods)
     CPU_BASECLOCK = extra + ticks;
 }
 
-// Only the AP can reach this kernel copy after a proven idle BSP slice.
-// Revalidate the peer's live registers, mappings and reads, then cap by
-// the current event queue as earlier AP instructions may have changed it.
+// Either CPU can enter the kernel copy after earlier instructions.
+// Revalidate the idle peer and the current event queue. The live first
+// budget is QUANTUM on the BSP, one idle BSP period on the AP.
 // The bounded copy has no I/O and only writes VRAM, disjoint from the
 // ordinary RAM allowed in the idle proof. Charge time only after success.
 uint32_t rs_mp_pixel_copy(uint32_t from, uint32_t to, uint32_t last, uint32_t cost,
                           uint32_t taken, uint32_t *value)
 {
-    if (rs_mp_id != 1 || !pair.bsp_period || pair.extra_bsp ||
-        CPU_REMCLOCK > pair.initial || rs_runtime.mode != RS_AUTO ||
+    if (pair.extra_bsp || CPU_REMCLOCK > pair.initial || rs_runtime.mode != RS_AUTO ||
         bus.cpu[1].state != RS_ONLINE || CPU_STAT_CPL || CPU_STAT_USER_MODE ||
         !g_nevent.readyevents) return 0;
     unsigned room;
     int32_t ticks = pair_window(&room, true);
     if (!ticks || (unsigned)ticks < cost) return 0;
     int32_t next = g_nevent.item[g_nevent.level[0]].clock;
-    if (next <= ticks) return 0;
-    if ((unsigned)(next - ticks) < room) room = (unsigned)(next - ticks);
+    if (next <= CPU_BASECLOCK) return 0;
+    unsigned remaining = (unsigned)(next - CPU_BASECLOCK);
+    if (remaining < room) room = remaining;
     RSIdleSpan span = rs_idle_span(CPU_REMCLOCK, ticks, room, cost, taken, last);
     if (!span.runs || !cpu_rs_pixels(from, to, span.runs * 4, value)) return 0;
     extend_pair(ticks, span.periods);

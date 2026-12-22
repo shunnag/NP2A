@@ -55,7 +55,7 @@ static bool pixel_loop(const RSBlock *b, uint32_t pc)
     if (n > count) n = count;
     if (!n) return false;
     if (limit >= count) limit = count - 1;
-    uint32_t combined = rs_mp_count == 2 && rs_mp_id == 1 && limit > n ?
+    uint32_t combined = rs_mp_count == 2 && limit > n ?
         rs_mp_pixel_copy(from, to, limit, cost, taken, &last) : 0;
     if (combined) n = combined;
     else if (!cpu_rs_pixels(from, to, n * 4, &last)) return false;

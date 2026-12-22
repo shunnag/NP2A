@@ -26,7 +26,7 @@
 
 [0118](../../Patches/NP2kai/0118-perf-cirrus-packed.patch) はCirrusの通常の画素に収まる16・32ビット書き込みをまとめて処理します。RSのCPUには依存しません。NP21/Wで使う場合は[別の差分と境界試験](../../Patches/NP21W/README.md#cirrusの画素書き込みの判定をまとめる)があります。
 
-0119と、待機中の主CPUを確認しながら第2 CPUの転送ループをまとめる処理は、RSのメモリ管理と実行順に依存します。これらは`core`・`settings`・`full`に含め、`devices`と`desktop`には含めません。[画素と実行順を照合した結果](windows2000-performance.md#xe10の画素転送と2-cpu)には、0118からの改善も含まれます。
+0119と、片方のCPUが待機中に他方の転送ループをまとめる処理は、RSのメモリ管理と実行順に依存します。これらは`core`・`settings`・`full`に含め、`devices`と`desktop`には含めません。[画素と実行順を照合した結果](windows2000-performance.md#xe10の画素転送と2-cpu)には、0118からの改善も含まれます。
 
 `playback` は[早送りと音声](windows2000-performance.md#早送りと音声)から、本流で使える範囲を抜き出します。RS固有のWindows再生試験を除外し、従来のマウスでも入力で速度を戻せるようにします。`desktop.patch` だけを作るときは `Scripts/export-rs --component devices --component playback --output desktop.patch` を実行します。`devices.patch` を先に当てる必要はありません。
 

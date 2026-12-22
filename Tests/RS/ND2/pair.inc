@@ -258,6 +258,122 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram)
     PAIR_CHECK(joined > 175 && mid > 60 && timed_out);
     printf("Xe10: 256 scheduler comparisons (%u extended, %u mid-slice, %u at expiry), stale-proof guards OK\n",
            joined, mid, timed_out);
+
+    // Reverse the roles. The BSP starts with a full quantum and can
+    // already owe most of it because the idle AP shortened the last
+    // slice. Learn the AP's proof from its own translations and run.
+    bus = initial;
+    elapsed = slot[0].last_tick = slot[1].last_tick = 0;
+    slot[1].state = idle;
+    slot[1].ahead = 0;
+    restore(1);
+    CPU_BASECLOCK = CPU_REMCLOCK = QUANTUM;
+    memset(checks, 0, sizeof(checks));
+    PAIR_CHECK(!idle_period(&CPU_STATSAVE, 1, 0, QUANTUM, true));
+    PAIR_CHECK(checks[1].pending == ticks);
+    ia32();
+    retire_idle(1, CPU_BASECLOCK - CPU_REMCLOCK);
+    PAIR_CHECK(idle_period(&slot[1].state, 1, 0, QUANTUM, false) == ticks);
+    rs_mp_id = 0;
+    rs_mp_tlb_select();
+    CPU_STATSAVE = copy;
+    CPU_BASECLOCK = CPU_REMCLOCK = QUANTUM;
+    g_nevent.item[0].clock = 8192;
+    rs_mp_limit();
+    PAIR_CHECK(!pair.bsp_period && !grouped);
+    // Use a long first slice to catch subtracting the idle period
+    // instead of the BSP's full quantum from the live event budget.
+    pixels = rs_pixel_fixture(0);
+    PAIR_CHECK(pixels);
+    memcpy(before, pixels, sizeof(before));
+    uint64_t first = rs_mp_slices;
+#define DENY_BSP(key, replacement) do { \
+        __typeof__(key) old = (key); (key) = (replacement); \
+        PAIR_CHECK(!rs_mp_pixel_copy(CPU_ESI, CPU_EDI, 160, 21, 7, &value)); \
+        (key) = old; \
+        PAIR_CHECK(CPU_BASECLOCK == QUANTUM && CPU_REMCLOCK == QUANTUM && !grouped); \
+        PAIR_CHECK(!rs_pixel_changed() && rs_mp_slices == first && value == 0x76543210); \
+        PAIR_CHECK(!memcmp(before, pixels, sizeof(before))); \
+    } while (0)
+    DENY_BSP(g_nevent.item[0].clock, QUANTUM + ticks - 1);
+    DENY_BSP(g_nevent.item[0].clock, QUANTUM);
+    DENY_BSP(bus.cpu[0].current, QUANTUM + ticks - 1);
+    DENY_BSP(bus.cpu[1].current, QUANTUM);
+    DENY_BSP(bus.cpu[1].nmi, 1);
+    DENY_BSP(bus.cpu[1].state, RS_STARTING);
+    DENY_BSP(slot[1].ahead, 1);
+    DENY_BSP(slot[1].state.cpu_regs.eip.d, 0);
+    DENY_BSP(checks[1].pending, 1);
+    DENY_BSP(pair.bsp_period, ticks);
+    DENY_BSP(mem[0x62000 + 512], 0xf4);
+    DENY_BSP(mem[0x63010], mem[0x63010] ^ 1);
+    DENY_BSP(CPU_EDI, ram);
+#undef DENY_BSP
+
+    joined = mid = timed_out = 0;
+    for (unsigned k = 0; k < 256; ++k) {
+        const int32_t budget = 2048 + (k * 71) % 16000;
+        const int32_t event = QUANTUM + (k * 67) % 6200;
+        const int32_t timer = k % 16 ? QUANTUM + (k * 163) % 6800 : ticks;
+        const int32_t debt = k & 1 ? QUANTUM - ticks + k % (ticks - 20) :
+            (k * 41) % (QUANTUM - 20);
+        const bool leading = (k & 2) != 0;
+        I386STAT fast;
+        uint8_t reference[4096];
+        RSFabric timed;
+        int32_t total = 0, ahead = 0;
+        uint64_t windows = 0;
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            CPU_STATSAVE = copy;
+            if (leading) CPU_EIP = ip + 96;
+            CPU_ECX = 160 + (k & 63);
+            slot[0].last_tick = slot[1].last_tick = elapsed = 0;
+            slot[1].state = idle;
+            slot[1].ahead = 0;
+            bus = initial;
+            bus.cpu[(k >> 2) & 1].current = timer;
+            bus.cpu[(k >> 2) & 1].lvt[0] = 0x51;
+            uint64_t prior = rs_mp_slices;
+            memset(pixels, 0x3c, 4096);
+            int32_t owed = debt;
+            do {
+                CPU_BASECLOCK = budget - (int32_t)elapsed;
+                CPU_REMCLOCK = CPU_BASECLOCK - owed;
+                g_nevent.item[0].clock = event - (int32_t)elapsed;
+                rs_mp_limit();
+                PAIR_CHECK(CPU_BASECLOCK == QUANTUM && !pair.bsp_period && CPU_REMCLOCK > 0);
+                if (pass) pair.limit = 0;
+                ia32();
+                rs_mp_advance();
+                PAIR_CHECK(!rs_mp_id && CPU_REMCLOCK <= 0 && !slot[1].ahead);
+                owed = -CPU_REMCLOCK;
+                PAIR_CHECK(!memcmp(&slot[1].state, &idle, sizeof(idle)));
+                PAIR_CHECK(elapsed <= (unsigned)budget && elapsed <= (unsigned)timer && elapsed <= (unsigned)event);
+            } while (pass && elapsed < (unsigned)total);
+            if (!pass) {
+                total = (int32_t)elapsed;
+                if (total > ticks) { ++joined; if (leading) ++mid; }
+                if (total == timer) {
+                    PAIR_CHECK(rs_lapic_pending(&bus.cpu[(k >> 2) & 1], true));
+                    ++timed_out;
+                }
+                windows = rs_mp_slices - prior;
+                PAIR_CHECK(total == (int32_t)windows * ticks);
+                fast = CPU_STATSAVE;
+                timed = bus;
+                ahead = owed;
+                memcpy(reference, pixels, sizeof(reference));
+            } else {
+                PAIR_CHECK((unsigned)total == elapsed && rs_mp_slices - prior == windows);
+                PAIR_CHECK(ahead == owed && !memcmp(&timed, &bus, sizeof(timed)));
+                PAIR_CHECK(!memcmp(&fast, &CPU_STATSAVE, offsetof(I386STAT, cpu_type)));
+                PAIR_CHECK(!memcmp(reference, pixels, sizeof(reference)));
+            }
+        }
+    }
+    PAIR_CHECK(joined > 170 && mid > 65 && timed_out);
+    printf("Xe10: 256 BSP comparisons (%u extended, %u mid-slice, %u at expiry), AP proof and debt OK\n",
+           joined, mid, timed_out);
     rs_mp_id = 0;
     rs_mp_count = previous_count;
     rs_apic_active = previous_apic;
