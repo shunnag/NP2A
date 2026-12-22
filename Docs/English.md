@@ -8,6 +8,17 @@ This branch builds on [NP2A 0.86.104.260905.15](https://github.com/shunnag/NP2A/
 
 ## Windows on the PC-9821
 
+To boot a powered-off copy of a PC-9800 MPS installation without changing your regular settings, use an absolute path. Windows writes directly to this file.
+
+```sh
+app="/Applications/NP2A-RS.app"
+disk="$HOME/Windows 2000.hdi"
+open -n -a "$app" "$disk" --args --windows-2000 "$disk" --fast-start
+"$app/Contents/MacOS/NP2A-RS" --help
+```
+
+This selects two CPUs, no PCI, Xe10 and PC-9801-86. Match the original installation with `--pci`, `--display xe10|npdisp|off` and `--audio 86|wss|sb16|off`. Use `--no-seamless` without the NT mouse driver. When invoking the binary directly, select the same file if macOS asks. Add `--check` to test the HDI header, size, permissions and advisory lock without booting. It never prompts and may return 77 until access is granted. Do not use the same disk in another session.
+
 Use **Machine → Speed → Fast forward until a key or click** for a silent boot. The first guest key or click returns to normal speed. To see both CPU graphs, open **Machine → Send Key → CTRL+SHIFT+ESC** and select **Performance** in Task Manager.
 
 In **Settings → Machine**, preview the two-CPU Windows 2000 configuration. Start with a copy of the guest disk and keep the PCI configuration used at installation. The [desktop guide](RS/windows2000-desktop.md) covers optional [NP21/W drivers](https://simk98.github.io/np21w/download.html), the seamless mouse, accelerated graphics, sound, data disks, text transfer and a read-only Mac folder. See the [measurements and limitations](RS/windows2000-performance.md). Both guides are in Japanese.
