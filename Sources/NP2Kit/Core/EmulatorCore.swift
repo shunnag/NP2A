@@ -878,6 +878,14 @@ public final class EmulatorCore {
     /// Sample rate of the audio produced by the core.
     public var audioSampleRate: Int { Int(api.pointee.audio_sample_rate()) }
 
+    /// Stereo frames omitted from the playback queue as of the last speed
+    /// transition. Read on the core thread after returning to normal speed.
+    public private(set) var fastForwardedAudioFrames: UInt64 = 0
+
+    func setAudioFastForward(_ enabled: Bool) {
+        fastForwardedAudioFrames = api.pointee.audio_fast_forward(enabled)
+    }
+
     /// Fills buffer (interleaved signed 16-bit stereo, 2 * frames values)
     /// from the active core's audio queue, padding with silence (all of it
     /// when no core exists). Returns the number of frames that came from the
@@ -911,6 +919,12 @@ public final class EmulatorCore {
         KeyboardLocks(rawValue: NP2AActiveCoreGet()?.pointee.keyboard_locks() ?? 0)
     }
     public static func mouseMove(dx: Int32, dy: Int32) { NP2AActiveCoreGet()?.pointee.mouse_move(dx, dy) }
+    static func mousePosition(_ point: (x: UInt16, y: UInt16)?) {
+        NP2AActiveCoreGet()?.pointee.mouse_position(point != nil, point?.x ?? 0, point?.y ?? 0)
+    }
+    static var mousePositionUsed: Bool {
+        NP2AActiveCoreGet()?.pointee.mouse_position_used() ?? false
+    }
     public static func mouseButtons(left: Bool, right: Bool) {
         NP2AActiveCoreGet()?.pointee.mouse_buttons(left, right)
     }

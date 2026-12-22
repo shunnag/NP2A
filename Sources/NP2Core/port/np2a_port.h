@@ -97,6 +97,8 @@ size_t np2a_sound_capacity(void);
  * them at its next pull, so the audio thread never sees a partial flush.
  */
 void np2a_sound_discard(void);
+uint64_t np2a_sound_fast_forward(bool enabled);
+uint32_t np2a_sound_output_epoch(void) NP2A_NONBLOCKING;
 
 /* ---- np2a_sysmng.c ---- */
 

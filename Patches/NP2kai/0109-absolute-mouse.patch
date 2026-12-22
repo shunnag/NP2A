@@ -1,0 +1,31 @@
+Subject: np2sysp: let non-Windows ports provide getmpos
+Upstream-Status: candidate
+
+What: Accept SUPPORT_MOUSE_ABSOLUTE when the frontend implements both
+normalized and pixel position queries. Keep the protocol including the
+empty reply for unavailable positions and the Windows path unchanged.
+
+Why: Guests with the NP21/W seamless mouse driver ask the system port
+for the absolute position when receiving a mouse packet. Non-Windows
+hosts can implement the same two calls without Windows UI dependencies.
+
+--- a/io/np2sysp.c
++++ b/io/np2sysp.c
+@@ -752,7 +752,7 @@
+   UINT8 mode = (np2sysp.outval >> 24) & 0xff;
+ 
+   if (mode == 0 || mode == 1 || mode == 2 || mode == 3) {
+-#if defined(NP2_WIN)
++#if defined(NP2_WIN) || defined(SUPPORT_MOUSE_ABSOLUTE)
+     if (mousemng_getabspos(&mouseX, &mouseY))
+ #else
+     if (0)
+@@ -806,7 +806,7 @@
+ 	}
+ 	else if (mode == 6)
+ 	{
+-#if defined(NP2_WIN)
++#if defined(NP2_WIN) || defined(SUPPORT_MOUSE_ABSOLUTE)
+ 		if (mousemng_getabspospixel(&mouseX, &mouseY))
+ 		{
+ 			if (mouseX < 0) mouseX = 0;

@@ -110,6 +110,7 @@ struct AppCommands: Commands {
             Divider()
             Picker("Speed", selection: Binding(get: { model.speedMode }, set: { model.speedMode = $0 })) {
                 Text("Normal").tag(SpeedMode.normal)
+                Text("Fast forward until a key or click").tag(SpeedMode.untilInput)
                 Text("No Wait").tag(SpeedMode.noWait)
             }
             Divider()
@@ -217,6 +218,8 @@ struct AppCommands: Commands {
     /// What a Send Key item does where its name does not say it all.
     private func sendKeyHelp(_ key: SendableKey) -> Text {
         switch key.name {
+        case "CTRL+SHIFT+ESC":
+            Text("Open Task Manager in Windows 2000. The Performance tab shows the CPU history.")
         case "CTRL+GRPH+DEL":
             Text("Presses CTRL, GRPH and DEL together, as the Windows version’s Send Ctrl+Alt+Del does. Whether the machine restarts is up to the software it runs; NP2A’s built-in BIOS does not restart on these keys.",
                  comment: "Tooltip of Machine > Send Key > CTRL+GRPH+DEL (PC-98 key legends stay untranslated)")

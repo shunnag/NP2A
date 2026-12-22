@@ -55,6 +55,10 @@
 #include "compiler_base.h"
 #undef __LIBRETRO__
 
+#if defined(SUPPORT_CL_GD5430)
+#include "cirrus_scanout.h"
+#endif
+
 #if !defined(SUPPORT_SOUND_SB16)
 /* Builds without the Sound Blaster 16 emulation (NP2A_SB16=0). */
 #include "np2a_nosb16.h"

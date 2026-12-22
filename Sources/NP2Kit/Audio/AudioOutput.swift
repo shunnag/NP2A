@@ -100,6 +100,12 @@ public final class AudioOutput {
         }
     }
 
+    // Transient playback state. Never copy it into the user's options,
+    // even if the audio device or the core sample rate changes.
+    var fastForwarding = false {
+        didSet { applyVolume() }
+    }
+
     /// Output latency reported by the device, in seconds (0 when stopped).
     public var deviceLatency: Double {
         guard isRunning else { return 0 }
@@ -171,7 +177,7 @@ public final class AudioOutput {
 
     private func applyVolume() {
         guard sourceNode != nil else { return }
-        engine.mainMixerNode.outputVolume = options.isMuted ? 0 : options.volume
+        engine.mainMixerNode.outputVolume = options.isMuted || fastForwarding ? 0 : options.volume
     }
 
     /// The output device or its format changed: the engine has stopped and

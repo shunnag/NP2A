@@ -139,11 +139,75 @@ struct KeyMappingTests {
     }
 
     #if os(macOS)
+    @Test func seamlessMouseFollowsTheMetalViewport() throws {
+        let bounds = CGRect(x: 20, y: 10, width: 800, height: 600)
+        let size = CGSize(width: 1600, height: 1200)
+        let viewport = ScreenGeometry.pixelFit(CGSize(width: 640, height: 400), in: size)
+        func position(_ x: CGFloat, _ y: CGFloat, flipped: Bool = false) -> (x: UInt16, y: UInt16)? {
+            ScreenGeometry.mousePosition(CGPoint(x: x, y: y), bounds: bounds, flipped: flipped,
+                                         drawable: size, viewport: viewport)
+        }
+        #expect(position(20, 561) == nil)
+        #expect(position(20, 60) == nil)
+        #expect(position(820, 250) == nil)
+        #expect(position(20, 560)?.y == 0)
+        #expect(position(20, 60, flipped: true)?.y == 0)
+        let centre = try #require(position(420, 310))
+        #expect(centre.x == 32768 && centre.y == 32768)
+        let last = try #require(position(819.999, 60.001))
+        #expect(last.x == 65535 && last.y == 65535)
+        #expect(position(.nan, 200) == nil)
+        #expect(ScreenGeometry.mousePosition(.zero, bounds: bounds, flipped: true,
+                                             drawable: size, viewport: .zero) == nil)
+    }
+
+    @MainActor
+    @Test func seamlessMouseReleasesBothButtonsOnExitCaptureAndFocusLoss() {
+        let input = InputController()
+        input.captureHandler = { _ in true }
+        input.pointAtGuest((1, 5))
+        #expect(!input.pointingAtGuest)
+        input.seamlessMouse = true
+        var restored = 0
+        input.restorePointer = { restored += 1 }
+        func drag() {
+            input.pointAtGuest((65535, 0))
+            input.setMouseButtons(left: true, right: true)
+            #expect(input.pointingAtGuest && input.leftButton && input.rightButton)
+        }
+        func released() {
+            #expect(!input.pointingAtGuest && !input.leftButton && !input.rightButton)
+        }
+        drag()
+        input.leaveGuestImage()
+        released()
+        drag()
+        input.focusLost()
+        released()
+        drag()
+        input.clickToCapture = true
+        released()
+        #expect(!input.usesSeamlessMouse)
+        input.clickToCapture = false
+        drag()
+        input.setMouseCaptured(true)
+        released()
+        #expect(input.isMouseCaptured && !input.usesSeamlessMouse)
+        input.setMouseCaptured(false)
+        drag()
+        input.seamlessMouse = false
+        released()
+        #expect(restored == 5)
+    }
+
     /// Use the real screen event path, replacing only the platform call
     /// that would hide and lock the Mac's pointer.
     @MainActor
     @Test func screenClickRespectsCapturePreference() throws {
         let input = InputController()
+        let playback = EmulatorSession()
+        input.interactionHandler = { playback.resumeOnInput() }
+        playback.speedMode = .untilInput
         let view = EmulatorMTKView(frame: .zero, device: nil)
         view.input = input
         var captures: [Bool] = []
@@ -152,7 +216,10 @@ struct KeyMappingTests {
                                                   timestamp: 0, windowNumber: 0, context: nil,
                                                   eventNumber: 1, clickCount: 1, pressure: 1))
         input.clickToCapture = false
+        view.mouseMoved(with: click)
+        #expect(playback.speedMode == .untilInput)
         view.mouseDown(with: click)
+        #expect(playback.speedMode == .normal)
         #expect(captures.isEmpty && !input.isMouseCaptured && !input.leftButton)
         input.toggleMouseCapture()
         #expect(input.isMouseCaptured)
@@ -160,7 +227,9 @@ struct KeyMappingTests {
         #expect(captures == [true, false])
 
         input.clickToCapture = true
+        playback.speedMode = .untilInput
         view.mouseDown(with: click)
+        #expect(playback.speedMode == .normal)
         #expect(input.isMouseCaptured && !input.leftButton)
         input.focusLost()
         #expect(!input.isMouseCaptured && captures == [true, false, true, false])

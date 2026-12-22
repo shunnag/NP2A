@@ -1232,7 +1232,13 @@ enum SelfTest {
         // The toolbar also works when Settings > Input was never opened.
         let captureOnClick = Bindable(model).clickToCapture
         if !captureOnClick.wrappedValue || !model.input.clickToCapture { fail("click to capture is not on by default") }
+        if model.seamlessMouse || model.input.usesSeamlessMouse { fail("seamless mouse must be opt-in") }
+        model.seamlessMouse = true
+        if !model.input.usesSeamlessMouse || captureOnClick.wrappedValue { fail("seamless mouse did not take over") }
+        captureOnClick.wrappedValue = true
+        if model.input.usesSeamlessMouse { fail("click capture should suspend seamless mouse") }
         captureOnClick.wrappedValue = false
+        if !model.input.usesSeamlessMouse { fail("toolbar lost seamless mouse") }
         if model.preferences.clickToCapture || model.input.clickToCapture {
             fail("turning off click to capture did not reach both the preference and the screen")
         }
@@ -1305,6 +1311,8 @@ enum SelfTest {
             fail("PC-9801 did not keep shared output and load its own mixer")
         }
         if captureOnClick.wrappedValue || model.input.clickToCapture { fail("the mode switch lost the click preference") }
+        if !model.input.usesSeamlessMouse { fail("the mode switch lost seamless mouse") }
+        model.seamlessMouse = false
         captureOnClick.wrappedValue = true
         if !model.preferences.clickToCapture || !model.input.clickToCapture || model.input.isMouseCaptured {
             fail("turning on click to capture should wait for the next click")
@@ -2298,7 +2306,7 @@ enum SelfTest {
         // Machine > Send Key: the items whose names do not say it all have
         // their help as a tooltip and as accessibility help (VoiceOver).
         var sendKeyHelp: [String: Any] = [:]
-        for title in ["CTRL+GRPH+DEL", "_"] {
+        for title in ["CTRL+GRPH+DEL", "CTRL+SHIFT+ESC", "_"] {
             guard let item = items.first(where: { $0.title == title }) else {
                 failures.append("menus: no Send Key > \(title) item")
                 continue
@@ -3246,6 +3254,7 @@ enum SelfTest {
         case .conversionKeys: p.conversionKeys = d.conversionKeys == .none ? .commandKeys : .none
         case .mouseSpeed: p.mouseSpeed = d.mouseSpeed == 2 ? 3 : 2
         case .clickToCapture: p.clickToCapture = !d.clickToCapture
+        case .seamlessMouse: p.seamlessMouse = !d.seamlessMouse
         case .gamepadMode: p.gamepadMode = d.gamepadMode == .keys ? .off : .keys
         case .remountFloppies: p.remountFloppies = !d.remountFloppies
         case .showsStatusBar: p.showsStatusBar = !d.showsStatusBar

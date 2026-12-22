@@ -105,6 +105,7 @@ struct MouseStatus: Equatable {
     var isCaptured: Bool
     /// A click on the screen captures the mouse.
     var clickToCapture: Bool
+    var seamless = false
 }
 
 /// The status bar of the main window: reads the model and hands the
@@ -129,7 +130,8 @@ struct StatusBarView: View {
                                isUnavailable: session.audio == nil && session.audioError != nil),
             midi: MIDIBarStatus(model.midiDisplay, hasMIDI: model.hasMIDI),
             isRunning: model.isRunning,
-            mouse: MouseStatus(isCaptured: model.input.isMouseCaptured, clickToCapture: model.preferences.clickToCapture),
+            mouse: MouseStatus(isCaptured: model.input.isMouseCaptured, clickToCapture: model.preferences.clickToCapture,
+                               seamless: model.input.usesSeamlessMouse),
             sampler: sampler,
             machineType: model.machineType.displayName)
         .task {
@@ -787,6 +789,7 @@ struct MouseItem: View {
 
     private var help: Text {
         if status.isCaptured { return Text("Mouse captured. Press ⇧⌘M to release.") }
+        if status.seamless { return Text("Seamless mouse via the NP21/W driver. Press ⇧⌘M for relative movement.") }
         return status.clickToCapture
             ? Text("Click the screen or press ⇧⌘M to capture the mouse.")
             : Text("Press ⇧⌘M to capture the mouse.")

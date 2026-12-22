@@ -150,7 +150,7 @@ IDM_MOUSE30X	IDR_MAIN: Device > Mouse > x3.0	present:Settings > Input > Mouse > 
 IDM_MOUSED2X	IDR_MAIN: Device > Mouse > x1/2	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
 IDM_MOUSED3X	IDR_MAIN: Device > Mouse > x1/3	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
 IDM_MOUSED4X	IDR_MAIN: Device > Mouse > x1/4	present:Settings > Input > Mouse > Speed	MOUSEMUL, MOUSEDIV (a slider from x0.25 to x4)
-IDM_MOUSENC	IDR_MAIN: Device > Mouse > Non-capture Control	missing	needs absolute pointer tracking (settings-map: gated:mouse-without-capture)
+IDM_MOUSENC	IDR_MAIN: Device > Mouse > Non-capture Control	present:Settings > Input > Mouse > Seamless mouse when capture is off	MOUSE_NC, requires an NP21/W guest driver
 IDM_MOUSERAW	IDR_MAIN: Device > Mouse > Raw Input Mode	not-applicable:macOS delivers raw mouse deltas	settings-map: RAWMOUSE
 IDM_MOUSEWHEEL2MSPDCTL	IDR_MAIN: Device > Mouse > Mouse Wheel Action (+Ctrl or Shift) > Change Mouse Speed	present:Settings > Input > Scroll wheel with Control or Shift	WHEELAC2
 IDM_MOUSEWHEEL2NONE	IDR_MAIN: Device > Mouse > Mouse Wheel Action (+Ctrl or Shift) > None	present:Settings > Input > Scroll wheel with Control or Shift	WHEELAC2

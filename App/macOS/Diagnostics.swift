@@ -112,7 +112,8 @@ enum Diagnostics {
         let p = model.preferences
         add("Display", "filter \(p.filter), aspect \(p.aspect), integer scaling in full screen \(p.integerScalingInFullScreen)")
         add("Keyboard", "\(p.keyboardLayout) (effective \(p.effectiveLayout)), conversion keys \(p.conversionKeys)")
-        add("Mouse", String(format: "speed %.2f, click to capture %@", p.mouseSpeed, p.clickToCapture ? "on" : "off"))
+        add("Mouse", String(format: "speed %.2f, click to capture %@, seamless when uncaptured %@",
+                            p.mouseSpeed, p.clickToCapture ? "on" : "off", p.seamlessMouse ? "on" : "off"))
         add("Gamepad", "\(p.gamepadMode)")
         add("Behaviour", "pause when inactive \(p.pauseWhenInactive), when minimised \(p.pauseWhenMinimized), remount floppies \(p.remountFloppies)")
 

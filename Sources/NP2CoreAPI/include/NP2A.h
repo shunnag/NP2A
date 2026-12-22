@@ -1079,6 +1079,24 @@ NP2A_API np2a_result np2a_initialize_with_soundfont(const np2a_config *config, c
     without MIDI output. Static storage, any thread. */
 NP2A_API const char *np2a_neirokit_version(void);
 
+/**
+ * [any thread] Optional NP21/W seamless mouse. Coordinates span 0...65535
+ * from the top left of the guest image. Set available to false on capture,
+ * leaving the image, or losing focus. Off by default.
+ */
+NP2A_API void np2a_mouse_position(bool available, uint16_t x, uint16_t y);
+/** [any thread] The guest has read an available position since entry. */
+NP2A_API bool np2a_mouse_position_used(void);
+
+/**
+ * [core thread] During silent fast forward, continue running the chips and
+ * MIDI mixer, but keep their output out of the playback queue. Returns the
+ * cumulative number of stereo frames skipped since initialization.
+ */
+NP2A_API uint64_t np2a_audio_fast_forward(bool enabled);
+/** [audio thread] Changes at each transition, odd while silently advancing. */
+NP2A_API uint32_t np2a_audio_output_epoch(void) NP2A_NONBLOCKING;
+
 #ifdef __cplusplus
 }
 #endif

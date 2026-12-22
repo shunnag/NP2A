@@ -1,0 +1,19 @@
+Subject: bios: initialize the device pointer for the IDE initialization command
+Upstream-Status: backport (Neko Project 21/W rev108 beta 7)
+
+AH & 0x0f == 3 skips the per-drive lookup. Pass a defined null pointer
+to the initialization handler, which enumerates drives on its own.
+The other commands retain the existing drive, media and readiness checks.
+This avoids passing an indeterminate argument from the 8300h BIOS path.
+
+--- a/bios/sxsibios.c
++++ b/bios/sxsibios.c
+@@ -456,7 +456,7 @@
+ REG8 sasibios_operate(void) {
+ 
+   UINT type;
+-  SXSIDEV sxsi;
++  SXSIDEV sxsi = NULL;
+ 
+   if (pccore.hddif & PCHDD_IDE) {
+     type = SXSIBIOS_IDE;

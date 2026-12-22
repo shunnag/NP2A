@@ -209,6 +209,56 @@ extension BootTests {
             await session.stop()
         }
 
+        @Test func fastForwardReturnsBeforeFirstInput() async throws {
+            let session = EmulatorSession()
+            var presses: [SpeedMode] = []
+            let keyboard = KeyboardController(mapping: KeyMapping(layout: .jis)) { _, down in
+                if down { presses.append(session.speedMode) }
+            }
+            let input = InputController(keyboard: keyboard)
+            input.interactionHandler = { session.resumeOnInput() }
+            session.speedMode = .untilInput
+            input.focusLost()
+            #expect(!keyboard.keyDown(hidUsage: 0xff))
+            #expect(session.speedMode == .untilInput)
+            #expect(keyboard.keyDown(hidUsage: 0x04))
+            #expect(presses == [.normal])
+            session.speedMode = .untilInput
+            keyboard.keyDown(hidUsage: 0x04) // repeat
+            keyboard.keyUp(hidUsage: 0x04)
+            #expect(session.speedMode == .untilInput)
+            await keyboard.tap(0x1d, holdFor: .zero)
+            #expect(presses == [.normal, .normal])
+            session.speedMode = .noWait
+            keyboard.pressCode(0x1d)
+            keyboard.releaseCode(0x1d)
+            #expect(presses == [.normal, .normal, .noWait])
+            #expect(session.speedMode == .noWait)
+
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            session.speedMode = .untilInput
+            try await session.start(configuration: Self.configuration(base: base), kind: .pc9821,
+                                    audio: nil, paused: true)
+            session.resume()
+            #expect(await session.pause(atFrame: 120))
+            #expect(session.speedMode == .untilInput)
+            #expect(EmulatorCore.audioAvailable == 0)
+            session.resumeOnInput()
+            let skipped = try await session.perform { $0.fastForwardedAudioFrames }
+            #expect(skipped > UInt64(EmulatorCore.audioCapacity))
+            #expect(EmulatorCore.audioAvailable == 0)
+            session.resume()
+            #expect(await session.pause(atFrame: 126))
+            #expect(EmulatorCore.audioAvailable > 0)
+            #expect(EmulatorCore.audioAvailable < EmulatorCore.audioCapacity)
+            session.speedMode = .untilInput
+            _ = try await session.perform { $0.frameCount }
+            #expect(EmulatorCore.audioAvailable == 0)
+            await session.stop()
+            #expect(session.speedMode == .normal)
+        }
+
         @Test func runsInRealTimeAndFaster() async throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }

@@ -215,6 +215,15 @@ public final class MetalScreenRenderer: NSObject {
         var pad: Int32 = 0
     }
 
+    /// The same rectangle drives presentation and seamless mouse tracking.
+    func viewport(in targetSize: CGSize) -> CGRect {
+        guard let texture = currentTexture else { return .zero }
+        let content = ScreenGeometry.displaySize(width: texture.width, height: texture.height, aspect: aspect)
+        return integerScaling
+            ? ScreenGeometry.fit(content, in: targetSize, integerScale: true).integral
+            : ScreenGeometry.pixelFit(content, in: targetSize)
+    }
+
     /// Encodes the picture into a render pass whose target is targetSize
     /// pixels.
     private func encode(into pass: MTLRenderPassDescriptor, targetSize: CGSize, commandBuffer: any MTLCommandBuffer) {
@@ -224,10 +233,7 @@ public final class MetalScreenRenderer: NSObject {
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         defer { encoder.endEncoding() }
         guard let texture = currentTexture else { return }
-        let content = ScreenGeometry.displaySize(width: texture.width, height: texture.height, aspect: aspect)
-        let rect = integerScaling
-            ? ScreenGeometry.fit(content, in: targetSize, integerScale: true).integral
-            : ScreenGeometry.pixelFit(content, in: targetSize)
+        let rect = viewport(in: targetSize)
         guard rect.width >= 1, rect.height >= 1 else { return }
         encoder.setViewport(MTLViewport(originX: rect.minX, originY: rect.minY,
                                         width: rect.width, height: rect.height, znear: 0, zfar: 1))

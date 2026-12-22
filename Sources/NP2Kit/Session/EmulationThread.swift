@@ -6,6 +6,7 @@
 
 import Dispatch
 import Foundation
+import NP2AudioRender
 import Synchronization
 
 /// Speed modes of the emulation loop.
@@ -14,6 +15,9 @@ public enum SpeedMode: String, CaseIterable, Sendable, Codable {
     case normal
     /// As fast as the host allows ("no wait").
     case noWait
+    /// Unpaced and silent. The host calls resumeOnInput before sending
+    /// the first keystroke or click. The guest clock does not change.
+    case untilInput
 }
 
 /// Snapshot of the core's state sent from the emulation thread to the
@@ -233,11 +237,13 @@ final class EmulationThread: Sendable {
     private func loop(_ context: EmulationContext) {
         let core = context.core
         var pacer = FramePacer()
+        var trace = PacingTrace()
         var meter = SpeedMeter()
         var status = EmulationStatus()
         var lastDriveBits: UInt32 = .max
         var lastPublish: UInt64 = 0
         var wasPaused = false
+        var silent = false
 
         context.publishFrame()
         while true {
@@ -245,6 +251,12 @@ final class EmulationThread: Sendable {
                 let taken = m.commands
                 m.commands.removeAll(keepingCapacity: true)
                 return (taken, m.paused, m.stopRequested, m.speedMode, m.audioTarget)
+            }
+            // Switch at a frame boundary, before processing the key or
+            // button that ends fast forward (including while paused).
+            if silent != (mode == .untilInput) {
+                silent = mode == .untilInput
+                core.setAudioFastForward(silent)
             }
             for command in commands {
                 command.run(context)
@@ -288,6 +300,7 @@ final class EmulationThread: Sendable {
             let frameStart = Self.now()
             let before = core.emulatedTimeNanoseconds
             core.runFrame()
+            let coreDone = trace.enabled ? Self.now() : 0
             let duration = core.emulatedTimeNanoseconds &- before
 
             var sizeChanged = false
@@ -305,6 +318,10 @@ final class EmulationThread: Sendable {
 
             let finished = Self.now()
             if mode == .normal {
+                if trace.enabled {
+                    trace.record(frame: core.frameCount, deadline: pacer.deadline, start: frameStart,
+                                 coreDone: coreDone, end: finished, target: audioTarget)
+                }
                 pacer.frameCompleted(frameStart: frameStart, now: finished, frameDuration: duration,
                                      audioFill: audioTarget > 0 ? EmulatorCore.audioAvailable : nil,
                                      audioTarget: audioTarget)
@@ -319,6 +336,8 @@ final class EmulationThread: Sendable {
                 onEvent(self, .status(status))
             }
         }
+        if silent { core.setAudioFastForward(false) }
+        trace.finish()
         // Commands that arrived with the stop request never run.
         let leftovers = mailbox.withLock { m in
             let taken = m.commands
@@ -382,6 +401,45 @@ final class EmulationThread: Sendable {
         onEvent(self, .stopped)
         for waiter in waiters {
             waiter.resume()
+        }
+    }
+}
+
+/// Optional diagnosis for the signed app. No printing during playback, guest
+/// addresses or image data. Retain only the worst time in each phase and a
+/// bounded sample of callbacks where the audio queue actually ran dry.
+private struct PacingTrace {
+    let enabled = ProcessInfo.processInfo.environment["NP2A_TRACE_PACING"] == "1"
+    private struct Sample {
+        let frame: UInt64
+        let late, run, publish: UInt64
+        let queued, target: Int
+        let underruns: UInt64
+    }
+    private var worstLate: Sample?
+    private var worstRun: Sample?
+    private var worstPublish: Sample?
+    private var audio: [Sample] = []
+    private var lastUnderruns: UInt64 = 0
+
+    mutating func record(frame: UInt64, deadline: UInt64?, start: UInt64,
+                         coreDone: UInt64, end: UInt64, target: Int) {
+        let sample = Sample(frame: frame, late: start - min(start, deadline ?? start),
+                            run: coreDone - start, publish: end - coreDone,
+                            queued: EmulatorCore.audioAvailable, target: target,
+                            underruns: NP2AAudioRenderGetStats().underruns)
+        if worstLate == nil || sample.late > (worstLate?.late ?? 0) { worstLate = sample }
+        if sample.run > (worstRun?.run ?? 0) { worstRun = sample }
+        if sample.publish > (worstPublish?.publish ?? 0) { worstPublish = sample }
+        if sample.underruns > lastUnderruns && audio.count < 12 { audio.append(sample) }
+        lastUnderruns = sample.underruns
+    }
+
+    func finish() {
+        guard enabled else { return }
+        for sample in [worstLate, worstRun, worstPublish].compactMap({ $0 }) + audio {
+            print("NP2A_PACING", sample.frame, sample.late, sample.run, sample.publish,
+                  sample.queued, sample.target, sample.underruns)
         }
     }
 }

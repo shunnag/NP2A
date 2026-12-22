@@ -41,6 +41,10 @@ static _Atomic size_t s_read;	/* frames read since init (consumer) */
    capacity; the producer only ever moves it to its own s_write, so it stays
    within reach of s_read until the consumer passes it. */
 static _Atomic size_t s_discard;
+/* One writer (core), one observer (render callback). An epoch also covers
+   both transitions happening between two consecutive audio callbacks. */
+static _Atomic uint32_t s_output_epoch;
+static uint64_t s_skipped;
 static _Atomic UINT32 s_rate;
 
 static UINT s_chunk;
@@ -194,6 +198,8 @@ void np2a_sound_init(void)
 	atomic_store_explicit(&s_write, 0, memory_order_relaxed);
 	atomic_store_explicit(&s_read, 0, memory_order_relaxed);
 	atomic_store_explicit(&s_discard, 0, memory_order_relaxed);
+	atomic_store_explicit(&s_output_epoch, 0, memory_order_relaxed);
+	s_skipped = 0;
 	s_owed = 0;
 	s_owed_rem = 0;
 	s_reverse = FALSE;
@@ -202,6 +208,23 @@ void np2a_sound_init(void)
 void np2a_sound_term(void)
 {
 	atomic_store_explicit(&s_rate, 0, memory_order_release);
+}
+
+uint64_t np2a_sound_fast_forward(bool enabled)
+{
+	uint32_t epoch = atomic_load_explicit(&s_output_epoch, memory_order_relaxed);
+	if (((epoch & 1u) != 0) != enabled) {
+		atomic_store_explicit(&s_output_epoch, epoch + 1u, memory_order_release);
+		if (enabled) {
+			np2a_sound_discard();
+		}
+	}
+	return s_skipped;
+}
+
+uint32_t np2a_sound_output_epoch(void)
+{
+	return atomic_load_explicit(&s_output_epoch, memory_order_acquire);
 }
 
 void np2a_sound_drain(UINT32 clocks)
@@ -224,7 +247,11 @@ void np2a_sound_drain(UINT32 clocks)
 		if (pcm == NULL) {
 			break;
 		}
-		push(pcm, s_chunk);
+		if (atomic_load_explicit(&s_output_epoch, memory_order_relaxed) & 1u) {
+			s_skipped += s_chunk;
+		} else {
+			push(pcm, s_chunk);
+		}
 		sound_pcmunlock(pcm);
 		s_owed -= s_chunk;
 		if (s_drained <= UINT32_MAX - s_chunk) {

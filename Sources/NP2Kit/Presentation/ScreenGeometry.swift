@@ -28,6 +28,22 @@ public enum AspectMode: String, CaseIterable, Sendable, Codable {
 
 /// Pure geometry used by the renderer, the window and the tests.
 public enum ScreenGeometry {
+    /// Project AppKit points through the same physical-pixel viewport as
+    /// Metal. The NP21/W protocol starts at the upper left, even for an
+    /// unflipped NSView. Exclude both letterbox bars and the far edges.
+    static func mousePosition(_ point: CGPoint, bounds: CGRect, flipped: Bool,
+                              drawable: CGSize, viewport: CGRect) -> (x: UInt16, y: UInt16)? {
+        guard bounds.width > 0, bounds.height > 0, drawable.width > 0, drawable.height > 0,
+              viewport.width >= 1, viewport.height >= 1 else { return nil }
+        let x = (point.x - bounds.minX) / bounds.width
+        let y = (flipped ? point.y - bounds.minY : bounds.maxY - point.y) / bounds.height
+        guard x >= 0, x < 1, y >= 0, y < 1 else { return nil }
+        let u = (x * drawable.width - viewport.minX) / viewport.width
+        let v = (y * drawable.height - viewport.minY) / viewport.height
+        guard u >= 0, u < 1, v >= 0, v < 1 else { return nil }
+        return (UInt16(u * 65536), UInt16(v * 65536))
+    }
+
     /// Size of the picture at scale 1, in points, for a frame of the given
     /// pixel size.
     public static func displaySize(width: Int, height: Int, aspect: AspectMode) -> CGSize {

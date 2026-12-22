@@ -33,7 +33,14 @@ public final class InputController {
     /// Mouse movement multiplier while captured.
     public var mouseSpeed: Double = 1.0
     /// A click on the screen captures the mouse.
-    public var clickToCapture = false
+    public var clickToCapture = false {
+        didSet { if oldValue != clickToCapture { refreshTracking() } }
+    }
+    /// With click capture off, use the guest's NP21/W mouse driver.
+    public var seamlessMouse = false {
+        didSet { if oldValue != seamlessMouse { refreshTracking() } }
+    }
+    public var usesSeamlessMouse: Bool { seamlessMouse && !clickToCapture && !isMouseCaptured }
     /// The mouse is captured: the host cursor is hidden and its movement
     /// goes to the PC-98 bus mouse.
     public private(set) var isMouseCaptured = false
@@ -50,8 +57,17 @@ public final class InputController {
     /// the app sets the speed.
     @ObservationIgnored public var noWaitHandler: ((NoWaitChange) -> Void)?
 
+    /// A key destined for the guest or a click inside the display.
+    /// Pointer tracking and focus changes alone leave fast forward active.
+    @ObservationIgnored public var interactionHandler: (() -> Void)? {
+        didSet { keyboard.beforePress = interactionHandler }
+    }
+
     /// Applies a capture change on the platform view; returns success.
     @ObservationIgnored var captureHandler: ((Bool) -> Bool)?
+    @ObservationIgnored var trackingChanged: (() -> Void)?
+    @ObservationIgnored var restorePointer: (() -> Void)?
+    @ObservationIgnored private(set) var pointingAtGuest = false
     @ObservationIgnored private var residual = (x: 0.0, y: 0.0)
     @ObservationIgnored private var buttons = (left: false, right: false)
 
@@ -63,6 +79,7 @@ public final class InputController {
     public func setMouseCaptured(_ captured: Bool) {
         guard captured != isMouseCaptured else { return }
         if captured {
+            leaveGuestImage()
             guard let captureHandler, captureHandler(true) else { return }
             residual = (0, 0)
             isMouseCaptured = true
@@ -71,6 +88,12 @@ public final class InputController {
             isMouseCaptured = false
             setMouseButtons(left: false, right: false)
         }
+        refreshTracking()
+    }
+
+    private func refreshTracking() {
+        if !usesSeamlessMouse { leaveGuestImage() }
+        trackingChanged?()
     }
 
     public func toggleMouseCapture() {
@@ -96,8 +119,23 @@ public final class InputController {
     /// releases keys, buttons and the mouse.
     public func focusLost() {
         keyboard.releaseAll()
+        leaveGuestImage()
         setMouseCaptured(false)
         setMouseButtons(left: false, right: false)
+    }
+
+    func pointAtGuest(_ point: (x: UInt16, y: UInt16)) {
+        guard usesSeamlessMouse else { return }
+        pointingAtGuest = true
+        EmulatorCore.mousePosition(point)
+    }
+
+    func leaveGuestImage() {
+        guard pointingAtGuest else { return }
+        pointingAtGuest = false
+        EmulatorCore.mousePosition(nil)
+        setMouseButtons(left: false, right: false)
+        restorePointer?()
     }
 
     /// Relative host mouse movement (points; y grows downwards).

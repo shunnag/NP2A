@@ -124,7 +124,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
         case .sound: [.volume, .isMuted]
         case .drives: [.remountFloppies]
         case .input:
-            [.keyboardLayout, .conversionKeys, .f12Key, .swapPageKeys, .mouseSpeed, .clickToCapture,
+            [.keyboardLayout, .conversionKeys, .f12Key, .swapPageKeys, .mouseSpeed, .clickToCapture, .seamlessMouse,
              .wheelAction, .modifiedWheelAction, .gamepadMode, .gamepadButtons, .gamepadDPad]
         case .devices: []
         case .advanced: [.doNotSaveSettings, .largeHardDisks]

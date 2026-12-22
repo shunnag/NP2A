@@ -51,7 +51,7 @@ public final class AppPreferences {
         case filter, aspect, integerScalingInFullScreen, volume
         case isMuted = "muted"
         case pauseWhenInactive, pauseWhenMinimized, keyboardLayout, conversionKeys
-        case mouseSpeed, clickToCapture, gamepadMode, remountFloppies, showsStatusBar
+        case mouseSpeed, clickToCapture, seamlessMouse, gamepadMode, remountFloppies, showsStatusBar
         case muteWhenInactive, confirmReset, f12Key, swapPageKeys, wheelAction, modifiedWheelAction
         case doNotSaveSettings, largeHardDisks, resume, gamepadButtons, gamepadDPad
         /// The machine type (CoreKind's raw value: pc9821 or pc9801). No
@@ -75,6 +75,7 @@ public final class AppPreferences {
         public var conversionKeys = ConversionKeyMapping.none
         public var mouseSpeed = 1.0
         public var clickToCapture = true
+        public var seamlessMouse = false
         public var gamepadMode = GamepadMode.joystick
         public var remountFloppies = true
         public var showsStatusBar = true
@@ -126,6 +127,7 @@ public final class AppPreferences {
             case .conversionKeys: conversionKeys.rawValue
             case .mouseSpeed: mouseSpeed
             case .clickToCapture: clickToCapture
+            case .seamlessMouse: seamlessMouse
             case .gamepadMode: gamepadMode.rawValue
             case .remountFloppies: remountFloppies
             case .showsStatusBar: showsStatusBar
@@ -162,6 +164,7 @@ public final class AppPreferences {
     public var conversionKeys: ConversionKeyMapping { didSet { save(.conversionKeys) } }
     public var mouseSpeed: Double { didSet { save(.mouseSpeed) } }
     public var clickToCapture: Bool { didSet { save(.clickToCapture) } }
+    public var seamlessMouse: Bool { didSet { save(.seamlessMouse) } }
     public var gamepadMode: GamepadMode { didSet { save(.gamepadMode) } }
     public var remountFloppies: Bool { didSet { save(.remountFloppies) } }
     /// The main window shows the status bar (not in full screen).
@@ -211,6 +214,7 @@ public final class AppPreferences {
         conversionKeys = string(.conversionKeys, d.conversionKeys)
         mouseSpeed = double(.mouseSpeed, d.mouseSpeed)
         clickToCapture = bool(.clickToCapture, d.clickToCapture)
+        seamlessMouse = bool(.seamlessMouse, d.seamlessMouse)
         gamepadMode = string(.gamepadMode, d.gamepadMode)
         remountFloppies = bool(.remountFloppies, d.remountFloppies)
         showsStatusBar = bool(.showsStatusBar, d.showsStatusBar)
@@ -242,6 +246,7 @@ public final class AppPreferences {
         v.conversionKeys = conversionKeys
         v.mouseSpeed = mouseSpeed
         v.clickToCapture = clickToCapture
+        v.seamlessMouse = seamlessMouse
         v.gamepadMode = gamepadMode
         v.remountFloppies = remountFloppies
         v.showsStatusBar = showsStatusBar
@@ -276,6 +281,7 @@ public final class AppPreferences {
             case .conversionKeys: conversionKeys = d.conversionKeys
             case .mouseSpeed: mouseSpeed = d.mouseSpeed
             case .clickToCapture: clickToCapture = d.clickToCapture
+            case .seamlessMouse: seamlessMouse = d.seamlessMouse
             case .gamepadMode: gamepadMode = d.gamepadMode
             case .remountFloppies: remountFloppies = d.remountFloppies
             case .showsStatusBar: showsStatusBar = d.showsStatusBar

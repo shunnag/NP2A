@@ -88,6 +88,12 @@
 | [0104](0104-ia32-reset-tsc.patch) | CPUリセット直後のRDTSCが64ビット上限付近からゼロに戻るのを修正 | Preserve the prepaid slice when resetting the IA-32 TSC |
 | [0105](0105-ia32-x87-precision.patch) | x87の四則演算と平方根で制御語が指定する仮数の精度を反映 | Honour x87 precision control for arithmetic and square root |
 | [0106](0106-perf-ia32-x87.patch) | x87の通常値を整数演算で処理し、除算と平方根は余りを検証（NP2A_X87_MATH） | Specialize common binary80 operations and verify division and square root by residual |
+| [0108](0108-device-state.patch) | Cirrusの未使用転送位置とPCIの関数アドレスを保存状態から除外 | Save valid Cirrus transfer offsets and rebind PCI handlers locally |
+| [0109](0109-absolute-mouse.patch) | 非Windowsホストからもシームレスマウスの絶対座標を提供 | Allow other hosts to implement the NP21/W getmpos interface |
+| [0110](0110-cirrus-scanout.patch) | Cirrusの解像度・色深度・カーソルをホストの表示面に直接出力 | Optional native presentation of Cirrus graphics modes |
+| [0111](0111-disabled-cirrus.patch) | Cirrusが無効なときだけ残存するPCIアドレスをHMA判定から除外 | Ignore stale BARs when the Cirrus board is disabled |
+| [0117](0117-ide-init.patch) | IDE初期化時に未定義の引数を渡さない。NP21/W rev108β7と同じ修正 | Initialize the device pointer for the BIOS command 8300h |
+| [0118](0118-perf-cirrus-packed.patch) | Cirrusの通常の画面メモリに限り16・32ビット書き込みのモード判定を共有 | Check the mode once for packed Cirrus word and dword stores |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

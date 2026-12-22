@@ -97,6 +97,10 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.calendar_set = np2a_calendar_set,
 		.initialize_with_soundfont = np2a_initialize_with_soundfont,
 		.neirokit_version = np2a_neirokit_version,
+		.mouse_position = np2a_mouse_position,
+		.mouse_position_used = np2a_mouse_position_used,
+		.audio_fast_forward = np2a_audio_fast_forward,
+		.audio_output_epoch = np2a_audio_output_epoch,
 	};
 	return &api;
 }
