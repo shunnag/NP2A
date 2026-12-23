@@ -214,9 +214,13 @@ def main():
             if label == "full":
                 require({"Scripts/test-rs-xpdm", "Tests/RS/RS2D/XPDM/dp2.h",
                          "Tests/RS/RS2D/XPDM/test-copy.py", "Sources/NP2Core/rs/voodoo2/transfer.h",
+                         "Tests/RS/RS2D/XPDM/retire.inc", "Tests/RS/RS2D/XPDM/version.rc",
+                         "Tests/RS/RS2D/XPDM/ddraw.inc",
+                         "Tests/RS/RS2D/XPDM/d3d.inc", "Tests/RS/RS2D/XPDM/observe.inc",
                          "Guest/Windows2000/Voodoo2/d3d7/demo.c", "Guest/Windows2000/Voodoo2/d3d7/tiles.h",
                          "Scripts/test-rs-2d", "Tests/RS/RS2D/display.c", "Tests/RS/RS2D/video.c",
                          "Scripts/test-rs-voodoo2", "Sources/NP2Core/rs/voodoo2/texture.h",
+                         "Tests/RS/Voodoo2/upload-test.inc", "Tests/RS/Voodoo2/upload-live.inc",
                          "Tests/RS/Voodoo2/directx.h", "Guest/Windows2000/Voodoo2/rs3d.c",
                          "Guest/Windows2000/Voodoo2/dxdemo.c", "Scripts/build-rs-voodoo2"} <= paths,
                         "Full export lost display experiments")
@@ -274,6 +278,8 @@ def main():
                         and b"0121-pci-find" not in patch and b"check_pci_find" not in patch,
                         label + " included the standalone PCI search fix")
                 require({"Patches/NP2kai/0126-rs-voodoo2.patch", "Sources/NP2Core/rs/voodoo2.c",
+                         "Patches/NP2kai/0128-rs-voodoo2-movsd.patch", "Sources/NP2Core/rs/voodoo2/upload.h",
+                         "Sources/NP2Core/rs/nd2_rect.h", "Sources/NP2Core/rs/voodoo2/transfer.h",
                          "Sources/NP2Core/rs/voodoo2/fifo.h", "Sources/NP2Core/rs/voodoo2/metal.m"} <= paths,
                         label + " lost the Voodoo2 decoder or accelerator")
                 require(patch.count(b"+        try? core.withPresentationFramebuffer") +
