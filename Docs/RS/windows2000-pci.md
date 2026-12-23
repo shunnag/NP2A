@@ -55,4 +55,4 @@ open -n -a "$app" "$dst" --args --windows-2000 "$dst" --pci --fast-start
 
 [ゲスト側の準備処理](../../Tests/RS/PCI/prepare.c)は `machine.inf` の `PCI_DRV_ROOT.Services` を[SetupAPI](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupinstallservicesfrominfsectionw)に渡します。ブート時の機器対応はPC-9800用 `txtsetup.sif` の `[HardwareIdsDatabase]` で確認しました。`*PNP0A03` に `pci`、`PCI\VEN_1033&DEV_0001` に `isapnp` を割り当てます。`CriticalDeviceDatabase` へは新規の項目だけを書き、既存のサービスとクラスが異なれば中止します。[起動後の確認](../../Tests/RS/PCI/guest.c)はSetupAPIで現在存在する機器を列挙し、1033:0001のサービス名と開始状態も照合します。
 
-この結果は、NP21/WのPC-9800版セットアップ手順に追加できる再試験案です。NP21/W本体での同じ移行操作は未検証です。PCI BIOSの複数カード検索と構成ヘッダーの[修正提案](../../Patches/NP21W/README.md)はそれぞれ独立して試せます。今回の0x7Bはカードを付けなくても再現します。
+この結果は、NP21/WのPC-9800版セットアップ手順に追加できる再試験案です。NP21/W本体での同じ移行操作は未検証です。PCI BIOSの複数カード検索、構成ヘッダー、ファンクションの重複応答の[修正提案](../../Patches/NP21W/README.md)はそれぞれ独立して試せます。今回の0x7Bはカードを付けなくても再現します。

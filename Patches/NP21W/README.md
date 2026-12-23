@@ -12,6 +12,7 @@
 | [NPDISPの線と色](rev108b7-npdisp-effects.patch) | 単色の線、グラデーション、透過色、半透明合成を32ビットの画面に描く | [test-effects.py](test-effects.py) |
 | [Cirrus](rev108b7-cirrus-packed.patch) | 通常の画素書き込みで16・32ビット分の判定を共有 | [test-packed.py](test-packed.py) |
 | [PCI BIOS](rev108b7-pci-find.patch) | 同一型番の2枚目を検索し、3枚目で終了 | [test-pci-find.py](test-pci-find.py) |
+| [PCIのファンクションと構成書き込み](rev108b7-pci-function.patch) | 同じ1枚への応答を機能0に限り、BIOS経由の書き込みでもレジスタを保護 | [test-pci-function.py](test-pci-function.py) |
 | [PCI 構成ヘッダー](rev108b7-pci-header.patch) | 割り込み情報が機器固有レジスタに重ならない | [test-pci-header.py](test-pci-header.py) |
 | [NPMOUSEの初期化](rev108b7-npmouse-lock.patch) | NP2の識別に失敗してもロックと割り込みレベルを元に戻す | [test-npmouse.py](test-npmouse.py) |
 | [NPMOUSEのビルド](rev108b7-npmouse-kdprint.patch) | WDMのKdPrintマクロで通常版とデバッグ版をビルドする | [test-npmouse.py](test-npmouse.py) の `--bin` |
@@ -30,6 +31,7 @@ python3 Patches/NP21W/test-effects.py "$src" --sanitize
 python3 Patches/NP21W/test-packed.py "$src"
 python3 Patches/NP21W/test-pci-find.py "$src"
 python3 Patches/NP21W/test-pci-header.py "$src"
+python3 Patches/NP21W/test-pci-function.py "$src"
 python3 Patches/NP21W/test-npmouse.py "$src"
 python3 Patches/NP21W/test-wheel.py "$src"
 ```
@@ -67,7 +69,7 @@ python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
 
 ## エミュレータ本体の9ファイルをWindows向けにコンパイルする
 
-本体用の9件を対象にします。各パッチは元のZIPへ個別に適用でき、同じファイルを編集する2つの転送パッチもこの順で併用できます。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
+本体用の10件を対象にします。各パッチは元のZIPへ個別に適用でき、同じファイルを編集する2つの転送パッチもこの順で併用できます。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \
@@ -160,6 +162,14 @@ python3 Patches/NP21W/test-effects.py "$src" --sanitize --hdi "/path/to/NPDISP.h
 [PCI BIOS 2.1 §4.1.2](https://www-online.kek.jp/~yasu/Parallel-CAMAC/bios21spec.pdf#page=13) の Find PCI Device（AX=B102h）はSIで一致順を指定します。元の処理は毎回先頭を返すため、SIを増やして列挙するプログラムが終了できません。クラス検索と同様に、有効でベンダーとデバイスの両IDが一致したときだけ番号を減らします。DX=FFFFh には BAD_VENDOR_ID を返します。
 
 スロット5と28の両方に `121A:0002` を置いた試験では、SI=0ならBX=0028h、1なら00E0h、2以降ならCF=1、AH=86hになります。SI全域と不正なベンダーIDの計65,537件で、不一致が65,536件から0件になりました。NP21/Wでは配布ソースの該当分岐を抽出して検査し、[NP2kai版](../NP2kai/0121-pci-find.patch)では実際のコアに対し16ビットとBIOS32の両方の呼び出しを試しています。どのカードを有効にするかは変更しません。PC-98側の割り込み入口やWindowsのPnPがこの関数を利用するかは別途確認が必要です。
+
+## PCIの同じカードを重複して数えない
+
+機能番号0〜7をすべて調べると、現状は同じ構成空間が8回見えます。[提案する変更](rev108b7-pci-function.patch)は1スロットに1機能分の設定しか持たないこの版で、機能0だけを有効にします。将来マルチファンクション機器を実装する場合は、それぞれの機能に構成空間を持たせてから追加します。
+
+[個別試験](test-pci-function.py)では元のソースZIPからポート処理、構成ヘッダー、BIOS分岐を取り出し、スロット12の1枚を検査します。ポートとBIOSの検出は両方とも8件から1件になり、未実装機能への書き込み通知は21回から0回になりました。BIOSの1、2、4バイト書き込みではすべて読み出し専用ビットを維持し、デバイスへ各1回通知し、CF8hのアドレスを元に戻しました。機能1の書き込みでD000領域の設定が変わらないことも確認しました。
+
+[NP2kai版](../NP2kai/0127-pci-function.patch)では同じ問題を[通常コアの機器試験](../../Tests/CoreBench/Devices/cirrus.inc)で確認できます。NP21/W用の変更は仮想カードを追加せず、上記の2枚目検索と構成ヘッダーの差分から独立して適用できます。
 
 ## 保存中のホストアドレスをなくす
 
