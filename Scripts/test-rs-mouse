@@ -18,7 +18,7 @@ MOUSE = runpy.run_path(str(ROOT / "Scripts/build-rs-mouse"))
 B = VD["B"]
 
 
-def build_host(root):
+def build_host(root, *, legacy=False):
     manifest = B["prepare_project"](root, False, rs=True)
     file = root / "Sources/NP2Core/rs/extended.c"
     point = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
@@ -34,6 +34,15 @@ def build_host(root):
         CPU_WORKCLOCK(12);
         return;
     }"""))
+    if legacy:
+        # Retain getmpos and issue a truly unknown command on this build,
+        # including at DriverEntry. Leave the original checkout untouched.
+        file = root / "Sources/NP2Core/patched/io/np2sysp.c"
+        point = b'{"mw1", np2sysp_mw1, NULL, 0}'
+        code = file.read_bytes()
+        if root not in file.resolve().parents or code.count(point) != 1:
+            raise SystemExit("Review the temporary legacy mouse host")
+        file.write_bytes(code.replace(point, b'{"zzz", np2sysp_mw1, NULL, 0}'))
     (root / "Bench").mkdir()
     shutil.copy2(MOUSE["TEST"] / "main.c", root / "Bench")
     return B["compile_bench"](root, manifest)
@@ -47,10 +56,10 @@ def digest(path):
     return h.digest()
 
 
-def run_trial(binary, tmp, llvm, disk):
+def run_trial(binary, tmp, llvm, disk, *, trial_driver=None, legacy=False):
     tmp.mkdir(mode=0o700)
     floppy = tmp / "TRIAL.HDM"
-    files = MOUSE["build"](tmp, llvm, trial=True)
+    files = MOUSE["build"](tmp, llvm, trial=True, trial_driver=trial_driver)
     floppy.write_bytes(MOUSE["MEDIA"]["floppy"](files))
     settings = VD["SETTINGS"].replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
     (tmp / "np2a.ini").write_text(settings + "SNDboard=04\nrs_apic=true\nSYSIOMSK=ff00\n")
@@ -58,7 +67,8 @@ def run_trial(binary, tmp, llvm, disk):
     original = digest(disk)
     VD["duplicate_hdi"](disk, hdi)
     try:
-        subprocess.run([binary, tmp, floppy, hdi], timeout=1800, check=True)
+        subprocess.run([binary, tmp, floppy, hdi, *(["--legacy"] if legacy else [])],
+                       timeout=1800, check=True)
     finally:
         if original != digest(disk):
             raise SystemExit("Source HDI changed during this test")
@@ -69,6 +79,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--llvm-mingw", type=Path, required=True)
     p.add_argument("--hdi", type=Path, required=True, help="powered-off, disposable test installation")
+    p.add_argument("--legacy", action="store_true", help="test a host without the mw1 command")
     args = p.parse_args()
     disk = args.hdi.expanduser().resolve()
     if not disk.is_file() or disk.suffix.lower() != ".hdi":
@@ -76,7 +87,8 @@ def main():
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="rs-wheel-") as folder:
         root = Path(folder).resolve()
-        run_trial(build_host(root / "host"), root / "vm", args.llvm_mingw, disk)
+        run_trial(build_host(root / "host", legacy=args.legacy), root / "vm",
+                  args.llvm_mingw, disk, legacy=args.legacy)
 
 
 if __name__ == "__main__":

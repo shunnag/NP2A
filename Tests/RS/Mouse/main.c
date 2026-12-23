@@ -21,7 +21,7 @@ void wheel_trial_report(unsigned id, unsigned value)
 {
     static const char *names[] = {
         "trial", "selector", "restart error", "SM_MOUSEWHEELPRESENT",
-        "WM_MOUSEWHEEL", "top", "caret", "move", "key", "button", "screen"
+        "WM_MOUSEWHEEL", "top", "caret", "move", "key", "left", "screen", "right"
     };
     CHECK(id < sizeof(names) / sizeof(*names));
     if (id && (id != 7 || !seen[id] || value != status[id]))
@@ -110,7 +110,8 @@ static void change(int restore)
 
 int main(int argc, char **argv)
 {
-    if (argc != 4) return 2;
+    int legacy = argc == 5 && !strcmp(argv[4], "--legacy");
+    if (argc != 4 && !legacy) return 2;
     setbuf(stdout, NULL);
     api = np2a_core_ia32();
     np2a_config c;
@@ -131,12 +132,17 @@ int main(int argc, char **argv)
     change(0);
     desktop(argv[2], 24000);
     enter();
-    CHECK(status[3] && !seen[4] && seen[5] == 1 && !status[5] && !status[6]);
+    CHECK(!!status[3] == !legacy && !seen[4] && seen[5] == 1 && !status[5] && !status[6]);
     unsigned first = 0;
     for (int i = 0; i < 4; i++) {
         static const int steps[] = {-1, -2, 2, 1};
+        unsigned before = seen[7];
         api->mouse_wheel(steps[i]);
         run(120);
+        if (legacy) {
+            CHECK(seen[7] == before && !seen[4] && !seen[8] && seen[5] == 1 && !status[5] && !status[6]);
+            continue;
+        }
         CHECK(seen[4] == (unsigned)i + 1 && (int)status[4] == 120 * steps[i]);
         CHECK(abs((int)(status[10] & 65535) - 300) <= 1 && abs((int)(status[10] >> 16) - 200) <= 1);
         CHECK(!status[6] && !seen[8]);
@@ -144,16 +150,21 @@ int main(int argc, char **argv)
         if (i == 0) first = status[5];
         CHECK(first > 0 && status[5] == (i == 3 ? 0 : i == 1 ? first * 3 : first));
     }
-    api->mouse_buttons(true, false);
-    run(30);
-    api->mouse_buttons(false, false);
-    run(60);
-    CHECK(seen[9] == 2 && !status[9]);
+    for (int right = 0; right <= 1; ++right) {
+        unsigned button = right ? 11 : 9;
+        api->mouse_buttons(!right, right);
+        run(30);
+        CHECK(seen[button] == 1 && status[button] == 1);
+        api->mouse_buttons(false, false);
+        run(60);
+        CHECK(seen[button] == 2 && !status[button]);
+    }
+    CHECK(seen[9] == 2 && seen[11] == 2);
     api->mouse_position(false, 0, 0);
     api->mouse_move(8, -6);
     api->mouse_wheel(-3);
     run(120);
-    CHECK(seen[4] == 4 && !api->mouse_position_used());
+    CHECK(seen[4] == (legacy ? 0 : 4) && !api->mouse_position_used());
     change(1);
     desktop(argv[2], 24000);
     enter();
@@ -161,8 +172,9 @@ int main(int argc, char **argv)
     unsigned moves = seen[7];
     api->mouse_wheel(-1);
     run(120);
-    CHECK(seen[4] == 4 && seen[7] == moves);
+    CHECK(seen[4] == (legacy ? 0 : 4) && seen[7] == moves);
     api->terminate();
-    puts("RSMOUSE: native wheel, stationary pointer, edit control, buttons, capture and NPMOUSE rollback OK");
+    puts(legacy ? "Mouse: legacy absolute input, no wheel, buttons, capture and NPMOUSE rollback OK"
+                : "Mouse: native wheel, stationary pointer, edit control, buttons, capture and NPMOUSE rollback OK");
     return 0;
 }

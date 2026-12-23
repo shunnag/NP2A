@@ -32,6 +32,11 @@ static LRESULT CALLBACK watch(HWND h, UINT msg, WPARAM w, LPARAM l)
     if (msg == WM_KEYDOWN) report(8, w);
     if (msg == WM_LBUTTONDOWN) report(9, 1);
     if (msg == WM_LBUTTONUP) report(9, 0);
+#ifdef RS_MONITOR
+    if (msg == WM_RBUTTONDOWN) report(11, 1);
+    if (msg == WM_RBUTTONUP) report(11, 0);
+    if (msg == WM_CONTEXTMENU) return 0; /* Keep the automated trial in the edit control. */
+#endif
     if (msg == WM_MOUSEWHEEL) {
         int delta = (SHORT)HIWORD(w);
         LRESULT result;

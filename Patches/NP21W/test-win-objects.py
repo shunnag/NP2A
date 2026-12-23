@@ -23,7 +23,7 @@ PATCHES = ("rev108b7-device-state.patch", "rev108b7-hostdrvnt.patch", "rev108b7-
 TARGETS = {"Win32": ("i686", 0x14c), "x64": ("x86_64", 0x8664)}
 
 
-def stage(archive, root, patched):
+def stage(archive, root, patched, patches=PATCHES):
     # Only read sources from the reviewed archive. Do not run its build
     # events, scripts or tools. Apply the diffs to the original bytes.
     with zipfile.ZipFile(archive) as z:
@@ -38,7 +38,7 @@ def stage(archive, root, patched):
             target.parent.mkdir(exist_ok=True, parents=True)
             target.write_bytes(z.read(entry))
     if patched:
-        subprocess.run(["git", "apply", "--whitespace=nowarn", *(HERE / p for p in PATCHES)],
+        subprocess.run(["git", "apply", "--whitespace=nowarn", *(HERE / p for p in patches)],
                        cwd=root, check=True)
     # Clang reads source in UTF-8. Convert both trees identically.
     for file in root.rglob("*"):

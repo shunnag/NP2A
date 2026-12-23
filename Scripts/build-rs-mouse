@@ -18,7 +18,7 @@ TEST = ROOT / "Tests/RS/Mouse"
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
-def build(tmp, llvm, *, trial=False):
+def build(tmp, llvm, *, trial=False, trial_driver=None):
     llvm = Path(llvm).resolve()
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
@@ -54,7 +54,13 @@ def build(tmp, llvm, *, trial=False):
             raise SystemExit(f"Review imports of {name}: {deps}")
         files[name] = out.read_bytes()
 
-    binary("RSMOUSE.SYS", "rsmouse.c", ["ntoskrnl", "hal"], kernel=True)
+    if trial_driver is None:
+        binary("RSMOUSE.SYS", "rsmouse.c", ["ntoskrnl", "hal"], kernel=True)
+    elif trial and isinstance(trial_driver, bytes) and trial_driver:
+        # Private VM test of the independently built NP21/W candidate.
+        files["RSMOUSE.SYS"] = trial_driver
+    else:
+        raise ValueError("driver substitution is restricted to disposable test media")
     driver = files["RSMOUSE.SYS"]
     ids = [f"-DRS_SYS_SIZE={len(driver)}", f"-DRS_SYS_CRC={zlib.crc32(driver)}UL"]
     tools_lib = ["kernel32", "user32", "advapi32"]

@@ -2,7 +2,7 @@
 
 [配布ページ](https://simk98.github.io/np21w/download.html#np21w-main)の ver0.86 rev108β7 本体に含まれる `np21w-src-rev108-scanlines-v2.zip` 用です。NP2Aのビルドでは使用しません。上流への送付は行っていません。
 
-| 単独で試せる差分 | 確認する動作 | 個別試験 |
+| 提案する差分 | 確認する動作 | 個別試験 |
 | --- | --- | --- |
 | [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
 | [NT共有ドライブ](rev108b7-hostdrvnt.patch) | 一覧の最後の1件とバッファ不足時の再試行 | [test-hostdrive.py](test-hostdrive.py) |
@@ -12,6 +12,7 @@
 | [PCI 構成ヘッダー](rev108b7-pci-header.patch) | 割り込み情報が機器固有レジスタに重ならない | [test-pci-header.py](test-pci-header.py) |
 | [NPMOUSEの初期化](rev108b7-npmouse-lock.patch) | NP2の識別に失敗してもロックと割り込みレベルを元に戻す | [test-npmouse.py](test-npmouse.py) |
 | [NPMOUSEのビルド](rev108b7-npmouse-kdprint.patch) | WDMのKdPrintマクロで通常版とデバッグ版をビルドする | [test-npmouse.py](test-npmouse.py) の `--bin` |
+| [Windowsホスト](rev108b7-wheel-host.patch)と[NPMOUSE](rev108b7-npmouse-wheel.patch) | シームレス操作中に縦ホイールをWindows 2000へ渡す | [test-wheel.py](test-wheel.py) |
 
 各試験は上記のソースZIPをそのまま受け取り、一時フォルダで対象の差分だけを適用します。MacではPython 3.9以降、Git、ClangとClang++を用意し、リポジトリのルートで次のように実行します。Windowsのディスクやゲスト用ドライバは不要です。
 
@@ -24,6 +25,7 @@ python3 Patches/NP21W/test-packed.py "$src"
 python3 Patches/NP21W/test-pci-find.py "$src"
 python3 Patches/NP21W/test-pci-header.py "$src"
 python3 Patches/NP21W/test-npmouse.py "$src"
+python3 Patches/NP21W/test-wheel.py "$src"
 ```
 
 ## Windows 2000用NPMOUSEを確認する
@@ -35,6 +37,26 @@ python3 Patches/NP21W/test-npmouse.py "$src"
 ```sh
 python3 Patches/NP21W/test-npmouse.py "$src" --bin /path/to/llvm-mingw/bin
 ```
+
+### 任意機能として縦ホイールを渡す
+
+この組み合わせでのみ、ホストとゲストの両方を更新します。初期化とビルドの修正は単独でも使えます。Windowsホストへの変更は `rev108b7-wheel-host.patch` だけです。NPMOUSEをビルドするときは `npmouse-lock`、`npmouse-kdprint`、`npmouse-wheel` の順に適用します。元のCP932のまま `git apply` を使ってください。
+
+ホストでキャプチャなしの操作を有効にし、終了後に設定ファイルの `WHEELACT` を `5` にします。ShiftまたはCtrlを押した時も渡したい場合に限って `WHEELAC2` も `5` にします。既存の0〜4の意味と既定値は維持しています。現段階で5を選べるメニューはありません。
+
+[07EFh の問い合わせ](../../Docs/RS/windows2000-wheel.md#np21w-に提案できる部分)が成立するまで移動は発生しません。ウィンドウが前面にあり、表示領域内でキャプチャしていないときにだけ、[WM_MOUSEWHEELの符号付き差分](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-mousewheel)を受け取ります。半目盛りを保持し、フォーカスを失ったときや画面外へ出たときには破棄します。ゲストには1回の読み出しで±31目盛りまで渡せます。ゲスト側には元の `getmpos` も残ります。
+
+```sh
+bin=/path/to/llvm-mingw/bin
+python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin"
+# 以下はNP2A-RSのチェックアウトと、電源を切った検証用HDIが必要
+python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk"
+python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
+```
+
+- オプションなしでは、差分を適用した実際の関数を模擬ポートで接続します。全65,536座標、目盛りの累積、相殺、壊れた返信、複数ボタン、移動の重複をASan・UBSanで検査します。
+- `--bin` ではホストの `mousemng.cpp`、`np2.cpp`、`np2sysp.c` をWin32・x64用に変更前後でコンパイルしました。いずれも追加警告なしで、増えた外部関数はマウス関連の3つです。ホスト本体のリンクとWindows上のUI動作は未確認です。ゲスト用のドライバは通常版とデバッグ版をx86用にリンクしました。
+- `--hdi` は[RSの試験と同じ環境](../../Docs/RS/windows2000-wheel.md)で、公開ソースからその場で作ったNPMOUSEを複製にのみ導入します。ホストはMac用RSです。Windows 2000 SP4・2 CPUで4回のホイール入力が先頭行1→4→10→4→1に対応し、入力位置は変わりませんでした。ボタンの押下と解放、キャプチャ中の抑止、元のドライバへの復元も確認しました。`--legacy` はホストから新しいコマンドを外す試験です。
 
 ## エミュレータ本体の6ファイルをWindows向けにコンパイルする
 
