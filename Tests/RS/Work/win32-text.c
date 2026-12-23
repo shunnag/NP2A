@@ -39,6 +39,19 @@ static void paint(void *dc, unsigned step)
     if (!RestoreDC(dc, saved)) fail(0x606);
 }
 
+static void prepare_lines(void *dc)
+{
+    if (SetTextColor(dc, 0xffffff) == ~0u || SetBkColor(dc, 0) == ~0u ||
+        !SetBkMode(dc, 2) || !GdiFlush()) fail(0x61a);
+}
+
+static void draw_lines(void *dc)
+{
+    for (int i = 0; i < lines; ++i)
+        if (!TextOutW(dc, i % 11 - 5, 17 * (i % 8), sample, chars)) fail(0x61b);
+    if (!GdiFlush()) fail(0x61c);
+}
+
 void mainCRTStartup(void)
 {
     processor_masks();
@@ -77,20 +90,27 @@ void mainCRTStartup(void)
         }
         mark(37, step+1);
     }
-    if (SetTextColor(dc, 0xffffff) == ~0u || SetBkColor(dc, 0) == ~0u ||
-        !SetBkMode(dc, 2) || !GdiFlush()) fail(0x61a);
+    prepare_lines(dc);
     unsigned now = GetTickCount();
     mark(38, lines);
-    for (int i = 0; i < lines; ++i)
-        if (!TextOutW(dc, i % 11 - 5, 17 * (i % 8), sample, chars)) fail(0x61b);
-    if (!GdiFlush()) fail(0x61c);
-    mark(39, fingerprint);
+    draw_lines(dc);
+    mark(39, lines);
     unsigned elapsed = GetTickCount() - now;
+    // Keep the reference rendering and readback outside the timed interval.
+    // Both DCs still contain the same image from the final clipping check.
+    prepare_lines(expected.dc);
+    draw_lines(expected.dc);
+    if (!BitBlt(actual.dc, 0, 0, width, height, dc, 0, 0, srccopy) || !GdiFlush()) fail(0x630);
+    for (unsigned p = 0; p < width*height; ++p) {
+        if ((e[p] ^ a[p]) & mask) fail(0x631);
+        fingerprint = (fingerprint * 33) ^ (a[p] & mask);
+    }
     if (!SelectObject(dc, old) || !SelectObject(expected.dc, memory) || !DeleteObject(font)) fail(0x61d);
     release(actual);
     release(expected);
     if (!ReleaseDC(window, dc) || !DestroyWindow(window)) fail(0x61e);
-    show_count("Text OK checked=", width*height*stages);
+    mark(40, fingerprint);
+    show_count("Text OK checked=", width*height*(stages + 1));
     show_count(" lines=", lines);
     show_count(" guest ms=", elapsed);
     show_count(" checksum=", fingerprint);

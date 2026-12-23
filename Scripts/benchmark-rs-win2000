@@ -4,7 +4,7 @@ Only use a shut-down test HDI which boots directly to an unlocked Explorer deskt
 The driver opens Run with Ctrl+Esc, R and runs RSSMP, RSX87 and RSCTX from the test floppy.
 With --desktop it also plays test tones, draws and verifies a 2 MiB temporary file on the copy.
 With --desktop --pixels it runs a final, untimed full-window GDI comparison.
-With --desktop --text it compares six DIBs, then times 512 lines of text.
+With --desktop --text it compares six DIBs, times 512 lines of text and compares the result.
 With --pcm it checks the same 16 FIR blocks on any supported processor count.
 With --loops it measures one fixed integer, RAM and branch workload per pass.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -289,7 +289,7 @@ def desktop_times(output, repeats, display, audio, *, pixels=False, text=False):
     times = {}
     if text:
         records = [line for line in output.splitlines() if line.startswith("RSTEXT ")]
-        pattern = (rf"^RSTEXT OK lines=512 depth={bpp} pixels=203346 checksum=([0-9a-f]{{8}}) "
+        pattern = (rf"^RSTEXT OK lines=512 depth={bpp} pixels=237237 checksum=([0-9a-f]{{8}}) "
                    r"clocks32=[1-9]\d*" + HOST_TIMES)
         results = re.findall(pattern, output, re.M)
         if (bpp not in (16, 24, 32) or len(records) != repeats or len(results) != repeats or
@@ -384,7 +384,7 @@ def main():
     p.add_argument("--loops", action="store_true", help="time 512 x 65536 laps per integer, RAM and branch probe")
     p.add_argument("--desktop", action="store_true", help="run display, audio and storage probes after the CPU probes")
     p.add_argument("--pixels", action="store_true", help="compare 305019 pixels once after --desktop (16/24/32 bpp)")
-    p.add_argument("--text", action="store_true", help="compare 203346 pixels and time Japanese text after --desktop")
+    p.add_argument("--text", action="store_true", help="compare 237237 pixels and time Japanese text after --desktop")
     p.add_argument("--data-hdi", type=Path, help="copy a second, formatted PC-98 HDI for --desktop")
     p.add_argument("--data-bus", choices=("ide", "npstor"), help="attach the data copy to IDE2 or SCSI0")
     p.add_argument("--data-drive", type=str.upper, help="Windows volume letter of the data copy, e.g. E:")

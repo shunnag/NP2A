@@ -246,10 +246,10 @@ Read OK units=64 clocks32=65363605 host_ns=159523792 process_ns=159162000"""
     if timing["GDI"] != [(168902000, 168665000)]:
         raise SystemExit("Incorrect desktop timing")
     pixels = "\nRSGDI OK depth=32 stages=9 pixels=305019"
-    text = "\nRSTEXT OK lines=512 depth=32 pixels=203346 checksum=0123cdef clocks32=1 host_ns=21 process_ns=18"
+    text = "\nRSTEXT OK lines=512 depth=32 pixels=237237 checksum=0123cdef clocks32=1 host_ns=21 process_ns=18"
     if driver["desktop_times"](sample+text, 1, "npdisp", "86", text=True) != {**timing, "RSTEXT": [(21, 18)]}:
         raise SystemExit("Missing text comparison or interval")
-    for invalid in ("", text*2, text.replace("203346", "203345"), text.replace("depth=32", "depth=16"),
+    for invalid in ("", text*2, text.replace("237237", "203346"), text.replace("depth=32", "depth=16"),
                     text.replace("0123cdef", "012"), text.replace("lines=512", "lines=510")):
         try:
             driver["desktop_times"](sample+invalid, 1, "npdisp", "86", text=True)
