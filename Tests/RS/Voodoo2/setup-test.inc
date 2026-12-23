@@ -81,6 +81,8 @@ static void packet3(void)
             feed(b, s);
             unsigned culled = rule == 2 ? 2 : rule == 3 && mode == 1;
             REQUIRE(b->fifo.culled == culled && b->triangles == 2-culled);
+            uint32_t triangles;
+            REQUIRE(v2_get(b, V2_TRI_OUT, &triangles) && triangles == 2-culled);
             REQUIRE(b->fifo.packets[3] == 1u+!!mode && !b->fifo.stored && !b->rejected);
             for (unsigned y = phase; y < 16; y += 2) for (unsigned x = 0; x < 32; x++) {
                 bool drawn = culled == 0 || (culled == 1 && x+2*y < 31);

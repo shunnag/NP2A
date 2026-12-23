@@ -13,6 +13,8 @@ enum {
     V2_TRI = 0x80, V2_COLOR_PATH = 0x104, V2_FBZ = 0x110, V2_LFB_MODE = 0x114,
     V2_CLIP_X = 0x118, V2_CLIP_Y = 0x11c, V2_NOP = 0x120, V2_FILL = 0x124,
     V2_SWAP = 0x128, V2_ZA = 0x130, V2_COLOR1 = 0x148, V2_DIM = 0x20c,
+    V2_PIX_IN = 0x14c, V2_CHROMA_FAIL = 0x150, V2_Z_FAIL = 0x154, V2_ALPHA_FAIL = 0x158,
+    V2_PIX_OUT = 0x15c, V2_TRI_OUT = 0x25c,
     V2_FOG = 0x108, V2_ALPHA = 0x10c, V2_FOG_COLOR = 0x12c, V2_STIPPLE = 0x140, V2_COLOR0 = 0x144,
     V2_CLUT = 0x228, V2_BLT_DST = 0x2e4, V2_BLT_SIZE = 0x2e8, V2_BLT_COLOR = 0x2f0,
     V2_BLT_CMD = 0x2f8, V2_Z_BIAS = 1 << 16, V2_Y_FLIP = 1 << 17, V2_DITHER_SUB = 1 << 19,
@@ -184,6 +186,21 @@ static inline uint16_t v2_z_value(int64_t z, bool clamp, int bias)
     return z < 0 ? 0 : z > 65535 ? 65535 : (uint16_t)z;
 }
 
+// §§5.34–39. Keep the resettable 24-bit counters separate from the
+// monotonically increasing host diagnostics. A fast fill contributes only
+// to pixels out. The RGB write mask does not inhibit this statistic.
+static inline void v2_count(V2Card *c, unsigned reg, unsigned n)
+{
+    c->reg[reg/4] = (c->reg[reg/4] + n) & 0xffffffu;
+}
+
+static inline void v2_count_pixels(V2Card *c, unsigned in, unsigned zfail, unsigned out)
+{
+    v2_count(c, V2_PIX_IN, in);
+    v2_count(c, V2_Z_FAIL, zfail);
+    v2_count(c, V2_PIX_OUT, out);
+}
+
 static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
 {
     V2Surface s;
@@ -253,11 +270,14 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         if (xmax < (int)r * 16) r = ((unsigned)xmax + 15) / 16;
         if (ymax < (int)b * 16) b = ((unsigned)ymax + 15) / 16;
         c->triangles++;
+        v2_count(c, V2_TRI_OUT, 1);
     }
     if (l >= r || t >= b) return true;
 #ifdef V2_BATCH
     if (v2_collect) return v2_record(c, &s, triangle ? v : NULL);
 #endif
+    unsigned pixels = 0;
+    uint64_t rejected = c->rejected;
     unsigned origin = c->reg[V2_INIT3/4] >> 22;
     unsigned phase = s.phase ^ ((fbz & V2_Y_FLIP) && s.step == 2 && (origin & 1));
     if (t % s.step != phase) ++t;
@@ -268,6 +288,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         unsigned first = l, end = r;
         int y16 = (int)line * 16 + 8;
         if (triangle && !v2_span(v, y16, &first, &end)) continue;
+        pixels += end - first;
         if (depth) {
             uint16_t *z = c->frame + v2_index(&s, 2, 0, y);
             if (!triangle) {
@@ -316,6 +337,8 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
             }
         }
     }
+    unsigned zfail = (unsigned)(c->rejected - rejected);
+    v2_count_pixels(c, triangle ? pixels : 0, zfail, pixels - zfail);
     if (c->fragments != before) ++c->generation[buf];
     return true;
 }
@@ -343,17 +366,24 @@ static bool v2_lfb_target(V2Card *c, unsigned off, bool write, uint16_t **dest)
     return true;
 }
 
+static inline void v2_lfb_store(V2Card *c, uint16_t *p, uint32_t value, unsigned pixels)
+{
+    p[0] = (uint16_t)value;
+    p[1] = (uint16_t)(value >> 16);
+    c->stores += 2;
+    if (!(c->reg[V2_LFB_MODE/4] & 15)) {
+        v2_count(c, V2_PIX_OUT, pixels);
+        ++c->generation[c->front ^ !!(c->reg[V2_LFB_MODE/4] & 16)];
+    }
+}
+
 static bool v2_linear(V2Card *c, unsigned off, bool write, uint32_t *value)
 {
     uint16_t *p;
     if (!v2_lfb_target(c, off, write, &p)) return false;
     if (!p) return true;
-    if (write) {
-        p[0] = (uint16_t)*value;
-        p[1] = (uint16_t)(*value >> 16);
-        c->stores += 2;
-        if (!(c->reg[V2_LFB_MODE/4] & 15)) ++c->generation[c->front ^ !!(c->reg[V2_LFB_MODE/4] & 16)];
-    } else *value = p[0] | ((uint32_t)p[1] << 16);
+    if (write) v2_lfb_store(c, p, *value, 2);
+    else *value = p[0] | ((uint32_t)p[1] << 16);
     return true;
 }
 
@@ -422,7 +452,10 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
     if (chip && !(chip & 1))
         return (chip & 6) && (reg == 0x134 || reg == 0x138); // per-TMU chroma key/range (disabled)
     switch (reg) {
-    case V2_NOP: return true;
+    case V2_NOP:
+        if (val & 1) for (unsigned r = V2_PIX_IN; r <= V2_PIX_OUT; r += 4) c->reg[r/4] = 0;
+        if (val & 2) c->reg[V2_TRI_OUT/4] = 0;
+        return true;
     case V2_BLT_CMD: return v2_sgram_fill(c, val);
     case V2_BLT_DST: case V2_BLT_SIZE: case V2_BLT_COLOR:
     case V2_FOG: case V2_ALPHA: case V2_FOG_COLOR: case V2_STIPPLE: case V2_COLOR0:

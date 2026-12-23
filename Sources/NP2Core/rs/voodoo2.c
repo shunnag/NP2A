@@ -170,8 +170,11 @@ static uint32_t v2_read_word(uint32_t address)
 
 uint32_t rs_v2_read(uint32_t address, unsigned bytes)
 {
-    // Status and FIFO reads consult already retired setup state only.
-    if (v2_submitted && (address & 0xffffffu) + bytes > V2_LFB) v2_finish();
+    // Register reads normally see already retired setup state. The pixel
+    // counters, like the back buffer, depend on completion of the GPU work.
+    unsigned offset = address & 0xffffffu;
+    if (v2_submitted && (offset + bytes > V2_LFB ||
+        (offset <= V2_PIX_OUT + 3 && offset + bytes > V2_PIX_IN))) v2_finish();
     unsigned shift = (address & 3) * 8;
     uint32_t value = v2_read_word(address) >> shift;
     if (shift + bytes * 8 > 32)
@@ -196,6 +199,12 @@ static void v2_write_word(uint32_t address, uint32_t value, uint32_t mask)
                 else if (!v2_lfb_target(c, off, true, &p)) continue;
                 if (!p) continue;
                 old = p[0] | ((uint32_t)p[1] << 16);
+                if (off < V2_TEX) {
+                    // Only count pixels touched by enabled byte lanes.
+                    unsigned pixels = !!(mask & 0xffffu) + !!(mask >> 16);
+                    v2_lfb_store(c, p, (old & ~mask) | (data & mask), pixels);
+                    continue;
+                }
             } else if (off < 1024) old = c->reg[off/4];
             else continue;
             data = (old & ~mask) | (data & mask);

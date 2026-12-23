@@ -103,6 +103,8 @@ static void v2_finish(void)
             memcpy(rgb + off, result.color + start + off, span * 2);
             memcpy(z + off, result.depth + start + off, span * 2);
         }
+        v2_count_pixels(c, result.drawn[i] + result.rejected[i], result.rejected[i],
+                        rows * s.width + result.drawn[i]);
         c->fragments += (uint64_t)rows * s.width + result.drawn[i];
         c->rejected += result.rejected[i];
         c->generation[back] += 1 + result.written[i];

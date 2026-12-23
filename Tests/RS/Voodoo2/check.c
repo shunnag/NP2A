@@ -395,6 +395,11 @@ static void depth_test(void)
     for (unsigned cmp = 0; cmp < 8; ++cmp)
     for (unsigned mask = 1; mask < 4; ++mask) {
         int base = high ? 65521 : 96, old = high ? 65520 : 127;
+        unsigned fails[2] = {0};
+        for (unsigned k = 0; k < 2; k++) {
+            REQUIRE(v2_put(c+k, V2_NOP, 3));
+            REQUIRE(!v2_put(c+k, V2_PIX_OUT, 0xffffffffu) && !v2_put(c+k, V2_TRI_OUT, 7));
+        }
         s->n = 0;
         v2_push(s, V2_ZA, 0x9a0000 | old);
         v2_push(s, V2_FBZ, V2_RGB | V2_WRITE_Z | V2_TEST_Z | 1);
@@ -420,6 +425,7 @@ static void depth_test(void)
                     if (z < 0) z = 0;
                     if (z > 65535) z = 65535;
                     bool pass = cmp & (z < old ? 1 : z == old ? 2 : 4);
+                    if (!pass) ++fails[y & 1];
                     uint16_t expect = v2_rgb(pass && (mask & 1) ? 0x5ac7cd : 0x183a75);
                     REQUIRE((uint16_t)(rgb >> (16*j)) == expect);
                     REQUIRE((uint16_t)(depth >> (16*j)) == (pass && (mask & 2) ? z : old));
@@ -427,7 +433,27 @@ static void depth_test(void)
                 }
             }
         }
+        for (unsigned k = 0; k < 2; k++) {
+            V2Card *chip = c+k;
+            unsigned area = (17-k)*64;
+            uint32_t n;
+            REQUIRE(v2_get(chip, V2_TRI_OUT, &n) && n == 2);
+            REQUIRE(v2_get(chip, V2_PIX_IN, &n) && n == area);
+            REQUIRE(v2_get(chip, V2_Z_FAIL, &n) && n == fails[k]);
+            REQUIRE(v2_get(chip, V2_PIX_OUT, &n) && n == 2*area - fails[k]);
+            REQUIRE(v2_get(chip, V2_ALPHA_FAIL, &n) && !n);
+            REQUIRE(v2_get(chip, V2_CHROMA_FAIL, &n) && !n);
+            REQUIRE(v2_put(chip, V2_NOP, 1) && v2_get(chip, V2_TRI_OUT, &n) && n == 2);
+            REQUIRE(v2_get(chip, V2_PIX_IN, &n) && !n);
+            REQUIRE(v2_get(chip, V2_Z_FAIL, &n) && !n);
+            REQUIRE(v2_get(chip, V2_PIX_OUT, &n) && !n);
+            chip->reg[V2_PIX_OUT/4] = 0xffffffu;
+            REQUIRE(v2_put(chip, V2_LFB_MODE, 0) && v2_put(chip, V2_LFB + 2048*k, 0));
+            REQUIRE(v2_put(chip, V2_NOP, 2) && v2_get(chip, V2_TRI_OUT, &n) && !n);
+            REQUIRE(v2_get(chip, V2_PIX_OUT, &n) && n == 1);
+        }
     }
+    puts("24-bit FBI counters: SLI ownership, Z, masks, RGB565 writes, rollover and NOP reset OK");
     /* Single-card double RGB at 1024x768 fits. Adding a third surface
        would exceed the installed 4 MiB framebuffer on that board. */
     configure(c, 1024, 768, false);

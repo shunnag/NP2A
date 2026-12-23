@@ -177,11 +177,14 @@ V2_API void v2_pattern(unsigned count, unsigned action)
             rs_v2_write(a + V2_INIT2, 4, count > 1 ? (80 << 11) | V2_SYNC : (150 << 11));
             rs_v2_write(a + V2_INIT6, 4, i ? 0 : V2_MASTER);
         }
+        rs_v2_write(base + V2_NOP, 4, 3);
         rs_v2_write(base + V2_LFB_MODE, 4, 16);
         rs_v2_write(pixels, 1, 0x00);
         rs_v2_write(pixels + 1, 1, 0xf8);
         rs_v2_write(pixels + 2048, 2, 0x07e0);
         rs_v2_write(pixels + 3, 4, 0x11223344);
+        V2_REQUIRE(rs_v2_read(base + V2_PIX_OUT, 4) == (count == 2 ? 5 : 6));
+        if (count == 2) V2_REQUIRE(v2_chip[1].reg[V2_PIX_OUT/4] == 1);
         V2_REQUIRE(!rs_v2_read(pixels, 4));
         rs_v2_write(base + V2_SWAP, 4, 1);
     } else if (action == 2) {
@@ -242,6 +245,10 @@ V2_API void v2_depth_frames(unsigned n)
         rs_v2_write(base+V2_CMD_BUMP, 4, at);
         // The two boards disagree on the last mask. Replay that case on CPU.
         V2_REQUIRE(!!v2_submitted == (test < 8));
+        // Read before LFB access. The first byte of this unaligned
+        // read belongs to the preceding register.
+        uint32_t in = rs_v2_read(base+V2_PIX_IN-1, 4) >> 8;
+        V2_REQUIRE(!v2_submitted && in && in == v2_chip->reg[V2_PIX_IN/4]);
         (void)rs_v2_read(base+V2_LFB, 4);
         for (unsigned i = 0; i < n; ++i) {
             V2Card *c = v2_chip+i;
