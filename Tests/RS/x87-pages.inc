@@ -76,16 +76,40 @@ x87_read:
     mov esi, 0x41000
     mov eax, [esi]
     fld1
+    fld1
+    faddp st(1), st(0)
     fstp qword ptr [esi]
     cmp ebp, 2
     jne failed
-    cmp dword ptr [0x60004], 0x3ff00000
+    cmp dword ptr [0x60004], 0x40000000
     jne failed
     fnstsw ax
     test ax, 0x3841
     jne failed
     test dword ptr [0x51104], 0x40
     jz failed
+
+    /* A series ends in register operations. FIP is the last one,
+       FDP the last RAM operand. FNSTSW AX must not replace either. */
+    inc edi
+    fld qword ptr [esi]
+    fld1
+    faddp st(1), st(0)
+series_last:
+    fchs
+    fnstsw ax
+    test ax, 0x41
+    jnz failed
+    fnstenv [0x48020]
+    .byte 0x81, 0x3d
+    .long 0x4802c
+    .long 0x1fc00 + (series_last - start)
+    jne failed
+    cmp dword ptr [0x48034], esi
+    jne failed
+    fistp dword ptr [0x48000]
+    cmp dword ptr [0x48000], -3
+    jne failed
 
     /* A writable alias replaces DEC/JNZ with INC/RET. */
     inc edi
@@ -100,7 +124,20 @@ x87_read:
     call eax
     cmp ebx, 6
     jne failed
+    /* The store is now inside a series. FABS, FIST [0x42008],
+       FLD1, RET. The FIST replaces FLD1 with INC EBX and RET. */
+    inc edi
+    mov dword ptr [0x40000], 0x15dbe1d9
+    mov dword ptr [0x40004], 0x00042008
+    mov dword ptr [0x40008], 0x90c3e8d9
+    mov eax, 0x40000
+    call eax
+    cmp ebx, 7
+    jne failed
     fstp st(0)
+    fnstsw ax
+    test ax, 0x3841
+    jne failed
     jmp x87_pages_ok
     .org 0x380
     mov edx, cr2

@@ -320,6 +320,53 @@ bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored)
     return true;
 }
 
+// Straight-line x87 arithmetic in a mixed integer block. There are no
+// loads of the control word, interrupt windows or changes of address
+// space in the accepted prefix. Do not read a later operand before a
+// preceding store. Commit the exact instruction and data pointers at
+// the last completed operation, including an early exit.
+unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code, unsigned size)
+{
+    if ((FPU_CTRLWORD & 0x3f) != 0x3f || !ready(ops) || !CPU_STAT_PAGING || CPU_STAT_VM86 ||
+        CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP) return 0;
+    uint32_t mask = rs_sequential_mask(rs_defaults()), next = run->next;
+    uint32_t data = 0;
+    unsigned seg = RS_NO_SEG, n = 0;
+    int clocks = run->clocks;
+    while (n < count) {
+        const RSOp *o = ops + n;
+        if (o->kind != RS_X87 || o->dst == RS_AX || ((o->mode ^ ops->mode) & RS_OP32)) break;
+        if (rs_memory(o)) {
+            uint32_t offset = rs_offset(o);
+            uint8_t *p = operand(o, offset);
+            if (!p) break;
+            data = offset;
+            seg = o->seg;
+            memory(o, p);
+            if (rs_stores(o) && rs_aliases(p, o->width, code, size)) run->stop = true;
+        } else {
+            if (o->opcode == 0xd9 && o->imm >= 0xf0) break;
+            compute(o);
+        }
+        run->previous = next;
+        next = (next + o->len) & mask;
+        clocks += o->cycles;
+        ++n;
+        if (run->stop || clocks >= CPU_REMCLOCK) break;
+    }
+    if (n) {
+        const RSOp *last = ops + n - 1;
+        record(last, run->previous);
+        if (seg != RS_NO_SEG) {
+            FPU_DATAPTR_SEG = CPU_REGS_SREG(seg);
+            FPU_DATAPTR_OFFSET = data;
+        }
+        run->clocks = clocks;
+        run->next = next;
+    }
+    return n;
+}
+
 // Limit a series of same-width transfers to one segment and one
 // already accessible page. A cold successor can fault on its first use.
 static unsigned span(const RSOp *o, uint32_t offset, int step)
@@ -615,6 +662,7 @@ static __attribute__((noinline)) bool accumulator_loop(const RSOp *ops, unsigned
 // overdraw the budget. Handle any partial iteration one op at a time.
 bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *code, unsigned size)
 {
+    if (!count || (ops[count - 1].kind != RS_JCC && ops[count - 1].kind != RS_LOOP)) return false;
     unsigned first = ops->kind == RS_MOV;
     if (count < first + 2 || (FPU_CTRLWORD & 0x3f) != 0x3f || !ready(ops + first)) return false;
     unsigned n = first, cost = first ? ops->cycles : 0, mask = rs_sequential_mask(rs_defaults());
@@ -709,6 +757,8 @@ bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *co
 }
 #else
 void rs_x87_select(void) {}
+unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code, unsigned size)
+{ return 0; }
 bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored) { return false; }
 bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *code, unsigned size)
 { return false; }

@@ -513,8 +513,23 @@ static RSShadow execute_block(bool step)
         uint32_t prev = run.pc;
         const RSOp *op = &block->op[i];
         bool implicit = op->kind == RS_CURSOR;
-        Result status = op->kind >= RS_STRING || implicit ? ASSIST :
-                        scalar(&run, op, (prev + op->len) & mask, code, block->size);
+        Result status;
+        if (op->kind == RS_X87 && i + 1 < n && op[1].kind == RS_X87 && rs_runtime.jit) {
+            RSFloatRun batch = {.next = prev, .clocks = run.cycles};
+            unsigned done = rs_x87_series(op, n - i, &batch, code, block->size);
+            if (done) {
+                i += done - 1;
+                op = &block->op[i];
+                run.pc = batch.next;
+                run.cycles = batch.clocks;
+                if (!batch.stop && run.cycles < CPU_REMCLOCK && i + 1 < n) continue;
+                prev = batch.previous;
+                status = batch.stop ? END : MORE;
+                goto retire;
+            }
+        }
+        status = op->kind >= RS_STRING || implicit ? ASSIST :
+                 scalar(&run, op, (prev + op->len) & mask, code, block->size);
         if (status != ASSIST) run.cycles += op->cycles;
         if (status == MORE && run.cycles < CPU_REMCLOCK && i + 1 < n) continue;
         // Retire a previously decoded register save or MOV SP in the
@@ -530,6 +545,7 @@ static RSShadow execute_block(bool step)
                 continue;
             }
         }
+retire:
         rs_runtime.scalar += i + (status != ASSIST);
         CPU_PREV_EIP = prev;
         CPU_EIP = run.pc;
