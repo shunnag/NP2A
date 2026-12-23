@@ -199,6 +199,9 @@ def main():
                       "Sources/NP2Kit/Library/RSWindows2000Launch.swift",
                       "Tests/NP2KitTests/RSWindows2000LaunchTests.swift"}
             if label == "full":
+                require({"Scripts/test-rs-2d", "Tests/RS/RS2D/display.c", "Tests/RS/RS2D/video.c",
+                         "Scripts/test-rs-voodoo2", "Tests/RS/Voodoo2/texture.h"} <= paths,
+                        "Full export lost display experiments")
                 require(launch <= paths and b"windowsLaunch" in patch and b"RSBootDiskLock" in patch
                         and b"--audio-buffer-ms" in patch and b"--rsmouse" in patch,
                         "Full export lost CLI startup or disk locking")
@@ -251,9 +254,9 @@ def main():
                         and b"0121-pci-find" not in patch and b"check_pci_find" not in patch,
                         label + " included the standalone PCI search fix")
                 require(not {"Patches/NP2kai/0123-pci-header.patch", "Sources/NP2Core/patched/io/pcidev.h",
-                             "Scripts/patch-upstream", "Scripts/test-rs-voodoo2"} & paths and
+                             "Scripts/patch-upstream", "Scripts/test-rs-voodoo2", "Scripts/test-rs-2d"} & paths and
                         b"0123-pci-header" not in patch and
-                        not any(p.startswith("Tests/RS/Voodoo2/") for p in paths),
+                        not any(p.startswith(("Tests/RS/Voodoo2/", "Tests/RS/RS2D/")) for p in paths),
                         label + " included standalone PCI or lab code")
                 require({"Scripts/report-rs", "Scripts/lib/rs-report.html", "Scripts/check-licenses"} <= paths,
                         label + " lost the measurement or licence checks")

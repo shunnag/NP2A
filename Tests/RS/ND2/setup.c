@@ -1,6 +1,6 @@
 /* Only built into a disposable test floppy. Install the user's original
- * NPDISP 0.3 driver, select a single primary monitor, then verify it after
- * another cold boot. No kernel patch, file replacement or driver policy change.
+ * NPDISP 0.3 driver or a separately compiled RS2D test, then verify one
+ * primary monitor after another cold boot. The driver policy is unchanged.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -10,8 +10,16 @@
 #include "../Mouse/trial.h"
 
 static const GUID display = {0x4d36e968, 0xe325, 0x11ce, {0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18}};
-static const char hardware[] = "Root\\NPDISP2000\0";
+#ifdef RS2D_LAB
+#define DEVICE_ID "RS2DLAB"
+static const char inf[] = "A:\\RS2D.INF";
+static const char name[] = "NP2A-RS 2D Display Lab";
+#else
+#define DEVICE_ID "NPDISP2000"
+static const char inf[] = "A:\\NPDISP.INF";
 static const char name[] = "Neko Project 21/W Display Adapter";
+#endif
+static const char hardware[] = "Root\\" DEVICE_ID "\0";
 static DISPLAY_DEVICEA devices[8];
 
 static void error(unsigned line)
@@ -40,18 +48,20 @@ static void install(void)
             continue;
         }
         CHECK(type == REG_MULTI_SZ && size >= 2 && !ids[size-2] && !ids[size-1]);
-        for (char *p = ids; *p; p += lstrlenA(p)+1) CHECK(lstrcmpiA(p, hardware) != 0);
+        for (char *p = ids; *p; p += lstrlenA(p)+1) {
+            CHECK(lstrcmpiA(p, "Root\\NPDISP2000") && lstrcmpiA(p, "Root\\RS2DLAB"));
+        }
     }
     CHECK(GetLastError() == ERROR_NO_MORE_ITEMS);
     CHECK(SetupDiDestroyDeviceInfoList(list));
     list = SetupDiCreateDeviceInfoList(&display, NULL);
     CHECK(list != INVALID_HANDLE_VALUE);
-    CHECK(SetupDiCreateDeviceInfoA(list, "NPDISP2000", &display, NULL, NULL, DICD_GENERATE_ID, &d));
+    CHECK(SetupDiCreateDeviceInfoA(list, DEVICE_ID, &display, NULL, NULL, DICD_GENERATE_ID, &d));
     CHECK(SetupDiSetDeviceRegistryPropertyA(list, &d, SPDRP_HARDWAREID,
                                            (const BYTE *)hardware, sizeof(hardware)));
     CHECK(SetupDiCallClassInstaller(DIF_REGISTERDEVICE, list, &d));
     BOOL restart = FALSE;
-    CHECK(UpdateDriverForPlugAndPlayDevicesA(NULL, hardware, "A:\\NPDISP.INF", 0, &restart));
+    CHECK(UpdateDriverForPlugAndPlayDevicesA(NULL, hardware, inf, 0, &restart));
     CHECK(SetupDiDestroyDeviceInfoList(list));
 }
 

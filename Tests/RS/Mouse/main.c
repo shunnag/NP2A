@@ -100,7 +100,11 @@ static void desktop(const char *disk, unsigned wait)
     CHECK(s.processors == 2 && s.apic_present && s.online_mask == 3);
     CHECK(api->get_framebuffer(&fb) == NP2A_OK);
     CHECK(fb.width == (npdisp ? 1024 : 800) && fb.height == (npdisp ? 768 : 600));
+#ifdef RS2D_LAB
+    if (npdisp) CHECK(rs_test_shape() == 0); /* Test DLL leaves pointers to GDI. */
+#else
     if (npdisp) CHECK(rs_test_shape() != 0);
+#endif
     CHECK(api->fdd_insert(0, disk, true) == NP2A_OK);
     run(180);
 }
@@ -158,12 +162,18 @@ static void setup_display(const char *floppy, unsigned step)
     const char *program[] = {"", "a:\\ndset.exe i", "a:\\ndset.exe m", "a:\\ndset.exe v"};
     launch(program[step], 12);
     CHECK(status[12] == step);
+#ifdef RS2D_LAB
+    const unsigned device = 0x64047559;
+    const char *message = "Windows 2000: confirming NP2A-RS 2D Display Lab on the copy";
+#else
+    const unsigned device = 0xe1288661;
+    const char *message = "Windows 2000: confirming Neko Project 21/W Display Adapter on the copy";
+#endif
     int confirmed = 0;
     for (unsigned f = 0; f < 9000 && !seen[15]; ++f) {
         run(1);
-        if (step == 1 && !confirmed && !(f % 40) && driver_prompt(0xe1288661)) {
-            /* Only after checking the complete unmodified HDM in Python. */
-            puts("Windows 2000: confirming Neko Project 21/W Display Adapter on the copy");
+        if (step == 1 && !confirmed && !(f % 40) && driver_prompt(device)) {
+            puts(message);
             confirmed = 1;
             key(0x1c);
         }

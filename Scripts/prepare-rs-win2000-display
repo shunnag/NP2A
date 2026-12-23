@@ -42,7 +42,7 @@ def media(tmp, llvm, disk):
     return floppy
 
 
-def prepare(tmp, host, floppy, disk, pci):
+def prepare(tmp, host, floppy, disk, pci, *, adapter="NPDISP"):
     def boot(mode, source, dedicated):
         folder = tmp / mode
         folder.mkdir(mode=0o700)
@@ -61,7 +61,7 @@ def prepare(tmp, host, floppy, disk, pci):
     installed = boot("install", disk, False)
     configured = boot("select", installed, True)
     boot("verify", configured, True)
-    print("Verified one primary NPDISP display, 1024x768x32, two processors", flush=True)
+    print(f"Verified one primary {adapter} display, 1024x768x32, two processors", flush=True)
     return configured
 
 

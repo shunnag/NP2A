@@ -22,7 +22,7 @@ MOUSE = runpy.run_path(str(ROOT / "Scripts/build-rs-mouse"))
 B = VD["B"]
 
 
-def build_host(root, *, legacy=False):
+def build_host(root, *, legacy=False, instrument=None):
     manifest = B["prepare_project"](root, False, rs=True)
     file = root / "Sources/NP2Core/rs/extended.c"
     point = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
@@ -58,6 +58,8 @@ __attribute__((visibility("default"))) unsigned rs_test_shape(void)
     return rs_nd2.shape ? rs_nd2.cursor.format : 0;
 }
 """)
+    if instrument is not None:
+        instrument(root)
     return B["compile_bench"](root, manifest)
 
 
