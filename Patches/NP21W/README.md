@@ -10,6 +10,8 @@
 | [Cirrus](rev108b7-cirrus-packed.patch) | 通常の画素書き込みで16・32ビット分の判定を共有 | [test-packed.py](test-packed.py) |
 | [PCI BIOS](rev108b7-pci-find.patch) | 同一型番の2枚目を検索し、3枚目で終了 | [test-pci-find.py](test-pci-find.py) |
 | [PCI 構成ヘッダー](rev108b7-pci-header.patch) | 割り込み情報が機器固有レジスタに重ならない | [test-pci-header.py](test-pci-header.py) |
+| [NPMOUSEの初期化](rev108b7-npmouse-lock.patch) | NP2の識別に失敗してもロックと割り込みレベルを元に戻す | [test-npmouse.py](test-npmouse.py) |
+| [NPMOUSEのビルド](rev108b7-npmouse-kdprint.patch) | WDMのKdPrintマクロで通常版とデバッグ版をビルドする | [test-npmouse.py](test-npmouse.py) の `--bin` |
 
 各試験は上記のソースZIPをそのまま受け取り、一時フォルダで対象の差分だけを適用します。MacではPython 3.9以降、Git、ClangとClang++を用意し、リポジトリのルートで次のように実行します。Windowsのディスクやゲスト用ドライバは不要です。
 
@@ -21,9 +23,20 @@ python3 Patches/NP21W/test-npdisp.py "$src" --sanitize
 python3 Patches/NP21W/test-packed.py "$src"
 python3 Patches/NP21W/test-pci-find.py "$src"
 python3 Patches/NP21W/test-pci-header.py "$src"
+python3 Patches/NP21W/test-npmouse.py "$src"
 ```
 
-## Windows向けに6ファイルをコンパイルする
+## Windows 2000用NPMOUSEを確認する
+
+`np2tool/npmouse/w2k/npmouse.c` の `SendNP2Check` は「NP2」の照合途中で戻るときにロックを解放していません。[取得前のIRQLを使って解放](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kereleasespinlock)する差分を用意しました。元の関数を使い、初期IRQL 0・1・2と、正常応答・先頭・中央・末尾の不一致を組み合わせた模擬ポート試験で、解放漏れは12件中9件から0件になりました。通常の初期化はIRQL 0で行います。既に起動したゲストの速度への効果は見込んでいません。
+
+もう一つの差分は[二重の括弧を要求するKdPrint](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kdprint)に合わせます。下のコマンドで未修正のマクロ展開エラーを再現し、修正後は `DBG=0` と `DBG=1` の両方でx86向けにリンクします。インポートは `ntoskrnl.exe` と `HAL.dll` だけで、デバッグ時だけ `DbgPrint` を参照します。確認したのは配布ZIPに含まれるソースで、既存の配布バイナリへの適用状況は不明です。
+
+```sh
+python3 Patches/NP21W/test-npmouse.py "$src" --bin /path/to/llvm-mingw/bin
+```
+
+## エミュレータ本体の6ファイルをWindows向けにコンパイルする
 
 6つのパッチは独立しています。一緒に使う場合の確認には、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。
 
