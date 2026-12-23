@@ -78,6 +78,13 @@ extension BootTests {
                         ["--windows-2000", "--check"], ["--windows-2000", "/image.iso"],
                         ["--windows-2000", "guest.hdi"], ["--windows-2000", "~/guest.hdi"],
                         ["--windows-2000", "disk\0.hdi"], ok + ok, ok + ["--check", "--check"],
+                        ok + ["--cpu-multiplier", "0"], ok + ["--cpu-multiplier", "1748"],
+                        ok + ["--cpu-multiplier", "1.5"], ok + ["--cpu-multiplier", "-8"],
+                        ok + ["--memory-mb", "0"], ok + ["--memory-mb", "+32"],
+                        ok + ["--memory-mb", "064"], ok + ["--memory-mb", "4001"],
+                        ok + ["--memory-mb", "4294967296"],
+                        ok + ["--cpu-multiplier", "2", "--cpu-multiplier", "32"],
+                        ok + ["--memory-mb", "64", "--memory-mb", "256"],
                         ok + ["--voodoo2", "1"], ok + ["--pci", "--voodoo2", "3"],
                         ok + ["--pci", "--voodoo2", "01"], ok + ["--voodoo2", "SLI", "--pci"],
                         ok + ["--voodoo2", "1", "--pci", "--voodoo2", "2"],
@@ -100,6 +107,14 @@ extension BootTests {
             #expect(plan.image.path == args[1])
             #expect(plan.settings == CoreCatalog(.pc9821).appDefaults)
             #expect(plan.settings[number: "rs_v2"] == 0)
+            let expanded = try launch(args + ["--cpu-multiplier", "768", "--memory-mb", "256",
+                                              "--pci", "--display", "npdisp", "--voodoo2", "2"])
+            #expect(expanded.settings.multiplier == 768 && expanded.settings.effectiveMultiplier == 768)
+            #expect(expanded.settings.memoryMB == 256 && expanded.settings[number: "rs_v2"] == 2)
+            #expect(expanded.summary.contains("RAM=256MB multiplier=768"))
+            let maximum = try launch(args + ["--memory-mb", "4000", "--cpu-multiplier", "1747"])
+            #expect(maximum.settings.memoryMB == 4000 && maximum.settings.effectiveMultiplier == 1747)
+            #expect(try launch(args).settings == plan.settings)
             for count in 0...2 {
                 let other = try launch(args + ["--voodoo2", String(count), "--pci", "--display", "npdisp"])
                 #expect(other.pci && other.settings[bool: "USE98PCI"])
@@ -239,6 +254,10 @@ extension BootTests {
             try previous.write(to: ini)
             var choices = [[], ["--display", "npdisp", "--audio", "wss", "--pci"], ["--display", "off", "--audio", "off"]]
             if catalog.hasFeature(.soundBlaster16) { choices.append(["--audio", "sb16"]) }
+            if catalog.has("rs_v2") {
+                choices.append(["--display", "npdisp", "--pci", "--voodoo2", "2",
+                                "--cpu-multiplier", "768", "--memory-mb", "256"])
+            }
             let cases = Launch.DiskFormat.allCases.flatMap { format in choices.map { (format, $0) } }
             for (index, entry) in cases.enumerated() {
                 let (format, choice) = entry

@@ -130,6 +130,32 @@ footer { padding:16px 2px; font-size:.87rem; color:var(--sub) }
       <p id="voodoo2-help">PCIを使う場合に選べます。2D用の画面はそのまま使います。ドライバ対応は実験中です。</p>
     </div>
     <details>
+      <summary>CPU倍率と拡張メモリ</summary>
+      <div class="grid">
+        <label>基準クロック 2.4576 MHz
+          <select id="multiplier" aria-describedby="speed-help">
+            <option value="32">32倍（標準）</option>
+            <option value="48">48倍</option>
+            <option value="64">64倍</option>
+            <option value="128">128倍</option>
+            <option value="256">256倍</option>
+            <option value="512">512倍</option>
+            <option value="768">768倍</option>
+          </select>
+        </label>
+        <label>拡張メモリ
+          <select id="memory">
+            <option value="64">64 MB（標準）</option>
+            <option value="128">128 MB</option>
+            <option value="256">256 MB</option>
+            <option value="512">512 MB</option>
+            <option value="1024">1024 MB</option>
+          </select>
+        </label>
+      </div>
+      <p id="speed-help" class="hint"></p>
+    </details>
+    <details>
       <summary>音が途切れるとき</summary>
       <label for="buffer">Macの音声バッファ</label>
       <select id="buffer" aria-describedby="buffer-help">
@@ -184,6 +210,11 @@ function valid(path, suffix) {
 function update() {
   field("wheel").disabled = !field("seamless").checked;
   if (field("wheel").disabled) field("wheel").checked = false;
+  const multiplier = field("multiplier").value;
+  const memory = field("memory").value;
+  field("speed-help").textContent = (2.4576 * multiplier).toFixed(2) + " MHz。" +
+    (Number(multiplier) > 32 ? "高い倍率では映像や音声が実時間に追いつかない場合があります。" :
+                              "この起動だけに適用します。");
   const disk = field("disk").value;
   field("voodoo2").disabled = !field("pci").checked;
   const app = field("app").value;
@@ -206,6 +237,8 @@ function update() {
   }
 
   const args = ['--windows-2000 "$disk"', "--display", field("display").value, "--audio", field("audio").value];
+  if (multiplier !== "32") args.push("--cpu-multiplier", multiplier);
+  if (memory !== "64") args.push("--memory-mb", memory);
   if (field("buffer").value !== "50") args.push("--audio-buffer-ms", field("buffer").value);
   if (field("fast").checked) args.push("--fast-start");
   if (!field("seamless").checked) args.push("--no-seamless");

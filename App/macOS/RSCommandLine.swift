@@ -20,9 +20,11 @@ enum RSCommandLine {
 
     private static let help = """
     Boot a writable PC-9800 Windows 2000 MPS installation on IDE 0 (HDI or NHD).
-    RS (IA-32), two CPUs, APIC, 64 MB, automatic backend, 2.4576 MHz x 32.
+    RS (IA-32), two CPUs, APIC, automatic backend. Defaults to 64 MB and 2.4576 MHz x 32.
     Ordinary settings, mounted disks, shared folders and Resume are not loaded.
 
+      --cpu-multiplier N          Multiply 2.4576 MHz by N. Higher values can slow down playback.
+      --memory-mb N               Extended RAM in MB
       --display xe10|npdisp|off   Display adapter (default xe10)
       --audio 86|wss|sb16|off     Sound board (default PC-9801-86)
       --audio-buffer-ms 50|80|100 Mac audio queue target (default 50 ms).
@@ -44,9 +46,11 @@ enum RSCommandLine {
     """
     private static let japaneseHelp = """
     PC-9800 MPS用のWindows 2000をIDEの1台目（HDIまたはNHD）から起動します。
-    RS (IA-32)、2 CPU、APIC、64 MB、自動、2.4576 MHz × 32。
+    RS (IA-32)、2 CPU、APIC、実行方式は自動。標準は64 MB、2.4576 MHz × 32です。
     普段の設定、接続中のディスク、共有フォルダ、再開状態は読み込みません。
 
+      --cpu-multiplier N          2.4576 MHzの倍率。高い値では実時間より遅くなる場合があります
+      --memory-mb N               拡張メモリの容量（MB）
       --display xe10|npdisp|off   画面（標準はCirrus · Xe10）
       --audio 86|wss|sb16|off     音源（標準はPC-9801-86、offで音源なし）
       --audio-buffer-ms 50|80|100 Macの音声バッファの目標値（標準50 ms）

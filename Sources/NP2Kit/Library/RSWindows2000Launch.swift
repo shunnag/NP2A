@@ -146,6 +146,8 @@ public struct RSWindows2000Launch: Sendable {
         var display = Display.xe10
         var audio = Audio.board86
         var audioBuffer = AudioBuffer.standard
+        var multiplier: UInt32?
+        var memoryMB: Int?
         var cards = 0
         while let key = args.next() {
             if key.hasPrefix("-psn_") { continue }
@@ -156,11 +158,16 @@ public struct RSWindows2000Launch: Sendable {
             }
             guard flags.insert(key).inserted else { throw Failure.syntax(key) }
             switch key {
-            case "--windows-2000", "--display", "--audio", "--audio-buffer-ms", "--voodoo2":
+            case "--windows-2000", "--display", "--audio", "--audio-buffer-ms", "--voodoo2",
+                 "--cpu-multiplier", "--memory-mb":
                 guard let value = args.next(), !value.isEmpty, !value.hasPrefix("-"),
                       !value.utf8.contains(0) else { throw Failure.syntax(key) }
                 switch key {
                 case "--windows-2000": file = value
+                case "--cpu-multiplier", "--memory-mb":
+                    guard let n = UInt32(value), n > 0, String(n) == value else { throw Failure.syntax(key) }
+                    if key == "--cpu-multiplier" { multiplier = n }
+                    else { memoryMB = Int(n) }
                 case "--voodoo2":
                     guard let count = Int(value), (0...2).contains(count), String(count) == value else {
                         throw Failure.syntax(key)
@@ -200,6 +207,16 @@ public struct RSWindows2000Launch: Sendable {
         selection.display = display.accelerator
         selection.audio = audio.board
         guard var settings = RSWindows2000.freshSettings(pci: pci, selection: selection) else { throw Failure.unsupported }
+        // A command-line request must match the machine after reset.
+        // Reject values that would silently wrap or be clamped by the core.
+        if let multiplier {
+            settings.multiplier = multiplier
+            guard settings.effectiveMultiplier == multiplier else { throw Failure.syntax("--cpu-multiplier") }
+        }
+        if let memoryMB {
+            settings.memoryMB = memoryMB
+            guard CoreCatalog(.pc9821).extendedMemoryMB(settings) == memoryMB else { throw Failure.syntax("--memory-mb") }
+        }
         if cards > 0 {
             guard CoreCatalog(.pc9821).has("rs_v2") else { throw Failure.unsupported }
             settings[number: "rs_v2"] = cards
@@ -256,7 +273,7 @@ public struct RSWindows2000Launch: Sendable {
     }
 
     public var summary: String {
-        "PC-9821 RS CPUs=2 APIC=on RAM=64MB IDE0=\(format.rawValue.uppercased()) PCI=\(pci ? "on" : "off") " +
+        "PC-9821 RS CPUs=2 APIC=on RAM=\(settings.memoryMB)MB multiplier=\(settings.multiplier) IDE0=\(format.rawValue.uppercased()) PCI=\(pci ? "on" : "off") " +
         "display=\(display.rawValue) audio=\(audio.rawValue) seamless=\(seamless ? "on" : "off") " +
         "rsmouse=\(mouseWheel ? "on" : "off") " +
         "fast-start=\(fastStart ? "on" : "off") audio-buffer-ms=\(audioBuffer.rawValue) voodoo2=\(settings[number: "rs_v2"])"

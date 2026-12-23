@@ -36,7 +36,7 @@ def check(app):
     run(0, "--version", expect=[info["NP2AVersion"]])
     for flag in ("--help", "-h"):
         run(0, flag, expect=["--windows-2000", "--check", "--fast-start", "--no-seamless", "--rsmouse",
-                             "--audio-buffer-ms 50|80|100", "HDI", "NHD"])
+                             "--audio-buffer-ms 50|80|100", "--cpu-multiplier", "--memory-mb", "HDI", "NHD"])
     for language, help_text, error_text in (("ja", "読み込みません", "引数"), ("en", "not loaded", "argument")):
         prefix = ["-AppleLanguages", f"({language})"]
         lock = "同時使用" if language == "ja" else "share this lock"
@@ -70,6 +70,10 @@ def check(app):
                              "display=xe10", "audio=86", "seamless=on", "rsmouse=off", "fast-start=off", "audio-buffer-ms=50"])
         run(0, *args, "--pci", "--voodoo2", "2", expect=["PCI=on", "voodoo2=2"])
         run(0, *args, "--voodoo2", "1", "--pci", expect=["PCI=on", "voodoo2=1"])
+        run(0, *args, "--cpu-multiplier", "768", "--memory-mb", "256", "--pci", "--voodoo2", "2",
+            expect=["multiplier=768", "RAM=256MB", "voodoo2=2"])
+        run(os.EX_USAGE, *args, "--cpu-multiplier", "1748")
+        run(os.EX_USAGE, *args, "--memory-mb", "4001")
         run(os.EX_USAGE, *args, "--voodoo2", "2")
         run(os.EX_USAGE, *args, "--pci", "--voodoo2", "3")
         run(0, *args, "--rsmouse", expect=["seamless=on", "rsmouse=on"])
