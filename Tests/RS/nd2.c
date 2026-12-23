@@ -46,7 +46,7 @@ static void transport(void)
 {
     unsigned w, h;
     assert(get(0) == 0x3244504e && get(4) == 0x10003);
-    assert(get(0x28) == 0x1135d && get(0x2c) == ND2_BASE && get(0x30) == 0x4000000);
+    assert(get(0x28) == 0x113dd && get(0x2c) == ND2_BASE && get(0x30) == 0x4000000);
     assert(!nd2_geometry(&device, &w, &h));
     assert(nd2_read(&device, ND2_CONTROL + 1, 4) == 0x03324450);
     assert(nd2_read(&device, ND2_CONTROL + 3, 2) == 0x0332);
@@ -308,7 +308,7 @@ static void text(void)
         store(PACKET+4*off, q[off]);
     }
     device.text = false;
-    assert(get(0x28) == 0x1131f && command(0x12) == 3);
+    assert(get(0x28) == 0x1139f && command(0x12) == 3);
     device.text = true;
     for (unsigned i = 0; i < w*25; ++i) assert(pixels[i] == KEEP);
     store(SECOND+8, 257);
@@ -352,7 +352,7 @@ static void pointer(void)
     memcpy(ram+PACKET+44, mono, 8);
     for (int i = 0; i < 5; ++i) nd2_write(&device, ND2_BASE+4*i, 4, bg);
     device.pointer = false;
-    assert(get(0x28) == 0x35f && command(0x16) == 3);
+    assert(get(0x28) == 0x3df && command(0x16) == 3);
     device.pointer = true;
     assert(command(0x16) == 1 && device.shape && nd2_pointer_size(&device.cursor) == 8);
     const uint32_t *out = nd2_scanout(&device);
@@ -555,6 +555,87 @@ static void effects(void)
     puts("GDI effects: clipped ramps, 394752 alpha samples, colour key, overlap and fallback OK");
 }
 
+static void scaling(void)
+{
+    enum { W = 640, H = 480, BG = 0x946032 };
+    uint32_t q[39] = {0x10000, 156, 0x12, 3, 9};
+    q[16] = q[17] = SURFACE; q[22] = RECT; q[23] = RECT+16;
+    q[28] = 3; q[29] = 0xcccc;
+    memcpy(ram + PACKET, q, sizeof q);
+    uint32_t surface[13] = {0,0,0,0,256,6,6144,IMAGE,IMAGE+5120,(uint32_t)-1024,1,6,0};
+    memcpy(ram + SURFACE, surface, sizeof surface);
+    for (unsigned k = 0; k < 256*6; ++k) store(IMAGE + 4*k, 0x370000 + k);
+    int r[] = {0,0,237,1,0,0,142,1};
+    memcpy(ram + RECT, r, sizeof r);
+    device.scale = false;
+    assert(!(get(0x28) & 0x80) && command(0x12) == 3);
+    device.scale = true;
+    unsigned comparisons = 0;
+    // Compare the incremental sampler with independent integer division.
+    // Include ties, 1:1, single-column images and last-column sampling.
+    for (unsigned sw = 1; sw <= 256; ++sw) {
+        store(RECT+24, sw);
+        for (unsigned dw = 1; dw <= 257; ++dw) {
+            store(RECT+8, dw);
+            pixels[dw] = BG;
+            assert(command(0x12) == 1 && pixels[dw] == BG);
+            for (unsigned x = 0; x < dw; ++x)
+                assert(pixels[x] == 0x370500 + (2*x+1)*sw / (2*dw));
+            comparisons += dw;
+        }
+    }
+    // Negative origin, a very large stretch, both axes clipped at the
+    // monitor edge, negative source pitch, and a split destination.
+    q[3] = 2; q[1] = 188; q[5] = q[6] = (uint32_t)-1000;
+    q[9] = 2; q[10] = 2; q[11] = 156;
+    memcpy(ram + PACKET, q, sizeof q);
+    memcpy(ram + RECT, (int[]){-15000,-15000,17768,17768,1,0,256,6},32);
+    memcpy(ram + PACKET+156, (int[]){998,998,1135,1498,1145,1100,1680,1480},32);
+    for (unsigned i = 0; i < W*H; ++i) pixels[i] = BG;
+    assert(command(0x12) == 1);
+    for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
+        unsigned sx = 1 + (2*(x+16000)+1)*255/65536;
+        unsigned sy = (2*(y+16000)+1)*6/65536;
+        unsigned value = (x < 135 || (x >= 145 && y >= 100)) ? 0x370000 + (5-sy)*256 + sx : BG;
+        assert(pixels[y*W+x] == value);
+    }
+    // No partial result on inaccessible last row or unsupported packets.
+    device.dirty = false;
+    pixels[0] = BG;
+    blocked = IMAGE;
+    assert(command(0x12) == 3 && pixels[0] == BG && !device.dirty);
+    blocked = UINT32_MAX;
+    static const unsigned bad[][2] = {
+        {4,1}, {4,13}, {16,0}, {17,0}, {18,1}, {20,1}, {28,4}
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        unsigned off = bad[i][0];
+        store(PACKET+off*4, bad[i][1]);
+        assert(command(0x12) == 3 && !device.dirty);
+        store(PACKET+off*4, q[off]);
+    }
+    store(PACKET+12, 3); store(PACKET+116, 0x6666);
+    assert(command(0x12) == 3 && !device.dirty);
+    store(PACKET+116, 0xcccc);
+    store(RECT+8, INT32_MAX); store(RECT, INT32_MIN);
+    assert(command(0x12) == 3 && !device.dirty);
+    store(PACKET+92, 0xfffffffcu);
+    assert(command(0x12) == 2 && !device.dirty);
+
+    // The first band overwrites input needed by the second.
+    q[4] = 11; q[5] = q[6] = 0; q[7] = q[8] = 1;
+    memcpy(ram + PACKET, q, sizeof q);
+    memcpy(ram + RECT, (int[]){1,3,32,18,0,0,16,8},32);
+    memcpy(ram + PACKET+156, (int[]){1,3,32,9,1,9,32,18},32);
+    for (unsigned i = 0; i < W*19; ++i) pixels[i] = i;
+    assert(command(0x12) == 1);
+    for (unsigned y = 0; y < 15; ++y) for (unsigned x = 0; x < 31; ++x) {
+        unsigned sx = 1 + (2*x+1)*16/62, sy = 1 + (2*y+1)*8/30;
+        assert(pixels[(3+y)*W+1+x] == sy*W + sx);
+    }
+    printf("GDI scale: %u samples, 32K clipping, negative pitch, overlap and fallback OK\n", comparisons);
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -565,6 +646,7 @@ int main(void)
     pointer();
     lines();
     effects();
+    scaling();
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");

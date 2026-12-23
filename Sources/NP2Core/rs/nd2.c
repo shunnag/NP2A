@@ -10,7 +10,7 @@ enum {
     TEST = 1, INFO, MODE, SELECT, BLIT = 0x10, GDI = 0x12, POINTER = 0x16,
     OK = 1, INVALID, UNSUPPORTED,
     PRESENT = 1, ENABLED = 2, HOSTCALL = 4, MODES = 8, BITBLT = 16, TEXT = 64,
-    EFFECTS = 0x100, LINES = 0x200, HOST_POINTER = 0x1000, HOST_ALPHA = 0x10000,
+    STRETCH = 0x80, EFFECTS = 0x100, LINES = 0x200, HOST_POINTER = 0x1000, HOST_ALPHA = 0x10000,
     COMMAND_VERSION = 0x10000
 };
 
@@ -27,7 +27,7 @@ enum { MODE_COUNT = sizeof(modes) / sizeof(modes[0]) };
 bool nd2_create(ND2 *d, uint8_t *(*page)(void *, uint32_t, bool), void *context)
 {
     *d = (ND2){.pixels = calloc(1, ND2_SIZE), .page = page, .context = context,
-               .accelerate = true, .text = true, .effects = true,
+               .accelerate = true, .text = true, .effects = true, .scale = true,
                .state = {.width = 640, .height = 480, .depth = 32, .stride = 2560}};
     if (!d->pixels) return false;
     // No pages of the composite display need to be touched until
@@ -357,7 +357,7 @@ static unsigned gdi(ND2 *d)
 {
     enum { MAX_GLYPHS = 256, MAX_CLIPS = 64, COPY_PEN = 13 };
     unsigned w, h;
-    if ((!d->text && !d->effects) || !nd2_geometry(d, &w, &h)) return UNSUPPORTED;
+    if ((!d->text && !d->effects && !d->scale) || !nd2_geometry(d, &w, &h)) return UNSUPPORTED;
     uint32_t address = d->state.address;
     Gdi q;
     if (!fetch(d, address, &q, sizeof(q)) || q.version != COMMAND_VERSION || q.command != GDI ||
@@ -369,6 +369,8 @@ static unsigned gdi(ND2 *d)
             q.value[2] == UINT32_MAX || (q.arg[4] && q.value[3] == UINT32_MAX) ||
             q.value[4] > 1 || q.glyphs > MAX_GLYPHS || q.glyphs != q.value[1] ||
             q.stride != sizeof(GlyphPos)) return UNSUPPORTED;
+    } else if (q.operation == STRETCH_BLT || q.operation == STRETCH_ROP) {
+        if (!d->scale || !q.arg[0]) return UNSUPPORTED;
     } else if (!d->effects || !q.arg[0] ||
                (q.operation != LINE_TO && q.operation != GRADIENT &&
                 q.operation != COLOR_KEY && q.operation != ALPHA_BLEND))
@@ -392,6 +394,8 @@ static unsigned gdi(ND2 *d)
                 if (intersect(clip[i], clip[j], &overlap)) return UNSUPPORTED;
         }
     }
+    if (q.operation == STRETCH_BLT || q.operation == STRETCH_ROP)
+        return stretch(d, &q, w, h, clip, count);
     if (q.operation == LINE_TO) return solid_line(d, &q, w, clip, count);
     if (q.operation == GRADIENT) return gradient(d, &q, w, h, clip, count);
     if (q.operation != 1) return composite(d, &q, w, h, clip, count);
@@ -499,7 +503,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case 0x10: return s->active ? 32 : s->depth;
     case 0x14: return s->active ? modes[s->mode].width * 4 : s->stride;
     case 0x28: return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
-                      (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0) |
+                      (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0) | (d->scale ? STRETCH : 0) |
                       (d->effects ? EFFECTS | LINES : 0) | (d->pointer ? HOST_POINTER | HOST_ALPHA : 0);
     case 0x2c: return ND2_BASE;
     case 0x30: return ND2_SIZE;

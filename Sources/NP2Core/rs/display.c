@@ -21,6 +21,8 @@ void rs_nd2_reset(void)
         rs_nd2.text = !value || strcmp(value, "0") != 0;
         value = getenv("NP2A_RS_NPDISP_EFFECTS");
         rs_nd2.effects = !value || strcmp(value, "0") != 0;
+        value = getenv("NP2A_RS_NPDISP_SCALE");
+        rs_nd2.scale = !value || strcmp(value, "0") != 0;
         value = getenv("NP2A_RS_NPDISP_POINTER");
         if (value && !strcmp(value, "0")) rs_nd2.pointer = false;
     }

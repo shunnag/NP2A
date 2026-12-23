@@ -4,7 +4,8 @@
 #ifndef NP2A_RS_ND2_EFFECTS_H
 #define NP2A_RS_ND2_EFFECTS_H
 
-enum { LINE_TO = 4, COLOR_KEY = 6, ALPHA_BLEND = 7, GRADIENT = 8 };
+enum { STRETCH_BLT = 2, STRETCH_ROP = 3, LINE_TO = 4, COLOR_KEY = 6,
+       ALPHA_BLEND = 7, GRADIENT = 8 };
 typedef struct {
     Point pos;
     uint16_t red, green, blue, alpha;
@@ -169,6 +170,73 @@ static inline void blend_row(uint32_t *row, const uint32_t *samples, unsigned le
     for (; x < length; ++x) row[x] = blend_pixel(samples[x], row[x], opacity, per_pixel);
 }
 
+// Snapshot before the first write. The same screen may be both source
+// and destination, and the first clip may overwrite a later clip's input.
+static bool snapshot(ND2 *d, const Gdi *q, unsigned w, unsigned h,
+                     Rect src, unsigned width, unsigned height)
+{
+    if (!(q->surfaces & 2))
+        return bitmap(d, q->arg[1], src.left, src.top, width, height);
+    int64_t sx = (int64_t)src.left + q->src_origin.x, sy = (int64_t)src.top + q->src_origin.y;
+    if (sx < 0 || sy < 0 || sx + width > w || sy + height > h || !reserve(d, width * height))
+        return false;
+    for (unsigned y = 0; y < height; ++y)
+        memcpy(d->scratch + y * width, d->pixels + (y + sy) * w + sx, 4 * width);
+    return true;
+}
+
+// Windows 2000 COLORONCOLOR samples floor((2*i+1)*src / (2*dst)).
+// Round a 32.32 step *up* to preserve exact ties. For dst <= 32768
+// the total error is < dst/2^32, smaller than 1/(2*dst). Starting
+// with step/2 drops at most half of one fixed-point unit.
+static uint64_t scale_step(unsigned src, unsigned dst)
+{
+    return (((uint64_t)src << 32) + dst - 1) / dst;
+}
+
+static unsigned stretch(ND2 *d, const Gdi *q, unsigned w, unsigned h,
+                        const Rect *clip, unsigned count)
+{
+    // Unmasked, trivial colour translation, no colour adjustment,
+    // positive extents and SRCCOPY only. Windows handles other ROPs.
+    if ((q->surfaces != 9 && q->surfaces != 11) || !q->arg[1] || q->arg[2] || q->arg[4] ||
+        q->value[0] != 3 || (q->operation == STRETCH_ROP && q->value[1] != 0xcccc))
+        return UNSUPPORTED;
+    Rect dst, src;
+    if (!fetch(d, q->arg[6], &dst, sizeof dst) || !fetch(d, q->arg[7], &src, sizeof src))
+        return INVALID;
+    int64_t dw = (int64_t)dst.right - dst.left, dh = (int64_t)dst.bottom - dst.top;
+    int64_t sw = (int64_t)src.right - src.left, sh = (int64_t)src.bottom - src.top;
+    if (dw <= 0 || dh <= 0 || dw > 32768 || dh > 32768 ||
+        sw <= 0 || sh <= 0 || sw > 8192 || sh > 8192 || sw*sh > ND2_SIZE / 4)
+        return UNSUPPORTED;
+    Rect bounds = visible(dst, q->dst_origin, w, h);
+    if (bounds.left >= bounds.right || bounds.top >= bounds.bottom) return OK;
+    if (!snapshot(d, q, w, h, src, sw, sh)) return UNSUPPORTED;
+    int64_t dx = (int64_t)dst.left + q->dst_origin.x, dy = (int64_t)dst.top + q->dst_origin.y;
+    uint64_t step_x = scale_step(sw, dw), step_y = scale_step(sh, dh);
+    for (unsigned n = 0; n < count; ++n) {
+        Rect box;
+        if (!intersect(bounds, clip[n], &box)) continue;
+        // Clipping never resets the sampling phase.
+        uint64_t first = step_x/2 + (box.left - dx) * step_x;
+        uint64_t v = step_y/2 + (box.top - dy) * step_y;
+        for (int y = box.top; y < box.bottom; ++y, v += step_y) {
+            uint32_t *out = d->pixels + y * w;
+            const uint32_t *in = d->scratch + (v >> 32) * sw;
+            if (sw == dw) {
+                memcpy(out + box.left, in + (first >> 32), 4 * (box.right - box.left));
+            } else {
+                uint64_t u = first;
+                for (int x = box.left; x < box.right; ++x, u += step_x)
+                    out[x] = in[u >> 32];
+            }
+        }
+        touched(d, box.top * w * 4, box.bottom * w * 4);
+    }
+    return OK;
+}
+
 static unsigned composite(ND2 *d, const Gdi *q, unsigned w, unsigned h,
                           const Rect *clip, unsigned count)
 {
@@ -197,17 +265,7 @@ static unsigned composite(ND2 *d, const Gdi *q, unsigned w, unsigned h,
         return UNSUPPORTED;
     Rect bounds = visible(dst, q->dst_origin, w, h);
     if (bounds.left >= bounds.right || bounds.top >= bounds.bottom) return OK;
-    // Snapshot before the first write, including screen overlap across
-    // separate clip rectangles. A late page miss leaves the screen intact.
-    if (q->surfaces & 2) {
-        int64_t sx = (int64_t)src.left + q->src_origin.x, sy = (int64_t)src.top + q->src_origin.y;
-        if (sx < 0 || sy < 0 || sx + width > w || sy + height > h || !reserve(d, width * height))
-            return UNSUPPORTED;
-        for (int y = 0; y < height; ++y)
-            memcpy(d->scratch + y * width, d->pixels + (y + sy) * w + sx, 4 * width);
-    } else if (!bitmap(d, q->arg[1], src.left, src.top, width, height)) {
-        return UNSUPPORTED;
-    }
+    if (!snapshot(d, q, w, h, src, width, height)) return UNSUPPORTED;
     for (unsigned n = 0; n < count; ++n) {
         Rect box;
         if (!intersect(bounds, clip[n], &box)) continue;
