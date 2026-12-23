@@ -190,6 +190,8 @@ unsigned rs_xmm_series(const RSOp *o, unsigned count, RSFloatRun *run, unsigned 
         else if (a->cc == RSF_ADD) tag = RSF_STEP_ADD;
         else if (a->cc == RSF_SUB) tag = RSF_STEP_SUB;
         else if (a->cc == RSV_ALIGNED || a->cc == RSV_UNALIGNED) tag = RSF_STEP_MOVE;
+        else if (a->cc == RSF_MIN) tag = RSF_STEP_MIN;
+        else if (a->cc == RSF_MAX) tag = RSF_STEP_MAX;
         else break;
         const void *from;
         if (a->src == RS_MEM) {

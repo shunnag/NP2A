@@ -67,7 +67,9 @@ uint32_t rs_fp_arm(RSFloat *dst, const RSFloat *src, unsigned op,
 uint32_t rs_fp_arm_series(const RSFStep *work, unsigned done, uint32_t csr)
 {
     if (!done) return 0;
-    _Static_assert(sizeof(RSFStep) == 24, "AFP span");
+    _Static_assert(sizeof(RSFStep) == 24 && RSF_STEP_MUL == 0 && RSF_STEP_ADD == 1 &&
+                   RSF_STEP_SUB == 2 && RSF_STEP_MOVE == 3 && RSF_STEP_MIN == 4 &&
+                   RSF_STEP_MAX == 5, "AFP span");
     uint64_t control, status, raised, config = rs_fp_control(csr);
     const RSFStep *head = work;
     // Keep sequential dependencies by loading operands inside the
@@ -79,7 +81,9 @@ uint32_t rs_fp_arm_series(const RSFStep *work, unsigned done, uint32_t csr)
         "cbnz x11, 2f\nfmul v0.4s, v0.4s, v1.4s\nb 5f\n"
         "2: cmp x11, #1\nb.ne 3f\nfadd v0.4s, v0.4s, v1.4s\nb 5f\n"
         "3: cmp x11, #2\nb.ne 4f\nfsub v0.4s, v0.4s, v1.4s\nb 5f\n"
-        "4: mov v0.16b, v1.16b\n"
+        "4: cmp x11, #3\nb.ne 6f\nmov v0.16b, v1.16b\nb 5f\n"
+        "6: cmp x11, #4\nb.ne 7f\nfmin v0.4s, v0.4s, v1.4s\nb 5f\n"
+        "7: fmax v0.4s, v0.4s, v1.4s\n"
         "5: str q0, [x9]\ncmp %3, %5\nb.ne 1b\n"
         "mrs %2, fpsr\nmsr fpcr, %0\nmsr fpsr, %1\n"
         : "=&r"(control), "=&r"(status), "=&r"(raised), "+&r"(head)

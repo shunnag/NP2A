@@ -386,7 +386,7 @@ static void packed_conversions(void)
 
 static void arithmetic_runs(void)
 {
-    static const unsigned ops[] = {RSF_MUL, RSF_ADD, RSF_SUB};
+    static const unsigned ops[] = {RSF_MUL, RSF_ADD, RSF_SUB, 0, RSF_MIN, RSF_MAX};
     unsigned saved = seed;
     for (unsigned mode = 0; mode < 16; ++mode) {
         unsigned csr = RSF_MASKS | ((mode & 7) << 13) | ((mode & 8) << 3);
@@ -400,7 +400,7 @@ static void arithmetic_runs(void)
             unsigned n = k % 25, flags = 0;
             for (unsigned i = 0; i < n; ++i) {
                 unsigned d = draw() % 8, s = i % 3 ? draw() % 8 : d;
-                unsigned tag = draw() % 4;
+                unsigned tag = draw() % (sizeof ops / sizeof *ops);
                 work[i] = (RSFStep){&machine[d], &machine[s], tag};
                 if (tag == RSF_STEP_MOVE) expected[d] = expected[s];
                 else flags |= rs_fp_soft(&expected[d], &expected[s], ops[tag], 4, false, csr);
