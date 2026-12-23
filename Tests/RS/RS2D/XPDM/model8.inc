@@ -52,6 +52,66 @@ static void model_reuse(RS8Model model)
     }
 }
 
+#if defined(__APPLE__)
+// Worker boundaries fall between triangles, not necessarily between
+// strips or fans. Compare the complete stream after culling and compaction.
+static void model_spans(RS8Model model)
+{
+    Machine m = {0};
+    ND2 d = {.page = fetch_page, .context = &m};
+    const float p[4][6] = {{-.8f,.8f,.5f,0,0,-1}, {.8f,.8f,.2f,1,0,-1},
+                            {-.8f,-.8f,.3f,1,0,0}, {.8f,-.8f,.4f,0,1,-1}};
+    memcpy(m.pages[0] + 1, p, sizeof p);
+    RS8Packet *q = &model.packet;
+    q->style.cull = 1;
+    q->bytes = sizeof p;
+    q->count = 12347;
+    unsigned room = 3 * q->count;
+    uint8_t *ix = malloc(room * 2);
+    assert(ix);
+    for (unsigned i = 0; i < room; ++i) {
+        ix[2*i] = (i % 31 == 1) ? 0 : i & 3;
+        ix[2*i+1] = 0;
+    }
+    RS8Context ctx = {0};
+    assert(rs8_camera(&ctx, &model.tl, q, NULL));
+    RS8Span a = {.ctx = &ctx, .ix = ix, .end = q->count, .out = malloc(room * sizeof(RS8Vertex))};
+    RS8Span b = a;
+    b.out = malloc(room * sizeof(RS8Vertex));
+    assert(a.out && b.out);
+    for (unsigned prim = RS8_SINGLE; prim <= RS8_FAN; ++prim) {
+        q->primitive = prim;
+        q->index_stride = prim == RS8_SINGLE ? 6 : 2;
+        assert(rs8_project_span(&a, &d) && rs8_distribute(&b, &d));
+        assert(a.written && a.written < q->count && a.written == b.written);
+        assert(!memcmp(a.out, b.out, 3 * a.written * sizeof(*a.out)));
+    }
+    // An unreferenced hole prevents bulk staging but not ordinary drawing.
+    q->bytes = ND2_PAGE;
+    m.deny = 1;
+    assert(!rs8_distribute(&b, &d) && rs8_project_span(&a, &d));
+    q->bytes = sizeof p;
+    m.deny = 0;
+    ix[room/3] = 9;
+    assert(!rs8_distribute(&b, &d) && !rs8_project_span(&a, &d));
+    // Each worker stays below the area limit. The complete draw must fail.
+    q->primitive = RS8_SINGLE;
+    q->index_stride = 6;
+    q->count = a.end = b.end = 4096;
+    for (unsigned i = 0; i < 3 * q->count; ++i) {
+        ix[2*i] = i % 3;
+        ix[2*i+1] = 0;
+    }
+    q->width = q->height = model.tl.width = model.tl.height = 256;
+    model.tl.x = model.tl.y = 0;
+    assert(rs8_camera(&ctx, &model.tl, q, NULL));
+    assert(!rs8_distribute(&b, &d) && !rs8_project_span(&a, &d));
+    free(a.out);
+    free(b.out);
+    free(ix);
+}
+#endif
+
 static void model_test(ND2 *d, V2Card *pair, unsigned cards)
 {
     const unsigned one = 0x3f800000;
@@ -81,6 +141,9 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     assert(object8(d, &model) == ND2_OK);
     q->op = RS8_MODEL;
     model_reuse(model);
+#if defined(__APPLE__)
+    model_spans(model);
+#endif
     m->deny = 1;
     assert(object8(d, &model) == ND2_INVALID);
     m->deny = 0;

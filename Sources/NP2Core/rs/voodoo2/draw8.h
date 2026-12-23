@@ -45,10 +45,10 @@ static bool rs8_range(unsigned addr, unsigned size)
     return addr && addr < 0x80000000u && size <= 0x80000000u - addr;
 }
 
-static bool rs8_read(ND2 *d, void *dest, unsigned addr, unsigned size)
+// Callers bound the copy by stream kind before requesting any pages.
+static bool rs8_copy_pages(ND2 *d, void *dest, unsigned addr, unsigned size)
 {
-    // Whole index streams or a split vertex, never a vertex buffer.
-    if (size > RS8_MAX_INDICES || !rs8_range(addr, size) || !d->page) return false;
+    if (!rs8_range(addr, size) || !d->page) return false;
     uint8_t *out = dest;
     while (size) {
         unsigned off = addr & (ND2_PAGE - 1);
@@ -61,6 +61,11 @@ static bool rs8_read(ND2 *d, void *dest, unsigned addr, unsigned size)
         size -= n;
     }
     return true;
+}
+
+static bool rs8_read(ND2 *d, void *dest, unsigned addr, unsigned size)
+{
+    return size <= RS8_MAX_INDICES && rs8_copy_pages(d, dest, addr, size);
 }
 
 static bool rs8_blend_op(unsigned op)

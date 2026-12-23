@@ -362,20 +362,23 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     return true;
 }
 
-static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t,
-                                     const RS8Second *next)
+// Staging runs on the only CPU allowed to read guest memory. Helpers
+// see immutable host data and write disjoint spans in primitive order.
+// If clipping grows a span, retry serially with the normal growable buffer.
+enum { RS8_AREA_LIMIT = 128 * 1024 * 1024 };
+typedef struct {
+    const RS8Context *ctx;
+    const uint8_t *ix, *source;
+    RS8Vertex *out;
+    unsigned start, end, written, cost;
+} RS8Span;
+
+static bool rs8_project_span(RS8Span *span, ND2 *d)
 {
-    RS8Context ctx = {0};
-    unsigned size;
-    if (!rs8_camera(&ctx, t, q, next) || !rs8_input(d, q, q->stride, &size)) return NULL;
-    // Lit vertices generate their own secondary color even when
-    // there was none in the input stream.
-    if (!ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
-    uint8_t *ix = size ? malloc(size) : NULL;
-    if (size && (!ix || !rs8_read(d, ix, q->indices, size))) {
-        free(ix);
-        return NULL;
-    }
+    const RS8Context *ctx = span->ctx;
+    const RS8Packet *q = ctx->q;
+    const uint8_t *ix = span->ix;
+    RS8Vertex *vertices = span->out;
     enum { CACHE = 256 };
     unsigned keys[CACHE] = {0};
     RS8Clip cache[CACHE];
@@ -386,10 +389,8 @@ static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t
     RS8Vertex screen[CACHE];
     bool reuse = q->style.shade == 2 && (ix || q->primitive != RS8_SINGLE);
     RS8Reader reader = {.d = d};
-    unsigned budget = 128 * 1024 * 1024, visible = 0, capacity = q->count;
-    RS8Vertex *vertices = malloc(3 * capacity * sizeof(*vertices));
-    if (!vertices) goto bad;
-    for (unsigned j = 0; j < q->count; ++j) {
+    unsigned budget = RS8_AREA_LIMIT, visible = 0, capacity = span->end - span->start;
+    for (unsigned j = span->start; j < span->end; ++j) {
         RS8Clip temp[2][RS8_CLIP_MAX];
         unsigned corner[3], mask = 0, reject = 127;
         for (unsigned i = 0; i < 3; ++i) {
@@ -400,7 +401,11 @@ static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t
             if (keys[slot] != index + 1) {
                 uint8_t split[128];
                 const uint8_t *src;
-                if (!rs8_source(q, &reader, index, &src, split) || !rs8_transform(&ctx, src, v)) goto bad;
+                if (span->source) {
+                    if (index >= q->bytes / q->stride) goto bad;
+                    src = span->source + index * q->stride;
+                } else if (!rs8_source(q, &reader, index, &src, split)) goto bad;
+                if (!rs8_transform(ctx, src, v)) goto bad;
                 keys[slot] = index + 1;
             }
             mask |= v->outside;
@@ -413,7 +418,7 @@ static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t
             for (unsigned i = 0; i < 3; ++i) {
                 unsigned slot = corner[i] & (CACHE - 1);
                 if (ready[slot] != corner[i] + 1) {
-                    if (!rs8_project(&ctx, temp[0] + i, temp[0], screen + slot)) goto bad;
+                    if (!rs8_project(ctx, temp[0] + i, temp[0], screen + slot)) goto bad;
                     ready[slot] = corner[i] + 1;
                 }
                 v[i] = screen[slot];
@@ -435,14 +440,14 @@ static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t
         if (count < 3) continue;
         RS8Vertex poly[RS8_CLIP_MAX];
         for (unsigned i = 0; i < count; ++i)
-            if (!rs8_project(&ctx, temp[side] + i, &first, poly + i)) goto bad;
+            if (!rs8_project(ctx, temp[side] + i, &first, poly + i)) goto bad;
         for (unsigned i = 2; i < count; ++i) {
             if (visible == capacity) {
-                if (capacity >= 65536) goto bad;
+                if (span->source || capacity >= 65536) goto bad;
                 capacity = capacity > 32768 ? 65536 : capacity * 2;
                 RS8Vertex *more = realloc(vertices, 3 * capacity * sizeof(*vertices));
                 if (!more) goto bad;
-                vertices = more;
+                span->out = vertices = more;
             }
             RS8Vertex *v = vertices + 3 * visible;
             v[0] = poly[0];
@@ -453,11 +458,102 @@ static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t
             visible += keep;
         }
     }
-    free(ix);
-    q->count = visible;
-    return vertices;
+    span->written = visible;
+    span->cost = RS8_AREA_LIMIT - budget;
+    return true;
 bad:
-    free(vertices);
+    return false;
+}
+
+#if defined(__APPLE__)
+#include <dispatch/dispatch.h>
+#include <fenv.h>
+typedef struct {
+    RS8Span span[6];
+    fenv_t env;
+} RS8Team;
+
+static void rs8_span_worker(void *opaque, size_t i)
+{
+    RS8Team *team = opaque;
+    RS8Span *s = &team->span[i];
+    fenv_t saved;
+    fegetenv(&saved);
+    fesetenv(&team->env);
+    if (!rs8_project_span(s, NULL)) s->out = NULL;
+    fesetenv(&saved);
+}
+
+static bool rs8_distribute(RS8Span *all, ND2 *d)
+{
+    const RS8Packet *q = all->ctx->q;
+    // Sparse draws and small batches cost less with the page reader.
+    if (q->count < 4096 || q->bytes > 2 * 1024 * 1024 || q->bytes / q->stride > q->count * 2)
+        return false;
+    uint8_t *snapshot = malloc(q->bytes);
+    if (!snapshot) return false;
+    // guest_page is a non-faulting, read-only translation. An unused
+    // hole may be unmapped, so a failed staging read must fall back.
+    if (!rs8_copy_pages(d, snapshot, q->vertices, q->bytes)) {
+        free(snapshot);
+        return false;
+    }
+    RS8Team team;
+    unsigned n = q->count / 2048;
+    const unsigned max = sizeof team.span / sizeof team.span[0];
+    if (n > max) n = max;
+    fegetenv(&team.env);
+    for (unsigned i = 0; i < n; ++i) {
+        RS8Span *s = &team.span[i];
+        *s = *all;
+        s->start = i * q->count / n;
+        s->end = (i + 1) * q->count / n;
+        s->source = snapshot;
+        s->out += s->start * 3;
+    }
+    dispatch_apply_f(n, DISPATCH_APPLY_AUTO, &team, rs8_span_worker);
+    free(snapshot);
+    unsigned count = 0, budget = RS8_AREA_LIMIT;
+    for (unsigned i = 0; i < n; ++i) {
+        const RS8Span *s = &team.span[i];
+        if (!s->out || s->cost > budget) return false;
+        budget -= s->cost;
+        if (count != s->start)
+            memmove(all->out + count * 3, s->out, s->written * 3 * sizeof(*s->out));
+        count += s->written;
+    }
+    all->written = count;
+    return true;
+}
+#endif
+
+static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t,
+                                     const RS8Second *next)
+{
+    RS8Context ctx = {0};
+    unsigned size;
+    if (!rs8_camera(&ctx, t, q, next) || !rs8_input(d, q, q->stride, &size)) return NULL;
+    // Lit vertices generate their own secondary color even when
+    // there was none in the input stream.
+    if (!ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
+    uint8_t *ix = size ? malloc(size) : NULL;
+    if (size && (!ix || !rs8_read(d, ix, q->indices, size))) {
+        free(ix);
+        return NULL;
+    }
+    RS8Span all = {.ctx = &ctx, .ix = ix, .end = q->count};
+    all.out = malloc(3 * q->count * sizeof(*all.out));
+    if (all.out) {
+        bool projected = false;
+#if defined(__APPLE__)
+        projected = rs8_distribute(&all, d);
+#endif
+        if (!projected && !rs8_project_span(&all, d)) {
+            free(all.out);
+            all.out = NULL;
+        }
+    }
     free(ix);
-    return NULL;
+    if (all.out) q->count = all.written;
+    return all.out;
 }
