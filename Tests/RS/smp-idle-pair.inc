@@ -77,6 +77,10 @@ worker:
     /* Every iteration observes its own cycle position. Carry both
      * floating point and SSE registers across idle and IRQ boundaries,
      * then wake the peer with a store through a second mapping. */
+#ifdef IDLE_BENCH
+    mov ecx, VECTOR_REPEAT
+#include "smp-vector.inc"
+#else
     mov ecx, 60000
 #ifdef IDLE_SHIFT
     /* Shift negative and positive words in both register banks.
@@ -169,6 +173,7 @@ worker:
     fistp dword ptr [ebx+24]
     movd [ebx+60], xmm0
 #endif
+#endif /* IDLE_BENCH */
     rdtsc
     mov [ebx+48], eax
     mov dword ptr [ebx+0x400024], 1

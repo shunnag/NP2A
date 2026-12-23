@@ -1,0 +1,80 @@
+/* NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+ * Independent 2-CPU test disks for Scripts/benchmark-rs-vector.
+ * RDTSC is part of the result, never the host timing source. */
+#if IDLE_BENCH == 1
+    mov edi, 0x2f000
+    mov dword ptr [edi], 0x7fff8000
+    mov dword ptr [edi+4], 0xaabbccdd
+    movaps xmm4, [edi]
+    movaps xmm5, xmm4
+1:  rdtsc
+    xor [ebx+60], eax
+    movmskps eax, xmm4
+    movaps xmm0, [edi]
+    movaps xmm1, xmm4
+    shufps xmm0, xmm4, 0xc9
+    pshufd xmm2, xmm0, 0x0f
+    punpckldq xmm1, xmm0
+    punpckhwd xmm2, xmm1
+    movd eax, xmm2
+    xor [ebx+60], eax
+    por xmm4, xmm2
+    shufps xmm5, xmm5, 0x1b
+    pxor xmm4, xmm5
+    movlps xmm5, [edi+8]
+    movaps [edi+32], xmm4
+    movups [edi+52], xmm1
+    movdqu [edi+77], xmm2
+    dec ecx
+    jnz 1b
+#elif IDLE_BENCH == 2
+    mov edi, 0x2f000
+    mov dword ptr [edi], 33
+    mov dword ptr [edi+4], -7
+    mov dword ptr [edi+8], 123
+    mov dword ptr [edi+12], 0xf1234
+1:  rdtsc
+    xor [ebx+60], eax
+    prefetcht0 [edi+ecx*4+128]
+    movd xmm0, [edi]
+    movd eax, xmm0
+    movd mm1, eax
+    movd [edi+16], mm1
+    movd xmm3, eax
+    emms
+    cvtdq2ps xmm4, [edi]
+    cvtps2dq xmm5, xmm4
+    cvttps2dq xmm6, xmm4
+    movntps [edi+32], xmm5
+    movntpd [edi+48], xmm6
+    dec ecx
+    jnz 1b
+#elif IDLE_BENCH == 3
+    mov edi, 0x2f000
+    mov dword ptr [edi], 33
+    mov dword ptr [edi+4], -7
+1:  rdtsc
+    xor [ebx+60], eax
+    movdqa xmm0, [edi]
+    movd mm1, ecx
+    psraw mm1, 3
+    pslld mm1, 6
+    psrlq mm1, 4
+    pmovmskb eax, mm1
+    mov [edi+28], eax
+    movq [edi+16], mm1
+    emms
+    psrad xmm0, 2
+    pslld xmm0, 17
+    psrld xmm0, 9
+    pmovmskb eax, xmm0
+    mov [edi+24], eax
+    psllw xmm0, 5
+    psraw xmm0, 4
+    movdqa [edi+32], xmm0
+    dec ecx
+    jnz 1b
+#else
+#error Unknown SIMD benchmark
+#endif
+    stmxcsr [ebx+24]

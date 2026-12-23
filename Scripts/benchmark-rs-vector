@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Compare mixed SIMD loops on a guest PC-9821 with two CPUs.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from pathlib import Path
+import runpy
+from statistics import median
+import struct
+import subprocess
+import tempfile
+from time import monotonic_ns
+
+ROOT = Path(__file__).resolve().parents[1]
+SMP = runpy.run_path(str(ROOT / "Scripts/test-rs-smp"))
+B = SMP["B"]
+CASES = {"shuffle": (1, 860000, 85000), "convert": (2, 720000, 116000),
+         "shift": (3, 720001, 116001)}
+TIMERS = (97, 641, 4094, 4095, 4096, 57780, 130788, 511969)
+
+
+def measure(tmp, name, programs, *, worker=1, timer=130049, short=False):
+    code, long_count, short_count = CASES[name]
+    count = short_count if short else long_count
+    flags = [f"-DMP_IDLE_PAIR={worker}", f"-DIDLE_STAMP={timer}",
+             f"-DIDLE_BENCH={code}", f"-DVECTOR_REPEAT={count}"]
+    disk = tmp / (name + ".hdm")
+    disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
+    times = {}
+    reference = None
+    for key, exe, mode in programs:
+        start = monotonic_ns()
+        trace, ram, stats = SMP["boot"](exe, tmp, mode, 2, disk, 650, 112)
+        times.setdefault(key, []).append((monotonic_ns() - start) / 1e6)
+        words = struct.unpack_from("<16I", ram, 0x26000)
+        label = f"{name} CPU{worker} timer={timer} {key}"
+        SMP["require"](words[0] == SMP["SUCCESS"] and words[2] and words[12] and words[15],
+                       label + " incomplete work or interrupt")
+        result = trace, ram, tuple(stats[k] for k in ("ipis", "starts", "slices"))
+        if reference is None:
+            reference = result
+        for field, a, b in zip(("frame trace", "RAM", "scheduler"), reference, result):
+            SMP["require"](a == b, label + " mismatch in " + field)
+    summary = " ".join(f"{key}={median(t):.2f}ms (n={len(t)})" for key, t in times.items())
+    print(f"{name} CPU{worker} timer={timer} loops={count} OK {summary}", flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--binary", type=Path, help="existing RS core-bench, otherwise build")
+    p.add_argument("--before", type=Path, help="second RS core-bench for A/B comparison")
+    p.add_argument("--case", choices=CASES, action="append", help="repeatable, default all")
+    p.add_argument("--timers", action="store_true", help="run shorter loops on both CPUs at 8 IRQ positions")
+    args = p.parse_args()
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-vector-") as work:
+        tmp = Path(work)
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+            exe = B["build"](tmp / "after", False, False, rs=True)
+        runs = [("after", exe, "auto")]
+        if args.before:
+            runs.insert(0, ("before", args.before.resolve(), "auto"))
+        portable = ("portable", exe, "portable")
+        for case in args.case or CASES:
+            if args.timers:
+                for cpu in (1, 0):
+                    for timer in TIMERS:
+                        measure(tmp, case, [*runs, portable], worker=cpu, timer=timer, short=True)
+            else:
+                measure(tmp, case, (runs + runs[::-1]) * 2 + [portable])
+
+
+if __name__ == "__main__":
+    main()
