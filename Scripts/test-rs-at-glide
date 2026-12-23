@@ -18,7 +18,7 @@ AT = ROOT / "Tests/RS/Voodoo2/AT"
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 
 
-def build(project, profile=False):
+def build(project, profile=False, player=False):
     manifest = B["prepare_project"](project, False, rs=True)
     core = project / "Sources/NP2Core"
 
@@ -81,18 +81,24 @@ def build(project, profile=False):
             s, "(void)" + write + ";", f"at_posted(v2_chip+i, off, {write});"))
     edit("rs/voodoo2.c", lambda s: s + "\n" + (AT / "io.inc").read_text())
     (project / "Bench").mkdir()
-    shutil.copy2(AT / "main.c", project / "Bench")
+    if player:
+        shutil.copy2(AT / "main.c", project / "Bench/main.m")
+        shutil.copy2(AT / "preview.inc", project / "Bench")
+    else:
+        shutil.copy2(AT / "main.c", project / "Bench")
     return B["compile_bench"](project, manifest)
 
 
-def run(exe, tmp, floppy, disk, iso, cards, copy=False):
+def run(exe, tmp, floppy, disk, iso, cards, copy=False, live=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NP2A_", "RS_"))}
     if copy:
         env["RS_COPY"] = "1"
+    elif live:
+        env["RS_LIVE"] = "1"
     (tmp / "np2a.ini").write_text(
         "[NP2A]\npc_model=VX\nExMemory=64\nIDE1TYPE=1\nIDE2TYPE=2\nIDE3TYPE=0\nIDE4TYPE=0\n"
         "IDE_BIOS=true\nAIDEBIOS=true\nUSE98PCI=true\nUSE_CLGD=false\nSNDboard=04\nrs_apic=false\n")
-    subprocess.run([exe, tmp, floppy, disk, iso, str(cards)], cwd=tmp, env=env, check=True, timeout=600)
+    subprocess.run([exe, tmp, floppy, disk, iso, str(cards)], cwd=tmp, env=env, check=True, timeout=None if live else 600)
 
 
 def main():
@@ -109,7 +115,12 @@ def main():
     parser.add_argument("--cards", type=int, choices=(1, 2), default=1)
     parser.add_argument("--profile", action="store_true", help="measure draw calls, queued writes and device CRC32C")
     parser.add_argument("--screenshots", type=Path, help="new private directory for local captures")
+    player = parser.add_mutually_exclusive_group()
+    player.add_argument("--play", action="store_true", help="open a local, keyboard-controlled macOS window")
+    player.add_argument("--check-player", action="store_true", help="test Mac keys and display offscreen")
     args = parser.parse_args()
+    if args.play and args.screenshots:
+        parser.error("--screenshots requires the automatic replay")
     inputs = [args.freedos, args.patacd, args.shsucdx, args.settings]
     if args.hdi or args.boot:
         if not (args.hdi and args.boot) or any(inputs):
@@ -131,10 +142,10 @@ def main():
         else:
             media["data_disk"](disk)
             copy, boot = media["boot_media"](tmp, disc, *inputs)
-        exe = build(tmp / "core", args.profile)
+        exe = build(tmp / "core", args.profile, args.play or args.check_player)
         if not args.hdi:
             run(exe, tmp, copy, disk, disc, args.cards, copy=True)
-        run(exe, tmp, boot, disk, disc, args.cards)
+        run(exe, tmp, boot, disk, disc, args.cards, live=args.play)
         if args.screenshots:
             args.screenshots.mkdir(mode=0o700)
             labels = ["title", "intro", "start", "drive", "left", "right"]

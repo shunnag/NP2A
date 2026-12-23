@@ -24,6 +24,29 @@ static void run(unsigned n)
     }
 }
 
+#ifdef __OBJC__
+#include "preview.inc"
+#endif
+
+static void press(uint8_t code, bool down)
+{
+#ifdef __OBJC__
+    // Drive the actual Mac key handlers with Return, T, Z and X.
+    unsigned key = code == 0x1c ? 0x24 : code == 0x14 ? 0x11 : code == 0x29 ? 6 : 7;
+    CHECK(codes[key] == code);
+    @autoreleasepool {
+        NSEvent *event = [NSEvent keyEventWithType:down ? NSEventTypeKeyDown : NSEventTypeKeyUp
+            location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:window.windowNumber
+            context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:key];
+        if (down) [preview keyDown:event];
+        else [preview keyUp:event];
+    }
+#else
+    if (down) api->key_down(code);
+    else api->key_up(code);
+#endif
+}
+
 static uint64_t capture(const char *name)
 {
     uint64_t triangles = at_progress(frame, &keys);
@@ -33,6 +56,18 @@ static uint64_t capture(const char *name)
     int copy = !strcmp(name, "copy.ppm");
     if (!copy) {
         int menu = !strcmp(name, "intro.ppm");
+#ifdef __OBJC__
+        @autoreleasepool {
+            [preview present:f];
+            CGImageRef image = (__bridge CGImageRef)preview.layer.contents;
+            CHECK(image && CGImageGetWidth(image) == (size_t)f.width &&
+                  CGImageGetHeight(image) == (size_t)f.height);
+            CFDataRef data = CGDataProviderCopyData(CGImageGetDataProvider(image));
+            CHECK(CFDataGetLength(data) == (CFIndex)f.bytes_per_row * f.height);
+            CHECK(!memcmp(CFDataGetBytePtr(data), f.pixels, CFDataGetLength(data)));
+            CFRelease(data);
+        }
+#endif
         CHECK(vga == menu);
         CHECK(f.width == 640 && f.height == (menu ? 400 : 480));
         printf("Display %u %s %dx%d\n", frame, vga ? "VBE" : "Voodoo2", f.width, f.height);
@@ -81,6 +116,18 @@ int main(int argc, char **argv)
         api->terminate();
         return 0;
     }
+#ifdef __OBJC__
+    @autoreleasepool {
+        bool live = getenv("RS_LIVE") != NULL;
+        if (live) run(1200); // Advance through DOS startup before showing the window.
+        open_preview(live);
+        if (live) {
+            play(true);
+            api->terminate();
+            return 0;
+        }
+    }
+#endif
     run(1200);
     if (!strcmp(argv[5], "1")) capture("spin.ppm");
     run(1200);
@@ -88,26 +135,33 @@ int main(int argc, char **argv)
     run(1720);
     uint64_t intro = capture("intro.ppm");
     unsigned initial_keys = keys;
-    api->key_down(0x1c);
+    press(0x1c, true);
     run(16);
-    api->key_up(0x1c);
+    press(0x1c, false);
     run(850);
     uint64_t start = capture("start.ppm");
-    api->key_down(0x14);
+    press(0x14, true);
     run(370 + 375 + 405 + 420);
     uint64_t moving = capture("drive.ppm");
-    api->key_down(0x29);
+    press(0x29, true);
     run(155);
-    api->key_up(0x29);
+    press(0x29, false);
     run(160);
     capture("left.ppm");
-    api->key_down(0x2a);
+    press(0x2a, true);
     run(330);
-    api->key_up(0x2a);
+    press(0x2a, false);
     run(340);
-    api->key_up(0x14);
+    press(0x14, false);
     run(30);
     uint64_t end = capture("right.ppm");
+#ifdef __OBJC__
+    @autoreleasepool {
+        play(false);
+        CHECK(preview.finished && frame == 7576);
+        puts("AppKit frame pacing, layer, keys and close OK");
+    }
+#endif
     api->terminate();
     CHECK(intro && intro < start && start < moving && moving < end);
     CHECK(keys >= initial_keys + 8);

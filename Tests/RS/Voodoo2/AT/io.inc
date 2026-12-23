@@ -2,6 +2,7 @@
 // conflict with PC-98 devices. Do not compile into a normal core.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include <stdio.h>
+#include <stdlib.h>
 #include <io/gdc.h>
 
 unsigned at_mode = 3, at_bank, at_interval;
@@ -65,7 +66,7 @@ int at_in(unsigned port)
     };
     unsigned code = iocore_inp8(0x41);
     unsigned key = set1[code & 127] | (code & 128);
-    printf("Keyboard %02x -> %02x\n", code, key);
+    if (!getenv("RS_LIVE")) printf("Keyboard %02x -> %02x\n", code, key);
     ++key_events;
     return key;
 }
