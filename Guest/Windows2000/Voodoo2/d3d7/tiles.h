@@ -80,6 +80,7 @@ typedef struct {
     D3DDEVICEDESC7 caps;
     DWORD passes, width, height;
     HWND exclusive;
+    BOOL modulated;
 } Tiles;
 
 #define TILE_DX(expr)                                                                                        \
@@ -156,7 +157,10 @@ static HRESULT tiles_create(Tiles *g, BOOL depth, HWND exclusive, DWORD width)
     TILE_DX(IDirect3DDevice7_SetTexture(g->dev, 0, g->image));
     TILE_DX(IDirect3DDevice7_SetTextureStageState(g->dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
     TILE_DX(IDirect3DDevice7_SetTextureStageState(g->dev, 0, D3DTSS_COLORARG1, D3DTA_TEXTURE));
-    TILE_DX(IDirect3DDevice7_SetTextureStageState(g->dev, 0, D3DTSS_ALPHAOP, D3DTOP_DISABLE));
+    // RGB565 has no alpha channel. Keep stage zero's alpha operation
+    // defined even though the opaque surface does not blend it.
+    TILE_DX(IDirect3DDevice7_SetTextureStageState(g->dev, 0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE));
+    TILE_DX(IDirect3DDevice7_SetTextureStageState(g->dev, 0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1));
     TILE_DX(IDirect3DDevice7_SetTextureStageState(g->dev, 0, D3DTSS_MINFILTER, D3DTFN_LINEAR));
     TILE_DX(IDirect3DDevice7_SetTextureStageState(g->dev, 0, D3DTSS_MAGFILTER, D3DTFG_LINEAR));
     TILE_DX(IDirect3DDevice7_SetTextureStageState(g->dev, 0, D3DTSS_MIPFILTER, D3DTFP_NONE));
@@ -169,6 +173,17 @@ static HRESULT tiles_create(Tiles *g, BOOL depth, HWND exclusive, DWORD width)
 }
 
 #if RS_XPDM_TEXTURE
+static inline HRESULT tiles_light(Tiles *g, BOOL on)
+{
+    TILE_DX(IDirect3DDevice7_SetTextureStageState(g->dev, 0, D3DTSS_COLORARG2, D3DTA_DIFFUSE));
+    TILE_DX(IDirect3DDevice7_SetTextureStageState(g->dev, 0, D3DTSS_COLOROP,
+                                                  on ? D3DTOP_MODULATE : D3DTOP_SELECTARG1));
+    TILE_DX(IDirect3DDevice7_ValidateDevice(g->dev, &g->passes));
+    if (g->passes != 1) return DDERR_UNSUPPORTED;
+    g->modulated = on;
+    return DD_OK;
+}
+
 static HRESULT tiles_attach(Tiles *g, HWND w)
 {
     DDSURFACEDESC2 screen = {0};

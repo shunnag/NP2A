@@ -100,7 +100,7 @@ def tile_pixels(image, fullscreen_width=0):
     return result.hexdigest()
 
 
-def check_tiles(image, first=None, cards=0):
+def check_tiles(image, first=None, cards=0, light=False):
     reference = "4994022c1d296096999cb7a8b8c85167df1c9ccdcf7dfae7135ca4f3b43bad2b"
     result = tile_pixels(image)
     require(result == reference, f"The RSHAL window differs from the DP2 reference: {result}")
@@ -124,6 +124,12 @@ def check_tiles(image, first=None, cards=0):
                 require(sample(6) == reference, "Single card did not return to the desktop")
             require(sample(7) == reference, "Did not restore the window")
             print("RSHAL: 800x600 plus", "1024x768 SLI" if cards == 2 else "single-board fallback", "OK")
+            if light:
+                lit = "95585be45662e51aa661ef6eec4041f779b838bfe0fcbea37510e05bbeecca50"
+                require(sample(8) == sample(9, 640) == sample(10) == lit,
+                        "Texture modulation differs from the reference across DirectDraw modes")
+                require(sample(11) == reference, "The unlit texture was not restored")
+                print("RSHAL: D3DTOP_MODULATE in window and fullscreen OK", lit)
 
 
 def cpu_seconds(pid):
@@ -256,11 +262,13 @@ def playback(args, binary, path):
         first = None
         if args.rshal_flip:
             # Compare two palettes across real DirectDraw mode changes.
-            first = args.frames - (8000 if args.rshal_modes else 4000)
+            first = args.frames - (12000 if args.rshal_light else 8000 if args.rshal_modes else 4000)
             keys += f",{first+100}:f+5,{first+1100}:c+5,{first+2100}:f+5,{first+3100}:0+5"
             if args.rshal_modes:
                 restore = "f" if args.voodoo2 == 2 else "0"
                 keys += f",{first+4100}:2+5,{first+5100}:3+5,{first+6100}:{restore}+5,{first+7100}:0+5"
+                if args.rshal_light:
+                    keys += f",{first+7600}:m+5,{first+8100}:f+5,{first+9100}:f+5,{first+10100}:m+5"
         cmd += ["--keys", keys]
     elif frame:
         cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
@@ -380,7 +388,7 @@ def playback(args, binary, path):
         if args.rshal_png:
             with args.rshal_png.open("xb") as dest:
                 dest.write(capture.read_bytes())
-        check_tiles(capture, first, args.voodoo2 if args.rshal_modes else 0)
+        check_tiles(capture, first, args.voodoo2 if args.rshal_modes else 0, args.rshal_light)
     elif frame:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
@@ -420,9 +428,13 @@ def main():
     p.add_argument("--rshal-flip", action="store_true", help="check two palettes in both window and fullscreen")
     p.add_argument("--rshal-modes", action="store_true",
                    help="also check 800x600 and the 1024x768 SLI limit (includes --rshal-flip)")
+    p.add_argument("--rshal-light", action="store_true",
+                   help="verify diffuse texture modulation on the v0.4 HAL (includes --rshal-modes)")
     p.add_argument("--rshal-png", type=Path, help="optional private 1024x768 screenshot, including the desktop")
     p.add_argument("--llvm-mingw", type=Path, help="cross compiler for the Direct3D demonstration")
     args = p.parse_args()
+    if args.rshal_light:
+        args.rshal_modes = True
     if args.rshal_modes:
         args.rshal_flip = True
     if args.rshal_fd is not None:
@@ -432,11 +444,11 @@ def main():
         args.expect_size = (1024, 768)
         if args.rshal_png and (os.path.lexists(args.rshal_png) or args.rshal_png.suffix.lower() != ".png"):
             p.error("--rshal-png requires an unused .png path")
-        duration = 9500 if args.rshal_modes else 5500
+        duration = 13500 if args.rshal_light else 9500 if args.rshal_modes else 5500
         if args.rshal_flip and (args.frames % 1000 or args.frames - args.rshal_fd < duration):
             p.error(f"use a multiple of 1000 frames, at least {duration} frames after the FD")
     elif args.llvm_mingw or args.rshal_png or args.rshal_flip:
-        p.error("--rshal-png, --rshal-flip, --rshal-modes and --llvm-mingw require --rshal-fd")
+        p.error("--rshal-png, --rshal-flip, --rshal-modes, --rshal-light and --llvm-mingw require --rshal-fd")
     if args.voodoo2 and (not args.pci or args.compare_app):
         p.error("--voodoo2 requires --pci on a single app")
     if args.defaults and (args.pci or args.compare_app or args.mode != "auto" or args.audio != "86"

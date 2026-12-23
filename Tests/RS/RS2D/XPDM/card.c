@@ -25,6 +25,24 @@ static NTSTATUS select_depth(Board *b, const Window3D *job)
     reg_packet(b, ZA, job->clearZ);
     return apply_registers(b);
 }
+// The private texture+diffuse format carries all seven dwords for
+// packet 3. Only the driver supplies format bits and FIFO control flow.
+static NTSTATUS submit_lit(Board *b, const LitScene *s)
+{
+    if (!b->uploaded) return STATUS_INVALID_DEVICE_STATE;
+    for (ULONG i = 0; i < 3 * s->triangles; ++i) {
+        const LitVertex *v = s->v + i;
+        if (!position_ok(b, v->x, v->y, v->z) || !texcoord_ok(v->rw, v->s, v->t))
+            return STATUS_INVALID_PARAMETER;
+    }
+    NTSTATUS status = begin_frame(b, s->background, TEXTURE_RGB | (1u << 10) | (1u << 13));
+    if (!NT_SUCCESS(status)) return status;
+    _Static_assert(sizeof(LitVertex) == 7 * sizeof(ULONG), "packed RGB + ST vertex");
+    ULONG format = (1u << 28) | (1u << 15) | (1u << 14) | (1u << 12) | (1u << 10);
+    triangle_list(b, s->v, s->triangles, format, 21);
+    return publish(b, FALSE);
+}
+
 static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
 {
     if (!b->live || irp->RequestorMode != KernelMode) return STATUS_DEVICE_NOT_READY;
@@ -45,13 +63,20 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
         const Window3D *job = data;
         ULONG n = job->scene.triangles;
         if (!job->width || job->width > b->width || !job->height || job->height > b->height ||
-            !valid_depth(job) || n > RS3D_MAX_TRIANGLES ||
-            in != (code == DRAW_TEX ? MAPPED_BYTES(n) : WINDOW_BYTES(n)))
+            !valid_depth(job) || n > RS3D_MAX_TRIANGLES || job->modulate > 1 ||
+            (job->modulate && code != DRAW_TEX) ||
+            in != (job->modulate      ? LIT_BYTES(n)
+                   : code == DRAW_TEX ? MAPPED_BYTES(n)
+                                      : WINDOW_BYTES(n)))
             return STATUS_INVALID_PARAMETER;
         NTSTATUS status = select_depth(b, job);
         if (!NT_SUCCESS(status)) return status;
-        status = code == DRAW_TEX ? submit_tex(b, &job->mapped, in - WINDOW_HEADER, TRUE)
-                                  : submit(b, &job->scene, in - WINDOW_HEADER, TRUE);
+        if (job->modulate)
+            status = submit_lit(b, &job->lit);
+        else if (code == DRAW_TEX)
+            status = submit_tex(b, &job->mapped, in - WINDOW_HEADER, TRUE);
+        else
+            status = submit(b, &job->scene, in - WINDOW_HEADER, TRUE);
         if (!NT_SUCCESS(status)) return status;
         if (!idle(b)) return STATUS_DEVICE_BUSY;
         if (get(b, LFB_MODE) != 64) return STATUS_DEVICE_CONFIGURATION_ERROR;

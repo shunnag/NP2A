@@ -303,6 +303,32 @@ static void texture_states(void)
     const RS3DTexVertex *p = q->draw.mapped.v;
     assert(q->image == texels && p->s == float_bits(32.f) && p->t == float_bits(-64.f));
     assert(render_bytes(q) == RENDER_HEADER + MAPPED_BYTES(1));
+    {
+        Frame m = f;
+        m.colorOp = 4;
+        m.arg2 = 0;
+        assert(texture_ok(&m) && !primitive(&m, &vertices, 0, 1, 2));
+        Render *r = &m.target;
+        r->draw.lit.triangles = 0;
+        put(data + 16, 0xff4f6172);
+        assert(primitive(&m, &vertices, 0, 1, 2));
+        const LitVertex *a = r->draw.lit.v;
+        assert(r->draw.modulate == 1 && r->image == texels && a->color == 0xff4f6172);
+        assert(a->s == float_bits(32.f) && a->t == float_bits(-64.f));
+        assert(render_bytes(r) == RENDER_HEADER + LIT_BYTES(1));
+        m.arg1 = 1;
+        m.arg2 = 2;
+        assert(texture_ok(&m) && primitive(&m, &vertices, 0, 1, 2));
+        assert(render_bytes(r) == RENDER_HEADER + LIT_BYTES(2));
+        m.arg1 = 2;
+        assert(!texture_ok(&m));
+        r->draw.modulate = 2;
+        assert(!render_bytes(r));
+        r->draw.modulate = 1;
+        r->image = 0;
+        assert(!render_bytes(r));
+        put(data + 16, 0xffffffff);
+    }
     f.tex = 0;
     assert(!primitive(&f, &vertices, 0, 1, 2));
     f.tex = 91;

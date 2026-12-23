@@ -44,7 +44,8 @@ V2_API unsigned xpdm_pixels(unsigned base, unsigned width, unsigned height, unsi
     for (unsigned i = 0; i < rs_v2_count; i++) {
         const V2Card *c = v2_chip + i;
         if (texture) {
-            V2_REQUIRE(c->reg[V2_COLOR_PATH / 4] == (V2_CLAMP | V2_TEX_COLOR));
+            unsigned combiner = getenv("XPDM_MODULATE") ? V2_MUL_RGB : V2_TEX_COLOR;
+            V2_REQUIRE(c->reg[V2_COLOR_PATH / 4] == (V2_CLAMP | combiner));
             V2_REQUIRE(c->mode[0] == (V2_REPLACE | V2_565 | V2_PERSPECTIVE | V2_LINEAR) && !c->texbase[0]);
             V2_REQUIRE(!memcmp(c->texture[0], rs_nd2.pixels + texture / 4, 131072));
         }

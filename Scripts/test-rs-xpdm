@@ -45,14 +45,14 @@ def inputs(path, out):
         (out / name).write_bytes(data)
 
 
-def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False):
+def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False, modulate=False):
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
     cc = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx", "-Oz",
           "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
           "-Wno-unused-parameter", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500", "-DNTDDI_VERSION=0x05000000",
           "-DRS_XPDM_LAB=1", f"-DRS_XPDM_CARDS={cards}", f"-DRS_XPDM_FRAMES={frames}",
-          f"-DRS_XPDM_TEXTURE={int(texture)}"]
+          f"-DRS_XPDM_TEXTURE={int(texture)}", f"-DRS_XPDM_MODULATE={int(modulate)}"]
     # Board's private "wdm.h" must not shadow the DDK's <wdm.h>.
     ddk = ["-iquote", BOARD, "-iquote", ROOT / "Sources/NP2Core/rs/voodoo2",
            "-iquote", ROOT / "Sources/NP2Core/rs", "-I", headers, "-isystem", sdk / "include/ddk",
@@ -117,7 +117,7 @@ def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, reti
         text = source.read_text()
         if text.count(old) != 1:
             raise SystemExit(f"Review the adapter name in {source.name}")
-        text, changes = re.subn(r"^DriverVer=.+$", "DriverVer=12/23/2026,0.3.0.0", text.replace(old, new), flags=re.M)
+        text, changes = re.subn(r"^DriverVer=.+$", "DriverVer=12/23/2026,0.4.0.0", text.replace(old, new), flags=re.M)
         if changes != 1:
             raise SystemExit(f"Review XPDM version in {source.name}")
         files[source.name] = text.replace("\n", "\r\n").encode("ascii")
@@ -216,6 +216,8 @@ def windows(tmp, host, floppy, args):
         env.update(XPDM_CARDS=str(args.cards), XPDM_FRAMES=str(args.frames))
         if args.texture:
             env["XPDM_TEXTURE"] = "1"
+        if args.modulate:
+            env["XPDM_MODULATE"] = "1"
         if testing:
             env["NP2A_TEST_ND2"] = "1"
         if slow:
@@ -255,7 +257,7 @@ def windows(tmp, host, floppy, args):
             cmd = [ROOT / "Scripts/test-rs-app-win2000", "--app", args.app, "--hdi", installed,
                    "--pci", "--voodoo2", str(args.cards), "--display", "npdisp",
                    "--llvm-mingw", args.llvm_mingw, "--rshal-fd", "18500",
-                   "--fast-until", "18500", "--frames", "24000", "--rshal-flip"]
+                   "--fast-until", "18500", "--frames", "32000", "--rshal-light"]
             if args.png:
                 cmd += ["--rshal-png", args.png]
             subprocess.run(cmd, check=True)
@@ -338,6 +340,7 @@ def main():
     p.add_argument("--save-d3d7-hdi", type=Path, metavar="NEW.hdi",
                    help="build the independent RS guest drivers and keep a verified private clone")
     p.add_argument("--app", type=Path, help="signed RS app for --save-d3d7-hdi (default out/NP2A-RS.app)")
+    p.add_argument("--modulate", action="store_true", help="multiply the RGB565 texture by vertex colours")
     p.add_argument("--texture", action="store_true", help="use a single 256x256 RGB565 video texture via Direct3D 7")
     p.add_argument("--frames", type=int, default=12)
     p.add_argument("--compare-transfer", action="store_true", help="compare with WDM readback over PCI")
@@ -348,6 +351,8 @@ def main():
     gpu.add_argument("--verify-metal", action="store_true", help="require Metal and compare every frame")
     gpu.add_argument("--cpu", action="store_true", help="disable the Metal rasterizer")
     args = p.parse_args()
+    if args.modulate:
+        args.texture = True
     if args.check and (args.hdi or args.llvm_mingw or args.ddi_headers or args.texture):
         p.error("use --check alone for the host checks")
     if not args.check and not (args.llvm_mingw and args.ddi_headers):
@@ -391,7 +396,7 @@ def main():
             return
         inputs(args.ddi_headers, tmp / "headers")
         disk = build(tmp, args.llvm_mingw.resolve(), tmp / "headers", args.cards, args.frames, args.texture,
-                     guest=bool(args.save_d3d7_hdi), retire=args.retire_xe10)
+                     guest=bool(args.save_d3d7_hdi), retire=args.retire_xe10, modulate=args.modulate)
         if args.hdi:
             host = HOST["build_host"](tmp / "host", instrument=instrument)
             windows(tmp, host, disk, args)

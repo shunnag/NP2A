@@ -75,6 +75,6 @@ static void map_scene(DWORD width)
         float u = (material * 64 + 1 + (corner & 1) * 61) * (.00390625f);
         float v = (face * 64 + 1 + (corner >> 1) * 61) * (.00390625f);
         float rw = face == 2 ? 1.f : (corner & 2 ? .75f : .625f);
-        mapped[i] = (Sample){shape[i].x * scale, shape[i].y * scale, shape[i].z, rw, 0xffffffff, 0, u, v};
+        mapped[i] = (Sample){shape[i].x * scale, shape[i].y * scale, shape[i].z, rw, shape[i].color, 0, u, v};
     }
 }

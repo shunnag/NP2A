@@ -96,10 +96,13 @@ static BOOL texture_axis(DWORD uv, DWORD rw, DWORD *result)
 
 static BOOL texture_ok(const Frame *f)
 {
+    // At stage zero, D3DTA_CURRENT uses the same input as D3DTA_DIFFUSE.
+    // No argument modifiers or additional texture stages are supported.
+    BOOL select = (f->colorOp == 2 && f->arg1 == 2) || (f->colorOp == 3 && f->arg2 == 2);
+    BOOL modulate = f->colorOp == 4 && ((f->arg1 == 2 && f->arg2 <= 1) || (f->arg2 == 2 && f->arg1 <= 1));
     return f->tex && f->tex == f->imageHandle && image_valid(&f->target, f->imageBase) &&
-           ((f->colorOp == 2 && f->arg1 == 2) || (f->colorOp == 3 && f->arg2 == 2)) && f->addressU == 1 &&
-           f->addressV == 1 && f->minFilter == 2 && f->magFilter == 2 && f->mip == 1 && !f->coord &&
-           !f->transform && f->perspective;
+           (select || modulate) && f->addressU == 1 && f->addressV == 1 && f->minFilter == 2 &&
+           f->magFilter == 2 && f->mip == 1 && !f->coord && !f->transform && f->perspective;
 }
 
 static BOOL primitive(Frame *f, const Vertices *vp, ULONG a, ULONG b, ULONG c)
@@ -121,7 +124,9 @@ static BOOL primitive(Frame *f, const Vertices *vp, ULONG a, ULONG b, ULONG c)
     if (f->tex && (!uv || !texture_ok(f))) return FALSE;
     // One texture binding per clear. Do not reinterpret vertices that
     // have already been queued when an application changes stages.
-    if (scene->triangles && (f->tex != f->selected || (f->tex && f->target.image != f->imageBase)))
+    ULONG modulate = f->tex && f->colorOp == 4;
+    if (scene->triangles && (f->tex != f->selected || (f->tex && f->target.image != f->imageBase) ||
+                             modulate != f->target.draw.modulate))
         return FALSE;
     // Opaque painter order for a surface without an attached Z buffer.
     int x[3], y[3];
@@ -145,13 +150,13 @@ static BOOL primitive(Frame *f, const Vertices *vp, ULONG a, ULONG b, ULONG c)
         if (f->tex) {
             DWORD rw = wide(src + 12);
             const BYTE *coords = src + vp->stride - 8;
-            RS3DTexVertex *t = &f->target.draw.mapped.v[3 * scene->triangles + i];
-            t->x = dest->x;
-            t->y = dest->y;
-            t->z = dest->z;
-            t->rw = rw;
-            if (!texture_axis(wide(coords), rw, &t->s) || !texture_axis(wide(coords + 4), rw, &t->t))
-                return FALSE;
+            DWORD s, t;
+            if (!texture_axis(wide(coords), rw, &s) || !texture_axis(wide(coords + 4), rw, &t)) return FALSE;
+            ULONG slot = 3 * scene->triangles + i;
+            if (modulate)
+                f->target.draw.lit.v[slot] = (LitVertex){dest->x, dest->y, dest->color, dest->z, rw, s, t};
+            else
+                f->target.draw.mapped.v[slot] = (RS3DTexVertex){dest->x, dest->y, dest->z, rw, s, t};
         }
     }
     int area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
@@ -159,6 +164,7 @@ static BOOL primitive(Frame *f, const Vertices *vp, ULONG a, ULONG b, ULONG c)
     if (!f->tex)
         for (unsigned i = 0; i < 3; ++i) scene->v[3 * scene->triangles + i] = triangle[i];
     f->target.draw.zFunc = test;
+    f->target.draw.modulate = modulate;
     f->selected = f->tex;
     f->target.image = f->tex ? f->imageBase : 0;
     scene->triangles++;
@@ -302,6 +308,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             if (f->target.depth && !clear_depth(wide(p + 8), &f->target.draw.clearZ)) return FALSE;
             f->target.draw.zFunc = 2;
             f->target.draw.scene.background = wide(p + 4);
+            f->target.draw.modulate = 0;
             f->target.draw.scene.triangles = f->indexed = f->selected = f->target.image = 0;
             f->dirty = f->cleared = TRUE;
             off += 32;

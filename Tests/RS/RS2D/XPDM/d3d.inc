@@ -295,7 +295,7 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
                                          .dwMaxTextureRepeat = 1,
                                          .dwFVFCaps = 1,
                                          .dwTextureOpCaps = D3DTEXOPCAPS_DISABLE | D3DTEXOPCAPS_SELECTARG1 |
-                                                            D3DTEXOPCAPS_SELECTARG2,
+                                                            D3DTEXOPCAPS_SELECTARG2 | D3DTEXOPCAPS_MODULATE,
                                          .wMaxTextureBlendStages = 1,
                                          .wMaxSimultaneousTextures = 1};
     const GUID *id = &d->guidInfo;
@@ -376,7 +376,7 @@ static void init_d3d(DD_HALINFO *info)
         D3DPTEXTURECAPS_PERSPECTIVE | D3DPTEXTURECAPS_POW2 | D3DPTEXTURECAPS_SQUAREONLY;
     h->dpcTriCaps.dwTextureFilterCaps =
         D3DPTFILTERCAPS_LINEAR | D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MAGFLINEAR;
-    h->dpcTriCaps.dwTextureBlendCaps = D3DPTBLENDCAPS_DECAL;
+    h->dpcTriCaps.dwTextureBlendCaps = D3DPTBLENDCAPS_DECAL | D3DPTBLENDCAPS_MODULATE;
     h->dpcTriCaps.dwTextureAddressCaps = D3DPTADDRESSCAPS_WRAP;
     h->dpcTriCaps.dwZCmpCaps = D3DPCMPCAPS_NEVER | D3DPCMPCAPS_LESS | D3DPCMPCAPS_EQUAL |
                                D3DPCMPCAPS_LESSEQUAL | D3DPCMPCAPS_GREATER | D3DPCMPCAPS_NOTEQUAL |

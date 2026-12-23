@@ -118,7 +118,7 @@ static BOOLEAN position_ok(const Board *b, ULONG x, ULONG y, ULONG z)
 // return jump until retrace. Off-screen work can retire immediately.
 static NTSTATUS publish(Board *b, BOOLEAN flip)
 {
-    _Static_assert(4 + 19*RS3D_MAX_TRIANGLES + 2 + 1 <= (0x400000 - RING)/4, "scene exceeds FIFO");
+    _Static_assert(4 + 22*RS3D_MAX_TRIANGLES + 2 + 1 <= (0x400000 - RING)/4, "scene exceeds FIFO");
     if (flip) reg_packet(b, SWAP, 1);
     emit(b, (RING << 4) | 0x18);
     put(b, CMD_BUMP, b->cursor);
@@ -205,6 +205,12 @@ static NTSTATUS submit(Board *b, const RS3DScene *s, unsigned bytes, BOOLEAN win
     return publish(b, !windowed);
 }
 
+static inline BOOLEAN texcoord_ok(ULONG rw, ULONG s, ULONG t)
+{
+    return rw >= 0x3b800000u && rw <= 0x3fc00000u &&
+           (s & 0x7fffffffu) <= 0x44800000u && (t & 0x7fffffffu) <= 0x44800000u;
+}
+
 static inline NTSTATUS submit_tex(Board *b, const RS3DTexScene *s, unsigned bytes, BOOLEAN windowed)
 {
     if (!b->uploaded) return STATUS_INVALID_DEVICE_STATE;
@@ -212,9 +218,7 @@ static inline NTSTATUS submit_tex(Board *b, const RS3DTexScene *s, unsigned byte
         bytes != RS3D_TEX_BYTES(s->triangles)) return STATUS_INVALID_PARAMETER;
     for (ULONG j = 0; j < s->triangles * 3; ++j) {
         const RS3DTexVertex *v = s->v+j;
-        if (!position_ok(b, v->x, v->y, v->z) ||
-            v->rw < 0x3b800000u || v->rw > 0x3fc00000u ||
-            (v->s & 0x7fffffffu) > 0x44800000u || (v->t & 0x7fffffffu) > 0x44800000u)
+        if (!position_ok(b, v->x, v->y, v->z) || !texcoord_ok(v->rw, v->s, v->t))
             return STATUS_INVALID_PARAMETER;
     }
     NTSTATUS status = begin_frame(b, s->background, TEXTURE_RGB);

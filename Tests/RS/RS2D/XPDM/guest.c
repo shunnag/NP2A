@@ -110,6 +110,9 @@ static HRESULT demo(unsigned frames, BOOL depth)
         if (FAILED(hr)) goto out;                                                                            \
     } while (0)
     DO(tiles_create(&tiles, depth, NULL, DEMO_X));
+#if RS_XPDM_MODULATE
+    DO(tiles_light(&tiles, TRUE));
+#endif
     report(90, tiles.caps.deviceGUID.Data1);
     report(91, tiles.caps.dwDevCaps);
 #if RS_XPDM_TEXTURE
@@ -177,7 +180,9 @@ static HRESULT demo(unsigned frames, BOOL depth)
         SetBkMode(dc, TRANSPARENT);
         const char *titles[] = {"Direct3D 7    /    HAL", "RS2D   +   RS3D",
                                 depth ? "640 x 480   Z16" : "640 x 480",
-                                RS_XPDM_TEXTURE ? "RGB565 texture" : "486 triangles"};
+                                RS_XPDM_MODULATE  ? "RGB565 x diffuse"
+                                : RS_XPDM_TEXTURE ? "RGB565 texture"
+                                                  : "486 triangles"};
         const int bounds[] = {5, 230, 404, 510, 651};
         for (int i = 0; i < 4; i++) {
             RECT bar = {bounds[i], DEMO_Y + 16, bounds[i + 1] - 2, DEMO_Y + 39};

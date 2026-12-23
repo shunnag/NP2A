@@ -13,6 +13,7 @@
 int _fltused = 0;
 static BOOL stopped, paused, refresh = TRUE, changed = TRUE, repaint;
 static unsigned frame, palette;
+static BOOL can_light, modulated;
 static BOOL keyboard, fullscreen, toggle, switching;
 static POINT last_cursor;
 static DWORD next_width;
@@ -49,7 +50,7 @@ static LRESULT CALLBACK window(HWND w, UINT msg, WPARAM key, LPARAM bits)
         break;
     case WM_KEYDOWN:
         if (bits & (1L << 30)) return 0;
-        if (key == '0' || key == 'C' || key == VK_SPACE) keyboard_mode(w);
+        if (key == '0' || key == 'C' || key == 'M' || key == VK_SPACE) keyboard_mode(w);
         if (key == VK_ESCAPE) stopped = TRUE;
         if (!switching && (key == 'F' || (key >= '1' && key <= '3'))) {
             const DWORD widths[] = {DEMO_X, 800, 1024};
@@ -57,12 +58,18 @@ static LRESULT CALLBACK window(HWND w, UINT msg, WPARAM key, LPARAM bits)
             toggle = TRUE;
         }
         if (key == VK_SPACE) pause_animation(w);
+        if (key == 'M' && can_light) {
+            modulated = !modulated;
+            changed = TRUE;
+            InvalidateRect(w, NULL, FALSE);
+        }
         if (key == 'C') {
             palette = (palette + 1) % 4;
             repaint = changed = TRUE;
         }
         if (key == '0') {
             frame = palette = 0;
+            modulated = FALSE;
             paused = repaint = changed = TRUE;
             InvalidateRect(w, NULL, FALSE);
         }
@@ -98,8 +105,12 @@ static LRESULT CALLBACK window(HWND w, UINT msg, WPARAM key, LPARAM bits)
         HGDIOBJ font = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
-        const char *title[] = {"Direct3D 7 HAL", "RGB565 / Z16", paused ? "Space  Play" : "Space  Pause",
-                               "F / 1-3  Full",  "C  Color",     "0  Reset",
+        const char *title[] = {"Direct3D 7 HAL",
+                               can_light ? (modulated ? "M  Light on" : "M  Light off") : "RGB565 / Z16",
+                               paused ? "Space  Play" : "Space  Pause",
+                               "F / 1-3  Full",
+                               "C  Color",
+                               "0  Reset",
                                "Esc  Exit"};
         const int stop[] = {5, 122, 230, 336, 442, 510, 579, DEMO_X + 13};
         for (unsigned i = 0; i < 7; i++) {
@@ -171,6 +182,8 @@ static HRESULT play(HWND w, Tiles *tiles)
 {
     HRESULT hr = tiles_attach(tiles, w);
     if (FAILED(hr)) return hr;
+    can_light = (tiles->caps.dwTextureOpCaps & D3DTEXOPCAPS_MODULATE) != 0;
+    InvalidateRect(w, NULL, FALSE);
     DWORD next = GetTickCount();
     while (!stopped) {
         MSG m;
@@ -200,6 +213,10 @@ static HRESULT play(HWND w, Tiles *tiles)
             repaint = FALSE;
         }
         if (changed || (!paused && (LONG)(now - next) >= 0)) {
+            if (tiles->modulated != modulated) {
+                hr = tiles_light(tiles, modulated);
+                if (FAILED(hr)) return hr;
+            }
             hr = tiles_draw(tiles, frame);
             if (FAILED(hr)) return hr;
             if (!paused) frame = (frame + 1) % 128;

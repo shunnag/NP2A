@@ -19,16 +19,28 @@ _Static_assert(FB_SIZE == 3145728 && XRES == 1024 && YRES == 768, "fixed NT5 pri
 static const GUID xpdmInterface = {
     0x39c5cccb, 0x1aad, 0x4ebe, {0x97, 0xa6, 0x21, 0xb3, 0x3c, 0x73, 0x88, 0x5f}};
 
+// Packet 3 order for packed diffuse colour, Z, reciprocal W and S/T.
+// The shared WDM demo keeps its smaller, unlit texture interface.
 typedef struct {
-    ULONG width, height, zFunc, clearZ;
+    ULONG x, y, color, z, rw, s, t;
+} LitVertex;
+typedef struct {
+    ULONG background, triangles;
+    LitVertex v[3 * RS3D_MAX_TRIANGLES];
+} LitScene;
+
+typedef struct {
+    ULONG width, height, zFunc, clearZ, modulate;
     union {
         RS3DScene scene;
         RS3DTexScene mapped;
+        LitScene lit;
     };
 } Window3D;
-#define WINDOW_HEADER 16u
+#define WINDOW_HEADER 20u
 #define WINDOW_BYTES(n) (WINDOW_HEADER + RS3D_BYTES(n))
 #define MAPPED_BYTES(n) (WINDOW_HEADER + RS3D_TEX_BYTES(n))
+#define LIT_BYTES(n) (WINDOW_HEADER + 2 * sizeof(ULONG) + 3 * (n) * sizeof(LitVertex))
 static inline int valid_depth(const Window3D *draw)
 {
     return draw->zFunc >= 1 && draw->zFunc <= 8 && draw->clearZ <= 65535;
@@ -38,12 +50,13 @@ typedef struct {
     Window3D draw;
 } Render;
 #define RENDER_HEADER 24u
-_Static_assert(RENDER_HEADER + MAPPED_BYTES(RS3D_MAX_TRIANGLES) == sizeof(Render), "wire size");
+_Static_assert(RENDER_HEADER + LIT_BYTES(RS3D_MAX_TRIANGLES) == sizeof(Render), "wire size");
 
 static inline ULONG render_bytes(const Render *q)
 {
     ULONG n = q->draw.scene.triangles;
-    if (n > RS3D_MAX_TRIANGLES) return 0;
+    if (n > RS3D_MAX_TRIANGLES || q->draw.modulate > 1 || (q->draw.modulate && !q->image)) return 0;
+    if (q->draw.modulate) return RENDER_HEADER + LIT_BYTES(n);
     return RENDER_HEADER + (q->image ? MAPPED_BYTES(n) : WINDOW_BYTES(n));
 }
 
