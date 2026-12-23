@@ -490,7 +490,8 @@ static void fifo_guards(void)
     REQUIRE(v2_put(c, V2_INIT7, 0));
     const uint32_t invalid[] = {
         1, 4, 7, 8, 0x18, 0x80000000, (1u << 16) | (V2_INIT7 << 1) | 1,
-        (1u << 16) | (V2_CMD_BUMP << 1) | 1, 0xffff8001, 0xffff0001
+        (1u << 16) | (V2_CMD_BUMP << 1) | 1, 0xffff8001, 0xffff0001,
+        5, 13, 0x4000000d, 0xc0000005, 0x8040000d, 0xc400000d, 0x803ffffd
     };
     for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
         configure(c, 800, 600, false);
@@ -504,14 +505,49 @@ static void fifo_guards(void)
     puts("FIFO: publication, holes, swizzle, masked writes, bounds and wrap OK");
 }
 
-static void fifo_scene(void)
+static void fifo_downloads(void)
+{
+    V2Card *c = calloc(1, sizeof *c);
+    V2Stream *s = calloc(1, sizeof *s);
+    REQUIRE(c && s);
+    v2_fifo_setup(s, true);
+    /* Relative, BAR-relative and mapped addresses. The final two spans
+       begin in range but would cross a scanline or mip-level boundary. */
+    const unsigned addresses[] = {0, 0x01400000, 0x00a00000, 3, 0x2000000, 1596, 0x81fffc};
+    for (unsigned i = 0; i < sizeof addresses / sizeof addresses[0]; ++i) {
+        configure(c, 800, 600, false);
+        bool tex = i == 2 || i == 6;
+        REQUIRE(v2_put(c, V2_TEX_MODE, V2_565));
+        c->pci |= V2_PCI_FIFO;
+        feed(c, s);
+        REQUIRE(v2_put(c, V2_CMD, (tex ? 0xc0000000 : 0x80000000) | (2u << 3) | 5));
+        REQUIRE(v2_put(c, V2_CMD+4, addresses[i]));
+        REQUIRE(v2_put(c, V2_CMD+8, 0x11223344) && v2_put(c, V2_CMD_BUMP, 3));
+        REQUIRE(!c->stores && !c->downloads && !c->fifo.packets[5]);
+        REQUIRE(v2_put(c, V2_CMD+12, 0xabcd1234));
+        REQUIRE(v2_put(c, V2_CMD_BUMP, 1) == (i < 3));
+        if (i >= 3) {
+            REQUIRE(!c->stores && !c->downloads && !c->fifo.packets[5]);
+            continue;
+        }
+        const uint16_t *p = tex ? c->texture[1] : c->frame;
+        REQUIRE(c->fifo.packets[5] == 1 && c->stores + c->downloads == 4);
+        REQUIRE(p[0] == 0x3344 && p[1] == 0x1122 && p[2] == 0x1234 && p[3] == 0xabcd && !p[4]);
+    }
+    free(s);
+    free(c);
+    puts("FIFO packet 5: ordered LFB and TMU pairs, incomplete spans and boundaries OK");
+}
+
+static void fifo_scene(bool depth)
 {
     enum { N = 800 * 600 };
     V2Card *c = calloc(3, sizeof *c);
     V2Stream *draw = calloc(1, sizeof *draw), *cmd = calloc(1, sizeof *cmd);
     uint16_t *ref = malloc(N * 2), *image = malloc(N * 2);
     REQUIRE(c && draw && cmd && ref && image);
-    v2_z_scene(draw, 800, 600);
+    if (depth) v2_z_scene(draw, 800, 600);
+    else v2_scene(draw, 800, 600);
     configure(c+2, 800, 600, false);
     feed(c+2, draw);
     REQUIRE(v2_vblank(c+2, NULL) && v2_scanout(c+2, NULL, ref, N));
@@ -523,6 +559,8 @@ static void fifo_scene(void)
             b->pci |= V2_PCI_FIFO;
             feed(b, cmd);
             REQUIRE(b->fifo.packets[1] && b->fifo.packets[4] && b->fifo.jumps && !b->fifo.stored);
+            REQUIRE(b->fifo.packets[5] == (depth ? 0u : 48u));
+            REQUIRE(b->downloads == c[2].downloads && !memcmp(b->texture, c[2].texture, sizeof b->texture));
             REQUIRE(b->reg[V2_CMD_READ/4] == end && !b->reg[V2_CMD_DEPTH/4] && !b->reg[V2_CMD_HOLES/4]);
             REQUIRE(b->triangles == c[2].triangles);
         }
@@ -534,9 +572,9 @@ static void fifo_scene(void)
         v2_rs_render(800, 600, cmd, image);
         REQUIRE(!memcmp(image, ref, N * 2));
 #endif
-        printf("FIFO %s: %u words, %u runs, %u masked, %u wraps, read=%08x, CRC32=%08lx\n",
+        printf("FIFO %s: %u words, %u runs, %u masked, %u spans, %u wraps, read=%08x, CRC32=%08lx\n",
                manual ? "bump" : "automatic", c->fifo.writes, c->fifo.packets[1],
-               c->fifo.packets[4], c->fifo.jumps, end, crc32(0, (const Bytef *)image, N*2));
+               c->fifo.packets[4], c->fifo.packets[5], c->fifo.jumps, end, crc32(0, (const Bytef *)image, N*2));
     }
     free(image); free(ref); free(cmd); free(draw); free(c);
 }
@@ -580,7 +618,9 @@ void v2_check(const char *dump)
     check_edges();
     monitor_test();
     fifo_guards();
-    fifo_scene();
+    fifo_downloads();
+    fifo_scene(true);
+    fifo_scene(false);
     depth_test();
     flip_test();
     exercise(640, 480, NULL);

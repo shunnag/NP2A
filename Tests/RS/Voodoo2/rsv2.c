@@ -180,6 +180,9 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
     if ((code == V2_SHOW || code == V2_HIDE) && !n && !b->role && b->submitted == 4 &&
         b->showing != (code == V2_SHOW)) {
         if (READ_REGISTER_ULONG(b->words) & 0x70000c00u) return STATUS_DEVICE_NOT_READY;
+        if (READ_REGISTER_ULONG(b->words + 0x1e8/4) != AFTER_WIDE ||
+            READ_REGISTER_ULONG(b->words + 0x1f4/4) ||
+            READ_REGISTER_ULONG(b->words + 0x1f8/4)) return STATUS_DEVICE_NOT_READY;
         b->showing = (code == V2_SHOW);
         WRITE_REGISTER_ULONG(b->words + OUTPUT_REG / 4, b->showing ? SELECT_3D : 0);
         return STATUS_SUCCESS;

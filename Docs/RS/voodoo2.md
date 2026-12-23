@@ -62,7 +62,13 @@ RGBの2面と共用の深度1面が各4 MiBに収まることを確認します�
 
 Windowsから各カードへ送ったのは23,549ワードで、連続指定5,871個、マスク指定1,493個、折り返し1回です。両方で読み取りポインタが `003F6FF4h` に達し、未処理の深さと穴数が0になったことをゲストから確認しました。直接書いたときとRGB565も見出し付きのPNGも一致しました。
 
-Windowsではハードウェアが到着を数える方式を使います。RSのMOVと単独試験では、書き終えた個数を明示する `cmdFifoBump` 方式も比較しました。パケットが欠けた状態、順不同到着、バイト順、領域外、色・深度面との重複も検査します。根拠は[仕様書の11.2～11.3節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=121)、[Glideの初期化処理](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/util.c#L764-L801)と[命令を組み立てる箇所](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/fxglide.h#L1498-L1546)です。
+2画面目ではハードウェアが到着を数えます。1024×768の直接出力では、書き終えた個数を明示する `cmdFifoBump` 方式もWindowsから試しました。パケットが欠けた状態、順不同到着、バイト順、領域外、色・深度面との重複も検査します。根拠は[仕様書の11.2～11.3節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=121)、[Glideの初期化処理](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/util.c#L764-L801)と[命令を組み立てる箇所](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/fxglide.h#L1498-L1546)です。
+
+### 画面とテクスチャをパケット5で転送する
+
+[仕様書11.3.8](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=127)と[Glideの送信処理](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/fxglide.h#L1963-L1972)を照合しました。先頭ワードで転送先と個数を指定し、次にアドレスの下位25ビット、続いてRGB565を2画素ずつ送ります。全ワードがそろい転送範囲の検査を通るまで書き込みません。バイト単位のマスク、YUV、未対応のミップレベルは拒否します。
+
+Windowsで直接出力する絵に使ったのはTMUごとに16区間、画面へ16区間の計48区間です。各カードは20,740ワードを受け、1回折り返し、読み取り位置 `003F4428h` で残量と穴数が0になりました。パケット化前に直接書き込んだときの3枚のPNGとファイル単位で一致しました。800×600の単独試験では自動カウントと明示カウントの両方で、2枚の各テクスチャメモリを1枚構成の全域と比較し、480,000画素も一致しました。
 
 ## 2D画面からSLI出力に切り替える
 

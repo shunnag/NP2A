@@ -230,20 +230,33 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     return true;
 }
 
-static bool v2_linear(V2Card *c, unsigned off, bool write, uint32_t *value)
+/* The same address checks apply to direct writes and packet 5. A line
+   owned by the partner is a valid write with no local destination. */
+static bool v2_lfb_target(V2Card *c, unsigned off, bool write, uint16_t **dest)
 {
     V2Surface s;
     uint32_t fmt = c->reg[V2_LFB_MODE/4];
     if (!v2_surface(c, &s) || (fmt & ~0xd0u) || (fmt & 0xc0) == 0xc0) return false;
     unsigned x = (off >> 1) & 1023, y = (off - V2_LFB) >> 11;
     if (x + 1 >= s.width || y >= s.height) return false;
-    if (y % s.step != s.phase) return write;
+    if (y % s.step != s.phase) {
+        *dest = NULL;
+        return write;
+    }
     unsigned buf = c->front ^ !!(fmt & (write ? 16 : 64));
     if (!write && (fmt & V2_READ_Z)) {
         if (s.words > V2_WORDS / 3) return false;
         buf = 2;
     }
-    uint16_t *p = c->frame + v2_index(&s, buf, x, y);
+    *dest = c->frame + v2_index(&s, buf, x, y);
+    return true;
+}
+
+static bool v2_linear(V2Card *c, unsigned off, bool write, uint32_t *value)
+{
+    uint16_t *p;
+    if (!v2_lfb_target(c, off, write, &p)) return false;
+    if (!p) return true;
     if (write) {
         p[0] = (uint16_t)*value;
         p[1] = (uint16_t)(*value >> 16);
@@ -252,16 +265,23 @@ static bool v2_linear(V2Card *c, unsigned off, bool write, uint32_t *value)
     return true;
 }
 
+static uint16_t *v2_tex_target(V2Card *c, unsigned off)
+{
+    unsigned unit = (off - V2_TEX) / V2_TMU_APERTURE;
+    /* Only square 256x256, level 0, RGB565, two texels per store. */
+    if (unit >= 2 || (off & 0x1e0000) || ((c->mode[unit] >> 8) & 15) != 10) return NULL;
+    unsigned where = (c->texbase[unit] + ((off >> 1) & 65535)) & (V2_WORDS - 1);
+    return &c->texture[unit][where];
+}
+
 static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
 {
     if (off & 3 || off >= 0x1000000) return false;
     if (off >= V2_TEX) {
-        unsigned unit = (off - V2_TEX) / V2_TMU_APERTURE;
-        /* Only square 256x256, level 0, RGB565, two texels per store. */
-        if (unit >= 2 || (off & 0x1e0000) || ((c->mode[unit] >> 8) & 15) != 10) return false;
-        unsigned where = (c->texbase[unit] + ((off >> 1) & 65535)) & (V2_WORDS - 1);
-        c->texture[unit][where] = (uint16_t)val;
-        c->texture[unit][where + 1] = (uint16_t)(val >> 16);
+        uint16_t *p = v2_tex_target(c, off);
+        if (!p) return false;
+        p[0] = (uint16_t)val;
+        p[1] = (uint16_t)(val >> 16);
         c->downloads += 2;
         return true;
     }

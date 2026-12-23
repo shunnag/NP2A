@@ -13,6 +13,29 @@ static uint32_t v2_command(const V2Card *c, unsigned offset)
     return c->frame[i] | ((uint32_t)c->frame[i+1] << 16);
 }
 
+/* §11.3.8. CVG producers store the low 25 bits of the mapped address.
+   Space selects the port. Only full RGB565 pairs are supported here.
+   Preflight the whole span before touching a target. A failed download
+   must not leave half a texture in the next triangle's source. */
+static bool v2_download(V2Card *c, unsigned space, unsigned count)
+{
+    uint32_t address = v2_command(c, 1);
+    if (address & ~0x01fffffcu) return false;
+    unsigned port = space == 3 ? V2_TEX : V2_LFB;
+    unsigned offset = address & (port - 1);
+    if (count > (port - offset) / 4) return false;
+    unsigned base = port + offset;
+    for (unsigned i = 0; i < count; ++i) {
+        uint16_t *target;
+        if (space == 3) {
+            if (!v2_tex_target(c, base + i*4)) return false;
+        } else if (!v2_lfb_target(c, base + i*4, true, &target)) return false;
+    }
+    for (unsigned i = 0; i < count; ++i)
+        if (!v2_issue(c, base + i*4, v2_command(c, i+2))) return false;
+    return true;
+}
+
 static bool v2_fifo_drain(V2Card *c)
 {
     V2Fifo *q = &c->fifo;
@@ -41,12 +64,18 @@ static bool v2_fifo_drain(V2Card *c)
             count = (unsigned)__builtin_popcount(mask);
             padding = h >> 29;
             break;
+        case 5:
+            count = (h >> 3) & 0x7ffff;
+            if (!count || (h >> 30) < 2 || (h & 0x3fc00000u)) return false;
+            break;
         default: return false;
         }
-        unsigned length = 1 + count + padding;
+        unsigned length = 1 + (type == 5) + count + padding;
         if (length > q->capacity - q->read) return false;
         if (*depth < length) return true; /* retain the incomplete packet */
-        for (unsigned j = 0; j < count; ++j) {
+        if (type == 5) {
+            if (!v2_download(c, h >> 30, count)) return false;
+        } else for (unsigned j = 0; j < count; ++j) {
             unsigned slot = type == 4 ? (unsigned)__builtin_ctz(mask) : (h & 0x8000) ? j : 0;
             unsigned dest = reg + slot * 4;
             if (type == 4) mask &= mask - 1;

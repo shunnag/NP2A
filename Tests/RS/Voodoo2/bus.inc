@@ -176,11 +176,13 @@ V2_API int v2_windows_sync(uint16_t *frame, unsigned pixels)
                i, c->front, (unsigned long long)c->triangles, (unsigned long long)c->fragments,
                (unsigned long long)c->downloads, (unsigned long long)c->rejected);
         V2_REQUIRE(c->triangles && c->fragments && c->downloads);
-        if (!c->front && s.width == 800) {
+        if (!c->front) {
             const V2Fifo *f = &c->fifo;
             V2_REQUIRE(c->rejected && f->packets[1] && f->packets[4] && f->jumps && !f->stored);
-            printf("WDM FIFO %u: %u words, %u runs, %u masked, %u wraps, read=%08x\n",
-                   i, f->writes, f->packets[1], f->packets[4], f->jumps, c->reg[V2_CMD_READ/4]);
+            V2_REQUIRE(!c->reg[V2_CMD_DEPTH/4] && !c->reg[V2_CMD_HOLES/4]);
+            V2_REQUIRE(f->packets[5] == (s.width == 800 ? 0u : 48u));
+            printf("WDM FIFO %u: %u words, %u runs, %u masked, %u spans, %u wraps, read=%08x\n",
+                   i, f->writes, f->packets[1], f->packets[4], f->packets[5], f->jumps, c->reg[V2_CMD_READ/4]);
         }
     }
     return 1;

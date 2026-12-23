@@ -34,7 +34,9 @@ int main(void)
         if (stream.words[i].offset == V2_INIT1) stream.words[i].value |= V2_OUTPUT;
     emit("primaryMode", &stream);
     v2_scene(&stream, 1024, 768);
-    emit("wideWords", &stream);
+    after = v2_pack(&fifo, &stream, true);
+    printf("#define AFTER_WIDE 0x%xu\n", after);
+    emit("wideWords", &fifo);
     printf("#define SELECT_3D %uu\n#define OUTPUT_REG 0x%xu\n", V2_3D, V2_INIT0);
     return 0;
 }
