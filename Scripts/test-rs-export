@@ -212,9 +212,23 @@ def main():
             if label in X["PARTS"] or label == "modules":
                 require(all(p.startswith(("Sources/NP2Core/rs/", "Tests/RS/", "Scripts/test-rs-"))
                             for p in paths), label + " is not isolated")
+            # Include files used by standalone SIMD tests can be missed
+            # when only building a full checkout. Check the actual patch.
+            for fixture in ("Tests/RS/packed.c", "Tests/RS/floating.c"):
+                if fixture in files:
+                    for inc in re.findall(rb'^\+#include "([^"\n]+\.inc)"', files[fixture], re.M):
+                        required = str(Path(fixture).with_name(inc.decode()))
+                        require(required in files, f"{label} missing {required} used by {fixture}")
             launch = {"App/macOS/RSCommandLine.swift", "Scripts/test-rs-app-cli",
                       "Sources/NP2Kit/Library/RSWindows2000Launch.swift",
                       "Tests/NP2KitTests/RSWindows2000LaunchTests.swift"}
+            if label in ("settings", "full"):
+                replay = files["App/macOS/SelfTest.swift"]
+                for flag in (b"--cpu-multiplier", b"--memory-mb", b"RSWindows2000Launch.Resources"):
+                    require((flag in replay) == (label == "full"),
+                            f"{label} has unexpected replay option coverage for {flag!r}")
+                require(b"NSApp.appearance = originalAppearance" in replay,
+                        label + " dropped the independent Dock restoration fix")
             if label == "full":
                 require({"Scripts/test-rs-at-glide", "Tests/RS/Voodoo2/AT/media.py",
                          "Tests/RS/Voodoo2/AT/main.c", "Tests/RS/Voodoo2/AT/io.inc", "Tests/RS/Voodoo2/AT/preview.inc",

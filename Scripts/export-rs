@@ -25,7 +25,8 @@ PARTS = {
     "clip": ("clip.c clip.h", "clip", ""),
     "apic": ("apic.c apic.h model.h mptable.c smbios.c workers.c workers.h", "apic workers", ""),
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
-            "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd", "idle.c packed.c media-vectors.inc shuffle-vectors.inc"),
+            "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd",
+            "idle.c packed.c media-vectors.inc shuffle-vectors.inc packed-immediate.inc"),
 }
 FIXES = ("pci", "frames", "cirrus", "sse")
 CHOICES = (*PARTS, *FIXES, "core", "settings", "full")
@@ -48,7 +49,8 @@ CIRRUS = {"Sources/NP2Core/port/np2a_cirrus.c", "Tests/CoreBench/Devices/scanout
 WINDOWS_LAUNCH = ("6495e3c3ec01fafba05b99426f30d1f8c7fbcd84",  # HDI startup
                   "76d34a8b40584e9b17371ac3522de91118248605",  # add NHD
                   "d08dd57b0ae49d5e03e5e5ec6f217d53005645cc", # per-launch audio buffer
-                  "d4a3691e843cf65c676fa6cf190d8762137f94fd") # per-launch RSMOUSE
+                  "d4a3691e843cf65c676fa6cf190d8762137f94fd", # per-launch RSMOUSE
+                  "619c1375563d8ded663f095ae2f8e7a7d215b1b6") # isolated RAM/clock replay options
 
 
 def require(ok, reason):
