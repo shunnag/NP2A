@@ -276,6 +276,13 @@ def main():
                             LAB / "check.c", "-lm", "-lz", "-o", binary], check=True)
             subprocess.run([binary, *output], cwd=tmp, check=True)
             return
+        if args.verify_metal:
+            projection = tmp / "projection"
+            subprocess.run(["clang", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror",
+                            *(["-fsanitize=address,undefined"] if args.asan else []),
+                            "-I", ROOT / "Sources/NP2Core/rs/voodoo2", LAB / "project.m",
+                            "-framework", "Foundation", "-framework", "Metal", "-o", projection], check=True)
+            subprocess.run([projection], cwd=tmp, check=True)
         binary = build_host(tmp / "host", args.asan, textures=args.textures)
         subprocess.run([binary, machine(tmp / "test"), "2", *output], cwd=tmp, check=True)
         if args.save_rs3d_hdi:

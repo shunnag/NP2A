@@ -29,8 +29,18 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
         return long(t.start[k])*16 + long(t.dx[k])*d.x + long(t.dy[k])*d.y;
     }
 
-    inline long project(long s, long w) {
+    // 1/W is strictly positive. A shared reciprocal supplies only a
+    // candidate. An exact remainder certifies floor(n/w) even for a
+    // negative numerator or an estimate on a texel boundary. At the
+    // allowed extrema |q*w| < 2^57, |n| <= 2^55 (see v2_tex_setup).
+    inline long project(long s, long w, float scale) {
         long n = s * 1048576L;
+        float estimate = float(s) * scale;
+        if (abs(estimate) < 4194304.0f) {
+            long q = long(int(estimate));
+            long rem = n - q*w;
+            if (rem >= -w && rem < w*2) return q + long(rem >= w) - long(rem < 0);
+        }
         return n >= 0 ? n / w : -1L - ((-1L - n) / w);
     }
 
@@ -47,8 +57,9 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
         long u = numerator(t,d,0), v = numerator(t,d,1);
         if (mode & 1u) {
             long w = numerator(t,d,2);
-            u = project(u,w);
-            v = project(v,w);
+            float scale = 1048576.0f / float(w);
+            u = project(u,w,scale);
+            v = project(v,w,scale);
         } else {
             u >>= 14;
             v >>= 14;
