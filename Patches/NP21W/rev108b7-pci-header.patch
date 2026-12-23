@@ -1,0 +1,20 @@
+Subject: pci: keep the type 0 configuration header within 64 bytes
+Upstream-Status: proposed
+
+The capabilities pointer at 34h is one byte. With a UINT16 followed
+by three reserved bytes, alignment moves Interrupt Line from 3Ch
+to 40h and Interrupt Pin to 41h. Writing either then changes the
+first chip-specific register (e.g. Voodoo2 initEnable). Keep the
+device-specific 256-byte register array and its ABI intact.
+
+--- a/io/pcidev.h
++++ b/io/pcidev.h
+@@ -70,7 +70,7 @@
+ 	UINT16 subsysventorID;
+ 	UINT16 subsysID;
+ 	UINT32 expROMbaseaddr;
+-	UINT16 capsptr;
++	UINT8 capsptr;
+ 	UINT8 reserved1[3];
+ 	UINT32 reserved2;
+ 	UINT8 interruptline;

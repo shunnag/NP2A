@@ -9,6 +9,7 @@
 | [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
 | [Cirrus](rev108b7-cirrus-packed.patch) | 通常の画素書き込みで16・32ビット分の判定を共有 | [test-packed.py](test-packed.py) |
 | [PCI BIOS](rev108b7-pci-find.patch) | 同一型番の2枚目を検索し、3枚目で終了 | [test-pci-find.py](test-pci-find.py) |
+| [PCI 構成ヘッダー](rev108b7-pci-header.patch) | 割り込み情報が機器固有レジスタに重ならない | [test-pci-header.py](test-pci-header.py) |
 
 各試験は上記のソースZIPをそのまま受け取り、一時フォルダで対象の差分だけを適用します。MacではPython 3.9以降、Git、ClangとClang++を用意し、リポジトリのルートで次のように実行します。Windowsのディスクやゲスト用ドライバは不要です。
 
@@ -19,11 +20,12 @@ python3 Patches/NP21W/test-hostdrive.py "$src"
 python3 Patches/NP21W/test-npdisp.py "$src" --sanitize
 python3 Patches/NP21W/test-packed.py "$src"
 python3 Patches/NP21W/test-pci-find.py "$src"
+python3 Patches/NP21W/test-pci-header.py "$src"
 ```
 
-## Windows向けに5ファイルをコンパイルする
+## Windows向けに6ファイルをコンパイルする
 
-5つのパッチは独立しています。一緒に使う場合の確認には、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。
+6つのパッチは独立しています。一緒に使う場合の確認には、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \
@@ -40,8 +42,15 @@ M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcx
 | `wab/cirrus_vga.c` | 17 → 17 | 18 → 18 | 113 |
 | `wab/npdisp2k/npdisp_w2k_blt.cpp` | 0 → 0 | 1 → 1 | 9 |
 | `bios/bios1a.c` | 0 → 0 | 1 → 1 | 5 |
+| `io/pcidev.c` | 0 → 0 | 1 → 1 | 12 |
 
-10組すべてでCOFFの対象CPU、命令を含むセクションの変化、外部関数名の一致、警告内容の追加がないことを確認しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+12組すべてでCOFFの対象CPU、命令を含むセクションの変化、外部関数名の一致、警告内容の追加がないことを確認しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+
+## PCIの割り込み設定とボード固有のレジスタ
+
+[標準ヘッダーの配置](https://github.com/torvalds/linux/blob/master/include/uapi/linux/pci_regs.h)では、Type 00h は64バイトで、34h に1バイトの Capabilities Pointer、3Ch に Interrupt Line、3Dh に Interrupt Pin が入ります。`io/pcidev.h` の `capsptr` が2バイトなので、直後の予約領域3バイトとアラインメントを合わせると、割り込み情報は40hと41hへずれます。Voodoo2なら40hは `initEnable` です。
+
+[1行の変更](rev108b7-pci-header.patch)でヘッダーが68バイトから64バイトになります。テストでは元の型をそのままコンパイルし、40hに `D0800801h` を置いたあとに割り込みとレイテンシの4バイトを設定します。変更前は40hの値が壊れ、変更後は3Ch〜3Fhだけが変わります。設定領域全体は256バイトの共用体で、サイズはそのままです。旧ステート内の誤った位置の値を移動する処理はありません。採用時は各内蔵ブリッジ・Cirrusの初期値とPCIルーティング表もコールドブートで確認してください。
 
 ## PCIで同一型番を2枚探す
 
