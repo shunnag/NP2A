@@ -26,6 +26,7 @@
 #if defined(NP2A_RS)
 #include <rs_mp.h>
 #include <rs_display.h>
+#include <rs_voodoo2.h>
 #include <rs_storage.h>
 #include <ntshare.h>
 #endif
@@ -1765,6 +1766,14 @@ int statsave_save_d(void) {
         break;
       }
     }
+    if (rs_v2_count && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
+      static const SFENTRY display = {"RS-V2PCI", 1, STATFLAG_BIN, NULL, 0};
+      ret |= statflag_createsection(sffh, &display);
+      if (ret == STATFLAG_FAILURE || !rs_v2_save(&sffh->sfh)) {
+        ret = STATFLAG_FAILURE;
+        break;
+      }
+    }
     if (rs_apic_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
       static const SFENTRY mp = {"RS-MP", 1, STATFLAG_BIN, NULL, 0};
       ret |= statflag_createsection(sffh, &mp);
@@ -1871,7 +1880,7 @@ int statsave_check(const OEMCHAR *filename, OEMCHAR *buf, int size) {
   int ret;
   BOOL done;
 #if defined(NP2A_RS)
-  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
+  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_v2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
 #endif
   const SFENTRY *tbl;
   const SFENTRY *tblterm;
@@ -1922,6 +1931,18 @@ int statsave_check(const OEMCHAR *filename, OEMCHAR *buf, int size) {
       continue;
     }
     if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "RS-V2PCI\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_v2_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_v2_load(&sffh->sfh, sffh->sfh.hdr.size, false))
+        ret = STATFLAG_FAILURE;
+      rs_v2_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
+    if (ret != STATFLAG_FAILURE &&
         !memcmp(sffh->sfh.hdr.index, "RS-MP\0\0\0\0", 10)) {
 #if defined(NP2A_RS)
       if (rs_mp_seen || sffh->sfh.hdr.ver != 1 ||
@@ -1952,6 +1973,7 @@ int statsave_check(const OEMCHAR *filename, OEMCHAR *buf, int size) {
       case STATFLAG_TERM:
 #if defined(NP2A_RS)
         if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
+        if (!!rs_v2_count != !!rs_v2_seen) ret = STATFLAG_FAILURE;
         if (rs_stor_active != !!rs_stor_seen) ret = STATFLAG_FAILURE;
         if (rs_nt_active != !!rs_nt_seen) ret = STATFLAG_FAILURE;
 #endif
@@ -2043,7 +2065,7 @@ int statsave_load_d(void) {
   int ret;
   BOOL done;
 #if defined(NP2A_RS)
-  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
+  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_v2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
 #endif
   const SFENTRY *tbl;
   const SFENTRY *tblterm;
@@ -2137,6 +2159,18 @@ int statsave_load_d(void) {
       continue;
     }
     if (ret != STATFLAG_FAILURE &&
+        !memcmp(sffh->sfh.hdr.index, "RS-V2PCI\0", 10)) {
+#if defined(NP2A_RS)
+      if (rs_v2_seen || sffh->sfh.hdr.ver != 1 ||
+          !rs_v2_load(&sffh->sfh, sffh->sfh.hdr.size, true))
+        ret = STATFLAG_FAILURE;
+      rs_v2_seen = TRUE;
+#else
+      ret = STATFLAG_FAILURE;
+#endif
+      continue;
+    }
+    if (ret != STATFLAG_FAILURE &&
         !memcmp(sffh->sfh.hdr.index, "RS-MP\0\0\0\0", 10)) {
 #if defined(NP2A_RS)
       if (rs_mp_seen || sffh->sfh.hdr.ver != 1 ||
@@ -2166,6 +2200,7 @@ int statsave_load_d(void) {
       case STATFLAG_TERM:
 #if defined(NP2A_RS)
         if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
+        if (!!rs_v2_count != !!rs_v2_seen) ret = STATFLAG_FAILURE;
         if (rs_stor_active != !!rs_stor_seen) ret = STATFLAG_FAILURE;
         if (rs_nt_active != !!rs_nt_seen) ret = STATFLAG_FAILURE;
 #endif
@@ -2323,6 +2358,9 @@ int statsave_load_d(void) {
 
 #if defined(SUPPORT_PC9821) && defined(SUPPORT_PCI)
   pcidev_bind();
+#if defined(NP2A_RS)
+  rs_v2_rebind();
+#endif
 #endif
 
 #if defined(CPUCORE_IA32)

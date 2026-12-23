@@ -839,6 +839,21 @@ const char *np2a_core_version(void)
 
 /* ---- video -------------------------------------------------------------- */
 
+#if defined(NP2A_RS)
+#include <rs_voodoo2.h>
+#endif
+
+bool np2a_get_rgb565(np2a_rgb565 *frame)
+{
+	if (!frame) return false;
+	memset(frame, 0, sizeof(*frame));
+#if defined(NP2A_RS)
+	return np2a_initialized && rs_v2_planes(frame);
+#else
+	return false;
+#endif
+}
+
 np2a_result np2a_get_framebuffer(np2a_framebuffer *fb)
 {
 	if (fb == NULL) {

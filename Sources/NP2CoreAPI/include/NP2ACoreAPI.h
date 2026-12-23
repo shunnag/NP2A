@@ -125,6 +125,7 @@ typedef struct np2a_core_api {
 	uint64_t (*_Nonnull audio_fast_forward)(bool enabled);
 	uint32_t (*_Nonnull audio_output_epoch)(void) NP2A_NONBLOCKING;
 	void (*_Nonnull mouse_wheel)(int32_t steps);
+	bool (*_Nonnull get_rgb565)(np2a_rgb565 *frame);
 } np2a_core_api;
 
 /** The PC-9821 core (NP2Core: IA-32 CPU). */

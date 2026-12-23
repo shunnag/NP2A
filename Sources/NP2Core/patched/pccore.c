@@ -16,6 +16,7 @@
 #if defined(NP2A_RS)
 #include <rs_mp.h>
 #include <rs_display.h>
+#include <rs_voodoo2.h>
 #include <rs_storage.h>
 #include <ntshare.h>
 #endif
@@ -1397,6 +1398,7 @@ void pccore_reset(void) {
 #if defined(NP2A_RS)
   rs_mp_reset();
   rs_nd2_reset();
+  rs_v2_reset();
   rs_stor_reset();
   rs_stor_bind();
   rs_nt_reset();
@@ -1670,6 +1672,9 @@ void screenvsync(NEVENTITEM item) {
   MEMWAIT_GRCG = np2cfg.wait[5];
   gdc_work(GDCWORK_MASTER);
   gdc.vsync = 0x20;
+#if defined(NP2A_RS)
+  if (rs_v2_count) rs_v2_retrace();
+#endif
   if (gdc.vsyncint) {
     gdc.vsyncint = 0;
     pic_setirq(2);

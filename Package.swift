@@ -1075,7 +1075,11 @@ func coreTarget(name: String, path: String, core: CoreConfiguration) -> Target {
             .linkedFramework("CoreFoundation"),
             .linkedFramework("CoreGraphics"),
             .linkedFramework("CoreText"),
-        ] + (rs ? [.linkedFramework("Hypervisor", .when(platforms: [.macOS]))] : [])
+        ] + (rs ? [
+            .linkedFramework("Hypervisor", .when(platforms: [.macOS])),
+            .linkedFramework("Foundation"),
+            .linkedFramework("Metal"),
+        ] : [])
     )
 }
 

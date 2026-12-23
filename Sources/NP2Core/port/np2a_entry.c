@@ -109,6 +109,7 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.audio_fast_forward = np2a_audio_fast_forward,
 		.audio_output_epoch = np2a_audio_output_epoch,
 		.mouse_wheel = np2a_mouse_wheel,
+		.get_rgb565 = np2a_get_rgb565,
 	};
 	return &api;
 }

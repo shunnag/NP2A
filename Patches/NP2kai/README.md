@@ -131,6 +131,7 @@
 | [0123](0123-pci-header.patch) | PCI Type 00h の割り込み線とピンを 3Ch・3Dh に置き、40h 以降の機器レジスタを保護 | Keep Type 00h IRQ fields at 3Ch–3Dh, outside chip registers |
 | [0124](0124-rs-wheel-latency.patch) | RSのホイール通知用の1単位を次のマウス割り込みに間に合わせる | Deliver the RS wheel wake-up step at the next regular bus mouse sample |
 | [0125](0125-rs-nd2-movsd.patch) | RSで権限を確認済みのページ間だけNPDISPの反復転送をまとめる | Batch NPDISP REP MOVSD within two warm pages on the RS bus owner |
+| [0126](0126-rs-voodoo2.patch) | RSのVoodoo2をリセット・PCIメモリ・垂直同期・状態保存に接続 | Connect optional Voodoo2 boards to RS reset, PCI MMIO, retrace and state handling |
 | [0127](0127-pci-function.patch) | 未実装のPCI機能への応答を止め、BIOS経由でも構成書き込みの保護と機器通知を有効化 | Decode PCI function zero once and route BIOS writes through the device mask and callback |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.

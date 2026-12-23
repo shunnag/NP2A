@@ -35,7 +35,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
         case .general: ["fontfile"]
         case .machine:
             ["pc_model", "clk_base", "clk_mult", "rs_cpus", "rs_apic", "ExMemory", "FPU_TYPE", "SYSIOMSK",
-             "ITF_WORK", "memckspd", "calendar", "CAL_VOFS", "USE98PCI", "PCI_PCMC", "P_BIOS32"]
+             "ITF_WORK", "memckspd", "calendar", "CAL_VOFS", "USE98PCI", "PCI_PCMC", "P_BIOS32", "rs_v2"]
                 + Self.cpuPresetKeys
         case .display:
             ["skipline", "skplight", "LCD_MODE", "DispSync", "Real_Pal", "uPD72020", "USEPEGCP", "GDCWOVRG",

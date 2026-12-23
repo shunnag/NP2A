@@ -14,6 +14,7 @@
 #include <scrnmng.h>
 #if defined(NP2A_RS)
 #include <rs_display.h>
+#include <rs_voodoo2.h>
 #endif
 
 SCRNMNG scrnmng;
@@ -187,6 +188,7 @@ void np2a_scrn_init(void)
 	invalidate_scanout();
 #if defined(NP2A_RS)
 	rs_nd2.dirty = rs_nd2.resized = true;
+	rs_v2_invalidate();
 #endif
 	s_dirty = TRUE;
 	s_size_changed = TRUE;
@@ -196,12 +198,19 @@ void np2a_scrn_term(void)
 {
 #if defined(NP2A_RS)
 	nd2_destroy(&rs_nd2);
+	rs_v2_destroy();
 #endif
 }
 
 void np2a_scrn_get(np2a_framebuffer *fb)
 {
 #if defined(NP2A_RS)
+	int output = rs_v2_display(fb);
+	if (output > 0) return;
+	if (output < 0) {
+		s_dirty = s_size_changed = TRUE;
+		rs_nd2.dirty = rs_nd2.resized = true;
+	}
 	unsigned width, height;
 	if (nd2_geometry(&rs_nd2, &width, &height)) {
 		fb->pixels = (const void *)nd2_scanout(&rs_nd2);

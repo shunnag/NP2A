@@ -1175,6 +1175,20 @@ NP2A_API uint32_t np2a_audio_output_epoch(void) NP2A_NONBLOCKING;
  * No relative motion or key events are generated for legacy guests. */
 NP2A_API void np2a_mouse_wheel(int32_t steps);
 
+/** [core thread] Optional native scanout for a GPU presenter. On success
+ * the primary plane contains either all rows (odd == NULL), or even rows
+ * only. In the latter case the second plane contains odd rows. Both have
+ * the same pitch, in pixels. Lifetime as for np2a_get_framebuffer.
+ * Use np2a_get_framebuffer for other modes and for BGRX screenshots. */
+typedef struct np2a_rgb565 {
+	const uint16_t *primary;
+	const uint16_t *odd;
+	int32_t width, height, pitch;
+	bool dirty, size_changed;
+} np2a_rgb565;
+
+NP2A_API bool np2a_get_rgb565(np2a_rgb565 *frame);
+
 #ifdef __cplusplus
 }
 #endif
