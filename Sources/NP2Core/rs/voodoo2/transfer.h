@@ -1,8 +1,9 @@
-/* Optional RS lab transfer. The normal PCI renderer and command FIFO
+/* Optional RS off-screen transfer. The normal PCI renderer and command FIFO
  * have already made this image. Translate only its visible rows.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
-#include "protocol.h"
+#include "xpdm.h"
+#include "../nd2.h"
 static bool valid_copy(const CopyRequest *q, unsigned first, unsigned end)
 {
     return q && end <= XPDM_BYTES && q->version == XPDM_VERSION && q->size == sizeof(*q) &&
@@ -12,7 +13,6 @@ static bool valid_copy(const CopyRequest *q, unsigned first, unsigned end)
            !((q->base | q->pitch) & 3) && q->base >= first && q->base <= end &&
            q->pitch * q->height <= end - q->base;
 }
-#ifdef XPDM_V2_SOURCE
 static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsigned capacity,
                       const CopyRequest *q)
 {
@@ -46,4 +46,20 @@ static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsign
     }
     return true;
 }
-#endif
+
+// The private operation accepts only a guest packet in ordinary memory.
+// The desktop stays visible. A subsequent Blt through DirectDraw marks
+// the displayed pixels dirty. Include the off-screen result in snapshots.
+static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned cards)
+{
+    CopyRequest q;
+    unsigned w, h;
+    if (!pair || !cards || (op != XPDM_COPY && op != XPDM_Z)) return ND2_UNSUPPORTED;
+    if (!nd2_geometry(d, &w, &h) || w != 1024 || h != 768 ||
+        !nd2_request(d, &q, sizeof q) || q.code != op || !valid_copy(&q, w * h * 4, XPDM_BYTES))
+        return ND2_INVALID;
+    if (!pull_back(pair, cards, d->pixels, XPDM_BYTES, &q)) return ND2_UNSUPPORTED;
+    unsigned end = q.base + q.pitch * q.height;
+    if (d->written < end) d->written = end;
+    return ND2_OK;
+}

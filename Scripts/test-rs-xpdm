@@ -51,7 +51,7 @@ def build(tmp, llvm, headers, cards, frames, texture=False):
           "-DRS_XPDM_LAB=1", f"-DRS_XPDM_CARDS={cards}", f"-DRS_XPDM_FRAMES={frames}",
           f"-DRS_XPDM_TEXTURE={int(texture)}"]
     # Board's private "wdm.h" must not shadow the DDK's <wdm.h>.
-    ddk = ["-iquote", BOARD, "-I", headers, "-isystem", sdk / "include/ddk",
+    ddk = ["-iquote", BOARD, "-iquote", ROOT / "Sources/NP2Core/rs/voodoo2", "-I", headers, "-isystem", sdk / "include/ddk",
            "-D_X86_=1", "-DNTDDI_WINVISTA=NTDDI_VISTA"]
     link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no", "/osversion:5.00",
             "/timestamp:0", "/release"]
@@ -102,8 +102,6 @@ def instrument(project):
     """Build lab instrumentation in a copy. The RS app stays unchanged."""
     core = project / "Sources/NP2Core"
     bench = project / "Bench"
-    for path in ("protocol.h", "transfer.h", "packet.inc"):
-        shutil.copy2(LAB / path, core / "rs")
     shutil.copy2(LAB / "host.inc", bench)
     insert = DISPLAY["insert"]
 
@@ -114,10 +112,9 @@ def instrument(project):
         path.write_text(apply(path.read_text()))
 
     V2["observe_bus"](edit, (LAB / "observe.inc").read_text())
-    nd2 = core / "rs/nd2.c"
-    insert(project, nd2, '#include "nd2.h"', '#include "nd2.h"\n#include "transfer.h"')
-    hook = "    if (op == BLIT) return blit(d);"
-    insert(project, nd2, hook, '#include "packet.inc"\n' + hook)
+    hook = "        rs_nd2.extension = rs_v2_transfer;"
+    insert(project, core / "rs/display.c", hook,
+           '        if (!getenv("XPDM_SLOW")) rs_nd2.extension = rs_v2_transfer;\n')
     leaf = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
     insert(project, core / "rs/extended.c", leaf, leaf + """
     if (leaf == 0x52534432u && CPU_EBX == 0x32445253u &&
@@ -221,7 +218,9 @@ def check(tmp):
     exe = tmp / "check"
     subprocess.run(["cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                     "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-                    "-I", ROOT / "Sources/NP2Core/rs", "-iquote", BOARD, LAB / "check.c", "-o", exe],
+                    "-I", ROOT / "Sources/NP2Core/rs", "-iquote", BOARD,
+                    "-iquote", ROOT / "Sources/NP2Core/rs/voodoo2",
+                    LAB / "check.c", ROOT / "Sources/NP2Core/rs/nd2.c", "-o", exe],
                    check=True)
     subprocess.run([exe], check=True)
 

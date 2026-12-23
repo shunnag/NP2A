@@ -4,7 +4,7 @@
 #pragma once
 #include "rs3d.h"
 
-#include "protocol.h"
+#include "xpdm.h"
 enum { VRAM = XPDM_BYTES };
 _Static_assert(FB_SIZE == 3145728 && XRES == 1024 && YRES == 768, "one NT5 test mode");
 #define TEST_QUERY CTL_CODE(FILE_DEVICE_VIDEO, 0x950, METHOD_BUFFERED, FILE_READ_ACCESS)

@@ -7,6 +7,7 @@
 struct TagStatFlagHandle;
 struct np2a_framebuffer;
 struct np2a_rgb565;
+struct ND2;
 
 extern uint8_t rs_v2_requested;
 extern unsigned rs_v2_count;
@@ -17,6 +18,7 @@ static inline bool rs_v2_mmio(uint32_t address)
     return rs_v2_pages[address >> 24] != 0;
 }
 
+unsigned rs_v2_transfer(struct ND2 *d, uint32_t op);
 void rs_v2_reset(void);
 void rs_v2_rebind(void);
 void rs_v2_destroy(void);

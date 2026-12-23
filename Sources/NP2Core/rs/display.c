@@ -2,6 +2,7 @@
 // Mac port adapter for NPDISP's Windows 2000 protocol.
 #include "rs_guest.h"
 #include "rs_display.h"
+#include "rs_voodoo2.h"
 #include "bits.h"
 #include <pccore.h>
 #include <statsave.h>
@@ -15,6 +16,7 @@ void rs_nd2_reset(void)
     nd2_destroy(&rs_nd2);
     if (!rs_nd2_requested || np2cfg.usegd5430) return;
     if (nd2_create(&rs_nd2, guest_page, NULL)) {
+        rs_nd2.extension = rs_v2_transfer;
         const char *value = getenv("NP2A_RS_NPDISP_BLIT");
         rs_nd2.accelerate = !value || strcmp(value, "0") != 0;
         value = getenv("NP2A_RS_NPDISP_MOVSD");

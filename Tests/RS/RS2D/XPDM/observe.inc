@@ -2,15 +2,6 @@
  * the Windows driver still owns it. No guest-selected host addresses.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "rs_display.h"
-#define XPDM_V2_SOURCE
-#include "transfer.h"
-
-bool xpdm_copy(uint32_t *dst, const CopyRequest *q)
-{
-    if (!dst || !valid_copy(q, 1024 * 768 * 4, XPDM_BYTES)) return false;
-    v2_checked_finish();
-    return pull_back(v2_chip, rs_v2_count, dst, XPDM_BYTES, q);
-}
 
 V2_API void xpdm_inventory(unsigned cards)
 {

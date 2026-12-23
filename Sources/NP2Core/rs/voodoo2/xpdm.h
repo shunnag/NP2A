@@ -1,4 +1,4 @@
-/* Private copy operation for the temporary NPDISP instance. The
+/* Private copy operation for NP2A-RS NPDISP and Voodoo2. The
  * miniport supplies an offset into its heap, never a user pointer.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once

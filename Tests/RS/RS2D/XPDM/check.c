@@ -19,8 +19,7 @@ typedef int BOOL;
 enum { TRUE = 1, FALSE = 0, XRES = 1024, YRES = 768, STRIDE = 4096, FB_SIZE = STRIDE * YRES };
 #include "channel.h"
 #include "dp2.h"
-#define XPDM_V2_SOURCE
-#include "transfer.h"
+#include "voodoo2/transfer.h"
 
 static void put(BYTE *p, DWORD x)
 {
@@ -286,6 +285,76 @@ static void texture_states(void)
     assert(!render_bytes(q));
 }
 
+// Dispatch through the actual MMIO command register. The last words of
+// the packet are on a separate guest page. No display update may be
+// requested for the off-screen transfer alone.
+typedef struct {
+    BYTE pages[2][ND2_PAGE];
+    unsigned cards;
+    V2Card *pair;
+    int deny;
+} Machine;
+
+static uint8_t *fetch_page(void *ctx, uint32_t address, bool write)
+{
+    Machine *m = ctx;
+    assert(!write);
+    if (address == 0x4000) return m->pages[0];
+    if (!m->deny && address == 0x5000) return m->pages[1];
+    return NULL;
+}
+
+static unsigned dispatch(ND2 *d, uint32_t op)
+{
+    Machine *m = d->context;
+    return v2_readback(d, op, m->pair, m->cards);
+}
+
+static unsigned issue(ND2 *d, uint32_t code, const CopyRequest *q)
+{
+    Machine *m = d->context;
+    memcpy((BYTE *)m->pages + ND2_PAGE - 11, q, sizeof(*q));
+    nd2_write(d, ND2_CONTROL + 0x34, 4, 0x5000 - 11);
+    nd2_write(d, ND2_CONTROL + 0x38, 4, code);
+    return nd2_read(d, ND2_CONTROL + 0x3c, 4);
+}
+
+static void host_transfer(V2Card *pair, unsigned cards, CopyRequest q)
+{
+    Machine m = {.cards = cards, .pair = pair};
+    ND2 d;
+    assert(nd2_create(&d, fetch_page, &m));
+    d.state.active = 1;
+    d.state.mode = 2;
+    assert(issue(&d, q.code, &q) == ND2_UNSUPPORTED);
+    d.extension = dispatch;
+    assert(issue(&d, 0xbad, &q) == ND2_UNSUPPORTED);
+    assert(issue(&d, XPDM_Z, &q) == ND2_INVALID);
+    m.deny = 1;
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    m.deny = 0;
+    d.state.mode = 1;
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    d.state.mode = 2;
+    q.base = FB_SIZE - 4;
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    q.base = FB_SIZE;
+    q.cards = 3 - cards;
+    assert(issue(&d, q.code, &q) == ND2_UNSUPPORTED);
+    assert(!d.written && !d.dirty && !d.pixels[q.base / 4]);
+    q.cards = cards;
+    assert(issue(&d, q.code, &q) == ND2_OK);
+    assert(d.pixels[q.base / 4] == 0xff0000 && d.pixels[q.base / 4 + 4] == 0xff00);
+    assert(!d.dirty && d.written == FB_SIZE + 64);
+    q.code = XPDM_Z;
+    q.base = VRAM - 32;
+    q.pitch = 8;
+    assert(issue(&d, q.code, &q) == ND2_OK);
+    assert(d.pixels[q.base / 4] == 0xabcd0001 && d.written == VRAM && !d.dirty);
+    nd2_destroy(&d);
+    assert(!d.extension);
+}
+
 static void transfer(unsigned cards)
 {
     V2Card *pair = calloc(cards, sizeof *pair);
@@ -327,6 +396,7 @@ static void transfer(unsigned cards)
             p[2] = 0x8410;
         }
     }
+    host_transfer(pair, cards, q);
     uint32_t *dst = ram + q.base / 4;
     V2Card *last = pair + cards - 1;
     assert(!pull_back(pair, 3, ram, VRAM, &q) && !pull_back(pair, cards, NULL, VRAM, &q));
