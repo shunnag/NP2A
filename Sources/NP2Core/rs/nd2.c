@@ -8,7 +8,7 @@
 
 enum {
     TEST = 1, INFO, MODE, SELECT, BLIT = 0x10, GDI = 0x12, POINTER = 0x16,
-    OK = 1, INVALID, UNSUPPORTED,
+    OK = ND2_OK, INVALID = ND2_INVALID, UNSUPPORTED = ND2_UNSUPPORTED,
     PRESENT = 1, ENABLED = 2, HOSTCALL = 4, MODES = 8, BITBLT = 16, TEXT = 64,
     STRETCH = 0x80, EFFECTS = 0x100, LINES = 0x200, HOST_POINTER = 0x1000, HOST_ALPHA = 0x10000,
     COMMAND_VERSION = 0x10000
@@ -499,6 +499,11 @@ static unsigned gdi(ND2 *d)
 
 #include "nd2_cursor.h"
 
+bool nd2_request(ND2 *d, void *packet, unsigned bytes)
+{
+    return packet && fetch(d, d->state.address, packet, bytes);
+}
+
 static unsigned command(ND2 *d, unsigned op)
 {
     if (op == BLIT) return blit(d);
@@ -510,7 +515,7 @@ static unsigned command(ND2 *d, unsigned op)
     case INFO: size = 16; break;
     case MODE: size = 52; break;
     case SELECT: size = 12; break;
-    default: return UNSUPPORTED;
+    default: return d->extension ? d->extension(d, op) : UNSUPPORTED;
     }
     uint32_t data[13];
     Span packet;

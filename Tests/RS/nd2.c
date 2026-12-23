@@ -42,6 +42,18 @@ static unsigned command(unsigned op)
     put(0x38, op);
     return get(0x3c);
 }
+static unsigned private_command(ND2 *d, uint32_t op)
+{
+    uint32_t pair[2] = {0};
+    assert(d == &device);
+    if (op != 0x777) return ND2_UNSUPPORTED;
+    if (!nd2_request(d, pair, sizeof(pair))) {
+        assert(!pair[0] && !pair[1]);
+        return ND2_INVALID;
+    }
+    assert(pair[0] == 0x10000 && pair[1] == 20);
+    return ND2_OK;
+}
 static void transport(void)
 {
     unsigned w, h;
@@ -60,6 +72,17 @@ static void transport(void)
     assert(command(0x777) == 3);
     store(PACKET, 0x10000);
     store(PACKET + 4, 20);
+    assert(!device.extension);
+    device.extension = private_command;
+    blocked = ND2_PAGE;
+    assert(command(0x777) == ND2_INVALID);
+    blocked = UINT32_MAX;
+    readonly = ND2_PAGE;
+    assert(command(0x777) == ND2_OK && command(0x778) == ND2_UNSUPPORTED);
+    assert(!nd2_request(&device, NULL, 4));
+    assert(!nd2_request(&device, pixels, ND2_PAGE + 1));
+    device.extension = NULL;
+    assert(command(0x777) == ND2_UNSUPPORTED);
     store(PACKET + 8, 55);
     store(PACKET + 16, TARGET);
     store(TARGET, 99);

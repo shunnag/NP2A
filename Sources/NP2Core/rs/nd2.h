@@ -21,8 +21,12 @@ typedef struct {
     uint16_t hot_x, hot_y, width, height, pitch, format;
 } ND2Pointer;
 
-typedef struct {
+// Optional, synchronous extensions of the command register. The portable
+// device keeps returning unsupported until the host binds a handler.
+enum { ND2_OK = 1, ND2_INVALID, ND2_UNSUPPORTED };
+typedef struct ND2 {
     ND2State state;
+    unsigned (*extension)(struct ND2 *, uint32_t op);
     // Only ordinary memory on the calling CPU. The page callback never
     // walks a device or exposes a guest pointer as a host address.
     uint8_t *(*page)(void *context, uint32_t linear, bool write);
@@ -40,6 +44,7 @@ typedef struct {
 
 bool nd2_create(ND2 *, uint8_t *(*page)(void *, uint32_t, bool), void *context);
 void nd2_destroy(ND2 *);
+bool nd2_request(ND2 *, void *packet, unsigned bytes);
 bool nd2_valid(const ND2State *);
 bool nd2_geometry(const ND2 *, unsigned *width, unsigned *height);
 unsigned nd2_pointer_size(const ND2Pointer *);
