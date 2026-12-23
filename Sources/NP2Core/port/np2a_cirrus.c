@@ -161,22 +161,32 @@ void cirrus_scanout(const CIRRUS_SCANOUT *frame)
 	snapshot_cursor(&cursor, frame);
 	int moved = memcmp(&cursor, &previous.cursor, sizeof(cursor)) != 0;
 	int changed = 0;
-	UINT32 bytes = (UINT32)width * ((depth + 7) / 8);
+	UINT32 stride = (depth + 7) / 8;
+	UINT32 bytes = (UINT32)width * stride;
 	UINT32 offset = frame->start;
 	for (int y = 0; y < height; ++y, shadow += bytes, offset += frame->pitch) {
 		UINT32 pos = offset & (frame->size - 1);
 		UINT32 first = MIN(bytes, frame->size - pos);
 		const UINT8 *row = frame->vram + pos;
 		int under_cursor = covers(&cursor, y);
+		UINT32 *dst = (UINT32 *)(surface->ptr + y * surface->yalign);
 		if (repaint || memcmp(shadow, row, first) ||
 		    (first < bytes && memcmp(shadow + first, frame->vram, bytes - first))) {
 			memcpy(shadow, row, first);
 			if (first < bytes) memcpy(shadow + first, frame->vram, bytes - first);
-		} else if (!moved || (!under_cursor && !covers(&previous.cursor, y))) {
-			continue;
+			convert(dst, shadow, width, depth);
+		} else {
+			if (!moved) continue;
+			/* VRAM is unchanged. Restore just the old cursor span,
+			   including inverted pixels, before drawing the new one.
+			   The two spans can overlap even if only the mask changed. */
+			const Cursor *old = &previous.cursor;
+			if (covers(old, y)) {
+				int left = MAX(0, old->x);
+				int right = MIN(width, old->x + old->width);
+				convert(dst + left, shadow + left * stride, right - left, depth);
+			} else if (!under_cursor) continue;
 		}
-		UINT32 *dst = (UINT32 *)(surface->ptr + y * surface->yalign);
-		convert(dst, shadow, width, depth);
 		if (under_cursor) draw_cursor(dst, width, y, &cursor);
 		changed = 1;
 	}
