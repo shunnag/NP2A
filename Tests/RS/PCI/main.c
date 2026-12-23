@@ -10,7 +10,7 @@ static unsigned frames, errors, total, boards, ids, slots, done, bridge, cpus;
 static int preparing;
 static unsigned stage;
 #ifdef RS_V2_LAB
-static unsigned drawing, matching, matched;
+static unsigned drawing, matching, matched, glide, packet_header;
 #endif
 #define CHECK(x) do { if (!(x)) { \
     fprintf(stderr, "frame %u, line %d: %s\n", frames, __LINE__, #x); exit(1); \
@@ -176,6 +176,7 @@ static void probe_windows(const char *fd, unsigned count)
     if (matching) CHECK(matched == slots && count);
     if (drawing) {
         CHECK(captured == 5 && synced == 4 + ORBIT_FRAMES && restored && stage == 1);
+        CHECK(!glide || packet_header);
         v2_disarm();
     }
 #endif
@@ -187,7 +188,8 @@ int main(int argc, char **argv)
     setbuf(stdout, NULL);
     preparing = argc == 5 && !strcmp(argv[2], "prepare");
 #ifdef RS_V2_LAB
-    drawing = argc == 5 && !strcmp(argv[2], "draw");
+    glide = argc == 5 && !strcmp(argv[2], "glide");
+    drawing = argc == 5 && (!strcmp(argv[2], "draw") || glide);
     matching = argc == 5 && (!strcmp(argv[2], "match1") || !strcmp(argv[2], "match2"));
     const unsigned count = preparing ? 0 : drawing ? 2 : (unsigned)atoi(argv[2] + (matching ? 5 : 0));
     v2_select(count);

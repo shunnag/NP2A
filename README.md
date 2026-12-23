@@ -14,7 +14,7 @@ PC-9821の初期設定は **2 CPU・64 MB・Xe10・86音源** です。以前の
 
 **[Windows 2000を2 CPUで使う](Docs/RS/windows2000-desktop.md)**　NP21/Wのドライバでシームレスマウスや86音源を使えます。普段の設定と接続ディスクを変えずに[コマンドラインから起動](Docs/RS/windows2000-desktop.md#コマンドラインから起動する)することもできます。[速度と待機時の測定](Docs/RS/windows2000-performance.md)
 
-**RSの実験**　[ホイールをWindowsに送る](Docs/RS/windows2000-wheel.md) · [PCI対応のHDIコピーを作る](Docs/RS/windows2000-pci.md) · [Voodoo2を2枚接続して描画する](Docs/RS/voodoo2.md)
+**RSの実験**　[大きな画面で文字や画像を速く描く](Docs/RS/windows2000-nd2.md) · [ホイールをWindowsに送る](Docs/RS/windows2000-wheel.md) · [PCI対応のHDIコピーを作る](Docs/RS/windows2000-pci.md) · [Voodoo2を2枚接続して描画する](Docs/RS/voodoo2.md)
 
 Windows 2000 Professional 日本語版で、[このエディションの上限](Docs/RS/windows2000.md#エディションとcpu数)となる **2 CPU** が動作しました。初期版、SP4、SP4＋KB891861 v2で両CPUの計算結果を確認しています。下は初期版でCPU 0と1に浮動小数点の計算を割り当てたときの画面です。
 
@@ -27,7 +27,9 @@ Windows 2000 Professional 日本語版で、[このエディションの上限](
 
 [![Windows 2000 SP4が2 CPUと2枚の仮想Voodoo2を認識し、RSV2試験でリングを描画した画面](Docs/images/rs-win2000-voodoo2.png)](Docs/RS/voodoo2.md)
 
-試験用コアと自作ドライバで偶数行と奇数行を分担し、800×600の全画素が参照画像と一致しました。純正Glideや市販ゲームの動作は未確認です。通常のアプリにこの機能は含まれません。
+試験用コアと自作ドライバで偶数行と奇数行を分担しています。[Glide 2の三角形描画関数を使った試験](Docs/RS/voodoo2.md#glide-2の描画関数をwindowsで実行する)でも、1024×768の72コマすべてが参照画像と一致しました。純正ドライバや市販ゲームの動作は未確認です。通常のアプリにこの機能は含まれません。
+
+[![SLIで連続描画した2本の輪の最初のコマ](Docs/images/rs-voodoo2-orbit.png)](Docs/RS/voodoo2.md#パケット3で立体を動かす)
 
 </details>
 

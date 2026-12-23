@@ -1,29 +1,36 @@
-/* Test producer: register and memory packets in the uppermost 64 KiB of each FBI.
+/* Test producer: register and memory packets at the top of each FBI's RAM.
  * No ROMs, guest-provided offsets or application entry points.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #ifndef RS_V2_TRANSPORT_H
 #define RS_V2_TRANSPORT_H
 #include "scene.h"
 
-enum { V2_RING_BASE = 0x3f0000, V2_RING_WORDS = 0x10000 / 4 };
+enum { V2_RING_BASE = 0x3f0000, V2_RING_WORDS = 0x10000 / 4, V2_LIST_BASE = 0x3e0000 };
 
-static void v2_fifo_setup(V2Stream *out, bool manual)
+static void v2_fifo_setup_at(V2Stream *out, bool manual, unsigned ring)
 {
     out->n = 0;
-    v2_push(out, V2_CMD_BASE, (1023u << 16) | (V2_RING_BASE >> 12));
-    v2_push(out, V2_CMD_READ, V2_RING_BASE);
-    v2_push(out, V2_CMD_MIN, V2_RING_BASE - 4);
-    v2_push(out, V2_CMD_MAX, V2_RING_BASE - 4);
+    v2_push(out, V2_CMD_BASE, (1023u << 16) | (ring >> 12));
+    v2_push(out, V2_CMD_READ, ring);
+    v2_push(out, V2_CMD_MIN, ring - 4);
+    v2_push(out, V2_CMD_MAX, ring - 4);
     v2_push(out, V2_CMD_DEPTH, 0);
     v2_push(out, V2_CMD_HOLES, 0);
     v2_push(out, V2_INIT7, V2_EN | V2_OFFSCREEN | (manual ? V2_MANUAL : 0));
 }
 
+static inline void v2_fifo_setup(V2Stream *out, bool manual)
+{
+    v2_fifo_setup_at(out, manual, V2_RING_BASE);
+}
+
 /* Preserve ordering. Use packet 1 for contiguous registers, 4 for gaps
    within a 14-register window and 5 for pixel and texel spans. */
-static unsigned v2_pack(V2Stream *out, const V2Stream *draw, bool manual)
+static unsigned v2_pack_at(V2Stream *out, const V2Stream *draw, bool manual, unsigned ring)
 {
-    v2_fifo_setup(out, manual);
+    if (ring != V2_RING_BASE && ring != V2_LIST_BASE) abort();
+    const unsigned capacity = (0x400000 - ring) / 4;
+    v2_fifo_setup_at(out, manual, ring);
     unsigned ptr = 0;
     for (unsigned i = 0; i < draw->n;) {
         const V2Write *w = draw->words + i;
@@ -33,7 +40,7 @@ static unsigned v2_pack(V2Stream *out, const V2Stream *draw, bool manual)
         if (memory) {
             unsigned limit = base >= V2_TEX ? 2 * V2_TEX : V2_TEX;
             if (base >= limit) abort();
-            while (i + n < draw->n && n < V2_RING_WORDS - 3 && w[n].offset == base + 4*n &&
+            while (i + n < draw->n && n < capacity - 3 && w[n].offset == base + 4*n &&
                    w[n].offset < limit) n++;
         } else {
             if (base >= 0x4000) abort();
@@ -42,8 +49,8 @@ static unsigned v2_pack(V2Stream *out, const V2Stream *draw, bool manual)
                 n++;
             }
         }
-        if (ptr + n + 2 + memory > V2_RING_WORDS) {
-            v2_push(out, V2_CMD + ptr*4, (V2_RING_BASE << 4) | 0x18); /* local jump */
+        if (ptr + n + 2 + memory > capacity) {
+            v2_push(out, V2_CMD + ptr*4, (ring << 4) | 0x18); /* local jump */
             if (manual) v2_push(out, V2_CMD_BUMP, ptr + 1);
             ptr = 0;
         }
@@ -60,7 +67,12 @@ static unsigned v2_pack(V2Stream *out, const V2Stream *draw, bool manual)
     }
     if (manual && ptr) v2_push(out, V2_CMD_BUMP, ptr);
     v2_push(out, V2_INIT7, 0);
-    return V2_RING_BASE + ptr*4;
+    return ring + ptr*4;
+}
+
+static unsigned v2_pack(V2Stream *out, const V2Stream *draw, bool manual)
+{
+    return v2_pack_at(out, draw, manual, V2_RING_BASE);
 }
 
 #endif

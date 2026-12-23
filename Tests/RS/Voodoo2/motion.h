@@ -7,18 +7,21 @@
 
 enum {
     ORBIT_FRAMES = 72, RIM = 32, TUBE = 12, ORBIT_POINTS = 2*RIM*TUBE,
-    ORBIT_PACKETS = 4*RIM, ORBIT_WORDS = ORBIT_PACKETS + 2*RIM*(TUBE+1)*2*4
+    ORBIT_PACKETS = 4*RIM, ORBIT_WORDS = ORBIT_PACKETS + 2*RIM*(TUBE+1)*2*4,
+    TRI_LIST_COUNT = 4*RIM*TUBE, TRI_LIST_WORDS = TRI_LIST_COUNT*(1+3*4)
 };
 typedef struct { unsigned short x, y, z, bg, r; } Projection;
 
-#ifdef ORBIT_EMIT
+#if defined(ORBIT_EMIT) || defined(ORBIT_VERIFY)
 static unsigned orbit_float(unsigned value, unsigned frac)
 {
     if (!value) return 0;
     unsigned bit = 31u - (unsigned)__builtin_clz(value);
     return ((127 + bit - frac) << 23) | ((value << (23 - bit)) & 0x7fffff);
 }
+#endif
 
+#ifdef ORBIT_EMIT
 /* Each strip traverses one tube cross-section. Two commands cover the
    seam as well as the 24 interior vertices. Packet 3, packed RGB and Z. */
 static unsigned orbit_emit(void *context, const Projection *points, unsigned index)

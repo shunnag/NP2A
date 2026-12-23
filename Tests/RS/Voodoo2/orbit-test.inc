@@ -1,9 +1,51 @@
-/* The WDM driver and the standalone producer use the same vertex stream.
- * Compare it with ordinary register writes for every pixel of every frame.
+/* Compare packed strips and independent triangles against register
+ * writes for every pixel of every frame.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #define ORBIT_EMIT(context, index, value) v2_push((V2Stream *)(context), V2_CMD + 4*(index), value)
 #include "orbit.h"
 #undef ORBIT_EMIT
+#include "list.h"
+
+/* Standalone reference, independent of the Glide source. Use actual
+   floating-point conversion to check the kernel's integer validation. */
+static unsigned orbit_list(V2Stream *out, const Projection *points, unsigned index)
+{
+    unsigned words[TRI_LIST_WORDS], count = 0;
+    for (unsigned ring = 0; ring < 2; ++ring) {
+        const Projection *base = points + ring * TUBE * RIM;
+        for (unsigned row = 0; row < RIM; ++row) {
+            const Projection *a = base + TUBE*row, *b = base + TUBE*((row+1)%RIM);
+            for (unsigned y = 0; y < TUBE; ++y) {
+                unsigned n = (y+1)%TUBE;
+                const Projection *v[] = {a+y, b+y, a+n, b+n};
+                for (unsigned t = 0; t < 2; ++t) {
+                    words[count++] = 0x120014c3u;
+                    for (unsigned i = 0; i < 3; ++i) {
+                        const Projection *p = v[t+i];
+                        float xy[] = {p->x/16.0f, p->y/16.0f}, z = p->z;
+                        memcpy(words + count, xy, sizeof xy);
+                        words[count+2] = ((unsigned)p->r << 16) | p->bg;
+                        memcpy(words + count+3, &z, sizeof z);
+                        count += 4;
+                    }
+                }
+            }
+        }
+    }
+    REQUIRE(count == TRI_LIST_WORDS);
+    REQUIRE(!v2_expected_list(points, NULL, sizeof words));
+    REQUIRE(!v2_expected_list(points, words, sizeof words - 4));
+    REQUIRE(!v2_expected_list(points, words, sizeof words + 4));
+    const unsigned corrupt[] = {0, 3, count/2, count-1};
+    for (unsigned i = 0; i < sizeof corrupt / sizeof *corrupt; ++i) {
+        words[corrupt[i]] ^= 1;
+        REQUIRE(!v2_expected_list(points, words, sizeof words));
+        words[corrupt[i]] ^= 1;
+    }
+    REQUIRE(v2_expected_list(points, words, sizeof words));
+    for (unsigned i = 0; i < count; ++i) v2_push(out, V2_CMD + 4*index++, words[i]);
+    return index;
+}
 
 static void orbit_triangle(V2Stream *s, const Projection *a, const Projection *b, const Projection *d)
 {
@@ -49,11 +91,14 @@ enum { ORBIT_PIXELS = 1024 * 768 };
 static uint32_t orbit_test(const uint16_t *observed)
 {
     V2Stream *s = calloc(1, sizeof *s), *packet = calloc(1, sizeof *packet);
-    V2Card *cards = calloc(observed ? 2 : 4, sizeof *cards);
+    V2Card *cards = calloc(observed ? 2 : 6, sizeof *cards);
     uint16_t *expected = malloc(2 * ORBIT_PIXELS), *actual = malloc(2 * ORBIT_PIXELS);
     REQUIRE(cards && s && packet && actual && expected);
     configure(cards, 1024, 768, true);
-    if (!observed) configure(cards+2, 1024, 768, true);
+    if (!observed) {
+        configure(cards+2, 1024, 768, true);
+        configure(cards+4, 1024, 768, true);
+    }
     Projection points[ORBIT_POINTS];
     uLong combined = 0;
     uint32_t seen[ORBIT_FRAMES];
@@ -71,30 +116,36 @@ static uint32_t orbit_test(const uint16_t *observed)
             REQUIRE(!memcmp(observed+f*ORBIT_PIXELS, expected, 2*ORBIT_PIXELS));
             continue;
         }
-        unsigned base = orbit_prefix(packet, s);
-        unsigned end = orbit_emit(packet, points, base);
-        REQUIRE(end == base + ORBIT_WORDS);
-        v2_push(packet, V2_CMD + 4*end++, (1u << 16) | (V2_SWAP << 1) | 1);
-        v2_push(packet, V2_CMD + 4*end++, 1);
-        v2_push(packet, V2_CMD_BUMP, end);
-        v2_push(packet, V2_INIT7, 0);
-        for (unsigned i = 0; i < 2; ++i) {
-            V2Card *b = cards + i + 2;
-            b->pci |= V2_PCI_FIFO;
-            feed(b, packet);
-            REQUIRE(!b->fifo.stored && b->fifo.packets[3] == ORBIT_PACKETS);
-            REQUIRE(b->reg[V2_CMD_READ/4] == V2_RING_BASE + 4*end);
-            REQUIRE(b->triangles == cards[i].triangles && b->rejected == cards[i].rejected);
-            V2Surface view;
-            REQUIRE(v2_surface(b, &view));
-            REQUIRE(!memcmp(cards[i].frame, b->frame, view.words*6));
+        for (unsigned list = 0; list < 2; ++list) {
+            V2Card *pair = cards + 2 + 2*list;
+            unsigned ring = list ? V2_LIST_BASE : V2_RING_BASE;
+            unsigned words = list ? TRI_LIST_WORDS : ORBIT_WORDS;
+            unsigned base = orbit_prefix(packet, s, ring, words);
+            unsigned end = list ? orbit_list(packet, points, base) : orbit_emit(packet, points, base);
+            REQUIRE(end == base + words);
+            v2_push(packet, V2_CMD + 4*end++, (1u << 16) | (V2_SWAP << 1) | 1);
+            v2_push(packet, V2_CMD + 4*end++, 1);
+            v2_push(packet, V2_CMD_BUMP, end);
+            v2_push(packet, V2_INIT7, 0);
+            for (unsigned i = 0; i < 2; ++i) {
+                V2Card *b = pair + i;
+                b->pci |= V2_PCI_FIFO;
+                feed(b, packet);
+                REQUIRE(!b->fifo.stored && b->fifo.packets[3] == (list ? TRI_LIST_COUNT : ORBIT_PACKETS));
+                REQUIRE(b->reg[V2_CMD_READ/4] == ring + 4*end);
+                REQUIRE(b->triangles == cards[i].triangles && b->rejected == cards[i].rejected);
+                V2Surface view;
+                REQUIRE(v2_surface(b, &view));
+                REQUIRE(!memcmp(cards[i].frame, b->frame, view.words*6));
+            }
+            REQUIRE(v2_vblank(pair, pair+1));
+            REQUIRE(v2_scanout(pair, pair+1, actual, ORBIT_PIXELS));
+            REQUIRE(!memcmp(actual, expected, 2*ORBIT_PIXELS));
         }
-        REQUIRE(v2_vblank(cards+2, cards+3));
-        REQUIRE(v2_scanout(cards+2, cards+3, actual, ORBIT_PIXELS));
-        REQUIRE(!memcmp(actual, expected, 2*ORBIT_PIXELS));
     }
-    printf("%s: %u distinct frames, %u pixels, %u strips/frame, CRC32=%08lx\n",
-           observed ? "WDM orbit" : "FIFO orbit", ORBIT_FRAMES, ORBIT_FRAMES * ORBIT_PIXELS, 2*RIM, combined);
+    printf("%s: %u distinct frames, %u pixels, %s, CRC32=%08lx\n",
+           observed ? "WDM orbit" : "FIFO orbit", ORBIT_FRAMES, ORBIT_FRAMES * ORBIT_PIXELS,
+           observed ? "register reference" : "strips and independent triangles", combined);
     free(actual);
     free(expected);
     free(cards);

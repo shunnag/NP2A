@@ -38,12 +38,19 @@ int main(void)
     printf("#define AFTER_WIDE 0x%xu\n", after);
     emit("wideWords", &fifo);
     printf("#define SELECT_3D %uu\n#define OUTPUT_REG 0x%xu\n", V2_3D, V2_INIT0);
-    unsigned index = orbit_prefix(&fifo, &stream);
+#ifdef V2_GLIDE
+    /* The independent triangle list is longer than a strip. Give only
+       this pass 128 KiB. The earlier 64 KiB trials still exercise wrap. */
+    const unsigned ring = V2_LIST_BASE, words = TRI_LIST_WORDS;
+#else
+    const unsigned ring = V2_RING_BASE, words = ORBIT_WORDS;
+#endif
+    unsigned index = orbit_prefix(&fifo, &stream, ring, words);
     emit("orbitPrefix", &fifo);
     printf("#define ORBIT_INDEX %uu\n#define ORBIT_SWAP 0x%xu\n", index, 0x10001 | (V2_SWAP << 1));
     printf("#define ORBIT_BASE 0x%xu\n#define ORBIT_BUMP 0x%xu\n", V2_CMD, V2_CMD_BUMP);
     printf("#define ORBIT_INIT 0x%xu\n#define AFTER_ORBIT 0x%xu\n",
-           V2_INIT7, V2_RING_BASE + (index + ORBIT_WORDS + 2)*4);
+           V2_INIT7, ring + (index + words + 2)*4);
     puts("static const Projection orbit[ORBIT_FRAMES][ORBIT_POINTS] = {");
     Projection points[ORBIT_POINTS];
     for (unsigned f = 0; f < ORBIT_FRAMES; ++f) {

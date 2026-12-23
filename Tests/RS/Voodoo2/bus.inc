@@ -138,9 +138,12 @@ V2_API void v2_inventory(void)
 /* No Windows MMIO until the disposable harness has identified a pair.
  * The guest driver checks for this separate ring-0 lab leaf before
  * joining either PCI stack. No register writes go through CPUID. */
-V2_API void v2_arm(void)
+static unsigned v2_expected_packets;
+V2_API void v2_arm(unsigned packets)
 {
     V2_REQUIRE(v2_cards == 2 && !v2_chip && pcidev.enable);
+    V2_REQUIRE(packets == ORBIT_PACKETS || packets == TRI_LIST_COUNT);
+    v2_expected_packets = packets;
     v2_chip = calloc(2, sizeof *v2_chip);
     V2_REQUIRE(v2_chip);
     for (unsigned i = 0; i < 2; ++i) {
@@ -171,7 +174,7 @@ V2_API int v2_windows_sync(uint16_t *frame, unsigned pixels)
     for (unsigned i = 0; i < 2; ++i) {
         V2Card *c = v2_chip + i;
         if (c->fifo.packets[3]) {
-            V2_REQUIRE(s.width == 1024 && c->fifo.packets[3] == ORBIT_PACKETS && !c->fifo.stored &&
+            V2_REQUIRE(s.width == 1024 && c->fifo.packets[3] == v2_expected_packets && !c->fifo.stored &&
                        !c->reg[V2_CMD_DEPTH/4] && !c->reg[V2_CMD_HOLES/4] && c->rejected);
             continue;
         }

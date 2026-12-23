@@ -7,7 +7,7 @@ extern void v2_select(unsigned);
 extern void v2_inventory(void);
 extern void v2_probe(void);
 extern void v2_check(const char *);
-extern void v2_arm(void);
+extern void v2_arm(unsigned packets);
 extern void v2_disarm(void);
 extern int v2_windows_sync(uint16_t *, unsigned);
 extern void v2_wdm_reference(const uint16_t *, int);
@@ -39,7 +39,13 @@ static void board_report(unsigned key, unsigned value)
     case 16:
         CHECK(drawing && !installing && !errors && ids == 2 && slots == 3);
         installing = 1;
-        v2_arm();
+        v2_arm(glide ? TRI_LIST_COUNT : ORBIT_PACKETS);
+        break;
+    case 32:
+        printf("Glide 2 grDrawTriangle: header %08x, %u packets x %u frames expected\n",
+               value, TRI_LIST_COUNT, ORBIT_FRAMES);
+        CHECK(glide && !packet_header && motion && !orbit_count && value == 0x120014c3u);
+        packet_header = value;
         break;
     case 17: printf("RSPCI failed at draw.h:%u\n", value); break;
     case 18:

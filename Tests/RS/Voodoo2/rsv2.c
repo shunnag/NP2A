@@ -1,14 +1,20 @@
 /* RSV2. Experimental Windows 2000 function driver for two RS lab devices.
  * There is no general MMIO, configuration, command or mapping interface.
- * All writes are compiled-in constants. Never install this on real boards.
+ * Only fixed scenes are allowed. Never install this on real boards.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include <ntddk.h>
 #include "probe.h"
 
 typedef struct { ULONG offset, value; } Write;
 static void orbit_word(void *, unsigned, unsigned);
+#ifdef V2_GLIDE
+#define ORBIT_VERIFY
+#include "motion.h"
+#include "list.h"
+#else
 #define ORBIT_EMIT orbit_word
 #include "motion.h"
+#endif
 #include "commands.inc"
 #define WINDOW 0x1000000u
 #define PRIMARY 0xd0000000u
@@ -157,7 +163,25 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
     ULONG code = sp->Parameters.DeviceIoControl.IoControlCode;
     ULONG n = sp->Parameters.DeviceIoControl.OutputBufferLength;
     if (!b->live || !lab(6, code)) return STATUS_DEVICE_NOT_READY;
-    if (sp->Parameters.DeviceIoControl.InputBufferLength) return STATUS_INVALID_PARAMETER;
+    ULONG input = sp->Parameters.DeviceIoControl.InputBufferLength;
+#ifdef V2_GLIDE
+    if (code == V2_NEXT) {
+        /* METHOD_BUFFERED. Validate the entire private copy under the
+           board mutex before touching any register. No arbitrary writes. */
+        if (b->role || !b->showing || n || b->frame >= ORBIT_FRAMES ||
+            !v2_expected_list(orbit[b->frame], irp->AssociatedIrp.SystemBuffer, input))
+            return STATUS_INVALID_PARAMETER;
+    } else if (input) return STATUS_INVALID_PARAMETER;
+    if (code == V2_POINTS) {
+        if (b->role || !b->showing || b->frame >= ORBIT_FRAMES ||
+            n != sizeof orbit[0] || !irp->AssociatedIrp.SystemBuffer) return STATUS_INVALID_PARAMETER;
+        RtlCopyMemory(irp->AssociatedIrp.SystemBuffer, orbit[b->frame], n);
+        irp->IoStatus.Information = n;
+        return STATUS_SUCCESS;
+    }
+#else
+    if (input) return STATUS_INVALID_PARAMETER;
+#endif
     if (code == V2_TEST_ID || code == V2_READY) {
         if (n != sizeof(ULONG) || !irp->AssociatedIrp.SystemBuffer) return STATUS_INVALID_PARAMETER;
         if (code == V2_READY && !b->submitted) return STATUS_DEVICE_NOT_READY;
@@ -193,12 +217,18 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
         return STATUS_SUCCESS;
     }
     if (code == V2_NEXT && !n && !b->role && b->showing && b->frame < ORBIT_FRAMES) {
-        /* One fixed, precomputed pose. The caller supplies neither a
-           vertex stream nor an index. Never use the FPU in the driver. */
+        /* Only the next pose in sequence. No FPU in kernel mode. */
         if ((READ_REGISTER_ULONG(b->words) & 0x70000c00u) != ((b->frame & 1) << 10) ||
             !drained(b, b->frame ? AFTER_ORBIT : AFTER_WIDE)) return STATUS_DEVICE_NOT_READY;
         send(b, orbitPrefix, RTL_NUMBER_OF(orbitPrefix));
+#ifdef V2_GLIDE
+        const unsigned *list = irp->AssociatedIrp.SystemBuffer;
+        unsigned next = ORBIT_INDEX;
+        for (unsigned j = 0; j < TRI_LIST_WORDS; ++j) orbit_word(b, next++, list[j]);
+        ++b->frame;
+#else
         unsigned next = orbit_emit(b, orbit[b->frame++], ORBIT_INDEX);
+#endif
         orbit_word(b, next++, ORBIT_SWAP);
         orbit_word(b, next++, 1);
         WRITE_REGISTER_ULONG(b->words + ORBIT_BUMP / 4, next);

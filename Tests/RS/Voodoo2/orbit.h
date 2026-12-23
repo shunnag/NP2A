@@ -63,12 +63,12 @@ static void orbit_background(V2Stream *out)
     v2_push(out, V2_COLOR_PATH, V2_CLAMP);
 }
 
-static unsigned orbit_prefix(V2Stream *fifo, V2Stream *scratch)
+static unsigned orbit_prefix(V2Stream *fifo, V2Stream *scratch, unsigned ring, unsigned words)
 {
     orbit_background(scratch);
-    unsigned index = (v2_pack(fifo, scratch, true) - V2_RING_BASE) / 4;
+    unsigned index = (v2_pack_at(fifo, scratch, true, ring) - ring) / 4;
     if (fifo->n < 2 || fifo->words[fifo->n-2].offset != V2_CMD_BUMP ||
-        fifo->words[fifo->n-2].value != index || index + ORBIT_WORDS + 2 >= V2_RING_WORDS) abort();
+        fifo->words[fifo->n-2].value != index || index + words + 2 >= (0x400000 - ring)/4) abort();
     fifo->n -= 2; /* publish the background and vertices together */
     return index;
 }

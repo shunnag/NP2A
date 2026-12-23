@@ -64,12 +64,13 @@ def build_guest(tmp, llvm, prepare=False, extra=None):
              "-Oz", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
              "-Wall", "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500",
              "-DNTDDI_VERSION=0x05000000"]
-    files = extra(tmp, llvm, flags) if extra else {}
+    objects = []
+    files = extra(tmp, llvm, flags, objects) if extra else {}
     subprocess.run([*flags,
                     "-c", LAB / ("prepare.c" if prepare else "guest.c"), "-o", obj], check=True)
     subprocess.run([tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
                     "/osversion:5.00", "/timestamp:0", "/release", "/subsystem:windows,5.00",
-                    "/entry:start", "/out:" + str(exe), obj, lib / "libkernel32.a",
+                    "/entry:start", "/out:" + str(exe), obj, *objects, lib / "libkernel32.a",
                     lib / "libsetupapi.a", lib / "libcfgmgr32.a", lib / "libadvapi32.a",
                     lib / "libuser32.a", *([lib / "libnewdev.a", lib / "libgdi32.a"] if extra else [])], check=True)
     disk = tmp / "PCI.HDM"
@@ -86,7 +87,10 @@ def machine(tmp, pci=True):
     return tmp
 
 
-def windows(binary, tmp, llvm, image, count=0, prepare=True, extra=None, output=None, query=None):
+def windows(binary, tmp, llvm, image, count=0, prepare=True, extra=None, output=None, query=None,
+            glide=False):
+    if glide and not extra:
+        raise ValueError("the triangle producer requires the disposable drawing test")
     if query and extra:
         raise ValueError("Driver candidate queries and driver installs are separate tests")
     if output and (count or extra or query or not prepare):
@@ -108,7 +112,7 @@ def windows(binary, tmp, llvm, image, count=0, prepare=True, extra=None, output=
         # disk. Never export a disk with an interrupted boot or test driver.
         VD["duplicate_hdi"](source, copy)
         print("Testing a separate boot with PCI on", flush=True)
-        mode = "draw" if extra else f"match{count}" if query else str(count)
+        mode = "glide" if glide else "draw" if extra else f"match{count}" if query else str(count)
         subprocess.run([binary, vm, mode, disk, copy],
                        cwd=tmp, timeout=1200, check=True)
     finally:

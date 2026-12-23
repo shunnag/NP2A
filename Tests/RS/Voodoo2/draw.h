@@ -75,9 +75,39 @@ static void text(HDC dc, int x, int y, int height, COLORREF color, const char *f
     DeleteObject(font);
 }
 
+#ifdef V2_GLIDE
+extern int glide_frame(const Projection *, unsigned *);
+
+static void submit_triangles(unsigned pass)
+{
+    static Projection points[ORBIT_POINTS];
+    static unsigned list[TRI_LIST_WORDS];
+    DWORD done;
+    request(device[0], V2_POINTS, points, sizeof points);
+    EXPECT(glide_frame(points, list));
+    if (pass == 4) {
+        report(32, list[0]);
+        /* Negative controls: neither a truncated list nor one differing
+           only in the last coordinate may consume a pose or queue data. */
+        EXPECT(!DeviceIoControl(device[0], V2_NEXT, list, sizeof list - 4, NULL, 0, &done, NULL) &&
+               GetLastError() == ERROR_INVALID_PARAMETER);
+        list[TRI_LIST_WORDS - 1] ^= 1;
+        EXPECT(!DeviceIoControl(device[0], V2_NEXT, list, sizeof list, NULL, 0, &done, NULL) &&
+               GetLastError() == ERROR_INVALID_PARAMETER);
+        list[TRI_LIST_WORDS - 1] ^= 1;
+    }
+    EXPECT(DeviceIoControl(device[0], V2_NEXT, list, sizeof list, NULL, 0, &done, NULL) && !done);
+}
+#endif
+
 static void paint(unsigned pass)
 {
-    request(device[0], pass < 4 ? V2_PAINT : V2_NEXT, NULL, 0);
+    if (pass < 4) request(device[0], V2_PAINT, NULL, 0);
+#ifdef V2_GLIDE
+    else submit_triangles(pass);
+#else
+    else request(device[0], V2_NEXT, NULL, 0);
+#endif
     DWORD status = 0;
     for (unsigned i = 0; i < 100; ++i) {
         request(device[0], V2_READY, &status, sizeof status);

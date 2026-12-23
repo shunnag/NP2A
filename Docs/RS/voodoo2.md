@@ -1,6 +1,6 @@
 # PC-9821にVoodoo2を2枚挿せるか
 
-**Windows 2000 SP4・2 CPUの仮想PC-9821にPCIで2枚を接続し、800×600のデスクトップから1024×768のSLI出力へ切り替えて戻せました。** これは実験用コアと自作ドライバによる試験です。通常のNP2A-RSに選択項目はありません。純正Glide、OpenGLや市販ゲームの動作は未確認です。
+**Windows 2000 SP4・2 CPUの仮想PC-9821にPCIで2枚を接続し、800×600のデスクトップから1024×768のSLI出力へ切り替えて戻せました。** [Glide 2の公開ソースにある描画関数](#glide-2の描画関数をwindowsで実行する)でも同じ72コマを描けました。初期化と転送は実験用コアと自作ドライバが担当します。通常のNP2A-RSに選択項目はありません。純正のドライバ一式、OpenGLや市販ゲームの動作は未確認です。
 
 [![Windows 2000ゲスト上のRSV2試験。2 CPU、PCI 00:0C.0と00:0D.0、800×600、RGB565。格子の上に水色と橙のリング。下端はテクスチャと走査線のテストパターン](../images/rs-win2000-voodoo2.png)](../images/rs-win2000-voodoo2.png)
 
@@ -115,6 +115,17 @@ PCIの設定済みの複製と、PCIを無効にしてインストールした�
 
 ゲストで初めて連続描画を試すと、裏面への書き込みでも表示中の面の変換が起きました。カードごとに各色面の変更回数を記録し、表示面・配置・その面の内容が変わった場合だけ再変換するようにしました。LFBからの表示面への直接書き込みはすぐ反映し、裏面、深度面、テクスチャの更新だけでは表示を変えないことを検査しています。
 
+### Glide 2の描画関数をWindowsで実行する
+
+2 CPUの日本語版Windows 2000 Professional SP4＋KB891861 v2で、公開ソースの [`grDrawTriangle`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gdraw.c#L639-L677) を1コマ1,536回、合計110,592回呼びました。ゲストで生成した命令が実際に両カードのFIFOに入り、**72コマ、56,623,104画素が通常のレジスタ描画と一致**しました。ストリップを使う試験のAPNGともバイト単位で一致し、RGB565のCRC32は `fe836015` です。
+
+1. [試験用ビルド](../../Tests/RS/Voodoo2/glide.py)が指定したソースアーカイブのSHA-256を照合し、一時ディレクトリに必要なファイルだけを展開します。CVG用の [`gdraw.c`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gdraw.c)、[`gxdraw.c`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gxdraw.c#L169-L292) と [`gglide.c`のヘッダーと2関数](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gglide.c#L2105-L2473) を使います。`gglide.c` 全体をリンクする試みでは、使わないボード終了処理などの外部参照が残りました。そこでコマンドヘッダーと頂点の並べ方を決める2関数だけを、処理内容を変えずに取り出しました。
+2. [ゲスト側の試験プログラム](../../Tests/RS/Voodoo2/glide-frame.c)が、次の1コマ分の頂点をドライバから受け取ります。位置は1/16画素単位、色はRGB、深度は16ビットです。通常のWin32プロセスで頂点を浮動小数点に変換し、GlideのC実装に渡します。実ボードの検出、クロック設定、`grSstWinOpen` などは呼びません。
+3. 1コマ分の命令は独立した三角形1,536個、19,968ワードです。各三角形の先頭が `120014c3h`、残り12ワードが頂点3個分です。専用の一時ビルドに限って、[WDMドライバが全ワードを照合](../../Tests/RS/Voodoo2/list.h)したコピーを各カードに転送します。途中までのデータと末尾を1ビットだけ変えた入力はWindows内で拒否されることも試験しました。アドレス、一般の描画命令やコマ番号を指定する機能はありません。
+4. この試験の連続描画だけFIFOを64 KiBから128 KiBに広げています。各カードが毎回全1,536パケットを消費し、穴や未処理のワードがないことを確認します。単体試験は2枚ずつ3組を使い、レジスタ直接指定、ストリップ、独立した三角形の各方式で両面の色と深度も全て比較します。
+
+Glideの実装は指定時に一時的な `RSPCI.EXE` にだけリンクします。Macアプリ、WDMドライバ、確認用配布物、パッチには取り込みません。検査用のCPU・マウス・描画の初期値や通常のWindows用HDIも変えません。
+
 ### セットアップエンジンの範囲
 
 [仕様書5.69～5.85節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=76)と[11.3.6節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=125)、[Glideのヘッダー](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/incsrc/cvgdefs.h#L77-L96)、[MAMEでの頂点の扱い](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_2.cpp#L398-L522)を参照しました。[実験実装](../../Tests/RS/Voodoo2/setup.h)は独立三角形、ストリップ、ファン、同じ属性での継続、向きによる除外、パック色・浮動小数点色、Z、アフィン変換のST0に対応します。アルファ成分は読み飛ばします。座標は12.4固定小数点、傾きは64ビット整数で計算します。非有限値や未対応の属性は拒否します。
@@ -153,6 +164,15 @@ Scripts/test-rs-voodoo2 --hdi "$src" --llvm-mingw "$llvm" \
 cmp /tmp/rs-v2-1024.png /tmp/rs-v2-monitor.png
 # この計測と同じ画素列か再確認。実行時にはそのビルドの比較値で自動検査する
 python3 Tests/RS/Voodoo2/verify.py /tmp/rs-v2-loop.png fe836015
+
+# オプション。上で試した同じWindowsの複製でGlide 2のC実装を使う
+rev=a07014523a3a927996ef3393e921175fdeb16592
+curl --fail --location "https://codeload.github.com/sezero/glide/tar.gz/$rev" \
+  --output "/tmp/glide-$rev.tar.gz"
+Scripts/test-rs-voodoo2 --hdi "$src" --llvm-mingw "$llvm" \
+  --prepare-pci --cards 2 --draw --glide-source "/tmp/glide-$rev.tar.gz" \
+  --motion /tmp/rs-v2-glide.png
+cmp /tmp/rs-v2-loop.png /tmp/rs-v2-glide.png
 ```
 
 前提は[PCI移行の手順](windows2000-pci.md)と同じです。PCI対応済みのディスクでは `--prepare-pci` を外します。列挙だけを調べる場合は `--draw` とゲストの画像出力指定を外し、`--cards 0`、`1`、`2` を切り替えます。

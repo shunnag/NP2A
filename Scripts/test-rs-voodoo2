@@ -4,11 +4,13 @@ Optional --hdi: run a read-only SetupAPI query in a disposable Windows 2000
 copy. --prepare-pci first tries to install the Windows PCI bus service in
 that copy. --draw installs the test-only RSV2.SYS on the copy and checks
 the 800x600 desktop, a direct 1024x768 SLI output and the restored desktop.
-No 3dfx software is installed or required.
+--glide-source additionally compiles the Glide 2 triangle producer for
+that trial only. No 3dfx display driver is installed or required.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
 from pathlib import Path
+from functools import partial
 import os
 import runpy
 import shutil
@@ -70,7 +72,7 @@ def attach_boards(project, edit):
     }"""))
     shutil.copy2(ROOT / "Tests/RS/Win32/dialog.h", project / "Bench")
     for name in ("v2.inc", "check.c", "scene.h", "raster.h", "fifo.h", "setup.h", "setup-test.inc",
-                 "orbit.h", "orbit-test.inc", "motion.h", "transport.h", "monitor.h"):
+                 "orbit.h", "orbit-test.inc", "list.h", "motion.h", "transport.h", "monitor.h"):
         shutil.copy2(LAB / name, project / "Bench")
         if name.endswith(".h"):
             shutil.copy2(LAB / name, core / "rs")
@@ -80,11 +82,16 @@ def build_host(project, asan=False):
     return PCI["build_host"](project, asan, boards=attach_boards)
 
 
-def build_driver(tmp, llvm, flags):
+def build_driver(tmp, llvm, flags, objects, *, archive=None):
     sdk = llvm / "i686-w64-mingw32"
     command = tmp / "commands"
     obj, driver = tmp / "driver.obj", tmp / "RSV2.SYS"
-    subprocess.run(["cc", "-O2", LAB / "commands.c", "-o", command], check=True)
+    mode = []
+    if archive is not None:
+        objects.extend(runpy.run_path(str(LAB / "glide.py"))["build"](tmp, llvm, archive))
+        mode = ["-DV2_GLIDE"]
+        flags.extend(mode)
+    subprocess.run(["cc", "-O2", *mode, LAB / "commands.c", "-o", command], check=True)
     with (tmp / "commands.inc").open("xb") as out:
         subprocess.run([command], stdout=out, check=True)
     subprocess.run([*flags, "-isystem", sdk / "include/ddk", "-D_X86_=1",
@@ -110,6 +117,7 @@ def main():
     p.add_argument("--cards", type=int, choices=(0, 1, 2), default=2, help="Windows test only")
     p.add_argument("--prepare-pci", action="store_true", help="stage NEC98 SP4 PCI service on the copy first")
     p.add_argument("--draw", action="store_true", help="run RSV2.SYS on the disposable Windows copy")
+    p.add_argument("--glide-source", type=Path, help="with --draw, use the pinned Glide source tar.gz")
     p.add_argument("--match-drivers", type=Path, nargs=2, metavar=("V2_EXE", "VDB_EXE"),
                    help="ask Windows SetupAPI about the two known local INFs without installing drivers")
     p.add_argument("--wdm-png", type=Path, help="save the verified guest test image to a new file")
@@ -133,9 +141,14 @@ def main():
         if set(files) != {"VOODOO2.INF", "GAVDBW2K.INF"}:
             p.error("provide one original kit of each type")
 
-        def query(tmp, llvm, flags):
+        def query(tmp, llvm, flags, objects):
             flags += ["-DV2_MATCH", "-I", LAB]
             return files
+    archive = None
+    if args.glide_source:
+        if not args.draw:
+            p.error("--glide-source requires --draw")
+        archive = runpy.run_path(str(LAB / "glide.py"))["read"](args.glide_source.expanduser())
     if args.draw and (not args.hdi or args.cards != 2):
         p.error("--draw requires --hdi and --cards 2")
     screenshots = (("wdm.png", args.wdm_png), ("wdm-depth.png", args.wdm_depth_png),
@@ -164,8 +177,9 @@ def main():
         subprocess.run([binary, machine(tmp / "test"), "2", *output], cwd=tmp, check=True)
         if args.hdi:
             PCI["windows"](binary, tmp, args.llvm_mingw.resolve(), args.hdi.resolve(),
-                           count=args.cards, prepare=args.prepare_pci, extra=build_driver if args.draw else None,
-                           query=query)
+                           count=args.cards, prepare=args.prepare_pci,
+                           extra=partial(build_driver, archive=archive) if args.draw else None,
+                           query=query, glide=archive is not None)
             if args.draw:
                 verify = runpy.run_path(str(LAB / "verify.py"))["verify"]
                 verify(tmp / "motion.png", int((tmp / "motion.crc").read_text(), 16))
