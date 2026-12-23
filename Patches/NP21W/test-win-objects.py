@@ -18,10 +18,12 @@ ARCHIVE = "c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482"
 PROJECT = "win9x/np21vs2019.vcxproj"
 SOURCES = ("statsave.c", "generic/hostdrvnt.c", "wab/cirrus_vga.c", "wab/npdisp2k/npdisp_w2k_blt.cpp",
            "bios/bios1a.c", "io/pcidev.c", "wab/npdisp2k/npdisp_w2k.cpp",
-           "wab/npdisp2k/npdisp_w2k_gdi.cpp", "wab/npdisp2k/npdisp_w2k_stretch.cpp")
+           "wab/npdisp2k/npdisp_w2k_gdi.cpp", "wab/npdisp2k/npdisp_w2k_stretch.cpp",
+           "i386c/ia32/instructions/sse/sse.c", "i386c/ia32/instructions/sse2/sse2.c")
 PATCHES = ("rev108b7-device-state.patch", "rev108b7-hostdrvnt.patch", "rev108b7-npdisp-row.patch",
            "rev108b7-cirrus-packed.patch", "rev108b7-pci-find.patch", "rev108b7-pci-header.patch",
-           "rev108b7-pci-function.patch", "rev108b7-npdisp-effects.patch", "rev108b7-npdisp-scale.patch", "rev108b7-npdisp-regions.patch")
+           "rev108b7-pci-function.patch", "rev108b7-npdisp-effects.patch", "rev108b7-npdisp-scale.patch", "rev108b7-npdisp-regions.patch",
+           "rev108b7-sse-alias.patch", "rev108b7-movss.patch")
 TARGETS = {"Win32": ("i686", 0x14c), "x64": ("x86_64", 0x8664)}
 
 
@@ -32,7 +34,7 @@ def stage(archive, root, patched, patches=PATCHES):
         for entry in z.infolist():
             rel = entry.filename.partition("/")[2]
             if Path(rel).suffix.lower() not in {".h", ".hxx", ".hpp", ".cpp", ".c", ".inc",
-                                                 ".tbl", ".vcxproj", ".inl", ".def", ".tcc"}:
+                                                 ".mcr", ".tbl", ".vcxproj", ".inl", ".def", ".tcc"}:
                 continue
             target = root / rel
             if not target.resolve().is_relative_to(root):
