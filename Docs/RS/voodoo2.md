@@ -127,6 +127,12 @@ Scripts/test-rs-voodoo2 --benchmark-upload --textures --verify-metal
 
 [仕様書の5.34〜5.39節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=62)をもとに、[各ボードの24ビットのカウンタ](../../Sources/NP2Core/rs/voodoo2/raster.h)をホストの累積統計から分離しています。三角形、入力画素、Z比較で除外した画素、出力画素を数え、全面塗りつぶしでは出力画素だけが増えます。クロマキーとアルファテストによる除外は未対応です。`nopCMD` のビット0で画素、ビット1で三角形のカウンタを消去できます。Metalで描いている間にゲストが統計を読むと、[部分読み出しを含めて](../../Sources/NP2Core/rs/voodoo2.c)その描画の完了を待ちます。
 
+### 16ビット表示での色の丸め
+
+[fbzMode のビット8と11](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=49)はRGBを合成した後の処理を選びます。無効なら下位ビットを切り捨てます。有効なら4×4または2×2の位置ごとのしきい値でRGB565に変換します。2×2には[他機種でのビデオメモリ試験を通したMAMEの値](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_render.cpp)を使いました。PC-98の実機での照合は残っています。
+
+単色の塗りつぶしと半透明描画以外でも、色補間やテクスチャと頂点色の積の下位ビットを最後まで保持します。[画素テスト](../../Tests/RS/Voodoo2/video-test.inc)では単色、頂点色、テクスチャの3通りで同じ色を作り、Z比較の有無、1枚とSLIの両方で期待する4×4のパターンと一致させています。SLIでもしきい値の行は合成後の走査線番号で決まります。ディザを要求した命令はCPUが描画します。
+
 ## Metalの処理範囲
 
 - [Metalの描画](../../Sources/NP2Core/rs/voodoo2/metal.m)は、画面全体のクリアに続く、整数Zと、頂点色・テクスチャ・両者の積のいずれかを使う不透明な三角形を扱います。自作ドライバはコマンドをまとめて書き込み、`cmdFifoBump` で公開します。[CPUと共通のデコーダ](../../Sources/NP2Core/rs/voodoo2/bump.h)が全命令と両カードの一致を検査します。

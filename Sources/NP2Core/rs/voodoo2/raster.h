@@ -199,12 +199,19 @@ static inline uint32_t v2_modulate(uint32_t color, uint32_t factor)
     return rgb;
 }
 
-static inline uint16_t v2_texel(const V2Card *c, unsigned unit, int dx, int dy, unsigned combine)
+static inline uint32_t v2_texel(const V2Card *c, unsigned unit, int dx, int dy, unsigned combine)
 {
     uint32_t image = v2_sample(c, unit, dx, dy);
-    if (!combine) return v2_rgb(image);
+    if (!combine) return image;
     uint32_t shade = v2_shade(c, dx, dy);
-    return v2_rgb(combine == 1 ? v2_modulate(image, shade) : v2_modulate(shade, image));
+    return combine == 1 ? v2_modulate(image, shade) : v2_modulate(shade, image);
+}
+
+// fbzMode bits 8 and 11 apply to the final 24-bit colour. Keep low
+// bits across interpolation, texture modulation and depth tests.
+static inline uint16_t v2_output565(unsigned fbz, unsigned x, unsigned y, uint32_t rgb)
+{
+    return fbz & V2_DITHER ? v2_dither(rgb, x, y, !!(fbz & V2_SMALL)) : v2_rgb(rgb);
 }
 
 static inline uint16_t v2_z_value(int64_t z, bool clamp, int bias)
@@ -365,7 +372,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                 // the original quantization pattern on a dithered surface.
                 if ((alpha & 0xff10) != 0x5110 || a) {
                     if (alpha & 16) rgb = v2_blend(alpha, a, rgb, row[x]);
-                    row[x] = fbz & V2_DITHER ? v2_dither(rgb, x, y, !!(fbz & V2_SMALL)) : v2_rgb(rgb);
+                    row[x] = v2_output565(fbz, x, y, rgb);
                 }
                 c->fragments++;
             }
@@ -390,8 +397,9 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                     }
                     if (fbz & V2_WRITE_Z) z[x] = src;
                     if (fbz & V2_RGB) {
-                        row[x] = path == 2 ? solid : path == V2_TEX_COLOR ?
-                                 v2_texel(c, unit, dx, dy, combine) : v2_rgb(v2_shade(c, dx, dy));
+                        uint32_t rgb = path == 2 ? flat : path == V2_TEX_COLOR ?
+                                       v2_texel(c, unit, dx, dy, combine) : v2_shade(c, dx, dy);
+                        row[x] = v2_output565(fbz, x, y, rgb);
                         c->fragments++;
                     }
                 }
@@ -410,12 +418,12 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         if (path == V2_TEX_COLOR) {
             for (unsigned x = first; x < end; ++x) {
                 int dx = (int)x * 16 + 8 - v[0].x;
-                row[x] = v2_texel(c, unit, dx, dy, combine);
+                row[x] = v2_output565(fbz, x, y, v2_texel(c, unit, dx, dy, combine));
             }
         } else {
             for (unsigned x = first; x < end; ++x) {
                 int dx = (int)x * 16 + 8 - v[0].x;
-                row[x] = v2_rgb(v2_shade(c, dx, dy));
+                row[x] = v2_output565(fbz, x, y, v2_shade(c, dx, dy));
             }
         }
     }

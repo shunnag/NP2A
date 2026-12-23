@@ -51,7 +51,11 @@ static uint32_t v2_tex_config(const V2Card *c)
 static inline uint16_t v2_dither(uint32_t rgb, unsigned x, unsigned y, bool small)
 {
     static const uint8_t threshold[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
-    unsigned n = threshold[(x & (small ? 1 : 3)) + 4 * (y & (small ? 1 : 3))];
+    // The 2x2 mode uses its own thresholds (MAME's Voodoo video RAM
+    // tests), not the upper left quadrant of the 4x4 Bayer matrix.
+    static const uint8_t fine[4] = {8, 10, 11, 9};
+    unsigned n = small ? fine[(x & 1) + 2 * (y & 1)]
+                       : threshold[(x & 3) + 4 * (y & 3)];
     unsigned r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
     r = (r * 2 - r / 16 + r / 128 + n) / 16;
     b = (b * 2 - b / 16 + b / 128 + n) / 16;

@@ -1,11 +1,51 @@
 /* Synthetic CVG conformance checks. No vendor drivers, traces or ROMs.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 
+// R=20, G=34, B=19 leave 7,6,5 low bits respectively (mod 16) in
+// the scaled channels. The 2x2 thresholds change a different channel at
+// each of the four sample positions. Z tests must not drop this precision.
+static void dither_probes(V2Card *cards)
+{
+    static const uint16_t fine[4] = {0x1102, 0x1922, 0x1923, 0x1902};
+    static const uint16_t bayer[16] = {
+        0x1102, 0x1102, 0x1102, 0x1922, 0x1923, 0x1102, 0x1923, 0x1102,
+        0x1102, 0x1923, 0x1102, 0x1902, 0x1923, 0x1102, 0x1923, 0x1102
+    };
+    static const unsigned paths[] = {2, 0, V2_MUL_TEX};
+    for (unsigned n = 1; n <= 2; ++n) {
+        configure(cards, 32, 16, n == 2);
+        for (unsigned i = 0; i < n; ++i) {
+            V2Card *c = cards + i;
+            V2Surface s;
+            REQUIRE(v2_surface(c, &s));
+            REQUIRE(v2_put(c, V2_AX + 8, 16 * 16) && v2_put(c, V2_AX + 20, 16 * 16));
+            REQUIRE(v2_put(c, V2_COLOR1, 0x142213) && v2_put(c, V2_RED, 20u << 12) &&
+                    v2_put(c, V2_RED + 4, 34u << 12) && v2_put(c, V2_RED + 8, 19u << 12));
+            REQUIRE(v2_put(c, V2_TEX_MODE, V2_565 | V2_REPLACE) && v2_put(c, V2_TEX, ~0u));
+            REQUIRE(v2_put(c, V2_Z, 120u << 12));
+            for (unsigned p = 0; p < 3; ++p)
+            for (unsigned z = 0; z <= 1; ++z)
+            for (unsigned d = 0; d < 3; ++d) {
+                unsigned mode = V2_RGB | (d ? V2_DITHER : 0) | (d == 2 ? V2_SMALL : 0);
+                if (z) mode |= V2_WRITE_Z | V2_TEST_Z | V2_GT | V2_EQ;
+                REQUIRE(v2_put(c, V2_COLOR_PATH, paths[p]) && v2_put(c, V2_FBZ, mode));
+                REQUIRE(v2_put(c, V2_TRI, 0));
+                for (unsigned y = i; y < 4; y += n) for (unsigned x = 0; x < 4; ++x) {
+                    uint16_t want = d == 2 ? fine[(x & 1) + 2 * (y & 1)] : d ? bayer[4*y+x] : 0x1102;
+                    REQUIRE(c->frame[v2_index(&s, 0, x, y)] == want);
+                    if (z) REQUIRE(c->frame[v2_index(&s, 2, x, y)] == 120);
+                }
+            }
+        }
+    }
+}
+
 static void video_probes(void)
 {
     V2Card *c = calloc(2, sizeof *c);
     V2Stream *cmd = calloc(1, sizeof *cmd);
     REQUIRE(c && cmd);
+    dither_probes(c);
     configure(c, 640, 480, true);
     for (unsigned i = 0; i < 2; ++i) {
         V2Card *p = c + i;
