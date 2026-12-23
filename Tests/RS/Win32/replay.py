@@ -256,6 +256,27 @@ Read OK units=64 clocks32=65363605 host_ns=159523792 process_ns=159162000"""
         except SystemExit:
             continue
         raise SystemExit("Accepted a missing, duplicate or malformed text comparison")
+    effects = "\nRSFX OK calls=128 depth=32 pixels=271128 checksum=0a0207c8 clocks32=2 host_ns=51 process_ns=45"
+    marks = {}
+    both = driver["desktop_times"](sample + text + effects, 1, "npdisp", "86", text=True, effects=True,
+                                   signatures=marks)
+    if both != {**timing, "RSTEXT": [(21, 18)], "RSFX": [(51, 45)]}:
+        raise SystemExit("Text and effect intervals were mixed")
+    try:
+        driver["desktop_times"](sample + effects.replace("0a0207c8", "0a0207c9"), 1, "npdisp", "86",
+                                effects=True, signatures=marks)
+    except SystemExit as error:
+        if "between boots" not in str(error):
+            raise
+    else:
+        raise SystemExit("Accepted a changed screen after a cold boot")
+    for invalid in ("", text, effects*2, effects.replace("128 depth", "127 depth"),
+                    effects.replace("271128", "237237"), effects.replace("32 pixels", "16 pixels")):
+        try:
+            driver["desktop_times"](sample + invalid, 1, "npdisp", "86", effects=True)
+        except SystemExit:
+            continue
+        raise SystemExit("Accepted a missing, duplicate or malformed effect comparison")
     if driver["desktop_times"](sample + pixels, 1, "npdisp", "86", pixels=True) != timing:
         raise SystemExit("The pixel check changed the timed intervals")
     for message in ("", pixels * 2, pixels.replace("32", "16"), pixels.replace("stages=9", "stages=8"),

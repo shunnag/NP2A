@@ -230,27 +230,28 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         if (phase != 33 || groups != 9 || value != 237 * 143 * groups) break;
         phase = 35;
         return;
-    case 36:
-        if (phase != 1 || value != depth || (depth != 16 && depth != 24 && depth != 32)) break;
-        phase = 36;
+    case 36: case 41:
+        if (phase != 1 || value != depth ||
+            (depth != 32 && (n == 41 || (depth != 16 && depth != 24)))) break;
+        phase = n;
         return;
-    case 37:
-        if (phase != 36 || value != groups + 1 || value > 6) break;
+    case 37: case 42:
+        if (phase != n - 1 || value != groups + 1 || value > (n == 37 ? 6u : 7u)) break;
         groups = value;
         return;
-    case 38:
-        if (phase != 36 || groups != 6 || value != 512) break;
-        phase = 38;
+    case 38: case 43:
+        if (phase != n - 2 || groups != (n == 38 ? 6u : 7u) || value != (n == 38 ? 512u : 128u)) break;
+        phase = n;
         begin_interval();
         return;
-    case 39:
-        if (phase != 38 || value != 512) break;
+    case 39: case 44:
+        if (phase != n - 1 || value != (n == 39 ? 512u : 128u)) break;
         end_interval();
-        phase = 39;
+        phase = n;
         return;
-    case 40:
-        if (phase != 39) break;
-        phase = 40;
+    case 40: case 45:
+        if (phase != n - 1) break;
+        phase = n;
         signature = value;
         return;
     case 6:
@@ -277,7 +278,8 @@ API void rs_test_win32_idle(unsigned frames)
 API int rs_test_win32_done(void)
 {
     return problem || phase == 31 || phase == 63 || phase == 127 ||
-           phase == 18 || phase == 26 || phase == 29 || phase == 32 || phase == 35 || phase == 40;
+           phase == 18 || phase == 26 || phase == 29 || phase == 32 ||
+           phase == 35 || phase == 40 || phase == 45;
 }
 
 API int rs_test_win32_display(unsigned expected, unsigned w, unsigned h, unsigned peak)
@@ -296,22 +298,24 @@ API int rs_test_win32_display(unsigned expected, unsigned w, unsigned h, unsigne
 
 API int rs_test_win32_report(unsigned expected, unsigned probe)
 {
-    static const unsigned complete[] = {31, 63, 127, 18, 26, 29, 32, 32, 32, 35, 40};
+    static const unsigned complete[] = {31, 63, 127, 18, 26, 29, 32, 32, 32, 35, 40, 45};
     static const unsigned sums[] = {0xa88e1fe1, 0xc3727fe0, 0x6a701b08};
     static const char *const loops[] = {"RSINT", "RSRAM", "RSJUMP"};
     if (problem || probe >= sizeof(complete) / sizeof(*complete) || probe == 3 ||
         phase != complete[probe] || count != expected ||
         ((phase == 31 || phase == 63) && groups != 512) ||
         (phase == 32 && signature != sums[probe - 6]) ||
-        ((phase == 31 || phase == 63 || phase == 29 || phase == 32 || phase == 40) && (!start || stop <= start ||
+        ((phase == 31 || phase == 63 || phase == 29 || phase == 32 || phase == 40 || phase == 45) &&
+                         (!start || stop <= start ||
                           !process_start || process_stop <= process_start)) ||
         active_mask != (1u << expected) - 1 || process_mask != active_mask) {
         fprintf(stderr, "Win32 probe stopped at phase %u, Windows CPUs %u, error %08x\n",
                 phase, count, problem);
         return 1;
     }
-    if (phase == 40) {
-        printf("RSTEXT OK lines=512 depth=%u pixels=%u checksum=%08x clocks32=%u host_ns=%llu process_ns=%llu\n",
+    if (phase == 40 || phase == 45) {
+        printf("%s depth=%u pixels=%u checksum=%08x clocks32=%u host_ns=%llu process_ns=%llu\n",
+               phase == 40 ? "RSTEXT OK lines=512" : "RSFX OK calls=128",
                depth, 237 * 143 * (groups + 1), signature, clocks,
                (unsigned long long)(stop - start), (unsigned long long)(process_stop - process_start));
         phase = 0;

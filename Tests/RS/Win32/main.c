@@ -41,7 +41,7 @@ static void key(unsigned k)
     run(4);
 }
 
-enum { X87, SMP, CONTEXT, INFO, DESKTOP, FIR, INTEGER, RAM, BRANCH, PIXELS, TEXT_OUT };
+enum { X87, SMP, CONTEXT, INFO, DESKTOP, FIR, INTEGER, RAM, BRANCH, PIXELS, TEXT_OUT, EFFECTS };
 static const char *data_bus;
 
 static void launch(unsigned probe)
@@ -57,7 +57,7 @@ static void launch(unsigned probe)
     static const char *paths[] = {
         "a:\\rsx87.exe", "a:\\rssmp.exe", "a:\\rsctx.exe", "a:\\rsinfo.exe", "a:\\rsdesk.exe",
         "a:\\rspcm.exe", "a:\\rsint.exe", "a:\\rsram.exe", "a:\\rsjump.exe", "a:\\rsgdi.exe",
-        "a:\\rstext.exe"
+        "a:\\rstext.exe", "a:\\rsfx.exe"
     };
     const char *tool = data_bus && probe == DESKTOP ? "a:\\rsdata.bat" : paths[probe];
     for (const char *p = tool; *p; ++p) {
@@ -192,11 +192,12 @@ int main(int argc, char **argv)
         if (rs_test_win32_report(expected, PIXELS)) return 1;
         run(550);
     }
-    if (getenv("NP2A_TEST_TEXT")) {
+    for (unsigned probe = TEXT_OUT; probe <= EFFECTS; ++probe) {
+        if (!getenv(probe == TEXT_OUT ? "NP2A_TEST_TEXT" : "NP2A_TEST_EFFECTS")) continue;
         for (unsigned pass = 0; pass < repeat; ++pass) {
-            launch(TEXT_OUT);
+            launch(probe);
             for (unsigned n = 0; n < 8000 && !rs_test_win32_done(); ++n) run(1);
-            if (rs_test_win32_report(expected, TEXT_OUT)) return 1;
+            if (rs_test_win32_report(expected, probe)) return 1;
             run(550);
         }
     }
