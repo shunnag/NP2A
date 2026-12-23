@@ -2,6 +2,9 @@
  * the public D3DNTHAL_DP2OPERATION definitions. No DDK or COM dependency
  * in this parser, so it can also be exercised under host sanitizers.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#ifdef RS_XPDM_TL
+#include "transform8.h"
+#endif
 typedef struct {
     Render target;
     DWORD id, handle, zHandle, indexed;
@@ -11,9 +14,18 @@ typedef struct {
     BOOL cleared, dirty, inside, failed;
 #ifdef RS_XPDM_DX8
     RS8Packet packet;
+#ifdef RS_XPDM_TL
+    RS8Transform tl;
+    RS8Light sources[RS8_LIGHT_HANDLES];
+    unsigned enabled[RS8_LIGHTS], vertex_blend, clip_mask;
+#endif
     RS8Image images[RS8_HANDLES];
 #endif
 } Frame;
+#ifdef RS_XPDM_TL
+_Static_assert(__builtin_offsetof(Frame, tl) == __builtin_offsetof(Frame, packet) + sizeof(RS8Packet),
+               "contiguous vertex state");
+#endif
 typedef struct {
     const BYTE *v;
     DWORD bytes, stride, type;

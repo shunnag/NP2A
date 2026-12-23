@@ -13,6 +13,7 @@ typedef struct { uint32_t a; uint16_t b, c; uint8_t d[8]; } GUID;
 typedef int BOOL;
 enum { TRUE = 1, FALSE = 0, XRES = 1024, YRES = 768, STRIDE = 4096, FB_SIZE = STRIDE * YRES };
 #define RS_XPDM_DX8 1
+#define RS_XPDM_TL 1
 #include "channel.h"
 static unsigned log_id, pushes;
 static void xpdm_report(unsigned code, unsigned data)
@@ -24,7 +25,7 @@ static void xpdm_report(unsigned code, unsigned data)
 
 static BOOL send8(Frame *f, unsigned op)
 {
-    assert(op == RS8_DRAW || op == RS8_CLEAR);
+    assert(op == RS8_DRAW || op == RS8_CLEAR || op == RS8_MODEL);
     f->packet.op = op;
     pushes++;
     return TRUE;
@@ -82,5 +83,32 @@ int main(void)
     assert(q->clear == 3 && q->right == 64 && q->bottom == 32 && q->clear_z == 0x3f800000u);
     BYTE unknown[] = {28, 0, 0, 0, 0xff, 0, 1, 0};
     assert(!commands(&f, unknown, sizeof unknown, &v, &error) && error == 4);
-    puts("Direct3D 8 DP2, immediate fans, indexed lists and transformed textures OK");
+    q->width = 640;
+    q->height = 480;
+    vertex_init8(&f);
+    assert(f.tl.height == 480 && f.tl.world[15] == 0x3f800000);
+    BYTE viewport[] = {28,0,1,0, 10,0,0,0, 17,0,0,0, 128,2,0,0, 224,1,0,0,
+                       32,0,1,0, 0,0,128,62, 0,0,64,63};
+    assert(commands(&f, viewport, sizeof viewport, &v, &error));
+    assert(f.tl.x == 10 && f.tl.y == 17 && f.tl.near_z == 0x3e800000 && f.tl.far_z == 0x3f400000);
+    BYTE lamp[4 + 8 + 104 + 8] = {34,0,2,0, 15,0,0,0, 2,0,0,0, 3};
+    lamp[116] = 15;
+    for (unsigned n = 1; n < sizeof lamp; ++n) assert(!commands(&f, lamp, n, &v, &error));
+    assert(commands(&f, lamp, sizeof lamp, &v, &error) && f.tl.count == 1 && f.tl.lights[0].kind == 3);
+    lamp[12] = 1;
+    assert(commands(&f, lamp, sizeof lamp, &v, &error) && f.tl.count == 1 && f.tl.lights[0].kind == 1);
+    for (unsigned i = 0; i < 7; ++i) assert(light8(&f, i, 0, NULL));
+    assert(!light8(&f, 9, 0, NULL) && !light8(&f, 256, 1, NULL));
+    assert(light8(&f, 15, 1, NULL) && f.tl.count == 7 && f.enabled[0] == 6);
+    BYTE matrix[72] = {36,0,1,0, 0,1,0,0, 0,0,0,64};
+    assert(commands(&f, matrix, sizeof matrix, &v, &error) && f.tl.world[0] == 0x40000000);
+    matrix[7] = 128;
+    assert(commands(&f, matrix, sizeof matrix, &v, &error) && f.tl.world[0] == 0x3f800000);
+    v.type = 0x112;
+    v.stride = 32;
+    v.bytes = 128;
+    assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_MODEL);
+    vertex_state8(&f, 151, 1);
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    puts("Direct3D 8 DP2, immediate fans, indexed lists, vertex states and lights OK");
 }

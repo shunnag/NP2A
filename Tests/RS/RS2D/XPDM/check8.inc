@@ -1,6 +1,8 @@
 /* Exercise the guest-address packet path without an OS. Deliberately
  * use unaligned, discontiguous pages and verify both planes.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include "model8.inc"
+
 static unsigned issue8(ND2 *d, const RS8Packet *q, unsigned op)
 {
     Machine *m = d->context;
@@ -135,5 +137,6 @@ static void stream_test(V2Card *pair, unsigned cards)
         static const uint32_t red[] = {0xf800, 0x7c00, 0xfc00, 0xff00, 0x00ff0000, 0xffff0000};
         assert(rs8_pack(rs8_texel((const uint8_t *)&red[i], i + 1)) == 0xffff0000);
     }
+    model_test(&d, pair, cards);
     nd2_destroy(&d);
 }

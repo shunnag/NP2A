@@ -42,8 +42,16 @@ static BOOL open8(Frame *f, Display *p)
     st->color1 = st->alpha1 = 2;
     st->color2 = st->alpha2 = 1;
     st->u = st->v = st->mag = st->min = st->mip = 1;
+#ifdef RS_XPDM_TL
+    vertex_init8(f);
+#endif
     RS3DMode mode = {q->width, q->height};
-    return request(p->port, TEST_BEGIN8, &mode, sizeof(mode), NULL, 0) && send8(f, RS8_PROBE);
+    if (!request(p->port, TEST_BEGIN8, &mode, sizeof(mode), NULL, 0)) return FALSE;
+#ifdef RS_XPDM_TL
+    return send8(f, RS8_MODEL_PROBE);
+#else
+    return send8(f, RS8_PROBE);
+#endif
 }
 
 static BOOL present8(Frame *f)

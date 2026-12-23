@@ -1,0 +1,427 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Fixed-function transform and lighting in camera space. A model draw
+// supplies its entire state. No cached guest mappings or hidden transform
+// registers survive the synchronous call or need a save-state extension.
+#pragma once
+typedef RS8Color RS8Vec;
+typedef struct { RS8Vec row[4]; } RS8Matrix;
+typedef struct {
+    unsigned kind;
+    RS8Vec diffuse, specular, ambient, position, direction;
+    float range, falloff, a0, a1, a2, inner, outer;
+} RS8Lamp;
+typedef struct {
+    const RS8Transform *t;
+    const RS8Packet *q;
+    RS8Matrix camera, projection, normal, texture;
+    RS8Vec diffuse, ambient, specular, emissive, global;
+    RS8Lamp lights[RS8_LIGHTS];
+    float power, fog_start, fog_end, density, z0, z1;
+    unsigned tex_offset, tex_size, generate;
+    bool lit;
+} RS8Context;
+typedef struct {
+    RS8Vec p, diffuse, secondary;
+    RS8UV uv;
+    unsigned outside;
+} RS8Clip;
+
+static float rs8_float(unsigned word)
+{
+    float v;
+    memcpy(&v, &word, sizeof v);
+    return v;
+}
+
+static RS8Vec rs8_vector(const void *p, unsigned bytes, float w)
+{
+    RS8Vec v = {0, 0, 0, w};
+    memcpy(&v, p, bytes);
+    return v;
+}
+
+static bool rs8_finite(RS8Vec v)
+{
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z) && isfinite(v.w);
+}
+
+static inline RS8Vec rs8_mul(RS8Vec v, const RS8Matrix *m)
+{
+    return v.x * m->row[0] + v.y * m->row[1] + v.z * m->row[2] + v.w * m->row[3];
+}
+
+static inline float rs8_dot(RS8Vec a, RS8Vec b)
+{
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+static RS8Vec rs8_unit(RS8Vec v)
+{
+    float d = rs8_dot(v, v);
+    return d > 0 && isfinite(d) ? v * (1.f / sqrtf(d)) : (RS8Vec)0.f;
+}
+
+static inline RS8Vec rs8_cross(RS8Vec a, RS8Vec b)
+{
+    return a.yzxw * b.zxyw - a.zxyw * b.yzxw;
+}
+
+static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q)
+{
+    c->t = t;
+    c->q = q;
+    if (!t->width || !t->height || t->width > q->width || t->height > q->height ||
+        t->x > q->width - t->width || t->y > q->height - t->height ||
+        t->count > RS8_LIGHTS || t->fog_mode > 3 ||
+        t->diffuse > 2 || t->specular > 2 || t->ambient_source > 2 || t->emissive > 2) return false;
+    c->z0 = rs8_float(t->near_z);
+    c->z1 = rs8_float(t->far_z);
+    if (!(c->z0 >= 0 && c->z0 <= 1 && c->z1 >= 0 && c->z1 <= 1)) return false;
+    RS8Matrix world, view;
+    memcpy(&world, t->world, 64);
+    memcpy(&view, t->view, 64);
+    memcpy(&c->projection, t->projection, 64);
+    memcpy(&c->texture, t->texture, 64);
+    for (unsigned i = 0; i < 4; ++i) {
+        c->camera.row[i] = rs8_mul(world.row[i], &view);
+        if (!rs8_finite(c->camera.row[i]) || !rs8_finite(c->projection.row[i])) return false;
+    }
+    c->generate = 0;
+    c->tex_size = 0;
+    unsigned sets = (q->fvf >> 8) & 15;
+    if (sets > 8 || (q->fvf & 0xf02fu) != 2 || (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
+    unsigned coord = q->style.stage.coord & 65535;
+    if (q->image.levels) {
+        c->generate = q->style.stage.coord >> 16;
+        if (c->generate > 3 || (!c->generate && coord >= sets) ||
+            (t->transform && t->transform != 2) || (c->generate && c->generate != 2 && !(q->fvf & 16)))
+            return false;
+    }
+    unsigned stride = 12 + !!(q->fvf & 16) * 12 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4;
+    for (unsigned i = 0; i < sets; ++i) {
+        unsigned dim = ((q->fvf >> (16 + 2 * i)) + 1) % 4 + 1;
+        if (i == coord && q->image.levels && !c->generate) {
+            c->tex_offset = stride;
+            c->tex_size = 4 * dim;
+        }
+        stride += 4 * dim;
+    }
+    if (q->stride != stride || stride > 128) return false;
+
+    c->lit = t->lighting && (q->fvf & 16);
+    if (c->lit || (c->generate && c->generate != 2)) {
+        // Inverse transpose of the world-view linear part. Translating a
+        // normal or multiplying directly by a non-uniform scale is wrong.
+        const RS8Vec *r = c->camera.row;
+        RS8Vec *a = c->normal.row;
+        a[0] = rs8_cross(r[1], r[2]);
+        a[1] = rs8_cross(r[2], r[0]);
+        a[2] = rs8_cross(r[0], r[1]);
+        float determinant = rs8_dot(r[0], a[0]);
+        if (!isfinite(determinant) || fabsf(determinant) < 1.e-30f) return false;
+        for (unsigned i = 0; i < 3; ++i) a[i] *= 1.f / determinant;
+        a[3] = (RS8Vec)0.f;
+    }
+    if (q->style.fog && t->fog_mode) {
+        c->fog_start = rs8_float(t->fog_start);
+        c->fog_end = rs8_float(t->fog_end);
+        c->density = rs8_float(t->density);
+        if (!isfinite(c->fog_start) || !isfinite(c->fog_end) || !isfinite(c->density)) return false;
+    }
+    if (!c->lit) return true;
+    c->diffuse = rs8_vector(t->surface.diffuse, 16, 0);
+    c->specular = rs8_vector(t->surface.specular, 16, 0);
+    c->ambient = rs8_vector(t->surface.ambient, 16, 0);
+    c->emissive = rs8_vector(t->surface.emissive, 16, 0);
+    c->power = rs8_float(t->surface.power);
+    c->global = rs8_rgba(t->ambient);
+    if (!rs8_finite(c->diffuse) || !rs8_finite(c->specular) || !rs8_finite(c->ambient) ||
+        !rs8_finite(c->emissive) || !isfinite(c->power) || c->power < 0) return false;
+    for (unsigned i = 0; i < t->count; ++i) {
+        const RS8Light *l = t->lights + i;
+        RS8Lamp *s = c->lights + i;
+        if (l->kind < 1 || l->kind > 3) return false;
+        s->kind = l->kind;
+        s->diffuse = rs8_vector(l->diffuse, 16, 0);
+        s->specular = rs8_vector(l->specular, 16, 0);
+        s->ambient = rs8_vector(l->ambient, 16, 0);
+        if (!rs8_finite(s->diffuse) || !rs8_finite(s->specular) || !rs8_finite(s->ambient)) return false;
+        if (s->kind != 1) {
+            s->direction = -rs8_unit(rs8_mul(rs8_vector(l->direction, 12, 0), &view));
+        }
+        if (s->kind == 3) continue;
+        s->position = rs8_mul(rs8_vector(l->position, 12, 1), &view);
+        s->range = rs8_float(l->range);
+        s->a0 = rs8_float(l->attenuation[0]);
+        s->a1 = rs8_float(l->attenuation[1]);
+        s->a2 = rs8_float(l->attenuation[2]);
+        if (!rs8_finite(s->position) || !isfinite(s->range) || !isfinite(s->a0) ||
+            !isfinite(s->a1) || !isfinite(s->a2) || s->range < 0) return false;
+        if (s->kind == 2) {
+            s->inner = cosf(.5f * rs8_float(l->theta));
+            s->outer = cosf(.5f * rs8_float(l->phi));
+            s->falloff = rs8_float(l->falloff);
+            if (!isfinite(s->inner) || !isfinite(s->outer) || !isfinite(s->falloff) ||
+                s->falloff < 0 || s->inner < s->outer) return false;
+        }
+    }
+    return true;
+}
+
+static RS8Vec rs8_source_color(const RS8Context *c, unsigned which, RS8Vec surface, RS8Vec a, RS8Vec b)
+{
+    if (c->t->color_vertex) {
+        if (which == 1 && (c->q->fvf & 64)) return a;
+        if (which == 2 && (c->q->fvf & 128)) return b;
+    }
+    return surface;
+}
+
+static void rs8_light(const RS8Context *c, RS8Clip *out, RS8Vec pos, RS8Vec normal)
+{
+    const RS8Transform *t = c->t;
+    RS8Vec a = out->diffuse, b = out->secondary;
+    RS8Vec kd = rs8_source_color(c, t->diffuse, c->diffuse, a, b);
+    RS8Vec ks = rs8_source_color(c, t->specular, c->specular, a, b);
+    RS8Vec ka = rs8_source_color(c, t->ambient_source, c->ambient, a, b);
+    RS8Vec ke = rs8_source_color(c, t->emissive, c->emissive, a, b);
+    RS8Vec diffuse = ke + ka * c->global, specular = (RS8Vec)0.f;
+    RS8Vec eye = t->local_viewer ? -rs8_unit(pos) : (RS8Vec){0,0,-1,0};
+    for (unsigned i = 0; i < t->count; ++i) {
+        const RS8Lamp *s = c->lights + i;
+        float weight = 1;
+        RS8Vec direction;
+        if (s->kind == 3) direction = s->direction;
+        else {
+            direction = s->position - pos;
+            float square = rs8_dot(direction, direction);
+            float distance = sqrtf(square);
+            if (distance > s->range) continue;
+            float attenuation = s->a0 + distance * s->a1 + square * s->a2;
+            if (!(attenuation > 0)) continue;
+            weight = 1.f / attenuation;
+            if (distance > 0) direction *= 1.f / distance;
+            if (s->kind == 2) {
+                float angle = rs8_dot(direction, s->direction);
+                if (angle < s->outer) continue;
+                if (angle < s->inner)
+                    weight *= powf((angle - s->outer) / (s->inner - s->outer), s->falloff);
+            }
+        }
+        float nl = fmaxf(rs8_dot(normal, direction), 0.f);
+        diffuse += weight * (ka * s->ambient + nl * kd * s->diffuse);
+        if (c->q->style.specular && nl > 0) {
+            float nh = fmaxf(0, rs8_dot(normal, rs8_unit(direction + eye)));
+            specular += weight * powf(nh, c->power) * ks * s->specular;
+        }
+    }
+    diffuse.w = kd.w;
+    specular.w = 1;
+    out->diffuse = rs8_normalize(diffuse);
+    out->secondary = rs8_normalize(specular);
+}
+
+static unsigned rs8_outside(RS8Vec p)
+{
+    return (p.x < -p.w) | ((p.x > p.w) << 1) | ((p.y < -p.w) << 2) | ((p.y > p.w) << 3) |
+           ((p.z < 0) << 4) | ((p.z > p.w) << 5) | ((p.w < 1.e-12f) << 6);
+}
+
+static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
+{
+    const RS8Packet *q = c->q;
+    const RS8Transform *t = c->t;
+    RS8Vec pos = rs8_mul(rs8_vector(src, 12, 1), &c->camera);
+    o->p = rs8_mul(pos, &c->projection);
+    if (!rs8_finite(pos) || !rs8_finite(o->p)) return false;
+    o->outside = rs8_outside(o->p);
+    RS8Vec normal = (RS8Vec)0.f;
+    const uint8_t *arg = src + 12;
+    if (q->fvf & 16) {
+        if (c->lit || (c->generate && c->generate != 2)) {
+            normal = rs8_mul(rs8_vector(arg, 12, 0), &c->normal);
+            if (!rs8_finite(normal)) return false;
+            if (t->normalize) normal = rs8_unit(normal);
+        }
+        arg += 12;
+    }
+    unsigned diffuse = 0xffffffffu, secondary = 0xff000000u;
+    if (q->fvf & 64) {
+        memcpy(&diffuse, arg, 4);
+        arg += 4;
+    }
+    if (q->fvf & 128) memcpy(&secondary, arg, 4);
+    o->diffuse = rs8_rgba(diffuse);
+    o->secondary = rs8_rgba(secondary);
+    if (c->lit) rs8_light(c, o, pos, normal);
+    if (q->style.fog && t->fog_mode) {
+        float d = t->range_fog ? sqrtf(rs8_dot(pos, pos)) : fabsf(pos.z);
+        float fog;
+        if (t->fog_mode == 3) {
+            float range = c->fog_end - c->fog_start;
+            fog = range ? (c->fog_end - d) / range : d < c->fog_end;
+        } else {
+            float x = d * c->density;
+            fog = expf(t->fog_mode == 2 ? -(x * x) : -x);
+        }
+        o->secondary.w = fminf(1, fmaxf(0, fog));
+    }
+    o->uv = (RS8UV)0.f;
+    if (q->image.levels) {
+        RS8Vec uv;
+        if (!c->generate) {
+            uv = rs8_vector(src + c->tex_offset, c->tex_size, 0);
+            if (c->tex_size < 16) uv[c->tex_size / 4] = 1;
+        } else {
+            if (c->generate == 1) uv = normal;
+            else if (c->generate == 2) uv = pos;
+            else {
+                RS8Vec incident = rs8_unit(pos);
+                uv = incident - (2.f * rs8_dot(incident, normal)) * normal;
+            }
+            uv.w = 1.f;
+        }
+        if (t->transform) uv = rs8_mul(uv, &c->texture);
+        o->uv = uv.xy;
+    }
+    return true;
+}
+
+// Clip before the perspective divide. Interpolate attributes in homogeneous
+// space, then emit a fan in the original winding order, using the original
+// provoking vertex even if that vertex itself was clipped away.
+static inline float rs8_clip_distance(RS8Vec v, unsigned plane)
+{
+    switch (plane) {
+    case 0: return v.w + v.x;
+    case 1: return v.w - v.x;
+    case 2: return v.w + v.y;
+    case 3: return v.w - v.y;
+    case 4: return v.z;
+    case 5: return v.w - v.z;
+    default: return v.w - 1.e-12f;
+    }
+}
+
+enum { RS8_CLIP_MAX = 12 };
+static unsigned rs8_clip_plane(const RS8Clip *v, unsigned count, RS8Clip *out, unsigned plane)
+{
+    const RS8Clip *a = v + count - 1;
+    float da = rs8_clip_distance(a->p, plane);
+    unsigned n = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const RS8Clip *b = v + i;
+        float db = rs8_clip_distance(b->p, plane);
+        if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+            if (n == RS8_CLIP_MAX) return RS8_CLIP_MAX + 1;
+            float k = da / (da - db);
+            RS8Clip *p = out + n++;
+            p->p = a->p + (b->p - a->p) * k;
+            p->diffuse = a->diffuse + (b->diffuse - a->diffuse) * k;
+            p->secondary = a->secondary + (b->secondary - a->secondary) * k;
+            p->uv = a->uv + (b->uv - a->uv) * k;
+            p->outside = 0;
+        }
+        if (db >= 0) {
+            if (n == RS8_CLIP_MAX) return RS8_CLIP_MAX + 1;
+            out[n++] = *b;
+        }
+        a = b;
+        da = db;
+    }
+    return n;
+}
+
+static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *first, RS8Vertex *v)
+{
+    if (!(p->p.w > 0) || !rs8_finite(p->p)) return false;
+    const RS8Transform *t = c->t;
+    float rw = 1.f / p->p.w;
+    if (!(rw > 1.e-18f && rw <= 1.e18f)) return false;
+    RS8Vec ndc = p->p * rw;
+    if (!rs8_finite(ndc) || fabsf(ndc.x) > 1.01f || fabsf(ndc.y) > 1.01f) return false;
+    v->x = t->x + (ndc.x + 1.f) * (.5f * t->width);
+    v->y = t->y + (1.f - ndc.y) * (.5f * t->height);
+    v->z = c->z0 + (c->z1 - c->z0) * fmaxf(0.f, fminf(1.f, ndc.z));
+    v->rw = c->q->image.levels ? rw : 1.f;
+    v->u = p->uv.x;
+    v->v = p->uv.y;
+    const RS8Clip *attr = c->q->style.shade == 1 ? first : p;
+    v->diffuse = rs8_pack(attr->diffuse);
+    v->secondary = rs8_pack(attr->secondary);
+    return true;
+}
+
+static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t)
+{
+    RS8Context ctx = {0};
+    unsigned size;
+    if (!rs8_camera(&ctx, t, q) || !rs8_input(d, q, q->stride, &size)) return NULL;
+    uint8_t *ix = size ? malloc(size) : NULL;
+    if (size && (!ix || !rs8_read(d, ix, q->indices, size))) {
+        free(ix);
+        return NULL;
+    }
+    enum { CACHE = 128 };
+    unsigned keys[CACHE] = {0};
+    RS8Clip cache[CACHE];
+    RS8Reader reader = {.d = d};
+    unsigned budget = 128 * 1024 * 1024, visible = 0, capacity = q->count;
+    RS8Vertex *vertices = malloc(3 * capacity * sizeof(*vertices));
+    if (!vertices) goto bad;
+    for (unsigned j = 0; j < q->count; ++j) {
+        RS8Clip temp[2][RS8_CLIP_MAX];
+        unsigned mask = 0, reject = 127;
+        for (unsigned i = 0; i < 3; ++i) {
+            unsigned index = rs8_vertex_index(q, ix, j, i);
+            unsigned slot = index & (CACHE - 1);
+            RS8Clip *v = cache + slot;
+            if (keys[slot] != index + 1) {
+                uint8_t split[128];
+                const uint8_t *src;
+                if (!rs8_source(q, &reader, index, &src, split) || !rs8_transform(&ctx, src, v)) goto bad;
+                keys[slot] = index + 1;
+            }
+            mask |= v->outside;
+            reject &= v->outside;
+            temp[0][i] = *v;
+        }
+        if (reject) continue;
+        RS8Clip first = temp[0][0];
+        unsigned side = 0, count = 3;
+        while (mask && count >= 3) {
+            unsigned plane = __builtin_ctz(mask);
+            mask &= mask - 1;
+            count = rs8_clip_plane(temp[side], count, temp[side ^ 1], plane);
+            if (count > RS8_CLIP_MAX) goto bad;
+            side ^= 1;
+        }
+        if (count < 3) continue;
+        RS8Vertex poly[RS8_CLIP_MAX];
+        for (unsigned i = 0; i < count; ++i)
+            if (!rs8_project(&ctx, temp[side] + i, &first, poly + i)) goto bad;
+        for (unsigned i = 2; i < count; ++i) {
+            if (visible == capacity) {
+                if (capacity >= 65536) goto bad;
+                capacity = capacity > 32768 ? 65536 : capacity * 2;
+                RS8Vertex *more = realloc(vertices, 3 * capacity * sizeof(*vertices));
+                if (!more) goto bad;
+                vertices = more;
+            }
+            RS8Vertex *v = vertices + 3 * visible;
+            v[0] = poly[0];
+            v[1] = poly[i - 1];
+            v[2] = poly[i];
+            bool keep;
+            if (!rs8_face(q, v, &budget, &keep)) goto bad;
+            visible += keep;
+        }
+    }
+    free(ix);
+    q->count = visible;
+    return vertices;
+bad:
+    free(vertices);
+    free(ix);
+    return NULL;
+}

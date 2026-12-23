@@ -1,0 +1,127 @@
+// Direct3D 7 transform-and-lighting state for untransformed DP2 draws.
+// The sparse light table belongs to the context, not to the calling
+// thread. Only active lights travel with a draw.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static void vertex_copy8(void *dst, const void *src, unsigned bytes)
+{
+    for (unsigned i = 0; i < bytes; ++i) ((BYTE *)dst)[i] = ((const BYTE *)src)[i];
+}
+
+static void identity8(unsigned *m)
+{
+    for (unsigned i = 0; i < 16; ++i) m[i] = i % 5 ? 0 : 0x3f800000;
+}
+
+static void vertex_init8(Frame *f)
+{
+    RS8Transform *t = &f->tl;
+    identity8(t->world);
+    identity8(t->view);
+    identity8(t->projection);
+    identity8(t->texture);
+    t->width = f->packet.width;
+    t->height = f->packet.height;
+    t->far_z = t->fog_end = t->density = 0x3f800000;
+    t->lighting = t->color_vertex = t->local_viewer = 1;
+    t->diffuse = 1;
+    t->specular = 2;
+    for (unsigned i = 0; i < 4; ++i) t->surface.diffuse[i] = 0x3f800000;
+}
+
+static void vertex_state8(Frame *f, DWORD id, DWORD value)
+{
+    RS8Transform *t = &f->tl;
+    switch (id) {
+    case 36: t->fog_start = value; break;
+    case 37: t->fog_end = value; break;
+    case 38: t->density = value; break;
+    case 48: t->range_fog = value; break;
+    case 137: t->lighting = value; break;
+    case 139: t->ambient = value; break;
+    case 140: t->fog_mode = value; break;
+    case 141: t->color_vertex = value; break;
+    case 142: t->local_viewer = value; break;
+    case 143: t->normalize = value; break;
+    case 145: t->diffuse = value; break;
+    case 146: t->specular = value; break;
+    case 147: t->ambient_source = value; break;
+    case 148: t->emissive = value; break;
+    case 151: f->vertex_blend = value; break;
+    case 152: f->clip_mask = value; break;
+    }
+}
+
+static BOOL light8(Frame *f, unsigned index, unsigned action, const BYTE *data)
+{
+    if (index >= RS8_LIGHT_HANDLES) return FALSE;
+    RS8Transform *t = &f->tl;
+    unsigned slot = 0;
+    while (slot < t->count && f->enabled[slot] != index) ++slot;
+    if (action == 2) {
+        vertex_copy8(&f->sources[index], data, sizeof(RS8Light));
+        if (slot < t->count) vertex_copy8(t->lights + slot, data, sizeof(RS8Light));
+    } else if (action == 1) {
+        if (slot < t->count) {
+            --t->count;
+            f->enabled[slot] = f->enabled[t->count];
+            vertex_copy8(t->lights + slot, t->lights + t->count, sizeof(RS8Light));
+        }
+    } else if (!action) {
+        if (slot == t->count) {
+            if (slot >= RS8_LIGHTS) return FALSE;
+            f->enabled[slot] = index;
+            ++t->count;
+            vertex_copy8(t->lights + slot, &f->sources[index], sizeof(RS8Light));
+        }
+    } else return FALSE;
+    return TRUE;
+}
+
+static BOOL vertex_command8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD length, DWORD *off)
+{
+    RS8Transform *t = &f->tl;
+    for (DWORD i = 0; i < n; ++i) {
+        const BYTE *p = data + *off;
+        unsigned bytes = code == 28 ? 16 : code == 35 ? 4 : code == 33 || code == 36 ? 68 : 8;
+        if (!allow(*off, bytes, length)) return FALSE;
+        unsigned which = wide(p);
+        switch (code) {
+        case 28:
+            t->x = which;
+            t->y = wide(p + 4);
+            t->width = wide(p + 8);
+            t->height = wide(p + 12);
+            break;
+        case 32:
+            t->near_z = which;
+            t->far_z = wide(p + 4);
+            break;
+        case 33:
+            vertex_copy8(&t->surface, p, bytes);
+            break;
+        case 34: {
+            unsigned action = wide(p + 4);
+            if (action == 2) bytes += sizeof(RS8Light);
+            if (!allow(*off, bytes, length) || !light8(f, which, action, p + 8)) return FALSE;
+            break;
+        }
+        case 35:
+            if (which >= RS8_LIGHT_HANDLES) return FALSE;
+            break;
+        case 36: {
+            unsigned id = which & 0x7fffffffu;
+            unsigned *m = id == 1 || id == 256 ? t->world : id == 2 ? t->view :
+                          id == 3 ? t->projection : id == 16 ? t->texture : NULL;
+            if (m) {
+                if (which >> 31) identity8(m);
+                else vertex_copy8(m, p + 4, 64);
+            } else if (!(id >= 17 && id < 24) && !(id >= 4 && id <= 6) &&
+                       !(id >= 257 && id <= 511)) return FALSE;
+            break;
+        }
+        default: return FALSE;
+        }
+        *off += bytes;
+    }
+    return TRUE;
+}

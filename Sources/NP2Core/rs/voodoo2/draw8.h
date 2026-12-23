@@ -4,6 +4,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 #include "stream.h"
+#include "transform8.h"
 #include "shade8.h"
 #include <stdlib.h>
 
@@ -93,12 +94,12 @@ typedef struct {
     unsigned base;
 } RS8Reader;
 
-static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, RS8Reader *r, unsigned index)
+static bool rs8_source(const RS8Packet *q, RS8Reader *r, unsigned index,
+                        const uint8_t **out, uint8_t split[128])
 {
     if (index >= q->bytes / q->stride) return false;
     unsigned addr = q->vertices + q->stride * index, off = addr & (ND2_PAGE - 1);
     const uint8_t *src;
-    uint8_t split[16 + 8 + 8 * 8];
     if (off + q->stride <= ND2_PAGE) {
         if (!r->page || r->base != addr - off) {
             r->base = addr - off;
@@ -107,9 +108,18 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, RS8Reader *r, un
         }
         src = r->page + off;
     } else {
-        if (q->stride > sizeof(split) || !rs8_read(r->d, split, addr, q->stride)) return false;
+        if (q->stride > 128 || !rs8_read(r->d, split, addr, q->stride)) return false;
         src = split;
     }
+    *out = src;
+    return true;
+}
+
+static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, RS8Reader *r, unsigned index)
+{
+    uint8_t split[128];
+    const uint8_t *src;
+    if (!rs8_source(q, r, index, &src, split)) return false;
     memcpy(v, src, 16);
     if (!isfinite(v->x) || !isfinite(v->y) || !isfinite(v->z) ||
         fabsf(v->x) > 8192.f || fabsf(v->y) > 8192.f || fabsf(v->z) > 65536.f) return false;
@@ -172,22 +182,37 @@ static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *k
     return true;
 }
 
+// Both transformed and object-space draws use the same DP2 order.
+static unsigned rs8_vertex_index(const RS8Packet *q, const uint8_t *ix, unsigned j, unsigned i)
+{
+    if (q->primitive == RS8_SINGLE)
+        return q->start + (ix ? rs8_index16(ix + q->index_stride * j + 2 * i) : 3 * j + i);
+    unsigned n = q->primitive == RS8_FAN ? (i ? j + i : 0) : j + (i < 2 ? (i ^ (j & 1)) : 2);
+    return q->start + (ix ? rs8_index16(ix + 2 * n) : n);
+}
+
+static bool rs8_input(const ND2 *d, const RS8Packet *q, unsigned stride, unsigned *size)
+{
+    bool list = q->primitive == RS8_SINGLE;
+    if (stride != q->stride || !stride || stride > 128 || !d->page ||
+        !rs8_range(q->vertices, q->bytes) || q->bytes < stride || q->bytes % stride ||
+        q->count > 32768 || !q->count || q->start > 65535 ||
+        q->primitive < RS8_SINGLE || q->primitive > RS8_FAN ||
+        (q->indices ? list ? q->index_stride != 6 && q->index_stride != 8 : q->index_stride != 2
+                    : q->index_stride != 0)) return false;
+    *size = q->index_stride * (q->count + (list ? 0 : 2));
+    return *size <= 65536;
+}
+
 // Validate an entire draw before touching either frame buffer. No pointer
 // into a CPU page survives this function, even if the draw is deferred.
 static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q)
 {
     unsigned coords = (q->fvf >> 8) & 15;
     unsigned stride = 16 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4 + coords * 8;
-    bool list = q->primitive == RS8_SINGLE;
-    if ((q->fvf & ~0xfc0u) != 4 || coords > 8 || stride != q->stride || !d->page ||
-        !rs8_range(q->vertices, q->bytes) ||
-        q->bytes < stride || q->bytes % stride || q->count > 32768 || !q->count || q->start > 65535 ||
-        q->primitive < RS8_SINGLE || q->primitive > RS8_FAN ||
-        (q->image.levels && q->style.stage.coord >= coords) ||
-        (q->indices ? list ? q->index_stride != 6 && q->index_stride != 8 : q->index_stride != 2
-                    : q->index_stride != 0)) return NULL;
-    unsigned size = q->index_stride * (q->count + (list ? 0 : 2));
-    if (size > 65536) return NULL;
+    unsigned size;
+    if ((q->fvf & ~0xfc0u) != 4 || coords > 8 || (q->image.levels && q->style.stage.coord >= coords) ||
+        !rs8_input(d, q, stride, &size)) return NULL;
     unsigned out = 3 * q->count * sizeof(RS8Vertex);
     RS8Vertex *verts = malloc(out + size);
     if (!verts) return NULL;
@@ -199,14 +224,8 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q)
     for (unsigned j = 0; j < q->count; ++j) {
         RS8Vertex *v = verts + 3 * visible;
         for (unsigned i = 0; i < 3; ++i) {
-            unsigned n;
-            if (list) n = size ? rs8_index16(ix + q->index_stride * j + 2 * i) : 3 * j + i;
-            else {
-                if (q->primitive == RS8_FAN) n = i ? j + i : 0;
-                else n = j + (i < 2 ? (i ^ (j & 1)) : 2);
-                if (size) n = rs8_index16(ix + 2 * n);
-            }
-            if (!rs8_decode_vertex(v + i, q, &reader, q->start + n)) goto bad;
+            unsigned n = rs8_vertex_index(q, size ? ix : NULL, j, i);
+            if (!rs8_decode_vertex(v + i, q, &reader, n)) goto bad;
         }
         bool keep;
         if (!rs8_face(q, v, &budget, &keep)) goto bad;
@@ -365,13 +384,16 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *v)
 }
 #endif
 
+#include "lighting8.h"
+
 static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 {
     RS8Packet q;
     RS8Target r;
     if (!nd2_request(d, &q, sizeof q) || !rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
-    if (q.op != RS8_DRAW) rs8_flush();
+    if (q.op != RS8_DRAW && q.op != RS8_MODEL) rs8_flush();
     switch (q.op) {
+    case RS8_MODEL_PROBE:
     case RS8_PROBE:
     case RS8_END:
         return ND2_OK;
@@ -380,9 +402,15 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             q.right > q.width || q.bottom > q.height) return ND2_INVALID;
         rs8_clear(&r);
         break;
-    case RS8_DRAW: {
+    case RS8_DRAW:
+    case RS8_MODEL: {
         if (!rs8_style_ok(&q)) return ND2_UNSUPPORTED;
-        RS8Vertex *verts = rs8_vertices(d, &q);
+        RS8Vertex *verts;
+        if (q.op == RS8_MODEL) {
+            RS8Model model;
+            if (!nd2_request(d, &model, sizeof model)) return ND2_INVALID;
+            verts = rs8_model_vertices(d, &q, &model.tl);
+        } else verts = rs8_vertices(d, &q);
         if (!verts) return ND2_INVALID;
         if (q.count && !rs8_enqueue(&r, verts)) {
             rs8_flush();

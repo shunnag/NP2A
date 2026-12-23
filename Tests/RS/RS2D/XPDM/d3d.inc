@@ -323,6 +323,12 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
         .dwSize = sizeof(x), .dwMinTextureWidth = 1, .dwMinTextureHeight = 1,
         .dwMaxTextureWidth = RS8_TEXTURE_MAX, .dwMaxTextureHeight = RS8_TEXTURE_MAX,
         .dwMaxAnisotropy = 1, .dwMaxTextureAspectRatio = RS8_TEXTURE_MAX, .dwMaxTextureRepeat = 1024,
+#ifdef RS_XPDM_TL
+        .dwMaxActiveLights = RS8_LIGHTS, .dvMaxVertexW = 1.e10f,
+        .dwVertexProcessingCaps = D3DVTXPCAPS_TEXGEN | D3DVTXPCAPS_MATERIALSOURCE7 |
+            D3DVTXPCAPS_VERTEXFOG | D3DVTXPCAPS_DIRECTIONALLIGHTS |
+            D3DVTXPCAPS_POSITIONALLIGHTS | D3DVTXPCAPS_LOCALVIEWER,
+#endif
         .dwFVFCaps = 1, .dwTextureOpCaps = D3DTEXOPCAPS_DISABLE | D3DTEXOPCAPS_SELECTARG1 |
             D3DTEXOPCAPS_SELECTARG2 | D3DTEXOPCAPS_MODULATE | D3DTEXOPCAPS_MODULATE2X |
             D3DTEXOPCAPS_MODULATE4X | D3DTEXOPCAPS_ADD | D3DTEXOPCAPS_ADDSIGNED,
@@ -427,6 +433,9 @@ static void init_d3d(DD_HALINFO *info)
                    D3DDEVCAPS_EXECUTESYSTEMMEMORY | D3DDEVCAPS_CANRENDERAFTERFLIP |
                    D3DDEVCAPS_DRAWPRIMITIVES2EX | D3DDEVCAPS_DRAWPRIMTLVERTEX | D3DDEVCAPS_DRAWPRIMITIVES2 |
                    D3DDEVCAPS_HWRASTERIZATION | D3DDEVCAPS_TEXTUREVIDEOMEMORY;
+#ifdef RS_XPDM_TL
+    h->dwDevCaps |= D3DDEVCAPS_HWTRANSFORMANDLIGHT;
+#endif
     h->dwDeviceRenderBitDepth = DDBD_32 | DDBD_16;
     h->dwDeviceZBufferBitDepth = DDBD_16;
     h->dpcTriCaps.dwTextureCaps =

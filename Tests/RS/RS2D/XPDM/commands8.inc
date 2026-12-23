@@ -4,6 +4,9 @@
  * kernel mode and no writable pointers from the FIFO.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 static BOOL send8(Frame *, unsigned);
+#ifdef RS_XPDM_TL
+#include "vertex8.inc"
+#endif
 
 static DWORD address8(const void *p)
 {
@@ -34,6 +37,9 @@ static void state8(Frame *f, DWORD id, DWORD value)
     case 52: f->stencil = value; break;
     case 60: s->factor = value; break;
     case 62: f->inside = !!value; break;
+#ifdef RS_XPDM_TL
+    default: vertex_state8(f, id, value); break;
+#endif
     }
 }
 
@@ -64,10 +70,9 @@ static BOOL stage8(Frame *f, const BYTE *p)
 
 static BOOL texture_ok(const Frame *f)
 {
-    // This HAL accepts only XYZRHW input from software T&L. COUNT2
-    // describes the two coordinates in the transformed vertex. Applying
-    // the matrix here would transform them twice. Projected coordinates
-    // and other dimensions need a different vertex layout.
+    // For XYZRHW the software vertex pipeline has already applied the
+    // texture matrix. For XYZ the RS model-space path applies it.
+    // Projected coordinates require a different vertex layout.
     return f->tex < RS8_HANDLES && (f->transform == 0 || f->transform == 2) &&
            rs8_image_valid(&f->images[f->tex], FB_SIZE, VRAM);
 }
@@ -93,7 +98,15 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     q->primitive = kind;
     q->indices = indices;
     q->index_stride = step;
-    if (!send8(f, RS8_DRAW)) return FALSE;
+    unsigned op = RS8_DRAW;
+#ifdef RS_XPDM_TL
+    if ((q->fvf & 14) == 2) {
+        if (f->vertex_blend || f->clip_mask) return FALSE;
+        op = RS8_MODEL;
+        f->tl.transform = f->transform;
+    }
+#endif
+    if (!send8(f, op)) return FALSE;
     if (indices) f->indexed += n;
     f->dirty = TRUE;
     return TRUE;
@@ -120,12 +133,23 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             }
             off += n * 8;
             break;
+#ifdef RS_XPDM_TL
+        case 28:
+        case 32:
+        case 33:
+        case 34:
+        case 35:
+        case 36:
+            if (!vertex_command8(f, code, n, data, length, &off)) return FALSE;
+            break;
+#else
         case 28: // Viewports precede transformed, already clipped coordinates.
             if (!allow(off, n * 16, length)) return FALSE;
             off += n * 16;
             break;
-        case 29:
         case 32:
+#endif
+        case 29:
         case 40:
             if (!allow(off, n * 8, length)) return FALSE;
             off += n * 8;
