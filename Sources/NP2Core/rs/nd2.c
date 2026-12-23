@@ -3,6 +3,7 @@
 // Request words have the little-endian layout of the guest and the Mac.
 // The driver delegates only the operations advertised in the flags.
 #include "nd2.h"
+#include "nd2_rect.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -65,8 +66,8 @@ bool nd2_scan_valid(const ND2State *s, uint32_t offset)
     // the miniport's private DirectDraw heap. Ignore pending geometry.
     if (s->active != ND2_RGB565 || !nd2_valid(s)) return false;
     Size m = modes[s->mode];
-    return !offset || (!(offset & 3) && offset >= 3u * 1024 * 1024 &&
-                       offset <= 16u * 1024 * 1024 - m.width * m.height * 2);
+    return !offset || (!(offset & 3) && offset >= ND2_DD_FIRST &&
+                       offset <= ND2_DD_END - m.width * m.height * 2);
 }
 
 bool nd2_geometry(const ND2 *d, unsigned *width, unsigned *height)
@@ -524,8 +525,66 @@ bool nd2_request(ND2 *d, void *packet, unsigned bytes)
     return packet && fetch(d, d->state.address, packet, bytes);
 }
 
+static bool plane_bounds(const ND2Plane *p, const ND2Rect *r, unsigned w, unsigned h)
+{
+    const unsigned step = r->bits / 8;
+    if (!p->width || !p->height || p->width > 1024 || p->height > 768 ||
+        p->pitch < p->width * step || p->pitch > 4096 || ((p->pitch | p->base) & 3) ||
+        p->x >= p->width || p->y >= p->height || r->width > p->width - p->x ||
+        r->height > p->height - p->y) return false;
+    if (!p->base) return p->width == w && p->height == h && p->pitch == w * step;
+    return p->base >= ND2_DD_FIRST && p->base <= ND2_DD_END - p->pitch * p->height;
+}
+
+// DirectDraw's display and off-screen surfaces share one local heap.
+// Validate the whole request before writing. Distinct allocations must
+// not alias, but a scroll within a single surface is well-defined.
+static unsigned dd_rectangle(ND2 *d)
+{
+    unsigned w, h;
+    if (!d->accelerate || !nd2_geometry(d, &w, &h)) return UNSUPPORTED;
+    bool packed = d->state.active == ND2_RGB565;
+    if (!packed && (w != 1024 || h != 768)) return UNSUPPORTED;
+    ND2Rect q;
+    if (!nd2_request(d, &q, sizeof q) || q.version != ND2_RECT_VERSION || q.size != sizeof q ||
+        q.bits != (packed ? 16u : 32u) || !q.width || !q.height ||
+        !plane_bounds(&q.target, &q, w, h)) return INVALID;
+    ND2Plane dst = q.target, src = q.source;
+    unsigned step = q.bits / 8, span = q.width * step;
+    unsigned top = dst.base + dst.y * dst.pitch + dst.x * step;
+    unsigned end = top + (q.height - 1) * dst.pitch + span;
+    uint8_t *ram = (uint8_t *)d->pixels;
+    if (q.operation == ND2_RECT_COPY) {
+        if (!plane_bounds(&src, &q, w, h)) return INVALID;
+        if (src.base == dst.base) {
+            if (src.pitch != dst.pitch || src.width != dst.width || src.height != dst.height)
+                return INVALID;
+        } else if (src.base < dst.base + dst.pitch * dst.height &&
+                   dst.base < src.base + src.pitch * src.height) return INVALID;
+        bool reverse = dst.base == src.base && dst.y > src.y;
+        unsigned from = src.base + src.y * src.pitch + src.x * step;
+        for (unsigned i = 0; i < q.height; ++i) {
+            unsigned y = reverse ? q.height - i - 1 : i;
+            memmove(ram + top + y * dst.pitch, ram + from + y * src.pitch, span);
+        }
+    } else if (q.operation == ND2_RECT_FILL) {
+        for (unsigned y = 0; y < q.height; ++y) {
+            uint8_t *row = ram + top + y * dst.pitch;
+            if (packed) {
+                for (unsigned x = 0; x < q.width; ++x) memcpy(row + 2*x, &q.color, 2);
+            } else {
+                for (unsigned x = 0; x < q.width; ++x) memcpy(row + 4*x, &q.color, 4);
+            }
+        }
+    } else return UNSUPPORTED;
+    if (end > d->scan_base && top < d->scan_base + w*h*step) touched(d, top, end);
+    else if (end > d->written) d->written = end;
+    return OK;
+}
+
 static unsigned command(ND2 *d, unsigned op)
 {
+    if (op == ND2_RECT) return dd_rectangle(d);
     if (d->state.active == ND2_RGB565 && (op == BLIT || op == GDI || op == POINTER))
         return UNSUPPORTED;
     if (op == BLIT) return blit(d);

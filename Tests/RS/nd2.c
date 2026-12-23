@@ -1,6 +1,7 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // An independent, byte-addressed stand-in for the Windows 2000 driver.
 #include "nd2.h"
+#include "nd2_rect.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -855,6 +856,79 @@ static void rgb565(void)
     puts("NPDISP RS: 3 RGB565 modes, 65536 colours, dirty bytes and bounded page flips OK");
 }
 
+static unsigned rectangle(ND2Rect q)
+{
+    memcpy(ram + PACKET, &q, sizeof q);
+    return command(ND2_RECT);
+}
+
+static void dd_rectangles(unsigned bits)
+{
+    unsigned bytes = bits / 8;
+    unsigned w = bytes == 2 ? 640 : 1024, h = bytes == 2 ? 480 : 768;
+    put(8, w); put(12, h); put(16, bits); put(20, w*bytes);
+    put(24, bits == 16 ? ND2_RGB565 : 1);
+    assert(get(16) == bits);
+    device.dirty = device.resized = false;
+    device.written = 0;
+    enum { ROW = 96, ROWS = 16, N = ROW * ROWS };
+    uint8_t reference[N], before[N];
+    uint8_t *heap = (uint8_t *)pixels + ND2_DD_FIRST;
+    for (unsigned i = 0; i < N; ++i) before[i] = (uint8_t)(i*37 + i/13);
+    ND2Plane view = {ND2_DD_FIRST, ROW, 21, ROWS, 5, 5};
+    ND2Rect q = {ND2_RECT_VERSION, sizeof q, ND2_RECT_COPY, bits, 11, 6, 0, view, view};
+    for (unsigned y = 0; y <= 10; ++y) {
+        for (unsigned x = 0; x <= 10; ++x) {
+            memcpy(reference,before,N);
+            memcpy(heap,before,N);
+            q.target.x = x; q.target.y = y;
+            for (unsigned i = 0; i < q.height; ++i)
+                memcpy(reference + (y+i)*ROW + x*bytes, before + (5+i)*ROW + 5*bytes, 11*bytes);
+            assert(rectangle(q) == ND2_OK && !memcmp(heap, reference, N) && !device.dirty);
+        }
+    }
+    q.operation = ND2_RECT_FILL;
+    q.color = 0x1254f80f;
+    assert(rectangle(q) == ND2_OK && !device.dirty);
+    for (unsigned y = 0; y < q.height; ++y)
+        for (unsigned x = 0; x < q.width; ++x)
+            memcpy(reference + (y+10)*ROW + (x+10)*bytes, &q.color, bytes);
+    assert(!memcmp(heap, reference, N) && device.written == ND2_DD_FIRST + ROW*(ROWS-1) + 21*bytes);
+    q.source = q.target;
+    q.operation = ND2_RECT_COPY;
+    q.target = (ND2Plane){0, w*bytes, w, h, w-q.width, h-q.height};
+    device.accelerate = false;
+    assert(rectangle(q) == ND2_UNSUPPORTED);
+    device.accelerate = true;
+    blocked = 4096;
+    assert(rectangle(q) == ND2_INVALID);
+    blocked = UINT32_MAX;
+#define FAIL(field, bad) do { ND2Rect x = q; x.field = bad; assert(rectangle(x) == ND2_INVALID); } while (0)
+    FAIL(version, 2); FAIL(size, 4096); FAIL(bits, 48-bits);
+    FAIL(width, UINT32_MAX); FAIL(height, 0); FAIL(source.pitch, 4097);
+    FAIL(target.width, w-1); FAIL(target.pitch, w*bytes+4); FAIL(target.x, w-10);
+    FAIL(source.base, 4); FAIL(source.base, ND2_DD_END - N + 4); FAIL(source.base, UINT32_MAX);
+    FAIL(source.y, UINT32_MAX); FAIL(source.x, 11); FAIL(source.pitch, 1); FAIL(source.height, UINT32_MAX);
+    FAIL(source.width, 1025); FAIL(source.pitch, UINT32_MAX);
+    assert(!device.dirty && !memcmp(heap,reference,N));
+    assert(rectangle(q) == ND2_OK && device.dirty);
+    assert(!memcmp((uint8_t *)pixels + w*h*bytes - bytes, &q.color, bytes));
+    device.dirty = false;
+    q.target = q.source;
+    FAIL(target.base, ND2_DD_FIRST+4);
+    FAIL(target.pitch, ROW + 4);
+#undef FAIL
+    if (bits == 16) {
+        put(ND2_SCAN, ND2_DD_FIRST);
+        nd2_scanout(&device);
+        device.dirty = false;
+        q.operation = ND2_RECT_FILL;
+        q.color = 0x7e0;
+        assert(rectangle(q) == ND2_OK && device.dirty);
+        assert(nd2_scanout(&device)[10 * ROW / 2 + 10] == 0xff00);
+    }
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -869,6 +943,9 @@ int main(void)
     scaling();
     forward_copy();
     rgb565();
+    dd_rectangles(32);
+    dd_rectangles(16);
+    puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, fills and invalid spans OK");
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");

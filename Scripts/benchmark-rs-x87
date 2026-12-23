@@ -75,8 +75,14 @@ def previous_project(tmp, revision=PREVIOUS):
     manifest = B["prepare_project"](tree, False, rs=True)
     (tree / cpu).rename(tmp / "unused")
     subprocess.run(["/usr/bin/tar", "-xf", "-"], cwd=tree, input=archive, check=True)
+    # The current state, video and PCI hooks use the same display
+    # interfaces on both sides. Keep their board code together even for
+    # scheduler baselines that predate the Voodoo2 and NPDisp transport.
+    for name in ("display.c", "nd2.c", "nd2.h", "nd2_cursor.h", "nd2_effects.h", "nd2_rect.h", "rs_display.h",
+                 "rs_voodoo2.h", "voodoo2.c", "voodoo2"):
+        (tmp / "unused" / name).replace(tree / cpu / name)
     if revision in SCHEDULER_REVISIONS:
-        # Already has all the device interfaces. Include its scheduler
+        # Already has the remaining device interfaces. Include its scheduler
         # unchanged so the Windows replay can measure both new paths.
         return tree, manifest
     # All older FPU revisions share the build-15 board's APIC interface.
@@ -86,8 +92,7 @@ def previous_project(tmp, revision=PREVIOUS):
     archive = subprocess.check_output(["git", "archive", BEFORE_PAIR,
                                        *(cpu + "/" + name for name in board)], cwd=ROOT)
     subprocess.run(["/usr/bin/tar", "-xf", "-"], cwd=tree, input=archive, check=True)
-    for name in ("display.c", "nd2.c", "nd2.h", "nd2_cursor.h", "nd2_effects.h", "rs_display.h",
-                 "storage.c", "rs_storage.h", "rs_guest.h",
+    for name in ("storage.c", "rs_storage.h", "rs_guest.h",
                  "clip.c", "clip.h", "clip_ports.c", "npjoy.c", "npjoy.h",
                  "ntshare.c", "ntshare.h", "ntshare_abi.h"):
         (tree / cpu / name).write_bytes((tmp / "unused" / name).read_bytes())
