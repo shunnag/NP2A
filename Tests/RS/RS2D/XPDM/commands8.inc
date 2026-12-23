@@ -113,7 +113,11 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
             return FALSE;
         }
         const RS8Image *tex = &f->images[f->tex];
+#ifdef RS_XPDM_TL
+        vertex_copy8(&q->image, tex, sizeof(*tex));
+#else
         for (unsigned i = 0; i < sizeof(*tex); ++i) ((BYTE *)&q->image)[i] = ((const BYTE *)tex)[i];
+#endif
     } else q->image.levels = 0;
     q->vertices = address8(vp->v);
     q->bytes = vp->bytes;

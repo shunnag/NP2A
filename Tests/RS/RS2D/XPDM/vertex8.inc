@@ -4,7 +4,16 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static void vertex_copy8(void *dst, const void *src, unsigned bytes)
 {
-    for (unsigned i = 0; i < bytes; ++i) ((BYTE *)dst)[i] = ((const BYTE *)src)[i];
+    // Unaligned command bytes and plain state owned by this context.
+    // No FPU/SSE or CRT in the display driver. The x86 ABI clears DF.
+    BYTE *out = (BYTE *)dst;
+    const BYTE *in = (const BYTE *)src;
+#if defined(__i386__) || defined(__x86_64__)
+    ULONG_PTR words = bytes / 4;
+    __asm__ volatile("rep movsl" : "+D"(out), "+S"(in), "+c"(words) : : "memory");
+    bytes %= 4;
+#endif
+    for (unsigned i = 0; i < bytes; ++i) out[i] = in[i];
 }
 
 static void identity8(unsigned *m)

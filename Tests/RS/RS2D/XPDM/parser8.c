@@ -32,8 +32,23 @@ static BOOL send8(Frame *f, unsigned op)
     return TRUE;
 }
 
+static void copies(void)
+{
+    BYTE src[160], out[160], want[160];
+    for (unsigned i = 0; i < sizeof src; ++i) src[i] = (BYTE)(i * 73 + 11);
+    for (unsigned s = 0; s < 8; ++s) for (unsigned d = 0; d < 8; ++d)
+        for (unsigned n = 0; n <= 144; ++n) {
+            memset(out, 0x58, sizeof out);
+            memset(want, 0x58, sizeof want);
+            memcpy(want + d, src + s, n);
+            vertex_copy8(out + d, src + s, n);
+            assert(!memcmp(want, out, sizeof out));
+        }
+}
+
 int main(void)
 {
+    copies();
     (void)rs3dInterface;
     (void)xpdmInterface;
     static Frame f;
@@ -122,6 +137,8 @@ int main(void)
     f.images[8] = (RS8Image){64, 64, RS8_565, 1, {FB_SIZE + 16384}, {128}};
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_DUAL_MODEL);
     assert(q->image.format == RS8_8888 && f.second.layer.image.format == RS8_565);
+    assert(!memcmp(&q->image, &f.images[7], sizeof(RS8Image)));
+    assert(!memcmp(&f.second.layer.image, &f.images[8], sizeof(RS8Image)));
     v.type = 0x2c4;
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_DUAL);
     BYTE env[] = {25,0,4,0, 0,0,1,0,22,0,0,0, 0,0,9,0,0,0,0,63, 0,0,22,0,0,0,128,63,
