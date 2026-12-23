@@ -1123,19 +1123,14 @@ void SSE_UNPCKHPS(void)
 }
 void SSE_UNPCKLPS(void)
 {
-	float data1buf[4];
 	float data2buf[4];
 	float *data1, *data2;
-	int i;
-	
+
 	SSE_PART_GETDATA1DATA2_P(&data1, &data2, data2buf);
-	for(i=0;i<4;i++){
-		data1buf[i] = data1[i];
-	}
-	data1[0] = data1buf[0];
-	data1[1] = data2[0];
-	data1[2] = data1buf[1];
-	data1[3] = data2[1];
+	/* Consume lane 1 before replacing it, even if data2 == data1. */
+	memcpy(data1 + 3, data2 + 1, sizeof(*data1));
+	memcpy(data1 + 2, data1 + 1, sizeof(*data1));
+	memcpy(data1 + 1, data2, sizeof(*data1));
 }
 void SSE_XORPS(void)
 {

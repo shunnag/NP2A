@@ -991,20 +991,14 @@ void SSE2_SHUFPD(void)
 {
 	UINT32 imm8;
 	double data2buf[2];
-	double data1buf[2];
+	double result[2];
 	double *data1, *data2;
-	int i;
-	
+
 	SSE_PART_GETDATA1DATA2_PD(&data1, &data2, data2buf);
-
 	GET_MODRM_PCBYTE((imm8));
-
-	for(i=0;i<2;i++){
-		data1buf[i] = data1[i];
-	}
-	data1[0] = data1buf[imm8 & 0x1];
-	imm8 = (imm8 >> 1);
-	data1[1] = data2[imm8 & 0x1];
+	memcpy(result, data1 + (imm8 & 1), sizeof(*data1));
+	memcpy(result + 1, data2 + ((imm8 >> 1) & 1), sizeof(*data2));
+	memcpy(data1, result, sizeof(result));
 	TRACEOUT(("SSE2_SHUFPD"));
 }
 void SSE2_SQRTPD(void)
