@@ -41,7 +41,7 @@ static void key(unsigned k)
     run(4);
 }
 
-enum { X87, SMP, CONTEXT, INFO, DESKTOP, FIR, INTEGER, RAM, BRANCH, PIXELS };
+enum { X87, SMP, CONTEXT, INFO, DESKTOP, FIR, INTEGER, RAM, BRANCH, PIXELS, TEXT_OUT };
 static const char *data_bus;
 
 static void launch(unsigned probe)
@@ -56,7 +56,8 @@ static void launch(unsigned probe)
     static const char map[] = "@1234567890-^\\@@" "qwertyuiop@[@asdfghjkl;:]zxcvbnm,./@ ";
     static const char *paths[] = {
         "a:\\rsx87.exe", "a:\\rssmp.exe", "a:\\rsctx.exe", "a:\\rsinfo.exe", "a:\\rsdesk.exe",
-        "a:\\rspcm.exe", "a:\\rsint.exe", "a:\\rsram.exe", "a:\\rsjump.exe", "a:\\rsgdi.exe"
+        "a:\\rspcm.exe", "a:\\rsint.exe", "a:\\rsram.exe", "a:\\rsjump.exe", "a:\\rsgdi.exe",
+        "a:\\rstext.exe"
     };
     const char *tool = data_bus && probe == DESKTOP ? "a:\\rsdata.bat" : paths[probe];
     for (const char *p = tool; *p; ++p) {
@@ -190,6 +191,14 @@ int main(int argc, char **argv)
         for (unsigned n = 0; n < 8000 && !rs_test_win32_done(); ++n) run(1);
         if (rs_test_win32_report(expected, PIXELS)) return 1;
         run(550);
+    }
+    if (getenv("NP2A_TEST_TEXT")) {
+        for (unsigned pass = 0; pass < repeat; ++pass) {
+            launch(TEXT_OUT);
+            for (unsigned n = 0; n < 8000 && !rs_test_win32_done(); ++n) run(1);
+            if (rs_test_win32_report(expected, TEXT_OUT)) return 1;
+            run(550);
+        }
     }
     api->terminate();
     return 0;

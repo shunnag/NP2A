@@ -4,6 +4,7 @@ Only use a shut-down test HDI which boots directly to an unlocked Explorer deskt
 The driver opens Run with Ctrl+Esc, R and runs RSSMP, RSX87 and RSCTX from the test floppy.
 With --desktop it also plays test tones, draws and verifies a 2 MiB temporary file on the copy.
 With --desktop --pixels it runs a final, untimed full-window GDI comparison.
+With --desktop --text it compares six DIBs, then times 512 lines of text.
 With --pcm it checks the same 16 FIR blocks on any supported processor count.
 With --loops it measures one fixed integer, RAM and branch workload per pass.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -237,6 +238,8 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
             env["NP2A_RS_SMP"] = "batch"
         if args.software_blit:
             env["NP2A_RS_NPDISP_BLIT"] = "0"
+        if args.software_text:
+            env["NP2A_RS_NPDISP_TEXT"] = "0"
         if args.no_idle:
             env["NP2A_RS_IDLE"] = "0"
         if args.pcm and not lab_window:
@@ -245,6 +248,8 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
             env["NP2A_TEST_LOOPS"] = "1"
         if args.pixels and not lab_window:
             env["NP2A_TEST_PIXELS"] = "1"
+        if args.text and not lab_window:
+            env["NP2A_TEST_TEXT"] = "1"
         return subprocess.run([binary, vm, fd, str(args.cpus), str(boot), str(repeat), str(expected),
                                str(int(board)), str(idle), str(16 if lab_window else args.multiplier),
                                str(int(args.desktop and not lab_window))], cwd=vm, env=env, capture_output=True,
@@ -267,7 +272,7 @@ def check_halt_probe(tmp, binaries, args):
     print("CPU Lab: one HLT per CPU, no repeat while parked", flush=True)
 
 
-def desktop_times(output, repeats, display, audio, *, pixels=False):
+def desktop_times(output, repeats, display, audio, *, pixels=False, text=False):
     info = re.findall(r"^RSINFO OK processors=\d+ active=[0-9a-f]+ display=(\d+)x(\d+)x(\d+) "
                       r"pcm=(\d+) midi=(\d+) peak=(\d+)$", output, re.M)
     if len(info) != 1:
@@ -282,6 +287,15 @@ def desktop_times(output, repeats, display, audio, *, pixels=False):
         if bpp not in (16, 24, 32) or records != [f"RSGDI OK depth={bpp} stages=9 pixels=305019"]:
             raise SystemExit("Missing or inconsistent Windows GDI pixel comparison")
     times = {}
+    if text:
+        records = [line for line in output.splitlines() if line.startswith("RSTEXT ")]
+        pattern = (rf"^RSTEXT OK lines=512 depth={bpp} pixels=203346 checksum=([0-9a-f]{{8}}) "
+                   r"clocks32=[1-9]\d*" + HOST_TIMES)
+        results = re.findall(pattern, output, re.M)
+        if (bpp not in (16, 24, 32) or len(records) != repeats or len(results) != repeats or
+                len({row[0] for row in results}) != 1):
+            raise SystemExit("Missing or inconsistent Windows text comparison")
+        times["RSTEXT"] = [(int(wall), int(cpu)) for _, wall, cpu in results]
     for name, units in DESKTOP.items():
         pattern = rf"^{name} OK units={units} clocks32=[1-9]\d*" + HOST_TIMES
         times[name] = [(int(wall), int(cpu)) for wall, cpu in re.findall(pattern, output, re.M)]
@@ -320,7 +334,8 @@ def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
     if (args.serial or args.portable) and re.search(r" ap_batched=[1-9]", result.stdout):
         raise SystemExit("Unexpected AP batch in serial execution")
     if args.desktop:
-        times.update(desktop_times(result.stdout, args.repeat, args.display, args.audio, pixels=args.pixels))
+        times.update(desktop_times(result.stdout, args.repeat, args.display, args.audio,
+                                   pixels=args.pixels, text=args.text))
     if args.boot_frames > args.idle_frames:
         pattern = rf"^Startup frames={args.boot_frames - args.idle_frames}" + HOST_TIMES
         times["Startup"] = [(int(wall), int(cpu)) for wall, cpu in re.findall(pattern, result.stdout, re.M)]
@@ -334,7 +349,8 @@ def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
     halts = halt_records(result.stdout, args.repeat, args.idle_frames, args.cpus, pcm=args.pcm, loops=args.loops)
     if replay is not None:
         extra = [line.split(" host_ns=")[0] for line in result.stdout.splitlines()
-                 if line.startswith(("RSINFO OK ", "GDI OK ", "Write OK ", "Read OK ", "Data OK ", "RSGDI OK "))]
+                 if line.startswith(("RSINFO OK ", "GDI OK ", "Write OK ", "Read OK ", "Data OK ",
+                                     "RSGDI OK ", "RSTEXT OK "))]
         check_replay(result.stdout, args.repeat, replay, same_cpu, halts=[*halts, *extra],
                      pcm=args.pcm, loops=args.loops)
     return int(reported[0]), times
@@ -368,6 +384,7 @@ def main():
     p.add_argument("--loops", action="store_true", help="time 512 x 65536 laps per integer, RAM and branch probe")
     p.add_argument("--desktop", action="store_true", help="run display, audio and storage probes after the CPU probes")
     p.add_argument("--pixels", action="store_true", help="compare 305019 pixels once after --desktop (16/24/32 bpp)")
+    p.add_argument("--text", action="store_true", help="compare 203346 pixels and time Japanese text after --desktop")
     p.add_argument("--data-hdi", type=Path, help="copy a second, formatted PC-98 HDI for --desktop")
     p.add_argument("--data-bus", choices=("ide", "npstor"), help="attach the data copy to IDE2 or SCSI0")
     p.add_argument("--data-drive", type=str.upper, help="Windows volume letter of the data copy, e.g. E:")
@@ -375,6 +392,7 @@ def main():
                    help="use the display board matching the installed driver")
     p.add_argument("--audio", choices=("86", "wss"), help="select an installed sound board and require audio in --desktop")
     p.add_argument("--software-blit", action="store_true", help="disable NPDISP blits for comparison")
+    p.add_argument("--software-text", action="store_true", help="leave text to Windows while retaining NPDISP blits")
     p.add_argument("--no-idle", action="store_true", help="do not coalesce proven idle loops")
     p.add_argument("--boot-frames", type=int, default=45000)
     p.add_argument("--idle-frames", type=int, default=0, metavar="N",
@@ -398,6 +416,10 @@ def main():
         p.error("choose a multiplier between 1 and 64")
     if args.software_blit and args.display != "npdisp":
         p.error("--software-blit requires --display npdisp")
+    if args.software_text and args.display != "npdisp":
+        p.error("--software-text requires --display npdisp")
+    if args.text and not args.desktop:
+        p.error("--text requires --desktop")
     if args.batch and args.portable:
         p.error("--batch needs the Arm64 JIT")
     if args.pixels and not args.desktop:
@@ -443,6 +465,8 @@ def main():
             tests.extend(LOOPS)
         if args.desktop:
             tests.extend(DESKTOP)
+        if args.text:
+            tests.append("RSTEXT")
         if args.idle_frames:
             tests.append("Idle")
         samples = {name: {old: [] for old in order} for name in tests}
