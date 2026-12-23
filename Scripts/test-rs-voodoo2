@@ -26,11 +26,8 @@ machine = PCI["machine"]
 replace = PCI["replace"]
 
 
-def attach_boards(project, edit, *, textures=False):
-    core = project / "Sources/NP2Core"
-    # The app already contains the PCI, MMIO, video and save-state paths.
-    # Instrument only the throw-away core. Never provide a second decoder.
-    option = "#define V2_TEXTURE_SCENE 1\n" if textures else ""
+def observe_bus(edit, observer):
+    """Check real PCI accesses and GPU completion in a throw-away project."""
     def instrument(s):
         change = "if (!func && dev >= SLOT_A && dev - SLOT_A < rs_v2_count) v2_decode();"
         s = replace(s, change, change.removesuffix("v2_decode();") + "{ ++v2_changes[dev - SLOT_A]; v2_decode(); }")
@@ -43,12 +40,20 @@ def attach_boards(project, edit, *, textures=False):
             if (v2_chip->pending) ++v2_swaps;
             v2_vblank(v2_chip, v2_chip + 1);
         }""")
-        return "static unsigned v2_changes[2], v2_swaps;\n" + s + "\n" + option + (LAB / "bus.inc").read_text()
+        return "static unsigned v2_changes[2], v2_swaps;\n" + s + "\n" + (LAB / "verify-metal.inc").read_text() + "\n" + observer
     edit("rs/voodoo2.c", instrument)
     edit("rs/voodoo2/state.h", lambda s: s.replace("v2_finish();", "v2_checked_finish();"))
     edit("rs/voodoo2/bump.h", lambda s: replace(s,
          "!rs_v2_metal_finish(cards, w->count, &result)",
          "!rs_v2_metal_finish(cards, w->count, &result) || v2_force_retry"))
+
+
+def attach_boards(project, edit, *, textures=False):
+    core = project / "Sources/NP2Core"
+    # The app already contains the PCI, MMIO, video and save-state paths.
+    # Instrument only the throw-away core. Never provide a second decoder.
+    option = "#define V2_TEXTURE_SCENE 1\n" if textures else ""
+    observe_bus(edit, option + (LAB / "bus.inc").read_text())
     leaf = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
     edit("rs/extended.c", lambda s: replace(s, leaf, leaf + """
     if (leaf == 0x52535632u && CPU_EBX == 0x3257464du &&
