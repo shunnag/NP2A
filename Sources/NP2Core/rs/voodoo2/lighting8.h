@@ -252,7 +252,7 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
         }
         arg += 12;
     }
-    unsigned diffuse = 0xffffffffu, secondary = 0xff000000u;
+    unsigned diffuse = 0xffffffffu, secondary = 0xffffffffu;
     if (q->fvf & 64) {
         memcpy(&diffuse, arg, 4);
         arg += 4;
@@ -368,6 +368,9 @@ static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t
     RS8Context ctx = {0};
     unsigned size;
     if (!rs8_camera(&ctx, t, q, next) || !rs8_input(d, q, q->stride, &size)) return NULL;
+    // Lit vertices generate their own secondary color even when
+    // there was none in the input stream.
+    if (!ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
     uint8_t *ix = size ? malloc(size) : NULL;
     if (size && (!ix || !rs8_read(d, ix, q->indices, size))) {
         free(ix);

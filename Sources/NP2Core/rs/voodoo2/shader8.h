@@ -110,8 +110,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return a + (fetchMip(ram, im, state, uv, i + 1, linear) - a) * (lod - float(i));
     }
 
-    inline float4 arg(uint k, float4 diffuse, float4 a, float4 b, float4 f) {
-        float4 s = (k & 15) == 2 ? b : (k & 15) == 3 ? f : (k & 15) == 1 ? a : diffuse;
+    inline float4 arg(uint k, float4 diffuse, float4 a, float4 b, float4 f, float4 second) {
+        float4 s = (k & 15) == 2 ? b : (k & 15) == 3 ? f : (k & 15) == 4 ? second : (k & 15) == 1 ? a : diffuse;
         if (k & 32) s = s.wwww;
         return k & 16 ? 1.0f - s : s;
     }
@@ -133,9 +133,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         default: return a;
         }
     }
-    inline float4 combine(device const Stage &t, float4 f, float4 diffuse, float4 a, float4 b) {
-        float4 c = operation(t.color, arg(t.color1, diffuse, a, b, f), arg(t.color2, diffuse, a, b, f));
-        c.w = t.alpha <= 1 ? a.w : operation(t.alpha, arg(t.alpha1, diffuse, a, b, f), arg(t.alpha2, diffuse, a, b, f)).w;
+    inline float4 combine(device const Stage &t, float4 f, float4 diffuse, float4 a, float4 b, float4 second) {
+        float4 c = operation(t.color, arg(t.color1, diffuse, a, b, f, second), arg(t.color2, diffuse, a, b, f, second));
+        c.w = t.alpha <= 1 ? a.w : operation(t.alpha, arg(t.alpha1, diffuse, a, b, f, second), arg(t.alpha2, diffuse, a, b, f, second)).w;
         return saturate(c);
     }
     inline float4 weight(uint op, float4 a, float4 b) {
@@ -204,6 +204,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             }
             uint j = s.shade == 1 ? 0 : 1, k = j * 2;
             float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
+            float4 second = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
             if (m.image.levels && s.t.color != 1) {
                 float4 u0 = float4(v[0].u, v[0].v, v[0].u1, v[0].v1);
                 float4 u1 = float4(v[1].u, v[1].v, v[1].u1, v[1].v1);
@@ -227,11 +228,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                     uv.z += t.x * m.bump[0] + t.y * m.bump[2];
                     uv.w += t.x * m.bump[1] + t.y * m.bump[3];
                     if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
-                } else src = combine(s.t, factor, diffuse, src, t);
+                } else src = combine(s.t, factor, diffuse, src, t, second);
                 if (m.second.levels) {
                     float4 other = filtered(ram, m.second, m.t1, uv.zw, f.lod1);
                     other.rgb *= light;
-                    src = combine(m.t1, factor, diffuse, src, other);
+                    src = combine(m.t1, factor, diffuse, src, other, second);
                 }
             }
             if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {
@@ -240,11 +241,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             }
             if (s.z && s.writeZ) depth = z;
             if (s.specular || s.fog) {
-                float4 t = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
-                if (s.specular) src.rgb = saturate(src.rgb + t.rgb);
+                if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
                 if (s.fog) {
                     float3 fog = rgba(s.fogColor).rgb;
-                    src.rgb = fog + (src.rgb - fog) * t.w;
+                    src.rgb = fog + (src.rgb - fog) * second.w;
                 }
             }
             if (s.blend) {

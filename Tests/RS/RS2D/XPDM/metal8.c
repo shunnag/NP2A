@@ -148,6 +148,7 @@ static void exercise(unsigned cards, bool fill)
             static const unsigned ops[] = {9, 10, 11, RS8_DOT3};
             q.style.stage.color = ops[j % 4];
             q.style.stage.alpha = ops[(j + 1) % 4];
+            if (j >= 28) q.style.stage.color2 = q.style.stage.alpha2 = 4;
         }
         assert(rs8_style_ok(&q));
         uint64_t start = now();
@@ -268,7 +269,7 @@ static void geometry(unsigned cards, bool dual, bool replay, bool blocks)
             if (j & 1) ram[ref.next.image.offset[RS8_LODS - 1] + 1] ^= 63;
             ref.next.stage = (RS8Stage){
                 .color = 2 + j % 7, .color1 = j & 1 ? 0x12 : 2, .color2 = j % 3 ? 1 : 0,
-                .alpha = 2 + j % 7, .alpha1 = j & 2 ? 2 : 1, .alpha2 = 0x31,
+                .alpha = 2 + j % 7, .alpha1 = j & 2 ? 2 : 1, .alpha2 = j & 4 ? 0x34 : 0x31,
                 .u = 3, .v = 1, .mag = 1, .min = 1 + (j & 1), .mip = j % 4
             };
             if (j >= 16) {

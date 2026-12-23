@@ -78,12 +78,15 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
     // Distinguish CURRENT vs DIFFUSE, UV sets 0 vs 1, and apply a
     // per-stage matrix to just the second set of model-space vertices.
     RS8Dual original = packet;
-    static const unsigned expected[] = {0xf800, 0x001f, 0x07e0, 0xf800};
-    for (unsigned pass = 0; pass < 4; ++pass) {
+    static const unsigned expected[] = {0xf800, 0x001f, 0x07e0, 0xf800, 0x001f, 0xf81f};
+    for (unsigned pass = 0; pass < sizeof expected / sizeof *expected; ++pass) {
+        packet = original;
         s->stage.color2 = pass == 1 ? 0 : 1;
         s->stage.coord = pass == 2 ? 0 : 1;
         if (pass == 3) {
             q->op = RS8_DUAL_MODEL;
+            // The missing secondary color cannot brighten this unlit model.
+            q->style.specular = 1;
             q->fvf = 0x202;
             q->stride = 28;
             q->bytes = 112;
@@ -97,6 +100,26 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
             packet.second.texture[8] = 0x3f400000;
             float model[4][7] = {{-2,2,.5f}, {2,2,.5f}, {2,-2,.5f}, {-2,-2,.5f}};
             memcpy(m->pages[0] + 1, model, sizeof model);
+        } else if (pass == 4) {
+            // Blue SPECULAR in stage 1, without additive highlights.
+            s->stage.color2 = 4;
+            RS8Vertex painted[4];
+            memcpy(painted, v, sizeof painted);
+            for (unsigned j = 0; j < 4; ++j) painted[j].secondary = 0xff0000ff;
+            memcpy(m->pages[0] + 1, painted, sizeof painted);
+        } else if (pass == 5) {
+            // Absent XYZRHW secondary input multiplies by white, but
+            // must not add white after combining the two textures.
+            s->stage.color2 = 4;
+            q->style.specular = 1;
+            q->fvf = 0x244;
+            q->stride = 36;
+            q->bytes = 4 * q->stride;
+            for (unsigned j = 0; j < 4; ++j) {
+                BYTE *p = m->pages[0] + 1 + j * q->stride;
+                memcpy(p, &v[j], 20);
+                memcpy(p + 20, &v[j].u, 16);
+            }
         }
         for (unsigned i = 0; i < cards; ++i) {
             V2Surface view;
@@ -242,16 +265,30 @@ static void combiner_test(void)
     RS8Stage t = {.color = RS8_DOT3, .color1 = 2, .color2 = 1,
                   .alpha = 2, .alpha1 = 2};
     RS8Color a = {1, .5f, .5f, 1}, b = {.625f, 0, 0, .75f};
-    assert(rs8_pack(rs8_combine(&t, a, a, a, b)) == 0xbf404040);
+    assert(rs8_pack(rs8_combine(&t, a, a, a, b, a)) == 0xbf404040);
     b.x = .25f;
-    assert(rs8_pack(rs8_combine(&t, a, a, a, b)) == 0xbf000000);
+    assert(rs8_pack(rs8_combine(&t, a, a, a, b, a)) == 0xbf000000);
     t.alpha = RS8_DOT3;
     t.alpha2 = 0;
     t.alpha1 = 2;
     b = (RS8Color){1, .5f, .5f, 0};
-    assert(rs8_pack(rs8_combine(&t, a, a, a, b)) == 0xffffffff);
+    assert(rs8_pack(rs8_combine(&t, a, a, a, b, a)) == 0xffffffff);
     t.color1 |= 16;
-    assert(rs8_pack(rs8_combine(&t, a, a, a, b)) == 0xff000000);
+    assert(rs8_pack(rs8_combine(&t, a, a, a, b, a)) == 0xff000000);
+    // Specular is a separate input for both paths, also when the
+    // additive specular render state is disabled.
+    t.color1 = 2;
+    t.color2 = 4;
+    t.alpha = 2;
+    t.alpha1 = 4;
+    RS8Color second = {.625f, 0, 0, .25f};
+    assert(rs8_pack(rs8_combine(&t, a, a, a, b, second)) == 0x40404040);
+    t.color = 2;
+    t.color1 = 0x34;
+    assert(rs8_pack(rs8_combine(&t, a, a, a, b, second)) == 0x40bfbfbf);
+    for (unsigned i = 0; i < 256; ++i)
+        assert(rs8_argument(i) == (i < 64 && i % 16 <= 4));
+    assert(!rs8_argument(0x80000004));
     a = (RS8Color).625f;
     b = (RS8Color).25f;
     assert(rs8_pack(rs8_op(9, a, b)) == 0xbfbfbfbf);

@@ -67,6 +67,13 @@ static bool rs8_blend_op(unsigned op)
     return (op >= 1 && op <= 6) || op == 9 || op == 10;
 }
 
+static bool rs8_argument(unsigned a)
+{
+    // DIFFUSE through SPECULAR plus COMPLEMENT and ALPHAREPLICATE.
+    // TEMP (5) needs a separate register, it is not CURRENT.
+    return !(a & ~0x3fu) && (a & 15) <= 4;
+}
+
 static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
 {
     return rs8_image_valid(image, XPDM_HEAP, XPDM_BYTES) &&
@@ -74,7 +81,8 @@ static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
            t->color >= 1 && (t->color <= 11 || t->color == RS8_DOT3 || rs8_bump(t->color)) &&
            (t->alpha <= 11 || t->alpha == RS8_DOT3) && (t->u == 1 || t->u == 3) &&
            (t->v == 1 || t->v == 3) && t->mag >= 1 && t->mag <= 2 && t->min >= 1 && t->min <= 2 &&
-           t->mip <= 3 && !((t->color1 | t->color2 | t->alpha1 | t->alpha2) & ~0x33u);
+           t->mip <= 3 && rs8_argument(t->color1) && rs8_argument(t->color2) &&
+           rs8_argument(t->alpha1) && rs8_argument(t->alpha2);
 }
 
 static bool rs8_style_ok(const RS8Packet *q)
@@ -135,7 +143,7 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
         fabsf(v->x) > 8192.f || fabsf(v->y) > 8192.f || fabsf(v->z) > 65536.f) return false;
     src += 16;
     v->diffuse = 0xffffffffu;
-    v->secondary = 0xff000000u;
+    v->secondary = 0xffffffffu;
     if (q->fvf & 64) {
         memcpy(&v->diffuse, src, 4);
         src += 4;
@@ -224,6 +232,9 @@ static bool rs8_input(const ND2 *d, const RS8Packet *q, unsigned stride, unsigne
 static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next)
 {
     unsigned coords = (q->fvf >> 8) & 15;
+    // An absent SPECULAR is white as a texture argument. It must
+    // not add a white highlight after the texture cascade.
+    if (!(q->fvf & 128)) q->style.specular = 0;
     unsigned stride = 16 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4 + coords * 8;
     unsigned size;
     if ((q->fvf & ~0xfc0u) != 4 || coords > 8 || (q->image.levels && q->style.stage.coord >= coords) ||
@@ -360,6 +371,7 @@ static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
                 continue;
             }
             RS8Color src = w0 * color[0] + w1 * color[1] + w2 * color[2];
+            RS8Color second = w0 * extra[0] + w1 * extra[1] + w2 * extra[2];
             if (q->image.levels && s->stage.color != 1) {
                 RS8Color location = w0 * uv[0] + w1 * uv[1] + w2 * uv[2];
                 if (!affine) location /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
@@ -373,11 +385,11 @@ static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
                     location.w += t.x * m[1] + t.y * m[3];
                     if (s->stage.color == RS8_BUMP_LUMINANCE)
                         light = fminf(1.f, fmaxf(0.f, t.z * m[4] + m[5]));
-                } else src = rs8_combine(&s->stage, factor, diffuse, src, t);
+                } else src = rs8_combine(&s->stage, factor, diffuse, src, t, second);
                 if (next->image.levels) {
                     RS8Color other = rs8_filter(r->ram, &next->image, &next->stage, location.zw, lod1);
                     other.xyz *= light;
-                    src = rs8_combine(&next->stage, factor, diffuse, src, other);
+                    src = rs8_combine(&next->stage, factor, diffuse, src, other, second);
                 }
             }
             if (s->test && !rs8_compare(s->compare, (unsigned)(src.w * 255.f + .5f), s->reference)) {
@@ -386,7 +398,6 @@ static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
             }
             if (s->z && s->write_z) aux[x] = (uint16_t)z;
             if (s->specular || s->fog) {
-                RS8Color second = w0 * extra[0] + w1 * extra[1] + w2 * extra[2];
                 float a = src.w;
                 if (s->specular) src = rs8_normalize(src + second);
                 if (s->fog) src = fog + (src - fog) * second.w;

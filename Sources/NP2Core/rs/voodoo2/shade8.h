@@ -135,10 +135,11 @@ static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const R
     return a + (rs8_sample(ram, m, s, uv, l + 1, linear) - a) * (lod - l);
 }
 
-static inline RS8Color rs8_arg(unsigned arg, RS8Color diffuse, RS8Color current, RS8Color texel, RS8Color factor)
+static inline RS8Color rs8_arg(unsigned arg, RS8Color diffuse, RS8Color current, RS8Color texel,
+                               RS8Color factor, RS8Color second)
 {
     RS8Color src = (arg & 15) == 2 ? texel : (arg & 15) == 3 ? factor :
-                   (arg & 15) == 1 ? current : diffuse;
+                   (arg & 15) == 4 ? second : (arg & 15) == 1 ? current : diffuse;
     if (arg & 32) src = src.wwww;
     return arg & 16 ? 1.f - src : src;
 }
@@ -168,11 +169,11 @@ static inline RS8Color rs8_op(unsigned op, RS8Color a, RS8Color b)
 }
 
 static inline RS8Color rs8_combine(const RS8Stage *t, RS8Color f, RS8Color diffuse,
-                                   RS8Color a, RS8Color b)
+                                   RS8Color a, RS8Color b, RS8Color second)
 {
-    RS8Color c = rs8_op(t->color, rs8_arg(t->color1, diffuse, a, b, f), rs8_arg(t->color2, diffuse, a, b, f));
+    RS8Color c = rs8_op(t->color, rs8_arg(t->color1, diffuse, a, b, f, second), rs8_arg(t->color2, diffuse, a, b, f, second));
     c.w = t->alpha <= 1 ? a.w :
-          rs8_op(t->alpha, rs8_arg(t->alpha1, diffuse, a, b, f), rs8_arg(t->alpha2, diffuse, a, b, f)).w;
+          rs8_op(t->alpha, rs8_arg(t->alpha1, diffuse, a, b, f, second), rs8_arg(t->alpha2, diffuse, a, b, f, second)).w;
     return rs8_normalize(c);
 }
 

@@ -24,6 +24,12 @@ PC-9821のNPDISPとVoodoo2を組み合わせ、Windows 2000の表示ドライバ
 3. [描画側](../../Sources/NP2Core/rs/voodoo2/draw8.h)はテクスチャごとに座標、境界の扱い、フィルター、解像度を選択する。`DIFFUSE` は元の頂点色、2段目の `CURRENT` は1段目の結果である。両者を取り違えると単独の描画試験は通っても、光と模様が重なる画素で誤る。
 4. バンプマッピングではV8U8、L6V5U5、X8L8V8U8の符号付き変位を**補間前**に展開する。2行2列の行列で変位を変換し、次のテクスチャをずらす。輝度つきの場合だけ係数とオフセットを反映する。バンプ段では元の色を次の段へ渡す。[Microsoftの計算式](https://learn.microsoft.com/en-us/windows/win32/direct3d9/bump-mapping-formulas)と[合成演算の定義](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dtextureop)も参照。これらは後の版の固定機能の資料であり、Windows 2000での列挙と実行は別に検査した。
 
+### 頂点の反射色とテクスチャの入力
+
+3DMark2001 SEのDOT3では、通常の頂点色と別に渡される反射色が必要になる。1段目の色とアルファで引数に `TEXTURE` と `SPECULAR` を使い、最後にハイライトを加える状態はオフだった。以前は入力番号4を拒否して、描画開始後に黒い画面が続いても数値が出ていた。
+
+[引数の定義](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dta)に合わせ、補間済みの反射色を独立して選択する。照明で生成せず頂点にも反射色がない場合は、引数には白を返し、画像全体に白を足さない。補色、アルファの複製、定数色とも組み合わせて検査した。`TEMP` は扱えないので引き続き明示的に拒否する。固定機能の確認ではスコアのほかに、描画中の画像、命令の完了と拒否の件数も確認する。
+
 ### 圧縮テクスチャ
 
 TL 0.5.5 は [DXT1〜5](https://learn.microsoft.com/en-us/windows/win32/direct3d9/compressed-texture-formats) をテクスチャ用に列挙する。仮想カードに加えた拡張である。旧版のホストでは誤ってこの形式を使わないよう、[ドライバ](../../Tests/RS/RS2D/XPDM/transport8.inc)が専用の能力確認を行う。
