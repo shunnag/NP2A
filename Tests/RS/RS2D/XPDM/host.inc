@@ -3,7 +3,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 extern void xpdm_inventory(unsigned cards);
 extern unsigned xpdm_pixels(unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned,
-                            uint32_t *);
+                            unsigned, uint32_t *);
 extern void xpdm_window(unsigned, const uint32_t *);
 extern void xpdm_result(unsigned);
 static unsigned cards, requested, observed, finished, screenshot, origin, hash, previous;
@@ -12,7 +12,7 @@ static unsigned width, height, pitch, count, mapped, unmapped, available, transf
 static uint32_t scene[480][640], reference_scene[480][640];
 static unsigned depth, zPitch, zcopies, indexed, imageAddress, uploads, presents, rectangles;
 static FILE *images;
-static unsigned zPhase, zCases, zStep;
+static unsigned zPhase, zCases, zStep, opens, closes, sessionFrames;
 
 // Preserve the first pass privately. The second pass uses a different
 // API and draw order. Check each pixel, independent of the guest hash.
@@ -60,6 +60,16 @@ void xpdm_kernel(unsigned id, unsigned value)
         return;
     }
     switch (id) {
+    case 17:
+        CHECK(cards && value == cards && opens == closes);
+        ++opens;
+        sessionFrames = 0;
+        break;
+    case 18:
+        CHECK(cards && value == cards && opens == closes + 1);
+        CHECK(sessionFrames == (opens == 1 ? 1 : requested));
+        ++closes;
+        break;
     case 1:
         CHECK(value == cards);
         ++available;
@@ -119,7 +129,10 @@ void xpdm_kernel(unsigned id, unsigned value)
         break;
     case 9:
         CHECK(count == (observed ? 486u : 1u));
-        hash = xpdm_pixels(value, width, height, pitch, count, depth, zPitch, imageAddress, scene[0]);
+        CHECK(opens == closes + 1);
+        ++sessionFrames;
+        hash = xpdm_pixels(value, width, height, pitch, count, depth, zPitch, imageAddress, sessionFrames,
+                           scene[0]);
         imageAddress = 0;
         if (observed) compare_scene();
         ++observed;
@@ -266,6 +279,9 @@ static void xpdm_summary(void)
     CHECK(mapped == unmapped && (cards ? mapped >= 3 : !mapped));
     CHECK(!zPhase && zCases == (cards ? 10u : 0u));
     if (zCases) puts("D3D7: all 8 Z comparisons, 3 clear depths and equal-depth draw order OK");
+    CHECK(opens == closes && opens == (cards ? 3u : 0u));
+    if (opens)
+        printf("D3D7: %u draws across %u WDM sessions, all handles released\n", observed + zCases, opens);
     xpdm_result(checked + zCases);
     unsigned plain = end_at[0] - begin_at[0], reverse = end_at[1] - begin_at[1];
     CHECK(!images && indexed == checked / 2 && zcopies == indexed);

@@ -81,6 +81,12 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
                 *dst++ = (USHORT)v;
                 if (x + 1 < w) *dst++ = (USHORT)(v >> 16);
             }
+        if (code == READ_DEPTH) {
+            // The same context can draw another frame after a PCI read.
+            b->cursor = 0;
+            reg_packet(b, LFB_MODE, 64);
+            if (!NT_SUCCESS(apply_registers(b)) || get(b, LFB_MODE) != 64) return STATUS_IO_DEVICE_ERROR;
+        }
         irp->IoStatus.Information = out;
         return STATUS_SUCCESS;
     }

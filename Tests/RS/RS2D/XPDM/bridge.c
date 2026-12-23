@@ -15,11 +15,6 @@ ULONG process_id(HANDLE h)
     return NT_SUCCESS(s) ? (ULONG)b.UniqueProcessId : 0;
 }
 
-typedef struct {
-    HANDLE handle[2];
-    ULONG count;
-} Pair;
-
 static NTSTATUS call(HANDLE card, ULONG code, const void *in, ULONG n, void *out, ULONG m)
 {
     IO_STATUS_BLOCK ios = {0};
@@ -37,6 +32,17 @@ static void stop_cards(Pair *p)
             p->handle[i] = NULL;
         }
     p->count = 0;
+    p->mode = (RS3DMode){0, 0};
+}
+
+// HwVidStartIO owns the pair. Close the slave before the master, as
+// for a one-off query, and never retain process handles or guest pointers.
+void finish_cards(Pair *p)
+{
+    if (!p->count) return;
+    ULONG n = p->count;
+    stop_cards(p);
+    xpdm_report(XP_END, n);
 }
 static int start_cards(Pair *p)
 {
@@ -82,9 +88,20 @@ static int start_cards(Pair *p)
     }
     return 1;
 }
-ULONG check_cards(void)
+ULONG check_cards(const Pair *open)
 {
-    if (!test_machine()) return 0;
+    if (!test_machine() || KeGetCurrentIrql() != PASSIVE_LEVEL) return 0;
+    // The WDM file objects are exclusive. Recheck their live status
+    // through the current handles instead of opening a second pair.
+    if (open->count) {
+        for (ULONG i = 0; i < open->count; ++i) {
+            RS3DInfo info;
+            if (!NT_SUCCESS(call(open->handle[i], RS3D_INFO, NULL, 0, &info, sizeof info)) ||
+                info.role != i || info.count != open->count)
+                return 0;
+        }
+        return open->count;
+    }
     Pair pair = {0};
     if (!start_cards(&pair)) return 0;
     ULONG n = pair.count;
@@ -135,7 +152,7 @@ static int copy_buffer(const Pair *pair, ULONG *control, UCHAR *pixels, const Re
     return result == 1 || (result == 3 && read_rows(pair->handle[0], &packet, pixels));
 }
 
-ULONG show_frame(const Render *q, ULONG size, UCHAR *pixels, ULONG *control)
+ULONG show_frame(Pair *pair, const Render *q, ULONG size, UCHAR *pixels, ULONG *control)
 {
     if (!test_machine() || !pixels || !control || !q || size < RENDER_HEADER + WINDOW_BYTES(0) ||
         !valid_depth(&q->draw) || size != render_bytes(q) || (q->image && !image_valid(q, q->image)) ||
@@ -150,28 +167,29 @@ ULONG show_frame(const Render *q, ULONG size, UCHAR *pixels, ULONG *control)
             (q->depth && !xpdm_hidden(XPDM_Z, q->depth, q->zPitch, w, h, sw, sh, scan)))
             return 0;
     }
-    Pair pair = {0};
-    if (!start_cards(&pair)) return 0;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return 0;
     RS3DMode m = {640, 480};
     if (w > 640 || h > 480) m = (RS3DMode){800, 600};
     if (w > 800 || h > 600) m = (RS3DMode){1024, 768};
-    ULONG ok = 0;
-    for (ULONG i = 0; i < pair.count; i++) {
-        if (!NT_SUCCESS(call(pair.handle[i], RS3D_MODE, &m, sizeof m, NULL, 0))) goto out;
+    if (pair->mode.width != m.width || pair->mode.height != m.height) finish_cards(pair);
+    if (!pair->count) {
+        if (!start_cards(pair)) return 0;
+        xpdm_report(XP_BEGIN, pair->count);
+        for (ULONG i = 0; i < pair->count; ++i)
+            if (!NT_SUCCESS(call(pair->handle[i], RS3D_MODE, &m, sizeof m, NULL, 0))) return 0;
+        pair->mode = m;
     }
     if (q->image) {
-        if (!NT_SUCCESS(call(pair.handle[0], RS3D_TEXTURE, pixels + q->image, sizeof(RS3DTexture), NULL, 0)))
-            goto out;
+        if (!NT_SUCCESS(call(pair->handle[0], RS3D_TEXTURE, pixels + q->image, sizeof(RS3DTexture), NULL, 0)))
+            return 0;
         xpdm_report(XP_TEXTURE, q->image);
     }
     if (!NT_SUCCESS(
-            call(pair.handle[0], q->image ? DRAW_TEX : DRAW_BACK, &q->draw, size - RENDER_HEADER, NULL, 0)))
-        goto out;
+            call(pair->handle[0], q->image ? DRAW_TEX : DRAW_BACK, &q->draw, size - RENDER_HEADER, NULL, 0)))
+        return 0;
     xpdm_report(XP_SUBMIT, q->draw.scene.triangles);
-    ok = copy_buffer(&pair, control, pixels, q, FALSE) &&
-         (!q->depth || copy_buffer(&pair, control, pixels, q, TRUE));
+    ULONG ok = copy_buffer(pair, control, pixels, q, FALSE) &&
+               (!q->depth || copy_buffer(pair, control, pixels, q, TRUE));
     if (ok) xpdm_report(XP_VISIBLE, q->base);
-out:
-    stop_cards(&pair);
     return ok;
 }

@@ -8,6 +8,7 @@
 enum { VRAM = XPDM_BYTES };
 _Static_assert(FB_SIZE == 3145728 && XRES == 1024 && YRES == 768, "fixed NT5 primary reservation");
 #define TEST_QUERY CTL_CODE(FILE_DEVICE_VIDEO, 0x950, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define TEST_END CTL_CODE(FILE_DEVICE_VIDEO, 0x952, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 #define TEST_SCENE CTL_CODE(FILE_DEVICE_VIDEO, 0x951, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 #define DRAW_BACK RS3D_REQUEST(0x870)
 #define READ_BACK RS3D_REQUEST(0x871)
@@ -91,9 +92,16 @@ static inline int image_valid(const Render *q, ULONG base)
 }
 
 #ifdef RS_XPDM_LAB
-ULONG check_cards(void);
+// Owned by one display miniport instance. Never passed to a user process.
+typedef struct {
+    HANDLE handle[2];
+    ULONG count;
+    RS3DMode mode;
+} Pair;
+ULONG check_cards(const Pair *);
 ULONG process_id(HANDLE h);
-ULONG show_frame(const Render *, ULONG, UCHAR *, ULONG *);
+ULONG show_frame(Pair *, const Render *, ULONG, UCHAR *, ULONG *);
+void finish_cards(Pair *);
 
 // Only consumed by the harness. Never send video data or memory addresses.
 static inline void xpdm_report(unsigned code, unsigned data)
@@ -123,6 +131,8 @@ enum {
     XP_INDEXED,
     XP_TEXTURE,
     XP_PRESENT,
-    XP_RECT
+    XP_RECT,
+    XP_BEGIN,
+    XP_END
 };
 #endif

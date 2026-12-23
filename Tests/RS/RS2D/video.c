@@ -14,6 +14,7 @@ typedef struct {
     ULONG screenRefs, regRefs, current, available;
 #ifdef RS_XPDM_LAB
     struct { ULONG process; PVOID addr; } shares[16];
+    Pair cards;
 #endif
 } Adapter;
 
@@ -108,6 +109,9 @@ static VP_STATUS release(Adapter *a, PVOID *target, PVIDEO_MEMORY m)
         --*refs;
         return NO_ERROR;
     }
+#ifdef RS_XPDM_LAB
+    if (target == &a->screen) finish_cards(&a->cards);
+#endif
     VP_STATUS status = VideoPortUnmapMemory(a, *target, NULL);
     if (status == NO_ERROR) {
         *target = NULL;
@@ -148,6 +152,9 @@ static VP_STATUS control(Adapter *a, PVIDEO_REQUEST_PACKET p)
         if (length < sizeof(VIDEO_MODE)) return ERROR_INVALID_PARAMETER;
         ULONG index = ((PVIDEO_MODE)in)->RequestedMode & ~(VIDEO_MODE_MAP_MEM_LINEAR | VIDEO_MODE_NO_ZERO_MEMORY);
         if (index >= a->available) return ERROR_INVALID_PARAMETER;
+#ifdef RS_XPDM_LAB
+        finish_cards(&a->cards);
+#endif
         const VIDEO_MODE_INFORMATION *m = &modes[index];
         VideoPortWriteRegisterUlong(a->control+2, m->VisScreenWidth);
         VideoPortWriteRegisterUlong(a->control+3, m->VisScreenHeight);
@@ -164,6 +171,9 @@ static VP_STATUS control(Adapter *a, PVIDEO_REQUEST_PACKET p)
         return NO_ERROR;
     }
     case IOCTL_VIDEO_RESET_DEVICE:
+#ifdef RS_XPDM_LAB
+        finish_cards(&a->cards);
+#endif
         VideoPortWriteRegisterUlong(a->control+6, 2);
         return NO_ERROR;
     case IOCTL_VIDEO_MAP_VIDEO_MEMORY: {

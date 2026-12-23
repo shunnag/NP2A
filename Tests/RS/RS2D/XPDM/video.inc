@@ -2,11 +2,18 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 case TEST_SCENE: {
     if (!a->screen || p->OutputBufferLength) return ERROR_INVALID_PARAMETER;
-    return show_frame(in, length, a->screen, a->control) ? NO_ERROR : ERROR_GEN_FAILURE;
+    if (show_frame(&a->cards, in, length, a->screen, a->control)) return NO_ERROR;
+    finish_cards(&a->cards);
+    return ERROR_GEN_FAILURE;
+}
+case TEST_END: {
+    if (length || p->OutputBufferLength) return ERROR_INVALID_PARAMETER;
+    finish_cards(&a->cards);
+    return NO_ERROR;
 }
 case TEST_QUERY: {
     if (length || p->OutputBufferLength != sizeof(ULONG)) return ERROR_INVALID_PARAMETER;
-    *(ULONG *)out = check_cards();
+    *(ULONG *)out = check_cards(&a->cards);
     xpdm_report(XP_QUERY, *(ULONG *)out);
     p->StatusBlock->Information = sizeof(ULONG);
     return NO_ERROR;

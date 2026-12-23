@@ -14,7 +14,8 @@ V2_API void xpdm_inventory(unsigned cards)
 }
 
 V2_API unsigned xpdm_pixels(unsigned base, unsigned width, unsigned height, unsigned pitch, unsigned tris,
-                            unsigned depth, unsigned zPitch, unsigned texture, uint32_t *window)
+                            unsigned depth, unsigned zPitch, unsigned texture, unsigned draws,
+                            uint32_t *window)
 {
     V2Surface s;
     V2_REQUIRE(rs_v2_count && rs_v2_count <= 2 && rs_nd2.pixels);
@@ -48,8 +49,8 @@ V2_API unsigned xpdm_pixels(unsigned base, unsigned width, unsigned height, unsi
         }
         V2_REQUIRE(c->enabled && !c->pending && !c->front && v2_changes[i]);
         V2_REQUIRE(v2_surface(c, &s) && s.step == rs_v2_count && s.phase == i && s.width == 640 &&
-                   s.height == 480 && c->fifo.packets[3] == tris &&
-                   c->fifo.jumps == 1u + 2u * !!texture + (depth && getenv("XPDM_SLOW")) &&
+                   s.height == 480 && c->fifo.packets[3] == draws * tris &&
+                   c->fifo.jumps == draws * (1u + 2u * (depth && getenv("XPDM_SLOW"))) + 2u * !!texture &&
                    s.words <= V2_WORDS / 3);
     }
     unsigned changed[2] = {0, 0}, hash = 2166136261u;

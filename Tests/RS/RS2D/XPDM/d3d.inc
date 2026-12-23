@@ -10,7 +10,10 @@ static DWORD next_id;
 // All context operations share the same lock as the display mapping.
 static void clear_context(void)
 {
-    if (owner) EngFreeMem(owner);
+    if (owner) {
+        if (primary) request(primary->port, TEST_END, NULL, 0, NULL, 0);
+        EngFreeMem(owner);
+    }
     owner = NULL;
     local = NULL;
 }
