@@ -923,6 +923,136 @@ static void register_calls(void)
     puts("CALL: 24576 old register, stack permission and code-alias cases OK");
 }
 
+// FF /2 and FF /6 use two independently checked translations. The
+// value at [ESP-4] may be the target itself, and the stack may have a
+// second linear mapping to the last byte of the executing code.
+static void memory_stack(void)
+{
+    uint32_t saved = seed;
+    TestTLB map[RS_TLB_COUNT] = {0};
+    uint8_t stack[8192], data[8192], expected[8192];
+    unsigned total = 0;
+    for (int group = 2; group <= 6; group += 4) {
+        // The emitter has no separate memory-stack path for narrow
+        // transfers, unpaged addressing or non-flat segment overrides.
+        uint8_t code[] = {0x66, 0xff, group << 3};
+        RSBlock block = {0};
+        RSCode out;
+        rs_decode_block(&block, code, sizeof(code), 3);
+        assert(!rs_lower_chain(&block, &out, RS_USER));
+        code[0] = 0x64;
+        rs_decode_block(&block, code, sizeof(code), 3);
+        assert(!rs_lower_chain(&block, &out, RS_SUPER));
+        rs_decode_block(&block, code+1, 2, 3);
+        assert(!rs_lower_chain(&block, &out, RS_FLAT));
+        rs_decode_block(&block, code+1, 2, 0);
+        assert(!rs_lower_chain(&block, &out, RS_REAL) && !rs_lower_chain(&block, &out, RS_V86));
+    }
+    for (unsigned path = RS_USER; path <= RS_SUPER_WP; ++path)
+    for (int call = 0; call < 2; ++call)
+    for (int addressing = 0; addressing < 4; ++addressing) {
+        // INC EAX; CALL/PUSH [ESI+2*EDI+8], [ESP-4], [ESP+4] or
+        // [5001h]. After PUSH, confirm a second guarded load sees it.
+        uint8_t code[16] = {0x40, 0xff, call ? 0x54 : 0x74, 0x7e, 8};
+        int same = addressing == 1 || addressing == 2;
+        unsigned n = 5;
+        if (same) {
+            code[3] = 0x24;
+            code[4] = addressing == 1 ? 0xfc : 4;
+        } else if (addressing == 3) {
+            code[2] = call ? 0x15 : 0x35;
+            code[3] = 1;
+            code[4] = 0x50;
+            n = 7;
+        }
+        if (!call) {
+            code[n++] = 0x8b;
+            code[n++] = 0x14;
+            code[n++] = 0x24;
+        }
+        RSBlock block = {.tag = 0x2080};
+        RSCode out;
+        rs_decode_block(&block, code, n, RS_OP32 | RS_AS32);
+        assert(block.count == (call ? 2 : 3) && rs_stack_memory(block.op + 1));
+        assert(rs_call_indirect(block.op + 1) == call);
+        assert(rs_lower_chain(&block, &out, path) && block.plan.count == block.count);
+        assert(block.plan.chain_ram == (rs_access(same ? RS_SS : RS_DS, false) |
+                 rs_access(RS_SS, true) | (call ? 0 : rs_access(RS_SS, false))));
+        assert(!rs_region_node(&block));
+        RSNative fn = rs_host_publish(out.words, out.bytes);
+        assert(fn);
+        for (unsigned t = 0; t < 1024; ++t) {
+            unsigned offset = 128 + next() % 3500, src = 64 + next() % 3910;
+            TestTLB *s = map + 4, *d = map + 5;
+            *s = (TestTLB){0x4001, 0, stack, 0x31f};
+            *d = (TestTLB){0x5001, 0, data, 0x31f};
+            TestTLB *from = same ? s : d;
+            RSChain x = {0};
+            x.code = code;
+            x.pc = block.tag;
+            x.ram = map;
+            x.prev_sp = 0x76543210;
+            int ok = 0;
+            switch (t & 15) {
+            case 0: from->tag = 0; break;
+            case 1: from->flags &= ~0x100u; break;
+            case 2: from->flags &= ~(1u << rs_page_key(path, false)); break;
+            case 3: from->tag ^= 0x10000000; break;
+            case 4: s->flags &= ~(1u << rs_page_key(path, true)); break;
+            case 5: s->flags &= ~0x200u; break;
+            case 6: s->tag = 0; break;
+            case 7: offset = 4093 + next() % 3; break;
+            case 8: x.code = stack + offset + 3; break;
+            case 9: x.code = stack + offset + 1 - n; break;
+            case 10: src = 4093 + next() % 3; ok = addressing != 0; break;
+            case 11: x.code = stack + offset + 4; ok = 1; break;
+            case 12: x.code = stack + offset - n; ok = 1; break;
+            case 13: offset = addressing == 2 ? 4084 : 4092; ok = 1; break;
+            default: ok = 1; break;
+            }
+            page_tag(s);
+            page_tag(d);
+            if (same) src = offset + (addressing == 1 ? 0 : 8);
+            if (addressing == 3) src = 1;
+            uint32_t target = next(), sp = 0x4004 + offset;
+            memset(stack, 0xa5, sizeof(stack));
+            memcpy(from->page + src, &target, 4);
+            memcpy(expected, stack, sizeof(expected));
+            uint32_t result = call ? block.tag + n : target;
+            if (ok) memcpy(expected + offset, &result, 4);
+            RSFrame *f = &x.frame;
+            f->budget = 31;
+            f->carry = t & 1;
+            f->r[RS_AX] = 0x7fffffff;
+            f->r[RS_DX] = 0x89abcdef;
+            f->r[RS_DI] = 19;
+            f->r[RS_SI] = 0x5000 + src - 46;
+            f->r[RS_SP] = sp;
+            fn(&x);
+            RSProgress p = rs_unpack(f->iterations);
+            if (p.count != (ok ? block.count : 1) || p.size != (ok ? n : 1)) {
+                fprintf(stderr, "memory stack path=%u call=%d form=%d trial=%u expected=%d got=%u/%u\n",
+                        path, call, addressing, t, ok, p.count, p.size);
+                abort();
+            }
+            assert(p.writer == 1 && f->r[RS_AX] == 0x80000000u);
+            RSFlags flags = rs_exit_flags(&block, f, (RSFlags){2 | (t & 1), 0}, p.writer);
+            assert(flags.ov && (flags.low & 0xd5) == (0x94 | (t & 1)));
+            assert(p.prev == (ok && call) && x.prev_sp == (ok && call ? sp : 0x76543210));
+            assert(f->r[RS_SP] == sp - 4 * ok);
+            assert(f->r[RS_DX] == (ok && !call ? target : 0x89abcdef));
+            assert(!ok || !call || f->taken == target);
+            assert(!memcmp(stack, expected, sizeof(stack)));
+            int clocks = block.op[0].cycles;
+            if (ok) for (unsigned j = 1; j < block.count; ++j) clocks += block.op[j].cycles;
+            assert(f->budget == 31 - clocks);
+            ++total;
+        }
+    }
+    seed = saved;
+    printf("PUSH/CALL memory: %u two-page, overlap, flags and restart checks OK\n", total);
+}
+
 // Decode register transfers with every Mod value (including values
 // that would require a SIB or displacement for normal instructions).
 // CPL guards must survive compilation even when no RAM is needed.
@@ -1485,6 +1615,7 @@ int main(int argc, char **argv)
     control_transfers();
     virtual_dos();
     register_calls();
+    memory_stack();
     register_frames();
     far_links();
     interrupt_frames();

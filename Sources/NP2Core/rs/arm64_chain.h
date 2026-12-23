@@ -41,6 +41,7 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
         return (path == RS_FLAT || path >= RS_SUPER) && (o->seg == RS_DS || o->seg == RS_SS);
     if (k == RS_INT || k == RS_IRET) return path == RS_REAL && o->width == 2;
     if (rs_far_link(o)) return path == RS_REAL;
+    if (rs_stack_memory(o)) return path >= RS_USER;
     if (rs_register_frame(o) || rs_call_reg(o)) return o->width == (flat ? 4 : 2);
     if (k == RS_LSEG && o->extra == RS_SS) return false;
     if (k == RS_LSEG || k == RS_SSEG || k == RS_LFAR) return !flat;
@@ -103,14 +104,15 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
             flow->ram |= RS_LOW_IVT | rs_access(RS_SS, true);
             flow->alias = true;
         }
-        bool call = k == RS_CALL || rs_call_reg(o) || (far && o->opcode == 0x9a);
+        bool call = k == RS_CALL || rs_call_indirect(o) || (far && o->opcode == 0x9a);
+        bool push = k == RS_PUSH || (rs_stack_memory(o) && o->extra == 6);
         if (far && call) flow->ram |= RS_FAR_STACK;
-        bool stack = far || call || k == RS_RET || k == RS_PUSH || k == RS_POP || k == RS_POPF;
+        bool stack = far || call || k == RS_RET || push || k == RS_POP || k == RS_POPF;
         if (stack || rs_memory(o)) {
-            if (stack) flow->ram |= rs_access(RS_SS, k == RS_PUSH || call);
+            if (stack) flow->ram |= rs_access(RS_SS, push || call);
             if (rs_memory(o)) flow->ram |= rs_access(o->seg, rs_stores(o));
             if (pos.writer) flow->save[pos.writer - 1] = true;
-            if (rs_stores(o) || k == RS_PUSH || call) flow->alias = true;
+            if (rs_stores(o) || push || call) flow->alias = true;
         }
         if (stack) flow->writes |= 1u << RS_SP;
         unsigned src = rs_reg_mask(o->src, rs_src_width(o));
@@ -123,7 +125,7 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
             pos.cli = true;
             if (path != RS_REAL) flow->requires_if = true;
         } else if (k == RS_FLAG) pos.direction = RS_DF_SET; // PUSHF can no longer use the entry value
-        if (k >= RS_CALL) break;
+        if (k >= RS_CALL && !push) break;
     }
     flow->reads |= flow->writes;
     if (pos.writer) flow->save[pos.writer - 1] = true;
@@ -325,10 +327,20 @@ static void chain_stack(Emit *e, const RSBlock *block, const RSOp *o,
 {
     bool load = o->kind == RS_POP || o->kind == RS_RET || o->kind == RS_POPF;
     unsigned sp = RS_SP + 1, width = o->width;
+    bool source = rs_stack_memory(o);
+    if (source) {
+        // Read before decrementing ESP, even if the slots overlap.
+        // w15 is scratch until the progress word is written on exit.
+        // Both paths require live direct DTLB permissions. A failing
+        // stack guard can discard this side-effect-free read.
+        address(e, o);
+        low_pointer(e, block, side, o->seg, width, false, false);
+        access_reg(e, false, width, iterations, ptr, 0);
+    }
     add(e, a, sp, load ? 0 : -(int)width);
     if (width == 2) extract(e, a, a, 0, 16, false);
     low_pointer(e, block, side, RS_SS, width, !load, false);
-    bool call = o->kind == RS_CALL || rs_call_reg(o);
+    bool call = o->kind == RS_CALL || rs_call_indirect(o);
     if (o->kind == RS_RET || call || (load && o->extra)) {
         access_reg(e, true, 4, sp, frame, CHAIN_SLOT(prev_sp));
         out->prev = true;
@@ -351,7 +363,8 @@ static void chain_stack(Emit *e, const RSBlock *block, const RSOp *o,
         if (call) {
             access_reg(e, false, 4, b, frame, CHAIN_SLOT(pc));
             add(e, b, b, out->size);
-        } else if (o->extra == RS_STACK_FLAGS) {
+        } else if (source) value = iterations;
+        else if (o->extra == RS_STACK_FLAGS) {
             access_reg(e, false, 4, b, frame, CHAIN_SLOT(push_flags));
         } else if (o->extra) {
             access_reg(e, false, 2, b, frame, CHAIN_SLOT(selector) + 2 * (o->extra - 1));
@@ -359,6 +372,7 @@ static void chain_stack(Emit *e, const RSBlock *block, const RSOp *o,
         else value = o->src + 1;
         access_reg(e, true, width, value, ptr, 0);
         if (rs_call_reg(o)) extract(e, a, o->src + 1, 0, 8 * width, false);
+        if (call && source) mov(e, a, iterations);
         add(e, r, sp, -(int)width);
     }
     write_reg(e, RS_SP, width, r);
@@ -491,7 +505,7 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
         return;
     }
     if (k == RS_PUSH || k == RS_POP || k == RS_CALL || k == RS_RET ||
-        k == RS_POPF || rs_call_reg(o)) {
+        k == RS_POPF || rs_call_reg(o) || rs_stack_memory(o)) {
         chain_stack(e, block, o, side, out);
         return;
     }

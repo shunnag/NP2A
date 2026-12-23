@@ -22,12 +22,21 @@ static inline unsigned rs_page_key(RSPath path, bool write)
     return path >= RS_SUPER ? (write ? (path == RS_SUPER_WP ? 3 : 2) : 0)
                             : (write ? 4 : 1);
 }
-// CALL r16/r32 reads the unmodified source, including when it is
-// (E)SP. Memory-indirect calls need a second permission guard and
-// use the normal restartable frame handler.
+// CALL r16/r32 reads the unmodified source, including when it is (E)SP.
 static inline bool rs_call_reg(const RSOp *o)
 {
     return o->kind == RS_FRAME && o->opcode == 0xff && o->extra == 2 && o->src < 8;
+}
+// FF /2 and FF /6 need both a source read and a stack write. Only
+// flat paged 32-bit fragments can issue both direct memory guards.
+static inline bool rs_stack_memory(const RSOp *o)
+{
+    return o->kind == RS_FRAME && o->opcode == 0xff && o->src == RS_MEM &&
+           o->width == 4 && (o->extra == 2 || o->extra == 6);
+}
+static inline bool rs_call_indirect(const RSOp *o)
+{
+    return rs_call_reg(o) || (rs_stack_memory(o) && o->extra == 2);
 }
 // Width-matched PUSHA/POPA and LEAVE use one guarded, contiguous
 // stack window in all six memory regimes. No control transfer here.
