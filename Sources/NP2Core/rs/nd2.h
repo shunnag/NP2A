@@ -24,7 +24,7 @@ typedef struct {
     void *context;
     uint32_t *pixels, *scratch;
     unsigned capacity, written;
-    bool dirty, resized, accelerate;
+    bool dirty, resized, accelerate, text;
 } ND2;
 
 bool nd2_create(ND2 *, uint8_t *(*page)(void *, uint32_t, bool), void *context);

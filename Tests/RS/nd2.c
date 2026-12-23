@@ -46,7 +46,7 @@ static void transport(void)
 {
     unsigned w, h;
     assert(get(0) == 0x3244504e && get(4) == 0x10003);
-    assert(get(0x28) == 0x1d && get(0x2c) == ND2_BASE && get(0x30) == 0x4000000);
+    assert(get(0x28) == 0x5d && get(0x2c) == ND2_BASE && get(0x30) == 0x4000000);
     assert(!nd2_geometry(&device, &w, &h));
     assert(nd2_read(&device, ND2_CONTROL + 1, 4) == 0x03324450);
     assert(nd2_read(&device, ND2_CONTROL + 3, 2) == 0x0332);
@@ -234,12 +234,119 @@ static void rendering(void)
     draw(q, 3);
 }
 
+static void text(void)
+{
+    // Offsets follow the guest, independently of the host structs.
+    // Packet, direct GLYPHPOS, glyph definition and bitmap each cross
+    // a different guest page boundary.
+    enum { POS = 8190, DEF = 12286, GLYPH = 16366, SECOND = 24558,
+           BG = 0x3210fe, FG = 0x01abef, KEEP = 0x456789 };
+    unsigned w, h;
+    assert(nd2_geometry(&device, &w, &h) && w == 640 && h == 480);
+    uint32_t q[39] = {0x10000, 220, 0x12, 1, 1, 3, (uint32_t)-2};
+    q[9] = 2; q[10] = 2; q[11] = 156;
+    int32_t regions[] = {-3, 2, 7, 15, 9, 3, 31, 25};
+    memcpy(ram + PACKET + 156, regions, 32);
+    const int32_t opaque[] = {-2, 2, 29, 22};
+    memcpy(ram + RECT, opaque, 16);
+    q[20] = RECT; q[26] = POS; q[28] = 0x0d0d; q[29] = 2;
+    q[30] = FG; q[31] = BG; q[36] = 188; q[37] = 2; q[38] = 16;
+    store(DEF, GLYPH); store(DEF+4, SECOND);
+    // Two 13 x 11 glyphs with deliberately nonzero spare bits.
+    unsigned checks = 0;
+    for (int i = 0; i < 2; ++i) {
+        unsigned base = i ? SECOND : GLYPH;
+        int32_t shape[] = {-3, -5, 13, 11};
+        memcpy(ram + base, shape, 16);
+        for (unsigned j = 0; j < 22; ++j) ram[base+16+j] = (uint8_t)(j * 91 + i * 73 + 0xa5);
+    }
+    for (int direct = 0; direct < 2; ++direct) for (int clip = 0; clip < 3; ++clip)
+    for (int bg = 0; bg < 2; ++bg) for (int dx = -14; dx <= 7; ++dx) {
+        int32_t pos[] = {42, DEF, dx, 6, 9, DEF+4, dx+13, 13};
+        memcpy(ram + (direct ? POS : PACKET + q[36]), pos, sizeof pos);
+        q[9] = clip;
+        memcpy(q+12, regions, 16);
+        q[20] = bg ? RECT : 0;
+        q[32] = direct;
+        memcpy(ram + PACKET, q, sizeof q);
+        for (unsigned i = 0; i < w*25; ++i) pixels[i] = KEEP;
+        assert(command(0x12) == 1);
+        for (int y = 0; y < 25; ++y) for (int x = 0; x < 35; ++x) {
+            unsigned expected = KEEP;
+            if (!clip || (x < 10 && y < 13) || (clip == 2 && x >= 12 && x < 34 && y >= 1 && y < 23)) {
+                if (bg && x >= 1 && x < 32 && y < 20) expected = BG;
+                int second = x >= dx+13;
+                int u = x-dx-13*second, v = y+1-7*second;
+                if (u >= 0 && u < 13 && v >= 0 && v < 11) {
+                    unsigned bit = (unsigned)(v * 16 + u);
+                    if (ram[(second ? SECOND : GLYPH)+16+bit/8] & (0x80 >> (bit%8))) expected = FG;
+                }
+            }
+            assert(pixels[y*w+x] == expected);
+            ++checks;
+        }
+    }
+    assert(checks == 231000);
+    // An inaccessible last glyph must not even clear the opaque box.
+    for (unsigned i = 0; i < w*25; ++i) pixels[i] = KEEP;
+    device.dirty = false;
+    for (unsigned i = 1; i <= 6; ++i) {
+        blocked = i * ND2_PAGE;
+        if (i != 5) assert(command(0x12) != 1);
+        assert(!device.dirty);
+    }
+    blocked = UINT32_MAX;
+    const uint32_t invalid[][2] = {
+        {1, 155}, {1, UINT32_MAX}, {3, 2}, {4, 0}, {9, 3}, {10, 65}, {11, 192},
+        {19, 1}, {20, UINT32_MAX-3}, {26, 0}, {28, 7}, {29, 1}, {30, UINT32_MAX},
+        {31, UINT32_MAX}, {32, 2}, {37, 257}, {38, 12}
+    };
+    for (unsigned i = 0; i < sizeof invalid/sizeof invalid[0]; ++i) {
+        unsigned off = invalid[i][0];
+        store(PACKET+4*off, invalid[i][1]);
+        assert(command(0x12) != 1 && !device.dirty);
+        store(PACKET+4*off, q[off]);
+    }
+    device.text = false;
+    assert(get(0x28) == 0x1f && command(0x12) == 3);
+    device.text = true;
+    for (unsigned i = 0; i < w*25; ++i) assert(pixels[i] == KEEP);
+    store(SECOND+8, 257);
+    assert(command(0x12) == 3 && !device.dirty);
+    store(SECOND+8, 13);
+    store(PACKET+20, INT32_MAX);
+    store(PACKET+24, INT32_MIN);
+    assert(command(0x12) == 1 && !device.dirty);
+
+    // A 256-pixel-wide glyph uses 8192 bytes. Verify a missing
+    // final page is handled before either of the first two pages
+    // can change the display.
+    enum { LARGE = 32768 - 17 };
+    store(DEF, LARGE);
+    memset(ram+LARGE, 0, 16);
+    store(LARGE+8, 256); store(LARGE+12, 256);
+    memset(ram+LARGE+16, 0, 8192);
+    ram[LARGE+16] = 0x80;
+    ram[LARGE+16+8191] = 1;
+    store(POS+8, 0); store(POS+12, 0);
+    q[5] = q[6] = q[9] = q[20] = 0;
+    q[29] = q[37] = 1;
+    memcpy(ram+PACKET, q, sizeof q);
+    blocked = 36864;
+    assert(command(0x12) != 1 && !device.dirty && pixels[0] == KEEP);
+    blocked = UINT32_MAX;
+    assert(command(0x12) == 1 && device.dirty && pixels[0] == FG &&
+           pixels[1] == KEEP && pixels[255*w+255] == FG);
+    puts("Text: 231000 samples, direct and inline glyphs, clip lists, opaque and fallback OK");
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
     pixels = device.pixels;
     transport();
     rendering();
+    text();
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");

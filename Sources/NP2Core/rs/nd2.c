@@ -7,9 +7,9 @@
 #include <string.h>
 
 enum {
-    TEST = 1, INFO, MODE, SELECT, BLIT = 0x10,
+    TEST = 1, INFO, MODE, SELECT, BLIT = 0x10, GDI = 0x12,
     OK = 1, INVALID, UNSUPPORTED,
-    PRESENT = 1, ENABLED = 2, HOSTCALL = 4, MODES = 8, BITBLT = 16,
+    PRESENT = 1, ENABLED = 2, HOSTCALL = 4, MODES = 8, BITBLT = 16, TEXT = 64,
     COMMAND_VERSION = 0x10000
 };
 
@@ -26,7 +26,8 @@ enum { MODE_COUNT = sizeof(modes) / sizeof(modes[0]) };
 bool nd2_create(ND2 *d, uint8_t *(*page)(void *, uint32_t, bool), void *context)
 {
     *d = (ND2){.pixels = calloc(1, ND2_SIZE), .page = page, .context = context,
-               .accelerate = true, .state = {.width = 640, .height = 480, .depth = 32, .stride = 2560}};
+               .accelerate = true, .text = true,
+               .state = {.width = 640, .height = 480, .depth = 32, .stride = 2560}};
     return d->pixels != NULL;
 }
 
@@ -269,9 +270,153 @@ static unsigned blit(ND2 *d)
     return OK;
 }
 
+// NPDISP 0.3 forwards DrvTextOut after Windows has positioned the
+// glyphs. Use only the shapes supplied by the guest. All incoming
+// addresses and structure sizes below refer to the 32-bit guest ABI.
+typedef struct {
+    uint32_t version, size, command, operation, surfaces;
+    Point dst_origin, src_origin;
+    uint32_t clip_type, count, offset;
+    Rect bounds;
+    uint32_t arg[12], value[8], extra, glyphs, stride;
+} Gdi;
+typedef struct { uint32_t handle, definition; Point pos; } GlyphPos;
+typedef struct { Point origin; int32_t width, height; } GlyphBits;
+typedef struct { int64_t x, y; unsigned width, height, offset; } Glyph;
+_Static_assert(sizeof(Gdi) == 156 && sizeof(GlyphPos) == 16 && sizeof(GlyphBits) == 16,
+               "review NPDISP text ABI");
+
+static int clamp_axis(int64_t p, unsigned limit)
+{
+    return p <= 0 ? 0 : p >= limit ? (int)limit : (int)p;
+}
+
+static Rect visible(Rect r, Point offset, unsigned w, unsigned h)
+{
+    return (Rect){clamp_axis((int64_t)r.left + offset.x, w),
+                  clamp_axis((int64_t)r.top + offset.y, h),
+                  clamp_axis((int64_t)r.right + offset.x, w),
+                  clamp_axis((int64_t)r.bottom + offset.y, h)};
+}
+
+static bool intersect(Rect a, Rect b, Rect *out)
+{
+    *out = (Rect){a.left > b.left ? a.left : b.left, a.top > b.top ? a.top : b.top,
+                  a.right < b.right ? a.right : b.right, a.bottom < b.bottom ? a.bottom : b.bottom};
+    return out->left < out->right && out->top < out->bottom;
+}
+
+static bool packet_part(const Gdi *q, uint32_t off, unsigned bytes)
+{
+    return off >= sizeof(*q) && off <= q->size && bytes <= q->size - off;
+}
+
+// Stage every bitmap before touching the surface. If a later glyph
+// cannot be read, GDI may redraw the entire request in software.
+static bool stage_glyph(ND2 *d, Glyph *g, GlyphPos p, Point origin, unsigned *used)
+{
+    GlyphBits shape;
+    uint32_t base;
+    if (!fetch(d, p.definition, &base, 4) || !fetch(d, base, &shape, sizeof(shape)) ||
+        (unsigned)shape.width > 256 || (unsigned)shape.height > 256) return false;
+    *g = (Glyph){(int64_t)p.pos.x + shape.origin.x + origin.x,
+                 (int64_t)p.pos.y + shape.origin.y + origin.y,
+                 (unsigned)shape.width, (unsigned)shape.height, *used};
+    unsigned n = ((g->width + 7) / 8) * g->height;
+    if (!n) return true;
+    if (sizeof(shape) + n - 1 > UINT32_MAX - base || n > 1024*1024 - *used) return false;
+    unsigned words = (*used + n + 3) / 4;
+    if (words > d->capacity && !reserve(d, words > 2*d->capacity ? words : 2*d->capacity)) return false;
+    for (unsigned i = 0; i < n; i += ND2_PAGE) {
+        unsigned size = n - i < ND2_PAGE ? n - i : ND2_PAGE;
+        if (!fetch(d, base + (uint32_t)sizeof(shape) + i, (uint8_t *)d->scratch + *used + i, size))
+            return false;
+    }
+    *used += n;
+    return true;
+}
+
+static unsigned text_out(ND2 *d)
+{
+    enum { MAX_GLYPHS = 256, MAX_CLIPS = 64, COPY_PEN = 13 };
+    unsigned w, h;
+    if (!d->text || !nd2_geometry(d, &w, &h)) return UNSUPPORTED;
+    uint32_t address = d->state.address;
+    Gdi q;
+    if (!fetch(d, address, &q, sizeof(q)) || q.version != COMMAND_VERSION || q.command != GDI ||
+        q.size < sizeof(q) || q.size > 0x1000000 || q.size - 1 > UINT32_MAX - address) return INVALID;
+    // Solid COPY_PEN on the screen, with an optional opaque background.
+    // Delegate extra decorations, brushes and other GDI operations.
+    if (q.operation != 1 || !(q.surfaces & 1) || q.arg[3] || (q.value[0] & 255) != COPY_PEN ||
+        q.value[2] == UINT32_MAX || (q.arg[4] && q.value[3] == UINT32_MAX) ||
+        q.value[4] > 1 || q.glyphs > MAX_GLYPHS || q.glyphs != q.value[1] ||
+        q.stride != sizeof(GlyphPos) || q.clip_type > 2) return UNSUPPORTED;
+    Rect clip[MAX_CLIPS], opaque = {0};
+    unsigned count = 1;
+    if (!q.clip_type) clip[0] = (Rect){0, 0, (int)w, (int)h};
+    else if (q.clip_type == 1) clip[0] = visible(q.bounds, q.dst_origin, w, h);
+    else {
+        if (!q.count) return OK;
+        if (q.count > MAX_CLIPS) return UNSUPPORTED;
+        unsigned bytes = q.count * sizeof(Rect);
+        if (!packet_part(&q, q.offset, bytes) || !fetch(d, address + q.offset, clip, bytes)) return INVALID;
+        count = q.count;
+        for (unsigned i = 0; i < count; ++i) {
+            clip[i] = visible(clip[i], q.dst_origin, w, h);
+            // GDI's clip rectangles are disjoint. Bound the total work
+            // even when the packet contains the same rectangle many times.
+            Rect overlap;
+            for (unsigned j = 0; j < i; ++j)
+                if (intersect(clip[i], clip[j], &overlap)) return UNSUPPORTED;
+        }
+    }
+    if (q.arg[4]) {
+        if (!fetch(d, q.arg[4], &opaque, sizeof(opaque))) return INVALID;
+        opaque = visible(opaque, q.dst_origin, w, h);
+    }
+    GlyphPos pos[MAX_GLYPHS];
+    Glyph glyphs[MAX_GLYPHS];
+    unsigned bytes = q.glyphs * sizeof(GlyphPos), used = 0;
+    if (bytes) {
+        if (!q.value[4] && !packet_part(&q, q.extra, bytes)) return INVALID;
+        if (!fetch(d, q.value[4] ? q.arg[10] : address + q.extra, pos, bytes)) return INVALID;
+        for (unsigned i = 0; i < q.glyphs; ++i)
+            if (!stage_glyph(d, &glyphs[i], pos[i], q.dst_origin, &used)) return UNSUPPORTED;
+    }
+
+    for (unsigned i = 0; i < count; ++i) {
+        Rect box;
+        if (intersect(clip[i], opaque, &box)) {
+            for (int y = box.top; y < box.bottom; ++y) {
+                uint32_t *row = d->pixels + y*w;
+                for (int x = box.left; x < box.right; ++x) row[x] = q.value[3];
+            }
+            touched(d, box.bottom * w * 4);
+        }
+        for (unsigned j = 0; j < q.glyphs; ++j) {
+            const Glyph *g = &glyphs[j];
+            Rect r = {clamp_axis(g->x, w), clamp_axis(g->y, h),
+                      clamp_axis(g->x + g->width, w), clamp_axis(g->y + g->height, h)};
+            if (!intersect(clip[i], r, &box)) continue;
+            unsigned stride = (g->width + 7) / 8;
+            for (int y = box.top; y < box.bottom; ++y) {
+                const uint8_t *bits = (const uint8_t *)d->scratch + g->offset + (y - g->y)*stride;
+                uint32_t *row = d->pixels + y*w;
+                for (int x = box.left; x < box.right; ++x) {
+                    unsigned bit = (unsigned)(x - g->x);
+                    if (bits[bit >> 3] & (128u >> (bit & 7))) row[x] = q.value[2];
+                }
+            }
+            touched(d, box.bottom * w * 4);
+        }
+    }
+    return OK;
+}
+
 static unsigned command(ND2 *d, unsigned op)
 {
     if (op == BLIT) return blit(d);
+    if (op == GDI) return text_out(d);
     unsigned size;
     switch (op) {
     case TEST: size = 20; break;
@@ -326,7 +471,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case 0x10: return s->active ? 32 : s->depth;
     case 0x14: return s->active ? modes[s->mode].width * 4 : s->stride;
     case 0x28: return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
-                      (d->accelerate ? BITBLT : 0);
+                      (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0);
     case 0x2c: return ND2_BASE;
     case 0x30: return ND2_SIZE;
     case 0x34: return s->address;
