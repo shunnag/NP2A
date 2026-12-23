@@ -41,7 +41,7 @@ Scripts/test-rs-export --build settings
 
 [0125](../../Patches/NP2kai/0125-rs-nd2-movsd.patch) はRSの文字列命令とNPDISPの線形フレームバッファの両方を使います。`core`、`settings`、`full` の各差分はこの経路を含みます。[転送の条件](windows2000-nd2.md#公開版ドライバを使ったまま画面転送を軽くする)と[ページ単位の比較試験](../../Tests/RS/ND2/span.inc)も確認してください。`nd2` 単体はCPUを組み込まずに表示側の処理だけを試せます。
 
-[RS2Dの試作](windows2000-rs2d.md)と[Voodoo2の実験](voodoo2.md)は `full` で再現できます。`core` と `settings` には試験用の表示ドライバやボードの実装を含めません。[NP21/W用の提案](../../Patches/NP21W/README.md)は対象の上流ソースと検証方法が異なります。
+[RS2Dの試作](windows2000-rs2d.md)と[Voodoo2の検証環境](voodoo2.md)は `full` で再現できます。`core` と `settings` は仮想Voodoo2本体とMetalを含みます。ゲストのRS3D・RSV2、試験用コアの計測、RS2Dは `full` だけに含めます。[NP21/W用の提案](../../Patches/NP21W/README.md)は対象の上流ソースと検証方法が異なります。
 
 ## まず小さな変更を試す
 
@@ -49,7 +49,7 @@ Windows 2000を使わずに本流で評価しやすいのは、同型カード�
 
 専用ディスプレイは `nd2` の単体試験から始め、[Windowsの画素との比較](windows2000-nd2.md)を行います。ホイールは [0122](../../Patches/NP2kai/0122-rs-seamless-wheel.patch) と [0124](../../Patches/NP2kai/0124-rs-wheel-latency.patch) に加え、Macの入力処理と[ゲストのフィルタ](windows2000-wheel.md)が必要です。PC-9801や従来のシームレスマウスの操作を変えずに一組ずつ評価できます。[Voodoo2の実験](voodoo2.md)は `pci` に含まれません。
 
-PCIだけを移す場合は次の2つをRSのクローンで実行します。[0121](../../Patches/NP2kai/0121-pci-find.patch) は同じIDの2台目を区別し、[0123](../../Patches/NP2kai/0123-pci-header.patch) は割り込み設定の位置を直します。後者には両コアのヘッダー検索順と検査スクリプトも必要です。ゲストに見えるPCI設定が変わるため、PCI機器を使う環境ではコールドブートで試してください。
+PCIだけを移す場合は次の2つをRSのクローンで実行します。[0121](../../Patches/NP2kai/0121-pci-find.patch) は同じIDの2台目を区別し、[0123](../../Patches/NP2kai/0123-pci-header.patch) は割り込み設定の位置を直します。0123には両コアのヘッダー検索順と検査スクリプトも必要です。[0127](../../Patches/NP2kai/0127-pci-function.patch) は未実装のファンクションへの応答を止め、PCI BIOSとポートI/Oで同じレジスタ保護と書き込み通知を使います。ゲストに見えるPCI設定が変わるため、PCI機器を使う環境ではコールドブートで試してください。
 
 ```sh
 Scripts/test-rs-export --build pci
@@ -60,7 +60,7 @@ Scripts/test-rs-export --build cirrus
 Scripts/export-rs --component cirrus --output /tmp/np2a-cirrus.patch
 ```
 
-`core` と `settings` は `pci`、`frames`、`cirrus` を省きます。一緒に使う場合は `--component pci --component frames --component cirrus --component settings` のようにまとめます。NP21/Wのソースに適用する場合は、[専用の差分と試験](../../Patches/NP21W/README.md)を使ってください。
+`core` と `settings` は `pci`、`frames`、`cirrus` を省きます。Voodoo2をWindowsで評価するときは機器の重複検出を防ぐために `--component settings --component pci` を指定します。一緒に使う場合は `--component pci --component frames --component cirrus --component settings` のようにまとめます。NP21/Wのソースに適用する場合は、[専用の差分と試験](../../Patches/NP21W/README.md)を使ってください。
 
 `cirrus` ではVRAMが変化していない行に限り、移動前のカーソルがあった画素だけを戻し、現在のカーソルを描きます。[描画結果の照合と計時](experiments/cirrus-cursor.md)はRS側で実行できます。
 

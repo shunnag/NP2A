@@ -142,7 +142,7 @@ def files_in(patch):
 def check_patched_sources(files, *, pci, rs):
     """Ensure the neighbours in patchedSources are independent in both directions."""
     added = set(files["Package.swift"].splitlines())
-    for enabled, paths in ((pci, ["bios/bios1a.c", "io/iocore.h", "io/pcidev.h", "io/pegc.c", "io/printif.c"]),
+    for enabled, paths in ((pci, ["bios/bios1a.c", "io/iocore.h", "io/pcidev.h", "io/pcidev.c", "io/pegc.c", "io/printif.c"]),
                            (rs, ["io/mouseif.c", "io/pic.c"])):
         for path in paths:
             require((f'+    "{path}",'.encode() in added) == enabled and
@@ -213,7 +213,9 @@ def main():
                       "Tests/NP2KitTests/RSWindows2000LaunchTests.swift"}
             if label == "full":
                 require({"Scripts/test-rs-2d", "Tests/RS/RS2D/display.c", "Tests/RS/RS2D/video.c",
-                         "Scripts/test-rs-voodoo2", "Tests/RS/Voodoo2/texture.h"} <= paths,
+                         "Scripts/test-rs-voodoo2", "Sources/NP2Core/rs/voodoo2/texture.h",
+                         "Tests/RS/Voodoo2/directx.h", "Guest/Windows2000/Voodoo2/rs3d.c",
+                         "Guest/Windows2000/Voodoo2/dxdemo.c", "Scripts/build-rs-voodoo2"} <= paths,
                         "Full export lost display experiments")
                 require(launch <= paths and b"windowsLaunch" in patch and b"RSBootDiskLock" in patch
                         and b"--audio-buffer-ms" in patch and b"--rsmouse" in patch,
@@ -246,6 +248,7 @@ def main():
                         label + " included the cursor optimisation or comparison harness")
             if label == "pci":
                 require({"Patches/NP2kai/0121-pci-find.patch", "Patches/NP2kai/0123-pci-header.patch",
+                         "Patches/NP2kai/0127-pci-function.patch", "Sources/NP2Core/patched/io/pcidev.c",
                          "Scripts/patch-upstream", "Tests/CoreBench/Devices/cirrus.inc",
                          "Sources/NP2Core/patched/io/pcidev.h"} <= paths and
                         all(p.startswith(("Patches/NP2kai/", "Sources/NP2Core/patched/")) or
@@ -267,10 +270,19 @@ def main():
                 require(not {"Patches/NP2kai/0121-pci-find.patch", "Sources/NP2Core/patched/bios/bios1a.c"} & paths
                         and b"0121-pci-find" not in patch and b"check_pci_find" not in patch,
                         label + " included the standalone PCI search fix")
-                require(not {"Patches/NP2kai/0123-pci-header.patch", "Sources/NP2Core/patched/io/pcidev.h",
-                             "Scripts/patch-upstream", "Scripts/test-rs-voodoo2", "Scripts/test-rs-2d"} & paths and
+                require({"Patches/NP2kai/0126-rs-voodoo2.patch", "Sources/NP2Core/rs/voodoo2.c",
+                         "Sources/NP2Core/rs/voodoo2/fifo.h", "Sources/NP2Core/rs/voodoo2/metal.m"} <= paths,
+                        label + " lost the Voodoo2 decoder or accelerator")
+                require(patch.count(b"+        try? core.withPresentationFramebuffer") +
+                        patch.count(b"+            try? core.withPresentationFramebuffer") == 2 and
+                        patch.count(b"frameStore.publish(fb)") == 2, label + " lost native presentation")
+                require(not {"Patches/NP2kai/0127-pci-function.patch", "Sources/NP2Core/patched/io/pcidev.c",
+                             "Patches/NP2kai/0123-pci-header.patch", "Sources/NP2Core/patched/io/pcidev.h",
+                             "Scripts/patch-upstream", "Scripts/test-rs-voodoo2", "Scripts/test-rs-2d",
+                             "Scripts/build-rs-voodoo2"} & paths and
                         b"0123-pci-header" not in patch and
-                        not any(p.startswith(("Tests/RS/Voodoo2/", "Tests/RS/RS2D/")) for p in paths),
+                        not any(p.startswith(("Tests/RS/Voodoo2/", "Tests/RS/RS2D/",
+                                              "Guest/Windows2000/Voodoo2/")) for p in paths),
                         label + " included standalone PCI or lab code")
                 require({"Scripts/report-rs", "Scripts/lib/rs-report.html", "Scripts/check-licenses"} <= paths,
                         label + " lost the measurement or licence checks")
@@ -310,6 +322,7 @@ def main():
             combined = files_in(X["export"]({label, "pci", "frames", "cirrus"}, Path(tmp).resolve()))
             check_patched_sources(combined, pci=True, rs=True)
             require({"Patches/NP2kai/0121-pci-find.patch", "Patches/NP2kai/0123-pci-header.patch",
+                         "Patches/NP2kai/0127-pci-function.patch", "Sources/NP2Core/patched/io/pcidev.c",
                          "Scripts/patch-upstream", "Sources/NP2Core/rs/engine.c",
                          "Tests/NP2KitTests/FramePublisherTests.swift"} <= combined.keys() and
                     X["CIRRUS"] <= combined.keys() and "Scripts/test-rs-voodoo2" not in combined,

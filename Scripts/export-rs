@@ -35,7 +35,8 @@ LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
 # Reversible against the tagged main. A consumer can cherry-pick any of
 # these independently of RS. Keep feature exports free of their effects.
 INDEPENDENT = (("e512bade56527b398fc398c0cce32033b997e1b9", "0121"),
-               ("b92cd27aa819e87e5e5f4a40d5ece6a83bbf13b1", "0123"))
+               ("b92cd27aa819e87e5e5f4a40d5ece6a83bbf13b1", "0123"),
+               ("882a2f4a4a3dc073c0a3355e94911b6aec803a55", "0127"))
 FRAMES = "f3a55d6e8e5f935c9fc7d6bcdcb280560ff9d1af"
 CIRRUS = {"Sources/NP2Core/port/np2a_cirrus.c", "Tests/CoreBench/Devices/scanout.inc"}
 WINDOWS_LAUNCH = ("6495e3c3ec01fafba05b99426f30d1f8c7fbcd84",  # HDI startup
@@ -237,7 +238,7 @@ def export(parts, work):
             # Machine owns these keys for storage and Reset Defaults even
             # when the picker itself is omitted from the app export.
             value = read(path)
-            for key, pane in (("rs_cpus", "Machine"), ("rs_apic", "Machine"),
+            for key, pane in (("rs_cpus", "Machine"), ("rs_apic", "Machine"), ("rs_v2", "Machine"),
                               ("rs_nd2", "Display"), ("USENP2ST", "Drives"), ("rs_clip", "Input"),
                               ("rs_joy", "Input"), ("usehdrvn", "Devices")):
                 row = f"\t{key}\tpane:{pane}\t".encode()
@@ -267,8 +268,22 @@ def export(parts, work):
     if "full" not in parts and has_frames != ("frames" in parts):
         git("merge-base", "--is-ancestor", FRAMES, tip)
         revisions = (FRAMES, FRAMES + "^") if has_frames else (FRAMES + "^", FRAMES)
+        if has_frames:
+            # RGB565 presentation changed the call sites but is independent
+            # of the throttle. Normalise the two calls for the reverse merge.
+            store = "Sources/NP2Kit/Session/FrameStore.swift"
+            thread = "Sources/NP2Kit/Session/EmulationThread.swift"
+            stage(thread, replace(read(thread), b"withPresentationFramebuffer", b"withFramebuffer", 2))
+            stage(store, replace(read(store), b"store.publish(frame)",
+                                 b"store.publish(width: frame.width, height: frame.height,\n"
+                                 b"                      bytesPerRow: frame.bytesPerRow, pixels: frame.pixels)"))
         delta = git("diff", "--no-ext-diff", "--binary", "--full-index", *revisions)
         git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=delta)
+        if has_frames:
+            value = replace(git("show", ":" + thread), b"withFramebuffer", b"withPresentationFramebuffer", 2)
+            stage(thread, replace(value, b"frameStore.publish(width: fb.width, height: fb.height, "
+                                         b"bytesPerRow: fb.bytesPerRow, pixels: fb.pixels)",
+                                  b"frameStore.publish(fb)", 2))
     target = git("write-tree").strip()
     diff = git("diff", "--cached", "--binary", "--full-index", "--no-color", "--no-ext-diff",
                "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", BASE)
