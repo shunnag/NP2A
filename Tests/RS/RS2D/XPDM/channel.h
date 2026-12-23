@@ -4,12 +4,14 @@
 #pragma once
 #include "rs3d.h"
 
-enum { VRAM = 16 * 1024 * 1024 };
+#include "protocol.h"
+enum { VRAM = XPDM_BYTES };
 _Static_assert(FB_SIZE == 3145728 && XRES == 1024 && YRES == 768, "one NT5 test mode");
 #define TEST_QUERY CTL_CODE(FILE_DEVICE_VIDEO, 0x950, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define TEST_SCENE CTL_CODE(FILE_DEVICE_VIDEO, 0x951, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 #define DRAW_BACK RS3D_REQUEST(0x867)
 #define READ_BACK RS3D_REQUEST(0x868)
+#define READ_DEPTH RS3D_REQUEST(0x869)
 
 // Do not open a production RS3D device. Require the lab-only pair.
 static const GUID xpdmInterface = {
@@ -21,16 +23,28 @@ typedef struct {
 } Window3D;
 #define WINDOW_BYTES(n) (8u + RS3D_BYTES(n))
 typedef struct {
-    ULONG base, pitch;
+    ULONG base, pitch, depth, zPitch;
     Window3D draw;
 } Render;
-#define RENDER_BYTES(n) (8u + WINDOW_BYTES(n))
+#define RENDER_BYTES(n) (16u + WINDOW_BYTES(n))
 _Static_assert(RENDER_BYTES(RS3D_MAX_TRIANGLES) == sizeof(Render), "wire size");
 
 static inline int window_valid(ULONG base, ULONG width, ULONG height, ULONG pitch)
 {
     return width && width <= XRES && height && height <= YRES && !((base | pitch) & 3) &&
            4 * width <= pitch && pitch <= STRIDE && base >= FB_SIZE && base <= VRAM - pitch * height;
+}
+
+// If a 16-bit depth buffer is attached, its rows must be wholly
+// separate from the colour surface and the Windows desktop.
+static inline int targets_valid(ULONG base, ULONG width, ULONG height, ULONG pitch, ULONG depth, ULONG zPitch)
+{
+    if (!window_valid(base, width, height, pitch)) return 0;
+    if (!depth) return !zPitch;
+    if (depth < FB_SIZE || ((depth | zPitch) & 3) || zPitch < width * 2 || zPitch > STRIDE ||
+        depth > VRAM - zPitch * height)
+        return 0;
+    return depth >= base + pitch * height || depth + zPitch * height <= base;
 }
 
 #ifdef RS_XPDM_LAB
@@ -49,12 +63,15 @@ enum {
     XP_QUERY = 1,
     XP_MAP,
     XP_UNMAP,
-    XP_TARGET,
+    XP_DEPTH,
     XP_PITCH,
     XP_SHAPE,
     XP_SUBMIT,
     XP_TRANSFER,
     XP_VISIBLE,
-    XP_REJECTED
+    XP_REJECTED,
+    XP_ZPITCH,
+    XP_ZTRANSFER,
+    XP_INDEXED
 };
 #endif

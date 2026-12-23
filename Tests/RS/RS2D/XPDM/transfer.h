@@ -2,16 +2,15 @@
  * have already made this image. Translate only its visible rows.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
-enum { XPDM_COPY = 0x32565352u };
-typedef struct {
-    uint32_t version, size, code, cards, base, pitch, width, height;
-} CopyRequest;
+#include "protocol.h"
 static bool valid_copy(const CopyRequest *q, unsigned first, unsigned end)
 {
-    return q && q->version == 0x10000 && q->size == sizeof(*q) && q->code == XPDM_COPY &&
-           (q->cards == 1 || q->cards == 2) && q->width && q->height && q->width <= 1024 &&
-           q->height <= 768 && q->pitch >= q->width * 4 && q->pitch <= 4096 && !((q->base | q->pitch) & 3) &&
-           q->base >= first && q->base <= end && q->pitch * q->height <= end - q->base;
+    return q && end <= XPDM_BYTES && q->version == XPDM_VERSION && q->size == sizeof(*q) &&
+           (q->code == XPDM_COPY || q->code == XPDM_Z) && (q->cards == 1 || q->cards == 2) && q->width &&
+           q->height && q->width <= 1024 && q->height <= 768 &&
+           q->pitch >= q->width * (q->code == XPDM_Z ? 2 : 4) && q->pitch <= 4096 &&
+           !((q->base | q->pitch) & 3) && q->base >= first && q->base <= end &&
+           q->pitch * q->height <= end - q->base;
 }
 #ifdef XPDM_V2_SOURCE
 static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsigned capacity,
@@ -28,14 +27,18 @@ static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsign
         if (!c->enabled || c->pending || c->reg[V2_INIT0 / 4] || c->reg[V2_LFB_MODE / 4] != 64 ||
             c->reg[V2_CMD_DEPTH / 4] || c->reg[V2_CMD_HOLES / 4] || !v2_surface(c, view + i) ||
             view[i].step != cards || view[i].phase != i || q->width > view[i].width ||
-            q->height > view[i].height || c->front > 1)
+            q->height > view[i].height || c->front > 1 || (q->code == XPDM_Z && view[i].words > V2_WORDS / 3))
             return false;
     }
     for (unsigned y = 0; y < q->height; y++) {
         unsigned n = y & (cards - 1);
         const V2Card *c = pair + n;
-        const uint16_t *src = c->frame + v2_index(view + n, c->front ^ 1, 0, y);
+        const uint16_t *src = c->frame + v2_index(view + n, q->code == XPDM_Z ? 2 : (c->front ^ 1), 0, y);
         uint32_t *out = vram + (q->base + y * q->pitch) / 4;
+        if (q->code == XPDM_Z) {
+            memcpy(out, src, q->width * sizeof(*src));
+            continue;
+        }
         for (unsigned x = 0; x < q->width; x++) {
             unsigned r = src[x] >> 11, g = (src[x] >> 5) & 63, b = src[x] & 31;
             out[x] = (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | (b << 3) | (b >> 2);

@@ -160,6 +160,52 @@ static void parser(void)
     assert(!commands(&f, state, 65537, &v, &err) && !commands(&f, NULL, 4, &v, &err));
 }
 
+static void depth_values(void)
+{
+    DWORD z;
+    assert(!scale_z(0x7fc00000, &z) && !scale_z(0xbf800000, &z) && !scale_z(0x3f800001, &z));
+    assert(scale_z(0x80000000, &z) && !z);
+    for (unsigned i = 0; i <= 65536; i++) {
+        float in = i / 65536.f, ref = in * 65535.f;
+        DWORD bits, result;
+        memcpy(&bits, &in, sizeof bits);
+        memcpy(&result, &ref, sizeof result);
+        assert(scale_z(bits, &z) && z == result);
+    }
+    Frame f;
+    initialize(&f);
+    f.target.depth = FB_SIZE;
+    BYTE data[60] = {0};
+    for (unsigned i = 0; i < 3; ++i) {
+        sample(data + 20 * i, i == 1 ? 640 : 0, i == 2 ? 480 : 0, 0xff123456u);
+        put(data + 20 * i + 8, 0x3f000000);
+    }
+    Vertices v = {data, sizeof(data), 20, 0x44};
+    BYTE clear[36] = {42, 0, 1, 0, 1};
+    DWORD err = 0;
+    put(clear + 28, 640);
+    put(clear + 32, 480);
+    assert(!commands(&f, clear, sizeof clear, &v, &err));
+    clear[4] = 3;
+    assert(!commands(&f, clear, sizeof clear, &v, &err));
+    put(clear + 12, 0x3f800000);
+    assert(commands(&f, clear, sizeof clear, &v, &err));
+    assert(!primitive(&f, &v, 0, 1, 2));
+    f.z = f.zWrite = 1;
+    f.zFunc = 4;
+    assert(!primitive(&f, &v, 0, 1, 2));
+    f.zFunc = 2;
+    assert(primitive(&f, &v, 0, 1, 2) && f.target.draw.scene.v[0].z == 0x46ffff00u);
+    f.zBias = 1;
+    assert(!primitive(&f, &v, 0, 1, 2));
+    assert(targets_valid(FB_SIZE, 640, 480, 2560, FB_SIZE + 480 * 2560, 1280));
+    assert(targets_valid(FB_SIZE + 480 * 1280, 640, 480, 2560, FB_SIZE, 1280));
+    assert(!targets_valid(FB_SIZE, 640, 480, 2560, FB_SIZE + 480 * 2560 - 4, 1280));
+    assert(!targets_valid(FB_SIZE, 640, 480, 2560, VRAM - 480 * 1280 + 4, 1280));
+    assert(!targets_valid(FB_SIZE, 640, 480, 2560, 0, 1280));
+    assert(!targets_valid(FB_SIZE, 640, 480, 2560, 0xfe000000, UINT32_MAX));
+}
+
 static void transfer(unsigned cards)
 {
     V2Card *pair = calloc(cards, sizeof *pair);
@@ -192,6 +238,10 @@ static void transfer(unsigned cards)
         assert(v2_surface(c, &view));
         for (unsigned y = i; y < 4; y += cards) {
             uint16_t *p = c->frame + v2_index(&view, 1, 0, y);
+            uint16_t *aux = c->frame + v2_index(&view, 2, 0, y);
+            aux[0] = y + 1;
+            aux[1] = 0xabcd;
+            aux[2] = 0x1234;
             p[0] = (y & 1) ? 0x07e0 : 0xf800;
             p[1] = 0x001f;
             p[2] = 0x8410;
@@ -225,6 +275,17 @@ static void transfer(unsigned cards)
     assert(dst[-1] == 0xdadadadau);
     for (unsigned i = 0; i < cards; i++) pair[i].front = 1;
     assert(pull_back(pair, cards, ram, VRAM, &q) && !dst[0] && !dst[14]);
+    memset(dst, 0xdd, 64);
+    q.code = XPDM_Z;
+    q.pitch = 8;
+    assert(pull_back(pair, cards, ram, VRAM, &q));
+    for (unsigned y = 0; y < 4; y++) {
+        uint16_t out[4];
+        memcpy(out, dst + y * 2, sizeof out);
+        assert(out[0] == y + 1 && out[1] == 0xabcd && out[2] == 0x1234 && out[3] == 0xdddd);
+    }
+    for (unsigned i = 0; i < cards; i++) pair[i].reg[V2_INIT2 / 4] = (350 << 11) | V2_SYNC;
+    assert(!pull_back(pair, cards, ram, VRAM, &q));
     free(ram);
     free(pair);
 }
@@ -234,6 +295,7 @@ int main(void)
     (void)rs3dInterface;
     (void)xpdmInterface;
     parser();
+    depth_values();
     transfer(1);
     transfer(2);
     puts("XPDM DP2, vertex ranges, video memory and SLI readback OK");

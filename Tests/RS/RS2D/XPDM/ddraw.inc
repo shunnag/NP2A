@@ -25,9 +25,18 @@ static DWORD APIENTRY rs_map(PDD_MAPMEMORYDATA q)
     q->ddRVal = ok ? DD_OK : DDERR_GENERIC;
     return DDHAL_DRIVER_HANDLED;
 }
+static BOOL is_z16(const DDPIXELFORMAT *p)
+{
+    return p->dwSize == sizeof(*p) && p->dwFlags == DDPF_ZBUFFER && p->dwZBufferBitDepth == 16 &&
+           p->dwZBitMask == 65535;
+}
 static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
 {
-    d->ddRVal = d->bIsDifferentPixelFormat ? DDERR_INVALIDPIXELFORMAT : DD_OK;
+    const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
+    if (s && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
+        d->ddRVal = is_z16(&s->ddpfPixelFormat) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
+    else
+        d->ddRVal = d->bIsDifferentPixelFormat ? DDERR_INVALIDPIXELFORMAT : DD_OK;
     return DDHAL_DRIVER_HANDLED;
 }
 static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
@@ -40,7 +49,12 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
             d->ddRVal = DDERR_INVALIDPARAMS;
             return DDHAL_DRIVER_HANDLED;
         }
-        g->lPitch = (g->wWidth * 4 + 15) & ~15;
+        BOOL z = !!(p->ddsCaps.dwCaps & DDSCAPS_ZBUFFER);
+        if (z && (!(p->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !is_z16(&g->ddpfSurface))) {
+            d->ddRVal = DDERR_INVALIDPIXELFORMAT;
+            return DDHAL_DRIVER_HANDLED;
+        }
+        g->lPitch = (g->wWidth * (z ? 2 : 4) + 15) & ~15;
         g->fpVidMem = DDHAL_PLEASEALLOC_BLOCKSIZE;
         g->dwBlockSizeX = g->lPitch;
         g->dwBlockSizeY = g->wHeight;
@@ -55,7 +69,7 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
 static PDD_SURFACE_GLOBAL video_surface(PDD_SURFACE_LOCAL s, const RECTL *r)
 {
     if (!s || !s->lpGbl || !(s->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) ||
-        (s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY))
+        (s->ddsCaps.dwCaps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER)))
         return NULL;
     PDD_SURFACE_GLOBAL g = s->lpGbl;
     if (r->left < 0 || r->top < 0 || r->right <= r->left || r->bottom <= r->top ||
@@ -143,8 +157,9 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     c->dwSize = sizeof(*c);
     c->dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_3D;
     c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED;
-    c->ddsCaps.dwCaps =
-        DDSCAPS_PRIMARYSURFACE | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_VIDEOMEMORY;
+    c->dwZBufferBitDepths = DDBD_16;
+    c->ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE |
+                        DDSCAPS_VIDEOMEMORY | DDSCAPS_ZBUFFER;
     c->dwVidMemTotal = VRAM;
     c->dwVidMemFree = VRAM - FB_SIZE;
     c->dwRops[0xcc >> 5] |= 1u << (0xcc & 31);

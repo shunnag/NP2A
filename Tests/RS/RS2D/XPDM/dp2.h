@@ -4,8 +4,8 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 typedef struct {
     Render target;
-    DWORD id, handle;
-    DWORD cull, fill, shade, z, alpha, alphaTest, tex, fog, stencil;
+    DWORD id, handle, zHandle, indexed;
+    DWORD cull, fill, shade, z, zWrite, zFunc, zBias, alpha, alphaTest, tex, fog, stencil;
     BOOL cleared, dirty, inside, failed;
 } Frame;
 typedef struct {
@@ -42,11 +42,32 @@ static int grid(DWORD bits, unsigned limit)
     if (p > 16 * limit || (p == 16 * limit && (m & ((1u << shift) - 1)))) return -1;
     return (int)p;
 }
+// Screen space Z in [0, 1] maps to [0, 65535]. Form the binary32
+// product in integer registers, including ties-to-even rounding, without
+// touching the process FPU. Tiny values vanish even at 20.12 precision.
+static BOOL scale_z(DWORD bits, DWORD *result)
+{
+    if (bits == 0x80000000u) bits = 0;
+    if (bits > 0x3f800000u) return FALSE;
+    DWORD e = bits >> 23;
+    if (e < 96) {
+        *result = 0;
+        return TRUE;
+    }
+    unsigned long long p = ((bits & 0x7fffffu) | 0x800000u) * 65535ull;
+    DWORD shift = p >= (1ull << 39) ? 16 : 15;
+    DWORD m = (DWORD)(p >> shift);
+    DWORD tail = (DWORD)p & ((1u << shift) - 1), half = 1u << (shift - 1);
+    if (tail > half || (tail == half && (m & 1))) ++m;
+    *result = ((e + shift - 1) << 23) + m;
+    return TRUE;
+}
 static BOOL primitive(Frame *f, const Vertices *vp, ULONG a, ULONG b, ULONG c)
 {
     RS3DScene *scene = &f->target.draw.scene;
-    if (!vp || !f->cleared || f->z || f->alpha || f->alphaTest || f->tex || f->fog || f->stencil ||
-        f->fill != 3 || (f->shade != 1 && f->shade != 2) || !f->cull || f->cull > 3 || !vp->v ||
+    if (f->target.depth ? (f->z != 1 || !f->zWrite || f->zFunc != 2 || f->zBias) : f->z != 0) return FALSE;
+    if (!vp || !f->cleared || f->alpha || f->alphaTest || f->tex || f->fog || f->stencil || f->fill != 3 ||
+        (f->shade != 1 && f->shade != 2) || !f->cull || f->cull > 3 || !vp->v ||
         scene->triangles >= RS3D_MAX_TRIANGLES)
         return FALSE;
     if (!((vp->type == 0x1c4 && vp->stride == 32) || (vp->type == 0x44 && vp->stride == 20) ||
@@ -70,6 +91,7 @@ static BOOL primitive(Frame *f, const Vertices *vp, ULONG a, ULONG b, ULONG c)
         if (x[i] < 0 || y[i] < 0) return FALSE;
         dest->color = (f->shade == 1 && i) ? triangle[0].color : wide(src + 16);
         dest->z = layer;
+        if (f->target.depth && !scale_z(wide(src + 8), &dest->z)) return FALSE;
     }
     int area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
     if (!area || (f->cull == 2 && area > 0) || (f->cull == 3 && area < 0)) return TRUE;
@@ -105,6 +127,15 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                     break;
                 case 9:
                     f->shade = v;
+                    break;
+                case 14:
+                    f->zWrite = v;
+                    break;
+                case 23:
+                    f->zFunc = v;
+                    break;
+                case 47:
+                    f->zBias = v;
                     break;
                 case 15:
                     f->alphaTest = v;
@@ -151,11 +182,13 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             off += 8 * n;
             break;
         case 42: // Clear
-            if (n != 1 || !allow(off, 32, length) || wide(p) != 1 || wide(p + 16) || wide(p + 20) ||
-                wide(p + 24) != f->target.draw.width || wide(p + 28) != f->target.draw.height)
+            if (n != 1 || !allow(off, 32, length) ||
+                (f->target.depth ? (wide(p) != 3 || wide(p + 8) != 0x3f800000u) : wide(p) != 1) ||
+                wide(p + 16) || wide(p + 20) || wide(p + 24) != f->target.draw.width ||
+                wide(p + 28) != f->target.draw.height)
                 return FALSE;
             f->target.draw.scene.background = wide(p + 4);
-            f->target.draw.scene.triangles = 0;
+            f->target.draw.scene.triangles = f->indexed = 0;
             f->dirty = f->cleared = TRUE;
             off += 32;
             break;
@@ -184,6 +217,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             p += 2;
             for (ULONG i = 0; i < n; i++, p += 6)
                 if (!primitive(f, vp, s + word(p), s + word(p + 2), s + word(p + 4))) return FALSE;
+            f->indexed += n;
             off += 2 + 6 * n;
             break;
         }

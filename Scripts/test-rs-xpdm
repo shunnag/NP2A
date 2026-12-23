@@ -101,7 +101,7 @@ def instrument(project):
     """Build lab instrumentation in a copy. The RS app stays unchanged."""
     core = project / "Sources/NP2Core"
     bench = project / "Bench"
-    for path in ("transfer.h", "packet.inc"):
+    for path in ("protocol.h", "transfer.h", "packet.inc"):
         shutil.copy2(LAB / path, core / "rs")
     shutil.copy2(LAB / "host.inc", bench)
     insert = DISPLAY["insert"]
@@ -156,7 +156,7 @@ def instrument(project):
     if(display==3){
         desktop(argv[2],15000);
         launch("a:\\\\dx.exe",12);
-        for(unsigned k=0;!finished && k<16000+80*requested;k++)run(1);
+        for(unsigned k=0;!finished && k<16000+240*requested;k++)run(1);
         xpdm_summary();
         api->terminate();
         return 0;
@@ -194,13 +194,14 @@ def windows(tmp, host, floppy, args):
         fast = boot("fast", "verify", installed).parent
         if args.compare_transfer:
             slow = boot("reference", "verify", installed, True).parent
-            if (fast / "window.rgb").read_bytes() != (slow / "window.rgb").read_bytes():
+            if VD["digest"](fast / "plain.rgb") != VD["digest"](slow / "plain.rgb"):
                 raise SystemExit("Voodoo2 transfer changed visible pixels")
-            old, new = [int((folder / "result.txt").read_text().split()[2]) for folder in (slow, fast)]
-            if min(old, new) <= 0:
-                raise SystemExit("Missing interval count")
-            print(f"Last image identical. First to last present: {old} -> {new} guest retraces "
-                  f"({old/new:.2f}x). Not a wall-clock frame rate.")
+            for i, label in enumerate(("Plain", "Indexed, Z16"), 2):
+                old, new = [int((folder / "result.txt").read_text().split()[i]) for folder in (slow, fast)]
+                if min(old, new) <= 0:
+                    raise SystemExit("Missing interval count")
+                print(f"{label}, {args.frames} identical images. First to last present: {old} -> {new} "
+                      f"guest retraces ({old/new:.2f}x). Not a wall-clock frame rate.")
         if args.png:
             out = tmp / "result.png"
             subprocess.run(["sips", "-s", "format", "png", fast / "scene.ppm", "--out", out],

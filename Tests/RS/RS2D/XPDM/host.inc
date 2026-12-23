@@ -2,12 +2,38 @@
  * DirectX results. The driver and PCI device are independent witnesses.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 extern void xpdm_inventory(unsigned cards);
-extern unsigned xpdm_pixels(unsigned, unsigned, unsigned, unsigned, unsigned, uint32_t *);
+extern unsigned xpdm_pixels(unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, uint32_t *);
 extern void xpdm_result(unsigned);
 static unsigned cards, requested, observed, finished, screenshot, origin, hash, previous;
-static unsigned begin_at, end_at, checked, first_sw, first_hw, dx_seen[100], dx[100];
+static unsigned begin_at[2], end_at[2], checked, first_sw, first_hw, dx_seen[100], dx[100];
 static unsigned width, height, pitch, count, mapped, unmapped, available, transfers, submits;
-static uint32_t scene[480][640];
+static uint32_t scene[480][640], reference_scene[480][640];
+static unsigned depth, zPitch, zcopies, indexed;
+static FILE *images;
+
+// Preserve the first pass privately. The second pass uses a different
+// API and draw order. Check each pixel, independent of the guest hash.
+static void compare_scene(void)
+{
+    CHECK(requested && checked < 2 * requested);
+    if (!checked) {
+        images = fopen("plain.rgb", "w+bx");
+        CHECK(images);
+    }
+    if (checked < requested) {
+        CHECK(!depth && !zPitch);
+        CHECK(fwrite(scene, sizeof scene, 1, images) == 1);
+        if (checked + 1 == requested) CHECK(fseek(images, 0, SEEK_SET) == 0);
+    } else {
+        CHECK(depth && zPitch && zcopies == checked + 1 - requested && indexed == zcopies);
+        CHECK(fread(reference_scene, sizeof reference_scene, 1, images) == 1);
+        CHECK(!memcmp(scene, reference_scene, sizeof scene));
+        if (checked + 1 == 2 * requested) {
+            CHECK(!fclose(images));
+            images = NULL;
+        }
+    }
+}
 
 void xpdm_kernel(unsigned id, unsigned value)
 {
@@ -26,6 +52,22 @@ void xpdm_kernel(unsigned id, unsigned value)
         CHECK(value);
         ++unmapped;
         break;
+    case 4:
+        CHECK(value && !depth && checked == requested);
+        depth = value;
+        break;
+    case 11:
+        CHECK(value && depth);
+        zPitch = value;
+        break;
+    case 12:
+        CHECK(value == (getenv("XPDM_SLOW") ? 3 : 1) && depth);
+        ++zcopies;
+        break;
+    case 13:
+        CHECK(depth && value == 486);
+        ++indexed;
+        break;
     case 5:
         pitch = value;
         break;
@@ -43,7 +85,8 @@ void xpdm_kernel(unsigned id, unsigned value)
         break;
     case 9:
         CHECK(count == (observed ? 486u : 1u));
-        hash = xpdm_pixels(value, width, height, pitch, count, scene[0]);
+        hash = xpdm_pixels(value, width, height, pitch, count, depth, zPitch, scene[0]);
+        if (observed) compare_scene();
         ++observed;
         CHECK(observed == transfers && submits == transfers);
         break;
@@ -94,11 +137,16 @@ static void xpdm_user(unsigned id, unsigned value)
     case 87:
         CHECK(value == 480);
         break;
-    case 88:
-        CHECK(checked == value && observed == checked + 2 && checked < requested);
-        if (!checked) begin_at = frames;
-        end_at = frames;
-        if (++checked == requested) screenshot = frames + 3;
+    case 88: {
+        unsigned pass = !!depth;
+        CHECK(checked == pass * requested + value && observed == checked + 2 && value < requested);
+        if (!value) begin_at[pass] = frames;
+        end_at[pass] = frames;
+        if (++checked == 2 * requested) screenshot = frames + 3;
+        break;
+    }
+    case 93:
+        CHECK(depth && value > 500 && value <= 1900);
         break;
     case 89:
         CHECK(value == 1);
@@ -155,16 +203,20 @@ static void xpdm_summary(void)
     CHECK(finished && dx_seen[89] == 1 && available && dx_seen[65] == 1);
     CHECK(dx[58] == 1 && dx_seen[57] == 1 && first_sw == 1 && first_hw == !!cards);
     CHECK(!cards ? (dx[53] & 0x02000000) : ((dx[53] & 1) && !dx[65]));
-    CHECK(checked == (cards ? requested : 0) && observed == checked + !!cards && !screenshot);
-    CHECK(dx_seen[84] == !!cards && dx_seen[85] == checked && dx_seen[86] == checked &&
+    CHECK(checked == (cards ? 2 * requested : 0) && observed == checked + !!cards && !screenshot);
+    CHECK(dx_seen[84] == 2 * !!cards && dx_seen[85] == checked && dx_seen[86] == checked &&
           dx_seen[87] == checked);
-    CHECK(dx_seen[90] == !!cards && dx_seen[91] == !!cards && dx_seen[92] == !!cards);
-    CHECK(mapped == unmapped && (cards ? mapped >= 2 : !mapped));
+    CHECK(dx_seen[90] == 2 * !!cards && dx_seen[91] == 2 * !!cards && dx_seen[92] == 2 * !!cards &&
+          dx_seen[93] == checked / 2);
+    CHECK(mapped == unmapped && (cards ? mapped >= 3 : !mapped));
     xpdm_result(checked);
-    printf("D3D7: %u RGB, %u HAL, %u mapped views released, %u animated frames in %u retraces\n", first_sw,
-           first_hw, unmapped, checked, end_at - begin_at);
+    unsigned plain = end_at[0] - begin_at[0], reverse = end_at[1] - begin_at[1];
+    CHECK(!images && indexed == checked / 2 && zcopies == indexed);
+    printf("D3D7: %u RGB, %u HAL, %u maps released, %u pairs of identical frames (%u plain, %u indexed Z16 "
+           "retraces)\n",
+           first_sw, first_hw, unmapped, indexed, plain, reverse);
     FILE *s = fopen("result.txt", "wx");
     CHECK(s);
-    fprintf(s, "%u %u %u\n", cards, checked, end_at - begin_at);
+    fprintf(s, "%u %u %u %u\n", cards, checked, plain, reverse);
     CHECK(fclose(s) == 0);
 }

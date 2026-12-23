@@ -61,10 +61,19 @@ static void cubes(unsigned frame)
     }
 }
 
-static HRESULT demo(unsigned frames)
+static HRESULT CALLBACK z_format(DDPIXELFORMAT *format, void *result)
+{
+    if (format->dwFlags != DDPF_ZBUFFER || format->dwZBufferBitDepth != 16 || format->dwZBitMask != 0xffff)
+        return D3DENUMRET_OK;
+    *(DDPIXELFORMAT *)result = *format;
+    return D3DENUMRET_CANCEL;
+}
+static WORD indices[TRIS * 3];
+static DWORD samples[240];
+static HRESULT demo(unsigned frames, BOOL depth)
 {
     IDirectDraw7 *dd = NULL;
-    IDirectDrawSurface7 *s = NULL;
+    IDirectDrawSurface7 *s = NULL, *zs = NULL;
     IDirect3D7 *d3 = NULL;
     IDirect3DDevice7 *dev = NULL;
     HWND w = NULL;
@@ -87,6 +96,15 @@ static HRESULT demo(unsigned frames)
     DO(IDirectDraw7_SetCooperativeLevel(dd, NULL, DDSCL_NORMAL));
     DO(IDirectDraw7_QueryInterface(dd, &IID_IDirect3D7, (void **)&d3));
     DO(IDirectDraw7_CreateSurface(dd, &d, &s, NULL));
+    if (depth) {
+        DDSURFACEDESC2 zd = d;
+        zd.dwFlags |= DDSD_PIXELFORMAT;
+        zd.ddsCaps.dwCaps = DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY;
+        DO(IDirect3D7_EnumZBufferFormats(d3, &IID_IDirect3DHALDevice, z_format, &zd.ddpfPixelFormat));
+        DO(zd.ddpfPixelFormat.dwSize ? DD_OK : DDERR_INVALIDPIXELFORMAT);
+        DO(IDirectDraw7_CreateSurface(dd, &zd, &zs, NULL));
+        DO(IDirectDrawSurface7_AddAttachedSurface(s, zs));
+    }
     DO(IDirect3D7_CreateDevice(d3, &IID_IDirect3DHALDevice, s, &dev));
     D3DDEVICEDESC7 caps = {0};
     DO(IDirect3DDevice7_GetCaps(dev, &caps));
@@ -94,7 +112,11 @@ static HRESULT demo(unsigned frames)
     report(91, caps.dwDevCaps);
     DO(IDirect3DDevice7_SetViewport(dev, &vp));
     DO(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE));
-    DO(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_ZENABLE, FALSE));
+    DO(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_ZENABLE, depth));
+    if (depth) {
+        DO(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_ZWRITEENABLE, TRUE));
+        DO(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESS));
+    }
     DO(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_LIGHTING, FALSE));
     RECT rc = {0, 0, DEMO_X + 16, DEMO_Y + 42};
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
@@ -132,15 +154,28 @@ static HRESULT demo(unsigned frames)
             DispatchMessageA(&msg);
         }
         cubes(f * 3);
-        DO(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xff090e20, 1, 0));
+        DO(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET | (depth ? D3DCLEAR_ZBUFFER : 0), 0xff090e20,
+                                  1, 0));
         DO(IDirect3DDevice7_BeginScene(dev));
-        // A large submission can arrive as a process-memory pointer.
-        // Small ones normally arrive inside a system-memory surface.
-        unsigned step_size = (f & 1) ? 6 : count;
-        for (unsigned i = 0; i < count; i += step_size) {
-            hr = IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, D3DFVF_XYZRHW | D3DFVF_DIFFUSE,
-                                                shape + i, step_size, 0);
-            if (FAILED(hr)) break;
+        if (depth) {
+            // Reverse submission order. The Z buffer must reproduce the
+            // earlier back-to-front image for every overlapping triangle.
+            for (unsigned k = 0; k < TRIS; ++k)
+                for (unsigned v = 0; v < 3; ++v) {
+                    shape[k * 3 + v].z = (TRIS - k) * (1.f / 512);
+                    indices[k * 3 + v] = (TRIS - 1 - k) * 3 + v;
+                }
+            hr = IDirect3DDevice7_DrawIndexedPrimitive(
+                dev, D3DPT_TRIANGLELIST, D3DFVF_XYZRHW | D3DFVF_DIFFUSE, shape, count, indices, count, 0);
+        } else {
+            // A large submission can arrive as a process-memory pointer.
+            // Small ones normally arrive inside a system-memory surface.
+            unsigned step_size = (f & 1) ? 6 : count;
+            for (unsigned i = 0; i < count; i += step_size) {
+                hr = IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, D3DFVF_XYZRHW | D3DFVF_DIFFUSE,
+                                                    shape + i, step_size, 0);
+                if (FAILED(hr)) break;
+            }
         }
         HRESULT end = IDirect3DDevice7_EndScene(dev);
         DO(hr);
@@ -160,7 +195,8 @@ static HRESULT demo(unsigned frames)
             SetDIBitsToDevice(dc, 8, 8, DEMO_X, DEMO_Y, 0, 0, 0, DEMO_Y, d.lpSurface, &info, DIB_RGB_COLORS);
         SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
         SetBkMode(dc, TRANSPARENT);
-        const char *titles[] = {"Direct3D 7    /    HAL", "RS2D   +   RS3D", "640 x 480", "486 triangles"};
+        const char *titles[] = {"Direct3D 7    /    HAL", "RS2D   +   RS3D",
+                                depth ? "640 x 480   Z16" : "640 x 480", "486 triangles"};
         const int bounds[] = {5, 230, 404, 510, 651};
         for (int i = 0; i < 4; i++) {
             RECT bar = {bounds[i], DEMO_Y + 16, bounds[i + 1] - 2, DEMO_Y + 39};
@@ -176,13 +212,35 @@ static HRESULT demo(unsigned frames)
         report(86, dx_pixel(&d, 0, 0));
         report(87, rows);
         DO(IDirectDrawSurface7_Unlock(s, NULL));
+        if (depth) {
+            DO(samples[f] == hash ? DD_OK : E_FAIL);
+            DDSURFACEDESC2 zd = {0};
+            zd.dwSize = sizeof zd;
+            DO(IDirectDrawSurface7_Lock(zs, NULL, &zd, DDLOCK_READONLY | DDLOCK_WAIT, NULL));
+            unsigned hits = 0, invalid = 0;
+            for (unsigned y = 0; y < DEMO_Y; y += 13)
+                for (unsigned x = 0; x < DEMO_X; x += 13) {
+                    WORD z = *(const WORD *)((const BYTE *)zd.lpSurface + y * zd.lPitch + 2 * x);
+                    if (z == 65535) continue;
+                    ++hits;
+                    if ((z & 127) != 127 || z >= TRIS * 128) ++invalid;
+                }
+            DO(IDirectDrawSurface7_Unlock(zs, NULL));
+            DO(!invalid && hits > 500 ? DD_OK : E_FAIL);
+            report(93, hits);
+        } else
+            samples[f] = hash;
         report(88, f);
     }
-    Sleep(400);
+    if (depth) Sleep(400);
 out:
     if (FAILED(hr)) report(83, step);
-    if (w) DestroyWindow(w);
+    if (w) {
+        DestroyWindow(w);
+        UnregisterClassA("RSProbe", GetModuleHandleA(NULL));
+    }
     if (dev) IDirect3DDevice7_Release(dev);
+    if (zs) IDirectDrawSurface7_Release(zs);
     if (s) IDirectDrawSurface7_Release(s);
     if (d3) IDirect3D7_Release(d3);
     if (dd) IDirectDraw7_Release(dd);
@@ -202,7 +260,10 @@ void start(void)
     report(65, hr);
     if (hw) IDirectDraw7_Release(hw);
     rs_directx();
-    if (RS_XPDM_CARDS) report(84, demo(RS_XPDM_FRAMES));
+    if (RS_XPDM_CARDS) {
+        report(84, demo(RS_XPDM_FRAMES, FALSE));
+        report(84, demo(RS_XPDM_FRAMES, TRUE));
+    }
     report(89, 1);
     ExitProcess(0);
 }

@@ -94,16 +94,21 @@ ULONG check_cards(void)
 
 // Deliberately simple reference path on an unextended NPDISP host.
 // Only read the same completed frame. Never repeat an accepted draw.
-static int read_rows(HANDLE device, const Render *q, UCHAR *pixels)
+static int read_rows(HANDLE device, const CopyRequest *q, UCHAR *pixels)
 {
-    RS3DMode region = {q->draw.width, q->draw.height};
+    RS3DMode region = {q->width, q->height};
     ULONG bytes = region.width * region.height * sizeof(USHORT);
     USHORT *buffer = ExAllocatePoolWithTag(PagedPool, bytes, 0x33445253);
     if (!buffer) return 0;
-    NTSTATUS s = call(device, READ_BACK, &region, sizeof region, buffer, bytes);
+    NTSTATUS s =
+        call(device, q->code == XPDM_Z ? READ_DEPTH : READ_BACK, &region, sizeof region, buffer, bytes);
     if (NT_SUCCESS(s)) {
         for (ULONG y = 0; y < region.height; y++) {
             ULONG *row = (ULONG *)(pixels + q->base + y * q->pitch);
+            if (q->code == XPDM_Z) {
+                RtlCopyMemory(row, buffer + y * region.width, region.width * 2);
+                continue;
+            }
             for (ULONG x = 0; x < region.width; x++) {
                 ULONG v = buffer[y * region.width + x];
                 ULONG r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
@@ -115,11 +120,25 @@ static int read_rows(HANDLE device, const Render *q, UCHAR *pixels)
     return NT_SUCCESS(s);
 }
 
+// Try a synchronous copy between adapters. Use register reads if
+// this test host has no copy extension.
+static int copy_buffer(const Pair *pair, ULONG *control, UCHAR *pixels, const Render *q, BOOL z)
+{
+    CopyRequest packet = {XPDM_VERSION,  sizeof(packet),         z ? XPDM_Z : XPDM_COPY,
+                          pair->count,   z ? q->depth : q->base, z ? q->zPitch : q->pitch,
+                          q->draw.width, q->draw.height};
+    WRITE_REGISTER_ULONG(control + 13, (ULONG)&packet);
+    WRITE_REGISTER_ULONG(control + 14, packet.code);
+    ULONG result = READ_REGISTER_ULONG(control + 15);
+    xpdm_report(z ? XP_ZTRANSFER : XP_TRANSFER, result);
+    return result == 1 || (result == 3 && read_rows(pair->handle[0], &packet, pixels));
+}
+
 ULONG show_frame(const Render *q, ULONG size, UCHAR *pixels, ULONG *control)
 {
     if (!test_machine() || !pixels || !control || !q || size < RENDER_BYTES(0) ||
         q->draw.scene.triangles > RS3D_MAX_TRIANGLES || size != RENDER_BYTES(q->draw.scene.triangles) ||
-        !window_valid(q->base, q->draw.width, q->draw.height, q->pitch))
+        !targets_valid(q->base, q->draw.width, q->draw.height, q->pitch, q->depth, q->zPitch))
         return 0;
     ULONG w = q->draw.width, h = q->draw.height;
     Pair pair = {0};
@@ -131,17 +150,10 @@ ULONG show_frame(const Render *q, ULONG size, UCHAR *pixels, ULONG *control)
     for (ULONG i = 0; i < pair.count; i++) {
         if (!NT_SUCCESS(call(pair.handle[i], RS3D_MODE, &m, sizeof m, NULL, 0))) goto out;
     }
-    if (!NT_SUCCESS(call(pair.handle[0], DRAW_BACK, &q->draw, size - 8, NULL, 0))) goto out;
+    if (!NT_SUCCESS(call(pair.handle[0], DRAW_BACK, &q->draw, size - 16, NULL, 0))) goto out;
     xpdm_report(XP_SUBMIT, q->draw.scene.triangles);
-    // Optional guest-to-guest copy between adapters. Never refer to a
-    // virtual address supplied by the application. The packet is on the
-    // miniport's stack and the host consumes it synchronously.
-    ULONG packet[] = {0x10000, 32, 0x32565352, pair.count, q->base, q->pitch, w, h};
-    WRITE_REGISTER_ULONG(control + 13, (ULONG)packet);
-    WRITE_REGISTER_ULONG(control + 14, packet[2]);
-    ULONG result = READ_REGISTER_ULONG(control + 15);
-    xpdm_report(XP_TRANSFER, result);
-    ok = result == 1 || read_rows(pair.handle[0], q, pixels);
+    ok = copy_buffer(&pair, control, pixels, q, FALSE) &&
+         (!q->depth || copy_buffer(&pair, control, pixels, q, TRUE));
     if (ok) xpdm_report(XP_VISIBLE, q->base);
 out:
     stop_cards(&pair);

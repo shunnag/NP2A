@@ -41,7 +41,7 @@ Scripts/test-rs-export --build settings
 
 [0125](../../Patches/NP2kai/0125-rs-nd2-movsd.patch) はRSの文字列命令とNPDISPの線形フレームバッファの両方を使います。`core`、`settings`、`full` の各差分はこの経路を含みます。[転送の条件](windows2000-nd2.md#公開版ドライバを使ったまま画面転送を軽くする)と[ページ単位の比較試験](../../Tests/RS/ND2/span.inc)も確認してください。`nd2` 単体はCPUを組み込まずに表示側の処理だけを試せます。
 
-[RS2Dの試作](windows2000-rs2d.md)と[Voodoo2の検証環境](voodoo2.md)は `full` で再現できます。`core` と `settings` は仮想Voodoo2本体とMetalを含みます。ゲストのRS3D・RSV2、試験用コアの計測、RS2Dは `full` だけに含めます。[NP21/W用の提案](../../Patches/NP21W/README.md)は対象の上流ソースと検証方法が異なります。
+[RS2Dの試作](windows2000-rs2d.md)と[Voodoo2の検証環境](voodoo2.md)は `full` で再現できます。`core` と `settings` は仮想Voodoo2本体とMetalを含みます。ゲストのRS3D・RSV2、試験用コアの計測、RS2D、[Direct3D 7 HALの試作](windows2000-xpdm.md)は `full` だけに含めます。[NP21/W用の提案](../../Patches/NP21W/README.md)は対象の上流ソースと検証方法が異なります。
 
 ## まず小さな変更を試す
 

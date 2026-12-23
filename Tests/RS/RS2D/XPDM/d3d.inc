@@ -17,11 +17,20 @@ static void clear_context(void)
 static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
 {
     d->ddrval = DDERR_UNSUPPORTED;
-    if (!d->lpDDS || !d->lpDDS->lpGbl || d->lpDDSZ) return DDHAL_DRIVER_HANDLED;
+    if (!d->lpDDS || !d->lpDDS->lpGbl) return DDHAL_DRIVER_HANDLED;
     DD_SURFACE_GLOBAL *s = d->lpDDS->lpGbl;
     DWORD caps = d->lpDDS->ddsCaps.dwCaps;
-    if (!(caps & DDSCAPS_VIDEOMEMORY) || (caps & DDSCAPS_SYSTEMMEMORY) ||
-        !window_valid(s->fpVidMem, s->wWidth, s->wHeight, s->lPitch))
+    PDD_SURFACE_LOCAL zs = d->lpDDSZLcl;
+    DD_SURFACE_GLOBAL *zg = zs ? zs->lpGbl : NULL;
+    if (zs && (!zg ||
+               (zs->ddsCaps.dwCaps & (DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY)) !=
+                   (DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY) ||
+               !(zs->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !is_z16(&zg->ddpfSurface) ||
+               zg->wWidth != s->wWidth || zg->wHeight != s->wHeight))
+        return DDHAL_DRIVER_HANDLED;
+    if (!(caps & DDSCAPS_VIDEOMEMORY) || (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER)) ||
+        !targets_valid(s->fpVidMem, s->wWidth, s->wHeight, s->lPitch, zg ? zg->fpVidMem : 0,
+                       zg ? zg->lPitch : 0))
         return DDHAL_DRIVER_HANDLED;
 
     EngAcquireSemaphore(lock);
@@ -32,6 +41,16 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->target.draw.width = s->wWidth;
         owner->target.draw.height = s->wHeight;
         if (d->lpDDS->lpSurfMore) owner->handle = d->lpDDS->lpSurfMore->dwSurfaceHandle;
+        if (zg) {
+            owner->target.depth = zg->fpVidMem;
+            owner->target.zPitch = zg->lPitch;
+            if (zs->lpSurfMore) owner->zHandle = zs->lpSurfMore->dwSurfaceHandle;
+            owner->z = 1;
+            owner->zWrite = 1;
+            owner->zFunc = 4; // D3D default LESSEQUAL
+            xpdm_report(XP_DEPTH, zg->fpVidMem);
+            xpdm_report(XP_ZPITCH, zg->lPitch);
+        }
         if (!++next_id) ++next_id;
         owner->id = next_id;
         owner->fill = 3;
@@ -59,7 +78,9 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
     PDD_SURFACE_LOCAL s = d->lpDDSLcl;
     if (s && s->lpGbl && !s->lpGbl->fpVidMem && s->lpSurfMore) {
         EngAcquireSemaphore(lock);
-        if (owner && local == d->lpDDLcl && owner->handle && owner->handle == s->lpSurfMore->dwSurfaceHandle)
+        if (owner && local == d->lpDDLcl && s->lpSurfMore->dwSurfaceHandle &&
+            (owner->handle == s->lpSurfMore->dwSurfaceHandle ||
+             owner->zHandle == s->lpSurfMore->dwSurfaceHandle))
             clear_context();
         EngReleaseSemaphore(lock);
     }
@@ -145,6 +166,7 @@ static DWORD APIENTRY rs_dp2(D3DNTHAL_DRAWPRIMITIVES2DATA *d)
         BOOL ok = commands(f, data, d->dwCommandLength, &vp, &off);
         if (ok && f->dirty && !f->inside) {
             Render *r = &f->target;
+            if (r->depth) xpdm_report(XP_INDEXED, f->indexed);
             ok = request(primary->port, TEST_SCENE, r, RENDER_BYTES(r->draw.scene.triangles), NULL, 0);
             f->dirty = FALSE;
         }
@@ -194,6 +216,9 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
                                          .wMaxTextureBlendStages = 1,
                                          .wMaxSimultaneousTextures = 1};
     const GUID *id = &d->guidInfo;
+    // NT5 can enumerate our single 16-bit, stencil-free format from
+    // DDBD_16 alone. Leave the optional extended format query to the
+    // runtime. Inspect the actual Z surface again at context creation.
     if (same(id, &GUID_D3DExtendedCaps)) {
         p = &x;
         size = sizeof(x);
@@ -237,19 +262,21 @@ static void init_d3d(DD_HALINFO *info)
     g.dwNumClipVertices = 20;
     D3DNTHALDEVICEDESC_V1 *h = &g.hwCaps;
     h->dwSize = sizeof(*h);
-    h->dwFlags =
-        D3DDD_COLORMODEL | D3DDD_DEVCAPS | D3DDD_TRICAPS | D3DDD_DEVICERENDERBITDEPTH | D3DDD_MAXVERTEXCOUNT;
+    h->dwFlags = D3DDD_COLORMODEL | D3DDD_DEVCAPS | D3DDD_TRICAPS | D3DDD_DEVICERENDERBITDEPTH |
+                 D3DDD_DEVICEZBUFFERBITDEPTH | D3DDD_MAXVERTEXCOUNT;
     h->dcmColorModel = D3DCOLOR_RGB;
     h->dwDevCaps = D3DDEVCAPS_FLOATTLVERTEX | D3DDEVCAPS_TLVERTEXSYSTEMMEMORY |
                    D3DDEVCAPS_EXECUTESYSTEMMEMORY | D3DDEVCAPS_CANRENDERAFTERFLIP |
                    D3DDEVCAPS_DRAWPRIMITIVES2EX | D3DDEVCAPS_DRAWPRIMTLVERTEX | D3DDEVCAPS_DRAWPRIMITIVES2 |
                    D3DDEVCAPS_HWRASTERIZATION;
     h->dwDeviceRenderBitDepth = DDBD_32;
+    h->dwDeviceZBufferBitDepth = DDBD_16;
+    h->dpcTriCaps.dwZCmpCaps = D3DPCMPCAPS_LESS;
     h->dwMaxVertexCount = 65535;
     h->dpcLineCaps.dwSize = h->dpcTriCaps.dwSize = sizeof(D3DPRIMCAPS);
     h->dpcTriCaps.dwMiscCaps = D3DPMISCCAPS_CULLNONE | D3DPMISCCAPS_CULLCW | D3DPMISCCAPS_CULLCCW;
     h->dpcTriCaps.dwShadeCaps = D3DPSHADECAPS_COLORFLATRGB | D3DPSHADECAPS_COLORGOURAUDRGB;
-    h->dpcTriCaps.dwRasterCaps = D3DPRASTERCAPS_SUBPIXEL;
+    h->dpcTriCaps.dwRasterCaps = D3DPRASTERCAPS_SUBPIXEL | D3DPRASTERCAPS_ZTEST;
     h->dpcTriCaps.dwSrcBlendCaps = D3DPBLENDCAPS_ONE;
     h->dpcTriCaps.dwDestBlendCaps = D3DPBLENDCAPS_ZERO;
     b.dwSize = sizeof(b);

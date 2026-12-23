@@ -43,7 +43,7 @@ Scripts/build-rs-voodoo2 --llvm-mingw /path/to/llvm-mingw \
 ## 対応するソフト
 
 - **RS3D** は、対応ソフトから三角形を受け取り、Voodoo2の命令FIFOへ送ります。1回に最大512個の三角形、RGB565の表裏面と16ビットの深度面を使います。仮想ボード固有のサブシステムIDと署名を確認し、ユーザープログラムにレジスタや物理メモリを公開しません。
-- **DirectX 7** では [RSDX7](../../Guest/Windows2000/Voodoo2/dxdemo.c) がWindowsのRGBデバイスで `IDirect3DVertexBuffer7::ProcessVertices` を呼び、計算済みの頂点を[専用インターフェース](../../Guest/Windows2000/Voodoo2/dx7.h)に送ります。これを使うにはプログラム側の対応が必要です。WindowsのDLLは変更しません。既存ゲーム向けのDirect3D HALやGlide・OpenGL互換DLLは含まれていません。
+- **DirectX 7** では [RSDX7](../../Guest/Windows2000/Voodoo2/dxdemo.c) がWindowsのRGBデバイスで `IDirect3DVertexBuffer7::ProcessVertices` を呼び、計算済みの頂点を[専用インターフェース](../../Guest/Windows2000/Voodoo2/dx7.h)に送ります。これを使うにはプログラム側の対応が必要です。WindowsのDLLは変更しません。このディスクにDirect3D HALやGlide・OpenGL互換DLLは含まれていません。標準APIで描画する[Direct3D 7 HALの試作](windows2000-xpdm.md)は専用の試験環境で動きます。
 - **Metal** は対応するAppleシリコンで自動的に使います。条件の合う不透明な三角形の一括描画、SLIの行の合成、RGB565の表示変換を担当します。テクスチャ付きの三角形などはCPUで処理します。障害を切り分けるときは上のコマンドの先頭に `NP2A_RS_VOODOO2_METAL=0` を付けると三角形の処理だけをCPUに戻せます。
 
 [PCI・Glide・OpenGL・DirectXの試験結果と再現方法](voodoo2.md) · [Windows 2000の設定](windows2000-desktop.md)

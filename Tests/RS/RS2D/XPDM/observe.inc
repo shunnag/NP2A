@@ -7,9 +7,9 @@
 
 bool xpdm_copy(uint32_t *dst, const CopyRequest *q)
 {
-    if (!dst || !valid_copy(q, 1024 * 768 * 4, ND2_SIZE)) return false;
+    if (!dst || !valid_copy(q, 1024 * 768 * 4, XPDM_BYTES)) return false;
     v2_checked_finish();
-    return pull_back(v2_chip, rs_v2_count, dst, ND2_SIZE, q);
+    return pull_back(v2_chip, rs_v2_count, dst, XPDM_BYTES, q);
 }
 
 V2_API void xpdm_inventory(unsigned cards)
@@ -23,30 +23,44 @@ V2_API void xpdm_inventory(unsigned cards)
 }
 
 V2_API unsigned xpdm_pixels(unsigned base, unsigned width, unsigned height, unsigned pitch, unsigned tris,
-                            uint32_t *window)
+                            unsigned depth, unsigned zPitch, uint32_t *window)
 {
     V2Surface s;
     V2_REQUIRE(rs_v2_count && rs_v2_count <= 2 && rs_nd2.pixels);
     V2_REQUIRE((width == 128 && height == 96 && tris == 1) || (width == 640 && height == 480 && tris == 486));
     V2_REQUIRE(!(pitch & 3) && !(base & 3) && base >= 1024 * 768 * 4 && pitch >= width * 4 && pitch <= 4096);
-    V2_REQUIRE(base <= ND2_SIZE - height * pitch && !reference && !v2_submitted && !v2_swaps);
+    V2_REQUIRE(base <= XPDM_BYTES - height * pitch && !reference && !v2_submitted && !v2_swaps);
+    if (depth)
+        V2_REQUIRE(tris == 486 && !(depth & 3) && !(zPitch & 3) && depth >= 1024 * 768 * 4 &&
+                   zPitch >= 2 * width && zPitch <= 4096 && depth <= XPDM_BYTES - height * zPitch);
     V2_REQUIRE(rs_v2_count == 1 || v2_linked(v2_chip, v2_chip + 1));
     for (unsigned i = 0; i < rs_v2_count; i++) {
         const V2Card *c = v2_chip + i;
         V2_REQUIRE(c->enabled && !c->pending && !c->front && v2_changes[i]);
         V2_REQUIRE(v2_surface(c, &s) && s.step == rs_v2_count && s.phase == i && s.width == 640 &&
-                   s.height == 480 && c->fifo.packets[3] == tris && c->fifo.jumps == 1);
+                   s.height == 480 && c->fifo.packets[3] == tris &&
+                   c->fifo.jumps == 1u + (depth && getenv("XPDM_SLOW")) && s.words <= V2_WORDS / 3);
     }
     unsigned changed[2] = {0, 0}, hash = 2166136261u;
     for (unsigned y = 0; y < height; y++) {
         const V2Card *c = v2_chip + y % rs_v2_count;
         const uint32_t *line = rs_nd2.pixels + (base + y * pitch) / 4;
         const uint16_t *rgb = c->frame + v2_index(&s, 1, 0, y);
+        const uint16_t *aux = c->frame + v2_index(&s, 2, 0, y);
+        if (depth) V2_REQUIRE(!memcmp(aux, rs_nd2.pixels + (depth + y * zPitch) / 4, width * 2));
         for (unsigned x = 0; x < width; x++) {
             unsigned v = rgb[x];
             unsigned r = (v & 0xf800) << 8, g = (v & 0x07e0) << 5, b = (v & 31) << 3;
             unsigned expected = r | ((r >> 5) & 0x070000) | g | ((g >> 6) & 0x300) | b | (b >> 5);
             V2_REQUIRE(line[x] == expected);
+            if (depth) {
+                // An interpolated shadow can quantise to the same RGB565
+                // value as the clear colour. Only Z reveals coverage.
+                if (aux[x] == 65535)
+                    V2_REQUIRE(expected == 0x080c21u);
+                else
+                    V2_REQUIRE((aux[x] & 127) == 127 && aux[x] < 486 * 128);
+            }
             if (tris == 486) window[y * width + x] = expected;
             if (tris == 1) {
                 // Exact pixel centres for the independent triangle in

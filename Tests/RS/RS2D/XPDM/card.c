@@ -37,12 +37,23 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
         if (get(b, LFB_MODE) != 64) return STATUS_DEVICE_CONFIGURATION_ERROR;
         return STATUS_SUCCESS;
     }
-    if (code == READ_BACK && in == sizeof(RS3DMode)) {
+    if ((code == READ_BACK || code == READ_DEPTH) && in == sizeof(RS3DMode)) {
         const RS3DMode *m = data;
         ULONG w = m->width, h = m->height;
         if (!w || w > b->width || !h || h > b->height || out != 2 * w * h || !idle(b) ||
             get(b, LFB_MODE) != 64)
             return STATUS_INVALID_PARAMETER;
+        if (code == READ_DEPTH) {
+            // The LFB selector is a draw register. Change it through
+            // a drained FIFO and leave the snooping board in step.
+            if (get(b, CMD_READ) != RING) return STATUS_DEVICE_BUSY;
+            b->cursor = 0;
+            reg_packet(b, LFB_MODE, 128);
+            emit(b, (RING << 4) | 0x18);
+            put(b, CMD_BUMP, b->cursor);
+            if (!idle(b) || get(b, CMD_READ) != RING || get(b, LFB_MODE) != 128)
+                return STATUS_IO_DEVICE_ERROR;
+        }
         USHORT *dst = data;
         for (ULONG y = 0; y < h; y++)
             for (ULONG x = 0; x < w; x += 2) {
