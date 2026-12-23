@@ -11,6 +11,8 @@ typedef struct {
     V2Card *chip;
     V2Surface view[2];
     unsigned materials, used, width, height, refs;
+    // One-based material/sampler indices. No guest pointers survive a draw.
+    uint16_t recent[256];
 } RS8Queue;
 
 static RS8Queue rs8_queue;
@@ -81,7 +83,7 @@ static void rs8_flush(void)
 }
 
 // A DP2 draw may refer to a mutable surface, even at exactly the same
-// guest address. Share the last immutable snapshot only on a full byte
+// guest address. Share an immutable snapshot only on a full byte
 // match, including row padding and all mip levels.
 static bool rs8_same_image(const RS8Queue *a, const RS8Target *r, const unsigned *sizes,
                            const RS8Image *img, const RS8Image *old)
@@ -92,6 +94,26 @@ static bool rs8_same_image(const RS8Queue *a, const RS8Target *r, const unsigned
         if (old->pitch[j] != img->pitch[j] ||
             memcmp(a->map.textures + old->offset[j], r->ram + img->offset[j], sizes[j])) return false;
     return true;
+}
+
+// A material often returns after a different texture, or on the other
+// sampler. The guest offset only supplies a candidate. A collision, an
+// alias and an in-place update all go through the same full comparison.
+static unsigned rs8_slot(const RS8Image *s)
+{
+    return (s->offset[0] * 0x9e3779b1u) >> 24;
+}
+
+static const RS8Image *rs8_recent(const RS8Queue *a, const RS8Target *r, const unsigned *sizes,
+                                  const RS8Image *img, const RS8Image *prev)
+{
+    if (rs8_same_image(a, r, sizes, img, prev)) return prev;
+    unsigned code = a->recent[rs8_slot(img)];
+    if (!code) return NULL;
+    const RS8Material *m = a->map.materials + ((code - 1) / 2);
+    const RS8Image *other = code & 1 ? &m->image : &m->next.image;
+    if (other == prev || !rs8_same_image(a, r, sizes, img, other)) return NULL;
+    return other;
 }
 
 static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
@@ -122,16 +144,16 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     if (rs8_pending() && (a->chip != r->chip || b->cards != q->cards || a->width != q->width ||
         a->height != q->height || RS8_GROUP - b->faces < q->count ||
         a->materials == RS8_MATERIALS || RS8_REFS - a->refs < refs)) rs8_flush();
-    bool reuse[2] = {false, false};
+    const RS8Image *reuse[2] = {NULL, NULL};
     if (a->materials) {
         const RS8Material *old = &a->map.materials[a->materials - 1];
         // Reuse each snapshot independently. A capacity flush also
         // invalidates the other sampler's previously matching image.
-        reuse[0] = bytes[0] && rs8_same_image(a, r, sizes[0], image[0], &old->image);
-        reuse[1] = bytes[1] && rs8_same_image(a, r, sizes[1], image[1], &old->next.image);
+        if (bytes[0]) reuse[0] = rs8_recent(a, r, sizes[0], image[0], &old->image);
+        if (bytes[1]) reuse[1] = rs8_recent(a, r, sizes[1], image[1], &old->next.image);
         if ((reuse[0] ? 0 : bytes[0]) + (reuse[1] ? 0 : bytes[1]) > RS8_SNAPSHOT - a->used) {
             rs8_flush();
-            reuse[0] = reuse[1] = false;
+            reuse[0] = reuse[1] = NULL;
         }
     }
     if (!rs8_pending()) {
@@ -159,8 +181,10 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     memcpy(m->bump, r->bump, sizeof m->bump);
     for (unsigned i = 0; i < 2; ++i) {
         RS8Image *copy = i ? &m->next.image : &m->image;
+        _Static_assert(RS8_MATERIALS * 2 <= UINT16_MAX, "snapshot cache index");
+        if (bytes[i]) a->recent[rs8_slot(image[i])] = (uint16_t)(2 * index + i + 1);
         if (reuse[i]) {
-            *copy = i ? m[-1].next.image : m[-1].image;
+            *copy = *reuse[i];
             continue;
         }
         *copy = *image[i];

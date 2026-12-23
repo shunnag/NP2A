@@ -315,6 +315,86 @@ static void geometry(unsigned cards, bool dual, bool replay)
     free(v);
 }
 
+// Alternate the same two surfaces between both samplers. The last byte
+// of a mip changes after 32 draws. A stale snapshot, a hash-only match
+// or a lost image after a flush must be visible in the result.
+static void alternating(void)
+{
+    enum { width = 640, height = 480, bytes = 256 * 256 * 4 };
+    V2Card *cpu = calloc(2, sizeof *cpu), *gpu = calloc(2, sizeof *gpu);
+    uint8_t *ram = calloc(1, XPDM_BYTES);
+    assert(cpu && gpu && ram);
+    board(cpu, 2, width, height);
+    memcpy(gpu, cpu, 2 * sizeof *cpu);
+    ND2 d = {.pixels = (uint32_t *)ram};
+    RS8Stage stage = {.color = 4, .color1 = 2, .color2 = 1, .alpha = 2, .alpha1 = 2,
+                       .u = 1, .v = 1, .mag = 1, .min = 1};
+    RS8Packet q = {.version = RS8_VERSION, .size = sizeof q, .cards = 2, .width = width, .height = height,
+                   .count = 2, .style = {.cull = 1, .shade = 2, .stage = stage, .blend = 1,
+                                         .source = 5, .destination = 6}};
+    RS8Target ref, test;
+    assert(rs8_target(&ref, cpu, 2, &d, &q) && rs8_target(&test, gpu, 2, &d, &q));
+    ref.next.stage = test.next.stage = stage;
+    RS8Image image[3];
+    texture(&image[0], ram, RS8_8888, 1);
+    texture(&image[1], ram + 2 * bytes, RS8_8888, 1);
+    image[1].offset[0] += 2 * bytes;
+    assert(rs8_slot(image) != rs8_slot(image + 1));
+    image[2] = image[0];
+    image[2].offset[0] += 4 * bytes;
+    while (rs8_slot(image + 2) != rs8_slot(image)) image[2].offset[0] += 4;
+    assert(rs8_image_valid(image + 2, XPDM_HEAP, XPDM_BYTES));
+    memset(ram + image[2].offset[0], 0xb1, bytes);
+    unsigned first = submissions;
+    for (unsigned i = 0; i < 66; ++i) {
+        unsigned a = i == 64 ? 2 : (i & 1);
+        q.image = image[a];
+        ref.next.image = test.next.image = image[(i & 1) ^ 1];
+        if (i == 32) ram[image[0].offset[0] + bytes - 1] ^= 0xff;
+        RS8Vertex v[6];
+        quad(v, i, i, 256, 256, 1);
+        assert(rs8_style_ok(&q) && rs8_layer_ok(&ref.next.image, &ref.next.stage));
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v + 3);
+        assert(rs8_enqueue(&test, v));
+        unsigned copies = 2 + (i >= 32) + (i >= 64) + (i >= 65);
+        assert(rs8_queue.used == copies * bytes);
+    }
+    memset(ram, 0x82, XPDM_BYTES);
+    rs8_flush();
+    assert(submissions == first + 1 && !rs8_pending());
+    same(cpu, gpu, 2, 66);
+    puts("RS3D 132 texture bindings, 5 snapshots, one upload batch, VRAM and counters exact");
+    // One surface changes each time, while the other switches samplers
+    // but still matches. Fill the snapshot buffer exactly and overflow by
+    // one image. Both surfaces must be copied into the new batch.
+    first = submissions;
+    enum { capacity = RS8_SNAPSHOT / bytes };
+    for (unsigned i = 0; i < capacity; ++i) {
+        q.image = image[i & 1];
+        ref.next.image = test.next.image = image[(i & 1) ^ 1];
+        ram[image[0].offset[0] + i] ^= 0xff;
+        RS8Vertex v[6];
+        quad(v, i, i, 256, 256, 1);
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v + 3);
+        assert(rs8_enqueue(&test, v));
+        assert(rs8_queue.used == (i + 1 == capacity ? 2 : i + 2) * bytes);
+    }
+    assert(submissions == first + 1 && rs8_queue.materials == 1);
+    memset(ram, 0x47, XPDM_BYTES);
+    fail = true;
+    failed = false;
+    rs8_flush();
+    fail = false;
+    assert(failed && submissions == first + 2 && !rs8_pending());
+    same(cpu, gpu, 2, capacity);
+    puts("RS3D cross-sampler reuse, capacity flush and failed submission replay exact");
+    free(cpu);
+    free(gpu);
+    free(ram);
+}
+
 int main(void)
 {
     RS8Workspace w;
@@ -335,6 +415,7 @@ int main(void)
     }
     assert(rs8_metal_map(&w));
     full_bins(w.bins);
+    alternating();
     rs8_metal_close();
     rs_v2_metal_close();
     return 0;
