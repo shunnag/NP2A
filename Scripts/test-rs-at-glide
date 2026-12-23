@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Check a local Fatal Racing Orchid Glide installation under FreeDOS(98).
+All AT aliases exist only in the temporary test core. The original HDI is
+copied before boot. See Docs/RS/glide-at.md for installation requirements.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from pathlib import Path
+import os
+import re
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+AT = ROOT / "Tests/RS/Voodoo2/AT"
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+
+
+def build(project):
+    manifest = B["prepare_project"](project, False, rs=True)
+    core = project / "Sources/NP2Core"
+
+    def edit(name, convert):
+        target = core / name
+        if core not in target.resolve().parents or target.stat().st_nlink != 1:
+            raise ValueError(f"Expected a private copy of {name}")
+        target.write_bytes(convert(target.read_bytes().decode("latin1")).encode("latin1"))
+
+    def replace(s, old, new):
+        if old not in s:
+            raise ValueError(f"Missing AT hook at {old}")
+        return s.replace(old, new)
+
+    def ports(s):
+        for size in (8, 16, 32):
+            port = rf"(iocore_out{size}\(UINT port, \w+ dat\) \{{)"
+            test = "port == 0x1ce || port == 0x1cf"
+            if size == 8:
+                test += " || (port >= 0x20 && port <= 0x61) || (port >= 0x3c0 && port < 0x3e0)"
+            s, count = re.subn(port, r"\1" + "\n    if ((" + test + ") && at_out(port, dat)) return;", s)
+            if count != 1:
+                raise ValueError("Expected a single port writer")
+        key = "iocore_inp8(UINT port) {"
+        return ("extern int at_in(unsigned), at_out(unsigned,unsigned);\n" + replace(s, key, key + """
+    if ((port >= 0x20 && port <= 0x61) || (port >= 0x3c0 && port < 0x3e0)) {
+        int value = at_in(port);
+        if (value >= 0) return value;
+    }"""))
+
+    def memory(s):
+        check = "BOOL MEMCALL memp_rep_window(UINT32 addr, BOOL write) {"
+        s = replace(s, check, check + "\n    if (at_mode == 0x13 && addr - 0xa0000u < 65536) return FALSE;")
+        for width in (8, 16, 32):
+            n = width // 8
+            cond = f"if (at_mode == 0x13 && address - 0xa0000u <= 65536 - {n})"
+            fb = "at_fb + at_bank * 65536 + (address - 0xa0000u)"
+            read = f"return(memfn0.rd{width}[address >> 15](address));"
+            write = f"memfn0.wr{width}[address >> 15](address, value);"
+            s = replace(s, read, f"{cond} {{ UINT32 p = 0; memcpy(&p, {fb}, {n}); return p; }}\n" + read)
+            s = replace(s, write, f"{cond} {{ memcpy({fb}, &value, {n}); }} else " + write)
+        return "extern unsigned at_mode, at_bank; extern unsigned char at_fb[1048576];\n" + s
+
+    edit("patched/io/iocore.c", ports)
+    schedule = "nevent_set(NEVENT_ITIMER, cnt, systimer, absolute);"
+    edit("patched/io/pit.c", lambda s: "extern unsigned at_interval;\n" + replace(
+        s, schedule, "if (at_interval) cnt = at_interval * pccore.multiple;\n    " + schedule))
+    edit("patched/i386c/cpumem.c", memory)
+    interrupt = "\t\tINTERRUPT(vect, INTR_TYPE_SOFTINTR);"
+    edit("patched/i386c/ia32/instructions/ctrl_trans.c", lambda s: replace(
+        s, interrupt, "        if (vect == 0x10) { extern int at_bios(void); if (at_bios()) return; }\n" + interrupt))
+    edit("rs/voodoo2.c", lambda s: s + "\n" + (AT / "io.inc").read_text())
+    (project / "Bench").mkdir()
+    shutil.copy2(AT / "main.c", project / "Bench")
+    return B["compile_bench"](project, manifest)
+
+
+def run(exe, tmp, floppy, disk, iso, cards, copy=False):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("NP2A_", "RS_"))}
+    if copy:
+        env["RS_COPY"] = "1"
+    (tmp / "np2a.ini").write_text(
+        "[NP2A]\npc_model=VX\nExMemory=64\nIDE1TYPE=1\nIDE2TYPE=2\nIDE3TYPE=0\nIDE4TYPE=0\n"
+        "IDE_BIOS=true\nAIDEBIOS=true\nUSE98PCI=true\nUSE_CLGD=false\nSNDboard=04\nrs_apic=false\n")
+    subprocess.run([exe, tmp, floppy, disk, iso, str(cards)], cwd=tmp, env=env, check=True, timeout=600)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--iso", type=Path, required=True, help="local Orchid Mode 1 ISO or original ZIP")
+    init = parser.add_argument_group("automatic installation on a fresh temporary HDI")
+    init.add_argument("--freedos", type=Path, help="FreeDOS(98) fd98_2hd.img")
+    init.add_argument("--patacd", type=Path, help="patacdbin.zip")
+    init.add_argument("--shsucdx", type=Path, help="shsucdx.zip")
+    init.add_argument("--settings", type=Path, help="Orchid SST variables in fatfx.bat")
+    custom = parser.add_argument_group("alternative prepared media")
+    custom.add_argument("--hdi", type=Path, help="prepared C: installation to copy")
+    custom.add_argument("--boot", type=Path, help="read-only autostart floppy")
+    parser.add_argument("--cards", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--screenshots", type=Path, help="new private directory for five local captures")
+    args = parser.parse_args()
+    inputs = [args.freedos, args.patacd, args.shsucdx, args.settings]
+    if args.hdi or args.boot:
+        if not (args.hdi and args.boot) or any(inputs):
+            parser.error("provide --hdi and --boot together, without installation options")
+    elif not all(inputs):
+        parser.error("provide --freedos, --patacd, --shsucdx and --settings to install on a new disk")
+    if args.screenshots and os.path.lexists(args.screenshots):
+        parser.error("choose an unused screenshot directory")
+    os.umask(0o077)
+    subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory(prefix="rs-at-") as name:
+        tmp = Path(name).resolve()
+        disk = tmp / "data.hdi"
+        media = runpy.run_path(str(AT / "media.py"))
+        disc = media["optical"](tmp, args.iso.resolve())
+        if args.hdi:
+            shutil.copyfile(args.hdi, disk)
+            boot = args.boot.resolve()
+        else:
+            media["data_disk"](disk)
+            copy, boot = media["boot_media"](tmp, disc, *inputs)
+        exe = build(tmp / "core")
+        if not args.hdi:
+            run(exe, tmp, copy, disk, disc, args.cards, copy=True)
+        run(exe, tmp, boot, disk, disc, args.cards)
+        if args.screenshots:
+            args.screenshots.mkdir(mode=0o700)
+            for label in ("intro", "start", "drive", "left", "right"):
+                subprocess.run(["sips", "-s", "format", "png", tmp / (label + ".ppm"),
+                                "--out", args.screenshots / (label + ".png")], check=True, stdout=subprocess.DEVNULL)
+
+
+if __name__ == "__main__":
+    main()

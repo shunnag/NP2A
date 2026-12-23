@@ -2,6 +2,8 @@
 
 **NP2A-RSのPC-9821で使えます。** [マシン設定、Windowsの準備、自作ドライバの導入](rs3d.md)から始めてください。通常の2D画面を残したまま3D専用カードを追加します。初期設定は0枚です。ここでは実機資料、ゲスト側の検査と、ホストで再現できる試験をまとめます。
 
+DOSのPC/AT用ソフトは[別の試験用コアでのGlide走行試験](glide-at.md)を参照してください。
+
 ## 自作ドライバで動かした画面
 
 | [RSDEMO.EXE](../../Guest/Windows2000/Voodoo2/demo.c) | [RSDX7.EXE](../../Guest/Windows2000/Voodoo2/dxdemo.c) | [RSTEX.EXE](../../Guest/Windows2000/Voodoo2/texdemo.c) |

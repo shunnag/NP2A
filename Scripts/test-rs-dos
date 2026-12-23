@@ -30,7 +30,7 @@ def cwsdpmi(archive):
         return z.read("bin/CWSDPMI.EXE")
 
 
-def make_disk(original, cfg, host=None):
+def floppy(original, configure):
     # This is the geometry of one hash-pinned 1232 KiB FAT12 floppy.
     # BIOS sectors, DOS kernel and drivers are left as delivered.
     image = bytearray(original)
@@ -77,6 +77,16 @@ def make_disk(original, cfg, host=None):
             start = ptr(c)
             image[start:start+1024] = data[n*1024:n*1024+1024].ljust(1024, b"\0")
 
+    configure(update, add)
+    image[1024:3072] = image[3072:5120] = fat
+    return image
+
+
+def make_disk(original, cfg, host=None):
+    return floppy(original, lambda update, add: install_test(update, add, cfg, host))
+
+
+def install_test(update, add, cfg, host):
     def config(data):
         if cfg == "fdxms286":
             return data
@@ -106,8 +116,6 @@ def make_disk(original, cfg, host=None):
     program = B["assemble"](ROOT / "Tests/RS/xms.S", [f"-DEXPECTED={hex(digest)}"])[:1024]
     add(b"RSXMS   COM", program)
     add(b"RSDATA  BIN", payload)
-    image[1024:3072] = image[3072:5120] = fat
-    return image
 
 
 def run(exe, tmp, disk, cfg, mode, timed, modern=False):
