@@ -189,6 +189,10 @@ static void texture_test(void)
     REQUIRE(v2_put(c, V2_TEX_MODE, V2_565 | V2_REPLACE | V2_PERSPECTIVE | V2_CLAMP_W));
     REQUIRE(v2_put(c, V2_TRI, 0));
     REQUIRE(c->frame[0] == 0x07e0 && c->frame[1] == 0xf800 && c->frame[2] == 0xf800);
+    REQUIRE(v2_put(c, V2_W + 32, 0xa0000000u) && v2_put(c, V2_TRI, 0));
+    REQUIRE(c->frame[0] == 0xf800 && c->frame[1] == 0xf800);
+    REQUIRE(v2_put(c, V2_TEX_MODE, V2_565 | V2_REPLACE | V2_PERSPECTIVE));
+    REQUIRE(!v2_put(c, V2_TRI, 0));
     printf("TMU: %u projective/affine samples, both units, filters, replace and both RGB products OK\n", tested);
     free(cards);
     free(s);

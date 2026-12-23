@@ -31,13 +31,19 @@ static bool v2_tex_setup(const V2Card *c, unsigned unit, const V2Point *v)
     if (!(mode & V2_PERSPECTIVE)) return true;
     /* Restrict the entire triangle before the first store. The extrema of
      * each affine plane lie at vertices. Retaining the four subpixel bits,
-     * a signed 32-bit iterator then fits in 36 bits up to projection. */
+     * the S,T numerators and positive W then fit in 36 bits up to projection. */
     for (int i = 0; i < 3; ++i) {
         int dx = v[i].x - v[0].x, dy = v[i].y - v[0].y;
         for (unsigned off = V2_S; off <= V2_W; off += 4) {
             int64_t p = v2_raw_plane(c, off, dx, dy);
-            bool positive = off == V2_W && !(mode & V2_CLAMP_W);
-            if (p < (positive ? 1 : (int64_t)INT32_MIN * 16) ||
+            // Clamped negative W is only tested for its sign. The raw
+            // 64-bit plane can go below the signed register range at
+            // an edge, but is never used as a divisor there.
+            if (off == V2_W && p <= 0) {
+                if (mode & V2_CLAMP_W) continue;
+                return false;
+            }
+            if (p < (int64_t)INT32_MIN * 16 ||
                 p > (int64_t)INT32_MAX * 16) return false;
         }
     }
