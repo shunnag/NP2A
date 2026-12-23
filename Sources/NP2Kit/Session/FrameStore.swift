@@ -88,12 +88,7 @@ struct FramePublisher {
     }
 
     mutating func publish(_ frame: EmulatorCore.Framebuffer, at now: UInt64) {
-        if let native = frame.native {
-            store.publish(width: frame.width, height: frame.height, native: native)
-        } else {
-            store.publish(width: frame.width, height: frame.height,
-                          bytesPerRow: frame.bytesPerRow, pixels: frame.pixels)
-        }
+        store.publish(frame)
         lastCopy = now
         pending = false
     }
@@ -139,6 +134,16 @@ public final class FrameStore: Sendable {
     /// Size of the latest frame in pixels (0 x 0: none yet).
     public var size: (width: Int, height: Int) {
         storage.withLock { ($0.width, $0.height) }
+    }
+
+    /// Both the normal and throttled paths must honour the borrowed plane format.
+    func publish(_ frame: EmulatorCore.Framebuffer) {
+        if let native = frame.native {
+            publish(width: frame.width, height: frame.height, native: native)
+        } else {
+            publish(width: frame.width, height: frame.height,
+                    bytesPerRow: frame.bytesPerRow, pixels: frame.pixels)
+        }
     }
 
     /// Stores a copy of a frame. Called on the emulation thread.
