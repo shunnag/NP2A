@@ -7,16 +7,17 @@
 static bool valid_copy(const CopyRequest *q, unsigned first, unsigned end)
 {
     return q && end <= XPDM_BYTES && q->version == XPDM_VERSION && q->size == sizeof(*q) &&
-           (q->code == XPDM_COPY || q->code == XPDM_Z) && (q->cards == 1 || q->cards == 2) && q->width &&
+           xpdm_copy_op(q->code) && (q->cards == 1 || q->cards == 2) && q->width &&
            q->height && q->width <= 1024 && q->height <= 768 &&
-           q->pitch >= q->width * (q->code == XPDM_Z ? 2 : 4) && q->pitch <= 4096 &&
+           q->pitch >= q->width * (q->code == XPDM_COPY ? 4 : 2) && q->pitch <= 4096 &&
            !((q->base | q->pitch) & 3) && q->base >= first && q->base <= end &&
            q->pitch * q->height <= end - q->base;
 }
 static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsigned capacity,
                       const CopyRequest *q)
 {
-    if (!pair || !vram || !valid_copy(q, 1024 * 768 * 4, capacity) || cards != q->cards ||
+    unsigned first = q && q->code == XPDM_565 && !q->base ? 0 : XPDM_HEAP;
+    if (!pair || !vram || !valid_copy(q, first, capacity) || cards != q->cards ||
         (cards == 2 && !v2_linked(pair, pair + 1)))
         return false;
     V2Surface view[2];
@@ -35,7 +36,7 @@ static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsign
         const V2Card *c = pair + n;
         const uint16_t *src = c->frame + v2_index(view + n, q->code == XPDM_Z ? 2 : (c->front ^ 1), 0, y);
         uint32_t *out = vram + (q->base + y * q->pitch) / 4;
-        if (q->code == XPDM_Z) {
+        if (q->code != XPDM_COPY) {
             memcpy(out, src, q->width * sizeof(*src));
             continue;
         }
@@ -48,16 +49,21 @@ static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsign
 }
 
 // The private operation accepts only a guest packet in ordinary memory.
-// The desktop stays visible. A subsequent Blt through DirectDraw marks
-// the displayed pixels dirty. Include the off-screen result in snapshots.
+// Visibility changes only on a later DirectDraw Blt or page flip.
+// Include the off-screen result in snapshots.
 static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned cards)
 {
     CopyRequest q;
     unsigned w, h;
-    if (!pair || !cards || (op != XPDM_COPY && op != XPDM_Z)) return ND2_UNSUPPORTED;
-    if (!nd2_geometry(d, &w, &h) || w != 1024 || h != 768 ||
-        !nd2_request(d, &q, sizeof q) || q.code != op || !valid_copy(&q, w * h * 4, XPDM_BYTES))
+    if (!pair || !cards || !xpdm_copy_op(op)) return ND2_UNSUPPORTED;
+    if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &q, sizeof q) ||
+        q.code != op || !valid_copy(&q, 0, XPDM_BYTES)) return ND2_INVALID;
+    if (d->state.active == ND2_RGB565) {
+        if (op == XPDM_COPY || !xpdm_hidden(op, q.base, q.pitch, q.width, q.height, w, h, d->scan_base))
+            return ND2_INVALID;
+    } else if (w != 1024 || h != 768 || q.base < XPDM_HEAP || op == XPDM_565) {
         return ND2_INVALID;
+    }
     if (!pull_back(pair, cards, d->pixels, XPDM_BYTES, &q)) return ND2_UNSUPPORTED;
     unsigned end = q.base + q.pitch * q.height;
     if (d->written < end) d->written = end;

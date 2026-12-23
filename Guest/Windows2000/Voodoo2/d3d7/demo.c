@@ -13,7 +13,7 @@
 int _fltused = 0;
 static BOOL stopped, paused, refresh = TRUE, changed = TRUE, repaint;
 static unsigned frame, palette;
-static BOOL keyboard;
+static BOOL keyboard, fullscreen, toggle, switching;
 static POINT last_cursor;
 
 // Leave the picture unobscured during keyboard control. Do not change
@@ -39,10 +39,14 @@ static LRESULT CALLBACK window(HWND w, UINT msg, WPARAM key, LPARAM bits)
     case WM_CLOSE:
         stopped = TRUE;
         return 0;
+    case WM_ACTIVATEAPP:
+        if (!key && fullscreen && !switching) toggle = TRUE;
+        break;
     case WM_KEYDOWN:
         if (bits & (1L << 30)) return 0;
         if (key == '0' || key == 'C' || key == VK_SPACE) keyboard_mode(w);
         if (key == VK_ESCAPE) stopped = TRUE;
+        if (key == 'F' && !switching) toggle = TRUE;
         if (key == VK_SPACE) pause_animation(w);
         if (key == 'C') {
             palette = (palette + 1) % 4;
@@ -55,6 +59,10 @@ static LRESULT CALLBACK window(HWND w, UINT msg, WPARAM key, LPARAM bits)
         }
         return 0;
     case WM_SETCURSOR:
+        if (fullscreen) {
+            SetCursor(NULL);
+            return TRUE;
+        }
         if (keyboard && LOWORD(bits) == HTCLIENT) {
             POINT p;
             if (GetCursorPos(&p) && p.x == last_cursor.x && p.y == last_cursor.y) {
@@ -66,21 +74,26 @@ static LRESULT CALLBACK window(HWND w, UINT msg, WPARAM key, LPARAM bits)
         break;
     case WM_LBUTTONDOWN:
         keyboard = FALSE;
-        SetCursor(LoadCursorA(NULL, IDC_ARROW));
+        if (!fullscreen) SetCursor(LoadCursorA(NULL, IDC_ARROW));
         pause_animation(w);
         return 0;
     case WM_PAINT: {
         PAINTSTRUCT paint;
         HDC dc = BeginPaint(w, &paint);
+        if (fullscreen || switching) {
+            EndPaint(w, &paint);
+            return 0;
+        }
         RECT border = {6, 6, DEMO_X + 10, DEMO_Y + 10};
         DrawEdge(dc, &border, EDGE_SUNKEN, BF_RECT);
         HGDIOBJ font = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
-        const char *title[] = {"Direct3D 7 HAL", "RGB565  /  Z16", paused ? "Space   Play" : "Space   Pause",
-                               "C   Color",      "0   Reset",      "Esc   Exit"};
-        const int stop[] = {5, 149, 292, 415, 491, 571, DEMO_X + 13};
-        for (unsigned i = 0; i < 6; i++) {
+        const char *title[] = {"Direct3D 7 HAL", "RGB565 / Z16", paused ? "Space  Play" : "Space  Pause",
+                               "F  Full screen", "C  Color",     "0  Reset",
+                               "Esc  Exit"};
+        const int stop[] = {5, 122, 230, 336, 442, 510, 579, DEMO_X + 13};
+        for (unsigned i = 0; i < 7; i++) {
             RECT tab = {stop[i], DEMO_Y + 16, stop[i + 1] - 2, DEMO_Y + 39};
             FillRect(dc, &tab, GetSysColorBrush(COLOR_BTNFACE));
             DrawEdge(dc, &tab, BDR_SUNKENOUTER, BF_RECT);
@@ -101,6 +114,37 @@ static LRESULT CALLBACK window(HWND w, UINT msg, WPARAM key, LPARAM bits)
     return DefWindowProcA(w, msg, key, bits);
 }
 
+// Handle F on the main loop, outside DirectDraw's window callbacks.
+static HRESULT change_view(HWND w, Tiles *tiles)
+{
+    static RECT normal;
+    static LONG style;
+    if (!fullscreen) {
+        if (!GetWindowRect(w, &normal)) return E_FAIL;
+        style = GetWindowLongA(w, GWL_STYLE);
+    }
+    switching = TRUE;
+    toggle = keyboard = FALSE;
+    tiles_destroy(tiles);
+    fullscreen = !fullscreen;
+    SetWindowLongA(w, GWL_STYLE, fullscreen ? (LONG)(WS_POPUP | WS_VISIBLE) : style);
+    if (fullscreen) {
+        SetCursor(NULL);
+        SetWindowPos(w, HWND_TOP, 0, 0, DEMO_X, DEMO_Y, SWP_FRAMECHANGED);
+    } else {
+        SetCursor(LoadCursorA(NULL, IDC_ARROW));
+        SetWindowPos(w, NULL, normal.left, normal.top, normal.right - normal.left, normal.bottom - normal.top,
+                     SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    HRESULT hr = tiles_create(tiles, TRUE, fullscreen ? w : NULL);
+    if (!fullscreen && SUCCEEDED(hr)) hr = tiles_attach(tiles, w);
+    switching = FALSE;
+    if (!fullscreen && SUCCEEDED(hr)) keyboard_mode(w);
+    changed = repaint = refresh = TRUE;
+    InvalidateRect(w, NULL, TRUE);
+    return hr;
+}
+
 static HRESULT play(HWND w, Tiles *tiles)
 {
     HRESULT hr = tiles_attach(tiles, w);
@@ -114,6 +158,11 @@ static HRESULT play(HWND w, Tiles *tiles)
             DispatchMessageA(&m);
         }
         if (stopped) break;
+        if (toggle) {
+            hr = change_view(w, tiles);
+            if (FAILED(hr)) return hr;
+            continue;
+        }
         if (IsIconic(w) || (paused && !refresh && !changed)) {
             WaitMessage();
             continue;
@@ -136,7 +185,7 @@ static HRESULT play(HWND w, Tiles *tiles)
             changed = FALSE;
         }
         POINT p = {8, 8};
-        if (!ClientToScreen(w, &p)) return E_FAIL;
+        if (!fullscreen && !ClientToScreen(w, &p)) return E_FAIL;
         refresh = FALSE;
         hr = tiles_present(tiles, p);
         if (FAILED(hr)) return hr;
@@ -156,7 +205,7 @@ void start(void)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     RECT r = {0, 0, DEMO_X + 16, DEMO_Y + 42};
     Tiles tiles = {0};
-    HRESULT hr = tiles_create(&tiles, TRUE);
+    HRESULT hr = tiles_create(&tiles, TRUE, NULL);
     HWND w = NULL;
     if (SUCCEEDED(hr)) {
         if (RegisterClassA(&cls) && AdjustWindowRect(&r, style, FALSE)) {
@@ -166,6 +215,7 @@ void start(void)
         }
         hr = w ? play(w, &tiles) : E_FAIL;
     }
+    switching = TRUE;
     tiles_destroy(&tiles);
     if (w && IsWindow(w)) DestroyWindow(w);
     if (FAILED(hr)) {

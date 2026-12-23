@@ -105,7 +105,7 @@ static int read_rows(HANDLE device, const CopyRequest *q, UCHAR *pixels)
     if (NT_SUCCESS(s)) {
         for (ULONG y = 0; y < region.height; y++) {
             ULONG *row = (ULONG *)(pixels + q->base + y * q->pitch);
-            if (q->code == XPDM_Z) {
+            if (q->code != XPDM_COPY) {
                 RtlCopyMemory(row, buffer + y * region.width, region.width * 2);
                 continue;
             }
@@ -124,9 +124,10 @@ static int read_rows(HANDLE device, const CopyRequest *q, UCHAR *pixels)
 // this test host has no copy extension.
 static int copy_buffer(const Pair *pair, ULONG *control, UCHAR *pixels, const Render *q, BOOL z)
 {
-    CopyRequest packet = {XPDM_VERSION,  sizeof(packet),         z ? XPDM_Z : XPDM_COPY,
-                          pair->count,   z ? q->depth : q->base, z ? q->zPitch : q->pitch,
-                          q->draw.width, q->draw.height};
+    CopyRequest packet = {
+        XPDM_VERSION,  sizeof(packet),         z ? XPDM_Z : q->rgb565 ? XPDM_565 : XPDM_COPY,
+        pair->count,   z ? q->depth : q->base, z ? q->zPitch : q->pitch,
+        q->draw.width, q->draw.height};
     WRITE_REGISTER_ULONG(control + 13, (ULONG)&packet);
     WRITE_REGISTER_ULONG(control + 14, packet.code);
     ULONG result = READ_REGISTER_ULONG(control + 15);
@@ -138,9 +139,17 @@ ULONG show_frame(const Render *q, ULONG size, UCHAR *pixels, ULONG *control)
 {
     if (!test_machine() || !pixels || !control || !q || size < RENDER_HEADER + WINDOW_BYTES(0) ||
         size != render_bytes(q) || (q->image && !image_valid(q, q->image)) ||
-        !targets_valid(q->base, q->draw.width, q->draw.height, q->pitch, q->depth, q->zPitch))
+        !targets_valid(q->base, q->draw.width, q->draw.height, q->pitch, q->depth, q->zPitch, q->rgb565))
         return 0;
     ULONG w = q->draw.width, h = q->draw.height;
+    if (READ_REGISTER_ULONG(control + 4) != (q->rgb565 ? 16u : 32u)) return 0;
+    if (q->rgb565) {
+        ULONG sw = READ_REGISTER_ULONG(control + 2), sh = READ_REGISTER_ULONG(control + 3);
+        ULONG scan = READ_REGISTER_ULONG(control + 17);
+        if (!xpdm_hidden(XPDM_565, q->base, q->pitch, w, h, sw, sh, scan) ||
+            (q->depth && !xpdm_hidden(XPDM_Z, q->depth, q->zPitch, w, h, sw, sh, scan)))
+            return 0;
+    }
     Pair pair = {0};
     if (!start_cards(&pair)) return 0;
     RS3DMode m = {640, 480};

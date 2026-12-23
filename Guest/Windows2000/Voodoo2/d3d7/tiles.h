@@ -79,6 +79,7 @@ typedef struct {
     IDirectDrawClipper *clipper;
     D3DDEVICEDESC7 caps;
     DWORD passes;
+    HWND exclusive;
 } Tiles;
 
 #define TILE_DX(expr)                                                                                        \
@@ -87,7 +88,7 @@ typedef struct {
         if (FAILED(result)) return result;                                                                   \
     } while (0)
 
-static HRESULT tiles_create(Tiles *g, BOOL depth)
+static HRESULT tiles_create(Tiles *g, BOOL depth, HWND exclusive)
 {
     D3DVIEWPORT7 vp = {0, 0, DEMO_X, DEMO_Y, 0, 1};
     DDSURFACEDESC2 d = {0};
@@ -97,9 +98,25 @@ static HRESULT tiles_create(Tiles *g, BOOL depth)
     d.dwHeight = DEMO_Y;
     d.ddsCaps.dwCaps = DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
     TILE_DX(DirectDrawCreateEx(NULL, (void **)&g->dd, &IID_IDirectDraw7, NULL));
-    TILE_DX(IDirectDraw7_SetCooperativeLevel(g->dd, NULL, DDSCL_NORMAL));
+    TILE_DX(IDirectDraw7_SetCooperativeLevel(g->dd, exclusive,
+                                             exclusive ? DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN : DDSCL_NORMAL));
+    g->exclusive = exclusive;
+    if (exclusive) TILE_DX(IDirectDraw7_SetDisplayMode(g->dd, DEMO_X, DEMO_Y, 16, 0, 0));
     TILE_DX(IDirectDraw7_QueryInterface(g->dd, &IID_IDirect3D7, (void **)&g->d3));
-    TILE_DX(IDirectDraw7_CreateSurface(g->dd, &d, &g->target, NULL));
+    if (exclusive) {
+        DDSURFACEDESC2 flip = {0};
+        flip.dwSize = sizeof(flip);
+        flip.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
+        flip.dwBackBufferCount = 1;
+        flip.ddsCaps.dwCaps =
+            DDSCAPS_PRIMARYSURFACE | DDSCAPS_3DDEVICE | DDSCAPS_COMPLEX | DDSCAPS_FLIP | DDSCAPS_VIDEOMEMORY;
+        TILE_DX(IDirectDraw7_CreateSurface(g->dd, &flip, &g->desktop, NULL));
+        DDSCAPS2 back = {0};
+        back.dwCaps = DDSCAPS_BACKBUFFER;
+        TILE_DX(IDirectDrawSurface7_GetAttachedSurface(g->desktop, &back, &g->target));
+    } else {
+        TILE_DX(IDirectDraw7_CreateSurface(g->dd, &d, &g->target, NULL));
+    }
     if (depth) {
         DDSURFACEDESC2 zd = d;
         zd.dwFlags |= DDSD_PIXELFORMAT;
@@ -163,6 +180,7 @@ static HRESULT tiles_attach(Tiles *g, HWND w)
 }
 static HRESULT tiles_present(Tiles *g, POINT origin)
 {
+    if (g->exclusive) return IDirectDrawSurface7_Flip(g->desktop, NULL, DDFLIP_WAIT);
     RECT present = {origin.x, origin.y, origin.x + DEMO_X, origin.y + DEMO_Y};
     return IDirectDrawSurface7_Blt(g->desktop, &present, g->target, NULL, DDBLT_WAIT, NULL);
 }
@@ -212,14 +230,18 @@ static HRESULT tiles_draw(Tiles *g, unsigned f)
 
 static void tiles_destroy(Tiles *g)
 {
-    if (g->desktop) IDirectDrawSurface7_Release(g->desktop);
     if (g->clipper) IDirectDrawClipper_Release(g->clipper);
     if (g->dev && g->image) IDirect3DDevice7_SetTexture(g->dev, 0, NULL);
     if (g->image) IDirectDrawSurface7_Release(g->image);
     if (g->dev) IDirect3DDevice7_Release(g->dev);
     if (g->zs) IDirectDrawSurface7_Release(g->zs);
     if (g->target) IDirectDrawSurface7_Release(g->target);
+    if (g->desktop) IDirectDrawSurface7_Release(g->desktop);
     if (g->d3) IDirect3D7_Release(g->d3);
+    if (g->exclusive) {
+        IDirectDraw7_RestoreDisplayMode(g->dd);
+        IDirectDraw7_SetCooperativeLevel(g->dd, g->exclusive, DDSCL_NORMAL);
+    }
     if (g->dd) IDirectDraw7_Release(g->dd);
     *g = (Tiles){0};
 }

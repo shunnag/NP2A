@@ -23,7 +23,7 @@ static HRESULT demo(unsigned frames, BOOL depth)
         hr = (expr);                                                                                         \
         if (FAILED(hr)) goto out;                                                                            \
     } while (0)
-    DO(tiles_create(&tiles, depth));
+    DO(tiles_create(&tiles, depth, NULL));
     report(90, tiles.caps.deviceGUID.Data1);
     report(91, tiles.caps.dwDevCaps);
 #if RS_XPDM_TEXTURE

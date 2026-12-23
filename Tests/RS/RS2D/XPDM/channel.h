@@ -6,7 +6,7 @@
 
 #include "xpdm.h"
 enum { VRAM = XPDM_BYTES };
-_Static_assert(FB_SIZE == 3145728 && XRES == 1024 && YRES == 768, "one NT5 test mode");
+_Static_assert(FB_SIZE == 3145728 && XRES == 1024 && YRES == 768, "fixed NT5 primary reservation");
 #define TEST_QUERY CTL_CODE(FILE_DEVICE_VIDEO, 0x950, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define TEST_SCENE CTL_CODE(FILE_DEVICE_VIDEO, 0x951, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 #define DRAW_BACK RS3D_REQUEST(0x870)
@@ -28,10 +28,10 @@ typedef struct {
 #define WINDOW_BYTES(n) (8u + RS3D_BYTES(n))
 #define MAPPED_BYTES(n) (8u + RS3D_TEX_BYTES(n))
 typedef struct {
-    ULONG base, pitch, depth, zPitch, image;
+    ULONG base, pitch, depth, zPitch, image, rgb565;
     Window3D draw;
 } Render;
-#define RENDER_HEADER 20u
+#define RENDER_HEADER 24u
 _Static_assert(RENDER_HEADER + MAPPED_BYTES(RS3D_MAX_TRIANGLES) == sizeof(Render), "wire size");
 
 static inline ULONG render_bytes(const Render *q)
@@ -41,17 +41,31 @@ static inline ULONG render_bytes(const Render *q)
     return RENDER_HEADER + (q->image ? MAPPED_BYTES(n) : WINDOW_BYTES(n));
 }
 
-static inline int window_valid(ULONG base, ULONG width, ULONG height, ULONG pitch)
+static inline int heap_valid(ULONG base, ULONG width, ULONG height, ULONG pitch, ULONG bytes)
 {
     return width && width <= XRES && height && height <= YRES && !((base | pitch) & 3) &&
-           4 * width <= pitch && pitch <= STRIDE && base >= FB_SIZE && base <= VRAM - pitch * height;
+           (bytes == 2 || bytes == 4) && bytes * width <= pitch && pitch <= STRIDE && base >= FB_SIZE &&
+           base <= VRAM - pitch * height;
+}
+
+static inline int window_valid(ULONG base, ULONG width, ULONG height, ULONG pitch)
+{
+    return heap_valid(base, width, height, pitch, 4);
 }
 
 // If a 16-bit depth buffer is attached, its rows must be wholly
 // separate from the colour surface and the Windows desktop.
-static inline int targets_valid(ULONG base, ULONG width, ULONG height, ULONG pitch, ULONG depth, ULONG zPitch)
+static inline int targets_valid(ULONG base, ULONG width, ULONG height, ULONG pitch, ULONG depth, ULONG zPitch,
+                                ULONG rgb565)
 {
-    if (!window_valid(base, width, height, pitch)) return 0;
+    if (rgb565 == 1) {
+        // A flipped chain may reuse byte zero for one complete back
+        // buffer. The miniport and scanout validate the live page.
+        if (base ? !heap_valid(base, width, height, pitch, 2)
+                 : (!width || width > XRES || !height || height > YRES || pitch != width * 2 || (pitch & 3)))
+            return 0;
+    } else if (rgb565 || !window_valid(base, width, height, pitch))
+        return 0;
     if (!depth) return !zPitch;
     if (depth < FB_SIZE || ((depth | zPitch) & 3) || zPitch < width * 2 || zPitch > STRIDE ||
         depth > VRAM - zPitch * height)
@@ -64,7 +78,7 @@ static inline int targets_valid(ULONG base, ULONG width, ULONG height, ULONG pit
 static inline int image_valid(const Render *q, ULONG base)
 {
     if (base < FB_SIZE || (base & 3) || base > VRAM - sizeof(RS3DTexture) ||
-        !targets_valid(q->base, q->draw.width, q->draw.height, q->pitch, q->depth, q->zPitch))
+        !targets_valid(q->base, q->draw.width, q->draw.height, q->pitch, q->depth, q->zPitch, q->rgb565))
         return 0;
     ULONG end = base + sizeof(RS3DTexture);
     return (base >= q->base + q->draw.height * q->pitch || end <= q->base) &&

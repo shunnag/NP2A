@@ -14,12 +14,31 @@ static void clear_context(void)
     owner = NULL;
     local = NULL;
 }
+// DirectDraw exchanges fpVidMem after DdFlip. Keep the render target
+// on the back buffer without retaining a DirectDraw surface pointer.
+static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle)
+{
+    if (!owner || !owner->target.rgb565) return;
+    Render *r = &owner->target;
+    if (r->base != newFront) return;
+    if (owner->dirty || owner->inside) owner->failed = TRUE;
+    owner->cleared = FALSE;
+    r->base = oldFront;
+    if (backHandle) owner->handle = backHandle;
+    if (!targets_valid(r->base, r->draw.width, r->draw.height, r->pitch, r->depth, r->zPitch, 1) ||
+        (r->image && !image_valid(r, r->image)))
+        owner->failed = TRUE;
+}
 static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
 {
     d->ddrval = DDERR_UNSUPPORTED;
     if (!d->lpDDS || !d->lpDDS->lpGbl) return DDHAL_DRIVER_HANDLED;
     DD_SURFACE_GLOBAL *s = d->lpDDS->lpGbl;
     DWORD caps = d->lpDDS->ddsCaps.dwCaps;
+    if (!d->lpDDLcl || !d->lpDDLcl->lpGbl) return DDHAL_DRIVER_HANDLED;
+    Display *adapter = d->lpDDLcl->lpGbl->dhpdev;
+    if (!adapter || adapter != primary) return DDHAL_DRIVER_HANDLED;
+    BOOL rgb565 = adapter->bpp == 16;
     PDD_SURFACE_LOCAL zs = d->lpDDSZLcl;
     DD_SURFACE_GLOBAL *zg = zs ? zs->lpGbl : NULL;
     if (zs && (!zg ||
@@ -28,15 +47,18 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
                !(zs->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !is_z16(&zg->ddpfSurface) ||
                zg->wWidth != s->wWidth || zg->wHeight != s->wHeight))
         return DDHAL_DRIVER_HANDLED;
-    if (!(caps & DDSCAPS_VIDEOMEMORY) ||
+    RECTL area = {0, 0, s->wWidth, s->wHeight};
+    if (!video_surface(adapter, d->lpDDS, &area) || (!s->fpVidMem && !(caps & DDSCAPS_FLIP)) ||
+        (adapter->cards == 1 && (s->wWidth > 800 || s->wHeight > 600)) ||
         (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE)) ||
         !targets_valid(s->fpVidMem, s->wWidth, s->wHeight, s->lPitch, zg ? zg->fpVidMem : 0,
-                       zg ? zg->lPitch : 0))
+                       zg ? zg->lPitch : 0, rgb565))
         return DDHAL_DRIVER_HANDLED;
 
     EngAcquireSemaphore(lock);
-    if (!owner && primary && (owner = EngAllocMem(FL_ZERO_MEMORY, sizeof(Frame), 0x44443352))) {
+    if (!owner && primary == adapter && (owner = EngAllocMem(FL_ZERO_MEMORY, sizeof(Frame), 0x44443352))) {
         local = d->lpDDLcl;
+        owner->target.rgb565 = rgb565;
         owner->target.base = s->fpVidMem;
         owner->target.pitch = s->lPitch;
         owner->target.draw.width = s->wWidth;
@@ -86,7 +108,8 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
     DWORD handle = s && s->lpSurfMore ? s->lpSurfMore->dwSurfaceHandle : 0;
     EngAcquireSemaphore(lock);
     if (owner && local == d->lpDDLcl && g && handle) {
-        if (!g->fpVidMem && (owner->handle == handle || owner->zHandle == handle)) {
+        if (!g->fpVidMem && !(s->ddsCaps.dwCaps & DDSCAPS_FLIP) &&
+            (owner->handle == handle || owner->zHandle == handle)) {
             clear_context();
         } else if (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) {
             if (handle == owner->imageHandle) owner->imageHandle = owner->imageBase = 0;
@@ -95,9 +118,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             // This lab binds just one local image, created after the device.
             // Keep only a validated offset, never a surface pointer.
             if ((s->ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | other)) == DDSCAPS_VIDEOMEMORY &&
-                (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) && g->lPitch == 512 &&
-                is_image(&g->ddpfSurface, g->wWidth, g->wHeight) &&
-                image_valid(&owner->target, g->fpVidMem)) {
+                g->lPitch == 512 && texture_surface(primary, s) && image_valid(&owner->target, g->fpVidMem)) {
                 owner->imageHandle = handle;
                 owner->imageBase = g->fpVidMem;
             }
@@ -114,10 +135,10 @@ static DWORD APIENTRY rs_destroy(PDD_DESTROYSURFACEDATA d)
     PDD_SURFACE_LOCAL s = d->lpDDSurface;
     DWORD base = s && s->lpGbl ? s->lpGbl->fpVidMem : 0;
     EngAcquireSemaphore(lock);
-    if (owner && base) {
-        if (owner->target.base == base || owner->target.depth == base)
+    if (owner && s && s->lpGbl && (base || (s->ddsCaps.dwCaps & DDSCAPS_FLIP))) {
+        if (owner->target.base == base || (base && owner->target.depth == base))
             clear_context();
-        else if (owner->imageBase == base) {
+        else if (base && owner->imageBase == base) {
             owner->imageHandle = owner->imageBase = 0;
             if (owner->dirty && owner->target.image == base) owner->failed = TRUE;
         }
@@ -136,7 +157,22 @@ static DWORD APIENTRY rs_free_local(PDD_DESTROYDDLOCALDATA d)
 }
 static DWORD APIENTRY rs_set(D3DNTHAL_SETRENDERTARGETDATA *d)
 {
+    // Older runtimes describe the surfaces instead of sending DP2
+    // handles. Allow the current validated pair only.
     d->ddrval = DDERR_UNSUPPORTED;
+    EngAcquireSemaphore(lock);
+    DD_SURFACE_GLOBAL *color = d->lpDDS ? d->lpDDS->lpGbl : NULL;
+    DD_SURFACE_GLOBAL *z = d->lpDDSZ ? d->lpDDSZ->lpGbl : NULL;
+    if (owner && !owner->failed && owner->id == d->dwhContext && color) {
+        Render *r = &owner->target;
+        if (color->fpVidMem == r->base && color->lPitch == (LONG)r->pitch && color->wWidth == r->draw.width &&
+            color->wHeight == r->draw.height &&
+            (!d->lpDDSZ ? !r->depth
+                        : (z && r->depth && z->fpVidMem == r->depth && z->lPitch == (LONG)r->zPitch &&
+                           z->wWidth == r->draw.width && z->wHeight == r->draw.height)))
+            d->ddrval = DD_OK;
+    }
+    EngReleaseSemaphore(lock);
     return DDHAL_DRIVER_HANDLED;
 }
 static DWORD APIENTRY rs_vfy(D3DNTHAL_VALIDATETEXTURESTAGESTATEDATA *d)
@@ -263,7 +299,12 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
     // NT5 can enumerate our single 16-bit, stencil-free format from
     // DDBD_16 alone. Leave the optional extended format query to the
     // runtime. Inspect the actual Z surface again at context creation.
-    if (same(id, &GUID_D3DExtendedCaps)) {
+    static const DD_NTCALLBACKS nt = {
+        .dwSize = sizeof(nt), .dwFlags = DDHAL_NTCB32_FLIPTOGDISURFACE, .FlipToGDISurface = rs_flip_gdi};
+    if (same(id, &GUID_NTCallbacks)) {
+        p = &nt;
+        size = sizeof(nt);
+    } else if (same(id, &GUID_D3DExtendedCaps)) {
         p = &x;
         size = sizeof(x);
     } else if (same(id, &GUID_Miscellaneous2Callbacks)) {
@@ -326,7 +367,7 @@ static void init_d3d(DD_HALINFO *info)
                    D3DDEVCAPS_EXECUTESYSTEMMEMORY | D3DDEVCAPS_CANRENDERAFTERFLIP |
                    D3DDEVCAPS_DRAWPRIMITIVES2EX | D3DDEVCAPS_DRAWPRIMTLVERTEX | D3DDEVCAPS_DRAWPRIMITIVES2 |
                    D3DDEVCAPS_HWRASTERIZATION | D3DDEVCAPS_TEXTUREVIDEOMEMORY;
-    h->dwDeviceRenderBitDepth = DDBD_32;
+    h->dwDeviceRenderBitDepth = DDBD_32 | DDBD_16;
     h->dwDeviceZBufferBitDepth = DDBD_16;
     h->dpcTriCaps.dwTextureCaps =
         D3DPTEXTURECAPS_PERSPECTIVE | D3DPTEXTURECAPS_POW2 | D3DPTEXTURECAPS_SQUAREONLY;

@@ -183,7 +183,7 @@ def windows(tmp, host, floppy, args):
         folder.mkdir(mode=0o700)
         copy = folder / "system.hdi"
         VD["duplicate_hdi"](disk, copy)
-        testing = mode == "verify"
+        testing = mode != "install"
         (folder / "np2a.ini").write_text(HOST["configuration"](testing, True))
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("NP2A_TEST_", "NP2A_RS_", "XPDM_"))}
@@ -212,7 +212,10 @@ def windows(tmp, host, floppy, args):
             ready = tmp / "pci.hdi"
             pci["windows"](pci["build_host"](trial / "host"), trial, args.llvm_mingw.resolve(),
                            source, output=ready)
-        installed = boot("setup", "install", ready)
+        drivers = boot("setup", "install", ready)
+        # NT5 selects 640x480x16 for a new multi-mode adapter. Use
+        # ChangeDisplaySettingsEx in a new copy, then verify a cold boot.
+        installed = boot("desktop", "select", drivers)
         if args.save_d3d7_hdi:
             # The setup host stops at firmware after ExitWindowsEx. Verify
             # a duplicate with the regular app and a fresh, demo-only disk.
@@ -220,7 +223,7 @@ def windows(tmp, host, floppy, args):
             cmd = [ROOT / "Scripts/test-rs-app-win2000", "--app", args.app, "--hdi", installed,
                    "--pci", "--voodoo2", str(args.cards), "--display", "npdisp",
                    "--llvm-mingw", args.llvm_mingw, "--rshal-fd", "18500",
-                   "--fast-until", "18500", "--frames", "20300"]
+                   "--fast-until", "18500", "--frames", "24000", "--rshal-flip"]
             if args.png:
                 cmd += ["--rshal-png", args.png]
             subprocess.run(cmd, check=True)

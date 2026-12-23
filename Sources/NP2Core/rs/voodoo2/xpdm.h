@@ -2,8 +2,29 @@
  * miniport supplies an offset into its heap, never a user pointer.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
-enum { XPDM_BYTES = 16 * 1024 * 1024, XPDM_COPY = 0x32565352u, XPDM_Z = 0x5a565352u, XPDM_VERSION = 0x10000 };
+enum {
+    XPDM_BYTES = 16 * 1024 * 1024, XPDM_HEAP = 3 * 1024 * 1024,
+    XPDM_COPY = 0x32565352u, XPDM_Z = 0x5a565352u, XPDM_565 = 0x46565352u,
+    XPDM_VERSION = 0x10000
+};
 typedef struct {
     unsigned version, size, code, cards, base, pitch, width, height;
 } CopyRequest;
 _Static_assert(sizeof(CopyRequest) == 32, "NT5 transfer layout");
+
+static inline int xpdm_copy_op(unsigned op)
+{
+    return op == XPDM_COPY || op == XPDM_Z || op == XPDM_565;
+}
+
+// The initial GDI page can be a back buffer only when the other page
+// is being scanned out. Neither the colour nor Z copy may touch the
+// visible page. Check only after validating the dimensions and pitches.
+static inline int xpdm_hidden(unsigned code, unsigned base, unsigned pitch, unsigned w, unsigned h,
+                              unsigned screen_w, unsigned screen_h, unsigned scan)
+{
+    if (base < XPDM_HEAP &&
+        (code != XPDM_565 || base || w != screen_w || h != screen_h || pitch != w * 2))
+        return 0;
+    return base + pitch * h <= scan || base >= scan + screen_w * screen_h * 2;
+}

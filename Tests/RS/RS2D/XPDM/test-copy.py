@@ -34,16 +34,25 @@ class PrivateDisplay(unittest.TestCase):
         def fake(cmd, **kwargs):
             if cmd[0] == "host":
                 self.assertEqual(cmd[2], installer)
-                self.assertEqual(cmd[-1], "--install-display")
+                self.assertIn(cmd[-1], ("--install-display", "--select-display"))
                 self.assertEqual(kwargs["env"]["XPDM_CARDS"], str(cards))
                 self.assertNotIn("NP2A_RS_VERIFY_V2_METAL", kwargs["env"])
                 disk = cmd[3]
                 self.assertFalse(disk.samefile(self.source))
-                self.assertEqual(disk.read_bytes(), b"ready" if prepare else b"base disk")
-                disk.write_bytes(b"restarted")
-                step = "setup"
+                if cmd[-1] == "--install-display":
+                    self.assertNotIn("NP2A_TEST_ND2", kwargs["env"])
+                    self.assertEqual(disk.read_bytes(), b"ready" if prepare else b"base disk")
+                    disk.write_bytes(b"drivers")
+                    step = "setup"
+                else:
+                    self.assertEqual(kwargs["env"]["NP2A_TEST_ND2"], "1")
+                    self.assertEqual(disk.read_bytes(), b"drivers")
+                    disk.write_bytes(b"restarted")
+                    step = "desktop"
             elif Path(cmd[0]).name == "test-rs-app-win2000":
                 self.assertIn("--rshal-fd", cmd)
+                self.assertIn("--rshal-flip", cmd)
+                self.assertEqual(cmd[cmd.index("--frames")+1], "24000")
                 self.assertEqual(cmd[cmd.index("--display")+1], "npdisp")
                 self.assertEqual(cmd[cmd.index("--voodoo2")+1], str(cards))
                 self.assertIn("--pci", cmd)
@@ -79,14 +88,14 @@ class PrivateDisplay(unittest.TestCase):
 
     def test_verified_copy(self):
         self.setup()
-        self.assertEqual(self.calls, ["setup", "app"])
+        self.assertEqual(self.calls, ["setup", "desktop", "app"])
         self.assertEqual(self.output.read_bytes(), b"restarted")
         self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.source.read_bytes(), b"base disk")
 
     def test_migration(self):
         self.setup(prepare=True, cards=1)
-        self.assertEqual(self.calls, ["pci", "setup", "app"])
+        self.assertEqual(self.calls, ["pci", "setup", "desktop", "app"])
         self.assertEqual(self.source.read_bytes(), b"base disk")
 
     def check_failure(self, stage, kind):
@@ -97,6 +106,10 @@ class PrivateDisplay(unittest.TestCase):
     def test_setup_error(self):
         self.check_failure("setup", subprocess.CalledProcessError)
         self.assertEqual(self.calls, ["setup"])
+
+    def test_desktop_error(self):
+        self.check_failure("desktop", subprocess.CalledProcessError)
+        self.assertEqual(self.calls, ["setup", "desktop"])
 
     def test_app_error(self):
         self.check_failure("app", subprocess.CalledProcessError)

@@ -118,6 +118,20 @@ static void parser(void)
     assert(!commands(&f, strip, sizeof strip, &v, &err));
     strip[0] = 0xff;
     assert(!commands(&f, strip, sizeof strip, &v, &err));
+    BYTE binding[12] = {41, 0, 1, 0, 7};
+    assert(!commands(&f, binding, sizeof binding, NULL, &err));
+    f.handle = 7;
+    for (unsigned size = 0; size < sizeof binding; ++size) assert(!commands(&f, binding, size, NULL, &err));
+    assert(commands(&f, binding, sizeof binding, NULL, &err));
+    binding[8] = 4;
+    assert(!commands(&f, binding, sizeof binding, NULL, &err));
+    f.zHandle = 4;
+    assert(!commands(&f, binding, sizeof binding, NULL, &err));
+    f.target.depth = FB_SIZE;
+    assert(commands(&f, binding, sizeof binding, NULL, &err));
+    binding[4] = 8;
+    assert(!commands(&f, binding, sizeof binding, NULL, &err));
+    f.zHandle = f.target.depth = f.handle = 0;
     BYTE viewport[20] = {28, 0, 1};
     put(viewport + 12, 640);
     put(viewport + 16, 480);
@@ -197,12 +211,19 @@ static void depth_values(void)
     assert(primitive(&f, &v, 0, 1, 2) && f.target.draw.scene.v[0].z == 0x46ffff00u);
     f.zBias = 1;
     assert(!primitive(&f, &v, 0, 1, 2));
-    assert(targets_valid(FB_SIZE, 640, 480, 2560, FB_SIZE + 480 * 2560, 1280));
-    assert(targets_valid(FB_SIZE + 480 * 1280, 640, 480, 2560, FB_SIZE, 1280));
-    assert(!targets_valid(FB_SIZE, 640, 480, 2560, FB_SIZE + 480 * 2560 - 4, 1280));
-    assert(!targets_valid(FB_SIZE, 640, 480, 2560, VRAM - 480 * 1280 + 4, 1280));
-    assert(!targets_valid(FB_SIZE, 640, 480, 2560, 0, 1280));
-    assert(!targets_valid(FB_SIZE, 640, 480, 2560, 0xfe000000, UINT32_MAX));
+    assert(targets_valid(0, 640, 480, 1280, FB_SIZE, 1280, 1));
+    assert(!targets_valid(0, 640, 480, 1280, FB_SIZE, 1280, 0));
+    assert(!targets_valid(0, 640, 480, 1280, FB_SIZE, 1280, 2));
+    assert(!targets_valid(4, 640, 480, 1280, FB_SIZE, 1280, 1));
+    assert(!targets_valid(0, 640, 480, 1284, FB_SIZE, 1280, 1));
+    assert(!targets_valid(0, 0xffffffffu, 480, 1280, FB_SIZE, 1280, 1));
+    assert(!targets_valid(FB_SIZE, 640, 480, 1280, FB_SIZE + 640 * 478 * 2, 1280, 1));
+    assert(targets_valid(FB_SIZE, 640, 480, 2560, FB_SIZE + 480 * 2560, 1280, 0));
+    assert(targets_valid(FB_SIZE + 480 * 1280, 640, 480, 2560, FB_SIZE, 1280, 0));
+    assert(!targets_valid(FB_SIZE, 640, 480, 2560, FB_SIZE + 480 * 2560 - 4, 1280, 0));
+    assert(!targets_valid(FB_SIZE, 640, 480, 2560, VRAM - 480 * 1280 + 4, 1280, 0));
+    assert(!targets_valid(FB_SIZE, 640, 480, 2560, 0, 1280, 0));
+    assert(!targets_valid(FB_SIZE, 640, 480, 2560, 0xfe000000, UINT32_MAX, 0));
 }
 
 static DWORD float_bits(float x)
@@ -351,6 +372,40 @@ static void host_transfer(V2Card *pair, unsigned cards, CopyRequest q)
     q.pitch = 8;
     assert(issue(&d, q.code, &q) == ND2_OK);
     assert(d.pixels[q.base / 4] == 0xabcd0001 && d.written == VRAM && !d.dirty);
+    // The hidden page alternates between the DD heap and the original
+    // desktop. The visible page is never overwritten by a back copy.
+    q = (CopyRequest){XPDM_VERSION, sizeof q, XPDM_565, cards, FB_SIZE, 1280, 640, 480};
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    d.state.active = ND2_RGB565;
+    d.state.mode = 0;
+    assert(issue(&d, q.code, &q) == ND2_OK);
+    assert(d.pixels[FB_SIZE / 4] == 0x001ff800 && !d.dirty && d.pixels[(FB_SIZE + 1280) / 4] == 0x001f07e0);
+    q.base = 0;
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, FB_SIZE);
+    assert(nd2_scanout(&d)[640] == 0x00ff00);
+    d.dirty = d.resized = false;
+    q.base = 4;
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    q.base = 0;
+    q.height--;
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    q.height++;
+    q.code = XPDM_Z;
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    q.code = XPDM_565;
+    assert(issue(&d, q.code, &q) == ND2_OK && !d.dirty && d.pixels[0] == 0x001ff800);
+    for (unsigned kind = 0; kind < 2; ++kind) {
+        q.code = kind ? XPDM_565 : XPDM_Z;
+        q.base = FB_SIZE + 1280 * 480 - 4;
+        assert(issue(&d, q.code, &q) == ND2_INVALID);
+        q.base += 4;
+        assert(issue(&d, q.code, &q) == ND2_OK);
+        q.base = FB_SIZE;
+        assert(issue(&d, q.code, &q) == ND2_INVALID);
+    }
+    nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, 0);
+    assert(nd2_scanout(&d)[0] == 0xff0000 && nd2_scanout(&d)[1] == 0xff);
     nd2_destroy(&d);
     assert(!d.extension);
 }

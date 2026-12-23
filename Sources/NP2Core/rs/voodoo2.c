@@ -23,7 +23,7 @@ static V2Card *v2_chip;
 
 unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
 {
-    if (!rs_v2_count || (op != XPDM_COPY && op != XPDM_Z)) return ND2_UNSUPPORTED;
+    if (!rs_v2_count || !xpdm_copy_op(op)) return ND2_UNSUPPORTED;
     v2_finish();
     return v2_readback(d, op, v2_chip, rs_v2_count);
 }

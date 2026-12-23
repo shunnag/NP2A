@@ -1,4 +1,4 @@
-/* NT5 test display DLL. Use a GDI-managed 32-bit bitmap and punt all
+/* NT5 test display DLL. Use a GDI-managed bitmap and punt all
  * operations unless the destination and the parameters are supported.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #define WIN32_LEAN_AND_MEAN
@@ -19,6 +19,10 @@ typedef struct {
     HDEV device;
     HSURF surface;
     HPALETTE palette;
+    ULONG mode, width, height, bpp, pitch;
+#ifdef RS_XPDM_LAB
+    ULONG cards;
+#endif
     void *bits;
     volatile ULONG *registers;
 } Display;
@@ -39,60 +43,93 @@ static BOOL request(HANDLE port, ULONG code, void *in, ULONG n, void *out, ULONG
     return !error && done >= size;
 }
 
+enum { MODE_LIMIT = 4 };
+
+static ULONG read_modes(HANDLE port, VIDEO_MODE_INFORMATION *table)
+{
+    VIDEO_NUM_MODES count;
+    if (!request(port, IOCTL_VIDEO_QUERY_NUM_AVAIL_MODES, NULL, 0, &count, sizeof(count)) ||
+        !count.NumModes || count.NumModes > MODE_LIMIT || count.ModeInformationLength != sizeof(*table))
+        return 0;
+    if (!request(port, IOCTL_VIDEO_QUERY_AVAIL_MODES, NULL, 0, table, count.NumModes * sizeof(*table)))
+        return 0;
+    for (ULONG i = 0; i < count.NumModes; ++i) {
+        const VIDEO_MODE_INFORMATION *v = table + i;
+        if (v->ModeIndex != i || v->Length != sizeof(*v) || v->NumberOfPlanes != 1 ||
+            !v->VisScreenWidth || v->VisScreenWidth > XRES || !v->VisScreenHeight || v->VisScreenHeight > YRES ||
+            (v->BitsPerPlane != 32 && v->BitsPerPlane != 16) ||
+            v->ScreenStride != v->VisScreenWidth * (v->BitsPerPlane / 8)) return 0;
+    }
+    return count.NumModes;
+}
+
 ULONG APIENTRY DrvGetModes(HANDLE port, ULONG bytes, DEVMODEW *m)
 {
-    if (!m) return sizeof(*m);
-    if (bytes < sizeof(*m)) return 0;
-    *m = (DEVMODEW){0};
-    m->dmDeviceName[0] = 'R';
-    m->dmDeviceName[1] = 'S';
-    m->dmDeviceName[2] = '2';
-    m->dmDeviceName[3] = 'D';
-    m->dmSpecVersion = DM_SPECVERSION;
-    m->dmDriverVersion = 1;
-    m->dmSize = sizeof(*m);
-    m->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS;
-    m->dmBitsPerPel = 32;
-    m->dmPelsWidth = XRES;
-    m->dmPelsHeight = YRES;
-    m->dmDisplayFrequency = 60;
-    return sizeof(*m);
+    VIDEO_MODE_INFORMATION table[MODE_LIMIT];
+    ULONG n = read_modes(port, table);
+    if (!m) return n * sizeof(*m);
+    n = min(n, bytes / sizeof(*m));
+    for (ULONG i = 0; i < n; ++i, ++m) {
+        *m = (DEVMODEW){0};
+        m->dmDeviceName[0] = 'R';
+        m->dmDeviceName[1] = 'S';
+        m->dmDeviceName[2] = '2';
+        m->dmDeviceName[3] = 'D';
+        m->dmSpecVersion = DM_SPECVERSION;
+        m->dmDriverVersion = 1;
+        m->dmSize = sizeof(*m);
+        m->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS;
+        m->dmBitsPerPel = table[i].BitsPerPlane;
+        m->dmPelsWidth = table[i].VisScreenWidth;
+        m->dmPelsHeight = table[i].VisScreenHeight;
+        m->dmDisplayFrequency = table[i].Frequency;
+    }
+    return n * sizeof(*m);
 }
 
 DHPDEV APIENTRY DrvEnablePDEV(DEVMODEW *m, LPWSTR address, ULONG count, HSURF *patterns,
                               ULONG caps, ULONG *out, ULONG bytes, DEVINFO *di, HDEV device,
                               LPWSTR name, HANDLE port)
 {
-    if ((m->dmPelsWidth && m->dmPelsWidth != XRES) ||
-        (m->dmPelsHeight && m->dmPelsHeight != YRES) ||
-        (m->dmBitsPerPel && m->dmBitsPerPel != 32)) return NULL;
-    VIDEO_MODE_INFORMATION info;
-    if (!request(port, IOCTL_VIDEO_QUERY_AVAIL_MODES, NULL, 0, &info, sizeof(info)) ||
-        info.VisScreenWidth != XRES || info.VisScreenHeight != YRES || info.BitsPerPlane != 32 ||
-        info.ScreenStride != STRIDE) return NULL;
+    VIDEO_MODE_INFORMATION table[MODE_LIMIT];
+    ULONG n = read_modes(port, table);
+    const VIDEO_MODE_INFORMATION *info = NULL;
+    for (ULONG i = 0; i < n; ++i) {
+        const VIDEO_MODE_INFORMATION *v = table + i;
+        if ((!m->dmPelsWidth || m->dmPelsWidth == v->VisScreenWidth) &&
+            (!m->dmPelsHeight || m->dmPelsHeight == v->VisScreenHeight) &&
+            (!m->dmBitsPerPel || m->dmBitsPerPel == v->BitsPerPlane) &&
+            (m->dmDisplayFrequency <= 1 || m->dmDisplayFrequency == v->Frequency)) {
+            info = v;
+            break;
+        }
+    }
+    if (!info) return NULL;
     GDIINFO g = {0};
     g.ulVersion = GDI_DRIVER_VERSION;
     g.ulTechnology = DT_RASDISPLAY;
-    g.ulHorzSize = info.XMillimeter;
-    g.ulVertSize = info.YMillimeter;
-    g.ulHorzRes = g.ulPanningHorzRes = XRES;
-    g.ulVertRes = g.ulPanningVertRes = YRES;
-    g.cBitsPixel = 32;
+    g.ulHorzSize = info->XMillimeter;
+    g.ulVertSize = info->YMillimeter;
+    g.ulHorzRes = g.ulPanningHorzRes = info->VisScreenWidth;
+    g.ulVertRes = g.ulPanningVertRes = info->VisScreenHeight;
+    g.cBitsPixel = info->BitsPerPlane;
     g.cPlanes = 1;
     g.ulNumColors = (ULONG)-1;
     g.ulLogPixelsX = g.ulLogPixelsY = m->dmLogPixels ? m->dmLogPixels : 96;
-    g.ulDACRed = g.ulDACGreen = g.ulDACBlue = 8;
+    g.ulDACRed = info->NumberRedBits;
+    g.ulDACGreen = info->NumberGreenBits;
+    g.ulDACBlue = info->NumberBlueBits;
     g.ulAspectX = g.ulAspectY = 36;
     g.ulAspectXY = 51;
     g.xStyleStep = g.yStyleStep = 1;
     g.denStyleStep = 3;
     g.ulPrimaryOrder = PRIMARY_ORDER_CBA;
     g.ulHTPatternSize = HT_PATSIZE_4x4_M;
-    g.ulHTOutputFormat = HT_FORMAT_32BPP;
+    g.ulHTOutputFormat = g.cBitsPixel == 16 ? HT_FORMAT_16BPP : HT_FORMAT_32BPP;
     g.flHTFlags = HT_FLAG_ADDITIVE_PRIMS;
     g.ulVRefresh = 60;
     DEVINFO d = {0};
-    d.iDitherFormat = BMF_32BPP;
+    d.iDitherFormat = g.cBitsPixel == 16 ? BMF_16BPP : BMF_32BPP;
     d.lfDefaultFont.lfHeight = 16;
     d.lfDefaultFont.lfWeight = FW_NORMAL;
     d.lfDefaultFont.lfCharSet = DEFAULT_CHARSET;
@@ -103,9 +140,15 @@ DHPDEV APIENTRY DrvEnablePDEV(DEVMODEW *m, LPWSTR address, ULONG count, HSURF *p
         return NULL;
     Display *p = EngAllocMem(FL_ZERO_MEMORY, sizeof(Display), 0x44325352u);
     if (!p) return NULL;
-    d.hpalDefault = p->palette = EngCreatePalette(PAL_BITFIELDS, 0, NULL, 0xff0000, 0xff00, 0xff);
+    d.hpalDefault = p->palette = EngCreatePalette(PAL_BITFIELDS, 0, NULL,
+                                                    info->RedMask, info->GreenMask, info->BlueMask);
     if (!p->palette) { EngFreeMem(p); return NULL; }
     p->port = port;
+    p->mode = info->ModeIndex;
+    p->width = info->VisScreenWidth;
+    p->height = info->VisScreenHeight;
+    p->bpp = info->BitsPerPlane;
+    p->pitch = info->ScreenStride;
     /* Build the DLL against win32k.sys only. In particular, an additional
      * ntoskrnl.exe!memcpy import prevented W2K from loading the DLL. */
     for (ULONG i = 0; i < min(caps, sizeof(g)); ++i) ((BYTE *)out)[i] = ((BYTE *)&g)[i];
@@ -121,9 +164,20 @@ void APIENTRY DrvCompletePDEV(DHPDEV display, HDEV dev)
 BOOL APIENTRY DrvAssertMode(DHPDEV display, BOOL enable)
 {
     Display *p = (Display *)display;
-    VIDEO_MODE mode = {0};
-    return enable ? request(p->port, IOCTL_VIDEO_SET_CURRENT_MODE, &mode, sizeof(mode), NULL, 0) :
-                    request(p->port, IOCTL_VIDEO_RESET_DEVICE, NULL, 0, NULL, 0);
+    VIDEO_MODE mode = {p->mode};
+    EngAcquireSemaphore(lock);
+    BOOL ok = enable ? request(p->port, IOCTL_VIDEO_SET_CURRENT_MODE, &mode, sizeof(mode), NULL, 0) :
+                       request(p->port, IOCTL_VIDEO_RESET_DEVICE, NULL, 0, NULL, 0);
+    if (ok) {
+        // GDI can reactivate an existing PDEV without calling EnableSurface.
+        Display *active = enable && p->surface ? p : NULL;
+#ifdef RS_XPDM_LAB
+        if (primary != active) clear_context();
+#endif
+        primary = active;
+    }
+    EngReleaseSemaphore(lock);
+    return ok;
 }
 
 void APIENTRY DrvDisableSurface(DHPDEV display)
@@ -157,7 +211,7 @@ HSURF APIENTRY DrvEnableSurface(DHPDEV display)
     VIDEO_MEMORY req = {0};
     VIDEO_MEMORY_INFORMATION memory;
     VIDEO_PUBLIC_ACCESS_RANGES ranges;
-    SIZEL size = {XRES,YRES};
+    SIZEL size = {(LONG)p->width, (LONG)p->height};
     if (!DrvAssertMode(display, TRUE)) return NULL;
     if (!request(p->port, IOCTL_VIDEO_MAP_VIDEO_MEMORY, &req, sizeof(req), &memory, sizeof(memory))) goto fail;
     p->bits = memory.FrameBufferBase;
@@ -165,8 +219,10 @@ HSURF APIENTRY DrvEnableSurface(DHPDEV display)
     if (!request(p->port, IOCTL_VIDEO_QUERY_PUBLIC_ACCESS_RANGES, NULL, 0, &ranges, sizeof(ranges))) goto fail;
     p->registers = ranges.VirtualAddress;
     if (!p->registers || p->registers[0] != 0x3244504e) goto fail;
-    p->surface = (HSURF)EngCreateBitmap(size, STRIDE, BMF_32BPP, BMF_TOPDOWN, p->bits);
-    if (!p->surface || !EngAssociateSurface(p->surface, p->device, HOOK_BITBLT | HOOK_COPYBITS)) goto fail;
+    ULONG format = p->bpp == 16 ? BMF_16BPP : BMF_32BPP;
+    ULONG hooks = p->bpp == 16 ? 0 : HOOK_BITBLT | HOOK_COPYBITS;
+    p->surface = (HSURF)EngCreateBitmap(size, p->pitch, format, BMF_TOPDOWN, p->bits);
+    if (!p->surface || !EngAssociateSurface(p->surface, p->device, hooks)) goto fail;
     EngAcquireSemaphore(lock);
     primary = p;
     EngReleaseSemaphore(lock);

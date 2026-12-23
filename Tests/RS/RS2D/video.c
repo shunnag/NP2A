@@ -1,4 +1,4 @@
-/* NP2A-RS fixed-framebuffer miniport for one laboratory adapter.
+/* NP2A-RS linear framebuffer miniport for Windows 2000.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include <ntdef.h>
 #include <devioctl.h>
@@ -11,15 +11,24 @@ enum { FB = 0xc0000000u, CTL = 0xefff0000u, CTL_SIZE = 4096 };
 typedef struct {
     ULONG *control;
     PVOID screen, registers;
+    ULONG screenRefs, regRefs, current, available;
 #ifdef RS_XPDM_LAB
     struct { ULONG process; PVOID addr; } shares[16];
 #endif
 } Adapter;
 
-static const VIDEO_MODE_INFORMATION mode = {
-    sizeof(VIDEO_MODE_INFORMATION), 0, XRES, YRES, STRIDE, 1, 32, 60, 271, 203, 8, 8, 8,
-    0xff0000, 0x00ff00, 0x0000ff, VIDEO_MODE_LINEAR | VIDEO_MODE_GRAPHICS | VIDEO_MODE_COLOR |
-    (VRAM == FB_SIZE ? VIDEO_MODE_NO_OFF_SCREEN : 0), XRES, YRES, 0
+// Keep index zero and the off-screen heap stable across mode changes.
+#define LINEAR_FLAGS (VIDEO_MODE_LINEAR | VIDEO_MODE_GRAPHICS | VIDEO_MODE_COLOR)
+static const VIDEO_MODE_INFORMATION modes[] = {
+    {sizeof(VIDEO_MODE_INFORMATION), 0, XRES, YRES, STRIDE, 1, 32, 60, 271, 203, 8, 8, 8,
+     0xff0000, 0x00ff00, 0x0000ff, LINEAR_FLAGS | (VRAM == FB_SIZE ? VIDEO_MODE_NO_OFF_SCREEN : 0),
+     XRES, YRES, 0},
+#ifdef RS_XPDM_LAB
+#define RGB565_MODE(i,w,h) {sizeof(VIDEO_MODE_INFORMATION), i, w, h, 2*(w), 1, 16, 60, 271, 203, 5, 6, 5, \
+                            0xf800, 0x07e0, 0x001f, LINEAR_FLAGS, w, h, 0}
+    RGB565_MODE(1,640,480), RGB565_MODE(2,800,600), RGB565_MODE(3,1024,768)
+#undef RGB565_MODE
+#endif
 };
 
 static VP_STATUS NTAPI find(PVOID extension, PVOID context, PWSTR arg,
@@ -46,6 +55,11 @@ static VP_STATUS NTAPI find(PVOID extension, PVOID context, PWSTR arg,
         a->control = NULL;
         return ERROR_DEV_NOT_EXIST;
     }
+    a->available = 1;
+#ifdef RS_XPDM_LAB
+    if (VideoPortReadRegisterUlong(a->control+18) == 0x565)
+        a->available = sizeof(modes)/sizeof(modes[0]);
+#endif
     return NO_ERROR;
 }
 
@@ -62,7 +76,14 @@ static VP_STATUS NTAPI child(PVOID a, PVIDEO_CHILD_ENUM_INFO info, PVIDEO_CHILD_
 
 static VP_STATUS mapping(Adapter *a, PVOID *target, ULONG base, ULONG size)
 {
-    if (*target) return ERROR_BUSY;
+    // GDI may enable the replacement PDEV before the old one releases
+    // its mappings. The two PDEVs always describe the same physical RAM.
+    ULONG *refs = target == &a->screen ? &a->screenRefs : &a->regRefs;
+    if (*target) {
+        if (!*refs || *refs >= 16) return ERROR_BUSY;
+        ++*refs;
+        return NO_ERROR;
+    }
     PHYSICAL_ADDRESS phys = {0};
     phys.LowPart = base;
     ULONG space = VIDEO_MEMORY_SPACE_MEMORY;
@@ -75,14 +96,23 @@ static VP_STATUS mapping(Adapter *a, PVOID *target, ULONG base, ULONG size)
         return ERROR_INVALID_PARAMETER;
     }
     *target = result;
+    *refs = 1;
     return NO_ERROR;
 }
 
 static VP_STATUS release(Adapter *a, PVOID *target, PVIDEO_MEMORY m)
 {
     if (!*target || *target != m->RequestedVirtualAddress) return ERROR_INVALID_PARAMETER;
+    ULONG *refs = target == &a->screen ? &a->screenRefs : &a->regRefs;
+    if (*refs > 1) {
+        --*refs;
+        return NO_ERROR;
+    }
     VP_STATUS status = VideoPortUnmapMemory(a, *target, NULL);
-    if (status == NO_ERROR) *target = NULL;
+    if (status == NO_ERROR) {
+        *target = NULL;
+        *refs = 0;
+    }
     return status;
 }
 
@@ -100,27 +130,39 @@ static VP_STATUS control(Adapter *a, PVIDEO_REQUEST_PACKET p)
     case IOCTL_VIDEO_QUERY_NUM_AVAIL_MODES: {
         VIDEO_NUM_MODES *v = out;
         if (p->OutputBufferLength < sizeof(*v)) return ERROR_INSUFFICIENT_BUFFER;
-        v->NumModes = 1;
-        v->ModeInformationLength = sizeof(mode);
+        v->NumModes = a->available;
+        v->ModeInformationLength = sizeof(modes[0]);
         p->StatusBlock->Information = sizeof(*v);
         return NO_ERROR;
     }
     case IOCTL_VIDEO_QUERY_AVAIL_MODES:
-    case IOCTL_VIDEO_QUERY_CURRENT_MODE:
-        if (p->OutputBufferLength < sizeof(mode)) return ERROR_INSUFFICIENT_BUFFER;
-        VideoPortMoveMemory(out, (PVOID)&mode, sizeof(mode));
-        p->StatusBlock->Information = sizeof(mode);
+    case IOCTL_VIDEO_QUERY_CURRENT_MODE: {
+        BOOLEAN current = p->IoControlCode == IOCTL_VIDEO_QUERY_CURRENT_MODE;
+        ULONG size = (current ? 1 : a->available) * sizeof(modes[0]);
+        if (p->OutputBufferLength < size) return ERROR_INSUFFICIENT_BUFFER;
+        VideoPortMoveMemory(out, (PVOID)&modes[current ? a->current : 0], size);
+        p->StatusBlock->Information = size;
         return NO_ERROR;
-    case IOCTL_VIDEO_SET_CURRENT_MODE:
-        if (length < sizeof(VIDEO_MODE) ||
-            (((PVIDEO_MODE)in)->RequestedMode & ~(VIDEO_MODE_MAP_MEM_LINEAR | VIDEO_MODE_NO_ZERO_MEMORY)))
-            return ERROR_INVALID_PARAMETER;
-        VideoPortWriteRegisterUlong(a->control+2, XRES);
-        VideoPortWriteRegisterUlong(a->control+3, YRES);
-        VideoPortWriteRegisterUlong(a->control+4, 32);
-        VideoPortWriteRegisterUlong(a->control+5, STRIDE);
-        VideoPortWriteRegisterUlong(a->control+6, 1);
-        return VideoPortReadRegisterUlong(a->control+10) & 2 ? NO_ERROR : ERROR_DEV_NOT_EXIST;
+    }
+    case IOCTL_VIDEO_SET_CURRENT_MODE: {
+        if (length < sizeof(VIDEO_MODE)) return ERROR_INVALID_PARAMETER;
+        ULONG index = ((PVIDEO_MODE)in)->RequestedMode & ~(VIDEO_MODE_MAP_MEM_LINEAR | VIDEO_MODE_NO_ZERO_MEMORY);
+        if (index >= a->available) return ERROR_INVALID_PARAMETER;
+        const VIDEO_MODE_INFORMATION *m = &modes[index];
+        VideoPortWriteRegisterUlong(a->control+2, m->VisScreenWidth);
+        VideoPortWriteRegisterUlong(a->control+3, m->VisScreenHeight);
+        VideoPortWriteRegisterUlong(a->control+4, m->BitsPerPlane);
+        VideoPortWriteRegisterUlong(a->control+5, m->ScreenStride);
+        VideoPortWriteRegisterUlong(a->control+6, m->BitsPerPlane == 16 ? 0x565 : 1);
+        if (!(VideoPortReadRegisterUlong(a->control+10) & 2) ||
+            VideoPortReadRegisterUlong(a->control+2) != m->VisScreenWidth ||
+            VideoPortReadRegisterUlong(a->control+3) != m->VisScreenHeight ||
+            VideoPortReadRegisterUlong(a->control+4) != m->BitsPerPlane ||
+            VideoPortReadRegisterUlong(a->control+5) != m->ScreenStride)
+            return ERROR_DEV_NOT_EXIST;
+        a->current = index;
+        return NO_ERROR;
+    }
     case IOCTL_VIDEO_RESET_DEVICE:
         VideoPortWriteRegisterUlong(a->control+6, 2);
         return NO_ERROR;

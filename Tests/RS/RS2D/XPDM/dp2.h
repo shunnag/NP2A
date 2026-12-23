@@ -273,6 +273,12 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             if (!allow(off, 8 * n, length)) return FALSE;
             off += 8 * n;
             break;
+        case 41: // SetRenderTarget. DdFlip has already selected the next back buffer.
+            if (n != 1 || !allow(off, 8, length) || !f->handle || wide(p) != f->handle ||
+                wide(p + 4) != f->zHandle || !!f->target.depth != !!f->zHandle)
+                return FALSE;
+            off += 8;
+            break;
         case 42: // Clear
             if (n != 1 || !allow(off, 32, length) ||
                 (f->target.depth ? (wide(p) != 3 || wide(p + 8) != 0x3f800000u) : wide(p) != 1) ||
