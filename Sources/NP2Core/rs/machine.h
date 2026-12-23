@@ -185,15 +185,21 @@ static inline uint8_t *rs_page(uint32_t addr, bool write)
     return cpu_rep_page(addr, write);
 }
 
+static inline bool rs_protected_span(unsigned seg, uint32_t offset, uint32_t addr,
+                                     unsigned width, bool write)
+{
+    uint32_t last;
+    return rs_segment_span(seg, write, offset, width, &last) &&
+           (addr & CPU_PAGE_MASK) <= CPU_PAGE_SIZE - width &&
+           !(write && width == 1 && (addr & CPU_PAGE_MASK) == 0x457);
+}
+
 static inline uint8_t *rs_operand(unsigned seg, uint32_t offset, unsigned width,
                                   bool write, bool rmw)
 {
     uint32_t addr = CPU_STAT_SREGBASE(seg) + offset;
     if (CPU_STAT_PM) {
-        uint32_t last;
-        if (!rs_segment_span(seg, write, offset, width, &last) ||
-            (addr & CPU_PAGE_MASK) > CPU_PAGE_SIZE - width ||
-            (write && width == 1 && (addr & CPU_PAGE_MASK) == 0x457)) return NULL;
+        if (!rs_protected_span(seg, offset, addr, width, write)) return NULL;
         return rs_page(addr, write);
     }
     if (!rs_real_span(seg, offset, width)) return NULL;

@@ -327,7 +327,7 @@ bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored)
 // the last completed operation, including an early exit.
 unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code, unsigned size)
 {
-    if ((FPU_CTRLWORD & 0x3f) != 0x3f || !ready(ops) || !CPU_STAT_PAGING || CPU_STAT_VM86 ||
+    if ((FPU_CTRLWORD & 0x3f) != 0x3f || !ready(ops) || !CPU_STAT_PM || !CPU_STAT_PAGING || CPU_STAT_VM86 ||
         CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP) return 0;
     uint32_t mask = rs_sequential_mask(rs_defaults()), next = run->next;
     uint32_t data = 0;
@@ -338,12 +338,15 @@ unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const u
         if (o->kind != RS_X87 || o->dst == RS_AX || ((o->mode ^ ops->mode) & RS_OP32)) break;
         if (rs_memory(o)) {
             uint32_t offset = rs_offset(o);
-            uint8_t *p = operand(o, offset);
+            uint32_t addr = CPU_STAT_SREGBASE(o->seg) + offset;
+            bool write = rs_stores(o);
+            if (!rs_protected_span(o->seg, offset, addr, o->width, write)) break;
+            uint8_t *p = cpu_rs_page(addr, write ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
             if (!p) break;
             data = offset;
             seg = o->seg;
             memory(o, p);
-            if (rs_stores(o) && rs_aliases(p, o->width, code, size)) run->stop = true;
+            if (write && rs_aliases(p, o->width, code, size)) run->stop = true;
         } else {
             if (o->opcode == 0xd9 && o->imm >= 0xf0) break;
             compute(o);
