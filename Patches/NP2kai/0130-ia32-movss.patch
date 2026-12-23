@@ -1,0 +1,84 @@
+Subject: ia32: preserve the upper lanes on an XMM-to-XMM MOVSS
+Upstream-Status: not reported
+
+Only a memory source clears the upper 96 bits in legacy F3 0F 10.
+Move the scalar as integer bits in both directions. Read memory
+before modifying any destination lane, including on a page fault.
+
+--- a/i386c/ia32/instructions/sse/sse.c
++++ b/i386c/ia32/instructions/sse/sse.c
+@@ -916,24 +916,21 @@
+ 	UINT32 op;
+ 	UINT idx, sub;
+-	SSEREG data2buf;
+-	float *data1, *data2;
+-	
+-	SSE_check_NM_EXCEPTION();
+-	SSE_setTag();
+-	CPU_SSEWORKCLOCK;
+-	GET_MODRM_PCBYTE((op));
+-	idx = (op >> 3) & 7;
+-	sub = (op & 7);
+-	data1 = (float*)(&(FPU_STAT.xmm_reg[idx]));
+-	if ((op) >= 0xc0) {
+-		data2 = (float*)(&(FPU_STAT.xmm_reg[sub]));
+-	} else {
+-		UINT32 maddr;
+-		maddr = calc_ea_dst((op));
+-		data2buf.d[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
+-		data2 = data2buf.f32;
+-	}
+-	data1[0] = data2[0];
+-	*(UINT32*)(data1+1) = *(UINT32*)(data1+2) = *(UINT32*)(data1+3) = 0;
++
++	SSE_check_NM_EXCEPTION();
++	SSE_setTag();
++	CPU_SSEWORKCLOCK;
++	GET_MODRM_PCBYTE((op));
++	idx = (op >> 3) & 7;
++	sub = op & 7;
++	if (op >= 0xc0) {
++		SSE_XMMREG(idx).ul32[0] = SSE_XMMREG(sub).ul32[0];
++	} else {
++		UINT32 maddr = calc_ea_dst(op);
++		UINT32 value = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
++		SSE_XMMREG(idx).ul32[0] = value;
++		SSE_XMMREG(idx).ul32[1] = 0;
++		SSE_XMMREG(idx).ul32[2] = 0;
++		SSE_XMMREG(idx).ul32[3] = 0;
++	}
+ }
+ void SSE_MOVSSxmm2mem(void)
+@@ -941,20 +938,16 @@
+ 	UINT32 op;
+ 	UINT idx, sub;
+-	float *data1, *data2;
+-	
+-	SSE_check_NM_EXCEPTION();
+-	SSE_setTag();
+-	CPU_SSEWORKCLOCK;
+-	GET_MODRM_PCBYTE((op));
+-	idx = (op >> 3) & 7;
+-	sub = (op & 7);
+-	data1 = (float*)(&(FPU_STAT.xmm_reg[idx]));
+-	if ((op) >= 0xc0) {
+-		data2 = (float*)(&(FPU_STAT.xmm_reg[sub]));
+-		data2[0] = data1[0];
+-	} else {
+-		UINT32 madr;
+-		madr = calc_ea_dst(op);
+-		cpu_vmemorywrite_d(CPU_INST_SEGREG_INDEX, madr+ 0, *((UINT32*)(data1+ 0)));
++
++	SSE_check_NM_EXCEPTION();
++	SSE_setTag();
++	CPU_SSEWORKCLOCK;
++	GET_MODRM_PCBYTE((op));
++	idx = (op >> 3) & 7;
++	sub = op & 7;
++	if (op >= 0xc0) {
++		SSE_XMMREG(sub).ul32[0] = SSE_XMMREG(idx).ul32[0];
++	} else {
++		UINT32 maddr = calc_ea_dst(op);
++		cpu_vmemorywrite_d(CPU_INST_SEGREG_INDEX, maddr, SSE_XMMREG(idx).ul32[0]);
+ 	}
+ }

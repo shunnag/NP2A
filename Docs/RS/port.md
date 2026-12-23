@@ -14,7 +14,7 @@
 | 本流でPCIの修正だけ試す | `pci.patch` | 同型機器の検索、Type 00hヘッダー、ファンクションの選択とレジスタ書き込みの修正。検証用のビルド手順と回帰試験を含みます。RSや実験用のカードには依存しません。 |
 | 早送りの最後の画面を確実に表示する | `frames.patch` | PC-9801・PC-9821共通の描画処理と回帰試験。RS、PCIの変更は含みません。 |
 | Cirrusのカーソル移動時の負荷を下げる | `cirrus.patch` | 共通の画面変換と実デバイスの回帰試験。CPU、PCI、ドライバはそのままです。 |
-| 同一XMMレジスタを使うSSE命令を直す | `sse.patch` | 共通のIA-32命令処理2か所と単体試験。RSやWindowsのディスクは不要です。 |
+| SSE命令の上書きを直す | `sse.patch` | 共通のIA-32命令3つと単体試験。RSやWindowsのディスクは不要です。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
 | 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
 | 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
@@ -65,7 +65,7 @@ Scripts/test-rs-export --build cirrus
 Scripts/export-rs --component cirrus --output /tmp/np2a-cirrus.patch
 ```
 
-`sse` は [0129](../../Patches/NP2kai/0129-ia32-sse-alias.patch) の `UNPCKLPS` と `SHUFPD` を修正します。本流への適用後は `Scripts/test-core-sse`、RSと組み合わせた場合は `Scripts/test-rs-cpu --case MEDIA` と同じコマンドの `--reference` 付きでも試せます。[NP21/W向けの別差分](../../Patches/NP21W/README.md#同一レジスタの並べ替え)も同じ入力を使います。
+`sse` は [0129](../../Patches/NP2kai/0129-ia32-sse-alias.patch) の `UNPCKLPS` と `SHUFPD`、[0130](../../Patches/NP2kai/0130-ia32-movss.patch) の `MOVSS` を修正します。本流への適用後は `Scripts/test-core-sse`、RSと組み合わせた場合は `Scripts/test-rs-cpu --case MEDIA --case MEDIAPAGES` と同じコマンドの `--reference` 付きでも試せます。[NP21/W向けの別差分](../../Patches/NP21W/README.md#同一レジスタの並べ替え)も同じ入力を使います。
 
 `core` と `settings` は `pci`、`frames`、`cirrus`、`sse` を省きます。Voodoo2をWindowsで評価するときは機器の重複検出を防ぐために `--component settings --component pci` を指定します。一緒に使う場合は `--component pci --component frames --component cirrus --component settings` のようにまとめます。NP21/Wのソースに適用する場合は、[専用の差分と試験](../../Patches/NP21W/README.md)を使ってください。
 

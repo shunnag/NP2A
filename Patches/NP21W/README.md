@@ -5,6 +5,7 @@
 | 提案する差分 | 確認する動作 | 個別試験 |
 | --- | --- | --- |
 | [SSEとSSE2](rev108b7-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタを読み書きするときの順序 | [test-sse-alias.py](test-sse-alias.py) |
+| [MOVSS](rev108b7-movss.patch) | 32ビットの転送で宛先上位を保持するレジスタ形と消去するメモリ読み込み | [test-sse-alias.py](test-sse-alias.py) |
 | [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
 | [NT共有ドライブ](rev108b7-hostdrvnt.patch) | 一覧の最後の1件とバッファ不足時の再試行 | [test-hostdrive.py](test-hostdrive.py) |
 | [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
@@ -43,6 +44,8 @@ python3 Patches/NP21W/test-wheel.py "$src"
 `UNPCKLPS xmm0,xmm0` の低位から2要素が A, B なら、結果は A, A, B, B です。元のコードは2番目の値を先に書き換え、最後も A にします。`SHUFPD xmm0,xmm0,1` は64ビットずつ入れ替えるところ、高位が両方に入ります。差分は必要な値を読む順番と一時退避だけを変え、ビットをそのまま移します。アドレス計算、例外判定、消費クロックには触れません。
 
 試験は [NP2Aと共通のハーネス](../../Tests/CoreBench/sse-alias.c) に、元のオペランド読み込み関数と命令本体を組み込みます。宛先8本、入力8本とメモリ、SHUFPDの即値256通りを検査します。18,504件中、元の両コアでUNPCKLPSが8件、SHUFPDが512件失敗し、修正後は全件一致しました。NP21/Wは配布ソースから切り出した処理の試験です。NP2A側では [実際のゲスト命令](../../Tests/RS/sse-alias.inc) でも検査します。
+
+[MOVSSの旧形式](https://www.felixcloutier.com/x86/movss) では、レジスタからレジスタに転送したとき、宛先の上位96ビットは残ります。メモリからの読み込みでのみ消去します。元の `F3 0F 10` はどちらでも消去していたので、読み込み元によって処理を分けました。逆方向の `F3 0F 11` も含め整数のまま値を移します。別パッチで単独適用できます。両コアとも144件中64件の不一致が解消し、[実行中のページ境界での確認](../../Tests/RS/media-pages.inc) もNP2AのCore i設定で通りました。
 
 ## Windows 2000用NPMOUSEを確認する
 
