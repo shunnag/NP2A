@@ -18,7 +18,7 @@ AT = ROOT / "Tests/RS/Voodoo2/AT"
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 
 
-def build(project):
+def build(project, profile=False):
     manifest = B["prepare_project"](project, False, rs=True)
     core = project / "Sources/NP2Core"
 
@@ -70,6 +70,15 @@ def build(project):
     interrupt = "\t\tINTERRUPT(vect, INTR_TYPE_SOFTINTR);"
     edit("patched/i386c/ia32/instructions/ctrl_trans.c", lambda s: replace(
         s, interrupt, "        if (vect == 0x10) { extern int at_bios(void); if (at_bios()) return; }\n" + interrupt))
+    if profile:
+        start = "static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)"
+        next_fn = "static bool v2_issue(V2Card *c, unsigned off, uint32_t val)"
+        edit("rs/voodoo2/raster.h", lambda s: replace(
+            replace(s, start, start.replace("v2_draw", "at_original_draw")),
+            next_fn, (AT / "profile.inc").read_text() + "\n" + next_fn))
+        write = "v2_host_write(v2_chip + i, off, value, mask)"
+        edit("rs/voodoo2.c", lambda s: replace(
+            s, "(void)" + write + ";", f"at_posted(v2_chip+i, off, {write});"))
     edit("rs/voodoo2.c", lambda s: s + "\n" + (AT / "io.inc").read_text())
     (project / "Bench").mkdir()
     shutil.copy2(AT / "main.c", project / "Bench")
@@ -98,7 +107,8 @@ def main():
     custom.add_argument("--hdi", type=Path, help="prepared C: installation to copy")
     custom.add_argument("--boot", type=Path, help="read-only autostart floppy")
     parser.add_argument("--cards", type=int, choices=(1, 2), default=1)
-    parser.add_argument("--screenshots", type=Path, help="new private directory for five local captures")
+    parser.add_argument("--profile", action="store_true", help="measure draw calls, queued writes and device CRC32C")
+    parser.add_argument("--screenshots", type=Path, help="new private directory for local captures")
     args = parser.parse_args()
     inputs = [args.freedos, args.patacd, args.shsucdx, args.settings]
     if args.hdi or args.boot:
@@ -121,13 +131,16 @@ def main():
         else:
             media["data_disk"](disk)
             copy, boot = media["boot_media"](tmp, disc, *inputs)
-        exe = build(tmp / "core")
+        exe = build(tmp / "core", args.profile)
         if not args.hdi:
             run(exe, tmp, copy, disk, disc, args.cards, copy=True)
         run(exe, tmp, boot, disk, disc, args.cards)
         if args.screenshots:
             args.screenshots.mkdir(mode=0o700)
-            for label in ("intro", "start", "drive", "left", "right"):
+            labels = ["title", "intro", "start", "drive", "left", "right"]
+            if args.cards == 1:
+                labels.insert(0, "spin")
+            for label in labels:
                 subprocess.run(["sips", "-s", "format", "png", tmp / (label + ".ppm"),
                                 "--out", args.screenshots / (label + ".png")], check=True, stdout=subprocess.DEVNULL)
 

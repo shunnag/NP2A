@@ -7,12 +7,16 @@
 unsigned at_mode = 3, at_bank, at_interval;
 unsigned char at_fb[16 * 65536];
 static uint8_t palette[768];
+static unsigned video_width, video_height;
 static unsigned dac_read, dac_write, at_mask = 0xfc, control = 0x36, low, half;
 static unsigned key_events;
 
 static void at_set_mode(unsigned mode)
 {
     at_mode = mode == 3 ? 3 : 0x13;
+    video_width = mode == 0x105 ? 1024 : mode == 0x103 ? 800 : mode >= 0x100 ? 640 : 320;
+    video_height = mode == 0x105 ? 768 : mode == 0x103 ? 600 :
+                   mode == 0x101 ? 480 : mode == 0x100 ? 400 : 200;
     at_bank = dac_read = dac_write = 0;
     memset(at_fb, 0, sizeof at_fb);
     for (unsigned i = 0; i < 768; ++i) palette[i] = i / 3;
@@ -124,5 +128,35 @@ __attribute__((visibility("default"))) uint64_t at_progress(unsigned frame, unsi
         printf("Frame %u board %u triangles %llu pixels %llu\n", frame, i,
                (unsigned long long)c->triangles, (unsigned long long)c->fragments);
     }
+#ifdef AT_PROFILE
+    printf("Draws %llu rejected %llu host_ms %.3f peak_queue %u peak_swaps %u missed_swaps %u\n",
+           (unsigned long long)at_commands, (unsigned long long)at_rejected, at_draw_ns/1.e6,
+           at_queue_peak, at_queued_swaps, at_missed_swaps);
+    for (unsigned i = 0; i < rs_v2_count; ++i)
+        printf("Frame %u board %u state CRC32C %08x\n", frame, i,
+               ~v2_crc(~0u, v2_chip+i, sizeof(V2Card)));
+#endif
     return rs_v2_count ? v2_chip->triangles : 0;
+}
+
+// Called after the shared scanout selected the active input. The test
+// VGA source replaces only the PC-98 side of the Voodoo pass-through.
+__attribute__((visibility("default"))) int at_display(np2a_framebuffer *fb)
+{
+    if (v2_visible) return 0;
+    if (at_mode != 0x13) return -1;
+    static uint32_t pixels[1024 * 768];
+    uint32_t colors[256];
+    for (unsigned i = 0; i < 256; ++i) {
+        const uint8_t *p = palette + i * 3;
+        colors[i] = ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+    }
+    unsigned n = video_width * video_height;
+    for (unsigned i = 0; i < n; ++i) pixels[i] = colors[at_fb[i]];
+    fb->width = video_width;
+    fb->height = video_height;
+    fb->bytes_per_row = video_width * 4;
+    fb->format = NP2A_PIXEL_FORMAT_BGRX8888;
+    fb->pixels = (const void *)pixels;
+    return 1;
 }

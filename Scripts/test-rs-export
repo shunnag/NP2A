@@ -218,7 +218,7 @@ def main():
             if label == "full":
                 require({"Scripts/test-rs-at-glide", "Tests/RS/Voodoo2/AT/media.py",
                          "Tests/RS/Voodoo2/AT/main.c", "Tests/RS/Voodoo2/AT/io.inc",
-                         "Tests/RS/Voodoo2/AT/vbe.S", "Docs/RS/glide-at.md",
+                         "Tests/RS/Voodoo2/AT/vbe.S", "Tests/RS/Voodoo2/AT/profile.inc", "Docs/RS/glide-at.md",
                          "Guest/Windows2000/Voodoo2/d3d8/demo.c", "Guest/Windows2000/Voodoo2/d3d8/setup-ja.txt",
                          "Guest/Windows2000/Voodoo2/d3d8/setup-tl-ja.txt", "Guest/Windows2000/Voodoo2/d3d8/info.h",
                          "Guest/Windows2000/Voodoo2/d3d8/update.h", "Guest/Windows2000/Voodoo2/d3d8/effects.h",

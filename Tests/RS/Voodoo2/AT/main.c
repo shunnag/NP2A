@@ -7,6 +7,7 @@
 
 static const np2a_core_api *api;
 static unsigned frame, keys;
+extern int at_display(np2a_framebuffer *fb);
 extern uint64_t at_progress(unsigned frame, unsigned *keys);
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "frame %u: %s\n", frame, #x); exit(1); } } while (0)
 
@@ -28,16 +29,27 @@ static uint64_t capture(const char *name)
     uint64_t triangles = at_progress(frame, &keys);
     np2a_framebuffer f;
     CHECK(api->get_framebuffer(&f) == NP2A_OK && f.width && f.height);
+    int vga = at_display(&f);
+    int copy = !strcmp(name, "copy.ppm");
+    if (!copy) {
+        int menu = !strcmp(name, "intro.ppm");
+        CHECK(vga == menu);
+        CHECK(f.width == 640 && f.height == (menu ? 400 : 480));
+        printf("Display %u %s %dx%d\n", frame, vga ? "VBE" : "Voodoo2", f.width, f.height);
+    }
+    int colored = 0;
     FILE *file = fopen(name, "wb");
     CHECK(file);
     fprintf(file, "P6\n%d %d\n255\n", f.width, f.height);
     for (int y = 0; y < f.height; ++y) for (int x = 0; x < f.width; ++x) {
         const unsigned char *p = f.pixels + y * f.bytes_per_row + 4 * x;
+        colored |= p[0] != p[1] || p[1] != p[2];
         fputc(p[2], file);
         fputc(p[1], file);
         fputc(p[0], file);
     }
-    CHECK(!fclose(file));
+    CHECK(!ferror(file) && !fclose(file));
+    CHECK(copy || colored);
     return triangles;
 }
 
@@ -69,7 +81,11 @@ int main(int argc, char **argv)
         api->terminate();
         return 0;
     }
-    run(4120);
+    run(1200);
+    if (!strcmp(argv[5], "1")) capture("spin.ppm");
+    run(1200);
+    capture("title.ppm");
+    run(1720);
     uint64_t intro = capture("intro.ppm");
     unsigned initial_keys = keys;
     api->key_down(0x1c);
