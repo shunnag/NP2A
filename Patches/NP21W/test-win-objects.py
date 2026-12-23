@@ -21,7 +21,7 @@ SOURCES = ("statsave.c", "generic/hostdrvnt.c", "wab/cirrus_vga.c", "wab/npdisp2
            "wab/npdisp2k/npdisp_w2k_gdi.cpp", "wab/npdisp2k/npdisp_w2k_stretch.cpp")
 PATCHES = ("rev108b7-device-state.patch", "rev108b7-hostdrvnt.patch", "rev108b7-npdisp-row.patch",
            "rev108b7-cirrus-packed.patch", "rev108b7-pci-find.patch", "rev108b7-pci-header.patch",
-           "rev108b7-npdisp-effects.patch", "rev108b7-npdisp-scale.patch")
+           "rev108b7-npdisp-effects.patch", "rev108b7-npdisp-scale.patch", "rev108b7-npdisp-regions.patch")
 TARGETS = {"Win32": ("i686", 0x14c), "x64": ("x86_64", 0x8664)}
 
 
@@ -40,8 +40,8 @@ def stage(archive, root, patched, patches=PATCHES):
             target.parent.mkdir(exist_ok=True, parents=True)
             target.write_bytes(z.read(entry))
     if patched:
-        subprocess.run(["git", "apply", "--whitespace=nowarn", *(HERE / p for p in patches)],
-                       cwd=root, check=True)
+        for patch in patches:
+            subprocess.run(["git", "apply", "--whitespace=nowarn", HERE / patch], cwd=root, check=True)
     # Clang reads source in UTF-8. Convert both trees identically.
     for file in root.rglob("*"):
         if file.is_file():

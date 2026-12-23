@@ -7,6 +7,7 @@
 | [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
 | [NT共有ドライブ](rev108b7-hostdrvnt.patch) | 一覧の最後の1件とバッファ不足時の再試行 | [test-hostdrive.py](test-hostdrive.py) |
 | [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
+| [NPDISPの複数領域](rev108b7-npdisp-regions.patch) | 離れた可視領域の間にある隙間を読み出さずに一括退避 | [test-regions.py](test-regions.py) |
 | [NPDISPの拡大縮小](rev108b7-npdisp-scale.patch) | COLORONCOLORで各出力画素の中心を転送元へ写す | [修正前と修正後の比較](test-effects.py) |
 | [NPDISPの線と色](rev108b7-npdisp-effects.patch) | 単色の線、グラデーション、透過色、半透明合成を32ビットの画面に描く | [test-effects.py](test-effects.py) |
 | [Cirrus](rev108b7-cirrus-packed.patch) | 通常の画素書き込みで16・32ビット分の判定を共有 | [test-packed.py](test-packed.py) |
@@ -23,6 +24,8 @@ src="/path/to/np21w-src-rev108-scanlines-v2.zip"
 python3 Patches/NP21W/test-state.py "$src"
 python3 Patches/NP21W/test-hostdrive.py "$src"
 python3 Patches/NP21W/test-npdisp.py "$src" --sanitize
+python3 Patches/NP21W/test-regions.py "$src" --sanitize
+python3 Patches/NP21W/test-regions.py "$src" --timing
 python3 Patches/NP21W/test-effects.py "$src" --sanitize
 python3 Patches/NP21W/test-packed.py "$src"
 python3 Patches/NP21W/test-pci-find.py "$src"
@@ -63,7 +66,7 @@ python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
 
 ## エミュレータ本体の9ファイルをWindows向けにコンパイルする
 
-本体用の7件は個別に適用できます。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
+本体用の9件を対象にします。各パッチは元のZIPへ個別に適用でき、同じファイルを編集する2つの転送パッチもこの順で併用できます。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \
@@ -86,6 +89,33 @@ M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcx
 | `io/pcidev.c` | 0 → 0 | 1 → 1 | 12 |
 
 18組すべてでCOFFの対象CPU、命令を含むセクションの変化、既存の外部関数名の維持、警告内容の追加がないことを確認しました。新規の外部関数はGDIから呼ぶ `npdisp_w2k_hostCallEffects` のみです。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+
+## 複数の可視領域をまたぐスクロール
+
+対象は画面から同じ画面への転送で、書き込み先が転送元と重なる場合です。元のコードは可視部分を囲む長方形を丸ごと保存します。左上と右下しか見えていないときも、その間の画素を読みます。一方、矩形ごとに読み書きを交互に行うと、後で読みたい画素が既に前の矩形の描画で変わっている可能性があります。
+
+[提案](rev108b7-npdisp-regions.patch)では描画順を維持し、最初の書き込みに先立って全領域の転送元を確保します。複数の矩形が外接長方形の半分以下を占める場合だけ、行ごとに詰めて保存します。常に詰める案ではほぼ全画面の場合に169.33から207.27 µsへ悪化したので、密な場合は連続した長い行を従来どおり読み出します。半分という境界は今回の試験用の目安です。
+
+| 四隅の領域 | 要求する作業領域のバイト数 | 適用前 | 適用後 |
+|---|---:|---:|---:|
+| 最大32×32 | 3,103,884 → 16,384 | 71.17 µs | 1.17 µs |
+| 最大256×256 | 3,103,884 → 1,048,576 | 103.20 µs | 46.23 µs |
+| ほぼ全画面 | 3,103,884 → 3,103,884 | 171.70 µs | 169.80 µs |
+
+M4 Max、Clang `-O2` で[元のBitBlt関数とパッチ適用後の関数](test-regions.cpp)をそれぞれ呼びました。1024×768、32ビット、右へ7・下へ5画素のXORです。1標本は32回の平均で、適用前、後、後、前の順を5組実行した各10標本の中央値です。表は単独適用での結果です。Windows全体の速度や常駐メモリの変化はこの試験では分かりません。
+
+画素の比較では8・16・24・32ビット、15通りの移動、3通りの面積、全256種類の3入力論理演算で、行末の余白まで46,080面が一致しました。単一矩形の[行退避パッチ](rev108b7-npdisp-row.patch)の有無を切り替えて同じ試験を行います。ゲストメモリの読み出し、時間計上、画面の更新通知はテスト用です。単色ブラシを使います。
+
+### 日本語版Windows 2000 SP4からの要求
+
+[RS2D試験ドライバ](../../Docs/RS/windows2000-rs2d.md)の出した同じ128要求を、NP21/Wの元のBitBlt関数、提案を適用した関数、NP2A-RSのC実装の順に独立した画面で処理し、毎回1024×768画素すべてを照合しました。3通りで差分はありませんでした。画面間の退避を詰めた37要求、従来どおり退避した37要求、退避不要の54要求で、要求した退避量の合計は6,131,988から3,792,452バイトになりました。計時用ビルドとは分けています。
+
+```sh
+# NP2A-RSのチェックアウト内。Xe10でセットアップ済み、電源オフの検証用HDIを使用
+Scripts/test-rs-2d --hdi "$disk" --llvm-mingw "$llvm" --np21w-source "$src"
+```
+
+公開版NPDISP 0.3はこの条件で可視領域の一覧を送りませんでした。提案を利用するには、ゲスト側から複数矩形をまとめて送る変更も必要です。WindowsホストでのNP21/W全体の動作と速度は未検証です。
 
 ## Windows 2000で拡大縮小後の色を合わせる
 

@@ -1,0 +1,75 @@
+--- a/wab/npdisp2k/npdisp_w2k_blt.cpp
++++ b/wab/npdisp2k/npdisp_w2k_blt.cpp
+@@ -426,7 +426,9 @@
+ 	}
+ }
+ 
+-static int npdisp_w2k_bltSnapshotScreen(const std::vector<NPDISP_W2K_RECT> *clipRects, int dstX, int dstY, int srcX, int srcY, UINT32 bytesPerPixel, NPDISP_W2K_RECT *snapshotRect)
++static UINT64 npdisp_w2k_bltWorkPixels(const std::vector<NPDISP_W2K_RECT> *clipRects);
++
++static int npdisp_w2k_bltSnapshotScreen(const std::vector<NPDISP_W2K_RECT> *clipRects, int dstX, int dstY, int srcX, int srcY, UINT32 bytesPerPixel, NPDISP_W2K_RECT *snapshotRect, int &packed)
+ {
+ 	NPDISP_W2K_RECT bounds;
+ 	UINT32 rowBytes;
+@@ -454,6 +456,30 @@
+ 	rowBytes = (UINT32)width * bytesPerPixel;
+ 	totalBytes = (UINT64)rowBytes * (UINT32)height;
+ 	if (totalBytes > 0xffffffffUL) return 0;
++	/* Fetch all sources before the first destination write. With
++	   sparse clips avoid reading the gaps. Keep long sequential
++	   copies for dense clips and for a single visible rectangle. */
++	packed = 0;
++	if (clipRects->size() > 1) {
++		const UINT64 visible = npdisp_w2k_bltWorkPixels(clipRects) * bytesPerPixel;
++		if (visible <= totalBytes / 2) {
++			size_t offset = 0;
++			npdisp_w2k_bltScratch.resize((size_t)visible);
++			for (i = 0; i < clipRects->size(); ++i) {
++				const NPDISP_W2K_RECT &r = (*clipRects)[i];
++				const int x = sourceX + (r.left - bounds.left);
++				const int top = sourceY + (r.top - bounds.top);
++				const UINT32 bytes = (UINT32)(r.right - r.left) * bytesPerPixel;
++				for (y = 0; y < r.bottom - r.top; ++y) {
++					const UINT8 *p = (const UINT8 *)npdispwin.pBits + (size_t)(top + y) * npdispwin.stride;
++					memcpy(&npdisp_w2k_bltScratch[offset], p + (size_t)x * bytesPerPixel, bytes);
++					offset += bytes;
++				}
++			}
++			packed = 1;
++			return 1;
++		}
++	}
+ 	npdisp_w2k_bltScratch.resize((size_t)totalBytes);
+ 	for (y = 0; y < height; ++y) {
+ 		memcpy(&npdisp_w2k_bltScratch[(size_t)y * rowBytes], (UINT8 *)npdispwin.pBits + (UINT32)(sourceY + y) * npdispwin.stride + (UINT32)sourceX * bytesPerPixel, rowBytes);
+@@ -513,6 +539,8 @@
+ 	int srcIsMemory = 0;
+ 	int sourceOverlap = 0;
+ 	int useSnapshot = 0;
++	int packed = 0;
++	size_t snapshotOffset = 0;
+ 	int useRealizedPattern = 0;
+ 	int patternOriginX = 0;
+ 	int patternOriginY = 0;
+@@ -607,7 +635,7 @@
+ 	}
+ 
+ 	if (srcIsScreen && sourceOverlap) {
+-		if (!npdisp_w2k_bltSnapshotScreen(&clipRects, dstX, dstY, srcX, srcY, bytesPerPixel, &snapshotRect)) return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++		if (!npdisp_w2k_bltSnapshotScreen(&clipRects, dstX, dstY, srcX, srcY, bytesPerPixel, &snapshotRect, packed)) return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
+ 		useSnapshot = 1;
+ 	}
+ 
+@@ -634,7 +662,11 @@
+ 			UINT8 *dst = (UINT8 *)npdispwin.pBits + (UINT32)(rect->top + y) * npdispwin.stride + (UINT32)rect->left * bytesPerPixel;
+ 			const UINT8 *src = NULL;
+ 			if (srcIsScreen) {
+-				if (useSnapshot) {
++				if (packed) {
++					src = &npdisp_w2k_bltScratch[snapshotOffset];
++					snapshotOffset += rowBytes;
++				}
++				else if (useSnapshot) {
+ 					UINT32 snapshotStride = (UINT32)(snapshotRect.right - snapshotRect.left) * bytesPerPixel;
+ 					src = &npdisp_w2k_bltScratch[(size_t)(rect->top - snapshotRect.top + y) * snapshotStride + (size_t)(rect->left - snapshotRect.left) * bytesPerPixel];
+ 				}
