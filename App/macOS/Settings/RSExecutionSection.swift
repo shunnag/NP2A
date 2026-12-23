@@ -3,10 +3,20 @@
 import NP2Kit
 import SwiftUI
 
-/// Both driver sets handle the same PCI identifier, but only one exposes
-/// a Direct3D HAL. Explain the two installs without changing the hardware.
+/// Each set handles the same PCI identifier. Selecting a guide here
+/// changes only the instructions, never the emulated hardware.
 struct RSVoodooGuide: View {
+    private enum Guide { case dx7, dx8, rs3d }
     @State private var isPresented = false
+    @State private var guide: Guide = .dx7
+
+    private func disk(_ name: String) -> some View {
+        Label {
+            Text(verbatim: name).font(.system(.callout, design: .monospaced))
+        } icon: {
+            Image(systemName: "externaldrive")
+        }
+    }
 
     var body: some View {
         Button {
@@ -18,23 +28,37 @@ struct RSVoodooGuide: View {
         .accessibilityIdentifier("rs.voodoo2.guide")
         .popover(isPresented: $isPresented) {
             VStack(alignment: .leading, spacing: 12) {
+                Picker("Setup instructions", selection: $guide) {
+                    Text(verbatim: "Direct3D 7").tag(Guide.dx7)
+                    Text(verbatim: "Direct3D 8").tag(Guide.dx8)
+                    Text(verbatim: "RS3D").tag(Guide.rs3d)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
                 Text("Start with a separate, PCI-ready copy of Windows for each driver. Leave the desktop on Xe10 during installation.")
-                Divider()
-                Label {
-                    Text(verbatim: "Direct3D 7  ·  NPDISP").font(.headline)
-                } icon: {
-                    Image(systemName: "cube")
+                if guide == .rs3d {
+                    disk("NP2A-RS-RS3D.hdm")
+                    Text("Keep Xe10. Select RS3D.INF from the RS3D disk for each card in the hardware wizard.")
+                } else {
+                    if guide == .dx8 {
+                        Text("Install DirectX 8.1b with PC-98 support first. Choose one of these two disks.")
+                        VStack(alignment: .leading, spacing: 3) {
+                            disk("NP2A-RS-D3D8-Setup.hdm")
+                            Text("Direct3D handles vertices in Windows.").font(.callout)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            disk("NP2A-RS-D3D8-TL-Setup.hdm")
+                            Text("RS handles vertex transforms and lighting (T&L).").font(.callout)
+                        }
+                    } else {
+                        disk("NP2A-RS-D3D7-Setup.hdm")
+                    }
+                    Text("Cancel the hardware wizard. Run RSSETUP.EXE from the setup disk, shut down, switch the display to NPDISP, then run setup again.")
                 }
-                Text(verbatim: "NP2A-RS-D3D7-Setup.hdm").font(.system(.callout, design: .monospaced))
-                Text("Cancel the hardware wizard. Run RSSETUP.EXE from the setup disk, shut down, switch the display to NPDISP, then run setup again.")
                 Divider()
-                Label {
-                    Text(verbatim: "RS3D  ·  Xe10").font(.headline)
-                } icon: {
-                    Image(systemName: "display")
+                LabeledContent("Display after installation") {
+                    Text(verbatim: guide == .rs3d ? "Xe10" : "NPDISP").bold()
                 }
-                Text(verbatim: "NP2A-RS-RS3D.hdm").font(.system(.callout, design: .monospaced))
-                Text("Keep Xe10. Select RS3D.INF from the RS3D disk for each card in the hardware wizard.")
                 Text("Metal runs supported draws automatically. The drivers are experimental and unsigned.")
                     .font(.callout)
                     .foregroundStyle(.secondary)

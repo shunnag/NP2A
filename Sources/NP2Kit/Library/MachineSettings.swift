@@ -207,7 +207,7 @@ public struct MachineSettings: Sendable, Equatable {
         var choices = Self.multiplierChoices
         if rsProfile && kind == .pc9821 {
             // Include the multiple nearest 1 GHz for either oscillator.
-            choices += [256, 320, 384, baseClock == .mhz2_5 ? 407 : 501, 512]
+            choices += [256, 320, 384, baseClock == .mhz2_5 ? 407 : 501, 512, 768]
         }
         if !choices.contains(multiplier) { choices.append(multiplier) }
         return choices.sorted()

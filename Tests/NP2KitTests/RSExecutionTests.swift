@@ -12,7 +12,7 @@ extension BootTests {
             s.baseClock = .mhz2_5
             s.multiplier = 8
             #expect(s.multiplierChoices(rsProfile: false) == MachineSettings.multiplierChoices)
-            #expect(s.multiplierChoices(rsProfile: true).suffix(5) == [256, 320, 384, 407, 512])
+            #expect(s.multiplierChoices(rsProfile: true).suffix(6) == [256, 320, 384, 407, 512, 768])
             s.multiplier = 407
             #expect(abs(s.cpuMHz - 1000.2432) < 0.0001)
             #expect(s.multiplierChoices(rsProfile: false).last == 407)
@@ -21,7 +21,7 @@ extension BootTests {
             #expect(s.values["clk_mult"] == "2048")
             s.baseClock = .mhz2_0
             #expect(s.effectiveMultiplier == 2048)
-            #expect(s.multiplierChoices(rsProfile: true).suffix(3) == [501, 512, 2048])
+            #expect(s.multiplierChoices(rsProfile: true).suffix(4) == [501, 512, 768, 2048])
             #expect(!MachineSettings(kind: .pc9801).multiplierChoices(rsProfile: true).contains(512))
         }
 

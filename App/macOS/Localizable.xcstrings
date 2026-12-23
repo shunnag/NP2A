@@ -7100,6 +7100,56 @@
         }
       }
     },
+    "Setup instructions" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セットアップ手順"
+          }
+        }
+      }
+    },
+    "Install DirectX 8.1b with PC-98 support first. Choose one of these two disks." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先にPC-98向けの対応を施したDirectX 8.1bを導入し、次のディスクから1枚を選びます。"
+          }
+        }
+      }
+    },
+    "RS handles vertex transforms and lighting (T&L)." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "座標変換と照明（T&L）をRSが処理します。"
+          }
+        }
+      }
+    },
+    "Direct3D handles vertices in Windows." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows側のDirect3Dが頂点を処理します。"
+          }
+        }
+      }
+    },
+    "Display after installation" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "導入後の画面"
+          }
+        }
+      }
+    },
     "Voodoo2 drivers for Windows 2000" : {
       "localizations" : {
         "ja" : {
