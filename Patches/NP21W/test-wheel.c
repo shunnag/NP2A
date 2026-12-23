@@ -82,10 +82,23 @@ int main(void)
     np2Wheel = NP2ReadWheel(NULL, NULL, NULL);
     assert(!np2Wheel && !mwReady);
     legacy = 0;
+    /* No guest request, no artificial movement for an old driver. */
+    mousemng_wheelevent(-120, 1);
+    wake(0, 0, 0);
     mousecaptureflg = 1;
     assert(NP2ReadWheel(NULL, NULL, NULL) && !NP2ReadWheel(&x, &y, &steps));
-    assert(!mwReady);
+    mousemng_wheelevent(120, 1);
+    wake(0, 0, 0);
     mousecaptureflg = 0;
+    mousemng_wheelevent(-120, 1);
+    if (!mwReady || !mwWake) {
+        fputs("First wheel detent lost after a relative-mode probe\n", stderr);
+        return 1;
+    }
+    wake(0, 0, 1);
+    sample(-1);
+    mousemng_wheelreset();
+    assert(!mwReady);
     mousemng_wheelevent(-120, 1);
     wake(0, 0, 0);
     sample(0);
@@ -136,8 +149,11 @@ int main(void)
     sample(0);
     mousemng_wheelevent(120, 1);
     np2oscfg.mouse_nc = 0;
-    assert(!NP2ReadWheel(&x, &y, &steps) && !mwReady);
+    assert(!NP2ReadWheel(&x, &y, &steps) && mwReady && !mwWake && !mwDelta);
     np2oscfg.mouse_nc = 1;
+    mousemng_wheelevent(120, 1);
+    wake(0, 0, 1);
+    sample(1);
     sample(0);
     MOUSE_INPUT_DATA m[3] = {{1, 3}, {2, 0}, {MOUSE_WHEEL, 120}};
     NP2ApplyWheel(m, 3, -2);

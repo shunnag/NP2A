@@ -4,6 +4,7 @@ Upstream-Status: proposed
 Add a bounded vertical wheel accumulator and a system-port query for
 the optional NP mouse filter. Wait for a guest request before issuing
 a wakeup, discard input on capture and keep existing action values.
+Keep registration across capture changes and forget it at port reset.
 No menu changes. WHEELAC2=5 selects the same action with Shift/Ctrl.
 
 --- a/win9x/np2.h
@@ -78,8 +79,9 @@ No menu changes. WHEELAC2=5 selects the same action with Shift/Ctrl.
 +{
 +	int x, y, i;
 +	unsigned int sum = 0;
++	mwReady = 1;  /* DriverEntry may probe while captured. */
 +	if (!mousemng_getabspos(&x, &y)) {
-+		mousemng_wheelreset();
++		mwDelta = mwWake = 0;
 +		reply[0] = 'R';
 +		reply[1] = 0;
 +		return;
@@ -88,7 +90,6 @@ No menu changes. WHEELAC2=5 selects the same action with Shift/Ctrl.
 +	if (y < 0) y = 0;
 +	if (x > 65535) x = 65535;
 +	if (y > 65535) y = 65535;
-+	mwReady = 1;
 +	reply[0] = 'W';
 +	for (i = 1; i <= 6; ++i) {
 +		int v = i <= 3 ? x : y;
@@ -117,7 +118,7 @@ No menu changes. WHEELAC2=5 selects the same action with Shift/Ctrl.
  		SetCursorPos(cp.x, cp.y);
  		ClipCursor(&rct);
  		style &= ~(CS_DBLCLKS);
-+		mousemng_wheelreset();
++		mwDelta = mwWake = 0;
  		mousecaptureflg = 1;
  		if(np2oscfg.rawmouse && fndi8create){
  			initDirectInput();
