@@ -3,6 +3,13 @@
 #if defined(CPUCORE_IA32)
 #include <stdio.h>
 #include <bios/bios.h>
+#include <stddef.h>
+
+/* PCI Type 00h. Do not let interrupt setup modify register 40h. */
+_Static_assert(sizeof(_PCICSH) == 0x40 && sizeof(((_PCICSH *)0)->capsptr) == 1 &&
+               offsetof(_PCICSH, capsptr) == 0x34 && offsetof(_PCICSH, interruptline) == 0x3c &&
+               offsetof(_PCICSH, interruptpin) == 0x3d && offsetof(_PCICSH, max_lat) == 0x3f,
+               "PCI configuration registers must match the bus layout");
 
 /* PCI BIOS 2.1, Find PCI Device. The same service is reached by the
    interrupt and BIOS32. Exercise non-contiguous slots and other IDs. */

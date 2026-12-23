@@ -21,9 +21,8 @@
 #         directory-relative includes rewritten (see below), and the patched
 #         directory holds nothing else;
 #       - NP2A-PATCHED-SOURCES in Package.swift lists exactly the patched
-#         files, each of them a source that a core compiles (headers and
-#         other included files cannot be patched: a copy cannot shadow them
-#         for every includer). Only 0028/0032 may touch reviewed fmgen files.
+#         files. Only the two explicitly checked PCI headers may be
+#         overlaid. Only 0028/0032 may touch reviewed fmgen files.
 #         Scripts/check-licenses also checks its notices;
 #       - the copy reads the same dependencies as the original, allowing
 #         the display intrinsics and the explicit ymfm-fix includes;
@@ -162,9 +161,31 @@ for config in $NP2A_CONFIGS; do
 	np2a_sources "$config" > "$TMP/sources.$config"
 done
 LC_ALL=C sort -u "$TMP"/sources.* > "$TMP/compiled"
+if grep -qx 'io/pcidev.h' "$TMP/touched"; then
+	# The two neighbour includes in io/ must go through the same public
+	# path as all other translation units, including reference builds.
+	for f in io/iocore.h io/pcidev.h io/pegc.c io/printif.c; do
+		grep -qxF "$f" "$TMP/touched" || fail "incomplete PCI header overlay: $f"
+	done
+	for config in $NP2A_CONFIGS; do
+		np2a_header_paths "$config" | grep -Ex 'patched|upstream' > "$TMP/order"
+		[ "$(tr '\n' ' ' < "$TMP/order")" = "patched upstream " ] || fail "$config: PCI header path order"
+	done
+	# The two original adjacent C files are patched. If a third file
+	# adds a quoted neighbour include, review it before updating.
+	for f in "$NP2A_UPSTREAM"/io/*.{c,cpp,h}; do
+		[ -f "$f" ] || continue
+		if LC_ALL=C grep -Eq '^[[:space:]]*#[[:space:]]*include[[:space:]]*"(iocore|pcidev)\.h"' "$f" &&
+		   ! grep -qxF "io/${f##*/}" "$TMP/touched"; then
+			fail "check PCI header selection in io/${f##*/}"
+		fi
+	done
+	printf '%s\n' io/iocore.h io/pcidev.h >> "$TMP/compiled"
+	LC_ALL=C sort -u -o "$TMP/compiled" "$TMP/compiled"
+fi
 LC_ALL=C comm -23 "$TMP/touched" "$TMP/compiled" > "$TMP/not-compiled"
 while IFS= read -r f; do
-	fail "$f is patched but is not a source either core compiles (headers and included files cannot be patched; patch the sources that use them)"
+	fail "$f is patched but is neither a compiled source nor a reviewed PCI header"
 done < "$TMP/not-compiled"
 LC_ALL=C comm -23 "$TMP/touched" "$TMP/listed" | LC_ALL=C comm -23 - "$TMP/not-compiled" > "$TMP/unlisted"
 while IFS= read -r f; do
@@ -300,6 +321,15 @@ if [ -s "$TMP/touched" ] && [ "$FAIL" = 0 ]; then
 			# Through the target's symlink, as the build names upstream's files.
 			deps "$config" "$NP2A_CORE/upstream/$f" > "$TMP/deps-upstream" || true
 			deps "$config" "$OUT/$f" > "$TMP/deps-patched" || true
+			case "$f" in
+			io/pegc.c|io/printif.c)
+				# The original quoted include resolves relative to upstream/io.
+				# Compare the two intentional replacements by logical name.
+				sed -E 's@/upstream/io/(iocore|pcidev)\.h$@/patched/io/\1.h@' "$TMP/deps-upstream" |
+					LC_ALL=C sort -u > "$TMP/expected-deps"
+				mv "$TMP/expected-deps" "$TMP/deps-upstream"
+				;;
+			esac
 			if [ -s "$TMP/deps.err" ]; then
 				fail "$config: Sources/NP2Core/patched/$f does not preprocess where it is:"
 				head -5 "$TMP/deps.err" | sed "s|$NP2A_ROOT/||; s/^/    /"
