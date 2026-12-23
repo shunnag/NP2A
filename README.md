@@ -33,6 +33,8 @@ Windows 2000 Professional 日本語版で、[このエディションの上限](
 
 [Direct3D 7用の自作ドライバを導入する](Docs/RS/windows2000-xpdm.md#セットアップ用フロッピーでの導入) · 別の複製にNPDISPとVoodoo2を用意し、「Tiles」でFを押すと全画面、Mで陰影を切り替えられます。[PCIに接続した2枚](Docs/images/rs3d-pci.png) · [DirectXの診断結果](Docs/images/rs3d-dxdiag.png)
 
+[DirectX 8.1bの準備と動作確認](Docs/RS/windows2000-dx8.md) · Windows 2000用の自作ドライバとMetalで、座標変換、照明、テクスチャを試せます。[DOS版Fatal RacingのGlide走行試験](Docs/RS/glide-at.md)には開発用の別ビルドを使います。
+
 [![SLIで連続描画した2本の輪の最初のコマ](Docs/images/rs-voodoo2-orbit.png)](Docs/RS/voodoo2.md#パケット3で立体を動かす)
 
 [透視補正とバイリニア補間の試験画像を見る](Docs/RS/voodoo2.md#透視補正とテクスチャの境界)

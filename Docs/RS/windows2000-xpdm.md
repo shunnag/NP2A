@@ -1,5 +1,7 @@
 # Windows 2000のDirect3D 7からVoodoo2を使う実験
 
+[Direct3D 8を使う場合の手順](windows2000-dx8.md) · [Xe10を使う場合の手順](rs3d.md)
+
 **PC-9821版Windows 2000の試験用複製で、標準のDirect3D 7から仮想Voodoo2の描画を確認しました。** 自作の表示ドライバRS2DにDirectDrawとDirect3Dの処理を追加し、PCI側はRS3Dが担当します。通常のRSアプリで試すには、NPDISP用の自作ドライバを入れた専用の仮想HDDを作ります。[Xe10画面のまま専用デモを試す方法](rs3d.md)もあります。ドライバの組み合わせが違うため、別々の複製を使ってください。
 
 [![通常のNP2A-RSで動くDirect3D 7のデモ「Tiles」](../images/rs3d-tiles.png)](../images/rs3d-tiles.png)

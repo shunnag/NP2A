@@ -2,7 +2,13 @@
 
 NP2A-RSのPC-9821には、**12 MBの仮想Voodoo2を1枚または2枚**追加できます。WindowsのデスクトップはXe10などの2Dアダプタが担当します。対応プログラムを開くとVoodoo2に映像が切り替わり、終了するとデスクトップに戻ります。
 
-**Direct3D 7対応を試す場合**は、[NPDISPとDirect3D 7 HALの導入手順](windows2000-xpdm.md#セットアップ用フロッピーでの導入)から始めます。下の3本はXe10とRS3Dを使うデモです。2通りのドライバは別々の仮想HDDに入れてください。
+| 目的 | Windowsの表示 | 導入手順 |
+|---|---|---|
+| 下の3本のRS3D専用デモ | Xe10 | [このページの手順](#起動前に) |
+| Windows 2000標準のDirectXで「Tiles」を動かす | NPDISP | [Direct3D 7 HAL](windows2000-xpdm.md#セットアップ用フロッピーでの導入) |
+| DirectX 8.1bを導入し、テクスチャと照明を試す | NPDISP | [Direct3D 8 HAL](windows2000-dx8.md) |
+
+試す構成ごとに仮想HDDを複製してください。
 
 | RSDEMO | RSDX7 | RSTEX |
 |:---:|:---:|:---:|
