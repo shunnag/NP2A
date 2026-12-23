@@ -88,6 +88,12 @@ static unsigned enumerate(unsigned stage)
     return boards;
 }
 
+#ifdef V2_DIRECTX
+#include "directx.h"
+#endif
+#ifdef V2_RS3D
+#include "rs3d-guest.h"
+#endif
 #ifdef V2_DRAW
 #include "draw.h"
 #endif
@@ -102,6 +108,12 @@ void start(void)
 #ifdef V2_DRAW
     if (boards != 2 || report(16, 0) != 0x52535631u) ExitProcess(1);
     draw();
+#endif
+#ifdef V2_RS3D
+    rs3d_test(boards);
+#endif
+#ifdef V2_DIRECTX
+    rs_directx();
 #endif
     report(8, boards);
     ExitProcess(0);

@@ -3,8 +3,8 @@
 #include <zlib.h>
 #include <time.h>
 #include "motion.h"
+#include "lifecycle.inc"
 
-extern void v2_select(unsigned);
 extern void v2_inventory(void);
 extern void v2_probe(void);
 extern void v2_check(const char *);
@@ -43,8 +43,106 @@ static void end_interval(const char *name, unsigned guest_ms)
     wall_start = 0;
 }
 
+static unsigned dx_adapters, dx_done, dx_fills, dx_pass, dx_hardware, dx_hw;
+
+static void dx_report(unsigned key, unsigned value)
+{
+    switch (key) {
+    case 50: printf("DirectDrawEnumerateExA %08x\n", value); CHECK(!value); break;
+    case 51: ++dx_adapters; printf("DDraw adapter %u flags=%x\n", dx_adapters, value); break;
+    case 52: printf("DDraw PCI %04x:%04x\n", value >> 16, value & 65535); break;
+    case 53: printf("DDCAPS %08x\n", value); break;
+    case 54: printf("D3D7 device GUID Data1=%08x", value); break;
+    case 55:
+        dx_hw = !!(value & 0x80000); /* D3DDEVCAPS_HWRASTERIZATION */
+        printf(" caps=%08x, %s\n", value, dx_hw ? "hardware" : "software");
+        break;
+    case 56: printf("D3D7 result=%08x\n", value); break;
+    case 57: printf("DDraw result=%08x\n", value); ++dx_done; break;
+    case 58: CHECK(dx_adapters == value); break;
+    case 60: dx_fills += value; CHECK(value == 1); break;
+    case 61: printf("D3D7 centre=%08x", value); break;
+    case 62: printf(" corner=%08x\n", value); break;
+    case 63: CHECK(value == 1); ++dx_pass; dx_hardware += dx_hw; break;
+    case 64: printf("D3D7 failed at step %u\n", value); break;
+    default: CHECK(0);
+    }
+}
+
+extern void v2_rs3d_image(const uint16_t *, unsigned, unsigned, int);
+static unsigned demo_running, demo_frames, demo_done, demo_rows;
+static uint32_t demo_crc[420];
+
+static void observe_rs3d(void)
+{
+    np2a_rgb565 f;
+    if (!api->get_rgb565(&f) || !f.dirty) return;
+    CHECK(f.primary && (!!f.odd == (rs3d == 2)) && f.pitch >= f.width);
+    CHECK(f.width == (rs3d == 2 ? 1024 : 800) && f.height == (rs3d == 2 ? 768 : 600));
+    uint32_t crc = 0;
+    unsigned coverage[2] = {0};
+    unsigned capture = demo_done ? 32 : 139;
+    uint16_t *shot = demo_frames == capture ? malloc((size_t)f.width*f.height*2) : NULL;
+    if (demo_frames == capture) CHECK(shot);
+    for (int y = 0; y < f.height; ++y) {
+        const uint16_t *row = (f.odd && (y & 1)) ? f.odd : f.primary;
+        row += (f.odd ? y / 2 : y) * f.pitch;
+        if (shot) memcpy(shot + y*f.width, row, f.width*2);
+        crc = crc32(crc, (const Bytef *)row, f.width*2);
+        if (shot) for (int x = 0; x < f.width; ++x) coverage[y&1] += row[x] != row[0];
+    }
+    if (!demo_frames || crc != demo_crc[demo_frames-1]) {
+        CHECK(demo_frames < sizeof demo_crc / sizeof(*demo_crc));
+        for (unsigned i = 0; i < demo_frames; ++i) {
+            if (demo_crc[i] == crc) fprintf(stderr, "Duplicate pose %u at %u\n", i+1, demo_frames+1);
+            CHECK(demo_crc[i] != crc);
+        }
+        demo_crc[demo_frames++] = crc;
+        if (shot) {
+            CHECK(coverage[0] > 16000 && coverage[1] > 16000);
+            v2_rs3d_image(shot, f.width, f.height, demo_done);
+            printf("RS3D: demo frame %u, %dx%d CRC32=%08x, changed pixels even=%u odd=%u\n",
+                   demo_frames, f.width, f.height, crc, coverage[0], coverage[1]);
+        }
+    }
+    free(shot);
+}
+
+static void rs3d_report(unsigned key, unsigned value)
+{
+    switch (key) {
+    case 70: CHECK(!installing && ids == rs3d && value == rs3d); installing = 1; break;
+    case 71: CHECK(installing && !value); installing = 0; break;
+    case 72: case 73:
+        CHECK(key == 72 + demo_rows && value == 0xf800001f);
+        ++demo_rows;
+        break;
+    case 74:
+        CHECK(value == (rs3d | (demo_done << 8)) && demo_rows == 2 && !demo_running && demo_done < 2);
+        demo_frames = 0;
+        demo_running = 1;
+        begin_interval();
+        break;
+    case 75:
+        printf("RS3D exit %08x after %u visible frames\n", value, demo_frames);
+        CHECK(!value && demo_running && !wall_start && demo_frames == (demo_done ? 240 : 420));
+        printf("%s: %u distinct RGB565 frames verified\n", demo_done ? "RSDX7" : "RSDEMO", demo_frames);
+        demo_running = 0;
+        ++demo_done;
+        break;
+    case 76:
+        CHECK(demo_running && value);
+        end_interval(demo_done ? "Direct3D 7 transform + light / RS3D" : "RS3D demo", value);
+        break;
+    case 79: printf("RSPCI failed at rs3d-guest.h:%u\n", value); break;
+    default: CHECK(0);
+    }
+}
+
 static void board_report(unsigned key, unsigned value)
 {
+    if (rs3d && key >= 70 && key < 80) { rs3d_report(key, value); return; }
+    if (directx) { dx_report(key, value); return; }
     switch (key) {
     case 33:
         CHECK(drawing && value == row_pass && value < 3);
@@ -179,8 +277,8 @@ static void observe_output(void)
 
 #include "dialog.h"
 
-/* Only the Japanese driver prompt naming the test board RSV2. */
+/* Only the Japanese unsigned-driver prompt with the expected board name. */
 static int test_driver_prompt(void)
 {
-    return driver_prompt(0x859b6ee9);
+    return driver_prompt(rs3d ? 0x0d86c3b6 : 0x859b6ee9);
 }

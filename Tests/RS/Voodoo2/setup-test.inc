@@ -94,6 +94,15 @@ static void packet3(void)
     }
     /* No draw until the packet is complete. Bad floating point values
        and orphan continuations must not consume a vertex. */
+    configure(c, 32, 16, false);
+    c->pci |= V2_PCI_FIFO;
+    v2_fifo_setup(s, false);
+    feed(c, s);
+    const uint32_t sliver[] = {V2_P3_Z | (3 << 6) | 3, 0,0,0, bits(.0625f),0,bits(65535),
+                               0,bits(16),0, (1u << 16) | (V2_COLOR1 << 1) | 1, 0xabcdef};
+    for (unsigned j = 0; j < sizeof sliver/4; ++j) REQUIRE(v2_put(c, V2_CMD+4*j, sliver[j]));
+    REQUIRE(c->fifo.degenerate == 1 && !c->fifo.stored && c->reg[V2_COLOR1/4] == 0xabcdef);
+
     const uint32_t invalid[] = {0x7f800000u,0xff800000u,0x7fc00000u,0x45000000u};
     for (unsigned j = 0; j < sizeof invalid / sizeof invalid[0]; ++j) {
         configure(c, 32, 16, false);

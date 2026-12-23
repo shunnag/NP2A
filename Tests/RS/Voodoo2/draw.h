@@ -222,7 +222,7 @@ static void present(void)
 static void draw(void)
 {
     BOOL restart = FALSE;
-    EXPECT(UpdateDriverForPlugAndPlayDevicesA(NULL, "PCI\\VEN_121A&DEV_0002",
+    EXPECT(UpdateDriverForPlugAndPlayDevicesA(NULL, "PCI\\VEN_121A&DEV_0002&SUBSYS_5253121A",
                                                "A:\\RSV2.INF", 0, &restart));
     report(18, restart);
     EXPECT(!restart && enumerate(1) == 2);

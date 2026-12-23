@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Build an RS3D Windows 2000 guest disk. Uses no 3dfx driver or SDK.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Guest/Windows2000/Voodoo2"
+MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
+
+
+def build(tmp, llvm):
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32"
+    if not (sdk / "include/ddk/ntddk.h").is_file():
+        raise SystemExit("Pass the root of LLVM-MinGW with x86 DDK headers.")
+    flags = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx",
+             "-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-Oz",
+             "-Wall", "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500",
+             "-DNTDDI_VERSION=0x05000000"]
+    link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
+            "/osversion:5.00", "/timestamp:0", "/release"]
+    files = {}
+    for name, src in (("RS3D.SYS", "rs3d.c"), ("RSDEMO.EXE", "demo.c"), ("RSDX7.EXE", "dxdemo.c")):
+        kernel = name.endswith(".SYS")
+        extra = []
+        if kernel:
+            extra = ["-isystem", sdk / "include/ddk", "-D_X86_=1", "-DNTDDI_WINVISTA=NTDDI_VISTA"]
+            mode = ["/subsystem:native,5.00", "/entry:DriverEntry@8", "/driver", "/safeseh:no"]
+            libs = ["ntoskrnl", "hal"]
+            allowed = {"ntoskrnl.exe", "hal.dll"}
+        else:
+            mode = ["/subsystem:windows,5.00", "/entry:start"]
+            libs = ["kernel32", "user32", "setupapi"]
+            if name == "RSDX7.EXE":
+                libs += ["ddraw", "dxguid"]
+            allowed = {n + ".dll" for n in libs if n != "dxguid"}
+        obj, exe = tmp / (name + ".obj"), tmp / name
+        subprocess.run([*flags, *extra, "-c", SOURCE / src, "-o", obj], check=True)
+        subprocess.run([*link, *mode, "/out:" + str(exe), obj,
+                        *(sdk / f"lib/lib{lib}.a" for lib in libs)], check=True)
+        imports = subprocess.check_output([tools / "llvm-readobj", "--coff-imports", exe], text=True)
+        deps = {n.lower() for n in re.findall(r"^\s+Name: (\S+)", imports, re.M)}
+        if not deps or deps - allowed:
+            raise SystemExit(f"{name} unexpected imports {sorted(deps)}")
+        files[name] = exe.read_bytes()
+    for name, src, codec in (("RS3D.INF", "RS3D.INF", "ascii"), ("README.TXT", "readme-ja.txt", "cp932")):
+        files[name] = (SOURCE / src).read_text().replace("\n", "\r\n").encode(codec)
+    return files
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--llvm-mingw", required=True, type=Path)
+    p.add_argument("--output", required=True, type=Path, help="new, blank .hdm path")
+    args = p.parse_args()
+    if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
+        p.error("--output must be an unused .hdm filename")
+    with tempfile.TemporaryDirectory(prefix="rs3d-") as work:
+        files = build(Path(work), args.llvm_mingw.resolve())
+        for name, blob in files.items():
+            print(f"{name} {len(blob)} bytes  SHA-256 {hashlib.sha256(blob).hexdigest()}")
+        data = MEDIA["floppy"](files)
+        with args.output.open("xb") as stream:
+            stream.write(data)
+        print(f"{args.output}  SHA-256 {hashlib.sha256(data).hexdigest()}")
+
+
+if __name__ == "__main__":
+    main()

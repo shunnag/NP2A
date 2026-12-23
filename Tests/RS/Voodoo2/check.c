@@ -56,6 +56,7 @@ static void guards(V2Card *a)
     b->enabled = false;
     REQUIRE(v2_target(a, a->base, true) == 1 && !v2_linked(a, b));
     b->enabled = true;
+    REQUIRE(v2_target(a, b->base, false) == 2);
     a->pci |= V2_PCI_SELECT;
     b->pci |= V2_PCI_SELECT;
     REQUIRE(v2_target(a, a->base, false) == 2);
@@ -205,6 +206,11 @@ static void png(const char *path, const uint16_t *pixels, unsigned w, unsigned h
 }
 
 #ifndef V2_STANDALONE
+void v2_rs3d_image(const uint16_t *pixels, unsigned w, unsigned h, int dx)
+{
+    png(dx ? "rsdx7.png" : "rs3d.png", pixels, w, h);
+}
+
 void v2_wdm_reference(const uint16_t *pixels, int depth)
 {
     V2Stream *cmd = calloc(1, sizeof *cmd);
@@ -549,6 +555,13 @@ static void fifo_guards(void)
         c->pci |= V2_PCI_FIFO;
         REQUIRE(v2_put(c, V2_CMD, invalid[i]) && v2_put(c, V2_CMD + 4, 0));
         REQUIRE(!v2_put(c, V2_CMD_BUMP, 2));
+        REQUIRE(v2_put(c, V2_INIT0, V2_FIFO_RESET) && !v2_put(c, V2_INIT7, 0));
+        REQUIRE(v2_put(c, V2_INIT0, V2_GFX_RESET | V2_FIFO_RESET) && v2_put(c, V2_INIT7, 0));
+        REQUIRE(!c->fifo.stored && !c->reg[V2_CMD_DEPTH/4] && !c->reg[V2_CMD_HOLES/4]);
+        REQUIRE(v2_put(c, V2_INIT0, 0));
+        feed(c, s);
+        REQUIRE(v2_put(c, V2_CMD, color) && v2_put(c, V2_CMD+4, 0x102030) &&
+                v2_put(c, V2_CMD_BUMP, 2) && c->reg[V2_COLOR1/4] == 0x102030);
     }
     free(s);
     free(c);
@@ -635,7 +648,7 @@ static void monitor_test(void)
     V2Card *a = calloc(2, sizeof *a), *b = a ? a+1 : NULL;
     REQUIRE(a && m && !v2_monitor(m, NULL));
     configure(a, 1024, 768, true);
-    REQUIRE(!v2_monitor(m, a) && !v2_put(a, V2_INIT0, 2));
+    REQUIRE(!v2_monitor(m, a) && v2_put(a, V2_INIT0, 2));
     REQUIRE(v2_put(a, V2_INIT0, V2_3D) && !v2_monitor(m, a));
     unsigned mode = a->reg[V2_INIT1/4];
     REQUIRE(v2_put(a, V2_INIT1, mode | V2_OUTPUT) && v2_linked(a, b));
@@ -709,10 +722,13 @@ static void filter_scene(const char *dump)
 }
 #endif
 
+#include "video-test.inc"
+
 void v2_check(const char *dump)
 {
     check_edges();
     monitor_test();
+    video_probes();
     fifo_guards();
     fifo_downloads();
     packet3();

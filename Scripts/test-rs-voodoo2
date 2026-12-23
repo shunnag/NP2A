@@ -5,7 +5,9 @@ copy. --prepare-pci first tries to install the Windows PCI bus service in
 that copy. --draw installs the test-only RSV2.SYS on the copy and checks
 the 800x600 desktop, a direct 1024x768 SLI output and the restored desktop.
 --glide-source additionally compiles a Glide 2 or 3 triangle producer for
-that trial only. No 3dfx display driver is installed or required.
+that trial only. --rs3d installs the original RS3D driver, verifies depth
+and readback, runs the demo and tests DirectX 7 after the display is restored.
+No 3dfx display driver is installed or required.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -26,39 +28,21 @@ replace = PCI["replace"]
 
 def attach_boards(project, edit, *, textures=False):
     core = project / "Sources/NP2Core"
-    edit("patched/io/iocore.c", lambda s: "extern void v2_bind(void);\n" +
-         replace(s, "pcidev_bind,", "pcidev_bind,\n#if defined(NP2A_RS)\n\tv2_bind,\n#endif"))
-    rd = "UINT32 MEMCALL memp_read32(UINT32 address) {"
-    wr = "void MEMCALL memp_write32(UINT32 address, UINT32 value) {"
-    def attach_mmio(s):
-        # A MOV can reach either the generic path or the MMIO fallback
-        # of the fast path. They are separate functions in NP2kai.
-        for suffix in ("", "_slow"):
-            read = rd.replace("read32", "read32" + suffix)
-            write = wr.replace("write32", "write32" + suffix)
-            s = replace(replace(s, read, read + """
-#if defined(NP2A_RS)
-    extern int v2_read32(UINT32, UINT32 *);
-    UINT32 v2_data;
-    if (v2_read32(address & CPU_ADRSMASK, &v2_data)) return v2_data;
-#endif"""), write, write + """
-#if defined(NP2A_RS)
-    extern int v2_write32(UINT32, UINT32);
-    if (v2_write32(address & CPU_ADRSMASK, value)) return;
-#endif""")
-        return s
-
-    edit("patched/i386c/cpumem.c", attach_mmio)
+    # The app already contains the PCI, MMIO, video and save-state paths.
+    # Instrument only the throw-away core. Never provide a second decoder.
     option = "#define V2_TEXTURE_SCENE 1\n" if textures else ""
-    edit("rs/ports.c", lambda s: s + "\n" + option + (LAB / "bus.inc").read_text())
-    screen = "void np2a_scrn_get(np2a_framebuffer *fb)\n{"
-    edit("port/np2a_scrnmng.c", lambda s: replace(s, screen, screen + """
-#if defined(NP2A_RS)
-    extern int v2_display(np2a_framebuffer *);
-    int selected = v2_display(fb);
-    if (selected > 0) return;
-    if (selected < 0) s_dirty = s_size_changed = TRUE;
-#endif"""))
+    def instrument(s):
+        change = "if (!func && dev >= SLOT_A && dev - SLOT_A < rs_v2_count) v2_decode();"
+        s = replace(s, change, change.removesuffix("v2_decode();") + "{ ++v2_changes[dev - SLOT_A]; v2_decode(); }")
+        s = replace(s, "&& v2_batch(hit, value)", "&& v2_checked_bump(hit, value)")
+        s = "static _Bool v2_checked_bump(unsigned, unsigned);\n" + s
+        swap = "        v2_vblank(v2_chip, v2_chip + 1);"
+        s = replace(s, swap, """        {
+            if (v2_chip->pending) ++v2_swaps;
+            v2_vblank(v2_chip, v2_chip + 1);
+        }""")
+        return "static unsigned v2_changes[2], v2_swaps;\n" + s + "\n" + option + (LAB / "bus.inc").read_text()
+    edit("rs/voodoo2.c", instrument)
     leaf = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
     edit("rs/extended.c", lambda s: replace(s, leaf, leaf + """
     if (leaf == 0x52535632u && CPU_EBX == 0x3257464du &&
@@ -72,8 +56,11 @@ def attach_boards(project, edit, *, textures=False):
         }
     }"""))
     shutil.copy2(ROOT / "Tests/RS/Win32/dialog.h", project / "Bench")
-    for name in ("v2.inc", "check.c", "scene.h", "raster.h", "texture.h", "fifo.h", "setup.h", "setup-test.inc",
-                 "texture-test.inc", "texture-scene.h",
+    for name in ("raster.h", "texture.h", "fifo.h", "setup.h", "video.h"):
+        shutil.copy2(core / "rs/voodoo2" / name, project / "Bench")
+    (core / "rs/raster.h").write_text('#include "voodoo2/raster.h"\n')
+    for name in ("v2.inc", "lifecycle.inc", "check.c", "scene.h", "setup-test.inc",
+                 "texture-test.inc", "texture-scene.h", "video-test.inc",
                  "orbit.h", "orbit-test.inc", "list.h", "motion.h", "transport.h", "monitor.h"):
         shutil.copy2(LAB / name, project / "Bench")
         if name.endswith(".h"):
@@ -117,6 +104,8 @@ def build_driver(tmp, llvm, flags, objects, *, archive=None, words=False, versio
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--asan", action="store_true")
+    p.add_argument("--verify-metal", action="store_true",
+                   help="require Metal and compare every accelerated submission with CPU VRAM and counters")
     p.add_argument("--software-only", action="store_true", help="test only the portable raster and scanout model")
     p.add_argument("--benchmark", action="store_true", help="compare single, serial and parallel host rendering")
     p.add_argument("--textures", action="store_true", help="render perspective textures in the 1024x768 still")
@@ -125,6 +114,10 @@ def main():
     p.add_argument("--llvm-mingw", type=Path, help="LLVM-MinGW root for the optional Windows diagnostic")
     p.add_argument("--cards", type=int, choices=(0, 1, 2), default=2, help="Windows test only")
     p.add_argument("--prepare-pci", action="store_true", help="stage NEC98 SP4 PCI service on the copy first")
+    p.add_argument("--directx", action="store_true", help="run the guest's DirectDraw and Direct3D 7 diagnostic")
+    p.add_argument("--rs3d", action="store_true", help="install RS3D and run its demo and DirectX 7 on the copy")
+    p.add_argument("--rsdx7-png", type=Path, help="with --rs3d, save a verified DirectX 7 + RS3D frame")
+    p.add_argument("--rs3d-png", type=Path, help="with --rs3d, save a verified demo frame to a new file")
     p.add_argument("--draw", action="store_true", help="run RSV2.SYS on the disposable Windows copy")
     p.add_argument("--glide-source", type=Path, help="with --draw, use the pinned Glide source tar.gz")
     p.add_argument("--glide-api", type=int, choices=(2, 3),
@@ -139,6 +132,10 @@ def main():
     p.add_argument("--motion", type=Path, help="save 72 verified WDM frames as a looping 24 fps APNG")
     p.add_argument("--orbit-png", type=Path, help="save the first verified WDM orbit frame")
     args = p.parse_args()
+    if args.verify_metal:
+        if args.software_only:
+            p.error("--verify-metal requires the RS core")
+        os.environ["NP2A_RS_VERIFY_V2_METAL"] = "1"
     if args.software_only and args.hdi:
         p.error("--hdi requires the RS core")
     if args.benchmark and (not args.software_only or args.asan):
@@ -146,6 +143,26 @@ def main():
     if args.prepare_pci and not args.hdi:
         p.error("--prepare-pci requires --hdi")
     query = None
+    if (args.rs3d_png or args.rsdx7_png) and not args.rs3d:
+        p.error("--rs3d-png and --rsdx7-png require --rs3d")
+    if args.rs3d:
+        if not args.cards or not args.hdi or args.draw or args.match_drivers:
+            p.error("--rs3d requires --cards 1 or 2 and --hdi, without --draw or --match-drivers")
+        args.directx = True
+    if args.directx:
+        if not args.hdi or args.draw or args.match_drivers:
+            p.error("--directx requires --hdi and runs separately from --draw and --match-drivers")
+
+        def query(tmp, llvm, flags, objects):
+            flags += ["-DV2_DIRECTX", "-I", LAB]
+            lib = llvm / "i686-w64-mingw32/lib"
+            objects.extend([lib / "libddraw.a", lib / "libdxguid.a"])
+            if args.rs3d:
+                driver = runpy.run_path(str(ROOT / "Scripts/build-rs-voodoo2"))
+                flags += ["-DV2_RS3D", "-I", driver["SOURCE"]]
+                return driver["build"](tmp, llvm)
+            return {}
+
     if args.match_drivers:
         if not args.hdi or not args.cards or args.draw:
             p.error("--match-drivers needs --hdi and at least one board, without --draw")
@@ -174,6 +191,7 @@ def main():
                    ("orbit.png", args.orbit_png))
     if not args.draw and any(path for _, path in screenshots):
         p.error("guest screenshots require --draw")
+    screenshots += (("rs3d.png", args.rs3d_png), ("rsdx7.png", args.rsdx7_png))
     outputs = [path for path in [args.png] + [p for _, p in screenshots] if path]
     if any(os.path.lexists(path) for path in outputs) or len({p.resolve() for p in outputs}) != len(outputs):
         p.error("each output requires a distinct new path")
@@ -199,7 +217,7 @@ def main():
                            count=args.cards, prepare=args.prepare_pci,
                            extra=partial(build_driver, archive=archive, words=args.word_transfers,
                                          version=version, textures=args.textures) if args.draw else None,
-                           query=query, glide=version if archive else 0)
+                           query=query, directx=args.directx, glide=version if archive else 0, rs3d=args.rs3d)
             if args.draw:
                 verify = runpy.run_path(str(LAB / "verify.py"))["verify"]
                 verify(tmp / "motion.png", int((tmp / "motion.crc").read_text(), 16))

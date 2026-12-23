@@ -10,7 +10,7 @@ static unsigned frames, errors, total, boards, ids, slots, done, bridge, cpus;
 static int preparing;
 static unsigned stage;
 #ifdef RS_V2_LAB
-static unsigned drawing, matching, matched, glide, packet_header;
+static unsigned drawing, matching, matched, glide, packet_header, directx, rs3d;
 #endif
 #define CHECK(x) do { if (!(x)) { \
     fprintf(stderr, "frame %u, line %d: %s\n", frames, __LINE__, #x); exit(1); \
@@ -63,6 +63,7 @@ static void run(unsigned n)
     while (n--) {
         api->run_frame();
 #ifdef RS_V2_LAB
+        if (rs3d && demo_running) observe_rs3d();
         if (drawing) {
             synced += v2_windows_sync(scan, 800*600);
             if (due && frames >= due) desktop();
@@ -118,13 +119,13 @@ static void probe_windows(const char *fd, unsigned count)
     unsigned timeout = 4000;
 #ifdef RS_V2_LAB
     unsigned prompts = 0;
-    if (drawing || matching) timeout = 16000;
+    if (drawing || matching || rs3d) timeout = 16000;
 #endif
     for (unsigned i = 0; i < timeout && !done; ++i) {
         run(1);
 #ifdef RS_V2_LAB
-        if (installing && prompts < 2 && !(i % 40) && test_driver_prompt()) {
-            printf("Windows 2000: confirming RSV2.SYS test install %u\n", ++prompts);
+        if (installing && prompts < count && !(i % 40) && test_driver_prompt()) {
+            printf("Windows 2000: confirming %s test install %u\n", rs3d ? "RS3D.SYS" : "RSV2.SYS", ++prompts);
             tap(0x1c);
             run(90);
         }
@@ -173,7 +174,21 @@ static void probe_windows(const char *fd, unsigned count)
     CHECK(cpus == 2 && bridge == 3 && total >= count + 3);
     CHECK(boards == count && ids == count && slots == (1u << count) - 1);
 #ifdef RS_V2_LAB
+    if (rs3d) {
+        np2a_rgb565 planes;
+        np2a_framebuffer f;
+        CHECK(prompts == count && stage == 1 && demo_done == 2 && !demo_running);
+        CHECK(!api->get_rgb565(&planes));
+        CHECK(api->get_framebuffer(&f) == NP2A_OK && f.width == 800 && f.height == 600);
+        v2_verify_batches(420 + 240);
+        puts("RS3D: Xe10 restored, depth and both row parities verified");
+    }
     if (matching) CHECK(matched == slots && count);
+    if (directx) {
+        CHECK(dx_adapters && dx_done == dx_adapters && dx_fills && dx_pass);
+        printf("DirectX 7: %u adapter(s), %u DirectDraw fills, %u software and %u hardware triangles verified\n",
+               dx_done, dx_fills, dx_pass - dx_hardware, dx_hardware);
+    }
     if (drawing) {
         CHECK(captured == 5 && synced == 4 + ORBIT_FRAMES && restored && stage == 1);
         CHECK(!glide || packet_header);
@@ -192,8 +207,9 @@ int main(int argc, char **argv)
     if (argc == 5 && !strcmp(argv[2], "glide3")) glide = 3;
     drawing = argc == 5 && (!strcmp(argv[2], "draw") || glide);
     matching = argc == 5 && (!strcmp(argv[2], "match1") || !strcmp(argv[2], "match2"));
-    const unsigned count = preparing ? 0 : drawing ? 2 : (unsigned)atoi(argv[2] + (matching ? 5 : 0));
-    v2_select(count);
+    if (argc == 5 && (!strcmp(argv[2], "rs1") || !strcmp(argv[2], "rs2"))) rs3d = (unsigned)atoi(argv[2]+2);
+    directx = argc == 5 && (rs3d || !strcmp(argv[2], "dx0") || !strcmp(argv[2], "dx1") || !strcmp(argv[2], "dx2"));
+    const unsigned count = preparing ? 0 : drawing ? 2 : (unsigned)atoi(argv[2] + (matching ? 5 : directx ? 2 : 0));
 #else
     if (argc != 5 || (!preparing && strcmp(argv[2], "0"))) return 2;
     const unsigned count = 0;
@@ -207,6 +223,10 @@ int main(int argc, char **argv)
     config.deterministic = true;
     CHECK(api->initialize(&config) == NP2A_OK);
     api->set_save_on_terminate(false);
+#ifdef RS_V2_LAB
+    CHECK(count <= 2);
+    CHECK(api->setting_set("rs_v2", count == 2 ? "2" : count == 1 ? "1" : "0") == NP2A_OK);
+#endif
     CHECK(api->rs_processors(2) == NP2A_OK);
     size_t preset = 0;
     while (preset < api->cpu_preset_count() && strcmp(api->cpu_preset_name(preset), "RS (IA-32)")) preset++;
@@ -218,6 +238,7 @@ int main(int argc, char **argv)
     }
 #ifdef RS_V2_LAB
     else {
+        v2_lifecycle(argv[1]);
         run(1);
         v2_inventory();
         v2_probe();

@@ -11,7 +11,7 @@ DriverVer=12/23/2026,0.1.0.0
 %Provider%=Devices
 
 [Devices]
-%Board%=Lab,PCI\VEN_121A&DEV_0002
+%Board%=Lab,PCI\VEN_121A&DEV_0002&SUBSYS_5253121A
 
 [Lab.NT]
 CopyFiles=@RSV2.SYS

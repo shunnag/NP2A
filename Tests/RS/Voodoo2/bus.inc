@@ -1,9 +1,12 @@
-/* Appended only to the test copy of rs/ports.c. No production devices.
+/* Assertions appended only to the test copy of rs/voodoo2.c.
  * 3Dfx Voodoo2 spec 1.16 §§6.6, 6.11, 6.16 and the Windows 2000 INF.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include "runtime.h"
+#include <i386c/ia32/cpu_io.h>
 #include <bios/bios.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include "scene.h"
 #include "motion.h"
 #include "monitor.h"
@@ -13,115 +16,72 @@
     fprintf(stderr, "Voodoo2 line %d: %s\n", __LINE__, #expr); (exit)(1); \
 } } while (0)
 
-enum { SLOT_A = 12, SLOT_B = 13, DEVICE = 0x0002121a };
-#define V2_BASE(i) (0xd0000000u + (i) * 0x01000000u)
-static unsigned v2_cards, v2_changes[2];
-static V2Card *v2_chip;
+enum { DEVICE = 0x0002121a };
+#define v2_cards rs_v2_count
 static int v2_armed;
-static V2Monitor v2_screen;
+static unsigned metal_checked, metal_declined;
+enum { V2_TIMES = 1024 };
+static uint64_t metal_times[V2_TIMES], cpu_times[V2_TIMES];
 
-int v2_display(np2a_framebuffer *fb)
+static bool v2_checked_bump(unsigned hit, unsigned words)
 {
-    int output = v2_monitor(&v2_screen, v2_chip);
-    if (output > 0) {
-        fb->pixels = (const uint8_t *)v2_screen.pixels;
-        fb->width = v2_screen.width;
-        fb->height = v2_screen.height;
-        fb->bytes_per_row = fb->width * 4;
-        fb->format = NP2A_PIXEL_FORMAT_BGRX8888;
-        fb->dirty = v2_screen.dirty;
-        fb->size_changed = v2_screen.resized;
-    }
-    return output;
-}
-static PCIDEVICE v2_slot(unsigned index)
-{
-    return &pcidev.devices[SLOT_A + index];
-}
-
-static uint32_t v2_address(unsigned index)
-{
-    return v2_slot(index)->header.baseaddrregs[0] & 0xff000000u;
-}
-
-static uint32_t v2_control(unsigned index)
-{
-    uint32_t init;
-    memcpy(&init, v2_slot(index)->cfgreg8 + 0x40, sizeof init);
-    return init;
-}
-
-static void v2_changed(UINT32 dev, UINT8 func, UINT8 offset, UINT8 n, UINT32 value)
-{
-    (void)func; (void)offset; (void)n; (void)value;
-    V2_REQUIRE(dev == SLOT_A || dev == SLOT_B);
-    v2_changes[dev - SLOT_A]++;
-    if (v2_chip) {
-        unsigned i = dev - SLOT_A;
-        v2_chip[i].enabled = !!(v2_slot(i)->header.command & 2);
-        v2_chip[i].base = v2_address(i);
-        v2_chip[i].pci = v2_control(i);
-    }
-}
-
-int v2_write32(UINT32 address, UINT32 value)
-{
-    if (!v2_chip) return 0;
-    unsigned targets = v2_target(v2_chip, address, true);
-    for (unsigned i = 0; i < 2; ++i)
-        if (targets & (1u << i)) V2_REQUIRE(v2_put(v2_chip + i, address & 0xffffffu, value));
-    return targets != 0;
-}
-
-int v2_read32(UINT32 address, UINT32 *value)
-{
-    if (!v2_chip) return 0;
-    unsigned target = v2_target(v2_chip, address, false);
-    if (!target) return 0;
-    V2_REQUIRE(target == 1 || target == 2);
-    V2_REQUIRE(v2_get(v2_chip + target - 1, address & 0xffffffu, value));
-    return 1;
-}
-
-V2_API void v2_select(unsigned cards)
-{
-    V2_REQUIRE(cards <= 2);
-    v2_cards = cards;
-}
-
-void v2_bind(void)
-{
-    if (!pcidev.enable || !v2_cards) return;
-    for (unsigned i = 0; i < v2_cards; ++i) {
-        PCIDEVICE p = v2_slot(i);
-        if (p->enable && !p->regwfn && p->header.vendorID == 0x121a &&
-            p->header.deviceID == 2 && p->slot == i + 1) {
-            /* Restore a pre-installation checkpoint. The save format
-             * deliberately strips host callbacks. Never persist VRAM. */
-            V2_REQUIRE(!v2_chip);
-            p->regwfn = v2_changed;
-            continue;
+    if (words < 512 || !getenv("NP2A_RS_VERIFY_V2_METAL")) return v2_batch(hit, words);
+    unsigned cards = rs_v2_count;
+    V2Card *cpu = malloc(sizeof(*cpu) * cards);
+    V2_REQUIRE(cpu && cards && cards <= 2);
+    memcpy(cpu, v2_chip, sizeof(*cpu) * cards);
+    uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    bool used = v2_batch(hit, words);
+    if (used) {
+        uint64_t middle = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        for (unsigned i = 0; i < cards; ++i) {
+            if (hit & (1 << i)) V2_REQUIRE(v2_fifo_control(cpu+i, V2_CMD_BUMP, words));
         }
-        V2_REQUIRE(!p->enable || p->regwfn == v2_changed);
-        memset(p, 0, sizeof *p);
-        p->enable = 1;
-        p->slot = i + 1;
-        p->regwfn = v2_changed;
-        p->header.vendorID = 0x121a;
-        p->header.deviceID = 2;
-        p->header.revisionID = 2;
-        p->header.classcode[2] = 4; /* 040000, PCI multimedia video */
-        p->header.interruptline = 0xff;
-        p->header.command = 2;
-        p->header.baseaddrregs[0] = V2_BASE(i) | 8;
-        memset(p->cfgreg8rom, 0xff, sizeof p->cfgreg8rom);
-        p->headerrom.command = 0xfffd;
-        p->headerrom.latencytimer = 0;
-        p->headerrom.baseaddrregs[0] = 0x00ffffff;
-        memset(p->cfgreg8rom + 0x40, 0, 4);
-        v2_changes[i] = 0;
+        if (metal_checked < V2_TIMES) {
+            cpu_times[metal_checked] = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - middle;
+            metal_times[metal_checked] = middle - start;
+        }
+        ++metal_checked;
+    } else ++metal_declined;
+    const uint8_t *a = (const uint8_t *)cpu, *b = (const uint8_t *)v2_chip;
+    size_t bytes = sizeof(*cpu) * cards;
+    if (memcmp(a, b, bytes)) {
+        size_t at = 0;
+        while (at < bytes && a[at] == b[at]) ++at;
+        fprintf(stderr, "GPU %u retry %u byte %zu CPU=%u actual=%u\n",
+                metal_checked, metal_declined, at, a[at], b[at]);
+        V2_REQUIRE(false);
     }
-    pcidev_updateRoutingTable();
+    free(cpu);
+    return used;
+}
+
+static int v2_time_cmp(const void *a, const void *b)
+{
+    uint64_t left = *(const uint64_t *)a, right = *(const uint64_t *)b;
+    return (left > right) - (left < right);
+}
+
+static void v2_median(const char *name, unsigned first, unsigned n)
+{
+    qsort(metal_times + first, n, sizeof(uint64_t), v2_time_cmp);
+    qsort(cpu_times + first, n, sizeof(uint64_t), v2_time_cmp);
+    unsigned mid = first+n/2;
+    double m = (metal_times[mid] + metal_times[mid-1]) / 2000.;
+    double c = (cpu_times[mid] + cpu_times[mid-1]) / 2000.;
+    printf("%s: median publication of %u frames, Metal %.1f us, CPU %.1f us, %.2fx\n", name,n,m,c,c/m);
+}
+
+V2_API void v2_verify_batches(unsigned expected)
+{
+    if (!getenv("NP2A_RS_VERIFY_V2_METAL")) return;
+    printf("Metal: %u batches matched all RGB, Z, padding, texture and device state (%u retries)\n",
+           metal_checked, metal_declined);
+    V2_REQUIRE(metal_checked == expected);
+    if (expected == 660) {
+        v2_median("RSDEMO", 0, 420);
+        v2_median("RSDX7", 420, 240);
+    }
 }
 
 V2_API void v2_inventory(void)
@@ -135,23 +95,20 @@ V2_API void v2_inventory(void)
     }
 }
 
-/* No Windows MMIO until the disposable harness has identified a pair.
+/* Start observing swaps after the disposable harness has identified a pair.
  * The guest driver checks for this separate ring-0 lab leaf before
  * joining either PCI stack. No register writes go through CPUID. */
 static unsigned v2_expected_packets;
 V2_API void v2_arm(unsigned packets)
 {
-    V2_REQUIRE(v2_cards == 2 && !v2_chip && pcidev.enable);
+    V2_REQUIRE(v2_cards == 2 && v2_chip && pcidev.enable);
     V2_REQUIRE(packets == ORBIT_PACKETS || packets == TRI_LIST_COUNT);
     v2_expected_packets = packets;
-    v2_chip = calloc(2, sizeof *v2_chip);
-    V2_REQUIRE(v2_chip);
+    v2_swaps = 0;
     for (unsigned i = 0; i < 2; ++i) {
         PCIDEVICE p = v2_slot(i);
         V2_REQUIRE(p->enable && p->regwfn == v2_changed);
-        v2_chip[i].enabled = !!(p->header.command & 2);
-        v2_chip[i].base = v2_address(i);
-        v2_chip[i].pci = v2_control(i);
+        V2_REQUIRE(v2_chip[i].enabled && v2_chip[i].base == v2_address(i));
     }
     v2_armed = 1;
 }
@@ -164,8 +121,9 @@ int v2_kernel_report(unsigned step, unsigned data)
 
 V2_API int v2_windows_sync(uint16_t *frame, unsigned pixels)
 {
-    if (!v2_armed || !v2_chip[0].pending || !v2_chip[1].pending) return 0;
-    V2_REQUIRE(v2_vblank(v2_chip, v2_chip + 1));
+    if (!v2_armed || !v2_swaps) return 0;
+    V2_REQUIRE(v2_swaps == 1);
+    v2_swaps = 0;
     V2Surface s;
     V2_REQUIRE(v2_surface(v2_chip, &s));
     if (s.width == 800 && s.height == 600)
@@ -206,8 +164,6 @@ V2_API int v2_windows_sync(uint16_t *frame, unsigned pixels)
 V2_API void v2_disarm(void)
 {
     v2_armed = 0;
-    free(v2_chip);
-    v2_chip = NULL;
 }
 
 /* Exercise real RS protected-mode IN/OUT and MOV. All fixture bytes live
@@ -257,9 +213,132 @@ static uint32_t v2_set(unsigned i, unsigned offset, uint32_t value)
     return v2_cfg(i, offset, 0, 0);
 }
 
+static uint32_t video_config(unsigned index, unsigned offset, uint32_t value)
+{
+    uint32_t addr = pcidev.reg32_caddr;
+    pcidev_w32(0xcf8, 0x80000000u | ((SLOT_A + index) << 11) | offset);
+    pcidev_w32(0xcfc, value);
+    uint32_t result = pcidev_r32(0xcfc);
+    pcidev_w32(0xcf8, addr);
+    return result;
+}
+
+V2_API void v2_pattern(unsigned count, unsigned action)
+{
+    V2_REQUIRE(rs_v2_count == count && !!v2_chip == !!count);
+    V2_REQUIRE(rs_v2_mmio(V2_BASE(0)) == !!count && rs_v2_mmio(V2_BASE(1)) == (count == 2));
+    if (!count) {
+        for (unsigned i = 0; i < 256; ++i) V2_REQUIRE(!rs_v2_pages[i]);
+        return;
+    }
+    uint32_t base = V2_BASE(0), pixels = base + V2_LFB;
+    if (action == 1) {
+        // The high lanes of a transfer across the end of a BAR float
+        // high or come from the next slot, never from this board's page 0.
+        uint32_t next = count == 2 ? rs_v2_read(V2_BASE(1), 4) : ~0u;
+        V2_REQUIRE(rs_v2_read(base + 0xffffff, 4) == ((next << 8) | 255));
+        V2_REQUIRE(rs_v2_read(base + 0xfffffe, 4) == ((next << 16) | 65535));
+        for (unsigned i = 0; i < count; ++i) {
+            uint32_t ctrl = V2_PCI_INIT | V2_PCI_FIFO |
+                (i ? V2_PCI_SLAVE | V2_PCI_SNOOP | base : 0);
+            V2_REQUIRE(video_config(i, 0x40, ctrl) == (ctrl | 0x4000));
+            uint32_t a = V2_BASE(i);
+            rs_v2_write(a + V2_INIT0, 4, V2_3D);
+            rs_v2_write(a + V2_DIM, 4, (480 << 16) + 639);
+            rs_v2_write(a + V2_INIT1, 4, 160 | (i ? 0 : V2_OUTPUT) | (count > 1 ? V2_SLI : 0));
+            rs_v2_write(a + V2_INIT2, 4, count > 1 ? (80 << 11) | V2_SYNC : (150 << 11));
+            rs_v2_write(a + V2_INIT6, 4, i ? 0 : V2_MASTER);
+        }
+        rs_v2_write(base + V2_LFB_MODE, 4, 16);
+        rs_v2_write(pixels, 1, 0x00);
+        rs_v2_write(pixels + 1, 1, 0xf8);
+        rs_v2_write(pixels + 2048, 2, 0x07e0);
+        rs_v2_write(pixels + 3, 4, 0x11223344);
+        V2_REQUIRE(!rs_v2_read(pixels, 4));
+        rs_v2_write(base + V2_SWAP, 4, 1);
+    } else if (action == 2) {
+        V2_REQUIRE(rs_v2_read(base, 4) & (1u << 28));
+        rs_v2_retrace();
+        V2_REQUIRE(rs_v2_read(pixels, 2) == 0xf800 && rs_v2_read(pixels + 2048, 2) == 0x07e0);
+        V2_REQUIRE(rs_v2_read(pixels + 3, 4) == 0x11223344 && rs_v2_read(pixels + 4, 1) == 0x33);
+    } else {
+        V2_REQUIRE(video_config(0, 16, 0xd8000000u) == 0xd8000008u);
+        V2_REQUIRE(rs_v2_mmio(0xd8000000u));
+        V2_REQUIRE(video_config(0, 4, 0) == 0);
+        V2_REQUIRE(!rs_v2_mmio(0xd8000000u));
+    }
+}
+
+static uint32_t v2_float_bits(float f)
+{
+    uint32_t v;
+    memcpy(&v, &f, sizeof v);
+    return v;
+}
+
+// Odd height, partially occupied tiles and horizontal stride padding.
+// Check both fallback after a valid prefix and different SLI command data.
+V2_API void v2_publish(unsigned n)
+{
+    if (!getenv("NP2A_RS_VERIFY_V2_METAL")) return;
+    const unsigned w = 797, h = 601, base = V2_BASE(0), ring = 0x3c0000;
+    const unsigned rows = (h+n-1)/n, pages = 13*((rows+31)/32);
+    v2_pattern(n, 1);
+    rs_v2_retrace();
+    for (unsigned i = 0; i < n; ++i) {
+        V2Card *c = v2_chip+i;
+        V2_REQUIRE(v2_put(c, V2_DIM, h<<16 | (w-1)) &&
+                   v2_put(c, V2_INIT1, (13<<4) | (i ? 0 : V2_OUTPUT) | (n > 1 ? V2_SLI : 0)) &&
+                   v2_put(c, V2_INIT2, (pages<<11) | (n > 1 ? V2_SYNC : 0)));
+        memset(c->frame, 0x81, 6*pages*2048);
+    }
+    const unsigned regs[][2] = {
+        {V2_CLIP_X,w},{V2_CLIP_Y,h},{V2_COLOR_PATH,V2_CLAMP},{V2_FBZ,0x4631},{V2_ZA,65535},
+        {V2_CMD_BASE,1023<<16 | (ring>>12)},{V2_CMD_READ,ring},{V2_CMD_MIN,ring-4},
+        {V2_CMD_MAX,ring-4},{V2_CMD_DEPTH,0},{V2_CMD_HOLES,0},{V2_INIT7,V2_EN|V2_OFFSCREEN|V2_MANUAL}
+    };
+    for (unsigned i = 0; i < sizeof(regs)/sizeof(regs[0]); ++i)
+        rs_v2_write(base+regs[i][0],4,regs[i][1]);
+    unsigned accepted = metal_checked, declined = metal_declined;
+    for (unsigned test = 0; test < n + 1; ++test) {
+        uint32_t batch[1024] = {(1<<16)|(V2_COLOR1<<1)|1,0x123456,(1<<16)|(V2_FILL<<1)|1,0};
+        unsigned at = 4;
+        for (unsigned j = 0; j < 64; ++j) {
+            batch[at++] = (1<<28) | V2_P3_RGB | V2_P3_Z | (3<<6) | 3;
+            for (unsigned k = 0; k < 3; ++k) {
+                unsigned x = k == 1 ? w : 4*j, y = k == 2 ? h : j;
+                batch[at++] = v2_float_bits(x);
+                batch[at++] = v2_float_bits(y);
+                batch[at++] = (0x00ff1100u >> (k*6)) ^ (0x020103u*j);
+                batch[at++] = v2_float_bits(65534 - 513*j - k*10000);
+            }
+        }
+        if (test == 1) {
+            batch[at++] = (1<<16) | (V2_COLOR0<<1) | 1;
+            batch[at++] = 0xabcd;
+        }
+        batch[at++] = (ring<<4) | 0x18;
+        for (unsigned i = 0; i < at; ++i) {
+            if (test == 2 && i == 1) {
+                V2_REQUIRE(v2_put(v2_chip, V2_CMD+4*i, batch[i]));
+                V2_REQUIRE(v2_put(v2_chip+1, V2_CMD+4*i, 0x654321));
+            } else rs_v2_write(base+V2_CMD+4*i,4,batch[i]);
+        }
+        rs_v2_write(base+V2_CMD_BUMP,4,at);
+        for (unsigned i = 0; i < n; ++i) {
+            V2Card *p = v2_chip+i;
+            V2_REQUIRE(!p->fifo.stored && !p->fifo.read && p->frame[w] == 0x8181);
+            V2_REQUIRE(p->frame[797-1] == v2_rgb(test == 2 && i ? 0x654321 : 0x123456));
+            V2_REQUIRE(p->reg[V2_COLOR0/4] == (test ? 0xabcd : 0));
+        }
+        V2_REQUIRE(metal_checked == accepted + 1 && metal_declined == declined + test);
+    }
+}
+
 V2_API void v2_probe(void)
 {
     v2_cpu();
+    memset(v2_changes, 0, sizeof v2_changes);
     V2_REQUIRE(v2_cards == 2 && pcidev.enable);
     for (unsigned i = 0; i < 3; ++i) {
         CPU_EAX = 0xb102;
@@ -282,8 +361,10 @@ V2_API void v2_probe(void)
         V2_REQUIRE(v2_set(i, 16, V2_BASE(i)) == (V2_BASE(i) | 8));
         V2_REQUIRE(v2_set(i, 4, 2) == 2);
         V2_REQUIRE(v2_address(1-i) == V2_BASE(1-i));
-        V2_REQUIRE(!v2_control(i));
+        V2_REQUIRE(v2_control(i) == 0x4000);
         V2_REQUIRE(v2_changes[i] == 5);
+        V2_REQUIRE(v2_set(i, 0x40, 0xfffff) == 0x4fff);
+        V2_REQUIRE(v2_set(i, 0x40, 0) == 0x4000);
     }
     puts("RS PCI BIOS and CPU I/O: 00:0c.0, 00:0d.0, terminator, independent 16 MiB BARs OK");
 }
@@ -293,12 +374,13 @@ V2_API void v2_probe(void)
 V2_API void v2_rs_render(unsigned width, unsigned height, const V2Stream *scene, uint16_t *dst)
 {
     V2Stream *mode = calloc(1, sizeof *mode);
-    v2_chip = calloc(2, sizeof *v2_chip);
-    V2_REQUIRE(mode && v2_chip);
+    V2_REQUIRE(mode && v2_chip && rs_v2_count == 2);
+    memset(v2_chip, 0, 2 * sizeof *v2_chip);
+    v2_decode();
     v2_mode(mode, width, height, true);
     for (unsigned i = 0; i < 2; ++i) {
         unsigned init = V2_PCI_INIT | V2_PCI_FIFO | (i ? V2_PCI_SLAVE : 0);
-        V2_REQUIRE(v2_set(i, 0x40, init) == init);
+        V2_REQUIRE(v2_set(i, 0x40, init) == (init | 0x4000));
         for (unsigned j = 0; j < mode->n; ++j) {
             const V2Write *w = mode->words + j;
             v2_step(2, V2_BASE(i) + w->offset, w->value);
@@ -307,14 +389,14 @@ V2_API void v2_rs_render(unsigned width, unsigned height, const V2Stream *scene,
     }
     V2_REQUIRE(v2_step(4, V2_BASE(0) + V2_DIM, 0) == (width-1 + (height << 16)));
     unsigned slave = V2_PCI_INIT | V2_PCI_FIFO | V2_PCI_SLAVE | V2_BASE(0) | V2_PCI_SNOOP;
-    V2_REQUIRE(v2_set(1, 0x40, slave) == slave);
+    V2_REQUIRE(v2_set(1, 0x40, slave) == (slave | 0x4000));
     V2_REQUIRE(v2_linked(v2_chip, v2_chip+1));
     for (unsigned i = 0; i < scene->n; ++i) {
         const V2Write *w = scene->words + i;
         v2_step(2, V2_BASE(0) + w->offset, w->value);
     }
     V2_REQUIRE(v2_step(4, V2_BASE(0), 0) & (1u << 28));
-    V2_REQUIRE(v2_vblank(v2_chip, v2_chip+1));
+    rs_v2_retrace();
     V2_REQUIRE((v2_step(4, V2_BASE(0), 0) & 0x70000c00u) == 0x400);
     V2_REQUIRE(v2_scanout(v2_chip, v2_chip+1, dst, width * height));
     for (unsigned y = 0; y < height; ++y) {
@@ -328,6 +410,4 @@ V2_API void v2_rs_render(unsigned width, unsigned height, const V2Stream *scene,
     v2_set(1, 0x40, 0);
     v2_set(0, 0x40, 0);
     free(mode);
-    free(v2_chip);
-    v2_chip = NULL;
 }
