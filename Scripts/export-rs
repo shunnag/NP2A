@@ -27,13 +27,14 @@ PARTS = {
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd", "idle.c packed.c media-vectors.inc shuffle-vectors.inc"),
 }
-CHOICES = (*PARTS, "core", "settings", "full")
+CHOICES = (*PARTS, "pci", "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}
 TARGETS["modules"] = set(PARTS)
 LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
 # Reversible against the tagged main. A consumer can cherry-pick any of
 # these independently of RS. Keep feature exports free of their effects.
-INDEPENDENT = (("e512bade56527b398fc398c0cce32033b997e1b9", "0121"),)
+INDEPENDENT = (("e512bade56527b398fc398c0cce32033b997e1b9", "0121"),
+               ("b92cd27aa819e87e5e5f4a40d5ece6a83bbf13b1", "0123"))
 WINDOWS_LAUNCH = ("6495e3c3ec01fafba05b99426f30d1f8c7fbcd84",  # HDI startup
                   "76d34a8b40584e9b17371ac3522de91118248605",  # add NHD
                   "d08dd57b0ae49d5e03e5e5ec6f217d53005645cc", # per-launch audio buffer
@@ -98,6 +99,45 @@ def export(parts, work):
                 git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=patch)
         return git("show", ":" + path)
 
+    catalog = "Patches/NP2kai/README.md"
+
+    def pci_changes(include):
+        """Replay the PCI-only commits, or subtract them from an RS import."""
+        rows = read(catalog, BASE if include else tip).splitlines(keepends=True)
+        for commit, number in (INDEPENDENT if include else reversed(INDEPENDENT)):
+            git("merge-base", "--is-ancestor", commit, tip)
+            before, after = (commit + "^", commit) if include else (commit, commit + "^")
+            # 0123 inserts entries either side of the RS-only PIC row.
+            # Restore that context in the private index during the merge.
+            pic = b'    "io/pic.c",\n'
+            if include and number == "0123":
+                sysp, pit = b'    "io/np2sysp.c",\n', b'    "io/pit.c",\n'
+                stage("Package.swift", replace(git("show", ":Package.swift"), sysp + pit, sysp + pic + pit))
+            delta = git("diff", "--no-ext-diff", "--binary", "--full-index", before, after,
+                        "--", "Package.swift", "Patches/NP2kai/*.patch", "Sources", "Tests",
+                        *(["Scripts/patch-upstream"] if include else []))
+            git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=delta)
+            if include and number == "0123":
+                suffix = pit + b'    "io/printif.c",\n    "io/upd4990.c",'
+                stage("Package.swift", replace(git("show", ":Package.swift"), pic + suffix, suffix))
+            source = read(catalog, tip).splitlines(keepends=True)
+            entry, = (r for r in source if r.startswith(f"| [{number}](".encode()))
+            if include:
+                last = max(i for i, r in enumerate(rows) if r.startswith(b"| [0"))
+                rows.insert(last + 1, entry)
+            else:
+                rows.remove(entry)
+            # Carry the two header maintenance notes with the layout fix.
+            if number == "0123":
+                def notes(rev):
+                    return [r for r in read(catalog, rev).splitlines(keepends=True)
+                            if r.startswith(b"1. ") and b"sound/fmgen" in r]
+                old, new = notes(before), notes(after)
+                require(len(old) == len(new) == 2, "Review PCI header instructions")
+                for a, b in zip(old, new):
+                    rows[rows.index(a)] = b
+        stage(catalog, b"".join(rows))
+
     if "full" in parts:
         git("read-tree", tip)
     elif parts & {"core", "settings"}:
@@ -113,10 +153,13 @@ def export(parts, work):
                       "Scripts/report-rs", "Scripts/lib/rs-report.html",
                       "Scripts/check-licenses", "Scripts/check-settings-map", "Docs/settings-map.tsv"))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app",
+                                 "Scripts/test-rs-voodoo2",
                                  "Scripts/test-rs-app-display", "Scripts/test-rs-app-win2000", "Scripts/test-rs-app-cli",
                                  "Sources/NP2Kit/Library/RSWindows2000Launch.swift",
                                  "Tests/NP2KitTests/RSWindows2000LaunchTests.swift",
                                  "Tests/RS/Display/pixels.c"))
+        # The PCI lab deliberately needs the standalone BIOS change.
+        paths = {p for p in paths if not p.startswith("Tests/RS/Voodoo2/")}
         if "settings" not in parts:
             # Avoid adding an unused GUI preference to the headless
             # library. The stable app exhaustively switches on these keys.
@@ -134,17 +177,10 @@ def export(parts, work):
                                b"// builds intentionally omit the new engine, HVF and its compile flag.",
                         b"// Set NP2A_RS=1 for the experimental PC-9821 CPU. Disabled by default.")
         stage("Package.swift", value)
-        catalog = "Patches/NP2kai/README.md"
-        rows = read(catalog).splitlines(keepends=True)
-        for commit, number in reversed(INDEPENDENT):
-            git("merge-base", "--is-ancestor", commit, tip)
-            delta = git("diff", "--no-ext-diff", "--binary", "--full-index", commit, commit + "^",
-                        "--", "Package.swift", "Patches/NP2kai/*.patch", "Sources", "Tests")
-            git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=delta)
-            entries = [r for r in rows if r.startswith(f"| [{number}](".encode())]
-            require(len(entries) == 1, f"Review independent fix {number}")
-            rows.remove(entries[0])
-        stage(catalog, b"".join(rows))
+        if "pci" in parts:
+            take({"Scripts/patch-upstream"})
+        else:
+            pci_changes(False)
         stage(LIBRARY, replace(read(LIBRARY), b"NP2A-RS", b"NP2A", 2))
         if "settings" in parts:
             take({"App/macOS/Settings/MachinePane.swift", "App/macOS/Settings/RSExecutionSection.swift",
@@ -195,6 +231,8 @@ def export(parts, work):
             names.update("Tests/RS/" + t + ".c" for t in tests.split() if t != "simd")
             names.update("Tests/RS/" + s for s in extras.split())
         take(names)
+        if "pci" in parts:
+            pci_changes(True)
 
     target = git("write-tree").strip()
     diff = git("diff", "--cached", "--binary", "--full-index", "--no-color", "--no-ext-diff",
@@ -233,6 +271,7 @@ def bundle(folder):
         "複数の変更を選ぶ場合は Scripts/export-rs の --component を繰り返します。\n\n"
         "研究モジュールの一式      modules.patch\n  " + "  ".join(PARTS) + "\n"
         "x87の丸め・周辺機器・早送りは基点に含まれます。\n"
+        "PCI BIOS検索とヘッダー修正 pci.patch\n"
         "CPUを選択できるパッケージ  core.patch\n"
         "CPUとMac版の設定画面      settings.patch\n"
         "実験版のツリー全体        full.patch\n\n"

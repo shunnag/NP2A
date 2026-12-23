@@ -11,6 +11,7 @@
 | 目的 | 一式のファイル名 | 取り込まれる範囲 |
 | --- | --- | --- |
 | 研究部分を試す | `modules.patch` | 単体試験付きの研究モジュール。通常のアプリの動作・ビルドは変わりません。 |
+| 本流でPCIの修正だけ試す | `pci.patch` | 同型機器の検索とType 00hヘッダー、検証用のビルド手順と回帰試験。RSや実験用のカードには依存しません。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
 | 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
 | 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
@@ -35,6 +36,15 @@ Scripts/test-rs-export --build settings
 ```
 
 ## まず小さな変更を試す
+
+PCIだけを移す場合は次の2つをRSのクローンで実行します。[0121](../../Patches/NP2kai/0121-pci-find.patch) は同じIDの2台目を区別し、[0123](../../Patches/NP2kai/0123-pci-header.patch) は割り込み設定の位置を直します。後者には両コアのヘッダー検索順と検査スクリプトも必要です。ゲストに見えるPCI設定が変わるため、PCI機器を使う環境ではコールドブートで試してください。
+
+```sh
+Scripts/test-rs-export --build pci
+Scripts/export-rs --component pci --output /tmp/np2a-pci.patch
+```
+
+`core` と `settings` はPCIの変更を省きます。一緒に使う場合は `--component pci --component settings` のようにまとめます。NP21/Wのソースに適用する場合は、[専用の差分と試験](../../Patches/NP21W/README.md)を使ってください。
 
 RSのクローンで、デコーダと割り込み制御を一緒に取り出す例です。Git履歴を浅く取得した場合は先に基点までの履歴を取得してください。検証用の作業ツリーだけを変更します。
 
