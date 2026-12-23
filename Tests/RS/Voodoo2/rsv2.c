@@ -169,7 +169,7 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
         /* METHOD_BUFFERED. Validate the entire private copy under the
            board mutex before touching any register. No arbitrary writes. */
         if (b->role || !b->showing || n || b->frame >= ORBIT_FRAMES ||
-            !v2_expected_list(orbit[b->frame], irp->AssociatedIrp.SystemBuffer, input))
+            !v2_expected_list(orbit[b->frame], irp->AssociatedIrp.SystemBuffer, input, V2_GLIDE == 3))
             return STATUS_INVALID_PARAMETER;
     } else if (input) return STATUS_INVALID_PARAMETER;
     if (code == V2_POINTS) {
@@ -225,12 +225,12 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
         PULONG list = irp->AssociatedIrp.SystemBuffer;
         unsigned next = ORBIT_INDEX;
 #ifdef V2_WORDS
-        for (unsigned j = 0; j < TRI_LIST_WORDS; ++j) orbit_word(b, next++, list[j]);
+        for (unsigned j = 0; j < SUBMIT_WORDS; ++j) orbit_word(b, next++, list[j]);
 #else
         /* A single contiguous window. Publish depth only after all
            vertices and the swap packet have reached both boards. */
-        WRITE_REGISTER_BUFFER_ULONG(b->words + ORBIT_BASE/4 + next, list, TRI_LIST_WORDS);
-        next += TRI_LIST_WORDS;
+        WRITE_REGISTER_BUFFER_ULONG(b->words + ORBIT_BASE/4 + next, list, SUBMIT_WORDS);
+        next += SUBMIT_WORDS;
 #endif
         ++b->frame;
 #else

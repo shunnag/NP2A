@@ -11,6 +11,9 @@ enum {
     TRI_LIST_COUNT = 4*RIM*TUBE, TRI_LIST_WORDS = TRI_LIST_COUNT*(1+3*4)
 };
 typedef struct { unsigned short x, y, z, bg, r; } Projection;
+#ifdef V2_GLIDE
+enum { SUBMIT_WORDS = V2_GLIDE == 3 ? ORBIT_WORDS : TRI_LIST_WORDS };
+#endif
 
 #if defined(ORBIT_EMIT) || defined(ORBIT_VERIFY)
 static unsigned orbit_float(unsigned value, unsigned frac)

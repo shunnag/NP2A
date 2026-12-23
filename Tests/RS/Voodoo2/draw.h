@@ -81,7 +81,7 @@ extern int glide_frame(const Projection *, unsigned *);
 static void submit_triangles(unsigned pass)
 {
     static Projection points[ORBIT_POINTS];
-    static unsigned list[TRI_LIST_WORDS];
+    static unsigned list[SUBMIT_WORDS];
     DWORD done;
     request(device[0], V2_POINTS, points, sizeof points);
     EXPECT(glide_frame(points, list));
@@ -91,10 +91,10 @@ static void submit_triangles(unsigned pass)
            only in the last coordinate may consume a pose or queue data. */
         EXPECT(!DeviceIoControl(device[0], V2_NEXT, list, sizeof list - 4, NULL, 0, &done, NULL) &&
                GetLastError() == ERROR_INVALID_PARAMETER);
-        list[TRI_LIST_WORDS - 1] ^= 1;
+        list[SUBMIT_WORDS - 1] ^= 1;
         EXPECT(!DeviceIoControl(device[0], V2_NEXT, list, sizeof list, NULL, 0, &done, NULL) &&
                GetLastError() == ERROR_INVALID_PARAMETER);
-        list[TRI_LIST_WORDS - 1] ^= 1;
+        list[SUBMIT_WORDS - 1] ^= 1;
     }
     EXPECT(DeviceIoControl(device[0], V2_NEXT, list, sizeof list, NULL, 0, &done, NULL) && !done);
 }

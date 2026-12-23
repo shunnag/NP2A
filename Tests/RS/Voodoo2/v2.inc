@@ -68,12 +68,14 @@ static void board_report(unsigned key, unsigned value)
     case 16:
         CHECK(drawing && !installing && !errors && ids == 2 && slots == 3);
         installing = 1;
-        v2_arm(glide ? TRI_LIST_COUNT : ORBIT_PACKETS);
+        v2_arm(glide == 2 ? TRI_LIST_COUNT : ORBIT_PACKETS);
         break;
     case 32:
-        printf("Glide 2 grDrawTriangle: header %08x, %u packets x %u frames expected\n",
-               value, TRI_LIST_COUNT, ORBIT_FRAMES);
-        CHECK(glide && !packet_header && motion && !orbit_count && value == 0x120014c3u);
+        printf("Glide %u %s: header %08x, %u packets x %u frames expected\n",
+               glide, glide == 2 ? "grDrawTriangle" : "grDrawVertexArrayContiguous",
+               value, glide == 2 ? TRI_LIST_COUNT : ORBIT_PACKETS, ORBIT_FRAMES);
+        CHECK(glide && !packet_header && motion && !orbit_count &&
+              value == (glide == 2 ? 0x120014c3u : 0x120017cbu));
         packet_header = value;
         break;
     case 17: printf("RSPCI failed at draw.h:%u\n", value); break;
@@ -92,7 +94,7 @@ static void board_report(unsigned key, unsigned value)
     case 29:
         CHECK(value && !orbit_elapsed && orbit_count == ORBIT_FRAMES);
         orbit_elapsed = value;
-        end_interval(glide ? "Glide triangles" : "WDM strips", value);
+        end_interval(glide == 3 ? "Glide strips" : glide ? "Glide triangles" : "WDM strips", value);
         printf("RSV2.SYS: %u updates in %u guest ms, %u emulated frames\n",
                orbit_count, value, frames - orbit_start);
         break;

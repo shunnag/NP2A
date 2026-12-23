@@ -188,7 +188,8 @@ int main(int argc, char **argv)
     setbuf(stdout, NULL);
     preparing = argc == 5 && !strcmp(argv[2], "prepare");
 #ifdef RS_V2_LAB
-    glide = argc == 5 && !strcmp(argv[2], "glide");
+    if (argc == 5 && !strcmp(argv[2], "glide2")) glide = 2;
+    if (argc == 5 && !strcmp(argv[2], "glide3")) glide = 3;
     drawing = argc == 5 && (!strcmp(argv[2], "draw") || glide);
     matching = argc == 5 && (!strcmp(argv[2], "match1") || !strcmp(argv[2], "match2"));
     const unsigned count = preparing ? 0 : drawing ? 2 : (unsigned)atoi(argv[2] + (matching ? 5 : 0));

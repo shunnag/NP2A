@@ -4,7 +4,7 @@ Optional --hdi: run a read-only SetupAPI query in a disposable Windows 2000
 copy. --prepare-pci first tries to install the Windows PCI bus service in
 that copy. --draw installs the test-only RSV2.SYS on the copy and checks
 the 800x600 desktop, a direct 1024x768 SLI output and the restored desktop.
---glide-source additionally compiles the Glide 2 triangle producer for
+--glide-source additionally compiles a Glide 2 or 3 triangle producer for
 that trial only. No 3dfx display driver is installed or required.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
@@ -82,14 +82,14 @@ def build_host(project, asan=False):
     return PCI["build_host"](project, asan, boards=attach_boards)
 
 
-def build_driver(tmp, llvm, flags, objects, *, archive=None, words=False):
+def build_driver(tmp, llvm, flags, objects, *, archive=None, words=False, version=2):
     sdk = llvm / "i686-w64-mingw32"
     command = tmp / "commands"
     obj, driver = tmp / "driver.obj", tmp / "RSV2.SYS"
     mode = []
     if archive is not None:
-        objects.extend(runpy.run_path(str(LAB / "glide.py"))["build"](tmp, llvm, archive))
-        mode = ["-DV2_GLIDE"]
+        objects.extend(runpy.run_path(str(LAB / "glide.py"))["build"](tmp, llvm, archive, version))
+        mode = [f"-DV2_GLIDE={version}"]
         flags.extend(mode)
     subprocess.run(["cc", "-O2", *mode, LAB / "commands.c", "-o", command], check=True)
     with (tmp / "commands.inc").open("xb") as out:
@@ -119,6 +119,8 @@ def main():
     p.add_argument("--prepare-pci", action="store_true", help="stage NEC98 SP4 PCI service on the copy first")
     p.add_argument("--draw", action="store_true", help="run RSV2.SYS on the disposable Windows copy")
     p.add_argument("--glide-source", type=Path, help="with --draw, use the pinned Glide source tar.gz")
+    p.add_argument("--glide-api", type=int, choices=(2, 3),
+                   help="with --glide-source, use Glide 2 triangles (default) or Glide 3 strips")
     p.add_argument("--word-transfers", action="store_true",
                    help="with --draw, transfer rows and Glide lists a word at a time for comparison")
     p.add_argument("--match-drivers", type=Path, nargs=2, metavar=("V2_EXE", "VDB_EXE"),
@@ -148,6 +150,9 @@ def main():
             flags += ["-DV2_MATCH", "-I", LAB]
             return files
     archive = None
+    if args.glide_api and not args.glide_source:
+        p.error("--glide-api requires --glide-source")
+    version = args.glide_api or 2
     if args.glide_source:
         if not args.draw:
             p.error("--glide-source requires --draw")
@@ -183,8 +188,9 @@ def main():
         if args.hdi:
             PCI["windows"](binary, tmp, args.llvm_mingw.resolve(), args.hdi.resolve(),
                            count=args.cards, prepare=args.prepare_pci,
-                           extra=partial(build_driver, archive=archive, words=args.word_transfers) if args.draw else None,
-                           query=query, glide=archive is not None)
+                           extra=partial(build_driver, archive=archive, words=args.word_transfers,
+                                         version=version) if args.draw else None,
+                           query=query, glide=version if archive else 0)
             if args.draw:
                 verify = runpy.run_path(str(LAB / "verify.py"))["verify"]
                 verify(tmp / "motion.png", int((tmp / "motion.crc").read_text(), 16))

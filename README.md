@@ -27,7 +27,7 @@ Windows 2000 Professional 日本語版で、[このエディションの上限](
 
 [![Windows 2000 SP4が2 CPUと2枚の仮想Voodoo2を認識し、RSV2試験でリングを描画した画面](Docs/images/rs-win2000-voodoo2.png)](Docs/RS/voodoo2.md)
 
-試験用コアと自作ドライバで偶数行と奇数行を分担しています。[Glide 2の三角形描画関数を使った試験](Docs/RS/voodoo2.md#glide-2の描画関数をwindowsで実行する)でも、1024×768の72コマすべてが参照画像と一致しました。純正ドライバや市販ゲームの動作は未確認です。通常のアプリにこの機能は含まれません。
+試験用コアと自作ドライバで偶数行と奇数行を分担しています。[Glide 2の三角形](Docs/RS/voodoo2.md#glide-2の描画関数をwindowsで実行する)と[Glide 3のストリップ](Docs/RS/voodoo2.md#glide-3で頂点を共有する)の両方で、1024×768の72コマすべてが参照画像と一致しました。純正ドライバや市販ゲームの動作は未確認です。通常のアプリにこの機能は含まれません。
 
 [![SLIで連続描画した2本の輪の最初のコマ](Docs/images/rs-voodoo2-orbit.png)](Docs/RS/voodoo2.md#パケット3で立体を動かす)
 

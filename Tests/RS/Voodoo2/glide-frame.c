@@ -10,7 +10,6 @@
 
 struct _GlideRoot_s GR_CDECL _GlideRoot;
 static GrGC context;
-static GrVertex vertices[ORBIT_POINTS];
 
 __declspec(dllimport) void __stdcall ExitProcess(unsigned long);
 
@@ -22,6 +21,62 @@ void GR_CDECL _FifoMakeRoom(FxI32 size, const char *name, int line)
     (void)line;
     ExitProcess(37);
 }
+
+#ifdef GLIDE3
+/* The CVG dispatcher also links points, lines, AA and lazy state
+ * validation. Our only supported state is a fixed RGB+Z strip. */
+void _grValidateState(void) { ExitProcess(38); }
+#define UNUSED_POINTS(name) void FX_CSTYLE name(FxI32 a, FxI32 b, void *p) { ExitProcess(39); }
+#define UNUSED_PRIM(name) void FX_CSTYLE name(FxI32 a, FxI32 b, FxI32 c, void *p) { ExitProcess(39); }
+UNUSED_POINTS(_grDrawPoints)
+UNUSED_POINTS(_grAADrawPoints)
+UNUSED_PRIM(_grDrawLineStrip)
+UNUSED_PRIM(_grAADrawLineStrip)
+UNUSED_PRIM(_grAADrawTriangles)
+UNUSED_PRIM(_grAAVpDrawTriangles)
+
+extern void FX_CSTYLE _grDrawVertexList(FxU32, FxU32, FxI32, FxI32, void *);
+typedef struct { float x, y; FxU32 rgb; float z; } Vertex;
+static GrTriSetupProcVector triangle_setup;
+static Vertex strip[2*(TUBE+1)];
+
+int glide_frame(const Projection *p, unsigned *words)
+{
+    _Static_assert(sizeof(Vertex) == 16 && sizeof(FxU32) == 4, "Win32 strip");
+    _GlideRoot.curGC = &context;
+    context.curArchProcs.coorTriSetupVector = &triangle_setup;
+    context.curArchProcs.drawVertexList = _grDrawVertexList;
+    context.cmdTransportInfo.fifoPtr = (FxU32 *)words;
+    context.cmdTransportInfo.fifoRoom = ORBIT_WORDS * 4;
+    context.state.grCoordinateSpaceArgs.coordinate_space_mode = GR_WINDOW_COORDS;
+    context.state.cull_mode = GR_CULL_DISABLE;
+    context.state.paramIndex = STATE_REQUIRES_IT_DRGB | STATE_REQUIRES_OOZ;
+    grVertexLayout(GR_PARAM_XY, 0, GR_PARAM_ENABLE);
+    grVertexLayout(GR_PARAM_PARGB, 8, GR_PARAM_ENABLE);
+    grVertexLayout(GR_PARAM_Z, 12, GR_PARAM_ENABLE);
+    if (context.state.invalid != vtxlayoutBIT) return 0;
+    _grRebuildDataList();
+    context.state.invalid = 0;
+    if (context.state.vData.vSize != 16 || context.cmdTransportInfo.cullStripHdr != 0x12001403u) return 0;
+    FxU32 initial = _GlideRoot.stats.trisProcessed;
+    for (unsigned r = 0; r < 2; ++r, p += RIM*TUBE) {
+        for (unsigned u = 0; u < RIM; ++u) {
+            for (unsigned i = 0; i < 2*(TUBE+1); ++i) {
+                const Projection *v = p + TUBE*((u+(i&1))%RIM) + i/2%TUBE;
+                strip[i].x = v->x * (1.0f/16);
+                strip[i].y = v->y * (1.0f/16);
+                strip[i].rgb = ((FxU32)v->r << 16) | v->bg;
+                strip[i].z = v->z;
+            }
+            grDrawVertexArrayContiguous(GR_TRIANGLE_STRIP, 2*(TUBE+1), strip, sizeof(Vertex));
+        }
+    }
+    return _GlideRoot.stats.trisProcessed - initial == TRI_LIST_COUNT &&
+           context.cmdTransportInfo.fifoRoom == 0 &&
+           context.cmdTransportInfo.fifoPtr == (FxU32 *)words + ORBIT_WORDS;
+}
+#else
+static GrVertex vertices[ORBIT_POINTS];
 
 int glide_frame(const Projection *p, unsigned *words)
 {
@@ -59,3 +114,4 @@ int glide_frame(const Projection *p, unsigned *words)
     return context.cmdTransportInfo.fifoRoom == 0 &&
            context.cmdTransportInfo.fifoPtr == (FxU32 *)words + TRI_LIST_WORDS;
 }
+#endif

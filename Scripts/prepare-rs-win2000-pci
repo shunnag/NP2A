@@ -88,8 +88,8 @@ def machine(tmp, pci=True):
 
 
 def windows(binary, tmp, llvm, image, count=0, prepare=True, extra=None, output=None, query=None,
-            glide=False):
-    if glide and not extra:
+            glide=0):
+    if glide not in (0, 2, 3) or (glide and not extra):
         raise ValueError("the triangle producer requires the disposable drawing test")
     if query and extra:
         raise ValueError("Driver candidate queries and driver installs are separate tests")
@@ -112,7 +112,7 @@ def windows(binary, tmp, llvm, image, count=0, prepare=True, extra=None, output=
         # disk. Never export a disk with an interrupted boot or test driver.
         VD["duplicate_hdi"](source, copy)
         print("Testing a separate boot with PCI on", flush=True)
-        mode = "glide" if glide else "draw" if extra else f"match{count}" if query else str(count)
+        mode = f"glide{glide}" if glide else "draw" if extra else f"match{count}" if query else str(count)
         subprocess.run([binary, vm, mode, disk, copy],
                        cwd=tmp, timeout=1200, check=True)
     finally:

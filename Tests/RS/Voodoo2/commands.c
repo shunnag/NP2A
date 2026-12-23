@@ -38,7 +38,7 @@ int main(void)
     printf("#define AFTER_WIDE 0x%xu\n", after);
     emit("wideWords", &fifo);
     printf("#define SELECT_3D %uu\n#define OUTPUT_REG 0x%xu\n", V2_3D, V2_INIT0);
-#ifdef V2_GLIDE
+#if defined(V2_GLIDE) && V2_GLIDE != 3
     /* The independent triangle list is longer than a strip. Give only
        this pass 128 KiB. The earlier 64 KiB trials still exercise wrap. */
     const unsigned ring = V2_LIST_BASE, words = TRI_LIST_WORDS;
