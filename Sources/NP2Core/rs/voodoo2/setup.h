@@ -54,7 +54,10 @@ static bool v2_vertex(const V2Card *c, unsigned *i, uint32_t h, V2Vertex *v)
         if ((h & V2_P3_A) && !v2_float_word(c, i, 4096, 0, 255 << 12, &alpha)) return false;
     }
     if ((h & V2_P3_Z) && !v2_float_word(c, i, 4096, 0, 65535 << 12, &v->value[3])) return false;
-    if ((h & V2_P3_WB) && !v2_float_word(c, i, 1 << 30, INT32_MIN, INT32_MAX, &v->value[6])) return false;
+    if (h & V2_P3_WB) {
+        if (!v2_float_word(c, i, 1 << 30, INT32_MIN, INT32_MAX, &v->value[7])) return false;
+        v->value[6] = v->value[7];  // W0, if present, overrides only the texture iterator
+    }
     if ((h & V2_P3_W0) && !v2_float_word(c, i, 1 << 30, INT32_MIN, INT32_MAX, &v->value[6])) return false;
     if (h & V2_P3_ST) for (int k = 4; k < 6; k++)
         if (!v2_float_word(c, i, 1 << 18, INT32_MIN, INT32_MAX, &v->value[k])) return false;
@@ -79,9 +82,9 @@ static bool v2_setup_triangle(V2Card *c, uint32_t h, const V2Vertex *third)
             return true;
         }
     }
-    static const unsigned param[] = {V2_RED, V2_RED+4, V2_RED+8, V2_Z, V2_S, V2_T, V2_W};
+    static const unsigned param[] = {V2_RED, V2_RED+4, V2_RED+8, V2_Z, V2_S, V2_T, V2_W, V2_W};
     static const unsigned flags[] = {V2_P3_RGB, V2_P3_RGB, V2_P3_RGB, V2_P3_Z, V2_P3_ST,
-                                     V2_P3_ST, V2_P3_WB | V2_P3_W0};
+                                     V2_P3_ST, V2_P3_WB | V2_P3_W0, V2_P3_WB};
     int32_t gx[sizeof(param)/sizeof(*param)], gy[sizeof(param)/sizeof(*param)];
     for (unsigned k = 0; k < sizeof(param)/sizeof(*param); ++k) {
         if (!(h & flags[k])) continue;
@@ -101,6 +104,12 @@ static bool v2_setup_triangle(V2Card *c, uint32_t h, const V2Vertex *third)
     }
     for (unsigned k = 0; k < sizeof(param)/sizeof(*param); ++k) {
         if (!(h & flags[k])) continue;
+        if (k == 7) {
+            c->fbi_w[0] = first->value[k];
+            c->fbi_w[1] = gx[k];
+            c->fbi_w[2] = gy[k];
+            continue;
+        }
         uint32_t *plane = c->reg + param[k]/4;
         plane[0] = (uint32_t)first->value[k];
         plane[8] = (uint32_t)gx[k];

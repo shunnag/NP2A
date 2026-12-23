@@ -40,11 +40,71 @@ static void dither_probes(V2Card *cards)
     }
 }
 
+// Exercise all 65,536 exponent/mantissa pairs at both ends of each
+// interval. W=1/2 has depth 4096. Decreasing W by 1/64 per pixel from
+// there gives a step of 256, starting halfway into the first pixel.
+static void w_probes(V2Card *cards, V2Stream *cmd)
+{
+    REQUIRE(v2_w_value(0, 0) == 65535 && v2_w_value(-1, 0) == 0);
+    REQUIRE(v2_w_value(1ll << 34, -1) == 0 && v2_w_value(1ll << 33, -5) == 4091);
+    REQUIRE(v2_w_value(1 << 17, 40) == 65535);
+    for (unsigned e = 0; e < 16; ++e) for (unsigned f = 0; f < 4096; ++f) {
+        int64_t step = 1ll << (21-e);
+        int64_t low = (4096 + f) * step;
+        unsigned want = 4096 * (1+e) - f;
+        if (want > 65535) want = 65535;
+        REQUIRE(v2_w_value(low, 0) == want && v2_w_value(low + step - 1, 0) == want);
+    }
+    v2_fifo_setup(cmd, false);
+    unsigned next = 0;
+    v2_push(cmd, V2_CMD + 4*next++, 3 | (3 << 6) | V2_P3_WB | V2_P3_W0);
+    for (unsigned i = 0; i < 3; ++i) {
+        v2_push(cmd, V2_CMD + 4*next++, bits(i == 1 ? 16 : 0));
+        v2_push(cmd, V2_CMD + 4*next++, bits(i == 2 ? 16 : 0));
+        v2_push(cmd, V2_CMD + 4*next++, bits(i == 1 ? .25f : .50f));
+        v2_push(cmd, V2_CMD + 4*next++, bits(1));
+    }
+    v2_push(cmd, V2_INIT7, 0);
+    for (unsigned n = 1; n <= 2; ++n)
+    for (unsigned fifo = 0; fifo <= 1; ++fifo) {
+        configure(cards, 32, 16, n == 2);
+        for (unsigned i = 0; i < n; ++i) {
+            V2Card *c = cards + i;
+            V2Surface s;
+            REQUIRE(v2_surface(c, &s));
+            unsigned mode = V2_USE_W | V2_TEST_Z | V2_LT | V2_WRITE_Z | V2_RGB;
+            REQUIRE(v2_put(c, V2_FBZ, mode) && v2_put(c, V2_COLOR_PATH, 2));
+            REQUIRE(v2_put(c, V2_CLIP_X, 32) && v2_put(c, V2_CLIP_Y, 16));
+            REQUIRE(v2_put(c, V2_ZA, 0xffff) && v2_put(c, V2_FILL, 0));
+            REQUIRE(v2_put(c, V2_COLOR1, 0xff0000) && v2_put(c, V2_Z, 0));
+            if (fifo) {
+                c->pci |= V2_PCI_FIFO;
+                feed(c, cmd);
+            } else {
+                REQUIRE(v2_put(c, V2_AX + 8, 16 * 16) && v2_put(c, V2_AX + 20, 16 * 16));
+                REQUIRE(v2_put(c, 0x400 + V2_W, 1 << 29) && v2_put(c, V2_W + 32, 0xff000000u));
+                REQUIRE(v2_put(c, 0x800 + V2_W + 0x80, bits(1)) && v2_put(c, 0x800 + V2_W + 32, 0));
+                REQUIRE(v2_put(c, V2_ALPHA, 15) && v2_put(c, V2_TRI, 0));
+            }
+            REQUIRE(c->reg[V2_W / 4] == 1u << 30 && !c->reg[(V2_W + 32) / 4]);
+            REQUIRE(c->fbi_w[0] == 1 << 29 && c->fbi_w[1] == -(1 << 24));
+            REQUIRE(v2_put(c, V2_COLOR1, 0xff) && v2_put(c, V2_TRI, 0) && c->rejected);
+            for (unsigned y = i; y < 14; y += n) for (unsigned x = 0; x + y < 15; ++x) {
+                REQUIRE(c->frame[v2_index(&s, 0, x, y)] == 0xf800);
+                REQUIRE(c->frame[v2_index(&s, 2, x, y)] == 4224 + x * 256);
+            }
+            REQUIRE(v2_put(c, V2_FBZ, mode | (1u << 21)) && !v2_put(c, V2_TRI, 0));
+        }
+    }
+    memset(cmd, 0, sizeof *cmd);
+}
+
 static void video_probes(void)
 {
     V2Card *c = calloc(2, sizeof *c);
     V2Stream *cmd = calloc(1, sizeof *cmd);
     REQUIRE(c && cmd);
+    w_probes(c, cmd);
     dither_probes(c);
     configure(c, 640, 480, true);
     for (unsigned i = 0; i < 2; ++i) {

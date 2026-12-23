@@ -133,6 +133,14 @@ Scripts/test-rs-voodoo2 --benchmark-upload --textures --verify-metal
 
 単色の塗りつぶしと半透明描画以外でも、色補間やテクスチャと頂点色の積の下位ビットを最後まで保持します。[画素テスト](../../Tests/RS/Voodoo2/video-test.inc)では単色、頂点色、テクスチャの3通りで同じ色を作り、Z比較の有無、1枚とSLIの両方で期待する4×4のパターンと一致させています。SLIでもしきい値の行は合成後の走査線番号で決まります。ディザを要求した命令はCPUが描画します。
 
+### Wバッファでの奥行き
+
+手前と奥の判定にWを指定するソフトでは、テクスチャ用の1/Wと奥行き用の1/Wを別々に補間します。PCIの宛先がFBIだけなら奥行きだけを更新します。パケット3の `WB` と `W0` の両方を指定した場合も、後から受け取った `W0` はテクスチャにだけ使います。従来のZ比較とクリアは独立しています。
+
+[仕様書5.20節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=49)と[MAMEの変換処理](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_render.cpp)を参照しました。1/Wが1、1/2、1/4のときの深度は順に0、4096、8192です。CPU試験では各指数と仮数の区間の両端、バイアス、重ね描き、SLIの担当行を検査します。実機での負値と飽和境界の照合が残ります。
+
+仮想カードを有効にした保存状態には補間レジスタも含まれます。構造が異なる実験版の状態は読み込みを拒否します。更新前にゲストOSを終了し、更新後はディスクから起動してください。
+
 ## Metalの処理範囲
 
 - [Metalの描画](../../Sources/NP2Core/rs/voodoo2/metal.m)は、画面全体のクリアに続く、整数Zと、頂点色・テクスチャ・両者の積のいずれかを使う不透明な三角形を扱います。自作ドライバはコマンドをまとめて書き込み、`cmdFifoBump` で公開します。[CPUと共通のデコーダ](../../Sources/NP2Core/rs/voodoo2/bump.h)が全命令と両カードの一致を検査します。
@@ -375,6 +383,6 @@ cmp /tmp/rs-v2-textures.png /tmp/rs-v2-textures-win.png
 - [Voodoo2仕様書1.16](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf)の三角形、色補間、LFB、テクスチャ、PCIの各節を参照しました。同書のDevice ID欄には1とありますが、Windows用INFの実際の機器IDは2です。ここでは後者を使います。PCIクラスはマルチメディアビデオの設定を選んでいます。
 - [GlideのSLI初期化](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/sli.c#L121-L147)から、横64画素のタイル数、縦半分と余分な1行、32行境界に切り上げる計算を照合しました。800×600では横13タイル、バッファ間隔は130ページです。[書き込み監視の開始](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/sli.c#L541-L546)や読み出し側の選択に合わせ、2枚が同じ読み出しに同時応答する状態を拒否します。
 - [描画モデル](../../Sources/NP2Core/rs/voodoo2/raster.h)は12.4固定小数点の頂点、矩形クリップ、平面補間、RGB565、2つのTMUのレベル0の一部を扱います。内部バンク配置は線形化し、同期点はRSのフレーム境界を使います。メモリやクロックのサイクル精度、実機の発色・丸めの一致は未検証です。
-- 深度は[仕様書の描画レジスタ](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=46)と[Glideのビット定義](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/incsrc/cvgdefs.h#L458-L538)を参照しました。固定小数点Z補間、飽和、整数比較、色と深度の書き込みマスク、クリア、補助面の読み出しに対応し、単色・頂点色補間・テクスチャと併用できます。符号付きの深度バイアスに対応します。Wバッファは未実装です。
+- 深度は[仕様書の描画レジスタ](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=46)と[Glideのビット定義](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/incsrc/cvgdefs.h#L458-L538)を参照しました。固定小数点Z補間、飽和、整数比較、色と深度の書き込みマスク、クリア、補助面の読み出しに対応し、単色・頂点色補間・テクスチャと併用できます。符号付きの深度バイアスに対応します。WバッファではFBIの1/Wを4ビットの指数と12ビットの仮数に変換します。浮動小数点のZを指定するビット21は未対応です。
 - DACとPLLは初期化と読み戻しに必要な一部を実装しました。残る課題には、すべてのパケット形式、busyの時間、ミップマップ、2基の色の合成、半透明、フォグがあります。3Dゲームの描画速度は測っていません。
 - [NP21/Wへの提案](../../Patches/NP21W/README.md)は、PCI BIOS検索、構成ヘッダー、ファンクションの重複応答の各修正を独立して検証できます。本流への `Scripts/export-rs --component pci` には試験カードとゲストドライバを入れません。

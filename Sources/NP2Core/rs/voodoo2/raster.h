@@ -31,7 +31,7 @@ enum {
     V2_CMD = 0x200000, V2_SWIZZLE = 1 << 18, V2_PCI_FIFO = 1 << 1,
     V2_LFB = 0x400000, V2_TEX = 0x800000, V2_TMU_APERTURE = 0x200000,
     V2_RGB = 1 << 9, V2_BACK = 1 << 14, V2_SLI = 1 << 23, V2_SYNC = 3 << 9, V2_MASTER = 1 << 8,
-    V2_TEST_Z = 1 << 4, V2_LT = 1 << 5, V2_EQ = 1 << 6, V2_GT = 1 << 7, V2_WRITE_Z = 1 << 10,
+    V2_USE_W = 1 << 3, V2_TEST_Z = 1 << 4, V2_LT = 1 << 5, V2_EQ = 1 << 6, V2_GT = 1 << 7, V2_WRITE_Z = 1 << 10,
     V2_READ_Z = 2 << 6, V2_CLAMP = 1 << 28,
     V2_TEX_COLOR = (1 << 27) | 1,
     V2_MUL_RGB = V2_TEX_COLOR | (1 << 10) | (1 << 13),
@@ -45,7 +45,7 @@ enum {
 typedef struct { int x, y; } V2Point;
 typedef struct {
     V2Point at;
-    int32_t value[7]; /* RGB, Z, ST, 1/W as accepted by the triangle engine */
+    int32_t value[8]; /* RGB, Z, ST, TMU 1/W, FBI 1/W */
 } V2Vertex;
 
 typedef struct {
@@ -65,6 +65,7 @@ typedef struct {
     uint8_t enabled;
     unsigned front, pending;
     uint32_t reg[256], mode[2], texbase[2], trex[2][2];
+    int32_t fbi_w[3]; /* 2.30 W start, dW/dX and dW/dY */
     V2Dac dac;
     uint64_t stores, triangles, fragments, downloads, rejected;
     uint64_t generation[2]; /* colour writes per physical buffer */
@@ -227,6 +228,34 @@ static inline uint16_t v2_z_value(int64_t z, bool clamp, int bias)
     return z < 0 ? 0 : z > 65535 ? 65535 : (uint16_t)z;
 }
 
+// §5.20. The unrounded 2.30 W plane still carries four subpixel
+// bits here. One represents the near plane. Below one, each halving
+// adds 4096 to depth, with decreasing W inside each exponent bucket.
+// As in MAME's Voodoo measurements, negative W maps to near.
+static inline uint16_t v2_w_value(int64_t raw, int bias)
+{
+    int d;
+    if ((uint64_t)raw >= (1ull << 34)) d = 0;
+    else if (raw < (1 << 18)) d = 65535;
+    else {
+        unsigned e = (unsigned)__builtin_clzll((uint64_t)raw) - 30;
+        unsigned fraction = (unsigned)(raw >> (21 - e)) & 4095;
+        d = (int)((e + 1) * 4096 - fraction);
+        if (d > 65535) d = 65535;
+    }
+    d += bias;
+    return d < 0 ? 0 : d > 65535 ? 65535 : (uint16_t)d;
+}
+
+static inline uint16_t v2_depth_sample(const V2Card *c, unsigned fbz, int dx, int dy, bool clamp, int bias)
+{
+    if (fbz & V2_USE_W) {
+        const int32_t *w = c->fbi_w;
+        return v2_w_value((int64_t)w[0] * 16 + (int64_t)w[1] * dx + (int64_t)w[2] * dy, bias);
+    }
+    return v2_z_value(v2_plane(c, V2_Z, dx, dy, 12), clamp, bias);
+}
+
 // §§5.34–39. Keep the resettable 24-bit counters separate from the
 // monotonically increasing host diagnostics. A fast fill contributes only
 // to pixels out. The RGB write mask does not inhibit this statistic.
@@ -250,11 +279,10 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     bool clamp = (path & V2_CLAMP) != 0;
     int bias = (fbz & V2_Z_BIAS) ? (int16_t)c->reg[V2_ZA/4] : 0;
     fbz &= ~(V2_Z_BIAS | V2_DITHER_SUB); // no destination subtraction without alpha blending
-    if (fbz & ~(V2_RGB | V2_BACK | V2_Y_FLIP | 1u | V2_DITHER | V2_SMALL | V2_TEST_Z | V2_LT | V2_EQ | V2_GT | V2_WRITE_Z))
+    if (fbz & ~(V2_RGB | V2_BACK | V2_Y_FLIP | 1u | V2_DITHER | V2_SMALL | V2_USE_W | V2_TEST_Z | V2_LT | V2_EQ | V2_GT | V2_WRITE_Z))
         return false;
     bool depth = (fbz & (V2_WRITE_Z | (triangle ? V2_TEST_Z : 0))) != 0;
-    /* Double-buffered RGB plus exactly one shared auxiliary buffer.
-       Only integer Z is supported for triangles. */
+    /* Double-buffered RGB and a shared integer Z or floating W buffer. */
     if (depth && s.words > V2_WORDS / 3) return false;
     path &= ~V2_CLAMP;
     if (!(fbz & (V2_RGB | V2_WRITE_Z))) return false;
@@ -347,7 +375,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                 int dx = (int)x * 16 + 8 - v[0].x, dy = y16 - v[0].y;
                 uint16_t src = 0;
                 if (z) {
-                    src = v2_z_value(v2_plane(c, V2_Z, dx, dy, 12), clamp, bias);
+                    src = v2_depth_sample(c, fbz, dx, dy, clamp, bias);
                     unsigned flag = src < z[x] ? V2_LT : src > z[x] ? V2_GT : V2_EQ;
                     if ((fbz & V2_TEST_Z) && !(fbz & flag)) {
                         c->rejected++;
@@ -388,8 +416,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
             } else {
                 for (unsigned x = first; x < end; ++x) {
                     int dx = (int)x * 16 + 8 - v[0].x, dy = y16 - v[0].y;
-                    int64_t plane = v2_plane(c, V2_Z, dx, dy, 12);
-                    uint16_t src = v2_z_value(plane, clamp, bias);
+                    uint16_t src = v2_depth_sample(c, fbz, dx, dy, clamp, bias);
                     unsigned flag = src < z[x] ? V2_LT : src > z[x] ? V2_GT : V2_EQ;
                     if ((fbz & V2_TEST_Z) && !(fbz & flag)) {
                         c->rejected++;
@@ -534,6 +561,12 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
             else if (reg == V2_TEX_BASE) c->texbase[i] = (val & 0x7ffff) * 4;
             else c->trex[i][(reg - V2_TREX0) / 4] = val;
         }
+        return true;
+    }
+    if (reg == V2_W || reg == V2_W + 32 || reg == V2_W + 64) {
+        if (chip && !(chip & 7)) return false;
+        if (!chip || (chip & 1)) c->fbi_w[(reg - V2_W) / 32] = (int32_t)val;
+        if (!chip || (chip & 6)) c->reg[reg / 4] = val;
         return true;
     }
     // LOD/detail and the remaining multibase addresses do not affect the

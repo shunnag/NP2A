@@ -44,6 +44,7 @@ static bool v2_direct(V2Card *c, unsigned off, uint32_t val)
     if (reg < V2_RED) val &= 65535;
     else if (start < V2_S && start != V2_Z)
         val = ((val & 0xffffffu) ^ 0x800000u) - 0x800000u;
+    if (start == V2_W) return v2_issue(c, (chip << 10) | reg, val);
     c->reg[reg / 4] = val;
     return true;
 }
