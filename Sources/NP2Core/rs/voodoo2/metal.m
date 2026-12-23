@@ -3,6 +3,7 @@
 // Ordered bins preserve equal-Z ties without per-pixel atomics or a
 // floating point depth conversion. Only private scratch buffers are shared.
 #include "metal.h"
+#include "gpu8.h"
 
 #if defined(__APPLE__) && defined(__aarch64__)
 #import <Foundation/Foundation.h>
@@ -350,7 +351,16 @@ bool rs_v2_metal_finish(unsigned cards, unsigned n, RSv2Result *out)
         return true;
     }
 }
+
+#include "metal8.h"
 #else
+void rs8_metal_close(void) {}
+bool rs8_metal_map(RS8Workspace *map) { (void)map; return false; }
+bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
+{
+    (void)r; (void)counters;
+    return false;
+}
 bool rs_v2_metal_available(void) { return false; }
 void rs_v2_metal_close(void) {}
 bool rs_v2_metal_submit(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n,

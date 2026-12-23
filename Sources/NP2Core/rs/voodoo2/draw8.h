@@ -1,0 +1,398 @@
+// Synchronous RS3D commands. Only screen-space vertices, on a started
+// pair (or one board) with a usable auxiliary plane. No code or shader
+// supplied by the guest reaches a host compiler.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+#include "stream.h"
+#include "shade8.h"
+#include <stdlib.h>
+
+#include "gpu8.h"
+
+typedef struct {
+    V2Card *chip;
+    V2Surface view[2];
+    const uint8_t *ram;
+    const RS8Packet *q;
+} RS8Target;
+
+static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d, const RS8Packet *q)
+{
+    if (!pair || !d->pixels || !q->width || !q->height || q->width > 1024 || q->height > 768 ||
+        q->version != RS8_VERSION || q->size != sizeof(*q) || q->cards != count ||
+        (count != 1 && count != 2) || (count == 2 && !v2_linked(pair, pair + 1))) return false;
+    for (unsigned i = 0; i < count; ++i) {
+        const V2Card *c = pair + i;
+        V2Surface *s = r->view + i;
+        if (!c->enabled || c->front > 1 || c->front != pair->front || c->pending || c->reg[V2_INIT0/4] ||
+            c->reg[V2_LFB_MODE/4] != 64 || c->reg[V2_CMD_DEPTH/4] || c->reg[V2_CMD_HOLES/4] ||
+            !v2_surface(c, s) || s->width < q->width || s->height < q->height ||
+            s->step != count || s->phase != i || s->words > V2_WORDS / 3) return false;
+    }
+    r->chip = pair;
+    r->ram = (const uint8_t *)d->pixels;
+    r->q = q;
+    return true;
+}
+
+static bool rs8_range(unsigned addr, unsigned size)
+{
+    return addr && addr < 0x80000000u && size <= 0x200000 && size <= 0x80000000u - addr;
+}
+
+static bool rs8_read(ND2 *d, void *dest, unsigned addr, unsigned size)
+{
+    if (!rs8_range(addr, size) || !d->page) return false;
+    uint8_t *out = dest;
+    while (size) {
+        unsigned off = addr & (ND2_PAGE - 1);
+        unsigned n = ND2_PAGE - off < size ? ND2_PAGE - off : size;
+        const uint8_t *page = d->page(d->context, addr - off, false);
+        if (!page) return false;
+        memcpy(out, page + off, n);
+        out += n;
+        addr += n;
+        size -= n;
+    }
+    return true;
+}
+
+static bool rs8_blend_op(unsigned op)
+{
+    return (op >= 1 && op <= 6) || op == 9 || op == 10;
+}
+
+static bool rs8_style_ok(const RS8Packet *q)
+{
+    const RS8Style *s = &q->style;
+    const RS8Stage *t = &s->stage;
+    if (s->cull < 1 || s->cull > 3 || s->shade < 1 || s->shade > 2 || s->z > 1 ||
+        (s->z && (s->compare_z < 1 || s->compare_z > 8)) ||
+        (s->test && (s->compare < 1 || s->compare > 8 || s->reference > 255)) ||
+        (s->blend && (!rs8_blend_op(s->source) || !rs8_blend_op(s->destination)))) return false;
+    if (!q->image.levels) return true;
+    return rs8_image_valid(&q->image, XPDM_HEAP, XPDM_BYTES) &&
+           t->color >= 1 && t->color <= 8 && t->alpha <= 8 && (t->u == 1 || t->u == 3) &&
+           (t->v == 1 || t->v == 3) && t->mag >= 1 && t->mag <= 2 && t->min >= 1 && t->min <= 2 &&
+           t->mip <= 3 && !((t->color1 | t->color2 | t->alpha1 | t->alpha2) & ~0x33u);
+}
+
+static uint16_t rs8_index16(const uint8_t *p)
+{
+    uint16_t n;
+    memcpy(&n, p, 2);
+    return n;
+}
+
+// The runtime often reuses a large vertex buffer for many small draws.
+// Keep a translation only while the current CPU is in this synchronous
+// call. A vertex crossing a page must be copied from two validated pages.
+typedef struct {
+    ND2 *d;
+    const uint8_t *page;
+    unsigned base;
+} RS8Reader;
+
+static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, RS8Reader *r, unsigned index)
+{
+    if (index >= q->bytes / q->stride) return false;
+    unsigned addr = q->vertices + q->stride * index, off = addr & (ND2_PAGE - 1);
+    const uint8_t *src;
+    uint8_t split[16 + 8 + 8 * 8];
+    if (off + q->stride <= ND2_PAGE) {
+        if (!r->page || r->base != addr - off) {
+            r->base = addr - off;
+            r->page = r->d->page(r->d->context, r->base, false);
+            if (!r->page) return false;
+        }
+        src = r->page + off;
+    } else {
+        if (q->stride > sizeof(split) || !rs8_read(r->d, split, addr, q->stride)) return false;
+        src = split;
+    }
+    memcpy(v, src, 16);
+    if (!isfinite(v->x) || !isfinite(v->y) || !isfinite(v->z) ||
+        fabsf(v->x) > 8192.f || fabsf(v->y) > 8192.f || fabsf(v->z) > 65536.f) return false;
+    src += 16;
+    v->diffuse = 0xffffffffu;
+    v->secondary = 0xff000000u;
+    if (q->fvf & 64) {
+        memcpy(&v->diffuse, src, 4);
+        src += 4;
+    }
+    if (q->fvf & 128) {
+        memcpy(&v->secondary, src, 4);
+        src += 4;
+    }
+    v->u = v->v = 0;
+    if (q->image.levels) {
+        memcpy(&v->u, src + 8 * q->style.stage.coord, 8);
+    } else v->rw = 1.f;
+    return true;
+}
+
+// Perform culling before evaluating attributes. Software T&L may leave
+// unused texture coordinates undefined on a back face. Never interpolate
+// an invalid coordinate on a visible face, even in a deferred draw.
+static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep)
+{
+    V2Point p[3];
+    int left = (int)q->width, top = (int)q->height, right = 0, bottom = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        int x = (int)roundf(v[i].x * 16.f), y = (int)roundf(v[i].y * 16.f);
+        p[i] = (V2Point){x, y};
+        v[i].x = x * .0625f;
+        v[i].y = y * .0625f;
+        if (x / 16 < left) left = x / 16;
+        if (y / 16 < top) top = y / 16;
+        if ((x + 15) / 16 > right) right = (x + 15) / 16;
+        if ((y + 15) / 16 > bottom) bottom = (y + 15) / 16;
+    }
+    int64_t area = v2_side(p[0], p[1], p[2]);
+    *keep = false;
+    if (!area || (area > 0 && q->style.cull == 2) || (area < 0 && q->style.cull == 3)) return true;
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    if (right > (int)q->width) right = (int)q->width;
+    if (bottom > (int)q->height) bottom = (int)q->height;
+    if (right <= left || bottom <= top) return true;
+    unsigned cost = (unsigned)(right - left) * (unsigned)(bottom - top);
+    if (cost > *budget) return false;
+    *budget -= cost;
+    if (q->image.levels) for (unsigned i = 0; i < 3; ++i) {
+        if (!isfinite(v[i].u) || !isfinite(v[i].v) || fabsf(v[i].u) > 65536.f ||
+            fabsf(v[i].v) > 65536.f || !(v[i].rw > 1.e-18f && v[i].rw <= 1.e18f)) return false;
+    }
+    if (area < 0) {
+        RS8Vertex swap = v[1];
+        v[1] = v[2];
+        v[2] = swap;
+    }
+    *keep = true;
+    return true;
+}
+
+// Validate an entire draw before touching either frame buffer. No pointer
+// into a CPU page survives this function, even if the draw is deferred.
+static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q)
+{
+    unsigned coords = (q->fvf >> 8) & 15;
+    unsigned stride = 16 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4 + coords * 8;
+    bool list = q->primitive == RS8_SINGLE;
+    if ((q->fvf & ~0xfc0u) != 4 || coords > 8 || stride != q->stride || !d->page ||
+        !rs8_range(q->vertices, q->bytes) ||
+        q->bytes < stride || q->bytes % stride || q->count > 32768 || !q->count || q->start > 65535 ||
+        q->primitive < RS8_SINGLE || q->primitive > RS8_FAN ||
+        (q->image.levels && q->style.stage.coord >= coords) ||
+        (q->indices ? list ? q->index_stride != 6 && q->index_stride != 8 : q->index_stride != 2
+                    : q->index_stride != 0)) return NULL;
+    unsigned size = q->index_stride * (q->count + (list ? 0 : 2));
+    if (size > 65536) return NULL;
+    unsigned out = 3 * q->count * sizeof(RS8Vertex);
+    RS8Vertex *verts = malloc(out + size);
+    if (!verts) return NULL;
+    uint8_t *ix = (uint8_t *)verts + out;
+    RS8Reader reader = {.d = d};
+    if (size && !rs8_read(d, ix, q->indices, size)) goto bad;
+    // Cap worst-case overdraw independently of the vertex/index byte cap.
+    unsigned budget = 128 * 1024 * 1024, visible = 0;
+    for (unsigned j = 0; j < q->count; ++j) {
+        RS8Vertex *v = verts + 3 * visible;
+        for (unsigned i = 0; i < 3; ++i) {
+            unsigned n;
+            if (list) n = size ? rs8_index16(ix + q->index_stride * j + 2 * i) : 3 * j + i;
+            else {
+                if (q->primitive == RS8_FAN) n = i ? j + i : 0;
+                else n = j + (i < 2 ? (i ^ (j & 1)) : 2);
+                if (size) n = rs8_index16(ix + 2 * n);
+            }
+            if (!rs8_decode_vertex(v + i, q, &reader, q->start + n)) goto bad;
+        }
+        bool keep;
+        if (!rs8_face(q, v, &budget, &keep)) goto bad;
+        visible += keep;
+    }
+    q->count = visible;
+    return verts;
+bad:
+    free(verts);
+    return NULL;
+}
+
+static inline unsigned rs8_z(float z)
+{
+#pragma clang fp contract(off)
+    return (unsigned)(fminf(1.f, fmaxf(0.f, z)) * 65535.f + .5f);
+}
+
+static void rs8_clear(RS8Target *r)
+{
+    const RS8Packet *q = r->q;
+    uint16_t rgb = v2_rgb(q->background);
+    float depth;
+    memcpy(&depth, &q->clear_z, 4);
+    uint16_t z = (uint16_t)rs8_z(depth);
+    for (unsigned y = q->top; y < q->bottom; ++y) {
+        unsigned i = y & (q->cards - 1);
+        V2Card *c = r->chip + i;
+        V2Surface *s = r->view + i;
+        uint16_t *dst = c->frame + v2_index(s, c->front ^ 1, 0, y);
+        uint16_t *aux = c->frame + v2_index(s, 2, 0, y);
+        if (q->clear & 1) {
+            for (unsigned x = q->left; x < q->right; ++x) dst[x] = rgb;
+            c->fragments += q->right - q->left;
+            v2_count(c, V2_PIX_OUT, q->right - q->left);
+        }
+        if (q->clear & 2) for (unsigned x = q->left; x < q->right; ++x) aux[x] = z;
+    }
+}
+
+// Perspective-correct normalized coordinates. Estimate mip LOD at the
+// centroid from the derivatives of the two rational planes.
+static float rs8_lod(const RS8Image *m, const RS8Vertex *v, float inverse)
+{
+    if (!m->levels) return 0.f;
+    RS8UV size = {(float)m->width, (float)m->height};
+    RS8UV p[3];
+    for (unsigned i = 0; i < 3; ++i) p[i] = (RS8UV){v[i].u, v[i].v} * size * v[i].rw;
+    float w = v[0].rw + v[1].rw + v[2].rw;
+    RS8UV center = (p[0] + p[1] + p[2]) / w;
+    RS8UV a = p[1] - p[0] - center * (v[1].rw - v[0].rw);
+    RS8UV b = p[2] - p[0] - center * (v[2].rw - v[0].rw);
+    RS8UV dx = a * (v[2].y - v[0].y) - b * (v[1].y - v[0].y);
+    RS8UV dy = b * (v[1].x - v[0].x) - a * (v[2].x - v[0].x);
+    float scale = 3.f * inverse / w;
+    dx *= scale;
+    dy *= scale;
+    return .5f * log2f(fmaxf(1.e-20f, fmaxf(dx.x * dx.x + dx.y * dx.y, dy.x * dy.x + dy.y * dy.y)));
+}
+
+static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
+{
+#pragma clang fp contract(off)
+    const RS8Packet *q = r->q;
+    const RS8Style *s = &q->style;
+    V2Point grid[3];
+    const RS8Vertex *v = vertices;
+    bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
+    int first_y = (int)q->height, end_y = 0;
+    for (unsigned j = 0; j < 3; ++j) {
+        int x = (int)(v[j].x * 16), y = (int)(v[j].y * 16);
+        grid[j] = (V2Point){x + 8, y + 8};
+        if (y / 16 < first_y) first_y = y / 16;
+        if ((y + 15) / 16 > end_y) end_y = (y + 15) / 16;
+    }
+    int64_t area = v2_side(grid[0], grid[1], grid[2]);
+    if (first_y < 0) first_y = 0;
+    if (end_y > (int)q->height) end_y = (int)q->height;
+    RS8Color color[3], extra[3];
+    RS8UV uv[3];
+    for (unsigned j = 0; j < 3; ++j) {
+        color[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].diffuse);
+        extra[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].secondary);
+        uv[j] = (RS8UV){v[j].u, v[j].v};
+        if (!affine) uv[j] *= v[j].rw;
+    }
+    for (unsigned i = 0; i < q->cards; ++i) {
+        ++r->chip[i].triangles;
+        v2_count(r->chip + i, V2_TRI_OUT, 1);
+    }
+    float inverse = 1.f / (float)area;
+    float lod = rs8_lod(&q->image, v, inverse * 256.f);
+    float dz = (float)(int32_t)s->bias * (1.f / 65535.f);
+    RS8Color fog = rs8_rgba(s->fog_color);
+    for (int y = first_y; y < end_y; ++y) {
+        unsigned left = 0, right = q->width;
+        if (!v2_span(grid, y * 16 + 8, &left, &right)) continue;
+        unsigned i = y & (q->cards - 1);
+        V2Card *c = r->chip + i;
+        V2Surface *view = r->view + i;
+        uint16_t *out = c->frame + v2_index(view, c->front ^ 1, 0, y);
+        uint16_t *aux = c->frame + v2_index(view, 2, 0, y);
+        unsigned fail = 0, alpha = 0;
+        for (unsigned x = left; x < right; ++x) {
+            V2Point sample = {(int)x * 16 + 8, y * 16 + 8};
+            float w0 = (float)v2_side(grid[1], grid[2], sample) * inverse;
+            float w1 = (float)v2_side(grid[2], grid[0], sample) * inverse;
+            float w2 = (float)v2_side(grid[0], grid[1], sample) * inverse;
+            unsigned z = rs8_z(w0 * v[0].z + w1 * v[1].z + w2 * v[2].z - dz);
+            if (s->z && !rs8_compare(s->compare_z, z, aux[x])) {
+                ++fail;
+                continue;
+            }
+            RS8Color src = w0 * color[0] + w1 * color[1] + w2 * color[2];
+            if (q->image.levels && s->stage.color != 1) {
+                RS8UV location = w0 * uv[0] + w1 * uv[1] + w2 * uv[2];
+                if (!affine) location /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
+                src = rs8_combine(s, src, rs8_filter(r->ram, q, location, lod));
+            }
+            if (s->test && !rs8_compare(s->compare, (unsigned)(src.w * 255.f + .5f), s->reference)) {
+                ++alpha;
+                continue;
+            }
+            if (s->z && s->write_z) aux[x] = (uint16_t)z;
+            if (s->specular || s->fog) {
+                RS8Color second = w0 * extra[0] + w1 * extra[1] + w2 * extra[2];
+                float a = src.w;
+                if (s->specular) src = rs8_normalize(src + second);
+                if (s->fog) src = fog + (src - fog) * second.w;
+                src.w = a;
+            }
+            if (s->blend) {
+                RS8Color dst = rs8_rgba(v2_expand565(out[x]) | 0xff000000u);
+                src = src * rs8_blend_weight(s->source, src, dst) + dst * rs8_blend_weight(s->destination, src, dst);
+            }
+            uint32_t rgb = rs8_pack(src);
+            out[x] = s->dither ? v2_dither(rgb, x, y, false) : v2_rgb(rgb);
+        }
+        unsigned n = right - left, written = n - fail - alpha;
+        c->fragments += written;
+        c->rejected += fail;
+        v2_count_pixels(c, n, fail, written);
+        v2_count(c, V2_ALPHA_FAIL, alpha);
+    }
+}
+
+#ifdef RS8_METAL
+#include "queue8.h"
+#else
+static void rs8_flush(void) {}
+static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *v)
+{
+    (void)r;
+    (void)v;
+    return false;
+}
+#endif
+
+static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
+{
+    RS8Packet q;
+    RS8Target r;
+    if (!nd2_request(d, &q, sizeof q) || !rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
+    if (q.op != RS8_DRAW) rs8_flush();
+    switch (q.op) {
+    case RS8_PROBE:
+    case RS8_END:
+        return ND2_OK;
+    case RS8_CLEAR:
+        if (!q.clear || q.clear > 3 || q.left >= q.right || q.top >= q.bottom ||
+            q.right > q.width || q.bottom > q.height) return ND2_INVALID;
+        rs8_clear(&r);
+        break;
+    case RS8_DRAW: {
+        if (!rs8_style_ok(&q)) return ND2_UNSUPPORTED;
+        RS8Vertex *verts = rs8_vertices(d, &q);
+        if (!verts) return ND2_INVALID;
+        if (q.count && !rs8_enqueue(&r, verts)) {
+            rs8_flush();
+            for (unsigned i = 0; i < q.count; ++i) rs8_triangle(&r, verts + i * 3);
+        }
+        free(verts);
+        break;
+    }
+    default: return ND2_UNSUPPORTED;
+    }
+    for (unsigned i = 0; i < count; ++i) ++pair[i].generation[pair[i].front ^ 1];
+    return ND2_OK;
+}

@@ -3,7 +3,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
 enum {
-    XPDM_BYTES = 16 * 1024 * 1024, XPDM_HEAP = 3 * 1024 * 1024,
+    XPDM_BYTES = 32 * 1024 * 1024, XPDM_HEAP = 3 * 1024 * 1024,
     XPDM_COPY = 0x32565352u, XPDM_Z = 0x5a565352u, XPDM_565 = 0x46565352u,
     XPDM_VERSION = 0x10000
 };

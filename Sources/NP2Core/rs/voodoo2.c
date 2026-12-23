@@ -18,13 +18,17 @@ uint8_t rs_v2_requested;
 unsigned rs_v2_count;
 uint8_t rs_v2_pages[256];
 static V2Card *v2_chip;
+#define RS8_METAL
+static void rs8_flush(void);
 #include "voodoo2/bump.h"
 #include "voodoo2/transfer.h"
+#include "voodoo2/draw8.h"
 
 unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
 {
-    if (!rs_v2_count || !xpdm_copy_op(op)) return ND2_UNSUPPORTED;
-    v2_finish();
+    if (!rs_v2_count || (op != RS8_COMMAND && !xpdm_copy_op(op))) return ND2_UNSUPPORTED;
+    if (op != RS8_COMMAND || v2_submitted) v2_finish();
+    if (op == RS8_COMMAND) return rs8_issue(d, v2_chip, rs_v2_count);
     return v2_readback(d, op, v2_chip, rs_v2_count);
 }
 
@@ -172,6 +176,7 @@ uint32_t rs_v2_read(uint32_t address, unsigned bytes)
 {
     // Register reads normally see already retired setup state. The pixel
     // counters, like the back buffer, depend on completion of the GPU work.
+    if (rs8_pending()) rs8_flush();
     unsigned offset = address & 0xffffffu;
     if (v2_submitted && (offset + bytes > V2_LFB ||
         (offset <= V2_PIX_OUT + 3 && offset + bytes > V2_PIX_IN))) v2_finish();
@@ -215,7 +220,7 @@ static void v2_write_word(uint32_t address, uint32_t value, uint32_t mask)
 
 void rs_v2_write(uint32_t address, unsigned bytes, uint32_t value)
 {
-    if (v2_submitted) v2_finish();
+    if (v2_submitted || rs8_pending()) v2_finish();
     unsigned shift = (address & 3) * 8;
     uint32_t mask = rs_low_bits(bytes * 8);
     v2_write_word(address, value << shift, mask << shift);
@@ -225,7 +230,7 @@ void rs_v2_write(uint32_t address, unsigned bytes, uint32_t value)
 
 bool rs_v2_movsd(uint32_t address, const void *source, unsigned bytes)
 {
-    if (v2_submitted) v2_finish();
+    if (v2_submitted || rs8_pending()) v2_finish();
     return v2_upload(v2_chip, rs_v2_count, address, source, bytes);
 }
 
@@ -244,7 +249,10 @@ void rs_v2_retrace(void)
 void rs_v2_destroy(void)
 {
     v2_finish();
-    if (rs_v2_count) rs_v2_metal_close();
+    if (rs_v2_count) {
+        rs8_metal_close();
+        rs_v2_metal_close();
+    }
     free(v2_work);
     v2_work = NULL;
     v2_unavailable = false;

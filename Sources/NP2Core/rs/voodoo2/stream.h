@@ -1,0 +1,67 @@
+// Private fixed-function extension of the RS PCI pair. Bytes in guest
+// memory are valid only during a synchronous command. No host pointers.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+
+enum {
+    RS8_COMMAND = 0x38445352, RS8_VERSION = 0x10000,
+    RS8_PROBE = 0, RS8_CLEAR, RS8_DRAW, RS8_END,
+    RS8_SINGLE = 1, RS8_STRIP, RS8_FAN,
+    RS8_565 = 1, RS8_X1555, RS8_1555, RS8_4444, RS8_X8888, RS8_8888,
+    RS8_LODS = 9, RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 256
+};
+
+// Each mip level is a separate DirectDraw allocation. A single
+// chain uses one format and halves both dimensions down to 1.
+typedef struct {
+    unsigned width, height, format, levels;
+    unsigned offset[RS8_LODS], pitch[RS8_LODS];
+} RS8Image;
+
+typedef struct {
+    unsigned color, color1, color2, alpha, alpha1, alpha2;
+    unsigned u, v, mag, min, mip, coord;
+} RS8Stage;
+
+typedef struct {
+    unsigned cull, shade, z, write_z, compare_z, bias;
+    unsigned test, compare, reference, blend, source, destination;
+    unsigned fog, fog_color, specular, factor, dither;
+    RS8Stage stage;
+} RS8Style;
+
+typedef struct {
+    unsigned version, size, op, cards;
+    unsigned width, height;
+    unsigned clear, background, clear_z, left, top, right, bottom;
+    unsigned vertices, bytes, stride, fvf, indices, index_stride, start, count, primitive;
+    RS8Image image;
+    RS8Style style;
+} RS8Packet;
+_Static_assert(sizeof(RS8Packet) == (22 + 22 + 29) * 4, "RS3D fixed packet layout");
+
+static inline unsigned rs8_pixel_bytes(unsigned format)
+{
+    return format < RS8_565 || format > RS8_8888 ? 0 : format >= RS8_X8888 ? 4 : 2;
+}
+
+static inline int rs8_dimension(unsigned n)
+{
+    return n && n <= RS8_TEXTURE_MAX && !(n & (n - 1));
+}
+
+static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned end)
+{
+    unsigned step = rs8_pixel_bytes(s->format), w = s->width, h = s->height;
+    if (!step || !rs8_dimension(w) || !rs8_dimension(h) || !s->levels || s->levels > RS8_LODS)
+        return 0;
+    for (unsigned i = 0; i < s->levels; ++i) {
+        unsigned base = s->offset[i], pitch = s->pitch[i];
+        if (base < first || base > end || (base & (step - 1)) || (pitch & (step - 1)) ||
+            pitch < w * step || pitch > 4096 || pitch * h > end - base) return 0;
+        if (w == 1 && h == 1 && i + 1 < s->levels) return 0;
+        if (w > 1) w >>= 1;
+        if (h > 1) h >>= 1;
+    }
+    return 1;
+}

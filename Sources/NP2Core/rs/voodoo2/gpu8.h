@@ -1,0 +1,52 @@
+// Fixed-size, host-owned input and output buffers. No CPU mapping, guest
+// address, PCI state or OS handle crosses the compute interface.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+#include "stream.h"
+#include <stdint.h>
+#include <stdbool.h>
+
+enum {
+    RS8_GROUP = 128,
+    RS8_PIXELS = 1024 * 768,
+    RS8_SNAPSHOT = 16 * 1024 * 1024,
+    RS8_METRICS = 6
+};
+
+// Coordinates follow the Direct3D convention (pixel centres at integers).
+typedef struct {
+    float x, y, z, rw;
+    uint32_t diffuse, secondary;
+    float u, v;
+} RS8Vertex;
+
+typedef struct {
+    RS8Vertex v[3];
+    unsigned material;
+    float inverse, lod;
+} RS8Face;
+
+typedef struct {
+    RS8Image image;
+    RS8Style style;
+} RS8Material;
+
+typedef struct {
+    unsigned left, top, width, height, cards, faces;
+} RS8Region;
+
+typedef struct {
+    RS8Face *faces;
+    RS8Material *materials;
+    uint8_t *textures;
+    uint32_t *plane;
+} RS8Workspace;
+
+_Static_assert(sizeof(RS8Vertex) == 32 && sizeof(RS8Face) == 108 &&
+               sizeof(RS8Material) == 204 && sizeof(RS8Region) == 24, "Metal draw layout");
+
+// CPU owns these mappings except inside rs8_metal_run. The RGB and
+// auxiliary planes remain untouched if a submission needs CPU replay.
+bool rs8_metal_map(RS8Workspace *);
+bool rs8_metal_run(const RS8Region *, uint32_t counters[RS8_METRICS]);
+void rs8_metal_close(void);

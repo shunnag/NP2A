@@ -74,6 +74,9 @@ retry:
 
 static void v2_finish(void)
 {
+#ifdef RS8_METAL
+    rs8_flush();
+#endif
     if (!v2_submitted) return;
     V2Work *w = v2_work;
     unsigned words = v2_submitted, cards = w->surface.step;

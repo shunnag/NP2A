@@ -1,0 +1,87 @@
+// Host side for large RS3D fixed-function draws. Reuse the PCI device's
+// queue, but allocate independent shared buffers only on first use.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#include "shader8.h"
+
+static const unsigned rs8_sizes[] = {
+    RS8_GROUP * sizeof(RS8Face), RS8_GROUP * sizeof(RS8Material),
+    RS8_SNAPSHOT, RS8_PIXELS * sizeof(uint32_t), RS8_METRICS * sizeof(uint32_t)
+};
+enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
+static id<MTLBuffer> rs8_buffers[RS8Buffers];
+static id<MTLComputePipelineState> rs8_pipeline;
+static bool rs8_tried;
+
+void rs8_metal_close(void)
+{
+    for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);
+    DROP(rs8_pipeline);
+    rs8_tried = false;
+}
+
+static void rs8_prepare(void)
+{
+    rs8_tried = true;
+    if (!prepare()) return;
+    MTLCompileOptions *options = [[MTLCompileOptions alloc] init];
+    // Match the CPU's separate multiply/add rounding for depth and filtering.
+    options.mathMode = MTLMathModeSafe;
+    NSError *error = nil;
+    id<MTLLibrary> lib = [queue.device newLibraryWithSource:rs8_program options:options error:&error];
+    id<MTLFunction> fn = [lib newFunctionWithName:@"rs8Raster"];
+    if (fn) rs8_pipeline = [queue.device newComputePipelineStateWithFunction:fn error:&error];
+    DROP(fn);
+    DROP(lib);
+    DROP(options);
+    if (rs8_pipeline.maxTotalThreadsPerThreadgroup < 256) {
+#ifdef RS8_VERIFY
+        if (error) fprintf(stderr, "RS3D Metal: %s\n", error.localizedDescription.UTF8String);
+#endif
+        DROP(rs8_pipeline);
+        return;
+    }
+    for (unsigned i = 0; i < RS8Buffers; ++i) {
+        rs8_buffers[i] = [queue.device newBufferWithLength:rs8_sizes[i] options:MTLResourceStorageModeShared];
+        if (!rs8_buffers[i]) {
+            rs8_metal_close();
+            rs8_tried = true;
+            return;
+        }
+    }
+}
+
+bool rs8_metal_map(RS8Workspace *map)
+{
+    @autoreleasepool {
+        if (!rs8_tried) rs8_prepare();
+        if (!rs8_pipeline) return false;
+        *map = (RS8Workspace){rs8_buffers[0].contents, rs8_buffers[1].contents,
+                              rs8_buffers[2].contents, rs8_buffers[3].contents};
+        return true;
+    }
+}
+
+bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
+{
+    @autoreleasepool {
+        if (!rs8_pipeline || !r->faces || r->faces > RS8_GROUP || !r->width || !r->height ||
+            r->width > 1024 || r->left > 1024 - r->width ||
+            r->height > 768 || r->top > 768 - r->height || (r->cards != 1 && r->cards != 2))
+            return false;
+        memset(rs8_buffers[4].contents, 0, rs8_sizes[4]);
+        id<MTLCommandBuffer> command = [queue commandBuffer];
+        id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+        if (!encoder) return false;
+        [encoder setComputePipelineState:rs8_pipeline];
+        for (unsigned i = 0; i < RS8Buffers; ++i) [encoder setBuffer:rs8_buffers[i] offset:0 atIndex:i];
+        [encoder setBytes:r length:sizeof *r atIndex:RS8Buffers];
+        [encoder dispatchThreads:MTLSizeMake(r->width, r->height, 1)
+            threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+        [encoder endEncoding];
+        [command commit];
+        [command waitUntilCompleted];
+        if (command.status != MTLCommandBufferStatusCompleted) return false;
+        memcpy(counters, rs8_buffers[4].contents, rs8_sizes[4]);
+        return true;
+    }
+}

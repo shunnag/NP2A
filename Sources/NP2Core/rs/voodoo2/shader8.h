@@ -1,0 +1,201 @@
+// One Metal lane owns both planes of a pixel. It runs all draws in
+// original order, including failed alpha/Z comparisons and 565 rounding.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+#define MSL8(...) @#__VA_ARGS__
+static NSString *const rs8_program = @"#include <metal_stdlib>\n"
+    @"#pragma METAL fp contract(off)\n" MSL8(
+    using namespace metal;
+    struct V { float x, y, z, rw; uint diffuse, secondary; float u, v; };
+    struct Face { V v[3]; uint material; float inverse, lod; };
+    struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
+    struct Stage {
+        uint color, color1, color2, alpha, alpha1, alpha2, u, v, mag, minFilter, mip, coord;
+    };
+    struct Style {
+        uint cull, shade, z, writeZ, compareZ, bias;
+        uint test, cmp, reference, blend, source, destination;
+        uint fog, fogColor, specular, factor, dither;
+        Stage t;
+    };
+    struct Material { Image image; Style s; };
+    struct Region { uint left, top, width, height, cards, faces; };
+    constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
+
+    inline bool compare(uint op, uint a, uint b) {
+        return ((op - 1) & (a < b ? 1u : a == b ? 2u : 4u)) != 0;
+    }
+    inline float4 rgba(uint c) {
+        return float4((c >> 16) & 255, (c >> 8) & 255, c & 255, c >> 24) * (1.0f / 255);
+    }
+    inline float4 expand(uint p, uint f) {
+        if (f == 1) {
+            uint3 c = uint3(p >> 11, (p >> 5) & 63u, p & 31u);
+            return float4(float3((c << uint3(3,2,3)) | (c >> uint3(2,4,2))), 255.0f) * (1.0f / 255);
+        }
+        if (f == 4)
+            return float4(uint4((p >> 8) & 15, (p >> 4) & 15, p & 15, p >> 12) * 17u) * (1.0f / 255);
+        uint3 c = uint3((p >> 10) & 31u, (p >> 5) & 31u, p & 31u);
+        return float4(float3((c << 3) | (c >> 2)), f == 2 || p >= 32768 ? 255.0f : 0.0f) * (1.0f / 255);
+    }
+    inline uint encode(float4 color, uint2 p, uint dither) {
+        uint3 c = uint3(saturate(color.rgb) * 255.0f + 0.5f);
+        if (dither) {
+            uint delta = matrix4[(p.x & 3) + 4 * (p.y & 3)];
+            c = (c * uint3(2,4,2) - c / 16u + c / uint3(128,64,128) + delta) / 16u;
+        } else c >>= uint3(3,2,3);
+        return (c.r << 11) | (c.g << 5) | c.b;
+    }
+    inline uint addressTexel(int p, int n, uint mode) {
+        return uint(mode == 3 ? clamp(p, 0, n - 1) : p & (n - 1));
+    }
+    inline float4 texel(device const uchar *p, uint f) {
+        if (f >= 5) return rgba(*(device const uint *)p | (f == 5 ? 0xff000000u : 0u));
+        return expand(*(device const ushort *)p, f);
+    }
+    inline float4 fetchMip(device const uchar *ram, device const Material &m, float2 uv, uint level, bool linear) {
+        device const Image &im = m.image;
+        int2 dim = max(int2(im.width, im.height) >> level, int2(1));
+        float2 pos = uv * float2(dim) - (linear ? 0.5f : 0.0f);
+        int2 p = int2(floor(pos));
+        uint bytes = im.format >= 5 ? 4 : 2;
+        uint x = addressTexel(p.x, dim.x, m.s.t.u) * bytes;
+        uint y = addressTexel(p.y, dim.y, m.s.t.v) * im.pitch[level];
+        device const uchar *base = ram + im.offset[level];
+        float4 a = texel(base + y + x, im.format);
+        if (!linear) return a;
+        uint right = addressTexel(p.x + 1, dim.x, m.s.t.u) * bytes;
+        uint below = addressTexel(p.y + 1, dim.y, m.s.t.v) * im.pitch[level];
+        float2 t = pos - float2(p);
+        a += (texel(base + y + right, im.format) - a) * t.x;
+        float4 b = texel(base + below + x, im.format);
+        b += (texel(base + below + right, im.format) - b) * t.x;
+        return a + (b - a) * t.y;
+    }
+    inline float4 filtered(device const uchar *ram, device const Material &m, float2 uv, float lod) {
+        device const Stage &t = m.s.t;
+        bool linear = (lod > 0 ? t.minFilter : t.mag) == 2;
+        uint last = m.image.levels - 1;
+        if (!(lod > 0) || !last || t.mip <= 1) return fetchMip(ram, m, uv, 0, linear);
+        if (lod >= float(last)) return fetchMip(ram, m, uv, last, linear);
+        if (t.mip == 2) return fetchMip(ram, m, uv, uint(lod + 0.5f), linear);
+        uint i = uint(lod);
+        float4 a = fetchMip(ram, m, uv, i, linear);
+        return a + (fetchMip(ram, m, uv, i + 1, linear) - a) * (lod - float(i));
+    }
+
+    inline float4 arg(uint k, float4 a, float4 b, float4 f) {
+        float4 s = (k & 15) == 2 ? b : (k & 15) == 3 ? f : a;
+        if (k & 32) s = s.wwww;
+        return k & 16 ? 1.0f - s : s;
+    }
+    inline float4 operation(uint op, float4 a, float4 b) {
+        switch (op) {
+        case 3: return b;
+        case 4: return a * b;
+        case 5: return 2.0f * a * b;
+        case 6: return 4.0f * a * b;
+        case 7: return a + b;
+        case 8: return a + b - 0.5f;
+        default: return a;
+        }
+    }
+    inline float4 combine(device const Style &s, float4 a, float4 b) {
+        device const Stage &t = s.t;
+        float4 f = rgba(s.factor);
+        float4 c = operation(t.color, arg(t.color1, a, b, f), arg(t.color2, a, b, f));
+        c.w = t.alpha <= 1 ? a.w : operation(t.alpha, arg(t.alpha1, a, b, f), arg(t.alpha2, a, b, f)).w;
+        return saturate(c);
+    }
+    inline float4 weight(uint op, float4 a, float4 b) {
+        switch (op) {
+        case 1: return 0.0f;
+        case 3: return a;
+        case 4: return 1.0f - a;
+        case 5: return a.wwww;
+        case 6: return 1.0f - a.wwww;
+        case 9: return b;
+        case 10: return 1.0f - b;
+        default: return 1.0f;
+        }
+    }
+    inline int2 grid(device const V &v) {
+        return int2(float2(v.x, v.y) * 16.0f);
+    }
+    inline int side(int2 a, int2 b, int2 p) {
+        int2 d = b - a;
+        int2 r = p - a;
+        int e = d.x * r.y - d.y * r.x;
+        return e == 0 && (d.y > 0 || (d.y == 0 && d.x <= 0)) ? -1 : e;
+    }
+    inline void count(device atomic_uint *dst, uint n) {
+        uint group = simd_sum(n);
+        if (simd_is_first() && group) atomic_fetch_add_explicit(dst, group, memory_order_relaxed);
+    }
+    kernel void rs8Raster(device const Face *faces [[buffer(0)]],
+                          device const Material *materials [[buffer(1)]],
+                          device const uchar *ram [[buffer(2)]],
+                          device uint *plane [[buffer(3)]],
+                          device atomic_uint *stats [[buffer(4)]],
+                          constant Region &r [[buffer(5)]],
+                          uint2 id [[thread_position_in_grid]]) {
+        uint2 xy = id + uint2(r.left, r.top);
+        int2 p = int2(xy) * 16;
+        uint offset = id.y * r.width + id.x;
+        uint value = plane[offset], rgb = value & 65535, depth = value >> 16;
+        uint pixels = 0, rejected = 0, alpha = 0;
+        for (uint i = 0; i < r.faces; ++i) {
+            device const Face &f = faces[i];
+            device const V *v = f.v;
+            int2 a = grid(v[0]), b = grid(v[1]), c = grid(v[2]);
+            int3 e = int3(side(b, c, p), side(c, a, p), side(a, b, p));
+            if (any(e < 0)) continue;
+            float3 w = float3(e) * f.inverse;
+            device const Material &m = materials[f.material];
+            device const Style &s = m.s;
+            uint z = 0;
+            if (s.z) {
+                float dz = float(as_type<int>(s.bias)) * (1.0f / 65535);
+                z = uint(saturate(w.x * v[0].z + w.y * v[1].z + w.z * v[2].z - dz) * 65535.0f + 0.5f);
+                if (!compare(s.compareZ, z, depth)) {
+                    ++rejected;
+                    continue;
+                }
+            }
+            uint j = s.shade == 1 ? 0 : 1, k = j * 2;
+            float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
+            if (m.image.levels && s.t.color != 1) {
+                float2 uv = w.x * float2(v[0].u, v[0].v) + w.y * float2(v[1].u, v[1].v) +
+                            w.z * float2(v[2].u, v[2].v);
+                src = combine(s, src, filtered(ram, m, uv, f.lod));
+            }
+            if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {
+                ++alpha;
+                continue;
+            }
+            if (s.z && s.writeZ) depth = z;
+            if (s.specular || s.fog) {
+                float4 t = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
+                if (s.specular) src.rgb = saturate(src.rgb + t.rgb);
+                if (s.fog) {
+                    float3 fog = rgba(s.fogColor).rgb;
+                    src.rgb = fog + (src.rgb - fog) * t.w;
+                }
+            }
+            if (s.blend) {
+                float4 dst = expand(rgb, 1);
+                src = src * weight(s.source, src, dst) + dst * weight(s.destination, src, dst);
+            }
+            rgb = encode(src, xy, s.dither);
+            ++pixels;
+        }
+        plane[offset] = (depth << 16) | rgb;
+        uint board = xy.y & (r.cards - 1);
+        for (uint i = 0; i < r.cards; ++i) {
+            count(stats + i, board == i ? pixels : 0);
+            count(stats + i + 2, board == i ? rejected : 0);
+            count(stats + i + 4, board == i ? alpha : 0);
+        }
+    }
+);
+#undef MSL8
