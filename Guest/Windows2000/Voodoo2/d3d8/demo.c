@@ -13,6 +13,9 @@ typedef struct {
     DWORD color;
     float u, v;
 } TL;
+typedef struct {
+    float x, y, z, nx, ny, nz, u, v;
+} Model;
 enum { IMAGES = 6 };
 static const D3DFORMAT formats[] = {
     D3DFMT_R5G6B5, D3DFMT_X1R5G5B5, D3DFMT_A1R5G5B5,
@@ -21,7 +24,7 @@ static const D3DFORMAT formats[] = {
 static const WORD indices[] = {0, 1, 2, 2, 1, 3};
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
-static BOOL small;
+static BOOL small, transform;
 static HWND window;
 static IDirect3DDevice8 *dev;
 static IDirect3DTexture8 *images[IMAGES];
@@ -70,6 +73,7 @@ static unsigned top(unsigned n) { return height / 2 - 88 + n / 3 * 112; }
 static BOOL tile(unsigned n, unsigned level, BOOL behind)
 {
     TL v[4];
+    Model model[4];
     for (unsigned j = 0; j < 4; j++) {
         TL *p = v + j;
         p->x = (int)(left(n) + (j & 1) * 64) - .5f;
@@ -80,10 +84,13 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         float scale = level == 0 ? .5f : level == 1 ? 1.f : 2.f;
         p->u = (j & 1) ? scale : 0;
         p->v = (j & 2) ? scale : 0;
+        if (transform) model[j] = (Model){p->x, p->y, p->z, 0, 0, -1, p->u, p->v};
     }
     TRY("SetTexture", IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8 *)images[(n + behind) % IMAGES]));
     TRY("Indexed draw", IDirect3DDevice8_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST, 0, 4, 2,
-                                                               indices, D3DFMT_INDEX16, v, sizeof(TL)));
+                                                               indices, D3DFMT_INDEX16,
+                                                               transform ? (const void *)model : (const void *)v,
+                                                               transform ? sizeof(Model) : sizeof(TL)));
     return TRUE;
 }
 
@@ -93,6 +100,7 @@ static BOOL pixels(unsigned level)
     TRY("Lock back buffer", IDirect3DSurface8_LockRect(back, &rect, NULL, D3DLOCK_READONLY));
     for (unsigned n = 0; n < IMAGES; n++) {
         expected = colors[(n + level) % IMAGES];
+        if (transform && level == 2) expected &= 0xffe0; // Dim the blue lamp.
         for (unsigned y = 0; y < 64; ++y) {
             const BYTE *row = (BYTE *)rect.pBits + (top(n) + y) * rect.Pitch;
             for (unsigned x = left(n); x < left(n) + 64; ++x) {
@@ -115,6 +123,27 @@ static BOOL pixels(unsigned level)
     return TRUE;
 }
 
+static BOOL lighting(unsigned level)
+{
+    static D3DLIGHT8 light;
+    static D3DMATERIAL8 material;
+    static D3DMATRIX world;
+    world._11 = 2.f / (float)width;
+    world._22 = -2.f / (float)height;
+    world._33 = world._44 = world._42 = 1;
+    world._41 = -1;
+    light.Type = D3DLIGHT_DIRECTIONAL;
+    light.Diffuse.r = light.Diffuse.g = light.Diffuse.a = 1;
+    light.Diffuse.b = level == 2 ? 0.f : 1.f;
+    light.Direction.z = 1;
+    material.Diffuse.r = material.Diffuse.g = material.Diffuse.b = material.Diffuse.a = 1;
+    TRY("World matrix", IDirect3DDevice8_SetTransform(dev, D3DTS_WORLD, &world));
+    TRY("Material", IDirect3DDevice8_SetMaterial(dev, &material));
+    TRY("Directional light", IDirect3DDevice8_SetLight(dev, 3, &light));
+    TRY("Light enable", IDirect3DDevice8_LightEnable(dev, 3, TRUE));
+    return TRUE;
+}
+
 static BOOL mode(IDirect3D8 *api)
 {
     pp.BackBufferWidth = width;
@@ -127,15 +156,17 @@ static BOOL mode(IDirect3D8 *api)
     pp.EnableAutoDepthStencil = TRUE;
     pp.AutoDepthStencilFormat = D3DFMT_D16;
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
-    TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window, D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-                                               &pp, &dev));
+    TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
+        transform ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
     if (!textures()) return FALSE;
-    TRY("FVF", IDirect3DDevice8_SetVertexShader(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1));
-    TRY("Lighting", IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, FALSE));
+    TRY("FVF", IDirect3DDevice8_SetVertexShader(dev, D3DFVF_TEX1 |
+        (transform ? D3DFVF_XYZ | D3DFVF_NORMAL : D3DFVF_XYZRHW | D3DFVF_DIFFUSE)));
+    TRY("Lighting", IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, transform));
     TRY("Cull", IDirect3DDevice8_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE));
     TRY("Z test", IDirect3DDevice8_SetRenderState(dev, D3DRS_ZENABLE, TRUE));
     TRY("Mip selection", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MIPFILTER, D3DTEXF_POINT));
     for (unsigned level = 0; level < 3; level++) {
+        if (transform && !lighting(level)) return FALSE;
         TRY("Clear", IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff182034, 1, 0));
         TRY("BeginScene", IDirect3DDevice8_BeginScene(dev));
         BOOL ok = TRUE;
@@ -199,14 +230,17 @@ void start(void)
     hr = E_FAIL;
     const char *args = GetCommandLineA();
     unsigned lenArgs = (unsigned)lstrlenA(args);
-    small = lenArgs >= 5 && !lstrcmpiA(args + lenArgs - 5, " /800");
+    BOOL tl800 = lenArgs >= 7 && !lstrcmpiA(args + lenArgs - 7, " /tl800");
+    transform = tl800 || (lenArgs >= 4 && !lstrcmpiA(args + lenArgs - 4, " /tl"));
+    small = tl800 || (lenArgs >= 5 && !lstrcmpiA(args + lenArgs - 5, " /800"));
     BOOL ok = api && test(api);
     if (api) IDirect3D8_Release(api);
     if (window) DestroyWindow(window);
     if (mod) FreeLibrary(mod);
     if (ok) wsprintfA(info, "Direct3D 8 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
-                      "6 formats, 3 mip levels, D16", tests, samples, small ? "" : ", 1024 x 768");
+                      "6 formats, 3 mip levels, D16%s", tests, samples, small ? "" : ", 1024 x 768",
+                      transform ? ", hardware T&L" : "");
     else wsprintfA(info, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
                    "Expected %04x, got %04x", operation, hr, width, height, bits, tests, samples, expected, actual);
     MessageBoxA(NULL, info, "NP2A-RS Direct3D 8", MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONERROR));

@@ -6,7 +6,11 @@
 #include <newdev.h>
 #include <setupapi.h>
 
-#ifdef RS_XPDM_DX8
+#ifdef RS_XPDM_TL
+static const WCHAR title[] = L"NP2A-RS  •  Direct3D 8 TL";
+static const char adapter[] = "NP2A-RS NPDISP + Direct3D 8 TL";
+#define DEMO L"2 枚では A:\\RSDX8.EXE /tl、1 枚では A:\\RSDX8.EXE /tl800 で動作を確認できます。"
+#elif defined(RS_XPDM_DX8)
 static const WCHAR title[] = L"NP2A-RS  •  Direct3D 8";
 static const char adapter[] = "NP2A-RS NPDISP + Direct3D 8";
 #define DEMO L"2 枚では A:\\RSDX8.EXE、1 枚では A:\\RSDX8.EXE /800 で動作を確認できます。"

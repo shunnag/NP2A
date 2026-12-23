@@ -47,7 +47,7 @@ def inputs(path, out):
 
 
 def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False,
-                 modulate=False, interactive=False, direct3d8=False):
+                 modulate=False, interactive=False, direct3d8=False, hardware_tl=False):
     if interactive and (not guest or retire):
         raise ValueError("Only clean guest drivers may be exported")
     tools = llvm / "bin"
@@ -62,6 +62,10 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
            "-iquote", ROOT / "Sources/NP2Core/rs", "-I", headers, "-isystem", sdk / "include/ddk",
            "-D_X86_=1", "-DNTDDI_WINVISTA=NTDDI_VISTA"]
     profile = ["-DRS_XPDM_DX8=1"] if direct3d8 else []
+    if hardware_tl:
+        if not direct3d8:
+            raise ValueError("RS transform and lighting requires the DX8 profile")
+        profile.append("-DRS_XPDM_TL=1")
     ddk += profile
     if guest:
         ddk += ["-DRS_XPDM_GUEST=1"]
@@ -130,7 +134,9 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
             raise SystemExit(f"Review the adapter name in {source.name}")
         if direct3d8:
             new = new.replace("Direct3D 7", "Direct3D 8")
-        revision = "0.5.0.0" if direct3d8 else "0.4.0.0"
+        if hardware_tl:
+            new = new.replace("Direct3D 8", "Direct3D 8 TL")
+        revision = "0.5.1.0" if hardware_tl else "0.5.0.0" if direct3d8 else "0.4.0.0"
         text, changes = re.subn(r"^DriverVer=.+$", f"DriverVer=12/23/2026,{revision}",
                                 text.replace(old, new), flags=re.M)
         if changes != 1:
