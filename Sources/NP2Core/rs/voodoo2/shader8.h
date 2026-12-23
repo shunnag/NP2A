@@ -176,11 +176,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint offset = id.y * r.width + id.x;
         uint value = plane[offset], rgb = value & 65535, depth = value >> 16;
         uint pixels = 0, rejected = 0, alpha = 0;
-        // The list for a 16 x 16 tile preserves draw order. The flat
+        // The list for an 8x8 or 16x16 tile preserves draw order. The flat
         // path avoids a second indirection on full-screen layers.
         uint first = 0, end = r.faces;
         if (r.tiled) {
-            uint tile = (xy.y >> 4) * 64 + (xy.x >> 4);
+            uint tile = (xy.y >> r.tiled) * (1024u >> r.tiled) + (xy.x >> r.tiled);
             first = bins[tile];
             end = bins[tile + 1];
         }

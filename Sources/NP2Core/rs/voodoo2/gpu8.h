@@ -10,7 +10,7 @@ enum {
     RS8_GROUP = 32768,
     RS8_MATERIALS = 1024,
     RS8_COLUMNS = 1024 / 16, RS8_TILES = RS8_COLUMNS * (768 / 16),
-    RS8_REFS = 1 << 20, RS8_BINS = RS8_TILES + 1 + RS8_REFS,
+    RS8_REFS = 1 << 20, RS8_BINS = 4 * RS8_TILES + 1 + RS8_REFS,
     RS8_PIXELS = 1024 * 768,
     RS8_SNAPSHOT = 16 * 1024 * 1024,
     RS8_METRICS = 6
@@ -37,6 +37,7 @@ typedef struct {
 } RS8Material;
 
 typedef struct {
+    // tiled is zero for a flat list or log2(tile width) for a grid.
     unsigned left, top, width, height, cards, faces, tiled, dxt;
 } RS8Region;
 

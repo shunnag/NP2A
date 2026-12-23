@@ -13,11 +13,12 @@
 
 static bool v2_unavailable;
 static bool fail, failed;
-static unsigned submissions, tiled;
+static unsigned submissions, tiled, last_shift;
 static bool checked(const RS8Region *r, uint32_t *stats)
 {
     ++submissions;
     tiled += !!r->tiled;
+    last_shift = r->tiled;
     assert(rs8_metal_run(r, stats));
     if (fail) {
         failed = true;
@@ -200,25 +201,75 @@ static void reject_large(RS8Target *test, RS8Packet *q, RS8Vertex *v)
     q->count = saved;
 }
 
+// The CPU scan converter applies its half-pixel bias before computing
+// spans. Prove both list sizes retain every such sample, including at
+// a clipped edge, either diagonal and a non-tile-aligned origin.
+static void subpixel_tiles(void)
+{
+    RS8Packet q = {.width = 48, .height = 48};
+    unsigned empty = 0, covered = 0;
+    for (unsigned i = 0; i < 16384; ++i) {
+        int x = (int)((i % 7) * 8) * 16, y = (int)(((i / 7) % 7) * 8) * 16;
+        int n = i % 3 ? 17 : 49;
+        V2Point p[3];
+        for (unsigned j = 0; j < 3; ++j) {
+            p[j].x = x - n / 2 + (int)((random_word() >> 8) % (unsigned)n);
+            p[j].y = y - n / 2 + (int)((random_word() >> 8) % (unsigned)n);
+        }
+        int64_t area = v2_side(p[0], p[1], p[2]);
+        if (!area) continue;
+        if (area < 0) { V2Point a = p[0]; p[0] = p[1]; p[1] = a; }
+        RS8Vertex v[3] = {0};
+        for (unsigned j = 0; j < 3; ++j) {
+            v[j].x = p[j].x * .0625f;
+            v[j].y = p[j].y * .0625f;
+            p[j].x += 8;
+            p[j].y += 8;
+        }
+        unsigned refs = 0;
+        int l = 48, t = 48, r = 0, b = 0;
+        RS8Bounds bounds;
+        bool ok = rs8_bounds(&q, v, &bounds, &refs, &l, &t, &r, &b);
+        if (ok && !refs) ++empty;
+        for (unsigned row = 0; row < q.height; ++row) {
+            unsigned start = 0, end = q.width;
+            if (!v2_span(p, (int)row * 16 + 8, &start, &end)) continue;
+            ++covered;
+            assert(ok && refs && start >= (unsigned)l && end <= (unsigned)r &&
+                   row >= (unsigned)t && row < (unsigned)b);
+            RS8Tiles a = bounds.tiles;
+            for (unsigned step = 8; step <= 16; step *= 2) {
+                assert(a.left * step <= start && end <= a.right * step &&
+                       a.top * step <= row && row < a.bottom * step);
+                a = rs8_coarse(a);
+            }
+        }
+    }
+    assert(empty > 1000 && covered > 1000);
+}
+
 // Exercise the last legal bin entry without submitting half a billion
 // shaded fragments. The bottom third of the screen has empty lists.
-static void full_bins(uint32_t *bins)
+static void full_bins(uint32_t *bins, bool fine)
 {
-    enum { rows = 32, tiles = RS8_COLUMNS * rows, faces = RS8_REFS / tiles };
+    enum { rows = 32 };
+    unsigned count = fine ? 4 * RS8_TILES : RS8_TILES;
+    unsigned tiles = RS8_COLUMNS * rows * (fine ? 4 : 1), faces = RS8_REFS / tiles;
     assert(!rs8_pending() && faces * tiles == RS8_REFS);
-    for (unsigned i = 0; i < faces; ++i) rs8_tiles[i] = (RS8Tiles){0, 0, RS8_COLUMNS, rows};
-    rs8_bin(bins, faces);
-    assert(bins[0] == RS8_TILES + 1);
+    for (unsigned i = 0; i < faces; ++i) rs8_tiles[i] = (RS8Tiles){0, 0, 2 * RS8_COLUMNS, 2 * rows};
+    rs8_bin(bins, faces, fine);
+    assert(bins[0] == count + 1);
     for (unsigned i = 0; i < tiles; ++i) {
         assert(bins[i + 1] - bins[i] == faces);
         for (unsigned j = 0; j < faces; ++j) assert(bins[bins[i] + j] == j);
     }
-    for (unsigned i = tiles; i <= RS8_TILES; ++i) assert(bins[i] == RS8_BINS);
+    for (unsigned i = tiles; i <= count; ++i) assert(bins[i] == count + 1 + RS8_REFS);
 }
 
 // Interleaved subpixel rectangles and changing textures. Overlap each
 // layer to make reordering, losing a tile edge or an extra draw visible.
-static void geometry(unsigned cards, unsigned extra, bool replay, bool blocks)
+enum { MIXED, SUBPIXEL, FINE, DENSE, LARGE };
+static void geometry_test(unsigned cards, unsigned extra, bool replay, bool blocks, unsigned mode)
 {
     bool dual = extra > 0, triple = extra == 2;
     enum { layers = 32, per_layer = 1024 };
@@ -260,7 +311,17 @@ static void geometry(unsigned cards, unsigned extra, bool replay, bool blocks)
             float x = (int)(random_word() % (w * 16)) * .0625f - 2.f;
             float y = (int)(random_word() % (h * 16)) * .0625f - 1.f;
             RS8Vertex *a = v + i * 6;
-            quad(a, x, y, 6.0625f + i % 17, 5.3125f + i % 19, .125f);
+            if (mode == MIXED) quad(a, x, y, 6.0625f + i % 17, 5.3125f + i % 19, .125f);
+            else {
+                // An unaligned region on both axes. Alternate shared
+                // edges, subpixel faces and exact integer samples.
+                x = 156.1875f + (float)((random_word() >> 8) % 4096) * .0625f;
+                y = 125.0625f + (float)((random_word() >> 8) % 3072) * .0625f;
+                float step = mode == SUBPIXEL ? .0625f : mode == FINE ? .25f : .6875f;
+                float dx = mode == LARGE ? 34.375f : (1 + i % 21) * step;
+                float dy = mode == LARGE ? 32.125f : (1 + i % 25) * step;
+                quad(a, x, y, dx, dy, .125f);
+            }
             for (unsigned k = 0; k < 6; ++k) a[k].rw += (float)(random_word() % 1024) * .001f;
             if (dual && !(i & 63)) {
                 // A distant projected corner; preserve the other two.
@@ -343,9 +404,10 @@ static void geometry(unsigned cards, unsigned extra, bool replay, bool blocks)
     assert(rs8_stats.replayed == totals.replayed + (replay ? layers * per_layer : 0));
     assert(rs8_stats.direct == totals.direct);
     assert(submissions == before + 1 && tiled == bins + 1);
+    assert(last_shift == (mode == LARGE ? 4 : 3));
     same(cpu, gpu, cards, layers);
-    printf("RS3D tiles%s %ux%u cards=%u layers=%u geometry=%u CPU=%.2fms %s=%.2fms VRAM, Z, counters exact\n",
-           blocks ? " DXT" : "", w, h, cards, extra + 1, layers * per_layer, tc / 1.e6, replay ? "replay" : "Metal", tg / 1.e6);
+    printf("RS3D tiles %ux%u%s %ux%u cards=%u layers=%u geometry=%u CPU=%.2fms %s=%.2fms VRAM, Z, counters exact\n",
+           1u << last_shift, 1u << last_shift, blocks ? " DXT" : "", w, h, cards, extra + 1, layers * per_layer, tc / 1.e6, replay ? "replay" : "Metal", tg / 1.e6);
     free(cpu);
     free(gpu);
     free(ram);
@@ -479,6 +541,11 @@ static void alternating(bool tracked)
     free(ram);
 }
 
+static void geometry(unsigned cards, unsigned extra, bool replay, bool blocks)
+{
+    geometry_test(cards, extra, replay, blocks, MIXED);
+}
+
 int main(void)
 {
     RS8Workspace w;
@@ -505,7 +572,16 @@ int main(void)
     geometry(2, 2, false, true);
     geometry(2, 2, true, true);
     assert(rs8_metal_map(&w));
-    full_bins(w.bins);
+    full_bins(w.bins, false);
+    full_bins(w.bins, true);
+    subpixel_tiles();
+    geometry_test(1, 0, false, false, SUBPIXEL);
+    for (unsigned mode = MIXED; mode < LARGE; ++mode) {
+        state = 13283;
+        geometry_test(2, 0, false, false, mode);
+    }
+    geometry_test(2, 0, true, false, SUBPIXEL);
+    geometry_test(2, 0, false, false, LARGE);
     mip_lookup();
     alternating(false);
     alternating(true);

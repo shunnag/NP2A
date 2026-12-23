@@ -89,8 +89,22 @@ static void rs8_flush(void)
     // tests. Flat layers keep their direct shader walk.
     const RS8Region *r = &a->region;
     unsigned tiles = ((r->width + 15) / 16) * ((r->height + 15) / 16);
-    a->region.tiled = r->faces > 128 || a->refs * 3 < tiles * r->faces;
-    if (r->tiled) rs8_bin(a->map.bins, r->faces);
+    if (r->faces > 128 || a->refs * 3 < tiles * r->faces) {
+        // Each 16x16 reference expands to at most four 8x8 references.
+        // Bound capacity before binning and keep the coarser lists for
+        // large faces or small batches that cannot amortise a bigger index.
+        bool fine = r->faces >= 512 && a->refs <= RS8_REFS / 4 && a->refs <= r->faces * 8;
+        unsigned shift = fine ? 3 : 4;
+        unsigned mask = (1u << shift) - 1;
+        // One threadgroup reads one list. Extend only towards the
+        // origin and copy unmodified pixels back with the same planes.
+        a->region.width += r->left & mask;
+        a->region.height += r->top & mask;
+        a->region.left &= ~mask;
+        a->region.top &= ~mask;
+        a->region.tiled = shift;
+        rs8_bin(a->map.bins, r->faces, fine);
+    }
     rs8_plane(a, false);
     if (rs8_metal_run(&a->region, stats)) {
         rs8_plane(a, true);

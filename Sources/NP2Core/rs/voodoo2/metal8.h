@@ -67,7 +67,8 @@ bool rs8_metal_map(RS8Workspace *map)
 bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
 {
     @autoreleasepool {
-        if (!rs8_pipeline || !r->faces || r->faces > RS8_GROUP || !r->width || !r->height ||
+        if ((r->tiled && r->tiled != 3 && r->tiled != 4) || !rs8_pipeline ||
+            !r->faces || r->faces > RS8_GROUP || !r->width || !r->height ||
             r->width > 1024 || r->left > 1024 - r->width ||
             r->height > 768 || r->top > 768 - r->height || (r->cards != 1 && r->cards != 2))
             return false;
@@ -85,8 +86,9 @@ bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
         [encoder setComputePipelineState:r->dxt ? rs8_dxt_pipeline : rs8_pipeline];
         for (unsigned i = 0; i < RS8Buffers; ++i) [encoder setBuffer:rs8_buffers[i] offset:0 atIndex:i];
         [encoder setBytes:r length:sizeof *r atIndex:RS8Buffers];
+        unsigned edge = r->tiled == 3 ? 8 : 16;
         [encoder dispatchThreads:MTLSizeMake(r->width, r->height, 1)
-            threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+            threadsPerThreadgroup:MTLSizeMake(edge, edge, 1)];
         [encoder endEncoding];
         [command commit];
         [command waitUntilCompleted];
