@@ -28,7 +28,7 @@ PARTS = {
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd",
             "idle.c packed.c media-vectors.inc shuffle-vectors.inc packed-immediate.inc packed-transfer.inc"),
 }
-FIXES = ("pci", "frames", "cirrus", "sse")
+FIXES = ("pci", "frames", "cirrus", "sse", "clock")
 CHOICES = (*PARTS, *FIXES, "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}
 TARGETS["modules"] = set(PARTS)
@@ -39,6 +39,8 @@ INDEPENDENT = (("e512bade56527b398fc398c0cce32033b997e1b9", "0121"),
                ("b92cd27aa819e87e5e5f4a40d5ece6a83bbf13b1", "0123"),
                ("882a2f4a4a3dc073c0a3355e94911b6aec803a55", "0127"))
 FRAMES = "f3a55d6e8e5f935c9fc7d6bcdcb280560ff9d1af"
+PIT = "Patches/NP2kai/0132-ia32-pit-tsc.patch"
+CLOCK = {PIT, "Scripts/test-core-clocks", "Tests/CoreBench/pit-interval.S"}
 SSE = {"Patches/NP2kai/0129-ia32-sse-alias.patch", "Patches/NP2kai/0130-ia32-movss.patch",
        "Patches/NP2kai/0131-ia32-packed-shift.patch", "Tests/CoreBench/packed-shift.c",
        "Sources/NP2Core/patched/i386c/ia32/instructions/mmx/mmx.c",
@@ -192,7 +194,7 @@ def export(parts, work):
         # The PCI lab deliberately needs the standalone BIOS change.
         paths = {p for p in paths if not p.startswith(("Tests/RS/Voodoo2/", "Tests/RS/RS2D/",
                                                         "Tests/CoreBench/Scanout/"))}
-        paths.difference_update(CIRRUS | SSE)
+        paths.difference_update(CIRRUS | SSE | CLOCK)
         if "sse" not in parts:
             paths.remove("Tests/RS/sse-alias.inc")
             paths.remove("Tests/RS/sse-shifts.inc")
@@ -301,6 +303,25 @@ def export(parts, work):
             rows[last + 1:last + 1] = entries
         stage(catalog, b"".join(rows))
 
+    # Both CPUs use the dispatch loop. Replay just its clock change on
+    # stable, or undo it without removing the RS hooks in the same file.
+    if "full" not in parts:
+        if "clock" in parts:
+            take(CLOCK)
+        if has_core != ("clock" in parts):
+            args = ("--reverse",) if has_core else ()
+            git("apply", "--cached", "--whitespace=nowarn", *args,
+                "--directory=Sources/NP2Core/patched", "-", data=read(PIT))
+            entries = [r for r in read(catalog).splitlines(keepends=True) if r.startswith(b"| [0132](")]
+            require(len(entries) == 1, "Check the PIT timestamp patch")
+            rows = git("show", ":" + catalog).splitlines(keepends=True)
+            if has_core:
+                rows.remove(entries[0])
+            else:
+                last = max(i for i, r in enumerate(rows) if r.startswith(b"| [0"))
+                rows.insert(last + 1, entries[0])
+            stage(catalog, b"".join(rows))
+
     if "full" not in parts and "cirrus" in parts:
         take(CIRRUS)
 
@@ -337,7 +358,7 @@ def export(parts, work):
     git("read-tree", BASE)
     git("apply", "--cached", "--whitespace=nowarn", "-", data=patch)
     require(git("write-tree").strip() == target, "Patch replay changed the target tree")
-    if parts & {"pci", "sse", "core", "settings", "full"}:
+    if parts & {"pci", "sse", "clock", "core", "settings", "full"}:
         prefix = "Sources/NP2Core/patched/"
         installed = git("ls-files", "-z", "--", prefix).split(b"\0")[:-1]
         expected = {b'    "' + p[len(prefix):] + b'",\n' for p in installed}
@@ -373,6 +394,7 @@ def bundle(folder):
         "早送り後の静止画面の更新   frames.patch\n"
         "Cirrusカーソルの再描画     cirrus.patch\n"
         "SSEの転送とMMX・SSE2のシフト   sse.patch\n"
+        "PIT書き込み後のRDTSC逆行   clock.patch\n"
         "CPUを選択できるパッケージ  core.patch\n"
         "CPUとMac版の設定画面      settings.patch\n"
         "実験版のツリー全体        full.patch\n\n"

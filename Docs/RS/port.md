@@ -15,6 +15,7 @@
 | 早送りの最後の画面を確実に表示する | `frames.patch` | PC-9801・PC-9821共通の描画処理と回帰試験。RS、PCIの変更は含みません。 |
 | Cirrusのカーソル移動時の負荷を下げる | `cirrus.patch` | 共通の画面変換と実デバイスの回帰試験。CPU、PCI、ドライバはそのままです。 |
 | SSEの転送とMMX・SSE2のシフトを直す | `sse.patch` | 共通のIA-32命令と単体試験。RSやWindowsのディスクは不要です。 |
+| PITの期限を早めたときの時刻の逆行を直す | `clock.patch` | 従来のIA-32のRDTSCとPC-9821用の起動セクタ試験。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
 | 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
 | 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
@@ -60,6 +61,7 @@ Scripts/export-rs --component pci --output /tmp/np2a-pci.patch
 Scripts/test-rs-export --build frames
 Scripts/export-rs --component frames --output /tmp/np2a-frames.patch
 Scripts/test-rs-export --build sse
+Scripts/test-rs-export --build clock
 Scripts/export-rs --component sse --output /tmp/np2a-sse.patch
 Scripts/test-rs-export --build cirrus
 Scripts/export-rs --component cirrus --output /tmp/np2a-cirrus.patch
@@ -67,7 +69,11 @@ Scripts/export-rs --component cirrus --output /tmp/np2a-cirrus.patch
 
 `sse` は [0129](../../Patches/NP2kai/0129-ia32-sse-alias.patch) の `UNPCKLPS` と `SHUFPD`、[0130](../../Patches/NP2kai/0130-ia32-movss.patch) の `MOVSS`、[0131](../../Patches/NP2kai/0131-ia32-packed-shift.patch) のMMX・SSE2シフトを修正します。本流への適用後は `Scripts/test-core-sse`、RSと組み合わせた場合は `Scripts/test-rs-cpu --case MEDIA --case MEDIAPAGES --case SHIFTS` と同じコマンドの `--reference` 付きでも試せます。NP21/W向けの[並べ替えと転送](../../Patches/NP21W/README.md#同一レジスタの並べ替え)と[シフト](../../Patches/NP21W/README.md#パック整数のシフト)も同じ入力を使います。
 
-`core` と `settings` は `pci`、`frames`、`cirrus`、`sse` を省きます。Voodoo2をWindowsで評価するときは機器の重複検出を防ぐために `--component settings --component pci` を指定します。一緒に使う場合は `--component pci --component frames --component cirrus --component settings` のようにまとめます。NP21/Wのソースに適用する場合は、[専用の差分と試験](../../Patches/NP21W/README.md)を使ってください。
+`clock` は [0132](../../Patches/NP2kai/0132-ia32-pit-tsc.patch) と[起動セクタ試験](../../Tests/CoreBench/pit-interval.S)を移します。従来のIA-32でPITを書き換えた直後の `RDTSC` が、次の割り込み期限までの短縮分を二重に数えていました。2.4576 MHz、8倍のビルド16で時刻が164,265カウント逆行し、`CONSTTSC` を変えても再現しました。修正後は実行区間の終了時と同じ計算で仮加算分を精算します。周波数・経過時間の倍率は変えていません。RS独自の時刻読み出しは修正前にもこの試験を通ります。
+
+`Scripts/test-core-clocks` はPITチャネル0に16を設定し、書き込み直後と512回のループ後を64組比較します。2種類の基準クロック、8倍と32倍、両方の `CONSTTSC` を試します。単独のパッチから確認するには `Scripts/test-rs-export --build clock` を使います。
+
+`core` と `settings` は `pci`、`frames`、`cirrus`、`sse`、`clock` を省きます。Voodoo2をWindowsで評価するときは機器の重複検出を防ぐために `--component settings --component pci` を指定します。一緒に使う場合は `--component pci --component frames --component cirrus --component settings` のようにまとめます。NP21/Wのソースに適用する場合は、[専用の差分と試験](../../Patches/NP21W/README.md)を使ってください。
 
 `cirrus` ではVRAMが変化していない行に限り、移動前のカーソルがあった画素だけを戻し、現在のカーソルを描きます。[描画結果の照合と計時](experiments/cirrus-cursor.md)はRS側で実行できます。
 
@@ -162,7 +168,7 @@ Scripts/test-rs-export --build core --build settings
 Scripts/test-rs-release --all-cores
 ```
 
-- `--bundle` は新しいディレクトリに16本の差分（研究モジュール8本、PCI・画面更新・Cirrus・SSEの単独修正4本、一式4本）と、説明、SHA-256を保存します。既存の出力を上書きしません。
+- `--bundle` は新しいディレクトリに17本の差分（研究モジュール8本、PCI・画面更新・Cirrus・SSE・時計の単独修正5本、一式4本）と、説明、SHA-256を保存します。既存の出力を上書きしません。
 - [書き出し](../../Scripts/export-rs)には一時インデックスと一時オブジェクト領域を使用します。生成したパッチを基点に再適用し、GitのツリーIDを照合します。`full` は画像や実行権限を含めてRSのコミットと同じツリーであることも確認します。
 - PCIとRSの分離時には、`Package.swift` の `patchedSources` をファイル名の集合として扱います。0123のPCIヘッダーと0124のマウスが隣り合うため、行ごとのマージではコア単独の書き出しで競合しました。現在はこの一覧だけを元のコミットと同じ状態にしてから差分を適用し、対象外の項目を戻します。再適用した一覧を実際のファイルと照合し、単独、併用のどちらでもマウス、割り込み制御、PCIの項目が過不足なく選ばれているか検査します。
 - [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合し、本流のパッチや共通化した演算ヘッダーが変わっていないことも確かめます。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。
