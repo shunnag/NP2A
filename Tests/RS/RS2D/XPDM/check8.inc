@@ -68,6 +68,9 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
     v[3].v1 = NAN;
     memcpy(m->pages[0] + 1, v, sizeof v);
     assert(dual_command(d, &packet) == ND2_INVALID);
+    v[3].v1 = 0x1p28f;
+    memcpy(m->pages[0] + 1, v, sizeof v);
+    assert(dual_command(d, &packet) == ND2_INVALID);
     v[3].v1 = 0;
     memcpy(m->pages[0] + 1, v, sizeof v);
     for (unsigned i = 0; i < cards; ++i) assert(pair[i].triangles == before[i]);
@@ -112,6 +115,30 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
                                 pair[i].frame[v2_index(&view, pair[i].front ^ 1, x, y)], expected[pass]);
                         abort();
                     }
+        }
+    }
+    // Repeating, clamping and bilinear filtering on the wrap seam.
+    // Use values large enough to lose 0.5 texel at the old scale.
+    static const float wide[] = {-300000.25f, -300000.25f, 300000.25f, -0x1p27f};
+    static const unsigned sample[] = {0xf800, 0x07e0, 0xf800, 0x8400};
+    for (unsigned k = 0; k < 4; ++k) {
+        packet = original;
+        s->stage.u = k == 1 || k == 2 ? 3 : 1;
+        if (k == 3) s->stage.mag = s->stage.min = 2;
+        RS8Vertex mapped[4];
+        memcpy(mapped, v, sizeof mapped);
+        for (unsigned i = 0; i < 4; ++i) {
+            mapped[i].u1 = wide[k];
+            mapped[i].v = 0x1p27f;
+        }
+        memcpy(m->pages[0] + 1, mapped, sizeof mapped);
+        assert(dual_command(d, &packet) == ND2_OK);
+        for (unsigned i = 0; i < cards; ++i) {
+            V2Surface view;
+            assert(v2_surface(pair + i, &view));
+            for (unsigned y = i; y < 8; y += cards)
+                for (unsigned x = 0; x < 8; ++x)
+                    assert(pair[i].frame[v2_index(&view, pair[i].front ^ 1, x, y)] == sample[k]);
         }
     }
     // Turn (du=0,dv=-1) into -0.5 in U using M10. Transposing

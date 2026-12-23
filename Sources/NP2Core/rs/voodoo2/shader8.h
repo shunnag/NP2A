@@ -83,6 +83,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
     inline float4 filtered(device const uchar *ram, device const Image &im, device const Stage &state,
                            float2 uv, float lod) {
+        if (abs(uv.x) >= 32768.0f) uv.x = state.u == 3 ? float(uv.x > 0) : uv.x - floor(uv.x);
+        if (abs(uv.y) >= 32768.0f) uv.y = state.v == 3 ? float(uv.y > 0) : uv.y - floor(uv.y);
         bool linear = (lod > 0 ? state.minFilter : state.mag) == 2;
         uint last = im.levels - 1;
         if (!(lod > 0) || !last || state.mip <= 1) return fetchMip(ram, im, state, uv, 0, linear);

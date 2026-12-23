@@ -180,10 +180,13 @@ static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *k
     unsigned cost = (unsigned)(right - left) * (unsigned)(bottom - top);
     if (cost > *budget) return false;
     *budget -= cost;
+    // A nearly singular projection can give one corner a very large UV
+    // even on a small, visible triangle. Keep derivatives bounded here.
+    // The sampler reduces the interpolated result before texel indexing.
     if (q->image.levels) for (unsigned i = 0; i < 3; ++i) {
         if (!isfinite(v[i].u) || !isfinite(v[i].v) || !isfinite(v[i].u1) || !isfinite(v[i].v1) ||
-            fabsf(v[i].u1) > 65536.f || fabsf(v[i].v1) > 65536.f || fabsf(v[i].u) > 65536.f ||
-            fabsf(v[i].v) > 65536.f || !(v[i].rw > 1.e-18f && v[i].rw <= 1.e18f)) return false;
+            fabsf(v[i].u1) > 0x1p27f || fabsf(v[i].v1) > 0x1p27f || fabsf(v[i].u) > 0x1p27f ||
+            fabsf(v[i].v) > 0x1p27f || !(v[i].rw > 1.e-18f && v[i].rw <= 1.e18f)) return false;
     }
     if (area < 0) {
         RS8Vertex swap = v[1];
@@ -455,8 +458,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             if (rs8_bump(r.next.stage.color)) return ND2_UNSUPPORTED;
             if (env) {
                 memcpy(r.bump, state.bump, sizeof r.bump);
-                // A bounded matrix keeps texel addressing in range even
-                // at the largest accepted coordinates and dimension.
+                // Bound the perturbation before the second lookup.
                 if (q.style.stage.color == RS8_BUMP) r.bump[4] = r.bump[5] = 0;
                 for (unsigned i = 0; i < 6; ++i)
                     if (!(fabsf(r.bump[i]) <= 32768.f)) return ND2_INVALID;

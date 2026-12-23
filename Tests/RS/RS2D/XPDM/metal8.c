@@ -252,6 +252,12 @@ static void geometry(unsigned cards, bool dual, bool replay)
             RS8Vertex *a = v + i * 6;
             quad(a, x, y, 6.0625f + i % 17, 5.3125f + i % 19, .125f);
             for (unsigned k = 0; k < 6; ++k) a[k].rw += (float)(random_word() % 1024) * .001f;
+            if (dual && !(i & 63)) {
+                // A distant projected corner; preserve the other two.
+                a[0].u = -300000.25f;
+                a[0].v = 190000.75f;
+                a[5].v1 = 0x1p27f;
+            }
         }
         ram[q.image.offset[0] + 1047] ^= 63;
         if (dual) {
