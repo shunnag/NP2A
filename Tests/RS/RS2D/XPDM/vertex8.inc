@@ -19,6 +19,12 @@ static void vertex_init8(Frame *f)
     identity8(t->view);
     identity8(t->projection);
     identity8(t->texture);
+    identity8(f->second.texture);
+    RS8Stage *next = &f->second.layer.stage;
+    next->color = next->alpha = next->coord = 1;
+    next->color1 = next->alpha1 = 2;
+    next->color2 = next->alpha2 = 1;
+    next->u = next->v = next->mag = next->min = next->mip = 1;
     t->width = f->packet.width;
     t->height = f->packet.height;
     t->far_z = t->fog_end = t->density = 0x3f800000;
@@ -111,11 +117,11 @@ static BOOL vertex_command8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWO
         case 36: {
             unsigned id = which & 0x7fffffffu;
             unsigned *m = id == 1 || id == 256 ? t->world : id == 2 ? t->view :
-                          id == 3 ? t->projection : id == 16 ? t->texture : NULL;
+                          id == 3 ? t->projection : id == 16 ? t->texture : id == 17 ? f->second.texture : NULL;
             if (m) {
                 if (which >> 31) identity8(m);
                 else vertex_copy8(m, p + 4, 64);
-            } else if (!(id >= 17 && id < 24) && !(id >= 4 && id <= 6) &&
+            } else if (!(id >= 18 && id < 24) && !(id >= 4 && id <= 6) &&
                        !(id >= 257 && id <= 511)) return FALSE;
             break;
         }

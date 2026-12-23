@@ -16,6 +16,8 @@ typedef struct {
     RS8Packet packet;
 #ifdef RS_XPDM_TL
     RS8Transform tl;
+    RS8Second second;
+    unsigned tex1;
     RS8Light sources[RS8_LIGHT_HANDLES];
     unsigned enabled[RS8_LIGHTS], vertex_blend, clip_mask;
 #endif
@@ -25,6 +27,8 @@ typedef struct {
 #ifdef RS_XPDM_TL
 _Static_assert(__builtin_offsetof(Frame, tl) == __builtin_offsetof(Frame, packet) + sizeof(RS8Packet),
                "contiguous vertex state");
+_Static_assert(__builtin_offsetof(Frame, second) == __builtin_offsetof(Frame, packet) + sizeof(RS8Model),
+               "contiguous second sampler");
 #endif
 typedef struct {
     const BYTE *v;

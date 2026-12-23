@@ -13,16 +13,16 @@ typedef struct {
 typedef struct {
     const RS8Transform *t;
     const RS8Packet *q;
-    RS8Matrix camera, projection, normal, texture;
+    RS8Matrix camera, projection, normal, texture[2];
     RS8Vec diffuse, ambient, specular, emissive, global;
     RS8Lamp lights[RS8_LIGHTS];
     float power, fog_start, fog_end, density, z0, z1;
-    unsigned tex_offset, tex_size, generate;
-    bool lit;
+    unsigned tex_offset[2], tex_size[2], generate[2], transform[2], layers;
+    bool lit, normal_needed;
 } RS8Context;
 typedef struct {
     RS8Vec p, diffuse, secondary;
-    RS8UV uv;
+    RS8Vec uv;
     unsigned outside;
 } RS8Clip;
 
@@ -66,7 +66,8 @@ static inline RS8Vec rs8_cross(RS8Vec a, RS8Vec b)
     return a.yzxw * b.zxyw - a.zxyw * b.yzxw;
 }
 
-static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q)
+static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
+                       const RS8Second *next)
 {
     c->t = t;
     c->q = q;
@@ -81,35 +82,41 @@ static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q)
     memcpy(&world, t->world, 64);
     memcpy(&view, t->view, 64);
     memcpy(&c->projection, t->projection, 64);
-    memcpy(&c->texture, t->texture, 64);
     for (unsigned i = 0; i < 4; ++i) {
         c->camera.row[i] = rs8_mul(world.row[i], &view);
         if (!rs8_finite(c->camera.row[i]) || !rs8_finite(c->projection.row[i])) return false;
     }
-    c->generate = 0;
-    c->tex_size = 0;
     unsigned sets = (q->fvf >> 8) & 15;
     if (sets > 8 || (q->fvf & 0xf02fu) != 2 || (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
-    unsigned coord = q->style.stage.coord & 65535;
-    if (q->image.levels) {
-        c->generate = q->style.stage.coord >> 16;
-        if (c->generate > 3 || (!c->generate && coord >= sets) ||
-            (t->transform && t->transform != 2) || (c->generate && c->generate != 2 && !(q->fvf & 16)))
-            return false;
-    }
     unsigned stride = 12 + !!(q->fvf & 16) * 12 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4;
+    unsigned offsets[9] = {stride};
     for (unsigned i = 0; i < sets; ++i) {
         unsigned dim = ((q->fvf >> (16 + 2 * i)) + 1) % 4 + 1;
-        if (i == coord && q->image.levels && !c->generate) {
-            c->tex_offset = stride;
-            c->tex_size = 4 * dim;
-        }
         stride += 4 * dim;
+        offsets[i + 1] = stride;
     }
     if (q->stride != stride || stride > 128) return false;
 
     c->lit = t->lighting && (q->fvf & 16);
-    if (c->lit || (c->generate && c->generate != 2)) {
+    c->normal_needed = c->lit;
+    c->layers = next ? 2 : !!q->image.levels;
+    for (unsigned i = 0; i < c->layers; ++i) {
+        unsigned coord = i ? next->layer.stage.coord : q->style.stage.coord;
+        unsigned gen = coord >> 16, matrix = i ? next->transform : t->transform;
+        coord &= 65535;
+        if (gen > 3 || (!gen && coord >= sets) || (matrix && matrix != 2)) return false;
+        if (!gen) {
+            c->tex_offset[i] = offsets[coord];
+            c->tex_size[i] = offsets[coord + 1] - offsets[coord];
+        } else if (gen != 2) {
+            if (!(q->fvf & 16)) return false;
+            c->normal_needed = true;
+        }
+        c->generate[i] = gen;
+        c->transform[i] = matrix;
+        if (matrix) memcpy(&c->texture[i], i ? next->texture : t->texture, 64);
+    }
+    if (c->normal_needed) {
         // Inverse transpose of the world-view linear part. Translating a
         // normal or multiplying directly by a non-uniform scale is wrong.
         const RS8Vec *r = c->camera.row;
@@ -238,7 +245,7 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
     RS8Vec normal = (RS8Vec)0.f;
     const uint8_t *arg = src + 12;
     if (q->fvf & 16) {
-        if (c->lit || (c->generate && c->generate != 2)) {
+        if (c->normal_needed) {
             normal = rs8_mul(rs8_vector(arg, 12, 0), &c->normal);
             if (!rs8_finite(normal)) return false;
             if (t->normalize) normal = rs8_unit(normal);
@@ -266,23 +273,24 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
         }
         o->secondary.w = fminf(1, fmaxf(0, fog));
     }
-    o->uv = (RS8UV)0.f;
-    if (q->image.levels) {
+    o->uv = (RS8Vec)0.f;
+    for (unsigned i = 0; i < c->layers; ++i) {
         RS8Vec uv;
-        if (!c->generate) {
-            uv = rs8_vector(src + c->tex_offset, c->tex_size, 0);
-            if (c->tex_size < 16) uv[c->tex_size / 4] = 1;
+        if (!c->generate[i]) {
+            uv = rs8_vector(src + c->tex_offset[i], c->tex_size[i], 0);
+            if (c->tex_size[i] < 16) uv[c->tex_size[i] / 4] = 1;
         } else {
-            if (c->generate == 1) uv = normal;
-            else if (c->generate == 2) uv = pos;
+            if (c->generate[i] == 1) uv = normal;
+            else if (c->generate[i] == 2) uv = pos;
             else {
                 RS8Vec incident = rs8_unit(pos);
                 uv = incident - (2.f * rs8_dot(incident, normal)) * normal;
             }
             uv.w = 1.f;
         }
-        if (t->transform) uv = rs8_mul(uv, &c->texture);
-        o->uv = uv.xy;
+        if (c->transform[i]) uv = rs8_mul(uv, &c->texture[i]);
+        if (i) o->uv.zw = uv.xy;
+        else o->uv.xy = uv.xy;
     }
     return true;
 }
@@ -346,17 +354,20 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     v->rw = c->q->image.levels ? rw : 1.f;
     v->u = p->uv.x;
     v->v = p->uv.y;
+    v->u1 = p->uv.z;
+    v->v1 = p->uv.w;
     const RS8Clip *attr = c->q->style.shade == 1 ? first : p;
     v->diffuse = rs8_pack(attr->diffuse);
     v->secondary = rs8_pack(attr->secondary);
     return true;
 }
 
-static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t)
+static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t,
+                                     const RS8Second *next)
 {
     RS8Context ctx = {0};
     unsigned size;
-    if (!rs8_camera(&ctx, t, q) || !rs8_input(d, q, q->stride, &size)) return NULL;
+    if (!rs8_camera(&ctx, t, q, next) || !rs8_input(d, q, q->stride, &size)) return NULL;
     uint8_t *ix = size ? malloc(size) : NULL;
     if (size && (!ix || !rs8_read(d, ix, q->indices, size))) {
         free(ix);

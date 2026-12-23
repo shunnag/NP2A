@@ -68,7 +68,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     t->lighting = 1;
     RS8Context c = {0};
     RS8Clip o;
-    assert(rs8_camera(&c, t, q));
+    assert(rs8_camera(&c, t, q, NULL));
     vertices[0][3] = 4;
     assert(rs8_transform(&c, (BYTE *)vertices, &o));
     assert(fabsf(o.diffuse.x - sqrtf(.5f)) < .00001f); // inverse transpose
@@ -90,12 +90,12 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     l->phi = one;
     l->falloff = one;
     vertices[0][0] = vertices[0][1] = 0;
-    assert(rs8_camera(&c, t, q) && rs8_transform(&c, (BYTE *)vertices, &o));
+    assert(rs8_camera(&c, t, q, NULL) && rs8_transform(&c, (BYTE *)vertices, &o));
     assert(o.diffuse.x == .5f && o.uv.x == .5f && o.secondary.w == .5f);
     vertices[0][0] = 1;
     assert(rs8_transform(&c, (BYTE *)vertices, &o) && o.diffuse.x == 0);
     l->kind = 1;
     l->range = 0x40000000;
-    assert(rs8_camera(&c, t, q) && rs8_transform(&c, (BYTE *)vertices, &o));
+    assert(rs8_camera(&c, t, q, NULL) && rs8_transform(&c, (BYTE *)vertices, &o));
     assert(o.diffuse.x > .13f && o.diffuse.x < .15f);
 }

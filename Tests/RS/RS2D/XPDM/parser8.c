@@ -25,7 +25,8 @@ static void xpdm_report(unsigned code, unsigned data)
 
 static BOOL send8(Frame *f, unsigned op)
 {
-    assert(op == RS8_DRAW || op == RS8_CLEAR || op == RS8_MODEL);
+    assert(op == RS8_DRAW || op == RS8_CLEAR || op == RS8_MODEL ||
+           op == RS8_DUAL || op == RS8_DUAL_MODEL);
     f->packet.op = op;
     pushes++;
     return TRUE;
@@ -108,6 +109,26 @@ int main(void)
     v.stride = 32;
     v.bytes = 128;
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_MODEL);
+    assert(f.second.layer.stage.color == 1 && f.second.layer.stage.coord == 1);
+    assert(f.second.texture[0] == 0x3f800000);
+    matrix[4] = 17;
+    matrix[5] = matrix[7] = 0;
+    assert(commands(&f, matrix, sizeof matrix, &v, &error));
+    assert(f.second.texture[0] == 0x40000000 && f.tl.texture[0] == 0x3f800000);
+    BYTE bind[] = {25,0,4,0, 0,0,0,0,7,0,0,0, 0,0,1,0,4,0,0,0, 1,0,1,0,4,0,0,0, 1,0,0,0,8,0,0,0};
+    assert(commands(&f, bind, sizeof bind, &v, &error) && f.tex1 == 8);
+    f.transform = 0;
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.images[8] = (RS8Image){64, 64, RS8_565, 1, {FB_SIZE + 16384}, {128}};
+    assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_DUAL_MODEL);
+    assert(q->image.format == RS8_8888 && f.second.layer.image.format == RS8_565);
+    v.type = 0x2c4;
+    assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_DUAL);
+    f.tex1 = RS8_HANDLES;
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.second.layer.stage.color = 1;
+    assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_DRAW);
+    v.type = 0x112;
     vertex_state8(&f, 151, 1);
     assert(!commands(&f, ix, sizeof ix, &v, &error));
     puts("Direct3D 8 DP2, immediate fans, indexed lists, vertex states and lights OK");

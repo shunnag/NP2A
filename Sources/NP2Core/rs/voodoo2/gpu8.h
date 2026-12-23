@@ -20,18 +20,19 @@ enum {
 typedef struct {
     float x, y, z, rw;
     uint32_t diffuse, secondary;
-    float u, v;
+    float u, v, u1, v1;
 } RS8Vertex;
 
 typedef struct {
     RS8Vertex v[3];
     unsigned material;
-    float inverse, lod;
+    float inverse, lod, lod1;
 } RS8Face;
 
 typedef struct {
     RS8Image image;
     RS8Style style;
+    RS8Layer next;
 } RS8Material;
 
 typedef struct {
@@ -45,8 +46,8 @@ typedef struct {
     uint32_t *plane, *bins;
 } RS8Workspace;
 
-_Static_assert(sizeof(RS8Vertex) == 32 && sizeof(RS8Face) == 108 &&
-               sizeof(RS8Material) == 204 && sizeof(RS8Region) == 28, "Metal draw layout");
+_Static_assert(sizeof(RS8Vertex) == 40 && sizeof(RS8Face) == 136 &&
+               sizeof(RS8Material) == 340 && sizeof(RS8Region) == 28, "Metal draw layout");
 
 // CPU owns these mappings except inside rs8_metal_run. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.

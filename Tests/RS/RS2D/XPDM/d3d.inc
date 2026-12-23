@@ -319,6 +319,11 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
     const void *p = NULL;
     DWORD size = 0;
 #ifdef RS_XPDM_DX8
+#ifdef RS_XPDM_TL
+    enum { samplers = 2 };
+#else
+    enum { samplers = 1 };
+#endif
     static D3DNTHAL_D3DEXTENDEDCAPS x = {
         .dwSize = sizeof(x), .dwMinTextureWidth = 1, .dwMinTextureHeight = 1,
         .dwMaxTextureWidth = RS8_TEXTURE_MAX, .dwMaxTextureHeight = RS8_TEXTURE_MAX,
@@ -329,10 +334,10 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
             D3DVTXPCAPS_VERTEXFOG | D3DVTXPCAPS_DIRECTIONALLIGHTS |
             D3DVTXPCAPS_POSITIONALLIGHTS | D3DVTXPCAPS_LOCALVIEWER,
 #endif
-        .dwFVFCaps = 1, .dwTextureOpCaps = D3DTEXOPCAPS_DISABLE | D3DTEXOPCAPS_SELECTARG1 |
+        .dwFVFCaps = samplers, .dwTextureOpCaps = D3DTEXOPCAPS_DISABLE | D3DTEXOPCAPS_SELECTARG1 |
             D3DTEXOPCAPS_SELECTARG2 | D3DTEXOPCAPS_MODULATE | D3DTEXOPCAPS_MODULATE2X |
             D3DTEXOPCAPS_MODULATE4X | D3DTEXOPCAPS_ADD | D3DTEXOPCAPS_ADDSIGNED,
-        .wMaxTextureBlendStages = 1, .wMaxSimultaneousTextures = 1};
+        .wMaxTextureBlendStages = samplers, .wMaxSimultaneousTextures = samplers};
 #else
     static D3DNTHAL_D3DEXTENDEDCAPS x = {.dwSize = sizeof(x),
                                          .dwMinTextureWidth = 256,

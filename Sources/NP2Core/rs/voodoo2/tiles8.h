@@ -28,7 +28,8 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
         // outside the Metal interpolation domain before any enqueue.
         if (v[j].x < -256 || v[j].y < -256 || v[j].x > 1280 || v[j].y > 1024) return false;
         if (q->image.levels && (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f ||
-            (v[j].u && fabsf(v[j].u) < 0x1p-28f) || (v[j].v && fabsf(v[j].v) < 0x1p-28f))) return false;
+            (v[j].u && fabsf(v[j].u) < 0x1p-28f) || (v[j].v && fabsf(v[j].v) < 0x1p-28f) ||
+            (v[j].u1 && fabsf(v[j].u1) < 0x1p-28f) || (v[j].v1 && fabsf(v[j].v1) < 0x1p-28f))) return false;
         p[j] = (V2Point){(int)(v[j].x * 16), (int)(v[j].y * 16)};
         if (p[j].x / 16 < x0) x0 = p[j].x / 16;
         if (p[j].y / 16 < y0) y0 = p[j].y / 16;

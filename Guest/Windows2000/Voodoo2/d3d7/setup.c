@@ -9,7 +9,7 @@
 #ifdef RS_XPDM_TL
 static const WCHAR title[] = L"NP2A-RS  •  Direct3D 8 TL";
 static const char adapter[] = "NP2A-RS NPDISP + Direct3D 8 TL";
-#define DEMO L"2 枚では A:\\RSDX8.EXE /tl、1 枚では A:\\RSDX8.EXE /tl800 で動作を確認できます。"
+#define DEMO L"2 枚では A:\\RSDX8.EXE /dual、1 枚では A:\\RSDX8.EXE /dual800 で動作を確認できます。"
 #elif defined(RS_XPDM_DX8)
 static const WCHAR title[] = L"NP2A-RS  •  Direct3D 8";
 static const char adapter[] = "NP2A-RS NPDISP + Direct3D 8";
@@ -23,7 +23,7 @@ static const char board[] = "PCI\\VEN_121A&DEV_0002&SUBSYS_5253121A";
 static const char screen[] = "Root\\RS2DLAB\0";
 static const GUID display = {0x4d36e968, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
 
-static void stop(const WCHAR *message)
+static _Noreturn void stop(const WCHAR *message)
 {
     MessageBoxW(NULL, message, title, MB_ICONEXCLAMATION);
     ExitProcess(1);
@@ -152,6 +152,20 @@ static BOOL select_mode(void)
     return TRUE;
 }
 
+static void check_media(void)
+{
+    const char *media[] = {"A:\\RS2D.SYS", "A:\\RS2D.DLL", "A:\\RS2D.INF", "A:\\RS3D.SYS", "A:\\RS3D.INF"};
+    for (unsigned i = 0; i < sizeof media / sizeof *media; ++i) {
+        DWORD attrs = GetFileAttributesA(media[i]);
+        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
+            stop(L"ドライバのファイルが不足しています。セットアップ用フロッピーを確認してください。");
+    }
+}
+
+#ifdef RS_XPDM_TL
+#include "../d3d8/update.h"
+#endif
+
 void start(void)
 {
     static OSVERSIONINFOA version;
@@ -164,15 +178,19 @@ void start(void)
     if (!n || n >= sizeof path || lstrcmpiA(path, "A:\\RSSETUP.EXE") ||
         GetDriveTypeA("A:\\") != DRIVE_REMOVABLE)
         stop(L"セットアップ用フロッピーを 1 番に入れ、A:\\RSSETUP.EXE を実行してください。");
+#ifdef RS_XPDM_TL
+    UINT length = GetSystemDirectoryA(path, sizeof path);
+    if (!length || length > sizeof path - 16) stop(L"システムフォルダを確認できません。");
+    lstrcpyA(path + length, "\\d3d8.dll");
+    DWORD attr = GetFileAttributesA(path);
+    if (attr == INVALID_FILE_ATTRIBUTES || attr & FILE_ATTRIBUTE_DIRECTORY)
+        stop(L"先に PC-98 対応の DirectX 8.1b を導入し、Windows を再起動してください。");
+    if (offer_update()) ExitProcess(0);
+#endif
     if (select_mode()) ExitProcess(0);
     check_display();
     unsigned count = boards(FALSE);
-    const char *media[] = {"A:\\RS2D.SYS", "A:\\RS2D.DLL", "A:\\RS2D.INF", "A:\\RS3D.SYS", "A:\\RS3D.INF"};
-    for (unsigned i = 0; i < sizeof media / sizeof *media; ++i) {
-        DWORD attrs = GetFileAttributesA(media[i]);
-        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
-            stop(L"ドライバのファイルが不足しています。セットアップ用フロッピーを確認してください。");
-    }
+    check_media();
 #define ASK                                                                                                  \
     L"未署名の実験用ドライバを導入しますか？\n\n"                                                            \
     L"PCI で起動できる Windows の複製でのみ使用してください。\n"                                             \

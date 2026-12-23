@@ -112,6 +112,8 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         helpers.append("cfgmgr32")
     if interactive:
         libraries = ["kernel32", "user32", "newdev", "setupapi"]
+        if hardware_tl:
+            libraries.append("version")
         artifact("RSSETUP.EXE", [BOARD / "d3d7/setup.c"], profile, user,
                  libraries, {s + ".dll" for s in libraries})
     else:
@@ -136,7 +138,7 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
             new = new.replace("Direct3D 7", "Direct3D 8")
         if hardware_tl:
             new = new.replace("Direct3D 8", "Direct3D 8 TL")
-        revision = "0.5.1.0" if hardware_tl else "0.5.0.0" if direct3d8 else "0.4.0.0"
+        revision = "0.5.2.0" if hardware_tl else "0.5.0.0" if direct3d8 else "0.4.0.0"
         text, changes = re.subn(r"^DriverVer=.+$", f"DriverVer=12/23/2026,{revision}",
                                 text.replace(old, new), flags=re.M)
         if changes != 1:

@@ -6,8 +6,8 @@
 static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     @"#pragma METAL fp contract(off)\n" MSL8(
     using namespace metal;
-    struct V { float x, y, z, rw; uint diffuse, secondary; float u, v; };
-    struct Face { V v[3]; uint material; float inverse, lod; };
+    struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1; };
+    struct Face { V v[3]; uint material; float inverse, lod, lod1; };
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
     struct Stage {
         uint color, color1, color2, alpha, alpha1, alpha2, u, v, mag, minFilter, mip, coord;
@@ -18,7 +18,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint fog, fogColor, specular, factor, dither;
         Stage t;
     };
-    struct Material { Image image; Style s; };
+    struct Material { Image image; Style s; Image second; Stage t1; };
     struct Region { uint left, top, width, height, cards, faces, tiled; };
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
 
@@ -53,39 +53,39 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (f >= 5) return rgba(*(device const uint *)p | (f == 5 ? 0xff000000u : 0u));
         return expand(*(device const ushort *)p, f);
     }
-    inline float4 fetchMip(device const uchar *ram, device const Material &m, float2 uv, uint level, bool linear) {
-        device const Image &im = m.image;
+    inline float4 fetchMip(device const uchar *ram, device const Image &im, device const Stage &state,
+                           float2 uv, uint level, bool linear) {
         int2 dim = max(int2(im.width, im.height) >> level, int2(1));
         float2 pos = uv * float2(dim) - (linear ? 0.5f : 0.0f);
         int2 p = int2(floor(pos));
         uint bytes = im.format >= 5 ? 4 : 2;
-        uint x = addressTexel(p.x, dim.x, m.s.t.u) * bytes;
-        uint y = addressTexel(p.y, dim.y, m.s.t.v) * im.pitch[level];
+        uint x = addressTexel(p.x, dim.x, state.u) * bytes;
+        uint y = addressTexel(p.y, dim.y, state.v) * im.pitch[level];
         device const uchar *base = ram + im.offset[level];
         float4 a = texel(base + y + x, im.format);
         if (!linear) return a;
-        uint right = addressTexel(p.x + 1, dim.x, m.s.t.u) * bytes;
-        uint below = addressTexel(p.y + 1, dim.y, m.s.t.v) * im.pitch[level];
+        uint right = addressTexel(p.x + 1, dim.x, state.u) * bytes;
+        uint below = addressTexel(p.y + 1, dim.y, state.v) * im.pitch[level];
         float2 t = pos - float2(p);
         a += (texel(base + y + right, im.format) - a) * t.x;
         float4 b = texel(base + below + x, im.format);
         b += (texel(base + below + right, im.format) - b) * t.x;
         return a + (b - a) * t.y;
     }
-    inline float4 filtered(device const uchar *ram, device const Material &m, float2 uv, float lod) {
-        device const Stage &t = m.s.t;
-        bool linear = (lod > 0 ? t.minFilter : t.mag) == 2;
-        uint last = m.image.levels - 1;
-        if (!(lod > 0) || !last || t.mip <= 1) return fetchMip(ram, m, uv, 0, linear);
-        if (lod >= float(last)) return fetchMip(ram, m, uv, last, linear);
-        if (t.mip == 2) return fetchMip(ram, m, uv, uint(lod + 0.5f), linear);
+    inline float4 filtered(device const uchar *ram, device const Image &im, device const Stage &state,
+                           float2 uv, float lod) {
+        bool linear = (lod > 0 ? state.minFilter : state.mag) == 2;
+        uint last = im.levels - 1;
+        if (!(lod > 0) || !last || state.mip <= 1) return fetchMip(ram, im, state, uv, 0, linear);
+        if (lod >= float(last)) return fetchMip(ram, im, state, uv, last, linear);
+        if (state.mip == 2) return fetchMip(ram, im, state, uv, uint(lod + 0.5f), linear);
         uint i = uint(lod);
-        float4 a = fetchMip(ram, m, uv, i, linear);
-        return a + (fetchMip(ram, m, uv, i + 1, linear) - a) * (lod - float(i));
+        float4 a = fetchMip(ram, im, state, uv, i, linear);
+        return a + (fetchMip(ram, im, state, uv, i + 1, linear) - a) * (lod - float(i));
     }
 
-    inline float4 arg(uint k, float4 a, float4 b, float4 f) {
-        float4 s = (k & 15) == 2 ? b : (k & 15) == 3 ? f : a;
+    inline float4 arg(uint k, float4 diffuse, float4 a, float4 b, float4 f) {
+        float4 s = (k & 15) == 2 ? b : (k & 15) == 3 ? f : (k & 15) == 1 ? a : diffuse;
         if (k & 32) s = s.wwww;
         return k & 16 ? 1.0f - s : s;
     }
@@ -100,11 +100,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         default: return a;
         }
     }
-    inline float4 combine(device const Style &s, float4 a, float4 b) {
-        device const Stage &t = s.t;
-        float4 f = rgba(s.factor);
-        float4 c = operation(t.color, arg(t.color1, a, b, f), arg(t.color2, a, b, f));
-        c.w = t.alpha <= 1 ? a.w : operation(t.alpha, arg(t.alpha1, a, b, f), arg(t.alpha2, a, b, f)).w;
+    inline float4 combine(device const Stage &t, float4 f, float4 diffuse, float4 a, float4 b) {
+        float4 c = operation(t.color, arg(t.color1, diffuse, a, b, f), arg(t.color2, diffuse, a, b, f));
+        c.w = t.alpha <= 1 ? a.w : operation(t.alpha, arg(t.alpha1, diffuse, a, b, f), arg(t.alpha2, diffuse, a, b, f)).w;
         return saturate(c);
     }
     inline float4 weight(uint op, float4 a, float4 b) {
@@ -174,20 +172,25 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             uint j = s.shade == 1 ? 0 : 1, k = j * 2;
             float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
             if (m.image.levels && s.t.color != 1) {
-                float2 u0 = float2(v[0].u, v[0].v), u1 = float2(v[1].u, v[1].v), u2 = float2(v[2].u, v[2].v);
+                float4 u0 = float4(v[0].u, v[0].v, v[0].u1, v[0].v1);
+                float4 u1 = float4(v[1].u, v[1].v, v[1].u1, v[1].v1);
+                float4 u2 = float4(v[2].u, v[2].v, v[2].u1, v[2].v1);
                 bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
                 if (!affine) {
                     u0 *= v[0].rw;
                     u1 *= v[1].rw;
                     u2 *= v[2].rw;
                 }
-                float2 uv = w.x * u0 + w.y * u1 + w.z * u2;
+                float4 uv = w.x * u0 + w.y * u1 + w.z * u2;
                 if (!affine) {
                     float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
-                    float2 q = uv / d;
-                    uv = fma(fma(-q, float2(d), uv), float2(1.0f / d), q);
+                    float4 q = uv / d;
+                    uv = fma(fma(-q, float4(d), uv), float4(1.0f / d), q);
                 }
-                src = combine(s, src, filtered(ram, m, uv, f.lod));
+                float4 diffuse = src, factor = rgba(s.factor);
+                src = combine(s.t, factor, diffuse, src, filtered(ram, m.image, s.t, uv.xy, f.lod));
+                if (m.second.levels)
+                    src = combine(m.t1, factor, diffuse, src, filtered(ram, m.second, m.t1, uv.zw, f.lod1));
             }
             if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {
                 ++alpha;

@@ -23,6 +23,13 @@ typedef struct {
     unsigned u, v, mag, min, mip, coord;
 } RS8Stage;
 
+// A second sampler and combiner. Never extend the original wire packet
+// in place. Older drivers submit exactly its 292 original bytes.
+typedef struct {
+    RS8Image image;
+    RS8Stage stage;
+} RS8Layer;
+
 typedef struct {
     unsigned cull, shade, z, write_z, compare_z, bias;
     unsigned test, compare, reference, blend, source, destination;

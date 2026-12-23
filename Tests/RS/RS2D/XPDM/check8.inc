@@ -14,6 +14,106 @@ static unsigned issue8(ND2 *d, const RS8Packet *q, unsigned op)
     return nd2_read(d, ND2_CONTROL + 0x3c, 4);
 }
 
+// Keep the base message and both textures in range, then remove only
+// the second state's page. A rejected draw must not touch either card.
+static unsigned dual_command(ND2 *d, const RS8Dual *packet)
+{
+    Machine *m = d->context;
+    unsigned offset = ND2_PAGE - sizeof(RS8Model) - 1;
+    memcpy((BYTE *)m->pages + offset, packet, sizeof(*packet));
+    nd2_write(d, ND2_CONTROL + 0x34, 4, 0x4000 + offset);
+    nd2_write(d, ND2_CONTROL + 0x38, 4, RS8_COMMAND);
+    return nd2_read(d, ND2_CONTROL + 0x3c, 4);
+}
+
+static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
+{
+    Machine *m = d->context;
+    RS8Dual packet = {0};
+    RS8Packet *q = &packet.model.packet;
+    RS8Layer *s = &packet.second.layer;
+    *q = (RS8Packet){
+        .size = sizeof(*q), .version = RS8_VERSION, .cards = cards, .op = RS8_DUAL,
+        .width = 8, .height = 8, .vertices = 0x4001, .bytes = 4 * 40, .stride = 40, .fvf = 0x2c4,
+        .primitive = RS8_FAN, .count = 2,
+        .image = {1,1, RS8_8888, 1, {XPDM_HEAP}, {4}},
+        .style = {.cull = 1, .shade = 2, .stage = {.u = 1, .v = 1, .mag = 1, .min = 1,
+                  .color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2}},
+    };
+    s->image = (RS8Image){2,1, RS8_565, 1, {XPDM_HEAP + 4}, {4}};
+    s->stage = q->style.stage;
+    s->stage.coord = 1;
+    s->stage.color = 4;
+    s->stage.color2 = 1;
+    uint32_t *pixels = (uint32_t *)((uint8_t *)d->pixels + XPDM_HEAP);
+    pixels[0] = 0xffffff00; // yellow
+    pixels[1] = 0xf81f07e0; // green then magenta
+    RS8Vertex v[4] = {
+        {0,0,.5f,1,0xff00ffff,0,0,0,.75f,0}, {8,0,.5f,1,0xff00ffff,0,0,0,.75f,0},
+        {8,8,.5f,1,0xff00ffff,0,0,0,.75f,0}, {0,8,.5f,1,0xff00ffff,0,0,0,.75f,0}
+    };
+    assert(issue8(d, q, RS8_DUAL_PROBE) == ND2_OK);
+    memcpy(m->pages[0] + 1, v, sizeof v);
+    uint64_t before[2] = {pair[0].triangles, pair[cards - 1].triangles};
+    m->deny = 1;
+    assert(dual_command(d, &packet) == ND2_INVALID);
+    m->deny = 0;
+    s->stage.coord = 2;
+    assert(dual_command(d, &packet) == ND2_INVALID);
+    s->stage.coord = 1;
+    s->image.offset[0] = XPDM_BYTES - 2;
+    assert(dual_command(d, &packet) == ND2_UNSUPPORTED);
+    s->image.offset[0] = XPDM_HEAP + 4;
+    v[3].v1 = NAN;
+    memcpy(m->pages[0] + 1, v, sizeof v);
+    assert(dual_command(d, &packet) == ND2_INVALID);
+    v[3].v1 = 0;
+    memcpy(m->pages[0] + 1, v, sizeof v);
+    for (unsigned i = 0; i < cards; ++i) assert(pair[i].triangles == before[i]);
+    // Distinguish CURRENT vs DIFFUSE, UV sets 0 vs 1, and apply a
+    // per-stage matrix to just the second set of model-space vertices.
+    static const unsigned expected[] = {0xf800, 0x001f, 0x07e0, 0xf800};
+    for (unsigned pass = 0; pass < 4; ++pass) {
+        s->stage.color2 = pass == 1 ? 0 : 1;
+        s->stage.coord = pass == 2 ? 0 : 1;
+        if (pass == 3) {
+            q->op = RS8_DUAL_MODEL;
+            q->fvf = 0x202;
+            q->stride = 28;
+            q->bytes = 112;
+            RS8Transform *t = &packet.model.tl;
+            t->width = t->height = 8;
+            t->far_z = 0x3f800000;
+            for (unsigned j = 0; j < 16; j += 5)
+                t->world[j] = t->view[j] = t->projection[j] = packet.second.texture[j] = 0x3f800000;
+            packet.second.transform = 2;
+            // UV enters the fixed transform as (u,v,1,0). Translate with _31.
+            packet.second.texture[8] = 0x3f400000;
+            float model[4][7] = {{-2,2,.5f}, {2,2,.5f}, {2,-2,.5f}, {-2,-2,.5f}};
+            memcpy(m->pages[0] + 1, model, sizeof model);
+        }
+        for (unsigned i = 0; i < cards; ++i) {
+            V2Surface view;
+            assert(v2_surface(pair + i, &view));
+            for (unsigned y = i; y < 8; y += cards)
+                for (unsigned x = 0; x < 8; ++x)
+                    pair[i].frame[v2_index(&view, pair[i].front ^ 1, x, y)] = 0;
+        }
+        assert(dual_command(d, &packet) == ND2_OK);
+        for (unsigned i = 0; i < cards; ++i) {
+            V2Surface view;
+            assert(v2_surface(pair + i, &view));
+            for (unsigned y = i; y < 8; y += cards)
+                for (unsigned x = 0; x < 8; ++x)
+                    if (pair[i].frame[v2_index(&view, pair[i].front ^ 1, x, y)] != expected[pass]) {
+                        fprintf(stderr, "pass %u card %u pixel %u,%u: %04x expected %04x\n", pass,i,x,y,
+                                pair[i].frame[v2_index(&view, pair[i].front ^ 1, x, y)], expected[pass]);
+                        abort();
+                    }
+        }
+    }
+}
+
 static void stream_test(V2Card *pair, unsigned cards)
 {
     Machine m = {.cards = cards, .pair = pair};
@@ -47,7 +147,8 @@ static void stream_test(V2Card *pair, unsigned cards)
     assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);
     q.right--;
     assert(issue8(&d, &q, RS8_CLEAR) == ND2_OK);
-    RS8Vertex v[4] = {
+    typedef struct { float x, y, z, rw; uint32_t diffuse, secondary; float u, v; } OneUV;
+    OneUV v[4] = {
         {0, 0, .5f, 1, 0xffff00ff, 0, 0, 0}, {8, 0, .5f, 1, 0xffff00ff, 0, 1, 0},
         {8, 8, .5f, 1, 0xffff00ff, 0, 1, 1}, {0, 8, .5f, 1, 0xffff00ff, 0, 0, 1}
     };
@@ -79,14 +180,14 @@ static void stream_test(V2Card *pair, unsigned cards)
     for (unsigned i = 0; i < 4; ++i) tex[i] = 0xffff0000;
     tex[4] = 0x7f0000ff;
     assert(rs8_image_valid(&q.image, FB_SIZE, VRAM));
-    assert(rs8_pack(rs8_filter((const uint8_t *)d.pixels, &q, (RS8UV){0, 0}, .8f)) == tex[4]);
-    assert(rs8_pack(rs8_filter((const uint8_t *)d.pixels, &q, (RS8UV){1, -1}, .2f)) == tex[0]);
+    assert(rs8_pack(rs8_filter((const uint8_t *)d.pixels, &q.image, &q.style.stage, (RS8UV){0, 0}, .8f)) == tex[4]);
+    assert(rs8_pack(rs8_filter((const uint8_t *)d.pixels, &q.image, &q.style.stage, (RS8UV){1, -1}, .2f)) == tex[0]);
     q.image.offset[1] = XPDM_BYTES;
     assert(issue8(&d, &q, RS8_DRAW) == ND2_UNSUPPORTED);
     q.image.offset[1] = FB_SIZE + 16;
     q.indices = q.index_stride = 0;
     q.primitive = RS8_STRIP;
-    RS8Vertex tmp = v[2];
+    OneUV tmp = v[2];
     v[2] = v[3];
     v[3] = tmp;
     for (unsigned i = 0; i < 4; ++i) {
@@ -138,5 +239,6 @@ static void stream_test(V2Card *pair, unsigned cards)
         assert(rs8_pack(rs8_texel((const uint8_t *)&red[i], i + 1)) == 0xffff0000);
     }
     model_test(&d, pair, cards);
+    dual_test(&d, pair, cards);
     nd2_destroy(&d);
 }

@@ -46,8 +46,15 @@ static void state8(Frame *f, DWORD id, DWORD value)
 static BOOL stage8(Frame *f, const BYTE *p)
 {
     DWORD stage = word(p), state = word(p + 2), v = wide(p + 4);
-    if (stage) return state != 0 || !v;
     RS8Stage *s = &f->packet.style.stage;
+#ifdef RS_XPDM_TL
+    if (stage == 1) {
+        if (state == 0) { f->tex1 = v; return TRUE; }
+        if (state == 24) { f->second.transform = v; return TRUE; }
+        s = &f->second.layer.stage;
+    } else
+#endif
+    if (stage) return state != 0 || !v;
     switch (state) {
     case 0: f->tex = v; break;
     case 1: s->color = v; break;
@@ -73,6 +80,11 @@ static BOOL texture_ok(const Frame *f)
     // For XYZRHW the software vertex pipeline has already applied the
     // texture matrix. For XYZ the RS model-space path applies it.
     // Projected coordinates require a different vertex layout.
+#ifdef RS_XPDM_TL
+    if (f->tex1 && f->packet.style.stage.color > 1 && f->second.layer.stage.color > 1 &&
+        (f->tex1 >= RS8_HANDLES || (f->second.transform && f->second.transform != 2) ||
+         !rs8_image_valid(&f->images[f->tex1], FB_SIZE, VRAM))) return FALSE;
+#endif
     return f->tex < RS8_HANDLES && (f->transform == 0 || f->transform == 2) &&
            rs8_image_valid(&f->images[f->tex], FB_SIZE, VRAM);
 }
@@ -104,6 +116,10 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         if (f->vertex_blend || f->clip_mask) return FALSE;
         op = RS8_MODEL;
         f->tl.transform = f->transform;
+    }
+    if (f->tex && f->tex1 && q->style.stage.color > 1 && f->second.layer.stage.color > 1) {
+        vertex_copy8(&f->second.layer.image, &f->images[f->tex1], sizeof(RS8Image));
+        op = op == RS8_MODEL ? RS8_DUAL_MODEL : RS8_DUAL;
     }
 #endif
     if (!send8(f, op)) return FALSE;

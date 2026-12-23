@@ -6,7 +6,8 @@
 #include "stream.h"
 
 enum {
-    RS8_MODEL = 4, RS8_MODEL_PROBE = 5, RS8_LIGHTS = 8, RS8_LIGHT_HANDLES = 256
+    RS8_MODEL = 4, RS8_MODEL_PROBE = 5,
+    RS8_DUAL = 6, RS8_DUAL_MODEL, RS8_DUAL_PROBE, RS8_LIGHTS = 8, RS8_LIGHT_HANDLES = 256
 };
 
 typedef struct {
@@ -35,6 +36,19 @@ typedef struct {
     RS8Packet packet;
     RS8Transform tl;
 } RS8Model;
+
+// XYZRHW and model-space draws use the same offset. Ignore the
+// model data for XYZRHW as Direct3D has already transformed it.
+typedef struct {
+    RS8Layer layer;
+    unsigned transform, texture[16];
+} RS8Second;
+typedef struct {
+    RS8Model model;
+    RS8Second second;
+} RS8Dual;
+_Static_assert(sizeof(RS8Dual) == sizeof(RS8Model) + sizeof(RS8Second) &&
+               sizeof(RS8Dual) <= 4096, "RS3D dual draw layout");
 _Static_assert(sizeof(RS8Light) == 104 && sizeof(RS8SurfaceMaterial) == 68 &&
                sizeof(RS8Model) == sizeof(RS8Packet) + sizeof(RS8Transform) &&
                sizeof(RS8Model) <= 4096, "RS3D model draw layout");

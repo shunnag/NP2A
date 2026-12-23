@@ -82,12 +82,8 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False):
         raise SystemExit("Unexpected setup file list")
     if d3d8:
         files.update(build(work, llvm, d3d8=True))
-        docs = (SOURCE / "d3d8/setup-ja.txt").read_text()
-        if hardware_tl:
-            docs = docs.replace("Direct3D 8", "Direct3D 8 TL").replace(" 0.5\n", " 0.5.1\n")
-            docs = ("RS 独自の座標変換・照明処理を有効にした試験版です。\n"
-                    "A:\\RSDX8.EXE /tl で拡張を検査します。1 枚の場合は /tl800 です。\n"
-                    "実物の Voodoo2 にはこの機能はありません。\n\n") + docs
+        guide = "setup-tl-ja.txt" if hardware_tl else "setup-ja.txt"
+        docs = (SOURCE / "d3d8" / guide).read_text()
     else:
         demo = build(work, llvm, d3d7=True)
         files["RSHAL.EXE"] = demo["RSHAL.EXE"]
@@ -109,7 +105,7 @@ def main():
     mode.add_argument("--d3d8-setup", action="store_true",
                       help="build the experimental Direct3D 8 setup and test, without Microsoft files")
     p.add_argument("--transform-and-lighting", action="store_true",
-                   help="expose RS fixed-function hardware T&L in the experimental Direct3D 8 driver")
+                   help="enable fixed-function T&L and two texture stages in the RS Direct3D 8 driver")
     p.add_argument("--ddi-headers", type=Path, help="directory with the three verified NT5 DDI headers")
     args = p.parse_args()
     if args.transform_and_lighting and not args.d3d8_setup:
