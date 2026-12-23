@@ -18,7 +18,7 @@ TEST = ROOT / "Tests/RS/Mouse"
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
-def build(tmp, llvm, *, trial=False, trial_driver=None):
+def build(tmp, llvm, *, trial=False, trial_driver=None, scroll=False):
     llvm = Path(llvm).resolve()
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
@@ -50,10 +50,17 @@ def build(tmp, llvm, *, trial=False, trial_driver=None):
         imports = subprocess.check_output([tools / "llvm-readobj", "--coff-imports", out], text=True)
         deps = {n.lower() for n in re.findall(r"^\s+Name: (\S+)", imports, re.M)}
         allowed = {"ntoskrnl.exe", "hal.dll"} if kernel else {"kernel32.dll", "user32.dll", "advapi32.dll"}
+        if scroll and name == "RSWCHECK.EXE":
+            allowed.add("gdi32.dll")  # complete GdiFlush before the paint timing marker
         if not deps or not deps <= allowed:
             raise SystemExit(f"Review imports of {name}: {deps}")
         files[name] = out.read_bytes()
 
+    if scroll:
+        if not trial or trial_driver is not None:
+            raise ValueError("scroll probes require an installed driver on a disposable test system")
+        binary("RSWCHECK.EXE", "scroll.c", ["kernel32", "user32", "gdi32"], ["-DRS_MONITOR", "-DRS_SCROLL"])
+        return files
     if trial_driver is None:
         binary("RSMOUSE.SYS", "rsmouse.c", ["ntoskrnl", "hal"], kernel=True)
     elif trial and isinstance(trial_driver, bytes) and trial_driver:

@@ -106,6 +106,52 @@ class WheelCopies(unittest.TestCase):
         self.assertEqual(self.events, ["1", "0", "0"])
         self.assertEqual(self.original.read_bytes(), b"NPMOUSE")
 
+    def scrolls(self, *, npdisp=True, fail=False):
+        run = subprocess.run
+
+        def boot(command, **kw):
+            if command[0] != "mock-guest":
+                return run(command, **kw)
+            _, directory, fd, image, mode = command
+            self.assertEqual(mode, "--scroll")
+            self.assertEqual(TEST["MOUSE"]["MEDIA"]["read_disk"](fd.read_bytes()),
+                             {"RSWCHECK.EXE": b"edit control"})
+            self.assertFalse(image.samefile(self.original))
+            self.assertEqual(image.read_bytes(), b"NPMOUSE")
+            image.write_bytes(b"writes by the guest")
+            self.assertNotIn("NP2A_RS_UNRELATED", kw["env"])
+            self.assertEqual("NP2A_TEST_ND2" in kw["env"], npdisp)
+            self.events.append(kw["env"].get("NP2A_RS_NPDISP_TEXT"))
+            data = bytearray(17 * 224 * 144 * 3)
+            if fail and len(self.events) == 3:
+                data[-1] += 1
+            (directory / "scroll.bgr").write_bytes(data)
+
+        def probe(tmp, llvm, *, trial, scroll):
+            self.assertTrue(trial and scroll)
+            return {"RSWCHECK.EXE": b"edit control", "RSWON.EXE": b"never install"}
+
+        with patch.dict(os.environ, NP2A_RS_UNRELATED="ignore"), patch.dict(TEST["MOUSE"], build=probe), \
+             patch.object(subprocess, "run", boot), redirect_stdout(StringIO()):
+            TEST["run_scroll"]("mock-guest", self.root, None, self.original, npdisp=npdisp, pci=False)
+
+    def test_scroll_isolation_and_order(self):
+        self.scrolls()
+        self.assertEqual(self.events, ["1", "0", "0", "1"])
+        self.assertFalse(any(self.root.glob("scroll-*")))
+        self.assertEqual(self.original.read_bytes(), b"NPMOUSE")
+
+    def test_scroll_xe10(self):
+        self.scrolls(npdisp=False)
+        self.assertEqual(self.events, [None])
+
+    def test_scroll_one_channel_differs(self):
+        with self.assertRaisesRegex(SystemExit, "settled pixels"):
+            self.scrolls(fail=True)
+        self.assertEqual(self.events, ["1", "0", "0"])
+        self.assertFalse(any(self.root.glob("scroll-*")))
+        self.assertEqual(self.original.read_bytes(), b"NPMOUSE")
+
     def test_legacy_never_writes_output(self):
         self.trial(export=False, legacy=True)
         self.assertEqual(self.events, ["--legacy"])

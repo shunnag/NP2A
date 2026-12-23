@@ -2,8 +2,10 @@
 """Test the Windows 2000 wheel driver on a private 2-CPU copy. Only an
 explicit --output keeps a new HDI. Requires automatic administrator logon,
 NPMOUSE 1.1 and either Xe10 at 800x600 or NPDISP 0.3 at 1024x768.
---pointer alone compares NPDISP with Windows cursor drawing without
-installing any driver. Use a static desktop without open windows.
+--pointer compares NPDISP with Windows cursor drawing. --scroll measures
+Japanese Windows edit controls with RSMOUSE already installed and the
+default three lines per notch. Both require a static desktop without
+open windows. Neither installs drivers.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -47,7 +49,7 @@ def build_host(root, *, legacy=False):
         file.write_bytes(code.replace(point, b'{"zzz", np2sysp_mw1, NULL, 0}'))
     (root / "Bench").mkdir()
     shutil.copy2(ROOT / "Tests/RS/Win32/dialog.h", root / "Bench")
-    for name in ("main.c", "pointer.h"):
+    for name in ("main.c", "pointer.h", "scroll.h"):
         shutil.copy2(MOUSE["TEST"] / name, root / "Bench")
     with (root / "Sources/NP2Core/rs/display.c").open("a") as out:
         out.write("""
@@ -97,6 +99,36 @@ def run_pointer(binary, tmp, disk, *, pci=False):
     print("Pointer: 368640 RGB pixels match in four boots, original unchanged", flush=True)
 
 
+def run_scroll(binary, tmp, llvm, disk, *, npdisp, pci):
+    """Exercise installed RSMOUSE only. Do not put a selector or driver on this floppy."""
+    original = VD["digest"](disk)
+    reference = None
+    try:
+        files = MOUSE["build"](tmp, llvm, trial=True, scroll=True)
+        floppy = tmp / "SCROLL.HDM"
+        floppy.write_bytes(MOUSE["MEDIA"]["floppy"]({"RSWCHECK.EXE": files["RSWCHECK.EXE"]}))
+        for i, enabled in enumerate((1, 0, 0, 1) if npdisp else (1,)):
+            with tempfile.TemporaryDirectory(prefix="scroll-", dir=tmp) as directory:
+                vm = Path(directory)
+                (vm / "np2a.ini").write_text(configuration(npdisp, pci))
+                hdi = vm / "system.hdi"
+                VD["duplicate_hdi"](disk, hdi)
+                env = {k: v for k, v in os.environ.items() if not k.startswith(("NP2A_TEST_", "NP2A_RS_"))}
+                if npdisp:
+                    env["NP2A_TEST_ND2"] = "1"
+                    env["NP2A_RS_NPDISP_TEXT"] = str(enabled)
+                print(f"Boot {i+1}: " + ("NPDISP text" if npdisp and enabled else "Windows text"), flush=True)
+                subprocess.run([binary, vm, floppy, hdi, "--scroll"], cwd=vm, check=True, env=env, timeout=1800)
+                data = (vm / "scroll.bgr").read_bytes()
+                if len(data) != 17 * 224 * 144 * 3 or (reference is not None and reference != data):
+                    raise SystemExit("Check Japanese edit text and the settled pixels after each scroll")
+                reference = data
+    finally:
+        if original != VD["digest"](disk):
+            raise SystemExit("Source HDI changed during this test")
+    print("Scroll: matched all 17 visible regions, original unchanged", flush=True)
+
+
 def run_trial(binary, tmp, llvm, disk, *, trial_driver=None, legacy=False, pci=False,
               npdisp=False, output=None):
     if output and (legacy or trial_driver is not None):
@@ -142,6 +174,8 @@ def main():
     p.add_argument("--llvm-mingw", type=Path, help="required unless using --pointer")
     p.add_argument("--display", choices=("xe10", "npdisp"))
     p.add_argument("--pointer", action="store_true", help="compare cursor paths on a configured NPDISP desktop")
+    p.add_argument("--scroll", action="store_true",
+                   help="measure Japanese edit controls on an installed RSMOUSE copy without changing drivers")
     p.add_argument("--hdi", type=Path, required=True, help="powered-off source installation, copied before boot")
     p.add_argument("--legacy", action="store_true", help="test a host without the mw1 command")
     p.add_argument("--pci", action="store_true", help="use only with an already PCI-ready installation")
@@ -152,6 +186,8 @@ def main():
         p.error("expected an installed HDI")
     if args.pointer and (args.legacy or args.output or args.display == "xe10"):
         p.error("--pointer requires NPDISP and cannot be combined with --output or --legacy")
+    if args.scroll and (args.pointer or args.output or args.legacy or not args.display):
+        p.error("--scroll requires --display, without --pointer, --output or --legacy")
     if not args.pointer and not args.llvm_mingw:
         p.error("wheel tests require --llvm-mingw")
     if args.output and (args.legacy or args.output.suffix.lower() != ".hdi" or
@@ -163,6 +199,8 @@ def main():
         host = build_host(root / "host", legacy=args.legacy)
         if args.pointer:
             run_pointer(host, root, disk, pci=args.pci)
+        elif args.scroll:
+            run_scroll(host, root, args.llvm_mingw, disk, npdisp=args.display == "npdisp", pci=args.pci)
         else:
             run_trial(host, root / "vm", args.llvm_mingw, disk, legacy=args.legacy,
                       pci=args.pci, npdisp=args.display == "npdisp", output=args.output)

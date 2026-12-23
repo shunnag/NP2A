@@ -6,8 +6,8 @@
 #include <string.h>
 
 static const np2a_core_api *api;
-static unsigned frames, status[16], seen[16];
-static int npdisp, pointer;
+static unsigned frames, status[17], seen[17];
+static int npdisp, pointer, scrolling;
 static void require(int ok, const char *what, int line)
 {
     if (!ok) {
@@ -23,10 +23,10 @@ void wheel_trial_report(unsigned id, unsigned value)
     static const char *names[] = {
         "trial", "selector", "restart error", "SM_MOUSEWHEELPRESENT",
         "WM_MOUSEWHEEL", "top", "caret", "move", "key", "left", "screen", "right",
-        "display step", "display error line", "display error code", "display success"
+        "display step", "display error line", "display error code", "display success", "edit origin"
     };
     CHECK(id < sizeof(names) / sizeof(*names));
-    if (id && (id != 7 || !seen[id] || value != status[id]))
+    if (!scrolling && id && (id != 7 || !seen[id] || value != status[id]))
         printf("%6u %-22s %d\n", frames, names[id], (int)value);
     status[id] = value;
     seen[id]++;
@@ -53,6 +53,7 @@ static void run(unsigned count)
 }
 
 #include "pointer.h"
+#include "scroll.h"
 #include "dialog.h"
 
 static void key(unsigned code)
@@ -172,10 +173,11 @@ int main(int argc, char **argv)
     int legacy = argc == 5 && !strcmp(argv[4], "--legacy");
     int prepare = argc == 5 && !strcmp(argv[4], "--prepare");
     int installed = argc == 5 && !strcmp(argv[4], "--installed");
+    scrolling = argc == 5 && !strcmp(argv[4], "--scroll");
     pointer = argc == 5 && !strcmp(argv[4], "--pointer");
     unsigned display = argc != 5 ? 0 : !strcmp(argv[4], "--install-display") ? 1 :
                        !strcmp(argv[4], "--select-display") ? 2 : !strcmp(argv[4], "--verify-display") ? 3 : 0;
-    if (argc != 4 && !legacy && !prepare && !installed && !pointer && !display) return 2;
+    if (argc != 4 && !legacy && !prepare && !installed && !pointer && !display && !scrolling) return 2;
     npdisp = getenv("NP2A_TEST_ND2") != NULL;
     setbuf(stdout, NULL);
     api = np2a_core_ia32();
@@ -205,7 +207,7 @@ int main(int argc, char **argv)
         return 0;
     }
     desktop(argv[2], npdisp ? 18000 : 17000);
-    if (!installed) {
+    if (!installed && !scrolling) {
         change(0);
         if (prepare) {
             wait_for_restart();
@@ -216,6 +218,11 @@ int main(int argc, char **argv)
     }
     enter();
     CHECK(!!status[3] == !legacy && !seen[4] && seen[5] == 1 && !status[5] && !status[6]);
+    if (scrolling) {
+        check_scroll();
+        api->terminate();
+        return 0;
+    }
     unsigned first = 0;
     for (int i = 0; i < 4; i++) {
         static const int steps[] = {-1, -2, 2, 1};
