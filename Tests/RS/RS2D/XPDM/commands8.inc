@@ -6,6 +6,85 @@
 static BOOL send8(Frame *, unsigned);
 #ifdef RS_XPDM_TL
 #include "vertex8.inc"
+
+// A surface handle is a DWORD assigned by the runtime. Bound the number
+// of *live* images, not the numeric value of the handle. Bucket and free
+// list links are one-based so a zero-initialized context is ready to use.
+_Static_assert(RS8_HANDLES < 65536 && !(RS8_HANDLES & (RS8_HANDLES - 1)), "image links");
+
+static unsigned short *image_link8(Frame *f, DWORD key)
+{
+    unsigned hash = key ^ (key >> 12) ^ (key >> 24);
+    unsigned short *link = &f->heads[hash & (RS8_HANDLES - 1)];
+    while (*link && f->keys[*link - 1] != key) link = &f->next[*link - 1];
+    return link;
+}
+
+static void invalidate8(Frame *f, DWORD key)
+{
+    for (unsigned i = 0; i < 3; ++i)
+        if (f->copied[i] == key) f->copied[i] = 0;
+}
+
+static RS8Image *replace8(Frame *f, DWORD key)
+{
+    if (!key) return NULL;
+    unsigned short *link = image_link8(f, key);
+    if (*link) {
+        invalidate8(f, key);
+    } else {
+        unsigned slot = f->spare;
+        if (slot) f->spare = f->next[slot - 1];
+        else if (f->used < RS8_HANDLES) slot = ++f->used;
+        else return NULL;
+        f->next[slot - 1] = 0;
+        f->keys[slot - 1] = key;
+        *link = slot;
+    }
+    f->checked[*link - 1] = 0;
+    RS8Image *s = &f->images[*link - 1];
+    // Unused LOD fields also travel over the FIFO. Do not retain the
+    // tail of a longer mip chain when reusing an image slot.
+    static const RS8Image empty;
+    vertex_copy8(s, &empty, sizeof(*s));
+    return s;
+}
+
+// Releasing the old allocation after a managed texture has moved must
+// leave the replacement intact. A failed registration drops it outright.
+static void forget8(Frame *f, DWORD key, DWORD base)
+{
+    if (!key) return;
+    unsigned short *link = image_link8(f, key);
+    if (!*link) return;
+    unsigned i = *link - 1;
+    if (base && f->images[i].offset[0] != base) return;
+    invalidate8(f, key);
+    *link = f->next[i];
+    f->next[i] = f->spare;
+    f->spare = i + 1;
+}
+
+// Only the 88-byte description is stable. Never cache guest pointers
+// or assume the texels are unchanged. The host still validates every
+// wire message and checks for writes to the underlying memory.
+static BOOL binding8(Frame *f, unsigned stage, DWORD key, unsigned op, RS8Image *out)
+{
+    if (!key) return FALSE;
+    if (f->copied[stage] != key) {
+        unsigned slot = *image_link8(f, key);
+        if (!slot) return FALSE;
+        // A registration cannot change between replace8 and forget8.
+        // Changing samplers alone never changes its layout.
+        if (!f->checked[slot - 1]) {
+            if (!rs8_image_valid(&f->images[slot - 1], FB_SIZE, VRAM)) return FALSE;
+            f->checked[slot - 1] = 1;
+        }
+        vertex_copy8(out, &f->images[slot - 1], sizeof(*out));
+        f->copied[stage] = key;
+    }
+    return rs8_matches_image(op, out->format);
+}
 #endif
 
 static DWORD address8(const void *p)
@@ -85,7 +164,7 @@ static BOOL stage8(Frame *f, const BYTE *p)
     return TRUE;
 }
 
-static BOOL texture_ok(const Frame *f)
+static BOOL texture_ok(Frame *f)
 {
     // For XYZRHW the software vertex pipeline has already applied the
     // texture matrix. For XYZ the RS model-space path applies it.
@@ -99,18 +178,16 @@ static BOOL texture_ok(const Frame *f)
     // A perturbation always consumes the next stage's colour texture.
     if (rs8_bump(op) && (!dual || rs8_bump(next))) return FALSE;
     if (dual && rs8_bump(next) && !triple) return FALSE;
-    if (triple && (f->tex2 >= RS8_HANDLES || rs8_bump(last) ||
-         !rs8_matches_image(last, f->images[f->tex2].format) ||
-         (f->third.transform && f->third.transform != 2) ||
-         !rs8_image_valid(&f->images[f->tex2], FB_SIZE, VRAM))) return FALSE;
-    if (dual && (f->tex1 >= RS8_HANDLES ||
-         !rs8_matches_image(next, f->images[f->tex1].format) ||
-         (f->second.transform && f->second.transform != 2) ||
-         !rs8_image_valid(&f->images[f->tex1], FB_SIZE, VRAM))) return FALSE;
-#endif
+    if (triple && (rs8_bump(last) || (f->third.transform && f->third.transform != 2) ||
+        !binding8(f, 2, f->tex2, last, &f->third.layer.image))) return FALSE;
+    if (dual && ((f->second.transform && f->second.transform != 2) ||
+        !binding8(f, 1, f->tex1, next, &f->second.layer.image))) return FALSE;
+    return (!f->transform || f->transform == 2) && binding8(f, 0, f->tex, op, &f->packet.image);
+#else
     return f->tex < RS8_HANDLES && (f->transform == 0 || f->transform == 2) &&
            rs8_matches_image(f->packet.style.stage.color, f->images[f->tex].format) &&
            rs8_image_valid(&f->images[f->tex], FB_SIZE, VRAM);
+#endif
 }
 
 static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD start, DWORD indices, DWORD step)
@@ -122,13 +199,16 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
             xpdm_report(187, f->tex);
             return FALSE;
         }
+#ifndef RS_XPDM_TL
         const RS8Image *tex = &f->images[f->tex];
-#ifdef RS_XPDM_TL
-        vertex_copy8(&q->image, tex, sizeof(*tex));
-#else
         for (unsigned i = 0; i < sizeof(*tex); ++i) ((BYTE *)&q->image)[i] = ((const BYTE *)tex)[i];
 #endif
-    } else q->image.levels = 0;
+    } else {
+        q->image.levels = 0;
+#ifdef RS_XPDM_TL
+        f->copied[0] = 0;
+#endif
+    }
     q->vertices = address8(vp->v);
     q->bytes = vp->bytes;
     q->stride = vp->stride;
@@ -146,9 +226,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         f->tl.transform = f->transform;
     }
     if (f->tex && f->tex1 && q->style.stage.color > 1 && f->second.layer.stage.color > 1) {
-        vertex_copy8(&f->second.layer.image, &f->images[f->tex1], sizeof(RS8Image));
         if (f->tex2 && f->third.layer.stage.color > 1) {
-            vertex_copy8(&f->third.layer.image, &f->images[f->tex2], sizeof(RS8Image));
             op = op == RS8_MODEL ? RS8_TRIPLE_MODEL : RS8_TRIPLE;
         } else if (rs8_bump(q->style.stage.color)) op = op == RS8_MODEL ? RS8_ENV_MODEL : RS8_ENV;
         else op = op == RS8_MODEL ? RS8_DUAL_MODEL : RS8_DUAL;

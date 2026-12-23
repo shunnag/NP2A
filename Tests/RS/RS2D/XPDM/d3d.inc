@@ -126,10 +126,15 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             clear_context();
         } else if (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) {
 #ifdef RS_XPDM_DX8
+#ifdef RS_XPDM_TL
+            RS8Image *tex = replace8(owner, handle);
+            if (tex && !record_image(primary, s, tex)) forget8(owner, handle, 0);
+#else
             if (handle < RS8_HANDLES) {
                 RS8Image *tex = &owner->images[handle];
                 if (!record_image(primary, s, tex)) tex->levels = 0;
             }
+#endif
 #else
             if (handle == owner->imageHandle) owner->imageHandle = owner->imageBase = 0;
             const DWORD other = DDSCAPS_SYSTEMMEMORY | DDSCAPS_MIPMAP | DDSCAPS_ZBUFFER |
@@ -163,8 +168,12 @@ static DWORD APIENTRY rs_destroy(PDD_DESTROYSURFACEDATA d)
             DWORD handle = s->lpSurfMore ? s->lpSurfMore->dwSurfaceHandle : 0;
             // Managed textures may also have a system-memory surface.
             // A delayed release must not invalidate a different allocation.
+#ifdef RS_XPDM_TL
+            forget8(owner, handle, base);
+#else
             if (handle && handle < RS8_HANDLES && owner->images[handle].offset[0] == base)
                 owner->images[handle].levels = 0;
+#endif
         }
 #else
         else if (base && owner->imageBase == base) {

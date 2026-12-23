@@ -228,6 +228,7 @@ def main():
                          "Tests/RS/RS2D/XPDM/vertex8.inc", "Tests/RS/RS2D/XPDM/metal8.c",
                          "Sources/NP2Core/rs/voodoo2/lighting8.h", "Sources/NP2Core/rs/voodoo2/shader8.h",
                          "Scripts/test-rs-xpdm", "Tests/RS/RS2D/XPDM/dp2.h",
+                         "Scripts/benchmark-rs-xpdm", "Tests/RS/RS2D/XPDM/bindings.c",
                          "Tests/RS/RS2D/XPDM/test-copy.py", "Sources/NP2Core/rs/voodoo2/transfer.h",
                          "Tests/RS/RS2D/XPDM/retire.inc", "Tests/RS/RS2D/XPDM/version.rc",
                          "Tests/RS/RS2D/XPDM/ddraw.inc",
@@ -311,6 +312,7 @@ def main():
                              "Patches/NP2kai/0123-pci-header.patch", "Sources/NP2Core/patched/io/pcidev.h",
                              "Scripts/patch-upstream", "Scripts/test-rs-voodoo2", "Scripts/test-rs-2d",
                              "Scripts/test-rs-xpdm", "Scripts/test-rs-at-glide",
+                             "Scripts/benchmark-rs-xpdm", "Tests/RS/RS2D/XPDM/bindings.c",
                              "Scripts/build-rs-voodoo2"} & paths and
                         b"0123-pci-header" not in patch and
                         not any(p.startswith(("Tests/RS/Voodoo2/", "Tests/RS/RS2D/",

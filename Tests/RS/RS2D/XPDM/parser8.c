@@ -79,9 +79,84 @@ static void long_commands(void)
     assert(!commands(&f, p, DP2_COMMAND_BYTES + 1, &v, &error) && !pushes);
 }
 
+static RS8Image *image_at(Frame *f, DWORD key)
+{
+    unsigned slot = *image_link8(f, key);
+    assert(slot);
+    return &f->images[slot - 1];
+}
+
+static void change_format(Frame *f, DWORD key, DWORD format)
+{
+    RS8Image info = *image_at(f, key);
+    info.format = format;
+    *replace8(f, key) = info;
+}
+
+static void image_handles(void)
+{
+    static Frame f;
+    RS8Image image = {64, 64, RS8_8888, 1, .offset = {FB_SIZE}, .pitch = {256}};
+    RS8Image *slots[] = {&f.packet.image, &f.second.layer.image, &f.third.layer.image};
+    DWORD h = UINT32_MAX;
+    assert(!replace8(&f, 0) && !binding8(&f, 0, 0, 4, slots[0]));
+    *replace8(&f, h) = image;
+    for (unsigned j = 0; j < 3; ++j) {
+        assert(binding8(&f, j, h, 4, slots[j]));
+        assert(f.copied[j] == h && !memcmp(slots[j], &image, sizeof image));
+    }
+    DWORD old = image.offset[0];
+    image.offset[0] += 65536;
+    *replace8(&f, h) = image;
+    forget8(&f, h, old);
+    for (unsigned j = 0; j < 3; ++j) {
+        assert(!f.copied[j] && binding8(&f, j, h, 4, slots[j]));
+        assert(slots[j]->offset[0] == image.offset[0]);
+    }
+    forget8(&f, h, image.offset[0]);
+    for (unsigned j = 0; j < 3; ++j)
+        assert(!f.copied[j] && !binding8(&f, j, h, 4, slots[j]));
+
+    RS8Image *recycled = replace8(&f, 1);
+    static const RS8Image empty;
+    assert(recycled && !memcmp(recycled, &empty, sizeof empty));
+    assert(!binding8(&f, 0, 1, 4, slots[0]));
+    for (unsigned k = 1; k <= RS8_HANDLES; ++k) {
+        *replace8(&f, k) = image;
+        image_at(&f, k)->offset[0] += k * 4;
+    }
+    assert(!replace8(&f, h));
+    // Recycle a single slot while all others remain live. Exercise
+    // collisions, out-of-order releases and malformed replacements.
+    forget8(&f, 3, 0);
+    for (unsigned k = 1; k <= 16384; ++k) {
+        DWORD key = k + RS8_HANDLES;
+        *replace8(&f, key) = image;
+        assert(binding8(&f, 0, key, 4, slots[0]));
+        replace8(&f, key)->levels = RS8_WIDE_LODS + 1;
+        assert(!binding8(&f, 0, key, 4, slots[0]));
+        forget8(&f, key, 0);
+    }
+    for (unsigned k = RS8_HANDLES; k; --k) {
+        if (k == 3) continue;
+        assert(image_at(&f, k)->offset[0] == image.offset[0] + k * 4);
+        forget8(&f, k, 0);
+    }
+    for (unsigned k = 0; k < RS8_HANDLES; ++k) assert(!f.heads[k]);
+    // Keys 1, 0x1000 and 0x01000000 have the same bucket.
+    *replace8(&f, 1) = image;
+    *replace8(&f, 0x1000) = image;
+    *replace8(&f, 0x1000000) = image;
+    forget8(&f, 0x1000, 0);
+    forget8(&f, 1, 0);
+    assert(binding8(&f, 0, 0x1000000, 4, slots[0]));
+    puts("Direct3D 8: high, reused and colliding texture handles OK");
+}
+
 int main(void)
 {
     copies();
+    image_handles();
     long_commands();
     (void)rs3dInterface;
     (void)xpdmInterface;
@@ -118,7 +193,7 @@ int main(void)
     assert(commands(&f, state, sizeof state, &v, &error));
     assert(f.tex == 7 && q->style.blend && q->style.cull == 3 && f.transform == 2);
     assert(!commands(&f, ix, sizeof ix, &v, &error) && log_id == 187);
-    f.images[7] = (RS8Image){64, 64, RS8_8888, 1, .offset = {FB_SIZE}, .pitch = {256}};
+    *replace8(&f, 7) = (RS8Image){64, 64, RS8_8888, 1, .offset = {FB_SIZE}, .pitch = {256}};
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->image.offset[0] == FB_SIZE);
     f.transform = 0x103;
     assert(!commands(&f, ix, sizeof ix, &v, &error));
@@ -168,11 +243,11 @@ int main(void)
     assert(commands(&f, bind, sizeof bind, &v, &error) && f.tex1 == 8);
     f.transform = 0;
     assert(!commands(&f, ix, sizeof ix, &v, &error));
-    f.images[8] = (RS8Image){64, 64, RS8_565, 1, .offset = {FB_SIZE + 16384}, .pitch = {128}};
+    *replace8(&f, 8) = (RS8Image){64, 64, RS8_565, 1, .offset = {FB_SIZE + 16384}, .pitch = {128}};
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_DUAL_MODEL);
     assert(q->image.format == RS8_8888 && f.second.layer.image.format == RS8_565);
-    assert(!memcmp(&q->image, &f.images[7], sizeof(RS8Image)));
-    assert(!memcmp(&f.second.layer.image, &f.images[8], sizeof(RS8Image)));
+    assert(!memcmp(&q->image, image_at(&f, 7), sizeof(RS8Image)));
+    assert(!memcmp(&f.second.layer.image, image_at(&f, 8), sizeof(RS8Image)));
     assert(f.third.layer.stage.color == 1 && f.third.layer.stage.coord == 2);
     assert(f.third.texture[0] == 0x3f800000);
     matrix[4] = 18;
@@ -184,12 +259,12 @@ int main(void)
     assert(f.middle_bump[1] == 0x3f000000 && f.middle_bump[4] == 0x3f800000 &&
            f.middle_bump[5] == 0xbe800000 && !f.bump[1]);
     assert(!commands(&f, ix, sizeof ix, &v, &error));
-    f.images[9] = f.images[8];
+    *replace8(&f, 9) = *image_at(&f, 8);
     // The middle texture must provide both displacement and luminance.
     assert(!commands(&f, ix, sizeof ix, &v, &error));
-    f.images[8].format = RS8_L6V5U5;
+    change_format(&f, 8, RS8_L6V5U5);
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_TRIPLE_MODEL);
-    assert(!memcmp(&f.third.layer.image, &f.images[9], sizeof(RS8Image)));
+    assert(!memcmp(&f.third.layer.image, image_at(&f, 9), sizeof(RS8Image)));
     v.type = 0x2c4;
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_TRIPLE);
     f.third.layer.stage.color = RS8_BUMP;
@@ -197,7 +272,7 @@ int main(void)
     f.third.layer.stage.color = 1;
     assert(!commands(&f, ix, sizeof ix, &v, &error));
     f.second.layer.stage.color = 4;
-    f.images[8].format = RS8_565;
+    change_format(&f, 8, RS8_565);
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_DUAL);
     f.third.layer.stage.color = 7;
     f.tex2 = RS8_HANDLES;
@@ -209,17 +284,17 @@ int main(void)
     assert(commands(&f, env, sizeof env, &v, &error));
     assert(f.bump[2] == 0x3f000000 && f.bump[4] == 0x3f800000 && f.bump[5] == 0xbe800000);
     assert(!commands(&f, ix, sizeof ix, &v, &error));
-    f.images[7].format = RS8_V8U8;
+    change_format(&f, 7, RS8_V8U8);
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_ENV);
     q->style.stage.color = RS8_BUMP_LUMINANCE;
     assert(!commands(&f, ix, sizeof ix, &v, &error));
-    f.images[7].format = RS8_L6V5U5;
+    change_format(&f, 7, RS8_L6V5U5);
     v.type = 0x212;
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_ENV_MODEL);
     f.tex1 = 0;
     assert(!commands(&f, ix, sizeof ix, &v, &error));
     q->style.stage.color = 4;
-    f.images[7].format = RS8_8888;
+    change_format(&f, 7, RS8_8888);
     v.type = 0x2c4;
     f.tex1 = RS8_HANDLES;
     assert(!commands(&f, ix, sizeof ix, &v, &error));
