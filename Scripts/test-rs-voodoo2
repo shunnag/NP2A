@@ -24,7 +24,7 @@ machine = PCI["machine"]
 replace = PCI["replace"]
 
 
-def attach_boards(project, edit):
+def attach_boards(project, edit, *, textures=False):
     core = project / "Sources/NP2Core"
     edit("patched/io/iocore.c", lambda s: "extern void v2_bind(void);\n" +
          replace(s, "pcidev_bind,", "pcidev_bind,\n#if defined(NP2A_RS)\n\tv2_bind,\n#endif"))
@@ -49,7 +49,8 @@ def attach_boards(project, edit):
         return s
 
     edit("patched/i386c/cpumem.c", attach_mmio)
-    edit("rs/ports.c", lambda s: s + "\n" + (LAB / "bus.inc").read_text())
+    option = "#define V2_TEXTURE_SCENE 1\n" if textures else ""
+    edit("rs/ports.c", lambda s: s + "\n" + option + (LAB / "bus.inc").read_text())
     screen = "void np2a_scrn_get(np2a_framebuffer *fb)\n{"
     edit("port/np2a_scrnmng.c", lambda s: replace(s, screen, screen + """
 #if defined(NP2A_RS)
@@ -71,18 +72,22 @@ def attach_boards(project, edit):
         }
     }"""))
     shutil.copy2(ROOT / "Tests/RS/Win32/dialog.h", project / "Bench")
-    for name in ("v2.inc", "check.c", "scene.h", "raster.h", "fifo.h", "setup.h", "setup-test.inc",
+    for name in ("v2.inc", "check.c", "scene.h", "raster.h", "texture.h", "fifo.h", "setup.h", "setup-test.inc",
+                 "texture-test.inc", "texture-scene.h",
                  "orbit.h", "orbit-test.inc", "list.h", "motion.h", "transport.h", "monitor.h"):
         shutil.copy2(LAB / name, project / "Bench")
         if name.endswith(".h"):
             shutil.copy2(LAB / name, core / "rs")
+    if textures:
+        check = project / "Bench/check.c"
+        check.write_text(option + check.read_text())
 
 
-def build_host(project, asan=False):
-    return PCI["build_host"](project, asan, boards=attach_boards)
+def build_host(project, asan=False, *, textures=False):
+    return PCI["build_host"](project, asan, boards=partial(attach_boards, textures=textures))
 
 
-def build_driver(tmp, llvm, flags, objects, *, archive=None, words=False, version=2):
+def build_driver(tmp, llvm, flags, objects, *, archive=None, words=False, version=2, textures=False):
     sdk = llvm / "i686-w64-mingw32"
     command = tmp / "commands"
     obj, driver = tmp / "driver.obj", tmp / "RSV2.SYS"
@@ -91,6 +96,8 @@ def build_driver(tmp, llvm, flags, objects, *, archive=None, words=False, versio
         objects.extend(runpy.run_path(str(LAB / "glide.py"))["build"](tmp, llvm, archive, version))
         mode = [f"-DV2_GLIDE={version}"]
         flags.extend(mode)
+    if textures:
+        mode.append("-DV2_TEXTURE_SCENE")
     subprocess.run(["cc", "-O2", *mode, LAB / "commands.c", "-o", command], check=True)
     with (tmp / "commands.inc").open("xb") as out:
         subprocess.run([command], stdout=out, check=True)
@@ -112,6 +119,7 @@ def main():
     p.add_argument("--asan", action="store_true")
     p.add_argument("--software-only", action="store_true", help="test only the portable raster and scanout model")
     p.add_argument("--benchmark", action="store_true", help="compare single, serial and parallel host rendering")
+    p.add_argument("--textures", action="store_true", help="render perspective textures in the 1024x768 still")
     p.add_argument("--png", type=Path, help="new file for the exact 1024x768 RGB565 output")
     p.add_argument("--hdi", type=Path, help="shut-down Xe10 desktop with automatic logon, tested only on a copy")
     p.add_argument("--llvm-mingw", type=Path, help="LLVM-MinGW root for the optional Windows diagnostic")
@@ -180,16 +188,17 @@ def main():
             subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-DV2_STANDALONE",
                             *(["-fsanitize=address,undefined"] if args.asan else []),
                             *(["-DV2_BENCH"] if args.benchmark else []),
+                            *(["-DV2_TEXTURE_SCENE"] if args.textures else []),
                             LAB / "check.c", "-lm", "-lz", "-o", binary], check=True)
             subprocess.run([binary, *output], cwd=tmp, check=True)
             return
-        binary = build_host(tmp / "host", args.asan)
+        binary = build_host(tmp / "host", args.asan, textures=args.textures)
         subprocess.run([binary, machine(tmp / "test"), "2", *output], cwd=tmp, check=True)
         if args.hdi:
             PCI["windows"](binary, tmp, args.llvm_mingw.resolve(), args.hdi.resolve(),
                            count=args.cards, prepare=args.prepare_pci,
                            extra=partial(build_driver, archive=archive, words=args.word_transfers,
-                                         version=version) if args.draw else None,
+                                         version=version, textures=args.textures) if args.draw else None,
                            query=query, glide=version if archive else 0)
             if args.draw:
                 verify = runpy.run_path(str(LAB / "verify.py"))["verify"]

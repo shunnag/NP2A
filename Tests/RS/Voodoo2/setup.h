@@ -6,17 +6,21 @@
 #define RS_V2_SETUP_H
 
 enum {
-    V2_P3_RGB = 1 << 10, V2_P3_A = 1 << 11, V2_P3_Z = 1 << 12, V2_P3_ST = 1 << 15,
+    V2_P3_RGB = 1 << 10, V2_P3_A = 1 << 11, V2_P3_Z = 1 << 12,
+    V2_P3_WB = 1 << 13, V2_P3_W0 = 1 << 14, V2_P3_ST = 1 << 15,
     V2_P3_FAN = 1 << 22, V2_P3_CULL = 1 << 23, V2_P3_NEG = 1 << 24,
     V2_P3_FIXED_SIGN = 1 << 25, V2_P3_PACKED = 1 << 28
 };
 
 static unsigned v2_vertex_size(uint32_t h)
 {
-    /* Reject W, perspective, independent TMU1 planes and reserved bits.
+    /* Support global W and local W0 (which overrides W for both TMUs).
+       Reject independent TMU1 planes and reserved bits.
        Alpha is consumed but has no effect in the supported RGB565 modes. */
-    if (h & (0x0c000000u | (0xfffu << 10 & ~(V2_P3_RGB | V2_P3_A | V2_P3_Z | V2_P3_ST)))) return 0;
+    if (h & (0x0c000000u | (0xfffu << 10 & ~(V2_P3_RGB | V2_P3_A | V2_P3_Z |
+                                          V2_P3_WB | V2_P3_W0 | V2_P3_ST)))) return 0;
     unsigned n = 2 + !!(h & V2_P3_Z) + 2 * !!(h & V2_P3_ST);
+    n += !!(h & V2_P3_WB) + !!(h & V2_P3_W0);
     if (h & V2_P3_PACKED) return n + !!(h & (V2_P3_RGB | V2_P3_A));
     return n + 3 * !!(h & V2_P3_RGB) + !!(h & V2_P3_A);
 }
@@ -50,6 +54,8 @@ static bool v2_vertex(const V2Card *c, unsigned *i, uint32_t h, V2Vertex *v)
         if ((h & V2_P3_A) && !v2_float_word(c, i, 4096, 0, 255 << 12, &alpha)) return false;
     }
     if ((h & V2_P3_Z) && !v2_float_word(c, i, 4096, 0, 65535 << 12, &v->value[3])) return false;
+    if ((h & V2_P3_WB) && !v2_float_word(c, i, 1 << 30, INT32_MIN, INT32_MAX, &v->value[6])) return false;
+    if ((h & V2_P3_W0) && !v2_float_word(c, i, 1 << 30, INT32_MIN, INT32_MAX, &v->value[6])) return false;
     if (h & V2_P3_ST) for (int k = 4; k < 6; k++)
         if (!v2_float_word(c, i, 1 << 18, INT32_MIN, INT32_MAX, &v->value[k])) return false;
     return true;
@@ -73,9 +79,11 @@ static bool v2_setup_triangle(V2Card *c, uint32_t h, const V2Vertex *third)
             return true;
         }
     }
-    static const unsigned param[] = {V2_RED, V2_RED+4, V2_RED+8, V2_Z, V2_S, V2_T};
-    for (unsigned k = 0; k < 6; ++k) {
-        if (!(h & (k < 3 ? V2_P3_RGB : k == 3 ? V2_P3_Z : V2_P3_ST))) continue;
+    static const unsigned param[] = {V2_RED, V2_RED+4, V2_RED+8, V2_Z, V2_S, V2_T, V2_W};
+    static const unsigned flags[] = {V2_P3_RGB, V2_P3_RGB, V2_P3_RGB, V2_P3_Z, V2_P3_ST,
+                                     V2_P3_ST, V2_P3_WB | V2_P3_W0};
+    for (unsigned k = 0; k < sizeof(param)/sizeof(*param); ++k) {
+        if (!(h & flags[k])) continue;
         int64_t start = first->value[k];
         int64_t u = second->value[k] - start, v = third->value[k] - start;
         int64_t x = (u * (d.y-a.y) - v * (b.y-a.y)) * 16 / area;

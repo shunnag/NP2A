@@ -31,6 +31,8 @@ Windows 2000 Professional 日本語版で、[このエディションの上限](
 
 [![SLIで連続描画した2本の輪の最初のコマ](Docs/images/rs-voodoo2-orbit.png)](Docs/RS/voodoo2.md#パケット3で立体を動かす)
 
+[透視補正とバイリニア補間の試験画像を見る](Docs/RS/voodoo2.md#透視補正とテクスチャの境界)
+
 </details>
 
 <details>

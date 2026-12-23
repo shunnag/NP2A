@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum {
-    V2_STATUS = 0, V2_AX = 8, V2_RED = 0x20, V2_Z = 0x2c, V2_S = 0x34, V2_T = 0x38,
+    V2_STATUS = 0, V2_AX = 8, V2_RED = 0x20, V2_Z = 0x2c, V2_S = 0x34, V2_T = 0x38, V2_W = 0x3c,
     V2_TRI = 0x80, V2_COLOR_PATH = 0x104, V2_FBZ = 0x110, V2_LFB_MODE = 0x114,
     V2_CLIP_X = 0x118, V2_CLIP_Y = 0x11c, V2_NOP = 0x120, V2_FILL = 0x124,
     V2_SWAP = 0x128, V2_ZA = 0x130, V2_COLOR1 = 0x148, V2_DIM = 0x20c,
@@ -33,7 +33,7 @@ enum {
 typedef struct { int x, y; } V2Point;
 typedef struct {
     V2Point at;
-    int32_t value[6]; /* RGB, Z, ST as accepted by the triangle engine */
+    int32_t value[7]; /* RGB, Z, ST, 1/W as accepted by the triangle engine */
 } V2Vertex;
 
 typedef struct {
@@ -121,21 +121,20 @@ static inline bool v2_span(const V2Point *v, int y16, unsigned *first, unsigned 
     return *first < *end;
 }
 
-static inline int64_t v2_plane(const V2Card *c, unsigned offset, int x16, int y16, unsigned frac)
+static inline int64_t v2_raw_plane(const V2Card *c, unsigned offset, int x16, int y16)
 {
     const uint32_t *r = &c->reg[offset/4];
     int64_t u = (int64_t)(int32_t)r[0] * 16 + (int64_t)(int32_t)r[8] * x16 +
                 (int64_t)(int32_t)r[16] * y16;
-    return u >> (4 + frac);
+    return u;
 }
 
-/* Shared by the ordinary and depth-tested paths. */
-static inline uint16_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy)
+static inline int64_t v2_plane(const V2Card *c, unsigned offset, int x16, int y16, unsigned frac)
 {
-    unsigned u = (unsigned)v2_plane(c, V2_S, dx, dy, 18) & 255;
-    unsigned w = (unsigned)v2_plane(c, V2_T, dx, dy, 18) & 255;
-    return c->texture[unit][(c->texbase[unit] + w * 256 + u) & (V2_WORDS-1)];
+    return v2_raw_plane(c, offset, x16, y16) >> (4 + frac);
 }
+
+#include "texture.h"
 
 static inline uint16_t v2_shade(const V2Card *c, int dx, int dy)
 {
@@ -174,10 +173,6 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     V2Point v[3];
     unsigned unit = 0;
     if (triangle) {
-        if (path == V2_TEX_COLOR) {
-            unit = c->mode[0] == V2_565;
-            if (c->mode[unit] != (V2_565 | V2_REPLACE)) return false;
-        } else if (path != 0 && path != 2) return false;
         int xmin = 32767, xmax = -32768, ymin = 32767, ymax = -32768;
         for (int i = 0; i < 3; ++i) {
             int x = (int16_t)c->reg[V2_AX/4 + i*2];
@@ -188,6 +183,10 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
             if (y < ymin) ymin = y;
             if (y > ymax) ymax = y;
         }
+        if (path == V2_TEX_COLOR) {
+            unit = c->mode[0] == V2_565;
+            if (!v2_tex_setup(c, unit, v)) return false;
+        } else if (path != 0 && path != 2) return false;
         int64_t area = v2_side(v[0], v[1], v[2]);
         if (!area || xmax <= 0 || ymax <= 0) return true;
         if ((cmd >> 31) != (area < 0)) return false;
@@ -342,11 +341,11 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
     case V2_CLIP_X: case V2_CLIP_Y: case V2_FBZ: case V2_COLOR_PATH:
     case V2_LFB_MODE: case V2_COLOR1: case V2_ZA: break;
     default: {
-        /* Position, three color planes, Z and one shared pair of affine
-           S/T planes, including their X and Y increments. */
+        /* Position, three color planes, Z and shared texture
+           S/T and reciprocal W planes, including their X and Y increments. */
         unsigned group = (reg - 0x20u) % 0x20;
         if (reg < V2_AX || reg >= V2_TRI ||
-            (reg >= 0x20 && group > 12 && group != 0x14 && group != 0x18)) return false;
+            (reg >= 0x20 && group > 12 && group != 0x14 && group != 0x18 && group != 0x1c)) return false;
         break;
     }
     }

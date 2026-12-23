@@ -157,7 +157,24 @@ Glide 3の方式ではMacのプロセスCPU時間が中央値で約54%減りま�
 
 ### セットアップエンジンの範囲
 
-[仕様書5.69～5.85節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=76)と[11.3.6節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=125)、[Glideのヘッダー](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/incsrc/cvgdefs.h#L77-L96)、[MAMEでの頂点の扱い](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_2.cpp#L398-L522)を参照しました。[実験実装](../../Tests/RS/Voodoo2/setup.h)は独立三角形、ストリップ、ファン、同じ属性での継続、向きによる除外、パック色・浮動小数点色、Z、アフィン変換のST0に対応します。アルファ成分は読み飛ばします。座標は12.4固定小数点、傾きは64ビット整数で計算します。非有限値や未対応の属性は拒否します。
+[仕様書5.69～5.85節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=76)と[11.3.6節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=125)、[Glideのヘッダー](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/incsrc/cvgdefs.h#L77-L96)、[MAMEでの頂点の扱い](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_2.cpp#L398-L522)を参照しました。[実験実装](../../Tests/RS/Voodoo2/setup.h)は独立三角形、ストリップ、ファン、同じ属性での継続、向きによる除外、パック色・浮動小数点色、Z、Wb、W0、ST0に対応します。W0を指定した場合はWbより優先します。2基は同じ座標とWを使い、独立したW1とST1は受け付けません。アルファ成分は読み飛ばします。座標は12.4固定小数点、傾きは64ビット整数で計算します。非有限値や未対応の属性は拒否します。
+
+## 透視補正とテクスチャの境界
+
+[![水色と橙の立方体に格子と文字を投影した1024×768のSLI出力](../images/rs-voodoo2-textures.png)](../images/rs-voodoo2-textures.png)
+
+これはWindows 2000の試験用ドライバが出力をSLIに切り替えた時の画像です。試験用の命令列は[6面の模様と頂点](../../Tests/RS/Voodoo2/texture-scene.h)を含みます。左右の立方体で使うテクスチャユニットを切り替えます。各カードの各ユニットに96×96画素を3面分ずつ、計55,296テクセルを送りました。
+
+| 確認項目 | 結果 |
+|---|---|
+| 1枚での描画、2枚の偶奇行合成、WindowsのWDM経由の出力 | 786,432画素が一致、RGB565のCRC32は `f15102df` |
+| 転送先 | カードごとに2ユニット×192行。テクスチャとフレームバッファはカード間で独立 |
+| 別計算での照合 | 64条件×512画素で差分0。負の座標、256の境界、座標ごとの繰り返しと端の固定、最近傍とバイリニアを含む |
+| 元の72コマ | Glide 3経由でCRC32は `fe836015`。2Dに戻した後のXe10も480,000画素が一致 |
+
+[Voodoo2の補間レジスタ](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=32)と[textureMode](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=79)、[Glideの定義](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/incsrc/cvgdefs.h#L321-L328)を参照しました。[試験実装](../../Tests/RS/Voodoo2/texture.h)は14.18形式のS/W、T/Wと2.30形式の1/Wを画素中心まで補間し、画素ごとに除算します。1/Wが0以下になる三角形は描画前に拒否します。バイリニアは半テクセルを引いてから、隣り合う4点を小数8ビットの重みで混ぜます。[座標の取り方の参考](https://sources.debian.org/src/mame/0.289%2Bdfsg1-1/src/devices/video/voodoo_render.cpp)と[独立した浮動小数点の検算](../../Tests/RS/Voodoo2/texture-test.inc)があります。
+
+対応範囲は256×256のRGB565、レベル0、拡大と縮小が同じフィルタの場合です。試験したのは2基の切り替えまでです。実チップの逆数近似や丸めの再現、製品版ドライバでのゲームの動作は未確認です。
 
 ## 同じ描画命令を使った速度比較
 
@@ -178,6 +195,7 @@ Glide 3の方式ではMacのプロセスCPU時間が中央値で約54%減りま�
 ```sh
 # アルゴリズムと境界の検査。Windowsは不要
 Scripts/test-rs-voodoo2 --software-only --asan
+Scripts/test-rs-voodoo2 --software-only --textures --asan --png /tmp/rs-v2-textures.png
 Scripts/test-rs-voodoo2 --software-only --benchmark
 
 # RSのPCI BIOSとメモリアクセスを含む。出力名は未使用のものを指定
@@ -208,6 +226,11 @@ Scripts/test-rs-voodoo2 --hdi "$src" --llvm-mingw "$llvm" \
   --prepare-pci --cards 2 --draw --glide-source "/tmp/glide-$rev.tar.gz" \
   --glide-api 3 --motion /tmp/rs-v2-glide3.png
 cmp /tmp/rs-v2-glide.png /tmp/rs-v2-glide3.png
+
+# 静止画のみ透視補正した場面に置き換え、Windowsからの描画と照合する
+Scripts/test-rs-voodoo2 --hdi "$src" --llvm-mingw "$llvm" \
+  --prepare-pci --cards 2 --draw --textures --monitor-png /tmp/rs-v2-textures-win.png
+cmp /tmp/rs-v2-textures.png /tmp/rs-v2-textures-win.png
 ```
 
 前提は[PCI移行の手順](windows2000-pci.md)と同じです。PCI対応済みのディスクでは `--prepare-pci` を外します。列挙だけを調べる場合は `--draw` とゲストの画像出力指定を外し、`--cards 0`、`1`、`2` を切り替えます。
@@ -220,5 +243,5 @@ cmp /tmp/rs-v2-glide.png /tmp/rs-v2-glide3.png
 - [GlideのSLI初期化](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/sli.c#L121-L147)から、横64画素のタイル数、縦半分と余分な1行、32行境界に切り上げる計算を照合しました。800×600では横13タイル、バッファ間隔は130ページです。[書き込み監視の開始](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/sli.c#L541-L546)や読み出し側の選択に合わせ、2枚が同じ読み出しに同時応答する状態を拒否します。
 - [描画モデル](../../Tests/RS/Voodoo2/raster.h)は12.4固定小数点の頂点、矩形クリップ、平面補間、RGB565、2つのTMUのレベル0の一部を扱います。内部バンク配置は線形化し、同期点はRSのフレーム境界を使います。メモリやクロックのサイクル精度、実機の発色・丸めの一致は未検証です。
 - 深度は[仕様書の描画レジスタ](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=46)と[Glideのビット定義](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/incsrc/cvgdefs.h#L458-L538)を参照しました。固定小数点Z補間、飽和、整数比較、色と深度の書き込みマスク、クリア、補助面の読み出しに対応し、単色・頂点色補間・テクスチャと併用できます。Wバッファや深度バイアスは未実装です。
-- 次に必要なのは残りのパケット形式とbusyの時間、RAMDAC・PLL、リセットとメモリ容量検出、透視補正・フィルタです。3Dゲームの描画速度は測っていません。
+- 次に必要なのは残りのパケット形式とbusyの時間、RAMDAC・PLL、リセットとメモリ容量検出、ミップマップと2基の色の合成です。3Dゲームの描画速度は測っていません。
 - [NP21/Wへの提案](../../Patches/NP21W/README.md)は、PCI BIOS検索と構成ヘッダー修正だけでも検証できます。本流への `Scripts/export-rs --component pci` には試験カードとゲストドライバを入れません。

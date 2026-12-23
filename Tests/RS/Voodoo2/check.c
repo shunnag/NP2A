@@ -3,6 +3,9 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "transport.h"
 #include "monitor.h"
+#ifdef V2_TEXTURE_SCENE
+#include "texture-scene.h"
+#endif
 #include <stdio.h>
 #include <zlib.h>
 #define REQUIRE(e) do { if (!(e)) { \
@@ -232,7 +235,11 @@ void v2_verify_monitor(const uint8_t *bgrx, unsigned pitch)
     uint16_t *ref = malloc(N * 2), *out = malloc(N * 2);
     REQUIRE(cmd && one && ref && out && pitch >= 1024*4);
     configure(one, 1024, 768, false);
+#ifdef V2_TEXTURE_SCENE
+    texture_scene(cmd);
+#else
     v2_scene(cmd, 1024, 768);
+#endif
     feed(one, cmd);
     REQUIRE(v2_vblank(one, NULL) && v2_scanout(one, NULL, ref, N));
     unsigned diff = 0;
@@ -465,6 +472,7 @@ static void flip_test(void)
 /* Register words must remain invisible until the complete packet has
    arrived. The explicit bump path is independent of address order. */
 #include "setup-test.inc"
+#include "texture-test.inc"
 #include "orbit-test.inc"
 
 #ifndef V2_STANDALONE
@@ -533,7 +541,7 @@ static void fifo_guards(void)
         1, 4, 7, 8, 0x18, 0x80000000, (1u << 16) | (V2_INIT7 << 1) | 1,
         (1u << 16) | (V2_CMD_BUMP << 1) | 1, 0xffff8001, 0xffff0001,
         5, 13, 0x4000000d, 0xc0000005, 0x8040000d, 0xc400000d, 0x803ffffd,
-        3, 0x43, 0xdb, 0x20c3, 0x400c3, 0x040000c3
+        3, 0x43, 0xdb, 0x100c3, 0x200c3, 0x400c3, 0x040000c3 /* W1, ST1, reserved */
     };
     for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
         configure(c, 800, 600, false);
@@ -664,6 +672,43 @@ static void monitor_test(void)
     puts("Monitor: primary pins, interleave, stale frames, blank, lost link and 2D restore OK");
 }
 
+#ifdef V2_TEXTURE_SCENE
+static void filter_scene(const char *dump)
+{
+    enum { N = 1024*768 };
+    V2Card *cards = calloc(3,sizeof(*cards));
+    V2Stream *s = malloc(sizeof(*s)), *fifo = malloc(sizeof(*fifo));
+    uint16_t *one = malloc(2*N), *pair = malloc(2*N);
+    REQUIRE(cards && s && fifo && one && pair);
+    configure(cards,1024,768,true);
+    configure(cards+2,1024,768,false);
+    texture_scene(s);
+    feed(cards+2,s);
+    REQUIRE(v2_vblank(cards+2,NULL) && v2_scanout(cards+2,NULL,one,N));
+    v2_pack(fifo,s,true);
+    for (int i = 0; i < 2; ++i) {
+        cards[i].pci |= V2_PCI_FIFO;
+        feed(cards+i,fifo);
+        REQUIRE(cards[i].downloads == 2*3*96*96);
+        REQUIRE(cards[i].fifo.packets[5] == 2*192);
+    }
+    REQUIRE(v2_vblank(cards,cards+1) && v2_scanout(cards,cards+1,pair,N));
+    REQUIRE(!memcmp(one,pair,2*N));
+#ifndef V2_STANDALONE
+    v2_rs_render(1024,768,fifo,pair);
+    REQUIRE(!memcmp(one,pair,2*N));
+#endif
+    if (dump) png(dump,pair,1024,768);
+    printf("Perspective: 2 x 3 texture patches, %u FIFO writes, %u SLI pixels, CRC32=%08lx\n",
+           fifo->n, N, crc32(0, (const Bytef *)pair, N*2));
+    free(one);
+    free(pair);
+    free(fifo);
+    free(s);
+    free(cards);
+}
+#endif
+
 void v2_check(const char *dump)
 {
     check_edges();
@@ -671,6 +716,7 @@ void v2_check(const char *dump)
     fifo_guards();
     fifo_downloads();
     packet3();
+    texture_test();
     orbit_test(NULL);
     fifo_scene(true);
     fifo_scene(false);
@@ -678,7 +724,12 @@ void v2_check(const char *dump)
     flip_test();
     exercise(640, 480, NULL);
     exercise(800, 600, NULL);
+#ifdef V2_TEXTURE_SCENE
+    exercise(1024, 768, NULL);
+    filter_scene(dump);
+#else
     exercise(1024, 768, dump);
+#endif
 }
 #ifdef V2_STANDALONE
 #ifdef V2_BENCH

@@ -186,7 +186,16 @@ V2_API int v2_windows_sync(uint16_t *frame, unsigned pixels)
             const V2Fifo *f = &c->fifo;
             V2_REQUIRE(c->rejected && f->packets[1] && f->packets[4] && f->jumps && !f->stored);
             V2_REQUIRE(!c->reg[V2_CMD_DEPTH/4] && !c->reg[V2_CMD_HOLES/4]);
-            V2_REQUIRE(f->packets[5] == (s.width == 800 ? 0u : 48u));
+            /* The 800x600 depth pass reuses the first 2,048 texels.
+             * The 1024x768 pass programs either two groups of 192 texture
+             * rows or the original level-zero + LFB stripes. */
+#ifdef V2_TEXTURE_SCENE
+            const unsigned spans = 2*192, texels = 2*3*96*96;
+#else
+            const unsigned spans = 48, texels = 2048;
+#endif
+            V2_REQUIRE(f->packets[5] == (s.width == 800 ? 0 : spans));
+            V2_REQUIRE(c->downloads == 2048 + (s.width == 800 ? 0 : texels));
             printf("WDM FIFO %u: %u words, %u runs, %u masked, %u spans, %u wraps, read=%08x\n",
                    i, f->writes, f->packets[1], f->packets[4], f->packets[5], f->jumps, c->reg[V2_CMD_READ/4]);
         }

@@ -2,6 +2,9 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include <stdio.h>
 #include "orbit.h"
+#ifdef V2_TEXTURE_SCENE
+#include "texture-scene.h"
+#endif
 
 static void emit(const char *name, const V2Stream *s)
 {
@@ -33,7 +36,11 @@ int main(void)
     for (unsigned i = 0; i < stream.n; ++i)
         if (stream.words[i].offset == V2_INIT1) stream.words[i].value |= V2_OUTPUT;
     emit("primaryMode", &stream);
+#ifdef V2_TEXTURE_SCENE
+    texture_scene(&stream);
+#else
     v2_scene(&stream, 1024, 768);
+#endif
     after = v2_pack(&fifo, &stream, true);
     printf("#define AFTER_WIDE 0x%xu\n", after);
     emit("wideWords", &fifo);

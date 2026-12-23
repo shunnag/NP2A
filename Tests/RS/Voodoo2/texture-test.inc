@@ -1,0 +1,105 @@
+/* Compare the packet parser, plane setup and both SLI phases to a
+ * screen-space floating point oracle. No register or address helper
+ * from the rasterizer is used to derive the requested colour.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+static unsigned tex_pattern(unsigned unit, unsigned x, unsigned y)
+{
+    return (x * 31313u + y * 4309u + (x ^ y) * 0xa511u + unit * 2531u) & 65535;
+}
+
+static unsigned tex_index(int i, unsigned clamp)
+{
+    if (i < 0) return clamp ? 0 : (i % 256 + 256) % 256;
+    return i > 255 && clamp ? 255 : i % 256;
+}
+
+static unsigned tex_reference(unsigned unit, unsigned mode, double x, double y)
+{
+    double w = mode & 1 ? .5 + (x + y) / 128 : 1;
+    double s = (10.75*x + .25*y - 4) / w, t = (15.5*y - .5*x - 3.25) / w;
+    if (!(mode & 2))
+        return tex_pattern(unit, tex_index((int)floor(s), mode & 64), tex_index((int)floor(t), mode & 128));
+    s -= .5;
+    t -= .5;
+    double fs = floor((s - floor(s))*256)/256, ft = floor((t - floor(t))*256)/256;
+    double r = 0, g = 0, b = 0;
+    for (int j = 0; j < 2; ++j) for (int i = 0; i < 2; ++i) {
+        unsigned x0 = tex_index((int)floor(s) + i, mode & 64);
+        unsigned y0 = tex_index((int)floor(t) + j, mode & 128);
+        unsigned p = tex_pattern(unit, x0, y0);
+        unsigned red = p / 2048, green = p / 32 % 64, blue = p % 32;
+        double area = (i ? fs : 1-fs) * (j ? ft : 1-ft);
+        r += area * (red*8 + red/4);
+        g += area * (green*4 + green/16);
+        b += area * (blue*8 + blue/4);
+    }
+    return (unsigned)(r/8)*2048 + (unsigned)(g/4)*32 + (unsigned)(b/8);
+}
+
+static void texture_test(void)
+{
+    V2Card *cards = calloc(2, sizeof *cards);
+    V2Stream *s = calloc(1, sizeof *s);
+    REQUIRE(cards && s);
+    unsigned tested = 0;
+    for (unsigned k = 0; k < 64; ++k) {
+        /* WB only, W0 only, both (TMU value takes precedence), or affine.
+         * All coefficients are dyadic. No input conversion error is expected. */
+        unsigned unit = k & 1, kind = k >> 4;
+        unsigned mode = V2_565 | V2_REPLACE | ((k & 2) ? V2_LINEAR : 0) |
+                        ((k & 12) << 4) | (kind ? V2_PERSPECTIVE : 0);
+        unsigned wb = kind & 1, w0 = kind & 2;
+        configure(cards, 32, 16, true);
+        v2_fifo_setup(s, false);
+        unsigned p = 0;
+        v2_push(s, V2_CMD + 4*p++, 3 | (6 << 6) | (wb ? 8192 : 0) | (w0 ? 16384 : 0) | 32768);
+        static const unsigned xy[][2] = {{0,0},{32,0},{32,16},{0,0},{32,16},{0,16}};
+        for (unsigned i = 0; i < 6; ++i) {
+            float x = xy[i][0], y = xy[i][1], w = .5f + (x+y)/128;
+            v2_push(s, V2_CMD + 4*p++, bits(x));
+            v2_push(s, V2_CMD + 4*p++, bits(y));
+            if (wb) v2_push(s, V2_CMD + 4*p++, bits(w0 ? .25f : w));
+            if (w0) v2_push(s, V2_CMD + 4*p++, bits(w));
+            v2_push(s, V2_CMD + 4*p++, bits(10.75f*x + .25f*y - 4));
+            v2_push(s, V2_CMD + 4*p++, bits(15.5f*y - .5f*x - 3.25f));
+        }
+        v2_push(s, V2_INIT7, 0);
+        for (unsigned phase = 0; phase < 2; ++phase) {
+            V2Card *c = cards + phase;
+            c->pci |= V2_PCI_FIFO;
+            REQUIRE(v2_put(c, V2_TEX_MODE, V2_565));
+            REQUIRE(v2_put(c, V2_TEX_MODE + (0x800u << unit), mode));
+            REQUIRE(v2_put(c, V2_TEX_BASE, 0x7ffff)); /* wrap after four words */
+            for (unsigned y = 0; y < 256; ++y) for (unsigned x = 0; x < 256; x += 2) {
+                unsigned pair = tex_pattern(unit, x, y) | tex_pattern(unit, x+1, y) << 16;
+                REQUIRE(v2_put(c, V2_TEX + unit*V2_TMU_APERTURE + 512*y + 2*x, pair));
+            }
+            REQUIRE(v2_put(c, V2_COLOR_PATH, V2_TEX_COLOR));
+            REQUIRE(v2_put(c, V2_FBZ, V2_RGB));
+            feed(c, s);
+            REQUIRE(c->fragments == 256 && c->fifo.packets[3] == 1 && c->triangles == 2);
+        }
+        uint16_t frame[32*16];
+        REQUIRE(v2_scanout(cards, cards+1, frame, 32*16));
+        for (unsigned y = 0; y < 16; ++y) for (unsigned x = 0; x < 32; ++x) {
+            REQUIRE(frame[y*32+x] == tex_reference(unit, mode, x+.5, y+.5));
+            ++tested;
+        }
+    }
+    /* Reject unsupported LOD selection or a projection through zero
+     * before either the colour or Z write. */
+    V2Card *c = cards;
+    unsigned flags = V2_565 | V2_REPLACE;
+    REQUIRE(v2_put(c, V2_TEX_MODE, flags | V2_MIN_FILTER) && !v2_put(c, V2_TRI, 0));
+    REQUIRE(v2_put(c, V2_TEX_MODE, flags | V2_MAG_FILTER) && !v2_put(c, V2_TRI, 0));
+    REQUIRE(v2_put(c, V2_TEX_MODE, flags | V2_PERSPECTIVE));
+    REQUIRE(v2_put(c, V2_W, 0) && !v2_put(c, V2_TRI, 0));
+    REQUIRE(v2_put(c, V2_W, 1 << 30) && v2_put(c, V2_W + 32, (uint32_t)-(1 << 27)));
+    REQUIRE(!v2_put(c, V2_TRI, 0) && c->fragments == 256 && c->triangles == 2);
+    REQUIRE(v2_put(c, V2_W + 32, 1 << 27) && !v2_put(c, V2_TRI, 0));
+    REQUIRE(v2_put(c, V2_W + 32, 0) && v2_put(c, V2_S + 32, INT32_MIN));
+    REQUIRE(!v2_put(c, V2_TRI, 0) && c->fragments == 256 && c->triangles == 2);
+    printf("TMU: %u projective/affine samples, both units, clamp, wrap, point and bilinear OK\n", tested);
+    free(cards);
+    free(s);
+}
