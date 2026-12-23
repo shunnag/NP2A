@@ -71,12 +71,31 @@ static inline int64_t v2_side(V2Point a, V2Point b, V2Point p)
     return (int64_t)(b.x - a.x) * (p.y - a.y) - (int64_t)(b.y - a.y) * (p.x - a.x);
 }
 
-static inline bool v2_inside(V2Point a, V2Point b, V2Point p)
+/* On one row the signed edge function at pixel x is d0 - 16*dy*x.
+ * Edges going up and horizontal edges going right include equality.
+ * Use positive integer divisions so negative vertices and exact sample
+ * centers keep the top/left rule. Never approximate slopes with floats. */
+static inline bool v2_span(const V2Point *v, int y16, unsigned *first, unsigned *end)
 {
-    /* Half-open top/left convention. Two triangles sharing an edge
-       must neither leave a crack nor paint those pixels twice. */
-    int64_t d = v2_side(a, b, p);
-    return d > 0 || (!d && (b.y < a.y || (b.y == a.y && b.x > a.x)));
+    V2Point p = {8, y16};
+    for (unsigned i = 0; i < 3; ++i) {
+        V2Point a = v[i], b = v[(i + 1) % 3];
+        int dy = b.y - a.y;
+        int64_t d = v2_side(a, b, p);
+        if (dy > 0) {
+            if (d <= 0) return false;
+            unsigned x = 1 + (unsigned)((d - 1) / (16 * dy));
+            if (x < *end) *end = x;
+        } else if (dy < 0) {
+            if (d < 0) {
+                unsigned x = 1 + (unsigned)((-d - 1) / (-16 * dy));
+                if (x > *first) *first = x;
+            }
+        } else if (d < 0 || (d == 0 && b.x <= a.x)) {
+            return false;
+        }
+    }
+    return *first < *end;
 }
 
 static inline int64_t v2_plane(const V2Card *c, unsigned offset, int x16, int y16, unsigned frac)
@@ -134,31 +153,32 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     if (t % s.step != s.phase) ++t;
     for (unsigned y = t; y < b; y += s.step) {
         uint16_t *row = c->frame + v2_index(&s, buf, 0, y);
-        if (!triangle) {
-            for (unsigned x = l; x < r; ++x) row[x] = solid;
-            c->fragments += r - l;
+        unsigned first = l, end = r;
+        int y16 = (int)y * 16 + 8;
+        if (triangle && !v2_span(v, y16, &first, &end)) continue;
+        c->fragments += end - first;
+        if (!triangle || path == 2) {
+            for (unsigned x = first; x < end; ++x) row[x] = solid;
             continue;
         }
-        for (unsigned x = l; x < r; ++x) {
-            V2Point p = {(int)x * 16 + 8, (int)y * 16 + 8};
-            if (!v2_inside(v[0], v[1], p) || !v2_inside(v[1], v[2], p) ||
-                !v2_inside(v[2], v[0], p)) continue;
-            int dx = p.x - v[0].x, dy = p.y - v[0].y;
-            if (path == V2_TEX_COLOR) {
+        int dy = y16 - v[0].y;
+        if (path == V2_TEX_COLOR) {
+            for (unsigned x = first; x < end; ++x) {
+                int dx = (int)x * 16 + 8 - v[0].x;
                 unsigned u = (unsigned)v2_plane(c, V2_S, dx, dy, 18) & 255;
                 unsigned w = (unsigned)v2_plane(c, V2_T, dx, dy, 18) & 255;
                 row[x] = c->texture[unit][(c->texbase[unit] + w * 256 + u) & (V2_WORDS-1)];
-            } else if (!path) {
+            }
+        } else {
+            for (unsigned x = first; x < end; ++x) {
+                int dx = (int)x * 16 + 8 - v[0].x;
                 unsigned rgb = 0;
                 for (unsigned k = 0; k < 3; ++k) {
                     int64_t value = v2_plane(c, V2_RED + k * 4, dx, dy, 12);
                     rgb = (rgb << 8) | (value < 0 ? 0 : value > 255 ? 255 : (unsigned)value);
                 }
                 row[x] = v2_rgb(rgb);
-            } else {
-                row[x] = solid;
             }
-            c->fragments++;
         }
     }
     return true;

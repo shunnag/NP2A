@@ -196,6 +196,65 @@ void v2_save_desktop(const uint16_t *pixels)
 }
 #endif
 
+/* Original per-pixel test. Retain it as an oracle independent of the
+ * division and rounding in v2_span. Include both extreme signed 12.4
+ * coordinates and vertices exactly on pixel centers. */
+static bool inside(V2Point a, V2Point b, V2Point p)
+{
+    int64_t d = v2_side(a, b, p);
+    return d > 0 || (!d && (b.y < a.y || (b.y == a.y && b.x > a.x)));
+}
+
+static void compare_row(V2Point a, V2Point b, V2Point c, int y, unsigned l, unsigned r)
+{
+    if (v2_side(a, b, c) < 0) { V2Point t = c; c = b; b = t; }
+    V2Point v[] = {a, b, c};
+    unsigned first = l, end = r;
+    bool visible = v2_span(v, y, &first, &end);
+    REQUIRE(!visible || (first >= l && first < end && end <= r));
+    for (unsigned x = l; x < r; ++x) {
+        V2Point p = {(int)x*16 + 8, y};
+        bool ref = inside(a, b, p) && inside(b, c, p) && inside(c, a, p);
+        REQUIRE(ref == (visible && x >= first && x < end));
+    }
+}
+
+static uint32_t next_value(void)
+{
+    static uint32_t n = 20261223;
+    n = n * 1664525u + 1013904223u;
+    return n;
+}
+
+static void check_edges(void)
+{
+    static const int positions[] = {-8, 7, 8, 9, 24};
+    for (int a = 0; a < 25; ++a) for (int b = 0; b < 25; ++b)
+        for (int c = 0; c < 25; ++c) {
+            V2Point u = {positions[a%5], positions[a/5]};
+            V2Point v = {positions[b%5], positions[b/5]};
+            V2Point w = {positions[c%5], positions[c/5]};
+            for (int y = 8; y <= 40; y += 16) compare_row(u, v, w, y, 0, 3);
+        }
+    for (int i = 0; i < 100000; ++i) {
+        V2Point v[3];
+        for (int j = 0; j < 3; ++j) {
+            v[j].x = (int)(next_value() >> 16) - 32768;
+            v[j].y = (int)(next_value() >> 16) - 32768;
+            if (i % 3 == 0) v[j].x = (v[j].x & ~15) + 8;
+        }
+        unsigned first = (next_value() >> 16) % 928;
+        unsigned end = first + 96;
+        int y = (int)(next_value() >> 22)*16 + 8;
+        if (i % 5 == 0) v[0].y = y;
+        if (i % 7 == 0) v[1].y = y;
+        if (i % 11 == 0) v[2].x = v[0].x;
+        if (i % 13 == 0) { first = 0; end = 1024; }
+        compare_row(v[0], v[1], v[2], y, first, end);
+    }
+    puts("146875 clipped rows matched the pixel-by-pixel edge tests");
+}
+
 static void exercise(unsigned width, unsigned height, const char *dump)
 {
     const unsigned n = width * height;
@@ -250,6 +309,7 @@ static void exercise(unsigned width, unsigned height, const char *dump)
 
 void v2_check(const char *dump)
 {
+    check_edges();
     exercise(640, 480, NULL);
     exercise(800, 600, NULL);
     exercise(1024, 768, dump);
