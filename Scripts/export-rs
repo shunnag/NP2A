@@ -327,7 +327,7 @@ def bundle(folder):
         "複数の変更を選ぶ場合は Scripts/export-rs の --component を繰り返します。\n\n"
         "研究モジュールの一式      modules.patch\n  " + "  ".join(PARTS) + "\n"
         "x87の丸め・周辺機器・早送りは基点に含まれます。\n"
-        "PCI BIOS検索とヘッダー修正 pci.patch\n"
+        "PCIの機器検索、ヘッダー、ファンクション選択とレジスタ書き込みの修正 pci.patch\n"
         "早送り後の静止画面の更新   frames.patch\n"
         "Cirrusカーソルの再描画     cirrus.patch\n"
         "CPUを選択できるパッケージ  core.patch\n"
