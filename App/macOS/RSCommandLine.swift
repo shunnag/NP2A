@@ -28,6 +28,7 @@ enum RSCommandLine {
       --audio-buffer-ms 50|80|100 Mac audio queue target (default 50 ms).
                                   Higher values tolerate stalls but delay sound.
       --pci                       Enable PCI only for a PCI installation
+      --voodoo2 0|1|2             12 MB Voodoo2 boards (2 for SLI, requires --pci)
       --no-seamless               Disable NT seamless mouse integration
       --rsmouse                   Send wheel events to an installed RSMOUSE driver
       --fast-start                Run muted and unpaced until the first key or click
@@ -51,6 +52,7 @@ enum RSCommandLine {
       --audio-buffer-ms 50|80|100 Macの音声バッファの目標値（標準50 ms）
                                   大きくすると一時的な遅れに強くなり、音が出るのが遅くなります。
       --pci                       PCIありでインストールした場合に指定
+      --voodoo2 0|1|2             Voodoo2 12 MBの枚数（2枚でSLI、搭載時は --pci 必須）
       --no-seamless               NT用シームレスマウスを使わない
       --rsmouse                   導入済みの RSMOUSE にホイール入力を送る
       --fast-start                最初のキーかクリックまで無音で早送り

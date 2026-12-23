@@ -68,6 +68,10 @@ def check(app):
         original = image.read_bytes(), image.stat().st_mtime_ns
         run(0, *args, expect=["HDI OK PC-9821 RS", "CPUs=2", "APIC=on", "RAM=64MB", "PCI=off",
                              "display=xe10", "audio=86", "seamless=on", "rsmouse=off", "fast-start=off", "audio-buffer-ms=50"])
+        run(0, *args, "--pci", "--voodoo2", "2", expect=["PCI=on", "voodoo2=2"])
+        run(0, *args, "--voodoo2", "1", "--pci", expect=["PCI=on", "voodoo2=1"])
+        run(os.EX_USAGE, *args, "--voodoo2", "2")
+        run(os.EX_USAGE, *args, "--pci", "--voodoo2", "3")
         run(0, *args, "--rsmouse", expect=["seamless=on", "rsmouse=on"])
         run(os.EX_USAGE, *args, "--rsmouse", "--no-seamless")
         run(os.EX_USAGE, *args, "--rsmouse", "--rsmouse")

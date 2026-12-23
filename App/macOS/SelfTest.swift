@@ -532,6 +532,7 @@ enum SelfTest {
                     report["rsWindows2000"] = [
                         "multiplier": Int(editor.settings.multiplier), "memoryMB": Int(editor.settings.memoryMB),
                         "pci": editor.settings[bool: "USE98PCI"], "ide": editor.settings.ideEnabled,
+                        "voodoo2": editor.settings[number: "rs_v2"],
                         "cirrus": editor.settings[bool: "USE_CLGD"], "npdisp": editor.settings[bool: "rs_nd2"],
                         "soundBoard": Int(editor.settings.soundBoardID), "ioMask": editor.settings[number: "SYSIOMSK"]
                     ] as [String: Any]

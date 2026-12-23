@@ -184,6 +184,16 @@ struct MachinePane: View {
                         Text("VLSI Wildcat").tag(2)
                     }
                     .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
+                    if catalog.has("rs_v2") {
+                        Picker("Voodoo2 (3D)", selection: editor.number("rs_v2")) {
+                            Text("None").tag(0)
+                            Text("1 card · 12 MB").tag(1)
+                            Text("2 cards · SLI").tag(2)
+                        }
+                        .accessibilityIdentifier("rs.voodoo2")
+                        .settingsHelp(Text("Adds a 3D accelerator alongside the current 2D display. Two 12 MB cards use an SLI link. Experimental driver support. Shut down Windows before resetting."))
+                        .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
+                    }
                     Toggle("Use BIOS32 (not recommended)", isOn: editor.bool("P_BIOS32"))
                         .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
                 }

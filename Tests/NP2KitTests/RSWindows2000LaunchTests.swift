@@ -78,6 +78,9 @@ extension BootTests {
                         ["--windows-2000", "--check"], ["--windows-2000", "/image.iso"],
                         ["--windows-2000", "guest.hdi"], ["--windows-2000", "~/guest.hdi"],
                         ["--windows-2000", "disk\0.hdi"], ok + ok, ok + ["--check", "--check"],
+                        ok + ["--voodoo2", "1"], ok + ["--pci", "--voodoo2", "3"],
+                        ok + ["--pci", "--voodoo2", "01"], ok + ["--voodoo2", "SLI", "--pci"],
+                        ok + ["--voodoo2", "1", "--pci", "--voodoo2", "2"],
                         ok + ["--pci", "--pci"], ok + ["--display"], ok + ["--audio", "midi"],
                         ok + ["--display", "vga"], ok + ["--selftest"], ok + ["--help"],
                         ok + ["-h"], ok + ["--version"], ["-AppleLocale", "--version", "--help"],
@@ -96,6 +99,14 @@ extension BootTests {
             let plan = try launch(args)
             #expect(plan.image.path == args[1])
             #expect(plan.settings == CoreCatalog(.pc9821).appDefaults)
+            #expect(plan.settings[number: "rs_v2"] == 0)
+            for count in 0...2 {
+                let other = try launch(args + ["--voodoo2", String(count), "--pci", "--display", "npdisp"])
+                #expect(other.pci && other.settings[bool: "USE98PCI"])
+                #expect(other.settings[number: "rs_v2"] == count)
+                #expect(other.settings.rsWindowAccelerator == .npdisp)
+                #expect(other.summary.contains("voodoo2=\(count)"))
+            }
             let empty = EmulatorLibrary(baseDirectory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
             #expect(plan.configuration.initialSettings == empty.configuration(for: .pc9821, rsBackend: .automatic).initialSettings)
             #expect(plan.audioBuffer == .standard)

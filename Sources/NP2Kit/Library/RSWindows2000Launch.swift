@@ -146,6 +146,7 @@ public struct RSWindows2000Launch: Sendable {
         var display = Display.xe10
         var audio = Audio.board86
         var audioBuffer = AudioBuffer.standard
+        var cards = 0
         while let key = args.next() {
             if key.hasPrefix("-psn_") { continue }
             if ["-NSDocumentRevisionsDebugMode", "-ApplePersistenceIgnoreState",
@@ -155,11 +156,16 @@ public struct RSWindows2000Launch: Sendable {
             }
             guard flags.insert(key).inserted else { throw Failure.syntax(key) }
             switch key {
-            case "--windows-2000", "--display", "--audio", "--audio-buffer-ms":
+            case "--windows-2000", "--display", "--audio", "--audio-buffer-ms", "--voodoo2":
                 guard let value = args.next(), !value.isEmpty, !value.hasPrefix("-"),
                       !value.utf8.contains(0) else { throw Failure.syntax(key) }
                 switch key {
                 case "--windows-2000": file = value
+                case "--voodoo2":
+                    guard let count = Int(value), (0...2).contains(count), String(count) == value else {
+                        throw Failure.syntax(key)
+                    }
+                    cards = count
                 case "--display":
                     guard let choice = Display(rawValue: value) else { throw Failure.syntax(key) }
                     display = choice
@@ -189,10 +195,15 @@ public struct RSWindows2000Launch: Sendable {
         let image = URL(fileURLWithPath: file, isDirectory: false).standardizedFileURL
         guard let format = DiskFormat(rawValue: image.pathExtension.lowercased()) else { throw Failure.invalidDisk }
         let pci = flags.contains("--pci")
+        if cards != 0 && !pci { throw Failure.syntax("--voodoo2 requires --pci") }
         var selection = RSWindows2000.Selection(restoreDefaults: true)
         selection.display = display.accelerator
         selection.audio = audio.board
-        guard let settings = RSWindows2000.freshSettings(pci: pci, selection: selection) else { throw Failure.unsupported }
+        guard var settings = RSWindows2000.freshSettings(pci: pci, selection: selection) else { throw Failure.unsupported }
+        if cards > 0 {
+            guard CoreCatalog(.pc9821).has("rs_v2") else { throw Failure.unsupported }
+            settings[number: "rs_v2"] = cards
+        }
         return .windows2000(Self(image: image, format: format, display: display, audio: audio,
                                  audioBuffer: audioBuffer, pci: pci,
                                  fastStart: flags.contains("--fast-start"), seamless: !flags.contains("--no-seamless"),
@@ -248,7 +259,7 @@ public struct RSWindows2000Launch: Sendable {
         "PC-9821 RS CPUs=2 APIC=on RAM=64MB IDE0=\(format.rawValue.uppercased()) PCI=\(pci ? "on" : "off") " +
         "display=\(display.rawValue) audio=\(audio.rawValue) seamless=\(seamless ? "on" : "off") " +
         "rsmouse=\(mouseWheel ? "on" : "off") " +
-        "fast-start=\(fastStart ? "on" : "off") audio-buffer-ms=\(audioBuffer.rawValue)"
+        "fast-start=\(fastStart ? "on" : "off") audio-buffer-ms=\(audioBuffer.rawValue) voodoo2=\(settings[number: "rs_v2"])"
     }
 }
 

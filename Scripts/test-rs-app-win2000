@@ -137,6 +137,7 @@ def test_settings(args, legacy):
     settings = SETUP["SETTINGS"] + "SYSIOMSK=ff00\nrs_apic=true\n"
     if args.pci:
         settings = settings.replace("USE98PCI=false", "USE98PCI=true")
+        settings += f"rs_v2={args.voodoo2}\n"
     if args.display == "xe10":
         settings = settings.replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
     if args.display == "npdisp":
@@ -228,7 +229,8 @@ def playback(args, binary, path):
         hw = r.get("rsWindows2000")
         require(hw, "This app does not support the requested Windows 2000 preset")
         require(hw["multiplier"] == 32 and hw["ioMask"] == 0xff00 and hw["memoryMB"] == 64 and hw["ide"]
-                and hw["pci"] == args.pci and hw["cirrus"] == (args.display == "xe10")
+                and hw["pci"] == args.pci and hw.get("voodoo2", 0) == args.voodoo2
+                and hw["cirrus"] == (args.display == "xe10")
                 and hw["npdisp"] == (args.display == "npdisp") and hw["soundBoard"] == AUDIO[args.audio],
                 "Unexpected Windows 2000 preset")
     require(r["audio"]["muted"] and r["renderer"]["uploads"] and r["intervals"], "No playback measurements")
@@ -319,10 +321,14 @@ def main():
     p.add_argument("--audio-buffer-ms", type=int, choices=(50, 80, 100),
                    help="select and verify a Mac playback target for one app (default 50)")
     p.add_argument("--pci", action="store_true", help="only for Windows installed with PCI")
+    p.add_argument("--voodoo2", type=int, choices=(0, 1, 2), default=0,
+                   help="number of optional 12 MiB boards, requires --pci")
     probe = p.add_mutually_exclusive_group()
     probe.add_argument("--rsinfo-fd", type=int, metavar="FRAME", help="build and insert a test FD at FRAME, run A:\\RSINFO.EXE")
     probe.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
     args = p.parse_args()
+    if args.voodoo2 and (not args.pci or args.compare_app):
+        p.error("--voodoo2 requires --pci on a single app")
     if args.defaults and (args.pci or args.compare_app or args.mode != "auto" or args.audio != "86"
                           or args.display not in (None, "xe10") or args.audio_buffer_ms is not None):
         p.error("--defaults uses Automatic, Xe10, 86, no PCI and the default audio buffer on a single build")
