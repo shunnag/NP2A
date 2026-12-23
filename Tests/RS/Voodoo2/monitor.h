@@ -8,8 +8,9 @@
 
 typedef struct {
     uint32_t pixels[1024 * 768]; /* little-endian BGRX for the Mac port */
-    unsigned width, height;
-    bool stale, dirty, resized;
+    unsigned width, height, stride, words, front;
+    uint64_t generation[2];
+    bool dirty, resized;
 } V2Monitor;
 
 /* 1: show the SLI pair, 0: keep using the original 2D output,
@@ -27,9 +28,16 @@ static int v2_monitor(V2Monitor *m, const V2Card *a)
         return restore ? -1 : 0;
     }
     m->resized = s.width != m->width || s.height != m->height;
-    if (!m->stale && !m->resized) return 1;
+    /* FIFO, texture, Z-only and hidden colour writes can span several
+       refreshes. They never invalidate the visible buffer by themselves. */
+    if (!m->resized && m->front == a->front && m->stride == s.stride && m->words == s.words &&
+        m->generation[0] == a[0].generation[a->front] &&
+        m->generation[1] == a[1].generation[a->front]) return 1;
     m->dirty = true;
-    m->stale = false;
+    m->front = a->front;
+    m->stride = s.stride;
+    m->words = s.words;
+    for (unsigned i = 0; i < 2; ++i) m->generation[i] = a[i].generation[a->front];
     m->width = s.width;
     m->height = s.height;
     /* Read the live front buffers in scan order, not the LFB that

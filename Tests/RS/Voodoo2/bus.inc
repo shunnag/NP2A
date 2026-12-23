@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "scene.h"
+#include "motion.h"
 #include "monitor.h"
 #include "NP2A.h"
 #define V2_API __attribute__((visibility("default")))
@@ -60,7 +61,6 @@ static void v2_changed(UINT32 dev, UINT8 func, UINT8 offset, UINT8 n, UINT32 val
         v2_chip[i].enabled = !!(v2_slot(i)->header.command & 2);
         v2_chip[i].base = v2_address(i);
         v2_chip[i].pci = v2_control(i);
-        v2_screen.stale = true;
     }
 }
 
@@ -68,7 +68,6 @@ int v2_write32(UINT32 address, UINT32 value)
 {
     if (!v2_chip) return 0;
     unsigned targets = v2_target(v2_chip, address, true);
-    if (targets) v2_screen.stale = true;
     for (unsigned i = 0; i < 2; ++i)
         if (targets & (1u << i)) V2_REQUIRE(v2_put(v2_chip + i, address & 0xffffffu, value));
     return targets != 0;
@@ -164,7 +163,6 @@ V2_API int v2_windows_sync(uint16_t *frame, unsigned pixels)
 {
     if (!v2_armed || !v2_chip[0].pending || !v2_chip[1].pending) return 0;
     V2_REQUIRE(v2_vblank(v2_chip, v2_chip + 1));
-    v2_screen.stale = true;
     V2Surface s;
     V2_REQUIRE(v2_surface(v2_chip, &s));
     if (s.width == 800 && s.height == 600)
@@ -172,6 +170,11 @@ V2_API int v2_windows_sync(uint16_t *frame, unsigned pixels)
     else V2_REQUIRE(s.width == 1024 && s.height == 768);
     for (unsigned i = 0; i < 2; ++i) {
         V2Card *c = v2_chip + i;
+        if (c->fifo.packets[3]) {
+            V2_REQUIRE(s.width == 1024 && c->fifo.packets[3] == ORBIT_PACKETS && !c->fifo.stored &&
+                       !c->reg[V2_CMD_DEPTH/4] && !c->reg[V2_CMD_HOLES/4] && c->rejected);
+            continue;
+        }
         printf("WDM board %u front=%u: %llu triangles, %llu fragments, %llu texels, %llu Z rejects\n",
                i, c->front, (unsigned long long)c->triangles, (unsigned long long)c->fragments,
                (unsigned long long)c->downloads, (unsigned long long)c->rejected);

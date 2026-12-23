@@ -6,6 +6,9 @@
 #include "probe.h"
 
 typedef struct { ULONG offset, value; } Write;
+static void orbit_word(void *, unsigned, unsigned);
+#define ORBIT_EMIT orbit_word
+#include "motion.h"
 #include "commands.inc"
 #define WINDOW 0x1000000u
 #define PRIMARY 0xd0000000u
@@ -29,7 +32,7 @@ typedef struct {
     PULONG words;
     ULONG role;
     BOOLEAN live, configured, wide, joined, showing;
-    unsigned submitted, reads;
+    unsigned submitted, reads, frame;
 } Board;
 
 /* Private leaf, provided only by the explicitly armed disposable core. */
@@ -81,7 +84,7 @@ static void stop(Board *b)
     if (b->live) IoSetDeviceInterfaceState(&b->path, FALSE);
     b->live = b->configured = FALSE;
     b->wide = b->joined = b->showing = FALSE;
-    b->submitted = b->reads = 0;
+    b->submitted = b->reads = b->frame = 0;
     if (b->words) MmUnmapIoSpace(b->words, WINDOW);
     b->words = NULL;
     if (b->bus.InterfaceDereference) b->bus.InterfaceDereference(b->bus.Context);
@@ -137,6 +140,18 @@ static void send(Board *b, const Write *words, unsigned n)
         WRITE_REGISTER_ULONG(b->words + words[j].offset / 4, words[j].value);
 }
 
+static void orbit_word(void *context, unsigned index, unsigned value)
+{
+    Board *b = context;
+    WRITE_REGISTER_ULONG(b->words + ORBIT_BASE / 4 + index, value);
+}
+
+static BOOLEAN drained(Board *b, ULONG after)
+{
+    return READ_REGISTER_ULONG(b->words + 0x1e8/4) == after &&
+           !READ_REGISTER_ULONG(b->words + 0x1f4/4) && !READ_REGISTER_ULONG(b->words + 0x1f8/4);
+}
+
 static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
 {
     ULONG code = sp->Parameters.DeviceIoControl.IoControlCode;
@@ -177,12 +192,23 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
         b->joined = TRUE;
         return STATUS_SUCCESS;
     }
+    if (code == V2_NEXT && !n && !b->role && b->showing && b->frame < ORBIT_FRAMES) {
+        /* One fixed, precomputed pose. The caller supplies neither a
+           vertex stream nor an index. Never use the FPU in the driver. */
+        if ((READ_REGISTER_ULONG(b->words) & 0x70000c00u) != ((b->frame & 1) << 10) ||
+            !drained(b, b->frame ? AFTER_ORBIT : AFTER_WIDE)) return STATUS_DEVICE_NOT_READY;
+        send(b, orbitPrefix, RTL_NUMBER_OF(orbitPrefix));
+        unsigned next = orbit_emit(b, orbit[b->frame++], ORBIT_INDEX);
+        orbit_word(b, next++, ORBIT_SWAP);
+        orbit_word(b, next++, 1);
+        WRITE_REGISTER_ULONG(b->words + ORBIT_BUMP / 4, next);
+        WRITE_REGISTER_ULONG(b->words + ORBIT_INIT / 4, 0);
+        return STATUS_SUCCESS;
+    }
     if ((code == V2_SHOW || code == V2_HIDE) && !n && !b->role && b->submitted == 4 &&
         b->showing != (code == V2_SHOW)) {
         if (READ_REGISTER_ULONG(b->words) & 0x70000c00u) return STATUS_DEVICE_NOT_READY;
-        if (READ_REGISTER_ULONG(b->words + 0x1e8/4) != AFTER_WIDE ||
-            READ_REGISTER_ULONG(b->words + 0x1f4/4) ||
-            READ_REGISTER_ULONG(b->words + 0x1f8/4)) return STATUS_DEVICE_NOT_READY;
+        if (!drained(b, b->frame ? AFTER_ORBIT : AFTER_WIDE)) return STATUS_DEVICE_NOT_READY;
         b->showing = (code == V2_SHOW);
         WRITE_REGISTER_ULONG(b->words + OUTPUT_REG / 4, b->showing ? SELECT_3D : 0);
         return STATUS_SUCCESS;
@@ -215,9 +241,7 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
     if (b->reads == 1) {
         /* The second scene went through the off-screen FIFO on both
            boards. No missing words, incomplete packet or lost wrap. */
-        ready = ready && READ_REGISTER_ULONG(b->words + 0x1e8/4) == AFTER_FIFO &&
-                READ_REGISTER_ULONG(b->words + 0x1f4/4) == 0 &&
-                READ_REGISTER_ULONG(b->words + 0x1f8/4) == 0;
+        ready = ready && drained(b, AFTER_FIFO);
     }
     if (ready) {
         for (unsigned y = b->role; y < V2_HEIGHT; y += 2) {

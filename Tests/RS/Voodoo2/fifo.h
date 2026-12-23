@@ -13,6 +13,8 @@ static uint32_t v2_command(const V2Card *c, unsigned offset)
     return c->frame[i] | ((uint32_t)c->frame[i+1] << 16);
 }
 
+#include "setup.h"
+
 /* §11.3.8. CVG producers store the low 25 bits of the mapped address.
    Space selects the port. Only full RGB565 pairs are supported here.
    Preflight the whole span before touching a target. A failed download
@@ -58,6 +60,13 @@ static bool v2_fifo_drain(V2Card *c)
             count = h >> 16;
             if (!count || ((h & 0x8000) && count > (0x4000 - reg) / 4)) return false;
             break;
+        case 3: {
+            unsigned cmd = (h >> 3) & 7, vertices = (h >> 6) & 15;
+            count = v2_vertex_size(h) * vertices;
+            if (!count || cmd > 2 || (!cmd && vertices % 3)) return false;
+            padding = h >> 29;
+            break;
+        }
         case 4:
             mask = (h >> 15) & 0x3fff;
             if (!mask) return false;
@@ -73,7 +82,9 @@ static bool v2_fifo_drain(V2Card *c)
         unsigned length = 1 + (type == 5) + count + padding;
         if (length > q->capacity - q->read) return false;
         if (*depth < length) return true; /* retain the incomplete packet */
-        if (type == 5) {
+        if (type == 3) {
+            if (!v2_packet3(c, h)) return false;
+        } else if (type == 5) {
             if (!v2_download(c, h >> 30, count)) return false;
         } else for (unsigned j = 0; j < count; ++j) {
             unsigned slot = type == 4 ? (unsigned)__builtin_ctz(mask) : (h & 0x8000) ? j : 0;

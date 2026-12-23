@@ -68,7 +68,9 @@ def attach_boards(project, edit):
             return;
         }
     }"""))
-    for name in ("v2.inc", "check.c", "scene.h", "raster.h", "fifo.h", "transport.h", "monitor.h"):
+    shutil.copy2(ROOT / "Tests/RS/Win32/dialog.h", project / "Bench")
+    for name in ("v2.inc", "check.c", "scene.h", "raster.h", "fifo.h", "setup.h", "setup-test.inc",
+                 "orbit.h", "orbit-test.inc", "motion.h", "transport.h", "monitor.h"):
         shutil.copy2(LAB / name, project / "Bench")
         if name.endswith(".h"):
             shutil.copy2(LAB / name, core / "rs")
@@ -111,6 +113,8 @@ def main():
     p.add_argument("--wdm-png", type=Path, help="save the verified guest test image to a new file")
     p.add_argument("--wdm-depth-png", type=Path, help="save the verified second guest screen with Z testing")
     p.add_argument("--monitor-png", type=Path, help="save the direct 1024x768 output selected by the WDM driver")
+    p.add_argument("--motion", type=Path, help="save 72 verified WDM frames as a looping 24 fps APNG")
+    p.add_argument("--orbit-png", type=Path, help="save the first verified WDM orbit frame")
     args = p.parse_args()
     if args.software_only and args.hdi:
         p.error("--hdi requires the RS core")
@@ -121,7 +125,8 @@ def main():
     if args.draw and (not args.hdi or args.cards != 2):
         p.error("--draw requires --hdi and --cards 2")
     screenshots = (("wdm.png", args.wdm_png), ("wdm-depth.png", args.wdm_depth_png),
-                   ("monitor.png", args.monitor_png))
+                   ("monitor.png", args.monitor_png), ("motion.png", args.motion),
+                   ("orbit.png", args.orbit_png))
     if not args.draw and any(path for _, path in screenshots):
         p.error("guest screenshots require --draw")
     outputs = [path for path in [args.png] + [p for _, p in screenshots] if path]
@@ -146,6 +151,9 @@ def main():
         if args.hdi:
             PCI["windows"](binary, tmp, args.llvm_mingw.resolve(), args.hdi.resolve(),
                            count=args.cards, prepare=args.prepare_pci, extra=build_driver if args.draw else None)
+            if args.draw:
+                verify = runpy.run_path(str(LAB / "verify.py"))["verify"]
+                verify(tmp / "motion.png", int((tmp / "motion.crc").read_text(), 16))
             for name, path in screenshots:
                 if path:
                     with (tmp / name).open("rb") as src, path.open("xb") as dst:

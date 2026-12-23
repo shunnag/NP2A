@@ -1,7 +1,7 @@
 /* Emit the original scene's register writes as immutable driver data.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include <stdio.h>
-#include "transport.h"
+#include "orbit.h"
 
 static void emit(const char *name, const V2Stream *s)
 {
@@ -38,5 +38,23 @@ int main(void)
     printf("#define AFTER_WIDE 0x%xu\n", after);
     emit("wideWords", &fifo);
     printf("#define SELECT_3D %uu\n#define OUTPUT_REG 0x%xu\n", V2_3D, V2_INIT0);
+    unsigned index = orbit_prefix(&fifo, &stream);
+    emit("orbitPrefix", &fifo);
+    printf("#define ORBIT_INDEX %uu\n#define ORBIT_SWAP 0x%xu\n", index, 0x10001 | (V2_SWAP << 1));
+    printf("#define ORBIT_BASE 0x%xu\n#define ORBIT_BUMP 0x%xu\n", V2_CMD, V2_CMD_BUMP);
+    printf("#define ORBIT_INIT 0x%xu\n#define AFTER_ORBIT 0x%xu\n",
+           V2_INIT7, V2_RING_BASE + (index + ORBIT_WORDS + 2)*4);
+    puts("static const Projection orbit[ORBIT_FRAMES][ORBIT_POINTS] = {");
+    Projection points[ORBIT_POINTS];
+    for (unsigned f = 0; f < ORBIT_FRAMES; ++f) {
+        orbit_project(points, f);
+        puts("{");
+        for (unsigned i = 0; i < ORBIT_POINTS; ++i) {
+            const Projection *p = points+i;
+            printf("{%u,%u,%u,%u,%u},\n", p->x, p->y, p->z, p->bg, p->r);
+        }
+        puts("},");
+    }
+    puts("};");
     return 0;
 }

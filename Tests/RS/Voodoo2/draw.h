@@ -3,6 +3,7 @@
 #include <winioctl.h>
 #include <newdev.h>
 #include "probe.h"
+#include "motion.h"
 
 static HANDLE device[2];
 static WORD rows[V2_HEIGHT / 2][V2_WIDTH];
@@ -76,12 +77,12 @@ static void text(HDC dc, int x, int y, int height, COLORREF color, const char *f
 
 static void paint(unsigned pass)
 {
-    request(device[0], V2_PAINT, NULL, 0);
+    request(device[0], pass < 4 ? V2_PAINT : V2_NEXT, NULL, 0);
     DWORD status = 0;
     for (unsigned i = 0; i < 100; ++i) {
         request(device[0], V2_READY, &status, sizeof status);
         if (!(status & 0x70000000)) break;
-        Sleep(20);
+        Sleep(pass < 4 ? 20 : 1);
     }
     EXPECT((status & 0x70000c00) == (pass & 1 ? 0u : 0x400u));
 }
@@ -172,6 +173,11 @@ static void present(void)
     paint(3);
     request(device[0], V2_SHOW, NULL, 0);
     Sleep(3000);
+    report(28, ORBIT_FRAMES);
+    DWORD start = GetTickCount();
+    for (unsigned i = 0; i < ORBIT_FRAMES; ++i) paint(4+i);
+    report(29, GetTickCount()-start);
+    Sleep(250);
     EXPECT(GetSystemMetrics(SM_CXSCREEN) == V2_WIDTH && GetSystemMetrics(SM_CYSCREEN) == V2_HEIGHT);
     request(device[0], V2_HIDE, NULL, 0);
     Sleep(3000);

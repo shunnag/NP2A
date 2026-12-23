@@ -142,7 +142,7 @@ static void chunk(FILE *out, const char *type, const uint8_t *bytes, unsigned n)
 }
 
 /* Lossless output of the tested 565 scanout. No overlay or filtering. */
-static void png(const char *path, const uint16_t *pixels, unsigned w, unsigned h)
+static void png_frames(const char *path, const uint16_t *pixels, unsigned w, unsigned h, unsigned frames)
 {
     uint8_t ihdr[13] = {0};
     FILE *file = fopen(path, "wbx");
@@ -153,25 +153,52 @@ static void png(const char *path, const uint16_t *pixels, unsigned w, unsigned h
     ihdr[9] = 2;
     chunk(file, "IHDR", ihdr, sizeof ihdr);
     unsigned n = (w * 3 + 1) * h;
-    uLongf bound = compressBound(n);
-    uint8_t *raw = malloc(n), *compressed = malloc(bound), *p = raw;
+    uint8_t *raw = malloc(n), *compressed = malloc(compressBound(n) + 4);
     REQUIRE(raw && compressed);
-    for (unsigned y = 0; y < h; ++y) {
-        *p++ = 0;
-        for (unsigned x = 0; x < w; ++x) {
-            unsigned color = *pixels++;
-            unsigned r = color >> 11, g = (color >> 5) & 63, b = color & 31;
-            *p++ = (uint8_t)((r << 3) | (r >> 2));
-            *p++ = (uint8_t)((g << 2) | (g >> 4));
-            *p++ = (uint8_t)((b << 3) | (b >> 2));
+    unsigned sequence = 0;
+    if (frames > 1) {
+        uint8_t ac[8] = {0};
+        be32(ac, frames);
+        chunk(file, "acTL", ac, sizeof ac);
+    }
+    for (unsigned index = 0; index < frames; ++index) {
+        uint8_t *p = raw;
+        if (frames > 1) {
+            uint8_t fc[26] = {0};
+            be32(fc, sequence++);
+            be32(fc+4, w);
+            be32(fc+8, h);
+            fc[21] = 1;
+            fc[23] = 24; /* presentation rate only, not a benchmark */
+            chunk(file, "fcTL", fc, sizeof fc);
+        }
+        for (unsigned y = 0; y < h; ++y) {
+            *p++ = 0;
+            for (unsigned x = 0; x < w; ++x) {
+                unsigned color = *pixels++;
+                unsigned r = color >> 11, g = (color >> 5) & 63, b = color & 31;
+                *p++ = (uint8_t)((r << 3) | (r >> 2));
+                *p++ = (uint8_t)((g << 2) | (g >> 4));
+                *p++ = (uint8_t)((b << 3) | (b >> 2));
+            }
+        }
+        uLongf bound = compressBound(n);
+        REQUIRE(compress2(compressed+4, &bound, raw, n, frames == 1 ? 9 : 5) == Z_OK);
+        if (!index) chunk(file, "IDAT", compressed+4, (unsigned)bound);
+        else {
+            be32(compressed, sequence++);
+            chunk(file, "fdAT", compressed, (unsigned)bound+4);
         }
     }
-    REQUIRE(compress2(compressed, &bound, raw, n, 9) == Z_OK);
-    chunk(file, "IDAT", compressed, (unsigned)bound);
     chunk(file, "IEND", NULL, 0);
     REQUIRE(!fclose(file));
     free(raw);
     free(compressed);
+}
+
+static void png(const char *path, const uint16_t *pixels, unsigned w, unsigned h)
+{
+    png_frames(path, pixels, w, h, 1);
 }
 
 #ifndef V2_STANDALONE
@@ -437,6 +464,20 @@ static void flip_test(void)
 
 /* Register words must remain invisible until the complete packet has
    arrived. The explicit bump path is independent of address order. */
+#include "setup-test.inc"
+#include "orbit-test.inc"
+
+#ifndef V2_STANDALONE
+void v2_verify_motion(const uint16_t *observed)
+{
+    uint32_t checksum = orbit_test(observed);
+    FILE *file = fopen("motion.crc", "wx");
+    REQUIRE(file && fprintf(file, "%08x\n", checksum) == 9 && !fclose(file));
+    png("orbit.png", observed, 1024, 768);
+    png_frames("motion.png", observed, 1024, 768, ORBIT_FRAMES);
+}
+#endif
+
 static void fifo_guards(void)
 {
     V2Card *c = calloc(1, sizeof *c);
@@ -491,7 +532,8 @@ static void fifo_guards(void)
     const uint32_t invalid[] = {
         1, 4, 7, 8, 0x18, 0x80000000, (1u << 16) | (V2_INIT7 << 1) | 1,
         (1u << 16) | (V2_CMD_BUMP << 1) | 1, 0xffff8001, 0xffff0001,
-        5, 13, 0x4000000d, 0xc0000005, 0x8040000d, 0xc400000d, 0x803ffffd
+        5, 13, 0x4000000d, 0xc0000005, 0x8040000d, 0xc400000d, 0x803ffffd,
+        3, 0x43, 0xdb, 0x20c3, 0x400c3, 0x040000c3
     };
     for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
         configure(c, 800, 600, false);
@@ -594,9 +636,18 @@ static void monitor_test(void)
     REQUIRE(v2_monitor(m, a) == 1 && m->width == 1024 && m->height == 768 && m->resized && m->dirty);
     REQUIRE(m->pixels[0] == 0xff0000 && m->pixels[1024] == 0x00ff00 && m->pixels[1024*768-1] == 0xff);
     REQUIRE(v2_monitor(m, a) == 1 && !m->dirty && !m->resized);
-    b->frame[0] = 0xffff;
-    m->stale = true;
+    REQUIRE(v2_put(b, V2_LFB+2048, 0xffff));
     REQUIRE(v2_monitor(m, a) == 1 && m->dirty && !m->resized && m->pixels[1024] == 0xffffff);
+    REQUIRE(v2_put(a, V2_LFB_MODE, 16) && v2_put(a, V2_LFB, 0x001f));
+    REQUIRE(v2_put(b, V2_TEX_MODE, V2_565) && v2_put(b, V2_TEX, 0x07e0));
+    REQUIRE(v2_put(b, V2_FBZ, V2_WRITE_Z) && v2_put(b, V2_CLIP_X, 1024) &&
+            v2_put(b, V2_CLIP_Y, 768) && v2_put(b, V2_FILL, 0));
+    REQUIRE(v2_monitor(m, a) == 1 && !m->dirty && m->pixels[0] == 0xff0000);
+    REQUIRE(v2_put(a, V2_SWAP, 1) && v2_put(b, V2_SWAP, 1));
+    REQUIRE(v2_monitor(m, a) == 1 && !m->dirty && m->pixels[0] == 0xff0000);
+    REQUIRE(v2_vblank(a, b) && v2_monitor(m, a) == 1 && m->dirty && m->pixels[0] == 0xff);
+    REQUIRE(v2_put(a, V2_SWAP, 0) && v2_put(b, V2_SWAP, 0));
+    REQUIRE(v2_monitor(m, a) == 1 && m->dirty && m->pixels[0] == 0xff0000);
     REQUIRE(v2_put(b, V2_INIT1, mode | V2_OUTPUT) && v2_monitor(m, a) == -1 && !v2_monitor(m, a));
     REQUIRE(v2_put(b, V2_INIT1, mode) && v2_monitor(m, a) == 1);
     b->pending = 1;
@@ -619,6 +670,8 @@ void v2_check(const char *dump)
     monitor_test();
     fifo_guards();
     fifo_downloads();
+    packet3();
+    orbit_test(NULL);
     fifo_scene(true);
     fifo_scene(false);
     depth_test();

@@ -30,10 +30,18 @@ enum {
     V2_WORDS = 4 * 1024 * 1024 / 2
 };
 
+typedef struct { int x, y; } V2Point;
+typedef struct {
+    V2Point at;
+    int32_t value[6]; /* RGB, Z, ST as accepted by the triangle engine */
+} V2Vertex;
+
 typedef struct {
     unsigned base, capacity, read, high, stored; /* byte base, then counts in dwords */
     uint32_t valid[65536 / 32];
     unsigned packets[8], jumps, writes;
+    V2Vertex previous[2];
+    unsigned vertices, setup, culled, degenerate;
 } V2Fifo;
 
 typedef struct {
@@ -42,6 +50,7 @@ typedef struct {
     unsigned front, pending;
     uint32_t reg[256], mode[2], texbase[2];
     uint64_t stores, triangles, fragments, downloads, rejected;
+    uint64_t generation[2]; /* colour writes per physical buffer */
     V2Fifo fifo;
     uint16_t frame[V2_WORDS];
     uint16_t texture[2][V2_WORDS];
@@ -79,8 +88,6 @@ static inline uint16_t v2_rgb(uint32_t rgb)
 {
     return (uint16_t)(((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 31));
 }
-
-typedef struct { int x, y; } V2Point;
 
 static inline int64_t v2_side(V2Point a, V2Point b, V2Point p)
 {
@@ -122,6 +129,24 @@ static inline int64_t v2_plane(const V2Card *c, unsigned offset, int x16, int y1
     return u >> (4 + frac);
 }
 
+/* Shared by the ordinary and depth-tested paths. */
+static inline uint16_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy)
+{
+    unsigned u = (unsigned)v2_plane(c, V2_S, dx, dy, 18) & 255;
+    unsigned w = (unsigned)v2_plane(c, V2_T, dx, dy, 18) & 255;
+    return c->texture[unit][(c->texbase[unit] + w * 256 + u) & (V2_WORDS-1)];
+}
+
+static inline uint16_t v2_shade(const V2Card *c, int dx, int dy)
+{
+    unsigned rgb = 0;
+    for (unsigned k = 0; k < 3; ++k) {
+        int64_t value = v2_plane(c, V2_RED + k * 4, dx, dy, 12);
+        rgb = (rgb << 8) | (value < 0 ? 0 : value > 255 ? 255 : (unsigned)value);
+    }
+    return v2_rgb(rgb);
+}
+
 static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
 {
     V2Surface s;
@@ -131,11 +156,12 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         return false;
     bool depth = (fbz & (V2_WRITE_Z | (triangle ? V2_TEST_Z : 0))) != 0;
     /* Double-buffered RGB plus exactly one shared auxiliary buffer.
-       This lab implements integer Z on constant-colour triangles only. */
-    if (depth && (s.words > V2_WORDS / 3 || (triangle && path != (2 | V2_CLAMP)))) return false;
+       Only integer, clamped Z is supported for triangles. */
+    if (depth && (s.words > V2_WORDS / 3 || (triangle && !(path & V2_CLAMP)))) return false;
     if (depth) path &= ~V2_CLAMP;
     if (!(fbz & (V2_RGB | V2_WRITE_Z))) return false;
     unsigned buf = c->front ^ !!(fbz & V2_BACK);
+    uint64_t before = c->fragments;
     uint32_t lr = c->reg[V2_CLIP_X/4], tb = c->reg[V2_CLIP_Y/4];
     unsigned l = 0, t = 0, r = s.width, b = s.height;
     if (!triangle || (fbz & 1)) {
@@ -197,7 +223,11 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                         continue;
                     }
                     if (fbz & V2_WRITE_Z) z[x] = src;
-                    if (fbz & V2_RGB) { row[x] = solid; c->fragments++; }
+                    if (fbz & V2_RGB) {
+                        row[x] = path == 2 ? solid : path == V2_TEX_COLOR ?
+                                 v2_sample(c, unit, dx, dy) : v2_shade(c, dx, dy);
+                        c->fragments++;
+                    }
                 }
                 continue;
             }
@@ -211,22 +241,16 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         if (path == V2_TEX_COLOR) {
             for (unsigned x = first; x < end; ++x) {
                 int dx = (int)x * 16 + 8 - v[0].x;
-                unsigned u = (unsigned)v2_plane(c, V2_S, dx, dy, 18) & 255;
-                unsigned w = (unsigned)v2_plane(c, V2_T, dx, dy, 18) & 255;
-                row[x] = c->texture[unit][(c->texbase[unit] + w * 256 + u) & (V2_WORDS-1)];
+                row[x] = v2_sample(c, unit, dx, dy);
             }
         } else {
             for (unsigned x = first; x < end; ++x) {
                 int dx = (int)x * 16 + 8 - v[0].x;
-                unsigned rgb = 0;
-                for (unsigned k = 0; k < 3; ++k) {
-                    int64_t value = v2_plane(c, V2_RED + k * 4, dx, dy, 12);
-                    rgb = (rgb << 8) | (value < 0 ? 0 : value > 255 ? 255 : (unsigned)value);
-                }
-                row[x] = v2_rgb(rgb);
+                row[x] = v2_shade(c, dx, dy);
             }
         }
     }
+    if (c->fragments != before) ++c->generation[buf];
     return true;
 }
 
@@ -261,6 +285,7 @@ static bool v2_linear(V2Card *c, unsigned off, bool write, uint32_t *value)
         p[0] = (uint16_t)*value;
         p[1] = (uint16_t)(*value >> 16);
         c->stores += 2;
+        ++c->generation[c->front ^ !!(c->reg[V2_LFB_MODE/4] & 16)];
     } else *value = p[0] | ((uint32_t)p[1] << 16);
     return true;
 }
