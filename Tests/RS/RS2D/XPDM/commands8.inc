@@ -1,0 +1,190 @@
+/* D3D8 software vertex processing emits DX7-era transformed primitives.
+ * Keep each draw's state and image binding with that draw. Submit while
+ * the runtime's command/vertex pages are secured. No floating point in
+ * kernel mode and no writable pointers from the FIFO.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+static BOOL send8(Frame *, unsigned);
+
+static DWORD address8(const void *p)
+{
+    return (DWORD)(ULONG_PTR)p;
+}
+
+static void state8(Frame *f, DWORD id, DWORD value)
+{
+    RS8Style *s = &f->packet.style;
+    switch (id) {
+    case 7: s->z = value; break;
+    case 8: f->fill = value; break;
+    case 9: s->shade = value; break;
+    case 14: s->write_z = value; break;
+    case 15: s->test = value; break;
+    case 19: s->source = value; break;
+    case 20: s->destination = value; break;
+    case 22: s->cull = value; break;
+    case 23: s->compare_z = value; break;
+    case 24: s->reference = value & 255; break;
+    case 25: s->compare = value; break;
+    case 26: s->dither = value; break;
+    case 27: s->blend = value; break;
+    case 28: s->fog = value; break;
+    case 29: s->specular = value; break;
+    case 34: s->fog_color = value; break;
+    case 47: s->bias = value; break;
+    case 52: f->stencil = value; break;
+    case 60: s->factor = value; break;
+    case 62: f->inside = !!value; break;
+    }
+}
+
+static BOOL stage8(Frame *f, const BYTE *p)
+{
+    DWORD stage = word(p), state = word(p + 2), v = wide(p + 4);
+    if (stage) return state != 0 || !v;
+    RS8Stage *s = &f->packet.style.stage;
+    switch (state) {
+    case 0: f->tex = v; break;
+    case 1: s->color = v; break;
+    case 2: s->color1 = v; break;
+    case 3: s->color2 = v; break;
+    case 4: s->alpha = v; break;
+    case 5: s->alpha1 = v; break;
+    case 6: s->alpha2 = v; break;
+    case 11: s->coord = v; break;
+    case 12: s->u = s->v = v; break;
+    case 13: s->u = v; break;
+    case 14: s->v = v; break;
+    case 16: s->mag = v; break;
+    case 17: s->min = v; break;
+    case 18: s->mip = v; break;
+    case 24: f->transform = v; break;
+    }
+    return TRUE;
+}
+
+static BOOL texture_ok(const Frame *f)
+{
+    // This HAL accepts only XYZRHW input from software T&L. COUNT2
+    // describes the two coordinates in the transformed vertex. Applying
+    // the matrix here would transform them twice. Projected coordinates
+    // and other dimensions need a different vertex layout.
+    return f->tex < RS8_HANDLES && (f->transform == 0 || f->transform == 2) &&
+           rs8_image_valid(&f->images[f->tex], FB_SIZE, VRAM);
+}
+
+static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD start, DWORD indices, DWORD step)
+{
+    if (!vp || !vp->v || !vp->stride || f->stencil || f->fill != 3) return FALSE;
+    RS8Packet *q = &f->packet;
+    if (f->tex) {
+        if (!texture_ok(f)) {
+            xpdm_report(187, f->tex);
+            return FALSE;
+        }
+        const RS8Image *tex = &f->images[f->tex];
+        for (unsigned i = 0; i < sizeof(*tex); ++i) ((BYTE *)&q->image)[i] = ((const BYTE *)tex)[i];
+    } else q->image.levels = 0;
+    q->vertices = address8(vp->v);
+    q->bytes = vp->bytes;
+    q->stride = vp->stride;
+    q->fvf = vp->type;
+    q->start = start;
+    q->count = n;
+    q->primitive = kind;
+    q->indices = indices;
+    q->index_stride = step;
+    if (!send8(f, RS8_DRAW)) return FALSE;
+    if (indices) f->indexed += n;
+    f->dirty = TRUE;
+    return TRUE;
+}
+
+static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *vp, DWORD *error)
+{
+    if (!data || !length || length > 65536 || f->failed) return FALSE;
+    RS8Packet *q = &f->packet;
+    DWORD off = 0;
+    while (off < length) {
+        *error = off;
+        if (!allow(off, 4, length)) return FALSE;
+        DWORD code = data[off], n = word(data + off + 2);
+        off += 4;
+        const BYTE *p = data + off;
+        switch (code) {
+        case 8:
+        case 25:
+            if (!allow(off, n * 8, length)) return FALSE;
+            for (unsigned i = 0; i < n; ++i, p += 8) {
+                if (code == 8) state8(f, wide(p), wide(p + 4));
+                else if (!stage8(f, p)) return FALSE;
+            }
+            off += n * 8;
+            break;
+        case 28: // Viewports precede transformed, already clipped coordinates.
+            if (!allow(off, n * 16, length)) return FALSE;
+            off += n * 16;
+            break;
+        case 29:
+        case 32:
+        case 40:
+            if (!allow(off, n * 8, length)) return FALSE;
+            off += n * 8;
+            break;
+        case 41:
+            if (n != 1 || !allow(off, 8, length) || !f->handle || wide(p) != f->handle ||
+                wide(p + 4) != f->zHandle || !!f->target.depth != !!f->zHandle) return FALSE;
+            off += 8;
+            break;
+        case 42: // D3DHAL_DP2CLEAR, one or more clipped rectangles.
+            if (!allow(off, 16 + n * 16, length)) return FALSE;
+            q->clear = wide(p);
+            q->background = wide(p + 4);
+            q->clear_z = wide(p + 8);
+            p += 16;
+            for (DWORD i = 0; i < (n ? n : 1); ++i) {
+                q->left = n ? wide(p + 16 * i) : 0;
+                q->top = n ? wide(p + 16 * i + 4) : 0;
+                q->right = n ? wide(p + 16 * i + 8) : q->width;
+                q->bottom = n ? wide(p + 16 * i + 12) : q->height;
+                if (!send8(f, RS8_CLEAR)) return FALSE;
+            }
+            f->dirty = TRUE;
+            off += 16 + n * 16;
+            break;
+        case 23: { // TRIANGLEFAN_IMM. Skip edge flags, then DWORD-align vertex data.
+            if (!allow(off, 4, length) || !vp->stride || vp->stride > 128) return FALSE;
+            off += 4;
+            off += (0u - address8(data + off)) & 3u;
+            DWORD bytes = (n + 2) * vp->stride;
+            if (!allow(off, bytes, length)) return FALSE;
+            Vertices immediate = {data + off, bytes, vp->stride, vp->type};
+            if (!submit8(f, &immediate, n, RS8_FAN, 0, 0, 0)) return FALSE;
+            off += bytes;
+            break;
+        }
+        case 18:
+        case 19:
+        case 21:
+            if (!allow(off, 2, length) ||
+                !submit8(f, vp, n, code == 18 ? RS8_SINGLE : code == 19 ? RS8_STRIP : RS8_FAN,
+                         word(p), 0, 0)) return FALSE;
+            off += 2;
+            break;
+        case 3:
+        case 20:
+        case 22:
+        case 26: {
+            DWORD step = code == 3 ? 8 : code == 26 ? 6 : 2;
+            DWORD len = step * n + (code == 3 ? 0 : code == 26 ? 2 : 6);
+            if (!allow(off, len, length) ||
+                !submit8(f, vp, n, code == 20 ? RS8_STRIP : code == 22 ? RS8_FAN : RS8_SINGLE,
+                         code == 3 ? 0 : word(p), address8(p) + (code == 3 ? 0 : 2), step)) return FALSE;
+            off += len;
+            break;
+        }
+        default: return FALSE;
+        }
+    }
+    *error = 0;
+    return TRUE;
+}

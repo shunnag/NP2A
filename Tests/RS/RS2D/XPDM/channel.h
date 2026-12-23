@@ -5,9 +5,15 @@
 #include "rs3d.h"
 
 #include "xpdm.h"
+#include "stream.h"
+#if defined(RS_XPDM_LAB) && !defined(RS_XPDM_DX8)
+enum { VRAM = 16 * 1024 * 1024 };
+#else
 enum { VRAM = XPDM_BYTES };
+#endif
 _Static_assert(FB_SIZE == 3145728 && XRES == 1024 && YRES == 768, "fixed NT5 primary reservation");
 #define TEST_QUERY CTL_CODE(FILE_DEVICE_VIDEO, 0x950, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define TEST_BEGIN8 CTL_CODE(FILE_DEVICE_VIDEO, 0x953, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 #define TEST_END CTL_CODE(FILE_DEVICE_VIDEO, 0x952, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 #define TEST_SCENE CTL_CODE(FILE_DEVICE_VIDEO, 0x951, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 #define DRAW_BACK RS3D_REQUEST(0x870)
@@ -111,6 +117,7 @@ typedef struct {
     RS3DMode mode;
 } Pair;
 ULONG check_cards(const Pair *);
+ULONG begin_cards(Pair *, ULONG w, ULONG h);
 ULONG process_id(HANDLE h);
 ULONG show_frame(Pair *, const Render *, ULONG, UCHAR *, ULONG *);
 void finish_cards(Pair *);

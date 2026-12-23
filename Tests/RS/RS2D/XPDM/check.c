@@ -20,6 +20,7 @@ enum { TRUE = 1, FALSE = 0, XRES = 1024, YRES = 768, STRIDE = 4096, FB_SIZE = ST
 #include "channel.h"
 #include "dp2.h"
 #include "voodoo2/transfer.h"
+#include "voodoo2/draw8.h"
 
 static void put(BYTE *p, DWORD x)
 {
@@ -370,6 +371,7 @@ static uint8_t *fetch_page(void *ctx, uint32_t address, bool write)
 static unsigned dispatch(ND2 *d, uint32_t op)
 {
     Machine *m = d->context;
+    if (op == RS8_COMMAND) return rs8_issue(d, m->pair, m->cards);
     return v2_readback(d, op, m->pair, m->cards);
 }
 
@@ -488,6 +490,8 @@ static void host_transfer(V2Card *pair, unsigned cards, CopyRequest q)
     assert(!d.extension);
 }
 
+#include "check8.inc"
+
 static void transfer(unsigned cards)
 {
     V2Card *pair = calloc(cards, sizeof *pair);
@@ -567,6 +571,7 @@ static void transfer(unsigned cards)
         memcpy(out, dst + y * 2, sizeof out);
         assert(out[0] == y + 1 && out[1] == 0xabcd && out[2] == 0x1234 && out[3] == 0xdddd);
     }
+    stream_test(pair, cards);
     for (unsigned i = 0; i < cards; i++) pair[i].reg[V2_INIT2 / 4] = (350 << 11) | V2_SYNC;
     assert(!pull_back(pair, cards, ram, VRAM, &q));
     free(ram);
@@ -582,6 +587,6 @@ int main(void)
     texture_states();
     transfer(1);
     transfer(2);
-    puts("XPDM DP2, vertex ranges, RGB565 textures, video memory and SLI readback OK");
+    puts("XPDM DP2, vertex ranges, six texture formats, mip, Z16, blend, video memory and SLI readback OK");
     return 0;
 }

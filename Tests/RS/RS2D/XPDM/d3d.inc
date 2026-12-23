@@ -2,6 +2,9 @@
  * and one opaque command stream. No user-selected address reaches RS3D.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "dp2.h"
+#ifdef RS_XPDM_DX8
+#include "transport8.inc"
+#endif
 
 static Frame *owner;
 static PDD_DIRECTDRAW_LOCAL local;
@@ -88,6 +91,13 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->colorOp = 4;
         owner->arg1 = 2;
         owner->arg2 = 1;
+#ifdef RS_XPDM_DX8
+        if (!open8(owner, adapter)) {
+            clear_context();
+            EngReleaseSemaphore(lock);
+            return DDHAL_DRIVER_HANDLED;
+        }
+#endif
         d->dwhContext = owner->id;
         d->ddrval = DD_OK;
         xpdm_report(XP_PITCH, s->lPitch);
@@ -115,6 +125,12 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             (owner->handle == handle || owner->zHandle == handle)) {
             clear_context();
         } else if (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) {
+#ifdef RS_XPDM_DX8
+            if (handle < RS8_HANDLES) {
+                RS8Image *tex = &owner->images[handle];
+                if (!record_image(primary, s, tex)) tex->levels = 0;
+            }
+#else
             if (handle == owner->imageHandle) owner->imageHandle = owner->imageBase = 0;
             const DWORD other = DDSCAPS_SYSTEMMEMORY | DDSCAPS_MIPMAP | DDSCAPS_ZBUFFER |
                                 DDSCAPS_PRIMARYSURFACE | DDSCAPS_NONLOCALVIDMEM;
@@ -125,6 +141,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
                 owner->imageHandle = handle;
                 owner->imageBase = g->fpVidMem;
             }
+#endif
         }
     }
     EngReleaseSemaphore(lock);
@@ -141,10 +158,20 @@ static DWORD APIENTRY rs_destroy(PDD_DESTROYSURFACEDATA d)
     if (owner && s && s->lpGbl && (base || (s->ddsCaps.dwCaps & DDSCAPS_FLIP))) {
         if (owner->target.base == base || (base && owner->target.depth == base))
             clear_context();
+#ifdef RS_XPDM_DX8
+        else if (base && (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE)) {
+            DWORD handle = s->lpSurfMore ? s->lpSurfMore->dwSurfaceHandle : 0;
+            // Managed textures may also have a system-memory surface.
+            // A delayed release must not invalidate a different allocation.
+            if (handle && handle < RS8_HANDLES && owner->images[handle].offset[0] == base)
+                owner->images[handle].levels = 0;
+        }
+#else
         else if (base && owner->imageBase == base) {
             owner->imageHandle = owner->imageBase = 0;
             if (owner->dirty && owner->target.image == base) owner->failed = TRUE;
         }
+#endif
     }
     EngReleaseSemaphore(lock);
     d->ddRVal = DD_OK;
@@ -223,11 +250,9 @@ static DWORD APIENTRY rs_dp2(D3DNTHAL_DRAWPRIMITIVES2DATA *d)
     if (d->dwFlags & ~supported || size > 128 || d->dwVertexLength > 32768 || d->dwCommandLength > 65536 ||
         !d->dwCommandLength)
         return DDHAL_DRIVER_HANDLED;
-    Vertices vp = {0};
+    Vertices vp = {NULL, 0, size, d->dwVertexType};
     if (d->dwVertexLength) {
         vp.bytes = d->dwVertexLength * size;
-        vp.stride = size;
-        vp.type = d->dwVertexType;
         if (d->dwFlags & D3DNTHALDP2_USERMEMVERTICES)
             vp.v = block((DWORD)d->lpVertices, d->dwVertexOffset, vp.bytes);
         else
@@ -248,10 +273,14 @@ static DWORD APIENTRY rs_dp2(D3DNTHAL_DRAWPRIMITIVES2DATA *d)
         DWORD off = 0;
         BOOL ok = commands(f, data, d->dwCommandLength, &vp, &off);
         if (ok && f->dirty && !f->inside) {
+#ifdef RS_XPDM_DX8
+            ok = present8(f);
+#else
             Render *r = &f->target;
             if (r->depth) xpdm_report(XP_INDEXED, f->indexed);
             ok = request(primary->port, TEST_SCENE, r, render_bytes(r), NULL, 0);
             f->dirty = FALSE;
+#endif
         }
         if (ok)
             d->ddrval = DD_OK;
@@ -289,6 +318,16 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
         rs_vfy,    rs_dp2};
     const void *p = NULL;
     DWORD size = 0;
+#ifdef RS_XPDM_DX8
+    static D3DNTHAL_D3DEXTENDEDCAPS x = {
+        .dwSize = sizeof(x), .dwMinTextureWidth = 1, .dwMinTextureHeight = 1,
+        .dwMaxTextureWidth = RS8_TEXTURE_MAX, .dwMaxTextureHeight = RS8_TEXTURE_MAX,
+        .dwMaxAnisotropy = 1, .dwMaxTextureAspectRatio = RS8_TEXTURE_MAX, .dwMaxTextureRepeat = 1024,
+        .dwFVFCaps = 1, .dwTextureOpCaps = D3DTEXOPCAPS_DISABLE | D3DTEXOPCAPS_SELECTARG1 |
+            D3DTEXOPCAPS_SELECTARG2 | D3DTEXOPCAPS_MODULATE | D3DTEXOPCAPS_MODULATE2X |
+            D3DTEXOPCAPS_MODULATE4X | D3DTEXOPCAPS_ADD | D3DTEXOPCAPS_ADDSIGNED,
+        .wMaxTextureBlendStages = 1, .wMaxSimultaneousTextures = 1};
+#else
     static D3DNTHAL_D3DEXTENDEDCAPS x = {.dwSize = sizeof(x),
                                          .dwMinTextureWidth = 256,
                                          .dwMinTextureHeight = 256,
@@ -302,6 +341,7 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
                                                             D3DTEXOPCAPS_SELECTARG2 | D3DTEXOPCAPS_MODULATE,
                                          .wMaxTextureBlendStages = 1,
                                          .wMaxSimultaneousTextures = 1};
+#endif
     const GUID *id = &d->guidInfo;
     // NT5 can enumerate our single 16-bit, stencil-free format from
     // DDBD_16 alone. Leave the optional extended format query to the
@@ -349,6 +389,18 @@ static void init_d3d(DD_HALINFO *info)
 {
     static D3DNTHAL_GLOBALDRIVERDATA g;
     static D3DNTHAL_CALLBACKS b;
+#ifdef RS_XPDM_DX8
+    static DDSURFACEDESC formats[RS8_8888];
+    for (unsigned i = 0; i < RS8_8888; ++i) {
+        DDSURFACEDESC *s = &formats[i];
+        s->dwSize = sizeof(*s);
+        s->dwFlags = DDSD_CAPS | DDSD_PIXELFORMAT;
+        s->ddsCaps.dwCaps = DDSCAPS_TEXTURE;
+        pixel_format(&s->ddpfPixelFormat, i + 1);
+    }
+    g.dwNumTextureFormats = RS8_8888;
+    g.lpTextureFormats = formats;
+#else
     static DDSURFACEDESC texture;
     texture.dwSize = sizeof(texture);
     texture.dwFlags = DDSD_CAPS | DDSD_PIXELFORMAT;
@@ -362,6 +414,7 @@ static void init_d3d(DD_HALINFO *info)
     p->dwBBitMask = 0x001f;
     g.dwNumTextureFormats = 1;
     g.lpTextureFormats = &texture;
+#endif
     g.dwSize = sizeof(g);
     g.dwNumVertices = 1024;
     g.dwNumClipVertices = 20;
@@ -392,6 +445,22 @@ static void init_d3d(DD_HALINFO *info)
     h->dpcTriCaps.dwRasterCaps = D3DPRASTERCAPS_SUBPIXEL | D3DPRASTERCAPS_ZTEST;
     h->dpcTriCaps.dwSrcBlendCaps = D3DPBLENDCAPS_ONE;
     h->dpcTriCaps.dwDestBlendCaps = D3DPBLENDCAPS_ZERO;
+#ifdef RS_XPDM_DX8
+    D3DPRIMCAPS *tri = &h->dpcTriCaps;
+    tri->dwTextureCaps = D3DPTEXTURECAPS_PERSPECTIVE | D3DPTEXTURECAPS_POW2 | D3DPTEXTURECAPS_ALPHA;
+    tri->dwTextureAddressCaps |= D3DPTADDRESSCAPS_CLAMP | D3DPTADDRESSCAPS_INDEPENDENTUV;
+    tri->dwTextureFilterCaps |= D3DPTFILTERCAPS_NEAREST | D3DPTFILTERCAPS_MINFPOINT |
+        D3DPTFILTERCAPS_MAGFPOINT | D3DPTFILTERCAPS_MIPFPOINT | D3DPTFILTERCAPS_MIPFLINEAR |
+        D3DPTFILTERCAPS_MIPNEAREST | D3DPTFILTERCAPS_LINEARMIPNEAREST |
+        D3DPTFILTERCAPS_MIPLINEAR | D3DPTFILTERCAPS_LINEARMIPLINEAR;
+    tri->dwAlphaCmpCaps = tri->dwZCmpCaps;
+    tri->dwShadeCaps |= D3DPSHADECAPS_ALPHAFLATBLEND | D3DPSHADECAPS_ALPHAGOURAUDBLEND |
+                        D3DPSHADECAPS_SPECULARGOURAUDRGB | D3DPSHADECAPS_FOGGOURAUD;
+    tri->dwRasterCaps |= D3DPRASTERCAPS_FOGVERTEX | D3DPRASTERCAPS_DITHER | D3DPRASTERCAPS_ZBIAS;
+    tri->dwDestBlendCaps = tri->dwSrcBlendCaps = D3DPBLENDCAPS_ONE | D3DPBLENDCAPS_ZERO |
+        D3DPBLENDCAPS_SRCCOLOR | D3DPBLENDCAPS_INVSRCCOLOR | D3DPBLENDCAPS_SRCALPHA |
+        D3DPBLENDCAPS_INVSRCALPHA | D3DPBLENDCAPS_DESTCOLOR | D3DPBLENDCAPS_INVDESTCOLOR;
+#endif
     b.dwSize = sizeof(b);
     b.ContextCreate = rs_new;
     b.ContextDestroy = rs_end;

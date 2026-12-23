@@ -9,6 +9,10 @@ typedef struct {
     DWORD imageHandle, imageBase, selected, colorOp, arg1, arg2;
     DWORD addressU, addressV, minFilter, magFilter, mip, coord, transform, perspective;
     BOOL cleared, dirty, inside, failed;
+#ifdef RS_XPDM_DX8
+    RS8Packet packet;
+    RS8Image images[RS8_HANDLES];
+#endif
 } Frame;
 typedef struct {
     const BYTE *v;
@@ -32,6 +36,7 @@ static DWORD wide(const BYTE *p)
 {
     return word(p) | (word(p + 2) << 16);
 }
+#ifndef RS_XPDM_DX8
 // Input is IEEE binary32, screen space. Use the same 12.4 truncation
 // as the Voodoo2 setup engine. Never borrow an application's x87 state.
 static int grid(DWORD bits, unsigned limit)
@@ -349,3 +354,6 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
     *error = 0;
     return TRUE;
 }
+#else
+#include "commands8.inc"
+#endif

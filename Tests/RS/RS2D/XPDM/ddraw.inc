@@ -30,6 +30,11 @@ static BOOL is_z16(const DDPIXELFORMAT *p)
     return p->dwSize == sizeof(*p) && p->dwFlags == DDPF_ZBUFFER && p->dwZBufferBitDepth == 16 &&
            p->dwZBitMask == 65535;
 }
+#ifdef RS_XPDM_DX8
+#include "images8.inc"
+#define UNSUPPORTED_IMAGE_CAPS (DDSCAPS_ZBUFFER | DDSCAPS_PRIMARYSURFACE)
+#else
+#define UNSUPPORTED_IMAGE_CAPS (DDSCAPS_MIPMAP | DDSCAPS_ZBUFFER | DDSCAPS_PRIMARYSURFACE)
 static BOOL is_image(const DDPIXELFORMAT *p, DWORD w, DWORD h)
 {
     return w == 256 && h == 256 && p->dwSize == sizeof(*p) && p->dwFlags == DDPF_RGB &&
@@ -44,12 +49,13 @@ static BOOL texture_surface(const Display *p, PDD_SURFACE_LOCAL s)
     if (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) return is_image(&g->ddpfSurface, g->wWidth, g->wHeight);
     return p && p->bpp == 16 && g->wWidth == 256 && g->wHeight == 256;
 }
+#endif
 static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
 {
     const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
     if (s && (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE))
         d->ddRVal = is_image(&s->ddpfPixelFormat, s->dwWidth, s->dwHeight) &&
-                            !(s->ddsCaps.dwCaps & (DDSCAPS_MIPMAP | DDSCAPS_ZBUFFER | DDSCAPS_PRIMARYSURFACE))
+                            !(s->ddsCaps.dwCaps & UNSUPPORTED_IMAGE_CAPS)
                         ? DD_OK
                         : DDERR_INVALIDPIXELFORMAT;
     else if (s && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
@@ -77,7 +83,11 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
             d->ddRVal = DDERR_INVALIDPIXELFORMAT;
             return DDHAL_DRIVER_HANDLED;
         }
-        g->lPitch = (g->wWidth * (z || tex || display->bpp == 16 ? 2 : 4) + 15) & ~15;
+        unsigned bytes = z || tex || display->bpp == 16 ? 2 : 4;
+#ifdef RS_XPDM_DX8
+        if (tex) bytes = rs8_pixel_bytes(local_format(display, p));
+#endif
+        g->lPitch = (g->wWidth * bytes + 15) & ~15;
         g->fpVidMem = DDHAL_PLEASEALLOC_BLOCKSIZE;
         g->dwBlockSizeX = g->lPitch;
         g->dwBlockSizeY = g->wHeight;
@@ -298,6 +308,9 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
                         DDSCAPS_VIDEOMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE;
     if (can_flip(p))
         c->ddsCaps.dwCaps |= DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER;
+#ifdef RS_XPDM_DX8
+    c->ddsCaps.dwCaps |= DDSCAPS_MIPMAP | DDSCAPS_COMPLEX;
+#endif
     c->dwVidMemTotal = VRAM;
     c->dwVidMemFree = VRAM - FB_SIZE;
     c->dwRops[0xcc >> 5] |= 1u << (0xcc & 31);

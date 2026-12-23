@@ -47,7 +47,7 @@ def inputs(path, out):
 
 
 def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False,
-                 modulate=False, interactive=False):
+                 modulate=False, interactive=False, direct3d8=False):
     if interactive and (not guest or retire):
         raise ValueError("Only clean guest drivers may be exported")
     tools = llvm / "bin"
@@ -61,6 +61,8 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
     ddk = ["-iquote", BOARD, "-iquote", ROOT / "Sources/NP2Core/rs/voodoo2",
            "-iquote", ROOT / "Sources/NP2Core/rs", "-I", headers, "-isystem", sdk / "include/ddk",
            "-D_X86_=1", "-DNTDDI_WINVISTA=NTDDI_VISTA"]
+    profile = ["-DRS_XPDM_DX8=1"] if direct3d8 else []
+    ddk += profile
     if guest:
         ddk += ["-DRS_XPDM_GUEST=1"]
     link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no", "/osversion:5.00",
@@ -79,7 +81,7 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         component = {"RS3D.SYS": "PCI", "RS2D.SYS": "MINIPORT", "RS2D.DLL": "DISPLAY"}.get(name)
         if component:
             resource = tmp / (name + ".res")
-            subprocess.run([tools / "i686-w64-mingw32-windres", "-DRS_D3D_" + component,
+            subprocess.run([tools / "i686-w64-mingw32-windres", "-DRS_D3D_" + component, *profile,
                             "-O", "res", "-i", LAB / "version.rc", "-o", resource], check=True)
             objs.append(resource)
         dest = tmp / name
@@ -106,7 +108,7 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         helpers.append("cfgmgr32")
     if interactive:
         libraries = ["kernel32", "user32", "newdev", "setupapi"]
-        artifact("RSSETUP.EXE", [BOARD / "d3d7/setup.c"], [], user,
+        artifact("RSSETUP.EXE", [BOARD / "d3d7/setup.c"], profile, user,
                  libraries, {s + ".dll" for s in libraries})
     else:
         artifact("NDSET.EXE", [BASE.parent / "ND2/setup.c"], setup, user,
@@ -126,7 +128,11 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         text = source.read_text()
         if text.count(old) != 1:
             raise SystemExit(f"Review the adapter name in {source.name}")
-        text, changes = re.subn(r"^DriverVer=.+$", "DriverVer=12/23/2026,0.4.0.0", text.replace(old, new), flags=re.M)
+        if direct3d8:
+            new = new.replace("Direct3D 7", "Direct3D 8")
+        revision = "0.5.0.0" if direct3d8 else "0.4.0.0"
+        text, changes = re.subn(r"^DriverVer=.+$", f"DriverVer=12/23/2026,{revision}",
+                                text.replace(old, new), flags=re.M)
         if changes != 1:
             raise SystemExit(f"Review XPDM version in {source.name}")
         files[source.name] = text.replace("\n", "\r\n").encode("ascii")
@@ -330,12 +336,26 @@ def compare(tmp, args, installed, boot):
 
 
 def check(tmp):
-    exe = tmp / "check"
+    for name in ("check", "parser8"):
+        check_parser(tmp, name)
+
+
+def check_metal8(tmp):
+    rs = ROOT / "Sources/NP2Core/rs"
+    exe = tmp / "metal8"
+    subprocess.run(["cc", "-std=c11", "-O3", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                    "-DRS8_VERIFY", "-I", rs, "-iquote", BOARD, LAB / "metal8.c", rs / "voodoo2/metal.m",
+                    "-framework", "Foundation", "-framework", "Metal", "-o", exe], check=True)
+    subprocess.run([exe], check=True)
+
+
+def check_parser(tmp, name):
+    exe = tmp / name
     subprocess.run(["cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                     "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                     "-I", ROOT / "Sources/NP2Core/rs", "-iquote", BOARD,
                     "-iquote", ROOT / "Sources/NP2Core/rs/voodoo2",
-                    LAB / "check.c", ROOT / "Sources/NP2Core/rs/nd2.c", "-o", exe],
+                    LAB / (name + ".c"), ROOT / "Sources/NP2Core/rs/nd2.c", "-o", exe],
                    check=True)
     subprocess.run([exe], check=True)
 
@@ -362,7 +382,7 @@ def main():
     p.add_argument("--compare-blit", action="store_true", help="compare DirectDraw against the NT5 CPU blit")
     p.add_argument("--png", type=Path, help="new PNG path for the verified final screen")
     gpu = p.add_mutually_exclusive_group()
-    gpu.add_argument("--verify-metal", action="store_true", help="require Metal and compare every frame")
+    gpu.add_argument("--verify-metal", action="store_true", help="require real Metal and compare frames, or verify RS3D dispatch with --check")
     gpu.add_argument("--cpu", action="store_true", help="disable the Metal rasterizer")
     args = p.parse_args()
     if args.modulate:
@@ -395,7 +415,7 @@ def main():
         p.error("--texture requires a card")
     if not 2 <= args.frames <= 240:
         p.error("use 2 to 240 frames")
-    if (args.verify_metal or args.cpu or args.compare_transfer or args.png) and not (args.hdi and args.cards):
+    if ((args.verify_metal and not args.check) or args.cpu or args.compare_transfer or args.png) and not (args.hdi and args.cards):
         p.error("GPU, transfer and screenshot tests need an HDI and at least one card")
     if args.png and (args.png.exists() or args.png.is_symlink() or args.png.suffix.lower() != ".png"):
         p.error("--png needs an unused .png path")
@@ -406,6 +426,8 @@ def main():
         tmp = Path(folder).resolve()
         check(tmp)
         if args.check:
+            if args.verify_metal:
+                check_metal8(tmp)
             subprocess.run([sys.executable, LAB / "test-copy.py"], check=True)
             return
         inputs(args.ddi_headers, tmp / "headers")

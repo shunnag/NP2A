@@ -1,5 +1,15 @@
 /* HwVidStartIO cases shared only by the isolated XPDM build.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#ifdef RS_XPDM_DX8
+case TEST_BEGIN8: {
+    const RS3DMode *m = in;
+    if (!a->screen || !m || length != sizeof(*m) || p->OutputBufferLength)
+        return ERROR_INVALID_PARAMETER;
+    if (begin_cards(&a->cards, m->width, m->height)) return NO_ERROR;
+    finish_cards(&a->cards);
+    return ERROR_GEN_FAILURE;
+}
+#endif
 case TEST_SCENE: {
     if (!a->screen || p->OutputBufferLength) return ERROR_INVALID_PARAMETER;
     if (show_frame(&a->cards, in, length, a->screen, a->control)) return NO_ERROR;

@@ -6,10 +6,17 @@
 #include <newdev.h>
 #include <setupapi.h>
 
+#ifdef RS_XPDM_DX8
+static const WCHAR title[] = L"NP2A-RS  •  Direct3D 8";
+static const char adapter[] = "NP2A-RS NPDISP + Direct3D 8";
+#define DEMO L"2 枚では A:\\RSDX8.EXE、1 枚では A:\\RSDX8.EXE /800 で動作を確認できます。"
+#else
 static const WCHAR title[] = L"NP2A-RS  •  Direct3D 7";
+static const char adapter[] = "NP2A-RS NPDISP + Direct3D 7";
+#define DEMO L"A:\\RSHAL.EXE でデモを開けます。"
+#endif
 static const char board[] = "PCI\\VEN_121A&DEV_0002&SUBSYS_5253121A";
 static const char screen[] = "Root\\RS2DLAB\0";
-static const char adapter[] = "NP2A-RS NPDISP + Direct3D 7";
 static const GUID display = {0x4d36e968, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
 
 static void stop(const WCHAR *message)
@@ -136,7 +143,7 @@ static BOOL select_mode(void)
         }
         if (result != DISP_CHANGE_SUCCESSFUL) stop(L"画面の設定を変更できません。");
     }
-    MessageBoxW(NULL, L"NPDISP と Voodoo2 の設定が完了しました。\n\nA:\\RSHAL.EXE でデモを開けます。", title,
+    MessageBoxW(NULL, L"NPDISP と Voodoo2 の設定が完了しました。\n\n" DEMO, title,
                 MB_ICONINFORMATION);
     return TRUE;
 }

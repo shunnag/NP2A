@@ -1,0 +1,185 @@
+// CPU vs real Metal. Compare all VRAM, both auxiliary planes and every
+// counter, including mixed draw order and a simulated failed submission.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#include <assert.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include "voodoo2/raster.h"
+#include "voodoo2/metal.h"
+#include "voodoo2/transfer.h"
+#include "voodoo2/gpu8.h"
+
+static bool v2_unavailable;
+static bool fail, failed;
+static unsigned submissions;
+static bool checked(const RS8Region *r, uint32_t *stats)
+{
+    ++submissions;
+    assert(rs8_metal_run(r, stats));
+    if (fail) {
+        failed = true;
+        RS8Workspace w;
+        assert(rs8_metal_map(&w));
+        memset(w.plane, 0x5a, r->width * r->height * 4);
+    }
+    return !fail;
+}
+#define RS8_METAL
+#define rs8_metal_run checked
+#include "voodoo2/draw8.h"
+#undef rs8_metal_run
+
+static uint32_t state = 47;
+static uint32_t random_word(void)
+{
+    state = 1664525u * state + 1013904223u;
+    return state;
+}
+
+static void board(V2Card *pair, unsigned cards, unsigned w, unsigned h)
+{
+    unsigned tiles = w / 64;
+    for (unsigned i = 0; i < cards; ++i) {
+        V2Card *c = pair + i;
+        c->enabled = 1;
+        c->base = 0xd0000000u + (i << 24);
+        c->pci = V2_PCI_INIT | (i ? V2_PCI_SNOOP | V2_PCI_SLAVE | pair->base : 0);
+        c->reg[V2_INIT1/4] = ((tiles & 15) << 4) | ((tiles >> 4) << 24) | (cards == 2 ? V2_SLI : 0);
+        c->reg[V2_INIT2/4] = ((w * h / cards / 2048) << 11) | V2_SYNC;
+        c->reg[V2_INIT6/4] = i ? 0 : V2_MASTER;
+        c->reg[V2_DIM/4] = (h << 16) | (w - 1);
+        c->reg[V2_LFB_MODE/4] = 64;
+        for (unsigned j = 0; j < V2_WORDS; ++j) c->frame[j] = random_word() >> 16;
+    }
+}
+
+static void same(const V2Card *cpu, const V2Card *gpu, unsigned cards, unsigned step)
+{
+    if (!memcmp(cpu, gpu, cards * sizeof *cpu)) return;
+    for (unsigned i = 0; i < cards; ++i) {
+        unsigned errors = 0;
+        for (unsigned j = 0; j < V2_WORDS; ++j) if (cpu[i].frame[j] != gpu[i].frame[j]) {
+            if (errors++ < 3) fprintf(stderr, "board %u word %u CPU %04x GPU %04x\n",
+                                     i, j, cpu[i].frame[j], gpu[i].frame[j]);
+        }
+        fprintf(stderr, "step %u board %u errors=%u written=%" PRIu64 "/%" PRIu64
+                " rejected=%" PRIu64 "/%" PRIu64 "\n", step, i, errors, cpu[i].fragments,
+                gpu[i].fragments, cpu[i].rejected, gpu[i].rejected);
+    }
+    abort();
+}
+
+static void texture(RS8Image *t, uint8_t *ram, unsigned format, unsigned levels)
+{
+    if (!format) {
+        *t = (RS8Image){0};
+        return;
+    }
+    unsigned offset = XPDM_HEAP + rs8_pixel_bytes(format);
+    *t = (RS8Image){.width = 256, .height = levels == 1 ? 256 : 128, .format = format, .levels = levels};
+    for (unsigned i = 0; i < levels; ++i) {
+        unsigned height = t->height >> i;
+        t->offset[i] = offset;
+        t->pitch[i] = ((t->width >> i) + (levels > 1 ? 1 : 0)) * rs8_pixel_bytes(format);
+        unsigned bytes = t->pitch[i] * (height ? height : 1);
+        for (unsigned j = 0; j < bytes; ++j) ram[offset + j] = random_word() >> 24;
+        offset += bytes;
+    }
+}
+
+static void quad(RS8Vertex v[6], float x, float y, float w, float h, float repeat)
+{
+    static const unsigned corners[6] = {0, 1, 2, 2, 1, 3};
+    for (unsigned i = 0; i < 6; ++i) {
+        float u = (float)(corners[i] & 1), t = (float)(corners[i] >> 1);
+        v[i] = (RS8Vertex){x + w * u, y + h * t, .15f + .5f * u + .3f * t, .375f,
+                           random_word(), random_word(), (u - .2f) * repeat, (t - .2f) * repeat};
+    }
+}
+
+static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
+
+static void exercise(unsigned cards, bool fill)
+{
+    unsigned w = fill ? 1024 : 640, h = fill ? 768 : 480;
+    V2Card *cpu = calloc(cards, sizeof *cpu), *gpu = calloc(cards, sizeof *gpu);
+    uint8_t *ram = calloc(1, XPDM_BYTES);
+    assert(cpu && gpu && ram);
+    board(cpu, cards, w, h);
+    memcpy(gpu, cpu, cards * sizeof *cpu);
+    ND2 d = {.pixels = (uint32_t *)ram};
+    RS8Packet q = {.version = RS8_VERSION, .size = sizeof q, .cards = cards, .width = w, .height = h, .count = 2};
+    RS8Target ref, test;
+    assert(rs8_target(&ref, cpu, cards, &d, &q));
+    assert(rs8_target(&test, gpu, cards, &d, &q));
+    unsigned before = submissions;
+    uint64_t cpu_time = 0, gpu_time = 0;
+    for (unsigned j = 0; j < (fill ? 64 : 32); ++j) {
+        RS8Vertex v[6];
+        if (fill) quad(v, 0, 0, w, h, 1);
+        else quad(v, j & 1 ? -1.5f : 23.125f, 13.25f, 427.5f, 351.25f, j % 5 ? 9.25f : .5f);
+        // Make the corners non-rectangular and vary edge equality.
+        if (!fill && (j & 2)) v[0].y += 19.125f;
+        texture(&q.image, ram, fill ? RS8_8888 : j % 7, fill ? 1 : RS8_LODS);
+        static const unsigned weights[] = {1, 2, 3, 4, 5, 6, 9, 10};
+        q.style = (RS8Style){
+            .cull = 1, .shade = 1 + (j & 1), .z = !fill && j % 3, .compare_z = 1 + j % 8,
+            .write_z = j & 1, .bias = j - 12, .test = !fill && j % 4, .compare = 8 - j % 8, .reference = 123,
+            .blend = 1, .source = fill ? 5 : weights[j & 7], .destination = fill ? 6 : weights[7 - (j & 7)],
+            .fog = !fill && (j & 2), .fog_color = random_word(), .specular = !fill && (j & 4),
+            .factor = random_word(), .dither = j & 1,
+            .stage = {.color = fill ? 4 : 2 + (j / 3) % 7, .color1 = 2, .color2 = j & 1 ? 0 : 0x33,
+                      .alpha = fill ? 2 : j % 9, .alpha1 = 2, .alpha2 = 0, .u = 1, .v = j & 1 ? 3 : 1,
+                      .mag = 2, .min = 1 + (j & 1), .mip = j % 4}
+        };
+        assert(rs8_style_ok(&q));
+        uint64_t start = now();
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v + 3);
+        uint64_t mid = now();
+        cpu_time += mid - start;
+        assert(rs8_enqueue(&test, v));
+        gpu_time += now() - mid;
+        if (!fill) {
+            memset(v, 0xcc, sizeof v);
+            memset(ram + XPDM_HEAP, 0xde, 512 * 1024);
+        }
+        if (fill ? j == 63 : j < 16 || (j & 3) == 3) {
+            fail = !fill && j == 23;
+            start = now();
+            rs8_flush();
+            gpu_time += now() - start;
+            fail = false;
+            assert(!rs8_pending());
+            same(cpu, gpu, cards, j);
+        }
+    }
+    assert(submissions - before == (fill ? 1 : 20));
+    if (fill) assert(gpu[0].fragments + gpu[1].fragments == 64u * w * h);
+    else assert(failed);
+    printf("RS3D Metal %ux%u cards=%u batches=%u CPU=%.2fms Metal=%.2fms VRAM, Z, counters exact\n",
+           w, h, cards, submissions - before, cpu_time / 1.e6, gpu_time / 1.e6);
+    free(cpu);
+    free(gpu);
+    free(ram);
+}
+
+int main(void)
+{
+    RS8Workspace w;
+    if (!rs8_metal_map(&w)) {
+        fprintf(stderr, "No usable Apple GPU or RS3D Metal pipeline\n");
+        return 1;
+    }
+    for (unsigned cards = 1; cards <= 2; ++cards) {
+        failed = false;
+        exercise(cards, false);
+        rs8_metal_close();
+    }
+    exercise(2, true);
+    rs8_metal_close();
+    rs_v2_metal_close();
+    return 0;
+}

@@ -1,0 +1,86 @@
+/* NT 5 local video memory only. The driver keeps offsets and formats,
+ * never application pointers or surface objects across a callback.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+static void pixel_format(DDPIXELFORMAT *p, unsigned f)
+{
+    zero_bytes(p, sizeof(*p));
+    p->dwSize = sizeof(*p);
+    p->dwFlags = DDPF_RGB;
+    p->dwRGBBitCount = 8 * rs8_pixel_bytes(f);
+    p->dwBBitMask = f == RS8_4444 ? 15 : p->dwRGBBitCount == 32 ? 255 : 31;
+    p->dwGBitMask = f == RS8_565 ? 0x7e0 : p->dwBBitMask * (p->dwBBitMask + 1);
+    p->dwRBitMask = f == RS8_565 ? 0xf800 : p->dwGBitMask * (p->dwBBitMask + 1);
+    if (f == RS8_1555 || f == RS8_4444 || f == RS8_8888) {
+        p->dwFlags |= DDPF_ALPHAPIXELS;
+        p->dwRGBAlphaBitMask = f == RS8_1555 ? 0x8000 : f == RS8_4444 ? 0xf000 : 0xff000000;
+    }
+}
+
+static DWORD format8(const DDPIXELFORMAT *p)
+{
+    if (p->dwSize != sizeof(*p)) return 0;
+    for (unsigned i = RS8_565; i <= RS8_8888; ++i) {
+        DDPIXELFORMAT q;
+        pixel_format(&q, i);
+        if (p->dwFlags == q.dwFlags && p->dwRGBBitCount == q.dwRGBBitCount &&
+            p->dwRBitMask == q.dwRBitMask && p->dwGBitMask == q.dwGBitMask &&
+            p->dwBBitMask == q.dwBBitMask && p->dwRGBAlphaBitMask == q.dwRGBAlphaBitMask)
+            return i;
+    }
+    return 0;
+}
+
+static DWORD local_format(const Display *p, PDD_SURFACE_LOCAL s)
+{
+    if (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) return format8(&s->lpGbl->ddpfSurface);
+    return p->bpp == 16 ? RS8_565 : RS8_X8888;
+}
+
+static BOOL is_image(const DDPIXELFORMAT *p, DWORD w, DWORD h)
+{
+    return rs8_dimension(w) && rs8_dimension(h) && format8(p);
+}
+
+static BOOL texture_surface(const Display *p, PDD_SURFACE_LOCAL s)
+{
+    DD_SURFACE_GLOBAL *g = s->lpGbl;
+    return p && rs8_dimension(g->wWidth) && rs8_dimension(g->wHeight) && local_format(p, s);
+}
+
+static BOOL texture_level(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD w, DWORD h)
+{
+    const DWORD mask = DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER |
+                       DDSCAPS_PRIMARYSURFACE | DDSCAPS_NONLOCALVIDMEM;
+    if (!s || (s->ddsCaps.dwCaps & mask) != (DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY) || !s->lpGbl)
+        return FALSE;
+    DD_SURFACE_GLOBAL *g = s->lpGbl;
+    if (w != g->wWidth || h != g->wHeight || image->levels >= RS8_LODS ||
+        !texture_surface(p, s) || image->format != local_format(p, s) ||
+        !heap_valid(g->fpVidMem, w, h, g->lPitch, rs8_pixel_bytes(image->format))) return FALSE;
+    image->offset[image->levels] = g->fpVidMem;
+    image->pitch[image->levels++] = (DWORD)g->lPitch;
+    return TRUE;
+}
+
+static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image)
+{
+    image->width = s->lpGbl->wWidth;
+    image->height = s->lpGbl->wHeight;
+    image->format = local_format(p, s);
+    image->levels = 0;
+    unsigned w = image->width, h = image->height;
+    if (!texture_level(p, s, image, w, h)) return FALSE;
+    while ((w > 1 || h > 1) && (s->ddsCaps.dwCaps & DDSCAPS_MIPMAP)) {
+        if (w > 1) w >>= 1;
+        if (h > 1) h >>= 1;
+        PDD_ATTACHLIST a = s->lpAttachList;
+        for (unsigned i = 0; a && i < RS8_LODS; ++i) {
+            if (texture_level(p, a->lpAttached, image, w, h)) break;
+            a = a->lpLink;
+            if (i + 1 == RS8_LODS) return FALSE;
+        }
+        if (!a) break;
+        s = a->lpAttached;
+    }
+    return rs8_image_valid(image, FB_SIZE, VRAM);
+}

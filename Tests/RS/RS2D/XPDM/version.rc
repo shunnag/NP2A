@@ -2,22 +2,44 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include <winver.h>
 
+#ifdef RS_XPDM_DX8
+#define RS_VERSION "0.5.0.0"
+#define RS_NUMERIC 0,5,0,0
+#define RS_NAME "NP2A-RS Direct3D 8"
+#else
+#define RS_VERSION "0.4.0.0"
+#define RS_NUMERIC 0,4,0,0
+#define RS_NAME "NP2A-RS Direct3D 7"
+#endif
+
 #if defined(RS_D3D_PCI)
 #define FILENAME "rs3d.sys"
+#ifdef RS_XPDM_DX8
+#define DETAILS "NP2A-RS Voodoo2 (Direct3D 8)"
+#else
 #define DETAILS "NP2A-RS Voodoo2 (Direct3D 7)"
+#endif
 #elif defined(RS_D3D_MINIPORT)
 #define FILENAME "rs2d.sys"
+#ifdef RS_XPDM_DX8
+#define DETAILS "NP2A-RS NPDISP Direct3D 8 miniport"
+#else
 #define DETAILS "NP2A-RS NPDISP Direct3D 7 miniport"
+#endif
 #elif defined(RS_D3D_DISPLAY)
 #define FILENAME "rs2d.dll"
+#ifdef RS_XPDM_DX8
+#define DETAILS "NP2A-RS NPDISP DirectDraw and Direct3D 8 HAL"
+#else
 #define DETAILS "NP2A-RS NPDISP DirectDraw and Direct3D 7 HAL"
+#endif
 #else
 #error Unknown component
 #endif
 
 1 VERSIONINFO
-FILEVERSION 0,4,0,0
-PRODUCTVERSION 0,4,0,0
+FILEVERSION RS_NUMERIC
+PRODUCTVERSION RS_NUMERIC
 FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
 FILEFLAGS VS_FF_PRERELEASE
 FILEOS VOS_NT_WINDOWS32
@@ -30,12 +52,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "NP2A-RS"
             VALUE "FileDescription", DETAILS
-            VALUE "FileVersion", "0.4.0.0"
+            VALUE "FileVersion", RS_VERSION
             VALUE "InternalName", FILENAME
             VALUE "LegalCopyright", "Copyright (c) 2026 shunnag"
             VALUE "OriginalFilename", FILENAME
-            VALUE "ProductName", "NP2A-RS Direct3D 7"
-            VALUE "ProductVersion", "0.4.0.0"
+            VALUE "ProductName", RS_NAME
+            VALUE "ProductVersion", RS_VERSION
         END
     END
     BLOCK "VarFileInfo"

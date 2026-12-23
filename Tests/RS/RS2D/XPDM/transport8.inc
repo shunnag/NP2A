@@ -1,0 +1,63 @@
+/* Synchronous NT5 display-driver transport for transformed draws.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+static BOOL packet8(volatile ULONG *port, DWORD op, const void *p)
+{
+    if (!port) return FALSE;
+    __asm__ volatile("" ::: "memory");
+    port[13] = (ULONG)p;
+    port[14] = op;
+    ULONG status = port[15];
+    __asm__ volatile("" ::: "memory");
+    if (status != 1) xpdm_report(186, status);
+    return status == 1;
+}
+
+static BOOL send8(Frame *f, unsigned op)
+{
+    RS8Packet *q = &f->packet;
+    q->op = op;
+    return packet8(primary->registers, RS8_COMMAND, q);
+}
+
+static BOOL open8(Frame *f, Display *p)
+{
+    RS8Packet *q = &f->packet;
+    q->version = RS8_VERSION;
+    q->size = sizeof(*q);
+    q->cards = p->cards;
+    q->right = q->width = f->target.draw.width;
+    q->bottom = q->height = f->target.draw.height;
+    RS8Style *s = &q->style;
+    s->z = s->write_z = !!f->target.depth;
+    s->compare_z = 4;
+    s->shade = 2;
+    s->cull = 3;
+    s->source = 2;
+    s->destination = 1;
+    s->compare = 8;
+    s->factor = 0xffffffffu;
+    RS8Stage *st = &s->stage;
+    st->color = 4;
+    st->alpha = 2;
+    st->color1 = st->alpha1 = 2;
+    st->color2 = st->alpha2 = 1;
+    st->u = st->v = st->mag = st->min = st->mip = 1;
+    RS3DMode mode = {q->width, q->height};
+    return request(p->port, TEST_BEGIN8, &mode, sizeof(mode), NULL, 0) && send8(f, RS8_PROBE);
+}
+
+static BOOL present8(Frame *f)
+{
+    const Render *r = &f->target;
+    CopyRequest q = {XPDM_VERSION, sizeof(q), r->rgb565 ? XPDM_565 : XPDM_COPY, primary->cards,
+                     r->base, r->pitch, r->draw.width, r->draw.height};
+    if (!send8(f, RS8_END) || !packet8(primary->registers, q.code, &q)) return FALSE;
+    if (r->depth) {
+        q.code = XPDM_Z;
+        q.base = r->depth;
+        q.pitch = r->zPitch;
+        if (!packet8(primary->registers, q.code, &q)) return FALSE;
+    }
+    f->dirty = FALSE;
+    return TRUE;
+}

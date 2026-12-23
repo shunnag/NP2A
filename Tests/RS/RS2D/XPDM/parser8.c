@@ -1,0 +1,86 @@
+/* Test the 32-bit Direct3D stream parser. No DDK or guest required.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include <assert.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+typedef uint32_t DWORD, ULONG;
+typedef uintptr_t ULONG_PTR;
+typedef uint8_t UCHAR, BYTE;
+typedef struct { uint32_t a; uint16_t b, c; uint8_t d[8]; } GUID;
+typedef int BOOL;
+enum { TRUE = 1, FALSE = 0, XRES = 1024, YRES = 768, STRIDE = 4096, FB_SIZE = STRIDE * YRES };
+#define RS_XPDM_DX8 1
+#include "channel.h"
+static unsigned log_id, pushes;
+static void xpdm_report(unsigned code, unsigned data)
+{
+    (void)data;
+    log_id = code;
+}
+#include "dp2.h"
+
+static BOOL send8(Frame *f, unsigned op)
+{
+    assert(op == RS8_DRAW || op == RS8_CLEAR);
+    f->packet.op = op;
+    pushes++;
+    return TRUE;
+}
+
+int main(void)
+{
+    (void)rs3dInterface;
+    (void)xpdmInterface;
+    static Frame f;
+    f.fill = 3;
+    DWORD error;
+    _Alignas(4) BYTE data[160] = {0};
+    Vertices v = {data, 112, 28, 0x144};
+    RS8Packet *q = &f.packet;
+    // Test every alignment, including an unaligned command after a
+    // variable-size indexed list and a submission with no separate VB.
+    for (unsigned a = 0; a < 4; ++a) {
+        BYTE *p = data + a;
+        memset(p, 0, 128);
+        p[0] = 23;
+        p[2] = 2;
+        p[4] = 7;
+        unsigned header = 8 + ((4 - a) & 3);
+        Vertices ref = {NULL, 0, v.stride, v.type};
+        for (unsigned n = 0; n < header + 112; n++)
+            assert(!commands(&f, p, n, &ref, &error));
+        assert(!pushes && commands(&f, p, header + 112, &ref, &error) && pushes == 1);
+        assert(q->primitive == RS8_FAN && q->bytes == 112 && !q->indices && q->count == 2);
+        assert(q->vertices == address8(p + header) && !(q->vertices & 3));
+        pushes = 0;
+    }
+    BYTE ix[] = {26, 0, 2, 0, 4, 0, 0, 0, 1, 0, 2, 0, 2, 0, 1, 0, 3, 0};
+    assert(commands(&f, ix, sizeof ix, &v, &error));
+    assert(q->start == 4 && q->index_stride == 6 && q->indices == address8(ix + 6) && q->count == 2);
+    assert(q->vertices == address8(v.v) && f.indexed == 2);
+    for (unsigned n = 0; n < sizeof ix; ++n) assert(!commands(&f, ix, n, &v, &error));
+    BYTE state[] = {8, 0, 2, 0, 27, 0, 0, 0, 1, 0, 0, 0, 22, 0, 0, 0, 3, 0, 0, 0,
+                    25, 0, 2, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 24, 0, 2, 0, 0, 0};
+    assert(commands(&f, state, sizeof state, &v, &error));
+    assert(f.tex == 7 && q->style.blend && q->style.cull == 3 && f.transform == 2);
+    assert(!commands(&f, ix, sizeof ix, &v, &error) && log_id == 187);
+    f.images[7] = (RS8Image){64, 64, RS8_8888, 1, {FB_SIZE}, {256}};
+    assert(commands(&f, ix, sizeof ix, &v, &error) && q->image.offset[0] == FB_SIZE);
+    f.transform = 0x103;
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.tex = RS8_HANDLES;
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.tex = 0;
+    assert(commands(&f, ix, sizeof ix, &v, &error) && !q->image.levels);
+    BYTE clear[36] = {42, 0, 1, 0, 3, 0, 0, 0, 0, 10, 20, 30, 0, 0, 128, 63};
+    clear[28] = 64;
+    clear[32] = 32;
+    assert(commands(&f, clear, sizeof clear, &v, &error) && q->op == RS8_CLEAR);
+    assert(q->clear == 3 && q->right == 64 && q->bottom == 32 && q->clear_z == 0x3f800000u);
+    BYTE unknown[] = {28, 0, 0, 0, 0xff, 0, 1, 0};
+    assert(!commands(&f, unknown, sizeof unknown, &v, &error) && error == 4);
+    puts("Direct3D 8 DP2, immediate fans, indexed lists and transformed textures OK");
+}

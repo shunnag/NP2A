@@ -15,7 +15,7 @@ SOURCE = ROOT / "Guest/Windows2000/Voodoo2"
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
-def build(tmp, llvm, *, d3d7=False):
+def build(tmp, llvm, *, d3d7=False, d3d8=False):
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
     if not (sdk / "include/ddk/ntddk.h").is_file():
@@ -30,6 +30,8 @@ def build(tmp, llvm, *, d3d7=False):
     programs = (("RSHAL.EXE", "d3d7/demo.c"),) if d3d7 else (
         ("RS3D.SYS", "rs3d.c"), ("RSDEMO.EXE", "demo.c"),
         ("RSDX7.EXE", "dxdemo.c"), ("RSTEX.EXE", "texdemo.c"))
+    if d3d8:
+        programs = (("RSDX8.EXE", "d3d8/demo.c"),)
     for name, src in programs:
         kernel = name.endswith(".SYS")
         extra = []
@@ -41,7 +43,9 @@ def build(tmp, llvm, *, d3d7=False):
         else:
             mode = ["/subsystem:windows,5.00", "/entry:start"]
             libs = ["kernel32", "user32", "setupapi"]
-            if d3d7:
+            if d3d8:
+                libs = ["kernel32", "user32"]
+            elif d3d7:
                 libs = ["kernel32", "user32", "gdi32", "ddraw", "dxguid"]
             elif name == "RSDX7.EXE":
                 libs += ["ddraw", "dxguid"]
@@ -55,6 +59,8 @@ def build(tmp, llvm, *, d3d7=False):
         if not deps or deps - allowed:
             raise SystemExit(f"{name} unexpected imports {sorted(deps)}")
         files[name] = exe.read_bytes()
+    if d3d8:
+        return files
     docs = (("README.TXT", "d3d7/readme-ja.txt", "cp932"),) if d3d7 else (
         ("RS3D.INF", "RS3D.INF", "ascii"), ("README.TXT", "readme-ja.txt", "cp932"))
     for name, src, codec in docs:
@@ -62,19 +68,24 @@ def build(tmp, llvm, *, d3d7=False):
     return files
 
 
-def setup_files(work, llvm, headers):
+def setup_files(work, llvm, headers, *, d3d8=False):
     # Build the same display / PCI pair as --save-d3d7-hdi, without its
     # unattended lab executable. The guest program always asks the user.
     xpdm = runpy.run_path(str(ROOT / "Scripts/test-rs-xpdm"))
     xpdm["inputs"](headers, work / "sdk")
-    files = xpdm["driver_files"](work, llvm, work / "sdk", 2, 12, guest=True, interactive=True)
+    files = xpdm["driver_files"](work, llvm, work / "sdk", 2, 12, guest=True, interactive=True,
+                                 direct3d8=d3d8)
     expected = {"RS3D.SYS", "RS3D.INF", "RS2D.SYS", "RS2D.INF", "RS2D.DLL", "RSSETUP.EXE"}
     if set(files) != expected:
         raise SystemExit("Unexpected setup file list")
-    demo = build(work, llvm, d3d7=True)
-    files["RSHAL.EXE"] = demo["RSHAL.EXE"]
-    files["TILES.TXT"] = demo["README.TXT"]
-    docs = (SOURCE / "d3d7/setup-ja.txt").read_text()
+    if d3d8:
+        files.update(build(work, llvm, d3d8=True))
+        docs = (SOURCE / "d3d8/setup-ja.txt").read_text()
+    else:
+        demo = build(work, llvm, d3d7=True)
+        files["RSHAL.EXE"] = demo["RSHAL.EXE"]
+        files["TILES.TXT"] = demo["README.TXT"]
+        docs = (SOURCE / "d3d7/setup-ja.txt").read_text()
     files["README.TXT"] = docs.replace("\n", "\r\n").encode("cp932")
     return files
 
@@ -88,15 +99,17 @@ def main():
                       help="build only the Direct3D 7 demo FD for the experimental RS2D + RS3D pair")
     mode.add_argument("--d3d7-setup", action="store_true",
                       help="build the interactive Windows 2000 driver setup disk, including the demo")
+    mode.add_argument("--d3d8-setup", action="store_true",
+                      help="build the experimental Direct3D 8 setup and test, without Microsoft files")
     p.add_argument("--ddi-headers", type=Path, help="directory with the three verified NT5 DDI headers")
     args = p.parse_args()
-    if args.d3d7_setup != bool(args.ddi_headers):
-        p.error("use --d3d7-setup and --ddi-headers together")
+    if (args.d3d7_setup or args.d3d8_setup) != bool(args.ddi_headers):
+        p.error("supply --ddi-headers only and always with --d3d7-setup or --d3d8-setup")
     if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
         p.error("--output must be an unused .hdm filename")
     with tempfile.TemporaryDirectory(prefix="rs3d-") as work:
-        if args.d3d7_setup:
-            files = setup_files(Path(work), args.llvm_mingw.resolve(), args.ddi_headers.resolve())
+        if args.d3d7_setup or args.d3d8_setup:
+            files = setup_files(Path(work), args.llvm_mingw.resolve(), args.ddi_headers.resolve(), d3d8=args.d3d8_setup)
         else:
             files = build(Path(work), args.llvm_mingw.resolve(), d3d7=args.d3d7)
         for name, blob in files.items():

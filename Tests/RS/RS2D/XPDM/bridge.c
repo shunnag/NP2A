@@ -152,6 +152,24 @@ static int copy_buffer(const Pair *pair, ULONG *control, UCHAR *pixels, const Re
     return result == 1 || (result == 3 && read_rows(pair->handle[0], &packet, pixels));
 }
 
+ULONG begin_cards(Pair *pair, ULONG w, ULONG h)
+{
+    if (!test_machine() || !w || !h || w > XRES || h > YRES) return 0;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return 0;
+    RS3DMode m = {640, 480};
+    if (w > 640 || h > 480) m = (RS3DMode){800, 600};
+    if (w > 800 || h > 600) m = (RS3DMode){1024, 768};
+    if (pair->mode.width != m.width || pair->mode.height != m.height) finish_cards(pair);
+    if (!pair->count) {
+        if (!start_cards(pair)) return 0;
+        xpdm_report(XP_BEGIN, pair->count);
+        for (ULONG i = 0; i < pair->count; ++i)
+            if (!NT_SUCCESS(call(pair->handle[i], RS3D_MODE, &m, sizeof m, NULL, 0))) return 0;
+        pair->mode = m;
+    }
+    return 1;
+}
+
 ULONG show_frame(Pair *pair, const Render *q, ULONG size, UCHAR *pixels, ULONG *control)
 {
     if (!test_machine() || !pixels || !control || !q || size < RENDER_HEADER + WINDOW_BYTES(0) ||
@@ -168,18 +186,7 @@ ULONG show_frame(Pair *pair, const Render *q, ULONG size, UCHAR *pixels, ULONG *
             (q->depth && !xpdm_hidden(XPDM_Z, q->depth, q->zPitch, w, h, sw, sh, scan, bytes)))
             return 0;
     }
-    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return 0;
-    RS3DMode m = {640, 480};
-    if (w > 640 || h > 480) m = (RS3DMode){800, 600};
-    if (w > 800 || h > 600) m = (RS3DMode){1024, 768};
-    if (pair->mode.width != m.width || pair->mode.height != m.height) finish_cards(pair);
-    if (!pair->count) {
-        if (!start_cards(pair)) return 0;
-        xpdm_report(XP_BEGIN, pair->count);
-        for (ULONG i = 0; i < pair->count; ++i)
-            if (!NT_SUCCESS(call(pair->handle[i], RS3D_MODE, &m, sizeof m, NULL, 0))) return 0;
-        pair->mode = m;
-    }
+    if (!begin_cards(pair, w, h)) return 0;
     if (q->image) {
         if (!NT_SUCCESS(call(pair->handle[0], RS3D_TEXTURE, pixels + q->image, sizeof(RS3DTexture), NULL, 0)))
             return 0;
