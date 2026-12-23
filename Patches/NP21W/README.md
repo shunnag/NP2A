@@ -4,6 +4,7 @@
 
 | 提案する差分 | 確認する動作 | 個別試験 |
 | --- | --- | --- |
+| [PITとRDTSC](rev108b7-pit-tsc.patch) | タイマーを早めた直後の時刻、リセット、倍率の計算 | [test-pit-tsc.py](test-pit-tsc.py) |
 | [SSEとSSE2](rev108b7-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタを読み書きするときの順序 | [test-sse-alias.py](test-sse-alias.py) |
 | [MMXとSSE2のシフト](rev108b7-packed-shift.patch) | PSRADの上位2要素、シフト量と境界値 | [test-sse-alias.py](test-sse-alias.py) |
 | [MOVSS](rev108b7-movss.patch) | 32ビットの転送で宛先上位を保持するレジスタ形と消去するメモリ読み込み | [test-sse-alias.py](test-sse-alias.py) |
@@ -25,6 +26,7 @@
 
 ```sh
 src="/path/to/np21w-src-rev108-scanlines-v2.zip"
+python3 Patches/NP21W/test-pit-tsc.py "$src"
 python3 Patches/NP21W/test-state.py "$src"
 python3 Patches/NP21W/test-hostdrive.py "$src"
 python3 Patches/NP21W/test-npdisp.py "$src" --sanitize
@@ -39,6 +41,16 @@ python3 Patches/NP21W/test-pci-function.py "$src"
 python3 Patches/NP21W/test-npmouse.py "$src"
 python3 Patches/NP21W/test-wheel.py "$src"
 ```
+
+## PITとRDTSC
+
+PC-9821で実行中のプログラムがPITの期限を早めると、`nevent_set` は実行区間の長さと残り時間を同じだけ減らします。区間に入った時点で時刻に足した値は変わらないため、直後に残り時間だけを引くと時刻が先に進み、区間を抜けると元に戻ります。
+
+[提案](rev108b7-pit-tsc.patch)では、読み出し時にも区間終了時と同じ計算で加算分を置き換えます。クロック倍率を掛ける前に64ビットに広げ、`CPU_SHUT` がカウンターを消去した場合は差し引く予定の加算分だけを復元します。HAXMとWHPXがホストのカウンターを読むコードには手を加えていません。
+
+[試験](test-pit-tsc.py)はZIPから取り出した `nevent_set`、`RDTSC`、区間の入り口・リセット・終了の計算を使います。4,096クロックの区間で96クロック経過後に16クロック後のイベントを予約し、次の区間の16クロック目と比較すると、修正前は4,080 → 128、修正後は96 → 128でした。`CONSTTSC` の両設定で、倍率比が整数の8,192区間と端数を含む4,096区間をASan・UBSan付きで確認しました。
+
+試験用に外側のループと機器、リセットによるカウンター消去を模擬しています。NP21/WのWindows実行ファイルでは未検証です。NP2A側は[起動セクタ](../../Tests/CoreBench/pit-interval.S)から実際にPITを書き換えます。[移植方法と試験結果](../../Docs/RS/port.md)も参照してください。
 
 ## 同一レジスタの並べ替え
 
