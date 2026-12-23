@@ -277,6 +277,50 @@ static void comparison_status(void)
 }
 
 #if defined(__APPLE__) && defined(__aarch64__)
+static void packed_conversions(void)
+{
+    static const RSConversion ops[] = {
+        {RSF_I32, RSF_F32, 4, RSF_CURRENT},
+        {RSF_F32, RSF_I32, 4, RSF_CURRENT},
+        {RSF_F32, RSF_I32, 4, 3}
+    };
+    static const uint32_t boundary[] = {
+        0, 0x80000000, 1, 0x80000001, 0x7fffff, 0x807fffff, 0x800000, 0x80800000,
+        0x3effffff, 0x3f000000, 0x3f000001, 0x3fc00000, 0xbfc00000, 0x01000001,
+        0x4effffff, 0x4f000000, 0x4f000001, 0xceffffff, 0xcf000000, 0xcf000001,
+        0x7f800000, 0xff800000, 0x7fc00001, 0x7f800001, 0xffffffff, 0x7fffffff
+    };
+    unsigned saved = seed;
+    for (unsigned mode = 0; mode < 16; ++mode) {
+        unsigned csr = RSF_MASKS | ((mode & 7) << 13) | ((mode & 8) << 3);
+        for (unsigned k = 0; k < 32768; ++k) {
+            RSFloat input;
+            for (unsigned j = 0; j < 4; ++j) {
+                unsigned i = k + j;
+                input.d[j] = i < sizeof boundary / sizeof *boundary ? boundary[i] : draw();
+                if (k >= 16384) input.d[j] = (draw() & 0x807fffff) | ((120 + draw() % 38) << 23);
+            }
+            for (unsigned n = 0; n < 3; ++n) {
+                RSFloat actual = input, expected = input;
+                unsigned flags = rs_fp_convert(&expected, &input, ops[n], csr);
+                uint64_t before, old, after, current;
+                __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr"
+                                 : "=r"(before), "=r"(old) :: "memory");
+                unsigned got = rs_fp_packed32(&actual, k & 1 ? &input : &actual, ops[n], csr);
+                __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr"
+                                 : "=r"(after), "=r"(current) :: "memory");
+                assert(before == after && current == old);
+                if (got != flags || memcmp(&actual, &expected, sizeof actual)) {
+                    fprintf(stderr, "convert %u csr=%x flags %x/%x sample %u in=%x,%x,%x,%x\n",
+                            n, csr, got, flags, k, input.d[0], input.d[1], input.d[2], input.d[3]);
+                    abort();
+                }
+            }
+        }
+    }
+    seed = saved;
+}
+
 static void arithmetic_runs(void)
 {
     static const unsigned ops[] = {RSF_MUL, RSF_ADD, RSF_SUB};
@@ -327,6 +371,7 @@ int main(int argc, char **argv)
     if (!afp && getenv("REQUIRE_AFP")) { fputs("FEAT_AFP unavailable\n", stderr); return 1; }
 #if defined(__APPLE__) && defined(__aarch64__)
     if (afp) arithmetic_runs();
+    packed_conversions();
 #endif
     xmm_memory();
     retry_memory();

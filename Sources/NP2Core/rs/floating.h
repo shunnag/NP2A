@@ -73,6 +73,7 @@ uint32_t rs_fp_compare(RSFloat *, const RSFloat *, unsigned width,
 // formats denote ROUND. rc has the low four bits of ROUND's immediate.
 enum { RSF_I32 = 0, RSF_F32 = 4, RSF_F64 = 8, RSF_CURRENT = 4 };
 typedef struct { uint8_t from, to, lanes, rc; } RSConversion;
+uint32_t rs_fp_packed32(RSFloat *, const RSFloat *, RSConversion, uint32_t csr);
 uint32_t rs_fp_convert(RSFloat *, const RSFloat *, RSConversion, uint32_t csr);
 
 #if defined(__APPLE__) && defined(__aarch64__)

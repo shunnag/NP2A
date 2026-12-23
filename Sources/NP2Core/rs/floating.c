@@ -285,3 +285,76 @@ uint32_t rs_fp_convert(RSFloat *dst, const RSFloat *src, RSConversion op, uint32
     softfloat_exceptionFlags = saved_flags;
     return rs_fp_prioritize(flags, csr);
 }
+
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+#include <arm_neon.h>
+
+// Round a nonnegative magnitude before restoring its sign. Compare
+// twice the remainder with one unit in its original scale. At a tie
+// only an odd retained bit requests a carry. All comparisons below
+// produce either zero or -1 in each lane.
+static uint32x4_t round32(uint32x4_t value, uint32x4_t rem, uint32x4_t unit,
+                          uint32x4_t negative, unsigned rc)
+{
+    uint32x4_t increment;
+    if (!rc) {
+        uint32x4_t odd = vandq_u32(value, vdupq_n_u32(1));
+        increment = vcgtq_u32(vaddq_u32(vshlq_n_u32(rem, 1), odd), unit);
+    } else if (rc == 3) return value;
+    else {
+        uint32x4_t direction = rc == 1 ? negative : vmvnq_u32(negative);
+        increment = vbicq_u32(direction, vceqzq_u32(rem));
+    }
+    return vsubq_u32(value, increment);
+}
+#endif
+
+// Masked CVTDQ2PS, CVTPS2DQ and CVTTPS2DQ. Use only integer operations
+// so neither FPCR nor FPSR is touched in the inner loop. Exceptional
+// conversions and other forms go back to the shared SoftFloat path.
+uint32_t rs_fp_packed32(RSFloat *dst, const RSFloat *src, RSConversion op, uint32_t csr)
+{
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+    if (op.lanes == 4 && (op.rc == RSF_CURRENT || op.rc == 3) &&
+        (csr & RSF_MASKS) == RSF_MASKS) {
+        unsigned rc = op.rc == 3 ? 3 : (csr >> 13) & 3;
+        uint32x4_t raw = vld1q_u32(src->d);
+        int32x4_t bits = vreinterpretq_s32_u32(raw);
+        uint32x4_t negative = vcltzq_s32(bits);
+        if (op.from == RSF_I32 && op.to == RSF_F32) {
+            // Normalize to bit 31. Leave 24 bits, including the implicit
+            // leading one, so an increment can carry into the exponent.
+            uint32x4_t mag = vreinterpretq_u32_s32(vabsq_s32(bits));
+            uint32x4_t zeros = vclzq_u32(mag);
+            uint32x4_t whole = vshlq_u32(mag, vreinterpretq_s32_u32(zeros));
+            uint32x4_t rem = vandq_u32(whole, vdupq_n_u32(255));
+            uint32x4_t sig = round32(vshrq_n_u32(whole, 8), rem, vdupq_n_u32(256), negative, rc);
+            uint32x4_t exp = vshlq_n_u32(vsubq_u32(vdupq_n_u32(127 + 31 - 1), zeros), 23);
+            uint32x4_t sign = vandq_u32(raw, vdupq_n_u32(0x80000000u));
+            vst1q_u32(dst->d, vbicq_u32(vorrq_u32(sign, vaddq_u32(exp, sig)), vceqzq_u32(mag)));
+            return vmaxvq_u32(rem) ? RSF_PE : 0;
+        }
+        if (op.from == RSF_F32 && op.to == RSF_I32) {
+            uint32x4_t mag = vandq_u32(raw, vdupq_n_u32(0x7fffffff));
+            // Includes infinities, NaNs and the exactly representable
+            // negative limit. SoftFloat resolves each such lane.
+            if (vmaxvq_u32(mag) >= 0x4f000000) return rs_fp_convert(dst, src, op, csr);
+            uint32x4_t exp = vshrq_n_u32(mag, 23);
+            uint32x4_t zero = vceqzq_u32(csr & RSF_DAZ ? exp : mag);
+            // Any smaller nonzero input has |x| < 0.5. It contributes
+            // only a sticky remainder for directed rounding and PE.
+            int32x4_t shift = vsubq_s32(vreinterpretq_s32_u32(exp), vdupq_n_s32(127 + 23));
+            shift = vmaxq_s32(shift, vdupq_n_s32(-31));
+            uint32x4_t sig = vandq_u32(mag, vdupq_n_u32(0x7fffff));
+            sig = vbicq_u32(vorrq_u32(sig, vdupq_n_u32(0x800000)), zero);
+            uint32x4_t whole = vshlq_u32(sig, shift);
+            uint32x4_t rem = vsubq_u32(sig, vshlq_u32(whole, vnegq_s32(shift)));
+            uint32x4_t unit = vshlq_u32(vdupq_n_u32(1), vnegq_s32(shift));
+            uint32x4_t result = round32(whole, rem, unit, negative, rc);
+            vst1q_u32(dst->d, vsubq_u32(veorq_u32(result, negative), negative));
+            return vmaxvq_u32(rem) ? RSF_PE : 0;
+        }
+    }
+#endif
+    return rs_fp_convert(dst, src, op, csr);
+}

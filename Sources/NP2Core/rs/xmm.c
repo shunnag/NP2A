@@ -275,7 +275,7 @@ bool rs_xmm_decoded(const RSOp *op, uint8_t **stored)
         bool to_int = op->extra || op->rep;
         RSConversion cvt = {to_int ? RSF_F32 : RSF_I32, to_int ? RSF_I32 : RSF_F32,
                             4, op->rep ? 3 : RSF_CURRENT};
-        SSE_MXCSR |= rs_fp_convert(&x, &y, cvt, SSE_MXCSR);
+        SSE_MXCSR |= rs_fp_packed32(&x, &y, cvt, SSE_MXCSR);
         memcpy(&SSE_XMMREG(op->dst), &x, 16);
         return true;
     }
