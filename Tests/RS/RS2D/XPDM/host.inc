@@ -169,6 +169,11 @@ static void xpdm_user(unsigned id, unsigned value)
         }
         printf("D3D7 %08x caps=%08x, fill + triangle OK\n", dx[54], dx[55]);
         break;
+    case 72:
+        CHECK(value <= 1);
+        puts(value ? "Removed failed Xe10 display on the NPDISP copy" :
+                     "Xe10 registration left intact (no confirmed match or removal declined)");
+        break;
     case 97:
         CHECK(!zPhase && value == zCases && zCases < 10 && depth && checked == 2 * requested);
         zStep = 0;

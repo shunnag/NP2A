@@ -45,7 +45,7 @@ def inputs(path, out):
         (out / name).write_bytes(data)
 
 
-def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False):
+def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False):
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
     cc = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx", "-Oz",
@@ -96,7 +96,11 @@ def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False):
              [*native, "/entry:DrvEnableDriver@12", "/dll", "/export:DrvEnableDriver=_DrvEnableDriver@12"],
              ["win32k"], {"win32k.sys"})
     helpers = ["kernel32", "user32", "advapi32", "newdev", "setupapi"]
-    artifact("NDSET.EXE", [BASE.parent / "ND2/setup.c"], ["-DRS2D_LAB=1"], user,
+    setup = ["-DRS2D_LAB=1"]
+    if retire:
+        setup.append("-DRS_RETIRE_XE10")
+        helpers.append("cfgmgr32")
+    artifact("NDSET.EXE", [BASE.parent / "ND2/setup.c"], setup, user,
              helpers, {s + ".dll" for s in helpers})
     dx = ["kernel32", "user32", "gdi32", "ddraw"]
     if not guest:
@@ -329,6 +333,8 @@ def main():
     p.add_argument("--hdi", type=Path, help="PCI-ready Xe10 disk, never booted directly")
     p.add_argument("--prepare-pci", action="store_true",
                    help="install the Windows PCI bus service in a copy of a PCI-off Xe10 HDI first")
+    p.add_argument("--retire-xe10", action="store_true",
+                   help="remove only the known failed legacy Cirrus display on the private NPDISP copy")
     p.add_argument("--save-d3d7-hdi", type=Path, metavar="NEW.hdi",
                    help="build the independent RS guest drivers and keep a verified private clone")
     p.add_argument("--app", type=Path, help="signed RS app for --save-d3d7-hdi (default out/NP2A-RS.app)")
@@ -346,6 +352,8 @@ def main():
         p.error("use --check alone for the host checks")
     if not args.check and not (args.llvm_mingw and args.ddi_headers):
         p.error("provide --llvm-mingw and --ddi-headers or use --check")
+    if args.retire_xe10 and not args.hdi:
+        p.error("--retire-xe10 requires a private installation with --hdi")
     if args.prepare_pci and not args.hdi:
         p.error("--prepare-pci needs a PCI-off HDI")
     if args.save_d3d7_hdi:
@@ -383,7 +391,7 @@ def main():
             return
         inputs(args.ddi_headers, tmp / "headers")
         disk = build(tmp, args.llvm_mingw.resolve(), tmp / "headers", args.cards, args.frames, args.texture,
-                     guest=bool(args.save_d3d7_hdi))
+                     guest=bool(args.save_d3d7_hdi), retire=args.retire_xe10)
         if args.hdi:
             host = HOST["build_host"](tmp / "host", instrument=instrument)
             windows(tmp, host, disk, args)

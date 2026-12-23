@@ -35,6 +35,10 @@ static void error(unsigned line)
 }
 #define CHECK(x) do { if (!(x)) error(__LINE__); } while (0)
 
+#if defined(RS_XPDM_LAB) && defined(RS_RETIRE_XE10)
+#include "../RS2D/XPDM/retire.inc"
+#endif
+
 static void install(void)
 {
     /* A second root instance would leave multiple indistinguishable
@@ -140,6 +144,9 @@ void start(void)
         install();
     }
     else monitor(step == 2);
+#if defined(RS_XPDM_LAB) && defined(RS_RETIRE_XE10)
+    if (step == 2) report(72, retire_xe10());
+#endif
     report(15, step);
     if (step < 3) rs_trial_restart();
     ExitProcess(0);
