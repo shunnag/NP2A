@@ -125,6 +125,50 @@ static inline uint32_t blend_pixel(uint32_t src, uint32_t dst, unsigned opacity,
     return result;
 }
 
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+#include <arm_neon.h>
+
+// Products fit in 0..65025. (p + 128 + ((p + 128) >> 8)) >> 8
+// equals (p + 127) / 255 throughout that range.
+static inline uint8x8_t divide_255(uint16x8_t p)
+{
+    return vraddhn_u16(p, vrshrq_n_u16(p, 8));
+}
+
+static inline uint8x16_t blend_four(uint8x16_t s, uint8x16_t d,
+                                    unsigned opacity, bool per_pixel)
+{
+    uint8x16_t scale = vdupq_n_u8((uint8_t)opacity);
+    if (per_pixel) {
+        const uint8x16_t indices = {3,3,3,3,7,7,7,7,11,11,11,11,15,15,15,15};
+        scale = vqtbl1q_u8(s, indices);
+    }
+    uint8x16_t inverse = vmvnq_u8(scale);
+    uint16x8_t lo = vmull_u8(vget_low_u8(d), vget_low_u8(inverse));
+    uint16x8_t hi = vmull_high_u8(d, inverse);
+    if (!per_pixel) {
+        lo = vmlal_u8(lo, vget_low_u8(s), vget_low_u8(scale));
+        hi = vmlal_high_u8(hi, s, scale);
+    }
+    uint8x16_t mixed = vcombine_u8(divide_255(lo), divide_255(hi));
+    return per_pixel ? vqaddq_u8(mixed, s) : mixed;
+}
+#endif
+
+static inline void blend_row(uint32_t *row, const uint32_t *samples, unsigned length,
+                             unsigned opacity, bool per_pixel)
+{
+    unsigned x = 0;
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+    for (; x + 4 <= length; x += 4) {
+        uint8x16_t s = vld1q_u8((const uint8_t *)(samples + x));
+        uint8x16_t d = vld1q_u8((const uint8_t *)(row + x));
+        vst1q_u8((uint8_t *)(row + x), blend_four(s, d, opacity, per_pixel));
+    }
+#endif
+    for (; x < length; ++x) row[x] = blend_pixel(samples[x], row[x], opacity, per_pixel);
+}
+
 static unsigned composite(ND2 *d, const Gdi *q, unsigned w, unsigned h,
                           const Rect *clip, unsigned count)
 {
@@ -177,8 +221,7 @@ static unsigned composite(ND2 *d, const Gdi *q, unsigned w, unsigned h,
                     if (color != key) row[x] = color;
                 }
             } else {
-                for (unsigned x = 0; x < length; ++x)
-                    row[x] = blend_pixel(samples[x], row[x], opacity, per_pixel);
+                blend_row(row, samples, length, opacity, per_pixel);
             }
         }
         touched(d, box.top * w * 4, box.bottom * w * 4);
