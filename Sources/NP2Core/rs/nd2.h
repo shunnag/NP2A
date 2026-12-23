@@ -29,7 +29,7 @@ typedef struct {
     void *context;
     uint32_t *pixels, *scratch;
     unsigned capacity, written;
-    bool dirty, resized, accelerate, regions, text, effects, scale;
+    bool dirty, resized, accelerate, movsd, regions, text, effects, scale;
     ND2Pointer cursor;
     uint8_t *shape;
     uint32_t *output;
@@ -44,6 +44,8 @@ bool nd2_valid(const ND2State *);
 bool nd2_geometry(const ND2 *, unsigned *width, unsigned *height);
 unsigned nd2_pointer_size(const ND2Pointer *);
 const uint32_t *nd2_scanout(ND2 *);
+// Caller has already validated the complete readable input span.
+bool nd2_copy_forward(ND2 *, uint32_t address, const uint8_t *source, unsigned bytes);
 uint32_t nd2_read(ND2 *, uint32_t address, unsigned bytes);
 void nd2_write(ND2 *, uint32_t address, unsigned bytes, uint32_t value);
 static inline bool nd2_contains(uint32_t address)

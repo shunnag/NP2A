@@ -27,7 +27,7 @@ enum { MODE_COUNT = sizeof(modes) / sizeof(modes[0]) };
 bool nd2_create(ND2 *d, uint8_t *(*page)(void *, uint32_t, bool), void *context)
 {
     *d = (ND2){.pixels = calloc(1, ND2_SIZE), .page = page, .context = context,
-               .accelerate = true, .regions = true, .text = true, .effects = true, .scale = true,
+               .accelerate = true, .movsd = true, .regions = true, .text = true, .effects = true, .scale = true,
                .state = {.width = 640, .height = 480, .depth = 32, .stride = 2560}};
     if (!d->pixels) return false;
     // No pages of the composite display need to be touched until
@@ -178,6 +178,20 @@ static void touched(ND2 *d, unsigned start, unsigned end)
     if (start < d->changed_start) d->changed_start = start;
     if (end > d->changed_end) d->changed_end = end;
     d->dirty = true;
+}
+
+bool nd2_copy_forward(ND2 *d, uint32_t addr, const uint8_t *source, unsigned bytes)
+{
+    uint32_t off = addr - ND2_BASE;
+    if (!d->pixels || !source || !bytes || bytes > ND2_PAGE || ((bytes | off) & 3) ||
+        off > ND2_SIZE - bytes || (off & (ND2_PAGE - 1)) > ND2_PAGE - bytes) return false;
+    uint8_t *out = (uint8_t *)d->pixels + off;
+    // Forward MOVS into its own source repeats the preceding pattern.
+    // Never turn that case into a memmove.
+    if ((uintptr_t)out > (uintptr_t)source && (uintptr_t)out - (uintptr_t)source < bytes) return false;
+    memmove(out, source, bytes);
+    touched(d, off, off + bytes);
+    return true;
 }
 
 // Repeated nibbles in ROP3 describe a Boolean function of S and D

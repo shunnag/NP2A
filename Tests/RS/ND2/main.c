@@ -10,6 +10,7 @@ extern int rs_wheel_check(void);
 extern int rs_mov_check(void);
 extern int rs_x87_loop_check(void);
 extern int nd2_map_test(void);
+extern int nd2_span_test(void);
 extern int nd2_shape_test(int clear);
 extern int nd2_draw_test(int phase);
 extern int storage_test(int phase);
@@ -40,6 +41,8 @@ int main(int argc, char **argv)
         REQUIRE(rs_wheel_check());
     } else if (!strcmp(argv[2], "pixels")) {
         REQUIRE(rs_pixel_check());
+    } else if (!strcmp(argv[2], "movsd")) {
+        REQUIRE(nd2_span_test());
     } else if (!strcmp(argv[2], "mov")) {
         REQUIRE(rs_mov_check());
     } else if (!strcmp(argv[2], "x87")) {

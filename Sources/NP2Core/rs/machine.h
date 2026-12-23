@@ -33,6 +33,7 @@ _Static_assert(RS_CF == C_FLAG && RS_AF == A_FLAG && RS_SF == S_FLAG &&
 
 extern uint8_t * MEMCALL cpu_rep_page(uint32_t linear, int write);
 extern uint8_t * MEMCALL cpu_rs_page(uint32_t linear, int access);
+extern int MEMCALL cpu_rs_display_movsd(uint32_t dst, uint32_t src, unsigned bytes);
 extern int MEMCALL cpu_rs_pixels(uint32_t from, uint32_t to, unsigned bytes, uint32_t *last);
 extern uint8_t * MEMCALL memp_live_operand(uint32_t, unsigned, int, int);
 

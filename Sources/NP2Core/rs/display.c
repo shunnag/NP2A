@@ -17,6 +17,8 @@ void rs_nd2_reset(void)
     if (nd2_create(&rs_nd2, guest_page, NULL)) {
         const char *value = getenv("NP2A_RS_NPDISP_BLIT");
         rs_nd2.accelerate = !value || strcmp(value, "0") != 0;
+        value = getenv("NP2A_RS_NPDISP_MOVSD");
+        if (value && !strcmp(value, "0")) rs_nd2.movsd = false;
         value = getenv("NP2A_RS_NPDISP_REGIONS");
         rs_nd2.regions = !value || strcmp(value, "0") != 0;
         value = getenv("NP2A_RS_NPDISP_TEXT");

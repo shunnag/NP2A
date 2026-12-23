@@ -1,0 +1,65 @@
+Subject: ia32: borrow warm pages for a bounded NPDISP REP MOVSD
+Upstream-Status: port-specific
+
+What: Use the CPU's own access checks to copy aligned dwords to or
+from the linear NPDISP framebuffer. Restrict both ranges to their
+current 4 KiB page. Do not publish MMIO pointers as direct RAM.
+
+Why: Unmodified Windows 2000 drivers fall back to software when
+drawing through a complex clip. Each dword otherwise leaves the
+string loop twice. A missing translation, a first write or another
+device must still reach the bus.
+
+--- a/i386c/ia32/paging.c
++++ b/i386c/ia32/paging.c
+@@ -276,6 +276,7 @@
+ } tlb_t;
+ #if defined(NP2A_RS)
+ #include <rs_mp.h>
++#include <rs_display.h>
+ static tlb_t rs_tlb[RS_CPUS][NTLB];
+ #define tlb rs_tlb[rs_mp_id]
+ #else
+@@ -610,6 +611,42 @@
+ #endif
+ }
+ 
++/* A REP MOVSD run may borrow two warm pages on the bus owner. Keep
++ * display memory out of direct RAM flags and out of speculative workers.
++ * Do not walk for missing permissions, accessed bits or a first write. */
++int MEMCALL cpu_rs_display_movsd(UINT32 dst, UINT32 src, UINT bytes)
++{
++#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
++	const struct tlb_entry *r, *w;
++	const UINT8 *source;
++	if (bytes < 16 || bytes > CPU_PAGE_SIZE || ((src | dst | bytes) & 3) ||
++	    TLB_PAGE_OFFSET(dst) > CPU_PAGE_SIZE - bytes ||
++	    TLB_PAGE_OFFSET(src) > CPU_PAGE_SIZE - bytes ||
++	    !rs_nd2.pixels || !rs_nd2.movsd || !CPU_STAT_PAGING ||
++	    CPU_ADRSMASK != 0xffffffffu || !cpu_rs_data_tlb()) return 0;
++	w = tlb_lookup_data_write_fast(dst, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
++	r = tlb_lookup_data_read_fast(src, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
++	if (!w || !r) return 0;
++	if (r->fast_flags & TLBF_DIRECT_READ) {
++		if (!r->host_page || (w->fast_flags & TLBF_DIRECT_WRITE)) return 0;
++		source = r->host_page;
++	} else {
++		if (r->host_page || r->paddr - ND2_BASE > ND2_SIZE - CPU_PAGE_SIZE) return 0;
++		source = (const UINT8 *)rs_nd2.pixels + (r->paddr - ND2_BASE);
++		if (w->fast_flags & TLBF_DIRECT_WRITE) {
++			if (!w->host_page || w->paddr < CPU_PAGE_SIZE) return 0;
++			memcpy(w->host_page + TLB_PAGE_OFFSET(dst), source + TLB_PAGE_OFFSET(src), bytes);
++			return 1;
++		}
++	}
++	if (w->host_page || w->paddr - ND2_BASE > ND2_SIZE - CPU_PAGE_SIZE) return 0;
++	return nd2_copy_forward(&rs_nd2, w->paddr + TLB_PAGE_OFFSET(dst),
++	                     source + TLB_PAGE_OFFSET(src), bytes);
++#else
++	return 0;
++#endif
++}
++
+ UINT8 * MEMCALL
+ cpu_rs_mp_page(unsigned id, UINT32 addr, int access, int wp)
+ {

@@ -2,6 +2,7 @@
 // Restartable string execution, shared by ordinary decode and a fetch
 // crossing a page. The PC-98 bus owns write mapping, waits and dirty bits.
 #include "machine.h"
+#include "rs_display.h"
 #include "scan.h"
 
 extern uint32_t MEMCALL mem_rep_write(uint32_t, uint32_t, uint32_t, unsigned, uint32_t, BOOL);
@@ -82,6 +83,23 @@ void repeat_width(unsigned seg, unsigned aw, unsigned w, bool reverse, bool move
     else repeat_bus(seg, aw, 4, delta, move);
 }
 
+// mem_rep_write has already handled ordinary RAM. Stay within the
+// current pair of pages and charge the same last partial time slice
+// as repeat_bus. SEG limits and 16-bit index wrap already bound n.
+static unsigned display_movsd(uint32_t dst, uint32_t src, unsigned n)
+{
+    if (CPU_REMCLOCK <= 15 || !CPU_STAT_PAGING) return 0;
+    unsigned bytes = CPU_PAGE_SIZE - (dst & CPU_PAGE_MASK);
+    unsigned room = CPU_PAGE_SIZE - (src & CPU_PAGE_MASK);
+    if (bytes > room) bytes = room;
+    unsigned budget = 1 + ((unsigned)CPU_REMCLOCK - 1) / 5;
+    if (n > budget) n = budget;
+    if (n > bytes / 4) n = bytes / 4;
+    if (n < 4 || !cpu_rs_display_movsd(dst, src, n * 4)) return 0;
+    CPU_WORKCLOCK((int)(n * 5));
+    return n;
+}
+
 void rs_string(unsigned opcode, bool step)
 {
     const unsigned op = opcode & ~1u;
@@ -123,6 +141,8 @@ void rs_string(unsigned opcode, bool step)
             // and destination, and all model-specific memory waits.
             done = mem_rep_write(ES_BASE + di, CPU_STAT_SREGBASE(seg) + si,
                                  n, w, CPU_EAX, move);
+            if (!done && rs_nd2.movsd && move && w == 4 && !reverse)
+                done = display_movsd(ES_BASE + di, CPU_STAT_SREGBASE(seg) + si, n);
         }
         if (write && repeat && !trace) {
             // One scalar element can prime the protected-mode page cache

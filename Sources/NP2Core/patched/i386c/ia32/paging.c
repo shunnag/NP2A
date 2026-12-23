@@ -276,6 +276,7 @@ typedef struct {
 } tlb_t;
 #if defined(NP2A_RS)
 #include <rs_mp.h>
+#include <rs_display.h>
 static tlb_t rs_tlb[RS_CPUS][NTLB];
 #define tlb rs_tlb[rs_mp_id]
 #else
@@ -605,6 +606,42 @@ int MEMCALL cpu_rs_pixels(UINT32 from, UINT32 to, UINT bytes, UINT32 *last)
 	if (!memp_rs_pixels(w->paddr + TLB_PAGE_OFFSET(to), src, bytes)) return 0;
 	*last = LOADINTELDWORD(src + bytes - 4);
 	return 1;
+#else
+	return 0;
+#endif
+}
+
+/* A REP MOVSD run may borrow two warm pages on the bus owner. Keep
+ * display memory out of direct RAM flags and out of speculative workers.
+ * Do not walk for missing permissions, accessed bits or a first write. */
+int MEMCALL cpu_rs_display_movsd(UINT32 dst, UINT32 src, UINT bytes)
+{
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
+	const struct tlb_entry *r, *w;
+	const UINT8 *source;
+	if (bytes < 16 || bytes > CPU_PAGE_SIZE || ((src | dst | bytes) & 3) ||
+	    TLB_PAGE_OFFSET(dst) > CPU_PAGE_SIZE - bytes ||
+	    TLB_PAGE_OFFSET(src) > CPU_PAGE_SIZE - bytes ||
+	    !rs_nd2.pixels || !rs_nd2.movsd || !CPU_STAT_PAGING ||
+	    CPU_ADRSMASK != 0xffffffffu || !cpu_rs_data_tlb()) return 0;
+	w = tlb_lookup_data_write_fast(dst, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
+	r = tlb_lookup_data_read_fast(src, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+	if (!w || !r) return 0;
+	if (r->fast_flags & TLBF_DIRECT_READ) {
+		if (!r->host_page || (w->fast_flags & TLBF_DIRECT_WRITE)) return 0;
+		source = r->host_page;
+	} else {
+		if (r->host_page || r->paddr - ND2_BASE > ND2_SIZE - CPU_PAGE_SIZE) return 0;
+		source = (const UINT8 *)rs_nd2.pixels + (r->paddr - ND2_BASE);
+		if (w->fast_flags & TLBF_DIRECT_WRITE) {
+			if (!w->host_page || w->paddr < CPU_PAGE_SIZE) return 0;
+			memcpy(w->host_page + TLB_PAGE_OFFSET(dst), source + TLB_PAGE_OFFSET(src), bytes);
+			return 1;
+		}
+	}
+	if (w->host_page || w->paddr - ND2_BASE > ND2_SIZE - CPU_PAGE_SIZE) return 0;
+	return nd2_copy_forward(&rs_nd2, w->paddr + TLB_PAGE_OFFSET(dst),
+	                     source + TLB_PAGE_OFFSET(src), bytes);
 #else
 	return 0;
 #endif

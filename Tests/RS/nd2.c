@@ -747,6 +747,33 @@ static void scaling(void)
     printf("GDI scale: %u samples, 32K clipping, negative pitch, overlap and fallback OK\n", comparisons);
 }
 
+static void forward_copy(void)
+{
+    uint8_t data[ND2_PAGE], *p = (uint8_t *)device.pixels;
+    for (unsigned i = 0; i < sizeof(data); ++i) data[i] = i * 17 + (i >> 6);
+    memset(p, 0, ND2_PAGE);
+    device.written = device.changed_end = 0;
+    device.changed_start = ND2_SIZE;
+    device.dirty = false;
+    assert(!nd2_copy_forward(&device, ND2_CONTROL, data, 4));
+    assert(!nd2_copy_forward(&device, ND2_BASE - 4, data, 4));
+    assert(!nd2_copy_forward(&device, ND2_BASE + ND2_SIZE, data, 4));
+    assert(!nd2_copy_forward(&device, ND2_BASE + ND2_PAGE - 4, data, 8));
+    assert(!nd2_copy_forward(&device, ND2_BASE, NULL, 4));
+    assert(!nd2_copy_forward(&device, ND2_BASE, data, 0));
+    assert(!nd2_copy_forward(&device, ND2_BASE, data, 15));
+    assert(!nd2_copy_forward(&device, ND2_BASE + 1, data, 16));
+    assert(!device.dirty && !device.written && device.changed_start == ND2_SIZE);
+    assert(nd2_copy_forward(&device, ND2_BASE, data, ND2_PAGE));
+    assert(!nd2_copy_forward(&device, ND2_BASE + 4, p, 16));
+    assert(!memcmp(data, p, ND2_PAGE));
+    assert(nd2_copy_forward(&device, ND2_BASE, p + 4, 16));
+    assert(!memcmp(p, data + 4, 16) && !memcmp(p + 16, data + 16, ND2_PAGE - 16));
+    assert(nd2_copy_forward(&device, ND2_BASE + ND2_SIZE - 4, data, 4));
+    assert(device.dirty && device.written == ND2_SIZE && device.changed_start == 0 &&
+           device.changed_end == ND2_SIZE && !memcmp(p + ND2_SIZE - 4, data, 4));
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -759,6 +786,7 @@ int main(void)
     lines();
     effects();
     scaling();
+    forward_copy();
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");

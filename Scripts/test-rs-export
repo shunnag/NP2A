@@ -245,6 +245,7 @@ def main():
                          "Scripts/build-rs-mouse", "Scripts/test-rs-mouse", "Tests/RS/Mouse/packet.c"} <= paths,
                         label + " lost the guest filter or mouse tests")
                 require({"Scripts/prepare-rs-win2000-display", "Tests/RS/ND2/setup.c",
+                         "Patches/NP2kai/0125-rs-nd2-movsd.patch", "Tests/RS/ND2/span.inc",
                          "Tests/RS/ND2/test-setup.py", "Tests/RS/Win32/dialog.h",
                          "Tests/RS/Mouse/trial.h", "Tests/RS/Work/win32-text.c",
                          "Tests/RS/Work/win32-fx.c", "Tests/RS/Work/win32-scale.c",

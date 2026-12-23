@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         out.write(b"\n" + (tests / "xe10.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/display.c").open("ab") as out:
         out.write(b"\n" + (tests / "map.inc").read_bytes())
+        out.write(b"\n" + (tests / "span.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/storage.c").open("ab") as out:
         out.write(b"\n" + (tests / "storage.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/clip_ports.c").open("ab") as out:
@@ -81,6 +82,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     os.mkfifo(data / "pipe")
     run("wheel", board="false")
     run("mov", board="false")
+    run("movsd")
     run("x87", board="false")
     run("pixels", board="false", cirrus="true")
     run("nt", folder, data, board="false")
