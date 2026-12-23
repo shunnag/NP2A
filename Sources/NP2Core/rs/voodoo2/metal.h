@@ -13,6 +13,7 @@ typedef struct {
 } RSv2Triangle;
 typedef struct {
     uint32_t width, height, stride, step, rgb, z, texture_mode; // zero selects RGB
+    uint32_t z_mask; // fbzMode bits 5..7, in LT, EQ, GT order
 } RSv2Surface;
 typedef struct {
     const uint16_t *color, *depth;

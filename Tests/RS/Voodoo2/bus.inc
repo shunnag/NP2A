@@ -204,6 +204,63 @@ static uint32_t v2_float_bits(float f)
     return v;
 }
 
+// Repeat each column 16 times. The first sample is nearer, equal or
+// farther than the clear. Accepted duplicates exercise ties in draw order.
+V2_API void v2_depth_frames(unsigned n)
+{
+    const unsigned base = V2_BASE(0), ring = 0x3c0000;
+    v2_pattern(n, 1);
+    rs_v2_retrace();
+    unsigned checked = metal_checked, declined = metal_declined;
+    for (unsigned test = 0; test < 8 + (n == 2); ++test) {
+        for (unsigned i = 0; i < n; ++i) {
+            V2Card *c = v2_chip+i;
+            unsigned mask = test < 8 ? test : (i ? 3 : 1);
+            V2_REQUIRE(v2_put(c, V2_INIT7, 0));
+            V2_REQUIRE(v2_put(c, V2_FBZ, 0x4611 | (mask<<5)));
+        }
+        const unsigned regs[][2] = {
+            {V2_CLIP_X,640}, {V2_CLIP_Y,480}, {V2_COLOR_PATH,V2_CLAMP}, {V2_ZA,32768},
+            {V2_CMD_BASE,1023u<<16 | (ring>>12)}, {V2_CMD_READ,ring}, {V2_CMD_MIN,ring-4},
+            {V2_CMD_MAX,ring-4}, {V2_CMD_DEPTH,0}, {V2_CMD_HOLES,0}, {V2_INIT7,V2_EN|V2_OFFSCREEN|V2_MANUAL}
+        };
+        for (unsigned j = 0; j < sizeof(regs)/sizeof(*regs); ++j)
+            rs_v2_write(base+regs[j][0], 4, regs[j][1]);
+        uint32_t batch[640] = {(1u<<16)|(V2_COLOR1<<1)|1,0x102040,(1u<<16)|(V2_FILL<<1)|1,0};
+        unsigned at = 4;
+        for (unsigned j = 0; j < 48; ++j) {
+            batch[at++] = (1u<<28) | V2_P3_RGB | V2_P3_Z | (3<<6) | 3;
+            for (unsigned k = 0; k < 3; ++k) {
+                batch[at++] = v2_float_bits(200*(j%3) + (k == 1 ? 184 : 0));
+                batch[at++] = v2_float_bits(k == 2 ? 160 : 0);
+                batch[at++] = j < 3 ? 0xff0000 : 0x00ff00;
+                batch[at++] = v2_float_bits(32767 + j%3);
+            }
+        }
+        batch[at++] = (ring<<4) | 0x18;
+        for (unsigned j = 0; j < at; ++j) rs_v2_write(base+V2_CMD+4*j, 4, batch[j]);
+        rs_v2_write(base+V2_CMD_BUMP, 4, at);
+        // The two boards disagree on the last mask. Replay that case on CPU.
+        V2_REQUIRE(!!v2_submitted == (test < 8));
+        (void)rs_v2_read(base+V2_LFB, 4);
+        for (unsigned i = 0; i < n; ++i) {
+            V2Card *c = v2_chip+i;
+            V2Surface s;
+            V2_REQUIRE(v2_surface(c, &s));
+            unsigned mask = test < 8 ? test : (i ? 3 : 1);
+            for (unsigned j = 0; j < 3; ++j) {
+                bool pass = !!(mask & (1u<<j));
+                unsigned rgb = !pass ? 0x102040 : (mask & 2) ? 0x00ff00 : 0xff0000;
+                unsigned x = 8 + 200*j, y = 8 + i;
+                V2_REQUIRE(c->frame[v2_index(&s,c->front^1,x,y)] == v2_rgb(rgb));
+                V2_REQUIRE(c->frame[v2_index(&s,2,x,y)] == (pass ? 32767+j : 32768));
+            }
+        }
+    }
+    V2_REQUIRE(metal_checked == checked + 8 && metal_declined == declined + (n == 2));
+    printf("Metal: %u board(s), all eight Z comparisons, ties and write order OK\n", n);
+}
+
 // Exercise the real manual FIFO, including a texture split across the
 // end of TMU RAM, negative coordinates, both filters and all edge modes.
 // Each successful submission gets the full byte-for-byte CPU replay.

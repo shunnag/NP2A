@@ -12,7 +12,7 @@
 static NSString *const program = @"#include <metal_stdlib>\n" MSL(
     using namespace metal;
     constant bool textured [[function_constant(0)]];
-    struct Surface { uint width, height, stride, step, rgb, z, mode; };
+    struct Surface { uint width, height, stride, step, rgb, z, mode, zMask; };
     struct Triangle { int2 a,b,c; int start[4], dx[4], dy[4]; };
 
     inline bool covers(int2 a, int2 b, int2 p) {
@@ -99,7 +99,8 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
             int2 d = p-t.a;
             long plane = numerator(t,d,3);
             uint sample = uint(clamp(plane >> 16, 0L, 65535L));
-            if (sample >= z) {
+            uint relation = sample < z ? 1u : sample > z ? 4u : 2u;
+            if (!(relation & s.zMask)) {
                 ++rejected;
                 continue;
             }
@@ -130,7 +131,7 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
     }
 );
 #undef MSL
-_Static_assert(sizeof(RSv2Surface) == 28 && sizeof(RSv2Triangle) == 72, "Metal layout");
+_Static_assert(sizeof(RSv2Surface) == 32 && sizeof(RSv2Triangle) == 72, "Metal layout");
 
 enum { Tiles = 64 * 48, MaxRefs = 256 * 1024, Pixels = 1024 * 768, Buffers = 6 };
 static id<MTLCommandQueue> queue;
@@ -260,7 +261,7 @@ bool rs_v2_metal_submit(const RSv2Surface *s, const RSv2Triangle *tris, unsigned
 {
     @autoreleasepool {
         if (pending || !n || n > RS_V2_TRIANGLES || s->width > s->stride || s->stride > 1024 ||
-            s->height > 768 || !s->width || !s->height || (s->step != 1 && s->step != 2) ||
+            s->z_mask > 7 || s->height > 768 || !s->width || !s->height || (s->step != 1 && s->step != 2) ||
             !prepare() || !bin(s, tris, n)) return false;
         if (s->texture_mode) {
             if (!triedTexture) {

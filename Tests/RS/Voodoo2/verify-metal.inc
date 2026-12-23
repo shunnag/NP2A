@@ -101,7 +101,7 @@ V2_API void v2_median(const char *name, unsigned first, unsigned n)
 V2_API void v2_verify_batches(unsigned expected, unsigned retries)
 {
     if (!getenv("NP2A_RS_VERIFY_V2_METAL")) return;
-    printf("Metal: %u batches matched all RGB, Z, padding, texture and device state (%u retries)\n",
-           metal_checked, metal_declined);
+    printf("Metal: %u batches matched all RGB, Z, padding, texture and device state (%u CPU fallbacks, %u replays)\n",
+           metal_checked, metal_declined, replays);
     V2_REQUIRE(!reference && metal_checked == expected && replays == retries);
 }
