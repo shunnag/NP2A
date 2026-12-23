@@ -9,3 +9,8 @@ static int test_machine(void)
     return a == 0x52534433u;
 }
 enum { XRES = 1024, YRES = 768, STRIDE = XRES * 4, FB_SIZE = STRIDE * YRES };
+#ifdef RS_XPDM_LAB
+#include "XPDM/channel.h"
+#else
+enum { VRAM = FB_SIZE };
+#endif

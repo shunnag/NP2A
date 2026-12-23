@@ -11,12 +11,15 @@ enum { FB = 0xc0000000u, CTL = 0xefff0000u, CTL_SIZE = 4096 };
 typedef struct {
     ULONG *control;
     PVOID screen, registers;
+#ifdef RS_XPDM_LAB
+    struct { ULONG process; PVOID addr; } shares[16];
+#endif
 } Adapter;
 
 static const VIDEO_MODE_INFORMATION mode = {
     sizeof(VIDEO_MODE_INFORMATION), 0, XRES, YRES, STRIDE, 1, 32, 60, 271, 203, 8, 8, 8,
     0xff0000, 0x00ff00, 0x0000ff, VIDEO_MODE_LINEAR | VIDEO_MODE_GRAPHICS | VIDEO_MODE_COLOR |
-    VIDEO_MODE_NO_OFF_SCREEN, XRES, YRES, 0
+    (VRAM == FB_SIZE ? VIDEO_MODE_NO_OFF_SCREEN : 0), XRES, YRES, 0
 };
 
 static VP_STATUS NTAPI find(PVOID extension, PVOID context, PWSTR arg,
@@ -28,7 +31,7 @@ static VP_STATUS NTAPI find(PVOID extension, PVOID context, PWSTR arg,
         return ERROR_INVALID_PARAMETER;
     VIDEO_ACCESS_RANGE r[2] = {0};
     r[0].RangeStart.LowPart = FB;
-    r[0].RangeLength = FB_SIZE;
+    r[0].RangeLength = VRAM;
     r[1].RangeStart.LowPart = CTL;
     r[1].RangeLength = CTL_SIZE;
     VP_STATUS result = VideoPortVerifyAccessRanges(a, 2, r);
@@ -38,7 +41,7 @@ static VP_STATUS NTAPI find(PVOID extension, PVOID context, PWSTR arg,
     ULONG id = VideoPortReadRegisterUlong(a->control);
     if (id != 0x3244504e || VideoPortReadRegisterUlong(a->control + 1) != 0x10003 ||
         VideoPortReadRegisterUlong(a->control + 11) != FB ||
-        VideoPortReadRegisterUlong(a->control + 12) < FB_SIZE) {
+        VideoPortReadRegisterUlong(a->control + 12) < VRAM) {
         VideoPortFreeDeviceBase(a, a->control);
         a->control = NULL;
         return ERROR_DEV_NOT_EXIST;
@@ -91,6 +94,9 @@ static VP_STATUS control(Adapter *a, PVIDEO_REQUEST_PACKET p)
     VP_STATUS status;
     if ((!in && length) || (!out && p->OutputBufferLength)) return ERROR_INVALID_PARAMETER;
     switch (p->IoControlCode) {
+#ifdef RS_XPDM_LAB
+#include "XPDM/video.inc"
+#endif
     case IOCTL_VIDEO_QUERY_NUM_AVAIL_MODES: {
         VIDEO_NUM_MODES *v = out;
         if (p->OutputBufferLength < sizeof(*v)) return ERROR_INSUFFICIENT_BUFFER;
@@ -123,10 +129,10 @@ static VP_STATUS control(Adapter *a, PVIDEO_REQUEST_PACKET p)
         if (length < sizeof(VIDEO_MEMORY) || p->OutputBufferLength < sizeof(*v))
             return ERROR_INSUFFICIENT_BUFFER;
         if (((PVIDEO_MEMORY)in)->RequestedVirtualAddress) return ERROR_INVALID_PARAMETER;
-        status = mapping(a, &a->screen, FB, FB_SIZE);
+        status = mapping(a, &a->screen, FB, VRAM);
         if (status != NO_ERROR) return status;
         v->VideoRamBase = v->FrameBufferBase = a->screen;
-        v->VideoRamLength = v->FrameBufferLength = FB_SIZE;
+        v->VideoRamLength = v->FrameBufferLength = VRAM;
         p->StatusBlock->Information = sizeof(*v);
         return NO_ERROR;
     }

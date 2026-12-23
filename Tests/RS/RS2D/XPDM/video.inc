@@ -1,0 +1,59 @@
+/* HwVidStartIO cases shared only by the isolated XPDM build.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+case TEST_SCENE: {
+    if (!a->screen || p->OutputBufferLength) return ERROR_INVALID_PARAMETER;
+    return show_frame(in, length, a->screen, a->control) ? NO_ERROR : ERROR_GEN_FAILURE;
+}
+case TEST_QUERY: {
+    if (length || p->OutputBufferLength != sizeof(ULONG)) return ERROR_INVALID_PARAMETER;
+    *(ULONG *)out = check_cards();
+    xpdm_report(XP_QUERY, *(ULONG *)out);
+    p->StatusBlock->Information = sizeof(ULONG);
+    return NO_ERROR;
+}
+case IOCTL_VIDEO_SHARE_VIDEO_MEMORY: {
+    VIDEO_SHARE_MEMORY *q = in;
+    VIDEO_SHARE_MEMORY_INFORMATION *reply = out;
+    if (length < sizeof(*q) || p->OutputBufferLength < sizeof(*reply) || !q->ProcessHandle ||
+        q->ViewSize != VRAM || q->ViewOffset || q->RequestedVirtualAddress)
+        return ERROR_INVALID_PARAMETER;
+    HANDLE process = q->ProcessHandle;
+    ULONG pid = process_id(process);
+    if (!pid) return ERROR_INVALID_PARAMETER;
+    for (unsigned i = 0; i < 16; ++i)
+        if (!a->shares[i].addr) {
+            PVOID addr = process;
+            PHYSICAL_ADDRESS phys = {0};
+            phys.LowPart = FB;
+            ULONG size = VRAM, space = VIDEO_MEMORY_SPACE_USER_MODE;
+            status = VideoPortMapMemory(a, phys, &size, &space, &addr);
+            if (status != NO_ERROR) return status;
+            if (!addr || size != VRAM || ((ULONG_PTR)addr > 0x80000000u - VRAM) ||
+                (space & VIDEO_MEMORY_SPACE_IO)) {
+                if (addr) VideoPortUnmapMemory(a, addr, process);
+                return ERROR_INVALID_PARAMETER;
+            }
+            a->shares[i].addr = addr;
+            a->shares[i].process = pid;
+            reply->SharedViewSize = size;
+            reply->SharedViewOffset = 0;
+            reply->VirtualAddress = addr;
+            p->StatusBlock->Information = sizeof(*reply);
+            return NO_ERROR;
+        }
+    return ERROR_BUSY;
+}
+case IOCTL_VIDEO_UNSHARE_VIDEO_MEMORY: {
+    VIDEO_SHARE_MEMORY *q = in;
+    if (length < sizeof(*q) || !q->RequestedVirtualAddress || !q->ProcessHandle)
+        return ERROR_INVALID_PARAMETER;
+    ULONG pid = process_id(q->ProcessHandle);
+    if (!pid) return ERROR_INVALID_PARAMETER;
+    for (unsigned i = 0; i < 16; i++)
+        if (a->shares[i].addr == q->RequestedVirtualAddress && a->shares[i].process == pid) {
+            status = VideoPortUnmapMemory(a, a->shares[i].addr, q->ProcessHandle);
+            if (status == NO_ERROR) a->shares[i].addr = NULL;
+            return status;
+        }
+    return ERROR_INVALID_PARAMETER;
+}

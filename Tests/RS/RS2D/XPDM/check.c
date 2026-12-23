@@ -1,0 +1,241 @@
+/* Exercise the same DP2 parser and off-screen transfer as the guest test.
+ * No Windows, SDK, private disk or 3dfx files needed.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include <assert.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "voodoo2/raster.h"
+
+typedef uint32_t DWORD, ULONG;
+typedef uint8_t UCHAR, BYTE;
+typedef struct {
+    uint32_t a;
+    uint16_t b, c;
+    uint8_t d[8];
+} GUID;
+typedef int BOOL;
+enum { TRUE = 1, FALSE = 0, XRES = 1024, YRES = 768, STRIDE = 4096, FB_SIZE = STRIDE * YRES };
+#include "channel.h"
+#include "dp2.h"
+#define XPDM_V2_SOURCE
+#include "transfer.h"
+
+static void put(BYTE *p, DWORD x)
+{
+    for (unsigned i = 0; i < 4; ++i) p[i] = x >> (i * 8);
+}
+
+static void sample(BYTE *p, int x, int y, DWORD color)
+{
+    float xy[2] = {(float)x, (float)y};
+    DWORD bits[2];
+    memcpy(bits, xy, sizeof bits);
+    put(p, bits[0]);
+    put(p + 4, bits[1]);
+    put(p + 16, color);
+}
+
+static void initialize(Frame *f)
+{
+    memset(f, 0, sizeof *f);
+    f->target.draw.width = 640;
+    f->target.draw.height = 480;
+    f->cull = 1;
+    f->fill = 3;
+    f->shade = 2;
+}
+
+static void parser(void)
+{
+    assert(!allow(5, UINT32_MAX, UINT32_MAX) && allow(UINT32_MAX, 0, UINT32_MAX));
+    assert(process_range(0x10000, 1, 16));
+    assert(!process_range(0x10000, 0, 0) && !process_range(0xffff, 1, 16));
+    assert(process_range(0x7ffe0000, 0x8000, 0x8000));
+    assert(!process_range(0x7ffe0000, 0x8000, 0x8001));
+    assert(!process_range(0xfffffff0, 32, 16) && !process_range(0x10000, UINT32_MAX, 1));
+    assert(grid(0x3d7fffff, 640) == 0 && grid(0x3d800000, 640) == 1);
+    assert(grid(0x44200000, 640) == 10240 && grid(0x44200001, 640) == -1);
+    assert(grid(0x44800000, 1024) == 16384 && grid(0x44800001, 1024) == -1);
+    assert(grid(0x7f800000, 640) == -1 && grid(0x7fc00000, 640) == -1 && grid(0xbf800000, 640) == -1);
+
+    Frame f;
+    DWORD err = 0;
+    BYTE data[1 + 4 * 32] = {0};
+    Vertices v = {data + 1, 80, 20, 0x44};
+    for (unsigned stride = 20; stride <= 32; stride += (stride == 20 ? 4 : 8)) {
+        v.stride = stride;
+        v.bytes = 4 * stride;
+        v.type = stride == 20 ? 0x44 : stride == 24 ? 0xc4 : 0x1c4;
+        for (unsigned i = 0; i < 4; i++)
+            sample(data + 1 + i * stride, (i & 1) * 640, (i >> 1) * 480, 0xff123400u + i);
+        BYTE tri[] = {18, 0, 1, 0,  0, 0, 8, 0, 1, 0, 9, 0, 0, 0, 1,
+                      0,  0, 0, 26, 0, 1, 0, 1, 0, 0, 0, 1, 0, 2, 0};
+        initialize(&f);
+        assert(!commands(&f, tri, sizeof tri, &v, &err) && err == 0); // no clear
+        BYTE clear[36] = {42, 0, 1, 0, 1};
+        put(clear + 8, 0xff102030);
+        put(clear + 28, 640);
+        put(clear + 32, 480);
+        assert(commands(&f, clear, sizeof clear, &v, &err));
+        assert(f.cleared && f.dirty && f.target.draw.scene.background == 0xff102030);
+        assert(commands(&f, tri, sizeof tri, &v, &err));
+        RS3DScene *s = &f.target.draw.scene;
+        assert(s->triangles == 2 && s->v[2].color == 0xff123402);
+        assert(s->v[3].color == 0xff123401 && s->v[5].color == s->v[3].color);
+        assert(s->v[3].z < s->v[0].z);
+        assert(commands(&f, clear, sizeof clear, &v, &err) && !s->triangles);
+        for (unsigned n = 1; n < sizeof tri; n++) {
+            BYTE *exact = malloc(n);
+            assert(exact);
+            memcpy(exact, tri, n);
+            BOOL ok = commands(&f, exact, n, &v, &err);
+            assert(ok == (n == 6 || n == 18));
+            if (!ok) assert(err == (n < 6 ? 0 : n < 18 ? 6 : 18));
+            free(exact);
+        }
+        for (unsigned n = 1; n < sizeof clear; n++) assert(!commands(&f, clear, n, &v, &err));
+        clear[4] = 3;
+        assert(!commands(&f, clear, sizeof clear, &v, &err));
+        tri[28] = 3;
+        assert(!commands(&f, tri, sizeof tri, &v, &err) && err == 18);
+        tri[28] = 2;
+        --v.bytes;
+        assert(!commands(&f, tri, sizeof tri, &v, &err) && err == 18);
+    }
+    initialize(&f);
+    f.cleared = TRUE;
+    v.bytes = 128;
+    BYTE strip[] = {19, 0, 2, 0, 0, 0};
+    f.cull = 3;
+    assert(commands(&f, strip, sizeof strip, &v, &err) && f.target.draw.scene.triangles == 2);
+    f.cull = 2;
+    assert(commands(&f, strip, sizeof strip, &v, &err) && f.target.draw.scene.triangles == 2);
+    strip[0] = 21;
+    assert(commands(&f, strip, sizeof strip, &v, &err) && f.target.draw.scene.triangles == 3);
+    strip[2] = 255;
+    strip[3] = 255;
+    assert(!commands(&f, strip, sizeof strip, &v, &err));
+    strip[0] = 0xff;
+    assert(!commands(&f, strip, sizeof strip, &v, &err));
+    BYTE viewport[20] = {28, 0, 1};
+    put(viewport + 12, 640);
+    put(viewport + 16, 480);
+    assert(commands(&f, viewport, sizeof viewport, &v, &err));
+    viewport[4] = 1;
+    assert(!commands(&f, viewport, sizeof viewport, &v, &err));
+    BYTE state[] = {8, 0, 1, 0, 62, 0, 0, 0, 1, 0, 0, 0};
+    assert(commands(&f, state, sizeof state, &v, &err) && f.inside);
+    state[8] = 0;
+    assert(commands(&f, state, sizeof state, &v, &err) && !f.inside);
+    const BYTE switches[] = {7, 15, 27, 28, 52};
+    for (unsigned i = 0; i < sizeof switches; i++) {
+        state[4] = switches[i];
+        state[8] = 1;
+        assert(commands(&f, state, sizeof state, &v, &err) && !primitive(&f, &v, 0, 1, 2));
+        state[8] = 0;
+        assert(commands(&f, state, sizeof state, &v, &err) && primitive(&f, &v, 0, 1, 2));
+    }
+    BYTE tex[] = {25, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0};
+    assert(commands(&f, tex, sizeof tex, &v, &err) && !primitive(&f, &v, 0, 1, 2));
+    tex[4] = 1;
+    assert(!commands(&f, tex, sizeof tex, &v, &err));
+    f.tex = 0;
+    f.cull = 1;
+    put(data + 1, 0x80000000);
+    assert(primitive(&f, &v, 0, 1, 2) && !f.target.draw.scene.v[9].x);
+    put(data + 1, 0x7f800000);
+    assert(!primitive(&f, &v, 0, 1, 2));
+    put(data + 1, 0);
+    assert(!primitive(&f, &v, 0, 1, UINT32_MAX));
+    v.stride = 0;
+    assert(!primitive(&f, &v, 0, 1, 2));
+    v.stride = 32;
+    f.target.draw.scene.triangles = RS3D_MAX_TRIANGLES - 1;
+    assert(primitive(&f, &v, 0, 1, 2) && !primitive(&f, &v, 0, 1, 2));
+    f.failed = TRUE;
+    assert(!commands(&f, state, sizeof state, &v, &err));
+    f.failed = FALSE;
+    assert(!commands(&f, state, 65537, &v, &err) && !commands(&f, NULL, 4, &v, &err));
+}
+
+static void transfer(unsigned cards)
+{
+    V2Card *pair = calloc(cards, sizeof *pair);
+    uint32_t *ram = malloc(VRAM);
+    assert(pair && ram);
+    memset(ram, 0xda, VRAM);
+    CopyRequest q = {0x10000, sizeof q, XPDM_COPY, cards, VRAM - 64, 16, 3, 4};
+    assert(valid_copy(&q, FB_SIZE, VRAM) && window_valid(q.base, q.width, q.height, q.pitch));
+    assert(!valid_copy(&q, FB_SIZE, VRAM - 1) && !valid_copy(NULL, FB_SIZE, VRAM));
+    for (unsigned field = 0; field < 8; field++) {
+        CopyRequest bad = q;
+        DWORD broken = UINT32_MAX;
+        memcpy((BYTE *)&bad + field * 4, &broken, sizeof broken);
+        assert(!valid_copy(&bad, FB_SIZE, VRAM));
+    }
+    assert(!window_valid(FB_SIZE - 4, 1, 1, 4) && !window_valid(VRAM - 4, 1, 2, 4));
+    assert(!window_valid(FB_SIZE + 1, 1, 1, 4) && !window_valid(FB_SIZE, 3, 4, 8));
+    assert(!window_valid(FB_SIZE, 1, UINT32_MAX, 4));
+    for (unsigned i = 0; i < cards; ++i) {
+        V2Card *c = pair + i;
+        c->enabled = 1;
+        c->base = 0xd0000000u + (i << 24);
+        c->pci = V2_PCI_INIT | (i ? V2_PCI_SNOOP | V2_PCI_SLAVE | pair->base : 0);
+        c->reg[V2_INIT1 / 4] = (10 << 4) | (cards == 2 ? V2_SLI : 0);
+        c->reg[V2_INIT2 / 4] = (150 << 11) | V2_SYNC;
+        c->reg[V2_INIT6 / 4] = i ? 0 : V2_MASTER;
+        c->reg[V2_DIM / 4] = (480 << 16) | 639;
+        c->reg[V2_LFB_MODE / 4] = 64;
+        V2Surface view;
+        assert(v2_surface(c, &view));
+        for (unsigned y = i; y < 4; y += cards) {
+            uint16_t *p = c->frame + v2_index(&view, 1, 0, y);
+            p[0] = (y & 1) ? 0x07e0 : 0xf800;
+            p[1] = 0x001f;
+            p[2] = 0x8410;
+        }
+    }
+    uint32_t *dst = ram + q.base / 4;
+    V2Card *last = pair + cards - 1;
+    assert(!pull_back(pair, 3, ram, VRAM, &q) && !pull_back(pair, cards, NULL, VRAM, &q));
+    assert(!pull_back(pair, cards, ram, VRAM - 4, &q));
+    last->pending = 1;
+    assert(!pull_back(pair, cards, ram, VRAM, &q));
+    last->pending = 0;
+    last->reg[V2_CMD_DEPTH / 4] = 1;
+    assert(!pull_back(pair, cards, ram, VRAM, &q));
+    last->reg[V2_CMD_DEPTH / 4] = 0;
+    if (cards == 2) {
+        last->pci ^= V2_PCI_SLAVE;
+        assert(!pull_back(pair, cards, ram, VRAM, &q));
+        last->pci ^= V2_PCI_SLAVE;
+        last->front = 1;
+        assert(!pull_back(pair, cards, ram, VRAM, &q));
+        last->front = 0;
+    }
+    for (unsigned i = 0; i < 16; i++) assert(dst[i] == 0xdadadadau);
+    assert(pull_back(pair, cards, ram, VRAM, &q));
+    for (unsigned y = 0; y < 4; y++) {
+        const uint32_t *p = dst + y * 4;
+        assert(p[0] == ((y & 1) ? 0x00ff00u : 0xff0000u) && p[1] == 0xff && p[2] == 0x848284u &&
+               p[3] == 0xdadadadau);
+    }
+    assert(dst[-1] == 0xdadadadau);
+    for (unsigned i = 0; i < cards; i++) pair[i].front = 1;
+    assert(pull_back(pair, cards, ram, VRAM, &q) && !dst[0] && !dst[14]);
+    free(ram);
+    free(pair);
+}
+
+int main(void)
+{
+    (void)rs3dInterface;
+    (void)xpdmInterface;
+    parser();
+    transfer(1);
+    transfer(2);
+    puts("XPDM DP2, vertex ranges, video memory and SLI readback OK");
+    return 0;
+}

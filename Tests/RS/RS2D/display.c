@@ -6,6 +6,11 @@
 #include <windows.h>
 #include <winioctl.h>
 #include <ntddvdeo.h>
+#ifdef RS_XPDM_LAB
+#define DIRECT3D_VERSION 0x0700
+#define DIRECTDRAW_VERSION 0x0700
+#include <initguid.h>
+#endif
 #include <winddi.h>
 #include "lab.h"
 
@@ -23,6 +28,9 @@ typedef struct {
  * and mapping lifetimes. GDI fallback runs after releasing the lock. */
 static HSEMAPHORE lock;
 static Display *primary;
+#ifdef RS_XPDM_LAB
+static void clear_context(void);
+#endif
 
 static BOOL request(HANDLE port, ULONG code, void *in, ULONG n, void *out, ULONG size)
 {
@@ -122,7 +130,12 @@ void APIENTRY DrvDisableSurface(DHPDEV display)
 {
     Display *p = (Display *)display;
     EngAcquireSemaphore(lock);
-    if (primary == p) primary = NULL;
+    if (primary == p) {
+#ifdef RS_XPDM_LAB
+        clear_context();
+#endif
+        primary = NULL;
+    }
     EngReleaseSemaphore(lock);
     if (p->surface) EngDeleteSurface(p->surface);
     if (p->registers) {
@@ -148,7 +161,7 @@ HSURF APIENTRY DrvEnableSurface(DHPDEV display)
     if (!DrvAssertMode(display, TRUE)) return NULL;
     if (!request(p->port, IOCTL_VIDEO_MAP_VIDEO_MEMORY, &req, sizeof(req), &memory, sizeof(memory))) goto fail;
     p->bits = memory.FrameBufferBase;
-    if (!p->bits || memory.FrameBufferLength != FB_SIZE) goto fail;
+    if (!p->bits || memory.FrameBufferLength != VRAM) goto fail;
     if (!request(p->port, IOCTL_VIDEO_QUERY_PUBLIC_ACCESS_RANGES, NULL, 0, &ranges, sizeof(ranges))) goto fail;
     p->registers = ranges.VirtualAddress;
     if (!p->registers || p->registers[0] != 0x3244504e) goto fail;
@@ -177,6 +190,9 @@ void APIENTRY DrvDisableDriver(void)
     lock = NULL;
 }
 #include "blt.h"
+#ifdef RS_XPDM_LAB
+#include "XPDM/ddraw.inc"
+#endif
 BOOL APIENTRY DrvEnableDriver(ULONG version, ULONG size, DRVENABLEDATA *out)
 {
     /* The NT5 dispatch table erases the individual winddi.h signatures. */
@@ -186,6 +202,9 @@ BOOL APIENTRY DrvEnableDriver(ULONG version, ULONG size, DRVENABLEDATA *out)
 #define DRIVER(name) {INDEX_##name, (PFN)name}
         DRIVER(DrvEnablePDEV), DRIVER(DrvCompletePDEV), DRIVER(DrvDisablePDEV),
         DRIVER(DrvEnableSurface), DRIVER(DrvDisableSurface), DRIVER(DrvAssertMode),
+#ifdef RS_XPDM_LAB
+        DRIVER(DrvEnableDirectDraw), DRIVER(DrvDisableDirectDraw), DRIVER(DrvGetDirectDrawInfo),
+#endif
         DRIVER(DrvDisableDriver), DRIVER(DrvGetModes), DRIVER(DrvBitBlt), DRIVER(DrvCopyBits)
 #undef DRIVER
     };

@@ -124,7 +124,17 @@ void start(void)
     version.dwOSVersionInfoSize = sizeof(version);
     CHECK(info.dwNumberOfProcessors == 2 && GetVersionExA(&version) &&
           version.dwMajorVersion == 5 && version.dwMinorVersion == 0 && version.dwBuildNumber == 2195);
-    if (step == 1) install();
+    if (step == 1) {
+#ifdef RS_XPDM_LAB
+        if (RS_XPDM_CARDS) {
+            BOOL reboot = FALSE;
+            CHECK(UpdateDriverForPlugAndPlayDevicesA(NULL, "PCI\\VEN_121A&DEV_0002&SUBSYS_5253121A",
+                                                      "A:\\RS3D.INF", 0, &reboot));
+            CHECK(!reboot);
+        }
+#endif
+        install();
+    }
     else monitor(step == 2);
     report(15, step);
     if (step < 3) rs_trial_restart();
