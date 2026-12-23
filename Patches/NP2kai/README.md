@@ -136,6 +136,7 @@
 | [0128](0128-rs-voodoo2-movsd.patch) | RSのPCI書き込みをページ境界までまとめて転送 | Batch RS PCI uploads within one page |
 | [0129](0129-ia32-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタの上書き前の値を使う | Preserve source lanes when UNPCKLPS or SHUFPD names the same register twice |
 | [0130](0130-ia32-movss.patch) | MOVSSでメモリから読み込むときだけ上位96ビットを消去 | Preserve the upper 96 bits on register-to-register MOVSS |
+| [0131](0131-ia32-packed-shift.patch) | SSE2シフトの入力を下位64ビットに限定し、PSRADの全4要素とMMX・SSE2の算術右シフトを修正 | Use the low qword for SSE2 shift counts and shift every arithmetic lane with a bounded count |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

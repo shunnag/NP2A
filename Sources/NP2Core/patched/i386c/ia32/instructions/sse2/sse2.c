@@ -2067,9 +2067,9 @@ void SSE2_PSLLW(void)
 	int i;
 	
 	SSE_PART_GETDATA1DATA2_PD_UINT64((UINT64**)(&data1), (UINT64**)(&data2), (UINT64*)data2buf);
-	shift = data2[0];
-	if(data2[1] || data2[2] || data2[3]) shift = 0xffffffff; // XXX: とりあえずレジスタ内容が消えるくらい大きなシフト量にしておく
-	
+	// Count is in bits 63:0, including when both registers alias.
+	shift = data2[1] ? 0xffffffffU : data2[0];
+
 	for(i=0;i<8;i++){
 		data1[i] = (shift >= 16 ? 0 : (data1[i] << (UINT16)shift)); // XXX: MSBが取り残されるのでごまかし（環境依存？）
 	}
@@ -2084,9 +2084,9 @@ void SSE2_PSLLD(void)
 	int i;
 	
 	SSE_PART_GETDATA1DATA2_PD_UINT64((UINT64**)(&data1), (UINT64**)(&data2), (UINT64*)data2buf);
-	shift = data2[0];
-	if(data2[1] || data2[2] || data2[3]) shift = 0xffffffff; // XXX: とりあえずレジスタ内容が消えるくらい大きなシフト量にしておく
-	
+	// Count is in bits 63:0, including when both registers alias.
+	shift = data2[1] ? 0xffffffffU : data2[0];
+
 	for(i=0;i<4;i++){
 		data1[i] = (shift >= 32 ? 0 : (data1[i] << (UINT32)shift)); // XXX: MSBが取り残されるのでごまかし（環境依存？）
 	}
@@ -2101,9 +2101,9 @@ void SSE2_PSLLQ(void)
 	int i;
 	
 	SSE_PART_GETDATA1DATA2_PD_UINT64((UINT64**)(&data1), (UINT64**)(&data2), (UINT64*)data2buf);
-	shift = data2[0];
-	if(data2[1] || data2[2] || data2[3]) shift = 0xffffffff; // XXX: とりあえずレジスタ内容が消えるくらい大きなシフト量にしておく
-	
+	// Count is in bits 63:0, including when both registers alias.
+	shift = data2[1] ? 0xffffffffU : data2[0];
+
 	for(i=0;i<2;i++){
 		data1[i] = (shift >= 64 ? 0 : (data1[i] << (UINT64)shift)); // XXX: MSBが取り残されるのでごまかし（環境依存？）
 	}
@@ -2139,22 +2139,13 @@ void SSE2_PSRAW(void)
 	int i;
 	
 	SSE_PART_GETDATA1DATA2_PD_UINT64((UINT64**)(&data1), (UINT64**)(&data2), (UINT64*)data2buf);
-	shift = data2[0];
-	if(data2[1] || data2[2] || data2[3]) shift = 0xffffffff; // XXX: とりあえずレジスタ内容が消えるくらい大きなシフト量にしておく
-	
-	// 無理やり算術シフト（怪しい）
-	if(16 <= shift){
-		signval = 0xffff;
-	}else{
-		UINT32 rshift = 16 - shift;
-		signval = (0xffff >> rshift) << rshift;
-	}
-	for(i=0;i<8;i++){
-		if(((INT16*)data1)[i] < 0){
-			data1[i] = (data1[i] >> shift) | signval;
-		}else{
-			data1[i] = (shift >= 16 ? 0 : (data1[i] >> (UINT16)shift)); // XXX: LSBが取り残されるのでごまかし（環境依存？）
-		}
+	// Count is in bits 63:0, including when both registers alias.
+	shift = data2[1] ? 0xffffffffU : data2[0];
+
+	if (shift >= 16) shift = 15;
+	for (i = 0; i < 8; i++) {
+		signval = (data1[i] & 0x8000U) ? 0xffffU : 0;
+		data1[i] = (UINT16)(((data1[i] ^ signval) >> shift) ^ signval);
 	}
 	TRACEOUT(("SSE2_PSRAW"));
 }
@@ -2168,22 +2159,13 @@ void SSE2_PSRAD(void)
 	int i;
 	
 	SSE_PART_GETDATA1DATA2_PD_UINT64((UINT64**)(&data1), (UINT64**)(&data2), (UINT64*)data2buf);
-	shift = data2[0];
-	if(data2[1] || data2[2] || data2[3]) shift = 0xffffffff; // XXX: とりあえずレジスタ内容が消えるくらい大きなシフト量にしておく
-	
-	// 無理やり算術シフト（怪しい）
-	if(32 <= shift){
-		signval = 0xffffffff;
-	}else{
-		UINT32 rshift = 32 - shift;
-		signval = (0xffffffff >> rshift) << rshift;
-	}
-	for(i=0;i<2;i++){
-		if(((INT32*)data1)[i] < 0){
-			data1[i] = (data1[i] >> shift) | signval;
-		}else{
-			data1[i] = (shift >= 32 ? 0 : (data1[i] >> (UINT32)shift)); // XXX: LSBが取り残されるのでごまかし（環境依存？）
-		}
+	// Count is in bits 63:0, including when both registers alias.
+	shift = data2[1] ? 0xffffffffU : data2[0];
+
+	if (shift >= 32) shift = 31;
+	for (i = 0; i < 4; i++) {
+		signval = (data1[i] & 0x80000000U) ? 0xffffffffU : 0;
+		data1[i] = (UINT32)(((data1[i] ^ signval) >> shift) ^ signval);
 	}
 	TRACEOUT(("SSE2_PSRAD"));
 }
@@ -2224,9 +2206,9 @@ void SSE2_PSRLW(void)
 	int i;
 	
 	SSE_PART_GETDATA1DATA2_PD_UINT64((UINT64**)(&data1), (UINT64**)(&data2), (UINT64*)data2buf);
-	shift = data2[0];
-	if(data2[1] || data2[2] || data2[3]) shift = 0xffffffff; // XXX: とりあえずレジスタ内容が消えるくらい大きなシフト量にしておく
-	
+	// Count is in bits 63:0, including when both registers alias.
+	shift = data2[1] ? 0xffffffffU : data2[0];
+
 	for(i=0;i<8;i++){
 		data1[i] = (shift >= 16 ? 0 : (data1[i] >> (UINT16)shift)); // XXX: LSBが取り残されるのでごまかし（環境依存？）
 	}
@@ -2241,9 +2223,9 @@ void SSE2_PSRLD(void)
 	int i;
 	
 	SSE_PART_GETDATA1DATA2_PD_UINT64((UINT64**)(&data1), (UINT64**)(&data2), (UINT64*)data2buf);
-	shift = data2[0];
-	if(data2[1] || data2[2] || data2[3]) shift = 0xffffffff; // XXX: とりあえずレジスタ内容が消えるくらい大きなシフト量にしておく
-	
+	// Count is in bits 63:0, including when both registers alias.
+	shift = data2[1] ? 0xffffffffU : data2[0];
+
 	for(i=0;i<4;i++){
 		data1[i] = (shift >= 32 ? 0 : (data1[i] >> (UINT32)shift)); // XXX: LSBが取り残されるのでごまかし（環境依存？）
 	}
@@ -2258,9 +2240,9 @@ void SSE2_PSRLQ(void)
 	int i;
 	
 	SSE_PART_GETDATA1DATA2_PD_UINT64((UINT64**)(&data1), (UINT64**)(&data2), (UINT64*)data2buf);
-	shift = data2[0];
-	if(data2[1] || data2[2] || data2[3]) shift = 0xffffffff; // XXX: とりあえずレジスタ内容が消えるくらい大きなシフト量にしておく
-	
+	// Count is in bits 63:0, including when both registers alias.
+	shift = data2[1] ? 0xffffffffU : data2[0];
+
 	for(i=0;i<2;i++){
 		data1[i] = (shift >= 64 ? 0 : (data1[i] >> (UINT64)shift)); // XXX: LSBが取り残されるのでごまかし（環境依存？）
 	}
@@ -2307,19 +2289,10 @@ void SSE2_PSxxWimm(void)
 		}
 		break;
 	case 4: // PSRAW(imm8)
-		// 無理やり算術シフト（怪しい）
-		if(16 <= shift){
-			signval = 0xffff;
-		}else{
-			UINT32 rshift = 16 - shift;
-			signval = (0xffff >> rshift) << rshift;
-		}
-		for(i=0;i<8;i++){
-			if(((INT16*)dstreg)[i] < 0){
-				dstreg[i] = (dstreg[i] >> shift) | signval;
-			}else{
-				dstreg[i] = (shift >= 16 ? 0 : (dstreg[i] >> (UINT16)shift)); // XXX: LSBが取り残されるのでごまかし（環境依存？）
-			}
+		if (shift >= 16) shift = 15;
+		for (i = 0; i < 8; i++) {
+			signval = (dstreg[i] & 0x8000U) ? 0xffffU : 0;
+			dstreg[i] = (UINT16)(((dstreg[i] ^ signval) >> shift) ^ signval);
 		}
 		break;
 	case 6: // PSLLW(imm8)
@@ -2357,19 +2330,10 @@ void SSE2_PSxxDimm(void)
 		}
 		break;
 	case 4: // PSRAD(imm8)
-		// 無理やり算術シフト（怪しい）
-		if(32 <= shift){
-			signval = 0xffffffff;
-		}else{
-			UINT32 rshift = 32 - shift;
-			signval = (0xffffffff >> rshift) << rshift;
-		}
-		for(i=0;i<4;i++){
-			if(((INT32*)dstreg)[i] < 0){
-				dstreg[i] = (dstreg[i] >> shift) | signval;
-			}else{
-				dstreg[i] = (shift >= 32 ? 0 : (dstreg[i] >> (UINT16)shift)); // XXX: LSBが取り残されるのでごまかし（環境依存？）
-			}
+		if (shift >= 32) shift = 31;
+		for (i = 0; i < 4; i++) {
+			signval = (dstreg[i] & 0x80000000U) ? 0xffffffffU : 0;
+			dstreg[i] = (UINT32)(((dstreg[i] ^ signval) >> shift) ^ signval);
 		}
 		break;
 	case 6: // PSLLD(imm8)

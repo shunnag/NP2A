@@ -313,6 +313,7 @@ let patchedSources: Set<String> = [
     "i386c/ia32/instructions/fpu/softfloat3/s_normRoundPackToExtF80.c",
     "i386c/ia32/instructions/fpu/softfloat3/s_normSubnormalExtF80Sig.c",
     "i386c/ia32/instructions/misc_inst.c",
+    "i386c/ia32/instructions/mmx/mmx.c",
     "i386c/ia32/instructions/seg_reg.c",
     "i386c/ia32/instructions/sse/sse.c",
     "i386c/ia32/instructions/sse2/sse2.c",

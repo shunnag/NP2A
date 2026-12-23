@@ -271,10 +271,11 @@ def main():
                 require(not paths & X["CIRRUS"] and not any(p.startswith("Tests/CoreBench/Scanout/") for p in paths),
                         label + " included the cursor optimisation or comparison harness")
             if label == "sse":
-                require(paths == X["SSE"] | {"Patches/NP2kai/README.md"},
+                require(paths == X["SSE"] | {"Package.swift", "Patches/NP2kai/README.md"},
                         "SSE lane fixes must be independent of RS")
             elif label != "full":
-                require(not paths & X["SSE"] and b"sse-alias" not in patch,
+                require(not paths & X["SSE"] and b"sse-alias" not in patch and
+                        b"sse-shifts" not in patch and b'"SHIFTS"' not in patch,
                         label + " included the shared SSE fixes")
             if label == "pci":
                 require({"Patches/NP2kai/0121-pci-find.patch", "Patches/NP2kai/0123-pci-header.patch",
@@ -359,7 +360,9 @@ def main():
                          "Patches/NP2kai/0127-pci-function.patch", "Sources/NP2Core/patched/io/pcidev.c",
                          "Scripts/patch-upstream", "Sources/NP2Core/rs/engine.c",
                          "Tests/NP2KitTests/FramePublisherTests.swift"} <= combined.keys() and
-                    X["CIRRUS"] | X["SSE"] | {"Tests/RS/sse-alias.inc"} <= combined.keys() and
+                    X["CIRRUS"] | X["SSE"] | {"Tests/RS/sse-alias.inc", "Tests/RS/sse-shifts.inc"} <= combined.keys() and
+                    b'sse-shifts.inc' in combined["Tests/RS/modern.S"] and
+                    b'"SHIFTS"' in combined["Scripts/test-rs-cpu"] and
                     b'sse-alias.inc' in combined["Tests/RS/media.inc"] and
                     "Scripts/test-rs-voodoo2" not in combined,
                     f"Check the combined shared fixes and {label} export")

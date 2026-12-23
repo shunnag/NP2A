@@ -5,6 +5,7 @@
 | 提案する差分 | 確認する動作 | 個別試験 |
 | --- | --- | --- |
 | [SSEとSSE2](rev108b7-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタを読み書きするときの順序 | [test-sse-alias.py](test-sse-alias.py) |
+| [MMXとSSE2のシフト](rev108b7-packed-shift.patch) | PSRADの上位2要素、シフト量と境界値 | [test-sse-alias.py](test-sse-alias.py) |
 | [MOVSS](rev108b7-movss.patch) | 32ビットの転送で宛先上位を保持するレジスタ形と消去するメモリ読み込み | [test-sse-alias.py](test-sse-alias.py) |
 | [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
 | [NT共有ドライブ](rev108b7-hostdrvnt.patch) | 一覧の最後の1件とバッファ不足時の再試行 | [test-hostdrive.py](test-hostdrive.py) |
@@ -46,6 +47,16 @@ python3 Patches/NP21W/test-wheel.py "$src"
 試験は [NP2Aと共通のハーネス](../../Tests/CoreBench/sse-alias.c) に、元のオペランド読み込み関数と命令本体を組み込みます。宛先8本、入力8本とメモリ、SHUFPDの即値256通りを検査します。18,504件中、元の両コアでUNPCKLPSが8件、SHUFPDが512件失敗し、修正後は全件一致しました。NP21/Wは配布ソースから切り出した処理の試験です。NP2A側では [実際のゲスト命令](../../Tests/RS/sse-alias.inc) でも検査します。
 
 [MOVSSの旧形式](https://www.felixcloutier.com/x86/movss) では、レジスタからレジスタに転送したとき、宛先の上位96ビットは残ります。メモリからの読み込みでのみ消去します。元の `F3 0F 10` はどちらでも消去していたので、読み込み元によって処理を分けました。逆方向の `F3 0F 11` も含め整数のまま値を移します。別パッチで単独適用できます。両コアとも144件中64件の不一致が解消し、[実行中のページ境界での確認](../../Tests/RS/media-pages.inc) もNP2AのCore i設定で通りました。
+
+## パック整数のシフト
+
+[シフト用の差分](rev108b7-packed-shift.patch)は、MMXとSSE2の演算部分に適用します。並べ替えとMOVSSの修正は前提になりません。
+
+- `PSRAD xmm0,xmm1` で、xmm0を下位から `81234567 12345678 f0000000 76543210`、xmm1を4とします。[Intelの仕様](https://intel.github.io/SDM/instruction/PSRAW-PSRAD-PSRAQ.html)による結果は `f8123456 01234567 ff000000 07654321` です。従来はループの上限が2で、後ろの2個が元の値のまま残りました。
+- SSE2の可変シフトは[入力の下位64ビット](https://clang.llvm.org/doxygen/emmintrin_8h.html)でシフト量を指定します。従来は上位64ビットのどこかが1でも過大な値と判定していました。メモリの読み込みは128ビットのまま維持します。入力と出力が重なるときもシフト量は先に決定します。
+- 算術右シフトは16ビットなら15、32ビットなら31を上限にできます。負数は各ビットを反転して論理右シフトし、再度反転します。シフト量0から最大値までCでビット幅以上のシフトを行わず、負の符号付き整数の右シフトにも依存しません。
+
+[共通の試験](../../Tests/CoreBench/packed-shift.c)で修正前の上位2要素の不一致を16件、シフト量の不一致を96件確認しました。修正後は両コアとも180,992件が1ビットずつ求めた答えと一致しました。即値全256通り、レジスタ、メモリ、同一レジスタ、32ビットに収まらない量を含みます。NP21/W用はrev108β7の該当関数を切り出した検査です。[PC-9821の起動ディスク試験](../../Tests/RS/sse-shifts.inc)はNP2A-RSで実行できます。
 
 ## Windows 2000用NPMOUSEを確認する
 

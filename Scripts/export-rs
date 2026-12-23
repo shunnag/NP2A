@@ -39,6 +39,8 @@ INDEPENDENT = (("e512bade56527b398fc398c0cce32033b997e1b9", "0121"),
                ("882a2f4a4a3dc073c0a3355e94911b6aec803a55", "0127"))
 FRAMES = "f3a55d6e8e5f935c9fc7d6bcdcb280560ff9d1af"
 SSE = {"Patches/NP2kai/0129-ia32-sse-alias.patch", "Patches/NP2kai/0130-ia32-movss.patch",
+       "Patches/NP2kai/0131-ia32-packed-shift.patch", "Tests/CoreBench/packed-shift.c",
+       "Sources/NP2Core/patched/i386c/ia32/instructions/mmx/mmx.c",
        "Sources/NP2Core/patched/i386c/ia32/instructions/sse/sse.c",
        "Sources/NP2Core/patched/i386c/ia32/instructions/sse2/sse2.c",
        "Scripts/test-core-sse", "Tests/CoreBench/sse-alias.c"}
@@ -191,6 +193,7 @@ def export(parts, work):
         paths.difference_update(CIRRUS | SSE)
         if "sse" not in parts:
             paths.remove("Tests/RS/sse-alias.inc")
+            paths.remove("Tests/RS/sse-shifts.inc")
         if "settings" not in parts:
             # Avoid adding an unused GUI preference to the headless
             # library. The stable app exhaustively switches on these keys.
@@ -267,19 +270,30 @@ def export(parts, work):
 
     if "full" not in parts and "sse" in parts:
         take(SSE)
-    # The affected handlers already ship with the base. Keep their replacements
-    # and the guest regression together, even in combined PCI imports.
+    # The baseline already carries the SSE handlers. Its MMX handler,
+    # however, comes from upstream until the packed shifts are included.
     has_core = bool(parts & {"core", "settings"})
     if "full" not in parts and has_core != ("sse" in parts):
         entries = [r for r in read(catalog).splitlines(keepends=True)
-                   if r.startswith((b"| [0129](", b"| [0130]("))]
-        require(len(entries) == 2, "Check the common SSE patches")
+                   if r.startswith((b"| [0129](", b"| [0130](", b"| [0131]("))]
+        require(len(entries) == 3, "Check the common SSE patches")
+        manifest = git("show", ":Package.swift")
+        current = source_rows(manifest)
+        mmx = b'    "i386c/ia32/instructions/mmx/mmx.c",\n'
+        require((mmx in current) == has_core, "Unexpected MMX handler source")
+        desired = current ^ {mmx}
+        stage("Package.swift", replace(manifest, b"".join(sorted(current)), b"".join(sorted(desired))))
         rows = git("show", ":" + catalog).splitlines(keepends=True)
         if has_core:
             for entry in entries:
                 rows.remove(entry)
             test = "Tests/RS/media.inc"
             stage(test, replace(read(test), b'#include "sse-alias.inc"\n', b''))
+            test = "Tests/RS/modern.S"
+            data = replace(read(test), b'#elif defined(SHIFTS)\n#include "sse-shifts.inc"\n', b'')
+            stage(test, replace(data, b'defined(SHIFTS) || ', b''))
+            test = "Scripts/test-rs-cpu"
+            stage(test, replace(read(test), b'"SHIFTS", ', b'', 2))
         else:
             last = max(i for i, r in enumerate(rows) if r.startswith(b"| [0"))
             rows[last + 1:last + 1] = entries
@@ -356,7 +370,7 @@ def bundle(folder):
         "PCIの機器検索、ヘッダー、ファンクション選択とレジスタ書き込みの修正 pci.patch\n"
         "早送り後の静止画面の更新   frames.patch\n"
         "Cirrusカーソルの再描画     cirrus.patch\n"
-        "SSEの並べ替えとMOVSS      sse.patch\n"
+        "SSEの転送とMMX・SSE2のシフト   sse.patch\n"
         "CPUを選択できるパッケージ  core.patch\n"
         "CPUとMac版の設定画面      settings.patch\n"
         "実験版のツリー全体        full.patch\n\n"

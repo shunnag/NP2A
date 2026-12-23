@@ -64,7 +64,7 @@ start:
 #define TASK_TEST
     cmp eax, 1
     jb failed
-#elif defined(KERNELCS) || defined(KERNELPG) || defined(REPPAGES) || defined(X87PAGES)
+#elif defined(SHIFTS) || defined(KERNELCS) || defined(KERNELPG) || defined(REPPAGES) || defined(X87PAGES)
     cmp eax, 1
     jb failed
 #elif defined(TEXTBASE) || defined(MEDIA) || defined(MEDIAPAGES) || defined(XMMMOVES) || defined(ALIGNVECTOR)
@@ -127,6 +127,8 @@ start:
 #include "xmm-words.inc"
 #elif defined(XMMMOVES) || defined(XMMPAGES)
 #include "xmm-moves.inc"
+#elif defined(SHIFTS)
+#include "sse-shifts.inc"
 #elif defined(MEDIA)
 #include "media.inc"
 #elif defined(MEDIAPAGES)

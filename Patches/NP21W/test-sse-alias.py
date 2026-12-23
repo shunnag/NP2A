@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise NP21/W's register and memory forms of UNPCKLPS, SHUFPD and MOVSS.
+"""Exercise NP21/W's SSE transfers, shuffles and MMX/SSE2 packed shifts.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -25,16 +25,18 @@ def main():
     with tempfile.TemporaryDirectory(prefix="np21w-sse-") as folder:
         tmp = Path(folder).resolve()
         with zipfile.ZipFile(args.archive) as z:
-            for path in CORE["HANDLERS"]:
+            for path in CORE["HANDLERS"].keys() | CORE["SHIFTS"].keys():
                 target = tmp / path
                 target.parent.mkdir(parents=True)
                 target.write_bytes(z.read("np21w-src-rev108-scanlines-v2/" + path))
         before = CORE["handlers"](tmp, "before_")
-        for name in ("sse-alias", "movss"):
+        shifts = CORE["handlers"](tmp, "before_", CORE["SHIFTS"])
+        for name in ("sse-alias", "movss", "packed-shift"):
             patch = HERE / f"rev108b7-{name}.patch"
             subprocess.run(["git", "apply", "--whitespace=nowarn", patch], cwd=tmp, check=True)
         print("NP21/W rev108 beta 7", flush=True)
         CORE["check"](tmp, before, CORE["handlers"](tmp))
+        CORE["check"](tmp, shifts, CORE["handlers"](tmp, selected=CORE["SHIFTS"]), "packed-shift.c")
         if args.np2kai:
             print("NP2kai", flush=True)
             CORE["main"]()
