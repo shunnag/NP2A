@@ -33,6 +33,7 @@
 #include <nevent.h>
 #if defined(NP2A_RS)
 #include "rs_mp.h"
+#include "rs_real.h"
 #include "runtime.h"
 #endif
 #define probe probe_ia32
@@ -2118,19 +2119,37 @@ __attribute__((visibility("default"))) void probe_ia32_rates(void)
 	mem[0x60000] = 0x0f;
 	mem[0x60001] = 0x31;
 	exec_1step();
-	printf(" %llu", (unsigned long long)(CPU_MSR_TSC - (((UINT64)CPU_EDX << 32) | CPU_EAX)));
+	UINT64 first = ((UINT64)CPU_EDX << 32) | CPU_EAX;
 #if defined(NP2A_RS)
-	// Start of the same window after an I/O handler shortens the event.
-	// The prepaid TSC still includes the initial end of the slice.
-	CPU_EIP = 0;
-	CPU_BASECLOCK = 2048;
-	CPU_REMCLOCK = 2048 - 37;
-	rs_tsc_credit = NEVENT_MAXCLOCK;
-	exec_1step();
-	rs_tsc_credit = 0;
-	if ((((UINT64)CPU_EDX << 32) | CPU_EAX) != CPU_MSR_TSC - NEVENT_MAXCLOCK + 37) {
-		fprintf(stderr, "RDTSC counted the discarded end of a shortened event\n");
-		_Exit(1);
+	// This fixture hasn't dispatched a single guest slice. An APIC board
+	// starts at tick zero, independently of the PIC board's prepaid MSR.
+	if (rs_apic_active) {
+		if (rs_mp_count != rs_mp_requested || rs_mp_id || first) {
+			fprintf(stderr, "RDTSC: unexpected APIC topology or reset time\n");
+			_Exit(1);
+		}
+		printf(" %llu", (unsigned long long)first);
+	} else
+#endif
+		printf(" %llu", (unsigned long long)(CPU_MSR_TSC - first));
+#if defined(NP2A_RS)
+	// Only the RS CPU reads rs_tsc_credit. The upstream CPU personas
+	// keep their own timestamp instructions, including on an RS build.
+	if (rs_modern()) {
+		// I/O shortens the same window. Neither the original credit nor
+		// the new end of the slice is the timestamp of this instruction.
+		CPU_EIP = 0;
+		CPU_BASECLOCK = 2048;
+		CPU_REMCLOCK = 2048 - 37;
+		rs_tsc_credit = NEVENT_MAXCLOCK;
+		exec_1step();
+		rs_tsc_credit = 0;
+		UINT64 second = ((UINT64)CPU_EDX << 32) | CPU_EAX;
+		if (second != (rs_apic_active ? 0 : CPU_MSR_TSC - NEVENT_MAXCLOCK) + 37 ||
+		    second - first != 37) {
+			fprintf(stderr, "RDTSC counted the discarded end of a shortened event\n");
+			_Exit(1);
+		}
 	}
 #endif
 	probe_timeouts();
