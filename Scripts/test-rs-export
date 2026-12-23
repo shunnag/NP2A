@@ -66,6 +66,10 @@ def test_build(tree, label):
         if out:
             print("   ", out[-1][:200], flush=True)
 
+    if label == "frames":
+        verify("swift", "test", "-c", "release", "--jobs", "8", "--filter",
+               "FramePublisherTests|RendererTests|SessionTests|PacingTests")
+        return
     if label == "modules" or label in X["PARTS"]:
         # Test the minimal archive as well as the combination. Building
         # everything together can conceal a missing header or fixture.
@@ -207,6 +211,14 @@ def main():
                                 for p in paths), label + " changed app identity, release, signing or upstream proposals")
                 if label != "settings":
                     require(not any(p.startswith("App/") for p in paths), label + " changed UI")
+            if label == "frames":
+                require(paths == {"Sources/NP2Kit/Session/EmulationThread.swift",
+                                  "Sources/NP2Kit/Session/FrameStore.swift",
+                                  "Tests/NP2KitTests/FramePublisherTests.swift"}
+                        and b"RSStatus" not in patch and b"threadCPU" not in patch,
+                        "Frame delivery must be independent of RS")
+            elif label != "full":
+                require(b"FramePublisher" not in patch, label + " included the frame delivery fix")
             if label == "pci":
                 require({"Patches/NP2kai/0121-pci-find.patch", "Patches/NP2kai/0123-pci-header.patch",
                          "Scripts/patch-upstream", "Tests/CoreBench/Devices/cirrus.inc",
@@ -261,10 +273,11 @@ def main():
                 test_build(unpack(work, patch), label)
     for label in ("core", "settings"):
         with tempfile.TemporaryDirectory(prefix="np2a-pci-mixed-") as tmp:
-            combined = files_in(X["export"]({label, "pci"}, Path(tmp).resolve()))
+            combined = files_in(X["export"]({label, "pci", "frames"}, Path(tmp).resolve()))
             require({"Patches/NP2kai/0121-pci-find.patch", "Patches/NP2kai/0123-pci-header.patch",
-                     "Scripts/patch-upstream", "Sources/NP2Core/rs/engine.c"} <= combined.keys() and
-                    "Scripts/test-rs-voodoo2" not in combined, f"Check the combined PCI and {label} export")
+                         "Scripts/patch-upstream", "Sources/NP2Core/rs/engine.c",
+                         "Tests/NP2KitTests/FramePublisherTests.swift"} <= combined.keys() and
+                    "Scripts/test-rs-voodoo2" not in combined, f"Check the combined PCI, frames and {label} export")
     if args.combinations:
         check_combinations(units)
 

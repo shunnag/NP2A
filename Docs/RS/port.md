@@ -12,6 +12,7 @@
 | --- | --- | --- |
 | 研究部分を試す | `modules.patch` | 単体試験付きの研究モジュール。通常のアプリの動作・ビルドは変わりません。 |
 | 本流でPCIの修正だけ試す | `pci.patch` | 同型機器の検索とType 00hヘッダー、検証用のビルド手順と回帰試験。RSや実験用のカードには依存しません。 |
+| 早送りの最後の画面を確実に表示する | `frames.patch` | PC-9801・PC-9821共通の描画処理と回帰試験。RS、PCIの変更は含みません。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
 | 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
 | 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
@@ -42,9 +43,13 @@ PCIだけを移す場合は次の2つをRSのクローンで実行します。[0
 ```sh
 Scripts/test-rs-export --build pci
 Scripts/export-rs --component pci --output /tmp/np2a-pci.patch
+Scripts/test-rs-export --build frames
+Scripts/export-rs --component frames --output /tmp/np2a-frames.patch
 ```
 
-`core` と `settings` はPCIの変更を省きます。一緒に使う場合は `--component pci --component settings` のようにまとめます。NP21/Wのソースに適用する場合は、[専用の差分と試験](../../Patches/NP21W/README.md)を使ってください。
+`core` と `settings` は `pci` と `frames` を省きます。一緒に使う場合は `--component pci --component frames --component settings` のようにまとめます。NP21/Wのソースに適用する場合は、[専用の差分と試験](../../Patches/NP21W/README.md)を使ってください。
+
+`frames` の対象は、早送りで画面の取り込みを8ミリ秒ごとに間引く間、最後の更新を取りこぼす場合です。コアの画面を読むと変更フラグが消えます。間引いたときは未反映という情報だけを残し、次の転送時、通常速度への復帰時、一時停止・指定フレームへの到達時に最新の画面を取得します。画面サイズの変更はすぐに反映し、更新がない限り再転送しません。試験では連続する更新の直後に静止する場合と、8ミリ秒が経過する前に早送りを終える場合を扱います。
 
 RSのクローンで、デコーダと割り込み制御を一緒に取り出す例です。Git履歴を浅く取得した場合は先に基点までの履歴を取得してください。検証用の作業ツリーだけを変更します。
 
