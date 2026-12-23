@@ -55,6 +55,12 @@ def attach_boards(project, edit, *, textures=False):
     # Instrument only the throw-away core. Never provide a second decoder.
     option = "#define V2_TEXTURE_SCENE 1\n" if textures else ""
     observe_bus(edit, option + (LAB / "bus.inc").read_text())
+    shutil.copy2(LAB / "upload-live.inc", core / "rs")
+    edit("rs/voodoo2.c", lambda s: "static unsigned v2_scalar_writes, v2_uploaded;\n" +
+         replace(s, "    return v2_upload(v2_chip, rs_v2_count, address, source, bytes);", """
+    if (v2_scalar_writes || !v2_upload(v2_chip, rs_v2_count, address, source, bytes)) return false;
+    v2_uploaded += bytes;
+    return true;"""))
     leaf = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
     edit("rs/extended.c", lambda s: replace(s, leaf, leaf + """
     if (leaf == 0x52535632u && CPU_EBX == 0x3257464du &&
@@ -68,11 +74,11 @@ def attach_boards(project, edit, *, textures=False):
         }
     }"""))
     shutil.copy2(ROOT / "Tests/RS/Win32/dialog.h", project / "Bench")
-    for name in ("raster.h", "texture.h", "fifo.h", "setup.h", "video.h"):
+    for name in ("raster.h", "texture.h", "fifo.h", "setup.h", "video.h", "upload.h"):
         shutil.copy2(core / "rs/voodoo2" / name, project / "Bench")
     (core / "rs/raster.h").write_text('#include "voodoo2/raster.h"\n')
     for name in ("v2.inc", "lifecycle.inc", "check.c", "scene.h", "setup-test.inc",
-                 "texture-test.inc", "texture-scene.h", "video-test.inc",
+                 "texture-test.inc", "texture-scene.h", "video-test.inc", "upload-test.inc",
                  "orbit.h", "orbit-test.inc", "list.h", "motion.h", "transport.h", "monitor.h"):
         shutil.copy2(LAB / name, project / "Bench")
         if name.endswith(".h"):

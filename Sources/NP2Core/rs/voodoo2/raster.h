@@ -537,6 +537,8 @@ static unsigned v2_target_count(const V2Card *cards, unsigned count, uint32_t ad
     return mask;
 }
 
+#include "upload.h"
+
 static inline unsigned v2_target(const V2Card *cards, uint32_t address, bool write)
 {
     return v2_target_count(cards, 2, address, write);

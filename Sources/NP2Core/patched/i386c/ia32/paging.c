@@ -277,6 +277,7 @@ typedef struct {
 #if defined(NP2A_RS)
 #include <rs_mp.h>
 #include <rs_display.h>
+#include <rs_voodoo2.h>
 static tlb_t rs_tlb[RS_CPUS][NTLB];
 #define tlb rs_tlb[rs_mp_id]
 #else
@@ -622,11 +623,17 @@ int MEMCALL cpu_rs_display_movsd(UINT32 dst, UINT32 src, UINT bytes)
 	if (bytes < 16 || bytes > CPU_PAGE_SIZE || ((src | dst | bytes) & 3) ||
 	    TLB_PAGE_OFFSET(dst) > CPU_PAGE_SIZE - bytes ||
 	    TLB_PAGE_OFFSET(src) > CPU_PAGE_SIZE - bytes ||
-	    !rs_nd2.pixels || !rs_nd2.movsd || !CPU_STAT_PAGING ||
+	    !CPU_STAT_PAGING ||
 	    CPU_ADRSMASK != 0xffffffffu || !cpu_rs_data_tlb()) return 0;
 	w = tlb_lookup_data_write_fast(dst, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
 	r = tlb_lookup_data_read_fast(src, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
 	if (!w || !r) return 0;
+	if (rs_v2_mmio(w->paddr)) {
+		if (w->host_page || !(r->fast_flags & TLBF_DIRECT_READ) || !r->host_page) return 0;
+		return rs_v2_movsd(w->paddr + TLB_PAGE_OFFSET(dst),
+		                   r->host_page + TLB_PAGE_OFFSET(src), bytes);
+	}
+	if (!rs_nd2.pixels || !rs_nd2.movsd) return 0;
 	if (r->fast_flags & TLBF_DIRECT_READ) {
 		if (!r->host_page || (w->fast_flags & TLBF_DIRECT_WRITE)) return 0;
 		source = r->host_page;

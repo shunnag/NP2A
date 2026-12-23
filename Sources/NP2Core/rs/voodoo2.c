@@ -213,6 +213,12 @@ void rs_v2_write(uint32_t address, unsigned bytes, uint32_t value)
         v2_write_word((address & ~3u) + 4, value >> (32 - shift), mask >> (32 - shift));
 }
 
+bool rs_v2_movsd(uint32_t address, const void *source, unsigned bytes)
+{
+    if (v2_submitted) v2_finish();
+    return v2_upload(v2_chip, rs_v2_count, address, source, bytes);
+}
+
 void rs_v2_retrace(void)
 {
     v2_finish();

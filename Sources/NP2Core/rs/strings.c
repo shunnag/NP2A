@@ -3,6 +3,7 @@
 // crossing a page. The PC-98 bus owns write mapping, waits and dirty bits.
 #include "machine.h"
 #include "rs_display.h"
+#include "rs_voodoo2.h"
 #include "scan.h"
 
 extern uint32_t MEMCALL mem_rep_write(uint32_t, uint32_t, uint32_t, unsigned, uint32_t, BOOL);
@@ -141,7 +142,7 @@ void rs_string(unsigned opcode, bool step)
             // and destination, and all model-specific memory waits.
             done = mem_rep_write(ES_BASE + di, CPU_STAT_SREGBASE(seg) + si,
                                  n, w, CPU_EAX, move);
-            if (!done && rs_nd2.movsd && move && w == 4 && !reverse)
+            if (!done && move && w == 4 && !reverse && (rs_nd2.movsd || rs_v2_count))
                 done = display_movsd(ES_BASE + di, CPU_STAT_SREGBASE(seg) + si, n);
         }
         if (write && repeat && !trace) {

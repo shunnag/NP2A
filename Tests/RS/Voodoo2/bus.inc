@@ -413,6 +413,8 @@ V2_API void v2_check_queued(int latch)
     }
 }
 
+#include "upload-live.inc"
+
 V2_API void v2_probe(void)
 {
     v2_cpu();
@@ -444,6 +446,9 @@ V2_API void v2_probe(void)
         V2_REQUIRE(v2_set(i, 0x40, 0xfffff) == 0x4fff);
         V2_REQUIRE(v2_set(i, 0x40, 0) == 0x4000);
     }
+#if defined(__aarch64__)
+    v2_upload_live();
+#endif
     puts("RS PCI BIOS and CPU I/O: 00:0c.0, 00:0d.0, terminator, independent 16 MiB BARs OK");
 }
 
