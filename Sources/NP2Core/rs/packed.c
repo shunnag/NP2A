@@ -166,3 +166,79 @@ void rs_packed_apply(const RSOp *o, RSVector *dst, const RSVector *src)
         memcpy(dst->lane + i, &result, size);
     }
 }
+
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+#include <arm_neon.h>
+
+// Decode a shuffle immediate to byte indices. The low pair in SHUFPS
+// reads the old destination and the high pair reads the second source.
+// These are integer instructions. Even signalling NaNs are plain bits.
+static uint8x16_t shuffle32(const RSOp *o, uint8x16_t a, uint8x16_t b)
+{
+    uint32x4_t which = vshlq_u32(vdupq_n_u32(o->imm), (int32x4_t){0, -2, -4, -6});
+    which = vmulq_n_u32(vandq_u32(which, vdupq_n_u32(3)), 0x04040404);
+    uint8x16_t offset = vreinterpretq_u8_u32(which);
+    uint8x16_t lane = vreinterpretq_u8_u32(vdupq_n_u32(0x03020100));
+    uint8x16_t index = vorrq_u8(offset, lane);
+    if (o->cc == RSV_SHUFD) return vqtbl1q_u8(b, index);
+    uint8x16_t high = vcombine_u8(vdup_n_u8(0), vdup_n_u8(16));
+    return vqtbl2q_u8((uint8x16x2_t){{a, b}}, vorrq_u8(index, high));
+}
+
+// Do not use saturating instructions here. They may alter the host's QC
+// flag. Uncommon operations retain the portable implementation below.
+static bool packed128(const RSOp *o, uint8_t *dst, const uint8_t *src)
+{
+    uint8x16_t a = vld1q_u8(dst), b = vld1q_u8(src), r;
+    switch (o->cc) {
+    case RSV_SHUFD: case RSV_SHUFPS: r = shuffle32(o, a, b); break;
+    case RSV_AND:  r = vandq_u8(a, b); break;
+    case RSV_ANDN: r = vbicq_u8(b, a); break;
+    case RSV_OR:   r = vorrq_u8(a, b); break;
+    case RSV_XOR:  r = veorq_u8(a, b); break;
+    case RSV_ZIPL: case RSV_ZIPH: {
+        bool high = o->cc == RSV_ZIPH;
+        switch (o->extra) {
+        case 0: r = high ? vzip2q_u8(a, b) : vzip1q_u8(a, b); break;
+        case 1: {
+            uint16x8_t x = vreinterpretq_u16_u8(a), y = vreinterpretq_u16_u8(b);
+            r = vreinterpretq_u8_u16(high ? vzip2q_u16(x, y) : vzip1q_u16(x, y));
+            break;
+        }
+        case 2: {
+            uint32x4_t x = vreinterpretq_u32_u8(a), y = vreinterpretq_u32_u8(b);
+            r = vreinterpretq_u8_u32(high ? vzip2q_u32(x, y) : vzip1q_u32(x, y));
+            break;
+        }
+        default: r = high ? vcombine_u8(vget_high_u8(a), vget_high_u8(b))
+                          : vcombine_u8(vget_low_u8(a), vget_low_u8(b));
+        }
+        break;
+    }
+    default: return false;
+    }
+    vst1q_u8(dst, r);
+    return true;
+}
+#endif
+
+// A decoded instruction with both operands resolved to registers or
+// ordinary memory. Never issue a 16-byte access to a short MMX operand.
+void rs_packed_step(const RSOp *o, uint8_t *dst, const uint8_t *src)
+{
+    RSVector x, y;
+    if (o->width == 16) {
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+        if (packed128(o, dst, src)) return;
+#endif
+        memcpy(&x, dst, 16);
+        memcpy(&y, src, 16);
+        rs_packed_apply(o, &x, &y);
+        memcpy(dst, &x, 16);
+    } else {
+        memcpy(&x, dst, 8);
+        memcpy(&y, src, 8);
+        rs_packed_apply(o, &x, &y);
+        memcpy(dst, &x, 8);
+    }
+}

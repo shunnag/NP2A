@@ -52,14 +52,10 @@ static inline void rs_simd_step(const RSOp *o, uint8_t *operand)
     uint8_t *dst = o->dst == RS_MEM ? operand : rs_simd_register(o->dst, w);
     const uint8_t *src = o->src == RS_MEM ? operand : rs_simd_register(o->src, w);
     if (o->cc == RSV_MOVE) {
-        if (dst != src) memcpy(dst, src, w);
-    } else {
-        RSVector x, y;
-        memcpy(x.lane, dst, w);
-        memcpy(y.lane, src, w);
-        rs_packed_apply(o, &x, &y);
-        memcpy(dst, x.lane, w);
-    }
+        if (dst == src) return;
+        if (w == 16) memcpy(dst, src, 16);
+        else memcpy(dst, src, 8);
+    } else rs_packed_step(o, dst, src);
 }
 
 static inline void rs_simd_load(RSVector *bank, unsigned w)

@@ -197,6 +197,27 @@ static void packed_prefix(void)
 #endif
 
 #include "media-vectors.inc"
+static void check_step(const RSOp *op, const RSVector *x, const RSVector *y, const RSVector *expected)
+{
+    // Unaligned input and output with sentinels, including the upper
+    // half of a short MMX register. Also exercise an aliased register.
+    uint8_t a[18] = {0xa5}, b[18] = {0x5a};
+    a[17] = 0xa5;
+    memcpy(a + 1, x, 16);
+    memcpy(b + 1, y, 16);
+#if defined(__aarch64__)
+    uint64_t before, after;
+    __asm__ volatile("mrs %0, fpsr" : "=r"(before));
+#endif
+    rs_packed_step(op, a + 1, x == y ? a + 1 : b + 1);
+#if defined(__aarch64__)
+    __asm__ volatile("mrs %0, fpsr" : "=r"(after));
+    assert(before == after);
+#endif
+    assert(a[0] == 0xa5 && a[17] == 0xa5);
+    assert(!memcmp(a + 1, expected, 16) && !memcmp(b + 1, y, 16));
+}
+
 #include "shuffle-vectors.inc"
 
 static unsigned half_vectors(unsigned samples)
@@ -297,6 +318,7 @@ int main(int argc, char **argv)
             }
             RSVector expected = x;
             rs_packed_apply(&decoded, &expected, same ? &expected : &y);
+            check_step(&decoded, &x, same ? &x : &y, &expected);
 #if defined(__aarch64__)
             RSFrame f = {.budget = 9};
             f.vectors[0] = x;

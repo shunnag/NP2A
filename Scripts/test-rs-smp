@@ -170,14 +170,14 @@ def idle(ram, stats, n):
         require(not (stats["slices"] or stats.get("idle_ap")), "one CPU dispatched an AP")
 
 
-def idle_stamp(exe, temp, modes, frames, multiplier, *, packed=False):
+def idle_stamp(exe, temp, modes, frames, multiplier, *, vector=None):
     # Exactly the same TSC-derived stream of writes and both CPU clocks
     # with the BSP waiting or working. Cross a local interrupt in the loop.
     disk = temp / "idle-stamp.hdm"
     for worker in (0, 1):
         flags = [f"-DMP_IDLE_PAIR={worker}", "-DIDLE_STAMP=130049"]
-        if packed:
-            flags.append("-DIDLE_XMM")
+        if vector:
+            flags.append(f"-DIDLE_{vector}")
         disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
         reference = None
         for mode in modes:
@@ -195,10 +195,13 @@ def idle_stamp(exe, temp, modes, frames, multiplier, *, packed=False):
                 active = (worker and mode == "auto" and scheduler is None and
                           os.environ.get("NP2A_RS_IDLE") != "0" and os.environ.get("NP2A_RS_SMP") != "serial")
                 require(bool(retained) == bool(active), "unexpected AP retention count")
-                if packed:
+                if vector == "XMM":
                     require(struct.unpack_from("<4f", ram, 0x2f010) == (60000.,) * 4,
                             "SSE arithmetic did not retire all lanes")
-                case = "idle-xmm" if packed else "idle-stamp"
+                if vector == "PACKED":
+                    require(struct.unpack_from("<4I", ram, 0x2f010) == (60000, 120000, 180000, 240000),
+                            "mixed packed shuffle or conversion did not retire all lanes")
+                case = f"idle-{vector.lower()}" if vector else "idle-stamp"
                 print(f"{case} {mode:8} worker={worker} retained={retained} OK", flush=True)
 
 
@@ -489,7 +492,8 @@ def suite(temp, exe, args):
         return
     if 2 in counts:
         idle_stamp(exe, temp, modes, frames, args.multiplier)
-        idle_stamp(exe, temp, modes, frames, args.multiplier, packed=True)
+        for variant in ("XMM", "PACKED"):
+            idle_stamp(exe, temp, modes, frames, args.multiplier, vector=variant)
         for integer in (False, True):
             idle_pair(exe, temp, modes, frames, args.multiplier, integer=integer)
     for case, flags, validate in (("smp", [], smp), ("paging", ["-DMP_PAGES"], pages),

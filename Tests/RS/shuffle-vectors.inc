@@ -78,6 +78,7 @@ static unsigned shuffle_vectors(unsigned samples)
             if (shape == 1) b = a;
             RSVector expected = a;
             rs_packed_apply(&v, &expected, shape == 1 ? &expected : &b);
+            check_step(&v, &a, shape == 1 ? &a : &b, &expected);
 #if defined(__aarch64__)
             RSFrame f = {.budget = 9};
             f.vectors[2] = a;

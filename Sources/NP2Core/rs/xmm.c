@@ -243,6 +243,15 @@ static bool decoded_dword(const RSOp *op, uint8_t **stored)
     return true;
 }
 
+// XMM stores are either 4, 8 or 16 bytes. Keep the sizes explicit so
+// the short forms neither issue a wide transfer nor call memmove.
+static inline void move_xmm(void *to, const void *from, unsigned n)
+{
+    if (n == 16) memcpy(to, from, 16);
+    else if (n == 8) memcpy(to, from, 8);
+    else memcpy(to, from, 4);
+}
+
 // Already decoded legacy XMM instructions inside a mixed block. Only
 // touch hot ordinary RAM. An unresolved address or unmasked arithmetic
 // exception must go back through the instruction's full restart path.
@@ -294,14 +303,14 @@ bool rs_xmm_decoded(const RSOp *op, uint8_t **stored)
         return true;
     }
     if (op->dst == RS_MEM) {
-        memcpy(p, &SSE_XMMREG(op->src), size);
+        move_xmm(p, &SSE_XMMREG(op->src), size);
         return true;
     }
     RSFloat y = {0}, x;
-    if (p) memcpy(&y, p, size);
+    if (p) move_xmm(&y, p, size);
     else memcpy(&y, &SSE_XMMREG(op->src), 16);
     if (move) {
-        memcpy(&SSE_XMMREG(op->dst), &y, p ? 16 : size);
+        move_xmm(&SSE_XMMREG(op->dst), &y, p ? 16 : size);
     } else {
         memcpy(&x, &SSE_XMMREG(op->dst), 16);
         if (cc == RSV_COMPARE)

@@ -206,5 +206,6 @@ static inline bool rs_saturating(unsigned cc)
 }
 
 typedef struct { uint8_t lane[16]; } RSVector;
+void rs_packed_step(const RSOp *, uint8_t *dst, const uint8_t *src);
 void rs_packed_apply(const RSOp *, RSVector *dst, const RSVector *src);
 #endif
