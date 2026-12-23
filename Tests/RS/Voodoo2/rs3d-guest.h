@@ -1,13 +1,14 @@
 /* Compare one set of transformed vertices through RS3D and Direct3D 7.
  * Test only, on a temporary guest. Copyright (c) 2026 shunnag. MIT. */
 #include "client.h"
-#include <newdev.h>
+#ifndef V2_RS3D_REOPEN
+#include "rs3d-install.h"
+#endif
 int _fltused = 0;
 
 static void rs3d_test(unsigned boards)
 {
     RS3D d = {0};
-    BOOL restart = FALSE;
     static RS3DScene s;
     STARTUPINFOA si = {0};
     PROCESS_INFORMATION proc;
@@ -15,10 +16,12 @@ static void rs3d_test(unsigned boards)
 #define EXPECT_RS(x) do { if (!(x)) { DWORD e = GetLastError(); report(79,__LINE__); \
     report(1, e ? e : ~0u); rs3d_close(&d); ExitProcess(1); } } while (0)
     EXPECT_RS(boards == 1 || boards == 2);
-    report(70, boards);
-    EXPECT_RS(UpdateDriverForPlugAndPlayDevicesA(NULL, RS3D_HARDWARE_ID, "A:\\RS3D.INF", 0, &restart));
-    report(71, restart);
-    EXPECT_RS(!restart && enumerate(1) == boards);
+#ifdef V2_RS3D_REOPEN
+    /* No installer and no INF on this verification disk. */
+    report(77, boards);
+#else
+    install_rs3d(boards);
+#endif
     for (unsigned i = 0; i < boards; ++i) EXPECT_RS(statuses[i] & DN_STARTED);
     EXPECT_RS(rs3d_open(&d) && d.count == boards);
     RS3DMode invalid = {1280, 960};

@@ -24,6 +24,23 @@ out/NP2A-RS.app/Contents/MacOS/NP2A-RS \
 
 `--voodoo2 1` で1枚、`0` で取り外します。1枚以上の指定には `--pci` が必要です。PCI対応のWindowsに戻す場合は `--pci` を残します。
 
+### 設定済みの複製を自動で作る
+
+PCIなしでセットアップしたWindows 2000 Professional 日本語版 SP4＋KB891861 v2のHDIから、PCIとRS3Dを導入した別のHDIを作れます。検証した環境は2 CPU、Xe10、800×600・16ビット、86音源、管理者の自動ログオンです。Windowsを終了し、他のVoodoo2ドライバを入れていないディスクを指定します。保存先は自分だけが使うフォルダの未使用のファイル名にします。
+
+```sh
+src="/path/to/Windows 2000.hdi"
+dst="/path/to/Windows 2000 RS3D.hdi"
+llvm="/path/to/llvm-mingw"
+Scripts/test-rs-voodoo2 --hdi "$src" --llvm-mingw "$llvm" \
+  --prepare-pci --cards 2 --rs3d --save-rs3d-hdi "$dst"
+out/NP2A-RS.app/Contents/MacOS/NP2A-RS --windows-2000 "$dst" --pci --voodoo2 2
+```
+
+既にPCIで起動できる場合は `--prepare-pci` を外します。1枚なら両方の枚数を `1` にします。処理中に複製内のRS3Dの署名確認に自動で応答します。再起動したディスクをさらに複製し、インストーラーのない状態で指定したカードの起動とデモを検査します。元のHDIのハッシュが変わらず、検査が成功した場合だけ、検査前の再起動済みHDIを保存します。`--save-rs3d-hdi` を省くと一時領域で検査して終了します。
+
+この方法を使った場合は、下記のHDMを作ってデモを開くだけで試せます。保存されるHDIに3dfxのドライバや試験用ディスプレイドライバは追加されません。
+
 ## 自作ドライバを入れる
 
 [RS3D](../../Guest/Windows2000/Voodoo2/)はNP2A-RS専用の試作WDMドライバです。3dfxのバイナリ、ROM、SDKは不要です。[LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) のmacOS版を展開したら、リポジトリ直下で次を実行します。出力先には新しいファイル名を使います。

@@ -91,6 +91,10 @@ static unsigned enumerate(unsigned stage)
 #ifdef V2_DIRECTX
 #include "directx.h"
 #endif
+#ifdef V2_RS3D_SETUP
+#include "rs3d-install.h"
+#include "restart.h"
+#endif
 #ifdef V2_RS3D
 #include "rs3d-guest.h"
 #endif
@@ -115,6 +119,12 @@ void start(void)
 #ifdef V2_DIRECTX
     rs_directx();
 #endif
+#ifdef V2_RS3D_SETUP
+    install_rs3d(boards);
+#endif
     report(8, boards);
+#ifdef V2_RS3D_SETUP
+    restart_guest();
+#endif
     ExitProcess(0);
 }

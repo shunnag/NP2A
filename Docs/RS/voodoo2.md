@@ -88,7 +88,9 @@ Scripts/test-rs-voodoo2 --hdi "$hdi" --llvm-mingw "$llvm" --cards 2 --rs3d --ver
   --rs3d-png /tmp/rs3d.png --rsdx7-png /tmp/rsdx7.png
 ```
 
-`--directx` はWindows自身の [DirectDrawとDirect3D 7の試験](../../Tests/RS/Voodoo2/directx.h)です。`--rs3d` は破棄するコピーに自作ドライバを入れ、[無効な座標・バッファ長・深度・偶奇行](../../Tests/RS/Voodoo2/rs3d-guest.h)を検査します。署名確認は、このドライバ名・日本語のウィンドウタイトル・ボタンが一致した場合に限り、カードの枚数まで応答します。RSDEMOの420枚とRSDX7の240枚の重複を検査し、デスクトップに戻してDirectXの試験を実行します。画像出力先には未使用の名前を指定します。これらの試験では3dfxのファイルを使用しません。
+`--directx` はWindows自身の [DirectDrawとDirect3D 7の試験](../../Tests/RS/Voodoo2/directx.h)です。`--rs3d` は通常、終了後に破棄するコピーに自作ドライバを入れ、[無効な座標・バッファ長・深度・偶奇行](../../Tests/RS/Voodoo2/rs3d-guest.h)を検査します。署名確認は、このドライバ名・日本語のウィンドウタイトル・ボタンが一致した場合に限り、カードの枚数まで応答します。RSDEMOの420枚とRSDX7の240枚の重複を検査し、デスクトップに戻してDirectXの試験を実行します。画像出力先には未使用の名前を指定します。これらの試験では3dfxのファイルを使用しません。
+
+[再起動した複製を残す場合](rs3d.md#設定済みの複製を自動で作る)に限り `--save-rs3d-hdi` で出力先を指定します。導入用と再起動後の検査用のフロッピーを分け、後者にはINF・SYSを入れません。`python3 Tests/RS/Voodoo2/test-copy.py` で、既存ファイル、原本の変更、起動の失敗、保存前の変更などがある場合の中止も検査します。
 
 ## Metalの処理範囲
 

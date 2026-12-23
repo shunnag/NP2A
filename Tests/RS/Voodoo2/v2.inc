@@ -111,7 +111,7 @@ static void observe_rs3d(void)
 static void rs3d_report(unsigned key, unsigned value)
 {
     switch (key) {
-    case 70: CHECK(!installing && ids == rs3d && value == rs3d); installing = 1; break;
+    case 70: CHECK(!reopening && !installing && ids == rs3d && value == rs3d); installing = 1; break;
     case 71: CHECK(installing && !value); installing = 0; break;
     case 72: case 73:
         CHECK(key == 72 + demo_rows && value == 0xf800001f);
@@ -133,6 +133,10 @@ static void rs3d_report(unsigned key, unsigned value)
     case 76:
         CHECK(demo_running && value);
         end_interval(demo_done ? "Direct3D 7 transform + light / RS3D" : "RS3D demo", value);
+        break;
+    case 77:
+        CHECK(reopening && !reopened && !stage && ids == rs3d && value == rs3d);
+        reopened = 1;
         break;
     case 79: printf("RSPCI failed at rs3d-guest.h:%u\n", value); break;
     default: CHECK(0);

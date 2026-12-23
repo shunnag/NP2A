@@ -10,6 +10,7 @@ static unsigned frames, errors, total, boards, ids, slots, done, bridge, cpus;
 static int preparing;
 static unsigned stage;
 #ifdef RS_V2_LAB
+static unsigned installing_copy, reopening, reopened;
 static unsigned drawing, matching, matched, glide, packet_header, directx, rs3d;
 #endif
 #define CHECK(x) do { if (!(x)) { \
@@ -151,7 +152,16 @@ static void probe_windows(const char *fd, unsigned count)
         CHECK(done == 1);
     }
     CHECK(!errors);
-    if (preparing) {
+    int restarting = preparing;
+#ifdef RS_V2_LAB
+    if (installing_copy) {
+        CHECK(rs3d && done == 1 && prompts == count && stage == 1 && !installing);
+        CHECK(cpus == 2 && bridge == 3 && total >= count + 3);
+        CHECK(boards == count && ids == count && slots == (1u << count) - 1);
+        restarting = 1;
+    }
+#endif
+    if (restarting) {
         CHECK(api->fdd_eject(0) == NP2A_OK);
         for (unsigned i = 0; i < 9000; ++i) {
             run(1);
@@ -177,7 +187,8 @@ static void probe_windows(const char *fd, unsigned count)
     if (rs3d) {
         np2a_rgb565 planes;
         np2a_framebuffer f;
-        CHECK(prompts == count && stage == 1 && demo_done == 2 && !demo_running);
+        CHECK(reopening ? (reopened && !prompts && !stage) : (prompts == count && stage == 1));
+        CHECK(done == 1 && demo_done == 2 && !demo_running);
         CHECK(!api->get_rgb565(&planes));
         CHECK(api->get_framebuffer(&f) == NP2A_OK && f.width == 800 && f.height == 600);
         v2_verify_batches(420 + 240);
@@ -207,7 +218,10 @@ int main(int argc, char **argv)
     if (argc == 5 && !strcmp(argv[2], "glide3")) glide = 3;
     drawing = argc == 5 && (!strcmp(argv[2], "draw") || glide);
     matching = argc == 5 && (!strcmp(argv[2], "match1") || !strcmp(argv[2], "match2"));
-    if (argc == 5 && (!strcmp(argv[2], "rs1") || !strcmp(argv[2], "rs2"))) rs3d = (unsigned)atoi(argv[2]+2);
+    installing_copy = argc == 5 && (!strcmp(argv[2], "ri1") || !strcmp(argv[2], "ri2"));
+    reopening = argc == 5 && (!strcmp(argv[2], "rv1") || !strcmp(argv[2], "rv2"));
+    if (installing_copy || reopening || (argc == 5 && (!strcmp(argv[2], "rs1") || !strcmp(argv[2], "rs2"))))
+        rs3d = (unsigned)atoi(argv[2]+2);
     directx = argc == 5 && (rs3d || !strcmp(argv[2], "dx0") || !strcmp(argv[2], "dx1") || !strcmp(argv[2], "dx2"));
     const unsigned count = preparing ? 0 : drawing ? 2 : (unsigned)atoi(argv[2] + (matching ? 5 : directx ? 2 : 0));
 #else

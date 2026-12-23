@@ -7,6 +7,7 @@ the 800x600 desktop, a direct 1024x768 SLI output and the restored desktop.
 --glide-source additionally compiles a Glide 2 or 3 triangle producer for
 that trial only. --rs3d installs the original RS3D driver, verifies depth
 and readback, runs the demo and tests DirectX 7 after the display is restored.
+--save-rs3d-hdi keeps only a separately verified, clean RS3D copy.
 No 3dfx display driver is installed or required.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
@@ -112,6 +113,63 @@ def build_driver(tmp, llvm, flags, objects, *, archive=None, words=False, versio
             "RSV2.INF": (LAB / "RSV2.INF").read_text().replace("\n", "\r\n").encode("ascii")}
 
 
+def dx_files(tmp, llvm, flags, objects, *, rs3d=False, phase="demo"):
+    """Two different floppies for a persistent clone. The second has no installer."""
+    if phase != "install":
+        flags += ["-DV2_DIRECTX", "-I", LAB]
+        lib = llvm / "i686-w64-mingw32/lib"
+        objects.extend([lib / "libddraw.a", lib / "libdxguid.a"])
+    if not rs3d:
+        return {}
+    driver = runpy.run_path(str(ROOT / "Scripts/build-rs-voodoo2"))
+    flags += ["-I", driver["SOURCE"]]
+    if phase == "install":
+        flags += ["-DV2_RS3D_SETUP", "-I", LAB]
+        return {name: data for name, data in driver["build"](tmp, llvm).items()
+                if name in ("RS3D.SYS", "RS3D.INF")}
+    flags.append("-DV2_RS3D")
+    if phase == "reopen":
+        flags.append("-DV2_RS3D_REOPEN")
+        return {name: data for name, data in driver["build"](tmp, llvm).items()
+                if name in ("RSDEMO.EXE", "RSDX7.EXE")}
+    return driver["build"](tmp, llvm)
+
+
+def prepare_rs3d(binary, tmp, llvm, source, cards, prepare, output):
+    """Keep only a cleanly restarted RS3D clone, after a separate cold boot."""
+    if cards not in (1, 2) or output.suffix.lower() != ".hdi" or os.path.lexists(output):
+        raise ValueError("Expected one or two cards and a new output HDI")
+    vd = PCI["VD"]
+    original = vd["digest"](source)
+    try:
+        disk = source
+        if prepare:
+            trial = tmp / "migration"
+            trial.mkdir(mode=0o700)
+            disk = tmp / "pci.hdi"
+            PCI["windows"](binary, trial, llvm, source, output=disk)
+        for phase, mode, files in (("install", "ri", {"RS3D.INF", "RS3D.SYS"}),
+                                   ("reopen", "rv", {"RSDEMO.EXE", "RSDX7.EXE"})):
+            vm = PCI["machine"](tmp / phase)
+            fd = PCI["build_guest"](vm, llvm, extra=partial(dx_files, rs3d=True, phase=phase))
+            if set(PCI["MEDIA"]["read_disk"](fd.read_bytes())) != {"RSPCI.EXE"} | files:
+                raise SystemExit("Unexpected RS3D setup media")
+            copy = vm / "system.hdi"
+            vd["duplicate_hdi"](disk, copy)
+            print(f"RS3D: {phase} on a private copy with {cards} board(s)", flush=True)
+            subprocess.run([binary, vm, mode + str(cards), fd, copy], cwd=tmp, timeout=1200, check=True)
+            if phase == "install":
+                disk = copy  # The host stopped at firmware after ExitWindowsEx.
+                saved = vd["digest"](disk)
+        if vd["digest"](disk) != saved:
+            raise SystemExit("RS3D candidate changed during the verification boot")
+    finally:
+        if vd["digest"](source) != original:
+            raise SystemExit("Source HDI changed during setup")
+    vd["publish_hdi"](disk, output)
+    print(f"Verified private RS3D copy: {output}\nStart with --pci --voodoo2 {cards}", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--asan", action="store_true")
@@ -127,6 +185,8 @@ def main():
     p.add_argument("--prepare-pci", action="store_true", help="stage NEC98 SP4 PCI service on the copy first")
     p.add_argument("--directx", action="store_true", help="run the guest's DirectDraw and Direct3D 7 diagnostic")
     p.add_argument("--rs3d", action="store_true", help="install RS3D and run its demo and DirectX 7 on the copy")
+    p.add_argument("--save-rs3d-hdi", type=Path, metavar="NEW.hdi",
+                   help="with --rs3d, keep a private clone after a clean restart and a second test boot")
     p.add_argument("--rsdx7-png", type=Path, help="with --rs3d, save a verified DirectX 7 + RS3D frame")
     p.add_argument("--rs3d-png", type=Path, help="with --rs3d, save a verified demo frame to a new file")
     p.add_argument("--draw", action="store_true", help="run RSV2.SYS on the disposable Windows copy")
@@ -156,6 +216,9 @@ def main():
     query = None
     if (args.rs3d_png or args.rsdx7_png) and not args.rs3d:
         p.error("--rs3d-png and --rsdx7-png require --rs3d")
+    if args.save_rs3d_hdi and (not args.rs3d or args.save_rs3d_hdi.suffix.lower() != ".hdi"
+                              or not args.save_rs3d_hdi.parent.is_dir()):
+        p.error("--save-rs3d-hdi requires --rs3d and a new .hdi in an existing private directory")
     if args.rs3d:
         if not args.cards or not args.hdi or args.draw or args.match_drivers:
             p.error("--rs3d requires --cards 1 or 2 and --hdi, without --draw or --match-drivers")
@@ -163,16 +226,7 @@ def main():
     if args.directx:
         if not args.hdi or args.draw or args.match_drivers:
             p.error("--directx requires --hdi and runs separately from --draw and --match-drivers")
-
-        def query(tmp, llvm, flags, objects):
-            flags += ["-DV2_DIRECTX", "-I", LAB]
-            lib = llvm / "i686-w64-mingw32/lib"
-            objects.extend([lib / "libddraw.a", lib / "libdxguid.a"])
-            if args.rs3d:
-                driver = runpy.run_path(str(ROOT / "Scripts/build-rs-voodoo2"))
-                flags += ["-DV2_RS3D", "-I", driver["SOURCE"]]
-                return driver["build"](tmp, llvm)
-            return {}
+        query = partial(dx_files, rs3d=args.rs3d)
 
     if args.match_drivers:
         if not args.hdi or not args.cards or args.draw:
@@ -203,7 +257,7 @@ def main():
     if not args.draw and any(path for _, path in screenshots):
         p.error("guest screenshots require --draw")
     screenshots += (("rs3d.png", args.rs3d_png), ("rsdx7.png", args.rsdx7_png))
-    outputs = [path for path in [args.png] + [p for _, p in screenshots] if path]
+    outputs = [path for path in [args.png, args.save_rs3d_hdi] + [p for _, p in screenshots] if path]
     if any(os.path.lexists(path) for path in outputs) or len({p.resolve() for p in outputs}) != len(outputs):
         p.error("each output requires a distinct new path")
     output = [args.png.absolute()] if args.png else []
@@ -223,12 +277,16 @@ def main():
             return
         binary = build_host(tmp / "host", args.asan, textures=args.textures)
         subprocess.run([binary, machine(tmp / "test"), "2", *output], cwd=tmp, check=True)
-        if args.hdi:
+        if args.save_rs3d_hdi:
+            prepare_rs3d(binary, tmp, args.llvm_mingw.resolve(), args.hdi.resolve(), args.cards,
+                         args.prepare_pci, args.save_rs3d_hdi)
+        elif args.hdi:
             PCI["windows"](binary, tmp, args.llvm_mingw.resolve(), args.hdi.resolve(),
                            count=args.cards, prepare=args.prepare_pci,
                            extra=partial(build_driver, archive=archive, words=args.word_transfers,
                                          version=version, textures=args.textures) if args.draw else None,
                            query=query, directx=args.directx, glide=version if archive else 0, rs3d=args.rs3d)
+        if args.hdi:
             if args.draw:
                 verify = runpy.run_path(str(LAB / "verify.py"))["verify"]
                 verify(tmp / "motion.png", int((tmp / "motion.crc").read_text(), 16))

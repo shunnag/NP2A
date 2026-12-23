@@ -6,6 +6,7 @@
 #include <setupapi.h>
 
 #include "report.h"
+#include "restart.h"
 
 static DWORD query(const char *key, const char *entry, const char *service)
 {
@@ -97,16 +98,6 @@ void start(void)
     if (e) report(1, e);
     report(8, 0);
     if (e) ExitProcess(1);
-    Sleep(1500);
-    HANDLE token;
-    TOKEN_PRIVILEGES t;
-    t.PrivilegeCount = 1;
-    t.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    if (LookupPrivilegeValueA(NULL, SE_SHUTDOWN_NAME, &t.Privileges[0].Luid) &&
-        OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) {
-        AdjustTokenPrivileges(token, FALSE, &t, 0, NULL, NULL);
-        CloseHandle(token);
-    }
-    if (!ExitWindowsEx(EWX_REBOOT, 0)) report(1, GetLastError());
+    restart_guest();
     ExitProcess(0);
 }
