@@ -234,6 +234,117 @@ static void rendering(void)
     draw(q, 3);
 }
 
+static void regions(void)
+{
+    uint32_t q[25] = {0x10000, 100 + 4*16, 16, 11, 1, SURFACE, 0, 0, 0, RECT, POINT,
+                      0, BRUSH, 0, 0xcccc, 0, 0, 0, 0, 2, 4};
+    const unsigned list = PACKET + 100;
+    // Four islands with one-pixel horizontal and vertical gaps. A scroll
+    // of just two pixels can copy a pixel from a *different* island. The
+    // source image for every operation is the one before the first write.
+    memcpy(ram + POINT, (int32_t[]){8, 8}, 8);
+    unsigned cases = 0;
+    for (unsigned op = 0; op < 16; ++op) {
+        q[14] = op * 0x1111u;
+        for (int dy = -8; dy <= 8; ++dy) for (int dx = -8; dx <= 8; ++dx) {
+            int l = 8 + dx, t = 8 + dy;
+            memcpy(ram + RECT, (int32_t[]){l, t, l+9, t+9}, 16);
+            for (unsigned i = 0; i < 4; ++i) {
+                unsigned k = (i*3 + cases) & 3;
+                int a = k & 1 ? l+5 : INT32_MIN, b = k & 2 ? t+5 : INT32_MIN;
+                int c = k & 1 ? INT32_MAX : l+4, d = k & 2 ? INT32_MAX : t+4;
+                memcpy(ram + list + 16*i, (int32_t[]){a, b, c, d}, 16);
+            }
+            for (int y = 0; y < 26; ++y)
+                for (int x = 0; x < 26; ++x)
+                    pixels[640*y+x] = sample(x, y);
+            draw(q, 1);
+            for (int y = 0; y < 26; ++y) {
+                for (int x = 0; x < 26; ++x) {
+                    bool hit = x >= l && x < l+9 && x != l+4 && y >= t && y < t+9 && y != t+4;
+                    uint32_t expected = sample(x, y);
+                    if (hit) expected = truth(op, sample(x-dx, y-dy), expected);
+                    assert(pixels[640*y+x] == expected);
+                }
+            }
+            ++cases;
+        }
+    }
+    assert(cases == 4624);
+    q[1] = 132; q[20] = 2;
+    q[3] = 9; q[14] = 0xcccc; q[15] = 1; q[16] = 2;
+    memcpy(ram + RECT, (int32_t[]){-1, -2, 3, 1}, 16);
+    memcpy(ram + list, (int32_t[]){-1, -2, 3, -1, 0, 0, 3, 1}, 32);
+    memcpy(ram + POINT, (int32_t[]){0, 0}, 8);
+    // Bitmap rows are on three separate pages in reverse order. Deny
+    // the last visible row, then only the invisible row in the gap.
+    uint32_t s[13] = {0, 0, 0, 0, 4, 3, 3*ND2_PAGE, IMAGE, IMAGE + 2*ND2_PAGE,
+                      (uint32_t)-ND2_PAGE, 0, 6, 0};
+    memcpy(ram + SURFACE, s, sizeof(s));
+    for (unsigned y = 0; y < 3; ++y)
+        for (unsigned x = 0; x < 4; ++x) {
+            store(IMAGE + (2-y)*ND2_PAGE + 4*x, sample(x, y));
+            pixels[640*y+x] = 0;
+        }
+    device.dirty = false;
+    blocked = IMAGE;
+    draw(q, 3);
+    assert(!pixels[0] && !device.dirty);
+    blocked = IMAGE + ND2_PAGE;
+    readonly = IMAGE;
+    draw(q, 1);
+    assert(device.dirty);
+    for (unsigned y = 0; y < 3; ++y)
+        for (unsigned x = 0; x < 4; ++x)
+            assert(pixels[640*y+x] == (y == 0 || (y == 2 && x) ? sample(x, y) : 0));
+    blocked = readonly = UINT32_MAX;
+    device.dirty = false;
+    q[14] = 0x5555;
+    device.regions = false;
+    draw(q, 3);
+    device.regions = true;
+    --q[1];
+    draw(q, 3);
+    q[1] = 100 + 16*65;
+    q[20] = 65;
+    draw(q, 3);
+    q[20] = 2;
+    q[1] = 132;
+    store(list + 20, -2); // Both include (1,0). Do not invert twice.
+    draw(q, 3);
+    assert(!device.dirty && pixels[0] == sample(0,0));
+    // The header and first rectangle are readable, only the tail is missing.
+    const unsigned request = 10*ND2_PAGE - 120;
+    memcpy(ram + request, q, 100);
+    memcpy(ram + request + 100, (int32_t[]){-1, -2, 3, -1, 0, 0, 3, 1}, 32);
+    blocked = 10*ND2_PAGE;
+    put(0x34, request);
+    put(0x38, 16);
+    assert(get(0x3c) == 2 && !device.dirty && pixels[0] == sample(0,0));
+    blocked = UINT32_MAX;
+    // The final rectangle would read off-screen. No partial scroll.
+    q[3] = 11; q[14] = 0xcccc;
+    memcpy(ram + list, ram + request + 100, 32);
+    memcpy(ram + POINT, (int32_t[]){12, 478}, 8);
+    draw(q, 3);
+    assert(!device.dirty && pixels[0] == sample(0,0));
+    q[14] = 0x5555;
+    memcpy(ram + list, (int32_t[]){8, 8, 10, 10, -20, -20, -10, -10}, 32);
+    draw(q, 1);
+    assert(!device.dirty);
+    q[1] = 100 + 64*16; q[20] = 64;
+    q[15] = q[16] = 0;
+    memcpy(ram + RECT, (int32_t[]){0, 0, 128, 1}, 16);
+    for (int i = 0; i < 64; ++i) {
+        memcpy(ram + list + 16*i, (int32_t[]){2*i, 0, 2*i+1, 1}, 16);
+        pixels[2*i] = pixels[2*i+1] = i;
+    }
+    draw(q, 1);
+    for (unsigned i = 0; i < 64; ++i)
+        assert(pixels[2*i] == ~i && pixels[2*i+1] == i);
+    puts("GDI regions: 4624 overlapping copies, gaps, reversed pages, 64 islands and fallback OK");
+}
+
 static void text(void)
 {
     // Offsets follow the guest, independently of the host structs.
@@ -642,6 +753,7 @@ int main(void)
     pixels = device.pixels;
     transport();
     rendering();
+    regions();
     text();
     pointer();
     lines();

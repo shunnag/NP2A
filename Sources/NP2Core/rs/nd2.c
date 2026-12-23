@@ -27,7 +27,7 @@ enum { MODE_COUNT = sizeof(modes) / sizeof(modes[0]) };
 bool nd2_create(ND2 *d, uint8_t *(*page)(void *, uint32_t, bool), void *context)
 {
     *d = (ND2){.pixels = calloc(1, ND2_SIZE), .page = page, .context = context,
-               .accelerate = true, .text = true, .effects = true, .scale = true,
+               .accelerate = true, .regions = true, .text = true, .effects = true, .scale = true,
                .state = {.width = 640, .height = 480, .depth = 32, .stride = 2560}};
     if (!d->pixels) return false;
     // No pages of the composite display need to be touched until
@@ -154,19 +154,19 @@ static bool reserve(ND2 *d, unsigned pixels)
 
 // Copy only visible source pixels, including bottom-up bitmaps. No
 // destination byte is changed when a later source row cannot be mapped.
-static bool bitmap(ND2 *d, uint32_t address, int64_t x, int64_t y, unsigned w, unsigned h)
+static bool bitmap(ND2 *d, uint32_t address, int64_t x, int64_t y, unsigned w, unsigned h, unsigned offset)
 {
     Bitmap b;
     if (!fetch(d, address, &b, sizeof(b)) || b.type || b.format != 6 ||
         !b.scan0 || !b.stride || x < 0 || y < 0 || x + w > b.width || y + h > b.height ||
-        !reserve(d, w * h)) return false;
+        !reserve(d, offset + w * h)) return false;
     for (unsigned i = 0; i < h; ++i) {
         int64_t p = (int64_t)b.scan0 + (y + i) * b.stride + 4 * x;
         if (p <= 0 || p > UINT32_MAX - (4 * w - 1)) return false;
         for (unsigned off = 0; off < w; off += ND2_PAGE / 4) {
             unsigned n = w - off;
             if (n > ND2_PAGE / 4) n = ND2_PAGE / 4;
-            if (!fetch(d, (uint32_t)p + 4 * off, d->scratch + w * i + off, 4 * n)) return false;
+            if (!fetch(d, (uint32_t)p + 4 * off, d->scratch + offset + w * i + off, 4 * n)) return false;
         }
     }
     return true;
@@ -201,106 +201,6 @@ static void source_row(uint32_t *dst, const uint32_t *src, unsigned w, unsigned 
     }
 }
 
-// The driver replays an unsupported request in software. Return before
-// painting anything for complex clips, masked or translated copies,
-// pattern brushes and operations outside this fast path.
-static unsigned blit(ND2 *d)
-{
-    unsigned width, height;
-    if (!d->accelerate || !nd2_geometry(d, &width, &height)) return UNSUPPORTED;
-    Blit q;
-    if (!fetch(d, d->state.address, &q, sizeof(q))) return INVALID;
-    if (q.version != COMMAND_VERSION || q.command != BLIT || q.size < sizeof(q) ||
-        q.size - 1 > UINT32_MAX - d->state.address || !q.dst || !(q.flags & 1) ||
-        q.mask || q.clip_type > 1 || q.rop > 0xffff || (q.rop >> 8) != (q.rop & 255))
-        return UNSUPPORTED;
-    Rect rect;
-    if (!fetch(d, q.rect, &rect, sizeof(rect))) return INVALID;
-    int64_t x = (int64_t)q.dst_origin.x + rect.left, y = (int64_t)q.dst_origin.y + rect.top;
-    if (q.clip_type) {
-        if (rect.left < q.bounds.left) rect.left = q.bounds.left;
-        if (rect.top < q.bounds.top) rect.top = q.bounds.top;
-        if (rect.right > q.bounds.right) rect.right = q.bounds.right;
-        if (rect.bottom > q.bounds.bottom) rect.bottom = q.bounds.bottom;
-    }
-    int64_t left = (int64_t)q.dst_origin.x + rect.left, top = (int64_t)q.dst_origin.y + rect.top;
-    int64_t right = (int64_t)q.dst_origin.x + rect.right, bottom = (int64_t)q.dst_origin.y + rect.bottom;
-    if (left < 0) left = 0;
-    if (top < 0) top = 0;
-    if (right > width) right = width;
-    if (bottom > height) bottom = height;
-    if (left >= right || top >= bottom) return OK;
-    unsigned w = (unsigned)(right - left), h = (unsigned)(bottom - top);
-    uint32_t *dst = d->pixels + top * width + left;
-    unsigned rop = q.rop & 255;
-    uint32_t color = 0;
-    switch (rop) {
-    case 0xaa: return OK;
-    case 0x00: case 0xff: case 0x55: break;
-    case 0xf0: case 0x5a:
-        if (!fetch(d, q.brush, &color, sizeof(color)) || color == UINT32_MAX) return UNSUPPORTED;
-        break;
-    default: {
-        Point origin;
-        if ((rop >> 4) != (rop & 15) || !(q.flags & 8) || !q.src ||
-            !fetch(d, q.point, &origin, sizeof(origin))) return UNSUPPORTED;
-        int64_t sx = origin.x + left - x, sy = origin.y + top - y;
-        if (q.flags & 2) {
-            sx += q.src_origin.x;
-            sy += q.src_origin.y;
-            if (sx < 0 || sy < 0 || sx + w > width || sy + h > height) return UNSUPPORTED;
-            const uint32_t *src = d->pixels + sy * width + sx;
-            // Reverse the rows for a downward scroll. An in-place logical
-            // operation moving right within a scanline needs the old row.
-            bool snapshot = rop != 0xcc && sy == top && sx < left && sx + w > left;
-            if (snapshot && !reserve(d, w)) return UNSUPPORTED;
-            for (unsigned i = 0; i < h; ++i) {
-                unsigned row = (sy < top ? h - 1 - i : i) * width;
-                if (snapshot) memcpy(d->scratch, src + row, 4 * w);
-                source_row(dst + row, snapshot ? d->scratch : src + row, w, rop);
-            }
-            touched(d, (unsigned)top * width * 4, (unsigned)bottom * width * 4);
-            return OK;
-        }
-        if (!bitmap(d, q.src, sx, sy, w, h)) return UNSUPPORTED;
-        break;
-    }
-    }
-    for (unsigned i = 0; i < h; ++i) {
-        uint32_t *out = dst + i * width;
-        switch (rop) {
-        case 0x00: case 0xff: memset(out, rop, 4 * w); break;
-        default: source_row(out, d->scratch + i * w, w, rop); break;
-        case 0xf0:
-            for (unsigned j = 0; j < w; ++j) out[j] = color;
-            break;
-        case 0x55: case 0x5a: {
-            uint32_t mask = rop == 0x55 ? UINT32_MAX : color;
-            for (unsigned j = 0; j < w; ++j) out[j] ^= mask;
-            break;
-        }
-        }
-    }
-    touched(d, (unsigned)top * width * 4, (unsigned)bottom * width * 4);
-    return OK;
-}
-
-// NPDISP 0.3 forwards DrvTextOut after Windows has positioned the
-// glyphs. Use only the shapes supplied by the guest. All incoming
-// addresses and structure sizes below refer to the 32-bit guest ABI.
-typedef struct {
-    uint32_t version, size, command, operation, surfaces;
-    Point dst_origin, src_origin;
-    uint32_t clip_type, count, offset;
-    Rect bounds;
-    uint32_t arg[12], value[8], extra, glyphs, stride;
-} Gdi;
-typedef struct { uint32_t handle, definition; Point pos; } GlyphPos;
-typedef struct { Point origin; int32_t width, height; } GlyphBits;
-typedef struct { int64_t x, y; unsigned width, height, offset; } Glyph;
-_Static_assert(sizeof(Gdi) == 156 && sizeof(GlyphPos) == 16 && sizeof(GlyphBits) == 16,
-               "review NPDISP text ABI");
-
 static int clamp_axis(int64_t p, unsigned limit)
 {
     return p <= 0 ? 0 : p >= limit ? (int)limit : (int)p;
@@ -320,6 +220,153 @@ static bool intersect(Rect a, Rect b, Rect *out)
                   a.right < b.right ? a.right : b.right, a.bottom < b.bottom ? a.bottom : b.bottom};
     return out->left < out->right && out->top < out->bottom;
 }
+
+enum { MAX_CLIPS = 64 };
+
+// The guest supplies disjoint visible rectangles. Clip in 64-bit coordinates
+// and check disjointness before allocating scratch space or changing VRAM.
+static bool regions(Rect *boxes, unsigned *count, Point origin, Rect target, unsigned w, unsigned h)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < *count; ++i) {
+        Rect box, overlap;
+        if (!intersect(target, visible(boxes[i], origin, w, h), &box)) continue;
+        for (unsigned j = 0; j < n; ++j) {
+            if (intersect(boxes[j], box, &overlap)) return false;
+        }
+        boxes[n++] = box;
+    }
+    *count = n;
+    return true;
+}
+
+// Reverse the rows for a downward scroll. An in-place logical operation
+// moving right within a scanline needs the old row.
+static unsigned screen_copy(ND2 *d, Rect box, const uint32_t *src, unsigned sx, unsigned sy,
+                            unsigned width, unsigned rop)
+{
+    unsigned w = box.right - box.left, h = box.bottom - box.top;
+    unsigned top = box.top, left = box.left;
+    uint32_t *dst = d->pixels + top * width + left;
+    bool snapshot = rop != 0xcc && sy == top && sx < left && sx + w > left;
+    if (snapshot && !reserve(d, w)) return UNSUPPORTED;
+    for (unsigned i = 0; i < h; ++i) {
+        unsigned row = (sy < top ? h - 1 - i : i) * width;
+        if (snapshot) memcpy(d->scratch, src + row, 4 * w);
+        source_row(dst + row, snapshot ? d->scratch : src + row, w, rop);
+    }
+    touched(d, top * width * 4, (unsigned)box.bottom * width * 4);
+    return OK;
+}
+
+// The driver replays an unsupported request in software. Stage all reads
+// before the first write, even if only the last rectangle is inaccessible.
+static unsigned blit(ND2 *d)
+{
+    unsigned width, height;
+    if (!d->accelerate || !nd2_geometry(d, &width, &height)) return UNSUPPORTED;
+    Blit q;
+    if (!fetch(d, d->state.address, &q, sizeof(q))) return INVALID;
+    if (q.version != COMMAND_VERSION || q.command != BLIT || q.size < sizeof(q) ||
+        q.size - 1 > UINT32_MAX - d->state.address || !q.dst || !(q.flags & 1) ||
+        q.mask || q.clip_type > 2 || q.rop > 0xffff || (q.rop >> 8) != (q.rop & 255))
+        return UNSUPPORTED;
+    Rect rect, clip[MAX_CLIPS];
+    if (!fetch(d, q.rect, &rect, sizeof(rect))) return INVALID;
+    int64_t x = (int64_t)q.dst_origin.x + rect.left, y = (int64_t)q.dst_origin.y + rect.top;
+    unsigned count = 1;
+    if (q.clip_type == 1 && !intersect(rect, q.bounds, &rect)) return OK;
+    Rect target = visible(rect, q.dst_origin, width, height);
+    if (q.clip_type == 2) {
+        if (!d->regions || !q.count || q.count > MAX_CLIPS ||
+            q.size - sizeof(q) < q.count * sizeof(Rect)) return UNSUPPORTED;
+        count = q.count;
+        if (!fetch(d, d->state.address + sizeof(q), clip, count * sizeof(Rect))) return INVALID;
+        if (!regions(clip, &count, q.dst_origin, target, width, height)) return UNSUPPORTED;
+        if (!count) return OK;
+    } else {
+        if (target.left >= target.right || target.top >= target.bottom) return OK;
+        clip[0] = target;
+    }
+    unsigned rop = q.rop & 255;
+    uint32_t color = 0;
+    switch (rop) {
+    case 0xaa: return OK;
+    case 0x00: case 0xff: case 0x55: break;
+    case 0xf0: case 0x5a:
+        if (!fetch(d, q.brush, &color, sizeof(color)) || color == UINT32_MAX) return UNSUPPORTED;
+        break;
+    default: {
+        Point origin;
+        if ((rop >> 4) != (rop & 15) || !(q.flags & 8) || !q.src ||
+            !fetch(d, q.point, &origin, sizeof(origin))) return UNSUPPORTED;
+        unsigned used = 0;
+        if (count > 1) {
+            unsigned total = 0;
+            for (unsigned i = 0; i < count; ++i)
+                total += (clip[i].right - clip[i].left) * (clip[i].bottom - clip[i].top);
+            if (!reserve(d, total)) return UNSUPPORTED;
+        }
+        for (unsigned i = 0; i < count; ++i) {
+            Rect box = clip[i];
+            unsigned w = box.right - box.left, h = box.bottom - box.top;
+            int64_t sx = (int64_t)origin.x + box.left - x, sy = (int64_t)origin.y + box.top - y;
+            if (q.flags & 2) {
+                sx += q.src_origin.x;
+                sy += q.src_origin.y;
+                if (sx < 0 || sy < 0 || sx + w > width || sy + h > height) return UNSUPPORTED;
+                const uint32_t *src = d->pixels + sy * width + sx;
+                if (count == 1)
+                    return screen_copy(d, box, src, (unsigned)sx, (unsigned)sy, width, rop);
+                // The source can straddle the gap and include pixels
+                // that another rectangle is about to overwrite.
+                for (unsigned row = 0; row < h; ++row)
+                    memcpy(d->scratch + used + row*w, src + row*width, w*4);
+            } else if (!bitmap(d, q.src, sx, sy, w, h, used)) return UNSUPPORTED;
+            used += w*h;
+        }
+        break;
+    }
+    }
+    unsigned offset = 0;
+    for (unsigned k = 0; k < count; ++k) {
+        Rect box = clip[k];
+        unsigned w = box.right - box.left;
+        for (int y = box.top; y < box.bottom; ++y, offset += w) {
+            uint32_t *out = d->pixels + y * width + box.left;
+            switch (rop) {
+            case 0x00: case 0xff: memset(out, rop, 4 * w); break;
+            default: source_row(out, d->scratch + offset, w, rop); break;
+            case 0xf0:
+                for (unsigned j = 0; j < w; ++j) out[j] = color;
+                break;
+            case 0x55: case 0x5a: {
+                uint32_t mask = rop == 0x55 ? UINT32_MAX : color;
+                for (unsigned j = 0; j < w; ++j) out[j] ^= mask;
+                break;
+            }
+            }
+        }
+        touched(d, box.top * width * 4, box.bottom * width * 4);
+    }
+    return OK;
+}
+
+// NPDISP 0.3 forwards DrvTextOut after Windows has positioned the
+// glyphs. Use only the shapes supplied by the guest. All incoming
+// addresses and structure sizes below refer to the 32-bit guest ABI.
+typedef struct {
+    uint32_t version, size, command, operation, surfaces;
+    Point dst_origin, src_origin;
+    uint32_t clip_type, count, offset;
+    Rect bounds;
+    uint32_t arg[12], value[8], extra, glyphs, stride;
+} Gdi;
+typedef struct { uint32_t handle, definition; Point pos; } GlyphPos;
+typedef struct { Point origin; int32_t width, height; } GlyphBits;
+typedef struct { int64_t x, y; unsigned width, height, offset; } Glyph;
+_Static_assert(sizeof(Gdi) == 156 && sizeof(GlyphPos) == 16 && sizeof(GlyphBits) == 16,
+               "review NPDISP text ABI");
 
 static bool packet_part(const Gdi *q, uint32_t off, unsigned bytes)
 {
@@ -355,7 +402,7 @@ static bool stage_glyph(ND2 *d, Glyph *g, GlyphPos p, Point origin, unsigned *us
 
 static unsigned gdi(ND2 *d)
 {
-    enum { MAX_GLYPHS = 256, MAX_CLIPS = 64, COPY_PEN = 13 };
+    enum { MAX_GLYPHS = 256, COPY_PEN = 13 };
     unsigned w, h;
     if ((!d->text && !d->effects && !d->scale) || !nd2_geometry(d, &w, &h)) return UNSUPPORTED;
     uint32_t address = d->state.address;
@@ -385,14 +432,8 @@ static unsigned gdi(ND2 *d)
         unsigned bytes = q.count * sizeof(Rect);
         if (!packet_part(&q, q.offset, bytes) || !fetch(d, address + q.offset, clip, bytes)) return INVALID;
         count = q.count;
-        for (unsigned i = 0; i < count; ++i) {
-            clip[i] = visible(clip[i], q.dst_origin, w, h);
-            // GDI's clip rectangles are disjoint. Bound the total work
-            // even when the packet contains the same rectangle many times.
-            Rect overlap;
-            for (unsigned j = 0; j < i; ++j)
-                if (intersect(clip[i], clip[j], &overlap)) return UNSUPPORTED;
-        }
+        if (!regions(clip, &count, q.dst_origin, (Rect){0, 0, (int)w, (int)h}, w, h)) return UNSUPPORTED;
+        if (!count) return OK;
     }
     if (q.operation == STRETCH_BLT || q.operation == STRETCH_ROP)
         return stretch(d, &q, w, h, clip, count);

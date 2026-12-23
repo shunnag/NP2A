@@ -29,7 +29,7 @@ typedef struct {
     void *context;
     uint32_t *pixels, *scratch;
     unsigned capacity, written;
-    bool dirty, resized, accelerate, text, effects, scale;
+    bool dirty, resized, accelerate, regions, text, effects, scale;
     ND2Pointer cursor;
     uint8_t *shape;
     uint32_t *output;

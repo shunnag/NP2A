@@ -176,7 +176,7 @@ static bool snapshot(ND2 *d, const Gdi *q, unsigned w, unsigned h,
                      Rect src, unsigned width, unsigned height)
 {
     if (!(q->surfaces & 2))
-        return bitmap(d, q->arg[1], src.left, src.top, width, height);
+        return bitmap(d, q->arg[1], src.left, src.top, width, height, 0);
     int64_t sx = (int64_t)src.left + q->src_origin.x, sy = (int64_t)src.top + q->src_origin.y;
     if (sx < 0 || sy < 0 || sx + width > w || sy + height > h || !reserve(d, width * height))
         return false;
