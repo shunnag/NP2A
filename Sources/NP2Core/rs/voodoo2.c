@@ -46,6 +46,7 @@ static bool v2_page_available(unsigned page)
 
 static void v2_decode(void)
 {
+    v2_finish();
     memset(rs_v2_pages, 0, sizeof rs_v2_pages);
     for (unsigned i = 0; i < rs_v2_count; ++i) {
         V2Card *c = v2_chip + i;
@@ -160,6 +161,8 @@ static uint32_t v2_read_word(uint32_t address)
 
 uint32_t rs_v2_read(uint32_t address, unsigned bytes)
 {
+    // Status and FIFO reads consult already retired setup state only.
+    if (v2_submitted && (address & 0xffffffu) + bytes > V2_LFB) v2_finish();
     unsigned shift = (address & 3) * 8;
     uint32_t value = v2_read_word(address) >> shift;
     if (shift + bytes * 8 > 32)
@@ -194,6 +197,7 @@ static void v2_write_word(uint32_t address, uint32_t value, uint32_t mask)
 
 void rs_v2_write(uint32_t address, unsigned bytes, uint32_t value)
 {
+    if (v2_submitted) v2_finish();
     unsigned shift = (address & 3) * 8;
     uint32_t mask = rs_low_bits(bytes * 8);
     v2_write_word(address, value << shift, mask << shift);
@@ -203,6 +207,7 @@ void rs_v2_write(uint32_t address, unsigned bytes, uint32_t value)
 
 void rs_v2_retrace(void)
 {
+    v2_finish();
     if (rs_v2_count == 2 && v2_linked(v2_chip, v2_chip + 1))
         v2_vblank(v2_chip, v2_chip + 1);
     else for (unsigned i = 0; i < rs_v2_count; ++i)
@@ -214,6 +219,7 @@ void rs_v2_retrace(void)
 
 void rs_v2_destroy(void)
 {
+    v2_finish();
     if (v2_work) {
         rs_v2_metal_close();
         free(v2_work);

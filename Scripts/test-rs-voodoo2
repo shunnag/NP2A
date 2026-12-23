@@ -35,7 +35,9 @@ def attach_boards(project, edit, *, textures=False):
         change = "if (!func && dev >= SLOT_A && dev - SLOT_A < rs_v2_count) v2_decode();"
         s = replace(s, change, change.removesuffix("v2_decode();") + "{ ++v2_changes[dev - SLOT_A]; v2_decode(); }")
         s = replace(s, "&& v2_batch(hit, value)", "&& v2_checked_bump(hit, value)")
-        s = "static _Bool v2_checked_bump(unsigned, unsigned);\n" + s
+        s = s.replace("v2_finish();", "v2_checked_finish();")
+        s = ("static _Bool v2_checked_bump(unsigned, unsigned);\n"
+             "static void v2_checked_finish(void);\nstatic _Bool v2_force_retry;\n") + s
         swap = "        v2_vblank(v2_chip, v2_chip + 1);"
         s = replace(s, swap, """        {
             if (v2_chip->pending) ++v2_swaps;
@@ -43,6 +45,10 @@ def attach_boards(project, edit, *, textures=False):
         }""")
         return "static unsigned v2_changes[2], v2_swaps;\n" + s + "\n" + option + (LAB / "bus.inc").read_text()
     edit("rs/voodoo2.c", instrument)
+    edit("rs/voodoo2/state.h", lambda s: s.replace("v2_finish();", "v2_checked_finish();"))
+    edit("rs/voodoo2/bump.h", lambda s: replace(s,
+         "!rs_v2_metal_finish(cards, w->count, &result)",
+         "!rs_v2_metal_finish(cards, w->count, &result) || v2_force_retry"))
     leaf = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
     edit("rs/extended.c", lambda s: replace(s, leaf, leaf + """
     if (leaf == 0x52535632u && CPU_EBX == 0x3257464du &&

@@ -390,8 +390,8 @@ static bool v2_sgram_fill(V2Card *c, uint32_t cmd)
 static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
 {
 #ifdef V2_BATCH
-    if (v2_collect && off != V2_COLOR1 && off != V2_ZA && off != V2_FILL && off != V2_TRI)
-        return false;
+    if (v2_collect && off != V2_COLOR1 && off != V2_ZA && off != V2_FILL && off != V2_TRI &&
+        !(off == V2_SWAP && val == 1)) return false;
 #endif
     if (off & 3 || off >= 0x1000000) return false;
     if (off >= V2_TEX) {

@@ -23,28 +23,14 @@ static unsigned metal_checked, metal_declined;
 enum { V2_TIMES = 1024 };
 static uint64_t metal_times[V2_TIMES], cpu_times[V2_TIMES];
 
-static bool v2_checked_bump(unsigned hit, unsigned words)
+static V2Card *reference;
+static unsigned submitted_hit, submitted_words, replays;
+static uint64_t submit_ns;
+
+static void compare_result(void)
 {
-    if (words < 512 || !getenv("NP2A_RS_VERIFY_V2_METAL")) return v2_batch(hit, words);
-    unsigned cards = rs_v2_count;
-    V2Card *cpu = malloc(sizeof(*cpu) * cards);
-    V2_REQUIRE(cpu && cards && cards <= 2);
-    memcpy(cpu, v2_chip, sizeof(*cpu) * cards);
-    uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
-    bool used = v2_batch(hit, words);
-    if (used) {
-        uint64_t middle = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
-        for (unsigned i = 0; i < cards; ++i) {
-            if (hit & (1 << i)) V2_REQUIRE(v2_fifo_control(cpu+i, V2_CMD_BUMP, words));
-        }
-        if (metal_checked < V2_TIMES) {
-            cpu_times[metal_checked] = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - middle;
-            metal_times[metal_checked] = middle - start;
-        }
-        ++metal_checked;
-    } else ++metal_declined;
-    const uint8_t *a = (const uint8_t *)cpu, *b = (const uint8_t *)v2_chip;
-    size_t bytes = sizeof(*cpu) * cards;
+    const uint8_t *a = (const uint8_t *)reference, *b = (const uint8_t *)v2_chip;
+    size_t bytes = sizeof(*reference) * rs_v2_count;
     if (memcmp(a, b, bytes)) {
         size_t at = 0;
         while (at < bytes && a[at] == b[at]) ++at;
@@ -52,8 +38,56 @@ static bool v2_checked_bump(unsigned hit, unsigned words)
                 metal_checked, metal_declined, at, a[at], b[at]);
         V2_REQUIRE(false);
     }
-    free(cpu);
+    free(reference);
+    reference = NULL;
+}
+
+static bool v2_checked_bump(unsigned hit, unsigned words)
+{
+    if (words < 512 || !getenv("NP2A_RS_VERIFY_V2_METAL")) return v2_batch(hit, words);
+    V2_REQUIRE(!reference && rs_v2_count && rs_v2_count <= 2);
+    reference = malloc(sizeof(*reference) * rs_v2_count);
+    V2_REQUIRE(reference);
+    memcpy(reference, v2_chip, sizeof(*reference) * rs_v2_count);
+    uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    bool used = v2_batch(hit, words);
+    if (used) {
+        submit_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - start;
+        submitted_hit = hit;
+        submitted_words = words;
+    } else {
+        ++metal_declined;
+        compare_result();
+    }
     return used;
+}
+
+// Preserve the real interval of guest execution between submission and
+// completion. Only time the two synchronous parts on the core thread.
+static void v2_checked_finish(void)
+{
+    if (!reference) {
+        v2_finish();
+        return;
+    }
+    V2_REQUIRE(v2_submitted == submitted_words);
+    uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    v2_finish();
+    uint64_t middle = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    for (unsigned i = 0; i < rs_v2_count; ++i) {
+        if (submitted_hit & (1 << i))
+            V2_REQUIRE(v2_fifo_control(reference+i, V2_CMD_BUMP, submitted_words));
+    }
+    if (v2_force_retry) {
+        V2_REQUIRE(v2_unavailable);
+        ++replays;
+    } else {
+        V2_REQUIRE(!v2_unavailable && metal_checked < V2_TIMES);
+        cpu_times[metal_checked] = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - middle;
+        metal_times[metal_checked] = middle - start + submit_ns;
+        ++metal_checked;
+    }
+    compare_result();
 }
 
 static int v2_time_cmp(const void *a, const void *b)
@@ -69,7 +103,7 @@ static void v2_median(const char *name, unsigned first, unsigned n)
     unsigned mid = first+n/2;
     double m = (metal_times[mid] + metal_times[mid-1]) / 2000.;
     double c = (cpu_times[mid] + cpu_times[mid-1]) / 2000.;
-    printf("%s: median publication of %u frames, Metal %.1f us, CPU %.1f us, %.2fx\n", name,n,m,c,c/m);
+    printf("%s: median core time for %u publications, Metal %.1f us, CPU %.1f us, %.2fx\n", name,n,m,c,c/m);
 }
 
 V2_API void v2_verify_batches(unsigned expected)
@@ -77,7 +111,7 @@ V2_API void v2_verify_batches(unsigned expected)
     if (!getenv("NP2A_RS_VERIFY_V2_METAL")) return;
     printf("Metal: %u batches matched all RGB, Z, padding, texture and device state (%u retries)\n",
            metal_checked, metal_declined);
-    V2_REQUIRE(metal_checked == expected);
+    V2_REQUIRE(!reference && metal_checked == expected && replays == (expected == 6 ? 2 : 0));
     if (expected == 660) {
         v2_median("RSDEMO", 0, 420);
         v2_median("RSDX7", 420, 240);
@@ -278,7 +312,7 @@ static uint32_t v2_float_bits(float f)
 
 // Odd height, partially occupied tiles and horizontal stride padding.
 // Check both fallback after a valid prefix and different SLI command data.
-V2_API void v2_publish(unsigned n)
+V2_API void v2_publish(unsigned n, int queue_swap)
 {
     if (!getenv("NP2A_RS_VERIFY_V2_METAL")) return;
     const unsigned w = 797, h = 601, base = V2_BASE(0), ring = 0x3c0000;
@@ -300,7 +334,7 @@ V2_API void v2_publish(unsigned n)
     for (unsigned i = 0; i < sizeof(regs)/sizeof(regs[0]); ++i)
         rs_v2_write(base+regs[i][0],4,regs[i][1]);
     unsigned accepted = metal_checked, declined = metal_declined;
-    for (unsigned test = 0; test < n + 1; ++test) {
+    for (unsigned test = 0; test < n + 2; ++test) {
         uint32_t batch[1024] = {(1<<16)|(V2_COLOR1<<1)|1,0x123456,(1<<16)|(V2_FILL<<1)|1,0};
         unsigned at = 4;
         for (unsigned j = 0; j < 64; ++j) {
@@ -317,21 +351,52 @@ V2_API void v2_publish(unsigned n)
             batch[at++] = (1<<16) | (V2_COLOR0<<1) | 1;
             batch[at++] = 0xabcd;
         }
+        if (queue_swap) {
+            batch[at++] = (1<<16) | (V2_SWAP<<1) | 1;
+            batch[at++] = 1;
+        }
         batch[at++] = (ring<<4) | 0x18;
         for (unsigned i = 0; i < at; ++i) {
-            if (test == 2 && i == 1) {
+            if (n == 2 && test == 2 && i == 1) {
                 V2_REQUIRE(v2_put(v2_chip, V2_CMD+4*i, batch[i]));
                 V2_REQUIRE(v2_put(v2_chip+1, V2_CMD+4*i, 0x654321));
             } else rs_v2_write(base+V2_CMD+4*i,4,batch[i]);
         }
+        v2_force_retry = test == n+1;
         rs_v2_write(base+V2_CMD_BUMP,4,at);
+        if (queue_swap) {
+            V2_REQUIRE((rs_v2_read(base+V2_STATUS,4) & (1u<<28)) && v2_submitted);
+            return;
+        }
+        V2_REQUIRE(!rs_v2_read(base+V2_CMD_DEPTH,4));
+        V2_REQUIRE(!!v2_submitted == (!test || v2_force_retry));
+        if (v2_force_retry) rs_v2_retrace();
+        else (void)rs_v2_read(base+V2_LFB,4);
+        V2_REQUIRE(!v2_submitted);
+        v2_force_retry = false;
         for (unsigned i = 0; i < n; ++i) {
             V2Card *p = v2_chip+i;
             V2_REQUIRE(!p->fifo.stored && !p->fifo.read && p->frame[w] == 0x8181);
             V2_REQUIRE(p->frame[797-1] == v2_rgb(test == 2 && i ? 0x654321 : 0x123456));
             V2_REQUIRE(p->reg[V2_COLOR0/4] == (test ? 0xabcd : 0));
         }
-        V2_REQUIRE(metal_checked == accepted + 1 && metal_declined == declined + test);
+        V2_REQUIRE(metal_checked == accepted + 1 && metal_declined == declined + (test > n ? n : test));
+    }
+}
+
+V2_API void v2_check_queued(int latch)
+{
+    V2_REQUIRE(!v2_submitted && !reference);
+    for (unsigned i = 0; i < rs_v2_count; ++i) {
+        V2Card *p = v2_chip+i;
+        V2_REQUIRE(p->pending && p->front && p->frame[796] == v2_rgb(0x123456));
+    }
+    if (latch) {
+        rs_v2_retrace();
+        for (unsigned i = 0; i < rs_v2_count; ++i) {
+            V2Card *p = v2_chip+i;
+            V2_REQUIRE(!p->pending && !p->front && !p->fifo.stored && !p->fifo.read);
+        }
     }
 }
 

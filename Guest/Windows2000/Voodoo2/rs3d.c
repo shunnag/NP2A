@@ -122,10 +122,10 @@ static NTSTATUS submit(Board *b, const RS3DScene *s, unsigned bytes)
         if (v->x > xmax || v->y > ymax || v->z > 0x477fff00u) return STATUS_INVALID_PARAMETER;
     }
     if (!idle(b)) return STATUS_DEVICE_BUSY;
-    if (b->cursor > 2 || get(b, CMD_READ) != RING + 4*b->cursor) return STATUS_IO_DEVICE_ERROR;
+    if (get(b, CMD_READ) != RING) return STATUS_IO_DEVICE_ERROR;
     // Publish the complete scene together. The card sees only valid
     // packets, and a host may rasterise an opaque batch in parallel.
-    unsigned first = b->cursor;
+    b->cursor = 0;
     reg_packet(b, COLOR1, s->background);
     reg_packet(b, FILL, 0);
     for (ULONG j = 0; j < s->triangles; ++j) {
@@ -138,14 +138,14 @@ static NTSTATUS submit(Board *b, const RS3DScene *s, unsigned bytes)
             emit(b, v->z);
         }
     }
-    // Max 2 + 4 + 13*512 + 1 dwords. Only the driver can issue a jump.
-    emit(b, (RING << 4) | 0x18);
-    put(b, CMD_BUMP, b->cursor - first);
-    b->cursor = 0;
-    if (get(b, CMD_READ) != RING || !idle(b)) return STATUS_IO_DEVICE_ERROR;
+    // Publish the flip with its drawing. The return jump retires at
+    // retrace and makes the next frame start at the base again. Only the
+    // driver emits control flow (4 + 13*512 + 2 + 1 dwords at most).
     reg_packet(b, SWAP, 1);
+    emit(b, (RING << 4) | 0x18);
     put(b, CMD_BUMP, b->cursor);
-    if (get(b, CMD_READ) != RING + 8) return STATUS_IO_DEVICE_ERROR;
+    ULONG read = get(b, CMD_READ);
+    if (read != RING && read != RING + 4*(b->cursor-1)) return STATUS_IO_DEVICE_ERROR;
     return STATUS_SUCCESS;
 }
 

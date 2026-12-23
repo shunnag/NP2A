@@ -49,6 +49,7 @@ static bool v2_valid(const V2Card *c)
 
 bool rs_v2_save(STFLAGH file)
 {
+    v2_finish();
     _Static_assert(sizeof(V2Card) % 4 == 0, "CRC word alignment");
     static const uint8_t empty[V2_BLOCK];
     if (!rs_v2_count) return false;
@@ -72,6 +73,7 @@ bool rs_v2_save(STFLAGH file)
 
 bool rs_v2_load(STFLAGH file, unsigned size, bool restore)
 {
+    v2_finish();
     V2Header h;
     uint32_t expected;
     if (!rs_v2_count || size < sizeof h + sizeof expected ||

@@ -1,12 +1,13 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-// A manual FIFO publication is one synchronous operation. Attempt the
-// normal decoder with raster writes redirected into an ordered list.
-// No deferred host work survives a guest instruction, save or reset.
+// Keep a single publication in flight. The decoder updates registers
+// synchronously. Metal fills the hidden back and depth pages in scratch
+// storage while the guest runs. Finish before any observable dependency.
 #ifndef RS_V2_BUMP_H
 #define RS_V2_BUMP_H
 
 static V2Work *v2_work;
 static bool v2_unavailable;
+static unsigned v2_submitted;
 
 static bool v2_complete_frame(const V2Card *c, unsigned cards, unsigned words)
 {
@@ -16,7 +17,7 @@ static bool v2_complete_frame(const V2Card *c, unsigned cards, unsigned words)
     return (c->reg[V2_INIT7/4] & fifo) == fifo && c->fifo.stored == words &&
            !c->pending && !c->reg[V2_CMD_DEPTH/4] && v2_surface(c, &s) &&
            s.step == cards && s.height <= 768 && s.width * s.height >= 640*480 &&
-           s.words <= V2_WORDS / 3 && c->reg[V2_FBZ/4] == mode &&
+           s.words <= V2_WORDS / 3 && c->fifo.base >= 6 * s.words && c->reg[V2_FBZ/4] == mode &&
            c->reg[V2_CLIP_X/4] == s.width && c->reg[V2_CLIP_Y/4] == s.height &&
            c->reg[V2_COLOR_PATH/4] == V2_CLAMP && !c->reg[V2_ALPHA/4] && !c->reg[V2_FOG/4];
 }
@@ -24,13 +25,15 @@ static bool v2_complete_frame(const V2Card *c, unsigned cards, unsigned words)
 static bool v2_batch(unsigned hit, unsigned words)
 {
     unsigned cards = hit == 3 ? 2 : 1;
-    if (v2_unavailable || (hit != 1 && hit != 3) || words < 512 ||
+    if (v2_submitted || v2_unavailable || (hit != 1 && hit != 3) || words < 512 ||
         (cards == 2 && (rs_v2_count != 2 || !v2_linked(v2_chip, v2_chip+1)))) return false;
     for (unsigned i = 0; i < cards; ++i)
         if (!v2_complete_frame(v2_chip+i, cards, words)) return false;
     if (!v2_work) {
         const char *flag = getenv("NP2A_RS_VOODOO2_METAL");
-        if ((flag && !strcmp(flag, "0")) || !(v2_work = malloc(sizeof *v2_work))) {
+        // Skip the speculative decode altogether on a CPU-only host.
+        if ((flag && !strcmp(flag, "0")) || !(v2_work = malloc(sizeof *v2_work)) ||
+            !rs_v2_metal_available()) {
             v2_unavailable = true;
             return false;
         }
@@ -45,13 +48,40 @@ static bool v2_batch(unsigned hit, unsigned words)
     for (unsigned i = 0; i < cards; ++i) {
         w->cleared = false;
         w->count = 0;
-        if (!v2_fifo_control(v2_chip+i, V2_CMD_BUMP, words) || v2_chip[i].fifo.stored ||
+        if (!v2_fifo_control(v2_chip+i, V2_CMD_BUMP, words) ||
+            (v2_chip[i].fifo.stored && !v2_chip[i].pending) ||
+            v2_chip[i].pending != v2_chip->pending ||
             !w->cleared || w->count < 32 || (i && w->count != w->expected)) goto retry;
         w->expected = w->count;
     }
     v2_collect = NULL;
+    if (!rs_v2_metal_submit(&w->surface, w->tris, w->count)) goto retry;
+    v2_submitted = words;
+    return true;
+retry:
+    v2_collect = NULL;
+    for (unsigned i = 0; i < cards; ++i)
+        memcpy(v2_chip+i, w->saved[i], sizeof w->saved[i]);
+    return false;
+}
+
+static void v2_finish(void)
+{
+    if (!v2_submitted) return;
+    V2Work *w = v2_work;
+    unsigned words = v2_submitted, cards = w->surface.step;
+    v2_submitted = 0;
     RSv2Result result;
-    if (!rs_v2_metal_draw(&w->surface, w->tris, w->count, &result)) goto retry;
+    if (!rs_v2_metal_finish(cards, w->count, &result)) {
+        // No CPU writes, retrace, remap or save may pass this fence.
+        // The original FIFO words and the framebuffer are still intact.
+        v2_unavailable = true;
+        for (unsigned i = 0; i < cards; ++i) {
+            memcpy(v2_chip+i, w->saved[i], sizeof w->saved[i]);
+            (void)v2_fifo_control(v2_chip+i, V2_CMD_BUMP, words);
+        }
+        return;
+    }
     for (unsigned i = 0; i < cards; ++i) {
         V2Card *c = v2_chip+i;
         V2Surface s;
@@ -71,11 +101,5 @@ static bool v2_batch(unsigned hit, unsigned words)
         c->rejected += result.rejected[i];
         c->generation[back] += 1 + result.written[i];
     }
-    return true;
-retry:
-    v2_collect = NULL;
-    for (unsigned i = 0; i < cards; ++i)
-        memcpy(v2_chip+i, w->saved[i], sizeof w->saved[i]);
-    return false;
 }
 #endif

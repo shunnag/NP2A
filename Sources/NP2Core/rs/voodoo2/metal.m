@@ -1,7 +1,7 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // One thread owns a pixel from the full clear to the last primitive.
 // Ordered bins preserve equal-Z ties without per-pixel atomics or a
-// floating point depth conversion. No command buffers outlive the call.
+// floating point depth conversion. Only private scratch buffers are shared.
 #include "metal.h"
 
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -75,6 +75,7 @@ _Static_assert(sizeof(RSv2Surface) == 24 && sizeof(RSv2Triangle) == 72, "Metal l
 
 enum { Tiles = 64 * 48, MaxRefs = 256 * 1024, Pixels = 1024 * 768, Buffers = 6 };
 static id<MTLCommandQueue> queue;
+static id<MTLCommandBuffer> pending;
 static id<MTLComputePipelineState> pipeline;
 static id<MTLBuffer> buffers[Buffers];
 static bool attempted;
@@ -87,6 +88,7 @@ static bool attempted;
 
 void rs_v2_metal_close(void)
 {
+    DROP(pending);
     DROP(queue);
     DROP(pipeline);
     for (int i = 0; i < Buffers; ++i) DROP(buffers[i]);
@@ -125,6 +127,13 @@ static bool prepare(void)
         attempted = true;
     }
     return queue != nil;
+}
+
+bool rs_v2_metal_available(void)
+{
+    @autoreleasepool {
+        return prepare();
+    }
 }
 
 static bool bin(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n)
@@ -166,10 +175,10 @@ static bool bin(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n)
     return true;
 }
 
-bool rs_v2_metal_draw(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n, RSv2Result *out)
+bool rs_v2_metal_submit(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n)
 {
     @autoreleasepool {
-        if (!n || n > RS_V2_TRIANGLES || s->width > s->stride || s->stride > 1024 ||
+        if (pending || !n || n > RS_V2_TRIANGLES || s->width > s->stride || s->stride > 1024 ||
             s->height > 768 || !s->width || !s->height || (s->step != 1 && s->step != 2) ||
             !prepare() || !bin(s, tris, n)) return false;
         memcpy(buffers[0].contents, tris, n * sizeof *tris);
@@ -184,15 +193,31 @@ bool rs_v2_metal_draw(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n
         [encoder dispatchThreads:MTLSizeMake(s->width, s->height, 1)
             threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
         [encoder endEncoding];
+#if __has_feature(objc_arc)
+        pending = command;
+#else
+        pending = [command retain];
+#endif
         [command commit];
-        [command waitUntilCompleted];
-        if (command.status != MTLCommandBufferStatusCompleted) {
+        return true;
+    }
+}
+
+bool rs_v2_metal_finish(unsigned cards, unsigned n, RSv2Result *out)
+{
+    @autoreleasepool {
+        if (!pending) return false;
+        if (pending.status != MTLCommandBufferStatusCompleted) [pending waitUntilCompleted];
+        bool ok = pending.status == MTLCommandBufferStatusCompleted;
+        DROP(pending);
+        if (!ok) {
             rs_v2_metal_close();
             attempted = true;
             return false;
         }
+        const uint32_t *counters = buffers[5].contents;
         *out = (RSv2Result){.color = buffers[3].contents, .depth = buffers[4].contents};
-        for (unsigned i = 0; i < s->step; ++i) {
+        for (unsigned i = 0; i < cards; ++i) {
             out->drawn[i] = counters[i];
             out->rejected[i] = counters[2+i];
             for (unsigned k = 0; k < n; ++k) out->written[i] += (counters[4+k] >> i) & 1;
@@ -201,10 +226,16 @@ bool rs_v2_metal_draw(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n
     }
 }
 #else
+bool rs_v2_metal_available(void) { return false; }
 void rs_v2_metal_close(void) {}
-bool rs_v2_metal_draw(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n, RSv2Result *out)
+bool rs_v2_metal_submit(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n)
 {
-    (void)s; (void)tris; (void)n; (void)out;
+    (void)s; (void)tris; (void)n;
+    return false;
+}
+bool rs_v2_metal_finish(unsigned cards, unsigned n, RSv2Result *out)
+{
+    (void)cards; (void)n; (void)out;
     return false;
 }
 #endif
