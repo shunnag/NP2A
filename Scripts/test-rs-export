@@ -212,7 +212,13 @@ def main():
                       "Sources/NP2Kit/Library/RSWindows2000Launch.swift",
                       "Tests/NP2KitTests/RSWindows2000LaunchTests.swift"}
             if label == "full":
-                require({"Scripts/test-rs-xpdm", "Tests/RS/RS2D/XPDM/dp2.h",
+                require({"Scripts/test-rs-at-glide", "Tests/RS/Voodoo2/AT/media.py",
+                         "Tests/RS/Voodoo2/AT/main.c", "Tests/RS/Voodoo2/AT/io.inc",
+                         "Tests/RS/Voodoo2/AT/vbe.S", "Docs/RS/glide-at.md",
+                         "Guest/Windows2000/Voodoo2/d3d8/demo.c", "Guest/Windows2000/Voodoo2/d3d8/setup-ja.txt",
+                         "Tests/RS/RS2D/XPDM/vertex8.inc", "Tests/RS/RS2D/XPDM/metal8.c",
+                         "Sources/NP2Core/rs/voodoo2/lighting8.h", "Sources/NP2Core/rs/voodoo2/shader8.h",
+                         "Scripts/test-rs-xpdm", "Tests/RS/RS2D/XPDM/dp2.h",
                          "Tests/RS/RS2D/XPDM/test-copy.py", "Sources/NP2Core/rs/voodoo2/transfer.h",
                          "Tests/RS/RS2D/XPDM/retire.inc", "Tests/RS/RS2D/XPDM/version.rc",
                          "Tests/RS/RS2D/XPDM/ddraw.inc",
@@ -289,7 +295,7 @@ def main():
                 require(not {"Patches/NP2kai/0127-pci-function.patch", "Sources/NP2Core/patched/io/pcidev.c",
                              "Patches/NP2kai/0123-pci-header.patch", "Sources/NP2Core/patched/io/pcidev.h",
                              "Scripts/patch-upstream", "Scripts/test-rs-voodoo2", "Scripts/test-rs-2d",
-                             "Scripts/test-rs-xpdm",
+                             "Scripts/test-rs-xpdm", "Scripts/test-rs-at-glide",
                              "Scripts/build-rs-voodoo2"} & paths and
                         b"0123-pci-header" not in patch and
                         not any(p.startswith(("Tests/RS/Voodoo2/", "Tests/RS/RS2D/",
