@@ -325,6 +325,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     bool blend = triangle && (alpha & 17);
     if (blend && !v2_alpha_valid(c->reg[V2_COLOR_PATH / 4], alpha, path == V2_TEX_COLOR))
         return false;
+    if (blend && path == 2 && v2_opaque_constant(c, alpha)) blend = false;
     uint16_t solid = v2_rgb(flat);
     V2Point v[3];
     unsigned unit = 0;
@@ -409,7 +410,8 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                 // Preserve a transparent destination exactly, including
                 // the original quantization pattern on a dithered surface.
                 if ((alpha & 0xff10) != 0x5110 || a) {
-                    if (alpha & 16) rgb = v2_blend(alpha, a, rgb, row[x]);
+                    if ((alpha & 16) && !((alpha & 0xff00) == 0x5100 && a == 255))
+                        rgb = v2_blend(alpha, a, rgb, row[x]);
                     row[x] = v2_output565(fbz, x, y, rgb);
                 }
                 c->fragments++;
@@ -446,8 +448,16 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         c->fragments += end - first;
         if (!triangle || path == 2) {
             if (fbz & V2_DITHER) {
-                for (unsigned x = first; x < end; ++x)
-                    row[x] = v2_dither(flat, x, y, !!(fbz & V2_SMALL));
+                // The ordered pattern repeats every four pixels. Keep
+                // the phase of the clipped left edge and scalar tail.
+                unsigned x = first;
+                if (end - x >= 8) {
+                    uint16_t pattern[4];
+                    for (unsigned k = 0; k < 4; ++k)
+                        pattern[k] = v2_dither(flat, x+k, y, !!(fbz & V2_SMALL));
+                    for (; x + 4 <= end; x += 4) memcpy(row+x, pattern, sizeof pattern);
+                }
+                for (; x < end; ++x) row[x] = v2_dither(flat, x, y, !!(fbz & V2_SMALL));
             } else for (unsigned x = first; x < end; ++x) row[x] = solid;
             continue;
         }

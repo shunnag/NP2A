@@ -41,6 +41,20 @@ static inline bool v2_alpha_pass(unsigned mode, unsigned a)
     return !(mode & 1) || (mode & (a < ref ? 2 : a == ref ? 4 : 8));
 }
 
+// A zeroed input followed by an add of the local constant has no
+// dependency on any interpolator. Only fold a passing, opaque result.
+// See alpha_source above for the general expression.
+static inline bool v2_opaque_constant(const V2Card *c, unsigned mode)
+{
+    unsigned p = c->reg[V2_COLOR_PATH / 4];
+    if ((p & ((3u << 17) | (3u << 5))) != ((1u << 17) | (1u << 5))) return false;
+    unsigned a = (p & (3u << 23)) ? c->reg[V2_COLOR0 / 4] >> 24 : 0;
+    if (p & (1u << 25)) a ^= 255;
+    if (!v2_alpha_pass(mode, a)) return false;
+    return !(mode & 16) || (mode & 0xff00) == 0x0400 ||
+           ((mode & 0xff00) == 0x5100 && a == 255);
+}
+
 static inline unsigned v2_factor(unsigned n, unsigned a)
 {
     return n == 0 ? 0 : n == 1 ? a + 1 : n == 4 ? 256 : 256 - a;

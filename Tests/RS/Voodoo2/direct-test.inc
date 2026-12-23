@@ -1,10 +1,57 @@
 /* Legacy PCI registers and the alpha path. All inputs are synthetic.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 
+// Compare the opaque constant shortcut with per-pixel alpha for both
+// scan-line phases, clipped starts and tails. Seed every pixel to catch
+// writes outside the span and confirm that failed alpha tests count.
+static void constant_probes(V2Card *cards)
+{
+    configure(cards, 64, 16, true);
+    for (unsigned phase = 0; phase < 2; ++phase) {
+        V2Card *c = cards + phase;
+        V2Surface s;
+        REQUIRE(v2_surface(c, &s));
+        REQUIRE(v2_put(c, V2_AX + 8, 64*16) && v2_put(c, V2_AX + 20, 64*16));
+        uint32_t path = (1u << 17) | (1u << 24) | (1u << 5) | 2;
+        REQUIRE(v2_put(c, V2_COLOR1, 0x4c9137));
+        for (unsigned k = 0; k < 128; ++k) {
+            unsigned p = path ^ ((k & 1) << 25);
+            unsigned a = (unsigned[]){0, 128, 254, 255}[(k>>1)&3];
+            unsigned alpha = (k & 8 ? 0x5110u : 0x0410u) | (k & 16 ? 0x80000009u : 0);
+            unsigned left = k & 7, end = 31 + ((k >> 3) & 7);
+            unsigned fbz = V2_RGB | 1 | (k & 32 ? V2_DITHER : 0) | (k & 64 ? V2_SMALL : 0);
+            REQUIRE(v2_put(c, V2_COLOR_PATH, p) && v2_put(c, V2_COLOR0, a << 24));
+            REQUIRE(v2_put(c, V2_CLIP_X, (left << 16) | end) && v2_put(c, V2_CLIP_Y, 16));
+            REQUIRE(v2_put(c, V2_FBZ, fbz) && v2_put(c, V2_ALPHA, alpha));
+            REQUIRE(v2_put(c, V2_NOP, 1));
+            for (unsigned y = phase; y < 16; y += 2)
+                for (unsigned x = 0; x < 64; ++x) c->frame[v2_index(&s, 0, x, y)] = 0x37de;
+            unsigned actual = (k & 1) ? 255-a : a;
+            bool pass = !(alpha & 1) || actual > 128;
+            bool opaque = pass && (!(k & 8) || actual == 255);
+            REQUIRE(v2_opaque_constant(c, alpha) == opaque);
+            REQUIRE(v2_put(c, V2_TRI, 0));
+            unsigned count = (end-left)*8;
+            REQUIRE(c->reg[V2_ALPHA_FAIL/4] == (pass ? 0 : count));
+            REQUIRE(c->reg[V2_PIX_OUT/4] == (pass ? count : 0));
+            for (unsigned y = phase; y < 16; y += 2) for (unsigned x = 0; x < 64; ++x) {
+                uint16_t expected = 0x37de;
+                if (pass && x >= left && x < end && (!(k & 8) || actual)) {
+                    uint32_t rgb = v2_blend(alpha, actual, 0x4c9137, expected);
+                    expected = v2_output565(fbz, x, y, rgb);
+                }
+                REQUIRE(c->frame[v2_index(&s, 0, x, y)] == expected);
+            }
+            REQUIRE(v2_put(c, V2_COLOR_PATH, p ^ (1 << 5)) && !v2_opaque_constant(c, alpha));
+        }
+    }
+}
+
 static void direct_test(void)
 {
     V2Card *card = calloc(2, sizeof *card);
     REQUIRE(card);
+    constant_probes(card);
     uint32_t x = 42;
     REQUIRE(!v2_fixed(0x7fc12345, 12, &x) && !v2_fixed(0xff800000, 12, &x) && x == 42);
     REQUIRE(v2_fixed(0x80000001, 30, &x) && !x);
