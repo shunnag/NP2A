@@ -1,4 +1,4 @@
-/* Independent fixed-function texture tests for the RS 0.5.3 / 0.5.6 drivers.
+/* Independent fixed-function texture tests for RS 0.5.3 and later.
  * All inputs are ordinary Direct3D 8 managed textures and DP2 state.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 static IDirect3DTexture8 *dots[2][IMAGES], *delta[2][IMAGES], *environment, *base_map;
@@ -7,11 +7,12 @@ static BOOL effect_texture(IDirect3DTexture8 **dst, D3DFORMAT fmt, DWORD color, 
 {
     static const DWORD palette[4] = {0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff};
     D3DLOCKED_RECT lock;
-    TRY("Bump texture", IDirect3DDevice8_CreateTexture(dev, 4, 4, 1, 0, fmt, D3DPOOL_MANAGED, dst));
+    unsigned side = large_map && dst == &delta[0][0] ? 512 : 4;
+    TRY("Bump texture", IDirect3DDevice8_CreateTexture(dev, side, side, 1, 0, fmt, D3DPOOL_MANAGED, dst));
     TRY("Bump lock", IDirect3DTexture8_LockRect(*dst, 0, &lock, NULL, 0));
-    for (unsigned y = 0; y < 4; ++y) {
+    for (unsigned y = 0; y < side; ++y) {
         BYTE *row = (BYTE *)lock.pBits + y * lock.Pitch;
-        for (unsigned x = 0; x < 4; ++x) {
+        for (unsigned x = 0; x < side; ++x) {
             if (map) ((DWORD *)row)[x] = palette[(x >> 1) + (y & 2)];
             else if (fmt == D3DFMT_V8U8 || fmt == D3DFMT_L6V5U5) ((WORD *)row)[x] = (WORD)color;
             else ((DWORD *)row)[x] = color;
@@ -26,11 +27,51 @@ static const DWORD normals[2][IMAGES] = {
     {0xbf8080, 0x3f8080, 0xbf8080, 0xff0000, 0x0000ff, 0xbfbfbf}
 };
 
+// The first and last two levels have three distinct base colours.
+// Unexpected intermediate levels must never look like a passing test.
+static BOOL wide_base(void)
+{
+    TRY("Large texture", IDirect3DDevice8_CreateTexture(dev, 1024, 1024, 11, 0,
+                                                       D3DFMT_X8R8G8B8, D3DPOOL_MANAGED, &base_map));
+    for (unsigned i = 0, side = 1024; side; ++i, side >>= 1) {
+        D3DLOCKED_RECT lock;
+        TRY("Large lock", IDirect3DTexture8_LockRect(base_map, i, &lock, NULL, 0));
+        DWORD rgb = !i ? 0xff402010 : i == 9 ? 0xff204010 : i == 10 ? 0xff102040 : 0xffff00ff;
+        for (unsigned y = 0; y < side; ++y) {
+            DWORD *row = (DWORD *)((BYTE *)lock.pBits + y * lock.Pitch);
+            unsigned size = side;
+            __asm__ volatile("rep stosl" : "+D"(row), "+c"(size) : "a"(rgb) : "memory");
+        }
+        TRY("Large unlock", IDirect3DTexture8_UnlockRect(base_map, i));
+    }
+    return TRUE;
+}
+
+static BOOL effect_caps(IDirect3D8 *api)
+{
+    D3DCAPS8 caps;
+    TRY("Rendering device caps", IDirect3DDevice8_GetDeviceCaps(dev, &caps));
+    unsigned stages = triple ? 3 : 2;
+    DWORD mask = D3DTEXOPCAPS_BUMPENVMAP | D3DTEXOPCAPS_BUMPENVMAPLUMINANCE;
+    if ((caps.TextureOpCaps & mask) != mask || caps.MaxSimultaneousTextures < stages ||
+        caps.MaxTextureBlendStages < stages ||
+        (large_map && (caps.MaxTextureWidth < 1024 || caps.MaxTextureHeight < 1024))) {
+        operation = "Bump caps on created device";
+        hr = D3DERR_NOTAVAILABLE;
+        return FALSE;
+    }
+    const D3DFORMAT bump[] = {D3DFMT_V8U8, D3DFMT_L6V5U5, D3DFMT_X8L8V8U8};
+    for (unsigned i = 0; i < 3; ++i)
+        TRY("Bump format in display mode", IDirect3D8_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
+                                                pp.BackBufferFormat, 0, D3DRTYPE_TEXTURE, bump[i]));
+    return TRUE;
+}
+
 static BOOL effect_textures(void)
 {
     static const DWORD uv[IMAGES] = {0, 0x007f, 0x7f00, 0x7f7f, 0x0080, 0x8000};
     static const DWORD lum[IMAGES] = {0xfc00, 0xff007f, 0xfde0, 0xff7f7f, 0x0010, 0x8000};
-    if (triple && !effect_texture(&base_map, D3DFMT_X8R8G8B8, 0xff402010, FALSE)) return FALSE;
+    if (triple && !(large_map ? wide_base() : effect_texture(&base_map, D3DFMT_X8R8G8B8, 0xff402010, FALSE))) return FALSE;
     if (!effect_texture(&environment, D3DFMT_X8R8G8B8, 0, TRUE)) return FALSE;
     for (unsigned n = 0; n < IMAGES; ++n) {
         for (unsigned i = 0; i < 2; ++i)
@@ -129,7 +170,11 @@ static unsigned third_result(unsigned n, unsigned level)
         {0xf902, 0x411f, 0x47e2, 0xffff, 0x411f, 0x47e2},
         {0xf902, 0x411f, 0x47e2, 0xffff, 0x410a, 0x4302}
     };
-    return results[level][n];
+    static const WORD tail[2][IMAGES] = {
+        {0xfa02, 0x221f, 0x27e2, 0xffff, 0x221f, 0x27e2},
+        {0xf908, 0x111f, 0x17e8, 0xffff, 0x1110, 0x1308}
+    };
+    return large_map && level ? tail[level - 1][n] : results[level][n];
 }
 
 static unsigned effect_result(unsigned n, unsigned level)

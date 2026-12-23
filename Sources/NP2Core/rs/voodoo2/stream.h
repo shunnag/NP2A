@@ -17,15 +17,54 @@ enum {
     RS8_MAX_COMMAND = 1024 * 1024, RS8_MAX_PRIMITIVES = 65535,
     RS8_MAX_VERTICES = 65536, RS8_MAX_STRIDE = 128,
     RS8_MAX_INDICES = RS8_MAX_PRIMITIVES * 8,
-    RS8_LODS = 9, RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 256
+    RS8_LODS = 9, RS8_WIDE_LODS = 11, RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 1024
 };
 
 // Each mip level is a separate DirectDraw allocation. A single
 // chain uses one format and halves both dimensions down to 1.
 typedef struct {
     unsigned width, height, format, levels;
-    unsigned offset[RS8_LODS], pitch[RS8_LODS];
+    unsigned offset[RS8_LODS];
+    union {
+        unsigned pitch[RS8_LODS];
+        // Above 256 texels, keep all eleven possible addresses contiguous.
+        // Two extra offsets and eleven 16-bit strides fit in nine words.
+        // A stride is at most 4096 bytes. The wire layout stays at 88 bytes.
+        struct {
+            unsigned tail[2];
+            unsigned short pitch[RS8_WIDE_LODS];
+        } large;
+    };
 } RS8Image;
+
+_Static_assert(sizeof(RS8Image) == 88 && sizeof(unsigned short) == 2, "RS3D image layout");
+static inline int rs8_large(const RS8Image *s)
+{
+    return (s->width | s->height) >= 512;
+}
+static inline unsigned rs8_offset_at(const RS8Image *s, unsigned i)
+{
+    return i < RS8_LODS ? s->offset[i] : s->large.tail[i - RS8_LODS];
+}
+static inline unsigned rs8_pitch_at(const RS8Image *s, unsigned i)
+{
+    return rs8_large(s) ? s->large.pitch[i] : s->pitch[i];
+}
+static inline void rs8_assign_offset(RS8Image *s, unsigned i, unsigned address)
+{
+    if (i < RS8_LODS) s->offset[i] = address;
+    else s->large.tail[i - RS8_LODS] = address;
+}
+static inline int rs8_append_level(RS8Image *s, unsigned address, unsigned pitch)
+{
+    unsigned i = s->levels;
+    if (i >= (rs8_large(s) ? RS8_WIDE_LODS : RS8_LODS) || pitch > 4096) return 0;
+    rs8_assign_offset(s, i, address);
+    if (rs8_large(s)) s->large.pitch[i] = (unsigned short)pitch;
+    else s->pitch[i] = pitch;
+    ++s->levels;
+    return 1;
+}
 
 typedef struct {
     unsigned color, color1, color2, alpha, alpha1, alpha2;
@@ -97,10 +136,10 @@ static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned en
     unsigned step = rs8_pixel_bytes(s->format), w = s->width, h = s->height;
     const unsigned block = rs8_block_bytes(s->format);
     if (block) step = block;
-    if (!step || !rs8_dimension(w) || !rs8_dimension(h) || !s->levels || s->levels > RS8_LODS)
+    if (!step || !rs8_dimension(w) || !rs8_dimension(h) || !s->levels || s->levels > (rs8_large(s) ? RS8_WIDE_LODS : RS8_LODS))
         return 0;
     for (unsigned i = 0; i < s->levels; ++i) {
-        unsigned base = s->offset[i], pitch = s->pitch[i];
+        unsigned base = rs8_offset_at(s, i), pitch = rs8_pitch_at(s, i);
         unsigned columns = block ? (w + 3) / 4 : w;
         if (base < first || base > end || (base & ((block ? 4 : step) - 1)) || (pitch & (step - 1)) ||
             pitch < columns * step || pitch > 4096 ||

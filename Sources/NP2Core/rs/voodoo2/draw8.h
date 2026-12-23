@@ -479,6 +479,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
     if (!dual && q.op != RS8_DRAW && q.op != RS8_MODEL) rs8_flush();
     switch (q.op) {
+    case RS8_WIDE_PROBE:
     case RS8_TRIPLE_PROBE:
     case RS8_DXT_PROBE:
     case RS8_EFFECTS_PROBE:

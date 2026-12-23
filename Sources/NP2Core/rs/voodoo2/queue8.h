@@ -31,7 +31,7 @@ static void rs8_track(ND2 *d)
 // the current queue. A flush clears those indices, not the payload.
 typedef struct {
     uint64_t epoch;
-    unsigned offset[RS8_LODS];
+    RS8Image image;
 } RS8Origin;
 static RS8Origin rs8_origin[256];
 
@@ -137,8 +137,8 @@ static bool rs8_same_image(const RS8Queue *a, const RS8Target *r, const unsigned
     if (old->width != img->width || old->height != img->height ||
         old->format != img->format || old->levels != img->levels) return false;
     for (unsigned j = 0; j < img->levels; ++j)
-        if (old->pitch[j] != img->pitch[j] ||
-            memcmp(a->map.textures + old->offset[j], r->ram + img->offset[j], sizes[j])) return false;
+        if (rs8_pitch_at(old, j) != rs8_pitch_at(img, j) ||
+            memcmp(a->map.textures + rs8_offset_at(old, j), r->ram + rs8_offset_at(img, j), sizes[j])) return false;
     return true;
 }
 
@@ -160,11 +160,9 @@ static const RS8Image *rs8_recent(const RS8Queue *a, const RS8Target *r, const u
         unsigned sampler = (code - 1) % 3;
         other = sampler == 2 ? &m->third.image : sampler == 1 ? &m->next.image : &m->image;
         const RS8Origin *src = rs8_origin + slot;
-        if (r->epoch && r->epoch == src->epoch && img->format == other->format &&
-            img->width == other->width && img->height == other->height &&
-            img->levels == other->levels &&
-            !memcmp(img->offset, src->offset, img->levels * sizeof(unsigned)) &&
-            !memcmp(img->pitch, other->pitch, img->levels * sizeof(unsigned))) return other;
+        // Compare the original descriptor. The snapshot itself contains
+        // relocated addresses, including the tail of a large mip chain.
+        if (r->epoch && r->epoch == src->epoch && !memcmp(img, &src->image, sizeof(*img))) return other;
     }
     if (rs8_same_image(a, r, sizes, img, prev)) return prev;
     if (!other) return NULL;
@@ -186,11 +184,11 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     if (!rs8_pending() && q->count <= 8 &&
         (covered < 65536u * 512u || (x1 - x0) * (y1 - y0) < 65536)) return false;
     const RS8Image *image[3] = {&q->image, &r->next.image, &r->third.image};
-    unsigned sizes[3][RS8_LODS], bytes[3] = {0};
+    unsigned sizes[3][RS8_WIDE_LODS], bytes[3] = {0};
     for (unsigned i = 0; i < 3; ++i) {
         for (unsigned j = 0; j < image[i]->levels; ++j) {
             unsigned h = image[i]->height >> j;
-            sizes[i][j] = image[i]->pitch[j] * rs8_rows(image[i]->format, h ? h : 1);
+            sizes[i][j] = rs8_pitch_at(image[i], j) * rs8_rows(image[i]->format, h ? h : 1);
             bytes[i] += (sizes[i][j] + 3) & ~3u;
         }
     }
@@ -247,7 +245,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
             a->recent[slot] = (uint16_t)(3 * index + i + 1);
             RS8Origin *src = rs8_origin + slot;
             src->epoch = r->epoch;
-            if (r->epoch) memcpy(src->offset, image[i]->offset, image[i]->levels * sizeof(unsigned));
+            if (r->epoch) src->image = *image[i];
         }
         if (reuse[i]) {
             *copy = *reuse[i];
@@ -255,8 +253,8 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         }
         *copy = *image[i];
         for (unsigned j = 0; j < image[i]->levels; ++j) {
-            memcpy(a->map.textures + a->used, r->ram + image[i]->offset[j], sizes[i][j]);
-            copy->offset[j] = a->used;
+            memcpy(a->map.textures + a->used, r->ram + rs8_offset_at(image[i], j), sizes[i][j]);
+            rs8_assign_offset(copy, j, a->used);
             a->used += (sizes[i][j] + 3) & ~3u;
         }
     }

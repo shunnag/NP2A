@@ -416,6 +416,95 @@ static void geometry_test(unsigned cards, unsigned extra, bool replay, bool bloc
 
 // Two descriptions can have the same base level but address different
 // lower mips. A matching stamp covers the bytes, not the layout.
+// Eleven levels cannot be addressed by taking pitch[i] in the original
+// 9+9-word layout. Force both tail offsets, a late change at the same
+// address and relocation of the snapshot during GPU or CPU replay.
+static void large_mips(unsigned cards, bool replay)
+{
+    enum { width = 640, height = 480 };
+    V2Card *cpu = calloc(cards, sizeof *cpu), *gpu = calloc(cards, sizeof *gpu);
+    uint8_t *ram = calloc(1, XPDM_BYTES);
+    assert(cpu && gpu && ram);
+    board(cpu, cards, width, height);
+    memcpy(gpu, cpu, cards * sizeof *cpu);
+    ND2 d = {.pixels = (uint32_t *)ram};
+    RS8Packet q = {.version = RS8_VERSION, .size = sizeof q, .cards = cards,
+                   .width = width, .height = height, .count = 2,
+                   .style = {.cull = 1, .shade = 2,
+                       .stage = {.color = 2, .color1 = 2, .color2 = 1, .alpha = 2, .alpha1 = 2,
+                                 .u = 1, .v = 1, .mag = 1, .min = 1, .mip = 2}}};
+    RS8Target ref, test;
+    assert(rs8_target(&ref, cpu, cards, &d, &q) && rs8_target(&test, gpu, cards, &d, &q));
+    unsigned before = submissions;
+    for (unsigned k = 0; k < 2; ++k) {
+        unsigned n = 512 << k, at = XPDM_HEAP, bytes = 0;
+        RS8Image *im = &q.image;
+        *im = (RS8Image){.width = n, .height = n, .format = k ? RS8_8888 : RS8_DXT1};
+        for (unsigned w = n; w; w >>= 1) {
+            unsigned pitch = k ? w * 4 : ((w + 3) / 4) * 8;
+            if (w < 64) pitch += 16;
+            unsigned size = pitch * rs8_rows(im->format, w);
+            assert(at + size <= XPDM_BYTES && rs8_append_level(im, at, pitch));
+            for (unsigned j = 0; j < size; j += 4) {
+                uint32_t x = random_word();
+                memcpy(ram + at + j, &x, 4);
+            }
+            at += size;
+            bytes += size;
+        }
+        assert(im->levels == 10 + k && rs8_style_ok(&q));
+        if (k) {
+            // At 1024 texels, 8192 repetitions lose the half-texel
+            // offset in binary32. Compare the exact seam to its
+            // small-coordinate equivalent before checking the GPU.
+            RS8Stage *stage = &q.style.stage;
+            stage->mag = stage->min = 2;
+            RS8Color seam = rs8_filter(ram, im, stage, (RS8UV){0.f, 0.f}, 0);
+            RS8Color far = rs8_filter(ram, im, stage, (RS8UV){8192.f, -8192.f}, 0);
+            assert(!memcmp(&seam, &far, sizeof(seam)));
+        }
+        rs8_track(&d);
+        test.epoch = d.texture_epoch;
+        for (unsigned i = 0; i <= im->levels; ++i) {
+            RS8Vertex v[6];
+            unsigned level = i < im->levels ? i : i - 1;
+            quad(v, 22 * i, 6 * i, 256, 256, 1);
+            for (unsigned j = 0; j < 6; ++j) {
+                v[j].u = (v[j].x - 22 * i) * (1u << level) / n;
+                v[j].v = (v[j].y - 6 * i) * (1u << level) / n;
+                if (k && !i) {
+                    v[j].u += 8192.f;
+                    v[j].v -= 8192.f;
+                }
+            }
+            if (i == im->levels) {
+                // Change only the final offset. Keep the old surface and
+                // all earlier levels identical, with a valid write epoch.
+                memset(ram + at, 0x61, 24);
+                rs8_assign_offset(im, level, at);
+            }
+            rs8_triangle(&ref, v);
+            rs8_triangle(&ref, v + 3);
+            assert(rs8_enqueue(&test, v));
+            assert(rs8_queue.used == bytes * (1 + (i == im->levels)));
+            const RS8Face *face = rs8_queue.map.faces + 2 * i;
+            assert(fabsf(face->lod - level) < .001f);
+        }
+        memset(ram, 0x94, XPDM_BYTES);
+        failed = false;
+        fail = replay;
+        rs8_flush();
+        fail = false;
+        assert(failed == replay && submissions == before + k + 1 && !rs8_pending());
+        same(cpu, gpu, cards, n);
+        d.texture_epoch = 0;
+    }
+    puts("RS3D 512/1024 DXT and RGBA mip tails, snapshots, VRAM and counters exact");
+    free(cpu);
+    free(gpu);
+    free(ram);
+}
+
 static void mip_lookup(void)
 {
     uint8_t ram[48] = {0}, saved[20] = {0};
@@ -435,7 +524,7 @@ static void mip_lookup(void)
     RS8Queue a = {.map = {.materials = &m, .textures = saved}};
     unsigned slot = rs8_slot(&img);
     a.recent[slot] = 1;
-    rs8_origin[slot] = (RS8Origin){.epoch = r.epoch, .offset = {4, 20}};
+    rs8_origin[slot] = (RS8Origin){.epoch = r.epoch, .image = img};
     assert(rs8_recent(&a, &r, sizes, &img, &empty) == &m.image);
     img.offset[1] = 28;
     assert(!rs8_recent(&a, &r, sizes, &img, &empty));
@@ -583,6 +672,9 @@ int main(void)
     geometry_test(2, 0, true, false, SUBPIXEL);
     geometry_test(2, 0, false, false, LARGE);
     mip_lookup();
+    large_mips(1, false);
+    large_mips(2, false);
+    large_mips(2, true);
     alternating(false);
     alternating(true);
     rs8_metal_close();

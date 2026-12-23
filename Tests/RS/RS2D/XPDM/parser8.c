@@ -118,7 +118,7 @@ int main(void)
     assert(commands(&f, state, sizeof state, &v, &error));
     assert(f.tex == 7 && q->style.blend && q->style.cull == 3 && f.transform == 2);
     assert(!commands(&f, ix, sizeof ix, &v, &error) && log_id == 187);
-    f.images[7] = (RS8Image){64, 64, RS8_8888, 1, {FB_SIZE}, {256}};
+    f.images[7] = (RS8Image){64, 64, RS8_8888, 1, .offset = {FB_SIZE}, .pitch = {256}};
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->image.offset[0] == FB_SIZE);
     f.transform = 0x103;
     assert(!commands(&f, ix, sizeof ix, &v, &error));
@@ -168,7 +168,7 @@ int main(void)
     assert(commands(&f, bind, sizeof bind, &v, &error) && f.tex1 == 8);
     f.transform = 0;
     assert(!commands(&f, ix, sizeof ix, &v, &error));
-    f.images[8] = (RS8Image){64, 64, RS8_565, 1, {FB_SIZE + 16384}, {128}};
+    f.images[8] = (RS8Image){64, 64, RS8_565, 1, .offset = {FB_SIZE + 16384}, .pitch = {128}};
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_DUAL_MODEL);
     assert(q->image.format == RS8_8888 && f.second.layer.image.format == RS8_565);
     assert(!memcmp(&q->image, &f.images[7], sizeof(RS8Image)));

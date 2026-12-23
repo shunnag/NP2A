@@ -64,15 +64,23 @@ static DWORD local_format(const Display *p, PDD_SURFACE_LOCAL s)
     return p->bpp == 16 ? RS8_565 : RS8_X8888;
 }
 
+// Only the TL driver requests the wide layout during device creation.
+#ifdef RS_XPDM_TL
+enum { IMAGE_LIMIT = RS8_TEXTURE_MAX };
+#else
+enum { IMAGE_LIMIT = 256 };
+#endif
+static BOOL image_extent(DWORD n) { return n <= IMAGE_LIMIT && rs8_dimension(n); }
+
 static BOOL is_image(const DDPIXELFORMAT *p, DWORD w, DWORD h)
 {
-    return rs8_dimension(w) && rs8_dimension(h) && format8(p);
+    return image_extent(w) && image_extent(h) && format8(p);
 }
 
 static BOOL texture_surface(const Display *p, PDD_SURFACE_LOCAL s)
 {
     DD_SURFACE_GLOBAL *g = s->lpGbl;
-    return p && rs8_dimension(g->wWidth) && rs8_dimension(g->wHeight) && local_format(p, s);
+    return p && image_extent(g->wWidth) && image_extent(g->wHeight) && local_format(p, s);
 }
 
 static BOOL texture_level(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD w, DWORD h)
@@ -82,15 +90,15 @@ static BOOL texture_level(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image
     if (!s || (s->ddsCaps.dwCaps & mask) != (DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY) || !s->lpGbl)
         return FALSE;
     DD_SURFACE_GLOBAL *g = s->lpGbl;
-    if (w != g->wWidth || h != g->wHeight || image->levels >= RS8_LODS ||
+    if (w != g->wWidth || h != g->wHeight || image->levels >= RS8_WIDE_LODS ||
         !texture_surface(p, s) || image->format != local_format(p, s)) return FALSE;
     // The final rs8_image_valid call checks every recorded level,
     // including the last complete block of the compressed 1x1 mip.
-    if (!rs8_block_bytes(image->format) &&
-        !heap_valid(g->fpVidMem, w, h, g->lPitch, rs8_pixel_bytes(image->format))) return FALSE;
-    image->offset[image->levels] = g->fpVidMem;
-    image->pitch[image->levels++] = (DWORD)g->lPitch;
-    return TRUE;
+    // Uncompressed textures keep DirectDraw's DWORD alignment. They
+    // may be taller than the desktop. rs8_image_valid checks the heap
+    // interval and minimum pitch against their actual format below.
+    if (!rs8_block_bytes(image->format) && ((g->fpVidMem | g->lPitch) & 3)) return FALSE;
+    return rs8_append_level(image, g->fpVidMem, (DWORD)g->lPitch);
 }
 
 static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image)
@@ -105,10 +113,10 @@ static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image)
         if (w > 1) w >>= 1;
         if (h > 1) h >>= 1;
         PDD_ATTACHLIST a = s->lpAttachList;
-        for (unsigned i = 0; a && i < RS8_LODS; ++i) {
+        for (unsigned i = 0; a && i < RS8_WIDE_LODS; ++i) {
             if (texture_level(p, a->lpAttached, image, w, h)) break;
             a = a->lpLink;
-            if (i + 1 == RS8_LODS) return FALSE;
+            if (i + 1 == RS8_WIDE_LODS) return FALSE;
         }
         if (!a) break;
         s = a->lpAttached;

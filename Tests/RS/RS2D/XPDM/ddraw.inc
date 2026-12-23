@@ -72,7 +72,12 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         PDD_SURFACE_LOCAL p = d->lplpSList[i];
         PDD_SURFACE_GLOBAL g = p->lpGbl;
         if (p->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_SYSTEMMEMORY)) continue;
-        if (!g->wWidth || !g->wHeight || g->wWidth > XRES || g->wHeight > YRES) {
+        unsigned max_y = YRES;
+#ifdef RS_XPDM_TL
+        // No change to primary, depth or blit limits.
+        if (p->ddsCaps.dwCaps & DDSCAPS_TEXTURE) max_y = IMAGE_LIMIT;
+#endif
+        if (!g->wWidth || !g->wHeight || g->wWidth > XRES || g->wHeight > max_y) {
             d->ddRVal = DDERR_INVALIDPARAMS;
             return DDHAL_DRIVER_HANDLED;
         }

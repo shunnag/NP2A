@@ -101,8 +101,8 @@ static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const R
     if (!h) h = 1;
     RS8UV pos = uv * (RS8UV){(float)w, (float)h} - (linear ? 0.5f : 0.f);
     int x = (int)floorf(pos.x), y = (int)floorf(pos.y);
-    unsigned step = rs8_pixel_bytes(m->format), pitch = m->pitch[level];
-    const uint8_t *p = ram + m->offset[level];
+    unsigned step = rs8_pixel_bytes(m->format), pitch = rs8_pitch_at(m, level);
+    const uint8_t *p = ram + rs8_offset_at(m, level);
     if (m->format >= RS8_DXT1) return rs8_blocks(p, m->format, pitch, stage, w, h, pos, linear);
     unsigned x0 = rs8_wrap(x, w, stage->u) * step, y0 = rs8_wrap(y, h, stage->v) * pitch;
     RS8Color top = rs8_texel(p + x0 + y0, m->format);
@@ -119,12 +119,12 @@ static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const R
                                   RS8UV uv, float lod)
 {
 #pragma clang fp contract(off)
-    // At 32768 repeats of a 256-wide texture the float texel offset
+    // At 8192 repeats of a 1024-wide texture the float texel offset
     // can no longer retain the linear filter's half-texel bias. Reduce
     // only after interpolation, independently on each axis. This also
     // keeps the integer conversion in range for far larger coordinates.
-    if (fabsf(uv.x) >= 32768.f) uv.x = s->u == 3 ? (uv.x > 0) : uv.x - floorf(uv.x);
-    if (fabsf(uv.y) >= 32768.f) uv.y = s->v == 3 ? (uv.y > 0) : uv.y - floorf(uv.y);
+    if (fabsf(uv.x) >= 8192.f) uv.x = s->u == 3 ? (uv.x > 0) : uv.x - floorf(uv.x);
+    if (fabsf(uv.y) >= 8192.f) uv.y = s->v == 3 ? (uv.y > 0) : uv.y - floorf(uv.y);
     unsigned last = m->levels - 1;
     bool linear = (lod > 0 ? s->min : s->mag) == 2;
     if (!(lod > 0) || !last || s->mip <= 1) return rs8_sample(ram, m, s, uv, 0, linear);

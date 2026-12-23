@@ -82,10 +82,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         int2 dim = max(int2(im.width, im.height) >> level, int2(1));
         float2 pos = uv * float2(dim) - (linear ? 0.5f : 0.0f);
         int2 p = int2(floor(pos));
-        uint pitch = im.pitch[level];
+        bool large = (im.width | im.height) >= 512;
+        uint pitch = large ? (im.pitch[2 + (level >> 1)] >> ((level & 1) * 16)) & 65535u : im.pitch[level];
         uint x = addressTexel(p.x, dim.x, state.u);
         uint y = addressTexel(p.y, dim.y, state.v);
-        device const uchar *base = ram + im.offset[level];
+        device const uchar *base = ram + (level < 9 ? im.offset[level] : im.pitch[level - 9]);
         float4 a = readTexel(base, im.format, pitch, x, y);
         if (!linear) return a;
         uint right = addressTexel(p.x + 1, dim.x, state.u);
@@ -98,8 +99,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
     inline float4 filtered(device const uchar *ram, device const Image &im, device const Stage &state,
                            float2 uv, float lod) {
-        if (abs(uv.x) >= 32768.0f) uv.x = state.u == 3 ? float(uv.x > 0) : uv.x - floor(uv.x);
-        if (abs(uv.y) >= 32768.0f) uv.y = state.v == 3 ? float(uv.y > 0) : uv.y - floor(uv.y);
+        if (abs(uv.x) >= 8192.0f) uv.x = state.u == 3 ? float(uv.x > 0) : uv.x - floor(uv.x);
+        if (abs(uv.y) >= 8192.0f) uv.y = state.v == 3 ? float(uv.y > 0) : uv.y - floor(uv.y);
         bool linear = (lod > 0 ? state.minFilter : state.mag) == 2;
         uint last = im.levels - 1;
         if (!(lod > 0) || !last || state.mip <= 1) return fetchMip(ram, im, state, uv, 0, linear);

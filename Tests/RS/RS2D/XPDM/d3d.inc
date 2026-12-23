@@ -326,8 +326,8 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
 #endif
     static D3DNTHAL_D3DEXTENDEDCAPS x = {
         .dwSize = sizeof(x), .dwMinTextureWidth = 1, .dwMinTextureHeight = 1,
-        .dwMaxTextureWidth = RS8_TEXTURE_MAX, .dwMaxTextureHeight = RS8_TEXTURE_MAX,
-        .dwMaxAnisotropy = 1, .dwMaxTextureAspectRatio = RS8_TEXTURE_MAX, .dwMaxTextureRepeat = 1024,
+        .dwMaxTextureWidth = IMAGE_LIMIT, .dwMaxTextureHeight = IMAGE_LIMIT,
+        .dwMaxAnisotropy = 1, .dwMaxTextureAspectRatio = IMAGE_LIMIT, .dwMaxTextureRepeat = 1024,
 #ifdef RS_XPDM_TL
         .dwMaxActiveLights = RS8_LIGHTS, .dvMaxVertexW = 1.e10f,
         .dwVertexProcessingCaps = D3DVTXPCAPS_TEXGEN | D3DVTXPCAPS_MATERIALSOURCE7 |

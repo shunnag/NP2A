@@ -28,7 +28,7 @@ static const D3DFORMAT formats[] = {
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
-static BOOL small, transform, dual, effects, triple, compressed;
+static BOOL small, transform, dual, effects, triple, compressed, software, large_map;
 static HWND window;
 static IDirect3DDevice8 *dev;
 static IDirect3DTexture8 *images[IMAGES];
@@ -118,6 +118,11 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
                 float v2 = !level && k == 1 ? .75f : .25f;
                 dot[j] = (DotVertex){p->x, p->y, p->z, 0, 0, -1, 0xffffffff, 0,
                                      .75f, .75f, .75f, .25f, u, v2};
+                if (large_map) {
+                    float extent = level == 0 ? .0625f : level == 1 ? 32.f : 64.f;
+                    dot[j].u0 = extent * x / SIDE;
+                    dot[j].v0 = extent * y / SIDE;
+                }
             } else if (vertex_dot)
                 dot[j] = (DotVertex){p->x, p->y, p->z, 0, 0, -1, 0xff000000, 0xff000000 | normals[1][n],
                                      0, 0, p->u, p->v, .75f, .75f};
@@ -243,7 +248,8 @@ static BOOL mode(IDirect3D8 *api)
     pp.AutoDepthStencilFormat = D3DFMT_D16;
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
-        transform ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
+        transform && !software ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
+    if ((large_map || software) && !effect_caps(api)) return FALSE;
     if (compressed) {
         if (!compressed_textures(api)) return FALSE;
     } else if (effects ? !effect_textures() : !textures()) return FALSE;
@@ -335,20 +341,25 @@ void start(void)
     IDirect3D8 *api = create ? create(D3D_SDK_VERSION) : NULL;
     operation = api ? "Window" : "Direct3D 8 runtime";
     hr = E_FAIL;
-    const char *args = GetCommandLineA();
-    unsigned lenArgs = (unsigned)lstrlenA(args);
-    BOOL tl800 = lenArgs >= 7 && !lstrcmpiA(args + lenArgs - 7, " /tl800");
-    BOOL dual800 = lenArgs >= 9 && !lstrcmpiA(args + lenArgs - 9, " /dual800");
-    BOOL bump800 = lenArgs >= 9 && !lstrcmpiA(args + lenArgs - 9, " /bump800");
-    BOOL dxt800 = lenArgs >= 8 && !lstrcmpiA(args + lenArgs - 8, " /dxt800");
-    compressed = dxt800 || (lenArgs >= 5 && !lstrcmpiA(args + lenArgs - 5, " /dxt"));
-    BOOL triple800 = lenArgs >= 11 && !lstrcmpiA(args + lenArgs - 11, " /triple800");
-    triple = triple800 || (lenArgs >= 8 && !lstrcmpiA(args + lenArgs - 8, " /triple"));
-    effects = triple || bump800 || (lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /bump"));
-    dual = effects || dual800 || (lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /dual"));
-    transform = compressed || dual || tl800 || (lenArgs >= 4 && !lstrcmpiA(args + lenArgs - 4, " /tl"));
-    small = triple800 || dxt800 || bump800 || dual800 || tl800 || (lenArgs >= 5 && !lstrcmpiA(args + lenArgs - 5, " /800"));
-    BOOL query = lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /info");
+    // Single mode switch, with optional software vertex processing and
+    // the 800 suffix for a single board. Do not edit GetCommandLineA().
+    const char *mode = "";
+    for (const char *p = GetCommandLineA(); *p; ++p)
+        if (p[0] == ' ' && p[1] == '/') mode = p + 2;
+    char name[20];
+    lstrcpynA(name, mode, sizeof name);
+    unsigned lenArgs = lstrlenA(name);
+    small = lenArgs >= 3 && !lstrcmpA(name + lenArgs - 3, "800");
+    if (small) name[lenArgs - 3] = 0;
+    BOOL query = !lstrcmpiA(name, "info");
+    compressed = !lstrcmpiA(name, "dxt");
+    software = !lstrcmpiA(name, "swbump") || !lstrcmpiA(name, "swtriple") || !lstrcmpiA(name, "swwide");
+    mode = software ? name + 2 : name;
+    large_map = !lstrcmpiA(mode, "wide");
+    triple = large_map || !lstrcmpiA(mode, "triple");
+    effects = triple || !lstrcmpiA(mode, "bump");
+    dual = effects || !lstrcmpiA(mode, "dual");
+    transform = compressed || dual || !lstrcmpiA(mode, "tl");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
     if (window) DestroyWindow(window);
@@ -358,9 +369,10 @@ void start(void)
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
                       compressed ? "DXT1-5, alpha test, 3 mip levels" :
+                      large_map ? "1024x1024, 11 mips, 512x512 V8U8" :
                       triple ? "Base, bump, environment" :
                       effects ? "DOT3, BUMPENVMAP, BUMPENVMAPLUMINANCE" : "6 formats, 3 mip levels",
-                      triple ? ", hardware T&L, triple textures" : dual ? ", hardware T&L, dual textures" : transform ? ", hardware T&L" : "");
+                      software ? ", software T&L" : triple ? ", hardware T&L, triple textures" : dual ? ", hardware T&L, dual textures" : transform ? ", hardware T&L" : "");
     else wsprintfA(info, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
                    "Expected %04x, got %04x", operation, hr, width, height, bits, tests, samples, expected, actual);
     MessageBoxA(NULL, info, "NP2A-RS Direct3D 8", MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONERROR));

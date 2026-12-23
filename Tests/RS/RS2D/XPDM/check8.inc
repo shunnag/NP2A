@@ -45,6 +45,7 @@ static void three_test(ND2 *d, V2Card *pair, unsigned cards, const RS8Dual *init
     RS8Packet *q = &packet.env.dual.model.packet;
     RS8Layer *middle = &packet.env.dual.second.layer, *last = &packet.third.layer;
     assert(issue8(d, q, RS8_TRIPLE_PROBE) == ND2_OK);
+    assert(issue8(d, q, RS8_WIDE_PROBE) == ND2_OK);
     q->op = RS8_TRIPLE;
     q->fvf = 0x3c4;
     q->stride = 48;
@@ -128,11 +129,11 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
         .size = sizeof(*q), .version = RS8_VERSION, .cards = cards, .op = RS8_DUAL,
         .width = 8, .height = 8, .vertices = 0x4001, .bytes = 4 * 40, .stride = 40, .fvf = 0x2c4,
         .primitive = RS8_FAN, .count = 2,
-        .image = {1,1, RS8_8888, 1, {XPDM_HEAP}, {4}},
+        .image = {1,1, RS8_8888, 1, .offset = {XPDM_HEAP}, .pitch = {4}},
         .style = {.cull = 1, .shade = 2, .stage = {.u = 1, .v = 1, .mag = 1, .min = 1,
                   .color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2}},
     };
-    s->image = (RS8Image){2,1, RS8_565, 1, {XPDM_HEAP + 4}, {4}};
+    s->image = (RS8Image){2,1, RS8_565, 1, .offset = {XPDM_HEAP + 4}, .pitch = {4}};
     s->stage = q->style.stage;
     s->stage.coord = 1;
     s->stage.color = 4;
@@ -337,7 +338,7 @@ static void block_test(void)
     }
     for (unsigned format = RS8_DXT1; format <= RS8_DXT5; ++format) {
         unsigned step = format == RS8_DXT1 ? 8 : 16;
-        RS8Image im = {8, 4, format, 4, {0}, {0}};
+        RS8Image im = {.width = 8, .height = 4, .format = format, .levels = 4};
         for (unsigned i = 0; i < 4; ++i) {
             im.offset[i] = i ? (1 + i) * step : 0;
             im.pitch[i] = i ? step : 2 * step;
@@ -354,7 +355,7 @@ static void block_test(void)
     // A single DXT1 block must never need a second 8-byte read.
     const unsigned tail[2] = {rb, pairs};
     RS8Stage stage = {.u = 1, .v = 3, .mag = 1, .min = 1};
-    RS8Image im = {1, 1, RS8_DXT1, 1, {0}, {8}};
+    RS8Image im = {1, 1, RS8_DXT1, 1, .offset = {0}, .pitch = {8}};
     assert(rs8_pack(rs8_sample((const BYTE *)tail, &im, &stage, (RS8UV){1,-1}, 0, true)) == 0xffff0000);
 }
 
@@ -455,8 +456,49 @@ static void long_indices(void)
     free(m);
 }
 
+// Address 9 and 10 of a long mip chain share the old fixed pitch
+// area. Exercise every format, including the last complete DXT block.
+static void wide_dimensions(void)
+{
+    assert(!rs8_dimension(0) && !rs8_dimension(513) && !rs8_dimension(2048));
+    for (unsigned format = RS8_565; format <= RS8_DXT5; ++format) {
+        unsigned block = rs8_block_bytes(format);
+        const unsigned step = block ? block : rs8_pixel_bytes(format);
+        for (unsigned shape = 0; shape < 4; ++shape) {
+            unsigned w = shape == 2 ? 1 : shape == 0 ? 512 : 1024;
+            unsigned h = shape == 1 ? 1 : shape == 0 ? 512 : 1024;
+            RS8Image m = {.width = w, .height = h, .format = format};
+            unsigned at = XPDM_HEAP;
+            const unsigned n = shape == 0 ? 10 : 11;
+            for (unsigned i = 0; i < n; ++i) {
+                unsigned pitch = (block ? (w + 3) / 4 : w) * step;
+                if (pitch < 4000) pitch += step * (i % 3);
+                assert(!rs8_append_level(&m, at, 65536 + pitch));
+                assert(m.levels == i && rs8_append_level(&m, at, pitch));
+                assert(rs8_offset_at(&m, i) == at && rs8_pitch_at(&m, i) == pitch);
+                at += pitch * rs8_rows(format, h);
+                assert(rs8_image_valid(&m, XPDM_HEAP, at));
+                assert(!rs8_image_valid(&m, XPDM_HEAP, at - 1));
+                if (w > 1) w >>= 1;
+                if (h > 1) h >>= 1;
+            }
+            assert(m.levels == n && at <= XPDM_BYTES);
+            RS8Image bad = m;
+            bad.large.pitch[n - 1] = 0;
+            assert(!rs8_image_valid(&bad, XPDM_HEAP, at));
+            bad = m;
+            rs8_assign_offset(&bad, n - 1, XPDM_BYTES);
+            assert(!rs8_image_valid(&bad, XPDM_HEAP, XPDM_BYTES));
+            if (n == RS8_WIDE_LODS) assert(!rs8_append_level(&m, 0, 4));
+            ++m.levels;
+            assert(!rs8_image_valid(&m, XPDM_HEAP, XPDM_BYTES));
+        }
+    }
+}
+
 static void stream_test(V2Card *pair, unsigned cards)
 {
+    wide_dimensions();
     long_indices();
     block_test();
     combiner_test();
@@ -519,7 +561,7 @@ static void stream_test(V2Card *pair, unsigned cards)
             assert(c->frame[v2_index(&s, 2, x, y)] == 32768);
         }
     }
-    q.image = (RS8Image){2, 2, RS8_8888, 2, {FB_SIZE, FB_SIZE + 16}, {8, 4}};
+    q.image = (RS8Image){2, 2, RS8_8888, 2, .offset = {FB_SIZE, FB_SIZE + 16}, .pitch = {8, 4}};
     uint32_t *tex = d.pixels + FB_SIZE / 4;
     for (unsigned i = 0; i < 4; ++i) tex[i] = 0xffff0000;
     tex[4] = 0x7f0000ff;
