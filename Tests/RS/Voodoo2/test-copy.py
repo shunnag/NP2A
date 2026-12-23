@@ -34,7 +34,7 @@ class Clones(unittest.TestCase):
             self.assertIs(extra.func, V2["dx_files"])
             self.assertTrue(extra.keywords["rs3d"])
             files = {name: b"data" for name in (("RS3D.INF", "RS3D.SYS") if tmp.name == "install"
-                                                else ("RSDEMO.EXE", "RSDX7.EXE"))}
+                                                else ("RSDEMO.EXE", "RSDX7.EXE", "RSTEX.EXE"))}
             if self.failure == "extra" and tmp.name == "reopen":
                 files["RS3D.SYS"] = b"unexpected"
             files["RSPCI.EXE"] = b"guest"

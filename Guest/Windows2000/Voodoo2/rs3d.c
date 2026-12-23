@@ -34,6 +34,8 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
     }
     if (!b->configured || b->role) return STATUS_INVALID_DEVICE_STATE;
     if (code == RS3D_DRAW && !out && data) return submit(b, data, in, FALSE);
+    if (code == RS3D_TEXTURE && in == sizeof(RS3DTexture) && !out) return upload(b, data);
+    if (code == RS3D_TEXDRAW && !out && data) return submit_tex(b, data, in, FALSE);
     ULONG result;
     if (code == RS3D_READY && !in && out == sizeof result) {
         result = idle(b);

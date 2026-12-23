@@ -86,8 +86,10 @@ static int v2_time_cmp(const void *a, const void *b)
     return (left > right) - (left < right);
 }
 
-static void v2_median(const char *name, unsigned first, unsigned n)
+V2_API void v2_median(const char *name, unsigned first, unsigned n)
 {
+    if (!getenv("NP2A_RS_VERIFY_V2_METAL")) return;
+    V2_REQUIRE(first < metal_checked && n >= 2 && n <= metal_checked - first && !(n&1));
     qsort(metal_times + first, n, sizeof(uint64_t), v2_time_cmp);
     qsort(cpu_times + first, n, sizeof(uint64_t), v2_time_cmp);
     unsigned mid = first+n/2;
@@ -102,8 +104,4 @@ V2_API void v2_verify_batches(unsigned expected, unsigned retries)
     printf("Metal: %u batches matched all RGB, Z, padding, texture and device state (%u retries)\n",
            metal_checked, metal_declined);
     V2_REQUIRE(!reference && metal_checked == expected && replays == retries);
-    if (expected == 660) {
-        v2_median("RSDEMO", 0, 420);
-        v2_median("RSDX7", 420, 240);
-    }
 }

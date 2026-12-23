@@ -31,6 +31,7 @@ typedef struct {
 #else
     PFILE_OBJECT owner;
     unsigned width, height, cursor;
+    BOOLEAN uploaded;
 #endif
 } Board;
 

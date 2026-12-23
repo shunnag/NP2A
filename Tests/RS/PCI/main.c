@@ -188,10 +188,16 @@ static void probe_windows(const char *fd, unsigned count)
         np2a_rgb565 planes;
         np2a_framebuffer f;
         CHECK(reopening ? (reopened && !prompts && !stage) : (prompts == count && stage == 1));
-        CHECK(done == 1 && demo_done == 2 && !demo_running);
+        CHECK(done == 1 && demo_done == DEMOS && !demo_running);
         CHECK(!api->get_rgb565(&planes));
         CHECK(api->get_framebuffer(&f) == NP2A_OK && f.width == 800 && f.height == 600);
-        v2_verify_batches(420 + 240, 0);
+        unsigned batches = 0;
+        for (unsigned i = 0; i < DEMOS; ++i) batches += demos[i].count;
+        v2_verify_batches(batches, 0);
+        for (unsigned i = 0, at = 0; i < DEMOS; ++i) {
+            v2_median(demos[i].name, at, demos[i].count);
+            at += demos[i].count;
+        }
         puts("RS3D: Xe10 restored, depth and both row parities verified");
     }
     if (matching) CHECK(matched == slots && count);

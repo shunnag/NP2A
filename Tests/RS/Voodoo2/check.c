@@ -206,9 +206,11 @@ static void png(const char *path, const uint16_t *pixels, unsigned w, unsigned h
 }
 
 #ifndef V2_STANDALONE
-void v2_rs3d_image(const uint16_t *pixels, unsigned w, unsigned h, int dx)
+void v2_rs3d_image(const uint16_t *pixels, unsigned w, unsigned h, int demo)
 {
-    png(dx ? "rsdx7.png" : "rs3d.png", pixels, w, h);
+    static const char *const names[] = {"rs3d.png", "rsdx7.png", "rstex.png"};
+    REQUIRE((unsigned)demo < sizeof names/sizeof *names);
+    png(names[demo], pixels, w, h);
 }
 
 void v2_wdm_reference(const uint16_t *pixels, int depth)

@@ -27,7 +27,8 @@ def build(tmp, llvm):
     link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
             "/osversion:5.00", "/timestamp:0", "/release"]
     files = {}
-    for name, src in (("RS3D.SYS", "rs3d.c"), ("RSDEMO.EXE", "demo.c"), ("RSDX7.EXE", "dxdemo.c")):
+    for name, src in (("RS3D.SYS", "rs3d.c"), ("RSDEMO.EXE", "demo.c"),
+                      ("RSDX7.EXE", "dxdemo.c"), ("RSTEX.EXE", "texdemo.c")):
         kernel = name.endswith(".SYS")
         extra = []
         if kernel:

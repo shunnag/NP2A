@@ -69,10 +69,8 @@ static BOOL rs3d_mode(RS3D *d, ULONG width, ULONG height)
     return d->count != 0;
 }
 
-static BOOL rs3d_draw(RS3D *d, const RS3DScene *scene)
+static BOOL rs3d_wait(RS3D *d)
 {
-    if (scene->triangles > RS3D_MAX_TRIANGLES ||
-        !rs3d_call(d->board[0], RS3D_DRAW, scene, RS3D_BYTES(scene->triangles), NULL, 0)) return FALSE;
     DWORD start = GetTickCount();
     do {
         DWORD done;
@@ -81,6 +79,30 @@ static BOOL rs3d_draw(RS3D *d, const RS3DScene *scene)
         Sleep(1);
     } while (GetTickCount() - start < 2000);
     return FALSE;
+}
+
+static inline BOOL rs3d_draw(RS3D *d, const RS3DScene *scene)
+{
+    return scene->triangles <= RS3D_MAX_TRIANGLES &&
+        rs3d_call(d->board[0], RS3D_DRAW, scene, RS3D_BYTES(scene->triangles), NULL, 0) && rs3d_wait(d);
+}
+
+static inline BOOL rs3d_texture(RS3D *d, const RS3DTexture *image)
+{
+    return rs3d_call(d->board[0], RS3D_TEXTURE, image, sizeof *image, NULL, 0);
+}
+
+static inline BOOL rs3d_texdraw(RS3D *d, const RS3DTexScene *scene)
+{
+    return scene->triangles <= RS3D_MAX_TRIANGLES &&
+        rs3d_call(d->board[0], RS3D_TEXDRAW, scene, RS3D_TEX_BYTES(scene->triangles), NULL, 0) && rs3d_wait(d);
+}
+
+static inline RS3DTexVertex rs3d_texvertex(float x, float y, float z, float rw, float u, float v)
+{
+    union { float f; ULONG bits; } a = {x}, b = {y}, c = {z * 65535.f},
+        d = {rw}, e = {u * rw}, f = {v * rw};
+    return (RS3DTexVertex){a.bits, b.bits, c.bits, d.bits, e.bits, f.bits};
 }
 
 static inline BOOL rs3d_pixel(RS3D *d, unsigned x, unsigned y, ULONG *pixel)

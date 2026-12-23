@@ -14,6 +14,8 @@ static const GUID rs3dInterface =
 #define RS3D_READY  RS3D_REQUEST(0x863)
 #define RS3D_PIXEL  RS3D_REQUEST(0x864)
 #define RS3D_LEAVE  RS3D_REQUEST(0x865)
+#define RS3D_TEXTURE  RS3D_REQUEST(0x866)
+#define RS3D_TEXDRAW  RS3D_REQUEST(0x867)
 #define RS3D_MAX_TRIANGLES 512
 
 typedef struct { ULONG role, count; } RS3DInfo;
@@ -27,4 +29,16 @@ typedef struct {
     RS3DVertex v[3 * RS3D_MAX_TRIANGLES];
 } RS3DScene;
 #define RS3D_BYTES(n) (2 * sizeof(ULONG) + 3 * (n) * sizeof(RS3DVertex))
+
+/* One RGB565 image in row-major order. Two texels per little-endian
+ * dword, the left one in bits 0-15. No user-provided addresses or pitch. */
+typedef struct { ULONG pair[256 * 256 / 2]; } RS3DTexture;
+/* Pre-divided coordinates in texels. rw = 1/W in [1/256, 1.5],
+ * s = u * rw and t = v * rw in [-1024, 1024]. All fields are binary32. */
+typedef struct { ULONG x, y, z, rw, s, t; } RS3DTexVertex;
+typedef struct {
+    ULONG background, triangles;
+    RS3DTexVertex v[3 * RS3D_MAX_TRIANGLES];
+} RS3DTexScene;
+#define RS3D_TEX_BYTES(n) (2 * sizeof(ULONG) + 3 * (n) * sizeof(RS3DTexVertex))
 #endif

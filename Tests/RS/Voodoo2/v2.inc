@@ -72,6 +72,11 @@ static void dx_report(unsigned key, unsigned value)
 extern void v2_rs3d_image(const uint16_t *, unsigned, unsigned, int);
 static unsigned demo_running, demo_frames, demo_done, demo_rows;
 static uint32_t demo_crc[420];
+static const struct { const char *name; unsigned count, shot; } demos[] = {
+    {"RSDEMO", 420, 139}, {"RSDX7", 240, 32}, {"RSTEX", 240, 25}
+};
+enum { DEMOS = sizeof demos / sizeof demos[0] };
+extern void v2_median(const char *, unsigned, unsigned);
 
 static void observe_rs3d(void)
 {
@@ -81,7 +86,7 @@ static void observe_rs3d(void)
     CHECK(f.width == (rs3d == 2 ? 1024 : 800) && f.height == (rs3d == 2 ? 768 : 600));
     uint32_t crc = 0;
     unsigned coverage[2] = {0};
-    unsigned capture = demo_done ? 32 : 139;
+    unsigned capture = demos[demo_done].shot;
     uint16_t *shot = demo_frames == capture ? malloc((size_t)f.width*f.height*2) : NULL;
     if (demo_frames == capture) CHECK(shot);
     for (int y = 0; y < f.height; ++y) {
@@ -89,7 +94,11 @@ static void observe_rs3d(void)
         row += (f.odd ? y / 2 : y) * f.pitch;
         if (shot) memcpy(shot + y*f.width, row, f.width*2);
         crc = crc32(crc, (const Bytef *)row, f.width*2);
-        if (shot) for (int x = 0; x < f.width; ++x) coverage[y&1] += row[x] != row[0];
+        if (shot) for (int x = 0; x < f.width; ++x) {
+            // RSTEX has a gradient floor. Count the bright tiles, not the background.
+            coverage[y&1] += demo_done == 2 ? (row[x] >> 11) >= 17 || (row[x] & 0x7e0) >= 0x380
+                                            : row[x] != row[0];
+        }
     }
     if (!demo_frames || crc != demo_crc[demo_frames-1]) {
         CHECK(demo_frames < sizeof demo_crc / sizeof(*demo_crc));
@@ -118,21 +127,21 @@ static void rs3d_report(unsigned key, unsigned value)
         ++demo_rows;
         break;
     case 74:
-        CHECK(value == (rs3d | (demo_done << 8)) && demo_rows == 2 && !demo_running && demo_done < 2);
+        CHECK(value == (rs3d | (demo_done << 8)) && demo_rows == 2 && !demo_running && demo_done < DEMOS);
         demo_frames = 0;
         demo_running = 1;
         begin_interval();
         break;
     case 75:
         printf("RS3D exit %08x after %u visible frames\n", value, demo_frames);
-        CHECK(!value && demo_running && !wall_start && demo_frames == (demo_done ? 240 : 420));
-        printf("%s: %u distinct RGB565 frames verified\n", demo_done ? "RSDX7" : "RSDEMO", demo_frames);
+        CHECK(!value && demo_running && !wall_start && demo_frames == demos[demo_done].count);
+        printf("%s: %u distinct RGB565 frames verified\n", demos[demo_done].name, demo_frames);
         demo_running = 0;
         ++demo_done;
         break;
     case 76:
         CHECK(demo_running && value);
-        end_interval(demo_done ? "Direct3D 7 transform + light / RS3D" : "RS3D demo", value);
+        end_interval(demos[demo_done].name, value);
         break;
     case 77:
         CHECK(reopening && !reopened && !stage && ids == rs3d && value == rs3d);

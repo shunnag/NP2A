@@ -6,7 +6,7 @@ that copy. --draw installs the test-only RSV2.SYS on the copy and checks
 the 800x600 desktop, a direct 1024x768 SLI output and the restored desktop.
 --glide-source additionally compiles a Glide 2 or 3 triangle producer for
 that trial only. --rs3d installs the original RS3D driver, verifies depth
-and readback, runs the demo and tests DirectX 7 after the display is restored.
+and readback, runs three demos and tests DirectX 7 after the display is restored.
 --save-rs3d-hdi keeps only a separately verified, clean RS3D copy.
 No 3dfx display driver is installed or required.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -131,7 +131,7 @@ def dx_files(tmp, llvm, flags, objects, *, rs3d=False, phase="demo"):
     if phase == "reopen":
         flags.append("-DV2_RS3D_REOPEN")
         return {name: data for name, data in driver["build"](tmp, llvm).items()
-                if name in ("RSDEMO.EXE", "RSDX7.EXE")}
+                if name in ("RSDEMO.EXE", "RSDX7.EXE", "RSTEX.EXE")}
     return driver["build"](tmp, llvm)
 
 
@@ -149,7 +149,7 @@ def prepare_rs3d(binary, tmp, llvm, source, cards, prepare, output):
             disk = tmp / "pci.hdi"
             PCI["windows"](binary, trial, llvm, source, output=disk)
         for phase, mode, files in (("install", "ri", {"RS3D.INF", "RS3D.SYS"}),
-                                   ("reopen", "rv", {"RSDEMO.EXE", "RSDX7.EXE"})):
+                                   ("reopen", "rv", {"RSDEMO.EXE", "RSDX7.EXE", "RSTEX.EXE"})):
             vm = PCI["machine"](tmp / phase)
             fd = PCI["build_guest"](vm, llvm, extra=partial(dx_files, rs3d=True, phase=phase))
             if set(PCI["MEDIA"]["read_disk"](fd.read_bytes())) != {"RSPCI.EXE"} | files:
@@ -187,6 +187,7 @@ def main():
     p.add_argument("--rs3d", action="store_true", help="install RS3D and run its demo and DirectX 7 on the copy")
     p.add_argument("--save-rs3d-hdi", type=Path, metavar="NEW.hdi",
                    help="with --rs3d, keep a private clone after a clean restart and a second test boot")
+    p.add_argument("--rstex-png", type=Path, help="with --rs3d, save a verified textured puzzle frame")
     p.add_argument("--rsdx7-png", type=Path, help="with --rs3d, save a verified DirectX 7 + RS3D frame")
     p.add_argument("--rs3d-png", type=Path, help="with --rs3d, save a verified demo frame to a new file")
     p.add_argument("--draw", action="store_true", help="run RSV2.SYS on the disposable Windows copy")
@@ -214,8 +215,8 @@ def main():
     if args.prepare_pci and not args.hdi:
         p.error("--prepare-pci requires --hdi")
     query = None
-    if (args.rs3d_png or args.rsdx7_png) and not args.rs3d:
-        p.error("--rs3d-png and --rsdx7-png require --rs3d")
+    if (args.rs3d_png or args.rsdx7_png or args.rstex_png) and not args.rs3d:
+        p.error("--rs3d-png, --rsdx7-png and --rstex-png require --rs3d")
     if args.save_rs3d_hdi and (not args.rs3d or args.save_rs3d_hdi.suffix.lower() != ".hdi"
                               or not args.save_rs3d_hdi.parent.is_dir()):
         p.error("--save-rs3d-hdi requires --rs3d and a new .hdi in an existing private directory")
@@ -256,7 +257,7 @@ def main():
                    ("orbit.png", args.orbit_png))
     if not args.draw and any(path for _, path in screenshots):
         p.error("guest screenshots require --draw")
-    screenshots += (("rs3d.png", args.rs3d_png), ("rsdx7.png", args.rsdx7_png))
+    screenshots += (("rs3d.png", args.rs3d_png), ("rsdx7.png", args.rsdx7_png), ("rstex.png", args.rstex_png))
     outputs = [path for path in [args.png, args.save_rs3d_hdi] + [p for _, p in screenshots] if path]
     if any(os.path.lexists(path) for path in outputs) or len({p.resolve() for p in outputs}) != len(outputs):
         p.error("each output requires a distinct new path")
