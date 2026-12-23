@@ -69,15 +69,35 @@ static void vertex_state8(Frame *f, DWORD id, DWORD value)
     }
 }
 
+// DP2's DWORD light indices are independent of the number of active
+// lights. CREATE reserves an index but carries no light data. Materialize
+// only definitions from SETLIGHT_DATA, never an array indexed by a guest
+// DWORD. For a light enabled before SetLight, use the Direct3D default.
+static const RS8Light default_light8 = {
+    .kind = 3, .diffuse = {0x3f800000, 0x3f800000, 0x3f800000, 0},
+    .direction = {0, 0, 0x3f800000}
+};
+
+static RS8Light *source8(Frame *f, unsigned index, BOOL write)
+{
+    for (unsigned i = 0; i < f->defined_lights; ++i)
+        if (f->light_keys[i] == index) return &f->sources[i];
+    if (!write || f->defined_lights == RS8_LIGHT_HANDLES) return NULL;
+    unsigned i = f->defined_lights++;
+    f->light_keys[i] = index;
+    return &f->sources[i];
+}
+
 static BOOL light8(Frame *f, unsigned index, unsigned action, const BYTE *data)
 {
-    if (index >= RS8_LIGHT_HANDLES) return FALSE;
     RS8Transform *t = &f->tl;
     unsigned slot = 0;
     while (slot < t->count && f->enabled[slot] != index) ++slot;
     if (action == 2) {
-        vertex_copy8(&f->sources[index], data, sizeof(RS8Light));
-        if (slot < t->count) vertex_copy8(t->lights + slot, data, sizeof(RS8Light));
+        RS8Light *source = source8(f, index, TRUE);
+        if (!source) return FALSE;
+        vertex_copy8(source, data, sizeof(*source));
+        if (slot < t->count) vertex_copy8(t->lights + slot, source, sizeof(*source));
     } else if (action == 1) {
         if (slot < t->count) {
             --t->count;
@@ -87,9 +107,10 @@ static BOOL light8(Frame *f, unsigned index, unsigned action, const BYTE *data)
     } else if (!action) {
         if (slot == t->count) {
             if (slot >= RS8_LIGHTS) return FALSE;
+            const RS8Light *source = source8(f, index, FALSE);
             f->enabled[slot] = index;
             ++t->count;
-            vertex_copy8(t->lights + slot, &f->sources[index], sizeof(RS8Light));
+            vertex_copy8(t->lights + slot, source ? source : &default_light8, sizeof(RS8Light));
         }
     } else return FALSE;
     return TRUE;
@@ -124,7 +145,7 @@ static BOOL vertex_command8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWO
             break;
         }
         case 35:
-            if (which >= RS8_LIGHT_HANDLES) return FALSE;
+            // All indices exist implicitly until the first SETLIGHT_DATA.
             break;
         case 36: {
             unsigned id = which & 0x7fffffffu;

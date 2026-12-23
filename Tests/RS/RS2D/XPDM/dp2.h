@@ -29,6 +29,7 @@ typedef struct {
     DWORD copied[3], keys[RS8_HANDLES];
     BYTE checked[RS8_HANDLES];
     unsigned short heads[RS8_HANDLES], next[RS8_HANDLES], used, spare;
+    unsigned defined_lights, light_keys[RS8_LIGHT_HANDLES];
     RS8Light sources[RS8_LIGHT_HANDLES];
     unsigned enabled[RS8_LIGHTS], vertex_blend, clip_mask;
 #endif

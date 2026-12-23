@@ -153,8 +153,43 @@ static void image_handles(void)
     puts("Direct3D 8: high, reused and colliding texture handles OK");
 }
 
+static void sparse_lights(void)
+{
+    static Frame f;
+    DWORD error;
+    BYTE create[] = {35,0,3,0, 0,0,0,0, 0,1,0,0, 255,255,255,255};
+    for (unsigned len = 1; len < sizeof create; ++len)
+        assert(!commands(&f, create, len, NULL, &error));
+    assert(commands(&f, create, sizeof create, NULL, &error));
+    assert(!f.tl.count && !f.defined_lights);
+    assert(light8(&f, UINT32_MAX, 0, NULL));
+    assert(f.tl.count == 1 && f.tl.lights[0].kind == 3);
+    assert(f.tl.lights[0].direction[2] == 0x3f800000);
+    assert(f.tl.lights[0].diffuse[2] == 0x3f800000 && !f.tl.lights[0].diffuse[3]);
+    assert(light8(&f, UINT32_MAX, 0, NULL) && f.tl.count == 1);
+    RS8Light lamp = {.kind = 1, .diffuse = {0, 0, 0x3f800000}};
+    assert(light8(&f, UINT32_MAX, 2, (const BYTE *)&lamp));
+    assert(f.tl.lights[0].kind == 1 && !f.tl.lights[0].diffuse[0]);
+    assert(light8(&f, UINT32_MAX, 1, NULL) && !f.tl.count);
+    for (unsigned i = 0; i < RS8_LIGHT_HANDLES - 1; ++i) {
+        lamp.diffuse[1] = i;
+        assert(light8(&f, i << 8, 2, (const BYTE *)&lamp));
+    }
+    // Reserve and disable undefined lights without allocating a definition.
+    assert(commands(&f, create, sizeof create, NULL, &error));
+    assert(light8(&f, 77, 1, NULL) && !light8(&f, 77, 2, (const BYTE *)&lamp));
+    assert(light8(&f, 256, 0, NULL) && f.tl.lights[0].diffuse[1] == 1);
+    assert(light8(&f, UINT32_MAX, 0, NULL) && !f.tl.lights[1].diffuse[1]);
+    lamp.diffuse[1] = 7;
+    assert(light8(&f, UINT32_MAX, 2, (const BYTE *)&lamp));
+    assert(f.tl.lights[0].diffuse[1] == 1 && f.tl.lights[1].diffuse[1] == 7);
+    assert(!light8(&f, 256, 3, NULL));
+    puts("Direct3D 8: sparse light creation, definition and activation OK");
+}
+
 int main(void)
 {
+    sparse_lights();
     copies();
     image_handles();
     long_commands();
@@ -223,7 +258,7 @@ int main(void)
     lamp[12] = 1;
     assert(commands(&f, lamp, sizeof lamp, &v, &error) && f.tl.count == 1 && f.tl.lights[0].kind == 1);
     for (unsigned i = 0; i < 7; ++i) assert(light8(&f, i, 0, NULL));
-    assert(!light8(&f, 9, 0, NULL) && !light8(&f, 256, 1, NULL));
+    assert(!light8(&f, 9, 0, NULL) && light8(&f, 256, 1, NULL) && f.tl.count == 8);
     assert(light8(&f, 15, 1, NULL) && f.tl.count == 7 && f.enabled[0] == 6);
     BYTE matrix[72] = {36,0,1,0, 0,1,0,0, 0,0,0,64};
     assert(commands(&f, matrix, sizeof matrix, &v, &error) && f.tl.world[0] == 0x40000000);

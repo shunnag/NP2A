@@ -224,7 +224,9 @@ static BOOL lighting(unsigned level)
         light.Diffuse.r = light.Diffuse.g = .125f;
         light.Diffuse.b = level == 2 ? 0.f : .125f;
         for (unsigned i = 0; i < 8; ++i) {
-            unsigned slot = level == 2 && i == 3 ? 8 : i;
+            // Exercise sparse light numbers independently of the active count.
+            static const DWORD slots[] = {0, 1, 255, 3, 256, 257, 511, 512};
+            DWORD slot = level == 2 && i == 3 ? 513 : slots[i];
             TRY("Eight lights", IDirect3DDevice8_SetLight(dev, slot, &light));
             TRY("Eight enables", IDirect3DDevice8_LightEnable(dev, slot, TRUE));
         }
