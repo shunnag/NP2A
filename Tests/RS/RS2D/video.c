@@ -27,8 +27,12 @@ static const VIDEO_MODE_INFORMATION modes[] = {
 #ifdef RS_XPDM_LAB
 #define RGB565_MODE(i,w,h) {sizeof(VIDEO_MODE_INFORMATION), i, w, h, 2*(w), 1, 16, 60, 271, 203, 5, 6, 5, \
                             0xf800, 0x07e0, 0x001f, LINEAR_FLAGS, w, h, 0}
-    RGB565_MODE(1,640,480), RGB565_MODE(2,800,600), RGB565_MODE(3,1024,768)
+    RGB565_MODE(1,640,480), RGB565_MODE(2,800,600), RGB565_MODE(3,1024,768),
 #undef RGB565_MODE
+#define XRGB_MODE(i,w,h) {sizeof(VIDEO_MODE_INFORMATION), i, w, h, 4*(w), 1, 32, 60, 271, 203, 8, 8, 8, \
+                           0xff0000, 0x00ff00, 0x0000ff, LINEAR_FLAGS, w, h, 0}
+    XRGB_MODE(4,640,480), XRGB_MODE(5,800,600)
+#undef XRGB_MODE
 #endif
 };
 
@@ -56,10 +60,21 @@ static VP_STATUS NTAPI find(PVOID extension, PVOID context, PWSTR arg,
         a->control = NULL;
         return ERROR_DEV_NOT_EXIST;
     }
+    // NT 5.0 reads these per-adapter values through the video port.
+    // Size is in bytes (Win32_VideoController.AdapterRAM). Report the
+    // memory visible to DirectDraw, never the sum of attached PCI cards.
+    ULONG memory = VRAM;
+    VideoPortSetRegistryParameters(a, L"HardwareInformation.MemorySize", &memory, sizeof(memory));
+#define IDENTIFY(field, name) VideoPortSetRegistryParameters(a, L"HardwareInformation." field, name, sizeof(name))
+    IDENTIFY(L"ChipType", L"NPDISP");
+    IDENTIFY(L"DacType", L"Digital");
+    IDENTIFY(L"AdapterString", L"NP2A-RS NPDISP");
+    IDENTIFY(L"BiosString", L"No video BIOS");
+#undef IDENTIFY
     a->available = 1;
 #ifdef RS_XPDM_LAB
     if (VideoPortReadRegisterUlong(a->control+18) == 0x565)
-        a->available = sizeof(modes)/sizeof(modes[0]);
+        a->available = VideoPortReadRegisterUlong(a->control+19) == 0x888 ? sizeof(modes)/sizeof(modes[0]) : 4;
 #endif
     return NO_ERROR;
 }
@@ -160,7 +175,11 @@ static VP_STATUS control(Adapter *a, PVIDEO_REQUEST_PACKET p)
         VideoPortWriteRegisterUlong(a->control+3, m->VisScreenHeight);
         VideoPortWriteRegisterUlong(a->control+4, m->BitsPerPlane);
         VideoPortWriteRegisterUlong(a->control+5, m->ScreenStride);
-        VideoPortWriteRegisterUlong(a->control+6, m->BitsPerPlane == 16 ? 0x565 : 1);
+        ULONG kind = m->BitsPerPlane == 16 ? 0x565 : 1;
+#ifdef RS_XPDM_LAB
+        if (kind == 1 && VideoPortReadRegisterUlong(a->control+19) == 0x888) kind = 0x888;
+#endif
+        VideoPortWriteRegisterUlong(a->control+6, kind);
         if (!(VideoPortReadRegisterUlong(a->control+10) & 2) ||
             VideoPortReadRegisterUlong(a->control+2) != m->VisScreenWidth ||
             VideoPortReadRegisterUlong(a->control+3) != m->VisScreenHeight ||

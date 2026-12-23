@@ -63,7 +63,7 @@ bool rs_nd2_save(STFLAGH file)
     crc = update_crc(crc, rs_nd2.pixels, header.size);
     if (statflag_write(file, &header, sizeof(header)) ||
         (header.size && statflag_write(file, rs_nd2.pixels, header.size))) return false;
-    if (header.state.active == ND2_RGB565) {
+    if (nd2_paged(header.state.active)) {
         uint32_t base = rs_nd2.scan_base;
         if (!rs_nd2.output || !nd2_scan_valid(&header.state, base) ||
             statflag_write(file, &base, sizeof(base))) return false;
@@ -100,7 +100,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     ND2Pointer cursor = {0};
     uint8_t *shape = NULL;
     uint32_t base = 0;
-    if (header.state.active == ND2_RGB565) {
+    if (nd2_paged(header.state.active)) {
         if (!rs_nd2.output || extra != sizeof(base) || statflag_read(file, &base, sizeof(base)) ||
             !nd2_scan_valid(&header.state, base)) return false;
         sum = update_crc(sum, &base, sizeof(base));

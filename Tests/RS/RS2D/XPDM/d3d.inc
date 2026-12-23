@@ -21,14 +21,14 @@ static void clear_context(void)
 // on the back buffer without retaining a DirectDraw surface pointer.
 static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle)
 {
-    if (!owner || !owner->target.rgb565) return;
+    if (!owner) return;
     Render *r = &owner->target;
     if (r->base != newFront) return;
     if (owner->dirty || owner->inside) owner->failed = TRUE;
     owner->cleared = FALSE;
     r->base = oldFront;
     if (backHandle) owner->handle = backHandle;
-    if (!targets_valid(r->base, r->draw.width, r->draw.height, r->pitch, r->depth, r->zPitch, 1) ||
+    if (!targets_valid(r->base, r->draw.width, r->draw.height, r->pitch, r->depth, r->zPitch, r->rgb565) ||
         (r->image && !image_valid(r, r->image)))
         owner->failed = TRUE;
 }
@@ -214,8 +214,12 @@ static DWORD APIENTRY rs_dp2(D3DNTHAL_DRAWPRIMITIVES2DATA *d)
     DWORD size = d->dwVertexSize;
     d->dwErrorOffset = 0;
     d->ddrval = DDERR_UNSUPPORTED;
-    DWORD supported =
-        D3DNTHALDP2_USERMEMVERTICES | D3DNTHALDP2_SWAPVERTEXBUFFER | D3DNTHALDP2_SWAPCOMMANDBUFFER;
+    // Direct3D 8 also sets REQVERTEXBUFSIZE on a state-only submission.
+    // We consume synchronously and never swap either buffer. The requested
+    // sizes are hints for replacement buffers, not lengths of the inputs.
+    DWORD supported = D3DNTHALDP2_USERMEMVERTICES | D3DNTHALDP2_SWAPVERTEXBUFFER |
+                      D3DNTHALDP2_SWAPCOMMANDBUFFER | D3DNTHALDP2_REQVERTEXBUFSIZE |
+                      D3DNTHALDP2_REQCOMMANDBUFSIZE;
     if (d->dwFlags & ~supported || size > 128 || d->dwVertexLength > 32768 || d->dwCommandLength > 65536 ||
         !d->dwCommandLength)
         return DDHAL_DRIVER_HANDLED;

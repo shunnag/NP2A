@@ -43,7 +43,7 @@ static BOOL request(HANDLE port, ULONG code, void *in, ULONG n, void *out, ULONG
     return !error && done >= size;
 }
 
-enum { MODE_LIMIT = 4 };
+enum { MODE_LIMIT = 6 };
 
 static ULONG read_modes(HANDLE port, VIDEO_MODE_INFORMATION *table)
 {
@@ -220,7 +220,7 @@ HSURF APIENTRY DrvEnableSurface(DHPDEV display)
     p->registers = ranges.VirtualAddress;
     if (!p->registers || p->registers[0] != 0x3244504e) goto fail;
     ULONG format = p->bpp == 16 ? BMF_16BPP : BMF_32BPP;
-    ULONG hooks = p->bpp == 16 ? 0 : HOOK_BITBLT | HOOK_COPYBITS;
+    ULONG hooks = p->bpp == 16 || p->pitch != STRIDE ? 0 : HOOK_BITBLT | HOOK_COPYBITS;
     p->surface = (HSURF)EngCreateBitmap(size, p->pitch, format, BMF_TOPDOWN, p->bits);
     if (!p->surface || !EngAssociateSurface(p->surface, p->device, hooks)) goto fail;
     EngAcquireSemaphore(lock);

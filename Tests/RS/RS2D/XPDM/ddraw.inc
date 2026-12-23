@@ -112,9 +112,14 @@ static BYTE *pixel(Display *p, PDD_SURFACE_GLOBAL g, LONG x, LONG y)
 {
     return (BYTE *)p->bits + g->fpVidMem + y * g->lPitch + x * (p->bpp / 8);
 }
+static BOOL can_flip(const Display *p)
+{
+    return p && p == primary && p->registers &&
+           (p->bpp == 16 || (p->bpp == 32 && p->registers[19] == 0x888));
+}
 static BOOL scan_page(Display *p, DWORD base)
 {
-    if (!p || p != primary || p->bpp != 16 || !p->registers) return FALSE;
+    if (!can_flip(p)) return FALSE;
     p->registers[17] = base;
     return p->registers[17] == base;
 }
@@ -122,7 +127,7 @@ static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle);
 static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
 {
     Display *p = d->lpDD->dhpdev;
-    if (!p || p != primary || p->bpp != 16 ||
+    if (!can_flip(p) ||
         (d->dwFlags & ~(DDFLIP_WAIT | DDFLIP_DONOTWAIT | DDFLIP_NOVSYNC)))
         return DDHAL_DRIVER_NOTHANDLED;
     RECTL full = {0, 0, (LONG)p->width, (LONG)p->height};
@@ -155,7 +160,7 @@ static DWORD APIENTRY rs_flip_gdi(PDD_FLIPTOGDISURFACEDATA d)
     Display *p = d->lpDD->dhpdev;
     EngAcquireSemaphore(lock);
     d->ddRVal =
-        !d->dwToGDI || (p && p == primary && (p->bpp == 32 || scan_page(p, 0))) ? DD_OK : DDERR_GENERIC;
+        !d->dwToGDI || (p && p == primary && (!can_flip(p) || scan_page(p, 0))) ? DD_OK : DDERR_GENERIC;
     EngReleaseSemaphore(lock);
     return DDHAL_DRIVER_HANDLED;
 }
@@ -291,7 +296,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     c->dwZBufferBitDepths = DDBD_16;
     c->ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE |
                         DDSCAPS_VIDEOMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE;
-    if (p->bpp == 16)
+    if (can_flip(p))
         c->ddsCaps.dwCaps |= DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER;
     c->dwVidMemTotal = VRAM;
     c->dwVidMemFree = VRAM - FB_SIZE;
@@ -311,7 +316,7 @@ BOOL APIENTRY DrvEnableDirectDraw(DHPDEV dh, DD_CALLBACKS *drv, DD_SURFACECALLBA
     surface->dwFlags = DDHAL_SURFCB32_BLT | DDHAL_SURFCB32_DESTROYSURFACE;
     surface->DestroySurface = rs_destroy;
     surface->Blt = rs_blt;
-    if (((Display *)dh)->bpp == 16) {
+    if (can_flip((Display *)dh)) {
         surface->dwFlags |= DDHAL_SURFCB32_FLIP | DDHAL_SURFCB32_GETFLIPSTATUS;
         surface->Flip = rs_flip;
         surface->GetFlipStatus = rs_flip_status;

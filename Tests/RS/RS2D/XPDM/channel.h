@@ -77,13 +77,12 @@ static inline int window_valid(ULONG base, ULONG width, ULONG height, ULONG pitc
 static inline int targets_valid(ULONG base, ULONG width, ULONG height, ULONG pitch, ULONG depth, ULONG zPitch,
                                 ULONG rgb565)
 {
-    if (rgb565 == 1) {
-        // A flipped chain may reuse byte zero for one complete back
-        // buffer. The miniport and scanout validate the live page.
-        if (base ? !heap_valid(base, width, height, pitch, 2)
-                 : (!width || width > XRES || !height || height > YRES || pitch != width * 2 || (pitch & 3)))
-            return 0;
-    } else if (rgb565 || !window_valid(base, width, height, pitch))
+    // A flipped chain may reuse byte zero for one complete back
+    // buffer. The miniport and scanout validate the live page.
+    if (rgb565 > 1) return 0;
+    ULONG bytes = rgb565 ? 2 : 4;
+    if (base ? !heap_valid(base, width, height, pitch, bytes)
+             : (!width || width > XRES || !height || height > YRES || pitch != width * bytes || (pitch & 3)))
         return 0;
     if (!depth) return !zPitch;
     if (depth < FB_SIZE || ((depth | zPitch) & 3) || zPitch < width * 2 || zPitch > STRIDE ||

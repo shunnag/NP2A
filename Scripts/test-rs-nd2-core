@@ -150,18 +150,19 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     run("restore-pointer", *bad)
     print("NPDISP hardware pointer: VRAM, composite, save/load and malformed shapes OK", flush=True)
 
-    run("save-565")
-    data = state.read_bytes()
-    size, = struct.unpack_from("<I", data, pos + 12)
-    if data[pos:pos+10] != b"NPDISP2K\0\0" or size != 36 + 0x300002 + 8:
-        raise SystemExit("Unexpected RGB565 state size")
-    bad = []
-    for name, offset in (("tag", 16), ("mode", 20), ("data", 52), ("base", 16 + size - 8),
-                         ("alignment", 16 + size - 6), ("checksum", 16 + size - 1)):
-        i = pos + offset
-        invalid("rgb565-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
-    run("restore-565", *bad)
-    print("NPDISP RGB565: flipped page, save/load and malformed records OK", flush=True)
+    for mode, step in (("565", 2), ("xrgb", 4)):
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        size, = struct.unpack_from("<I", data, pos + 12)
+        if data[pos:pos+10] != b"NPDISP2K\0\0" or size != 36 + 0x300000 + step + 8:
+            raise SystemExit(f"Unexpected {mode} state size")
+        bad = []
+        for name, offset in (("tag", 16), ("mode", 20), ("data", 52), ("base", 16 + size - 8),
+                             ("alignment", 16 + size - 6), ("checksum", 16 + size - 1)):
+            i = pos + offset
+            invalid(mode + "-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+        run(f"restore-{mode}", *bad)
+        print(f"NPDISP {mode} flipped page, save/load and malformed records OK", flush=True)
 
     disk = base / "data.hdi"
     with disk.open("xb") as image:

@@ -11,8 +11,16 @@
 #define ND2_CONTROL 0xefff0000u
 enum { ND2_SIZE = 64 * 1024 * 1024, ND2_PAGE = 4096 };
 
-// RS-only opt-in RGB565. Does not change public NPDISP mode numbers.
-enum { ND2_RGB565 = 0x565, ND2_SCAN = 0x44, ND2_HAS_565 = 0x48 };
+// Explicit opt-in to page flipping. Keep public NPDISP modes unchanged.
+enum {
+    ND2_RGB565 = 0x565, ND2_XRGB = 0x888,
+    ND2_SCAN = 0x44, ND2_HAS_565 = 0x48, ND2_HAS_XRGB = 0x4c
+};
+
+static inline bool nd2_paged(uint32_t kind)
+{
+    return kind == ND2_RGB565 || kind == ND2_XRGB;
+}
 
 typedef struct {
     uint32_t active, mode, address, status;

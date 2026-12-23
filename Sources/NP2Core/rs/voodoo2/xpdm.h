@@ -21,10 +21,11 @@ static inline int xpdm_copy_op(unsigned op)
 // is being scanned out. Neither the colour nor Z copy may touch the
 // visible page. Check only after validating the dimensions and pitches.
 static inline int xpdm_hidden(unsigned code, unsigned base, unsigned pitch, unsigned w, unsigned h,
-                              unsigned screen_w, unsigned screen_h, unsigned scan)
+                              unsigned screen_w, unsigned screen_h, unsigned scan, unsigned pixel_bytes)
 {
+    if (code != XPDM_Z && code != (pixel_bytes == 2 ? XPDM_565 : XPDM_COPY)) return 0;
     if (base < XPDM_HEAP &&
-        (code != XPDM_565 || base || w != screen_w || h != screen_h || pitch != w * 2))
+        (code == XPDM_Z || base || w != screen_w || h != screen_h || pitch != w * pixel_bytes))
         return 0;
-    return base + pitch * h <= scan || base >= scan + screen_w * screen_h * 2;
+    return base + pitch * h <= scan || base >= scan + screen_w * screen_h * pixel_bytes;
 }

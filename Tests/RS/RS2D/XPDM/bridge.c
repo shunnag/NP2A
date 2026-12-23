@@ -160,11 +160,12 @@ ULONG show_frame(Pair *pair, const Render *q, ULONG size, UCHAR *pixels, ULONG *
         return 0;
     ULONG w = q->draw.width, h = q->draw.height;
     if (READ_REGISTER_ULONG(control + 4) != (q->rgb565 ? 16u : 32u)) return 0;
-    if (q->rgb565) {
+    {
+        ULONG bytes = q->rgb565 ? 2 : 4;
         ULONG sw = READ_REGISTER_ULONG(control + 2), sh = READ_REGISTER_ULONG(control + 3);
         ULONG scan = READ_REGISTER_ULONG(control + 17);
-        if (!xpdm_hidden(XPDM_565, q->base, q->pitch, w, h, sw, sh, scan) ||
-            (q->depth && !xpdm_hidden(XPDM_Z, q->depth, q->zPitch, w, h, sw, sh, scan)))
+        if (!xpdm_hidden(q->rgb565 ? XPDM_565 : XPDM_COPY, q->base, q->pitch, w, h, sw, sh, scan, bytes) ||
+            (q->depth && !xpdm_hidden(XPDM_Z, q->depth, q->zPitch, w, h, sw, sh, scan, bytes)))
             return 0;
     }
     if (KeGetCurrentIrql() != PASSIVE_LEVEL) return 0;

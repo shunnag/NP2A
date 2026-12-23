@@ -16,7 +16,7 @@ static bool valid_copy(const CopyRequest *q, unsigned first, unsigned end)
 static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsigned capacity,
                       const CopyRequest *q)
 {
-    unsigned first = q && q->code == XPDM_565 && !q->base ? 0 : XPDM_HEAP;
+    unsigned first = q && q->code != XPDM_Z && !q->base ? 0 : XPDM_HEAP;
     if (!pair || !vram || !valid_copy(q, first, capacity) || cards != q->cards ||
         (cards == 2 && !v2_linked(pair, pair + 1)))
         return false;
@@ -58,8 +58,9 @@ static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned ca
     if (!pair || !cards || !xpdm_copy_op(op)) return ND2_UNSUPPORTED;
     if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &q, sizeof q) ||
         q.code != op || !valid_copy(&q, 0, XPDM_BYTES)) return ND2_INVALID;
-    if (d->state.active == ND2_RGB565) {
-        if (op == XPDM_COPY || !xpdm_hidden(op, q.base, q.pitch, q.width, q.height, w, h, d->scan_base))
+    if (nd2_paged(d->state.active)) {
+        unsigned bytes = d->state.active == ND2_RGB565 ? 2 : 4;
+        if (!xpdm_hidden(op, q.base, q.pitch, q.width, q.height, w, h, d->scan_base, bytes))
             return ND2_INVALID;
     } else if (w != 1024 || h != 768 || q.base < XPDM_HEAP || op == XPDM_565) {
         return ND2_INVALID;

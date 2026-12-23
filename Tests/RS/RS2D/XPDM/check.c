@@ -448,6 +448,42 @@ static void host_transfer(V2Card *pair, unsigned cards, CopyRequest q)
     }
     nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, 0);
     assert(nd2_scanout(&d)[0] == 0xff0000 && nd2_scanout(&d)[1] == 0xff);
+    // XRGB flips require explicit opt-in. Check the last legal page
+    // and both edges of the scanned range for colour and Z copies.
+    nd2_write(&d, ND2_CONTROL + 8, 4, 640);
+    nd2_write(&d, ND2_CONTROL + 12, 4, 480);
+    nd2_write(&d, ND2_CONTROL + 16, 4, 32);
+    nd2_write(&d, ND2_CONTROL + 20, 4, 2560);
+    nd2_write(&d, ND2_CONTROL + 24, 4, 1);
+    nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, FB_SIZE);
+    assert(!d.scan_base);
+    nd2_write(&d, ND2_CONTROL + 24, 4, ND2_XRGB);
+    assert(d.state.active == ND2_XRGB);
+    unsigned end_page = VRAM - 2560 * 480;
+    nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, end_page + 4);
+    assert(!d.scan_base);
+    q = (CopyRequest){XPDM_VERSION, sizeof q, XPDM_COPY, cards, end_page, 2560, 640, 480};
+    assert(issue(&d, q.code, &q) == ND2_OK);
+    nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, end_page);
+    assert(nd2_scanout(&d) == d.pixels + end_page / 4 && nd2_scanout(&d)[640] == 0x00ff00);
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    q.base = 0;
+    q.height = 479;
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    q.height = 480;
+    q.code = XPDM_565;
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    q.code = XPDM_COPY;
+    d.dirty = false;
+    assert(issue(&d, q.code, &q) == ND2_OK && !d.dirty && d.pixels[0] == 0xff0000);
+    q.code = XPDM_Z;
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    q.base = end_page - 2560 * 480 + 4;
+    assert(issue(&d, q.code, &q) == ND2_INVALID);
+    q.base -= 4;
+    assert(issue(&d, q.code, &q) == ND2_OK);
+    nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, 0);
+    assert(d.dirty && nd2_scanout(&d) == d.pixels && d.pixels[1] == 0xff);
     nd2_destroy(&d);
     assert(!d.extension);
 }

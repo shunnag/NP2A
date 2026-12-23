@@ -55,7 +55,7 @@ void nd2_destroy(ND2 *d)
 bool nd2_valid(const ND2State *s)
 {
     // Pending register writes do not describe the live scanout.
-    return (s->active <= 1 || (s->active == ND2_RGB565 && s->mode <= 2)) &&
+    return (s->active <= 1 || (nd2_paged(s->active) && s->mode <= 2)) &&
            s->status <= UNSUPPORTED && s->mode < MODE_COUNT &&
            modes[s->mode].width * modes[s->mode].height <= ND2_SIZE / 4;
 }
@@ -64,16 +64,16 @@ bool nd2_scan_valid(const ND2State *s, uint32_t offset)
 {
     // A flip can select the primary or one complete, aligned page in
     // the miniport's private DirectDraw heap. Ignore pending geometry.
-    if (s->active != ND2_RGB565 || !nd2_valid(s)) return false;
+    if (!nd2_paged(s->active) || !nd2_valid(s)) return false;
     Size m = modes[s->mode];
     return !offset || (!(offset & 3) && offset >= ND2_DD_FIRST &&
-                       offset <= ND2_DD_END - m.width * m.height * 2);
+                       offset <= ND2_DD_END - m.width * m.height * (s->active == ND2_RGB565 ? 2 : 4));
 }
 
 bool nd2_geometry(const ND2 *d, unsigned *width, unsigned *height)
 {
     if (!d->pixels || !d->state.active || !nd2_valid(&d->state)) return false;
-    if (d->state.active == ND2_RGB565 && (!d->output || !nd2_scan_valid(&d->state, d->scan_base)))
+    if (nd2_paged(d->state.active) && (!d->output || !nd2_scan_valid(&d->state, d->scan_base)))
         return false;
     *width = modes[d->state.mode].width;
     *height = modes[d->state.mode].height;
@@ -87,7 +87,7 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
     d->state.active = kind;
     d->scan_base = 0;
     d->composited = false;
-    if (kind == ND2_RGB565) {
+    if (nd2_paged(kind)) {
         free(d->shape);
         d->shape = NULL;
         d->cursor = (ND2Pointer){0};
@@ -544,7 +544,7 @@ static unsigned dd_rectangle(ND2 *d)
     unsigned w, h;
     if (!d->accelerate || !nd2_geometry(d, &w, &h)) return UNSUPPORTED;
     bool packed = d->state.active == ND2_RGB565;
-    if (!packed && (w != 1024 || h != 768)) return UNSUPPORTED;
+    if (!nd2_paged(d->state.active) && (w != 1024 || h != 768)) return UNSUPPORTED;
     ND2Rect q;
     if (!nd2_request(d, &q, sizeof q) || q.version != ND2_RECT_VERSION || q.size != sizeof q ||
         q.bits != (packed ? 16u : 32u) || !q.width || !q.height ||
@@ -585,7 +585,8 @@ static unsigned dd_rectangle(ND2 *d)
 static unsigned command(ND2 *d, unsigned op)
 {
     if (op == ND2_RECT) return dd_rectangle(d);
-    if (d->state.active == ND2_RGB565 && (op == BLIT || op == GDI || op == POINTER))
+    if (nd2_paged(d->state.active) && (op == POINTER ||
+        ((op == BLIT || op == GDI) && (d->state.active == ND2_RGB565 || d->scan_base))))
         return UNSUPPORTED;
     if (op == BLIT) return blit(d);
     if (op == GDI) return gdi(d);
@@ -644,12 +645,13 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case 0x10: return !s->active ? s->depth : s->active == ND2_RGB565 ? 16 : 32;
     case 0x14: return !s->active ? s->stride : modes[s->mode].width * (s->active == ND2_RGB565 ? 2 : 4);
     case ND2_SCAN: return d->scan_base;
+    case ND2_HAS_XRGB: return d->output ? ND2_XRGB : 0;
     case ND2_HAS_565: return d->output ? ND2_RGB565 : 0;
     case 0x28:
         if (s->active == ND2_RGB565) return PRESENT | ENABLED | MODES;
         return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
                       (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0) | (d->scale ? STRETCH : 0) |
-                      (d->effects ? EFFECTS | LINES : 0) | (d->pointer ? HOST_POINTER | HOST_ALPHA : 0);
+                      (d->effects ? EFFECTS | LINES : 0) | (d->pointer && s->active != ND2_XRGB ? HOST_POINTER | HOST_ALPHA : 0);
     case 0x2c: return ND2_BASE;
     case 0x30: return ND2_SIZE;
     case 0x34: return s->address;
@@ -674,11 +676,12 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             d->composited = false;
             d->resized = d->dirty = true;
         } else if ((value == 1 && s->depth == 32) ||
+                   (value == ND2_XRGB && d->output && s->depth == 32) ||
                    (value == ND2_RGB565 && d->output && s->depth == 16)) {
             for (unsigned i = 0; i < MODE_COUNT; ++i) {
                 if (modes[i].width == s->width && modes[i].height == s->height &&
                     modes[i].width * (s->depth / 8) == s->stride &&
-                    (value != ND2_RGB565 || i <= 2)) {
+                    (!nd2_paged(value) || i <= 2)) {
                     select_mode(d, i, value);
                     break;
                 }

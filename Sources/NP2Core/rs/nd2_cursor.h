@@ -163,6 +163,7 @@ const uint32_t *nd2_scanout(ND2 *d)
     unsigned w, h;
     if (!nd2_geometry(d, &w, &h)) return NULL;
     if (d->state.active == ND2_RGB565) return rgb565_scanout(d, w * h);
+    if (d->state.active == ND2_XRGB) return d->pixels + d->scan_base / 4;
     if (!d->shape) {
         d->composited = false;
         return d->pixels;
