@@ -18,7 +18,7 @@ class Measurements(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for name in ("windows2000-nd2-gdi.tsv", "windows2000-nd2.md",
+        for name in ("windows2000-nd2-gdi.tsv", "windows2000-nd2-movsd.tsv", "windows2000-nd2.md",
                      "windows2000-rs2d.tsv", "windows2000-rs2d.md",
                      "windows2000-scroll.tsv", "windows2000-wheel.md"):
             shutil.copyfile(CHECK["DOCS"] / name, self.root / name)
@@ -39,7 +39,7 @@ class Measurements(unittest.TestCase):
 
     def check(self):
         series = list(CHECK["check_drawing"]())
-        self.assertEqual(len(series), 6)
+        self.assertEqual(len(series), 7)
         for *_, pair in series:
             self.assertEqual(list(map(len, pair)), [6, 6])
         CHECK["check_scroll"]()
@@ -59,6 +59,12 @@ class Measurements(unittest.TestCase):
         path.write_bytes(path.read_bytes().rsplit(b"\n", 2)[0])
         with self.assertRaises(ValueError):
             self.check()
+
+    def test_movsd(self):
+        self.change("nd2-movsd.tsv", [
+            ("RSCOPY\t2\tBus", "RSCOPY\t2\tRS"), ("f28c22ad", "00000000"),
+            ("271128", "271129"), ("RSCOPY\t4", "RSCOPY\t3"),
+        ])
 
     def test_regions(self):
         self.change("rs2d.tsv", [

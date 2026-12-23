@@ -474,15 +474,19 @@ def check_drawing():
         "RSSCALE": ("拡大縮小", "画像の拡大縮小128回", "271128", "cb9ac722"),
         "Pointer": ("ポインタ", "ポインタ移動192地点、768フレーム", "-", "-"),
     })
+    yield from drawing_trials("nd2-movsd", "nd2", "NPDISP 0.3", {
+        "RSCOPY": ("画面メモリ", "公開版の可視領域転送128回", "271128", "f28c22ad"),
+    }, other="Bus")
     yield from drawing_trials("rs2d", "rs2d", "試作ドライバRS2D", {
         "RSCOPY": ("画面内の転送", "隙間をまたぐ転送128回", "271128", "cbb2d7e6"),
         "RSCOPY-Mixed": ("離れた領域", "隠れた面積を変えた転送128回", "271128", "f28c22ad"),
     })
 
 
-def drawing_trials(source, report, driver, cases):
+def drawing_trials(source, report, driver, cases, *, other="Windows"):
     fields = "test boot path pass guest_clocks_32 wall_ns process_cpu_ns pixels_checked checksum_rgb dirty_frames"
-    order = ("RS", "Windows", "Windows", "RS")
+    order = ("RS", other, other, "RS")
+    labels = ("1要素ずつ", "一括転送") if other == "Bus" else ("Windows側の描画", "RS側の描画")
     samples = {key: [] for key in cases}
     for where, row in records(DOCS / f"windows2000-{source}.tsv", fields.split()):
         key = row["test"]
@@ -511,7 +515,7 @@ def drawing_trials(source, report, driver, cases):
         if len(values) != 12:
             raise ValueError(f"{key}: expected 12 intervals")
         series = [[v / 1e6 for i, v in enumerate(values) if order[i//3] == name]
-                  for name in ("Windows", "RS")]
+                  for name in (other, "RS")]
         before, after = map(median, series)
         result = (f"{int(pixels):,}画素、`{check}`" if key != "Pointer" else
                   "1起動につき3枚で計368,640画素")
@@ -521,7 +525,7 @@ def drawing_trials(source, report, driver, cases):
             raise ValueError(f"Check the {driver} table: " + line)
         detail = (f"2 CPUのWindows 2000で{driver}を1024×768、32ビットに設定。Mac側のプロセスCPU時間を比べました。"
                   "4回の起動で各3回計測し、有効、無効、無効、有効の順に切り替えました。")
-        yield (title, label + "のCPU時間", "ms", detail, source, ("Windows側の描画", "RS側の描画"), series)
+        yield (title, label + "のCPU時間", "ms", detail, source, labels, series)
 
 
 def check_scroll():
@@ -685,7 +689,8 @@ if __name__ == "__main__":
         display = check_desktop()
         drawing = list(check_drawing())
         check_scroll()
-        print("24 GDI boots / 72 samples and 10 scroll boots / 960 events plus 480 rapid detents verified")
+        print(f"{4*len(drawing)} GDI boots / {12*len(drawing)} samples and "
+              "10 scroll boots / 960 events plus 480 rapid detents verified")
         check_intervals("lto", ("O3", "ThinLTO", "FullLTO"), 3)
         check_intervals("registers", ("base", "compare", "compare-copy"), 4)
         check_intervals("code", ("base", "bounded"), 8)
