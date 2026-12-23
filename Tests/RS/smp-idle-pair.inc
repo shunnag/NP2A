@@ -78,6 +78,30 @@ worker:
      * floating point and SSE registers across idle and IRQ boundaries,
      * then wake the peer with a store through a second mapping. */
     mov ecx, 60000
+#ifdef IDLE_XMM
+    /* A scalar-only MOVMSKPS breaks a larger trace. Exercise the
+     * remaining packed arithmetic, a dependent move and memory sources
+     * across short time slices. Each lane must end at 60000. */
+    mov edi, 0x2f000
+    mov dword ptr [edi], 0x3f800000
+    movss xmm1, [edi]
+    shufps xmm1, xmm1, 0
+    movaps [edi], xmm1
+    xorps xmm2, xmm2
+1:  rdtsc
+    add [ebx+60], eax
+    movmskps edx, xmm2
+    addps xmm2, [edi]
+    mulps xmm2, xmm1
+    movaps xmm3, xmm2
+    subps xmm3, [edi]
+    addps xmm3, xmm1
+    movaps [edi+16], xmm3
+    dec ecx
+    jnz 1b
+    cvttss2si eax, xmm3
+    mov [ebx+24], eax
+#else
     fld1
     fldz
     pxor xmm0, xmm0
@@ -93,6 +117,7 @@ worker:
     jnz 1b
     fistp dword ptr [ebx+24]
     movd [ebx+60], xmm0
+#endif
     rdtsc
     mov [ebx+48], eax
     mov dword ptr [ebx+0x400024], 1

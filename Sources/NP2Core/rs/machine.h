@@ -285,6 +285,7 @@ typedef struct {
     int clocks;
     bool stop;
 } RSFloatRun;
+unsigned rs_xmm_series(const RSOp *, unsigned count, RSFloatRun *, unsigned mask);
 unsigned rs_x87_series(const RSOp *, unsigned count, RSFloatRun *, const uint8_t *code, unsigned size);
 bool rs_x87_loop(const RSOp *, unsigned count, uint32_t pc, const uint8_t *code, unsigned size);
 void rs_extended(const RSOp *);

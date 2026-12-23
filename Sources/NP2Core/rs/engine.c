@@ -519,9 +519,12 @@ static RSShadow execute_block(bool step)
         const RSOp *op = &block->op[i];
         bool implicit = op->kind == RS_CURSOR;
         Result status;
-        if (op->kind == RS_X87 && i + 1 < n && op[1].kind == RS_X87 && rs_runtime.jit) {
+        if ((op->kind == RS_X87 || (op->kind == RS_PACK && rs_runtime.afp &&
+             rs_fp_arithmetic(op->cc))) && i + 1 < n && op[1].kind == op->kind && rs_runtime.jit) {
             RSFloatRun batch = {.next = prev, .clocks = run.cycles};
-            unsigned done = rs_x87_series(op, n - i, &batch, code, block->size);
+            unsigned done = op->kind == RS_X87 ?
+                rs_x87_series(op, n - i, &batch, code, block->size) :
+                rs_xmm_series(op, n - i, &batch, mask);
             if (done) {
                 i += done - 1;
                 op = &block->op[i];

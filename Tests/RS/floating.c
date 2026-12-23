@@ -276,6 +276,42 @@ static void comparison_status(void)
     assert(a.d[0] == UINT32_MAX && a.d[1] == 0);
 }
 
+#if defined(__APPLE__) && defined(__aarch64__)
+static void arithmetic_runs(void)
+{
+    static const unsigned ops[] = {RSF_MUL, RSF_ADD, RSF_SUB};
+    unsigned saved = seed;
+    for (unsigned mode = 0; mode < 16; ++mode) {
+        unsigned csr = RSF_MASKS | ((mode & 7) << 13) | ((mode & 8) << 3);
+        for (unsigned k = 0; k < 2048; ++k) {
+            RSFloat machine[8], expected[8];
+            RSFStep work[24];
+            for (unsigned r = 0; r < 8; ++r)
+                for (unsigned j = 0; j < 4; ++j)
+                    machine[r].d[j] = (uint32_t)operand(k < 512 ? draw() % 24 : 24, 4);
+            memcpy(expected, machine, sizeof machine);
+            unsigned n = k % 25, flags = 0;
+            for (unsigned i = 0; i < n; ++i) {
+                unsigned d = draw() % 8, s = i % 3 ? draw() % 8 : d;
+                unsigned tag = draw() % 4;
+                work[i] = (RSFStep){&machine[d], &machine[s], tag};
+                if (tag == RSF_STEP_MOVE) expected[d] = expected[s];
+                else flags |= rs_fp_soft(&expected[d], &expected[s], ops[tag], 4, false, csr);
+            }
+            uint64_t before, old, after, current;
+            __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr"
+                             : "=r"(before), "=r"(old) :: "memory");
+            unsigned got = rs_fp_arm_series(work, n, csr);
+            __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr"
+                             : "=r"(after), "=r"(current) :: "memory");
+            assert(before == after && current == old);
+            assert(got == flags && !memcmp(machine, expected, sizeof machine));
+        }
+    }
+    seed = saved;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     const unsigned ops[] = {RSF_ADD, RSF_SUB, RSF_MUL, RSF_DIV, RSF_SQRT, RSF_MIN, RSF_MAX};
@@ -289,6 +325,9 @@ int main(int argc, char **argv)
 #if !defined(__x86_64__)
     afp = rs_fp_available();
     if (!afp && getenv("REQUIRE_AFP")) { fputs("FEAT_AFP unavailable\n", stderr); return 1; }
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (afp) arithmetic_runs();
+#endif
     xmm_memory();
     retry_memory();
 #endif

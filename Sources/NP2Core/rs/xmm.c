@@ -2,6 +2,7 @@
 // Legacy SSE and SSE2 encodings in the RS profile. Exact-width transfers
 // and staged writes preserve the old destination on an exception.
 #include "machine.h"
+#include "block.h"
 #include "runtime.h"
 #include "simd.h"
 #include <np2a_sse41.h>
@@ -163,6 +164,54 @@ static void half_move(unsigned dst, unsigned src, bool high, uint8_t *memory)
     const uint8_t *from = src == RS_MEM ? memory :
         rs_simd_register(src, 16) + (dst == RS_MEM ? offset : 8 - offset);
     memcpy(to, from, 8);
+}
+
+// In a mixed block a short string of packed instructions can fall out
+// of the trace compiler. Only register destinations and ordinary RAM
+// reads are allowed here. Their addresses and the full cycle budget
+// are proven before changing either host FP register.
+unsigned rs_xmm_series(const RSOp *o, unsigned count, RSFloatRun *run, unsigned mask)
+{
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (!rs_runtime.afp || !rs_modern() || !CPU_STAT_PM || CPU_STAT_VM86 ||
+        !CPU_STAT_PAGING || CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP ||
+        (SSE_MXCSR & RSF_MASKS) != RSF_MASKS || !rs_simd_ready(16)) return 0;
+    RSFStep work[RS_MAX_OPS];
+    unsigned done = 0, ops = 0, bytes = 0;
+    int cycles = run->clocks;
+    while (done < count && done < RS_MAX_OPS && cycles < CPU_REMCLOCK) {
+        const RSOp *a = &o[done];
+        if (a->kind != RS_PACK || a->rep || a->extra || a->width != 16 || a->dst >= 8) break;
+        uint64_t tag;
+        if (a->cc == RSF_MUL) tag = RSF_STEP_MUL;
+        else if (a->cc == RSF_ADD) tag = RSF_STEP_ADD;
+        else if (a->cc == RSF_SUB) tag = RSF_STEP_SUB;
+        else if (a->cc == RSV_ALIGNED || a->cc == RSV_UNALIGNED) tag = RSF_STEP_MOVE;
+        else break;
+        const void *from;
+        if (a->src == RS_MEM) {
+            unsigned at = rs_offset(a);
+            if (rs_xmm_aligned(a) && ((CPU_STAT_SREGBASE(a->seg) + at) & 15)) break;
+            from = rs_operand(a->seg, at, 16, false, false);
+            if (!from) break;
+        } else if (a->src < 8) from = &SSE_XMMREG(a->src);
+        else break;
+        work[done++] = (RSFStep){&SSE_XMMREG(a->dst), from, tag};
+        ops += tag != RSF_STEP_MOVE;
+        cycles += a->cycles;
+        bytes += a->len;
+    }
+    if (ops < 2) return 0;
+    SSE_MXCSR |= rs_fp_arm_series(work, done, SSE_MXCSR);
+    rs_runtime.afp_runs += ops;
+    run->clocks = cycles;
+    run->next = (run->next + bytes) & mask;
+    run->previous = (run->next - o[done - 1].len) & mask;
+    return done;
+#else
+    (void)o; (void)count; (void)run; (void)mask;
+    return 0;
+#endif
 }
 
 // Already decoded legacy XMM instructions inside a mixed block. Only

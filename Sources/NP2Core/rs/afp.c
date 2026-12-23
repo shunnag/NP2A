@@ -60,6 +60,33 @@ uint32_t rs_fp_arm(RSFloat *dst, const RSFloat *src, unsigned op,
 #undef APPLY
     return rs_fp_status((uint32_t)after);
 }
+
+// As in rs_fp_arm, the caller has verified FEAT_AFP and masked
+// exceptions. No call, host FP computation or guest access that can
+// fault is allowed between the two FPCR writes.
+uint32_t rs_fp_arm_series(const RSFStep *work, unsigned done, uint32_t csr)
+{
+    if (!done) return 0;
+    _Static_assert(sizeof(RSFStep) == 24, "AFP span");
+    uint64_t control, status, raised, config = rs_fp_control(csr);
+    const RSFStep *head = work;
+    // Keep sequential dependencies by loading operands inside the
+    // loop. In particular, do not form a fused multiply-add.
+    __asm__ volatile(
+        "mrs %0, fpcr\nmrs %1, fpsr\nmsr fpcr, %4\nmsr fpsr, xzr\n"
+        "1: ldp x9, x10, [%3]\nldr x11, [%3, #16]\n"
+        "ldr q0, [x9]\nldr q1, [x10]\nadd %3, %3, #24\n"
+        "cbnz x11, 2f\nfmul v0.4s, v0.4s, v1.4s\nb 5f\n"
+        "2: cmp x11, #1\nb.ne 3f\nfadd v0.4s, v0.4s, v1.4s\nb 5f\n"
+        "3: cmp x11, #2\nb.ne 4f\nfsub v0.4s, v0.4s, v1.4s\nb 5f\n"
+        "4: mov v0.16b, v1.16b\n"
+        "5: str q0, [x9]\ncmp %3, %5\nb.ne 1b\n"
+        "mrs %2, fpsr\nmsr fpcr, %0\nmsr fpsr, %1\n"
+        : "=&r"(control), "=&r"(status), "=&r"(raised), "+&r"(head)
+        : "r"(config), "r"(work + done)
+        : "x9", "x10", "x11", "v0", "v1", "memory", "cc");
+    return rs_fp_status((uint32_t)raised);
+}
 #else
 bool rs_fp_available(void) { return false; }
 

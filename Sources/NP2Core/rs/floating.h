@@ -75,6 +75,13 @@ enum { RSF_I32 = 0, RSF_F32 = 4, RSF_F64 = 8, RSF_CURRENT = 4 };
 typedef struct { uint8_t from, to, lanes, rc; } RSConversion;
 uint32_t rs_fp_convert(RSFloat *, const RSFloat *, RSConversion, uint32_t csr);
 
+#if defined(__APPLE__) && defined(__aarch64__)
+// A sequence of register writes. Each source is read after preceding
+// steps, so aliasing both a source and a destination is allowed.
+enum { RSF_STEP_MUL, RSF_STEP_ADD, RSF_STEP_SUB, RSF_STEP_MOVE };
+typedef struct { void *to; const void *from; uint64_t op; } RSFStep;
+uint32_t rs_fp_arm_series(const RSFStep *, unsigned count, uint32_t csr);
+#endif
 bool rs_fp_available(void);
 uint32_t rs_fp_soft(RSFloat *dst, const RSFloat *src, unsigned op,
                     unsigned width, bool scalar, uint32_t csr);

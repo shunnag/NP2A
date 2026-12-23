@@ -99,6 +99,26 @@
     test byte ptr [ebp+56], 1
     jz failed
     inc edi
+    /* The third instruction crosses into an unmapped page. Check the
+     * two preceding writes at #PF and leave the old destination intact.
+     * A retry must not repeat either arithmetic instruction. */
+    mov [ebp+60], ebx
+    mov dword ptr [0x28070], 0x0008feb0
+    movss xmm0, [esi-4]            /* 1 */
+    movaps xmm5, xmm0
+    movmskps eax, xmm0
+    addps xmm0, xmm0               /* 2 */
+    mulps xmm0, xmm0               /* 4 */
+load_tail:
+    movups xmm5, [esi-4]
+    movd eax, xmm0
+    cmp eax, 0x40800000
+    jne failed
+    cmp dword ptr [ebp+60], 1
+    jne failed
+    mov dword ptr [0x51190], 0
+    invlpg [esi]
+    mov dword ptr [0x28070], 0x0008ff00
     movaps xmm3, [ebp]
     movhps [esi-4], xmm3           /* fault before *either* half is written */
     cmp ebx, 1
@@ -125,6 +145,28 @@
     cmp eax, 10
     jne failed
     jmp done_halves
+    .org 0x2b0
+    pop edx
+    test edx, edx
+    jne tail_bad
+    mov edx, cr2
+    cmp edx, esi
+    jne tail_bad
+    .byte 0x81,0x3c,0x24
+    .long 0x1fc00 + (load_tail - start)
+    jne tail_bad
+    movd edx, xmm0
+    cmp edx, 0x40800000
+    jne tail_bad
+    movd edx, xmm5
+    cmp edx, 0x3f800000
+    jne tail_bad
+    inc dword ptr [ebp+60]
+    mov dword ptr [0x51190], 0x66003
+    invlpg [esi]
+    iretd
+tail_bad:
+    jmp failed
     .org 0x300
     pop edx
     cmp edx, 2
@@ -142,9 +184,38 @@
     inc ebx
     add dword ptr [esp], 4
     iretd
+    .org 0x360
+    inc ebx
+    stmxcsr [ebp+68]
+    movaps [ebp+80], xmm4
+    mov dword ptr [ebp+56], 0x1f80
+    ldmxcsr [ebp+56]
+    iretd
     .org 0x380
     clts
     inc ebx
     iretd
 done_halves:
+    /* With invalid unmasked the second operation must still trap
+     * before writing any lane. The handler masks it and retries. */
+    mov dword ptr [0x28098], 0x0008ff60
+    mov dword ptr [0x2809c], 0x00018e00
+    mov dword ptr [ebp+56], 0x1f00
+    ldmxcsr [ebp+56]
+    movss xmm3, [ebp]
+    movaps xmm4, [ebp]
+    movmskps eax, xmm3
+    addps xmm3, xmm3
+    mulps xmm4, xmm3
+    cmp ebx, 5
+    jne failed
+    cmp dword ptr [ebp+68], 0x1f01
+    jne failed
+    cmp dword ptr [ebp+80], 0x40000000
+    jne failed
+    cmp dword ptr [ebp+88], 0x7f800001
+    jne failed
+    movd eax, xmm4
+    cmp eax, 0x41000000
+    jne failed
 #endif
