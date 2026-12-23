@@ -153,6 +153,39 @@ static void image_handles(void)
     puts("Direct3D 8: high, reused and colliding texture handles OK");
 }
 
+static void color_stages(void)
+{
+    static Frame f;
+    RS8Image red = {1, 1, RS8_8888, 1, .offset = {FB_SIZE}, .pitch = {4}};
+    *replace8(&f, 27) = red;
+    RS8Stage *s = &f.packet.style.stage;
+    *s = (RS8Stage){.color = 2, .color1 = 3, .alpha = 2, .alpha1 = 1};
+    f.third.layer.stage = *s;
+    f.second.layer.stage = (RS8Stage){.color = 4, .color1 = 2, .color2 = 1};
+    assert(texture_ok(&f) && f.layers == 1 && f.packet.image.format == RS8_COLOR_ONLY);
+    f.tex1 = 27;
+    assert(texture_ok(&f) && f.layers == 3 && f.copied[1] == 27);
+    f.tex = 27;
+    assert(texture_ok(&f) && f.copied[0] == 27 && f.packet.image.levels);
+    f.tex = 0;
+    assert(texture_ok(&f) && !f.copied[0] && !f.packet.image.levels);
+    s->color1 = 2 | 16;
+    assert(texture_ok(&f) && !f.layers && !rs8_active(&f.packet.image));
+    s->color1 = 3;
+    s->alpha1 = 2;
+    assert(!rs8_untextured(s));
+    s->alpha = 1;
+    s->color2 = 2;
+    assert(rs8_untextured(s));
+    s->color = 3;
+    assert(!rs8_untextured(s));
+    s->color2 = 1;
+    assert(rs8_untextured(s));
+    f.tex = 27;
+    assert(texture_ok(&f) && !memcmp(&f.packet.image, &red, sizeof red));
+    puts("Direct3D 8: colour stages, termination and texture rebind OK");
+}
+
 static void sparse_lights(void)
 {
     static Frame f;
@@ -189,6 +222,7 @@ static void sparse_lights(void)
 
 int main(void)
 {
+    color_stages();
     sparse_lights();
     copies();
     image_handles();

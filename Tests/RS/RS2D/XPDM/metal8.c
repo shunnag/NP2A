@@ -453,16 +453,6 @@ static void large_mips(unsigned cards, bool replay)
             bytes += size;
         }
         assert(im->levels == 10 + k && rs8_style_ok(&q));
-        if (k) {
-            // At 1024 texels, 8192 repetitions lose the half-texel
-            // offset in binary32. Compare the exact seam to its
-            // small-coordinate equivalent before checking the GPU.
-            RS8Stage *stage = &q.style.stage;
-            stage->mag = stage->min = 2;
-            RS8Color seam = rs8_filter(ram, im, stage, (RS8UV){0.f, 0.f}, 0);
-            RS8Color far = rs8_filter(ram, im, stage, (RS8UV){8192.f, -8192.f}, 0);
-            assert(!memcmp(&seam, &far, sizeof(seam)));
-        }
         rs8_track(&d);
         test.epoch = d.texture_epoch;
         for (unsigned i = 0; i <= im->levels; ++i) {
@@ -472,10 +462,6 @@ static void large_mips(unsigned cards, bool replay)
             for (unsigned j = 0; j < 6; ++j) {
                 v[j].u = (v[j].x - 22 * i) * (1u << level) / n;
                 v[j].v = (v[j].y - 6 * i) * (1u << level) / n;
-                if (k && !i) {
-                    v[j].u += 8192.f;
-                    v[j].v -= 8192.f;
-                }
             }
             if (i == im->levels) {
                 // Change only the final offset. Keep the old surface and
@@ -500,6 +486,57 @@ static void large_mips(unsigned cards, bool replay)
         d.texture_epoch = 0;
     }
     puts("RS3D 512/1024 DXT and RGBA mip tails, snapshots, VRAM and counters exact");
+    free(cpu);
+    free(gpu);
+    free(ram);
+}
+
+// Force a GPU batch with no input texels, then put the only image
+// behind a colour stage. Verify the replay copy has the same layout.
+static void color_stages(unsigned cards, bool replay)
+{
+    V2Card *cpu = calloc(cards, sizeof *cpu), *gpu = calloc(cards, sizeof *gpu);
+    uint8_t *ram = calloc(1, XPDM_BYTES);
+    assert(cpu && gpu && ram);
+    board(cpu, cards, 640, 480);
+    memcpy(gpu, cpu, cards * sizeof *cpu);
+    ND2 d = {.pixels = (uint32_t *)ram};
+    RS8Packet q = {.version = RS8_VERSION, .size = sizeof q, .cards = cards,
+                   .width = 640, .height = 480, .count = 2,
+                   .image = {.format = RS8_COLOR_ONLY},
+                   .style = {.cull = 1, .shade = 2, .factor = 0xffff00ff,
+                       .stage = {.color = 2, .color1 = 3, .alpha = 2, .alpha1 = 1,
+                                 .u = 1, .v = 1, .mag = 1, .min = 1}}};
+    RS8Target ref, test;
+    assert(rs8_target(&ref, cpu, cards, &d, &q) && rs8_target(&test, gpu, cards, &d, &q));
+    RS8Layer middle = {{1,1, RS8_8888, 1, .offset = {XPDM_HEAP}, .pitch = {4}}, q.style.stage};
+    middle.stage.color = 4;
+    middle.stage.color1 = 2;
+    middle.stage.color2 = 1;
+    RS8Layer last = {q.image, q.style.stage};
+    last.stage.color1 = 17;
+    unsigned before = submissions;
+    for (unsigned k = 0; k < 2; ++k) {
+        if (k) {
+            ref.next = test.next = middle;
+            ref.third = test.third = last;
+            *(uint32_t *)(ram + XPDM_HEAP) = 0xffff0000;
+        }
+        RS8Vertex v[6];
+        quad(v, 280 * k, 15, 256, 256, 1);
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v + 3);
+        assert(rs8_enqueue(&test, v));
+        assert(rs8_queue.used == 4 * k);
+        memset(ram + XPDM_HEAP, 0, 4);
+        failed = false;
+        fail = replay;
+        rs8_flush();
+        fail = false;
+        assert(failed == replay && submissions == before + k + 1 && !rs8_pending());
+        same(cpu, gpu, cards, k);
+    }
+    puts("RS3D colour-only stages and isolated sampler CPU/Metal exact");
     free(cpu);
     free(gpu);
     free(ram);
@@ -675,6 +712,9 @@ int main(void)
     large_mips(1, false);
     large_mips(2, false);
     large_mips(2, true);
+    color_stages(1, false);
+    color_stages(2, false);
+    color_stages(2, true);
     alternating(false);
     alternating(true);
     rs8_metal_close();

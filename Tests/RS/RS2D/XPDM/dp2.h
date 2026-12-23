@@ -23,7 +23,7 @@ typedef struct {
     unsigned bump[6];
     RS8Second third;
     unsigned middle_bump[6];
-    unsigned tex1, tex2;
+    unsigned tex1, tex2, layers;
     // Image handles and cached binding identities are guest-local.
     // Keep them after the last byte of the shared draw packet.
     DWORD copied[3], keys[RS8_HANDLES];

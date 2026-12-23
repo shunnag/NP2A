@@ -71,6 +71,29 @@ typedef struct {
     unsigned u, v, mag, min, mip, coord;
 } RS8Stage;
 
+// A live colour stage may use just CURRENT, DIFFUSE, SPECULAR or
+// TFACTOR. Do not sample a dummy image or require a UV for it. The
+// runtime terminates the cascade if COLORARG1 is an absent texture.
+enum { RS8_COLOR_ONLY = 15 };
+static inline int rs8_untextured_op(unsigned op, unsigned a, unsigned b)
+{
+    if (op <= 1) return 1;
+    if (op > 11 && op != RS8_DOT3) return 0;
+    return (op == 3 || (a & 15) != 2) && (op == 2 || (b & 15) != 2);
+}
+
+static inline int rs8_untextured(const RS8Stage *t)
+{
+    return t->color > 1 && (t->color1 & 15) != 2 &&
+           rs8_untextured_op(t->color, t->color1, t->color2) &&
+           rs8_untextured_op(t->alpha, t->alpha1, t->alpha2);
+}
+
+static inline int rs8_active(const RS8Image *image)
+{
+    return image->levels || image->format == RS8_COLOR_ONLY;
+}
+
 // A second sampler and combiner. Never extend the original wire packet
 // in place. Older drivers submit exactly its 292 original bytes.
 typedef struct {

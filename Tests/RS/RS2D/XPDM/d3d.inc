@@ -218,8 +218,13 @@ static DWORD APIENTRY rs_vfy(D3DNTHAL_VALIDATETEXTURESTAGESTATEDATA *d)
 {
     EngAcquireSemaphore(lock);
     d->dwNumPasses = 1;
-    d->ddrval =
-        owner && owner->id == d->dwhContext && (!owner->tex || texture_ok(owner)) ? DD_OK : DDERR_UNSUPPORTED;
+    BOOL valid = owner && owner->id == d->dwhContext;
+#ifdef RS_XPDM_TL
+    if (valid) valid = texture_ok(owner);
+#else
+    if (valid && owner->tex) valid = texture_ok(owner);
+#endif
+    d->ddrval = valid ? DD_OK : DDERR_UNSUPPORTED;
     EngReleaseSemaphore(lock);
     return DDHAL_DRIVER_HANDLED;
 }

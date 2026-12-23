@@ -3,8 +3,8 @@
 #include <winver.h>
 
 #ifdef RS_XPDM_TL
-#define RS_VERSION "0.5.9.0"
-#define RS_NUMERIC 0,5,9,0
+#define RS_VERSION "0.5.10.0"
+#define RS_NUMERIC 0,5,10,0
 #define RS_NAME "NP2A-RS Direct3D 8 with RS T&L"
 #elif defined(RS_XPDM_DX8)
 #define RS_VERSION "0.5.0.0"

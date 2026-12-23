@@ -119,6 +119,7 @@ static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const R
                                   RS8UV uv, float lod)
 {
 #pragma clang fp contract(off)
+    if (!m->levels) return (RS8Color)0.f;
     // At 8192 repeats of a 1024-wide texture the float texel offset
     // can no longer retain the linear filter's half-texel bias. Reduce
     // only after interpolation, independently on each axis. This also

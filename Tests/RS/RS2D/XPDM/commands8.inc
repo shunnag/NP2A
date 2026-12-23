@@ -164,25 +164,44 @@ static BOOL stage8(Frame *f, const BYTE *p)
     return TRUE;
 }
 
+#ifdef RS_XPDM_TL
+static BOOL layer8(Frame *f, unsigned stage, DWORD key, DWORD transform, const RS8Stage *t, RS8Image *image)
+{
+    if (key) return (!transform || transform == 2) && binding8(f, stage, key, t->color, image);
+    if (!rs8_untextured(t)) return FALSE;
+    f->copied[stage] = 0;
+    image->format = RS8_COLOR_ONLY;
+    image->levels = 0;
+    return TRUE;
+}
+#endif
+
 static BOOL texture_ok(Frame *f)
 {
     // For XYZRHW the software vertex pipeline has already applied the
     // texture matrix. For XYZ the RS model-space path applies it.
     // Projected coordinates require a different vertex layout.
 #ifdef RS_XPDM_TL
-    const unsigned op = f->packet.style.stage.color;
-    const unsigned next = f->second.layer.stage.color;
-    BOOL dual = f->tex1 && op > 1 && next > 1;
-    const unsigned last = f->third.layer.stage.color;
-    BOOL triple = dual && f->tex2 && last > 1;
-    // A perturbation always consumes the next stage's colour texture.
-    if (rs8_bump(op) && (!dual || rs8_bump(next))) return FALSE;
-    if (dual && rs8_bump(next) && !triple) return FALSE;
-    if (triple && (rs8_bump(last) || (f->third.transform && f->third.transform != 2) ||
-        !binding8(f, 2, f->tex2, last, &f->third.layer.image))) return FALSE;
-    if (dual && ((f->second.transform && f->second.transform != 2) ||
-        !binding8(f, 1, f->tex1, next, &f->second.layer.image))) return FALSE;
-    return (!f->transform || f->transform == 2) && binding8(f, 0, f->tex, op, &f->packet.image);
+    const RS8Stage *first = &f->packet.style.stage;
+    const RS8Stage *second = &f->second.layer.stage;
+    const RS8Stage *third = &f->third.layer.stage;
+    f->layers = 0;
+    if (!f->tex && !rs8_untextured(first)) {
+        f->copied[0] = 0;
+        f->packet.image.levels = f->packet.image.format = 0;
+        return TRUE;
+    }
+    BOOL dual = first->color > 1 && second->color > 1 && (f->tex1 || rs8_untextured(second));
+    BOOL triple = dual && third->color > 1 && (f->tex2 || rs8_untextured(third));
+    // Bump mapping perturbs a real sample in the following stage.
+    if (rs8_bump(first->color) && (!dual || !f->tex1 || rs8_bump(second->color))) return FALSE;
+    if (dual && rs8_bump(second->color) && (!triple || !f->tex2)) return FALSE;
+    if (triple && (rs8_bump(third->color) ||
+        !layer8(f, 2, f->tex2, f->third.transform, third, &f->third.layer.image))) return FALSE;
+    if (dual && !layer8(f, 1, f->tex1, f->second.transform, second, &f->second.layer.image)) return FALSE;
+    if (!layer8(f, 0, f->tex, f->transform, first, &f->packet.image)) return FALSE;
+    f->layers = triple ? 3 : dual ? 2 : 1;
+    return TRUE;
 #else
     return f->tex < RS8_HANDLES && (f->transform == 0 || f->transform == 2) &&
            rs8_matches_image(f->packet.style.stage.color, f->images[f->tex].format) &&
@@ -194,21 +213,21 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 {
     if (!vp || !vp->v || !vp->stride || f->stencil || f->fill != 3) return FALSE;
     RS8Packet *q = &f->packet;
+#ifdef RS_XPDM_TL
+    if (!texture_ok(f)) {
+        xpdm_report(187, f->tex);
+        return FALSE;
+    }
+#else
     if (f->tex) {
         if (!texture_ok(f)) {
             xpdm_report(187, f->tex);
             return FALSE;
         }
-#ifndef RS_XPDM_TL
         const RS8Image *tex = &f->images[f->tex];
         for (unsigned i = 0; i < sizeof(*tex); ++i) ((BYTE *)&q->image)[i] = ((const BYTE *)tex)[i];
+    } else q->image.levels = 0;
 #endif
-    } else {
-        q->image.levels = 0;
-#ifdef RS_XPDM_TL
-        f->copied[0] = 0;
-#endif
-    }
     q->vertices = address8(vp->v);
     q->bytes = vp->bytes;
     q->stride = vp->stride;
@@ -225,8 +244,8 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         op = RS8_MODEL;
         f->tl.transform = f->transform;
     }
-    if (f->tex && f->tex1 && q->style.stage.color > 1 && f->second.layer.stage.color > 1) {
-        if (f->tex2 && f->third.layer.stage.color > 1) {
+    if (f->layers >= 2) {
+        if (f->layers == 3) {
             op = op == RS8_MODEL ? RS8_TRIPLE_MODEL : RS8_TRIPLE;
         } else if (rs8_bump(q->style.stage.color)) op = op == RS8_MODEL ? RS8_ENV_MODEL : RS8_ENV;
         else op = op == RS8_MODEL ? RS8_DUAL_MODEL : RS8_DUAL;

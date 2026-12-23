@@ -17,7 +17,7 @@ typedef struct {
     RS8Vec diffuse, ambient, specular, emissive, global;
     RS8Lamp lights[RS8_LIGHTS];
     float power, fog_start, fog_end, density, z0, z1;
-    unsigned tex_offset[3], tex_size[3], generate[3], transform[3], layers;
+    unsigned tex_offset[3], tex_size[3], generate[3], transform[3], layers, sampled;
     bool lit, normal_needed;
 } RS8Context;
 typedef struct {
@@ -102,8 +102,11 @@ static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
     c->normal_needed = c->lit;
     if (third && !next) return false;
     c->layers = third ? 3 : next ? 2 : !!q->image.levels;
+    c->sampled = 0;
     for (unsigned i = 0; i < c->layers; ++i) {
         const RS8Second *extra = i == 2 ? third : next;
+        if (!(i ? extra->layer.image.levels : q->image.levels)) continue;
+        c->sampled |= 1u << i;
         unsigned coord = i ? extra->layer.stage.coord : q->style.stage.coord;
         unsigned gen = coord >> 16, matrix = i ? extra->transform : t->transform;
         coord &= 65535;
@@ -279,6 +282,7 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
     o->uv = (RS8Vec)0.f;
     o->uv2 = (RS8UV)0.f;
     for (unsigned i = 0; i < c->layers; ++i) {
+        if (!(c->sampled & (1u << i))) continue;
         RS8Vec uv;
         if (!c->generate[i]) {
             uv = rs8_vector(src + c->tex_offset[i], c->tex_size[i], 0);
@@ -357,7 +361,7 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     v->x = t->x + (ndc.x + 1.f) * (.5f * t->width);
     v->y = t->y + (1.f - ndc.y) * (.5f * t->height);
     v->z = c->z0 + (c->z1 - c->z0) * fmaxf(0.f, fminf(1.f, ndc.z));
-    v->rw = c->q->image.levels ? rw : 1.f;
+    v->rw = c->sampled ? rw : 1.f;
     v->u = p->uv.x;
     v->v = p->uv.y;
     v->u1 = p->uv.z;

@@ -84,8 +84,11 @@ static bool rs8_argument(unsigned a)
 
 static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
 {
-    return rs8_image_valid(image, XPDM_HEAP, XPDM_BYTES) &&
-           rs8_matches_image(t->color, image->format) &&
+    bool unbound = image->format == RS8_COLOR_ONLY;
+    bool valid = unbound ? !image->levels && rs8_untextured(t) :
+                           rs8_image_valid(image, XPDM_HEAP, XPDM_BYTES) &&
+                           rs8_matches_image(t->color, image->format);
+    return valid &&
            t->color >= 1 && (t->color <= 11 || t->color == RS8_DOT3 || rs8_bump(t->color)) &&
            (t->alpha <= 11 || t->alpha == RS8_DOT3) && (t->u == 1 || t->u == 3) &&
            (t->v == 1 || t->v == 3) && t->mag >= 1 && t->mag <= 2 && t->min >= 1 && t->min <= 2 &&
@@ -100,7 +103,7 @@ static bool rs8_style_ok(const RS8Packet *q)
         (s->z && (s->compare_z < 1 || s->compare_z > 8)) ||
         (s->test && (s->compare < 1 || s->compare > 8 || s->reference > 255)) ||
         (s->blend && (!rs8_blend_op(s->source) || !rs8_blend_op(s->destination)))) return false;
-    return !q->image.levels || rs8_layer_ok(&q->image, &s->stage);
+    return !rs8_active(&q->image) || rs8_layer_ok(&q->image, &s->stage);
 }
 
 static uint16_t rs8_index16(const uint8_t *p)
@@ -161,11 +164,11 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
         src += 4;
     }
     v->u = v->v = v->u1 = v->v1 = v->u2 = v->v2 = 0;
-    if (third) memcpy(&v->u2, src + 8 * third->stage.coord, 8);
+    if (third && third->image.levels) memcpy(&v->u2, src + 8 * third->stage.coord, 8);
     if (next->image.levels) memcpy(&v->u1, src + 8 * next->stage.coord, 8);
     if (q->image.levels) {
         memcpy(&v->u, src + 8 * q->style.stage.coord, 8);
-    } else v->rw = 1.f;
+    } else if (!next->image.levels && !(third && third->image.levels)) v->rw = 1.f;
     return true;
 }
 
@@ -200,7 +203,7 @@ static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *k
     // A nearly singular projection can give one corner a very large UV
     // even on a small, visible triangle. Keep derivatives bounded here.
     // The sampler reduces the interpolated result before texel indexing.
-    if (q->image.levels) for (unsigned i = 0; i < 3; ++i) {
+    if (rs8_active(&q->image)) for (unsigned i = 0; i < 3; ++i) {
         if (!isfinite(v[i].u) || !isfinite(v[i].v) || !isfinite(v[i].u1) || !isfinite(v[i].v1) ||
             !isfinite(v[i].u2) || !isfinite(v[i].v2) ||
             fabsf(v[i].u2) > 0x1p27f || fabsf(v[i].v2) > 0x1p27f ||
@@ -250,7 +253,7 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const
     unsigned stride = 16 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4 + coords * 8;
     unsigned size;
     if ((q->fvf & ~0xfc0u) != 4 || coords > 8 || (q->image.levels && q->style.stage.coord >= coords) ||
-        (next->image.levels && next->stage.coord >= coords) || (third && third->stage.coord >= coords) ||
+        (next->image.levels && next->stage.coord >= coords) || (third && third->image.levels && third->stage.coord >= coords) ||
         !rs8_input(d, q, stride, &size)) return NULL;
     unsigned out = 3 * q->count * sizeof(RS8Vertex);
     RS8Vertex *verts = malloc(out + size);
@@ -404,7 +407,7 @@ static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
             }
             RS8Color src = w0 * color[0] + w1 * color[1] + w2 * color[2];
             RS8Color second = w0 * extra[0] + w1 * extra[1] + w2 * extra[2];
-            if (q->image.levels && s->stage.color != 1) {
+            if (rs8_active(&q->image) && s->stage.color != 1) {
                 RS8Color location = w0 * uv[0] + w1 * uv[1] + w2 * uv[2];
                 if (!affine) location /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
                 RS8Color diffuse = src, factor = rs8_rgba(s->factor);
@@ -413,12 +416,12 @@ static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
                 if (rs8_bump(s->stage.color))
                     location.zw = rs8_perturb(location.zw, t, r->bump, s->stage.color, &light);
                 else src = rs8_combine(&s->stage, factor, diffuse, src, t, second);
-                if (next->image.levels) {
+                if (rs8_active(&next->image)) {
                     RS8Color other = rs8_filter(r->ram, &next->image, &next->stage, location.zw, lod1);
                     other.xyz *= light;
                     bool bump = rs8_bump(next->stage.color);
                     if (!bump) src = rs8_combine(&next->stage, factor, diffuse, src, other, second);
-                    if (last->image.levels) {
+                    if (rs8_active(&last->image)) {
                         RS8UV tc = w0 * uv2[0] + w1 * uv2[1] + w2 * uv2[2];
                         if (!affine) tc /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
                         light = 1.f;
@@ -479,6 +482,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
     if (!dual && q.op != RS8_DRAW && q.op != RS8_MODEL) rs8_flush();
     switch (q.op) {
+    case RS8_COLOR_PROBE:
     case RS8_WIDE_PROBE:
     case RS8_TRIPLE_PROBE:
     case RS8_DXT_PROBE:
@@ -522,6 +526,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
                 if (r.third.stage.color <= 1 || rs8_bump(r.third.stage.color) ||
                     !rs8_layer_ok(&r.third.image, &r.third.stage)) return ND2_UNSUPPORTED;
             }
+            if ((first && !r.next.image.levels) || (middle && !r.third.image.levels))
+                return ND2_UNSUPPORTED;
             if (first || middle) {
                 memcpy(r.bump, first ? state.env.bump : state.middle_bump, sizeof r.bump);
                 unsigned op = first ? q.style.stage.color : r.next.stage.color;
@@ -529,7 +535,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
                 for (unsigned i = 0; i < 6; ++i)
                     if (!(fabsf(r.bump[i]) <= 32768.f)) return ND2_INVALID;
             }
-            if (!q.image.levels || q.style.stage.color <= 1 || r.next.stage.color <= 1 ||
+            if (!rs8_active(&q.image) || q.style.stage.color <= 1 || r.next.stage.color <= 1 ||
                 !rs8_layer_ok(&r.next.image, &r.next.stage)) return ND2_UNSUPPORTED;
         } else if (q.op == RS8_MODEL && !nd2_request(d, &data->model, sizeof data->model)) return ND2_INVALID;
         if (q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL || q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL)

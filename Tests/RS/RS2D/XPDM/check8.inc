@@ -38,6 +38,69 @@ static unsigned three_command(ND2 *d, const RS8Triple *p)
     return nd2_read(d, ND2_CONTROL + 0x3c, 4);
 }
 
+// Colour-only stages on both sides of a texture. Only the middle
+// stage may read UVs, and dimensionless images have no backing store.
+static void color_test(ND2 *d, V2Card *pair, unsigned cards, const RS8Dual *initial)
+{
+    Machine *m = d->context;
+    RS8Triple packet = {.env.dual = *initial};
+    RS8Packet *q = &packet.env.dual.model.packet;
+    RS8Layer *middle = &packet.env.dual.second.layer, *last = &packet.third.layer;
+    assert(issue8(d, q, RS8_COLOR_PROBE) == ND2_OK);
+    q->op = RS8_TRIPLE;
+    q->fvf = 0x104;
+    q->stride = 24;
+    q->bytes = 4 * q->stride;
+    middle->image = q->image;
+    middle->stage.coord = 0;
+    q->image = (RS8Image){.format = RS8_COLOR_ONLY};
+    q->style.stage.color1 = 3;
+    q->style.stage.alpha1 = 1;
+    q->style.stage.coord = 7; // ignored
+    q->style.factor = 0xffff00ff;
+    last->stage = q->style.stage;
+    last->stage.color1 = 17;
+    last->image = q->image;
+    *(uint32_t *)((uint8_t *)d->pixels + XPDM_HEAP) = 0xffff0000;
+    float v[4][6] = {{0,0,.5f,1,.25f,0}, {8,0,.5f,1,.25f,0},
+                     {8,8,.5f,1,.25f,0}, {0,8,.5f,1,.25f,0}};
+    memcpy(m->pages[0] + 1, v, sizeof v);
+    uint64_t before = pair->triangles;
+    last->image.levels = 1;
+    assert(three_command(d, &packet) == ND2_UNSUPPORTED);
+    last->image.levels = 0;
+    last->stage.color1 = 2;
+    assert(three_command(d, &packet) == ND2_UNSUPPORTED);
+    last->stage.color1 = 17;
+    last->stage.alpha1 = 2;
+    assert(three_command(d, &packet) == ND2_UNSUPPORTED);
+    last->stage.alpha1 = 1;
+    q->image.format = 0;
+    assert(three_command(d, &packet) == ND2_UNSUPPORTED && pair->triangles == before);
+    q->image.format = RS8_COLOR_ONLY;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            // TFACTOR with no coordinates at all.
+            float flat[4][4];
+            for (unsigned i = 0; i < 4; ++i) memcpy(flat[i], v[i], sizeof flat[i]);
+            memcpy(m->pages[0] + 1, flat, sizeof flat);
+            q->op = RS8_DRAW;
+            q->fvf = 4;
+            q->stride = sizeof flat[0];
+            q->bytes = sizeof flat;
+        }
+        assert(three_command(d, &packet) == ND2_OK);
+        for (unsigned i = 0; i < cards; ++i) {
+            V2Surface view;
+            assert(v2_surface(pair + i, &view));
+            for (unsigned y = i; y < 8; y += cards)
+                for (unsigned x = 0; x < 8; ++x)
+                    assert(pair[i].frame[v2_index(&view, pair[i].front ^ 1, x, y)] ==
+                           (pass ? 0xf81f : 0x07ff));
+        }
+    }
+}
+
 static void three_test(ND2 *d, V2Card *pair, unsigned cards, const RS8Dual *initial)
 {
     Machine *m = d->context;
@@ -307,6 +370,7 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
                            (pass == 3 ? 0x07e0 : 0x0400));
         }
     }
+    color_test(d, pair, cards, &original);
     three_test(d, pair, cards, &original);
 }
 

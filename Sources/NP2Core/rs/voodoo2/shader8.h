@@ -2,6 +2,7 @@
 // original order, including failed alpha/Z comparisons and 565 rounding.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
+_Static_assert(RS8_COLOR_ONLY == 15, "Metal colour stage format");
 #define MSL8(...) @#__VA_ARGS__
 static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     @"#pragma METAL fp contract(off)\n"
@@ -13,6 +14,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2; };
     struct Face { V v[3]; uint material; float inverse, lod, lod1, lod2; };
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
+    inline bool activeStage(device const Image &im) { return im.levels || im.format == 15; }
     struct Stage {
         uint color, color1, color2, alpha, alpha1, alpha2, u, v, mag, minFilter, mip, coord;
     };
@@ -99,6 +101,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
     inline float4 filtered(device const uchar *ram, device const Image &im, device const Stage &state,
                            float2 uv, float lod) {
+        if (!im.levels) return float4(0);
         if (abs(uv.x) >= 8192.0f) uv.x = state.u == 3 ? float(uv.x > 0) : uv.x - floor(uv.x);
         if (abs(uv.y) >= 8192.0f) uv.y = state.v == 3 ? float(uv.y > 0) : uv.y - floor(uv.y);
         bool linear = (lod > 0 ? state.minFilter : state.mag) == 2;
@@ -206,7 +209,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             uint j = s.shade == 1 ? 0 : 1, k = j * 2;
             float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
             float4 second = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
-            if (m.image.levels && s.t.color != 1) {
+            if (activeStage(m.image) && s.t.color != 1) {
                 float4 u0 = float4(v[0].u, v[0].v, v[0].u1, v[0].v1);
                 float4 u1 = float4(v[1].u, v[1].v, v[1].u1, v[1].v1);
                 float4 u2 = float4(v[2].u, v[2].v, v[2].u1, v[2].v1);
@@ -230,12 +233,12 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                     uv.w += t.x * m.bump[1] + t.y * m.bump[3];
                     if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
                 } else src = combine(s.t, factor, diffuse, src, t, second);
-                if (m.second.levels) {
+                if (activeStage(m.second)) {
                     float4 other = filtered(ram, m.second, m.t1, uv.zw, f.lod1);
                     other.rgb *= light;
                     bool bump = m.t1.color == 22 || m.t1.color == 23;
                     if (!bump) src = combine(m.t1, factor, diffuse, src, other, second);
-                    if (m.third.levels) {
+                    if (activeStage(m.third)) {
                         float2 a2 = float2(v[0].u2, v[0].v2);
                         float2 b2 = float2(v[1].u2, v[1].v2);
                         float2 c2 = float2(v[2].u2, v[2].v2);

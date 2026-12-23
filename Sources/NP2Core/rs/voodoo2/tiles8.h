@@ -34,7 +34,7 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
         // Keep signed edge products within 32 bits and reject attributes
         // outside the Metal interpolation domain before any enqueue.
         if (v[j].x < -256 || v[j].y < -256 || v[j].x > 1280 || v[j].y > 1024) return false;
-        if (q->image.levels && (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f ||
+        if (rs8_active(&q->image) && (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f ||
             (v[j].u && fabsf(v[j].u) < 0x1p-28f) || (v[j].v && fabsf(v[j].v) < 0x1p-28f) ||
             (v[j].u2 && fabsf(v[j].u2) < 0x1p-28f) || (v[j].v2 && fabsf(v[j].v2) < 0x1p-28f) ||
             (v[j].u1 && fabsf(v[j].u1) < 0x1p-28f) || (v[j].v1 && fabsf(v[j].v1) < 0x1p-28f))) return false;

@@ -28,7 +28,7 @@ static const D3DFORMAT formats[] = {
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
-static BOOL small, transform, dual, effects, triple, compressed, software, large_map;
+static BOOL small, transform, dual, effects, triple, compressed, software, large_map, color_only;
 static HWND window;
 static IDirect3DDevice8 *dev;
 static IDirect3DTexture8 *images[IMAGES];
@@ -71,6 +71,31 @@ static BOOL textures(void)
             }
             TRY("Unlock texture", IDirect3DTexture8_UnlockRect(images[n], level));
         }
+    }
+    return TRUE;
+}
+
+// The fixed-function combiner may still process a stage whose
+// arguments are all present without a bound image. Leave stage 0,
+// stage 1, then both outer stages without an image.
+static BOOL color_stages(unsigned level)
+{
+    for (unsigned i = 0; i <= level; ++i) {
+        DWORD op = D3DTOP_SELECTARG1, arg = D3DTA_TFACTOR;
+        if (level == 1) {
+            if (!i) arg = D3DTA_TEXTURE;
+            else op = D3DTOP_ADD;
+        } else if (level == 2 && i) {
+            if (i == 1) { op = D3DTOP_MODULATE; arg = D3DTA_TEXTURE; }
+            else arg = D3DTA_CURRENT | D3DTA_COMPLEMENT;
+        }
+        TRY("UV set", IDirect3DDevice8_SetTextureStageState(dev, i, D3DTSS_TEXCOORDINDEX, 0));
+        TRY("Mip", IDirect3DDevice8_SetTextureStageState(dev, i, D3DTSS_MIPFILTER, D3DTEXF_POINT));
+        TRY("Color operation", IDirect3DDevice8_SetTextureStageState(dev, i, D3DTSS_COLOROP, op));
+        TRY("Color input", IDirect3DDevice8_SetTextureStageState(dev, i, D3DTSS_COLORARG1, arg));
+        TRY("Previous color", IDirect3DDevice8_SetTextureStageState(dev, i, D3DTSS_COLORARG2, D3DTA_CURRENT));
+        TRY("Alpha operation", IDirect3DDevice8_SetTextureStageState(dev, i, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1));
+        TRY("Previous alpha", IDirect3DDevice8_SetTextureStageState(dev, i, D3DTSS_ALPHAARG1, D3DTA_CURRENT));
     }
     return TRUE;
 }
@@ -138,12 +163,19 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         first = level ? delta[level - 1][index] : dots[0][index];
         second = level || vertex_dot ? environment : dots[1][index];
     }
+    if (color_only) {
+        static const DWORD rgb[IMAGES] = {0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0xff00ff, 0x00ffff};
+        DWORD factor = level == 2 ? 0xffff00ff : level == 1 ? 0xffff0000 : 0xff000000 | rgb[index];
+        TRY("Texture factor", IDirect3DDevice8_SetRenderState(dev, D3DRS_TEXTUREFACTOR, factor));
+        TRY("Middle texture", IDirect3DDevice8_SetTexture(dev, 1, level == 2 ? (IDirect3DBaseTexture8 *)first : NULL));
+        if (level != 1) first = NULL;
+    }
     TRY("SetTexture", IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8 *)first));
     if (dual) TRY("Texture 1", IDirect3DDevice8_SetTexture(dev, 1, (IDirect3DBaseTexture8 *)second));
     if (triple) TRY("Texture 2", IDirect3DDevice8_SetTexture(dev, 2, (IDirect3DBaseTexture8 *)environment));
-    if (effects && !behind) {
+    if ((effects || color_only) && !behind) {
         DWORD passes = 0;
-        TRY(level == 2 ? "Validate BUMP+L" : level ? "Validate BUMP" : triple ? "Validate ADD" : "Validate DOT3",
+        TRY(color_only ? "Validate color stages" : level == 2 ? "Validate BUMP+L" : level ? "Validate BUMP" : triple ? "Validate ADD" : "Validate DOT3",
             IDirect3DDevice8_ValidateDevice(dev, &passes));
         if (passes != 1) {
             operation = "Single-pass validation";
@@ -170,7 +202,10 @@ static BOOL pixels(unsigned level)
     for (unsigned n = 0; n < IMAGES; n++) {
         expected = colors[(n + level) % IMAGES];
         if (compressed && transparent(n, level)) expected = 0xffff;
-        if (transform && !compressed && level == 2) expected &= 0xffe0; // Dim the blue lamp.
+        if (color_only) {
+            if (level == 1) expected |= 0xf800;
+            if (level == 2) expected = 0xffff ^ (expected & 0xf81f);
+        } else if (transform && !compressed && level == 2) expected &= 0xffe0; // Dim the blue lamp.
         if (dual) {
             // These texels use only full channels. Saturated add is
             // bitwise OR, and modulation is AND in RGB565.
@@ -251,7 +286,7 @@ static BOOL mode(IDirect3D8 *api)
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
         transform && !software ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
-    if ((large_map || software) && !effect_caps(api)) return FALSE;
+    if (!color_only && (large_map || software) && !effect_caps(api)) return FALSE;
     if (compressed) {
         if (!compressed_textures(api)) return FALSE;
     } else if (effects ? !effect_textures() : !textures()) return FALSE;
@@ -263,6 +298,7 @@ static BOOL mode(IDirect3D8 *api)
     TRY("Mip selection", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MIPFILTER, D3DTEXF_POINT));
     for (unsigned level = 0; level < 3; level++) {
         if (transform && !lighting(level)) return FALSE;
+        if (color_only && !color_stages(level)) return FALSE;
         if (dual) {
             TRY("Second UV", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_TEXCOORDINDEX, 1));
             TRY("Second mip", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_MIPFILTER, D3DTEXF_POINT));
@@ -355,13 +391,15 @@ void start(void)
     if (small) name[lenArgs - 3] = 0;
     BOOL query = !lstrcmpiA(name, "info");
     compressed = !lstrcmpiA(name, "dxt");
-    software = !lstrcmpiA(name, "swbump") || !lstrcmpiA(name, "swtriple") || !lstrcmpiA(name, "swwide");
+    software = !lstrcmpiA(name, "swbump") || !lstrcmpiA(name, "swtriple") ||
+               !lstrcmpiA(name, "swwide") || !lstrcmpiA(name, "swcolor");
     mode = software ? name + 2 : name;
     large_map = !lstrcmpiA(mode, "wide");
     triple = large_map || !lstrcmpiA(mode, "triple");
     effects = triple || !lstrcmpiA(mode, "bump");
     dual = effects || !lstrcmpiA(mode, "dual");
-    transform = compressed || dual || !lstrcmpiA(mode, "tl");
+    color_only = !lstrcmpiA(mode, "color");
+    transform = compressed || color_only || dual || !lstrcmpiA(mode, "tl");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
     if (window) DestroyWindow(window);
@@ -371,6 +409,7 @@ void start(void)
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
                       compressed ? "DXT1-5, alpha test, 3 mip levels" :
+                      color_only ? "Unbound color stages, 1 UV set" :
                       large_map ? "1024x1024, 11 mips, 512x512 V8U8" :
                       triple ? "Base, bump, environment" :
                       effects ? "DOT3, BUMPENVMAP, BUMPENVMAPLUMINANCE" : "6 formats, 3 mip levels",
