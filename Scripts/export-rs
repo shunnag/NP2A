@@ -143,7 +143,7 @@ def export(parts, work):
     elif parts & {"core", "settings"}:
         paths = {p for p in changed if p.startswith((
             "Sources/", "Tests/", "Patches/NP2kai/", "Scripts/test-rs-", "Scripts/benchmark-rs",
-            "Guest/Windows2000/Mouse/", "Scripts/build-rs-mouse"
+            "Guest/Windows2000/Mouse/", "Scripts/build-rs-mouse", "Scripts/prepare-rs-win2000-pci"
         ))}
         # Keep the report that reads the caller's logs. The FPU report
         # and table verifier need the full branch's Docs/RS data and
