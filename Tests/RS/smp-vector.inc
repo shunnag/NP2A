@@ -96,6 +96,33 @@
     movaps [edi+64], xmm4
     dec ecx
     jnz 1b
+#elif IDLE_BENCH == 5
+    /* Eight independent ramps. All 16-bit words participate and the
+     * six green bits of the result straddle a byte. Keep RDTSC
+     * outside this integer-only loop so the native trace can run. */
+    mov edi, 0x2f000
+    movdqa xmm5, [0x1ffe0]
+    movdqa [edi], xmm5
+    pxor xmm0, xmm0
+    pxor xmm4, xmm4
+1:  paddw xmm0, xmm5
+    movdqa xmm1, xmm0
+    movdqa xmm2, xmm0
+    movdqa xmm3, xmm0
+    psrlw xmm1, 11
+    psllw xmm1, 11
+    psrlw xmm2, 10
+    psllw xmm2, 5
+    psrlw xmm3, 11
+    por xmm1, xmm2
+    por xmm1, xmm3
+    paddw xmm4, xmm1
+    dec ecx
+    jnz 1b
+    movdqa [edi+16], xmm4
+    movdqa [edi+32], xmm1
+    rdtsc
+    mov [ebx+60], eax
 #else
 #error Unknown SIMD benchmark
 #endif

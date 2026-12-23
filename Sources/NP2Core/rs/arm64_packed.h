@@ -366,6 +366,20 @@ static void vector_op(Emit *e, const RSOp *o, unsigned pointer)
     }
     uint32_t q = width == 16 ? 0x40000000 : 0;
     uint32_t size = (uint32_t)o->extra << 22;
+    if (rs_vector_shift(o->cc)) {
+        // Group 12/13/14 always uses one register as both operands.
+        // Use the scalar D form for a single MMX qword. An oversized
+        // logical shift in either direction becomes USHR by its width.
+        unsigned count = o->imm, bits = 8u << o->extra;
+        if (!count) return;
+        bool left = o->cc == RSV_LSLI && count < bits;
+        if (count > bits) count = bits;
+        unsigned literal = left ? bits + count : 2 * bits - count;
+        uint32_t op = left ? 0x0f005400 : o->cc == RSV_ASRI ? 0x0f000400 : 0x2f000400;
+        if (!q && bits == 64) op |= 0x50000000;
+        put(e, op | q | (literal << 16) | (d << 5) | d);
+        return;
+    }
     if (rs_shuffle(o->cc)) {
         vector_shuffle(e, o, d, s, q);
         return;

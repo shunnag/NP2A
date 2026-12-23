@@ -235,11 +235,11 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             unsigned group = (m >> 3) & 7;
             if (m < 0xc0 || (group != 2 && group != 4 && group != 6) ||
                 (group == 4 && second == 0x73)) goto assist;
-            x.kind = RS_XMM_DIRECT;
+            x.kind = RS_PACK;
             x.cc = group == 2 ? RSV_LSRI : group == 4 ? RSV_ASRI : RSV_LSLI;
             x.width = (x.mode ^ defaults) & RS_OP32 ? 16 : 8;
             x.src = x.dst = m & 7;
-            x.extra = 16u << (second - 0x71);
+            x.extra = second - 0x70; // log2 lane size in bytes
             x.imm = take(&s, 1);
         } else if (!x.rep && second == 0xd7) {
             m = take(&s, 1);

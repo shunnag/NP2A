@@ -117,11 +117,17 @@ static void apply38(unsigned sub, unsigned size, unsigned n, RSVector *d, const 
     memcpy(d->lane, z.lane, n);
 }
 
+static void shift_immediate(const RSOp *, uint8_t *);
+
 void rs_packed_apply(const RSOp *o, RSVector *dst, const RSVector *src)
 {
     unsigned k = o->cc, n = o->width, size = 1u << o->extra;
     if (k >= RSV_MAP38) {
         apply38(k & 0x7f, size, n, dst, src);
+        return;
+    }
+    if (rs_vector_shift(k)) {
+        shift_immediate(o, dst->lane);
         return;
     }
     if (rs_shuffle(k)) {
@@ -226,6 +232,10 @@ static bool packed128(const RSOp *o, uint8_t *dst, const uint8_t *src)
 // ordinary memory. Never issue a 16-byte access to a short MMX operand.
 void rs_packed_step(const RSOp *o, uint8_t *dst, const uint8_t *src)
 {
+    if (rs_vector_shift(o->cc)) {
+        shift_immediate(o, dst);
+        return;
+    }
     RSVector x, y;
     if (o->width == 16) {
 #if defined(__aarch64__) && !defined(RS_NO_NEON)
@@ -246,9 +256,9 @@ void rs_packed_step(const RSOp *o, uint8_t *dst, const uint8_t *src)
 // Count is an unsigned byte. NEON treats the low byte of each signed
 // count as a direction and amount, so clamp BEFORE changing its sign.
 // Write just the MMX low qword when the encoded register is eight bytes.
-void rs_shift_immediate(const RSOp *o, uint8_t *p)
+static void shift_immediate(const RSOp *o, uint8_t *p)
 {
-    unsigned bits = o->extra;
+    unsigned bits = 8u << o->extra;
     bool arithmetic = o->cc == RSV_ASRI;
     unsigned limit = bits - arithmetic;
     unsigned n = o->imm < limit ? o->imm : limit;

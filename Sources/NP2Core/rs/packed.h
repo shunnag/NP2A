@@ -12,11 +12,12 @@ enum {
     RSV_MUL, RSV_MULH, RSV_MULHU, RSV_MADD, RSV_ZIPL, RSV_ZIPH,
     RSV_UADD, RSV_USUB, RSV_SADD, RSV_SSUB,
     RSV_ALIGNR, RSV_SHUFW, RSV_SHUFLW, RSV_SHUFHW, RSV_SHUFD, RSV_SHUFPS, RSV_SHUFPD,
+    RSV_LSRI, RSV_ASRI, RSV_LSLI,
     // 40h..7fh are legacy SSE encodings for the RS floating-point path.
     RSV_UNALIGNED = 0x40, RSV_ALIGNED, RSV_MEDIA38, RSV_MEDIA3A,
     RSV_LOW64, RSV_HIGH64, RSV_MOVMSK, RSV_COMPARE,
     RSV_LOAD32, RSV_STORE32, RSV_CONVERT32,
-    RSV_LSRI, RSV_ASRI, RSV_LSLI, RSV_BYTE_MASK,
+    RSV_BYTE_MASK,
     RSV_ANDPS = 0x54, RSV_ANDNPS, RSV_ORPS, RSV_XORPS,
     RSV_MAP38 = 0x80
 };
@@ -24,6 +25,11 @@ enum {
 static inline bool rs_xmm_encoding(unsigned cc)
 {
     return cc >= RSV_UNALIGNED && cc < RSV_MAP38;
+}
+
+static inline bool rs_vector_shift(unsigned cc)
+{
+    return cc >= RSV_LSRI && cc <= RSV_LSLI;
 }
 
 static inline bool rs_shuffle(unsigned cc)
@@ -214,7 +220,6 @@ static inline bool rs_saturating(unsigned cc)
 }
 
 typedef struct { uint8_t lane[16]; } RSVector;
-void rs_shift_immediate(const RSOp *, uint8_t *);
 unsigned rs_byte_mask(const uint8_t *, unsigned width);
 void rs_packed_step(const RSOp *, uint8_t *dst, const uint8_t *src);
 void rs_packed_apply(const RSOp *, RSVector *dst, const RSVector *src);

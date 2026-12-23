@@ -266,11 +266,6 @@ bool rs_xmm_decoded(const RSOp *op, uint8_t **stored)
         !CPU_STAT_PAGING || CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP ||
         !rs_simd_ready(16)) return false;
     unsigned cc = op->cc;
-    if (cc >= RSV_LSRI && cc <= RSV_LSLI) {
-        if (op->width == 8) rs_mmx_tags();
-        rs_shift_immediate(op, rs_simd_register(op->dst, op->width));
-        return true;
-    }
     if (cc == RSV_BYTE_MASK) {
         // Do not change the inherited MMX tag policy on a pure read.
         const uint8_t *v = rs_simd_register(op->src, op->width);

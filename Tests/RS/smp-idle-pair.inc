@@ -74,7 +74,7 @@ worker:
     rdtsc
     mov [ebx+20], eax
 #ifdef IDLE_STAMP
-    /* Every iteration observes its own cycle position. Carry both
+    /* The mixed loops observe their own cycle position. Carry both
      * floating point and SSE registers across idle and IRQ boundaries,
      * then wake the peer with a store through a second mapping. */
 #ifdef IDLE_BENCH
@@ -271,3 +271,7 @@ unchanged:
     mov [ebx+8], eax
     mov dword ptr [0xfee000b0], 0
     iretd
+#if defined(IDLE_BENCH) && IDLE_BENCH == 5
+    .org 0x3e0
+    .long 0x0a112343, 0x33663fff, 0x8001d033, 0x00abff00
+#endif

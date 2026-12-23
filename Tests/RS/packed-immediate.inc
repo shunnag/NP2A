@@ -11,7 +11,7 @@ static void immediate_vectors(void)
         for (unsigned code = 0x71; code <= 0x73; ++code)
         for (unsigned group = 0; group < 8; ++group)
         for (unsigned reg = 0; reg < 8; ++reg) {
-            uint8_t raw[] = {0x66, 0x0f, code, 0xc0 + 8 * group + reg, 1};
+            uint8_t raw[7] = {0x66, 0x0f, code, 0xc0 + 8 * group + reg, 1};
             unsigned len = 4 + bank;
             uint8_t *p = raw + 1 - bank;
             RSOp o;
@@ -24,9 +24,9 @@ static void immediate_vectors(void)
             unsigned bits = 16u << (code - 0x71);
             for (unsigned n = 0; n <= 255; ++n) {
                 raw[4] = (uint8_t)n;
-                assert(rs_decode(&o, p, len, 3) == len && o.kind == RS_XMM_DIRECT);
+                assert(rs_decode(&o, p, len, 3) == len && o.kind == RS_PACK && rs_vector_shift(o.cc));
                 assert(o.src == reg && o.dst == reg && o.width == width &&
-                       o.imm == n && o.extra == bits && o.cycles == 2);
+                       o.imm == n && (8u << o.extra) == bits && o.cycles == 2);
                 uint8_t input[18], expected[18], actual[18];
                 for (unsigned i = 0; i < sizeof input; i++) input[i] = (uint8_t)(n * 71 + i * 37 + reg * 9);
                 memcpy(expected, input, sizeof input);
@@ -41,8 +41,29 @@ static void immediate_vectors(void)
                     uint8_t *out = expected + 1 + i / 8;
                     *out = (*out & ~(1u << (i & 7))) | bit << (i & 7);
                 }
-                rs_shift_immediate(&o, actual + 1);
+                rs_packed_step(&o, actual + 1, actual + 1);
                 assert(!memcmp(expected, actual, sizeof expected));
+                RSVector value;
+                memcpy(&value, input + 1, 16);
+                rs_packed_apply(&o, &value, &value);
+                assert(!memcmp(expected + 1, &value, 16));
+#if defined(__aarch64__)
+                // Include the branch budget and verify that storing an
+                // MMX result leaves the high qword in the frame alone.
+                raw[5] = 0xeb;
+                raw[6] = (uint8_t)(0u - len - 2);
+                RSBlock block = {0};
+                RSCode out;
+                rs_decode_block(&block, p, len + 2, 3);
+                assert(rs_lower(&block, &out) && block.plan.loop && block.plan.bank == width);
+                RSNative run = rs_host_publish(out.words, out.bytes);
+                assert(run);
+                RSFrame f = {.budget = 9};
+                memcpy(&f.vectors[reg], input + 1, 16);
+                run(&f);
+                assert(f.taken && f.iterations == 1 && !f.budget);
+                assert(!memcmp(&f.vectors[reg], &value, 16));
+#endif
 #if defined(__x86_64__)
                 __m128i x, amount = _mm_cvtsi32_si128(n);
                 memcpy(&x, input + 1, 16);

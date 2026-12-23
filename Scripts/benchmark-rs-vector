@@ -3,6 +3,7 @@
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
+from functools import lru_cache
 from pathlib import Path
 import runpy
 from statistics import median
@@ -15,8 +16,27 @@ ROOT = Path(__file__).resolve().parents[1]
 SMP = runpy.run_path(str(ROOT / "Scripts/test-rs-smp"))
 B = SMP["B"]
 CASES = {"shuffle": (1, 860000, 85000), "convert": (2, 720000, 116000),
-         "shift": (3, 720001, 116001), "reciprocal": (4, 720000, 116000)}
+         "shift": (3, 720001, 116001), "reciprocal": (4, 720000, 116000),
+         "rgb565": (5, 960001, 121001)}
 TIMERS = (97, 641, 4094, 4095, 4096, 57780, 130788, 511969)
+
+
+@lru_cache(maxsize=2)
+def ramps(count):
+    # Independent of the guest's shifts and intermediate register values.
+    steps = (0x2343, 0x0a11, 0x3fff, 0x3366, 0xd033, 0x8001, 0xff00, 0x00ab)
+    final, sums = [], []
+    for step in steps:
+        total = 0
+        for i in range(1, count + 1):
+            level = (step * i) % 65536
+            red = blue = level // 2048
+            green = level // 1024
+            color = red * 2048 + green * 32 + blue
+            total += color
+        final.append(color)
+        sums.append(total % 65536)
+    return struct.pack("<24H", *steps, *sums, *final)
 
 
 def measure(tmp, name, programs, *, worker=1, timer=130049, short=False):
@@ -36,6 +56,10 @@ def measure(tmp, name, programs, *, worker=1, timer=130049, short=False):
         label = f"{name} CPU{worker} timer={timer} {key}"
         SMP["require"](words[0] == SMP["SUCCESS"] and words[2] and words[12] and words[15],
                        label + " incomplete work or interrupt")
+        if name == "rgb565":
+            expect = ramps(count)
+            SMP["require"](expect == ram[0x2f000:0x2f030],
+                           label + " incorrect RGB565 input, sum or final pixels")
         result = trace, ram, tuple(stats[k] for k in ("ipis", "starts", "slices"))
         if reference is None:
             reference = result
