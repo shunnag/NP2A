@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Replay a fixed interval of a two-CPU Windows 2000 SP4 boot.
+One disposable HDI pathname, one input state, a fresh host process per
+sample. Compare output state, entire disk, PCM and display outside timing.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import runpy
+import shutil
+import statistics
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+VD = runpy.run_path(str(ROOT / "Scripts/test-rs-win2000"))
+W, B = VD["W"], VD["B"]
+
+
+def build(tmp, choice=None):
+    project, manifest = W["candidate_project"](tmp, choice)
+    shutil.copytree(ROOT / "Tests/RS/Checkpoint", project / "Bench")
+    return B["compile_bench"](project, manifest)
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for data in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(data)
+    return h.digest()
+
+
+def run(binary, vm, source, frames, state):
+    result = subprocess.check_output([binary, vm, vm / "system.hdi", source, str(frames), state],
+                                     cwd=vm, timeout=1200, text=True)
+    line, = (s for s in result.splitlines() if s.startswith("frames="))
+    print(line, flush=True)
+    keys, markers = line.split(" decoded=")
+    counters = dict(v.split("=") for v in markers.split()[1:])
+    return keys, (int(counters["cpu_ns"]), int(counters["wall_ns"]))
+
+
+def capture(tmp, binary, hdi, start):
+    vm = tmp / "vm"
+    vm.mkdir()
+    settings = VD["SETTINGS"].replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
+    (vm / "np2a.ini").write_text(settings + "SNDboard=04\nrs_apic=true\nSYSIOMSK=ff00\n")
+    disk = vm / "system.hdi"
+    VD["duplicate_hdi"](hdi, disk)
+    print(f"Capture at frame {start}", flush=True)
+    run(binary, vm, "-", start, tmp / "input.s0")
+    disk.rename(tmp / "input.hdi")
+
+
+def replay(tmp, binary, frames):
+    vm = tmp / "vm"
+    source = tmp / "input.hdi"
+    disk = vm / "system.hdi"
+    state = tmp / "output.s0"
+    VD["duplicate_hdi"](source, disk)
+    os.utime(disk, (946771200, 946771200))
+    try:
+        values, times = run(binary, vm, tmp / "input.s0", frames, state)
+        fingerprint = (values, digest(state), digest(disk))
+        state.unlink()
+        return fingerprint, times
+    finally:
+        disk.unlink()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--hdi", type=Path, required=True, help="shut-down Xe10 + 86 desktop")
+    p.add_argument("--start", type=int, default=5000)
+    p.add_argument("--frames", type=int, default=1000)
+    p.add_argument("--repeat", type=int, default=4, help="samples per CPU, even for ABBA")
+    p.add_argument("--baseline", choices=tuple(W["CANDIDATES"]))
+    args = p.parse_args()
+    if not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi":
+        p.error("Supply a local Windows 2000 SP4 HDI")
+    if not (0 < args.start <= 50000 and 0 < args.frames <= 50000 and 2 <= args.repeat <= 100):
+        p.error("Use 1-50000 frames and 2-100 samples")
+    os.umask(0o077)
+    original = digest(args.hdi)
+    try:
+        with tempfile.TemporaryDirectory(prefix="rs-checkpoint-") as name:
+            tmp = Path(name).resolve()
+            tests = [("current", build(tmp))]
+            if args.baseline:
+                tests.insert(0, (args.baseline, build(tmp, args.baseline)))
+            capture(tmp, tests[0][1], args.hdi.resolve(), args.start)
+            reference = None
+            samples = {label: [] for label, _ in tests}
+            for i in range(args.repeat):
+                for label, binary in (reversed(tests) if i % 2 else tests):
+                    print(f"Replay {i+1} {label}", flush=True)
+                    current, times = replay(tmp, binary, args.frames)
+                    if reference is None:
+                        reference = current
+                    changed = [name for name, a, b in zip(("signals", "save state", "disk"),
+                                                           reference, current) if a != b]
+                    if changed:
+                        raise SystemExit("Non-identical replay: " + ", ".join(changed))
+                    samples[label].append(times)
+            print("Identical output states, disks, interrupt counts, display and PCM digests")
+            for label, times in samples.items():
+                cpu, wall = (statistics.median(v) / 1e6 for v in zip(*times))
+                print(f"{label}: median CPU {cpu:.2f} ms, wall {wall:.2f} ms")
+    finally:
+        if digest(args.hdi) != original:
+            raise SystemExit("Source HDI changed during the test")
+        print("Source HDI unchanged", flush=True)
+
+
+if __name__ == "__main__":
+    main()

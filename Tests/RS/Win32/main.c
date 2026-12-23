@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define CHECK(call) do { if ((call) != NP2A_OK) { fprintf(stderr, "%s failed\n", #call); exit(1); } } while (0)
 extern int rs_test_win32_done(void);
@@ -113,7 +114,16 @@ int main(int argc, char **argv)
         }
     }
     api->reset();
+    /* Fixed frame count, not a heuristic for the Explorer ready time.
+     * Keep initialization, cloning and idle work outside this interval. */
+    uint64_t startCPU = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
+    uint64_t startWall = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     run(boot - idle);
+    uint64_t stopWall = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    uint64_t stopCPU = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
+    if (!lab && boot > idle)
+        printf("Startup frames=%u host_ns=%llu process_ns=%llu\n", boot - idle,
+               (unsigned long long)(stopWall - startWall), (unsigned long long)(stopCPU - startCPU));
     if (idle) {
         rs_test_win32_idle(0);
         run(idle);

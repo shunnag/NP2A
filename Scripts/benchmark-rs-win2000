@@ -321,6 +321,11 @@ def measure(tmp, binary, fd, args, replay=None, same_cpu=None):
         raise SystemExit("Unexpected AP batch in serial execution")
     if args.desktop:
         times.update(desktop_times(result.stdout, args.repeat, args.display, args.audio, pixels=args.pixels))
+    if args.boot_frames > args.idle_frames:
+        pattern = rf"^Startup frames={args.boot_frames - args.idle_frames}" + HOST_TIMES
+        times["Startup"] = [(int(wall), int(cpu)) for wall, cpu in re.findall(pattern, result.stdout, re.M)]
+        if len(times["Startup"]) != 1:
+            raise SystemExit("Missing fixed-frame startup measurement")
     if args.idle_frames:
         pattern = rf"^Idle frames={args.idle_frames}" + HOST_TIMES
         times["Idle"] = [(int(wall), int(cpu)) for wall, cpu in re.findall(pattern, result.stdout, re.M)]
@@ -430,6 +435,8 @@ def main():
             check_halt_probe(tmp, cpus.values(), args)
         names = {True: args.baseline or W["PREVIOUS"][:7], False: args.candidate or "current"}
         tests = ["RSSMP", "RSX87"]
+        if args.boot_frames > args.idle_frames:
+            tests.append("Startup")
         if args.pcm:
             tests.append("RSPCM")
         if args.loops:

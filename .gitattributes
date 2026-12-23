@@ -13,3 +13,4 @@ Sources/NP2Core/ymfm/np2_operators.h -text
 
 # Keep the measurements byte-for-byte consistent with their SHA-256 lists.
 Docs/RS/measurements/** -text
+Docs/RS/experiments/*.diff -text -whitespace
