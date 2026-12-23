@@ -159,10 +159,17 @@ static _Atomic bool s_mouse_position_used;
 static bool s_wheel_driver;
 static int s_pending_wheel;
 
+/* Leaving the screen cancels input, not the driver's registration.
+   A core reset or state load also resets the NP2 system port. */
+void mousemng_wheel_cancel(void)
+{
+	s_pending_wheel = 0;
+}
+
 void mousemng_wheel_reset(void)
 {
 	s_wheel_driver = false;
-	s_pending_wheel = 0;
+	mousemng_wheel_cancel();
 }
 
 void mousemng_scroll(int steps)
@@ -178,18 +185,20 @@ BOOL mousemng_wheel_pending(void)
 	return s_pending_wheel && s_wheel_driver && mousemng.absolute;
 }
 
-/* mw1: W, two 6+6+4 bit coordinates (low group first), detents + 32,
+/* mw1: W, two 6+6+4 bit coordinates (low group first), detents + 64,
    check group and NUL. Printable groups keep the system port's string
    framing and leave its parameter register and every guest register alone. */
 void mousemng_wheel_reply(char *reply)
 {
 	int x, y;
+	/* RSMOUSE probes at driver startup, often in relative mode.
+	   The first absolute position can arrive together with a detent. */
+	s_wheel_driver = true;
 	if (!mousemng_getabspos(&x, &y)) {
 		reply[0] = 'R';
 		reply[1] = 0;
 		return;
 	}
-	s_wheel_driver = true;
 	reply[0] = 'W';
 	for (int i = 1; i <= 6; ++i) {
 		int v = i <= 3 ? x : y;

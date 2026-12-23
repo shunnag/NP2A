@@ -24,7 +24,25 @@ static int wheel_query(int x, int y, int steps)
 __attribute__((visibility("default"))) int rs_wheel_check(void)
 {
     SINT16 dx, dy;
+    /* Relative mode is enough to identify RSMOUSE at DriverEntry.
+       Exercise the first detent both on entry and one frame later. */
     WHEEL_OK(wheel_query(-1, 0, 0));
+    for (unsigned delay = 0; delay <= 1; ++delay) {
+        np2a_mouse_position(true, 3000, 5000);
+        if (delay) np2a_input_apply();
+        np2a_mouse_wheel(-1);
+        np2a_input_apply();
+        WHEEL_OK(mousemng_wheel_pending() && wheel_query(3000, 5000, -1));
+        WHEEL_OK(wheel_query(3000, 5000, 0));
+        np2a_mouse_wheel(1);
+        np2a_input_apply();
+        WHEEL_OK(mousemng_wheel_pending());
+        np2a_mouse_position(false, 0, 0);
+        np2a_input_apply();
+        WHEEL_OK(!mousemng_wheel_pending());
+    }
+    /* A reset between the two drivers drops the negotiation as well. */
+    mousemng_wheel_reset();
     np2a_mouse_position(true, 0, 65535);
     np2a_input_apply();
     mousemng_getstat(&dx, &dy, 1);
@@ -32,7 +50,7 @@ __attribute__((visibility("default"))) int rs_wheel_check(void)
     np2a_mouse_wheel(1);
     np2a_input_apply();
     mousemng_getstat(&dx, &dy, 1);
-    WHEEL_OK(!dx && !dy && wheel_query(0, 65535, 0));
+    WHEEL_OK(!dx && !dy && !mousemng_wheel_pending() && wheel_query(0, 65535, 0));
     np2a_mouse_wheel(-4);
     np2a_mouse_wheel(1);
     WHEEL_OK(wheel_query(0, 65535, 0));

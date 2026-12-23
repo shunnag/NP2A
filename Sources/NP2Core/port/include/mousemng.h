@@ -54,6 +54,7 @@ void mousemng_setabspos(BOOL available, UINT16 x, UINT16 y);
 void mousemng_scroll(int steps);
 BOOL mousemng_wheel_pending(void);
 void mousemng_wheel_reply(char *reply);
+void mousemng_wheel_cancel(void);
 void mousemng_wheel_reset(void);
 #endif
 void mousemng_setbuttons(BOOL left, BOOL right);

@@ -181,7 +181,7 @@ void np2a_input_apply(void)
 		keystat_allrelease();
 	}
 #if defined(NP2A_RS)
-	if (cancel_wheel) mousemng_wheel_reset();
+	if (cancel_wheel) mousemng_wheel_cancel();
 #endif
 	mousemng_setabspos(absolute, x, y);
 #if defined(NP2A_RS)

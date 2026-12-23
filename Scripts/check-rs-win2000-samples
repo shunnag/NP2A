@@ -567,6 +567,29 @@ def check_scroll():
                 for a, b in zip(entries[0, case], entries[1, case])]
         if table.count("| " + " | ".join([name] + cols) + " |") != 1:
             raise ValueError(f"Check the scroll percentiles for {name}")
+    check_entry(table)
+
+
+def check_entry(table):
+    """Count new gestures on entry, separately from a stationary wheel."""
+    names = "version display pci attempt delay_frames messages wheel_delta lines_scrolled caret absolute_used".split()
+    rows = list(records(DOCS / "windows2000-entry.tsv", names))
+    if len(rows) != 48:
+        raise ValueError("Expected two displays and two sets of 12 entry gestures")
+    for (version, title), start in zip((("before", "修正前"), ("after", "修正後")), (0, 24)):
+        groups = [[] for _ in range(3)]
+        for i, (where, row) in enumerate(rows[start:start+24]):
+            delay = (0, 1, 2, 3, 4, 8)[i % 6]
+            display = "Xe10" if i < 12 else "NPDISP"
+            expected = (version, display, str(i // 12), str(1+i % 12), str(delay))
+            count = int(row["messages"])
+            if (tuple(row[k] for k in names[:5]) != expected or count not in (0, 1) or
+                    tuple(int(row[k]) for k in names[6:]) != (-120*count, 3*count, 0, 1)):
+                raise ValueError(f"{where}: unexpected wheel input on entry")
+            groups[min(delay, 2)].append(count)
+        summary = [f"{sum(g)} / {len(g)}" for g in [*groups, sum(groups, [])]]
+        if table.count("| " + " | ".join([title, *summary]) + " |") != 1:
+            raise ValueError("Check first wheel detents for " + version)
 
 
 def charts(apps, cpu, display, xe10, fpu):
@@ -690,7 +713,7 @@ if __name__ == "__main__":
         drawing = list(check_drawing())
         check_scroll()
         print(f"{4*len(drawing)} GDI boots / {12*len(drawing)} samples and "
-              "10 scroll boots / 960 events plus 480 rapid detents verified")
+              "10 scroll boots / 960 events plus 480 rapid detents and 48 entry gestures verified")
         check_intervals("lto", ("O3", "ThinLTO", "FullLTO"), 3)
         check_intervals("registers", ("base", "compare", "compare-copy"), 4)
         check_intervals("code", ("base", "bounded"), 8)

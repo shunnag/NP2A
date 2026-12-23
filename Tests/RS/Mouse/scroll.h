@@ -42,6 +42,39 @@ static void distribution(const char *name, const unsigned *times)
     printf(" p50=%u p95=%u max=%u\n", p50, p95, max);
 }
 
+/* A wheel gesture can be the event that brings the Mac pointer into
+   the guest. Do not pre-warm the new position with a separate move. */
+static void check_entry(ScrollView *views, ScrollView screen)
+{
+    static const unsigned delays[] = {0, 1, 2, 3, 4, 8};
+    const unsigned count = sizeof(delays) / sizeof(delays[0]);
+    const unsigned width = npdisp ? 1024 : 800, height = npdisp ? 768 : 600;
+    CHECK(!status[5] && !total_detents && count <= SCROLL_STEPS);
+    for (unsigned i = 0; i < 2*count; ++i) {
+        int step = i < count ? -1 : 1;
+        unsigned first = i < count ? i+1 : 2*count-1-i;
+        unsigned x = i & 1 ? 300 : 340, y = i & 1 ? 200 : 220;
+        unsigned delay = delays[i % count], before = seen[4];
+        api->mouse_position(false, 0, 0);
+        run(16);
+        CHECK(!api->mouse_position_used());
+        api->mouse_position(true, (x*65536 + width/2)/width, (y*65536 + height/2)/height);
+        run(delay);
+        api->mouse_wheel(step);
+        run(40);
+        if (seen[4] != before+1 || status[5] != first*3 ||
+            abs((int)(status[10] & 65535) - (int)x) > 1 || abs((int)(status[10] >> 16) - (int)y) > 1)
+            fprintf(stderr, "entry %u delay %u: %u messages, first line %u at %u,%u\n",
+                    i, delay, seen[4]-before, status[5], status[10] & 65535, status[10] >> 16);
+        CHECK(api->mouse_position_used() && seen[4] == before+1 && (int)status[4] == step*120);
+        CHECK(seen[10] == seen[4] && abs((int)(status[10] & 65535) - (int)x) <= 1 &&
+              abs((int)(status[10] >> 16) - (int)y) <= 1);
+        CHECK(total_detents == -(int)first && status[5] == first*3 && !status[6] && !seen[8]);
+        CHECK(sample_scroll(screen, true) && !memcmp(screen, views[first], sizeof(ScrollView)));
+    }
+    printf("Entry: %u gestures, wheel coordinates, first lines and pixels match\n", 2*count);
+}
+
 static void check_scroll(void)
 {
     static ScrollView views[SCROLL_STEPS+1], samples[SCROLL_FRAMES];
@@ -112,4 +145,5 @@ static void check_scroll(void)
         CHECK(sample_scroll(samples[0], true) && !memcmp(samples[0], views[expected], sizeof(ScrollView)));
     }
     printf("Burst: %u detents in %u messages, all six endpoints match\n", SCROLL_EVENTS, seen[4]-before);
+    check_entry(views, samples[0]);
 }

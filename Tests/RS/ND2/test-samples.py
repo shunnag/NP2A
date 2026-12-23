@@ -20,7 +20,7 @@ class Measurements(unittest.TestCase):
         self.root = Path(tmp.name)
         for name in ("windows2000-nd2-gdi.tsv", "windows2000-nd2-movsd.tsv", "windows2000-nd2.md",
                      "windows2000-rs2d.tsv", "windows2000-rs2d.md",
-                     "windows2000-scroll.tsv", "windows2000-wheel.md"):
+                     "windows2000-scroll.tsv", "windows2000-entry.tsv", "windows2000-wheel.md"):
             shutil.copyfile(CHECK["DOCS"] / name, self.root / name)
         redirect = patch.dict(CHECK["check_drawing"].__globals__, DOCS=self.root)
         redirect.start()
@@ -73,6 +73,10 @@ class Measurements(unittest.TestCase):
         ])
 
     def test_wheel(self):
+        self.change("entry.tsv", [
+            ("before\tXe10", "after\tXe10"), ("-120", "120"), ("NPDISP\t1", "NPDISP\t0"),
+            ("-120\t3", "-120\t0"), ("0\t0\t0\t0\t1\n", "1\t-120\t3\t0\t1\n"),
+        ])
         self.change("scroll.tsv", [
             ("2x94,3x2", "2x93,3x2"), ("2x94,3x2", "2x94,2x2"),
             ("2x94,3x2", "3x2,2x94"), ("2x94,3x2", "2x94,13x2"),
