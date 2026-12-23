@@ -21,12 +21,13 @@ static BOOL effect_texture(IDirect3DTexture8 **dst, D3DFORMAT fmt, DWORD color, 
     return TRUE;
 }
 
+static const DWORD normals[2][IMAGES] = {
+    {0xbf8080, 0xbf8080, 0xff8080, 0xff0000, 0x00ff00, 0xbfbfbf},
+    {0xbf8080, 0x3f8080, 0xbf8080, 0xff0000, 0x0000ff, 0xbfbfbf}
+};
+
 static BOOL effect_textures(void)
 {
-    static const DWORD normals[2][IMAGES] = {
-        {0xbf8080, 0xbf8080, 0xff8080, 0xff0000, 0x00ff00, 0xbfbfbf},
-        {0xbf8080, 0x3f8080, 0xbf8080, 0xff0000, 0x0000ff, 0xbfbfbf}
-    };
     static const DWORD uv[IMAGES] = {0, 0x007f, 0x7f00, 0x7f7f, 0x0080, 0x8000};
     static const DWORD lum[IMAGES] = {0xfc00, 0xff007f, 0xfde0, 0xff7f7f, 0x0010, 0x8000};
     if (!effect_texture(&environment, D3DFMT_X8R8G8B8, 0, TRUE)) return FALSE;
@@ -50,8 +51,38 @@ static void release_effects(void)
     environment = NULL;
 }
 
+// Same normal pairs and expected RGB as the two-texture path. Feed
+// the second vector from the vertex instead. The second stage samples
+// a white texel using the third coordinate set, not the first two.
+typedef struct {
+    float x, y, z, nx, ny, nz;
+    DWORD diffuse, secondary;
+    float u0, v0, u1, v1, u2, v2;
+} DotVertex;
+
+static BOOL dot_source(BOOL use_vertex)
+{
+    DWORD fvf = D3DFVF_XYZ | D3DFVF_NORMAL |
+        (use_vertex ? D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX3 : D3DFVF_TEX2);
+    TRY("Dot FVF", IDirect3DDevice8_SetVertexShader(dev, fvf));
+    TRY("Light source", IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, !use_vertex));
+    TRY("Dot UV1", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_TEXCOORDINDEX, use_vertex ? 1 : 0));
+    TRY("Dot UV2", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_TEXCOORDINDEX, use_vertex ? 2 : 1));
+    DWORD arg = use_vertex ? D3DTA_SPECULAR : D3DTA_CURRENT;
+    TRY("Specular color", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLORARG2, arg));
+    TRY("Specular alpha", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_ALPHAARG2, arg));
+    TRY("Dot alpha", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_ALPHAOP,
+                                                          use_vertex ? D3DTOP_MODULATE : D3DTOP_SELECTARG1));
+    if (use_vertex) {
+        TRY("Vertex dot", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLOROP, D3DTOP_DOTPRODUCT3));
+        TRY("Lit surface", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_COLOROP, D3DTOP_MODULATE));
+    }
+    return TRUE;
+}
+
 static BOOL effect_stage(unsigned level)
 {
+    if (level == 1 && !dot_source(FALSE)) return FALSE;
     // V displaces U and U displaces V. Negative values exercise wrap.
     static const D3DTEXTUREOP first[] = {D3DTOP_SELECTARG1, D3DTOP_BUMPENVMAP, D3DTOP_BUMPENVMAPLUMINANCE};
     TRY("Bump op", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLOROP, first[level]));

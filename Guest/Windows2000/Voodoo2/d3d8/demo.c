@@ -85,6 +85,9 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
     TL v[VERTICES];
     Model model[VERTICES];
     Dual two[VERTICES];
+    static DotVertex dot[VERTICES];
+    BOOL vertex_dot = effects && !level && n >= IMAGES / 2;
+    if (vertex_dot && !behind && n == IMAGES / 2 && !dot_source(TRUE)) return FALSE;
     WORD indices[TRIANGLES * 3];
     for (unsigned j = 0; j < VERTICES; j++) {
         unsigned x = j % ROW, y = j / ROW;
@@ -109,6 +112,9 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
             float reverse = level == 0 ? 2.f : level == 1 ? 1.f : .5f;
             two[j] = (Dual){model[j], reverse * x / SIDE, reverse * y / SIDE};
             if (effects) two[j].u = two[j].v = .25f;
+            if (vertex_dot)
+                dot[j] = (DotVertex){p->x, p->y, p->z, 0, 0, -1, 0xff000000, 0xff000000 | normals[1][n],
+                                     0, 0, p->u, p->v, .75f, .75f};
         }
     }
     // Leave both draws transparent when checking alpha rejection.
@@ -116,14 +122,19 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
     IDirect3DTexture8 *first = images[index], *second = images[(index + 1) % IMAGES];
     if (effects) {
         first = level ? delta[level - 1][index] : dots[0][index];
-        second = level ? environment : dots[1][index];
+        second = level || vertex_dot ? environment : dots[1][index];
     }
     TRY("SetTexture", IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8 *)first));
     if (dual) TRY("Texture 1", IDirect3DDevice8_SetTexture(dev, 1, (IDirect3DBaseTexture8 *)second));
     const void *vertices = dual ? (const void *)two : transform ? (const void *)model : (const void *)v;
+    unsigned stride = dual ? sizeof(Dual) : transform ? sizeof(Model) : sizeof(TL);
+    if (vertex_dot) {
+        vertices = dot;
+        stride = sizeof(DotVertex);
+    }
     TRY("Indexed draw", IDirect3DDevice8_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST, 0, VERTICES, TRIANGLES,
                                                                indices, D3DFMT_INDEX16, vertices,
-                                                               dual ? sizeof(Dual) : transform ? sizeof(Model) : sizeof(TL)));
+                                                               stride));
     return TRUE;
 }
 
