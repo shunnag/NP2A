@@ -139,6 +139,17 @@ def files_in(patch):
     return changes
 
 
+def check_patched_sources(files, *, pci, rs):
+    """Ensure the neighbours in patchedSources are independent in both directions."""
+    added = set(files["Package.swift"].splitlines())
+    for enabled, paths in ((pci, ["bios/bios1a.c", "io/iocore.h", "io/pcidev.h", "io/pegc.c", "io/printif.c"]),
+                           (rs, ["io/mouseif.c", "io/pic.c"])):
+        for path in paths:
+            require((f'+    "{path}",'.encode() in added) == enabled and
+                    ("Sources/NP2Core/patched/" + path in files) == enabled,
+                    f"Wrong source {path} in PCI={pci} RS={rs} export")
+
+
 def check_guide(text):
     """Keep the module table and pinned base in sync with the exporter."""
     sections = text.split("| `--component` |")
@@ -189,6 +200,8 @@ def main():
             patch = X["export"](parts, work)
             files = files_in(patch)
             paths = set(files)
+            if label in ("pci", "core", "settings", "full"):
+                check_patched_sources(files, pci=label in ("pci", "full"), rs=label != "pci")
             if label in X["PARTS"]:
                 units[label] = files
             require(not fixed & paths, label + " rewrote shared files: " + str(sorted(fixed & paths)))
@@ -295,6 +308,7 @@ def main():
     for label in ("core", "settings"):
         with tempfile.TemporaryDirectory(prefix="np2a-pci-mixed-") as tmp:
             combined = files_in(X["export"]({label, "pci", "frames", "cirrus"}, Path(tmp).resolve()))
+            check_patched_sources(combined, pci=True, rs=True)
             require({"Patches/NP2kai/0121-pci-find.patch", "Patches/NP2kai/0123-pci-header.patch",
                          "Scripts/patch-upstream", "Sources/NP2Core/rs/engine.c",
                          "Tests/NP2KitTests/FramePublisherTests.swift"} <= combined.keys() and

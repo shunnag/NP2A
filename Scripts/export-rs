@@ -27,7 +27,8 @@ PARTS = {
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd", "idle.c packed.c media-vectors.inc shuffle-vectors.inc"),
 }
-CHOICES = (*PARTS, "pci", "frames", "cirrus", "core", "settings", "full")
+FIXES = ("pci", "frames", "cirrus")
+CHOICES = (*PARTS, *FIXES, "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}
 TARGETS["modules"] = set(PARTS)
 LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
@@ -51,6 +52,18 @@ def require(ok, reason):
 def replace(data, old, new, n=1):
     require(data.count(old) == n, "Review the export rule for " + repr(old))
     return data.replace(old, new)
+
+
+def source_rows(manifest):
+    """Only the sorted, one-path-per-line Swift set may be merged by membership."""
+    start = b'let patchedSources: Set<String> = [\n'
+    end = b']\n// END NP2A-PATCHED-SOURCES'
+    require(manifest.count(start) == manifest.count(end) == 1, "Review patchedSources markers")
+    rows = manifest.split(start)[1].partition(end)[0].splitlines(keepends=True)
+    require(rows and sorted(set(rows)) == rows and
+            all(r.startswith(b'    "') and r.endswith(b'",\n') and r.count(b'"') == 2 for r in rows),
+            "Review patchedSources order or format")
+    return set(rows)
 
 
 def export(parts, work):
@@ -109,19 +122,24 @@ def export(parts, work):
         for commit, number in (INDEPENDENT if include else reversed(INDEPENDENT)):
             git("merge-base", "--is-ancestor", commit, tip)
             before, after = (commit + "^", commit) if include else (commit, commit + "^")
-            # 0123 inserts entries either side of the RS-only PIC row.
-            # Restore that context in the private index during the merge.
-            pic = b'    "io/pic.c",\n'
-            if include and number == "0123":
-                sysp, pit = b'    "io/np2sysp.c",\n', b'    "io/pit.c",\n'
-                stage("Package.swift", replace(git("show", ":Package.swift"), sysp + pit, sysp + pic + pit))
+            # The PCI rows touch RS's pic.c and mouseif.c. Apply the
+            # exact commit to its original set, then restore unrelated
+            # members. Leave every other edit to the three-way merge.
+            old = source_rows(read("Package.swift", before))
+            new = source_rows(read("Package.swift", after))
+            manifest = git("show", ":Package.swift")
+            current = source_rows(manifest)
+            add, drop = new - old, old - new
+            require(drop <= current and not add & current, "Unexpected PCI sources for " + number)
+            stage("Package.swift", replace(manifest, b"".join(sorted(current)), b"".join(sorted(old))))
             delta = git("diff", "--no-ext-diff", "--binary", "--full-index", before, after,
                         "--", "Package.swift", "Patches/NP2kai/*.patch", "Sources", "Tests",
                         *(["Scripts/patch-upstream"] if include else []))
             git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=delta)
-            if include and number == "0123":
-                suffix = pit + b'    "io/printif.c",\n    "io/upd4990.c",'
-                stage("Package.swift", replace(git("show", ":Package.swift"), pic + suffix, suffix))
+            manifest = git("show", ":Package.swift")
+            require(source_rows(manifest) == new, "Unexpected patchedSources merge for " + number)
+            desired = (current - drop) | add
+            stage("Package.swift", replace(manifest, b"".join(sorted(new)), b"".join(sorted(desired))))
             source = read(catalog, tip).splitlines(keepends=True)
             entry, = (r for r in source if r.startswith(f"| [{number}](".encode()))
             if include:
@@ -262,6 +280,12 @@ def export(parts, work):
     git("read-tree", BASE)
     git("apply", "--cached", "--whitespace=nowarn", "-", data=patch)
     require(git("write-tree").strip() == target, "Patch replay changed the target tree")
+    if parts & {"pci", "core", "settings", "full"}:
+        prefix = "Sources/NP2Core/patched/"
+        installed = git("ls-files", "-z", "--", prefix).split(b"\0")[:-1]
+        expected = {b'    "' + p[len(prefix):] + b'",\n' for p in installed}
+        require(source_rows(git("show", ":Package.swift")) == expected,
+                "Exported patchedSources does not match the generated NP2kai files")
     if "full" in parts:
         require(target == git("rev-parse", tip + "^{tree}").strip(), "Incomplete branch export")
     return patch
@@ -281,8 +305,8 @@ def bundle(folder):
         files[label + ".patch"] = patch
     files["README.txt"] = (
         f"NP2A-RS\nNP2A    {VERSION}\nBase    {BASE}\nSource  {source}\n\n"
-        f"全{len(TARGETS)}本（研究モジュール{len(PARTS)}組、"
-        f"一式{len(TARGETS) - len(PARTS)}種類）\n"
+        f"全{len(TARGETS)}本（研究モジュール{len(PARTS)}本、単独の修正{len(FIXES)}本、"
+        f"一式{len(TARGETS) - len(PARTS) - len(FIXES)}本）\n"
         "各パッチは同じ基点から適用します。連続適用はできません。\n"
         "すべてを適用する場合は full.patch だけを使用します。\n"
         "複数の変更を選ぶ場合は Scripts/export-rs の --component を繰り返します。\n\n"
