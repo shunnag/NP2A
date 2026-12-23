@@ -87,9 +87,14 @@ struct DisplayPane: View {
                         Text(verbatim: "NPDISP").tag(RSWindowAccelerator.npdisp)
                     }
                     .pickerStyle(.segmented)
-                    .settingsHelp(Text("Select one accelerator and reset. NPDISP requires the NP21/W Windows 2000 display driver."))
+                    .settingsHelp(Text("Install the matching Windows driver before switching to NPDISP. For Direct3D 7 use the RS2D and RS3D pair. Shut down Windows before resetting."))
                     if editor.settings.rsWindowAccelerator == .npdisp {
-                        RSDriverLink()
+                        if editor.catalog.has("rs_v2"), editor.settings[bool: "USE98PCI"],
+                           editor.settings[number: "rs_v2"] > 0 {
+                            RSVoodooGuide()
+                        } else {
+                            RSDriverLink()
+                        }
                     } else if editor.settings.rsWindowAccelerator == .cirrus {
                         Button("Window Accelerator Options…") { showAccelerator = true }
                     }

@@ -3,6 +3,50 @@
 import NP2Kit
 import SwiftUI
 
+/// Both driver sets handle the same PCI identifier, but only one exposes
+/// a Direct3D HAL. Explain the two installs without changing the hardware.
+struct RSVoodooGuide: View {
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            Label("Voodoo2 drivers for Windows 2000", systemImage: "info.circle")
+        }
+        .buttonStyle(.link)
+        .accessibilityIdentifier("rs.voodoo2.guide")
+        .popover(isPresented: $isPresented) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Start with a separate, PCI-ready copy of Windows for each driver. Leave the desktop on Xe10 during installation.")
+                Divider()
+                Label {
+                    Text(verbatim: "Direct3D 7  ·  NPDISP").font(.headline)
+                } icon: {
+                    Image(systemName: "cube")
+                }
+                Text(verbatim: "NP2A-RS-D3D7-Setup.hdm").font(.system(.callout, design: .monospaced))
+                Text("Cancel the hardware wizard. Run RSSETUP.EXE from the setup disk, shut down, switch the display to NPDISP, then run setup again.")
+                Divider()
+                Label {
+                    Text(verbatim: "RS3D  ·  Xe10").font(.headline)
+                } icon: {
+                    Image(systemName: "display")
+                }
+                Text(verbatim: "NP2A-RS-RS3D.hdm").font(.system(.callout, design: .monospaced))
+                Text("Keep Xe10. Select RS3D.INF from the RS3D disk for each card in the hardware wizard.")
+                Text("Metal runs supported draws automatically. The drivers are experimental and unsigned.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 338, alignment: .leading)
+            .textSelection(.enabled)
+            .padding()
+        }
+    }
+}
+
 struct RSDriverLink: View {
     var body: some View {
         Link(destination: URL(string: "https://simk98.github.io/np21w/download.html")!) {

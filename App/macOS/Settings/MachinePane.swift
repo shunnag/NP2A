@@ -191,8 +191,11 @@ struct MachinePane: View {
                             Text("2 cards · SLI").tag(2)
                         }
                         .accessibilityIdentifier("rs.voodoo2")
-                        .settingsHelp(Text("Adds a 3D accelerator alongside the current 2D display. Two 12 MB cards use an SLI link. Experimental driver support. Shut down Windows before resetting."))
+                        .settingsHelp(Text("Adds a 12 MB 3D card alongside the 2D display. Two cards use SLI. Metal runs supported draws automatically. Test the driver on a PCI-ready copy of Windows and shut it down before resetting."))
                         .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
+                        if editor.settings[bool: "USE98PCI"] && editor.settings[number: "rs_v2"] > 0 {
+                            RSVoodooGuide().padding(.leading, 16)
+                        }
                     }
                     Toggle("Use BIOS32 (not recommended)", isOn: editor.bool("P_BIOS32"))
                         .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])

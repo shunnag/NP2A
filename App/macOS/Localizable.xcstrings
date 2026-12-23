@@ -272,12 +272,12 @@
         }
       }
     },
-    "Select one accelerator and reset. NPDISP requires the NP21/W Windows 2000 display driver." : {
+    "Install the matching Windows driver before switching to NPDISP. For Direct3D 7 use the RS2D and RS3D pair. Shut down Windows before resetting." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "切り替えはリセット後に反映されます。NPDISP には NP21/W の Windows 2000 用ディスプレイドライバが必要です。"
+            "value" : "NPDISPへの切り替え前に対応するWindows用ドライバを導入します。Direct3D 7にはRS2DとRS3Dの組を使います。リセット前にWindowsを終了してください。"
           }
         }
       }
@@ -7100,6 +7100,56 @@
         }
       }
     },
+    "Voodoo2 drivers for Windows 2000" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000用 Voodoo2ドライバ"
+          }
+        }
+      }
+    },
+    "Start with a separate, PCI-ready copy of Windows for each driver. Leave the desktop on Xe10 during installation." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ドライバごとに、PCIで起動できるWindowsの複製を用意します。導入時の画面はXe10のままにします。"
+          }
+        }
+      }
+    },
+    "Cancel the hardware wizard. Run RSSETUP.EXE from the setup disk, shut down, switch the display to NPDISP, then run setup again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハードウェアのウィザードを閉じ、セットアップ用ディスクのRSSETUP.EXEを実行します。Windowsを終了して画面をNPDISPに変更し、起動後にもう一度実行します。"
+          }
+        }
+      }
+    },
+    "Keep Xe10. Select RS3D.INF from the RS3D disk for each card in the hardware wizard." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xe10のまま、ハードウェアのウィザードで各カードにRS3D用ディスクのRS3D.INFを指定します。"
+          }
+        }
+      }
+    },
+    "Metal runs supported draws automatically. The drivers are experimental and unsigned." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対応する描画では自動でMetalを使います。ドライバは未署名の試作です。"
+          }
+        }
+      }
+    },
     "Voodoo2 (3D)" : {
       "localizations" : {
         "ja" : {
@@ -7130,12 +7180,12 @@
         }
       }
     },
-    "Adds a 3D accelerator alongside the current 2D display. Two 12 MB cards use an SLI link. Experimental driver support. Shut down Windows before resetting." : {
+    "Adds a 12 MB 3D card alongside the 2D display. Two cards use SLI. Metal runs supported draws automatically. Test the driver on a PCI-ready copy of Windows and shut it down before resetting." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "現在の2D画面に3D専用カードを追加します。2枚なら各12 MBのカードをSLIで接続します。ドライバ対応は実験中です。リセットの前にWindowsをシャットダウンしてください。"
+            "value" : "2D画面に12 MBの3D専用カードを追加し、2枚ならSLIで接続します。対応する描画では自動でMetalを使います。ドライバはPCIで起動できるWindowsの複製で試し、リセット前にシャットダウンしてください。"
           }
         }
       }
