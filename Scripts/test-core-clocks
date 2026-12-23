@@ -45,7 +45,7 @@ def check(exe, tmp, config):
         raise SystemExit(f"{config}: " + ", ".join(issues))
 
 
-def check_boot(exe, tmp, sector, settings, flags=()):
+def check_boot(exe, tmp, sector, settings, flags=(), multiple=8):
     # Exercise ITF and OUT F0h on the same CPU as an installed guest.
     # Setting SYSIOMSK controls whether OUT 02F0h also causes a reset.
     with tempfile.TemporaryDirectory(dir=tmp) as folder:
@@ -53,12 +53,12 @@ def check_boot(exe, tmp, sector, settings, flags=()):
         disk = base / (sector + ".hdm")
         disk.write_bytes(B["assemble"](B["TEST"] / (sector + ".S"), flags))
         (base / "np2a.ini").write_text("[NP2A]\n" + settings + "\n")
-        result = subprocess.check_output([exe, "pc9821", base, disk, "time", "480", "3", "8", "44100"],
+        result = subprocess.check_output([exe, "pc9821", base, disk, "time", "480", "3", str(multiple), "44100"],
                                          cwd=base, timeout=60,
                                          env=dict(os.environ, NP2A_TEST_CPU="Intel Core i Gen 1"))
         checkpoint = int(result.split()[-1])
         if checkpoint != 0x98210001:
-            raise SystemExit(f"{sector} ({settings}): stopped at {checkpoint:08x}")
+            raise SystemExit(f"{sector} ({settings}, {multiple}x): stopped at {checkpoint:08x}")
 
 
 def main():
@@ -75,10 +75,13 @@ def main():
             subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
             exe = B["build"](tmp / "bench", False, False)
         for base, constant in itertools.product(BASES, ("true", "false")):
-            check_boot(exe, tmp, "reset-tsc", f"clk_base={base}\nCONSTTSC={constant}")
+            settings = f"clk_base={base}\nCONSTTSC={constant}"
+            check_boot(exe, tmp, "reset-tsc", settings)
+            for multiple in (8, 32):
+                check_boot(exe, tmp, "pit-interval", settings, multiple=multiple)
         for mask, flags in (("00d1", ()), ("ff00", ("-DIO16",))):
             check_boot(exe, tmp, "io-alias", f"SYSIOMSK={mask}", flags)
-        print("RDTSC after ITF reset and system I/O aliases (00D1h, FF00h) OK", flush=True)
+        print("RDTSC after ITF reset and PIT writes, system I/O aliases (00D1h, FF00h) OK", flush=True)
         multiples = (8, 204, 407, 512, 1748) if args.quick else MULTIPLIERS
         rates = (11025, 44100) if args.quick else RATES
         configs = list(itertools.product(BASES, multiples, rates))
