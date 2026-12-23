@@ -104,6 +104,20 @@ class PrivateDisplay(unittest.TestCase):
             self.setup(stage)
         self.assertFalse(os.path.lexists(self.output))
 
+    def test_interactive_excludes_instrumentation(self):
+        for opts in ({"guest": False}, {"guest": True, "retire": True}):
+            with self.assertRaises(ValueError):
+                XP["driver_files"](self.folder, None, None, 2, 12, interactive=True, **opts)
+
+    def test_user_disk_rejects_lab_programs(self):
+        media = runpy.run_path(str(XP["ROOT"] / "Scripts/build-rs-voodoo2"))
+        drivers = {"RS3D.INF", "RS3D.SYS", "RS2D.INF", "RS2D.DLL", "RS2D.SYS", "RSSETUP.EXE"}
+        for extra in ("NDSET.EXE", "DX.EXE"):
+            contents = {k: b"driver" for k in drivers | {extra}}
+            lab = {"inputs": lambda *a: None, "driver_files": lambda *a, **kw: contents}
+            with patch.object(runpy, "run_path", return_value=lab), self.assertRaisesRegex(SystemExit, "file list"):
+                media["setup_files"](self.folder, None, None)
+
     def test_setup_error(self):
         self.check_failure("setup", subprocess.CalledProcessError)
         self.assertEqual(self.calls, ["setup"])

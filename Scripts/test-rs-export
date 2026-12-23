@@ -218,6 +218,7 @@ def main():
                          "Tests/RS/RS2D/XPDM/ddraw.inc",
                          "Tests/RS/RS2D/XPDM/d3d.inc", "Tests/RS/RS2D/XPDM/observe.inc",
                          "Guest/Windows2000/Voodoo2/d3d7/demo.c", "Guest/Windows2000/Voodoo2/d3d7/tiles.h",
+                         "Guest/Windows2000/Voodoo2/d3d7/setup.c", "Guest/Windows2000/Voodoo2/d3d7/setup-ja.txt",
                          "Scripts/test-rs-2d", "Tests/RS/RS2D/display.c", "Tests/RS/RS2D/video.c",
                          "Scripts/test-rs-voodoo2", "Sources/NP2Core/rs/voodoo2/texture.h",
                          "Tests/RS/Voodoo2/upload-test.inc", "Tests/RS/Voodoo2/upload-live.inc",

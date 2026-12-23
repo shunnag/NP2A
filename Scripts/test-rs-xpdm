@@ -3,7 +3,8 @@
 Provide a powered-off, PCI-ready Japanese SP4 Xe10 disk (800x600,
 administrator auto-logon). Each boot runs on a new local copy. Only
 --save-d3d7-hdi keeps a clone, after a separate boot in the signed Mac app.
-The default test drivers require the test host. No setup media is exported.
+The default test drivers require the test host. For a manual, interactive
+setup disk use Scripts/build-rs-voodoo2 --d3d7-setup.
 See Docs/RS/windows2000-xpdm.md for the exact three SDK input files.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
@@ -45,7 +46,10 @@ def inputs(path, out):
         (out / name).write_bytes(data)
 
 
-def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False, modulate=False):
+def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False,
+                 modulate=False, interactive=False):
+    if interactive and (not guest or retire):
+        raise ValueError("Only clean guest drivers may be exported")
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
     cc = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx", "-Oz",
@@ -100,8 +104,13 @@ def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, reti
     if retire:
         setup.append("-DRS_RETIRE_XE10")
         helpers.append("cfgmgr32")
-    artifact("NDSET.EXE", [BASE.parent / "ND2/setup.c"], setup, user,
-             helpers, {s + ".dll" for s in helpers})
+    if interactive:
+        libraries = ["kernel32", "user32", "newdev", "setupapi"]
+        artifact("RSSETUP.EXE", [BOARD / "d3d7/setup.c"], [], user,
+                 libraries, {s + ".dll" for s in libraries})
+    else:
+        artifact("NDSET.EXE", [BASE.parent / "ND2/setup.c"], setup, user,
+                 helpers, {s + ".dll" for s in helpers})
     dx = ["kernel32", "user32", "gdi32", "ddraw"]
     if not guest:
         artifact("DX.EXE", [LAB / "guest.c"], ["-iquote", BOARD], user, [*dx, "dxguid"], {s + ".dll" for s in dx})
@@ -121,6 +130,11 @@ def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, reti
         if changes != 1:
             raise SystemExit(f"Review XPDM version in {source.name}")
         files[source.name] = text.replace("\n", "\r\n").encode("ascii")
+    return files
+
+
+def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False, modulate=False):
+    files = driver_files(tmp, llvm, headers, cards, frames, texture, guest=guest, retire=retire, modulate=modulate)
     floppy = tmp / "test.hdm"
     floppy.write_bytes(MEDIA["floppy"](files))
     floppy.chmod(0o400)

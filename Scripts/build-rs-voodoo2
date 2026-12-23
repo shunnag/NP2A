@@ -62,20 +62,48 @@ def build(tmp, llvm, *, d3d7=False):
     return files
 
 
+def setup_files(work, llvm, headers):
+    # Build the same display / PCI pair as --save-d3d7-hdi, without its
+    # unattended lab executable. The guest program always asks the user.
+    xpdm = runpy.run_path(str(ROOT / "Scripts/test-rs-xpdm"))
+    xpdm["inputs"](headers, work / "sdk")
+    files = xpdm["driver_files"](work, llvm, work / "sdk", 2, 12, guest=True, interactive=True)
+    expected = {"RS3D.SYS", "RS3D.INF", "RS2D.SYS", "RS2D.INF", "RS2D.DLL", "RSSETUP.EXE"}
+    if set(files) != expected:
+        raise SystemExit("Unexpected setup file list")
+    demo = build(work, llvm, d3d7=True)
+    files["RSHAL.EXE"] = demo["RSHAL.EXE"]
+    files["TILES.TXT"] = demo["README.TXT"]
+    docs = (SOURCE / "d3d7/setup-ja.txt").read_text()
+    files["README.TXT"] = docs.replace("\n", "\r\n").encode("cp932")
+    return files
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--llvm-mingw", required=True, type=Path)
     p.add_argument("--output", required=True, type=Path, help="new, blank .hdm path")
-    p.add_argument("--d3d7", action="store_true",
-                   help="build only the Direct3D 7 demo FD for the experimental RS2D + RS3D pair")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--d3d7", action="store_true",
+                      help="build only the Direct3D 7 demo FD for the experimental RS2D + RS3D pair")
+    mode.add_argument("--d3d7-setup", action="store_true",
+                      help="build the interactive Windows 2000 driver setup disk, including the demo")
+    p.add_argument("--ddi-headers", type=Path, help="directory with the three verified NT5 DDI headers")
     args = p.parse_args()
+    if args.d3d7_setup != bool(args.ddi_headers):
+        p.error("use --d3d7-setup and --ddi-headers together")
     if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
         p.error("--output must be an unused .hdm filename")
     with tempfile.TemporaryDirectory(prefix="rs3d-") as work:
-        files = build(Path(work), args.llvm_mingw.resolve(), d3d7=args.d3d7)
+        if args.d3d7_setup:
+            files = setup_files(Path(work), args.llvm_mingw.resolve(), args.ddi_headers.resolve())
+        else:
+            files = build(Path(work), args.llvm_mingw.resolve(), d3d7=args.d3d7)
         for name, blob in files.items():
             print(f"{name} {len(blob)} bytes  SHA-256 {hashlib.sha256(blob).hexdigest()}")
         data = MEDIA["floppy"](files)
+        if MEDIA["read_disk"](data) != files:
+            raise SystemExit("Unexpected floppy contents")
         with args.output.open("xb") as stream:
             stream.write(data)
         print(f"{args.output}  SHA-256 {hashlib.sha256(data).hexdigest()}")
