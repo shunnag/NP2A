@@ -8,6 +8,7 @@ Explorer. Use --rsinfo-fd for a fresh read-only test disk at A: or
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -31,12 +32,12 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def launch(frame, drive):
+def launch(frame, drive, program="rsinfo.exe"):
     # Use physical PC-98 key names. Never send events to other Mac apps.
     actions = [f"{frame}:ctrl+12", f"{frame+4}:esc+5", f"{frame+254}:r+3"]
     names = {":": "colon", "\\": "yen", ".": "period"}
     t = frame + 505
-    for key in drive + r":\rsinfo.exe":
+    for key in drive + ":\\" + program:
         actions.append(f"{t}:{names.get(key, key)}+3")
         t += 9
     return ",".join(actions + [f"{t+4}:return+3"])
@@ -52,6 +53,50 @@ def probe_floppy(path):
     image.write_bytes(win["floppy"]({"RSINFO.EXE": exe}))
     image.chmod(0o400)
     return image
+
+
+def tiles_floppy(path, llvm):
+    # Only run the freshly built user application. No installation files.
+    build = runpy.run_path(str(ROOT / "Scripts/build-rs-voodoo2"))
+    work = path / "build"
+    work.mkdir()
+    files = build["build"](work, llvm.resolve(), d3d7=True)
+    require(set(files) == {"RSHAL.EXE", "README.TXT"}, "Unexpected Direct3D demo contents")
+    image = path / "TILES.HDM"
+    image.write_bytes(build["MEDIA"]["floppy"](files))
+    image.chmod(0o400)
+    return image
+
+
+def check_tiles(image):
+    # Read the screenshot with the macOS image decoder. Compare exactly the
+    # 640 x 480 client, excluding WM borders, clock and unrelated desktop.
+    # Expected BGR is the first no-depth reference from test-rs-xpdm --texture.
+    with tempfile.TemporaryDirectory() as tmp:
+        bmp = Path(tmp) / "screen.bmp"
+        subprocess.run(["sips", "-s", "format", "bmp", image, "--out", bmp],
+                       check=True, stdout=subprocess.DEVNULL)
+        data = bmp.read_bytes()
+    require(data[:2] == b"BM" and len(data) >= 54, "Image decoder failure")
+    start, header, width, height, planes, bits, compression = struct.unpack_from("<IIiiHHI", data, 10)
+    require(header >= 40 and width == 1024 and abs(height) == 768 and planes == 1
+            and bits in (24, 32) and compression in (0, 3), "Expected an NT5 1024x768 desktop")
+    pixel = bits // 8
+    require(len(data) >= start + width * 768 * pixel, "Truncated desktop")
+    result = hashlib.sha256()
+    for y in range(126, 126 + 480):
+        row = 767 - y if height > 0 else y
+        offset = start + (row * width + 191) * pixel
+        bgr = data[offset:offset + pixel * 640]
+        if pixel == 4:
+            packed = bytearray(3 * 640)
+            for k in range(3):
+                packed[k::3] = bgr[k::4]
+            bgr = packed
+        result.update(bgr)
+    require(result.hexdigest() == "4994022c1d296096999cb7a8b8c85167df1c9ccdcf7dfae7135ca4f3b43bad2b",
+            f"The RSHAL window differs from the DP2 reference: {result.hexdigest()}")
+    print("Windows 2000 Direct3D 7 HAL: 307,200 Z16-tested, textured pixels match the reference")
 
 
 def cpu_seconds(pid):
@@ -172,13 +217,16 @@ def playback(args, binary, path):
     period = 3000 if args.compare_app else args.frames
     if args.compare_app or args.expect_size:
         cmd += ["--shot-every", str(period)]
-    frame = args.rsinfo_fd or args.rsinfo
+    frame = args.rsinfo_fd or args.rsinfo or args.rshal_fd
     if args.fast_until:
         cmd += ["--fast-until", str(args.fast_until)]
-    if args.rsinfo_fd:
-        image = probe_floppy(path)
+    if args.rsinfo_fd or args.rshal_fd:
+        image = tiles_floppy(path, args.llvm_mingw) if args.rshal_fd else probe_floppy(path)
         cmd += ["--floppy", image, "--floppy-at", str(frame)]
-    if frame:
+    if args.rshal_fd:
+        # Reset a running animation to a known frame, then inspect its pixels.
+        cmd += ["--keys", launch(frame, "a", "rshal.exe") + f",{frame+1250}:0+5"]
+    elif frame:
         cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
     env["NP2A_RS_STATS"] = "1"
@@ -287,11 +335,17 @@ def playback(args, binary, path):
         if row["endFrame"] > args.fast_until and (row["audioUnderruns"] or row["audioDroppedFrames"]):
             print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
                   "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"])
-    if args.rsinfo_fd:
+    if args.rsinfo_fd or args.rshal_fd:
         fd = r["floppy"]
         require(r.get("floppyInsertedAt") == frame and fd["ready"] and fd["readOnly"] and
                 fd["inserted"] and Path(fd["path"]).samefile(image), "Test FD not mounted as requested")
-    if frame:
+    if args.rshal_fd:
+        capture = result / f"frame-{args.frames:06d}.png"
+        if args.rshal_png:
+            with args.rshal_png.open("xb") as dest:
+                dest.write(capture.read_bytes())
+        check_tiles(capture)
+    elif frame:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
         require(peak > 0, "No signal during the probe interval. Check login, audio driver and RSINFO path.")
@@ -326,7 +380,19 @@ def main():
     probe = p.add_mutually_exclusive_group()
     probe.add_argument("--rsinfo-fd", type=int, metavar="FRAME", help="build and insert a test FD at FRAME, run A:\\RSINFO.EXE")
     probe.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
+    probe.add_argument("--rshal-fd", type=int, metavar="FRAME", help="build and run the Direct3D 7 demonstration")
+    p.add_argument("--rshal-png", type=Path, help="optional private 1024x768 screenshot, including the desktop")
+    p.add_argument("--llvm-mingw", type=Path, help="cross compiler for the Direct3D demonstration")
     args = p.parse_args()
+    if args.rshal_fd is not None:
+        if (args.display != "npdisp" or not args.voodoo2 or not args.llvm_mingw
+                or args.expect_size not in (None, (1024, 768)) or args.rshal_fd < 1):
+            p.error("--rshal-fd requires --display npdisp --pci --voodoo2 1 or 2 --llvm-mingw PATH")
+        args.expect_size = (1024, 768)
+        if args.rshal_png and (os.path.lexists(args.rshal_png) or args.rshal_png.suffix.lower() != ".png"):
+            p.error("--rshal-png requires an unused .png path")
+    elif args.llvm_mingw or args.rshal_png:
+        p.error("--rshal-png and --llvm-mingw require --rshal-fd")
     if args.voodoo2 and (not args.pci or args.compare_app):
         p.error("--voodoo2 requires --pci on a single app")
     if args.defaults and (args.pci or args.compare_app or args.mode != "auto" or args.audio != "86"
@@ -339,8 +405,10 @@ def main():
     if not 1000 <= args.frames <= 300000 or args.timeout < 1:
         p.error("choose a positive timeout and 1000..300000 frames")
     frame = args.rsinfo_fd if args.rsinfo_fd is not None else args.rsinfo
+    if args.rshal_fd is not None:
+        frame = args.rshal_fd
     if frame is not None and not 1 <= frame <= args.frames - 1500:
-        p.error("allow at least 1500 frames after launching RSINFO")
+        p.error("allow at least 1500 frames after launching the probe")
     if not 0 <= args.fast_until <= min(args.frames - 1000, frame if frame else args.frames):
         p.error("end fast forward before the probe and allow at least 1000 normal frames")
     if args.compare_app and args.audio_buffer_ms is not None:

@@ -29,9 +29,9 @@ Windows 2000 Professional 日本語版で、[このエディションの上限](
 
 [設定 → マシン → PCI](Docs/RS/rs3d.md) で1枚または2枚のSLIを選べます。自作ドライバRS3Dでは、Direct3D 7で座標変換と照明を計算する惑星や、[テクスチャ付きのパズル](Docs/images/rs3d-texture.png)など、3本のデモを試せます。通常のディスクにはゲーム用のHALは含みません。[対応範囲と実測](Docs/RS/voodoo2.md)
 
-[![Windows 2000の実験用Direct3D 7 HALで描いた立体。SLI、Metal、16ビットの奥行き判定](Docs/images/rs3d-hal.png)](Docs/RS/windows2000-xpdm.md)
+[![Windows 2000のDirect3D 7 HALで描く「Tiles」。SLI、Metal、16ビットの奥行き判定](Docs/images/rs3d-tiles.png)](Docs/RS/windows2000-xpdm.md)
 
-[開発用の複製でDirect3D 7 HALを試す](Docs/RS/windows2000-xpdm.md) · 1枚とSLIで、描画順を反転してもZ16で同じ画面になることを確かめました。
+[Direct3D 7 HALのデモ「Tiles」を試す](Docs/RS/windows2000-xpdm.md) · NPDISP用の自作ドライバを入れた別の仮想HDDで、1枚とSLIの両方を試せます。
 
 [![SLIで連続描画した2本の輪の最初のコマ](Docs/images/rs-voodoo2-orbit.png)](Docs/RS/voodoo2.md#パケット3で立体を動かす)
 

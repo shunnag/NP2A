@@ -15,7 +15,7 @@ SOURCE = ROOT / "Guest/Windows2000/Voodoo2"
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
-def build(tmp, llvm):
+def build(tmp, llvm, *, d3d7=False):
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
     if not (sdk / "include/ddk/ntddk.h").is_file():
@@ -27,8 +27,10 @@ def build(tmp, llvm):
     link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
             "/osversion:5.00", "/timestamp:0", "/release"]
     files = {}
-    for name, src in (("RS3D.SYS", "rs3d.c"), ("RSDEMO.EXE", "demo.c"),
-                      ("RSDX7.EXE", "dxdemo.c"), ("RSTEX.EXE", "texdemo.c")):
+    programs = (("RSHAL.EXE", "d3d7/demo.c"),) if d3d7 else (
+        ("RS3D.SYS", "rs3d.c"), ("RSDEMO.EXE", "demo.c"),
+        ("RSDX7.EXE", "dxdemo.c"), ("RSTEX.EXE", "texdemo.c"))
+    for name, src in programs:
         kernel = name.endswith(".SYS")
         extra = []
         if kernel:
@@ -39,7 +41,9 @@ def build(tmp, llvm):
         else:
             mode = ["/subsystem:windows,5.00", "/entry:start"]
             libs = ["kernel32", "user32", "setupapi"]
-            if name == "RSDX7.EXE":
+            if d3d7:
+                libs = ["kernel32", "user32", "gdi32", "ddraw", "dxguid"]
+            elif name == "RSDX7.EXE":
                 libs += ["ddraw", "dxguid"]
             allowed = {n + ".dll" for n in libs if n != "dxguid"}
         obj, exe = tmp / (name + ".obj"), tmp / name
@@ -51,7 +55,9 @@ def build(tmp, llvm):
         if not deps or deps - allowed:
             raise SystemExit(f"{name} unexpected imports {sorted(deps)}")
         files[name] = exe.read_bytes()
-    for name, src, codec in (("RS3D.INF", "RS3D.INF", "ascii"), ("README.TXT", "readme-ja.txt", "cp932")):
+    docs = (("README.TXT", "d3d7/readme-ja.txt", "cp932"),) if d3d7 else (
+        ("RS3D.INF", "RS3D.INF", "ascii"), ("README.TXT", "readme-ja.txt", "cp932"))
+    for name, src, codec in docs:
         files[name] = (SOURCE / src).read_text().replace("\n", "\r\n").encode(codec)
     return files
 
@@ -60,11 +66,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--llvm-mingw", required=True, type=Path)
     p.add_argument("--output", required=True, type=Path, help="new, blank .hdm path")
+    p.add_argument("--d3d7", action="store_true",
+                   help="build only the Direct3D 7 demo FD for the experimental RS2D + RS3D pair")
     args = p.parse_args()
     if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
         p.error("--output must be an unused .hdm filename")
     with tempfile.TemporaryDirectory(prefix="rs3d-") as work:
-        files = build(Path(work), args.llvm_mingw.resolve())
+        files = build(Path(work), args.llvm_mingw.resolve(), d3d7=args.d3d7)
         for name, blob in files.items():
             print(f"{name} {len(blob)} bytes  SHA-256 {hashlib.sha256(blob).hexdigest()}")
         data = MEDIA["floppy"](files)

@@ -213,6 +213,8 @@ def main():
                       "Tests/NP2KitTests/RSWindows2000LaunchTests.swift"}
             if label == "full":
                 require({"Scripts/test-rs-xpdm", "Tests/RS/RS2D/XPDM/dp2.h",
+                         "Tests/RS/RS2D/XPDM/test-copy.py", "Sources/NP2Core/rs/voodoo2/transfer.h",
+                         "Guest/Windows2000/Voodoo2/d3d7/demo.c", "Guest/Windows2000/Voodoo2/d3d7/tiles.h",
                          "Scripts/test-rs-2d", "Tests/RS/RS2D/display.c", "Tests/RS/RS2D/video.c",
                          "Scripts/test-rs-voodoo2", "Sources/NP2Core/rs/voodoo2/texture.h",
                          "Tests/RS/Voodoo2/directx.h", "Guest/Windows2000/Voodoo2/rs3d.c",

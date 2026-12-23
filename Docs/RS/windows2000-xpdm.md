@@ -1,6 +1,12 @@
 # Windows 2000のDirect3D 7からVoodoo2を使う実験
 
-**PC-9821版Windows 2000の試験用複製で、標準のDirect3D 7から仮想Voodoo2の描画を確認しました。** 自作の表示ドライバRS2DにDirectDrawとDirect3Dの処理を追加し、PCI側はRS3Dが担当します。普段のRSアプリで試す場合は[自作WDMドライバとデモ](rs3d.md)を使ってください。このページの表示ドライバは開発用です。
+**PC-9821版Windows 2000の試験用複製で、標準のDirect3D 7から仮想Voodoo2の描画を確認しました。** 自作の表示ドライバRS2DにDirectDrawとDirect3Dの処理を追加し、PCI側はRS3Dが担当します。通常のRSアプリで試すには、NPDISP用の自作ドライバを入れた専用の仮想HDDを作ります。[Xe10画面のまま専用デモを試す方法](rs3d.md)もあります。ドライバの組み合わせが違うため、別々の複製を使ってください。
+
+[![通常のNP2A-RSで動くDirect3D 7のデモ「Tiles」](../images/rs3d-tiles.png)](../images/rs3d-tiles.png)
+
+[「Tiles」のソース](../../Guest/Windows2000/Voodoo2/d3d7/demo.c)はDirectDrawとDirect3D 7の公開APIで描画します。1枚と2枚SLIでそれぞれ、署名済みのMacアプリから2 CPUで起動し、最初の静止画の内側307,200画素が基準画像と一致しました。RSの計測用コアは使っていません。
+
+### ゲスト内での比較用画面
 
 [![Windows 2000のデスクトップで動くDirect3D 7。HAL、640×480、Z16、486個の三角形。](../images/rs3d-hal.png)](../images/rs3d-hal.png)
 
@@ -90,6 +96,25 @@ Scripts/test-rs-xpdm --llvm-mingw "$llvm" --ddi-headers "$headers" --hdi "$hdi" 
 
 [スクリプト](../../Scripts/test-rs-xpdm)はヘッダのSHA-256と生成物のインポート先を検査します。HDI指定がなければ、ホスト単体試験とゲスト用ファイルのビルドまでです。`--frames` で各経路のフレーム数を2〜240に変更できます。`--png` は新規ファイルに限ります。デスクトップ全体が写るため、私用のアイコンなどに注意してください。HDIは毎回新しく複製して試験後に破棄し、入力のSHA-256も再確認します。
 
+## 通常のRSアプリで試す
+
+上で用意した `llvm` と `headers` を使い、次のコマンドをリポジトリ直下で実行します。入力例はPCIを使わずに導入したXe10の仮想HDDです。**既にPCIで起動できる場合は `--prepare-pci` を外します。** PCIを切り替えるだけでは、起動時にSTOP 0x7Bになることがあります。追加のVoodoo2ドライバが入っていない、終了済みのディスクから始めます。
+
+```sh
+src="/path/to/Windows 2000 Xe10.hdi"
+disk="/path/to/Windows 2000 Direct3D 7.hdi"
+Scripts/build-mac --test
+Scripts/test-rs-xpdm --llvm-mingw "$llvm" --ddi-headers "$headers" \
+    --hdi "$src" --prepare-pci --cards 2 --save-d3d7-hdi "$disk"
+Scripts/build-rs-voodoo2 --llvm-mingw "$llvm" --d3d7 --output out/NP2A-RS-D3D7.hdm
+open -n -a "$PWD/out/NP2A-RS.app" "$disk" --args \
+    --windows-2000 "$disk" --display npdisp --pci --voodoo2 2
+```
+
+1. 保存先は自分だけが使えるフォルダの未使用のファイル名にします。HDIにはWindowsの登録情報が残ります。1枚で試す場合は `--cards` と `--voodoo2` の両方を `1` にします。
+2. `--save-d3d7-hdi` を指定したときだけ、RS専用のRS2D表示ドライバとカーネルからのみVoodoo2を操作するRS3Dドライバを複製に導入します。どちらも未署名の試作で、スクリプトは対象の署名確認に自動応答します。再起動後の複製をさらにコピーし、通常のRSアプリで描画を照合してから、検査前のディスクを保存します。
+3. Windows起動後にフロッピーの1番に `NP2A-RS-D3D7.hdm` を入れ、`A:\RSHAL.EXE` を実行します。デモのディスクにはドライバやインストーラーはありません。スペースまたはクリックで停止と再開、Cで配色変更、0で最初の画面に戻って停止、Escで終了します。
+
 ## 実装で分かったこと
 
 - [デバイス記述](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3ddevicedesc_v1)だけを返す初期版ではRGBデバイスしか見えませんでした。DirectX 7用のコールバック群、`GetDriverState`、拡張能力、`DrawPrimitives2Ex` などをそろえて初めてHALで動作しました。個々の必須条件は切り分けていません。
@@ -101,4 +126,4 @@ Scripts/test-rs-xpdm --llvm-mingw "$llvm" --ddi-headers "$headers" --hdi "$hdi" 
 
 描画先は1つの画面外サーフェスです。変換済み頂点、最大512個の不透明な三角形、フラットまたはグーローシェーディング、全面クリア、任意の16ビット奥行き面と `LESS` 比較を対象にします。テクスチャはローカルビデオメモリの256×256・RGB565を1枚、繰り返しと線形補間、ミップマップなしで使用できます。アルファ合成、フォグ、ステンシル、複数コンテキスト、実際のゲームの動作はこの試験の対象外です。
 
-通常のRSアプリには、この試験のCPUID応答や実験用の表示ドライバは含めません。試験用ドライバも専用コアと専用インターフェースを要求します。NP21/Wやmainへは、PCIの機能番号の修正と独立した試験方法から評価できます。[移植単位](port.md)を参照してください。
+通常のRSアプリには計測用CPUIDやゲストドライバを同梱しません。保存用のドライバはRSのCPU名、NPDISPの識別子とPCIのサブシステムIDを確かめます。計測用ドライバは専用コアを要求します。NP21/Wやmainへは、PCIの機能番号の修正と独立した試験方法から評価できます。[移植単位](port.md)を参照してください。

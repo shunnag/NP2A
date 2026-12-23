@@ -79,8 +79,13 @@ ULONG show_frame(const Render *, ULONG, UCHAR *, ULONG *);
 // Only consumed by the harness. Never send video data or memory addresses.
 static inline void xpdm_report(unsigned code, unsigned data)
 {
+#ifdef RS_XPDM_GUEST
+    (void)code;
+    (void)data;
+#else
     unsigned a = 0x52534432u, b = 0x32445253u;
     __asm__ volatile("cpuid" : "+a"(a), "+b"(b), "+c"(code), "+d"(data)::"memory");
+#endif
 }
 
 enum {

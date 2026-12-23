@@ -1,0 +1,19 @@
+NP2A-RS  Direct3D 7  「Tiles」
+================================
+
+このディスクにはデモのみを収録しています。Windowsのシステムファイルや
+ドライバをインストールする操作はありません。
+
+PC-9821版 Windows 2000 SP4、DirectX 7
+NP2A-RS、PCI、Voodoo2 1枚またはSLI、NPDISP
+RS2DとRS3DのDirect3D 7実験用ドライバが入った専用の仮想HDDを使います。
+通常のXe10用RS3DディスクではDirect3D HALを利用できません。
+
+RSHAL.EXEを実行すると、画面中央に81個の立体が現れます。
+スペースキーまたはクリックで一時停止と再開、Cで配色を変更します。
+0で最初のフレームに戻って停止します。Escで終了します。
+
+1枚のRGB565テクスチャを使い、640x480、16ビットの奥行きバッファで
+描画します。Windows標準のDirect3D HALとDirectDrawを使用します。
+
+Copyright (c) 2026 shunnag. MIT License.

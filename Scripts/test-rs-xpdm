@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Exercise an experimental NT5 Direct3D 7 HAL on a disposable RS PC-9821.
 Provide a powered-off, PCI-ready Japanese SP4 Xe10 disk (800x600,
-administrator auto-logon). Each boot runs on a new local copy. The XPDM
-drivers require a test-only core. Never export an installation disk.
+administrator auto-logon). Each boot runs on a new local copy. Only
+--save-d3d7-hdi keeps a clone, after a separate boot in the signed Mac app.
+The default test drivers require the test host. No setup media is exported.
 See Docs/RS/windows2000-xpdm.md for the exact three SDK input files.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
@@ -14,6 +15,7 @@ import re
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +44,7 @@ def inputs(path, out):
         (out / name).write_bytes(data)
 
 
-def build(tmp, llvm, headers, cards, frames, texture=False):
+def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False):
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
     cc = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx", "-Oz",
@@ -53,6 +55,8 @@ def build(tmp, llvm, headers, cards, frames, texture=False):
     # Board's private "wdm.h" must not shadow the DDK's <wdm.h>.
     ddk = ["-iquote", BOARD, "-iquote", ROOT / "Sources/NP2Core/rs/voodoo2", "-I", headers, "-isystem", sdk / "include/ddk",
            "-D_X86_=1", "-DNTDDI_WINVISTA=NTDDI_VISTA"]
+    if guest:
+        ddk += ["-DRS_XPDM_GUEST=1"]
     link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no", "/osversion:5.00",
             "/timestamp:0", "/release"]
     native = ["/subsystem:native,5.00", "/safeseh:no"]
@@ -87,7 +91,13 @@ def build(tmp, llvm, headers, cards, frames, texture=False):
     artifact("NDSET.EXE", [BASE.parent / "ND2/setup.c"], ["-DRS2D_LAB=1"], user,
              helpers, {s + ".dll" for s in helpers})
     dx = ["kernel32", "user32", "gdi32", "ddraw"]
-    artifact("DX.EXE", [LAB / "guest.c"], [], user, [*dx, "dxguid"], {s + ".dll" for s in dx})
+    if not guest:
+        artifact("DX.EXE", [LAB / "guest.c"], ["-iquote", BOARD], user, [*dx, "dxguid"], {s + ".dll" for s in dx})
+    else:
+        # The permanent drivers must not include the harness CPUID or emit reports.
+        for name in ("RS3D.SYS", "RS2D.SYS", "RS2D.DLL"):
+            if b"2DSR" in files[name] or b"SRD2" in files[name]:
+                raise SystemExit(f"Unexpected private host query in {name}")
     for source in (BOARD / "RS3D.INF", BASE / "RS2D.INF"):
         files[source.name] = source.read_text().replace("\n", "\r\n").encode("ascii")
     floppy = tmp / "test.hdm"
@@ -162,6 +172,9 @@ def instrument(project):
 
 
 def windows(tmp, host, floppy, args):
+    output = args.save_d3d7_hdi
+    if output and (args.cards not in (1, 2) or output.suffix.lower() != ".hdi" or os.path.lexists(output)):
+        raise ValueError("Expected one or two cards and a new output HDI")
     source = args.hdi.resolve(strict=True)
     original = VD["digest"](source)
 
@@ -189,29 +202,60 @@ def windows(tmp, host, floppy, args):
                        cwd=folder, timeout=1200, env=env, check=True)
         return copy
 
+    saved = None
     try:
-        installed = boot("setup", "install", source)
-        fast = boot("fast", "verify", installed).parent
-        if args.compare_transfer:
-            slow = boot("reference", "verify", installed, True).parent
-            if VD["digest"](fast / "plain.rgb") != VD["digest"](slow / "plain.rgb"):
-                raise SystemExit("Voodoo2 transfer changed visible pixels")
-            for i, label in enumerate(("Plain", "Indexed, Z16"), 2):
-                old, new = [int((folder / "result.txt").read_text().split()[i]) for folder in (slow, fast)]
-                if min(old, new) <= 0:
-                    raise SystemExit("Missing interval count")
-                print(f"{label}, {args.frames} identical images. First to last present: {old} -> {new} "
-                      f"guest retraces ({old/new:.2f}x). Not a wall-clock frame rate.")
-        if args.png:
-            out = tmp / "result.png"
-            subprocess.run(["sips", "-s", "format", "png", fast / "scene.ppm", "--out", out],
-                           check=True, stdout=subprocess.DEVNULL)
-            with args.png.open("xb") as dest:
-                dest.write(out.read_bytes())
-            print(f"Verified guest screenshot: {args.png}")
+        ready = source
+        if args.prepare_pci:
+            pci = V2["PCI"]
+            trial = tmp / "migration"
+            trial.mkdir(mode=0o700)
+            ready = tmp / "pci.hdi"
+            pci["windows"](pci["build_host"](trial / "host"), trial, args.llvm_mingw.resolve(),
+                           source, output=ready)
+        installed = boot("setup", "install", ready)
+        if args.save_d3d7_hdi:
+            # The setup host stops at firmware after ExitWindowsEx. Verify
+            # a duplicate with the regular app and a fresh, demo-only disk.
+            saved = VD["digest"](installed)
+            cmd = [ROOT / "Scripts/test-rs-app-win2000", "--app", args.app, "--hdi", installed,
+                   "--pci", "--voodoo2", str(args.cards), "--display", "npdisp",
+                   "--llvm-mingw", args.llvm_mingw, "--rshal-fd", "18500",
+                   "--fast-until", "18500", "--frames", "20300"]
+            if args.png:
+                cmd += ["--rshal-png", args.png]
+            subprocess.run(cmd, check=True)
+            if VD["digest"](installed) != saved:
+                raise SystemExit("The driver installation changed during verification")
+        else:
+            compare(tmp, args, installed, boot)
     finally:
         if VD["digest"](source) != original:
             raise SystemExit("Source disk changed during the test")
+    if args.save_d3d7_hdi and saved:
+        VD["publish_hdi"](installed, args.save_d3d7_hdi)
+        print(f"Verified private Direct3D 7 HDI: {args.save_d3d7_hdi}")
+        print(f"Use --windows-2000 <HDI> --display npdisp --pci --voodoo2 {args.cards}")
+
+
+def compare(tmp, args, installed, boot):
+    fast = boot("fast", "verify", installed).parent
+    if args.compare_transfer:
+        slow = boot("reference", "verify", installed, True).parent
+        if VD["digest"](fast / "plain.rgb") != VD["digest"](slow / "plain.rgb"):
+            raise SystemExit("Voodoo2 transfer changed visible pixels")
+        for i, label in enumerate(("Plain", "Indexed, Z16"), 2):
+            old, new = [int((folder / "result.txt").read_text().split()[i]) for folder in (slow, fast)]
+            if min(old, new) <= 0:
+                raise SystemExit("Missing interval count")
+            print(f"{label}, {args.frames} identical images. First to last present: {old} -> {new} "
+                  f"guest retraces ({old/new:.2f}x). Not a wall-clock frame rate.")
+    if args.png:
+        out = tmp / "result.png"
+        subprocess.run(["sips", "-s", "format", "png", fast / "scene.ppm", "--out", out],
+                       check=True, stdout=subprocess.DEVNULL)
+        with args.png.open("xb") as dest:
+            dest.write(out.read_bytes())
+        print(f"Verified guest screenshot: {args.png}")
 
 
 def check(tmp):
@@ -232,6 +276,11 @@ def main():
     p.add_argument("--ddi-headers", type=Path)
     p.add_argument("--cards", type=int, choices=(0, 1, 2), default=2)
     p.add_argument("--hdi", type=Path, help="PCI-ready Xe10 disk, never booted directly")
+    p.add_argument("--prepare-pci", action="store_true",
+                   help="install the Windows PCI bus service in a copy of a PCI-off Xe10 HDI first")
+    p.add_argument("--save-d3d7-hdi", type=Path, metavar="NEW.hdi",
+                   help="build the independent RS guest drivers and keep a verified private clone")
+    p.add_argument("--app", type=Path, help="signed RS app for --save-d3d7-hdi (default out/NP2A-RS.app)")
     p.add_argument("--texture", action="store_true", help="use a single 256x256 RGB565 video texture via Direct3D 7")
     p.add_argument("--frames", type=int, default=12)
     p.add_argument("--compare-transfer", action="store_true", help="compare with WDM readback over PCI")
@@ -244,6 +293,19 @@ def main():
         p.error("use --check alone for the host checks")
     if not args.check and not (args.llvm_mingw and args.ddi_headers):
         p.error("provide --llvm-mingw and --ddi-headers or use --check")
+    if args.prepare_pci and not args.hdi:
+        p.error("--prepare-pci needs a PCI-off HDI")
+    if args.save_d3d7_hdi:
+        output = args.save_d3d7_hdi
+        if (not args.cards or not args.hdi or args.hdi.suffix.lower() != ".hdi" or
+                output.suffix.lower() != ".hdi" or os.path.lexists(output) or not output.parent.is_dir()):
+            p.error("--save-d3d7-hdi requires --hdi, 1 or 2 cards and an unused .hdi in an existing directory")
+        if args.cpu or args.verify_metal or args.compare_transfer or args.texture or args.frames != 12:
+            p.error("--save-d3d7-hdi runs the interactive textured demo with the app's normal settings")
+        args.app = args.app or ROOT / "out/NP2A-RS.app"
+        runpy.run_path(str(ROOT / "Scripts/test-rs-app-win2000"))["checked_app"](args.app)
+    elif args.app:
+        p.error("--app requires --save-d3d7-hdi")
     if args.texture and not args.cards:
         p.error("--texture requires a card")
     if not 2 <= args.frames <= 240:
@@ -259,9 +321,11 @@ def main():
         tmp = Path(folder).resolve()
         check(tmp)
         if args.check:
+            subprocess.run([sys.executable, LAB / "test-copy.py"], check=True)
             return
         inputs(args.ddi_headers, tmp / "headers")
-        disk = build(tmp, args.llvm_mingw.resolve(), tmp / "headers", args.cards, args.frames, args.texture)
+        disk = build(tmp, args.llvm_mingw.resolve(), tmp / "headers", args.cards, args.frames, args.texture,
+                     guest=bool(args.save_d3d7_hdi))
         if args.hdi:
             host = HOST["build_host"](tmp / "host", instrument=instrument)
             windows(tmp, host, disk, args)

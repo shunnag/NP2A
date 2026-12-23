@@ -14,7 +14,7 @@ Windows 2000 で試せる機能
 | ホイールで一覧をスクロールする | [RSMOUSEの導入と復元](windows2000-wheel.md) |
 | PCIなしで入れたWindowsを別のHDDでPCI対応にする | [PCIの準備](windows2000-pci.md) |
 | 可視領域の一括転送を開発用の複製で試す | [試作ドライバRS2D](windows2000-rs2d.md) |
-| 標準Direct3D 7のHALとZ16を開発用の複製で試す | [RS2DとRS3Dの連携](windows2000-xpdm.md) |
+| 標準Direct3D 7のHALで「Tiles」を動かす | [RS2DとRS3Dの連携](windows2000-xpdm.md) |
 | Voodoo2を1枚または2枚接続し、Windowsで自作ドライバを使う | [設定とデモ](rs3d.md)・[PCI、SLI、Metalの試験](voodoo2.md) |
 
 ## まず動かす
