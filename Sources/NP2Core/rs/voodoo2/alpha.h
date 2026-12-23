@@ -5,7 +5,7 @@
 
 static inline bool v2_blend_factor(unsigned n)
 {
-    return n == 0 || n == 1 || n == 4 || n == 5;
+    return n <= 2 || (n >= 4 && n <= 6);
 }
 
 static inline bool v2_alpha_valid(uint32_t path, uint32_t mode, bool textured)
@@ -48,10 +48,15 @@ static inline unsigned v2_factor(unsigned n, unsigned a)
 
 static inline uint32_t v2_blend(unsigned mode, unsigned a, uint32_t src, uint16_t dst)
 {
-    unsigned s = v2_factor((mode >> 8) & 15, a), d = v2_factor((mode >> 12) & 15, a);
+    unsigned fs = (mode >> 8) & 15, fd = (mode >> 12) & 15;
+    unsigned s = v2_factor(fs, a), d = v2_factor(fd, a);
     unsigned color = v2_expand565(dst), result = 0;
     for (int i = 0; i <= 16; i += 8) {
-        unsigned v = ((((src >> i) & 255) * s) + (((color >> i) & 255) * d)) >> 8;
+        // A_COLOR uses the other operand, independently in each channel.
+        unsigned x = (src >> i) & 255, y = (color >> i) & 255;
+        unsigned u = fs == 2 ? y + 1 : fs == 6 ? 256 - y : s;
+        unsigned w = fd == 2 ? x + 1 : fd == 6 ? 256 - x : d;
+        unsigned v = (x * u + y * w) >> 8;
         result |= (v > 255 ? 255 : v) << i;
     }
     return result;
