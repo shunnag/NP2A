@@ -1,6 +1,7 @@
 /* Run only against the throw-away RS lab core and VM.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include <zlib.h>
+#include <time.h>
 #include "motion.h"
 
 extern void v2_select(unsigned);
@@ -18,14 +19,42 @@ extern void v2_verify_motion(const uint16_t *);
 static unsigned installing, synced, captured, due, guest_crc;
 static unsigned wide_frames, restored;
 static unsigned orbit_start, orbit_elapsed, orbit_count;
+static unsigned row_pass;
+static uint64_t wall_start, process_start;
 static uint16_t *motion;
 static const unsigned v2_pass[] = {23, 24, 26, 25, 27};
 static const unsigned v2_swap[] = {1, 2, 2, 3, 3};
 static uint16_t scan[800*600], display[800*600];
 
+static void begin_interval(void)
+{
+    CHECK(!wall_start);
+    wall_start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    process_start = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
+}
+
+static void end_interval(const char *name, unsigned guest_ms)
+{
+    uint64_t cpu = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - process_start;
+    uint64_t wall = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - wall_start;
+    CHECK(wall_start);
+    printf("%s: guest_ms=%u process_ns=%llu wall_ns=%llu\n", name, guest_ms,
+           (unsigned long long)cpu, (unsigned long long)wall);
+    wall_start = 0;
+}
+
 static void board_report(unsigned key, unsigned value)
 {
     switch (key) {
+    case 33:
+        CHECK(drawing && value == row_pass && value < 3);
+        begin_interval();
+        break;
+    case 34:
+        CHECK(drawing && row_pass < 3);
+        end_interval("SLI rows", value);
+        ++row_pass;
+        break;
     case 30: {
         unsigned slot = value >> 16, voodoo = (value >> 8) & 255, banshee = value & 255;
         printf("PCI 00:%02x.0 SetupAPI compatible: Voodoo2.inf=%u, GAVDBW2K.INF=%u\n", slot, voodoo, banshee);
@@ -57,10 +86,13 @@ static void board_report(unsigned key, unsigned value)
         motion = calloc((size_t)ORBIT_FRAMES * 1024 * 768, sizeof(*motion));
         CHECK(motion);
         orbit_start = frames;
+        CHECK(row_pass == 3);
+        begin_interval();
         break;
     case 29:
         CHECK(value && !orbit_elapsed && orbit_count == ORBIT_FRAMES);
         orbit_elapsed = value;
+        end_interval(glide ? "Glide triangles" : "WDM strips", value);
         printf("RSV2.SYS: %u updates in %u guest ms, %u emulated frames\n",
                orbit_count, value, frames - orbit_start);
         break;

@@ -82,7 +82,7 @@ def build_host(project, asan=False):
     return PCI["build_host"](project, asan, boards=attach_boards)
 
 
-def build_driver(tmp, llvm, flags, objects, *, archive=None):
+def build_driver(tmp, llvm, flags, objects, *, archive=None, words=False):
     sdk = llvm / "i686-w64-mingw32"
     command = tmp / "commands"
     obj, driver = tmp / "driver.obj", tmp / "RSV2.SYS"
@@ -94,7 +94,8 @@ def build_driver(tmp, llvm, flags, objects, *, archive=None):
     subprocess.run(["cc", "-O2", *mode, LAB / "commands.c", "-o", command], check=True)
     with (tmp / "commands.inc").open("xb") as out:
         subprocess.run([command], stdout=out, check=True)
-    subprocess.run([*flags, "-isystem", sdk / "include/ddk", "-D_X86_=1",
+    subprocess.run([*flags, *(["-DV2_WORDS"] if words else []),
+                    "-isystem", sdk / "include/ddk", "-D_X86_=1",
                     "-DNTDDI_WINVISTA=NTDDI_VISTA", "-I", tmp, "-c", LAB / "rsv2.c",
                     "-o", obj], check=True)
     subprocess.run([llvm / "bin/lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
@@ -118,6 +119,8 @@ def main():
     p.add_argument("--prepare-pci", action="store_true", help="stage NEC98 SP4 PCI service on the copy first")
     p.add_argument("--draw", action="store_true", help="run RSV2.SYS on the disposable Windows copy")
     p.add_argument("--glide-source", type=Path, help="with --draw, use the pinned Glide source tar.gz")
+    p.add_argument("--word-transfers", action="store_true",
+                   help="with --draw, transfer rows and Glide lists a word at a time for comparison")
     p.add_argument("--match-drivers", type=Path, nargs=2, metavar=("V2_EXE", "VDB_EXE"),
                    help="ask Windows SetupAPI about the two known local INFs without installing drivers")
     p.add_argument("--wdm-png", type=Path, help="save the verified guest test image to a new file")
@@ -151,6 +154,8 @@ def main():
         archive = runpy.run_path(str(LAB / "glide.py"))["read"](args.glide_source.expanduser())
     if args.draw and (not args.hdi or args.cards != 2):
         p.error("--draw requires --hdi and --cards 2")
+    if args.word_transfers and not args.draw:
+        p.error("--word-transfers requires --draw")
     screenshots = (("wdm.png", args.wdm_png), ("wdm-depth.png", args.wdm_depth_png),
                    ("monitor.png", args.monitor_png), ("motion.png", args.motion),
                    ("orbit.png", args.orbit_png))
@@ -178,7 +183,7 @@ def main():
         if args.hdi:
             PCI["windows"](binary, tmp, args.llvm_mingw.resolve(), args.hdi.resolve(),
                            count=args.cards, prepare=args.prepare_pci,
-                           extra=partial(build_driver, archive=archive) if args.draw else None,
+                           extra=partial(build_driver, archive=archive, words=args.word_transfers) if args.draw else None,
                            query=query, glide=archive is not None)
             if args.draw:
                 verify = runpy.run_path(str(LAB / "verify.py"))["verify"]

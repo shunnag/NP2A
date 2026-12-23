@@ -120,11 +120,14 @@ static void paint(unsigned pass)
 static DWORD render(unsigned pass)
 {
     paint(pass);
+    report(33, pass);
+    DWORD start = GetTickCount();
     for (unsigned i = 0; i < 2; ++i) {
         request(device[i], V2_READ_ROWS, rows, sizeof rows);
         for (unsigned y = 0; y < V2_HEIGHT / 2; ++y)
             for (unsigned x = 0; x < V2_WIDTH; ++x) frame[2*y+i][x] = rows[y][x];
     }
+    report(34, GetTickCount()-start);
     return checksum();
 }
 

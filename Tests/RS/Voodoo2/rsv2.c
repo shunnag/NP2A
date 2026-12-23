@@ -222,9 +222,16 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
             !drained(b, b->frame ? AFTER_ORBIT : AFTER_WIDE)) return STATUS_DEVICE_NOT_READY;
         send(b, orbitPrefix, RTL_NUMBER_OF(orbitPrefix));
 #ifdef V2_GLIDE
-        const unsigned *list = irp->AssociatedIrp.SystemBuffer;
+        PULONG list = irp->AssociatedIrp.SystemBuffer;
         unsigned next = ORBIT_INDEX;
+#ifdef V2_WORDS
         for (unsigned j = 0; j < TRI_LIST_WORDS; ++j) orbit_word(b, next++, list[j]);
+#else
+        /* A single contiguous window. Publish depth only after all
+           vertices and the swap packet have reached both boards. */
+        WRITE_REGISTER_BUFFER_ULONG(b->words + ORBIT_BASE/4 + next, list, TRI_LIST_WORDS);
+        next += TRI_LIST_WORDS;
+#endif
         ++b->frame;
 #else
         unsigned next = orbit_emit(b, orbit[b->frame++], ORBIT_INDEX);
@@ -276,7 +283,13 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
     if (ready) {
         for (unsigned y = b->role; y < V2_HEIGHT; y += 2) {
             PULONG row = b->words + (0x400000 + y*2048)/4;
+#ifdef V2_WORDS
             for (unsigned x = 0; x < V2_WIDTH/2; x++) *dst++ = READ_REGISTER_ULONG(row + x);
+#else
+            /* Each card owns alternate scan lines. Exclude stride padding. */
+            READ_REGISTER_BUFFER_ULONG(row, dst, V2_WIDTH/2);
+            dst += V2_WIDTH/2;
+#endif
         }
     }
     /* Rejoin the primary write stream before the next draw or retry. */
