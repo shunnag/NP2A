@@ -3,6 +3,7 @@
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
+import os
 from functools import lru_cache
 from pathlib import Path
 import runpy
@@ -17,7 +18,8 @@ SMP = runpy.run_path(str(ROOT / "Scripts/test-rs-smp"))
 B = SMP["B"]
 CASES = {"shuffle": (1, 860000, 85000), "convert": (2, 720000, 116000),
          "shift": (3, 720001, 116001), "reciprocal": (4, 720000, 116000),
-         "rgb565": (5, 960001, 121001)}
+         "rgb565": (5, 960001, 121001), "transfer": (6, 810001, 103001),
+         "alias": (7, 340001, 80001), "disjoint": (8, 340001, 80001)}
 TIMERS = (97, 641, 4094, 4095, 4096, 57780, 130788, 511969)
 
 
@@ -37,6 +39,31 @@ def ramps(count):
         final.append(color)
         sums.append(total % 65536)
     return struct.pack("<24H", *steps, *sums, *final)
+
+
+@lru_cache(maxsize=2)
+def transfers(count):
+    # Each vector XORs four copies of the same 32-bit input with
+    # a constant. Sum bit counts, not the masks computed by the CPU.
+    ons = [0] * 4
+    words = union = 0
+    for i in range(1, count + 1):
+        value = i * 0x9e3779b1 & 0xffffffff
+        words += value ^ 0x0a112343
+        union |= value
+        for b in range(4):
+            ons[b] += value >> (8*b+7) & 1
+    pattern = 0x00abff008001d03333663fff0a112343
+    def total(width):
+        n = 0
+        for i in range(16 // width):
+            byte = (i+1)*width - 1
+            ones = ons[byte % 4]
+            if pattern >> (byte*8+7) & 1:
+                ones = count - ones
+            n += ones << i
+        return n & 0xffffffff
+    return struct.pack("<5I12x", total(1), total(4), total(8), words & 0xffffffff, union)
 
 
 def measure(tmp, name, programs, *, worker=1, timer=130049, short=False):
@@ -60,6 +87,23 @@ def measure(tmp, name, programs, *, worker=1, timer=130049, short=False):
             expect = ramps(count)
             SMP["require"](expect == ram[0x2f000:0x2f030],
                            label + " incorrect RGB565 input, sum or final pixels")
+        if name == "transfer":
+            SMP["require"](transfers(count) == ram[0x2f000:0x2f020],
+                           label + " incorrect mask sums or MOVD upper lanes")
+        if name in ("alias", "disjoint"):
+            offset = 0x26020 if name == "alias" else 0x26040
+            wake = 1 if name == "alias" else 0xffffffff
+            store = struct.pack("<4I", 0xffffffff, wake, 0xffffffff, 0xffffffff)
+            observed = 0xffffffff if name == "alias" else 1
+            SMP["require"](words[4] == observed
+                           and ram[offset:offset+16] == store,
+                           label + " wrong peer wakeup or vector store")
+        if key == "after" and name in ("transfer", "alias", "disjoint"):
+            pairs = stats.get("idle_jit_ap" if worker else "idle_jit_bsp", 0)
+            enabled = os.environ.get("NP2A_RS_IDLE") != "0" and os.environ.get("NP2A_RS_SMP") != "serial"
+            if not short or name == "alias":
+                SMP["require"](bool(pairs) == (enabled and name != "alias"),
+                               label + " unexpected number of paired periods " + str(pairs))
         result = trace, ram, tuple(stats[k] for k in ("ipis", "starts", "slices"))
         if reference is None:
             reference = result

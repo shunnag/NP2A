@@ -123,6 +123,51 @@
     movdqa [edi+32], xmm1
     rdtsc
     mov [ebx+60], eax
+#elif IDLE_BENCH == 6
+    /* Non-FP conversions used to choose a path or a clip mask. Keep
+     * all five transfers in one trace and accumulate every result. */
+    mov edi, 0x2f000
+    movdqa xmm5, [0x1ffe0]
+    pxor xmm2, xmm2
+    movdqa [edi], xmm2
+1:  imul eax, ecx, 0x9e3779b1
+    pcmpeqd xmm0, xmm0
+    movd xmm0, eax
+    por xmm2, xmm0
+    pshufd xmm1, xmm0, 0
+    pxor xmm1, xmm5
+    pmovmskb eax, xmm1
+    add [edi], eax
+    movmskps eax, xmm1
+    add [edi+4], eax
+    movmskpd eax, xmm1
+    add [edi+8], eax
+    movd eax, xmm1
+    add [edi+12], eax
+    dec ecx
+    jnz 1b
+    movdqa [edi+16], xmm2
+    rdtsc
+    mov [ebx+60], eax
+#elif IDLE_BENCH == 7 || IDLE_BENCH == 8
+    /* Both destinations are in the second mapping of the same physical
+     * page. Only the former overlaps the poll word within a 16-byte store.
+     * Wake that peer halfway through instead of at the final store. */
+#if IDLE_BENCH == 7
+    mov edi, 0x426020
+#else
+    mov edi, 0x426040
+#endif
+1:  mov eax, ecx
+    sub eax, VECTOR_REPEAT / 2
+    movd xmm0, eax
+    psrad xmm0, 31
+    pshufd xmm1, xmm0, 0
+    movdqa [edi], xmm1
+    dec ecx
+    jnz 1b
+    rdtsc
+    mov [ebx+60], eax
 #else
 #error Unknown SIMD benchmark
 #endif

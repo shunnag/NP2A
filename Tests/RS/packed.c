@@ -270,10 +270,12 @@ static unsigned half_vectors(unsigned samples)
 }
 
 #include "packed-immediate.inc"
+#include "packed-transfer.inc"
 
 int main(int argc, char **argv)
 {
     immediate_vectors();
+    transfer_vectors();
     unsigned samples = argc == 2 ? (unsigned)strtoul(argv[1], NULL, 10) : 4096;
     if (!samples || samples > 1000000) return 2;
     unsigned count = 0;

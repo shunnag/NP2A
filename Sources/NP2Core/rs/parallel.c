@@ -10,6 +10,7 @@
 #include <mach/mach_time.h>
 #endif
 #include "parallel.h"
+#include "idle.h"
 #include "rs_mp.h"
 #include "simd.h"
 #include "workers.h"
@@ -384,6 +385,7 @@ static bool prepare(Job *j, unsigned cpu, const I386STAT *s, const RSBlock *b, i
             !(s->cpu_sysregs.cr4 & CPU_CR4_OSFXSR) ||
             (s->cpu_sysregs.cr0 & (CPU_CR0_TS | CPU_CR0_EM))) return false;
         if (p->xmm && !rs_modern()) return false;
+        if (p->transfer && (!rs_runtime.jit || !c->paging)) return false;
         if (p->floating) {
             uint32_t csr = s->cpu_sysregs.mxcsr;
             if ((!p->checked && !rs_runtime.afp) || (csr & RSF_MASKS) != RSF_MASKS) return false;
@@ -547,8 +549,13 @@ unsigned rs_idle_job(unsigned id, unsigned ticks, unsigned room, int32_t *spent)
 {
     const RSBlock *b = rs_backedge[id];
     const RSPlan *p = &b->plan;
-    if (p->path || p->cursor || p->escape || p->video || p->locked || p->bank ||
+    if (p->path || p->cursor || p->escape || p->video || p->locked ||
         (p->nmem && !p->stationary) || !p->count || p->count > b->count) return 0;
+    // The scalar tail interpreter cannot execute a vector instruction.
+    // Start at a full loop header. Keep MMX tags and FP exceptions on
+    // the ordinary path, and require exactly one cycle cost per lap.
+    if (p->bank && (p->bank != 16 || p->floating || p->conditional || CPU_EIP != b->tag))
+        return 0;
     const RSOp *end = b->op + p->count - 1;
     RSRepeat hint = rs_repeat(end, p->count, p->prefix + rs_branch_cost(end));
     if (!hint.period) return 0;
@@ -560,6 +567,14 @@ unsigned rs_idle_job(unsigned id, unsigned ticks, unsigned room, int32_t *spent)
     if (cap <= first) return 0;
     if (cap - first < room) room = (unsigned)(cap - first);
     unsigned periods = room / ticks;
+    unsigned laps = 0;
+    if (p->bank) {
+        // End on the taken branch. The remaining charge, if any, is
+        // the branch's normal debt, smaller than a single idle period.
+        RSIdleSpan span = rs_idle_span(first, ticks, room, hint.period, rs_branch_cost(end), left - 1);
+        periods = span.periods;
+        laps = span.runs;
+    }
     if (periods < 3) return 0;
     for (unsigned i = 0; i < p->count; ++i) {
         const RSOp *o = b->op + i;
@@ -578,6 +593,8 @@ unsigned rs_idle_job(unsigned id, unsigned ticks, unsigned room, int32_t *spent)
     run_job(&j, 0);
     const RSFrame *f = &j.chain.frame;
     if (!f->iterations || f->taken != RS_TAKEN) return 0;
+    if (p->bank && (f->budget > 0 || f->iterations != laps ||
+                    (int64_t)budget - f->budget != (int64_t)laps * hint.period)) return 0;
     // Unlike a two-worker batch there is no serial tail. Retire every
     // remaining instruction up to the deadline on the same private data.
     if (f->budget > 0) {

@@ -73,19 +73,27 @@ static void spans(void)
     // adding a new idle period only after the previous budget is spent.
     for (unsigned cost = 2; cost < 80; cost += 3) {
         for (unsigned branch = 1; branch < cost; branch += 3) {
-            for (unsigned ticks = cost; ticks < cost + 55; ticks += 5) {
+            // Long SIMD bodies may cross several idle periods. Only
+            // the branch is indivisible in this one-clock body model.
+            for (unsigned ticks = branch; ticks < cost + 55; ticks += 5) {
                 for (unsigned budget = 1; budget <= 128; budget += 5) {
                     const unsigned last = 57;
                     unsigned room = 19 * ticks + 1, runs = 0;
                     RSIdleSpan expected = {0, 0};
+                    unsigned body = cost - branch;
                     int left = (int)budget;
                     for (unsigned k = 0; k <= room / ticks; ++k) {
                         while (left > 0 && runs < last) {
-                            left -= (int)(cost - branch);
-                            int before = left;
+                            if (body) {
+                                unsigned step = body < (unsigned)left ? body : (unsigned)left;
+                                body -= step;
+                                left -= (int)step;
+                                continue;
+                            }
                             left -= (int)branch;
                             ++runs;
-                            if (k && before > 0 && left <= 0) expected = (RSIdleSpan){k, runs};
+                            body = cost - branch;
+                            if (k && left <= 0) expected = (RSIdleSpan){k, runs};
                         }
                         left += (int)ticks;
                     }

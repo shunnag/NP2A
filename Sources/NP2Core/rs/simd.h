@@ -17,6 +17,12 @@ static inline bool rs_extensions(unsigned set)
     return (i386cpuid.cpu_feature_ecx & need) == need;
 }
 
+static inline bool rs_xmm_context(void)
+{
+    return rs_modern() && CPU_STAT_PM && !CPU_STAT_VM86 && CPU_STAT_PAGING &&
+           !CPU_STAT_BP && !CPU_STAT_BP_EVENT && !CPU_TRAP;
+}
+
 static inline bool rs_simd_ready(unsigned w)
 {
     // The MMX subset also contains the extensions introduced with SSE

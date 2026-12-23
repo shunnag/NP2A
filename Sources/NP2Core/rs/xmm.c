@@ -176,8 +176,7 @@ static void half_move(unsigned dst, unsigned src, bool high, uint8_t *memory)
 unsigned rs_xmm_series(const RSOp *o, unsigned count, RSFloatRun *run, unsigned mask)
 {
 #if defined(__APPLE__) && defined(__aarch64__)
-    if (!rs_runtime.afp || !rs_modern() || !CPU_STAT_PM || CPU_STAT_VM86 ||
-        !CPU_STAT_PAGING || CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP ||
+    if (!rs_runtime.afp || !rs_xmm_context() ||
         (SSE_MXCSR & RSF_MASKS) != RSF_MASKS || !rs_simd_ready(16)) return 0;
     RSFStep work[RS_MAX_OPS];
     unsigned done = 0, ops = 0, bytes = 0;
@@ -262,9 +261,7 @@ static inline void move_xmm(void *to, const void *from, unsigned n)
 // exception must go back through the instruction's full restart path.
 bool rs_xmm_decoded(const RSOp *op, uint8_t **stored)
 {
-    if (!rs_runtime.jit || !rs_modern() || !CPU_STAT_PM || CPU_STAT_VM86 ||
-        !CPU_STAT_PAGING || CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP ||
-        !rs_simd_ready(16)) return false;
+    if (!rs_runtime.jit || !rs_xmm_context() || !rs_simd_ready(16)) return false;
     unsigned cc = op->cc;
     if (cc == RSV_BYTE_MASK) {
         // Do not change the inherited MMX tag policy on a pure read.

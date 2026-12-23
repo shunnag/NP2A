@@ -690,7 +690,9 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
         }
         unsigned source = first_pointer + memory;
         if (p->promoted && rs_memory(op)) source = first_pointer + flow->slot[memory];
-        if (op->kind == RS_PACK) {
+        if (op->kind == RS_XMM_DIRECT) {
+            vector_gpr(e, op);
+        } else if (op->kind == RS_PACK) {
             RSOp v = *op;
             if (p->promoted) {
                 if (v.src == RS_MEM) v.src = source;

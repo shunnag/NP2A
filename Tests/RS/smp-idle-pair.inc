@@ -48,7 +48,13 @@ again:
     cli
     cmp dword ptr [edi], 0
     je again
+#if defined(IDLE_BENCH) && (IDLE_BENCH == 7 || IDLE_BENCH == 8)
+    /* Check the signal at wakeup. The two CPUs can be
+     * at different positions within one scheduling quantum. */
+    mov eax, [edi]
+#else
     rdtsc
+#endif
     mov [ebx+16], eax
 park:
     hlt
@@ -134,8 +140,8 @@ worker:
     jnz 1b
     movd [ebx+24], xmm6
 #elif defined(IDLE_XMM)
-    /* A scalar-only MOVMSKPS breaks a larger trace. Exercise the
-     * remaining packed arithmetic, a dependent move and memory sources
+    /* A mask precedes packed arithmetic. Exercise the
+     * transfer, a dependent move and memory sources
      * across short time slices. Each lane must end at 60000. */
     mov edi, 0x2f000
     mov dword ptr [edi], 0x3f800000
@@ -271,7 +277,7 @@ unchanged:
     mov [ebx+8], eax
     mov dword ptr [0xfee000b0], 0
     iretd
-#if defined(IDLE_BENCH) && IDLE_BENCH == 5
+#if defined(IDLE_BENCH) && (IDLE_BENCH == 5 || IDLE_BENCH == 6)
     .org 0x3e0
     .long 0x0a112343, 0x33663fff, 0x8001d033, 0x00abff00
 #endif

@@ -329,6 +329,7 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     // on this thread, outside device execution and cooperative jobs.
     if (p->locked && (!CPU_STAT_PM || CPU_STAT_VM86 || CPU_STAT_BP ||
         CPU_STAT_BP_EVENT || CPU_TRAP)) return false;
+    if (p->transfer && (!rs_runtime.jit || !rs_xmm_context())) return false;
     bool legacy = p->xmm && !rs_modern();
     if (legacy && !legacy_float(b)) return false;
     if (p->floating && ((!p->checked && !rs_runtime.afp) ||

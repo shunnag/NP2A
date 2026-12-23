@@ -26,7 +26,7 @@ PARTS = {
     "apic": ("apic.c apic.h model.h mptable.c smbios.c workers.c workers.h", "apic workers", ""),
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd",
-            "idle.c packed.c media-vectors.inc shuffle-vectors.inc packed-immediate.inc"),
+            "idle.c packed.c media-vectors.inc shuffle-vectors.inc packed-immediate.inc packed-transfer.inc"),
 }
 FIXES = ("pci", "frames", "cirrus", "sse")
 CHOICES = (*PARTS, *FIXES, "core", "settings", "full")

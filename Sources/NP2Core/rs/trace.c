@@ -69,6 +69,12 @@ static bool supported(const RSOp *op, unsigned mode)
     if (k >= RS_JMP)
         return k <= RS_JCXZ && !((op->mode ^ mode) & RS_OP32);
     if (rs_is_shift(k)) return op->src == RS_IMM && k != RS_RCL && k != RS_RCR;
+    if (k == RS_XMM_DIRECT) {
+        // No partial bus access or MMX/x87 tag change in this subset.
+        if (op->src >= 8 || op->dst >= 8) return false;
+        return op->cc == RSV_MOVMSK || (op->cc == RSV_BYTE_MASK && op->width == 16) ||
+               ((op->cc == RSV_LOAD32 || op->cc == RSV_STORE32) && op->extra);
+    }
     return k <= RS_IMUL || k == RS_PACK || k == RS_CURSOR;
 }
 
@@ -121,7 +127,20 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
             p.memory[p.nmem++] = i;
             p.locked |= rs_locked(o);
         }
-        if (k == RS_PACK) {
+        if (k == RS_XMM_DIRECT) {
+            if (p.bank == 8) return false;
+            p.bank = 16;
+            p.xmm = p.transfer = true;
+            // MOVD to XMM writes all four lanes, but preserve the old
+            // register if a guard exits before the first iteration.
+            if (o->cc == RSV_LOAD32) {
+                p.vector_inputs |= 1u << o->dst;
+                p.vector_outputs |= 1u << o->dst;
+            } else {
+                p.vector_inputs |= 1u << o->src;
+                changed |= 1u << o->dst;
+            }
+        } else if (k == RS_PACK) {
             // Only one register bank is live. MMX aliases the x87 stack.
             // Scalar SSE and half moves access 4 or 8 bytes in memory,
             // but the inactive lanes still belong to a 16-byte register.
@@ -249,7 +268,8 @@ static bool progressions(const RSBlock *b, RSFlow *flow)
         // Forward skips cannot overlap. Address registers must
         // advance by the same step even when a body is skipped.
         if (flow->join[i]) join = flow->join[i];
-        if (k == RS_PACK || k == RS_CMP || k == RS_TEST) continue;
+        if (k == RS_PACK || k == RS_CMP || k == RS_TEST ||
+            (k == RS_XMM_DIRECT && o->cc == RSV_LOAD32)) continue;
         if (k == RS_XCHG && o->src < 8) width[w == 1 ? o->src & 3 : o->src] = 0;
         if (k == RS_LOOP) {
             reg = RS_CX;
@@ -299,7 +319,7 @@ bool rs_lower_target(RSBlock *b, RSCode *code, bool video, bool afp, bool scratc
         // overflow the bounded set of memory operands). Guard the
         // straight prefix, then fetch the rest at its exact next IP.
         if (n + 1 < b->count && last->kind < RS_JMP &&
-            (n < 6 || last->kind != RS_PACK)) continue;
+            (n < 6 || (last->kind != RS_PACK && last->kind != RS_XMM_DIRECT))) continue;
         RSFlow flow = {0};
         if (!plan(b, &flow, n)) continue;
         // A conditional access could incur a different number of waits

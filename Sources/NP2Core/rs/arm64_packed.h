@@ -11,6 +11,43 @@ static inline void vector_transfer(Emit *e, bool store, unsigned width, unsigned
     put(e, op | (!store << 22) | ((off / width) << 10) | (base << 5) | reg);
 }
 
+// Direct bit moves never round, signal FP exceptions or consume NZCV.
+// Fold the upper half of each pair alongside the lower half with USRA.
+// When doubling lane width, only the newly packed low bits are live.
+static void vector_gpr(Emit *e, const RSOp *op)
+{
+    unsigned src = op->src << 5, dst = op->dst + 1;
+    switch (op->cc) {
+    case RSV_LOAD32:
+        put(e, 0x1e270000 | ((op->src + 1) << 5) | op->dst); // FMOV Sd,Wn clears bits 32..127
+        break;
+    case RSV_STORE32:
+        put(e, 0x1e260000 | src | dst); // FMOV Wd,Sn
+        break;
+    case RSV_MOVMSK:
+        if (op->extra) {
+            put(e, 0x6f410410 | src); // USHR V16.2D,Vn.2D,#63
+        } else {
+            put(e, 0x6f210410 | src); // USHR V16.4S,Vn.4S,#31
+            put(e, 0x6f611610);       // USRA V16.2D,V16.2D,#31
+        }
+        put(e, 0x0ea12a10);           // XTN V16.2S,V16.2D
+        put(e, op->extra ? 0x7f611610 : 0x7f621610); // USRA D16,D16,#31 or #30
+        put(e, 0x1e260200 | dst);     // FMOV Wd,S16
+        break;
+    case RSV_BYTE_MASK:
+        put(e, 0x6f090410 | src);     // USHR V16.16B,Vn.16B,#7
+        put(e, 0x6f191610);           // USRA V16.8H,V16.8H,#7
+        put(e, 0x6f321610);           // USRA V16.4S,V16.4S,#14
+        put(e, 0x6f641610);           // USRA V16.2D,V16.2D,#28
+        put(e, 0x6e034610);           // INS V16.B[1],V16.B[8]
+        put(e, 0x0e023e00 | dst);     // UMOV Wd,V16.H[0]
+        break;
+    default:
+        e->failed = true;
+    }
+}
+
 static void vector_bank(Emit *e, const RSPlan *p, bool store)
 {
     if (p->floating) {
