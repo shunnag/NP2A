@@ -4,12 +4,13 @@
 extern void xpdm_inventory(unsigned cards);
 extern unsigned xpdm_pixels(unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned,
                             uint32_t *);
+extern void xpdm_window(unsigned, const uint32_t *);
 extern void xpdm_result(unsigned);
 static unsigned cards, requested, observed, finished, screenshot, origin, hash, previous;
 static unsigned begin_at[2], end_at[2], checked, first_sw, first_hw, dx_seen[100], dx[100];
 static unsigned width, height, pitch, count, mapped, unmapped, available, transfers, submits;
 static uint32_t scene[480][640], reference_scene[480][640];
-static unsigned depth, zPitch, zcopies, indexed, imageAddress, uploads, presents;
+static unsigned depth, zPitch, zcopies, indexed, imageAddress, uploads, presents, rectangles;
 static FILE *images;
 
 // Preserve the first pass privately. The second pass uses a different
@@ -68,6 +69,11 @@ void xpdm_kernel(unsigned id, unsigned value)
     case 13:
         CHECK(depth && value == 486);
         ++indexed;
+        break;
+    case 16:
+        CHECK(getenv("XPDM_TEXTURE") && value == (getenv("XPDM_GDI") ? 0u : 1u));
+        CHECK(rectangles == presents);
+        ++rectangles;
         break;
     case 15:
         CHECK(getenv("XPDM_TEXTURE") && value == (480u << 16 | 640u) && presents == checked);
@@ -132,6 +138,7 @@ static void xpdm_user(unsigned id, unsigned value)
         break;
     case 96:
         CHECK(!value && presents == checked + 1);
+        xpdm_window(origin, scene[0]);
         break;
     case 94:
         CHECK(getenv("XPDM_TEXTURE") && value == 1);
@@ -234,9 +241,9 @@ static void xpdm_summary(void)
     CHECK(!images && indexed == checked / 2 && zcopies == indexed);
     CHECK(!imageAddress && uploads == (getenv("XPDM_TEXTURE") ? checked : 0));
     CHECK(dx_seen[94] == (getenv("XPDM_TEXTURE") ? 2 : 0));
-    CHECK(presents == uploads && dx_seen[96] == presents);
+    CHECK(rectangles == presents && presents == uploads && dx_seen[96] == presents);
     if (uploads)
-        printf("D3D7: %u RGB565 texture transfers per board and %u DirectDraw primary blits verified\n",
+        printf("D3D7: %u RGB565 texture transfers per board and %u DirectDraw primary blits verified pixel by pixel\n",
                uploads, presents);
     printf("D3D7: %u RGB, %u HAL, %u maps released, %u pairs of identical frames (%u plain, %u indexed Z16 "
            "retraces)\n",

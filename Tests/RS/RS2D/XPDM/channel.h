@@ -117,6 +117,7 @@ enum {
     XP_ZTRANSFER,
     XP_INDEXED,
     XP_TEXTURE,
-    XP_PRESENT
+    XP_PRESENT,
+    XP_RECT
 };
 #endif

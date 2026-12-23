@@ -93,6 +93,18 @@ V2_API unsigned xpdm_pixels(unsigned base, unsigned width, unsigned height, unsi
     return hash;
 }
 
+// Compare the live desktop after every successful IDirectDrawSurface7::Blt.
+// This is independent of both the transfer to the offscreen surface and
+// the final composited screenshot, which may contain a mouse pointer.
+V2_API void xpdm_window(unsigned origin, const uint32_t *scene)
+{
+    unsigned w, h, x = origin & 65535, y = origin >> 16;
+    V2_REQUIRE(nd2_geometry(&rs_nd2, &w, &h) && w == 1024 && h == 768 && !rs_nd2.scan_base);
+    V2_REQUIRE(rs_nd2.state.active != ND2_RGB565 && rs_nd2.pixels && x && y && x <= w - 640 && y <= h - 480);
+    for (unsigned i = 0; i < 480; ++i)
+        V2_REQUIRE(!memcmp(rs_nd2.pixels + (y + i) * w + x, scene + i * 640, 640 * sizeof(*scene)));
+}
+
 V2_API void xpdm_result(unsigned n)
 {
     V2_REQUIRE(!reference && !v2_submitted && !replays);

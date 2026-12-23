@@ -159,6 +159,33 @@ static DWORD APIENTRY rs_flip_gdi(PDD_FLIPTOGDISURFACEDATA d)
     EngReleaseSemaphore(lock);
     return DDHAL_DRIVER_HANDLED;
 }
+#include "nd2_rect.h"
+
+static ND2Plane plane(PDD_SURFACE_GLOBAL g, RECTL crop)
+{
+    return (ND2Plane){g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, crop.left, crop.top};
+}
+
+// Local video memory only. The host consumes this bounded request
+// synchronously, with the same mapping lock used by GDI and D3D.
+// Older cores can decline it, leaving the in-guest path available.
+static BOOL submit_rectangle(Display *p, ND2Rect *q)
+{
+    q->version = ND2_RECT_VERSION;
+    q->size = sizeof(*q);
+    q->bits = p->bpp;
+    ULONG status = 0;
+    EngAcquireSemaphore(lock);
+    if (p == primary && p->registers) {
+        __asm__ volatile("" ::: "memory");
+        p->registers[13] = (ULONG)q;
+        p->registers[14] = ND2_RECT;
+        status = p->registers[15];
+        __asm__ volatile("" ::: "memory");
+    }
+    EngReleaseSemaphore(lock);
+    return status == 1;
+}
 static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
 {
     Display *p = d->lpDD->dhpdev;
@@ -168,13 +195,18 @@ static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
     PDD_SURFACE_GLOBAL target = video_surface(p, d->lpDDDestSurface, &r);
     if (!target) return DDHAL_DRIVER_NOTHANDLED;
     LONG w = r.right - r.left, h = r.bottom - r.top;
+    ND2Rect q = {.width = w, .height = h, .target = plane(target, r)};
     if (format == DDBLT_COLORFILL) {
-        for (LONG y = 0; y < h; y++) {
-            BYTE *row = pixel(p, target, r.left, r.top + y);
-            if (p->bpp == 16) {
-                for (LONG x = 0; x < w; x++) ((USHORT *)row)[x] = (USHORT)d->bltFX.dwFillColor;
-            } else {
-                for (LONG x = 0; x < w; x++) ((ULONG *)row)[x] = d->bltFX.dwFillColor;
+        q.operation = ND2_RECT_FILL;
+        q.color = d->bltFX.dwFillColor;
+        if (!submit_rectangle(p, &q)) {
+            for (LONG y = 0; y < h; y++) {
+                BYTE *row = pixel(p, target, r.left, r.top + y);
+                if (p->bpp == 16) {
+                    for (LONG x = 0; x < w; x++) ((USHORT *)row)[x] = (USHORT)d->bltFX.dwFillColor;
+                } else {
+                    for (LONG x = 0; x < w; x++) ((ULONG *)row)[x] = d->bltFX.dwFillColor;
+                }
             }
         }
     } else if (format == DDBLT_ROP &&
@@ -183,24 +215,37 @@ static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
         RECTL s = d->rSrc;
         PDD_SURFACE_GLOBAL source = video_surface(p, d->lpDDSrcSurface, &s);
         if (!source || s.right - s.left != w || s.bottom - s.top != h) return DDHAL_DRIVER_NOTHANDLED;
-        if (source->fpVidMem == target->fpVidMem && source->lPitch != target->lPitch)
+        if (source->fpVidMem == target->fpVidMem) {
+            if (source->lPitch != target->lPitch || source->wWidth != target->wWidth ||
+                source->wHeight != target->wHeight)
+                return DDHAL_DRIVER_NOTHANDLED;
+        } else if (source->fpVidMem < target->fpVidMem + target->lPitch * target->wHeight &&
+                   target->fpVidMem < source->fpVidMem + source->lPitch * source->wHeight)
             return DDHAL_DRIVER_NOTHANDLED;
-        BOOL backwards =
-            source->fpVidMem == target->fpVidMem && (s.top < r.top || (s.top == r.top && s.left < r.left));
-        for (LONG i = 0; i < h; i++) {
-            LONG y = backwards ? h - i - 1 : i;
-            BYTE *out = pixel(p, target, r.left, r.top + y);
-            const BYTE *in = pixel(p, source, s.left, s.top + y);
-            unsigned bytes = w * (p->bpp / 8);
-            if (backwards) {
-                for (unsigned x = bytes; x > 0; --x) out[x - 1] = in[x - 1];
-            } else {
-                unsigned count = bytes / 4;
-                __asm__ volatile("rep movsl" : "+D"(out), "+S"(in), "+c"(count) : : "memory");
-                if (bytes & 2) *(USHORT *)out = *(const USHORT *)in;
+        q.operation = ND2_RECT_COPY;
+        q.source = plane(source, s);
+        BOOL submitted = submit_rectangle(p, &q);
+        if (!submitted) {
+            BOOL backwards = source->fpVidMem == target->fpVidMem &&
+                             (s.top < r.top || (s.top == r.top && s.left < r.left));
+            for (LONG i = 0; i < h; i++) {
+                LONG y = backwards ? h - i - 1 : i;
+                BYTE *out = pixel(p, target, r.left, r.top + y);
+                const BYTE *in = pixel(p, source, s.left, s.top + y);
+                unsigned bytes = w * (p->bpp / 8);
+                if (backwards) {
+                    for (unsigned x = bytes; x > 0; --x) out[x - 1] = in[x - 1];
+                } else {
+                    unsigned count = bytes / 4;
+                    __asm__ volatile("rep movsl" : "+D"(out), "+S"(in), "+c"(count) : : "memory");
+                    if (bytes & 2) *(USHORT *)out = *(const USHORT *)in;
+                }
             }
         }
-        if (!target->fpVidMem) xpdm_report(XP_PRESENT, ((ULONG)h << 16) | (ULONG)w);
+        if (!target->fpVidMem) {
+            xpdm_report(XP_RECT, submitted);
+            xpdm_report(XP_PRESENT, ((ULONG)h << 16) | (ULONG)w);
+        }
     } else
         return DDHAL_DRIVER_NOTHANDLED;
     d->ddRVal = DD_OK;
