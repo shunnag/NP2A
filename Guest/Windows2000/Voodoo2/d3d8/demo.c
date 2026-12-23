@@ -39,6 +39,7 @@ static HRESULT hr;
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 #include "effects.h"
+#include "info.h"
 
 static DWORD texel(unsigned image, unsigned level)
 {
@@ -281,10 +282,12 @@ void start(void)
     dual = effects || dual800 || (lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /dual"));
     transform = dual || tl800 || (lenArgs >= 4 && !lstrcmpiA(args + lenArgs - 4, " /tl"));
     small = bump800 || dual800 || tl800 || (lenArgs >= 5 && !lstrcmpiA(args + lenArgs - 5, " /800"));
-    BOOL ok = api && test(api);
+    BOOL query = lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /info");
+    BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
     if (window) DestroyWindow(window);
     if (mod) FreeLibrary(mod);
+    if (query && ok) ExitProcess(0);
     if (ok) wsprintfA(info, "Direct3D 8 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
