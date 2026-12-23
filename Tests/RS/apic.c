@@ -67,6 +67,56 @@ static void table(unsigned n)
     assert(cpus == n && irqs == 0xff7f && locals == 3 && p == blob + len);
 }
 
+static void inventory(unsigned n, unsigned mib)
+{
+    uint8_t rom[RS_DMI_BYTES] = {0};
+    assert(!rs_smbios(rom, 0xfb801, n, 0, mib, 0));
+    assert(!rs_smbios(rom, 0xfb800, 3, 0, mib, 0));
+    assert(!rs_smbios(rom, 0xfb800, n, 0, 4096, 0));
+    rom[RS_DMI_BYTES - 1] = 1;
+    assert(!rs_smbios(rom, 0xfb800, n, 0, mib, 0) && !rom[0]);
+    rom[RS_DMI_BYTES - 1] = 0;
+    size_t len = rs_smbios(rom, 0xfb800, n, 0x1788ab3b, mib, 78643200);
+    assert(len > 32 && len <= RS_DMI_BYTES - 2);
+    assert(!memcmp(rom, "_SM_", 4) && rom[5] == 31 && !sum(rom, 31));
+    assert(!memcmp(rom + 16, "_DMI_", 5) && !sum(rom + 16, 15));
+    assert(read32(rom + 24) == 0xfb820 && (read32(rom + 22) & 65535) == len - 32);
+    uint8_t lanes[2] = {0};
+    for (unsigned i = 0; i < RS_DMI_BYTES; ++i) lanes[i & 1] += rom[i];
+    assert(!lanes[0] && !lanes[1]);
+    unsigned cpus = 0, longest = 0, entries = 0, handles = 0;
+    unsigned capacity = mib < 15 ? 1 + mib : mib, mapped = 0;
+    for (size_t i = 32; i < len;) {
+        const uint8_t *p = rom + i;
+        assert(i + 4 <= len && p[1] >= 4 && i + p[1] < len);
+        assert(p[3] == 0);
+        if (p[0] == 4) {
+            assert(read32(p + 8) == RS_MODEL_SIGNATURE && read32(p + 12) == 0x1788ab3b);
+            assert((read32(p + 22) & 65535) == 78);
+            assert(p[p[1] + 4] == '0' + cpus);
+            ++cpus;
+        } else if (p[0] == 16) assert(read32(p + 7) == capacity * 1024);
+        else if (p[0] == 17) assert((read32(p + 12) & 65535) == capacity);
+        else if (p[0] == 19) {
+            assert(read32(p + 4) == (mapped ? 16384 : 0));
+            mapped += read32(p + 8) - read32(p + 4) + 1;
+        }
+        if (p[2] < 32) {
+            assert(!(handles & (1u << p[2])));
+            handles |= 1u << p[2];
+        }
+        size_t next = i + p[1];
+        while (next + 1 < len && (rom[next] || rom[next + 1])) ++next;
+        next += 2;
+        assert(next <= len && (p[0] == 127) == (next == len));
+        if (next - i > longest) longest = (unsigned)(next - i);
+        i = next;
+        ++entries;
+    }
+    assert(entries == (read32(rom + 28) & 65535) && (read32(rom + 8) & 65535) == longest);
+    assert(cpus == n && mapped == capacity * 1024 && (handles & 15) == 15);
+}
+
 static void exchange(unsigned n)
 {
     assert(rs_fabric_init(&f, n) && rs_lapic_pic(&f));
@@ -185,6 +235,10 @@ static void timers(void)
 int main(void)
 {
     assert(!rs_fabric_init(&f, 3) && !rs_fabric_init(&f, 0) && !rs_fabric_init(&f, 16));
+    const unsigned sizes[] = {0, 1, 14, 15, 16, 64, 256, 4095};
+    for (unsigned n = 1; n <= RS_CPUS; n *= 2)
+        for (unsigned k = 0; k < sizeof(sizes) / sizeof(sizes[0]); ++k) inventory(n, sizes[k]);
+    puts("SMBIOS 2.3 inventory, CPU identities, memory maps and ROM guards OK");
     table(1);
     assert(rs_fabric_init(&f, 1) && rs_lapic_pic(&f));
     write_local(0, 0xf0, 0x1ff);

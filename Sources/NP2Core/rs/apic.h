@@ -44,5 +44,8 @@ bool rs_lapic_pic(const RSFabric *);
 uint32_t rs_ioapic_read(const RSFabric *, unsigned offset);
 void rs_ioapic_write(RSFabric *, unsigned offset, uint32_t value);
 void rs_ioapic_line(RSFabric *, unsigned irq, bool raised);
+enum { RS_DMI_BYTES = 1536 };
+size_t rs_smbios(uint8_t *rom, uint32_t address, unsigned count, uint32_t features,
+                 unsigned ext_mib, unsigned clock_hz);
 size_t rs_mp_table(uint8_t *dest, uint32_t base, unsigned count, uint32_t features);
 #endif

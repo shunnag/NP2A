@@ -156,7 +156,12 @@ void rs_mp_reset(void)
     rs_tsc_credit = 0;
     rs_mp_shutdown_reset();
     if (rs_apic_active) {
-        rs_mp_table(mem + MP_ROM, MP_ROM, rs_mp_count, rs_mp_features());
+        uint32_t features = rs_mp_features();
+        rs_mp_table(mem + MP_ROM, MP_ROM, rs_mp_count, features);
+        // The optional board inventory must not decide whether the
+        // machine can use its MP table. An occupied region is left alone.
+        enum { DMI_ROM = MP_ROM - RS_DMI_BYTES };
+        rs_smbios(mem + DMI_ROM, DMI_ROM, rs_mp_count, features, pccore.extmem, pccore.realclock);
     }
     if (rs_runtime.diagnostics && (rs_mp_requested > 1 || rs_apic_requested))
         fprintf(stderr, "RS MP reset requested=%u count=%u model=%d firmware=%d\n",

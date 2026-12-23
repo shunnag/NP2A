@@ -6,5 +6,5 @@ target=.build/rs-apic
 mkdir -p "$target"
 src=Sources/NP2Core/rs
 xcrun clang -std=c11 -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
-    -fno-sanitize-recover=all -I"$src" Tests/RS/apic.c "$src/apic.c" "$src/mptable.c" -o "$target/test"
+    -fno-sanitize-recover=all -I"$src" Tests/RS/apic.c "$src/apic.c" "$src/mptable.c" "$src/smbios.c" -o "$target/test"
 "$target/test"
