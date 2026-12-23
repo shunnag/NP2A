@@ -178,7 +178,12 @@ int main(int argc, char **argv)
         REQUIRE(fb.dirty && fb.size_changed);
         if (pointer) REQUIRE(!memcmp(fb.pixels, "\xef\xcd\xab\x12", 4));
         REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !fb.dirty && !fb.size_changed);
-        if (!strcmp(argv[2], "save") || !strcmp(argv[2], "save-pointer")) {
+        if (!strcmp(argv[2], "save-565")) {
+            REQUIRE(nd2_draw_test(3));
+            REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
+            REQUIRE(!memcmp(fb.pixels, "\x00\xff\x00", 3));
+            REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        } else if (!strcmp(argv[2], "save") || !strcmp(argv[2], "save-pointer")) {
             REQUIRE(api->state_save(argv[3]) == NP2A_OK);
         } else {
             for (int i = 4; i < argc; ++i) {
@@ -195,9 +200,14 @@ int main(int argc, char **argv)
             // A pending preference must not replace the active display on load.
             REQUIRE(api->setting_set("rs_nd2", "false") == NP2A_OK);
             REQUIRE(api->state_load(argv[3]) == NP2A_OK);
-            REQUIRE(nd2_draw_test(2));
-            REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 1024 && fb.dirty && fb.size_changed);
-            if (pointer) REQUIRE(!memcmp(fb.pixels, "\xef\xcd\xab\x12", 4));
+            if (!strcmp(argv[2], "restore-565")) {
+                REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
+                REQUIRE(fb.dirty && fb.size_changed && !memcmp(fb.pixels, "\x00\xff\x00", 3));
+            } else {
+                REQUIRE(nd2_draw_test(2));
+                REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 1024 && fb.dirty && fb.size_changed);
+                if (pointer) REQUIRE(!memcmp(fb.pixels, "\xef\xcd\xab\x12", 4));
+            }
             api->reset();
             REQUIRE(!nd2_board());
         }

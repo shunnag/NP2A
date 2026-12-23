@@ -797,6 +797,64 @@ static void forward_copy(void)
            device.changed_end == ND2_SIZE && !memcmp(p + ND2_SIZE - 4, data, 4));
 }
 
+static void rgb565(void)
+{
+    const unsigned widths[] = {640,800,1024}, heights[] = {480,600,768};
+    assert(get(ND2_HAS_565) == ND2_RGB565);
+    uint32_t *output = device.output;
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned w = widths[i], h = heights[i], back = (16u << 20) - w*h*2;
+        put(0x18, 2);
+        put(8, w); put(12, h); put(16, 16); put(20, w*2+4);
+        put(0x18, ND2_RGB565);
+        assert(!device.state.active);
+        put(20, w*2);
+        put(0x18, 1);
+        assert(!device.state.active);
+        device.output = NULL;
+        put(0x18, ND2_RGB565);
+        assert(!device.state.active && !get(ND2_HAS_565));
+        device.output = output;
+        put(0x18, ND2_RGB565);
+        assert(get(16) == 16 && get(20) == w*2 && get(0x28) == 11 && !get(ND2_SCAN));
+        assert(command(0x10) == 3 && command(0x12) == 3 && command(0x16) == 3);
+        // Uncommitted writes cannot affect the live screen.
+        put(8, 1); put(12, 1); put(16, 32); put(20, 4);
+        assert(get(8) == w && get(12) == h && get(16) == 16 && get(20) == w*2);
+        for (unsigned p = 0; p < 65536; ++p) nd2_write(&device, ND2_BASE+2*p, 2, p);
+        assert(nd2_scanout(&device) == output);
+        for (unsigned p = 0; p < 65536; ++p) {
+            unsigned r = p >> 11, g = p >> 5 & 63, b = p & 31;
+            assert(output[p] == (((r << 3 | r >> 2) << 16) |
+                                ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2)));
+        }
+        device.dirty = device.resized = false;
+        nd2_write(&device, ND2_BASE+back, 2, 0x07e0);
+        nd2_write(&device, ND2_BASE+back+w*h*2-2, 2, 0xf800);
+        assert(nd2_scanout(&device)[0] == 0);
+        device.dirty = false;
+        put(ND2_SCAN, 4); put(ND2_SCAN, back+4); put(ND2_SCAN, back-1);
+        nd2_write(&device, ND2_CONTROL+ND2_SCAN+2, 2, 64);
+        assert(!device.dirty && !get(ND2_SCAN));
+        put(ND2_SCAN, back);
+        assert(device.dirty && !device.resized && get(ND2_SCAN) == back);
+        assert(nd2_scanout(&device)[0] == 0x00ff00 && output[w*h-1] == 0xff0000);
+        device.dirty = false;
+        nd2_write(&device, ND2_BASE+back+w*h*2-1, 1, 0);
+        assert(nd2_scanout(&device)[w*h-1] == 0);
+        put(ND2_SCAN, 0);
+        assert(nd2_scanout(&device)[1] == 8);
+    }
+    put(8, 1152); put(12, 864); put(16, 16); put(20, 2304);
+    put(0x18, ND2_RGB565);
+    assert(get(8) == 1024);
+    put(16, 32); put(20, 4608); put(0x18, 1);
+    assert(get(8) == 1152 && get(16) == 32 && nd2_scanout(&device) == pixels);
+    put(ND2_SCAN, 3u << 20);
+    assert(!get(ND2_SCAN));
+    puts("NPDISP RS: 3 RGB565 modes, 65536 colours, dirty bytes and bounded page flips OK");
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -810,6 +868,7 @@ int main(void)
     effects();
     scaling();
     forward_copy();
+    rgb565();
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");

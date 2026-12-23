@@ -140,6 +140,15 @@ __attribute__((visibility("default"))) int nd2_draw_test(int phase)
         memp_write32(ND2_BASE, 0);
         memp_write32(ND2_BASE + 0x20000, 12345);
         memp_write32(ND2_CONTROL + 24, 2);
+    } else if (phase == 3) {
+        memp_write32(ND2_CONTROL + 8, 640);
+        memp_write32(ND2_CONTROL + 12, 480);
+        memp_write32(ND2_CONTROL + 16, 16);
+        memp_write32(ND2_CONTROL + 20, 1280);
+        memp_write32(ND2_CONTROL + 24, ND2_RGB565);
+        memp_write16(ND2_BASE + 0x300000, 0x07e0);
+        memp_write32(ND2_CONTROL + ND2_SCAN, 0x300000);
+        VERIFY(memp_read32(ND2_CONTROL + ND2_SCAN) == 0x300000);
     } else {
         VERIFY(memp_read32(ND2_BASE) == 0x12345678);
         VERIFY(memp_read16(ND2_BASE + 1) == 0x3456);

@@ -1,5 +1,5 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-// A 32-bit NPDISP implementation for the PC-9800 Windows 2000 driver.
+// An NPDISP implementation for the PC-9800 Windows 2000 driver.
 // Request words have the little-endian layout of the guest and the Mac.
 // The driver delegates only the operations advertised in the flags.
 #include "nd2.h"
@@ -54,27 +54,47 @@ void nd2_destroy(ND2 *d)
 bool nd2_valid(const ND2State *s)
 {
     // Pending register writes do not describe the live scanout.
-    return s->active <= 1 && s->status <= UNSUPPORTED && s->mode < MODE_COUNT &&
+    return (s->active <= 1 || (s->active == ND2_RGB565 && s->mode <= 2)) &&
+           s->status <= UNSUPPORTED && s->mode < MODE_COUNT &&
            modes[s->mode].width * modes[s->mode].height <= ND2_SIZE / 4;
+}
+
+bool nd2_scan_valid(const ND2State *s, uint32_t offset)
+{
+    // A flip can select the primary or one complete, aligned page in
+    // the miniport's private DirectDraw heap. Ignore pending geometry.
+    if (s->active != ND2_RGB565 || !nd2_valid(s)) return false;
+    Size m = modes[s->mode];
+    return !offset || (!(offset & 3) && offset >= 3u * 1024 * 1024 &&
+                       offset <= 16u * 1024 * 1024 - m.width * m.height * 2);
 }
 
 bool nd2_geometry(const ND2 *d, unsigned *width, unsigned *height)
 {
     if (!d->pixels || !d->state.active || !nd2_valid(&d->state)) return false;
+    if (d->state.active == ND2_RGB565 && (!d->output || !nd2_scan_valid(&d->state, d->scan_base)))
+        return false;
     *width = modes[d->state.mode].width;
     *height = modes[d->state.mode].height;
     return true;
 }
 
-static void select_mode(ND2 *d, unsigned i)
+static void select_mode(ND2 *d, unsigned i, unsigned kind)
 {
     const Size size = modes[i];
     d->state.mode = i;
-    d->state.active = 1;
+    d->state.active = kind;
+    d->scan_base = 0;
+    d->composited = false;
+    if (kind == ND2_RGB565) {
+        free(d->shape);
+        d->shape = NULL;
+        d->cursor = (ND2Pointer){0};
+    }
     d->state.width = size.width;
     d->state.height = size.height;
-    d->state.depth = 32;
-    d->state.stride = size.width * 4;
+    d->state.depth = kind == ND2_RGB565 ? 16 : 32;
+    d->state.stride = size.width * (d->state.depth / 8);
     d->dirty = d->resized = true;
 }
 
@@ -506,6 +526,8 @@ bool nd2_request(ND2 *d, void *packet, unsigned bytes)
 
 static unsigned command(ND2 *d, unsigned op)
 {
+    if (d->state.active == ND2_RGB565 && (op == BLIT || op == GDI || op == POINTER))
+        return UNSUPPORTED;
     if (op == BLIT) return blit(d);
     if (op == GDI) return gdi(d);
     if (op == POINTER) return pointer_command(d);
@@ -541,7 +563,7 @@ static unsigned command(ND2 *d, unsigned op)
         unsigned i = data[2];
         if (i >= MODE_COUNT || modes[i].width * modes[i].height > ND2_SIZE / 4) return INVALID;
         if (op == SELECT) {
-            select_mode(d, i);
+            select_mode(d, i, 1);
             return OK;
         }
         const uint32_t format[] = {modes[i].width, modes[i].height, 32, modes[i].width * 4,
@@ -560,9 +582,13 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case 0x04: return 0x10003;
     case 0x08: return s->active ? modes[s->mode].width : s->width;
     case 0x0c: return s->active ? modes[s->mode].height : s->height;
-    case 0x10: return s->active ? 32 : s->depth;
-    case 0x14: return s->active ? modes[s->mode].width * 4 : s->stride;
-    case 0x28: return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
+    case 0x10: return !s->active ? s->depth : s->active == ND2_RGB565 ? 16 : 32;
+    case 0x14: return !s->active ? s->stride : modes[s->mode].width * (s->active == ND2_RGB565 ? 2 : 4);
+    case ND2_SCAN: return d->scan_base;
+    case ND2_HAS_565: return d->output ? ND2_RGB565 : 0;
+    case 0x28:
+        if (s->active == ND2_RGB565) return PRESENT | ENABLED | MODES;
+        return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
                       (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0) | (d->scale ? STRETCH : 0) |
                       (d->effects ? EFFECTS | LINES : 0) | (d->pointer ? HOST_POINTER | HOST_ALPHA : 0);
     case 0x2c: return ND2_BASE;
@@ -585,15 +611,26 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
     case 0x18:
         if (value == 2) {
             s->active = 0;
+            d->scan_base = 0;
+            d->composited = false;
             d->resized = d->dirty = true;
-        } else if (value == 1 && s->depth == 32) {
+        } else if ((value == 1 && s->depth == 32) ||
+                   (value == ND2_RGB565 && d->output && s->depth == 16)) {
             for (unsigned i = 0; i < MODE_COUNT; ++i) {
                 if (modes[i].width == s->width && modes[i].height == s->height &&
-                    modes[i].width * 4 == s->stride) {
-                    select_mode(d, i);
+                    modes[i].width * (s->depth / 8) == s->stride &&
+                    (value != ND2_RGB565 || i <= 2)) {
+                    select_mode(d, i, value);
                     break;
                 }
             }
+        }
+        break;
+    case ND2_SCAN:
+        if (value != d->scan_base && nd2_scan_valid(s, value)) {
+            d->scan_base = value;
+            d->composited = false;
+            d->dirty = true;
         }
         break;
     case 0x34: s->address = value; s->status = 0; break;
@@ -637,7 +674,7 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
     for (unsigned i = 0; i < n; ++i) {
         unsigned index = (off + i) & ~3u;
         // A byte lane cannot launch a command or switch scanout.
-        if (index == 0x18 || index == 0x38) continue;
+        if (index == 0x18 || index == 0x38 || index == ND2_SCAN) continue;
         unsigned shift = 8 * ((off + i) & 3);
         uint32_t next = (uint32_t)(uint8_t)(value >> (8 * i));
         reg_write(d, index, (reg_read(d, index) & ~(255u << shift)) | (next << shift));

@@ -132,12 +132,37 @@ static unsigned pointer_pixel(const ND2 *d, unsigned x, unsigned y, uint32_t bg)
     return value ^ (bits[0] | (bits[1] << 8) | (bits[2] << 16));
 }
 
+// RGB565 belongs only to the RS miniport. Preserve both guest buffers
+// across flips. Expand just the changed words (including byte stores).
+static const uint32_t *rgb565_scanout(ND2 *d, unsigned count)
+{
+    if (d->composited && !d->dirty && !d->resized) return d->output;
+    unsigned base = d->scan_base, first = 0, last = count;
+    if (d->composited && !d->resized) {
+        if (d->changed_start > base) first = (d->changed_start - base) / 2;
+        if (d->changed_end < base + count * 2)
+            last = d->changed_end <= base ? 0 : (d->changed_end - base + 1) / 2;
+    }
+    const uint8_t *src = (const uint8_t *)d->pixels + base;
+    for (unsigned i = first; i < last; ++i) {
+        uint16_t p;
+        memcpy(&p, src + i * 2, 2);
+        unsigned r = p >> 11, g = (p >> 5) & 63, b = p & 31;
+        d->output[i] = ((r * 33 >> 2) << 16) | ((g * 65 >> 4) << 8) | (b * 33 >> 2);
+    }
+    d->composited = true;
+    d->changed_start = ND2_SIZE;
+    d->changed_end = 0;
+    return d->output;
+}
+
 // A static desktop needs only the previous cursor rectangle restored
 // and the new one painted. Keep a separate dirty range for VRAM writes.
 const uint32_t *nd2_scanout(ND2 *d)
 {
     unsigned w, h;
     if (!nd2_geometry(d, &w, &h)) return NULL;
+    if (d->state.active == ND2_RGB565) return rgb565_scanout(d, w * h);
     if (!d->shape) {
         d->composited = false;
         return d->pixels;

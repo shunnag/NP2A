@@ -11,6 +11,9 @@
 #define ND2_CONTROL 0xefff0000u
 enum { ND2_SIZE = 64 * 1024 * 1024, ND2_PAGE = 4096 };
 
+// RS-only opt-in RGB565. Does not change public NPDISP mode numbers.
+enum { ND2_RGB565 = 0x565, ND2_SCAN = 0x44, ND2_HAS_565 = 0x48 };
+
 typedef struct {
     uint32_t active, mode, address, status;
     uint32_t width, height, depth, stride;
@@ -33,6 +36,7 @@ typedef struct ND2 {
     void *context;
     uint32_t *pixels, *scratch;
     unsigned capacity, written;
+    uint32_t scan_base;
     bool dirty, resized, accelerate, movsd, regions, text, effects, scale;
     ND2Pointer cursor;
     uint8_t *shape;
@@ -46,6 +50,7 @@ bool nd2_create(ND2 *, uint8_t *(*page)(void *, uint32_t, bool), void *context);
 void nd2_destroy(ND2 *);
 bool nd2_request(ND2 *, void *packet, unsigned bytes);
 bool nd2_valid(const ND2State *);
+bool nd2_scan_valid(const ND2State *, uint32_t offset);
 bool nd2_geometry(const ND2 *, unsigned *width, unsigned *height);
 unsigned nd2_pointer_size(const ND2Pointer *);
 const uint32_t *nd2_scanout(ND2 *);

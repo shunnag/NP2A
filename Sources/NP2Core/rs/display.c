@@ -34,9 +34,10 @@ void rs_nd2_reset(void)
     }
 }
 
-// Store only the used prefix of VRAM, followed by the optional pointer.
+// Store the used prefix of VRAM, followed by the optional 32-bit pointer
+// shape or the RGB565 page offset. Neither can appear in the other mode.
 // Guest addresses, cached composites and scratch surfaces stay out of
-// the file. No extra bytes are needed while there is no pointer shape.
+// the file. The original 32-bit record is unchanged.
 typedef struct {
     ND2State state;
     uint32_t size;
@@ -62,7 +63,12 @@ bool rs_nd2_save(STFLAGH file)
     crc = update_crc(crc, rs_nd2.pixels, header.size);
     if (statflag_write(file, &header, sizeof(header)) ||
         (header.size && statflag_write(file, rs_nd2.pixels, header.size))) return false;
-    if (rs_nd2.shape) {
+    if (header.state.active == ND2_RGB565) {
+        uint32_t base = rs_nd2.scan_base;
+        if (!rs_nd2.output || !nd2_scan_valid(&header.state, base) ||
+            statflag_write(file, &base, sizeof(base))) return false;
+        crc = update_crc(crc, &base, sizeof(base));
+    } else if (rs_nd2.shape) {
         unsigned bytes = nd2_pointer_size(&rs_nd2.cursor);
         if (!bytes || statflag_write(file, &rs_nd2.cursor, sizeof(ND2Pointer)) ||
             statflag_write(file, rs_nd2.shape, bytes)) return false;
@@ -93,7 +99,12 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     }
     ND2Pointer cursor = {0};
     uint8_t *shape = NULL;
-    if (extra) {
+    uint32_t base = 0;
+    if (header.state.active == ND2_RGB565) {
+        if (!rs_nd2.output || extra != sizeof(base) || statflag_read(file, &base, sizeof(base)) ||
+            !nd2_scan_valid(&header.state, base)) return false;
+        sum = update_crc(sum, &base, sizeof(base));
+    } else if (extra) {
         if (!rs_nd2.pointer || extra <= sizeof cursor || statflag_read(file, &cursor, sizeof cursor))
             return false;
         unsigned bytes = nd2_pointer_size(&cursor);
@@ -117,6 +128,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
             memset((uint8_t *)rs_nd2.pixels + header.size, 0, rs_nd2.written - header.size);
         rs_nd2.state = header.state;
         rs_nd2.written = header.size;
+        rs_nd2.scan_base = base;
         free(rs_nd2.shape);
         rs_nd2.cursor = cursor;
         rs_nd2.shape = shape;
