@@ -41,7 +41,7 @@ static void key(unsigned k)
     run(4);
 }
 
-enum { X87, SMP, CONTEXT, INFO, DESKTOP, FIR, INTEGER, RAM, BRANCH, PIXELS, TEXT_OUT, EFFECTS, SCALE };
+enum { X87, SMP, CONTEXT, INFO, DESKTOP, FIR, INTEGER, RAM, BRANCH, PIXELS, TEXT_OUT, EFFECTS, SCALE, REGIONS };
 static const char *data_bus;
 
 static void launch(unsigned probe)
@@ -57,7 +57,7 @@ static void launch(unsigned probe)
     static const char *paths[] = {
         "a:\\rsx87.exe", "a:\\rssmp.exe", "a:\\rsctx.exe", "a:\\rsinfo.exe", "a:\\rsdesk.exe",
         "a:\\rspcm.exe", "a:\\rsint.exe", "a:\\rsram.exe", "a:\\rsjump.exe", "a:\\rsgdi.exe",
-        "a:\\rstext.exe", "a:\\rsfx.exe", "a:\\rsscale.exe"
+        "a:\\rstext.exe", "a:\\rsfx.exe", "a:\\rsscale.exe", "a:\\rscopy.exe"
     };
     const char *tool = data_bus && probe == DESKTOP ? "a:\\rsdata.bat" : paths[probe];
     for (const char *p = tool; *p; ++p) {
@@ -192,8 +192,8 @@ int main(int argc, char **argv)
         if (rs_test_win32_report(expected, PIXELS)) return 1;
         run(550);
     }
-    static const char *graphics[] = {"NP2A_TEST_TEXT", "NP2A_TEST_EFFECTS", "NP2A_TEST_SCALE"};
-    for (unsigned probe = TEXT_OUT; probe <= SCALE; ++probe) {
+    static const char *graphics[] = {"NP2A_TEST_TEXT", "NP2A_TEST_EFFECTS", "NP2A_TEST_SCALE", "NP2A_TEST_REGIONS"};
+    for (unsigned probe = TEXT_OUT; probe <= REGIONS; ++probe) {
         if (!getenv(graphics[probe - TEXT_OUT])) continue;
         for (unsigned pass = 0; pass < repeat; ++pass) {
             launch(probe);
