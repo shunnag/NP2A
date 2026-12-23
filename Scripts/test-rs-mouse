@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Test the Windows 2000 wheel driver only on a private, disposable, 2-CPU
-copy. Requires a logged-in Xe10 800x600 desktop with NPMOUSE 1.1 installed.
+"""Test the Windows 2000 wheel driver on a private 2-CPU copy. Only an
+explicit --output keeps a new HDI. Requires automatic administrator logon
+and an Xe10 800x600 desktop with NPMOUSE 1.1 installed.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import runpy
@@ -48,47 +48,62 @@ def build_host(root, *, legacy=False):
     return B["compile_bench"](root, manifest)
 
 
-def digest(path):
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for data in iter(lambda: f.read(1024*1024), b""):
-            h.update(data)
-    return h.digest()
-
-
-def run_trial(binary, tmp, llvm, disk, *, trial_driver=None, legacy=False):
+def run_trial(binary, tmp, llvm, disk, *, trial_driver=None, legacy=False, pci=False, output=None):
+    if output and (legacy or trial_driver is not None):
+        raise ValueError("Export requires the standard RSMOUSE driver and wheel support")
     tmp.mkdir(mode=0o700)
     floppy = tmp / "TRIAL.HDM"
     files = MOUSE["build"](tmp, llvm, trial=True, trial_driver=trial_driver)
     floppy.write_bytes(MOUSE["MEDIA"]["floppy"](files))
     settings = VD["SETTINGS"].replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
-    (tmp / "np2a.ini").write_text(settings + "SNDboard=04\nrs_apic=true\nSYSIOMSK=ff00\n")
-    hdi = tmp / "system.hdi"
-    original = digest(disk)
-    VD["duplicate_hdi"](disk, hdi)
+    if pci:
+        settings = settings.replace("USE98PCI=false", "USE98PCI=true")
+
+    def boot(folder, source, *mode):
+        folder.mkdir(mode=0o700)
+        (folder / "np2a.ini").write_text(settings + "SNDboard=04\nrs_apic=true\nSYSIOMSK=ff00\n")
+        hdi = folder / "system.hdi"
+        VD["duplicate_hdi"](source, hdi)
+        subprocess.run([binary, folder, floppy, hdi, *mode], timeout=1800, check=True)
+        return hdi
+
+    original = VD["digest"](disk)
     try:
-        subprocess.run([binary, tmp, floppy, hdi, *(["--legacy"] if legacy else [])],
-                       timeout=1800, check=True)
+        if output:
+            prepared = boot(tmp / "prepare", disk, "--prepare")
+            # Retain the clean restart. All input tests and the restoration
+            # of NPMOUSE run on a second disposable copy.
+            boot(tmp / "verify", prepared, "--installed")
+        else:
+            boot(tmp / "test", disk, *(["--legacy"] if legacy else []))
     finally:
-        if original != digest(disk):
+        if original != VD["digest"](disk):
             raise SystemExit("Source HDI changed during this test")
         print("Original HDI verified unchanged", flush=True)
+    if output:
+        VD["publish_hdi"](prepared, output)
+        print(f"RSMOUSE copy for --rsmouse{' --pci' if pci else ''}: {output}", flush=True)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--llvm-mingw", type=Path, required=True)
-    p.add_argument("--hdi", type=Path, required=True, help="powered-off, disposable test installation")
+    p.add_argument("--hdi", type=Path, required=True, help="powered-off source installation, copied before boot")
     p.add_argument("--legacy", action="store_true", help="test a host without the mw1 command")
+    p.add_argument("--pci", action="store_true", help="use only with an already PCI-ready installation")
+    p.add_argument("--output", type=Path, help="save a NEW local .hdi with RSMOUSE after verification")
     args = p.parse_args()
     disk = args.hdi.expanduser().resolve()
     if not disk.is_file() or disk.suffix.lower() != ".hdi":
         p.error("expected an installed HDI")
+    if args.output and (args.legacy or args.output.suffix.lower() != ".hdi" or
+                        os.path.lexists(args.output) or not args.output.parent.is_dir()):
+        p.error("--output requires an unused .hdi in an existing directory and no --legacy")
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="rs-wheel-") as folder:
         root = Path(folder).resolve()
         run_trial(build_host(root / "host", legacy=args.legacy), root / "vm",
-                  args.llvm_mingw, disk, legacy=args.legacy)
+                  args.llvm_mingw, disk, legacy=args.legacy, pci=args.pci, output=args.output)
 
 
 if __name__ == "__main__":

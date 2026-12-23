@@ -2,7 +2,11 @@
 
 **実験版です。Windows をシャットダウンしてから仮想 HDD を複製し、複製だけを接続してください。** この手順は PC-9821 の Windows 2000 用です。実機や普段使いの HDD には導入しないでください。
 
-[NP21/W の配布ページ](https://simk98.github.io/np21w/download.html)にあるシームレスマウス for Windows NT 1.1 の **W2K 版**が必要です。[元のドライバでカーソルが追従すること](windows2000-desktop.md#マウス)を確認してから進めます。元のディスクや Microsoft、NP21/W のファイルは以下の FD には入りません。
+[NP21/W の配布ページ](https://simk98.github.io/np21w/download.html)にあるシームレスマウス for Windows NT 1.1 の **W2K 版**が必要です。[元のドライバでカーソルが追従すること](windows2000-desktop.md#マウス)を確認してから進めます。通常はFDで導入します。条件のそろった検証環境では、[Macから導入済みの複製を作る](#macから導入済みの複製を作る)こともできます。
+
+## FDから導入する
+
+元のディスクや Microsoft、NP21/W のファイルは以下の FD には入りません。
 
 1. 下のコマンドで作った `RSMOUSE.HDM` をドライブ 1 に入れ、Windows の管理者で `A:\RSWSET.EXE` を起動します。表示が「RSMOUSE に切り替え」であることを確認して「はい」を選びます。
 2. FD を抜き、**Windows を再起動**します。Mac の設定で「入力」→「非キャプチャ時にシームレスマウスを使う」をオンにします。「スクロールホイール」に「Windows 2000に送る（RSMOUSE）」を選びます。Control または Shift と同時に使う場合はその下の選択も変更できます。
@@ -15,6 +19,30 @@ Windows へのスクロールでは Mac の「ナチュラルなスクロール�
 **元に戻すには** 同じ `RSWSET.EXE` で NPMOUSE に戻し、FD を抜いて Windows を再起動します。Mac 側のホイール設定も元の操作に戻します。起動できない場合は仮想マシンを止め、変更前の HDD を使ってください。
 
 切り替えツールは Windows NT 5.0、既設のサービス種別とパス、配布版 `NPMOUSE.SYS` の長さと CRC32 を確認します。試作ドライバを新しい名前で置き、既存サービスの `ImagePath` だけを変更します。クラスフィルタの順番、元のドライバ、別の版の同名ファイルは変更しません。復元後の `RSMOUSE.SYS` は読み込まれずに残ります。CRC は版の識別とコピーの検査に使います。
+
+## Macから導入済みの複製を作る
+
+前提はシャットダウン済みの日本語版 Windows 2000 Professional SP4、PC-9800 MPS、2 CPU、Xe10の800×600・16ビット、86音源、NPMOUSE 1.1、管理者の自動ログオン、標準の3行スクロールです。自動ログオンを使用していない場合などは上のFDを使ってください。保存先は同期や共有をしていないMac上のローカルフォルダを選びます。HDIにはWindowsの登録情報や個人ファイルが含まれます。
+
+リポジトリのルートで、入力と出力のパスを置き換えて実行します。下の例では、PCIなしで使っているWindowsを引き続きPCIなしで起動します。
+
+```sh
+source_disk="$HOME/Windows 2000.hdi"
+wheel_disk="$HOME/Windows 2000 RSMOUSE.hdi"
+Scripts/test-rs-mouse --hdi "$source_disk" --llvm-mingw /path/to/llvm-mingw \
+  --output "$wheel_disk"
+```
+
+`--output` を指定すると、まず複製にRSMOUSEを導入します。Windowsが通常の再起動を行い、ファームウェア画面に戻った時点で停止します。次にその状態をもう一度複製し、コールドブート、ホイールと左右ボタン、キャプチャ、NPMOUSEへの復元を試験します。合格後に最初の複製だけを新規ファイルとして保存します。既存ファイルやシンボリックリンクは置き換えません。`--output` を省略すると試験後のHDIを残しません。
+
+保存後は[ビルドしたアプリ](README.md)を次のように起動します。
+
+```sh
+app="$PWD/out/NP2A-RS.app"
+open -n -a "$app" "$wheel_disk" --args --windows-2000 "$wheel_disk" --rsmouse
+```
+
+[PCI対応を済ませたWindows](windows2000-pci.md)を使う場合は作成時と起動時の両方に `--pci` を追加します。マウスの試験でPCIサービスの導入は行いません。`--legacy` と `--output` は同時に使えません。
 
 ## 作り方と試験
 

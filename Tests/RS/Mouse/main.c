@@ -108,10 +108,32 @@ static void change(int restore)
     CHECK(api->fdd_eject(0) == NP2A_OK);
 }
 
+static void wait_for_restart(void)
+{
+    /* Windows closed the volumes before the requested restart. Stop at
+       the PC-98 firmware display, before booting the test copy again. */
+    for (unsigned f = 0; f < 9000; ++f) {
+        np2a_rs_status s = {0};
+        run(1);
+        CHECK(!seen[2] && api->rs_get_status(&s) == NP2A_OK);
+        if (s.online_mask == 1) {
+            np2a_framebuffer fb;
+            CHECK(api->get_framebuffer(&fb) == NP2A_OK);
+            if (fb.width == 640 && fb.height == 400) {
+                printf("Windows restarted after %u frames\n", frames);
+                return;
+            }
+        }
+    }
+    CHECK(0);
+}
+
 int main(int argc, char **argv)
 {
     int legacy = argc == 5 && !strcmp(argv[4], "--legacy");
-    if (argc != 4 && !legacy) return 2;
+    int prepare = argc == 5 && !strcmp(argv[4], "--prepare");
+    int installed = argc == 5 && !strcmp(argv[4], "--installed");
+    if (argc != 4 && !legacy && !prepare && !installed) return 2;
     setbuf(stdout, NULL);
     api = np2a_core_ia32();
     np2a_config c;
@@ -129,8 +151,15 @@ int main(int argc, char **argv)
     CHECK(api->hdd_set(NP2A_HDD_IDE0, argv[3]) == NP2A_OK);
     api->reset();
     desktop(argv[2], 17000);
-    change(0);
-    desktop(argv[2], 24000);
+    if (!installed) {
+        change(0);
+        if (prepare) {
+            wait_for_restart();
+            api->terminate();
+            return 0;
+        }
+        desktop(argv[2], 24000);
+    }
     enter();
     CHECK(!!status[3] == !legacy && !seen[4] && seen[5] == 1 && !status[5] && !status[6]);
     unsigned first = 0;
