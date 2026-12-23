@@ -209,6 +209,18 @@ static void decoder(void)
     }
     const uint8_t cmp[] = {0xf0,0x83,0x38,0x01};
     assert(rs_decode(&x, cmp, sizeof(cmp), 3) == 2 && x.kind == RS_SERVICE);
+    for (unsigned d = 0; d < 2; ++d) {
+        for (unsigned i = 0; i < 3; ++i) {
+            uint8_t v[] = {d ? 0xf2 : 0xf3, 0x0f, i == 2 ? 0x59 : 0x10 + i, 0x53, 0xf8};
+            assert(rs_decode(&x, v, sizeof(v), 3) == 5);
+            assert(x.kind == RS_XMM_RAM && x.width == (d ? 8 : 4) && x.cycles == 2);
+            assert(rs_memory(&x) && rs_stores(&x) == (i == 1) && x.base == RS_BX);
+            assert(x.disp == (uint32_t)-8 && x.seg == RS_DS);
+            v[3] = 0xd3;
+            assert(rs_decode(&x, v, sizeof(v), 3) == 4);
+            assert(!rs_memory(&x) && x.kind == RS_PACK && x.width == 16);
+        }
+    }
     const uint8_t hook[] = {0x90};
     assert(rs_decode(&x, hook, sizeof(hook), 3) == 1 && x.kind == RS_SERVICE);
     uint8_t stream[16];

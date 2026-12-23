@@ -221,9 +221,12 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             if (rs_shuffle(x.cc)) x.imm = take(&s, 1);
         } else if (rs_decode_xmm(&x, second, defaults)) {
             m = take(&s, 1);
-            // Scalar memory operands use shorter loads and stores than
-            // the XMM bank. Never lower these as a 16-byte access.
-            if (x.rep && m < 0xc0) goto assist;
+            // MOVSS, MOVSD and scalar arithmetic have one short memory
+            // operand. A packed trace must never widen it to the XMM bank.
+            if (x.rep && m < 0xc0) {
+                x.kind = RS_XMM_RAM;
+                x.width = x.extra ? 8 : 4;
+            }
             operands(&s, &x, m, second != 0x11 && second != 0x29);
         } else goto assist;
     } else if (b >= 0x40 && b < 0x50) {

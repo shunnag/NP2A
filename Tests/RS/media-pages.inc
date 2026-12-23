@@ -31,6 +31,42 @@
     mov dword ptr [esi-8], 0x04030201
     mov dword ptr [esi-4], 0x84736251
     mov dword ptr [0x66000], 0xdecafbad
+    /* Decoded scalar SSE uses the last 4 or 8 bytes, even after a hot
+       access to the same page. A memory load clears high lanes and a
+       register transfer preserves them. No fault on the missing page. */
+    inc edi
+    pcmpeqd xmm4, xmm4
+    movss xmm4, [esi-4]
+    movups [esi-32], xmm4
+    mov eax, [esi-28]
+    or eax, [esi-24]
+    or eax, [esi-20]
+    jnz failed
+    pcmpeqd xmm5, xmm5
+    movss xmm5, xmm4
+    movups [esi-32], xmm5
+    cmp dword ptr [esi-28], -1
+    jne failed
+    movss [esi-4], xmm5
+    movsd xmm4, [esi-8]
+    movaps [esi-32], xmm4
+    mov eax, [esi-24]
+    or eax, [esi-20]
+    jnz failed
+    movsd [esi-8], xmm4
+    cmp dword ptr [esi-8], 0x04030201
+    jne failed
+    cmp dword ptr [esi-4], 0x84736251
+    jne failed
+    mov dword ptr [esi-16], 0x3f800000
+    movss xmm5, [esi-16]
+    addss xmm5, [esi-16]
+    mulss xmm5, xmm5
+    movss [esi-16], xmm5
+    cmp dword ptr [esi-16], 0x40800000
+    jne failed
+    test ebx, ebx
+    jnz failed
     pmovsxbq xmm1, word ptr [esi-2]
     pextrd eax, xmm1, 2
     cmp eax, 0xffffff84

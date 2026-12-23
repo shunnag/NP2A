@@ -126,6 +126,65 @@ bool rs_media(const RSOp *op, unsigned code, bool p66)
     return true;
 }
 
+static void xmm_result(RSFloat *x, const RSFloat *y, unsigned sub, unsigned width, bool scalar)
+{
+    if (sub >= RSV_ANDPS && sub <= RSV_XORPS) {
+        for (unsigned i = 0; i < 2; i++) {
+            if (sub == RSV_ANDPS) x->q[i] &= y->q[i];
+            else if (sub == RSV_ANDNPS) x->q[i] = ~x->q[i] & y->q[i];
+            else if (sub == RSV_ORPS) x->q[i] |= y->q[i];
+            else x->q[i] ^= y->q[i];
+        }
+    } else {
+        uint32_t csr = SSE_MXCSR;
+        bool native = rs_runtime.afp && (csr & RSF_MASKS) == RSF_MASKS;
+        uint32_t flags = native ? rs_fp_arm(x, y, sub, width, scalar, csr)
+                                : rs_fp_soft(x, y, sub, width, scalar, csr);
+        rs_runtime.afp_runs += native;
+        status(flags);
+    }
+}
+
+// Already decoded legacy XMM instructions inside a mixed block. Only
+// touch hot ordinary RAM. An unresolved address or unmasked arithmetic
+// exception must go back through the instruction's full restart path.
+bool rs_xmm_decoded(const RSOp *op, uint8_t **stored)
+{
+    if (!rs_runtime.jit || !rs_modern() || !CPU_STAT_PM || CPU_STAT_VM86 ||
+        !CPU_STAT_PAGING || CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP ||
+        !rs_simd_ready(16)) return false;
+    unsigned cc = op->cc;
+    bool move = cc == RSV_ALIGNED || cc == RSV_UNALIGNED;
+    bool logic = cc >= RSV_ANDPS && cc <= RSV_XORPS;
+    if (!move && !logic &&
+        (!rs_fp_arithmetic(cc) || (SSE_MXCSR & RSF_MASKS) != RSF_MASKS)) return false;
+    unsigned width = op->extra ? 8 : 4;
+    unsigned size = op->rep ? width : 16;
+    uint8_t *p = NULL;
+    if (rs_memory(op)) {
+        uint32_t offset = rs_offset(op);
+        if (rs_xmm_aligned(op) && ((CPU_STAT_SREGBASE(op->seg) + offset) & 15)) return false;
+        p = rs_operand(op->seg, offset, size, rs_stores(op), false);
+        if (!p) return false;
+        if (op->dst == RS_MEM) {
+            memcpy(p, &SSE_XMMREG(op->src), size);
+            *stored = p;
+            return true;
+        }
+    }
+    RSFloat y = {0}, x;
+    if (p) memcpy(&y, p, size);
+    else memcpy(&y, &SSE_XMMREG(op->src), 16);
+    if (move) {
+        memcpy(&SSE_XMMREG(op->dst), &y, p ? 16 : size);
+    } else {
+        memcpy(&x, &SSE_XMMREG(op->dst), 16);
+        xmm_result(&x, &y, cc, width, op->rep != 0);
+        memcpy(&SSE_XMMREG(op->dst), &x, 16);
+    }
+    return true;
+}
+
 bool rs_xmm(const RSOp *op, unsigned sub, bool prefix66)
 {
     if (sub == 0x7c || sub == 0x7d || sub == 0xd0 || sub == 0x140 || sub == 0x141) {
@@ -179,21 +238,7 @@ bool rs_xmm(const RSOp *op, unsigned sub, bool prefix66)
     if (move) {
         // Only scalar loads from memory clear the upper part.
         memcpy(x.byte, y.byte, m >= 0xc0 ? size : 16);
-    } else if (logic) {
-        for (unsigned i = 0; i < 2; i++) {
-            if (sub == 0x54) x.q[i] &= y.q[i];
-            else if (sub == 0x55) x.q[i] = ~x.q[i] & y.q[i];
-            else if (sub == 0x56) x.q[i] |= y.q[i];
-            else x.q[i] ^= y.q[i];
-        }
-    } else {
-        uint32_t csr = SSE_MXCSR;
-        bool native = rs_runtime.afp && (csr & RSF_MASKS) == RSF_MASKS;
-        uint32_t flags = native ? rs_fp_arm(&x, &y, sub, width, scalar, csr)
-                                : rs_fp_soft(&x, &y, sub, width, scalar, csr);
-        rs_runtime.afp_runs += native;
-        status(flags);
-    }
+    } else xmm_result(&x, &y, sub, width, scalar);
     memcpy(&SSE_XMMREG(dst), &x, 16);
     return true;
 }
