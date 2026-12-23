@@ -7,6 +7,7 @@
 | [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
 | [NT共有ドライブ](rev108b7-hostdrvnt.patch) | 一覧の最後の1件とバッファ不足時の再試行 | [test-hostdrive.py](test-hostdrive.py) |
 | [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
+| [NPDISPの線と色](rev108b7-npdisp-effects.patch) | 単色の線、グラデーション、透過色、半透明合成を32ビットの画面に描く | [test-effects.py](test-effects.py) |
 | [Cirrus](rev108b7-cirrus-packed.patch) | 通常の画素書き込みで16・32ビット分の判定を共有 | [test-packed.py](test-packed.py) |
 | [PCI BIOS](rev108b7-pci-find.patch) | 同一型番の2枚目を検索し、3枚目で終了 | [test-pci-find.py](test-pci-find.py) |
 | [PCI 構成ヘッダー](rev108b7-pci-header.patch) | 割り込み情報が機器固有レジスタに重ならない | [test-pci-header.py](test-pci-header.py) |
@@ -21,6 +22,7 @@ src="/path/to/np21w-src-rev108-scanlines-v2.zip"
 python3 Patches/NP21W/test-state.py "$src"
 python3 Patches/NP21W/test-hostdrive.py "$src"
 python3 Patches/NP21W/test-npdisp.py "$src" --sanitize
+python3 Patches/NP21W/test-effects.py "$src" --sanitize
 python3 Patches/NP21W/test-packed.py "$src"
 python3 Patches/NP21W/test-pci-find.py "$src"
 python3 Patches/NP21W/test-pci-header.py "$src"
@@ -58,9 +60,9 @@ python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
 - `--bin` ではホストの `mousemng.cpp`、`np2.cpp`、`np2sysp.c` をWin32・x64用に変更前後でコンパイルしました。いずれも追加警告なしで、増えた外部関数はマウス関連の3つです。ホスト本体のリンクとWindows上のUI動作は未確認です。ゲスト用のドライバは通常版とデバッグ版をx86用にリンクしました。
 - `--hdi` は[RSの試験と同じ環境](../../Docs/RS/windows2000-wheel.md)で、公開ソースからその場で作ったNPMOUSEを複製にのみ導入します。ホストはMac用RSです。Windows 2000 SP4・2 CPUで4回のホイール入力が先頭行1→4→10→4→1に対応し、入力位置は変わりませんでした。ボタンの押下と解放、キャプチャ中の抑止、元のドライバへの復元も確認しました。`--legacy` はホストから新しいコマンドを外す試験です。
 
-## エミュレータ本体の6ファイルをWindows向けにコンパイルする
+## エミュレータ本体の9ファイルをWindows向けにコンパイルする
 
-6つのパッチは独立しています。一緒に使う場合の確認には、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。
+本体用の7件は個別に適用できます。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \
@@ -68,7 +70,7 @@ python3 Patches/NP21W/test-win-objects.py \
   --bin /path/to/llvm-mingw/bin
 ```
 
-M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcxproj` のReleaseの定義とヘッダ検索順を使用しました。Clang用にCP932をUTF-8に変換し、Cでは空の引数リストを引数なしとして扱うC23、`tchar.h`、元のMSVC側と同じ `sigjmp_buf` の別名を指定しました。Cirrusと共有ドライブに元からあるポインタ型の不一致は警告として両方で比較しました。別のソース版に差し替えた場合は照合を中止します。
+M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcxproj` のReleaseの定義とヘッダ検索順を使用しました。Clang用にCP932をUTF-8に変換し、元のMSVC側と同じ `sigjmp_buf` の別名を指定しました。Cではさらに空の引数リストを引数なしとして扱うC23と `tchar.h` を使いました。Cirrusと共有ドライブに元からあるポインタ型の不一致は警告として両方で比較しました。別のソース版に差し替えた場合は照合を中止します。
 
 | ファイル | Win32の警告数 | x64の警告数 | 外部関数名の数（各対象） |
 | --- | ---: | ---: | ---: |
@@ -76,10 +78,30 @@ M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcx
 | `generic/hostdrvnt.c` | 11 → 11 | 12 → 12 | 11 |
 | `wab/cirrus_vga.c` | 17 → 17 | 18 → 18 | 113 |
 | `wab/npdisp2k/npdisp_w2k_blt.cpp` | 0 → 0 | 1 → 1 | 9 |
+| `wab/npdisp2k/npdisp_w2k.cpp` | 0 → 0 | 1 → 1 | 31 |
+| `wab/npdisp2k/npdisp_w2k_gdi.cpp` | 0 → 0 | 1 → 1 | 1 |
+| `wab/npdisp2k/npdisp_w2k_stretch.cpp` | 0 → 0 | 1 → 1 | 11 → 12 |
 | `bios/bios1a.c` | 0 → 0 | 1 → 1 | 5 |
 | `io/pcidev.c` | 0 → 0 | 1 → 1 | 12 |
 
-12組すべてでCOFFの対象CPU、命令を含むセクションの変化、外部関数名の一致、警告内容の追加がないことを確認しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+18組すべてでCOFFの対象CPU、命令を含むセクションの変化、既存の外部関数名の維持、警告内容の追加がないことを確認しました。新規の外部関数はGDIから呼ぶ `npdisp_w2k_hostCallEffects` のみです。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+
+## Windows 2000のNPDISPで線、透過色、半透明、グラデーションを処理する
+
+0.3のゲストドライバとrev108β7の通信定義にはこの4種類があります。[差分](rev108b7-npdisp-effects.patch)では、32ビット時に `HOST_LINE` と `HOST_EFFECTS` を返し、`npdisp_w2k_hostCallGdi` から既存の転送処理と同じファイルに渡します。追加の依存やWindows側ドライバの再インストールは不要です。CPUクロックは既存の `npdisp_w2k_chargePixels` を通します。
+
+単色の水平・垂直・45度の線は終点を除きます。矩形のグラデーションでは減少方向の補間の切り下げが重要です。透過色と半透明は拡大縮小なし、色変換なしのコピーを扱います。転送元を先に保存するため、同じ画面上で矩形が重なる場合や、負の行間隔をたどった最後のページを読めない場合も、途中まで描いた状態でWindowsに戻りません。原点の移動、複数矩形のクリップ、半透明度の2種類の同時指定などはWindows側に任せます。RS固有のNEON処理は含めていません。
+
+`test-effects.py` はソースZIPの照合後にこの差分だけを適用します。まず実際の構造体、ディスパッチャ、矩形の交差、転送元の退避と描画関数を抜き出して[単体試験](test-effects.cpp)を実行します。NP2A-RSのチェックアウトがあれば、さらに[ゲストのRSFX試験](../../Tests/RS/Work/win32-fx.c)が行えます。
+
+```sh
+export LLD_LINK=/path/to/llvm-mingw/bin/lld-link
+python3 Patches/NP21W/test-effects.py "$src" --sanitize --hdi "/path/to/NPDISP.hdi"
+```
+
+`--hdi` は自動ログオンできる日本語版SP4、2 CPU、PCIなし、86音源、NPDISP 0.3で1024×768、32ビットの終了済みディスクが対象です。複製を作り、一時ビルドしたRSで動かします。4操作はパッチ適用後のC++を通し、ゲストページの読み取り、画面出力、CPU、文字描画はRSが担当します。`--sanitize` は前半の単体試験に適用されます。
+
+実測では検査区間で線11件、透過色1件、半透明1件、グラデーション145件を処理しました。続く128件は透過色26件、半透明50件、グラデーション52件を処理し、Windowsのメモリ上のビットマップと合計271,128画素で差分0、RGBのチェックサムは `8adbd2ee` でした。実際のNP21/Wのページ変換、表示、クロック、速度はWindowsホストで改めて確認が必要です。
 
 ## PCIの割り込み設定とボード固有のレジスタ
 
