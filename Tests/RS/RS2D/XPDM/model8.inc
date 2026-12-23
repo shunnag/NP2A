@@ -10,6 +10,48 @@ static unsigned object8(ND2 *d, RS8Model *model)
     return nd2_read(d, ND2_CONTROL + 0x3c, 4);
 }
 
+// Compare an indexed stream against the same primitives expanded as
+// an unindexed list. Corners 0 and 256 alias in both transform caches.
+// Move a corner outside the viewport to mix clipped and shared vertices.
+static void model_reuse(RS8Model model)
+{
+    Machine m = {0};
+    ND2 d = {.page = fetch_page, .context = &m};
+    static const uint16_t ix[] = {0,256,1, 1,256,2, 2,256,0, 0,1,2};
+    float p[4][6] = {{-.8f,.8f,.5f,0,0,-1}, {.8f,.8f,.2f,1,0,-1},
+                     {-.8f,-.8f,.3f,1,0,0}, {.8f,-.8f,.4f,0,1,-1}};
+    BYTE *ram = (BYTE *)m.pages;
+    memcpy(ram + 0x1fe1, ix, sizeof ix);
+    for (unsigned clip = 0; clip < 2; ++clip) {
+        p[0][0] = clip ? -2 : -.8f;
+        for (unsigned i = 0; i < 12; ++i) {
+            const float *v = p[ix[i] == 256 ? 1 : ix[i] ? ix[i] + 1 : 0];
+            memcpy(ram + 1 + ix[i]*24, v, 24);
+            memcpy(ram + 301 + i*24, v, 24);
+        }
+        for (unsigned shade = 1; shade <= 2; ++shade) {
+            RS8Packet a = model.packet;
+            a.style.shade = shade;
+            a.style.cull = 1;
+            a.primitive = RS8_SINGLE;
+            a.count = 4;
+            a.bytes = 257 * 24;
+            a.indices = 0x5fe1;
+            a.index_stride = 6;
+            RS8Packet b = a;
+            b.vertices = 0x4000 + 301;
+            b.bytes = 12 * 24;
+            b.indices = b.index_stride = 0;
+            RS8Vertex *va = rs8_model_vertices(&d, &a, &model.tl, NULL);
+            RS8Vertex *vb = rs8_model_vertices(&d, &b, &model.tl, NULL);
+            assert(va && vb && a.count == b.count && a.count >= 4);
+            assert(!memcmp(va, vb, a.count * 3 * sizeof(*va)));
+            free(va);
+            free(vb);
+        }
+    }
+}
+
 static void model_test(ND2 *d, V2Card *pair, unsigned cards)
 {
     const unsigned one = 0x3f800000;
@@ -38,6 +80,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     memcpy(m->pages[0] + 1, vertices, sizeof(vertices));
     assert(object8(d, &model) == ND2_OK);
     q->op = RS8_MODEL;
+    model_reuse(model);
     m->deny = 1;
     assert(object8(d, &model) == ND2_INVALID);
     m->deny = 0;

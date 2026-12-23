@@ -376,18 +376,25 @@ static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t
         free(ix);
         return NULL;
     }
-    enum { CACHE = 128 };
+    enum { CACHE = 256 };
     unsigned keys[CACHE] = {0};
     RS8Clip cache[CACHE];
+    // Projection and color packing are shared by adjacent indexed
+    // triangles only when clipping has not created new vertices.
+    // Keep separate tags: two corners can collide in the clip cache.
+    unsigned ready[CACHE] = {0};
+    RS8Vertex screen[CACHE];
+    bool reuse = q->style.shade == 2 && (ix || q->primitive != RS8_SINGLE);
     RS8Reader reader = {.d = d};
     unsigned budget = 128 * 1024 * 1024, visible = 0, capacity = q->count;
     RS8Vertex *vertices = malloc(3 * capacity * sizeof(*vertices));
     if (!vertices) goto bad;
     for (unsigned j = 0; j < q->count; ++j) {
         RS8Clip temp[2][RS8_CLIP_MAX];
-        unsigned mask = 0, reject = 127;
+        unsigned corner[3], mask = 0, reject = 127;
         for (unsigned i = 0; i < 3; ++i) {
             unsigned index = rs8_vertex_index(q, ix, j, i);
+            corner[i] = index;
             unsigned slot = index & (CACHE - 1);
             RS8Clip *v = cache + slot;
             if (keys[slot] != index + 1) {
@@ -401,6 +408,21 @@ static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t
             temp[0][i] = *v;
         }
         if (reject) continue;
+        if (reuse && !mask && visible < capacity) {
+            RS8Vertex *v = vertices + 3 * visible;
+            for (unsigned i = 0; i < 3; ++i) {
+                unsigned slot = corner[i] & (CACHE - 1);
+                if (ready[slot] != corner[i] + 1) {
+                    if (!rs8_project(&ctx, temp[0] + i, temp[0], screen + slot)) goto bad;
+                    ready[slot] = corner[i] + 1;
+                }
+                v[i] = screen[slot];
+            }
+            bool keep;
+            if (!rs8_face(q, v, &budget, &keep)) goto bad;
+            visible += keep;
+            continue;
+        }
         RS8Clip first = temp[0][0];
         unsigned side = 0, count = 3;
         while (mask && count >= 3) {
