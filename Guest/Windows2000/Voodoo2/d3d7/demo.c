@@ -15,6 +15,8 @@ static BOOL stopped, paused, refresh = TRUE, changed = TRUE, repaint;
 static unsigned frame, palette;
 static BOOL keyboard, fullscreen, toggle, switching;
 static POINT last_cursor;
+static DWORD next_width;
+static const char window_title[] = "NP2A-RS   -   Direct3D 7    /    Tiles";
 
 // Leave the picture unobscured during keyboard control. Do not change
 // the cursor position or the process-wide ShowCursor counter.
@@ -40,13 +42,20 @@ static LRESULT CALLBACK window(HWND w, UINT msg, WPARAM key, LPARAM bits)
         stopped = TRUE;
         return 0;
     case WM_ACTIVATEAPP:
-        if (!key && fullscreen && !switching) toggle = TRUE;
+        if (!key && fullscreen && !switching) {
+            next_width = 0;
+            toggle = TRUE;
+        }
         break;
     case WM_KEYDOWN:
         if (bits & (1L << 30)) return 0;
         if (key == '0' || key == 'C' || key == VK_SPACE) keyboard_mode(w);
         if (key == VK_ESCAPE) stopped = TRUE;
-        if (key == 'F' && !switching) toggle = TRUE;
+        if (!switching && (key == 'F' || (key >= '1' && key <= '3'))) {
+            const DWORD widths[] = {DEMO_X, 800, 1024};
+            next_width = key == 'F' ? (fullscreen ? 0 : DEMO_X) : widths[key - '1'];
+            toggle = TRUE;
+        }
         if (key == VK_SPACE) pause_animation(w);
         if (key == 'C') {
             palette = (palette + 1) % 4;
@@ -90,7 +99,7 @@ static LRESULT CALLBACK window(HWND w, UINT msg, WPARAM key, LPARAM bits)
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
         const char *title[] = {"Direct3D 7 HAL", "RGB565 / Z16", paused ? "Space  Play" : "Space  Pause",
-                               "F  Full screen", "C  Color",     "0  Reset",
+                               "F / 1-3  Full",  "C  Color",     "0  Reset",
                                "Esc  Exit"};
         const int stop[] = {5, 122, 230, 336, 442, 510, 579, DEMO_X + 13};
         for (unsigned i = 0; i < 7; i++) {
@@ -114,7 +123,7 @@ static LRESULT CALLBACK window(HWND w, UINT msg, WPARAM key, LPARAM bits)
     return DefWindowProcA(w, msg, key, bits);
 }
 
-// Handle F on the main loop, outside DirectDraw's window callbacks.
+// Change cooperative level outside DirectDraw's window callbacks.
 static HRESULT change_view(HWND w, Tiles *tiles)
 {
     static RECT normal;
@@ -126,18 +135,31 @@ static HRESULT change_view(HWND w, Tiles *tiles)
     switching = TRUE;
     toggle = keyboard = FALSE;
     tiles_destroy(tiles);
-    fullscreen = !fullscreen;
-    SetWindowLongA(w, GWL_STYLE, fullscreen ? (LONG)(WS_POPUP | WS_VISIBLE) : style);
+    fullscreen = next_width != 0;
+    HRESULT hr = DD_OK;
+    SetWindowTextA(w, window_title);
     if (fullscreen) {
+        SetWindowLongA(w, GWL_STYLE, (LONG)(WS_POPUP | WS_VISIBLE));
         SetCursor(NULL);
-        SetWindowPos(w, HWND_TOP, 0, 0, DEMO_X, DEMO_Y, SWP_FRAMECHANGED);
-    } else {
+        SetWindowPos(w, HWND_TOP, 0, 0, (int)next_width, (int)next_width * 3 / 4, SWP_FRAMECHANGED);
+        hr = tiles_create(tiles, TRUE, w, next_width);
+        if (FAILED(hr)) {
+            // A single card cannot render a 1024x768 colour + depth pair.
+            // Release even a partially constructed chain before restoring 2D.
+            tiles_destroy(tiles);
+            fullscreen = FALSE;
+            SetWindowTextA(w, next_width == 1024 ? "Tiles   -   1024 x 768 unavailable (requires SLI)"
+                                                 : "Tiles   -   Full screen unavailable");
+        }
+    }
+    if (!fullscreen) {
+        SetWindowLongA(w, GWL_STYLE, style);
         SetCursor(LoadCursorA(NULL, IDC_ARROW));
         SetWindowPos(w, NULL, normal.left, normal.top, normal.right - normal.left, normal.bottom - normal.top,
                      SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+        hr = tiles_create(tiles, TRUE, NULL, DEMO_X);
+        if (SUCCEEDED(hr)) hr = tiles_attach(tiles, w);
     }
-    HRESULT hr = tiles_create(tiles, TRUE, fullscreen ? w : NULL);
-    if (!fullscreen && SUCCEEDED(hr)) hr = tiles_attach(tiles, w);
     switching = FALSE;
     if (!fullscreen && SUCCEEDED(hr)) keyboard_mode(w);
     changed = repaint = refresh = TRUE;
@@ -205,13 +227,12 @@ void start(void)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     RECT r = {0, 0, DEMO_X + 16, DEMO_Y + 42};
     Tiles tiles = {0};
-    HRESULT hr = tiles_create(&tiles, TRUE, NULL);
+    HRESULT hr = tiles_create(&tiles, TRUE, NULL, DEMO_X);
     HWND w = NULL;
     if (SUCCEEDED(hr)) {
         if (RegisterClassA(&cls) && AdjustWindowRect(&r, style, FALSE)) {
-            w = CreateWindowExA(0, cls.lpszClassName, "NP2A-RS   -   Direct3D 7    /    Tiles",
-                                style | WS_VISIBLE, 180, 96, r.right - r.left, r.bottom - r.top, NULL, NULL,
-                                cls.hInstance, NULL);
+            w = CreateWindowExA(0, cls.lpszClassName, window_title, style | WS_VISIBLE, 180, 96,
+                                r.right - r.left, r.bottom - r.top, NULL, NULL, cls.hInstance, NULL);
         }
         hr = w ? play(w, &tiles) : E_FAIL;
     }

@@ -62,8 +62,11 @@ static HRESULT paint(IDirectDrawSurface7 *texture, unsigned rotate)
     return IDirectDrawSurface7_Unlock(texture, NULL);
 }
 
-static void map_scene(void)
+static void map_scene(DWORD width)
 {
+    // Reproject geometry rather than stretching the completed surface.
+    // Derive the texture and depth in the same coordinates in every mode.
+    float scale = (float)width / DEMO_X;
     static const int corners[] = {0, 1, 3, 0, 3, 2};
     for (unsigned i = 0; i < count; ++i) {
         unsigned face = (i / 6) % 3, corner = corners[i % 6], base = i / 18 * 18;
@@ -72,6 +75,6 @@ static void map_scene(void)
         float u = (material * 64 + 1 + (corner & 1) * 61) * (.00390625f);
         float v = (face * 64 + 1 + (corner >> 1) * 61) * (.00390625f);
         float rw = face == 2 ? 1.f : (corner & 2 ? .75f : .625f);
-        mapped[i] = (Sample){shape[i].x, shape[i].y, shape[i].z, rw, 0xffffffff, 0, u, v};
+        mapped[i] = (Sample){shape[i].x * scale, shape[i].y * scale, shape[i].z, rw, 0xffffffff, 0, u, v};
     }
 }

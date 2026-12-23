@@ -68,10 +68,12 @@ def tiles_floppy(path, llvm):
     return image
 
 
-def tile_pixels(image, fullscreen):
-    w, h, left, top = (640, 480, 0, 0) if fullscreen else (1024, 768, 191, 126)
+def tile_pixels(image, fullscreen_width=0):
+    width = fullscreen_width or 640
+    height = width * 3 // 4
+    w, h, left, top = (width, height, 0, 0) if fullscreen_width else (1024, 768, 191, 126)
     # Read the screenshot with the macOS image decoder. Compare exactly the
-    # 640 x 480 client, excluding WM borders, clock and unrelated desktop.
+    # client or the full RGB565 output. Omit WM borders and the desktop.
     # Expected BGR is the first no-depth reference from test-rs-xpdm --texture.
     with tempfile.TemporaryDirectory() as tmp:
         bmp = Path(tmp) / "screen.bmp"
@@ -79,18 +81,18 @@ def tile_pixels(image, fullscreen):
                        check=True, stdout=subprocess.DEVNULL)
         data = bmp.read_bytes()
     require(data[:2] == b"BM" and len(data) >= 54, "Image decoder failure")
-    start, header, width, height, planes, bits, compression = struct.unpack_from("<IIiiHHI", data, 10)
-    require(header >= 40 and width == w and abs(height) == h and planes == 1
+    start, header, screen_width, screen_height, planes, bits, compression = struct.unpack_from("<IIiiHHI", data, 10)
+    require(header >= 40 and screen_width == w and abs(screen_height) == h and planes == 1
             and bits in (24, 32) and compression in (0, 3), f"Expected an NT5 {w}x{h} screen")
     pixel = bits // 8
     require(len(data) >= start + width * h * pixel, "Truncated desktop")
     result = hashlib.sha256()
-    for y in range(top, top + 480):
-        row = h - 1 - y if height > 0 else y
-        offset = start + (row * width + left) * pixel
-        bgr = data[offset:offset + pixel * 640]
+    for y in range(top, top + height):
+        row = h - 1 - y if screen_height > 0 else y
+        offset = start + (row * screen_width + left) * pixel
+        bgr = data[offset:offset + pixel * width]
         if pixel == 4:
-            packed = bytearray(3 * 640)
+            packed = bytearray(3 * width)
             for k in range(3):
                 packed[k::3] = bgr[k::4]
             bgr = packed
@@ -98,18 +100,30 @@ def tile_pixels(image, fullscreen):
     return result.hexdigest()
 
 
-def check_tiles(image, first=None):
+def check_tiles(image, first=None, cards=0):
     reference = "4994022c1d296096999cb7a8b8c85167df1c9ccdcf7dfae7135ca4f3b43bad2b"
-    result = tile_pixels(image, False)
+    result = tile_pixels(image)
     require(result == reference, f"The RSHAL window differs from the DP2 reference: {result}")
     print("Windows 2000 Direct3D 7 HAL: 307,200 Z16-tested, textured pixels match the reference")
     if first is not None:
-        def sample(i, full):
-            return tile_pixels(image.parent / f"frame-{first+1000*i:06d}.png", full)
-        require(sample(0, False) == sample(1, True) == reference, "Mismatch entering 640x480x16")
-        other = sample(2, True)
-        require(other != reference and other == sample(3, False), "Colour change or return to 32-bit failed")
+        def sample(i, width=0):
+            return tile_pixels(image.parent / f"frame-{first+1000*i:06d}.png", width)
+        require(sample(0) == sample(1, 640) == reference, "Mismatch entering 640x480x16")
+        other = sample(2, 640)
+        require(other != reference and other == sample(3), "Colour change or return to 32-bit failed")
         print("RSHAL: both palettes match across 1024x768x32 -> 640x480x16 -> 1024x768x32")
+        if cards:
+            require(sample(4) == reference, "Incorrect reset after colour change")
+            # Reference frames from the CPU rasterizer for the same geometry.
+            medium = "67d6ed09e2054b7cea77c42df7e6436f231038f8fd32acdef8bd49064834b4b1"
+            require(sample(5, 800) == medium, "Incorrect 800x600 render")
+            if cards == 2:
+                high = "05efb76f2cde6e9182aba6cc61a261161661789e74a11701171a2cccb44b6055"
+                require(sample(6, 1024) == high, "Incorrect SLI render")
+            else:
+                require(sample(6) == reference, "Single card did not return to the desktop")
+            require(sample(7) == reference, "Did not restore the window")
+            print("RSHAL: 800x600 plus", "1024x768 SLI" if cards == 2 else "single-board fallback", "OK")
 
 
 def cpu_seconds(pid):
@@ -242,8 +256,11 @@ def playback(args, binary, path):
         first = None
         if args.rshal_flip:
             # Compare two palettes across real DirectDraw mode changes.
-            first = args.frames - 4000
+            first = args.frames - (8000 if args.rshal_modes else 4000)
             keys += f",{first+100}:f+5,{first+1100}:c+5,{first+2100}:f+5,{first+3100}:0+5"
+            if args.rshal_modes:
+                restore = "f" if args.voodoo2 == 2 else "0"
+                keys += f",{first+4100}:2+5,{first+5100}:3+5,{first+6100}:{restore}+5,{first+7100}:0+5"
         cmd += ["--keys", keys]
     elif frame:
         cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
@@ -363,7 +380,7 @@ def playback(args, binary, path):
         if args.rshal_png:
             with args.rshal_png.open("xb") as dest:
                 dest.write(capture.read_bytes())
-        check_tiles(capture, first)
+        check_tiles(capture, first, args.voodoo2 if args.rshal_modes else 0)
     elif frame:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
@@ -401,9 +418,13 @@ def main():
     probe.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
     probe.add_argument("--rshal-fd", type=int, metavar="FRAME", help="build and run the Direct3D 7 demonstration")
     p.add_argument("--rshal-flip", action="store_true", help="check two palettes in both window and fullscreen")
+    p.add_argument("--rshal-modes", action="store_true",
+                   help="also check 800x600 and the 1024x768 SLI limit (includes --rshal-flip)")
     p.add_argument("--rshal-png", type=Path, help="optional private 1024x768 screenshot, including the desktop")
     p.add_argument("--llvm-mingw", type=Path, help="cross compiler for the Direct3D demonstration")
     args = p.parse_args()
+    if args.rshal_modes:
+        args.rshal_flip = True
     if args.rshal_fd is not None:
         if (args.display != "npdisp" or not args.voodoo2 or not args.llvm_mingw
                 or args.expect_size not in (None, (1024, 768)) or args.rshal_fd < 1):
@@ -411,10 +432,11 @@ def main():
         args.expect_size = (1024, 768)
         if args.rshal_png and (os.path.lexists(args.rshal_png) or args.rshal_png.suffix.lower() != ".png"):
             p.error("--rshal-png requires an unused .png path")
-        if args.rshal_flip and (args.frames % 1000 or args.frames - args.rshal_fd < 5500):
-            p.error("with --rshal-flip use a multiple of 1000 frames, at least 5500 after the FD")
+        duration = 9500 if args.rshal_modes else 5500
+        if args.rshal_flip and (args.frames % 1000 or args.frames - args.rshal_fd < duration):
+            p.error(f"use a multiple of 1000 frames, at least {duration} frames after the FD")
     elif args.llvm_mingw or args.rshal_png or args.rshal_flip:
-        p.error("--rshal-png, --rshal-flip and --llvm-mingw require --rshal-fd")
+        p.error("--rshal-png, --rshal-flip, --rshal-modes and --llvm-mingw require --rshal-fd")
     if args.voodoo2 and (not args.pci or args.compare_app):
         p.error("--voodoo2 requires --pci on a single app")
     if args.defaults and (args.pci or args.compare_app or args.mode != "auto" or args.audio != "86"

@@ -78,7 +78,7 @@ typedef struct {
     IDirect3DDevice7 *dev;
     IDirectDrawClipper *clipper;
     D3DDEVICEDESC7 caps;
-    DWORD passes;
+    DWORD passes, width, height;
     HWND exclusive;
 } Tiles;
 
@@ -88,20 +88,23 @@ typedef struct {
         if (FAILED(result)) return result;                                                                   \
     } while (0)
 
-static HRESULT tiles_create(Tiles *g, BOOL depth, HWND exclusive)
+static HRESULT tiles_create(Tiles *g, BOOL depth, HWND exclusive, DWORD width)
 {
-    D3DVIEWPORT7 vp = {0, 0, DEMO_X, DEMO_Y, 0, 1};
+    if (width != DEMO_X && (!exclusive || (width != 800 && width != 1024))) return DDERR_INVALIDMODE;
+    g->width = width;
+    g->height = width * 3 / 4;
+    D3DVIEWPORT7 vp = {0, 0, g->width, g->height, 0, 1};
     DDSURFACEDESC2 d = {0};
     d.dwSize = sizeof d;
     d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
-    d.dwWidth = DEMO_X;
-    d.dwHeight = DEMO_Y;
+    d.dwWidth = g->width;
+    d.dwHeight = g->height;
     d.ddsCaps.dwCaps = DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
     TILE_DX(DirectDrawCreateEx(NULL, (void **)&g->dd, &IID_IDirectDraw7, NULL));
     TILE_DX(IDirectDraw7_SetCooperativeLevel(g->dd, exclusive,
                                              exclusive ? DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN : DDSCL_NORMAL));
     g->exclusive = exclusive;
-    if (exclusive) TILE_DX(IDirectDraw7_SetDisplayMode(g->dd, DEMO_X, DEMO_Y, 16, 0, 0));
+    if (exclusive) TILE_DX(IDirectDraw7_SetDisplayMode(g->dd, g->width, g->height, 16, 0, 0));
     TILE_DX(IDirectDraw7_QueryInterface(g->dd, &IID_IDirect3D7, (void **)&g->d3));
     if (exclusive) {
         DDSURFACEDESC2 flip = {0};
@@ -203,7 +206,7 @@ static HRESULT tiles_draw(Tiles *g, unsigned f)
             }
     }
 #if RS_XPDM_TEXTURE
-    map_scene();
+    map_scene(g->width);
     Sample *buffer = mapped;
     DWORD type = D3DFVF_TLVERTEX;
 #else
