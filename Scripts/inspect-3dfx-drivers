@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Identify the two Windows 2000 driver kits used by the RS PCI lab.
+Reads local archives only. Never runs their installers or writes to the VM.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unicodedata
+import zipfile
+
+KITS = {
+    "71b2d17aea732614c236377ef31003a7f67bc893cafd105c8e7f69a935ad7d99":
+        ("Voodoo2", "MEDIA", "0002", "Voodoo2.inf"),
+    "c7846afb6172122ba7b944a43e290f0cdf5b11a9212090feb9cb3be18ddc8401":
+        ("GA-VDB16 (Banshee)", "DISPLAY", "0003", "GAVDBW2K.INF"),
+}
+
+
+def lha(path, member):
+    seven = shutil.which("7zz") or shutil.which("7z")
+    if not seven:
+        raise SystemExit("Install 7-Zip to read the I-O DATA self-extracting LHa archives")
+    return subprocess.check_output([seven, "x", "-so", "-tLzh", path, member])
+
+
+def field(text, key):
+    m = re.search("^" + re.escape(key) + r"[ \t]*=[ \t]*(.+)$", text, re.M | re.I)
+    if not m:
+        raise SystemExit(f"Missing {key}")
+    return m[1].strip()
+
+
+def inspect(path):
+    path = path.resolve()
+    if not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
+        raise SystemExit("Expected an original Windows 2000 driver kit")
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest not in KITS:
+        raise SystemExit("Unrecognised kit, no archive opened. SHA-256 " + digest)
+    name, category, device, member = KITS[digest]
+    if device == "0002":
+        from io import BytesIO
+        with zipfile.ZipFile(BytesIO(data)) as source:
+            inf = source.read(member).decode("ascii")
+            notes = source.read("readme.txt").decode("cp1252")
+            apis = re.findall(r"^(?:Glide3?|OpenGL\(r\)) Driver Version:\s+(\S+)", notes, re.M)
+            version = re.search(r"Driver kit Version:\s+(\S+)", notes)[1]
+            if apis != ["2.56.00.0459", "3.03.00.0670", "1.0.0.0508"] or version != "1.02.00":
+                raise SystemExit("Check kit and API versions")
+            print(name, version, "Glide2, Glide3, OpenGL ICD", ", ".join(apis))
+    else:
+        with tempfile.TemporaryDirectory() as folder:
+            outer = Path(folder) / "outer.lzh"
+            inner = Path(folder) / "disk.lzh"
+            outer.write_bytes(data)
+            inner.write_bytes(lha(outer, "DISK.EXE"))
+            inf = lha(inner, member).decode("cp932")
+            notes = unicodedata.normalize("NFKC", lha(inner, "README.TXT").decode("cp932"))
+            if "PC-9821" not in notes or not re.search(r"Windows\s*2000", notes, re.I):
+                raise SystemExit("Review the Windows 2000 installation instructions")
+            print(name, "Windows 2000, PC-9821")
+    # Exclude commented-out Voodoo3 variants. The two known INFs have
+    # unquoted hardware IDs and no semicolons inside their model strings.
+    active = "\n".join(line.partition(";")[0].strip() for line in inf.splitlines())
+    ids = set(re.findall(r"PCI\\VEN_121A&DEV_([0-9A-F]{4})", active.upper()))
+    if ids != {device} or field(active, "Class").upper() != category:
+        raise SystemExit("Unexpected Windows device match")
+    print(f"  {member}: 121A:{device}, {category}, DriverVer={field(active, 'DriverVer')}")
+    print("  SHA-256", digest)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path, nargs="+")
+    for filename in parser.parse_args().exe:
+        inspect(filename)

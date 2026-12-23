@@ -14,11 +14,22 @@ PC-9821の初期設定は **2 CPU・64 MB・Xe10・86音源** です。以前の
 
 **[Windows 2000を2 CPUで使う](Docs/RS/windows2000-desktop.md)**　NP21/Wのドライバでシームレスマウスや86音源を使えます。普段の設定と接続ディスクを変えずに[コマンドラインから起動](Docs/RS/windows2000-desktop.md#コマンドラインから起動する)することもできます。[速度と待機時の測定](Docs/RS/windows2000-performance.md)
 
+**RSの実験**　[ホイールをWindowsに送る](Docs/RS/windows2000-wheel.md) · [PCI対応のHDIコピーを作る](Docs/RS/windows2000-pci.md) · [Voodoo2を2枚接続して描画する](Docs/RS/voodoo2.md)
+
 Windows 2000 Professional 日本語版で、[このエディションの上限](Docs/RS/windows2000.md#エディションとcpu数)となる **2 CPU** が動作しました。初期版、SP4、SP4＋KB891861 v2で両CPUの計算結果を確認しています。下は初期版でCPU 0と1に浮動小数点の計算を割り当てたときの画面です。
 
 | 2 CPUの使用率 | デバイス マネージャ |
 | :---: | :---: |
 | [![CPU使用率100%で、左右の履歴にそれぞれ負荷が出ている](Docs/images/rs-win2000-cpus.png)](Docs/images/rs-win2000-cpus.png) | [![PC-9800 MPS マルチプロセッサのプロパティ。製造元はNEC、状態は正常](Docs/images/rs-win2000-mps.png)](Docs/images/rs-win2000-mps.png) |
+
+<details>
+<summary>実験用の仮想Voodoo2を2枚使ったWindows 2000の表示を見る</summary>
+
+[![Windows 2000 SP4が2 CPUと2枚の仮想Voodoo2を認識し、RSV2試験でリングを描画した画面](Docs/images/rs-win2000-voodoo2.png)](Docs/RS/voodoo2.md)
+
+試験用コアと自作ドライバで偶数行と奇数行を分担し、800×600の全画素が参照画像と一致しました。純正Glideや市販ゲームの動作は未確認です。通常のアプリにこの機能は含まれません。
+
+</details>
 
 <details>
 <summary>SP4＋KB891861 v2 適用後の1 CPUと2 CPUを見比べる</summary>

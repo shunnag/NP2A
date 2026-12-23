@@ -1,0 +1,308 @@
+/* A deliberately narrow, software model of Voodoo2 scan-line interleave.
+ * Register offsets and field definitions follow 3Dfx spec 1.16 §§4–6,9,10.
+ * See Docs/RS/voodoo2.md for the supported subset and explicit deviations.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#ifndef RS_V2_LAB_RASTER_H
+#define RS_V2_LAB_RASTER_H
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+enum {
+    V2_STATUS = 0, V2_AX = 8, V2_RED = 0x20, V2_S = 0x34, V2_T = 0x38,
+    V2_TRI = 0x80, V2_COLOR_PATH = 0x104, V2_FBZ = 0x110, V2_LFB_MODE = 0x114,
+    V2_CLIP_X = 0x118, V2_CLIP_Y = 0x11c, V2_NOP = 0x120, V2_FILL = 0x124,
+    V2_SWAP = 0x128, V2_COLOR1 = 0x148, V2_DIM = 0x20c,
+    V2_INIT1 = 0x214, V2_INIT2 = 0x218, V2_INIT6 = 0x248, V2_TEX_MODE = 0x300, V2_TEX_BASE = 0x30c,
+    V2_LFB = 0x400000, V2_TEX = 0x800000, V2_TMU_APERTURE = 0x200000,
+    V2_RGB = 1 << 9, V2_BACK = 1 << 14, V2_SLI = 1 << 23, V2_SYNC = 3 << 9, V2_MASTER = 1 << 8,
+    V2_TEX_COLOR = (1 << 27) | 1, V2_565 = 10 << 8, V2_REPLACE = (1 << 12) | (1 << 18),
+    V2_PCI_INIT = 1, V2_PCI_SELECT = 1 << 10, V2_PCI_SLAVE = 1 << 11, V2_PCI_SNOOP = 1 << 23,
+    V2_WORDS = 4 * 1024 * 1024 / 2
+};
+
+typedef struct {
+    uint32_t base, pci;
+    bool enabled;
+    unsigned front, pending;
+    uint32_t reg[256], mode[2], texbase[2];
+    uint64_t stores, triangles, fragments, downloads;
+    uint16_t frame[V2_WORDS];
+    uint16_t texture[2][V2_WORDS];
+} V2Card;
+
+typedef struct {
+    unsigned width, height, stride, words;
+    unsigned step, phase;
+} V2Surface;
+
+static bool v2_surface(const V2Card *c, V2Surface *s)
+{
+    uint32_t dim = c->reg[V2_DIM/4], init = c->reg[V2_INIT1/4];
+    unsigned tiles = ((init >> 4) & 15) | (((init >> 24) & 1) << 4);
+    unsigned pages = (c->reg[V2_INIT2/4] >> 11) & 511;
+    s->width = 1 + (dim & 1023);
+    s->height = (dim >> 16) & 1023;
+    s->stride = tiles * 64;
+    s->words = pages * 2048;
+    s->step = (init & V2_SLI) ? 2 : 1;
+    s->phase = s->step == 2 && (c->pci & V2_PCI_SLAVE);
+    /* Host memory is linear. Honor the chip's programmed tile pitch
+       and buffer separation, without simulating its internal bank order. */
+    return s->height && s->width <= s->stride && s->stride <= 1024 &&
+           s->stride * ((s->height + s->step - 1) / s->step) <= s->words &&
+           s->words * 2 <= V2_WORDS;
+}
+
+static inline unsigned v2_index(const V2Surface *s, unsigned buffer, unsigned x, unsigned y)
+{
+    return buffer * s->words + (y / s->step) * s->stride + x;
+}
+
+static inline uint16_t v2_rgb(uint32_t rgb)
+{
+    return (uint16_t)(((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 31));
+}
+
+typedef struct { int x, y; } V2Point;
+
+static inline int64_t v2_side(V2Point a, V2Point b, V2Point p)
+{
+    return (int64_t)(b.x - a.x) * (p.y - a.y) - (int64_t)(b.y - a.y) * (p.x - a.x);
+}
+
+static inline bool v2_inside(V2Point a, V2Point b, V2Point p)
+{
+    /* Half-open top/left convention. Two triangles sharing an edge
+       must neither leave a crack nor paint those pixels twice. */
+    int64_t d = v2_side(a, b, p);
+    return d > 0 || (!d && (b.y < a.y || (b.y == a.y && b.x > a.x)));
+}
+
+static inline int64_t v2_plane(const V2Card *c, unsigned offset, int x16, int y16, unsigned frac)
+{
+    const uint32_t *r = &c->reg[offset/4];
+    int64_t u = (int64_t)(int32_t)r[0] * 16 + (int64_t)(int32_t)r[8] * x16 +
+                (int64_t)(int32_t)r[16] * y16;
+    return u >> (4 + frac);
+}
+
+static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
+{
+    V2Surface s;
+    if (!v2_surface(c, &s)) return false;
+    uint32_t fbz = c->reg[V2_FBZ/4], path = c->reg[V2_COLOR_PATH/4];
+    if ((fbz & ~(V2_RGB | V2_BACK | 1u)) || !(fbz & V2_RGB)) return false;
+    unsigned buf = c->front ^ !!(fbz & V2_BACK);
+    uint32_t lr = c->reg[V2_CLIP_X/4], tb = c->reg[V2_CLIP_Y/4];
+    unsigned l = 0, t = 0, r = s.width, b = s.height;
+    if (!triangle || (fbz & 1)) {
+        l = (lr >> 16) & 4095;
+        t = (tb >> 16) & 4095;
+        if ((lr & 4095) < r) r = lr & 4095;
+        if ((tb & 4095) < b) b = tb & 4095;
+    }
+    uint16_t solid = v2_rgb(c->reg[V2_COLOR1/4]);
+    V2Point v[3];
+    unsigned unit = 0;
+    if (triangle) {
+        if (path == V2_TEX_COLOR) {
+            unit = c->mode[0] == V2_565;
+            if (c->mode[unit] != (V2_565 | V2_REPLACE)) return false;
+        } else if (path != 0 && path != 2) return false;
+        int xmin = 32767, xmax = -32768, ymin = 32767, ymax = -32768;
+        for (int i = 0; i < 3; ++i) {
+            int x = (int16_t)c->reg[V2_AX/4 + i*2];
+            int y = (int16_t)c->reg[V2_AX/4 + i*2 + 1];
+            v[i] = (V2Point){x, y};
+            if (x < xmin) xmin = x;
+            if (x > xmax) xmax = x;
+            if (y < ymin) ymin = y;
+            if (y > ymax) ymax = y;
+        }
+        int64_t area = v2_side(v[0], v[1], v[2]);
+        if (!area || xmax <= 0 || ymax <= 0) return true;
+        if ((cmd >> 31) != (area < 0)) return false;
+        if (area < 0) { V2Point swap = v[1]; v[1] = v[2]; v[2] = swap; }
+        if (xmin > (int)l * 16) l = (unsigned)xmin / 16;
+        if (ymin > (int)t * 16) t = (unsigned)ymin / 16;
+        if (xmax < (int)r * 16) r = ((unsigned)xmax + 15) / 16;
+        if (ymax < (int)b * 16) b = ((unsigned)ymax + 15) / 16;
+        c->triangles++;
+    }
+    if (l >= r || t >= b) return true;
+    if (t % s.step != s.phase) ++t;
+    for (unsigned y = t; y < b; y += s.step) {
+        uint16_t *row = c->frame + v2_index(&s, buf, 0, y);
+        if (!triangle) {
+            for (unsigned x = l; x < r; ++x) row[x] = solid;
+            c->fragments += r - l;
+            continue;
+        }
+        for (unsigned x = l; x < r; ++x) {
+            V2Point p = {(int)x * 16 + 8, (int)y * 16 + 8};
+            if (!v2_inside(v[0], v[1], p) || !v2_inside(v[1], v[2], p) ||
+                !v2_inside(v[2], v[0], p)) continue;
+            int dx = p.x - v[0].x, dy = p.y - v[0].y;
+            if (path == V2_TEX_COLOR) {
+                unsigned u = (unsigned)v2_plane(c, V2_S, dx, dy, 18) & 255;
+                unsigned w = (unsigned)v2_plane(c, V2_T, dx, dy, 18) & 255;
+                row[x] = c->texture[unit][(c->texbase[unit] + w * 256 + u) & (V2_WORDS-1)];
+            } else if (!path) {
+                unsigned rgb = 0;
+                for (unsigned k = 0; k < 3; ++k) {
+                    int64_t value = v2_plane(c, V2_RED + k * 4, dx, dy, 12);
+                    rgb = (rgb << 8) | (value < 0 ? 0 : value > 255 ? 255 : (unsigned)value);
+                }
+                row[x] = v2_rgb(rgb);
+            } else {
+                row[x] = solid;
+            }
+            c->fragments++;
+        }
+    }
+    return true;
+}
+
+static bool v2_linear(V2Card *c, unsigned off, bool write, uint32_t *value)
+{
+    V2Surface s;
+    uint32_t fmt = c->reg[V2_LFB_MODE/4];
+    if (!v2_surface(c, &s) || (fmt & ~0x50u)) return false;
+    unsigned x = (off >> 1) & 1023, y = (off - V2_LFB) >> 11;
+    if (x + 1 >= s.width || y >= s.height) return false;
+    if (y % s.step != s.phase) return write;
+    unsigned buf = c->front ^ !!(fmt & (write ? 16 : 64));
+    uint16_t *p = c->frame + v2_index(&s, buf, x, y);
+    if (write) {
+        p[0] = (uint16_t)*value;
+        p[1] = (uint16_t)(*value >> 16);
+        c->stores += 2;
+    } else *value = p[0] | ((uint32_t)p[1] << 16);
+    return true;
+}
+
+static bool v2_put(V2Card *c, unsigned off, uint32_t val)
+{
+    if (off & 3 || off >= 0x1000000) return false;
+    if (off >= V2_TEX) {
+        unsigned unit = (off - V2_TEX) / V2_TMU_APERTURE;
+        /* Only square 256x256, level 0, RGB565, two texels per store. */
+        if (unit >= 2 || (off & 0x1e0000) || ((c->mode[unit] >> 8) & 15) != 10) return false;
+        unsigned where = (c->texbase[unit] + ((off >> 1) & 65535)) & (V2_WORDS - 1);
+        c->texture[unit][where] = (uint16_t)val;
+        c->texture[unit][where + 1] = (uint16_t)(val >> 16);
+        c->downloads += 2;
+        return true;
+    }
+    if (off >= V2_LFB) return v2_linear(c, off, true, &val);
+    if (off & 0x300000) return false;
+    unsigned chip = (off >> 10) & 15, reg = off & 1023;
+    if (reg == V2_TEX_MODE || reg == V2_TEX_BASE) {
+        if (chip && !(chip & 6)) return false;
+        for (unsigned i = 0; i < 2; ++i) {
+            if (chip && !(chip & (2u << i))) continue;
+            if (reg == V2_TEX_MODE) c->mode[i] = val;
+            else c->texbase[i] = (val & 0x7ffff) * 4;
+        }
+        return true;
+    }
+    if (chip && !(chip & 1)) return false;
+    switch (reg) {
+    case V2_NOP: return true;
+    case V2_FILL: return v2_draw(c, false, val);
+    case V2_TRI: return v2_draw(c, true, val);
+    case V2_SWAP:
+        if (c->pending || val > 1) return false;
+        if (val) c->pending = 1;
+        else c->front ^= 1;
+        return true;
+    case V2_INIT1: case V2_INIT2: case V2_INIT6: case V2_DIM:
+        if (!(c->pci & V2_PCI_INIT)) return false;
+        break;
+    case V2_CLIP_X: case V2_CLIP_Y: case V2_FBZ: case V2_COLOR_PATH:
+    case V2_LFB_MODE: case V2_COLOR1: break;
+    default: {
+        /* Position, three color planes and one shared pair of affine
+           S/T planes, including their X and Y increments. */
+        unsigned group = (reg - 0x20u) % 0x20;
+        if (reg < V2_AX || reg >= V2_TRI ||
+            (reg >= 0x20 && group > 8 && group != 0x14 && group != 0x18)) return false;
+        break;
+    }
+    }
+    c->reg[reg/4] = val;
+    return true;
+}
+
+static bool v2_get(V2Card *c, unsigned off, uint32_t *value)
+{
+    if (off & 3 || off >= V2_TEX) return false;
+    if (off >= V2_LFB) return v2_linear(c, off, false, value);
+    if (off >= 1024 || (c->reg[V2_INIT1/4] & V2_SLI &&
+        !!(c->pci & V2_PCI_SELECT) != !!(c->pci & V2_PCI_SLAVE))) return false;
+    *value = off ? c->reg[off/4] : (0x0ffff03fu | (c->front << 10) | (c->pending << 28));
+    return true;
+}
+
+static bool v2_linked(const V2Card *a, const V2Card *b)
+{
+    return a->enabled && b->enabled && a->base && b->base && a->base != b->base &&
+           !(a->pci & V2_PCI_SLAVE) && (b->pci & V2_PCI_SLAVE) &&
+           (b->pci & V2_PCI_SNOOP) && (b->pci & 0xff000000u) == a->base &&
+           (a->reg[V2_INIT1/4] & b->reg[V2_INIT1/4] & V2_SLI) &&
+           (a->reg[V2_INIT2/4] & V2_SYNC) == V2_SYNC &&
+           (b->reg[V2_INIT2/4] & V2_SYNC) == V2_SYNC &&
+           (a->reg[V2_INIT6/4] & V2_MASTER) && !(b->reg[V2_INIT6/4] & V2_MASTER) &&
+           a->reg[V2_DIM/4] == b->reg[V2_DIM/4] &&
+           a->reg[V2_INIT1/4] == b->reg[V2_INIT1/4] &&
+           a->reg[V2_INIT2/4] == b->reg[V2_INIT2/4] &&
+           a->front == b->front && a->pending == b->pending;
+}
+
+/* Writes to the primary BAR are visible to an enabled snooping board.
+   One board owns each read. Never combine two different PCI responses. */
+static unsigned v2_target(const V2Card *cards, uint32_t address, bool write)
+{
+    unsigned mask = 0;
+    uint32_t page = address & 0xff000000u;
+    if (!page) return 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        const V2Card *c = cards + i;
+        if (!c->enabled || !c->base) continue;
+        if (c->base == page || ((c->pci & V2_PCI_SNOOP) && (c->pci & 0xff000000u) == page)) {
+            if (!write && (c->reg[V2_INIT1/4] & V2_SLI) &&
+                !!(c->pci & V2_PCI_SELECT) != !!(c->pci & V2_PCI_SLAVE)) continue;
+            mask |= 1u << i;
+        }
+    }
+    return mask;
+}
+
+static bool v2_vblank(V2Card *a, V2Card *b)
+{
+    if (b && !v2_linked(a, b)) return false;
+    if (a->pending) {
+        a->pending = 0;
+        a->front ^= 1;
+        if (b) {
+            b->pending = 0;
+            b->front ^= 1;
+        }
+    }
+    return true;
+}
+
+static bool v2_scanout(const V2Card *a, const V2Card *b, uint16_t *dest, unsigned capacity)
+{
+    V2Surface view;
+    if (!v2_surface(a, &view) || view.width * view.height > capacity ||
+        view.step != 1u + (b != NULL) || (b && !v2_linked(a, b))) return false;
+    for (unsigned y = 0; y < view.height; ++y) {
+        const V2Card *src = b && (y & 1) ? b : a;
+        memcpy(dest + y * view.width, src->frame + v2_index(&view, src->front, 0, y),
+               view.width * sizeof(*dest));
+    }
+    return true;
+}
+#endif

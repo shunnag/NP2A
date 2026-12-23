@@ -1,0 +1,41 @@
+; RS lab only. No vendor driver or firmware.
+; Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+[Version]
+Signature="$Windows NT$"
+Class=MEDIA
+ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=12/23/2026,0.1.0.0
+
+[Manufacturer]
+%Provider%=Devices
+
+[Devices]
+%Board%=Lab,PCI\VEN_121A&DEV_0002
+
+[Lab.NT]
+CopyFiles=@RSV2.SYS
+
+[Lab.NT.Services]
+AddService=RSV2,2,Service
+
+[Service]
+DisplayName=%Board%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\RSV2.SYS
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[SourceDisksNames]
+1=%Media%,,,
+
+[SourceDisksFiles]
+RSV2.SYS=1
+
+[Strings]
+Board="NP2A-RS Voodoo2 laboratory (WDM test only)"
+Media="RSV2 test disk"
+Provider="NP2A-RS"

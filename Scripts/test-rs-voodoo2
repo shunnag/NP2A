@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Probe two Voodoo2 PCI functions on a temporary RS PC-9821.
+Optional --hdi: run a read-only SetupAPI query in a disposable Windows 2000
+copy. --prepare-pci first tries to install the Windows PCI bus service in
+that copy. --draw installs the test-only RSV2.SYS on the copy and checks
+the resulting 800x600 desktop. No 3dfx software is installed or required.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from pathlib import Path
+import os
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+LAB = ROOT / "Tests/RS/Voodoo2"
+PCI = runpy.run_path(str(ROOT / "Scripts/prepare-rs-win2000-pci"))
+machine = PCI["machine"]
+replace = PCI["replace"]
+
+
+def attach_boards(project, edit):
+    core = project / "Sources/NP2Core"
+    edit("patched/io/iocore.c", lambda s: "extern void v2_bind(void);\n" +
+         replace(s, "pcidev_bind,", "pcidev_bind,\n#if defined(NP2A_RS)\n\tv2_bind,\n#endif"))
+    rd = "UINT32 MEMCALL memp_read32(UINT32 address) {"
+    wr = "void MEMCALL memp_write32(UINT32 address, UINT32 value) {"
+    def attach_mmio(s):
+        # A MOV can reach either the generic path or the MMIO fallback
+        # of the fast path. They are separate functions in NP2kai.
+        for suffix in ("", "_slow"):
+            read = rd.replace("read32", "read32" + suffix)
+            write = wr.replace("write32", "write32" + suffix)
+            s = replace(replace(s, read, read + """
+#if defined(NP2A_RS)
+    extern int v2_read32(UINT32, UINT32 *);
+    UINT32 v2_data;
+    if (v2_read32(address & CPU_ADRSMASK, &v2_data)) return v2_data;
+#endif"""), write, write + """
+#if defined(NP2A_RS)
+    extern int v2_write32(UINT32, UINT32);
+    if (v2_write32(address & CPU_ADRSMASK, value)) return;
+#endif""")
+        return s
+
+    edit("patched/i386c/cpumem.c", attach_mmio)
+    edit("rs/ports.c", lambda s: s + "\n" + (LAB / "bus.inc").read_text())
+    leaf = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
+    edit("rs/extended.c", lambda s: replace(s, leaf, leaf + """
+    if (leaf == 0x52535632u && CPU_EBX == 0x3257464du &&
+        CPU_STAT_PM && CPU_STAT_CPL == 0 && !CPU_STAT_VM86) {
+        extern int v2_kernel_report(unsigned, unsigned);
+        if (v2_kernel_report(sub, CPU_EDX)) {
+            CPU_EAX = 0x52535633u;
+            CPU_EBX = 0x52535632u;
+            CPU_WORKCLOCK(12);
+            return;
+        }
+    }"""))
+    for name in ("v2.inc", "check.c", "scene.h", "raster.h"):
+        shutil.copy2(LAB / name, project / "Bench")
+        if name.endswith(".h"):
+            shutil.copy2(LAB / name, core / "rs")
+
+
+def build_host(project, asan=False):
+    return PCI["build_host"](project, asan, boards=attach_boards)
+
+
+def build_driver(tmp, llvm, flags):
+    sdk = llvm / "i686-w64-mingw32"
+    command = tmp / "commands"
+    obj, driver = tmp / "driver.obj", tmp / "RSV2.SYS"
+    subprocess.run(["cc", "-O2", LAB / "commands.c", "-o", command], check=True)
+    with (tmp / "commands.inc").open("xb") as out:
+        subprocess.run([command], stdout=out, check=True)
+    subprocess.run([*flags, "-isystem", sdk / "include/ddk", "-D_X86_=1",
+                    "-DNTDDI_WINVISTA=NTDDI_VISTA", "-I", tmp, "-c", LAB / "rsv2.c",
+                    "-o", obj], check=True)
+    subprocess.run([llvm / "bin/lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
+                    "/osversion:5.00", "/timestamp:0", "/release", "/subsystem:native,5.00",
+                    "/entry:DriverEntry@8", "/driver", "/safeseh:no", "/out:" + str(driver), obj,
+                    sdk / "lib/libntoskrnl.a", sdk / "lib/libhal.a"], check=True)
+    flags += ["-DV2_DRAW", "-I", LAB]
+    return {driver.name: driver.read_bytes(),
+            "RSV2.INF": (LAB / "RSV2.INF").read_text().replace("\n", "\r\n").encode("ascii")}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--asan", action="store_true")
+    p.add_argument("--software-only", action="store_true", help="test only the portable raster and scanout model")
+    p.add_argument("--benchmark", action="store_true", help="compare single, serial and parallel host rendering")
+    p.add_argument("--png", type=Path, help="new file for the exact 1024x768 RGB565 output")
+    p.add_argument("--hdi", type=Path, help="shut-down Xe10 desktop with automatic logon, tested only on a copy")
+    p.add_argument("--llvm-mingw", type=Path, help="LLVM-MinGW root for the optional Windows diagnostic")
+    p.add_argument("--cards", type=int, choices=(0, 1, 2), default=2, help="Windows test only")
+    p.add_argument("--prepare-pci", action="store_true", help="stage NEC98 SP4 PCI service on the copy first")
+    p.add_argument("--draw", action="store_true", help="run RSV2.SYS on the disposable Windows copy")
+    p.add_argument("--wdm-png", type=Path, help="save the verified guest test image to a new file")
+    args = p.parse_args()
+    if args.software_only and args.hdi:
+        p.error("--hdi requires the RS core")
+    if args.benchmark and (not args.software_only or args.asan):
+        p.error("--benchmark requires --software-only without --asan")
+    if args.prepare_pci and not args.hdi:
+        p.error("--prepare-pci requires --hdi")
+    if args.draw and (not args.hdi or args.cards != 2):
+        p.error("--draw requires --hdi and --cards 2")
+    if args.wdm_png and (not args.draw or os.path.lexists(args.wdm_png)):
+        p.error("--wdm-png requires --draw and a new file")
+    if args.png and os.path.lexists(args.png):
+        p.error("--png does not overwrite existing files")
+    output = [args.png.absolute()] if args.png else []
+    if args.hdi and (not args.llvm_mingw or not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi"):
+        p.error("Supply an installed HDI and --llvm-mingw")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="rs-v2-") as directory:
+        tmp = Path(directory).resolve()
+        if args.software_only:
+            binary = tmp / "model"
+            subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-DV2_STANDALONE",
+                            *(["-fsanitize=address,undefined"] if args.asan else []),
+                            *(["-DV2_BENCH"] if args.benchmark else []),
+                            LAB / "check.c", "-lm", "-lz", "-o", binary], check=True)
+            subprocess.run([binary, *output], cwd=tmp, check=True)
+            return
+        binary = build_host(tmp / "host", args.asan)
+        subprocess.run([binary, machine(tmp / "test"), "2", *output], cwd=tmp, check=True)
+        if args.hdi:
+            PCI["windows"](binary, tmp, args.llvm_mingw.resolve(), args.hdi.resolve(),
+                           count=args.cards, prepare=args.prepare_pci, extra=build_driver if args.draw else None)
+            if args.wdm_png:
+                with (tmp / "wdm.png").open("rb") as src, args.wdm_png.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+
+
+if __name__ == "__main__":
+    main()

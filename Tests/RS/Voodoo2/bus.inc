@@ -1,0 +1,285 @@
+/* Appended only to the test copy of rs/ports.c. No production devices.
+ * 3Dfx Voodoo2 spec 1.16 §§6.6, 6.11, 6.16 and the Windows 2000 INF.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include <bios/bios.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "scene.h"
+#define V2_API __attribute__((visibility("default")))
+#define V2_REQUIRE(expr) do { if (!(expr)) { \
+    fprintf(stderr, "Voodoo2 line %d: %s\n", __LINE__, #expr); (exit)(1); \
+} } while (0)
+
+enum { SLOT_A = 12, SLOT_B = 13, DEVICE = 0x0002121a };
+#define V2_BASE(i) (0xd0000000u + (i) * 0x01000000u)
+static unsigned v2_cards, v2_changes[2];
+static V2Card *v2_chip;
+static int v2_armed;
+static PCIDEVICE v2_slot(unsigned index)
+{
+    return &pcidev.devices[SLOT_A + index];
+}
+
+static uint32_t v2_address(unsigned index)
+{
+    return v2_slot(index)->header.baseaddrregs[0] & 0xff000000u;
+}
+
+static uint32_t v2_control(unsigned index)
+{
+    uint32_t init;
+    memcpy(&init, v2_slot(index)->cfgreg8 + 0x40, sizeof init);
+    return init;
+}
+
+static void v2_changed(UINT32 dev, UINT8 func, UINT8 offset, UINT8 n, UINT32 value)
+{
+    (void)func; (void)offset; (void)n; (void)value;
+    V2_REQUIRE(dev == SLOT_A || dev == SLOT_B);
+    v2_changes[dev - SLOT_A]++;
+    if (v2_chip) {
+        unsigned i = dev - SLOT_A;
+        v2_chip[i].enabled = !!(v2_slot(i)->header.command & 2);
+        v2_chip[i].base = v2_address(i);
+        v2_chip[i].pci = v2_control(i);
+    }
+}
+
+int v2_write32(UINT32 address, UINT32 value)
+{
+    if (!v2_chip) return 0;
+    unsigned targets = v2_target(v2_chip, address, true);
+    for (unsigned i = 0; i < 2; ++i)
+        if (targets & (1u << i)) V2_REQUIRE(v2_put(v2_chip + i, address & 0xffffffu, value));
+    return targets != 0;
+}
+
+int v2_read32(UINT32 address, UINT32 *value)
+{
+    if (!v2_chip) return 0;
+    unsigned target = v2_target(v2_chip, address, false);
+    if (!target) return 0;
+    V2_REQUIRE(target == 1 || target == 2);
+    V2_REQUIRE(v2_get(v2_chip + target - 1, address & 0xffffffu, value));
+    return 1;
+}
+
+V2_API void v2_select(unsigned cards)
+{
+    V2_REQUIRE(cards <= 2);
+    v2_cards = cards;
+}
+
+void v2_bind(void)
+{
+    if (!pcidev.enable || !v2_cards) return;
+    for (unsigned i = 0; i < v2_cards; ++i) {
+        PCIDEVICE p = v2_slot(i);
+        if (p->enable && !p->regwfn && p->header.vendorID == 0x121a &&
+            p->header.deviceID == 2 && p->slot == i + 1) {
+            /* Restore a pre-installation checkpoint. The save format
+             * deliberately strips host callbacks. Never persist VRAM. */
+            V2_REQUIRE(!v2_chip);
+            p->regwfn = v2_changed;
+            continue;
+        }
+        V2_REQUIRE(!p->enable || p->regwfn == v2_changed);
+        memset(p, 0, sizeof *p);
+        p->enable = 1;
+        p->slot = i + 1;
+        p->regwfn = v2_changed;
+        p->header.vendorID = 0x121a;
+        p->header.deviceID = 2;
+        p->header.revisionID = 2;
+        p->header.classcode[2] = 4; /* 040000, PCI multimedia video */
+        p->header.interruptline = 0xff;
+        p->header.command = 2;
+        p->header.baseaddrregs[0] = V2_BASE(i) | 8;
+        memset(p->cfgreg8rom, 0xff, sizeof p->cfgreg8rom);
+        p->headerrom.command = 0xfffd;
+        p->headerrom.latencytimer = 0;
+        p->headerrom.baseaddrregs[0] = 0x00ffffff;
+        memset(p->cfgreg8rom + 0x40, 0, 4);
+        v2_changes[i] = 0;
+    }
+    pcidev_updateRoutingTable();
+}
+
+V2_API void v2_inventory(void)
+{
+    printf("PCI=%u Voodoo2=%u\n", !!pcidev.enable, v2_cards);
+    for (unsigned i = 0; i < v2_cards; ++i) {
+        PCIDEVICE p = v2_slot(i);
+        V2_REQUIRE(p->enable && p->header.vendorID == 0x121a && p->header.deviceID == 2);
+        printf("00:%02x.0 121a:0002 BAR0=%08x command=%04x writes=%u\n",
+               SLOT_A + i, p->header.baseaddrregs[0], p->header.command, v2_changes[i]);
+    }
+}
+
+/* No Windows MMIO until the disposable harness has identified a pair.
+ * The guest driver checks for this separate ring-0 lab leaf before
+ * joining either PCI stack. No register writes go through CPUID. */
+V2_API void v2_arm(void)
+{
+    V2_REQUIRE(v2_cards == 2 && !v2_chip && pcidev.enable);
+    v2_chip = calloc(2, sizeof *v2_chip);
+    V2_REQUIRE(v2_chip);
+    for (unsigned i = 0; i < 2; ++i) {
+        PCIDEVICE p = v2_slot(i);
+        V2_REQUIRE(p->enable && p->regwfn == v2_changed);
+        v2_chip[i].enabled = !!(p->header.command & 2);
+        v2_chip[i].base = v2_address(i);
+        v2_chip[i].pci = v2_control(i);
+    }
+    v2_armed = 1;
+}
+
+int v2_kernel_report(unsigned step, unsigned data)
+{
+    if (v2_armed) printf("RSV2.SYS %u %08x\n", step, data);
+    return v2_armed;
+}
+
+V2_API int v2_windows_sync(uint16_t *frame, unsigned pixels)
+{
+    if (!v2_armed || !v2_chip[0].pending || !v2_chip[1].pending) return 0;
+    V2_REQUIRE(v2_vblank(v2_chip, v2_chip + 1));
+    V2_REQUIRE(v2_scanout(v2_chip, v2_chip + 1, frame, pixels));
+    for (unsigned i = 0; i < 2; ++i) {
+        V2Card *c = v2_chip + i;
+        printf("WDM board %u: %llu triangles, %llu fragments, %llu texels\n",
+               i, (unsigned long long)c->triangles, (unsigned long long)c->fragments,
+               (unsigned long long)c->downloads);
+        V2_REQUIRE(c->triangles && c->fragments && c->downloads);
+    }
+    return 1;
+}
+
+V2_API void v2_disarm(void)
+{
+    v2_armed = 0;
+    free(v2_chip);
+    v2_chip = NULL;
+}
+
+/* Exercise real RS protected-mode IN/OUT and MOV. All fixture bytes live
+ * in ordinary low RAM. No guest ROM, driver, or external OS is required. */
+static void v2_cpu(void)
+{
+    static const uint8_t op[] = {0xef, 0xed, 0x89, 0x07, 0x8b, 0x07};
+    dmac.working = CPU_TRAP = CPU_STAT_BP = CPU_STAT_BP_EVENT = 0;
+    CPU_CR4 = CPU_STAT_VM86 = CPU_STAT_USER_MODE = CPU_STAT_CPL = CPU_STAT_WP = CPU_STAT_PAGING = 0;
+    CPU_STAT_PM = CPU_STAT_SS32 = 1;
+    CPU_ADRSMASK = CPU_EIPMASK = UINT32_MAX;
+    CPU_STATSAVE.cpu_inst_default.as_32 = CPU_STATSAVE.cpu_inst_default.op_32 = 1;
+    CPU_STATSAVE.cpu_inst_default.seg_base = RS_DS;
+    for (unsigned i = RS_ES; i <= RS_GS; ++i) {
+        descriptor_t *d = &CPU_STAT_SREG(i);
+        memset(d, 0, sizeof *d);
+        d->s = d->valid = d->d = d->p = d->u.seg.wr = 1;
+        d->u.seg.c = i == RS_CS;
+        d->u.seg.limit = UINT32_MAX;
+        d->flag = CPU_DESC_FLAG_WHOLEADR | CPU_DESC_FLAG_READABLE | CPU_DESC_FLAG_WRITABLE;
+    }
+    CPU_EFLAG = 2;
+    tlb_flush_all();
+    memcpy(mem + 0x61000, op, sizeof op);
+}
+
+static uint32_t v2_step(unsigned op, uint32_t dest, uint32_t data)
+{
+    CPU_EIP = CPU_PREV_EIP = 0x61000 + op;
+    CPU_BASECLOCK = CPU_REMCLOCK = 4096;
+    CPU_EDX = CPU_EDI = dest;
+    CPU_EAX = data;
+    exec_1step();
+    V2_REQUIRE(CPU_EIP == 0x61000 + op + (op < 2 ? 1 : 2));
+    return CPU_EAX;
+}
+
+static uint32_t v2_cfg(unsigned index, unsigned offset, int write, uint32_t data)
+{
+    v2_step(0, 0xcf8, 0x80000000u | ((SLOT_A + index) << 11) | offset);
+    return v2_step(write ? 0 : 1, 0xcfc, data);
+}
+
+static uint32_t v2_set(unsigned i, unsigned offset, uint32_t value)
+{
+    v2_cfg(i, offset, 1, value);
+    return v2_cfg(i, offset, 0, 0);
+}
+
+V2_API void v2_probe(void)
+{
+    v2_cpu();
+    V2_REQUIRE(v2_cards == 2 && pcidev.enable);
+    for (unsigned i = 0; i < 3; ++i) {
+        CPU_EAX = 0xb102;
+        CPU_ESI = i;
+        CPU_EDX = 0x121a;
+        CPU_ECX = 2;
+        bios0x1a_pci_part(1);
+        V2_REQUIRE(CPU_ESI == i);
+        if (i == 2) {
+            V2_REQUIRE(CPU_AH == 0x86 && (CPU_FLAGL & C_FLAG));
+            V2_REQUIRE(v2_cfg(i, 0, 0, 0) == UINT32_MAX);
+            break;
+        }
+        V2_REQUIRE(!CPU_AH && !(CPU_FLAGL & C_FLAG) && CPU_BX == (SLOT_A + i) * 8);
+        V2_REQUIRE(v2_cfg(i, 0, 0, 0) == DEVICE);
+        V2_REQUIRE(v2_cfg(i, 0x3c, 0, 0) == 0xff);
+        V2_REQUIRE(v2_set(i, 0, 0) == DEVICE);
+        V2_REQUIRE(v2_set(i, 4, 0) == 0);
+        V2_REQUIRE(v2_set(i, 16, UINT32_MAX) == 0xff000008);
+        V2_REQUIRE(v2_set(i, 16, V2_BASE(i)) == (V2_BASE(i) | 8));
+        V2_REQUIRE(v2_set(i, 4, 2) == 2);
+        V2_REQUIRE(v2_address(1-i) == V2_BASE(1-i));
+        V2_REQUIRE(!v2_control(i));
+        V2_REQUIRE(v2_changes[i] == 5);
+    }
+    puts("RS PCI BIOS and CPU I/O: 00:0c.0, 00:0d.0, terminator, independent 16 MiB BARs OK");
+}
+
+/* No command shortcuts. Every write, including the texture and LFB test
+ * patterns, is a guest MOV that reaches the real CPU memory dispatcher. */
+V2_API void v2_rs_render(unsigned width, unsigned height, const V2Stream *scene, uint16_t *dst)
+{
+    V2Stream *mode = calloc(1, sizeof *mode);
+    v2_chip = calloc(2, sizeof *v2_chip);
+    V2_REQUIRE(mode && v2_chip);
+    v2_mode(mode, width, height, true);
+    for (unsigned i = 0; i < 2; ++i) {
+        unsigned init = V2_PCI_INIT | (i ? V2_PCI_SLAVE : 0);
+        V2_REQUIRE(v2_set(i, 0x40, init) == init);
+        for (unsigned j = 0; j < mode->n; ++j) {
+            const V2Write *w = mode->words + j;
+            v2_step(2, V2_BASE(i) + w->offset, w->value);
+        }
+        v2_step(2, V2_BASE(i) + V2_INIT6, i ? 0 : V2_MASTER);
+    }
+    V2_REQUIRE(v2_step(4, V2_BASE(0) + V2_DIM, 0) == (width-1 + (height << 16)));
+    unsigned slave = V2_PCI_INIT | V2_PCI_SLAVE | V2_BASE(0) | V2_PCI_SNOOP;
+    V2_REQUIRE(v2_set(1, 0x40, slave) == slave);
+    V2_REQUIRE(v2_linked(v2_chip, v2_chip+1));
+    for (unsigned i = 0; i < scene->n; ++i) {
+        const V2Write *w = scene->words + i;
+        v2_step(2, V2_BASE(0) + w->offset, w->value);
+    }
+    V2_REQUIRE(v2_step(4, V2_BASE(0), 0) & (1u << 28));
+    V2_REQUIRE(v2_vblank(v2_chip, v2_chip+1));
+    V2_REQUIRE((v2_step(4, V2_BASE(0), 0) & 0x70000c00u) == 0x400);
+    V2_REQUIRE(v2_scanout(v2_chip, v2_chip+1, dst, width * height));
+    for (unsigned y = 0; y < height; ++y) {
+        unsigned which = (y & 1) ? V2_PCI_SELECT : 0;
+        v2_set(0, 0x40, V2_PCI_INIT | which);
+        v2_set(1, 0x40, slave | which);
+        unsigned x = (y * 17 % width) & ~1u;
+        uint32_t pair = v2_step(4, V2_BASE(0) + V2_LFB + y*2048 + x*2, 0);
+        V2_REQUIRE((uint16_t)pair == dst[y*width+x] && (pair >> 16) == dst[y*width+x+1]);
+    }
+    v2_set(1, 0x40, 0);
+    v2_set(0, 0x40, 0);
+    free(mode);
+    free(v2_chip);
+    v2_chip = NULL;
+}
