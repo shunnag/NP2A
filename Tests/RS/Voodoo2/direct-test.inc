@@ -47,10 +47,40 @@ static void constant_probes(V2Card *cards)
     }
 }
 
+// Cover the 65536 fractional positions, including the 65536 weight
+// at a texel centre. Exercise both normal and wrapped neighbours.
+static void filter1555_test(V2Card *c)
+{
+    uint32_t seed = 0x9821;
+    c->mode[0] = V2_1555 | V2_REPLACE | V2_LINEAR;
+    c->texbase[0] = 0;
+    for (unsigned y = 0; y < 256; ++y) for (unsigned x = 0; x < 256; ++x) {
+        unsigned l = x & 1 ? 255 : 0, t = y & 1 ? 255 : 0;
+        c->reg[V2_S/4] = (256*l + 128 + x) << 10;
+        c->reg[V2_T/4] = (256*t + 128 + y) << 10;
+        uint32_t sum[4] = {0};
+        for (unsigned i = 0; i < 4; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            unsigned offset = ((l + (i & 1)) & 255) + 256*((t + i/2) & 255);
+            uint16_t p = c->texture[0][offset] = seed >> 16;
+            unsigned weight = (i & 1 ? x : 256-x) * (i & 2 ? y : 256-y);
+            for (unsigned j = 0; j < 3; ++j) {
+                unsigned u = (p >> (5*j)) & 31;
+                sum[j] += (8*u + u/4) * weight;
+            }
+            if (p >> 15) sum[3] += 255*weight;
+        }
+        uint32_t expected = 0;
+        for (unsigned j = 0; j < 4; ++j) expected |= (sum[j] >> 16) << (8*j);
+        REQUIRE(v2_sample(c, 0, 0, 0, NULL) == expected);
+    }
+}
+
 static void direct_test(void)
 {
     V2Card *card = calloc(2, sizeof *card);
     REQUIRE(card);
+    filter1555_test(card);
     constant_probes(card);
     uint32_t x = 42;
     REQUIRE(!v2_fixed(0x7fc12345, 12, &x) && !v2_fixed(0xff800000, 12, &x) && x == 42);

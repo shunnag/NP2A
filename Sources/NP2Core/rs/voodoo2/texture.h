@@ -107,6 +107,31 @@ static inline uint32_t v2_filter(const uint16_t p[4], unsigned x, unsigned y)
     return ((r >> 16) << 16) | ((g >> 16) << 8) | (b >> 16);
 }
 
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+// B, G, R and A each use four lanes for the four adjacent texels.
+// Keep the full 17-bit weight (including 65536) until the final shift.
+static inline uint32x4_t v2_weight5(uint16x4_t c, uint32x4_t w)
+{
+    uint16x4_t u = vand_u16(c, vdup_n_u16(31));
+    return vmulq_u32(vmovl_u16(vorr_u16(vshl_n_u16(u, 3), vshr_n_u16(u, 2))), w);
+}
+
+static inline uint32_t v2_filter1555(const uint16_t p[4], unsigned x, unsigned y)
+{
+    const uint16x4_t dx = {(uint16_t)(256-x), x, (uint16_t)(256-x), x};
+    const uint16x4_t dy = {(uint16_t)(256-y), (uint16_t)(256-y), y, y};
+    uint32x4_t w = vmull_u16(dx, dy);
+    uint16x4_t q = vld1_u16(p);
+    uint32x4_t b = v2_weight5(q, w), g = v2_weight5(vshr_n_u16(q, 5), w);
+    uint32x4_t r = v2_weight5(vshr_n_u16(q, 10), w);
+    uint32x4_t a = vmulq_u32(w, vmovl_u16(vshr_n_u16(vcltz_s16(vreinterpret_s16_u16(q)), 8)));
+    uint32x4_t sum = vpaddq_u32(vpaddq_u32(b, g), vpaddq_u32(r, a));
+    uint16x4_t result = vshrn_n_u32(sum, 16);
+    return vget_lane_u32(vreinterpret_u32_u8(vmovn_u16(vcombine_u16(result, result))), 0);
+}
+#endif
+
 static inline uint32_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy,
                                  const V2ByteLevel *map)
 {
@@ -140,6 +165,9 @@ static inline uint32_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy,
                           v2_fetch565(c, unit, l, b), v2_fetch565(c, unit, r, b)};
     unsigned x = (unsigned)s & 255, y = (unsigned)t & 255;
     if ((mode & 0xf00) == V2_565) return 0xff000000u | v2_filter(p, x, y);
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    if ((mode & 0xf00) == V2_1555) return v2_filter1555(p, x, y);
+#endif
     // Alpha is filtered like RGB. Packing two eight-bit channels into
     // lanes 32 bits apart leaves enough room for all four weighted terms.
     uint64_t rb = 0, ag = 0;
