@@ -31,7 +31,7 @@ Windows 2000 Professional 日本語版で、[このエディションの上限](
 
 [![Windows 2000のDirect3D 7 HALで描く「Tiles」。SLI、Metal、16ビットの奥行き判定](Docs/images/rs3d-tiles.png)](Docs/RS/windows2000-xpdm.md)
 
-[Direct3D 7 HALのデモ「Tiles」を試す](Docs/RS/windows2000-xpdm.md) · NPDISP用の自作ドライバを入れた別の仮想HDDで、1枚とSLIの両方を試せます。
+[Direct3D 7用の自作ドライバを導入する](Docs/RS/windows2000-xpdm.md#セットアップ用フロッピーでの導入) · 別の複製にNPDISPとVoodoo2を用意し、「Tiles」でFを押すと全画面、Mで陰影を切り替えられます。[PCIに接続した2枚](Docs/images/rs3d-pci.png) · [DirectXの診断結果](Docs/images/rs3d-dxdiag.png)
 
 [![SLIで連続描画した2本の輪の最初のコマ](Docs/images/rs-voodoo2-orbit.png)](Docs/RS/voodoo2.md#パケット3で立体を動かす)
 
