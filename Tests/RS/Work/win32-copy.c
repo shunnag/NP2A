@@ -14,6 +14,14 @@ static void holes(void *dc)
         !ExcludeClipRect(dc, 114, 53, 209, 86)) fail(0xc03);
 }
 
+static void islands(void *dc)
+{
+    // Also leave four small islands with a large empty centre. Preserve
+    // the one-pixel gap in the left islands to expose ordering bugs.
+    if (ExcludeClipRect(dc, 76, 0, 173, height) != 3 ||
+        ExcludeClipRect(dc, 0, 48, width, 95) != 3) fail(0xc0d);
+}
+
 static void transfer(void *dc, void *src, unsigned kind)
 {
     // Each visible band may overwrite part of another band's source.
@@ -33,6 +41,7 @@ static void paint(void *dc, void *src, unsigned kind)
     int saved = SaveDC(dc);
     if (!saved || !BitBlt(dc, 0, 0, width, height, src, 0, 0, srccopy)) fail(0xc07);
     holes(dc);
+    if (kind & 1) islands(dc);
     transfer(dc, src, kind);
     if (!RestoreDC(dc, saved)) fail(0xc08);
 }
@@ -42,7 +51,10 @@ static void batch(void *dc, void *src)
     int saved = SaveDC(dc);
     if (!saved) fail(0xc09);
     holes(dc);
-    for (unsigned i = 0; i < calls; ++i) transfer(dc, src, i%stages);
+    for (unsigned i = 0; i < calls; ++i) {
+        if (i == calls/2) islands(dc);
+        transfer(dc, src, i%stages);
+    }
     if (!RestoreDC(dc, saved) || !GdiFlush()) fail(0xc0a);
 }
 
