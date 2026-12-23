@@ -173,6 +173,23 @@ static NTSTATUS begin_frame(Board *b, ULONG background, ULONG path)
     return STATUS_SUCCESS;
 }
 
+// Packet 3 has a four-bit vertex count. In independent mode the board
+// restarts setup at every third vertex, so a single transfer can carry
+// five triangles without changing vertex order, winding or attributes.
+static void triangle_list(Board *b, const void *vertices, ULONG n, ULONG format, ULONG words)
+{
+    const UCHAR *src = vertices;
+    while (n) {
+        ULONG batch = n > 5 ? 5 : n;
+        ULONG length = batch * words;
+        emit(b, format | (batch * 3u << 6) | 3u);
+        WRITE_REGISTER_BUFFER_ULONG(b->words + FIFO / 4 + b->cursor, (PULONG)src, length);
+        b->cursor += length;
+        src += length * sizeof(ULONG);
+        n -= batch;
+    }
+}
+
 static NTSTATUS submit(Board *b, const RS3DScene *s, unsigned bytes, BOOLEAN windowed)
 {
     if (bytes < RS3D_BYTES(0) || s->triangles > RS3D_MAX_TRIANGLES ||
@@ -183,12 +200,8 @@ static NTSTATUS submit(Board *b, const RS3DScene *s, unsigned bytes, BOOLEAN win
     }
     NTSTATUS status = begin_frame(b, s->background, VERTEX_RGB);
     if (!NT_SUCCESS(status)) return status;
-    for (ULONG j = 0; j < s->triangles; ++j) {
-        emit(b, (1u << 28) | (1u << 12) | (1u << 10) | (3u << 6) | 3);
-        _Static_assert(3 * sizeof(RS3DVertex) == 12 * sizeof(ULONG), "type 3 vertex layout");
-        WRITE_REGISTER_BUFFER_ULONG(b->words + FIFO / 4 + b->cursor, (PULONG)(s->v + j*3), 12);
-        b->cursor += 12;
-    }
+    _Static_assert(3 * sizeof(RS3DVertex) == 12 * sizeof(ULONG), "type 3 vertex layout");
+    triangle_list(b, s->v, s->triangles, (1u << 28) | (1u << 12) | (1u << 10), 12);
     return publish(b, !windowed);
 }
 
@@ -206,11 +219,7 @@ static inline NTSTATUS submit_tex(Board *b, const RS3DTexScene *s, unsigned byte
     }
     NTSTATUS status = begin_frame(b, s->background, TEXTURE_RGB);
     if (!NT_SUCCESS(status)) return status;
-    for (ULONG j = 0; j < s->triangles; ++j) {
-        emit(b, (1u << 15) | (1u << 14) | (1u << 12) | (3u << 6) | 3);
-        _Static_assert(3 * sizeof(RS3DTexVertex) == 18 * sizeof(ULONG), "type 3 vertex layout");
-        WRITE_REGISTER_BUFFER_ULONG(b->words + FIFO / 4 + b->cursor, (PULONG)(s->v + j*3), 18);
-        b->cursor += 18;
-    }
+    _Static_assert(3 * sizeof(RS3DTexVertex) == 18 * sizeof(ULONG), "type 3 vertex layout");
+    triangle_list(b, s->v, s->triangles, (1u << 15) | (1u << 14) | (1u << 12), 18);
     return publish(b, !windowed);
 }

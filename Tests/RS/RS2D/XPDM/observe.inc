@@ -48,9 +48,14 @@ V2_API unsigned xpdm_pixels(unsigned base, unsigned width, unsigned height, unsi
             V2_REQUIRE(c->mode[0] == (V2_REPLACE | V2_565 | V2_PERSPECTIVE | V2_LINEAR) && !c->texbase[0]);
             V2_REQUIRE(!memcmp(c->texture[0], rs_nd2.pixels + texture / 4, 131072));
         }
+        // The connection resets the command FIFO, but the hardware
+        // counts triangles across Direct3D sessions. Check both units.
+        static uint64_t previous[2];
+        V2_REQUIRE(c->triangles - previous[i] == tris);
+        previous[i] = c->triangles;
         V2_REQUIRE(c->enabled && !c->pending && !c->front && v2_changes[i]);
         V2_REQUIRE(v2_surface(c, &s) && s.step == rs_v2_count && s.phase == i && s.width == 640 &&
-                   s.height == 480 && c->fifo.packets[3] == draws * tris &&
+                   s.height == 480 && c->fifo.packets[3] == draws * ((tris + 4) / 5) &&
                    c->fifo.jumps == draws * (1u + 2u * (depth && getenv("XPDM_SLOW"))) + 2u * !!texture &&
                    s.words <= V2_WORDS / 3);
     }
