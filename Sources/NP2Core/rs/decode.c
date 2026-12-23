@@ -153,6 +153,15 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             x.kind = RS_INVLPG;
             x.cycles = 11;
             (void)rm(&s, &x, m);
+        } else if (second == 0x18 && !x.rep && !((defaults ^ x.mode) & RS_OP32)) {
+            // PREFETCHNTA/T0/T1/T2 are hints. Decode the complete memory
+            // addressing syntax, but never translate or load the operand.
+            // Leave reserved forms and the 386 profile with their handler.
+            m = take(&s, 1);
+            if (m >= 0xc0 || (m & 0x20)) goto assist;
+            (void)rm(&s, &x, m);
+            x.base = x.index = RS_NONE;
+            x.kind = RS_NOP;
         } else if (second == 0x1f && !x.rep) {
             // Long alignment NOP. Consume the SIB and displacement,
             // but never access the addressed operand. Keep 90h on the
@@ -219,6 +228,32 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         } else if (rs_packed(&x, second, defaults)) {
             operands(&s, &x, take(&s, 1), second != 0x7f);
             if (rs_shuffle(x.cc)) x.imm = take(&s, 1);
+        } else if (!x.rep && (second == 0x6e || second == 0x7e)) {
+            // MOVD is a four-byte transfer between two different register
+            // banks. F3 0F 7E (MOVQ) must not take the DWORD path.
+            x.kind = RS_XMM_DIRECT;
+            x.width = 4;
+            x.cc = second == 0x6e ? RSV_LOAD32 : RSV_STORE32;
+            x.extra = !!((x.mode ^ defaults) & RS_OP32);
+            operands(&s, &x, take(&s, 1), second == 0x6e);
+        } else if (second == 0x5b && (!x.rep ||
+                   (x.rep == 0xf3 && !((x.mode ^ defaults) & RS_OP32)))) {
+            // CVTDQ2PS, CVTPS2DQ and CVTTPS2DQ all use four lanes.
+            x.kind = RS_XMM_DIRECT;
+            x.width = 16;
+            x.cc = RSV_CONVERT32;
+            x.extra = !!((x.mode ^ defaults) & RS_OP32);
+            operands(&s, &x, take(&s, 1), true);
+        } else if (second == 0x2b && !x.rep) {
+            // MOVNTPS/PD uses an aligned memory destination. A normal
+            // synchronous RAM store also satisfies this ordering.
+            m = take(&s, 1);
+            if (m >= 0xc0) goto assist;
+            x.kind = RS_PACK;
+            x.width = 16;
+            x.cc = RSV_ALIGNED;
+            x.extra = !!((x.mode ^ defaults) & RS_OP32);
+            operands(&s, &x, m, false);
         } else if (!x.rep && (rs_half_move(second) || second == 0x50)) {
             m = take(&s, 1);
             x.extra = !!((x.mode ^ defaults) & RS_OP32);

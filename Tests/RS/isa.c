@@ -196,6 +196,45 @@ static void decoder(void)
     }
     assert(rs_decode(&x, nop, sizeof(nop), 3) == 15 && x.kind == RS_NOP);
     assert(!rs_memory(&x) && x.cycles == 2 && x.seg == RS_CS);
+    for (unsigned n = 0; n < 8; ++n) {
+        uint8_t pf[] = {0x0f,0x18,0x84 | (n << 3),0x31,0x23,0x01,0,0};
+        assert(rs_decode(&x, pf, sizeof pf, 3));
+        if (n < 4) {
+            assert(x.len == sizeof pf && x.kind == RS_NOP && x.cycles == 2 && !rs_memory(&x));
+            for (unsigned i = 1; i < sizeof pf; ++i) {
+                unsigned len = rs_decode(&x, pf, i, 3);
+                assert(!len || (len == 1 && x.kind == RS_SERVICE));
+            }
+            assert(rs_decode(&x, pf, sizeof pf, 3 | RS_386) == 1 && x.kind == RS_SERVICE);
+        } else assert(x.kind == RS_SERVICE);
+        pf[2] |= 0xc0;
+        assert(rs_decode(&x, pf, sizeof pf, 3) == 1 && x.kind == RS_SERVICE);
+    }
+    for (unsigned pref = 0; pref < 4; ++pref) {
+        uint8_t op[] = {pref == 1 ? 0x66 : pref == 2 ? 0xf3 : 0xf2,0x0f,0x6e,0x53,0x04};
+        unsigned skip = !pref, len = sizeof op - skip;
+        for (unsigned store = 0; store < 2; ++store) {
+            op[2] = store ? 0x7e : 0x6e;
+            assert(rs_decode(&x, op + skip, len, 3));
+            if (pref < 2) {
+                assert(x.kind == RS_XMM_DIRECT && x.width == 4 && x.extra == pref);
+                assert(x.len == len && rs_memory(&x) && rs_stores(&x) == store);
+                assert((store ? x.src : x.dst) == 2 && x.base == 3 && x.disp == 4);
+            } else assert(x.kind == RS_SERVICE);
+        }
+        op[2] = 0x5b;
+        assert(rs_decode(&x, op + skip, len, 3));
+        if (pref != 3)
+            assert(x.len == len && x.kind == RS_XMM_DIRECT && x.width == 16 && x.dst == 2 && rs_memory(&x));
+        else assert(x.kind == RS_SERVICE);
+        op[2] = 0x2b;
+        assert(rs_decode(&x, op + skip, len, 3));
+        if (pref < 2)
+            assert(x.kind == RS_PACK && x.width == 16 && x.len == len && rs_stores(&x));
+        else assert(x.kind == RS_SERVICE);
+        op[3] = 0xd3;
+        assert(rs_decode(&x, op + skip, len, 3) && x.kind == RS_SERVICE);
+    }
     const uint8_t locked[] = {0xf0,0x0f,0x1f,0x00};
     assert(rs_decode(&x, locked, sizeof(locked), 3) == 2 && x.kind == RS_SERVICE);
     const uint8_t rmw[] = {0xf0,0x83,0x40,0xf9,0xff};

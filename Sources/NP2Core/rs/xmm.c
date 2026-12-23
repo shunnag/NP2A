@@ -214,6 +214,35 @@ unsigned rs_xmm_series(const RSOp *o, unsigned count, RSFloatRun *run, unsigned 
 #endif
 }
 
+// Only commit after proving the complete memory operand. Rejected
+// reads/writes, including a cross-page DWORD, restart in the helper.
+static bool decoded_dword(const RSOp *op, uint8_t **stored)
+{
+    bool out = op->cc == RSV_STORE32;
+    unsigned bytes = op->extra ? 16 : 8;
+    uint8_t *p = NULL;
+    if (rs_memory(op)) {
+        p = rs_operand(op->seg, rs_offset(op), 4, out, false);
+        if (!p) return false;
+    }
+    if (bytes == 8) rs_mmx_tags();
+    uint8_t *v = rs_simd_register(out ? op->src : op->dst, bytes);
+    uint32_t value;
+    if (out) {
+        memcpy(&value, v, 4);
+        if (p) {
+            memcpy(p, &value, 4);
+            *stored = p;
+        } else rs_put(op->dst, 4, value);
+    } else {
+        if (p) memcpy(&value, p, 4);
+        else value = rs_get(op->src, 4);
+        memset(v + 4, 0, bytes - 4);
+        memcpy(v, &value, 4);
+    }
+    return true;
+}
+
 // Already decoded legacy XMM instructions inside a mixed block. Only
 // touch hot ordinary RAM. An unresolved address or unmasked arithmetic
 // exception must go back through the instruction's full restart path.
@@ -223,6 +252,24 @@ bool rs_xmm_decoded(const RSOp *op, uint8_t **stored)
         !CPU_STAT_PAGING || CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP ||
         !rs_simd_ready(16)) return false;
     unsigned cc = op->cc;
+    if (cc == RSV_LOAD32 || cc == RSV_STORE32) return decoded_dword(op, stored);
+    if (cc == RSV_CONVERT32) {
+        if ((SSE_MXCSR & RSF_MASKS) != RSF_MASKS) return false;
+        RSFloat x = {0}, y;
+        if (op->src == RS_MEM) {
+            unsigned off = rs_offset(op);
+            if ((CPU_STAT_SREGBASE(op->seg) + off) & 15) return false;
+            const void *p = rs_operand(op->seg, off, 16, false, false);
+            if (!p) return false;
+            memcpy(&y, p, 16);
+        } else memcpy(&y, &SSE_XMMREG(op->src), 16);
+        bool to_int = op->extra || op->rep;
+        RSConversion cvt = {to_int ? RSF_F32 : RSF_I32, to_int ? RSF_I32 : RSF_F32,
+                            4, op->rep ? 3 : RSF_CURRENT};
+        SSE_MXCSR |= rs_fp_convert(&x, &y, cvt, SSE_MXCSR);
+        memcpy(&SSE_XMMREG(op->dst), &x, 16);
+        return true;
+    }
     bool move = cc == RSV_ALIGNED || cc == RSV_UNALIGNED;
     bool logic = cc >= RSV_ANDPS && cc <= RSV_XORPS;
     if (cc == RSV_MOVMSK) {

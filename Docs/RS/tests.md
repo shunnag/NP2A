@@ -62,10 +62,12 @@ Windows 2000のために1 CPUのAPICを試す過程で、通常の1 CPUでもリ
 
 ### x87とSSEの精度、例外、メモリ
 
+[4バイトの転送と変換](../../Tests/RS/xmm-words.inc)では、未対応ページのプリフェッチ、境界直前のMOVD、MMXとXMMの上位ビット、MXCSRの丸めと例外を調べます。#PFでの再実行と#GP、#NM、#XMでレジスタやメモリの一部だけが変わっていないことも確認します。
+
 [部分転送の試験](../../Tests/RS/xmm-moves.inc)では、8バイトだけ読み書きするMOVLPS、MOVHPS、MOVLPD、MOVHPDを調べます。レジスタ間ではMOVHLPSとMOVLHPSが反対側の半分を読み、転送先と転送元が同じ場合もあります。負のゼロやNaNのビット列、MOVMSKPS/PDの結果、比較とMXCSRも確認します。
 
 ```sh
-Scripts/test-rs-cpu --case XMMMOVES --case XMMPAGES --case MEDIA --case MEDIAPAGES
+Scripts/test-rs-cpu --case XMMWORDS --case XMMMOVES --case XMMPAGES --case MEDIA --case MEDIAPAGES
 Scripts/test-rs-cpu --reference --case XMMMOVES --case MEDIA --case MEDIAPAGES
 ```
 

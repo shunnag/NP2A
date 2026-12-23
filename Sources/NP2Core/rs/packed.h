@@ -15,6 +15,7 @@ enum {
     // 40h..7fh are legacy SSE encodings for the RS floating-point path.
     RSV_UNALIGNED = 0x40, RSV_ALIGNED, RSV_MEDIA38, RSV_MEDIA3A,
     RSV_LOW64, RSV_HIGH64, RSV_MOVMSK, RSV_COMPARE,
+    RSV_LOAD32, RSV_STORE32, RSV_CONVERT32,
     RSV_ANDPS = 0x54, RSV_ANDNPS, RSV_ORPS, RSV_XORPS,
     RSV_MAP38 = 0x80
 };

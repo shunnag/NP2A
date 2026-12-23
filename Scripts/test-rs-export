@@ -224,7 +224,7 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d8/update.h", "Guest/Windows2000/Voodoo2/d3d8/effects.h",
                          "Guest/Windows2000/Voodoo2/d3d8/compressed.h", "Sources/NP2Core/rs/voodoo2/block8.h",
                          "Docs/RS/windows2000-dx8.md", "Docs/RS/direct3d8-performance.md",
-                         "Tests/RS/xmm-moves.inc", "Scripts/test-rs-app-win2000",
+                         "Tests/RS/xmm-moves.inc", "Tests/RS/xmm-words.inc", "Scripts/test-rs-app-win2000",
                          "Tests/RS/RS2D/XPDM/vertex8.inc", "Tests/RS/RS2D/XPDM/metal8.c",
                          "Sources/NP2Core/rs/voodoo2/lighting8.h", "Sources/NP2Core/rs/voodoo2/shader8.h",
                          "Scripts/test-rs-xpdm", "Tests/RS/RS2D/XPDM/dp2.h",
