@@ -5,7 +5,6 @@ Only --output keeps a new local HDI. The source is never mounted.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
-import hashlib
 from pathlib import Path
 import os
 import runpy
@@ -87,33 +86,13 @@ def machine(tmp, pci=True):
     return tmp
 
 
-def digest(path):
-    h = hashlib.sha256()
-    with path.open("rb") as stream:
-        for data in iter(lambda: stream.read(1024 * 1024), b""):
-            h.update(data)
-    return h.digest()
-
-
-def publish_copy(source, output):
-    # No pre-existing file or symlink is replaced, including in a race.
-    # Keep both the staging file and its new link on the destination volume.
-    with tempfile.TemporaryDirectory(prefix=".rs-pci-", dir=output.parent) as folder:
-        stage = Path(folder) / "prepared.hdi"
-        VD["duplicate_hdi"](source, stage)
-        if digest(source) != digest(stage):
-            raise SystemExit("Incomplete HDI, no copy exported")
-        os.link(stage, output)
-    print(f"PCI-ready copy: {output}", flush=True)
-
-
 def windows(binary, tmp, llvm, image, count=0, prepare=True, extra=None, output=None):
     if output and (count or extra or not prepare):
         raise ValueError("Only a clean PCI migration may produce a new disk")
     disk = build_guest(tmp, llvm, extra=extra)
     vm = machine(tmp / "vm")
     copy = vm / "system.hdi"
-    original = digest(image)
+    original = VD["digest"](image)
     try:
         source = image
         if prepare:
@@ -130,11 +109,12 @@ def windows(binary, tmp, llvm, image, count=0, prepare=True, extra=None, output=
         subprocess.run([binary, vm, "draw" if extra else str(count), disk, copy],
                        cwd=tmp, timeout=1200, check=True)
     finally:
-        if digest(image) != original:
+        if VD["digest"](image) != original:
             raise SystemExit("Source HDI changed during the PCI test")
         print("Source HDI unchanged", flush=True)
     if output:
-        publish_copy(source, output)
+        VD["publish_hdi"](source, output)
+        print(f"PCI-ready copy: {output}", flush=True)
 
 
 def main():

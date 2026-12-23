@@ -5,6 +5,7 @@ product key, network connection or user hard disk is required.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import runpy
@@ -46,6 +47,26 @@ def duplicate_hdi(source, target):
     if target.samefile(source) or target.stat().st_size != source.stat().st_size:
         raise ValueError("Expected an independent, complete HDI copy")
     target.chmod(0o600)
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for data in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(data)
+    return result.digest()
+
+
+def publish_hdi(source, output):
+    """Place a verified copy on the destination volume without replacing a file or symlink."""
+    if output.suffix.lower() != ".hdi" or not output.parent.is_dir():
+        raise ValueError("Expected a new .hdi in an existing local directory")
+    with tempfile.TemporaryDirectory(prefix=".rs-hdi-", dir=output.parent) as folder:
+        stage = Path(folder) / "prepared.hdi"
+        duplicate_hdi(source, stage)
+        if digest(source) != digest(stage):
+            raise SystemExit("Incomplete HDI, no copy exported")
+        os.link(stage, output)
 
 
 def media(tmp, iso):
