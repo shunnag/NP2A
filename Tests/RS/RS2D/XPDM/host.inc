@@ -2,13 +2,14 @@
  * DirectX results. The driver and PCI device are independent witnesses.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 extern void xpdm_inventory(unsigned cards);
-extern unsigned xpdm_pixels(unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, uint32_t *);
+extern unsigned xpdm_pixels(unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned,
+                            uint32_t *);
 extern void xpdm_result(unsigned);
 static unsigned cards, requested, observed, finished, screenshot, origin, hash, previous;
 static unsigned begin_at[2], end_at[2], checked, first_sw, first_hw, dx_seen[100], dx[100];
 static unsigned width, height, pitch, count, mapped, unmapped, available, transfers, submits;
 static uint32_t scene[480][640], reference_scene[480][640];
-static unsigned depth, zPitch, zcopies, indexed;
+static unsigned depth, zPitch, zcopies, indexed, imageAddress, uploads, presents;
 static FILE *images;
 
 // Preserve the first pass privately. The second pass uses a different
@@ -68,6 +69,15 @@ void xpdm_kernel(unsigned id, unsigned value)
         CHECK(depth && value == 486);
         ++indexed;
         break;
+    case 15:
+        CHECK(getenv("XPDM_TEXTURE") && value == (480u << 16 | 640u) && presents == checked);
+        ++presents;
+        break;
+    case 14:
+        CHECK(getenv("XPDM_TEXTURE") && value >= 3145728 && !imageAddress && observed);
+        imageAddress = value;
+        ++uploads;
+        break;
     case 5:
         pitch = value;
         break;
@@ -85,7 +95,8 @@ void xpdm_kernel(unsigned id, unsigned value)
         break;
     case 9:
         CHECK(count == (observed ? 486u : 1u));
-        hash = xpdm_pixels(value, width, height, pitch, count, depth, zPitch, scene[0]);
+        hash = xpdm_pixels(value, width, height, pitch, count, depth, zPitch, imageAddress, scene[0]);
+        imageAddress = 0;
         if (observed) compare_scene();
         ++observed;
         CHECK(observed == transfers && submits == transfers);
@@ -118,6 +129,15 @@ static void xpdm_user(unsigned id, unsigned value)
             ++first_sw;
         }
         printf("D3D7 %08x caps=%08x, fill + triangle OK\n", dx[54], dx[55]);
+        break;
+    case 96:
+        CHECK(!value && presents == checked + 1);
+        break;
+    case 94:
+        CHECK(getenv("XPDM_TEXTURE") && value == 1);
+        break;
+    case 95:
+        fprintf(stderr, "Direct3D HRESULT %08x\n", value);
         break;
     case 64:
     case 83:
@@ -205,13 +225,19 @@ static void xpdm_summary(void)
     CHECK(!cards ? (dx[53] & 0x02000000) : ((dx[53] & 1) && !dx[65]));
     CHECK(checked == (cards ? 2 * requested : 0) && observed == checked + !!cards && !screenshot);
     CHECK(dx_seen[84] == 2 * !!cards && dx_seen[85] == checked && dx_seen[86] == checked &&
-          dx_seen[87] == checked);
+          dx_seen[87] + dx_seen[96] == checked);
     CHECK(dx_seen[90] == 2 * !!cards && dx_seen[91] == 2 * !!cards && dx_seen[92] == 2 * !!cards &&
           dx_seen[93] == checked / 2);
     CHECK(mapped == unmapped && (cards ? mapped >= 3 : !mapped));
     xpdm_result(checked);
     unsigned plain = end_at[0] - begin_at[0], reverse = end_at[1] - begin_at[1];
     CHECK(!images && indexed == checked / 2 && zcopies == indexed);
+    CHECK(!imageAddress && uploads == (getenv("XPDM_TEXTURE") ? checked : 0));
+    CHECK(dx_seen[94] == (getenv("XPDM_TEXTURE") ? 2 : 0));
+    CHECK(presents == uploads && dx_seen[96] == presents);
+    if (uploads)
+        printf("D3D7: %u RGB565 texture transfers per board and %u DirectDraw primary blits verified\n",
+               uploads, presents);
     printf("D3D7: %u RGB, %u HAL, %u maps released, %u pairs of identical frames (%u plain, %u indexed Z16 "
            "retraces)\n",
            first_sw, first_hw, unmapped, indexed, plain, reverse);

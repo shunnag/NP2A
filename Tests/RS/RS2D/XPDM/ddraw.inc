@@ -30,10 +30,21 @@ static BOOL is_z16(const DDPIXELFORMAT *p)
     return p->dwSize == sizeof(*p) && p->dwFlags == DDPF_ZBUFFER && p->dwZBufferBitDepth == 16 &&
            p->dwZBitMask == 65535;
 }
+static BOOL is_image(const DDPIXELFORMAT *p, DWORD w, DWORD h)
+{
+    return w == 256 && h == 256 && p->dwSize == sizeof(*p) && p->dwFlags == DDPF_RGB &&
+           p->dwRGBBitCount == 16 && p->dwRBitMask == 0xf800 && p->dwGBitMask == 0x07e0 &&
+           p->dwBBitMask == 0x1f && !p->dwRGBAlphaBitMask;
+}
 static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
 {
     const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
-    if (s && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
+    if (s && (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE))
+        d->ddRVal = is_image(&s->ddpfPixelFormat, s->dwWidth, s->dwHeight) &&
+                            !(s->ddsCaps.dwCaps & (DDSCAPS_MIPMAP | DDSCAPS_ZBUFFER | DDSCAPS_PRIMARYSURFACE))
+                        ? DD_OK
+                        : DDERR_INVALIDPIXELFORMAT;
+    else if (s && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
         d->ddRVal = is_z16(&s->ddpfPixelFormat) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
     else
         d->ddRVal = d->bIsDifferentPixelFormat ? DDERR_INVALIDPIXELFORMAT : DD_OK;
@@ -50,11 +61,14 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
             return DDHAL_DRIVER_HANDLED;
         }
         BOOL z = !!(p->ddsCaps.dwCaps & DDSCAPS_ZBUFFER);
-        if (z && (!(p->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !is_z16(&g->ddpfSurface))) {
+        BOOL tex = !!(p->ddsCaps.dwCaps & DDSCAPS_TEXTURE);
+        if ((tex && (z || !(p->dwFlags & DDRAWISURF_HASPIXELFORMAT) ||
+                     !is_image(&g->ddpfSurface, g->wWidth, g->wHeight))) ||
+            (z && (!(p->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !is_z16(&g->ddpfSurface)))) {
             d->ddRVal = DDERR_INVALIDPIXELFORMAT;
             return DDHAL_DRIVER_HANDLED;
         }
-        g->lPitch = (g->wWidth * (z ? 2 : 4) + 15) & ~15;
+        g->lPitch = (g->wWidth * (z || tex ? 2 : 4) + 15) & ~15;
         g->fpVidMem = DDHAL_PLEASEALLOC_BLOCKSIZE;
         g->dwBlockSizeX = g->lPitch;
         g->dwBlockSizeY = g->wHeight;
@@ -69,7 +83,7 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
 static PDD_SURFACE_GLOBAL video_surface(PDD_SURFACE_LOCAL s, const RECTL *r)
 {
     if (!s || !s->lpGbl || !(s->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) ||
-        (s->ddsCaps.dwCaps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER)))
+        (s->ddsCaps.dwCaps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE)))
         return NULL;
     PDD_SURFACE_GLOBAL g = s->lpGbl;
     if (r->left < 0 || r->top < 0 || r->right <= r->left || r->bottom <= r->top ||
@@ -97,7 +111,9 @@ static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
             ULONG *row = pixel(p, target, r.left, r.top + y);
             for (LONG x = 0; x < w; x++) row[x] = d->bltFX.dwFillColor;
         }
-    } else if (format == DDBLT_ROP && d->bltFX.dwROP == SRCCOPY) {
+    } else if (format == DDBLT_ROP &&
+               (d->bltFX.dwROP == SRCCOPY || d->bltFX.dwROP == (SRCCOPY & 0xffff0000u))) {
+        // The NT 5 runtime can pass just the ROP3 byte (0xcc0000).
         RECTL s = d->rSrc;
         PDD_SURFACE_GLOBAL source = video_surface(d->lpDDSrcSurface, &s);
         if (!source || s.right - s.left != w || s.bottom - s.top != h) return DDHAL_DRIVER_NOTHANDLED;
@@ -116,6 +132,7 @@ static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
                 __asm__ volatile("rep movsl" : "+D"(out), "+S"(in), "+c"(count) : : "memory");
             }
         }
+        if (!target->fpVidMem) xpdm_report(XP_PRESENT, ((ULONG)h << 16) | (ULONG)w);
     } else
         return DDHAL_DRIVER_NOTHANDLED;
     d->ddRVal = DD_OK;
@@ -159,7 +176,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED;
     c->dwZBufferBitDepths = DDBD_16;
     c->ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE |
-                        DDSCAPS_VIDEOMEMORY | DDSCAPS_ZBUFFER;
+                        DDSCAPS_VIDEOMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE;
     c->dwVidMemTotal = VRAM;
     c->dwVidMemFree = VRAM - FB_SIZE;
     c->dwRops[0xcc >> 5] |= 1u << (0xcc & 31);
@@ -175,7 +192,8 @@ BOOL APIENTRY DrvEnableDirectDraw(DHPDEV dh, DD_CALLBACKS *drv, DD_SURFACECALLBA
     drv->CanCreateSurface = rs_can;
     drv->CreateSurface = rs_create;
     surface->dwSize = sizeof(*surface);
-    surface->dwFlags = DDHAL_SURFCB32_BLT;
+    surface->dwFlags = DDHAL_SURFCB32_BLT | DDHAL_SURFCB32_DESTROYSURFACE;
+    surface->DestroySurface = rs_destroy;
     surface->Blt = rs_blt;
     palette->dwSize = sizeof(*palette);
     return TRUE;

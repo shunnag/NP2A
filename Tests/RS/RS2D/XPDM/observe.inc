@@ -23,23 +23,43 @@ V2_API void xpdm_inventory(unsigned cards)
 }
 
 V2_API unsigned xpdm_pixels(unsigned base, unsigned width, unsigned height, unsigned pitch, unsigned tris,
-                            unsigned depth, unsigned zPitch, uint32_t *window)
+                            unsigned depth, unsigned zPitch, unsigned texture, uint32_t *window)
 {
     V2Surface s;
     V2_REQUIRE(rs_v2_count && rs_v2_count <= 2 && rs_nd2.pixels);
     V2_REQUIRE((width == 128 && height == 96 && tris == 1) || (width == 640 && height == 480 && tris == 486));
     V2_REQUIRE(!(pitch & 3) && !(base & 3) && base >= 1024 * 768 * 4 && pitch >= width * 4 && pitch <= 4096);
     V2_REQUIRE(base <= XPDM_BYTES - height * pitch && !reference && !v2_submitted && !v2_swaps);
+    V2_REQUIRE(!!texture == (tris == 486 && getenv("XPDM_TEXTURE")));
+    if (texture) {
+        V2_REQUIRE(!(texture & 3) && texture >= 1024 * 768 * 4 && texture <= XPDM_BYTES - 131072);
+        static unsigned uploads;
+        static uint32_t original;
+        unsigned frames = (unsigned)atoi(getenv("XPDM_FRAMES"));
+        V2_REQUIRE(frames && uploads < 2 * frames);
+        // The client rotates the four material columns after half
+        // of each pass. Assert that the changed pixels reach both TMUs.
+        uint32_t pair = rs_nd2.pixels[texture / 4 + (10 + 40 * 256) / 2];
+        if (!uploads) original = pair;
+        V2_REQUIRE(pair && ((pair != original) == (uploads % frames >= frames / 2)));
+        ++uploads;
+    }
     if (depth)
         V2_REQUIRE(tris == 486 && !(depth & 3) && !(zPitch & 3) && depth >= 1024 * 768 * 4 &&
                    zPitch >= 2 * width && zPitch <= 4096 && depth <= XPDM_BYTES - height * zPitch);
     V2_REQUIRE(rs_v2_count == 1 || v2_linked(v2_chip, v2_chip + 1));
     for (unsigned i = 0; i < rs_v2_count; i++) {
         const V2Card *c = v2_chip + i;
+        if (texture) {
+            V2_REQUIRE(c->reg[V2_COLOR_PATH / 4] == (V2_CLAMP | V2_TEX_COLOR));
+            V2_REQUIRE(c->mode[0] == (V2_REPLACE | V2_565 | V2_PERSPECTIVE | V2_LINEAR) && !c->texbase[0]);
+            V2_REQUIRE(!memcmp(c->texture[0], rs_nd2.pixels + texture / 4, 131072));
+        }
         V2_REQUIRE(c->enabled && !c->pending && !c->front && v2_changes[i]);
         V2_REQUIRE(v2_surface(c, &s) && s.step == rs_v2_count && s.phase == i && s.width == 640 &&
                    s.height == 480 && c->fifo.packets[3] == tris &&
-                   c->fifo.jumps == 1u + (depth && getenv("XPDM_SLOW")) && s.words <= V2_WORDS / 3);
+                   c->fifo.jumps == 1u + 2u * !!texture + (depth && getenv("XPDM_SLOW")) &&
+                   s.words <= V2_WORDS / 3);
     }
     unsigned changed[2] = {0, 0}, hash = 2166136261u;
     for (unsigned y = 0; y < height; y++) {

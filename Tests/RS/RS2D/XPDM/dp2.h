@@ -6,6 +6,8 @@ typedef struct {
     Render target;
     DWORD id, handle, zHandle, indexed;
     DWORD cull, fill, shade, z, zWrite, zFunc, zBias, alpha, alphaTest, tex, fog, stencil;
+    DWORD imageHandle, imageBase, selected, colorOp, arg1, arg2;
+    DWORD addressU, addressV, minFilter, magFilter, mip, coord, transform, perspective;
     BOOL cleared, dirty, inside, failed;
 } Frame;
 typedef struct {
@@ -62,20 +64,54 @@ static BOOL scale_z(DWORD bits, DWORD *result)
     *result = ((e + shift - 1) << 23) + m;
     return TRUE;
 }
+// Map normalized texture coordinates to 14.18 setup inputs without
+// borrowing the process FPU. The two binary32 significands have 48
+// product bits at most. Round once, to nearest with ties to even.
+static BOOL texture_axis(DWORD uv, DWORD rw, DWORD *result)
+{
+    DWORD v = uv & 0x7fffffffu;
+    if (v > 0x40000000u || rw < 0x3b800000u || rw > 0x3fc00000u) return FALSE;
+    if ((v >> 23) < 96) {
+        *result = 0; // below one setup LSB even at the maximum reciprocal W
+        return TRUE;
+    }
+    unsigned long long product = ((v & 0x7fffffu) | 0x800000ull) * ((rw & 0x7fffffu) | 0x800000u);
+    DWORD shift = product >= (1ull << 47) ? 24 : 23;
+    DWORD m = (DWORD)(product >> shift), tail = (DWORD)product & ((1u << shift) - 1);
+    DWORD half = 1u << (shift - 1);
+    if (tail > half || (tail == half && (m & 1))) ++m;
+    DWORD e = (v >> 23) + (rw >> 23) - 127 + 8 + (shift - 23);
+    *result = (uv & 0x80000000u) | (((e - 1) << 23) + m);
+    return TRUE;
+}
+
+static BOOL texture_ok(const Frame *f)
+{
+    return f->tex && f->tex == f->imageHandle && image_valid(&f->target, f->imageBase) &&
+           ((f->colorOp == 2 && f->arg1 == 2) || (f->colorOp == 3 && f->arg2 == 2)) && f->addressU == 1 &&
+           f->addressV == 1 && f->minFilter == 2 && f->magFilter == 2 && f->mip == 1 && !f->coord &&
+           !f->transform && f->perspective;
+}
+
 static BOOL primitive(Frame *f, const Vertices *vp, ULONG a, ULONG b, ULONG c)
 {
     RS3DScene *scene = &f->target.draw.scene;
     if (f->target.depth ? (f->z != 1 || !f->zWrite || f->zFunc != 2 || f->zBias) : f->z != 0) return FALSE;
-    if (!vp || !f->cleared || f->alpha || f->alphaTest || f->tex || f->fog || f->stencil || f->fill != 3 ||
+    if (!vp || !f->cleared || f->alpha || f->alphaTest || f->fog || f->stencil || f->fill != 3 ||
         (f->shade != 1 && f->shade != 2) || !f->cull || f->cull > 3 || !vp->v ||
         scene->triangles >= RS3D_MAX_TRIANGLES)
         return FALSE;
-    if (!((vp->type == 0x1c4 && vp->stride == 32) || (vp->type == 0x44 && vp->stride == 20) ||
-          (vp->type == 0xc4 && vp->stride == 24)))
+    BOOL uv = (vp->type == 0x1c4 && vp->stride == 32) || (vp->type == 0x144 && vp->stride == 28);
+    if (!(uv || (vp->type == 0x44 && vp->stride == 20) || (vp->type == 0xc4 && vp->stride == 24)))
+        return FALSE;
+    if (f->tex && (!uv || !texture_ok(f))) return FALSE;
+    // One texture binding per clear. Do not reinterpret vertices that
+    // have already been queued when an application changes stages.
+    if (scene->triangles && (f->tex != f->selected || (f->tex && f->target.image != f->imageBase)))
         return FALSE;
     // Opaque painter order for a surface without an attached Z buffer.
     int x[3], y[3];
-    RS3DVertex *triangle = &scene->v[3 * scene->triangles];
+    RS3DVertex triangle[3];
     ULONG layer = 0x477ffe00u - scene->triangles * 256u;
     for (ULONG i = 0; i < 3; i++) {
         ULONG index = i == 0 ? a : i == 1 ? b : c;
@@ -92,16 +128,31 @@ static BOOL primitive(Frame *f, const Vertices *vp, ULONG a, ULONG b, ULONG c)
         dest->color = (f->shade == 1 && i) ? triangle[0].color : wide(src + 16);
         dest->z = layer;
         if (f->target.depth && !scale_z(wide(src + 8), &dest->z)) return FALSE;
+        if (f->tex) {
+            DWORD rw = wide(src + 12);
+            const BYTE *coords = src + vp->stride - 8;
+            RS3DTexVertex *t = &f->target.draw.mapped.v[3 * scene->triangles + i];
+            t->x = dest->x;
+            t->y = dest->y;
+            t->z = dest->z;
+            t->rw = rw;
+            if (!texture_axis(wide(coords), rw, &t->s) || !texture_axis(wide(coords + 4), rw, &t->t))
+                return FALSE;
+        }
     }
     int area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
     if (!area || (f->cull == 2 && area > 0) || (f->cull == 3 && area < 0)) return TRUE;
+    if (!f->tex)
+        for (unsigned i = 0; i < 3; ++i) scene->v[3 * scene->triangles + i] = triangle[i];
+    f->selected = f->tex;
+    f->target.image = f->tex ? f->imageBase : 0;
     scene->triangles++;
     f->dirty = TRUE;
     return TRUE;
 }
 // Only byte loads. Commands following a start vertex can be 2-byte
 // aligned. Counts and lengths are validated before touching an operand.
-// This accepts no textures, shaders, arbitrary packets or unclipped geometry.
+// This accepts no shaders, arbitrary packets or unclipped geometry.
 static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *vp, DWORD *error)
 {
     DWORD off = 0;
@@ -119,6 +170,9 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             for (ULONG i = 0; i < n; i++, p += 8) {
                 DWORD id = wide(p), v = wide(p + 4);
                 switch (id) {
+                case 4:
+                    f->perspective = v;
+                    break;
                 case 7:
                     f->z = v;
                     break;
@@ -161,13 +215,51 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             break;
         case 25: // TextureStageState
             if (!allow(off, 8 * n, length)) return FALSE;
-            for (ULONG i = 0; i < n; i++, p += 8)
-                if (word(p + 2) == 0) {
-                    if (word(p) == 0)
-                        f->tex = wide(p + 4);
-                    else if (wide(p + 4))
-                        return FALSE;
+            for (ULONG i = 0; i < n; i++, p += 8) {
+                DWORD stage = word(p), state = word(p + 2), v = wide(p + 4);
+                if (stage) {
+                    if (state == 0 && v) return FALSE;
+                    continue;
                 }
+                switch (state) {
+                case 0:
+                    f->tex = v;
+                    break;
+                case 1:
+                    f->colorOp = v;
+                    break;
+                case 2:
+                    f->arg1 = v;
+                    break;
+                case 3:
+                    f->arg2 = v;
+                    break;
+                case 11:
+                    f->coord = v;
+                    break;
+                case 12:
+                    f->addressU = f->addressV = v;
+                    break;
+                case 13:
+                    f->addressU = v;
+                    break;
+                case 14:
+                    f->addressV = v;
+                    break;
+                case 16:
+                    f->magFilter = v;
+                    break;
+                case 17:
+                    f->minFilter = v;
+                    break;
+                case 18:
+                    f->mip = v;
+                    break;
+                case 24:
+                    f->transform = v;
+                    break;
+                }
+            }
             off += 8 * n;
             break;
         case 28: // ViewportInfo
@@ -188,7 +280,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                 wide(p + 28) != f->target.draw.height)
                 return FALSE;
             f->target.draw.scene.background = wide(p + 4);
-            f->target.draw.scene.triangles = f->indexed = 0;
+            f->target.draw.scene.triangles = f->indexed = f->selected = f->target.image = 0;
             f->dirty = f->cleared = TRUE;
             off += 32;
             break;

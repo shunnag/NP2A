@@ -61,6 +61,9 @@ static void cubes(unsigned frame)
     }
 }
 
+#if RS_XPDM_TEXTURE
+#include "sample.h"
+#endif
 static HRESULT CALLBACK z_format(DDPIXELFORMAT *format, void *result)
 {
     if (format->dwFlags != DDPF_ZBUFFER || format->dwZBufferBitDepth != 16 || format->dwZBitMask != 0xffff)
@@ -73,9 +76,11 @@ static DWORD samples[240];
 static HRESULT demo(unsigned frames, BOOL depth)
 {
     IDirectDraw7 *dd = NULL;
-    IDirectDrawSurface7 *s = NULL, *zs = NULL;
+    IDirectDrawSurface7 *s = NULL, *zs = NULL, *image = NULL;
     IDirect3D7 *d3 = NULL;
     IDirect3DDevice7 *dev = NULL;
+    IDirectDrawSurface7 *desktop = NULL;
+    IDirectDrawClipper *clipper = NULL;
     HWND w = NULL;
     DWORD step = 0;
     HRESULT hr;
@@ -118,6 +123,31 @@ static HRESULT demo(unsigned frames, BOOL depth)
         DO(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESS));
     }
     DO(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_LIGHTING, FALSE));
+#if RS_XPDM_TEXTURE
+    DDSURFACEDESC2 tex = {0};
+    tex.dwSize = sizeof tex;
+    tex.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    tex.dwWidth = tex.dwHeight = 256;
+    tex.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY;
+    DO(IDirect3DDevice7_EnumTextureFormats(dev, sample_format, &tex.ddpfPixelFormat));
+    DO(tex.ddpfPixelFormat.dwSize ? DD_OK : DDERR_INVALIDPIXELFORMAT);
+    DO(IDirectDraw7_CreateSurface(dd, &tex, &image, NULL));
+    DO(paint(image, 0));
+    DO(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_TEXTUREPERSPECTIVE, TRUE));
+    DO(IDirect3DDevice7_SetTexture(dev, 0, image));
+    DO(IDirect3DDevice7_SetTextureStageState(dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
+    DO(IDirect3DDevice7_SetTextureStageState(dev, 0, D3DTSS_COLORARG1, D3DTA_TEXTURE));
+    DO(IDirect3DDevice7_SetTextureStageState(dev, 0, D3DTSS_ALPHAOP, D3DTOP_DISABLE));
+    DO(IDirect3DDevice7_SetTextureStageState(dev, 0, D3DTSS_MINFILTER, D3DTFN_LINEAR));
+    DO(IDirect3DDevice7_SetTextureStageState(dev, 0, D3DTSS_MAGFILTER, D3DTFG_LINEAR));
+    DO(IDirect3DDevice7_SetTextureStageState(dev, 0, D3DTSS_MIPFILTER, D3DTFP_NONE));
+    DO(IDirect3DDevice7_SetTextureStageState(dev, 0, D3DTSS_ADDRESSU, D3DTADDRESS_WRAP));
+    DO(IDirect3DDevice7_SetTextureStageState(dev, 0, D3DTSS_ADDRESSV, D3DTADDRESS_WRAP));
+    DWORD passes = 0;
+    DO(IDirect3DDevice7_ValidateDevice(dev, &passes));
+    DO(passes == 1 ? DD_OK : DDERR_UNSUPPORTED);
+    report(94, passes);
+#endif
     RECT rc = {0, 0, DEMO_X + 16, DEMO_Y + 42};
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
@@ -147,12 +177,25 @@ static HRESULT demo(unsigned frames, BOOL depth)
         goto out;
     }
     report(92, ((DWORD)origin.y << 16) | (DWORD)origin.x);
+#if RS_XPDM_TEXTURE
+    DDSURFACEDESC2 screen = {0};
+    screen.dwSize = sizeof(screen);
+    screen.dwFlags = DDSD_CAPS;
+    screen.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+    DO(IDirectDraw7_CreateSurface(dd, &screen, &desktop, NULL));
+    DO(IDirectDraw7_CreateClipper(dd, 0, &clipper, NULL));
+    DO(IDirectDrawClipper_SetHWnd(clipper, 0, w));
+    DO(IDirectDrawSurface7_SetClipper(desktop, clipper));
+#endif
     for (unsigned f = 0; f < frames; ++f) {
         MSG msg;
         while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessageA(&msg);
         }
+#if RS_XPDM_TEXTURE
+        if (f == frames / 2) DO(paint(image, 1)); // modify the same bound surface
+#endif
         cubes(f * 3);
         DO(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET | (depth ? D3DCLEAR_ZBUFFER : 0), 0xff090e20,
                                   1, 0));
@@ -165,15 +208,24 @@ static HRESULT demo(unsigned frames, BOOL depth)
                     shape[k * 3 + v].z = (TRIS - k) * (1.f / 512);
                     indices[k * 3 + v] = (TRIS - 1 - k) * 3 + v;
                 }
-            hr = IDirect3DDevice7_DrawIndexedPrimitive(
-                dev, D3DPT_TRIANGLELIST, D3DFVF_XYZRHW | D3DFVF_DIFFUSE, shape, count, indices, count, 0);
+        }
+#if RS_XPDM_TEXTURE
+        map_scene();
+        Sample *buffer = mapped;
+        DWORD type = D3DFVF_TLVERTEX;
+#else
+        DXVertex *buffer = shape;
+        DWORD type = D3DFVF_XYZRHW | D3DFVF_DIFFUSE;
+#endif
+        if (depth) {
+            hr = IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_TRIANGLELIST, type, buffer, count, indices,
+                                                       count, 0);
         } else {
             // A large submission can arrive as a process-memory pointer.
             // Small ones normally arrive inside a system-memory surface.
             unsigned step_size = (f & 1) ? 6 : count;
             for (unsigned i = 0; i < count; i += step_size) {
-                hr = IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, D3DFVF_XYZRHW | D3DFVF_DIFFUSE,
-                                                    shape + i, step_size, 0);
+                hr = IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, type, buffer + i, step_size, 0);
                 if (FAILED(hr)) break;
             }
         }
@@ -183,20 +235,24 @@ static HRESULT demo(unsigned frames, BOOL depth)
         d.dwSize = sizeof d;
         DO(IDirectDrawSurface7_Lock(s, NULL, &d, DDLOCK_READONLY | DDLOCK_WAIT, NULL));
         HDC dc = GetDC(w);
+        RECT pane = {6, 6, DEMO_X + 10, DEMO_Y + 10};
+        DrawEdge(dc, &pane, EDGE_SUNKEN, BF_RECT);
+#if !RS_XPDM_TEXTURE
         BITMAPINFO info = {0};
         info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
         info.bmiHeader.biWidth = d.lPitch / 4;
         info.bmiHeader.biHeight = -DEMO_Y;
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
-        RECT pane = {6, 6, DEMO_X + 10, DEMO_Y + 10};
-        DrawEdge(dc, &pane, EDGE_SUNKEN, BF_RECT);
         int rows =
             SetDIBitsToDevice(dc, 8, 8, DEMO_X, DEMO_Y, 0, 0, 0, DEMO_Y, d.lpSurface, &info, DIB_RGB_COLORS);
+        report(87, rows);
+#endif
         SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
         SetBkMode(dc, TRANSPARENT);
         const char *titles[] = {"Direct3D 7    /    HAL", "RS2D   +   RS3D",
-                                depth ? "640 x 480   Z16" : "640 x 480", "486 triangles"};
+                                depth ? "640 x 480   Z16" : "640 x 480",
+                                RS_XPDM_TEXTURE ? "RGB565 texture" : "486 triangles"};
         const int bounds[] = {5, 230, 404, 510, 651};
         for (int i = 0; i < 4; i++) {
             RECT bar = {bounds[i], DEMO_Y + 16, bounds[i + 1] - 2, DEMO_Y + 39};
@@ -210,8 +266,12 @@ static HRESULT demo(unsigned frames, BOOL depth)
             for (unsigned x = 0; x < DEMO_X; x += 13) hash = (hash ^ dx_pixel(&d, x, y)) * 16777619u;
         report(85, hash);
         report(86, dx_pixel(&d, 0, 0));
-        report(87, rows);
         DO(IDirectDrawSurface7_Unlock(s, NULL));
+#if RS_XPDM_TEXTURE
+        RECT present = {origin.x, origin.y, origin.x + DEMO_X, origin.y + DEMO_Y};
+        DO(IDirectDrawSurface7_Blt(desktop, &present, s, NULL, DDBLT_WAIT, NULL));
+        report(96, hr);
+#endif
         if (depth) {
             DO(samples[f] == hash ? DD_OK : E_FAIL);
             DDSURFACEDESC2 zd = {0};
@@ -234,11 +294,18 @@ static HRESULT demo(unsigned frames, BOOL depth)
     }
     if (depth) Sleep(400);
 out:
-    if (FAILED(hr)) report(83, step);
+    if (FAILED(hr)) {
+        report(95, hr);
+        report(83, step);
+    }
+    if (desktop) IDirectDrawSurface7_Release(desktop);
+    if (clipper) IDirectDrawClipper_Release(clipper);
     if (w) {
         DestroyWindow(w);
         UnregisterClassA("RSProbe", GetModuleHandleA(NULL));
     }
+    if (dev && image) IDirect3DDevice7_SetTexture(dev, 0, NULL);
+    if (image) IDirectDrawSurface7_Release(image);
     if (dev) IDirect3DDevice7_Release(dev);
     if (zs) IDirectDrawSurface7_Release(zs);
     if (s) IDirectDrawSurface7_Release(s);

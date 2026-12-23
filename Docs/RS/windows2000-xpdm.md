@@ -4,6 +4,8 @@
 
 [![Windows 2000のデスクトップで動くDirect3D 7。HAL、640×480、Z16、486個の三角形。](../images/rs3d-hal.png)](../images/rs3d-hal.png)
 
+[![テクスチャを張った立体をDirectDrawのBltでウィンドウへ転送した画面](../images/rs3d-hal-texture.png)](../images/rs3d-hal-texture.png)
+
 画像は2 CPUのWindows 2000 Professional 日本語版 SP4＋KB891861 v2、SLI 2枚、Metalで取得しました。ウィンドウの内側はWindowsが読み出した640×480の描画結果です。画像の見出しと下端の表示はゲストのテストプログラムが描きます。デスクトップ全体は1024×768、32ビットです。
 
 ## Windowsから見えるもの
@@ -25,7 +27,7 @@
 1. [ゲストのプログラム](../../Tests/RS/RS2D/XPDM/guest.c)がWindowsの `DDRAW.DLL` を通してビデオメモリのサーフェスと `IID_IDirect3DHALDevice` を作ります。RS3D専用APIを呼ばず、WindowsのDLLも置き換えません。
 2. [表示ドライバ](../../Tests/RS/RS2D/XPDM/d3d.inc)が[描画コンテキスト](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/nc-d3dhal-lpd3dhal_contextcreatecb)に色面と任意の奥行き面を関連付けます。[DrawPrimitives2](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_drawprimitives2data)の命令列・頂点の長さを検査してから[三角形に変換](../../Tests/RS/RS2D/XPDM/dp2.h)します。
 3. [ミニポート](../../Tests/RS/RS2D/XPDM/bridge.c)は起動済みの[試験用WDMドライバ](../../Tests/RS/RS2D/XPDM/card.c)を介してボードに送ります。通常のPCIと同じコマンドFIFO、RGB565と16ビットの奥行き面を使います。デスクトップに表示中の画面は切り替えません。
-4. 完成した裏面を読み戻し、Windowsの色面へ変換します。奥行き面があれば同時に返します。WindowsでロックしたサーフェスをGDIでウィンドウに表示します。最終フレームはMacから取り出したデスクトップ上でも内側の307,200画素を照合します。
+4. 完成した裏面を読み戻し、Windowsの色面へ変換します。奥行き面があれば同時に返します。頂点色の試験ではWindowsでロックしたサーフェスをGDIで表示します。テクスチャの試験では[DirectDrawのBlt](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/nf-ddraw-idirectdrawsurface7-blt)を使い、ウィンドウに関連づけたクリッパーを経由してプライマリサーフェスへ転送します。最終フレームはMacから取り出したデスクトップ上でも内側の307,200画素を照合します。
 
 ### 転送だけを変える
 
@@ -43,6 +45,22 @@ M4 Maxで12フレームを描き、最初の表示完了から最後の表示完
 - 最初に128×96のサーフェスを緑に塗り、青でクリアした後に赤い三角形を描きます。中心、隅に加え、HALで描いた12,288画素を辺の式から独立に計算して照合します。
 - 81個の立体は計486個の三角形です。先に `DrawPrimitive` で全体をまとめて送るフレームと面ごとに送るフレームを交互に実行します。次に `DrawIndexedPrimitive` で順番を反転し、手前の三角形が残るようZ16で比較します。1フレームごとに2経路の色を全画素照合し、奥行きもボードの補助面とWindowsの奥行き面で突き合わせます。
 - 各転送方法で12組の画像が一致し、転送方法を切り替えても12枚とも同じでした。SLIでは24回の描画をCPUでも再実行し、両カードのレジスタ・メモリ・カウンタが全バイト一致しました。最後のスクリーンショットは1枚のCPU描画とも一致しました。
+
+### テクスチャとDirectDraw
+
+同じ12組で、Metalを使い、テクスチャの送信を含めて測った結果です。ウィンドウへの表示方法も上の表から変わっています。各実行でDirectDrawの転送24回、両方向の全画素、MetalとCPUの全バイトを照合しました。
+
+| カード | 頂点の送り方 | PCI読み戻し | 一括転送 |
+|---|---|---:|---:|
+| 1枚 | 奥から手前へ | 536 | 154 |
+| 1枚 | 逆順、インデックス＋Z16 | 702 | 155 |
+| 2枚SLI | 奥から手前へ | 538 | 155 |
+| 2枚SLI | 逆順、インデックス＋Z16 | 703 | 158 |
+
+- `--texture` を付けると、[Windowsが割り当てるハンドル](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_createsurfaceex)とRGB565の画像領域を対応させ、[ステージ0の設定](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2texturestagestate)に従って画像を使います。破棄時に対応を解除します。テクスチャと色・奥行き面の重なりは拒否します。
+- 各フレームの途中で画像を切り替えることはできません。試験では連続した描画の半分を終えたところで、同じサーフェスに画像を上書きします。両カードのTMUの128 KiBと画像を毎回比較し、古い色が残っていないかを確認します。
+- カーネル内では浮動小数点演算を避け、透視補正用の座標を整数で作ります。[単体試験](../../Tests/RS/RS2D/XPDM/check.c)で131,072組を比較し、非数や範囲外の値を拒否することも確認します。
+- 当初は三角形を正しく描いても、最後の表示が `0x80004001` で止まりました。実ゲストで[DD_BLTDATA](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/ns-ddrawint-dd_bltdata)を見ると、`DDBLT_ROP` で渡されたコピーの値は `0x00cc0000` でした。これと `SRCCOPY`（`0x00cc0020`）を受け付け、同じ大きさの矩形だけを転送します。
 
 ## 再現方法
 
@@ -66,6 +84,8 @@ Scripts/test-rs-xpdm --llvm-mingw "$llvm" --ddi-headers "$headers" --hdi "$hdi" 
     --cards 1 --cpu --compare-transfer
 Scripts/test-rs-xpdm --llvm-mingw "$llvm" --ddi-headers "$headers" --hdi "$hdi" \
     --cards 2 --verify-metal --compare-transfer --png "$headers/guest.png"
+Scripts/test-rs-xpdm --llvm-mingw "$llvm" --ddi-headers "$headers" --hdi "$hdi" \
+    --cards 2 --texture --verify-metal --compare-transfer --png "$headers/texture.png"
 ```
 
 [スクリプト](../../Scripts/test-rs-xpdm)はヘッダのSHA-256と生成物のインポート先を検査します。HDI指定がなければ、ホスト単体試験とゲスト用ファイルのビルドまでです。`--frames` で各経路のフレーム数を2〜240に変更できます。`--png` は新規ファイルに限ります。デスクトップ全体が写るため、私用のアイコンなどに注意してください。HDIは毎回新しく複製して試験後に破棄し、入力のSHA-256も再確認します。
@@ -79,6 +99,6 @@ Scripts/test-rs-xpdm --llvm-mingw "$llvm" --ddi-headers "$headers" --hdi "$hdi" 
 
 ## 適用範囲
 
-描画先は1つの画面外サーフェスです。変換済み頂点、最大512個の不透明な三角形、フラットまたはグーローシェーディング、全面クリア、任意の16ビット奥行き面と `LESS` 比較を対象にします。テクスチャ、アルファ合成、フォグ、ステンシル、複数コンテキスト、実際のゲームの動作はこの試験の対象外です。
+描画先は1つの画面外サーフェスです。変換済み頂点、最大512個の不透明な三角形、フラットまたはグーローシェーディング、全面クリア、任意の16ビット奥行き面と `LESS` 比較を対象にします。テクスチャはローカルビデオメモリの256×256・RGB565を1枚、繰り返しと線形補間、ミップマップなしで使用できます。アルファ合成、フォグ、ステンシル、複数コンテキスト、実際のゲームの動作はこの試験の対象外です。
 
 通常のRSアプリには、この試験のCPUID応答、コア間の一括転送命令、実験用の表示ドライバは含めません。試験用ドライバも専用コアと専用インターフェースを要求します。NP21/Wやmainへは、PCIの機能番号の修正と独立した試験方法から評価できます。[移植単位](port.md)を参照してください。

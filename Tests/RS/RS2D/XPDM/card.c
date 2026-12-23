@@ -27,11 +27,13 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
     }
     if (code == RS3D_MODE && in == sizeof(RS3DMode) && !out) return mode(b, data, TRUE);
     if (!b->configured || b->role) return STATUS_INVALID_DEVICE_STATE;
-    if (code == DRAW_BACK && in >= WINDOW_BYTES(0) && !out) {
+    if (code == RS3D_TEXTURE && in == sizeof(RS3DTexture) && !out) return upload(b, data);
+    if ((code == DRAW_BACK || code == DRAW_TEX) && in >= WINDOW_BYTES(0) && !out) {
         const Window3D *job = data;
         if (!job->width || job->width > b->width || !job->height || job->height > b->height)
             return STATUS_INVALID_PARAMETER;
-        NTSTATUS status = submit(b, &job->scene, in - 8, TRUE);
+        NTSTATUS status = code == DRAW_TEX ? submit_tex(b, &job->mapped, in - 8, TRUE)
+                                           : submit(b, &job->scene, in - 8, TRUE);
         if (!NT_SUCCESS(status)) return status;
         if (!idle(b)) return STATUS_DEVICE_BUSY;
         if (get(b, LFB_MODE) != 64) return STATUS_DEVICE_CONFIGURATION_ERROR;

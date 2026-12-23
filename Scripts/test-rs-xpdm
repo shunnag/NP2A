@@ -42,13 +42,14 @@ def inputs(path, out):
         (out / name).write_bytes(data)
 
 
-def build(tmp, llvm, headers, cards, frames):
+def build(tmp, llvm, headers, cards, frames, texture=False):
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
     cc = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx", "-Oz",
           "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
           "-Wno-unused-parameter", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500", "-DNTDDI_VERSION=0x05000000",
-          "-DRS_XPDM_LAB=1", f"-DRS_XPDM_CARDS={cards}", f"-DRS_XPDM_FRAMES={frames}"]
+          "-DRS_XPDM_LAB=1", f"-DRS_XPDM_CARDS={cards}", f"-DRS_XPDM_FRAMES={frames}",
+          f"-DRS_XPDM_TEXTURE={int(texture)}"]
     # Board's private "wdm.h" must not shadow the DDK's <wdm.h>.
     ddk = ["-iquote", BOARD, "-I", headers, "-isystem", sdk / "include/ddk",
            "-D_X86_=1", "-DNTDDI_WINVISTA=NTDDI_VISTA"]
@@ -177,6 +178,8 @@ def windows(tmp, host, floppy, args):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("NP2A_TEST_", "NP2A_RS_", "XPDM_"))}
         env.update(XPDM_CARDS=str(args.cards), XPDM_FRAMES=str(args.frames))
+        if args.texture:
+            env["XPDM_TEXTURE"] = "1"
         if testing:
             env["NP2A_TEST_ND2"] = "1"
         if slow:
@@ -230,6 +233,7 @@ def main():
     p.add_argument("--ddi-headers", type=Path)
     p.add_argument("--cards", type=int, choices=(0, 1, 2), default=2)
     p.add_argument("--hdi", type=Path, help="PCI-ready Xe10 disk, never booted directly")
+    p.add_argument("--texture", action="store_true", help="use a single 256x256 RGB565 video texture via Direct3D 7")
     p.add_argument("--frames", type=int, default=12)
     p.add_argument("--compare-transfer", action="store_true", help="compare with WDM readback over PCI")
     p.add_argument("--png", type=Path, help="new PNG path for the verified final screen")
@@ -237,10 +241,12 @@ def main():
     gpu.add_argument("--verify-metal", action="store_true", help="require Metal and compare every frame")
     gpu.add_argument("--cpu", action="store_true", help="disable the Metal rasterizer")
     args = p.parse_args()
-    if args.check and (args.hdi or args.llvm_mingw or args.ddi_headers):
+    if args.check and (args.hdi or args.llvm_mingw or args.ddi_headers or args.texture):
         p.error("use --check alone for the host checks")
     if not args.check and not (args.llvm_mingw and args.ddi_headers):
         p.error("provide --llvm-mingw and --ddi-headers or use --check")
+    if args.texture and not args.cards:
+        p.error("--texture requires a card")
     if not 2 <= args.frames <= 240:
         p.error("use 2 to 240 frames")
     if (args.verify_metal or args.cpu or args.compare_transfer or args.png) and not (args.hdi and args.cards):
@@ -256,7 +262,7 @@ def main():
         if args.check:
             return
         inputs(args.ddi_headers, tmp / "headers")
-        disk = build(tmp, args.llvm_mingw.resolve(), tmp / "headers", args.cards, args.frames)
+        disk = build(tmp, args.llvm_mingw.resolve(), tmp / "headers", args.cards, args.frames, args.texture)
         if args.hdi:
             host = HOST["build_host"](tmp / "host", instrument=instrument)
             windows(tmp, host, disk, args)

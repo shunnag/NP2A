@@ -136,8 +136,8 @@ static int copy_buffer(const Pair *pair, ULONG *control, UCHAR *pixels, const Re
 
 ULONG show_frame(const Render *q, ULONG size, UCHAR *pixels, ULONG *control)
 {
-    if (!test_machine() || !pixels || !control || !q || size < RENDER_BYTES(0) ||
-        q->draw.scene.triangles > RS3D_MAX_TRIANGLES || size != RENDER_BYTES(q->draw.scene.triangles) ||
+    if (!test_machine() || !pixels || !control || !q || size < RENDER_HEADER + WINDOW_BYTES(0) ||
+        size != render_bytes(q) || (q->image && !image_valid(q, q->image)) ||
         !targets_valid(q->base, q->draw.width, q->draw.height, q->pitch, q->depth, q->zPitch))
         return 0;
     ULONG w = q->draw.width, h = q->draw.height;
@@ -150,7 +150,14 @@ ULONG show_frame(const Render *q, ULONG size, UCHAR *pixels, ULONG *control)
     for (ULONG i = 0; i < pair.count; i++) {
         if (!NT_SUCCESS(call(pair.handle[i], RS3D_MODE, &m, sizeof m, NULL, 0))) goto out;
     }
-    if (!NT_SUCCESS(call(pair.handle[0], DRAW_BACK, &q->draw, size - 16, NULL, 0))) goto out;
+    if (q->image) {
+        if (!NT_SUCCESS(call(pair.handle[0], RS3D_TEXTURE, pixels + q->image, sizeof(RS3DTexture), NULL, 0)))
+            goto out;
+        xpdm_report(XP_TEXTURE, q->image);
+    }
+    if (!NT_SUCCESS(
+            call(pair.handle[0], q->image ? DRAW_TEX : DRAW_BACK, &q->draw, size - RENDER_HEADER, NULL, 0)))
+        goto out;
     xpdm_report(XP_SUBMIT, q->draw.scene.triangles);
     ok = copy_buffer(&pair, control, pixels, q, FALSE) &&
          (!q->depth || copy_buffer(&pair, control, pixels, q, TRUE));

@@ -9,9 +9,10 @@ enum { VRAM = XPDM_BYTES };
 _Static_assert(FB_SIZE == 3145728 && XRES == 1024 && YRES == 768, "one NT5 test mode");
 #define TEST_QUERY CTL_CODE(FILE_DEVICE_VIDEO, 0x950, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define TEST_SCENE CTL_CODE(FILE_DEVICE_VIDEO, 0x951, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
-#define DRAW_BACK RS3D_REQUEST(0x867)
-#define READ_BACK RS3D_REQUEST(0x868)
-#define READ_DEPTH RS3D_REQUEST(0x869)
+#define DRAW_BACK RS3D_REQUEST(0x870)
+#define READ_BACK RS3D_REQUEST(0x871)
+#define READ_DEPTH RS3D_REQUEST(0x872)
+#define DRAW_TEX RS3D_REQUEST(0x873)
 
 // Do not open a production RS3D device. Require the lab-only pair.
 static const GUID xpdmInterface = {
@@ -19,15 +20,26 @@ static const GUID xpdmInterface = {
 
 typedef struct {
     ULONG width, height;
-    RS3DScene scene;
+    union {
+        RS3DScene scene;
+        RS3DTexScene mapped;
+    };
 } Window3D;
 #define WINDOW_BYTES(n) (8u + RS3D_BYTES(n))
+#define MAPPED_BYTES(n) (8u + RS3D_TEX_BYTES(n))
 typedef struct {
-    ULONG base, pitch, depth, zPitch;
+    ULONG base, pitch, depth, zPitch, image;
     Window3D draw;
 } Render;
-#define RENDER_BYTES(n) (16u + WINDOW_BYTES(n))
-_Static_assert(RENDER_BYTES(RS3D_MAX_TRIANGLES) == sizeof(Render), "wire size");
+#define RENDER_HEADER 20u
+_Static_assert(RENDER_HEADER + MAPPED_BYTES(RS3D_MAX_TRIANGLES) == sizeof(Render), "wire size");
+
+static inline ULONG render_bytes(const Render *q)
+{
+    ULONG n = q->draw.scene.triangles;
+    if (n > RS3D_MAX_TRIANGLES) return 0;
+    return RENDER_HEADER + (q->image ? MAPPED_BYTES(n) : WINDOW_BYTES(n));
+}
 
 static inline int window_valid(ULONG base, ULONG width, ULONG height, ULONG pitch)
 {
@@ -45,6 +57,18 @@ static inline int targets_valid(ULONG base, ULONG width, ULONG height, ULONG pit
         depth > VRAM - zPitch * height)
         return 0;
     return depth >= base + pitch * height || depth + zPitch * height <= base;
+}
+
+// A level-zero RGB565 texture in the local video heap has one
+// canonical pitch. It must not intersect either destination.
+static inline int image_valid(const Render *q, ULONG base)
+{
+    if (base < FB_SIZE || (base & 3) || base > VRAM - sizeof(RS3DTexture) ||
+        !targets_valid(q->base, q->draw.width, q->draw.height, q->pitch, q->depth, q->zPitch))
+        return 0;
+    ULONG end = base + sizeof(RS3DTexture);
+    return (base >= q->base + q->draw.height * q->pitch || end <= q->base) &&
+           (!q->depth || base >= q->depth + q->draw.height * q->zPitch || end <= q->depth);
 }
 
 #ifdef RS_XPDM_LAB
@@ -72,6 +96,8 @@ enum {
     XP_REJECTED,
     XP_ZPITCH,
     XP_ZTRANSFER,
-    XP_INDEXED
+    XP_INDEXED,
+    XP_TEXTURE,
+    XP_PRESENT
 };
 #endif

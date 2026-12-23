@@ -206,6 +206,86 @@ static void depth_values(void)
     assert(!targets_valid(FB_SIZE, 640, 480, 2560, 0xfe000000, UINT32_MAX));
 }
 
+static DWORD float_bits(float x)
+{
+    DWORD v;
+    memcpy(&v, &x, sizeof v);
+    return v;
+}
+
+static void texture_states(void)
+{
+    DWORD v, seed = 305419896u;
+    assert(!texture_axis(0x7fc00000u, 0x3f800000u, &v));
+    assert(!texture_axis(0xc0000001u, 0x3f800000u, &v));
+    assert(!texture_axis(0, 0x3fc00001u, &v));
+    assert(!texture_axis(0, 0x3b7fffffu, &v));
+    assert(texture_axis(0x80000000u, 0x3b800000u, &v) && !v);
+    for (unsigned i = 0; i < 131072; i++) {
+        seed = 1664525u * seed + 1013904223u;
+        float u = (float)(int32_t)seed * 0x1p-30f;
+        seed = 1664525u * seed + 1013904223u;
+        float rw = 1.f / 256 + (seed & 0x7fffffu) * (1.49f / 8388608);
+        assert(texture_axis(float_bits(u), float_bits(rw), &v));
+        assert(v == float_bits(u * rw * 256.f));
+    }
+    Frame f;
+    initialize(&f);
+    Render *q = &f.target;
+    q->base = FB_SIZE;
+    q->pitch = 2560;
+    q->depth = q->base + 480 * q->pitch;
+    q->zPitch = 1280;
+    unsigned texels = q->depth + 480 * q->zPitch;
+    assert(!image_valid(q, q->base) && !image_valid(q, q->depth));
+    assert(!image_valid(q, texels - 4) && image_valid(q, texels));
+    assert(!image_valid(q, texels + 2) && !image_valid(q, 0));
+    assert(image_valid(q, VRAM - sizeof(RS3DTexture)));
+    assert(!image_valid(q, VRAM - sizeof(RS3DTexture) + 4) && !image_valid(q, UINT32_MAX - 3));
+    assert(render_bytes(q) == RENDER_HEADER + WINDOW_BYTES(0));
+    q->depth = q->zPitch = 0;
+    f.cleared = TRUE;
+    f.perspective = 1;
+    f.imageHandle = 91;
+    f.imageBase = texels;
+    BYTE data[3 * 32] = {0};
+    Vertices vertices = {data, sizeof data, 32, 0x1c4};
+    for (unsigned i = 0; i < 3; i++) {
+        BYTE *p = data + 32 * i;
+        sample(p, i == 1 ? 128 : 0, i == 2 ? 64 : 0, 0xffffffff);
+        put(p + 12, float_bits(.5f));
+        put(p + 24, float_bits(.25f));
+        put(p + 28, float_bits(-.5f));
+    }
+    BYTE stage[] = {25, 0, 8, 0, 0, 0, 0, 0,  91, 0, 0, 0, 0, 0, 1, 0,  2,  0, 0, 0, 0, 0, 2,
+                    0,  2, 0, 0, 0, 0, 0, 13, 0,  1, 0, 0, 0, 0, 0, 14, 0,  1, 0, 0, 0, 0, 0,
+                    16, 0, 2, 0, 0, 0, 0, 0,  17, 0, 2, 0, 0, 0, 0, 0,  18, 0, 1, 0, 0, 0};
+    DWORD off;
+    assert(!commands(&f, stage, sizeof(stage) - 1, &vertices, &off));
+    assert(commands(&f, stage, sizeof(stage), &vertices, &off));
+    assert(texture_ok(&f) && primitive(&f, &vertices, 0, 1, 2));
+    const RS3DTexVertex *p = q->draw.mapped.v;
+    assert(q->image == texels && p->s == float_bits(32.f) && p->t == float_bits(-64.f));
+    assert(render_bytes(q) == RENDER_HEADER + MAPPED_BYTES(1));
+    f.tex = 0;
+    assert(!primitive(&f, &vertices, 0, 1, 2));
+    f.tex = 91;
+    f.imageHandle = 92;
+    assert(!texture_ok(&f));
+    f.imageHandle = 91;
+    f.mip = 2;
+    assert(!texture_ok(&f));
+    f.mip = 1;
+    f.minFilter = 1;
+    assert(!texture_ok(&f));
+    f.minFilter = 2;
+    put(data + 12, 0x7fc00000);
+    assert(!primitive(&f, &vertices, 0, 1, 2));
+    assert(q->draw.mapped.triangles == 1);
+    q->draw.mapped.triangles = UINT32_MAX;
+    assert(!render_bytes(q));
+}
+
 static void transfer(unsigned cards)
 {
     V2Card *pair = calloc(cards, sizeof *pair);
@@ -296,8 +376,9 @@ int main(void)
     (void)xpdmInterface;
     parser();
     depth_values();
+    texture_states();
     transfer(1);
     transfer(2);
-    puts("XPDM DP2, vertex ranges, video memory and SLI readback OK");
+    puts("XPDM DP2, vertex ranges, RGB565 textures, video memory and SLI readback OK");
     return 0;
 }
