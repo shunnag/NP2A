@@ -2921,6 +2921,7 @@ enum SelfTest {
         func tile() -> NSBitmapImageRep {
             iconBitmap(NSApp.applicationIconImage, pixels: 256)
         }
+        let originalAppearance = NSApp.appearance
         let bundleTile = tile()
         var dockReport: [String: Any] = [:]
         // (icon style, interface, dark artwork expected)
@@ -2972,9 +2973,25 @@ enum SelfTest {
             dockReport[icon.rawValue] = seen
         }
         dock.readIconStyle = readStyle
+        // Clear the custom image under the same appearance as the reference.
+        // Let AppKit finish restoring the system-rendered image just as we
+        // wait for the selected artwork above. Keep the exact pixel check.
+        NSApp.appearance = originalAppearance
         dock.reset()
-        NSApp.appearance = nil
-        let reset = dock.icon == AppIcon.bundleIcon && dock.showsDarkArtwork == nil && sameBitmaps(tile(), bundleTile)
+        var reset = false
+        for attempt in 1...20 {
+            let restored = tile()
+            reset = dock.icon == AppIcon.bundleIcon && dock.showsDarkArtwork == nil && sameBitmaps(restored, bundleTile)
+            if reset || attempt == 20 {
+                dockReport["resetChecks"] = attempt
+                if !reset {
+                    dockReport["before"] = writePNG(bundleTile, "dock-before.png")
+                    dockReport["after"] = writePNG(restored, "dock-after.png")
+                }
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
         dockReport["reset"] = reset
         if !reset {
             fail("Dock tile: the reset does not show the bundle's icon")
