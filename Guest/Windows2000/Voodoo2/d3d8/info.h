@@ -47,6 +47,7 @@ static BOOL describe8(IDirect3D8 *api)
               L"%s\r\n%u x %u  %s\r\n\r\n"
               L"T&L  %s     D16  %s     D24S8  %s\r\n"
               L"%s  %u x %u     %s  %u\r\n"
+              L"%s  %u     %s  %u\r\n"
               L"DOT3  %s     BUMP  %s     BUMP + L  %s\r\n"
               L"V8U8  %s     L6V5U5  %s     X8L8V8U8  %s\r\n"
               L"DXT1  %s     DXT2  %s     DXT3  %s     DXT4  %s     DXT5  %s\r\n"
@@ -56,6 +57,8 @@ static BOOL describe8(IDirect3D8 *api)
               depth_type(api, f, D3DFMT_D16), depth_type(api, f, D3DFMT_D24S8),
               ja ? L"最大テクスチャ" : L"Max texture", caps.MaxTextureWidth, caps.MaxTextureHeight,
               ja ? L"同時使用枚数" : L"Simultaneous", caps.MaxSimultaneousTextures,
+              ja ? L"合成段数" : L"Blend stages", caps.MaxTextureBlendStages,
+              ja ? L"テクスチャ座標数" : L"Texture coordinates", caps.FVFCaps & D3DFVFCAPS_TEXCOORDCOUNTMASK,
               presence(caps.TextureOpCaps & D3DTEXOPCAPS_DOTPRODUCT3),
               presence(caps.TextureOpCaps & D3DTEXOPCAPS_BUMPENVMAP),
               presence(caps.TextureOpCaps & D3DTEXOPCAPS_BUMPENVMAPLUMINANCE),

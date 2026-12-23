@@ -126,6 +126,16 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
     }
     TRY("SetTexture", IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8 *)first));
     if (dual) TRY("Texture 1", IDirect3DDevice8_SetTexture(dev, 1, (IDirect3DBaseTexture8 *)second));
+    if (effects && !behind) {
+        DWORD passes = 0;
+        TRY(level == 2 ? "Validate BUMP+L" : level ? "Validate BUMP" : "Validate DOT3",
+            IDirect3DDevice8_ValidateDevice(dev, &passes));
+        if (passes != 1) {
+            operation = "Single-pass validation";
+            hr = E_FAIL;
+            return FALSE;
+        }
+    }
     const void *vertices = dual ? (const void *)two : transform ? (const void *)model : (const void *)v;
     unsigned stride = dual ? sizeof(Dual) : transform ? sizeof(Model) : sizeof(TL);
     if (vertex_dot) {
