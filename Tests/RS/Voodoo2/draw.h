@@ -74,7 +74,54 @@ static void text(HDC dc, int x, int y, int height, COLORREF color, const char *f
     DeleteObject(font);
 }
 
-static void present(DWORD crc)
+static DWORD render(unsigned pass)
+{
+    request(device[0], V2_PAINT, NULL, 0);
+    DWORD status = 0;
+    for (unsigned i = 0; i < 100; ++i) {
+        request(device[0], V2_READY, &status, sizeof status);
+        if (!(status & 0x70000000)) break;
+        Sleep(20);
+    }
+    EXPECT((status & 0x70000c00) == (pass == 1 ? 0u : 0x400u));
+    for (unsigned i = 0; i < 2; ++i) {
+        request(device[i], V2_READ_ROWS, rows, sizeof rows);
+        for (unsigned y = 0; y < V2_HEIGHT / 2; ++y)
+            for (unsigned x = 0; x < V2_WIDTH; ++x) frame[2*y+i][x] = rows[y][x];
+    }
+    return checksum();
+}
+
+static void banner(HDC dc, unsigned pass, DWORD crc)
+{
+    SYSTEM_INFO cpu;
+    OSVERSIONINFOA os;
+    GetSystemInfo(&cpu);
+    os.dwOSVersionInfoSize = sizeof os;
+    EXPECT(GetVersionExA(&os) && os.dwMajorVersion == 5 && os.dwMinorVersion == 0);
+    static char line[192];
+    HBRUSH panel = CreateSolidBrush(RGB(3, 14, 30));
+    RECT bounds = {0, 0, V2_WIDTH, 72};
+    FillRect(dc, &bounds, panel);
+    DeleteObject(panel);
+    SetBkMode(dc, TRANSPARENT);
+    text(dc, 20, 10, 22, RGB(240,248,255), "Tahoma",
+         pass == 1 ? "NP2A-RS   /   Voodoo2 SLI   /   Z16" : "NP2A-RS   /   Voodoo2 SLI");
+    wsprintfA(line, "Windows 2000 %s   /   %lu CPUs   /   RSV2.SYS test", os.szCSDVersion, cpu.dwNumberOfProcessors);
+    text(dc, 21, 42, 14, RGB(174,201,230), "Tahoma", line);
+    for (unsigned i = 0; i < 2; ++i) {
+        unsigned slot = addresses[i] >> 16;
+        wsprintfA(line, "00:%02X.0   %s", slot, slot == 12 ? "EVEN" : "ODD");
+        text(dc, 465, 15 + i*23, 15, slot == 12 ? RGB(64,207,251) : RGB(255,131,74), "Lucida Console", line);
+    }
+    wsprintfA(line, "%u x %u   RGB565", V2_WIDTH, V2_HEIGHT);
+    text(dc, 623, 15, 15, RGB(240,248,255), "Lucida Console", line);
+    wsprintfA(line, "CRC32    %08lX", crc);
+    text(dc, 623, 38, 15, RGB(177,208,232), "Lucida Console", line);
+    GdiFlush();
+}
+
+static void present(void)
 {
     EXPECT(GetSystemMetrics(SM_CXSCREEN) == V2_WIDTH && GetSystemMetrics(SM_CYSCREEN) == V2_HEIGHT);
     HWND w = CreateWindowExA(WS_EX_TOPMOST, "STATIC", "RSV2", WS_POPUP | WS_VISIBLE,
@@ -95,39 +142,23 @@ static void present(DWORD crc)
     bi.masks[0] = 0xf800;
     bi.masks[1] = 0x07e0;
     bi.masks[2] = 0x001f;
-    EXPECT(SetDIBitsToDevice(dc, 0, 0, V2_WIDTH, V2_HEIGHT, 0, 0, 0, V2_HEIGHT,
-                             frame, (const BITMAPINFO *)&bi, DIB_RGB_COLORS) == V2_HEIGHT);
-    GdiFlush();
-    /* The host compares every 565 pixel of this first Xe10 frame. */
-    report(20, crc);
-    Sleep(4000);
-
-    SYSTEM_INFO cpu;
-    OSVERSIONINFOA os;
-    GetSystemInfo(&cpu);
-    os.dwOSVersionInfoSize = sizeof os;
-    EXPECT(GetVersionExA(&os) && os.dwMajorVersion == 5 && os.dwMinorVersion == 0);
-    static char line[192];
-    HBRUSH panel = CreateSolidBrush(RGB(3, 14, 30));
-    RECT bounds = {0, 0, V2_WIDTH, 72};
-    FillRect(dc, &bounds, panel);
-    DeleteObject(panel);
-    SetBkMode(dc, TRANSPARENT);
-    text(dc, 20, 10, 22, RGB(240,248,255), "Tahoma", "NP2A-RS   /   Voodoo2 SLI");
-    wsprintfA(line, "Windows 2000 %s   /   %lu CPUs   /   RSV2.SYS test", os.szCSDVersion, cpu.dwNumberOfProcessors);
-    text(dc, 21, 42, 14, RGB(174,201,230), "Tahoma", line);
-    for (unsigned i = 0; i < 2; ++i) {
-        unsigned slot = addresses[i] >> 16;
-        wsprintfA(line, "00:%02X.0   %s", slot, slot == 12 ? "EVEN" : "ODD");
-        text(dc, 465, 15 + i*23, 15, slot == 12 ? RGB(64,207,251) : RGB(255,131,74), "Lucida Console", line);
+    DWORD first = 0;
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        DWORD crc = render(pass);
+        if (pass == 0) first = crc;
+        else EXPECT(pass == 1 ? crc != first : crc == first);
+        EXPECT(SetDIBitsToDevice(dc, 0, 0, V2_WIDTH, V2_HEIGHT, 0, 0, 0, V2_HEIGHT,
+                                 frame, (const BITMAPINFO *)&bi, DIB_RGB_COLORS) == V2_HEIGHT);
+        GdiFlush();
+        /* First compare every pixel. Annotate only the second scene
+           and the restoration of the untouched first buffer. */
+        report(23 + pass, crc);
+        Sleep(3000);
+        if (!pass) continue;
+        banner(dc, pass, crc);
+        report(25 + pass, crc);
+        Sleep(3000);
     }
-    wsprintfA(line, "%u x %u   RGB565", V2_WIDTH, V2_HEIGHT);
-    text(dc, 623, 15, 15, RGB(240,248,255), "Lucida Console", line);
-    wsprintfA(line, "CRC32    %08lX", crc);
-    text(dc, 623, 38, 15, RGB(177,208,232), "Lucida Console", line);
-    GdiFlush();
-    report(21, crc);
-    Sleep(4000);
     ReleaseDC(w, dc);
     ShowCursor(TRUE);
     DestroyWindow(w);
@@ -144,19 +175,6 @@ static void draw(void)
     open_devices();
     request(device[0], V2_SETUP, NULL, 0);
     request(device[1], V2_SETUP, NULL, 0);
-    request(device[0], V2_PAINT, NULL, 0);
-    DWORD status = 0;
-    for (unsigned i = 0; i < 100; ++i) {
-        request(device[0], V2_READY, &status, sizeof status);
-        if (!(status & 0x70000000)) break;
-        Sleep(20);
-    }
-    EXPECT((status & 0x70000c00) == 0x400);
-    for (unsigned i = 0; i < 2; ++i) {
-        request(device[i], V2_READ_ROWS, rows, sizeof rows);
-        for (unsigned y = 0; y < V2_HEIGHT / 2; ++y)
-            for (unsigned x = 0; x < V2_WIDTH; ++x) frame[2*y+i][x] = rows[y][x];
-        CloseHandle(device[i]);
-    }
-    present(checksum());
+    present();
+    for (unsigned i = 0; i < 2; ++i) CloseHandle(device[i]);
 }

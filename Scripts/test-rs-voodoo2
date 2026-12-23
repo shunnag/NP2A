@@ -100,6 +100,7 @@ def main():
     p.add_argument("--prepare-pci", action="store_true", help="stage NEC98 SP4 PCI service on the copy first")
     p.add_argument("--draw", action="store_true", help="run RSV2.SYS on the disposable Windows copy")
     p.add_argument("--wdm-png", type=Path, help="save the verified guest test image to a new file")
+    p.add_argument("--wdm-depth-png", type=Path, help="save the verified second guest screen with Z testing")
     args = p.parse_args()
     if args.software_only and args.hdi:
         p.error("--hdi requires the RS core")
@@ -109,10 +110,12 @@ def main():
         p.error("--prepare-pci requires --hdi")
     if args.draw and (not args.hdi or args.cards != 2):
         p.error("--draw requires --hdi and --cards 2")
-    if args.wdm_png and (not args.draw or os.path.lexists(args.wdm_png)):
-        p.error("--wdm-png requires --draw and a new file")
-    if args.png and os.path.lexists(args.png):
-        p.error("--png does not overwrite existing files")
+    screenshots = (("wdm.png", args.wdm_png), ("wdm-depth.png", args.wdm_depth_png))
+    if not args.draw and any(path for _, path in screenshots):
+        p.error("guest screenshots require --draw")
+    outputs = [path for path in (args.png, args.wdm_png, args.wdm_depth_png) if path]
+    if any(os.path.lexists(path) for path in outputs) or len({p.resolve() for p in outputs}) != len(outputs):
+        p.error("each output requires a distinct new path")
     output = [args.png.absolute()] if args.png else []
     if args.hdi and (not args.llvm_mingw or not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi"):
         p.error("Supply an installed HDI and --llvm-mingw")
@@ -132,9 +135,10 @@ def main():
         if args.hdi:
             PCI["windows"](binary, tmp, args.llvm_mingw.resolve(), args.hdi.resolve(),
                            count=args.cards, prepare=args.prepare_pci, extra=build_driver if args.draw else None)
-            if args.wdm_png:
-                with (tmp / "wdm.png").open("rb") as src, args.wdm_png.open("xb") as dst:
-                    shutil.copyfileobj(src, dst)
+            for name, path in screenshots:
+                if path:
+                    with (tmp / name).open("rb") as src, path.open("xb") as dst:
+                        shutil.copyfileobj(src, dst)
 
 
 if __name__ == "__main__":

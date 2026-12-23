@@ -9,10 +9,12 @@ extern void v2_check(const char *);
 extern void v2_arm(void);
 extern void v2_disarm(void);
 extern int v2_windows_sync(uint16_t *, unsigned);
-extern void v2_wdm_reference(const uint16_t *);
-extern void v2_save_desktop(const uint16_t *);
+extern void v2_wdm_reference(const uint16_t *, int);
+extern void v2_save_desktop(const uint16_t *, int);
 
 static unsigned installing, synced, captured, due, guest_crc;
+static const unsigned v2_pass[] = {23, 24, 26, 25, 27};
+static const unsigned v2_swap[] = {1, 2, 2, 3, 3};
 static uint16_t scan[800*600], display[800*600];
 
 static void board_report(unsigned key, unsigned value)
@@ -28,9 +30,9 @@ static void board_report(unsigned key, unsigned value)
         installing = 0;
         printf("RSV2.SYS restart requested: %u\n", value);
         break;
-    case 20: case 21:
-        CHECK(drawing && stage && key == 20 + captured && !due);
-        printf("RSPCI returned CRC32=%08x, pass %u\n", value, key-19);
+    case 23: case 24: case 25: case 26: case 27:
+        CHECK(drawing && stage && captured < 5 && key == v2_pass[captured] && !due);
+        printf("RSPCI returned CRC32=%08x, swap %u, %s\n", value, synced, key < 26 ? "raw" : "header");
         guest_crc = value;
         due = frames + 60;
         break;
@@ -42,25 +44,25 @@ static void desktop(void)
 {
     np2a_framebuffer f;
     CHECK(api->get_framebuffer(&f) == NP2A_OK && f.format == NP2A_PIXEL_FORMAT_BGRX8888);
-    CHECK(f.width == 800 && f.height == 600 && synced == 1);
+    CHECK(f.width == 800 && f.height == 600 && synced == v2_swap[captured]);
     for (int y = 0; y < 600; ++y) {
         const uint8_t *p = f.pixels + y * f.bytes_per_row;
         for (int x = 0; x < 800; ++x, p += 4)
             display[800*y+x] = ((p[2] & 248) << 8) | ((p[1] & 252) << 3) | (p[0] >> 3);
     }
     CHECK(guest_crc == crc32(0, (const Bytef *)scan, sizeof scan));
-    if (!captured) {
-        v2_wdm_reference(scan);
+    if (v2_pass[captured] < 26) {
+        v2_wdm_reference(scan, synced == 2);
         unsigned wrong = 0;
         for (int i = 0; i < 800*600; ++i) wrong += display[i] != scan[i];
         printf("WDM: %u / 480000 pixels differ on the Windows desktop\n", wrong);
         CHECK(!wrong);
     } else {
-        /* The guest only adds a diagnostic header to its second frame.
-         * Never export a screenshot of an unrelated window or desktop. */
+        /* Only export after comparing the entire raw frame and
+         * verifying the guest changed just the diagnostic header. */
         CHECK(!memcmp(display + 72*800, scan + 72*800, (600-72)*800*2));
         CHECK(memcmp(display, scan, 72*800*2));
-        v2_save_desktop(display);
+        v2_save_desktop(display, synced == 2);
     }
     captured++;
     due = 0;

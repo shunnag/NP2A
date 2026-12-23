@@ -174,14 +174,15 @@ static void png(const char *path, const uint16_t *pixels, unsigned w, unsigned h
 }
 
 #ifndef V2_STANDALONE
-void v2_wdm_reference(const uint16_t *pixels)
+void v2_wdm_reference(const uint16_t *pixels, int depth)
 {
     V2Stream *cmd = calloc(1, sizeof *cmd);
     V2Card *one = calloc(1, sizeof *one);
     uint16_t *ref = malloc(800 * 600 * 2);
     REQUIRE(cmd && one && ref);
     configure(one, 800, 600, false);
-    v2_scene(cmd, 800, 600);
+    if (depth) v2_z_scene(cmd, 800, 600);
+    else v2_scene(cmd, 800, 600);
     feed(one, cmd);
     REQUIRE(v2_vblank(one, NULL) && v2_scanout(one, NULL, ref, 800 * 600));
     REQUIRE(!memcmp(pixels, ref, 800 * 600 * 2));
@@ -190,9 +191,9 @@ void v2_wdm_reference(const uint16_t *pixels)
     free(cmd);
 }
 
-void v2_save_desktop(const uint16_t *pixels)
+void v2_save_desktop(const uint16_t *pixels, int depth)
 {
-    png("wdm.png", pixels, 800, 600);
+    png(depth ? "wdm-depth.png" : "wdm.png", pixels, 800, 600);
 }
 #endif
 
@@ -307,9 +308,107 @@ static void exercise(unsigned width, unsigned height, const char *dump)
     free(out); free(single); free(s); free(cards);
 }
 
+/* A full-screen quad made from two triangles. The exact Z at each
+ * pixel centre is base + 2*x - 4*y - 1. Read both planes through the
+ * linear aperture and compare with the formula, independent of v2_plane. */
+static void depth_test(void)
+{
+    V2Card *c = calloc(2, sizeof *c);
+    V2Stream *s = calloc(1, sizeof *s);
+    REQUIRE(c && s);
+    configure(c, 64, 33, true);
+    unsigned cases = 0;
+    for (unsigned high = 0; high < 2; ++high)
+    for (unsigned cmp = 0; cmp < 8; ++cmp)
+    for (unsigned mask = 1; mask < 4; ++mask) {
+        int base = high ? 65521 : 96, old = high ? 65520 : 127;
+        s->n = 0;
+        v2_push(s, V2_ZA, 0x9a0000 | old);
+        v2_push(s, V2_FBZ, V2_RGB | V2_WRITE_Z | V2_TEST_Z | 1);
+        v2_rect(s, 0, 0, 64, 33, 0x183a75);
+        v2_push(s, V2_FBZ, 1 | V2_TEST_Z | (cmp << 5) | (mask << 9));
+        v2_push(s, V2_Z, (uint32_t)base << 12);
+        v2_push(s, V2_Z + 32, 2u << 12);
+        v2_push(s, V2_Z + 64, (uint32_t)(-4 * 4096));
+        v2_push(s, V2_COLOR_PATH, 2 | V2_CLAMP);
+        v2_push(s, V2_COLOR1, 0x5ac7cd);
+        v2_quad(s, 0, 0, 64, 33);
+        feed(c, s);
+        feed(c+1, s);
+        for (unsigned y = 0; y < 33; ++y) {
+            V2Card *chip = c + (y & 1);
+            for (unsigned x = 0; x < 64; x += 2) {
+                uint32_t rgb, depth;
+                unsigned off = V2_LFB + y * 2048 + 2 * x;
+                REQUIRE(v2_put(chip, V2_LFB_MODE, 0) && v2_get(chip, off, &rgb));
+                REQUIRE(v2_put(chip, V2_LFB_MODE, V2_READ_Z) && v2_get(chip, off, &depth));
+                for (int j = 0; j < 2; ++j) {
+                    int z = base + 2*((int)x+j) - 4*(int)y - 1;
+                    if (z < 0) z = 0;
+                    if (z > 65535) z = 65535;
+                    bool pass = cmp & (z < old ? 1 : z == old ? 2 : 4);
+                    uint16_t expect = v2_rgb(pass && (mask & 1) ? 0x5ac7cd : 0x183a75);
+                    REQUIRE((uint16_t)(rgb >> (16*j)) == expect);
+                    REQUIRE((uint16_t)(depth >> (16*j)) == (pass && (mask & 2) ? z : old));
+                    ++cases;
+                }
+            }
+        }
+    }
+    /* Single-card double RGB at 1024x768 fits. Adding a third surface
+       would exceed the installed 4 MiB framebuffer on that board. */
+    configure(c, 1024, 768, false);
+    uint32_t value;
+    REQUIRE(v2_put(c, V2_LFB_MODE, V2_READ_Z) && !v2_get(c, V2_LFB, &value));
+    REQUIRE(v2_put(c, V2_FBZ, V2_WRITE_Z) && !v2_put(c, V2_FILL, 0));
+    configure(c, 1024, 768, true);
+    REQUIRE(v2_put(c, V2_FBZ, V2_WRITE_Z) && v2_put(c, V2_FILL, 0));
+    REQUIRE(v2_put(c, V2_LFB_MODE, 3 << 6) && !v2_get(c, V2_LFB, &value));
+    printf("Z: %u pixels, all 8 comparisons, 3 masks, colour and depth readback OK\n", cases);
+    free(c);
+    free(s);
+}
+
+static void flip_test(void)
+{
+    enum { N = 800 * 600 };
+    V2Card *c = calloc(3, sizeof *c);
+    V2Stream *s = calloc(1, sizeof *s);
+    uint16_t *image = malloc(N*2), *first = malloc(N*2), *ref = malloc(N*2);
+    REQUIRE(c && s && image && first && ref);
+    configure(c, 800, 600, true);
+    configure(c+2, 800, 600, false);
+    for (unsigned i = 0; i < 3; ++i) {
+        if (!i) v2_scene(s, 800, 600);
+        if (i == 1) v2_z_scene(s, 800, 600);
+        if (i == 2) { s->n = 0; v2_push(s, V2_SWAP, 1); }
+        feed(c, s);
+        REQUIRE(!v2_vblank(c, c+1));
+        feed(c+1, s);
+        feed(c+2, s);
+        REQUIRE(v2_scanout(c, c+1, image, N));
+        if (i) REQUIRE(!memcmp(image, ref, N*2)); /* Previous front is still visible. */
+        REQUIRE(v2_vblank(c, c+1) && v2_vblank(c+2, NULL));
+        REQUIRE(c[0].front == (1 - (i & 1)) && c[1].front == c[0].front);
+        REQUIRE(v2_scanout(c, c+1, image, N) && v2_scanout(c+2, NULL, ref, N));
+        REQUIRE(!memcmp(image, ref, N*2));
+        if (!i) memcpy(first, image, N*2);
+        if (i == 1) {
+            REQUIRE(memcmp(first, image, N*2) && c[0].rejected && c[1].rejected);
+            REQUIRE(c[0].rejected + c[1].rejected == c[2].rejected);
+        }
+        if (i == 2) REQUIRE(!memcmp(first, image, N*2));
+        printf("flip %u: front %u CRC32=%08lx rejected=%llu\n", i+1, c[0].front,
+               crc32(0, (const Bytef *)image, N*2), (unsigned long long)c[2].rejected);
+    }
+    free(image); free(first); free(ref); free(s); free(c);
+}
+
 void v2_check(const char *dump)
 {
     check_edges();
+    depth_test();
+    flip_test();
     exercise(640, 480, NULL);
     exercise(800, 600, NULL);
     exercise(1024, 768, dump);

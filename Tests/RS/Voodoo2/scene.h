@@ -53,7 +53,7 @@ static unsigned v2_tint(unsigned rgb, double light, double white)
 }
 
 typedef struct { double x, y, z; } V2Vector;
-typedef struct { V2Point p[3]; double depth; unsigned color, order; } V2Facet;
+typedef struct { V2Point p[3]; int z[3]; double depth; unsigned color, order; } V2Facet;
 
 static int v2_depth(const void *p, const void *q)
 {
@@ -70,7 +70,24 @@ static V2Vector v2_ring(double u, double v, double angle, double tilt)
                       z * cos(tilt) + y * sin(tilt)};
 }
 
-static void v2_rings(V2Stream *s, unsigned width, unsigned height)
+/* Convert projected depths into the chip's starting Z and per-pixel
+ * gradients. Coordinates have four fractional bits, Z has twelve. */
+static bool v2_z_plane(V2Stream *s, const V2Facet *f)
+{
+    V2Point a = f->p[0], b = f->p[1], c = f->p[2];
+    int64_t det = v2_side(a, b, c);
+    if (!det) return false;
+    int64_t dzb = f->z[1] - f->z[0], dzc = f->z[2] - f->z[0];
+    int64_t dx = (dzb * (c.y-a.y) - dzc * (b.y-a.y)) * 65536 / det;
+    int64_t dy = (dzc * (b.x-a.x) - dzb * (c.x-a.x)) * 65536 / det;
+    if (dx < INT32_MIN || dx > INT32_MAX || dy < INT32_MIN || dy > INT32_MAX) abort();
+    v2_push(s, V2_Z, (uint32_t)f->z[0] * 4096);
+    v2_push(s, V2_Z + 32, (uint32_t)dx);
+    v2_push(s, V2_Z + 64, (uint32_t)dy);
+    return true;
+}
+
+static void v2_rings(V2Stream *s, unsigned width, unsigned height, bool depth)
 {
     enum { N = 52, M = 14 };
     V2Facet *facets = calloc(4 * N * M, sizeof(V2Facet));
@@ -81,6 +98,11 @@ static void v2_rings(V2Stream *s, unsigned width, unsigned height)
         double angle = ring ? -0.49 : 0.44;
         double tilt = ring ? 0.8 : -0.84;
         double cx = width * (ring ? .625 : .375), cy = height * .46;
+        if (depth) {
+            angle = ring ? 0.84 : -0.79;
+            tilt = ring ? -0.92 : 0.86;
+            cy = height * (ring ? 0.57 : 0.43);
+        }
         for (int u = 0; u < N; ++u) for (int v = 0; v < M; ++v) {
             V2Vector pts[4];
             for (int j = 0; j < 4; ++j)
@@ -106,14 +128,17 @@ static void v2_rings(V2Stream *s, unsigned width, unsigned height)
                     double scale = height * 1.26 / (1.0 - points[j].z * .45);
                     f->p[j].x = (int)lround(16 * (cx + scale * points[j].x));
                     f->p[j].y = (int)lround(16 * (cy + scale * points[j].y));
+                    if (depth)
+                        f->z[j] = (int)lround(32768 - 72000 * points[j].z / (1.0 - points[j].z * .45));
                 }
             }
         }
     }
-    qsort(facets, count, sizeof *facets, v2_depth);
-    v2_push(s, V2_COLOR_PATH, 2);
+    if (!depth) qsort(facets, count, sizeof *facets, v2_depth);
+    v2_push(s, V2_COLOR_PATH, 2 | (depth ? V2_CLAMP : 0));
     for (unsigned i = 0; i < count; ++i) {
         const V2Facet *f = facets + i;
+        if (depth && !v2_z_plane(s, f)) continue;
         v2_push(s, V2_COLOR1, f->color);
         v2_face(s, f->p[0], f->p[1], f->p[2]);
     }
@@ -144,7 +169,7 @@ static void v2_texture(V2Stream *s, unsigned unit, unsigned x, unsigned y, unsig
     v2_quad(s, x, y, w, w / 4);
 }
 
-static void v2_scene(V2Stream *s, unsigned width, unsigned height)
+static void v2_backdrop(V2Stream *s, unsigned width, unsigned height)
 {
     s->n = 0;
     v2_push(s, V2_FBZ, V2_BACK | V2_RGB | 1);
@@ -167,7 +192,26 @@ static void v2_scene(V2Stream *s, unsigned width, unsigned height)
         v2_rect(s, 0, y, width, 1, 0x23344f);
     v2_push(s, V2_CLIP_X, width);
     v2_push(s, V2_CLIP_Y, height);
-    v2_rings(s, width, height);
+}
+
+static void v2_z_scene(V2Stream *s, unsigned width, unsigned height)
+{
+    v2_backdrop(s, width, height);
+    /* Keep the colour backdrop. Clear just the Z buffer and submit
+       unsorted triangles. Both boards see the same global Y coordinate. */
+    v2_push(s, V2_FBZ, V2_BACK | V2_WRITE_Z | 1);
+    v2_push(s, V2_ZA, 0xffff);
+    v2_push(s, V2_FILL, 0);
+    v2_push(s, V2_FBZ, V2_BACK | V2_RGB | V2_WRITE_Z | V2_TEST_Z | V2_LT | 1);
+    v2_rings(s, width, height, true);
+    v2_push(s, V2_SWAP, 1);
+}
+
+static void v2_scene(V2Stream *s, unsigned width, unsigned height)
+{
+    v2_backdrop(s, width, height);
+    v2_rings(s, width, height, false);
+    const unsigned d = width / 20;
     unsigned w = (width / 5) & ~3u, bottom = height - w / 4 - d / 2;
     v2_texture(s, 0, d, bottom, w);
     v2_texture(s, 1, width - d - w, bottom, w);

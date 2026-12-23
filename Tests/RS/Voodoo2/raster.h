@@ -9,13 +9,15 @@
 #include <string.h>
 
 enum {
-    V2_STATUS = 0, V2_AX = 8, V2_RED = 0x20, V2_S = 0x34, V2_T = 0x38,
+    V2_STATUS = 0, V2_AX = 8, V2_RED = 0x20, V2_Z = 0x2c, V2_S = 0x34, V2_T = 0x38,
     V2_TRI = 0x80, V2_COLOR_PATH = 0x104, V2_FBZ = 0x110, V2_LFB_MODE = 0x114,
     V2_CLIP_X = 0x118, V2_CLIP_Y = 0x11c, V2_NOP = 0x120, V2_FILL = 0x124,
-    V2_SWAP = 0x128, V2_COLOR1 = 0x148, V2_DIM = 0x20c,
+    V2_SWAP = 0x128, V2_ZA = 0x130, V2_COLOR1 = 0x148, V2_DIM = 0x20c,
     V2_INIT1 = 0x214, V2_INIT2 = 0x218, V2_INIT6 = 0x248, V2_TEX_MODE = 0x300, V2_TEX_BASE = 0x30c,
     V2_LFB = 0x400000, V2_TEX = 0x800000, V2_TMU_APERTURE = 0x200000,
     V2_RGB = 1 << 9, V2_BACK = 1 << 14, V2_SLI = 1 << 23, V2_SYNC = 3 << 9, V2_MASTER = 1 << 8,
+    V2_TEST_Z = 1 << 4, V2_LT = 1 << 5, V2_EQ = 1 << 6, V2_GT = 1 << 7, V2_WRITE_Z = 1 << 10,
+    V2_READ_Z = 2 << 6, V2_CLAMP = 1 << 28,
     V2_TEX_COLOR = (1 << 27) | 1, V2_565 = 10 << 8, V2_REPLACE = (1 << 12) | (1 << 18),
     V2_PCI_INIT = 1, V2_PCI_SELECT = 1 << 10, V2_PCI_SLAVE = 1 << 11, V2_PCI_SNOOP = 1 << 23,
     V2_WORDS = 4 * 1024 * 1024 / 2
@@ -26,7 +28,7 @@ typedef struct {
     bool enabled;
     unsigned front, pending;
     uint32_t reg[256], mode[2], texbase[2];
-    uint64_t stores, triangles, fragments, downloads;
+    uint64_t stores, triangles, fragments, downloads, rejected;
     uint16_t frame[V2_WORDS];
     uint16_t texture[2][V2_WORDS];
 } V2Card;
@@ -111,7 +113,14 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     V2Surface s;
     if (!v2_surface(c, &s)) return false;
     uint32_t fbz = c->reg[V2_FBZ/4], path = c->reg[V2_COLOR_PATH/4];
-    if ((fbz & ~(V2_RGB | V2_BACK | 1u)) || !(fbz & V2_RGB)) return false;
+    if (fbz & ~(V2_RGB | V2_BACK | 1u | V2_TEST_Z | V2_LT | V2_EQ | V2_GT | V2_WRITE_Z))
+        return false;
+    bool depth = (fbz & (V2_WRITE_Z | (triangle ? V2_TEST_Z : 0))) != 0;
+    /* Double-buffered RGB plus exactly one shared auxiliary buffer.
+       This lab implements integer Z on constant-colour triangles only. */
+    if (depth && (s.words > V2_WORDS / 3 || (triangle && path != (2 | V2_CLAMP)))) return false;
+    if (depth) path &= ~V2_CLAMP;
+    if (!(fbz & (V2_RGB | V2_WRITE_Z))) return false;
     unsigned buf = c->front ^ !!(fbz & V2_BACK);
     uint32_t lr = c->reg[V2_CLIP_X/4], tb = c->reg[V2_CLIP_Y/4];
     unsigned l = 0, t = 0, r = s.width, b = s.height;
@@ -156,6 +165,29 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         unsigned first = l, end = r;
         int y16 = (int)y * 16 + 8;
         if (triangle && !v2_span(v, y16, &first, &end)) continue;
+        if (depth) {
+            uint16_t *z = c->frame + v2_index(&s, 2, 0, y);
+            if (!triangle) {
+                /* FASTFILL ignores the comparison, obeys both write masks. */
+                if (fbz & V2_WRITE_Z) for (unsigned x = first; x < end; ++x)
+                    z[x] = (uint16_t)c->reg[V2_ZA/4];
+                if (!(fbz & V2_RGB)) continue;
+            } else {
+                for (unsigned x = first; x < end; ++x) {
+                    int dx = (int)x * 16 + 8 - v[0].x, dy = y16 - v[0].y;
+                    int64_t plane = v2_plane(c, V2_Z, dx, dy, 12);
+                    uint16_t src = plane < 0 ? 0 : plane > 65535 ? 65535 : (uint16_t)plane;
+                    unsigned flag = src < z[x] ? V2_LT : src > z[x] ? V2_GT : V2_EQ;
+                    if ((fbz & V2_TEST_Z) && !(fbz & flag)) {
+                        c->rejected++;
+                        continue;
+                    }
+                    if (fbz & V2_WRITE_Z) z[x] = src;
+                    if (fbz & V2_RGB) { row[x] = solid; c->fragments++; }
+                }
+                continue;
+            }
+        }
         c->fragments += end - first;
         if (!triangle || path == 2) {
             for (unsigned x = first; x < end; ++x) row[x] = solid;
@@ -188,11 +220,15 @@ static bool v2_linear(V2Card *c, unsigned off, bool write, uint32_t *value)
 {
     V2Surface s;
     uint32_t fmt = c->reg[V2_LFB_MODE/4];
-    if (!v2_surface(c, &s) || (fmt & ~0x50u)) return false;
+    if (!v2_surface(c, &s) || (fmt & ~0xd0u) || (fmt & 0xc0) == 0xc0) return false;
     unsigned x = (off >> 1) & 1023, y = (off - V2_LFB) >> 11;
     if (x + 1 >= s.width || y >= s.height) return false;
     if (y % s.step != s.phase) return write;
     unsigned buf = c->front ^ !!(fmt & (write ? 16 : 64));
+    if (!write && (fmt & V2_READ_Z)) {
+        if (s.words > V2_WORDS / 3) return false;
+        buf = 2;
+    }
     uint16_t *p = c->frame + v2_index(&s, buf, x, y);
     if (write) {
         p[0] = (uint16_t)*value;
@@ -241,13 +277,13 @@ static bool v2_put(V2Card *c, unsigned off, uint32_t val)
         if (!(c->pci & V2_PCI_INIT)) return false;
         break;
     case V2_CLIP_X: case V2_CLIP_Y: case V2_FBZ: case V2_COLOR_PATH:
-    case V2_LFB_MODE: case V2_COLOR1: break;
+    case V2_LFB_MODE: case V2_COLOR1: case V2_ZA: break;
     default: {
-        /* Position, three color planes and one shared pair of affine
+        /* Position, three color planes, Z and one shared pair of affine
            S/T planes, including their X and Y increments. */
         unsigned group = (reg - 0x20u) % 0x20;
         if (reg < V2_AX || reg >= V2_TRI ||
-            (reg >= 0x20 && group > 8 && group != 0x14 && group != 0x18)) return false;
+            (reg >= 0x20 && group > 12 && group != 0x14 && group != 0x18)) return false;
         break;
     }
     }

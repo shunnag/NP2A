@@ -173,7 +173,7 @@ static void probe_windows(const char *fd, unsigned count)
     CHECK(boards == count && ids == count && slots == (1u << count) - 1);
 #ifdef RS_V2_LAB
     if (drawing) {
-        CHECK(captured == 2 && stage == 1);
+        CHECK(captured == 5 && synced == 3 && stage == 1);
         v2_disarm();
     }
 #endif

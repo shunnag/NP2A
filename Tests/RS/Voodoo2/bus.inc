@@ -147,10 +147,11 @@ V2_API int v2_windows_sync(uint16_t *frame, unsigned pixels)
     V2_REQUIRE(v2_scanout(v2_chip, v2_chip + 1, frame, pixels));
     for (unsigned i = 0; i < 2; ++i) {
         V2Card *c = v2_chip + i;
-        printf("WDM board %u: %llu triangles, %llu fragments, %llu texels\n",
-               i, (unsigned long long)c->triangles, (unsigned long long)c->fragments,
-               (unsigned long long)c->downloads);
+        printf("WDM board %u front=%u: %llu triangles, %llu fragments, %llu texels, %llu Z rejects\n",
+               i, c->front, (unsigned long long)c->triangles, (unsigned long long)c->fragments,
+               (unsigned long long)c->downloads, (unsigned long long)c->rejected);
         V2_REQUIRE(c->triangles && c->fragments && c->downloads);
+        if (!c->front) V2_REQUIRE(c->rejected);
     }
     return 1;
 }

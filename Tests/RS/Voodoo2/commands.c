@@ -21,5 +21,10 @@ int main(void)
     emit("setupWords", &stream);
     v2_scene(&stream, 800, 600);
     emit("paintWords", &stream);
+    v2_z_scene(&stream, 800, 600);
+    emit("depthWords", &stream);
+    stream.n = 0;
+    v2_push(&stream, V2_SWAP, 1);
+    emit("restoreWords", &stream);
     return 0;
 }

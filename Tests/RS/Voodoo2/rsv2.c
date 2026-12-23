@@ -28,7 +28,8 @@ typedef struct {
     BUS_INTERFACE_STANDARD bus;
     PULONG words;
     ULONG role;
-    BOOLEAN live, configured, painted;
+    BOOLEAN live, configured;
+    unsigned submitted, reads;
 } Board;
 
 /* Private leaf, provided only by the explicitly armed disposable core. */
@@ -78,7 +79,8 @@ static NTSTATUS query_bus(Board *b)
 static void stop(Board *b)
 {
     if (b->live) IoSetDeviceInterfaceState(&b->path, FALSE);
-    b->live = b->configured = b->painted = FALSE;
+    b->live = b->configured = FALSE;
+    b->submitted = b->reads = 0;
     if (b->words) MmUnmapIoSpace(b->words, WINDOW);
     b->words = NULL;
     if (b->bus.InterfaceDereference) b->bus.InterfaceDereference(b->bus.Context);
@@ -142,7 +144,7 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
     if (sp->Parameters.DeviceIoControl.InputBufferLength) return STATUS_INVALID_PARAMETER;
     if (code == V2_TEST_ID || code == V2_READY) {
         if (n != sizeof(ULONG) || !irp->AssociatedIrp.SystemBuffer) return STATUS_INVALID_PARAMETER;
-        if (code == V2_READY && !b->painted) return STATUS_DEVICE_NOT_READY;
+        if (code == V2_READY && !b->submitted) return STATUS_DEVICE_NOT_READY;
         *(ULONG *)irp->AssociatedIrp.SystemBuffer =
             code == V2_TEST_ID ? b->role : READ_REGISTER_ULONG(b->words);
         irp->IoStatus.Information = sizeof(ULONG);
@@ -157,23 +159,37 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
         return STATUS_SUCCESS;
     }
     if (!b->configured) return STATUS_DEVICE_NOT_READY;
-    if (code == V2_PAINT && !n && !b->role && !b->painted) {
-        send(b, paintWords, RTL_NUMBER_OF(paintWords));
-        b->painted = TRUE;
+    if (code == V2_PAINT && !n && !b->role && b->submitted == b->reads) {
+        /* A, B, A. Never accept arbitrary registers or values from user mode. */
+        switch (b->submitted) {
+        case 0: send(b, paintWords, RTL_NUMBER_OF(paintWords)); break;
+        case 1: send(b, depthWords, RTL_NUMBER_OF(depthWords)); break;
+        case 2: send(b, restoreWords, RTL_NUMBER_OF(restoreWords)); break;
+        default: return STATUS_INVALID_DEVICE_REQUEST;
+        }
+        ++b->submitted;
         return STATUS_SUCCESS;
     }
     if (code != V2_READ_ROWS || n != V2_HALF_BYTES || !irp->MdlAddress ||
         MmGetMdlByteCount(irp->MdlAddress) < n) return STATUS_INVALID_DEVICE_REQUEST;
+    if (b->reads >= 3 || (!b->role && b->reads == b->submitted)) return STATUS_DEVICE_NOT_READY;
     PULONG dst = MmGetSystemAddressForMdlSafe(irp->MdlAddress, NormalPagePriority);
     if (!dst) return STATUS_INSUFFICIENT_RESOURCES;
     /* Read each board's own BAR after the synchronized swap. Disable
      * snooping before selecting the secondary to avoid two bus drivers. */
     if (b->role && !select_board(b, INIT | SLAVE | SELECT_SLAVE)) return STATUS_IO_DEVICE_ERROR;
-    if ((READ_REGISTER_ULONG(b->words) & 0x70000c00) != 0x400) return STATUS_DEVICE_NOT_READY;
-    for (unsigned y = b->role; y < V2_HEIGHT; y += 2) {
-        PULONG row = b->words + (0x400000 + y*2048)/4;
-        for (unsigned x = 0; x < V2_WIDTH/2; x++) *dst++ = READ_REGISTER_ULONG(row + x);
+    ULONG expected = (1 - (b->reads & 1)) << 10;
+    BOOLEAN ready = (READ_REGISTER_ULONG(b->words) & 0x70000c00) == expected;
+    if (ready) {
+        for (unsigned y = b->role; y < V2_HEIGHT; y += 2) {
+            PULONG row = b->words + (0x400000 + y*2048)/4;
+            for (unsigned x = 0; x < V2_WIDTH/2; x++) *dst++ = READ_REGISTER_ULONG(row + x);
+        }
     }
+    /* Rejoin the primary write stream before the next draw or retry. */
+    if (b->role && !select_board(b, INIT | SLAVE | SNOOP | PRIMARY)) return STATUS_IO_DEVICE_ERROR;
+    if (!ready) return STATUS_DEVICE_NOT_READY;
+    ++b->reads;
     irp->IoStatus.Information = n;
     return STATUS_SUCCESS;
 }
