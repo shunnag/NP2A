@@ -1,12 +1,27 @@
 /* NT 5 local video memory only. The driver keeps offsets and formats,
  * never application pointers or surface objects across a callback.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#ifdef RS_XPDM_TL
+enum { RS8_FORMATS = RS8_X8L8V8U8 };
+#else
+enum { RS8_FORMATS = RS8_8888 };
+#endif
+
 static void pixel_format(DDPIXELFORMAT *p, unsigned f)
 {
     zero_bytes(p, sizeof(*p));
     p->dwSize = sizeof(*p);
     p->dwFlags = DDPF_RGB;
     p->dwRGBBitCount = 8 * rs8_pixel_bytes(f);
+#ifdef RS_XPDM_TL
+    if (f >= RS8_V8U8) {
+        p->dwFlags = DDPF_BUMPDUDV | (f == RS8_V8U8 ? 0 : DDPF_BUMPLUMINANCE);
+        p->dwBumpDuBitMask = f == RS8_L6V5U5 ? 31 : 255;
+        p->dwBumpDvBitMask = f == RS8_L6V5U5 ? 0x03e0 : 0xff00;
+        p->dwBumpLuminanceBitMask = f == RS8_L6V5U5 ? 0xfc00 : f == RS8_V8U8 ? 0 : 0xff0000;
+        return;
+    }
+#endif
     p->dwBBitMask = f == RS8_4444 ? 15 : p->dwRGBBitCount == 32 ? 255 : 31;
     p->dwGBitMask = f == RS8_565 ? 0x7e0 : p->dwBBitMask * (p->dwBBitMask + 1);
     p->dwRBitMask = f == RS8_565 ? 0xf800 : p->dwGBitMask * (p->dwBBitMask + 1);
@@ -19,7 +34,7 @@ static void pixel_format(DDPIXELFORMAT *p, unsigned f)
 static DWORD format8(const DDPIXELFORMAT *p)
 {
     if (p->dwSize != sizeof(*p)) return 0;
-    for (unsigned i = RS8_565; i <= RS8_8888; ++i) {
+    for (unsigned i = RS8_565; i <= RS8_FORMATS; ++i) {
         DDPIXELFORMAT q;
         pixel_format(&q, i);
         if (p->dwFlags == q.dwFlags && p->dwRGBBitCount == q.dwRGBBitCount &&

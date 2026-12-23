@@ -142,6 +142,11 @@ static void exercise(unsigned cards, bool fill)
                       .alpha = fill ? 2 : j % 9, .alpha1 = 2, .alpha2 = 0, .u = 1, .v = j & 1 ? 3 : 1,
                       .mag = 2, .min = 1 + (j & 1), .mip = j % 4}
         };
+        if (!fill && j >= 24) {
+            static const unsigned ops[] = {9, 10, 11, RS8_DOT3};
+            q.style.stage.color = ops[j % 4];
+            q.style.stage.alpha = ops[(j + 1) % 4];
+        }
         assert(rs8_style_ok(&q));
         uint64_t start = now();
         rs8_triangle(&ref, v);
@@ -241,7 +246,6 @@ static void geometry(unsigned cards, bool dual, bool replay)
             .stage = {.color = 4, .color1 = 2, .color2 = 0, .alpha = 2, .alpha1 = 2, .alpha2 = 0,
                       .u = 1, .v = 1, .mag = 2, .min = 2, .mip = 1}
         };
-        assert(rs8_style_ok(&q));
         for (unsigned i = 0; i < per_layer / 2; ++i) {
             float x = (int)(random_word() % (w * 16)) * .0625f - 2.f;
             float y = (int)(random_word() % (h * 16)) * .0625f - 1.f;
@@ -257,9 +261,20 @@ static void geometry(unsigned cards, bool dual, bool replay)
                 .alpha = 2 + j % 7, .alpha1 = j & 2 ? 2 : 1, .alpha2 = 0x31,
                 .u = 3, .v = 1, .mag = 1, .min = 1 + (j & 1), .mip = j % 4
             };
+            if (j >= 16) {
+                unsigned fmt = RS8_V8U8 + j % 3;
+                texture(&q.image, ram, fmt, RS8_LODS);
+                q.style.stage.color = fmt == RS8_V8U8 || (j & 1) ? RS8_BUMP : RS8_BUMP_LUMINANCE;
+                q.style.stage.mip = j % 4;
+                float bump[] = { .25f, -.5f, .3125f, -.0625f, 1.5f, -.125f };
+                memcpy(test.bump, bump, sizeof bump);
+                memcpy(ref.bump, bump, sizeof bump);
+            }
+            if (j % 5 == 1) ref.next.stage.color = RS8_DOT3;
             test.next = ref.next;
             assert(rs8_layer_ok(&ref.next.image, &ref.next.stage));
         }
+        assert(rs8_style_ok(&q));
         uint64_t start = now();
         for (unsigned i = 0; i < per_layer; ++i) rs8_triangle(&ref, v + i * 3);
         uint64_t mid = now();

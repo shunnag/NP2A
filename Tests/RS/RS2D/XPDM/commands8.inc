@@ -48,6 +48,14 @@ static BOOL stage8(Frame *f, const BYTE *p)
     DWORD stage = word(p), state = word(p + 2), v = wide(p + 4);
     RS8Stage *s = &f->packet.style.stage;
 #ifdef RS_XPDM_TL
+    if (!stage && state >= 7 && state <= 10) {
+        f->bump[state - 7] = v;
+        return TRUE;
+    }
+    if (!stage && (state == 22 || state == 23)) {
+        f->bump[state - 18] = v;
+        return TRUE;
+    }
     if (stage == 1) {
         if (state == 0) { f->tex1 = v; return TRUE; }
         if (state == 24) { f->second.transform = v; return TRUE; }
@@ -81,11 +89,17 @@ static BOOL texture_ok(const Frame *f)
     // texture matrix. For XYZ the RS model-space path applies it.
     // Projected coordinates require a different vertex layout.
 #ifdef RS_XPDM_TL
-    if (f->tex1 && f->packet.style.stage.color > 1 && f->second.layer.stage.color > 1 &&
-        (f->tex1 >= RS8_HANDLES || (f->second.transform && f->second.transform != 2) ||
+    const unsigned op = f->packet.style.stage.color;
+    const unsigned next = f->second.layer.stage.color;
+    BOOL dual = f->tex1 && op > 1 && next > 1;
+    if (rs8_bump(op) && !dual) return FALSE;
+    if (dual && (f->tex1 >= RS8_HANDLES || rs8_bump(next) ||
+         !rs8_matches_image(next, f->images[f->tex1].format) ||
+         (f->second.transform && f->second.transform != 2) ||
          !rs8_image_valid(&f->images[f->tex1], FB_SIZE, VRAM))) return FALSE;
 #endif
     return f->tex < RS8_HANDLES && (f->transform == 0 || f->transform == 2) &&
+           rs8_matches_image(f->packet.style.stage.color, f->images[f->tex].format) &&
            rs8_image_valid(&f->images[f->tex], FB_SIZE, VRAM);
 }
 
@@ -119,7 +133,8 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     }
     if (f->tex && f->tex1 && q->style.stage.color > 1 && f->second.layer.stage.color > 1) {
         vertex_copy8(&f->second.layer.image, &f->images[f->tex1], sizeof(RS8Image));
-        op = op == RS8_MODEL ? RS8_DUAL_MODEL : RS8_DUAL;
+        if (rs8_bump(q->style.stage.color)) op = op == RS8_MODEL ? RS8_ENV_MODEL : RS8_ENV;
+        else op = op == RS8_MODEL ? RS8_DUAL_MODEL : RS8_DUAL;
     }
 #endif
     if (!send8(f, op)) return FALSE;

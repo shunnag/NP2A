@@ -32,9 +32,26 @@ static inline int rs8_wrap(int i, int n, unsigned mode)
     return i & (n - 1);
 }
 
+// Decode signed components *before* interpolation. The most negative
+// code and its neighbour both map to -1 in a signed normalized format.
+static inline RS8Color rs8_delta(unsigned v, unsigned format)
+{
+    bool small = format == RS8_L6V5U5;
+    unsigned bits = small ? 5 : 8, bias = 1u << (bits - 1), mask = bias * 2 - 1;
+    int du = (int)((v & mask) ^ bias) - (int)bias;
+    int dv = (int)(((v >> bits) & mask) ^ bias) - (int)bias;
+    float scale = small ? 1.f / 15 : 1.f / 127;
+    float l = small ? (v >> 10) * (1.f / 63) : ((v >> 16) & 255) * (1.f / 255);
+    return (RS8Color){fmaxf(-1.f, du * scale), fmaxf(-1.f, dv * scale), l, 1.f};
+}
+
 static inline RS8Color rs8_texel(const uint8_t *p, unsigned format)
 {
     uint32_t c = 0;
+    if (format >= RS8_V8U8) {
+        memcpy(&c, p, format == RS8_X8L8V8U8 ? 4 : 2);
+        return rs8_delta(c, format);
+    }
     if (format >= RS8_X8888) {
         memcpy(&c, p, 4);
         if (format == RS8_X8888) c |= 0xff000000;
@@ -94,6 +111,7 @@ static inline RS8Color rs8_arg(unsigned arg, RS8Color diffuse, RS8Color current,
 
 static inline RS8Color rs8_op(unsigned op, RS8Color a, RS8Color b)
 {
+#pragma clang fp contract(off)
     switch (op) {
     case 2: return a;
     case 3: return b;
@@ -102,6 +120,15 @@ static inline RS8Color rs8_op(unsigned op, RS8Color a, RS8Color b)
     case 6: return 4.f * a * b;
     case 7: return a + b;
     case 8: return a + b - .5f;
+    case 9: return 2.f * (a + b - .5f);
+    case 10: return a - b;
+    case 11: return a + (1.f - a) * b;
+    case RS8_DOT3: {
+        // Decode signed RGB. The fixed-function DP2 combiner selects
+        // the alpha result independently. Do not dot the alpha inputs.
+        RS8Color p = (2.f * a - 1.f) * (2.f * b - 1.f);
+        return (RS8Color)(p.x + p.y + p.z);
+    }
     default: return a;
     }
 }

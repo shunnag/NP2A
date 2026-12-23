@@ -18,7 +18,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint fog, fogColor, specular, factor, dither;
         Stage t;
     };
-    struct Material { Image image; Style s; Image second; Stage t1; };
+    struct Material { Image image; Style s; Image second; Stage t1; float bump[6]; };
     struct Region { uint left, top, width, height, cards, faces, tiled; };
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
 
@@ -50,6 +50,15 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return uint(mode == 3 ? clamp(p, 0, n - 1) : p & (n - 1));
     }
     inline float4 texel(device const uchar *p, uint f) {
+        if (f >= 7) {
+            uint v = f == 9 ? *(device const uint *)p : *(device const ushort *)p;
+            uint bits = f == 8 ? 5 : 8, bias = 1u << (bits - 1), mask = bias * 2 - 1;
+            int du = int((v & mask) ^ bias) - int(bias);
+            int dv = int(((v >> bits) & mask) ^ bias) - int(bias);
+            float scale = f == 8 ? 1.0f / 15 : 1.0f / 127;
+            float l = f == 8 ? (v >> 10) * (1.0f / 63) : ((v >> 16) & 255) * (1.0f / 255);
+            return float4(max(-1.0f, float(du) * scale), max(-1.0f, float(dv) * scale), l, 1.0f);
+        }
         if (f >= 5) return rgba(*(device const uint *)p | (f == 5 ? 0xff000000u : 0u));
         return expand(*(device const ushort *)p, f);
     }
@@ -58,7 +67,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         int2 dim = max(int2(im.width, im.height) >> level, int2(1));
         float2 pos = uv * float2(dim) - (linear ? 0.5f : 0.0f);
         int2 p = int2(floor(pos));
-        uint bytes = im.format >= 5 ? 4 : 2;
+        uint bytes = im.format == 5 || im.format == 6 || im.format == 9 ? 4 : 2;
         uint x = addressTexel(p.x, dim.x, state.u) * bytes;
         uint y = addressTexel(p.y, dim.y, state.v) * im.pitch[level];
         device const uchar *base = ram + im.offset[level];
@@ -97,6 +106,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         case 6: return 4.0f * a * b;
         case 7: return a + b;
         case 8: return a + b - 0.5f;
+        case 9: return 2.0f * (a + b - 0.5f);
+        case 10: return a - b;
+        case 11: return a + (1.0f - a) * b;
+        case 24: {
+            float3 p = (2.0f * a.xyz - 1.0f) * (2.0f * b.xyz - 1.0f);
+            return float4(p.x + p.y + p.z);
+        }
         default: return a;
         }
     }
@@ -188,9 +204,18 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                     uv = fma(fma(-q, float4(d), uv), float4(1.0f / d), q);
                 }
                 float4 diffuse = src, factor = rgba(s.factor);
-                src = combine(s.t, factor, diffuse, src, filtered(ram, m.image, s.t, uv.xy, f.lod));
-                if (m.second.levels)
-                    src = combine(m.t1, factor, diffuse, src, filtered(ram, m.second, m.t1, uv.zw, f.lod1));
+                float4 t = filtered(ram, m.image, s.t, uv.xy, f.lod);
+                float light = 1.0f;
+                if (s.t.color == 22 || s.t.color == 23) {
+                    uv.z += t.x * m.bump[0] + t.y * m.bump[2];
+                    uv.w += t.x * m.bump[1] + t.y * m.bump[3];
+                    if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
+                } else src = combine(s.t, factor, diffuse, src, t);
+                if (m.second.levels) {
+                    float4 other = filtered(ram, m.second, m.t1, uv.zw, f.lod1);
+                    other.rgb *= light;
+                    src = combine(m.t1, factor, diffuse, src, other);
+                }
             }
             if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {
                 ++alpha;

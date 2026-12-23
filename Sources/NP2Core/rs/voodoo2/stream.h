@@ -7,7 +7,9 @@ enum {
     RS8_COMMAND = 0x38445352, RS8_VERSION = 0x10000,
     RS8_PROBE = 0, RS8_CLEAR, RS8_DRAW, RS8_END,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN,
+    RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
     RS8_565 = 1, RS8_X1555, RS8_1555, RS8_4444, RS8_X8888, RS8_8888,
+    RS8_V8U8, RS8_L6V5U5, RS8_X8L8V8U8,
     RS8_LODS = 9, RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 256
 };
 
@@ -49,7 +51,20 @@ _Static_assert(sizeof(RS8Packet) == (22 + 22 + 29) * 4, "RS3D fixed packet layou
 
 static inline unsigned rs8_pixel_bytes(unsigned format)
 {
-    return format < RS8_565 || format > RS8_8888 ? 0 : format >= RS8_X8888 ? 4 : 2;
+    if (format < RS8_565 || format > RS8_X8L8V8U8) return 0;
+    return format == RS8_X8888 || format == RS8_8888 || format == RS8_X8L8V8U8 ? 4 : 2;
+}
+
+static inline int rs8_bump(unsigned op)
+{
+    return op == RS8_BUMP || op == RS8_BUMP_LUMINANCE;
+}
+
+static inline int rs8_matches_image(unsigned op, unsigned format)
+{
+    if (rs8_bump(op))
+        return format >= (op == RS8_BUMP_LUMINANCE ? RS8_L6V5U5 : RS8_V8U8) && format <= RS8_X8L8V8U8;
+    return format <= RS8_8888;
 }
 
 static inline int rs8_dimension(unsigned n)

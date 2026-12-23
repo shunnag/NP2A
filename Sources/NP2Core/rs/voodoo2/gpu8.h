@@ -33,6 +33,7 @@ typedef struct {
     RS8Image image;
     RS8Style style;
     RS8Layer next;
+    float bump[6];
 } RS8Material;
 
 typedef struct {
@@ -47,7 +48,7 @@ typedef struct {
 } RS8Workspace;
 
 _Static_assert(sizeof(RS8Vertex) == 40 && sizeof(RS8Face) == 136 &&
-               sizeof(RS8Material) == 340 && sizeof(RS8Region) == 28, "Metal draw layout");
+               sizeof(RS8Material) == 364 && sizeof(RS8Region) == 28, "Metal draw layout");
 
 // CPU owns these mappings except inside rs8_metal_run. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.

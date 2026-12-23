@@ -336,7 +336,12 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
 #endif
         .dwFVFCaps = samplers, .dwTextureOpCaps = D3DTEXOPCAPS_DISABLE | D3DTEXOPCAPS_SELECTARG1 |
             D3DTEXOPCAPS_SELECTARG2 | D3DTEXOPCAPS_MODULATE | D3DTEXOPCAPS_MODULATE2X |
-            D3DTEXOPCAPS_MODULATE4X | D3DTEXOPCAPS_ADD | D3DTEXOPCAPS_ADDSIGNED,
+            D3DTEXOPCAPS_MODULATE4X | D3DTEXOPCAPS_ADD | D3DTEXOPCAPS_ADDSIGNED
+#ifdef RS_XPDM_TL
+            | D3DTEXOPCAPS_ADDSIGNED2X | D3DTEXOPCAPS_SUBTRACT | D3DTEXOPCAPS_ADDSMOOTH |
+              D3DTEXOPCAPS_DOTPRODUCT3 | D3DTEXOPCAPS_BUMPENVMAP | D3DTEXOPCAPS_BUMPENVMAPLUMINANCE
+#endif
+        ,
         .wMaxTextureBlendStages = samplers, .wMaxSimultaneousTextures = samplers};
 #else
     static D3DNTHAL_D3DEXTENDEDCAPS x = {.dwSize = sizeof(x),
@@ -401,15 +406,15 @@ static void init_d3d(DD_HALINFO *info)
     static D3DNTHAL_GLOBALDRIVERDATA g;
     static D3DNTHAL_CALLBACKS b;
 #ifdef RS_XPDM_DX8
-    static DDSURFACEDESC formats[RS8_8888];
-    for (unsigned i = 0; i < RS8_8888; ++i) {
+    static DDSURFACEDESC formats[RS8_FORMATS];
+    for (unsigned i = 0; i < RS8_FORMATS; ++i) {
         DDSURFACEDESC *s = &formats[i];
         s->dwSize = sizeof(*s);
         s->dwFlags = DDSD_CAPS | DDSD_PIXELFORMAT;
         s->ddsCaps.dwCaps = DDSCAPS_TEXTURE;
         pixel_format(&s->ddpfPixelFormat, i + 1);
     }
-    g.dwNumTextureFormats = RS8_8888;
+    g.dwNumTextureFormats = RS8_FORMATS;
     g.lpTextureFormats = formats;
 #else
     static DDSURFACEDESC texture;

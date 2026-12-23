@@ -26,7 +26,7 @@ static void xpdm_report(unsigned code, unsigned data)
 static BOOL send8(Frame *f, unsigned op)
 {
     assert(op == RS8_DRAW || op == RS8_CLEAR || op == RS8_MODEL ||
-           op == RS8_DUAL || op == RS8_DUAL_MODEL);
+           op == RS8_DUAL || op == RS8_DUAL_MODEL || op == RS8_ENV || op == RS8_ENV_MODEL);
     f->packet.op = op;
     pushes++;
     return TRUE;
@@ -124,6 +124,23 @@ int main(void)
     assert(q->image.format == RS8_8888 && f.second.layer.image.format == RS8_565);
     v.type = 0x2c4;
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_DUAL);
+    BYTE env[] = {25,0,4,0, 0,0,1,0,22,0,0,0, 0,0,9,0,0,0,0,63, 0,0,22,0,0,0,128,63,
+                  0,0,23,0,0,0,128,190};
+    assert(commands(&f, env, sizeof env, &v, &error));
+    assert(f.bump[2] == 0x3f000000 && f.bump[4] == 0x3f800000 && f.bump[5] == 0xbe800000);
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.images[7].format = RS8_V8U8;
+    assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_ENV);
+    q->style.stage.color = RS8_BUMP_LUMINANCE;
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.images[7].format = RS8_L6V5U5;
+    v.type = 0x212;
+    assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_ENV_MODEL);
+    f.tex1 = 0;
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    q->style.stage.color = 4;
+    f.images[7].format = RS8_8888;
+    v.type = 0x2c4;
     f.tex1 = RS8_HANDLES;
     assert(!commands(&f, ix, sizeof ix, &v, &error));
     f.second.layer.stage.color = 1;

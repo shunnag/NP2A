@@ -27,6 +27,7 @@ static void rs8_replay(const RS8Queue *a)
         q.style = m->style;
         q.image = m->image;
         r.next = m->next;
+        memcpy(r.bump, m->bump, sizeof r.bump);
         rs8_triangle(&r, face->v);
     }
 }
@@ -155,6 +156,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     RS8Material *m = a->map.materials + index;
     m->style = q->style;
     m->next.stage = r->next.stage;
+    memcpy(m->bump, r->bump, sizeof m->bump);
     for (unsigned i = 0; i < 2; ++i) {
         RS8Image *copy = i ? &m->next.image : &m->image;
         if (reuse[i]) {

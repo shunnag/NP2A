@@ -53,6 +53,7 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
         {8,8,.5f,1,0xff00ffff,0,0,0,.75f,0}, {0,8,.5f,1,0xff00ffff,0,0,0,.75f,0}
     };
     assert(issue8(d, q, RS8_DUAL_PROBE) == ND2_OK);
+    assert(issue8(d, q, RS8_EFFECTS_PROBE) == ND2_OK);
     memcpy(m->pages[0] + 1, v, sizeof v);
     uint64_t before[2] = {pair[0].triangles, pair[cards - 1].triangles};
     m->deny = 1;
@@ -72,6 +73,7 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
     for (unsigned i = 0; i < cards; ++i) assert(pair[i].triangles == before[i]);
     // Distinguish CURRENT vs DIFFUSE, UV sets 0 vs 1, and apply a
     // per-stage matrix to just the second set of model-space vertices.
+    RS8Dual original = packet;
     static const unsigned expected[] = {0xf800, 0x001f, 0x07e0, 0xf800};
     for (unsigned pass = 0; pass < 4; ++pass) {
         s->stage.color2 = pass == 1 ? 0 : 1;
@@ -112,10 +114,77 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
                     }
         }
     }
+    // Turn (du=0,dv=-1) into -0.5 in U using M10. Transposing
+    // the matrix would select magenta rather than green.
+    RS8Environment env = {.dual = original, .bump = {0,0,0x3f000000,0,0x3f400000,0xbe800000}};
+    q = &env.dual.model.packet;
+    q->op = RS8_ENV;
+    q->style.stage.color = RS8_BUMP;
+    q->image.format = RS8_V8U8;
+    env.dual.second.layer.stage.color = 2;
+    memcpy(m->pages[0] + 1, v, sizeof v);
+    uint32_t offset = ND2_PAGE - sizeof(RS8Dual);
+    nd2_write(d, ND2_CONTROL + 0x34, 4, 0x4000 + offset);
+    for (unsigned pass = 0; pass < 6; ++pass) {
+        pixels[0] = pass < 4 ? 0x8000 : pass == 4 ? 0xfe00 : 0x00ff8000;
+        if (pass == 1) env.bump[0] = 0x7f800000;
+        if (pass == 2) {
+            env.bump[0] = 0;
+            q->style.stage.color = RS8_BUMP_LUMINANCE;
+        }
+        if (pass == 3) q->style.stage.color = RS8_BUMP;
+        if (pass >= 4) {
+            q->style.stage.color = RS8_BUMP_LUMINANCE;
+            q->image.format = pass == 4 ? RS8_L6V5U5 : RS8_X8L8V8U8;
+        }
+        memcpy((BYTE *)m->pages + offset, &env, sizeof env);
+        m->deny = pass == 0;
+        nd2_write(d, ND2_CONTROL + 0x38, 4, RS8_COMMAND);
+        unsigned result = nd2_read(d, ND2_CONTROL + 0x3c, 4);
+        m->deny = 0;
+        if (pass < 3) {
+            assert(result == (pass == 2 ? ND2_UNSUPPORTED : ND2_INVALID));
+            continue;
+        }
+        assert(result == ND2_OK);
+        for (unsigned i = 0; i < cards; ++i) {
+            V2Surface view;
+            assert(v2_surface(pair + i, &view));
+            for (unsigned y = i; y < 8; y += cards)
+                for (unsigned x = 0; x < 8; ++x)
+                    assert(pair[i].frame[v2_index(&view, pair[i].front ^ 1, x, y)] ==
+                           (pass == 3 ? 0x07e0 : 0x0400));
+        }
+    }
+}
+
+static void combiner_test(void)
+{
+    // Unit vectors, negative products and an unsaturated positive
+    // product. Check alpha separately from the three signed channels.
+    RS8Stage t = {.color = RS8_DOT3, .color1 = 2, .color2 = 1,
+                  .alpha = 2, .alpha1 = 2};
+    RS8Color a = {1, .5f, .5f, 1}, b = {.625f, 0, 0, .75f};
+    assert(rs8_pack(rs8_combine(&t, a, a, a, b)) == 0xbf404040);
+    b.x = .25f;
+    assert(rs8_pack(rs8_combine(&t, a, a, a, b)) == 0xbf000000);
+    t.alpha = RS8_DOT3;
+    t.alpha2 = 0;
+    t.alpha1 = 2;
+    b = (RS8Color){1, .5f, .5f, 0};
+    assert(rs8_pack(rs8_combine(&t, a, a, a, b)) == 0xffffffff);
+    t.color1 |= 16;
+    assert(rs8_pack(rs8_combine(&t, a, a, a, b)) == 0xff000000);
+    a = (RS8Color).625f;
+    b = (RS8Color).25f;
+    assert(rs8_pack(rs8_op(9, a, b)) == 0xbfbfbfbf);
+    assert(rs8_pack(rs8_op(10, a, b)) == 0x60606060);
+    assert(rs8_pack(rs8_op(11, a, b)) == 0xb7b7b7b7);
 }
 
 static void stream_test(V2Card *pair, unsigned cards)
 {
+    combiner_test();
     Machine m = {.cards = cards, .pair = pair};
     ND2 d;
     assert(nd2_create(&d, fetch_page, &m));
