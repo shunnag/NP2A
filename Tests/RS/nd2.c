@@ -46,7 +46,7 @@ static void transport(void)
 {
     unsigned w, h;
     assert(get(0) == 0x3244504e && get(4) == 0x10003);
-    assert(get(0x28) == 0x1105d && get(0x2c) == ND2_BASE && get(0x30) == 0x4000000);
+    assert(get(0x28) == 0x1135d && get(0x2c) == ND2_BASE && get(0x30) == 0x4000000);
     assert(!nd2_geometry(&device, &w, &h));
     assert(nd2_read(&device, ND2_CONTROL + 1, 4) == 0x03324450);
     assert(nd2_read(&device, ND2_CONTROL + 3, 2) == 0x0332);
@@ -308,7 +308,7 @@ static void text(void)
         store(PACKET+4*off, q[off]);
     }
     device.text = false;
-    assert(get(0x28) == 0x1101f && command(0x12) == 3);
+    assert(get(0x28) == 0x1131f && command(0x12) == 3);
     device.text = true;
     for (unsigned i = 0; i < w*25; ++i) assert(pixels[i] == KEEP);
     store(SECOND+8, 257);
@@ -352,7 +352,7 @@ static void pointer(void)
     memcpy(ram+PACKET+44, mono, 8);
     for (int i = 0; i < 5; ++i) nd2_write(&device, ND2_BASE+4*i, 4, bg);
     device.pointer = false;
-    assert(get(0x28) == 0x5f && command(0x16) == 3);
+    assert(get(0x28) == 0x35f && command(0x16) == 3);
     device.pointer = true;
     assert(command(0x16) == 1 && device.shape && nd2_pointer_size(&device.cursor) == 8);
     const uint32_t *out = nd2_scanout(&device);
@@ -427,6 +427,134 @@ static void pointer(void)
     puts("NPDISP pointer: masks, colour, alpha, clipping, unaligned updates and clean VRAM OK");
 }
 
+static void lines(void)
+{
+    enum { W = 640, COLOR = 0x672b75 };
+    uint32_t q[39] = {0x10000, 156, 0x12, 4, 9, 2, 3};
+    q[16] = SURFACE; q[17] = BRUSH; q[32] = 0x0d0d; q[33] = COLOR;
+    q[9] = 1; q[12] = 1; q[13] = 0; q[14] = 17; q[15] = 15;
+    for (int dx = -1; dx <= 1; ++dx) for (int dy = -1; dy <= 1; ++dy)
+        for (int len = 0; len <= 14; ++len) {
+            memset(pixels, 0, 20 * W * 4);
+            int x = 9, y = 11;
+            q[28] = x - 2; q[29] = y - 3;
+            q[30] = x - 2 + len*dx; q[31] = y - 3 + len*dy;
+            memcpy(ram + PACKET, q, sizeof q);
+            assert(command(0x12) == 1);
+            for (int i = 0; i < len && (dx || dy); ++i, x += dx, y += dy) {
+                if (x < 3 || y < 3 || x >= 19 || y >= 18) continue;
+                assert(pixels[y*W+x] == COLOR);
+                pixels[y*W+x] = 0;
+            }
+            for (int i = 0; i < 20 * W; ++i) assert(!pixels[i]);
+        }
+    // Host work stays bounded by the visible clip even for extreme endpoints.
+    q[28] = INT32_MIN; q[30] = INT32_MAX; q[31] = q[29];
+    memcpy(ram + PACKET, q, sizeof q);
+    assert(command(0x12) == 1);
+    for (int x = 0; x < W; ++x)
+        assert(pixels[11*W+x] == (x >= 3 && x < 19 ? COLOR : 0));
+    device.dirty = false;
+    store(PACKET+31*4, q[29]+1);
+    assert(command(0x12) == 3 && !device.dirty);
+    puts("GDI lines: eight directions, excluded endpoint, zero, extreme clipping and fallback OK");
+}
+
+static unsigned golden_mix(uint32_t a, uint32_t b, unsigned mix, unsigned inv)
+{
+    unsigned value = 0;
+    for (int i = 3; i >= 0; --i) {
+        unsigned total = (a >> (8 * i) & 255) * mix + (b >> (8 * i) & 255) * inv;
+        unsigned channel = total / 255 + (total % 255 >= 128);
+        value = (value << 8) | (channel > 255 ? 255 : channel);
+    }
+    return value;
+}
+
+static void effects(void)
+{
+    enum { W = 640, BG = 0x57891d, KEY = 0x5f3351 };
+    uint32_t q[39] = {0x10000, 156, 0x12, 8, 9};
+    q[16] = SURFACE; q[18] = TARGET; q[19] = POINT;
+    q[28] = 2; q[29] = 1;
+    uint32_t v[] = {0, 0, 0x0700b900, 0xca00, 223, 125, 0xad000400, 0x6100};
+    memcpy(ram + TARGET, v, sizeof v);
+    store(POINT, 0); store(POINT + 4, 1);
+    memcpy(ram + PACKET, q, sizeof q);
+    device.effects = false;
+    assert(!(get(0x28) & 0x100) && command(0x12) == 3);
+    device.effects = true;
+    for (int i = 0; i < 130*W; ++i) pixels[i] = BG;
+    assert(command(0x12) == 1);
+    for (unsigned x = 0; x < 223; ++x) {
+        unsigned r = (185 * 223 - x * 181) / 223, g = 7 + x * 166 / 223;
+        unsigned b = (202 * 223 - x * 105) / 223;
+        assert(pixels[124*W+x] == ((r << 16) | (g << 8) | b));
+    }
+    assert(pixels[125*W] == BG && pixels[223] == BG);
+    // At 25/125 of the vertical ramp, Windows gives blue=180, not
+    // the 181 obtained by rounding a single rational expression.
+    q[30] = 1; q[9] = 1;
+    q[12] = 3; q[13] = 8; q[14] = 8; q[15] = 125;
+    memcpy(ram + PACKET, q, sizeof q);
+    assert(command(0x12) == 1 && (pixels[25*W+3] & 255) == 180);
+    assert(pixels[25*W+2] == pixels[2] && pixels[25*W+8] == pixels[8]);
+    device.dirty = false;
+    store(POINT+4, 2);
+    assert(command(0x12) == 3 && !device.dirty);
+    store(POINT+4, 1);
+    store(TARGET+20, UINT32_MAX);
+    assert(command(0x12) == 3 && !device.dirty);
+    // A bottom-up image crossing guest pages, a nonzero surface origin and
+    // two disjoint clips. Validate all 256 alpha values and the X channel.
+    q[1] = 188; q[3] = 7; q[5] = 2; q[6] = 3;
+    q[9] = 2; q[10] = 2; q[11] = 156;
+    q[17] = SURFACE; q[19] = RECT; q[20] = RECT+16; q[21] = BRUSH;
+    q[28] = q[29] = q[30] = 0;
+    memcpy(ram + PACKET, q, sizeof q);
+    memcpy(ram + RECT, (int[]){0,0,256,6,0,0,256,6},32);
+    memcpy(ram + PACKET + 156, (int[]){0,0,256,4,0,5,256,6},32);
+    uint32_t surface[13] = {0,0,0,0,256,6,6144,IMAGE,IMAGE + 5120,(uint32_t)-1024,1,6,0};
+    memcpy(ram + SURFACE, surface, sizeof surface);
+    for (unsigned k = 0; k < 6*256; ++k) {
+        unsigned a = k & 255;
+        store(IMAGE + 4*k, (a << 24) | ((a/2) << 16) | ((a/3) << 8) | ((a+k/256)/6));
+    }
+    for (unsigned a = 0; a <= 256; ++a) {
+        bool per_pixel = a == 256;
+        store(BRUSH, per_pixel ? 0x01ff0000 : a << 16);
+        for (int i = 0; i < 10*W; ++i) pixels[i] = BG;
+        assert(command(0x12) == 1);
+        for (unsigned y = 0; y < 6; ++y) for (unsigned x = 0; x < 256; ++x) {
+            uint32_t s = read32(IMAGE + (5-y)*1024 + 4*x);
+            unsigned expected = golden_mix(s, BG, per_pixel ? 255 : a, 255-(per_pixel ? x : a));
+            assert(pixels[(y+3)*W+x+2] == (y == 4 ? BG : expected));
+        }
+    }
+    for (int i = 0; i < 10*W; ++i) pixels[i] = BG;
+    device.dirty = false;
+    blocked = IMAGE;  // last rows of the bottom-up source
+    assert(command(0x12) == 3 && !device.dirty);
+    blocked = UINT32_MAX;
+    store(BRUSH, 0x017f0000);
+    assert(command(0x12) == 3 && !device.dirty);
+    for (int i = 0; i < 10*W; ++i) assert(pixels[i] == BG);
+    q[3] = 6; q[28] = KEY;
+    store(IMAGE+5120, 0x805f3351);
+    store(IMAGE+5124, 0x80010203);
+    memcpy(ram + PACKET, q, sizeof q);
+    assert(command(0x12) == 1 && pixels[3*W+2] == BG && pixels[3*W+3] == 0x010203);
+    // Overlap must use one snapshot across both clip bands.
+    for (int y = 0; y < 10; ++y) for (int x = 0; x < W; ++x) pixels[y*W+x] = y*W+x;
+    store(PACKET+16, 11);
+    assert(command(0x12) == 1);
+    for (unsigned y = 0; y < 6; ++y) for (unsigned x = 0; x < 256; ++x) {
+        unsigned pos = (y+3)*W+x+2;
+        assert(pixels[pos] == (y == 4 ? pos : y*W+x));
+    }
+    puts("GDI effects: clipped ramps, 394752 alpha samples, colour key, overlap and fallback OK");
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -435,6 +563,8 @@ int main(void)
     rendering();
     text();
     pointer();
+    lines();
+    effects();
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");

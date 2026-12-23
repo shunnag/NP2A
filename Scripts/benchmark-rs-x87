@@ -86,7 +86,7 @@ def previous_project(tmp, revision=PREVIOUS):
     archive = subprocess.check_output(["git", "archive", BEFORE_PAIR,
                                        *(cpu + "/" + name for name in board)], cwd=ROOT)
     subprocess.run(["/usr/bin/tar", "-xf", "-"], cwd=tree, input=archive, check=True)
-    for name in ("display.c", "nd2.c", "nd2.h", "nd2_cursor.h", "rs_display.h",
+    for name in ("display.c", "nd2.c", "nd2.h", "nd2_cursor.h", "nd2_effects.h", "rs_display.h",
                  "storage.c", "rs_storage.h", "rs_guest.h",
                  "clip.c", "clip.h", "clip_ports.c", "npjoy.c", "npjoy.h",
                  "ntshare.c", "ntshare.h", "ntshare_abi.h"):
