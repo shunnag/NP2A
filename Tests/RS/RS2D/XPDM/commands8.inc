@@ -48,18 +48,20 @@ static BOOL stage8(Frame *f, const BYTE *p)
     DWORD stage = word(p), state = word(p + 2), v = wide(p + 4);
     RS8Stage *s = &f->packet.style.stage;
 #ifdef RS_XPDM_TL
-    if (!stage && state >= 7 && state <= 10) {
-        f->bump[state - 7] = v;
+    if (stage < 2 && ((state >= 7 && state <= 10) || state == 22 || state == 23)) {
+        unsigned *matrix = stage ? f->middle_bump : f->bump;
+        matrix[state <= 10 ? state - 7 : state - 18] = v;
         return TRUE;
     }
-    if (!stage && (state == 22 || state == 23)) {
-        f->bump[state - 18] = v;
-        return TRUE;
-    }
-    if (stage == 1) {
-        if (state == 0) { f->tex1 = v; return TRUE; }
-        if (state == 24) { f->second.transform = v; return TRUE; }
-        s = &f->second.layer.stage;
+    if (stage == 1 || stage == 2) {
+        RS8Second *extra = stage == 1 ? &f->second : &f->third;
+        if (!state) {
+            if (stage == 1) f->tex1 = v;
+            else f->tex2 = v;
+            return TRUE;
+        }
+        if (state == 24) { extra->transform = v; return TRUE; }
+        s = &extra->layer.stage;
     } else
 #endif
     if (stage) return state != 0 || !v;
@@ -92,8 +94,16 @@ static BOOL texture_ok(const Frame *f)
     const unsigned op = f->packet.style.stage.color;
     const unsigned next = f->second.layer.stage.color;
     BOOL dual = f->tex1 && op > 1 && next > 1;
-    if (rs8_bump(op) && !dual) return FALSE;
-    if (dual && (f->tex1 >= RS8_HANDLES || rs8_bump(next) ||
+    const unsigned last = f->third.layer.stage.color;
+    BOOL triple = dual && f->tex2 && last > 1;
+    // A perturbation always consumes the next stage's colour texture.
+    if (rs8_bump(op) && (!dual || rs8_bump(next))) return FALSE;
+    if (dual && rs8_bump(next) && !triple) return FALSE;
+    if (triple && (f->tex2 >= RS8_HANDLES || rs8_bump(last) ||
+         !rs8_matches_image(last, f->images[f->tex2].format) ||
+         (f->third.transform && f->third.transform != 2) ||
+         !rs8_image_valid(&f->images[f->tex2], FB_SIZE, VRAM))) return FALSE;
+    if (dual && (f->tex1 >= RS8_HANDLES ||
          !rs8_matches_image(next, f->images[f->tex1].format) ||
          (f->second.transform && f->second.transform != 2) ||
          !rs8_image_valid(&f->images[f->tex1], FB_SIZE, VRAM))) return FALSE;
@@ -137,7 +147,10 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     }
     if (f->tex && f->tex1 && q->style.stage.color > 1 && f->second.layer.stage.color > 1) {
         vertex_copy8(&f->second.layer.image, &f->images[f->tex1], sizeof(RS8Image));
-        if (rs8_bump(q->style.stage.color)) op = op == RS8_MODEL ? RS8_ENV_MODEL : RS8_ENV;
+        if (f->tex2 && f->third.layer.stage.color > 1) {
+            vertex_copy8(&f->third.layer.image, &f->images[f->tex2], sizeof(RS8Image));
+            op = op == RS8_MODEL ? RS8_TRIPLE_MODEL : RS8_TRIPLE;
+        } else if (rs8_bump(q->style.stage.color)) op = op == RS8_MODEL ? RS8_ENV_MODEL : RS8_ENV;
         else op = op == RS8_MODEL ? RS8_DUAL_MODEL : RS8_DUAL;
     }
 #endif

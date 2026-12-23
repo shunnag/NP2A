@@ -13,16 +13,17 @@ typedef struct {
 typedef struct {
     const RS8Transform *t;
     const RS8Packet *q;
-    RS8Matrix camera, projection, normal, texture[2];
+    RS8Matrix camera, projection, normal, texture[3];
     RS8Vec diffuse, ambient, specular, emissive, global;
     RS8Lamp lights[RS8_LIGHTS];
     float power, fog_start, fog_end, density, z0, z1;
-    unsigned tex_offset[2], tex_size[2], generate[2], transform[2], layers;
+    unsigned tex_offset[3], tex_size[3], generate[3], transform[3], layers;
     bool lit, normal_needed;
 } RS8Context;
 typedef struct {
     RS8Vec p, diffuse, secondary;
     RS8Vec uv;
+    RS8UV uv2;
     unsigned outside;
 } RS8Clip;
 
@@ -67,7 +68,7 @@ static inline RS8Vec rs8_cross(RS8Vec a, RS8Vec b)
 }
 
 static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
-                       const RS8Second *next)
+                       const RS8Second *next, const RS8Second *third)
 {
     c->t = t;
     c->q = q;
@@ -99,10 +100,12 @@ static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
 
     c->lit = t->lighting && (q->fvf & 16);
     c->normal_needed = c->lit;
-    c->layers = next ? 2 : !!q->image.levels;
+    if (third && !next) return false;
+    c->layers = third ? 3 : next ? 2 : !!q->image.levels;
     for (unsigned i = 0; i < c->layers; ++i) {
-        unsigned coord = i ? next->layer.stage.coord : q->style.stage.coord;
-        unsigned gen = coord >> 16, matrix = i ? next->transform : t->transform;
+        const RS8Second *extra = i == 2 ? third : next;
+        unsigned coord = i ? extra->layer.stage.coord : q->style.stage.coord;
+        unsigned gen = coord >> 16, matrix = i ? extra->transform : t->transform;
         coord &= 65535;
         if (gen > 3 || (!gen && coord >= sets) || (matrix && matrix != 2)) return false;
         if (!gen) {
@@ -114,7 +117,7 @@ static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
         }
         c->generate[i] = gen;
         c->transform[i] = matrix;
-        if (matrix) memcpy(&c->texture[i], i ? next->texture : t->texture, 64);
+        if (matrix) memcpy(&c->texture[i], i ? extra->texture : t->texture, 64);
     }
     if (c->normal_needed) {
         // Inverse transpose of the world-view linear part. Translating a
@@ -274,6 +277,7 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
         o->secondary.w = fminf(1, fmaxf(0, fog));
     }
     o->uv = (RS8Vec)0.f;
+    o->uv2 = (RS8UV)0.f;
     for (unsigned i = 0; i < c->layers; ++i) {
         RS8Vec uv;
         if (!c->generate[i]) {
@@ -289,7 +293,8 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
             uv.w = 1.f;
         }
         if (c->transform[i]) uv = rs8_mul(uv, &c->texture[i]);
-        if (i) o->uv.zw = uv.xy;
+        if (i == 2) o->uv2 = uv.xy;
+        else if (i == 1) o->uv.zw = uv.xy;
         else o->uv.xy = uv.xy;
     }
     return true;
@@ -328,6 +333,7 @@ static unsigned rs8_clip_plane(const RS8Clip *v, unsigned count, RS8Clip *out, u
             p->diffuse = a->diffuse + (b->diffuse - a->diffuse) * k;
             p->secondary = a->secondary + (b->secondary - a->secondary) * k;
             p->uv = a->uv + (b->uv - a->uv) * k;
+            p->uv2 = a->uv2 + (b->uv2 - a->uv2) * k;
             p->outside = 0;
         }
         if (db >= 0) {
@@ -356,6 +362,8 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     v->v = p->uv.y;
     v->u1 = p->uv.z;
     v->v1 = p->uv.w;
+    v->u2 = p->uv2.x;
+    v->v2 = p->uv2.y;
     const RS8Clip *attr = c->q->style.shade == 1 ? first : p;
     v->diffuse = rs8_pack(attr->diffuse);
     v->secondary = rs8_pack(attr->secondary);
@@ -528,11 +536,11 @@ static bool rs8_distribute(RS8Span *all, ND2 *d)
 #endif
 
 static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t,
-                                     const RS8Second *next)
+                                     const RS8Second *next, const RS8Second *third)
 {
     RS8Context ctx = {0};
     unsigned size;
-    if (!rs8_camera(&ctx, t, q, next) || !rs8_input(d, q, q->stride, &size)) return NULL;
+    if (!rs8_camera(&ctx, t, q, next, third) || !rs8_input(d, q, q->stride, &size)) return NULL;
     // Lit vertices generate their own secondary color even when
     // there was none in the input stream.
     if (!ctx.lit && !(q->fvf & 128)) q->style.specular = 0;

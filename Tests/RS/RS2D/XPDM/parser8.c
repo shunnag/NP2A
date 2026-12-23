@@ -26,7 +26,8 @@ static void xpdm_report(unsigned code, unsigned data)
 static BOOL send8(Frame *f, unsigned op)
 {
     assert(op == RS8_DRAW || op == RS8_CLEAR || op == RS8_MODEL ||
-           op == RS8_DUAL || op == RS8_DUAL_MODEL || op == RS8_ENV || op == RS8_ENV_MODEL);
+           op == RS8_DUAL || op == RS8_DUAL_MODEL || op == RS8_ENV || op == RS8_ENV_MODEL ||
+           op == RS8_TRIPLE || op == RS8_TRIPLE_MODEL);
     f->packet.op = op;
     pushes++;
     return TRUE;
@@ -172,7 +173,36 @@ int main(void)
     assert(q->image.format == RS8_8888 && f.second.layer.image.format == RS8_565);
     assert(!memcmp(&q->image, &f.images[7], sizeof(RS8Image)));
     assert(!memcmp(&f.second.layer.image, &f.images[8], sizeof(RS8Image)));
+    assert(f.third.layer.stage.color == 1 && f.third.layer.stage.coord == 2);
+    assert(f.third.texture[0] == 0x3f800000);
+    matrix[4] = 18;
+    assert(commands(&f, matrix, sizeof matrix, &v, &error));
+    assert(f.third.texture[0] == 0x40000000);
+    BYTE stacked[] = {25,0,6,0, 2,0,0,0,9,0,0,0, 2,0,1,0,7,0,0,0, 1,0,1,0,23,0,0,0,
+                      1,0,8,0,0,0,0,63, 1,0,22,0,0,0,128,63, 1,0,23,0,0,0,128,190};
+    assert(commands(&f, stacked, sizeof stacked, &v, &error) && f.tex2 == 9);
+    assert(f.middle_bump[1] == 0x3f000000 && f.middle_bump[4] == 0x3f800000 &&
+           f.middle_bump[5] == 0xbe800000 && !f.bump[1]);
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.images[9] = f.images[8];
+    // The middle texture must provide both displacement and luminance.
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.images[8].format = RS8_L6V5U5;
+    assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_TRIPLE_MODEL);
+    assert(!memcmp(&f.third.layer.image, &f.images[9], sizeof(RS8Image)));
     v.type = 0x2c4;
+    assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_TRIPLE);
+    f.third.layer.stage.color = RS8_BUMP;
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.third.layer.stage.color = 1;
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.second.layer.stage.color = 4;
+    f.images[8].format = RS8_565;
+    assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_DUAL);
+    f.third.layer.stage.color = 7;
+    f.tex2 = RS8_HANDLES;
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.tex2 = 0;
     assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_DUAL);
     BYTE env[] = {25,0,4,0, 0,0,1,0,22,0,0,0, 0,0,9,0,0,0,0,63, 0,0,22,0,0,0,128,63,
                   0,0,23,0,0,0,128,190};

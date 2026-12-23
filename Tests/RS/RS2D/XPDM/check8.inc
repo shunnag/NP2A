@@ -26,6 +26,98 @@ static unsigned dual_command(ND2 *d, const RS8Dual *packet)
     return nd2_read(d, ND2_CONTROL + 0x3c, 4);
 }
 
+// Deliberately split the third stage across two guest pages. The older
+// two-stage prefix must never execute on its own when the tail is absent.
+static unsigned three_command(ND2 *d, const RS8Triple *p)
+{
+    Machine *m = d->context;
+    unsigned offset = ND2_PAGE - sizeof(RS8Environment) - 1;
+    memcpy((BYTE *)m->pages + offset, p, sizeof(*p));
+    nd2_write(d, ND2_CONTROL + 0x34, 4, 0x4000 + offset);
+    nd2_write(d, ND2_CONTROL + 0x38, 4, RS8_COMMAND);
+    return nd2_read(d, ND2_CONTROL + 0x3c, 4);
+}
+
+static void three_test(ND2 *d, V2Card *pair, unsigned cards, const RS8Dual *initial)
+{
+    Machine *m = d->context;
+    RS8Triple packet = {.env.dual = *initial};
+    RS8Packet *q = &packet.env.dual.model.packet;
+    RS8Layer *middle = &packet.env.dual.second.layer, *last = &packet.third.layer;
+    assert(issue8(d, q, RS8_TRIPLE_PROBE) == ND2_OK);
+    q->op = RS8_TRIPLE;
+    q->fvf = 0x3c4;
+    q->stride = 48;
+    q->bytes = 4 * q->stride;
+    *last = *middle;
+    last->image.offset[0] += 4;
+    last->stage.coord = 2;
+    last->stage.color = 7; // add the environment to CURRENT
+    middle->stage.color = RS8_BUMP;
+    middle->image.width = 1;
+    middle->image.format = RS8_V8U8;
+    packet.middle_bump[0] = 0x3f000000;
+    uint32_t *pixels = (uint32_t *)((uint8_t *)d->pixels + XPDM_HEAP);
+    pixels[0] = 0xff402010;
+    pixels[1] = 0x007f;
+    pixels[2] = 0x001ff800; // red and blue
+    RS8Vertex v[4] = {
+        {.x = 0, .y = 0}, {.x = 8, .y = 0}, {.x = 8, .y = 8}, {.x = 0, .y = 8}
+    };
+    for (unsigned i = 0; i < 4; ++i) {
+        v[i].z = .5f;
+        v[i].rw = 1;
+        v[i].u = v[i].u1 = .75f;
+        v[i].u2 = .25f;
+    }
+    memcpy(m->pages[0] + 1, v, sizeof v);
+    uint64_t before = pair->triangles;
+    m->deny = 1;
+    assert(three_command(d, &packet) == ND2_INVALID);
+    m->deny = 0;
+    last->stage.coord = 3;
+    assert(three_command(d, &packet) == ND2_INVALID);
+    last->stage.coord = 2;
+    last->stage.color = RS8_BUMP;
+    assert(three_command(d, &packet) == ND2_UNSUPPORTED);
+    last->stage.color = 7;
+    packet.middle_bump[0] = 0x7fc00000;
+    assert(three_command(d, &packet) == ND2_INVALID);
+    packet.middle_bump[0] = 0x3f000000;
+    v[3].u2 = NAN;
+    memcpy(m->pages[0] + 1, v, sizeof v);
+    assert(three_command(d, &packet) == ND2_INVALID && pair->triangles == before);
+    v[3].u2 = .25f;
+    memcpy(m->pages[0] + 1, v, sizeof v);
+    static const uint16_t expected[] = {0x411f, 0xf902, 0x411f};
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        if (pass == 1) packet.middle_bump[0] = 0;
+        if (pass == 2) {
+            q->op = RS8_TRIPLE_MODEL;
+            q->fvf = 0x302;
+            q->stride = 36;
+            q->bytes = 4 * q->stride;
+            RS8Transform *t = &packet.env.dual.model.tl;
+            t->width = t->height = 8;
+            t->far_z = 0x3f800000;
+            for (unsigned j = 0; j < 16; j += 5)
+                t->world[j] = t->view[j] = t->projection[j] = packet.third.texture[j] = 0x3f800000;
+            packet.third.transform = 2;
+            packet.third.texture[8] = 0x3f400000;
+            float model[4][9] = {{-2,2,.5f}, {2,2,.5f}, {2,-2,.5f}, {-2,-2,.5f}};
+            memcpy(m->pages[0] + 1, model, sizeof model);
+        }
+        assert(three_command(d, &packet) == ND2_OK);
+        for (unsigned i = 0; i < cards; ++i) {
+            V2Surface view;
+            assert(v2_surface(pair + i, &view));
+            for (unsigned y = i; y < 8; y += cards)
+                for (unsigned x = 0; x < 8; ++x)
+                    assert(pair[i].frame[v2_index(&view, pair[i].front ^ 1, x, y)] == expected[pass]);
+        }
+    }
+}
+
 static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
 {
     Machine *m = d->context;
@@ -48,7 +140,14 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
     uint32_t *pixels = (uint32_t *)((uint8_t *)d->pixels + XPDM_HEAP);
     pixels[0] = 0xffffff00; // yellow
     pixels[1] = 0xf81f07e0; // green then magenta
-    RS8Vertex v[4] = {
+    // This FVF has only two sets, irrespective of host vertex width.
+    typedef struct {
+        float x, y, z, rw;
+        uint32_t diffuse, secondary;
+        float u, v, u1, v1;
+    } TwoUV;
+    _Static_assert(sizeof(TwoUV) == 40, "XYZRHW / diffuse / specular / TEX2");
+    TwoUV v[4] = {
         {0,0,.5f,1,0xff00ffff,0,0,0,.75f,0}, {8,0,.5f,1,0xff00ffff,0,0,0,.75f,0},
         {8,8,.5f,1,0xff00ffff,0,0,0,.75f,0}, {0,8,.5f,1,0xff00ffff,0,0,0,.75f,0}
     };
@@ -103,7 +202,7 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
         } else if (pass == 4) {
             // Blue SPECULAR in stage 1, without additive highlights.
             s->stage.color2 = 4;
-            RS8Vertex painted[4];
+            TwoUV painted[4];
             memcpy(painted, v, sizeof painted);
             for (unsigned j = 0; j < 4; ++j) painted[j].secondary = 0xff0000ff;
             memcpy(m->pages[0] + 1, painted, sizeof painted);
@@ -149,7 +248,7 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
         packet = original;
         s->stage.u = k == 1 || k == 2 ? 3 : 1;
         if (k == 3) s->stage.mag = s->stage.min = 2;
-        RS8Vertex mapped[4];
+        TwoUV mapped[4];
         memcpy(mapped, v, sizeof mapped);
         for (unsigned i = 0; i < 4; ++i) {
             mapped[i].u1 = wide[k];
@@ -207,6 +306,7 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
                            (pass == 3 ? 0x07e0 : 0x0400));
         }
     }
+    three_test(d, pair, cards, &original);
 }
 
 static void block_test(void)
@@ -334,16 +434,16 @@ static void long_indices(void)
         m->last = (q.indices + n * step - 1) & ~(ND2_PAGE - 1u);
         assert(rs8_input(&d, &q, 16, &length) && length == n * step);
         RS8Packet copy = q;
-        RS8Vertex *out = rs8_vertices(&d, &copy, &next);
+        RS8Vertex *out = rs8_vertices(&d, &copy, &next, NULL);
         assert(out && copy.count == 1 && out[1].x == 8 && out[2].y == 8);
         free(out);
         m->last -= ND2_PAGE;
-        assert(!rs8_vertices(&d, &q, &next));
+        assert(!rs8_vertices(&d, &q, &next, NULL));
         m->last += ND2_PAGE;
         p[4] = 3;
-        assert(!rs8_vertices(&d, &q, &next));
+        assert(!rs8_vertices(&d, &q, &next, NULL));
         q.indices = 0x7fffffff;
-        assert(!rs8_vertices(&d, &q, &next));
+        assert(!rs8_vertices(&d, &q, &next, NULL));
         q.count = RS8_MAX_PRIMITIVES + 1;
         assert(!rs8_input(&d, &q, 16, &length));
         q.count = 1;

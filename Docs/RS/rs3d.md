@@ -70,7 +70,7 @@ Scripts/build-rs-voodoo2 --llvm-mingw /path/to/llvm-mingw \
 - **RS3D** は、対応ソフトから三角形を受け取り、Voodoo2の命令FIFOへ送ります。1回に最大512個の三角形、RGB565の表裏面と16ビットの深度面を使います。仮想ボード固有のサブシステムIDと署名を確認し、ユーザープログラムにレジスタや物理メモリを公開しません。
 - **[RSTEX](../../Guest/Windows2000/Voodoo2/texdemo.c)** は、27個の立方体を層ごとに回すデモです。RS3D 0.2で追加したテクスチャ転送と描画を使います。古い試作ディスクを使っていた場合は、デバイス マネージャーで全カードのドライバを更新します。
 - **DirectX 7** では [RSDX7](../../Guest/Windows2000/Voodoo2/dxdemo.c) がWindowsのRGBデバイスで `IDirect3DVertexBuffer7::ProcessVertices` を呼び、計算済みの頂点を[専用インターフェース](../../Guest/Windows2000/Voodoo2/dx7.h)に送ります。これを使うにはプログラム側の対応が必要です。WindowsのDLLは変更しません。このディスクにDirect3D HALやGlide・OpenGL互換DLLは含まれていません。標準APIで描画する[Direct3D 7 HALの試作](windows2000-xpdm.md)には、NPDISP用の別の仮想HDDと「Tiles」のデモを使います。
-- **Direct3D 8** のTL版では2段のテクスチャ、DOT3、バンプマッピングに対応します。座標変換と照明はMacのCPU、描画はCPUとMetalで分担します。[実装・測定・制約](direct3d8-performance.md)を参照してください。
+- **Direct3D 8** のTL版では最大3段のテクスチャ、DOT3、バンプマッピング、DXT1〜5に対応します。座標変換と照明はMacのCPU、描画はCPUとMetalで分担します。[実装・測定・制約](direct3d8-performance.md)を参照してください。
 - **RS3D専用デモのMetal処理** は対応するAppleシリコンで自動的に使います。条件の合う不透明な三角形の一括描画、SLIの行の合成、RGB565の表示変換を担当します。頂点色のほか、1枚の256×256・RGB565テクスチャを使う描画も対象です。対応しない描画やGPUのエラー時にはCPUで処理します。障害を切り分けるときは上のコマンドの先頭に `NP2A_RS_VOODOO2_METAL=0` を付けると三角形の処理だけをCPUに戻せます。
 
 [PCI・Glide・OpenGL・DirectXの試験結果と再現方法](voodoo2.md) · [Windows 2000の設定](windows2000-desktop.md)

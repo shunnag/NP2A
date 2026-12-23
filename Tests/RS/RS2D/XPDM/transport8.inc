@@ -48,7 +48,7 @@ static BOOL open8(Frame *f, Display *p)
     RS3DMode mode = {q->width, q->height};
     if (!request(p->port, TEST_BEGIN8, &mode, sizeof(mode), NULL, 0)) return FALSE;
 #ifdef RS_XPDM_TL
-    return send8(f, RS8_DXT_PROBE);
+    return send8(f, RS8_TRIPLE_PROBE);
 #else
     return send8(f, RS8_PROBE);
 #endif

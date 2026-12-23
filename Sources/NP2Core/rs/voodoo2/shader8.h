@@ -10,8 +10,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     MSL8(
     using namespace metal;
     constant bool withDXT [[function_constant(0)]];
-    struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1; };
-    struct Face { V v[3]; uint material; float inverse, lod, lod1; };
+    struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2; };
+    struct Face { V v[3]; uint material; float inverse, lod, lod1, lod2; };
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
     struct Stage {
         uint color, color1, color2, alpha, alpha1, alpha2, u, v, mag, minFilter, mip, coord;
@@ -22,7 +22,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint fog, fogColor, specular, factor, dither;
         Stage t;
     };
-    struct Material { Image image; Style s; Image second; Stage t1; float bump[6]; };
+    struct Material { Image image; Style s; Image second; Stage t1; Image third; Stage t2; float bump[6]; };
     struct Region { uint left, top, width, height, cards, faces, tiled, dxt; };
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
 
@@ -232,7 +232,33 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 if (m.second.levels) {
                     float4 other = filtered(ram, m.second, m.t1, uv.zw, f.lod1);
                     other.rgb *= light;
-                    src = combine(m.t1, factor, diffuse, src, other, second);
+                    bool bump = m.t1.color == 22 || m.t1.color == 23;
+                    if (!bump) src = combine(m.t1, factor, diffuse, src, other, second);
+                    if (m.third.levels) {
+                        float2 a2 = float2(v[0].u2, v[0].v2);
+                        float2 b2 = float2(v[1].u2, v[1].v2);
+                        float2 c2 = float2(v[2].u2, v[2].v2);
+                        if (!affine) {
+                            a2 *= v[0].rw;
+                            b2 *= v[1].rw;
+                            c2 *= v[2].rw;
+                        }
+                        float2 tc = w.x * a2 + w.y * b2 + w.z * c2;
+                        if (!affine) {
+                            float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
+                            float2 q = tc / d;
+                            tc = fma(fma(-q, float2(d), tc), float2(1.0f / d), q);
+                        }
+                        light = 1.0f;
+                        if (bump) {
+                            tc.x += other.x * m.bump[0] + other.y * m.bump[2];
+                            tc.y += other.x * m.bump[1] + other.y * m.bump[3];
+                            if (m.t1.color == 23) light = saturate(other.z * m.bump[4] + m.bump[5]);
+                        }
+                        float4 tex = filtered(ram, m.third, m.t2, tc, f.lod2);
+                        tex.rgb *= light;
+                        src = combine(m.t2, factor, diffuse, src, tex, second);
+                    }
                 }
             }
             if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {

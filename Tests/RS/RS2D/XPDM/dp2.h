@@ -21,7 +21,9 @@ typedef struct {
     RS8Transform tl;
     RS8Second second;
     unsigned bump[6];
-    unsigned tex1;
+    RS8Second third;
+    unsigned middle_bump[6];
+    unsigned tex1, tex2;
     RS8Light sources[RS8_LIGHT_HANDLES];
     unsigned enabled[RS8_LIGHTS], vertex_blend, clip_mask;
 #endif
@@ -35,6 +37,9 @@ _Static_assert(__builtin_offsetof(Frame, second) == __builtin_offsetof(Frame, pa
                "contiguous second sampler");
 _Static_assert(__builtin_offsetof(Frame, bump) == __builtin_offsetof(Frame, packet) + sizeof(RS8Dual),
                "contiguous environment state");
+_Static_assert(__builtin_offsetof(Frame, third) == __builtin_offsetof(Frame, packet) + sizeof(RS8Environment) &&
+               __builtin_offsetof(Frame, tex1) == __builtin_offsetof(Frame, packet) + sizeof(RS8Triple),
+               "contiguous three-stage state");
 #endif
 typedef struct {
     const BYTE *v;

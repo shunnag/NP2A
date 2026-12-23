@@ -9,6 +9,7 @@ enum {
     RS8_MODEL = 4, RS8_MODEL_PROBE = 5,
     RS8_DUAL = 6, RS8_DUAL_MODEL, RS8_DUAL_PROBE,
     RS8_ENV = 9, RS8_ENV_MODEL, RS8_EFFECTS_PROBE, RS8_DXT_PROBE,
+    RS8_TRIPLE = 13, RS8_TRIPLE_MODEL, RS8_TRIPLE_PROBE,
     RS8_LIGHTS = 8, RS8_LIGHT_HANDLES = 256
 };
 
@@ -50,11 +51,18 @@ typedef struct {
     RS8Second second;
 } RS8Dual;
 // M00, M01, M10, M11, luminance scale and offset, as binary32 bits.
-// This suffix is present only for the two environment mapping commands.
+// Keep the complete two-stage message as a prefix of the third.
 typedef struct {
     RS8Dual dual;
     unsigned bump[6];
 } RS8Environment;
+typedef struct {
+    RS8Environment env;
+    RS8Second third;
+    unsigned middle_bump[6];
+} RS8Triple;
+_Static_assert(sizeof(RS8Triple) == sizeof(RS8Environment) + sizeof(RS8Second) + 24 &&
+               sizeof(RS8Triple) <= 4096, "RS3D third stage layout");
 _Static_assert(sizeof(RS8Environment) == sizeof(RS8Dual) + 24 &&
                sizeof(RS8Environment) <= 4096, "RS3D environment draw layout");
 _Static_assert(sizeof(RS8Dual) == sizeof(RS8Model) + sizeof(RS8Second) &&

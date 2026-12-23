@@ -1,7 +1,7 @@
-/* Independent fixed-function texture tests for the RS 0.5.3 driver.
+/* Independent fixed-function texture tests for the RS 0.5.3 / 0.5.6 drivers.
  * All inputs are ordinary Direct3D 8 managed textures and DP2 state.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
-static IDirect3DTexture8 *dots[2][IMAGES], *delta[2][IMAGES], *environment;
+static IDirect3DTexture8 *dots[2][IMAGES], *delta[2][IMAGES], *environment, *base_map;
 
 static BOOL effect_texture(IDirect3DTexture8 **dst, D3DFORMAT fmt, DWORD color, BOOL map)
 {
@@ -30,6 +30,7 @@ static BOOL effect_textures(void)
 {
     static const DWORD uv[IMAGES] = {0, 0x007f, 0x7f00, 0x7f7f, 0x0080, 0x8000};
     static const DWORD lum[IMAGES] = {0xfc00, 0xff007f, 0xfde0, 0xff7f7f, 0x0010, 0x8000};
+    if (triple && !effect_texture(&base_map, D3DFMT_X8R8G8B8, 0xff402010, FALSE)) return FALSE;
     if (!effect_texture(&environment, D3DFMT_X8R8G8B8, 0, TRUE)) return FALSE;
     for (unsigned n = 0; n < IMAGES; ++n) {
         for (unsigned i = 0; i < 2; ++i)
@@ -48,7 +49,8 @@ static void release_effects(void)
         dots[i][n] = delta[i][n] = NULL;
     }
     if (environment) IDirect3DTexture8_Release(environment);
-    environment = NULL;
+    if (base_map) IDirect3DTexture8_Release(base_map);
+    base_map = environment = NULL;
 }
 
 // Same normal pairs and expected RGB as the two-texture path. Feed
@@ -93,6 +95,41 @@ static BOOL effect_stage(unsigned level)
     TRY("Dot product", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_COLOROP,
                                                            level ? D3DTOP_SELECTARG1 : D3DTOP_DOTPRODUCT3));
     return TRUE;
+}
+
+// Three distinct coordinate sets. When the middle stage is a bump,
+// CURRENT must still contain the base colour at the final ADD.
+static BOOL third_stage(unsigned level)
+{
+    static const D3DTEXTUREOP middle[] = {D3DTOP_ADD, D3DTOP_BUMPENVMAP, D3DTOP_BUMPENVMAPLUMINANCE};
+    TRY("Three UV sets", IDirect3DDevice8_SetVertexShader(dev, D3DFVF_XYZ | D3DFVF_NORMAL |
+        D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX3));
+    TRY("Base", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
+    TRY("Base texture", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLORARG1, D3DTA_TEXTURE));
+    TRY("Middle", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_COLOROP, middle[level]));
+    TRY("Bump U", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_BUMPENVMAT10, 0x3f000000));
+    TRY("Bump V", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_BUMPENVMAT01, 0x3f000000));
+    TRY("Bump scale", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_BUMPENVLSCALE, 0x3f400000));
+    TRY("Bump bias", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_BUMPENVLOFFSET, 0x3e800000));
+    TRY("Third UV", IDirect3DDevice8_SetTextureStageState(dev, 2, D3DTSS_TEXCOORDINDEX, 2));
+    TRY("Third ADD", IDirect3DDevice8_SetTextureStageState(dev, 2, D3DTSS_COLOROP, D3DTOP_ADD));
+    TRY("Environment", IDirect3DDevice8_SetTextureStageState(dev, 2, D3DTSS_COLORARG1, D3DTA_TEXTURE));
+    TRY("Base result", IDirect3DDevice8_SetTextureStageState(dev, 2, D3DTSS_COLORARG2, D3DTA_CURRENT));
+    TRY("Third alpha", IDirect3DDevice8_SetTextureStageState(dev, 2, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1));
+    TRY("Base alpha", IDirect3DDevice8_SetTextureStageState(dev, 2, D3DTSS_ALPHAARG1, D3DTA_CURRENT));
+    return TRUE;
+}
+
+static unsigned third_result(unsigned n, unsigned level)
+{
+    // RGB565 of #402010 + the sampled colours, with saturation. The
+    // final two samples in the last row have quarter-strength reflection.
+    static const WORD results[3][IMAGES] = {
+        {0xffe2, 0x47ff, 0x47e2, 0xffe2, 0x47ff, 0x47e2},
+        {0xf902, 0x411f, 0x47e2, 0xffff, 0x411f, 0x47e2},
+        {0xf902, 0x411f, 0x47e2, 0xffff, 0x410a, 0x4302}
+    };
+    return results[level][n];
 }
 
 static unsigned effect_result(unsigned n, unsigned level)

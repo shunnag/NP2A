@@ -28,7 +28,7 @@ static const D3DFORMAT formats[] = {
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
-static BOOL small, transform, dual, effects, compressed;
+static BOOL small, transform, dual, effects, triple, compressed;
 static HWND window;
 static IDirect3DDevice8 *dev;
 static IDirect3DTexture8 *images[IMAGES];
@@ -86,7 +86,7 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
     Model model[VERTICES];
     Dual two[VERTICES];
     static DotVertex dot[VERTICES];
-    BOOL vertex_dot = effects && !level && n >= IMAGES / 2;
+    BOOL vertex_dot = effects && !triple && !level && n >= IMAGES / 2;
     if (vertex_dot && !behind && n == IMAGES / 2 && !dot_source(TRUE)) return FALSE;
     WORD indices[TRIANGLES * 3];
     for (unsigned j = 0; j < VERTICES; j++) {
@@ -112,7 +112,13 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
             float reverse = level == 0 ? 2.f : level == 1 ? 1.f : .5f;
             two[j] = (Dual){model[j], reverse * x / SIDE, reverse * y / SIDE};
             if (effects) two[j].u = two[j].v = .25f;
-            if (vertex_dot)
+            if (triple) {
+                unsigned k = (n + behind) % 3;
+                float u = !level && k == 2 ? .75f : .25f;
+                float v2 = !level && k == 1 ? .75f : .25f;
+                dot[j] = (DotVertex){p->x, p->y, p->z, 0, 0, -1, 0xffffffff, 0,
+                                     .75f, .75f, .75f, .25f, u, v2};
+            } else if (vertex_dot)
                 dot[j] = (DotVertex){p->x, p->y, p->z, 0, 0, -1, 0xff000000, 0xff000000 | normals[1][n],
                                      0, 0, p->u, p->v, .75f, .75f};
         }
@@ -120,15 +126,19 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
     // Leave both draws transparent when checking alpha rejection.
     unsigned index = compressed && transparent(n, level) ? n : (n + behind) % IMAGES;
     IDirect3DTexture8 *first = images[index], *second = images[(index + 1) % IMAGES];
-    if (effects) {
+    if (triple) {
+        first = base_map;
+        second = level ? delta[level - 1][index] : environment;
+    } else if (effects) {
         first = level ? delta[level - 1][index] : dots[0][index];
         second = level || vertex_dot ? environment : dots[1][index];
     }
     TRY("SetTexture", IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8 *)first));
     if (dual) TRY("Texture 1", IDirect3DDevice8_SetTexture(dev, 1, (IDirect3DBaseTexture8 *)second));
+    if (triple) TRY("Texture 2", IDirect3DDevice8_SetTexture(dev, 2, (IDirect3DBaseTexture8 *)environment));
     if (effects && !behind) {
         DWORD passes = 0;
-        TRY(level == 2 ? "Validate BUMP+L" : level ? "Validate BUMP" : "Validate DOT3",
+        TRY(level == 2 ? "Validate BUMP+L" : level ? "Validate BUMP" : triple ? "Validate ADD" : "Validate DOT3",
             IDirect3DDevice8_ValidateDevice(dev, &passes));
         if (passes != 1) {
             operation = "Single-pass validation";
@@ -138,7 +148,7 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
     }
     const void *vertices = dual ? (const void *)two : transform ? (const void *)model : (const void *)v;
     unsigned stride = dual ? sizeof(Dual) : transform ? sizeof(Model) : sizeof(TL);
-    if (vertex_dot) {
+    if (triple || vertex_dot) {
         vertices = dot;
         stride = sizeof(DotVertex);
     }
@@ -162,7 +172,8 @@ static BOOL pixels(unsigned level)
             unsigned second = colors[(n + 1 + 2 - level) % IMAGES];
             expected = level == 1 ? expected & second : expected | second;
         }
-        if (effects) expected = effect_result(n, level);
+        if (triple) expected = third_result(n, level);
+        else if (effects) expected = effect_result(n, level);
         for (unsigned y = 0; y < 64; ++y) {
             const BYTE *row = (BYTE *)rect.pBits + (top(n) + y) * rect.Pitch;
             for (unsigned x = left(n); x < left(n) + 64; ++x) {
@@ -254,7 +265,7 @@ static BOOL mode(IDirect3D8 *api)
             TRY("Second alpha", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1));
             TRY("First alpha", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_ALPHAARG1, D3DTA_CURRENT));
         }
-        if (effects && !effect_stage(level)) return FALSE;
+        if (effects && !(triple ? third_stage(level) : effect_stage(level))) return FALSE;
         TRY("Clear", IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
                                              compressed ? 0xffffffff : 0xff182034, 1, 0));
         TRY("BeginScene", IDirect3DDevice8_BeginScene(dev));
@@ -331,10 +342,12 @@ void start(void)
     BOOL bump800 = lenArgs >= 9 && !lstrcmpiA(args + lenArgs - 9, " /bump800");
     BOOL dxt800 = lenArgs >= 8 && !lstrcmpiA(args + lenArgs - 8, " /dxt800");
     compressed = dxt800 || (lenArgs >= 5 && !lstrcmpiA(args + lenArgs - 5, " /dxt"));
-    effects = bump800 || (lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /bump"));
+    BOOL triple800 = lenArgs >= 11 && !lstrcmpiA(args + lenArgs - 11, " /triple800");
+    triple = triple800 || (lenArgs >= 8 && !lstrcmpiA(args + lenArgs - 8, " /triple"));
+    effects = triple || bump800 || (lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /bump"));
     dual = effects || dual800 || (lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /dual"));
     transform = compressed || dual || tl800 || (lenArgs >= 4 && !lstrcmpiA(args + lenArgs - 4, " /tl"));
-    small = dxt800 || bump800 || dual800 || tl800 || (lenArgs >= 5 && !lstrcmpiA(args + lenArgs - 5, " /800"));
+    small = triple800 || dxt800 || bump800 || dual800 || tl800 || (lenArgs >= 5 && !lstrcmpiA(args + lenArgs - 5, " /800"));
     BOOL query = lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /info");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
@@ -345,8 +358,9 @@ void start(void)
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
                       compressed ? "DXT1-5, alpha test, 3 mip levels" :
+                      triple ? "Base, bump, environment" :
                       effects ? "DOT3, BUMPENVMAP, BUMPENVMAPLUMINANCE" : "6 formats, 3 mip levels",
-                      dual ? ", hardware T&L, dual textures" : transform ? ", hardware T&L" : "");
+                      triple ? ", hardware T&L, triple textures" : dual ? ", hardware T&L, dual textures" : transform ? ", hardware T&L" : "");
     else wsprintfA(info, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
                    "Expected %04x, got %04x", operation, hr, width, height, bits, tests, samples, expected, actual);
     MessageBoxA(NULL, info, "NP2A-RS Direct3D 8", MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONERROR));

@@ -42,8 +42,8 @@ static void model_reuse(RS8Model model)
             b.vertices = 0x4000 + 301;
             b.bytes = 12 * 24;
             b.indices = b.index_stride = 0;
-            RS8Vertex *va = rs8_model_vertices(&d, &a, &model.tl, NULL);
-            RS8Vertex *vb = rs8_model_vertices(&d, &b, &model.tl, NULL);
+            RS8Vertex *va = rs8_model_vertices(&d, &a, &model.tl, NULL, NULL);
+            RS8Vertex *vb = rs8_model_vertices(&d, &b, &model.tl, NULL, NULL);
             assert(va && vb && a.count == b.count && a.count >= 4);
             assert(!memcmp(va, vb, a.count * 3 * sizeof(*va)));
             free(va);
@@ -74,7 +74,7 @@ static void model_spans(RS8Model model)
         ix[2*i+1] = 0;
     }
     RS8Context ctx = {0};
-    assert(rs8_camera(&ctx, &model.tl, q, NULL));
+    assert(rs8_camera(&ctx, &model.tl, q, NULL, NULL));
     RS8Span a = {.ctx = &ctx, .ix = ix, .end = q->count, .out = malloc(room * sizeof(RS8Vertex))};
     RS8Span b = a;
     b.out = malloc(room * sizeof(RS8Vertex));
@@ -104,7 +104,7 @@ static void model_spans(RS8Model model)
     }
     q->width = q->height = model.tl.width = model.tl.height = 256;
     model.tl.x = model.tl.y = 0;
-    assert(rs8_camera(&ctx, &model.tl, q, NULL));
+    assert(rs8_camera(&ctx, &model.tl, q, NULL, NULL));
     assert(!rs8_distribute(&b, &d) && !rs8_project_span(&a, &d));
     free(a.out);
     free(b.out);
@@ -174,7 +174,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     t->lighting = 1;
     RS8Context c = {0};
     RS8Clip o;
-    assert(rs8_camera(&c, t, q, NULL));
+    assert(rs8_camera(&c, t, q, NULL, NULL));
     vertices[0][3] = 4;
     assert(rs8_transform(&c, (BYTE *)vertices, &o));
     assert(fabsf(o.diffuse.x - sqrtf(.5f)) < .00001f); // inverse transpose
@@ -196,12 +196,12 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     l->phi = one;
     l->falloff = one;
     vertices[0][0] = vertices[0][1] = 0;
-    assert(rs8_camera(&c, t, q, NULL) && rs8_transform(&c, (BYTE *)vertices, &o));
+    assert(rs8_camera(&c, t, q, NULL, NULL) && rs8_transform(&c, (BYTE *)vertices, &o));
     assert(o.diffuse.x == .5f && o.uv.x == .5f && o.secondary.w == .5f);
     vertices[0][0] = 1;
     assert(rs8_transform(&c, (BYTE *)vertices, &o) && o.diffuse.x == 0);
     l->kind = 1;
     l->range = 0x40000000;
-    assert(rs8_camera(&c, t, q, NULL) && rs8_transform(&c, (BYTE *)vertices, &o));
+    assert(rs8_camera(&c, t, q, NULL, NULL) && rs8_transform(&c, (BYTE *)vertices, &o));
     assert(o.diffuse.x > .13f && o.diffuse.x < .15f);
 }

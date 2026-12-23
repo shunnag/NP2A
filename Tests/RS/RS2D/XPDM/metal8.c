@@ -98,7 +98,8 @@ static void quad(RS8Vertex v[6], float x, float y, float w, float h, float repea
     for (unsigned i = 0; i < 6; ++i) {
         float u = (float)(corners[i] & 1), t = (float)(corners[i] >> 1);
         v[i] = (RS8Vertex){x + w * u, y + h * t, .15f + .5f * u + .3f * t, .375f,
-                           random_word(), random_word(), (u - .2f) * repeat, (t - .2f) * repeat, t * .75f, u * .25f};
+                           random_word(), random_word(), (u - .2f) * repeat, (t - .2f) * repeat, t * .75f, u * .25f,
+                           (1.f - u) * repeat, .25f + t};
     }
 }
 
@@ -217,8 +218,9 @@ static void full_bins(uint32_t *bins)
 
 // Interleaved subpixel rectangles and changing textures. Overlap each
 // layer to make reordering, losing a tile edge or an extra draw visible.
-static void geometry(unsigned cards, bool dual, bool replay, bool blocks)
+static void geometry(unsigned cards, unsigned extra, bool replay, bool blocks)
 {
+    bool dual = extra > 0, triple = extra == 2;
     enum { layers = 32, per_layer = 1024 };
     unsigned w = cards == 2 ? 1024 : 640, h = cards == 2 ? 768 : 480;
     V2Card *cpu = calloc(cards, sizeof *cpu), *gpu = calloc(cards, sizeof *gpu);
@@ -242,6 +244,10 @@ static void geometry(unsigned cards, bool dual, bool replay, bool blocks)
         texture(&ref.next.image, ram + 524288, blocks ? RS8_DXT5 : RS8_1555, RS8_LODS);
         for (unsigned i = 0; i < RS8_LODS; ++i) ref.next.image.offset[i] += 524288;
     }
+    if (triple) {
+        texture(&ref.third.image, ram + 1048576, blocks ? RS8_DXT3 : RS8_4444, RS8_LODS);
+        for (unsigned i = 0; i < RS8_LODS; ++i) ref.third.image.offset[i] += 1048576;
+    }
     for (unsigned j = 0; j < layers; ++j) {
         q.style = (RS8Style){
             .cull = 1, .shade = 2, .z = j & 1, .compare_z = 4, .write_z = 1, .bias = j - 10,
@@ -261,6 +267,7 @@ static void geometry(unsigned cards, bool dual, bool replay, bool blocks)
                 a[0].u = -300000.25f;
                 a[0].v = 190000.75f;
                 a[5].v1 = 0x1p27f;
+                if (triple) a[5].u2 = -190000.75f;
             }
         }
         if (blocks) texture(&q.image, ram, RS8_DXT1 + j % 5, RS8_LODS);
@@ -282,6 +289,25 @@ static void geometry(unsigned cards, bool dual, bool replay, bool blocks)
                 memcpy(ref.bump, bump, sizeof bump);
             }
             if (j % 5 == 1) ref.next.stage.color = RS8_DOT3;
+            if (triple) {
+                if (j >= 8 && j < 16) {
+                    unsigned fmt = RS8_V8U8 + j % 3;
+                    texture(&ref.next.image, ram + 524288, fmt, RS8_LODS);
+                    for (unsigned i = 0; i < RS8_LODS; ++i) ref.next.image.offset[i] += 524288;
+                    ref.next.stage.color = fmt == RS8_V8U8 ? RS8_BUMP : RS8_BUMP_LUMINANCE;
+                    float bump[] = {-.12f, .75f, -.31f, .185f, .625f, .25f};
+                    memcpy(test.bump, bump, sizeof bump);
+                    memcpy(ref.bump, bump, sizeof bump);
+                } else if (j == 16) {
+                    texture(&ref.next.image, ram + 524288, RS8_1555, RS8_LODS);
+                    for (unsigned i = 0; i < RS8_LODS; ++i) ref.next.image.offset[i] += 524288;
+                }
+                ref.third.stage = (RS8Stage){.color = j & 1 ? 7 : 4, .color1 = 2, .color2 = 1,
+                    .alpha = 2, .alpha1 = 1, .u = 1, .v = 3, .mag = 2, .min = 2, .mip = j % 4};
+                if (!(j % 3)) ram[ref.third.image.offset[1]] ^= 1;
+                test.third = ref.third;
+                assert(rs8_layer_ok(&ref.third.image, &ref.third.stage));
+            }
             test.next = ref.next;
             assert(rs8_layer_ok(&ref.next.image, &ref.next.stage));
         }
@@ -292,7 +318,9 @@ static void geometry(unsigned cards, bool dual, bool replay, bool blocks)
         assert(rs8_enqueue(&test, v));
         if (dual && j) {
             RS8Material *last = rs8_queue.map.materials + j;
-            assert((last->next.image.offset[0] == last[-1].next.image.offset[0]) == !(j & 1));
+            bool same_next = !(j & 1) && !(triple && j >= 8 && j <= 16);
+            assert((last->next.image.offset[0] == last[-1].next.image.offset[0]) == same_next);
+            if (triple) assert((last->third.image.offset[0] == last[-1].third.image.offset[0]) == !!(j % 3));
             assert(last->image.offset[0] != last[-1].image.offset[0]);
         }
         tg += now() - mid;
@@ -317,7 +345,7 @@ static void geometry(unsigned cards, bool dual, bool replay, bool blocks)
     assert(submissions == before + 1 && tiled == bins + 1);
     same(cpu, gpu, cards, layers);
     printf("RS3D tiles%s %ux%u cards=%u layers=%u geometry=%u CPU=%.2fms %s=%.2fms VRAM, Z, counters exact\n",
-           blocks ? " DXT" : "", w, h, cards, dual ? 2u : 1u, layers * per_layer, tc / 1.e6, replay ? "replay" : "Metal", tg / 1.e6);
+           blocks ? " DXT" : "", w, h, cards, extra + 1, layers * per_layer, tc / 1.e6, replay ? "replay" : "Metal", tg / 1.e6);
     free(cpu);
     free(gpu);
     free(ram);
@@ -472,6 +500,10 @@ int main(void)
     geometry(1, false, false, true);
     geometry(2, true, false, true);
     geometry(2, true, true, true);
+    geometry(1, 2, false, false);
+    geometry(2, 2, false, false);
+    geometry(2, 2, false, true);
+    geometry(2, 2, true, true);
     assert(rs8_metal_map(&w));
     full_bins(w.bins);
     mip_lookup();

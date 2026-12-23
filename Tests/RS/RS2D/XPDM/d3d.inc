@@ -320,7 +320,7 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
     DWORD size = 0;
 #ifdef RS_XPDM_DX8
 #ifdef RS_XPDM_TL
-    enum { samplers = 2 };
+    enum { samplers = 3 };
 #else
     enum { samplers = 1 };
 #endif

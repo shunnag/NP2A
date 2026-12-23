@@ -16,7 +16,7 @@ typedef struct {
     const uint8_t *ram;
     uint64_t epoch;
     const RS8Packet *q;
-    RS8Layer next;
+    RS8Layer next, third;
     float bump[6];
 } RS8Target;
 
@@ -37,7 +37,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->ram = (const uint8_t *)d->pixels;
     r->epoch = d->texture_epoch;
     r->q = q;
-    r->next = (RS8Layer){0};
+    r->next = r->third = (RS8Layer){0};
     memset(r->bump, 0, sizeof r->bump);
     return true;
 }
@@ -141,7 +141,7 @@ static bool rs8_source(const RS8Packet *q, RS8Reader *r, unsigned index,
 }
 
 static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *next,
-                              RS8Reader *r, unsigned index)
+                              const RS8Layer *third, RS8Reader *r, unsigned index)
 {
     uint8_t split[128];
     const uint8_t *src;
@@ -160,7 +160,8 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
         memcpy(&v->secondary, src, 4);
         src += 4;
     }
-    v->u = v->v = v->u1 = v->v1 = 0;
+    v->u = v->v = v->u1 = v->v1 = v->u2 = v->v2 = 0;
+    if (third) memcpy(&v->u2, src + 8 * third->stage.coord, 8);
     if (next->image.levels) memcpy(&v->u1, src + 8 * next->stage.coord, 8);
     if (q->image.levels) {
         memcpy(&v->u, src + 8 * q->style.stage.coord, 8);
@@ -201,6 +202,8 @@ static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *k
     // The sampler reduces the interpolated result before texel indexing.
     if (q->image.levels) for (unsigned i = 0; i < 3; ++i) {
         if (!isfinite(v[i].u) || !isfinite(v[i].v) || !isfinite(v[i].u1) || !isfinite(v[i].v1) ||
+            !isfinite(v[i].u2) || !isfinite(v[i].v2) ||
+            fabsf(v[i].u2) > 0x1p27f || fabsf(v[i].v2) > 0x1p27f ||
             fabsf(v[i].u1) > 0x1p27f || fabsf(v[i].v1) > 0x1p27f || fabsf(v[i].u) > 0x1p27f ||
             fabsf(v[i].v) > 0x1p27f || !(v[i].rw > 1.e-18f && v[i].rw <= 1.e18f)) return false;
     }
@@ -238,7 +241,7 @@ static bool rs8_input(const ND2 *d, const RS8Packet *q, unsigned stride, unsigne
 
 // Validate an entire draw before touching either frame buffer. No pointer
 // into a CPU page survives this function, even if the draw is deferred.
-static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next)
+static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const RS8Layer *third)
 {
     unsigned coords = (q->fvf >> 8) & 15;
     // An absent SPECULAR is white as a texture argument. It must
@@ -247,7 +250,8 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next)
     unsigned stride = 16 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4 + coords * 8;
     unsigned size;
     if ((q->fvf & ~0xfc0u) != 4 || coords > 8 || (q->image.levels && q->style.stage.coord >= coords) ||
-        (next->image.levels && next->stage.coord >= coords) || !rs8_input(d, q, stride, &size)) return NULL;
+        (next->image.levels && next->stage.coord >= coords) || (third && third->stage.coord >= coords) ||
+        !rs8_input(d, q, stride, &size)) return NULL;
     unsigned out = 3 * q->count * sizeof(RS8Vertex);
     RS8Vertex *verts = malloc(out + size);
     if (!verts) return NULL;
@@ -260,7 +264,7 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next)
         RS8Vertex *v = verts + 3 * visible;
         for (unsigned i = 0; i < 3; ++i) {
             unsigned n = rs8_vertex_index(q, size ? ix : NULL, j, i);
-            if (!rs8_decode_vertex(v + i, q, next, &reader, n)) goto bad;
+            if (!rs8_decode_vertex(v + i, q, next, third, &reader, n)) goto bad;
         }
         bool keep;
         if (!rs8_face(q, v, &budget, &keep)) goto bad;
@@ -303,13 +307,14 @@ static void rs8_clear(RS8Target *r)
 
 // Perspective-correct normalized coordinates. Estimate mip LOD at the
 // centroid from the derivatives of the two rational planes.
-static float rs8_lod(const RS8Image *m, const RS8Vertex *v, float inverse, bool second)
+static float rs8_lod(const RS8Image *m, const RS8Vertex *v, float inverse, unsigned layer)
 {
     if (!m->levels) return 0.f;
     RS8UV size = {(float)m->width, (float)m->height};
     RS8UV p[3];
     for (unsigned i = 0; i < 3; ++i) {
-        RS8UV uv = second ? (RS8UV){v[i].u1, v[i].v1} : (RS8UV){v[i].u, v[i].v};
+        RS8UV uv = layer == 2 ? (RS8UV){v[i].u2, v[i].v2} :
+                   layer == 1 ? (RS8UV){v[i].u1, v[i].v1} : (RS8UV){v[i].u, v[i].v};
         p[i] = uv * size * v[i].rw;
     }
     float w = v[0].rw + v[1].rw + v[2].rw;
@@ -322,6 +327,17 @@ static float rs8_lod(const RS8Image *m, const RS8Vertex *v, float inverse, bool 
     dx *= scale;
     dy *= scale;
     return .5f * log2f(fmaxf(1.e-20f, fmaxf(dx.x * dx.x + dx.y * dx.y, dy.x * dy.x + dy.y * dy.y)));
+}
+
+// A bump stage changes only the following lookup. CURRENT keeps the
+// previous colour, including the base layer of a three-stage material.
+static RS8UV rs8_perturb(RS8UV uv, RS8Color t, const float m[6], unsigned op, float *light)
+{
+#pragma clang fp contract(off)
+    uv.x += t.x * m[0] + t.y * m[2];
+    uv.y += t.x * m[1] + t.y * m[3];
+    *light = op == RS8_BUMP_LUMINANCE ? fminf(1.f, fmaxf(0.f, t.z * m[4] + m[5])) : 1.f;
+    return uv;
 }
 
 static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
@@ -344,20 +360,27 @@ static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
     if (end_y > (int)q->height) end_y = (int)q->height;
     RS8Color color[3], extra[3];
     RS8Color uv[3];
+    RS8UV uv2[3];
     for (unsigned j = 0; j < 3; ++j) {
         color[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].diffuse);
         extra[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].secondary);
         uv[j] = (RS8Color){v[j].u, v[j].v, v[j].u1, v[j].v1};
-        if (!affine) uv[j] *= v[j].rw;
+        uv2[j] = (RS8UV){v[j].u2, v[j].v2};
+        if (!affine) {
+            uv[j] *= v[j].rw;
+            uv2[j] *= v[j].rw;
+        }
     }
     for (unsigned i = 0; i < q->cards; ++i) {
         ++r->chip[i].triangles;
         v2_count(r->chip + i, V2_TRI_OUT, 1);
     }
     float inverse = 1.f / (float)area;
-    float lod = rs8_lod(&q->image, v, inverse * 256.f, false);
+    float lod = rs8_lod(&q->image, v, inverse * 256.f, 0);
     const RS8Layer *next = &r->next;
-    float lod1 = rs8_lod(&next->image, v, inverse * 256.f, true);
+    float lod1 = rs8_lod(&next->image, v, inverse * 256.f, 1);
+    const RS8Layer *last = &r->third;
+    float lod2 = rs8_lod(&last->image, v, inverse * 256.f, 2);
     float dz = (float)(int32_t)s->bias * (1.f / 65535.f);
     RS8Color fog = rs8_rgba(s->fog_color);
     for (int y = first_y; y < end_y; ++y) {
@@ -387,18 +410,23 @@ static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
                 RS8Color diffuse = src, factor = rs8_rgba(s->factor);
                 RS8Color t = rs8_filter(r->ram, &q->image, &s->stage, location.xy, lod);
                 float light = 1;
-                if (rs8_bump(s->stage.color)) {
-                    // CURRENT still denotes the input of the bump stage.
-                    const float *m = r->bump;
-                    location.z += t.x * m[0] + t.y * m[2];
-                    location.w += t.x * m[1] + t.y * m[3];
-                    if (s->stage.color == RS8_BUMP_LUMINANCE)
-                        light = fminf(1.f, fmaxf(0.f, t.z * m[4] + m[5]));
-                } else src = rs8_combine(&s->stage, factor, diffuse, src, t, second);
+                if (rs8_bump(s->stage.color))
+                    location.zw = rs8_perturb(location.zw, t, r->bump, s->stage.color, &light);
+                else src = rs8_combine(&s->stage, factor, diffuse, src, t, second);
                 if (next->image.levels) {
                     RS8Color other = rs8_filter(r->ram, &next->image, &next->stage, location.zw, lod1);
                     other.xyz *= light;
-                    src = rs8_combine(&next->stage, factor, diffuse, src, other, second);
+                    bool bump = rs8_bump(next->stage.color);
+                    if (!bump) src = rs8_combine(&next->stage, factor, diffuse, src, other, second);
+                    if (last->image.levels) {
+                        RS8UV tc = w0 * uv2[0] + w1 * uv2[1] + w2 * uv2[2];
+                        if (!affine) tc /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
+                        light = 1.f;
+                        if (bump) tc = rs8_perturb(tc, other, r->bump, next->stage.color, &light);
+                        RS8Color tex = rs8_filter(r->ram, &last->image, &last->stage, tc, lod2);
+                        tex.xyz *= light;
+                        src = rs8_combine(&last->stage, factor, diffuse, src, tex, second);
+                    }
                 }
             }
             if (s->test && !rs8_compare(s->compare, (unsigned)(src.w * 255.f + .5f), s->reference)) {
@@ -447,9 +475,11 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     RS8Target r;
     if (!nd2_request(d, &q, sizeof q) || !rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
-    bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env;
+    bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
+    bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
     if (!dual && q.op != RS8_DRAW && q.op != RS8_MODEL) rs8_flush();
     switch (q.op) {
+    case RS8_TRIPLE_PROBE:
     case RS8_DXT_PROBE:
     case RS8_EFFECTS_PROBE:
     case RS8_DUAL_PROBE:
@@ -466,6 +496,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             q.right > q.width || q.bottom > q.height) return ND2_INVALID;
         rs8_clear(&r);
         break;
+    case RS8_TRIPLE:
+    case RS8_TRIPLE_MODEL:
     case RS8_ENV:
     case RS8_ENV_MODEL:
     case RS8_DUAL:
@@ -474,26 +506,35 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     case RS8_MODEL: {
         if (!rs8_style_ok(&q)) return ND2_UNSUPPORTED;
         RS8Vertex *verts;
-        RS8Environment state;
-        RS8Dual *data = &state.dual;
-        if (env != rs8_bump(q.style.stage.color)) return ND2_UNSUPPORTED;
+        RS8Triple state;
+        RS8Dual *data = &state.env.dual;
+        bool first = rs8_bump(q.style.stage.color);
+        if (!triple && env != first) return ND2_UNSUPPORTED;
         if (dual) {
-            if (!nd2_request(d, &state, env ? sizeof state : sizeof *data)) return ND2_INVALID;
+            unsigned bytes = triple ? sizeof state : env ? sizeof state.env : sizeof *data;
+            if (!nd2_request(d, &state, bytes)) return ND2_INVALID;
             r.next = data->second.layer;
-            if (rs8_bump(r.next.stage.color)) return ND2_UNSUPPORTED;
-            if (env) {
-                memcpy(r.bump, state.bump, sizeof r.bump);
-                // Bound the perturbation before the second lookup.
-                if (q.style.stage.color == RS8_BUMP) r.bump[4] = r.bump[5] = 0;
+            bool middle = rs8_bump(r.next.stage.color);
+            if (middle && (!triple || first)) return ND2_UNSUPPORTED;
+            if (triple) {
+                r.third = state.third.layer;
+                if (r.third.stage.color <= 1 || rs8_bump(r.third.stage.color) ||
+                    !rs8_layer_ok(&r.third.image, &r.third.stage)) return ND2_UNSUPPORTED;
+            }
+            if (first || middle) {
+                memcpy(r.bump, first ? state.env.bump : state.middle_bump, sizeof r.bump);
+                unsigned op = first ? q.style.stage.color : r.next.stage.color;
+                if (op == RS8_BUMP) r.bump[4] = r.bump[5] = 0;
                 for (unsigned i = 0; i < 6; ++i)
                     if (!(fabsf(r.bump[i]) <= 32768.f)) return ND2_INVALID;
             }
             if (!q.image.levels || q.style.stage.color <= 1 || r.next.stage.color <= 1 ||
                 !rs8_layer_ok(&r.next.image, &r.next.stage)) return ND2_UNSUPPORTED;
         } else if (q.op == RS8_MODEL && !nd2_request(d, &data->model, sizeof data->model)) return ND2_INVALID;
-        if (q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL || q.op == RS8_ENV_MODEL)
-            verts = rs8_model_vertices(d, &q, &data->model.tl, dual ? &data->second : NULL);
-        else verts = rs8_vertices(d, &q, &r.next);
+        if (q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL || q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL)
+            verts = rs8_model_vertices(d, &q, &data->model.tl, dual ? &data->second : NULL,
+                                       triple ? &state.third : NULL);
+        else verts = rs8_vertices(d, &q, &r.next, triple ? &r.third : NULL);
         if (!verts) return ND2_INVALID;
 #ifdef RS8_METAL
         rs8_stats.draws++;

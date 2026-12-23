@@ -54,6 +54,7 @@ static void rs8_replay(const RS8Queue *a)
         q.style = m->style;
         q.image = m->image;
         r.next = m->next;
+        r.third = m->third;
         memcpy(r.bump, m->bump, sizeof r.bump);
         rs8_triangle(&r, face->v);
     }
@@ -141,8 +142,9 @@ static const RS8Image *rs8_recent(const RS8Queue *a, const RS8Target *r, const u
     unsigned slot = rs8_slot(img), code = a->recent[slot];
     const RS8Image *other = NULL;
     if (code) {
-        const RS8Material *m = a->map.materials + ((code - 1) / 2);
-        other = code & 1 ? &m->image : &m->next.image;
+        const RS8Material *m = a->map.materials + ((code - 1) / 3);
+        unsigned sampler = (code - 1) % 3;
+        other = sampler == 2 ? &m->third.image : sampler == 1 ? &m->next.image : &m->image;
         const RS8Origin *src = rs8_origin + slot;
         if (r->epoch && r->epoch == src->epoch && img->format == other->format &&
             img->width == other->width && img->height == other->height &&
@@ -169,31 +171,33 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     }
     if (!rs8_pending() && q->count <= 8 &&
         (covered < 65536u * 512u || (x1 - x0) * (y1 - y0) < 65536)) return false;
-    const RS8Image *image[2] = {&q->image, &r->next.image};
-    unsigned sizes[2][RS8_LODS], bytes[2] = {0, 0};
-    for (unsigned i = 0; i < 2; ++i) {
+    const RS8Image *image[3] = {&q->image, &r->next.image, &r->third.image};
+    unsigned sizes[3][RS8_LODS], bytes[3] = {0};
+    for (unsigned i = 0; i < 3; ++i) {
         for (unsigned j = 0; j < image[i]->levels; ++j) {
             unsigned h = image[i]->height >> j;
             sizes[i][j] = image[i]->pitch[j] * rs8_rows(image[i]->format, h ? h : 1);
             bytes[i] += (sizes[i][j] + 3) & ~3u;
         }
     }
-    if (bytes[0] + bytes[1] > RS8_SNAPSHOT) return false;
+    if (bytes[0] + bytes[1] + bytes[2] > RS8_SNAPSHOT) return false;
     RS8Queue *a = &rs8_queue;
     RS8Region *b = &a->region;
     if (rs8_pending() && (a->chip != r->chip || b->cards != q->cards || a->width != q->width ||
         a->height != q->height || RS8_GROUP - b->faces < q->count ||
         a->materials == RS8_MATERIALS || RS8_REFS - a->refs < refs)) rs8_flush();
-    const RS8Image *reuse[2] = {NULL, NULL};
+    const RS8Image *reuse[3] = {NULL};
     if (a->materials) {
         const RS8Material *old = &a->map.materials[a->materials - 1];
         // Reuse each snapshot independently. A capacity flush also
-        // invalidates the other sampler's previously matching image.
+        // invalidates matches for every other sampler.
         if (bytes[0]) reuse[0] = rs8_recent(a, r, sizes[0], image[0], &old->image);
         if (bytes[1]) reuse[1] = rs8_recent(a, r, sizes[1], image[1], &old->next.image);
-        if ((reuse[0] ? 0 : bytes[0]) + (reuse[1] ? 0 : bytes[1]) > RS8_SNAPSHOT - a->used) {
+        if (bytes[2]) reuse[2] = rs8_recent(a, r, sizes[2], image[2], &old->third.image);
+        unsigned need = (reuse[0] ? 0 : bytes[0]) + (reuse[1] ? 0 : bytes[1]) + (reuse[2] ? 0 : bytes[2]);
+        if (need > RS8_SNAPSHOT - a->used) {
             rs8_flush();
-            reuse[0] = reuse[1] = NULL;
+            reuse[0] = reuse[1] = reuse[2] = NULL;
         }
     }
     if (!rs8_pending()) {
@@ -218,14 +222,15 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     RS8Material *m = a->map.materials + index;
     m->style = q->style;
     m->next.stage = r->next.stage;
+    m->third.stage = r->third.stage;
     memcpy(m->bump, r->bump, sizeof m->bump);
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < 3; ++i) {
         if (image[i]->levels && rs8_block_bytes(image[i]->format)) b->dxt = 1;
-        RS8Image *copy = i ? &m->next.image : &m->image;
-        _Static_assert(RS8_MATERIALS * 2 <= UINT16_MAX, "snapshot cache index");
+        RS8Image *copy = i == 2 ? &m->third.image : i == 1 ? &m->next.image : &m->image;
+        _Static_assert(RS8_MATERIALS * 3 <= UINT16_MAX, "snapshot cache index");
         if (bytes[i]) {
             unsigned slot = rs8_slot(image[i]);
-            a->recent[slot] = (uint16_t)(2 * index + i + 1);
+            a->recent[slot] = (uint16_t)(3 * index + i + 1);
             RS8Origin *src = rs8_origin + slot;
             src->epoch = r->epoch;
             if (r->epoch) memcpy(src->offset, image[i]->offset, image[i]->levels * sizeof(unsigned));
@@ -247,8 +252,9 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         memcpy(face->v, vertices + 3*i, sizeof(face->v));
         face->material = index;
         face->inverse = 1.f / (float)rs8_batch[i].area;
-        face->lod = rs8_lod(image[0], face->v, 256.f * face->inverse, false);
-        face->lod1 = rs8_lod(image[1], face->v, 256.f * face->inverse, true);
+        face->lod = rs8_lod(image[0], face->v, 256.f * face->inverse, 0);
+        face->lod1 = rs8_lod(image[1], face->v, 256.f * face->inverse, 1);
+        face->lod2 = rs8_lod(image[2], face->v, 256.f * face->inverse, 2);
     }
     return true;
 }
