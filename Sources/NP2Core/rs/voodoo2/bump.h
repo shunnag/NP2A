@@ -25,6 +25,14 @@ static bool v2_complete_frame(const V2Card *c, unsigned cards, unsigned words)
            !c->reg[V2_ALPHA/4] && !c->reg[V2_FOG/4];
 }
 
+// Build both specialized pipelines when an enabled board is reset. The
+// first frame then has no synchronous shader compilation on the audio clock.
+static void v2_prepare(void)
+{
+    const char *flag = getenv("NP2A_RS_VOODOO2_METAL");
+    v2_unavailable = (flag && !strcmp(flag, "0")) || !rs_v2_metal_available();
+}
+
 static bool v2_batch(unsigned hit, unsigned words)
 {
     unsigned cards = hit == 3 ? 2 : 1;
@@ -32,14 +40,9 @@ static bool v2_batch(unsigned hit, unsigned words)
         (cards == 2 && (rs_v2_count != 2 || !v2_linked(v2_chip, v2_chip+1)))) return false;
     for (unsigned i = 0; i < cards; ++i)
         if (!v2_complete_frame(v2_chip+i, cards, words)) return false;
-    if (!v2_work) {
-        const char *flag = getenv("NP2A_RS_VOODOO2_METAL");
-        // Skip the speculative decode altogether on a CPU-only host.
-        if ((flag && !strcmp(flag, "0")) || !(v2_work = malloc(sizeof *v2_work)) ||
-            !rs_v2_metal_available()) {
-            v2_unavailable = true;
-            return false;
-        }
+    if (!v2_work && !(v2_work = malloc(sizeof *v2_work))) {
+        v2_unavailable = true;
+        return false;
     }
     V2Work *w = v2_work;
     // The decoder may only change setup, counters, FIFO metadata and

@@ -131,6 +131,7 @@ void rs_v2_reset(void)
     }
     v2_decode();
     pcidev_updateRoutingTable();
+    v2_prepare();
 }
 
 // The CPU may split a transfer, or issue byte/word accesses. Each aligned
@@ -234,11 +235,9 @@ void rs_v2_retrace(void)
 void rs_v2_destroy(void)
 {
     v2_finish();
-    if (v2_work) {
-        rs_v2_metal_close();
-        free(v2_work);
-        v2_work = NULL;
-    }
+    if (rs_v2_count) rs_v2_metal_close();
+    free(v2_work);
+    v2_work = NULL;
     v2_unavailable = false;
     free(v2_chip);
     free(v2_pixels);

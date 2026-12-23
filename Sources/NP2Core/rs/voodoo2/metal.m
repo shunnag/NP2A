@@ -136,10 +136,9 @@ _Static_assert(sizeof(RSv2Surface) == 32 && sizeof(RSv2Triangle) == 72, "Metal l
 enum { Tiles = 64 * 48, MaxRefs = 256 * 1024, Pixels = 1024 * 768, Buffers = 6 };
 static id<MTLCommandQueue> queue;
 static id<MTLCommandBuffer> pending;
-static id<MTLLibrary> library;
 static id<MTLComputePipelineState> pipeline, texturedPipeline;
 static id<MTLBuffer> texels;
-static bool triedTexture;
+static bool triedBuffers;
 static id<MTLBuffer> buffers[Buffers];
 static bool attempted;
 
@@ -155,9 +154,8 @@ void rs_v2_metal_close(void)
     DROP(queue);
     DROP(pipeline);
     DROP(texturedPipeline);
-    DROP(library);
     DROP(texels);
-    triedTexture = false;
+    triedBuffers = false;
     for (int i = 0; i < Buffers; ++i) DROP(buffers[i]);
     attempted = false;
 }
@@ -165,16 +163,16 @@ void rs_v2_metal_close(void)
 // Specialize RGB and texture paths separately. The draw is opaque, so
 // an occluded texel never needs a divide or a bilinear fetch. We still
 // process every depth test and retain the chip's fragment statistics.
-static id<MTLComputePipelineState> newPipeline(id<MTLDevice> device, bool textured)
+static id<MTLComputePipelineState> newPipeline(id<MTLLibrary> library, bool textured)
     __attribute__((ns_returns_retained));
-static id<MTLComputePipelineState> newPipeline(id<MTLDevice> device, bool textured)
+static id<MTLComputePipelineState> newPipeline(id<MTLLibrary> library, bool textured)
 {
     MTLFunctionConstantValues *values = [[MTLFunctionConstantValues alloc] init];
     [values setConstantValue:&textured type:MTLDataTypeBool atIndex:0];
     id<MTLFunction> fn = [library newFunctionWithName:@"raster" constantValues:values error:NULL];
     DROP(values);
     id<MTLComputePipelineState> result = nil;
-    if (fn) result = [device newComputePipelineStateWithFunction:fn error:NULL];
+    if (fn) result = [library.device newComputePipelineStateWithFunction:fn error:NULL];
     DROP(fn);
     if (result.maxTotalThreadsPerThreadgroup < 256) DROP(result);
     return result;
@@ -189,20 +187,13 @@ static bool prepare(void)
         DROP(device);
         return false;
     }
-    library = [device newLibraryWithSource:program options:nil error:NULL];
-    pipeline = newPipeline(device, false);
+    id<MTLLibrary> library = [device newLibraryWithSource:program options:nil error:NULL];
+    pipeline = newPipeline(library, false);
     if (pipeline) {
-        const unsigned sizes[Buffers] = {
-            sizeof(RSv2Triangle)*RS_V2_TRIANGLES, (Tiles+1)*4, MaxRefs*2,
-            Pixels*2, Pixels*2, (4+RS_V2_TRIANGLES)*4
-        };
-        unsigned i = 0;
-        for (; i < Buffers; ++i) {
-            buffers[i] = [device newBufferWithLength:sizes[i] options:MTLResourceStorageModeShared];
-            if (!buffers[i]) break;
-        }
-        if (i == Buffers) queue = [device newCommandQueue];
+        texturedPipeline = newPipeline(library, true);
+        queue = [device newCommandQueue];
     }
+    DROP(library);
     DROP(device);
     if (!queue) {
         rs_v2_metal_close();
@@ -216,6 +207,29 @@ bool rs_v2_metal_available(void)
     @autoreleasepool {
         return prepare();
     }
+}
+
+// A card may be installed but idle for the whole session. Keep the
+// larger shared buffers lazy, and do not retry failed allocations per draw.
+static bool allocateBuffers(void)
+{
+    if (triedBuffers) return buffers[Buffers-1] != nil;
+    triedBuffers = true;
+    const unsigned sizes[Buffers] = {
+        sizeof(RSv2Triangle)*RS_V2_TRIANGLES, (Tiles+1)*4, MaxRefs*2,
+        Pixels*2, Pixels*2, (4+RS_V2_TRIANGLES)*4
+    };
+    for (unsigned i = 0; i < Buffers; ++i) {
+        buffers[i] = [queue.device newBufferWithLength:sizes[i] options:MTLResourceStorageModeShared];
+        if (!buffers[i]) {
+            while (i) {
+                --i;
+                DROP(buffers[i]);
+            }
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool bin(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n)
@@ -262,16 +276,17 @@ bool rs_v2_metal_submit(const RSv2Surface *s, const RSv2Triangle *tris, unsigned
     @autoreleasepool {
         if (pending || !n || n > RS_V2_TRIANGLES || s->width > s->stride || s->stride > 1024 ||
             s->z_mask > 7 || s->height > 768 || !s->width || !s->height || (s->step != 1 && s->step != 2) ||
-            !prepare() || !bin(s, tris, n)) return false;
+            !prepare() || !allocateBuffers() || !bin(s, tris, n)) return false;
         if (s->texture_mode) {
-            if (!triedTexture) {
-                triedTexture = true;
-                texturedPipeline = newPipeline(queue.device, true);
-                if (texturedPipeline)
-                    texels = [queue.device newBufferWithLength:RS_V2_TEXELS * sizeof(*image)
-                                                       options:MTLResourceStorageModeShared];
+            if (!image || !texturedPipeline) return false;
+            if (!texels) {
+                texels = [queue.device newBufferWithLength:RS_V2_TEXELS * sizeof(*image)
+                                                   options:MTLResourceStorageModeShared];
+                if (!texels) {
+                    DROP(texturedPipeline);
+                    return false;
+                }
             }
-            if (!image || !texels) return false;
             memcpy(texels.contents, image, RS_V2_TEXELS * sizeof(*image));
         }
         memcpy(buffers[0].contents, tris, n * sizeof *tris);
