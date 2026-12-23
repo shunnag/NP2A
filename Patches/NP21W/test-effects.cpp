@@ -55,26 +55,58 @@ static UINT32 npdisp_w2k_hostCallText(UINT32, const NPDISP_W2K_HOSTCALL_GDI_REQU
 {
     return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
 }
-static UINT32 npdisp_w2k_hostCallStretch(UINT32, const NPDISP_W2K_HOSTCALL_GDI_REQUEST *)
-{
-    return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
-}
+static void npdisp_w2k_traceStretchMode(UINT32) {}
+static void npdisp_w2k_traceStretchReject(UINT32) {}
 #include "effects.inc"
 
 #ifdef TRIAL_RS
+static bool compare_scale;
+static unsigned changed, requests;
+static UINT64 total;
 extern "C" unsigned np21_trial(void *ctx, Reader page, UINT32 address, UINT32 *pixels, unsigned w, unsigned h)
 {
     readMemory = page;
     context = ctx;
     npdisp = {(int)w, (int)h, 32, 1, 1, 0};
     npdispwin = {pixels, w * 4};
+    // Give the unmodified implementation the same source, stride, packet
+    // and clipping as the proposed fix. Only the latter reaches Windows.
+    std::vector<UINT32> original;
+    NPDISP_W2K_HOSTCALL_GDI_REQUEST q;
+    UINT32 prior = 0;
+    if (compare_scale && page(ctx, address, &q, sizeof(q)) && (q.operation == 2 || q.operation == 3)) {
+        original.assign(pixels, pixels+w*h);
+        npdispwin.pBits = original.data();
+        prior = before::npdisp_w2k_hostCallStretch(address, &q);
+        npdispwin.pBits = pixels;
+    }
     unsigned status = npdisp_w2k_hostCallGdi(address);
+    if (!original.empty()) {
+        if (prior != status) abort();
+        if (prior == NPDISP_W2K_HOSTCALL_OK) {
+            unsigned wrong = 0;
+            for (size_t i = 0; i < original.size(); ++i) wrong += !!((original[i] ^ pixels[i]) & 0xffffff);
+            total += wrong;
+            changed += !!wrong;
+            ++requests;
+        }
+    }
     context = nullptr;
     readMemory = nullptr;
     return status;
 }
 extern "C" void np21_trial_mark(unsigned n)
 {
+    if (n == 46 || n == 48 || n == 49) {
+        if (n != 46) {
+            printf("NP21/W scaling %s: accepted=%u changed=%u RGB differences=%llu\n",
+                   n == 48 ? "checks" : "loop", requests, changed, (unsigned long long)total);
+            if (!changed || !total || (n == 49 && requests != 128)) abort();
+        }
+        compare_scale = n != 49;
+        total = requests = changed = 0;
+        return;
+    }
     if (n == 41) memset(accepted, 0, sizeof(accepted));
     if (n != 43 && n != 44) return;
     printf("NP21/W GDI %s lines=%u key=%u alpha=%u gradient=%u\n",
@@ -94,6 +126,65 @@ static int read(void *, UINT32 address, void *dst, UINT32 n)
         (address <= fault && fault < address + n)) return 0;
     memcpy(dst, ram + address, n);
     return 1;
+}
+
+static void scaling()
+{
+    enum { W = 96, H = 55, PITCH = 100, INFO = 12000, IMAGE = 16384 };
+    unsigned oldWrong = 0, fixedWrong = 0, pixels = 0;
+    for (unsigned bytes = 1; bytes <= 4; ++bytes) {
+        npdisp = {W, H, (int)bytes*8, 1, 1, 0};
+        const unsigned stride = PITCH * bytes;
+        // Padded, bottom-up 96x55 bitmap. The low byte alone also
+        // distinguishes horizontal and vertical one-pixel shifts.
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+            UINT32 p = 0x81370000 + (y<<8) + ((x+31*y)&255);
+            memcpy(ram+IMAGE+(H-y-1)*stride+x*bytes, &p, bytes);
+        }
+        UINT32 surf[] = {0,0,0,0,W,H,H*stride,IMAGE,IMAGE+(H-1)*stride,0u-stride,1,bytes+2,0};
+        memcpy(ram+INFO,surf,sizeof surf);
+        NPDISP_W2K_HOSTCALL_GDI_REQUEST q = {};
+        q.version = 0x10000;
+        q.size = sizeof(q);
+        q.command = 0x12;
+        q.surfaceFlags = 9;
+        q.arg[0] = q.arg[1] = INFO;
+        q.arg[6] = 8000;
+        q.arg[7] = 8016;
+        q.value[0] = 3;
+        q.value[1] = 0xcccc;
+        q.clipType = 1;
+        q.clipBounds = {3,2,93,51};
+        const int cases[][4] = {{35,28,92,50}, {86,47,73,39}, {46,34,77,41}, {59,30,59,30}};
+        for (const auto &s : cases) {
+            int sw=s[0], sh=s[1], dw=s[2], dh=s[3];
+            q.operation = sw < dw ? 2 : 3;
+            int rect[] = {-4,-1,dw-4,dh-1,5,3,sw+5,sh+3};
+            memcpy(ram+8000,rect,sizeof rect);
+            memcpy(ram+4090,&q,sizeof q);
+            std::vector<UINT8> prior(stride*H,0x86), current(prior);
+            npdispwin = {prior.data(),stride};
+            assert(before::npdisp_w2k_hostCallStretch(4090,&q) == 1);
+            npdispwin.pBits = current.data();
+            assert(npdisp_w2k_hostCallGdi(4090) == 1);
+            for (int y = 0; y < H; ++y) for (int x = 0; x < PITCH; ++x) {
+                // Direct geometric projection at the pixel centre.
+                unsigned offset = y*stride+x*bytes;
+                if (x < 3 || x >= 93 || y < 2 || y >= 51 || x >= dw-4 || y >= dh-1) {
+                    for (unsigned k = 0; k < bytes; ++k) assert(current[offset+k] == 0x86);
+                    continue;
+                }
+                int sx = 5+(int)((x+4.5)*sw/dw), sy = 3+(int)((y+1.5)*sh/dh);
+                const UINT8 *ref = ram+IMAGE+(H-1-sy)*stride+sx*bytes;
+                oldWrong += !!memcmp(prior.data()+offset,ref,bytes);
+                fixedWrong += !!memcmp(current.data()+offset,ref,bytes);
+                ++pixels;
+            }
+        }
+    }
+    printf("NP21/W COLORONCOLOR: %u pixels, 8/16/24/32 bpp, mismatches %u -> %u\n",
+           pixels, oldWrong, fixedWrong);
+    assert(oldWrong && !fixedWrong);
 }
 
 int main()
@@ -197,5 +288,6 @@ int main()
     npdisp.bpp = 16;
     assert(issue() == 3);
     puts("NP21/W GDI: clipped line, gradient, key, opacity, premultiplied pixels and late read failure OK");
+    scaling();
 }
 #endif

@@ -7,6 +7,7 @@
 | [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
 | [NT共有ドライブ](rev108b7-hostdrvnt.patch) | 一覧の最後の1件とバッファ不足時の再試行 | [test-hostdrive.py](test-hostdrive.py) |
 | [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
+| [NPDISPの拡大縮小](rev108b7-npdisp-scale.patch) | COLORONCOLORで各出力画素の中心を転送元へ写す | [修正前と修正後の比較](test-effects.py) |
 | [NPDISPの線と色](rev108b7-npdisp-effects.patch) | 単色の線、グラデーション、透過色、半透明合成を32ビットの画面に描く | [test-effects.py](test-effects.py) |
 | [Cirrus](rev108b7-cirrus-packed.patch) | 通常の画素書き込みで16・32ビット分の判定を共有 | [test-packed.py](test-packed.py) |
 | [PCI BIOS](rev108b7-pci-find.patch) | 同一型番の2枚目を検索し、3枚目で終了 | [test-pci-find.py](test-pci-find.py) |
@@ -86,20 +87,34 @@ M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcx
 
 18組すべてでCOFFの対象CPU、命令を含むセクションの変化、既存の外部関数名の維持、警告内容の追加がないことを確認しました。新規の外部関数はGDIから呼ぶ `npdisp_w2k_hostCallEffects` のみです。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
 
+## Windows 2000で拡大縮小後の色を合わせる
+
+[対象の差分](rev108b7-npdisp-scale.patch)だけでrev108β7に適用できます。変更は `npdisp_w2k_stretch.cpp` の座標計算だけです。`COLORONCOLOR` の転送で、出力先の各画素の中心を転送元に写します。[MicrosoftのDrvStretchBltの矩形定義](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvstretchblt)と日本語版SP4の32ビット表示を照合しました。たとえば横4画素を2画素に縮める場合、左から0番と2番を選ぶとずれます。1番と3番を選ぶとWindowsの結果と合います。
+
+```text
+転送元の位置 = floor((2 × 出力先矩形内の位置 + 1) × 元の長さ / (2 × 出力先の長さ))
+```
+
+クリップ前の矩形を基準にして、乗算前に64ビットへ拡張します。元の画像の退避、画面の更新範囲、ROPの判定、クロック計算は既存のままです。
+
+下記の `test-effects.py` はパッチ適用前の関数も別の名前空間で呼びます。負の行間隔、パディング、左上のクリップを含む8・16・24・32ビットの単体試験では、画素中心から別途計算した41,740画素に対する不一致が21,052から0になりました。
+
+`--hdi` を付けた場合は、[RSSCALE](../../Tests/RS/Work/win32-scale.c)の各要求について修正前の処理を画面の複製に、修正後を実際の出力に適用します。32ビットで受理した事前検査286件のうち280件、続く128件のすべてで出力に差がありました。修正後の画面はクリップ、重なる領域などを含め、Windowsが独立に描いたDIBと全271,128画素で一致しました。チェックサムは `cb9ac722` です。8・16・24ビットは単体試験までです。2つの処理の比較を含むため、このモードは速度評価には使えません。
+
 ## Windows 2000のNPDISPで線、透過色、半透明、グラデーションを処理する
 
 0.3のゲストドライバとrev108β7の通信定義にはこの4種類があります。[差分](rev108b7-npdisp-effects.patch)では、32ビット時に `HOST_LINE` と `HOST_EFFECTS` を返し、`npdisp_w2k_hostCallGdi` から既存の転送処理と同じファイルに渡します。追加の依存やWindows側ドライバの再インストールは不要です。CPUクロックは既存の `npdisp_w2k_chargePixels` を通します。
 
 単色の水平・垂直・45度の線は終点を除きます。矩形のグラデーションでは減少方向の補間の切り下げが重要です。透過色と半透明は拡大縮小なし、色変換なしのコピーを扱います。転送元を先に保存するため、同じ画面上で矩形が重なる場合や、負の行間隔をたどった最後のページを読めない場合も、途中まで描いた状態でWindowsに戻りません。原点の移動、複数矩形のクリップ、半透明度の2種類の同時指定などはWindows側に任せます。RS固有のNEON処理は含めていません。
 
-`test-effects.py` はソースZIPの照合後にこの差分だけを適用します。まず実際の構造体、ディスパッチャ、矩形の交差、転送元の退避と描画関数を抜き出して[単体試験](test-effects.cpp)を実行します。NP2A-RSのチェックアウトがあれば、さらに[ゲストのRSFX試験](../../Tests/RS/Work/win32-fx.c)が行えます。
+`test-effects.py` はソースZIPの照合後に線と色、拡大縮小の2つの差分を適用します。まず実際の構造体、ディスパッチャ、矩形の交差、転送元の退避と描画関数を抜き出して[単体試験](test-effects.cpp)を実行します。NP2A-RSのチェックアウトがあれば、さらに[ゲストのRSFX試験](../../Tests/RS/Work/win32-fx.c)が行えます。
 
 ```sh
 export LLD_LINK=/path/to/llvm-mingw/bin/lld-link
 python3 Patches/NP21W/test-effects.py "$src" --sanitize --hdi "/path/to/NPDISP.hdi"
 ```
 
-`--hdi` は自動ログオンできる日本語版SP4、2 CPU、PCIなし、86音源、NPDISP 0.3で1024×768、32ビットの終了済みディスクが対象です。複製を作り、一時ビルドしたRSで動かします。4操作はパッチ適用後のC++を通し、ゲストページの読み取り、画面出力、CPU、文字描画はRSが担当します。`--sanitize` は前半の単体試験に適用されます。
+`--hdi` は自動ログオンできる日本語版SP4、2 CPU、PCIなし、86音源、NPDISP 0.3で1024×768、32ビットの終了済みディスクが対象です。複製を作り、一時ビルドしたRSで動かします。4操作と拡大縮小はパッチ適用後のC++を通し、ゲストページの読み取り、画面出力、CPU、文字描画はRSが担当します。`--sanitize` は前半の単体試験に適用されます。
 
 実測では検査区間で線11件、透過色1件、半透明1件、グラデーション145件を処理しました。続く128件は透過色26件、半透明50件、グラデーション52件を処理し、Windowsのメモリ上のビットマップと合計271,128画素で差分0、RGBのチェックサムは `8adbd2ee` でした。実際のNP21/Wのページ変換、表示、クロック、速度はWindowsホストで改めて確認が必要です。
 

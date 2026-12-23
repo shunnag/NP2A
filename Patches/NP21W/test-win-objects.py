@@ -21,7 +21,7 @@ SOURCES = ("statsave.c", "generic/hostdrvnt.c", "wab/cirrus_vga.c", "wab/npdisp2
            "wab/npdisp2k/npdisp_w2k_gdi.cpp", "wab/npdisp2k/npdisp_w2k_stretch.cpp")
 PATCHES = ("rev108b7-device-state.patch", "rev108b7-hostdrvnt.patch", "rev108b7-npdisp-row.patch",
            "rev108b7-cirrus-packed.patch", "rev108b7-pci-find.patch", "rev108b7-pci-header.patch",
-           "rev108b7-npdisp-effects.patch")
+           "rev108b7-npdisp-effects.patch", "rev108b7-npdisp-scale.patch")
 TARGETS = {"Win32": ("i686", 0x14c), "x64": ("x86_64", 0x8664)}
 
 
