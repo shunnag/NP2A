@@ -129,7 +129,10 @@ bool rs_media(const RSOp *op, unsigned code, bool p66)
 
 static void xmm_result(RSFloat *x, const RSFloat *y, unsigned sub, unsigned width, bool scalar)
 {
-    if (sub >= RSV_ANDPS && sub <= RSV_XORPS) {
+    if (sub == RSF_RCP || sub == RSF_RSQRT) {
+        if (rs_runtime.jit) rs_recip_arm(x, y, sub == RSF_RSQRT, scalar);
+        else rs_recip_soft(x, y, sub == RSF_RSQRT, scalar);
+    } else if (sub >= RSV_ANDPS && sub <= RSV_XORPS) {
         for (unsigned i = 0; i < 2; i++) {
             if (sub == RSV_ANDPS) x->q[i] &= y->q[i];
             else if (sub == RSV_ANDNPS) x->q[i] = ~x->q[i] & y->q[i];
@@ -297,7 +300,7 @@ bool rs_xmm_decoded(const RSOp *op, uint8_t **stored)
         return true;
     }
     bool half = cc == RSV_LOW64 || cc == RSV_HIGH64;
-    if (!move && !logic && !half &&
+    if (!move && !logic && !half && cc != RSF_RCP && cc != RSF_RSQRT &&
         ((!rs_fp_arithmetic(cc) && cc != RSV_COMPARE) || (SSE_MXCSR & RSF_MASKS) != RSF_MASKS)) return false;
     unsigned width = op->extra ? 8 : 4;
     unsigned size = half ? 8 : op->rep ? width : 16;
@@ -371,7 +374,9 @@ bool rs_xmm(const RSOp *op, unsigned sub, bool prefix66)
         memcpy(&SSE_XMMREG(reg), &x, 16);
         return true;
     }
-    bool arithmetic = rs_fp_arithmetic(sub);
+    bool estimate = sub == RSF_RCP || sub == RSF_RSQRT;
+    if (estimate && (!rs_modern() || prefix66 || (op->rep && op->rep != 0xf3))) return false;
+    bool arithmetic = estimate || rs_fp_arithmetic(sub);
     bool move = (sub & ~1u) == 0x10 || (sub & ~1u) == 0x28 || sub == 0x2b;
     bool logic = sub >= 0x54 && sub <= 0x57;
     if (!arithmetic && !move && !logic) return numeric(op, sub, prefix66);

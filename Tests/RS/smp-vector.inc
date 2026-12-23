@@ -74,6 +74,28 @@
     movdqa [edi+32], xmm0
     dec ecx
     jnz 1b
+#elif IDLE_BENCH == 4
+    /* Positive normals keep the test comparable on the earlier core. */
+    mov edi, 0x2f000
+    mov dword ptr [edi], 0x3f800001
+    mov dword ptr [edi+4], 0x3f900000
+    mov dword ptr [edi+8], 0x45876543
+    mov dword ptr [edi+12], 0x67345678
+1:  rdtsc
+    xor [ebx+60], eax
+    movaps xmm0, [edi]
+    rsqrtps xmm1, xmm0
+    rcpps xmm2, [edi]
+    rcpps xmm3, xmm1
+    rsqrtps xmm4, xmm2
+    movaps [edi+16], xmm1
+    movaps [edi+32], xmm2
+    rcpss xmm3, [edi+8]
+    rsqrtss xmm4, xmm1
+    movaps [edi+48], xmm3
+    movaps [edi+64], xmm4
+    dec ecx
+    jnz 1b
 #else
 #error Unknown SIMD benchmark
 #endif

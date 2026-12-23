@@ -139,6 +139,34 @@ static uint64_t lane(uint64_t a, uint64_t b, unsigned op, unsigned w, uint32_t c
     return result;
 }
 
+// The estimate instructions ignore MXCSR, even for subnormal inputs.
+// Use the same intermediate precision as the existing PC-9821 core
+// on ordinary values. Neither x87 nor SIMD exceptions are observable.
+void rs_recip_soft(RSFloat *x, const RSFloat *y, bool root, bool scalar)
+{
+    uint_fast8_t rc = softfloat_roundingMode, flags = softfloat_exceptionFlags;
+    softfloat_roundingMode = softfloat_round_near_even;
+    for (unsigned i = 0; i < (scalar ? 1u : 4u); ++i) {
+        uint32_t u = y->d[i], mag = u & 0x7fffffffu, sign = u & 0x80000000u;
+        uint32_t out;
+        if (mag < 0x00800000) out = sign | 0x7f800000;
+        else if (mag > 0x7f800000) out = u | 0x00400000;
+        else if (root && sign) out = 0xffc00000u;
+        else if (mag == 0x7f800000) out = sign;
+        else if (root) {
+            sw_float64_t one = {UINT64_C(0x3ff0000000000000)};
+            sw_float64_t s = f64_sqrt(f32_to_f64((sw_float32_t){u}));
+            out = f64_to_f32(f64_div(one, s)).v;
+        } else {
+            out = f32_div((sw_float32_t){0x3f800000}, (sw_float32_t){u}).v;
+            if (subnormal(out, single)) out = sign;
+        }
+        x->d[i] = out;
+    }
+    softfloat_roundingMode = rc;
+    softfloat_exceptionFlags = flags;
+}
+
 static const uint8_t rounding[] = {
     softfloat_round_near_even, softfloat_round_min, softfloat_round_max, softfloat_round_minMag
 };

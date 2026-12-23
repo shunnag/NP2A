@@ -87,6 +87,7 @@ uint32_t rs_fp_arm_series(const RSFStep *work, unsigned done, uint32_t csr)
         : "x9", "x10", "x11", "v0", "v1", "memory", "cc");
     return rs_fp_status((uint32_t)raised);
 }
+
 #else
 bool rs_fp_available(void) { return false; }
 
@@ -94,5 +95,70 @@ uint32_t rs_fp_arm(RSFloat *dst, const RSFloat *src, unsigned op,
                    unsigned width, bool scalar, uint32_t csr)
 {
     return rs_fp_soft(dst, src, op, width, scalar, csr);
+}
+#endif
+
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+// Keep the host FP registers untouched. The Q32 input is the normalized
+// significand divided by four, in [1/4, 1). URSQRTE starts a Q32
+// reciprocal square root of the original significand, in (1/2, 1].
+#include <arm_neon.h>
+static uint32x4_t high32(uint32x4_t x, uint32x4_t y)
+{
+    uint64x2_t a = vmull_u32(vget_low_u32(x), vget_low_u32(y));
+    uint64x2_t b = vmull_high_u32(x, y);
+    return vuzp2q_u32(vreinterpretq_u32_u64(a), vreinterpretq_u32_u64(b));
+}
+
+static uint32x4_t refine32(uint32x4_t x, uint32x4_t estimate)
+{
+    // r *= (3 - 4*x*r*r)/2. Keep the factor in Q31.
+    uint32x4_t square = high32(estimate, estimate);
+    uint32x4_t factor = vsubq_u32(vdupq_n_u32(3u << 30), high32(square, x));
+    return vshlq_n_u32(high32(factor, estimate), 1);
+}
+
+void rs_recip_arm(RSFloat *x, const RSFloat *y, bool root, bool scalar)
+{
+    RSFloat approx;
+    if (root) {
+        uint32x4_t bits = vld1q_u32(y->d);
+        uint32x4_t sig = vorrq_u32(vandq_u32(bits, vdupq_n_u32(0x7fffff)), vdupq_n_u32(0x800000));
+        uint32x4_t odd = vtstq_u32(bits, vdupq_n_u32(0x800000));
+        uint32x4_t scaled = vbslq_u32(odd, vshlq_n_u32(sig, 7), vshlq_n_u32(sig, 8));
+        uint32x4_t r = refine32(scaled, vrsqrteq_u32(scaled));
+        vst1q_u32(approx.d, vshrq_n_u32(refine32(scaled, r), 8));
+    }
+    for (unsigned i = 0; i < (scalar ? 1u : 4u); ++i) {
+        uint32_t u = y->d[i], mag = u & 0x7fffffffu, sign = u & 0x80000000u;
+        uint32_t exp = mag >> 23, sig = (u & 0x7fffffu) | 0x800000u;
+        uint32_t out;
+        if (!exp) out = sign | 0x7f800000u;
+        else if (mag > 0x7f800000u) out = u | 0x400000u;
+        else if (root && sign) out = 0xffc00000u;
+        else if (mag == 0x7f800000u) out = sign;
+        else if (!root) {
+            // A non-integral reciprocal cannot lie at a halfway point.
+            uint32_t r = (uint32_t)(((UINT64_C(1) << 47) + (sig >> 1)) / sig);
+            out = mag > 0x7e800000u ? sign : sign | (((253u - exp) << 23) + r - 0x800000u);
+        } else {
+            // For n in [2^23, 2^25), the desired significand is sqrt(2^71/n).
+            // Test the half-way point with the exact high product. At n=2^23
+            // the exact Q32 result is 1 and needs a 33rd bit.
+            uint32_t n = sig << ((exp ^ 1u) & 1);
+            uint32_t q = approx.d[i];
+            uint64_t twice = (uint64_t)q * 2 + 1;
+            // n * (2q + 1)^2 < 2^73. Only the high half is needed.
+            q += ((__uint128_t)(twice * twice) * n >> 64) < 512;
+            if (n == 0x800000u) q = 0x1000000;
+            out = ((189u - ((exp + 1) >> 1)) << 23) + q;
+        }
+        x->d[i] = out;
+    }
+}
+#else
+void rs_recip_arm(RSFloat *x, const RSFloat *y, bool root, bool scalar)
+{
+    rs_recip_soft(x, y, root, scalar);
 }
 #endif

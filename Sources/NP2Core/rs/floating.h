@@ -15,7 +15,7 @@ typedef union {
 enum {
     RSF_IE = 1, RSF_DE = 2, RSF_ZE = 4, RSF_OE = 8, RSF_UE = 16, RSF_PE = 32,
     RSF_DAZ = 64, RSF_MASKS = 0x1f80, RSF_FTZ = 0x8000,
-    RSF_SQRT = 0x51, RSF_ADD = 0x58, RSF_MUL = 0x59,
+    RSF_SQRT = 0x51, RSF_RSQRT = 0x52, RSF_RCP = 0x53, RSF_ADD = 0x58, RSF_MUL = 0x59,
     RSF_SUB = 0x5c, RSF_MIN = 0x5d, RSF_DIV = 0x5e, RSF_MAX = 0x5f,
     // Internal tags. Never classify raw 0F opcodes using these values.
     RSF_HADD = 0x70, RSF_HSUB, RSF_ADDSUB, RSF_DOT
@@ -84,6 +84,8 @@ typedef struct { void *to; const void *from; uint64_t op; } RSFStep;
 uint32_t rs_fp_arm_series(const RSFStep *, unsigned count, uint32_t csr);
 #endif
 bool rs_fp_available(void);
+void rs_recip_soft(RSFloat *, const RSFloat *, bool root, bool scalar);
+void rs_recip_arm(RSFloat *, const RSFloat *, bool root, bool scalar);
 uint32_t rs_fp_soft(RSFloat *dst, const RSFloat *src, unsigned op,
                     unsigned width, bool scalar, uint32_t csr);
 uint32_t rs_fp_horizontal(RSFloat *dst, const RSFloat *src, unsigned op,

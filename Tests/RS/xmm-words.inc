@@ -32,6 +32,9 @@
     mov esi, 0x64000
     mov ebp, 0x40000
     xor ebx, ebx
+#ifdef RECIP
+#include "xmm-recip.inc"
+#else
     mov dword ptr [esi-8], 0x78563412
     mov dword ptr [esi-4], 0xf1234567
     mov dword ptr [0x66000], 0x1234abcd
@@ -131,6 +134,7 @@ word_cross:
     movd eax, xmm2
     cmp eax, 0x01000000
     jne failed
+#endif
     jmp done_words
     .org 0x350
     pop edx

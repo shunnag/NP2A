@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SMP = runpy.run_path(str(ROOT / "Scripts/test-rs-smp"))
 B = SMP["B"]
 CASES = {"shuffle": (1, 860000, 85000), "convert": (2, 720000, 116000),
-         "shift": (3, 720001, 116001)}
+         "shift": (3, 720001, 116001), "reciprocal": (4, 720000, 116000)}
 TIMERS = (97, 641, 4094, 4095, 4096, 57780, 130788, 511969)
 
 

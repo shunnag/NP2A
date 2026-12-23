@@ -98,6 +98,13 @@ static inline bool rs_decode_xmm(RSOp *op, unsigned sub, unsigned defaults)
 {
     bool arithmetic = rs_fp_arithmetic(sub);
     bool prefix66 = (op->mode ^ defaults) & RS_OP32;
+    if ((sub == RSF_RCP || sub == RSF_RSQRT) && !prefix66 && (!op->rep || op->rep == 0xf3)) {
+        op->cc = sub;
+        op->kind = RS_XMM_DIRECT;
+        op->width = 16;
+        op->extra = 0;
+        return true;
+    }
     if (sub == 0xc2 && !(op->rep && prefix66)) {
         op->cc = RSV_COMPARE;
         op->extra = prefix66 || op->rep == 0xf2;

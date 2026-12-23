@@ -277,6 +277,69 @@ static void comparison_status(void)
 }
 
 #if defined(__APPLE__) && defined(__aarch64__)
+static void reciprocals(void)
+{
+    static const uint32_t edge[][3] = {
+        {0, 0x7f800000, 0x7f800000}, {0x80000000, 0xff800000, 0xff800000},
+        {1, 0x7f800000, 0x7f800000}, {0x807fffff, 0xff800000, 0xff800000},
+        {0x00800000, 0x7e800000, 0x5f000000}, {0x7e800000, 0x00800000, 0x20000000},
+        {0x7e800001, 0, 0x1fffffff}, {0x7f800000, 0, 0},
+        {0xff800000, 0x80000000, 0xffc00000}, {0xbf800000, 0xbf800000, 0xffc00000},
+        {0x40800000, 0x3e800000, 0x3f000000}, {0xff800123, 0xffc00123, 0xffc00123},
+        {0x7fc00011, 0x7fc00011, 0x7fc00011}, {0x7f800001, 0x7fc00001, 0x7fc00001}
+    };
+    unsigned saved = seed;
+    for (unsigned k = 0; k < 131072; ++k) {
+        RSFloat src;
+        for (unsigned j = 0; j < 4; ++j)
+            src.d[j] = k < sizeof edge / sizeof *edge ? edge[k][0] : draw();
+        for (unsigned kind = 0; kind < 4; ++kind) {
+            bool root = kind & 1, scalar = kind & 2;
+            RSFloat a = src, b = src;
+            if (scalar && (k & 1)) a.d[3] = b.d[3] = ~src.d[3];
+            const RSFloat *input = (scalar && (k & 1)) ? &src : &a;
+            uint_fast8_t rc = softfloat_roundingMode, flags = softfloat_exceptionFlags;
+            rs_recip_soft(&a, input, root, scalar);
+            assert(rc == softfloat_roundingMode && flags == softfloat_exceptionFlags);
+            uint64_t before, old, after, current;
+            __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(before), "=r"(old) :: "memory");
+            rs_recip_arm(&b, input == &a ? &b : &src, root, scalar);
+            __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(after), "=r"(current) :: "memory");
+            assert(before == after && current == old);
+            if (k < sizeof edge / sizeof *edge) assert(a.d[0] == edge[k][1 + root]);
+            for (unsigned j = 0; j < 4; ++j) {
+                if (scalar && j) assert(a.d[j] == (j == 3 && (k & 1) ? ~src.d[j] : src.d[j]));
+                if (a.d[j] != b.d[j]) {
+                    fprintf(stderr, "estimate %u source %x soft %x native %x\n",
+                            kind, src.d[j], a.d[j], b.d[j]);
+                    abort();
+                }
+            }
+        }
+    }
+    // A reciprocal is invariant under powers of two. Exercise both
+    // exponent parities and all 23 mantissa bits, including each carry
+    // and exact halfway comparison in the integer estimate.
+    if (getenv("RS_TEST_ALL_RECIP")) {
+        for (unsigned u = 0x3f800000; u < 0x40800000; u += 4) {
+            RSFloat src = {.d = {u, u + 1, u + 2, u + 3}}, a, b;
+            for (unsigned root = 0; root < 2; ++root) {
+                rs_recip_soft(&a, &src, root, false);
+                rs_recip_arm(&b, &src, root, false);
+                for (unsigned j = 0; j < 4; ++j) {
+                    if (a.d[j] != b.d[j]) {
+                        fprintf(stderr, "mantissa %x root %u soft %x native %x\n",
+                                u + j, root, a.d[j], b.d[j]);
+                        abort();
+                    }
+                }
+            }
+        }
+        puts("RCP and RSQRT: all mantissas, both exponent parities OK");
+    }
+    seed = saved;
+}
+
 static void packed_conversions(void)
 {
     static const RSConversion ops[] = {
@@ -371,6 +434,7 @@ int main(int argc, char **argv)
     if (!afp && getenv("REQUIRE_AFP")) { fputs("FEAT_AFP unavailable\n", stderr); return 1; }
 #if defined(__APPLE__) && defined(__aarch64__)
     if (afp) arithmetic_runs();
+    reciprocals();
     packed_conversions();
 #endif
     xmm_memory();

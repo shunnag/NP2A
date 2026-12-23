@@ -123,7 +123,7 @@ start:
 #include "sse-float.inc"
 #elif defined(ALIGNVECTOR)
 #include "align-vector.inc"
-#elif defined(XMMWORDS)
+#elif defined(XMMWORDS) || defined(RECIP)
 #include "xmm-words.inc"
 #elif defined(XMMMOVES) || defined(XMMPAGES)
 #include "xmm-moves.inc"
