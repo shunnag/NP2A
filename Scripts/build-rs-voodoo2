@@ -15,7 +15,7 @@ SOURCE = ROOT / "Guest/Windows2000/Voodoo2"
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
-def build(tmp, llvm, *, d3d7=False, d3d8=False):
+def build(tmp, llvm, *, d3d7=False, d3d8=False, hold_last=False):
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
     if not (sdk / "include/ddk/ntddk.h").is_file():
@@ -31,6 +31,8 @@ def build(tmp, llvm, *, d3d7=False, d3d8=False):
         ("RS3D.SYS", "rs3d.c"), ("RSDEMO.EXE", "demo.c"),
         ("RSDX7.EXE", "dxdemo.c"), ("RSTEX.EXE", "texdemo.c"))
     if d3d8:
+        if hold_last:
+            flags.append("-DRS8_HOLD_LAST")
         programs = (("RSDX8.EXE", "d3d8/demo.c"),)
     for name, src in programs:
         kernel = name.endswith(".SYS")

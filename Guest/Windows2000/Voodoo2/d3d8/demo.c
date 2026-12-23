@@ -181,6 +181,12 @@ static BOOL mode(IDirect3D8 *api)
         back = NULL;
         TRY("Present", IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL));
         tests++;
+#ifdef RS8_HOLD_LAST
+        // Only the app test waits here. It reads the presented screen
+        // independently after the last successful back-buffer check.
+        if (tests == (small ? 12u : 18u) && samples == tests * IMAGES * 64u * 64u)
+            Sleep(120000);
+#endif
         Sleep(160);
     }
     return TRUE;

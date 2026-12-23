@@ -35,7 +35,7 @@ def require(condition, message):
 def launch(frame, drive, program="rsinfo.exe"):
     # Use physical PC-98 key names. Never send events to other Mac apps.
     actions = [f"{frame}:ctrl+12", f"{frame+4}:esc+5", f"{frame+254}:r+3"]
-    names = {":": "colon", "\\": "yen", ".": "period"}
+    names = {":": "colon", "\\": "yen", ".": "period", " ": "space", "/": "slash"}
     t = frame + 505
     for key in drive + ":\\" + program:
         actions.append(f"{t}:{names.get(key, key)}+3")
@@ -55,26 +55,26 @@ def probe_floppy(path):
     return image
 
 
-def tiles_floppy(path, llvm):
+def tiles_floppy(path, llvm, d3d8=False):
     # Only run the freshly built user application. No installation files.
     build = runpy.run_path(str(ROOT / "Scripts/build-rs-voodoo2"))
     work = path / "build"
     work.mkdir()
-    files = build["build"](work, llvm.resolve(), d3d7=True)
-    require(set(files) == {"RSHAL.EXE", "README.TXT"}, "Unexpected Direct3D demo contents")
+    if d3d8:
+        files = build["build"](work, llvm.resolve(), d3d8=True, hold_last=True)
+        expected = {"RSDX8.EXE"}
+    else:
+        files = build["build"](work, llvm.resolve(), d3d7=True)
+        expected = {"RSHAL.EXE", "README.TXT"}
+    require(set(files) == expected, "Unexpected Direct3D demo contents")
     image = path / "TILES.HDM"
     image.write_bytes(build["MEDIA"]["floppy"](files))
     image.chmod(0o400)
     return image
 
 
-def tile_pixels(image, fullscreen_width=0):
-    width = fullscreen_width or 640
-    height = width * 3 // 4
-    w, h, left, top = (width, height, 0, 0) if fullscreen_width else (1024, 768, 191, 126)
-    # Read the screenshot with the macOS image decoder. Compare exactly the
-    # client or the full RGB565 output. Omit WM borders and the desktop.
-    # Expected BGR is the first no-depth reference from test-rs-xpdm --texture.
+def screen_rows(image, w, h):
+    # Decode BGR rows using macOS. Do not include padding or alpha.
     with tempfile.TemporaryDirectory() as tmp:
         bmp = Path(tmp) / "screen.bmp"
         subprocess.run(["sips", "-s", "format", "bmp", image, "--out", bmp],
@@ -85,19 +85,49 @@ def tile_pixels(image, fullscreen_width=0):
     require(header >= 40 and screen_width == w and abs(screen_height) == h and planes == 1
             and bits in (24, 32) and compression in (0, 3), f"Expected an NT5 {w}x{h} screen")
     pixel = bits // 8
-    require(len(data) >= start + width * h * pixel, "Truncated desktop")
-    result = hashlib.sha256()
-    for y in range(top, top + height):
+    stride = (w * pixel + 3) & ~3
+    require(len(data) >= start + stride * h, "Truncated desktop")
+    for y in range(h):
         row = h - 1 - y if screen_height > 0 else y
-        offset = start + (row * screen_width + left) * pixel
-        bgr = data[offset:offset + pixel * width]
+        offset = start + row * stride
+        bgr = data[offset:offset + pixel * w]
         if pixel == 4:
-            packed = bytearray(3 * width)
+            packed = bytearray(3 * w)
             for k in range(3):
                 packed[k::3] = bgr[k::4]
             bgr = packed
-        result.update(bgr)
+        yield bgr
+
+
+def tile_pixels(image, fullscreen_width=0):
+    # Compare the client or full RGB565 output without borders.
+    width = fullscreen_width or 640
+    height = width * 3 // 4
+    w, h, left, top = (width, height, 0, 0) if fullscreen_width else (1024, 768, 191, 126)
+    result = hashlib.sha256()
+    for y, bgr in enumerate(screen_rows(image, w, h)):
+        if top <= y < top + height:
+            result.update(bgr[left*3:(left+width)*3])
     return result.hexdigest()
+
+
+def check_d3d8(image, cards, tl):
+    # The probe pauses only after presenting the last XRGB frame and
+    # verifying all six textures in all modes. Check it a second time
+    # on the Mac, independently of Direct3D's locked surface.
+    width = 1024 if cards == 2 else 800
+    height = width * 3 // 4
+    rows = list(screen_rows(image, width, height))
+    # Level two starts on blue. The last directional light has no blue.
+    for i, rgb in enumerate((0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xff0000, 0x00ff00)):
+        x = width // 2 - 144 + i % 3 * 112
+        y = height // 2 - 88 + i // 3 * 112
+        color = (rgb & (0xffff00 if tl else 0xffffff)).to_bytes(3, "little")
+        require(all(row[x*3:(x+64)*3] == color * 64 for row in rows[y:y+64]),
+                f"RSDX8 tile {i} failed. Check the driver, desktop, login and frame budget.")
+    frames = 18 if cards == 2 else 12
+    print("Direct3D 8 HAL:", "hardware T&L" if tl else "software vertex processing",
+          f"{frames} frames, {frames*6*64*64:,} guest samples, 24,576 displayed pixels match")
 
 
 def check_tiles(image, first=None, cards=0, light=False):
@@ -250,11 +280,11 @@ def playback(args, binary, path):
     period = 1000 if args.rshal_flip else 3000 if args.compare_app else args.frames
     if args.compare_app or args.expect_size:
         cmd += ["--shot-every", str(period)]
-    frame = args.rsinfo_fd or args.rsinfo or args.rshal_fd
+    frame = args.rsinfo_fd or args.rsinfo or args.rshal_fd or args.rsdx8_fd
     if args.fast_until:
         cmd += ["--fast-until", str(args.fast_until)]
-    if args.rsinfo_fd or args.rshal_fd:
-        image = tiles_floppy(path, args.llvm_mingw) if args.rshal_fd else probe_floppy(path)
+    if args.rsinfo_fd or args.rshal_fd or args.rsdx8_fd:
+        image = probe_floppy(path) if args.rsinfo_fd else tiles_floppy(path, args.llvm_mingw, bool(args.rsdx8_fd))
         cmd += ["--floppy", image, "--floppy-at", str(frame)]
     if args.rshal_fd:
         # Reset a running animation to a known frame, then inspect its pixels.
@@ -270,6 +300,9 @@ def playback(args, binary, path):
                 if args.rshal_light:
                     keys += f",{first+7600}:m+5,{first+8100}:f+5,{first+9100}:f+5,{first+10100}:m+5"
         cmd += ["--keys", keys]
+    elif args.rsdx8_fd:
+        suffix = (" /tl" if args.rsdx8_tl else "") if args.voodoo2 == 2 else (" /tl800" if args.rsdx8_tl else " /800")
+        cmd += ["--keys", launch(frame, "a", "rsdx8.exe" + suffix)]
     elif frame:
         cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
@@ -379,7 +412,7 @@ def playback(args, binary, path):
         if row["endFrame"] > args.fast_until and (row["audioUnderruns"] or row["audioDroppedFrames"]):
             print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
                   "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"])
-    if args.rsinfo_fd or args.rshal_fd:
+    if args.rsinfo_fd or args.rshal_fd or args.rsdx8_fd:
         fd = r["floppy"]
         require(r.get("floppyInsertedAt") == frame and fd["ready"] and fd["readOnly"] and
                 fd["inserted"] and Path(fd["path"]).samefile(image), "Test FD not mounted as requested")
@@ -389,6 +422,12 @@ def playback(args, binary, path):
             with args.rshal_png.open("xb") as dest:
                 dest.write(capture.read_bytes())
         check_tiles(capture, first, args.voodoo2 if args.rshal_modes else 0, args.rshal_light)
+    elif args.rsdx8_fd:
+        capture = result / f"frame-{args.frames:06d}.png"
+        check_d3d8(capture, args.voodoo2, args.rsdx8_tl)
+        if args.rsdx8_png:
+            with args.rsdx8_png.open("xb") as dest:
+                dest.write(capture.read_bytes())
     elif frame:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
@@ -425,6 +464,9 @@ def main():
     probe.add_argument("--rsinfo-fd", type=int, metavar="FRAME", help="build and insert a test FD at FRAME, run A:\\RSINFO.EXE")
     probe.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
     probe.add_argument("--rshal-fd", type=int, metavar="FRAME", help="build and run the Direct3D 7 demonstration")
+    probe.add_argument("--rsdx8-fd", type=int, metavar="FRAME", help="build and run the Direct3D 8 pixel checks")
+    p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
+    p.add_argument("--rsdx8-png", type=Path, help="save the verified final full-screen Direct3D 8 image")
     p.add_argument("--rshal-flip", action="store_true", help="check two palettes in both window and fullscreen")
     p.add_argument("--rshal-modes", action="store_true",
                    help="also check 800x600 and the 1024x768 SLI limit (includes --rshal-flip)")
@@ -447,8 +489,22 @@ def main():
         duration = 13500 if args.rshal_light else 9500 if args.rshal_modes else 5500
         if args.rshal_flip and (args.frames % 1000 or args.frames - args.rshal_fd < duration):
             p.error(f"use a multiple of 1000 frames, at least {duration} frames after the FD")
-    elif args.llvm_mingw or args.rshal_png or args.rshal_flip:
-        p.error("--rshal-png, --rshal-flip, --rshal-modes, --rshal-light and --llvm-mingw require --rshal-fd")
+    elif args.rshal_png or args.rshal_flip:
+        p.error("--rshal-png, --rshal-flip, --rshal-modes and --rshal-light require --rshal-fd")
+    if args.rsdx8_fd is not None:
+        size = (1024, 768) if args.voodoo2 == 2 else (800, 600)
+        if (args.display != "npdisp" or not args.voodoo2 or not args.llvm_mingw
+                or args.expect_size not in (None, size)):
+            p.error("--rsdx8-fd requires --display npdisp --pci --voodoo2 1 or 2 --llvm-mingw PATH")
+        args.expect_size = size
+        if args.rsdx8_png and (os.path.lexists(args.rsdx8_png) or args.rsdx8_png.suffix.lower() != ".png"):
+            p.error("--rsdx8-png requires an unused .png path")
+        if not 2000 <= args.frames - args.rsdx8_fd <= 7000:
+            p.error("allow 2000..7000 frames after inserting the RSDX8 floppy")
+    elif args.rsdx8_tl or args.rsdx8_png:
+        p.error("--rsdx8-tl and --rsdx8-png require --rsdx8-fd")
+    elif args.llvm_mingw and args.rshal_fd is None:
+        p.error("--llvm-mingw requires --rshal-fd or --rsdx8-fd")
     if args.voodoo2 and (not args.pci or args.compare_app):
         p.error("--voodoo2 requires --pci on a single app")
     if args.defaults and (args.pci or args.compare_app or args.mode != "auto" or args.audio != "86"
@@ -463,6 +519,8 @@ def main():
     frame = args.rsinfo_fd if args.rsinfo_fd is not None else args.rsinfo
     if args.rshal_fd is not None:
         frame = args.rshal_fd
+    if args.rsdx8_fd is not None:
+        frame = args.rsdx8_fd
     if frame is not None and not 1 <= frame <= args.frames - 1500:
         p.error("allow at least 1500 frames after launching the probe")
     if not 0 <= args.fast_until <= min(args.frames - 1000, frame if frame else args.frames):
