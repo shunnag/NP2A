@@ -46,6 +46,7 @@ def build_host(root, *, legacy=False):
             raise SystemExit("Review the temporary legacy mouse host")
         file.write_bytes(code.replace(point, b'{"zzz", np2sysp_mw1, NULL, 0}'))
     (root / "Bench").mkdir()
+    shutil.copy2(ROOT / "Tests/RS/Win32/dialog.h", root / "Bench")
     for name in ("main.c", "pointer.h"):
         shutil.copy2(MOUSE["TEST"] / name, root / "Bench")
     with (root / "Sources/NP2Core/rs/display.c").open("a") as out:

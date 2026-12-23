@@ -12,11 +12,9 @@ static int rs_trial_machine(void)
     return report(0, 0) == 0x52534d31u;
 }
 
-#ifdef RS_TRIAL
-static void rs_trial_finish(int code)
+#if defined(RS_TRIAL) || defined(RS_TRIAL_DISPLAY)
+static void rs_trial_restart(void)
 {
-    report(1, code);
-    if (code != 10 + RS_EXPECT_RESTORE) return;
     /* This is the interactive test user's ordinary, non-forced Windows
        restart, only after confirmation by the disposable test core. */
     Sleep(1000);
@@ -32,5 +30,13 @@ static void rs_trial_finish(int code)
         }
         if (!ExitWindowsEx(EWX_REBOOT, 0)) report(2, GetLastError());
     }
+}
+#endif
+
+#ifdef RS_TRIAL
+static void rs_trial_finish(int code)
+{
+    report(1, code);
+    if (code == 10 + RS_EXPECT_RESTORE) rs_trial_restart();
 }
 #endif

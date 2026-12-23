@@ -6,7 +6,7 @@
 #include <string.h>
 
 static const np2a_core_api *api;
-static unsigned frames, status[12], seen[12];
+static unsigned frames, status[16], seen[16];
 static int npdisp, pointer;
 static void require(int ok, const char *what, int line)
 {
@@ -22,13 +22,15 @@ void wheel_trial_report(unsigned id, unsigned value)
 {
     static const char *names[] = {
         "trial", "selector", "restart error", "SM_MOUSEWHEELPRESENT",
-        "WM_MOUSEWHEEL", "top", "caret", "move", "key", "left", "screen", "right"
+        "WM_MOUSEWHEEL", "top", "caret", "move", "key", "left", "screen", "right",
+        "display step", "display error line", "display error code", "display success"
     };
     CHECK(id < sizeof(names) / sizeof(*names));
     if (id && (id != 7 || !seen[id] || value != status[id]))
         printf("%6u %-22s %d\n", frames, names[id], (int)value);
     status[id] = value;
     seen[id]++;
+    if (id == 14) CHECK(!seen[13]);
 }
 
 static void run(unsigned count)
@@ -51,6 +53,7 @@ static void run(unsigned count)
 }
 
 #include "pointer.h"
+#include "dialog.h"
 
 static void key(unsigned code)
 {
@@ -133,13 +136,46 @@ static void wait_for_restart(void)
     CHECK(0);
 }
 
+/* The display preparer shares the same isolated PC-98 test harness.
+   The second boot may still have a second monitor and an unknown size. */
+static void setup_display(const char *floppy, unsigned step)
+{
+    if (step != 2) desktop(floppy, 18000);
+    else {
+        run(21000);
+        np2a_rs_status s = {0};
+        CHECK(api->rs_get_status(&s) == NP2A_OK && s.online_mask == 3);
+        CHECK(api->fdd_insert(0, floppy, true) == NP2A_OK);
+        run(180);
+    }
+    const char *program[] = {"", "a:\\ndset.exe i", "a:\\ndset.exe m", "a:\\ndset.exe v"};
+    launch(program[step], 12);
+    CHECK(status[12] == step);
+    int confirmed = 0;
+    for (unsigned f = 0; f < 9000 && !seen[15]; ++f) {
+        run(1);
+        if (step == 1 && !confirmed && !(f % 40) && driver_prompt(0xe1288661)) {
+            /* Only after checking the complete unmodified HDM in Python. */
+            puts("Windows 2000: confirming Neko Project 21/W Display Adapter on the copy");
+            confirmed = 1;
+            key(0x1c);
+        }
+    }
+    CHECK(seen[15] == 1 && status[15] == step);
+    run(120);
+    CHECK(api->fdd_eject(0) == NP2A_OK);
+    if (step < 3) wait_for_restart();
+}
+
 int main(int argc, char **argv)
 {
     int legacy = argc == 5 && !strcmp(argv[4], "--legacy");
     int prepare = argc == 5 && !strcmp(argv[4], "--prepare");
     int installed = argc == 5 && !strcmp(argv[4], "--installed");
     pointer = argc == 5 && !strcmp(argv[4], "--pointer");
-    if (argc != 4 && !legacy && !prepare && !installed && !pointer) return 2;
+    unsigned display = argc != 5 ? 0 : !strcmp(argv[4], "--install-display") ? 1 :
+                       !strcmp(argv[4], "--select-display") ? 2 : !strcmp(argv[4], "--verify-display") ? 3 : 0;
+    if (argc != 4 && !legacy && !prepare && !installed && !pointer && !display) return 2;
     npdisp = getenv("NP2A_TEST_ND2") != NULL;
     setbuf(stdout, NULL);
     api = np2a_core_ia32();
@@ -157,6 +193,12 @@ int main(int argc, char **argv)
     CHECK(preset < api->cpu_preset_count() && api->cpu_preset_apply(preset) == NP2A_OK);
     CHECK(api->hdd_set(NP2A_HDD_IDE0, argv[3]) == NP2A_OK);
     api->reset();
+    if (display) {
+        CHECK(npdisp == (display != 1));
+        setup_display(argv[2], display);
+        api->terminate();
+        return 0;
+    }
     if (pointer) {
         check_pointer(atoi(argv[2]));
         api->terminate();

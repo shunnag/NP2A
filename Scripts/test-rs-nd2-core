@@ -58,7 +58,10 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         out.write(b"\n" + (tests / "wheel.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/ntshare.c").open("ab") as out:
         out.write(b"\n" + (tests / "nt.inc").read_bytes())
-    shutil.copytree(tests, project / "Bench", ignore=shutil.ignore_patterns("*.inc"))
+    # Only the host harness belongs in this target. blend.c is a standalone
+    # microbenchmark and setup.c targets the Windows 2000 guest.
+    (project / "Bench").mkdir()
+    shutil.copy2(tests / "main.c", project / "Bench")
     exe = bench["compile_bench"](project, manifest, args.asan)
     state = base / "display.s0"
 
