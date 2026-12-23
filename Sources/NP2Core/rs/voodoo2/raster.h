@@ -33,7 +33,10 @@ enum {
     V2_RGB = 1 << 9, V2_BACK = 1 << 14, V2_SLI = 1 << 23, V2_SYNC = 3 << 9, V2_MASTER = 1 << 8,
     V2_TEST_Z = 1 << 4, V2_LT = 1 << 5, V2_EQ = 1 << 6, V2_GT = 1 << 7, V2_WRITE_Z = 1 << 10,
     V2_READ_Z = 2 << 6, V2_CLAMP = 1 << 28,
-    V2_TEX_COLOR = (1 << 27) | 1, V2_565 = 10 << 8, V2_REPLACE = (1 << 12) | (1 << 18),
+    V2_TEX_COLOR = (1 << 27) | 1,
+    V2_MUL_RGB = V2_TEX_COLOR | (1 << 10) | (1 << 13),
+    V2_MUL_TEX = (1 << 27) | (5 << 10) | (1 << 13),
+    V2_565 = 10 << 8, V2_REPLACE = (1 << 12) | (1 << 18),
     V2_PCI_INIT = 1, V2_PCI_SELECT = 1 << 10, V2_PCI_SLAVE = 1 << 11, V2_PCI_SNOOP = 1 << 23,
     V2_WORDS = 4 * 1024 * 1024 / 2
 };
@@ -159,18 +162,47 @@ static inline int64_t v2_plane(const V2Card *c, unsigned offset, int x16, int y1
 
 #include "texture.h"
 #include "video.h"
-#ifdef V2_BATCH
-#include "collect.h"
-#endif
 
-static inline uint16_t v2_shade(const V2Card *c, int dx, int dy)
+static inline uint32_t v2_shade(const V2Card *c, int dx, int dy)
 {
     unsigned rgb = 0;
     for (unsigned k = 0; k < 3; ++k) {
         int64_t value = v2_plane(c, V2_RED + k * 4, dx, dy, 12);
         rgb = (rgb << 8) | (value < 0 ? 0 : value > 255 ? 255 : (unsigned)value);
     }
-    return v2_rgb(rgb);
+    return rgb;
+}
+
+// fbzColorPath, Voodoo2 §5. The multiplier adds one to the selected
+// unsigned byte before multiplying. The two input orders are not identical.
+static inline unsigned v2_modulation(uint32_t path)
+{
+    unsigned pass = path & (0x1ff03u | (1u << 27));
+    if (pass == V2_MUL_RGB && !(path & 0x90)) return 1; // local is iterated RGB
+    if (pass == V2_MUL_TEX) return 2; // other is iterated RGB
+    return 0;
+}
+
+#ifdef V2_BATCH
+#include "collect.h"
+#endif
+
+static inline uint32_t v2_modulate(uint32_t color, uint32_t factor)
+{
+    unsigned rgb = 0;
+    for (unsigned k = 0; k < 24; k += 8) {
+        unsigned n = ((color >> k) & 255) * (1 + ((factor >> k) & 255));
+        rgb |= (n >> 8) << k;
+    }
+    return rgb;
+}
+
+static inline uint16_t v2_texel(const V2Card *c, unsigned unit, int dx, int dy, unsigned combine)
+{
+    uint32_t image = v2_sample(c, unit, dx, dy);
+    if (!combine) return v2_rgb(image);
+    uint32_t shade = v2_shade(c, dx, dy);
+    return v2_rgb(combine == 1 ? v2_modulate(image, shade) : v2_modulate(shade, image));
 }
 
 static inline uint16_t v2_z_value(int64_t z, bool clamp, int bias)
@@ -238,8 +270,11 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     // RGB pass-through uses bits 1:0 (other) and 16:8 (combiner).
     // The unused local and alpha sources may still be programmed.
     unsigned pass = path & (0x1ff03u | (1u << 27));
-    if (pass == V2_TEX_COLOR || pass == 0 || pass == 2) path = pass;
+    unsigned combine = v2_modulation(path);
+    if (combine) path = V2_TEX_COLOR;
+    else if (pass == V2_TEX_COLOR || pass == 0 || pass == 2) path = pass;
     if (triangle && path == V2_TEX_COLOR && (c->trex[0][1] & (1 << 18))) {
+        if (combine) return false;
         flat = v2_tex_config(c);
         path = 2;
     }
@@ -309,7 +344,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                     if (fbz & V2_WRITE_Z) z[x] = src;
                     if (fbz & V2_RGB) {
                         row[x] = path == 2 ? solid : path == V2_TEX_COLOR ?
-                                 v2_sample(c, unit, dx, dy) : v2_shade(c, dx, dy);
+                                 v2_texel(c, unit, dx, dy, combine) : v2_rgb(v2_shade(c, dx, dy));
                         c->fragments++;
                     }
                 }
@@ -328,12 +363,12 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         if (path == V2_TEX_COLOR) {
             for (unsigned x = first; x < end; ++x) {
                 int dx = (int)x * 16 + 8 - v[0].x;
-                row[x] = v2_sample(c, unit, dx, dy);
+                row[x] = v2_texel(c, unit, dx, dy, combine);
             }
         } else {
             for (unsigned x = first; x < end; ++x) {
                 int dx = (int)x * 16 + 8 - v[0].x;
-                row[x] = v2_shade(c, dx, dy);
+                row[x] = v2_rgb(v2_shade(c, dx, dy));
             }
         }
     }

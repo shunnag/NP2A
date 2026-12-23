@@ -99,6 +99,6 @@ static void v2_lifecycle(const char *base)
     v2_pattern(0, 0);
     CHECK(api->setting_set("rs_v2", "2") == NP2A_OK);
     api->reset();
-    v2_verify_batches(6 + 2*(32 + 8), 2);
+    v2_verify_batches(6 + 2*(96 + 8), 2);
     puts("Voodoo2: PCI off, 0/1/2, byte lanes, queued swap, planes, state, CRC and rebind OK");
 }

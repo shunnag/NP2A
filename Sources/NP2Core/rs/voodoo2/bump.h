@@ -16,7 +16,8 @@ static bool v2_complete_frame(const V2Card *c, unsigned cards, unsigned words)
     const uint32_t compare = V2_LT | V2_EQ | V2_GT;
     const uint32_t fifo = V2_EN | V2_OFFSCREEN | V2_MANUAL;
     uint32_t path = c->reg[V2_COLOR_PATH/4];
-    if (path != V2_CLAMP && path != (V2_CLAMP | V2_TEX_COLOR)) return false;
+    if (path != V2_CLAMP && path != (V2_CLAMP | V2_TEX_COLOR) &&
+        path != (V2_CLAMP | V2_MUL_RGB) && path != (V2_CLAMP | V2_MUL_TEX)) return false;
     return (c->reg[V2_INIT7/4] & fifo) == fifo && c->fifo.stored == words &&
            !c->pending && !c->reg[V2_CMD_DEPTH/4] && v2_surface(c, &s) &&
            s.step == cards && s.height <= 768 && s.width * s.height >= 640*480 &&
@@ -61,7 +62,7 @@ static bool v2_batch(unsigned hit, unsigned words)
         w->expected = w->count;
     }
     v2_collect = NULL;
-    if (!rs_v2_metal_submit(&w->surface, w->tris, w->count, w->texels)) goto retry;
+    if (!rs_v2_metal_submit(&w->surface, w->tris, w->count, w->texels, w->colors)) goto retry;
     v2_submitted = words;
     return true;
 retry:

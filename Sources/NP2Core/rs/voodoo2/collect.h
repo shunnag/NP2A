@@ -13,6 +13,7 @@ typedef struct {
     bool cleared;
     uint8_t saved[2][offsetof(V2Card, frame)];
     RSv2Triangle tris[RS_V2_TRIANGLES];
+    RSv2Color colors[RS_V2_TRIANGLES];
     uint16_t texels[RS_V2_TEXELS];
 } V2Work;
 
@@ -46,7 +47,8 @@ static bool v2_record(V2Card *c, const V2Surface *s, const V2Point *v)
     if (!v) {
         if (w->cleared) return false;
         RSv2Surface target = {s->width, s->height, s->stride, s->step, v2_rgb(c->reg[V2_COLOR1/4]),
-                              (uint16_t)c->reg[V2_ZA/4], 0, (c->reg[V2_FBZ/4] >> 5) & 7u};
+                              (uint16_t)c->reg[V2_ZA/4], 0, (c->reg[V2_FBZ/4] >> 5) & 7u,
+                              v2_modulation(c->reg[V2_COLOR_PATH/4])};
         if (c->reg[V2_COLOR_PATH/4] != V2_CLAMP && !v2_collect_texels(w, c, &target)) return false;
         if (w->expected && memcmp(&w->surface, &target, sizeof target)) return false;
         w->cleared = true;
@@ -58,6 +60,7 @@ static bool v2_record(V2Card *c, const V2Surface *s, const V2Point *v)
         if ((unsigned)v[j].x > s->width*16 || (unsigned)v[j].y > s->height*16) return false;
     }
     RSv2Triangle tri;
+    RSv2Color color;
     tri.x0 = v[0].x; tri.y0 = v[0].y;
     tri.x1 = v[1].x; tri.y1 = v[1].y;
     tri.x2 = v[2].x; tri.y2 = v[2].y;
@@ -69,14 +72,24 @@ static bool v2_record(V2Card *c, const V2Surface *s, const V2Point *v)
         tri.dy[j] = (int32_t)reg[16];
         // The Metal RGB iterators use modular 32-bit arithmetic. Bound
         // their signed result at all extrema. Texture coordinates and Z use 64 bits.
-        if (j < 3 && first == V2_RED) for (int k = 0; k < 3; ++k) {
+        if (j < 3 && w->surface.combine) {
+            const uint32_t *rgb = c->reg + V2_RED/4 + j;
+            color.start[j] = (int32_t)rgb[0];
+            color.dx[j] = (int32_t)rgb[8];
+            color.dy[j] = (int32_t)rgb[16];
+        }
+        if (j < 3 && (first == V2_RED || w->surface.combine)) for (int k = 0; k < 3; ++k) {
             int64_t component = v2_raw_plane(c, V2_RED + 4*j, v[k].x - v[0].x, v[k].y - v[0].y);
             if (component < INT32_MIN || component > INT32_MAX) return false;
         }
     }
     if (w->expected) {
         if (w->count >= w->expected || memcmp(w->tris + w->count, &tri, sizeof tri)) return false;
-    } else w->tris[w->count] = tri;
+        if (w->surface.combine && memcmp(w->colors + w->count, &color, sizeof color)) return false;
+    } else {
+        w->tris[w->count] = tri;
+        if (w->surface.combine) w->colors[w->count] = color;
+    }
     w->count++;
     return true;
 }

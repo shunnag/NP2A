@@ -53,9 +53,15 @@ static inline uint16_t v2_fetch565(const V2Card *c, unsigned unit, unsigned s, u
     return c->texture[unit][(c->texbase[unit] + t * 256 + s) & (V2_WORDS - 1)];
 }
 
-/* Expand 565 to byte channels by bit replication, then apply one set of
- * 16-bit weights. Retain all fractional bits until converting back to 565. */
-static inline uint16_t v2_filter(const uint16_t p[4], unsigned x, unsigned y)
+// The color combiner takes eight-bit channels. Do not discard the low
+// bits from filtering by packing an intermediate RGB565 surface.
+static inline uint32_t v2_expand565(uint16_t p)
+{
+    unsigned r = p >> 11, g = p >> 5 & 63, b = p & 31;
+    return ((r*8 + r/4) << 16) | ((g*4 + g/16) << 8) | (b*8 + b/4);
+}
+
+static inline uint32_t v2_filter(const uint16_t p[4], unsigned x, unsigned y)
 {
     const unsigned w[] = {(256-x)*(256-y), x*(256-y), (256-x)*y, x*y};
     unsigned r = 0, g = 0, b = 0;
@@ -65,10 +71,10 @@ static inline uint16_t v2_filter(const uint16_t p[4], unsigned x, unsigned y)
         g += ((v << 2) | (v >> 4)) * w[i];
         b += ((t << 3) | (t >> 2)) * w[i];
     }
-    return (uint16_t)((r >> 19) << 11 | (g >> 18) << 5 | (b >> 19));
+    return ((r >> 16) << 16) | ((g >> 16) << 8) | (b >> 16);
 }
 
-static inline uint16_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy)
+static inline uint32_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy)
 {
     unsigned mode = c->mode[unit];
     int64_t s = v2_raw_plane(c, V2_S, dx, dy), t = v2_raw_plane(c, V2_T, dx, dy);
@@ -82,7 +88,7 @@ static inline uint16_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy)
     }
     unsigned cx = mode & V2_CLAMP_S, cy = mode & V2_CLAMP_T;
     if (!(mode & V2_LINEAR))
-        return v2_fetch565(c, unit, v2_tex_axis(s >> 8, cx), v2_tex_axis(t >> 8, cy));
+        return v2_expand565(v2_fetch565(c, unit, v2_tex_axis(s >> 8, cx), v2_tex_axis(t >> 8, cy)));
 
     /* The centre of texel (0,0) is (0.5,0.5). Clamp or wrap each neighbour
      * independently, in particular the two samples on opposite edges. */

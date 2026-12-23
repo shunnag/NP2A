@@ -13,14 +13,14 @@ static unsigned tex_index(int i, unsigned clamp)
     return i > 255 && clamp ? 255 : i % 256;
 }
 
-static unsigned tex_reference(unsigned unit, unsigned mode, double x, double y)
+static unsigned tex_reference(unsigned unit, unsigned mode, double x, double y, unsigned combine)
 {
     double w = mode & 1 ? .5 + (x + y) / 128 : 1;
     double s = (10.75*x + .25*y - 4) / w, t = (15.5*y - .5*x - 3.25) / w;
-    if (!(mode & 2))
-        return tex_pattern(unit, tex_index((int)floor(s), mode & 64), tex_index((int)floor(t), mode & 128));
-    s -= .5;
-    t -= .5;
+    // Point sampling lands exactly at the chosen texel. The same
+    // independent weighted sum then covers both filters.
+    s = mode & 2 ? s - .5 : floor(s);
+    t = mode & 2 ? t - .5 : floor(t);
     double fs = floor((s - floor(s))*256)/256, ft = floor((t - floor(t))*256)/256;
     double r = 0, g = 0, b = 0;
     for (int j = 0; j < 2; ++j) for (int i = 0; i < 2; ++i) {
@@ -33,6 +33,13 @@ static unsigned tex_reference(unsigned unit, unsigned mode, double x, double y)
         g += area * (green*4 + green/16);
         b += area * (blue*8 + blue/4);
     }
+    if (combine) {
+        double rgb[] = {floor(r), floor(g), floor(b)};
+        double shade[] = {floor(7*x), floor(245-14*y), floor(11+3*x+5*y)};
+        for (unsigned i = 0; i < 3; ++i)
+            rgb[i] = floor((rgb[i]*shade[i] + (combine == 1 ? rgb[i] : shade[i]))/256.);
+        r = rgb[0]; g = rgb[1]; b = rgb[2];
+    }
     return (unsigned)(r/8)*2048 + (unsigned)(g/4)*32 + (unsigned)(b/8);
 }
 
@@ -42,6 +49,8 @@ static void texture_test(void)
     V2Stream *s = calloc(1, sizeof *s);
     REQUIRE(cards && s);
     unsigned tested = 0;
+    const unsigned paths[] = {0x08000001, 0x08002401, 0x08003400};
+    for (unsigned combine = 0; combine < 3; ++combine)
     for (unsigned k = 0; k < 64; ++k) {
         /* WB only, W0 only, both (TMU value takes precedence), or affine.
          * All coefficients are dyadic. No input conversion error is expected. */
@@ -52,12 +61,17 @@ static void texture_test(void)
         configure(cards, 32, 16, true);
         v2_fifo_setup(s, false);
         unsigned p = 0;
-        v2_push(s, V2_CMD + 4*p++, 3 | (6 << 6) | (wb ? 8192 : 0) | (w0 ? 16384 : 0) | 32768);
+        v2_push(s, V2_CMD + 4*p++, 3 | (6 << 6) | (wb ? 8192 : 0) | (w0 ? 16384 : 0) | 32768 |
+                (combine ? (1u << 28) | (1u << 10) : 0));
         static const unsigned xy[][2] = {{0,0},{32,0},{32,16},{0,0},{32,16},{0,16}};
         for (unsigned i = 0; i < 6; ++i) {
             float x = xy[i][0], y = xy[i][1], w = .5f + (x+y)/128;
             v2_push(s, V2_CMD + 4*p++, bits(x));
             v2_push(s, V2_CMD + 4*p++, bits(y));
+            if (combine) {
+                unsigned u = xy[i][0], v = xy[i][1];
+                v2_push(s, V2_CMD + 4*p++, (7*u << 16) | ((245-14*v) << 8) | (11+3*u+5*v));
+            }
             if (wb) v2_push(s, V2_CMD + 4*p++, bits(w0 ? .25f : w));
             if (w0) v2_push(s, V2_CMD + 4*p++, bits(w));
             v2_push(s, V2_CMD + 4*p++, bits(10.75f*x + .25f*y - 4));
@@ -74,7 +88,7 @@ static void texture_test(void)
                 unsigned pair = tex_pattern(unit, x, y) | tex_pattern(unit, x+1, y) << 16;
                 REQUIRE(v2_put(c, V2_TEX + unit*V2_TMU_APERTURE + 512*y + 2*x, pair));
             }
-            REQUIRE(v2_put(c, V2_COLOR_PATH, V2_TEX_COLOR));
+            REQUIRE(v2_put(c, V2_COLOR_PATH, paths[combine]));
             REQUIRE(v2_put(c, V2_FBZ, V2_RGB));
             feed(c, s);
             REQUIRE(c->fragments == 256 && c->fifo.packets[3] == 1 && c->triangles == 2);
@@ -82,7 +96,7 @@ static void texture_test(void)
         uint16_t frame[32*16];
         REQUIRE(v2_scanout(cards, cards+1, frame, 32*16));
         for (unsigned y = 0; y < 16; ++y) for (unsigned x = 0; x < 32; ++x) {
-            REQUIRE(frame[y*32+x] == tex_reference(unit, mode, x+.5, y+.5));
+            REQUIRE(frame[y*32+x] == tex_reference(unit, mode, x+.5, y+.5, combine));
             ++tested;
         }
     }
@@ -99,7 +113,7 @@ static void texture_test(void)
     REQUIRE(v2_put(c, V2_W + 32, 1 << 27) && !v2_put(c, V2_TRI, 0));
     REQUIRE(v2_put(c, V2_W + 32, 0) && v2_put(c, V2_S + 32, INT32_MIN));
     REQUIRE(!v2_put(c, V2_TRI, 0) && c->fragments == 256 && c->triangles == 2);
-    printf("TMU: %u projective/affine samples, both units, clamp, wrap, point and bilinear OK\n", tested);
+    printf("TMU: %u projective/affine samples, both units, filters, replace and both RGB products OK\n", tested);
     free(cards);
     free(s);
 }

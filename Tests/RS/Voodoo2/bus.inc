@@ -277,8 +277,11 @@ V2_API void v2_textured_frames(unsigned n)
     v2_pattern(n, 1);
     rs_v2_retrace();
     unsigned begin = metal_checked, declined = metal_declined;
-    for (unsigned test = 0; test < 32 + (n == 2); ++test) {
+    const unsigned paths[] = {V2_TEX_COLOR, V2_MUL_RGB, V2_MUL_TEX};
+    unsigned fallbacks = n == 2 ? 2 : 0;
+    for (unsigned test = 0; test < 96 + fallbacks; ++test) {
         unsigned unit = (test >> 4) & 1;
+        unsigned combine = test < 96 ? test / 32 : test - 96;
         unsigned mode = V2_565 | V2_REPLACE | ((test & 1) ? V2_LINEAR : 0) |
                         ((test & 2) ? V2_PERSPECTIVE : 0) |
                         ((test & 4) ? V2_CLAMP_S : 0) | ((test & 8) ? V2_CLAMP_T : 0);
@@ -291,20 +294,21 @@ V2_API void v2_textured_frames(unsigned n)
             V2_REQUIRE(v2_put(c, V2_TEX_BASE, start / 4));
             for (unsigned j = 0; j < 65536; ++j)
                 c->texture[unit][(start + j) & (V2_WORDS-1)] = (uint16_t)(j*40503 + (j >> 5) + 3*test);
-            if (test == 32 && i) c->texture[unit][17] ^= 1;
+            if (test == 96 && i) c->texture[unit][17] ^= 1;
         }
         const unsigned regs[][2] = {
-            {V2_CLIP_X,640}, {V2_CLIP_Y,480}, {V2_COLOR_PATH,V2_CLAMP | V2_TEX_COLOR},
+            {V2_CLIP_X,640}, {V2_CLIP_Y,480}, {V2_COLOR_PATH,V2_CLAMP | paths[combine]},
             {V2_FBZ,0x4631}, {V2_ZA,65535}, {V2_CMD_BASE,1023u<<16 | (ring>>12)},
             {V2_CMD_READ,ring}, {V2_CMD_MIN,ring-4}, {V2_CMD_MAX,ring-4}, {V2_CMD_DEPTH,0},
             {V2_CMD_HOLES,0}, {V2_INIT7,V2_EN|V2_OFFSCREEN|V2_MANUAL}
         };
         for (unsigned j = 0; j < sizeof(regs)/sizeof(*regs); ++j)
             rs_v2_write(base+regs[j][0], 4, regs[j][1]);
-        uint32_t batch[2048] = {(1u<<16)|(V2_COLOR1<<1)|1,0x123456,(1u<<16)|(V2_FILL<<1)|1,0};
+        uint32_t batch[96*22+5] = {(1u<<16)|(V2_COLOR1<<1)|1,0x123456,(1u<<16)|(V2_FILL<<1)|1,0};
         unsigned at = 4;
         for (unsigned j = 0; j < 96; ++j) {
-            batch[at++] = V2_P3_Z | V2_P3_W0 | V2_P3_ST | (3<<6) | 3;
+            batch[at++] = V2_P3_Z | V2_P3_W0 | V2_P3_ST | (3<<6) | 3 |
+                          (combine ? V2_P3_PACKED | V2_P3_RGB : 0);
             for (unsigned k = 0; k < 3; ++k) {
                 unsigned corner = (j & 1) ? 3-k : k;
                 float x = (j/2%8 + (corner & 1))*80.f;
@@ -313,6 +317,7 @@ V2_API void v2_textured_frames(unsigned n)
                 float u = (x - 319.5f + 11.75f*k), v = 283 - y*1.25f;
                 batch[at++] = v2_float_bits(x);
                 batch[at++] = v2_float_bits(y);
+                if (combine) batch[at++] = j*1234567u ^ (k*0x6391adu);
                 batch[at++] = v2_float_bits(100*j + k);
                 batch[at++] = v2_float_bits(rw);
                 batch[at++] = v2_float_bits(u);
@@ -321,13 +326,14 @@ V2_API void v2_textured_frames(unsigned n)
         }
         batch[at++] = (ring<<4) | 0x18;
         for (unsigned i = 0; i < at; ++i) rs_v2_write(base+V2_CMD+4*i, 4, batch[i]);
+        if (test == 97) v2_chip[1].frame[ring/2 + 7*2] ^= 0x8000; // only diffuse colour differs
         rs_v2_write(base+V2_CMD_BUMP, 4, at);
-        V2_REQUIRE(!!v2_submitted == (test != 32));
+        V2_REQUIRE(!!v2_submitted == (test < 96));
         (void)rs_v2_read(base+V2_LFB, 4);
         V2_REQUIRE(!v2_submitted && !v2_chip->fifo.stored && v2_chip->fifo.packets[3] == 96);
     }
-    V2_REQUIRE(metal_checked == begin + 32 && metal_declined == declined + (n == 2));
-    printf("Metal: %u board(s), 32 RGB565 texture cases including both TMUs OK\n", n);
+    V2_REQUIRE(metal_checked == begin + 96 && metal_declined == declined + fallbacks);
+    printf("Metal: %u board(s), 96 RGB565 cases with both TMUs, replace and both RGB products OK\n", n);
 }
 
 // Odd height, partially occupied tiles and horizontal stride padding.
