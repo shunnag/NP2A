@@ -14,12 +14,14 @@ static bool v2_complete_frame(const V2Card *c, unsigned cards, unsigned words)
     V2Surface s;
     const uint32_t mode = 1 | V2_RGB | V2_BACK | V2_TEST_Z | V2_LT | V2_WRITE_Z;
     const uint32_t fifo = V2_EN | V2_OFFSCREEN | V2_MANUAL;
+    uint32_t path = c->reg[V2_COLOR_PATH/4];
+    if (path != V2_CLAMP && path != (V2_CLAMP | V2_TEX_COLOR)) return false;
     return (c->reg[V2_INIT7/4] & fifo) == fifo && c->fifo.stored == words &&
            !c->pending && !c->reg[V2_CMD_DEPTH/4] && v2_surface(c, &s) &&
            s.step == cards && s.height <= 768 && s.width * s.height >= 640*480 &&
            s.words <= V2_WORDS / 3 && c->fifo.base >= 6 * s.words && c->reg[V2_FBZ/4] == mode &&
            c->reg[V2_CLIP_X/4] == s.width && c->reg[V2_CLIP_Y/4] == s.height &&
-           c->reg[V2_COLOR_PATH/4] == V2_CLAMP && !c->reg[V2_ALPHA/4] && !c->reg[V2_FOG/4];
+           !c->reg[V2_ALPHA/4] && !c->reg[V2_FOG/4];
 }
 
 static bool v2_batch(unsigned hit, unsigned words)
@@ -55,7 +57,7 @@ static bool v2_batch(unsigned hit, unsigned words)
         w->expected = w->count;
     }
     v2_collect = NULL;
-    if (!rs_v2_metal_submit(&w->surface, w->tris, w->count)) goto retry;
+    if (!rs_v2_metal_submit(&w->surface, w->tris, w->count, w->texels)) goto retry;
     v2_submitted = words;
     return true;
 retry:

@@ -6,13 +6,13 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-enum { RS_V2_TRIANGLES = 2048 };
+enum { RS_V2_TRIANGLES = 2048, RS_V2_TEXELS = 256 * 256 };
 typedef struct {
     int32_t x0, y0, x1, y1, x2, y2; // 12.4; positive edge orientation
-    int32_t start[4], dx[4], dy[4]; // R, G, B and Z, 12 fractional bits
+    int32_t start[4], dx[4], dy[4]; // RGB or S,T,1/W and Z in native fixed-point units
 } RSv2Triangle;
 typedef struct {
-    uint32_t width, height, stride, step, rgb, z;
+    uint32_t width, height, stride, step, rgb, z, texture_mode; // zero selects RGB
 } RSv2Surface;
 typedef struct {
     const uint16_t *color, *depth;
@@ -20,7 +20,7 @@ typedef struct {
 } RSv2Result;
 
 bool rs_v2_metal_available(void);
-bool rs_v2_metal_submit(const RSv2Surface *, const RSv2Triangle *, unsigned count);
+bool rs_v2_metal_submit(const RSv2Surface *, const RSv2Triangle *, unsigned count, const uint16_t *texels);
 bool rs_v2_metal_finish(unsigned cards, unsigned count, RSv2Result *);
 void rs_v2_metal_close(void);
 #endif

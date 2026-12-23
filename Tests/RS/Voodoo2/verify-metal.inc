@@ -96,12 +96,12 @@ static void v2_median(const char *name, unsigned first, unsigned n)
     printf("%s: median core time for %u publications, Metal %.1f us, CPU %.1f us, %.2fx\n", name,n,m,c,c/m);
 }
 
-V2_API void v2_verify_batches(unsigned expected)
+V2_API void v2_verify_batches(unsigned expected, unsigned retries)
 {
     if (!getenv("NP2A_RS_VERIFY_V2_METAL")) return;
     printf("Metal: %u batches matched all RGB, Z, padding, texture and device state (%u retries)\n",
            metal_checked, metal_declined);
-    V2_REQUIRE(!reference && metal_checked == expected && replays == (expected == 6 ? 2 : 0));
+    V2_REQUIRE(!reference && metal_checked == expected && replays == retries);
     if (expected == 660) {
         v2_median("RSDEMO", 0, 420);
         v2_median("RSDX7", 420, 240);

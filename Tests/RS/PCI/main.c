@@ -191,7 +191,7 @@ static void probe_windows(const char *fd, unsigned count)
         CHECK(done == 1 && demo_done == 2 && !demo_running);
         CHECK(!api->get_rgb565(&planes));
         CHECK(api->get_framebuffer(&f) == NP2A_OK && f.width == 800 && f.height == 600);
-        v2_verify_batches(420 + 240);
+        v2_verify_batches(420 + 240, 0);
         puts("RS3D: Xe10 restored, depth and both row parities verified");
     }
     if (matching) CHECK(matched == slots && count);

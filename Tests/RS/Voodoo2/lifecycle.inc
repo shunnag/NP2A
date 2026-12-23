@@ -1,9 +1,10 @@
 /* Full emulator lifecycle, separate from the standalone raster tests.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 extern void v2_pattern(unsigned count, unsigned action);
+extern void v2_textured_frames(unsigned);
 extern void v2_publish(unsigned, int);
 extern void v2_check_queued(int);
-extern void v2_verify_batches(unsigned);
+extern void v2_verify_batches(unsigned, unsigned);
 
 static void v2_check_image(unsigned cards, int after)
 {
@@ -50,6 +51,8 @@ static void v2_lifecycle(const char *base)
             api->reset();
             v2_publish(n, 1);
             api->reset();  // destruction also waits for work in flight
+            v2_textured_frames(n);
+            api->reset();
             v2_publish(n, 0);
             api->reset();
         }
@@ -93,6 +96,6 @@ static void v2_lifecycle(const char *base)
     v2_pattern(0, 0);
     CHECK(api->setting_set("rs_v2", "2") == NP2A_OK);
     api->reset();
-    v2_verify_batches(6);
+    v2_verify_batches(6 + 2*32, 2);
     puts("Voodoo2: PCI off, 0/1/2, byte lanes, queued swap, planes, state, CRC and rebind OK");
 }

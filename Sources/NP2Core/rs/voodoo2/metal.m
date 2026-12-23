@@ -11,7 +11,8 @@
 #define MSL(...) @#__VA_ARGS__
 static NSString *const program = @"#include <metal_stdlib>\n" MSL(
     using namespace metal;
-    struct Surface { uint width, height, stride, step, rgb, z; };
+    constant bool textured [[function_constant(0)]];
+    struct Surface { uint width, height, stride, step, rgb, z, mode; };
     struct Triangle { int2 a,b,c; int start[4], dx[4], dy[4]; };
 
     inline bool covers(int2 a, int2 b, int2 p) {
@@ -24,6 +25,47 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
         return clamp(as_type<int>(v) >> 16, 0, 255);
     }
 
+    inline long numerator(device const Triangle& t, int2 d, int k) {
+        return long(t.start[k])*16 + long(t.dx[k])*d.x + long(t.dy[k])*d.y;
+    }
+
+    inline long project(long s, long w) {
+        long n = s * 1048576L;
+        return n >= 0 ? n / w : -1L - ((-1L - n) / w);
+    }
+
+    inline uint axis(long p, uint edge) {
+        return edge ? uint(clamp(p, 0L, 255L)) : uint(p) & 255u;
+    }
+
+    inline uint3 expand565(uint p) {
+        uint3 c = uint3(p >> 11, (p >> 5) & 63u, p & 31u);
+        return (c << uint3(3,2,3)) | (c >> uint3(2,4,2));
+    }
+
+    inline ushort texel(device const Triangle& t, int2 d, uint mode, device const ushort* pixels) {
+        long u = numerator(t,d,0), v = numerator(t,d,1);
+        if (mode & 1u) {
+            long w = numerator(t,d,2);
+            u = project(u,w);
+            v = project(v,w);
+        } else {
+            u >>= 14;
+            v >>= 14;
+        }
+        uint cx = mode & 64u, cy = mode & 128u;
+        if (!(mode & 6u)) return pixels[axis(v >> 8,cy)*256 + axis(u >> 8,cx)];
+        u -= 128;
+        v -= 128;
+        uint l = axis(u >> 8,cx), r = axis((u >> 8)+1,cx);
+        uint a = axis(v >> 8,cy)*256, b = axis((v >> 8)+1,cy)*256;
+        uint x = uint(u)&255u, y = uint(v)&255u;
+        uint3 upper = expand565(pixels[a+l])*(256-x) + expand565(pixels[a+r])*x;
+        uint3 lower = expand565(pixels[b+l])*(256-x) + expand565(pixels[b+r])*x;
+        uint3 c = upper*(256-y) + lower*y;
+        return ushort(((c.r >> 19) << 11) | ((c.g >> 18) << 5) | (c.b >> 19));
+    }
+
     kernel void raster(device const Triangle* triangles [[buffer(0)]],
                        device const uint* bins [[buffer(1)]],
                        device const ushort* indices [[buffer(2)]],
@@ -31,19 +73,20 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
                        device ushort* depth [[buffer(4)]],
                        device atomic_uint* counters [[buffer(5)]],
                        constant Surface& s [[buffer(6)]],
+                       device const ushort* pixels [[buffer(7)]],
                        uint2 xy [[thread_position_in_grid]]) {
         if (xy.x >= s.width || xy.y >= s.height) return;
         uint tile = (xy.y >> 4)*((s.width + 15) >> 4) + (xy.x >> 4);
         uint first = bins[tile], end = bins[tile+1], parity = xy.y & (s.step-1);
         int2 p = int2(xy)*16+8;
         ushort rgb = ushort(s.rgb);
-        uint z = s.z, drawn = 0, rejected = 0;
+        uint z = s.z, drawn = 0, rejected = 0, visible = ~0u;
         for (uint j = first; j < end; ++j) {
             uint i = indices[j];
             device const Triangle& t = triangles[i];
             if (!(covers(t.a,t.b,p) && covers(t.b,t.c,p) && covers(t.c,t.a,p))) continue;
             int2 d = p-t.a;
-            long plane = long(t.start[3])*16 + long(t.dx[3])*d.x + long(t.dy[3])*d.y;
+            long plane = numerator(t,d,3);
             uint sample = uint(clamp(plane >> 16, 0L, 65535L));
             if (sample >= z) {
                 ++rejected;
@@ -51,10 +94,15 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
             }
             ++drawn;
             z = sample;
-            rgb = ushort(((channel(t,d,0) >> 3) << 11) | ((channel(t,d,1) >> 2) << 5) |
-                         (channel(t,d,2) >> 3));
+            if (textured) visible = i;
+            else rgb = ushort(((channel(t,d,0) >> 3) << 11) | ((channel(t,d,1) >> 2) << 5) |
+                              (channel(t,d,2) >> 3));
             uint hit = simd_or(1u << parity);
             if (simd_is_first()) atomic_fetch_or_explicit(counters+4+i, hit, memory_order_relaxed);
+        }
+        if (textured && visible != ~0u) {
+            device const Triangle& t = triangles[visible];
+            rgb = texel(t,p-t.a,s.mode,pixels);
         }
         uint row = s.step == 2 ? (xy.y >> 1) + parity*((s.height+1) >> 1) : xy.y;
         uint offset = row*s.stride + xy.x;
@@ -71,12 +119,15 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
     }
 );
 #undef MSL
-_Static_assert(sizeof(RSv2Surface) == 24 && sizeof(RSv2Triangle) == 72, "Metal layout");
+_Static_assert(sizeof(RSv2Surface) == 28 && sizeof(RSv2Triangle) == 72, "Metal layout");
 
 enum { Tiles = 64 * 48, MaxRefs = 256 * 1024, Pixels = 1024 * 768, Buffers = 6 };
 static id<MTLCommandQueue> queue;
 static id<MTLCommandBuffer> pending;
-static id<MTLComputePipelineState> pipeline;
+static id<MTLLibrary> library;
+static id<MTLComputePipelineState> pipeline, texturedPipeline;
+static id<MTLBuffer> texels;
+static bool triedTexture;
 static id<MTLBuffer> buffers[Buffers];
 static bool attempted;
 
@@ -91,8 +142,30 @@ void rs_v2_metal_close(void)
     DROP(pending);
     DROP(queue);
     DROP(pipeline);
+    DROP(texturedPipeline);
+    DROP(library);
+    DROP(texels);
+    triedTexture = false;
     for (int i = 0; i < Buffers; ++i) DROP(buffers[i]);
     attempted = false;
+}
+
+// Specialize RGB and texture paths separately. The draw is opaque, so
+// an occluded texel never needs a divide or a bilinear fetch. We still
+// process every depth test and retain the chip's fragment statistics.
+static id<MTLComputePipelineState> newPipeline(id<MTLDevice> device, bool textured)
+    __attribute__((ns_returns_retained));
+static id<MTLComputePipelineState> newPipeline(id<MTLDevice> device, bool textured)
+{
+    MTLFunctionConstantValues *values = [[MTLFunctionConstantValues alloc] init];
+    [values setConstantValue:&textured type:MTLDataTypeBool atIndex:0];
+    id<MTLFunction> fn = [library newFunctionWithName:@"raster" constantValues:values error:NULL];
+    DROP(values);
+    id<MTLComputePipelineState> result = nil;
+    if (fn) result = [device newComputePipelineStateWithFunction:fn error:NULL];
+    DROP(fn);
+    if (result.maxTotalThreadsPerThreadgroup < 256) DROP(result);
+    return result;
 }
 
 static bool prepare(void)
@@ -104,12 +177,9 @@ static bool prepare(void)
         DROP(device);
         return false;
     }
-    id<MTLLibrary> lib = [device newLibraryWithSource:program options:nil error:NULL];
-    id<MTLFunction> fn = [lib newFunctionWithName:@"raster"];
-    if (fn) pipeline = [device newComputePipelineStateWithFunction:fn error:NULL];
-    DROP(fn);
-    DROP(lib);
-    if (pipeline && pipeline.maxTotalThreadsPerThreadgroup >= 256) {
+    library = [device newLibraryWithSource:program options:nil error:NULL];
+    pipeline = newPipeline(device, false);
+    if (pipeline) {
         const unsigned sizes[Buffers] = {
             sizeof(RSv2Triangle)*RS_V2_TRIANGLES, (Tiles+1)*4, MaxRefs*2,
             Pixels*2, Pixels*2, (4+RS_V2_TRIANGLES)*4
@@ -175,19 +245,31 @@ static bool bin(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n)
     return true;
 }
 
-bool rs_v2_metal_submit(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n)
+bool rs_v2_metal_submit(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n, const uint16_t *image)
 {
     @autoreleasepool {
         if (pending || !n || n > RS_V2_TRIANGLES || s->width > s->stride || s->stride > 1024 ||
             s->height > 768 || !s->width || !s->height || (s->step != 1 && s->step != 2) ||
             !prepare() || !bin(s, tris, n)) return false;
+        if (s->texture_mode) {
+            if (!triedTexture) {
+                triedTexture = true;
+                texturedPipeline = newPipeline(queue.device, true);
+                if (texturedPipeline)
+                    texels = [queue.device newBufferWithLength:RS_V2_TEXELS * sizeof(*image)
+                                                       options:MTLResourceStorageModeShared];
+            }
+            if (!image || !texels) return false;
+            memcpy(texels.contents, image, RS_V2_TEXELS * sizeof(*image));
+        }
         memcpy(buffers[0].contents, tris, n * sizeof *tris);
         uint32_t *counters = buffers[5].contents;
         memset(counters, 0, (n+4)*sizeof *counters);
         id<MTLCommandBuffer> command = [queue commandBuffer];
         id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
         if (!encoder) return false;
-        [encoder setComputePipelineState:pipeline];
+        [encoder setComputePipelineState:s->texture_mode ? texturedPipeline : pipeline];
+        if (s->texture_mode) [encoder setBuffer:texels offset:0 atIndex:7];
         for (unsigned i = 0; i < Buffers; ++i) [encoder setBuffer:buffers[i] offset:0 atIndex:i];
         [encoder setBytes:s length:sizeof *s atIndex:Buffers];
         [encoder dispatchThreads:MTLSizeMake(s->width, s->height, 1)
@@ -228,9 +310,9 @@ bool rs_v2_metal_finish(unsigned cards, unsigned n, RSv2Result *out)
 #else
 bool rs_v2_metal_available(void) { return false; }
 void rs_v2_metal_close(void) {}
-bool rs_v2_metal_submit(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n)
+bool rs_v2_metal_submit(const RSv2Surface *s, const RSv2Triangle *tris, unsigned n, const uint16_t *image)
 {
-    (void)s; (void)tris; (void)n;
+    (void)s; (void)tris; (void)n; (void)image;
     return false;
 }
 bool rs_v2_metal_finish(unsigned cards, unsigned n, RSv2Result *out)
