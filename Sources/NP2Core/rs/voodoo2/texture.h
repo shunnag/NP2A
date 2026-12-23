@@ -22,7 +22,6 @@ static bool v2_tex_setup(const V2Card *c, unsigned unit, const V2Point *v)
 {
     unsigned mode = c->mode[unit];
     // ZERO_OTHER + ADD_LOCAL is independent of the multiplier polarity.
-    // The positive W check below makes CLAMP_W a no-op in this subset.
     unsigned ncc = v2_byte_format(mode) ? V2_NCC_SELECT : 0;
     if ((!v2_texture16(mode) && !v2_byte_format(mode)) ||
         (mode & ~(V2_PERSPECTIVE | V2_CLAMP_W | V2_REVERSE | V2_LINEAR |
@@ -37,7 +36,8 @@ static bool v2_tex_setup(const V2Card *c, unsigned unit, const V2Point *v)
         int dx = v[i].x - v[0].x, dy = v[i].y - v[0].y;
         for (unsigned off = V2_S; off <= V2_W; off += 4) {
             int64_t p = v2_raw_plane(c, off, dx, dy);
-            if (p < (off == V2_W ? 1 : (int64_t)INT32_MIN * 16) ||
+            bool positive = off == V2_W && !(mode & V2_CLAMP_W);
+            if (p < (positive ? 1 : (int64_t)INT32_MIN * 16) ||
                 p > (int64_t)INT32_MAX * 16) return false;
         }
     }
@@ -108,8 +108,13 @@ static inline uint32_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy,
     int64_t s = v2_raw_plane(c, V2_S, dx, dy), t = v2_raw_plane(c, V2_T, dx, dy);
     if (mode & V2_PERSPECTIVE) {
         int64_t w = v2_raw_plane(c, V2_W, dx, dy);
-        s = v2_project(s, w);
-        t = v2_project(t, w);
+        // textureMode.tclampw. Only clamped triangles may cross W = 0.
+        // Choose the same origin at the singularity on CPU and Metal.
+        if (w <= 0) s = t = 0;
+        else {
+            s = v2_project(s, w);
+            t = v2_project(t, w);
+        }
     } else {
         s >>= 14; /* S/T have 18 fractional bits plus the four subpixel bits. */
         t >>= 14;

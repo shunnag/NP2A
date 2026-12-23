@@ -59,9 +59,12 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
         long u = numerator(t,d,0), v = numerator(t,d,1);
         if (mode & 1u) {
             long w = numerator(t,d,2);
-            float scale = 1048576.0f / float(w);
-            u = project(u,w,scale);
-            v = project(v,w,scale);
+            if (w <= 0) u = v = 0;
+            else {
+                float scale = 1048576.0f / float(w);
+                u = project(u,w,scale);
+                v = project(v,w,scale);
+            }
         } else {
             u >>= 14;
             v >>= 14;

@@ -177,6 +177,18 @@ static void texture_test(void)
     REQUIRE(v2_put(c, V2_W + 32, 1 << 27) && !v2_put(c, V2_TRI, 0));
     REQUIRE(v2_put(c, V2_W + 32, 0) && v2_put(c, V2_S + 32, INT32_MIN));
     REQUIRE(!v2_put(c, V2_TRI, 0) && c->fragments == 256 && c->triangles == 2);
+    // A negative or exactly zero 1/W may only occur in a submitted
+    // triangle when tclampw is set. Project positive samples normally.
+    configure(cards, 32, 16, false);
+    REQUIRE(v2_put(c, V2_AX + 8, 4*16) && v2_put(c, V2_AX + 20, 4*16));
+    REQUIRE(v2_put(c, V2_FBZ, V2_RGB) && v2_put(c, V2_COLOR_PATH, V2_TEX_COLOR));
+    REQUIRE(v2_put(c, V2_TEX_MODE, V2_565 | V2_REPLACE | V2_PERSPECTIVE));
+    REQUIRE(v2_put(c, V2_TEX, 0x07e0f800) && v2_put(c, V2_S, 1 << 17));
+    REQUIRE(v2_put(c, V2_W, 3 << 28) && v2_put(c, V2_W + 32, 0xe0000000u));
+    REQUIRE(!v2_put(c, V2_TRI, 0) && !c->fragments);
+    REQUIRE(v2_put(c, V2_TEX_MODE, V2_565 | V2_REPLACE | V2_PERSPECTIVE | V2_CLAMP_W));
+    REQUIRE(v2_put(c, V2_TRI, 0));
+    REQUIRE(c->frame[0] == 0x07e0 && c->frame[1] == 0xf800 && c->frame[2] == 0xf800);
     printf("TMU: %u projective/affine samples, both units, filters, replace and both RGB products OK\n", tested);
     free(cards);
     free(s);

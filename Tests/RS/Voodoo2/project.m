@@ -70,6 +70,26 @@ int main(void)
                 return 1;
             }
         }
+        // Also exercise the complete texture sampler at W > 0, W == 0,
+        // W < 0 on adjacent pixels. Same projection as texture-test.inc.
+        static const uint16_t pixels[RS_V2_TEXELS] = {0xf800, 0x07e0};
+        RSv2Triangle tri = {.x1 = 4*16, .y2 = 4*16,
+                            .start = {1 << 17, 0, 3 << 28, 5 << 12},
+                            .dx = {0, 0, -(1 << 29), 0}};
+        for (unsigned cards = 1; cards <= 2; ++cards) {
+            RSv2Surface surface = {.width = 32, .height = 16, .stride = 32, .step = cards,
+                                   .z = 65535, .z_mask = 1, .texture_mode = 0x41a09};
+            RSv2Result r;
+            if (!rs_v2_metal_submit(&surface, &tri, 1, pixels, NULL) ||
+                !rs_v2_metal_finish(cards, 1, &r)) return 1;
+            for (unsigned y = 0; y < 3; ++y) for (unsigned x = 0; x + y < 3; ++x) {
+                unsigned pos = (y / cards + (y % cards) * (16 / cards)) * 32 + x;
+                if (r.color[pos] != (x ? 0xf800 : 0x07e0) || r.depth[pos] != 5) {
+                    fprintf(stderr, "Metal tclampw mismatch at %u,%u on %u card(s)\n", x, y, cards);
+                    return 1;
+                }
+            }
+        }
         rs_v2_metal_close();
         printf("Metal: %d signed projections including quotient boundaries match CPU floor\n",Count);
     }
