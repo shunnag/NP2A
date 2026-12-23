@@ -43,6 +43,38 @@ public struct RSWindows2000Launch: Sendable {
         }
     }
 
+    /// Apply the same explicit overrides to command-line machines and
+    /// self-test copies. A request must match what the core can use.
+    public struct Resources: Sendable {
+        private var multiplier: UInt32?
+        private var memoryMB: Int?
+
+        public init() {}
+        public var isEmpty: Bool { multiplier == nil && memoryMB == nil }
+
+        public mutating func set(_ option: String, to value: String) throws {
+            guard let n = UInt32(value), n > 0, String(n) == value else { throw Failure.syntax(option) }
+            switch option {
+            case "--cpu-multiplier" where multiplier == nil: multiplier = n
+            case "--memory-mb" where memoryMB == nil: memoryMB = Int(n)
+            default: throw Failure.syntax(option)
+            }
+        }
+
+        public func applying(to machine: MachineSettings) throws -> MachineSettings {
+            var settings = machine
+            if let multiplier {
+                settings.multiplier = multiplier
+                guard settings.effectiveMultiplier == multiplier else { throw Failure.syntax("--cpu-multiplier") }
+            }
+            if let memoryMB {
+                settings.memoryMB = memoryMB
+                guard CoreCatalog(.pc9821).extendedMemoryMB(settings) == memoryMB else { throw Failure.syntax("--memory-mb") }
+            }
+            return settings
+        }
+    }
+
     public enum Display: String, Sendable {
         case xe10, npdisp, off
         var accelerator: RSWindowAccelerator {
@@ -146,8 +178,7 @@ public struct RSWindows2000Launch: Sendable {
         var display = Display.xe10
         var audio = Audio.board86
         var audioBuffer = AudioBuffer.standard
-        var multiplier: UInt32?
-        var memoryMB: Int?
+        var resources = Resources()
         var cards = 0
         while let key = args.next() {
             if key.hasPrefix("-psn_") { continue }
@@ -165,9 +196,7 @@ public struct RSWindows2000Launch: Sendable {
                 switch key {
                 case "--windows-2000": file = value
                 case "--cpu-multiplier", "--memory-mb":
-                    guard let n = UInt32(value), n > 0, String(n) == value else { throw Failure.syntax(key) }
-                    if key == "--cpu-multiplier" { multiplier = n }
-                    else { memoryMB = Int(n) }
+                    try resources.set(key, to: value)
                 case "--voodoo2":
                     guard let count = Int(value), (0...2).contains(count), String(count) == value else {
                         throw Failure.syntax(key)
@@ -206,17 +235,8 @@ public struct RSWindows2000Launch: Sendable {
         var selection = RSWindows2000.Selection(restoreDefaults: true)
         selection.display = display.accelerator
         selection.audio = audio.board
-        guard var settings = RSWindows2000.freshSettings(pci: pci, selection: selection) else { throw Failure.unsupported }
-        // A command-line request must match the machine after reset.
-        // Reject values that would silently wrap or be clamped by the core.
-        if let multiplier {
-            settings.multiplier = multiplier
-            guard settings.effectiveMultiplier == multiplier else { throw Failure.syntax("--cpu-multiplier") }
-        }
-        if let memoryMB {
-            settings.memoryMB = memoryMB
-            guard CoreCatalog(.pc9821).extendedMemoryMB(settings) == memoryMB else { throw Failure.syntax("--memory-mb") }
-        }
+        guard let preset = RSWindows2000.freshSettings(pci: pci, selection: selection) else { throw Failure.unsupported }
+        var settings = try resources.applying(to: preset)
         if cards > 0 {
             guard CoreCatalog(.pc9821).has("rs_v2") else { throw Failure.unsupported }
             settings[number: "rs_v2"] = cards

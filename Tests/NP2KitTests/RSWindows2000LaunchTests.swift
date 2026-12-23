@@ -97,6 +97,24 @@ extension BootTests {
             }
         }
 
+        @Test func playbackResourcesMatchOneShotLaunch() throws {
+            guard CoreCatalog(.pc9821).hasFeature(.rs) else { return }
+            let args = ["--windows-2000", "/Local Test.hdi", "--display", "npdisp", "--pci", "--voodoo2", "2"]
+            let preset = try launch(args).settings
+            var sizes = Launch.Resources()
+            #expect(sizes.isEmpty)
+            #expect(try sizes.applying(to: preset) == preset)
+            try sizes.set("--memory-mb", to: "256")
+            try sizes.set("--cpu-multiplier", to: "768")
+            #expect(!sizes.isEmpty)
+            let viaCLI = try launch(args + ["--cpu-multiplier", "768", "--memory-mb", "256"])
+            #expect(try sizes.applying(to: preset) == viaCLI.settings)
+            #expect(throws: Launch.Failure.syntax("--memory-mb")) { try sizes.set("--memory-mb", to: "64") }
+            #expect(throws: Launch.Failure.syntax("--cpu-multiplier")) { try sizes.set("--cpu-multiplier", to: "32") }
+            #expect(try sizes.applying(to: preset) == viaCLI.settings)
+            #expect(preset.multiplier == 32 && preset.memoryMB == 64)
+        }
+
         @Test func plannedHardwareAndIsolation() throws {
             let args = ["--windows-2000", "/日本語 のテスト.HDI"]
             guard CoreCatalog(.pc9821).hasFeature(.rs) else {

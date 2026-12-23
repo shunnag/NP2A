@@ -315,6 +315,10 @@ def playback(args, binary, path):
         cmd += ["--rs-cpus", "2"] if legacy else ["--rs-windows2000"]
     if args.audio_buffer_ms is not None:
         cmd += ["--audio-buffer-ms", str(args.audio_buffer_ms)]
+    if args.cpu_multiplier is not None:
+        cmd += ["--cpu-multiplier", str(args.cpu_multiplier)]
+    if args.memory_mb is not None:
+        cmd += ["--memory-mb", str(args.memory_mb)]
     period = 1000 if args.rshal_flip else 3000 if args.compare_app else args.frames
     if args.compare_app or args.expect_size:
         cmd += ["--shot-every", str(period)]
@@ -398,11 +402,14 @@ def playback(args, binary, path):
     elif not legacy:
         hw = r.get("rsWindows2000")
         require(hw, "This app does not support the requested Windows 2000 preset")
-        require(hw["multiplier"] == 32 and hw["ioMask"] == 0xff00 and hw["memoryMB"] == 64 and hw["ide"]
+        require(hw["multiplier"] == (args.cpu_multiplier or 32) and hw["memoryMB"] == (args.memory_mb or 64)
+                and hw["ioMask"] == 0xff00 and hw["ide"]
                 and hw["pci"] == args.pci and hw.get("voodoo2", 0) == args.voodoo2
                 and hw["cirrus"] == (args.display == "xe10")
                 and hw["npdisp"] == (args.display == "npdisp") and hw["soundBoard"] == AUDIO[args.audio],
                 "Unexpected Windows 2000 preset")
+        if args.cpu_multiplier is not None or args.memory_mb is not None:
+            print(f"Windows 2000 RAM={hw['memoryMB']}MB multiplier={hw['multiplier']}")
     require(r["audio"]["muted"] and r["renderer"]["uploads"] and r["intervals"], "No playback measurements")
     rate = r["audio"]["sampleRate"]
     target = int(rate * ((args.audio_buffer_ms or 50) / 1000))
@@ -497,6 +504,8 @@ def main():
     p.add_argument("--fast-until", type=int, default=0, metavar="FRAME",
                    help="end silent fast forward at this frame, then measure normal playback separately")
     p.add_argument("--timeout", type=int, default=720)
+    p.add_argument("--cpu-multiplier", type=int, help="match a Windows 2000 launch (1..1747, default 32)")
+    p.add_argument("--memory-mb", type=int, help="match a Windows 2000 launch (1..4000, default 64)")
     p.add_argument("--defaults", action="store_true",
                    help="start with the app's first-run settings, without an INI or preset (Xe10, 86, no PCI)")
     p.add_argument("--display", choices=("native", "xe10", "npdisp"),
@@ -530,6 +539,13 @@ def main():
     p.add_argument("--rshal-png", type=Path, help="optional private 1024x768 screenshot, including the desktop")
     p.add_argument("--llvm-mingw", type=Path, help="cross compiler for the Direct3D demonstration")
     args = p.parse_args()
+    if args.cpu_multiplier is not None or args.memory_mb is not None:
+        if args.defaults or args.compare_app:
+            p.error("custom clock and memory require the Windows 2000 preset on a single build")
+        if args.cpu_multiplier is not None and not 1 <= args.cpu_multiplier <= 1747:
+            p.error("--cpu-multiplier must be 1..1747")
+        if args.memory_mb is not None and not 1 <= args.memory_mb <= 4000:
+            p.error("--memory-mb must be 1..4000")
     if args.rsdx8_wide:
         if args.rsdx8_triple or args.rsdx8_bump or args.rsdx8_dual or args.rsdx8_dxt:
             p.error("select --rsdx8-wide separately from the other texture tests")

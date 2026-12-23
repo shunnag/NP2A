@@ -192,6 +192,18 @@ Scripts/benchmark-rs-win32 --desktop --kit --output out/Win2000-local \
 
 この処理は各HDMのSHA-256（NT版クリップボード、SB16、MPUは元のZIP）を照合し、未確認の版を受け付けません。1枚にまとめた後も、各ファイルの内容が説明書やライセンスを含めて元のディスクと一致することを確認します。SB16の長いファイル名は作業フォルダで復元します。Windowsのドライバ本体は含みません。生成した導入用ディスクは自分のMacで使い、リポジトリや配布物には含めません。
 
+### 起動時と同じメモリと倍率で確認する
+
+Windowsを終了してから、`--disk` にHDDのパスを指定します。[署名済みアプリの試験](../../Scripts/test-rs-app-win2000)は一時コピーを使います。次はNPDISP、Voodoo2のSLI、86音源を導入済みのPCI環境で、256 MB、32倍の起動を調べる例です。
+
+```sh
+Scripts/test-rs-app-win2000 --app out/NP2A-RS.app --disk "$disk" \
+    --pci --display npdisp --voodoo2 2 --audio 86 --memory-mb 256 --cpu-multiplier 32 \
+    --frames 22000 --fast-until 18000 --expect-size 1024x768
+```
+
+`--expect-size` は最後の画面と照合します。デスクトップの解像度に合わせてください。倍率とメモリを省くと32倍、64 MBです。`--defaults` と `--compare-app` ではこの2項目を上書きできません。倍率を上げるとWindowsの起動に必要なフレーム数や、Mac側で待つ時間も変わります。
+
 ### Windowsで確認する
 
 - `RSWIN32.HDM` をFDD1に入れ、`A:\CHECK.BAT` を実行します。音が2回鳴ります。CPU数とマスク（2、3）、画面モード、PCMとMIDI出力を表示し、256回の描画とピクセル検査を行います。続いて一時フォルダで2 MiBを書き込み、読み戻して照合します。16 MiB以上の空きが必要です。検査中は描画ウインドウを隠さないでください。

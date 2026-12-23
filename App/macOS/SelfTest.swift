@@ -83,6 +83,8 @@ enum SelfTest {
           --rs-cpus N       start the RS (IA-32) guest profile with 1, 2, 4 or 8 CPUs
           --rs-apic         keep the APIC board with --rs-cpus 1
           --rs-windows2000  apply the two-CPU setup from Machine settings with primary IDE
+          --cpu-multiplier N, --memory-mb N
+                            use the same clock and RAM as a --windows-2000 launch
           --audio-buffer-ms 50|80|100  set the Mac audio target with --rs-windows2000
           --switch          after the run, the app's machine type switch: start
                             the PC-9821 machine, switch to the PC-9801 one through
@@ -120,6 +122,7 @@ enum SelfTest {
         var rsProcessors: Int?
         var rsAPIC = false
         var rsWindows2000 = false
+        var resources = RSWindows2000Launch.Resources()
         var audioBuffer: RSWindows2000Launch.AudioBuffer?
         var machineTypeSwitch = false
     }
@@ -207,6 +210,10 @@ enum SelfTest {
                 options.rsAPIC = true
             case "--rs-windows2000":
                 options.rsWindows2000 = true
+            case "--cpu-multiplier", "--memory-mb":
+                let argument = try value(arg)
+                do { try options.resources.set(arg, to: argument) }
+                catch { throw ParseError.message("invalid or repeated \(arg)") }
             case "--audio-buffer-ms":
                 guard options.audioBuffer == nil,
                       let buffer = RSWindows2000Launch.AudioBuffer(argument: try value(arg)) else {
@@ -231,6 +238,9 @@ enum SelfTest {
                 // Ignore what the system adds (for example -NSDocumentRevisionsDebugMode).
                 if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
             }
+        }
+        if !options.resources.isEmpty && !options.rsWindows2000 {
+            throw ParseError.message("--cpu-multiplier and --memory-mb require --rs-windows2000")
         }
         if options.audioBuffer != nil && !options.rsWindows2000 {
             throw ParseError.message("--audio-buffer-ms requires --rs-windows2000")
@@ -528,7 +538,7 @@ enum SelfTest {
                 guard editor.isLoaded else { throw EmulatorError.invalidState }
                 if options.rsWindows2000 {
                     guard let plan = RSWindows2000(editor.settings) else { throw EmulatorError.invalidState }
-                    editor.settings = plan.configuration(prepareIDE: true)
+                    editor.settings = try options.resources.applying(to: plan.configuration(prepareIDE: true))
                     report["rsWindows2000"] = [
                         "multiplier": Int(editor.settings.multiplier), "memoryMB": Int(editor.settings.memoryMB),
                         "pci": editor.settings[bool: "USE98PCI"], "ide": editor.settings.ideEnabled,
