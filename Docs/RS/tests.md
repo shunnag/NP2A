@@ -50,7 +50,7 @@ Scripts/test-rs-voodoo2 --software-only --asan
 | 文字・線・半透明・画像の拡大縮小 | [GDIの比較](windows2000-nd2.md#比較する)でWindowsのメモリ上の画像と画面を照合します。 |
 | 左右のボタン、ホイール、キャプチャ、復元 | [RSMOUSEの試験](windows2000-wheel.md#作り方と試験)にはNPMOUSE 1.1のW2K版を入れた複製を使います。 |
 | 日本語のスクロール | [入力到着、描画の完了、画素の一致](windows2000-wheel.md#日本語のスクロールを測る)にはRSMOUSEを導入済みの複製を使います。 |
-| PCIバスと増設カード | [PCIの準備](windows2000-pci.md)と[Voodoo2の試験](voodoo2.md#再現する)を参照してください。仮想カードは専用の一時ビルドにだけ接続されます。 |
+| PCIバスと増設カード | [PCIの準備](windows2000-pci.md)・[Voodoo2の試験](voodoo2.md#テストを自分で実行する)。`Scripts/test-rs-voodoo2 --verify-metal` はWindowsなしでも実行できます。 |
 
 ### リセット直後の時刻カウンター
 

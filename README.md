@@ -14,7 +14,7 @@ PC-9821の初期設定は **2 CPU・64 MB・Xe10・86音源** です。以前の
 
 **[Windows 2000を2 CPUで使う](Docs/RS/windows2000-desktop.md)**　NP21/Wのドライバでシームレスマウスや86音源を使えます。普段の設定と接続ディスクを変えずに[コマンドラインから起動](Docs/RS/windows2000-desktop.md#コマンドラインから起動する)することもできます。[速度と待機時の測定](Docs/RS/windows2000-performance.md)
 
-**RSの実験**　[大きな画面で文字や画像を速く描く](Docs/RS/windows2000-nd2.md) · [ホイールをWindowsに送る](Docs/RS/windows2000-wheel.md) · [PCI対応のHDIコピーを作る](Docs/RS/windows2000-pci.md) · [Voodoo2を2枚接続して描画する](Docs/RS/voodoo2.md)
+**RSの実験**　[大きな画面で文字や画像を速く描く](Docs/RS/windows2000-nd2.md) · [ホイールをWindowsに送る](Docs/RS/windows2000-wheel.md) · [PCI対応のHDIコピーを作る](Docs/RS/windows2000-pci.md) · [Voodoo2を追加する](Docs/RS/rs3d.md)
 
 Windows 2000 Professional 日本語版で、[このエディションの上限](Docs/RS/windows2000.md#エディションとcpu数)となる **2 CPU** が動作しました。初期版、SP4、SP4＋KB891861 v2で両CPUの計算結果を確認しています。下は初期版でCPU 0と1に浮動小数点の計算を割り当てたときの画面です。
 
@@ -23,11 +23,11 @@ Windows 2000 Professional 日本語版で、[このエディションの上限](
 | [![CPU使用率100%で、左右の履歴にそれぞれ負荷が出ている](Docs/images/rs-win2000-cpus.png)](Docs/images/rs-win2000-cpus.png) | [![PC-9800 MPS マルチプロセッサのプロパティ。製造元はNEC、状態は正常](Docs/images/rs-win2000-mps.png)](Docs/images/rs-win2000-mps.png) |
 
 <details>
-<summary>実験用の仮想Voodoo2を2枚使ったWindows 2000の表示を見る</summary>
+<summary>Windows 2000でVoodoo2のSLIとMetalを試す</summary>
 
-[![Windows 2000 SP4が2 CPUと2枚の仮想Voodoo2を認識し、RSV2試験でリングを描画した画面](Docs/images/rs-win2000-voodoo2.png)](Docs/RS/voodoo2.md)
+[![Direct3D 7で頂点を変換し、RS3Dで描画した惑星と立体の環](Docs/images/rs3d-direct3d7.png)](Docs/RS/rs3d.md)
 
-試験用コアと自作ドライバで偶数行と奇数行を分担しています。[Glide 2の三角形](Docs/RS/voodoo2.md#glide-2の描画関数をwindowsで実行する)と[Glide 3のストリップ](Docs/RS/voodoo2.md#glide-3で頂点を共有する)の両方で、1024×768の72コマすべてが参照画像と一致しました。純正ドライバや市販ゲームの動作は未確認です。通常のアプリにこの機能は含まれません。
+[設定 → マシン → PCI](Docs/RS/rs3d.md) で1枚または2枚のSLIを選べます。自作ドライバRS3Dのデモは、Windows 2000のDirect3D 7で座標変換と照明を計算し、仮想Voodoo2で描画します。既存のDirect3Dゲーム用のHALは含みません。[対応範囲と実測](Docs/RS/voodoo2.md)
 
 [![SLIで連続描画した2本の輪の最初のコマ](Docs/images/rs-voodoo2-orbit.png)](Docs/RS/voodoo2.md#パケット3で立体を動かす)
 
