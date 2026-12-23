@@ -28,7 +28,7 @@ typedef struct {
     BUS_INTERFACE_STANDARD bus;
     PULONG words;
     ULONG role;
-    BOOLEAN live, configured;
+    BOOLEAN live, configured, wide, joined, showing;
     unsigned submitted, reads;
 } Board;
 
@@ -80,6 +80,7 @@ static void stop(Board *b)
 {
     if (b->live) IoSetDeviceInterfaceState(&b->path, FALSE);
     b->live = b->configured = FALSE;
+    b->wide = b->joined = b->showing = FALSE;
     b->submitted = b->reads = 0;
     if (b->words) MmUnmapIoSpace(b->words, WINDOW);
     b->words = NULL;
@@ -159,12 +160,40 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
         return STATUS_SUCCESS;
     }
     if (!b->configured) return STATUS_DEVICE_NOT_READY;
+    if (code == V2_WIDE && !n && b->reads == 3 && !b->wide) {
+        /* Detach the secondary first so that the primary can drive
+           the video output without enabling the secondary pins. */
+        if (b->role) {
+            if (!select_board(b, INIT | SLAVE)) return STATUS_IO_DEVICE_ERROR;
+            send(b, secondaryMode, RTL_NUMBER_OF(secondaryMode));
+        } else {
+            send(b, primaryMode, RTL_NUMBER_OF(primaryMode));
+        }
+        b->wide = TRUE;
+        return STATUS_SUCCESS;
+    }
+    if (code == V2_JOIN && !n && b->role && b->wide && !b->joined) {
+        if (!select_board(b, INIT | SLAVE | SNOOP | PRIMARY)) return STATUS_IO_DEVICE_ERROR;
+        b->joined = TRUE;
+        return STATUS_SUCCESS;
+    }
+    if ((code == V2_SHOW || code == V2_HIDE) && !n && !b->role && b->submitted == 4 &&
+        b->showing != (code == V2_SHOW)) {
+        if (READ_REGISTER_ULONG(b->words) & 0x70000c00u) return STATUS_DEVICE_NOT_READY;
+        b->showing = (code == V2_SHOW);
+        WRITE_REGISTER_ULONG(b->words + OUTPUT_REG / 4, b->showing ? SELECT_3D : 0);
+        return STATUS_SUCCESS;
+    }
     if (code == V2_PAINT && !n && !b->role && b->submitted == b->reads) {
-        /* A, B, A. Never accept arbitrary registers or values from user mode. */
+        /* A, B, A, 1024x768. No arbitrary registers or values from user mode. */
         switch (b->submitted) {
         case 0: send(b, paintWords, RTL_NUMBER_OF(paintWords)); break;
         case 1: send(b, depthWords, RTL_NUMBER_OF(depthWords)); break;
         case 2: send(b, restoreWords, RTL_NUMBER_OF(restoreWords)); break;
+        case 3:
+            if (!b->wide) return STATUS_DEVICE_NOT_READY;
+            send(b, wideWords, RTL_NUMBER_OF(wideWords));
+            break;
         default: return STATUS_INVALID_DEVICE_REQUEST;
         }
         ++b->submitted;

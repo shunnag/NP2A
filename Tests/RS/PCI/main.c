@@ -66,6 +66,7 @@ static void run(unsigned n)
         if (drawing) {
             synced += v2_windows_sync(scan, 800*600);
             if (due && frames >= due) desktop();
+            if (captured == 5 && !restored) observe_output();
         }
 #endif
         for (size_t left; (left = api->audio_available()); ) {
@@ -173,7 +174,7 @@ static void probe_windows(const char *fd, unsigned count)
     CHECK(boards == count && ids == count && slots == (1u << count) - 1);
 #ifdef RS_V2_LAB
     if (drawing) {
-        CHECK(captured == 5 && synced == 3 && stage == 1);
+        CHECK(captured == 5 && synced == 4 && restored && stage == 1);
         v2_disarm();
     }
 #endif

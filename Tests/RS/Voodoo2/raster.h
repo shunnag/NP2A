@@ -15,7 +15,10 @@ enum {
     V2_SWAP = 0x128, V2_ZA = 0x130, V2_COLOR1 = 0x148, V2_DIM = 0x20c,
     V2_CMD_BASE = 0x1e0, V2_CMD_BUMP = 0x1e4, V2_CMD_READ = 0x1e8,
     V2_CMD_MIN = 0x1ec, V2_CMD_MAX = 0x1f0, V2_CMD_DEPTH = 0x1f4, V2_CMD_HOLES = 0x1f8,
-    V2_INIT1 = 0x214, V2_INIT2 = 0x218, V2_INIT6 = 0x248, V2_TEX_MODE = 0x300, V2_TEX_BASE = 0x30c,
+    V2_INIT0 = 0x210, V2_INIT1 = 0x214, V2_INIT2 = 0x218, V2_INIT6 = 0x248,
+    V2_TEX_MODE = 0x300, V2_TEX_BASE = 0x30c,
+    V2_3D = 1, V2_VIDEO_RESET = 1 << 8, V2_VIDEO_BLANK = 1 << 12,
+    V2_OUTPUT = (1 << 13) | (1 << 15) | (1 << 16), /* data, H/V sync, DCLK */
     V2_INIT7 = 0x24c, V2_EN = 1 << 8, V2_OFFSCREEN = 1 << 9, V2_MANUAL = 1 << 10,
     V2_CMD = 0x200000, V2_SWIZZLE = 1 << 18, V2_PCI_FIFO = 1 << 1,
     V2_LFB = 0x400000, V2_TEX = 0x800000, V2_TMU_APERTURE = 0x200000,
@@ -284,6 +287,10 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
         if (val) c->pending = 1;
         else c->front ^= 1;
         return true;
+    case V2_INIT0:
+        /* Fixed board strap. Other init0 features are not modelled. */
+        if (val & ~V2_3D) return false;
+        /* fall through */
     case V2_INIT1: case V2_INIT2: case V2_INIT6: case V2_DIM:
         if (!(c->pci & V2_PCI_INIT)) return false;
         break;
@@ -339,7 +346,7 @@ static bool v2_linked(const V2Card *a, const V2Card *b)
            (b->reg[V2_INIT2/4] & V2_SYNC) == V2_SYNC &&
            (a->reg[V2_INIT6/4] & V2_MASTER) && !(b->reg[V2_INIT6/4] & V2_MASTER) &&
            a->reg[V2_DIM/4] == b->reg[V2_DIM/4] &&
-           a->reg[V2_INIT1/4] == b->reg[V2_INIT1/4] &&
+           !((a->reg[V2_INIT1/4] ^ b->reg[V2_INIT1/4]) & ~V2_OUTPUT) &&
            a->reg[V2_INIT2/4] == b->reg[V2_INIT2/4] &&
            a->front == b->front && a->pending == b->pending;
 }

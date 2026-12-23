@@ -28,5 +28,13 @@ int main(void)
     stream.n = 0;
     v2_push(&stream, V2_SWAP, 1);
     emit("restoreWords", &stream);
+    v2_mode(&stream, 1024, 768, true);
+    emit("secondaryMode", &stream);
+    for (unsigned i = 0; i < stream.n; ++i)
+        if (stream.words[i].offset == V2_INIT1) stream.words[i].value |= V2_OUTPUT;
+    emit("primaryMode", &stream);
+    v2_scene(&stream, 1024, 768);
+    emit("wideWords", &stream);
+    printf("#define SELECT_3D %uu\n#define OUTPUT_REG 0x%xu\n", V2_3D, V2_INIT0);
     return 0;
 }

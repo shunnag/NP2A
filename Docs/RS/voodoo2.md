@@ -1,6 +1,6 @@
 # PC-9821にVoodoo2を2枚挿せるか
 
-**PCIに2枚を接続し、Windows 2000 SP4・2 CPUで両方のドライバを起動して、交互の走査線から1枚の画像を作れました。** これは実験用コアと自作ドライバによる試験です。通常のNP2A-RSに選択項目はありません。純正Glide、OpenGLや市販ゲームの動作は未確認です。
+**Windows 2000 SP4・2 CPUの仮想PC-9821にPCIで2枚を接続し、800×600のデスクトップから1024×768のSLI出力へ切り替えて戻せました。** これは実験用コアと自作ドライバによる試験です。通常のNP2A-RSに選択項目はありません。純正Glide、OpenGLや市販ゲームの動作は未確認です。
 
 [![Windows 2000ゲスト上のRSV2試験。2 CPU、PCI 00:0C.0と00:0D.0、800×600、RGB565。格子の上に水色と橙のリング。下端はテクスチャと走査線のテストパターン](../images/rs-win2000-voodoo2.png)](../images/rs-win2000-voodoo2.png)
 
@@ -38,7 +38,7 @@ Scripts/inspect-3dfx-drivers /path/to/v2-w2k-1-02-00-beta.exe /path/to/vdb1403.e
 |---|---:|---:|---|---|
 | 640×480 | 307,200 | 14,931 | `0750397A` | 単体参照、2枚、RSのMOV |
 | 800×600 | 480,000 | 15,443 | `F53DF97E` | 上記とWindows 2000のWDM、GDI、Xe10 |
-| [1024×768](../images/rs-voodoo2-1024.png) | 786,432 | 16,171 | `59E1E12D` | 単体参照、2枚、RSのMOV |
+| [1024×768](../images/rs-voodoo2-1024.png) | 786,432 | 16,171 | `59E1E12D` | 単体参照、2枚、RSのMOV、Windows 2000のWDMと直接出力 |
 
 1024×768の単体参照は計算用の比較画像です。実機の単体動作やWindowsのデスクトップを1024×768に切り替えた結果ではありません。試験コマンドは[独自シーン](../../Tests/RS/Voodoo2/scene.h)から生成します。上の3解像度の比較では、三角形の描画順をソフトウェアで並べています。
 
@@ -63,6 +63,16 @@ RGBの2面と共用の深度1面が各4 MiBに収まることを確認します�
 Windowsから各カードへ送ったのは23,549ワードで、連続指定5,871個、マスク指定1,493個、折り返し1回です。両方で読み取りポインタが `003F6FF4h` に達し、未処理の深さと穴数が0になったことをゲストから確認しました。直接書いたときとRGB565も見出し付きのPNGも一致しました。
 
 Windowsではハードウェアが到着を数える方式を使います。RSのMOVと単独試験では、書き終えた個数を明示する `cmdFifoBump` 方式も比較しました。パケットが欠けた状態、順不同到着、バイト順、領域外、色・深度面との重複も検査します。根拠は[仕様書の11.2～11.3節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=121)、[Glideの初期化処理](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/util.c#L764-L801)と[命令を組み立てる箇所](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/fxglide.h#L1498-L1546)です。
+
+## 2D画面からSLI出力に切り替える
+
+[![1024×768、2枚の表示面から直接取り出した出力。上部にWindowsの見出しは付かない](../images/rs-voodoo2-1024.png)](../images/rs-voodoo2-1024.png)
+
+4回目の切り替えでは、ゲストの[試験ドライバ](../../Tests/RS/Voodoo2/rsv2.c)が従側の書き込み監視をいったん止め、それぞれの出力端子を設定してから監視を再開します。新たに1024×768の映像を描き、垂直帰線を待って主カードの `fbiInit0` のビット0を切り替えます。Windowsの解像度は800×600のままです。ゲスト側のLFB読み出しとGDI転送は行いません。
+
+[出力の選択](../../Tests/RS/Voodoo2/monitor.h)は一時ビルドの `np2a_scrn_get` から呼びます。偶数行は主、奇数行は従の表示面から取り出し、通常のフレームバッファAPIを経て、単体参照と全786,432画素を照合しました。上の画像はRSのMOVから生成したPNGとバイト単位で同じです。180フレームの間、初回だけ変換して表示し、その後ゲストから2Dに切り替えました。復帰時に画面の更新とサイズ変更が通知され、Xe10に残した見出し付きの480,000画素とすべて一致しました。
+
+[仕様書の5.52～5.53節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=67)ではビット0の初期値は配線によって決まります。ここでは[Glideの既定の極性](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/sst1init.c#L398-L418)に従い0で2Dを通します。[従側の出力を切り](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/sli.c#L280-L286)、[主側のみデータ・同期・クロックを出力](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/sli.c#L401-L415)します。2枚が同時に出力したときや同期を失ったときは、安全のため2Dへ戻す仕様にしました。アナログ信号や切替時間、特定メーカーのカードの配線までは再現していません。
 
 ## 同じ描画命令を使った速度比較
 
@@ -93,10 +103,11 @@ src="$HOME/Windows 2000.hdi"
 llvm="/path/to/llvm-mingw"
 Scripts/test-rs-voodoo2 --hdi "$src" --llvm-mingw "$llvm" \
   --prepare-pci --cards 2 --draw --wdm-png /tmp/rs-v2-windows.png \
-  --wdm-depth-png /tmp/rs-v2-windows-z.png
+  --wdm-depth-png /tmp/rs-v2-windows-z.png --monitor-png /tmp/rs-v2-monitor.png
+cmp /tmp/rs-v2-1024.png /tmp/rs-v2-monitor.png
 ```
 
-前提は[PCI移行の手順](windows2000-pci.md)と同じです。PCI対応済みのディスクでは `--prepare-pci` を外します。列挙だけを調べる場合は `--draw` と2つの `--wdm-…` 出力指定を外し、`--cards 0`、`1`、`2` を切り替えます。
+前提は[PCI移行の手順](windows2000-pci.md)と同じです。PCI対応済みのディスクでは `--prepare-pci` を外します。列挙だけを調べる場合は `--draw` とゲストの画像出力指定を外し、`--cards 0`、`1`、`2` を切り替えます。
 
 `--draw` ではこの試験のためにコンパイルした署名なしドライバを、破棄する検証用ゲストに限ってインストールします。日本語版の確認画面で、対象機器名・タイトル・選択ボタンの3領域が一致した場合だけ2回を上限に「はい」を選びます。画面が異なる場合は時間切れになります。Windowsの署名ポリシーは変更しません。RSV2は実機用ではありません。試験用CPUIDが有効なときだけ動作し、任意のメモリアクセスや任意の命令列を受け取る機能はありません。
 
@@ -106,5 +117,5 @@ Scripts/test-rs-voodoo2 --hdi "$src" --llvm-mingw "$llvm" \
 - [GlideのSLI初期化](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/sli.c#L121-L147)から、横64画素のタイル数、縦半分と余分な1行、32行境界に切り上げる計算を照合しました。800×600では横13タイル、バッファ間隔は130ページです。[書き込み監視の開始](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/sli.c#L541-L546)や読み出し側の選択に合わせ、2枚が同じ読み出しに同時応答する状態を拒否します。
 - [描画モデル](../../Tests/RS/Voodoo2/raster.h)は12.4固定小数点の頂点、矩形クリップ、平面補間、RGB565、2つのTMUのレベル0の一部を扱います。内部バンク配置は線形化し、同期点はRSのフレーム境界を使います。メモリやクロックのサイクル精度、実機の発色・丸めの一致は未検証です。
 - 深度は[仕様書の描画レジスタ](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=46)と[Glideのビット定義](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/incsrc/cvgdefs.h#L458-L538)を参照しました。対応範囲は単色三角形の固定小数点Z補間、飽和、整数比較、色と深度の書き込みマスク、クリア、補助面の読み出しです。Wバッファ、深度バイアス、テクスチャと深度の同時使用は未実装です。
-- 次に必要なのは残りのパケット形式とbusyの時間、RAMDAC・PLL、リセットとメモリ容量検出、透視補正・フィルタ、2D画面との出力切替です。現状のWindows試験では読み戻してGDIに表示するため、実機のパススルー出力や3Dゲームのフレームレートを再現しません。
+- 次に必要なのは残りのパケット形式とbusyの時間、RAMDAC・PLL、リセットとメモリ容量検出、透視補正・フィルタです。直接出力の180フレームは同じ静止画を保持した回数です。3Dゲームの描画速度は測っていません。
 - [NP21/Wへの提案](../../Patches/NP21W/README.md)は、PCI BIOS検索と構成ヘッダー修正だけでも検証できます。本流への `Scripts/export-rs --component pci` には試験カードとゲストドライバを入れません。

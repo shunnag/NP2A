@@ -74,7 +74,7 @@ static void text(HDC dc, int x, int y, int height, COLORREF color, const char *f
     DeleteObject(font);
 }
 
-static DWORD render(unsigned pass)
+static void paint(unsigned pass)
 {
     request(device[0], V2_PAINT, NULL, 0);
     DWORD status = 0;
@@ -83,7 +83,12 @@ static DWORD render(unsigned pass)
         if (!(status & 0x70000000)) break;
         Sleep(20);
     }
-    EXPECT((status & 0x70000c00) == (pass == 1 ? 0u : 0x400u));
+    EXPECT((status & 0x70000c00) == (pass & 1 ? 0u : 0x400u));
+}
+
+static DWORD render(unsigned pass)
+{
+    paint(pass);
     for (unsigned i = 0; i < 2; ++i) {
         request(device[i], V2_READ_ROWS, rows, sizeof rows);
         for (unsigned y = 0; y < V2_HEIGHT / 2; ++y)
@@ -159,6 +164,17 @@ static void present(void)
         report(25 + pass, crc);
         Sleep(3000);
     }
+    /* The Windows display stays in the same mode. Switch the output
+       cable for the fourth image. Neither LFB readback nor GDI here. */
+    request(device[1], V2_WIDE, NULL, 0);
+    request(device[0], V2_WIDE, NULL, 0);
+    request(device[1], V2_JOIN, NULL, 0);
+    paint(3);
+    request(device[0], V2_SHOW, NULL, 0);
+    Sleep(3000);
+    EXPECT(GetSystemMetrics(SM_CXSCREEN) == V2_WIDTH && GetSystemMetrics(SM_CYSCREEN) == V2_HEIGHT);
+    request(device[0], V2_HIDE, NULL, 0);
+    Sleep(3000);
     ReleaseDC(w, dc);
     ShowCursor(TRUE);
     DestroyWindow(w);

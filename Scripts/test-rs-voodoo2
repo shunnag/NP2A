@@ -3,7 +3,8 @@
 Optional --hdi: run a read-only SetupAPI query in a disposable Windows 2000
 copy. --prepare-pci first tries to install the Windows PCI bus service in
 that copy. --draw installs the test-only RSV2.SYS on the copy and checks
-the resulting 800x600 desktop. No 3dfx software is installed or required.
+the 800x600 desktop, a direct 1024x768 SLI output and the restored desktop.
+No 3dfx software is installed or required.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -47,6 +48,14 @@ def attach_boards(project, edit):
 
     edit("patched/i386c/cpumem.c", attach_mmio)
     edit("rs/ports.c", lambda s: s + "\n" + (LAB / "bus.inc").read_text())
+    screen = "void np2a_scrn_get(np2a_framebuffer *fb)\n{"
+    edit("port/np2a_scrnmng.c", lambda s: replace(s, screen, screen + """
+#if defined(NP2A_RS)
+    extern int v2_display(np2a_framebuffer *);
+    int selected = v2_display(fb);
+    if (selected > 0) return;
+    if (selected < 0) s_dirty = s_size_changed = TRUE;
+#endif"""))
     leaf = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
     edit("rs/extended.c", lambda s: replace(s, leaf, leaf + """
     if (leaf == 0x52535632u && CPU_EBX == 0x3257464du &&
@@ -59,7 +68,7 @@ def attach_boards(project, edit):
             return;
         }
     }"""))
-    for name in ("v2.inc", "check.c", "scene.h", "raster.h", "fifo.h", "transport.h"):
+    for name in ("v2.inc", "check.c", "scene.h", "raster.h", "fifo.h", "transport.h", "monitor.h"):
         shutil.copy2(LAB / name, project / "Bench")
         if name.endswith(".h"):
             shutil.copy2(LAB / name, core / "rs")
@@ -101,6 +110,7 @@ def main():
     p.add_argument("--draw", action="store_true", help="run RSV2.SYS on the disposable Windows copy")
     p.add_argument("--wdm-png", type=Path, help="save the verified guest test image to a new file")
     p.add_argument("--wdm-depth-png", type=Path, help="save the verified second guest screen with Z testing")
+    p.add_argument("--monitor-png", type=Path, help="save the direct 1024x768 output selected by the WDM driver")
     args = p.parse_args()
     if args.software_only and args.hdi:
         p.error("--hdi requires the RS core")
@@ -110,10 +120,11 @@ def main():
         p.error("--prepare-pci requires --hdi")
     if args.draw and (not args.hdi or args.cards != 2):
         p.error("--draw requires --hdi and --cards 2")
-    screenshots = (("wdm.png", args.wdm_png), ("wdm-depth.png", args.wdm_depth_png))
+    screenshots = (("wdm.png", args.wdm_png), ("wdm-depth.png", args.wdm_depth_png),
+                   ("monitor.png", args.monitor_png))
     if not args.draw and any(path for _, path in screenshots):
         p.error("guest screenshots require --draw")
-    outputs = [path for path in (args.png, args.wdm_png, args.wdm_depth_png) if path]
+    outputs = [path for path in [args.png] + [p for _, p in screenshots] if path]
     if any(os.path.lexists(path) for path in outputs) or len({p.resolve() for p in outputs}) != len(outputs):
         p.error("each output requires a distinct new path")
     output = [args.png.absolute()] if args.png else []

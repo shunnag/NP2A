@@ -11,8 +11,10 @@ extern void v2_disarm(void);
 extern int v2_windows_sync(uint16_t *, unsigned);
 extern void v2_wdm_reference(const uint16_t *, int);
 extern void v2_save_desktop(const uint16_t *, int);
+extern void v2_verify_monitor(const uint8_t *, unsigned);
 
 static unsigned installing, synced, captured, due, guest_crc;
+static unsigned wide_frames, restored;
 static const unsigned v2_pass[] = {23, 24, 26, 25, 27};
 static const unsigned v2_swap[] = {1, 2, 2, 3, 3};
 static uint16_t scan[800*600], display[800*600];
@@ -66,6 +68,34 @@ static void desktop(void)
     }
     captured++;
     due = 0;
+}
+
+static void observe_output(void)
+{
+    np2a_framebuffer f;
+    CHECK(api->get_framebuffer(&f) == NP2A_OK && f.format == NP2A_PIXEL_FORMAT_BGRX8888);
+    if (f.width == 1024 && f.height == 768) {
+        CHECK(synced == 4 && !restored);
+        if (!wide_frames) {
+            CHECK(f.size_changed && f.dirty);
+            v2_verify_monitor(f.pixels, f.bytes_per_row);
+        } else CHECK(!f.size_changed && !f.dirty);
+        ++wide_frames;
+        return;
+    }
+    CHECK(f.width == 800 && f.height == 600);
+    if (wide_frames && !restored) {
+        CHECK(wide_frames >= 60 && f.size_changed && f.dirty);
+        for (unsigned y = 0; y < 600; ++y) {
+            const uint8_t *src = f.pixels + y*f.bytes_per_row;
+            for (unsigned x = 0; x < 800; ++x, src += 4) {
+                uint16_t pixel = ((src[2] & 248) << 8) | ((src[1] & 252) << 3) | (src[0] >> 3);
+                CHECK(display[y*800+x] == pixel);
+            }
+        }
+        restored = 1;
+        printf("WDM: %u direct SLI frames; Xe10 800x600 restored, 480000 pixels match\n", wide_frames);
+    }
 }
 
 static unsigned area(const np2a_framebuffer *f, int x, int y, int w, int h)

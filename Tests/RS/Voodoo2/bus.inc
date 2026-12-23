@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "scene.h"
+#include "monitor.h"
+#include "NP2A.h"
 #define V2_API __attribute__((visibility("default")))
 #define V2_REQUIRE(expr) do { if (!(expr)) { \
     fprintf(stderr, "Voodoo2 line %d: %s\n", __LINE__, #expr); (exit)(1); \
@@ -15,6 +17,22 @@ enum { SLOT_A = 12, SLOT_B = 13, DEVICE = 0x0002121a };
 static unsigned v2_cards, v2_changes[2];
 static V2Card *v2_chip;
 static int v2_armed;
+static V2Monitor v2_screen;
+
+int v2_display(np2a_framebuffer *fb)
+{
+    int output = v2_monitor(&v2_screen, v2_chip);
+    if (output > 0) {
+        fb->pixels = (const uint8_t *)v2_screen.pixels;
+        fb->width = v2_screen.width;
+        fb->height = v2_screen.height;
+        fb->bytes_per_row = fb->width * 4;
+        fb->format = NP2A_PIXEL_FORMAT_BGRX8888;
+        fb->dirty = v2_screen.dirty;
+        fb->size_changed = v2_screen.resized;
+    }
+    return output;
+}
 static PCIDEVICE v2_slot(unsigned index)
 {
     return &pcidev.devices[SLOT_A + index];
@@ -42,6 +60,7 @@ static void v2_changed(UINT32 dev, UINT8 func, UINT8 offset, UINT8 n, UINT32 val
         v2_chip[i].enabled = !!(v2_slot(i)->header.command & 2);
         v2_chip[i].base = v2_address(i);
         v2_chip[i].pci = v2_control(i);
+        v2_screen.stale = true;
     }
 }
 
@@ -49,6 +68,7 @@ int v2_write32(UINT32 address, UINT32 value)
 {
     if (!v2_chip) return 0;
     unsigned targets = v2_target(v2_chip, address, true);
+    if (targets) v2_screen.stale = true;
     for (unsigned i = 0; i < 2; ++i)
         if (targets & (1u << i)) V2_REQUIRE(v2_put(v2_chip + i, address & 0xffffffu, value));
     return targets != 0;
@@ -144,14 +164,19 @@ V2_API int v2_windows_sync(uint16_t *frame, unsigned pixels)
 {
     if (!v2_armed || !v2_chip[0].pending || !v2_chip[1].pending) return 0;
     V2_REQUIRE(v2_vblank(v2_chip, v2_chip + 1));
-    V2_REQUIRE(v2_scanout(v2_chip, v2_chip + 1, frame, pixels));
+    v2_screen.stale = true;
+    V2Surface s;
+    V2_REQUIRE(v2_surface(v2_chip, &s));
+    if (s.width == 800 && s.height == 600)
+        V2_REQUIRE(v2_scanout(v2_chip, v2_chip + 1, frame, pixels));
+    else V2_REQUIRE(s.width == 1024 && s.height == 768);
     for (unsigned i = 0; i < 2; ++i) {
         V2Card *c = v2_chip + i;
         printf("WDM board %u front=%u: %llu triangles, %llu fragments, %llu texels, %llu Z rejects\n",
                i, c->front, (unsigned long long)c->triangles, (unsigned long long)c->fragments,
                (unsigned long long)c->downloads, (unsigned long long)c->rejected);
         V2_REQUIRE(c->triangles && c->fragments && c->downloads);
-        if (!c->front) {
+        if (!c->front && s.width == 800) {
             const V2Fifo *f = &c->fifo;
             V2_REQUIRE(c->rejected && f->packets[1] && f->packets[4] && f->jumps && !f->stored);
             printf("WDM FIFO %u: %u words, %u runs, %u masked, %u wraps, read=%08x\n",

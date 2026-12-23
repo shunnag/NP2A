@@ -2,6 +2,7 @@
  * of addressing, clipping, texture units and vblank synchronization.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "transport.h"
+#include "monitor.h"
 #include <stdio.h>
 #include <zlib.h>
 #define REQUIRE(e) do { if (!(e)) { \
@@ -194,6 +195,36 @@ void v2_wdm_reference(const uint16_t *pixels, int depth)
 void v2_save_desktop(const uint16_t *pixels, int depth)
 {
     png(depth ? "wdm-depth.png" : "wdm.png", pixels, 800, 600);
+}
+
+void v2_verify_monitor(const uint8_t *bgrx, unsigned pitch)
+{
+    enum { N = 1024 * 768 };
+    V2Stream *cmd = calloc(1, sizeof *cmd);
+    V2Card *one = calloc(1, sizeof *one);
+    uint16_t *ref = malloc(N * 2), *out = malloc(N * 2);
+    REQUIRE(cmd && one && ref && out && pitch >= 1024*4);
+    configure(one, 1024, 768, false);
+    v2_scene(cmd, 1024, 768);
+    feed(one, cmd);
+    REQUIRE(v2_vblank(one, NULL) && v2_scanout(one, NULL, ref, N));
+    unsigned diff = 0;
+    for (unsigned y = 0; y < 768; ++y) {
+        const uint8_t *src = bgrx + pitch * y;
+        for (unsigned x = 0; x < 1024; ++x, src += 4) {
+            unsigned i = y*1024+x;
+            out[i] = ((src[2] & 248) << 8) | ((src[1] & 252) << 3) | (src[0] >> 3);
+            diff += out[i] != ref[i];
+        }
+    }
+    printf("WDM monitor: %u / %u pixels differ, CRC32=%08lx\n",
+           diff, N, crc32(0, (const Bytef *)out, N * 2));
+    REQUIRE(!diff);
+    png("monitor.png", out, 1024, 768);
+    free(out);
+    free(ref);
+    free(one);
+    free(cmd);
 }
 #endif
 
@@ -510,9 +541,44 @@ static void fifo_scene(void)
     free(image); free(ref); free(cmd); free(draw); free(c);
 }
 
+static void monitor_test(void)
+{
+    V2Monitor *m = calloc(1, sizeof *m);
+    V2Card *a = calloc(2, sizeof *a), *b = a ? a+1 : NULL;
+    REQUIRE(a && m && !v2_monitor(m, NULL));
+    configure(a, 1024, 768, true);
+    REQUIRE(!v2_monitor(m, a) && !v2_put(a, V2_INIT0, 2));
+    REQUIRE(v2_put(a, V2_INIT0, V2_3D) && !v2_monitor(m, a));
+    unsigned mode = a->reg[V2_INIT1/4];
+    REQUIRE(v2_put(a, V2_INIT1, mode | V2_OUTPUT) && v2_linked(a, b));
+    a->frame[0] = 0xf800; b->frame[0] = 0x07e0;
+    b->frame[1024*384-1] = 0x001f;
+    REQUIRE(v2_monitor(m, a) == 1 && m->width == 1024 && m->height == 768 && m->resized && m->dirty);
+    REQUIRE(m->pixels[0] == 0xff0000 && m->pixels[1024] == 0x00ff00 && m->pixels[1024*768-1] == 0xff);
+    REQUIRE(v2_monitor(m, a) == 1 && !m->dirty && !m->resized);
+    b->frame[0] = 0xffff;
+    m->stale = true;
+    REQUIRE(v2_monitor(m, a) == 1 && m->dirty && !m->resized && m->pixels[1024] == 0xffffff);
+    REQUIRE(v2_put(b, V2_INIT1, mode | V2_OUTPUT) && v2_monitor(m, a) == -1 && !v2_monitor(m, a));
+    REQUIRE(v2_put(b, V2_INIT1, mode) && v2_monitor(m, a) == 1);
+    b->pending = 1;
+    REQUIRE(v2_monitor(m, a) == -1);
+    b->pending = 0;
+    for (unsigned flag = V2_VIDEO_RESET; flag <= V2_VIDEO_BLANK; flag <<= 4) {
+        REQUIRE(v2_put(a, V2_INIT1, mode | V2_OUTPUT | flag));
+        REQUIRE(v2_put(b, V2_INIT1, mode | flag) && !v2_monitor(m, a));
+    }
+    REQUIRE(v2_put(a, V2_INIT1, mode | V2_OUTPUT) && v2_put(b, V2_INIT1, mode));
+    REQUIRE(v2_monitor(m, a) == 1 && v2_put(a, V2_INIT0, 0));
+    REQUIRE(v2_monitor(m, a) == -1 && !v2_monitor(m, a));
+    free(a); free(m);
+    puts("Monitor: primary pins, interleave, stale frames, blank, lost link and 2D restore OK");
+}
+
 void v2_check(const char *dump)
 {
     check_edges();
+    monitor_test();
     fifo_guards();
     fifo_scene();
     depth_test();
