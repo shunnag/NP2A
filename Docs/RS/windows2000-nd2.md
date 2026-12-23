@@ -22,14 +22,14 @@ open -n -a "$PWD/out/NP2A-RS.app" "$disk" --args --windows-2000 "$disk" --displa
 手順1と2を自動化する開発用の方法です。自分で導入する場合は不要です。日本語版Windows 2000 Professional SP4、2 CPU、Xe10の800×600、86音源、管理者の自動ログオン、起動時にダイアログやアプリが出ない環境で確認しました。Windowsを終了したHDIを使用します。NPDISPがすでに登録されている場合は新規登録を中止します。
 
 1. [ドライバの準備](windows2000-desktop.md#ドライバの準備)に従って入手した、変更のない `NPDISP2K.HDM` と [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。
-2. **元のHDIと違う、新規のファイル名を指定**して実行します。例はNPMOUSE 1.1のW2K版が導入済みの場合です。ホイールが不要なら導入時、起動時とも `--rsmouse` を外します。PCIを有効にして起動できるHDIの場合だけ、両方に `--pci` を追加します。
+2. **元のHDIと違う、新規のファイル名を指定**して実行します。例はNPMOUSE 1.1のW2K版が導入済みの場合です。`--install-wheel` でゲストにRSMOUSEを入れ、起動時の `--rsmouse` でMacからホイールを送ります。ホイールが不要なら両方を外します。PCIを有効にして起動できるHDIの場合だけ、両方のコマンドに `--pci` を追加します。
 
 ```sh
 src="/path/to/Windows 2000 Xe10.hdi"
 disk="$HOME/Windows 2000 NPDISP.hdi"
 Scripts/prepare-rs-win2000-display --hdi "$src" \
   --driver /path/to/NPDISP2K.HDM --llvm-mingw /path/to/llvm-mingw \
-  --rsmouse --output "$disk"
+  --install-wheel --output "$disk"
 open -n -a "$PWD/out/NP2A-RS.app" "$disk" --args --windows-2000 "$disk" --display npdisp --rsmouse
 ```
 

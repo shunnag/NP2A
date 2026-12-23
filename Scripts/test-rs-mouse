@@ -133,8 +133,8 @@ def run_trial(binary, tmp, llvm, disk, *, trial_driver=None, legacy=False, pci=F
         print("Original HDI verified unchanged", flush=True)
     if output:
         VD["publish_hdi"](prepared, output)
-        print(f"RSMOUSE copy for --rsmouse{' --pci' if pci else ''}"
-              f"{' --display npdisp' if npdisp else ''}: {output}", flush=True)
+        print(f"RSMOUSE copy (PCI={'on' if pci else 'off'}, "
+              f"{'NPDISP' if npdisp else 'Xe10'}): {output}", flush=True)
 
 
 def main():

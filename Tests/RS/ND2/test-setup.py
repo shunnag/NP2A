@@ -77,7 +77,7 @@ class DisplayCopies(unittest.TestCase):
         if pci:
             argv.append("--pci")
         if wheel:
-            argv.append("--rsmouse")
+            argv.append("--install-wheel")
         with patch.dict(SETUP["TEST"], build_host=lambda *a: "guest", run_trial=mouse), \
                 patch.dict(SETUP["main"].__globals__, media=lambda *a: "HDM"), \
                 patch.object(subprocess, "run", boot), patch.object(sys, "argv", argv), \

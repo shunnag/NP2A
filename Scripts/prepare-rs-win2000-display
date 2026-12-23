@@ -71,7 +71,7 @@ def main():
     p.add_argument("--driver", type=Path, required=True, help="original NPDISP2K.HDM")
     p.add_argument("--llvm-mingw", type=Path, required=True)
     p.add_argument("--pci", action="store_true", help="use only for a PCI-ready source")
-    p.add_argument("--rsmouse", action="store_true", help="also install, test and check wheel rollback")
+    p.add_argument("--install-wheel", action="store_true", help="also install RSMOUSE, test and check rollback")
     p.add_argument("--output", type=Path, help="keep a new .hdi after successful cold boot and verification")
     args = p.parse_args()
     if args.output:
@@ -90,7 +90,7 @@ def main():
         original = VD["digest"](disk)
         try:
             prepared = prepare(root, host, floppy, disk, args.pci)
-            if args.rsmouse:
+            if args.install_wheel:
                 target = root / "combined.hdi" if args.output else None
                 TEST["run_trial"](host, root / "wheel", llvm, prepared, pci=args.pci, npdisp=True, output=target)
                 prepared = target
@@ -101,8 +101,8 @@ def main():
         if args.output:
             VD["publish_hdi"](prepared, args.output)
             print(f"New HDI: {args.output}")
-            print("Use --windows-2000 with this copy and --display npdisp"
-                  + (" --pci" if args.pci else "") + (" --rsmouse" if args.rsmouse else ""))
+            print(f"Guest settings: 2 CPUs, NPDISP, PCI={'on' if args.pci else 'off'}, "
+                  f"RSMOUSE={'on' if args.install_wheel else 'off'}")
 
 
 if __name__ == "__main__":
