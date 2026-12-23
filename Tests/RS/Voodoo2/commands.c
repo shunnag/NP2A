@@ -1,7 +1,7 @@
 /* Emit the original scene's register writes as immutable driver data.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include <stdio.h>
-#include "scene.h"
+#include "transport.h"
 
 static void emit(const char *name, const V2Stream *s)
 {
@@ -16,13 +16,15 @@ static void emit(const char *name, const V2Stream *s)
 
 int main(void)
 {
-    static V2Stream stream;
+    static V2Stream stream, fifo;
     v2_mode(&stream, 800, 600, true);
     emit("setupWords", &stream);
     v2_scene(&stream, 800, 600);
     emit("paintWords", &stream);
     v2_z_scene(&stream, 800, 600);
-    emit("depthWords", &stream);
+    unsigned after = v2_pack(&fifo, &stream, false);
+    printf("#define AFTER_FIFO 0x%xu\n", after);
+    emit("depthWords", &fifo);
     stream.n = 0;
     v2_push(&stream, V2_SWAP, 1);
     emit("restoreWords", &stream);

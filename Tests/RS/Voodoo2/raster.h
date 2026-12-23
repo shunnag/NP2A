@@ -1,5 +1,5 @@
 /* A deliberately narrow, software model of Voodoo2 scan-line interleave.
- * Register offsets and field definitions follow 3Dfx spec 1.16 §§4–6,9,10.
+ * Register offsets and field definitions follow 3Dfx spec 1.16 §§4–6,9–11.
  * See Docs/RS/voodoo2.md for the supported subset and explicit deviations.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #ifndef RS_V2_LAB_RASTER_H
@@ -13,7 +13,11 @@ enum {
     V2_TRI = 0x80, V2_COLOR_PATH = 0x104, V2_FBZ = 0x110, V2_LFB_MODE = 0x114,
     V2_CLIP_X = 0x118, V2_CLIP_Y = 0x11c, V2_NOP = 0x120, V2_FILL = 0x124,
     V2_SWAP = 0x128, V2_ZA = 0x130, V2_COLOR1 = 0x148, V2_DIM = 0x20c,
+    V2_CMD_BASE = 0x1e0, V2_CMD_BUMP = 0x1e4, V2_CMD_READ = 0x1e8,
+    V2_CMD_MIN = 0x1ec, V2_CMD_MAX = 0x1f0, V2_CMD_DEPTH = 0x1f4, V2_CMD_HOLES = 0x1f8,
     V2_INIT1 = 0x214, V2_INIT2 = 0x218, V2_INIT6 = 0x248, V2_TEX_MODE = 0x300, V2_TEX_BASE = 0x30c,
+    V2_INIT7 = 0x24c, V2_EN = 1 << 8, V2_OFFSCREEN = 1 << 9, V2_MANUAL = 1 << 10,
+    V2_CMD = 0x200000, V2_SWIZZLE = 1 << 18, V2_PCI_FIFO = 1 << 1,
     V2_LFB = 0x400000, V2_TEX = 0x800000, V2_TMU_APERTURE = 0x200000,
     V2_RGB = 1 << 9, V2_BACK = 1 << 14, V2_SLI = 1 << 23, V2_SYNC = 3 << 9, V2_MASTER = 1 << 8,
     V2_TEST_Z = 1 << 4, V2_LT = 1 << 5, V2_EQ = 1 << 6, V2_GT = 1 << 7, V2_WRITE_Z = 1 << 10,
@@ -24,11 +28,18 @@ enum {
 };
 
 typedef struct {
+    unsigned base, capacity, read, high, stored; /* byte base, then counts in dwords */
+    uint32_t valid[65536 / 32];
+    unsigned packets[8], jumps, writes;
+} V2Fifo;
+
+typedef struct {
     uint32_t base, pci;
     bool enabled;
     unsigned front, pending;
     uint32_t reg[256], mode[2], texbase[2];
     uint64_t stores, triangles, fragments, downloads, rejected;
+    V2Fifo fifo;
     uint16_t frame[V2_WORDS];
     uint16_t texture[2][V2_WORDS];
 } V2Card;
@@ -238,7 +249,7 @@ static bool v2_linear(V2Card *c, unsigned off, bool write, uint32_t *value)
     return true;
 }
 
-static bool v2_put(V2Card *c, unsigned off, uint32_t val)
+static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
 {
     if (off & 3 || off >= 0x1000000) return false;
     if (off >= V2_TEX) {
@@ -291,9 +302,26 @@ static bool v2_put(V2Card *c, unsigned off, uint32_t val)
     return true;
 }
 
+#include "fifo.h"
+
+static bool v2_put(V2Card *c, unsigned off, uint32_t val)
+{
+    if (off & 3 || off >= 0x1000000) return false;
+    if (off == V2_INIT7 || (off >= V2_CMD_BASE && off <= V2_CMD_HOLES))
+        return v2_fifo_control(c, off, val);
+    if (c->reg[V2_INIT7/4] & V2_EN) {
+        if (off >= V2_CMD && off < V2_LFB)
+            return v2_fifo_write(c, off - V2_CMD, val);
+        /* Configuration stays locked for the duration of this test
+           stream. Don't let a direct register bypass the packet parser. */
+        if (off < V2_CMD) return false;
+    }
+    return v2_issue(c, off, val);
+}
+
 static bool v2_get(V2Card *c, unsigned off, uint32_t *value)
 {
-    if (off & 3 || off >= V2_TEX) return false;
+    if (off & 3 || off >= V2_TEX || off == V2_CMD_BUMP) return false;
     if (off >= V2_LFB) return v2_linear(c, off, false, value);
     if (off >= 1024 || (c->reg[V2_INIT1/4] & V2_SLI &&
         !!(c->pci & V2_PCI_SELECT) != !!(c->pci & V2_PCI_SLAVE))) return false;

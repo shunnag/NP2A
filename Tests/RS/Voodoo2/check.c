@@ -1,7 +1,7 @@
 /* Compare single and interleaved rendering, including independent checks
  * of addressing, clipping, texture units and vblank synchronization.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
-#include "scene.h"
+#include "transport.h"
 #include <stdio.h>
 #include <zlib.h>
 #define REQUIRE(e) do { if (!(e)) { \
@@ -404,9 +404,117 @@ static void flip_test(void)
     free(image); free(first); free(ref); free(s); free(c);
 }
 
+/* Register words must remain invisible until the complete packet has
+   arrived. The explicit bump path is independent of address order. */
+static void fifo_guards(void)
+{
+    V2Card *c = calloc(1, sizeof *c);
+    V2Stream *s = calloc(1, sizeof *s);
+    REQUIRE(c && s);
+    configure(c, 800, 600, false);
+    uint32_t color = (1u << 16) | (V2_COLOR1 << 1) | 1, read;
+    REQUIRE(!v2_put(c, V2_CMD, color));
+    v2_fifo_setup(s, false);
+    feed(c, s);
+    REQUIRE(!v2_put(c, V2_COLOR1, 99)); /* no direct register escape */
+    REQUIRE(!v2_put(c, V2_CMD, color)); /* PCI FIFO writes still disabled */
+    c->pci |= V2_PCI_FIFO;
+    REQUIRE(!v2_get(c, V2_CMD, &read) && !v2_get(c, V2_CMD_BUMP, &read));
+    REQUIRE(!v2_put(c, V2_CMD_BUMP, 1));
+    REQUIRE(!v2_put(c, V2_CMD + 65536, 0) && !v2_put(c, V2_CMD + 2, 0));
+    REQUIRE(!v2_put(c, V2_CMD + 0x80000, 0));
+    REQUIRE(v2_put(c, V2_CMD, color));
+    REQUIRE(!c->reg[V2_COLOR1/4] && c->reg[V2_CMD_DEPTH/4] == 1);
+    REQUIRE(!v2_put(c, V2_INIT7, 0) && !v2_put(c, V2_CMD_READ, 0));
+    REQUIRE(v2_put(c, V2_CMD + 12, 42) && !v2_put(c, V2_CMD + 12, 42));
+    REQUIRE(c->reg[V2_CMD_HOLES/4] == 2);
+    REQUIRE(v2_put(c, V2_CMD + 8, color) && c->reg[V2_CMD_HOLES/4] == 1);
+    REQUIRE(!c->reg[V2_COLOR1/4] && c->reg[V2_CMD_MIN/4] == V2_RING_BASE);
+    REQUIRE(v2_put(c, V2_CMD + 4, 123));
+    REQUIRE(c->reg[V2_COLOR1/4] == 42 && !c->reg[V2_CMD_HOLES/4] && !c->reg[V2_CMD_DEPTH/4]);
+    REQUIRE(c->reg[V2_CMD_MIN/4] == V2_RING_BASE + 12 && c->reg[V2_CMD_READ/4] == V2_RING_BASE + 16);
+    REQUIRE(!v2_put(c, V2_CMD, 0)); /* old slots require a local jump */
+    REQUIRE(v2_put(c, V2_CMD + 16, (V2_RING_BASE << 4) | 0x18));
+    REQUIRE(v2_put(c, V2_CMD, (2u << 16) | (V2_COLOR1 << 1) | 1));
+    REQUIRE(v2_put(c, V2_CMD + 4, 0xabcdef) && c->reg[V2_COLOR1/4] == 42);
+    REQUIRE(v2_put(c, V2_CMD + V2_SWIZZLE + 8, 0x12345678) && c->reg[V2_COLOR1/4] == 0x78563412);
+    REQUIRE(v2_put(c, V2_CMD + 12, (2u << 29) | (5 << 15) | (V2_RED << 1) | 4));
+    REQUIRE(v2_put(c, V2_CMD + 16, 10) && v2_put(c, V2_CMD + 20, 20));
+    REQUIRE(v2_put(c, V2_CMD + 24, 7) && !c->reg[V2_RED/4]);
+    REQUIRE(v2_put(c, V2_CMD + 28, 7) && c->reg[V2_RED/4] == 10 &&
+            c->reg[V2_RED/4+1] == 0 && c->reg[V2_RED/4+2] == 20);
+    REQUIRE(v2_put(c, V2_INIT7, 0));
+    /* Never put the FIFO over colour or Z. */
+    REQUIRE(v2_put(c, V2_CMD_BASE, 1u << 16));
+    REQUIRE(v2_put(c, V2_CMD_READ, 0) && v2_put(c, V2_CMD_MIN, UINT32_MAX) &&
+            v2_put(c, V2_CMD_MAX, UINT32_MAX));
+    REQUIRE(!v2_put(c, V2_INIT7, V2_EN | V2_OFFSCREEN));
+    v2_fifo_setup(s, true);
+    feed(c, s);
+    REQUIRE(v2_put(c, V2_CMD + 4, 0x4411));
+    REQUIRE(!v2_put(c, V2_CMD_BUMP, 2) && !v2_put(c, V2_CMD_BUMP, UINT32_MAX));
+    REQUIRE(v2_put(c, V2_CMD, color) && !c->reg[V2_CMD_DEPTH/4]);
+    REQUIRE(v2_put(c, V2_CMD_BUMP, 1) && c->reg[V2_COLOR1/4] == 0x78563412);
+    REQUIRE(v2_put(c, V2_CMD_BUMP, 1) && c->reg[V2_COLOR1/4] == 0x4411);
+    REQUIRE(v2_put(c, V2_INIT7, 0));
+    const uint32_t invalid[] = {
+        1, 4, 7, 8, 0x18, 0x80000000, (1u << 16) | (V2_INIT7 << 1) | 1,
+        (1u << 16) | (V2_CMD_BUMP << 1) | 1, 0xffff8001, 0xffff0001
+    };
+    for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
+        configure(c, 800, 600, false);
+        feed(c, s);
+        c->pci |= V2_PCI_FIFO;
+        REQUIRE(v2_put(c, V2_CMD, invalid[i]) && v2_put(c, V2_CMD + 4, 0));
+        REQUIRE(!v2_put(c, V2_CMD_BUMP, 2));
+    }
+    free(s);
+    free(c);
+    puts("FIFO: publication, holes, swizzle, masked writes, bounds and wrap OK");
+}
+
+static void fifo_scene(void)
+{
+    enum { N = 800 * 600 };
+    V2Card *c = calloc(3, sizeof *c);
+    V2Stream *draw = calloc(1, sizeof *draw), *cmd = calloc(1, sizeof *cmd);
+    uint16_t *ref = malloc(N * 2), *image = malloc(N * 2);
+    REQUIRE(c && draw && cmd && ref && image);
+    v2_z_scene(draw, 800, 600);
+    configure(c+2, 800, 600, false);
+    feed(c+2, draw);
+    REQUIRE(v2_vblank(c+2, NULL) && v2_scanout(c+2, NULL, ref, N));
+    for (int manual = 0; manual <= 1; manual++) {
+        configure(c, 800, 600, true);
+        unsigned end = v2_pack(cmd, draw, manual);
+        for (int board = 0; board < 2; board++) {
+            V2Card *b = c + board;
+            b->pci |= V2_PCI_FIFO;
+            feed(b, cmd);
+            REQUIRE(b->fifo.packets[1] && b->fifo.packets[4] && b->fifo.jumps && !b->fifo.stored);
+            REQUIRE(b->reg[V2_CMD_READ/4] == end && !b->reg[V2_CMD_DEPTH/4] && !b->reg[V2_CMD_HOLES/4]);
+            REQUIRE(b->triangles == c[2].triangles);
+        }
+        REQUIRE(v2_vblank(c, c+1) && v2_scanout(c, c+1, image, N));
+        REQUIRE(!memcmp(image, ref, N * 2));
+        REQUIRE(c[0].rejected + c[1].rejected == c[2].rejected);
+#ifndef V2_STANDALONE
+        memset(image, 0, N * 2);
+        v2_rs_render(800, 600, cmd, image);
+        REQUIRE(!memcmp(image, ref, N * 2));
+#endif
+        printf("FIFO %s: %u words, %u runs, %u masked, %u wraps, read=%08x, CRC32=%08lx\n",
+               manual ? "bump" : "automatic", c->fifo.writes, c->fifo.packets[1],
+               c->fifo.packets[4], c->fifo.jumps, end, crc32(0, (const Bytef *)image, N*2));
+    }
+    free(image); free(ref); free(cmd); free(draw); free(c);
+}
+
 void v2_check(const char *dump)
 {
     check_edges();
+    fifo_guards();
+    fifo_scene();
     depth_test();
     flip_test();
     exercise(640, 480, NULL);

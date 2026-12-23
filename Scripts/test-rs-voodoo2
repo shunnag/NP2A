@@ -59,7 +59,7 @@ def attach_boards(project, edit):
             return;
         }
     }"""))
-    for name in ("v2.inc", "check.c", "scene.h", "raster.h"):
+    for name in ("v2.inc", "check.c", "scene.h", "raster.h", "fifo.h", "transport.h"):
         shutil.copy2(LAB / name, project / "Bench")
         if name.endswith(".h"):
             shutil.copy2(LAB / name, core / "rs")

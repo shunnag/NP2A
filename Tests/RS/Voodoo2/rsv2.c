@@ -10,7 +10,7 @@ typedef struct { ULONG offset, value; } Write;
 #define WINDOW 0x1000000u
 #define PRIMARY 0xd0000000u
 #define SECONDARY (PRIMARY + WINDOW)
-#define INIT 1u
+#define INIT 3u  /* PCI init writes and FIFO writes */
 #define SELECT_SLAVE (1u << 10)
 #define SLAVE (1u << 11)
 #define SNOOP (1u << 23)
@@ -180,6 +180,13 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
     if (b->role && !select_board(b, INIT | SLAVE | SELECT_SLAVE)) return STATUS_IO_DEVICE_ERROR;
     ULONG expected = (1 - (b->reads & 1)) << 10;
     BOOLEAN ready = (READ_REGISTER_ULONG(b->words) & 0x70000c00) == expected;
+    if (b->reads == 1) {
+        /* The second scene went through the off-screen FIFO on both
+           boards. No missing words, incomplete packet or lost wrap. */
+        ready = ready && READ_REGISTER_ULONG(b->words + 0x1e8/4) == AFTER_FIFO &&
+                READ_REGISTER_ULONG(b->words + 0x1f4/4) == 0 &&
+                READ_REGISTER_ULONG(b->words + 0x1f8/4) == 0;
+    }
     if (ready) {
         for (unsigned y = b->role; y < V2_HEIGHT; y += 2) {
             PULONG row = b->words + (0x400000 + y*2048)/4;

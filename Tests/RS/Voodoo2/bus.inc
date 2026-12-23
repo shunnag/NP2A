@@ -151,7 +151,12 @@ V2_API int v2_windows_sync(uint16_t *frame, unsigned pixels)
                i, c->front, (unsigned long long)c->triangles, (unsigned long long)c->fragments,
                (unsigned long long)c->downloads, (unsigned long long)c->rejected);
         V2_REQUIRE(c->triangles && c->fragments && c->downloads);
-        if (!c->front) V2_REQUIRE(c->rejected);
+        if (!c->front) {
+            const V2Fifo *f = &c->fifo;
+            V2_REQUIRE(c->rejected && f->packets[1] && f->packets[4] && f->jumps && !f->stored);
+            printf("WDM FIFO %u: %u words, %u runs, %u masked, %u wraps, read=%08x\n",
+                   i, f->writes, f->packets[1], f->packets[4], f->jumps, c->reg[V2_CMD_READ/4]);
+        }
     }
     return 1;
 }
@@ -250,7 +255,7 @@ V2_API void v2_rs_render(unsigned width, unsigned height, const V2Stream *scene,
     V2_REQUIRE(mode && v2_chip);
     v2_mode(mode, width, height, true);
     for (unsigned i = 0; i < 2; ++i) {
-        unsigned init = V2_PCI_INIT | (i ? V2_PCI_SLAVE : 0);
+        unsigned init = V2_PCI_INIT | V2_PCI_FIFO | (i ? V2_PCI_SLAVE : 0);
         V2_REQUIRE(v2_set(i, 0x40, init) == init);
         for (unsigned j = 0; j < mode->n; ++j) {
             const V2Write *w = mode->words + j;
@@ -259,7 +264,7 @@ V2_API void v2_rs_render(unsigned width, unsigned height, const V2Stream *scene,
         v2_step(2, V2_BASE(i) + V2_INIT6, i ? 0 : V2_MASTER);
     }
     V2_REQUIRE(v2_step(4, V2_BASE(0) + V2_DIM, 0) == (width-1 + (height << 16)));
-    unsigned slave = V2_PCI_INIT | V2_PCI_SLAVE | V2_BASE(0) | V2_PCI_SNOOP;
+    unsigned slave = V2_PCI_INIT | V2_PCI_FIFO | V2_PCI_SLAVE | V2_BASE(0) | V2_PCI_SNOOP;
     V2_REQUIRE(v2_set(1, 0x40, slave) == slave);
     V2_REQUIRE(v2_linked(v2_chip, v2_chip+1));
     for (unsigned i = 0; i < scene->n; ++i) {
