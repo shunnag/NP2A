@@ -185,7 +185,21 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         (covered < 65536u * 512u || (x1 - x0) * (y1 - y0) < 65536)) return false;
     const RS8Image *image[3] = {&q->image, &r->next.image, &r->third.image};
     unsigned sizes[3][RS8_WIDE_LODS], bytes[3] = {0};
+    unsigned source[3] = {0, 1, 2};
     for (unsigned i = 0; i < 3; ++i) {
+        // All samplers in this draw observe the same instant. When
+        // their entire original layouts agree, snapshot the pixels
+        // once, keeping coordinates, filters and blend state separate.
+        if (i && image[i]->levels) {
+            for (unsigned k = 0; k < i; ++k) {
+                if (image[k]->offset[0] == image[i]->offset[0] &&
+                    !memcmp(image[k], image[i], sizeof(RS8Image))) {
+                    source[i] = k;
+                    break;
+                }
+            }
+            if (source[i] != i) continue;
+        }
         for (unsigned j = 0; j < image[i]->levels; ++j) {
             unsigned h = image[i]->height >> j;
             sizes[i][j] = rs8_pitch_at(image[i], j) * rs8_rows(image[i]->format, h ? h : 1);
@@ -246,6 +260,10 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
             RS8Origin *src = rs8_origin + slot;
             src->epoch = r->epoch;
             if (r->epoch) src->image = *image[i];
+        }
+        if (source[i] != i) {
+            *copy = source[i] ? m->next.image : m->image;
+            continue;
         }
         if (reuse[i]) {
             *copy = *reuse[i];

@@ -662,6 +662,52 @@ static void alternating(bool tracked)
     assert(failed && submissions == first + 2 && !rs8_pending());
     same(cpu, gpu, 2, capacity);
     puts("RS3D cross-sampler reuse, capacity flush and failed submission replay exact");
+    // Same draw, same top-level image. First share all three samplers,
+    // then give only the last two a different final mip. Distinct stage
+    // settings must still apply when the texels themselves are shared.
+    texture(&q.image, ram, RS8_8888, 2);
+    RS8Image other = q.image;
+    unsigned tail = other.pitch[1] * (other.height >> 1);
+    unsigned chain = other.pitch[0] * other.height + tail;
+    other.offset[1] += 2 * chain;
+    memset(ram + other.offset[1], 0xc4, tail);
+    assert(rs8_image_valid(&other, XPDM_HEAP, XPDM_BYTES));
+    ref.next.stage.min = test.next.stage.min = 2;
+    ref.next.stage.mip = test.next.stage.mip = 2;
+    ref.third.stage = test.third.stage = test.next.stage;
+    ref.third.stage.color = test.third.stage.color = 7;
+    for (unsigned i = 0; i < 3; ++i) {
+        if (i == 2) {
+            unsigned end = other.offset[1] + tail - 1;
+            nd2_write(&d, ND2_BASE + end, 1, ram[end] ^ 0x80);
+            assert(!d.texture_epoch);
+        }
+        if (tracked) {
+            uint64_t last = test.epoch;
+            rs8_track(&d);
+            test.epoch = d.texture_epoch;
+            assert(test.epoch && (test.epoch != last) == (i != 1));
+        }
+        ref.next.image = test.next.image = i ? other : q.image;
+        ref.third.image = test.third.image = ref.next.image;
+        RS8Vertex v[6];
+        quad(v, 128 * i, 24, 256, 256, 2);
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v + 3);
+        assert(rs8_enqueue(&test, v));
+        assert(rs8_queue.used == (i + 1) * chain);
+        const RS8Material *m = &rs8_queue.map.materials[i];
+        assert(m->next.image.offset[1] == m->third.image.offset[1]);
+        assert((m->image.offset[1] == m->next.image.offset[1]) == (i == 0));
+    }
+    memset(ram, 0x94, XPDM_BYTES);
+    failed = false;
+    fail = tracked;
+    rs8_flush();
+    fail = false;
+    assert(failed == tracked && !rs8_pending());
+    same(cpu, gpu, 2, 3);
+    puts("RS3D shared images within a draw, distinct final mips and edits exact");
     free(cpu);
     free(gpu);
     free(ram);
