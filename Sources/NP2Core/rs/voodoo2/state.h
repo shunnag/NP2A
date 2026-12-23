@@ -25,7 +25,7 @@ static uint32_t v2_crc(uint32_t crc, const void *ptr, unsigned bytes)
 static bool v2_valid(const V2Card *c)
 {
     const V2Fifo *q = &c->fifo;
-    if (c->front > 1 || c->pending > 1 || c->enabled > 1 ||
+    if (c->front > 1 || c->pending > 1 || c->enabled > 1 || !v2_host_valid(c) ||
         ((c->texbase[0] | c->texbase[1]) & 3) || c->texbase[0] >= V2_WORDS ||
         c->texbase[1] >= V2_WORDS || (q->base & 4095) || q->base > 2 * V2_WORDS ||
         q->capacity > 65536 || q->base + 4 * q->capacity > 2 * V2_WORDS ||

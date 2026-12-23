@@ -74,7 +74,8 @@ def attach_boards(project, edit, *, textures=False):
         }
     }"""))
     shutil.copy2(ROOT / "Tests/RS/Win32/dialog.h", project / "Bench")
-    for name in ("raster.h", "texture.h", "texmap.h", "direct.h", "alpha.h", "fifo.h", "setup.h", "video.h", "upload.h"):
+    for name in ("raster.h", "texture.h", "texmap.h", "direct.h", "alpha.h",
+                 "fifo.h", "posted.h", "setup.h", "video.h", "upload.h"):
         shutil.copy2(core / "rs/voodoo2" / name, project / "Bench")
     (core / "rs/raster.h").write_text('#include "voodoo2/raster.h"\n')
     for name in ("v2.inc", "lifecycle.inc", "check.c", "scene.h", "setup-test.inc", "direct-test.inc",

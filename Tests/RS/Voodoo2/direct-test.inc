@@ -76,11 +76,90 @@ static void filter1555_test(V2Card *c)
     }
 }
 
+// The PCI FIFO may contain several swaps. In particular, drawing
+// another frame must not overwrite either of the two pages at scanout.
+static void posted_test(V2Card *cards)
+{
+    const unsigned init = V2_HOST_EN | V2_HOST_LFB | V2_HOST_TEX;
+    for (unsigned count = 1; count <= 2; ++count) {
+        configure(cards, 640, 480, count == 2);
+        V2Surface s;
+        REQUIRE(v2_surface(cards, &s));
+        for (unsigned i = 0; i < count; ++i) {
+            V2Card *c = cards+i;
+            c->pci |= V2_PCI_FIFO;
+            REQUIRE(v2_put(c, V2_INIT0, init));
+            REQUIRE(v2_put(c, V2_FBZ, V2_RGB | V2_BACK));
+            REQUIRE(v2_put(c, V2_CLIP_X, 2) && v2_put(c, V2_CLIP_Y, 2));
+            REQUIRE(v2_put(c, V2_COLOR1, 0x11));
+            REQUIRE(v2_put(c, V2_FILL, 0));
+            REQUIRE(v2_host_write(c, V2_SWAP, 1, UINT32_MAX));
+            for (unsigned j = 2; j <= 7; ++j) {
+                REQUIRE(v2_host_write(c, V2_COLOR1, 0x11*j, UINT32_MAX));
+                REQUIRE(v2_host_write(c, V2_FILL, 0, UINT32_MAX));
+                REQUIRE(v2_host_write(c, V2_SWAP, 1, UINT32_MAX));
+            }
+            REQUIRE(!v2_host_write(c, V2_SWAP, 1, UINT32_MAX));
+            REQUIRE(!v2_host_write(c, V2_SWAP, 0, UINT32_MAX));
+            REQUIRE(v2_host_valid(c));
+            uint32_t value;
+            REQUIRE(v2_get(c, V2_COLOR1, &value) && value == 0x11);
+            REQUIRE(v2_get(c, 0, &value) && (value >> 28) == 7 && (value & 512));
+            REQUIRE(!c->front && c->frame[0] == 0 && c->frame[s.words] == 2);
+        }
+        for (unsigned j = 1; j <= 7; ++j) {
+            REQUIRE(v2_vblank(cards, count > 1 ? cards+1 : NULL));
+            for (unsigned i = 0; i < count; ++i) {
+                V2Card *c = cards+i;
+                uint32_t status;
+                REQUIRE(v2_get(c, 0, &status) && (status >> 28) == 7-j);
+                REQUIRE(((status >> 10) & 3) == (j & 1));
+                REQUIRE(c->frame[s.words*c->front] == v2_rgb(0x11*j));
+                REQUIRE(v2_host_valid(c));
+                if (j == 7) REQUIRE(!c->host.used && (status & 0xfffff3ff) == 0x0ffff03f);
+            }
+        }
+    }
+    configure(cards, 640, 480, false);
+    V2Card *c = cards;
+    c->pci |= V2_PCI_FIFO;
+    REQUIRE(v2_put(c, V2_INIT0, init));
+    REQUIRE(v2_put(c, V2_TEX_MODE, V2_1555 | V2_REPLACE));
+    REQUIRE(v2_put(c, V2_LFB_MODE, 16));
+    REQUIRE(v2_host_write(c, V2_SWAP, 1, UINT32_MAX));
+    REQUIRE(v2_host_write(c, 0xe20000, 0xd0e20000, UINT32_MAX));
+    REQUIRE(!c->host.used && !c->downloads);
+    c->host.head = V2_HOST_SIZE - 2;
+    REQUIRE(v2_host_write(c, V2_TEX, 0x00120034, 0x00ff00ff));
+    REQUIRE(v2_host_write(c, V2_TEX, 0x56007800, 0xff00ff00));
+    REQUIRE(v2_host_write(c, V2_LFB, 0x12340000, 0xffff0000));
+    REQUIRE(v2_host_write(c, V2_LFB, 0x5678, 0xffff));
+    uint32_t upload[] = {1, 2, 3, 4};
+    REQUIRE(!v2_upload(c, 1, c->base + V2_TEX, upload, sizeof upload));
+    REQUIRE(v2_host_valid(c) && c->host.used == 4 && !c->texture[0][0] && !c->stores);
+    c->host.entries[0].off = V2_INIT0;
+    REQUIRE(!v2_host_valid(c));
+    c->host.entries[0].off = V2_LFB;
+    ++c->host.swaps;
+    REQUIRE(!v2_host_valid(c));
+    --c->host.swaps;
+    REQUIRE(v2_vblank(c, NULL));
+    REQUIRE(!c->host.used && !c->host.head && !c->pending && c->stores == 4);
+    REQUIRE(c->reg[V2_PIX_OUT/4] == 2);
+    REQUIRE(c->texture[0][0] == 0x7834 && c->texture[0][1] == 0x5612);
+    REQUIRE(c->frame[0] == 0x5678 && c->frame[1] == 0x1234);
+    REQUIRE(v2_host_write(c, V2_SWAP, 1, UINT32_MAX));
+    REQUIRE(v2_host_write(c, V2_COLOR1, 17, UINT32_MAX));
+    REQUIRE(v2_host_write(c, V2_INIT0, V2_GFX_RESET, UINT32_MAX));
+    REQUIRE(!c->front && !c->pending && !c->host.used && v2_host_valid(c));
+}
+
 static void direct_test(void)
 {
     V2Card *card = calloc(2, sizeof *card);
     REQUIRE(card);
     filter1555_test(card);
+    posted_test(card);
     constant_probes(card);
     uint32_t x = 42;
     REQUIRE(!v2_fixed(0x7fc12345, 12, &x) && !v2_fixed(0xff800000, 12, &x) && x == 42);
@@ -153,7 +232,9 @@ static void direct_test(void)
             REQUIRE(v2_put(c, V2_COLOR1, 0xff0000) && v2_put(c, V2_FILL, 0));
             REQUIRE(c->frame[back] == 0x07e0 && c->frame[v2_index(&s, 0, 0, i)] == 0xf800);
             REQUIRE(v2_put(c, V2_LFB_MODE, 16));
+            uint64_t prev = c->generation[0];
             REQUIRE(v2_put(c, V2_LFB + i * 2048, 0x001f001f));
+            REQUIRE(c->generation[0] == prev + 1);
             REQUIRE(c->frame[back] == 0x07e0 && c->frame[v2_index(&s, 0, 0, i)] == 31);
         }
         REQUIRE(v2_vblank(card, count == 2 ? card + 1 : NULL));

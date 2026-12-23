@@ -59,6 +59,16 @@ static void v2_lifecycle(const char *base)
             v2_publish(n, 0);
             api->reset();
         }
+        // A pending direct PCI swap, masked stores and a second swap
+        // must retire on the same two retraces across a save/restore.
+        v2_pattern(n, 1);
+        v2_pattern(n, 4);
+        CHECK(api->state_save(state) == NP2A_OK);
+        v2_pattern(n, 5);
+        api->reset();
+        CHECK(api->state_load(state) == NP2A_OK);
+        v2_pattern(n, 5);
+        api->reset();
         v2_pattern(n, 1);
         v2_check_image(n, 0);
         CHECK(api->state_save(state) == NP2A_OK);

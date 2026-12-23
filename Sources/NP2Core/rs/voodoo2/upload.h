@@ -37,6 +37,7 @@ static inline bool v2_upload(V2Card *cards, unsigned count, uint32_t address, co
     for (unsigned i = 0; i < count; ++i) {
         if (!(hit & (1u << i))) continue;
         V2Card *c = cards + i;
+        if (v2_wait_for_flip(c, off)) return false;
         if (fifo) {
             V2Fifo *q = &c->fifo;
             if (!(c->pci & V2_PCI_FIFO) ||

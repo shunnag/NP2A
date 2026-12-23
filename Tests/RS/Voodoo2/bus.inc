@@ -187,6 +187,22 @@ V2_API void v2_pattern(unsigned count, unsigned action)
         if (count == 2) V2_REQUIRE(v2_chip[1].reg[V2_PIX_OUT/4] == 1);
         V2_REQUIRE(!rs_v2_read(pixels, 4));
         rs_v2_write(base + V2_SWAP, 4, 1);
+    } else if (action == 4) {
+        for (unsigned i = 0; i < count; ++i)
+            rs_v2_write(V2_BASE(i) + V2_INIT0, 4, V2_3D | V2_HOST_EN | V2_HOST_LFB);
+        rs_v2_write(pixels, 1, 0xef);
+        rs_v2_write(pixels+1, 1, 0xbe);
+        rs_v2_write(pixels+2048, 2, 0x3156);
+        rs_v2_write(base + V2_SWAP, 4, 1);
+        V2_REQUIRE((rs_v2_read(base, 4) >> 28) == 2 && !rs_v2_read(pixels, 4));
+    } else if (action == 5) {
+        V2_REQUIRE((rs_v2_read(base, 4) >> 28) == 2 && !rs_v2_read(pixels, 4));
+        rs_v2_retrace();
+        V2_REQUIRE((rs_v2_read(base, 4) >> 28) == 1);
+        V2_REQUIRE(rs_v2_read(pixels, 2) == 0xf800 && rs_v2_read(pixels+2048, 2) == 0x07e0);
+        rs_v2_retrace();
+        V2_REQUIRE((rs_v2_read(base, 4) >> 28) == 0);
+        V2_REQUIRE(rs_v2_read(pixels, 2) == 0xbeef && rs_v2_read(pixels+2048, 2) == 0x3156);
     } else if (action == 2) {
         V2_REQUIRE(rs_v2_read(base, 4) & (1u << 28));
         rs_v2_retrace();

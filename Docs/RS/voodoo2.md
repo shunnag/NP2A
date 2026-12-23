@@ -127,6 +127,18 @@ Scripts/test-rs-voodoo2 --benchmark-upload --textures --verify-metal
 
 [仕様書の5.34〜5.39節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=62)をもとに、[各ボードの24ビットのカウンタ](../../Sources/NP2Core/rs/voodoo2/raster.h)をホストの累積統計から分離しています。三角形、入力画素、Z比較で除外した画素、出力画素を数え、全面塗りつぶしでは出力画素だけが増えます。クロマキーとアルファテストによる除外は未対応です。`nopCMD` のビット0で画素、ビット1で三角形のカウンタを消去できます。Metalで描いている間にゲストが統計を読むと、[部分読み出しを含めて](../../Sources/NP2Core/rs/voodoo2.c)その描画の完了を待ちます。
 
+### 垂直帰線を待つ間のPCI書き込み
+
+初期のGlideには、コマンドパケットを使わずPCI経由でレジスタに直接書くものがあります。[仕様書5.1節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=30)のSTATUSのビット30～28と[5.25節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=59)に従い、画面切り替え要求を最大7回まで数えます。表示中の面は垂直帰線で1回ずつ入れ替えます。待ち件数だけを増やすと、後から来た描画で未表示の面を上書きしてしまいます。
+
+- [直接書き込みの処理](../../Sources/NP2Core/rs/voodoo2/posted.h)では、PCIとメモリのFIFOを有効にした場合、同期要求の後に来た書き込みを順に保持します。LFBとテクスチャはそれぞれ `fbiInit0` のビット11と12で選びます。部分書き込みの結合は処理する時点で行います。連続転送の高速経路も、処理待ちのデータを追い越せません。
+- 1枚でもSLIでも、帰線時に表示面を確定してから、次の同期要求まで実行します。読み出しは現在のレジスタを参照します。パケット経由の命令は従来どおりカード内のコマンドFIFOから読み出します。
+- [Glideの初期化](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/sst1/glide/src/disst.c#L113-L116)が指定する `0xE20000` はPCI転送時の不具合を避けるための書き込み先です。4番目のTMUはないので、これでテクスチャやFIFOが変わることはありません。
+
+実装はダブルバッファ、同期間隔0の範囲です。待ち行列はカードごとに最大65,535件です。上限を超える書き込みや8個目の同期要求は受け付けません。PCIバスを占有する時間、メモリの調停、トリプルバッファは再現していません。Voodoo2を使った旧RSの保存状態は形式が異なります。更新前にゲストをシャットダウンしてください。
+
+[単体試験](../../Tests/RS/Voodoo2/direct-test.inc)で7画面の順序、マスク付き書き込み、循環の境界、リセットを検査します。[本体の保存・復元試験](../../Tests/RS/Voodoo2/lifecycle.inc)では同期要求の間に1バイトずつ色を書き、保存・再開を挟んだ場合も2回の帰線で同じ色が見えることを確認します。
+
 ### 16ビット表示での色の丸め
 
 [fbzMode のビット8と11](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=49)はRGBを合成した後の処理を選びます。無効なら下位ビットを切り捨てます。有効なら4×4または2×2の位置ごとのしきい値でRGB565に変換します。2×2には[他機種でのビデオメモリ試験を通したMAMEの値](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_render.cpp)を使いました。PC-98の実機での照合は残っています。

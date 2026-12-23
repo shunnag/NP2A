@@ -200,27 +200,7 @@ static void v2_write_word(uint32_t address, uint32_t value, uint32_t mask)
     if (off == V2_CMD_BUMP && mask == UINT32_MAX && v2_batch(hit, value)) return;
     for (unsigned i = 0; i < rs_v2_count; ++i) {
         if (!(hit & (1u << i))) continue;
-        V2Card *c = v2_chip + i;
-        uint32_t data = value;
-        if (mask != UINT32_MAX) {
-            uint32_t old;
-            if (off >= V2_LFB) {
-                uint16_t *p = NULL;
-                if (off >= V2_TEX) p = v2_tex_target(c, off);
-                else if (!v2_lfb_target(c, off, true, &p)) continue;
-                if (!p) continue;
-                old = p[0] | ((uint32_t)p[1] << 16);
-                if (off < V2_TEX) {
-                    // Only count pixels touched by enabled byte lanes.
-                    unsigned pixels = !!(mask & 0xffffu) + !!(mask >> 16);
-                    v2_lfb_store(c, p, (old & ~mask) | (data & mask), pixels);
-                    continue;
-                }
-            } else if (off < 1024) old = c->reg[off/4];
-            else continue;
-            data = (old & ~mask) | (data & mask);
-        }
-        (void)v2_put(c, off, data);
+        (void)v2_host_write(v2_chip + i, off, value, mask);
     }
 }
 

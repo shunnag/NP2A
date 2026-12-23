@@ -60,6 +60,15 @@ typedef struct {
     uint8_t port[8], pll[16][2], latch, read, write;
 } V2Dac;
 
+// Host PCI writes waiting for a synchronized direct swap. The packet
+// FIFO lives in card memory and has a separate parser and read pointer.
+enum { V2_HOST_SIZE = 65536, V2_HOST_LFB = 1 << 11, V2_HOST_TEX = 1 << 12, V2_HOST_EN = 1 << 13 };
+typedef struct { uint32_t off, value, mask; } V2HostWrite;
+typedef struct {
+    uint32_t head, used, swaps;
+    V2HostWrite entries[V2_HOST_SIZE];
+} V2Host;
+
 typedef struct {
     uint32_t base, pci;
     uint8_t enabled;
@@ -73,6 +82,7 @@ typedef struct {
     V2Fifo fifo;
     uint16_t frame[V2_WORDS];
     uint16_t texture[2][V2_WORDS];
+    V2Host host;
 } V2Card;
 
 typedef struct {
@@ -511,7 +521,7 @@ static inline void v2_lfb_store(V2Card *c, uint16_t *p, uint32_t value, unsigned
     c->stores += 2;
     if (!(c->reg[V2_LFB_MODE/4] & 15)) {
         v2_count(c, V2_PIX_OUT, pixels);
-        ++c->generation[c->front ^ !!(c->reg[V2_LFB_MODE/4] & 16)];
+        ++c->generation[c->front ^ !!(c->reg[V2_LFB_MODE/4] & 16) ^ c->pending];
     }
 }
 
@@ -627,7 +637,10 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
     case V2_INIT4: case V2_INIT5: case V2_INIT6: case V2_DIM:
     case V2_PORCH: case V2_HSYNC: case V2_VSYNC:
         if (!(c->pci & V2_PCI_INIT)) return false;
-        if (reg == V2_INIT0 && (val & V2_GFX_RESET)) c->pending = c->front = 0;
+        if (reg == V2_INIT0 && (val & (V2_GFX_RESET | V2_FIFO_RESET))) {
+            if (val & V2_GFX_RESET) c->pending = c->front = 0;
+            if (c->host.used) memset(&c->host, 0, sizeof c->host);
+        }
         if (reg == V2_INIT5) val = (val & ~V2_CABLE) | (c->reg[reg/4] & V2_CABLE);
         break;
     case V2_CLIP_X: case V2_CLIP_Y: case V2_FBZ: case V2_COLOR_PATH:
@@ -649,6 +662,7 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
 static bool v2_put(V2Card *c, unsigned off, uint32_t val)
 {
     if (off & 3 || off >= 0x1000000) return false;
+    if (off == V2_INIT7 && (val & V2_EN) && c->host.used) return false;
     if (off == V2_INIT7 || (off >= V2_CMD_BASE && off <= V2_CMD_HOLES))
         return v2_fifo_control(c, off, val);
     if (c->reg[V2_INIT7/4] & V2_EN) {
@@ -665,6 +679,8 @@ static bool v2_put(V2Card *c, unsigned off, uint32_t val)
     return v2_issue(c, off, val);
 }
 
+#include "posted.h"
+
 static bool v2_get(V2Card *c, unsigned off, uint32_t *value)
 {
     if (off & 3 || off >= V2_TEX || off == V2_CMD_BUMP) return false;
@@ -674,7 +690,7 @@ static bool v2_get(V2Card *c, unsigned off, uint32_t *value)
         *value = c->dac.latch;
         return true;
     }
-    *value = off ? c->reg[off/4] : (0x0ffff03fu | (c->front << 10) | (c->pending << 28));
+    *value = off ? c->reg[off/4] : v2_host_status(c);
     return true;
 }
 
@@ -746,6 +762,8 @@ static bool v2_vblank(V2Card *a, V2Card *b)
         }
         // Complete pending swaps on the same edge before accepting any
         // commands that draw to the next back buffer.
+        if (a->host.used) v2_host_drain(a);
+        if (b && b->host.used) v2_host_drain(b);
         if (a->reg[V2_INIT7/4] & V2_EN) (void)v2_fifo_drain(a);
         if (b && (b->reg[V2_INIT7/4] & V2_EN)) (void)v2_fifo_drain(b);
     }
