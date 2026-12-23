@@ -233,6 +233,7 @@ static void geometry(unsigned cards, bool dual, bool replay, bool blocks)
     assert(rs8_target(&ref, cpu, cards, &d, &q) && rs8_target(&test, gpu, cards, &d, &q));
     uint64_t tc = 0, tg = 0;
     unsigned before = submissions, bins = tiled;
+    RS8Stats totals = rs8_stats;
     texture(&q.image, ram, RS8_8888, 1);
     if (dual) {
         // Give stage one a different format, pitch, mip layout and
@@ -308,6 +309,10 @@ static void geometry(unsigned cards, bool dual, bool replay, bool blocks)
     tg += now() - start;
     fail = false;
     assert(failed == replay && !rs8_pending());
+    assert(rs8_stats.batches == totals.batches + !replay && rs8_stats.replays == totals.replays + replay);
+    assert(rs8_stats.metal == totals.metal + (replay ? 0 : layers * per_layer));
+    assert(rs8_stats.replayed == totals.replayed + (replay ? layers * per_layer : 0));
+    assert(rs8_stats.direct == totals.direct);
     assert(submissions == before + 1 && tiled == bins + 1);
     same(cpu, gpu, cards, layers);
     printf("RS3D tiles%s %ux%u cards=%u layers=%u geometry=%u CPU=%.2fms %s=%.2fms VRAM, Z, counters exact\n",

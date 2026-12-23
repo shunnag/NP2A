@@ -25,7 +25,7 @@ static const D3DFORMAT formats[] = {
     D3DFMT_R5G6B5, D3DFMT_X1R5G5B5, D3DFMT_A1R5G5B5,
     D3DFMT_A4R4G4B4, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8
 };
-static const WORD indices[] = {0, 1, 2, 2, 1, 3};
+enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
 static BOOL small, transform, dual, effects, compressed;
@@ -80,27 +80,38 @@ static unsigned top(unsigned n) { return height / 2 - 88 + n / 3 * 112; }
 
 static BOOL tile(unsigned n, unsigned level, BOOL behind)
 {
-    TL v[4];
-    Model model[4];
-    Dual two[4];
-    for (unsigned j = 0; j < 4; j++) {
+    // A grid tests shared edges and produces a batch large enough for
+    // the regular Metal path without special driver or host settings.
+    TL v[VERTICES];
+    Model model[VERTICES];
+    Dual two[VERTICES];
+    WORD indices[TRIANGLES * 3];
+    for (unsigned j = 0; j < VERTICES; j++) {
+        unsigned x = j % ROW, y = j / ROW;
+        if (x < SIDE && y < SIDE) {
+            WORD *p = indices + (y * SIDE + x) * 6;
+            p[0] = j;
+            p[1] = p[4] = j + 1;
+            p[2] = p[3] = j + ROW;
+            p[5] = j + ROW + 1;
+        }
         TL *p = v + j;
-        p->x = (int)(left(n) + (j & 1) * 64) - .5f;
-        p->y = (int)(top(n) + (j >> 1) * 64) - .5f;
+        p->x = (int)(left(n) + x * (64 / SIDE)) - .5f;
+        p->y = (int)(top(n) + y * (64 / SIDE)) - .5f;
         p->z = behind ? .75f : .25f;
         p->rhw = 1;
         p->color = 0xffffffff;
         float scale = level == 0 ? .5f : level == 1 ? 1.f : 2.f;
-        p->u = (j & 1) ? scale : 0;
-        p->v = (j & 2) ? scale : 0;
+        p->u = scale * x / SIDE;
+        p->v = scale * y / SIDE;
         if (transform) model[j] = (Model){p->x, p->y, p->z, 0, 0, -1, p->u, p->v};
         if (dual) {
             float reverse = level == 0 ? 2.f : level == 1 ? 1.f : .5f;
-            two[j] = (Dual){model[j], (j & 1) ? reverse : 0, (j & 2) ? reverse : 0};
+            two[j] = (Dual){model[j], reverse * x / SIDE, reverse * y / SIDE};
             if (effects) two[j].u = two[j].v = .25f;
         }
     }
-    // Leave both triangles transparent when checking alpha rejection.
+    // Leave both draws transparent when checking alpha rejection.
     unsigned index = compressed && transparent(n, level) ? n : (n + behind) % IMAGES;
     IDirect3DTexture8 *first = images[index], *second = images[(index + 1) % IMAGES];
     if (effects) {
@@ -110,7 +121,7 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
     TRY("SetTexture", IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8 *)first));
     if (dual) TRY("Texture 1", IDirect3DDevice8_SetTexture(dev, 1, (IDirect3DBaseTexture8 *)second));
     const void *vertices = dual ? (const void *)two : transform ? (const void *)model : (const void *)v;
-    TRY("Indexed draw", IDirect3DDevice8_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST, 0, 4, 2,
+    TRY("Indexed draw", IDirect3DDevice8_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST, 0, VERTICES, TRIANGLES,
                                                                indices, D3DFMT_INDEX16, vertices,
                                                                dual ? sizeof(Dual) : transform ? sizeof(Model) : sizeof(TL)));
     return TRUE;
@@ -169,6 +180,19 @@ static BOOL lighting(unsigned level)
     material.Diffuse.r = material.Diffuse.g = material.Diffuse.b = material.Diffuse.a = 1;
     TRY("World matrix", IDirect3DDevice8_SetTransform(dev, D3DTS_WORLD, &world));
     TRY("Material", IDirect3DDevice8_SetMaterial(dev, &material));
+    if (!dual && !compressed && level) {
+        // Sum eight equal lamps. Replacing an enabled handle also checks
+        // that the compact array and each indexed source stay in sync.
+        if (level == 2) TRY("Light disable", IDirect3DDevice8_LightEnable(dev, 3, FALSE));
+        light.Diffuse.r = light.Diffuse.g = .125f;
+        light.Diffuse.b = level == 2 ? 0.f : .125f;
+        for (unsigned i = 0; i < 8; ++i) {
+            unsigned slot = level == 2 && i == 3 ? 8 : i;
+            TRY("Eight lights", IDirect3DDevice8_SetLight(dev, slot, &light));
+            TRY("Eight enables", IDirect3DDevice8_LightEnable(dev, slot, TRUE));
+        }
+        return TRUE;
+    }
     TRY("Directional light", IDirect3DDevice8_SetLight(dev, 3, &light));
     TRY("Light enable", IDirect3DDevice8_LightEnable(dev, 3, TRUE));
     return TRUE;

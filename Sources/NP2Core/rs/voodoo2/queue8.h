@@ -16,6 +16,13 @@ typedef struct {
 } RS8Queue;
 
 static RS8Queue rs8_queue;
+
+// Host diagnostics only, never part of a save state. A small draw sent
+// directly to the CPU is different from replay of an uncommitted batch.
+typedef struct {
+    uint64_t ends, draws, batches, metal, direct, replays, replayed, refused;
+} RS8Stats;
+static RS8Stats rs8_stats;
 static bool rs8_pending(void) { return rs8_queue.region.faces != 0; }
 
 static void rs8_replay(const RS8Queue *a)
@@ -68,6 +75,8 @@ static void rs8_flush(void)
     rs8_plane(a, false);
     if (rs8_metal_run(&a->region, stats)) {
         rs8_plane(a, true);
+        rs8_stats.batches++;
+        rs8_stats.metal += r->faces;
         for (unsigned i = 0; i < a->region.cards; ++i) {
             V2Card *c = a->chip + i;
             unsigned pixels = stats[i], z = stats[i + 2], alpha = stats[i + 4];
@@ -78,7 +87,11 @@ static void rs8_flush(void)
             v2_count_pixels(c, pixels + z + alpha, z, pixels);
             v2_count(c, V2_ALPHA_FAIL, alpha);
         }
-    } else rs8_replay(a);
+    } else {
+        rs8_replay(a);
+        rs8_stats.replays++;
+        rs8_stats.replayed += r->faces;
+    }
     *a = (RS8Queue){0};
 }
 

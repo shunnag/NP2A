@@ -435,7 +435,11 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     case RS8_DUAL_PROBE:
     case RS8_MODEL_PROBE:
     case RS8_PROBE:
+        return ND2_OK;
     case RS8_END:
+#ifdef RS8_METAL
+        rs8_stats.ends++;
+#endif
         return ND2_OK;
     case RS8_CLEAR:
         if (!q.clear || q.clear > 3 || q.left >= q.right || q.top >= q.bottom ||
@@ -471,7 +475,13 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             verts = rs8_model_vertices(d, &q, &data->model.tl, dual ? &data->second : NULL);
         else verts = rs8_vertices(d, &q, &r.next);
         if (!verts) return ND2_INVALID;
+#ifdef RS8_METAL
+        rs8_stats.draws++;
+#endif
         if (q.count && !rs8_enqueue(&r, verts)) {
+#ifdef RS8_METAL
+            rs8_stats.direct += q.count;
+#endif
             rs8_flush();
             for (unsigned i = 0; i < q.count; ++i) rs8_triangle(&r, verts + i * 3);
         }

@@ -7,6 +7,7 @@
 #include <pccore.h>
 #include <statsave.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include "NP2A.h"
 #include "rs_voodoo2.h"
 #define V2_BATCH
@@ -28,7 +29,11 @@ unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
 {
     if (!rs_v2_count || (op != RS8_COMMAND && !xpdm_copy_op(op))) return ND2_UNSUPPORTED;
     if (op != RS8_COMMAND || v2_submitted) v2_finish();
-    if (op == RS8_COMMAND) return rs8_issue(d, v2_chip, rs_v2_count);
+    if (op == RS8_COMMAND) {
+        unsigned result = rs8_issue(d, v2_chip, rs_v2_count);
+        if (result != ND2_OK) rs8_stats.refused++;
+        return result;
+    }
     return v2_readback(d, op, v2_chip, rs_v2_count);
 }
 
@@ -253,6 +258,16 @@ void rs_v2_destroy(void)
 {
     v2_finish();
     if (rs_v2_count) {
+        if ((rs8_stats.draws || rs8_stats.refused) && getenv("NP2A_RS_STATS")) {
+            const RS8Stats *s = &rs8_stats;
+            fprintf(stderr, "RS8 ends=%llu draws=%llu batches=%llu metal=%llu direct=%llu "
+                    "replays=%llu replayed=%llu refused=%llu\n",
+                    (unsigned long long)s->ends, (unsigned long long)s->draws,
+                    (unsigned long long)s->batches, (unsigned long long)s->metal,
+                    (unsigned long long)s->direct, (unsigned long long)s->replays,
+                    (unsigned long long)s->replayed, (unsigned long long)s->refused);
+        }
+        rs8_stats = (RS8Stats){0};
         rs8_metal_close();
         rs_v2_metal_close();
     }

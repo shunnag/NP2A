@@ -111,6 +111,26 @@ def tile_pixels(image, fullscreen_width=0):
     return result.hexdigest()
 
 
+def check_raster(path, boards, renderer):
+    # Keep private file paths and unrelated app output out of test logs.
+    rows = re.findall(rb"^RS8 ends=(\d+) draws=(\d+) batches=(\d+) metal=(\d+) direct=(\d+) "
+                      rb"replays=(\d+) replayed=(\d+) refused=(\d+)$", (path / "log").read_bytes(), re.M)
+    if not rows and renderer == "auto":
+        return  # Older apps still provide the on-screen test.
+    require(len(rows) == 1, "Expected one RS8 diagnostic interval")
+    ends, draws, batches, metal, direct, replays, replayed, refused = map(int, rows[0])
+    frames = 18 if boards == 2 else 12
+    faces = frames * 6 * 2 * 32
+    print(f"RS8 ends={ends} draws={draws} batches={batches} metal={metal} direct={direct} "
+          f"replays={replays} replayed={replayed} refused={refused}")
+    require(ends >= frames and draws >= 12 * frames and metal + direct + replayed == faces and not refused,
+            "Incomplete Direct3D 8 draw stream")
+    if renderer == "metal":
+        require(metal == faces and batches and not replays, "Metal did not commit every test triangle")
+    elif renderer == "cpu":
+        require(direct == faces and not (batches or replays), "Unexpected Metal submission in CPU mode")
+
+
 def check_d3d8(image, cards, tl, dual=False, bump=False, dxt=False):
     # The probe pauses only after presenting the last XRGB frame and
     # verifying all six textures in all modes. Check it a second time
@@ -322,6 +342,8 @@ def playback(args, binary, path):
         cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
     env["NP2A_RS_STATS"] = "1"
+    if args.rsdx8_renderer == "cpu":
+        env["NP2A_RS_VOODOO2_METAL"] = "0"
     if not args.defaults:
         env.update(NP2A_RS_ENGINE=args.mode, NP2A_RS_SMP="auto")
     if args.trace_pacing:
@@ -440,6 +462,7 @@ def playback(args, binary, path):
     elif args.rsdx8_fd:
         capture = result / f"frame-{args.frames:06d}.png"
         check_d3d8(capture, args.voodoo2, args.rsdx8_tl, args.rsdx8_dual, args.rsdx8_bump, args.rsdx8_dxt)
+        check_raster(path, args.voodoo2, args.rsdx8_renderer)
         if args.rsdx8_png:
             with args.rsdx8_png.open("xb") as dest:
                 dest.write(capture.read_bytes())
@@ -484,6 +507,8 @@ def main():
     p.add_argument("--rsdx8-dual", action="store_true", help="also require both v0.5.2 texture stages (implies --rsdx8-tl)")
     p.add_argument("--rsdx8-dxt", action="store_true", help="check DXT1-5 and alpha test (v0.5.5)")
     p.add_argument("--rsdx8-bump", action="store_true", help="check DOT3 and environment mapping (v0.5.3)")
+    p.add_argument("--rsdx8-renderer", choices=("auto", "metal", "cpu"), default="auto",
+                   help="verify actual GPU completion or run the same grid entirely on CPU")
     p.add_argument("--rsdx8-png", type=Path, help="save the verified final full-screen Direct3D 8 image")
     p.add_argument("--rshal-flip", action="store_true", help="check two palettes in both window and fullscreen")
     p.add_argument("--rshal-modes", action="store_true",
@@ -527,6 +552,8 @@ def main():
             p.error("--rsdx8-png requires an unused .png path")
         if not 2000 <= args.frames - args.rsdx8_fd <= 7000:
             p.error("allow 2000..7000 frames after inserting the RSDX8 floppy")
+    elif args.rsdx8_renderer != "auto":
+        p.error("--rsdx8-renderer requires --rsdx8-fd")
     elif args.rsdx8_tl or args.rsdx8_png:
         p.error("--rsdx8-tl, --rsdx8-dual, --rsdx8-bump, --rsdx8-dxt and --rsdx8-png require --rsdx8-fd")
     elif args.llvm_mingw and args.rshal_fd is None:
