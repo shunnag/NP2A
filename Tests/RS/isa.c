@@ -213,7 +213,7 @@ static void decoder(void)
         for (unsigned i = 0; i < 3; ++i) {
             uint8_t v[] = {d ? 0xf2 : 0xf3, 0x0f, i == 2 ? 0x59 : 0x10 + i, 0x53, 0xf8};
             assert(rs_decode(&x, v, sizeof(v), 3) == 5);
-            assert(x.kind == RS_XMM_DIRECT && x.width == (d ? 8 : 4) && x.cycles == 2);
+            assert(x.kind == RS_PACK && x.width == (d ? 8 : 4) && x.cycles == 2);
             assert(rs_memory(&x) && rs_stores(&x) == (i == 1) && x.base == RS_BX);
             assert(x.disp == (uint32_t)-8 && x.seg == RS_DS);
             v[3] = 0xd3;
@@ -229,7 +229,7 @@ static void decoder(void)
             assert(rs_decode(&x, code+off, len-1, 3) && x.kind == RS_SERVICE);
             assert(rs_decode(&x, code+off, len, 3) == len && x.cycles == 2);
             bool zip = sub == 0x14 || sub == 0x15;
-            assert(x.kind == (zip ? RS_PACK : RS_XMM_DIRECT));
+            assert(x.kind == RS_PACK);
             assert(x.width == (zip ? 16 : 8) && x.extra == (zip ? 2+p : p));
             assert(rs_memory(&x) && rs_stores(&x) == (!zip && (sub & 1)));
             if (zip) {

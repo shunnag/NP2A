@@ -230,20 +230,15 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             } else {
                 if (m >= 0xc0 && ((second & 1) || x.extra)) goto assist;
                 x.cc = second & 4 ? RSV_HIGH64 : RSV_LOW64;
-                // The register form can enter a full XMM trace. Memory
-                // touches exactly eight bytes, with no alignment promise.
-                if (m >= 0xc0) x.kind = RS_PACK;
+                // Memory touches one lane, registers still use the XMM bank.
+                x.kind = RS_PACK;
                 x.width = m >= 0xc0 ? 16 : 8;
             }
             operands(&s, &x, m, !(second & 1));
         } else if (rs_decode_xmm(&x, second, defaults)) {
             m = take(&s, 1);
-            // MOVSS, MOVSD and scalar arithmetic have one short memory
-            // operand. A packed trace must never widen it to the XMM bank.
-            if (x.rep && m < 0xc0) {
-                x.kind = RS_XMM_DIRECT;
-                x.width = x.extra ? 8 : 4;
-            }
+            // Keep the bus operand short even when a trace uses XMM registers.
+            if (x.rep && m < 0xc0) x.width = x.extra ? 8 : 4;
             operands(&s, &x, m, second != 0x11 && second != 0x29);
             if (second == 0xc2) x.imm = take(&s, 1);
         } else goto assist;

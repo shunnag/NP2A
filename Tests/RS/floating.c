@@ -61,6 +61,8 @@ static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, b
 }
 #else
 #include "trace.h"
+#include <sys/mman.h>
+#include <unistd.h>
 static bool afp;
 static unsigned retries;
 static RSNative compile(unsigned op, unsigned w, bool scalar, bool alias, bool checked)
@@ -112,6 +114,64 @@ static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, b
     __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(c), "=r"(d) :: "memory");
     assert(a == c && b == d);
     return f;
+}
+
+// Check the actual Arm instructions next to a protected page, including
+// an unaligned path and a rejected window. A scalar register move is not
+// the reference for MOVSS/MOVSD from memory: the latter zero the top.
+static void xmm_memory(void)
+{
+    long page = sysconf(_SC_PAGESIZE);
+    assert(page > 32);
+    size_t bytes = (size_t)page * 2;
+    uint8_t *mapped = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    assert(mapped != MAP_FAILED && !mprotect(mapped + page, page, PROT_NONE));
+    unsigned cases = 0;
+    const uint8_t sub[] = {0x12, 0x13, 0x16, 0x17, 0x10, 0x11, 0x51, 0x58, 0x59, 0x5c, 0x5d, 0x5e, 0x5f};
+    for (unsigned i = 0; i < sizeof sub; ++i) for (unsigned pd = 0; pd < 2; ++pd) {
+        bool half = i < 4, arithmetic = i >= 6, store = !arithmetic && (sub[i] & 1);
+        unsigned offset = half && (sub[i] & 4) ? 8 : 0;
+        unsigned w = half || pd ? 8 : 4;
+        uint8_t body[] = {half ? 0x66 : pd ? 0xf2 : 0xf3, 0x0f, sub[i], 0x3b, 0xeb, 0}; // xmm7, [ebx]
+        unsigned skip = half && !pd;
+        body[5] = (uint8_t)(skip - sizeof body);
+        RSBlock b = {0};
+        RSCode out;
+        rs_decode_block(&b, body + skip, sizeof body - skip, 3);
+        assert(b.count == 2 && b.op[0].width == w && rs_stores(b.op) == store);
+        assert(rs_lower_target(&b, &out, false, afp, false));
+        assert(b.plan.bank == 16 && b.plan.xmm && !b.plan.promoted && b.plan.nmem == 1);
+        RSNative run = rs_host_publish(out.words, out.bytes);
+        assert(run);
+        for (unsigned pad = 0; pad < 16; ++pad) for (unsigned reject = 0; reject < 2; ++reject) {
+            uint8_t *ptr = mapped + page - w - pad, expected[32];
+            RSFloat x = {.q = {0x400000003f800000ull, 0x7ff0000000000001ull}};
+            RSFloat y = {.q = {pd ? 0x4010000000000000ull : 0x40800000u}};
+            RSFrame f = {.budget = 9, .guest_fpcr = rs_fp_jit_control(0x1f80, !afp)};
+            f.r[RS_BX] = reject;
+            f.window[0] = rs_window((uintptr_t)ptr, 0, 0);
+            memset(mapped + page - sizeof expected, 0x9d, sizeof expected);
+            memcpy(ptr, y.byte, w);
+            memcpy(expected, mapped + page - sizeof expected, sizeof expected);
+            memcpy(&f.vectors[7], &x, 16);
+            unsigned flags = 0;
+            if (!reject) {
+                if (arithmetic) flags = rs_fp_soft(&x, &y, sub[i], w, true, 0x1f80);
+                else if (store) memcpy(expected + sizeof expected - w - pad, x.byte + offset, w);
+                else {
+                    if (!half) memset(&x, 0, 16);
+                    memcpy(x.byte + offset, y.byte, w);
+                }
+            }
+            run(&f);
+            assert(f.iterations == 1 - reject && f.budget == (int)(9 * reject));
+            assert(!memcmp(expected, mapped + page - sizeof expected, sizeof expected));
+            assert(!memcmp(&f.vectors[7], &x, 16) && rs_fp_status(f.guest_fpsr) == flags);
+            ++cases;
+        }
+    }
+    assert(!munmap(mapped, bytes));
+    printf("%u short XMM memory comparisons OK\n", cases);
 }
 
 static void retry_memory(void)
@@ -229,6 +289,7 @@ int main(int argc, char **argv)
 #if !defined(__x86_64__)
     afp = rs_fp_available();
     if (!afp && getenv("REQUIRE_AFP")) { fputs("FEAT_AFP unavailable\n", stderr); return 1; }
+    xmm_memory();
     retry_memory();
 #endif
     unsigned count = 0, errors = 0;

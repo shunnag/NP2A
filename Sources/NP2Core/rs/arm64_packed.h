@@ -7,7 +7,7 @@
 static inline void vector_transfer(Emit *e, bool store, unsigned width, unsigned reg,
                                    unsigned base, unsigned off)
 {
-    uint32_t op = width == 8 ? 0xfd000000 : 0x3d800000;
+    uint32_t op = width == 4 ? 0xbd000000 : width == 8 ? 0xfd000000 : 0x3d800000;
     put(e, op | (!store << 22) | ((off / width) << 10) | (base << 5) | reg);
 }
 
@@ -337,12 +337,21 @@ static void vector_shuffle(Emit *e, const RSOp *o, unsigned d, unsigned s, uint3
 static void vector_op(Emit *e, const RSOp *o, unsigned pointer)
 {
     unsigned d = o->dst, s = o->src, width = o->width;
+    if (width == 8 && (o->cc == RSV_LOW64 || o->cc == RSV_HIGH64)) {
+        // LD1/ST1 {Vt.D}[lane] transfers exactly one doubleword. Unlike
+        // LDR D it preserves the other half of the destination.
+        uint32_t high = o->cc == RSV_HIGH64 ? 0x40000000u : 0;
+        put(e, high | (pointer << 5) | (d == RS_MEM ? 0x0d008400 | s : 0x0d408400 | d));
+        return;
+    }
     if (d == RS_MEM) {
         vector_transfer(e, true, width, s, pointer, 0);
         return;
     }
     if (s == RS_MEM) {
-        if (o->cc == RSV_MOVE) {
+        // MOVSS/MOVSD from memory clear the rest of the register. The
+        // register forms below merge a lane and preserve the high bits.
+        if (o->cc == RSV_MOVE || (o->cc == RSV_UNALIGNED && o->rep)) {
             vector_transfer(e, false, width, d, pointer, 0);
             return;
         }

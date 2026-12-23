@@ -123,8 +123,11 @@ static bool plan(RSBlock *b, RSFlow *flow, unsigned n)
         }
         if (k == RS_PACK) {
             // Only one register bank is live. MMX aliases the x87 stack.
-            if (p.bank && p.bank != o->width) return false;
-            p.bank = o->width;
+            // Scalar SSE and half moves access 4 or 8 bytes in memory,
+            // but the inactive lanes still belong to a 16-byte register.
+            unsigned bank = rs_xmm_encoding(o->cc) ? 16 : o->width;
+            if (p.bank && p.bank != bank) return false;
+            p.bank = bank;
             if (o->src < 8) p.vector_inputs |= 1u << o->src;
             if (o->dst < 8) {
                 // A failed first guard must preserve the destination.
