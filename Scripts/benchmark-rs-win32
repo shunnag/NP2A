@@ -40,6 +40,7 @@ DESKTOP_APIS = {
               "IntersectClipRect": 20, "ExcludeClipRect": 20,
               "TextOutW": 20, "ExtTextOutW": 32, "CreateFontW": 56,
               "SetTextColor": 8, "SetBkColor": 8, "SetBkMode": 8,
+              "StretchBlt": 44, "SetStretchBltMode": 8,
               "CreatePen": 12, "MoveToEx": 16, "LineTo": 12},
     "msimg32": {"AlphaBlend": 44, "TransparentBlt": 44, "GradientFill": 24},
     "winmm": {"waveOutGetNumDevs": 0, "waveOutGetDevCapsA": 12, "waveOutOpen": 24,
@@ -124,7 +125,8 @@ def desktop_tools(tmp, *, timing=False):
     pcm = runpy.run_path(str(TOOLS.parent / "Linux98/build.py"))
     (tmp / "pcm-values.h").write_bytes(pcm["pcm_header"]("fir"))
     for case, exe in (("info", "RSINFO.EXE"), ("desktop", "RSDESK.EXE"), ("gdi", "RSGDI.EXE"),
-                      ("text", "RSTEXT.EXE"), ("fx", "RSFX.EXE"), ("pcm", "RSPCM.EXE")):
+                      ("text", "RSTEXT.EXE"), ("fx", "RSFX.EXE"),
+                      ("scale", "RSSCALE.EXE"), ("pcm", "RSPCM.EXE")):
         header = ["-include", "pcm-values.h"] if case == "pcm" else []
         subprocess.run(["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-march=i386",
                         "-ffreestanding", "-fno-builtin", "-O2", "-Wall", "-Wextra", "-Werror",
@@ -224,12 +226,15 @@ def build(tmp, groups, rounds, *, timing=False, desktop=False, loops=False):
                   "A:\\TEXT.BAT runs it on a visible 16/24/32-bit desktop and waits.",
                   "RSFX.EXE     Check gradients, colour keys, alpha and lines in 32-bit colour.",
                   "A:\\FX.BAT runs it on a visible desktop and waits.",
+                  "RSSCALE.EXE  Check clipped and overlapping image scaling in 32-bit colour.",
+                  "A:\\SCALE.BAT runs it on a visible desktop and waits.",
                   "RSPCM.EXE    Checks 16 PCM blocks split across the active CPUs.",
                   "A:\\PCM.BAT runs it and waits. Expect OK 16/16, APIC mask 3 for two CPUs."]
         data["CHECK.BAT"] = (b"@echo off\r\nA:\\RSINFO.EXE\r\nA:\\RSDESK.EXE\r\npause\r\n")
         data["DRAW.BAT"] = b"@echo off\r\nA:\\RSGDI.EXE\r\npause\r\n"
         data["TEXT.BAT"] = b"@echo off\r\nA:\\RSTEXT.EXE\r\npause\r\n"
         data["FX.BAT"] = b"@echo off\r\nA:\\RSFX.EXE\r\npause\r\n"
+        data["SCALE.BAT"] = b"@echo off\r\nA:\\RSSCALE.EXE\r\npause\r\n"
         data["PCM.BAT"] = b"@echo off\r\nA:\\RSPCM.EXE\r\npause\r\n"
     data["README.TXT"] = ("\r\n".join(guide) + "\r\n").encode("ascii")
     return data

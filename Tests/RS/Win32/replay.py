@@ -257,11 +257,19 @@ Read OK units=64 clocks32=65363605 host_ns=159523792 process_ns=159162000"""
             continue
         raise SystemExit("Accepted a missing, duplicate or malformed text comparison")
     effects = "\nRSFX OK calls=128 depth=32 pixels=271128 checksum=0a0207c8 clocks32=2 host_ns=51 process_ns=45"
+    scale = "\nRSSCALE OK calls=128 depth=32 pixels=271128 checksum=cb9ac722 clocks32=3 host_ns=32 process_ns=29"
     marks = {}
-    both = driver["desktop_times"](sample + text + effects, 1, "npdisp", "86", text=True, effects=True,
-                                   signatures=marks)
-    if both != {**timing, "RSTEXT": [(21, 18)], "RSFX": [(51, 45)]}:
-        raise SystemExit("Text and effect intervals were mixed")
+    all_gdi = driver["desktop_times"](sample + text + effects + scale, 1, "npdisp", "86", text=True,
+                                      effects=True, scale=True, signatures=marks)
+    if all_gdi != {**timing, "RSTEXT": [(21, 18)], "RSFX": [(51, 45)], "RSSCALE": [(32, 29)]}:
+        raise SystemExit("Text, effect and scaling intervals were mixed")
+    for invalid in ("", effects, scale*2, scale.replace("cb9ac722", "cb9ac723"),
+                    scale.replace("271128", "237237"), scale.replace("32 pixels", "16 pixels")):
+        try:
+            driver["desktop_times"](sample + invalid, 1, "npdisp", "86", scale=True, signatures=marks)
+        except SystemExit:
+            continue
+        raise SystemExit("Accepted a missing, duplicate, changed or malformed scaling result")
     try:
         driver["desktop_times"](sample + effects.replace("0a0207c8", "0a0207c9"), 1, "npdisp", "86",
                                 effects=True, signatures=marks)

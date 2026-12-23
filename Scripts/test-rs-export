@@ -242,7 +242,7 @@ def main():
                 require({"Scripts/prepare-rs-win2000-display", "Tests/RS/ND2/setup.c",
                          "Tests/RS/ND2/test-setup.py", "Tests/RS/Win32/dialog.h",
                          "Tests/RS/Mouse/trial.h", "Tests/RS/Work/win32-text.c",
-                         "Tests/RS/Work/win32-fx.c"} <= paths,
+                         "Tests/RS/Work/win32-fx.c", "Tests/RS/Work/win32-scale.c"} <= paths,
                         label + " lost NPDISP setup or live Windows checks")
                 require(not {"Patches/NP2kai/0121-pci-find.patch", "Sources/NP2Core/patched/bios/bios1a.c"} & paths
                         and b"0121-pci-find" not in patch and b"check_pci_find" not in patch,

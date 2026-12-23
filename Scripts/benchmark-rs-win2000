@@ -6,6 +6,7 @@ With --desktop it also plays test tones, draws and verifies a 2 MiB temporary fi
 With --desktop --pixels it runs a final, untimed full-window GDI comparison.
 With --desktop --text it compares six DIBs, times 512 lines of text and compares the result.
 With --desktop --effects it checks 32-bit GDI drawing and times 128 effects.
+With --desktop --scale it checks 32-bit pixel sampling and times 128 stretches.
 With --pcm it checks the same 16 FIR blocks on any supported processor count.
 With --loops it measures one fixed integer, RAM and branch workload per pass.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -243,6 +244,8 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
             env["NP2A_RS_NPDISP_TEXT"] = "0"
         if args.software_effects:
             env["NP2A_RS_NPDISP_EFFECTS"] = "0"
+        if args.software_scale:
+            env["NP2A_RS_NPDISP_SCALE"] = "0"
         if args.no_idle:
             env["NP2A_RS_IDLE"] = "0"
         if args.pcm and not lab_window:
@@ -255,6 +258,8 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
             env["NP2A_TEST_TEXT"] = "1"
         if args.effects and not lab_window:
             env["NP2A_TEST_EFFECTS"] = "1"
+        if args.scale and not lab_window:
+            env["NP2A_TEST_SCALE"] = "1"
         return subprocess.run([binary, vm, fd, str(args.cpus), str(boot), str(repeat), str(expected),
                                str(int(board)), str(idle), str(16 if lab_window else args.multiplier),
                                str(int(args.desktop and not lab_window))], cwd=vm, env=env, capture_output=True,
@@ -277,7 +282,7 @@ def check_halt_probe(tmp, binaries, args):
     print("CPU Lab: one HLT per CPU, no repeat while parked", flush=True)
 
 
-def desktop_times(output, repeats, display, audio, *, pixels=False, text=False, effects=False,
+def desktop_times(output, repeats, display, audio, *, pixels=False, text=False, effects=False, scale=False,
                   signatures=None):
     info = re.findall(r"^RSINFO OK processors=\d+ active=[0-9a-f]+ display=(\d+)x(\d+)x(\d+) "
                       r"pcm=(\d+) midi=(\d+) peak=(\d+)$", output, re.M)
@@ -294,14 +299,15 @@ def desktop_times(output, repeats, display, audio, *, pixels=False, text=False, 
             raise SystemExit("Missing or inconsistent Windows GDI pixel comparison")
     times = {}
     for enabled, name, units, size in ((text, "RSTEXT", "lines=512", 237237),
-                                       (effects, "RSFX", "calls=128", 271128)):
+                                       (effects, "RSFX", "calls=128", 271128),
+                                       (scale, "RSSCALE", "calls=128", 271128)):
         if not enabled:
             continue
         records = [line for line in output.splitlines() if line.startswith(name + " ")]
         pattern = (rf"^{name} OK {units} depth={bpp} pixels={size} checksum=([0-9a-f]{{8}}) "
                    r"clocks32=[1-9]\d*" + HOST_TIMES)
         results = re.findall(pattern, output, re.M)
-        if (bpp not in (16, 24, 32) or (name == "RSFX" and bpp != 32) or
+        if (bpp not in (16, 24, 32) or (name != "RSTEXT" and bpp != 32) or
                 len(records) != repeats or len(results) != repeats or
                 len({row[0] for row in results}) != 1):
             raise SystemExit(f"Missing or inconsistent {name} pixel comparison")
@@ -347,7 +353,7 @@ def measure(tmp, binary, fd, args, replay=None, same_cpu=None, signatures=None):
         raise SystemExit("Unexpected AP batch in serial execution")
     if args.desktop:
         times.update(desktop_times(result.stdout, args.repeat, args.display, args.audio,
-                                   pixels=args.pixels, text=args.text, effects=args.effects,
+                                   pixels=args.pixels, text=args.text, effects=args.effects, scale=args.scale,
                                    signatures=signatures))
     if args.boot_frames > args.idle_frames:
         pattern = rf"^Startup frames={args.boot_frames - args.idle_frames}" + HOST_TIMES
@@ -363,7 +369,7 @@ def measure(tmp, binary, fd, args, replay=None, same_cpu=None, signatures=None):
     if replay is not None:
         extra = [line.split(" host_ns=")[0] for line in result.stdout.splitlines()
                  if line.startswith(("RSINFO OK ", "GDI OK ", "Write OK ", "Read OK ", "Data OK ",
-                                     "RSGDI OK ", "RSTEXT OK ", "RSFX OK "))]
+                                     "RSGDI OK ", "RSTEXT OK ", "RSFX OK ", "RSSCALE OK "))]
         check_replay(result.stdout, args.repeat, replay, same_cpu, halts=[*halts, *extra],
                      pcm=args.pcm, loops=args.loops)
     return int(reported[0]), times
@@ -398,6 +404,7 @@ def main():
     p.add_argument("--desktop", action="store_true", help="run display, audio and storage probes after the CPU probes")
     p.add_argument("--pixels", action="store_true", help="compare 305019 pixels once after --desktop (16/24/32 bpp)")
     p.add_argument("--text", action="store_true", help="compare 237237 pixels and time Japanese text after --desktop")
+    p.add_argument("--scale", action="store_true", help="check 271128 pixels and time scaling on a 32-bit desktop")
     p.add_argument("--effects", action="store_true", help="check 271128 pixels and time effects on a 32-bit desktop")
     p.add_argument("--data-hdi", type=Path, help="copy a second, formatted PC-98 HDI for --desktop")
     p.add_argument("--data-bus", choices=("ide", "npstor"), help="attach the data copy to IDE2 or SCSI0")
@@ -407,6 +414,7 @@ def main():
     p.add_argument("--audio", choices=("86", "wss"), help="select an installed sound board and require audio in --desktop")
     p.add_argument("--software-blit", action="store_true", help="disable NPDISP blits for comparison")
     p.add_argument("--software-text", action="store_true", help="leave text to Windows while retaining NPDISP blits")
+    p.add_argument("--software-scale", action="store_true", help="leave scaling to Windows")
     p.add_argument("--software-effects", action="store_true", help="leave effects and lines to Windows")
     p.add_argument("--no-idle", action="store_true", help="do not coalesce proven idle loops")
     p.add_argument("--boot-frames", type=int, default=45000)
@@ -420,7 +428,7 @@ def main():
     compare.add_argument("--previous", action="store_true", help="also boot the previous RS CPU on the same board")
     compare.add_argument("--previous-first", action="store_true", help="compare in reverse order")
     compare.add_argument("--balanced", action="store_true", help="four cold boots: current, previous, previous, current")
-    compare.add_argument("--compare-gdi", choices=("text", "effects"),
+    compare.add_argument("--compare-gdi", choices=("text", "effects", "scale"),
                          help="four NPDISP boots on one CPU build: RS, Windows, Windows, RS")
     p.add_argument("--balanced-rounds", type=int, metavar="N",
                    help="repeat --balanced N times, alternating the starting CPU, with one build per CPU")
@@ -442,6 +450,10 @@ def main():
         p.error("--software-text requires --display npdisp")
     if args.text and not args.desktop:
         p.error("--text requires --desktop")
+    if args.software_scale and args.display != "npdisp":
+        p.error("--software-scale requires --display npdisp")
+    if args.scale and not args.desktop:
+        p.error("--scale requires --desktop")
     if args.software_effects and args.display != "npdisp":
         p.error("--software-effects requires --display npdisp")
     if args.effects and not args.desktop:
@@ -503,6 +515,8 @@ def main():
             tests.append("RSTEXT")
         if args.effects:
             tests.append("RSFX")
+        if args.scale:
+            tests.append("RSSCALE")
         if args.idle_frames:
             tests.append("Idle")
         samples = {name: {old: [] for old in cpus} for name in tests}
@@ -515,7 +529,7 @@ def main():
         print(f"PC-9821 x{args.multiplier} PCI={args.pci} display={args.display} "
               f"audio={args.audio or 'default'} desktop={args.desktop} pcm={args.pcm} loops={args.loops} "
               f"software_blit={args.software_blit} software_text={args.software_text} "
-              f"software_effects={args.software_effects} no_idle={args.no_idle}", flush=True)
+              f"software_effects={args.software_effects} software_scale={args.software_scale} no_idle={args.no_idle}", flush=True)
         if args.serial:
             print("SMP scheduling: serial", flush=True)
         elif args.batch:
