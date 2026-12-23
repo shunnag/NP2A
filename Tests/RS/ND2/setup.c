@@ -13,7 +13,11 @@ static const GUID display = {0x4d36e968, 0xe325, 0x11ce, {0xbf,0xc1,0x08,0x00,0x
 #ifdef RS2D_LAB
 #define DEVICE_ID "RS2DLAB"
 static const char inf[] = "A:\\RS2D.INF";
+#ifdef RS_XPDM_LAB
+static const char name[] = "NP2A-RS NPDISP + Direct3D 7";
+#else
 static const char name[] = "NP2A-RS 2D Display Lab";
+#endif
 #else
 #define DEVICE_ID "NPDISP2000"
 static const char inf[] = "A:\\NPDISP.INF";

@@ -162,7 +162,10 @@ static void setup_display(const char *floppy, unsigned step)
     const char *program[] = {"", "a:\\ndset.exe i", "a:\\ndset.exe m", "a:\\ndset.exe v"};
     launch(program[step], 12);
     CHECK(status[12] == step);
-#ifdef RS2D_LAB
+#if defined(RS_XPDM_LAB)
+    const unsigned device = 0x178c3bee;
+    const char *message = "Windows 2000: confirming NP2A-RS NPDISP + Direct3D 7 on the copy";
+#elif defined(RS2D_LAB)
     const unsigned device = 0x64047559;
     const char *message = "Windows 2000: confirming NP2A-RS 2D Display Lab on the copy";
 #else

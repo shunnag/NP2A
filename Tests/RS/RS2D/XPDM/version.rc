@@ -1,0 +1,45 @@
+// Identify the matching experimental Direct3D drivers in Windows.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#include <winver.h>
+
+#if defined(RS_D3D_PCI)
+#define FILENAME "rs3d.sys"
+#define DETAILS "NP2A-RS Voodoo2 (Direct3D 7)"
+#elif defined(RS_D3D_MINIPORT)
+#define FILENAME "rs2d.sys"
+#define DETAILS "NP2A-RS NPDISP Direct3D 7 miniport"
+#elif defined(RS_D3D_DISPLAY)
+#define FILENAME "rs2d.dll"
+#define DETAILS "NP2A-RS NPDISP DirectDraw and Direct3D 7 HAL"
+#else
+#error Unknown component
+#endif
+
+1 VERSIONINFO
+FILEVERSION 0,3,0,0
+PRODUCTVERSION 0,3,0,0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS VS_FF_PRERELEASE
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DRV
+FILESUBTYPE VFT2_DRV_DISPLAY
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041104B0"
+        BEGIN
+            VALUE "CompanyName", "NP2A-RS"
+            VALUE "FileDescription", DETAILS
+            VALUE "FileVersion", "0.3.0.0"
+            VALUE "InternalName", FILENAME
+            VALUE "LegalCopyright", "Copyright (c) 2026 shunnag"
+            VALUE "OriginalFilename", FILENAME
+            VALUE "ProductName", "NP2A-RS Direct3D 7"
+            VALUE "ProductVersion", "0.3.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0411, 1200
+    END
+END

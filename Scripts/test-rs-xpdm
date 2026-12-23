@@ -71,6 +71,12 @@ def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False):
             obj = tmp / (src.name + ".obj")
             subprocess.run([*cc, *flags, "-c", src, "-o", obj], check=True)
             objs.append(obj)
+        component = {"RS3D.SYS": "PCI", "RS2D.SYS": "MINIPORT", "RS2D.DLL": "DISPLAY"}.get(name)
+        if component:
+            resource = tmp / (name + ".res")
+            subprocess.run([tools / "i686-w64-mingw32-windres", "-DRS_D3D_" + component,
+                            "-O", "res", "-i", LAB / "version.rc", "-o", resource], check=True)
+            objs.append(resource)
         dest = tmp / name
         subprocess.run([*link, *mode, "/out:" + str(dest), *objs,
                         *(sdk / f"lib/lib{lib}.a" for lib in libs)], check=True)
@@ -99,8 +105,17 @@ def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False):
         for name in ("RS3D.SYS", "RS2D.SYS", "RS2D.DLL"):
             if b"2DSR" in files[name] or b"SRD2" in files[name]:
                 raise SystemExit(f"Unexpected private host query in {name}")
-    for source in (BOARD / "RS3D.INF", BASE / "RS2D.INF"):
-        files[source.name] = source.read_text().replace("\n", "\r\n").encode("ascii")
+    # Share the hardware IDs and services with the individual test drivers.
+    # The XPDM pair has its own names, dialog checks and version resources.
+    for source, old, new in ((BOARD / "RS3D.INF", "NP2A-RS Voodoo2 (RS3D)", "NP2A-RS Voodoo2 (Direct3D 7)"),
+                             (BASE / "RS2D.INF", "NP2A-RS 2D Display Lab", "NP2A-RS NPDISP + Direct3D 7")):
+        text = source.read_text()
+        if text.count(old) != 1:
+            raise SystemExit(f"Review the adapter name in {source.name}")
+        text, changes = re.subn(r"^DriverVer=.+$", "DriverVer=12/23/2026,0.3.0.0", text.replace(old, new), flags=re.M)
+        if changes != 1:
+            raise SystemExit(f"Review XPDM version in {source.name}")
+        files[source.name] = text.replace("\n", "\r\n").encode("ascii")
     floppy = tmp / "test.hdm"
     floppy.write_bytes(MEDIA["floppy"](files))
     floppy.chmod(0o400)
@@ -144,7 +159,7 @@ def instrument(project):
     # Reuse display installation, keyboard, desktop and clean restart.
     # No driver signing policy changes. See Tests/RS/Win32/dialog.h.
     main = bench / "main.c"
-    main.write_text("#define RS2D_LAB 1\n" + main.read_text())
+    main.write_text("#define RS2D_LAB 1\n#define RS_XPDM_LAB 1\n" + main.read_text())
     hook = "/* Reports originate in the temporary CPL3 test programs only. */"
     insert(project, main, hook, '#include "host.inc"\n' + hook)
     hook = "    CHECK(id < sizeof(names)"
@@ -154,7 +169,7 @@ def instrument(project):
     insert(project, main, "    int confirmed = 0;", "    int confirmed = 0;\n    unsigned graphics=0;")
     hook = "        if (step == 1 && !confirmed && !(f % 40) && driver_prompt(device)) {"
     insert(project, main, hook, """        if (step==1 && !confirmed && !(f%40) && graphics<cards &&
-            driver_prompt(0x0d86c3b6)) {
+            driver_prompt(0x92f0d3cc)) {
             printf("RS3D on the copy, prompt %u of %u\\n",++graphics,cards);
             key(0x1c);
             run(90);
