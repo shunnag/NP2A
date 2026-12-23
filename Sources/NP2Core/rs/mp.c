@@ -14,6 +14,7 @@
 #include "boost.h"
 #include "idle.h"
 #include <nevent.h>
+#include <io/upd4990.h>
 #include <statsave.h>
 #include <i386c/ia32/interface.h>
 #include <pccore.h>
@@ -712,13 +713,8 @@ static void save(unsigned i)
     transfer_msr(&slot[i].msr, &i386msr);
 }
 
-static void restore(unsigned i)
+static inline void select_context(void)
 {
-    uint32_t mask = CPU_ADRSMASK;
-    rs_mp_id = i;
-    switch_registers(&CPU_STATSAVE, &slot[i].state);
-    CPU_ADRSMASK = mask;
-    transfer_msr(&i386msr, &slot[i].msr);
     rs_x87_select();
 #if defined(USE_CPU_EIPMASK)
     CPU_EIPMASK = CPU_STATSAVE.cpu_inst_default.op_32 ? UINT32_MAX : UINT16_MAX;
@@ -726,6 +722,16 @@ static void restore(unsigned i)
 #if defined(USE_CPU_MODRMPREFETCH)
     opCache = 0;
 #endif
+}
+
+static void restore(unsigned i)
+{
+    uint32_t mask = CPU_ADRSMASK;
+    rs_mp_id = i;
+    switch_registers(&CPU_STATSAVE, &slot[i].state);
+    CPU_ADRSMASK = mask;
+    transfer_msr(&i386msr, &slot[i].msr);
+    select_context();
     if (previous_mask != mask) {
         previous_mask = mask;
         rs_mp_tlb_clear();
@@ -755,6 +761,67 @@ static void start(unsigned i)
     c->state = RS_ONLINE;
     slot[i].ahead = 0;
     rs_mp_starts++;
+}
+
+// If the BSP has just finished an idle period, can the same AP run
+// the next slice without round-tripping both full register banks?
+// The AP may have modified anything. Re-prove the BSP after *each*
+// ia32() return. No guest code runs between this check and that slice.
+static bool retain_ap(void)
+{
+#if defined(SUPPORT_MULTITHREAD) || defined(SUPPORT_ASYNC_CPU) || defined(TRACE) || defined(NP2_WIN)
+    return false;
+#else
+    int32_t ticks = pair.bsp_period;
+    if (!ticks || CPU_BASECLOCK != ticks || pair.extra_bsp || CPU_REMCLOCK > 0 ||
+        CPU_REMCLOCK <= -ticks || !CPU_STAT_PM || !CPU_STAT_PAGING || !CPU_STAT_USER_MODE ||
+        CPU_STAT_VM86 || CPU_TRAP || CPU_STATSAVE.cpu_stat.bp || CPU_STATSAVE.cpu_stat.bp_ev ||
+        CPU_RESETREQ || CPU_STAT_HLT || CPU_PREV_EIP + 1 == CPU_EIP ||
+        !rs_apic_active || rs_mp_count != 2 || rs_mp_id != 1 || rs_runtime.vm ||
+        checks[1].pending || bus.cpu[1].state != RS_ONLINE || rs_mp_pic() || !pcstat.screendispflag ||
+        pccore.multiple != pccore.maxmultiple || g_nevent.waitevents ||
+        rs_lapic_pending(&bus.cpu[1], CPU_isEI != 0)) return false;
+#ifdef USE_TSC
+    if (rs_tsc_credit != (unsigned)ticks) return false;
+#endif
+    if (rs_local_deadline(&bus.cpu[0]) <= (unsigned)ticks ||
+        rs_local_deadline(&bus.cpu[1]) <= (unsigned)ticks) return false;
+
+    // nevent_progress below must not fire a handler or end a frame
+    // while the AP's registers are selected. A complete interval must
+    // remain for the BSP. Do not rely on the ordering of long deadlines.
+    bool frame = false;
+    for (unsigned i = 0; i < g_nevent.readyevents; ++i) {
+        NEVENTID id = g_nevent.level[i];
+        if (g_nevent.item[id].clock < 2 * ticks) return false;
+        frame |= id == NEVENT_FLAMES;
+    }
+    if (!frame || idle_period(&slot[0].state, 0, 0, ticks, false) != ticks) return false;
+
+    // Same end-of-slice clocks as pccore_exec, then the same next
+    // budget. The prepaid TSC adjustment cancels since baseclk == ticks.
+    slot[1].ahead = -CPU_REMCLOCK;
+    elapsed += (uint32_t)ticks;
+    sync_timer(0, elapsed);
+    sync_timer(1, elapsed);
+    CPU_REMCLOCK = 0;
+#ifdef SUPPORT_HRTIMER
+    upd4990_hrtimer_count();
+#endif
+    nevent_progress();
+    pair.limit = CPU_BASECLOCK;
+    pair.initial = ticks - slot[1].ahead;
+    CPU_REMCLOCK = pair.initial;
+    CPU_BASECLOCK = ticks;
+#ifdef USE_TSC
+    CPU_MSR_TSC += (uint32_t)ticks;
+#endif
+    select_context();
+    rs_mp_tlb_select();
+    rs_runtime.idle_bsp++;
+    rs_runtime.idle_retained++;
+    return true;
+#endif
 }
 
 void rs_mp_advance(void)
@@ -795,8 +862,10 @@ void rs_mp_advance(void)
         restore(i);
         CPU_REMCLOCK = CPU_BASECLOCK - slot[i].ahead;
         if (CPU_REMCLOCK > 0) {
-            rs_mp_slices++;
-            ia32();
+            do {
+                rs_mp_slices++;
+                ia32();
+            } while (pair.bsp_period && retain_ap());
         }
         // If a device or IRQCHECKTERM shortened this event, time already
         // spent by its other CPUs is debited on their next dispatch.

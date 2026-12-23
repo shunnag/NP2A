@@ -170,6 +170,32 @@ def idle(ram, stats, n):
         require(not (stats["slices"] or stats.get("idle_ap")), "one CPU dispatched an AP")
 
 
+def idle_stamp(exe, temp, modes, frames, multiplier):
+    # Exactly the same TSC-derived stream of writes and both CPU clocks
+    # with the BSP waiting or working. Cross a local interrupt in the loop.
+    disk = temp / "idle-stamp.hdm"
+    for worker in (0, 1):
+        flags = [f"-DMP_IDLE_PAIR={worker}", "-DIDLE_STAMP=130049"]
+        disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
+        reference = None
+        for mode in modes:
+            for scheduler in (("serial", None) if mode == "auto" else (None,)):
+                trace, ram, stats = boot(exe, temp, mode, 2, disk, frames, multiplier, scheduler=scheduler)
+                words = struct.unpack_from("<16I", ram, 0x26000)
+                require(words[0] == SUCCESS and words[6] == 60000 and words[15] and
+                        words[5] < words[2] < words[12] and abs(words[4] - words[12]) <= 2048,
+                        "bad timestamp stream, floating point result or alias wake-up")
+                records = trace, ram, tuple(stats[k] for k in ("ipis", "starts", "slices"))
+                if reference is None:
+                    reference = records
+                require(reference == records, "AP retention changed memory, clocks or scheduling")
+                retained = stats.get("idle_retained", 0)
+                active = (worker and mode == "auto" and scheduler is None and
+                          os.environ.get("NP2A_RS_IDLE") != "0" and os.environ.get("NP2A_RS_SMP") != "serial")
+                require(bool(retained) == bool(active), "unexpected AP retention count")
+                print(f"idle-stamp {mode:8} worker={worker} retained={retained} OK", flush=True)
+
+
 def idle_pair(exe, temp, modes, frames, multiplier, *, integer):
     kind = "jit" if integer else "fp"
     for worker in (0, 1):
@@ -456,6 +482,7 @@ def suite(temp, exe, args):
             single_state(exe, temp, modes[0], n, frames, args.multiplier)
         return
     if 2 in counts:
+        idle_stamp(exe, temp, modes, frames, args.multiplier)
         for integer in (False, True):
             idle_pair(exe, temp, modes, frames, args.multiplier, integer=integer)
     for case, flags, validate in (("smp", [], smp), ("paging", ["-DMP_PAGES"], pages),

@@ -15,6 +15,9 @@
     mov cr3, edx
     mov eax, cr4
     or eax, 16
+#ifdef IDLE_STAMP
+    or eax, 0x200
+#endif
     mov cr4, eax
     mov eax, cr0
     and eax, -13
@@ -28,7 +31,11 @@
     mov dword ptr [ebx+40], 0
     mov dword ptr [0xfee003e0], 0xb
     mov dword ptr [0xfee00320], 0x82
+#ifdef IDLE_STAMP
+    mov dword ptr [0xfee00380], IDLE_STAMP
+#else
     mov dword ptr [0xfee00380], 130049
+#endif
     lea edi, [ebx+36]
     mov dword ptr [ebx+12], 1
 again:
@@ -66,6 +73,30 @@ worker:
     .org 0x2f0
     rdtsc
     mov [ebx+20], eax
+#ifdef IDLE_STAMP
+    /* Every iteration observes its own cycle position. Carry both
+     * floating point and SSE registers across idle and IRQ boundaries,
+     * then wake the peer with a store through a second mapping. */
+    mov ecx, 60000
+    fld1
+    fldz
+    pxor xmm0, xmm0
+    mov edi, 0x2f000
+1:  rdtsc
+    movd xmm1, eax
+    paddd xmm0, xmm1
+    xor eax, ecx
+    and eax, 0xffc
+    add [edi+eax], ecx
+    fadd st(0), st(1)
+    dec ecx
+    jnz 1b
+    fistp dword ptr [ebx+24]
+    movd [ebx+60], xmm0
+    rdtsc
+    mov [ebx+48], eax
+    mov dword ptr [ebx+0x400024], 1
+#else
 #ifdef IDLE_INTEGER
     xor eax, eax
     mov ecx, 24000
@@ -140,6 +171,7 @@ unchanged:
     mov [ebx+48], eax
 #ifndef ALIAS_INPUT
     mov dword ptr [ebx+36], 1
+#endif
 #endif
 3:  cmp dword ptr [ebx+16], 0
     je 3b
