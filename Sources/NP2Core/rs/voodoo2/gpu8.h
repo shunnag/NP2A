@@ -7,7 +7,10 @@
 #include <stdbool.h>
 
 enum {
-    RS8_GROUP = 128,
+    RS8_GROUP = 32768,
+    RS8_MATERIALS = 1024,
+    RS8_COLUMNS = 1024 / 16, RS8_TILES = RS8_COLUMNS * (768 / 16),
+    RS8_REFS = 1 << 20, RS8_BINS = RS8_TILES + 1 + RS8_REFS,
     RS8_PIXELS = 1024 * 768,
     RS8_SNAPSHOT = 16 * 1024 * 1024,
     RS8_METRICS = 6
@@ -32,18 +35,18 @@ typedef struct {
 } RS8Material;
 
 typedef struct {
-    unsigned left, top, width, height, cards, faces;
+    unsigned left, top, width, height, cards, faces, tiled;
 } RS8Region;
 
 typedef struct {
     RS8Face *faces;
     RS8Material *materials;
     uint8_t *textures;
-    uint32_t *plane;
+    uint32_t *plane, *bins;
 } RS8Workspace;
 
 _Static_assert(sizeof(RS8Vertex) == 32 && sizeof(RS8Face) == 108 &&
-               sizeof(RS8Material) == 204 && sizeof(RS8Region) == 24, "Metal draw layout");
+               sizeof(RS8Material) == 204 && sizeof(RS8Region) == 28, "Metal draw layout");
 
 // CPU owns these mappings except inside rs8_metal_run. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.

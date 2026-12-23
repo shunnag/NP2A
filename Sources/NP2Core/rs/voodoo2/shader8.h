@@ -19,7 +19,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         Stage t;
     };
     struct Material { Image image; Style s; };
-    struct Region { uint left, top, width, height, cards, faces; };
+    struct Region { uint left, top, width, height, cards, faces, tiled; };
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
 
     inline bool compare(uint op, uint a, uint b) {
@@ -137,15 +137,24 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                           device const uchar *ram [[buffer(2)]],
                           device uint *plane [[buffer(3)]],
                           device atomic_uint *stats [[buffer(4)]],
-                          constant Region &r [[buffer(5)]],
+                          device const uint *bins [[buffer(5)]],
+                          constant Region &r [[buffer(6)]],
                           uint2 id [[thread_position_in_grid]]) {
         uint2 xy = id + uint2(r.left, r.top);
         int2 p = int2(xy) * 16;
         uint offset = id.y * r.width + id.x;
         uint value = plane[offset], rgb = value & 65535, depth = value >> 16;
         uint pixels = 0, rejected = 0, alpha = 0;
-        for (uint i = 0; i < r.faces; ++i) {
-            device const Face &f = faces[i];
+        // The list for a 16 x 16 tile preserves draw order. The flat
+        // path avoids a second indirection on full-screen layers.
+        uint first = 0, end = r.faces;
+        if (r.tiled) {
+            uint tile = (xy.y >> 4) * 64 + (xy.x >> 4);
+            first = bins[tile];
+            end = bins[tile + 1];
+        }
+        for (uint i = first; i < end; ++i) {
+            device const Face &f = faces[r.tiled ? bins[i] : i];
             device const V *v = f.v;
             int2 a = grid(v[0]), b = grid(v[1]), c = grid(v[2]);
             int3 e = int3(side(b, c, p), side(c, a, p), side(a, b, p));

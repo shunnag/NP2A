@@ -13,10 +13,11 @@
 
 static bool v2_unavailable;
 static bool fail, failed;
-static unsigned submissions;
+static unsigned submissions, tiled;
 static bool checked(const RS8Region *r, uint32_t *stats)
 {
     ++submissions;
+    tiled += !!r->tiled;
     assert(rs8_metal_run(r, stats));
     if (fail) {
         failed = true;
@@ -174,6 +175,104 @@ static void exercise(unsigned cards, bool fill)
     free(ram);
 }
 
+// Reject an oversized *next* packet without losing the pending work.
+// Its prefix has already used the bounds scratch when we hit RS8_REFS.
+static void reject_large(RS8Target *test, RS8Packet *q, RS8Vertex *v)
+{
+    assert(q->width == 1024 && q->height == 768 && rs8_pending());
+    unsigned saved = q->count, refs = rs8_queue.refs;
+    q->count = RS8_GROUP + 1;
+    assert(!rs8_enqueue(test, v));
+    q->count = (RS8_REFS / RS8_TILES + 2) & ~1u;
+    assert(q->count <= saved);
+    for (unsigned i = 0; i < q->count; i += 2) quad(v + 3*i, 0, 0, 1024, 768, 1);
+    assert(!rs8_enqueue(test, v));
+    assert(rs8_queue.region.faces == RS8_GROUP && rs8_queue.refs == refs);
+    q->count = saved;
+}
+
+// Exercise the last legal bin entry without submitting half a billion
+// shaded fragments. The bottom third of the screen has empty lists.
+static void full_bins(uint32_t *bins)
+{
+    enum { rows = 32, tiles = RS8_COLUMNS * rows, faces = RS8_REFS / tiles };
+    assert(!rs8_pending() && faces * tiles == RS8_REFS);
+    for (unsigned i = 0; i < faces; ++i) rs8_tiles[i] = (RS8Tiles){0, 0, RS8_COLUMNS, rows};
+    rs8_bin(bins, faces);
+    assert(bins[0] == RS8_TILES + 1);
+    for (unsigned i = 0; i < tiles; ++i) {
+        assert(bins[i + 1] - bins[i] == faces);
+        for (unsigned j = 0; j < faces; ++j) assert(bins[bins[i] + j] == j);
+    }
+    for (unsigned i = tiles; i <= RS8_TILES; ++i) assert(bins[i] == RS8_BINS);
+}
+
+// Interleaved subpixel rectangles and changing textures. Overlap each
+// layer to make reordering, losing a tile edge or an extra draw visible.
+static void geometry(unsigned cards, bool replay)
+{
+    enum { layers = 32, per_layer = 1024 };
+    unsigned w = cards == 2 ? 1024 : 640, h = cards == 2 ? 768 : 480;
+    V2Card *cpu = calloc(cards, sizeof *cpu), *gpu = calloc(cards, sizeof *gpu);
+    uint8_t *ram = calloc(1, XPDM_BYTES);
+    RS8Vertex *v = malloc(3 * per_layer * sizeof *v);
+    assert(cpu && gpu && ram && v);
+    board(cpu, cards, w, h);
+    memcpy(gpu, cpu, cards * sizeof *cpu);
+    ND2 d = {.pixels = (uint32_t *)ram};
+    RS8Packet q = {.version = RS8_VERSION, .size = sizeof q, .cards = cards, .width = w, .height = h,
+                   .count = per_layer};
+    RS8Target ref, test;
+    assert(rs8_target(&ref, cpu, cards, &d, &q) && rs8_target(&test, gpu, cards, &d, &q));
+    uint64_t tc = 0, tg = 0;
+    unsigned before = submissions, bins = tiled;
+    texture(&q.image, ram, RS8_8888, 1);
+    for (unsigned j = 0; j < layers; ++j) {
+        q.style = (RS8Style){
+            .cull = 1, .shade = 2, .z = j & 1, .compare_z = 4, .write_z = 1, .bias = j - 10,
+            .test = j & 1, .compare = 5, .reference = 101, .blend = 1, .source = 5, .destination = 6,
+            .specular = j & 1, .dither = j & 1,
+            .stage = {.color = 4, .color1 = 2, .color2 = 0, .alpha = 2, .alpha1 = 2, .alpha2 = 0,
+                      .u = 1, .v = 1, .mag = 2, .min = 2, .mip = 1}
+        };
+        assert(rs8_style_ok(&q));
+        for (unsigned i = 0; i < per_layer / 2; ++i) {
+            float x = (int)(random_word() % (w * 16)) * .0625f - 2.f;
+            float y = (int)(random_word() % (h * 16)) * .0625f - 1.f;
+            RS8Vertex *a = v + i * 6;
+            quad(a, x, y, 6.0625f + i % 17, 5.3125f + i % 19, .125f);
+            for (unsigned k = 0; k < 6; ++k) a[k].rw += (float)(random_word() % 1024) * .001f;
+        }
+        ram[q.image.offset[0] + 1047] ^= 63;
+        uint64_t start = now();
+        for (unsigned i = 0; i < per_layer; ++i) rs8_triangle(&ref, v + i * 3);
+        uint64_t mid = now();
+        assert(rs8_enqueue(&test, v));
+        tg += now() - mid;
+        tc += mid - start;
+    }
+    assert(rs8_queue.region.faces == layers * per_layer);
+    assert(rs8_queue.refs <= RS8_REFS && rs8_queue.materials == layers);
+    if (cards == 2) reject_large(&test, &q, v);
+    memset(ram, 0xdd, XPDM_BYTES);
+    failed = false;
+    fail = replay;
+    memset(v, 0xa5, per_layer * 3 * sizeof *v);
+    uint64_t start = now();
+    rs8_flush();
+    tg += now() - start;
+    fail = false;
+    assert(failed == replay && !rs8_pending());
+    assert(submissions == before + 1 && tiled == bins + 1);
+    same(cpu, gpu, cards, layers);
+    printf("RS3D tiles %ux%u cards=%u geometry=%u CPU=%.2fms %s=%.2fms VRAM, Z, counters exact\n",
+           w, h, cards, layers * per_layer, tc / 1.e6, replay ? "replay" : "Metal", tg / 1.e6);
+    free(cpu);
+    free(gpu);
+    free(ram);
+    free(v);
+}
+
 int main(void)
 {
     RS8Workspace w;
@@ -187,6 +286,11 @@ int main(void)
         rs8_metal_close();
     }
     exercise(2, true);
+    geometry(1, false);
+    geometry(2, false);
+    geometry(2, true);
+    assert(rs8_metal_map(&w));
+    full_bins(w.bins);
     rs8_metal_close();
     rs_v2_metal_close();
     return 0;

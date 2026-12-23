@@ -4,8 +4,9 @@
 #include "shader8.h"
 
 static const unsigned rs8_sizes[] = {
-    RS8_GROUP * sizeof(RS8Face), RS8_GROUP * sizeof(RS8Material),
-    RS8_SNAPSHOT, RS8_PIXELS * sizeof(uint32_t), RS8_METRICS * sizeof(uint32_t)
+    RS8_GROUP * sizeof(RS8Face), RS8_MATERIALS * sizeof(RS8Material),
+    RS8_SNAPSHOT, RS8_PIXELS * sizeof(uint32_t), RS8_METRICS * sizeof(uint32_t),
+    RS8_BINS * sizeof(uint32_t)
 };
 enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
 static id<MTLBuffer> rs8_buffers[RS8Buffers];
@@ -57,7 +58,8 @@ bool rs8_metal_map(RS8Workspace *map)
         if (!rs8_tried) rs8_prepare();
         if (!rs8_pipeline) return false;
         *map = (RS8Workspace){rs8_buffers[0].contents, rs8_buffers[1].contents,
-                              rs8_buffers[2].contents, rs8_buffers[3].contents};
+                              rs8_buffers[2].contents, rs8_buffers[3].contents,
+                              rs8_buffers[5].contents};
         return true;
     }
 }

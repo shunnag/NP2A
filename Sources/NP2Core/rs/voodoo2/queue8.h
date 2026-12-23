@@ -1,15 +1,16 @@
-// Pack large draws in submission order, without holding guest
+// Pack draws in submission order, without holding guest
 // pages past DP2. A GPU failure can replay every draw, including blends,
 // because the visible board state is committed only after completion.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
+#include "tiles8.h"
 
 typedef struct {
     RS8Workspace map;
     RS8Region region;
     V2Card *chip;
     V2Surface view[2];
-    unsigned materials, used, width, height;
+    unsigned materials, used, width, height, refs;
 } RS8Queue;
 
 static RS8Queue rs8_queue;
@@ -54,6 +55,12 @@ static void rs8_flush(void)
     RS8Queue *a = &rs8_queue;
     if (!rs8_pending()) return;
     uint32_t stats[RS8_METRICS];
+    // For sparse geometry the grid cuts thousands of off-pixel edge
+    // tests. Flat layers keep their direct shader walk.
+    const RS8Region *r = &a->region;
+    unsigned tiles = ((r->width + 15) / 16) * ((r->height + 15) / 16);
+    a->region.tiled = r->faces > 128 || a->refs * 3 < tiles * r->faces;
+    if (r->tiled) rs8_bin(a->map.bins, r->faces);
     rs8_plane(a, false);
     if (rs8_metal_run(&a->region, stats)) {
         rs8_plane(a, true);
@@ -87,38 +94,19 @@ static bool rs8_same_image(const RS8Queue *a, const RS8Target *r, const unsigned
     return true;
 }
 
-// Very small primitives stay on the CPU. The bounded
-// rectangle also makes each signed edge product exact in a Metal int.
 static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
 {
     const RS8Packet *q = r->q;
-    if (v2_unavailable || !q->count || q->count > 8) return false;
+    if (v2_unavailable || !q->count || q->count > RS8_GROUP) return false;
     int x0 = (int)q->width, y0 = (int)q->height, x1 = 0, y1 = 0;
-    unsigned area[8];
     uint64_t covered = 0;
+    unsigned refs = 0;
     for (unsigned i = 0; i < q->count; ++i) {
-        const RS8Vertex *v = vertices + 3*i;
-        V2Point p[3];
-        for (unsigned j = 0; j < 3; ++j) {
-            if (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f ||
-                (v[j].u && fabsf(v[j].u) < 0x1p-28f) || (v[j].v && fabsf(v[j].v) < 0x1p-28f) ||
-                v[j].x < -256 || v[j].y < -256 ||
-                v[j].x > 1280 || v[j].y > 1024) return false;
-            p[j] = (V2Point){(int)(v[j].x * 16), (int)(v[j].y * 16)};
-            if (p[j].x / 16 < x0) x0 = p[j].x / 16;
-            if (p[j].y / 16 < y0) y0 = p[j].y / 16;
-            if ((p[j].x + 15) / 16 > x1) x1 = (p[j].x + 15) / 16;
-            if ((p[j].y + 15) / 16 > y1) y1 = (p[j].y + 15) / 16;
-        }
-        area[i] = (unsigned)v2_side(p[0], p[1], p[2]);
-        covered += area[i];
+        if (!rs8_bounds(q, vertices + 3*i, rs8_batch + i, &refs, &x0, &y0, &x1, &y1)) return false;
+        covered += rs8_batch[i].area;
     }
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > (int)q->width) x1 = (int)q->width;
-    if (y1 > (int)q->height) y1 = (int)q->height;
-    unsigned threshold = rs8_pending() ? 16384 : 65536;
-    if (covered < threshold * 512u || (x1 - x0) * (y1 - y0) < (int)threshold) return false;
+    if (!rs8_pending() && q->count <= 8 &&
+        (covered < 65536u * 512u || (x1 - x0) * (y1 - y0) < 65536)) return false;
     const RS8Image *image = &q->image;
     unsigned sizes[RS8_LODS], bytes = 0;
     for (unsigned j = 0; j < image->levels; ++j) {
@@ -130,7 +118,8 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     RS8Queue *a = &rs8_queue;
     RS8Region *b = &a->region;
     if (rs8_pending() && (a->chip != r->chip || b->cards != q->cards || a->width != q->width ||
-        a->height != q->height || RS8_GROUP - b->faces < q->count)) rs8_flush();
+        a->height != q->height || RS8_GROUP - b->faces < q->count ||
+        a->materials == RS8_MATERIALS || RS8_REFS - a->refs < refs)) rs8_flush();
     bool reuse = bytes && rs8_same_image(a, r, sizes);
     if (!reuse && bytes > RS8_SNAPSHOT - a->used) rs8_flush();
     if (!rs8_pending()) {
@@ -150,6 +139,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     b->top = (unsigned)y0;
     b->width = (unsigned)(x1 - x0);
     b->height = (unsigned)(y1 - y0);
+    a->refs += refs;
     unsigned index = a->materials++;
     RS8Material *m = a->map.materials + index;
     m->style = q->style;
@@ -160,10 +150,11 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         a->used += (sizes[j] + 3) & ~3u;
     }
     for (unsigned i = 0; i < q->count; ++i) {
+        rs8_tiles[b->faces] = rs8_batch[i].tiles;
         RS8Face *face = a->map.faces + b->faces++;
         memcpy(face->v, vertices + 3*i, sizeof(face->v));
         face->material = index;
-        face->inverse = 1.f / (float)area[i];
+        face->inverse = 1.f / (float)rs8_batch[i].area;
         face->lod = rs8_lod(image, face->v, 256.f * face->inverse);
     }
     return true;

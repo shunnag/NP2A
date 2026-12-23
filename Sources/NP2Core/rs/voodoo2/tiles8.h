@@ -1,0 +1,76 @@
+// Stable screen-space buckets. Each triangle appears at most once in
+// each tile. Input coordinates have already passed rs8_face and are on
+// the same 1/16-pixel grid as the CPU rasterizer.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+
+typedef struct {
+    uint8_t left, top, right, bottom;
+} RS8Tiles;
+
+typedef struct {
+    RS8Tiles tiles;
+    unsigned area;
+} RS8Bounds;
+
+// The machine thread validates an entire packet before appending any
+// faces. Keep the scratch separate from the list of uncommitted draws.
+static RS8Bounds rs8_batch[RS8_GROUP];
+static RS8Tiles rs8_tiles[RS8_GROUP];
+
+static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
+                       unsigned *refs, int *left, int *top, int *right, int *bottom)
+{
+    int x0 = (int)q->width, y0 = (int)q->height, x1 = 0, y1 = 0;
+    V2Point p[3];
+    for (unsigned j = 0; j < 3; ++j) {
+        // Keep signed edge products within 32 bits and reject attributes
+        // outside the Metal interpolation domain before any enqueue.
+        if (v[j].x < -256 || v[j].y < -256 || v[j].x > 1280 || v[j].y > 1024) return false;
+        if (q->image.levels && (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f ||
+            (v[j].u && fabsf(v[j].u) < 0x1p-28f) || (v[j].v && fabsf(v[j].v) < 0x1p-28f))) return false;
+        p[j] = (V2Point){(int)(v[j].x * 16), (int)(v[j].y * 16)};
+        if (p[j].x / 16 < x0) x0 = p[j].x / 16;
+        if (p[j].y / 16 < y0) y0 = p[j].y / 16;
+        if ((p[j].x + 15) / 16 > x1) x1 = (p[j].x + 15) / 16;
+        if ((p[j].y + 15) / 16 > y1) y1 = (p[j].y + 15) / 16;
+    }
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > (int)q->width) x1 = (int)q->width;
+    if (y1 > (int)q->height) y1 = (int)q->height;
+    if (x1 <= x0 || y1 <= y0) return false;
+    if (x0 < *left) *left = x0;
+    if (y0 < *top) *top = y0;
+    if (x1 > *right) *right = x1;
+    if (y1 > *bottom) *bottom = y1;
+    RS8Tiles t = {x0 / 16, y0 / 16, (x1 + 15) / 16, (y1 + 15) / 16};
+    *refs += (t.right - t.left) * (t.bottom - t.top);
+    out->tiles = t;
+    out->area = (unsigned)v2_side(p[0], p[1], p[2]);
+    return *refs <= RS8_REFS;
+}
+
+// Start with counts, then the exclusive end of each list. Walking
+// faces backwards changes those ends to starts and preserves blend,
+// depth, alpha-test and counter order without sorting by material.
+static void rs8_bin(uint32_t *bins, unsigned faces)
+{
+    memset(bins, 0, RS8_TILES * sizeof(*bins));
+    for (unsigned i = 0; i < faces; ++i) {
+        RS8Tiles t = rs8_tiles[i];
+        for (unsigned y = t.top; y < t.bottom; ++y)
+            for (unsigned x = t.left; x < t.right; ++x) ++bins[y * RS8_COLUMNS + x];
+    }
+    unsigned end = RS8_TILES + 1;
+    for (unsigned i = 0; i < RS8_TILES; ++i) {
+        end += bins[i];
+        bins[i] = end;
+    }
+    bins[RS8_TILES] = end;
+    for (unsigned i = faces; i-- > 0;) {
+        RS8Tiles t = rs8_tiles[i];
+        for (unsigned y = t.top; y < t.bottom; ++y)
+            for (unsigned x = t.left; x < t.right; ++x) bins[--bins[y * RS8_COLUMNS + x]] = i;
+    }
+}
