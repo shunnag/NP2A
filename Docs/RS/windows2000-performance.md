@@ -1,5 +1,7 @@
 # Windows 2000を2 CPUで使ったときの性能
 
+最近の追加試験は[専用ディスプレイの文字描画とマウスポインタ](windows2000-nd2.md)と[同じ保存状態から比較するCPU試験](experiments/jit.md)にまとめています。
+
 [設定とドライバ](windows2000-desktop.md) · [セットアップとHAL](windows2000.md) · [移植](port.md) · [測定値](windows2000-desktop.tsv)
 
 Apple M4 Max、macOS 27.4、Xcode 27.3。PC-9800版 Windows 2000 Professional 日本語版 SP4＋KB891861 v2を、PC-9800 MPSマルチプロセッサHALで起動しました。RS (IA-32)、自動のArm64 JIT、内蔵BIOS、VX、2.4576 MHz × 32、拡張メモリ64 MiB、2 CPU、APIC、SoftFloat、PCIなし、16ビットI/Oです。Windowsのイメージはシャットダウン後に複製し、起動ごとに作り直しています。配布物とリポジトリにゲストのファイルは含みません。
