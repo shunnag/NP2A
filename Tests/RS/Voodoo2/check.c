@@ -752,12 +752,14 @@ static void filter_scene(const char *dump)
 
 #include "video-test.inc"
 #include "upload-test.inc"
+#include "direct-test.inc"
 
 void v2_check(const char *dump)
 {
     check_edges();
     monitor_test();
     video_probes();
+    direct_test();
     upload_test();
     fifo_guards();
     fifo_downloads();

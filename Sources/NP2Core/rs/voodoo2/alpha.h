@@ -1,0 +1,60 @@
+// Voodoo2 §§5.17, 5.19. Alpha combiner and RGB565 destination.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#ifndef RS_V2_ALPHA_H
+#define RS_V2_ALPHA_H
+
+static inline bool v2_blend_factor(unsigned n)
+{
+    return n == 0 || n == 1 || n == 4 || n == 5;
+}
+
+static inline bool v2_alpha_valid(uint32_t path, uint32_t mode, bool textured)
+{
+    unsigned other = (path >> 2) & 3, local = (path >> 5) & 3, scale = (path >> 19) & 7;
+    if (other == 3 || local > 1 || scale > 4 || ((other == 1 || scale == 4) && !textured))
+        return false;
+    return !(mode & 16) || (v2_blend_factor((mode >> 8) & 15) && v2_blend_factor((mode >> 12) & 15));
+}
+
+static inline unsigned v2_alpha_source(const V2Card *c, unsigned texture, int dx, int dy)
+{
+    uint32_t path = c->reg[V2_COLOR_PATH / 4];
+    int64_t a = v2_plane(c, 0x30, dx, dy, 12);
+    unsigned iterated = a < 0 ? 0 : a > 255 ? 255 : (unsigned)a;
+    unsigned local = path & 32 ? c->reg[V2_COLOR0 / 4] >> 24 : iterated;
+    unsigned sel = (path >> 2) & 3;
+    unsigned other = sel == 1 ? texture : sel == 2 ? c->reg[V2_COLOR1 / 4] >> 24 : iterated;
+    unsigned m = (path >> 19) & 7;
+    unsigned factor = m == 0 ? 0 : m == 2 ? other : m == 4 ? texture : local;
+    if (!(path & (1u << 22))) factor ^= 255;
+    int x = path & (1u << 17) ? 0 : (int)other;
+    if (path & (1u << 18)) x -= (int)local;
+    x = (x * (int)(factor + 1)) >> 8;
+    if (path & (3u << 23)) x += (int)local;
+    unsigned result = x < 0 ? 0 : x > 255 ? 255 : (unsigned)x;
+    return path & (1u << 25) ? 255 - result : result;
+}
+
+static inline bool v2_alpha_pass(unsigned mode, unsigned a)
+{
+    unsigned ref = mode >> 24;
+    return !(mode & 1) || (mode & (a < ref ? 2 : a == ref ? 4 : 8));
+}
+
+static inline unsigned v2_factor(unsigned n, unsigned a)
+{
+    return n == 0 ? 0 : n == 1 ? a + 1 : n == 4 ? 256 : 256 - a;
+}
+
+static inline uint32_t v2_blend(unsigned mode, unsigned a, uint32_t src, uint16_t dst)
+{
+    unsigned s = v2_factor((mode >> 8) & 15, a), d = v2_factor((mode >> 12) & 15, a);
+    unsigned color = v2_expand565(dst), result = 0;
+    for (int i = 0; i <= 16; i += 8) {
+        unsigned v = ((((src >> i) & 255) * s) + (((color >> i) & 255) * d)) >> 8;
+        result |= (v > 255 ? 255 : v) << i;
+    }
+    return result;
+}
+
+#endif

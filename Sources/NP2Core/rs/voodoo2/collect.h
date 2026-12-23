@@ -26,7 +26,7 @@ static bool v2_collect_texels(V2Work *w, const V2Card *c, RSv2Surface *target)
     if (c->trex[0][1] & (1u << 18)) return false; // readback diagnostic
     unsigned unit = (c->mode[0] & 0x001ff000) == 0;
     target->texture_mode = c->mode[unit];
-    if (!target->texture_mode || c->texbase[unit] >= V2_WORDS) return false;
+    if ((target->texture_mode & 0xf00) != V2_565 || c->texbase[unit] >= V2_WORDS) return false;
     unsigned off = 0, from = c->texbase[unit];
     while (off < RS_V2_TEXELS) {
         unsigned n = RS_V2_TEXELS - off;

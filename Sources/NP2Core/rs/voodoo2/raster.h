@@ -36,7 +36,8 @@ enum {
     V2_TEX_COLOR = (1 << 27) | 1,
     V2_MUL_RGB = V2_TEX_COLOR | (1 << 10) | (1 << 13),
     V2_MUL_TEX = (1 << 27) | (5 << 10) | (1 << 13),
-    V2_565 = 10 << 8, V2_REPLACE = (1 << 12) | (1 << 18),
+    V2_565 = 10 << 8, V2_1555 = 11 << 8, V2_4444 = 12 << 8,
+    V2_REPLACE = (1 << 12) | (1 << 18),
     V2_PCI_INIT = 1, V2_PCI_SELECT = 1 << 10, V2_PCI_SLAVE = 1 << 11, V2_PCI_SNOOP = 1 << 23,
     V2_WORDS = 4 * 1024 * 1024 / 2
 };
@@ -162,6 +163,7 @@ static inline int64_t v2_plane(const V2Card *c, unsigned offset, int x16, int y1
 
 #include "texture.h"
 #include "video.h"
+#include "alpha.h"
 
 static inline uint32_t v2_shade(const V2Card *c, int dx, int dy)
 {
@@ -249,7 +251,11 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     if (depth && s.words > V2_WORDS / 3) return false;
     path &= ~V2_CLAMP;
     if (!(fbz & (V2_RGB | V2_WRITE_Z))) return false;
-    unsigned buf = c->front ^ !!(fbz & V2_BACK);
+    // Commands following a synchronized swap target the pages as they
+    // will be after that swap. Direct PCI register writes can start the
+    // next frame before retrace. Preserve the just-completed back page.
+    // The packet FIFO instead pauses on the swap and drains at vblank.
+    unsigned buf = c->front ^ !!(fbz & V2_BACK) ^ c->pending;
     uint64_t before = c->fragments;
     uint32_t lr = c->reg[V2_CLIP_X/4], tb = c->reg[V2_CLIP_Y/4];
     unsigned l = 0, t = 0, r = s.width, b = s.height;
@@ -278,6 +284,10 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         flat = v2_tex_config(c);
         path = 2;
     }
+    unsigned alpha = c->reg[V2_ALPHA / 4];
+    bool blend = triangle && (alpha & 17);
+    if (blend && !v2_alpha_valid(c->reg[V2_COLOR_PATH / 4], alpha, path == V2_TEX_COLOR))
+        return false;
     uint16_t solid = v2_rgb(flat);
     V2Point v[3];
     unsigned unit = 0;
@@ -309,9 +319,9 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     }
     if (l >= r || t >= b) return true;
 #ifdef V2_BATCH
-    if (v2_collect) return v2_record(c, &s, triangle ? v : NULL);
+    if (v2_collect) return !blend && v2_record(c, &s, triangle ? v : NULL);
 #endif
-    unsigned pixels = 0;
+    unsigned pixels = 0, alpha_fail = 0;
     uint64_t rejected = c->rejected;
     unsigned origin = c->reg[V2_INIT3/4] >> 22;
     unsigned phase = s.phase ^ ((fbz & V2_Y_FLIP) && s.step == 2 && (origin & 1));
@@ -324,6 +334,43 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         int y16 = (int)line * 16 + 8;
         if (triangle && !v2_span(v, y16, &first, &end)) continue;
         pixels += end - first;
+        if (blend) {
+            uint16_t *z = depth ? c->frame + v2_index(&s, 2, 0, y) : NULL;
+            for (unsigned x = first; x < end; ++x) {
+                int dx = (int)x * 16 + 8 - v[0].x, dy = y16 - v[0].y;
+                uint16_t src = 0;
+                if (z) {
+                    src = v2_z_value(v2_plane(c, V2_Z, dx, dy, 12), clamp, bias);
+                    unsigned flag = src < z[x] ? V2_LT : src > z[x] ? V2_GT : V2_EQ;
+                    if ((fbz & V2_TEST_Z) && !(fbz & flag)) {
+                        c->rejected++;
+                        continue;
+                    }
+                }
+                uint32_t texel = path == V2_TEX_COLOR ? v2_sample(c, unit, dx, dy) : 0;
+                unsigned a = v2_alpha_source(c, texel >> 24, dx, dy);
+                if (!v2_alpha_pass(alpha, a)) {
+                    ++alpha_fail;
+                    continue;
+                }
+                // Neither plane changes if the alpha comparison fails.
+                if (z && (fbz & V2_WRITE_Z)) z[x] = src;
+                if (!(fbz & V2_RGB)) continue;
+                uint32_t rgb = path == 2 ? flat : path == V2_TEX_COLOR ? texel : v2_shade(c, dx, dy);
+                if (combine) {
+                    uint32_t shade = v2_shade(c, dx, dy);
+                    rgb = combine == 1 ? v2_modulate(texel, shade) : v2_modulate(shade, texel);
+                }
+                // Preserve a transparent destination exactly, including
+                // the original quantization pattern on a dithered surface.
+                if ((alpha & 0xff10) != 0x5110 || a) {
+                    if (alpha & 16) rgb = v2_blend(alpha, a, rgb, row[x]);
+                    row[x] = fbz & V2_DITHER ? v2_dither(rgb, x, y, !!(fbz & V2_SMALL)) : v2_rgb(rgb);
+                }
+                c->fragments++;
+            }
+            continue;
+        }
         if (depth) {
             uint16_t *z = c->frame + v2_index(&s, 2, 0, y);
             if (!triangle) {
@@ -373,7 +420,8 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         }
     }
     unsigned zfail = (unsigned)(c->rejected - rejected);
-    v2_count_pixels(c, triangle ? pixels : 0, zfail, pixels - zfail);
+    if (alpha_fail) v2_count(c, V2_ALPHA_FAIL, alpha_fail);
+    v2_count_pixels(c, triangle ? pixels : 0, zfail, pixels - zfail - alpha_fail);
     if (c->fragments != before) ++c->generation[buf];
     return true;
 }
@@ -392,7 +440,7 @@ static bool v2_lfb_target(V2Card *c, unsigned off, bool write, uint16_t **dest)
         *dest = NULL;
         return write;
     }
-    unsigned buf = c->front ^ !!(fmt & (write ? 16 : 64));
+    unsigned buf = c->front ^ !!(fmt & (write ? 16 : 64)) ^ (write && c->pending);
     if (write ? (fmt & 15) == 15 : (fmt & V2_READ_Z) != 0) {
         if (s.words > V2_WORDS / 3) return false;
         buf = 2;
@@ -425,8 +473,8 @@ static bool v2_linear(V2Card *c, unsigned off, bool write, uint32_t *value)
 static uint16_t *v2_tex_target(V2Card *c, unsigned off)
 {
     unsigned unit = (off - V2_TEX) / V2_TMU_APERTURE;
-    /* Only square 256x256, level 0, RGB565, two texels per store. */
-    if (unit >= 2 || (off & 0x1e0000) || ((c->mode[unit] >> 8) & 15) != 10) return NULL;
+    /* Square 256x256, level 0, two 16-bit texels per store. */
+    if (unit >= 2 || (off & 0x1e0000) || !v2_texture16(c->mode[unit])) return NULL;
     unsigned where = (c->texbase[unit] + ((off >> 1) & 65535)) & (V2_WORDS - 1);
     return &c->texture[unit][where];
 }
@@ -514,11 +562,8 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
     case V2_LFB_MODE: case V2_COLOR1: case V2_ZA: break;
     default: {
         if (reg >= 0x160 && reg < V2_CMD_BASE) break; // fog table
-        /* Position, three color planes, Z and shared texture
-           S/T and reciprocal W planes, including their X and Y increments. */
-        unsigned group = (reg - 0x20u) % 0x20;
-        if (reg < V2_AX || reg >= V2_TRI ||
-            (reg >= 0x20 && group > 12 && group != 0x14 && group != 0x18 && group != 0x1c)) return false;
+        // Position followed by RGB, Z, A, S, T, W and their X/Y slopes.
+        if (reg < V2_AX || reg >= V2_TRI) return false;
         break;
     }
     }
@@ -527,6 +572,7 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
 }
 
 #include "fifo.h"
+#include "direct.h"
 
 static bool v2_put(V2Card *c, unsigned off, uint32_t val)
 {
@@ -539,6 +585,10 @@ static bool v2_put(V2Card *c, unsigned off, uint32_t val)
         // The display relay and reset pins live outside the command stream.
         // Geometry and drawing state cannot bypass the packet parser.
         if (off < V2_CMD && off != V2_INIT0) return false;
+    } else if (off < V2_LFB && !(off & 0x100000) &&
+               (off & 1023) >= V2_AX && (off & 1023) <= 0x100 &&
+               ((off & V2_CMD) || (off & 1023) >= 0x88)) {
+        return v2_direct(c, off, val);
     }
     return v2_issue(c, off, val);
 }

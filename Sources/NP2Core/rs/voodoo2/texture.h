@@ -1,4 +1,4 @@
-/* Level zero, 256 x 256 RGB565. See Voodoo2 §§5.6–7 and textureMode.
+/* Level zero, 256 x 256 RGB565, ARGB1555 and ARGB4444. See Voodoo2 §§5.6–7 and textureMode.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #ifndef RS_V2_TEXTURE_H
 #define RS_V2_TEXTURE_H
@@ -10,13 +10,20 @@ enum {
     V2_CLAMP_S = 1 << 6, V2_CLAMP_T = 1 << 7
 };
 
+static inline bool v2_texture16(unsigned mode)
+{
+    unsigned fmt = mode & 0xf00;
+    return fmt == V2_565 || fmt == V2_1555 || fmt == V2_4444;
+}
+
 static bool v2_tex_setup(const V2Card *c, unsigned unit, const V2Point *v)
 {
     unsigned mode = c->mode[unit];
     // ZERO_OTHER + ADD_LOCAL is independent of the multiplier polarity.
     // The positive W check below makes CLAMP_W a no-op in this subset.
-    if ((mode & ~(V2_PERSPECTIVE | V2_CLAMP_W | V2_REVERSE | V2_LINEAR | V2_CLAMP_S | V2_CLAMP_T | 0xffe00000u)) !=
-        (V2_565 | V2_REPLACE)) return false;
+    if (!v2_texture16(mode) ||
+        (mode & ~(V2_PERSPECTIVE | V2_CLAMP_W | V2_REVERSE | V2_LINEAR |
+                  V2_CLAMP_S | V2_CLAMP_T | 0xffe00f00u)) != V2_REPLACE) return false;
     /* No mip level selection in this model. Require both filters to agree. */
     if ((mode & V2_LINEAR) && (mode & V2_LINEAR) != V2_LINEAR) return false;
     if (!(mode & V2_PERSPECTIVE)) return true;
@@ -61,6 +68,23 @@ static inline uint32_t v2_expand565(uint16_t p)
     return ((r*8 + r/4) << 16) | ((g*4 + g/16) << 8) | (b*8 + b/4);
 }
 
+static inline uint32_t v2_argb(unsigned mode, uint16_t p)
+{
+    switch (mode & 0xf00) {
+    case V2_1555: {
+        unsigned rb = (p & 31) | ((p & 0x7c00u) << 6);
+        unsigned g = (p >> 5) & 31;
+        return (p & 0x8000 ? 0xff000000u : 0) | (rb << 3) | ((rb >> 2) & 0x070007) |
+               ((g * 8 + g / 4) << 8);
+    }
+    case V2_4444:
+        return (((p & 0x000fu) | ((p & 0x00f0u) << 4) | ((p & 0x0f00u) << 8) |
+                 ((p & 0xf000u) << 12)) * 17u);
+    default:
+        return v2_expand565(p) | 0xff000000u;
+    }
+}
+
 static inline uint32_t v2_filter(const uint16_t p[4], unsigned x, unsigned y)
 {
     const unsigned w[] = {(256-x)*(256-y), x*(256-y), (256-x)*y, x*y};
@@ -88,7 +112,7 @@ static inline uint32_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy)
     }
     unsigned cx = mode & V2_CLAMP_S, cy = mode & V2_CLAMP_T;
     if (!(mode & V2_LINEAR))
-        return v2_expand565(v2_fetch565(c, unit, v2_tex_axis(s >> 8, cx), v2_tex_axis(t >> 8, cy)));
+        return v2_argb(mode, v2_fetch565(c, unit, v2_tex_axis(s >> 8, cx), v2_tex_axis(t >> 8, cy)));
 
     /* The centre of texel (0,0) is (0.5,0.5). Clamp or wrap each neighbour
      * independently, in particular the two samples on opposite edges. */
@@ -98,6 +122,18 @@ static inline uint32_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy)
     unsigned a = v2_tex_axis(t >> 8, cy), b = v2_tex_axis((t >> 8) + 1, cy);
     const uint16_t p[] = {v2_fetch565(c, unit, l, a), v2_fetch565(c, unit, r, a),
                           v2_fetch565(c, unit, l, b), v2_fetch565(c, unit, r, b)};
-    return v2_filter(p, (unsigned)s & 255, (unsigned)t & 255);
+    unsigned x = (unsigned)s & 255, y = (unsigned)t & 255;
+    if ((mode & 0xf00) == V2_565) return 0xff000000u | v2_filter(p, x, y);
+    // Alpha is filtered like RGB. Packing two eight-bit channels into
+    // lanes 32 bits apart leaves enough room for all four weighted terms.
+    uint64_t rb = 0, ag = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        uint32_t q = v2_argb(mode, p[i]);
+        unsigned weight = ((i & 1) ? x : 256-x) * ((i & 2) ? y : 256-y);
+        rb += ((q & 255) | ((uint64_t)(q & 0xff0000) << 16)) * weight;
+        ag += (((q >> 8) & 255) | ((uint64_t)(q & 0xff000000u) << 8)) * weight;
+    }
+    return ((rb >> 16) & 255) | ((ag >> 8) & 0xff00) |
+           ((rb >> 32) & 0xff0000) | ((ag >> 24) & 0xff000000u);
 }
 #endif
