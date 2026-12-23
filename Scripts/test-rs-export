@@ -66,6 +66,10 @@ def test_build(tree, label):
         if out:
             print("   ", out[-1][:200], flush=True)
 
+    if label == "sse":
+        verify("Scripts/patch-upstream", "--check")
+        verify("Scripts/test-core-sse")
+        return
     if label == "cirrus":
         verify("Scripts/test-core-devices")
         return
@@ -260,6 +264,12 @@ def main():
             elif label != "full":
                 require(not paths & X["CIRRUS"] and not any(p.startswith("Tests/CoreBench/Scanout/") for p in paths),
                         label + " included the cursor optimisation or comparison harness")
+            if label == "sse":
+                require(paths == X["SSE"] | {"Patches/NP2kai/README.md"},
+                        "SSE lane fixes must be independent of RS")
+            elif label != "full":
+                require(not paths & X["SSE"] and b"sse-alias" not in patch,
+                        label + " included the shared SSE fixes")
             if label == "pci":
                 require({"Patches/NP2kai/0121-pci-find.patch", "Patches/NP2kai/0123-pci-header.patch",
                          "Patches/NP2kai/0127-pci-function.patch", "Sources/NP2Core/patched/io/pcidev.c",
@@ -336,14 +346,16 @@ def main():
                 test_build(unpack(work, patch), label)
     for label in ("core", "settings"):
         with tempfile.TemporaryDirectory(prefix="np2a-pci-mixed-") as tmp:
-            combined = files_in(X["export"]({label, "pci", "frames", "cirrus"}, Path(tmp).resolve()))
+            combined = files_in(X["export"]({label, *X["FIXES"]}, Path(tmp).resolve()))
             check_patched_sources(combined, pci=True, rs=True)
             require({"Patches/NP2kai/0121-pci-find.patch", "Patches/NP2kai/0123-pci-header.patch",
                          "Patches/NP2kai/0127-pci-function.patch", "Sources/NP2Core/patched/io/pcidev.c",
                          "Scripts/patch-upstream", "Sources/NP2Core/rs/engine.c",
                          "Tests/NP2KitTests/FramePublisherTests.swift"} <= combined.keys() and
-                    X["CIRRUS"] <= combined.keys() and "Scripts/test-rs-voodoo2" not in combined,
-                    f"Check the combined PCI, frames, Cirrus and {label} export")
+                    X["CIRRUS"] | X["SSE"] | {"Tests/RS/sse-alias.inc"} <= combined.keys() and
+                    b'sse-alias.inc' in combined["Tests/RS/media.inc"] and
+                    "Scripts/test-rs-voodoo2" not in combined,
+                    f"Check the combined shared fixes and {label} export")
     if args.combinations:
         check_combinations(units)
 

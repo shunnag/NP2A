@@ -4,6 +4,7 @@
 
 | 提案する差分 | 確認する動作 | 個別試験 |
 | --- | --- | --- |
+| [SSEとSSE2](rev108b7-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタを読み書きするときの順序 | [test-sse-alias.py](test-sse-alias.py) |
 | [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
 | [NT共有ドライブ](rev108b7-hostdrvnt.patch) | 一覧の最後の1件とバッファ不足時の再試行 | [test-hostdrive.py](test-hostdrive.py) |
 | [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
@@ -29,12 +30,19 @@ python3 Patches/NP21W/test-regions.py "$src" --sanitize
 python3 Patches/NP21W/test-regions.py "$src" --timing
 python3 Patches/NP21W/test-effects.py "$src" --sanitize
 python3 Patches/NP21W/test-packed.py "$src"
+python3 Patches/NP21W/test-sse-alias.py "$src" --np2kai
 python3 Patches/NP21W/test-pci-find.py "$src"
 python3 Patches/NP21W/test-pci-header.py "$src"
 python3 Patches/NP21W/test-pci-function.py "$src"
 python3 Patches/NP21W/test-npmouse.py "$src"
 python3 Patches/NP21W/test-wheel.py "$src"
 ```
+
+## 同一レジスタの並べ替え
+
+`UNPCKLPS xmm0,xmm0` の低位から2要素が A, B なら、結果は A, A, B, B です。元のコードは2番目の値を先に書き換え、最後も A にします。`SHUFPD xmm0,xmm0,1` は64ビットずつ入れ替えるところ、高位が両方に入ります。差分は必要な値を読む順番と一時退避だけを変え、ビットをそのまま移します。アドレス計算、例外判定、消費クロックには触れません。
+
+試験は [NP2Aと共通のハーネス](../../Tests/CoreBench/sse-alias.c) に、元のオペランド読み込み関数と命令本体を組み込みます。宛先8本、入力8本とメモリ、SHUFPDの即値256通りを検査します。18,504件中、元の両コアでUNPCKLPSが8件、SHUFPDが512件失敗し、修正後は全件一致しました。NP21/Wは配布ソースから切り出した処理の試験です。NP2A側では [実際のゲスト命令](../../Tests/RS/sse-alias.inc) でも検査します。
 
 ## Windows 2000用NPMOUSEを確認する
 

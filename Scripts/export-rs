@@ -27,7 +27,7 @@ PARTS = {
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd", "idle.c packed.c media-vectors.inc shuffle-vectors.inc"),
 }
-FIXES = ("pci", "frames", "cirrus")
+FIXES = ("pci", "frames", "cirrus", "sse")
 CHOICES = (*PARTS, *FIXES, "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}
 TARGETS["modules"] = set(PARTS)
@@ -38,6 +38,10 @@ INDEPENDENT = (("e512bade56527b398fc398c0cce32033b997e1b9", "0121"),
                ("b92cd27aa819e87e5e5f4a40d5ece6a83bbf13b1", "0123"),
                ("882a2f4a4a3dc073c0a3355e94911b6aec803a55", "0127"))
 FRAMES = "f3a55d6e8e5f935c9fc7d6bcdcb280560ff9d1af"
+SSE = {"Patches/NP2kai/0129-ia32-sse-alias.patch",
+       "Sources/NP2Core/patched/i386c/ia32/instructions/sse/sse.c",
+       "Sources/NP2Core/patched/i386c/ia32/instructions/sse2/sse2.c",
+       "Scripts/test-core-sse", "Tests/CoreBench/sse-alias.c"}
 CIRRUS = {"Sources/NP2Core/port/np2a_cirrus.c", "Tests/CoreBench/Devices/scanout.inc"}
 WINDOWS_LAUNCH = ("6495e3c3ec01fafba05b99426f30d1f8c7fbcd84",  # HDI startup
                   "76d34a8b40584e9b17371ac3522de91118248605",  # add NHD
@@ -184,7 +188,9 @@ def export(parts, work):
         # The PCI lab deliberately needs the standalone BIOS change.
         paths = {p for p in paths if not p.startswith(("Tests/RS/Voodoo2/", "Tests/RS/RS2D/",
                                                         "Tests/CoreBench/Scanout/"))}
-        paths.difference_update(CIRRUS)
+        paths.difference_update(CIRRUS | SSE)
+        if "sse" not in parts:
+            paths.remove("Tests/RS/sse-alias.inc")
         if "settings" not in parts:
             # Avoid adding an unused GUI preference to the headless
             # library. The stable app exhaustively switches on these keys.
@@ -259,12 +265,29 @@ def export(parts, work):
         if "pci" in parts:
             pci_changes(True)
 
+    if "full" not in parts and "sse" in parts:
+        take(SSE)
+    # Both handlers already ship with the base. Keep their replacements
+    # and the guest regression together, even in combined PCI imports.
+    has_core = bool(parts & {"core", "settings"})
+    if "full" not in parts and has_core != ("sse" in parts):
+        entry, = (r for r in read(catalog).splitlines(keepends=True) if r.startswith(b"| [0129]("))
+        rows = git("show", ":" + catalog).splitlines(keepends=True)
+        if has_core:
+            rows.remove(entry)
+            test = "Tests/RS/media.inc"
+            stage(test, replace(read(test), b'#include "sse-alias.inc"\n', b''))
+        else:
+            last = max(i for i, r in enumerate(rows) if r.startswith(b"| [0"))
+            rows.insert(last + 1, entry)
+        stage(catalog, b"".join(rows))
+
     if "full" not in parts and "cirrus" in parts:
         take(CIRRUS)
 
     # Apply only the delivery fix to stable, or remove it from the RS
     # session sources. Keep the unrelated CPU status and audio tracing.
-    has_frames = bool(parts & {"core", "settings"})
+    has_frames = has_core
     if "full" not in parts and has_frames != ("frames" in parts):
         git("merge-base", "--is-ancestor", FRAMES, tip)
         revisions = (FRAMES, FRAMES + "^") if has_frames else (FRAMES + "^", FRAMES)
@@ -295,7 +318,7 @@ def export(parts, work):
     git("read-tree", BASE)
     git("apply", "--cached", "--whitespace=nowarn", "-", data=patch)
     require(git("write-tree").strip() == target, "Patch replay changed the target tree")
-    if parts & {"pci", "core", "settings", "full"}:
+    if parts & {"pci", "sse", "core", "settings", "full"}:
         prefix = "Sources/NP2Core/patched/"
         installed = git("ls-files", "-z", "--", prefix).split(b"\0")[:-1]
         expected = {b'    "' + p[len(prefix):] + b'",\n' for p in installed}
@@ -330,6 +353,7 @@ def bundle(folder):
         "PCIの機器検索、ヘッダー、ファンクション選択とレジスタ書き込みの修正 pci.patch\n"
         "早送り後の静止画面の更新   frames.patch\n"
         "Cirrusカーソルの再描画     cirrus.patch\n"
+        "同一XMMレジスタの並べ替え sse.patch\n"
         "CPUを選択できるパッケージ  core.patch\n"
         "CPUとMac版の設定画面      settings.patch\n"
         "実験版のツリー全体        full.patch\n\n"

@@ -14,6 +14,7 @@
 | 本流でPCIの修正だけ試す | `pci.patch` | 同型機器の検索、Type 00hヘッダー、ファンクションの選択とレジスタ書き込みの修正。検証用のビルド手順と回帰試験を含みます。RSや実験用のカードには依存しません。 |
 | 早送りの最後の画面を確実に表示する | `frames.patch` | PC-9801・PC-9821共通の描画処理と回帰試験。RS、PCIの変更は含みません。 |
 | Cirrusのカーソル移動時の負荷を下げる | `cirrus.patch` | 共通の画面変換と実デバイスの回帰試験。CPU、PCI、ドライバはそのままです。 |
+| 同一XMMレジスタを使うSSE命令を直す | `sse.patch` | 共通のIA-32命令処理2か所と単体試験。RSやWindowsのディスクは不要です。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
 | 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
 | 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
@@ -58,11 +59,15 @@ Scripts/test-rs-export --build pci
 Scripts/export-rs --component pci --output /tmp/np2a-pci.patch
 Scripts/test-rs-export --build frames
 Scripts/export-rs --component frames --output /tmp/np2a-frames.patch
+Scripts/test-rs-export --build sse
+Scripts/export-rs --component sse --output /tmp/np2a-sse.patch
 Scripts/test-rs-export --build cirrus
 Scripts/export-rs --component cirrus --output /tmp/np2a-cirrus.patch
 ```
 
-`core` と `settings` は `pci`、`frames`、`cirrus` を省きます。Voodoo2をWindowsで評価するときは機器の重複検出を防ぐために `--component settings --component pci` を指定します。一緒に使う場合は `--component pci --component frames --component cirrus --component settings` のようにまとめます。NP21/Wのソースに適用する場合は、[専用の差分と試験](../../Patches/NP21W/README.md)を使ってください。
+`sse` は [0129](../../Patches/NP2kai/0129-ia32-sse-alias.patch) の `UNPCKLPS` と `SHUFPD` を修正します。本流への適用後は `Scripts/test-core-sse`、RSと組み合わせた場合は `Scripts/test-rs-cpu --case MEDIA` と同じコマンドの `--reference` 付きでも試せます。[NP21/W向けの別差分](../../Patches/NP21W/README.md#同一レジスタの並べ替え)も同じ入力を使います。
+
+`core` と `settings` は `pci`、`frames`、`cirrus`、`sse` を省きます。Voodoo2をWindowsで評価するときは機器の重複検出を防ぐために `--component settings --component pci` を指定します。一緒に使う場合は `--component pci --component frames --component cirrus --component settings` のようにまとめます。NP21/Wのソースに適用する場合は、[専用の差分と試験](../../Patches/NP21W/README.md)を使ってください。
 
 `cirrus` ではVRAMが変化していない行に限り、移動前のカーソルがあった画素だけを戻し、現在のカーソルを描きます。[描画結果の照合と計時](experiments/cirrus-cursor.md)はRS側で実行できます。
 
@@ -157,7 +162,7 @@ Scripts/test-rs-export --build core --build settings
 Scripts/test-rs-release --all-cores
 ```
 
-- `--bundle` は新しいディレクトリに15本の差分（研究モジュール8本、PCI・画面更新・Cirrusの単独修正3本、一式4本）と、説明、SHA-256を保存します。既存の出力を上書きしません。
+- `--bundle` は新しいディレクトリに16本の差分（研究モジュール8本、PCI・画面更新・Cirrus・SSEの単独修正4本、一式4本）と、説明、SHA-256を保存します。既存の出力を上書きしません。
 - [書き出し](../../Scripts/export-rs)には一時インデックスと一時オブジェクト領域を使用します。生成したパッチを基点に再適用し、GitのツリーIDを照合します。`full` は画像や実行権限を含めてRSのコミットと同じツリーであることも確認します。
 - PCIとRSの分離時には、`Package.swift` の `patchedSources` をファイル名の集合として扱います。0123のPCIヘッダーと0124のマウスが隣り合うため、行ごとのマージではコア単独の書き出しで競合しました。現在はこの一覧だけを元のコミットと同じ状態にしてから差分を適用し、対象外の項目を戻します。再適用した一覧を実際のファイルと照合し、単独、併用のどちらでもマウス、割り込み制御、PCIの項目が過不足なく選ばれているか検査します。
 - [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合し、本流のパッチや共通化した演算ヘッダーが変わっていないことも確かめます。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。

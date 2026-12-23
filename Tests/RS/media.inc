@@ -115,3 +115,4 @@
     jne failed
     cmp dword ptr [ebp+28], 0x00140018
     jne failed
+#include "sse-alias.inc"
