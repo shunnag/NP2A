@@ -30,6 +30,7 @@ unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
     if (!rs_v2_count || (op != RS8_COMMAND && !xpdm_copy_op(op))) return ND2_UNSUPPORTED;
     if (op != RS8_COMMAND || v2_submitted) v2_finish();
     if (op == RS8_COMMAND) {
+        rs8_track(d);
         unsigned result = rs8_issue(d, v2_chip, rs_v2_count);
         if (result != ND2_OK) rs8_stats.refused++;
         return result;

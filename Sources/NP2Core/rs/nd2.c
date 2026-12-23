@@ -195,6 +195,7 @@ static bool bitmap(ND2 *d, uint32_t address, int64_t x, int64_t y, unsigned w, u
 
 static void touched(ND2 *d, unsigned start, unsigned end)
 {
+    d->texture_epoch = 0;
     if (end > d->written) d->written = end;
     if (start < d->changed_start) d->changed_start = start;
     if (end > d->changed_end) d->changed_end = end;
@@ -577,6 +578,8 @@ static unsigned dd_rectangle(ND2 *d)
             }
         }
     } else return UNSUPPORTED;
+    // An off-screen DirectDraw allocation may also contain texels.
+    d->texture_epoch = 0;
     if (end > d->scan_base && top < d->scan_base + w*h*step) touched(d, top, end);
     else if (end > d->written) d->written = end;
     return OK;

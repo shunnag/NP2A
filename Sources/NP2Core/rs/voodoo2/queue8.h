@@ -17,6 +17,24 @@ typedef struct {
 
 static RS8Queue rs8_queue;
 
+// Only the serial bus owner issues commands or writes NPDISP VRAM.
+// The stamp is host-only and never supplied by a guest. Recreating
+// a display doesn't restart the counter. On exhaustion keep using
+// byte comparisons for all subsequent bindings.
+static void rs8_track(ND2 *d)
+{
+    static uint64_t serial;
+    if (!d->texture_epoch && serial != UINT64_MAX) d->texture_epoch = ++serial;
+}
+
+// Each entry is readable only through a nonzero recent[] index in
+// the current queue. A flush clears those indices, not the payload.
+typedef struct {
+    uint64_t epoch;
+    unsigned offset[RS8_LODS];
+} RS8Origin;
+static RS8Origin rs8_origin[256];
+
 // Host diagnostics only, never part of a save state. A small draw sent
 // directly to the CPU is different from replay of an uncommitted batch.
 typedef struct {
@@ -110,8 +128,8 @@ static bool rs8_same_image(const RS8Queue *a, const RS8Target *r, const unsigned
 }
 
 // A material often returns after a different texture, or on the other
-// sampler. The guest offset only supplies a candidate. A collision, an
-// alias and an in-place update all go through the same full comparison.
+// sampler. The guest offset only supplies a candidate. Skip the byte
+// comparison only for the exact same validated layout and contents.
 static unsigned rs8_slot(const RS8Image *s)
 {
     return (s->offset[0] * 0x9e3779b1u) >> 24;
@@ -120,11 +138,20 @@ static unsigned rs8_slot(const RS8Image *s)
 static const RS8Image *rs8_recent(const RS8Queue *a, const RS8Target *r, const unsigned *sizes,
                                   const RS8Image *img, const RS8Image *prev)
 {
+    unsigned slot = rs8_slot(img), code = a->recent[slot];
+    const RS8Image *other = NULL;
+    if (code) {
+        const RS8Material *m = a->map.materials + ((code - 1) / 2);
+        other = code & 1 ? &m->image : &m->next.image;
+        const RS8Origin *src = rs8_origin + slot;
+        if (r->epoch && r->epoch == src->epoch && img->format == other->format &&
+            img->width == other->width && img->height == other->height &&
+            img->levels == other->levels &&
+            !memcmp(img->offset, src->offset, img->levels * sizeof(unsigned)) &&
+            !memcmp(img->pitch, other->pitch, img->levels * sizeof(unsigned))) return other;
+    }
     if (rs8_same_image(a, r, sizes, img, prev)) return prev;
-    unsigned code = a->recent[rs8_slot(img)];
-    if (!code) return NULL;
-    const RS8Material *m = a->map.materials + ((code - 1) / 2);
-    const RS8Image *other = code & 1 ? &m->image : &m->next.image;
+    if (!other) return NULL;
     if (other == prev || !rs8_same_image(a, r, sizes, img, other)) return NULL;
     return other;
 }
@@ -196,7 +223,13 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         if (image[i]->levels && rs8_block_bytes(image[i]->format)) b->dxt = 1;
         RS8Image *copy = i ? &m->next.image : &m->image;
         _Static_assert(RS8_MATERIALS * 2 <= UINT16_MAX, "snapshot cache index");
-        if (bytes[i]) a->recent[rs8_slot(image[i])] = (uint16_t)(2 * index + i + 1);
+        if (bytes[i]) {
+            unsigned slot = rs8_slot(image[i]);
+            a->recent[slot] = (uint16_t)(2 * index + i + 1);
+            RS8Origin *src = rs8_origin + slot;
+            src->epoch = r->epoch;
+            if (r->epoch) memcpy(src->offset, image[i]->offset, image[i]->levels * sizeof(unsigned));
+        }
         if (reuse[i]) {
             *copy = *reuse[i];
             continue;

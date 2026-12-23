@@ -785,14 +785,22 @@ static void forward_copy(void)
     assert(!nd2_copy_forward(&device, ND2_BASE + ND2_PAGE - 4, data, 8));
     assert(!nd2_copy_forward(&device, ND2_BASE, NULL, 4));
     assert(!nd2_copy_forward(&device, ND2_BASE, data, 0));
+    device.texture_epoch = 11;
     assert(!nd2_copy_forward(&device, ND2_BASE, data, 15));
     assert(!nd2_copy_forward(&device, ND2_BASE + 1, data, 16));
     assert(!device.dirty && !device.written && device.changed_start == ND2_SIZE);
+    assert(device.texture_epoch == 11);
     assert(nd2_copy_forward(&device, ND2_BASE, data, ND2_PAGE));
+    assert(!device.texture_epoch);
     assert(!nd2_copy_forward(&device, ND2_BASE + 4, p, 16));
     assert(!memcmp(data, p, ND2_PAGE));
     assert(nd2_copy_forward(&device, ND2_BASE, p + 4, 16));
     assert(!memcmp(p, data + 4, 16) && !memcmp(p + 16, data + 16, ND2_PAGE - 16));
+    for (unsigned n = 1; n <= 4; n *= 2) {
+        device.texture_epoch = 17;
+        nd2_write(&device, ND2_BASE + ND2_SIZE - n, n, 0x12345678);
+        assert(!device.texture_epoch);
+    }
     assert(nd2_copy_forward(&device, ND2_BASE + ND2_SIZE - 4, data, 4));
     assert(device.dirty && device.written == ND2_SIZE && device.changed_start == 0 &&
            device.changed_end == ND2_SIZE && !memcmp(p + ND2_SIZE - 4, data, 4));
@@ -889,7 +897,8 @@ static void dd_rectangles(unsigned bits)
     }
     q.operation = ND2_RECT_FILL;
     q.color = 0x1254f80f;
-    assert(rectangle(q) == ND2_OK && !device.dirty);
+    device.texture_epoch = 23;
+    assert(rectangle(q) == ND2_OK && !device.dirty && !device.texture_epoch);
     for (unsigned y = 0; y < q.height; ++y)
         for (unsigned x = 0; x < q.width; ++x)
             memcpy(reference + (y+10)*ROW + (x+10)*bytes, &q.color, bytes);

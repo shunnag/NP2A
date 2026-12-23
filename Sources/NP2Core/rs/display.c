@@ -86,6 +86,8 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header)) ||
         header.size > ND2_SIZE || size < sizeof(header) + header.size + sizeof(crc) ||
         !nd2_valid(&header.state)) return false;
+    // Even a failed restore may have overwritten part of the heap.
+    if (restore) rs_nd2.texture_epoch = 0;
     unsigned extra = size - sizeof(header) - header.size - sizeof(crc);
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
     uint8_t buf[16384];

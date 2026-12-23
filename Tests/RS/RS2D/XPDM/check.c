@@ -438,7 +438,9 @@ static void host_transfer(V2Card *pair, unsigned cards, CopyRequest q)
     q.code = XPDM_Z;
     assert(issue(&d, q.code, &q) == ND2_INVALID);
     q.code = XPDM_565;
+    d.texture_epoch = 89;
     assert(issue(&d, q.code, &q) == ND2_OK && !d.dirty && d.pixels[0] == 0x001ff800);
+    assert(!d.texture_epoch);
     for (unsigned kind = 0; kind < 2; ++kind) {
         q.code = kind ? XPDM_565 : XPDM_Z;
         q.base = FB_SIZE + 1280 * 480 - 4;

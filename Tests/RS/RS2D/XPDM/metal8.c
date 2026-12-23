@@ -324,10 +324,46 @@ static void geometry(unsigned cards, bool dual, bool replay, bool blocks)
     free(v);
 }
 
+// Two descriptions can have the same base level but address different
+// lower mips. A matching stamp covers the bytes, not the layout.
+static void mip_lookup(void)
+{
+    uint8_t ram[48] = {0}, saved[20] = {0};
+    ram[28] = 0xff;
+    ND2 d = {0}, second = {0};
+    rs8_track(&d);
+    rs8_track(&second);
+    assert(d.texture_epoch && second.texture_epoch && d.texture_epoch != second.texture_epoch);
+    RS8Target r = {.ram = ram, .epoch = d.texture_epoch};
+    RS8Image img = {.width = 2, .height = 2, .format = RS8_8888, .levels = 2,
+                    .pitch = {8, 4}, .offset = {4, 20}};
+    unsigned sizes[RS8_LODS] = {16, 4};
+    RS8Material m = {.image = img};
+    m.image.offset[0] = 0;
+    m.image.offset[1] = 16;
+    RS8Image empty = {0};
+    RS8Queue a = {.map = {.materials = &m, .textures = saved}};
+    unsigned slot = rs8_slot(&img);
+    a.recent[slot] = 1;
+    rs8_origin[slot] = (RS8Origin){.epoch = r.epoch, .offset = {4, 20}};
+    assert(rs8_recent(&a, &r, sizes, &img, &empty) == &m.image);
+    img.offset[1] = 28;
+    assert(!rs8_recent(&a, &r, sizes, &img, &empty));
+    img.offset[1] = 20;
+    img.pitch[1] = sizes[1] = 8;
+    assert(!rs8_recent(&a, &r, sizes, &img, &empty));
+    img.pitch[1] = sizes[1] = 4;
+    ram[23] = 1;
+    r.epoch = second.texture_epoch;
+    assert(!rs8_recent(&a, &r, sizes, &img, &empty));
+    r.epoch = 0;
+    assert(!rs8_recent(&a, &r, sizes, &img, &empty));
+}
+
 // Alternate the same two surfaces between both samplers. The last byte
 // of a mip changes after 32 draws. A stale snapshot, a hash-only match
 // or a lost image after a flush must be visible in the result.
-static void alternating(void)
+static void alternating(bool tracked)
 {
     enum { width = 640, height = 480, bytes = 256 * 256 * 4 };
     V2Card *cpu = calloc(2, sizeof *cpu), *gpu = calloc(2, sizeof *gpu);
@@ -359,7 +395,17 @@ static void alternating(void)
         unsigned a = i == 64 ? 2 : (i & 1);
         q.image = image[a];
         ref.next.image = test.next.image = image[(i & 1) ^ 1];
-        if (i == 32) ram[image[0].offset[0] + bytes - 1] ^= 0xff;
+        if (i == 32) {
+            unsigned off = image[0].offset[0] + bytes - 1;
+            nd2_write(&d, ND2_BASE + off, 1, ram[off] ^ 0xff);
+            assert(!d.texture_epoch);
+        }
+        if (tracked) {
+            uint64_t last = test.epoch;
+            rs8_track(&d);
+            assert(d.texture_epoch && (d.texture_epoch != last) == (i == 0 || i == 32));
+            test.epoch = d.texture_epoch;
+        }
         RS8Vertex v[6];
         quad(v, i, i, 256, 256, 1);
         assert(rs8_style_ok(&q) && rs8_layer_ok(&ref.next.image, &ref.next.stage));
@@ -374,6 +420,7 @@ static void alternating(void)
     assert(submissions == first + 1 && !rs8_pending());
     same(cpu, gpu, 2, 66);
     puts("RS3D 132 texture bindings, 5 snapshots, one upload batch, VRAM and counters exact");
+    test.epoch = 0; // The next loop writes directly to the buffer.
     // One surface changes each time, while the other switches samplers
     // but still matches. Fill the snapshot buffer exactly and overflow by
     // one image. Both surfaces must be copied into the new batch.
@@ -427,7 +474,9 @@ int main(void)
     geometry(2, true, true, true);
     assert(rs8_metal_map(&w));
     full_bins(w.bins);
-    alternating();
+    mip_lookup();
+    alternating(false);
+    alternating(true);
     rs8_metal_close();
     rs_v2_metal_close();
     return 0;

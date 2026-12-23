@@ -65,6 +65,7 @@ static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned ca
     } else if (w != 1024 || h != 768 || q.base < XPDM_HEAP || op == XPDM_565) {
         return ND2_INVALID;
     }
+    d->texture_epoch = 0;
     if (!pull_back(pair, cards, d->pixels, XPDM_BYTES, &q)) return ND2_UNSUPPORTED;
     unsigned end = q.base + q.pitch * q.height;
     if (d->written < end) d->written = end;

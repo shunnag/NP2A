@@ -43,6 +43,9 @@ typedef struct ND2 {
     uint8_t *(*page)(void *context, uint32_t linear, bool write);
     void *context;
     uint32_t *pixels, *scratch;
+    // A host-only texture snapshot is reusable until the next VRAM
+    // write. Zero means that no proof of unchanged contents exists.
+    uint64_t texture_epoch;
     unsigned capacity, written;
     uint32_t scan_base;
     bool dirty, resized, accelerate, movsd, regions, text, effects, scale;

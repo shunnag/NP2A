@@ -14,6 +14,7 @@ typedef struct {
     V2Card *chip;
     V2Surface view[2];
     const uint8_t *ram;
+    uint64_t epoch;
     const RS8Packet *q;
     RS8Layer next;
     float bump[6];
@@ -34,6 +35,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     }
     r->chip = pair;
     r->ram = (const uint8_t *)d->pixels;
+    r->epoch = d->texture_epoch;
     r->q = q;
     r->next = (RS8Layer){0};
     memset(r->bump, 0, sizeof r->bump);
