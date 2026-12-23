@@ -9,6 +9,52 @@ import CoreGraphics
 import Foundation
 import Synchronization
 
+/// Borrowed until the next core frame. Keep the two boards contiguous in
+/// the shared copy, so that the GPU can weave rows and expand RGB in one pass.
+struct RGB565Planes {
+    let primary: UnsafePointer<UInt16>
+    let odd: UnsafePointer<UInt16>?
+    let pitch: Int
+
+    func copyPacked(width: Int, height: Int, to dest: UnsafeMutableRawBufferPointer) {
+        func copy(_ base: UnsafePointer<UInt16>, first: Int, count: Int) {
+            guard count > 0, let start = dest.baseAddress else { return }
+            let target = start + first * width * 2
+            if pitch == width {
+                target.copyMemory(from: base, byteCount: count * width * 2)
+            } else {
+                for row in 0..<count {
+                    (target + row * width * 2).copyMemory(from: base + row * pitch, byteCount: width * 2)
+                }
+            }
+        }
+        let rows = odd == nil ? height : (height + 1) / 2
+        copy(primary, first: 0, count: rows)
+        if let odd { copy(odd, first: rows, count: height - rows) }
+    }
+
+    /// Screenshots, CPU-only sessions and temporary pool exhaustion.
+    func expand(width: Int, height: Int, into bytes: inout [UInt8]) {
+        let count = width * height * 4
+        if bytes.count < count { bytes = [UInt8](repeating: 0, count: count) }
+        bytes.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+            let dest = raw.bindMemory(to: UInt32.self)
+            for y in 0..<height {
+                let plane = y & 1 == 1 ? odd ?? primary : primary
+                let line = plane + (odd == nil ? y : y / 2) * pitch
+                for x in 0..<width {
+                    let pixel = UInt32(line[x])
+                    let r = pixel >> 11, g = (pixel >> 5) & 63, b = pixel & 31
+                    let red = (r << 3) | (r >> 2)
+                    let green = (g << 2) | (g >> 4)
+                    let blue = (b << 3) | (b >> 2)
+                    dest[y * width + x] = (red << 16) | (green << 8) | blue
+                }
+            }
+        }
+    }
+}
+
 /// A read-only view of a stored frame, valid only inside the closure that
 /// receives it.
 public struct FrameView {
@@ -42,8 +88,12 @@ struct FramePublisher {
     }
 
     mutating func publish(_ frame: EmulatorCore.Framebuffer, at now: UInt64) {
-        store.publish(width: frame.width, height: frame.height,
-                      bytesPerRow: frame.bytesPerRow, pixels: frame.pixels)
+        if let native = frame.native {
+            store.publish(width: frame.width, height: frame.height, native: native)
+        } else {
+            store.publish(width: frame.width, height: frame.height,
+                          bytesPerRow: frame.bytesPerRow, pixels: frame.pixels)
+        }
         lastCopy = now
         pending = false
     }
@@ -64,6 +114,10 @@ public final class FrameStore: Sendable {
         var pixels: [UInt8] = []
         var pool: MetalFramePool?
         var shared: MetalFrame?
+        var packedPool: MetalFramePool?
+        var packed: MetalFrame?
+        var interleaved = false
+        var expanded = false
     }
 
     private let storage = Mutex(Storage())
@@ -72,7 +126,10 @@ public final class FrameStore: Sendable {
 
     func enableSharing(_ pool: MetalFramePool) {
         storage.withLock { s in
-            if s.pool == nil { s.pool = pool }
+            if s.pool == nil {
+                s.pool = pool
+                s.packedPool = pool.rgb565Pool()
+            }
         }
     }
 
@@ -105,6 +162,7 @@ public final class FrameStore: Sendable {
             // Unobserved frames can be reused immediately. A reader or
             // command buffer still holding the old frame keeps it busy.
             s.shared = nil
+            s.packed = nil
             s.shared = s.pool?.write(width: width, height: height, copy)
             if s.shared == nil {
                 if s.pixels.count < needed {
@@ -116,6 +174,34 @@ public final class FrameStore: Sendable {
             s.height = height
             s.bytesPerRow = rowBytes
             s.sequence &+= 1
+        }
+    }
+
+    func publish(width: Int, height: Int, native: RGB565Planes) {
+        guard (1...1024).contains(width), (1...768).contains(height),
+              (width...1024).contains(native.pitch) else { return }
+        storage.withLock { s in
+            s.shared = nil
+            s.packed = nil
+            s.packed = s.packedPool?.write(width: width, height: height) { dest in
+                native.copyPacked(width: width, height: height, to: dest)
+            }
+            s.expanded = false
+            if s.packed == nil {
+                native.expand(width: width, height: height, into: &s.pixels)
+            }
+            s.interleaved = native.odd != nil
+            s.width = width
+            s.height = height
+            s.bytesPerRow = width * 4
+            s.sequence &+= 1
+        }
+    }
+
+    func packedFrame(newerThan sequence: UInt64) -> (frame: MetalFrame, interleaved: Bool, sequence: UInt64)? {
+        storage.withLock { s in
+            guard s.sequence != sequence, let packed = s.packed else { return nil }
+            return (packed, s.interleaved, s.sequence)
         }
     }
 
@@ -135,6 +221,13 @@ public final class FrameStore: Sendable {
                                             _ body: (FrameView, MetalFrame?) -> Result) -> Result? {
         storage.withLock { s -> Result? in
             guard s.sequence != 0, s.sequence != sequence, s.width > 0 else { return nil }
+            if !s.expanded, let pixels = s.packed?.pixels, let start = pixels.baseAddress {
+                let first = start.assumingMemoryBound(to: UInt16.self)
+                let odd = s.interleaved ? first + ((s.height + 1) / 2) * s.width : nil
+                let planes = RGB565Planes(primary: first, odd: odd, pitch: s.width)
+                planes.expand(width: s.width, height: s.height, into: &s.pixels)
+                s.expanded = true
+            }
             func read(_ pixels: UnsafeRawBufferPointer) -> Result {
                 let visible = UnsafeRawBufferPointer(rebasing: pixels.prefix(s.bytesPerRow * s.height))
                 return body(FrameView(width: s.width, height: s.height, bytesPerRow: s.bytesPerRow,

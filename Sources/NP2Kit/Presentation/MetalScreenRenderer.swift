@@ -56,6 +56,8 @@ public final class MetalScreenRenderer: NSObject {
         public var uploads = 0
         /// Frames acquired from the store's buffer without a texture copy.
         public var sharedFrames = 0
+        /// RGB565 frames expanded and, if needed, interleaved on Metal.
+        public var rgb565Frames = 0
         /// Published frames that the next one replaced before a refresh
         /// could upload them (never shown).
         public var framesNotShown = 0
@@ -85,6 +87,8 @@ public final class MetalScreenRenderer: NSObject {
     private let nearestSampler: any MTLSamplerState
     private let linearSampler: any MTLSamplerState
     private var copyPool: MetalFramePool
+    private var rgbPool: MetalFramePool
+    private let rgbPipeline: (any MTLComputePipelineState)?
     private var currentFrame: MetalFrame?
     private var currentTexture: (any MTLTexture)? { currentFrame?.texture }
     private var lastSequence: UInt64 = 0
@@ -103,12 +107,18 @@ public final class MetalScreenRenderer: NSObject {
         self.queue = queue
         self.frameStore = frameStore
         copyPool = MetalFramePool(device: device, linear: false)
+        rgbPool = MetalFramePool(device: device, linear: false, writableByGPU: true)
 
         let library: any MTLLibrary
         do {
             library = try device.makeLibrary(source: Self.shaderSource, options: nil)
         } catch {
             throw Failure.shaderCompilation(String(describing: error))
+        }
+        if let unpack = library.makeFunction(name: "np2a_expand_565") {
+            rgbPipeline = try? device.makeComputePipelineState(function: unpack)
+        } else {
+            rgbPipeline = nil
         }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.label = "NP2A screen"
@@ -184,6 +194,12 @@ public final class MetalScreenRenderer: NSObject {
     /// true when there is a texture to draw.
     @discardableResult
     func uploadIfNeeded() -> Bool {
+        if let source = frameStore.packedFrame(newerThan: lastSequence),
+           expand(source.frame, interleaved: source.interleaved) {
+            statistics.rgb565Frames += 1
+            uploaded(source.sequence)
+            return true
+        }
         _ = frameStore.withStoredFrame(newerThan: lastSequence) { frame, shared in
             if let shared, shared.texture.device === device {
                 currentFrame = shared
@@ -196,14 +212,48 @@ public final class MetalScreenRenderer: NSObject {
                                      withBytes: frame.pixels.baseAddress!, bytesPerRow: frame.bytesPerRow)
                 currentFrame = copy
             }
-            if lastSequence != 0, frame.sequence > lastSequence, frame.sequence - lastSequence > 1 {
-                statistics.framesNotShown += Int(frame.sequence - lastSequence - 1)
-            }
-            lastSequence = frame.sequence
-            statistics.uploads += 1
-            needsRedraw = true
+            uploaded(frame.sequence)
         }
         return currentTexture != nil
+    }
+
+    private func uploaded(_ sequence: UInt64) {
+        if lastSequence != 0, sequence > lastSequence, sequence - lastSequence > 1 {
+            statistics.framesNotShown += Int(sequence - lastSequence - 1)
+        }
+        lastSequence = sequence
+        statistics.uploads += 1
+        needsRedraw = true
+    }
+
+    /// Expand once per changed source, on the render queue. The subsequent
+    /// render pass can use the same sampler and filters as a BGRX desktop.
+    private func expand(_ source: MetalFrame, interleaved: Bool) -> Bool {
+        let texture = source.texture
+        guard texture.device === device, let pipeline = rgbPipeline,
+              let output = rgbPool.writable(width: texture.width, height: texture.height),
+              let command = queue.makeCommandBuffer(),
+              let encoder = command.makeComputeCommandEncoder() else { return false }
+        command.label = "NP2A RGB565"
+        encoder.setComputePipelineState(pipeline)
+        encoder.setTexture(texture, index: 0)
+        encoder.setTexture(output.texture, index: 1)
+        var sli = UInt32(interleaved ? 1 : 0)
+        encoder.setBytes(&sli, length: MemoryLayout<UInt32>.size, index: 0)
+        let width = pipeline.threadExecutionWidth
+        let height = min(8, pipeline.maxTotalThreadsPerThreadgroup / width)
+        encoder.dispatchThreadgroups(MTLSize(width: (texture.width + width - 1) / width,
+                                             height: (texture.height + height - 1) / height, depth: 1),
+                                     threadsPerThreadgroup: MTLSize(width: width, height: height, depth: 1))
+        encoder.endEncoding()
+        // The pool checks Swift reference uniqueness, so keep both slots
+        // pinned until the queued compute pass has consumed them.
+        command.addCompletedHandler { [source, output] _ in
+            withExtendedLifetime((source, output)) {}
+        }
+        command.commit()
+        currentFrame = output
+        return true
     }
 
     // MARK: Encoding
@@ -299,6 +349,19 @@ public final class MetalScreenRenderer: NSObject {
     static let shaderSource = """
     #include <metal_stdlib>
     using namespace metal;
+
+    kernel void np2a_expand_565(texture2d<ushort, access::read> src [[texture(0)]],
+                                texture2d<float, access::write> dst [[texture(1)]],
+                                constant uint &sli [[buffer(0)]],
+                                uint2 pos [[thread_position_in_grid]]) {
+        if (pos.x >= src.get_width() || pos.y >= src.get_height()) return;
+        uint y = pos.y;
+        if (sli) y = (y >> 1) + (y & 1) * ((src.get_height() + 1) >> 1);
+        uint v = src.read(uint2(pos.x, y)).r;
+        uint3 rgb = uint3(v >> 11, (v >> 5) & 63, v & 31);
+        rgb = (rgb << uint3(3, 2, 3)) | (rgb >> uint3(2, 4, 2));
+        dst.write(float4(float3(rgb) / 255.0f, 1.0f), pos);
+    }
 
     struct VertexOut {
         float4 position [[position]];

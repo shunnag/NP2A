@@ -17,6 +17,76 @@ struct RendererTests {
         pixels.withUnsafeBytes { store.publish(width: 640, height: 400, bytesPerRow: 640 * 4, pixels: $0) }
     }
 
+    private func publish565(to store: FrameStore, width: Int, height: Int, pitch: Int, sli: Bool) -> Data {
+        var planes = [UInt16](repeating: 0x55aa, count: pitch * height)
+        var expected = [UInt32](repeating: 0, count: width * height)
+        for y in 0..<height {
+            let row = sli ? y / 2 + (y & 1) * ((height + 1) / 2) : y
+            for x in 0..<width {
+                let v = UInt32(truncatingIfNeeded: y * width + x) & 0xffff
+                planes[row * pitch + x] = UInt16(v)
+                let r = v >> 11, g = (v >> 5) & 63, b = v & 31
+                let red = (r * 8 + r / 4) << 16
+                let green = (g * 4 + g / 16) << 8
+                expected[y * width + x] = red | green | (b * 8 + b / 4)
+            }
+        }
+        planes.withUnsafeBufferPointer { buffer in
+            let first = buffer.baseAddress!
+            let other = sli ? first + pitch * ((height + 1) / 2) : nil
+            store.publish(width: width, height: height,
+                          native: RGB565Planes(primary: first, odd: other, pitch: pitch))
+        }
+        return expected.withUnsafeBytes { Data($0) }
+    }
+
+    @Test func rgb565WithoutMetal() {
+        let store = FrameStore()
+        for sli in [false, true] {
+            let expected = publish565(to: store, width: 512, height: 129, pitch: 576, sli: sli)
+            #expect(store.packedFrame(newerThan: 0) == nil)
+            let sequence = store.withFrame(newerThan: 0) { frame in
+                #expect(Data(frame.pixels) == expected)
+            }
+            #expect(sequence == store.sequence)
+        }
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
+    func metalWeavesAndExpandsRGB565() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let store = FrameStore(), reference = FrameStore()
+        let renderer = try MetalScreenRenderer(frameStore: store, device: device)
+        let copied = try MetalScreenRenderer(frameStore: reference, device: device, shareFrames: false)
+        let alignment = device.minimumLinearTextureAlignment(for: .r16Uint)
+        for (width, height, pitch, sli) in [(512, 128, 512, false), (512, 129, 576, true),
+                                             (800, 600, 832, false), (1024, 768, 1024, true),
+                                             (633, 401, 640, true)] {
+            let before = renderer.statistics.rgb565Frames
+            let data = publish565(to: store, width: width, height: height, pitch: pitch, sli: sli)
+            data.withUnsafeBytes { bytes in
+                reference.publish(width: width, height: height, bytesPerRow: width * 4, pixels: bytes)
+            }
+            for filter in ScreenFilter.allCases {
+                renderer.filter = filter
+                copied.filter = filter
+                let size = CGSize(width: width, height: height)
+                let actual = try #require(renderer.renderImage(pixelSize: size)?.dataProvider?.data)
+                let expected = try #require(copied.renderImage(pixelSize: size)?.dataProvider?.data)
+                #expect((actual as Data) == (expected as Data))
+            }
+            let accelerated = device.hasUnifiedMemory && (width * 2) % alignment == 0
+            #expect(renderer.statistics.rgb565Frames - before == (accelerated ? 1 : 0))
+            #expect(store.contentHash() == reference.contentHash())
+            let saved = try #require(store.makeCGImage()?.dataProvider?.data)
+            #expect((saved as Data) == data)
+        }
+        Self.publish(store, value: 0x91)
+        Self.publish(reference, value: 0x91)
+        #expect(store.contentHash() == reference.contentHash())
+        #expect(renderer.uploadIfNeeded())
+    }
+
     @Test func validatesStorageAndIgnoresPadding() throws {
         let store = FrameStore()
         #expect(store.makeCGImage() == nil)

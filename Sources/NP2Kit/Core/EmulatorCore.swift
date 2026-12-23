@@ -725,6 +725,9 @@ public final class EmulatorCore {
         public var pixels: UnsafeRawBufferPointer
         public var isDirty: Bool
         public var sizeChanged: Bool
+        // Only set by the internal presentation path. Public callers always
+        // receive a contiguous BGRX view from withFramebuffer.
+        var native: RGB565Planes?
     }
 
     public let configuration: EmulatorConfiguration
@@ -879,6 +882,18 @@ public final class EmulatorCore {
             isDirty: fb.dirty,
             sizeChanged: fb.size_changed)
         return try body(frame)
+    }
+
+    func withPresentationFramebuffer(_ body: (Framebuffer) -> Void) throws {
+        var raw = np2a_rgb565()
+        if api.pointee.get_rgb565(&raw), let primary = raw.primary {
+            let planes = RGB565Planes(primary: primary, odd: raw.odd, pitch: Int(raw.pitch))
+            body(Framebuffer(width: Int(raw.width), height: Int(raw.height), bytesPerRow: 0,
+                             pixels: UnsafeRawBufferPointer(start: nil, count: 0),
+                             isDirty: raw.dirty, sizeChanged: raw.size_changed, native: planes))
+        } else {
+            try withFramebuffer(body)
+        }
     }
 
     // MARK: Audio

@@ -71,7 +71,7 @@ final class EmulationContext {
 
     /// Copies the current frame into the frame store.
     func publishFrame() {
-        try? core.withFramebuffer { fb in
+        try? core.withPresentationFramebuffer { fb in
             publisher.publish(fb, at: DispatchTime.now().uptimeNanoseconds)
         }
     }
@@ -309,7 +309,7 @@ final class EmulationThread: Sendable {
             let duration = core.emulatedTimeNanoseconds &- before
 
             var sizeChanged = false
-            try? core.withFramebuffer { fb in
+            try? core.withPresentationFramebuffer { fb in
                 sizeChanged = fb.sizeChanged || fb.width != status.screenWidth || fb.height != status.screenHeight
                 context.publisher.offer(fb, mode: mode, at: frameStart, sizeChanged: sizeChanged)
             }
