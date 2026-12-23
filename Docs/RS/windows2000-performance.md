@@ -20,7 +20,7 @@ Scripts/benchmark-rs-checkpoint --hdi "$SYSTEM_DISK" --start 10000 --frames 550 
 - [測定用のプログラム](../../Tests/RS/Checkpoint/main.c)はステート復元後のフレーム進行と音声の引き取り・CRC32にかかる時間を測ります。ホスト用の生成コードをウォームアップしていない状態から始めます。起動全体の測定には `Scripts/benchmark-rs-win2000` の `Startup` を使います。
 - 各回の終了時に、画面と音声の CRC32、稼働 CPU、起動と割り込みの回数、保存状態と仮想ディスク全体の SHA-256 を比べます。ディスクの書き込みバッファを空にした後、複製の更新日時を同じ値にそろえます。比較時に保存状態から除くバイトはありません。複製・保存・ハッシュ照合は計時外です。
 
-[IDE の一括転送を再試験した記録と未採用の差分](experiments/ata-words.md)も参照できます。
+[間接PUSH・CALLの改善と除算の試作](experiments/jit.md)には5区間での比較と未採用の差分を収録しました。[Cirrusのカーソル移動](experiments/cirrus-cursor.md)と[IDEの一括転送](experiments/ata-words.md)は個別に計測しています。
 
 Windowsのディスクが手元になくても、リポジトリのルートで次のコマンドを実行すると、保存した記録を検算して17項目の比較グラフを作れます。棒は中央値、点は各試行です。ブラウザで開けば個々の値も確認できます。Python 3を使用し、出力先には新しいファイルを指定します。
 
