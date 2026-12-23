@@ -333,6 +333,7 @@ let patchedSources: Set<String> = [
     "io/iocore.h",
     "io/mouseif.c",
     "io/np2sysp.c",
+    "io/pcidev.c",
     "io/pcidev.h",
     "io/pegc.c",
     "io/pic.c",

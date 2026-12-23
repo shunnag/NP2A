@@ -11,6 +11,61 @@ _Static_assert(sizeof(_PCICSH) == 0x40 && sizeof(((_PCICSH *)0)->capsptr) == 1 &
                offsetof(_PCICSH, interruptpin) == 0x3d && offsetof(_PCICSH, max_lat) == 0x3f,
                "PCI configuration registers must match the bus layout");
 
+static UINT32 pci_writes, pci_target;
+
+static void pci_notice(UINT32 dev, UINT8 fn, UINT8 off, UINT8 bytes, UINT32 data)
+{
+    (void)data;
+    ++pci_writes;
+    pci_target = (dev << 24) | (fn << 16) | (off << 8) | bytes;
+}
+
+/* Unimplemented functions must not answer, even when a driver ignores the
+   multifunction bit. Exercise all three widths on the bus and via BIOS. */
+static int check_pci_config(void)
+{
+    const UINT32 cf8 = pcidev.reg32_caddr, di = CPU_EDI;
+    PCIDEVICE p = &pcidev.devices[5];
+    int ok = 1;
+    p->regwfn = pci_notice;
+    p->cfgreg8[0x41] = 0x40;
+    p->cfgreg8rom[0x41] = 0xf0;
+    pci_writes = 0;
+    for (unsigned fn = 1; fn < 8; ++fn) {
+        pcidev_w32(0xcf8, 0x80002800u | (fn << 8));
+        ok &= pcidev_r32(0xcfc) == 0xffffffff && pcidev_r16_0xcfc(0xcfc) == 0xffff &&
+              pcidev_r8_0xcfc(0xcfc) == 0xff;
+        pcidev_w32(0xcfc, 0);
+        pcidev_w16_0xcfc(0xcfc, 0);
+        pcidev_w8_0xcfc(0xcfc, 0);
+        CPU_AX = 0xb10a; CPU_BX = 40 | fn; CPU_DI = 0;
+        bios0x1a_pci_part(1);
+        ok &= CPU_ECX == 0xffffffff;
+        CPU_AX = 0xb10d; CPU_ECX = 0;
+        bios0x1a_pci_part(0);
+        ok &= CPU_AH == 0x86 && (CPU_FLAGL & C_FLAG);
+    }
+    ok &= !pci_writes && p->header.vendorID == 0x121a && p->header.deviceID == 2;
+    for (unsigned i = 0; i < 3; ++i) {
+        UINT32 offset = i ? 0x40 : 0x41;
+        UINT32 value = i == 0 ? 0x4f : i == 1 ? 0x4fff : 0xffff4fff;
+        CPU_BX = 40; CPU_DI = offset; CPU_AX = 0xb10b + i; CPU_ECX = 0xffffffff;
+        bios0x1a_pci_part(i & 1);
+        ok &= !CPU_AH && !(CPU_FLAGL & C_FLAG) && pci_writes == i + 1 &&
+              pci_target == (0x05000000 | (offset << 8) | (1u << i));
+        CPU_AX = 0xb108 + i; CPU_ECX = 0;
+        bios0x1a_pci_part(i & 1);
+        ok &= CPU_ECX == value && !CPU_AH && pcidev.reg32_caddr == 0x80002f00u;
+    }
+    CPU_AX = 0xb10d; CPU_DI = 0xff;
+    bios0x1a_pci_part(1);
+    ok &= CPU_AH == 0x87 && (CPU_FLAGL & C_FLAG) && pci_writes == 3;
+    pcidev.reg32_caddr = cf8;
+    CPU_EDI = di;
+    if (!ok) fprintf(stderr, "PCI configuration function/mask/callback failure\n");
+    return ok;
+}
+
 /* PCI BIOS 2.1, Find PCI Device. The same service is reached by the
    interrupt and BIOS32. Exercise non-contiguous slots and other IDs. */
 static int check_pci_find(void)
@@ -55,6 +110,7 @@ static int check_pci_find(void)
             }
         }
     }
+    ok &= check_pci_config();
     memcpy(pcidev.devices, saved, sizeof(saved));
     CPU_EAX = ax; CPU_EBX = bx; CPU_ECX = cx; CPU_EDX = dx; CPU_ESI = si;
     CPU_FLAGL = flags;

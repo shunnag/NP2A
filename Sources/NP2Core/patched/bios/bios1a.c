@@ -180,122 +180,39 @@ void bios0x1a_pci_part(int is32bit) {
 			CPU_FLAGL |= C_FLAG;
 			break;
 			
-		case 0x08: // READ CONFIGURATION BYTE
-			devnum = CPU_BL >> 3;
-			funcnum = CPU_BL & 0x7;
-			if(CPU_BH==0/* && funcnum==0*/ && pcidev.devices[devnum].enable){
-				if(CPU_DI <= 0xff){
-					CPU_AH = PCIBIOS_STATUS_SUCCESSFUL;
-					CPU_FLAGL &= ~C_FLAG;
-					CPU_CL = pcidev.devices[devnum].cfgreg8[CPU_DI];
-				}else{
-					CPU_AH = PCIBIOS_STATUS_BAD_PCI_REG_NUMBER;
-					CPU_FLAGL |= C_FLAG;
-					CPU_CL = 0xff;
+		case 0x08: case 0x09: case 0x0a: // read configuration byte / word / dword
+		case 0x0b: case 0x0c: case 0x0d: { // write configuration
+			UINT op = CPU_AL & 0x7f;
+			UINT width = 1u << ((op - 8) % 3);
+			UINT port = 0xcfc + (CPU_DI & 3);
+			UINT32 oldaddr = pcidev.reg32_caddr;
+			UINT32 value = 0xffffffff;
+			int present = !CPU_BH && !(CPU_BL & 7) && pcidev.devices[CPU_BL >> 3].enable;
+			CPU_AH = PCIBIOS_STATUS_SUCCESSFUL;
+			if (CPU_DI > 0xff || (CPU_DI & (width - 1))) {
+				CPU_AH = PCIBIOS_STATUS_BAD_PCI_REG_NUMBER;
+			} else if (!present) {
+				if (op >= 0x0b) CPU_AH = PCIBIOS_STATUS_DEVICE_NOT_FOUND;
+			} else {
+				pcidev.reg32_caddr = 0x80000000u | ((UINT32)CPU_BL << 8) | (CPU_DI & 0xfc);
+				switch (op) {
+				case 0x08: value = pcidev_r8_0xcfc(port); break;
+				case 0x09: value = pcidev_r16_0xcfc(port); break;
+				case 0x0a: value = pcidev_r32(port); break;
+				case 0x0b: pcidev_w8_0xcfc(port, CPU_CL); break;
+				case 0x0c: pcidev_w16_0xcfc(port, CPU_CX); break;
+				case 0x0d: pcidev_w32(port, CPU_ECX); break;
 				}
-			}else{
-				//CPU_AH = PCIBIOS_STATUS_DEVICE_NOT_FOUND;
-				//CPU_FLAGL |= C_FLAG;
-				CPU_AH = PCIBIOS_STATUS_SUCCESSFUL;
-				CPU_FLAGL &= ~C_FLAG;
-				CPU_CL = 0xff;
+				pcidev.reg32_caddr = oldaddr;
 			}
+			if (op == 0x08) CPU_CL = (UINT8)value;
+			if (op == 0x09) CPU_CX = (UINT16)value;
+			if (op == 0x0a) CPU_ECX = value;
+			if (CPU_AH) CPU_FLAGL |= C_FLAG;
+			else CPU_FLAGL &= ~C_FLAG;
 			break;
-		case 0x09: // READ CONFIGURATION WORD
-			devnum = CPU_BL >> 3;
-			funcnum = CPU_BL & 0x7;
-			if(CPU_BH==0/* && funcnum==0*/ && pcidev.devices[devnum].enable){
-				if(CPU_DI <= 0xff){
-					CPU_AH = PCIBIOS_STATUS_SUCCESSFUL;
-					CPU_FLAGL &= ~C_FLAG;
-					CPU_CX = *((UINT16*)(pcidev.devices[devnum].cfgreg8 + CPU_DI)); // XXX: 2の倍数のレジスタ番号でなくても読めちゃうけどまあいいかー
-				}else{
-					CPU_AH = PCIBIOS_STATUS_BAD_PCI_REG_NUMBER;
-					CPU_FLAGL |= C_FLAG;
-					CPU_CX = 0xffff;
-				}
-			}else{
-				//CPU_AH = PCIBIOS_STATUS_DEVICE_NOT_FOUND;
-				//CPU_FLAGL |= C_FLAG;
-				CPU_AH = PCIBIOS_STATUS_SUCCESSFUL;
-				CPU_FLAGL &= ~C_FLAG;
-				CPU_CX = 0xffff;
-			}
-			break;
-		case 0x0A: // READ CONFIGURATION DWORD
-			devnum = CPU_BL >> 3;
-			funcnum = CPU_BL & 0x7;
-			if(CPU_BH==0/* && funcnum==0*/ && pcidev.devices[devnum].enable){
-				if(CPU_DI <= 0xff){
-					CPU_AH = PCIBIOS_STATUS_SUCCESSFUL;
-					CPU_FLAGL &= ~C_FLAG;
-					CPU_ECX = *((UINT32*)(pcidev.devices[devnum].cfgreg8 + CPU_DI)); // XXX: 4の倍数のレジスタ番号でなくても読めちゃうけどまあいいかー
-				}else{
-					CPU_AH = PCIBIOS_STATUS_BAD_PCI_REG_NUMBER;
-					CPU_FLAGL |= C_FLAG;
-					CPU_ECX = 0xffffffff;
-				}
-			}else{
-				//CPU_AH = PCIBIOS_STATUS_DEVICE_NOT_FOUND;
-				//CPU_FLAGL |= C_FLAG;
-				CPU_AH = PCIBIOS_STATUS_SUCCESSFUL;
-				CPU_FLAGL &= ~C_FLAG;
-				CPU_ECX = 0xffffffff;
-			}
-			break;
-			
-		case 0x0B: // WRITE CONFIGURATION BYTE
-			devnum = CPU_BL >> 3;
-			funcnum = CPU_BL & 0x7;
-			if(CPU_BH==0/* && funcnum==0*/ && pcidev.devices[devnum].enable){
-				if(CPU_DI <= 0xff){
-					CPU_AH = PCIBIOS_STATUS_SUCCESSFUL;
-					CPU_FLAGL &= ~C_FLAG;
-					pcidev.devices[devnum].cfgreg8[CPU_DI] = CPU_CL;
-				}else{
-					CPU_AH = PCIBIOS_STATUS_BAD_PCI_REG_NUMBER;
-					CPU_FLAGL |= C_FLAG;
-				}
-			}else{
-				CPU_AH = PCIBIOS_STATUS_DEVICE_NOT_FOUND;
-				CPU_FLAGL |= C_FLAG;
-			}
-			break;
-		case 0x0C: // WRITE CONFIGURATION WORD
-			devnum = CPU_BL >> 3;
-			funcnum = CPU_BL & 0x7;
-			if(CPU_BH==0/* && funcnum==0*/ && pcidev.devices[devnum].enable){
-				if(CPU_DI <= 0xff){
-					CPU_AH = PCIBIOS_STATUS_SUCCESSFUL;
-					CPU_FLAGL &= ~C_FLAG;
-					*((UINT16*)(pcidev.devices[devnum].cfgreg8 + CPU_DI)) = CPU_CX; // XXX: 2の倍数のレジスタ番号でなくても書けちゃうけどまあいいかー
-				}else{
-					CPU_AH = PCIBIOS_STATUS_BAD_PCI_REG_NUMBER;
-					CPU_FLAGL |= C_FLAG;
-				}
-			}else{
-				CPU_AH = PCIBIOS_STATUS_DEVICE_NOT_FOUND;
-				CPU_FLAGL |= C_FLAG;
-			}
-			break;
-		case 0x0D: // WRITE CONFIGURATION DWORD
-			devnum = CPU_BL >> 3;
-			funcnum = CPU_BL & 0x7;
-			if(CPU_BH==0/* && funcnum==0*/ && pcidev.devices[devnum].enable){
-				if(CPU_DI <= 0xff){
-					CPU_AH = PCIBIOS_STATUS_SUCCESSFUL;
-					CPU_FLAGL &= ~C_FLAG;
-					*((UINT32*)(pcidev.devices[devnum].cfgreg8 + CPU_DI)) = CPU_ECX; // XXX: 4の倍数のレジスタ番号でなくても書けちゃうけどまあいいかー
-				}else{
-					CPU_AH = PCIBIOS_STATUS_BAD_PCI_REG_NUMBER;
-					CPU_FLAGL |= C_FLAG;
-				}
-			}else{
-				CPU_AH = PCIBIOS_STATUS_DEVICE_NOT_FOUND;
-				CPU_FLAGL |= C_FLAG;
-			}
-			break;
-			
+		}
+
 		case 0x0E: // GET IRQ ROUTING INFORMATION
 			if(CPU_BX == 0x0000){
 				UINT16 dataSize = 0;
