@@ -12,6 +12,19 @@ static int driver_event(unsigned event, unsigned value)
 #include "wdm.h"
 #include "board.h"
 
+// D3DCMPFUNC 1..8 maps to fbzMode's LT/EQ/GT bits 0..7. The
+// virtual pair shares the same command FIFO. Always drain the state
+// change before issuing the full clear, also on the CPU-only path.
+static NTSTATUS select_depth(Board *b, const Window3D *job)
+{
+    ULONG fbz = 0x4611u | ((job->zFunc - 1u) << 5);
+    if (get(b, FBZ) == fbz && get(b, ZA) == job->clearZ) return STATUS_SUCCESS;
+    if (!idle(b) || get(b, CMD_READ) != RING) return STATUS_DEVICE_BUSY;
+    b->cursor = 0;
+    reg_packet(b, FBZ, fbz);
+    reg_packet(b, ZA, job->clearZ);
+    return apply_registers(b);
+}
 static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
 {
     if (!b->live || irp->RequestorMode != KernelMode) return STATUS_DEVICE_NOT_READY;
@@ -30,10 +43,15 @@ static NTSTATUS command(Board *b, PIRP irp, PIO_STACK_LOCATION sp)
     if (code == RS3D_TEXTURE && in == sizeof(RS3DTexture) && !out) return upload(b, data);
     if ((code == DRAW_BACK || code == DRAW_TEX) && in >= WINDOW_BYTES(0) && !out) {
         const Window3D *job = data;
-        if (!job->width || job->width > b->width || !job->height || job->height > b->height)
+        ULONG n = job->scene.triangles;
+        if (!job->width || job->width > b->width || !job->height || job->height > b->height ||
+            !valid_depth(job) || n > RS3D_MAX_TRIANGLES ||
+            in != (code == DRAW_TEX ? MAPPED_BYTES(n) : WINDOW_BYTES(n)))
             return STATUS_INVALID_PARAMETER;
-        NTSTATUS status = code == DRAW_TEX ? submit_tex(b, &job->mapped, in - 8, TRUE)
-                                           : submit(b, &job->scene, in - 8, TRUE);
+        NTSTATUS status = select_depth(b, job);
+        if (!NT_SUCCESS(status)) return status;
+        status = code == DRAW_TEX ? submit_tex(b, &job->mapped, in - WINDOW_HEADER, TRUE)
+                                  : submit(b, &job->scene, in - WINDOW_HEADER, TRUE);
         if (!NT_SUCCESS(status)) return status;
         if (!idle(b)) return STATUS_DEVICE_BUSY;
         if (get(b, LFB_MODE) != 64) return STATUS_DEVICE_CONFIGURATION_ERROR;

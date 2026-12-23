@@ -184,6 +184,7 @@ static void depth_values(void)
         memcpy(&bits, &in, sizeof bits);
         memcpy(&result, &ref, sizeof result);
         assert(scale_z(bits, &z) && z == result);
+        assert(clear_depth(bits, &z) && z == (DWORD)ref);
     }
     Frame f;
     initialize(&f);
@@ -200,15 +201,30 @@ static void depth_values(void)
     put(clear + 32, 480);
     assert(!commands(&f, clear, sizeof clear, &v, &err));
     clear[4] = 3;
+    assert(commands(&f, clear, sizeof clear, &v, &err) && f.target.draw.clearZ == 0);
+    put(clear + 12, 0x3f800001);
     assert(!commands(&f, clear, sizeof clear, &v, &err));
     put(clear + 12, 0x3f800000);
     assert(commands(&f, clear, sizeof clear, &v, &err));
     assert(!primitive(&f, &v, 0, 1, 2));
     f.z = f.zWrite = 1;
-    f.zFunc = 4;
+    assert(f.target.draw.clearZ == 65535);
+    for (unsigned func = 1; func <= 8; ++func) {
+        assert(commands(&f, clear, sizeof clear, &v, &err));
+        f.zFunc = func;
+        assert(primitive(&f, &v, 0, 1, 2) && f.target.draw.scene.v[0].z == 0x46ffff00u);
+        assert(valid_depth(&f.target.draw) && f.target.draw.zFunc == func);
+        f.zFunc = func % 8 + 1;
+        assert(!primitive(&f, &v, 0, 1, 2));
+    }
+    f.target.draw.clearZ = 65536;
+    assert(!valid_depth(&f.target.draw));
+    assert(commands(&f, clear, sizeof clear, &v, &err));
+    f.zFunc = 0;
+    assert(!primitive(&f, &v, 0, 1, 2));
+    f.zFunc = 9;
     assert(!primitive(&f, &v, 0, 1, 2));
     f.zFunc = 2;
-    assert(primitive(&f, &v, 0, 1, 2) && f.target.draw.scene.v[0].z == 0x46ffff00u);
     f.zBias = 1;
     assert(!primitive(&f, &v, 0, 1, 2));
     assert(targets_valid(0, 640, 480, 1280, FB_SIZE, 1280, 1));

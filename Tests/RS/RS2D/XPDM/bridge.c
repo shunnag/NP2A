@@ -138,7 +138,7 @@ static int copy_buffer(const Pair *pair, ULONG *control, UCHAR *pixels, const Re
 ULONG show_frame(const Render *q, ULONG size, UCHAR *pixels, ULONG *control)
 {
     if (!test_machine() || !pixels || !control || !q || size < RENDER_HEADER + WINDOW_BYTES(0) ||
-        size != render_bytes(q) || (q->image && !image_valid(q, q->image)) ||
+        !valid_depth(&q->draw) || size != render_bytes(q) || (q->image && !image_valid(q, q->image)) ||
         !targets_valid(q->base, q->draw.width, q->draw.height, q->pitch, q->depth, q->zPitch, q->rgb565))
         return 0;
     ULONG w = q->draw.width, h = q->draw.height;

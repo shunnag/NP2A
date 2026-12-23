@@ -10,6 +10,92 @@
 
 int _fltused = 0;
 static DWORD samples[240];
+// Render and read back through Direct3D and DirectDraw only. Each
+// column tests one relationship, then fifteen repeated equal depths.
+// The last two passes check clearing to the endpoints of the Z range.
+static BOOL compare_z(unsigned func, unsigned src, unsigned dst)
+{
+    switch (func) {
+    case D3DCMP_NEVER:
+        return FALSE;
+    case D3DCMP_LESS:
+        return src < dst;
+    case D3DCMP_EQUAL:
+        return src == dst;
+    case D3DCMP_LESSEQUAL:
+        return src <= dst;
+    case D3DCMP_GREATER:
+        return src > dst;
+    case D3DCMP_NOTEQUAL:
+        return src != dst;
+    case D3DCMP_GREATEREQUAL:
+        return src >= dst;
+    default:
+        return func == D3DCMP_ALWAYS;
+    }
+}
+
+static HRESULT depth_probe(Tiles *t)
+{
+#define TRY(expr)                                                                                            \
+    do {                                                                                                     \
+        HRESULT hr = (expr);                                                                                 \
+        if (FAILED(hr)) return hr;                                                                           \
+    } while (0)
+    if ((t->caps.dpcTriCaps.dwZCmpCaps & 255) != 255) return E_FAIL;
+    TRY(IDirect3DDevice7_SetTexture(t->dev, 0, NULL));
+    TRY(IDirect3DDevice7_SetTextureStageState(t->dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
+    TRY(IDirect3DDevice7_SetTextureStageState(t->dev, 0, D3DTSS_COLORARG1, D3DTA_DIFFUSE));
+    for (unsigned j = 0; j < 48; j++)
+        for (unsigned k = 0; k < 3; k++) {
+            TileVertex *v = &shape[j * 3 + k];
+            *v =
+                vert(200 * (j % 3) + (k == 1 ? 184 : 0), k == 2 ? 160 : 0, j < 3 ? 0xffff0000u : 0xff00ff00u);
+            v->z = (1 + j % 3) * .25f;
+        }
+    for (unsigned i = 0; i < 10; ++i) {
+        report(97, i);
+        DWORD func = i < 8 ? i + 1 : i == 8 ? D3DCMP_GREATER : D3DCMP_LESSEQUAL;
+        TRY(IDirect3DDevice7_SetRenderState(t->dev, D3DRENDERSTATE_ZFUNC, func));
+        TRY(IDirect3DDevice7_Clear(t->dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff0000ffu,
+                                   i < 8    ? .5f
+                                   : i == 8 ? 0.f
+                                            : 1.f,
+                                   0));
+        TRY(IDirect3DDevice7_BeginScene(t->dev));
+        HRESULT draw = IDirect3DDevice7_DrawPrimitive(t->dev, D3DPT_TRIANGLELIST,
+                                                      D3DFVF_XYZRHW | D3DFVF_DIFFUSE, shape, 3 * 48, 0);
+        TRY(IDirect3DDevice7_EndScene(t->dev));
+        TRY(draw);
+        for (unsigned z = 0; z < 2; ++z) {
+            IDirectDrawSurface7 *s = z ? t->zs : t->target;
+            DDSURFACEDESC2 d = {0};
+            d.dwSize = sizeof d;
+            TRY(IDirectDrawSurface7_Lock(s, NULL, &d, DDLOCK_READONLY | DDLOCK_WAIT, NULL));
+            unsigned bad = 0;
+            for (unsigned j = 0; j < 3; ++j) {
+                unsigned src = 16383 + j * 16384;
+                unsigned dst = i < 8 ? 32767 : i == 8 ? 0 : 65535;
+                BOOL first = compare_z(func, src, dst);
+                DWORD rgb = !first ? 255 : compare_z(func, src, src) ? 0xff00 : 0xff0000;
+                for (unsigned y = 8; y <= 9; ++y) {
+                    unsigned x = 8 + 200 * j;
+                    if (z) {
+                        const WORD *row = (const WORD *)((BYTE *)d.lpSurface + y * d.lPitch);
+                        bad |= row[x] != (first ? src : dst);
+                    } else
+                        bad |= dx_pixel(&d, x, y) != rgb;
+                }
+            }
+            TRY(IDirectDrawSurface7_Unlock(s, NULL));
+            if (bad) return E_FAIL;
+        }
+        report(98, i);
+    }
+    return DD_OK;
+#undef TRY
+}
+
 static HRESULT demo(unsigned frames, BOOL depth)
 {
     Tiles tiles = {0};
@@ -130,7 +216,10 @@ static HRESULT demo(unsigned frames, BOOL depth)
             samples[f] = hash;
         report(88, f);
     }
-    if (depth) Sleep(400);
+    if (depth) {
+        Sleep(400);
+        DO(depth_probe(&tiles));
+    }
 out:
     if (FAILED(hr)) {
         report(95, hr);

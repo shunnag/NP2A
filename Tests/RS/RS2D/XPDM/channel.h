@@ -19,14 +19,19 @@ static const GUID xpdmInterface = {
     0x39c5cccb, 0x1aad, 0x4ebe, {0x97, 0xa6, 0x21, 0xb3, 0x3c, 0x73, 0x88, 0x5f}};
 
 typedef struct {
-    ULONG width, height;
+    ULONG width, height, zFunc, clearZ;
     union {
         RS3DScene scene;
         RS3DTexScene mapped;
     };
 } Window3D;
-#define WINDOW_BYTES(n) (8u + RS3D_BYTES(n))
-#define MAPPED_BYTES(n) (8u + RS3D_TEX_BYTES(n))
+#define WINDOW_HEADER 16u
+#define WINDOW_BYTES(n) (WINDOW_HEADER + RS3D_BYTES(n))
+#define MAPPED_BYTES(n) (WINDOW_HEADER + RS3D_TEX_BYTES(n))
+static inline int valid_depth(const Window3D *draw)
+{
+    return draw->zFunc >= 1 && draw->zFunc <= 8 && draw->clearZ <= 65535;
+}
 typedef struct {
     ULONG base, pitch, depth, zPitch, image, rgb565;
     Window3D draw;

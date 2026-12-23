@@ -12,6 +12,7 @@ static unsigned width, height, pitch, count, mapped, unmapped, available, transf
 static uint32_t scene[480][640], reference_scene[480][640];
 static unsigned depth, zPitch, zcopies, indexed, imageAddress, uploads, presents, rectangles;
 static FILE *images;
+static unsigned zPhase, zCases, zStep;
 
 // Preserve the first pass privately. The second pass uses a different
 // API and draw order. Check each pixel, independent of the guest hash.
@@ -39,9 +40,26 @@ static void compare_scene(void)
 
 void xpdm_kernel(unsigned id, unsigned value)
 {
+    // test_machine() precedes every video miniport submission. It is
+    // independent of both the application and the drawn primitive.
+    if (!id) {
+        CHECK(!value);
+        return;
+    }
+    if (zPhase) {
+        if (id == 5 || id == 6) return; // pitch and dimensions
+        const unsigned sequence[] = {13, 7, 8, 12, 9};
+        if (zStep >= 5 || id != sequence[zStep])
+            fprintf(stderr, "Z case %u step %u received DDI %u=%08x\n", zCases, zStep, id, value);
+        CHECK(zStep < 5 && id == sequence[zStep]);
+        ++zStep;
+        if (id == 13) CHECK(!value);
+        if (id == 7) CHECK(value == 48);
+        if (id == 8 || id == 12) CHECK(value == (getenv("XPDM_SLOW") ? 3 : 1));
+        if (id == 9) CHECK(value >= 3145728);
+        return;
+    }
     switch (id) {
-    case 0:
-        break; // test-only CPUID handshake
     case 1:
         CHECK(value == cards);
         ++available;
@@ -135,6 +153,16 @@ static void xpdm_user(unsigned id, unsigned value)
             ++first_sw;
         }
         printf("D3D7 %08x caps=%08x, fill + triangle OK\n", dx[54], dx[55]);
+        break;
+    case 97:
+        CHECK(!zPhase && value == zCases && zCases < 10 && depth && checked == 2 * requested);
+        zStep = 0;
+        zPhase = 1;
+        break;
+    case 98:
+        CHECK(zPhase && zStep == 5 && zCases == value);
+        ++zCases;
+        zPhase = 0;
         break;
     case 96:
         CHECK(!value && presents == checked + 1);
@@ -236,14 +264,17 @@ static void xpdm_summary(void)
     CHECK(dx_seen[90] == 2 * !!cards && dx_seen[91] == 2 * !!cards && dx_seen[92] == 2 * !!cards &&
           dx_seen[93] == checked / 2);
     CHECK(mapped == unmapped && (cards ? mapped >= 3 : !mapped));
-    xpdm_result(checked);
+    CHECK(!zPhase && zCases == (cards ? 10u : 0u));
+    if (zCases) puts("D3D7: all 8 Z comparisons, 3 clear depths and equal-depth draw order OK");
+    xpdm_result(checked + zCases);
     unsigned plain = end_at[0] - begin_at[0], reverse = end_at[1] - begin_at[1];
     CHECK(!images && indexed == checked / 2 && zcopies == indexed);
     CHECK(!imageAddress && uploads == (getenv("XPDM_TEXTURE") ? checked : 0));
     CHECK(dx_seen[94] == (getenv("XPDM_TEXTURE") ? 2 : 0));
     CHECK(rectangles == presents && presents == uploads && dx_seen[96] == presents);
     if (uploads)
-        printf("D3D7: %u RGB565 texture transfers per board and %u DirectDraw primary blits verified pixel by pixel\n",
+        printf("D3D7: %u RGB565 texture transfers per board and %u DirectDraw primary blits verified pixel "
+               "by pixel\n",
                uploads, presents);
     printf("D3D7: %u RGB, %u HAL, %u maps released, %u pairs of identical frames (%u plain, %u indexed Z16 "
            "retraces)\n",

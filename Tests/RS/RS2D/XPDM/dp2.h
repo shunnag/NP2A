@@ -64,6 +64,15 @@ static BOOL scale_z(DWORD bits, DWORD *result)
     *result = ((e + shift - 1) << 23) + m;
     return TRUE;
 }
+// Clear uses the same scale and truncation to Z16 as a constant plane.
+static BOOL clear_depth(DWORD bits, ULONG *value)
+{
+    DWORD scaled;
+    if (!scale_z(bits, &scaled)) return FALSE;
+    unsigned e = scaled >> 23;
+    *value = e < 127 ? 0 : ((scaled & 0x7fffffu) | 0x800000u) >> (150 - e);
+    return TRUE;
+}
 // Map normalized texture coordinates to 14.18 setup inputs without
 // borrowing the process FPU. The two binary32 significands have 48
 // product bits at most. Round once, to nearest with ties to even.
@@ -96,7 +105,12 @@ static BOOL texture_ok(const Frame *f)
 static BOOL primitive(Frame *f, const Vertices *vp, ULONG a, ULONG b, ULONG c)
 {
     RS3DScene *scene = &f->target.draw.scene;
-    if (f->target.depth ? (f->z != 1 || !f->zWrite || f->zFunc != 2 || f->zBias) : f->z != 0) return FALSE;
+    if (f->target.depth ? (f->z != 1 || !f->zWrite || f->zFunc < 1 || f->zFunc > 8 || f->zBias) : f->z != 0)
+        return FALSE;
+    // One immutable depth mode per submitted batch. Do not reinterpret
+    // earlier triangles after a change to D3DRENDERSTATE_ZFUNC.
+    DWORD test = f->target.depth ? f->zFunc : 2;
+    if (scene->triangles && f->target.draw.zFunc != test) return FALSE;
     if (!vp || !f->cleared || f->alpha || f->alphaTest || f->fog || f->stencil || f->fill != 3 ||
         (f->shade != 1 && f->shade != 2) || !f->cull || f->cull > 3 || !vp->v ||
         scene->triangles >= RS3D_MAX_TRIANGLES)
@@ -144,6 +158,7 @@ static BOOL primitive(Frame *f, const Vertices *vp, ULONG a, ULONG b, ULONG c)
     if (!area || (f->cull == 2 && area > 0) || (f->cull == 3 && area < 0)) return TRUE;
     if (!f->tex)
         for (unsigned i = 0; i < 3; ++i) scene->v[3 * scene->triangles + i] = triangle[i];
+    f->target.draw.zFunc = test;
     f->selected = f->tex;
     f->target.image = f->tex ? f->imageBase : 0;
     scene->triangles++;
@@ -280,11 +295,12 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             off += 8;
             break;
         case 42: // Clear
-            if (n != 1 || !allow(off, 32, length) ||
-                (f->target.depth ? (wide(p) != 3 || wide(p + 8) != 0x3f800000u) : wide(p) != 1) ||
-                wide(p + 16) || wide(p + 20) || wide(p + 24) != f->target.draw.width ||
-                wide(p + 28) != f->target.draw.height)
+            if (n != 1 || !allow(off, 32, length) || wide(p) != (f->target.depth ? 3u : 1u) || wide(p + 16) ||
+                wide(p + 20) || wide(p + 24) != f->target.draw.width || wide(p + 28) != f->target.draw.height)
                 return FALSE;
+            f->target.draw.clearZ = 65535;
+            if (f->target.depth && !clear_depth(wide(p + 8), &f->target.draw.clearZ)) return FALSE;
+            f->target.draw.zFunc = 2;
             f->target.draw.scene.background = wide(p + 4);
             f->target.draw.scene.triangles = f->indexed = f->selected = f->target.image = 0;
             f->dirty = f->cleared = TRUE;

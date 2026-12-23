@@ -375,7 +375,9 @@ static void init_d3d(DD_HALINFO *info)
         D3DPTFILTERCAPS_LINEAR | D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MAGFLINEAR;
     h->dpcTriCaps.dwTextureBlendCaps = D3DPTBLENDCAPS_DECAL;
     h->dpcTriCaps.dwTextureAddressCaps = D3DPTADDRESSCAPS_WRAP;
-    h->dpcTriCaps.dwZCmpCaps = D3DPCMPCAPS_LESS;
+    h->dpcTriCaps.dwZCmpCaps = D3DPCMPCAPS_NEVER | D3DPCMPCAPS_LESS | D3DPCMPCAPS_EQUAL |
+                               D3DPCMPCAPS_LESSEQUAL | D3DPCMPCAPS_GREATER | D3DPCMPCAPS_NOTEQUAL |
+                               D3DPCMPCAPS_GREATEREQUAL | D3DPCMPCAPS_ALWAYS;
     h->dwMaxVertexCount = 65535;
     h->dpcLineCaps.dwSize = h->dpcTriCaps.dwSize = sizeof(D3DPRIMCAPS);
     h->dpcTriCaps.dwMiscCaps = D3DPMISCCAPS_CULLNONE | D3DPMISCCAPS_CULLCW | D3DPMISCCAPS_CULLCCW;
