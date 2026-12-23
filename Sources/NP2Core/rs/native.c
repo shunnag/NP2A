@@ -253,7 +253,10 @@ static bool run_virtual(const RSBlock *b, RSFrame *s)
     return false;
 }
 
-static bool compile(RSBlock *b)
+// Keep both translation buffers off the stack on a cache hit. With
+// full LTO, inlining this slow path can add a 24 KiB stack probe to
+// every dispatch, even when the fragment immediately joins a chain.
+static __attribute__((noinline)) bool compile(RSBlock *b)
 {
     RSCode code;
     RSPath path = rs_path();
@@ -317,14 +320,9 @@ static bool legacy_float(const RSBlock *b)
 #if defined(__clang__)
 __attribute__((no_sanitize("function")))
 #endif
-bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
+static __attribute__((noinline)) bool run_trace(RSBlock *b, const uint8_t *code, uint32_t pc)
 {
     RSPlan *p = &b->plan;
-    if (!p->native || p->generation != rs_host_generation()) {
-        if (!compile(b)) { b->heat = UINT8_MAX; return false; }
-    }
-    if (CPU_REMCLOCK < p->minimum) return false;
-    if (p->path) return rs_chain_execute(b, pc, code);
     // A memory exchange is a lock even without F0. Keep both forms
     // on this thread, outside device execution and cooperative jobs.
     if (p->locked && (!CPU_STAT_PM || CPU_STAT_VM86 || CPU_STAT_BP ||
@@ -418,4 +416,17 @@ bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
     rs_runtime.simd_runs += !!p->bank;
     rs_runtime.iterations += state.iterations;
     return true;
+}
+
+// The chain owns its own frame. Select it before entering run_trace,
+// which reserves a different frame and checks ordinary trace operands.
+bool rs_native(RSBlock *b, const uint8_t *code, uint32_t pc)
+{
+    RSPlan *p = &b->plan;
+    if (!p->native || p->generation != rs_host_generation()) {
+        if (!compile(b)) { b->heat = UINT8_MAX; return false; }
+    }
+    if (CPU_REMCLOCK < p->minimum) return false;
+    if (p->path) return rs_chain_execute(b, pc, code);
+    return run_trace(b, code, pc);
 }

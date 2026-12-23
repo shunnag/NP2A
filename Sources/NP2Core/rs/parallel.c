@@ -662,14 +662,18 @@ static bool safe_tail(const Job *j)
     return true;
 }
 
-static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool retry)
+static inline bool eligible(unsigned n, int32_t window)
 {
-    if (policy == SCHED_SERIAL || !rs_runtime.jit || rs_runtime.vm ||
-        n < 2 || n > RS_CPUS || window < 4 * RS_QUANTUM || (CPU_ADRSMASK & 0xfffff) != 0xfffff) return 0;
-    if (!rs_boost.shift && retry) {
-        window = horizon(active, n, window);
-        if (!window) return 0;
-    }
+    return policy != SCHED_SERIAL && rs_runtime.jit && !rs_runtime.vm &&
+           n >= 2 && n <= RS_CPUS && window >= 4 * RS_QUANTUM &&
+           (CPU_ADRSMASK & 0xfffff) == 0xfffff;
+}
+
+// Reserve the per-CPU frames only after the cheap tests and the
+// initial horizon check. A shortened retry rechecks eligibility.
+static __attribute__((noinline)) int32_t attempt(RSParticipant *active, unsigned n,
+                                                int32_t window, bool retry)
+{
     Job jobs[RS_CPUS];
     uint32_t generation = rs_host_generation();
     unsigned shift = rs_boost.shift;
@@ -736,7 +740,7 @@ static int32_t attempt(RSParticipant *active, unsigned n, int32_t window, bool r
         // A job finished before the deadline. Retry once, with a common
         // boundary preceding the exit, to avoid quadratic replay of its tail.
         int32_t shorter = (first_exit - 1) & ~(RS_QUANTUM - 1);
-        return retry ? attempt(active, n, shorter, false) : 0;
+        return retry && eligible(n, shorter) ? attempt(active, n, shorter, false) : 0;
     }
     // The last fraction of a quantum runs on the original scheduler.
     bool user = true, stream = false;
@@ -765,6 +769,11 @@ int32_t rs_batch(RSParticipant *active, unsigned n, int32_t window)
     if (rs_boost.shift) {
         int32_t limit = (4 * RS_QUANTUM << RS_BOOST_SHIFT) >> rs_boost.shift;
         if (window > limit) window = limit;
+    }
+    if (!eligible(n, window)) return 0;
+    if (!rs_boost.shift) {
+        window = horizon(active, n, window);
+        if (!window) return 0;
     }
     return attempt(active, n, window, true);
 }
