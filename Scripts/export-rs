@@ -27,7 +27,7 @@ PARTS = {
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd", "idle.c packed.c media-vectors.inc shuffle-vectors.inc"),
 }
-CHOICES = (*PARTS, "pci", "frames", "core", "settings", "full")
+CHOICES = (*PARTS, "pci", "frames", "cirrus", "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}
 TARGETS["modules"] = set(PARTS)
 LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
@@ -36,6 +36,7 @@ LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
 INDEPENDENT = (("e512bade56527b398fc398c0cce32033b997e1b9", "0121"),
                ("b92cd27aa819e87e5e5f4a40d5ece6a83bbf13b1", "0123"))
 FRAMES = "f3a55d6e8e5f935c9fc7d6bcdcb280560ff9d1af"
+CIRRUS = {"Sources/NP2Core/port/np2a_cirrus.c", "Tests/CoreBench/Devices/scanout.inc"}
 WINDOWS_LAUNCH = ("6495e3c3ec01fafba05b99426f30d1f8c7fbcd84",  # HDI startup
                   "76d34a8b40584e9b17371ac3522de91118248605",  # add NHD
                   "d08dd57b0ae49d5e03e5e5ec6f217d53005645cc", # per-launch audio buffer
@@ -160,7 +161,8 @@ def export(parts, work):
                                  "Tests/NP2KitTests/RSWindows2000LaunchTests.swift",
                                  "Tests/RS/Display/pixels.c"))
         # The PCI lab deliberately needs the standalone BIOS change.
-        paths = {p for p in paths if not p.startswith("Tests/RS/Voodoo2/")}
+        paths = {p for p in paths if not p.startswith(("Tests/RS/Voodoo2/", "Tests/CoreBench/Scanout/"))}
+        paths.difference_update(CIRRUS)
         if "settings" not in parts:
             # Avoid adding an unused GUI preference to the headless
             # library. The stable app exhaustively switches on these keys.
@@ -235,6 +237,9 @@ def export(parts, work):
         if "pci" in parts:
             pci_changes(True)
 
+    if "full" not in parts and "cirrus" in parts:
+        take(CIRRUS)
+
     # Apply only the delivery fix to stable, or remove it from the RS
     # session sources. Keep the unrelated CPU status and audio tracing.
     has_frames = bool(parts & {"core", "settings"})
@@ -282,6 +287,7 @@ def bundle(folder):
         "x87の丸め・周辺機器・早送りは基点に含まれます。\n"
         "PCI BIOS検索とヘッダー修正 pci.patch\n"
         "早送り後の静止画面の更新   frames.patch\n"
+        "Cirrusカーソルの再描画     cirrus.patch\n"
         "CPUを選択できるパッケージ  core.patch\n"
         "CPUとMac版の設定画面      settings.patch\n"
         "実験版のツリー全体        full.patch\n\n"

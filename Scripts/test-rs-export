@@ -66,6 +66,9 @@ def test_build(tree, label):
         if out:
             print("   ", out[-1][:200], flush=True)
 
+    if label == "cirrus":
+        verify("Scripts/test-core-devices")
+        return
     if label == "frames":
         verify("swift", "test", "-c", "release", "--jobs", "8", "--filter",
                "FramePublisherTests|RendererTests|SessionTests|PacingTests")
@@ -219,6 +222,12 @@ def main():
                         "Frame delivery must be independent of RS")
             elif label != "full":
                 require(b"FramePublisher" not in patch, label + " included the frame delivery fix")
+            if label == "cirrus":
+                require(paths == {"Sources/NP2Core/port/np2a_cirrus.c", "Tests/CoreBench/Devices/scanout.inc"},
+                        "Cirrus cursor changes must be independent of RS")
+            elif label != "full":
+                require(not paths & X["CIRRUS"] and not any(p.startswith("Tests/CoreBench/Scanout/") for p in paths),
+                        label + " included the cursor optimisation or comparison harness")
             if label == "pci":
                 require({"Patches/NP2kai/0121-pci-find.patch", "Patches/NP2kai/0123-pci-header.patch",
                          "Scripts/patch-upstream", "Tests/CoreBench/Devices/cirrus.inc",
@@ -273,11 +282,12 @@ def main():
                 test_build(unpack(work, patch), label)
     for label in ("core", "settings"):
         with tempfile.TemporaryDirectory(prefix="np2a-pci-mixed-") as tmp:
-            combined = files_in(X["export"]({label, "pci", "frames"}, Path(tmp).resolve()))
+            combined = files_in(X["export"]({label, "pci", "frames", "cirrus"}, Path(tmp).resolve()))
             require({"Patches/NP2kai/0121-pci-find.patch", "Patches/NP2kai/0123-pci-header.patch",
                          "Scripts/patch-upstream", "Sources/NP2Core/rs/engine.c",
                          "Tests/NP2KitTests/FramePublisherTests.swift"} <= combined.keys() and
-                    "Scripts/test-rs-voodoo2" not in combined, f"Check the combined PCI, frames and {label} export")
+                    X["CIRRUS"] <= combined.keys() and "Scripts/test-rs-voodoo2" not in combined,
+                    f"Check the combined PCI, frames, Cirrus and {label} export")
     if args.combinations:
         check_combinations(units)
 
