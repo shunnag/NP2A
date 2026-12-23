@@ -13,6 +13,7 @@ Windows 2000 で試せる機能
 | Xe10のディスクから専用画面とホイールを設定済みのコピーを作る | [自動導入の手順](windows2000-nd2.md#xe10の環境から設定済みの複製を作る) |
 | ホイールで一覧をスクロールする | [RSMOUSEの導入と復元](windows2000-wheel.md) |
 | PCIなしで入れたWindowsを別のHDDでPCI対応にする | [PCIの準備](windows2000-pci.md) |
+| 可視領域の一括転送を開発用の複製で試す | [試作ドライバRS2D](windows2000-rs2d.md) |
 | Voodoo2を2枚挿したときの実験画像を見る | [2枚のPCIカードとSLIの試験](voodoo2.md) |
 
 ## まず動かす

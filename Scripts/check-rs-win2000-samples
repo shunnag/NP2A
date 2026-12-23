@@ -468,16 +468,23 @@ def check(verbose=False, *, counters=None):
 
 def check_drawing():
     """Four fresh boots per test with three intervals each. Keep all intervals."""
-    cases = {
+    yield from drawing_trials("nd2-gdi", "nd2", "NPDISP 0.3", {
         "RSTEXT": ("文字", "日本語を含む512行", "237237", "9b73ea60"),
         "RSFX": ("色の合成", "透過色、半透明、グラデーションの計128回", "271128", "8adbd2ee"),
         "RSSCALE": ("拡大縮小", "画像の拡大縮小128回", "271128", "cb9ac722"),
         "Pointer": ("ポインタ", "ポインタ移動192地点、768フレーム", "-", "-"),
-    }
+    })
+    yield from drawing_trials("rs2d", "rs2d", "試作ドライバRS2D", {
+        "RSCOPY": ("画面内の転送", "隙間をまたぐ転送128回", "271128", "cbb2d7e6"),
+        "RSCOPY-Mixed": ("離れた領域", "隠れた面積を変えた転送128回", "271128", "f28c22ad"),
+    })
+
+
+def drawing_trials(source, report, driver, cases):
     fields = "test boot path pass guest_clocks_32 wall_ns process_cpu_ns pixels_checked checksum_rgb dirty_frames"
     order = ("RS", "Windows", "Windows", "RS")
     samples = {key: [] for key in cases}
-    for where, row in records(DOCS / "windows2000-nd2-gdi.tsv", fields.split()):
+    for where, row in records(DOCS / f"windows2000-{source}.tsv", fields.split()):
         key = row["test"]
         if key not in cases:
             raise ValueError(f"{where}: unknown drawing trial")
@@ -498,7 +505,7 @@ def check_drawing():
         if ns <= 0:
             raise ValueError(f"{where}: missing process time")
         data.append(ns)
-    published = (DOCS / "windows2000-nd2.md").read_text(encoding="utf-8").splitlines()
+    published = (DOCS / f"windows2000-{report}.md").read_text(encoding="utf-8").splitlines()
     for key, (title, label, pixels, check) in cases.items():
         values = samples[key]
         if len(values) != 12:
@@ -511,10 +518,10 @@ def check_drawing():
         line = (f"| {label} | {before:,.2f} ms | {after:,.2f} ms | "
                 f"{100*(1-after/before):.1f}% | {result} |")
         if published.count(line) != 1:
-            raise ValueError("Check the NPDISP table: " + line)
-        detail = ("2 CPUのWindows 2000でNPDISPを1024×768、32ビットに設定。Mac側のプロセスCPU時間を比べました。"
+            raise ValueError(f"Check the {driver} table: " + line)
+        detail = (f"2 CPUのWindows 2000で{driver}を1024×768、32ビットに設定。Mac側のプロセスCPU時間を比べました。"
                   "4回の起動で各3回計測し、有効、無効、無効、有効の順に切り替えました。")
-        yield (title, label + "のCPU時間", "ms", detail, "nd2-gdi", ("Windows側の描画", "RS側の描画"), series)
+        yield (title, label + "のCPU時間", "ms", detail, source, ("Windows側の描画", "RS側の描画"), series)
 
 
 def check_scroll():
@@ -678,7 +685,7 @@ if __name__ == "__main__":
         display = check_desktop()
         drawing = list(check_drawing())
         check_scroll()
-        print("16 GDI boots / 48 samples and 10 scroll boots / 960 events plus 480 rapid detents verified")
+        print("24 GDI boots / 72 samples and 10 scroll boots / 960 events plus 480 rapid detents verified")
         check_intervals("lto", ("O3", "ThinLTO", "FullLTO"), 3)
         check_intervals("registers", ("base", "compare", "compare-copy"), 4)
         check_intervals("code", ("base", "bounded"), 8)

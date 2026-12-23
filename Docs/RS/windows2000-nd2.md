@@ -80,6 +80,7 @@ Scripts/test-rs-mouse --pointer --hdi "$disk"
 
 [NP21/W rev108β7の公開ソース](https://simk98.github.io/np21w/download.html)の `wab/npdisp2k/npdisp_w2k.h`、`npdisp_w2k_text.cpp`、`npdisp_w2k.cpp` を参照しました。Windows版が使う描画APIの移植は不要です。Mac側では[独立したCの実装](../../Sources/NP2Core/rs/nd2.c)が、ゲストメモリのページ変換と32ビットの画素配列だけで動作します。`Scripts/export-rs --component nd2` で単独の試験と一緒に切り出せます。実機のCirrus、PC-9801の標準画面、音源には影響しません。
 
+- **画面の一部が隠れている場合**　最大64個の重ならない可視領域をまとめた画面転送にも対応します。公開版0.3がこの形式を使わなかった条件を、[試作ドライバRS2Dで検証](windows2000-rs2d.md)しました。環境変数 `NP2A_RS_NPDISP_REGIONS=0` でこの機能だけを無効にできます。
 - [DrvTextOut](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvtextout)のうち単色のコピーを対象にします。1要求に最大256字、各256×256以内、最大64個のクリップ矩形を処理し、ゲストのアドレスを処理後まで保持しません。
 - [DrvLineTo](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvlineto)は細い単色のコピーに限定し、終点を含めません。Windowsの起動、標準のデスクトップ試験と文字試験で届いた直線の711要求はすべて水平、垂直、45度のいずれかでした。ほかの傾きの丸めや模様付きの線はWindowsに任せます。
 - [DrvGradientFill](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvgradientfill)は頂点2個、左上から右下の矩形1個、長さ65,535以内に限定します。16ビットの色から1画素あたりの変化量を小数部32ビットで求め、負の値も負方向に丸めます。例えば青を202から97に変える125画素の縦方向の帯で、先頭から25画素進んだ位置の青は180です。位置ごとに有理数から計算すると181になり、Windows 2000のメモリ上の描画と一致しません。
