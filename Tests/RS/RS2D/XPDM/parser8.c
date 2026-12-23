@@ -46,9 +46,42 @@ static void copies(void)
         }
 }
 
+static void long_commands(void)
+{
+    // The command byte length is a DWORD. Each record contains a WORD
+    // primitive count, followed by indices (with or without edge flags).
+    static Frame f;
+    f.fill = 3;
+    static BYTE bytes[DP2_COMMAND_BYTES + 4];
+    BYTE *p = bytes + 1;
+    Vertices v = {bytes, 24 * 9357, 24, 0x12};
+    DWORD error;
+    for (unsigned edge = 0; edge < 2; ++edge) {
+        unsigned step = edge ? 8 : 6;
+        unsigned head = edge ? 4 : 6;
+        for (unsigned i = 0; i < 2; ++i) {
+            unsigned count = i ? 65535 : 17308, len = head + step * count;
+            memset(p, 0, len + 4);
+            p[0] = edge ? 3 : 26;
+            p[2] = count & 255;
+            p[3] = count >> 8;
+            p[len] = 8; // next header starts above 64 KiB
+            pushes = 0;
+            assert(!commands(&f, p, len - 1, &v, &error) && !error && !pushes);
+            assert(commands(&f, p, len + 4, &v, &error) && !error && pushes == 1);
+            assert(f.packet.count == count && f.packet.index_stride == step &&
+                   f.packet.indices == address8(p + head) && f.packet.op == RS8_MODEL);
+            assert(!commands(&f, p, len + 3, &v, &error) && error == len);
+        }
+    }
+    pushes = 0;
+    assert(!commands(&f, p, DP2_COMMAND_BYTES + 1, &v, &error) && !pushes);
+}
+
 int main(void)
 {
     copies();
+    long_commands();
     (void)rs3dInterface;
     (void)xpdmInterface;
     static Frame f;

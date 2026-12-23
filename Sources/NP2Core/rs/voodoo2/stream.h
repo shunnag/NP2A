@@ -11,6 +11,12 @@ enum {
     RS8_565 = 1, RS8_X1555, RS8_1555, RS8_4444, RS8_X8888, RS8_8888,
     RS8_V8U8, RS8_L6V5U5, RS8_X8L8V8U8,
     RS8_DXT1, RS8_DXT2, RS8_DXT3, RS8_DXT4, RS8_DXT5,
+    // DP2 records use a 16-bit count, not a 16-bit byte length.
+    // A list can carry three WORD indices and a WORD of edge flags
+    // per triangle. A vertex buffer may address indices 0..65535.
+    RS8_MAX_COMMAND = 1024 * 1024, RS8_MAX_PRIMITIVES = 65535,
+    RS8_MAX_VERTICES = 65536, RS8_MAX_STRIDE = 128,
+    RS8_MAX_INDICES = RS8_MAX_PRIMITIVES * 8,
     RS8_LODS = 9, RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 256
 };
 

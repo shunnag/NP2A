@@ -149,7 +149,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 
 static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *vp, DWORD *error)
 {
-    if (!data || !length || length > 65536 || f->failed) return FALSE;
+    if (!data || !length || length > DP2_COMMAND_BYTES || f->failed) return FALSE;
     RS8Packet *q = &f->packet;
     DWORD off = 0;
     while (off < length) {

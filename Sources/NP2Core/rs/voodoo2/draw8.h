@@ -42,12 +42,13 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
 
 static bool rs8_range(unsigned addr, unsigned size)
 {
-    return addr && addr < 0x80000000u && size <= 0x200000 && size <= 0x80000000u - addr;
+    return addr && addr < 0x80000000u && size <= 0x80000000u - addr;
 }
 
 static bool rs8_read(ND2 *d, void *dest, unsigned addr, unsigned size)
 {
-    if (!rs8_range(addr, size) || !d->page) return false;
+    // Whole index streams or a split vertex, never a vertex buffer.
+    if (size > RS8_MAX_INDICES || !rs8_range(addr, size) || !d->page) return false;
     uint8_t *out = dest;
     while (size) {
         unsigned off = addr & (ND2_PAGE - 1);
@@ -217,14 +218,15 @@ static unsigned rs8_vertex_index(const RS8Packet *q, const uint8_t *ix, unsigned
 static bool rs8_input(const ND2 *d, const RS8Packet *q, unsigned stride, unsigned *size)
 {
     bool list = q->primitive == RS8_SINGLE;
-    if (stride != q->stride || !stride || stride > 128 || !d->page ||
+    if (stride != q->stride || !stride || stride > RS8_MAX_STRIDE || !d->page ||
         !rs8_range(q->vertices, q->bytes) || q->bytes < stride || q->bytes % stride ||
-        q->count > 32768 || !q->count || q->start > 65535 ||
+        q->bytes > RS8_MAX_VERTICES * stride ||
+        q->count > RS8_MAX_PRIMITIVES || !q->count || q->start > 65535 ||
         q->primitive < RS8_SINGLE || q->primitive > RS8_FAN ||
         (q->indices ? list ? q->index_stride != 6 && q->index_stride != 8 : q->index_stride != 2
                     : q->index_stride != 0)) return false;
     *size = q->index_stride * (q->count + (list ? 0 : 2));
-    return *size <= 65536;
+    return *size <= RS8_MAX_INDICES;
 }
 
 // Validate an entire draw before touching either frame buffer. No pointer

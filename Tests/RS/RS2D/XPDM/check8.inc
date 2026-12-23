@@ -296,8 +296,68 @@ static void combiner_test(void)
     assert(rs8_pack(rs8_op(11, a, b)) == 0xb7b7b7b7);
 }
 
+typedef struct {
+    BYTE vertices[ND2_PAGE], index[RS8_MAX_INDICES + ND2_PAGE];
+    uint32_t last;
+} LongStream;
+
+static BYTE *long_page(void *data, uint32_t addr, bool write)
+{
+    LongStream *m = data;
+    assert(!write && !(addr & (ND2_PAGE - 1)));
+    if (addr == 0x4000) return m->vertices;
+    if (addr < 0x10000 || addr > m->last) return NULL;
+    return m->index + (addr - 0x10000);
+}
+
+static void long_indices(void)
+{
+    // All but the last triangle are degenerate. Check that the entire
+    // unaligned index list was read and a late failure rejects the draw.
+    LongStream *m = calloc(1, sizeof *m);
+    assert(m);
+    ND2 d = {.context = m, .page = long_page};
+    const float v[3][4] = {{0,0,0,1}, {8,0,0,1}, {8,8,0,1}};
+    memcpy(m->vertices, v, sizeof v);
+    RS8Layer next = {0};
+    for (unsigned step = 6; step <= 8; step += 2) {
+        const unsigned n = step == 6 ? 17308 : RS8_MAX_PRIMITIVES;
+        RS8Packet q = {.width = 8, .height = 8, .fvf = 4, .stride = 16,
+                       .vertices = 0x4000, .bytes = sizeof v, .count = n,
+                       .indices = 0x10003, .index_stride = step, .primitive = RS8_SINGLE,
+                       .style = {.cull = 1, .shade = 2}};
+        unsigned length;
+        memset(m->index, 0, sizeof m->index);
+        BYTE *p = m->index + 3 + (n - 1) * step;
+        p[2] = 1;
+        p[4] = 2;
+        m->last = (q.indices + n * step - 1) & ~(ND2_PAGE - 1u);
+        assert(rs8_input(&d, &q, 16, &length) && length == n * step);
+        RS8Packet copy = q;
+        RS8Vertex *out = rs8_vertices(&d, &copy, &next);
+        assert(out && copy.count == 1 && out[1].x == 8 && out[2].y == 8);
+        free(out);
+        m->last -= ND2_PAGE;
+        assert(!rs8_vertices(&d, &q, &next));
+        m->last += ND2_PAGE;
+        p[4] = 3;
+        assert(!rs8_vertices(&d, &q, &next));
+        q.indices = 0x7fffffff;
+        assert(!rs8_vertices(&d, &q, &next));
+        q.count = RS8_MAX_PRIMITIVES + 1;
+        assert(!rs8_input(&d, &q, 16, &length));
+        q.count = 1;
+        q.bytes = RS8_MAX_VERTICES * 16;
+        assert(rs8_input(&d, &q, 16, &length));
+        q.bytes += 16;
+        assert(!rs8_input(&d, &q, 16, &length));
+    }
+    free(m);
+}
+
 static void stream_test(V2Card *pair, unsigned cards)
 {
+    long_indices();
     block_test();
     combiner_test();
     Machine m = {.cards = cards, .pair = pair};

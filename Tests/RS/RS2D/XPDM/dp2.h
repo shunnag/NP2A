@@ -4,6 +4,9 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #ifdef RS_XPDM_TL
 #include "transform8.h"
+enum { DP2_COMMAND_BYTES = RS8_MAX_COMMAND, DP2_VERTICES = RS8_MAX_VERTICES };
+#else
+enum { DP2_COMMAND_BYTES = 65536, DP2_VERTICES = 32768 };
 #endif
 typedef struct {
     Render target;
