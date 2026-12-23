@@ -26,6 +26,7 @@ static void rs8_prepare(void)
     MTLCompileOptions *options = [[MTLCompileOptions alloc] init];
     // Match the CPU's separate multiply/add rounding for depth and filtering.
     options.mathMode = MTLMathModeSafe;
+    options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
     NSError *error = nil;
     id<MTLLibrary> lib = [queue.device newLibraryWithSource:rs8_program options:options error:&error];
     id<MTLFunction> fn = [lib newFunctionWithName:@"rs8Raster"];

@@ -120,6 +120,10 @@ static void exercise(unsigned cards, bool fill)
         RS8Vertex v[6];
         if (fill) quad(v, 0, 0, w, h, 1);
         else quad(v, j & 1 ? -1.5f : 23.125f, 13.25f, 427.5f, 351.25f, j % 5 ? 9.25f : .5f);
+        if (fill || (j & 1)) {
+            for (unsigned k = 0; k < 6; ++k)
+                v[k].rw = 1.1f + (k + 1) * .17293f + j * .00451f;
+        }
         // Make the corners non-rectangular and vary edge equality.
         if (!fill && (j & 2)) v[0].y += 19.125f;
         texture(&q.image, ram, fill ? RS8_8888 : j % 7, fill ? 1 : RS8_LODS);

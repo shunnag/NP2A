@@ -1,4 +1,4 @@
-// Pack large affine draws in submission order, without holding guest
+// Pack large draws in submission order, without holding guest
 // pages past DP2. A GPU failure can replay every draw, including blends,
 // because the visible board state is committed only after completion.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -71,7 +71,7 @@ static void rs8_flush(void)
     *a = (RS8Queue){0};
 }
 
-// A projected or very small primitive stays on the CPU. The bounded
+// Very small primitives stay on the CPU. The bounded
 // rectangle also makes each signed edge product exact in a Metal int.
 static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
 {
@@ -84,7 +84,9 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         const RS8Vertex *v = vertices + 3*i;
         V2Point p[3];
         for (unsigned j = 0; j < 3; ++j) {
-            if (v[j].rw != v[0].rw || v[j].x < -256 || v[j].y < -256 ||
+            if (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f ||
+                (v[j].u && fabsf(v[j].u) < 0x1p-28f) || (v[j].v && fabsf(v[j].v) < 0x1p-28f) ||
+                v[j].x < -256 || v[j].y < -256 ||
                 v[j].x > 1280 || v[j].y > 1024) return false;
             p[j] = (V2Point){(int)(v[j].x * 16), (int)(v[j].y * 16)};
             if (p[j].x / 16 < x0) x0 = p[j].x / 16;

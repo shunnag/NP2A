@@ -165,8 +165,19 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             uint j = s.shade == 1 ? 0 : 1, k = j * 2;
             float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
             if (m.image.levels && s.t.color != 1) {
-                float2 uv = w.x * float2(v[0].u, v[0].v) + w.y * float2(v[1].u, v[1].v) +
-                            w.z * float2(v[2].u, v[2].v);
+                float2 u0 = float2(v[0].u, v[0].v), u1 = float2(v[1].u, v[1].v), u2 = float2(v[2].u, v[2].v);
+                bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
+                if (!affine) {
+                    u0 *= v[0].rw;
+                    u1 *= v[1].rw;
+                    u2 *= v[2].rw;
+                }
+                float2 uv = w.x * u0 + w.y * u1 + w.z * u2;
+                if (!affine) {
+                    float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
+                    float2 q = uv / d;
+                    uv = fma(fma(-q, float2(d), uv), float2(1.0f / d), q);
+                }
                 src = combine(s, src, filtered(ram, m, uv, f.lod));
             }
             if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {
