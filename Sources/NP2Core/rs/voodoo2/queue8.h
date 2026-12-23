@@ -134,7 +134,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     for (unsigned i = 0; i < 2; ++i) {
         for (unsigned j = 0; j < image[i]->levels; ++j) {
             unsigned h = image[i]->height >> j;
-            sizes[i][j] = image[i]->pitch[j] * (h ? h : 1);
+            sizes[i][j] = image[i]->pitch[j] * rs8_rows(image[i]->format, h ? h : 1);
             bytes[i] += (sizes[i][j] + 3) & ~3u;
         }
     }
@@ -180,6 +180,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     m->next.stage = r->next.stage;
     memcpy(m->bump, r->bump, sizeof m->bump);
     for (unsigned i = 0; i < 2; ++i) {
+        if (image[i]->levels && rs8_block_bytes(image[i]->format)) b->dxt = 1;
         RS8Image *copy = i ? &m->next.image : &m->image;
         _Static_assert(RS8_MATERIALS * 2 <= UINT16_MAX, "snapshot cache index");
         if (bytes[i]) a->recent[rs8_slot(image[i])] = (uint16_t)(2 * index + i + 1);

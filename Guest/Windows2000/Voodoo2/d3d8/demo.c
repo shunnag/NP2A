@@ -28,7 +28,7 @@ static const D3DFORMAT formats[] = {
 static const WORD indices[] = {0, 1, 2, 2, 1, 3};
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
-static BOOL small, transform, dual, effects;
+static BOOL small, transform, dual, effects, compressed;
 static HWND window;
 static IDirect3DDevice8 *dev;
 static IDirect3DTexture8 *images[IMAGES];
@@ -40,6 +40,7 @@ static HRESULT hr;
 
 #include "effects.h"
 #include "info.h"
+#include "compressed.h"
 
 static DWORD texel(unsigned image, unsigned level)
 {
@@ -99,7 +100,8 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
             if (effects) two[j].u = two[j].v = .25f;
         }
     }
-    unsigned index = (n + behind) % IMAGES;
+    // Leave both triangles transparent when checking alpha rejection.
+    unsigned index = compressed && transparent(n, level) ? n : (n + behind) % IMAGES;
     IDirect3DTexture8 *first = images[index], *second = images[(index + 1) % IMAGES];
     if (effects) {
         first = level ? delta[level - 1][index] : dots[0][index];
@@ -120,7 +122,8 @@ static BOOL pixels(unsigned level)
     TRY("Lock back buffer", IDirect3DSurface8_LockRect(back, &rect, NULL, D3DLOCK_READONLY));
     for (unsigned n = 0; n < IMAGES; n++) {
         expected = colors[(n + level) % IMAGES];
-        if (transform && level == 2) expected &= 0xffe0; // Dim the blue lamp.
+        if (compressed && transparent(n, level)) expected = 0xffff;
+        if (transform && !compressed && level == 2) expected &= 0xffe0; // Dim the blue lamp.
         if (dual) {
             // These texels use only full channels. Saturated add is
             // bitwise OR, and modulation is AND in RGB565.
@@ -161,7 +164,7 @@ static BOOL lighting(unsigned level)
     world._41 = -1;
     light.Type = D3DLIGHT_DIRECTIONAL;
     light.Diffuse.r = light.Diffuse.g = light.Diffuse.a = 1;
-    light.Diffuse.b = level == 2 ? 0.f : 1.f;
+    light.Diffuse.b = level == 2 && !compressed ? 0.f : 1.f;
     light.Direction.z = 1;
     material.Diffuse.r = material.Diffuse.g = material.Diffuse.b = material.Diffuse.a = 1;
     TRY("World matrix", IDirect3DDevice8_SetTransform(dev, D3DTS_WORLD, &world));
@@ -185,7 +188,9 @@ static BOOL mode(IDirect3D8 *api)
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
         transform ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
-    if (effects ? !effect_textures() : !textures()) return FALSE;
+    if (compressed) {
+        if (!compressed_textures(api)) return FALSE;
+    } else if (effects ? !effect_textures() : !textures()) return FALSE;
     TRY("FVF", IDirect3DDevice8_SetVertexShader(dev, (dual ? D3DFVF_TEX2 : D3DFVF_TEX1) |
         (transform ? D3DFVF_XYZ | D3DFVF_NORMAL : D3DFVF_XYZRHW | D3DFVF_DIFFUSE)));
     TRY("Lighting", IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, transform));
@@ -205,7 +210,8 @@ static BOOL mode(IDirect3D8 *api)
             TRY("First alpha", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_ALPHAARG1, D3DTA_CURRENT));
         }
         if (effects && !effect_stage(level)) return FALSE;
-        TRY("Clear", IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff182034, 1, 0));
+        TRY("Clear", IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
+                                             compressed ? 0xffffffff : 0xff182034, 1, 0));
         TRY("BeginScene", IDirect3DDevice8_BeginScene(dev));
         BOOL ok = TRUE;
         for (unsigned n = 0; n < IMAGES && ok; n++)
@@ -278,10 +284,12 @@ void start(void)
     BOOL tl800 = lenArgs >= 7 && !lstrcmpiA(args + lenArgs - 7, " /tl800");
     BOOL dual800 = lenArgs >= 9 && !lstrcmpiA(args + lenArgs - 9, " /dual800");
     BOOL bump800 = lenArgs >= 9 && !lstrcmpiA(args + lenArgs - 9, " /bump800");
+    BOOL dxt800 = lenArgs >= 8 && !lstrcmpiA(args + lenArgs - 8, " /dxt800");
+    compressed = dxt800 || (lenArgs >= 5 && !lstrcmpiA(args + lenArgs - 5, " /dxt"));
     effects = bump800 || (lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /bump"));
     dual = effects || dual800 || (lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /dual"));
-    transform = dual || tl800 || (lenArgs >= 4 && !lstrcmpiA(args + lenArgs - 4, " /tl"));
-    small = bump800 || dual800 || tl800 || (lenArgs >= 5 && !lstrcmpiA(args + lenArgs - 5, " /800"));
+    transform = compressed || dual || tl800 || (lenArgs >= 4 && !lstrcmpiA(args + lenArgs - 4, " /tl"));
+    small = dxt800 || bump800 || dual800 || tl800 || (lenArgs >= 5 && !lstrcmpiA(args + lenArgs - 5, " /800"));
     BOOL query = lenArgs >= 6 && !lstrcmpiA(args + lenArgs - 6, " /info");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
@@ -291,6 +299,7 @@ void start(void)
     if (ok) wsprintfA(info, "Direct3D 8 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
+                      compressed ? "DXT1-5, alpha test, 3 mip levels" :
                       effects ? "DOT3, BUMPENVMAP, BUMPENVMAPLUMINANCE" : "6 formats, 3 mip levels",
                       dual ? ", hardware T&L, dual textures" : transform ? ", hardware T&L" : "");
     else wsprintfA(info, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"

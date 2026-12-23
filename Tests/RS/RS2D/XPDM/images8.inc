@@ -2,7 +2,7 @@
  * never application pointers or surface objects across a callback.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #ifdef RS_XPDM_TL
-enum { RS8_FORMATS = RS8_X8L8V8U8 };
+enum { RS8_FORMATS = RS8_DXT5, RS8_DXT_FIRST = 0x31545844 }; /* 'DXT1' */
 #else
 enum { RS8_FORMATS = RS8_8888 };
 #endif
@@ -14,6 +14,11 @@ static void pixel_format(DDPIXELFORMAT *p, unsigned f)
     p->dwFlags = DDPF_RGB;
     p->dwRGBBitCount = 8 * rs8_pixel_bytes(f);
 #ifdef RS_XPDM_TL
+    if (rs8_block_bytes(f)) {
+        p->dwFlags = DDPF_FOURCC;
+        p->dwFourCC = RS8_DXT_FIRST + ((f - RS8_DXT1) << 24);
+        return;
+    }
     if (f >= RS8_V8U8) {
         p->dwFlags = DDPF_BUMPDUDV | (f == RS8_V8U8 ? 0 : DDPF_BUMPLUMINANCE);
         p->dwBumpDuBitMask = f == RS8_L6V5U5 ? 31 : 255;
@@ -34,7 +39,15 @@ static void pixel_format(DDPIXELFORMAT *p, unsigned f)
 static DWORD format8(const DDPIXELFORMAT *p)
 {
     if (p->dwSize != sizeof(*p)) return 0;
-    for (unsigned i = RS8_565; i <= RS8_FORMATS; ++i) {
+#ifdef RS_XPDM_TL
+    if (p->dwFlags & DDPF_FOURCC) {
+        unsigned code = p->dwFourCC - RS8_DXT_FIRST;
+        if ((code & 0xffffffu) || (code >> 24) > 4 || (p->dwFlags & ~(DDPF_FOURCC | DDPF_ALPHAPREMULT)))
+            return 0;
+        return RS8_DXT1 + (code >> 24);
+    }
+#endif
+    for (unsigned i = RS8_565; i <= RS8_FORMATS && i < RS8_DXT1; ++i) {
         DDPIXELFORMAT q;
         pixel_format(&q, i);
         if (p->dwFlags == q.dwFlags && p->dwRGBBitCount == q.dwRGBBitCount &&
@@ -70,7 +83,10 @@ static BOOL texture_level(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image
         return FALSE;
     DD_SURFACE_GLOBAL *g = s->lpGbl;
     if (w != g->wWidth || h != g->wHeight || image->levels >= RS8_LODS ||
-        !texture_surface(p, s) || image->format != local_format(p, s) ||
+        !texture_surface(p, s) || image->format != local_format(p, s)) return FALSE;
+    // The final rs8_image_valid call checks every recorded level,
+    // including the last complete block of the compressed 1x1 mip.
+    if (!rs8_block_bytes(image->format) &&
         !heap_valid(g->fpVidMem, w, h, g->lPitch, rs8_pixel_bytes(image->format))) return FALSE;
     image->offset[image->levels] = g->fpVidMem;
     image->pitch[image->levels++] = (DWORD)g->lPitch;

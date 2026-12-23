@@ -85,7 +85,21 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         }
         unsigned bytes = z || tex || display->bpp == 16 ? 2 : 4;
 #ifdef RS_XPDM_DX8
-        if (tex) bytes = rs8_pixel_bytes(local_format(display, p));
+        if (tex) {
+            DWORD format = local_format(display, p);
+#ifdef RS_XPDM_TL
+            unsigned block = rs8_block_bytes(format);
+            if (block) {
+                // One allocation per mip in the DirectDraw local heap.
+                g->fpVidMem = DDHAL_PLEASEALLOC_BLOCKSIZE;
+                g->lPitch = ((g->wWidth + 3) / 4) * block;
+                g->dwBlockSizeX = g->lPitch;
+                g->dwBlockSizeY = rs8_rows(format, g->wHeight);
+                continue;
+            }
+#endif
+            bytes = rs8_pixel_bytes(format);
+        }
 #endif
         g->lPitch = (g->wWidth * bytes + 15) & ~15;
         g->fpVidMem = DDHAL_PLEASEALLOC_BLOCKSIZE;

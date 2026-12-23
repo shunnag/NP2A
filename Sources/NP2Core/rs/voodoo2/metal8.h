@@ -10,13 +10,16 @@ static const unsigned rs8_sizes[] = {
 };
 enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
 static id<MTLBuffer> rs8_buffers[RS8Buffers];
-static id<MTLComputePipelineState> rs8_pipeline;
+static id<MTLComputePipelineState> rs8_pipeline, rs8_dxt_pipeline;
+static id<MTLLibrary> rs8_library;
 static bool rs8_tried;
 
 void rs8_metal_close(void)
 {
     for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);
     DROP(rs8_pipeline);
+    DROP(rs8_dxt_pipeline);
+    DROP(rs8_library);
     rs8_tried = false;
 }
 
@@ -29,17 +32,14 @@ static void rs8_prepare(void)
     options.mathMode = MTLMathModeSafe;
     options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
     NSError *error = nil;
-    id<MTLLibrary> lib = [queue.device newLibraryWithSource:rs8_program options:options error:&error];
-    id<MTLFunction> fn = [lib newFunctionWithName:@"rs8Raster"];
-    if (fn) rs8_pipeline = [queue.device newComputePipelineStateWithFunction:fn error:&error];
-    DROP(fn);
-    DROP(lib);
+    rs8_library = [queue.device newLibraryWithSource:rs8_program options:options error:&error];
+    rs8_pipeline = newPipeline(rs8_library, @"rs8Raster", false);
     DROP(options);
-    if (rs8_pipeline.maxTotalThreadsPerThreadgroup < 256) {
+    if (!rs8_pipeline) {
 #ifdef RS8_VERIFY
         if (error) fprintf(stderr, "RS3D Metal: %s\n", error.localizedDescription.UTF8String);
 #endif
-        DROP(rs8_pipeline);
+        DROP(rs8_library);
         return;
     }
     for (unsigned i = 0; i < RS8Buffers; ++i) {
@@ -71,11 +71,18 @@ bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
             r->width > 1024 || r->left > 1024 - r->width ||
             r->height > 768 || r->top > 768 - r->height || (r->cards != 1 && r->cards != 2))
             return false;
+        // Keep the decoder out of every ordinary texture fetch. Prepare
+        // the second pipeline only when a queued material needs it.
+        if (r->dxt && rs8_library) {
+            rs8_dxt_pipeline = newPipeline(rs8_library, @"rs8Raster", true);
+            DROP(rs8_library);
+        }
+        if (r->dxt && !rs8_dxt_pipeline) return false;
         memset(rs8_buffers[4].contents, 0, rs8_sizes[4]);
         id<MTLCommandBuffer> command = [queue commandBuffer];
         id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
         if (!encoder) return false;
-        [encoder setComputePipelineState:rs8_pipeline];
+        [encoder setComputePipelineState:r->dxt ? rs8_dxt_pipeline : rs8_pipeline];
         for (unsigned i = 0; i < RS8Buffers; ++i) [encoder setBuffer:rs8_buffers[i] offset:0 atIndex:i];
         [encoder setBytes:r length:sizeof *r atIndex:RS8Buffers];
         [encoder dispatchThreads:MTLSizeMake(r->width, r->height, 1)

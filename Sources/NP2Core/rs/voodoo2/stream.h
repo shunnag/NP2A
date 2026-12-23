@@ -10,6 +10,7 @@ enum {
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
     RS8_565 = 1, RS8_X1555, RS8_1555, RS8_4444, RS8_X8888, RS8_8888,
     RS8_V8U8, RS8_L6V5U5, RS8_X8L8V8U8,
+    RS8_DXT1, RS8_DXT2, RS8_DXT3, RS8_DXT4, RS8_DXT5,
     RS8_LODS = 9, RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 256
 };
 
@@ -55,6 +56,19 @@ static inline unsigned rs8_pixel_bytes(unsigned format)
     return format == RS8_X8888 || format == RS8_8888 || format == RS8_X8L8V8U8 ? 4 : 2;
 }
 
+// DXT pitch is in bytes per 4x4 block row. Mips smaller than one
+// block still reserve a whole block, even for a 1x1 tail.
+static inline unsigned rs8_block_bytes(unsigned format)
+{
+    if (format < RS8_DXT1 || format > RS8_DXT5) return 0;
+    return format == RS8_DXT1 ? 8 : 16;
+}
+
+static inline unsigned rs8_rows(unsigned format, unsigned height)
+{
+    return rs8_block_bytes(format) ? (height + 3) / 4 : height;
+}
+
 static inline int rs8_bump(unsigned op)
 {
     return op == RS8_BUMP || op == RS8_BUMP_LUMINANCE;
@@ -64,7 +78,7 @@ static inline int rs8_matches_image(unsigned op, unsigned format)
 {
     if (rs8_bump(op))
         return format >= (op == RS8_BUMP_LUMINANCE ? RS8_L6V5U5 : RS8_V8U8) && format <= RS8_X8L8V8U8;
-    return format <= RS8_8888;
+    return (format >= RS8_565 && format <= RS8_8888) || rs8_block_bytes(format);
 }
 
 static inline int rs8_dimension(unsigned n)
@@ -75,12 +89,16 @@ static inline int rs8_dimension(unsigned n)
 static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned end)
 {
     unsigned step = rs8_pixel_bytes(s->format), w = s->width, h = s->height;
+    const unsigned block = rs8_block_bytes(s->format);
+    if (block) step = block;
     if (!step || !rs8_dimension(w) || !rs8_dimension(h) || !s->levels || s->levels > RS8_LODS)
         return 0;
     for (unsigned i = 0; i < s->levels; ++i) {
         unsigned base = s->offset[i], pitch = s->pitch[i];
-        if (base < first || base > end || (base & (step - 1)) || (pitch & (step - 1)) ||
-            pitch < w * step || pitch > 4096 || pitch * h > end - base) return 0;
+        unsigned columns = block ? (w + 3) / 4 : w;
+        if (base < first || base > end || (base & ((block ? 4 : step) - 1)) || (pitch & (step - 1)) ||
+            pitch < columns * step || pitch > 4096 ||
+            pitch * rs8_rows(s->format, h) > end - base) return 0;
         if (w == 1 && h == 1 && i + 1 < s->levels) return 0;
         if (w > 1) w >>= 1;
         if (h > 1) h >>= 1;

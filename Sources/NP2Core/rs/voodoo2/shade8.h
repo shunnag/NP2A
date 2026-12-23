@@ -3,6 +3,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 #include <math.h>
+#include "block8.h"
 
 typedef unsigned RS8Lanes __attribute__((ext_vector_type(4)));
 typedef float RS8Color __attribute__((ext_vector_type(4)));
@@ -64,6 +65,32 @@ static inline RS8Color rs8_texel(const uint8_t *p, unsigned format)
     return rs8_rgba(c);
 }
 
+static inline RS8Color rs8_compressed(const uint8_t *p, unsigned format, unsigned pitch, unsigned x, unsigned y)
+{
+    unsigned kind = format - RS8_DXT1 + 1, words[4] = {0};
+    p += (y / 4) * pitch;
+    if (kind == 1) memcpy(words + 2, p + (x / 4) * 8, 8);
+    else memcpy(words, p + (x / 4) * 16, 16);
+    return rs8_rgba(rs8_decode_block(kind, words[0], words[1], words[2], words[3], (y & 3) * 4 + (x & 3)));
+}
+
+// Keep the four palette lookups off the ordinary RGB sampling path.
+static __attribute__((noinline)) RS8Color rs8_blocks(const uint8_t *p, unsigned f, unsigned stride,
+                                                    const RS8Stage *s, int w, int h, RS8UV pos, bool linear)
+{
+#pragma clang fp contract(off)
+    int x = (int)floorf(pos.x), y = (int)floorf(pos.y);
+    unsigned x0 = rs8_wrap(x, w, s->u), y0 = rs8_wrap(y, h, s->v);
+    RS8Color a = rs8_compressed(p, f, stride, x0, y0);
+    if (!linear) return a;
+    unsigned x1 = rs8_wrap(x + 1, w, s->u), y1 = rs8_wrap(y + 1, h, s->v);
+    float sx = pos.x - (float)x, sy = pos.y - (float)y;
+    a += (rs8_compressed(p, f, stride, x1, y0) - a) * sx;
+    RS8Color b = rs8_compressed(p, f, stride, x0, y1);
+    b += (rs8_compressed(p, f, stride, x1, y1) - b) * sx;
+    return a + (b - a) * sy;
+}
+
 static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const RS8Stage *stage,
                                   RS8UV uv, unsigned level,
                                   bool linear)
@@ -76,6 +103,7 @@ static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const R
     int x = (int)floorf(pos.x), y = (int)floorf(pos.y);
     unsigned step = rs8_pixel_bytes(m->format), pitch = m->pitch[level];
     const uint8_t *p = ram + m->offset[level];
+    if (m->format >= RS8_DXT1) return rs8_blocks(p, m->format, pitch, stage, w, h, pos, linear);
     unsigned x0 = rs8_wrap(x, w, stage->u) * step, y0 = rs8_wrap(y, h, stage->v) * pitch;
     RS8Color top = rs8_texel(p + x0 + y0, m->format);
     if (!linear) return top;

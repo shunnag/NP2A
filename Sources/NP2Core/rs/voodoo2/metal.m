@@ -174,13 +174,13 @@ void rs_v2_metal_close(void)
 // Specialize RGB and texture paths separately. The draw is opaque, so
 // an occluded texel never needs a divide or a bilinear fetch. We still
 // process every depth test and retain the chip's fragment statistics.
-static id<MTLComputePipelineState> newPipeline(id<MTLLibrary> library, bool textured)
+static id<MTLComputePipelineState> newPipeline(id<MTLLibrary> library, NSString *kernel, bool enabled)
     __attribute__((ns_returns_retained));
-static id<MTLComputePipelineState> newPipeline(id<MTLLibrary> library, bool textured)
+static id<MTLComputePipelineState> newPipeline(id<MTLLibrary> library, NSString *kernel, bool enabled)
 {
     MTLFunctionConstantValues *values = [[MTLFunctionConstantValues alloc] init];
-    [values setConstantValue:&textured type:MTLDataTypeBool atIndex:0];
-    id<MTLFunction> fn = [library newFunctionWithName:@"raster" constantValues:values error:NULL];
+    [values setConstantValue:&enabled type:MTLDataTypeBool atIndex:0];
+    id<MTLFunction> fn = [library newFunctionWithName:kernel constantValues:values error:NULL];
     DROP(values);
     id<MTLComputePipelineState> result = nil;
     if (fn) result = [library.device newComputePipelineStateWithFunction:fn error:NULL];
@@ -199,9 +199,9 @@ static bool prepare(void)
         return false;
     }
     id<MTLLibrary> library = [device newLibraryWithSource:program options:nil error:NULL];
-    pipeline = newPipeline(library, false);
+    pipeline = newPipeline(library, @"raster", false);
     if (pipeline) {
-        texturedPipeline = newPipeline(library, true);
+        texturedPipeline = newPipeline(library, @"raster", true);
         queue = [device newCommandQueue];
     }
     DROP(library);

@@ -54,6 +54,7 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
     };
     assert(issue8(d, q, RS8_DUAL_PROBE) == ND2_OK);
     assert(issue8(d, q, RS8_EFFECTS_PROBE) == ND2_OK);
+    assert(issue8(d, q, RS8_DXT_PROBE) == ND2_OK);
     memcpy(m->pages[0] + 1, v, sizeof v);
     uint64_t before[2] = {pair[0].triangles, pair[cards - 1].triangles};
     m->deny = 1;
@@ -185,6 +186,55 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
     }
 }
 
+static void block_test(void)
+{
+    // Color selectors 0,1,2,3 in each row. DXT1 transparent blocks
+    // and DXT2-5 use different palettes for the same RGB endpoints.
+    const unsigned pairs = 0xe4e4e4e4, rb = 0x001ff800, br = 0xf800001f;
+    assert(rs8_decode_block(1, 0, 0, rb, pairs, 0) == 0xffff0000);
+    assert(rs8_decode_block(1, 0, 0, rb, pairs, 1) == 0xff0000ff);
+    assert(rs8_decode_block(1, 0, 0, rb, pairs, 2) == 0xffaa0055);
+    assert(rs8_decode_block(1, 0, 0, rb, pairs, 3) == 0xff5500aa);
+    assert(rs8_decode_block(1, 0, 0, br, pairs, 2) == 0xff7f007f);
+    assert(rs8_decode_block(1, 0, 0, br, pairs, 3) == 0);
+    assert(rs8_decode_block(1, 0, 0, 0xffffffff, pairs, 15) == 0);
+    for (unsigned i = 0; i < 16; ++i) {
+        for (unsigned k = 2; k <= 3; ++k)
+            assert(rs8_decode_block(k, 0x76543210, 0xfedcba98, br, ~0u, i) == (i * 17u << 24 | 0xaa0055u));
+        for (unsigned k = 4; k <= 5; ++k) for (unsigned j = 0; j < 8; ++j) {
+            // Exact alpha expectations include both possible endpoints
+            // and all 3-bit indices, including one split across words.
+            static const BYTE down[] = {255, 0, 219, 182, 146, 109, 73, 36};
+            static const BYTE up[] = {13, 233, 57, 101, 145, 189, 0, 255};
+            uint64_t indices = (uint64_t)j << (16 + 3 * i);
+            unsigned lo = (unsigned)indices, hi = (unsigned)(indices >> 32);
+            assert(rs8_decode_block(k, lo | 255u, hi, rb, ~0u, i) >> 24 == down[j]);
+            assert(rs8_decode_block(k, lo | 0xe90du, hi, rb, ~0u, i) >> 24 == up[j]);
+        }
+    }
+    for (unsigned format = RS8_DXT1; format <= RS8_DXT5; ++format) {
+        unsigned step = format == RS8_DXT1 ? 8 : 16;
+        RS8Image im = {8, 4, format, 4, {0}, {0}};
+        for (unsigned i = 0; i < 4; ++i) {
+            im.offset[i] = i ? (1 + i) * step : 0;
+            im.pitch[i] = i ? step : 2 * step;
+        }
+        assert(rs8_image_valid(&im, 0, 5 * step));
+        assert(!rs8_image_valid(&im, 0, 5 * step - 1));
+        assert(!rs8_matches_image(RS8_BUMP, format));
+        im.pitch[0] = step;
+        assert(!rs8_image_valid(&im, 0, 5 * step));
+        im.pitch[0] = 2 * step;
+        im.offset[0] = 2;
+        assert(!rs8_image_valid(&im, 0, 5 * step));
+    }
+    // A single DXT1 block must never need a second 8-byte read.
+    const unsigned tail[2] = {rb, pairs};
+    RS8Stage stage = {.u = 1, .v = 3, .mag = 1, .min = 1};
+    RS8Image im = {1, 1, RS8_DXT1, 1, {0}, {8}};
+    assert(rs8_pack(rs8_sample((const BYTE *)tail, &im, &stage, (RS8UV){1,-1}, 0, true)) == 0xffff0000);
+}
+
 static void combiner_test(void)
 {
     // Unit vectors, negative products and an unsaturated positive
@@ -211,6 +261,7 @@ static void combiner_test(void)
 
 static void stream_test(V2Card *pair, unsigned cards)
 {
+    block_test();
     combiner_test();
     Machine m = {.cards = cards, .pair = pair};
     ND2 d;

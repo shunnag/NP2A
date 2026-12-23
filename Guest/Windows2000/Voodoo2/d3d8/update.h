@@ -73,19 +73,19 @@ static BOOL offer_update(void)
     if (source == other) return FALSE;
     if (active != 1) stop(L"NPDISP だけを有効にして再起動してください。");
     DWORD old = installed_version();
-    const DWORD target = 0x50004;
+    const DWORD target = 0x50005;
     if (old == target && source == tl) return FALSE;
     if (!((old == 0x40000 && source == dx7) || (old == 0x50000 && source == dx8) ||
-          ((old == 0x50001 || old == 0x50002 || old == 0x50003) && source == tl)))
+          ((old >= 0x50001 && old < target) && source == tl)))
         stop(L"このドライバからは更新できません。導入済みの版を確認してください。");
     check_root();
     unsigned count = boards(TRUE);
     check_media();
     if (revision("A:\\RS3D.SYS") != target || revision("A:\\RS2D.SYS") != target ||
         revision("A:\\RS2D.DLL") != target)
-        stop(L"このディスクに必要な 0.5.4 のドライバが揃っていません。");
+        stop(L"このディスクに必要な 0.5.5 のドライバが揃っていません。");
     static WCHAR question[320];
-    wsprintfW(question, L"Voodoo2 × %u と NPDISP を 0.%u.%u から 0.5.4 に更新しますか？\n\n"
+    wsprintfW(question, L"Voodoo2 × %u と NPDISP を 0.%u.%u から 0.5.5 に更新しますか？\n\n"
                        L"未署名の実験用ドライバです。元の仮想 HDD を残し、必ず検証用の複製で実行してください。\n"
                        L"DirectX 8.1b の導入と、更新後の再起動が必要です。",
               count, (unsigned)HIWORD(old), (unsigned)LOWORD(old));

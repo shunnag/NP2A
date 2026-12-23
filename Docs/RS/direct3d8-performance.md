@@ -12,6 +12,8 @@ PC-9821のNPDISPとVoodoo2を組み合わせ、Windows 2000の表示ドライバ
 | TL 0.5.1 | XYZ、行列、照明、クリップ | `/tl` |
 | TL 0.5.2 | 2組の座標・画像・ミップ・合成 | `/dual` |
 | TL 0.5.3 | DOT3、バンプマッピング、輝度つきバンプマッピング | `/bump` |
+| TL 0.5.4 | 描画状態の転送を短縮 | `/dual`、`/bump` |
+| TL 0.5.5 | DXT1〜5の圧縮テクスチャ | `/dxt` |
 
 これらはRSで追加した機能である。例えば座標変換と照明はWindows側でハードウェアT&Lとして列挙されるが、実際には[Macで実行するCコード](../../Sources/NP2Core/rs/voodoo2/lighting8.h)が計算する。Metalは主にラスタライズと合成を担当する。表示を32ビットにしても内部の色はRGB565、奥行きは16ビット。プログラマブルシェーダー、ステンシル、任意サイズのテクスチャには対応していない。
 
@@ -21,6 +23,15 @@ PC-9821のNPDISPとVoodoo2を組み合わせ、Windows 2000の表示ドライバ
 2. [通信形式](../../Sources/NP2Core/rs/voodoo2/stream.h)と[座標変換用の拡張](../../Sources/NP2Core/rs/voodoo2/transform8.h)は固定幅。機能の問い合わせと描画命令を分け、基本版のパケット長は維持した。ゲストアドレスは同期呼び出しの間に検証して読み終える。変換済みの座標に行列を二重に適用しない。
 3. [描画側](../../Sources/NP2Core/rs/voodoo2/draw8.h)はテクスチャごとに座標、境界の扱い、フィルター、解像度を選択する。`DIFFUSE` は元の頂点色、2段目の `CURRENT` は1段目の結果である。両者を取り違えると単独の描画試験は通っても、光と模様が重なる画素で誤る。
 4. バンプマッピングではV8U8、L6V5U5、X8L8V8U8の符号付き変位を**補間前**に展開する。2行2列の行列で変位を変換し、次のテクスチャをずらす。輝度つきの場合だけ係数とオフセットを反映する。バンプ段では元の色を次の段へ渡す。[Microsoftの計算式](https://learn.microsoft.com/en-us/windows/win32/direct3d9/bump-mapping-formulas)と[合成演算の定義](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dtextureop)も参照。これらは後の版の固定機能の資料であり、Windows 2000での列挙と実行は別に検査した。
+
+### 圧縮テクスチャ
+
+TL 0.5.5 は [DXT1〜5](https://learn.microsoft.com/en-us/windows/win32/direct3d9/compressed-texture-formats) をテクスチャ用に列挙する。仮想カードに加えた拡張である。旧版のホストでは誤ってこの形式を使わないよう、[ドライバ](../../Tests/RS/RS2D/XPDM/transport8.inc)が専用の能力確認を行う。
+
+1. [Windows側](../../Tests/RS/RS2D/XPDM/ddraw.inc)では横4画素、縦4画素を1ブロックとして確保する。DXT1なら8バイト、その他は16バイト。ピッチはブロック1行のバイト数。縦横が4未満のミップにも最低1ブロックが必要になる。ホストは全段で最小ピッチ、ブロックの行数、領域の末端を検査してから読む。
+2. [共通の展開処理](../../Sources/NP2Core/rs/voodoo2/block8.h)をCとMetalで使う。RGB565の両端色を8ビットに展開し、[DXT1の透明色](https://learn.microsoft.com/en-us/windows/win32/direct3d9/opaque-and-1-bit-alpha-textures)と[明示・補間アルファ](https://learn.microsoft.com/en-us/windows/win32/direct3d9/textures-with-alpha-channels)を整数計算で選ぶ。DXT2と4の格納済みRGBへ再度アルファを掛けない。テクスチャは圧縮したまま保持し、線形補間より前に必要な画素を展開する。
+3. 通常のRGB画像にも同じ展開経路を組み込むと、圧縮画像を含まない描画にも遅れが出た。現在はCPUの展開処理を通常のサンプリング関数から分離し、Metalでは[関数定数](https://developer.apple.com/documentation/metal/mtlfunctionconstantvalues/)で二つのパイプラインを使い分ける。どちらかの段に圧縮画像があれば、キュー全体で圧縮画像も読める方を使う。描画順は変えない。
+4. [単体試験](../../Tests/RS/RS2D/XPDM/check8.inc)ではパレット、32ビット境界にまたがるアルファ、1ブロックで終わる領域と不完全な末尾を検査する。CPUとMetalを比較する試験は両方が同じ展開式を使うため、期待する色の定数や、別に作った[Windows側の確認用テクスチャ](../../Guest/Windows2000/Voodoo2/d3d8/compressed.h)も必要になる。
 
 ### 大きなテクスチャ座標
 

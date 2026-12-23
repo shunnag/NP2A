@@ -4,8 +4,12 @@
 #pragma once
 #define MSL8(...) @#__VA_ARGS__
 static NSString *const rs8_program = @"#include <metal_stdlib>\n"
-    @"#pragma METAL fp contract(off)\n" MSL8(
+    @"#pragma METAL fp contract(off)\n"
+#define RS8_BLOCK_CODE(...) MSL8(__VA_ARGS__)
+#include "block8.h"
+    MSL8(
     using namespace metal;
+    constant bool withDXT [[function_constant(0)]];
     struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1; };
     struct Face { V v[3]; uint material; float inverse, lod, lod1; };
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
@@ -19,7 +23,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         Stage t;
     };
     struct Material { Image image; Style s; Image second; Stage t1; float bump[6]; };
-    struct Region { uint left, top, width, height, cards, faces, tiled; };
+    struct Region { uint left, top, width, height, cards, faces, tiled, dxt; };
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
 
     inline bool compare(uint op, uint a, uint b) {
@@ -62,23 +66,34 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (f >= 5) return rgba(*(device const uint *)p | (f == 5 ? 0xff000000u : 0u));
         return expand(*(device const ushort *)p, f);
     }
+    inline float4 readTexel(device const uchar *p, uint f, uint pitch, uint x, uint y) {
+        if (!withDXT || f < 10) {
+            uint bytes = f == 5 || f == 6 || f == 9 ? 4 : 2;
+            return texel(p + pitch * y + bytes * x, f);
+        }
+        uint bytes = f == 10 ? 8 : 16;
+        device const uint *d = (device const uint *)(p + (x / 4) * bytes + (y / 4) * pitch);
+        uint i = (y & 3) * 4 + (x & 3);
+        if (f == 10) return rgba(rs8_decode_block(1, 0, 0, d[0], d[1], i));
+        return rgba(rs8_decode_block(f - 9, d[0], d[1], d[2], d[3], i));
+    }
     inline float4 fetchMip(device const uchar *ram, device const Image &im, device const Stage &state,
                            float2 uv, uint level, bool linear) {
         int2 dim = max(int2(im.width, im.height) >> level, int2(1));
         float2 pos = uv * float2(dim) - (linear ? 0.5f : 0.0f);
         int2 p = int2(floor(pos));
-        uint bytes = im.format == 5 || im.format == 6 || im.format == 9 ? 4 : 2;
-        uint x = addressTexel(p.x, dim.x, state.u) * bytes;
-        uint y = addressTexel(p.y, dim.y, state.v) * im.pitch[level];
+        uint pitch = im.pitch[level];
+        uint x = addressTexel(p.x, dim.x, state.u);
+        uint y = addressTexel(p.y, dim.y, state.v);
         device const uchar *base = ram + im.offset[level];
-        float4 a = texel(base + y + x, im.format);
+        float4 a = readTexel(base, im.format, pitch, x, y);
         if (!linear) return a;
-        uint right = addressTexel(p.x + 1, dim.x, state.u) * bytes;
-        uint below = addressTexel(p.y + 1, dim.y, state.v) * im.pitch[level];
+        uint right = addressTexel(p.x + 1, dim.x, state.u);
+        uint below = addressTexel(p.y + 1, dim.y, state.v);
         float2 t = pos - float2(p);
-        a += (texel(base + y + right, im.format) - a) * t.x;
-        float4 b = texel(base + below + x, im.format);
-        b += (texel(base + below + right, im.format) - b) * t.x;
+        a += (readTexel(base, im.format, pitch, right, y) - a) * t.x;
+        float4 b = readTexel(base, im.format, pitch, x, below);
+        b += (readTexel(base, im.format, pitch, right, below) - b) * t.x;
         return a + (b - a) * t.y;
     }
     inline float4 filtered(device const uchar *ram, device const Image &im, device const Stage &state,
