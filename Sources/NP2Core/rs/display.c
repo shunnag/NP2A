@@ -19,11 +19,14 @@ void rs_nd2_reset(void)
         rs_nd2.accelerate = !value || strcmp(value, "0") != 0;
         value = getenv("NP2A_RS_NPDISP_TEXT");
         rs_nd2.text = !value || strcmp(value, "0") != 0;
+        value = getenv("NP2A_RS_NPDISP_POINTER");
+        if (value && !strcmp(value, "0")) rs_nd2.pointer = false;
     }
 }
 
-// Store only the used prefix of VRAM. The rest was zero at power-on.
-// Neither the guest page callback nor the scratch surface is persistent.
+// Store only the used prefix of VRAM, followed by the optional pointer.
+// Guest addresses, cached composites and scratch surfaces stay out of
+// the file. No extra bytes are needed while there is no pointer shape.
 typedef struct {
     ND2State state;
     uint32_t size;
@@ -46,10 +49,18 @@ bool rs_nd2_save(STFLAGH file)
     Header header = {rs_nd2.state, rs_nd2.written};
     if (!rs_nd2.pixels || !nd2_valid(&header.state) || header.size > ND2_SIZE) return false;
     uint32_t crc = update_crc(UINT32_MAX, &header, sizeof(header));
-    crc = ~update_crc(crc, rs_nd2.pixels, header.size);
-    return !statflag_write(file, &header, sizeof(header)) &&
-           (!header.size || !statflag_write(file, rs_nd2.pixels, header.size)) &&
-           !statflag_write(file, &crc, sizeof(crc));
+    crc = update_crc(crc, rs_nd2.pixels, header.size);
+    if (statflag_write(file, &header, sizeof(header)) ||
+        (header.size && statflag_write(file, rs_nd2.pixels, header.size))) return false;
+    if (rs_nd2.shape) {
+        unsigned bytes = nd2_pointer_size(&rs_nd2.cursor);
+        if (!bytes || statflag_write(file, &rs_nd2.cursor, sizeof(ND2Pointer)) ||
+            statflag_write(file, rs_nd2.shape, bytes)) return false;
+        crc = update_crc(crc, &rs_nd2.cursor, sizeof(ND2Pointer));
+        crc = update_crc(crc, rs_nd2.shape, bytes);
+    }
+    crc = ~crc;
+    return !statflag_write(file, &crc, sizeof(crc));
 }
 
 bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
@@ -57,8 +68,9 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     Header header;
     uint32_t crc;
     if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header)) ||
-        header.size > ND2_SIZE || size != sizeof(header) + header.size + sizeof(crc) ||
+        header.size > ND2_SIZE || size < sizeof(header) + header.size + sizeof(crc) ||
         !nd2_valid(&header.state)) return false;
+    unsigned extra = size - sizeof(header) - header.size - sizeof(crc);
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
     uint8_t buf[16384];
     for (unsigned i = 0; i < header.size; ) {
@@ -69,7 +81,25 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         sum = update_crc(sum, out, n);
         i += n;
     }
-    if (statflag_read(file, &crc, sizeof(crc)) || crc != ~sum) return false;
+    ND2Pointer cursor = {0};
+    uint8_t *shape = NULL;
+    if (extra) {
+        if (!rs_nd2.pointer || extra <= sizeof cursor || statflag_read(file, &cursor, sizeof cursor))
+            return false;
+        unsigned bytes = nd2_pointer_size(&cursor);
+        if (bytes != extra - sizeof cursor) return false;
+        sum = update_crc(sum, &cursor, sizeof cursor);
+        shape = malloc(bytes);
+        if (!shape || statflag_read(file, shape, bytes)) {
+            free(shape);
+            return false;
+        }
+        sum = update_crc(sum, shape, bytes);
+    }
+    if (statflag_read(file, &crc, sizeof(crc)) || crc != ~sum) {
+        free(shape);
+        return false;
+    }
     if (restore) {
         // Preserve the active board when a preference change still awaits
         // reset. Only the old high-water tail can contain stale pixels.
@@ -77,7 +107,11 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
             memset((uint8_t *)rs_nd2.pixels + header.size, 0, rs_nd2.written - header.size);
         rs_nd2.state = header.state;
         rs_nd2.written = header.size;
+        free(rs_nd2.shape);
+        rs_nd2.cursor = cursor;
+        rs_nd2.shape = shape;
+        rs_nd2.composited = false;
         rs_nd2.dirty = rs_nd2.resized = true;
-    }
+    } else free(shape);
     return true;
 }

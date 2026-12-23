@@ -17,6 +17,11 @@ typedef struct {
 } ND2State;
 
 typedef struct {
+    uint16_t x, y;
+    uint16_t hot_x, hot_y, width, height, pitch, format;
+} ND2Pointer;
+
+typedef struct {
     ND2State state;
     // Only ordinary memory on the calling CPU. The page callback never
     // walks a device or exposes a guest pointer as a host address.
@@ -25,12 +30,20 @@ typedef struct {
     uint32_t *pixels, *scratch;
     unsigned capacity, written;
     bool dirty, resized, accelerate, text;
+    ND2Pointer cursor;
+    uint8_t *shape;
+    uint32_t *output;
+    unsigned left, top, right, bottom;
+    unsigned changed_start, changed_end;
+    bool pointer, composited;
 } ND2;
 
 bool nd2_create(ND2 *, uint8_t *(*page)(void *, uint32_t, bool), void *context);
 void nd2_destroy(ND2 *);
 bool nd2_valid(const ND2State *);
 bool nd2_geometry(const ND2 *, unsigned *width, unsigned *height);
+unsigned nd2_pointer_size(const ND2Pointer *);
+const uint32_t *nd2_scanout(ND2 *);
 uint32_t nd2_read(ND2 *, uint32_t address, unsigned bytes);
 void nd2_write(ND2 *, uint32_t address, unsigned bytes, uint32_t value);
 static inline bool nd2_contains(uint32_t address)

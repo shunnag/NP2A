@@ -7,10 +7,10 @@
 #include <string.h>
 
 enum {
-    TEST = 1, INFO, MODE, SELECT, BLIT = 0x10, GDI = 0x12,
+    TEST = 1, INFO, MODE, SELECT, BLIT = 0x10, GDI = 0x12, POINTER = 0x16,
     OK = 1, INVALID, UNSUPPORTED,
     PRESENT = 1, ENABLED = 2, HOSTCALL = 4, MODES = 8, BITBLT = 16, TEXT = 64,
-    COMMAND_VERSION = 0x10000
+    HOST_POINTER = 0x1000, HOST_ALPHA = 0x10000, COMMAND_VERSION = 0x10000
 };
 
 typedef struct { unsigned width, height; } Size;
@@ -28,13 +28,25 @@ bool nd2_create(ND2 *d, uint8_t *(*page)(void *, uint32_t, bool), void *context)
     *d = (ND2){.pixels = calloc(1, ND2_SIZE), .page = page, .context = context,
                .accelerate = true, .text = true,
                .state = {.width = 640, .height = 480, .depth = 32, .stride = 2560}};
-    return d->pixels != NULL;
+    if (!d->pixels) return false;
+    // No pages of the composite display need to be touched until
+    // the guest actually requests its first pointer.
+    unsigned largest = 0;
+    for (unsigned i = 0; i < MODE_COUNT; ++i) {
+        unsigned n = modes[i].width * modes[i].height;
+        if (n > largest) largest = n;
+    }
+    d->output = malloc(largest * sizeof(uint32_t));
+    d->pointer = d->output != NULL;
+    return true;
 }
 
 void nd2_destroy(ND2 *d)
 {
     free(d->scratch);
     free(d->pixels);
+    free(d->shape);
+    free(d->output);
     *d = (ND2){0};
 }
 
@@ -159,9 +171,11 @@ static bool bitmap(ND2 *d, uint32_t address, int64_t x, int64_t y, unsigned w, u
     return true;
 }
 
-static void touched(ND2 *d, unsigned end)
+static void touched(ND2 *d, unsigned start, unsigned end)
 {
     if (end > d->written) d->written = end;
+    if (start < d->changed_start) d->changed_start = start;
+    if (end > d->changed_end) d->changed_end = end;
     d->dirty = true;
 }
 
@@ -244,7 +258,7 @@ static unsigned blit(ND2 *d)
                 if (snapshot) memcpy(d->scratch, src + row, 4 * w);
                 source_row(dst + row, snapshot ? d->scratch : src + row, w, rop);
             }
-            touched(d, (unsigned)bottom * width * 4);
+            touched(d, (unsigned)top * width * 4, (unsigned)bottom * width * 4);
             return OK;
         }
         if (!bitmap(d, q.src, sx, sy, w, h)) return UNSUPPORTED;
@@ -266,7 +280,7 @@ static unsigned blit(ND2 *d)
         }
         }
     }
-    touched(d, (unsigned)bottom * width * 4);
+    touched(d, (unsigned)top * width * 4, (unsigned)bottom * width * 4);
     return OK;
 }
 
@@ -391,7 +405,7 @@ static unsigned text_out(ND2 *d)
                 uint32_t *row = d->pixels + y*w;
                 for (int x = box.left; x < box.right; ++x) row[x] = q.value[3];
             }
-            touched(d, box.bottom * w * 4);
+            touched(d, box.top * w * 4, box.bottom * w * 4);
         }
         for (unsigned j = 0; j < q.glyphs; ++j) {
             const Glyph *g = &glyphs[j];
@@ -407,16 +421,19 @@ static unsigned text_out(ND2 *d)
                     if (bits[bit >> 3] & (128u >> (bit & 7))) row[x] = q.value[2];
                 }
             }
-            touched(d, box.bottom * w * 4);
+            touched(d, box.top * w * 4, box.bottom * w * 4);
         }
     }
     return OK;
 }
 
+#include "nd2_cursor.h"
+
 static unsigned command(ND2 *d, unsigned op)
 {
     if (op == BLIT) return blit(d);
     if (op == GDI) return text_out(d);
+    if (op == POINTER) return pointer_command(d);
     unsigned size;
     switch (op) {
     case TEST: size = 20; break;
@@ -471,7 +488,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case 0x10: return s->active ? 32 : s->depth;
     case 0x14: return s->active ? modes[s->mode].width * 4 : s->stride;
     case 0x28: return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
-                      (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0);
+                      (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0) |
+                      (d->pointer ? HOST_POINTER | HOST_ALPHA : 0);
     case 0x2c: return ND2_BASE;
     case 0x30: return ND2_SIZE;
     case 0x34: return s->address;
@@ -532,7 +550,7 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
     uint32_t off = addr - ND2_BASE;
     if (off <= ND2_SIZE - n) {
         memcpy((uint8_t *)d->pixels + off, &value, n);
-        touched(d, off + n);
+        touched(d, off, off + n);
         return;
     }
     off = addr - ND2_CONTROL;

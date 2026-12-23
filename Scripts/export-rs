@@ -21,7 +21,7 @@ PARTS = {
     "floating": ("afp.c floating.c", "floating", "floating-x86.inc floating-horizontal.inc compare-tcg.S compare-tcg.py tcg.py Work/boot.inc"),
     "host": ("host.c host.h virtual.c vm_priv.h", "host ordering", "host.entitlements host-options.c ordering.S"),
     "isa": ("isa.h decode.c integer.h arith386.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
-    "nd2": ("nd2.c nd2.h", "nd2", ""),
+    "nd2": ("nd2.c nd2.h nd2_cursor.h", "nd2", ""),
     "clip": ("clip.c clip.h", "clip", ""),
     "apic": ("apic.c apic.h model.h mptable.c workers.c workers.h", "apic workers", ""),
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h region.h region_edge.h block.h cache.h chain.h lower.h "

@@ -204,7 +204,7 @@ void np2a_scrn_get(np2a_framebuffer *fb)
 #if defined(NP2A_RS)
 	unsigned width, height;
 	if (nd2_geometry(&rs_nd2, &width, &height)) {
-		fb->pixels = (const void *)rs_nd2.pixels;
+		fb->pixels = (const void *)nd2_scanout(&rs_nd2);
 		fb->width = width;
 		fb->height = height;
 		fb->bytes_per_row = width * 4;

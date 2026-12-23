@@ -132,6 +132,18 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     run("other", board="false")
     run("other", cirrus="true")
     print(f"NPDISP: page tables, MMIO, framebuffer, reset, state round trip, {len(bad)} invalid states, 2 incompatible boards OK")
+    run("save-pointer")
+    data = state.read_bytes()
+    pos = data.index(b"NPDISP2K\0\0")
+    size, = struct.unpack_from("<I", data, pos + 12)
+    if size != 36 + 4099 + 16 + 4 + 4:
+        raise SystemExit("Unexpected pointer trailer in NPDISP state")
+    bad = []
+    for name, offset in (("hotspot", 4), ("width", 8), ("pitch", 12), ("format", 14), ("alpha", 19)):
+        i = pos + 16 + 36 + 4099 + offset
+        invalid("pointer-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+    run("restore-pointer", *bad)
+    print("NPDISP hardware pointer: VRAM, composite, save/load and malformed shapes OK", flush=True)
 
     disk = base / "data.hdi"
     with disk.open("xb") as image:

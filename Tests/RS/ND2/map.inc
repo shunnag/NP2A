@@ -90,6 +90,38 @@ __attribute__((visibility("default"))) int nd2_map_test(void)
     return 1;
 }
 
+// Put a single opaque pixel over the first VRAM word. The pointer
+// command crosses a PTE boundary, and its source disappears immediately.
+__attribute__((visibility("default"))) int nd2_shape_test(int clear)
+{
+    __typeof__(CPU_STATSAVE) saved = CPU_STATSAVE;
+    const uint32_t mask = CPU_ADRSMASK, va = 0x80402000u;
+    uint8_t copy[ND2_PAGE * 4];
+    const unsigned base = 0x60000;
+    memcpy(copy, mem + base, sizeof(copy));
+    memset(mem + base, 0, sizeof(copy));
+    CPU_CR3 = base;
+    CPU_CR4 = CPU_STAT_VM86 = CPU_STAT_CPL = CPU_STAT_USER_MODE = 0;
+    CPU_STAT_PAGING = 1;
+    CPU_ADRSMASK = UINT32_MAX;
+    memp_write32(base + (va >> 22)*4, 0x61003);
+    memp_write32(0x61008, 0x62003);
+    memp_write32(0x6100c, 0x63003);
+    const uint32_t packet[] = {
+        0x10000, clear ? 32 : 48, 0x16, clear ? 4 : 5, 0, 0, 32, 16,
+        0, 0x10001, 0x20000004, 0xffabcdef
+    };
+    memcpy(mem+0x62ff4, packet, sizeof packet);
+    memp_write32(ND2_CONTROL+0x34, va+0xff4);
+    memp_write32(ND2_CONTROL+0x38, 0x16);
+    VERIFY(memp_read32(ND2_CONTROL+0x3c) == 1);
+    VERIFY(memp_read32(ND2_BASE) == 0x12345678);
+    memcpy(mem+base, copy, sizeof copy);
+    CPU_STATSAVE = saved;
+    CPU_ADRSMASK = mask;
+    return 1;
+}
+
 __attribute__((visibility("default"))) int nd2_draw_test(int phase)
 {
     const uint32_t mask = CPU_ADRSMASK;

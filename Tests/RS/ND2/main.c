@@ -10,6 +10,7 @@ extern int rs_wheel_check(void);
 extern int rs_mov_check(void);
 extern int rs_x87_loop_check(void);
 extern int nd2_map_test(void);
+extern int nd2_shape_test(int clear);
 extern int nd2_draw_test(int phase);
 extern int storage_test(int phase);
 extern int joy_status(void);
@@ -166,18 +167,25 @@ int main(int argc, char **argv)
         REQUIRE(nd2_board());
         REQUIRE(nd2_map_test());
         REQUIRE(nd2_draw_test(0));
+        int pointer = strstr(argv[2], "-pointer") != NULL;
+        if (pointer) REQUIRE(nd2_shape_test(0));
         np2a_framebuffer fb;
         REQUIRE(api->get_framebuffer(&fb) == NP2A_OK);
         REQUIRE(fb.width == 1024 && fb.height == 768 && fb.bytes_per_row == 4096);
         REQUIRE(fb.dirty && fb.size_changed);
+        if (pointer) REQUIRE(!memcmp(fb.pixels, "\xef\xcd\xab\x12", 4));
         REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !fb.dirty && !fb.size_changed);
-        if (!strcmp(argv[2], "save")) {
+        if (!strcmp(argv[2], "save") || !strcmp(argv[2], "save-pointer")) {
             REQUIRE(api->state_save(argv[3]) == NP2A_OK);
         } else {
             for (int i = 4; i < argc; ++i) {
                 REQUIRE(api->state_load(argv[i]) == NP2A_ERROR_FAILED);
                 REQUIRE(nd2_draw_test(2));
                 REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !fb.dirty && !fb.size_changed);
+            }
+            if (pointer) {
+                REQUIRE(nd2_shape_test(1));
+                REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !memcmp(fb.pixels, "\x78\x56\x34\x12", 4));
             }
             REQUIRE(nd2_draw_test(1));
             REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width != 1024 && fb.size_changed);
@@ -186,6 +194,7 @@ int main(int argc, char **argv)
             REQUIRE(api->state_load(argv[3]) == NP2A_OK);
             REQUIRE(nd2_draw_test(2));
             REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 1024 && fb.dirty && fb.size_changed);
+            if (pointer) REQUIRE(!memcmp(fb.pixels, "\xef\xcd\xab\x12", 4));
             api->reset();
             REQUIRE(!nd2_board());
         }

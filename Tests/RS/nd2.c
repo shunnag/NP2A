@@ -46,7 +46,7 @@ static void transport(void)
 {
     unsigned w, h;
     assert(get(0) == 0x3244504e && get(4) == 0x10003);
-    assert(get(0x28) == 0x5d && get(0x2c) == ND2_BASE && get(0x30) == 0x4000000);
+    assert(get(0x28) == 0x1105d && get(0x2c) == ND2_BASE && get(0x30) == 0x4000000);
     assert(!nd2_geometry(&device, &w, &h));
     assert(nd2_read(&device, ND2_CONTROL + 1, 4) == 0x03324450);
     assert(nd2_read(&device, ND2_CONTROL + 3, 2) == 0x0332);
@@ -308,7 +308,7 @@ static void text(void)
         store(PACKET+4*off, q[off]);
     }
     device.text = false;
-    assert(get(0x28) == 0x1f && command(0x12) == 3);
+    assert(get(0x28) == 0x1101f && command(0x12) == 3);
     device.text = true;
     for (unsigned i = 0; i < w*25; ++i) assert(pixels[i] == KEEP);
     store(SECOND+8, 257);
@@ -340,6 +340,93 @@ static void text(void)
     puts("Text: 231000 samples, direct and inline glyphs, clip lists, opaque and fallback OK");
 }
 
+static void pointer(void)
+{
+    enum { SET = 1, MOVE = 2, HIDE = 3, CLEAR = 4, ALPHA = 5, W = 640 };
+    const uint32_t bg = 0x50204060;
+    uint32_t q[8] = {0x10000, 52, 0x16, SET, 3, 1, 32, 20};
+    uint16_t shape[6] = {3, 1, 16, 2, 2, 0x101};
+    uint8_t mono[] = {0xc0, 0, 0xff, 0xff, 0x50, 0, 0, 0};
+    memcpy(ram+PACKET, q, sizeof q);
+    memcpy(ram+PACKET+32, shape, 12);
+    memcpy(ram+PACKET+44, mono, 8);
+    for (int i = 0; i < 5; ++i) nd2_write(&device, ND2_BASE+4*i, 4, bg);
+    device.pointer = false;
+    assert(get(0x28) == 0x5f && command(0x16) == 3);
+    device.pointer = true;
+    assert(command(0x16) == 1 && device.shape && nd2_pointer_size(&device.cursor) == 8);
+    const uint32_t *out = nd2_scanout(&device);
+    assert(out && out != pixels && out[0] == bg && out[1] == (bg ^ 0xffffff) &&
+           out[2] == 0x50000000 && out[3] == 0x50ffffff && out[W] == pixels[W]);
+    for (int i = 0; i < 5; ++i) assert(nd2_read(&device, ND2_BASE+4*i, 4) == bg);
+    device.resized = device.dirty = false;
+    assert(nd2_scanout(&device) == out && !device.dirty);
+    q[1] = 32; q[3] = MOVE;
+    memcpy(ram+PACKET, q, sizeof q);
+    assert(command(0x16) == 1 && !device.dirty);
+    nd2_write(&device, ND2_BASE+3, 2, 0x5512);
+    nd2_write(&device, ND2_BASE+4*W*30, 4, 0x102030);
+    assert(nd2_scanout(&device)[1] == (pixels[1] ^ 0xffffff) && out[W*30] == 0x102030);
+    // Clip left and top near the screen origin.
+    q[4] = 1; q[5] = 0;
+    memcpy(ram+PACKET, q, sizeof q);
+    assert(command(0x16) == 1 && !memcmp(nd2_scanout(&device), pixels, W*480*4));
+    q[4] = W-1; q[5] = 479;
+    memcpy(ram+PACKET, q, sizeof q);
+    assert(command(0x16) == 1 && nd2_scanout(&device)[478*W+W-1] == 0xffffff);
+    store(PACKET+12, HIDE);
+    assert(command(0x16) == 1 && !memcmp(nd2_scanout(&device), pixels, W*480*4));
+    // Premultiplied BGRA: transparent, half coverage and opaque.
+    q[1] = 56; q[3] = ALPHA; q[4] = 2; q[5] = 0; q[7] = 24;
+    memcpy(ram+PACKET, q, sizeof q);
+    memcpy(ram+PACKET+32, (uint16_t[]){0,0,3,1,12,0x2000}, 12);
+    memcpy(ram+PACKET+44, (uint32_t[]){0,0x80400802,0xff112233}, 12);
+    assert(command(0x16) == 1);
+    out = nd2_scanout(&device);
+    assert(out[2] == bg && out[3] == 0x50502832 && out[4] == 0x50112233);
+    // Invalid or truncated replacement: leave both old shape and view intact.
+    device.dirty = false;
+    store(PACKET+36, 3 + (2u << 16));
+    assert(command(0x16) != 1 && !device.dirty && nd2_scanout(&device)[4] == 0x50112233);
+    q[1] = 44 + 64*64*4; q[7] = q[1]-32;
+    memcpy(ram+PACKET, q, sizeof q);
+    memcpy(ram+PACKET+32, (uint16_t[]){0,0,64,64,256,0x2000}, 12);
+    blocked = 20480;
+    assert(command(0x16) == 2 && !device.dirty && nd2_scanout(&device)[4] == 0x50112233);
+    blocked = UINT32_MAX;
+    for (unsigned bits = 24; bits <= 32; bits += 8) {
+        q[1] = 44+2+2*bits; q[3] = SET; q[7] = q[1]-32;
+        memcpy(ram+PACKET, q, sizeof q);
+        memcpy(ram+PACKET+32, (uint16_t[]){0,0,16,1,2,(uint16_t)((bits<<8)|1)}, 12);
+        memset(ram+PACKET+44, 0, 2+2*bits);
+        ram[PACKET+44] = 0x80;
+        store(PACKET+46, 0x10203);
+        store(PACKET+46+bits/8, 0x123456);
+        assert(command(0x16) == 1);
+        out = nd2_scanout(&device);
+        assert(out[2] == (bg ^ 0x10203) && out[3] == 0x50123456);
+    }
+    // A 17-pixel row consumes 4 mask bytes and 52 BGR bytes. Fill
+    // the padding too, so a tightly packed row would give a wrong colour.
+    q[1] = 44 + 2 * (4 + 52); q[7] = q[1] - 32;
+    memcpy(ram+PACKET, q, sizeof q);
+    memcpy(ram+PACKET+32, (uint16_t[]){0,0,17,2,4,0x1801}, 12);
+    memset(ram+PACKET+44, 0, q[1] - 44);
+    ram[PACKET+52+51] = 0x9a;
+    store(PACKET+52+52, 0x781234);
+    store(PACKET+52+52+48, 0xabcd42);
+    assert(command(0x16) == 1);
+    out = nd2_scanout(&device);
+    assert((out[W+2] & 0xffffff) == 0x781234 && (out[W+18] & 0xffffff) == 0xabcd42);
+    assert(out[W+19] == pixels[W+19]);
+    store(PACKET+4, q[1] - 1);
+    assert(command(0x16) == 2 && (nd2_scanout(&device)[W+18] & 0xffffff) == 0xabcd42);
+    q[1] = 32; q[3] = CLEAR;
+    memcpy(ram+PACKET, q, sizeof q);
+    assert(command(0x16) == 1 && !device.shape && nd2_scanout(&device) == pixels);
+    puts("NPDISP pointer: masks, colour, alpha, clipping, unaligned updates and clean VRAM OK");
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -347,6 +434,7 @@ int main(void)
     transport();
     rendering();
     text();
+    pointer();
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");
