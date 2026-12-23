@@ -28,6 +28,10 @@ static int same(const char *id, const char *prefix)
 
 static DWORD addresses[2], statuses[2];
 
+#ifdef V2_MATCH
+#include "match.h"
+#endif
+
 static unsigned enumerate(unsigned stage)
 {
     HDEVINFO set;
@@ -73,6 +77,9 @@ static unsigned enumerate(unsigned stage)
             report(6, problem);
             if (!problem && boards < 2) statuses[boards] = status;
         }
+#ifdef V2_MATCH
+        match_drivers(id, address);
+#endif
         ++boards;
     }
     if (GetLastError() != ERROR_NO_MORE_ITEMS) report(1, GetLastError());

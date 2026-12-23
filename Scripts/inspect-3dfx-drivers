@@ -47,7 +47,8 @@ def inspect(path):
     if device == "0002":
         from io import BytesIO
         with zipfile.ZipFile(BytesIO(data)) as source:
-            inf = source.read(member).decode("ascii")
+            raw = source.read(member)
+            inf = raw.decode("ascii")
             notes = source.read("readme.txt").decode("cp1252")
             apis = re.findall(r"^(?:Glide3?|OpenGL\(r\)) Driver Version:\s+(\S+)", notes, re.M)
             version = re.search(r"Driver kit Version:\s+(\S+)", notes)[1]
@@ -60,7 +61,8 @@ def inspect(path):
             inner = Path(folder) / "disk.lzh"
             outer.write_bytes(data)
             inner.write_bytes(lha(outer, "DISK.EXE"))
-            inf = lha(inner, member).decode("cp932")
+            raw = lha(inner, member)
+            inf = raw.decode("cp932")
             notes = unicodedata.normalize("NFKC", lha(inner, "README.TXT").decode("cp932"))
             if "PC-9821" not in notes or not re.search(r"Windows\s*2000", notes, re.I):
                 raise SystemExit("Review the Windows 2000 installation instructions")
@@ -73,6 +75,8 @@ def inspect(path):
         raise SystemExit("Unexpected Windows device match")
     print(f"  {member}: 121A:{device}, {category}, DriverVer={field(active, 'DriverVer')}")
     print("  SHA-256", digest)
+    # Preserve the original encoding and CRLFs for the read-only guest test.
+    return member.upper(), raw
 
 
 if __name__ == "__main__":

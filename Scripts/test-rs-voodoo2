@@ -110,6 +110,8 @@ def main():
     p.add_argument("--cards", type=int, choices=(0, 1, 2), default=2, help="Windows test only")
     p.add_argument("--prepare-pci", action="store_true", help="stage NEC98 SP4 PCI service on the copy first")
     p.add_argument("--draw", action="store_true", help="run RSV2.SYS on the disposable Windows copy")
+    p.add_argument("--match-drivers", type=Path, nargs=2, metavar=("V2_EXE", "VDB_EXE"),
+                   help="ask Windows SetupAPI about the two known local INFs without installing drivers")
     p.add_argument("--wdm-png", type=Path, help="save the verified guest test image to a new file")
     p.add_argument("--wdm-depth-png", type=Path, help="save the verified second guest screen with Z testing")
     p.add_argument("--monitor-png", type=Path, help="save the direct 1024x768 output selected by the WDM driver")
@@ -122,6 +124,18 @@ def main():
         p.error("--benchmark requires --software-only without --asan")
     if args.prepare_pci and not args.hdi:
         p.error("--prepare-pci requires --hdi")
+    query = None
+    if args.match_drivers:
+        if not args.hdi or not args.cards or args.draw:
+            p.error("--match-drivers needs --hdi and at least one board, without --draw")
+        inspect = runpy.run_path(str(ROOT / "Scripts/inspect-3dfx-drivers"))["inspect"]
+        files = dict(inspect(path) for path in args.match_drivers)
+        if set(files) != {"VOODOO2.INF", "GAVDBW2K.INF"}:
+            p.error("provide one original kit of each type")
+
+        def query(tmp, llvm, flags):
+            flags += ["-DV2_MATCH", "-I", LAB]
+            return files
     if args.draw and (not args.hdi or args.cards != 2):
         p.error("--draw requires --hdi and --cards 2")
     screenshots = (("wdm.png", args.wdm_png), ("wdm-depth.png", args.wdm_depth_png),
@@ -150,7 +164,8 @@ def main():
         subprocess.run([binary, machine(tmp / "test"), "2", *output], cwd=tmp, check=True)
         if args.hdi:
             PCI["windows"](binary, tmp, args.llvm_mingw.resolve(), args.hdi.resolve(),
-                           count=args.cards, prepare=args.prepare_pci, extra=build_driver if args.draw else None)
+                           count=args.cards, prepare=args.prepare_pci, extra=build_driver if args.draw else None,
+                           query=query)
             if args.draw:
                 verify = runpy.run_path(str(LAB / "verify.py"))["verify"]
                 verify(tmp / "motion.png", int((tmp / "motion.crc").read_text(), 16))

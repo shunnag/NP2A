@@ -26,6 +26,16 @@ static uint16_t scan[800*600], display[800*600];
 static void board_report(unsigned key, unsigned value)
 {
     switch (key) {
+    case 30: {
+        unsigned slot = value >> 16, voodoo = (value >> 8) & 255, banshee = value & 255;
+        printf("PCI 00:%02x.0 SetupAPI compatible: Voodoo2.inf=%u, GAVDBW2K.INF=%u\n", slot, voodoo, banshee);
+        CHECK(matching && slot >= 12 && slot <= 13 && voodoo == 1 && !banshee);
+        unsigned bit = 1u << (slot - 12);
+        CHECK(!(matched & bit));
+        matched |= bit;
+        break;
+    }
+    case 31: printf("RSPCI failed at match.h:%u\n", value); break;
     case 16:
         CHECK(drawing && !installing && !errors && ids == 2 && slots == 3);
         installing = 1;

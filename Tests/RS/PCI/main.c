@@ -10,7 +10,7 @@ static unsigned frames, errors, total, boards, ids, slots, done, bridge, cpus;
 static int preparing;
 static unsigned stage;
 #ifdef RS_V2_LAB
-static unsigned drawing;
+static unsigned drawing, matching, matched;
 #endif
 #define CHECK(x) do { if (!(x)) { \
     fprintf(stderr, "frame %u, line %d: %s\n", frames, __LINE__, #x); exit(1); \
@@ -118,7 +118,7 @@ static void probe_windows(const char *fd, unsigned count)
     unsigned timeout = 4000;
 #ifdef RS_V2_LAB
     unsigned prompts = 0;
-    if (drawing) timeout = 16000;
+    if (drawing || matching) timeout = 16000;
 #endif
     for (unsigned i = 0; i < timeout && !done; ++i) {
         run(1);
@@ -173,6 +173,7 @@ static void probe_windows(const char *fd, unsigned count)
     CHECK(cpus == 2 && bridge == 3 && total >= count + 3);
     CHECK(boards == count && ids == count && slots == (1u << count) - 1);
 #ifdef RS_V2_LAB
+    if (matching) CHECK(matched == slots && count);
     if (drawing) {
         CHECK(captured == 5 && synced == 4 + ORBIT_FRAMES && restored && stage == 1);
         v2_disarm();
@@ -187,7 +188,8 @@ int main(int argc, char **argv)
     preparing = argc == 5 && !strcmp(argv[2], "prepare");
 #ifdef RS_V2_LAB
     drawing = argc == 5 && !strcmp(argv[2], "draw");
-    const unsigned count = preparing ? 0 : drawing ? 2 : (unsigned)atoi(argv[2]);
+    matching = argc == 5 && (!strcmp(argv[2], "match1") || !strcmp(argv[2], "match2"));
+    const unsigned count = preparing ? 0 : drawing ? 2 : (unsigned)atoi(argv[2] + (matching ? 5 : 0));
     v2_select(count);
 #else
     if (argc != 5 || (!preparing && strcmp(argv[2], "0"))) return 2;

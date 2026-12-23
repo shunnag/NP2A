@@ -89,7 +89,7 @@ class Copies(unittest.TestCase):
         self.assertEqual(self.original.read_bytes(), b"original")
 
     def test_no_export_for_lab(self):
-        for params in [dict(count=1), dict(prepare=False), dict(extra=lambda: None)]:
+        for params in [dict(count=1), dict(prepare=False), dict(extra=lambda: None), dict(query=lambda: None)]:
             with self.assertRaises(ValueError):
                 self.run_trial(self.boot, **params)
         self.assertFalse(os.path.lexists(self.path))

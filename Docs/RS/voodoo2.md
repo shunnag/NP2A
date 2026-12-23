@@ -27,6 +27,25 @@ Voodoo2用は `fxgpio.sys`、`fxptl.sys`、`ntremap.sys` を列挙します。�
 Scripts/inspect-3dfx-drivers /path/to/v2-w2k-1-02-00-beta.exe /path/to/vdb1403.exe
 ```
 
+### Windows自身が選ぶ候補
+
+両キットのINFだけを読み取り専用の検査用FDに載せ、Windows 2000 Professional SP4の複製から[SetupDiBuildDriverInfoList](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdibuilddriverinfolist)を使いました。[ゲスト側](../../Tests/RS/Voodoo2/match.h)はまず各INFを開いてクラスを確認します。次に1つのINFと1つの実在するデバイスインスタンスに検索を限定し、`SPDIT_COMPATDRIVER` で候補を列挙します。返されたファイル名とハードウェアIDも確認します。
+
+| Windowsに列挙されたPCI機器 | Voodoo2.inf | GAVDBW2K.INF |
+|---|---:|---:|
+| `00:0c.0` 121A:0002 | 1件 | 0件 |
+| `00:0d.0` 121A:0002 | 1件 | 0件 |
+
+カード1枚でも同じ結果でした。`00:0c.0` だけが列挙され、Voodoo2用が1件、Banshee用が0件です。この試験では候補の選択やインストールは行いません。両カードとも未構成のままです。INFの一致で確認できるのはWindowsが候補として認識するところまでです。純正ドライバの初期化、SLI機能、PC-98やマルチプロセッサでの動作は別途検証が必要です。
+
+```sh
+# PCIで起動できるHDIを指定。PCIなしで導入した場合は --prepare-pci を追加する
+Scripts/test-rs-voodoo2 --hdi "$pci_disk" --llvm-mingw "$llvm" \
+  --match-drivers /path/to/v2-w2k-1-02-00-beta.exe /path/to/vdb1403.exe
+```
+
+`--match-drivers` は `--draw` と同時に使えません。元のEXEとドライバ本体はWindowsへ渡しません。Bansheeの実装は含まれていません。
+
 ## 何を実際に通したか
 
 1. [PCIとメモリの接続](../../Tests/RS/Voodoo2/bus.inc)を一時ビルドにだけ追加。PCI BIOSの `B102h`、RSの保護モードのIN・OUTとMOVを通し、同じIDの0番・1番を検索、2番で終了します。PCI構成空間のベンダとデバイスIDは読み取り専用です。BAR0のサイズ検出は2枚とも16 MiBです。`00:0C.0` と `00:0D.0` に `D0000000h`、`D1000000h` を割り当て、IRQピンは使いません。BAR0の下位ビットは8です。
