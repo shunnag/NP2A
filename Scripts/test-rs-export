@@ -237,6 +237,8 @@ def main():
                             for p in paths), "PCI fixes must not require RS")
             if label in ("core", "settings"):
                 require({"Patches/NP2kai/0122-rs-seamless-wheel.patch", "Guest/Windows2000/Mouse/packet.h",
+                         "Patches/NP2kai/0124-rs-wheel-latency.patch", "Sources/NP2Core/patched/io/mouseif.c",
+                         "Tests/RS/Mouse/scroll.h", "Tests/RS/ND2/wheel.inc",
                          "Scripts/build-rs-mouse", "Scripts/test-rs-mouse", "Tests/RS/Mouse/packet.c"} <= paths,
                         label + " lost the guest filter or mouse tests")
                 require({"Scripts/prepare-rs-win2000-display", "Tests/RS/ND2/setup.c",

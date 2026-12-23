@@ -52,6 +52,7 @@ void mousemng_onmove(int dx, int dy);
 void mousemng_setabspos(BOOL available, UINT16 x, UINT16 y);
 #if defined(NP2A_RS)
 void mousemng_scroll(int steps);
+BOOL mousemng_wheel_pending(void);
 void mousemng_wheel_reply(char *reply);
 void mousemng_wheel_reset(void);
 #endif

@@ -90,4 +90,26 @@ static void check_scroll(void)
     distribution("WM_MOUSEWHEEL", message);
     distribution("GdiFlush", paint);
     distribution("Final pixels", ready);
+
+    /* Trackpad-style bursts. A delayed consumer may receive several
+       detents in one packet. Compare the sum AND the visible endpoints
+       before reversing, so opposite losses cannot cancel each other. */
+    CHECK(!total_detents);
+    unsigned before = seen[4];
+    for (unsigned leg = 0; leg < 2 * SCROLL_TRIPS; ++leg) {
+        int down = !(leg & 1);
+        int expected = down ? SCROLL_STEPS : 0;
+        for (unsigned n = 0; n < SCROLL_STEPS; ++n) {
+            api->mouse_wheel(down ? -1 : 1);
+            run(1);
+        }
+        run(SCROLL_STEPS * SCROLL_FRAMES);
+        if (total_detents != -expected || status[5] != (unsigned)expected*3)
+            fprintf(stderr, "burst %u: cumulative %d detents, %u messages, first line %u\n",
+                    leg + 1, total_detents, seen[4]-before, status[5]);
+        CHECK(total_detents == -expected && seen[5] == seen[4]+1 && seen[6] == seen[5]);
+        CHECK(status[5] == (unsigned)expected*3 && !status[6] && !seen[8]);
+        CHECK(sample_scroll(samples[0], true) && !memcmp(samples[0], views[expected], sizeof(ScrollView)));
+    }
+    printf("Burst: %u detents in %u messages, all six endpoints match\n", SCROLL_EVENTS, seen[4]-before);
 }

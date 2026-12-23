@@ -8,6 +8,7 @@
 static const np2a_core_api *api;
 static unsigned frames, status[17], seen[17];
 static int npdisp, pointer, scrolling;
+static int total_detents;
 static void require(int ok, const char *what, int line)
 {
     if (!ok) {
@@ -26,6 +27,11 @@ void wheel_trial_report(unsigned id, unsigned value)
         "display step", "display error line", "display error code", "display success", "edit origin"
     };
     CHECK(id < sizeof(names) / sizeof(*names));
+    if (scrolling && id == 4) {
+        CHECK((int)value != 0 && (int)value >= -31*120 && (int)value <= 31*120);
+        CHECK((int)value % 120 == 0);
+        total_detents += (int)value / 120;
+    }
     if (!scrolling && id && (id != 7 || !seen[id] || value != status[id]))
         printf("%6u %-22s %d\n", frames, names[id], (int)value);
     status[id] = value;

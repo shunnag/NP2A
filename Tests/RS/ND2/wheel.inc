@@ -40,6 +40,36 @@ __attribute__((visibility("default"))) int rs_wheel_check(void)
     mousemng_getstat(&dx, &dy, 1);
     WHEEL_OK(dx == 1 && !dy && wheel_query(0, 65535, -3));
     WHEEL_OK(wheel_query(0, 65535, 0));
+    /* The synthetic step should be ready for the first normal 8255
+       sample, with no residue for the following frame. Never advance
+       regular motion or overwrite movement not yet latched. */
+    _MOUSEIF saved = mouseif;
+    mouseif.x = mouseif.y = mouseif.rx = mouseif.ry = 0;
+    mouseif.upd8255.portc |= 0x10;
+    np2a_mouse_wheel(1);
+    np2a_input_apply();
+    WHEEL_OK(mousemng_wheel_pending());
+    mouseif_sync();
+    WHEEL_OK(mouseif.x == 1 && !mouseif.y && !mouseif.rx && !mouseif.sx);
+    WHEEL_OK(mouseif.intrclock == saved.intrclock && mouseif.timing == saved.timing);
+    WHEEL_OK(mouseif.latch_x == saved.latch_x && mouseif.latch_y == saved.latch_y);
+    WHEEL_OK(wheel_query(0, 65535, 1) && !mousemng_wheel_pending());
+    mouseif.x = 0;
+    mouseif_sync();
+    WHEEL_OK(!mouseif.x && !mouseif.y);
+    np2a_mouse_position(true, 1, 65534);
+    np2a_input_apply();
+    mouseif_sync();
+    WHEEL_OK(!mouseif.x && !mouseif.y && mouseif.rx == 1 && mouseif.ry == -1);
+    np2a_mouse_wheel(2);
+    np2a_input_apply();
+    mouseif_sync();
+    WHEEL_OK(mouseif.x == 1 && mouseif.y == -1 && mouseif.rx == 1 && !mouseif.ry);
+    WHEEL_OK(wheel_query(1, 65534, 2));
+    mouseif = saved;
+    np2a_mouse_position(true, 0, 65535);
+    np2a_input_apply();
+    mousemng_getstat(&dx, &dy, 1);
     np2a_mouse_buttons(true, false);
     np2a_mouse_position(true, 4321, 56789);
     np2a_mouse_buttons(false, false);

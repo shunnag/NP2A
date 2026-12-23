@@ -173,6 +173,11 @@ void mousemng_scroll(int steps)
 	if (!mousemng.x && !mousemng.y && s_pending_wheel) mousemng.x = 1;
 }
 
+BOOL mousemng_wheel_pending(void)
+{
+	return s_pending_wheel && s_wheel_driver && mousemng.absolute;
+}
+
 /* mw1: W, two 6+6+4 bit coordinates (low group first), detents + 32,
    check group and NUL. Printable groups keep the system port's string
    framing and leave its parameter register and every guest register alone. */
