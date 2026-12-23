@@ -66,7 +66,7 @@ static void direct_test(void)
             REQUIRE(v2_put(c, V2_TEX_MODE, V2_4444 | V2_REPLACE | V2_LINEAR));
             REQUIRE(v2_put(c, V2_TEX, 0xffff0000));
             REQUIRE(v2_put(c, V2_S, 1 << 18) && v2_put(c, V2_T, 1 << 17));
-            REQUIRE(v2_sample(c, 0, 0, 0) == 0x7f7f7f7f);
+            REQUIRE(v2_sample(c, 0, 0, 0, NULL) == 0x7f7f7f7f);
             REQUIRE(v2_put(c, V2_SWAP, 1));
             REQUIRE(v2_put(c, V2_COLOR1, 0xff0000) && v2_put(c, V2_FILL, 0));
             REQUIRE(c->frame[back] == 0x07e0 && c->frame[v2_index(&s, 0, 0, i)] == 0xf800);

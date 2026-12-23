@@ -66,6 +66,7 @@ typedef struct {
     unsigned front, pending;
     uint32_t reg[256], mode[2], texbase[2], trex[2][2];
     int32_t fbi_w[3]; /* 2.30 W start, dW/dX and dW/dY */
+    uint32_t lod[2], ncc[2][2][12];
     V2Dac dac;
     uint64_t stores, triangles, fragments, downloads, rejected;
     uint64_t generation[2]; /* colour writes per physical buffer */
@@ -200,9 +201,10 @@ static inline uint32_t v2_modulate(uint32_t color, uint32_t factor)
     return rgb;
 }
 
-static inline uint32_t v2_texel(const V2Card *c, unsigned unit, int dx, int dy, unsigned combine)
+static inline uint32_t v2_texel(const V2Card *c, unsigned unit, int dx, int dy, unsigned combine,
+                                const V2ByteLevel *map)
 {
-    uint32_t image = v2_sample(c, unit, dx, dy);
+    uint32_t image = v2_sample(c, unit, dx, dy, map);
     if (!combine) return image;
     uint32_t shade = v2_shade(c, dx, dy);
     return combine == 1 ? v2_modulate(image, shade) : v2_modulate(shade, image);
@@ -326,6 +328,8 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     uint16_t solid = v2_rgb(flat);
     V2Point v[3];
     unsigned unit = 0;
+    V2ByteLevel level;
+    const V2ByteLevel *map = NULL;
     if (triangle) {
         int xmin = 32767, xmax = -32768, ymin = 32767, ymax = -32768;
         for (int i = 0; i < 3; ++i) {
@@ -340,6 +344,12 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         if (path == V2_TEX_COLOR) {
             unit = (c->mode[0] & 0x001ff000) == 0;
             if (!v2_tex_setup(c, unit, v)) return false;
+            if (v2_byte_format(c->mode[unit])) {
+                unsigned lod = c->lod[unit], low = lod & 63, high = (lod >> 6) & 63;
+                if ((low & 3) || low > high || high > 32 || !v2_byte_level(c, unit, low >> 2, &level))
+                    return false;
+                map = &level;
+            }
         } else if (path != 0 && path != 2) return false;
         int64_t area = v2_side(v[0], v[1], v[2]);
         if (!area || xmax <= 0 || ymax <= 0) return true;
@@ -382,7 +392,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                         continue;
                     }
                 }
-                uint32_t texel = path == V2_TEX_COLOR ? v2_sample(c, unit, dx, dy) : 0;
+                uint32_t texel = path == V2_TEX_COLOR ? v2_sample(c, unit, dx, dy, map) : 0;
                 unsigned a = v2_alpha_source(c, texel >> 24, dx, dy);
                 if (!v2_alpha_pass(alpha, a)) {
                     ++alpha_fail;
@@ -425,7 +435,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                     if (fbz & V2_WRITE_Z) z[x] = src;
                     if (fbz & V2_RGB) {
                         uint32_t rgb = path == 2 ? flat : path == V2_TEX_COLOR ?
-                                       v2_texel(c, unit, dx, dy, combine) : v2_shade(c, dx, dy);
+                                       v2_texel(c, unit, dx, dy, combine, map) : v2_shade(c, dx, dy);
                         row[x] = v2_output565(fbz, x, y, rgb);
                         c->fragments++;
                     }
@@ -445,7 +455,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         if (path == V2_TEX_COLOR) {
             for (unsigned x = first; x < end; ++x) {
                 int dx = (int)x * 16 + 8 - v[0].x;
-                row[x] = v2_output565(fbz, x, y, v2_texel(c, unit, dx, dy, combine));
+                row[x] = v2_output565(fbz, x, y, v2_texel(c, unit, dx, dy, combine, map));
             }
         } else {
             for (unsigned x = first; x < end; ++x) {
@@ -544,7 +554,7 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
     if (off & 3 || off >= 0x1000000) return false;
     if (off >= V2_TEX) {
         uint16_t *p = v2_tex_target(c, off);
-        if (!p) return false;
+        if (!p) return v2_store_bytes(c, off, val);
         p[0] = (uint16_t)val;
         p[1] = (uint16_t)(val >> 16);
         c->downloads += 2;
@@ -569,9 +579,20 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
         if (!chip || (chip & 6)) c->reg[reg / 4] = val;
         return true;
     }
-    // LOD/detail and the remaining multibase addresses do not affect the
-    // single-level texture path. Glide initialises these as a single group.
-    if (reg == 0x304 || reg == 0x308 || (reg >= 0x310 && reg <= 0x318))
+    if (reg == V2_TLOD || (reg >= V2_NCC0 && reg < V2_NCC1 + 48)) {
+        if (chip && !(chip & 6)) return false;
+        unsigned index = reg == V2_TLOD ? 0 : (reg - V2_NCC0) / 4;
+        // Top-bit writes to I/Q may target the palette port.
+        if (reg != V2_TLOD && index % 12 >= 4 && (val & 0xf8000000)) return false;
+        for (unsigned i = 0; i < 2; ++i) {
+            if (chip && !(chip & (2u << i))) continue;
+            if (reg == V2_TLOD) c->lod[i] = val;
+            else c->ncc[i][index/12][index%12] = val;
+        }
+        return true;
+    }
+    // Glide initialises detail and the unused multibase addresses as a group.
+    if (reg == 0x308 || (reg >= 0x310 && reg <= 0x318))
         return !chip || (chip & 6);
     if (chip && !(chip & 1))
         return (chip & 6) && (reg == 0x134 || reg == 0x138); // per-TMU chroma key/range (disabled)

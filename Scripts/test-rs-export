@@ -237,6 +237,7 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d7/setup.c", "Guest/Windows2000/Voodoo2/d3d7/setup-ja.txt",
                          "Scripts/test-rs-2d", "Tests/RS/RS2D/display.c", "Tests/RS/RS2D/video.c",
                          "Scripts/test-rs-voodoo2", "Sources/NP2Core/rs/voodoo2/texture.h",
+                         "Sources/NP2Core/rs/voodoo2/texmap.h",
                          "Tests/RS/Voodoo2/upload-test.inc", "Tests/RS/Voodoo2/upload-live.inc",
                          "Tests/RS/Voodoo2/directx.h", "Guest/Windows2000/Voodoo2/rs3d.c",
                          "Guest/Windows2000/Voodoo2/dxdemo.c", "Scripts/build-rs-voodoo2"} <= paths,

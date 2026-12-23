@@ -16,7 +16,7 @@ static uint32_t v2_command(const V2Card *c, unsigned offset)
 #include "setup.h"
 
 /* §11.3.8. CVG producers store the low 25 bits of the mapped address.
-   Space selects the port. Only full RGB565 pairs are supported here.
+   Space selects the port. Each transfer writes a dword with format-specific masks.
    Preflight the whole span before touching a target. A failed download
    must not leave half a texture in the next triangle's source. */
 static bool v2_download(V2Card *c, unsigned space, unsigned count)
@@ -30,7 +30,8 @@ static bool v2_download(V2Card *c, unsigned space, unsigned count)
     for (unsigned i = 0; i < count; ++i) {
         uint16_t *target;
         if (space == 3) {
-            if (!v2_tex_target(c, base + i*4)) return false;
+            unsigned pos;
+            if (!v2_tex_target(c, base + i*4) && !v2_byte_destination(c, base + i*4, &pos)) return false;
         } else if (!v2_lfb_target(c, base + i*4, true, &target)) return false;
     }
     for (unsigned i = 0; i < count; ++i)

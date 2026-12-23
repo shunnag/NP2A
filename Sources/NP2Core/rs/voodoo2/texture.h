@@ -1,4 +1,4 @@
-/* Level zero, 256 x 256 RGB565, ARGB1555 and ARGB4444. See Voodoo2 §§5.6–7 and textureMode.
+/* RGB565, ARGB1555 and ARGB4444 plus selected byte formats. See Voodoo2 §§5.6–7 and textureMode.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #ifndef RS_V2_TEXTURE_H
 #define RS_V2_TEXTURE_H
@@ -9,6 +9,8 @@ enum {
     V2_LINEAR = V2_MIN_FILTER | V2_MAG_FILTER,
     V2_CLAMP_S = 1 << 6, V2_CLAMP_T = 1 << 7
 };
+
+#include "texmap.h"
 
 static inline bool v2_texture16(unsigned mode)
 {
@@ -21,10 +23,11 @@ static bool v2_tex_setup(const V2Card *c, unsigned unit, const V2Point *v)
     unsigned mode = c->mode[unit];
     // ZERO_OTHER + ADD_LOCAL is independent of the multiplier polarity.
     // The positive W check below makes CLAMP_W a no-op in this subset.
-    if (!v2_texture16(mode) ||
+    unsigned ncc = v2_byte_format(mode) ? V2_NCC_SELECT : 0;
+    if ((!v2_texture16(mode) && !v2_byte_format(mode)) ||
         (mode & ~(V2_PERSPECTIVE | V2_CLAMP_W | V2_REVERSE | V2_LINEAR |
-                  V2_CLAMP_S | V2_CLAMP_T | 0xffe00f00u)) != V2_REPLACE) return false;
-    /* No mip level selection in this model. Require both filters to agree. */
+                  V2_CLAMP_S | V2_CLAMP_T | ncc | 0xffe00f00u)) != V2_REPLACE) return false;
+    /* Use the most detailed resident level and require both filters to agree. */
     if ((mode & V2_LINEAR) && (mode & V2_LINEAR) != V2_LINEAR) return false;
     if (!(mode & V2_PERSPECTIVE)) return true;
     /* Restrict the entire triangle before the first store. The extrema of
@@ -98,7 +101,8 @@ static inline uint32_t v2_filter(const uint16_t p[4], unsigned x, unsigned y)
     return ((r >> 16) << 16) | ((g >> 16) << 8) | (b >> 16);
 }
 
-static inline uint32_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy)
+static inline uint32_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy,
+                                 const V2ByteLevel *map)
 {
     unsigned mode = c->mode[unit];
     int64_t s = v2_raw_plane(c, V2_S, dx, dy), t = v2_raw_plane(c, V2_T, dx, dy);
@@ -110,6 +114,7 @@ static inline uint32_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy)
         s >>= 14; /* S/T have 18 fractional bits plus the four subpixel bits. */
         t >>= 14;
     }
+    if (map) return v2_byte_sample(c, unit, map, s, t);
     unsigned cx = mode & V2_CLAMP_S, cy = mode & V2_CLAMP_T;
     if (!(mode & V2_LINEAR))
         return v2_argb(mode, v2_fetch565(c, unit, v2_tex_axis(s >> 8, cx), v2_tex_axis(t >> 8, cy)));
