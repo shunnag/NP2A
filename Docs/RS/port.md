@@ -39,6 +39,10 @@ Scripts/test-rs-export --build settings
 
 ## まず小さな変更を試す
 
+Windows 2000を使わずに本流で評価しやすいのは、同型カードを区別する [PCI BIOSと構成ヘッダー](windows2000-pci.md)、早送り終了時の最終画面、[Cirrusのカーソル再描画](windows2000-performance.md)です。`pci`、`frames`、`cirrus` は単独で試せます。NP21/W向けには[同じPCI問題とNTマウス、専用ディスプレイの個別パッチ](../../Patches/NP21W/README.md)があります。
+
+専用ディスプレイは `nd2` の単体試験から始め、[Windowsの画素との比較](windows2000-nd2.md)を行います。ホイールは [0122](../../Patches/NP2kai/0122-rs-seamless-wheel.patch) と [0124](../../Patches/NP2kai/0124-rs-wheel-latency.patch) に加え、Macの入力処理と[ゲストのフィルタ](windows2000-wheel.md)が必要です。PC-9801や従来のシームレスマウスの操作を変えずに一組ずつ評価できます。[Voodoo2の実験](voodoo2.md)は `pci` に含まれません。
+
 PCIだけを移す場合は次の2つをRSのクローンで実行します。[0121](../../Patches/NP2kai/0121-pci-find.patch) は同じIDの2台目を区別し、[0123](../../Patches/NP2kai/0123-pci-header.patch) は割り込み設定の位置を直します。後者には両コアのヘッダー検索順と検査スクリプトも必要です。ゲストに見えるPCI設定が変わるため、PCI機器を使う環境ではコールドブートで試してください。
 
 ```sh

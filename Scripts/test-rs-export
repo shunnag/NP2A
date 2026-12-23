@@ -258,7 +258,7 @@ def main():
                         label + " lost the measurement or licence checks")
                 require("Sources/NP2Core/rs/isolation.S" in paths,
                         label + " lost the native input for the RS relocatable link")
-                require(not ({"Scripts/check-rs-win2000-samples", "Scripts/report-rs-fpu",
+                require(not ({"Scripts/check-rs-win2000-samples", "Scripts/report-rs-fpu", "Tests/RS/ND2/test-samples.py",
                               "Scripts/lib/rs-fpu-report.html", "Scripts/lib/rs-win2000-report.html"} & paths),
                         label + " includes report tools without their research data")
                 require({"Patches/NP2kai/0112-rs-npdisp2k.patch", "Patches/NP2kai/0113-rs-storage.patch",

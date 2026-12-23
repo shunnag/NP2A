@@ -156,7 +156,7 @@ def export(parts, work):
                       "Scripts/report-rs", "Scripts/lib/rs-report.html",
                       "Scripts/check-licenses", "Scripts/check-settings-map", "Docs/settings-map.tsv"))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app",
-                                 "Scripts/test-rs-voodoo2",
+                                 "Scripts/test-rs-voodoo2", "Tests/RS/ND2/test-samples.py",
                                  "Scripts/test-rs-app-display", "Scripts/test-rs-app-win2000", "Scripts/test-rs-app-cli",
                                  "Sources/NP2Kit/Library/RSWindows2000Launch.swift",
                                  "Tests/NP2KitTests/RSWindows2000LaunchTests.swift",

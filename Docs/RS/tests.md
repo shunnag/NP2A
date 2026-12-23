@@ -29,6 +29,29 @@ Scripts/test-rs-suite
 
 Xe10の検査では実コア上でページテーブルを構成し、RAMからVRAMへの転送を512通りの条件で1命令ずつの実行と比較します。途中でCPUの持ち時間が切れる場合、ページの末尾で加算が桁あふれする場合、減算でオーバーフローする場合も含みます。CPUの保存領域とVRAMの1ページ全体が一致すること、画面モード・変換・権限が変わると書き込む前に通常処理へ戻ることを確認します。実際のWindows用には[画面の画素を照合する試験](windows2000-performance.md#画素の照合)もあります。
 
+### Windows 2000のドライバと入力
+
+Windowsを用意せずに、仮想HDDを複製する処理や失敗時の保護、描画結果、ホイールの受け渡しを調べられます。リポジトリのルートから実行します。
+
+```sh
+python3 Tests/RS/PCI/test-copy.py
+python3 Tests/RS/ND2/test-setup.py
+python3 Tests/RS/ND2/test-samples.py
+Scripts/check-rs-win2000-samples
+python3 Tests/RS/Mouse/test-copy.py
+Scripts/test-rs-nd2 --sanitize
+Scripts/test-rs-nd2-core --asan
+Scripts/test-rs-voodoo2 --software-only --asan
+```
+
+| 実際のWindowsで確認する内容 | 手順と条件 |
+|---|---|
+| 2 CPU、Xe10から専用ディスプレイへの切り替え | [NPDISPの準備](windows2000-nd2.md#xe10の環境から設定済みの複製を作る)で `--output` を省略すると複製を残しません。 |
+| 文字・線・半透明・画像の拡大縮小 | [GDIの比較](windows2000-nd2.md#比較する)でWindowsのメモリ上の画像と画面を照合します。 |
+| 左右のボタン、ホイール、キャプチャ、復元 | [RSMOUSEの試験](windows2000-wheel.md#作り方と試験)にはNPMOUSE 1.1のW2K版を入れた複製を使います。 |
+| 日本語のスクロール | [入力到着、描画の完了、画素の一致](windows2000-wheel.md#日本語のスクロールを測る)にはRSMOUSEを導入済みの複製を使います。 |
+| PCIバスと増設カード | [PCIの準備](windows2000-pci.md)と[Voodoo2の試験](voodoo2.md#再現する)を参照してください。仮想カードは専用の一時ビルドにだけ接続されます。 |
+
 ### リセット直後の時刻カウンター
 
 [RESETTSC](../../Tests/RS/reset-tsc.S)はPC-98の起動ディスク上で、最初のRDTSCの上位32ビットがゼロで、その後も単調に増えることを調べます。`Scripts/test-rs-cpu --case RESETTSC --case TIMESTAMPS` でMSRへの書き込み、特権、TSC_AUXとあわせて確認できます。

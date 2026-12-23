@@ -1,6 +1,6 @@
 # Windows 2000を2 CPUで使ったときの性能
 
-最近の追加試験は[専用ディスプレイの文字描画とマウスポインタ](windows2000-nd2.md)と[同じ保存状態から比較するCPU試験](experiments/jit.md)にまとめています。
+アプリの[実動確認](#2-cpuでの実動確認)と、[専用ディスプレイの文字、合成、拡大縮小、ポインタ](windows2000-nd2.md)、[日本語のスクロール](windows2000-wheel.md#日本語のスクロールを測る)、[同じ保存状態から比較するCPU試験](experiments/jit.md)を分けて測っています。
 
 [設定とドライバ](windows2000-desktop.md) · [セットアップとHAL](windows2000.md) · [移植](port.md) · [測定値](windows2000-desktop.tsv)
 
@@ -10,7 +10,31 @@ Apple M4 Max、macOS 27.4、Xcode 27.3。PC-9800版 Windows 2000 Professional �
 
 [Xe10での起動と待機](#xe10での起動と待機) · [1 CPUと2 CPU](#転送を改善した後の1-cpuと2-cpu) · [GDIとx87](#xe10で全体とx87を分けて確認する)
 
-### 同じ起動区間を比較する
+## 2 CPUでの実動確認
+
+`5848744` のReleaseアプリを、86音源、44,100 Hz、50 msで使いました。各構成でシャットダウン済みのHDIを複製し、1回ずつ18,200フレーム実行しました。最初の14,400フレームは無音の早送りです。通常速度に戻した後、15,500フレームで試験用FDを接続し、RSINFOで確認します。
+
+| 表示 | PCI | 早送りの所要時間 | 通常速度の3,800フレーム | 最後の58.1秒のCPU使用率 | 音声の不足 / 破棄 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Xe10 800×600、初期設定 | 無効 | 55.643秒 | 60.362 fps | 8.86% | 0 / 0 |
+| Xe10 800×600、PCI準備直後 | 有効 | 71.896秒 | 60.343 fps | 9.51% | 0 / 0 |
+| NPDISP 1024×768 | 無効 | 54.738秒 | 60.346 fps | 8.80% | 0 / 0 |
+| NPDISP 1024×768、RSMOUSE導入済み | 有効 | 56.121秒 | 60.348 fps | 8.45% | 0 / 0 |
+
+CPU使用率はMacの1コアを100%としたプロセス全体の値です。全構成で2 CPUがオンラインになりました。音声出力はミュートし、ミュート前の信号を確認しました。ホイール入力は[別の試験](windows2000-wheel.md)で測定しています。
+
+PCIありのXe10では、[準備ツール](windows2000-pci.md)が保存した直後のHDIでWindowsが初めてPCIを検出します。PCIありのNPDISPでは導入中にすでに複数回起動しています。各行で起動時の仕事量が違うため、この表からPCIや表示カードの速度差は判断できません。
+
+```sh
+Scripts/test-rs-app-win2000 --disk "$xe10" --defaults --expect-size 800x600 \
+  --frames 18200 --fast-until 14400 --rsinfo-fd 15500 --trace-pacing
+Scripts/test-rs-app-win2000 --disk "$nd2_pci" --display npdisp --pci --expect-size 1024x768 \
+  --frames 18200 --fast-until 14400 --rsinfo-fd 15500 --trace-pacing
+```
+
+`--defaults` はINIがない最初の起動を調べます。Xe10でPCIを有効にした複製には `--defaults` の位置に `--display xe10 --pci` を指定します。NPDISPでPCIを無効にした複製には2番目の例から `--pci` を外します。
+
+## 同じ起動区間を比較する
 
 調整前後で Windows の処理が変わると、単純な時間の差を高速化と判断できません。[再生試験](../../Scripts/benchmark-rs-checkpoint)は起動途中で保存し、各回に同じ状態・同じパスの HDI 複製・新しいプロセスを使います。上記の構成でシャットダウン済みの HDI を指定してください。入力は複製専用です。保存状態と中間ディスクは一時フォルダから外に持ち出しません。
 
@@ -24,7 +48,7 @@ Scripts/benchmark-rs-checkpoint --hdi "$SYSTEM_DISK" --start 10000 --frames 550 
 
 [間接PUSH・CALLの改善と除算の試作](experiments/jit.md)には5区間での比較と未採用の差分を収録しました。[Cirrusのカーソル移動](experiments/cirrus-cursor.md)と[IDEの一括転送](experiments/ata-words.md)は個別に計測しています。
 
-Windowsのディスクが手元になくても、リポジトリのルートで次のコマンドを実行すると、保存した記録を検算して17項目の比較グラフを作れます。棒は中央値、点は各試行です。ブラウザで開けば個々の値も確認できます。Python 3を使用し、出力先には新しいファイルを指定します。
+Windowsのディスクが手元になくても、リポジトリのルートで次のコマンドを実行すると、保存した記録を検算して21項目の比較グラフを作れます。[NPDISPの文字・色・拡大縮小・ポインタ](windows2000-nd2.md#2-cpuでの実測)も比較できます。棒は中央値、点は各試行です。ブラウザで開けば個々の値も確認できます。Python 3を使用し、出力先には新しいファイルを指定します。
 
 ```sh
 Scripts/check-rs-win2000-samples --html Windows2000.html

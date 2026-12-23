@@ -466,6 +466,98 @@ def check(verbose=False, *, counters=None):
     return final
 
 
+def check_drawing():
+    """Four fresh boots per test with three intervals each. Keep all intervals."""
+    cases = {
+        "RSTEXT": ("文字", "日本語を含む512行", "237237", "9b73ea60"),
+        "RSFX": ("色の合成", "透過色、半透明、グラデーションの計128回", "271128", "8adbd2ee"),
+        "RSSCALE": ("拡大縮小", "画像の拡大縮小128回", "271128", "cb9ac722"),
+        "Pointer": ("ポインタ", "ポインタ移動192地点、768フレーム", "-", "-"),
+    }
+    fields = "test boot path pass guest_clocks_32 wall_ns process_cpu_ns pixels_checked checksum_rgb dirty_frames"
+    order = ("RS", "Windows", "Windows", "RS")
+    samples = {key: [] for key in cases}
+    for where, row in records(DOCS / "windows2000-nd2-gdi.tsv", fields.split()):
+        key = row["test"]
+        if key not in cases:
+            raise ValueError(f"{where}: unknown drawing trial")
+        data = samples[key]
+        boot, step = divmod(len(data), 3)
+        if (boot >= len(order) or row["path"] != order[boot] or
+                int(row["boot"]) != boot+1 or int(row["pass"]) != step+1 or
+                (row["pixels_checked"], row["checksum_rgb"]) != cases[key][2:]):
+            raise ValueError(f"{where}: check drawing order or reference")
+        if key == "Pointer":
+            if (row["guest_clocks_32"] != "-" or row["wall_ns"] != "-" or
+                    int(row["dirty_frames"]) != (192 if order[boot] == "RS" else 203)):
+                raise ValueError(f"{where}: inconsistent cursor interval")
+        elif (row["dirty_frames"] != "-" or int(row["wall_ns"]) <= 0 or
+              not 0 < int(row["guest_clocks_32"]) < 2**32):
+            raise ValueError(f"{where}: invalid drawing duration")
+        ns = int(row["process_cpu_ns"])
+        if ns <= 0:
+            raise ValueError(f"{where}: missing process time")
+        data.append(ns)
+    published = (DOCS / "windows2000-nd2.md").read_text(encoding="utf-8").splitlines()
+    for key, (title, label, pixels, check) in cases.items():
+        values = samples[key]
+        if len(values) != 12:
+            raise ValueError(f"{key}: expected 12 intervals")
+        series = [[v / 1e6 for i, v in enumerate(values) if order[i//3] == name]
+                  for name in ("Windows", "RS")]
+        before, after = map(median, series)
+        result = (f"{int(pixels):,}画素、`{check}`" if key != "Pointer" else
+                  "1起動につき3枚で計368,640画素")
+        line = (f"| {label} | {before:,.2f} ms | {after:,.2f} ms | "
+                f"{100*(1-after/before):.1f}% | {result} |")
+        if published.count(line) != 1:
+            raise ValueError("Check the NPDISP table: " + line)
+        detail = ("2 CPUのWindows 2000でNPDISPを1024×768、32ビットに設定。Mac側のプロセスCPU時間を比べました。"
+                  "4回の起動で各3回計測し、有効、無効、無効、有効の順に切り替えました。")
+        yield (title, label + "のCPU時間", "ms", detail, "nd2-gdi", ("Windows側の描画", "RS側の描画"), series)
+
+
+def check_scroll():
+    """A bin such as 2x94 means 94 events at frame 2. Check nearest-rank percentiles."""
+    def bins(value, where):
+        data = []
+        for entry in value.split(","):
+            if not re.fullmatch(r"[1-9]\d?x[1-9]\d?", entry):
+                raise ValueError(f"{where}: invalid timing bin")
+            frame, n = map(int, entry.split("x"))
+            if frame > 12 or (data and frame <= data[-1]):
+                raise ValueError(f"{where}: unexpected frame order")
+            data.extend([frame] * n)
+        if len(data) != 96:
+            raise ValueError(f"{where}: missing wheel events")
+        return data
+
+    names = ("Xe10", "NPDISP・文字支援あり", "NPDISP・文字支援なし")
+    entries = {}
+    fields = "path display boot text wheel flush visible burst_messages".split()
+    rows = list(records(DOCS / "windows2000-scroll.tsv", fields))
+    if len(rows) != 10:
+        raise ValueError("Expected two trials of five scroll boots")
+    for i, (where, row) in enumerate(rows):
+        new, boot = divmod(i, 5)
+        case = (0, 1, 2, 2, 1)[boot]
+        expected = ("pending" if new else "interpolated", "NPDISP" if boot else "Xe10",
+                    str(boot or 1), "RS" if case == 1 else "Windows")
+        messages = str(17 if case == 2 else 96) if new else "-"
+        if tuple(row[k] for k in fields[:4]) != expected or row["burst_messages"] != messages:
+            raise ValueError(f"{where}: check boot order or rapid scrolling")
+        hist = tuple(bins(row[k], where) for k in fields[4:7])
+        if (hist != entries.setdefault((new, case), hist) or hist[2][-1] >= 12 or
+                any(a > b for a, b in zip(hist[0], hist[1]))):
+            raise ValueError(f"{where}: inconsistent edit control timing")
+    table = (DOCS / "windows2000-wheel.md").read_text(encoding="utf-8").splitlines()
+    for case, name in enumerate(names):
+        cols = [f"{a[47]} / {a[91]} → {b[47]} / {b[91]}"
+                for a, b in zip(entries[0, case], entries[1, case])]
+        if table.count("| " + " | ".join([name] + cols) + " |") != 1:
+            raise ValueError(f"Check the scroll percentiles for {name}")
+
+
 def charts(apps, cpu, display, xe10, fpu):
     """Use only the rows already checked against the published tables."""
     previous, current = apps
@@ -584,6 +676,9 @@ if __name__ == "__main__":
         check(verbose=True)
         apps = check_app()
         display = check_desktop()
+        drawing = list(check_drawing())
+        check_scroll()
+        print("16 GDI boots / 48 samples and 10 scroll boots / 960 events plus 480 rapid detents verified")
         check_intervals("lto", ("O3", "ThinLTO", "FullLTO"), 3)
         check_intervals("registers", ("base", "compare", "compare-copy"), 4)
         check_intervals("code", ("base", "bounded"), 8)
@@ -620,7 +715,7 @@ if __name__ == "__main__":
         print("8 Xe10 boots / 224 intervals: APIC masks and one-vs-two-CPU work verified")
         print("72 boots / 2016 intervals: long idle and Xe10 replays match across CPU revisions")
         if args.html:
-            report = render(charts(apps, cpu, display, xe10, fpu))
+            report = render([*charts(apps, cpu, display, xe10, fpu), *drawing])
             with args.html.open("x", encoding="utf-8") as output:
                 output.write(report)
             print(f"Wrote {args.html}")
