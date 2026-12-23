@@ -26,7 +26,7 @@ def suite(tmp, exe, args):
         for n in args.cpus or (1, 2, 4, 8):
             disk = tmp / (case + ".hdm")
             disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", [
-                "-DMP_WORK", "-DMP_FIXED", f"-DCPUS={n}", "-D" + case.upper(), f"-DGROUPS={args.groups}"]))
+                "-DMP_WORK", "-DMP_FIXED", f"-DCPUS={n}", *W["defines"](case), f"-DGROUPS={args.groups}"]))
             times = {"auto": [], "turbo": []}
             for i in range(args.repeat):
                 for mode in list(times)[::1 if i % 2 == 0 else -1]:

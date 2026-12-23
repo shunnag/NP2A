@@ -17,18 +17,23 @@ ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "Tests/RS/Work"
 run_tcg = runpy.run_path(str(ROOT / "Tests/RS/tcg.py"))["run_tcg"]
 BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
-CASES = ("integer", "ram", "branch", "pixels", "shuffle", "floating", "dot")
+CASES = ("integer", "ram", "branch", "pixels", "shuffle", "floating", "lanes", "dot")
 
 
 def run_dosbox(binary, mode, disk, groups, count):
     return runpy.run_path(str(WORK / "dosbox.py"))["run"](binary, mode, disk, groups, count)
 
 
+def defines(name):
+    # Same four FP chains and checksum, different transfers.
+    return ["-D" + name.upper()] + (["-DFLOATING"] if name == "lanes" else [])
+
+
 def compile_reference(tmp, name=None):
     output = tmp / (name or "reference")
     cmd = ["xcrun", "clang", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "reference.c"]
     if name:
-        cmd += ["-arch", "x86_64", "-DHOST_X86", "-D" + name.upper(), "host.S"]
+        cmd += ["-arch", "x86_64", "-DHOST_X86", *defines(name), "host.S"]
     subprocess.run([*cmd, "-o", output], cwd=WORK, check=True)
     return output
 
@@ -36,7 +41,7 @@ def compile_reference(tmp, name=None):
 def make_case(reference, base, name, groups):
     expected = subprocess.check_output([reference, name, str(groups)], text=True).split()[1:]
     disk = base / (name + ".hdm")
-    data = BENCH["assemble"](WORK / "work.S", ["-D" + name.upper(), f"-DGROUPS={groups}",
+    data = BENCH["assemble"](WORK / "work.S", [*defines(name), f"-DGROUPS={groups}",
                                             "-DEXPECTED=0x" + expected[0]])
     with disk.open("xb") as f:
         f.write(data)
@@ -55,7 +60,7 @@ def admit_vm(tmp, binary):
 def run_pc(binary, mode, base, disk, groups, multiplier):
     # Legacy presets keep the original FP rules. Use the virtual model
     # for the RS side only when exercising its MXCSR-aware arithmetic.
-    profile = "RS (IA-32)" if disk.stem in ("floating", "dot") and mode != "np2a" else "Intel Core i Gen 1"
+    profile = "RS (IA-32)" if disk.stem in ("floating", "lanes", "dot") and mode != "np2a" else "Intel Core i Gen 1"
     env = dict(os.environ, NP2A_TEST_CPU=profile, NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
     result = subprocess.run([binary, "pc9821", base, disk, "work", "0", str(groups), str(multiplier), "44100"],
                             env=env, capture_output=True, text=True, timeout=300)
@@ -78,7 +83,7 @@ def make_rom(tmp, name, groups, loop):
     # This PC firmware boots from the reset vector and copies the very
     # same 32-bit work to the same guest address. No SeaBIOS/OS involved.
     data = BENCH["assemble_text"](WORK / "work.S",
-                                  ["-DTCG", "-D" + name.upper(), f"-DGROUPS={groups}"], limit=65536)
+                                  ["-DTCG", *defines(name), f"-DGROUPS={groups}"], limit=65536)
     if len(data) != 65536 or data[512:data.index(bytes.fromhex("ff0500600200"), 512)] != loop:
         raise SystemExit(f"Machine code differs between PC-98 and PC in {name}")
     path = tmp / (name + ".rom")
@@ -190,8 +195,8 @@ def main():
         if args.dosbox_x:
             paths["dx-normal"] = paths["dx-dynrec"] = args.dosbox_x
             print("DOSBox-X 2026.12.01, PC-98, Pentium 4, fixed 100000 cycles, turbo")
-        if "floating" in cases or "dot" in cases:
-            print("FP profile (floating, dot): Intel Core i Gen 1 on NP2A, RS (IA-32) on RS. Other cases: Core i Gen 1.")
+        if {"floating", "lanes", "dot"} & cases.keys():
+            print("FP profile (floating, lanes, dot): Intel Core i Gen 1 on NP2A, RS (IA-32) on RS. Other cases: Core i Gen 1.")
         print("work      backend    frames  median_ms  M iter/s   vs NP2A")
         for name, case in cases.items():
             compare(tmp, dict(paths, case=case), name, args.groups, args.multiplier, args.repeat,

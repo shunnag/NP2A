@@ -53,12 +53,11 @@ def suite(temp, exe, args):
         for n in sorted(set([1] + (args.cpus or [2, 4, 8]))):
             disk = temp / f"{case}.hdm"
             jobs = 8 if args.fixed else n
-            define = ("MP_" if case in ("table", "sparse", "stream", "graph", "tree") else "") + case.upper()
             flags = ["-DMP_WORK", f"-DCPUS={n}", f"-DGROUPS={args.groups}"]
             if case == "fp-stream":
                 flags.extend(["-DFLOATING", "-DMP_STREAM"])
             else:
-                flags.append("-D" + define)
+                flags.extend(W["defines"](case if case in W["CASES"] else "mp_" + case))
             if case == "tree":
                 flags.extend(["-DMP_GRAPH", "-DMP_PAGED_WORK", "-DMP_NOIRQ"])
             if args.fixed:

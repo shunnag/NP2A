@@ -139,7 +139,7 @@ static void reference(State *s, unsigned groups, const char *name)
         }
         result = 0;
         memcpy(s->v + 8, accum, sizeof(accum));
-    } else if (!strcmp(name, "floating")) {
+    } else if (!strcmp(name, "floating") || !strcmp(name, "lanes")) {
         uint32_t key[4];
         float accum[4] = {0};
         memcpy(key, mem, sizeof(key));
@@ -198,7 +198,7 @@ int main(int argc, char **argv)
     if (argc == 4) s.v[0] += (unsigned)atoi(argv[3]);
     memcpy(&s.v[4], s.v, 16);
     unsigned count = strcmp(argv[1], "pixels") && strcmp(argv[1], "shuffle") &&
-                     strcmp(argv[1], "floating") && strcmp(argv[1], "dot") &&
+                     strcmp(argv[1], "floating") && strcmp(argv[1], "lanes") && strcmp(argv[1], "dot") &&
                      strcmp(argv[1], "fp-stream") ? 8 : 12;
     uint64_t elapsed = 0;
 #if defined(HOST_X86)

@@ -49,7 +49,16 @@
     xorps xmm6, xmm1
     movups [DATA], xmm6
 #elif defined(FLOATING)
+#if defined(LANES)
+    /* Reassemble a vector from a pair and two scalar attributes. */
+    movss xmm1, [DATA+8]
+    movss xmm7, [DATA+12]
+    unpcklps xmm1, xmm7
+    movlhps xmm1, xmm1
+    movlps xmm1, [DATA]
+#else
     movups xmm1, [DATA]
+#endif
     paddd xmm1, xmm2
     movaps xmm6, xmm1
     andps xmm1, xmm3
@@ -58,7 +67,12 @@
     addps xmm0, xmm1
     sqrtps xmm0, xmm0
     xorps xmm6, xmm0
+#if defined(LANES)
+    movsd [DATA], xmm6
+    movhps [DATA+8], xmm6
+#else
     movups [DATA], xmm6
+#endif
 #elif defined(SHUFFLE)
     movdqu xmm1, [DATA]
     paddd xmm1, xmm2

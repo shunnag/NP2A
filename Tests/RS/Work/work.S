@@ -150,6 +150,8 @@ kernel:
     .ascii "Signed branch"
 #elif defined(DOT)
     .ascii "Dot product (SSE4.1)"
+#elif defined(LANES)
+    .ascii "4+4+8 byte loads (SSE2)"
 #elif defined(FLOATING)
     .ascii "Float + sqrt (SSE)"
 #elif defined(SHUFFLE)
