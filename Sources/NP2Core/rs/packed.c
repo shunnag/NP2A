@@ -242,3 +242,58 @@ void rs_packed_step(const RSOp *o, uint8_t *dst, const uint8_t *src)
         memcpy(dst, &x, 8);
     }
 }
+
+// Count is an unsigned byte. NEON treats the low byte of each signed
+// count as a direction and amount, so clamp BEFORE changing its sign.
+// Write just the MMX low qword when the encoded register is eight bytes.
+void rs_shift_immediate(const RSOp *o, uint8_t *p)
+{
+    unsigned bits = o->extra;
+    bool arithmetic = o->cc == RSV_ASRI;
+    unsigned limit = bits - arithmetic;
+    unsigned n = o->imm < limit ? o->imm : limit;
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+    int shift = o->cc == RSV_LSLI ? (int)n : -(int)n;
+    uint8x16_t x = o->width == 16 ? vld1q_u8(p) : vcombine_u8(vld1_u8(p), vdup_n_u8(0));
+    if (bits == 16) {
+        int16x8_t s = vdupq_n_s16(shift);
+        x = arithmetic ? vreinterpretq_u8_s16(vshlq_s16(vreinterpretq_s16_u8(x), s))
+                       : vreinterpretq_u8_u16(vshlq_u16(vreinterpretq_u16_u8(x), s));
+    } else if (bits == 32) {
+        int32x4_t s = vdupq_n_s32(shift);
+        x = arithmetic ? vreinterpretq_u8_s32(vshlq_s32(vreinterpretq_s32_u8(x), s))
+                       : vreinterpretq_u8_u32(vshlq_u32(vreinterpretq_u32_u8(x), s));
+    } else x = vreinterpretq_u8_u64(vshlq_u64(vreinterpretq_u64_u8(x), vdupq_n_s64(shift)));
+    if (o->width == 16) vst1q_u8(p, x);
+    else vst1_u8(p, vget_low_u8(x));
+#else
+    unsigned bytes = bits / 8;
+    for (unsigned i = 0; i < o->width; i += bytes) {
+        uint64_t x = lane(p + i, bytes);
+        if (n == bits) x = 0;
+        else if (o->cc == RSV_LSLI) x <<= n;
+        else {
+            if (arithmetic && (x >> (bits - 1))) x |= UINT64_MAX << bits;
+            x >>= n;
+        }
+        memcpy(p + i, &x, bytes);
+    }
+#endif
+}
+
+unsigned rs_byte_mask(const uint8_t *p, unsigned width)
+{
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+    uint8x8_t weight = {1, 2, 4, 8, 16, 32, 64, 128};
+    uint8x8_t lo = vreinterpret_u8_s8(vshr_n_s8(vreinterpret_s8_u8(vld1_u8(p)), 7));
+    unsigned mask = vaddv_u8(vand_u8(lo, weight));
+    if (width == 16) {
+        uint8x8_t hi = vreinterpret_u8_s8(vshr_n_s8(vreinterpret_s8_u8(vld1_u8(p + 8)), 7));
+        mask |= (unsigned)vaddv_u8(vand_u8(hi, weight)) << 8;
+    }
+#else
+    unsigned mask = 0;
+    for (unsigned i = 0; i < width; ++i) mask |= (p[i] >> 7) << i;
+#endif
+    return mask;
+}

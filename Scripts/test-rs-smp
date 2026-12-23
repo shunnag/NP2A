@@ -198,6 +198,10 @@ def idle_stamp(exe, temp, modes, frames, multiplier, *, vector=None):
                 if vector == "XMM":
                     require(struct.unpack_from("<4f", ram, 0x2f010) == (60000.,) * 4,
                             "SSE arithmetic did not retire all lanes")
+                if vector == "SHIFT":
+                    require(struct.unpack_from("<QIIQQ", ram, 0x2f010) ==
+                            (0xfc1e03e0049ffb60, 0x96, 0x0202, 0x007c00030004807b, 0x007c00030004807b),
+                            "packed shifts changed a lane or byte mask")
                 if vector == "PACKED":
                     require(struct.unpack_from("<4I", ram, 0x2f010) == (60000, 120000, 180000, 240000),
                             "mixed packed shuffle or conversion did not retire all lanes")
@@ -492,7 +496,7 @@ def suite(temp, exe, args):
         return
     if 2 in counts:
         idle_stamp(exe, temp, modes, frames, args.multiplier)
-        for variant in ("XMM", "PACKED"):
+        for variant in ("XMM", "PACKED", "SHIFT"):
             idle_stamp(exe, temp, modes, frames, args.multiplier, vector=variant)
         for integer in (False, True):
             idle_pair(exe, temp, modes, frames, args.multiplier, integer=integer)

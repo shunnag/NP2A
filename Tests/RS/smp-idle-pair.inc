@@ -78,7 +78,34 @@ worker:
      * floating point and SSE registers across idle and IRQ boundaries,
      * then wake the peer with a store through a second mapping. */
     mov ecx, 60000
-#ifdef IDLE_PACKED
+#ifdef IDLE_SHIFT
+    /* Shift negative and positive words in both register banks.
+     * Check every destination byte, both masks, time and EMMS. */
+    mov edi, 0x2f000
+    mov dword ptr [edi], 0x8123fedc
+    mov dword ptr [edi+4], 0x7f0080ff
+    mov dword ptr [ebx+24], 0
+1:  rdtsc
+    add [ebx+60], eax
+    movq mm1, [edi]
+    psraw mm1, 3
+    pslld mm1, 5
+    pmovmskb eax, mm1
+    movq [edi+16], mm1
+    mov [edi+24], eax
+    emms
+    movq xmm3, [edi]
+    punpcklqdq xmm3, xmm3
+    psrad xmm3, 2
+    psllw xmm3, 5
+    psrld xmm3, 9
+    pmovmskb eax, xmm3
+    mov [edi+28], eax
+    movdqa [edi+32], xmm3
+    inc dword ptr [ebx+24]
+    dec ecx
+    jnz 1b
+#elif defined(IDLE_PACKED)
     /* Reverse the lanes, interleave, then select from both inputs.
      * Convert and accumulate [1,2,3,4] across the local timer IRQ. */
     mov edi, 0x2f000

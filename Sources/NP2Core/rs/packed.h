@@ -16,6 +16,7 @@ enum {
     RSV_UNALIGNED = 0x40, RSV_ALIGNED, RSV_MEDIA38, RSV_MEDIA3A,
     RSV_LOW64, RSV_HIGH64, RSV_MOVMSK, RSV_COMPARE,
     RSV_LOAD32, RSV_STORE32, RSV_CONVERT32,
+    RSV_LSRI, RSV_ASRI, RSV_LSLI, RSV_BYTE_MASK,
     RSV_ANDPS = 0x54, RSV_ANDNPS, RSV_ORPS, RSV_XORPS,
     RSV_MAP38 = 0x80
 };
@@ -206,6 +207,8 @@ static inline bool rs_saturating(unsigned cc)
 }
 
 typedef struct { uint8_t lane[16]; } RSVector;
+void rs_shift_immediate(const RSOp *, uint8_t *);
+unsigned rs_byte_mask(const uint8_t *, unsigned width);
 void rs_packed_step(const RSOp *, uint8_t *dst, const uint8_t *src);
 void rs_packed_apply(const RSOp *, RSVector *dst, const RSVector *src);
 #endif

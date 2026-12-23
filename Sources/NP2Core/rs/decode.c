@@ -228,6 +228,27 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         } else if (rs_packed(&x, second, defaults)) {
             operands(&s, &x, take(&s, 1), second != 0x7f);
             if (rs_shuffle(x.cc)) x.imm = take(&s, 1);
+        } else if (!x.rep && second >= 0x71 && second <= 0x73) {
+            // Group 12/13/14 act on r/m, not the ModRM opcode digit.
+            // Keep PSLLDQ/PSRLDQ and reserved forms on their own handlers.
+            m = take(&s, 1);
+            unsigned group = (m >> 3) & 7;
+            if (m < 0xc0 || (group != 2 && group != 4 && group != 6) ||
+                (group == 4 && second == 0x73)) goto assist;
+            x.kind = RS_XMM_DIRECT;
+            x.cc = group == 2 ? RSV_LSRI : group == 4 ? RSV_ASRI : RSV_LSLI;
+            x.width = (x.mode ^ defaults) & RS_OP32 ? 16 : 8;
+            x.src = x.dst = m & 7;
+            x.extra = 16u << (second - 0x71);
+            x.imm = take(&s, 1);
+        } else if (!x.rep && second == 0xd7) {
+            m = take(&s, 1);
+            if (m < 0xc0) goto assist;
+            x.kind = RS_XMM_DIRECT;
+            x.cc = RSV_BYTE_MASK;
+            x.width = (x.mode ^ defaults) & RS_OP32 ? 16 : 8;
+            x.src = m & 7;
+            x.dst = (m >> 3) & 7;
         } else if (!x.rep && (second == 0x6e || second == 0x7e)) {
             // MOVD is a four-byte transfer between two different register
             // banks. F3 0F 7E (MOVQ) must not take the DWORD path.

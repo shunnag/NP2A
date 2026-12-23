@@ -269,8 +269,11 @@ static unsigned half_vectors(unsigned samples)
     return 4 * samples;
 }
 
+#include "packed-immediate.inc"
+
 int main(int argc, char **argv)
 {
+    immediate_vectors();
     unsigned samples = argc == 2 ? (unsigned)strtoul(argv[1], NULL, 10) : 4096;
     if (!samples || samples > 1000000) return 2;
     unsigned count = 0;
