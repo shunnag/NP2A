@@ -23,6 +23,13 @@ public enum WheelAction: String, CaseIterable, Sendable, Identifiable {
     case rollKeys
 
     public var id: String { rawValue }
+
+    /// AppKit has already applied the Mac's scrolling direction. Use it
+    /// for native document scrolling. Keep the physical wheel direction
+    /// for the existing key, volume and mouse-speed shortcuts.
+    func scrollingDelta(_ delta: Double, invertedFromDevice: Bool) -> Double {
+        self == .seamlessWheel || !invertedFromDevice ? delta : -delta
+    }
 }
 
 /// Input state shared by the screen view (which receives the host events)
@@ -157,8 +164,8 @@ public final class InputController {
         }
     }
 
-    /// Scroll wheel movement over the screen, in lines (positive: away
-    /// from the user); precise deltas (trackpads) count ten points a line.
+    /// Vertical movement in lines after applying the action's direction.
+    /// Precise deltas (trackpads) count ten points a line.
     public func scrollWheel(delta: Double, precise: Bool, modified: Bool) {
         let action = modified ? modifiedWheelAction : wheelAction
         if residualAction != action {

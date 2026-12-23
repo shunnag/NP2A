@@ -10,6 +10,8 @@
 
 [コマンドライン起動](windows2000-desktop.md#コマンドラインから起動する)では `--rsmouse` を付けると、その起動だけホイールを有効にできます。このオプションはドライバを導入しません。`--check` の `rsmouse=on` は Mac 側の設定を示します。
 
+Windows へのスクロールでは Mac の「ナチュラルなスクロール」設定に従います。[AppKit が反映した向き](https://developer.apple.com/documentation/appkit/nsevent/isdirectioninvertedfromdevice)をそのまま使用します。音量、マウス速度、キーへの割り当ては従来どおりホイールの物理的な向きに従います。
+
 **元に戻すには** 同じ `RSWSET.EXE` で NPMOUSE に戻し、FD を抜いて Windows を再起動します。Mac 側のホイール設定も元の操作に戻します。起動できない場合は仮想マシンを止め、変更前の HDD を使ってください。
 
 切り替えツールは Windows NT 5.0、既設のサービス種別とパス、配布版 `NPMOUSE.SYS` の長さと CRC32 を確認します。試作ドライバを新しい名前で置き、既存サービスの `ImagePath` だけを変更します。クラスフィルタの順番、元のドライバ、別の版の同名ファイルは変更しません。復元後の `RSMOUSE.SYS` は読み込まれずに残ります。CRC は版の識別とコピーの検査に使います。

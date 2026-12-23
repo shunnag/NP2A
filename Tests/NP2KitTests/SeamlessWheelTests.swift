@@ -4,6 +4,16 @@ import Testing
 
 @MainActor
 struct SeamlessWheelTests {
+    @Test func nativeScrollingHonorsMacDirectionWhileShortcutsStayPhysical() {
+        for delta in [1.0, -1.0, -0.125, 4.5] {
+            for action in WheelAction.allCases {
+                #expect(action.scrollingDelta(delta, invertedFromDevice: false) == delta)
+                let inverted = action == .seamlessWheel ? delta : -delta
+                #expect(action.scrollingDelta(delta, invertedFromDevice: true) == inverted)
+            }
+        }
+    }
+
     @Test func nativeWheelDoesNotMoveTheCaretOrMixActions() {
         let input = InputController()
         input.wheelAction = .seamlessWheel
