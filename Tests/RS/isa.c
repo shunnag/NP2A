@@ -213,13 +213,58 @@ static void decoder(void)
         for (unsigned i = 0; i < 3; ++i) {
             uint8_t v[] = {d ? 0xf2 : 0xf3, 0x0f, i == 2 ? 0x59 : 0x10 + i, 0x53, 0xf8};
             assert(rs_decode(&x, v, sizeof(v), 3) == 5);
-            assert(x.kind == RS_XMM_RAM && x.width == (d ? 8 : 4) && x.cycles == 2);
+            assert(x.kind == RS_XMM_DIRECT && x.width == (d ? 8 : 4) && x.cycles == 2);
             assert(rs_memory(&x) && rs_stores(&x) == (i == 1) && x.base == RS_BX);
             assert(x.disp == (uint32_t)-8 && x.seg == RS_DS);
             v[3] = 0xd3;
             assert(rs_decode(&x, v, sizeof(v), 3) == 4);
             assert(!rs_memory(&x) && x.kind == RS_PACK && x.width == 16);
         }
+    }
+    for (unsigned p = 0; p < 2; ++p) {
+        for (unsigned sub = 0x12; sub <= 0x17; ++sub) {
+            uint8_t code[] = {0x66,0x0f,sub,0x53,0xf8};
+            unsigned off = !p;
+            unsigned len = sizeof(code) - off;
+            assert(rs_decode(&x, code+off, len-1, 3) && x.kind == RS_SERVICE);
+            assert(rs_decode(&x, code+off, len, 3) == len && x.cycles == 2);
+            bool zip = sub == 0x14 || sub == 0x15;
+            assert(x.kind == (zip ? RS_PACK : RS_XMM_DIRECT));
+            assert(x.width == (zip ? 16 : 8) && x.extra == (zip ? 2+p : p));
+            assert(rs_memory(&x) && rs_stores(&x) == (!zip && (sub & 1)));
+            if (zip) {
+                // Match the integer interleave covered by the Arm/x86 vector tests.
+                const uint8_t equivalent[] = {0x66,0x0f,(p ? 0x6c : 0x62) +
+                                               (sub & 1) * (p ? 1 : 8),0x53,0xf8};
+                RSOp integer;
+                assert(rs_decode(&integer, equivalent, sizeof(equivalent), 3) == sizeof(equivalent));
+                assert(x.cc == integer.cc && x.extra == integer.extra && x.width == integer.width);
+            }
+            code[3] = 0xd3;
+            assert(rs_decode(&x, code+off, len, 3));
+            if (!zip && ((sub & 1) || p)) assert(x.kind == RS_SERVICE);
+            else assert(!rs_memory(&x) && x.dst == 2 && x.src == 3 && x.len == len-1 &&
+                        x.kind == RS_PACK && x.width == 16);
+        }
+        uint8_t mask[] = {0x66,0x0f,0x50,0xd3};
+        assert(rs_decode(&x, mask+!p, 3+p, 3) == 3+p && x.kind == RS_XMM_DIRECT);
+        assert(x.extra == p && x.width == 4 && x.dst == 2 && x.src == 3);
+        mask[3] = 0x13;
+        assert(rs_decode(&x, mask+!p, 3+p, 3) && x.kind == RS_SERVICE);
+    }
+    for (unsigned p = 0; p < 4; ++p) {
+        uint8_t code[] = {p == 1 ? 0x66 : p == 2 ? 0xf3 : 0xf2,0x0f,0xc2,0x13,0xf9};
+        assert(rs_decode(&x, code+!p, 4-!p, 3) && x.kind == RS_SERVICE);
+        assert(rs_decode(&x, code+!p, 5-!p, 3) == 5-!p && x.kind == RS_XMM_DIRECT);
+        assert(x.imm == 0xf9 && x.width == (p < 2 ? 16 : p == 2 ? 4 : 8));
+        assert(rs_memory(&x) && !rs_stores(&x) && x.extra == (p & 1));
+    }
+    // F2/F3 can mean MOVDDUP, MOVSLDUP or MOVSHDUP, never a half transfer.
+    for (unsigned rep = 0xf2; rep <= 0xf3; ++rep) {
+        uint8_t code[] = {rep,0x0f,0x12,0x13};
+        assert(rs_decode(&x, code, sizeof(code), 3) && x.kind == RS_SERVICE);
+        code[2] = 0x16;
+        assert(rs_decode(&x, code, sizeof(code), 3) && x.kind == RS_SERVICE);
     }
     const uint8_t hook[] = {0x90};
     assert(rs_decode(&x, hook, sizeof(hook), 3) == 1 && x.kind == RS_SERVICE);

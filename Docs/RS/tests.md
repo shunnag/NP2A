@@ -62,6 +62,15 @@ Windows 2000のために1 CPUのAPICを試す過程で、通常の1 CPUでもリ
 
 ### x87とSSEの精度、例外、メモリ
 
+[部分転送の試験](../../Tests/RS/xmm-moves.inc)では、8バイトだけ読み書きするMOVLPS、MOVHPS、MOVLPD、MOVHPDを調べます。レジスタ間ではMOVHLPSとMOVLHPSが反対側の半分を読み、転送先と転送元が同じ場合もあります。負のゼロやNaNのビット列、MOVMSKPS/PDの結果、比較とMXCSRも確認します。
+
+```sh
+Scripts/test-rs-cpu --case XMMMOVES --case XMMPAGES --case MEDIA --case MEDIAPAGES
+Scripts/test-rs-cpu --reference --case XMMMOVES --case MEDIA --case MEDIAPAGES
+```
+
+`XMMPAGES` はRS専用です。書き込み先の8バイトがページをまたぎ、後半へ書けないときは、先頭だけ書き換えられていないことと、修復して再実行できることを検査します。従来コアとは[オペランドが重なる場合のSSE修正](port.md)を分けて試します。
+
 `Scripts/test-rs-suite --full` には、[演算と変換](../../Tests/CoreBench/x87.c)のSoftFloat照合、CPU実行中の比較、保存・再開が含まれます。[X87PAGES](../../Tests/RS/x87-pages.inc) はページ境界、読み取り専用ページ、別の仮想アドレスからのコード更新を検査します。[X87ROUND](../../Tests/RS/x87-round.S) は3種類の精度と4方向の丸めを切り替え、整数だけで計算した期待値を使います。
 
 ```sh

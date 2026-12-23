@@ -67,7 +67,7 @@ start:
 #elif defined(KERNELCS) || defined(KERNELPG) || defined(REPPAGES) || defined(X87PAGES)
     cmp eax, 1
     jb failed
-#elif defined(TEXTBASE) || defined(MEDIA) || defined(MEDIAPAGES) || defined(ALIGNVECTOR)
+#elif defined(TEXTBASE) || defined(MEDIA) || defined(MEDIAPAGES) || defined(XMMMOVES) || defined(ALIGNVECTOR)
     mov eax, 1
     cpuid
     test ecx, 0x100000
@@ -123,6 +123,8 @@ start:
 #include "sse-float.inc"
 #elif defined(ALIGNVECTOR)
 #include "align-vector.inc"
+#elif defined(XMMMOVES) || defined(XMMPAGES)
+#include "xmm-moves.inc"
 #elif defined(MEDIA)
 #include "media.inc"
 #elif defined(MEDIAPAGES)

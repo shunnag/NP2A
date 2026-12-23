@@ -274,7 +274,8 @@ static bool packed_access(const RSOp *op, unsigned sub, bool map38)
     v.dst = sub == 0x7f ? rm : reg;
     uint32_t offset = m < 0xc0 ? rs_ea(m) : 0;
     if (rs_shuffle(v.cc)) v.imm = rs_octet();
-    uint32_t need = v.cc == RSV_SHUFPS ? CPU_FEATURE_SSE :
+    bool single = v.cc == RSV_SHUFPS || (!map38 && (sub == 0x14 || sub == 0x15) && v.extra == 2);
+    uint32_t need = single ? CPU_FEATURE_SSE :
                     v.width == 16 ? CPU_FEATURE_SSE2 : CPU_FEATURE_MMX;
     if (!(i386cpuid.cpu_feature & need) || (CPU_CR0 & CPU_CR0_EM) ||
         (v.width == 16 && !(CPU_CR4 & CPU_CR4_OSFXSR))) { EXCEPTION(UD_EXCEPTION, 0); }

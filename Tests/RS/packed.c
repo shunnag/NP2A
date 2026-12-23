@@ -147,6 +147,55 @@ static unsigned cached_vectors(unsigned op, unsigned width)
 #include "media-vectors.inc"
 #include "shuffle-vectors.inc"
 
+static unsigned half_vectors(unsigned samples)
+{
+    for (unsigned high = 0; high <= 1; ++high)
+    for (unsigned alias = 0; alias <= 1; ++alias) {
+        uint8_t code[] = {0x0f,high ? 0x16 : 0x12,alias ? 0xc0 : 0xc1,0xeb,0};
+        RSOp op;
+        assert(rs_decode(&op, code, sizeof(code), 3) == 3 && op.kind == RS_PACK);
+        assert(op.width == 16 && op.dst == 0 && op.src == 1-alias);
+#if defined(__aarch64__)
+        RSBlock b = {0};
+        RSCode out;
+        rs_decode_block(&b, code, sizeof(code), 3);
+        assert(rs_lower(&b, &out) && b.plan.xmm && !b.plan.floating && b.plan.bank == 16);
+        RSNative run = rs_host_publish(out.words, out.bytes);
+        assert(run);
+#endif
+        for (unsigned j = 0; j < samples; ++j) {
+            RSVector x, y;
+            for (unsigned i = 0; i < 16; ++i) {
+                x.lane[i] = draw() >> 17;
+                y.lane[i] = draw() >> 3;
+            }
+            RSVector expected = x;
+            memcpy(expected.lane + 8 * high, (alias ? x : y).lane + 8 * !high, 8);
+#if defined(__aarch64__)
+            RSFrame f = {.budget = 9};
+            f.vectors[0] = x;
+            f.vectors[1] = y;
+            run(&f);
+            assert(f.taken && !memcmp(&f.vectors[1], &y, 16));
+            x = f.vectors[0];
+#elif defined(__x86_64__)
+#define HALF_MOVE(inst) __asm__ volatile("movdqu %0, %%xmm0\nmovdqu %1, %%xmm1\n" \
+    inst "\nmovdqu %%xmm0, %0" : "+m"(x) : "m"(y) : "xmm0", "xmm1")
+            if (high) {
+                if (alias) HALF_MOVE("movlhps %%xmm0, %%xmm0");
+                else HALF_MOVE("movlhps %%xmm1, %%xmm0");
+            } else {
+                if (alias) HALF_MOVE("movhlps %%xmm0, %%xmm0");
+                else HALF_MOVE("movhlps %%xmm1, %%xmm0");
+            }
+#undef HALF_MOVE
+#endif
+            assert(!memcmp(&x, &expected, 16));
+        }
+    }
+    return 4 * samples;
+}
+
 int main(int argc, char **argv)
 {
     unsigned samples = argc == 2 ? (unsigned)strtoul(argv[1], NULL, 10) : 4096;
@@ -224,5 +273,6 @@ int main(int argc, char **argv)
     printf("Packed integer arithmetic: %u cases OK\n", count);
     printf("SSE4.1 media: %u cases OK\n", media_vectors(samples));
     printf("Immediate shuffles: %u cases OK\n", shuffle_vectors(samples));
+    printf("MOVHLPS/MOVLHPS: %u cases OK\n", half_vectors(samples));
     return 0;
 }

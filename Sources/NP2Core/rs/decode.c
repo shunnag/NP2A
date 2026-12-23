@@ -219,15 +219,33 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         } else if (rs_packed(&x, second, defaults)) {
             operands(&s, &x, take(&s, 1), second != 0x7f);
             if (rs_shuffle(x.cc)) x.imm = take(&s, 1);
+        } else if (!x.rep && (rs_half_move(second) || second == 0x50)) {
+            m = take(&s, 1);
+            x.extra = !!((x.mode ^ defaults) & RS_OP32);
+            x.kind = RS_XMM_DIRECT;
+            if (second == 0x50) {
+                if (m < 0xc0) goto assist;
+                x.cc = RSV_MOVMSK;
+                x.width = 4;
+            } else {
+                if (m >= 0xc0 && ((second & 1) || x.extra)) goto assist;
+                x.cc = second & 4 ? RSV_HIGH64 : RSV_LOW64;
+                // The register form can enter a full XMM trace. Memory
+                // touches exactly eight bytes, with no alignment promise.
+                if (m >= 0xc0) x.kind = RS_PACK;
+                x.width = m >= 0xc0 ? 16 : 8;
+            }
+            operands(&s, &x, m, !(second & 1));
         } else if (rs_decode_xmm(&x, second, defaults)) {
             m = take(&s, 1);
             // MOVSS, MOVSD and scalar arithmetic have one short memory
             // operand. A packed trace must never widen it to the XMM bank.
             if (x.rep && m < 0xc0) {
-                x.kind = RS_XMM_RAM;
+                x.kind = RS_XMM_DIRECT;
                 x.width = x.extra ? 8 : 4;
             }
             operands(&s, &x, m, second != 0x11 && second != 0x29);
+            if (second == 0xc2) x.imm = take(&s, 1);
         } else goto assist;
     } else if (b >= 0x40 && b < 0x50) {
         x.kind = b & 8 ? RS_DEC : RS_INC;

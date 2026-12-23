@@ -14,6 +14,7 @@ enum {
     RSV_ALIGNR, RSV_SHUFW, RSV_SHUFLW, RSV_SHUFHW, RSV_SHUFD, RSV_SHUFPS, RSV_SHUFPD,
     // 40h..7fh are legacy SSE encodings for the RS floating-point path.
     RSV_UNALIGNED = 0x40, RSV_ALIGNED, RSV_MEDIA38, RSV_MEDIA3A,
+    RSV_LOW64, RSV_HIGH64, RSV_MOVMSK, RSV_COMPARE,
     RSV_ANDPS = 0x54, RSV_ANDNPS, RSV_ORPS, RSV_XORPS,
     RSV_MAP38 = 0x80
 };
@@ -85,10 +86,23 @@ static inline bool rs_decode_horizontal(RSOp *op, unsigned sub, bool p66)
     return true;
 }
 
+static inline bool rs_half_move(unsigned sub)
+{
+    // MOVLPS/PD, MOVHPS/PD and the two single-precision register forms.
+    return sub == 0x12 || sub == 0x13 || sub == 0x16 || sub == 0x17;
+}
+
 static inline bool rs_decode_xmm(RSOp *op, unsigned sub, unsigned defaults)
 {
     bool arithmetic = rs_fp_arithmetic(sub);
     bool prefix66 = (op->mode ^ defaults) & RS_OP32;
+    if (sub == 0xc2 && !(op->rep && prefix66)) {
+        op->cc = RSV_COMPARE;
+        op->extra = prefix66 || op->rep == 0xf2;
+        op->width = 16;
+        op->kind = RS_XMM_DIRECT;
+        return true;
+    }
     if (!arithmetic && !(sub >= 0x54 && sub <= 0x57) &&
         (sub & ~1u) != 0x10 && (sub & ~1u) != 0x28) return false;
     if (op->rep && (prefix66 || (!arithmetic && (sub & ~1u) != 0x10))) return false;
@@ -120,6 +134,15 @@ static inline bool rs_packed(RSOp *op, unsigned second, unsigned defaults)
         [0xfe] = {RSV_ADD, 2},
     };
     bool xmm = ((op->mode ^ defaults) & RS_OP32) != 0;
+    if ((second == 0x14 || second == 0x15) && !op->rep) {
+        // UNPCKL/HPS and UNPCKL/HPD are bit permutations. Use the
+        // same portable and AArch64 ZIP paths as PUNPCK on dwords and qwords.
+        op->kind = RS_PACK;
+        op->width = 16;
+        op->cc = second == 0x14 ? RSV_ZIPL : RSV_ZIPH;
+        op->extra = xmm ? 3 : 2;
+        return true;
+    }
     if (second == 0x70 || second == 0xc6 || second == 0x10f) {
         if (op->rep && (xmm || second != 0x70)) return false;
         op->kind = RS_PACK;

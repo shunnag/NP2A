@@ -145,6 +145,26 @@ static void xmm_result(RSFloat *x, const RSFloat *y, unsigned sub, unsigned widt
     }
 }
 
+static uint32_t sign_mask(unsigned src, bool pd)
+{
+    RSFloat y;
+    memcpy(&y, &SSE_XMMREG(src), sizeof(y));
+    if (pd) return (y.d[1] >> 31) | ((y.d[3] >> 31) << 1);
+    return (y.d[0] >> 31) | ((y.d[1] >> 31) << 1) |
+           ((y.d[2] >> 31) << 2) | ((y.d[3] >> 31) << 3);
+}
+
+// MOVHLPS and MOVLHPS always copy opposite halves, including for
+// equal operands. A memory form preserves the other half on a load.
+static void half_move(unsigned dst, unsigned src, bool high, uint8_t *memory)
+{
+    unsigned offset = high ? 8 : 0;
+    uint8_t *to = dst == RS_MEM ? memory : rs_simd_register(dst, 16) + offset;
+    const uint8_t *from = src == RS_MEM ? memory :
+        rs_simd_register(src, 16) + (dst == RS_MEM ? offset : 8 - offset);
+    memcpy(to, from, 8);
+}
+
 // Already decoded legacy XMM instructions inside a mixed block. Only
 // touch hot ordinary RAM. An unresolved address or unmasked arithmetic
 // exception must go back through the instruction's full restart path.
@@ -156,21 +176,30 @@ bool rs_xmm_decoded(const RSOp *op, uint8_t **stored)
     unsigned cc = op->cc;
     bool move = cc == RSV_ALIGNED || cc == RSV_UNALIGNED;
     bool logic = cc >= RSV_ANDPS && cc <= RSV_XORPS;
-    if (!move && !logic &&
-        (!rs_fp_arithmetic(cc) || (SSE_MXCSR & RSF_MASKS) != RSF_MASKS)) return false;
+    if (cc == RSV_MOVMSK) {
+        rs_put(op->dst, 4, sign_mask(op->src, op->extra));
+        return true;
+    }
+    bool half = cc == RSV_LOW64 || cc == RSV_HIGH64;
+    if (!move && !logic && !half &&
+        ((!rs_fp_arithmetic(cc) && cc != RSV_COMPARE) || (SSE_MXCSR & RSF_MASKS) != RSF_MASKS)) return false;
     unsigned width = op->extra ? 8 : 4;
-    unsigned size = op->rep ? width : 16;
+    unsigned size = half ? 8 : op->rep ? width : 16;
     uint8_t *p = NULL;
     if (rs_memory(op)) {
         uint32_t offset = rs_offset(op);
         if (rs_xmm_aligned(op) && ((CPU_STAT_SREGBASE(op->seg) + offset) & 15)) return false;
         p = rs_operand(op->seg, offset, size, rs_stores(op), false);
         if (!p) return false;
-        if (op->dst == RS_MEM) {
-            memcpy(p, &SSE_XMMREG(op->src), size);
-            *stored = p;
-            return true;
-        }
+        if (op->dst == RS_MEM) *stored = p;
+    }
+    if (half) {
+        half_move(op->dst, op->src, cc == RSV_HIGH64, p);
+        return true;
+    }
+    if (op->dst == RS_MEM) {
+        memcpy(p, &SSE_XMMREG(op->src), size);
+        return true;
     }
     RSFloat y = {0}, x;
     if (p) memcpy(&y, p, size);
@@ -179,7 +208,9 @@ bool rs_xmm_decoded(const RSOp *op, uint8_t **stored)
         memcpy(&SSE_XMMREG(op->dst), &y, p ? 16 : size);
     } else {
         memcpy(&x, &SSE_XMMREG(op->dst), 16);
-        xmm_result(&x, &y, cc, width, op->rep != 0);
+        if (cc == RSV_COMPARE)
+            SSE_MXCSR |= rs_fp_compare(&x, &y, width, op->rep != 0, op->imm & 7, SSE_MXCSR);
+        else xmm_result(&x, &y, cc, width, op->rep != 0);
         memcpy(&SSE_XMMREG(op->dst), &x, 16);
     }
     return true;
@@ -187,6 +218,23 @@ bool rs_xmm_decoded(const RSOp *op, uint8_t **stored)
 
 bool rs_xmm(const RSOp *op, unsigned sub, bool prefix66)
 {
+    if (!op->rep && (rs_half_move(sub) || sub == 0x50)) {
+        unsigned m = rs_octet(), reg = (m >> 3) & 7;
+        bool store = sub & 1;
+        if (sub == 0x50 ? m < 0xc0 : m >= 0xc0 && (store || prefix66)) {
+            EXCEPTION(UD_EXCEPTION, 0);
+        }
+        uint32_t offset = m < 0xc0 ? rs_ea(m) : 0;
+        check_xmm(prefix66 ? 8 : 4);
+        CPU_WORKCLOCK(2);
+        if (sub == 0x50) rs_put(reg, 4, sign_mask(m & 7, prefix66));
+        else if (m >= 0xc0) half_move(reg, m & 7, sub & 4, NULL);
+        else {
+            RSOperand mem = rs_prepare(offset, 8, 1, store);
+            rs_transfer(mem, rs_simd_register(reg, 16) + (sub & 4 ? 8 : 0), 0, 8, store);
+        }
+        return true;
+    }
     if (sub == 0x7c || sub == 0x7d || sub == 0xd0 || sub == 0x140 || sub == 0x141) {
         RSOp v = *op;
         if (!rs_decode_horizontal(&v, sub, prefix66) || !rs_extensions(rs_vector_extension(v.cc))) {

@@ -359,7 +359,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         // stack operation, the next instruction can already have changed.
         return store.size && rs_aliases(store.address, store.size, code, size) ? END : MORE;
     }
-    if (k == RS_XMM_RAM || (k == RS_PACK && rs_xmm_encoding(o->cc))) {
+    if (k == RS_XMM_DIRECT || (k == RS_PACK && rs_xmm_encoding(o->cc))) {
         uint8_t *stored = NULL;
         if (!rs_xmm_decoded(o, &stored)) return ASSIST;
         s->pc = next;

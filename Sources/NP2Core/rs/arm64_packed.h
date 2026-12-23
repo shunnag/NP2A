@@ -255,6 +255,8 @@ static void vector_float(Emit *e, const RSOp *o, unsigned d, unsigned s)
         return;
     }
     switch (o->cc) {
+    case RSV_LOW64:  put(e, 0x6e084400 | (s << 5) | d); return; // INS D[0], D[1]
+    case RSV_HIGH64: put(e, 0x6e180400 | (s << 5) | d); return; // INS D[1], D[0]
     case RSV_ANDPS:  op2(e, 0x4e201c00, d, d, s); return;
     case RSV_ANDNPS: op2(e, 0x4e601c00, d, s, d); return;
     case RSV_ORPS:   op2(e, 0x4ea01c00, d, d, s); return;
