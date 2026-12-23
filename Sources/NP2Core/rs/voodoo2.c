@@ -236,7 +236,10 @@ bool rs_v2_movsd(uint32_t address, const void *source, unsigned bytes)
 
 void rs_v2_retrace(void)
 {
-    v2_finish();
+    // RS3D only queues to a hidden back buffer with no pending flip on
+    // either board. All writes that can arm a flip flush it first. A
+    // plain scan of the front buffer need not split a long RS3D batch.
+    if (v2_submitted) v2_finish();
     if (rs_v2_count == 2 && v2_linked(v2_chip, v2_chip + 1))
         v2_vblank(v2_chip, v2_chip + 1);
     else for (unsigned i = 0; i < rs_v2_count; ++i)

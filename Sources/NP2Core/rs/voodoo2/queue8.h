@@ -71,6 +71,22 @@ static void rs8_flush(void)
     *a = (RS8Queue){0};
 }
 
+// A DP2 draw may refer to a mutable surface, even at exactly the same
+// guest address. Share the last immutable snapshot only on a full byte
+// match, including row padding and all mip levels.
+static bool rs8_same_image(const RS8Queue *a, const RS8Target *r, const unsigned *sizes)
+{
+    if (!a->materials) return false;
+    const RS8Image *old = &a->map.materials[a->materials - 1].image;
+    const RS8Image *img = &r->q->image;
+    if (old->width != img->width || old->height != img->height ||
+        old->format != img->format || old->levels != img->levels) return false;
+    for (unsigned j = 0; j < img->levels; ++j)
+        if (old->pitch[j] != img->pitch[j] ||
+            memcmp(a->map.textures + old->offset[j], r->ram + img->offset[j], sizes[j])) return false;
+    return true;
+}
+
 // Very small primitives stay on the CPU. The bounded
 // rectangle also makes each signed edge product exact in a Metal int.
 static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
@@ -114,8 +130,9 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     RS8Queue *a = &rs8_queue;
     RS8Region *b = &a->region;
     if (rs8_pending() && (a->chip != r->chip || b->cards != q->cards || a->width != q->width ||
-        a->height != q->height || RS8_GROUP - b->faces < q->count || bytes > RS8_SNAPSHOT - a->used))
-        rs8_flush();
+        a->height != q->height || RS8_GROUP - b->faces < q->count)) rs8_flush();
+    bool reuse = bytes && rs8_same_image(a, r, sizes);
+    if (!reuse && bytes > RS8_SNAPSHOT - a->used) rs8_flush();
     if (!rs8_pending()) {
         if (!rs8_metal_map(&a->map)) return false;
         b->cards = q->cards;
@@ -136,8 +153,8 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     unsigned index = a->materials++;
     RS8Material *m = a->map.materials + index;
     m->style = q->style;
-    m->image = *image;
-    for (unsigned j = 0; j < image->levels; ++j) {
+    m->image = reuse ? m[-1].image : *image;
+    if (!reuse) for (unsigned j = 0; j < image->levels; ++j) {
         memcpy(a->map.textures + a->used, r->ram + image->offset[j], sizes[j]);
         m->image.offset[j] = a->used;
         a->used += (sizes[j] + 3) & ~3u;

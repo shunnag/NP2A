@@ -126,7 +126,10 @@ static void exercise(unsigned cards, bool fill)
         }
         // Make the corners non-rectangular and vary edge equality.
         if (!fill && (j & 2)) v[0].y += 19.125f;
-        texture(&q.image, ram, fill ? RS8_8888 : j % 7, fill ? 1 : RS8_LODS);
+        // Unchanged, then a one-byte in-place edit at the end of the
+        // same allocation. Only the first pair may share a snapshot.
+        if (fill && j == 2) ram[q.image.offset[0] + 256 * 1024 - 1] ^= 0xff;
+        else if (!fill || j != 1) texture(&q.image, ram, fill ? RS8_8888 : j % 7, fill ? 1 : RS8_LODS);
         static const unsigned weights[] = {1, 2, 3, 4, 5, 6, 9, 10};
         q.style = (RS8Style){
             .cull = 1, .shade = 1 + (j & 1), .z = !fill && j % 3, .compare_z = 1 + j % 8,
@@ -145,6 +148,7 @@ static void exercise(unsigned cards, bool fill)
         uint64_t mid = now();
         cpu_time += mid - start;
         assert(rs8_enqueue(&test, v));
+        if (fill && j < 3) assert(rs8_queue.used == (1u + (j == 2)) * 256 * 1024);
         gpu_time += now() - mid;
         if (!fill) {
             memset(v, 0xcc, sizeof v);
