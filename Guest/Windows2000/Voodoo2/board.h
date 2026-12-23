@@ -151,8 +151,9 @@ static inline NTSTATUS upload(Board *b, const RS3DTexture *tex)
         NTSTATUS status = apply_registers(b);
         if (!NT_SUCCESS(status)) return status;
     }
-    for (unsigned i = 0; i < sizeof(tex->pair)/sizeof(ULONG); ++i)
-        put(b, TEX + 4*i, tex->pair[i]);
+    // Level zero is one contiguous PCI aperture. Order the whole
+    // upload before the FIFO notification, with a single HAL call.
+    WRITE_REGISTER_BUFFER_ULONG(b->words + TEX / 4, (PULONG)tex->pair, sizeof(tex->pair) / sizeof(ULONG));
     b->uploaded = TRUE;
     return STATUS_SUCCESS;
 }
@@ -184,13 +185,9 @@ static NTSTATUS submit(Board *b, const RS3DScene *s, unsigned bytes, BOOLEAN win
     if (!NT_SUCCESS(status)) return status;
     for (ULONG j = 0; j < s->triangles; ++j) {
         emit(b, (1u << 28) | (1u << 12) | (1u << 10) | (3u << 6) | 3);
-        for (ULONG k = 0; k < 3; ++k) {
-            const RS3DVertex *v = s->v + j*3+k;
-            emit(b, v->x);
-            emit(b, v->y);
-            emit(b, v->color);
-            emit(b, v->z);
-        }
+        _Static_assert(3 * sizeof(RS3DVertex) == 12 * sizeof(ULONG), "type 3 vertex layout");
+        WRITE_REGISTER_BUFFER_ULONG(b->words + FIFO / 4 + b->cursor, (PULONG)(s->v + j*3), 12);
+        b->cursor += 12;
     }
     return publish(b, !windowed);
 }
@@ -211,15 +208,9 @@ static inline NTSTATUS submit_tex(Board *b, const RS3DTexScene *s, unsigned byte
     if (!NT_SUCCESS(status)) return status;
     for (ULONG j = 0; j < s->triangles; ++j) {
         emit(b, (1u << 15) | (1u << 14) | (1u << 12) | (3u << 6) | 3);
-        for (ULONG k = 0; k < 3; ++k) {
-            const RS3DTexVertex *v = s->v + j*3+k;
-            emit(b, v->x);
-            emit(b, v->y);
-            emit(b, v->z);
-            emit(b, v->rw);
-            emit(b, v->s);
-            emit(b, v->t);
-        }
+        _Static_assert(3 * sizeof(RS3DTexVertex) == 18 * sizeof(ULONG), "type 3 vertex layout");
+        WRITE_REGISTER_BUFFER_ULONG(b->words + FIFO / 4 + b->cursor, (PULONG)(s->v + j*3), 18);
+        b->cursor += 18;
     }
     return publish(b, !windowed);
 }
