@@ -295,7 +295,11 @@ bool rs_lower_target(RSBlock *b, RSCode *code, bool video, bool afp, bool scratc
     for (; n; --n) {
         const RSOp *last = &b->op[n - 1];
         if (last->kind < RS_JMP && n < 4) break;
-        if (n < b->count && last->kind < RS_JMP && n + 1 < b->count) continue;
+        // Long packed runs can end in an unsupported operation (or
+        // overflow the bounded set of memory operands). Guard the
+        // straight prefix, then fetch the rest at its exact next IP.
+        if (n + 1 < b->count && last->kind < RS_JMP &&
+            (n < 6 || last->kind != RS_PACK)) continue;
         RSFlow flow = {0};
         if (!plan(b, &flow, n)) continue;
         // A conditional access could incur a different number of waits

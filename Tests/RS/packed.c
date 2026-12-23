@@ -142,6 +142,58 @@ static unsigned cached_vectors(unsigned op, unsigned width)
     }
     return 1024;
 }
+
+// Eight independent memory windows fit. An additional access, or an
+// unsupported operation followed by another instruction, must stay at
+// the next IP. A late guard also covers the earlier store in the prefix.
+static void packed_prefix(void)
+{
+    for (unsigned tail = 0; tail < 2; ++tail) {
+        unsigned n = tail ? 6 : RS_MAX_MEMORY;
+        uint8_t code[RS_MAX_BYTES];
+        for (unsigned i = 0; i <= n; ++i) {
+            // movups [ebx], xmm1 / movups xmm0, [ebx + disp8]
+            code[4*i] = 0x0f;
+            code[4*i+1] = i ? 0x10 : 0x11;
+            code[4*i+2] = i ? 0x43 : 0x4b;
+            code[4*i+3] = (i % n) * 16;
+        }
+        code[4*n+4] = 0x41;
+        if (tail) {
+            code[4*n] = 0x50; // PUSH EAX
+            code[4*n+1] = 0x41; // INC ECX
+        }
+        RSBlock b = {0};
+        RSCode out;
+        rs_decode_block(&b, code, 4*n + (tail ? 2 : 5), 3);
+        assert(b.count == n + 2 && rs_lower(&b, &out));
+        assert(b.plan.size == 4*n && b.plan.nmem == n && b.plan.count == n);
+        assert(b.plan.xmm && !b.plan.loop && !b.plan.conditional);
+        RSNative run = rs_host_publish(out.words, out.bytes);
+        assert(run);
+        int cycles = 0;
+        for (unsigned i = 0; i < n; ++i) cycles += b.op[i].cycles;
+        for (unsigned fault = 0; fault <= n; ++fault) {
+            int budget = b.plan.minimum;
+            RSFrame f = {.budget = budget};
+            RSVector mem[RS_MAX_MEMORY], want[RS_MAX_MEMORY];
+            memset(&f.vectors[1], 0xe7, 16);
+            for (unsigned i = 0; i < n; ++i) {
+                memset(mem + i, 17 + i, 16);
+                f.window[i] = rs_window((uintptr_t)mem, i * 16 + (fault == i), 0);
+            }
+            memcpy(want, mem, 16*n);
+            if (fault == n) want[0] = f.vectors[1];
+            run(&f);
+            assert(!memcmp(want, mem, 16*n));
+            assert(!f.taken && !f.r[RS_CX] && !f.r[RS_SP]);
+            assert(f.iterations == (fault == n));
+            assert(f.budget == (fault == n ? budget - cycles : budget));
+            RSVector expected = fault == n ? mem[n - 1] : (RSVector){0};
+            assert(!memcmp(&expected, f.vectors, 16));
+        }
+    }
+}
 #endif
 
 #include "media-vectors.inc"
@@ -202,6 +254,7 @@ int main(int argc, char **argv)
     if (!samples || samples > 1000000) return 2;
     unsigned count = 0;
 #if defined(__aarch64__)
+    packed_prefix();
     unsigned cached = 0;
 #endif
     for (size_t i = 0; i < sizeof(ops) / sizeof(*ops); i++)
