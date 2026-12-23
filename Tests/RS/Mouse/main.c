@@ -7,6 +7,7 @@
 
 static const np2a_core_api *api;
 static unsigned frames, status[12], seen[12];
+static int npdisp, pointer;
 static void require(int ok, const char *what, int line)
 {
     if (!ok) {
@@ -40,7 +41,7 @@ static void run(unsigned count)
             if (n > 4096) n = 4096;
             CHECK(api->audio_pull(samples, n) == n);
         }
-        if (!(frames % 5000)) {
+        if (!pointer && !(frames % 5000)) {
             np2a_rs_status s = {0};
             np2a_framebuffer fb;
             CHECK(api->rs_get_status(&s) == NP2A_OK && api->get_framebuffer(&fb) == NP2A_OK);
@@ -48,6 +49,8 @@ static void run(unsigned count)
         }
     }
 }
+
+#include "pointer.h"
 
 static void key(unsigned code)
 {
@@ -85,7 +88,9 @@ static void desktop(const char *disk, unsigned wait)
     np2a_rs_status s = {0};
     CHECK(api->rs_get_status(&s) == NP2A_OK);
     CHECK(s.processors == 2 && s.apic_present && s.online_mask == 3);
-    CHECK(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 800 && fb.height == 600);
+    CHECK(api->get_framebuffer(&fb) == NP2A_OK);
+    CHECK(fb.width == (npdisp ? 1024 : 800) && fb.height == (npdisp ? 768 : 600));
+    if (npdisp) CHECK(rs_test_shape() != 0);
     CHECK(api->fdd_insert(0, disk, true) == NP2A_OK);
     run(180);
 }
@@ -94,7 +99,7 @@ static void enter(void)
 {
     launch("a:\\rswcheck.exe", 3);
     run(240);
-    api->mouse_position(true, 24576, 21845);
+    api->mouse_position(true, npdisp ? 19200 : 24576, npdisp ? 17067 : 21845);
     run(120);
     CHECK(api->mouse_position_used());
 }
@@ -133,7 +138,9 @@ int main(int argc, char **argv)
     int legacy = argc == 5 && !strcmp(argv[4], "--legacy");
     int prepare = argc == 5 && !strcmp(argv[4], "--prepare");
     int installed = argc == 5 && !strcmp(argv[4], "--installed");
-    if (argc != 4 && !legacy && !prepare && !installed) return 2;
+    pointer = argc == 5 && !strcmp(argv[4], "--pointer");
+    if (argc != 4 && !legacy && !prepare && !installed && !pointer) return 2;
+    npdisp = getenv("NP2A_TEST_ND2") != NULL;
     setbuf(stdout, NULL);
     api = np2a_core_ia32();
     np2a_config c;
@@ -150,7 +157,12 @@ int main(int argc, char **argv)
     CHECK(preset < api->cpu_preset_count() && api->cpu_preset_apply(preset) == NP2A_OK);
     CHECK(api->hdd_set(NP2A_HDD_IDE0, argv[3]) == NP2A_OK);
     api->reset();
-    desktop(argv[2], 17000);
+    if (pointer) {
+        check_pointer(atoi(argv[2]));
+        api->terminate();
+        return 0;
+    }
+    desktop(argv[2], npdisp ? 18000 : 17000);
     if (!installed) {
         change(0);
         if (prepare) {

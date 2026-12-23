@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Test the Windows 2000 wheel driver on a private 2-CPU copy. Only an
-explicit --output keeps a new HDI. Requires automatic administrator logon
-and an Xe10 800x600 desktop with NPMOUSE 1.1 installed.
+explicit --output keeps a new HDI. Requires automatic administrator logon,
+NPMOUSE 1.1 and either Xe10 at 800x600 or NPDISP 0.3 at 1024x768.
+--pointer alone compares NPDISP with Windows cursor drawing without
+installing any driver. Use a static desktop without open windows.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -44,27 +46,75 @@ def build_host(root, *, legacy=False):
             raise SystemExit("Review the temporary legacy mouse host")
         file.write_bytes(code.replace(point, b'{"zzz", np2sysp_mw1, NULL, 0}'))
     (root / "Bench").mkdir()
-    shutil.copy2(MOUSE["TEST"] / "main.c", root / "Bench")
+    for name in ("main.c", "pointer.h"):
+        shutil.copy2(MOUSE["TEST"] / name, root / "Bench")
+    with (root / "Sources/NP2Core/rs/display.c").open("a") as out:
+        out.write("""
+__attribute__((visibility("default"))) unsigned rs_test_shape(void)
+{
+    return rs_nd2.shape ? rs_nd2.cursor.format : 0;
+}
+""")
     return B["compile_bench"](root, manifest)
 
 
-def run_trial(binary, tmp, llvm, disk, *, trial_driver=None, legacy=False, pci=False, output=None):
+def configuration(npdisp, pci):
+    settings = VD["SETTINGS"]
+    if npdisp:
+        settings += "rs_nd2=true\n"
+    else:
+        settings = settings.replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
+    if pci:
+        settings = settings.replace("USE98PCI=false", "USE98PCI=true")
+    return settings + "SNDboard=04\nrs_apic=true\nSYSIOMSK=ff00\n"
+
+
+def run_pointer(binary, tmp, disk, *, pci=False):
+    original = VD["digest"](disk)
+    reference = None
+    try:
+        # Reverse the order in the second pair. Every boot has a private
+        # state file and a fresh copy of exactly the same installation.
+        for i, enabled in enumerate((1, 0, 0, 1)):
+            vm = tmp / f"pointer{i}"
+            vm.mkdir(mode=0o700)
+            (vm / "np2a.ini").write_text(configuration(True, pci))
+            hdi = vm / "system.hdi"
+            VD["duplicate_hdi"](disk, hdi)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("NP2A_TEST_", "NP2A_RS_"))}
+            env["NP2A_RS_NPDISP_POINTER"] = str(enabled)
+            subprocess.run([binary, vm, str(enabled), hdi, "--pointer"], cwd=vm,
+                           check=True, env=env, timeout=1800)
+            data = (vm / "samples.rgb").read_bytes()
+            if len(data) != 3 * 480 * 256 * 3 or (reference is not None and reference != data):
+                raise SystemExit("Pointer regions differ. Inspect desktop activity and cursor drawing.")
+            reference = data
+            shutil.rmtree(vm)
+    finally:
+        if original != VD["digest"](disk):
+            raise SystemExit("Source HDI changed during this test")
+    print("Pointer: 368640 RGB pixels match in four boots, original unchanged", flush=True)
+
+
+def run_trial(binary, tmp, llvm, disk, *, trial_driver=None, legacy=False, pci=False,
+              npdisp=False, output=None):
     if output and (legacy or trial_driver is not None):
         raise ValueError("Export requires the standard RSMOUSE driver and wheel support")
     tmp.mkdir(mode=0o700)
     floppy = tmp / "TRIAL.HDM"
     files = MOUSE["build"](tmp, llvm, trial=True, trial_driver=trial_driver)
     floppy.write_bytes(MOUSE["MEDIA"]["floppy"](files))
-    settings = VD["SETTINGS"].replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
-    if pci:
-        settings = settings.replace("USE98PCI=false", "USE98PCI=true")
+    settings = configuration(npdisp, pci)
 
     def boot(folder, source, *mode):
         folder.mkdir(mode=0o700)
-        (folder / "np2a.ini").write_text(settings + "SNDboard=04\nrs_apic=true\nSYSIOMSK=ff00\n")
+        (folder / "np2a.ini").write_text(settings)
         hdi = folder / "system.hdi"
         VD["duplicate_hdi"](source, hdi)
-        subprocess.run([binary, folder, floppy, hdi, *mode], timeout=1800, check=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("NP2A_TEST_", "NP2A_RS_"))}
+        if npdisp:
+            env["NP2A_TEST_ND2"] = "1"
+        subprocess.run([binary, folder, floppy, hdi, *mode], env=env, timeout=1800, check=True)
         return hdi
 
     original = VD["digest"](disk)
@@ -82,12 +132,15 @@ def run_trial(binary, tmp, llvm, disk, *, trial_driver=None, legacy=False, pci=F
         print("Original HDI verified unchanged", flush=True)
     if output:
         VD["publish_hdi"](prepared, output)
-        print(f"RSMOUSE copy for --rsmouse{' --pci' if pci else ''}: {output}", flush=True)
+        print(f"RSMOUSE copy for --rsmouse{' --pci' if pci else ''}"
+              f"{' --display npdisp' if npdisp else ''}: {output}", flush=True)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--llvm-mingw", type=Path, required=True)
+    p.add_argument("--llvm-mingw", type=Path, help="required unless using --pointer")
+    p.add_argument("--display", choices=("xe10", "npdisp"))
+    p.add_argument("--pointer", action="store_true", help="compare cursor paths on a configured NPDISP desktop")
     p.add_argument("--hdi", type=Path, required=True, help="powered-off source installation, copied before boot")
     p.add_argument("--legacy", action="store_true", help="test a host without the mw1 command")
     p.add_argument("--pci", action="store_true", help="use only with an already PCI-ready installation")
@@ -96,14 +149,22 @@ def main():
     disk = args.hdi.expanduser().resolve()
     if not disk.is_file() or disk.suffix.lower() != ".hdi":
         p.error("expected an installed HDI")
+    if args.pointer and (args.legacy or args.output or args.display == "xe10"):
+        p.error("--pointer requires NPDISP and cannot be combined with --output or --legacy")
+    if not args.pointer and not args.llvm_mingw:
+        p.error("wheel tests require --llvm-mingw")
     if args.output and (args.legacy or args.output.suffix.lower() != ".hdi" or
                         os.path.lexists(args.output) or not args.output.parent.is_dir()):
         p.error("--output requires an unused .hdi in an existing directory and no --legacy")
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="rs-wheel-") as folder:
         root = Path(folder).resolve()
-        run_trial(build_host(root / "host", legacy=args.legacy), root / "vm",
-                  args.llvm_mingw, disk, legacy=args.legacy, pci=args.pci, output=args.output)
+        host = build_host(root / "host", legacy=args.legacy)
+        if args.pointer:
+            run_pointer(host, root, disk, pci=args.pci)
+        else:
+            run_trial(host, root / "vm", args.llvm_mingw, disk, legacy=args.legacy,
+                      pci=args.pci, npdisp=args.display == "npdisp", output=args.output)
 
 
 if __name__ == "__main__":

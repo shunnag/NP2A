@@ -39,6 +39,10 @@ class WheelCopies(unittest.TestCase):
             self.assertEqual(image.stat().st_mode & 0o777, 0o600)
             ini = (directory / "np2a.ini").read_text().splitlines()
             self.assertIn("USE98PCI=" + str(pci).lower(), ini)
+            nd2 = options.get("npdisp", False)
+            self.assertIn("USE_CLGD=" + str(not nd2).lower(), ini)
+            self.assertEqual("rs_nd2=true" in ini, nd2)
+            self.assertEqual("NP2A_TEST_ND2" in kw["env"], nd2)
             mode = args[0] if args else "trial"
             self.events.append(mode)
             if mode == "--installed":
@@ -66,6 +70,41 @@ class WheelCopies(unittest.TestCase):
     def test_existing_pci_mode(self):
         self.trial(pci=True)
         self.assertEqual(self.events, ["--prepare", "--installed"])
+
+    def test_existing_npdisp_mode(self):
+        self.trial(npdisp=True, pci=True)
+        self.assertEqual(self.events, ["--prepare", "--installed"])
+
+    def pointers(self, fail=False):
+        run = subprocess.run
+
+        def boot(command, **kw):
+            if command[0] != "mock-guest":
+                return run(command, **kw)
+            _, directory, enabled, hdi, option = command
+            self.assertEqual(option, "--pointer")
+            self.assertEqual(kw["cwd"], directory)
+            self.assertEqual(kw["env"]["NP2A_RS_NPDISP_POINTER"], enabled)
+            self.assertEqual(hdi.read_bytes(), b"NPMOUSE")
+            self.assertFalse(hdi.samefile(self.original))
+            hdi.write_bytes(b"test only")
+            self.events.append(enabled)
+            data = b"x" if fail and len(self.events) == 3 else b"y"
+            (directory / "samples.rgb").write_bytes(data * 3 * 480 * 256 * 3)
+
+        with patch.object(subprocess, "run", boot), redirect_stdout(StringIO()):
+            TEST["run_pointer"]("mock-guest", self.root, self.original)
+
+    def test_pointer_order_and_isolation(self):
+        self.pointers()
+        self.assertEqual(self.events, ["1", "0", "0", "1"])
+        self.assertEqual(list(self.root.iterdir()), [self.original])
+
+    def test_pointer_mismatch(self):
+        with self.assertRaisesRegex(SystemExit, "regions differ"):
+            self.pointers(fail=True)
+        self.assertEqual(self.events, ["1", "0", "0"])
+        self.assertEqual(self.original.read_bytes(), b"NPMOUSE")
 
     def test_legacy_never_writes_output(self):
         self.trial(export=False, legacy=True)
