@@ -804,7 +804,7 @@ static void rgb565(void)
     assert(get(ND2_HAS_565) == ND2_RGB565);
     uint32_t *output = device.output;
     for (unsigned i = 0; i < 3; ++i) {
-        unsigned w = widths[i], h = heights[i], back = (16u << 20) - w*h*2;
+        unsigned w = widths[i], h = heights[i], back = ND2_DD_END - w*h*2;
         put(0x18, 2);
         put(8, w); put(12, h); put(16, 16); put(20, w*2+4);
         put(0x18, ND2_RGB565);
