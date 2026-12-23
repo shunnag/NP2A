@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
 ROM = 0xfbe00
+DMI = ROM - 1536
 RAM_SIZE = 0x200000
 SUCCESS = 0x52539821
 
@@ -25,10 +26,36 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+def check_smbios(rom, n):
+    require(rom[:4] == b"_SM_" and rom[5:8] == bytes((31, 2, 3)) and not sum(rom[:31]) % 256 and
+            rom[16:21] == b"_DMI_" and not sum(rom[16:31]) % 256 and
+            all(not sum(rom[k::2]) % 256 for k in (0, 1)), "bad SMBIOS or PC-98 ROM checksum")
+    size, address, count = struct.unpack_from("<HIH", rom, 22)
+    end = 32 + size
+    require(address == DMI + 32 and 32 < end <= len(rom) - 2 and not any(rom[end:-2]),
+            "invalid SMBIOS range or non-empty padding")
+    pos, cpus, longest = 32, 0, 0
+    for _ in range(count):
+        require(pos + 4 <= end, "truncated SMBIOS record")
+        kind, length = rom[pos:pos+2]
+        require(length >= 4 and pos + length <= end, "invalid SMBIOS record size")
+        stop = rom.find(b"\0\0", pos + length, end)
+        require(stop >= 0 and (kind == 127) == (stop + 2 == end), "invalid SMBIOS terminator")
+        if kind == 4:
+            require(length >= 25 and struct.unpack_from("<I", rom, pos+8)[0] == 0x306d4 and
+                    rom[pos+24] == 0x41, "unexpected SMBIOS processor")
+            cpus += 1
+        longest = max(longest, stop + 2 - pos)
+        pos = stop + 2
+    require(pos == end and cpus == n and longest == struct.unpack_from("<H", rom, 8)[0],
+            "inconsistent SMBIOS inventory")
+
+
 def check_mp(ram, n, apic=False):
     if n == 1 and not apic:
-        require(not any(ram[ROM:ROM+512]), "non-empty MP ROM in single CPU mode")
+        require(not any(ram[DMI:ROM+512]), "unexpected SMBIOS or MP ROM without APIC")
         return
+    check_smbios(ram[DMI:ROM], n)
     p, h = ram[ROM:ROM+16], ram[ROM+16:ROM+60]
     require(p[:4] == b"_MP_" and int.from_bytes(p[4:8], "little") == ROM+16 and
             p[8:10] == b"\x01\x04" and not sum(p) % 256, "bad MP floating pointer")
@@ -241,12 +268,12 @@ def uniprocessor(before, after, label):
     tb, b, s = after
     require(ta[:-1] == tb[:-1] and ta[-1].split()[2] == tb[-1].split()[2],
             label + ": frame or extended memory differences")
-    require(a[:ROM] == b[:ROM] and a[ROM+512:] == b[ROM+512:],
-            label + ": unexpected differences outside the MP table")
+    require(a[:DMI] == b[:DMI] and a[ROM+512:] == b[ROM+512:],
+            label + ": unexpected differences outside the checked SMBIOS and MP tables")
     require(s["online"] == 1 and s["starts"] == s["slices"] == s["ipis"] == 0,
             label + ": a uniprocessor guest unexpectedly started another CPU")
     print(f"{label}: {len(ta)-1} frames, APs parked, only {sum(x!=y for x,y in zip(a,b))} "
-          "bytes differ in the MP table", flush=True)
+          "bytes differ in the SMBIOS and MP tables", flush=True)
 
 
 def damaged_states(temp, blob):
