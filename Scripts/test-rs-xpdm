@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import runpy
 import shutil
+from statistics import median
 import subprocess
 import sys
 import tempfile
@@ -199,7 +200,7 @@ def windows(tmp, host, floppy, args):
     source = args.hdi.resolve(strict=True)
     original = VD["digest"](source)
 
-    def boot(name, mode, disk, *, slow=False, blit=True):
+    def boot(name, mode, disk, *, slow=False, blit=True, scalar=False):
         folder = tmp / name
         folder.mkdir(mode=0o700)
         copy = folder / "system.hdi"
@@ -217,6 +218,10 @@ def windows(tmp, host, floppy, args):
             env["XPDM_SLOW"] = "1"
         if not blit:
             env["XPDM_GDI"] = "1"
+        if args.compare_upload and mode == "verify":
+            env["XPDM_UPLOAD"] = "1"
+            if scalar:
+                env["XPDM_SCALAR"] = "1"
         if args.verify_metal:
             env["NP2A_RS_VERIFY_V2_METAL"] = "1"
         elif args.cpu:
@@ -277,6 +282,20 @@ def compare(tmp, args, installed, boot):
             print(f"{label}, {args.frames} identical images. First to last present: {old} -> {new} "
                   f"guest retraces ({old/new:.2f}x). Not a wall-clock frame rate.")
 
+    if args.compare_upload:
+        scalar = boot("scalar", "verify", installed, scalar=True).parent
+        measure("individual PCI writes", scalar)
+
+        def intervals(folder):
+            data = (folder / "thread-ns.txt").read_text().splitlines()
+            rows = [[int(v) for v in line.split()] for line in data]
+            if len(rows) != args.frames - 1 or any(len(r) != 2 or min(r) <= 0 for r in rows):
+                raise SystemExit("Missing CPU intervals")
+            return [median(series) / 1000 for series in zip(*rows)]
+
+        print("Median Mac core-thread CPU time between presentations, including checks")
+        for label, old, new in zip(("Plain", "Indexed, Z16"), intervals(scalar), intervals(fast)):
+            print(f"{label}: scalar {old:.0f} us, batched {new:.0f} us, {old/new:.2f}x")
     if args.compare_transfer:
         measure("WDM readback", boot("reference", "verify", installed, slow=True).parent)
     if args.compare_blit:
@@ -316,6 +335,7 @@ def main():
     p.add_argument("--texture", action="store_true", help="use a single 256x256 RGB565 video texture via Direct3D 7")
     p.add_argument("--frames", type=int, default=12)
     p.add_argument("--compare-transfer", action="store_true", help="compare with WDM readback over PCI")
+    p.add_argument("--compare-upload", action="store_true", help="compare PCI REP MOVSD with scalar writes")
     p.add_argument("--compare-blit", action="store_true", help="compare DirectDraw against the NT5 CPU blit")
     p.add_argument("--png", type=Path, help="new PNG path for the verified final screen")
     gpu = p.add_mutually_exclusive_group()
@@ -333,12 +353,15 @@ def main():
         if (not args.cards or not args.hdi or args.hdi.suffix.lower() != ".hdi" or
                 output.suffix.lower() != ".hdi" or os.path.lexists(output) or not output.parent.is_dir()):
             p.error("--save-d3d7-hdi requires --hdi, 1 or 2 cards and an unused .hdi in an existing directory")
-        if args.cpu or args.verify_metal or args.compare_transfer or args.compare_blit or args.texture or args.frames != 12:
+        if (args.cpu or args.verify_metal or args.compare_transfer or args.compare_blit
+                or args.compare_upload or args.texture or args.frames != 12):
             p.error("--save-d3d7-hdi runs the interactive textured demo with the app's normal settings")
         args.app = args.app or ROOT / "out/NP2A-RS.app"
         runpy.run_path(str(ROOT / "Scripts/test-rs-app-win2000"))["checked_app"](args.app)
     elif args.app:
         p.error("--app requires --save-d3d7-hdi")
+    if args.compare_upload and not (args.texture and args.hdi):
+        p.error("--compare-upload requires --texture and --hdi")
     if args.compare_blit and not (args.texture and args.hdi):
         p.error("--compare-blit requires --texture and --hdi")
     if args.texture and not args.cards:

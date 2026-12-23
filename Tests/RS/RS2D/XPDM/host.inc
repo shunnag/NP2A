@@ -1,6 +1,7 @@
 /* Only compiled into the private host. The Windows app reports public
  * DirectX results. The driver and PCI device are independent witnesses.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include <time.h>
 extern void xpdm_inventory(unsigned cards);
 extern unsigned xpdm_pixels(unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned,
                             unsigned, uint32_t *);
@@ -13,6 +14,7 @@ static uint32_t scene[480][640], reference_scene[480][640];
 static unsigned depth, zPitch, zcopies, indexed, imageAddress, uploads, presents, rectangles;
 static FILE *images;
 static unsigned zPhase, zCases, zStep, opens, closes, sessionFrames;
+static uint64_t cpuTimes[2][240];
 
 // Preserve the first pass privately. The second pass uses a different
 // API and draw order. Check each pixel, independent of the guest hash.
@@ -210,6 +212,10 @@ static void xpdm_user(unsigned id, unsigned value)
         CHECK(checked == pass * requested + value && observed == checked + 2 && value < requested);
         if (!value) begin_at[pass] = frames;
         end_at[pass] = frames;
+        if (getenv("XPDM_UPLOAD")) {
+            CHECK(value < 240);
+            cpuTimes[pass][value] = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+        }
         if (++checked == 2 * requested) screenshot = frames + 3;
         break;
     }
@@ -295,6 +301,14 @@ static void xpdm_summary(void)
     printf("D3D7: %u RGB, %u HAL, %u maps released, %u pairs of identical frames (%u plain, %u indexed Z16 "
            "retraces)\n",
            first_sw, first_hw, unmapped, indexed, plain, reverse);
+    if (getenv("XPDM_UPLOAD")) {
+        FILE *timings = fopen("thread-ns.txt", "wx");
+        CHECK(timings && cards && requested <= 240);
+        for (unsigned j = 1; j < requested; ++j)
+            CHECK(fprintf(timings, "%llu %llu\n", cpuTimes[0][j] - cpuTimes[0][j - 1],
+                          cpuTimes[1][j] - cpuTimes[1][j - 1]) > 0);
+        CHECK(fclose(timings) == 0);
+    }
     FILE *s = fopen("result.txt", "wx");
     CHECK(s);
     fprintf(s, "%u %u %u %u\n", cards, checked, plain, reverse);

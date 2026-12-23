@@ -43,6 +43,11 @@ def observe_bus(edit, observer):
         }""")
         return "static unsigned v2_changes[2], v2_swaps;\n" + s + "\n" + (LAB / "verify-metal.inc").read_text() + "\n" + observer
     edit("rs/voodoo2.c", instrument)
+    edit("rs/voodoo2.c", lambda s: "static unsigned v2_scalar_writes, v2_uploaded[2];\n" +
+         replace(s, "    return v2_upload(v2_chip, rs_v2_count, address, source, bytes);", """
+    if (v2_scalar_writes || !v2_upload(v2_chip, rs_v2_count, address, source, bytes)) return false;
+    v2_uploaded[(address & 0xffffffu) >= V2_TEX] += bytes;
+    return true;"""))
     edit("rs/voodoo2/state.h", lambda s: s.replace("v2_finish();", "v2_checked_finish();"))
     edit("rs/voodoo2/bump.h", lambda s: replace(s,
          "!rs_v2_metal_finish(cards, w->count, &result)",
@@ -56,11 +61,6 @@ def attach_boards(project, edit, *, textures=False):
     option = "#define V2_TEXTURE_SCENE 1\n" if textures else ""
     observe_bus(edit, option + (LAB / "bus.inc").read_text())
     shutil.copy2(LAB / "upload-live.inc", core / "rs")
-    edit("rs/voodoo2.c", lambda s: "static unsigned v2_scalar_writes, v2_uploaded;\n" +
-         replace(s, "    return v2_upload(v2_chip, rs_v2_count, address, source, bytes);", """
-    if (v2_scalar_writes || !v2_upload(v2_chip, rs_v2_count, address, source, bytes)) return false;
-    v2_uploaded += bytes;
-    return true;"""))
     leaf = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
     edit("rs/extended.c", lambda s: replace(s, leaf, leaf + """
     if (leaf == 0x52535632u && CPU_EBX == 0x3257464du &&
@@ -182,6 +182,7 @@ def main():
     p.add_argument("--verify-metal", action="store_true",
                    help="require Metal and compare every accelerated submission with CPU VRAM and counters")
     p.add_argument("--software-only", action="store_true", help="test only the portable raster and scanout model")
+    p.add_argument("--benchmark-upload", action="store_true", help="time a 128 KiB PCI upload in the live RS core")
     p.add_argument("--benchmark", action="store_true", help="compare single, serial and parallel host rendering")
     p.add_argument("--textures", action="store_true", help="render perspective textures in the 1024x768 still")
     p.add_argument("--png", type=Path, help="new file for the exact 1024x768 RGB565 output")
@@ -214,6 +215,10 @@ def main():
         if args.software_only:
             p.error("--verify-metal requires the RS core")
         os.environ["NP2A_RS_VERIFY_V2_METAL"] = "1"
+    if args.benchmark_upload:
+        if args.software_only or args.asan:
+            p.error("--benchmark-upload requires the RS core without --asan")
+        os.environ["NP2A_RS_MEASURE_V2_UPLOAD"] = "1"
     if args.software_only and args.hdi:
         p.error("--hdi requires the RS core")
     if args.benchmark and (not args.software_only or args.asan):

@@ -69,7 +69,7 @@ static void v2_upload_live(void)
                 laddr2paddr(CPU_EDI, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
             }
             v2_scalar_writes = !fast;
-            v2_uploaded = 0;
+            v2_uploaded[0] = v2_uploaded[1] = 0;
             rs_string(0xa5, false);
             const void *view = cpu_rs_data_tlb();
             V2_REQUIRE(view);
@@ -82,8 +82,9 @@ static void v2_upload_live(void)
                 V2_REQUIRE(!memcmp(tlb, view, sizeof tlb));
                 V2_REQUIRE(!memcmp(table, mem + TABLE, sizeof table));
                 V2_REQUIRE(!memcmp(a, b, 2 * sizeof *a));
-                if ((trials[n].from | trials[n].to) & 3) V2_REQUIRE(!v2_uploaded);
-                copied[tex] += v2_uploaded;
+                V2_REQUIRE(!v2_uploaded[!tex]);
+                if ((trials[n].from | trials[n].to) & 3) V2_REQUIRE(!v2_uploaded[tex]);
+                copied[tex] += v2_uploaded[tex];
                 ++tests;
             }
         }
@@ -91,6 +92,39 @@ static void v2_upload_live(void)
     V2_REQUIRE(copied[0] && copied[1]);
     printf("REP MOVSD: %u PCI runs match scalar registers, cycles, TLB, A/D and both cards "
            "(FIFO %u, texture %u bytes)\n", tests, copied[0], copied[1]);
+    // The last trial maps exactly 32 RAM pages to TMU0. Alternate the
+    // order each time. Do not count page-table setup, assertion cost or
+    // a complete renderer in this measurement of one guest REP.
+    if (getenv("NP2A_RS_MEASURE_V2_UPLOAD")) {
+        enum { SAMPLES = 61, WORDS = 32 * 1024 };
+        uint64_t ns[2][SAMPLES];
+        for (unsigned j = 0; j <= SAMPLES; ++j)
+        for (unsigned i = 0; i < 2; ++i) {
+            unsigned fast = i ^ (j & 1);
+            v2_scalar_writes = !fast;
+            v2_chip = fast ? b : a;
+            CPU_STATSAVE = initial;
+            CPU_ESI = R;
+            CPU_EDI = D;
+            CPU_ECX = WORDS;
+            CPU_REMCLOCK = CPU_BASECLOCK = 200000;
+            tlb_flush_all();
+            uint64_t start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+            rs_string(0xa5, false);
+            uint64_t dt = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start;
+            if (j) ns[fast][j-1] = dt;
+            V2_REQUIRE(!CPU_ECX && CPU_ESI == R + 4 * WORDS && CPU_EDI == D + 4 * WORDS);
+            V2_REQUIRE(CPU_REMCLOCK == 200000 - 5 - 5 * WORDS);
+            for (unsigned k = 0; k < 2; ++k)
+                V2_REQUIRE(!memcmp(v2_chip[k].texture[0], mem + RAM, 4 * WORDS));
+        }
+        V2_REQUIRE(!memcmp(a, b, 2 * sizeof *a));
+        for (unsigned k = 0; k < 2; ++k) qsort(ns[k], SAMPLES, sizeof(uint64_t), v2_time_cmp);
+        double scalar = ns[0][SAMPLES / 2] / 1000., fast = ns[1][SAMPLES / 2] / 1000.;
+        printf("SLI REP MOVSD: 128 KiB, median of %u pairs, scalar %.1f us, batched %.1f us, %.2fx\n",
+               SAMPLES, scalar, fast, scalar / fast);
+        v2_scalar_writes = 0;
+    }
     v2_chip = original;
     CPU_STATSAVE = reset;
     tlb_flush_all();

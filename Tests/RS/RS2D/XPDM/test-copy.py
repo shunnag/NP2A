@@ -79,7 +79,7 @@ class PrivateDisplay(unittest.TestCase):
             self.assertEqual(old, self.source)
             output.write_bytes(b"ready")
 
-        args = Namespace(hdi=self.source, prepare_pci=prepare, cards=cards, texture=False,
+        args = Namespace(hdi=self.source, prepare_pci=prepare, cards=cards, texture=False, compare_upload=False,
                          llvm_mingw=self.folder, frames=12, verify_metal=False, cpu=False,
                          app=self.folder / "NP2A-RS.app", save_d3d7_hdi=self.output, png=None)
         with patch.dict(PCI, build_host=lambda folder: "pci", windows=migrate), \

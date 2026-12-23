@@ -5,6 +5,7 @@
 
 V2_API void xpdm_inventory(unsigned cards)
 {
+    v2_scalar_writes = !!getenv("XPDM_SCALAR");
     V2_REQUIRE(pcidev.enable && rs_v2_count == cards);
     for (unsigned i = 0; i < cards; i++) {
         PCIDEVICE p = v2_slot(i);
@@ -109,6 +110,10 @@ V2_API void xpdm_window(unsigned origin, const uint32_t *scene)
 V2_API void xpdm_result(unsigned n)
 {
     V2_REQUIRE(!reference && !v2_submitted && !replays);
+    if (getenv("XPDM_UPLOAD")) {
+        V2_REQUIRE(!!v2_uploaded[0] == !v2_scalar_writes && !!v2_uploaded[1] == !v2_scalar_writes);
+        printf("PCI REP MOVSD: FIFO %u, textures %u bytes\n", v2_uploaded[0], v2_uploaded[1]);
+    }
     if (getenv("NP2A_RS_VERIFY_V2_METAL")) {
         V2_REQUIRE(n && metal_checked == n && !metal_declined);
         printf("Metal and CPU matched all card bytes in %u frames\n", n);
