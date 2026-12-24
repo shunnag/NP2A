@@ -78,7 +78,14 @@ struct FramePublisher {
     init(_ store: FrameStore) { self.store = store }
 
     mutating func offer(_ frame: EmulatorCore.Framebuffer, mode: SpeedMode, at now: UInt64,
-                        sizeChanged: Bool) {
+                        sizeChanged: Bool, flipped: Bool = false) {
+        // A flip supersedes any throttled copy. A clean resize still
+        // informs the session but needs no second upload of those pixels.
+        if flipped {
+            lastCopy = now
+            pending = false
+            if !frame.isDirty { return }
+        }
         guard pending || frame.isDirty || sizeChanged || lastCopy == nil else { return }
         if mode != .normal, !sizeChanged, let lastCopy, now &- lastCopy < 8_000_000 {
             pending = true

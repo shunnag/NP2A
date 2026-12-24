@@ -304,8 +304,12 @@ final class EmulationThread: Sendable {
             let queued = timing ? EmulatorCore.audioAvailable : 0
             let cpuStart = timing ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
             let before = core.emulatedTimeNanoseconds
+            var flipped = false
             if deliverFlips && mode == .normal {
-                core.runFrame(deliveringFlipsTo: context.frameStore)
+                let store = context.frameStore
+                let beforeFlips = store.flips
+                core.runFrame(deliveringFlipsTo: store)
+                flipped = store.flips != beforeFlips
             } else {
                 core.runFrame()
             }
@@ -316,7 +320,8 @@ final class EmulationThread: Sendable {
             var sizeChanged = false
             try? core.withPresentationFramebuffer { fb in
                 sizeChanged = fb.sizeChanged || fb.width != status.screenWidth || fb.height != status.screenHeight
-                context.publisher.offer(fb, mode: mode, at: frameStart, sizeChanged: sizeChanged)
+                context.publisher.offer(fb, mode: mode, at: frameStart, sizeChanged: sizeChanged,
+                                        flipped: flipped)
             }
             while let message = core.pollMessage() {
                 onEvent(self, .message(message))

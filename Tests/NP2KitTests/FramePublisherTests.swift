@@ -5,7 +5,8 @@ import Testing
 
 struct FramePublisherTests {
     private static func offer(_ value: UInt8, to publisher: inout FramePublisher, at now: UInt64,
-                              mode: SpeedMode, dirty: Bool, resized: Bool = false, force: Bool = false) {
+                              mode: SpeedMode, dirty: Bool, resized: Bool = false, force: Bool = false,
+                              flipped: Bool = false) {
         let width = resized ? 2 : 1
         let bytes = [UInt8](repeating: value, count: 4 * width)
         bytes.withUnsafeBytes {
@@ -14,7 +15,7 @@ struct FramePublisherTests {
             if force {
                 publisher.publish(frame, at: now)
             } else {
-                publisher.offer(frame, mode: mode, at: now, sizeChanged: resized)
+                publisher.offer(frame, mode: mode, at: now, sizeChanged: resized, flipped: flipped)
             }
         }
     }
@@ -58,6 +59,38 @@ struct FramePublisherTests {
             Self.offer(2, to: &publisher, at: 8_000_012, mode: .normal, dirty: false)
             #expect(store.sequence == 2)
         }
+    }
+
+    @Test func pageFlipsAreIndependentOfGDCRefreshes() {
+        let store = FrameStore()
+        var publisher = FramePublisher(store)
+        Self.offer(10, to: &publisher, at: 0, mode: .noWait, dirty: true)
+        Self.offer(11, to: &publisher, at: 1, mode: .noWait, dirty: true)
+        #expect(publisher.pending)
+        var bytes = [UInt8](repeating: 12, count: 8)
+        for value in UInt8(12)...13 {
+            bytes[0] = value
+            bytes.withUnsafeBytes {
+                store.publish(width: 2, height: 1, bytesPerRow: 8, pixels: $0, flip: true)
+            }
+            #expect(Self.pixel(store) == value)
+        }
+        bytes[0] = 0
+        Self.offer(14, to: &publisher, at: 2, mode: .normal, dirty: false, resized: true, flipped: true)
+        #expect(!publisher.pending)
+        #expect(Self.pixel(store) == 13)
+        #expect(store.flips == 2)
+        #expect(store.sequence == 3)
+        // Reject incomplete input. A regular write after a successful
+        // page flip must still be published on that same refresh.
+        bytes.withUnsafeBytes {
+            store.publish(width: 2, height: 2, bytesPerRow: 8, pixels: $0, flip: true)
+            store.publish(width: 2, height: 1, bytesPerRow: 8, pixels: $0, flip: true)
+        }
+        Self.offer(15, to: &publisher, at: 3, mode: .normal, dirty: true, resized: true, flipped: true)
+        #expect(Self.pixel(store) == 15)
+        #expect(store.flips == 3)
+        #expect(store.sequence == 5)
     }
 
     @Test func resizeSupersedesPendingAndNormalModeNeverThrottles() {
