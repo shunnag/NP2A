@@ -2,18 +2,17 @@
 // render pass for both expanded and object-space geometry. The guest's
 // vertex and index allocations may already be gone at submission time.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static id<MTLRenderPipelineState> rs8_mesh_pipeline, rs8_point_pipeline;
+static id<MTLRenderPipelineState> rs8_mesh_pipeline, rs8_point_pipeline, rs8_vs_pipeline;
 static id<MTLBuffer> rs8_mesh_data, rs8_mesh_uniforms;
 
-static id<MTLRenderPipelineState> rs8_object_pipeline(id<MTLLibrary> lib, bool points)
+static id<MTLRenderPipelineState> rs8_object_pipeline(id<MTLLibrary> lib, NSString *vert, NSString *entry)
 {
     MTLFunctionConstantValues *values = [[MTLFunctionConstantValues alloc] init];
     unsigned kind = RS8_DXT; // all fixed-function formats and mip levels
     [values setConstantValue:&kind type:MTLDataTypeUInt atIndex:0];
     NSError *error = nil;
     id<MTLRenderPipelineState> result = nil;
-    id<MTLFunction> vertex = [lib newFunctionWithName:points ? @"rs8PointVertex" : @"rs8MeshVertex"];
-    NSString *entry = points ? @"rs8PointFragment" : @"rs8MeshFragment";
+    id<MTLFunction> vertex = [lib newFunctionWithName:vert];
     id<MTLFunction> fragment = [lib newFunctionWithName:entry constantValues:values error:&error];
     if (vertex && fragment) {
         MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor alloc] init];
@@ -34,8 +33,9 @@ static id<MTLRenderPipelineState> rs8_object_pipeline(id<MTLLibrary> lib, bool p
 
 static void rs8_build_mesh(id<MTLLibrary> lib)
 {
-    rs8_mesh_pipeline = rs8_object_pipeline(lib, false);
-    rs8_point_pipeline = rs8_object_pipeline(lib, true);
+    rs8_mesh_pipeline = rs8_object_pipeline(lib, @"rs8MeshVertex", @"rs8MeshFragment");
+    rs8_point_pipeline = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment");
+    rs8_vs_pipeline = rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment");
 }
 
 bool rs8_metal_mesh_map(RS8MeshArena *a)
@@ -49,7 +49,8 @@ bool rs8_metal_mesh_map(RS8MeshArena *a)
             rs8_mesh_uniforms = [queue.device newBufferWithLength:RS8_MATERIALS * sizeof(RS8MeshState)
                                                          options:MTLResourceStorageModeShared];
         if (!rs8_mesh_data || !rs8_mesh_uniforms) return false;
-        *a = (RS8MeshArena){rs8_mesh_data.contents, rs8_mesh_uniforms.contents, rs8_point_pipeline != nil};
+        *a = (RS8MeshArena){rs8_mesh_data.contents, rs8_mesh_uniforms.contents,
+                            rs8_point_pipeline != nil, rs8_vs_pipeline != nil};
         return true;
     }
 }
@@ -110,7 +111,10 @@ bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count, const RS8Region
             // viewport shift accounts for Metal's half-pixel offset.
             bool points = d->indices == UINT32_MAX;
             double pad = points ? 128. : 0.;
-            [e setRenderPipelineState:points ? rs8_point_pipeline : rs8_mesh_pipeline];
+            if (d->program)
+                [e setVertexBuffer:rs8_mesh_data offset:d->program - 1 atIndex:2];
+            [e setRenderPipelineState:d->program ? rs8_vs_pipeline :
+                                      points ? rs8_point_pipeline : rs8_mesh_pipeline];
             [e setViewport:(MTLViewport){d->x + .5 - pad, d->y + .5 - pad, d->width + pad*2,
                                          d->height + pad*2, d->near_z, d->far_z}];
             [e setScissorRect:(MTLScissorRect){d->x, d->y, d->width, d->height}];

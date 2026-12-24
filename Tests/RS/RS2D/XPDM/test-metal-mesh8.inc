@@ -38,7 +38,7 @@ static void mesh_overlay(const RS8Target *target, unsigned stage, bool reference
     if (!reference) assert(rs8_enqueue(&r, v));
 }
 
-static void mesh_test(bool wide, bool recovery, unsigned draws)
+static void mesh_grid(bool wide, bool recovery, unsigned draws, bool program)
 {
     // The last legal WORD index must not be mistaken for strip restart.
     const unsigned bias = 65536 - MESH8_VERTS;
@@ -90,9 +90,31 @@ static void mesh_test(bool wide, bool recovery, unsigned draws)
         ix[n++] = b; ix[n++] = a+1; ix[n++] = b+1;
     }
     assert(n == 3*q.count && ix[n-1] == 65535);
+    RS8VSDraw call = {.binding = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1}};
+    call.triple.env.dual.model.tl = t;
+    RS8VSCode *code = (RS8VSCode *)(input + 0xf0000);
+    if (program) {
+        // m4x4, relative constant read, masked multiply-add, swizzle and UV.
+        q.op = RS8_VS_DRAW;
+        *code = (RS8VSCode){.input = {3, (24 << 8) | 2}, .size = 21, .code = {
+            20, 0xc00f0000, 0x90e40000, 0xa0e40000,
+            1,  0xb0010000, 0xa0000004,
+            1,  0x800f0000, 0xa0e42004,
+            4,  0x80060000, 0x80e40000, 0xa0e40006, 0xa0e40007,
+            1,  0xd00f0000, 0x80e10000,
+            1,  0xe00f0000, 0x90e40001
+        }};
+        RS8Vec *k = (RS8Vec *)(input + 0xf1000);
+        for (unsigned i = 0; i < 4; ++i) k[i][i] = 1.f;
+        k[4].x = 1.f;
+        k[5] = (RS8Vec){1, .5f, 1, 1};
+        k[6] = (RS8Vec){0, 1, 0, 0};
+        k[7] = (RS8Vec){0, -.5f, 0, 0};
+    }
     RS8Packet check = q;
     reference.q = &check;
-    RS8Vertex *v = rs8_model_vertices(&d, &check, &t, NULL, NULL);
+    RS8Vertex *v = program ? rs8_vs_vertices(&d, &check, &call) :
+                             rs8_model_vertices(&d, &check, &t, NULL, NULL);
     assert(v && check.count == q.count);
     for (unsigned i = 0; i < check.count; ++i) rs8_triangle(&reference, v + i*3);
     free(v);
@@ -100,7 +122,17 @@ static void mesh_test(bool wide, bool recovery, unsigned draws)
     if (wide) assert(reference.view[0].xrgb[11] == 0x00ff00);
     else assert(cpu[11] == 0x07e0);
     ix[0] = bias - 1;
-    assert(!rs8_mesh_submit(&d, &test, &t) && !rs8_pending());
+    const RS8VSBinding *binding = program ? &call.binding : NULL;
+    assert(!rs8_mesh_triangles(&d, &test, &t, binding) && !rs8_pending());
+    if (program) {
+        ix[0] = bias;
+        code->code[3] += 93; // matrix would exceed c95
+        assert(!rs8_mesh_triangles(&d, &test, &t, binding) && !rs8_pending());
+        code->code[3] -= 93;
+        code->input[0] += 256; // unaligned declaration uses the interpreter
+        assert(!rs8_mesh_triangles(&d, &test, &t, binding) && !rs8_pending());
+        code->input[0] -= 256;
+    }
     ix[0] = bias;
     mesh_error = recovery;
     RS8Stats before = rs8_stats;
@@ -108,7 +140,7 @@ static void mesh_test(bool wide, bool recovery, unsigned draws)
     bool mixed = draws == 2;
     for (unsigned j = 0; j < draws; ++j) {
         if (mixed) mesh_overlay(&test, j, false);
-        assert(rs8_mesh_submit(&d, &test, &t));
+        assert(rs8_mesh_triangles(&d, &test, &t, binding));
     }
     if (mixed) {
         mesh_overlay(&test, 2, false);
@@ -138,11 +170,17 @@ static void mesh_test(bool wide, bool recovery, unsigned draws)
                 abort();
             }
     }
-    printf("RS-GPU indexed T&L: %u triangles, 8 lights, %u-bit, %s, %.3f ms staging, %.3f ms rendering\n",
+    printf("RS-GPU indexed %s: %u triangles, %u-bit, %s, %.3f ms staging, %.3f ms rendering\n",
+           program ? "VS 1.1" : "T&L, 8 lights",
            q.count * draws, wide ? 32 : 16, recovery ? "recovery" : "native",
            (mid - start) * 1.e-6, (end - mid) * 1.e-6);
     free(input);
     free(ram);
     free(cpu);
     free(d.gpu);
+}
+
+static void mesh_test(bool wide, bool recovery, unsigned draws)
+{
+    mesh_grid(wide, recovery, draws, false);
 }

@@ -78,19 +78,33 @@ static bool rs8_mesh_indices(const RS8Packet *q, const uint8_t *ix, uint32_t *in
     return true;
 }
 
-static bool rs8_mesh_submit(ND2 *d, const RS8Target *target, const RS8Transform *t)
+// Both vertex paths use the same checked index range and immutable
+// snapshot. The programmable path fetches only declared DWORD fields.
+static bool rs8_mesh_triangles(ND2 *d, const RS8Target *target, const RS8Transform *t,
+                              const RS8VSBinding *binding)
 {
     const RS8Packet *q = target->q;
-    if (v2_unavailable || q->count < 4096 || q->style.shade != 2 || (q->fvf & 32)) return false;
+    if (v2_unavailable || q->style.shade != 2) return false;
     RS8Context c = {0};
-    unsigned size;
-    if (!rs8_input(d, q, q->stride, &size) || !rs8_camera(&c, t, q, NULL, NULL) ||
-        c.z0 > c.z1) return false;
+    RS8VS vs;
+    unsigned size, extra = binding ? sizeof vs : 0;
+    if (!rs8_input(d, q, q->stride, &size)) return false;
+    if (binding) {
+        if (q->count < 64 || q->stride % 4 || !rs8_viewport(&c, t, q)) return false;
+        memset(&vs, 0, sizeof vs);
+        if (!rs8_vs_open(d, binding, q->stride, &vs)) return false;
+        for (unsigned j = 0; j < vs.inputs; ++j)
+            if (vs.input[j].offset % 4) return false;
+    } else if (q->count < 4096 || (q->fvf & 32) || !rs8_camera(&c, t, q, NULL, NULL)) return false;
+    if (c.z0 > c.z1) return false;
     RS8Queue *a = &rs8_queue;
     if (!a->mesh_bytes && !rs8_metal_mesh_map(&rs8_mesh_arena)) return false;
+    if (binding && !rs8_mesh_arena.programs) return false;
     unsigned words = q->count * 3;
     unsigned padded = (words * 4 + 15u) & ~15u;
-    if (a->mesh_bytes > RS8_MESH_BYTES - padded - q->bytes ||
+    _Static_assert(RS8_MAX_PRIMITIVES * 12u + RS8_MAX_VERTICES * RS8_MAX_STRIDE +
+                   sizeof(RS8VS) + 30 <= RS8_MESH_BYTES, "one indexed draw");
+    if (a->mesh_bytes > RS8_MESH_BYTES - padded - extra - ((q->bytes + 15u) & ~15u) ||
         a->mesh_primitives >= 1024u * 1024) rs8_flush();
     unsigned offset = a->mesh_bytes;
     uint8_t *data = rs8_mesh_arena.bytes;
@@ -101,7 +115,7 @@ static bool rs8_mesh_submit(ND2 *d, const RS8Target *target, const RS8Transform 
         !rs8_mesh_indices(q, size ? ix : NULL, indices, &base, &length) ||
         !rs8_copy_pages(d, data + offset + padded, q->vertices + base, length)) return false;
     RS8Packet copy = *q;
-    if (!c.lit && !(q->fvf & 128)) copy.style.specular = 0;
+    if (!binding && !c.lit && !(q->fvf & 128)) copy.style.specular = 0;
     RS8Target r = *target;
     r.q = &copy;
     // The allocator may flush for a texture or mode change. Offsets
@@ -110,9 +124,16 @@ static bool rs8_mesh_submit(ND2 *d, const RS8Target *target, const RS8Transform 
     if (!rs8_enqueue(&r, NULL)) return false;
     unsigned i = a->materials - 1;
     a->mesh_bytes = offset + padded + ((length + 15u) & ~15u);
-    rs8_mesh_uniforms_from(rs8_mesh_arena.uniforms + i, i, &c);
+    RS8MeshState *u = rs8_mesh_arena.uniforms + i;
     rs8_mesh_draws[i] = (RS8MeshDraw){offset + padded, offset, words, q->style.cull,
-        t->x, t->y, t->width, t->height, c.z0, c.z1};
+        t->x, t->y, t->width, t->height, c.z0, c.z1, 0};
+    if (binding) {
+        *u = (RS8MeshState){.stride = q->stride / 4, .material = i,
+                           .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog};
+        rs8_mesh_draws[i].program = a->mesh_bytes + 1;
+        memcpy(data + a->mesh_bytes, &vs, sizeof vs);
+        a->mesh_bytes += extra;
+    } else rs8_mesh_uniforms_from(u, i, &c);
     copy.image = a->map.materials[i].image;
     copy.bytes = length;
     copy.primitive = RS8_SINGLE;
@@ -121,6 +142,11 @@ static bool rs8_mesh_submit(ND2 *d, const RS8Target *target, const RS8Transform 
     copy.index_stride = 6;
     rs8_mesh_backup[i] = (RS8MeshBackup){copy, *t, {0}};
     return true;
+}
+
+static bool rs8_mesh_submit(ND2 *d, const RS8Target *target, const RS8Transform *t)
+{
+    return rs8_mesh_triangles(d, target, t, NULL);
 }
 
 // The GPU receives raw XYZ point lists, never expanded triangles.
@@ -167,7 +193,7 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
     u->viewport = (MeshVec){t->x + .5f, t->y + .5f, t->width * .5f, t->height * .5f};
     u->guard = (MeshVec){t->width / (t->width + 256.f), t->height / (t->height + 256.f), 0, 0};
     rs8_mesh_draws[i] = (RS8MeshDraw){offset, UINT32_MAX, q->count, 1,
-        t->x, t->y, t->width, t->height, c.z0, c.z1};
+        t->x, t->y, t->width, t->height, c.z0, c.z1, 0};
     copy.image = queue->map.materials[i].image;
     copy.bytes = length;
     copy.start = 0;
@@ -206,7 +232,15 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
     RS8Context c = {0};
     if (draw->indices == UINT32_MAX)
         return rs8_recover_points(&target, saved, rs8_mesh_arena.bytes + draw->data);
-    if (!rs8_camera(&c, &saved->transform, target.q, NULL, NULL)) return false;
+    if (draw->program) {
+        const RS8Material *m = a->map.materials + i;
+        target.next = m->next;
+        target.third = m->third;
+        memcpy(target.bump, m->bump, sizeof m->bump);
+        if (!rs8_viewport(&c, &saved->transform, target.q)) return false;
+        c.program = (const RS8VS *)(rs8_mesh_arena.bytes + (draw->program - 1));
+        c.sampled = target.q->image.levels || target.next.image.levels || target.third.image.levels;
+    } else if (!rs8_camera(&c, &saved->transform, target.q, NULL, NULL)) return false;
     const uint32_t *words = (const uint32_t *)(rs8_mesh_arena.bytes + draw->indices);
     // Recovery is rare. Bound the temporary storage even for the
     // maximum clipping expansion and process triangles in input order.

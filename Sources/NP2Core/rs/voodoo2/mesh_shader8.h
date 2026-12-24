@@ -150,6 +150,25 @@
         return {v.position, max(1.f/16, size), v.diffuse, v.secondary, v.uv,
                 v.material, v.wide, uint(c.point.w), float3(center, size > 0.f ? 1.f/size : 0.f)};
     }
+    inline RasterColor meshFinish(device const Style &s, RasterColor pixel, float4 src, float4 second,
+                                  float2 position, uint z, uint wide) {
+        if (s.test && !compare(s.cmp, uint(src.w * 255.f + .5f), s.reference)) return pixel;
+        if (s.z && s.writeZ) pixel.value.y = z;
+        if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
+        if (s.fog) {
+            float3 fog = rgba(s.fogColor).rgb;
+            src.rgb = fog + (src.rgb - fog) * second.w;
+        }
+        if (s.blend) {
+            float4 dst = wide ? rgba(pixel.value.x | 0xff000000u) : expand(pixel.value.x, 1);
+            src = src * weight(s.source, src, dst) + dst * weight(s.destination, src, dst);
+        }
+        if (wide) {
+            uint3 col = uint3(saturate(src.rgb)*255.f + 0.5f);
+            pixel.value.x = (col.x << 16) | (col.y << 8) | col.z;
+        } else pixel.value.x = encode(src, uint2(position), s.dither);
+        return pixel;
+    }
     inline RasterColor meshShade(MeshOutput v, RasterColor pixel,
                                  device const Material *materials, device const uchar *ram) {
         device const Material &m = materials[v.material];
@@ -165,22 +184,7 @@
             float4 t = filtered(ram, m.image, s.t, uv, lod);
             src = combine(s.t, rgba(s.factor), src, src, t, second);
         }
-        if (s.test && !compare(s.cmp, uint(src.w * 255.f + .5f), s.reference)) return pixel;
-        if (s.z && s.writeZ) pixel.value.y = z;
-        if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
-        if (s.fog) {
-            float3 fog = rgba(s.fogColor).rgb;
-            src.rgb = fog + (src.rgb - fog) * second.w;
-        }
-        if (s.blend) {
-            float4 dst = v.wide ? rgba(pixel.value.x | 0xff000000u) : expand(pixel.value.x, 1);
-            src = src * weight(s.source, src, dst) + dst * weight(s.destination, src, dst);
-        }
-        if (v.wide) {
-            uint3 col = uint3(saturate(src.rgb)*255.f + 0.5f);
-            pixel.value.x = (col.x << 16) | (col.y << 8) | col.z;
-        } else pixel.value.x = encode(src, uint2(v.position.xy), s.dither);
-        return pixel;
+        return meshFinish(s, pixel, src, second, v.position.xy, z, v.wide);
     }
     fragment RasterColor rs8MeshFragment(MeshOutput v [[stage_in]], RasterColor pixel,
                                           device const Material *materials [[buffer(1)]],
@@ -199,3 +203,4 @@
         return meshShade(v, pixel, materials, ram);
     }
     )
+#include "mesh_vs8.h"

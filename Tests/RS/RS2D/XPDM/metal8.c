@@ -988,6 +988,9 @@ int main(void)
     mesh_test(false, false, 2);
     mesh_test(true, false, 2);
     mesh_test(true, true, 2);
+    mesh_grid(false, false, 1, true);
+    mesh_grid(true, false, 2, true);
+    mesh_grid(true, true, 2, true);
     point_grid(false, false, 1);
     point_grid(true, false, 16);
     point_grid(true, true, 1);

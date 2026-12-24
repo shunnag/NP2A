@@ -621,8 +621,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
                 !rs8_layer_ok(&r.next.image, &r.next.stage)) return ND2_UNSUPPORTED;
         } else if (q.op == RS8_MODEL && !nd2_request(d, &data->model, sizeof data->model)) return ND2_INVALID;
 #ifdef RS8_METAL
-        if (q.op == RS8_MODEL && !pair &&
-            (q.primitive == RS8_POINTS ? rs8_mesh_points(d, &r) : rs8_mesh_submit(d, &r, &data->model.tl))) {
+        if (!pair && ((program && q.primitive != RS8_POINTS &&
+                       rs8_mesh_triangles(d, &r, &data->model.tl, &draw.binding)) ||
+                      (q.op == RS8_MODEL && (q.primitive == RS8_POINTS ? rs8_mesh_points(d, &r) :
+                                            rs8_mesh_submit(d, &r, &data->model.tl))))) {
             rs8_stats.draws++;
             break;
         }

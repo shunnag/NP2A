@@ -12,6 +12,16 @@ struct RS8VS {
     unsigned count, inputs;
 };
 
+#ifdef RS8_METAL
+// Keep the validated CPU decoder and Metal input layout in lockstep.
+_Static_assert(sizeof(RS8VSInstruction) == 16 && sizeof(RS8VS) == 3648 &&
+               __builtin_offsetof(RS8VS, input) == 3584 &&
+               __builtin_offsetof(RS8VS, count) == 3632 && RS8_VS_V == 12 &&
+               RS8_VS_POS == 28 && RS8_VS_FOG == 29 && RS8_VS_COLOR == 31 &&
+               RS8_VS_UV == 33 && RS8_VS_ADDR == 41 && RS8_VS_C == 128,
+               "Metal vertex program layout");
+#endif
+
 static bool rs8_vs_compile(RS8VS *vs, const RS8VSCode *code, unsigned stride)
 {
     if (!stride || stride > RS8_MAX_STRIDE || code->size > RS8_VS_WORDS) return false;
