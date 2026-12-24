@@ -80,8 +80,8 @@ static bool rs8_mesh_indices(const RS8Packet *q, const uint8_t *ix, uint32_t *in
 
 // Both vertex paths use the same checked index range and immutable
 // snapshot. The programmable path fetches only declared DWORD fields.
-static bool rs8_mesh_triangles(ND2 *d, const RS8Target *target, const RS8Transform *t,
-                              const RS8VSBinding *binding)
+static bool rs8_mesh_program(ND2 *d, const RS8Target *target, const RS8Transform *t,
+                             const RS8VSBinding *binding, const RS8PSState *ps)
 {
     const RS8Packet *q = target->q;
     if (v2_unavailable || q->style.shade != 2) return false;
@@ -121,7 +121,7 @@ static bool rs8_mesh_triangles(ND2 *d, const RS8Target *target, const RS8Transfo
     // The allocator may flush for a texture or mode change. Offsets
     // remain valid in this case: submission is synchronous and neither
     // the normal queue nor recovery writes to the staged mesh data.
-    if (!rs8_enqueue(&r, NULL)) return false;
+    if (!(ps ? rs8_ps_enqueue(&r, ps, NULL) : rs8_enqueue(&r, NULL))) return false;
     unsigned i = a->materials - 1;
     a->mesh_bytes = offset + padded + ((length + 15u) & ~15u);
     RS8MeshState *u = rs8_mesh_arena.uniforms + i;
@@ -142,6 +142,12 @@ static bool rs8_mesh_triangles(ND2 *d, const RS8Target *target, const RS8Transfo
     copy.index_stride = 6;
     rs8_mesh_backup[i] = (RS8MeshBackup){copy, *t, {0}};
     return true;
+}
+
+static bool rs8_mesh_triangles(ND2 *d, const RS8Target *target, const RS8Transform *t,
+                              const RS8VSBinding *binding)
+{
+    return rs8_mesh_program(d, target, t, binding, NULL);
 }
 
 static bool rs8_mesh_submit(ND2 *d, const RS8Target *target, const RS8Transform *t)
@@ -224,6 +230,36 @@ static bool rs8_recover_points(RS8Target *r, const RS8MeshBackup *saved, const u
     return true;
 }
 
+static bool rs8_mesh_recover_pixel(RS8Target *target, const RS8Transform *t,
+                                   const RS8MeshDraw *draw, const RS8VS *vs, const RS8PSState *ps)
+{
+    RS8PSDraw call = {0};
+    call.vertex.triple.env.dual.model.tl = *t;
+    call.vertex.binding.program = 1; // replay selects the host program
+    RS8Packet q = *target->q;
+    const unsigned total = q.count;
+    target->q = &q;
+    RS8PSReplay saved = {vs, (const uint32_t *)(rs8_mesh_arena.bytes + draw->indices),
+                         rs8_mesh_arena.bytes + draw->data};
+    RS8PSBatch batch = {0};
+    bool ok = true;
+    for (unsigned i = 0; i < total; i += q.count) {
+        q.count = total - i < 256 ? total - i : 256;
+        batch.budget = RS8_AREA_LIMIT;
+        batch.visible = 0;
+        if (!rs8_ps_geometry(NULL, &q, &call, ps, &batch, &saved)) {
+            ok = false;
+            break;
+        }
+        for (unsigned j = 0; j < batch.visible; ++j)
+            rs8_raster(target, batch.position + 3*j, ps, batch.face + j);
+        saved.indices += q.count * 3;
+    }
+    free(batch.position);
+    free(batch.face);
+    return ok;
+}
+
 static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
 {
     const RS8MeshBackup *saved = rs8_mesh_backup + i;
@@ -239,6 +275,10 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
         memcpy(target.bump, m->bump, sizeof m->bump);
         if (!rs8_viewport(&c, &saved->transform, target.q)) return false;
         c.program = (const RS8VS *)(rs8_mesh_arena.bytes + (draw->program - 1));
+        if (m->program) {
+            const RS8PSState *ps = (const RS8PSState *)(target.ram + (m->program - 1));
+            return rs8_mesh_recover_pixel(&target, &saved->transform, draw, c.program, ps);
+        }
         c.sampled = target.q->image.levels || target.next.image.levels || target.third.image.levels;
     } else if (!rs8_camera(&c, &saved->transform, target.q, NULL, NULL)) return false;
     const uint32_t *words = (const uint32_t *)(rs8_mesh_arena.bytes + draw->indices);

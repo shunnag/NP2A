@@ -38,7 +38,7 @@ static void mesh_overlay(const RS8Target *target, unsigned stage, bool reference
     if (!reference) assert(rs8_enqueue(&r, v));
 }
 
-static void mesh_grid(bool wide, bool recovery, unsigned draws, bool program)
+static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program)
 {
     // The last legal WORD index must not be mistaken for strip restart.
     const unsigned bias = 65536 - MESH8_VERTS;
@@ -95,7 +95,7 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, bool program)
     RS8VSCode *code = (RS8VSCode *)(input + 0xf0000);
     if (program) {
         // m4x4, relative constant read, masked multiply-add, swizzle and UV.
-        q.op = RS8_VS_DRAW;
+        q.op = program == 2 ? RS8_PS_DRAW : RS8_VS_DRAW;
         *code = (RS8VSCode){.input = {3, (24 << 8) | 2}, .size = 21, .code = {
             20, 0xc00f0000, 0x90e40000, 0xa0e40000,
             1,  0xb0010000, 0xa0000004,
@@ -111,13 +111,33 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, bool program)
         k[6] = (RS8Vec){0, 1, 0, 0};
         k[7] = (RS8Vec){0, -.5f, 0, 0};
     }
+    RS8PSState ps = {0};
+    bool pixel = program == 2;
+    if (pixel) {
+        RS8PSCode fn = {.size = 6, .code = {66, 0xb00f0000, 5, 0x800f0000, 0xb0e40000, 0x90e40000}};
+        assert(rs8_ps_decode(&ps.program, &fn));
+        ps.map[0].face[0] = q.image;
+        ps.map[0].stage = q.style.stage;
+        q.image = (RS8Image){0};
+    }
     RS8Packet check = q;
     reference.q = &check;
-    RS8Vertex *v = program ? rs8_vs_vertices(&d, &check, &call) :
-                             rs8_model_vertices(&d, &check, &t, NULL, NULL);
-    assert(v && check.count == q.count);
-    for (unsigned i = 0; i < check.count; ++i) rs8_triangle(&reference, v + i*3);
-    free(v);
+    if (pixel) {
+        RS8PSBatch batch = {.budget = RS8_AREA_LIMIT};
+        RS8PSDraw full = {.vertex = call};
+        assert(rs8_ps_geometry(&d, &check, &full, &ps, &batch, NULL));
+        assert(batch.visible == q.count);
+        for (unsigned i = 0; i < batch.visible; ++i)
+            rs8_raster(&reference, batch.position + 3*i, &ps, batch.face + i);
+        free(batch.position);
+        free(batch.face);
+    } else {
+        RS8Vertex *v = program ? rs8_vs_vertices(&d, &check, &call) :
+                                 rs8_model_vertices(&d, &check, &t, NULL, NULL);
+        assert(v && check.count == q.count);
+        for (unsigned i = 0; i < check.count; ++i) rs8_triangle(&reference, v + i*3);
+        free(v);
+    }
     assert(cpu[ND2_GPU_WORDS + 11] == 16384);
     if (wide) assert(reference.view[0].xrgb[11] == 0x00ff00);
     else assert(cpu[11] == 0x07e0);
@@ -140,7 +160,7 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, bool program)
     bool mixed = draws == 2;
     for (unsigned j = 0; j < draws; ++j) {
         if (mixed) mesh_overlay(&test, j, false);
-        assert(rs8_mesh_triangles(&d, &test, &t, binding));
+        assert(rs8_mesh_program(&d, &test, &t, binding, pixel ? &ps : NULL));
     }
     if (mixed) {
         mesh_overlay(&test, 2, false);
@@ -153,6 +173,7 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, bool program)
     uint64_t mid = now();
     // Neither path can refer back to guest allocations.
     memset(input, 0xcc, MESH8_DATA);
+    memset(&ps, 0, sizeof ps);
     memset(ram + XPDM_HEAP, 0, 2);
     rs8_flush();
     uint64_t end = now();
@@ -171,7 +192,7 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, bool program)
             }
     }
     printf("RS-GPU indexed %s: %u triangles, %u-bit, %s, %.3f ms staging, %.3f ms rendering\n",
-           program ? "VS 1.1" : "T&L, 8 lights",
+           pixel ? "VS + PS 1.1" : program ? "VS 1.1" : "T&L, 8 lights",
            q.count * draws, wide ? 32 : 16, recovery ? "recovery" : "native",
            (mid - start) * 1.e-6, (end - mid) * 1.e-6);
     free(input);

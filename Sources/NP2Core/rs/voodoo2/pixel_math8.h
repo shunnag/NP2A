@@ -109,18 +109,18 @@ static inline unsigned rs8_ps_cube(RS8Color t, PS_LOCAL RS8UV *st)
     return face;
 }
 
-static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
-                                   PS_SHARED const RS8PSFace *f, RS8Color weights,
-                                   PS_LOCAL RS8Color *src, RS8Color secondary)
+// Both the software rasterizer and native perspective varyings feed
+// the same program. Texture instructions can modify later coordinates.
+static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+                               PS_LOCAL RS8Color *tc, RS8Color lod,
+                               PS_LOCAL RS8Color *src, RS8Color secondary)
 {
     PS_MATH
-    RS8Color r[16], tc[4];
+    RS8Color r[16];
     for (unsigned j = 0; j < 6; ++j) r[j] = PS_SPLAT(0.f);
     r[6] = PS_LIMIT(*src, 0.f, 1.f);
     r[7] = PS_LIMIT(secondary, 0.f, 1.f);
     for (unsigned j = 0; j < 8; ++j) r[8 + j] = m->constants[j];
-    for (unsigned j = 0; j < 4; ++j)
-        tc[j] = weights.x * f->v[0].t[j] + weights.y * f->v[1].t[j] + weights.z * f->v[2].t[j];
     if (!m->program.count) {
         // Fixed-function cube maps and a fourth texture share the
         // full coordinates, without inventing a guest shader.
@@ -130,7 +130,7 @@ static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED 
             PS_SHARED const RS8PSMap *s = m->map + j;
             RS8UV uv = tc[j].xy;
             unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tc[j], &uv) : 0;
-            RS8Color t = PS_FILTER(ram, s, face, uv, f->lod[j]);
+            RS8Color t = PS_FILTER(ram, s, face, uv, lod[j]);
             t.xyz *= light;
             light = 1.f;
             unsigned op = s->stage.color;
@@ -192,7 +192,7 @@ static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED 
             return false;
         RS8UV uv = tex.xy;
         unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tex, &uv) : 0;
-        r[target] = PS_FILTER(ram, s, face, uv, f->lod[j]) * light;
+        r[target] = PS_FILTER(ram, s, face, uv, lod[j]) * light;
     }
     for (unsigned k = m->program.addressing; k < m->program.count; ++k) {
         PS_SHARED const RS8PSInstruction *i = m->program.inst + k;
@@ -206,6 +206,17 @@ static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED 
     }
     *src = PS_LIMIT(r[0], 0.f, 1.f);
     return true;
+}
+
+static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+                                   PS_SHARED const RS8PSFace *f, RS8Color weights,
+                                   PS_LOCAL RS8Color *src, RS8Color secondary)
+{
+    PS_MATH
+    RS8Color tc[4];
+    for (unsigned j = 0; j < 4; ++j)
+        tc[j] = weights.x * f->v[0].t[j] + weights.y * f->v[1].t[j] + weights.z * f->v[2].t[j];
+    return rs8_ps_pixel(ram, m, tc, f->lod, src, secondary);
 }
 )
 #undef RS8_PIXEL_CODE

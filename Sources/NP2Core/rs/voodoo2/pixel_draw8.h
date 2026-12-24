@@ -145,19 +145,27 @@ static bool rs8_ps_grow(RS8PSBatch *batch, unsigned n)
 
 #include "points8.h"
 
+// The slow recovery path receives a verified slice of the original
+// indexed draw. It cannot observe a remapped or modified guest page.
+typedef struct {
+    const RS8VS *program;
+    const uint32_t *indices;
+    const uint8_t *stream;
+} RS8PSReplay;
+
 static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
-                            const RS8PSState *ps, RS8PSBatch *batch)
+                            const RS8PSState *ps, RS8PSBatch *batch, const RS8PSReplay *saved)
 {
     const RS8VSDraw *state = &call->vertex;
     const RS8Dual *dual = &state->triple.env.dual;
-    unsigned size;
-    if (!rs8_input(d, q, q->stride, &size)) return false;
+    unsigned size = 0;
+    if (!saved && !rs8_input(d, q, q->stride, &size)) return false;
     RS8Context ctx = {0};
     RS8VS vs;
     bool program = state->binding.program != 0, screen = !program && (q->fvf & 14) == 4;
     if (program) {
         if (!rs8_viewport(&ctx, &dual->model.tl, q) ||
-            !rs8_vs_open(d, &state->binding, q->stride, &vs)) return false;
+            (!saved && !rs8_vs_open(d, &state->binding, q->stride, &vs))) return false;
         ctx.sampled = ps->program.coords;
     } else if (screen) {
         if (!rs8_ps_layout(&ctx, ps, q)) return false;
@@ -177,12 +185,14 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         RS8PSUV uv[2][RS8_CLIP_MAX];
         unsigned side = 0, count = 3, mask = 0, reject = 127;
         for (unsigned k = 0; k < 3; ++k) {
-            unsigned index = rs8_vertex_index(q, ix, j, k), slot = index & (CACHE - 1);
+            unsigned index = saved ? saved->indices[3*j + k] : rs8_vertex_index(q, ix, j, k);
+            unsigned slot = index & (CACHE - 1);
             if (index >= q->bytes / q->stride) goto fail;
             if (screen || tags[slot] != index + 1) {
                 uint8_t bytes[RS8_MAX_STRIDE];
                 const uint8_t *src;
-                if (!rs8_source(q, &reader, index, &src, bytes)) goto fail;
+                if (saved) src = saved->stream + index * q->stride;
+                else if (!rs8_source(q, &reader, index, &src, bytes)) goto fail;
                 if (screen) {
                     if (!rs8_ps_screen(&ctx, q, src, poly + k, uv[0] + k)) goto fail;
                     continue;
@@ -190,7 +200,8 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                 RS8Clip *p = cache + slot;
                 attrs[slot] = (RS8PSUV){0};
                 if (program) {
-                    if (!rs8_vs_attributes(&vs, src, p, q->style.fog != 0, attrs + slot)) goto fail;
+                    if (!rs8_vs_attributes(saved ? saved->program : &vs, src, p,
+                                           q->style.fog != 0, attrs + slot)) goto fail;
                 } else {
                     if (!rs8_attributes(&ctx, src, p, attrs + slot)) goto fail;
                     if (!ctx.lit && !(q->fvf & 128)) p->secondary.xyz = 0.f;
@@ -246,14 +257,16 @@ fail:
 // draws. Preflight the whole packet before committing any queue entry.
 // The aligned program, extra vertex attributes and texels form an
 // immutable snapshot for both Metal and recovery on the CPU.
-static bool rs8_ps_enqueue(RS8Target *r, const RS8PSState *ps, const RS8PSBatch *batch)
+static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PSBatch *batch)
 {
-    if (batch->visible != r->q->count || !batch->visible ||
-        batch->visible > RS8_GROUP || rs8_active(&r->q->image) ||
+    // For an indexed packet Metal produces the attributes directly.
+    unsigned faces = batch ? batch->visible : 0;
+    if ((batch && (faces != r->q->count || !faces || faces > RS8_GROUP)) ||
+        rs8_active(&r->q->image) ||
         rs8_active(&r->next.image) || rs8_active(&r->third.image)) return false;
     _Static_assert(sizeof(RS8PSState) + sizeof(RS8PSFace)*RS8_GROUP <= RS8_SNAPSHOT,
                    "a batch of untextured faces must fit");
-    unsigned used = sizeof(*ps) + sizeof(RS8PSFace) * batch->visible;
+    unsigned used = sizeof(*ps) + sizeof(RS8PSFace) * faces;
     unsigned sizes[4][6][RS8_WIDE_LODS];
     for (unsigned i = 0; i < 4; ++i) for (unsigned k = 0; k < 6; ++k) {
         const RS8Image *im = ps->map[i].face + k;
@@ -269,14 +282,14 @@ static bool rs8_ps_enqueue(RS8Target *r, const RS8PSState *ps, const RS8PSBatch 
     if (used > RS8_SNAPSHOT - ((a->used + 15u) & ~15u)) rs8_flush();
     // The ordinary allocator can flush on a size, mode or bin limit.
     // Recompute offsets and consult snapshot indices only after it.
-    if (!rs8_enqueue(r, batch->position)) return false;
+    if (!rs8_enqueue(r, batch ? batch->position : NULL)) return false;
     a->region.features |= RS8_PIXEL_PROGRAM;
     a->used = (a->used + 15u) & ~15u;
     a->map.materials[a->materials - 1].program = a->used + 1;
     RS8PSState *copy = (RS8PSState *)(a->map.textures + a->used);
     *copy = *ps;
-    unsigned uv = (unsigned)sizeof(RS8PSFace) * batch->visible;
-    memcpy(copy + 1, batch->face, uv);
+    unsigned uv = (unsigned)sizeof(RS8PSFace) * faces;
+    if (uv) memcpy(copy + 1, batch->face, uv);
     a->used += sizeof(*copy) + uv;
     for (unsigned i = 0; i < 4; ++i) for (unsigned k = 0; k < 6; ++k) {
         RS8Image *im = copy->map[i].face + k;
@@ -302,6 +315,9 @@ static bool rs8_ps_enqueue(RS8Target *r, const RS8PSState *ps, const RS8PSBatch 
     }
     return true;
 }
+
+static bool rs8_mesh_program(ND2 *, const RS8Target *, const RS8Transform *,
+                             const RS8VSBinding *, const RS8PSState *);
 #endif
 
 static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
@@ -315,11 +331,18 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
     bool cascade = q->op == RS8_PS_CASCADE;
     if (!rs8_style_ok(q) || !nd2_request(d, &call, sizeof call) || !rs8_ps_open(d, &call, &state, cascade))
         return ND2_INVALID;
+    if (!cascade) q->style.specular = 0;
+#ifdef RS8_METAL
+    if (!r->chip && q->primitive != RS8_POINTS && call.vertex.binding.program &&
+        rs8_mesh_program(d, r, &call.vertex.triple.env.dual.model.tl, &call.vertex.binding, &state)) {
+        rs8_stats.draws++;
+        return ND2_OK;
+    }
+#endif
     bool ok = q->primitive == RS8_POINTS
                   ? rs8_points(d, q, &batch, &state, call.vertex.binding.program != 0, true, true)
-                  : rs8_ps_geometry(d, q, &call, &state, &batch);
+                  : rs8_ps_geometry(d, q, &call, &state, &batch, NULL);
     if (ok) {
-        if (!cascade) q->style.specular = 0;
         q->count = batch.visible;
         bool submitted = false;
 #ifdef RS8_METAL
