@@ -199,7 +199,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         default: return 1.0f;
         }
     }
-    inline int2 grid(device const V &v) {
+    template<class T> inline int2 grid(T &v) {
         return int2(float2(v.x, v.y) * 16.0f);
     }
     inline int side(int2 a, int2 b, int2 p) {
@@ -210,17 +210,17 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
     // The compute path also counts PCI board events. The render path
     // runs exactly this depth, pixel-program and blend math in tile memory.
-    inline uint shadeFragment(device const Face &f, device const Material *materials,
+    template<class F, class M>
+    inline uint shadeFragment(F &f, M &m,
                               device const uchar *ram, uint index, uint2 xy, bool wide,
                               thread uint &rgb, thread uint &depth) {
         int2 p = int2(xy) * 16;
-        device const V *v = f.v;
+        auto &v = f.v;
         int2 a = grid(v[0]), b = grid(v[1]), c = grid(v[2]);
         int3 e = int3(side(b, c, p), side(c, a, p), side(a, b, p));
         if (any(e < 0)) return 0;
         float3 w = float3(e) * f.inverse;
-        device const Material &m = materials[f.material];
-        device const Style &s = m.s;
+        auto &s = m.s;
         uint z = 0;
         if (s.z) {
             float dz = float(as_type<int>(s.bias)) * (1.0f / 65535);
@@ -339,7 +339,19 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                      constant Region &r [[buffer(6)]]) {
         uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
         uint rgb = pixel.value.x, z = pixel.value.y;
-        shadeFragment(faces[v.face], materials, ram, v.face, xy, (r.features & 32u) != 0, rgb, z);
+        shadeFragment(faces[v.face], materials[faces[v.face].material], ram, v.face, xy, (r.features & 32u) != 0, rgb, z);
+        return {uint2(rgb, z)};
+    }
+    // Large projected faces amortize one draw per triangle. Keep
+    // position rounding, coverage, depth and sampling identical.
+    fragment RasterColor rs8UniformFace(RasterVertex v [[stage_in]], RasterColor pixel,
+                                        constant Face &f [[buffer(0)]],
+                                        constant Material &m [[buffer(1)]],
+                                        device const uchar *ram [[buffer(2)]],
+                                        constant Region &r [[buffer(6)]]) {
+        uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
+        uint rgb = pixel.value.x, z = pixel.value.y;
+        shadeFragment(f, m, ram, v.face, xy, (r.features & 32u) != 0, rgb, z);
         return {uint2(rgb, z)};
     }
     inline void count(device atomic_uint *dst, uint n) {
@@ -370,7 +382,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         }
         for (uint i = first; i < end; ++i) {
             uint index = r.tiled ? bins[i] : i;
-            uint event = shadeFragment(faces[index], materials, ram, index, xy, wide, rgb, depth);
+            uint event = shadeFragment(faces[index], materials[faces[index].material], ram, index, xy, wide, rgb, depth);
             pixels += event == 1;
             rejected += event == 2;
             alpha += event == 3;

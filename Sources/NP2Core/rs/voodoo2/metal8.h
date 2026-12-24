@@ -14,7 +14,7 @@ static id<MTLBuffer> rs8_buffers[RS8Buffers];
 enum { RS8_GENERAL = 0, RS8_DXT = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_LAYERS = 4,
        RS8_PIXEL = 5, RS8_VARIANTS };
 static id<MTLComputePipelineState> rs8_pipelines[RS8_VARIANTS];
-static id<MTLRenderPipelineState> rs8_render[RS8_VARIANTS];
+static id<MTLRenderPipelineState> rs8_render[RS8_VARIANTS], rs8_large_face[RS8_VARIANTS];
 static id<MTLTexture> rs8_target_image;
 // The emulation thread is the sole reader and writer. Only take
 // timestamps during explicit timing runs, after preparing the inputs.
@@ -82,7 +82,10 @@ void rs8_metal_close(void)
     for (unsigned p = 0; p < 2; ++p)
         for (unsigned k = 0; k < RS8_OBJECT_KINDS; ++k) DROP(rs8_object_alt[p][k]);
     DROP(rs8_target_image);
-    for (int i = 0; i < RS8_VARIANTS; ++i) DROP(rs8_render[i]);
+    for (int i = 0; i < RS8_VARIANTS; ++i) {
+        DROP(rs8_render[i]);
+        DROP(rs8_large_face[i]);
+    }
     for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);
     for (int i = 0; i < RS8_VARIANTS; ++i) DROP(rs8_pipelines[i]);
     rs8_tried = false;
@@ -129,6 +132,8 @@ static void rs8_compile(id<MTLDevice> device)
             rs8_pipelines[i] = newPipeline(library, @"rs8Raster", MTLDataTypeUInt, &i);
             if (!i && !rs8_pipelines[i]) break;
             rs8_build_render(library, i);
+            if (i != RS8_PIXEL)
+                rs8_large_face[i] = rs8_object_pipeline(library, @"rs8Vertex", @"rs8UniformFace", i);
         }
         if (rs8_render[RS8_GENERAL]) rs8_build_mesh(library);
         DROP(library);
@@ -228,6 +233,34 @@ static unsigned rs8_material_pipeline(const RS8Material *m, unsigned fallback)
     return rs8_render[kind] ? kind : fallback;
 }
 
+#ifdef RS8_VERIFY
+static bool rs8_no_uniform;
+static unsigned rs8_used_uniform;
+unsigned rs8_metal_face_entries(bool off)
+{
+    rs8_no_uniform = off;
+    return rs8_used_uniform;
+}
+#endif
+
+// The fixed bind offsets are four-byte aligned. Restrict the extra
+// commands to small batches dominated by large screen-space faces.
+static bool rs8_face_uniforms(const RS8Region *r, unsigned kind)
+{
+#ifdef RS8_VERIFY
+    if (rs8_no_uniform) return false;
+#endif
+    if (!rs8_large_face[kind] || r->faces > 256 || r->width * r->height < 65536) return false;
+    const RS8Face *f = rs8_buffers[0].contents;
+    unsigned large = 0;
+    for (unsigned i = 0; i < r->faces; ++i) {
+        if (f[i].material >= RS8_MATERIALS) return false;
+        // inverse is measured on the 1/16 grid, with doubled area.
+        large += f[i].inverse <= 0x1p-24f;
+    }
+    return large * 2 >= r->faces;
+}
+
 static bool rs8_render_run(const RS8Region *r, unsigned kind)
 {
     if (!rs8_target_image || !rs8_render[kind] || r->cards != 1 || r->tiled) return false;
@@ -244,7 +277,18 @@ static bool rs8_render_run(const RS8Region *r, unsigned kind)
     [encoder setVertexBuffer:rs8_buffers[0] offset:0 atIndex:0];
     for (unsigned i = 0; i < 3; ++i) [encoder setFragmentBuffer:rs8_buffers[i] offset:0 atIndex:i];
     [encoder setFragmentBytes:r length:sizeof *r atIndex:6];
-    if (kind == RS8_PIXEL || kind == RS8_DXT || kind == RS8_GENERAL) {
+    if (rs8_face_uniforms(r, kind)) {
+#ifdef RS8_VERIFY
+        ++rs8_used_uniform;
+#endif
+        const RS8Face *f = rs8_buffers[0].contents;
+        [encoder setRenderPipelineState:rs8_large_face[kind]];
+        for (unsigned i = 0; i < r->faces; ++i) {
+            [encoder setFragmentBufferOffset:i * sizeof(RS8Face) atIndex:0];
+            [encoder setFragmentBufferOffset:f[i].material * sizeof(RS8Material) atIndex:1];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:i*3 vertexCount:3];
+        }
+    } else if (kind == RS8_PIXEL || kind == RS8_DXT || kind == RS8_GENERAL) {
         const RS8Face *faces = rs8_buffers[0].contents;
         const RS8Material *materials = rs8_buffers[1].contents;
         // The allocator appends one material for each nonempty draw.

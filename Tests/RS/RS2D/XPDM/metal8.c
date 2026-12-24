@@ -129,6 +129,47 @@ static int earlier(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
+// The two board buffers below hold the alternating rows of a
+// single frame. Pack the same initial values into the integrated
+// GPU's RG32Uint target and verify both render pipelines against
+// the compute result before restoring the queue.
+static void check_projected_fill(const RS8Queue *a, const uint32_t *ref)
+{
+    extern unsigned rs8_metal_face_entries(bool);
+    enum { PAIRS = 4 };
+    uint64_t times[2][2*PAIRS];
+    uint32_t stats[RS8_METRICS];
+    RS8Queue *packed = malloc(sizeof *packed);
+    assert(packed);
+    *packed = *a;
+    packed->region.features |= RS8_RENDER;
+    RS8Region r = packed->region;
+    r.cards = 1;
+    assert(r.width == 1024 && r.height == 768 && r.faces == 128);
+    for (unsigned i = 0; i <= PAIRS; ++i) {
+        for (unsigned j = 0; j < 4; ++j) {
+            bool uniform = j == 1 || j == 2;
+            unsigned start = rs8_metal_face_entries(!uniform);
+            rs8_plane(packed, false);
+            uint64_t t = now();
+            assert(rs8_metal_run(&r, stats));
+            if (i) times[uniform][2*(i-1) + j/2] = now() - t;
+            assert(rs8_metal_face_entries(false) == start + (unsigned)uniform);
+            for (unsigned k = 0; k < r.width*r.height; ++k) {
+                assert((uint16_t)a->map.plane[2*k] == (uint16_t)ref[k]);
+                assert((uint16_t)a->map.plane[2*k+1] == ref[k] >> 16);
+            }
+        }
+    }
+    free(packed);
+    for (unsigned i = 0; i < 2; ++i) {
+        qsort(times[i], 2 * PAIRS, sizeof(uint64_t), earlier);
+        printf("RS-GPU projected %s median (%u runs) %.3f ms\n",
+               i ? "uniform" : "indexed", 2 * PAIRS,
+               (times[i][PAIRS - 1] + times[i][PAIRS]) / 2.e6);
+    }
+}
+
 static void check_base(const RS8Queue *a)
 {
     const RS8Region *r = &a->region;
@@ -161,6 +202,7 @@ static void check_base(const RS8Queue *a)
             }
         }
     }
+    if (!(r->features & RS8_NEEDS_LAYERS)) check_projected_fill(a, ref);
     free(ref);
     for (unsigned i = 0; i < 2; ++i) {
         qsort(times[i], 2 * PAIRS, sizeof(uint64_t), earlier);
