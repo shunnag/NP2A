@@ -91,9 +91,11 @@ typedef struct {
     // Committed x87 checkpoint in a mixed graph. A later FP guard
     // may change fp_address but cannot change these fields.
     uint32_t fp_dirty, fp_sw, fp_id, fp_offset, fp_segment;
+    const RSBlock *fp_request; // compile a second precision after restoring the CPU
 } RSChain;
 
 bool rs_x87_compile(RSBlock *b);
+void rs_x87_alternate(RSBlock *b);
 bool rs_lower_x87(const RSBlock *, unsigned precision, RSCode *, RSX87Plan *);
 
 // Constant at each guard. "writer" is a 1-based index. Segments is

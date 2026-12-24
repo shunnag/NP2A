@@ -470,11 +470,19 @@ static inline bool stack_input(sw_extFloat80_t v, unsigned precision, uint64_t *
 static bool stack_run(RSChain *x, const RSBlock *b)
 {
     const RSX87Plan *p = &b->plan.stack;
+    RSNative leaf = p->run;
+    unsigned precision = stack_precision();
+    if (p->precision != precision) {
+        if (!precision) return false;
+        if (!b->plan.other_precision) x->fp_request = b;
+        if (b->plan.other_precision != precision || !b->plan.alternate) return false;
+        leaf = b->plan.alternate;
+    }
     // Only the final instruction can leave the budget non-positive.
     // Every admitted instruction has a strictly positive cost.
     int minimum = p->clocks - b->op[b->plan.count-1].cycles + 1;
     if (x->frame.budget < minimum || !x->ram || !x->code || (x->blocked & p->access) ||
-        p->precision != stack_precision() || !ready(b->op) || !CPU_STAT_PM ||
+        !ready(b->op) || !CPU_STAT_PM ||
         !CPU_STAT_PAGING || CPU_STAT_CPL != 3 || CPU_STAT_VM86 || CPU_STAT_BP ||
         CPU_STAT_BP_EVENT || CPU_TRAP) return false;
     unsigned top = FPU_STAT_TOP;
@@ -484,22 +492,22 @@ static bool stack_run(RSChain *x, const RSBlock *b)
         unsigned slot = __builtin_ctz(mask), k = (top + slot) & 7;
         if (FPU_STAT.tag[k] != TAG_Valid) return false;
         sw_extFloat80_t v = FPU_STAT.reg[k].d;
-        if (p->precision == 64) {
+        if (precision == 64) {
             if (!np2a_f80_normal(v) && ((v.signExp & 0x7fff) || v.signif)) return false;
             x->extended_fp[slot][0] = v.signif;
             x->extended_fp[slot][1] = v.signExp;
-        } else if (!stack_input(v, p->precision, x->fp + slot)) return false;
+        } else if (!stack_input(v, precision, x->fp + slot)) return false;
     }
     x->fp_status = UINT32_MAX;
-    p->run(x);
+    leaf(x);
     if (x->fp_status == UINT32_MAX) return false;
     // Nothing below can abort. Even the values in popped registers and
     // the ninth memory operand are observable when saving this CPU.
     for (unsigned mask = p->written; mask; mask &= mask - 1) {
         unsigned slot = __builtin_ctz(mask), k = slot == 8 ? 8 : (top + slot) & 7;
-        if (p->precision == 64)
+        if (precision == 64)
             FPU_STAT.reg[k].d = np2a_f80_words(x->extended_fp[slot][0], (uint16_t)x->extended_fp[slot][1]);
-        else FPU_STAT.reg[k].d = p->precision == 53 ? np2a_f80_from_f64(x->fp[slot]) :
+        else FPU_STAT.reg[k].d = precision == 53 ? np2a_f80_from_f64(x->fp[slot]) :
                                                      np2a_f80_from_f32((uint32_t)x->fp[slot]);
     }
     for (unsigned mask = p->required | p->empty; mask; mask &= mask - 1) {
@@ -624,6 +632,32 @@ static void compile_stack(RSBlock *b)
             b->plan.generation = rs_host_generation();
         }
     }
+}
+
+// Some callers enter the same routine with different precision controls.
+// Never turn a live chain writable. Only the owner, after the last return,
+// can add a leaf to the current arena generation. If publication rolled
+// over, the old plan (including its region) is already stale.
+void rs_x87_alternate(RSBlock *b)
+{
+    unsigned prec = stack_precision();
+    RSPlan *plan = &b->plan;
+    if (!prec || !plan->stack.run || plan->stack.precision == prec ||
+        plan->other_precision || plan->generation != rs_host_generation()) return;
+    plan->other_precision = prec; // also remember a failed lowering
+    RSCode code;
+    RSX87Plan p;
+    if (!rs_lower_x87(b, prec, &code, &p)) return;
+    // The alternate leaf may differ in arithmetic and operand format,
+    // never in the mapping or register and flag updates at commit.
+    const RSX87Plan *q = &plan->stack;
+    if (p.clocks != q->clocks || p.written != q->written || p.required != q->required ||
+        p.empty != q->empty || p.live != q->live || p.access != q->access || p.last != q->last ||
+        p.data != q->data || p.top != q->top || p.ip != q->ip || p.status_tail != q->status_tail ||
+        p.popped != q->popped || p.arithmetic != q->arithmetic || p.clears_c1 != q->clears_c1 ||
+        p.compare != q->compare) return;
+    p.run = rs_host_publish(code.words, code.bytes);
+    if (p.run && plan->generation == rs_host_generation()) plan->alternate = p.run;
 }
 
 // A linked x87 fragment keeps GPRs and EFLAGS in the caller's frame.
@@ -1175,6 +1209,7 @@ void rs_x87_leave(RSChain *x, const RSRegion *g) {}
 unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code, unsigned size)
 { return 0; }
 bool rs_x87_compile(RSBlock *b) { return false; }
+void rs_x87_alternate(RSBlock *b) { (void)b; }
 bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored) { return false; }
 bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *code, unsigned size)
 { return false; }

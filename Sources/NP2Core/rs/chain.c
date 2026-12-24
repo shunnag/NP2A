@@ -154,6 +154,7 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
     unsigned segments = 0, runs = 0;
     x.vectors = x.arithmetic = 0;
     x.recorded = 0;
+    x.fp_request = NULL;
     RSBlock *request = NULL;
     for (;;) {
         s->carry = f.low & RS_CF;
@@ -320,6 +321,10 @@ follow:
     rs_runtime.iterations += runs;
     rs_runtime.links += runs - 1;
     if (request) rs_region_build(request);
+    if (path == RS_USER && x.fp_request) {
+        RSBlock *block = rs_slot(x.fp_request->tag);
+        if (block == x.fp_request) rs_x87_alternate(block);
+    }
     return true;
 }
 

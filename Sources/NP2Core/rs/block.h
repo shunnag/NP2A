@@ -33,8 +33,10 @@ typedef struct {
     bool strided; // every varying address advances by a proven constant
     uint8_t aligned_steps; // memory operands whose low four address bits cannot change
     uint16_t prefix; // least cycles before the final instruction (no escape)
-    RSX87Plan stack;
     bool transfer; // register-only XMM / GPR operations use the direct SSE context
+    uint8_t other_precision;
+    RSX87Plan stack;
+    RSNative alternate; // second precision, with the same checked commit plan
 } RSPlan;
 typedef struct {
     // The tag and all instruction bytes fit in the first 128 bytes.

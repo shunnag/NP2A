@@ -267,9 +267,30 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         rs_decode_block(&b, patterns[kind].code, patterns[kind].size, RS_OP32 | RS_AS32);
         XCHECK(rs_x87_compile(&b) && b.plan.stack.run);
         RSNative leaf = b.plan.stack.run;
-        unsigned hits = 0;
+        unsigned hits = 0, switched = 0;
+        unsigned alt = mode == 2 ? 0x007f : 0x037f;
+        if (!kind) {
+            // One linear routine called by threads with different
+            // precision controls. Never publish during a live chain.
+            RSChain probe = {.issue = &b};
+            FPU_CTRLWORD = cw | 0x400;
+            XCHECK(!stack_run(&probe, &b) && !probe.fp_request);
+            FPU_CTRLWORD = alt;
+            XCHECK(!stack_run(&probe, &b) && probe.fp_request == &b);
+            XCHECK(!b.plan.alternate);
+            RSBlock stale = b;
+            stale.plan.generation--;
+            rs_x87_alternate(&stale);
+            XCHECK(!stale.plan.alternate);
+            rs_x87_alternate(&b);
+            RSNative other = b.plan.alternate;
+            XCHECK(other && other != leaf && b.plan.stack.run == leaf);
+            rs_x87_alternate(&b);
+            XCHECK(b.plan.alternate == other);
+        }
         for (unsigned i = 0; i < N; ++i) {
-            FPU_CTRLWORD = cw | ((i & 31) == 11 ? 0x400 : 0);
+            bool second = !kind && (i & 32);
+            FPU_CTRLWORD = (second ? alt : cw) | ((i & 31) == 11 ? 0x400 : 0);
             CPU_CR0 &= ~(CPU_CR0_TS | CPU_CR0_EM);
             FPU_STATUSWORD = x87_sample() & 0x473f;
             FPU_STAT_TOP = x87_sample() & 7;
@@ -369,6 +390,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr" : "=r"(fpcr), "=r"(fpsr) :: "memory");
 #endif
             bool fast = stack_run(&x, &b);
+            if (fast && second) ++switched;
 #if defined(__aarch64__)
             __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr" : "=r"(fpcr2), "=r"(fpsr2) :: "memory");
             XCHECK(fpcr == fpcr2 && fpsr == fpsr2);
@@ -402,7 +424,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             XCHECK(!memcmp(&FPU_REGS, &final_regs, sizeof final_regs));
             XCHECK(result_flags == softfloat_exceptionFlags);
         }
-        XCHECK(hits > N / 8);
+        XCHECK(hits > N / 8 && (kind || switched > N / 16));
         ran += hits;
         if (mode == 2) { wide += hits; restarts += N - hits; }
     }
