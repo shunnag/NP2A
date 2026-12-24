@@ -96,6 +96,7 @@ def test_build(tree, label):
         # The offline replay check and HLT control disk both depend on
         # shared code outside the CPU folder. Neither needs Windows media.
         verify("python3", "Tests/RS/Win32/replay.py")
+        verify("python3", "Tests/RS/gpu-timing.py")
         verify("Scripts/test-rs-nd2-core")
         verify("Scripts/test-rs-lab", "--x87", "--build-only", "--write-disk", str(tree.parent / "lab.hdm"))
         standalone = run(tree, "Scripts/export-core-patch")
@@ -222,6 +223,11 @@ def main():
             launch = {"App/macOS/RSCommandLine.swift", "Scripts/test-rs-app-cli",
                       "Sources/NP2Kit/Library/RSWindows2000Launch.swift",
                       "Tests/NP2KitTests/RSWindows2000LaunchTests.swift"}
+            if label in ("core", "settings", "full"):
+                require({"Scripts/report-rs-gpu", "Tests/RS/gpu-timing.py",
+                         "Sources/NP2Kit/Input/KeyScript.swift", "Tests/NP2KitTests/ScriptTests.swift",
+                         "Sources/np2a-headless/main.swift"} <= paths,
+                        label + " missing guest input or GPU timing dependencies")
             if label in ("settings", "full"):
                 replay = files["App/macOS/SelfTest.swift"]
                 for flag in (b"--cpu-multiplier", b"--memory-mb", b"RSWindows2000Launch.Resources"):
@@ -244,6 +250,7 @@ def main():
                          "Scripts/test-rs-xpdm", "Tests/RS/RS2D/XPDM/dp2.h",
                          "Scripts/benchmark-rs-xpdm", "Tests/RS/RS2D/XPDM/bindings.c",
                          "Tests/RS/RS2D/XPDM/test-copy.py", "Sources/NP2Core/rs/voodoo2/transfer.h",
+                         "Tests/RS/RS2D/XPDM/test-playback.py",
                          "Tests/RS/RS2D/XPDM/retire.inc", "Tests/RS/RS2D/XPDM/version.rc",
                          "Tests/RS/RS2D/XPDM/ddraw.inc",
                          "Tests/RS/RS2D/XPDM/d3d.inc", "Tests/RS/RS2D/XPDM/observe.inc",
