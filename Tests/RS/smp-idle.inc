@@ -36,8 +36,13 @@ again:
     call dword ptr [ecx]
     pause
     sti
+#if defined(MP_IDLE_HALT)
+    /* Arm the same local timers, but park instead of polling. */
+    hlt
+#else
     nop
     nop
+#endif
     cli
     cmp dword ptr [edi], 0
     je again

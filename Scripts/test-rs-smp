@@ -154,7 +154,7 @@ def halted(ram, stats, n):
             "missing wakeup or unexpected AP lifecycle")
 
 
-def idle(ram, stats, n):
+def timer_results(ram, stats, n):
     # Each timer toggles bit 4 of the shared indirect target once.
     target = 0x1ff80 ^ ((n & 1) << 4)
     require(struct.unpack_from("<5I", ram, 0x26000) == (SUCCESS, target, n, n, n),
@@ -162,12 +162,23 @@ def idle(ram, stats, n):
     stamps = struct.unpack_from("<8I", ram, 0x26100)
     require(stamps[0] and all(b > a for a, b in zip(stamps[:n-1], stamps[1:n])) and
             not any(stamps[n:]), "missing or out-of-order wakeup")
+
+    if n == 1:
+        require(not (stats["slices"] or stats.get("idle_ap")), "one CPU dispatched an AP")
+
+
+def idle_halt(ram, stats, n):
+    timer_results(ram, stats, n)
+    enabled = os.environ.get("NP2A_RS_IDLE") != "0" and os.environ.get("NP2A_RS_SMP") != "serial"
+    require(bool(stats.get("halt_saved")) == enabled, "unexpected HLT dispatch")
+
+
+def idle(ram, stats, n):
+    timer_results(ram, stats, n)
     enabled = stats["jit"] and os.environ.get("NP2A_RS_IDLE") != "0" and \
         os.environ.get("NP2A_RS_SMP") != "serial"
     key = "idle_ap" if n > 1 else "idle_periods"
     require(bool(stats.get(key, 0)) == bool(enabled), "unexpected idle dispatch")
-    if n == 1:
-        require(not (stats["slices"] or stats.get("idle_ap")), "one CPU dispatched an AP")
 
 
 def idle_stamp(exe, temp, modes, frames, multiplier, *, vector=None):
@@ -505,6 +516,8 @@ def suite(temp, exe, args):
                                   ("mp-halt", ["-DMP_HALT"], halted),
                                   ("up-idle", ["-DMP_IDLE", "-DMP_SINGLE_APIC"], idle),
                                   ("mp-idle", ["-DMP_IDLE"], idle),
+                                  ("up-timer", ["-DMP_IDLE", "-DMP_IDLE_HALT", "-DMP_SINGLE_APIC"], idle_halt),
+                                  ("mp-timer", ["-DMP_IDLE", "-DMP_IDLE_HALT"], idle_halt),
                                   ("spin", ["-DMP_SPIN"], spin),
                                   ("waits", ["-DMP_WAIT"], waits), ("cas", ["-DMP_CAS"], cas)):
         disk = temp / (case + ".hdm")
@@ -515,10 +528,11 @@ def suite(temp, exe, args):
             for mode in modes:
                 trace, ram, stats = boot(exe, temp, mode, n, disk, frames, args.multiplier, apic=single_apic)
                 validate(ram, stats, n)
-                if validate is idle and stats["jit"]:
+                if validate is idle_halt or (validate is idle and stats["jit"]):
                     oracle, memory, counters = boot(exe, temp, mode, n, disk, frames, args.multiplier,
                                                      scheduler="serial", apic=single_apic)
-                    require(not (counters.get("idle_ap") or counters.get("idle_bsp")) and
+                    require(not (counters.get("idle_ap") or counters.get("idle_bsp") or
+                                 counters.get("halt_saved")) and
                             (trace, ram) == (oracle, memory) and
                             all(stats[key] == counters[key] for key in ("ipis", "starts", "slices")),
                             f"{mode} {n} CPUs: changed idle clock, IRQ delivery or architectural state")

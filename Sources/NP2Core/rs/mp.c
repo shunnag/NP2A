@@ -690,6 +690,37 @@ static unsigned idle_dispatch(unsigned peer, unsigned ticks, int32_t ahead)
     return periods > 1 ? periods : 1;
 }
 
+// A real HLT leaves -1 in CPU_REMCLOCK. Keep that convention, including
+// the AP's untouched debt, by executing the ordinary halt path once for
+// a whole number of empty quanta. Never round a timer expiry up. Its
+// final partial quantum is handled by the original dispatcher.
+static bool halted_window(void)
+{
+    if (!idle_enabled || CPU_BASECLOCK < 2 * QUANTUM ||
+        CPU_REMCLOCK < CPU_BASECLOCK - 1 || CPU_REMCLOCK > CPU_BASECLOCK ||
+        CPU_RESETREQ || CPU_TRAP || dmac.working || g_nevent.waitevents ||
+        pccore.multiple != pccore.maxmultiple || rs_mp_pic()) return false;
+    uint64_t next = UINT64_MAX;
+    for (unsigned i = 0; i < rs_mp_count; ++i) {
+        const RSLocal *c = &bus.cpu[i];
+        if (i && c->state == RS_WAIT_SIPI) continue;
+        const I386STAT *cpu = i ? &slot[i].state : &CPU_STATSAVE;
+        if (c->state != RS_ONLINE || !cpu->cpu_stat.hlt ||
+            rs_lapic_pending(c, (cpu->cpu_regs.eflags.d & I_FLAG) != 0)) return false;
+        uint64_t deadline = rs_local_deadline(c);
+        if (deadline < next) next = deadline;
+    }
+    // With no local timer the ordinary scheduler already gives the BSP
+    // the entire board window, including its tail.
+    if (next == UINT64_MAX || next < 2 * QUANTUM) return false;
+    int32_t span = next < (unsigned)CPU_BASECLOCK ? (int32_t)next : CPU_BASECLOCK;
+    span &= ~(QUANTUM - 1);
+    rs_runtime.halt_saved += (unsigned)span / QUANTUM - 1;
+    CPU_REMCLOCK -= CPU_BASECLOCK - span;
+    CPU_BASECLOCK = span;
+    return true;
+}
+
 void rs_mp_limit(void)
 {
     grouped = false;
@@ -718,6 +749,7 @@ void rs_mp_limit(void)
     }
     // A uniprocessor OS need not pay for empty time slices on parked APs.
     if (CPU_BASECLOCK <= QUANTUM) return;
+    if (CPU_STAT_HLT && halted_window()) return;
     if (CPU_BASECLOCK >= 4 * QUANTUM && batch()) return;
     for (unsigned i = 0; i < rs_mp_count; ++i) {
         const RSLocal *c = &bus.cpu[i];

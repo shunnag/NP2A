@@ -184,6 +184,52 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, uint32_t alias,
         idle_quantum = limit;
     }
     {
+        // Both CPUs actually halted. HLT may have left one tick of debt
+        // on either side. Preserve it until the ordinary wakeup path.
+        const Processor original = slot[1];
+        int32_t base = CPU_BASECLOCK, rem = CPU_REMCLOCK;
+        CPU_STAT_HLT = slot[1].state.cpu_stat.hlt = 1;
+        CPU_PREV_EIP = CPU_EIP; // HLT parks at F4, outside the STI shadow.
+        slot[1].state.cpu_regs.eflags.d |= I_FLAG;
+        for (unsigned id = 0; id < 2; ++id) {
+            for (unsigned debt = 0; debt < 2; ++debt) {
+                bus = initial;
+                slot[1].ahead = 1 - debt;
+                bus.cpu[id].current = 5 * QUANTUM + 1;
+                CPU_BASECLOCK = 9 * QUANTUM + 3;
+                CPU_REMCLOCK = CPU_BASECLOCK - debt;
+                rs_mp_limit();
+                PAIR_CHECK(CPU_BASECLOCK == 5 * QUANTUM &&
+                           CPU_REMCLOCK == CPU_BASECLOCK - (int32_t)debt);
+                PAIR_CHECK(slot[1].ahead == (int32_t)(1 - debt));
+                bus.cpu[id].current = 12 * QUANTUM;
+                CPU_BASECLOCK = CPU_REMCLOCK = 3 * QUANTUM + 1;
+                PAIR_CHECK(halted_window() && CPU_BASECLOCK == 3 * QUANTUM);
+#define BLOCK_HALT(field, value) do { \
+    __typeof__(field) old = (field); (field) = (value); \
+    PAIR_CHECK(!halted_window() && CPU_BASECLOCK == 3 * QUANTUM && \
+               CPU_REMCLOCK == CPU_BASECLOCK); (field) = old; \
+} while (0)
+                BLOCK_HALT(bus.cpu[id].current, 0);
+                BLOCK_HALT(bus.cpu[id].current, 2 * QUANTUM - 1);
+                BLOCK_HALT(bus.cpu[id].nmi, 1);
+                BLOCK_HALT(bus.cpu[id].irr[3], 1);
+                BLOCK_HALT(bus.cpu[id].state, RS_STARTING);
+                BLOCK_HALT(slot[1].state.cpu_stat.hlt, 0);
+                BLOCK_HALT(CPU_STAT_HLT, 0);
+                BLOCK_HALT(dmac.working, 1);
+                BLOCK_HALT(idle_enabled, false);
+                BLOCK_HALT(g_nevent.waitevents, 1);
+#undef BLOCK_HALT
+            }
+        }
+        CPU_STATSAVE = idle;
+        CPU_BASECLOCK = base;
+        CPU_REMCLOCK = rem;
+        bus = initial;
+        slot[1] = original;
+    }
+    {
         // A parked peer does not need the BSP's idle period. Its
         // timer, an existing wakeup and any debt must still be seen.
         const Processor original = slot[1];
