@@ -4,7 +4,7 @@
 enum {
     SET_VERTEX_SHADER = 47, SET_STREAM = 49, SET_USER_STREAM = 50, SET_INDICES = 51,
     DRAW_PRIMITIVE = 52, DRAW_INDEXED = 53, SET_PIXEL_SHADER = 56,
-    DRAW_PRIMITIVE_BYTES = 59, DRAW_INDEXED_BYTES = 60
+    CLIPPED_FAN = 58, DRAW_PRIMITIVE_BYTES = 59, DRAW_INDEXED_BYTES = 60
 };
 
 typedef struct {
@@ -70,8 +70,12 @@ static BOOL send_stream8(Frame *, const StreamDraw8 *);
 static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE *p)
 {
     BOOL indexed = code == DRAW_INDEXED || code == DRAW_INDEXED_BYTES;
-    BOOL bytes = code == DRAW_PRIMITIVE_BYTES || code == DRAW_INDEXED_BYTES;
-    DWORD kind = wide(p), count = wide(p + (indexed ? 20 : 8)), minimum = 0, first;
+    // D3DHAL_CLIPPEDTRIANGLEFAN contains a stream-zero byte offset,
+    // wireframe edge flags and a triangle count. We accept solid fill
+    // only, so the flags do not change the fan's coverage.
+    BOOL clipped = code == CLIPPED_FAN;
+    BOOL bytes = clipped || code == DRAW_PRIMITIVE_BYTES || code == DRAW_INDEXED_BYTES;
+    DWORD kind = clipped ? 6 : wide(p), count = wide(p + (indexed ? 20 : 8)), minimum = 0, first;
     if (kind < 4 || kind > 6 || !count || count > RS8_MAX_PRIMITIVES ||
         !f->stream.fvf) return FALSE;
     DWORD vertices = kind == 4 ? count * 3 : count + 2;
@@ -94,7 +98,7 @@ static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE 
     }
     DWORD stride = f->stream.stride;
     if (vertices > RS8_MAX_VERTICES ||
-        !vertex_offset8(wide(p + 4), minimum, stride, bytes, indexed, &first)) return FALSE;
+        !vertex_offset8(wide(clipped ? p : p + 4), minimum, stride, bytes, indexed, &first)) return FALSE;
     draw.bytes = stride * vertices;
     if (draw.user) {
         if (!user || !user->v || !allow(first, draw.bytes, user->bytes) ||
@@ -115,6 +119,7 @@ static BOOL streams8(Frame *f, const Vertices *user, DWORD code, DWORD n,
     case SET_INDICES: size = 8; break;
     case SET_STREAM:
     case DRAW_PRIMITIVE:
+    case CLIPPED_FAN:
     case DRAW_PRIMITIVE_BYTES: size = 12; break;
     case DRAW_INDEXED:
     case DRAW_INDEXED_BYTES: size = 24; break;

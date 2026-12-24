@@ -80,8 +80,8 @@ static BOOL offer_update(void)
     if (active != 1) stop(L"NPDISP だけを有効にして再起動してください。");
     DWORD old = installed_version();
 #ifdef RS_XPDM_GPU
-    const DWORD target = 0x70002;
-#define RS_INSTALL_VER L"0.7.2"
+    const DWORD target = 0x70003;
+#define RS_INSTALL_VER L"0.7.3"
 #elif defined(RS_XPDM_PS)
     const DWORD target = 0x60002;
 #define RS_INSTALL_VER L"0.6.2"

@@ -164,7 +164,7 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         if native_ddi8:
             revision = "0.6.2.0" if pixel_shader else "0.6.1.0" if vertex_shader else "0.6.0.0"
         if rs_gpu:
-            revision, new = "0.7.2.0", "NP2A-RS RS-GPU"
+            revision, new = "0.7.3.0", "NP2A-RS RS-GPU"
         date = "12/24/2026" if hardware_tl else "12/23/2026"
         text, changes = re.subn(r"^DriverVer=.+$", f"DriverVer={date},{revision}",
                                 text.replace(old, new), flags=re.M)

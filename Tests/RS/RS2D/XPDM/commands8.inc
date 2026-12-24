@@ -386,6 +386,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         case DRAW_PRIMITIVE:
         case DRAW_INDEXED:
         case SET_PIXEL_SHADER:
+        case CLIPPED_FAN:
         case DRAW_PRIMITIVE_BYTES:
         case DRAW_INDEXED_BYTES:
             if (!streams8(f, vp, code, n, data, &off, length)) return FALSE;

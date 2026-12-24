@@ -52,6 +52,14 @@ static void stream_draws(void)
            q->indices == sent.indices && q->index_stride == 6 && q->start == sent.start);
     assert(TOKEN(0x1003c, 4, 109 * pitch, 3, 25, 204, n));
     assert(sent.vertices == va + 112 * pitch && sent.indices == ia + 204);
+    assert(TOKEN(0x1003a, 13, 0xffffffffu, 6));
+    assert(sent.vertices == va + 13 && sent.bytes == 8 * pitch && !sent.user &&
+           sent.primitive == RS8_FAN && !sent.indices && sent.start == 0);
+    unsigned previous = pushes;
+    assert(TOKEN(0x2003a, 0, 7, 1, 39936 - 4*pitch, 0, 2));
+    assert(pushes == previous + 8 && sent.vertices == va + 39936 - 4*pitch);
+    assert(!TOKEN(0x1003a, 39937 - 4*pitch, 0, 2));
+    assert(!TOKEN(0x1003a, 0, 0, 0) && !TOKEN(0x1003a, UINT32_MAX, 0, 1));
     assert(TOKEN(0x10034, 4, 112, n));
     assert(sent.vertices == va + 112 * pitch && sent.bytes == 3 * n * pitch && !sent.indices);
     assert(TOKEN(0x1003b, 6, 112 * pitch + 2, n));
@@ -99,6 +107,8 @@ static void stream_draws(void)
     assert(!TOKEN(0x10034, 4, 0, 1));
     Vertices um = {.v = (const BYTE *)(uintptr_t)va, .bytes = 112, .stride = 28};
     v = &um;
+    assert(TOKEN(0x1003a, 28, 0, 1) && sent.user && sent.vertices == va + 28);
+    assert(!TOKEN(0x1003a, 29, 0, 1));
     assert(TOKEN(0x10034, 4, 1, 1) && sent.vertices == va + 28 && sent.bytes == 84 && sent.user);
     assert(!TOKEN(0x10034, 4, 2, 1));
     assert(TOKEN(0x1003c, 4, 0, 1, 3, 10, 1) && sent.vertices == va + 28);
@@ -117,5 +127,5 @@ static void stream_draws(void)
     assert(!TOKEN(0x10019, 18u << 16, 3));
 #undef TOKEN
     pushes = 0;
-    puts("Direct3D 8 DDI: VB, IB, UM, byte and element offsets, signed bases and mip enums OK");
+    puts("Direct3D 8 DDI: VB, IB, UM, clipped fans, byte and element offsets, signed bases and mip enums OK");
 }
