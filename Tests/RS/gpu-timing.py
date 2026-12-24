@@ -200,6 +200,11 @@ s1, s2, s3 = [f"RS-Metal presented={i} ns={i*10_000_000+3}" for i in range(1, 4)
 panel = [a, q1, b, q2, d1, d2, s2, c, q3, d3, s1, s3]
 assert deliveries(panel)["all_shown_at_60"]
 assert deliveries(panel)["display_average_fps"] == 100
+assert deliveries(panel)["display_p95_ms"] == 10
+assert deliveries(panel)["queue_to_complete_p95_ms"] == 0.000001
+assert deliveries(panel)["display_pending"] == 0
+assert deliveries(panel[:-1])["display_pending"] == 1
+assert not deliveries(panel[:-1])["all_shown_at_60"]
 late = deliveries(panel[:-1] + ["RS-Metal presented=3 ns=36666670"])
 assert not late["all_shown_at_60"] and late["display_late_60"] == 1
 assert deliveries([a, b, c])["surface"] == "none"
@@ -207,10 +212,13 @@ headless = deliveries([a, q1[:-1]+"0", b, d1, c, q3[:-1]+"0", d3])
 assert headless["surface"] == "detached" and headless["completed"] == 2
 assert headless["not_submitted"] == 1 and not headless["all_shown_at_60"]
 assert headless["display_intervals"] == 0 and headless["display_late_60"] is None
+assert headless["display_pending"] is None and headless["display_worst_at"] is None
 skipped = deliveries([a, q1, s1, b, q2, "RS-Metal complete=2 ns=0",
                       "RS-Metal presented=2 ns=0", c, q3, d3, s3])
 assert skipped["shown"] == 2 and skipped["skipped"] == skipped["failed"] == skipped["pending"] == 1
 assert skipped["display_late_60"] == 1 and not skipped["all_shown_at_60"]
+assert (skipped["display_worst_from"], skipped["display_worst_at"]) == (1, 3)
+assert skipped["display_pending"] == 0 and skipped["display_worst_ms"] == 20
 for bad in ([a, q2], [a, q1, q1], [a, s1], [a, q1, d1, d1], [a, q1[:-1]+"0", s1],
             [a, q1, b, q2[:-1]+"0"], [a, q1, b, q2, s2, "RS-Metal presented=1 ns=20000003"],
             [a, q1, "RS-Metal complete=1 ns=1"], [a, q1+" path=private"], [record(2, 1), q2]):

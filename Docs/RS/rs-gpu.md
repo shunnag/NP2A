@@ -134,6 +134,7 @@ Scripts/report-rs-gpu --suite-2001 --require-display-60 "$log"
 ```
 
 - 各項目の `delivery` に、ゲストが表示を要求した新規の画面数（`rendered`）、Macが描画を送信した数（`submitted`）、正常に完了した数（`completed`）、[Metalが表示時刻を返した数](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime)（`shown`）が出ます。別の画面に置き換わって送信されなかった分は `not_submitted`、送信したものの表示時刻が0だった分は `skipped` です。同じテクスチャの再表示は数えません。
+- `display_pending` はウインドウに送信し、表示時刻の通知をまだ受けていない枚数です。`display_worst_from` と `display_worst_at` は実際の表示間隔が最長だった2枚の番号です。間に未表示の画面があれば番号は連続しません。`display_p95_ms` は表示間隔の95パーセンタイル、`queue_to_complete_p95_ms` はMacの描画送信から完了通知までの95パーセンタイルです。それぞれ同じ時計で差を取ります。
 - `--require-display-60` は `--require-60` の条件をすべて確認します。さらに、本編の各画面について送信・完了・表示時刻がそろい、すべての表示間隔が1/60秒以内だった場合だけ成功します。コールバックの到着順に依存せず、表示時刻同士の差を取ります。
 - 自動試験用の `--flips` と `--gpu-log` でも送信と完了は調べられます。ウインドウに接続していないレイヤー（`detached`）では、画面に出た時刻を確認できないため、表示の判定には合格しません。
 - 2 CPUのWindows 2000 ProfessionalとRS-GPU 0.7.10で `--rsdx8-psvb` を使うと、18枚の新規3D表示について18枚とも送信と完了を確認できました。ゲスト側442,368サンプルとMac側24,576画素も一致しました。ウインドウがないため `shown` は0、`all_shown_at_60` は偽です。

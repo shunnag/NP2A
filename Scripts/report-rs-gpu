@@ -292,14 +292,20 @@ def observe_delivery(lines, journal):
 
 def delivery(first, last, journal):
     """Keep GPU completion and actual window display in separate time domains."""
-    events = [journal[i] for i in range(first, last + 1) if i in journal]
+    submitted = [i for i in range(first, last + 1) if i in journal]
+    events = [journal[i] for i in submitted]
     frames = last - first + 1
     window = events[0]["window"] if events else None
-    shown = [e["presented"] for e in events if e.get("presented")]
-    times = [b - a for a, b in zip(shown, shown[1:])]
+    shown = [i for i in submitted if journal[i].get("presented")]
+    times = [journal[b]["presented"] - journal[a]["presented"] for a, b in zip(shown, shown[1:])]
     if any(t <= 0 for t in times):
         raise ValueError("unordered or repeated Metal display time")
-    complete = sum(bool(e.get("complete")) for e in events)
+    peak = times.index(max(times)) if times else None
+    ordered = sorted(times)
+    # Submission and completion both use DispatchTime. presentedTime
+    # belongs to the display clock and never enters this subtraction.
+    latency = sorted(e["complete"] - e["queue"] for e in events if e.get("complete"))
+    complete = len(latency)
     failed = sum(e.get("complete") == 0 for e in events)
     misses = sum(t * 60 > 1_000_000_000 for t in times)
     return {
@@ -307,9 +313,14 @@ def delivery(first, last, journal):
         "rendered": frames, "submitted": len(events), "not_submitted": frames - len(events),
         "completed": complete, "failed": failed, "pending": len(events) - complete - failed,
         "shown": len(shown), "skipped": sum(e.get("presented") == 0 for e in events),
+        "queue_to_complete_p95_ms": latency[(95*complete-1)//100] / 1e6 if complete else None,
+        "display_pending": sum("presented" not in e for e in events) if window else None,
         "display_intervals": len(times),
         "display_late_60": misses if times else None,
-        "display_worst_ms": max(times) / 1e6 if times else None,
+        "display_p95_ms": ordered[(95*len(times)-1)//100] / 1e6 if times else None,
+        "display_worst_ms": times[peak] / 1e6 if times else None,
+        "display_worst_from": shown[peak] if times else None,
+        "display_worst_at": shown[peak+1] if times else None,
         "display_average_fps": len(times) * 1e9 / sum(times) if times else None,
         "all_shown_at_60": bool(window and times and complete == frames == len(shown) and not misses),
     }
