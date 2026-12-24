@@ -17,6 +17,11 @@ extension CoreCatalog {
 }
 
 extension MachineSettings {
+    /// A disabled PCI bus leaves the saved card count dormant.
+    public var rsUsesPCI3D: Bool {
+        kind == .pc9821 && self[bool: "USE98PCI"] && self[number: "rs_v2"] > 0
+    }
+
     /// Use the same precedence as the reset path for a hand-edited INI.
     /// Changing the adapter preserves the previous Cirrus model.
     public var rsWindowAccelerator: RSWindowAccelerator {

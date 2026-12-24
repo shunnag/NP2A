@@ -85,6 +85,8 @@ extension BootTests {
                         ok + ["--memory-mb", "4294967296"],
                         ok + ["--cpu-multiplier", "2", "--cpu-multiplier", "32"],
                         ok + ["--memory-mb", "64", "--memory-mb", "256"],
+                        ok + ["--display", "rs-gpu", "--pci", "--voodoo2", "1"],
+                        ok + ["--voodoo2", "2", "--pci", "--display", "rs-gpu"],
                         ok + ["--voodoo2", "1"], ok + ["--pci", "--voodoo2", "3"],
                         ok + ["--pci", "--voodoo2", "01"], ok + ["--voodoo2", "SLI", "--pci"],
                         ok + ["--voodoo2", "1", "--pci", "--voodoo2", "2"],
@@ -125,6 +127,17 @@ extension BootTests {
             #expect(plan.image.path == args[1])
             #expect(plan.settings == CoreCatalog(.pc9821).appDefaults)
             #expect(plan.settings[number: "rs_v2"] == 0)
+            for pci in [[], ["--pci"]] {
+                let gpu = try launch(args + pci + ["--display", "rs-gpu"])
+                let plain = try launch(args + pci + ["--display", "npdisp", "--voodoo2", "0"])
+                #expect(gpu.settings == plain.settings)
+                #expect(gpu.display == .rsGPU && !gpu.settings.rsUsesPCI3D)
+                #expect(gpu.summary.contains("display=rs-gpu"))
+                #expect(gpu.pci == !pci.isEmpty)
+                var saved = gpu.settings
+                saved[number: "rs_v2"] = 1
+                #expect(saved.rsUsesPCI3D == !pci.isEmpty)
+            }
             let expanded = try launch(args + ["--cpu-multiplier", "768", "--memory-mb", "256",
                                               "--pci", "--display", "npdisp", "--voodoo2", "2"])
             #expect(expanded.settings.multiplier == 768 && expanded.settings.effectiveMultiplier == 768)
@@ -137,6 +150,7 @@ extension BootTests {
                 let other = try launch(args + ["--voodoo2", String(count), "--pci", "--display", "npdisp"])
                 #expect(other.pci && other.settings[bool: "USE98PCI"])
                 #expect(other.settings[number: "rs_v2"] == count)
+                #expect(other.settings.rsUsesPCI3D == (count > 0))
                 #expect(other.settings.rsWindowAccelerator == .npdisp)
                 #expect(other.summary.contains("voodoo2=\(count)"))
             }

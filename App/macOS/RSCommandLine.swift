@@ -25,7 +25,8 @@ enum RSCommandLine {
 
       --cpu-multiplier N          Multiply 2.4576 MHz by N. Higher values can slow down playback.
       --memory-mb N               Extended RAM in MB
-      --display xe10|npdisp|off   Display adapter (default xe10)
+      --display xe10|rs-gpu|npdisp|off
+                                  Display adapter (default xe10). RS-GPU uses NPDISP without Voodoo2.
       --audio 86|wss|sb16|off     Sound board (default PC-9801-86)
       --audio-buffer-ms 50|80|100 Mac audio queue target (default 50 ms).
                                   Higher values tolerate stalls but delay sound.
@@ -51,7 +52,8 @@ enum RSCommandLine {
 
       --cpu-multiplier N          2.4576 MHzの倍率。高い値では実時間より遅くなる場合があります
       --memory-mb N               拡張メモリの容量（MB）
-      --display xe10|npdisp|off   画面（標準はCirrus · Xe10）
+      --display xe10|rs-gpu|npdisp|off
+                                  画面（標準はCirrus · Xe10）。rs-gpu は Voodoo2 なしの NPDISP を使用
       --audio 86|wss|sb16|off     音源（標準はPC-9801-86、offで音源なし）
       --audio-buffer-ms 50|80|100 Macの音声バッファの目標値（標準50 ms）
                                   大きくすると一時的な遅れに強くなり、音が出るのが遅くなります。

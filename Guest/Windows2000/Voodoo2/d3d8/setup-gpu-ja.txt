@@ -10,7 +10,7 @@ PCI の Voodoo2 と RS3D.SYS は必要ありません。
 2. 管理者として A:\RSSETUP.EXE を実行します。未署名です。
    対象が NP2A-RS RS-GPU であることを確認して続けます。
 3. フロッピーを取り出し、Windows をシャットダウンします。
-4. NP2A-RS の画面に NPDISP を選び、Voodoo2 は「なし」で起動します。
+4. NP2A-RS のVoodoo2 は「なし」、画面は RS-GPU にして起動します。
 5. もう一度フロッピーを入れ、A:\RSSETUP.EXE で表示を確認します。
 
 描画確認

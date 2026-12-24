@@ -112,7 +112,7 @@ void rs_v2_reset(void)
     rs_v2_destroy();
     // The integrated RS-GPU uses the NPDISP transport directly. No
     // emulated PCI function, 3dfx registers, WDM board driver or SLI.
-    if (!rs_v2_requested && rs_nd2.pixels) {
+    if ((!pcidev.enable || !rs_v2_requested) && rs_nd2.pixels) {
         rs_nd2.gpu = calloc(1, ND2_GPU_BYTES);
         if (rs_nd2.gpu) {
             rs_gpu_active = true;

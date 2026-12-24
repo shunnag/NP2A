@@ -76,11 +76,11 @@ public struct RSWindows2000Launch: Sendable {
     }
 
     public enum Display: String, Sendable {
-        case xe10, npdisp, off
+        case xe10, npdisp, off, rsGPU = "rs-gpu"
         var accelerator: RSWindowAccelerator {
             switch self {
             case .xe10: .cirrus
-            case .npdisp: .npdisp
+            case .npdisp, .rsGPU: .npdisp
             case .off: .off
             }
         }
@@ -231,6 +231,9 @@ public struct RSWindows2000Launch: Sendable {
         let image = URL(fileURLWithPath: file, isDirectory: false).standardizedFileURL
         guard let format = DiskFormat(rawValue: image.pathExtension.lowercased()) else { throw Failure.invalidDisk }
         let pci = flags.contains("--pci")
+        if display == .rsGPU && cards != 0 {
+            throw Failure.syntax("--display rs-gpu requires --voodoo2 0")
+        }
         if cards != 0 && !pci { throw Failure.syntax("--voodoo2 requires --pci") }
         var selection = RSWindows2000.Selection(restoreDefaults: true)
         selection.display = display.accelerator

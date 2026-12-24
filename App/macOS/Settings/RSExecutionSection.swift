@@ -71,6 +71,42 @@ struct RSVoodooGuide: View {
     }
 }
 
+struct RSGPUDriverGuide: View {
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            Label("RS-GPU drivers for Windows 2000", systemImage: "info.circle")
+        }
+        .buttonStyle(.link)
+        .accessibilityIdentifier("rs.gpu.guide")
+        .popover(isPresented: $isPresented) {
+            VStack(alignment: .leading, spacing: 12) {
+                Label {
+                    Text(verbatim: "RS-GPU · Direct3D 8.1").bold()
+                } icon: {
+                    Image(systemName: "display")
+                }
+                Text("Use a copy of your Windows disk with DirectX 8.1b for PC-98 installed.")
+                Label("Keep the current display. Insert the RS-GPU setup disk in drive 1 and run RSSETUP.EXE as administrator.", systemImage: "1.circle")
+                Label("Eject the disk and shut down Windows. Set Voodoo2 to None and select RS-GPU under Display. Leave PCI unchanged.", systemImage: "2.circle")
+                Label("Restart Windows and run RSSETUP.EXE again to verify the display.", systemImage: "3.circle")
+                Divider()
+                Text("RS-GPU uses the NPDISP driver interface. The NP21/W driver provides 2D display only.")
+                Text("Metal runs supported draws automatically. The drivers are experimental and unsigned.")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 338, alignment: .leading)
+            .textSelection(.enabled)
+            .padding()
+        }
+    }
+}
+
 struct RSDriverLink: View {
     var body: some View {
         Link(destination: URL(string: "https://simk98.github.io/np21w/download.html")!) {
@@ -206,9 +242,9 @@ struct RSWindows2000Sheet: View {
                         Picker("Window accelerator", selection: $selection.display) {
                             Text("Keep current").tag(Optional<RSWindowAccelerator>.none)
                             Text(verbatim: "Cirrus · Xe10").tag(RSWindowAccelerator.cirrus)
-                            Text(verbatim: "NPDISP").tag(RSWindowAccelerator.npdisp)
+                            Text(verbatim: next.rsUsesPCI3D ? "NPDISP" : "RS-GPU").tag(RSWindowAccelerator.npdisp)
                         }
-                        .settingsHelp(Text("Xe10 uses the Cirrus driver supplied with Windows. NPDISP uses a separate Windows 2000 driver for 32-bit color."))
+                        .settingsHelp(Text("Xe10 uses the Windows Cirrus driver. RS-GPU and NPDISP require a separate driver. Install it before switching."))
                     }
                     GridRow {
                         Text("Sound")
@@ -232,6 +268,7 @@ struct RSWindows2000Sheet: View {
                     Toggle("Prepare primary IDE for a hard disk and CD-ROM", isOn: $selection.prepareIDE)
                         .settingsHelp(Text("Enables IDE and automatic IDE BIOS selection. Fills only unused slots. No image is mounted or created."))
                 }
+                if next.rsWindowAccelerator == .npdisp && !next.rsUsesPCI3D { RSGPUDriverGuide() }
                 RSDriverLink()
                 Text("Shut down Windows before resetting the PC-9821. Install any new drivers in Windows.")
                     .foregroundStyle(.secondary)

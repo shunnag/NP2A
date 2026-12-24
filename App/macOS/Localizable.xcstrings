@@ -332,12 +332,12 @@
         }
       }
     },
-    "Xe10 uses the Cirrus driver supplied with Windows. NPDISP uses a separate Windows 2000 driver for 32-bit color." : {
+    "Xe10 uses the Windows Cirrus driver. RS-GPU and NPDISP require a separate driver. Install it before switching." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Xe10 は Windows 標準の Cirrus ドライバに対応します。NPDISP は専用ドライバで32ビットカラーを表示します。"
+            "value" : "Xe10 は Windows 標準の Cirrus ドライバを使います。RS-GPU と NPDISP は切り替え前にそれぞれのドライバを導入してください。"
           }
         }
       }
@@ -7146,6 +7146,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "導入後の画面"
+          }
+        }
+      }
+    },
+    "RS-GPU drivers for Windows 2000" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 2000用 RS-GPUドライバ"
+          }
+        }
+      }
+    },
+    "RS-GPU uses NPDISP for the desktop and Metal for 3D. Install the matching driver before switching. Keep the PCI setting used to install Windows." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RS-GPU はデスクトップに NPDISP、3D に Metal を使います。切り替え前に専用ドライバを入れ、PCI は Windows 導入時の設定を保ちます。"
+          }
+        }
+      }
+    },
+    "Use a copy of your Windows disk with DirectX 8.1b for PC-98 installed." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC-98 用 DirectX 8.1b を入れた Windows ディスクの複製を使います。"
+          }
+        }
+      }
+    },
+    "Keep the current display. Insert the RS-GPU setup disk in drive 1 and run RSSETUP.EXE as administrator." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面設定はそのままで、ドライブ 1 に RS-GPU のセットアップディスクを入れ、管理者で RSSETUP.EXE を実行します。"
+          }
+        }
+      }
+    },
+    "Eject the disk and shut down Windows. Set Voodoo2 to None and select RS-GPU under Display. Leave PCI unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスクを取り出して Windows を終了します。Voodoo2 は「なし」、画面は「RS-GPU」にします。PCI は変更しません。"
+          }
+        }
+      }
+    },
+    "Restart Windows and run RSSETUP.EXE again to verify the display." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows を起動し、同じディスクで RSSETUP.EXE を再実行して表示を確認します。"
+          }
+        }
+      }
+    },
+    "RS-GPU uses the NPDISP driver interface. The NP21/W driver provides 2D display only." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RS-GPU は NPDISP と同じ表示インターフェースを使います。NP21/W のドライバで使えるのは 2D 表示だけです。"
           }
         }
       }

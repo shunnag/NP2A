@@ -84,15 +84,17 @@ struct DisplayPane: View {
                     Picker("Board", selection: $editor.settings.rsWindowAccelerator) {
                         Text("Off").tag(RSWindowAccelerator.off)
                         Text(verbatim: "Cirrus").tag(RSWindowAccelerator.cirrus)
-                        Text(verbatim: "NPDISP").tag(RSWindowAccelerator.npdisp)
+                        Text(verbatim: editor.settings.rsUsesPCI3D ? "NPDISP" : "RS-GPU").tag(RSWindowAccelerator.npdisp)
                     }
                     .pickerStyle(.segmented)
-                    .settingsHelp(Text("Install the matching Windows driver before switching to NPDISP. For Direct3D 7 use the RS2D and RS3D pair. Shut down Windows before resetting."))
+                    .settingsHelp(editor.settings.rsUsesPCI3D
+                        ? Text("Install the matching Windows driver before switching to NPDISP. For Direct3D 7 use the RS2D and RS3D pair. Shut down Windows before resetting.")
+                        : Text("RS-GPU uses NPDISP for the desktop and Metal for 3D. Install the matching driver before switching. Keep the PCI setting used to install Windows."))
                     if editor.settings.rsWindowAccelerator == .npdisp {
-                        if editor.catalog.has("rs_v2"), editor.settings[bool: "USE98PCI"],
-                           editor.settings[number: "rs_v2"] > 0 {
+                        if editor.settings.rsUsesPCI3D {
                             RSVoodooGuide()
                         } else {
+                            RSGPUDriverGuide()
                             RSDriverLink()
                         }
                     } else if editor.settings.rsWindowAccelerator == .cirrus {
