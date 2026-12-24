@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Inspect the host timestamps of newly presented full-screen RS-GPU frames."""
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+import argparse
+import json
+from pathlib import Path
+import sys
+
+
+REQUIRED = frozenset("frame ns width height bpp flip ends draws metal direct refused replays "
+                     "submit_ns copy_ns".split())
+
+
+def load_trace(lines):
+    previous = None
+    for line in lines:
+        if not line.startswith("RS-GPU frame="):
+            continue
+        fields = {}
+        for part in line.split()[1:]:
+            name, value = part.split("=")
+            if not value.isdecimal() or name in fields:
+                raise ValueError("invalid RS-GPU event")
+            fields[name] = int(value)
+        if not REQUIRED <= fields.keys() or fields["flip"] > 1 or fields["bpp"] not in (16, 32):
+            raise ValueError("incomplete or invalid RS-GPU event")
+        if not all(fields[k] for k in ("frame", "width", "height", "ends", "draws")):
+            raise ValueError("no rendered frame")
+        if previous is not None:
+            if previous["frame"] + 1 != fields["frame"] or previous["ns"] >= fields["ns"]:
+                raise ValueError("lost frames, clock discontinuity or more than one run")
+            for key in ("draws", "ends"):
+                if fields[key] <= previous[key]:
+                    raise ValueError("no new draw or scene")
+            for key in ("metal", "direct", "replays", "refused", "submit_ns", "copy_ns"):
+                if fields[key] < previous[key]:
+                    raise ValueError("counter reset")
+        previous = fields
+        yield fields
+
+
+def summary(samples):
+    if len(samples) < 2:
+        raise ValueError("need at least two presented frames")
+    a, b = samples[0], samples[-1]
+    elapsed = b["ns"] - a["ns"]
+    delays = [y["ns"] - x["ns"] for x, y in zip(samples, samples[1:])]
+    n = len(delays)
+    worst = max(delays)
+    # Round up to an actual interval. Never interpolate away a late frame.
+    ordered = sorted(delays)
+    result = {
+        "first": a["frame"], "last": b["frame"], "intervals": n,
+        "elapsed_s": elapsed / 1e9,
+        "average_fps": 1e9 * n / elapsed,
+        "worst_fps": 1e9 / worst,
+        "worst_ms": worst / 1e6,
+        "worst_at": samples[delays.index(worst) + 1]["frame"],
+        "p99_ms": ordered[(99*n-1)//100] / 1e6,
+        "late_60": sum(60 * x > 1_000_000_000 for x in delays),
+        "flips": sum(x["flip"] for x in samples[1:]),
+        "modes": sorted(set(f"{x['width']}x{x['height']}x{x['bpp']}" for x in samples)),
+    }
+    for key in ("draws", "ends", "metal", "direct", "replays", "refused"):
+        result[key] = b[key] - a[key]
+    for key in ("scalar", "runs", "assists", "decoded", "links"):
+        if key in a and key in b:
+            result[key + "_per_frame"] = (b[key] - a[key]) / n
+    for key in ("submit", "copy"):
+        result[key + "_ms_per_frame"] = (b[key + "_ns"] - a[key + "_ns"]) / (n * 1e6)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path, help="stderr with NP2A_RS_GPU_TIMING=1")
+    parser.add_argument("--first", type=int, help="first frame number, inclusive")
+    parser.add_argument("--last", type=int, help="last frame number, inclusive")
+    parser.add_argument("--require-60", action="store_true",
+                        help="exit 1 if any interval exceeds 1/60 s or a command was refused")
+    args = parser.parse_args()
+    try:
+        with args.log.open(encoding="utf-8", errors="replace") as f:
+            data = [event for event in load_trace(f)
+                    if (args.first is None or event["frame"] >= args.first) and
+                    (args.last is None or event["frame"] <= args.last)]
+        result = summary(data)
+        if ((args.first is not None and args.first != result["first"]) or
+                (args.last is not None and args.last != result["last"])):
+            raise ValueError("requested range was not recorded in full")
+    except (OSError, ValueError, KeyError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(result, indent=2))
+    return int(args.require_60 and bool(result["late_60"] or result["refused"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

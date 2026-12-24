@@ -83,6 +83,7 @@ bool nd2_geometry(const ND2 *d, unsigned *width, unsigned *height)
 static void select_mode(ND2 *d, unsigned i, unsigned kind)
 {
     const Size size = modes[i];
+    if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
     d->state.mode = i;
     d->state.active = kind;
     d->scan_base = 0;
@@ -578,6 +579,10 @@ static unsigned dd_rectangle(ND2 *d)
             }
         }
     } else return UNSUPPORTED;
+    if (d->display_event && q.operation == ND2_RECT_COPY && top == d->scan_base &&
+        q.width == w && q.height == h && span == dst.pitch && src.base != dst.base &&
+        !src.x && !src.y && src.pitch == span)
+        d->display_event(d, ND2_DISPLAY_COPY, src.base);
     // An off-screen DirectDraw allocation may also contain texels.
     d->texture_epoch = 0;
     if (end > d->scan_base && top < d->scan_base + w*h*step) touched(d, top, end);
@@ -674,6 +679,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
     case 0x14: s->stride = value; break;
     case 0x18:
         if (value == 2) {
+            if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
             s->active = 0;
             d->scan_base = 0;
             d->composited = false;
@@ -694,6 +700,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
     case ND2_SCAN:
         if (value != d->scan_base && nd2_scan_valid(s, value)) {
             d->scan_base = value;
+            if (d->display_event) d->display_event(d, ND2_DISPLAY_FLIP, value);
             d->composited = false;
             d->dirty = true;
         }

@@ -35,8 +35,12 @@ typedef struct {
 // Optional, synchronous extensions of the command register. The portable
 // device keeps returning unsupported until the host binds a handler.
 enum { ND2_OK = 1, ND2_INVALID, ND2_UNSUPPORTED };
+// Optional host observer. Only full-screen updates can present a
+// completed 3D image. Counters and callbacks are outside the saved state.
+enum { ND2_DISPLAY_MODE, ND2_DISPLAY_FLIP, ND2_DISPLAY_COPY, ND2_DISPLAY_RENDER };
 typedef struct ND2 {
     ND2State state;
+    void (*display_event)(struct ND2 *, unsigned kind, uint32_t source);
     unsigned (*extension)(struct ND2 *, uint32_t op);
     // Only ordinary memory on the calling CPU. The page callback never
     // walks a device or exposes a guest pointer as a host address.

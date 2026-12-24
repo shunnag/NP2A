@@ -25,18 +25,23 @@ static void rs8_flush(void);
 #include "voodoo2/bump.h"
 #include "voodoo2/transfer.h"
 #include "voodoo2/draw8.h"
+#include "voodoo2/timing8.h"
 
 unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
 {
     if (!rs_v2_count || (op != RS8_COMMAND && !xpdm_copy_op(op))) return ND2_UNSUPPORTED;
+    uint64_t start = d->display_event ? rs_boost_time() : 0;
     if (op != RS8_COMMAND || v2_submitted) v2_finish();
     if (op == RS8_COMMAND) {
         rs8_track(d);
         unsigned result = rs8_issue(d, v2_chip, rs_v2_count);
         if (result != ND2_OK) rs8_stats.refused++;
+        if (d->display_event) rs8_time.submit += rs_boost_time() - start;
         return result;
     }
-    return v2_readback(d, op, v2_chip, rs_v2_count);
+    unsigned result = v2_readback(d, op, v2_chip, rs_v2_count);
+    if (d->display_event) rs8_time.copy += rs_boost_time() - start;
+    return result;
 }
 
 static PCIDEVICE v2_slot(unsigned index)
@@ -143,6 +148,7 @@ void rs_v2_reset(void)
     v2_decode();
     pcidev_updateRoutingTable();
     v2_prepare();
+    rs8_begin_timing(&rs_nd2);
     if (!v2_unavailable && rs_nd2.pixels) rs8_metal_warm();
 }
 
@@ -254,6 +260,7 @@ void rs_v2_destroy(void)
         rs8_metal_close();
         rs_v2_metal_close();
     }
+    rs_nd2.display_event = NULL;
     free(v2_work);
     v2_work = NULL;
     v2_unavailable = false;

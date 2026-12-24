@@ -69,5 +69,8 @@ static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned ca
     if (!pull_back(pair, cards, d->pixels, XPDM_BYTES, &q)) return ND2_UNSUPPORTED;
     unsigned end = q.base + q.pitch * q.height;
     if (d->written < end) d->written = end;
+    if (d->display_event && op != XPDM_Z && q.width == w && q.height == h &&
+        (op == XPDM_565) == (d->state.active == ND2_RGB565) && q.pitch == w * (op == XPDM_565 ? 2u : 4u))
+        d->display_event(d, ND2_DISPLAY_RENDER, q.base);
     return ND2_OK;
 }

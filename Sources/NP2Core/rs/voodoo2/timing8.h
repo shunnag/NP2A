@@ -1,0 +1,56 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Host-side observations only. Never alter the guest clock or report the
+// scanout refresh rate as 3D frame rate. Used on the serial emulation queue.
+#pragma once
+#include "../boost.h"
+#include "../runtime.h"
+#include <inttypes.h>
+
+typedef struct {
+    uint64_t frame, last_draw, last_end, submit, copy;
+    uint32_t source;
+    bool pending;
+} RS8Timing;
+static RS8Timing rs8_time;
+
+static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
+{
+    RS8Timing *t = &rs8_time;
+    const RS8Stats *s = &rs8_stats;
+    if (event == ND2_DISPLAY_MODE) {
+        t->last_draw = s->draws;
+        t->last_end = s->ends;
+        t->pending = false;
+        return;
+    }
+    if (event == ND2_DISPLAY_RENDER) {
+        // Multiple scenes can target one backbuffer. A second readback
+        // or page flip alone cannot produce another rendered frame.
+        t->pending = s->ends != t->last_end && s->draws != t->last_draw;
+        t->source = source;
+        t->last_end = s->ends;
+        t->last_draw = s->draws;
+        return;
+    }
+    if (!t->pending || t->source != source) return;
+    t->pending = false;
+    unsigned w, h;
+    if (!nd2_geometry(d, &w, &h)) return;
+    uint64_t now = rs_boost_time();
+    fprintf(stderr, "RS-GPU frame=%" PRIu64 " ns=%" PRIu64 " width=%u height=%u bpp=%u flip=%u"
+            " ends=%" PRIu64 " draws=%" PRIu64 " batches=%" PRIu64 " metal=%" PRIu64
+            " direct=%" PRIu64 " refused=%" PRIu64 " replays=%" PRIu64
+            " submit_ns=%" PRIu64 " copy_ns=%" PRIu64 " scalar=%" PRIu64 " runs=%" PRIu64
+            " assists=%" PRIu64 " decoded=%" PRIu64 " links=%" PRIu64 "\n",
+            ++t->frame, now, w, h, d->state.active == ND2_RGB565 ? 16u : 32u,
+            event == ND2_DISPLAY_FLIP ? 1u : 0u, s->ends, s->draws, s->batches, s->metal,
+            s->direct, s->refused, s->replays, t->submit, t->copy, rs_runtime.scalar,
+            rs_runtime.runs, rs_runtime.assists, rs_runtime.decoded, rs_runtime.links);
+}
+
+static void rs8_begin_timing(ND2 *d)
+{
+    rs8_time = (RS8Timing){0};
+    const char *timing = getenv("NP2A_RS_GPU_TIMING");
+    if (timing && !strcmp(timing, "1")) d->display_event = rs8_display_event;
+}

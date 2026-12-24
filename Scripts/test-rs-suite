@@ -37,6 +37,7 @@ def main():
             print(f"\n{script}", *args, flush=True)
             subprocess.run([ROOT / "Scripts" / script, "--binary", rs, *args], cwd=ROOT, check=True)
 
+        subprocess.run([sys.executable, ROOT / "Tests/RS/gpu-timing.py"], cwd=ROOT, check=True)
         check("cpu")
         check("lab")
         check("lab", "--cpus", "1", "--apic")

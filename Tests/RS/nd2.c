@@ -870,10 +870,21 @@ static unsigned rectangle(ND2Rect q)
     return command(ND2_RECT);
 }
 
+static unsigned events[4];
+static void observe(ND2 *d, unsigned kind, uint32_t base)
+{
+    assert(d == &device && kind < 4);
+    assert(kind != ND2_DISPLAY_FLIP || d->scan_base == base);
+    assert(kind != ND2_DISPLAY_COPY || base == ND2_DD_FIRST);
+    events[kind]++;
+}
+
 static void dd_rectangles(unsigned bits)
 {
     unsigned bytes = bits / 8;
     unsigned w = bytes == 2 ? 640 : 1024, h = bytes == 2 ? 480 : 768;
+    memset(events, 0, sizeof events);
+    device.display_event = observe;
     put(8, w); put(12, h); put(16, bits); put(20, w*bytes);
     put(24, bits == 16 ? ND2_RGB565 : 1);
     assert(get(16) == bits);
@@ -927,8 +938,17 @@ static void dd_rectangles(unsigned bits)
     FAIL(target.base, ND2_DD_FIRST+4);
     FAIL(target.pitch, ROW + 4);
 #undef FAIL
+    assert(events[ND2_DISPLAY_MODE] == 1 && !events[ND2_DISPLAY_COPY]);
+    ND2Rect full = {ND2_RECT_VERSION, sizeof q, ND2_RECT_COPY, bits, w, h, 0,
+                    {0, w*bytes, w, h, 0, 0}, {ND2_DD_FIRST, w*bytes, w, h, 0, 0}};
+    assert(rectangle(full) == ND2_OK && events[ND2_DISPLAY_COPY] == 1);
+    full.height--;
+    assert(rectangle(full) == ND2_OK && events[ND2_DISPLAY_COPY] == 1);
     if (bits == 16) {
         put(ND2_SCAN, ND2_DD_FIRST);
+        put(ND2_SCAN, ND2_DD_FIRST);
+        put(ND2_SCAN, 4);
+        assert(events[ND2_DISPLAY_FLIP] == 1);
         nd2_scanout(&device);
         device.dirty = false;
         q.operation = ND2_RECT_FILL;
@@ -936,6 +956,7 @@ static void dd_rectangles(unsigned bits)
         assert(rectangle(q) == ND2_OK && device.dirty);
         assert(nd2_scanout(&device)[10 * ROW / 2 + 10] == 0xff00);
     }
+    device.display_event = NULL;
 }
 
 int main(void)
