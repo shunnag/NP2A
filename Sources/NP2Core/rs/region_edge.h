@@ -18,18 +18,26 @@ typedef struct {
 } RSEdgePage;
 _Static_assert(sizeof(RSEdgePage) == 24 && offsetof(RSEdgePage, host) == 8, "DTLB view");
 
+// Separate the address proof from the region's code exclusion proof.
+// A serial chain must check a successful store for aliases itself.
+static inline uint8_t *rs_chain_address(RSPath path, const RSChain *x,
+                                         uint32_t a, unsigned width, bool store)
+{
+    if (!x->ram || path < RS_USER) return NULL;
+    const RSEdgePage *pages = x->ram;
+    const RSEdgePage *p = &pages[(a >> 12) & RS_TLB_MASK];
+    unsigned key = rs_page_key(path, store), offset = a & 4095;
+    if ((p->tag ^ a) >= 4096 || !(p->tag & (1u << rs_direct_bit(key))) ||
+        offset > 4096 - width || (store && width == 1 && offset == 0x457)) return NULL;
+    return p->host + offset;
+}
+
 static inline uint8_t *rs_edge_address(const RSRegion *g, const RSChain *x,
                                        uint32_t a, unsigned width, bool store)
 {
-    if (!x->ram || g->path < RS_USER) return NULL;
-    const RSEdgePage *pages = x->ram;
-    const RSEdgePage *p = &pages[(a >> 12) & RS_TLB_MASK];
-    unsigned key = rs_page_key(g->path, store), offset = a & 4095;
-    if ((p->tag ^ a) >= 4096 || !(p->tag & (1u << rs_direct_bit(key))) ||
-        offset > 4096 - width || (store && width == 1 && offset == 0x457)) return NULL;
     // Physical overlap with code was ruled out before dispatch for
     // every byte of any page that was granted write permission.
-    return p->host + offset;
+    return rs_chain_address(g->path, x, a, width, store);
 }
 
 

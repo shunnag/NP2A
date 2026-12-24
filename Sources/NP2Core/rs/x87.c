@@ -3,7 +3,7 @@
 // control and directed rounding even on machines where long double = double.
 #include "machine.h"
 #include "runtime.h"
-#include "region.h"
+#include "region_edge.h"
 #include "rs_fpu.h"
 #include "rs_mp.h"
 #include <i386c/ia32/instructions/fpu/fp.h>
@@ -363,9 +363,10 @@ static inline bool x87_move(const RSOp *o, unsigned mode)
            (o->dst < 8 || o->dst == RS_MEM) && (o->src < 8 || o->src == RS_IMM || o->src == RS_MEM);
 }
 
-static inline unsigned series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code,
-                              unsigned size, RSFrame *frame)
+static inline __attribute__((always_inline)) unsigned series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code,
+                              unsigned size, RSChain *chain)
 {
+    RSFrame *frame = chain ? &chain->frame : NULL;
     if ((FPU_CTRLWORD & 0x3f) != 0x3f || !ready(ops) || !CPU_STAT_PM || !CPU_STAT_PAGING || CPU_STAT_VM86 ||
         CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP) return 0;
     uint32_t mask = rs_sequential_mask(rs_defaults()), next = run->next;
@@ -380,10 +381,18 @@ static inline unsigned series(const RSOp *ops, unsigned count, RSFloatRun *run, 
         if (!move && !series_op(o, ops->mode)) break;
         if (rs_memory(o)) {
             uint32_t offset = frame ? rs_frame_offset(frame, o) : rs_offset(o);
-            uint32_t addr = CPU_STAT_SREGBASE(o->seg) + offset;
             bool write = rs_stores(o);
-            if (!rs_protected_span(o->seg, offset, addr, o->width, write)) break;
-            uint8_t *p = cpu_rs_page(addr, write ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
+            uint8_t *p;
+            if (chain && chain->ram && (o->seg == RS_DS || o->seg == RS_SS) &&
+                !(chain->blocked & rs_access(o->seg, write))) {
+                // The user-mode link holds flat segment permissions until
+                // the next side exit. Test the live tag for each access.
+                p = rs_chain_address(RS_USER, chain, offset, o->width, write);
+            } else {
+                uint32_t addr = CPU_STAT_SREGBASE(o->seg) + offset;
+                if (!rs_protected_span(o->seg, offset, addr, o->width, write)) break;
+                p = cpu_rs_page(addr, write ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
+            }
             if (!p) break;
             if (move) {
                 if (write) {
@@ -443,7 +452,7 @@ static void linked_x87(void *context)
     RSFrame *s = &x->frame;
     unsigned count = b->plan.count;
     unsigned done = 0, writer = 0;
-    if (b->op->kind != RS_X87 || b->op->dst != RS_AX) done = series(b->op, count, &run, x->code, b->size, s);
+    if (b->op->kind != RS_X87 || b->op->dst != RS_AX) done = series(b->op, count, &run, x->code, b->size, x);
     // FNSTSW AX is legal at a fresh block boundary as well as after
     // a compare. A denied read, code store or timer ends the old prefix.
     if (done < count && b->op[done].kind == RS_X87 && b->op[done].dst == RS_AX && !run.stop &&

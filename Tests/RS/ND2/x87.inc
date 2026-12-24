@@ -76,9 +76,11 @@ static int x87_link_check(void)
     RSBlock suffix = {0};
     rs_decode_block(&suffix, bytes + 11, sizeof bytes - 11, RS_OP32 | RS_AS32);
     XCHECK(rs_x87_compile(&suffix) && suffix.plan.count == 3);
+    extern const void * MEMCALL cpu_rs_data_tlb(void);
     unsigned coverage[9] = {0}, branches[2] = {0};
     for (unsigned i = 0; i < trials; ++i) {
-        RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &b};
+        RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &b,
+                     .ram = (i & 256) ? cpu_rs_data_tlb() : NULL};
         int start = (i & 128) ? 500 : 1 + (x87_sample() % 50);
         CPU_REMCLOCK = x.frame.budget = start;
         CPU_EAX = x.frame.r[RS_AX] = x87_sample();
@@ -170,7 +172,8 @@ static int x87_link_check(void)
     XCHECK(state.op[1].opcode == 0x9b && state.op[1].len == 1 && state.op[1].cycles == 2);
     unsigned reached[6] = {0};
     for (unsigned i = 0; i < 4096; ++i) {
-        RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &state};
+        RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &state,
+                     .ram = (i & 256) ? cpu_rs_data_tlb() : NULL};
         x.frame.r[RS_SI] = R + ((i & 64) ? 4095 : 1);
         x.frame.r[RS_DI] = R + ((i & 128) ? 65 : 9);
         x.frame.r[RS_CX] = R + 17;
@@ -229,7 +232,8 @@ static int x87_link_check(void)
     rs_decode_block(&transfers, mixed, sizeof mixed, RS_OP32 | RS_AS32);
     XCHECK(rs_x87_compile(&transfers) && transfers.plan.count == 7);
     for (unsigned i = 0; i < 4096; ++i) {
-        RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &transfers};
+        RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &transfers,
+                     .ram = (i & 256) ? cpu_rs_data_tlb() : NULL};
         x.frame.r[RS_AX] = 0xdeadbeefu;
         x.frame.r[RS_SI] = R + ((i & 1) ? 4093 : 1);
         x.frame.r[RS_DI] = R + ((i & 2) ? 65 : 24);
