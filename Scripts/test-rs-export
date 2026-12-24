@@ -278,11 +278,19 @@ def main():
                                 for p in paths), label + " changed app identity, release, signing or upstream proposals")
                 if label != "settings":
                     require(not any(p.startswith("App/") for p in paths), label + " changed UI")
+            if label == "full":
+                require(b"pageFlipsAreIndependentOfGDCRefreshes" in patch and
+                        b"NP2A_RS_FLIPS" in patch and "Scripts/build-rs-pgo" in paths,
+                        "Full RS must include page flips and the private build workflow")
+            if label in ("core", "settings"):
+                require(b"NP2A_RS_FLIPS" in patch and b"pageFlipsAreIndependentOfGDCRefreshes" not in patch,
+                        "Core RS page flips should work without the stable publisher")
             if label == "frames":
                 require(paths == {"Sources/NP2Kit/Session/EmulationThread.swift",
                                   "Sources/NP2Kit/Session/FrameStore.swift",
                                   "Tests/NP2KitTests/FramePublisherTests.swift"}
-                        and b"RSStatus" not in patch and b"threadCPU" not in patch,
+                        and b"RSStatus" not in patch and b"threadCPU" not in patch
+                        and b"RS-GPU" not in patch and b"flips" not in patch and b"NP2A_RS_FLIPS" not in patch,
                         "Frame delivery must be independent of RS")
             elif label != "full":
                 require(b"FramePublisher" not in patch, label + " included the frame delivery fix")
@@ -389,6 +397,7 @@ def main():
                          "Patches/NP2kai/0127-pci-function.patch", "Sources/NP2Core/patched/io/pcidev.c",
                          "Scripts/patch-upstream", "Sources/NP2Core/rs/engine.c",
                          "Tests/NP2KitTests/FramePublisherTests.swift"} <= combined.keys() and
+                    b"pageFlipsAreIndependentOfGDCRefreshes" in combined["Tests/NP2KitTests/FramePublisherTests.swift"] and
                     X["CIRRUS"] | X["SSE"] | X["CLOCK"] | {"Tests/RS/sse-alias.inc", "Tests/RS/sse-shifts.inc"} <= combined.keys() and
                     b'sse-shifts.inc' in combined["Tests/RS/modern.S"] and
                     b'"SHIFTS"' in combined["Scripts/test-rs-cpu"] and

@@ -40,6 +40,7 @@ INDEPENDENT = (("e512bade56527b398fc398c0cce32033b997e1b9", "0121"),
                ("b92cd27aa819e87e5e5f4a40d5ece6a83bbf13b1", "0123"),
                ("882a2f4a4a3dc073c0a3355e94911b6aec803a55", "0127"))
 FRAMES = "f3a55d6e8e5f935c9fc7d6bcdcb280560ff9d1af"
+FLIP_COALESCE = "1066145f2f8da6276c441b5f7089aee600b93823"
 PIT = "Patches/NP2kai/0132-ia32-pit-tsc.patch"
 CLOCK = {PIT, "Scripts/test-core-clocks", "Tests/CoreBench/pit-interval.S"}
 SSE = {"Patches/NP2kai/0129-ia32-sse-alias.patch", "Patches/NP2kai/0130-ia32-movss.patch",
@@ -337,8 +338,15 @@ def export(parts, work):
             # of the throttle. Normalise the two calls for the reverse merge.
             store = "Sources/NP2Kit/Session/FrameStore.swift"
             thread = "Sources/NP2Kit/Session/EmulationThread.swift"
-            stage(thread, replace(read(thread), b"withPresentationFramebuffer", b"withFramebuffer", 2))
-            stage(store, replace(read(store), b"store.publish(frame)",
+            # Drop just the RS-GPU/publisher interaction before dropping
+            # the stable delivery fix. Keep the standalone flip callback.
+            git("merge-base", "--is-ancestor", FLIP_COALESCE, tip)
+            delta = git("diff", "--no-ext-diff", "--full-index", "--binary",
+                        FLIP_COALESCE, FLIP_COALESCE + "^", "--", thread, store,
+                        "Tests/NP2KitTests/FramePublisherTests.swift")
+            git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=delta)
+            stage(thread, replace(git("show", ":" + thread), b"withPresentationFramebuffer", b"withFramebuffer", 2))
+            stage(store, replace(git("show", ":" + store), b"store.publish(frame)",
                                  b"store.publish(width: frame.width, height: frame.height,\n"
                                  b"                      bytesPerRow: frame.bytesPerRow, pixels: frame.pixels)"))
         delta = git("diff", "--no-ext-diff", "--binary", "--full-index", *revisions)
