@@ -106,6 +106,51 @@ static void quad(RS8Vertex v[6], float x, float y, float w, float h, float repea
 
 static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
 
+// Feed the same plane, draw list and textures to both pipelines. Compare
+// before touching card state. Timings include the command and wait, not
+// restoration of the input or readback checks. No time-based pass gate.
+static int earlier(const void *a, const void *b)
+{
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return (x > y) - (x < y);
+}
+
+static void check_base(const RS8Queue *a)
+{
+    const RS8Region *r = &a->region;
+    assert(!r->features && !r->tiled && r->faces == 128);
+    size_t size = r->width * r->height * sizeof(*a->map.plane);
+    uint32_t *ref = malloc(size), stats[RS8_METRICS], expected[RS8_METRICS];
+    assert(ref);
+    enum { PAIRS = 10 };
+    uint64_t times[2][2 * PAIRS];
+    // Warm up once, then reverse every other pair.
+    for (unsigned i = 0; i <= PAIRS; ++i) {
+        for (unsigned j = 0; j < 4; ++j) {
+            unsigned base = j == 1 || j == 2;
+            RS8Region region = *r;
+            if (!base) region.features |= RS8_NEEDS_LEVELS;
+            rs8_plane(a, false);
+            uint64_t start = now();
+            assert(rs8_metal_run(&region, stats));
+            if (i) times[base][2 * (i - 1) + j / 2] = now() - start;
+            if (!i && !j) {
+                memcpy(ref, a->map.plane, size);
+                memcpy(expected, stats, sizeof stats);
+            } else {
+                assert(!memcmp(ref, a->map.plane, size));
+                assert(!memcmp(expected, stats, sizeof stats));
+            }
+        }
+    }
+    free(ref);
+    for (unsigned i = 0; i < 2; ++i) {
+        qsort(times[i], 2 * PAIRS, sizeof(uint64_t), earlier);
+        printf("RS3D %s median (%u runs) %.3f ms\n", i ? "base" : "general", 2 * PAIRS,
+               (times[i][PAIRS - 1] + times[i][PAIRS]) / 2.e6);
+    }
+}
+
 static void exercise(unsigned cards, bool fill)
 {
     unsigned w = fill ? 1024 : 640, h = fill ? 768 : 480;
@@ -121,6 +166,7 @@ static void exercise(unsigned cards, bool fill)
     assert(rs8_target(&test, gpu, cards, &d, &q));
     unsigned before = submissions;
     uint64_t cpu_time = 0, gpu_time = 0;
+    unsigned required = 0;
     for (unsigned j = 0; j < (fill ? 64 : 32); ++j) {
         RS8Vertex v[6];
         if (fill) quad(v, 0, 0, w, h, 1);
@@ -159,6 +205,10 @@ static void exercise(unsigned cards, bool fill)
         uint64_t mid = now();
         cpu_time += mid - start;
         assert(rs8_enqueue(&test, v));
+        // A single image can still select a minification filter at
+        // level zero. Once any draw samples mips the whole queue must.
+        if (!fill && j % 7 && j % 4 >= 2) required = RS8_NEEDS_LEVELS;
+        assert(rs8_queue.region.features == required);
         if (fill && j < 3) assert(rs8_queue.used == (1u + (j == 2)) * 256 * 1024);
         gpu_time += now() - mid;
         if (!fill) {
@@ -166,6 +216,7 @@ static void exercise(unsigned cards, bool fill)
             memset(ram + XPDM_HEAP, 0xde, 512 * 1024);
         }
         if (fill ? j == 63 : j < 16 || (j & 3) == 3) {
+            if (fill) check_base(&rs8_queue);
             fail = !fill && j == 23;
             start = now();
             rs8_flush();
@@ -173,6 +224,7 @@ static void exercise(unsigned cards, bool fill)
             fail = false;
             assert(!rs8_pending());
             same(cpu, gpu, cards, j);
+            required = 0;
         }
     }
     assert(submissions - before == (fill ? 1 : 20));
@@ -387,7 +439,7 @@ static void geometry_test(unsigned cards, unsigned extra, bool replay, bool bloc
         tg += now() - mid;
         tc += mid - start;
     }
-    assert(rs8_queue.region.faces == layers * per_layer && rs8_queue.region.dxt == (unsigned)blocks);
+    assert(rs8_queue.region.faces == layers * per_layer && !!(rs8_queue.region.features & RS8_NEEDS_DXT) == blocks);
     assert(rs8_queue.refs <= RS8_REFS && rs8_queue.materials == layers);
     if (cards == 2) reject_large(&test, &q, v);
     memset(ram, 0xdd, XPDM_BYTES);
@@ -527,6 +579,7 @@ static void color_stages(unsigned cards, bool replay)
         rs8_triangle(&ref, v);
         rs8_triangle(&ref, v + 3);
         assert(rs8_enqueue(&test, v));
+        assert(rs8_queue.region.features == (k ? RS8_NEEDS_LAYERS : 0));
         assert(rs8_queue.used == 4 * k);
         memset(ram + XPDM_HEAP, 0, 4);
         failed = false;
@@ -628,6 +681,7 @@ static void alternating(bool tracked)
         rs8_triangle(&ref, v);
         rs8_triangle(&ref, v + 3);
         assert(rs8_enqueue(&test, v));
+        assert(rs8_queue.region.features == RS8_NEEDS_LAYERS);
         unsigned copies = 2 + (i >= 32) + (i >= 64) + (i >= 65);
         assert(rs8_queue.used == copies * bytes);
     }

@@ -10,7 +10,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #include "block8.h"
     MSL8(
     using namespace metal;
-    constant bool withDXT [[function_constant(0)]];
+    constant uint variant [[function_constant(0)]];
+    constant bool withDXT = variant == 1;
+    constant bool baseOnly = variant == 2;
     struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2; };
     struct Face { V v[3]; uint material; float inverse, lod, lod1, lod2; };
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
@@ -25,7 +27,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         Stage t;
     };
     struct Material { Image image; Style s; Image second; Stage t1; Image third; Stage t2; float bump[6]; };
-    struct Region { uint left, top, width, height, cards, faces, tiled, dxt; };
+    struct Region { uint left, top, width, height, cards, faces, tiled, features; };
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
 
     inline bool compare(uint op, uint a, uint b) {
@@ -106,7 +108,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (abs(uv.y) >= 8192.0f) uv.y = state.v == 3 ? float(uv.y > 0) : uv.y - floor(uv.y);
         bool linear = (lod > 0 ? state.minFilter : state.mag) == 2;
         uint last = im.levels - 1;
-        if (!(lod > 0) || !last || state.mip <= 1) return fetchMip(ram, im, state, uv, 0, linear);
+        if (baseOnly || !(lod > 0) || !last || state.mip <= 1) return fetchMip(ram, im, state, uv, 0, linear);
         if (lod >= float(last)) return fetchMip(ram, im, state, uv, last, linear);
         if (state.mip == 2) return fetchMip(ram, im, state, uv, uint(lod + 0.5f), linear);
         uint i = uint(lod);
@@ -233,7 +235,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                     uv.w += t.x * m.bump[1] + t.y * m.bump[3];
                     if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
                 } else src = combine(s.t, factor, diffuse, src, t, second);
-                if (activeStage(m.second)) {
+                if (!baseOnly && activeStage(m.second)) {
                     float4 other = filtered(ram, m.second, m.t1, uv.zw, f.lod1);
                     other.rgb *= light;
                     bool bump = m.t1.color == 22 || m.t1.color == 23;

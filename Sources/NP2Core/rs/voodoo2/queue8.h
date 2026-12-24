@@ -251,7 +251,9 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     m->third.stage = r->third.stage;
     memcpy(m->bump, r->bump, sizeof m->bump);
     for (unsigned i = 0; i < 3; ++i) {
-        if (image[i]->levels && rs8_block_bytes(image[i]->format)) b->dxt = 1;
+        if (image[i]->levels && rs8_block_bytes(image[i]->format)) b->features |= RS8_NEEDS_DXT;
+        if (i && rs8_active(image[i])) b->features |= RS8_NEEDS_LAYERS;
+        if (!i && image[i]->levels > 1 && q->style.stage.mip > 1) b->features |= RS8_NEEDS_LEVELS;
         RS8Image *copy = i == 2 ? &m->third.image : i == 1 ? &m->next.image : &m->image;
         _Static_assert(RS8_MATERIALS * 3 <= UINT16_MAX, "snapshot cache index");
         if (bytes[i]) {
