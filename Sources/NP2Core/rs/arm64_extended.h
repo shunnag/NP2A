@@ -312,4 +312,36 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
     ext_copy(e, dst, 26);
 }
 
+// Both operands are finite normals or signed zeros. Sign-extend
+// bit 15 to reverse both magnitude words for a negative number.
+// Bias only the high word for the final unsigned comparison.
+// Inputs are Q23 (entry TOP-1) and Q24 (FCOMP memory operand).
+static void ext_predicate(Emit *e)
+{
+    RS87_EMIT(
+        "fmov x11,d23\n"
+        "umov w12,v23.h[4]\n"
+        "fmov x13,d24\n"
+        "umov w14,v24.h[4]\n"
+        "cmp x11,#0\n"
+        "csel w12,wzr,w12,eq\n"
+        "cmp x13,#0\n"
+        "csel w14,wzr,w14,eq\n"
+        "sbfx x15,x12,#15,#1\n"
+        "sbfx x16,x14,#15,#1\n"
+        "eor x11,x11,x15\n"
+        "eor w12,w12,w15\n"
+        "eor w12,w12,#0x80000000\n"
+        "eor x13,x13,x16\n"
+        "eor w14,w14,w16\n"
+        "eor w14,w14,#0x80000000\n"
+        "cmp w12,w14\n"
+        "b.ne 1f\n"
+        "cmp x11,x13\n"
+        "1: cset w12,lo\n"
+        "cset w13,eq\n"
+        "lsl w12,w12,#8\n"
+        "orr w12,w12,w13,lsl #14\n");
+}
+
 #undef RS87_EMIT

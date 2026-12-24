@@ -298,6 +298,141 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
     return 1;
 }
 
+// Cross an x87/integer backedge, including a bad operand on the next
+// lap after a successful FCOMP. The reference executes only whole nodes
+// with the existing linked SoftFloat path and the scalar integer leaf.
+static int x87_graph_check(uint32_t linear, unsigned physical)
+{
+    unsigned id = 32771, ran = 0, restarts = 0, later = 0;
+    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    if (!rs_host_can_compile()) return 1;
+    CPU_CR0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
+    laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+    for (unsigned kind = 0; kind < 4; ++kind) {
+        uint8_t bytes[] = {
+            0xd9,0x06,        // FLD [ESI]
+            0xd8,0x4e,8,      // FMUL [ESI+8]
+            0xd8,0x5e,16,     // FCOMP [ESI+16]
+            0xdf,0xe0,        // FNSTSW AX
+            0xf6,0xc4,0x41,   // TEST AH,C0|C3
+            0x75,0x40,        // JNZ outside
+            0x83,0xc6,24,0x49,0x75,0xeb // ADD ESI,24 / DEC ECX / JNZ FLD
+        };
+        if (kind & 1) { bytes[0] = 0xdd; bytes[2] = 0xdc; }
+        if (kind & 2) { bytes[5] = 0xdc; bytes[12] = 0x45; bytes[13] = 0x7a; }
+        RSBlock a = {.tag = 0x408020}, b = {.tag = 0x40802f};
+        const RSBlock *nodes[] = {&a, &b};
+        RSCode code;
+        RSRegion g = {0};
+        FPU_CTRLWORD = 0x37f;
+        rs_x87_select();
+        rs_decode_block(&a, bytes, 15, RS_OP32 | RS_AS32);
+        rs_decode_block(&b, bytes + 15, 6, RS_OP32 | RS_AS32);
+        XCHECK(rs_x87_compile(&a) && rs_region_predicate(&a));
+        XCHECK(rs_lower_chain(&b, &code, RS_USER));
+        b.plan.native = rs_host_publish(code.words, code.bytes);
+        XCHECK(b.plan.native && rs_lower_region(nodes, 2, &g, &code));
+        XCHECK(g.fp_empty == 128 && !g.vectors && g.ram && g.span == sizeof bytes);
+        RSNative graph = rs_host_publish(code.words, code.bytes);
+        XCHECK(graph);
+        int reserve = a.plan.stack.clocks - a.op[a.plan.count-1].cycles + 1;
+        a.plan.stack.run = NULL;
+        memcpy(mem + physical + 192, bytes, sizeof bytes);
+        for (unsigned i = 0; i < 4096; ++i) {
+            id = 40000 + kind*4096 + i;
+            unsigned test = i & 31, fault = test == 1 || test == 2 ? 0 : test == 3 || test == 4 ? 1 : 7;
+            unsigned delta = test == 2 ? 4078 : 0;
+            RSChain x = {.pc = a.tag, .ram = cpu_rs_data_tlb(), .code = mem + physical + 192};
+            x.frame.r[RS_SI] = linear + delta;
+            x.frame.r[RS_CX] = 4;
+            x.frame.r[RS_AX] = x87_sample();
+            x.frame.budget = i & 32 ? 500 : 1 + x87_sample() % 70;
+            FPU_CTRLWORD = test == 5 ? 0x27f : 0x37f;
+            rs_x87_select();
+            FPU_STATUSWORD = x87_sample() & 0x473f;
+            FPU_STAT_TOP = x87_sample() & 7;
+            FPU_STAT.tag[(FPU_STAT_TOP + 7) & 7] = test == 6 ? TAG_Valid : TAG_Empty;
+            FPU_STAT.tag[8] = test == 7 ? TAG_Empty : TAG_Valid;
+            if (test == 8) CPU_CR0 |= CPU_CR0_TS;
+            else CPU_CR0 &= ~CPU_CR0_TS;
+            softfloat_exceptionFlags = 0;
+            if (test >= 5 && test <= 8) {
+                XCHECK(!rs_x87_enter(&x, &g));
+                continue;
+            }
+            for (unsigned j = 0; j < 12; ++j) {
+                unsigned k = j % 3;
+                bool wide = k == 2 ? (kind & 2) : (kind & 1);
+                uint64_t v = x87_sample();
+                if (wide) v = (v << 32) | x87_sample();
+                // Finite normals, both signs, with frequent equality
+                // and signed-zero pairs. A known fault is never read.
+                v = wide ? (v & UINT64_C(0x800fffffffffffff)) | UINT64_C(0x3ff0000000000000)
+                         : (v & 0x807fffffu) | 0x3f800000u;
+                if (test <= 4 || test == 9) v = wide ? UINT64_C(0x3ff0000000000000) : 0x3f800000;
+                if (test <= 4 && k == 2) v = 0;
+                if (test == 10 || test == 11) v &= UINT64_C(1) << (wide ? 63 : 31);
+                if (test == 12 && k == 2) v = 0;
+                if (j == fault * 3 + 2)
+                    v = test == 4 ? 1 : wide ? UINT64_C(0x7ff8000000000000) : 0x7fc00000;
+                memcpy(mem + physical + 8*j, &v, 8);
+            }
+            FPU_STAT_S original = FPU_STAT;
+            __typeof__(FPU_REGS) regs = FPU_REGS;
+            RSChain want = x;
+            RSFlags flags = {0}, actual = {0};
+            uint32_t pc = a.tag, prev = 0;
+            unsigned laps = 0;
+            while (pc == a.tag || pc == b.tag) {
+                const RSBlock *leaf = pc == a.tag ? &a : &b;
+                if (want.frame.budget < (leaf == &a ? reserve : b.plan.minimum)) break;
+                if (leaf == &a && laps++ == fault) break;
+                want.issue = leaf;
+                want.pc = pc;
+                want.code = x.code + pc - a.tag;
+                leaf->plan.native(&want);
+                RSProgress stop = rs_unpack(want.frame.iterations);
+                XCHECK(stop.count == leaf->plan.count);
+                flags = rs_exit_flags(leaf, &want.frame, flags, stop.writer);
+                const RSOp *last = leaf->op + stop.count - 1;
+                pc += stop.size;
+                prev = pc - last->len;
+                if (rs_take(last, flags, want.frame.r[RS_CX])) {
+                    pc += last->imm;
+                    want.frame.budget -= (int)rs_branch_cost(last) - last->cycles;
+                }
+            }
+            FPU_STAT_S after = FPU_STAT;
+            __typeof__(FPU_REGS) final = FPU_REGS;
+            unsigned exceptions = softfloat_exceptionFlags;
+            FPU_STAT = original;
+            FPU_REGS = regs;
+            softfloat_exceptionFlags = 0;
+            XCHECK(rs_x87_enter(&x, &g));
+            graph(&x);
+            if (x.fp_dirty) rs_x87_leave(&x, &g);
+            XCHECK(!!x.last == !!prev);
+            if (x.last) {
+                uint32_t next, last;
+                XCHECK(rs_region_finish(&g, &x, &next, &last, &actual));
+                XCHECK(next == pc && last == prev && actual.low == flags.low && !!actual.ov == !!flags.ov);
+                ++ran;
+                if (fault == 1 && laps == 2) ++later;
+            } else ++restarts;
+            XCHECK(!memcmp(want.frame.r, x.frame.r, sizeof x.frame.r));
+            XCHECK(want.frame.budget == x.frame.budget);
+            XCHECK(FPU_STAT.top == after.top && !memcmp(FPU_STAT.tag, after.tag, sizeof after.tag));
+            XCHECK(FPU_STAT.mmxenable == after.mmxenable);
+            for (unsigned j = 0; j < 9; ++j) XCHECK(!memcmp(FPU_STAT.reg[j].b, after.reg[j].b, 10));
+            XCHECK(!memcmp(&FPU_REGS, &final, sizeof final));
+            XCHECK(exceptions == softfloat_exceptionFlags);
+        }
+    }
+    XCHECK(ran && restarts && later);
+    printf("RS x87 graphs: %u completed prefixes, %u restarts, %u late guards\n", ran, restarts, later);
+    return 1;
+}
+
 static int x87_predicate_check(uint32_t linear, unsigned physical)
 {
     enum { id = 32770 };
@@ -606,6 +741,7 @@ static int x87_link_check(void)
     }
     puts("RS x87: 4096 interleaved MOV sequences preserve addresses, stores and partial state");
     XCHECK(x87_stack_check(R, P));
+    XCHECK(x87_graph_check(R, P));
     XCHECK(x87_predicate_check(R, P));
     printf("RS x87: %d linked prefixes with live GPRs, budgets, TS, page edges and code alias OK\n", trials);
     return 1;

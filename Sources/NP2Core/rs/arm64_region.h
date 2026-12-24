@@ -43,6 +43,7 @@ bool rs_region_node(const RSBlock *b)
     if (!rs_paged_path(b->plan.path)) {
         if (b->tag > RS_LOW_SIZE - b->plan.size) return false;
     } else if ((b->tag & 4095u) + b->plan.size > 4096) return false;
+    if (rs_region_predicate(b)) return true;
     const RSOp *writer = NULL;
     for (unsigned i = 0; i < b->plan.count; i++) {
         const RSOp *o = b->op + i;
@@ -85,7 +86,7 @@ static bool fixed_address(const RSOp *o)
     int32_t disp = (int32_t)o->disp;
     // Scalar slots guarantee at most four bytes and do not enforce
     // SSE alignment. Keep all vector accesses on the full page probe.
-    return !rs_chain_vector(o) && rs_memory(o) && (o->mode & RS_AS32) && o->index == RS_NONE &&
+    return o->kind != RS_X87 && !rs_chain_vector(o) && rs_memory(o) && (o->mode & RS_AS32) && o->index == RS_NONE &&
            o->base < 8 && disp >= -4095 && disp <= 4095;
 }
 
@@ -548,7 +549,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     g->low = UINT32_MAX;
     g->path = blocks[0]->plan.path;
     g->padding = g->stack = false;
-    g->ram = 0;
+    g->ram = g->fp_empty = 0;
     bool shadow = false;
     for (unsigned j = 0; j < n; ++j) {
         const RSBlock *block = blocks[j];
@@ -557,7 +558,13 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             ops + block->plan.count > RS_REGION_OPS) return false;
         RSChainLevel level = block->plan.floating ? RS_CHAIN_AFP :
                              block->plan.bank ? RS_CHAIN_XMM : RS_CHAIN_SCALAR;
-        chain_flow(block, &node->flow, g->path, level);
+        bool predicate = rs_region_predicate(block);
+        if (predicate) {
+            node->flow.count = block->plan.count;
+            node->flow.writes = 1u << RS_AX;
+            node->flow.ram = block->plan.stack.access;
+            g->fp_empty |= block->plan.stack.empty;
+        } else chain_flow(block, &node->flow, g->path, level);
         const RSPlan *v = &node->flow.simd;
         if (node->flow.count != block->plan.count || v->bank != block->plan.bank ||
             v->floating != block->plan.floating) return false;
@@ -591,8 +598,8 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         }
         const RSOp *last = g->op + ops;
         if (size != block->plan.size || !size ||
-            block->plan.minimum != clocks - last->cycles + 1) return false;
-        node->reserve = block->plan.minimum;
+            (!predicate && block->plan.minimum != clocks - last->cycles + 1)) return false;
+        node->reserve = clocks - last->cycles + 1;
         node->fallthrough = block->tag + size;
         node->target = last->kind == RS_RET ? block->return_hint : node->fallthrough + last->imm;
         if (high < node->fallthrough) high = node->fallthrough;
@@ -606,6 +613,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     Emit *e = &storage;
     SideExit guards[RS_REGION_OPS + 1];
     g->vectors = bank.bank != 0;
+    if (g->vectors && g->fp_empty) return false;
     g->floating = bank.floating;
     graph_saved(e, true);
     if (g->vectors) {
@@ -655,7 +663,9 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             g->offset[id] = offset;
             guards[id] = (SideExit){ .cycles = (int)cycles - node->reserve,
                                      .progress = i ? id - 1 : 0 };
-            graph_op(e, g, node, i, last, shadow, guards + id);
+            if (block->plan.stack.run && i + 2 < node->flow.count) {
+                if (!i) graph_predicate(e, block, node->first, g->span, guards + id);
+            } else graph_op(e, g, node, i, last, shadow, guards + id);
             cycles += g->op[id].cycles;
             offset += g->op[id].len;
         }

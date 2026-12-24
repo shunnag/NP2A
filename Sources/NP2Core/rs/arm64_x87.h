@@ -11,6 +11,7 @@ typedef struct {
     unsigned w, prec, stores, changed, nfix;
     uint8_t width[8];
     unsigned last_data;
+    bool product;
     uint8_t reg[RS_MAX_OPS], span[RS_MAX_OPS], offset[RS_MAX_OPS];
     unsigned fix[RS_MAX_OPS * 16 + 8];
 } FPStack;
@@ -276,6 +277,95 @@ static bool fp_condition(const RSOp *o)
     }
 }
 
+static bool fp_step(FPStack *f, const RSOp *o, unsigned i, unsigned end)
+{
+    Emit *e = f->e;
+    if (f->product) {
+        ext_load(f, 24, 4);
+        f->p.written |= 256;
+        ext_product(f, 16 + f->p.top);
+        f->product = false;
+    } else if (f->w == 16 && o->opcode == 0xd9 && !(o->imm & 0x38) &&
+               o->src == RS_MEM && o->width == 4 && i+1 < end &&
+               o[1].kind == RS_X87 && o[1].opcode == 0xd8 && (o[1].imm & 0x38) == 8 &&
+               o[1].src == RS_MEM && o[1].width == 4) {
+        fp_push(f);
+        vector_transfer(e, false, 4, 25, ptr, 0);
+        f->product = true;
+    } else if (f->p.compare && i+1 == end) {
+        if (rs_memory(o)) {
+            if (rs_stores(o)) return false;
+            fp_load(f, 24, o->width);
+            f->p.written |= 256;
+        }
+    } else if (!fp_op(f, o)) return false;
+    if (o->opcode != 0xd9 || o->imm < 0xc8 || o->imm >= 0xd0) f->p.clears_c1 = true;
+    return true;
+}
+
+// These registers are live on an integer edge, including an exit at
+// the first x87 guard. D0..D5 are otherwise unused in a graph with
+// neither vector operations nor deferred stores.
+static void fp_edge(Emit *e, bool save)
+{
+    static const unsigned reg[] = { budget, carry, zero, iterations, lhs, rhs };
+    for (unsigned d = 0; d < sizeof reg / sizeof reg[0]; ++d) {
+        if (save) put(e, 0x9e670000 | (reg[d] << 5) | d);
+        else put(e, 0x9e660000 | (d << 5) | reg[d]);
+    }
+}
+
+static void graph_predicate(Emit *e, const RSBlock *block, unsigned first,
+                            unsigned bytes, SideExit *side)
+{
+    const RSX87Plan *p = &block->plan.stack;
+    FPStack f = {.e = e, .w = 16, .p = {.precision = 64, .data = RS_NO_SEG, .compare = true}};
+    fp_windows(&f, block);
+    e->relative = 0;
+    fp_edge(e, true);
+    imm(e, 9, 0);
+    imm(e, 10, 0);
+    unsigned end = p->last + 1;
+    for (unsigned i = 0; i < end; ++i) {
+        const RSOp *o = block->op + i;
+        if ((rs_memory(o) && !fp_address(&f, o, bytes, i)) || !fp_step(&f, o, i, end)) {
+            e->failed = true;
+            return;
+        }
+    }
+    if (f.p.top != p->top || f.p.live != p->live || f.p.empty != p->empty ||
+        f.p.written != p->written || f.p.access != p->access || f.p.required || f.product || f.stores) {
+        e->failed = true;
+        return;
+    }
+    // Only the last successful evaluation may change the checkpoint.
+    // Temporary slot values in empty registers are visible in FSAVE.
+    for (unsigned i = 0; i < 9; ++i) if (p->written & (1u << i))
+        vector_transfer(e, true, 16, 16+i, frame, X87_SLOT(extended_fp) + 16*i);
+    ext_predicate(e);
+    access_reg(e, true, 4, 9, frame, X87_SLOT(fp_last));
+    access_reg(e, false, 4, b, frame, X87_SLOT(fp_status));
+    op2(e, 0x2a000400, b, b, 10); // sticky PE from the cumulative inexact bit
+    access_reg(e, true, 4, b, frame, X87_SLOT(fp_status));
+    op2(e, 0x2a000000, a, a, b);
+    access_reg(e, true, 4, a, frame, X87_SLOT(fp_sw));
+    insert(e, RS_AX+1, a, 0, 16);
+    imm(e, r, first + p->last);
+    access_reg(e, true, 4, r, frame, X87_SLOT(fp_id));
+    access_reg(e, false, 4, b, frame, X87_SLOT(fp_address));
+    access_reg(e, true, 4, b, frame, X87_SLOT(fp_offset));
+    access_reg(e, false, 4, b, frame, X87_SLOT(fp_dirty));
+    imm(e, r, p->written);
+    op2(e, 0x2a000000, b, b, r);
+    access_reg(e, true, 4, b, frame, X87_SLOT(fp_dirty));
+    fp_edge(e, false);
+    unsigned ok = put(e, 0x14000000);
+    for (unsigned i = 0; i < f.nfix; ++i) bind(e, f.fix[i], e->n);
+    fp_edge(e, false);
+    side->guard[side->guards++] = put(e, 0x14000000);
+    bind(e, ok, e->n);
+}
+
 bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Plan *plan)
 {
     if ((precision != 24 && precision != 53 && precision != 64) || block->plan.count < 3 ||
@@ -318,7 +408,6 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
         if (block->op[i].kind == RS_X87 && !(block->op[i].opcode & 1)) last_math = (int)i;
     f.p.arithmetic = last_math >= 0;
     unsigned ip = 0, count = 0;
-    bool product = false;
     for (unsigned i = 0; i < block->plan.count; ++i) {
         const RSOp *o = block->op + i;
         if (i >= end) {
@@ -339,26 +428,7 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
         if (o->kind == RS_MOV) {
             if (!fp_move(&f, o)) return false;
         } else if (o->kind == RS_X87 && o->dst != RS_AX) {
-            if (product) {
-                ext_load(&f, 24, 4);
-                f.p.written |= 256;
-                ext_product(&f, 16 + f.p.top);
-                product = false;
-            } else if (f.w == 16 && o->opcode == 0xd9 && !(o->imm & 0x38) &&
-                       o->src == RS_MEM && o->width == 4 && i+1 < end &&
-                       o[1].kind == RS_X87 && o[1].opcode == 0xd8 && (o[1].imm & 0x38) == 8 &&
-                       o[1].src == RS_MEM && o[1].width == 4) {
-                fp_push(&f);
-                vector_transfer(e, false, 4, 25, ptr, 0);
-                product = true;
-            } else if (f.p.compare && i+1 == end) {
-                if (rs_memory(o)) {
-                    if (rs_stores(o)) return false;
-                    fp_load(&f, 24, o->width);
-                    f.p.written |= 256;
-                }
-            } else if (!fp_op(&f, o)) return false;
-            if (o->opcode != 0xd9 || o->imm < 0xc8 || o->imm >= 0xd0) f.p.clears_c1 = true;
+            if (!fp_step(&f, o, i, end)) return false;
             if (f.stores != prior && (int)i < last_math) f.width[prior] |= 32;
             f.p.last = i;
             f.p.ip = ip;
@@ -367,7 +437,7 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
         f.p.clocks += o->cycles;
         ip += o->len;
     }
-    if (product || count < 3 || ip != block->plan.size) return false;
+    if (f.product || count < 3 || ip != block->plan.size) return false;
     if (f.w == 16) {
         access_reg(e, true, 4, 9, frame, X87_SLOT(fp_last));
         for (unsigned i = 0; i < 9; ++i) if (f.p.written & (1u << i))

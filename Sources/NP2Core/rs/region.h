@@ -48,11 +48,34 @@ typedef struct {
     uint32_t base, disp; // invariant frame register, lowest slot displacement
     RSPath path;
     bool padding, vectors, floating, stack;
-    uint8_t ram, count;
+    uint8_t ram, count, fp_empty;
     // 1-based IDs. ID zero means no instruction or no flag change.
     uint16_t offset[RS_REGION_OPS + 1];
     RSOp op[RS_REGION_OPS + 1];
 } RSRegion;
+
+// A region can repeatedly retire a self-contained PC64 expression.
+// Its final FCOMP must pop the only surviving temporary, exposing
+// exactly the entry TOP and tags. No borrowed stack inputs or stores.
+static inline bool rs_region_predicate(const RSBlock *b)
+{
+    const RSX87Plan *p = &b->plan.stack;
+    if (!p->run || p->precision != 64 || p->required || !p->empty ||
+        !p->arithmetic || !p->compare || p->top != 7 || p->live != 128 ||
+        p->status_tail != 3 || p->last + 4u != b->plan.count ||
+        b->plan.path != RS_USER || b->mode != (RS_OP32 | RS_AS32)) return false;
+    const RSOp *o = b->op + p->last;
+    if ((o->opcode != 0xd8 && o->opcode != 0xdc) ||
+        o->src != RS_MEM || (o->imm & 0x38) != 0x18 ||
+        o[1].kind != RS_X87 || o[1].dst != RS_AX ||
+        o[2].kind != RS_TEST || o[3].kind != RS_JCC) return false;
+    for (unsigned i = 0; i <= p->last; ++i)
+        if (b->op[i].kind != RS_X87 || rs_stores(b->op + i)) return false;
+    return true;
+}
+
+bool rs_x87_enter(RSChain *, const RSRegion *);
+void rs_x87_leave(RSChain *, const RSRegion *);
 
 // Per-node intervals. A head has a nonzero width. Members use a
 // byte displacement from that head's lowest address. This plan does

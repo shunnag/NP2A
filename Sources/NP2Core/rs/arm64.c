@@ -804,5 +804,5 @@ bool rs_arm64(const RSBlock *block, const RSFlow *flow, RSCode *out)
 }
 
 #include "arm64_chain.h"
-#include "arm64_region.h"
 #include "arm64_x87.h"
+#include "arm64_region.h"

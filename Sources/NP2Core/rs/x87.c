@@ -538,6 +538,38 @@ static bool stack_run(RSChain *x, const RSBlock *b)
     return true;
 }
 
+// A graph of balanced predicates cannot change the x87 control word,
+// tags or TOP. Keep the overwritten (now empty) values until the final
+// exit, including an exit from a later failed transaction.
+bool rs_x87_enter(RSChain *x, const RSRegion *g)
+{
+    if (!x->ram || stack_precision() != 64 || !ready(g->op + 1) ||
+        !CPU_STAT_PM || !CPU_STAT_PAGING || CPU_STAT_CPL != 3 || CPU_STAT_VM86 ||
+        CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP || FPU_STAT.tag[8] > TAG_Zero) return false;
+    for (unsigned mask = g->fp_empty; mask; mask &= mask - 1)
+        if (FPU_STAT.tag[(FPU_STAT_TOP + __builtin_ctz(mask)) & 7] != TAG_Empty) return false;
+    _Static_assert(FP_C0_FLAG == 256 && FP_C3_FLAG == 16384 && FP_PE_FLAG == 32, "predicate ABI");
+    x->fp_dirty = 0;
+    x->fp_status = (FPU_STATUSWORD & ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG | FP_TOP_FLAG)) |
+                   (FPU_STAT_TOP << FP_TOP_SHIFT);
+    return true;
+}
+
+void rs_x87_leave(RSChain *x, const RSRegion *g)
+{
+    for (unsigned mask = x->fp_dirty; mask; mask &= mask - 1) {
+        unsigned slot = __builtin_ctz(mask), k = slot == 8 ? 8 : (FPU_STAT_TOP + slot) & 7;
+        FPU_STAT.reg[k].d = np2a_f80_words(x->extended_fp[slot][0], (uint16_t)x->extended_fp[slot][1]);
+    }
+    FPU_STAT.mmxenable = 0;
+    FPU_STATUSWORD = (uint16_t)x->fp_sw;
+    softfloat_exceptionFlags = x->fp_last & 16 ? softfloat_flag_inexact : 0;
+    const RSOp *last = g->op + x->fp_id;
+    record(last, g->low + g->offset[x->fp_id]);
+    FPU_DATAPTR_SEG = CPU_REGS_SREG(last->seg);
+    FPU_DATAPTR_OFFSET = x->fp_offset;
+}
+
 static void compile_stack(RSBlock *b)
 {
     RSCode code;
@@ -697,6 +729,7 @@ bool rs_x87_compile(RSBlock *b)
     b->plan = (RSPlan){.path = RS_USER, .native = linked_x87, .count = count, .size = size,
                        .minimum = 1, .generation = rs_host_generation(), .visits = RS_DECLINED};
     if (count >= 3 && !compile_predicate(b)) compile_stack(b);
+    if (rs_runtime.group && rs_region_predicate(b)) b->plan.visits = 0;
     return true;
 }
 
@@ -1090,6 +1123,8 @@ bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *co
 }
 #else
 void rs_x87_select(void) {}
+bool rs_x87_enter(RSChain *x, const RSRegion *g) { return false; }
+void rs_x87_leave(RSChain *x, const RSRegion *g) {}
 unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code, unsigned size)
 { return 0; }
 bool rs_x87_compile(RSBlock *b) { return false; }

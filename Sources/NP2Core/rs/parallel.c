@@ -274,7 +274,7 @@ static const RSRegionCode *candidate(const RSBlock *b, uint32_t pc)
 {
     if (b->plan.path < RS_FLAT || b->plan.visits != RS_LINKED) return NULL;
     const RSRegionCode *e = rs_region_cached(b);
-    if (!e || e->graph.padding || e->graph.vectors || e->graph.stack ||
+    if (!e || e->graph.padding || e->graph.vectors || e->graph.stack || e->graph.fp_empty ||
         (e->graph.ram && e->graph.path == RS_FLAT) ||
         pc - e->graph.low >= e->graph.span)
         return NULL;
