@@ -3,6 +3,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 _Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15 && RS8_Q8W8V8U8 == 16 && RS8_V16U16 == 17, "Metal colour stage formats");
+_Static_assert(RS8_DXT1 == 10 && RS8_8888 == 6, "Metal texture formats");
 #define MSL8(...) @#__VA_ARGS__
 _Static_assert(RS8_WIDE_TARGET == 32 && RS8_PIXELS == 786432, "Metal XRGB depth plane");
 static NSString *const rs8_program = @"#include <metal_stdlib>\n"
@@ -13,7 +14,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     using namespace metal;
     constant uint variant [[function_constant(0)]];
     constant bool usePS = variant == 5;
-    constant bool withDXT = variant == 1 || usePS || variant == 6 || variant == 8;
+    constant bool withDXT = variant == 1 || usePS || variant == 6 || variant == 8 || variant == 9 || variant == 11;
     constant bool baseOnly = variant == 2;
     constant bool rgb565 = variant == 3;
     constant bool levelZero = baseOnly || rgb565 || variant == 4;
@@ -80,6 +81,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return expand(*(device const ushort *)p, f);
     }
     inline float4 readTexel(device const uchar *p, uint f, uint pitch, uint x, uint y) {
+        if (variant == 9) f = 10;
+        if (variant == 10 || (variant == 11 && f != 10))
+            return rgba(*(device const uint *)(p + pitch * y + 4 * x));
+        if (variant == 11) f = 10;
         if (rgb565) return expand(*(device const ushort *)(p + pitch * y + 2 * x), 1);
         if (!withDXT || f < 10 || f > 14) {
             uint bytes = f == 5 || f == 6 || f == 9 || f > 15 ? 4 : 2;

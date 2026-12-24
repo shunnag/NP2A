@@ -5,8 +5,16 @@
 static id<MTLRenderPipelineState> rs8_mesh_pipeline, rs8_point_pipeline, rs8_vs_pipeline;
 // The default pipelines accept every texture and program. Additional
 // variants only remove stages proven inactive in this draw's snapshot.
-enum { RS8_SINGLE_IMAGE = 6, RS8_DIFFUSE_ONLY, RS8_FIXED_VS, RS8_OBJECT_KINDS };
+enum { RS8_SINGLE_IMAGE = 6, RS8_DIFFUSE_ONLY, RS8_FIXED_VS,
+       RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_OBJECT_KINDS };
+_Static_assert(RS8_ONLY_DXT1 == 9 && RS8_ONLY_ARGB == 10 && RS8_DXT1_ARGB == 11,
+               "Metal object texture variants");
+#ifdef RS8_VERIFY
+static unsigned rs8_format_mask;
+unsigned rs8_metal_formats(void) { return rs8_format_mask; }
+#endif
 static id<MTLRenderPipelineState> rs8_object_alt[2][RS8_OBJECT_KINDS];
+static id<MTLRenderPipelineState> rs8_point_argb;
 static id<MTLBuffer> rs8_mesh_data, rs8_mesh_uniforms;
 
 static id<MTLRenderPipelineState> rs8_object_compile(id<MTLLibrary> lib, NSString *vert, NSString *entry,
@@ -50,7 +58,9 @@ static void rs8_build_mesh(id<MTLLibrary> lib)
     rs8_point_pipeline = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_DXT);
     rs8_vs_pipeline = rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment", RS8_DXT);
     if (rs8_vs_pipeline) rs8_special_open(lib);
-    const unsigned variants[] = {RS8_BASE, RS8_SINGLE_IMAGE, RS8_DIFFUSE_ONLY, RS8_FIXED_VS};
+    rs8_point_argb = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_ONLY_ARGB);
+    const unsigned variants[] = {RS8_BASE, RS8_SINGLE_IMAGE, RS8_DIFFUSE_ONLY, RS8_FIXED_VS,
+                                 RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB};
     for (unsigned p = 0; p < 2; ++p) {
         for (unsigned j = 0; j < sizeof variants / sizeof variants[0]; ++j) {
             unsigned k = variants[j];
@@ -61,15 +71,46 @@ static void rs8_build_mesh(id<MTLLibrary> lib)
     }
 }
 
+// Format checks cover all live stages, including the third when
+// the second stage computes texture coordinates. The shader's active
+// and filter tests still apply to each individual image and mip.
+static unsigned rs8_formats(const RS8Material *m)
+{
+    const RS8Image *im[] = {&m->image, &m->next.image, &m->third.image};
+    unsigned mask = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        if (!rs8_active(im[i])) continue;
+        if (im[i]->format == RS8_DXT1) mask |= 1;
+        else if (im[i]->format == RS8_8888) mask |= 2;
+        else return 0;
+    }
+    return mask == 1 ? RS8_ONLY_DXT1 : mask == 2 ? RS8_ONLY_ARGB : mask ? RS8_DXT1_ARGB : 0;
+}
+
+static id<MTLRenderPipelineState> rs8_point_select(const RS8Material *m)
+{
+    if (!rs8_point_argb || m->program || rs8_formats(m) != RS8_ONLY_ARGB)
+        return rs8_point_pipeline;
+#ifdef RS8_VERIFY
+    rs8_format_mask |= 8;
+#endif
+    return rs8_point_argb;
+}
+
 static id<MTLRenderPipelineState> rs8_object_select(const RS8Material *m, unsigned program)
 {
     bool vs = program != 0;
     id<MTLRenderPipelineState> full = vs ? rs8_vs_pipeline : rs8_mesh_pipeline;
     if (m->program && !vs) return full;
-    unsigned k;
+    unsigned k, format;
     if (m->program) k = RS8_DXT;
     else if (!rs8_active(&m->image) || m->style.stage.color == 1) k = RS8_DIFFUSE_ONLY;
-    else if (!rs8_active(&m->next.image)) {
+    else if ((format = rs8_formats(m)) && rs8_object_alt[vs][format]) {
+        k = format;
+#ifdef RS8_VERIFY
+        rs8_format_mask |= 1u << (format - RS8_ONLY_DXT1);
+#endif
+    } else if (!rs8_active(&m->next.image)) {
         bool levels = m->image.levels > 1 && m->style.stage.mip > 1;
         k = levels || rs8_block_bytes(m->image.format) ? RS8_SINGLE_IMAGE : RS8_BASE;
     } else if (vs) k = RS8_FIXED_VS;
@@ -161,7 +202,7 @@ bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count, const RS8Region
             double pad = points ? 128. : 0.;
             if (d->program)
                 [e setVertexBuffer:rs8_mesh_data offset:d->program - 1 atIndex:2];
-            [e setRenderPipelineState:points ? rs8_point_pipeline :
+            [e setRenderPipelineState:points ? rs8_point_select(materials+i) :
                                       rs8_object_select(materials+i, d->program)];
             [e setViewport:(MTLViewport){d->x + .5 - pad, d->y + .5 - pad, d->width + pad*2,
                                          d->height + pad*2, d->near_z, d->far_z}];

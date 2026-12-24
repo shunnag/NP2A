@@ -1012,9 +1012,15 @@ int main(void)
         mesh_grid(true, false, 2, mode);
         mesh_grid(true, true, 2, mode);
     }
+    for (unsigned mode = 12; mode <= 15; ++mode) {
+        mesh_grid(true, false, 2, mode);
+        mesh_grid(false, true, 1, mode);
+    }
     point_grid(false, false, 1);
     point_grid(true, false, 16);
     point_grid(true, true, 1);
+    extern unsigned rs8_metal_formats(void);
+    assert(rs8_metal_formats() == 15);
     rs8_metal_close();
     rs_v2_metal_close();
     printf("RS-GPU hardware triangles: %u batches\n", rendered);

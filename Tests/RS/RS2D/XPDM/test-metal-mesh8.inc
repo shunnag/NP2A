@@ -64,6 +64,24 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     // A single surviving lane per 2x2 quad must still sample the
     // second mip (white). Both neighbours disagreeing in Z must
     // not force a bogus derivative and pick black instead.
+    unsigned format = program >= 12 ? program - 11 : 0;
+    if (format) {
+        // One DXT block, native ARGB, both together, or a third
+        // 565 image that must force the general sampler.
+        program = format == 4 ? 4 : format == 3 ? 3 : format == 2 ? 1 : 0;
+        q.image.pitch[0] = 8;
+        if (format == 2) {
+            q.image.format = RS8_8888;
+            q.image.width = 2;
+            const uint32_t pixels[] = {0xffffffff, 0xffff00ff};
+            memcpy(ram + XPDM_HEAP, pixels, sizeof pixels);
+        } else {
+            q.image.format = RS8_DXT1;
+            q.image.width = q.image.height = 4;
+            const uint32_t blocks[] = {0x0000ffff, 0x55550000};
+            memcpy(ram + XPDM_HEAP, blocks, sizeof blocks);
+        }
+    }
     unsigned change = program >= 7 ? program - 6 : 0;
     if (change) program = 1;
     bool sparse = program == 5 || program == 6;
@@ -129,11 +147,22 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
         for (unsigned k = 0; k < 4; ++k) next.texture[5*k] = 0x3f800000;
         next.texture[8] = 0x3e800000; // +0.25 by homogeneous promotion
         uint16_t strip[] = {0x07e0, 0xf800, 0, 0x001f};
-        memcpy(ram + XPDM_HEAP + 4, strip, sizeof strip);
+        if (format) {
+            next.layer.image.format = RS8_8888;
+            next.layer.image.offset[0] = XPDM_HEAP + 8;
+            next.layer.image.height = 1;
+            const uint32_t pair[] = {0xff00ff00, 0xffff0000};
+            memcpy(ram + XPDM_HEAP + 8, pair, sizeof pair);
+        } else memcpy(ram + XPDM_HEAP + 4, strip, sizeof strip);
         reference.next = test.next = next.layer;
         if (layers == 3) {
             third = next;
-            third.layer.image.offset[0] += 4;
+            if (format) {
+                third.layer.image.format = RS8_565;
+                third.layer.image.pitch[0] = 4;
+                third.layer.image.offset[0] = XPDM_HEAP + 16;
+                memcpy(ram + XPDM_HEAP + 16, strip + 2, 4);
+            } else third.layer.image.offset[0] += 4;
             third.layer.stage.color = 7;
             third.layer.stage.coord = 2u << 16;
             third.transform = 0;
@@ -253,7 +282,7 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     // Neither path can refer back to guest allocations.
     memset(input, 0xcc, MESH8_DATA);
     memset(&ps, 0, sizeof ps);
-    memset(ram + XPDM_HEAP, 0, sparse ? 40 : 12);
+    memset(ram + XPDM_HEAP, 0, 40);
     memset(&next, 0, sizeof next);
     memset(&third, 0, sizeof third);
     rs8_flush();

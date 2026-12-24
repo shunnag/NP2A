@@ -41,6 +41,7 @@ void rs8_metal_close(void)
     DROP(rs8_mesh_pipeline);
     DROP(rs8_vs_pipeline);
     DROP(rs8_point_pipeline);
+    DROP(rs8_point_argb);
     for (unsigned p = 0; p < 2; ++p)
         for (unsigned k = 0; k < RS8_OBJECT_KINDS; ++k) DROP(rs8_object_alt[p][k]);
     DROP(rs8_target_image);

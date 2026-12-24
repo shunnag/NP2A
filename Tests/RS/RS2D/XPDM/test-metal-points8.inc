@@ -23,7 +23,12 @@ static void point_grid(bool wide, bool recovery, unsigned draws)
                         .u=3, .v=3, .min=1, .mag=1, .mip=1}},
         .image={.width=2, .height=2, .levels=1, .format=RS8_565, .offset={XPDM_HEAP}, .pitch={4}}};
     const uint16_t colors[4] = {0xf800, 0x07e0, 0x001f, 0x0000};
-    memcpy(ram + XPDM_HEAP, colors, sizeof colors);
+    uint32_t argb[] = {0xffff0000u, 0xff00ff00u, 0xff0000ffu, 0xff000000u};
+    if (wide) {
+        q->image.format = RS8_8888;
+        q->image.pitch[0] = 8;
+        memcpy(ram + XPDM_HEAP, argb, sizeof argb);
+    } else memcpy(ram + XPDM_HEAP, colors, sizeof colors);
     model->tl = (RS8Transform){.width=q->width, .height=q->height, .far_z=0x3f800000};
     for (unsigned i=0; i<4; ++i)
         model->tl.world[5*i] = model->tl.view[5*i] = model->tl.projection[5*i] = 0x3f800000;
@@ -52,7 +57,7 @@ static void point_grid(bool wide, bool recovery, unsigned draws)
     uint64_t start = now();
     for (unsigned j=0; j<draws; ++j) assert(rs8_mesh_points(&d, &test));
     memset(input, 0xcc, MESH8_DATA);
-    memset(ram + XPDM_HEAP, 0xff, sizeof colors);
+    memset(ram + XPDM_HEAP, 0xff, wide ? sizeof argb : sizeof colors);
     uint64_t mid = now();
     rs8_flush();
     uint64_t end = now();
