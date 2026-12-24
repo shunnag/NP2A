@@ -139,6 +139,27 @@ for tail in ("mode_after=86 refused=0", "mode_after=85 refused=-1", "mode_after=
 suite = report["suite_2001"]
 result = suite(data, modes)
 assert result["mode_change_after_last"] and result["intervals"] == 34
+assert result["full_suite"] and result["selected_2001"] == list(range(1, 18))
+select = report["selected_2001"]
+piece = suite(data[:15], {15: 0}, select("12,14,15"))
+assert not piece["full_suite"] and piece["selected_2001"] == [12, 14, 15]
+assert [s["name"] for s in piece["tests"]] == ["Environment Bump Mapping", "Vertex Shader", "Pixel Shader"]
+assert piece["mode_change_after_last"] and piece["intervals"] == 6
+assert suite(data[:5], {5: 0}, select("2"))["tests"][0]["name"] == "Car Chase High"
+points = data[:5] + [dict(r, ends=r["ends"] - 4) for r in data[5:10]]
+assert suite(points, {10: 0}, select("2,17"))["tests"][-1]["name"] == "Point Sprites"
+for bad in ("", "1,", "02", "a", "0", "18", "2,1", "1,1", ",".join(map(str, range(1, 18)))):
+    try:
+        select(bad)
+    except report["argparse"].ArgumentTypeError:
+        continue
+    raise AssertionError("accepted ambiguous selection")
+for bad, chosen in ((data[:15], None), (data, select("2")), (data[:15], select("12,14,17"))):
+    try:
+        suite(bad, {len(bad): 0}, chosen)
+    except ValueError:
+        continue
+    raise AssertionError("accepted unverified suite boundaries")
 assert result["late_60"] == 1 and result["worst_at"] == 49 and result["worst_ms"] == 40
 assert result["longest_late_run"] == 1 and result["replays"] == 0
 assert abs(result["over_budget_ms"] - 70/3) < 1e-9

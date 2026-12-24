@@ -184,13 +184,23 @@ def summary(samples):
     return result
 
 
-def suite_2001(data, modes):
-    """Segment the observed full SE run by scene transitions, never by frame time.
+def selected_2001(value):
+    """One-based ordinal numbers from the Custom list, in playback order."""
+    if not re.fullmatch(r"[1-9][0-9]?(,[1-9][0-9]?)*", value):
+        raise argparse.ArgumentTypeError("use comma-separated test numbers, for example 12,14,15")
+    ids = tuple(int(part) for part in value.split(","))
+    if (max(ids) > len(TESTS_2001) or tuple(sorted(set(ids))) != ids or
+            len(ids) == len(TESTS_2001)):
+        raise argparse.ArgumentTypeError("select a proper subset of tests 1..17 once each in ascending order")
+    return ids
 
-    Require a fresh, continuous trace. The first and last loading screens
-    start with two ends, the others with five or six. The following double
-    end starts the timed animation. Losing any of these boundaries makes
-    the test unidentifiable. Never search for
+
+def suite_2001(data, modes, selected=None):
+    """Segment the observed SE run by scene transitions, never by frame time.
+
+    Require a fresh, continuous trace. The first loading screen and
+    Point Sprites start with two ends, the others with five or six. The
+    following double end starts the timed animation. Never search for
     the fastest interval or drop individual stalls inside the animation.
     """
     if not data or data[0]["frame"] != 1 or data[0]["ends"] != 2:
@@ -200,13 +210,15 @@ def suite_2001(data, modes):
         n = b["ends"] - a["ends"]
         if n != 1:
             markers.append((i, n))
-    if len(markers) != 2 * len(TESTS_2001):
-        raise ValueError("expected the loading screen and animation for all 17 tests")
+    ids = selected if selected is not None else range(1, len(TESTS_2001) + 1)
+    if len(markers) != 2 * len(ids):
+        raise ValueError(f"expected a loading screen and animation for each of {len(ids)} tests")
     tests = []
     markers.append((len(data), 0))
-    for i, name in enumerate(TESTS_2001):
+    for i, number in enumerate(ids):
+        name = TESTS_2001[number - 1]
         (start, lead), (begin, transition), (end, _) = markers[2*i:2*i+3]
-        allowed = (2,) if i in (0, len(TESTS_2001)-1) else (5, 6)
+        allowed = (2,) if i == 0 or number == len(TESTS_2001) else (5, 6)
         if lead not in allowed or transition != 2 or begin <= start + 1:
             raise ValueError(f"ambiguous scene boundaries for {name}")
         frames = data[begin:end]
@@ -228,6 +240,9 @@ def suite_2001(data, modes):
                       **summary(frames)})
     worst = max(tests, key=lambda x: x["worst_ms"])
     return {
+        # Boundaries do not encode identities. For subsets the caller
+        # must verify the selection in the Windows dialog.
+        "full_suite": selected is None, "selected_2001": list(ids),
         "tests": tests, "intervals": sum(t["intervals"] for t in tests),
         "capture_s": (data[-1]["ns"] - data[0]["ns"]) / 1e9,
         "late_60": sum(t["late_60"] for t in tests), "worst_ms": worst["worst_ms"],
@@ -368,10 +383,14 @@ def main():
     parser.add_argument("log", type=Path, help="stderr with NP2A_RS_GPU_TIMING=1")
     parser.add_argument("--first", type=int, help="first frame number, inclusive")
     parser.add_argument("--last", type=int, help="last frame number, inclusive")
-    parser.add_argument("--quality-2001", action="store_true",
-                        help="locate the four SE image tests run alone, without a frame rate")
-    parser.add_argument("--suite-2001", action="store_true",
-                        help="full 17-test SE timing, verify the actual results screen separately")
+    capture = parser.add_mutually_exclusive_group()
+    capture.add_argument("--selected-2001", type=selected_2001, metavar="N[,N...]",
+                         help="measure a separate run of selected Custom tests (1..17, in order). "
+                              "Verify test numbers against the actual selection and results in Windows")
+    capture.add_argument("--quality-2001", action="store_true",
+                         help="locate the four SE image tests run alone, without a frame rate")
+    capture.add_argument("--suite-2001", action="store_true",
+                         help="full 17-test SE timing, verify the actual results screen separately")
     parser.add_argument("--require-60", action="store_true",
                         help="fail for any late interval, refused command, Metal replay or unconfirmed suite ending")
     parser.add_argument("--delivery", action="store_true",
@@ -381,9 +400,10 @@ def main():
     args = parser.parse_args()
     if args.require_display_60:
         args.delivery = args.require_60 = True
-    if args.quality_2001 and (args.suite_2001 or args.require_60 or args.delivery):
+    scenes = args.suite_2001 or args.selected_2001 is not None
+    if args.quality_2001 and (args.require_60 or args.delivery):
         parser.error("run the four still images separately from timing measurements")
-    if (args.suite_2001 or args.quality_2001) and (args.first is not None or args.last is not None):
+    if (scenes or args.quality_2001) and (args.first is not None or args.last is not None):
         parser.error("suite measurement cannot be restricted to a frame range")
     try:
         modes = {}
@@ -397,7 +417,7 @@ def main():
             result = quality_2001(data, modes)
             print(json.dumps(result, indent=2))
             return int(bool(result["refused"] or result["replays"]))
-        result = suite_2001(data, modes) if args.suite_2001 else summary(data)
+        result = suite_2001(data, modes, args.selected_2001) if scenes else summary(data)
         if ((args.first is not None and args.first != result["first"]) or
                 (args.last is not None and args.last != result["last"])):
             raise ValueError("requested range was not recorded in full")
