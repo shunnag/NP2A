@@ -68,9 +68,41 @@ void rs_local_slots(RSLocalSlots *, const RSRegion *, const RSOp *, unsigned);
 typedef struct {
     RSNative run;
     uint32_t pc, generation, mode;
+    uint16_t prefix, suffix;
     RSRegion graph;
     uint8_t bytes[RS_REGION_BYTES];
 } RSRegionCode;
+
+// Calls and forward jumps can make a region sparse. Exclude at most
+// its largest uncovered gap from the byte comparison, keeping both
+// sides contiguous. Every decoded instruction stays covered, including
+// overlapping decodes. Stores still guard the full original span.
+static inline void rs_region_cover(RSRegionCode *e, const RSBlock *const *blocks, unsigned count)
+{
+    const RSRegion *g = &e->graph;
+    e->prefix = e->suffix = g->span;
+    if (g->span < 128 || count > RS_REGION_NODES) return;
+    uint16_t start[RS_REGION_NODES], end[RS_REGION_NODES];
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned offset = blocks[i]->tag - g->low, j = i;
+        while (j && start[j-1] > offset) {
+            start[j] = start[j-1];
+            end[j] = end[j-1];
+            --j;
+        }
+        start[j] = offset;
+        end[j] = offset + blocks[i]->plan.size;
+    }
+    unsigned limit = 0, gap = 95;
+    for (unsigned i = 0; i < count; ++i) {
+        if (start[i] > limit + gap) {
+            gap = start[i] - limit;
+            e->prefix = limit;
+            e->suffix = start[i];
+        }
+        if (end[i] > limit) limit = end[i];
+    }
+}
 
 enum { RS_HOT = 512, RS_LINKED, RS_DECLINED };
 const RSRegionCode *rs_region_cached(const RSBlock *);

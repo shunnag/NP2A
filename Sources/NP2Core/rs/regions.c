@@ -9,7 +9,7 @@
 #include "simd.h"
 #include "rs_mp.h"
 
-enum { SLOTS = 256, MIN_VISITS = 16 };
+enum { SLOT_BITS = 11, SLOTS = 1u << SLOT_BITS, MIN_VISITS = 16 };
 static RSRegionCode entries[SLOTS];
 
 void rs_clear_regions(void)
@@ -19,7 +19,7 @@ void rs_clear_regions(void)
 
 static RSRegionCode *entry(uint32_t pc)
 {
-    return entries + ((pc * 2654435769u) >> 24);
+    return entries + ((pc * 2654435769u) >> (32 - SLOT_BITS));
 }
 
 typedef struct {
@@ -99,6 +99,7 @@ void rs_region_build(RSBlock *head)
     e->mode = head->mode;
     e->generation = rs_host_generation();
     e->graph = region;
+    rs_region_cover(e, g.node, g.count);
     memcpy(e->bytes, g.bytes + (region.low - g.origin), region.span);
     e->run = run;
     head->plan.visits = RS_LINKED;
@@ -114,9 +115,8 @@ const RSRegionCode *rs_region_cached(const RSBlock *b)
     return e;
 }
 
-// Revalidate the entire span, including every branch destination,
-// against the current CPU's live memory. Guard stores against the
-// same span. Never retain a RAM pointer, even on a cache hit.
+// Revalidate every instruction, including branch destinations, against
+// the current CPU's live memory. Never retain a RAM pointer.
 #if defined(__clang__)
 __attribute__((no_sanitize("function")))
 #endif
@@ -137,7 +137,9 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
     if (g->path == RS_REAL && g->low - CS_BASE == 0x10000u - g->span && rs_checked())
         return NULL;
     x->code = code - (b->tag - g->low);
-    if (!rs_same_span(x->code, e->bytes, g->span)) {
+    if (!rs_same_span(x->code, e->bytes, e->prefix) ||
+        (e->suffix < g->span && !rs_same_span(x->code + e->suffix,
+                                              e->bytes + e->suffix, g->span - e->suffix))) {
         b->plan.visits = 0;
         return NULL;
     }

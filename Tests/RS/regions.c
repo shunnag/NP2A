@@ -807,11 +807,50 @@ static void slot_boundaries(void)
     assert(!plan.members);
 }
 
+// Out-of-order and overlapping decodes may leave a large hole in
+// the middle of an otherwise short aggregate. Check every emitted
+// byte, regardless of which gap is chosen. Use a separate seed.
+static void sparse_region(void)
+{
+    const uint32_t prior = seed;
+    RSRegionCode e = {0};
+    RSBlock b[RS_REGION_NODES] = {0};
+    const RSBlock *nodes[RS_REGION_NODES];
+    unsigned split = 0;
+    for (unsigned j = 0; j < 4096; ++j) {
+        unsigned n = 2 + random32() % (RS_REGION_NODES - 1);
+        unsigned span = 2 + random32() % (RS_REGION_BYTES - 1);
+        e.graph.low = 0xfffff000;
+        e.graph.span = span;
+        for (unsigned i = 0; i < n; ++i) {
+            unsigned length = random32() % RS_MAX_BYTES + 1;
+            if (length > span) length = span;
+            unsigned offset = i == 0 ? span - length : i == 1 ? 0 : random32() % (span - length + 1);
+            nodes[i] = b + i;
+            b[i].tag = e.graph.low + offset;
+            b[i].plan.size = length;
+        }
+        rs_region_cover(&e, nodes, n);
+        assert(e.prefix && e.prefix <= e.suffix && e.suffix <= span);
+        if (e.prefix < span) {
+            assert(e.suffix >= e.prefix + 96 && e.suffix < span);
+            ++split;
+        }
+        for (unsigned i = 0; i < n; ++i) {
+            unsigned offset = b[i].tag - e.graph.low;
+            assert(offset + b[i].plan.size <= e.prefix || offset >= e.suffix);
+        }
+    }
+    assert(split > 512);
+    seed = prior;
+}
+
 int main(int argc, char **argv)
 {
     unsigned requested = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 10) : 200000;
     if (argc > 2) seed = (unsigned)strtoul(argv[2], NULL, 0);
     assert(requested && seed && rs_host_can_compile());
+    sparse_region();
     slot_boundaries();
     counted_graph();
     full_graph();
