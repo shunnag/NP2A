@@ -733,6 +733,17 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     }
     off = addr - ND2_CONTROL;
     if (off > ND2_PAGE - n) return UINT32_MAX;
+    if (off == ND2_GPU_STATE && n == 4 && d->fence) {
+        const ND2Fence *f = d->fence;
+        if (f->busy && f->busy()) {
+            if (f->flipped) return ND2_GPU_FLIP;
+            return f->image ? ND2_GPU_IMAGE | f->base : ND2_GPU_DRAW;
+        }
+        // A completed or failed pass must still commit (or replay)
+        // its copies and notify scanout before we report idle.
+        nd2_sync(d);
+        return 0;
+    }
     if (n == 4 && !(off & 3)) return reg_read(d, off);
     for (unsigned i = 0; i < n; ++i) {
         uint32_t reg = reg_read(d, (off + i) & ~3u);

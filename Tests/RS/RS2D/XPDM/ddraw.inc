@@ -152,6 +152,9 @@ static BOOL scan_page(Display *p, DWORD base)
     p->registers[17] = base;
     return p->registers[17] == base;
 }
+#ifdef RS_XPDM_GPU
+#include "flip8.h"
+#endif
 static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle);
 static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
 {
@@ -170,6 +173,13 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
          back->fpVidMem < front->fpVidMem + p->height * p->pitch))
         return DDHAL_DRIVER_HANDLED;
     EngAcquireSemaphore(lock);
+#ifdef RS_XPDM_GPU
+    if (!rs_can_switch(p->registers[ND2_GPU_STATE / 4], back->fpVidMem, d->dwFlags & DDFLIP_DONOTWAIT)) {
+        d->ddRVal = DDERR_WASSTILLDRAWING;
+        EngReleaseSemaphore(lock);
+        return DDHAL_DRIVER_HANDLED;
+    }
+#endif
     if (scan_page(p, back->fpVidMem)) {
         PDD_SURFACE_MORE more = d->lpSurfCurr->lpSurfMore;
         flip_target(front->fpVidMem, back->fpVidMem, more ? more->dwSurfaceHandle : 0);
@@ -180,8 +190,19 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
 }
 static DWORD APIENTRY rs_flip_status(PDD_GETFLIPSTATUSDATA d)
 {
-    // The page select is synchronous. There is no queued transfer.
-    d->ddRVal = d->dwFlags == DDGFS_CANFLIP || d->dwFlags == DDGFS_ISFLIPDONE ? DD_OK : DDERR_INVALIDPARAMS;
+    d->ddRVal = DDERR_INVALIDPARAMS;
+    if (d->dwFlags != DDGFS_CANFLIP && d->dwFlags != DDGFS_ISFLIPDONE) return DDHAL_DRIVER_HANDLED;
+#ifdef RS_XPDM_GPU
+    Display *p = d->lpDD->dhpdev;
+    EngAcquireSemaphore(lock);
+    if (can_flip(p)) {
+        ULONG state = p->registers[ND2_GPU_STATE / 4];
+        d->ddRVal = rs_flip_ready(state, d->dwFlags == DDGFS_CANFLIP) ? DD_OK : DDERR_WASSTILLDRAWING;
+    }
+    EngReleaseSemaphore(lock);
+#else
+    d->ddRVal = DD_OK;
+#endif
     return DDHAL_DRIVER_HANDLED;
 }
 static DWORD APIENTRY rs_flip_gdi(PDD_FLIPTOGDISURFACEDATA d)

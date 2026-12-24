@@ -372,6 +372,7 @@ bool rs8_metal_submit(const RS8MeshDraw *draw, unsigned count, const RS8Region *
     (void)draw; (void)count; (void)region;
     return false;
 }
+bool rs8_metal_busy(void) { return false; }
 bool rs8_metal_complete(void) { return false; }
 void rs8_metal_measure(RS8MetalTiming *out) { (void)out; }
 bool rs8_metal_map(RS8Workspace *map) { (void)map; return false; }

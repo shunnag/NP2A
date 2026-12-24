@@ -30,7 +30,7 @@ static bool rs8_submit_end(ND2 *d)
         rs8_commit_frame(false);
         return true;
     }
-    rs8_frame.fence = (ND2Fence){0};
+    rs8_frame.fence = (ND2Fence){.busy = rs8_metal_busy};
     rs8_frame.count = 0;
     rs8_owner = d;
     d->fence = &rs8_frame.fence;

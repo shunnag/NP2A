@@ -601,8 +601,22 @@ static void check_clear_planes(ND2 *d, RS8Packet q)
 #include "test-points8.inc"
 #include "test-skin8.inc"
 
+#include "flip8.h"
+
 static void integrated_gpu(void)
 {
+    const unsigned status = ND2_GPU_IMAGE | XPDM_HEAP;
+    for (unsigned wait = 0; wait < 2; ++wait) {
+        assert(rs_can_switch(0, XPDM_HEAP, !wait));
+        assert(rs_can_switch(status, XPDM_HEAP, !wait));
+        assert(!rs_can_switch(ND2_GPU_FLIP, XPDM_HEAP, !wait));
+        assert(rs_can_switch(status, 0, !wait) == (wait != 0));
+        assert(rs_can_switch(ND2_GPU_DRAW, XPDM_HEAP, !wait) == (wait != 0));
+    }
+    assert(rs_flip_ready(0, true) && rs_flip_ready(0, false));
+    assert(rs_flip_ready(status, true) && rs_flip_ready(status, false));
+    assert(!rs_flip_ready(ND2_GPU_DRAW, true) && rs_flip_ready(ND2_GPU_DRAW, false));
+    assert(!rs_flip_ready(ND2_GPU_FLIP, true) && !rs_flip_ready(ND2_GPU_FLIP, false));
     Machine m = {.cards = 1};
     ND2 d;
     assert(nd2_create(&d, fetch_page, &m));

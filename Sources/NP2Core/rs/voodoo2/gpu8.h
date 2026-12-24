@@ -88,6 +88,7 @@ bool rs8_metal_mesh_run(const RS8MeshDraw *, unsigned, const RS8Region *);
 // On success the complete arena stays pinned until rs8_metal_complete.
 // A null draw list selects expanded triangles. Compute is synchronous.
 bool rs8_metal_submit(const RS8MeshDraw *, unsigned, const RS8Region *);
+bool rs8_metal_busy(void);
 bool rs8_metal_complete(void);
 
 // Optional observer, owned by the serial bus thread through reset.

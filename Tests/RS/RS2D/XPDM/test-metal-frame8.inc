@@ -13,6 +13,11 @@ static void present_frame(void *opaque, const uint32_t *pixels, uint32_t width, 
     ++delivered;
 }
 
+static bool hold_pass(void)
+{
+    return true; // Keep the command pending even on a very fast device.
+}
+
 static void frame_event(ND2 *d, unsigned event, uint32_t base)
 {
     assert(!d->fence && !rs8_pending());
@@ -59,13 +64,21 @@ static void frame_test(bool wide, unsigned mode)
     assert(cpu[ND2_GPU_WORDS + ND2_GPU_PITCH * 16] != 0xffff);
     mesh_overlay(&test, 0, false);
     uint64_t replays = rs8_stats.replays;
-    late_error = mode == 1;
+    late_error = mode == 1 || mode == 11;
     memcpy(input, &q, sizeof q);
     assert(rs8_issue(&d, NULL, 1) == ND2_OK && d.fence && rs8_pending());
     RS8Workspace w;
     assert(!rs8_metal_map(&w));
     assert(rs8_queue.materials && !rs8_metal_submit(NULL, 0, &rs8_queue.region));
 
+    enum { STATUS = ND2_CONTROL + ND2_GPU_STATE };
+    if (mode >= 10) {
+        assert(d.fence->busy == rs8_metal_busy);
+        d.fence->busy = hold_pass;
+        assert(nd2_read(&d, STATUS, 4) == ND2_GPU_DRAW);
+        nd2_write(&d, STATUS, 4, 0);
+        assert(!nd2_read(&d, STATUS, 2) && nd2_read(&d, STATUS, 4) == ND2_GPU_DRAW);
+    }
     // Neither the original request nor the texture needs to remain valid.
     d.pixels[3 * XPDM_HEAP / 4] = 0;
     CopyRequest image = {XPDM_VERSION, sizeof image, wide ? XPDM_XRGB : XPDM_565,
@@ -77,11 +90,22 @@ static void frame_test(bool wide, unsigned mode)
     assert(v2_readback(&d, XPDM_Z, NULL, 1) == ND2_OK && d.fence);
     memset(input, 0xaa, 4096);
     assert(nd2_scanout(&d) && d.fence && !frame_events && !d.pixels[XPDM_HEAP / 4]);
-    if (mode <= 3) {
+    if (mode >= 10) assert(nd2_read(&d, STATUS, 4) == (ND2_GPU_IMAGE | XPDM_HEAP));
+    if (mode <= 3 || mode >= 10) {
         nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, XPDM_HEAP);
         assert(nd2_read(&d, ND2_CONTROL + ND2_SCAN, 4) == XPDM_HEAP && d.fence && !frame_events);
     }
     switch (mode) {
+    case 10: case 11: {
+        assert(nd2_read(&d, STATUS, 4) == ND2_GPU_FLIP && !frame_events);
+        d.fence->busy = rs8_metal_busy;
+        uint64_t start = now();
+        while (nd2_read(&d, STATUS, 4)) {
+            assert(now() - start < 5000000000ull && !frame_events);
+        }
+        assert(!rs8_metal_busy() && !nd2_read(&d, STATUS, 4));
+        break;
+    }
     case 0: case 1: assert(nd2_scanout(&d)); break;
     case 2: assert(nd2_read(&d, ND2_BASE + Z + W * 32, 2) == cpu[ND2_GPU_WORDS + 16 * ND2_GPU_PITCH]); break;
     case 3: nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, 0); break;
@@ -108,8 +132,8 @@ static void frame_test(bool wide, unsigned mode)
         return;
     }
     assert(!d.fence && !rs8_pending() && !rs8_metal_complete());
-    assert(frame_events == (mode == 3 ? 311u : mode < 3 ? 31u : 3u));
-    assert(delivered == (mode == 3 ? 2u : mode < 3 ? 1u : 0u));
+    assert(frame_events == (mode == 3 ? 311u : mode < 3 || mode >= 10 ? 31u : 3u));
+    assert(delivered == (mode == 3 ? 2u : mode < 3 || mode >= 10 ? 1u : 0u));
     if (delivered) {
         uint32_t c = ref.view[0].color[16 * ND2_GPU_PITCH];
         uint32_t expected = wide ? ref.view[0].xrgb[16 * ND2_GPU_PITCH] :

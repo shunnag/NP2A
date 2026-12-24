@@ -52,6 +52,13 @@ static bool rs8_wait(id<MTLCommandBuffer> command, uint64_t start)
     return ok;
 }
 
+bool rs8_metal_busy(void)
+{
+    if (!rs8_submitted) return false;
+    MTLCommandBufferStatus status = rs8_submitted.status;
+    return status != MTLCommandBufferStatusCompleted && status != MTLCommandBufferStatusError;
+}
+
 bool rs8_metal_complete(void)
 {
     @autoreleasepool {

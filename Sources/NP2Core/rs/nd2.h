@@ -15,9 +15,13 @@ enum { ND2_SIZE = 64 * 1024 * 1024, ND2_PAGE = 4096 };
 enum {
     ND2_RGB565 = 0x565, ND2_XRGB = 0x888,
     ND2_SCAN = 0x44, ND2_HAS_565 = 0x48, ND2_HAS_XRGB = 0x4c,
-    ND2_HAS_GPU = 0x50, ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
+    ND2_HAS_GPU = 0x50, ND2_GPU_STATE = 0x54, ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
+
+// Aligned, read-only status. A queued offscreen transfer can accept
+// a flip to that same page without waiting for the GPU.
+enum { ND2_GPU_DRAW = 1u << 26, ND2_GPU_IMAGE = 1u << 27, ND2_GPU_FLIP = 1u << 28 };
 
 static inline bool nd2_paged(uint32_t kind)
 {
@@ -39,6 +43,7 @@ typedef struct {
 typedef struct {
     uint32_t base;
     bool image, flipped;
+    bool (*busy)(void);
 } ND2Fence;
 
 // Optional, synchronous extensions of the command register. The portable
