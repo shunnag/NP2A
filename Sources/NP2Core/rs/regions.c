@@ -9,7 +9,7 @@
 #include "simd.h"
 #include "rs_mp.h"
 
-enum { SLOT_BITS = 11, SLOTS = 1u << SLOT_BITS, MIN_VISITS = 16 };
+enum { SLOT_BITS = 11, SLOTS = 1u << SLOT_BITS, WAYS = 4, MIN_VISITS = 16 };
 static RSRegionCode entries[SLOTS];
 
 void rs_clear_regions(void)
@@ -17,9 +17,23 @@ void rs_clear_regions(void)
     memset(entries, 0, sizeof(entries));
 }
 
-static RSRegionCode *entry(uint32_t pc)
+// Only the stable slot number lives in the decoded block. A hot hit
+// still takes one lookup, with full identity checks. Pick a victim in
+// the compiler, never during speculative execution on the other CPU.
+static uint64_t last_use[SLOTS];
+
+static unsigned select_slot(const RSBlock *head)
 {
-    return entries + ((pc * 2654435769u) >> (32 - SLOT_BITS));
+    unsigned start = ((head->tag * 2654435769u) >> (32 - SLOT_BITS)) & ~(WAYS-1);
+    unsigned pick = start;
+    for (unsigned i = start; i < start + WAYS; ++i) {
+        const RSRegionCode *e = entries + i;
+        if (!e->run || e->generation != rs_host_generation()) return i;
+        if (e->pc == head->tag && e->mode == head->mode && e->graph.path == head->plan.path)
+            return i;
+        if (last_use[i] < last_use[pick]) pick = i;
+    }
+    return pick;
 }
 
 typedef struct {
@@ -94,7 +108,10 @@ void rs_region_build(RSBlock *head)
     }
     RSNative run = rs_host_publish(code.words, code.bytes);
     if (!run) return;
-    RSRegionCode *e = entry(head->tag);
+    unsigned slot = select_slot(head);
+    last_use[slot] = rs_runtime.region_runs;
+    head->plan.region_slot = slot;
+    RSRegionCode *e = entries + slot;
     e->pc = head->tag;
     e->mode = head->mode;
     e->generation = rs_host_generation();
@@ -109,7 +126,7 @@ void rs_region_build(RSBlock *head)
 
 const RSRegionCode *rs_region_cached(const RSBlock *b)
 {
-    const RSRegionCode *e = entry(b->tag);
+    const RSRegionCode *e = entries + (b->plan.region_slot & (SLOTS - 1));
     if (e->pc != b->tag || e->mode != b->mode || e->generation != b->plan.generation ||
         e->graph.path != b->plan.path || !e->run) return NULL;
     return e;
@@ -167,7 +184,7 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
         }
         rs_backedge[rs_mp_id] = next;
     }
-    rs_runtime.region_runs++;
+    last_use[b->plan.region_slot & (SLOTS - 1)] = ++rs_runtime.region_runs;
     rs_runtime.region_blocks += x->visits;
     rs_runtime.by_path[g->path >= RS_USER ? 3 : g->path - RS_REAL] += x->visits;
     return rs_region_finish(g, x, pc, prev, flags);

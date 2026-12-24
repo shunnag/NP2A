@@ -3,6 +3,7 @@
  * the final SoftFloat environment and every byte of aliased storage.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include <stdio.h>
+#include "cache.h"
 
 #define XCHECK(expr) do { if (!(expr)) { \
     fprintf(stderr, "%s:%d: case %u: %s\n", __FILE__, __LINE__, id, #expr); return 0; \
@@ -822,6 +823,80 @@ static int x87_predicate_check(uint32_t linear, unsigned physical)
 // Retire the same FP prefix twice. The second execution starts with
 // *different* architectural GPRs and budget. Only the live chain frame
 // contains the real address and remaining cycles.
+// Exercise real decoded slots and the paged entry path. A slot
+// number alone never authorizes execution after eviction or remapping.
+static RSBlock *cache_leaf(uint32_t tag, const uint8_t *bytes, unsigned count)
+{
+    RSBlock *b = rs_slot(tag);
+    *b = (RSBlock){.tag = tag};
+    rs_decode_block(b, bytes, count, RS_OP32 | RS_AS32);
+    RSCode code;
+    if (b->size != count || !rs_lower_chain(b, &code, RS_USER)) return NULL;
+    b->plan.native = rs_host_publish(code.words, code.bytes);
+    b->plan.generation = rs_host_generation();
+    b->plan.visits = RS_HOT;
+    return b->plan.native ? b : NULL;
+}
+
+static int cache_sets(uint32_t linear, unsigned physical)
+{
+    unsigned id = 98000;
+    descriptor_t old_cs = CPU_STAT_SREG(RS_CS);
+    CPU_STAT_SREG(RS_CS) = CPU_STAT_SREG(RS_DS);
+    CPU_STAT_SREG(RS_CS).u.seg.c = 1;
+    CPU_STAT_CPL = old_cs.rpl;
+    XCHECK(CPU_STAT_CPL == 3 && !CS_BASE);
+    XCHECK(laddr2paddr(linear, CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE) == physical);
+    rs_clear_regions();
+    RSBlock *heads[5];
+    static const uint8_t loop[] = {0x42,0x89,0xd0,0xeb,0, 0x46,0x49,0x75,0xf7};
+    // Find five distinct origins in the same set on this mapping.
+    unsigned n = 0;
+    for (unsigned d = 512; d < 4000 && n < 5; d++) {
+        uint32_t pc = linear + d;
+        if ((pc * 2654435769u) >> 23) continue;
+        uint8_t *p = mem + physical + d;
+        memcpy(p, loop, sizeof loop);
+        heads[n] = cache_leaf(pc, p, 5);
+        XCHECK(heads[n] && cache_leaf(pc + 5, p + 5, 4));
+        if (++n != 5) rs_region_build(heads[n - 1]);
+    }
+    XCHECK(n == 5);
+    // Every entry is hot. Touch the second one last and the third
+    // one first. Creating a fifth entry must evict only the third.
+    for (unsigned i = 0; i < 4; i++, id++) {
+        RSBlock *h = heads[(i + 2) % 4];
+        XCHECK(h->plan.visits == RS_LINKED && rs_region_cached(h));
+        const uint8_t *p = mem + physical + (h->tag - linear);
+        RSChain x = {0};
+        RSFlags flags = {0};
+        uint32_t pc = h->tag, prev = 0;
+        x.frame.budget = 100;
+        x.frame.r[RS_CX] = 3;
+        XCHECK(rs_region_run(h, &x, p, &pc, &prev, &flags));
+        XCHECK(pc == h->tag + sizeof loop && prev == pc - 2);
+        XCHECK(x.frame.r[RS_AX] == 3 && x.frame.r[RS_SI] == 3 && !x.frame.r[RS_CX]);
+    }
+    rs_region_build(heads[4]);
+    for (unsigned i = 0; i < 5; ++i) XCHECK(!!rs_region_cached(heads[i]) == (i != 2));
+    for (unsigned i = 0; i < 2; ++i) {
+        RSBlock *h = heads[i ? 4 : 2];
+        uint8_t *p = mem + physical + (h->tag - linear);
+        if (i) p[5] ^= 1;
+        RSChain x = {0};
+        RSFlags flags = {0};
+        uint32_t pc = h->tag, prev = 0;
+        x.frame.budget = 100;
+        XCHECK(!rs_region_run(h, &x, p, &pc, &prev, &flags));
+        XCHECK(!h->plan.visits && pc == h->tag && !prev && x.frame.budget == 100);
+        if (i) p[5] ^= 1;
+    }
+    rs_clear_regions();
+    CPU_STAT_SREG(RS_CS) = old_cs;
+    puts("RS regions: four colliding roots, recency, eviction and mutable bytes OK");
+    return 1;
+}
+
 static int x87_link_check(void)
 {
     enum { id = 32768, trials = 8192, R = 0x80402000, P = 0x62000 };
@@ -1060,6 +1135,7 @@ static int x87_link_check(void)
     XCHECK(x87_graph_check(R, P));
     XCHECK(x87_mixed_check(R, P));
     XCHECK(x87_predicate_check(R, P));
+    XCHECK(cache_sets(R, P));
     printf("RS x87: %d linked prefixes with live GPRs, budgets, TS, page edges and code alias OK\n", trials);
     return 1;
 }

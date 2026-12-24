@@ -28,6 +28,7 @@ typedef struct {
     uint8_t bank, vector_inputs, vector_outputs, extensions;
     bool saturates, promoted, stationary, cursor, xmm, floating, checked;
     uint8_t escape, escape_pc; // index and byte offset of an early Jcc, zero if absent
+    uint16_t region_slot; // index only, rechecked on every linked entry
     uint16_t visits; // linked entries, reset when code or plan changes
     bool strided; // every varying address advances by a proven constant
     uint8_t aligned_steps; // memory operands whose low four address bits cannot change
