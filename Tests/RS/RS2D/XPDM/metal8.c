@@ -915,6 +915,8 @@ int main(void)
         fprintf(stderr, "No usable Apple GPU or RS3D Metal pipeline\n");
         return 1;
     }
+    RS8MetalTiming timing = {0};
+    rs8_metal_measure(&timing);
     // Exercise synchronous, cancelled-at-reset and asynchronous startup.
     rs8_metal_close();
     rs8_metal_warm();
@@ -1023,6 +1025,11 @@ int main(void)
     assert(rs8_metal_formats() == 15);
     rs8_metal_close();
     rs_v2_metal_close();
+    rs8_metal_measure(NULL);
+    assert(timing.commands && timing.encoding && timing.waiting);
+    assert(timing.measured <= timing.commands && (!timing.gpu || timing.measured));
+    printf("RS-GPU Metal clock: %llu/%llu timed, %.3f ms encoding, %.3f ms host wait, %.3f ms GPU\n",
+           timing.measured, timing.commands, timing.encoding*1.e-6, timing.waiting*1.e-6, timing.gpu*1.e-6);
     printf("RS-GPU hardware triangles: %u batches\n", rendered);
     assert(rendered >= 4);
     return 0;

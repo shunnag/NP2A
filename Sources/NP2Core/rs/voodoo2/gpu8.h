@@ -83,5 +83,10 @@ enum { RS8_MESH_BYTES = 40 * 1024 * 1024 };
 bool rs8_metal_mesh_map(RS8MeshArena *);
 bool rs8_metal_mesh_run(const RS8MeshDraw *, unsigned, const RS8Region *);
 
+// Optional observer, owned by the serial bus thread through reset.
+typedef struct {
+    uint64_t commands, measured, encoding, waiting, gpu;
+} RS8MetalTiming;
+void rs8_metal_measure(RS8MetalTiming *);
 void rs8_metal_warm(void);
 void rs8_metal_close(void);

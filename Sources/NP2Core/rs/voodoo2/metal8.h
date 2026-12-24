@@ -16,6 +16,43 @@ enum { RS8_GENERAL = 0, RS8_DXT = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_L
 static id<MTLComputePipelineState> rs8_pipelines[RS8_VARIANTS];
 static id<MTLRenderPipelineState> rs8_render[RS8_VARIANTS];
 static id<MTLTexture> rs8_target_image;
+// The emulation thread is the sole reader and writer. Only take
+// timestamps during explicit timing runs, after preparing the inputs.
+#include <time.h>
+static RS8MetalTiming *rs8_measure;
+
+void rs8_metal_measure(RS8MetalTiming *out)
+{
+    rs8_measure = out;
+}
+
+static uint64_t rs8_clock(void)
+{
+    return rs8_measure ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
+}
+
+static bool rs8_execute(id<MTLCommandBuffer> command, uint64_t start)
+{
+    uint64_t issue = rs8_clock();
+    [command commit];
+    [command waitUntilCompleted];
+    bool ok = command.status == MTLCommandBufferStatusCompleted;
+    if (rs8_measure) {
+        ++rs8_measure->commands;
+        rs8_measure->encoding += issue - start;
+        rs8_measure->waiting += rs8_clock() - issue;
+        // The device's interval lies inside the host wait, not after
+        // it. Timestamps may be unavailable even for a valid command.
+        double begin = command.GPUStartTime, end = command.GPUEndTime;
+        double elapsed = (end - begin) * 1.e9;
+        if (ok && begin > 0 && elapsed > 0 && elapsed < 0x1p64) {
+            ++rs8_measure->measured;
+            rs8_measure->gpu += (uint64_t)(elapsed + .5);
+        }
+    }
+    return ok;
+}
+
 #include "mesh_metal8.h"
 static bool rs8_tried;
 static dispatch_group_t rs8_building;
@@ -194,6 +231,7 @@ static unsigned rs8_material_pipeline(const RS8Material *m, unsigned fallback)
 static bool rs8_render_run(const RS8Region *r, unsigned kind)
 {
     if (!rs8_target_image || !rs8_render[kind] || r->cards != 1 || r->tiled) return false;
+    uint64_t start = rs8_clock();
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = rs8_target_image;
     pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
@@ -228,9 +266,7 @@ static bool rs8_render_run(const RS8Region *r, unsigned kind)
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:r->faces*3];
     }
     [encoder endEncoding];
-    [command commit];
-    [command waitUntilCompleted];
-    return command.status == MTLCommandBufferStatusCompleted;
+    return rs8_execute(command, start);
 }
 
 bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
@@ -252,6 +288,7 @@ bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
 #endif
         if (!chosen) return false;
         memset(rs8_buffers[4].contents, 0, rs8_sizes[4]);
+        uint64_t start = rs8_clock();
         id<MTLCommandBuffer> command = [queue commandBuffer];
         id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
         if (!encoder) return false;
@@ -262,9 +299,7 @@ bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
         [encoder dispatchThreads:MTLSizeMake(r->width, r->height, 1)
             threadsPerThreadgroup:MTLSizeMake(edge, edge, 1)];
         [encoder endEncoding];
-        [command commit];
-        [command waitUntilCompleted];
-        if (command.status != MTLCommandBufferStatusCompleted) return false;
+        if (!rs8_execute(command, start)) return false;
         memcpy(counters, rs8_buffers[4].contents, rs8_sizes[4]);
         return true;
     }

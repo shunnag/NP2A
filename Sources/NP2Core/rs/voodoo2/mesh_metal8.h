@@ -151,6 +151,7 @@ bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count, const RS8Region
             (r->faces && !rs8_metal_triangles(r))) return false;
         const RS8Material *materials = rs8_buffers[1].contents;
         unsigned kind = rs8_variant(r);
+        uint64_t start = rs8_clock();
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = rs8_target_image;
         pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
@@ -217,8 +218,6 @@ bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count, const RS8Region
                          indexBuffer:rs8_mesh_data indexBufferOffset:d->indices];
         }
         [e endEncoding];
-        [command commit];
-        [command waitUntilCompleted];
-        return command.status == MTLCommandBufferStatusCompleted;
+        return rs8_execute(command, start);
     }
 }

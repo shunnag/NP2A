@@ -34,7 +34,20 @@ s = parse([record(i+1, t*1_000_000) + f" runs={i*i}" for i, t in enumerate(times
 assert s["average_fps"] > 60 and s["late_60"] == 3 and s["longest_late_run"] == 2
 assert s["worst_at"] == 2 and s["worst_delta"]["runs"] == 1 and s["over_budget_ms"] == 10
 assert s["p50_ms"] == 2 and s["p95_ms"] == 20
-for bad in ([events[1] + " scalar=2", events[2] + " scalar=1"],
+start = events[1] + " commands=2 measured=1 encoding_ns=200000 waiting_ns=2000000 gpu_ns=1400000"
+stop = events[2] + " commands=4 measured=3 encoding_ns=450000 waiting_ns=6000000 gpu_ns=4400000"
+s = parse([start, stop])
+assert s["commands"] == s["measured"] == 2
+assert s["encoding_ms_per_frame"] == .25 and s["waiting_ms_per_frame"] == 4
+assert s["gpu_ms_per_frame"] == 3 and s["worst_delta"]["gpu_ns"] == 3000000
+assert "gpu_ms_per_frame" not in parse([start, stop.replace("measured=3", "measured=2")])
+assert "gpu_ms_per_frame" not in parse([start, start.replace("frame=1 ns=1", "frame=2 ns=2")
+                                       .replace("ends=2 draws=90", "ends=3 draws=91")])
+for bad in ([start, stop.replace("measured=3", "measured=4")],
+            [start, stop.replace("measured=3", "measured=1")],
+            [start, events[2]], [events[1], events[2] + " commands=2"],
+            [start, stop.replace("waiting_ns=6000000", "waiting_ns=1000000")],
+            [events[1] + " scalar=2", events[2] + " scalar=1"],
             [events[1] + " decoded=5", events[2]], [], events[:2], [events[1].replace("width=1024 ", ""), events[2]],
             [events[1], events[2].replace("draws=180", "draws=90")],
             [events[1], events[2].replace("metal=60", "metal=29")],
