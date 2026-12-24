@@ -74,9 +74,15 @@ typedef struct {
     uint32_t vector_visit, math_visit; // nonzero if reached in this graph invocation
     unsigned blocked; // data accesses forbidden at this chain entry
     const RSBlock *issue; // decoded x87 operands, valid only inside this chain
+    // Private spill space for checked arithmetic. A failed leaf may
+    // touch only these slots and the ordinary callee-save area.
+    uint64_t fp[9];
+    uintptr_t fp_store[8];
+    uint32_t fp_address, fp_status, fp_last;
 } RSChain;
 
 bool rs_x87_compile(RSBlock *b);
+bool rs_lower_x87(const RSBlock *, unsigned precision, RSCode *, RSX87Plan *);
 
 // Constant at each guard. "writer" is a 1-based index. Segments is
 // the set that must be reloaded through the machine's descriptor ABI.

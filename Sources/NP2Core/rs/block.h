@@ -7,6 +7,14 @@
 // Decoded blocks contain values, not pointers to guest memory. No block
 // crosses a mapping or IP wrap, and no device call can return into one.
 enum { RS_MAX_OPS = 24, RS_MAX_BYTES = 112, RS_MAX_MEMORY = 8 };
+// Optional leaf in a linked x87 block. Masks are relative to entry TOP.
+// Architectural state changes only at the success edge.
+typedef struct {
+    RSNative run;
+    uint16_t clocks, written;
+    uint8_t precision, required, empty, live, access, last, data, top, ip;
+    bool popped, arithmetic, clears_c1;
+} RSX87Plan;
 typedef struct {
     RSNative native;
     uint32_t generation;
@@ -23,6 +31,7 @@ typedef struct {
     bool strided; // every varying address advances by a proven constant
     uint8_t aligned_steps; // memory operands whose low four address bits cannot change
     uint16_t prefix; // least cycles before the final instruction (no escape)
+    RSX87Plan stack;
     bool transfer; // register-only XMM / GPR operations use the direct SSE context
 } RSPlan;
 typedef struct {

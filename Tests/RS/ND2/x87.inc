@@ -32,6 +32,135 @@ static uint64_t x87_operand(void)
 }
 
 
+// Compare the linked interpreter and native execution on the same CPU,
+// including popped slots, operand scratch, and the exact failure edge.
+static int x87_stack_check(uint32_t linear, unsigned physical)
+{
+    enum { id = 32769, N = 4096 };
+    static const struct { unsigned size; uint8_t code[32]; } patterns[] = {
+        {15, {0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,8, 0xd8,0x4e,12, 0xde,0xc1, 0xd9,0x1f}},
+        {18, {0xd9,0x06, 0xd9,0x46,4, 0xd9,0xc9, 0xd9,0xe0, 0xde,0xe1, 0xd9,0x17,
+              0xdd,0x5f,8, 0xd9,0xe8}},
+        {14, {0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x1f, 0xd9,0x46,8, 0xd8,0xe9, 0xd9,0xe1}},
+        {13, {0x8b,0x06, 0xd9,0x46,4, 0xd8,0x46,8, 0x89,0x07, 0xd9,0x5f,4}},
+        {14, {0xdd,0x06, 0xdc,0x4e,8, 0xdd,0x46,16, 0xde,0xf9, 0xd9,0x17, 0xdd,0x1f}},
+        {13, {0xd9,0xc0, 0xd8,0xc9, 0xd9,0x5f,4, 0xd9,0xe0, 0xd8,0x36, 0xdd,0xda}},
+        {6, {0xd9,0xc9, 0xd9,0xc9, 0xd9,0xc9}},
+        {6, {0xd9,0xe8, 0xd9,0xe8, 0xde,0xc1}},
+        {10, {0xd9,0x06, 0xd8,0x4e,4, 0xd8,0x76,4, 0xd9,0x1f}}
+    };
+    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    if (!rs_host_can_compile()) return 1;
+    unsigned ran = 0, declined = 0;
+    memp_write32(0x61010, physical | 7);
+    tlb_flush_all();
+    for (unsigned j = 0; j < 2; ++j) {
+        laddr2paddr(linear + j*8192, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+        laddr2paddr(linear + j*8192, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
+    }
+    for (unsigned kind = 0; kind < sizeof patterns / sizeof patterns[0]; ++kind)
+    for (unsigned mode = 0; mode < 2; ++mode) {
+        if (kind == 4 && !mode) continue;
+        unsigned cw = mode ? 0x027f : 0x007f;
+        FPU_CTRLWORD = cw;
+        RSBlock b = {0};
+        rs_decode_block(&b, patterns[kind].code, patterns[kind].size, RS_OP32 | RS_AS32);
+        XCHECK(rs_x87_compile(&b) && b.plan.stack.run);
+        RSNative leaf = b.plan.stack.run;
+        unsigned hits = 0;
+        for (unsigned i = 0; i < N; ++i) {
+            FPU_CTRLWORD = cw | ((i & 31) == 11 ? 0x400 : 0);
+            CPU_CR0 &= ~(CPU_CR0_TS | CPU_CR0_EM);
+            FPU_STATUSWORD = x87_sample() & 0x473f;
+            FPU_STAT_TOP = x87_sample() & 7;
+            for (unsigned j = 0; j < 8; ++j) FPU_STAT.tag[j] = TAG_Empty;
+            for (unsigned j = 0; j < 3; ++j) {
+                unsigned k = (FPU_STAT_TOP + j) & 7;
+                FPU_STAT.tag[k] = TAG_Valid;
+                FPU_STAT.reg[k].d = np2a_f80_from_f32(0x3f000000 | (x87_sample() & 0x807fffff));
+            }
+            if ((i & 31) == 9) FPU_STAT.tag[(FPU_STAT_TOP + 7) & 7] = TAG_Valid;
+            uint8_t *base = mem + physical;
+            for (unsigned j = 0; j < 8; ++j) {
+                uint32_t word = x87_sample();
+                if (!(i & 1)) word = 0x3f000000 | (word & 0x807fffff);
+                memcpy(base + j*4, &word, 4);
+            }
+            if ((i & 31) == 5) rs_write(base, 4, 0x7fc00002);
+            if ((i & 31) == 7) rs_write(base, 4, 0x80000000);
+            if ((i & 31) == 13) rs_write(base, 4, 1);
+            if (kind == 8 && (i & 31) == 15) {
+                rs_write(base, 4, 0x7f7fffff);
+                rs_write(base + 4, 4, 0x40000000); // x*2/2 leaves the single exponent range
+            }
+            if (kind == 8 && (i & 31) == 17) {
+                rs_write(base, 4, 0x00800000);
+                rs_write(base + 4, 4, 0x3f7fffff); // rounds up to smallest normal
+            }
+            memcpy(base + 64, patterns[kind].code, patterns[kind].size);
+            rs_x87_select();
+            RSChain x = {.issue = &b, .pc = 0x418201, .code = base + 64, .ram = cpu_rs_data_tlb()};
+            x.frame.budget = (i & 31) == 1 ? 2 : 600;
+            x.frame.r[RS_SI] = linear;
+            x.frame.r[RS_DI] = linear + ((i & 31) == 2 ? 65 : (i & 31) == 3 ? 8 : (i & 31) == 4 ? 4094 : 37);
+            if ((i & 31) == 19) x.frame.r[RS_DI] = linear + 8192 + 7;
+            const unsigned prior = i & 1 ? softfloat_flag_inexact : softfloat_flag_invalid;
+            softfloat_exceptionFlags = prior;
+            FPU_STAT_S original = FPU_STAT;
+            __typeof__(FPU_REGS) initial_regs = FPU_REGS;
+            uint8_t before[96], expected[96];
+            memcpy(before, base, sizeof before);
+            RSChain initial = x;
+            b.plan.stack.run = NULL;
+            b.plan.native(&x);
+            unsigned result_flags = softfloat_exceptionFlags;
+            RSChain want = x;
+            __typeof__(FPU_REGS) final_regs = FPU_REGS;
+            FPU_STAT_S after = FPU_STAT;
+            memcpy(expected, base, sizeof expected);
+            FPU_STAT = original;
+            FPU_REGS = initial_regs;
+            softfloat_exceptionFlags = prior;
+            memcpy(base, before, sizeof before);
+            x = initial;
+            b.plan.stack.run = leaf;
+            // A rejected transaction must leave no prefix effects.
+#if defined(__aarch64__)
+            uint64_t fpcr, fpsr, fpcr2, fpsr2;
+            __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr" : "=r"(fpcr), "=r"(fpsr) :: "memory");
+#endif
+            bool fast = stack_run(&x, &b);
+#if defined(__aarch64__)
+            __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr" : "=r"(fpcr2), "=r"(fpsr2) :: "memory");
+            XCHECK(fpcr == fpcr2 && fpsr == fpsr2);
+#endif
+            if ((kind == 2 && (i & 31) == 19) || (kind == 8 && !mode && (i & 31) == 15))
+                XCHECK(!fast);
+            if (!fast) {
+                XCHECK(!memcmp(before, base, sizeof before) &&
+                       !memcmp(x.frame.r, initial.frame.r, sizeof x.frame.r));
+                XCHECK(!memcmp(FPU_STAT.tag, original.tag, sizeof original.tag) &&
+                       FPU_STAT.top == original.top);
+                b.plan.native(&x);
+                ++declined;
+            } else ++hits;
+            XCHECK(!memcmp(base, expected, sizeof expected));
+            XCHECK(!memcmp(want.frame.r, x.frame.r, sizeof x.frame.r));
+            XCHECK(want.frame.budget == x.frame.budget && want.frame.iterations == x.frame.iterations);
+            XCHECK(FPU_STAT.top == after.top && !memcmp(FPU_STAT.tag, after.tag, sizeof after.tag));
+            XCHECK(FPU_STAT.mmxenable == after.mmxenable);
+            for (unsigned j = 0; j < 9; ++j) XCHECK(!memcmp(FPU_STAT.reg[j].b, after.reg[j].b, 10));
+            XCHECK(!memcmp(&FPU_REGS, &final_regs, sizeof final_regs));
+            XCHECK(result_flags == softfloat_exceptionFlags);
+        }
+        XCHECK(hits > N / 8);
+        ran += hits;
+    }
+    XCHECK(declined && ran);
+    printf("RS x87 ARM stack: %u exact runs, %u guarded restarts\n", ran, declined);
+    return 1;
+}
+
 // Retire the same FP prefix twice. The second execution starts with
 // *different* architectural GPRs and budget. Only the live chain frame
 // contains the real address and remaining cycles.
@@ -269,6 +398,7 @@ static int x87_link_check(void)
         XCHECK(FPU_DATAPTR_OFFSET == (n < 2 ? 0u : n < 5 ? address : address + 4));
     }
     puts("RS x87: 4096 interleaved MOV sequences preserve addresses, stores and partial state");
+    XCHECK(x87_stack_check(R, P));
     printf("RS x87: %d linked prefixes with live GPRs, budgets, TS, page edges and code alias OK\n", trials);
     return 1;
 }

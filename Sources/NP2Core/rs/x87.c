@@ -440,14 +440,101 @@ unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const u
     return series(ops, count, run, code, size, NULL);
 }
 
+// A narrow arithmetic instruction can still have an extended exponent.
+// Admit only exact finite inputs, and retry in SoftFloat if ARM signals
+// overflow/underflow or another exception before the delayed stores.
+static inline unsigned stack_precision(void)
+{
+    unsigned cw = FPU_CTRLWORD & 0x0f3fu;
+    return cw == 0x003f ? 24 : cw == 0x023f ? 53 : 0;
+}
+
+static inline bool stack_input(sw_extFloat80_t v, unsigned precision, uint64_t *bits)
+{
+    unsigned exponent = v.signExp & 0x7fff;
+    unsigned sign = v.signExp >> 15;
+    bool wide = precision == 53;
+    if (!exponent && !v.signif) {
+        *bits = (uint64_t)sign << (wide ? 63 : 31);
+        return true;
+    }
+    unsigned bias = wide ? 0x3c00 : 0x3f80;
+    if (!(v.signif >> 63) || v.signif << precision ||
+        exponent - (bias + 1) >= (wide ? 0x7fe : 0xfe)) return false;
+    *bits = (uint64_t)sign << (wide ? 63 : 31) |
+            (uint64_t)(exponent - bias) << (precision - 1) |
+            ((v.signif ^ (UINT64_C(1) << 63)) >> (64 - precision));
+    return true;
+}
+
+static bool stack_run(RSChain *x, const RSBlock *b)
+{
+    const RSX87Plan *p = &b->plan.stack;
+    if (x->frame.budget < p->clocks || !x->ram || !x->code || (x->blocked & p->access) ||
+        p->precision != stack_precision() || !ready(b->op) || !CPU_STAT_PM ||
+        !CPU_STAT_PAGING || CPU_STAT_CPL != 3 || CPU_STAT_VM86 || CPU_STAT_BP ||
+        CPU_STAT_BP_EVENT || CPU_TRAP) return false;
+    unsigned top = FPU_STAT_TOP;
+    for (unsigned mask = p->empty; mask; mask &= mask - 1)
+        if (FPU_STAT.tag[(top + __builtin_ctz(mask)) & 7] != TAG_Empty) return false;
+    for (unsigned mask = p->required; mask; mask &= mask - 1) {
+        unsigned slot = __builtin_ctz(mask), k = (top + slot) & 7;
+        if (FPU_STAT.tag[k] != TAG_Valid ||
+            !stack_input(FPU_STAT.reg[k].d, p->precision, x->fp + slot)) return false;
+    }
+    x->fp_status = UINT32_MAX;
+    p->run(x);
+    if (x->fp_status == UINT32_MAX) return false;
+    // Nothing below can abort. Even the values in popped registers and
+    // the ninth memory operand are observable when saving this CPU.
+    for (unsigned mask = p->written; mask; mask &= mask - 1) {
+        unsigned slot = __builtin_ctz(mask), k = slot == 8 ? 8 : (top + slot) & 7;
+        FPU_STAT.reg[k].d = p->precision == 53 ? np2a_f80_from_f64(x->fp[slot]) :
+                                                np2a_f80_from_f32((uint32_t)x->fp[slot]);
+    }
+    for (unsigned mask = p->required | p->empty; mask; mask &= mask - 1) {
+        unsigned slot = __builtin_ctz(mask);
+        FPU_STAT.tag[(top + slot) & 7] = p->live & (1u << slot) ? TAG_Valid : TAG_Empty;
+    }
+    FPU_STAT_TOP = (top + p->top) & 7;
+    if (p->popped) FPU_STAT.mmxenable = 0;
+    if (p->clears_c1) FPU_STATUSWORD &= ~FP_C1_FLAG;
+    if (p->arithmetic) softfloat_exceptionFlags = 0;
+    if (x->fp_last & 16) softfloat_exceptionFlags |= softfloat_flag_inexact;
+    if (x->fp_status & 16) FPU_STATUSWORD |= FP_PE_FLAG;
+    record(b->op + p->last, x->pc + p->ip);
+    if (p->data != RS_NO_SEG) {
+        FPU_DATAPTR_SEG = CPU_REGS_SREG(p->data);
+        FPU_DATAPTR_OFFSET = x->fp_address;
+    }
+    x->frame.budget -= p->clocks;
+    x->frame.iterations = rs_pack((RSProgress){.count = b->plan.count, .size = b->plan.size});
+    return true;
+}
+
+static void compile_stack(RSBlock *b)
+{
+    RSCode code;
+    RSX87Plan p;
+    unsigned prec = stack_precision();
+    if (prec && rs_lower_x87(b, prec, &code, &p)) {
+        p.run = rs_host_publish(code.words, code.bytes);
+        if (p.run) {
+            b->plan.stack = p;
+            b->plan.generation = rs_host_generation();
+        }
+    }
+}
+
 // A linked x87 fragment keeps GPRs and EFLAGS in the caller's frame.
-// The FPU bank stays live across links and is still operated by the same
-// SoftFloat path. No host approximation or page walk.
-// A failed guard commits only the already retired prefix, if any.
+// Try a checked native stack transaction before interpreting the same
+// operations with SoftFloat. A failed transaction changes nothing. The
+// interpreter can still retire a shorter prefix up to the fault or timer.
 static void linked_x87(void *context)
 {
     RSChain *x = context;
     const RSBlock *b = x->issue;
+    if (b->plan.stack.run && stack_run(x, b)) return;
     RSFloatRun run = {.next = x->pc};
     RSFrame *s = &x->frame;
     unsigned count = b->plan.count;
@@ -501,6 +588,7 @@ bool rs_x87_compile(RSBlock *b)
     if (!count || (b->op->kind == RS_MOV && count == 1)) return false;
     b->plan = (RSPlan){.path = RS_USER, .native = linked_x87, .count = count, .size = size,
                        .minimum = 1, .generation = rs_host_generation(), .visits = RS_DECLINED};
+    if (count >= 3) compile_stack(b);
     return true;
 }
 

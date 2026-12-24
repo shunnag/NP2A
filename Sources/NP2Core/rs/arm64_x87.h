@@ -1,0 +1,285 @@
+// RS-CPU. Lower a straight-line x87 stack to V16..V23 relative to entry TOP.
+// The register renaming is local to the block. No guest code, live pointer
+// or stack contents enter the instruction stream. V24 is the ninth operand.
+// V0..V7 defer visible writes until the *last* guard has passed.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#define X87_SLOT(member) ((unsigned)offsetof(RSChain, member))
+
+typedef struct {
+    Emit *e;
+    RSX87Plan p;
+    unsigned w, prec, stores, changed, nfix;
+    uint8_t width[8];
+    unsigned fix[RS_MAX_OPS * 16 + 8];
+} FPStack;
+
+static void fp_guard(FPStack *f, unsigned branch)
+{
+    if (f->nfix < sizeof f->fix / sizeof f->fix[0]) f->fix[f->nfix++] = branch;
+    else f->e->failed = true;
+}
+
+static void fp_input(FPStack *f, unsigned i)
+{
+    unsigned bit = 1u << i;
+    if (f->p.live & bit) return;
+    if ((f->p.required | f->p.empty) & bit) { f->e->failed = true; return; }
+    f->p.required |= bit;
+    f->p.live |= bit;
+    vector_transfer(f->e, false, f->w, 16 + i, frame, X87_SLOT(fp) + 8*i);
+}
+
+static unsigned fp_push(FPStack *f)
+{
+    unsigned i = f->p.top = (f->p.top + 7) & 7, bit = 1u << i;
+    if (f->p.live & bit) f->e->failed = true;
+    if (!(f->p.required & bit)) f->p.empty |= bit;
+    f->p.live |= bit;
+    f->p.written |= bit;
+    return i;
+}
+
+static void fp_pop(FPStack *f)
+{
+    f->p.live &= ~(1u << f->p.top);
+    f->p.top = (f->p.top + 1) & 7;
+    f->p.popped = true;
+}
+
+static void fp_copy(FPStack *f, unsigned dst, unsigned src)
+{
+    if (dst != src) put(f->e, 0x1e204000 | f->prec | (src << 5) | dst);
+}
+
+static void fp_load(FPStack *f, unsigned dst, unsigned width)
+{
+    Emit *e = f->e;
+    // Quiet NaNs and infinity can propagate without a status bit. Never
+    // allow them into the transaction. Include signed zeros and subnormals.
+    if (width == 4) {
+        access_reg(e, false, 4, a, ptr, 0);
+        extract(e, b, a, 23, 8, false);
+        put(e, 0x7100001f | (255 << 10) | (b << 5));
+        fp_guard(f, put(e, 0x54000000 | EQ));
+        put(e, 0x1e270000 | (a << 5) | dst); // FMOV S,W
+        if (f->w == 8) put(e, 0x1e22c000 | (dst << 5) | dst); // FCVT D,S
+    } else if (width == 8 && f->w == 8) {
+        access_reg(e, false, 8, a, ptr, 0);
+        put(e, 0xd3400000 | (52 << 16) | (62 << 10) | (a << 5) | b); // UBFX Xb,Xa,#52,#11
+        put(e, 0x7100001f | (2047 << 10) | (b << 5));
+        fp_guard(f, put(e, 0x54000000 | EQ));
+        put(e, 0x9e670000 | (a << 5) | dst); // FMOV D,X
+    } else e->failed = true;
+}
+
+// Every mapping is live for exactly this call. Read-after-write must
+// see the deferred value even through a different virtual address. On
+// an overlap, execute the entire run in the ordinary linked interpreter.
+static bool fp_address(FPStack *f, const RSOp *o, unsigned bytes)
+{
+    Emit *e = f->e;
+    bool write = rs_stores(o);
+    if ((o->width != 4 && o->width != 8) || (o->seg != RS_DS && o->seg != RS_SS) ||
+        (write && f->stores >= 8)) return false;
+    f->p.access |= rs_access(o->seg, write);
+    address(e, o);
+    if (o->kind == RS_X87) {
+        f->p.data = o->seg;
+        access_reg(e, true, 4, a, frame, X87_SLOT(fp_address));
+    }
+    SideExit side = {0};
+    page_pointer(e, bytes, &side, o->seg, o->width, write, false);
+    for (unsigned n = 0; n < side.guards; ++n) fp_guard(f, side.guard[n]);
+    if (write) {
+        access_reg(e, true, 8, ptr, frame, X87_SLOT(fp_store) + 8*f->stores);
+        f->width[f->stores] = o->width;
+    } else for (unsigned i = 0; i < f->stores; ++i) {
+        // ptr - old + readSize - 1 < oldSize + readSize - 1
+        access_reg(e, false, 8, b, frame, X87_SLOT(fp_store) + 8*i);
+        op2(e, 0xcb000000, b, ptr, b);
+        put(e, 0x91000000 | ((o->width - 1) << 10) | (b << 5) | b);
+        put(e, 0xf100001f | (((f->width[i] & 15) + o->width - 1) << 10) | (b << 5));
+        fp_guard(f, put(e, 0x54000000 | CC));
+    }
+    return !e->failed;
+}
+
+static bool fp_move(FPStack *f, const RSOp *o)
+{
+    Emit *e = f->e;
+    if (o->width != 4 || (o->src >= 8 && o->src != RS_MEM && o->src != RS_IMM)) return false;
+    if (rs_stores(o)) {
+        if (o->src == RS_MEM) return false;
+        if (o->src == RS_IMM) imm(e, a, o->imm);
+        unsigned src = o->src == RS_IMM ? a : o->src + 1;
+        // An integer store always has single-word width. Mark it so the
+        // deferred conversion does not reinterpret its bits as a double.
+        f->width[f->stores] |= 16;
+        put(e, 0x1e270000 | (src << 5) | f->stores++);
+    } else {
+        if (o->dst >= 8) return false;
+        f->changed |= 1u << o->dst;
+        if (o->src == RS_MEM) access_reg(e, false, 4, o->dst + 1, ptr, 0);
+        else if (o->src == RS_IMM) imm(e, o->dst + 1, o->imm);
+        else mov(e, o->dst + 1, o->src + 1);
+    }
+    return true;
+}
+
+static bool fp_op(FPStack *f, const RSOp *o)
+{
+    Emit *e = f->e;
+    unsigned op = o->opcode, m = o->imm, group = (m >> 3) & 7;
+    unsigned top = f->p.top, other = (top + m) & 7;
+    if (rs_memory(o)) {
+        if (op & 2) return false; // integer and extended memory formats
+        if (op & 1) {
+            if (group == 0) fp_load(f, 16 + fp_push(f), o->width);
+            else if (group == 2 || group == 3) {
+                fp_input(f, top);
+                fp_copy(f, f->stores++, 16 + top);
+                if (group == 3) fp_pop(f);
+            } else return false;
+            return !e->failed;
+        }
+        other = 8;
+        fp_load(f, 24, o->width);
+        f->p.written |= 256;
+    } else if (op == 0xd9) {
+        if (m < 0xc8) {
+            fp_input(f, other);
+            fp_copy(f, 16 + fp_push(f), 16 + other);
+        } else if (m < 0xd0) {
+            fp_input(f, top);
+            fp_input(f, other);
+            fp_copy(f, 25, 16 + top);
+            fp_copy(f, 16 + top, 16 + other);
+            fp_copy(f, 16 + other, 25);
+            f->p.written |= (1u << top) | (1u << other);
+        } else if (m == 0xe8) {
+            put(e, 0x1e2e1000 | f->prec | (16 + fp_push(f))); // FMOV #1.0
+        } else if (m == 0xe0 || m == 0xe1) {
+            fp_input(f, top);
+            put(e, (m == 0xe0 ? 0x1e214000 : 0x1e20c000) | f->prec |
+                   ((16 + top) << 5) | (16 + top));
+            f->p.written |= 1u << top;
+        } else return false;
+        return !e->failed;
+    } else if (op == 0xdd && (group == 2 || group == 3)) {
+        fp_input(f, top);
+        // Conservatively avoid changing the tag of an unknown entry.
+        fp_input(f, other);
+        fp_copy(f, 16 + other, 16 + top);
+        f->p.written |= 1u << other;
+        if (group == 3) fp_pop(f);
+        return !e->failed;
+    } else if (op == 0xd8 || op == 0xdc || op == 0xde) {
+        fp_input(f, other);
+    } else return false;
+    if (group == 2 || group == 3) return false;
+    fp_input(f, top);
+    bool to_top = op == 0xd8 || rs_memory(o);
+    unsigned dst = to_top ? top : other, src = to_top ? other : top;
+    bool rev = group >= 4 && ((group & 1) != !to_top);
+    uint32_t insn = group == 0 ? 0x1e202800 : group == 1 ? 0x1e200800 :
+                    group < 6 ? 0x1e203800 : 0x1e201800;
+    op2(e, insn | f->prec, 16 + dst, 16 + (rev ? src : dst), 16 + (rev ? dst : src));
+    f->p.written |= 1u << dst;
+    if (op == 0xde) fp_pop(f);
+    return !e->failed;
+}
+
+bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Plan *plan)
+{
+    if ((precision != 24 && precision != 53) || block->plan.count < 3 ||
+        block->plan.count > block->count || block->count > RS_MAX_OPS ||
+        block->mode != (RS_OP32 | RS_AS32)) return false;
+    Emit emitter = {.words = out->words, .path = RS_USER};
+    Emit *e = &emitter;
+    FPStack f = {.e = e, .w = precision == 24 ? 4 : 8, .prec = precision == 24 ? 0 : 0x400000,
+                 .p = {.precision = precision, .data = RS_NO_SEG}};
+    // x9..x11 are private to this leaf. Host FPCR and FPSR are restored
+    // on both exits. A guest word is never written to a system register.
+    preserve(e, true);
+    access_reg(e, false, 8, ram, frame, X87_SLOT(ram));
+    access_reg(e, false, 8, pc_base, frame, X87_SLOT(code));
+    for (unsigned i = 0; i < 8; i += 2) pair(e, false, 4*i, i+1, i+2);
+    put(e, 0xd53b4400 | 9);
+    put(e, 0xd53b4420 | 11);
+    put(e, 0xd51b441f);
+    put(e, 0xd51b443f);
+    // The SoftFloat working flags contain just the last arithmetic
+    // operation and subsequent stores. The status word accumulates all.
+    int last_math = -1;
+    for (unsigned i = 0; i < block->plan.count; ++i)
+        if (block->op[i].kind == RS_X87 && !(block->op[i].opcode & 1)) last_math = (int)i;
+    f.p.arithmetic = last_math >= 0;
+    unsigned ip = 0, count = 0;
+    for (unsigned i = 0; i < block->plan.count; ++i) {
+        const RSOp *o = block->op + i;
+        if (o->mode != block->mode || o->extra || !o->cycles ||
+            (o->base >= 8 && o->base != RS_NONE) || (o->index >= 8 && o->index != RS_NONE) ||
+            o->scale > 3) return false;
+        if ((int)i == last_math) {
+            put(e, 0xd53b4420 | 15); // cumulative FPSR before the final operation
+            put(e, 0xd51b443f);
+        }
+        unsigned prior = f.stores;
+        if (rs_memory(o) && !fp_address(&f, o, block->size)) return false;
+        if (o->kind == RS_MOV) {
+            if (!fp_move(&f, o)) return false;
+        } else if (o->kind == RS_X87 && o->dst != RS_AX) {
+            if (!fp_op(&f, o)) return false;
+            if (o->opcode != 0xd9 || o->imm < 0xc8 || o->imm >= 0xd0) f.p.clears_c1 = true;
+            if (f.stores != prior && (int)i < last_math) f.width[prior] |= 32;
+            f.p.last = i;
+            f.p.ip = ip;
+            ++count;
+        } else return false;
+        f.p.clocks += o->cycles;
+        ip += o->len;
+    }
+    if (count < 3 || ip != block->plan.size) return false;
+    // Inexact is the only hardware exception that can be committed.
+    // An extended exponent may be needed on *any* intermediate step.
+    put(e, 0xd53b4420 | 10);
+    if (f.p.arithmetic) op2(e, 0x2a000000, 10, 10, 15);
+    extract(e, a, 10, 0, 4, false);
+    fp_guard(&f, put(e, 0x35000000 | a)); // CBNZ Wa
+    // Narrowing a store may raise inexact in the working environment.
+    // Convert before committing any write, and restart on range edges.
+    for (unsigned i = 0; i < f.stores; ++i)
+        if (f.width[i] == 4 && f.w == 8) put(e, 0x1e624000 | (i << 5) | i);
+    put(e, 0xd53b4420 | 15);
+    access_reg(e, true, 4, 15, frame, X87_SLOT(fp_last));
+    for (unsigned i = 0; i < f.stores; ++i)
+        if (f.width[i] == (4|32) && f.w == 8) put(e, 0x1e624000 | (i << 5) | i);
+    put(e, 0xd53b4420 | a);
+    extract(e, a, a, 0, 4, false);
+    fp_guard(&f, put(e, 0x35000000 | a));
+    for (unsigned i = 0; i < 9; ++i) if (f.p.written & (1u << i))
+        vector_transfer(e, true, 8, 16+i, frame, X87_SLOT(fp) + 8*i);
+    for (unsigned i = 0; i < 8; ++i) if (f.changed & (1u << i))
+        access_reg(e, true, 4, i+1, frame, 4*i);
+    for (unsigned i = 0; i < f.stores; ++i) {
+        unsigned width = f.width[i] & 15;
+        access_reg(e, false, 8, ptr, frame, X87_SLOT(fp_store) + 8*i);
+        // FST m32 can round independently of arithmetic. It does not
+        // contribute to the arithmetic flags in the machine's SF_ESC.
+        if (width == 8 && f.w == 4)
+            put(e, 0x1e22c000 | (i << 5) | i); // FCVT D,S
+        vector_transfer(e, true, width, i, ptr, 0);
+    }
+    access_reg(e, true, 4, 10, frame, X87_SLOT(fp_status));
+    // A failure leaves the sentinel installed by the caller.
+    for (unsigned i = 0; i < f.nfix; ++i) bind(e, f.fix[i], e->n);
+    put(e, 0xd51b4400 | 9);
+    put(e, 0xd51b4420 | 11);
+    preserve(e, false);
+    put(e, 0xd65f03c0);
+    if (e->failed) return false;
+    out->bytes = 4 * e->n;
+    *plan = f.p;
+    return true;
+}
+#undef X87_SLOT
