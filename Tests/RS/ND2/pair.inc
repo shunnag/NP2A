@@ -134,6 +134,56 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, uint32_t alias,
     g_nevent.level[0] = 0;
     g_nevent.item[0].clock = 8192;
     {
+        // The optional idle policy changes interleaving, never the
+        // per-period charge. Test both directions and both privilege
+        // levels with debt, a pending interrupt and a near deadline.
+        const Processor original = slot[1];
+        const unsigned limit = idle_quantum;
+        const int32_t base = CPU_BASECLOCK;
+        idle_quantum = 10 * ticks;
+        CPU_BASECLOCK = 12 * ticks;
+        for (unsigned peer = 0; peer < 2; ++peer) {
+            I386STAT *cpu = peer ? &slot[peer].state : &CPU_STATSAVE;
+            CPU_STAT *s = &cpu->cpu_stat;
+            cpu->cpu_regs.eflags.d = I_FLAG | 2;
+            for (unsigned user = 0; user <= 1; ++user) {
+                s->user_mode = user;
+                PAIR_CHECK(idle_dispatch(peer, ticks, 0) == 10);
+                PAIR_CHECK(idle_dispatch(peer, ticks, 1) == 9);
+                for (unsigned id = 0; id < 2; ++id) {
+                    bus.cpu[id].current = 3 * ticks;
+                    PAIR_CHECK(idle_dispatch(peer, ticks, 0) == 3);
+                    PAIR_CHECK(idle_dispatch(peer, ticks, 1) == 2);
+                    PAIR_CHECK(idle_dispatch(peer, ticks, ticks + 1) == 1);
+                    bus = initial;
+                }
+                bus.cpu[peer].nmi = 1;
+                PAIR_CHECK(idle_dispatch(peer, ticks, 0) == 1);
+                bus = initial;
+#define BLOCK_GROUP(field, value) do { \
+    __typeof__(field) old = (field); (field) = (value); \
+    PAIR_CHECK(idle_dispatch(peer, ticks, 0) == 1); (field) = old; \
+} while (0)
+                BLOCK_GROUP(cpu->cpu_regs.eflags.d, 2);
+                BLOCK_GROUP(cpu->cpu_regs.eflags.d, I_FLAG | T_FLAG);
+                BLOCK_GROUP(cpu->cpu_regs.eflags.d, I_FLAG | RF_FLAG);
+                BLOCK_GROUP(s->hlt, 1);
+                BLOCK_GROUP(s->vm86, 1);
+                BLOCK_GROUP(s->trap, 1);
+                BLOCK_GROUP(s->paging, 0);
+                BLOCK_GROUP(s->protected_mode, 0);
+                BLOCK_GROUP(s->resetreq, 1);
+                BLOCK_GROUP(g_nevent.waitevents, 1);
+                BLOCK_GROUP(idle_quantum, 0);
+#undef BLOCK_GROUP
+            }
+        }
+        CPU_STATSAVE = idle;
+        slot[1] = original;
+        CPU_BASECLOCK = base;
+        idle_quantum = limit;
+    }
+    {
         // A parked peer does not need the BSP's idle period. Its
         // timer, an existing wakeup and any debt must still be seen.
         const Processor original = slot[1];

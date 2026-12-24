@@ -666,7 +666,7 @@ static bool paired_loop(void)
 }
 
 // Alternate interleave for two processors. Complete several verified
-// idle loops while the user-mode peer is still parked. No guest or
+// idle loops while the paged peer is still parked. No guest or
 // device code runs between the proof and retirement. The resulting
 // time is debt if the peer subsequently shortens this dispatch.
 static unsigned idle_dispatch(unsigned peer, unsigned ticks, int32_t ahead)
@@ -677,7 +677,7 @@ static unsigned idle_dispatch(unsigned peer, unsigned ticks, int32_t ahead)
         bus.cpu[peer].state != RS_ONLINE || rs_lapic_pending(&bus.cpu[peer], true)) return 1;
     const I386STAT *cpu = peer ? &slot[peer].state : &CPU_STATSAVE;
     const CPU_STAT *s = &cpu->cpu_stat;
-    if (!s->protected_mode || !s->paging || !s->user_mode || s->vm86 || s->hlt ||
+    if (!s->protected_mode || !s->paging || s->vm86 || s->hlt ||
         s->trap || s->bp || s->bp_ev || s->resetreq || !(cpu->cpu_regs.eflags.d & I_FLAG) ||
         (cpu->cpu_regs.eflags.d & (T_FLAG | RF_FLAG))) return 1;
     unsigned limit = CPU_BASECLOCK;
