@@ -137,4 +137,28 @@ for change in ("points=3", "points=59", "points=0", ""):
     except ValueError:
         continue
     raise AssertionError("invalid point counters")
-print("RS-GPU timing: presentation intervals, 17 tests, gap and counter checks passed")
+# These are stills. The many loading frames cannot count towards frame rate.
+quality = report["quality_2001"]
+stills = []
+ends = 0
+for i in range(16):
+    ends += 2 if i % 4 in (0, 3) else 1
+    stills.append(dict(data[i], ends=ends, flip=1))
+changes = {4: 0, 8: 0, 12: 0, 16: 0}
+images = quality(stills, changes)
+assert [x["frame"] for x in images["images"]] == list(changes)
+assert [x["draws"] for x in images["images"]] == [90] * 4
+assert images["check_pixels"] and "late_60" not in images and "average_fps" not in images
+assert quality(stills, {**changes, 12: 2})["refused"] == 2
+assert quality(stills[:-1] + [dict(stills[-1], replays=1)], changes)["replays"] == 1
+for rows, boundaries in [(stills[:-1], changes), (stills[1:], changes),
+                         (stills, {**changes, 13: 0}), (stills, {4: 0, 8: 0, 12: 0}),
+                         (stills, {4: 0, 9: 0, 12: 0, 16: 0}), (data, modes),
+                         ([dict(row, bpp=16) for row in stills], changes),
+                         (stills[:-1] + [dict(stills[-1], flip=0)], changes)]:
+    try:
+        quality(rows, boundaries)
+    except ValueError:
+        continue
+    raise AssertionError("ambiguous or incomplete image tests")
+print("RS-GPU timing: presentation intervals, 17 tests, 4 stills, gap and counter checks passed")

@@ -200,6 +200,35 @@ def suite_2001(data, modes):
     }
 
 
+def quality_2001(data, modes):
+    """Identify the four isolated SE image tests. Stills have no FPS."""
+    names = ("Car Chase", "Dragothic", "Lobby", "Nature")
+    if len(modes) != len(names) or not data or data[0]["frame"] != 1 or len(data) not in modes:
+        raise ValueError("expected four complete image tests from a fresh SE run")
+    first = 0
+    images = []
+    for name, stop in zip(names, sorted(modes)):
+        # One loading sequence and one double-End image per display mode.
+        if not first + 3 <= stop <= len(data):
+            raise ValueError(f"incomplete image test for {name}")
+        ends = data[first - 1]["ends"] if first else 0
+        for i in range(first, stop):
+            f = data[i]
+            expected = 2 if i in (first, stop - 1) else 1
+            if (f["ends"] - ends != expected or
+                    (f["width"], f["height"], f["bpp"], f["flip"]) != (1024, 768, 32, 1)):
+                raise ValueError(f"ambiguous image boundary or unexpected mode for {name}")
+            ends = f["ends"]
+        image, previous = data[stop - 1], data[stop - 2]
+        images.append({"name": name, "frame": image["frame"],
+                       "draws": image["draws"] - previous["draws"],
+                       "metal": image["metal"] - previous["metal"],
+                       "direct": image["direct"] - previous["direct"]})
+        first = stop
+    return {"images": images, "replays": data[-1]["replays"],
+            "refused": max(data[-1]["refused"], *modes.values()), "check_pixels": True}
+
+
 def observe_modes(lines, modes):
     frame_count = 0
     for line in lines:
@@ -228,12 +257,16 @@ def main():
     parser.add_argument("log", type=Path, help="stderr with NP2A_RS_GPU_TIMING=1")
     parser.add_argument("--first", type=int, help="first frame number, inclusive")
     parser.add_argument("--last", type=int, help="last frame number, inclusive")
+    parser.add_argument("--quality-2001", action="store_true",
+                        help="locate the four SE image tests run alone, without a frame rate")
     parser.add_argument("--suite-2001", action="store_true",
                         help="full 17-test SE timing, verify the actual results screen separately")
     parser.add_argument("--require-60", action="store_true",
                         help="fail for any late interval, refused command, Metal replay or unconfirmed suite ending")
     args = parser.parse_args()
-    if args.suite_2001 and (args.first is not None or args.last is not None):
+    if args.quality_2001 and (args.suite_2001 or args.require_60):
+        parser.error("run the four still images separately from timing measurements")
+    if (args.suite_2001 or args.quality_2001) and (args.first is not None or args.last is not None):
         parser.error("suite measurement cannot be restricted to a frame range")
     try:
         modes = {}
@@ -241,6 +274,10 @@ def main():
             data = [event for event in load_trace(observe_modes(f, modes))
                     if (args.first is None or event["frame"] >= args.first) and
                     (args.last is None or event["frame"] <= args.last)]
+        if args.quality_2001:
+            result = quality_2001(data, modes)
+            print(json.dumps(result, indent=2))
+            return int(bool(result["refused"] or result["replays"]))
         result = suite_2001(data, modes) if args.suite_2001 else summary(data)
         if ((args.first is not None and args.first != result["first"]) or
                 (args.last is not None and args.last != result["last"])):
