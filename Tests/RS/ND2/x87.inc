@@ -10,6 +10,31 @@
     fprintf(stderr, "%s:%d: case %u: %s\n", __FILE__, __LINE__, id, #expr); return 0; \
 } } while (0)
 
+// Test only cached privileges. A speculative chain must never call
+// through to the bus to set a missing descriptor flag or fill the TLB.
+static int user_fs_permissions(void)
+{
+    CPU_STAT c = {0};
+    descriptor_t *d = &c.sreg[RS_FS];
+    for (unsigned id = 0; id < 4096; ++id) {
+        d->valid = id & 1;
+        d->p = (id >> 1) & 1;
+        d->s = (id >> 2) & 1;
+        d->u.seg.c = !(id & 8);
+        d->u.seg.wr = (id >> 4) & 1;
+        d->u.seg.ec = !(id & 32);
+        d->flag = (id >> 6) & 7;
+        d->u.seg.limit = (id & 512) ? (id & 1024 ? UINT32_MAX : 4095) : 4094;
+        d->u.seg.segbase = (id & 2048) ? 0x7ffde000 : 0x1234fff3;
+        descriptor_t before;
+        memcpy(&before, d, sizeof before);
+        XCHECK(rs_fs_window(&c) == ((id & 0x2ff) == 0x2ff));
+        XCHECK(!memcmp(d, &before, sizeof before));
+    }
+    puts("RS FS: 4096 user descriptor, cached permissions and segment limit cases OK");
+    return 1;
+}
+
 static uint32_t x87_sample(void)
 {
     static uint32_t word = 0x98212000;
@@ -1113,6 +1138,7 @@ static int x87_link_check(void)
     memp_write32(0x60000 + (R >> 22) * 4, 0x61007);
     memp_write32(0x61008, P | 7);
     tlb_flush_all();
+    XCHECK(user_fs_permissions());
     XCHECK(user_page_view());
     laddr2paddr(R, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
     laddr2paddr(R, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);

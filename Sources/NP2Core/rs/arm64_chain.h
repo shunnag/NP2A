@@ -49,7 +49,9 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
     unsigned k = o->kind;
     bool flat = path >= RS_FLAT;
     if (rs_locked(o)) return false;
-    if (flat && rs_memory(o) && o->seg != RS_SS && o->seg != RS_DS) return false;
+    if (flat && rs_memory(o) && o->seg != RS_SS && o->seg != RS_DS)
+        return path == RS_USER && k == RS_MOV && o->seg == RS_FS && o->width == 4 &&
+               (o->mode & RS_AS32) && o->base == RS_NONE && o->index == RS_NONE && o->disp <= 4092;
     if (path == RS_USER && level >= RS_CHAIN_XMM && rs_chain_vector(o)) {
         // No MMX aliases, extra CPUID bits or masked moves.
         unsigned cc = o->cc;
@@ -155,7 +157,8 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSCha
         bool stack = far || call || k == RS_RET || push || k == RS_POP || k == RS_POPF;
         if (stack || rs_memory(o)) {
             if (stack) flow->ram |= rs_access(RS_SS, push || call);
-            if (rs_memory(o)) flow->ram |= rs_access(o->seg, rs_stores(o));
+            if (rs_memory(o))
+                flow->ram |= path == RS_USER && o->seg == RS_FS ? RS_USER_FS : rs_access(o->seg, rs_stores(o));
             if (pos.writer) flow->save[pos.writer - 1] = true;
             if (rs_stores(o) || push || call) flow->alias = true;
         }
@@ -253,6 +256,10 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
     }
 
     if (e->path == RS_USER) {
+        if (seg == RS_FS) {
+            access_reg(e, false, 4, b, frame, CHAIN_SLOT(user_fs));
+            op2(e, 0x0b000000, a, a, b);
+        }
         _Static_assert(sizeof(RSUserPage) == 16 && offsetof(RSUserPage, write) == 8, "user translations");
         extract(e, b, a, 12, 20, false);
         op2(e, 0x8b001000, ptr, ram, b); // base + (linear >> 12) * 16

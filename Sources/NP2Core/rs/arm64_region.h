@@ -45,6 +45,8 @@ static bool graph_product(const RSOp *o)
 
 bool rs_region_node(const RSBlock *b)
 {
+    // Region address folding and speculative workers use flat offsets.
+    if (b->plan.chain_ram & RS_USER_FS) return false;
     bool flat = b->plan.path >= RS_FLAT;
     if (b->plan.bank && (b->plan.bank != 16 || !b->plan.xmm || b->plan.path != RS_USER ||
                          (b->mode & RS_386))) return false;

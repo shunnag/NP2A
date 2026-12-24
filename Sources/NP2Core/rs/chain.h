@@ -58,7 +58,7 @@ static inline bool rs_far_link(const RSOp *o)
     return o->kind == RS_FRAME && o->width == 2 &&
            (o->opcode == 0x9a || o->opcode == 0xcb || o->opcode == 0xca);
 }
-enum { RS_FAR_STACK = 16, RS_LOW_IVT = 32, RS_PRIVILEGED = 64 };
+enum { RS_FAR_STACK = 16, RS_LOW_IVT = 32, RS_PRIVILEGED = 64, RS_USER_FS = 128 };
 enum { RS_LOW_SIZE = 0xa0000, RS_DF_KEEP = 0, RS_DF_CLEAR, RS_DF_SET };
 typedef struct {
     RSFrame frame;
@@ -66,7 +66,10 @@ typedef struct {
     const uint8_t *code;
     // Only segmented paths use segment bases. Flat CPL0 code can
     // instead read this snapshot until a control write ends the chain.
-    union { uint32_t base[6]; uint32_t control[4]; };
+    union {
+        uint32_t base[6];
+        struct { uint32_t control[4], user_fs; };
+    };
     uint16_t selector[6];
     uint32_t pc, push_flags, prev_sp, recorded;
     uint32_t interrupt; // validated frame offset (INT) or restored FLAGS (IRET)

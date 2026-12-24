@@ -143,6 +143,18 @@ static inline unsigned rs_flat_permissions(const CPU_STAT *c, unsigned seg)
     return d->flag & (RS_DATA_R | RS_DATA_W);
 }
 
+// Direct access to constant offsets in the first page of a paged
+// user's FS segment. The entire prefix must already be validated in
+// both directions. No descriptor access or fault on speculative use.
+static inline bool rs_fs_window(const CPU_STAT *c)
+{
+    const descriptor_t *d = &c->sreg[RS_FS];
+    unsigned rw = CPU_DESC_FLAG_READABLE | CPU_DESC_FLAG_WRITABLE;
+    return SEG_IS_VALID(d) && SEG_IS_PRESENT(d) && (d->flag & rw) == rw &&
+           SEG_IS_DATA(d) && SEG_IS_WRITABLE_DATA(d) && !SEG_IS_EXPANDDOWN_DATA(d) &&
+           d->u.seg.limit >= 4095;
+}
+
 static inline unsigned rs_flat_blocked(const CPU_STAT *c)
 {
     unsigned ds = rs_flat_permissions(c, RS_DS);

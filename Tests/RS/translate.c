@@ -2074,6 +2074,56 @@ static void flat_hma(void)
 
 // Cross the zero-count path with carry/zero consumers, high bytes,
 // self-shifts, an incoming writer, and a rejected following data read.
+static void user_segment(void)
+{
+    const uint8_t code[] = {
+        0x64,0xa1,0,0,0,0, 0x89,0xca,
+        0x64,0x89,0x15,0xfc,0x0f,0,0, 0x8b,0xc8
+    };
+    RSBlock b = {.tag = 0x5000};
+    RSCode out;
+    rs_decode_block(&b, code, sizeof code, RS_OP32 | RS_AS32);
+    assert(b.count == 4 && !rs_lower_chain(&b, &out, RS_SUPER));
+    assert(rs_lower_chain(&b, &out, RS_USER) && b.plan.count == 4);
+    assert((b.plan.chain_ram & RS_USER_FS) && !rs_region_node(&b));
+    RSNative fn = rs_host_publish(out.words, out.bytes);
+    assert(fn);
+    RSUserPage pages[6] = {0};
+    uint8_t ram[3][4096] = {0}, original[4096] = {0};
+    for (unsigned i = 0; i < 3; ++i)
+        rs_user_grant(pages, (i+1) * 4096 | rs_user_bits(), ram[i]);
+    rs_user_grant(pages, 0x5000 | rs_user_bits(), original);
+    for (unsigned i = 0; i < 1024; ++i) {
+        unsigned slot = i % 3;
+        RSChain x = {.ram = pages, .user_fs = (slot + 1) * 4096, .code = original};
+        x.frame.r[RS_CX] = 0x32100000 + i;
+        x.frame.budget = 500;
+        uint32_t a = 0x11110000 + i, z = 0;
+        memcpy(ram[slot], &a, 4);
+        memset(ram[slot] + 4092, 0, 4);
+        if (i & 4) x.user_fs += 1;
+        if (i & 8) x.user_fs = 0x4000; // no read permission
+        if (i & 16) x.user_fs = 0x1ffe; // initial read crosses the page
+        if (i & 32) {
+            x.user_fs = (slot + 1) * 4096;
+            x.code = ram[slot] + 4092; // exact alias of the destination
+        }
+        fn(&x);
+        RSProgress p = rs_unpack(x.frame.iterations);
+        memcpy(&z, ram[slot] + 4092, 4);
+        if (i & 32) assert(p.count == 2 && x.frame.r[RS_AX] == a && z == 0);
+        else if (i & 24) assert(!p.count && z == 0);
+        else if (i & 4) assert(p.count == 2 && z == 0);
+        else assert(p.count == 4 && x.frame.r[RS_CX] == a && z == 0x32100000 + i);
+    }
+    b.op[0].disp = 4093;
+    assert(!rs_lower_chain(&b, &out, RS_USER));
+    b.op[0].disp = 0;
+    b.op[0].index = RS_SI;
+    assert(!rs_lower_chain(&b, &out, RS_USER));
+    puts("chain: 1024 paged user segment changes, aliases and partial exits");
+}
+
 static void count_shifts(void)
 {
     uint32_t saved_seed = seed;
@@ -2258,6 +2308,7 @@ int main(int argc, char **argv)
         assert(b.count == 1 && b.op[0].kind == RS_STRING && !b.op[0].cycles);
     }
     count_shifts();
+    user_segment();
     {
         // IMUL leaves the incoming ZF alone on the baseline path.
         // An Intel 386 must supply its own ZF or leave the trace.

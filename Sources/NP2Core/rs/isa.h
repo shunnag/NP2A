@@ -73,7 +73,7 @@ static inline bool rs_is_string(unsigned b)
 {
     return (b >= 0xa4 && b <= 0xa7) || (b >= 0xaa && b <= 0xaf);
 }
-// Direct chains can only use DS or SS in protected mode. Real and
+// Flat data uses DS or SS. FS has a separate user guard. Real and
 // virtual-8086 paths guard all six segments together and use this
 // mask solely to distinguish memory operations from register code.
 enum { RS_DATA_R = 1, RS_DATA_W = 2, RS_STACK_SHIFT = 2, RS_ALL_DATA = 15 };
