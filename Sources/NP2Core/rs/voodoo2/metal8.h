@@ -16,6 +16,7 @@ enum { RS8_GENERAL = 0, RS8_DXT = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_L
 static id<MTLComputePipelineState> rs8_pipelines[RS8_VARIANTS];
 static id<MTLRenderPipelineState> rs8_render[RS8_VARIANTS];
 static id<MTLTexture> rs8_target_image;
+#include "mesh_metal8.h"
 static bool rs8_tried;
 static dispatch_group_t rs8_building;
 
@@ -34,6 +35,9 @@ static void rs8_join(void)
 void rs8_metal_close(void)
 {
     rs8_join();
+    DROP(rs8_mesh_data);
+    DROP(rs8_mesh_uniforms);
+    DROP(rs8_mesh_pipeline);
     DROP(rs8_target_image);
     for (int i = 0; i < RS8_VARIANTS; ++i) DROP(rs8_render[i]);
     for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);
@@ -83,6 +87,7 @@ static void rs8_compile(id<MTLDevice> device)
             if (!i && !rs8_pipelines[i]) break;
             rs8_build_render(library, i);
         }
+        if (rs8_render[RS8_GENERAL]) rs8_build_mesh(library);
         DROP(library);
     }
 }

@@ -417,7 +417,7 @@ typedef struct {
     const RS8Context *ctx;
     const uint8_t *ix, *source;
     RS8Vertex *out;
-    unsigned start, end, written, cost;
+    unsigned start, end, written, cost, capacity;
 } RS8Span;
 
 static bool rs8_project_span(RS8Span *span, ND2 *d)
@@ -437,6 +437,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
     bool reuse = q->style.shade == 2 && (ix || q->primitive != RS8_SINGLE);
     RS8Reader reader = {.d = d};
     unsigned budget = RS8_AREA_LIMIT, visible = 0, capacity = span->end - span->start;
+    if (span->capacity) capacity = span->capacity;
     const unsigned available = q->bytes / q->stride;
     for (unsigned j = span->start; j < span->end; ++j) {
         RS8Clip temp[2][RS8_CLIP_MAX];

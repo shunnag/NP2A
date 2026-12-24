@@ -527,6 +527,9 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *v)
 
 #include "lighting8.h"
 #include "pixel_draw8.h"
+#ifdef RS8_METAL
+#include "mesh8.h"
+#endif
 
 static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 {
@@ -617,6 +620,12 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             if (!rs8_active(&q.image) || q.style.stage.color <= 1 || r.next.stage.color <= 1 ||
                 !rs8_layer_ok(&r.next.image, &r.next.stage)) return ND2_UNSUPPORTED;
         } else if (q.op == RS8_MODEL && !nd2_request(d, &data->model, sizeof data->model)) return ND2_INVALID;
+#ifdef RS8_METAL
+        if (q.op == RS8_MODEL && q.primitive != RS8_POINTS && !pair && rs8_mesh_submit(d, &r, &data->model.tl)) {
+            rs8_stats.draws++;
+            break;
+        }
+#endif
         if (q.primitive == RS8_POINTS) {
             RS8PSBatch points = {.budget = RS8_AREA_LIMIT};
             if (!rs8_points(d, &q, &points, NULL, program, dual, triple)) {

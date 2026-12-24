@@ -379,5 +379,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             count(stats + i + 4, board == i ? alpha : 0);
         }
     }
-);
+)
+#include "mesh_shader8.h"
+;
 #undef MSL8

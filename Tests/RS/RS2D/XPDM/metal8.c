@@ -29,10 +29,23 @@ static bool checked(const RS8Region *r, uint32_t *stats)
     }
     return !fail;
 }
+static bool mesh_error;
+static bool checked_mesh(const RS8MeshDraw *draw, unsigned count)
+{
+    assert(rs8_metal_mesh_run(draw, count));
+    if (mesh_error) {
+        RS8Workspace w;
+        assert(rs8_metal_map(&w));
+        memset(w.plane, 0x9a, 2 * RS8_PIXELS * sizeof(uint32_t));
+    }
+    return !mesh_error;
+}
+#define rs8_metal_mesh_run checked_mesh
 #define RS8_METAL
 #define rs8_metal_run checked
 #include "voodoo2/draw8.h"
 #undef rs8_metal_run
+#undef rs8_metal_mesh_run
 
 static uint32_t state = 47;
 static uint32_t random_word(void)
@@ -892,6 +905,7 @@ static void geometry(unsigned cards, unsigned extra, bool replay, bool blocks)
 }
 
 #include "test-metal-ps8.inc"
+#include "test-metal-mesh8.inc"
 
 int main(void)
 {
@@ -967,6 +981,9 @@ int main(void)
     pixel_programs(1, false, true, true, true);
     pixel_programs(1, true, true, true, true);
     pixel_programs(2, false, false, false, true);
+    mesh_test(false, false, 1);
+    mesh_test(true, false, 32);
+    mesh_test(true, true, 1);
     rs8_metal_close();
     rs_v2_metal_close();
     printf("RS-GPU hardware triangles: %u batches\n", rendered);

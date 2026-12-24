@@ -1,0 +1,105 @@
+// Native indexed T&L on a real Apple GPU. No Windows media or DDK.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+enum { GRID8 = 128, MESH8_VERTS = (GRID8 + 1) * (GRID8 + 1), MESH8_FACES = 2*GRID8*GRID8,
+       MESH8_DATA = 1024 * 1024 };
+static uint8_t *mesh_page(void *ptr, uint32_t linear, bool write)
+{
+    assert(!write && !(linear & 4095));
+    if (linear < 0x100000 || linear >= 0x100000 + MESH8_DATA) return NULL;
+    return (uint8_t *)ptr + (linear - 0x100000);
+}
+
+static void mesh_test(bool wide, bool recovery, unsigned draws)
+{
+    // The last legal WORD index must not be mistaken for strip restart.
+    const unsigned bias = 65536 - MESH8_VERTS;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    uint8_t *ram = calloc(1, XPDM_BYTES);
+    uint16_t *cpu = malloc(ND2_GPU_BYTES);
+    ND2 d = {.pixels = (uint32_t *)ram, .page = mesh_page, .context = input,
+             .gpu = malloc(ND2_GPU_BYTES)};
+    assert(input && ram && cpu && d.gpu);
+    memset(d.gpu, 0xff, ND2_GPU_BYTES);
+    memset(cpu, 0xff, ND2_GPU_BYTES);
+    RS8Packet q = {.op = RS8_MODEL, .version = wide ? RS8_VERSION_XRGB : RS8_VERSION,
+        .cards = 1, .size = sizeof q, .width = 512, .height = 256,
+        .vertices = 0x100000 + 4092, .indices = 0x100000 + 768 * 1024,
+        .index_stride = 6, .start = 0u - bias, .bytes = MESH8_VERTS * 32,
+        .count = MESH8_FACES, .primitive = RS8_SINGLE, .stride = 32, .fvf = 0x112,
+        .style = {.z = 1, .write_z = 1, .compare_z = 4, .cull = 3, .shade = 2,
+                  .stage = {.color = 4, .color1 = 2, .color2 = 1, .alpha = 2,
+                            .alpha1 = 2, .u = 1, .v = 1, .min = 1, .mag = 1, .mip = 1}},
+        .image = {.width = 1, .height = 1, .levels = 1, .format = RS8_565,
+                  .offset = {XPDM_HEAP}, .pitch = {4}}};
+    memset(ram + XPDM_HEAP, 0xff, 2);
+    RS8Target test, reference;
+    assert(rs8_target(&test, NULL, 1, &d, &q));
+    reference = test;
+    reference.view[0].color = cpu;
+    reference.view[0].depth = cpu + ND2_GPU_WORDS;
+    reference.view[0].xrgb = wide ? (uint32_t *)cpu + ND2_GPU_WORDS : NULL;
+    RS8Transform t = {.width = q.width, .height = q.height, .far_z = 0x3f800000,
+                        .lighting = 1, .count = 8, .normalize = 1};
+    for (unsigned i = 0; i < 4; ++i) {
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+        t.surface.diffuse[i] = 0x3f800000;
+    }
+    for (unsigned i = 0; i < t.count; ++i) {
+        t.lights[i].kind = 3;
+        t.lights[i].direction[2] = 0x3f800000;
+        t.lights[i].diffuse[1] = 0x3e000000; // 1/8
+    }
+    uint16_t *ix = (uint16_t *)(input + (q.indices - 0x100000));
+    unsigned n = 0;
+    for (unsigned y = 0; y <= GRID8; ++y) for (unsigned x = 0; x <= GRID8; ++x) {
+        unsigned i = y * (GRID8+1) + x;
+        float v[] = {(float)x/64 - 1, 1 - (float)y/64, .25f, 0,0,-1, x/128.f, y/128.f};
+        memcpy(input + 4092 + i * 32, v, 32);
+        if (x == GRID8 || y == GRID8) continue;
+        unsigned a = i + bias, b = a + GRID8 + 1;
+        ix[n++] = a; ix[n++] = a+1; ix[n++] = b;
+        ix[n++] = b; ix[n++] = a+1; ix[n++] = b+1;
+    }
+    assert(n == 3*q.count && ix[n-1] == 65535);
+    RS8Packet check = q;
+    reference.q = &check;
+    RS8Vertex *v = rs8_model_vertices(&d, &check, &t, NULL, NULL);
+    assert(v && check.count == q.count);
+    for (unsigned i = 0; i < check.count; ++i) rs8_triangle(&reference, v + i*3);
+    free(v);
+    assert(cpu[ND2_GPU_WORDS + 11] == 16384);
+    if (wide) assert(reference.view[0].xrgb[11] == 0x00ff00);
+    else assert(cpu[11] == 0x07e0);
+    ix[0] = bias - 1;
+    assert(!rs8_mesh_submit(&d, &test, &t) && !rs8_pending());
+    ix[0] = bias;
+    mesh_error = recovery;
+    RS8Stats before = rs8_stats;
+    uint64_t start = now();
+    for (unsigned j = 0; j < draws; ++j) assert(rs8_mesh_submit(&d, &test, &t));
+    uint64_t mid = now();
+    // Neither path can refer back to guest allocations.
+    memset(input, 0xcc, MESH8_DATA);
+    memset(ram + XPDM_HEAP, 0, 2);
+    rs8_flush();
+    uint64_t end = now();
+    mesh_error = false;
+    assert(rs8_stats.refused == before.refused);
+    assert(rs8_stats.replays == before.replays + recovery);
+    assert(rs8_stats.metal == before.metal + (recovery ? 0 : draws * q.count));
+    if (memcmp(cpu, d.gpu, ND2_GPU_BYTES)) {
+        for (unsigned i = 0; i < ND2_GPU_BYTES / 2; ++i)
+            if (cpu[i] != d.gpu[i]) {
+                fprintf(stderr, "Indexed draw: wide=%u recovery=%u at %u: CPU=%04x Metal=%04x\n",
+                        wide, recovery, i, cpu[i], d.gpu[i]);
+                abort();
+            }
+    }
+    printf("RS-GPU indexed T&L: %u triangles, 8 lights, %u-bit, %s, %.3f ms staging, %.3f ms rendering\n",
+           q.count * draws, wide ? 32 : 16, recovery ? "recovery" : "native",
+           (mid - start) * 1.e-6, (end - mid) * 1.e-6);
+    free(input);
+    free(ram);
+    free(cpu);
+    free(d.gpu);
+}

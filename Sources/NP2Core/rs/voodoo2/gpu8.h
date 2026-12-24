@@ -61,5 +61,25 @@ _Static_assert(sizeof(RS8Vertex) == 48 && sizeof(RS8Face) == 164 &&
 bool rs8_metal_map(RS8Workspace *);
 bool rs8_metal_triangles(const RS8Region *);
 bool rs8_metal_run(const RS8Region *, uint32_t counters[RS8_METRICS]);
+
+// Raw, immutable object-space draws for the integrated device. These
+// buffers are not mapped into guest memory and are never serialized.
+typedef float MeshVec __attribute__((ext_vector_type(4)));
+#define RS8_MESH_TYPES(...) __VA_ARGS__
+#include "mesh_layout8.h"
+_Static_assert(sizeof(RS8MeshState) == 1328, "indexed uniforms");
+typedef struct {
+    unsigned data, indices, count, cull;
+    unsigned x, y, width, height;
+    float near_z, far_z;
+} RS8MeshDraw;
+typedef struct {
+    unsigned char *bytes;
+    RS8MeshState *uniforms;
+} RS8MeshArena;
+enum { RS8_MESH_BYTES = 40 * 1024 * 1024 };
+bool rs8_metal_mesh_map(RS8MeshArena *);
+bool rs8_metal_mesh_run(const RS8MeshDraw *, unsigned);
+
 void rs8_metal_warm(void);
 void rs8_metal_close(void);
