@@ -1549,7 +1549,7 @@ static void memory_stack(void)
         assert(rs_lower_chain(&block, &out, path) && block.plan.count == block.count);
         assert(block.plan.chain_ram == (rs_access(same ? RS_SS : RS_DS, false) |
                  rs_access(RS_SS, true) | (call ? 0 : rs_access(RS_SS, false))));
-        assert(!rs_region_node(&block));
+        assert(rs_region_node(&block) == (path == RS_USER));
         RSNative fn = rs_host_publish(out.words, out.bytes);
         assert(fn);
         for (unsigned t = 0; t < 1024; ++t) {

@@ -211,9 +211,9 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
         prev = pc + stop.size - o->len;
         pc = (pc + stop.size) & advance;
         if (o->kind == RS_CALL) pc = (pc + o->imm) & mask;
-        if (o->kind == RS_RET || o->kind == RS_INDIRECT || rs_call_indirect(o)) {
+        if (rs_dynamic_target(o)) {
             pc = s->taken;
-            if (o->kind == RS_RET) b->return_hint = CS_BASE + pc;
+            b->return_hint = CS_BASE + pc;
         } else if (!flat && (rs_far_link(o) || o->kind == RS_INT || o->kind == RS_IRET)) {
             if (o->kind == RS_INT) {
                 rs_save_interrupt(x.interrupt, (uint16_t)pc, flags, f);

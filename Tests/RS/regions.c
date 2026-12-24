@@ -845,12 +845,190 @@ static void sparse_region(void)
     seed = prior;
 }
 
+// FF /2, /4 and /6 fetch the source before a possible push. The
+// target may only select a statically approved edge. In particular
+// the second node can fail after a successful indirect jump.
+static bool dynamic_step(const RSOp *o, RSFrame *s, RSChain *model, uint32_t *pc)
+{
+    uint32_t tmp, next = *pc + o->len;
+    if (o->opcode == 0xc9) {
+        uint32_t a = s->r[RS_BP];
+        if (!translate(&a, 4, false, 0)) return false;
+        s->r[RS_SP] = s->r[RS_BP] + 4;
+        memcpy(&s->r[RS_BP], reference + a, 4);
+    } else {
+        assert(o->opcode == 0xff);
+        if (o->src == RS_MEM) {
+            uint32_t a = rs_frame_offset(s, o);
+            if (!translate(&a, 4, false, 0)) return false;
+            memcpy(&tmp, reference + a, 4);
+        } else tmp = s->r[o->src];
+        if (o->kind != RS_INDIRECT) {
+            uint32_t a = s->r[RS_SP] - 4;
+            if (!translate(&a, 4, true, 0)) return false;
+            if (o->extra == 2) {
+                model->prev_sp = s->r[RS_SP];
+                model->recorded = 1;
+            }
+            memcpy(reference + a, o->extra == 2 ? &next : &tmp, 4);
+            s->r[RS_SP] -= 4;
+        }
+        if (o->kind == RS_INDIRECT || o->extra == 2) next = tmp;
+    }
+    s->budget -= o->cycles;
+    *pc = next;
+    return true;
+}
+
+static void dynamic_edges(void)
+{
+    const uint32_t start = 0xf0000420, src = 0x10008000, stk = 0x10009000;
+    static const struct { unsigned size; uint8_t body[12]; } variants[] = {
+        {2,{0xff,0xd0}},                         // call eax
+        {2,{0xff,0xd4}},                         // call esp
+        {2,{0xff,0x17}},                         // call [edi]
+        {4,{0xff,0x54,0x24,0xfc}},               // call [esp-4]
+        {2,{0xff,0xe0}},                         // jmp eax
+        {2,{0xff,0x27}},                         // jmp [edi]
+        {5,{0xff,0x37,0x5b,0xff,0xd3}},          // push [edi]; pop ebx; call ebx
+        {7,{0xff,0x74,0x24,0xfc,0x5b,0xff,0xd3}},
+        {3,{0xc9,0xff,0xd0}},                    // leave; call eax
+        {4,{0xff,0x54,0x8f,0xf0}},               // call [edi+4*ecx-16]
+    };
+    unsigned successes = 0, blocked = 0, misses = 0;
+    for (unsigned version = 0; version < sizeof variants / sizeof *variants; ++version) {
+        const uint8_t entry[] = {0x43,0xff,0xe2};
+        const uint8_t tail[] = {0x46,0xc3};
+        const uint8_t *body = variants[version].body;
+        unsigned width = variants[version].size;
+        bool jump = version == 4 || version == 5;
+        uint32_t at = start + sizeof entry, dest = start + 0x100;
+        uint8_t again[] = {0x49,0x75, (uint8_t)(start - (at + width + 3))};
+        const uint8_t *part[] = {entry, body, tail, again};
+        uint32_t tag[] = {start, at, dest, at + width};
+        unsigned size[] = {sizeof entry, width, sizeof tail, sizeof again};
+        RSBlock b[4] = {0};
+        const RSBlock *all[] = {b, b+1, b+2, b+3};
+        for (unsigned i = 0; i < 4; ++i) {
+            b[i].tag = tag[i];
+            rs_decode_block(b+i, part[i], size[i], RS_OP32 | RS_AS32);
+            assert(b[i].size == size[i] && rs_lower_chain(b+i, &code, RS_USER));
+            assert(b[i].plan.count == b[i].count);
+            b[i].return_hint = i < 3 ? tag[i+1] : 0;
+        }
+        assert(rs_lower_region(all, 4, &g, &code) && g.stack);
+        RSNative run = rs_host_publish(code.words, code.bytes);
+        assert(run);
+        for (unsigned trial = 0; trial < 4096; ++trial) {
+            unsigned shape = trial % 32;
+            map(src, shape == 4 ? 0x9000 : 0x8000, shape == 1 ? 3 : 0x31f);
+            map(stk, shape == 3 ? BASE : 0x9000, shape == 2 ? 0x103 : 0x31f);
+            map(start, BASE, 0x31f);
+            for (unsigned i = 0; i < 10; ++i) pages[i].tag |= rs_direct_permissions(pages[i].flags);
+            uint32_t target = shape == 5 ? start+20 : shape == 6 ? 0xffffffff : dest;
+            uint32_t sp = stk + (shape == 3 ? (trial / 32) % 8 + 0x41d :
+                                 shape == 7 ? 2 : shape == 8 ? 4097 : 0x520);
+            uint32_t address = src + (shape == 9 ? 4094 : 0x51c);
+            memset(reference+0x8000, 0, 8192);
+            for (unsigned i = 0; i < 4; i++) {
+                memcpy(reference + 0x851c - 4*i, &target, 4);
+                memcpy(reference + 0x951c - 4*i, &target, 4);
+            }
+            if (jump) memcpy(reference+0x9520, tag+3, 4);
+            memcpy(actual+0x8000, reference+0x8000, 8192);
+            RSChain x = {.code=actual+CODE, .ram=pages};
+            x.frame.r[RS_SP] = version == 1 ? target : sp;
+            x.frame.r[RS_BP] = shape == 10 ? stk+4095 : sp-4;
+            x.frame.r[RS_CX] = 4;
+            x.frame.r[RS_AX] = target;
+            x.frame.r[RS_DX] = shape == 11 ? start+1 : at;
+            x.frame.r[RS_DI] = address;
+            x.frame.budget = (trial / 32) & 127;
+            RSChain model = x;
+            RSFrame *s = &model.frame;
+            RSFlags f = {0}, flags = {0};
+            uint32_t pc = start, prev = 0, next = start, before = 0;
+            const RSOp *last = NULL;
+            for (;;) {
+                unsigned j = 0;
+                while (j < 4 && tag[j] != pc) ++j;
+                if (j == 4 || s->budget < b[j].plan.minimum) break;
+                for (unsigned i = 0; i < b[j].count; ++i) {
+                    const RSOp *o = b[j].op + i;
+                    uint32_t old = pc;
+                    bool special = o->kind == RS_FRAME || o->kind == RS_INDIRECT;
+                    if (!(special ? dynamic_step(o, s, &model, &pc) : execute(o, s, &f, &pc, &model))) {
+                        blocked++;
+                        goto compare;
+                    }
+                    before = old;
+                    last = o;
+                    if (o->kind == RS_RET || o->kind == RS_INDIRECT ||
+                        (o->kind == RS_FRAME && o->extra == 2)) {
+                        if (pc != b[j].return_hint) { misses++; goto compare; }
+                        successes++;
+                    }
+                }
+            }
+compare:
+            run(&x);
+            const RSOp *got = rs_region_finish(&g, &x, &next, &prev, &flags);
+            assert((!got && !last) || (got && last && !memcmp(got, last, sizeof *got)));
+            assert(pc == next && before == prev && x.frame.budget == s->budget);
+            assert(f.low == flags.low && f.ov == flags.ov);
+            assert(!!model.recorded == !!x.recorded && model.prev_sp == x.prev_sp);
+            assert(!memcmp(x.frame.r, s->r, sizeof s->r));
+            assert(!memcmp(actual + 0x8000, reference + 0x8000, 8192));
+            assert(!memcmp(actual + BASE, reference + BASE, 4096));
+        }
+    }
+    memset(pages, 0, sizeof pages);
+    assert(successes && misses && blocked);
+    printf("RS dynamic edges: %u hits, %u target changes, %u rejected accesses\n",
+           successes, misses, blocked);
+}
+
+// A nonterminal FF /6 must not reuse the register holding a signed
+// branch decision made before the two address guards.
+static void push_before_branch(void)
+{
+    static const uint8_t cmp[] = {0x83,0xf8,0, 0xff,0x37, 0x7c,2};
+    static const uint8_t pop[] = {0x5a,0x41,0x46};
+    RSBlock b[2] = {{.tag=0xf0000420},{.tag=0xf0000429}};
+    const RSBlock *parts[] = {b, b+1};
+    rs_decode_block(b, cmp, sizeof cmp, RS_OP32 | RS_AS32);
+    rs_decode_block(b+1, pop, sizeof pop, RS_OP32 | RS_AS32);
+    assert(b->count == 3 && b[1].count == 3);
+    assert(rs_lower_chain(b, &code, RS_USER) && rs_lower_chain(b+1, &code, RS_USER));
+    assert(rs_lower_region(parts, 2, &g, &code));
+    RSNative run = rs_host_publish(code.words, code.bytes);
+    assert(run);
+    map(0x10008000, 0x8000, 0x31f);
+    pages[8].tag |= rs_direct_permissions(pages[8].flags);
+    for (unsigned t = 0; t < 4; ++t) {
+        uint32_t value = t & 1;
+        memcpy(actual + 0x8110, &value, 4);
+        RSChain x = {.code=actual+CODE, .ram=pages};
+        x.frame.r[RS_AX] = t & 2 ? UINT32_MAX : 1;
+        x.frame.r[RS_SP] = 0x10008200;
+        x.frame.r[RS_DI] = 0x10008110;
+        x.frame.budget = 100;
+        run(&x);
+        assert(x.frame.r[RS_CX] == (t >> 1));
+        assert(x.frame.r[RS_DX] == (t & 2 ? value : 0));
+        assert(x.frame.r[RS_SP] == (t & 2 ? 0x10008200u : 0x100081fcu));
+    }
+    memset(pages, 0, sizeof pages);
+}
+
 int main(int argc, char **argv)
 {
     unsigned requested = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 10) : 200000;
     if (argc > 2) seed = (unsigned)strtoul(argv[2], NULL, 0);
     assert(requested && seed && rs_host_can_compile());
     sparse_region();
+    dynamic_edges();
+    push_before_branch();
     slot_boundaries();
     counted_graph();
     full_graph();

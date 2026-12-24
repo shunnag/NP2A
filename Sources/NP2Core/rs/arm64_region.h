@@ -26,9 +26,16 @@ static bool region_branch(const RSOp *o)
     return o->kind >= RS_JMP && o->kind <= RS_JCXZ;
 }
 
+static bool graph_indirect(const RSOp *o)
+{
+    return o->kind == RS_INDIRECT || rs_call_reg(o) || rs_stack_memory(o) ||
+           (rs_register_frame(o) && o->opcode == 0xc9);
+}
+
 static bool region_stack(const RSOp *o)
 {
-    return o->kind == RS_PUSH || o->kind == RS_POP || o->kind == RS_CALL || o->kind == RS_RET;
+    return o->kind == RS_PUSH || o->kind == RS_POP || o->kind == RS_CALL || o->kind == RS_RET ||
+           graph_indirect(o);
 }
 
 static bool graph_product(const RSOp *o)
@@ -55,6 +62,10 @@ bool rs_region_node(const RSBlock *b)
         if (region_branch(o)) {
             if (i + 1 != b->plan.count || ((o->mode ^ b->mode) & RS_OP32)) return false;
             if (rs_host_condition(o) && (!writer || writer->kind > RS_NEG)) return false;
+        } else if (graph_indirect(o)) {
+            if (b->plan.path != RS_USER || o->width != 4 ||
+                (o->mode & (RS_AS32 | RS_OP32)) != (RS_AS32 | RS_OP32) ||
+                (rs_dynamic_target(o) && i + 1 != b->plan.count)) return false;
         } else if (region_stack(o)) {
             // Only ordinary near calls, returns, GPRs and immediates.
             // A flat stack needs a paged SS guard and a 32-bit offset.
@@ -99,7 +110,7 @@ static bool fixed_address(const RSOp *o)
     int32_t disp = (int32_t)o->disp;
     // Scalar slots guarantee at most four bytes and do not enforce
     // SSE alignment. Keep all vector accesses on the full page probe.
-    return o->kind != RS_X87 && !rs_chain_vector(o) && rs_memory(o) && (o->mode & RS_AS32) && o->index == RS_NONE &&
+    return o->kind != RS_X87 && !graph_indirect(o) && !rs_chain_vector(o) && rs_memory(o) && (o->mode & RS_AS32) && o->index == RS_NONE &&
            o->base < 8 && disp >= -4095 && disp <= 4095;
 }
 
@@ -230,7 +241,35 @@ static void graph_stack(Emit *e, const RSRegion *g, unsigned id, SideExit *stop)
     bool flat = g->path >= RS_FLAT;
     unsigned k = o->kind, w = o->width, sp = RS_SP + 1;
     bool load = k == RS_POP || k == RS_RET;
+    bool call = k == RS_CALL || rs_call_indirect(o);
+    // RS_USER has no conventional RAM limit in W21. A PUSH can
+    // be between CMP and a signed Jcc, so W26 must remain live.
+    const unsigned source = bound;
     e->relative = 0;
+    if (graph_indirect(o)) {
+        if (o->opcode == 0xc9) {
+            mov(e, a, RS_BP + 1);
+            page_pointer(e, g->span, stop, RS_SS, 4, false, false);
+            operand(e, false, 4, b, ptr);
+            add(e, sp, RS_BP + 1, 4);
+            mov(e, RS_BP + 1, b);
+            return;
+        }
+        // Resolve the input before changing ESP, including CALL ESP,
+        // PUSH [ESP-4] and indirect calls through an alias of the push.
+        // The disposable register survives both page checks. Do not
+        // replace a previous edge's target on a rejected SS access.
+        if (o->src == RS_MEM) {
+            address(e, o);
+            page_pointer(e, g->span, stop, o->seg, 4, false, false);
+            operand(e, false, 4, source, ptr);
+        } else mov(e, source, o->src + 1);
+        if (k == RS_INDIRECT) {
+            mov(e, b, source);
+            access_reg(e, true, 4, b, frame, SLOT(taken));
+            return;
+        }
+    }
     add(e, a, sp, load ? 0 : -(int)w);
     if (!flat) extract(e, a, a, 0, 16, false);
     unsigned p = a;
@@ -243,7 +282,7 @@ static void graph_stack(Emit *e, const RSRegion *g, unsigned id, SideExit *stop)
         op2(e, 0x0b000000, a, a, b);
         graph_low(e, g, a, w, !load, stop);
     }
-    if (k == RS_RET || k == RS_CALL) {
+    if (k == RS_RET || call) {
         access_reg(e, true, 4, sp, frame, GRAPH_SLOT(prev_sp));
         access_reg(e, true, 4, visits, frame, GRAPH_SLOT(recorded)); // nonzero
     }
@@ -259,18 +298,23 @@ static void graph_stack(Emit *e, const RSRegion *g, unsigned id, SideExit *stop)
         }
     } else {
         unsigned value = b;
-        if (k == RS_CALL) {
+        if (call) {
             imm(e, b, g->low + g->offset[id] + o->len);
             if (!flat) {
                 access_reg(e, false, 4, r, frame, GRAPH_SLOT(base) + 4 * RS_CS);
                 op2(e, 0x4b000000, b, b, r);
             }
-        } else if (o->src == RS_IMM) imm(e, b, o->imm);
+        } else if (rs_stack_memory(o)) value = source;
+        else if (o->src == RS_IMM) imm(e, b, o->imm);
         else value = o->src + 1;
         operand(e, true, w, value, p);
         add(e, r, sp, -(int)w);
     }
     write_reg(e, RS_SP, w, r);
+    if (rs_call_indirect(o)) {
+        mov(e, b, source);
+        access_reg(e, true, 4, b, frame, SLOT(taken));
+    }
 }
 
 // A later variable shift can leave OF unchanged when its count
@@ -348,6 +392,7 @@ void rs_local_slots(RSLocalSlots *plan, const RSRegion *g, const RSOp *ops, unsi
             // Stack operations update ESP implicitly. Any access via
             // an old cached stack pointer must stop before that update.
             if ((first->base == RS_SP && region_stack(o)) ||
+                (first->base == RS_BP && rs_register_frame(o)) ||
                 (rs_reg_mask(o->dst, o->width) & input) ||
                 (o->kind == RS_XCHG && (rs_reg_mask(o->src, o->width) & input))) break;
         }
@@ -388,8 +433,9 @@ static void graph_flow(const RSRegion *g, Node nodes[], const RSBlock *const blo
         f->incoming = 0;
         node->yes = node->no = n;
         for (unsigned k = 0; k < n; ++k) {
-            if (last->kind >= RS_CALL && blocks[k]->tag == node->target) node->yes = k;
-            if (last->kind != RS_JMP && last->kind != RS_CALL && last->kind != RS_RET &&
+            if ((region_branch(last) || last->kind == RS_CALL || rs_dynamic_target(last)) &&
+                blocks[k]->tag == node->target) node->yes = k;
+            if (last->kind != RS_JMP && last->kind != RS_CALL && !rs_dynamic_target(last) &&
                 blocks[k]->tag == node->fallthrough) node->no = k;
         }
     }
@@ -633,7 +679,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             (!predicate && !fp && block->plan.minimum != clocks - last->cycles + 1)) return false;
         node->reserve = clocks - last->cycles + 1;
         node->fallthrough = block->tag + size;
-        node->target = last->kind == RS_RET ? block->return_hint : node->fallthrough + last->imm;
+        node->target = rs_dynamic_target(last) ? block->return_hint : node->fallthrough + last->imm;
         if (high < node->fallthrough) high = node->fallthrough;
     }
     g->span = high - g->low;
@@ -718,8 +764,8 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         int used = (int)cycles - node->reserve;
         int yes = used + (node->yes < n ? nodes[node->yes].reserve : 0);
         int no = used + (node->no < n ? nodes[node->no].reserve : 0);
-        if (last->kind == RS_RET) {
-            // b holds the actual, zero-extended PC from SS. Never branch
+        if (rs_dynamic_target(last)) {
+            // b holds the actual, zero-extended guest PC. Never branch
             // to a guest-provided host address. Compare its linear form
             // with the sole prevalidated successor, or leave the graph.
             imm(e, retired, last_id);

@@ -38,6 +38,12 @@ static inline bool rs_call_indirect(const RSOp *o)
 {
     return rs_call_reg(o) || (rs_stack_memory(o) && o->extra == 2);
 }
+// A near transfer whose guest destination must be read at run time.
+// A cached target is only a hint for a prevalidated direct edge.
+static inline bool rs_dynamic_target(const RSOp *o)
+{
+    return o->kind == RS_RET || o->kind == RS_INDIRECT || rs_call_indirect(o);
+}
 // Width-matched PUSHA/POPA and LEAVE use one guarded, contiguous
 // stack window in all six memory regimes. No control transfer here.
 static inline bool rs_register_frame(const RSOp *o)
