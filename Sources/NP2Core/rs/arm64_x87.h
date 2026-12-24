@@ -10,6 +10,7 @@ typedef struct {
     RSX87Plan p;
     unsigned w, prec, stores, changed, nfix;
     uint8_t width[8];
+    const RSOp *producer[8], *load;
     unsigned last_data;
     bool product;
     uint8_t reg[RS_MAX_OPS], span[RS_MAX_OPS], offset[RS_MAX_OPS];
@@ -20,6 +21,79 @@ static void fp_guard(FPStack *f, unsigned branch)
 {
     if (f->nfix < sizeof f->fix / sizeof f->fix[0]) f->fix[f->nfix++] = branch;
     else f->e->failed = true;
+}
+
+// Same expression in flat mode, with no intervening write to an
+// address register. Even unrelated mappings cannot change the offset
+// within a 4 KiB page. A zero displacement delta is stronger: both
+// operations have the very same checked guest address.
+static bool fp_shared_base(const RSOp *store, const RSOp *load)
+{
+    if (store->seg != load->seg || store->base != load->base ||
+        store->index != load->index || store->scale != load->scale) return false;
+    for (const RSOp *p = store+1; p < load; ++p)
+        if (p->kind == RS_MOV && p->dst < 8 && (p->dst == load->base || p->dst == load->index))
+            return false;
+    return true;
+}
+
+static void fp_forward(FPStack *f, unsigned width, unsigned dst, unsigned i)
+{
+    Emit *e = f->e;
+    if (width == 4 && f->w == 8 && !(f->width[i] & 16)) {
+        // FST m32 holds a double until commit. Reproduce its exact
+        // rounding for this read only. Commit still applies the store's
+        // exception check, including on overwritten or unused stores.
+        put(e, 0xd53b4420 | r); // MRS Xr,FPSR
+        put(e, 0x1e624000 | (i << 5) | 26); // FCVT S26,Di
+        put(e, 0xd51b4420 | r); // MSR FPSR,Xr
+        i = 26;
+    }
+    // V25 is the first single-precision factor of an exact product.
+    if (dst == 25) op2(e, 0x4ea01c00, dst, i, i);
+    else put(e, (width == 8 ? 0x9e660000 : 0x1e260000) | (i << 5) | dst);
+}
+
+// Resolve the newest overlapping store before reading any bytes.
+// The page probe still checks read permission even on a forwarded hit.
+// Compare translated pointers for different expressions: two virtual
+// pages can be aliases. On a partial overlap or an unsupported format
+// retry in program order.
+static void fp_read(FPStack *f, unsigned width, unsigned dst)
+{
+    Emit *e = f->e;
+    unsigned edges[8], sources[8], n = 0;
+    int known = -1;
+    for (unsigned k = f->stores; k > 0; --k) {
+        unsigned i = k - 1, size = f->width[i] & 15;
+        bool forward = size == width && width <= f->w;
+        const RSOp *store = f->producer[i], *load = f->load;
+        if (fp_shared_base(store, load)) {
+            uint32_t delta = load->disp - store->disp;
+            if ((delta & 4095u) >= size && (delta & 4095u) <= 4096 - width) continue;
+            if (!delta && forward) { known = (int)i; break; }
+        }
+        access_reg(e, false, 8, b, frame, X87_SLOT(fp_store) + 8*i);
+        op2(e, forward ? 0xeb000000 : 0xcb000000, b, ptr, b);
+        if (forward) {
+            sources[n] = i;
+            edges[n++] = put(e, 0x54000000 | EQ);
+        }
+        // ptr - old + readSize - 1 < oldSize + readSize - 1
+        put(e, 0x91000000 | ((width - 1) << 10) | (b << 5) | b);
+        put(e, 0xf100001f | ((size + width - 1) << 10) | (b << 5));
+        fp_guard(f, put(e, 0x54000000 | CC));
+    }
+    if (known >= 0) fp_forward(f, width, dst, (unsigned)known);
+    else if (dst == 25) vector_transfer(e, false, width, dst, ptr, 0);
+    else access_reg(e, false, width, dst, ptr, 0);
+    for (unsigned j = 0; j < n; ++j) {
+        unsigned done = put(e, 0x14000000);
+        bind(e, edges[j], e->n);
+        fp_forward(f, width, dst, sources[j]);
+        edges[j] = done;
+    }
+    for (unsigned j = 0; j < n; ++j) bind(e, edges[j], e->n);
 }
 
 #include "arm64_extended.h"
@@ -113,14 +187,14 @@ static void fp_load(FPStack *f, unsigned dst, unsigned width)
     // Quiet NaNs and infinity can propagate without a status bit. Never
     // allow them into the transaction. Include signed zeros and subnormals.
     if (width == 4) {
-        access_reg(e, false, 4, a, ptr, 0);
+        fp_read(f, 4, a);
         extract(e, b, a, 23, 8, false);
         put(e, 0x7100001f | (255 << 10) | (b << 5));
         fp_guard(f, put(e, 0x54000000 | EQ));
         put(e, 0x1e270000 | (a << 5) | dst); // FMOV S,W
         if (f->w == 8) put(e, 0x1e22c000 | (dst << 5) | dst); // FCVT D,S
     } else if (width == 8 && f->w == 8) {
-        access_reg(e, false, 8, a, ptr, 0);
+        fp_read(f, 8, a);
         put(e, 0xd3400000 | (52 << 16) | (62 << 10) | (a << 5) | b); // UBFX Xb,Xa,#52,#11
         put(e, 0x7100001f | (2047 << 10) | (b << 5));
         fp_guard(f, put(e, 0x54000000 | EQ));
@@ -128,9 +202,8 @@ static void fp_load(FPStack *f, unsigned dst, unsigned width)
     } else e->failed = true;
 }
 
-// Every mapping is live for exactly this call. Read-after-write must
-// see the deferred value even through a different virtual address. On
-// an overlap, execute the entire run in the ordinary linked interpreter.
+// Every mapping is live for exactly this call. Retain the original
+// store and load expressions to prove distinct page offsets.
 static bool fp_address(FPStack *f, const RSOp *o, unsigned bytes, unsigned i)
 {
     Emit *e = f->e;
@@ -156,14 +229,8 @@ static bool fp_address(FPStack *f, const RSOp *o, unsigned bytes, unsigned i)
     if (write) {
         access_reg(e, true, 8, ptr, frame, X87_SLOT(fp_store) + 8*f->stores);
         f->width[f->stores] = o->width;
-    } else for (unsigned i = 0; i < f->stores; ++i) {
-        // ptr - old + readSize - 1 < oldSize + readSize - 1
-        access_reg(e, false, 8, b, frame, X87_SLOT(fp_store) + 8*i);
-        op2(e, 0xcb000000, b, ptr, b);
-        put(e, 0x91000000 | ((o->width - 1) << 10) | (b << 5) | b);
-        put(e, 0xf100001f | (((f->width[i] & 15) + o->width - 1) << 10) | (b << 5));
-        fp_guard(f, put(e, 0x54000000 | CC));
-    }
+        f->producer[f->stores] = o;
+    } else f->load = o;
     return !e->failed;
 }
 
@@ -182,7 +249,7 @@ static bool fp_move(FPStack *f, const RSOp *o)
     } else {
         if (o->dst >= 8) return false;
         f->changed |= 1u << o->dst;
-        if (o->src == RS_MEM) access_reg(e, false, 4, o->dst + 1, ptr, 0);
+        if (o->src == RS_MEM) fp_read(f, 4, o->dst + 1);
         else if (o->src == RS_IMM) imm(e, o->dst + 1, o->imm);
         else mov(e, o->dst + 1, o->src + 1);
     }
@@ -290,7 +357,7 @@ static bool fp_step(FPStack *f, const RSOp *o, unsigned i, unsigned end)
                o[1].kind == RS_X87 && o[1].opcode == 0xd8 && (o[1].imm & 0x38) == 8 &&
                o[1].src == RS_MEM && o[1].width == 4) {
         fp_push(f);
-        vector_transfer(e, false, 4, 25, ptr, 0);
+        fp_read(f, 4, 25);
         f->product = true;
     } else if (f->p.compare && i+1 == end) {
         if (rs_memory(o)) {

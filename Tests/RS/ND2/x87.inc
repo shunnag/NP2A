@@ -141,7 +141,16 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         // Widened products without a trailing store cover the largest
         // and smallest finite operands and every combination of signs.
         {7,  {0xd9,0x06, 0xd8,0x4e,4, 0xd9,0xe1}},
-        {11, {0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,4, 0xd8,0x4e,8}}
+        {11, {0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,4, 0xd8,0x4e,8}},
+        // Reload an uncommitted store into a product, forward a double
+        // via another virtual page, prefer the newer of two stores,
+        // preserve raw MOV bits, then change the base before reloading.
+        {9, {0xd9,0x06, 0xd9,0x1f, 0xd9,0x07, 0xd8,0x4e,4}},
+        {9, {0xdd,0x06, 0xdd,0x1f, 0xdd,0x46,8, 0xdc,0x07}},
+        {12,{0xd9,0x06, 0xd9,0x17, 0xd9,0x46,4, 0xd9,0x1f, 0xd8,0x46,8}},
+        {14,{0xd9,0x06, 0xd9,0x17, 0x8b,0x07, 0xd9,0xe0, 0x89,0x47,4, 0xd9,0x47,4}},
+        {11,{0xd9,0x06, 0xd9,0x17, 0x8b,0xfe, 0xd9,0x07, 0xd8,0x4e,8}},
+        {10,{0xd9,0x06, 0xd9,0x1f, 0xd9,0x46,8, 0xd8,0x4e,8}}
     };
     extern const void * MEMCALL cpu_rs_data_tlb(void);
     if (!rs_host_can_compile()) return 1;
@@ -155,7 +164,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
     }
     for (unsigned kind = 0; kind < sizeof patterns / sizeof patterns[0]; ++kind)
     for (unsigned mode = 0; mode < 3; ++mode) {
-        if (kind == 4 && !mode) continue;
+        if ((kind == 4 || kind == 31) && !mode) continue;
         if (kind >= 9 && kind < 21 && mode != 2) continue;
         if (mode == 2 && (kind == 4 || kind == 5 || kind == 8)) continue;
         unsigned cw = mode == 2 ? 0x037f : mode ? 0x027f : 0x007f;
@@ -212,7 +221,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                     memcpy(base + j*8, &x, 8);
                 }
             }
-            if (kind >= 28 && !(i & 1)) {
+            if ((kind == 28 || kind == 29) && !(i & 1)) {
                 const uint32_t edge[] = {0,0x00800000,0x7f7fffff,0x3f800000,0x3fffffff,1,0x7f800000,0x7fcabcde};
                 for (unsigned j = 0; j < 3; ++j)
                     rs_write(base+4*j, 4, edge[(i >> (j*3+1)) & 7] | (((i >> (9+j)) & 1) << 31));
@@ -228,6 +237,10 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                 rs_write(base, 4, 0x00800000);
                 rs_write(base + 4, 4, 0x3f7fffff); // rounds up to smallest normal
             }
+            if (kind >= 30 && ((i & 31) == 16 || (i & 31) == 18 || (i & 31) == 19)) {
+                const uint32_t samples[] = {0x3f000000,0x40000000,0xbf400000,0x3fe00000};
+                memcpy(base, samples, sizeof samples);
+            }
             memcpy(base + 64, patterns[kind].code, patterns[kind].size);
             rs_x87_select();
             RSChain x = {.issue = &b, .pc = 0x418201, .code = base + 64, .ram = cpu_rs_data_tlb()};
@@ -235,6 +248,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             x.frame.r[RS_SI] = linear;
             x.frame.r[RS_DI] = linear + ((i & 31) == 2 ? 65 : (i & 31) == 3 ? 8 : (i & 31) == 4 ? 4094 : 37);
             if ((i & 31) == 19) x.frame.r[RS_DI] = linear + 8192 + 7;
+            if (kind >= 30 && (i & 31) == 18) x.frame.r[RS_DI] = linear + 8192 + 8;
             const unsigned prior = i & 1 ? softfloat_flag_inexact : softfloat_flag_invalid;
             softfloat_exceptionFlags = prior;
             FPU_STAT_S original = FPU_STAT;
@@ -265,6 +279,8 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr" : "=r"(fpcr2), "=r"(fpsr2) :: "memory");
             XCHECK(fpcr == fpcr2 && fpsr == fpsr2);
 #endif
+            if (kind >= 30 && (i & 31) == 18) XCHECK(fast);
+            if ((kind == 32 || kind == 35) && (i & 31) == 19) XCHECK(!fast);
             if ((kind == 2 && (i & 31) == 19) || (kind == 8 && !mode && (i & 31) == 15))
                 XCHECK(!fast);
             if (!fast) {

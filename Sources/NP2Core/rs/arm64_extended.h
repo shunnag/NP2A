@@ -34,7 +34,7 @@ static void ext_copy(Emit *e, unsigned dst, unsigned src)
 static void ext_load(FPStack *f, unsigned dst, unsigned width)
 {
     Emit *e = f->e;
-    access_reg(e, false, width, 11, ptr, 0);
+    fp_read(f, width, 11);
     if (width == 4) {
         RS87_EMIT(
             "ubfx w12,w11,#23,#8\n"
