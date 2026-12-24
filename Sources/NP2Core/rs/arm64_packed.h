@@ -308,6 +308,37 @@ static void vector_recip(Emit *e, const RSOp *o, unsigned d, unsigned s)
     else op2(e, 0x4ea01c00, d, 17, 17);
 }
 
+// Legacy CMPPS/CMPPD/CMPSS/CMPSD. AH supplies x86 input and flag
+// handling. Only LT/LE and their complements signal on quiet NaNs.
+// For unordered, run the quiet compare on the original pair for flags,
+// then detect either NaN from its magnitude without extra FP exceptions.
+static void vector_compare(Emit *e, const RSOp *o, unsigned d, unsigned s)
+{
+    uint32_t pred = o->imm & 3;
+    uint32_t shape = (o->extra ? 1u << 22 : 0) | (o->rep ? 1u << 28 : 0);
+    if (pred == 1 || pred == 2) {
+        op2(e, (pred == 1 ? 0x6ea0e400 : 0x6e20e400) | shape, 17, s, d);
+    } else {
+        op2(e, 0x4e20e400 | shape, 17, d, s);
+        if (pred == 3) {
+            uint32_t shl = o->extra ? 0x4f415400 : 0x4f215400;
+            put(e, shl | (d << 5) | 18);
+            put(e, shl | (s << 5) | 27);
+            if (o->extra) {
+                put(e, 0xd2fffc0c); // MOV X12,#0xffe0000000000000
+                put(e, 0x4e080d9c); // DUP V28.2D,X12
+            } else put(e, 0x4f0767fc); // MOVI V28.4S,#255,LSL #24
+            uint32_t hi = o->extra ? 0x6ee03400 : 0x6ea03400;
+            op2(e, hi, 18, 18, 28);
+            op2(e, hi, 27, 27, 28);
+            op2(e, 0x4ea01c00, 17, 18, 27);
+        }
+    }
+    if (o->imm & 4) put(e, 0x6e205a31); // NOT V17.16B,V17.16B
+    if (o->rep) put(e, (o->extra ? 0x6e080400 : 0x6e040400) | (17 << 5) | d);
+    else op2(e, 0x4ea01c00, d, 17, 17);
+}
+
 static void vector_float(Emit *e, const RSOp *o, unsigned d, unsigned s)
 {
     bool scalar = o->rep != 0;
@@ -325,6 +356,7 @@ static void vector_float(Emit *e, const RSOp *o, unsigned d, unsigned s)
         return;
     }
     switch (o->cc) {
+    case RSV_COMPARE: vector_compare(e, o, d, s); return;
     case RSF_RCP: case RSF_RSQRT: vector_recip(e, o, d, s); return;
     case RSV_LOW64:  put(e, 0x6e084400 | (s << 5) | d); return; // INS D[0], D[1]
     case RSV_HIGH64: put(e, 0x6e180400 | (s << 5) | d); return; // INS D[1], D[0]

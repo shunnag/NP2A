@@ -316,6 +316,62 @@ static void comparison_status(void)
 }
 
 #if defined(__APPLE__) && defined(__aarch64__)
+static void linked_masks(void)
+{
+    unsigned saved = seed, runs = 0;
+    for (unsigned w = 4; w <= 8; w += 4)
+    for (unsigned scalar = 0; scalar < 2; ++scalar)
+    for (unsigned pred = 0; pred < 8; ++pred)
+    for (unsigned alias = 0; alias < 2; ++alias) {
+        unsigned skip = !scalar && w == 4;
+        uint8_t code[] = {scalar ? (w == 4 ? 0xf3 : 0xf2) : 0x66,
+            0x0f,0xc2,alias ? 0xc0 : 0xc1,0xf8 | pred,0x43,0x41};
+        RSBlock b = {.tag = 0x2000};
+        RSCode out;
+        rs_decode_block(&b, code + skip, sizeof code - skip, RS_OP32 | RS_AS32);
+        assert(b.count == 3 && !rs_lower_chain_target(&b, &out, RS_USER, RS_CHAIN_XMM));
+        assert(rs_lower_chain_target(&b, &out, RS_USER, RS_CHAIN_AFP));
+        assert(b.plan.bank == 16 && b.plan.floating && b.plan.count == 3);
+        RSNative fn = rs_host_publish(out.words, out.bytes);
+        assert(fn);
+        for (unsigned mode = 0; mode < 4; ++mode)
+        for (unsigned t = 0; t < 1536; ++t) {
+            RSFloat a, src;
+            for (unsigned lane = 0; lane < 16/w; ++lane) {
+                unsigned i = t < 576 ? (t / 24 + lane) % 24 : 24;
+                unsigned j = t < 576 ? (t % 24 + lane) % 24 : 24;
+                if (w == 4) {
+                    a.d[lane] = (uint32_t)operand(i, w);
+                    src.d[lane] = (uint32_t)operand(j, w);
+                } else {
+                    a.q[lane] = operand(i, w);
+                    src.q[lane] = operand(j, w);
+                }
+            }
+            unsigned csr = RSF_MASKS | (mode & 1 ? RSF_DAZ : 0) | (mode & 2 ? RSF_FTZ : 0);
+            RSFloat expected = a;
+            unsigned flags = rs_fp_compare(&expected, alias ? &a : &src, w, scalar, pred, csr);
+            RSChain x = {.pc = 0x2000};
+            x.frame.budget = 512;
+            x.frame.guest_fpsr = 4;
+            x.frame.guest_fpcr = rs_fp_control(csr);
+            memcpy(&x.frame.vectors[0], &a, 16);
+            memcpy(&x.frame.vectors[1], &src, 16);
+            fn(&x);
+            assert(!memcmp(&x.frame.vectors[1], &src, 16));
+            if (memcmp(&x.frame.vectors[0], &expected, 16) ||
+                rs_fp_status(x.frame.guest_fpsr) != (flags | RSF_OE)) {
+                fprintf(stderr, "compare width %u scalar %u test %u alias %u mode %u pass %u flags %x vs %x\n",
+                        w, scalar, pred, alias, mode, t, rs_fp_status(x.frame.guest_fpsr), flags | RSF_OE);
+                abort();
+            }
+            ++runs;
+        }
+    }
+    seed = saved;
+    printf("SSE compare masks: %u results and exception states matched\n", runs);
+}
+
 static void linked_recip(RSFloat dst, RSFloat src, RSFloat expected, bool root, bool scalar, bool alias)
 {
     static RSNative leaf[2][2][2];
@@ -501,6 +557,7 @@ int main(int argc, char **argv)
     if (!afp && getenv("REQUIRE_AFP")) { fputs("FEAT_AFP unavailable\n", stderr); return 1; }
 #if defined(__APPLE__) && defined(__aarch64__)
     if (afp) arithmetic_runs();
+    if (afp) linked_masks();
     reciprocals();
     packed_conversions();
 #endif

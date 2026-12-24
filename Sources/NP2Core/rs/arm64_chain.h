@@ -56,7 +56,7 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
         return cc == RSF_RCP || cc == RSF_RSQRT ||
                (o->width == 16 && cc >= RSV_MOVE && cc <= RSV_LSLI && cc != RSV_ALIGNR) ||
                cc == RSV_ALIGNED || cc == RSV_UNALIGNED || cc == RSV_LOW64 || cc == RSV_HIGH64 ||
-               (cc >= RSV_ANDPS && cc <= RSV_XORPS) || (level == RS_CHAIN_AFP && rs_fp_arithmetic(cc));
+               (cc >= RSV_ANDPS && cc <= RSV_XORPS) || (level == RS_CHAIN_AFP && rs_chain_math(o));
     }
     if (path == RS_USER && level >= RS_CHAIN_XMM && k == RS_XMM_DIRECT && o->dst < 8 && o->src < 8)
         return o->cc == RSV_MOVMSK || (o->cc == RSV_BYTE_MASK && o->width == 16) ||
@@ -178,7 +178,7 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSCha
                 if (rs_chain_vector(o)) {
                     if (o->src < 8) v->vector_inputs |= 1u << o->src;
                     v->saturates |= rs_saturating(o->cc);
-                    v->floating |= rs_fp_arithmetic(o->cc);
+                    v->floating |= rs_chain_math(o);
                 } else flow->reads |= 1u << o->src;
             } else {
                 v->vector_inputs |= 1u << o->src;

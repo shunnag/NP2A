@@ -578,7 +578,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             g->op[++ops] = *o;
             if (!node->vector_first && (o->kind == RS_PACK || o->kind == RS_XMM_DIRECT))
                 node->vector_first = ops;
-            if (!node->math_first && o->kind == RS_PACK && rs_fp_arithmetic(o->cc))
+            if (!node->math_first && rs_chain_math(o))
                 node->math_first = ops;
             if (rs_sets(o)) node->writer = i + 1;
             if (node->flow.save[i] && rs_is_shift(o->kind) && o->imm != 1 &&

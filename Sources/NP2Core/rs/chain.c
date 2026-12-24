@@ -195,7 +195,7 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
                 for (unsigned i = 0; i < stop.count; ++i) {
                     const RSOp *op = b->op + i;
                     touched |= op->kind == RS_PACK || op->kind == RS_XMM_DIRECT;
-                    math |= op->kind == RS_PACK && rs_fp_arithmetic(op->cc);
+                    math |= rs_chain_math(op);
                 }
             }
             x.vectors += touched;

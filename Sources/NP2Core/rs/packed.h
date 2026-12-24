@@ -42,7 +42,13 @@ static inline bool rs_shuffle(unsigned cc)
 static inline bool rs_chain_vector(const RSOp *o)
 {
     return o->kind == RS_PACK || (o->kind == RS_XMM_DIRECT &&
-           (o->cc == RSF_RCP || o->cc == RSF_RSQRT));
+           (o->cc == RSF_RCP || o->cc == RSF_RSQRT || o->cc == RSV_COMPARE));
+}
+
+static inline bool rs_chain_math(const RSOp *o)
+{
+    return (o->kind == RS_PACK && rs_fp_arithmetic(o->cc)) ||
+           (o->kind == RS_XMM_DIRECT && o->cc == RSV_COMPARE);
 }
 
 static inline bool rs_xmm_aligned(const RSOp *op)

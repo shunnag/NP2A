@@ -936,6 +936,73 @@ static void chain_fp_exit(void)
     }
 }
 
+// Interleave the no-status reciprocal instructions with a guest
+// compare. A page split must stop before a scalar operand too.
+static void region_masks(void)
+{
+    static const uint8_t bytes[] = {
+        0x85,0xdb,0x75,0x40,     // TEST EBX,EBX / JNZ outside
+        0x0f,0x53,0x16,          // RCPPS XMM2,[ESI]
+        0x0f,0xc2,0x55,0,1,      // CMPLTPS XMM2,[EBP]
+        0xf3,0x0f,0x52,0x17,     // RSQRTSS XMM2,[EDI]
+        0x0f,0x50,0xd2,          // MOVMSKPS EDX,XMM2
+        0x49,0x75,0xee           // DEC ECX / JNZ RCPPS
+    };
+    RSBlock a = {.tag = 0x3100}, b = {.tag = 0x3104};
+    const RSBlock *nodes[] = {&a,&b};
+    RSRegion graph = {0};
+    RSCode code;
+    rs_decode_block(&a, bytes, 4, RS_OP32 | RS_AS32);
+    rs_decode_block(&b, bytes + 4, sizeof bytes - 4, RS_OP32 | RS_AS32);
+    assert(rs_lower_chain(&a, &code, RS_USER));
+    assert(rs_lower_chain_target(&b, &code, RS_USER, RS_CHAIN_AFP));
+    assert(b.plan.count == 6 && b.plan.bank == 16 && b.plan.floating);
+    RSNative leaf = rs_host_publish(code.words, code.bytes);
+    assert(leaf && rs_lower_region(nodes, 2, &graph, &code));
+    assert(graph.vectors && graph.floating && graph.span == sizeof bytes);
+    RSNative region = rs_host_publish(code.words, code.bytes);
+    assert(region);
+    TestTLB map[RS_TLB_COUNT] = {0};
+    _Alignas(16) uint8_t page[4096] = {0};
+    map[4] = (TestTLB){0x4001, 0, page, 0x31f};
+    page_tag(map+4);
+    const uint32_t inputs[] = {0,0xbf800000,0x40000000,0x3f800000};
+    const uint32_t rhs[] = {0x7fc00001,0,0x40000000,0x3f800000};
+    const uint32_t expected[][4] = {
+        {1,2,3,4}, {0x7f800000,0xbf800000,0x3f000000,0x3f800000},
+        {0,UINT32_MAX,UINT32_MAX,0}, {0x3f000000,UINT32_MAX,UINT32_MAX,0}
+    };
+    memcpy(page, inputs, 16);
+    memcpy(page+16, rhs, 16);
+    const uint32_t four = 0x40800000;
+    memcpy(page+4092, &four, 4);
+    for (unsigned loop = 0; loop < 2; ++loop)
+    for (unsigned i = 0; i < 4; ++i) {
+        RSChain x = {.pc = loop ? a.tag : b.tag, .ram = map, .code = bytes};
+        RSFrame *f = &x.frame;
+        f->r[RS_CX] = loop ? 17 : 1;
+        f->r[RS_SI] = 0x4000 + (i == 0);
+        f->r[RS_BP] = 0x4010 + (i == 1);
+        f->r[RS_DI] = 0x4ffc + (i == 2);
+        f->budget = 10000;
+        f->guest_fpcr = 1u << 22;
+        f->guest_fpsr = 16;
+        memcpy(f->vectors+2, expected[0], 16);
+        uint64_t f0, f1, s0, s1;
+        __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f0), "=r"(s0));
+        (loop ? region : leaf)(&x);
+        __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f1), "=r"(s1));
+        assert(f0 == f1 && s0 == s1);
+        if (loop) {
+            assert(x.last == (i < 3 ? i + 2 : 8));
+            assert(!!x.vector_visit == (i > 0) && !!x.math_visit == (i > 1));
+        } else assert(rs_unpack(f->iterations).count == (i < 3 ? i : 6));
+        assert(!memcmp(f->vectors+2, expected[i], 16));
+        assert(f->r[RS_DX] == (i == 3 ? 6 : 0));
+        assert(rs_fp_status(f->guest_fpsr) == (RSF_PE | (i > 1 ? RSF_IE : 0)));
+    }
+}
+
 // One scalar entry, one vector loop. A rejected memory access can
 // leave the guest before the first XMM instruction, between a vector
 // transfer and a divide, or between the divide and the store.
@@ -2089,6 +2156,7 @@ int main(int argc, char **argv)
     chain_vectors();
     chain_fp_exit();
     region_vectors();
+    region_masks();
     flat_call_region();
     control_transfers();
     virtual_dos();
