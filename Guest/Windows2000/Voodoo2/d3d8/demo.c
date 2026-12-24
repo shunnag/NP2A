@@ -28,7 +28,7 @@ static const D3DFORMAT formats[] = {
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
-static BOOL small, transform, dual, effects, triple, compressed, software, large_map, color_only;
+static BOOL buffered, small, transform, dual, effects, triple, compressed, software, large_map, color_only;
 static HWND window;
 static IDirect3DDevice8 *dev;
 static IDirect3DTexture8 *images[IMAGES];
@@ -102,6 +102,48 @@ static BOOL color_stages(unsigned level)
 
 static unsigned left(unsigned n) { return width / 2 - 144 + n % 3 * 112; }
 static unsigned top(unsigned n) { return height / 2 - 88 + n / 3 * 112; }
+
+// Exercise ordinary VB and IB draws as well as the UP calls in the
+// other modes. Each tile owns a distinct slot for the entire scene.
+// Pad both arrays so using the stream base as the first element fails.
+static IDirect3DVertexBuffer8 *vb;
+static IDirect3DIndexBuffer8 *ib;
+enum { BASE = 5, MINIMUM = 3, START = 3, CORNERS = TRIANGLES * 3,
+       VB_SLOT = BASE + MINIMUM + CORNERS, IB_SLOT = START + CORNERS };
+
+static BOOL buffers(void)
+{
+    DWORD fvf = D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1;
+    TRY("Create VB", IDirect3DDevice8_CreateVertexBuffer(dev, IMAGES * 2 * VB_SLOT * sizeof(Model),
+        0, fvf, D3DPOOL_SYSTEMMEM, &vb));
+    TRY("Create IB", IDirect3DDevice8_CreateIndexBuffer(dev, IMAGES * 2 * IB_SLOT * sizeof(WORD),
+        0, D3DFMT_INDEX16, D3DPOOL_SYSTEMMEM, &ib));
+    return TRUE;
+}
+
+static BOOL buffered_tile(unsigned slot, unsigned level, const Model *vertices, const WORD *indices)
+{
+    BOOL indexed = !level || (level == 2 && (slot & 2));
+    unsigned base = VB_SLOT * slot + BASE, first = base + MINIMUM, begin = IB_SLOT * slot + START;
+    BYTE *dst;
+    TRY("Lock VB", IDirect3DVertexBuffer8_Lock(vb, first * sizeof(Model),
+        (indexed ? VERTICES : CORNERS) * sizeof(Model), &dst, 0));
+    for (unsigned i = 0; i < (indexed ? VERTICES : CORNERS); ++i)
+        ((Model *)dst)[i] = vertices[indexed ? i : indices[i]];
+    TRY("Unlock VB", IDirect3DVertexBuffer8_Unlock(vb));
+    TRY("Stream", IDirect3DDevice8_SetStreamSource(dev, 0, vb, sizeof(Model)));
+    if (indexed) {
+        TRY("Lock IB", IDirect3DIndexBuffer8_Lock(ib, begin * sizeof(WORD), CORNERS * sizeof(WORD), &dst, 0));
+        for (unsigned i = 0; i < CORNERS; ++i) ((WORD *)dst)[i] = indices[i] + MINIMUM;
+        TRY("Unlock IB", IDirect3DIndexBuffer8_Unlock(ib));
+        TRY("Indices", IDirect3DDevice8_SetIndices(dev, ib, base));
+        TRY("Indexed VB", IDirect3DDevice8_DrawIndexedPrimitive(dev, D3DPT_TRIANGLELIST, MINIMUM, VERTICES,
+                                                               begin, TRIANGLES));
+    } else {
+        TRY("Draw VB", IDirect3DDevice8_DrawPrimitive(dev, D3DPT_TRIANGLELIST, first, TRIANGLES));
+    }
+    return TRUE;
+}
 
 static BOOL tile(unsigned n, unsigned level, BOOL behind)
 {
@@ -189,6 +231,7 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         vertices = dot;
         stride = sizeof(DotVertex);
     }
+    if (buffered) return buffered_tile(2 * n + !!behind, level, model, indices);
     TRY("Indexed draw", IDirect3DDevice8_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST, 0, VERTICES, TRIANGLES,
                                                                indices, D3DFMT_INDEX16, vertices,
                                                                stride));
@@ -286,7 +329,8 @@ static BOOL mode(IDirect3D8 *api)
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
         transform && !software ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
-    if (!color_only && (large_map || software) && !effect_caps(api)) return FALSE;
+    if (buffered && !buffers()) return FALSE;
+    if (!color_only && !buffered && (large_map || software) && !effect_caps(api)) return FALSE;
     if (compressed) {
         if (!compressed_textures(api)) return FALSE;
     } else if (effects ? !effect_textures() : !textures()) return FALSE;
@@ -338,6 +382,10 @@ static BOOL mode(IDirect3D8 *api)
 
 static void release(void)
 {
+    if (ib) IDirect3DIndexBuffer8_Release(ib);
+    if (vb) IDirect3DVertexBuffer8_Release(vb);
+    ib = NULL;
+    vb = NULL;
     if (back) IDirect3DSurface8_Release(back);
     release_effects();
     for (unsigned i = 0; i < IMAGES; i++) {
@@ -392,14 +440,15 @@ void start(void)
     BOOL query = !lstrcmpiA(name, "info");
     compressed = !lstrcmpiA(name, "dxt");
     software = !lstrcmpiA(name, "swbump") || !lstrcmpiA(name, "swtriple") ||
-               !lstrcmpiA(name, "swwide") || !lstrcmpiA(name, "swcolor");
+               !lstrcmpiA(name, "swwide") || !lstrcmpiA(name, "swcolor") || !lstrcmpiA(name, "swbuffer");
     mode = software ? name + 2 : name;
     large_map = !lstrcmpiA(mode, "wide");
     triple = large_map || !lstrcmpiA(mode, "triple");
     effects = triple || !lstrcmpiA(mode, "bump");
     dual = effects || !lstrcmpiA(mode, "dual");
     color_only = !lstrcmpiA(mode, "color");
-    transform = compressed || color_only || dual || !lstrcmpiA(mode, "tl");
+    buffered = !lstrcmpiA(mode, "buffer");
+    transform = buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
     if (window) DestroyWindow(window);
@@ -409,6 +458,7 @@ void start(void)
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
                       compressed ? "DXT1-5, alpha test, 3 mip levels" :
+                      buffered ? "System memory VB and IB with offsets" :
                       color_only ? "Unbound color stages, 1 UV set" :
                       large_map ? "1024x1024, 11 mips, 512x512 V8U8" :
                       triple ? "Base, bump, environment" :

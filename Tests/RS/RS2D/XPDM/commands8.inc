@@ -229,7 +229,12 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     } else q->image.levels = 0;
 #endif
     q->vertices = address8(vp->v);
+#ifdef RS_XPDM_TL
+    q->bytes = draw_bytes8(vp, start);
+    if (!q->bytes) return FALSE;
+#else
     q->bytes = vp->bytes;
+#endif
     q->stride = vp->stride;
     q->fvf = vp->type;
     q->start = start;
@@ -326,7 +331,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             off += (0u - address8(data + off)) & 3u;
             DWORD bytes = (n + 2) * vp->stride;
             if (!allow(off, bytes, length)) return FALSE;
-            Vertices immediate = {data + off, bytes, vp->stride, vp->type};
+            Vertices immediate = {data + off, bytes, vp->stride, .type = vp->type};
             if (!submit8(f, &immediate, n, RS8_FAN, 0, 0, 0)) return FALSE;
             off += bytes;
             break;

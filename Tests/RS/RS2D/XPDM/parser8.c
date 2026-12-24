@@ -47,6 +47,38 @@ static void copies(void)
         }
 }
 
+// Observed on Windows 2000 DX8.1b with a 39,936-byte SYSTEMMEM VB.
+// The second DrawIndexedPrimitive advertises 28 vertices (3 + 25)
+// and a separate wVStart of 109. The next nonindexed list shares it.
+static void buffer_ranges(void)
+{
+    static Frame f;
+    f.fill = 3;
+    static BYTE storage[39936];
+    DWORD length = sizeof storage, error;
+    Vertices v = {storage, 28 * 32, 32, 0x112, vertex_extent8(length, 0, 32)};
+    BYTE indexed[] = {26,0,1,0, 109,0, 3,0, 4,0, 8,0};
+    BYTE direct[] = {18,0,1,0, 112,0};
+    pushes = 0;
+    assert(commands(&f, indexed, sizeof indexed, &v, &error) && !error && pushes == 1);
+    assert(f.packet.start == 109 && f.packet.bytes == (109 + 28) * 32 &&
+           f.packet.indices == address8(indexed + 6) && f.packet.index_stride == 6);
+    assert(commands(&f, direct, sizeof direct, &v, &error) && !error && pushes == 2);
+    assert(f.packet.start == 112 && f.packet.bytes == (112 + 28) * 32 && !f.packet.indices);
+    v.extent = vertex_extent8(length, length - (115 * 32 + 31), v.stride);
+    assert(v.extent == 115 * 32);
+    assert(commands(&f, direct, sizeof direct, &v, &error) && f.packet.bytes == v.extent);
+    direct[4] = 115;
+    assert(!commands(&f, direct, sizeof direct, &v, &error) && pushes == 3);
+    assert(!draw_bytes8(&v, UINT32_MAX) && draw_bytes8(&v, 0) == v.bytes);
+    assert(!vertex_extent8(320, 321, 32) && !vertex_extent8(320, 319, 32));
+    assert(!vertex_extent8(320, 0, 0) && !vertex_extent8(320, 0, 129));
+    assert(vertex_extent8(UINT32_MAX, 4113, 128) == DP2_VERTICES * 128);
+    v.extent = 0; // User-memory and immediate draws cannot expand the pin.
+    assert(commands(&f, indexed, sizeof indexed, &v, &error) && f.packet.bytes == v.bytes);
+    puts("RS3D VB offsets, counts, subranges and user memory OK");
+}
+
 static void long_commands(void)
 {
     // The command byte length is a DWORD. Each record contains a WORD
@@ -55,7 +87,7 @@ static void long_commands(void)
     f.fill = 3;
     static BYTE bytes[DP2_COMMAND_BYTES + 4];
     BYTE *p = bytes + 1;
-    Vertices v = {bytes, 24 * 9357, 24, 0x12};
+    Vertices v = {bytes, 24 * 9357, 24, 0x12, 0};
     DWORD error;
     for (unsigned edge = 0; edge < 2; ++edge) {
         unsigned step = edge ? 8 : 6;
@@ -226,6 +258,7 @@ int main(void)
     sparse_lights();
     copies();
     image_handles();
+    buffer_ranges();
     long_commands();
     (void)rs3dInterface;
     (void)xpdmInterface;
@@ -233,7 +266,7 @@ int main(void)
     f.fill = 3;
     DWORD error;
     _Alignas(4) BYTE data[160] = {0};
-    Vertices v = {data, 112, 28, 0x144};
+    Vertices v = {data, 112, 28, 0x144, 0};
     RS8Packet *q = &f.packet;
     // Test every alignment, including an unaligned command after a
     // variable-size indexed list and a submission with no separate VB.
@@ -244,7 +277,7 @@ int main(void)
         p[2] = 2;
         p[4] = 7;
         unsigned header = 8 + ((4 - a) & 3);
-        Vertices ref = {NULL, 0, v.stride, v.type};
+        Vertices ref = {NULL, 0, v.stride, v.type, 0};
         for (unsigned n = 0; n < header + 112; n++)
             assert(!commands(&f, p, n, &ref, &error));
         assert(!pushes && commands(&f, p, header + 112, &ref, &error) && pushes == 1);

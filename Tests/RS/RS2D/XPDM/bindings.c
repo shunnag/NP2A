@@ -60,7 +60,7 @@ __attribute__((section(".entry"), noreturn, force_align_arg_pointer)) void start
     for (unsigned i = 1; i <= 16; ++i) bind_image(f, i, FB_SIZE + i * 131072);
     draws = 0;
     signature = 1;
-    Vertices v = {(void *)0x40000, 3 * 44, 44, 0x344};
+    Vertices v = {(void *)0x40000, 3 * 44, 44, .type = 0x344};
     unsigned layers = header[2], shift = header[3];
     mail[0] = 0x52530001;
     unsigned ticks = __builtin_readcyclecounter();

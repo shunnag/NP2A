@@ -50,7 +50,31 @@ _Static_assert(__builtin_offsetof(Frame, third) == __builtin_offsetof(Frame, pac
 typedef struct {
     const BYTE *v;
     DWORD bytes, stride, type;
+#ifdef RS_XPDM_TL
+    DWORD extent;
+#endif
 } Vertices;
+#ifdef RS_XPDM_TL
+// NT's DX8 runtime can report the number of usable vertices relative
+// to wVStart. Only a system-memory execute surface gives us an independent
+// allocation size. Round the remainder down to whole vertices.
+static DWORD vertex_extent8(DWORD total, DWORD offset, DWORD stride)
+{
+    if (!stride || stride > 128 || offset >= total) return 0;
+    DWORD n = (total - offset) / stride;
+    return (n > DP2_VERTICES ? DP2_VERTICES : n) * stride;
+}
+
+static DWORD draw_bytes8(const Vertices *v, DWORD start)
+{
+    // The host checks every referenced index against this prefix.
+    // A user pointer or inline vertices have no independent extent.
+    if (!v->extent || !start) return v->bytes;
+    if (!v->stride || start >= v->extent / v->stride) return 0;
+    DWORD first = start * v->stride;
+    return v->bytes < v->extent - first ? first + v->bytes : v->extent;
+}
+#endif
 static int allow(DWORD position, DWORD n, DWORD limit)
 {
     return n <= limit && position <= limit - n;

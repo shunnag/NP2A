@@ -131,7 +131,7 @@ def check_raster(path, boards, renderer):
         require(direct == faces and not (batches or replays), "Unexpected Metal submission in CPU mode")
 
 
-def check_d3d8(image, cards, tl, dual=False, bump=False, dxt=False, triple=False, wide=False, color_stage=False):
+def check_d3d8(image, cards, mode, software):
     # The probe pauses only after presenting the last XRGB frame and
     # verifying all six textures in all modes. Check it a second time
     # on the Mac, independently of Direct3D's locked surface.
@@ -142,32 +142,34 @@ def check_d3d8(image, cards, tl, dual=False, bump=False, dxt=False, triple=False
     for i, rgb in enumerate((0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xff0000, 0x00ff00)):
         x = width // 2 - 144 + i % 3 * 112
         y = height // 2 - 88 + i // 3 * 112
-        if dxt:
+        if mode == "dxt":
             # White background behind the transparent DXT1 block.
             if i == 5:
                 rgb = 0xffffff
-        elif color_stage:
+        elif mode == "color":
             # The two unbound stages mask green, then invert CURRENT.
             rgb = 0xffffff ^ (rgb & 0xff00ff)
-        elif tl:
+        elif mode:
             rgb &= 0xffff00
-        if dual:
+        if mode == "dual":
             rgb |= (0x00ff00, 0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xff0000)[i]
-        if bump:
+        elif mode == "bump":
             # The two dim swatches are RGB565 (0,0,8) and (0,16,0).
             rgb = (0xff0000, 0x0000ff, 0x00ff00, 0xffffff, 0x000042, 0x004100)[i]
-        if triple:
+        elif mode == "triple":
             # RGB565 expanded to XRGB after adding the #402010 base.
             rgb = (0xff2010, 0x4220ff, 0x42ff10, 0xffffff, 0x422052, 0x426110)[i]
-        if wide:
+        elif mode == "wide":
             # The final 1x1 base level is #102040, with the same reflections.
             rgb = (0xff2042, 0x1020ff, 0x10ff42, 0xffffff, 0x102084, 0x106142)[i]
         color = rgb.to_bytes(3, "little")
         require(all(row[x*3:(x+64)*3] == color * 64 for row in rows[y:y+64]),
                 f"RSDX8 tile {i} failed. Check the driver, desktop, login and frame budget.")
     frames = 18 if cards == 2 else 12
-    print("Direct3D 8 HAL:", "hardware T&L" if tl else "software vertex processing",
-          "unbound color stages," if color_stage else "11 mip levels," if wide else "three textures," if triple else "DXT1-5," if dxt else "bump mapping," if bump else "dual textures," if dual else "single texture,",
+    detail = {"buffer": "VB and IB offsets", "color": "unbound color stages", "wide": "11 mip levels",
+              "triple": "three textures", "dxt": "DXT1-5", "bump": "bump mapping", "dual": "dual textures"}
+    print("Direct3D 8 HAL:", "hardware T&L" if mode and not software else "software vertex processing",
+          detail.get(mode, "single texture") + ",",
           f"{frames} frames, {frames*6*64*64:,} guest samples, 24,576 displayed pixels match")
 
 
@@ -346,8 +348,7 @@ def playback(args, binary, path):
                     keys += f",{first+7600}:m+5,{first+8100}:f+5,{first+9100}:f+5,{first+10100}:m+5"
         cmd += ["--keys", keys]
     elif args.rsdx8_fd:
-        mode = ("color" if args.rsdx8_color else "wide" if args.rsdx8_wide else "triple" if args.rsdx8_triple else "dxt" if args.rsdx8_dxt else "bump" if args.rsdx8_bump else "dual" if args.rsdx8_dual
-                else "tl" if args.rsdx8_tl else "")
+        mode = args.rsdx8_mode
         if args.rsdx8_sw:
             mode = "sw" + mode
         mode += "800" if args.voodoo2 == 1 else ""
@@ -479,8 +480,7 @@ def playback(args, binary, path):
         check_tiles(capture, first, args.voodoo2 if args.rshal_modes else 0, args.rshal_light)
     elif args.rsdx8_fd:
         capture = result / f"frame-{args.frames:06d}.png"
-        check_d3d8(capture, args.voodoo2, args.rsdx8_tl and not args.rsdx8_sw, args.rsdx8_dual, args.rsdx8_bump, args.rsdx8_dxt,
-                   args.rsdx8_triple, args.rsdx8_wide, args.rsdx8_color)
+        check_d3d8(capture, args.voodoo2, args.rsdx8_mode, args.rsdx8_sw)
         check_raster(path, args.voodoo2, args.rsdx8_renderer)
         if args.rsdx8_png:
             with args.rsdx8_png.open("xb") as dest:
@@ -525,13 +525,20 @@ def main():
     probe.add_argument("--rshal-fd", type=int, metavar="FRAME", help="build and run the Direct3D 7 demonstration")
     probe.add_argument("--rsdx8-fd", type=int, metavar="FRAME", help="build and run the Direct3D 8 pixel checks")
     p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
-    p.add_argument("--rsdx8-dual", action="store_true", help="also require both v0.5.2 texture stages (implies --rsdx8-tl)")
-    p.add_argument("--rsdx8-dxt", action="store_true", help="check DXT1-5 and alpha test (v0.5.5)")
-    p.add_argument("--rsdx8-color", action="store_true", help="check stages without a bound texture (v0.5.10)")
-    p.add_argument("--rsdx8-wide", action="store_true", help="check full 1024 mip chain and 512 V8U8 (v0.5.7)")
-    p.add_argument("--rsdx8-sw", action="store_true", help="use software vertex processing for bump, triple, wide or color")
-    p.add_argument("--rsdx8-triple", action="store_true", help="check base, bump and environment textures (v0.5.6)")
-    p.add_argument("--rsdx8-bump", action="store_true", help="check DOT3 and environment mapping (v0.5.3)")
+    scene = p.add_mutually_exclusive_group()
+    for mode, description in (
+        ("buffer", "check vertex and index buffer offsets (v0.5.11)"),
+        ("dual", "check both texture stages (v0.5.2)"),
+        ("bump", "check DOT3 and environment mapping (v0.5.3)"),
+        ("dxt", "check DXT1-5 and alpha test (v0.5.5)"),
+        ("triple", "check base, bump and environment textures (v0.5.6)"),
+        ("wide", "check full 1024 mip chain and 512 V8U8 (v0.5.7)"),
+        ("color", "check stages without a bound texture (v0.5.10)"),
+    ):
+        scene.add_argument("--rsdx8-" + mode, dest="rsdx8_mode", action="store_const",
+                           const=mode, help=description)
+    p.add_argument("--rsdx8-sw", action="store_true",
+                   help="use software vertex processing for buffer, bump, triple, wide or color")
     p.add_argument("--rsdx8-renderer", choices=("auto", "metal", "cpu"), default="auto",
                    help="verify actual GPU completion or run the same grid entirely on CPU")
     p.add_argument("--rsdx8-png", type=Path, help="save the verified final full-screen Direct3D 8 image")
@@ -550,28 +557,10 @@ def main():
             p.error("--cpu-multiplier must be 1..1747")
         if args.memory_mb is not None and not 1 <= args.memory_mb <= 4000:
             p.error("--memory-mb must be 1..4000")
-    if args.rsdx8_color:
-        if args.rsdx8_triple or args.rsdx8_bump or args.rsdx8_dual or args.rsdx8_dxt or args.rsdx8_wide:
-            p.error("select --rsdx8-color separately from the other texture tests")
-        args.rsdx8_tl = True
-    if args.rsdx8_wide:
-        if args.rsdx8_triple or args.rsdx8_bump or args.rsdx8_dual or args.rsdx8_dxt:
-            p.error("select --rsdx8-wide separately from the other texture tests")
-        args.rsdx8_tl = True
-    if args.rsdx8_sw and not (args.rsdx8_bump or args.rsdx8_triple or args.rsdx8_wide or args.rsdx8_color):
-        p.error("--rsdx8-sw requires --rsdx8-bump, --rsdx8-triple, --rsdx8-wide or --rsdx8-color")
-    if args.rsdx8_triple:
-        if args.rsdx8_dxt or args.rsdx8_bump or args.rsdx8_dual:
-            p.error("select --rsdx8-triple separately from the other texture tests")
-        args.rsdx8_tl = True
-    if args.rsdx8_dxt:
-        if args.rsdx8_bump or args.rsdx8_dual:
-            p.error("select --rsdx8-dxt separately from --rsdx8-bump and --rsdx8-dual")
-        args.rsdx8_tl = True
-    if args.rsdx8_bump:
-        args.rsdx8_dual = True
-    if args.rsdx8_dual:
-        args.rsdx8_tl = True
+    if not args.rsdx8_mode:
+        args.rsdx8_mode = "tl" if args.rsdx8_tl else ""
+    if args.rsdx8_sw and args.rsdx8_mode not in ("buffer", "bump", "triple", "wide", "color"):
+        p.error("--rsdx8-sw requires a buffer, bump, triple, wide or color test")
     if args.rshal_light:
         args.rshal_modes = True
     if args.rshal_modes:
@@ -600,8 +589,8 @@ def main():
             p.error("allow 2000..7000 frames after inserting the RSDX8 floppy")
     elif args.rsdx8_renderer != "auto":
         p.error("--rsdx8-renderer requires --rsdx8-fd")
-    elif args.rsdx8_tl or args.rsdx8_png:
-        p.error("--rsdx8-tl, --rsdx8-dual, --rsdx8-bump, --rsdx8-dxt, --rsdx8-triple, --rsdx8-wide, --rsdx8-color and --rsdx8-png require --rsdx8-fd")
+    elif args.rsdx8_mode or args.rsdx8_png:
+        p.error("Direct3D 8 modes and --rsdx8-png require --rsdx8-fd")
     elif args.llvm_mingw and args.rshal_fd is None:
         p.error("--llvm-mingw requires --rshal-fd or --rsdx8-fd")
     if args.voodoo2 and (not args.pci or args.compare_app):

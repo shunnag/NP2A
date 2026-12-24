@@ -19,6 +19,7 @@ PC-9821のNPDISPとVoodoo2を組み合わせ、Windows 2000の表示ドライバ
 | TL 0.5.8 | 大きな画像番号と再割り当て、各段で配置情報を再利用 | `/triple`、`/wide` |
 | TL 0.5.9 | 不連続な光源番号で同時に8灯まで使用 | `/tl` |
 | TL 0.5.10 | テクスチャを割り当てずに色を合成 | `/color`、`/swcolor` |
+| TL 0.5.11 | 頂点とインデックスのバッファを範囲を変えて再利用 | `/buffer`、`/swbuffer` |
 
 これらはRSで追加した機能である。例えば座標変換と照明はWindows側でハードウェアT&Lとして列挙されるが、実際には[Macで実行するCコード](../../Sources/NP2Core/rs/voodoo2/lighting8.h)が計算する。Metalは主にラスタライズと合成を担当する。表示を32ビットにしても内部の色はRGB565、奥行きは16ビット。プログラマブルシェーダー、ステンシル、任意サイズのテクスチャには対応していない。
 
@@ -28,6 +29,14 @@ PC-9821のNPDISPとVoodoo2を組み合わせ、Windows 2000の表示ドライバ
 2. [通信形式](../../Sources/NP2Core/rs/voodoo2/stream.h)と[座標変換用の拡張](../../Sources/NP2Core/rs/voodoo2/transform8.h)は固定幅。機能の問い合わせと描画命令を分け、基本版のパケット長は維持した。ゲストアドレスは同期呼び出しの間に検証して読み終える。変換済みの座標に行列を二重に適用しない。
 3. [描画側](../../Sources/NP2Core/rs/voodoo2/draw8.h)はテクスチャごとに座標、境界の扱い、フィルター、解像度を選択する。`DIFFUSE` は元の頂点色、2段目の `CURRENT` は1段目の結果である。両者を取り違えると単独の描画試験は通っても、光と模様が重なる画素で誤る。
 4. バンプマッピングではV8U8、L6V5U5、X8L8V8U8の符号付き変位を**補間前**に展開する。2行2列の行列で変位を変換し、次のテクスチャをずらす。輝度つきの場合だけ係数とオフセットを反映する。バンプ段では元の色を次の段へ渡す。[Microsoftの計算式](https://learn.microsoft.com/en-us/windows/win32/direct3d9/bump-mapping-formulas)と[合成演算の定義](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dtextureop)も参照。これらは後の版の固定機能の資料であり、Windows 2000での列挙と実行は別に検査した。
+
+### 同じ頂点バッファの途中から繰り返し描く
+
+Windows 2000のDirectX 8.1bで、同じシステムメモリ上の頂点・インデックスバッファを使い、描画ごとに範囲を変えると、TL 0.5.10では2回目の描画が失敗した。[DP2の頂点バッファのオフセットはバイト数、長さは頂点数](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_drawprimitives2data)で、[三角形のインデックス](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2indexedtrianglelist2)にはさらに `wVStart` が加わる。
+
+`/buffer` では1頂点32バイト、割り当て39,936バイト。Windowsが渡した長さは、開始位置が5のときは33、109のときは28。2回目に最初に読むのは109＋3番である。28を先頭からの総数と扱うと範囲外になる。
+
+TL 0.5.11では、システムメモリの実行バッファに限り、割り当てからバイトオフセットを引き、頂点単位に切り下げた範囲を保護する。描画ごとの上限はこの範囲と「開始位置＋通知された長さ」の小さい方。Mac側でも個々のインデックスを確認する。利用者が渡すポインタや命令内の頂点など、別の手段でサイズを確認できない場合は長さを広げない。`/swbuffer` はWindowsが頂点変換する場合の対照試験。
 
 ### 画像がない段で色を合成する
 

@@ -264,20 +264,31 @@ static DWORD APIENTRY rs_dp2(D3DNTHAL_DRAWPRIMITIVES2DATA *d)
     if (d->dwFlags & ~supported || size > 128 || d->dwVertexLength > DP2_VERTICES ||
         d->dwCommandLength > DP2_COMMAND_BYTES || !d->dwCommandLength)
         return DDHAL_DRIVER_HANDLED;
-    Vertices vp = {NULL, 0, size, d->dwVertexType};
+    Vertices vp = {.stride = size, .type = d->dwVertexType};
+    DWORD secure = 0;
     if (d->dwVertexLength) {
         vp.bytes = d->dwVertexLength * size;
-        if (d->dwFlags & D3DNTHALDP2_USERMEMVERTICES)
+        secure = vp.bytes;
+        if (d->dwFlags & D3DNTHALDP2_USERMEMVERTICES) {
             vp.v = block((DWORD)d->lpVertices, d->dwVertexOffset, vp.bytes);
-        else
-            vp.v = surface_block(d->lpDDVertex, d->dwVertexOffset, vp.bytes);
+        } else {
+            PDD_SURFACE_LOCAL s = d->lpDDVertex;
+#ifdef RS_XPDM_TL
+            if (s && s->lpGbl && (s->ddsCaps.dwCaps & DDSCAPS_EXECUTEBUFFER)) {
+                vp.extent = vertex_extent8(s->lpGbl->dwLinearSize, d->dwVertexOffset, size);
+                if (vp.extent < vp.bytes) return DDHAL_DRIVER_HANDLED;
+                secure = vp.extent;
+            }
+#endif
+            vp.v = surface_block(s, d->dwVertexOffset, secure);
+        }
         if (!size || !vp.v) return DDHAL_DRIVER_HANDLED;
     }
     const BYTE *data = surface_block(d->lpDDCommands, d->dwCommandOffset, d->dwCommandLength);
     if (!data) return DDHAL_DRIVER_HANDLED;
     HANDLE ch = EngSecureMem((PVOID)data, d->dwCommandLength), vh = NULL;
     if (!ch) return DDHAL_DRIVER_HANDLED;
-    if (vp.bytes && !(vh = EngSecureMem((PVOID)vp.v, vp.bytes))) {
+    if (secure && !(vh = EngSecureMem((PVOID)vp.v, secure))) {
         EngUnsecureMem(ch);
         return DDHAL_DRIVER_HANDLED;
     }

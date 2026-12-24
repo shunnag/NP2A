@@ -138,7 +138,7 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
             new = new.replace("Direct3D 7", "Direct3D 8")
         if hardware_tl:
             new = new.replace("Direct3D 8", "Direct3D 8 TL")
-        revision = "0.5.10.0" if hardware_tl else "0.5.0.0" if direct3d8 else "0.4.0.0"
+        revision = "0.5.11.0" if hardware_tl else "0.5.0.0" if direct3d8 else "0.4.0.0"
         date = "12/24/2026" if hardware_tl else "12/23/2026"
         text, changes = re.subn(r"^DriverVer=.+$", f"DriverVer={date},{revision}",
                                 text.replace(old, new), flags=re.M)
