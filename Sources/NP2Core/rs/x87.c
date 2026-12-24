@@ -566,6 +566,88 @@ static void linked_x87(void *context)
     s->iterations = rs_pack((RSProgress){.count = done, .size = run.next - x->pc, .writer = writer});
 }
 
+// A common FP predicate pushes an operand, compares and pops it, then
+// consumes the status byte. Do the two ordinary RAM probes together.
+// A guard miss goes back to the serial path, which can retire just one
+// of the reads. No speculative access, conversion or change to the x87
+// bank can precede the guards.
+static bool predicate_run(RSChain *x, const RSBlock *b)
+{
+    const RSOp *m = b->op;
+    unsigned prefix = m->kind == RS_MOV;
+    const RSOp *load = m + prefix, *test = load + 1;
+    RSFrame *s = &x->frame;
+    if (!x->ram || (x->blocked & b->plan.stack.access) || s->budget < b->plan.stack.clocks ||
+        (FPU_CTRLWORD & 0x3f) != 0x3f || !ready(load) || !CPU_STAT_PM || !CPU_STAT_PAGING ||
+        CPU_STAT_CPL != 3 || CPU_STAT_VM86 || CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP)
+        return false;
+    uint32_t saved = 0;
+    if (prefix) {
+        uint32_t v;
+        if (m->src == RS_MEM) {
+            const uint8_t *p = rs_chain_address(RS_USER, x, rs_frame_offset(s, m), 4, false);
+            if (!p) return false;
+            v = rs_read(p, 4);
+        } else v = m->src == RS_IMM ? m->imm : s->r[m->src];
+        saved = s->r[m->dst];
+        s->r[m->dst] = v;
+    }
+    uint32_t a = rs_frame_offset(s, load), d = rs_frame_offset(s, test);
+    uint8_t *p = rs_chain_address(RS_USER, x, a, load->width, false);
+    uint8_t *q = rs_chain_address(RS_USER, x, d, test->width, false);
+    if (!p || !q) {
+        if (prefix) s->r[m->dst] = saved;
+        return false;
+    }
+    // Use the same extended conversions and unordered/tag rules as a
+    // split execution. The popped register and scratch remain observable.
+    memory(load, p);
+    memory(test, q);
+    record(test, x->pc + (prefix ? m->len : 0) + load->len);
+    FPU_DATAPTR_SEG = CPU_REGS_SREG(test->seg);
+    FPU_DATAPTR_OFFSET = d;
+    FP_TOP_SET(FPU_STAT_TOP);
+    s->r[RS_AX] = (s->r[RS_AX] & 0xffff0000u) | (uint16_t)FPU_STATUSWORD;
+    s->lhs = (uint8_t)(s->r[RS_AX] >> 8);
+    s->rhs = load[3].imm;
+    s->budget -= b->plan.stack.clocks;
+    s->iterations = rs_pack((RSProgress){.count = b->plan.count, .size = b->plan.size,
+                                         .writer = prefix + 4});
+    return true;
+}
+
+static void linked_predicate(void *context)
+{
+    RSChain *x = context;
+    if (!predicate_run(x, x->issue)) linked_x87(context);
+}
+
+static bool compile_predicate(RSBlock *b)
+{
+    unsigned prefix = b->op->kind == RS_MOV;
+    const RSOp *o = b->op + prefix;
+    if (b->plan.count != 5 + prefix || (prefix && b->op->dst >= 8) ||
+        o[0].kind != RS_X87 || o[0].src != RS_MEM || o[0].extra ||
+        (o[0].opcode != 0xd9 && o[0].opcode != 0xdd) || (o[0].imm & 0x38) ||
+        o[1].kind != RS_X87 || o[1].src != RS_MEM || o[1].extra ||
+        (o[1].opcode != 0xd8 && o[1].opcode != 0xdc) || (o[1].imm & 0x38) != 0x18 ||
+        o[2].kind != RS_X87 || o[2].dst != RS_AX ||
+        o[3].kind != RS_TEST || o[4].kind != RS_JCC) return false;
+    unsigned access = 0, clocks = 0;
+    for (unsigned i = 0; i < b->plan.count; ++i) {
+        const RSOp *op = b->op + i;
+        if (rs_memory(op)) {
+            if (op->seg != RS_DS && op->seg != RS_SS) return false;
+            access |= rs_access(op->seg, false);
+        }
+        clocks += op->cycles;
+    }
+    b->plan.stack.access = access;
+    b->plan.stack.clocks = clocks;
+    b->plan.native = linked_predicate;
+    return true;
+}
+
 bool rs_x87_compile(RSBlock *b)
 {
     if (b->mode != (RS_OP32 | RS_AS32)) return false;
@@ -588,7 +670,7 @@ bool rs_x87_compile(RSBlock *b)
     if (!count || (b->op->kind == RS_MOV && count == 1)) return false;
     b->plan = (RSPlan){.path = RS_USER, .native = linked_x87, .count = count, .size = size,
                        .minimum = 1, .generation = rs_host_generation(), .visits = RS_DECLINED};
-    if (count >= 3) compile_stack(b);
+    if (count >= 3 && !compile_predicate(b)) compile_stack(b);
     return true;
 }
 

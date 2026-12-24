@@ -161,6 +161,76 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
     return 1;
 }
 
+static int x87_predicate_check(uint32_t linear, unsigned physical)
+{
+    enum { id = 32770 };
+    unsigned hit = 0, retry = 0;
+    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    for (unsigned kind = 0; kind < 8; ++kind) {
+        uint8_t bytes[] = {
+            0x8b,0x37,           // MOV ESI,[EDI]
+            0xd9,0x06,           // FLD [ESI]
+            0xd8,0x19,           // FCOMP [ECX]
+            0xdf,0xe0,           // FNSTSW AX
+            0xf6,0xc4,0x45,      // TEST AH,C0|C2|C3
+            0x7a,0xe1            // JP
+        };
+        if (kind & 1) bytes[2] = 0xdd;
+        if (kind & 2) bytes[4] = 0xdc;
+        unsigned start = kind & 4 ? 0 : 2;
+        RSBlock b = {0};
+        rs_decode_block(&b, bytes + start, sizeof bytes - start, RS_OP32 | RS_AS32);
+        XCHECK(rs_x87_compile(&b) && b.plan.native == linked_predicate);
+        for (unsigned i = 0; i < 4096; ++i) {
+            RSChain x = {.pc = 0x408020, .code = mem + physical + 64, .issue = &b,
+                         .ram = (i & 31) == 2 ? NULL : cpu_rs_data_tlb()};
+            x.frame.budget = i & 32 ? 200 : 1 + (int)(x87_sample() % 28);
+            x.frame.r[RS_AX] = x87_sample();
+            x.frame.r[RS_SI] = start ? linear : 0xdeadbeef;
+            x.frame.r[RS_CX] = linear + ((i & 31) == 1 ? 4094 : 8);
+            x.frame.r[RS_DI] = linear + ((i & 31) == 3 ? 4095 : 24);
+            uint64_t values[] = {x87_operand(), x87_operand()};
+            memcpy(mem + physical, values, sizeof values);
+            memcpy(mem + physical + 24, &linear, 4);
+            FPU_CTRLWORD = 0x7f | ((i & 15) << 8);
+            if ((i & 31) == 4) FPU_CTRLWORD &= ~1;
+            FPU_STATUSWORD = x87_sample() & 0x473f;
+            FPU_STAT_TOP = x87_sample() & 7;
+            FPU_STAT.tag[8] = x87_sample() % 4;
+            FPU_STAT.tag[(FPU_STAT_TOP + 7) & 7] = x87_sample() % 4;
+            rs_x87_select();
+            softfloat_exceptionFlags = 0;
+            FPU_STAT_S original = FPU_STAT;
+            __typeof__(FPU_REGS) regs = FPU_REGS;
+            RSChain expected = x;
+            linked_x87(&expected);
+            unsigned flags = softfloat_exceptionFlags;
+            FPU_STAT_S after = FPU_STAT;
+            __typeof__(FPU_REGS) final = FPU_REGS;
+            FPU_STAT = original;
+            FPU_REGS = regs;
+            softfloat_exceptionFlags = 0;
+            if (predicate_run(&x, &b)) ++hit;
+            else {
+                XCHECK(!memcmp(&FPU_REGS, &regs, sizeof regs));
+                XCHECK(x.frame.r[RS_SI] == (start ? linear : 0xdeadbeef));
+                b.plan.native(&x);
+                ++retry;
+            }
+            XCHECK(x.frame.iterations == expected.frame.iterations && x.frame.budget == expected.frame.budget);
+            XCHECK(!memcmp(x.frame.r, expected.frame.r, sizeof x.frame.r));
+            XCHECK(x.frame.lhs == expected.frame.lhs && x.frame.rhs == expected.frame.rhs);
+            XCHECK(!memcmp(FPU_STAT.tag, after.tag, sizeof after.tag) && FPU_STAT.top == after.top);
+            XCHECK(FPU_STAT.mmxenable == after.mmxenable && softfloat_exceptionFlags == flags);
+            for (unsigned j = 0; j < 9; ++j) XCHECK(!memcmp(FPU_STAT.reg[j].b, after.reg[j].b, 10));
+            XCHECK(!memcmp(&FPU_REGS, &final, sizeof final));
+        }
+    }
+    XCHECK(hit && retry);
+    printf("RS x87 predicates: %u exact, %u split at guards\n", hit, retry);
+    return 1;
+}
+
 // Retire the same FP prefix twice. The second execution starts with
 // *different* architectural GPRs and budget. Only the live chain frame
 // contains the real address and remaining cycles.
@@ -399,6 +469,7 @@ static int x87_link_check(void)
     }
     puts("RS x87: 4096 interleaved MOV sequences preserve addresses, stores and partial state");
     XCHECK(x87_stack_check(R, P));
+    XCHECK(x87_predicate_check(R, P));
     printf("RS x87: %d linked prefixes with live GPRs, budgets, TS, page edges and code alias OK\n", trials);
     return 1;
 }
