@@ -498,6 +498,7 @@ def main():
             if args.verify_metal:
                 check_metal8(tmp)
             subprocess.run([sys.executable, LAB / "test-copy.py"], check=True)
+            subprocess.run([sys.executable, LAB / "test-playback.py"], check=True)
             return
         inputs(args.ddi_headers, tmp / "headers")
         disk = build(tmp, args.llvm_mingw.resolve(), tmp / "headers", args.cards, args.frames, args.texture,
