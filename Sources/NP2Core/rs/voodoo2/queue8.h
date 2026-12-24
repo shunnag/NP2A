@@ -4,6 +4,9 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 #include "tiles8.h"
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 typedef struct {
     RS8Workspace map;
@@ -78,14 +81,38 @@ static void rs8_plane(const RS8Queue *a, bool write)
             // The render target aliases the buffer as RG32Uint. It is
             // private until successful completion, just like compute.
             uint32_t *dst = a->map.plane + 2 * 1024 * row;
+            // Interleave color and depth in one pass. Storing a whole
+            // pair avoids reading back half-written texture cache lines.
+            uint32_t *wide = s->xrgb ? s->xrgb + start : NULL;
+            unsigned x = 0, width = p->width;
+#if defined(__aarch64__) && defined(__ARM_NEON)
             if (write) {
-                if (s->xrgb) for (unsigned x = 0; x < p->width; ++x) s->xrgb[start+x] = dst[x*2];
-                else for (unsigned x = 0; x < p->width; ++x) color[x] = (uint16_t)dst[x*2];
-                for (unsigned x = 0; x < p->width; ++x) depth[x] = (uint16_t)dst[x*2+1];
+                for (; x + 4 <= width; x += 4) {
+                    uint32x4x2_t pair = vld2q_u32(dst + 2*x);
+                    if (wide) vst1q_u32(wide + x, pair.val[0]);
+                    else vst1_u16(color + x, vmovn_u32(pair.val[0]));
+                    vst1_u16(depth + x, vmovn_u32(pair.val[1]));
+                }
             } else {
-                if (s->xrgb) for (unsigned x = 0; x < p->width; ++x) dst[x*2] = s->xrgb[start+x];
-                else for (unsigned x = 0; x < p->width; ++x) dst[x*2] = color[x];
-                for (unsigned x = 0; x < p->width; ++x) dst[x*2+1] = depth[x];
+                for (; x + 4 <= width; x += 4) {
+                    uint32x4x2_t pair;
+                    pair.val[0] = wide ? vld1q_u32(wide + x) : vmovl_u16(vld1_u16(color + x));
+                    pair.val[1] = vmovl_u16(vld1_u16(depth + x));
+                    vst2q_u32(dst + 2*x, pair);
+                }
+            }
+#endif
+            if (write) {
+                for (; x < width; ++x) {
+                    if (wide) wide[x] = dst[2*x];
+                    else color[x] = (uint16_t)dst[2*x];
+                    depth[x] = (uint16_t)dst[2*x+1];
+                }
+            } else {
+                for (; x < width; ++x) {
+                    dst[2*x] = wide ? wide[x] : color[x];
+                    dst[2*x+1] = depth[x];
+                }
             }
             continue;
         }

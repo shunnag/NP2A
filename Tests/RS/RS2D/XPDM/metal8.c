@@ -329,6 +329,20 @@ static void reject_large(RS8Target *test, RS8Packet *q, RS8Vertex *v)
 // The CPU scan converter applies its half-pixel bias before computing
 // spans. Prove both list sizes retain every such sample, including at
 // a clipped edge, either diagonal and a non-tile-aligned origin.
+static void tiny_uv(void)
+{
+    RS8Vertex v[3] = {{.rw=1,.u=0x1p-68f}, {.rw=1,.v2=-0x1p-36f}, {.rw=1}};
+    assert(rs8_small_coordinates(v));
+    v[0].u = -0x1p-69f;
+    assert(!rs8_small_coordinates(v));
+    v[0].u = 0;
+    v[2].rw = 0x1p20f;
+    v[1].rw = 0x1p-20f;
+    assert(!rs8_small_coordinates(v));
+    v[1].v2 = 0x1p-28f;
+    assert(rs8_small_coordinates(v));
+}
+
 static void subpixel_tiles(void)
 {
     RS8Packet q = {.width = 48, .height = 48};
@@ -463,6 +477,13 @@ static void geometry_test(unsigned cards, unsigned extra, bool replay, bool bloc
                 quad(a, x, y, dx, dy, .125f);
             }
             for (unsigned k = 0; k < 6; ++k) a[k].rw += (float)(random_word() % 1024) * .001f;
+            if (integrated && !(i & 15)) {
+                // Preserve signs and cancellation near a repeated texture edge.
+                a[0].u = -0x1p-38f;
+                a[1].u = 0x1p-38f;
+                a[3].v = -0x1p-52f;
+                a[4].v = 0x1p-61f;
+            }
             if (dual && !(i & 63)) {
                 // A distant projected corner; preserve the other two.
                 a[0].u = -300000.25f;
@@ -908,6 +929,7 @@ int main(void)
     assert(rs8_metal_map(&w));
     full_bins(w.bins, false);
     full_bins(w.bins, true);
+    tiny_uv();
     subpixel_tiles();
     geometry_test(1, 0, false, false, SUBPIXEL);
     for (unsigned mode = MIXED; mode < LARGE; ++mode) {

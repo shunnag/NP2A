@@ -25,25 +25,48 @@ typedef struct {
 static RS8Bounds rs8_batch[RS8_GROUP];
 static RS8Tiles rs8_tiles[RS8_GROUP];
 
+// At most 1536 * 1280 * 16^2 units of area in this guard band.
+// A nonzero barycentric weight is at least 2^-29. Allow 24 more
+// exponent bits for cancellation between float terms, and room for
+// rounding. Avoid subnormal intermediate inputs even when the GPU
+// flushes them. A tightly grouped reciprocal W permits much smaller
+// texture coordinates than the global 2^40 worst-case ratio.
+static bool rs8_small_coordinates(const RS8Vertex *v)
+{
+    float hi = fmaxf(1.f, fmaxf(v[0].rw, fmaxf(v[1].rw, v[2].rw)));
+    for (unsigned i = 0; i < 3; ++i) {
+        float floor = 0x1p-68f * (hi / fminf(v[i].rw, 1.f));
+        const float uv[] = {v[i].u, v[i].v, v[i].u1, v[i].v1, v[i].u2, v[i].v2};
+        for (unsigned k = 0; k < 6; ++k)
+            if (uv[k] && fabsf(uv[k]) < floor) return false;
+    }
+    return true;
+}
+
 static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
                        unsigned *refs, int *left, int *top, int *right, int *bottom)
 {
     int min_x = (int)q->width * 16, min_y = (int)q->height * 16, x1 = 0, y1 = 0;
     V2Point p[3];
+    bool small = false;
     for (unsigned j = 0; j < 3; ++j) {
         // Keep signed edge products within 32 bits and reject attributes
         // outside the Metal interpolation domain before any enqueue.
         if (v[j].x < -256 || v[j].y < -256 || v[j].x > 1280 || v[j].y > 1024) return false;
-        if (rs8_active(&q->image) && (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f ||
+        if (rs8_active(&q->image)) {
+            if (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f) return false;
+            small |=
             (v[j].u && fabsf(v[j].u) < 0x1p-28f) || (v[j].v && fabsf(v[j].v) < 0x1p-28f) ||
             (v[j].u2 && fabsf(v[j].u2) < 0x1p-28f) || (v[j].v2 && fabsf(v[j].v2) < 0x1p-28f) ||
-            (v[j].u1 && fabsf(v[j].u1) < 0x1p-28f) || (v[j].v1 && fabsf(v[j].v1) < 0x1p-28f))) return false;
+            (v[j].u1 && fabsf(v[j].u1) < 0x1p-28f) || (v[j].v1 && fabsf(v[j].v1) < 0x1p-28f);
+        }
         p[j] = (V2Point){(int)(v[j].x * 16), (int)(v[j].y * 16)};
         if (p[j].x < min_x) min_x = p[j].x;
         if (p[j].y < min_y) min_y = p[j].y;
         if ((p[j].x + 15) / 16 > x1) x1 = (p[j].x + 15) / 16;
         if ((p[j].y + 15) / 16 > y1) y1 = (p[j].y + 15) / 16;
     }
+    if (small && !rs8_small_coordinates(v)) return false;
     if (min_x < 0) min_x = 0;
     if (min_y < 0) min_y = 0;
     int x0 = min_x / 16, y0 = min_y / 16;
